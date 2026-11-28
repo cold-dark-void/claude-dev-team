@@ -1,6 +1,7 @@
 package hostadapter
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -30,20 +31,33 @@ type Capture struct {
 	// lastOut is the moment the stream last landed (SPEC-044 CDT-671 AC2): the
 	// progress reading, stamped from the bytes, never parsed out of them.
 	lastOut time.Time
+	// pending holds the decoded session text that has not reached a line end
+	// yet, and lines the completed lines behind it (CDT-690 AC2). The host
+	// streams its reply in token-sized chunks, so a line exists only once the
+	// chunks that spell it have arrived — this is where they are joined.
+	pending []byte
+	lines   []string
 }
+
+// The tail the capture retains (CDT-690 AC2): the completed session-text lines
+// the node agent scans for the workflow's banner, and the one unfinished line
+// that can still grow. The bound is what keeps a long session's output from
+// accumulating in the agent's memory — the scan reads the tail, never a transcript.
+const (
+	sessionTailLines = 128
+	sessionTailBytes = 64 << 10
+)
 
 // NewCapture returns the capture of one host session.
 func NewCapture(h Host) *Capture { return &Capture{host: h} }
 
 // Write scans the stream line by line and records the first session id the
-// host's matrix AC-4 source names. Later ids never overwrite an earlier
-// one: the id captured at start is the id every resume rides.
+// host's matrix AC-4 source names, the session/new refusal when the transport
+// is the client's, and the session's visible text (AC2: captured at start).
+// Later ids never overwrite an earlier one: the id captured at start is the id
+// every resume rides.
 func (c *Capture) Write(p []byte) (int, error) {
 	c.stamp(p)
-	if !ValidHost(c.host) {
-		// An unknown host names no source; the stream still passes through.
-		return len(p), nil
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, b := range p {
@@ -83,20 +97,80 @@ func (c *Capture) LastOutputTS() string {
 	return journal.FormatTS(c.lastOut)
 }
 
-// consumeLine parses one complete output line for the session id, and — on a
-// host whose transport the client opens (SPEC-044 CDT-679) — for the error the
-// session/new response carries.
+// consumeLine parses one complete output line for the session id, for the error
+// the session/new response carries on a host whose transport the client opens
+// (SPEC-044 CDT-679), and for the session's visible text.
 func (c *Capture) consumeLine() {
-	if c.id == "" && len(c.line) > 0 {
-		sp := specs[c.host]
-		line := string(c.line)
-		if id := sp.SessionIDFromLine(line); id != "" {
-			c.id = id
-		} else if sp.HandshakeFrames != nil && c.handshakeErr == "" {
-			c.handshakeErr = acpSessionNewError(line)
-		}
+	if len(c.line) > 0 {
+		c.readFrame(string(c.line))
 	}
 	c.line = c.line[:0]
+}
+
+// readFrame applies every reading of one output line.
+func (c *Capture) readFrame(line string) {
+	sp, known := specs[c.host]
+	if known {
+		if c.id == "" && sp.SessionIDFromLine != nil {
+			if id := sp.SessionIDFromLine(line); id != "" {
+				c.id = id
+			} else if sp.HandshakeFrames != nil && c.handshakeErr == "" {
+				c.handshakeErr = acpSessionNewError(line)
+			}
+		}
+		if sp.SessionTextFromLine != nil {
+			c.appendText(sp.SessionTextFromLine(line))
+			return
+		}
+	}
+	// A host whose spec names no text decoder — mini-swe, the
+	// documentation-only host, and any host outside the closed host set —
+	// streams plain text: the line is the session's text, as the bytes say.
+	c.appendText(line + "\n")
+}
+
+// appendText accumulates decoded session text and keeps the lines it completes,
+// oldest dropped first past sessionTailLines. A line is trimmed as it lands, so
+// a reader compares a line, never a chunk. The unfinished tail is capped at
+// sessionTailBytes: text that never reaches a line end cannot grow the retained
+// session text without bound.
+func (c *Capture) appendText(s string) {
+	if s == "" {
+		return
+	}
+	c.pending = append(c.pending, s...)
+	for {
+		i := bytes.IndexByte(c.pending, '\n')
+		if i < 0 {
+			break
+		}
+		line := strings.TrimSpace(string(c.pending[:i]))
+		c.pending = append(c.pending[:0], c.pending[i+1:]...)
+		if line == "" {
+			continue
+		}
+		c.lines = append(c.lines, line)
+		if n := len(c.lines); n > sessionTailLines {
+			c.lines = append(c.lines[:0], c.lines[n-sessionTailLines:]...)
+		}
+	}
+	if n := len(c.pending); n > sessionTailBytes {
+		c.pending = append(c.pending[:0], c.pending[n-sessionTailBytes:]...)
+	}
+}
+
+// SessionTail returns the session's completed text lines, oldest first, each
+// trimmed as it landed, capped at sessionTailLines. It satisfies the agent
+// package's BannerSource seam, which is how the node agent reads the workflow's
+// own end signal without parsing host output (CDT-690 AC2). The copy keeps the
+// capture's buffer private.
+func (c *Capture) SessionTail() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.lines) == 0 {
+		return nil
+	}
+	return append([]string(nil), c.lines...)
 }
 
 // acpSessionNewError reads the message of a JSON-RPC error response to the

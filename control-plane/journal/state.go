@@ -28,6 +28,7 @@ var HaltReasons = []string{
 	"operator_halt",       // a human stopped it
 	"handshake_failed",    // the host never opened the session the client asked for (CDT-679)
 	"premise_undelivered", // the session never took the work premise it started with (CDT-671)
+	"workflow_halt",       // the workflow's own last decision-card said halt (CDT-690)
 }
 
 func ValidHaltReason(s string) bool {

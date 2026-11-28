@@ -38,8 +38,14 @@ re-supervises it through the one spawn path that already exists: the host
 adapter's `Start` verb, which rides the node agent's `Supervise` — the
 pidfile check, the orphan kill, the fencing-token takeover
 (`lease_acquired`, token+1), the `halted:stalled` resume, and the re-spawn
-as attempt N+1. No takeover logic is forked. No event kind is added. No
-lifecycle-graph vertex changes.
+as attempt N+1. No takeover logic is forked. No event kind is added.
+
+**Closed-set rule.** No fold of this family adds an event kind. Each fold that
+adds a named halt to the closed halt set adds that halt's lifecycle-graph
+vertex and its `running → halted` edge: `handshake_failed` (CDT-679),
+`premise_undelivered` (CDT-671), `workflow_halt` (CDT-690). The CDT-660
+takeover fold adds no vertex, no edge, and no event kind: the takeover rides
+the transitions the machine already defines, and its AC3 repeats that scope.
 
 **Naming rule.** The domain glossary's `adopt` is the closed repair verb of
 `control-plane/reconcile/doc.go`: it means *journal discovered reality*. The
@@ -796,6 +802,99 @@ the agent writes frames, never builds them.
   independent signal; the stalled-halt auto-resume (`resumesHalt`) is
   protected by the fence. Tech-lead review APPROVE, 2026-11-28.
 
+### CDT-690
+
+- **AC1.** A Chief-routed run whose session finishes its workflow closes
+  `completed` and the node agent stops the host process. A steerable host never
+  exits after its turn — Grok idles in ACP stdio and omp in RPC (matrix (b)) —
+  so the close comes from the workflow's own signal, read on the supervision
+  poll tick beside the CDT-671 progress reading: a captured session line that
+  opens with `Orchestration complete for` (`skills/orchestrate/steps/12-wrap.md`
+  § Print; the guard is `completionBannerRE` in `control-plane/agent/agent.go`,
+  checked by `grep -n '^var completionBannerRE' control-plane/agent/agent.go`).
+  The session text arrives through the capture seam the session id and the
+  progress time ride (`BannerSource.SessionTail` in `control-plane/agent`): the
+  capture decodes the visible text from each host's frames — the Grok ACP
+  `agent_message_chunk`, the omp RPC `text_delta`, the Claude Code stream-json
+  assistant message, and the raw line for a host that names no framing — joins
+  the streamed chunks, and keeps the newest 128 completed lines. The scan is
+  capped to that tail and reads no transcript; the issue id the banner names is
+  not compared with the run's ticket, because the session that prints the banner
+  is the signal and the run it speaks for is the run this agent supervises. The
+  `run_completed` row carries `result.signal: "banner"`, the matched line, and
+  `result.exit_code: 0`, lands before the process is touched, and is followed by
+  the stop inside the stop grace and the removal of the run files (pidfile,
+  steer file). A run whose session prints no banner keeps riding on, unchanged.
+  Verify: bash control-plane/test.sh
+- **AC2.** The end signal is explicit and journaled, and it is never a timeout.
+  Neither leg reads a timer, a threshold, a quiet span, a stall limit, a
+  no-progress bound, or a watchdog number: the success leg reads the capture's
+  tail and the halt leg reads the ticket's ledger, both on the tick that already
+  runs for the progress reading. A run that carries neither signal keeps riding
+  on — the CDT-671 no-progress flag stays the only quiet-session signal and
+  halts nothing (CDT-671 AC3), and a run whose runner carries no output capture
+  (the container runner, a capture-less start) reports no tail and closes on its
+  exit alone, the CDT-628 rule. The journal row is written before the process is
+  touched, so a signal the machine refused — a moved lease, a stop in flight, a
+  halt that landed — stops nothing and writes nothing, and the next tick reads
+  the state again.
+  Verify: bash control-plane/test.sh
+- **AC3.** A workflow that ends in a blocking condition moves the run to the
+  matching named halt, never to `completed`. The signal is the terminal
+  decision-card of the run's ticket: the last card of
+  `$MROOT/.claude/autopilot/<ticket>.jsonl` (SPEC-033 M13, whose writer is
+  `skills/autopilot/append-card.sh`) carries `decision: "halt"` with a
+  `blocking_condition` in BC1..BC8, and the supervisor journals `run_halted` with
+  the named reason `workflow_halt` and the detail `bc=BC<n>` plus the card it
+  read, then stops the host and removes the run files. `workflow_halt` joins the
+  closed halt set (`journal.HaltReasons`) with retry budget 0
+  (`run.RetryBudgets`): the verdict is the plugin's, so the takeover selection
+  set stays closed, the resume gate refuses the spent budget, and reconcile
+  reports the refusal. The ledger is the plugin's record and the control plane
+  reads it and never writes one (docs/adr/0001 § "The narrow-interface
+  boundary"); the ticket id is untrusted text that names a file, so it carries
+  the writer's own shape guard (`grep -n '^var ticketRE'
+  control-plane/agent/agent.go`). A halt card a later card supersedes is not the
+  terminal card and halts nothing; a corrupt line is skipped, never fatal; a
+  missing ledger, an unreadable one, a run with no ticket, and a halt card that
+  names no blocking condition halt nothing. The halt wins: a banner on a run
+  that already carries a named halt completes nothing, and the card leg is read
+  first, so a session that both halted and printed the banner on one tick lands
+  on the halt. Operator-visible consequence: a later run on a ticket whose
+  ledger still ends in a halt card halts on its first tick, and the plugin's
+  resume or reroute flow clears it by appending the next card.
+  Verify: bash control-plane/test.sh
+- **AC4.** The suite proves both outcomes on both steerable transports with real
+  children that never exit on their own:
+  `TestSuperviseBannerCompletesTheRunOverGrokACP` and
+  `TestSuperviseBannerCompletesTheRunOverOmpRPC` (banner then idle → one
+  `run_completed` naming the banner, state `completed`, the host pid dead, the
+  run files gone, no halt and no failure) and
+  `TestSuperviseTerminalHaltCardHaltsTheRunOverGrokACP` and
+  `TestSuperviseTerminalHaltCardHaltsTheRunOverOmpRPC` (a ledger ending in a halt
+  at BC7 → `halted:workflow_halt` with budget 0, the host pid dead, the ledger
+  bytes unchanged). The guards are
+  `TestSuperviseSupersededHaltCardKeepsTheRunRunning`,
+  `TestWorkflowEndWritesNothingToAHaltedRun` (a banner and a halt card on a run
+  that already carries a named halt write no row and signal no process),
+  `TestTerminalHaltCardReading` (the terminal-card rules, the BC spellings, and a
+  corrupt ledger line), `TestCompletionBannerNamesOnlyALineThatOpensWithIt`, and
+  the capture's decode-and-bound suite in `control-plane/hostadapter`.
+  Verify: bash control-plane/test.sh
+- **AC5.** [process] The fold's closed-set scope is the halt reason and the
+  graph entry, and nothing else: `workflow_halt` joins `journal.HaltReasons` with
+  one entry in `run.RetryBudgets`, and
+  `docs/internal/control-plane/lifecycle-graph.json` gains the
+  `halted:workflow_halt` vertex and the `running-halted-workflow_halt` edge,
+  which `jq '.vertices[].id' docs/internal/control-plane/lifecycle-graph.json`
+  and `jq '.edges[].id' docs/internal/control-plane/lifecycle-graph.json` name.
+  The loader (`control-plane/lifecycle`) and the board's run-state vertex count
+  (`control-plane/chief/board_test.go`) are the gate that refuses a machine state
+  the graph does not carry. No event kind, no payload, no new verb, no new run
+  state beyond the named halt, and no plugin surface is added: the banner and
+  the card are the plugin's writers and this fold reads them. Tech-lead review
+  REQUEST-CHANGES with this section, 2026-11-28.
+
 ## Validation
 
 - Spec reviewed and promoted to ACTIVE
@@ -1018,6 +1117,7 @@ the agent writes frames, never builds them.
 
 | Date | Change |
 |------|--------|
+| 2026-11-28 | CDT-690 shipped: a Chief run closes when its workflow ends. A steerable host never exits after its turn — Grok idles in ACP stdio, omp in RPC — so a run that finished stayed `running`, and the only close for a live child was the operator's stop: `halted:operator_halt` on a successful run (the CDT-600 dogfood shape — the session printed `Orchestration complete for CDT-600` and released v2.5.2). The supervision poll tick gains the workflow's own end signals beside the CDT-671 progress reading: the plugin's banner line in the session's captured text tail completes the run with `result.signal: "banner"` and the matched line, and the ticket ledger's terminal decision-card (`decision: "halt"` with `blocking_condition` BC1..BC8) halts it. `hostadapter.Capture` decodes the session's visible text per host (the ACP `agent_message_chunk`, the omp `text_delta`, the stream-json assistant message, the raw line for a host with no framing), joins the streamed chunks, and keeps the newest 128 completed lines; the agent asks for that tail through the new `BannerSource` seam and parses no host output itself. `workflow_halt` joins the closed halt set (retry budget 0, takeover-refused, new vertex and edge in `docs/internal/control-plane/lifecycle-graph.json`). Each leg journals its row before it stops the host process and removes the run files, and neither reads a timer, a threshold, or a stall limit — the CDT-671 no-progress flag stays the only quiet-session signal. The ledger is the plugin's record: the control plane reads it and writes none (docs/adr/0001 § "The narrow-interface boundary"). New `### CDT-690` AC1–AC5 with proofs on both transports; the Overview's new closed-set rule replaces the CDT-660 line "No lifecycle-graph vertex changes", which named that fold's scope. `control-plane/VERSION` `0.5.1` → `0.5.2`; the plugin version pair is untouched. |
 | 2026-11-28 | CDT-675 shipped: `agent.runnerExit` fences a named halt. A child that exits after the stop verb's halt row is a late consequence of that stop, not an independent failure signal: with the replayed state at `journal.StatusHalted` the guard removes the run files and journals nothing, so `run_failed` (legal from a spent halt) can no longer flip a just-stopped run to failed. The fence covers every named halt — each halt path already stops its child — and it protects the stalled-halt auto-resume (`resumesHalt`) from a racing exit. New `### CDT-675` AC1–AC4; proof `TestRunnerExitAfterOperatorHaltLeavesTheHalt` (deterministic, no sleeps). The plugin version pair is untouched. |
 | 2026-11-28 | CDT-671 shipped: the run carries a progress signal and a silent premise gets a name. `halted:premise_undelivered` (retry budget 1, takeover-refused, new vertex and edge in `docs/internal/control-plane/lifecycle-graph.json`) lands through `agent.haltPremise` when the bounded session wait closes the `agent.premise` pair undelivered: the closed pair stays the record, the ride-on ends, a start with no premise journals no pair and halts under no premise AC, and a start that names no first-turn renderer keeps riding on (AC1). The last session output time is a reading of its own — the new `run_progress` kind (closed set: `schema.sql` + `AllKinds`) carries the `hostadapter.Capture` stamp off the same seam the session id rides, `State.last_progress_ts` with `SinceProgress` replays it, and the supervision loop journals it on the poll tick when it advances, never as a heartbeat (AC2). `progress_limit_s` rides the `run_started` payload — `DEVTEAM_NO_PROGRESS_LIMIT` over a 10-minute default, above every stall limit in the map — and `Check.NoProgress` flags a running run whose quiet-since-progress passes its own bound on `/v1/checks` and the board, halting nothing and spending no retry budget, so the heartbeat stall limit stays the only halt trigger for a silent session (AC3). AC4's proofs: `TestSuperviseSilentSessionHaltsPremiseUndelivered` + `TestPremiseUndeliveredHaltPagesThroughTheHaltScan`, and `TestChecksFlagsNoProgressWhileTheHeartbeatStaysFresh`. The plugin version pair is untouched. |
 | 2026-11-28 | CDT-671 scoped: a run whose session never starts work looks healthy forever. New `### CDT-671` AC1–AC4 — `halted:premise_undelivered` ends M17's ride-on when the bounded session wait expires with no delivered premise (the CDT-600 dogfood shape), a last-session-output progress signal rides the capture seam separate from the heartbeat onto `/v1/checks` and the web board, and the no-progress bound is a journaled knob on the `run_started` payload that flags `NO_PROGRESS` without halting. The takeover selection set stays closed; the plugin version pair is untouched. |

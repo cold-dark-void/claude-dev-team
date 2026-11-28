@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/lifecycle"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
@@ -246,7 +247,10 @@ type premiseDelivery struct {
 // (journal-first). It claims or takes over the lease, moves the run to
 // running, journals the spawn intent, spawns the host CLI, records the PID,
 // and then supervises: heartbeats inside the stall limit, steers delivered at
-// step boundaries, a clean exit completed, a failing exit failed.
+// step boundaries, a clean exit completed, a failing exit failed, and — on a
+// steerable host that stays alive after its turn — the workflow's own end
+// signals: the plugin's success banner completes the run and the terminal
+// decision-card halts it by name (CDT-690).
 //
 // The returned error carries the terminal reason when the run ends failed, so
 // a caller (and the systemd unit's Restart=on-failure) can react.
@@ -644,6 +648,13 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				a.stopQuiet(proc, 0)
 				return err
 			}
+			// The workflow's own end signals ride the same tick (CDT-690): the
+			// plugin's success banner closes the run and the terminal
+			// decision-card names the halt. A steerable host stays alive after
+			// its turn on both transports, so its exit is never the signal.
+			if done, err := a.workflowEnd(ctx, m, token, runID, proc); done {
+				return err
+			}
 		case exitErr := <-proc.Done():
 			return a.runnerExit(ctx, m, token, runID, proc, exitErr, hs)
 		}
@@ -721,6 +732,35 @@ func (a *Agent) capturedOutputTS() string {
 		return ""
 	}
 	return src.CapturedOutputTS()
+}
+
+// BannerSource is the capture contract for the session's own end signal
+// (CDT-690 AC2): the completed lines of the session's visible text, oldest
+// first, each trimmed, capped at the tail the capture retains. The capture
+// decodes the host's frames — the agent asks for the lines and never parses
+// host output itself, the same seam the session id, the progress time, and the
+// handshake refusal ride. hostadapter.Capture satisfies it for both
+// transports: the ACP chunks and the RPC deltas land in the one tail.
+type BannerSource interface {
+	SessionTail() []string
+}
+
+// capturedBanner is the runner shape that carries a session-text tail: the
+// native runner over a BannerSource stdout sink. The container runner and a
+// capture-less start carry none, report no tail, and complete on the banner
+// never — the exit path stays their only success signal.
+type capturedBanner interface {
+	CapturedSessionTail() []string
+}
+
+// capturedTail reports the session-text tail the runner's capture holds, nil
+// when the runner carries no output capture.
+func (a *Agent) capturedTail() []string {
+	src, ok := a.Runner.(capturedBanner)
+	if !ok {
+		return nil
+	}
+	return src.CapturedSessionTail()
 }
 
 // journalProgress journals the capture's last output time when it has advanced
@@ -895,6 +935,212 @@ func (a *Agent) haltPremise(ctx context.Context, m *run.Machine, token int64,
 	}
 	removeRunFiles(runID)
 	return fmt.Errorf("%w: %s", ErrPremiseUndelivered, cause)
+}
+
+// completionBannerRE is the plugin's success banner, the contract
+// skills/orchestrate/steps/12-wrap.md § Print fixes: the line is exactly
+// "Orchestration complete for <ISSUE-ID>".
+var completionBannerRE = regexp.MustCompile(`^Orchestration complete for`)
+
+// completionBanner answers the banner line of a captured session tail
+// (CDT-690 AC2): the newest tail line that opens with the banner, and false
+// when the tail carries none. The scan is bounded by the tail the capture
+// retains — the agent never reads a transcript — and the issue id the banner
+// names is not compared with the run's ticket: this session printing the banner
+// is the signal, and the run it speaks for is the run this agent supervises.
+func completionBanner(tail []string) (string, bool) {
+	for i := len(tail) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(tail[i]); completionBannerRE.MatchString(line) {
+			return line, true
+		}
+	}
+	return "", false
+}
+
+// workflowEnd reads the two signals that end a Chief-routed workflow
+// (CDT-690 AC1/AC2/AC3) on the supervision poll tick, beside the progress
+// reading: the plugin's success banner in the session's output tail, and the
+// terminal decision-card of the run's ticket. It answers done=true when the
+// supervision ends, with the error the supervision returns.
+//
+// A steerable host does not exit after its turn — Grok idles in ACP stdio mode
+// and omp in RPC mode — so runnerExit never fires for a run that finished.
+// Neither leg is a timeout: each needs a signal the plugin writes, and each
+// journals its row before it touches the process.
+//
+// The guard is runnerExit's guard set. The run must stand running: a stop in
+// flight is the stop verb's close, a terminal run is closed, and a named halt
+// is the close the halt already made — which is what makes AC3 free: a banner
+// that arrives after a halt never completes the run, and run_completed is not
+// even a legal event from a halt. Nothing here runs on a claimed run.
+func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
+	runID string, proc Process) (bool, error) {
+	st, err := m.State(ctx)
+	if err != nil {
+		// A replay failure is not a new failure mode for the run: the next tick
+		// reads the state again, the way the progress reading does.
+		return false, nil
+	}
+	if st.IsTerminal() || st.Status != journal.StatusRunning || pendingEffect(st, EffectStop) {
+		return false, nil
+	}
+	// The halt card is read first, so a run whose session both halted and
+	// printed a banner on the same tick lands on the halt (AC3).
+	if bc, ok := terminalHaltCard(st.Ticket); ok {
+		return true, a.haltWorkflow(ctx, m, token, runID, proc, st.Ticket, bc)
+	}
+	line, ok := completionBanner(a.capturedTail())
+	if !ok {
+		return false, nil
+	}
+	result := map[string]any{"exit_code": 0, "signal": "banner", "matched": line}
+	if err := m.Complete(ctx, a.owner(), token, result, nil); err != nil {
+		// The refusal says the state moved under this supervisor — the stop
+		// verb closed the run, a halt landed, the lease moved. Nothing is
+		// touched: the next tick's guard reads the state and writes nothing,
+		// and a banner the capture still holds is retried.
+		return false, nil
+	}
+	// The record stands; now the host process goes, which is the other half of
+	// AC1. The child's exit lands in runnerExit, and its guard leaves a
+	// completed run alone — this path returns first.
+	a.stopQuiet(proc, DefaultGrace)
+	removeRunFiles(runID)
+	return true, nil
+}
+
+// haltWorkflow lands the run in the named halt halted:workflow_halt
+// (CDT-690 AC3) and stops the host process. The halt row carries the blocking
+// condition the card named, so the board and the page read bc=<n> with the
+// halt.
+//
+// The row lands before the process is touched (AC2), and the machine call
+// presents the live lease token: a refusal means this supervisor is no longer
+// the fenced owner, so it stops nothing — the run's real owner owns its
+// process. That is the deliberate divergence from haltPremise's stop-then-halt
+// order, which stops first because its record was already closed.
+func (a *Agent) haltWorkflow(ctx context.Context, m *run.Machine, token int64,
+	runID string, proc Process, ticket, bc string) error {
+	cause := fmt.Sprintf("the last autopilot card of ticket %s is a halt: bc=%s "+
+		"(terminal autopilot card)", ticket, bc)
+	if err := m.Halt(ctx, a.owner(), token, run.ReasonWorkflowHalt, cause); err != nil {
+		return fmt.Errorf("%w: %s (halt refused: %w)", ErrWorkflowHalt, cause, err)
+	}
+	a.stopQuiet(proc, DefaultGrace)
+	removeRunFiles(runID)
+	return fmt.Errorf("%w: %s", ErrWorkflowHalt, cause)
+}
+
+// autopilotRelPath is the plugin's decision-card ledger directory under $MROOT
+// (SPEC-033 M13). The ledger is plugin-side and skills/autopilot/append-card.sh
+// is its only writer: the agent reads the file and never writes one, the
+// files-and-CLI-calls boundary of docs/adr/0001 § "The narrow-interface
+// boundary", which names this very path among the files the control plane reads.
+const autopilotRelPath = ".claude/autopilot"
+
+// ticketRE is the safe ticket-id shape — the pattern append-card.sh enforces on
+// its own ticket_id argument for the same reason: the id names a file under
+// .claude/autopilot/, so a path separator or a .. segment never reaches one.
+var ticketRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// cardPath is the decision-card ledger of one ticket. The project root is the
+// seam the run's live-process records already use — journal.MROOT, the
+// repository root that anchors every plugin state record (see pidPath) — so the
+// agent reads the ledger of the project the run belongs to and derives no path
+// of its own. The ticket id is untrusted text that names a file, so it carries
+// the same shape guard the card reader applies.
+func cardPath(ticket string) (string, error) {
+	if !ticketRE.MatchString(ticket) {
+		return "", fmt.Errorf("%w: %q must match %s", ErrTicketID, ticket, ticketRE)
+	}
+	mroot, err := journal.MROOT()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(mroot, autopilotRelPath, ticket+".jsonl"), nil
+}
+
+// autopilotCard is the part of a decision-card this reading takes: the verdict
+// and the blocking condition. SPEC-033 M13's frozen key order carries both;
+// every other key is data this package never reads.
+type autopilotCard struct {
+	Decision          string          `json:"decision"`
+	BlockingCondition json.RawMessage `json:"blocking_condition"`
+}
+
+// cardDecisionHalt is the card verdict that ends a run — SPEC-033 M6's guard
+// outcome, written by the plugin's writer as decision "halt".
+const cardDecisionHalt = "halt"
+
+// terminalHaltCard reports whether the last card of one ticket's ledger is a
+// halt at a named blocking condition, and names the condition as BC<n>
+// (CDT-690 AC3).
+//
+// The ledger is the plugin's record: no file, no verdict. A run whose ticket is
+// empty, unreadable, malformed as a whole, or outside the safe ticket shape
+// halts on nothing, and a corrupt line is skipped rather than fatal
+// (control-plane/chief/halts.go's torn-last-line rule) — the last card is the
+// last card that parsed. That same rule is what makes a superseded halt
+// harmless: an appeal, a reroute, or any later card is the last card, so the
+// run keeps running.
+func terminalHaltCard(ticket string) (string, bool) {
+	if ticket == "" || !ticketRE.MatchString(ticket) {
+		return "", false
+	}
+	path, err := cardPath(ticket)
+	if err != nil {
+		return "", false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	var last *autopilotCard
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var card autopilotCard
+		if json.Unmarshal([]byte(line), &card) != nil {
+			continue
+		}
+		last = &card
+	}
+	if last == nil || last.Decision != cardDecisionHalt {
+		return "", false
+	}
+	return blockingConditionLabel(last.BlockingCondition)
+}
+
+// blockingConditionLabel names a card's blocking condition as BC<n>. The card
+// writer emits the number (append-card.sh: literal null or a single digit
+// 1..8); the "BC7" and "7" spellings are accepted beside it so a hand-written
+// ledger names the same condition. The closed set is lifecycle.GuardBCs, which
+// this package borrows and never copies. A null, absent, zero, or out-of-range
+// value is not a blocking condition: a halt card that names no condition is not
+// the signal this leg reads.
+func blockingConditionLabel(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	digits := ""
+	if n, err := strconv.Atoi(strings.Trim(string(raw), `"`)); err == nil {
+		digits = strconv.Itoa(n)
+	} else {
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return "", false
+		}
+		s = strings.ToUpper(strings.TrimSpace(s))
+		digits = strings.TrimPrefix(s, "BC")
+	}
+	for _, bc := range lifecycle.GuardBCs {
+		if digits == strings.TrimPrefix(bc, "BC") {
+			return bc, true
+		}
+	}
+	return "", false
 }
 
 // runnerExit is the terminal step: the host CLI exited on its own. A clean

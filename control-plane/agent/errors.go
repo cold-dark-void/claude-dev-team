@@ -77,4 +77,17 @@ var (
 	// run lands in the named halt halted:premise_undelivered; the error names
 	// the cause. A start that carries no premise never raises it.
 	ErrPremiseUndelivered = errors.New("agent: the run premise was never delivered to the session")
+
+	// ErrWorkflowHalt ends a supervision whose own workflow ended in a
+	// decision-card halt (CDT-690 AC3): the last card of the run's ticket
+	// ledger carries decision "halt" with a blocking condition. The run lands
+	// in the named halt halted:workflow_halt and the host process stops; the
+	// error names the condition. A run whose ticket carries no such card never
+	// raises it.
+	ErrWorkflowHalt = errors.New("agent: the run workflow halted on its decision-card")
+
+	// ErrTicketID refuses a ticket id that is not a safe file name. The id
+	// names the ticket's decision-card ledger under .claude/autopilot/
+	// (CDT-690 AC3), so a path separator or a ".." segment never reaches a path.
+	ErrTicketID = errors.New("agent: ticket id is not a safe file name")
 )

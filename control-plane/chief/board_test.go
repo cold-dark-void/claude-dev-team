@@ -221,11 +221,11 @@ func TestGraphEndpointServesTheLifecycleJSON(t *testing.T) {
 			states++
 		}
 	}
-	// 11 run-states: claimed, running, the seven named halts (incl.
-	// handshake_failed, CDT-679, and premise_undelivered, CDT-671), completed,
-	// failed.
-	if phases != 7 || states != 11 {
-		t.Errorf("vertices = %d phases, %d states, want 7 and 11", phases, states)
+	// 12 run-states: claimed, running, the eight named halts (incl.
+	// handshake_failed, CDT-679, premise_undelivered, CDT-671, and
+	// workflow_halt, CDT-690), completed, failed.
+	if phases != 7 || states != 12 {
+		t.Errorf("vertices = %d phases, %d states, want 7 and 12", phases, states)
 	}
 }
 

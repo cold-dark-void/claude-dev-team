@@ -111,6 +111,18 @@ func (n Native) CapturedOutputTS() string {
 	return src.LastOutputTS()
 }
 
+// CapturedSessionTail reports the session-text tail the runner's stdout sink
+// holds (CDT-690 AC2): the completed lines of the session's visible text, read
+// through BannerSource. A nil sink, io.Discard, and any plain writer carry no
+// capture and report nil — no tail, never a guess.
+func (n Native) CapturedSessionTail() []string {
+	src, ok := n.Stdout.(BannerSource)
+	if !ok {
+		return nil
+	}
+	return src.SessionTail()
+}
+
 // Start spawns spec.Command as a child process of this agent. The child
 // inherits the agent's environment — its logins, its PATH, its credential
 // files (docs/internal/control-plane/credentials.md § AC-9 native rows).

@@ -170,6 +170,11 @@ func StallLimitSeconds(model string, getenv func(string) string) (int64, string,
 //
 //	travels with the spawn, so the next start can deliver it; the scan never
 //	re-spawns a silent host on its own
+//
+// workflow_halt no budget (CDT-690 AC3): the run's own workflow ended in a
+//
+//	decision-card halt at a blocking condition. The verdict is the plugin's, so
+//	no re-spawn answers it — the ticket needs the operator's decision.
 var RetryBudgets = map[string]int{
 	"stalled":             2,
 	"lease_lost":          1,
@@ -178,6 +183,7 @@ var RetryBudgets = map[string]int{
 	"operator_halt":       0,
 	"handshake_failed":    1,
 	"premise_undelivered": 1,
+	"workflow_halt":       0,
 }
 
 // RetryBudget returns the budget for a named halt reason.

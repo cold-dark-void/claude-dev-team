@@ -308,6 +308,13 @@ const (
 	// ends is the ride-on (SPEC-044 CDT-671 AC1). The takeover does not select
 	// it — a silent host re-spawns on the operator's resume, not on a scan.
 	ReasonPremiseUndelivered = "premise_undelivered"
+	// ReasonWorkflowHalt is the named halt of a session whose own workflow
+	// ended in a halt: the last decision-card of the run's ticket ledger
+	// carries decision "halt" with a blocking condition (SPEC-033 M6/M13, read
+	// by control-plane/agent for CDT-690 AC3). It names the workflow's verdict,
+	// not a transport fault, so the takeover never re-spawns it and its budget
+	// is 0 — the ticket needs a decision, not another attempt.
+	ReasonWorkflowHalt = "workflow_halt"
 )
 
 // errNotStalled cancels a watchdog halt inside the transaction. It is not a

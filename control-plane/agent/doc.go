@@ -64,6 +64,13 @@
 // journal (journal.Replay). The agent supervises the runner process it
 // spawned: a clean exit completes the run, a failing exit fails it with a
 // named reason, and the operator's stop lands the run in halted:operator_halt.
+// A steerable host (Grok over ACP stdio, omp over RPC) stays alive after its
+// turn, so the poll tick reads the workflow's own end signals as well
+// (CDT-690): the plugin's "Orchestration complete for <ISSUE-ID>" banner in the
+// captured session text completes the run and names the banner, and a ticket
+// ledger whose last decision-card is a halt lands the run in
+// halted:workflow_halt. Both journal their row before they stop the host
+// process, and neither is a timeout.
 // A cancelled supervision context is a quiet shutdown (SPEC-044 M8): the
 // runner child stops, the pidfile and the lease row stay, and no halt row is
 // written, because halted:operator_halt belongs to the stop verb alone.

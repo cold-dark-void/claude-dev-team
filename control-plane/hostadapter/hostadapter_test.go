@@ -1404,3 +1404,254 @@ func effectRow(t *testing.T, eng *journal.Engine, runID, key string) journal.Rec
 	t.Fatalf("run %s carries no effect keyed %s", runID, key)
 	return journal.RecordedEffect{}
 }
+
+// ---------------------------------------------------------------------------
+// SPEC-044 CDT-690 AC2 — the capture retains the session's visible text
+// ---------------------------------------------------------------------------
+
+// The session banner is the line the node agent scans this tail for
+// (skills/orchestrate/steps/12-wrap.md § Print).
+const sessionBanner = "Orchestration complete for CDT-690"
+
+// writeLines feeds a capture a stream the way a runner drain does: every line
+// carries its own newline.
+func writeLines(t *testing.T, cap *Capture, lines ...string) {
+	t.Helper()
+	for _, l := range lines {
+		if _, err := io.WriteString(cap, l+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// acpChunkFrame is one Grok ACP agent_message_chunk notification carrying text
+// — the frame of probe P-GK-ACP-1's session stream. The text is marshalled, so
+// a payload quote or newline cannot break the frame.
+func acpChunkFrame(text string) string {
+	raw, err := json.Marshal(text)
+	if err != nil {
+		panic("marshal a chunk: " + err.Error())
+	}
+	return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":` +
+		`"01a20e68-d7e1-7bc0-9eb8-915deef0e64b","update":{"sessionUpdate":` +
+		`"agent_message_chunk","content":{"type":"text","text":` + string(raw) + `}}}}`
+}
+
+// acpUpdateFrame is a Grok ACP session/update notification of another kind:
+// it carries no message text.
+func acpUpdateFrame(kind string) string {
+	return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":` +
+		`"01a20e68-d7e1-7bc0-9eb8-915deef0e64b","update":{"sessionUpdate":"` + kind + `"}}}`
+}
+
+// ompDeltaFrame is one omp streamed text_delta event (matrix (b) P-OMP-C-B).
+func ompDeltaFrame(text string) string {
+	raw, err := json.Marshal(text)
+	if err != nil {
+		panic("marshal a delta: " + err.Error())
+	}
+	return `{"type":"message_update","assistantMessageEvent":{"type":"text_delta",` +
+		`"contentIndex":0,"delta":` + string(raw) + `}}`
+}
+
+// acpSessionNewResponse is the ACP frame that opens the session (probe
+// P-GK-ACP-1: the session/new answer, request id 1).
+const acpSessionNewResponse = `{"jsonrpc":"2.0","id":1,"result":{"sessionId":` +
+	`"01a20e68-d7e1-7bc0-9eb8-915deef0e64b","models":{"currentModelId":"sonnet"}}}`
+
+// AC2: each host's session text comes out of its own frame shape, the streamed
+// chunks are joined into lines, and a frame that carries no session text
+// contributes nothing. This tail is what the node agent scans for the
+// workflow's banner — the decode is the capture's, never the agent's.
+func TestCaptureKeepsTheSessionTextTailPerHost(t *testing.T) {
+	cases := []struct {
+		name  string
+		host  Host
+		lines []string
+		want  []string
+	}{
+		{
+			"grok ACP chunks join into lines, other updates are silent",
+			HostGrok,
+			[]string{
+				acpSessionNewResponse,
+				acpUpdateFrame("agent_thought_chunk"),
+				acpChunkFrame("Working on "),
+				acpChunkFrame("CDT-690.\n"),
+				acpChunkFrame(sessionBanner + "\n"),
+				acpChunkFrame("Timeline:\n"),
+				acpUpdateFrame("tool_call"),
+			},
+			[]string{"Working on CDT-690.", sessionBanner, "Timeline:"},
+		},
+		{
+			"grok ACP: a chunk spells a line across frames",
+			HostGrok,
+			[]string{acpChunkFrame("Orches"), acpChunkFrame("tration complete "),
+				acpChunkFrame("for CDT-690\n")},
+			[]string{sessionBanner},
+		},
+		{
+			"grok ACP: a non-frame line is not session text",
+			HostGrok,
+			[]string{acpChunkFrame("hello\n"), "grok: warning: legacy flag"},
+			[]string{"hello"},
+		},
+		{
+			"grok headless json result is not session text",
+			HostGrok,
+			[]string{`{"sessionId":"01a1dddd-7681-7242-961b-303ae89a105a",` +
+				`"stopReason":"end_turn","text":"OK","isError":null}`},
+			nil,
+		},
+		{
+			"omp deltas are the text; the repeat frame and the session frame are silent",
+			HostOmp,
+			[]string{
+				`{"type":"session","version":3,"id":"01a1ddda-7a27-760e-bd6c-a123b85f0b5e",` +
+					`"timestamp":"2026-11-15T06:17:25.287Z","cwd":"/tmp/omp-probe-627"}`,
+				ompDeltaFrame("PONG\n"),
+				`{"type":"message_end","assistantMessageEvent":{"type":"message_end",` +
+					`"text":"PONG\n"}}`,
+				ompDeltaFrame(sessionBanner + "\n"),
+				`{"id":"p1","type":"response","command":"steer","success":true}`,
+			},
+			[]string{"PONG", sessionBanner},
+		},
+		{
+			"claude code stream-json assistant message, content blocks joined",
+			HostClaudeCode,
+			[]string{
+				`{"type":"system","subtype":"init","cwd":"/tmp/x",` +
+					`"session_id":"462ad42c-1750-4324-9bfa-15e5fcc3dc0f","tools":["Task"]}`,
+				`{"type":"assistant","message":{"content":[{"type":"text","text":"First.\n"},` +
+					`{"type":"tool_use","id":"t1","name":"Bash","input":{}},` +
+					`{"type":"text","text":"` + sessionBanner + `\n"}]}}`,
+				`{"type":"result","session_id":"462ad42c-1750-4324-9bfa-15e5fcc3dc0f"}`,
+			},
+			[]string{"First.", sessionBanner},
+		},
+		{
+			"mini-swe names no framing, so its lines are the session text",
+			HostMiniSwe,
+			[]string{"$ ls", sessionBanner},
+			[]string{"$ ls", sessionBanner},
+		},
+		{
+			"a host outside the closed host set streams plain text too",
+			Host("no-such-host"),
+			[]string{sessionBanner},
+			[]string{sessionBanner},
+		},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			cap := NewCapture(tc.host)
+			writeLines(t, cap, tc.lines...)
+			got := cap.SessionTail()
+			if len(got) != len(tc.want) {
+				t.Fatalf("SessionTail = %q, want %q", got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("SessionTail = %q, want %q", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// AC2: the scan is bounded. The capture keeps the newest sessionTailLines
+// lines and drops the oldest, so a long session costs a fixed window.
+func TestCaptureTailKeepsTheNewestLines(t *testing.T) {
+	cap := NewCapture(HostMiniSwe)
+	total := sessionTailLines + 72
+	for i := 1; i <= total; i++ {
+		writeLines(t, cap, fmt.Sprintf("line %d", i))
+	}
+	got := cap.SessionTail()
+	if len(got) != sessionTailLines {
+		t.Fatalf("tail length = %d, want the bound %d", len(got), sessionTailLines)
+	}
+	if want := fmt.Sprintf("line %d", total-sessionTailLines+1); got[0] != want {
+		t.Errorf("oldest retained line = %q, want %q", got[0], want)
+	}
+	if want := fmt.Sprintf("line %d", total); got[len(got)-1] != want {
+		t.Errorf("newest line = %q, want %q", got[len(got)-1], want)
+	}
+}
+
+// The tail carries completed lines only: text that has not reached a line end
+// is still growing. Decoded text that never ends a line is capped at
+// sessionTailBytes, keeping the newest bytes — a chattering session cannot grow
+// the retained text without bound.
+func TestCaptureTailHoldsNoUnfinishedLine(t *testing.T) {
+	cap := NewCapture(HostGrok)
+	if _, err := io.WriteString(cap, acpChunkFrame(sessionBanner)); err != nil {
+		t.Fatal(err)
+	}
+	if got := cap.SessionTail(); len(got) != 0 {
+		t.Errorf("SessionTail = %q, want none — the line has no end yet", got)
+	}
+
+	chunk := acpChunkFrame(strings.Repeat("x", 4<<10))
+	for i := 0; i < 20; i++ { // 80 KiB of session text, no line end
+		if _, err := io.WriteString(cap, chunk+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := io.WriteString(cap, acpChunkFrame("\ny")+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	got := cap.SessionTail()
+	if len(got) != 1 {
+		t.Fatalf("SessionTail = %d lines, want the one completed line", len(got))
+	}
+	if len(got[0]) != sessionTailBytes {
+		t.Errorf("completed line length = %d, want the newest %d bytes",
+			len(got[0]), sessionTailBytes)
+	}
+	// The text after the cap point is what survives. The cap falls inside a
+	// word, so the line it cut keeps the tail of the next one — "yz", not "z".
+	writeLines(t, cap, acpChunkFrame("z\n"))
+	if again := cap.SessionTail(); len(again) != 2 || again[1] != "yz" {
+		t.Errorf("SessionTail = %d lines ending %q, want 2 lines ending in yz",
+			len(again), again[max(0, len(again)-1)])
+	}
+}
+
+// The tail reading is a copy: a caller cannot grow or reorder the capture's
+// buffer through it.
+func TestCaptureTailReturnsACopy(t *testing.T) {
+	cap := NewCapture(HostMiniSwe)
+	writeLines(t, cap, "one", "two")
+	got := cap.SessionTail()
+	got[0] = "tampered"
+	if again := cap.SessionTail(); again[0] != "one" {
+		t.Errorf("SessionTail after the caller wrote to it = %q, want %q", again, "one")
+	}
+}
+
+// AC2: the tail rides beside the session id and the handshake refusal on the
+// same stream — reading the text never costs a transport reading.
+func TestCaptureTailCoexistsWithTheTransportReadings(t *testing.T) {
+	cap := NewCapture(HostGrok)
+	writeLines(t, cap,
+		`{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{}}}`,
+		acpSessionNewResponse,
+		acpChunkFrame(sessionBanner+"\n"),
+	)
+	if got := cap.SessionID(); got != "01a20e68-d7e1-7bc0-9eb8-915deef0e64b" {
+		t.Errorf("SessionID = %q, want the id the session/new response names", got)
+	}
+	if got := cap.HandshakeError(); got != "" {
+		t.Errorf("HandshakeError = %q, want none", got)
+	}
+	if got := cap.SessionTail(); len(got) != 1 || got[0] != sessionBanner {
+		t.Errorf("SessionTail = %q, want the banner line", got)
+	}
+	if _, err := journal.ParseTS(cap.LastOutputTS()); err != nil {
+		t.Errorf("LastOutputTS = %q: %v", cap.LastOutputTS(), err)
+	}
+}

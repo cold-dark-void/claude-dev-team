@@ -165,10 +165,20 @@
       "notes": "The start carried a work premise and its session never took it: the bounded session wait expired after agent.start with no delivered agent.premise row (CDT-671 AC1). The closed undelivered pair stays the record. The takeover never selects this state, so the resume and retry verbs are the way back."
     },
     {
+      "id": "halted:workflow_halt",
+      "kind": "run-state",
+      "label": "Halted: workflow halt",
+      "order": 20,
+      "terminal": false,
+      "defined_at": "control-plane/journal/state.go:31",
+      "source": "control-plane/agent/agent.go:1022",
+      "notes": "The run's own workflow ended in a decision-card halt: the last card of the ticket ledger carries decision \"halt\" with a blocking condition (SPEC-033 M6/M13, CDT-690 AC3). The halt detail names the condition as bc=<n>. The verdict is the plugin's, so the takeover never re-spawns it and the budget is 0 — the ticket needs the operator's decision."
+    },
+    {
       "id": "completed",
       "kind": "run-state",
       "label": "Completed",
-      "order": 20,
+      "order": 21,
       "terminal": true,
       "defined_at": "control-plane/journal/state.go:17",
       "source": "control-plane/journal/event.go:25",
@@ -178,7 +188,7 @@
       "id": "failed",
       "kind": "run-state",
       "label": "Failed",
-      "order": 21,
+      "order": 22,
       "terminal": true,
       "defined_at": "control-plane/journal/state.go:18",
       "source": "control-plane/journal/event.go:26",
@@ -764,6 +774,19 @@
       "defined_at": "control-plane/journal/replay.go:338",
       "source": "control-plane/agent/agent.go:828",
       "notes": "The node agent names the halt when the bounded session wait closes the premise pair undelivered (SPEC-044 CDT-671 AC1). A start with no premise journals no pair and never reaches this edge."
+    },
+    {
+      "id": "running-halted-workflow_halt",
+      "from": "running",
+      "to": "halted:workflow_halt",
+      "event": "run_halted",
+      "kind": "transition",
+      "gate": "",
+      "label": "Workflow halt",
+      "guards": [],
+      "defined_at": "control-plane/journal/replay.go:383",
+      "source": "control-plane/agent/agent.go:1022",
+      "notes": "The node agent names the halt when the last decision-card of the run's ticket ledger is a halt at a blocking condition (SPEC-033 M6, CDT-690 AC3). The card's writer is the plugin's; the agent reads the ledger and never writes one (docs/adr/0001 § the narrow-interface boundary)."
     }
   ],
   "kill_test_boundaries": [

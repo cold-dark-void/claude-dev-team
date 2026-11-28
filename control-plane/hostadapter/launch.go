@@ -46,6 +46,13 @@ type spec struct {
 	// opens its session on its own transport — Claude Code, omp, and
 	// mini-swe name no handshake.
 	HandshakeFrames func(cwd string) []string
+
+	// SessionTextFromLine extracts the session's visible text out of one
+	// output line — the host's streaming-text frame, the matrix (b) row's
+	// source. A chunk is a token, so the capture joins the pieces back into
+	// lines (CDT-690 AC2). nil means the host's stream carries no framing to
+	// decode: its lines are the session's text.
+	SessionTextFromLine func(line string) string
 }
 
 // The ACP request ids of the client handshake, pinned to the recorded probe
@@ -175,6 +182,121 @@ func ompSteerFrame(_, message string, _ int) string {
 	return omniJSON("type", "steer", "message", message)
 }
 
+// contentText reads the text out of one content value of the stream-json and
+// ACP frame shapes: a single content block ({"type":"text","text":"…"}), an
+// array of such blocks, or nothing at all. A non-text block (a tool call, an
+// image) carries no session text and contributes nothing.
+func contentText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var block struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &block) == nil {
+		if block.Type == "text" {
+			return block.Text
+		}
+		return ""
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, blk := range blocks {
+		if blk.Type == "text" {
+			b.WriteString(blk.Text)
+		}
+	}
+	return b.String()
+}
+
+// acpMessageText is Grok's session-text source on the ACP transport (matrix (b):
+// `grok agent stdio` streams session/update, and the Steer probe record shows
+// the reply arriving as agent_message_chunk pieces — "STEP" + "-" + "DONE").
+// The text of one chunk is a token, so the capture joins the chunks back into
+// lines. A tool_call update, a thought chunk, and any frame that is not an
+// agent-message chunk carry no session text: the banner the plugin prints is
+// the assistant's reply, never a tool transcript.
+func acpMessageText(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return ""
+	}
+	var frame struct {
+		Method string `json:"method"`
+		Params struct {
+			Update struct {
+				SessionUpdate string          `json:"sessionUpdate"`
+				Content       json.RawMessage `json:"content"`
+			} `json:"update"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return ""
+	}
+	if frame.Method != "session/update" ||
+		frame.Params.Update.SessionUpdate != "agent_message_chunk" {
+		return ""
+	}
+	return contentText(frame.Params.Update.Content)
+}
+
+// ompTextDelta is omp's session-text source: the delta of one streamed
+// text_delta event (matrix (b) P-OMP-C-B: `--mode json` streamed
+// {"type":"message_update","assistantMessageEvent":{"type":"text_delta",
+// "delta":"PONG"}}; `--mode rpc` carries the same events on its JSONL stream).
+// The message_end frame repeats the finished text, so reading only the deltas
+// keeps one copy of every line in the tail.
+func ompTextDelta(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return ""
+	}
+	var frame struct {
+		Type                  string `json:"type"`
+		AssistantMessageEvent struct {
+			Type  string `json:"type"`
+			Delta string `json:"delta"`
+		} `json:"assistantMessageEvent"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return ""
+	}
+	if frame.Type != "message_update" ||
+		frame.AssistantMessageEvent.Type != "text_delta" {
+		return ""
+	}
+	return frame.AssistantMessageEvent.Delta
+}
+
+// streamJSONAssistantText is Claude Code's session-text source on the
+// stream-json route (matrix (b) P-CC-B): the text blocks of one assistant
+// message event, the same content shape the route's user frame carries
+// (matrix § Claude Code AC-1: {"type":"user","message":{"content":[{"type":
+// "text","text":"…"}]}}).
+func streamJSONAssistantText(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return ""
+	}
+	var frame struct {
+		Type    string `json:"type"`
+		Message struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil || frame.Type != "assistant" {
+		return ""
+	}
+	return contentText(frame.Message.Content)
+}
+
 // frameIgnoresSession adapts a frame builder whose frame names no session to
 // the premise contract: it renders on the first tick.
 func frameIgnoresSession(build func(sessionID, message string, seq int) string) func(string, string, int) (string, bool) {
@@ -221,6 +343,9 @@ var specs = map[Host]spec{
 		},
 		SteerFrame:   streamJSONUserFrame,
 		PremiseFrame: frameIgnoresSession(streamJSONUserFrame),
+		// The stream-json assistant message is the session's printed text —
+		// the route the plugin's banner lands in (CDT-690 AC2).
+		SessionTextFromLine: streamJSONAssistantText,
 	},
 
 	// Grok 1.0.92 — ACP transport (`grok agent --always-approve stdio`) is the
@@ -258,6 +383,9 @@ var specs = map[Host]spec{
 		// ACP is client-driven: these three frames open the session whose
 		// id the capture reads and the premise names (CDT-679 AC1).
 		HandshakeFrames: grokHandshakeFrames,
+		// The agent_message_chunk stream is the session's printed text, the
+		// surface the plugin's banner is written on (CDT-690 AC2).
+		SessionTextFromLine: acpMessageText,
 	},
 
 	// omp — RPC mode is the steerable route (P-OMP-C-C: the
@@ -277,6 +405,9 @@ var specs = map[Host]spec{
 		},
 		SteerFrame:   ompSteerFrame,
 		PremiseFrame: frameIgnoresSession(ompSteerFrame),
+		// The streamed text_delta events are the session's printed text on the
+		// RPC route the launch rides (CDT-690 AC2).
+		SessionTextFromLine: ompTextDelta,
 	},
 
 	// mini-swe — documentation-only host: no streaming route, no resume

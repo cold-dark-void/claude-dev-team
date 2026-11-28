@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -2160,5 +2161,724 @@ func TestRunnerExitAfterOperatorHaltLeavesTheHalt(t *testing.T) {
 	}
 	if _, err := os.Stat(pidPath(runID)); !os.IsNotExist(err) {
 		t.Errorf("pidfile stat err = %v, want not exist", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// SPEC-044 CDT-690 — a Chief run closes when its own workflow ends
+// ---------------------------------------------------------------------------
+
+// sessionBanner is the plugin's success banner
+// (skills/orchestrate/steps/12-wrap.md § Print) as one session line.
+const sessionBanner = "Orchestration complete for CDT-690"
+
+// tailCapture is the test shape of hostadapter.Capture for the two steerable
+// transports: it decodes the session's visible text out of the host's frames
+// and keeps the completed lines, so it satisfies BannerSource the way the real
+// capture does. The real parser lives in control-plane/hostadapter and the
+// agent asks for the reading — it never parses host output itself.
+// COPY-ACCEPTED: divergence-expected — hostadapter imports this package, so the
+// real capture cannot be imported here. It reads the same frame fields as
+// hostadapter.Capture and keeps the same tail bound.
+type tailCapture struct {
+	mu      sync.Mutex
+	decode  func(line string) string
+	line    []byte
+	pending []byte
+	lines   []string
+}
+
+func (c *tailCapture) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, b := range p {
+		if b == '\n' {
+			c.consumeLine()
+			continue
+		}
+		c.line = append(c.line, b)
+	}
+	return len(p), nil
+}
+
+func (c *tailCapture) consumeLine() {
+	if len(c.line) > 0 {
+		c.appendText(c.decode(strings.TrimSpace(string(c.line))))
+	}
+	c.line = c.line[:0]
+}
+
+// appendText joins streamed chunks and keeps the lines they complete, newest
+// sessionTailLimit lines only — the bound the node agent's scan is capped to.
+func (c *tailCapture) appendText(s string) {
+	if s == "" {
+		return
+	}
+	c.pending = append(c.pending, s...)
+	for {
+		i := bytes.IndexByte(c.pending, '\n')
+		if i < 0 {
+			break
+		}
+		line := strings.TrimSpace(string(c.pending[:i]))
+		c.pending = append(c.pending[:0], c.pending[i+1:]...)
+		if line == "" {
+			continue
+		}
+		c.lines = append(c.lines, line)
+		if n := len(c.lines); n > sessionTailLimit {
+			c.lines = append(c.lines[:0], c.lines[n-sessionTailLimit:]...)
+		}
+	}
+}
+
+func (c *tailCapture) SessionTail() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.lines) == 0 {
+		return nil
+	}
+	return append([]string(nil), c.lines...)
+}
+
+// sessionTailLimit is the capture's own tail bound, restated for the local copy
+// (control-plane/hostadapter/capture.go § sessionTailLines).
+const sessionTailLimit = 128
+
+// acpChunkText reads the message text of one Grok ACP agent_message_chunk
+// notification. COPY-ACCEPTED: divergence-expected — the same frame fields as
+// hostadapter.acpMessageText, which owns the decoder.
+func acpChunkText(line string) string {
+	if line == "" || line[0] != '{' {
+		return ""
+	}
+	var frame struct {
+		Method string `json:"method"`
+		Params struct {
+			Update struct {
+				SessionUpdate string `json:"sessionUpdate"`
+				Content       struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"update"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(line), &frame) != nil {
+		return ""
+	}
+	if frame.Method != "session/update" ||
+		frame.Params.Update.SessionUpdate != "agent_message_chunk" ||
+		frame.Params.Update.Content.Type != "text" {
+		return ""
+	}
+	return frame.Params.Update.Content.Text
+}
+
+// ompDeltaText reads the delta of one omp streamed text_delta event.
+// COPY-ACCEPTED: divergence-expected — the same frame fields as
+// hostadapter.ompTextDelta, which owns the decoder.
+func ompDeltaText(line string) string {
+	if line == "" || line[0] != '{' {
+		return ""
+	}
+	var frame struct {
+		Type                  string `json:"type"`
+		AssistantMessageEvent struct {
+			Type  string `json:"type"`
+			Delta string `json:"delta"`
+		} `json:"assistantMessageEvent"`
+	}
+	if json.Unmarshal([]byte(line), &frame) != nil {
+		return ""
+	}
+	if frame.Type != "message_update" || frame.AssistantMessageEvent.Type != "text_delta" {
+		return ""
+	}
+	return frame.AssistantMessageEvent.Delta
+}
+
+// marshalText JSON-encodes session text so a payload quote can never break a
+// frame. Text is a plain string, so the encode cannot fail.
+func marshalText(text string) string {
+	raw, err := json.Marshal(text)
+	if err != nil {
+		panic("marshal session text: " + err.Error())
+	}
+	return string(raw)
+}
+
+// grokACPFrame is one Grok ACP session/update notification carrying text —
+// the transport shape of probe P-GK-ACP-1's stream (ACP stdio).
+func grokACPFrame(text string) string {
+	return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":` +
+		`"01a20e68-d7e1-7bc0-9eb8-915deef0e64b","update":{"sessionUpdate":` +
+		`"agent_message_chunk","content":{"type":"text","text":` + marshalText(text) + `}}}}`
+}
+
+// ompRPCFrame is one omp streamed text_delta event — the transport shape of
+// matrix (b) P-OMP-C-B (RPC JSONL).
+func ompRPCFrame(text string) string {
+	return `{"type":"message_update","assistantMessageEvent":{"type":"text_delta",` +
+		`"contentIndex":0,"delta":` + marshalText(text) + `}}`
+}
+
+// frameScript is the fake host CLI: it prints the frames on stdout, one per
+// line, and then idles. A steerable host does exactly this — it never exits
+// after its turn (CDT-690), so only the agent's stop ends the child.
+//
+// The frames travel as single-quoted printf arguments: they are untrusted-shaped
+// data, never part of the command word, and the test frames carry no quote.
+func frameScript(frames ...string) string {
+	args := make([]string, len(frames))
+	for i, f := range frames {
+		if strings.ContainsRune(f, '\'') {
+			panic("a frame script argument carries a single quote")
+		}
+		args[i] = "'" + f + "'"
+	}
+	return "printf '%s\\n' " + strings.Join(args, " ") + "; sleep 30"
+}
+
+// payloadOfKind is the payload of the run's last row of one kind.
+func payloadOfKind(t *testing.T, eng *journal.Engine, runID string, kind journal.Kind) json.RawMessage {
+	t.Helper()
+	rows, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last json.RawMessage
+	found := false
+	for _, r := range rows {
+		if r.Kind == kind {
+			last, found = r.Payload, true
+		}
+	}
+	if !found {
+		t.Fatalf("run %s carries no %s row", runID, kind)
+	}
+	return last
+}
+
+// spawnedPID is the runner pid the run's closed spawn outcome records. The
+// journal is the record to read after the run closed: the pidfile is one of the
+// run files the close removes.
+func spawnedPID(t *testing.T, eng *journal.Engine, runID string) int {
+	t.Helper()
+	pid := 0
+	for _, e := range state(t, eng, runID).Effects {
+		if e.Effect != EffectStart || e.Outcome == nil {
+			continue
+		}
+		var rec struct {
+			PID int `json:"pid"`
+		}
+		if json.Unmarshal(e.Outcome, &rec) != nil {
+			t.Fatalf("spawn outcome %s does not parse", e.Outcome)
+		}
+		if rec.PID > 0 {
+			pid = rec.PID
+		}
+	}
+	if pid == 0 {
+		t.Fatalf("run %s records no spawned pid", runID)
+	}
+	return pid
+}
+
+// assertRunFilesGone is the close's file trail: the handover record and the
+// steer file both leave with the run.
+func assertRunFilesGone(t *testing.T, runID string) {
+	t.Helper()
+	if rec, err := readPIDFile(runID); err != nil || rec.RunnerPID != 0 {
+		t.Errorf("pidfile survived the close: %+v (err %v)", rec, err)
+	}
+	if _, err := os.Stat(steerPath(runID)); !os.IsNotExist(err) {
+		t.Errorf("steer file stat err = %v, want not exist", err)
+	}
+}
+
+// cardFixture is one decision-card of the frozen SPEC-033 M13 key order, the
+// shape skills/autopilot/append-card.sh writes. json.Marshal emits struct fields
+// in declaration order, so the marshalled line carries that order.
+type cardFixture struct {
+	SchemaVersion int             `json:"schema_version"`
+	Type          string          `json:"type"`
+	TS            string          `json:"ts"`
+	RunID         string          `json:"run_id"`
+	Workflow      string          `json:"workflow"`
+	TicketID      string          `json:"ticket_id"`
+	Gate          string          `json:"gate"`
+	Decision      string          `json:"decision"`
+	DecidedBy     string          `json:"decided_by"`
+	Bump          json.RawMessage `json:"bump"`
+	Confidence    int             `json:"confidence"`
+	// BlockingCondition is the card's own spelling: a number, null, or a string.
+	BlockingCondition json.RawMessage `json:"blocking_condition"`
+	CouncilTier       json.RawMessage `json:"council_tier"`
+	GradingReason     json.RawMessage `json:"grading_reason"`
+	MaxLOC            json.RawMessage `json:"max_loc"`
+	Rationale         string          `json:"rationale"`
+	Budget            cardBudget      `json:"budget"`
+	Actor             string          `json:"actor"`
+	Advisor           json.RawMessage `json:"advisor"`
+}
+
+// cardBudget is the card's nested budget block. The reading never takes these
+// keys, so they carry their card spellings.
+type cardBudget struct {
+	Iteration     json.RawMessage `json:"iteration"`
+	IterationCap  json.RawMessage `json:"iteration_cap"`
+	WallClockS    json.RawMessage `json:"wall_clock_s"`
+	WallClockCapS json.RawMessage `json:"wall_clock_cap_s"`
+	Tier          json.RawMessage `json:"tier"`
+	Source        json.RawMessage `json:"source"`
+	Signals       json.RawMessage `json:"signals"`
+}
+
+// cardLine is one card line as the ledger carries it, newline-terminated.
+// bcRaw is the blocking_condition value in its raw JSON spelling.
+func cardLine(t *testing.T, ticket, decision, bcRaw string, confidence int) string {
+	t.Helper()
+	card := cardFixture{
+		SchemaVersion:     1,
+		Type:              "autopilot_decision",
+		TS:                "2026-11-28T09:00:00Z",
+		RunID:             "CDT-690",
+		Workflow:          "orchestrate",
+		TicketID:          ticket,
+		Gate:              "ship-choice",
+		Decision:          decision,
+		DecidedBy:         "autopilot",
+		Bump:              json.RawMessage("null"),
+		Confidence:        confidence,
+		BlockingCondition: json.RawMessage(bcRaw),
+		CouncilTier:       json.RawMessage("null"),
+		GradingReason:     json.RawMessage("null"),
+		MaxLOC:            json.RawMessage("null"),
+		Rationale:         "the ship gate is blocked",
+		Budget: cardBudget{
+			Iteration:     json.RawMessage("3"),
+			IterationCap:  json.RawMessage("null"),
+			WallClockS:    json.RawMessage("1800"),
+			WallClockCapS: json.RawMessage("null"),
+			Tier:          json.RawMessage("null"),
+			Source:        json.RawMessage("null"),
+			Signals:       json.RawMessage("null"),
+		},
+		Actor:   "autopilot",
+		Advisor: json.RawMessage("null"),
+	}
+	raw, err := json.Marshal(card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw) + "\n"
+}
+
+// writeCards lays down one ticket's decision-card ledger under the test's
+// $MROOT and returns its bytes.
+func writeCards(t *testing.T, ticket string, cards ...string) []byte {
+	t.Helper()
+	mroot, err := journal.MROOT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(mroot, ".claude", "autopilot")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Join(cards, "")
+	if err := os.WriteFile(filepath.Join(dir, ticket+".jsonl"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return []byte(body)
+}
+
+// readCards is the ledger's current bytes — the file the node agent must leave
+// untouched.
+func readCards(t *testing.T, ticket string) []byte {
+	t.Helper()
+	mroot, err := journal.MROOT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(mroot, ".claude", "autopilot", ticket+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// bannerCompletesTheRun is the success leg on one steerable transport
+// (CDT-690 AC1/AC2): the session prints the workflow's banner and then idles,
+// and the run closes completed on that signal — one run_completed row naming the
+// banner, the host process stopped, the run files gone, and no halt and no
+// failure written. The child never exits, so runnerExit is not what closes it.
+func bannerCompletesTheRun(t *testing.T, decode func(string) string, frame func(string) string) {
+	t.Helper()
+	eng := newEngine(t)
+	runID := "CDT-690"
+	cap := &tailCapture{decode: decode}
+	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
+
+	// The ticket's ledger is absent: the banner alone is the signal, and no
+	// decision-card is needed for a run that finished.
+	req := startReq(runID, frameScript(
+		frame("Shipping the release.\n"),
+		frame(sessionBanner+"\n"),
+		frame("Timeline:\n"),
+	))
+	if err := a.Supervise(context.Background(), eng, req); err != nil {
+		t.Fatalf("supervise: %v", err)
+	}
+
+	st := state(t, eng, runID)
+	if st.Name() != "completed" {
+		t.Fatalf("state = %s, want completed", st.Name())
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 1 {
+		t.Errorf("run_completed rows = %d, want exactly one", n)
+	}
+	for kind, want := range map[journal.Kind]int{
+		journal.KindRunHalted: 0,
+		journal.KindRunFailed: 0,
+	} {
+		if got := rowsByKind(t, eng, runID, kind); got != want {
+			t.Errorf("%s rows = %d, want %d", kind, got, want)
+		}
+	}
+	var row struct {
+		Result struct {
+			ExitCode int    `json:"exit_code"`
+			Signal   string `json:"signal"`
+			Matched  string `json:"matched"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(payloadOfKind(t, eng, runID, journal.KindRunCompleted), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Result.Signal != "banner" || row.Result.ExitCode != 0 ||
+		row.Result.Matched != sessionBanner {
+		t.Errorf("run_completed result = %+v, want exit_code 0, signal banner, matched %q",
+			row.Result, sessionBanner)
+	}
+	if got := probePID(spawnedPID(t, eng, runID)); got != processDead {
+		t.Errorf("the host process reads %s, want %s — a finished run stops its host",
+			got, processDead)
+	}
+	assertRunFilesGone(t, runID)
+}
+
+// AC1/AC2 on Grok ACP stdio: the banner closes the run and the host is stopped.
+func TestSuperviseBannerCompletesTheRunOverGrokACP(t *testing.T) {
+	bannerCompletesTheRun(t, acpChunkText, grokACPFrame)
+}
+
+// AC1/AC2 on omp RPC: the same close on the JSONL stream's deltas.
+func TestSuperviseBannerCompletesTheRunOverOmpRPC(t *testing.T) {
+	bannerCompletesTheRun(t, ompDeltaText, ompRPCFrame)
+}
+
+// terminalCardHaltsTheRun is the halt leg on one steerable transport
+// (CDT-690 AC3): the ticket's ledger ends in a decision-card halt at BC7, so the
+// run lands in the named halt halted:workflow_halt, the host is stopped, and the
+// run files go. The session also prints the success banner: the halt wins, and
+// the run is never completed. The ledger is the plugin's record — the agent
+// reads it and writes nothing.
+func terminalCardHaltsTheRun(t *testing.T, decode func(string) string, frame func(string) string) {
+	t.Helper()
+	eng := newEngine(t)
+	runID := "CDT-690"
+	ticket := "CDT-644" // startReq's ticket
+	before := writeCards(t, ticket,
+		cardLine(t, ticket, "proceed", "null", 92),
+		cardLine(t, ticket, "halt", "7", 70))
+
+	cap := &tailCapture{decode: decode}
+	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
+	err := a.Supervise(context.Background(), eng, reqWithFrames(frame))
+
+	if !errors.Is(err, ErrWorkflowHalt) {
+		t.Fatalf("supervise err = %v, want ErrWorkflowHalt", err)
+	}
+	st := state(t, eng, runID)
+	if st.Name() != "halted:workflow_halt" {
+		t.Fatalf("state = %s, want halted:workflow_halt", st.Name())
+	}
+	h := haltedRow(t, eng, runID)
+	if h.Reason != run.ReasonWorkflowHalt {
+		t.Errorf("halt reason = %q, want %q", h.Reason, run.ReasonWorkflowHalt)
+	}
+	if !strings.Contains(h.Detail, "bc=BC7") || !strings.Contains(h.Detail, "terminal autopilot card") {
+		t.Errorf("halt detail = %q, want the blocking condition and the card it names", h.Detail)
+	}
+	if h.Budget != 0 || h.Remaining != 0 {
+		t.Errorf("halt budget = %d (remaining %d), want 0 — the plugin's verdict needs no re-spawn",
+			h.Budget, h.Remaining)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 1 {
+		t.Errorf("run_halted rows = %d, want exactly one", n)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 0 {
+		t.Errorf("run_completed rows = %d, want none — a halted workflow is not completed", n)
+	}
+	if got := probePID(spawnedPID(t, eng, runID)); got != processDead {
+		t.Errorf("the host process reads %s, want %s — a halted run stops its host", got, processDead)
+	}
+	assertRunFilesGone(t, runID)
+	if after := readCards(t, ticket); string(after) != string(before) {
+		t.Error("the agent wrote to the ticket's decision-card ledger")
+	}
+}
+
+// reqWithFrames is the halting run's start: a session that reports the blocked
+// gate, prints the banner the wrap step prints on a ship stop, and idles.
+func reqWithFrames(frame func(string) string) StartRequest {
+	return startReq("CDT-690", frameScript(
+		frame("The ship gate is blocked at the confidence floor.\n"),
+		frame(sessionBanner+"\n"),
+	))
+}
+
+// AC3 on Grok ACP stdio: the terminal halt card halts the run, banner and all.
+func TestSuperviseTerminalHaltCardHaltsTheRunOverGrokACP(t *testing.T) {
+	terminalCardHaltsTheRun(t, acpChunkText, grokACPFrame)
+}
+
+// AC3 on omp RPC: the same halt on the JSONL stream's deltas.
+func TestSuperviseTerminalHaltCardHaltsTheRunOverOmpRPC(t *testing.T) {
+	terminalCardHaltsTheRun(t, ompDeltaText, ompRPCFrame)
+}
+
+// AC3: a halt card the workflow moved past is not the terminal card. The run
+// keeps running, and no halt and no completion is written.
+func TestSuperviseSupersededHaltCardKeepsTheRunRunning(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-690"
+	ticket := "CDT-644"
+	writeCards(t, ticket,
+		cardLine(t, ticket, "halt", "7", 70),
+		cardLine(t, ticket, "reroute-epic", "null", 88))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cap := &tailCapture{decode: acpChunkText}
+	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
+	done := make(chan error, 1)
+	go func() {
+		done <- a.Supervise(ctx, eng, startReq(runID,
+			frameScript(grokACPFrame("Decomposing into an epic.\n"))))
+	}()
+	waitRunner(t, eng, runID)
+	time.Sleep(400 * time.Millisecond) // several poll ticks past the card
+
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("supervisor exit = %v, want context.Canceled", err)
+	}
+	if got := state(t, eng, runID).Name(); got != "running" {
+		t.Errorf("state = %s, want running — a superseded card halts nothing", got)
+	}
+	for _, kind := range []journal.Kind{journal.KindRunHalted, journal.KindRunCompleted} {
+		if n := rowsByKind(t, eng, runID, kind); n != 0 {
+			t.Errorf("%s rows = %d, want none", kind, n)
+		}
+	}
+}
+
+// AC3: a banner that lands on a run that already carries a named halt completes
+// nothing. The guard is runnerExit's: the close the halt made stands, and the
+// tick writes no row and signals no process.
+func TestWorkflowEndWritesNothingToAHaltedRun(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-690"
+	ctx := context.Background()
+	ticket := "CDT-644"
+	writeCards(t, ticket, cardLine(t, ticket, "halt", "7", 70))
+
+	cap := &tailCapture{decode: acpChunkText}
+	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
+	owner := a.owner()
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	token, err := m.Claim(ctx, owner, ticket, "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, owner, token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	seq, _, err := m.Intent(ctx, owner, token, "agent:stop:"+runID+"#1", EffectStop,
+		map[string]any{"grace_s": 1, "pid": 1234})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Outcome(ctx, owner, token, seq, EffectStop,
+		map[string]any{"stopped": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Halt(ctx, owner, token, run.ReasonOperatorHalt, "stopped by the operator"); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(t, eng, runID).Name(); got != "halted:operator_halt" {
+		t.Fatalf("state = %s, want halted:operator_halt", got)
+	}
+
+	// Both signals are present for the tick: the banner in the tail, the halt
+	// card in the ledger — and the run is already halted by the operator.
+	if _, err := cap.Write([]byte(grokACPFrame(sessionBanner+"\n") + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	proc, err := nativeAgent().Runner.Start(Spec{Command: "sh", Args: []string{"-c", "sleep 30"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = proc.Stop(0) }()
+
+	for i := 0; i < 3; i++ {
+		done, err := a.workflowEnd(ctx, m, token, runID, proc)
+		if done || err != nil {
+			t.Fatalf("workflowEnd tick %d = (%v, %v), want (false, nil)", i+1, done, err)
+		}
+	}
+	if got := state(t, eng, runID).Name(); got != "halted:operator_halt" {
+		t.Errorf("state = %s, want halted:operator_halt — the named halt stands", got)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 0 {
+		t.Errorf("run_completed rows = %d, want none", n)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 1 {
+		t.Errorf("run_halted rows = %d, want the operator's one", n)
+	}
+	if got := probePID(proc.PID()); got != processAlive {
+		t.Errorf("the guard signalled the process (%s) — a halted run's tick touches nothing", got)
+	}
+}
+
+// AC3: the card reading. The last card is the verdict, a corrupt line never
+// breaks it, and a halt that names no blocking condition is not this signal.
+func TestTerminalHaltCardReading(t *testing.T) {
+	const ticket = "CDT-690"
+	cases := []struct {
+		name     string
+		cards    []string
+		ticket   string
+		wantBC   string
+		wantHalt bool
+	}{
+		{"the last card is a halt at BC7", []string{
+			cardLine(t, ticket, "proceed", "null", 92),
+			cardLine(t, ticket, "halt", "7", 70)}, ticket, "BC7", true},
+		{"the card spells BC7 as a string", []string{
+			cardLine(t, ticket, "halt", `"BC7"`, 70)}, ticket, "BC7", true},
+		{"the card spells 7 as a string", []string{
+			cardLine(t, ticket, "halt", `"7"`, 70)}, ticket, "BC7", true},
+		{"a lower-case bc spelling names the same condition", []string{
+			cardLine(t, ticket, "halt", `"bc3"`, 85)}, ticket, "BC3", true},
+		{"the last card proceeds", []string{
+			cardLine(t, ticket, "halt", "7", 70),
+			cardLine(t, ticket, "proceed", "null", 91)}, ticket, "", false},
+		{"the last card is a reroute past the halt", []string{
+			cardLine(t, ticket, "halt", "7", 70),
+			cardLine(t, ticket, "reroute-epic", "null", 88)}, ticket, "", false},
+		{"a halt card names no blocking condition", []string{
+			cardLine(t, ticket, "halt", "null", 70)}, ticket, "", false},
+		{"a halt card names a condition outside the closed set", []string{
+			cardLine(t, ticket, "halt", "9", 70)}, ticket, "", false},
+		{"a corrupt last line is skipped, the halt stands", []string{
+			cardLine(t, ticket, "halt", "7", 70),
+			`{"decision":"halt","blocking_cond` + "\n"}, ticket, "BC7", true},
+		{"every line is corrupt", []string{`not json` + "\n"}, ticket, "", false},
+		{"an empty ledger", nil, ticket, "", false},
+		{"a blank line after the halt", []string{
+			cardLine(t, ticket, "halt", "7", 70), "\n"}, ticket, "BC7", true},
+		{"a run with no ticket", []string{
+			cardLine(t, ticket, "halt", "7", 70)}, "", "", false},
+		{"a ticket id that is not a file name", []string{
+			cardLine(t, ticket, "halt", "7", 70)}, "../evil", "", false},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			eng := newEngine(t) // the per-test $MROOT
+			_ = eng
+			if tc.cards != nil {
+				writeCards(t, ticket, tc.cards...)
+			}
+			bc, ok := terminalHaltCard(tc.ticket)
+			if ok != tc.wantHalt || bc != tc.wantBC {
+				t.Errorf("terminalHaltCard(%q) = (%q, %v), want (%q, %v)",
+					tc.ticket, bc, ok, tc.wantBC, tc.wantHalt)
+			}
+		})
+	}
+
+	t.Run("a ledger that is a directory is not a verdict", func(t *testing.T) {
+		eng := newEngine(t)
+		_ = eng
+		mroot, err := journal.MROOT()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(mroot, ".claude", "autopilot", ticket+".jsonl"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if bc, ok := terminalHaltCard(ticket); ok {
+			t.Errorf("terminalHaltCard = (%q, true), want no verdict from a directory", bc)
+		}
+	})
+
+	t.Run("the ledger path is the ticket's own file", func(t *testing.T) {
+		eng := newEngine(t)
+		_ = eng
+		p, err := cardPath(ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mroot, err := journal.MROOT()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(mroot, ".claude", "autopilot", ticket+".jsonl"); p != want {
+			t.Errorf("cardPath = %q, want %q", p, want)
+		}
+		if _, err := cardPath("../evil"); !errors.Is(err, ErrTicketID) {
+			t.Errorf("cardPath for a ticket id that is not a file name = err %v, want ErrTicketID", err)
+		}
+	})
+}
+
+// AC2: the banner is a line that opens with the plugin's words. A tail line that
+// merely mentions them, quotes them, or is a chunk of them is not the signal,
+// and the newest banner line is the one that is named.
+func TestCompletionBannerNamesOnlyALineThatOpensWithIt(t *testing.T) {
+	cases := []struct {
+		name  string
+		tail  []string
+		want  string
+		found bool
+	}{
+		{"the banner line", []string{"Timeline:", sessionBanner}, sessionBanner, true},
+		{"the newest banner wins", []string{
+			"Orchestration complete for CDT-1", "work", sessionBanner}, sessionBanner, true},
+		{"leading whitespace is trimmed", []string{"   " + sessionBanner + "  "}, sessionBanner, true},
+		{"a line that quotes it mid-sentence", []string{
+			"the wrap step prints: " + sessionBanner}, "", false},
+		{"a near miss", []string{"orchestration complete for CDT-690"}, "", false},
+		{"a truncated banner", []string{"Orchestration complete"}, "", false},
+		{"a chunk mid-stream", []string{"Orches"}, "", false},
+		{"an empty tail", nil, "", false},
+		{"a blank tail line", []string{"", "  "}, "", false},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := completionBanner(tc.tail)
+			if got != tc.want || ok != tc.found {
+				t.Errorf("completionBanner(%q) = (%q, %v), want (%q, %v)",
+					tc.tail, got, ok, tc.want, tc.found)
+			}
+		})
 	}
 }
