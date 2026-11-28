@@ -464,6 +464,14 @@ unreadable decision-card ledger) and for machinery failure: a usage error, an
 I/O failure, a lock timeout. List each escalation on its own line under the
 bucket counts.
 
+### Wave close — Linear archive (CDT-618)
+
+The Linear MCP has no archive action: it can mark an issue Done, and it cannot
+archive one. After the run closes tickets, the operator archives the Done issues
+in the Linear web UI. That frees the issue slots the next wave needs. Print one
+id per closed item under the bucket counts — `linear_id` when one exists, else
+the slug — so the operator can archive from that list.
+
 ## Write surface (M4)
 
 A sweep writes only:

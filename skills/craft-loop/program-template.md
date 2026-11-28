@@ -68,6 +68,10 @@ card). The answer is written by the user directly, or by a session relaying the
 user's decision; the next firing treats answered cards as resolved input. Omit
 the `Decisions needed` list when there are none.
 
+A wave-close card that asks the user to archive Linear issues lists the issue
+ids in the card: the Linear MCP has no archive action, so the operator archives
+manually (`skills/backlog/sweep.md` § Wave close — Linear archive).
+
 Journal hygiene (rv-w3-28): when this journal exceeds 200 lines, the next
 firing starts by compacting it — merge every `## Iteration` entry older than
 the last five into a `## Summary` section at the top (one bullet per entry:
