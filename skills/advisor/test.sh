@@ -18,6 +18,10 @@
 #     --memory write-path gate in skills/agent-memory/advisor-protocol.md
 #   CDT-663 (M43): the finalize card mirrors the run's frozen budget — the
 #     freeze comes from the ticket ledger, never from ambient env (t41)
+#   CDT-588: the trigger-(c) ruling vocabulary comes from the probe's
+#     gate-mode.json (t42), every probe owns its own probe-sequence dir under
+#     the run (t43), and a ruling that is not from this probe sequence reads
+#     as absent — the XYZ-434 stale-ruling shape (t44)
 
 set -u
 
@@ -106,9 +110,10 @@ else
 fi
 HASH=$(jq -r .question_hash "$SRP")
 
-# probe never spawns: the run dir holds only the spawn request + counters —
-# no ruling, no cache entry, nothing that pretends an agent ran.
-if [ ! -f "$TSTATE/runs/r1/ruling.json" ] && [ ! -f "$TSTATE/cache/$HASH.json" ]; then
+# probe never spawns: the probe dir holds the spawn request and the run dir
+# holds the counters — no ruling, no cache entry, nothing that pretends an
+# agent ran.
+if [ ! -f "$TSTATE/runs/r1/b-1/ruling.json" ] && [ ! -f "$TSTATE/cache/$HASH.json" ]; then
   pass "t2-probe-never-spawns"
 else
   fail "t2-probe-never-spawns: ruling or cache written by probe"
@@ -307,13 +312,13 @@ plant_advisor
 OUT=$(run_probe --trigger a --question "is docker running" --run-id r2)
 check_json "t6-spawn-r2" "$OUT" ".action" "spawn"
 ADVISOR_STATE_ROOT="$TSTATE" bash "$ASK" finalize --run-id r2 --timeout >/dev/null 2>&1
-HASH2=$(jq -r .question_hash "$TSTATE/runs/r2/spawn-request.json")
+HASH2=$(jq -r .question_hash "$TSTATE/runs/r2/a-1/spawn-request.json")
 if [ ! -f "$TSTATE/cache/$HASH2.json" ]; then
   pass "t6-timeout-no-cache"
 else
   fail "t6-timeout-no-cache: timeout produced a cached ruling"
 fi
-if [ "$(jq -r .status "$TSTATE/runs/r2/status.json")" = "timeout" ]; then
+if [ "$(jq -r .status "$TSTATE/runs/r2/a-1/status.json")" = "timeout" ]; then
   pass "t6-timeout-status-recorded"
 else
   fail "t6-timeout-status-recorded"
@@ -409,7 +414,7 @@ EOF
 ADVISOR_STATE_ROOT="$TSTATE" bash "$ASK" finalize --run-id r12 --ruling-file "$TMP/bad-locator.json" >/dev/null 2>&1
 RC=$?
 if [ "$RC" -eq 64 ]; then pass "t12-bad-locator-64"; else fail "t12-bad-locator-64: rc=$RC"; fi
-if [ ! -f "$TSTATE/cache/$(jq -r .question_hash "$TSTATE/runs/r12/spawn-request.json").json" ]; then
+if [ ! -f "$TSTATE/cache/$(jq -r .question_hash "$TSTATE/runs/r12/a-1/spawn-request.json").json" ]; then
   pass "t12-bad-locator-no-cache"
 else
   fail "t12-bad-locator-no-cache: rejected ruling was cached"
@@ -421,8 +426,8 @@ OUT=$(run_probe --trigger a --question "sf q1" --run-id r13)
 check_json "t13-spawn-r13" "$OUT" ".action" "spawn"
 ADVISOR_STATE_ROOT="$TSTATE" bash "$ASK" finalize --run-id r13 --spawn-fail >/dev/null 2>&1
 RC=$?
-HASH13=$(jq -r .question_hash "$TSTATE/runs/r13/spawn-request.json")
-if [ "$RC" -eq 0 ] && [ "$(jq -r .status "$TSTATE/runs/r13/status.json")" = "spawn-fail" ]; then
+HASH13=$(jq -r .question_hash "$TSTATE/runs/r13/a-1/spawn-request.json")
+if [ "$RC" -eq 0 ] && [ "$(jq -r .status "$TSTATE/runs/r13/a-1/status.json")" = "spawn-fail" ]; then
   pass "t13-spawn-fail-status"
 else
   fail "t13-spawn-fail-status: rc=$RC"
@@ -439,8 +444,8 @@ OUT=$(run_probe --trigger a --question "rf q1" --run-id r14)
 check_json "t14-spawn-r14" "$OUT" ".action" "spawn"
 ADVISOR_STATE_ROOT="$TSTATE" bash "$ASK" finalize --run-id r14 --refuse >/dev/null 2>&1
 RC=$?
-HASH14=$(jq -r .question_hash "$TSTATE/runs/r14/spawn-request.json")
-if [ "$RC" -eq 0 ] && [ "$(jq -r .status "$TSTATE/runs/r14/status.json")" = "refuse" ]; then
+HASH14=$(jq -r .question_hash "$TSTATE/runs/r14/a-1/spawn-request.json")
+if [ "$RC" -eq 0 ] && [ "$(jq -r .status "$TSTATE/runs/r14/a-1/status.json")" = "refuse" ]; then
   pass "t14-refuse-status"
 else
   fail "t14-refuse-status: rc=$RC"
@@ -532,7 +537,7 @@ check_card() { # check_card <id> <ticket> <jq-expr>
 # ---- t23: AGREE @ 85 -> proceed / null, confidence 85, M30 advisor object ----
 plant_advisor
 run_probe --trigger b --question "map agree" --run-id r23 >/dev/null
-HASH_R23=$(jq -r .question_hash "$TSTATE/runs/r23/spawn-request.json")
+HASH_R23=$(jq -r .question_hash "$TSTATE/runs/r23/b-1/spawn-request.json")
 rule r23.json '{"ruling":"AGREE","confidence":85,"evidence":[{"cmd":"pacman -Q openmpi","exit":1,"sha256":"abc","locator":"docs/runbooks/omp.md:12"}]}'
 fin_card --run-id r23 --ruling-file "$TMP/r23.json" \
   --card-workflow orchestrate --card-ticket CDT-565 --card-gate plan-approve \
@@ -557,14 +562,14 @@ check_card "t23e-agree-advisor-object-m30-shape" CDT-565 '
 # AC4 "passed as a path": the object on the card equals the on-disk file the
 # seam wrote — exhibited at run time, not by source asserts.
 card_read CDT-565 | jq -S '.[0].advisor' > "$TMP/card23.json"
-jq -S . "$TSTATE/runs/r23/advisor-object.json" > "$TMP/obj23.json"
+jq -S . "$TSTATE/runs/r23/b-1/advisor-object.json" > "$TMP/obj23.json"
 if cmp -s "$TMP/obj23.json" "$TMP/card23.json"; then
   pass "t23f-agree-advisor-object-travels-from-file-to-card"
 else
   fail "t23f-agree-advisor-object-travels-from-file-to-card"
 fi
-if [ ! -f "$TSTATE/runs/r23/advisor-object.json" ]; then
-  fail "t23-advisor-object-file: missing runs/r23/advisor-object.json"
+if [ ! -f "$TSTATE/runs/r23/b-1/advisor-object.json" ]; then
+  fail "t23-advisor-object-file: missing runs/r23/b-1/advisor-object.json"
 else
   pass "t23-advisor-object-file"
 fi
@@ -716,7 +721,7 @@ fi
 
 # ---- t28: finalize WITHOUT card context writes no card (C4 unchanged) ---------
 run_probe --trigger a --question "map noctx" --run-id r28 >/dev/null
-HASH_R28=$(jq -r .question_hash "$TSTATE/runs/r28/spawn-request.json")
+HASH_R28=$(jq -r .question_hash "$TSTATE/runs/r28/a-1/spawn-request.json")
 rule r28.json '{"ruling":"AGREE","confidence":85,"evidence":[{"cmd":"true","exit":0,"sha256":"x","locator":"a:1"}]}'
 ADVISOR_STATE_ROOT="$TSTATE" bash "$ASK" finalize --run-id r28 --ruling-file "$TMP/r28.json" >/dev/null 2>&1
 RC=$?
@@ -749,7 +754,7 @@ fin_card --run-id r30 --ruling-file "$TMP/r30.json" \
   --card-iteration 1 --card-run-start-epoch "$(date +%s)" >/dev/null 2>&1
 RC=$?
 N30_AFTER=$(card_read CDT-565 | jq 'length' 2>/dev/null)
-HASH_R30=$(jq -r .question_hash "$TSTATE/runs/r30/spawn-request.json")
+HASH_R30=$(jq -r .question_hash "$TSTATE/runs/r30/a-1/spawn-request.json")
 if [ "$RC" -eq 64 ] && [ "$N30_AFTER" = "$N30_BEFORE" ] \
   && [ ! -f "$TSTATE/cache/$HASH_R30.json" ]; then
   pass "t30-writer-reject-64-no-new-ledger-line-no-cache (CDT-565 count $N30_BEFORE -> $N30_AFTER)"
@@ -768,7 +773,7 @@ fin_card --run-id r32 --spawn-fail \
   --card-workflow orchestrate --card-ticket CDT-565 --card-gate plan-approve \
   --card-iteration 1 --card-run-start-epoch "$(date +%s)" >/dev/null 2>&1
 RC=$?
-HASH_R32=$(jq -r .question_hash "$TSTATE/runs/r32/spawn-request.json")
+HASH_R32=$(jq -r .question_hash "$TSTATE/runs/r32/a-1/spawn-request.json")
 N32_AFTER=$(card_read CDT-565 | jq 'length' 2>/dev/null)
 if [ "$RC" -eq 64 ] && [ "$N32_AFTER" = "$N32_BEFORE" ] \
   && [ ! -f "$TSTATE/cache/$HASH_R32.json" ]; then
@@ -783,7 +788,7 @@ fin_card --run-id r33 --refuse \
   --card-workflow orchestrate --card-ticket CDT-565 --card-gate plan-approve \
   --card-iteration 1 --card-run-start-epoch "$(date +%s)" >/dev/null 2>&1
 RC=$?
-HASH_R33=$(jq -r .question_hash "$TSTATE/runs/r33/spawn-request.json")
+HASH_R33=$(jq -r .question_hash "$TSTATE/runs/r33/a-1/spawn-request.json")
 N33_AFTER=$(card_read CDT-565 | jq 'length' 2>/dev/null)
 if [ "$RC" -eq 64 ] && [ "$N33_AFTER" = "$N33_BEFORE" ] \
   && [ ! -f "$TSTATE/cache/$HASH_R33.json" ]; then
@@ -828,6 +833,200 @@ fi
   "orchestrate-CDT-565-1" 1 5 advisor "ninth" --advisor-json "$BJ") >/dev/null 2>&1
 RC=$?
 [ "$RC" -eq 64 ] && pass "t31-no-ninth-bc-writer-64" || fail "t31-no-ninth-bc-writer-64: rc=$RC"
+
+# =============================================================================
+# CDT-588 — the trigger-(c) seam bite (SPEC-039 M18/M21/M24/M26/M34). Three
+# defects from the XYZ-434 ship-gate: (1) finalize validated a trigger-(c)
+# ruling against the trigger-(a) vocabulary, (2) probe --trigger c reused the
+# trigger-(a) run dir, so the earlier trigger's ruling.json was visible, and
+# (3) that stale ruling.json was consumed silently (status=ruled, cache
+# written, the advisor's real ruling lost).
+# =============================================================================
+GATES="$ROOT/skills/advisor/gates.sh"
+plant_advisor
+rule r588-hs.json '{"ruling":"halt-stands","confidence":88,"evidence":[{"cmd":"ls -l .claude/council","exit":0,"sha256":"x","locator":"skills/advisor/ask.sh:264"}]}'
+rule r588-rc.json '{"ruling":"re-council","confidence":85,"evidence":[{"cmd":"ls -l .claude/council","exit":0,"sha256":"x","locator":"skills/advisor/ask.sh:264"}]}'
+rule r588-ag.json '{"ruling":"AGREE","confidence":90,"evidence":[{"cmd":"ls -l .claude/council","exit":0,"sha256":"x","locator":"skills/advisor/ask.sh:264"}]}'
+rule r588-co.json '{"ruling":"CONTRADICT","confidence":92,"evidence":[{"cmd":"ls -l .claude/council","exit":0,"sha256":"x","locator":"skills/advisor/ask.sh:264"}]}'
+pdir_of() { # pdir_of <probe-stdout> — the probe dir the seam allocated
+  dirname "$(printf '%s' "$1" | jq -r .spawn_request_path)"
+}
+
+# ---- t42 (AC1): the trigger-(c) finalize enforces the gate-mode vocabulary ----
+OUT=$(run_probe --trigger c --question "588 c sustain" --run-id r588a)
+SRP=$(printf '%s' "$OUT" | jq -r .spawn_request_path)
+PD=$(pdir_of "$OUT")
+if [ -f "$SRP" ] && [ "$(basename "$PD")" = "c-1" ]; then
+  pass "t42-c-probe-allocates-probe-sequence-dir-c1"
+else
+  fail "t42-c-probe-allocates-probe-sequence-dir-c1: srp=$SRP"
+fi
+if [ -f "$TSTATE/runs/r588a/counters.json" ] && [ ! -f "$PD/counters.json" ]; then
+  pass "t42-counters-stay-per-run-above-the-probe-dir"
+else
+  fail "t42-counters-stay-per-run-above-the-probe-dir: $(ls "$TSTATE/runs/r588a" 2>/dev/null | tr '\n' ' ')"
+fi
+if [ -f "$PD/gate-mode.json" ] && [ "$(jq -r .gate "$PD/gate-mode.json")" = "appeal-c" ] \
+  && [ ! -f "$TSTATE/runs/r588a/gate-mode.json" ]; then
+  pass "t42-c-probe-records-gate-mode-in-the-probe-dir"
+else
+  fail "t42-c-probe-records-gate-mode-in-the-probe-dir: $(cat "$PD/gate-mode.json" 2>/dev/null)"
+fi
+fin_card --run-id r588a --ruling-file "$TMP/r588-hs.json" >/dev/null 2>&1
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(jq -r .status "$PD/status.json" 2>/dev/null)" = "ruled" ]; then
+  pass "t42-c-finalize-accepts-halt-stands-from-the-gate-mode-vocab"
+else
+  fail "t42-c-finalize-accepts-halt-stands-from-the-gate-mode-vocab: rc=$RC err=$(cat "$TMP/fin.err")"
+fi
+OUT=$(run_probe --trigger c --question "588 c recouncil" --run-id r588b)
+PD=$(pdir_of "$OUT")
+fin_card --run-id r588b --ruling-file "$TMP/r588-rc.json" >/dev/null 2>&1
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(jq -r .status "$PD/status.json" 2>/dev/null)" = "ruled" ]; then
+  pass "t42-c-finalize-accepts-re-council"
+else
+  fail "t42-c-finalize-accepts-re-council: rc=$RC err=$(cat "$TMP/fin.err")"
+fi
+OUT=$(run_probe --trigger c --question "588 c contradict" --run-id r588c)
+PD=$(pdir_of "$OUT")
+fin_card --run-id r588c --ruling-file "$TMP/r588-co.json" >/dev/null 2>&1
+RC=$?
+if [ "$RC" -eq 64 ] && [ ! -f "$PD/status.json" ]; then
+  pass "t42-c-finalize-rejects-the-trigger-a-vocab-64"
+else
+  fail "t42-c-finalize-rejects-the-trigger-a-vocab-64: rc=$RC status=$([ -f "$PD/status.json" ] && echo y || echo n)"
+fi
+OUT=$(run_probe --trigger c --question "588 c agree" --run-id r588d)
+PD=$(pdir_of "$OUT")
+fin_card --run-id r588d --ruling-file "$TMP/r588-ag.json" >/dev/null 2>&1
+RC=$?
+if [ "$RC" -eq 64 ] && [ ! -f "$PD/status.json" ]; then
+  pass "t42-c-finalize-rejects-agree-64"
+else
+  fail "t42-c-finalize-rejects-agree-64: rc=$RC status=$([ -f "$PD/status.json" ] && echo y || echo n)"
+fi
+# Missing gate-mode.json on a trigger-(c) finalize fails closed: no status,
+# no ruling copy, no cache, no advisor object.
+OUT=$(run_probe --trigger c --question "588 c no-gate-mode" --run-id r588e)
+SRP=$(printf '%s' "$OUT" | jq -r .spawn_request_path)
+PD=$(pdir_of "$OUT")
+H588E=$(jq -r .question_hash "$SRP")
+rm -f "$PD/gate-mode.json"
+fin_card --run-id r588e --ruling-file "$TMP/r588-hs.json" >/dev/null 2>&1
+RC=$?
+if [ "$RC" -eq 64 ] && [ ! -f "$PD/status.json" ] && [ ! -f "$PD/ruling.json" ] \
+  && [ ! -f "$TSTATE/cache/$H588E.json" ]; then
+  pass "t42-c-finalize-missing-gate-mode-fails-closed-64"
+else
+  fail "t42-c-finalize-missing-gate-mode-fails-closed-64: rc=$RC cache=$([ -f "$TSTATE/cache/$H588E.json" ] && echo y || echo n)"
+fi
+# The vocabulary has ONE home: gates.sh. ask.sh carries no second copy of the
+# trigger-(c) member list in its executable code (comments may name it).
+if grep -v '^[[:space:]]*#' "$ASK" | grep -qF 'halt-stands|re-council'; then
+  fail "t42-ask-carries-no-hard-coded-c-vocabulary-copy"
+else
+  pass "t42-ask-carries-no-hard-coded-c-vocabulary-copy"
+fi
+# Triggers a and d keep their own vocabularies (the gate-mode lookup is scoped
+# to trigger c).
+OUT=$(run_probe --trigger a --question "588 a agree" --run-id r588f)
+PD=$(pdir_of "$OUT")
+fin_card --run-id r588f --ruling-file "$TMP/r588-ag.json" >/dev/null 2>&1
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(jq -r .status "$PD/status.json" 2>/dev/null)" = "ruled" ]; then
+  pass "t42-a-finalize-still-accepts-the-m18-vocab"
+else
+  fail "t42-a-finalize-still-accepts-the-m18-vocab: rc=$RC err=$(cat "$TMP/fin.err")"
+fi
+OUT=$(run_probe --trigger d --question "588 d sustain" --run-id r588g)
+PD=$(pdir_of "$OUT")
+fin_card --run-id r588g --ruling-file "$TMP/r588-hs.json" >/dev/null 2>&1
+RC=$?
+if [ "$RC" -eq 64 ] && [ ! -f "$PD/status.json" ]; then
+  pass "t42-d-finalize-keeps-the-class-verify-vocab-64"
+else
+  fail "t42-d-finalize-keeps-the-class-verify-vocab-64: rc=$RC"
+fi
+
+# ---- t43 (AC2): a later probe never sees an earlier trigger's ruling ----------
+plant_advisor
+OUT=$(run_probe --trigger a --question "588 seq a" --run-id r588s)
+PD_A=$(pdir_of "$OUT")
+fin_card --run-id r588s --ruling-file "$TMP/r588-co.json" >/dev/null 2>&1
+OUT=$(run_probe --trigger c --question "588 seq c" --run-id r588s)
+SRP_C=$(printf '%s' "$OUT" | jq -r .spawn_request_path)
+PD_C=$(pdir_of "$OUT")
+if [ -f "$SRP_C" ] && [ "$PD_A" != "$PD_C" ] && [ -f "$PD_A/ruling.json" ] \
+  && [ ! -f "$PD_C/ruling.json" ]; then
+  pass "t43-c-probe-dir-is-distinct-and-sees-no-earlier-ruling ($(basename "$PD_A") -> $(basename "$PD_C"))"
+else
+  fail "t43-c-probe-dir-is-distinct-and-sees-no-earlier-ruling: a=$PD_A c=$PD_C"
+fi
+read -r Q_A Q_C Q_T <<<"$(jq -r '[.a,.c,.total] | @tsv' "$TSTATE/runs/r588s/counters.json")"
+if [ "$Q_A" = "1" ] && [ "$Q_C" = "1" ] && [ "$Q_T" = "2" ]; then
+  pass "t43-per-run-caps-unchanged-across-probe-sequences"
+else
+  fail "t43-per-run-caps-unchanged-across-probe-sequences: a=$Q_A c=$Q_C total=$Q_T"
+fi
+fin_card --run-id r588s --ruling-file "$TMP/r588-hs.json" >/dev/null 2>&1
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(jq -r .ruling "$PD_C/ruling.json" 2>/dev/null)" = "halt-stands" ] \
+  && [ "$(jq -r .ruling "$PD_A/ruling.json" 2>/dev/null)" = "CONTRADICT" ]; then
+  pass "t43-finalize-resolves-the-newest-probe-and-leaves-the-earlier-probe-intact"
+else
+  fail "t43-finalize-resolves-the-newest-probe-and-leaves-the-earlier-probe-intact: rc=$RC c=$(cat "$PD_C/ruling.json" 2>/dev/null) a=$(cat "$PD_A/ruling.json" 2>/dev/null)"
+fi
+OUT=$(run_probe --trigger a --question "588 seq a2" --run-id r588s)
+PD_A2=$(pdir_of "$OUT")
+if [ "$(basename "$PD_A2")" = "a-2" ] && [ "$PD_A2" != "$PD_A" ]; then
+  pass "t43-repeat-probe-allocates-the-next-sequence-key-a2"
+else
+  fail "t43-repeat-probe-allocates-the-next-sequence-key-a2: $(basename "$PD_A2" 2>/dev/null)"
+fi
+
+# ---- t44 (AC3): the XYZ-434 sequence — a missing ruling records nothing -------
+plant_advisor
+run_probe --trigger a --question "588 xyz a" --run-id r588x >/dev/null
+fin_card --run-id r588x --ruling-file "$TMP/r588-co.json" \
+  --card-workflow orchestrate --card-ticket CDT-588 --card-gate plan-approve \
+  --card-iteration 1 --card-run-start-epoch "$(date +%s)" >/dev/null 2>&1
+OUT=$(run_probe --trigger c --question "588 xyz c" --run-id r588x)
+SRP_XC=$(printf '%s' "$OUT" | jq -r .spawn_request_path)
+PD_XC=$(pdir_of "$OUT")
+H588XC=$(jq -r .question_hash "$SRP_XC")
+N588_BEFORE=$(card_read CDT-588 | jq 'length' 2>/dev/null)
+fin_card --run-id r588x --ruling-file "$TMP/no-such-ruling-588.json" \
+  --card-workflow orchestrate --card-ticket CDT-588 --card-gate plan-approve \
+  --card-iteration 2 --card-run-start-epoch "$(date +%s)" >/dev/null 2>&1
+RC=$?
+N588_AFTER=$(card_read CDT-588 | jq 'length' 2>/dev/null)
+if [ "$RC" -ne 0 ] && [ "$N588_AFTER" = "$N588_BEFORE" ] \
+  && [ ! -f "$PD_XC/status.json" ] && [ ! -f "$PD_XC/ruling.json" ] \
+  && [ ! -f "$TSTATE/cache/$H588XC.json" ]; then
+  pass "t44-xyz434-missing-ruling-exits-nonzero-records-nothing (cards $N588_BEFORE -> $N588_AFTER)"
+else
+  fail "t44-xyz434-missing-ruling-exits-nonzero-records-nothing: rc=$RC cards=$N588_BEFORE->$N588_AFTER status=$([ -f "$PD_XC/status.json" ] && echo y || echo n) cache=$([ -f "$TSTATE/cache/$H588XC.json" ] && echo y || echo n)"
+fi
+# The exact stale consumption: the caller hands finalize the ruling.json that an
+# EARLIER probe sequence left in the run dir. It must read as absent.
+plant_advisor
+OUT=$(run_probe --trigger a --question "588 stale a" --run-id r588y)
+PD_YA=$(pdir_of "$OUT")
+fin_card --run-id r588y --ruling-file "$TMP/r588-co.json" >/dev/null 2>&1
+cp "$PD_YA/ruling.json" "$TSTATE/runs/r588y/ruling.json"   # the pre-CDT-588 layout, as XYZ-434 left it
+OUT=$(run_probe --trigger c --question "588 stale c" --run-id r588y)
+PD_YC=$(pdir_of "$OUT")
+H588YC=$(jq -r .question_hash "$(printf '%s' "$OUT" | jq -r .spawn_request_path)")
+fin_card --run-id r588y --ruling-file "$TSTATE/runs/r588y/ruling.json" >/dev/null
+RC=$?
+if [ "$RC" -eq 64 ] && grep -qF 'not from probe' "$TMP/fin.err" \
+  && [ ! -f "$PD_YC/status.json" ] && [ ! -f "$PD_YC/ruling.json" ] \
+  && [ ! -f "$TSTATE/cache/$H588YC.json" ]; then
+  pass "t44-stale-ruling-from-another-probe-sequence-is-absent-64"
+else
+  fail "t44-stale-ruling-from-another-probe-sequence-is-absent-64: rc=$RC err=$(cat "$TMP/fin.err") cache=$([ -f "$TSTATE/cache/$H588YC.json" ] && echo y || echo n)"
+fi
 
 # =============================================================================
 # CDT-562 (SPEC-039 C9) — doc-bite tests: the M31/M32 memory-content rules and

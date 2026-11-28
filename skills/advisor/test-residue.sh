@@ -13,6 +13,10 @@
 # scratch ADVISOR_STATE_ROOT; the shared models.local.json is backed up and
 # restored under flock (same discipline as test.sh / test-classify.sh — the
 # map file is shared, so concurrent suite runs must serialize).
+#
+# CDT-588: the probe's spawn-request lives in the run's probe-sequence dir
+# (`runs/<run_id>/c-1/`), and `authority` also takes the M21 authority words
+# (`halt-stands` / `re-council`) that finalize now enforces on trigger (c).
 
 set -u
 
@@ -365,7 +369,7 @@ fi
 rm -rf "$ST"; plant_advisor
 OUT=$(ADVISOR_ON=true gate --meta "$TMP/below.json" --run-id r4-appeal); RC=$?
 ACT=$(printf '%s' "$OUT" | jq -r '.action // empty' 2>/dev/null)
-SRP="$ST/runs/r4-appeal/spawn-request.json"
+SRP="$ST/runs/r4-appeal/c-1/spawn-request.json"
 if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -e 'type == "object"' >/dev/null 2>&1; then
   pass "r4-residue-gate-emits-one-probe-json-object"
 else
@@ -393,7 +397,7 @@ rm -rf "$ST"; plant_advisor
 # Changed staged evidence (different meta content) -> new question hash.
 jq '.unstruck_verdicts[0].confidence = 60' "$TMP/below.json" > "$TMP/below2.json"
 OUT=$(ADVISOR_ON=true gate --meta "$TMP/below2.json" --run-id r4-hash); RC=$?
-H2=$(jq -r '.question_hash' "$ST/runs/r4-hash/spawn-request.json" 2>/dev/null)
+H2=$(jq -r '.question_hash' "$ST/runs/r4-hash/c-1/spawn-request.json" 2>/dev/null)
 if [ "$RC" -eq 0 ] && [ -n "$H1" ] && [ "$H1" != "$H2" ]; then
   pass "r4-hash-covers-staged-evidence-content"
 else
@@ -401,9 +405,11 @@ else
 fi
 
 # Same inputs after a recorded ruling -> free cache-hit (M26 dedupe; the
-# cache entry exists only once finalize recorded the ruling).
+# cache entry exists only once finalize recorded the ruling). The ruling is a
+# trigger-(c) one — the gate-mode vocabulary finalize enforces here (CDT-588).
+printf '%s\n' '{"ruling":"halt-stands","confidence":88,"evidence":[{"cmd":"ls","exit":0,"sha256":"x","locator":"a.go:1"}]}' > "$TMP/rul-c-sustain.json"
 ADVISOR_STATE_ROOT="$ST" timeout 30 bash "$ASK" finalize --run-id r4-hash \
-  --ruling-file "$TMP/rul-agree.json" >/dev/null 2>&1
+  --ruling-file "$TMP/rul-c-sustain.json" >/dev/null 2>&1
 OUT=$(ADVISOR_ON=true gate --meta "$TMP/below2.json" --run-id r4-hash); RC=$?
 ACT=$(printf '%s' "$OUT" | jq -r '.action // empty' 2>/dev/null)
 if [ "$RC" -eq 0 ] && [ "$ACT" = "cache-hit" ]; then
@@ -424,7 +430,7 @@ fi
 # Round-2 bite (M14 C6): the gate's stdout action object exhibited and parsed.
 rm -rf "$ST"; plant_advisor
 OUT=$(ADVISOR_ON=true gate --meta "$TMP/below.json" --run-id r4-stdout); RC=$?
-SRP="$ST/runs/r4-stdout/spawn-request.json"
+SRP="$ST/runs/r4-stdout/c-1/spawn-request.json"
 SRP_OUT=$(printf '%s' "$OUT" | jq -r '.spawn_request_path // empty' 2>/dev/null)
 EVDIR=$(jq -r '.evidence_dir' "$SRP" 2>/dev/null)
 if [ "$RC" -eq 0 ] \
@@ -473,8 +479,8 @@ rm -rf "$ST"; plant_advisor
 mkdir -p "$TMP/fix"
 printf '%s\n' "$V_BELOW" > "$TMP/fix/council.finalize-meta.json"
 ADVISOR_ON=true gate --meta "$TMP/fix/council.finalize-meta.json" --run-id r4-hash2 >/dev/null 2>&1
-H1=$(jq -r '.question_hash' "$ST/runs/r4-hash2/spawn-request.json" 2>/dev/null)
-Q1=$(jq -r '.question' "$ST/runs/r4-hash2/spawn-request.json" 2>/dev/null)
+H1=$(jq -r '.question_hash' "$ST/runs/r4-hash2/c-1/spawn-request.json" 2>/dev/null)
+Q1=$(jq -r '.question' "$ST/runs/r4-hash2/c-1/spawn-request.json" 2>/dev/null)
 jq '.unstruck_verdicts[0].confidence = 60' \
   "$ST/runs/r4-hash2/appeal-evidence/council.finalize-meta.json" > "$TMP/fix/mut.json" \
   && mv "$TMP/fix/mut.json" "$ST/runs/r4-hash2/appeal-evidence/council.finalize-meta.json"
@@ -483,8 +489,8 @@ jq '.unstruck_verdicts[0].confidence = 60' \
 # byte-identical, so only the staged evidence content moves the hash.
 ADVISOR_ON=true gate --meta "$ST/runs/r4-hash2/appeal-evidence/council.finalize-meta.json" \
   --evidence-dir "$TMP/fix/ev-mut" --run-id r4-hash2 >/dev/null 2>&1
-H2=$(jq -r '.question_hash' "$ST/runs/r4-hash2/spawn-request.json" 2>/dev/null)
-Q2=$(jq -r '.question' "$ST/runs/r4-hash2/spawn-request.json" 2>/dev/null)
+H2=$(jq -r '.question_hash' "$ST/runs/r4-hash2/c-2/spawn-request.json" 2>/dev/null)
+Q2=$(jq -r '.question' "$ST/runs/r4-hash2/c-2/spawn-request.json" 2>/dev/null)
 if [ -n "$H1" ] && [ -n "$H2" ] && [ "$H1" != "$H2" ] && [ "$Q1" = "$Q2" ]; then
   echo "staged evidence content moved the hash with the question fixed: $Q1"
   echo "H1=$H1 H2=$H2"
@@ -519,6 +525,28 @@ printf '%s' "$OUT" | jq -e '.authority == "re-council" and .advisor_appeal == tr
 OUT=$(authority --ruling-file "$TMP/rul-insuf.json")
 printf '%s' "$OUT" | jq -e '.authority == "re-council"' >/dev/null 2>&1 \
   && pass "r5-insufficient-fails-closed-to-re-council" || fail "r5-insufficient-fails-closed-to-re-council: $OUT"
+
+# CDT-588: the authority fence also takes the M21 authority words, so the
+# ruling vocabulary the seam now enforces on trigger (c) reaches the fence.
+printf '%s\n' '{"ruling":"halt-stands","confidence":88,"evidence":[{"cmd":"ls","exit":0,"sha256":"x","locator":"a.go:1"}]}' > "$TMP/rul-hs.json"
+printf '%s\n' '{"ruling":"re-council","confidence":84,"evidence":[{"cmd":"ls","exit":0,"sha256":"x","locator":"a.go:1"}]}' > "$TMP/rul-rc.json"
+OUT=$(authority --ruling-file "$TMP/rul-hs.json"); RC_HS=$?
+if [ "$RC_HS" -eq 0 ] && printf '%s' "$OUT" | jq -e \
+  '.authority == "sustain-halt" and .advisor_appeal == true and .ruling == "halt-stands"' >/dev/null 2>&1; then
+  pass "r5-c-vocab-halt-stands-maps-to-sustain-halt"
+else
+  fail "r5-c-vocab-halt-stands-maps-to-sustain-halt: rc=$RC_HS out=$OUT"
+fi
+OUT=$(authority --ruling-file "$TMP/rul-rc.json"); RC_RC=$?
+if [ "$RC_RC" -eq 0 ] && printf '%s' "$OUT" | jq -e \
+  '.authority == "re-council" and .advisor_appeal == true and .ruling == "re-council"' >/dev/null 2>&1; then
+  pass "r5-c-vocab-re-council-maps-to-re-council"
+else
+  fail "r5-c-vocab-re-council-maps-to-re-council: rc=$RC_RC out=$OUT"
+fi
+printf '%s\n' '{"ruling":"proceed","confidence":95,"evidence":[]}' > "$TMP/rul-proceed.json"
+authority --ruling-file "$TMP/rul-proceed.json" >/dev/null 2>&1
+[ $? -eq 64 ] && pass "r5-c-vocab-proceed-exit-64" || fail "r5-c-vocab-proceed-exit-64"
 
 OUT=$(authority --ruling-file "$TMP/rul-agree.json")
 printf '%s' "$OUT" | jq -r '.authority' | grep -qx 'proceed' \
@@ -712,7 +740,7 @@ if [ -n "$FENCE" ]; then
       pass "r7-fence-executed-residue-emits-appeal-signal" ;;
     *) fail "r7-fence-executed-residue-emits-appeal-signal: rc=$RC out=$OUT" ;;
   esac
-  SRP="$ST/runs/r7-fence-res/spawn-request.json"
+  SRP="$ST/runs/r7-fence-res/c-1/spawn-request.json"
   if [ -f "$SRP" ] && [ "$(jq -r '.trigger' "$SRP")" = "c" ]; then
     pass "r7-fence-executed-residue-probe-recorded"
   else
@@ -742,7 +770,7 @@ fi
 
 rm -rf "$ST"; plant_advisor
 OUT=$(ADVISOR_ON=true gate --meta "$TMP/below.json" --run-id r8-model --model appeal-model-z); RC=$?
-SRP="$ST/runs/r8-model/spawn-request.json"
+SRP="$ST/runs/r8-model/c-1/spawn-request.json"
 if [ "$RC" -eq 0 ] && [ "$(printf '%s' "$OUT" | jq -r '.model // empty')" = "appeal-model-z" ]; then
   pass "r8-gate-forwards-model-to-probe"
 else

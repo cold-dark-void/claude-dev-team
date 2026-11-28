@@ -142,7 +142,10 @@ Glossary term: Advisor (`CONTEXT.md`).
   corrected_claim?: string, evidence: [{cmd, exit, sha256, locator}]}`.
   `locator` is `path:line`. Finalize rejects any other `ruling` value
   (exit 64). A trigger-(d) finalize validates the M39 class-verify
-  vocabulary instead (CDT-589-C3).
+  vocabulary instead (CDT-589-C3). A trigger-(c) finalize validates the
+  vocabulary its probe's `gate-mode.json` names, read through
+  `gates.sh vocab --bc <gate>` — the gate table is the one home of the
+  list (CDT-588).
 - **M19 — Static checks first.** `skills/advisor/static-check.sh` MUST run
   before every trigger-(b) probe. It runs package queries (`pacman -Q*`,
   `command -v`), `file`, `strings`, and repo docs. Binary execution only
@@ -160,6 +163,10 @@ Glossary term: Advisor (`CONTEXT.md`).
   inspects residue and may `ask.sh probe --trigger c`.
 - **M21 — Authority.** Advisor output for trigger (c) is `halt` (sustain)
   or `re-council` (request a fresh council pass with new tool evidence).
+  The ruling vocabulary for the appeal is the `appeal-c` gate vocabulary
+  `halt-stands|re-council` (M24, CDT-588); the authority fence maps
+  `halt-stands` (and the legacy `AGREE`) to `sustain-halt`, and
+  `re-council`, `CONTRADICT` and `INSUFFICIENT` to `re-council`.
   `CONTRADICTED` → ship MUST go through a fresh council pass, never the
   advisor's word.
 - **M22 — Label.** Advisor-gathered evidence files MUST be labelled
@@ -174,12 +181,18 @@ Glossary term: Advisor (`CONTEXT.md`).
 - **M24 — Allowed.** BC7 second opinion; BC2/BC6 diagnosis whose output is
   only `halt` or `decompose`; BC1 mis-fire detection (`halt-stands` |
   `mis-fire` + spec line), valid only when the deterministic checker
-  agrees. BC2/BC6 diagnosis MUST NOT emit `proceed`.
+  agrees. BC2/BC6 diagnosis MUST NOT emit `proceed`. The trigger-(c)
+  appeal gate is `appeal-c`, vocabulary `halt-stands|re-council`.
+  `gates.sh vocab --bc <id>` prints one gate's vocabulary as JSON and is
+  the one home of the table — a consumer MUST NOT copy a list (CDT-588).
 - **M25 — Shadow.** First N runs (default N=5, `ADVISOR_SHADOW_N`, only
   lowers) log advisor rulings while the human decides. End-of-run report
   lists every gate the advisor answered. Widening past shadow is a human
   action after measured agreement ≥ 90% and zero
-  proceed-where-human-halted. MUST NOT auto-widen.
+  proceed-where-human-halted. MUST NOT auto-widen. The gate record
+  (`gate`, `mode`, `shadow_used`, `shadow_n`) is per-probe:
+  `runs/<run_id>/<trigger>-<n>/gate-mode.json`; the `shadow.jsonl` log
+  stays per-run (CDT-588).
 
 ### Trigger (a) enforce — the Step 6c BC1 mis-fire clear (CDT-589-C5)
 
@@ -244,7 +257,8 @@ Glossary term: Advisor (`CONTEXT.md`).
   the ruling's, rationale `trigger=d ruling=<r> model=<m>`. The ruling is
   also logged for precision measurement: one `class-verify` row
   (`decision: demote|council`) per trigger-d finalize in
-  `runs/<run_id>/class-verify.jsonl` under the advisor state root.
+  `runs/<run_id>/<trigger>-<n>/class-verify.jsonl` under the advisor state
+  root (the probe's own dir, CDT-588).
 - **M41 — Demotion-only, fail-closed.** The verifier never raises: a `none`
   classification is never `auth-secrets`, and the ruling never rewrites the
   plan's `ticket_class`. Fail-closed to the council — never a halt:
@@ -259,7 +273,10 @@ Glossary term: Advisor (`CONTEXT.md`).
   total 5. `ADVISOR_MAX_CALLS` only lowers the global 5 (integer ≥ 1).
   Retries count. A probe increments only its own trigger's counter plus the
   run total in `runs/<run_id>/counters.json`; it MUST NOT spend another
-  trigger's reserve (CDT-662). Dedupe by question hash (sha256 of trigger+normalized
+  trigger's reserve (CDT-662). That counter is also the probe's sequence
+  key, and `counters.json` stays per-run: the caps are per-run, so the
+  probe's directory `runs/<run_id>/<trigger>-<n>/` is keyed by it and the
+  counters are never moved into it (CDT-588). Dedupe by question hash (sha256 of trigger+normalized
   question+evidence hashes); cache hits are free and MUST NOT increment
   caps. Epic children own the same per-run caps. Epic total default 8
   (stored under `.claude/advisor/epic/<epic_id>/counters.json`). Cap
@@ -348,12 +365,25 @@ Glossary term: Advisor (`CONTEXT.md`).
   lock
   runs/<run_id>/counters.json
   runs/<run_id>/cache/<hash>.json
-  runs/<run_id>/spawn-request.json
   runs/<run_id>/shadow.jsonl
+  runs/<run_id>/<trigger>-<n>/spawn-request.json
+  runs/<run_id>/<trigger>-<n>/gate-mode.json
+  runs/<run_id>/<trigger>-<n>/status.json
+  runs/<run_id>/<trigger>-<n>/ruling.json
+  runs/<run_id>/<trigger>-<n>/advisor-object.json
+  runs/<run_id>/<trigger>-<n>/class-verify.jsonl
   epic/<epic_id>/counters.json
   ```
 
-  Decision-cards stay in `$MROOT/.claude/autopilot/<ticket_id>.jsonl`.
+  `<trigger>-<n>` is the probe sequence key: probe `c` with `.c` at 0
+  allocates `c-1`, the next `c-2` (CDT-588). Per-probe files live in the
+  probe's own directory, so a probe never reads a ruling written for
+  another probe; `counters.json` and `shadow.jsonl` stay per-run (M26
+  caps, M25 log). `ask.sh finalize --run-id` resolves the newest probe
+  sequence (`.last_probe.dir`, then the newest `<trigger>-<n>/` holding a
+  `spawn-request.json`, then the run dir); a `--ruling-file` that lives
+  in the run dir, or in another probe's directory, is treated as absent
+  (exit 64). Decision-cards stay in `$MROOT/.claude/autopilot/<ticket_id>.jsonl`.
 - **M35 — gitignore.** `.gitignore` MUST list `.claude/advisor/` in the
   same patch as the seam.
 
@@ -400,7 +430,8 @@ Glossary term: Advisor (`CONTEXT.md`).
   - **Persistence.** The override is per-run: the parser and the seam MUST NOT
     write any Model map layer (`write-model.sh` stays the only local writer —
     a durable model choice is a `/setup models` action). It lives only in
-    `runs/<run_id>/spawn-request.json` and, on a reroute, in epic state.
+    `runs/<run_id>/<trigger>-<n>/spawn-request.json` and, on a reroute, in
+    epic state.
     On a reroute to `/epic`, `epic-lib set-with-advisor` accepts an optional
     model, follows the sibling-setter discipline (`null`/`--clear` clear it, an
     unknown `- flag` exits 64, a model with `false` exits 64), and persists
@@ -445,7 +476,12 @@ Glossary term: Advisor (`CONTEXT.md`).
   README/AGENTS.md roster lines, the M29 decision-map card (proceed at
   AGREE ≥ 80; halt/BC7 otherwise; fail-closed 0 on a high-confidence
   refutation; no-card backward compatibility; card-context misuse), and the
-  BC8 unavailable card with the exact marker.
+  BC8 unavailable card with the exact marker. It also covers the CDT-588
+  seam: the trigger-(c) finalize vocabulary read from the probe's
+  `gate-mode.json`, the `runs/<run_id>/<trigger>-<n>/` probe-sequence
+  directory (per-run caps unchanged, newest-probe resolution), and the
+  XYZ-434 reproduction where a ruling from an earlier probe sequence is
+  absent for the later probe.
 - `bash skills/advisor/test-classify.sh` covers disposition `--action`,
   identity-claim hits (`omp is Open MPI`, `omp on this machine is Open MPI`),
   misses (`ic4 is the well-defined seat`), miss-sample modulo, static-check
@@ -453,9 +489,10 @@ Glossary term: Advisor (`CONTEXT.md`).
   (CDT-564), and the wave-plan/disposition hook wiring asserts.
 - `bash skills/advisor/test-gates.sh` covers the trigger-(a) restricted gate +
   shadow (CDT-563): M23 denylist refusals with stable reasons, M24 outcome
-  vocabularies (halt|decompose for BC2/BC6 diagnosis), M25 shadow N=5 logging
-  to `runs/<run_id>/shadow.jsonl` with the no-grow invariant, and the
-  `self-answer.md` §3g gate fence.
+  vocabularies (halt|decompose for BC2/BC6 diagnosis, `halt-stands|re-council`
+  for `appeal-c`), `vocab --bc` as the single vocabulary surface, M25 shadow
+  N=5 logging to `runs/<run_id>/shadow.jsonl` with the no-grow invariant, the
+  per-probe `gate-mode.json`, and the `self-answer.md` §3g gate fence.
 - `bash skills/advisor/test-class-verify.sh` covers trigger (d) class verify
   (CDT-589-C3) per AC: probe/finalize `a|b|c|d` acceptance, the
   `class-verify` allow fence and vocabulary, reserve d=1, demotion card
@@ -501,6 +538,7 @@ Glossary term: Advisor (`CONTEXT.md`).
 
 | Date | Change |
 |------|--------|
+| 2026-11-28 | CDT-588: M18/M21/M24/M25/M26/M34/M40 amended — the finalize vocabulary resolves from the probe's context (trigger c reads the probe's `gate-mode.json` through `gates.sh vocab --bc`, `appeal-c` = `halt-stands\|re-council`, missing file fails closed), `probe` allocates the per-probe directory `runs/<run_id>/<trigger>-<n>/` from the per-trigger counter (per-run `counters.json`/`shadow.jsonl` unchanged), and `finalize` resolves the newest probe and treats a ruling from another probe sequence as absent (exit 64); `skills/advisor/probe-dir.sh` owns the resolution rule; `### CDT-588` ACs; the `t42`/`t43`/`t44` families in `skills/advisor/test.sh` and the `a9` probe-dir checks in `skills/advisor/test-gates.sh`. |
 | 2026-11-24 | CDT-663: M43 added — the advisor finalize card mirrors the run's frozen budget (the freeze is the latest non-`advisor` `plan-approve` card with non-null nested `budget.{tier,source,signals}`; the snapshot travels as process-local `AUTOPILOT_BUDGET_META` and `budget-check.sh` runs argc=4, so the caps are never re-derived from env; absent a freeze, argc=2 with null nested keys); `### CDT-663` ACs; the `t41` freeze-mirror family in `skills/advisor/test.sh`. |
 | 2026-11-24 | CDT-662: M26 amended — a probe increments only its own trigger's counter plus the run total (the `ask.sh` § Increment block wrote all four counters per probe, so one b-probe spent the trigger-d reserve); `### CDT-662` ACs; the `t2e` counter-scope checks in `skills/advisor/test.sh`. |
 | 2026-10-31 | CDT-589-C5: `### CDT-589-C5` ACs for the opt-in Step 6c BC1 mis-fire enforce clear — M42 (`ADVISOR_ENFORCE` human config, default off; `gates.sh mode` reports `enforce`; `gates.sh apply` clears a `bc1-mis-fire` `mis-fire` ruling at confidence ≥ 80 on a `plan-approve` halt only, fail-closed otherwise); `append-card.sh` M30 shape accepts trigger-a `halt-stands\|mis-fire`; §3g enforce fence + `06-design.md` 6c exception; one auto/advisor clear card, distinct from the C3 demotion. |
@@ -766,6 +804,16 @@ Format and rules: SPEC-033 M14(g) and M14(h).
 - **AC2.** The caps are never re-derived from env, and a non-freeze is never a freeze: with `AUTOPILOT_ITERATION_CAP` and `AUTOPILOT_WALLCLOCK_CAP` unset the card still records 40/10800; with no ledger cards, a pre-CDT-224 card (null nested keys), or an `actor: advisor` card carrying non-null nested keys, the advisor card's nested `budget.{tier,source,signals}` are null (Path 3). These are the `t41` checks in `skills/advisor/test.sh`.
   Verify: bash skills/advisor/test.sh
 - **AC3.** [process] The regression family lives in the hermetic engine-side suite `skills/advisor/test.sh` (no live LLM, scratch `ADVISOR_STATE_ROOT`, fixture-ledger MROOT `$FXM`, separate fixture tickets `CDT-663`, `CDT-663D`, `CDT-663E`, `CDT-999`), and the gate for this change is that suite plus `tools/spec-lint.sh`.
+
+### CDT-588
+
+- **AC1.** Finalize resolves the ruling vocabulary from the probe's context (M18, M24): triggers `a`/`b` keep `AGREE|CONTRADICT|INSUFFICIENT`, trigger `d` keeps `auth-relevant|not-auth-relevant`, and trigger `c` reads `gate-mode.json` from the probe's own directory and enforces that gate's vocabulary — `appeal-c` is `halt-stands|re-council` — taken from `gates.sh vocab --bc <gate>`, the one home of the table. A trigger-c finalize with no `gate-mode.json` fails closed: exit 64, one clear reason, nothing recorded. No consumer carries a second copy of a gate vocabulary. The family is the `t42` checks in `skills/advisor/test.sh` and the `a9` vocabulary checks in `skills/advisor/test-gates.sh`.
+  Verify: bash skills/advisor/test.sh
+- **AC2.** `ask.sh probe` allocates `runs/<run_id>/<trigger>-<n>/` from the per-trigger counter (M26, M34): the probe's `spawn-request.json`, `gate-mode.json`, `status.json`, `ruling.json`, `advisor-object.json` and `class-verify.jsonl` live in that directory, while `counters.json` and `shadow.jsonl` stay per-run, so the per-run caps keep their exact semantics. `finalize --run-id` resolves the newest probe sequence (`.last_probe.dir`, then the newest probe dir holding a `spawn-request.json`, then the run dir), a rule owned by `skills/advisor/probe-dir.sh`. A trigger-c probe after a trigger-a probe in the same run gets its own directory and sees no `ruling.json` from the earlier probe. The family is the `t43` checks in `skills/advisor/test.sh` and the probe-dir checks in `skills/advisor/test-gates.sh`.
+  Verify: bash skills/advisor/test.sh
+- **AC3.** The XYZ-434 sequence — trigger-a probe, finalize with a ruling, trigger-c probe on the same run-id, finalize with no ruling file — exits non-zero and records nothing: no `status.json` with `ruled`, no cache entry, no decision card. A `--ruling-file` that lives in the run dir, or in another probe's directory, is treated as absent (exit 64), so a stale ruling can never be consumed by a later probe. The family is the `t44` checks in `skills/advisor/test.sh`.
+  Verify: bash skills/advisor/test.sh
+- **AC4.** [process] RED before GREEN: the AC1–AC3 assertions failed on the base (a compliant trigger-c ruling rejected as an unknown ruling, the `a` and `c` probes resolving to one directory, and `rc=0` with `cache=y` on the stale ruling) and the same suites pass after the fix. The gate for this change is `skills/advisor/test.sh`, `test-gates.sh`, `test-residue.sh`, `test-class-verify.sh`, `test-enforce.sh`, `tools/run-all-tests.sh --jobs 8`, and `tools/spec-lint.sh`.
 
 ## Alternatives considered
 

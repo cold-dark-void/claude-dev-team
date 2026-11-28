@@ -25,12 +25,35 @@
 #
 # State (all under $MROOT/.claude/advisor/, gitignored):
 #   lock                                  flock target — re-entrant probe = 64
-#   runs/<run_id>/spawn-request.json      written on spawn (probe)
-#   runs/<run_id>/counters.json           per-run cap counters (M26)
-#   runs/<run_id>/status.json             finalize --timeout/--spawn-fail/--refuse
-#   runs/<run_id>/ruling.json             finalize --ruling-file copy
+#   runs/<run_id>/counters.json           per-run cap counters (M26) + last probe
+#   runs/<run_id>/<trigger>-<n>/          ONE probe sequence — every probe of a
+#                                         run allocates its own dir (a-1, c-1,
+#                                         c-2 …) so a later probe can never see
+#                                         an earlier trigger's ruling (CDT-588)
+#     spawn-request.json                  written on spawn (probe)
+#     gate-mode.json                      trigger (c): names the gate whose
+#                                         vocabulary the ruling is validated
+#                                         against (probe; gates.sh shadow
+#                                         merges into it)
+#     status.json                         finalize --timeout/--spawn-fail/--refuse
+#     ruling.json                         finalize --ruling-file copy
+#     advisor-object.json                 M30 audit artifact (card finalize)
+#     class-verify.jsonl                  M40 precision log (trigger d)
 #   cache/<question_hash>.json            cached ruling (written by finalize only)
 #   epic/<epic_id>/counters.json          epic-level total (default limit 8, M26)
+#
+# Probe resolution: finalize is given --run-id only, so it resolves the run's
+# CURRENT probe dir — counters.json `.last_probe.dir`, else the newest
+# <trigger>-<n> dir holding a spawn request, else the run dir (the pre-CDT-588
+# layout). skills/advisor/probe-dir.sh owns that rule; gates.sh reads the same
+# one. A ruling file that lives in the run dir under a DIFFERENT probe
+# sequence reads as absent (exit 64) — a stale ruling is never consumed.
+#
+# Ruling vocabulary (finalize): trigger a/b — M18 AGREE|CONTRADICT|INSUFFICIENT;
+# trigger d — M39 auth-relevant|not-auth-relevant; trigger c — the gate-mode
+# vocabulary for the gate recorded in the probe's gate-mode.json (appeal-c:
+# M21 halt-stands|re-council), read from gates.sh. A trigger-(c) finalize with
+# no gate-mode.json fails closed (64).
 #
 # Caps (M26): per-trigger reserves a=3, b=4, c=2, d=1; global per-run total 5;
 # ADVISOR_MAX_CALLS only lowers the global 5 (integer >= 1, else ignored);
@@ -61,18 +84,19 @@
 # map and writes the advisor card via skills/autopilot/append-card.sh
 # --advisor-json (actor advisor, decided_by auto, bump null, rationale
 # `trigger=<t> ruling=<r> model=<m>`); the M30 advisor object is written to
-# runs/<run_id>/advisor-object.json and handed over as a file path. The card
+# runs/<run_id>/<probe>/advisor-object.json and handed over as a file path. The card
 # budget mirrors the run's freeze (M43): the latest non-advisor plan-approve
 # card with non-null nested budget, copied verbatim into process-local
 # AUTOPILOT_BUDGET_META with budget-check argc=4; absent a freeze, argc=2 and
 # the nested keys stay null. A card write failure exits 64 BEFORE the ruling is
 # cached, so a retry re-spawns
 # instead of silently losing the card. Without card context, finalize records
-# outcomes under runs/<run_id>/ and the cache and writes no card. A
+# outcomes under the probe dir and the cache and writes no card. A
 # trigger-d (class-verify) finalize applies the M40 demotion map instead of
 # M29: not-auth-relevant at confidence >= 80 -> proceed/null; any other
 # trigger-d outcome writes NO card (fail-closed to the council, M41), and
-# every trigger-d ruling appends one row to runs/<run_id>/class-verify.jsonl
+# every trigger-d ruling appends one row to
+# runs/<run_id>/<probe>/class-verify.jsonl
 # (the M40 precision-measurement log). The BC8
 # unavailable card is written by the CALLER under autopilot (M27 — this seam
 # only reports; see skills/autopilot/self-answer.md §3g).
@@ -144,6 +168,25 @@ _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
 # ADVISOR_STATE_ROOT reroutes the state root for tests (same pattern as
 # INTERCOM_STATE_ROOT); production state lives under $MROOT/.claude/advisor/.
 ADVISOR_DIR="${ADVISOR_STATE_ROOT:-$MROOT/.claude/advisor}"
+
+# Sibling resolution (self-dir: the plugin ships skills/ as one dir — the same
+# pattern appeal.sh uses).
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || SELF_DIR=""
+PROBE_DIR_SH="${SELF_DIR:+$SELF_DIR/probe-dir.sh}"
+GATES_SH="${SELF_DIR:+$SELF_DIR/gates.sh}"
+
+# probe_dir_of <run-id> — the run's current probe-sequence dir (SPEC-039 M34,
+# CDT-588). The rule lives in probe-dir.sh; when that sibling is not installed
+# the answer is the pre-CDT-588 run dir, never a guess. (These subprocess CLIs
+# are never sourced, so this 4-line wrapper is repeated, not shared.)
+probe_dir_of() {
+  local d=""
+  if [ -n "$PROBE_DIR_SH" ] && [ -f "$PROBE_DIR_SH" ]; then
+    d=$(bash "$PROBE_DIR_SH" resolve --run-id "$1" 2>/dev/null) || d=""
+  fi
+  if [ -n "$d" ]; then printf '%s' "$d"; return 0; fi
+  printf '%s' "$ADVISOR_DIR/runs/$1"
+}
 
 TRIGGER="" QUESTION="" EVIDENCE_DIR="" RUN_ID="" EPIC_ID="" BC=""
 MODEL_OVERRIDE="" MODEL_SEEN=0
@@ -264,7 +307,11 @@ json_get() { jq -r "$2 // empty" "$1" 2>/dev/null; }
 # ---- finalize ---------------------------------------------------------------
 if [ "$CMD" = "finalize" ]; then
   RUN_DIR="$ADVISOR_DIR/runs/$RUN_ID"
-  SRP="$RUN_DIR/spawn-request.json"
+  # CDT-588 AC2: the run's CURRENT probe sequence, resolved from the run id —
+  # the probe dir holds this probe's spawn request, ruling, and status.
+  PROBE_DIR=$(probe_dir_of "$RUN_ID")
+  if [ "$PROBE_DIR" = "$RUN_DIR" ]; then PROBE_LABEL="(run dir)"; else PROBE_LABEL="${PROBE_DIR##*/}"; fi
+  SRP="$PROBE_DIR/spawn-request.json"
   [ -f "$SRP" ] || die64 "finalize: no spawn-request for run $RUN_ID (probe first)"
   HASH=$(json_get "$SRP" ".question_hash")
   [ -n "$HASH" ] || die64 "finalize: spawn-request missing question_hash"
@@ -279,10 +326,25 @@ if [ "$CMD" = "finalize" ]; then
       # --timeout/--spawn-fail/--refuse record status only; never the cache
       # (a timeout is not a partial ruling — SPEC-039 T6 Verify).
       jq -cn --arg s "$FIN_MODE" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-        '{status:$s, ts:$ts}' > "$RUN_DIR/status.json"
+        '{status:$s, ts:$ts}' > "$PROBE_DIR/status.json"
       exit 0
     fi
     [ -f "$RULING_FILE" ] || die64 "finalize: ruling file not found: $RULING_FILE"
+    # CDT-588 AC3: a ruling file that lives inside this run under a DIFFERENT
+    # probe sequence is not this probe's ruling. XYZ-434 handed finalize the
+    # trigger-(a) run-dir ruling.json on a trigger-(c) probe and the stale
+    # ruling was consumed silently. It reads as absent: 64, nothing recorded.
+    RULING_DIR=$(CDPATH= cd -- "$(dirname -- "$RULING_FILE")" 2>/dev/null && pwd -P) || RULING_DIR=""
+    RUN_DIR_ABS=$(CDPATH= cd -- "$RUN_DIR" 2>/dev/null && pwd -P) || RUN_DIR_ABS=""
+    PROBE_DIR_ABS=$(CDPATH= cd -- "$PROBE_DIR" 2>/dev/null && pwd -P) || PROBE_DIR_ABS="$PROBE_DIR"
+    RULING_ABS="${RULING_DIR:+$RULING_DIR/$(basename -- "$RULING_FILE")}"
+    if [ -n "$RULING_DIR" ] && [ -n "$RUN_DIR_ABS" ]; then
+      case "$RULING_ABS" in
+        "$RUN_DIR_ABS"/*)
+          [ "$RULING_DIR" = "$PROBE_DIR_ABS" ] || die64 "finalize: ruling file '$RULING_FILE' is not from probe $PROBE_LABEL of run $RUN_ID (it lives in $RULING_DIR) — a ruling from another probe sequence is treated as absent (CDT-588)"
+          ;;
+      esac
+    fi
     RULING=$(json_get "$RULING_FILE" ".ruling")
     case "$SRP_TRIGGER" in
       d)
@@ -291,6 +353,21 @@ if [ "$CMD" = "finalize" ]; then
           auth-relevant|not-auth-relevant) ;;
           *) die64 "finalize: trigger-d ruling must be auth-relevant|not-auth-relevant (got '$RULING')" ;;
         esac ;;
+      c)
+        # CDT-588 AC1: the probe's gate mode decides the vocabulary. gates.sh
+        # owns the table (M24/M21); this seam keeps no copy of the members.
+        GATE_MODE="$PROBE_DIR/gate-mode.json"
+        [ -f "$GATE_MODE" ] || die64 "finalize: trigger-c probe $PROBE_LABEL has no gate-mode.json — the ruling vocabulary is undetermined, so nothing is recorded (CDT-588)"
+        GATE_ID=$(json_get "$GATE_MODE" ".gate"); GATE_ID=${GATE_ID:-}
+        [ -n "$GATE_ID" ] || die64 "finalize: $GATE_MODE names no gate — the trigger-c ruling vocabulary is undetermined, so nothing is recorded (CDT-588)"
+        VOCAB=""
+        if [ -n "$GATES_SH" ] && [ -f "$GATES_SH" ]; then
+          VOCAB=$(bash "$GATES_SH" vocab --bc "$GATE_ID" 2>/dev/null | jq -r '.vocabulary // [] | join("|")' 2>/dev/null)
+        fi
+        [ -n "$VOCAB" ] || die64 "finalize: no vocabulary for trigger-c gate '$GATE_ID' — nothing is recorded (SPEC-039 M24)"
+        VOCAB_OK=0
+        case "|$VOCAB|" in *"|$RULING|"*) VOCAB_OK=1 ;; esac
+        [ "$VOCAB_OK" -eq 1 ] || die64 "finalize: trigger-c ruling for gate $GATE_ID must be $VOCAB (got '$RULING')" ;;
       *)
         case "$RULING" in
           AGREE|CONTRADICT|INSUFFICIENT) ;;
@@ -385,7 +462,7 @@ if [ "$CMD" = "finalize" ]; then
         WALL_CLOCK_S=$(printf '%s' "$BC_OUT" | jq -r '.wall_clock_s')
         # The advisor object rides on disk (M30: argv/file-path only, never
         # embedded in shell interpolation) and stays as the run's audit artifact.
-        ADVISOR_OBJ="$RUN_DIR/advisor-object.json"
+        ADVISOR_OBJ="$PROBE_DIR/advisor-object.json"
         jq -cn --slurpfile r "$RULING_FILE" \
           --arg model "$SRP_MODEL" --arg qhash "$HASH" --arg trigger "$SRP_TRIGGER" \
           '{ruling: $r[0].ruling,
@@ -429,7 +506,7 @@ if [ "$CMD" = "finalize" ]; then
         --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         '{class:"class-verify", decision:$decision, ruling:$ruling, confidence:$conf,
           model:$model, ticket:(if $ticket == "" then null else $ticket end), ts:$ts}' \
-        >> "$RUN_DIR/class-verify.jsonl" \
+        >> "$PROBE_DIR/class-verify.jsonl" \
         || die64 "finalize: cannot append the class-verify log row"
     fi
     jq -cn --arg hash "$HASH" --arg run_id "$RUN_ID" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -438,10 +515,15 @@ if [ "$CMD" = "finalize" ]; then
       '{question_hash:$hash, run_id:$run_id, ts:$ts, ruling:$ruling[0],
         model:$model, model_source:$msrc}' \
       > "$ADVISOR_DIR/cache/$HASH.json"
-    cp "$RULING_FILE" "$RUN_DIR/ruling.json"
+    # The ruling copy stays with the probe it belongs to (CDT-588 AC2). A
+    # ruling handed in from this very probe dir is already in place — `cp` of
+    # a file onto itself is an error, so it is skipped, not swallowed.
+    if [ "$RULING_ABS" != "$PROBE_DIR_ABS/ruling.json" ]; then
+      cp "$RULING_FILE" "$PROBE_DIR/ruling.json" \
+        || die64 "finalize: cannot record the ruling in $PROBE_DIR"
+    fi
     jq -cn --arg s "ruled" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-      '{status:$s, ts:$ts}' > "$RUN_DIR/status.json"
-  ) || exit $?
+      '{status:$s, ts:$ts}' > "$PROBE_DIR/status.json"  ) || exit $?
   exit 0
 fi
 
@@ -560,27 +642,47 @@ fi
 
 # Increment (retries count; cache hits never reach here). M26: only the
 # current trigger's counter and the run total bump — every other reserve
-# stays at its counted value.
+# stays at its counted value. CDT-588 AC2: the bumped counter is also this
+# probe's sequence key, so a probe allocates runs/<run-id>/<trigger>-<n>/ and
+# a later probe can never read an earlier trigger's ruling. counters.json
+# stays at the run dir — the M26 caps are per-run, unchanged.
 case "$TRIGGER" in
   a) CNT_SELF=$CNT_A ;;
   b) CNT_SELF=$CNT_B ;;
   c) CNT_SELF=$CNT_C ;;
   d) CNT_SELF=$CNT_D ;;
 esac
+PROBE_SEQ="$TRIGGER-$((CNT_SELF + 1))"
+PROBE_DIR="$RUN_DIR/$PROBE_SEQ"
+mkdir -p "$PROBE_DIR" || die64 "probe: cannot create the probe dir $PROBE_DIR"
 jq --arg key "$TRIGGER" --argjson v "$((CNT_SELF + 1))" --argjson t "$((CNT_T + 1))" \
-   '.[$key] = $v | .total = $t' "$COUNTERS" > "$COUNTERS.tmp" \
+   --arg seq "$PROBE_SEQ" \
+   '.[$key] = $v | .total = $t
+    | .last_probe = {trigger: $key, n: $v, dir: $seq}' \
+   "$COUNTERS" > "$COUNTERS.tmp" \
   && mv "$COUNTERS.tmp" "$COUNTERS"
 
 # Spawn request for the CALLER to act on — probe itself never spawns.
-SRP="$RUN_DIR/spawn-request.json"
+SRP="$PROBE_DIR/spawn-request.json"
 jq -cn --arg run_id "$RUN_ID" --arg trigger "$TRIGGER" --arg question "$QUESTION" \
        --arg hash "$HASH" --arg model "$MODEL" --arg msrc "$MODEL_SOURCE" \
        --arg evidence "${EVIDENCE_DIR:-}" \
-       --arg bc "${BC:-}" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+       --arg bc "${BC:-}" --arg seq "$PROBE_SEQ" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   '{run_id:$run_id, trigger:$trigger, question:$question, question_hash:$hash,
     model:$model, model_source:$msrc,
     evidence_dir:(if $evidence=="" then null else $evidence end),
-    bc:(if $bc=="" then null else $bc end), ts:$ts, status:"awaiting-spawn"}' > "$SRP"
+    bc:(if $bc=="" then null else $bc end), probe:$seq, ts:$ts, status:"awaiting-spawn"}' > "$SRP"
+
+# Trigger (c) records the gate whose vocabulary the ruling is validated
+# against (CDT-588 AC1). The council-residue appeal is the trigger-(c) gate
+# (M20/M21); gates.sh owns the id set and the vocabulary table, and
+# `gates.sh shadow` merges into this file without losing the gate key.
+if [ "$TRIGGER" = "c" ]; then
+  jq -cn --arg gate "appeal-c" --arg seq "$PROBE_SEQ" \
+         --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{gate:$gate, probe:$seq, written_by:"probe", ts:$ts}' > "$PROBE_DIR/gate-mode.json" \
+    || die64 "probe: cannot record the appeal gate for probe $PROBE_SEQ"
+fi
 
 emit spawn "$MODEL" "$SRP" "" ""
 exit 0

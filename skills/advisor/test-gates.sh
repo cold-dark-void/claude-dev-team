@@ -8,6 +8,9 @@
 # named run-output PASS line (the C8/M14 lesson: an aggregate or
 # source-assert-only name is not per-clause run output).
 #
+# AC9 (CDT-588) adds the trigger-(c) `appeal-c` gate, the `vocab --bc` lookup
+# the seam reads, and gate-mode.json in the probe-sequence dir.
+#
 # Hermetic: everything lives under TMPDIR; the advisor state root is a
 # scratch ADVISOR_STATE_ROOT. No model map is touched (gates.sh never reads
 # it), so no shared-file lock is needed.
@@ -446,6 +449,124 @@ if grep -qF 'gates.sh shadow --run-id ID --bc <gate> --ruling <ruling>' "$SKILL"
   pass "a3-skill-documents-full-shadow-invocation"
 else
   fail "a3-skill-documents-full-shadow-invocation"
+fi
+
+# =============================================================================
+# AC9 (CDT-588) — the trigger-(c) appeal gate `appeal-c` is in the M24 set with
+# the M21 authority vocabulary, `vocab --bc` exposes the table to the seam (one
+# home for the list), and gate-mode.json lives in the probe-sequence dir.
+# =============================================================================
+
+OUT=$(gt allow --bc appeal-c); RC=$?
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -e '.gate == "appeal-c" and .allowed == true' >/dev/null 2>&1; then
+  pass "a9-allow-appeal-c-exit-0-allowed-true"
+else
+  fail "a9-allow-appeal-c-exit-0-allowed-true: rc=$RC out=$OUT"
+fi
+
+for R in halt-stands re-council; do
+  OUT=$(gt ruling --bc appeal-c --ruling "$R"); RC=$?
+  if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -e '.accepted == true' >/dev/null 2>&1; then
+    pass "a9-appeal-c-ruling-$R-accepted"
+  else
+    fail "a9-appeal-c-ruling-$R-accepted: rc=$RC out=$OUT"
+  fi
+done
+for R in AGREE CONTRADICT INSUFFICIENT halt decompose mis-fire; do
+  OUT=$(gt ruling --bc appeal-c --ruling "$R"); RC=$?
+  if [ "$RC" -eq 64 ] && printf '%s' "$OUT" | jq -e '.accepted == false' >/dev/null 2>&1; then
+    pass "a9-appeal-c-ruling-reject-$R-64"
+  else
+    fail "a9-appeal-c-ruling-reject-$R-64: rc=$RC out=$OUT"
+  fi
+done
+RC=$(gt_rc ruling --bc appeal-c --ruling '')
+if [ "$RC" -eq 64 ]; then pass "a9-appeal-c-ruling-empty-64"; else fail "a9-appeal-c-ruling-empty-64: rc=$RC"; fi
+
+OUT=$(gt vocab --bc appeal-c); RC=$?
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -e \
+  '.gate == "appeal-c" and .vocabulary == ["halt-stands","re-council"]' >/dev/null 2>&1; then
+  pass "a9-vocab-appeal-c-prints-the-m21-vocabulary"
+else
+  fail "a9-vocab-appeal-c-prints-the-m21-vocabulary: rc=$RC out=$OUT"
+fi
+OUT=$(gt vocab --bc bc7); RC=$?
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -e \
+  '.vocabulary == ["AGREE","CONTRADICT","INSUFFICIENT"]' >/dev/null 2>&1; then
+  pass "a9-vocab-bc7-prints-the-m18-vocabulary"
+else
+  fail "a9-vocab-bc7-prints-the-m18-vocabulary: rc=$RC out=$OUT"
+fi
+for ID in bc3 bc8 bc6-extension bc1-as-human-preference not-a-gate; do
+  RC=$(gt_rc vocab --bc "$ID")
+  if [ "$RC" -eq 64 ]; then
+    pass "a9-vocab-$ID-denied-64"
+  else
+    fail "a9-vocab-$ID-denied-64: rc=$RC"
+  fi
+done
+# The M23 denylist and the M24 vocabularies are unchanged by the extension.
+RC=$(gt_rc allow --bc bc3)
+if [ "$RC" -eq 64 ]; then pass "a9-denylist-bc3-still-64"; else fail "a9-denylist-bc3-still-64: rc=$RC"; fi
+RC=$(gt_rc ruling --bc bc1-mis-fire --ruling halt)
+if [ "$RC" -eq 64 ]; then pass "a9-bc1-mis-fire-still-rejects-halt"; else fail "a9-bc1-mis-fire-still-rejects-halt: rc=$RC"; fi
+
+# gate-mode.json lives in the probe-sequence dir (SPEC-039 M34, CDT-588): the
+# run dir holds counters and the shadow log, the probe dir holds the mode file.
+mkdir -p "$ST/runs/a9-probe/a-1"
+jq -cn '{run_id:"a9-probe",trigger:"a",question:"q",question_hash:"h9",
+         model:"m",probe:"a-1",ts:"2026-11-28T00:00:00Z",status:"awaiting-spawn"}' \
+  > "$ST/runs/a9-probe/a-1/spawn-request.json"
+OUT=$(gt shadow --run-id a9-probe --bc bc7 --ruling AGREE); RC=$?
+if [ "$RC" -eq 0 ] && [ -f "$ST/runs/a9-probe/a-1/gate-mode.json" ] \
+  && [ "$(jq -r '.shadow_used' "$ST/runs/a9-probe/a-1/gate-mode.json")" = "1" ] \
+  && [ ! -e "$ST/runs/a9-probe/gate-mode.json" ]; then
+  pass "a9-shadow-writes-gate-mode-into-the-probe-dir"
+else
+  fail "a9-shadow-writes-gate-mode-into-the-probe-dir: rc=$RC out=$OUT $(ls "$ST/runs/a9-probe" | tr '\n' ' ')"
+fi
+if [ -f "$ST/runs/a9-probe/shadow.jsonl" ] && [ ! -e "$ST/runs/a9-probe/a-1/shadow.jsonl" ]; then
+  pass "a9-shadow-log-stays-per-run-beside-the-probe-dir"
+else
+  fail "a9-shadow-log-stays-per-run-beside-the-probe-dir: $(ls "$ST/runs/a9-probe" "$ST/runs/a9-probe/a-1" | tr '\n' ' ')"
+fi
+OUT=$(gt mode --run-id a9-probe); RC=$?
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -e '.mode == "shadow" and .shadow_used == 1' >/dev/null 2>&1; then
+  pass "a9-mode-reads-the-probe-dir-gate-mode"
+else
+  fail "a9-mode-reads-the-probe-dir-gate-mode: rc=$RC out=$OUT"
+fi
+# The probe's own gate record survives the shadow write (the gate key is kept).
+OUT=$(gt shadow --run-id a9-probe --bc appeal-c --ruling halt-stands); RC=$?
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.gate' "$ST/runs/a9-probe/a-1/gate-mode.json")" = "appeal-c" ] \
+  && [ "$(jq -r '.shadow_used' "$ST/runs/a9-probe/a-1/gate-mode.json")" = "2" ]; then
+  pass "a9-shadow-records-the-gate-id-in-gate-mode"
+else
+  fail "a9-shadow-records-the-gate-id-in-gate-mode: rc=$RC out=$OUT $(cat "$ST/runs/a9-probe/a-1/gate-mode.json" 2>/dev/null)"
+fi
+# No probe dir: the legacy run-dir layout stays readable (a pre-CDT-588 run).
+OUT=$(gt shadow --run-id a9-legacy --bc bc7 --ruling AGREE); RC=$?
+if [ "$RC" -eq 0 ] && [ -f "$ST/runs/a9-legacy/gate-mode.json" ]; then
+  pass "a9-gate-mode-falls-back-to-the-run-dir-without-a-probe"
+else
+  fail "a9-gate-mode-falls-back-to-the-run-dir-without-a-probe: rc=$RC $(ls "$ST/runs/a9-legacy" 2>/dev/null | tr '\n' ' ')"
+fi
+
+# SKILL.md documents the extension.
+if grep -qF 'appeal-c' "$SKILL" && grep -qF 'halt-stands|re-council' "$SKILL"; then
+  pass "a9-skill-documents-the-appeal-c-gate-and-vocabulary"
+else
+  fail "a9-skill-documents-the-appeal-c-gate-and-vocabulary"
+fi
+if grep -qF 'vocab --bc' "$SKILL"; then
+  pass "a9-skill-documents-the-vocab-lookup"
+else
+  fail "a9-skill-documents-the-vocab-lookup"
+fi
+if grep -qF 'runs/<run_id>/<trigger>-<n>/' "$SKILL"; then
+  pass "a9-skill-documents-the-probe-sequence-dir"
+else
+  fail "a9-skill-documents-the-probe-sequence-dir"
 fi
 
 # =============================================================================

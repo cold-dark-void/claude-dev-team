@@ -12,7 +12,8 @@
 # Hermetic (SPEC-030 R20): the advisor state root is a scratch
 # ADVISOR_STATE_ROOT; the decision-card ledger resolves through a fixture git
 # repo (fake MROOT via git-common-dir); the PDH stub serves copies of the real
-# gates.sh / append-card.sh / budget-check.sh. No live LLM, no spawn, no
+# gates.sh / append-card.sh / budget-check.sh / ask.sh / probe-dir.sh. No
+# live LLM, no spawn, no
 # model-map layer is touched.
 
 set -u
@@ -52,6 +53,8 @@ cp "$APPEND" "$STUB/skills/autopilot/append-card.sh"
 cp "$ROOT/skills/autopilot/budget-check.sh" "$STUB/skills/autopilot/budget-check.sh"
 cp "$GATES" "$STUB/skills/advisor/gates.sh"
 cp "$ASK" "$STUB/skills/advisor/ask.sh"
+cp "$ROOT/skills/advisor/probe-dir.sh" "$STUB/skills/advisor/probe-dir.sh"
+cp "$ROOT/skills/advisor/probe-dir.sh" "$STUB/skills/advisor/probe-dir.sh"
 # The model map reports the advisor unmapped unless ADVISOR_MODEL overrides.
 mkdir -p "$STUB/skills/model-map"
 printf '#!/usr/bin/env bash\ncase "${1:-}" in --mapped) echo unmapped ;; *) exit 0 ;; esac\n' \
@@ -363,19 +366,19 @@ if want_ac; then
   ask test-model probe --trigger a --question "bc1 mis-fire second opinion (timeout case)?" --bc 1 --run-id enf-t1 >/dev/null 2>&1
   ask "" finalize --run-id enf-t1 --timeout >/dev/null 2>&1; RC=$?
   OUT=$(run_fence enforce=1 run_id=enf-t1 ruling_file="$HERMETIC_ROOT/no-such-ruling.json" ticket=CDT-ENF37); RC2=$?
-  if [ "$RC" -eq 0 ] && [ -f "$ST/runs/enf-t1/status.json" ] && [ ! -f "$ST/runs/enf-t1/ruling.json" ] \
+  if [ "$RC" -eq 0 ] && [ -f "$ST/runs/enf-t1/a-1/status.json" ] && [ ! -f "$ST/runs/enf-t1/a-1/ruling.json" ] \
     && [ "$RC2" -eq 0 ] && printf '%s' "$OUT" | grep -qF 'halt stands' && [ ! -s "$(ledger CDT-ENF37)" ]; then
     ok "executed timeout path — finalize --timeout records status only (no ruling.json), the fence runs and the halt stands (no card)"
     exhibit "AC3: $OUT"
   else
-    bad "executed timeout path" "rc=$RC rc2=$RC2 out=$OUT status=$(cat "$ST/runs/enf-t1/status.json" 2>/dev/null)"
+    bad "executed timeout path" "rc=$RC rc2=$RC2 out=$OUT status=$(cat "$ST/runs/enf-t1/a-1/status.json" 2>/dev/null)"
   fi
 
   # spawn-fail: the real finalize --spawn-fail is the same never-cached arm.
   ask test-model probe --trigger a --question "bc1 mis-fire second opinion (spawn-fail case)?" --bc 1 --run-id enf-t2 >/dev/null 2>&1
   ask "" finalize --run-id enf-t2 --spawn-fail >/dev/null 2>&1; RC=$?
   OUT=$(run_fence enforce=1 run_id=enf-t2 ruling_file="$HERMETIC_ROOT/no-such-ruling.json" ticket=CDT-ENF38); RC2=$?
-  if [ "$RC" -eq 0 ] && [ -f "$ST/runs/enf-t2/status.json" ] && [ ! -f "$ST/runs/enf-t2/ruling.json" ] \
+  if [ "$RC" -eq 0 ] && [ -f "$ST/runs/enf-t2/a-1/status.json" ] && [ ! -f "$ST/runs/enf-t2/a-1/ruling.json" ] \
     && [ "$RC2" -eq 0 ] && printf '%s' "$OUT" | grep -qF 'halt stands' && [ ! -s "$(ledger CDT-ENF38)" ]; then
     ok "executed spawn-fail path — finalize --spawn-fail caches no ruling, the fence runs and the halt stands (no card)"
   else
@@ -599,7 +602,7 @@ if want_ac; then
   LD=$(ledger CDT-ENF-D)
   if [ "$RC" -eq 0 ] && [ "$(wc -l < "$LD" 2>/dev/null)" = "1" ] \
     && jq -e 'select(.advisor.trigger == "d" and .decision == "proceed" and .actor == "advisor")' "$LD" >/dev/null 2>&1 \
-    && [ "$(wc -l < "$ST/runs/enf-e1/class-verify.jsonl" 2>/dev/null)" = "1" ]; then
+    && [ "$(wc -l < "$ST/runs/enf-e1/d-1/class-verify.jsonl" 2>/dev/null)" = "1" ]; then
     ok "executed C3 demotion finalize writes the distinct trigger-d card (decision proceed, actor advisor) plus its class-verify.jsonl row"
     exhibit "AC6: demotion card advisor -> $(jq -c '.advisor | {trigger, ruling}' "$LD")"
   else

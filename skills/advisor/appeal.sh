@@ -19,13 +19,19 @@
 #       `ask.sh probe --trigger c` (reserve c=2, M26), printing the probe's
 #       one JSON action object on stdout. `--model` (SPEC-039 M37) is forwarded
 #       to the probe; a reserved or malformed token exits 64. The caller then
-#       spawns natively and finalizes per skills/advisor/SKILL.md.
+#       spawns natively and finalizes per skills/advisor/SKILL.md. The probe
+#       allocates its own dir under the run
+#       (runs/<run_id>/<trigger>-<n>/, CDT-588), so an earlier trigger's
+#       ruling in the same run is never visible to this appeal.
 #
 #   appeal.sh authority --ruling-file PATH [--run-id ID]
 #       M21 authority fence. Maps the trigger-(c) ruling to one of exactly
-#       two authorities — AGREE -> sustain-halt; CONTRADICT or INSUFFICIENT
-#       -> re-council (fail-closed) — and NEVER proceed: CONTRADICTED ship
-#       goes only through a fresh council pass with new tool evidence (M21).
+#       two authorities — AGREE or halt-stands -> sustain-halt; CONTRADICT,
+#       INSUFFICIENT, or re-council -> re-council (fail-closed) — and NEVER
+#       proceed: CONTRADICTED ship goes only through a fresh council pass with
+#       new tool evidence (M21). The M21 authority words (halt-stands,
+#       re-council) are the vocabulary ask.sh finalize enforces on a
+#       trigger-(c) ruling (CDT-588), so the seam and this fence agree.
 #       stdout: exactly one JSON object
 #         {"authority":"sustain-halt|re-council","advisor_appeal":true,
 #          "ruling":"...","confidence":N}
@@ -150,17 +156,19 @@ case "$CMD" in
     jq empty "$RULING_FILE" 2>/dev/null || die64 "ruling file is not valid JSON: $RULING_FILE"
     RULING=$(jq -r '.ruling // ""' "$RULING_FILE" 2>/dev/null)
     case "$RULING" in
-      AGREE|CONTRADICT|INSUFFICIENT) ;;
-      *) die64 "ruling must be AGREE|CONTRADICT|INSUFFICIENT (got '$RULING')" ;;
+      AGREE|CONTRADICT|INSUFFICIENT|halt-stands|re-council) ;;
+      *) die64 "ruling must be AGREE|CONTRADICT|INSUFFICIENT|halt-stands|re-council (got '$RULING')" ;;
     esac
     CONF=$(jq -r '.confidence // 0' "$RULING_FILE" 2>/dev/null)
     case "$CONF" in
       ''|*[!0-9]*) die64 "confidence must be an integer 0-100" ;;
     esac
-    # M21 authority map: only sustain-halt or re-council. INSUFFICIENT fails
-    # closed to sustain-halt (a halt is only lifted by a fresh council pass).
+    # M21 authority map: only sustain-halt or re-council. A sustain is AGREE
+    # (the council verdict stands) or halt-stands (the M21 authority word the
+    # seam now enforces on trigger (c), CDT-588). Everything else fails closed
+    # to a fresh council pass — a halt is only lifted by new tool evidence.
     case "$RULING" in
-      AGREE) AUTHORITY="sustain-halt" ;;
+      AGREE|halt-stands) AUTHORITY="sustain-halt" ;;
       *) AUTHORITY="re-council" ;;
     esac
     if [ -n "$RUN_ID" ]; then

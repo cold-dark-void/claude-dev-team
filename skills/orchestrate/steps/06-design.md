@@ -295,8 +295,9 @@ Demoted → continue to Step 7; the council NOT run — skip the
 probe `refuse`/`cap`, finalize `--timeout`/`--spawn-fail` — runs the invoke
 below unchanged: fail-closed to the council, never a halt, never BC8.
 
-`<class-verify-ruling-file>` is the finalize's `runs/<RUN_ID>/ruling.json`
-(or the `cached_ruling_path` on a cache hit).
+`<class-verify-ruling-file>` is the finalize's
+`runs/<RUN_ID>/<probe>/ruling.json` — `<probe>` is the probe sequence the
+probe allocates, e.g. `d-1` (or the `cached_ruling_path` on a cache hit).
 
 If `ticket_class: auth-secrets` and the class-verify probe above did not
 demote, invoke `/council --plan <approved-plan-path>`

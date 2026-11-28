@@ -30,6 +30,15 @@ bash skills/advisor/ask.sh probe --trigger a|b|c|d --question TEXT \
 stdout: exactly one JSON object
 `{action, model, spawn_request_path, cached_ruling_path, reason}`.
 
+Each probe owns its own probe-sequence dir: `probe` allocates
+`runs/<run_id>/<trigger>-<n>/` (`a-1`, `c-1`, `c-2`, …) from the per-trigger
+counter and writes `spawn-request.json` there, so a later probe of the same
+run can never read an earlier trigger's ruling (CDT-588). `counters.json`
+stays at `runs/<run_id>/` — the M26 caps are per-run. The probe's dir also
+holds `gate-mode.json` on a trigger-(c) probe (the gate that owns the ruling
+vocabulary), and the `status.json`, `ruling.json`, `advisor-object.json`, and
+`class-verify.jsonl` that finalize records.
+
 Model resolution (SPEC-039 M8/M36/M37 own the rule): `--model` wins over the
 ambient `ADVISOR_MODEL` env, and either override wins over the Model map and
 enables an unmapped advisor. A token MUST match `[A-Za-z0-9._:+@~/-]+`; `null`
@@ -63,12 +72,30 @@ bash skills/advisor/ask.sh finalize --run-id ID --spawn-fail
 bash skills/advisor/ask.sh finalize --run-id ID --refuse
 ```
 
-`--ruling-file` validates M18 shape before caching: `ruling` MUST be
-`AGREE|CONTRADICT|INSUFFICIENT` (any other value exits 64) — except on a
-trigger-(d) spawn request, where the class-verify vocabulary
-(`auth-relevant|not-auth-relevant`, M39) is required instead — `confidence`
-integer 0–100, `evidence[].locator` `path:line`. A valid ruling is written to
-the question-hash cache — the next identical probe is a free cache-hit.
+`--ruling-file` validates the ruling against the vocabulary of the probe it
+finalizes, then the M18 shape (`confidence` integer 0–100,
+`evidence[].locator` `path:line`, `evidence[]` non-empty):
+
+| Probe trigger | Vocabulary | Owner |
+|---------------|-----------|-------|
+| `a`, `b` | `AGREE\|CONTRADICT\|INSUFFICIENT` | M18 |
+| `c` | the gate-mode vocabulary for the gate in the probe's `gate-mode.json` (`appeal-c`: `halt-stands\|re-council`, M21) | `gates.sh` (read through `gates.sh vocab --bc <gate-id>` — no second copy here) |
+| `d` | `auth-relevant\|not-auth-relevant` | M39 |
+
+Any other value exits 64. A trigger-(c) finalize with a missing
+`gate-mode.json` (or one that names no gate) fails closed with 64: the
+vocabulary is undetermined, so nothing is recorded (CDT-588).
+
+finalize is given `--run-id` only, so it resolves the run's CURRENT probe dir:
+`counters.json` `.last_probe.dir`, else the newest
+`runs/<run_id>/<trigger>-<n>/` holding a `spawn-request.json`, else the run dir
+(the pre-CDT-588 layout). `skills/advisor/probe-dir.sh` owns that rule. A
+`--ruling-file` that lives inside the run dir under a DIFFERENT probe sequence
+is treated as absent: exit 64, no status, no ruling, no cache, no card — a
+stale ruling from an earlier trigger is never consumed.
+
+A valid ruling is written to the question-hash cache — the next identical
+probe is a free cache-hit.
 
 `--timeout`, `--spawn-fail`, `--refuse` record run status only. A timeout is
 never a partial ruling: nothing is cached, so a retry probe is a fresh spawn
@@ -85,7 +112,8 @@ ALL five card-context flags: `--card-workflow <orchestrate|kickoff|epic>`,
 `skills/autopilot/append-card.sh --advisor-json` with `actor: advisor`,
 `decided_by: auto`, `bump: null`, and rationale
 `trigger=<t> ruling=<r> model=<m>`; the M30 advisor object is written to
-`runs/<run_id>/advisor-object.json` and passed as a file path (never embedded
+`runs/<run_id>/<probe>/advisor-object.json` (the probe's own dir) and passed as
+a file path (never embedded
 in argv). The M29 map: `AGREE` + confidence ≥ 80 → `decision: proceed`,
 `blocking_condition: null`; `CONTRADICT`, `INSUFFICIENT`, or confidence < 80 →
 `decision: halt`, `blocking_condition: 7`. A BC7 card carries the ruling confidence when it is below 80,
@@ -136,7 +164,8 @@ never sourced). The orchestrator runs it before any
 
 1. `allow --bc <gate-id>` — exit 0 only for the M24 allowed set: `bc7`,
    `bc2-diagnosis`, `bc6-diagnosis`, `bc1-mis-fire` (plus `class-verify`,
-   the CDT-589-C3 trigger-(d) fence id). The M23 denylist — `bc3`,
+   the CDT-589-C3 trigger-(d) fence id, and `appeal-c`, the CDT-588
+   trigger-(c) appeal gate). The M23 denylist — `bc3`,
    `bc8`, `bc6-extension`, `bc1-as-human-preference` — and any unknown id exit
    64 with a stable refusal reason on stderr
    (`advisor gate refused: <id> ... — SPEC-039 M23 denylist`) and an
@@ -146,7 +175,10 @@ never sourced). The orchestrator runs it before any
    `bc2-diagnosis`/`bc6-diagnosis` accept only `halt|decompose` (proceed can
    never be emitted, exit 64 otherwise); `bc1-mis-fire` accepts only
    `halt-stands|mis-fire`; `bc7` accepts the M18
-   `AGREE|CONTRADICT|INSUFFICIENT`.
+   `AGREE|CONTRADICT|INSUFFICIENT`; `appeal-c` accepts the M21 authority words
+   `halt-stands|re-council` (CDT-588). `vocab --bc <gate-id>` prints that
+   table entry as `{gate, vocabulary:[…]}` — the one home of the list, read by
+   the trigger-(c) finalize.
 3. `shadow --run-id ID --bc <gate> --ruling <ruling> [--question TEXT]
    [--card-context FILE]` — records an allowed ruling as SHADOW: one
    `class=gate-shadow` row (bc, ruling, question, card context, ts) appended
@@ -154,7 +186,9 @@ never sourced). The orchestrator runs it before any
    (`applied: false`) — the human decides. The first N=5 runs
    (`ADVISOR_SHADOW_N`, only lowers) are the measured window; the mode stays
    `shadow` at and after the boundary. Growth past shadow is a human config
-   edit — no code path transitions the mode (M25).
+   edit — no code path transitions the mode (M25). `gate-mode.json` (gate id,
+   counter, mode) is written in the run's current probe dir, falling back to
+   the run dir when the run holds no probe.
 4. `mode --run-id ID` — prints `{"mode":"<mode>","shadow_used":N,"shadow_n":N}`:
    `mode` is `enforce` when the human config `ADVISOR_ENFORCE` is validly on,
    else `shadow` (M25: the mode value transitions only from the human config,
@@ -184,17 +218,27 @@ may ask for a second opinion — only on residue:
    residue with the advisor on: stages the appeal evidence under
    `runs/<run_id>/appeal-evidence/` (advisor state root — structurally
    OUTSIDE the council bundle set, M22) and prints the `ask.sh probe
-   --trigger c` action JSON (reserve c=2). Spawn/finalize per the seam
+   --trigger c` action JSON (reserve c=2). The probe allocates its own dir
+   (`runs/<run_id>/c-<n>/`) and records `gate-mode.json` naming `appeal-c`
+   there, so the appeal never reads a ruling an earlier trigger left in the
+   same run (CDT-588). Spawn/finalize per the seam
    above.
-2. `appeal.sh authority --ruling-file <ruling> [--run-id ID]` — the M21
-   authority fence. `AGREE` → `sustain-halt` (the halt stands; the appeal
-   outcome MUST NOT persist any proceed/ship state); `CONTRADICT` or
-   `INSUFFICIENT` → `re-council` (fail-closed): a FRESH council pass with
+2. `ask.sh finalize` on that probe validates the ruling against the
+   trigger-(c) vocabulary the gate mode names — `halt-stands|re-council`
+   (M21): `halt-stands` sustains the halt, `re-council` asks for the fresh
+   pass. A trigger-(a) value (`AGREE`, `CONTRADICT`, `INSUFFICIENT`) exits 64,
+   and a missing `gate-mode.json` fails closed (exit 64) with nothing recorded
+   (CDT-588).
+3. `appeal.sh authority --ruling-file <ruling> [--run-id ID]` — the M21
+   authority fence. `AGREE` and `halt-stands` → `sustain-halt` (the halt
+   stands; the appeal
+   outcome MUST NOT persist any proceed/ship state); `CONTRADICT`,
+   `INSUFFICIENT`, and `re-council` → `re-council` (fail-closed): a FRESH council pass with
    new tool evidence decides — the appeal's word alone never ships
    (CONTRADICTED → fresh council pass only). Never `proceed`. With
    `--run-id`, writes `runs/<run_id>/appeal.json` with the provenance key
    `advisor_appeal: true`.
-3. `appeal.sh check-bundle-set --file <bundle set>` — M22 injection guard:
+4. `appeal.sh check-bundle-set --file <bundle set>` — M22 injection guard:
    exits 64 when any object in a council bundle set carries
    `advisor_appeal`, so advisor-gathered evidence cannot enter the bundle
    set; the labelled record lives under the advisor state root instead.
@@ -223,7 +267,7 @@ WHEN; this trigger decides WHETHER the council is demoted.
 | evidence | the staged ticket text (title, body, ACs) as a directory (M18) |
 | demotion | `not-auth-relevant` at confidence >= 80 ONLY (M40): the existing 6c skip line prints, the run continues to Step 7, the council is NOT run |
 | card | demotion only: `gate: plan-approve`, `decision: proceed`, `blocking_condition: null`, `actor: advisor`, confidence = the ruling's, rationale `trigger=d ruling=<r> model=<m>` (M40; no new gate enum) |
-| log | one `class-verify` row per trigger-d finalize in `runs/<run_id>/class-verify.jsonl` (`decision: demote|council`) — precision measurement (M40) |
+| log | one `class-verify` row per trigger-d finalize in `runs/<run_id>/<probe>/class-verify.jsonl` (`decision: demote|council`) — precision measurement (M40) |
 | fail-closed | `auth-relevant` at any confidence, confidence < 80, advisor off/unmapped, probe `refuse`/`cap`, finalize `--timeout`/`--spawn-fail` → the council runs; never a halt, never BC8 (M41) |
 | demotion-only | the ruling never rewrites `ticket_class`; `none` is never raised to `auth-secrets` (M41) |
 
@@ -250,6 +294,8 @@ spawn-probes: retries count).
 - Retries count; cache hits are free and never increment.
 - A probe increments only its own trigger's counter plus the run total
   (`runs/<run_id>/counters.json`); it never spends another trigger's reserve.
+  That counter is also the probe's sequence key: probe `c` with `c` at 0
+  allocates `c-1`, the next one `c-2` (CDT-588).
 - Epic children share an epic-level total, default 8, stored at
   `.claude/advisor/epic/<epic_id>/counters.json`.
 - Exhaustion → `action=cap`, no spawn. Under autopilot the caller maps
@@ -262,7 +308,10 @@ spawn-probes: retries count).
 ## State
 
 All state lives under `$MROOT/.claude/advisor/` (gitignored): `lock`,
-`runs/<run_id>/` (spawn-request, counters, status, ruling), `cache/<hash>.json`,
+`runs/<run_id>/` (counters, shadow log, appeal record and evidence,
+static-check receipts) with one dir per probe at
+`runs/<run_id>/<trigger>-<n>/` (spawn-request, gate-mode, status, ruling,
+advisor-object, class-verify log), `cache/<hash>.json`,
 `epic/<epic_id>/counters.json`. Question hash = sha256 of trigger +
 whitespace-normalized question + evidence-dir content hash (sorted rel paths +
 file sha256s), so changed evidence is a new question.

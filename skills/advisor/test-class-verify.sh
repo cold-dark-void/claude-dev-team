@@ -12,9 +12,13 @@
 # Hermetic (SPEC-030 R20): the advisor state root is a scratch
 # ADVISOR_STATE_ROOT; the decision-card ledger resolves through a fixture git
 # repo (fake MROOT via git-common-dir); the PDH stub serves copies of the real
-# append-card.sh / budget-check.sh / gates.sh / ask.sh / SKILL.md plus a
+# append-card.sh / budget-check.sh / gates.sh / ask.sh / probe-dir.sh /
+# SKILL.md plus a
 # resolver that reports the advisor unmapped. No live LLM, no spawn, no
 # model-map layer is touched.
+#
+# CDT-588: every probe owns its own probe-sequence dir, so the trigger-d
+# artifacts live at `runs/<run_id>/d-1/` (counters.json stays at the run dir).
 
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -50,6 +54,8 @@ cp "$ROOT/skills/autopilot/append-card.sh" "$STUB/skills/autopilot/append-card.s
 cp "$ROOT/skills/autopilot/budget-check.sh" "$STUB/skills/autopilot/budget-check.sh"
 cp "$GATES" "$STUB/skills/advisor/gates.sh"
 cp "$ASK" "$STUB/skills/advisor/ask.sh"
+cp "$ROOT/skills/advisor/probe-dir.sh" "$STUB/skills/advisor/probe-dir.sh"
+cp "$ROOT/skills/advisor/probe-dir.sh" "$STUB/skills/advisor/probe-dir.sh"
 cp "$SKILL" "$STUB/skills/advisor/SKILL.md"
 # The model map reports the advisor unmapped unless the caller passes a model.
 printf '#!/usr/bin/env bash\ncase "${1:-}" in --mapped) echo unmapped ;; *) exit 0 ;; esac\n' \
@@ -282,7 +288,7 @@ if want_ac; then
   fi
 
   # The question travels from the one home into the spawn request.
-  SQ=$(ADVISOR_STATE_ROOT="$ST2" jq -r '.question' "$ST2/runs/<RUN_ID>/spawn-request.json" 2>/dev/null)
+  SQ=$(ADVISOR_STATE_ROOT="$ST2" jq -r '.question' "$ST2/runs/<RUN_ID>/d-1/spawn-request.json" 2>/dev/null)
   SQ2=$(sed -n 's/^CLASS_VERIFY_QUESTION=//p' "$SKILL" | head -n 1)
   if [ -n "$SQ2" ] && [ "$SQ" = "$SQ2" ]; then
     ok "spawn-request question equals the SKILL trigger-table question"
@@ -399,7 +405,7 @@ if want_ac; then
     bad "M30 advisor object" "$(jq -c '.advisor' "$L" 2>/dev/null)"
   fi
 
-  LOG="$ST/runs/cv-demote/class-verify.jsonl"
+  LOG="$ST/runs/cv-demote/d-1/class-verify.jsonl"
   if [ "$(wc -l < "$LOG" 2>/dev/null)" = "1" ] && jq -e 'select(.class == "class-verify" and .decision == "demote" and .ruling == "not-auth-relevant" and .confidence == 85)' "$LOG" >/dev/null 2>&1; then
     ok "ruling logged for precision measurement in runs/<run_id>/class-verify.jsonl: one class-verify row with decision: demote"
     exhibit "AC5: log -> $(cat "$LOG")"
@@ -459,7 +465,7 @@ if want_ac; then
   else
     bad "auth-relevant no card" "rc=$RC ledger=$(cat "$(ledger CDT-CV7)" 2>/dev/null)"
   fi
-  LOG7="$ST/runs/cv-fc/class-verify.jsonl"
+  LOG7="$ST/runs/cv-fc/d-1/class-verify.jsonl"
   jq -e 'select(.decision == "council")' "$LOG7" >/dev/null 2>&1 \
     && ok "non-demotion logged with decision: council" || bad "council log row" "$(cat "$LOG7" 2>/dev/null)"
 
@@ -486,19 +492,19 @@ if want_ac; then
   cv_probe cv-timeout "$Q timeout" >/dev/null
   (cd "$FX" && ADVISOR_STATE_ROOT="$ST" STUB="$STUB" PDH="$STUB" \
     timeout 20 bash "$ASK" finalize --run-id cv-timeout --timeout) >/dev/null 2>&1
-  HASH=$(jq -r '.question_hash' "$ST/runs/cv-timeout/spawn-request.json")
-  if jq -r '.status' "$ST/runs/cv-timeout/status.json" 2>/dev/null | grep -qF 'timeout' \
+  HASH=$(jq -r '.question_hash' "$ST/runs/cv-timeout/d-1/spawn-request.json")
+  if jq -r '.status' "$ST/runs/cv-timeout/d-1/status.json" 2>/dev/null | grep -qF 'timeout' \
     && [ ! -f "$ST/cache/$HASH.json" ]; then
     ok "finalize --timeout records status only and never caches (retry is a fresh spawn)"
   else
-    bad "timeout no cache" "status=$(cat "$ST/runs/cv-timeout/status.json" 2>/dev/null) cache=$ST/cache/$HASH.json"
+    bad "timeout no cache" "status=$(cat "$ST/runs/cv-timeout/d-1/status.json" 2>/dev/null) cache=$ST/cache/$HASH.json"
   fi
   (cd "$FX" && ADVISOR_STATE_ROOT="$ST" STUB="$STUB" PDH="$STUB" \
     timeout 20 bash "$ASK" finalize --run-id cv-timeout --spawn-fail) >/dev/null 2>&1
-  if jq -r '.status' "$ST/runs/cv-timeout/status.json" 2>/dev/null | grep -qF 'spawn-fail'; then
+  if jq -r '.status' "$ST/runs/cv-timeout/d-1/status.json" 2>/dev/null | grep -qF 'spawn-fail'; then
     ok "finalize --spawn-fail records status (council path)"
   else
-    bad "spawn-fail status" "$(cat "$ST/runs/cv-timeout/status.json" 2>/dev/null)"
+    bad "spawn-fail status" "$(cat "$ST/runs/cv-timeout/d-1/status.json" 2>/dev/null)"
   fi
 
   # Cap exhaustion on this trigger emits no BC8: the §3g BC8 fence stays a|b|c.
