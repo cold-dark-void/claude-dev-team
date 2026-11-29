@@ -341,8 +341,6 @@ endpoints the UI drives, never a Go call into the Chief.
 
 ### CDT-674
 
-The design pass (M11–M14). The AC numbers are the ticket's.
-
 - **AC1.** Triage home. The home page lists halted runs first, and each
   row carries the action choices its state allows; Resume is offered only
   when the host has `CapResume` (the run row's `resume_supported` cell).
@@ -374,8 +372,6 @@ The design pass (M11–M14). The AC numbers are the ticket's.
   Verify: bash control-plane/test.sh
 
 ### CDT-676
-
-The CDT-672 TL-review follow-up: the output-poll bound gains its assertion.
 
 - **AC1.** The output-tail poll stays bounded. The shipped `app.js` carries
   `const OUTPUT_POLL_MS = <n>;` with 1500 ≤ n ≤ 2500 — a range check on the
@@ -505,9 +501,10 @@ with landed proof as the work merges):
 
 | Date | Change |
 |------|--------|
+| 2026-11-29 | Format-only repair (CDT-698 seal): Version History re-sorted newest-first; the prose intros above the first AC bullets of `### CDT-674` and `### CDT-676` are removed — the lines the `[history]` and m14-ac-split case 5 checks flag. The removed prose lives in the 2026-11-28 and 2026-11-29 rows below. |
 | 2026-11-29 | **### CDT-697 AC added:** the operator's six visual-conformance lines become the contract — two-pane triage home, decision choice cards, artboard RunDetail, canvas tokens (light-first, orange accent, Inter), needs-you never plain running (absorbs CDT-694), Go byte-pins + one operator check; AC7 pins byte-pin honesty. |
+| 2026-11-29 | **### CDT-676 AC added:** the output-tail poll's ~2 s bound gains its static proof — `OUTPUT_POLL_MS` stays in the 1500..2500 ms range and the detail pane's `setInterval` consumes the constant (CDT-672 TL review P3 b). |
+| 2026-11-28 | **M11–M14 added (CDT-674):** the web UI v2 design pass — the Needs-you triage home (halted first, per-run allowed actions gated on `resume_supported`), the run-detail page (view swap with breadcrumb, four-facts strip, steer input on the corrections verb), the readable per-host session output mirroring the hostadapter decoders with a raw toggle, and the dark/light token swap with the 390 px single column. No new endpoint: every new surface rides the CDT-672 API. |
+| 2026-11-27 | **M1 amended (CDT-677, SPEC-046 M8):** the local-store validation is narrowed. "The item file `$MROOT/.claude/backlog/<id>.md` MUST exist — and MUST refuse an unknown id with a typed error before any run row" now applies only to an id that fails the run-id grammar of M2. A grammar-valid id with no local backlog item passes through: the route composes `/orchestrate <ID>`, writes no store row, and the session fetches the tracker item itself, so chiefd gains no Linear dependency. A local item whose frontmatter carries `linear_id: <ID>` equal to the requested id resolves to that item, keeping the `kind: epic` switch. Amended explicitly per M9, not silently widened; SPEC-046 M8 is the source of the new behavior. |
 | 2026-11-25 | SPEC-045 created (CDT-672): web UI v2 — the existing-ticket route (kind `ticket`), the stop/resume/retry operator actions, the run detail reads (premise, host, events, bounded output tail), and the design pass. The CDT-650 AC1 and CDT-652 records are amended explicitly by the ticket. |
 | 2026-11-25 | M7 omp transcript layout corrected to the landed probe: `~/.omp/agent/sessions/<cwd-slug>/<ISO-ts>_<session-id>.jsonl` — the session id is the filename suffix, so the glob is `*_<session-id>.jsonl`, `.jsonl`-only (a sibling directory shares the stem). Record P-OMP-C-A, session `01a1ddda-7a27-760e-bd6c-a123b85f0b5e`. |
-| 2026-11-27 | **M1 amended (CDT-677, SPEC-046 M8):** the local-store validation is narrowed. "The item file `$MROOT/.claude/backlog/<id>.md` MUST exist — and MUST refuse an unknown id with a typed error before any run row" now applies only to an id that fails the run-id grammar of M2. A grammar-valid id with no local backlog item passes through: the route composes `/orchestrate <ID>`, writes no store row, and the session fetches the tracker item itself, so chiefd gains no Linear dependency. A local item whose frontmatter carries `linear_id: <ID>` equal to the requested id resolves to that item, keeping the `kind: epic` switch. Amended explicitly per M9, not silently widened; SPEC-046 M8 is the source of the new behavior. |
-| 2026-11-28 | **M11–M14 added (CDT-674):** the web UI v2 design pass — the Needs-you triage home (halted first, per-run allowed actions gated on `resume_supported`), the run-detail page (view swap with breadcrumb, four-facts strip, steer input on the corrections verb), the readable per-host session output mirroring the hostadapter decoders with a raw toggle, and the dark/light token swap with the 390 px single column. No new endpoint: every new surface rides the CDT-672 API. |
-| 2026-11-29 | **### CDT-676 AC added:** the output-tail poll's ~2 s bound gains its static proof — `OUTPUT_POLL_MS` stays in the 1500..2500 ms range and the detail pane's `setInterval` consumes the constant (CDT-672 TL review P3 b). |

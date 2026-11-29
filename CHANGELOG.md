@@ -7,6 +7,27 @@ via skip-if-present when `/release` is given an explicit version — do not inve
 section yourself.
 
 
+### v2.7.1
+
+- **Chief UI v2 — the canvas set is now the app (CDT-698).** The chiefd web
+  UI follows all ten canvas artboards as one application. An 8-view header nav
+  carries a dark-theme toggle (the one stored key, `chief.theme`) with bundled
+  Inter and JetBrains Mono fonts — zero external URLs. The triage inbox speaks
+  halts in plain words (`HALT_READINGS`, `waitsOnOperator`); the Summary view
+  links every pane; the Board shares one drawer whose gate verbs post through
+  the shipped `allowedActionsFor`/`postChoiceAction` path; Kanban, and a
+  Timeline whose bars share one axis with journal halt/resume marks in plain
+  words and lane clicks open the drawer. The Chat thread carries the Chief's
+  own answers — corrections post to `/v1/runs/{id}/corrections`, Delivered and
+  verbatim refusals show as-is. The command palette opens over every view
+  (Ctrl/Cmd+K), filters tickets and gate actions, and Enter runs a ticket via
+  `POST /v1/route` with autopilot `auto`; Esc, arrows, Tab-trap and
+  focus-restore behave. At 390 px the phone home leads with the run you owe a
+  decision: "N need you" badge, dark top card with its two verbs, run list,
+  full-width "Run a ticket"; every view fits 390 px with 44 px tap targets and
+  no horizontal scroll. Nine epic children folded at seal; suite rc=0 (13
+  packages); advisor rulings AGREE 86–91 per child.
+
 ### v2.7.0
 
 - **Web UI v2.1 — canvas conformance (CDT-697).** The chiefd console home is

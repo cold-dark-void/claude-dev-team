@@ -43,31 +43,64 @@ function item(list, text) {
   list.appendChild(el("li", "", text));
 }
 
+// factLine joins the facts one row carries. A fact the journal does not carry
+// is absent from the line, never a placeholder (CDT-698-C2 AC3).
+function factLine(facts) {
+  return facts.filter(Boolean).join(" · ");
+}
+
 function say(who, text) {
   const li = el("li", who === "you" ? "you" : "chief");
   li.appendChild(el("span", "who", who === "you" ? "You" : "Chief"));
   li.appendChild(document.createTextNode(text));
   $("thread").appendChild(li);
   $("thread").scrollTop = $("thread").scrollHeight;
+  return li;
 }
 
-// --- Views and theme (CDT-674 AC2/AC3, CDT-697 AC1) ------------------
-// Four views ride one page through body[data-view]: the triage home, the
-// route form, the console, and the run detail. The nav names the first
-// three; a run opens the detail, and the breadcrumb, Close, and Escape
-// return to the triage home. The theme is light-first, the canvas reading
-// (CDT-697 AC4): the page ships light, and the toggle answers this page's
-// lifetime only — the page keeps no state on the device (SPEC-045 AC9
-// forbids browser storage).
+// --- Views and theme -------------------------------------------------
+// The header's one-click views (CDT-698-C1): every view rides one page
+// through body[data-view]. The built views are the triage home, the route
+// form, the console, and the run detail; the not-built ones answer with a
+// short placeholder panel until their epic child replaces it. The theme is
+// light-first — the page opens light even on a system that prefers dark —
+// and the operator's dark choice is the page's own device-local preference
+// under one key, not the Chief's state (SPEC-045 AC9 keeps the Chief's
+// state off the device).
+const VIEWS = [
+  ["summary", "nav-summary", "view-summary"],
+  ["triage", "nav-triage", ""],
+  ["board", "nav-board", "view-board"],
+  ["kanban", "nav-kanban", "view-kanban"],
+  ["timeline", "nav-timeline", "view-timeline"],
+  ["chat", "nav-chat", "view-chat"],
+  ["console", "nav-console", ""],
+  ["route", "nav-route", ""],
+];
+
 function showView(view) {
   document.body.dataset.view = view;
   $("route-view").hidden = view !== "route";
   $("console").hidden = view !== "console";
-  const nav = { triage: "nav-triage", route: "nav-route", console: "nav-console" };
-  for (const [name, id] of Object.entries(nav)) {
+  for (const [name, id, section] of VIEWS) {
+    if (section) $(section).hidden = view !== name;
     if (name === view) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
   }
+  dockBoardDrawer();
+  // The timeline's bars and marks are the runs' own journal rows: they land
+  // while the timeline is the view, so no other view does the fetching
+  // (CDT-698-C6 AC2).
+  if (view === "timeline") refreshTimeline();
+}
+
+// gotoView is the nav's one path to a view: an open run detail closes first,
+// and so does an open board drawer — a view never opens behind a stale
+// selection (CDT-698-C3 AC4, CDT-698-C4 AC2).
+function gotoView(view) {
+  if (!$("detail").hidden) closeDetail();
+  if (!$("board-drawer").hidden) closeBoardDrawer();
+  showView(view);
 }
 
 function applyTheme(dark) {
@@ -75,6 +108,28 @@ function applyTheme(dark) {
   const btn = $("theme-toggle");
   btn.textContent = dark ? "Light" : "Dark";
   btn.setAttribute("aria-pressed", String(dark));
+}
+
+// The theme key is the page's own (CDT-698-C1): light is the default on
+// every first load, and a chosen dark carries to the next visit. Both
+// helpers guard the store — a browser that refuses it keeps the toggle
+// working for the page's lifetime.
+const THEME_KEY = "chief.theme";
+
+function storedTheme() {
+  try {
+    return localStorage.getItem(THEME_KEY) === "dark";
+  } catch (err) {
+    return false;
+  }
+}
+
+function rememberTheme(dark) {
+  try {
+    localStorage.setItem(THEME_KEY, dark ? "dark" : "light");
+  } catch (err) {
+    // Storage refused: the toggle still answers this page's lifetime.
+  }
 }
 
 // fmtAge renders a journaled timestamp as the operator's "how long ago"
@@ -107,8 +162,45 @@ function isStalled(r) {
   return !!(c && (c.stalled || c.no_progress));
 }
 
-// runStateKey is the board's reading of one run: the stalled fold applied.
+// An operator halt asks nothing: the operator stopped the run on purpose,
+// and its recovery path is a fresh attempt, never a resume prompt
+// (SPEC-045 M4). Triage.dc.html shows it as a plain "Stopped" row — red
+// label, no highlight bar — below the runs that wait on a decision
+// (CDT-698-C2 AC1).
+const OPERATOR_HALT = "operator_halt";
+
+// HALT_READINGS words each named halt for a person. The reason code is a
+// journal token; the inbox row is an operator's sentence, so no code reaches
+// the page and an unnamed reason never prints its code (CDT-698-C2 AC3).
+const HALT_READINGS = {
+  stalled: "Stalled · no session progress",
+  lease_lost: "Halted · the node lost its lease",
+  reconcile_failed: "Halted · the Chief could not read its state",
+  budget_exhausted: "Halted · the run budget ran out",
+  handshake_failed: "Halted · the session never opened",
+  premise_undelivered: "Halted · the premise never reached the session",
+  workflow_halt: "Halted · the workflow asks for a decision",
+  operator_halt: "Stopped · by you",
+};
+const HALT_FALLBACK_READING = "Halted · it needs your decision";
+
+function haltReading(r) {
+  if (!r.halt) return "Halted";
+  return HALT_READINGS[r.halt.reason] || HALT_FALLBACK_READING;
+}
+
+// isStoppedByYou names the halt the operator chose: the journal state is a
+// named halt and its reason is the stop verb's own.
+function isStoppedByYou(r) {
+  return !!r && stateKey(r.state) === "halted"
+    && !!r.halt && r.halt.reason === OPERATOR_HALT;
+}
+
+// runStateKey is the board's reading of one run: the stalled fold and the
+// operator-halt fold applied. A run the operator stopped is its own state for
+// the board — it waits on no one.
 function runStateKey(r) {
+  if (isStoppedByYou(r)) return "stopped";
   return isStalled(r) ? "stalled" : stateKey(r.state);
 }
 
@@ -129,7 +221,11 @@ let progressTS = new Map();
 // fold (CDT-697 AC5) and of the Why-it-halted reading.
 let checksById = new Map();
 
-const STATE_ORDER = ["halted", "stalled", "failed", "running", "claimed", "new", "completed"];
+// The inbox order (CDT-698-C2 AC1): the runs that wait on a decision lead,
+// the runs the operator stopped follow as plain rows, the live and finished
+// ones fall below them.
+const STATE_ORDER = ["halted", "stalled", "failed", "stopped",
+  "running", "claimed", "new", "completed"];
 
 // stateRank is the board's one urgency rank: the position in STATE_ORDER, and
 // a state the order does not name ranks last.
@@ -148,6 +244,10 @@ async function refreshBoard() {
     const checks = checksDoc.checks || [];
     progressTS = new Map(checks.map((c) => [c.run_id, c.last_progress_ts || ""]));
     checksById = new Map(checks.map((c) => [c.run_id, c]));
+    renderSummary(runs);
+    renderBoard(runs);
+    renderKanban(runs);
+    renderTimeline(runs);
     renderInbox(runs);
     renderDecision(runs);
     renderGroups(runs);
@@ -157,8 +257,14 @@ async function refreshBoard() {
     renderList($("checks"), checks, checkLine);
     syncRunPickers(runs);
     markGraph();
+    // The palette's entries read the board's rows: an open palette follows
+    // the same cadence, so its list never outlives the journal (CDT-698-C8).
+    if (!$("palette-backdrop").hidden) renderPalette();
     refreshSelected();
     refreshDecisionOutput();
+    // The timeline's journal rows land on the board's cadence too, while the
+    // timeline is the view (CDT-698-C6 AC2).
+    if (document.body.dataset.view === "timeline") refreshTimeline();
     $("conn").dataset.state = "live";
     $("conn-text").textContent = "live";
   } catch (err) {
@@ -291,9 +397,11 @@ function inboxRows(rows) {
     || String(a.run_id).localeCompare(String(b.run_id)));
 }
 
-// needsYou names the runs the inbox marks for the decision pane: halted,
-// stalled, and failed runs.
-function needsYou(r) {
+// waitsOnOperator names the runs the inbox marks and the decision pane
+// answers: a halt the operator did not choose, a stall, and a failure. The
+// run you stopped asks for nothing (CDT-698-C2 AC1/AC2).
+function waitsOnOperator(r) {
+  if (isStoppedByYou(r)) return false;
   return ["halted", "stalled", "failed"].includes(runStateKey(r));
 }
 
@@ -310,8 +418,7 @@ function allowedActionsFor(r) {
 
 function inboxKind(r) {
   const k = runStateKey(r);
-  if (k === "halted") return r.halt ? `Halted · ${r.halt.reason}` : "Halted";
-  if (k === "stalled") return "Stalled · no session progress";
+  if (k === "halted" || k === "stopped") return haltReading(r);
   if (k === "failed") return "Failed";
   if (k === "running") return "Running";
   if (k === "claimed") return "Claimed";
@@ -319,21 +426,48 @@ function inboxKind(r) {
   return r.state || "new";
 }
 
+// The row's subject line is bounded so the row stays one line high at the
+// artboard's 360 px column width.
+const ROW_TITLE_CHARS = 80;
+
+// inboxTitle words the row's subject: the ticket and the first line of the
+// premise the run was sent with, plus the attempt when the run id names one
+// beyond the first (CDT-698-C2 AC3).
+function inboxTitle(r) {
+  const base = r.ticket || r.run_id;
+  const subject = clip(firstLine(r.premise), ROW_TITLE_CHARS);
+  if (!subject) return `${base} · attempt ${r.attempt || 1}`;
+  if (r.attempt > 1) return `${base} · ${subject} · attempt ${r.attempt}`;
+  return `${base} · ${subject}`;
+}
+
+// inboxMeta words the row's facts: the host, the phase the run reached, and
+// the retry count only where a budget above 0 exists to spend. A fact the run
+// does not carry is absent, never a placeholder (CDT-698-C2 AC3).
+function inboxMeta(r) {
+  const meta = [];
+  if (r.host) meta.push(r.host);
+  if (r.phase) meta.push(r.phase);
+  if (r.halt && r.halt.retry_budget > 0) {
+    meta.push(`retry ${r.halt.retry_remaining} of ${r.halt.retry_budget} left`);
+  }
+  return factLine(meta);
+}
+
 function inboxRow(r) {
   const row = el("div", "inbox-row");
   row.dataset.state = runStateKey(r);
-  if (needsYou(r)) row.dataset.needs = "you";
+  // Only a run that waits on the operator takes the highlight bar: the run
+  // you stopped is a plain row (CDT-698-C2 AC1).
+  if (waitsOnOperator(r)) row.dataset.needs = "you";
   if (r.run_id === selectedDecision) row.dataset.selected = "true";
 
   const pick = el("button", "inbox-pick");
   pick.type = "button";
   pick.dataset.run = r.run_id;
   pick.appendChild(el("span", "inbox-kind", inboxKind(r)));
-  pick.appendChild(el("span", "inbox-title",
-    `${r.ticket || r.run_id} · attempt ${r.attempt || 1}`));
-  const meta = [r.host || "host?", r.workflow || "workflow?"];
-  if (r.halt) meta.push(`retry ${r.halt.retry_remaining}/${r.halt.retry_budget} left`);
-  pick.appendChild(el("span", "inbox-meta", meta.join(" · ")));
+  pick.appendChild(el("span", "inbox-title", inboxTitle(r)));
+  pick.appendChild(el("span", "inbox-meta", inboxMeta(r)));
   row.appendChild(pick);
 
   row.appendChild(el("span", "inbox-age", fmtAge(r.last_heartbeat_ts) || "—"));
@@ -344,18 +478,102 @@ function renderInbox(rows) {
   const host = $("inbox-list");
   host.replaceChildren();
   const list = inboxRows(rows);
-  const halted = list.filter(needsYou).length;
+  const waiting = list.filter(waitsOnOperator);
   const running = list.filter((r) => ["running", "claimed"].includes(runStateKey(r))).length;
   const queued = list.filter((r) => runStateKey(r) === "new").length;
-  $("inbox-count").textContent = String(halted);
-  $("inbox-note").textContent = list.length
-    ? `then ${running} running · ${queued} queued`
-    : "";
+  const stopped = list.filter(isStoppedByYou).length;
+  $("inbox-count").textContent = String(waiting.length);
+  // The phone header speaks the same count in the artboard's form.
+  $("mobile-badge").textContent = mobileBadgeText(waiting.length);
+  const rest = [];
+  if (stopped) rest.push(`${stopped} stopped`);
+  if (running) rest.push(`${running} running`);
+  if (queued) rest.push(`${queued} queued`);
+  $("inbox-note").textContent = rest.length ? `then ${rest.join(" · ")}` : "";
   if (!list.length) {
-    host.appendChild(el("p", "empty", "Nothing needs you. No run is halted, and none is live."));
+    host.appendChild(el("p", "empty", "Nothing needs you. No run is live."));
     return;
   }
   for (const r of list) host.appendChild(inboxRow(r));
+}
+
+// --- The phone home (CDT-698-C9) -------------------------------------
+// At 390 px the home is Mobile.dc.html: the "N need you" badge, one dark card
+// for the run the operator owes a decision, the run list, and the full-width
+// route verb. The card answers the run the decision pane answers — the inbox's
+// own order, the inbox's own needs-you guard, the pane's own question, and the
+// run page's own gate — so the phone layout adds no state, no gate, and no
+// verb of its own.
+
+// MOBILE_TOP_ACTIONS is the artboard's pair: the card carries the run's two
+// main actions, in the gate's own priority order.
+const MOBILE_TOP_ACTIONS = 2;
+
+// mobileBadgeText words the header badge in the artboard's form.
+function mobileBadgeText(n) {
+  if (n === 0) return "Nothing needs you";
+  if (n === 1) return "1 run needs you";
+  return `${n} need you`;
+}
+
+// mobileTopRun names the run the card answers: the operator's pick when it
+// still waits on them, else the run the inbox leads with.
+function mobileTopRun(rows) {
+  const list = inboxRows(rows).filter(waitsOnOperator);
+  return list.find((x) => x.run_id === selectedDecision) || list[0] || null;
+}
+
+// mobileTopActions are the run's two main verbs, read through the gate the run
+// page, the decision pane, and the board drawer all read. The artboard's first
+// action is the filled one, so the gate's first allowed verb wears "primary".
+function mobileTopActions(r) {
+  return allowedActionsFor(r).slice(0, MOBILE_TOP_ACTIONS).map((a, i) => {
+    const c = CHOICES.find((x) => x.verb === a.verb);
+    const btn = el("button", "mobile-top-act", c ? c.label : a.verb);
+    btn.type = "button";
+    btn.dataset.verb = a.verb;
+    btn.dataset.run = r.run_id;
+    if (i === 0) btn.classList.add("primary");
+    if (a.verb === "stop") btn.classList.add("danger");
+    return btn;
+  });
+}
+
+// mobileTopCard fills the card with the run's own words: the inbox row's
+// reading and subject, the pane's own question, and the journal's time.
+function mobileTopCard(r) {
+  const card = $("mobile-top");
+  card.dataset.state = runStateKey(r);
+  $("mobile-top-state").textContent = factLine([inboxKind(r), r.host]);
+  $("mobile-top-title").textContent = inboxTitle(r);
+  $("mobile-top-why").textContent = decisionQuestion(r);
+  $("mobile-top-age").textContent = fmtAge(r.last_heartbeat_ts) || "no time";
+  $("mobile-top-actions").replaceChildren(...mobileTopActions(r));
+}
+
+// renderMobileTop draws the card, and closes it when nothing waits on the
+// operator: the badge, the list, and the route verb stay, the card asks for
+// nothing (CDT-698-C2 AC2).
+function renderMobileTop(rows) {
+  const r = mobileTopRun(rows);
+  if (!r) {
+    $("mobile-top").hidden = true;
+    $("mobile-top-actions").replaceChildren();
+    return;
+  }
+  $("mobile-top").hidden = false;
+  mobileTopCard(r);
+}
+
+function showMobileRefusal(message) {
+  const node = $("mobile-refusal");
+  node.textContent = message;
+  node.hidden = false;
+}
+
+function hideMobileRefusal() {
+  $("mobile-refusal").textContent = "";
+  $("mobile-refusal").hidden = true;
 }
 
 // --- The decision pane (CDT-697 AC2) ---------------------------------
@@ -366,6 +584,10 @@ function renderInbox(rows) {
 // read the same gated actions as the detail header; the resume_supported
 // cell gates Resume.
 const DECISION_OUTPUT_LINES = 12;
+
+// DECISION_EMPTY is the pane's calm empty state, worded once for the page and
+// the script: no run waits on a decision (CDT-698-C2 AC2).
+const DECISION_EMPTY = "Nothing needs you. No run waits on a decision.";
 
 const CHOICES = [
   { verb: "resume", label: "Resume",
@@ -382,6 +604,7 @@ function decisionQuestion(r) {
   if (k === "stalled") return "The session went quiet. Resume it, retry it, or stop it?";
   if (k === "halted") return "The run halted. Resume it, retry it, or stop it?";
   if (k === "failed") return "The run failed. Start a fresh attempt, or stop?";
+  if (k === "stopped") return "You stopped this run. Start a fresh attempt, or leave it stopped?";
   if (k === "running") return "The session is live. Nothing is asked of you — stop it if it must not finish.";
   if (k === "claimed") return "A runner has the run and is starting it. Stop it if that was a mistake.";
   return "The run is queued. Nothing is asked of you yet.";
@@ -424,14 +647,20 @@ function choiceCard(r, c) {
   return btn;
 }
 
+// haltWhy words the halt for the "Why it halted" block: the plain-language
+// reading, with the label the row already carries trimmed off its front.
+function haltWhy(r) {
+  return haltReading(r).replace(/^(Halted|Stopped) · /, "");
+}
+
 // decisionWhy words the "Why it halted" block from the journal's own
 // fields: the halt report, the checks reading, the state.
 function decisionWhy(r) {
   const k = runStateKey(r);
   if (k === "halted" && r.halt) {
-    const bits = [r.halt.reason];
+    const bits = [haltWhy(r)];
     if (r.halt.detail) bits.push(r.halt.detail);
-    bits.push(`retry ${r.halt.retry_remaining}/${r.halt.retry_budget} left`);
+    bits.push(`${r.halt.retry_remaining} of ${r.halt.retry_budget} retries left`);
     return bits.join(" — ");
   }
   if (k === "stalled") {
@@ -442,6 +671,10 @@ function decisionWhy(r) {
     return `No session progress ${since} — ${flag}. The journal still calls the run running; the Chief lists it here because it waits on you (CDT-697 AC5).`;
   }
   if (k === "failed") return "The run failed. The journal rows carry the failure.";
+  if (k === "stopped") {
+    const detail = r.halt && r.halt.detail ? ` — ${r.halt.detail}` : "";
+    return `You stopped this run${detail}. Nothing resumes it: a fresh attempt from the ticket is the way forward.`;
+  }
   if (k === "running") return "The session is live and printing. Nothing is asked of you.";
   if (k === "claimed") return "A runner claimed the run and is starting the session.";
   return r.queue_position ? `The run waits in the queue at #${r.queue_position}.`
@@ -460,7 +693,7 @@ function markInboxSelected() {
 function clearDecision() {
   $("decision-slug").textContent = "";
   $("decision-age").textContent = "";
-  $("decision-question").textContent = "Nothing needs you. No run is halted, and none is live.";
+  $("decision-question").textContent = DECISION_EMPTY;
   $("decision-choices").replaceChildren();
   $("decision-why-body").textContent = "—";
   $("decision-output").replaceChildren();
@@ -468,11 +701,17 @@ function clearDecision() {
   hideDecisionRefusal();
 }
 
+// renderDecision answers the one run the operator is asked about. A run they
+// stopped, a live run, and a finished run ask nothing, so they never fill the
+// pane: with none left it keeps its calm empty state (CDT-698-C2 AC2).
 function renderDecision(rows) {
-  const list = inboxRows(rows);
+  const list = inboxRows(rows).filter(waitsOnOperator);
   if (!list.some((r) => r.run_id === selectedDecision)) {
     selectedDecision = list.length ? list[0].run_id : "";
   }
+  // The phone layout answers the run the pane answers, so one pick drives
+  // both (CDT-698-C9 AC1).
+  renderMobileTop(rows);
   const r = list.find((x) => x.run_id === selectedDecision);
   if (!r) {
     clearDecision();
@@ -480,8 +719,8 @@ function renderDecision(rows) {
   }
   markInboxSelected();
 
-  $("decision-slug").textContent =
-    `${r.run_id} · ${r.host || "host?"} · stint ${r.stint || r.attempt || 1}`;
+  $("decision-slug").textContent = factLine(
+    [r.run_id, r.host, `stint ${r.stint || r.attempt || 1}`]);
   const k = runStateKey(r);
   const age = fmtAge(r.last_heartbeat_ts);
   $("decision-age").textContent = age ? `${k[0].toUpperCase()}${k.slice(1)} ${age}` : "";
@@ -536,11 +775,17 @@ function hideDecisionRefusal() {
 
 async function postChoiceAction(r, action) {
   hideDecisionRefusal();
+  hideBoardRefusal();
+  hideMobileRefusal();
   say("you", `${action.verb[0].toUpperCase()}${action.verb.slice(1)} ${r.run_id}`);
   const res = await postAction(r.run_id, action);
-  // The refusal is the API's verbatim typed message (SPEC-045 AC7).
+  // The refusal is the API's verbatim typed message (SPEC-045 AC7), shown
+  // wherever the operator posted the verb from (CDT-698-C4 AC3).
   if (!res.ok) {
-    showDecisionRefusal(`Refused (${res.status}): ${res.data.error || "the Chief gave no reason"}`);
+    const message = `Refused (${res.status}): ${res.data.error || "the Chief gave no reason"}`;
+    showDecisionRefusal(message);
+    showBoardRefusal(message);
+    showMobileRefusal(message);
     return;
   }
   if (action.verb === "retry") {
@@ -553,6 +798,691 @@ async function postChoiceAction(r, action) {
     ? `Stopped ${r.run_id}: the run is halted:${res.data.halted || "operator_halt"}.`
     : `Resumed ${r.run_id} in place.`);
   await refreshBoard();
+}
+
+// --- The Summary view (CDT-698-C3) -----------------------------------
+// The landing view, per artboard 09 (Calm.dc.html): one sentence on the live
+// situation, the cards that need a word from you, the run that is working,
+// and the runs that finished today. Every count and every card reads the
+// inbox's own guards — waitsOnOperator is the one needs-you rule — so the run
+// you stopped shows no card (AC3), and the run detail stays the home of every
+// verb. The layout is Calm's; the words are plain and the shipped tokens own
+// the type and the colors.
+
+// COUNT_WORDS spells the counts the headline speaks; a count past the list
+// prints its own number.
+const COUNT_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six",
+  "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
+
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
+  "Friday", "Saturday"];
+
+// HEADLINE_LINES carries the headline's sentences as data, so the page's own
+// words are one readable table.
+const HEADLINE_LINES = {
+  workingOne: "One run is working.",
+  workingMany: "runs are working.",
+  workingNone: "No run is working.",
+  needsOne: "One run needs a word from you.",
+  needsMany: "need a word from you.",
+  needsNone: "Nothing needs a word from you.",
+};
+
+const SUMMARY_EMPTY = {
+  needs: "Nothing needs a word from you.",
+  working: "No run is working.",
+  earlier: "Nothing has finished today.",
+};
+
+// WORKING_STATES are the runs the Chief is busy with: a live session. A
+// queued run waits for a runner and a finished run is history, so neither is
+// "working".
+const WORKING_STATES = ["running", "claimed"];
+
+function countWord(n) {
+  return COUNT_WORDS[n] || String(n);
+}
+
+// summaryHeadline states the live situation in one sentence (AC1).
+function summaryHeadline(working, needs) {
+  const w = working === 0 ? HEADLINE_LINES.workingNone
+    : working === 1 ? HEADLINE_LINES.workingOne
+      : `${countWord(working)} ${HEADLINE_LINES.workingMany}`;
+  const n = needs === 0 ? HEADLINE_LINES.needsNone
+    : needs === 1 ? HEADLINE_LINES.needsOne
+      : `${countWord(needs)} ${HEADLINE_LINES.needsMany}`;
+  return `${w} ${n}`;
+}
+
+function summaryWorkingRows(rows) {
+  return rows.filter((r) => WORKING_STATES.includes(runStateKey(r)));
+}
+
+// summaryNeedsRows is the inbox's rule, unchanged: the runs that wait on the
+// operator (waitsOnOperator). A run you stopped asks for nothing (AC3).
+function summaryNeedsRows(rows) {
+  return rows.filter(waitsOnOperator);
+}
+
+// dayStamp names the calendar day one timestamp falls on, read in the
+// operator's own day terms. An absent or unreadable time has no day, so it is
+// never "today".
+function dayStamp(value) {
+  if (!value) return "";
+  const d = value instanceof Date ? value : new Date(Date.parse(value));
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+// summaryEarlier is the runs that finished today (AC2).
+function summaryEarlier(rows, now) {
+  const today = dayStamp(now);
+  if (!today) return [];
+  return rows.filter((r) => TERMINAL_STATES.includes(stateKey(r.state))
+    && dayStamp(r.last_heartbeat_ts) === today);
+}
+
+// dayPart words the moment for the quiet line above the headline.
+function dayPart(now) {
+  const hour = now.getHours();
+  const part = hour < 12 ? "morning" : (hour < 18 ? "afternoon" : "evening");
+  return `${DAY_NAMES[now.getDay()]} ${part}`;
+}
+
+// summaryWhy words a card's one line from the journal's own facts: the halt's
+// plain-language reading, the failure's next step, and otherwise the decision
+// pane's reading. No reason code reaches the page (the C2 rule).
+function summaryWhy(r) {
+  const k = runStateKey(r);
+  if (k === "halted" || k === "stalled") return haltWhy(r);
+  if (k === "failed") return "The run failed. A fresh attempt starts from the ticket.";
+  return decisionWhy(r);
+}
+
+// summaryPrimary is a card's one action: the first verb the gate table allows
+// for this run, wearing the decision card's own label.
+function summaryPrimary(r) {
+  const allowed = allowedActionsFor(r)[0];
+  if (!allowed) return null;
+  return CHOICES.find((c) => c.verb === allowed.verb) || null;
+}
+
+function summaryDetails(r, className) {
+  const btn = el("button", className, "Details");
+  btn.type = "button";
+  btn.dataset.run = r.run_id;
+  return btn;
+}
+
+function summaryNeedCard(r) {
+  const card = el("div", "summary-card");
+  card.dataset.state = runStateKey(r);
+  card.dataset.run = r.run_id;
+  card.appendChild(el("p", "summary-card-kind", inboxKind(r)));
+  card.appendChild(el("p", "summary-card-title", inboxTitle(r)));
+  const primary = summaryPrimary(r);
+  const acts = el("div", "summary-card-actions");
+  const verb = el("button", "summary-act primary",
+    primary ? primary.label : "Open the run");
+  verb.type = "button";
+  verb.dataset.run = r.run_id;
+  verb.dataset.verb = primary ? primary.verb : "";
+  verb.disabled = !primary;
+  acts.appendChild(verb);
+  acts.appendChild(summaryDetails(r, "summary-act"));
+  card.appendChild(acts);
+  card.appendChild(el("p", "summary-card-why", summaryWhy(r)));
+  return card;
+}
+
+function summaryWorkingCard(r) {
+  const card = el("div", "summary-card");
+  card.dataset.state = runStateKey(r);
+  card.dataset.run = r.run_id;
+  card.appendChild(el("p", "summary-card-title", inboxTitle(r)));
+  const bits = [];
+  if (r.phase) bits.push(`The session is in ${r.phase}.`);
+  const out = fmtAge(progressTS.get(r.run_id) || "");
+  bits.push(out ? `Last output ${out}.` : "The session carries no output time.");
+  card.appendChild(el("p", "summary-card-why", bits.join(" ")));
+  card.appendChild(summaryDetails(r, "summary-act"));
+  return card;
+}
+
+function summaryChip(r) {
+  const chip = el("button", "summary-chip");
+  chip.type = "button";
+  chip.dataset.run = r.run_id;
+  chip.appendChild(el("strong", "", r.ticket || r.run_id));
+  chip.appendChild(el("span", "", ` · ${fmtAge(r.last_heartbeat_ts) || "no time"}`));
+  return chip;
+}
+
+function renderSummary(rows) {
+  const now = new Date();
+  const needs = summaryNeedsRows(rows);
+  const working = summaryWorkingRows(rows);
+  $("summary-when").textContent = dayPart(now);
+  $("summary-headline").textContent = summaryHeadline(working.length, needs.length);
+
+  const needsHost = $("summary-needs");
+  needsHost.replaceChildren();
+  if (!needs.length) needsHost.appendChild(el("p", "empty", SUMMARY_EMPTY.needs));
+  for (const r of needs) needsHost.appendChild(summaryNeedCard(r));
+
+  const workHost = $("summary-working");
+  workHost.replaceChildren();
+  if (!working.length) workHost.appendChild(el("p", "empty", SUMMARY_EMPTY.working));
+  for (const r of working) workHost.appendChild(summaryWorkingCard(r));
+
+  const earlier = summaryEarlier(rows, now);
+  const earlyHost = $("summary-earlier");
+  earlyHost.replaceChildren();
+  if (!earlier.length) earlyHost.appendChild(el("p", "empty", SUMMARY_EMPTY.earlier));
+  for (const r of earlier) earlyHost.appendChild(summaryChip(r));
+}
+
+// --- The Runs board view (CDT-698-C4) --------------------------------
+// The board view, per artboard 01 (Main.dc.html): every run the journal
+// serves in the artboard's five columns, and the picked run answered in the
+// side drawer beside the table. Unlike the inbox and the Summary, the board
+// lists the finished, failed, and stopped runs too — it is the whole journal
+// in the one urgency order (AC1). The state text is the page's own
+// plain-language reading, so no journal code reaches a column (the C2 rule).
+// The drawer's verbs ride the run page's gate table (AC3) and post through
+// the Console's own action call site.
+
+// STATE_WORDS spells the states HALT_READINGS does not name, so the state
+// column is a word the operator reads and never a journal token.
+const STATE_WORDS = {
+  running: "Running", claimed: "Claimed", new: "Queued",
+  completed: "Completed", failed: "Failed",
+};
+const BOARD_STATE_FALLBACK = "the journal names no state for this run";
+const BOARD_NO_HOST = "no host named";
+const BOARD_NO_WORKFLOW = "no workflow named";
+const BOARD_EMPTY = "Nothing has run yet. Route work to start one.";
+const BOARD_DRAWER_NONE = "The gate allows no verb for this run."
+  + " The run page reads the same gate.";
+
+// boardRows is the board's row set: every run the journal serves, in the
+// inbox's own urgency order. No state is filtered out — a finished run is a
+// row like any other (AC1).
+function boardRows(rows) {
+  return rows.slice().sort((a, b) =>
+    (stateRank(runStateKey(a)) - stateRank(runStateKey(b)))
+    || String(a.run_id).localeCompare(String(b.run_id)));
+}
+
+// boardStateText is one row's state in plain language: a halt wears its
+// reading, a stall names the stall, and every other state wears its word.
+function boardStateText(r) {
+  const k = runStateKey(r);
+  if (k === "halted" || k === "stopped") return haltReading(r);
+  if (k === "stalled") return HALT_READINGS.stalled;
+  return STATE_WORDS[k] || BOARD_STATE_FALLBACK;
+}
+
+// boardRow is the artboard's row: the ticket line over the run id, the state,
+// the host, the workflow, and the age. The whole row is the pick, so a row is
+// a button that names the drawer it opens.
+function boardRow(r) {
+  const row = el("button", "board-row");
+  row.type = "button";
+  row.dataset.state = runStateKey(r);
+  row.dataset.run = r.run_id;
+  row.setAttribute("aria-controls", "board-drawer");
+  if (r.run_id === boardPick) row.dataset.selected = "true";
+
+  const run = el("span", "board-run");
+  run.appendChild(el("span", "board-title", inboxTitle(r)));
+  run.appendChild(el("span", "board-id mono", r.run_id));
+  row.appendChild(run);
+  row.appendChild(el("span", "board-state", boardStateText(r)));
+  row.appendChild(el("span", "board-host", r.host || BOARD_NO_HOST));
+  row.appendChild(el("span", "board-wf mono", r.workflow || BOARD_NO_WORKFLOW));
+  row.appendChild(el("span", "board-age", fmtAge(r.last_heartbeat_ts) || "no time"));
+  return row;
+}
+
+// boardPick is the row the drawer answers. It is the board's own choice: the
+// inbox's selected decision and the run detail's selected run are separate.
+let boardPick = "";
+
+function renderBoard(rows) {
+  const host = $("board-rows");
+  host.replaceChildren();
+  const list = boardRows(rows);
+  const empty = $("board-none");
+  empty.textContent = BOARD_EMPTY;
+  empty.hidden = list.length > 0;
+  $("board-count").textContent = list.length === 1
+    ? "One run in the journal"
+    : `${list.length} runs in the journal`;
+  for (const r of list) host.appendChild(boardRow(r));
+  renderBoardDrawer();
+}
+
+// openBoardDrawer answers the picked run in the drawer beside the table. The
+// board stays on screen (AC2): the drawer unhides, no view changes. It docks
+// into the view the pick came from first, so a kanban card answers in the
+// kanban (CDT-698-C5 AC2).
+function openBoardDrawer(runID) {
+  boardPick = runID;
+  dockBoardDrawer();
+  hideBoardRefusal();
+  $("board-drawer").hidden = false;
+  renderBoard(runs);
+}
+
+function closeBoardDrawer() {
+  boardPick = "";
+  $("board-drawer").hidden = true;
+  hideBoardRefusal();
+  renderBoard(runs);
+}
+
+// renderBoardDrawer fills the drawer with the artboard's four facts, read
+// from the board row and the checks row — never a client-side guess. A pick
+// the journal no longer serves closes the drawer.
+function renderBoardDrawer() {
+  const drawer = $("board-drawer");
+  const r = runs.find((x) => x.run_id === boardPick);
+  $("board-drawer-slug").textContent = r ? r.run_id : "";
+  $("board-drawer-title").textContent = r ? inboxTitle(r) : "—";
+  const facts = $("board-drawer-facts");
+  facts.replaceChildren();
+  const actions = $("board-drawer-actions");
+  actions.replaceChildren();
+  if (!r) {
+    drawer.hidden = true;
+    return;
+  }
+  drawer.hidden = false;
+  pair(facts, "Host", r.host);
+  pair(facts, "Model", r.model);
+  pair(facts, "Step", r.phase);
+  pair(facts, "Last output", fmtAge(progressTS.get(r.run_id) || ""));
+  boardDrawerActions(r);
+}
+
+// boardDrawerActions lists the picked run's verbs: the same gate the run page
+// reads — allowedActionsFor over the shipped ACTIONS table, with the host's
+// resume route honored — wearing the decision cards' labels (AC3). The drawer
+// adds no gate and invents no verb.
+function boardDrawerActions(r) {
+  const host = $("board-drawer-actions");
+  const allowed = allowedActionsFor(r);
+  if (!allowed.length) {
+    host.appendChild(el("p", "board-drawer-none", BOARD_DRAWER_NONE));
+    return;
+  }
+  for (const a of allowed) {
+    const c = CHOICES.find((x) => x.verb === a.verb);
+    const btn = el("button", "board-act", c ? c.label : a.verb);
+    btn.type = "button";
+    btn.dataset.verb = a.verb;
+    btn.dataset.run = r.run_id;
+    if (a.verb === "resume") btn.classList.add("primary");
+    if (a.verb === "stop") btn.classList.add("danger");
+    host.appendChild(btn);
+  }
+}
+
+function showBoardRefusal(message) {
+  const node = $("board-drawer-refusal");
+  node.textContent = message;
+  node.hidden = false;
+}
+
+function hideBoardRefusal() {
+  const node = $("board-drawer-refusal");
+  node.textContent = "";
+  node.hidden = true;
+}
+
+// --- The Runs kanban view (CDT-698-C5) -------------------------------
+// The kanban view, per artboard 03 (Kanban.dc.html): one column per run
+// state, in the artboard's order, each card carrying the ticket, the host,
+// and the age. The columns come from the board's own reading of a run
+// (runStateKey), so the run the operator stopped folds to "stopped" and
+// rides a column apart from the runs that need you. The header words are the
+// page's own, so no journal token reaches a column, and a column the journal
+// leaves empty stays on the board with a note (the C4 rule set, re-read).
+
+// KANBAN_ORDER is the artboard's column order — Queued, Running, the runs
+// that need you, Done — with the states the artboard's four columns group
+// opened out into the shipped state model, and the run you stopped set apart
+// from the ones that need you.
+const KANBAN_ORDER = ["new", "claimed", "running", "stalled", "halted",
+  "failed", "stopped", "completed"];
+
+// KANBAN_WORDS heads each column in plain words: the artboard's word where it
+// names the column ("Queued", "Needs you", "Done") and the board's word
+// (STATE_WORDS) for the states it leaves out.
+const KANBAN_WORDS = {
+  new: "Queued", claimed: "Claimed", running: "Running",
+  stalled: "Stalled", halted: "Needs you", failed: "Failed",
+  stopped: "Stopped", completed: "Done",
+};
+
+// KANBAN_EMPTY words a column with no cards, so an empty column reads as a
+// calm statement and never as a broken panel.
+const KANBAN_EMPTY = {
+  new: "No run waits in the queue.",
+  claimed: "No runner has taken a run.",
+  running: "No session is live.",
+  stalled: "No session has gone quiet.",
+  halted: "Nothing needs a decision from you.",
+  failed: "No run has failed.",
+  stopped: "You have stopped no run.",
+  completed: "No run has finished.",
+};
+const KANBAN_EMPTY_FALLBACK = "No run is in this state.";
+
+// kanbanColumns is the column set: the artboard's order, with any state the
+// order does not name added last, so a state the journal invents is still on
+// the board rather than invisible.
+function kanbanColumns(rows) {
+  const keys = KANBAN_ORDER.slice();
+  for (const r of rows) {
+    const key = runStateKey(r);
+    if (!keys.includes(key)) keys.push(key);
+  }
+  return keys;
+}
+
+// kanbanColumnRows is one column's card set: the board's own urgency order,
+// kept to the column's state.
+function kanbanColumnRows(rows, key) {
+  return boardRows(rows).filter((r) => runStateKey(r) === key);
+}
+
+function kanbanHeader(key) {
+  return KANBAN_WORDS[key] || STATE_WORDS[key] || BOARD_STATE_FALLBACK;
+}
+
+function kanbanEmptyNote(key) {
+  return KANBAN_EMPTY[key] || KANBAN_EMPTY_FALLBACK;
+}
+
+// kanbanSubject is the card's title line: the premise's first line, clipped
+// to the inbox's bound, with the attempt named when the run carries no
+// premise (the inboxTitle pattern, minus the ticket the card shows above).
+function kanbanSubject(r) {
+  const subject = clip(firstLine(r.premise), ROW_TITLE_CHARS);
+  return subject || `attempt ${r.attempt || 1}`;
+}
+
+// kanbanCard is the artboard's card: the ticket and the host on the top line,
+// the subject below, and the age under it. The card is the drawer's pick, so
+// it names the drawer it controls (AC2).
+function kanbanCard(r) {
+  const card = el("button", "kanban-card");
+  card.type = "button";
+  card.dataset.state = runStateKey(r);
+  card.dataset.run = r.run_id;
+  card.setAttribute("aria-controls", "board-drawer");
+  if (r.run_id === boardPick) card.dataset.selected = "true";
+
+  const top = el("div", "kanban-card-top");
+  top.appendChild(el("span", "kanban-ticket mono", r.ticket || r.run_id));
+  top.appendChild(el("span", "kanban-host", r.host || BOARD_NO_HOST));
+  card.appendChild(top);
+  card.appendChild(el("p", "kanban-title", kanbanSubject(r)));
+  card.appendChild(el("p", "kanban-age", fmtAge(r.last_heartbeat_ts) || "no time"));
+  return card;
+}
+
+// kanbanColumn is the artboard's column: the header with its count, the cards,
+// and — when the journal leaves the column empty — its note. An empty column
+// is never hidden (AC3).
+function kanbanColumn(key, list) {
+  const header = kanbanHeader(key);
+  const col = el("section", "kanban-column");
+  col.dataset.state = key;
+  col.setAttribute("aria-label", header);
+
+  const head = el("h2", "kanban-column-head", header);
+  head.appendChild(el("span", "kanban-column-count", String(list.length)));
+  col.appendChild(head);
+
+  const cards = el("div", "kanban-cards");
+  for (const r of list) cards.appendChild(kanbanCard(r));
+  col.appendChild(cards);
+  if (!list.length) col.appendChild(el("p", "kanban-empty", kanbanEmptyNote(key)));
+  return col;
+}
+
+function renderKanban(rows) {
+  const host = $("kanban-columns");
+  host.replaceChildren();
+  const list = boardRows(rows);
+  const columns = kanbanColumns(list);
+  $("kanban-count").textContent = list.length === 1
+    ? "One run on the board"
+    : `${list.length} runs on the board`;
+  for (const key of columns) {
+    host.appendChild(kanbanColumn(key, kanbanColumnRows(list, key)));
+  }
+}
+
+// --- The Runs timeline view (CDT-698-C6) -----------------------------
+// The timeline view, per artboard 04 (Timeline.dc.html): one lane per run on
+// one shared time axis. Each bar is drawn from the run's own journal rows —
+// it spans the first row the run carries to the row that ended it, and a
+// live run's bar reaches now — and the halts and the decisions that lifted
+// them sit on the bar as marks. The geometry is pure CSS on percentages of
+// the one shared window: no canvas, no library. The axis labels are the
+// page's own clock words, never a raw ISO row (the C2 rule).
+
+// The journal rows a bar ends on: the run's state stopped advancing at one
+// of these — a halt, a finish, a failure. A live run's bar ends at now
+// instead (the board's own working set).
+const TIMELINE_END_KINDS = ["run_halted", "run_completed", "run_failed"];
+
+// The mark set (AC2): a halt and the decision that lifted it, read off the
+// run's own journal rows. The words are the page's own readings — a halt
+// wears its HALT_READINGS word, never its reason code (the C2 rule).
+const TIMELINE_MARK_KINDS = ["run_halted", "run_resumed"];
+const TIMELINE_RESUME_WORD = "Resumed";
+
+// The quiet notes a lane carries while it has no bar: rows still on their
+// way, rows the API could not serve, and a run the journal has not started.
+const TIMELINE_READING = "reading the journal…";
+const TIMELINE_UNREADABLE = "The journal rows are unreadable.";
+const TIMELINE_NOT_STARTED = "The run has not started yet.";
+
+// The axis is the artboard's: six hour lines between the window's ends.
+const TIMELINE_TICKS = 6;
+const MONTH_WORDS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// timelineMoment words one instant for the axis: a clock time, with the day
+// beside it when the window spans more than one day. It composes the words
+// from the date's own parts, so no cell prints the journal's raw ISO row.
+function timelineMoment(ms, withDay) {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  const clock = `${String(d.getHours()).padStart(2, "0")}:` +
+    `${String(d.getMinutes()).padStart(2, "0")}`;
+  return withDay ? `${MONTH_WORDS[d.getMonth()]} ${d.getDate()} · ${clock}` : clock;
+}
+
+// timelineEvts keeps each run's fetched journal rows — the timeline's one
+// source, the same /v1 verb the run detail reads. A fetch that failed stores
+// null, so the lane names it instead of guessing.
+let timelineEvts = new Map();
+
+// timelineStartEnd reads one run's span off its journal rows: the first row
+// is the bar's start; the end is the run's last end-kind row — or now while
+// the run is live (AC1).
+function timelineStartEnd(r, evs, now) {
+  let start = 0;
+  let end = 0;
+  for (const ev of evs) {
+    const t = Date.parse(ev.ts);
+    if (Number.isNaN(t)) continue;
+    if (!start || t < start) start = t;
+    if (WORKING_STATES.includes(runStateKey(r))) {
+      end = now;
+      continue;
+    }
+    if (TIMELINE_END_KINDS.includes(ev.kind) && t > end) end = t;
+  }
+  return { start, end };
+}
+
+// timelineWindow is the one shared span every bar and mark rides: the
+// earliest journal row the board serves to the latest end any run names,
+// with now inside it so a live bar can reach now (AC1).
+function timelineWindow(spans, now) {
+  let start = now;
+  let end = now;
+  for (const { start: s, end: e } of spans) {
+    if (s && s < start) start = s;
+    if (e > end) end = e;
+  }
+  return { start, end };
+}
+
+// timelinePct places one instant on the shared window as a percentage.
+function timelinePct(ms, win) {
+  const span = win.end - win.start;
+  if (!Number.isFinite(ms) || span <= 0) return 0;
+  return Math.min(100, Math.max(0, ((ms - win.start) / span) * 100));
+}
+
+// timelineBar is one run's bar geometry (AC1): percentages of the shared
+// window, from the run's own journal rows. A run whose rows name no span
+// yet draws no bar.
+function timelineBar(r, evs, win, now) {
+  const { start, end } = timelineStartEnd(r, evs, now);
+  if (!start) return null;
+  const left = timelinePct(start, win);
+  return { left, width: Math.max(1.5, timelinePct(end, win) - left) };
+}
+
+// timelineMarks turns the run's halts and the decisions that lifted them
+// into marks on the bar (AC2), each at its own journal instant and wearing
+// the page's own plain-language reading — never a reason code (the C2 rule).
+function timelineMarks(evs, win) {
+  const marks = [];
+  for (const ev of evs) {
+    if (!TIMELINE_MARK_KINDS.includes(ev.kind)) continue;
+    const word = ev.kind === "run_resumed"
+      ? TIMELINE_RESUME_WORD
+      : (HALT_READINGS[(ev.payload || {}).reason] || HALT_FALLBACK_READING);
+    const mark = el("span", "timeline-mark" +
+      (ev.kind === "run_resumed" ? " decision" : ""));
+    mark.style.left = timelinePct(Date.parse(ev.ts), win) + "%";
+    mark.title = word;
+    mark.setAttribute("aria-label", word);
+    marks.push(mark);
+  }
+  return marks;
+}
+
+// timelineLane is the artboard's lane: the run's label column beside its
+// track on the shared axis, the bar wearing the board's own plain-language
+// state reading, and the halt and decision marks on it (AC2). The whole lane
+// is the pick: it opens CDT-698-C4's board drawer with no view change (AC3).
+function timelineLane(r, evs, win, now) {
+  const lane = el("button", "timeline-lane");
+  lane.type = "button";
+  lane.dataset.run = r.run_id;
+  lane.setAttribute("aria-controls", "board-drawer");
+  if (r.run_id === boardPick) lane.dataset.selected = "true";
+
+  const run = el("span", "timeline-run");
+  run.appendChild(el("span", "timeline-ticket", inboxTitle(r)));
+  run.appendChild(el("span", "timeline-host mono",
+    factLine([r.host || BOARD_NO_HOST, r.workflow || BOARD_NO_WORKFLOW])));
+  lane.appendChild(run);
+
+  const track = el("span", "timeline-track");
+  const bar = timelineBar(r, evs, win, now);
+  if (!bar) {
+    const known = timelineEvts.get(r.run_id);
+    track.appendChild(el("span", "timeline-quiet",
+      known === undefined ? TIMELINE_READING
+        : known === null ? TIMELINE_UNREADABLE : TIMELINE_NOT_STARTED));
+  } else {
+    const strip = el("span", "timeline-strip");
+    strip.dataset.state = runStateKey(r);
+    strip.style.left = bar.left + "%";
+    strip.style.width = bar.width + "%";
+    strip.appendChild(el("span", "timeline-bar", boardStateText(r)));
+    track.appendChild(strip);
+    for (const mark of timelineMarks(evs, win)) track.appendChild(mark);
+  }
+  lane.appendChild(track);
+  return lane;
+}
+
+// renderTimeline draws the artboard's lanes under the axis (AC1): one shared
+// window computed once over every run the board serves, so all the bars and
+// their marks sit on the same axis.
+function renderTimeline(rows) {
+  const lanes = $("timeline-lanes");
+  lanes.replaceChildren();
+  const none = $("timeline-none");
+  none.textContent = BOARD_EMPTY;
+  none.hidden = rows.length > 0;
+  if (!rows.length) return;
+  $("timeline-count").textContent = rows.length === 1
+    ? "One run over time"
+    : `${rows.length} runs over time`;
+
+  const now = Date.now();
+  const reading = rows.map((r) => ({ r, evs: timelineEvts.get(r.run_id) || [] }));
+  const win = timelineWindow(reading.map((x) => timelineStartEnd(x.r, x.evs, now)), now);
+  const axis = $("timeline-axis");
+  axis.replaceChildren();
+  axis.appendChild(el("span", "timeline-axis-run", "Run"));
+  const ticks = el("span", "timeline-ticks");
+  for (let i = 1; i <= TIMELINE_TICKS; i++) {
+    const at = win.start + ((win.end - win.start) * i) / (TIMELINE_TICKS + 1);
+    const tick = el("span", "timeline-tick",
+      timelineMoment(at, win.end - win.start > 86400000));
+    tick.style.left = (i / (TIMELINE_TICKS + 1)) * 100 + "%";
+    ticks.appendChild(tick);
+  }
+  axis.appendChild(ticks);
+  for (const lane of reading) {
+    lanes.appendChild(timelineLane(lane.r, lane.evs, win, now));
+  }
+}
+
+// refreshTimeline fetches the journal rows the timeline draws: one fetch per
+// run, the same /v1 verb the run detail reads — the bars and the marks come
+// from the journal's own instants, never a page-side copy (AC2). The rows
+// land while the timeline is the view, so no other view does this work.
+async function refreshTimeline() {
+  if (document.body.dataset.view !== "timeline") return;
+  const ids = runs.map((r) => r.run_id);
+  const docs = await Promise.all(ids.map((id) =>
+    getJSON(`/v1/runs/${encodeURIComponent(id)}/events`).catch(() => null)));
+  const fetched = new Map();
+  docs.forEach((doc, i) => {
+    fetched.set(ids[i], doc && Array.isArray(doc.events) ? doc.events : null);
+  });
+  timelineEvts = fetched;
+  renderTimeline(runs);
+}
+
+// The board drawer is one element that answers the pick in the view the pick
+// came from, so each view gives it a slot and the drawer docks into it. The
+// slot is display: contents, which keeps the drawer in the layout of the view
+// it rides (CDT-698-C5 AC2, CDT-698-C6 AC3).
+function dockBoardDrawer() {
+  const view = document.body.dataset.view;
+  const slot = view === "timeline" ? $("timeline-drawer-slot")
+    : view === "kanban" ? $("kanban-drawer-slot")
+    : view === "chat" ? $("chat-drawer-slot")
+    : $("board-drawer-slot");
+  const drawer = $("board-drawer");
+  if (slot && drawer.parentElement !== slot) slot.appendChild(drawer);
 }
 
 // --- The console panels (CDT-697 AC1) --------------------------------
@@ -595,7 +1525,7 @@ function runLabel(r) {
 }
 
 function syncRunPickers(rows) {
-  for (const id of ["correction-run", "graph-run"]) {
+  for (const [id, label] of [["chat-run", chatPickerLabel], ["graph-run", runLabel]]) {
     const picker = $(id);
     const current = picker.value;
     picker.replaceChildren();
@@ -606,7 +1536,7 @@ function syncRunPickers(rows) {
     for (const r of rows) {
       const opt = document.createElement("option");
       opt.value = r.run_id;
-      opt.textContent = runLabel(r);
+      opt.textContent = label(r);
       picker.appendChild(opt);
     }
     if ([...picker.options].some((o) => o.value === current)) picker.value = current;
@@ -688,8 +1618,8 @@ function renderDetail(d) {
   const badge = $("detail-badge");
   badge.textContent = badgeText(d);
   badge.dataset.state = runStateKey(d);
-  $("detail-meta").textContent =
-    `attempt ${d.attempt || 1} · ${d.host || "host?"} · ${d.workflow || "workflow?"}`;
+  $("detail-meta").textContent = factLine(
+    [`attempt ${d.attempt || 1}`, d.host, d.workflow]);
   $("output-silent").textContent = isStalled(d)
     ? "stalled — the session waits on the operator" : "";
   $("detail-premise").textContent = d.premise || "the journal names no premise for this run.";
@@ -1066,12 +1996,11 @@ for (const action of ACTIONS) {
   $(action.id).addEventListener("click", () => runAction(action));
 }
 
-// --- Chat with the Chief -------------------------------------------
-// The chat is the C9 verbs, not a new integration: a route is POST
-// /v1/route, a correction is POST /v1/runs/{run}/corrections, and the
-// Chief's answers are the API's own responses. The chat rides the console
-// view (CDT-697 AC1); the decision pane's steer note is the home's copy
-// of the same corrections verb.
+// --- The route form ---------------------------------------------------
+// The route is one of the C9 verbs, not a new integration: a route is POST
+// /v1/route, and the Chief's answers are the API's own responses. The route
+// form rides its own view; a run a correction reaches reports into the chat
+// thread (CDT-698-C7).
 
 const TICKET_KIND = "ticket";
 const EPIC_KIND = "epic";
@@ -1256,19 +2185,73 @@ $("route-form").addEventListener("submit", async (ev) => {
   if (r.run_id) await openDetail(r.run_id);
 });
 
-$("correction-form").addEventListener("submit", async (ev) => {
+// --- The Chat view (CDT-698-C7) --------------------------------------
+// The chat view, per artboard 05 (ChatFirst.dc.html): the page's one
+// conversation thread — every verb the page posts reports here — over a
+// composer whose message reaches a run through the corrections verb. The
+// run a message names rides its own card, and the card opens the board's
+// shared drawer or the run page (AC3) — no second drawer, no second gate.
+
+// chatPickerLabel words a composer option: the ticket over the run's state
+// in the page's own words (the board's plain-language reading), and the
+// attempt when the run id names one beyond the first.
+function chatPickerLabel(r) {
+  const base = r.ticket || r.run_id;
+  const state = boardStateText(r);
+  if (r.attempt > 1) return `${base} · ${state} · attempt ${r.attempt}`;
+  return `${base} · ${state}`;
+}
+
+// chatRunCard is the thread's run answer: the ticket line over the run's
+// state, opening the shared board drawer, with the run page one click
+// beside it. A run the journal no longer serves carries no card.
+function chatRunCard(runID) {
+  const r = runs.find((x) => x.run_id === runID);
+  if (!r) return null;
+  const card = el("div", "chat-run-card");
+  const open = el("button", "chat-card-open");
+  open.type = "button";
+  open.setAttribute("aria-controls", "board-drawer");
+  open.appendChild(el("strong", "", r.ticket || r.run_id));
+  open.appendChild(el("span", "chat-card-state", boardStateText(r)));
+  open.addEventListener("click", () => openBoardDrawer(r.run_id));
+  card.appendChild(open);
+  const page = el("button", "chat-card-page");
+  page.type = "button";
+  page.textContent = "Open the run page";
+  page.addEventListener("click", () => openDetail(r.run_id));
+  card.appendChild(page);
+  return card;
+}
+
+// The composer posts the page's one body — a message, no host: the Chief
+// derives the host itself, and a run it cannot derive one for answers its
+// typed refusal into the thread (the CDT-695 surface, shown and not fixed).
+$("chat-composer").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const runID = $("correction-run").value;
-  const message = $("correction-message").value;
-  say("you", `Correct ${runID}: ${message}`);
+  const runID = $("chat-run").value;
+  const message = $("chat-message").value.trim();
+  if (!message || !runID) return;
+  say("you", `To ${runID}: ${message}`);
   const res = await postJSON(`/v1/runs/${encodeURIComponent(runID)}/corrections`,
     { message });
-  if (!res.ok) {
-    say("chief", `Refused (${res.status}): ${res.data.error || "unknown error"}`);
-    return;
-  }
-  say("chief", `Recorded for ${runID} — ${res.data.delivered}.`);
-  $("correction-message").value = "";
+  const reply = say("chief", res.ok
+    ? `Delivered for ${runID} — ${res.data.delivered}.`
+    : `Refused (${res.status}): ${res.data.error || "the Chief gave no reason"}`);
+  const card = chatRunCard(runID);
+  if (card) reply.appendChild(card);
+  $("chat-message").value = "";
+});
+
+// The composer's pills are the artboard's four starts. They open the route
+// form — the page's one route surface — and set the kind where the route
+// form carries one.
+$("chat-pills").addEventListener("click", (ev) => {
+  const pill = ev.target.closest("button.chat-pill");
+  if (!pill) return;
+  $("route-kind").value = pill.dataset.kind;
+  gotoView("route");
+  syncRouteForm();
 });
 
 // The steer note is the detail page's copy of the same C9 verb: a
@@ -1305,6 +2288,204 @@ $("decision-steer-form").addEventListener("submit", async (ev) => {
   say("chief", `Recorded for ${runID} — ${res.data.delivered}.`);
   $("decision-steer-text").value = "";
 });
+
+// --- The command palette (CDT-698-C8) --------------------------------
+// The page's one overlay, per artboard 07 (Palette.dc.html): Ctrl+K opens
+// it over whatever view is up and Esc closes it. Its entries are the
+// tickets the journal serves — one per ticket, the board's own words — and
+// the selected run's actions: the board drawer's gate (allowedActionsFor),
+// then the run page's two handoffs, Steer and the session output. The
+// palette adds no gate and invents no verb; Enter on a ticket composes the
+// route form's own POST /v1/route body, autopilot auto, and the host the
+// form's select carries.
+
+const PALETTE_TICKETS_HEAD = "Run a ticket";
+const PALETTE_ACTIONS_HEAD = "Actions";
+const PALETTE_STEER = "Steer the session";
+const PALETTE_OUTPUT = "Open session output";
+const PALETTE_NO_RUN =
+  "No run is picked yet. The actions ride the run you pick on the page.";
+const PALETTE_NO_MATCH = "Nothing matches what you typed.";
+
+// paletteRun is the run the palette's actions ride: the page's own pick —
+// the run page's, the inbox's, or the board drawer's, in that order. No
+// fourth selection: one run, three views that already pick it.
+function paletteRun() {
+  for (const id of [selectedRun, selectedDecision, boardPick]) {
+    if (!id) continue;
+    const r = runs.find((x) => x.run_id === id);
+    if (r) return r;
+  }
+  return null;
+}
+
+// paletteTickets is the "Run a ticket" group: one entry per ticket the
+// journal serves — the freshest attempt's facts — and the run with no
+// ticket rides its own run id.
+function paletteTickets(rows) {
+  const latest = new Map();
+  for (const r of rows) {
+    const key = r.ticket || r.run_id;
+    const cur = latest.get(key);
+    if (!cur || (r.attempt || 1) > (cur.attempt || 1)) latest.set(key, r);
+  }
+  return boardRows(rows)
+    .filter((r) => latest.get(r.ticket || r.run_id) === r)
+    .map((r) => ({ kind: "ticket", ticket: r.ticket || r.run_id,
+      label: inboxTitle(r), hint: boardStateText(r) }));
+}
+
+// paletteActions is the selected run's group: the gate's verbs first —
+// allowedActionsFor, wearing the decision cards' labels — then the two
+// handoffs the run page owns. A run with no allowed verb still carries the
+// handoffs; the gate's verdict reaches the page only through this call.
+function paletteActions(r) {
+  if (!r) return [];
+  const out = [];
+  for (const a of allowedActionsFor(r)) {
+    const c = CHOICES.find((x) => x.verb === a.verb);
+    out.push({ kind: a.verb, label: c ? c.label : a.verb, hint: r.run_id });
+  }
+  out.push({ kind: "steer", label: PALETTE_STEER, hint: r.run_id });
+  out.push({ kind: "output", label: PALETTE_OUTPUT, hint: r.run_id });
+  return out;
+}
+
+// paletteMatches filters both groups on the typed text — the entry's own
+// words, its label and its hint, case-insensitively.
+function paletteMatches(entries, q) {
+  if (!q) return entries;
+  return entries.filter((e) => `${e.label} ${e.hint || ""}`.toLowerCase().includes(q));
+}
+
+let paletteIndex = 0;
+let paletteShown = [];
+let paletteReturnFocus = null;
+
+function paletteOption(entry, index) {
+  const btn = el("button", "palette-option");
+  btn.type = "button";
+  btn.id = `palette-opt-${index}`;
+  btn.setAttribute("role", "option");
+  btn.setAttribute("aria-selected", String(index === paletteIndex));
+  if (index === paletteIndex) btn.classList.add("palette-active");
+  btn.appendChild(el("span", "palette-label", entry.label));
+  btn.appendChild(el("span", "palette-hint mono", entry.hint || ""));
+  btn.addEventListener("click", () => runPaletteEntry(entry, false));
+  return btn;
+}
+
+function renderPalette() {
+  const q = $("palette-input").value.trim().toLowerCase();
+  const tickets = paletteMatches(paletteTickets(runs), q);
+  const actions = paletteMatches(paletteActions(paletteRun()), q);
+  paletteShown = [...tickets, ...actions];
+  if (paletteIndex >= paletteShown.length) paletteIndex = 0;
+
+  const list = $("palette-list");
+  list.replaceChildren();
+  if (!paletteShown.length) {
+    // The two empties speak plainly: nothing typed and nothing in the
+    // journal is the board's own empty line; a filter that matches nothing
+    // says so (the C2 rule).
+    list.appendChild(el("p", "palette-none", q ? PALETTE_NO_MATCH : BOARD_EMPTY));
+    $("palette-input").setAttribute("aria-activedescendant", "");
+    return;
+  }
+  const groups = [[PALETTE_TICKETS_HEAD, tickets, 0],
+    [PALETTE_ACTIONS_HEAD, actions, tickets.length]];
+  for (const [head, entries, offset] of groups) {
+    const group = el("div", "palette-group");
+    group.appendChild(el("p", "palette-group-head", head));
+    if (!entries.length) {
+      group.appendChild(el("p", "palette-none", PALETTE_NO_RUN));
+    }
+    entries.forEach((e, i) => group.appendChild(paletteOption(e, offset + i)));
+    list.appendChild(group);
+  }
+  $("palette-input").setAttribute("aria-activedescendant",
+    `palette-opt-${paletteIndex}`);
+}
+
+function movePaletteSelection(delta) {
+  if (!paletteShown.length) return;
+  paletteIndex = (paletteIndex + delta + paletteShown.length) % paletteShown.length;
+  renderPalette();
+  const active = $("palette-list").querySelector(".palette-active");
+  if (active) active.scrollIntoView({ block: "nearest" });
+}
+
+function openPalette() {
+  if (!$("palette-backdrop").hidden) return;
+  paletteReturnFocus = document.activeElement;
+  $("palette-backdrop").hidden = false;
+  $("palette-input").value = "";
+  $("palette-input").setAttribute("aria-expanded", "true");
+  paletteIndex = 0;
+  renderPalette();
+  $("palette-input").focus();
+}
+
+function closePalette() {
+  $("palette-backdrop").hidden = true;
+  $("palette-input").setAttribute("aria-expanded", "false");
+  if (paletteReturnFocus && paletteReturnFocus.focus) paletteReturnFocus.focus();
+  paletteReturnFocus = null;
+}
+
+// routeFromPalette posts the route form's own verb: the same endpoint and
+// field names, the autopilot token auto (AC3), and the host the form's
+// select carries. The Chief's answer reports into the thread, the page's
+// one conversation — the refusal verbatim (SPEC-045 AC7).
+async function routeFromPalette(ticket) {
+  const body = { kind: TICKET_KIND, ticket_id: ticket,
+    autopilot: "auto", host: $("route-host").value };
+  say("you", `Route ${ticket} (${body.autopilot})`);
+  const res = await postJSON("/v1/route", body);
+  if (!res.ok) {
+    say("chief", `Refused (${res.status}): ${res.data.error || "unknown error"}`);
+    return;
+  }
+  const r = res.data;
+  say("chief", r.run_id
+    ? `Run ${r.run_id} started (${r.model}, ${r.model_source}).`
+    : "Child tickets written; route each child when it is ready.");
+  await refreshBoard();
+  if (r.run_id) await openDetail(r.run_id);
+}
+
+async function runPaletteEntry(entry, shift) {
+  if (!entry) return;
+  if (entry.kind === "ticket") {
+    closePalette();
+    if (shift) {
+      // The host is the route form's own choice: Shift+Enter opens the
+      // form with the ticket id filled in (AC3).
+      $("route-kind").value = TICKET_KIND;
+      $("route-ticket").value = entry.ticket;
+      gotoView("route");
+      syncRouteForm();
+      $("route-host").focus();
+      return;
+    }
+    await routeFromPalette(entry.ticket);
+    return;
+  }
+  const r = paletteRun();
+  if (!r) return;
+  closePalette();
+  if (entry.kind === "output") {
+    await openDetail(r.run_id);
+    return;
+  }
+  if (entry.kind === "steer") {
+    await openDetail(r.run_id);
+    $("steer-text").focus();
+    return;
+  }
+  const action = ACTIONS.find((a) => a.verb === entry.kind);
+  if (action) await postChoiceAction(r, action);
+}
 
 // --- The lifecycle graph -------------------------------------------
 // Drawn from GET /v1/graph — the C3 graph JSON, no second model. The
@@ -1429,18 +2610,9 @@ async function loadVersion() {
 }
 
 // --- Wiring ---------------------------------------------------------
-$("nav-triage").addEventListener("click", () => {
-  if (!$("detail").hidden) closeDetail();
-  showView("triage");
-});
-$("nav-route").addEventListener("click", () => {
-  if (!$("detail").hidden) closeDetail();
-  showView("route");
-});
-$("nav-console").addEventListener("click", () => {
-  if (!$("detail").hidden) closeDetail();
-  showView("console");
-});
+for (const [view, id] of VIEWS) {
+  $(id).addEventListener("click", () => gotoView(view));
+}
 
 $("ticket-groups").addEventListener("click", (ev) => {
   const pick = ev.target.closest("button.run-pick");
@@ -1450,18 +2622,99 @@ $("ticket-groups").addEventListener("click", (ev) => {
 $("detail-back").addEventListener("click", closeDetail);
 $("graph-run").addEventListener("change", markGraph);
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && !$("detail").hidden) closeDetail();
+  if (ev.key !== "Escape") return;
+  // The palette is an overlay: its Esc closes only the palette, so the run
+  // page and the drawer beneath it stay as they were (CDT-698-C8 AC1).
+  if (!$("palette-backdrop").hidden) {
+    closePalette();
+    return;
+  }
+  if (!$("detail").hidden) closeDetail();
+  else if (!$("board-drawer").hidden) closeBoardDrawer();
 });
 
-// The inbox: a row picks the run the decision pane answers (CDT-697 AC1).
-// The pane's cards, steer note, and "Open full detail" carry every action.
+// Ctrl+K (Cmd+K on a Mac keyboard) opens the palette from every view — the
+// page's one overlay, so the shortcut carries no view guard (CDT-698-C8
+// AC1).
+document.addEventListener("keydown", (ev) => {
+  if (!(ev.ctrlKey || ev.metaKey) || ev.key !== "k") return;
+  ev.preventDefault();
+  if ($("palette-backdrop").hidden) openPalette();
+  else closePalette();
+});
+
+// The palette owns the keyboard while it is open: Tab stays on its one tab
+// stop, the arrows move the selection through both groups, and Enter and
+// Shift+Enter run the highlighted entry (CDT-698-C8 AC4).
+document.addEventListener("keydown", (ev) => {
+  if ($("palette-backdrop").hidden) return;
+  if (ev.key === "Tab") {
+    ev.preventDefault();
+    return;
+  }
+  if (ev.key === "ArrowDown") {
+    ev.preventDefault();
+    movePaletteSelection(1);
+    return;
+  }
+  if (ev.key === "ArrowUp") {
+    ev.preventDefault();
+    movePaletteSelection(-1);
+    return;
+  }
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    runPaletteEntry(paletteShown[paletteIndex], ev.shiftKey);
+  }
+});
+
+$("palette-input").addEventListener("input", () => {
+  paletteIndex = 0;
+  renderPalette();
+});
+
+// The scrim is the backdrop's own click target: a click that lands on it
+// closes the palette, the dialog's convention beside Esc.
+$("palette-backdrop").addEventListener("click", (ev) => {
+  if (ev.target === $("palette-backdrop")) closePalette();
+});
+
+// The inbox: a row that waits on you picks the run the decision pane answers
+// (CDT-697 AC1). A row that does not — the run you stopped, a live run, a
+// finished one — opens the run detail, where its verbs live, and leaves the
+// pane calm (CDT-698-C2 AC2).
 $("inbox-list").addEventListener("click", (ev) => {
   const pick = ev.target.closest("button.inbox-pick");
   if (!pick) return;
+  const r = runs.find((x) => x.run_id === pick.dataset.run);
+  if (r && !waitsOnOperator(r)) {
+    openDetail(r.run_id);
+    return;
+  }
   selectedDecision = pick.dataset.run;
   renderDecision(runs);
   refreshDecisionOutput();
 });
+
+// The phone card (CDT-698-C9 AC1): a verb posts through the shared action call
+// site on the run page's own gate, and the card's link opens the run detail,
+// where the steer note, the output, and every other verb live.
+$("mobile-top").addEventListener("click", async (ev) => {
+  const act = ev.target.closest("button.mobile-top-act");
+  if (!act || act.disabled) return;
+  const r = runs.find((x) => x.run_id === act.dataset.run);
+  if (!r) return;
+  const action = allowedActionsFor(r).find((a) => a.verb === act.dataset.verb);
+  if (action) await postChoiceAction(r, action);
+});
+
+$("mobile-top-more").addEventListener("click", () => {
+  const r = mobileTopRun(runs);
+  if (r) openDetail(r.run_id);
+});
+
+// The phone's route verb opens the route form on the nav's own path.
+$("mobile-run-ticket").addEventListener("click", () => gotoView("route"));
 
 // The decision pane: a card posts its verb for the selected run; the
 // footer opens the run detail.
@@ -1477,6 +2730,78 @@ $("decision-open").addEventListener("click", () => {
   if (selectedDecision) openDetail(selectedDecision);
 });
 
+// The Summary cards (CDT-698-C3 AC2): the primary verb posts through the
+// shared action call site, every Details button opens the run detail, and a
+// chip opens the run it names.
+$("summary-needs").addEventListener("click", async (ev) => {
+  const act = ev.target.closest("button.summary-act");
+  if (!act || act.disabled) return;
+  const r = runs.find((x) => x.run_id === act.dataset.run);
+  if (!r) return;
+  if (!act.dataset.verb) {
+    openDetail(r.run_id);
+    return;
+  }
+  const action = ACTIONS.find((a) => a.verb === act.dataset.verb);
+  if (action) await postChoiceAction(r, action);
+});
+
+$("summary-working").addEventListener("click", (ev) => {
+  const pick = ev.target.closest("button.summary-act");
+  if (pick) openDetail(pick.dataset.run);
+});
+
+$("summary-earlier").addEventListener("click", (ev) => {
+  const chip = ev.target.closest("button.summary-chip");
+  if (chip) openDetail(chip.dataset.run);
+});
+
+// AC4: the Summary's verb opens the route form, on the nav's own path.
+$("summary-run-ticket").addEventListener("click", () => gotoView("route"));
+
+// The board (CDT-698-C4 AC2/AC3): a row picks the run the drawer answers, a
+// drawer verb posts through the shared action call site, the drawer's link
+// opens the run page, and its verb opens the route form.
+$("board-rows").addEventListener("click", (ev) => {
+  const pick = ev.target.closest("button.board-row");
+  if (pick) openBoardDrawer(pick.dataset.run);
+});
+
+$("board-drawer-actions").addEventListener("click", async (ev) => {
+  const act = ev.target.closest("button.board-act");
+  if (!act || act.disabled) return;
+  const r = runs.find((x) => x.run_id === act.dataset.run);
+  if (!r) return;
+  const action = ACTIONS.find((a) => a.verb === act.dataset.verb);
+  if (action) await postChoiceAction(r, action);
+});
+
+$("board-drawer-open").addEventListener("click", () => {
+  if (boardPick) openDetail(boardPick);
+});
+
+$("board-drawer-close").addEventListener("click", closeBoardDrawer);
+
+$("board-run-ticket").addEventListener("click", () => gotoView("route"));
+
+// The kanban (CDT-698-C5 AC2): a card picks the run the board drawer answers,
+// in place, and the view's verb opens the route form.
+$("kanban-columns").addEventListener("click", (ev) => {
+  const pick = ev.target.closest("button.kanban-card");
+  if (pick) openBoardDrawer(pick.dataset.run);
+});
+
+$("kanban-run-ticket").addEventListener("click", () => gotoView("route"));
+
+// The timeline (CDT-698-C6 AC3): a bar picks the run the board drawer
+// answers, in place, and the view's verb opens the route form.
+$("timeline-lanes").addEventListener("click", (ev) => {
+  const pick = ev.target.closest("button.timeline-lane");
+  if (pick) openBoardDrawer(pick.dataset.run);
+});
+
+$("timeline-run-ticket").addEventListener("click", () => gotoView("route"));
+
 // The Raw toggle flips the session-output panel between the decoded
 // reading and the transcript bytes (CDT-674 AC4).
 $("output-raw").addEventListener("click", () => {
@@ -1487,16 +2812,17 @@ $("output-raw").addEventListener("click", () => {
   if (lastTail) renderOutput(lastTail);
 });
 
-$("theme-toggle").addEventListener("click", () =>
-  applyTheme(!document.body.classList.contains("dark")));
+$("theme-toggle").addEventListener("click", () => {
+  const dark = !document.body.classList.contains("dark");
+  applyTheme(dark);
+  rememberTheme(dark);
+});
 
-// Light-first (CDT-697 AC4): the page ships light; a system that prefers
-// dark starts dark. Nothing is stored on the device (SPEC-045 AC9).
+// Light-first (CDT-698-C1): the page opens light on every first load, even
+// on a system that prefers dark; a stored dark choice reopens dark.
 syncRouteForm();
 showModelDefault();
-if (window.matchMedia) {
-  applyTheme(window.matchMedia("(prefers-color-scheme: dark)").matches);
-}
+applyTheme(storedTheme());
 refreshBoard();
 loadGraph();
 loadVersion();

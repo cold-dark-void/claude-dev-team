@@ -15,9 +15,14 @@
     </p>
   </div>
   <nav class="viewnav" aria-label="Views">
-    <button id="nav-triage" type="button" aria-current="page">Needs you</button>
-    <button id="nav-route" type="button" aria-controls="route-view">Run a ticket</button>
+    <button id="nav-summary" type="button" aria-controls="view-summary">Summary</button>
+    <button id="nav-triage" type="button" aria-current="page" aria-controls="board">Needs you</button>
+    <button id="nav-board" type="button" aria-controls="view-board">Board</button>
+    <button id="nav-kanban" type="button" aria-controls="view-kanban">Kanban</button>
+    <button id="nav-timeline" type="button" aria-controls="view-timeline">Timeline</button>
+    <button id="nav-chat" type="button" aria-controls="view-chat">Chat</button>
     <button id="nav-console" type="button" aria-controls="console">Console</button>
+    <button id="nav-route" type="button" aria-controls="route-view">Run a ticket</button>
   </nav>
   <ul id="tally" class="tally" aria-label="Run states on the board"></ul>
   <button id="theme-toggle" type="button" aria-pressed="false"
@@ -33,9 +38,29 @@
       <section id="inbox" class="inbox" aria-label="Inbox">
         <header class="inbox-head">
           <h1 class="inbox-title-h">Needs you</h1>
-          <span id="inbox-count" class="inbox-count" aria-label="Runs halted and waiting">0</span>
+          <span id="inbox-count" class="inbox-count" aria-label="Runs that need your decision">0</span>
+          <span id="mobile-badge" class="mobile-only mobile-badge" aria-label="Runs that need your decision">Nothing needs you</span>
           <p id="inbox-note" class="inbox-note"></p>
         </header>
+        <!-- CDT-698-C9 (Mobile.dc.html): at 390 px the home is the artboard —
+             the "N need you" badge, the one run the operator owes a decision
+             as a dark card carrying its two main actions, the run list, and
+             the full-width Run-a-ticket verb. Every wider page keeps the
+             two-pane triage and hides these; the card's verbs ride the
+             decision pane's gate, so the phone adds no gate of its own. -->
+        <div id="mobile-top" class="mobile-only mobile-top" aria-label="The run that needs you" hidden>
+          <div class="mobile-top-meta">
+            <span class="mobile-top-dot" aria-hidden="true"></span>
+            <span id="mobile-top-state" class="mobile-top-state"></span>
+            <span id="mobile-top-age" class="mobile-top-age"></span>
+          </div>
+          <p id="mobile-top-title" class="mobile-top-title"></p>
+          <p id="mobile-top-why" class="mobile-top-why"></p>
+          <div id="mobile-top-actions" class="mobile-top-actions" role="group"
+            aria-label="The run's two main actions"></div>
+          <button id="mobile-top-more" type="button" class="mobile-top-more">Open the full run page</button>
+        </div>
+        <p id="mobile-refusal" class="refusal mobile-only" role="status" hidden></p>
         <div id="inbox-list" class="inbox-list"></div>
       </section>
 
@@ -44,7 +69,7 @@
           <span id="decision-slug" class="mono"></span>
           <span id="decision-age" class="muted"></span>
         </div>
-        <h2 id="decision-question">Nothing needs you. No run is halted, and none is live.</h2>
+        <h2 id="decision-question">Nothing needs you. No run waits on a decision.</h2>
         <div id="decision-choices" class="choices" role="group" aria-label="Choices"></div>
         <div class="decision-support">
           <div id="decision-why" class="why">
@@ -65,6 +90,8 @@
           </div>
         </form>
       </section>
+      <!-- CDT-698-C9: the artboard's phone verb, full width under the list. -->
+      <button id="mobile-run-ticket" type="button" class="primary mobile-only">Run a ticket</button>
     </section>
   </section>
 
@@ -186,8 +213,8 @@
   </section>
 
   <!-- The Console view carries everything AC1 lifts out of the home:
-       the run board, the Halts/Queue/Checks panels, the chat, and the
-       lifecycle graph. -->
+       the run board, the Halts/Queue/Checks panels, and the lifecycle
+       graph. The chat is its own view now (CDT-698-C7). -->
   <section id="console" class="console-view" aria-label="Console" hidden>
     <div class="section-head">
       <h2>Run board</h2>
@@ -210,21 +237,6 @@
       </div>
     </div>
 
-    <section id="chat">
-      <h2>Chat with the Chief</h2>
-      <ol id="thread" class="thread"></ol>
-      <form id="correction-form">
-        <h3>Correction</h3>
-        <div class="row">
-          <label>Run
-            <select id="correction-run"></select>
-          </label>
-          <label class="grow">Message <input id="correction-message" type="text" required></label>
-        </div>
-        <button type="submit">Send at the next step boundary</button>
-      </form>
-    </section>
-
     <section id="graph">
       <h2>Lifecycle</h2>
       <div class="row">
@@ -235,6 +247,138 @@
       </div>
       <svg id="lifecycle" role="img" aria-label="Control plane lifecycle graph"></svg>
     </section>
+  </section>
+
+  <!-- CDT-698-C3: the Summary view, per artboard 09 (Calm.dc.html) — the
+       headline on the live situation, the Needs-you cards beside the Working
+       now panel, and the runs that finished today below. The layout is the
+       artboard's; the type and colors are the epic's shipped tokens. -->
+  <section id="view-summary" class="summary-view" aria-label="Summary" hidden>
+    <header class="summary-head">
+      <div class="summary-lead">
+        <p id="summary-when" class="summary-when"></p>
+        <h2 id="summary-headline" aria-live="polite">Reading the journal…</h2>
+      </div>
+      <button id="summary-run-ticket" type="button" class="primary">Run a ticket</button>
+    </header>
+    <div class="summary-grid">
+      <section class="summary-needs" aria-label="Needs you">
+        <h2>Needs you</h2>
+        <div id="summary-needs" class="summary-cards"></div>
+      </section>
+      <section class="summary-working" aria-label="Working now">
+        <h2>Working now</h2>
+        <div id="summary-working"></div>
+      </section>
+    </div>
+    <section class="summary-earlier" aria-label="Earlier today">
+      <h2>Earlier today</h2>
+      <div id="summary-earlier" class="summary-chips"></div>
+    </section>
+  </section>
+  <!-- CDT-698-C4: the Runs board, per artboard 01 (Main.dc.html) — every run
+       the journal holds, in the artboard's five columns, with the picked run
+       answered in the drawer beside the table. The layout is the artboard's;
+       the type and colors are the epic's shipped tokens. -->
+  <section id="view-board" class="board-view" aria-label="Runs board" hidden>
+    <header class="board-head">
+      <h2>Runs</h2>
+      <p id="board-count" class="board-count" aria-live="polite"></p>
+      <button id="board-run-ticket" type="button" class="primary">Run a ticket</button>
+    </header>
+    <div class="board-layout">
+      <div class="board-table">
+        <div class="board-columns" aria-hidden="true">
+          <span>Run</span><span>State</span><span>Host</span><span>Workflow</span><span>Age</span>
+        </div>
+        <div id="board-rows" class="board-rows"></div>
+        <p id="board-none" class="empty" hidden></p>
+      </div>
+      <div id="board-drawer-slot" class="drawer-slot">
+        <aside id="board-drawer" class="board-drawer" aria-label="Selected run" hidden>
+          <p id="board-drawer-slug" class="mono muted"></p>
+          <h3 id="board-drawer-title">—</h3>
+          <dl id="board-drawer-facts" class="board-drawer-facts"></dl>
+          <p id="board-drawer-refusal" class="refusal" role="status" hidden></p>
+          <div id="board-drawer-actions" class="board-drawer-actions"
+            role="group" aria-label="Run actions"></div>
+          <div class="board-drawer-foot">
+            <button id="board-drawer-open" type="button" class="primary">Open the full run page</button>
+            <button id="board-drawer-close" type="button">Close</button>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+  <!-- CDT-698-C5: the Runs kanban, per artboard 03 (Kanban.dc.html) — one
+       column per run state in the artboard's order, the run you stopped in a
+       column of its own, and the picked card answered in the board drawer.
+       The layout is the artboard's; the type and colors are the epic's
+       shipped tokens. -->
+  <section id="view-kanban" class="kanban-view" aria-label="Runs kanban" hidden>
+    <header class="kanban-head">
+      <h2>Runs by state</h2>
+      <p id="kanban-count" class="kanban-count" aria-live="polite"></p>
+      <button id="kanban-run-ticket" type="button" class="primary">Run a ticket</button>
+    </header>
+    <div class="kanban-layout">
+      <div id="kanban-columns" class="kanban-columns"></div>
+      <div id="kanban-drawer-slot" class="drawer-slot"></div>
+    </div>
+  </section>
+  <!-- CDT-698-C6: the Runs timeline, per artboard 04 (Timeline.dc.html) —
+       one lane per run beside a shared time axis, each bar drawn from the
+       run's own journal rows, with its halts and the decisions that lifted
+       them as marks. The layout is the artboard's; the type and colors are
+       the epic's shipped tokens. -->
+  <section id="view-timeline" class="timeline-view" aria-label="Runs timeline" hidden>
+    <header class="timeline-head">
+      <h2>Timeline</h2>
+      <p id="timeline-count" class="timeline-count" aria-live="polite"></p>
+      <button id="timeline-run-ticket" type="button" class="primary">Run a ticket</button>
+    </header>
+    <div class="timeline-layout">
+      <div class="timeline-frame">
+        <div class="timeline-grid">
+          <div id="timeline-axis" class="timeline-axis" aria-hidden="true"></div>
+          <div id="timeline-lanes" class="timeline-lanes"></div>
+        </div>
+      </div>
+      <div id="timeline-drawer-slot" class="drawer-slot"></div>
+    </div>
+    <p id="timeline-none" class="empty" hidden></p>
+  </section>
+  <!-- CDT-698-C7: the chat view (artboard 05, ChatFirst) — the Chief's
+       head over the page's one conversation thread, and a composer whose
+       message reaches a run through the corrections verb. -->
+  <section id="view-chat" class="chat-view" aria-label="Chief chat" hidden>
+    <header class="chat-head">
+      <span class="chat-avatar" aria-hidden="true">C</span>
+      <div class="chat-who">
+        <h2>Chief</h2>
+        <p class="chat-sub">Drives tickets to done · autopilot auto</p>
+      </div>
+    </header>
+    <ol id="thread" class="chat-thread" aria-label="Conversation with the Chief"></ol>
+    <div id="chat-drawer-slot" class="drawer-slot"></div>
+    <form id="chat-composer" class="chat-composer">
+      <div id="chat-pills" class="chat-pills">
+        <button type="button" class="chat-pill" data-kind="ticket">Run a ticket</button>
+        <button type="button" class="chat-pill" data-kind="ticket">Report a defect</button>
+        <button type="button" class="chat-pill" data-kind="ticket">New idea</button>
+        <button type="button" class="chat-pill" data-kind="epic">Plan an epic</button>
+      </div>
+      <div class="chat-entry">
+        <label>Run
+          <select id="chat-run"></select>
+        </label>
+        <label class="grow">Message the Chief
+          <input id="chat-message" type="text" required
+            placeholder="Tell the Chief what to do…">
+        </label>
+        <button type="submit" class="primary">Send</button>
+      </div>
+    </form>
   </section>
 
   <!-- AC3 (CDT-697): the run detail follows RunDetail.dc.html — header
@@ -295,6 +439,33 @@
       </section>
     </div>
   </aside>
+
+  <!-- CDT-698-C8: the command palette, per artboard 07 (Palette.dc.html) —
+       an overlay, not a view: Ctrl+K opens it over whatever view is up and
+       Esc closes it. The list filters the tickets the journal serves and
+       the selected run's actions; the run verbs ride the board drawer's
+       gate. -->
+  <div id="palette-backdrop" class="palette-backdrop" hidden>
+    <section id="palette" class="palette" role="dialog" aria-modal="true"
+      aria-label="Command palette">
+      <label class="palette-search">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span class="sr-only">Command</span>
+        <input id="palette-input" type="text" role="combobox" aria-expanded="false"
+          aria-controls="palette-list" autocomplete="off" spellcheck="false"
+          placeholder="Type to run a ticket or act on the selected run…">
+        <kbd>esc</kbd>
+      </label>
+      <div id="palette-list" class="palette-list" role="listbox"
+        aria-label="Commands"></div>
+      <footer class="palette-foot">
+        <span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
+        <span><kbd>⏎</kbd> run with autopilot auto</span>
+        <span><kbd>⇧</kbd><kbd>⏎</kbd> choose host</span>
+      </footer>
+    </section>
+  </div>
 </main>
 <footer>
   <span class="muted">One surface over the Chief's API — no terminal tab, no second interface.</span>

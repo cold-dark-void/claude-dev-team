@@ -37,6 +37,16 @@ func uiHandler() http.Handler {
 			http.NotFound(w, r)
 		}
 	})
+	// The bundled faces ride the binary (CDT-698-C1): only the woff2 files
+	// serve — the fonts directory's README stays off the page's surface.
+	mux.HandleFunc("GET /static/fonts/", func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/static/fonts/")
+		if !strings.HasSuffix(name, ".woff2") || strings.ContainsRune(name, '/') {
+			http.NotFound(w, r)
+			return
+		}
+		serveAsset(w, sub, "fonts/"+name, "font/woff2")
+	})
 	return mux
 }
 

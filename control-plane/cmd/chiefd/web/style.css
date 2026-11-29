@@ -1,11 +1,42 @@
 /* chiefd web UI — loopback only, no build step.
-   The visual language is the canvas (CDT-697 AC4): light-first (the page
-   is light with no theme class; body.dark swaps the tokens), a white /
-   orange accent, Inter for text and JetBrains Mono for machine words.
-   The home is the two-pane triage (Triage.dc.html); the run detail
-   follows RunDetail.dc.html. One status color per state, carried by the
-   --st token a [data-state] selector sets. Color is never the only
-   signal: every state prints its name. */
+   The visual language is the canvas: light-first (the page is light with
+   no theme class; body.dark swaps the tokens), a white / orange accent,
+   Inter for text and JetBrains Mono for machine words. The home is the
+   two-pane triage (Triage.dc.html); the run detail follows
+   RunDetail.dc.html; the dark theme is the Console artboard (02), whose
+   colors, density, and mono-forward ids land in CDT-698-C1. The bundled
+   faces load from the binary itself — no font CDN, no request off
+   loopback. One status color per state, carried by the --st token a
+   [data-state] selector sets. Color is never the only signal: every state
+   prints its name. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/fonts/inter-regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/static/fonts/inter-bold.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/fonts/jetbrains-mono-regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/static/fonts/jetbrains-mono-bold.woff2") format("woff2");
+}
 :root {
   --bg: #FFFFFF;
   --panel: #FFFFFF;
@@ -33,6 +64,7 @@
   --st-halted: #C2410C;
   --st-completed: #71717A;
   --st-failed: #B91C1C;
+  --st-stopped: #B91C1C;
   --st-new: #71717A;
   --danger: #B91C1C;
   --danger-border: #F2C4BF;
@@ -45,35 +77,53 @@
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 body.dark {
-  --bg: #0C0C0E;
-  --panel: #17171A;
-  --panel2: #1C1C1F;
-  --border: #27272A;
-  --border2: #3F3F46;
-  --border3: #27272A;
-  --text: #FAFAFA;
-  --muted: #A1A1AA;
-  --sub: #D4D4D8;
-  --faint: #71717A;
-  --field: #1C1C1F;
+  --bg: #0B0E14;
+  --panel: #131824;
+  --panel2: #0F131C;
+  --border: #1C2230;
+  --border2: #2A3142;
+  --border3: #141A26;
+  --text: #C8D0E0;
+  --muted: #7E879A;
+  --sub: #A9B3C6;
+  --faint: #5D6578;
+  --field: #0F131C;
 
-  --accent: #FB923C;
-  --accent-hover: #FDBA74;
-  --accent-bar: #EA580C;
-  --accent-soft: #2A1710;
-  --badge-bg: #431407;
-  --badge-ink: #FDBA74;
-  --rec-border: #9A3412;
+  --accent: #7AA2F7;
+  --accent-hover: #A9C1FF;
+  --accent-bar: #7AA2F7;
+  --accent-soft: #121A2B;
+  --badge-bg: #1B2A55;
+  --badge-ink: #DCE4FF;
+  --rec-border: #3B5BDB;
 
-  --st-claimed: #60A5FA;
-  --st-running: #60A5FA;
-  --st-stalled: #FB923C;
-  --st-halted: #FB923C;
-  --st-completed: #A1A1AA;
-  --st-failed: #F87171;
-  --st-new: #71717A;
-  --danger: #F87171;
-  --danger-border: #7F1D1D;
+  --st-claimed: #7AA2F7;
+  --st-running: #7AA2F7;
+  --st-stalled: #F2B866;
+  --st-halted: #F2B866;
+  --st-completed: #7DCFA0;
+  --st-failed: #FF9AA2;
+  --st-stopped: #FF9AA2;
+  --st-new: #7E879A;
+  --danger: #FF9AA2;
+  --danger-border: #5C2328;
+
+  --out-bg: #0F131C;
+  --out-panel: #131824;
+  --out-ink: #A9B3C6;
+}
+/* The dark theme carries the Console artboard's density (CDT-698-C1):
+   a denser body, compact radii and padding, and the primary verb in the
+   artboard's own blue rather than an inverted light button. */
+body.dark { font-size: 13.5px; }
+body.dark .card { border-radius: 10px; padding: 16px 20px; }
+body.dark .viewnav button { border-radius: 6px; }
+body.dark .choice-card, body.dark .why, body.dark .why-output { border-radius: 10px; }
+body.dark button.primary,
+body.dark .viewnav button[aria-current="page"] {
+  background: #1B2A55;
+  border-color: #3B5BDB;
+  color: #DCE4FF;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -169,8 +219,106 @@ body[data-view="detail"] #board,
 body[data-view="route"] #board,
 body[data-view="route"] #console,
 body[data-view="console"] #board,
-body[data-view="console"] #route-view { display: none; }
+body[data-view="console"] #route-view,
+body[data-view="summary"] #board,
+body[data-view="board"] #board,
+body[data-view="kanban"] #board,
+body[data-view="timeline"] #board,
+body[data-view="chat"] #board,
+body[data-view="summary"] #console,
+body[data-view="board"] #console,
+body[data-view="kanban"] #console,
+body[data-view="timeline"] #console,
+body[data-view="chat"] #console { display: none; }
 body:not([data-view="detail"]) #detail { display: none; }
+
+/* --- CDT-698-C3: the Summary view (artboard 09, Calm) ----------------
+   The artboard's layout: the headline with its verb, the Needs-you column
+   beside the Working-now panel, and the finished runs as chips below. The
+   type and colors stay the epic's — Calm's serif and beige live only in the
+   mockup, so every rule here reads the shipped tokens and both themes follow. */
+.summary-view {
+  margin: 1.6rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.summary-head { display: flex; gap: 24px; align-items: flex-end; flex-wrap: wrap; }
+.summary-lead { flex: 1 1 26rem; min-width: 0; }
+.summary-when { margin: 0; font-size: .82rem; color: var(--muted); }
+#summary-headline {
+  margin: 8px 0 0;
+  font-size: 32px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+#summary-run-ticket { margin-left: auto; }
+.summary-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.summary-needs {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--panel);
+  border: 1px solid var(--border2);
+  border-radius: 16px;
+  padding: 24px 26px;
+}
+.summary-working {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border2);
+  border-radius: 16px;
+  padding: 24px 26px;
+}
+.summary-cards { display: flex; flex-direction: column; gap: 14px; }
+.summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--panel);
+  border-top: 1px solid var(--border3);
+  padding-top: 14px;
+}
+.summary-needs .summary-card:first-child { border-top: 0; padding-top: 0; }
+.summary-working .summary-card { background: transparent; }
+.summary-card-kind {
+  margin: 0;
+  font: 600 12px/1.3 var(--sans);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--st, var(--st-new));
+}
+.summary-card-title { margin: 0; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.summary-card-why { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--sub); overflow-wrap: anywhere; }
+.summary-card-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.summary-earlier { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.summary-earlier h2 { font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.summary-chips { display: flex; gap: 10px; flex-wrap: wrap; }
+.summary-chip {
+  display: inline-flex;
+  gap: 2px;
+  align-items: baseline;
+  background: var(--panel);
+  border: 1px solid var(--border2);
+  border-radius: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.summary-chip:hover { border-color: var(--accent); color: var(--accent); }
+.summary-chip span { color: var(--muted); }
 .section-head {
   display: flex;
   gap: 1rem;
@@ -181,6 +329,349 @@ body:not([data-view="detail"]) #detail { display: none; }
   margin-bottom: .8rem;
 }
 .section-head h2 { margin-right: .2rem; }
+
+/* --- CDT-698-C4: the Runs board and its drawer (artboard 01, Main) ----
+   The artboard's layout: the run table in its five columns and the picked
+   run's drawer beside it. The type and colors stay the epic's — every rule
+   reads the shipped tokens, so the dark theme follows with no rule of its
+   own, and Main.dc.html's own palette stays in the mockup. */
+.board-view {
+  margin: 1.6rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.board-head { display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+#board-count { margin: 0; font: 500 12px/1.4 var(--mono); color: var(--muted); }
+#board-run-ticket { margin: 0 0 0 auto; }
+.board-layout { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.board-table {
+  flex: 999 1 520px;
+  min-width: 0;
+  border: 1px solid var(--border2);
+  border-radius: 16px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.board-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, .8fr)
+    minmax(0, 1.1fr) minmax(0, .7fr);
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border2);
+  background: var(--panel2);
+  color: var(--muted);
+  font: 600 11px/1.4 var(--sans);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.board-rows { display: flex; flex-direction: column; }
+.board-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, .8fr)
+    minmax(0, 1.1fr) minmax(0, .7fr);
+  gap: 12px;
+  align-items: center;
+  margin: 0;
+  padding: 12px 16px;
+  border: 0;
+  border-top: 1px solid var(--border3);
+  border-left: 3px solid var(--st, var(--st-new));
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--text);
+  font: 400 13px/1.45 var(--sans);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.board-row:hover { background: var(--accent-soft); }
+.board-row[data-selected="true"] { background: var(--accent-soft); }
+.board-run { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.board-title { font-weight: 700; overflow-wrap: anywhere; }
+.board-id { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.board-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--st, var(--st-new));
+  font: 600 12px/1.35 var(--sans);
+  overflow-wrap: anywhere;
+}
+.board-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--st, var(--st-new));
+  flex: 0 0 auto;
+}
+.board-host, .board-wf, .board-age {
+  color: var(--sub);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.board-drawer {
+  flex: 1 1 320px;
+  max-width: 380px;
+  margin: 0;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border: 1px solid var(--border2);
+  border-radius: 16px;
+  background: var(--panel);
+}
+#board-drawer-slug { margin: 0; font-size: 12px; }
+#board-drawer-title { margin: 0; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+.board-drawer-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.board-drawer-facts div { min-width: 0; }
+.board-drawer-facts dt { font-size: 12px; color: var(--muted); }
+.board-drawer-facts dd {
+  margin: 2px 0 0;
+  font: 600 13.5px/1.3 var(--sans);
+  overflow-wrap: anywhere;
+}
+.board-drawer-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.board-act { margin: 0; border-color: var(--border2); }
+.board-drawer-none {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.board-drawer-foot { display: flex; gap: 8px; flex-wrap: wrap; }
+#board-drawer-open, #board-drawer-close { margin: 0; }
+/* The fold needs no restatement here: the page states [hidden] after these
+   rules, so a closed drawer stays closed at the same specificity. */
+
+/* --- CDT-698-C5: the Runs kanban (artboard 03, Kanban) ----------------
+   The artboard's layout: the state columns at the artboard's 240 px width
+   and the picked card's drawer beside them. The type and colors stay the
+   epic's — every rule reads the shipped tokens, so the dark theme follows
+   with no rule of its own, and Kanban.dc.html's palette stays in the
+   mockup. */
+.kanban-view {
+  margin: 1.6rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.kanban-head { display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+#kanban-count { margin: 0; font: 500 12px/1.4 var(--mono); color: var(--muted); }
+#kanban-run-ticket { margin: 0 0 0 auto; }
+.kanban-layout { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.drawer-slot { display: contents; }
+.kanban-columns {
+  flex: 999 1 520px;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.kanban-column {
+  min-width: 0;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid var(--border2);
+  border-top: 3px solid var(--st, var(--st-new));
+  border-radius: 16px;
+  background: var(--panel2);
+}
+.kanban-column-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--st, var(--st-new));
+  font: 600 13px/1.35 var(--sans);
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+.kanban-column-head::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--st, var(--st-new));
+  flex: 0 0 auto;
+}
+.kanban-column-count {
+  margin-left: auto;
+  color: var(--muted);
+  font: 500 12px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.kanban-cards { display: flex; flex-direction: column; gap: 10px; }
+.kanban-card {
+  margin: 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border2);
+  border-left: 3px solid var(--st, var(--st-new));
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font: 400 13px/1.45 var(--sans);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.kanban-card:hover { background: var(--accent-soft); }
+.kanban-card[data-selected="true"] { background: var(--accent-soft); }
+.kanban-card-top { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.kanban-ticket { font-size: 12px; font-weight: 700; color: var(--accent); }
+.kanban-host {
+  margin-left: auto;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel2);
+  color: var(--sub);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.kanban-title { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+.kanban-age { margin: 0; font-size: 12px; color: var(--muted); }
+.kanban-empty {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* --- CDT-698-C6: the Runs timeline (artboard 04, Timeline) -----------
+   The artboard's layout: one lane per run beside a shared time axis — the
+   label column the axis and the lanes share, and each run's bar drawn on
+   the one shared window as pure CSS percentages, its halts and the
+   decisions that lifted them as marks on it. The type and colors stay the
+   epic's — every rule reads the shipped tokens, so the dark theme follows
+   with no rule of its own, and Timeline.dc.html's own purples stay in the
+   mockup. */
+.timeline-view {
+  margin: 1.6rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.timeline-head { display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+#timeline-count { margin: 0; font: 500 12px/1.4 var(--mono); color: var(--muted); }
+#timeline-run-ticket { margin: 0 0 0 auto; }
+.timeline-layout { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.timeline-frame {
+  flex: 999 1 520px;
+  min-width: 0;
+  border: 1px solid var(--border2);
+  border-radius: 16px;
+  background: var(--panel);
+  overflow-x: auto;
+}
+.timeline-grid { min-width: 900px; }
+.timeline-axis {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  border-bottom: 1px solid var(--border2);
+  background: var(--panel2);
+  color: var(--muted);
+  font: 500 11px/1.4 var(--mono);
+}
+.timeline-axis-run { padding: 10px 16px; }
+.timeline-ticks { position: relative; height: 34px; min-width: 0; }
+.timeline-tick {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-lane {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  width: 100%;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border3);
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--text);
+  font: 400 13px/1.45 var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+.timeline-lane:hover { background: var(--accent-soft); }
+.timeline-lane[data-selected="true"] { background: var(--accent-soft); }
+.timeline-run {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 16px;
+  min-width: 0;
+}
+.timeline-ticket { font-weight: 700; overflow-wrap: anywhere; }
+.timeline-host {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.timeline-track { position: relative; height: 52px; min-width: 0; }
+.timeline-strip {
+  position: absolute;
+  top: 14px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  border: 1px solid var(--st, var(--st-new));
+  border-left: 3px solid var(--st, var(--st-new));
+  border-radius: 6px;
+  background: var(--panel2);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.timeline-bar {
+  color: var(--st, var(--st-new));
+  font-size: 11.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.timeline-mark {
+  position: absolute;
+  top: 21px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: var(--st-halted);
+  border: 1px solid var(--panel);
+}
+.timeline-mark.decision { background: var(--accent); }
+.timeline-quiet {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%);
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 
 /* --- AC1: the two-pane triage home ---------------------------------- */
 #board { margin: 0; }
@@ -445,9 +936,9 @@ body:not([data-view="detail"]) #detail { display: none; }
   align-items: baseline;
   flex-wrap: wrap;
 }
-.output-head h3 { margin: 0; color: #FFFFFF; }
+.output-head h3 { margin: 0; color: #EEF2FA; }
 .output-head .muted { color: var(--faint); font: 11px/1.4 var(--mono); }
-.silent { font: 12px/1.4 var(--mono); color: #FBBF24; margin-left: auto; }
+.silent { font: 12px/1.4 var(--mono); color: #F2B866; margin-left: auto; }
 #output-raw {
   margin: 0; padding: .15rem .6rem; font-size: .74rem;
   border-color: var(--border2); color: var(--out-ink); background: var(--panel2);
@@ -464,18 +955,19 @@ body:not([data-view="detail"]) #detail { display: none; }
   flex: 1;
 }
 .output .line { overflow-wrap: anywhere; }
-.output .out-msg { color: #FAFAFA; }
-.output .out-tool { color: #7DD3FC; }
-.output .out-ok { color: #86EFAC; }
-.output .out-bad { color: #FCA5A5; }
-.output .out-user { color: #93C5FD; }
-.output .out-meta, .output .out-text { color: #A1A1AA; }
+.output .out-msg { color: #EEF2FA; }
+.output .out-tool { color: #7AA2F7; }
+.output .out-ok { color: #7DCFA0; }
+.output .out-bad { color: #FF9AA2; }
+.output .out-user { color: #A9C1FF; }
+.output .out-meta { color: #7E879A; }
+.output .out-text { color: #A9B3C6; }
 .steer {
   display: flex;
   gap: 8px;
   align-items: center;
   margin-top: .6rem;
-  background: #1C1C1F;
+  background: #0F131C;
   border: 1px solid var(--border2);
   border-radius: 10px;
   padding: .3rem .3rem .3rem .7rem;
@@ -490,7 +982,13 @@ body:not([data-view="detail"]) #detail { display: none; }
   color: #FFFFFF;
 }
 .steer input:focus { outline: none; }
-.steer button { margin: 0; background: #0B63CE; border-color: #0B63CE; color: #fff; }
+.steer input { color: #EEF2FA; }
+.steer button {
+  margin: 0;
+  background: #1B2A55;
+  border-color: #3B5BDB;
+  color: #DCE4FF;
+}
 .events {
   margin: 0;
   padding: 0;
@@ -532,6 +1030,9 @@ body:not([data-view="detail"]) #detail { display: none; }
 [data-state="halted"] { --st: var(--st-halted); }
 [data-state="completed"] { --st: var(--st-completed); }
 [data-state="failed"] { --st: var(--st-failed); }
+/* A run the operator stopped: its own label color, and no highlight bar —
+   the bar belongs to .inbox-row[data-needs="you"] alone (CDT-698-C2 AC1). */
+[data-state="stopped"] { --st: var(--st-stopped); }
 [data-state="new"], [data-state="unknown"] { --st: var(--st-new); }
 
 /* --- Route form, panels, chat, graph (Console view) ------------------ */
@@ -680,21 +1181,88 @@ button.danger { color: var(--danger); border-color: var(--danger-border); }
 .panel { flex: 1; min-width: 15rem; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: .5rem .8rem; }
 .panel ul { margin: .2rem 0; padding-left: 1.1rem; }
 .panel li { margin: .15rem 0; font: .8rem/1.4 var(--mono); overflow-wrap: anywhere; }
-.thread {
+/* --- CDT-698-C7: the Chat view (artboard 05, ChatFirst) --------------
+   The artboard's column: the Chief's head over the page's one thread, the
+   thread's bubbles aligned by speaker with the artboard's asymmetric
+   radius, and the composer's pills over its run picker, message, and Send.
+   The type and colors stay the epic's — the artboard's palette lives only
+   in the mockup, so every rule here reads the shipped tokens and both
+   themes follow. */
+.chat-view { margin: 1.6rem 0; display: flex; flex-direction: column; }
+.chat-head {
+  display: flex; gap: 12px; align-items: center;
+  padding-bottom: 14px; border-bottom: 1px solid var(--border);
+}
+.chat-avatar {
+  width: 34px; height: 34px; border-radius: 50%;
+  background: var(--text); color: var(--panel);
+  display: grid; place-items: center; font-weight: 700;
+}
+.chat-who h2 { margin: 0; }
+.chat-sub { margin: 0; font-size: .82rem; color: var(--muted); }
+.chat-thread {
   list-style: none;
-  margin: .5rem 0;
-  padding: .5rem;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--panel);
+  margin: 1.2rem 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
   min-height: 4rem;
-  max-height: 18rem;
+  max-height: 34rem;
   overflow-y: auto;
 }
-.thread li { margin: .3rem 0; padding: .35rem .6rem; border-radius: 6px; overflow-wrap: anywhere; }
-.thread li.you { background: var(--accent-soft); }
-.thread li.chief { background: var(--panel2); border: 1px solid var(--border); }
-.thread li .who { font-weight: 700; margin-right: .4rem; }
+.chat-thread li {
+  max-width: 80%;
+  padding: 10px 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  border-radius: 16px 16px 16px 4px;
+  overflow-wrap: anywhere;
+}
+.chat-thread li.you {
+  align-self: flex-end;
+  background: var(--out-bg);
+  color: var(--out-ink);
+  border-radius: 16px 16px 4px 16px;
+}
+.chat-thread li.chief {
+  align-self: flex-start;
+  background: var(--panel2);
+  border: 1px solid var(--border);
+}
+.chat-thread li .who {
+  display: block; font-size: 11.5px; font-weight: 700;
+  color: var(--muted); margin-bottom: 2px;
+}
+.chat-run-card { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+.chat-card-open {
+  display: flex; gap: 8px; align-items: center; margin: 0;
+  background: var(--panel); border-color: var(--border2);
+}
+.chat-card-open:hover { border-color: var(--accent); }
+.chat-card-state { font-size: 12px; color: var(--muted); }
+.chat-card-page { margin: 0; border-color: var(--border2); }
+.chat-composer { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
+.chat-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.chat-pill {
+  margin: 0; border-radius: 999px; padding: 0 12px; height: 30px;
+  font-size: 12px; border-color: var(--border2); background: var(--panel);
+}
+.chat-pill:hover { border-color: var(--accent); color: var(--accent); }
+.chat-entry {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  border: 1px solid var(--border2); border-radius: 14px;
+  padding: 6px 6px 6px 14px; background: var(--field);
+}
+.chat-entry label { margin: 0; display: flex; gap: 8px; align-items: center; }
+.chat-entry label.grow { flex: 1; min-width: 12rem; }
+.chat-entry select { border: 0; background: transparent; max-width: 16rem; }
+.chat-entry input {
+  flex: 1; min-width: 8rem; border: 0; outline: 0; background: transparent;
+  font: inherit; height: 36px;
+}
+.chat-entry .primary { height: 36px; margin: 0; }
 #graph { overflow-x: auto; }
 svg#lifecycle { width: 100%; min-width: 44rem; height: auto; border: 1px solid var(--border); background: var(--panel); }
 svg .box rect { fill: var(--panel); stroke: var(--border2); }
@@ -705,6 +1273,189 @@ svg .edge { stroke: var(--border2); fill: none; }
 svg .edge.gate { stroke-dasharray: 4 3; }
 svg .edge-label { font: 10px var(--mono); fill: var(--muted); }
 footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6rem; }
+
+/* --- The command palette (CDT-698-C8) --------------------------------
+   Artboard 07 (Palette.dc.html): an overlay dialog over the view that is
+   up — the scrim, the search line with its esc key, the two groups, and
+   the key footer. The type and colors are the epic's shipped tokens, so
+   both themes follow; the artboard's own palette stays in the mockup. The
+   page states the [hidden] fold itself: the overlay's display rule would
+   otherwise win the agent's [hidden] rule. */
+.palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(10, 10, 14, .55);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+.palette-backdrop[hidden] { display: none; }
+.palette {
+  margin-top: 110px;
+  width: min(680px, 92%);
+  background: var(--panel);
+  border: 1px solid var(--border2);
+  border-radius: 16px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .5);
+  overflow: hidden;
+}
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border2);
+  color: var(--muted);
+}
+.palette-search svg { flex: none; }
+.palette-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 17px;
+  font-family: var(--sans);
+}
+.palette-search input::placeholder { color: var(--faint); }
+.palette kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--panel2);
+  border: 1px solid var(--border2);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 1px 6px;
+  color: var(--sub);
+}
+.palette-list {
+  padding: 8px;
+  max-height: min(26rem, 60vh);
+  overflow-y: auto;
+}
+.palette-group + .palette-group { margin-top: 6px; }
+.palette-group-head {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  padding: 8px 10px;
+}
+.palette-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.palette-option:hover { background: var(--panel2); }
+.palette-active { background: var(--accent-soft); }
+.palette-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-hint {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  flex: none;
+}
+.palette-none { margin: 0; padding: 8px 10px; color: var(--muted); }
+.palette-foot {
+  display: flex;
+  gap: 16px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--border2);
+  font-size: 12px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.palette-foot span { display: inline-flex; align-items: center; gap: 4px; }
+
+/* --- CDT-698-C9: the phone layout (artboard 08, Mobile) ---------------
+   At 390 px the home follows Mobile.dc.html: the "N need you" badge, the top
+   run the operator owes a decision as a dark card carrying its two main
+   actions, the run list, and the full-width Run-a-ticket verb. The layout is
+   the artboard's; the type and colors stay the epic's shipped tokens, so the
+   page is light by default and the card is the page's own dark panel. Every
+   wider page keeps the two-pane triage and hides the mobile-only boxes. */
+.mobile-only { display: none; }
+/* These boxes sit after the page's [hidden] fold, so a closed one states its
+   own fold at the specificity that wins. */
+.mobile-only[hidden] { display: none; }
+.mobile-badge {
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--badge-bg);
+  color: var(--badge-ink);
+  font: 600 12px/1.3 var(--sans);
+}
+.mobile-top {
+  flex-direction: column;
+  gap: 12px;
+  margin: 16px 16px 4px;
+  padding: 18px;
+  border-radius: 20px;
+  background: var(--out-bg);
+  color: var(--out-ink);
+}
+.mobile-top-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mobile-top-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--st, var(--faint));
+  flex: 0 0 auto;
+}
+.mobile-top-state { font: 500 12px/1.4 var(--sans); overflow-wrap: anywhere; }
+.mobile-top-age {
+  margin-left: auto;
+  font: 500 12px/1.4 var(--mono);
+  color: var(--faint);
+  white-space: nowrap;
+}
+.mobile-top-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #FFFFFF;
+  overflow-wrap: anywhere;
+}
+.mobile-top-why { margin: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.mobile-top-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+/* The artboard's pair on a dark panel: the gate's first verb is the filled
+   one, the second sits on the panel's own surface. */
+.mobile-top-act { margin: 0; background: var(--out-panel); border-color: var(--border2); color: var(--out-ink); }
+.mobile-top-act.primary { background: var(--panel); border-color: var(--panel); color: var(--text); }
+.mobile-top-act.danger { color: var(--danger); border-color: var(--danger-border); }
+.mobile-top-more {
+  margin: 0;
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--out-ink);
+  font: 600 .8rem/1.4 var(--sans);
+  text-decoration: underline;
+}
 
 /* --- Wide: detail keeps its two columns ------------------------------ */
 @media (min-width: 980px) {
@@ -732,8 +1483,54 @@ footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6r
   .inbox-pick { flex-basis: 100%; }
   .decision { padding: 18px 14px; }
   .choices { grid-template-columns: minmax(0, 1fr); }
+  .summary-grid { grid-template-columns: minmax(0, 1fr); }
+  #summary-headline { font-size: 26px; }
+  #summary-run-ticket { margin-left: 0; }
+  .board-table { flex-basis: 100%; }
+  .board-columns { display: none; }
+  .board-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .board-run { grid-column: 1 / -1; }
+  .board-host::before { content: "Host · "; color: var(--muted); }
+  .board-wf::before { content: "Workflow · "; color: var(--muted); }
+  .board-age::before { content: "Age · "; color: var(--muted); }
+  .board-drawer { flex-basis: 100%; max-width: none; }
+  #board-run-ticket { margin-left: 0; }
+  .kanban-columns { grid-template-columns: minmax(0, 1fr); }
+  #kanban-run-ticket { margin-left: 0; }
+  .timeline-frame { flex-basis: 100%; }
+  #timeline-run-ticket { margin-left: 0; }
+  .chat-thread li { max-width: none; }
+  .chat-entry label, .chat-entry label.grow { min-width: 0; flex-basis: 100%; }
+  .chat-entry .primary { flex-basis: 100%; }
   .steer { flex-wrap: wrap; }
   .steer button { width: 100%; }
+  .palette { margin-top: 48px; width: min(680px, 96%); }
+  .palette-search input { font-size: 15px; }
+  .palette-foot { gap: 10px; }
+}
+
+/* --- Phone: 390 px, the artboard's home (CDT-698-C9) ------------------
+   Mobile.dc.html at its own width: the "N need you" badge beside the inbox
+   title, the run the operator owes as a dark card with its two main actions,
+   the run list as the artboard's cards, and the full-width Run-a-ticket verb.
+   The decision pane folds — the card carries the run's two verbs and its link
+   opens the run page for the rest — and every control reaches the 44 px tap
+   target. The two wide panels keep their own scroll, so the page never does. */
+@media (max-width: 390px) {
+  .mobile-only { display: flex; }
+  #inbox-count, #inbox-note { display: none; }
+  .decision { display: none; }
+  .inbox-head { padding: 20px 16px 12px; }
+  .inbox-list { padding: 0 16px 8px; gap: 10px; }
+  .inbox-row { min-height: 44px; display: flex; align-items: center; gap: 10px; border: 1px solid var(--border2); border-left: 3px solid var(--st, var(--border2)); border-radius: 16px; padding: 12px 14px; }
+  #mobile-run-ticket { width: 100%; min-height: 48px; margin: 0; }
+  #mobile-run-ticket { justify-content: center; }
+  button, .inbox-row, .board-row, .kanban-card, .timeline-lane, .summary-chip, .palette-option, .chat-pill, .chat-entry .primary, .choice-card, .board-act, .run-pick { min-height: 44px; }
+  .chat-entry input { height: 44px; }
+  input[type="text"], input[type="number"], select, textarea { min-height: 44px; }
+  .model-preview { overflow-wrap: anywhere; }
+  .summary-chip { min-width: 0; }
+  .palette { margin-top: 24px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
