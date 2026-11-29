@@ -1,0 +1,24 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-11-25T20:45:00Z"},
+  "title": "Chief UI mockups",
+  "launch": {"view": "canvas"},
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 820, "title": "01 · Clean board + detail drawer", "expand": "fill"},
+    "Console.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 820, "title": "02 · Dark ops console", "expand": "fill"},
+    "Kanban.dc.html": {"x": 0, "y": 940, "w": 1280, "h": 820, "title": "03 · Kanban by run state", "expand": "fill"},
+    "Timeline.dc.html": {"x": 1360, "y": 940, "w": 1280, "h": 820, "title": "04 · Timeline of runs", "expand": "fill"},
+    "ChatFirst.dc.html": {"x": 0, "y": 1880, "w": 1280, "h": 820, "title": "05 · Chat-first Chief", "expand": "fill"},
+    "RunDetail.dc.html": {"x": 1360, "y": 1880, "w": 1280, "h": 820, "title": "06 · Run detail focus", "expand": "fill"},
+    "Palette.dc.html": {"x": 0, "y": 2820, "w": 1280, "h": 820, "title": "07 · Command palette", "expand": "fill"},
+    "Mobile.dc.html": {"x": 1360, "y": 2820, "w": 390, "h": 844, "title": "08 · Phone"},
+    "Calm.dc.html": {"x": 0, "y": 3760, "w": 1280, "h": 820, "title": "09 · Calm summary", "expand": "fill"},
+    "Triage.dc.html": {"x": 1360, "y": 3760, "w": 1280, "h": 820, "title": "10 · Needs-you triage", "expand": "fill"}
+  },
+  "order": ["Main.dc.html", "Console.dc.html", "Kanban.dc.html", "Timeline.dc.html", "ChatFirst.dc.html", "RunDetail.dc.html", "Palette.dc.html", "Mobile.dc.html", "Calm.dc.html", "Triage.dc.html"],
+  "notes": {
+    "head": {"x": 0, "y": -300, "text": "Chief web UI v2 — ten directions (CDT-672)", "kind": "title1", "maxW": 2640}
+  },
+  "designSystems": []
+}

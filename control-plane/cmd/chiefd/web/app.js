@@ -1,5 +1,8 @@
 // chiefd web UI — everything on this page rides the Chief's /v1 endpoints.
 // No other endpoint exists for the UI alone, and no terminal tab is needed.
+// The home view is the two-pane triage (CDT-697 AC1): the Needs-you inbox
+// left, the decision pane right. The route form and the console (run board,
+// panels, chat, graph) ride the nav; the run detail is its own view.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -48,21 +51,30 @@ function say(who, text) {
   $("thread").scrollTop = $("thread").scrollHeight;
 }
 
-// --- Views and theme (CDT-674 AC2/AC3) ---------------------------------
-// The board and the run detail are two views of one page: picking a run
-// swaps to the run-detail view, and the breadcrumb, Close, and Escape swap
-// back. The theme is dark by default and light by request; the toggle
-// answers this page's lifetime only — the page keeps no state on the
-// device (SPEC-045 AC9 forbids browser storage).
+// --- Views and theme (CDT-674 AC2/AC3, CDT-697 AC1) ------------------
+// Four views ride one page through body[data-view]: the triage home, the
+// route form, the console, and the run detail. The nav names the first
+// three; a run opens the detail, and the breadcrumb, Close, and Escape
+// return to the triage home. The theme is light-first, the canvas reading
+// (CDT-697 AC4): the page ships light, and the toggle answers this page's
+// lifetime only — the page keeps no state on the device (SPEC-045 AC9
+// forbids browser storage).
 function showView(view) {
   document.body.dataset.view = view;
+  $("route-view").hidden = view !== "route";
+  $("console").hidden = view !== "console";
+  const nav = { triage: "nav-triage", route: "nav-route", console: "nav-console" };
+  for (const [name, id] of Object.entries(nav)) {
+    if (name === view) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
 }
 
-function applyTheme(light) {
-  document.body.classList.toggle("light", light);
+function applyTheme(dark) {
+  document.body.classList.toggle("dark", dark);
   const btn = $("theme-toggle");
-  btn.textContent = light ? "Dark" : "Light";
-  btn.setAttribute("aria-pressed", String(light));
+  btn.textContent = dark ? "Light" : "Dark";
+  btn.setAttribute("aria-pressed", String(dark));
 }
 
 // fmtAge renders a journaled timestamp as the operator's "how long ago"
@@ -85,19 +97,39 @@ function stateKey(state) {
   return state.startsWith("halted:") ? "halted" : state;
 }
 
+// isStalled is the CDT-697 AC5 fold (absorbing CDT-694): a run the journal
+// still calls running, whose checks reading says the session went quiet
+// (the watchdog's stalled flag or the progress reading's no_progress flag),
+// is a run that waits on the operator. It never reads as plain "running".
+function isStalled(r) {
+  if (!r || stateKey(r.state) !== "running") return false;
+  const c = checksById.get(r.run_id);
+  return !!(c && (c.stalled || c.no_progress));
+}
+
+// runStateKey is the board's reading of one run: the stalled fold applied.
+function runStateKey(r) {
+  return isStalled(r) ? "stalled" : stateKey(r.state);
+}
+
 const TERMINAL_STATES = ["completed", "failed"];
 
 // --- The run board ---------------------------------------------------
-// The board is the main view: runs grouped by ticket, each run shown as its
-// attempt (SPEC-045 AC5). Every field is the API's own (GET /v1/runs).
+// Every field is the API's own (GET /v1/runs). The console view groups
+// runs by ticket, each run shown as its attempt (SPEC-045 AC5); the home
+// inbox lists the same rows by urgency.
 
 let runs = [];
 let selectedRun = "";
+let selectedDecision = "";
 // progressTS maps a run id to the session's last progress time, read from
 // GET /v1/checks (CDT-671). The detail's Last output fact is the one copy.
 let progressTS = new Map();
+// checksById keeps each run's full checks row, the source of the stalled
+// fold (CDT-697 AC5) and of the Why-it-halted reading.
+let checksById = new Map();
 
-const STATE_ORDER = ["halted", "failed", "running", "claimed", "new", "completed"];
+const STATE_ORDER = ["halted", "stalled", "failed", "running", "claimed", "new", "completed"];
 
 // stateRank is the board's one urgency rank: the position in STATE_ORDER, and
 // a state the order does not name ranks last.
@@ -113,17 +145,20 @@ async function refreshBoard() {
       getJSON("/v1/queue"), getJSON("/v1/checks"),
     ]);
     runs = runsDoc.runs || [];
-    progressTS = new Map((checksDoc.checks || [])
-      .map((c) => [c.run_id, c.last_progress_ts || ""]));
+    const checks = checksDoc.checks || [];
+    progressTS = new Map(checks.map((c) => [c.run_id, c.last_progress_ts || ""]));
+    checksById = new Map(checks.map((c) => [c.run_id, c]));
     renderInbox(runs);
+    renderDecision(runs);
     renderGroups(runs);
     renderTally(runs);
     renderList($("halts"), haltsDoc.halts || [], haltLine);
     renderList($("queue"), queueDoc.slots || [], slotLine);
-    renderList($("checks"), checksDoc.checks || [], checkLine);
+    renderList($("checks"), checks, checkLine);
     syncRunPickers(runs);
     markGraph();
     refreshSelected();
+    refreshDecisionOutput();
     $("conn").dataset.state = "live";
     $("conn-text").textContent = "live";
   } catch (err) {
@@ -153,7 +188,7 @@ function runsByTicket(rows) {
 }
 
 function groupPriority(list) {
-  return list.reduce((acc, r) => Math.min(acc, stateRank(stateKey(r.state))),
+  return list.reduce((acc, r) => Math.min(acc, stateRank(runStateKey(r))),
     STATE_ORDER.length);
 }
 
@@ -175,7 +210,7 @@ function groupBlock(ticket, list) {
   spread.title = list.map((r) => `${r.run_id}: ${r.state || "new"}`).join("\n");
   for (const r of list) {
     const seg = el("i", "spread-seg");
-    seg.dataset.state = stateKey(r.state);
+    seg.dataset.state = runStateKey(r);
     spread.appendChild(seg);
   }
   head.appendChild(spread);
@@ -189,7 +224,7 @@ function groupBlock(ticket, list) {
 
 function runCard(r) {
   const card = el("article", "run-card");
-  card.dataset.state = stateKey(r.state);
+  card.dataset.state = runStateKey(r);
   card.dataset.run = r.run_id;
   if (r.run_id === selectedRun) card.dataset.selected = "true";
 
@@ -200,8 +235,8 @@ function runCard(r) {
   pick.dataset.run = r.run_id;
   pick.setAttribute("aria-controls", "detail");
   top.appendChild(pick);
-  const badge = el("p", "badge", r.state || "new");
-  badge.dataset.state = stateKey(r.state);
+  const badge = el("p", "badge", badgeText(r));
+  badge.dataset.state = runStateKey(r);
   top.appendChild(badge);
   card.appendChild(top);
 
@@ -219,10 +254,17 @@ function runCard(r) {
   return card;
 }
 
+// badgeText is AC5's reading: a stalled run's badge never reads as the
+// bare journal state.
+function badgeText(r) {
+  if (isStalled(r)) return `${r.state} · stalled (needs you)`;
+  return r.state || "new";
+}
+
 function renderTally(rows) {
   const counts = new Map();
   for (const r of rows) {
-    const key = stateKey(r.state);
+    const key = runStateKey(r);
     counts.set(key, (counts.get(key) || 0) + 1);
   }
   const order = [...counts.keys()].sort((a, b) => stateRank(a) - stateRank(b));
@@ -237,30 +279,39 @@ function renderTally(rows) {
   }
 }
 
-// --- The Needs-you inbox (CDT-674 AC1) --------------------------------
-// The home page leads with the runs that need a decision: halted runs
-// first, then the live ones, each row carrying the actions the state gate
-// allows for that run. Resume rides the API's resume_supported cell — the
-// matrix's CapResume verdict — so a host with no resume route shows no
-// Resume choice at all, in the inbox as in the detail header.
+// --- The Needs-you inbox (CDT-674 AC1, CDT-697 AC1/AC5) ---------------
+// The home leads with the runs that need a decision: halted and stalled
+// runs first, then the live ones. A row is a pick: it fills the decision
+// pane beside it. The actions live in the pane, not in small row buttons
+// (CDT-697 AC2).
 function inboxRows(rows) {
-  const live = rows.filter((r) => stateKey(r.state) !== "completed");
+  const live = rows.filter((r) => runStateKey(r) !== "completed");
   return live.sort((a, b) =>
-    (stateRank(stateKey(a.state)) - stateRank(stateKey(b.state)))
+    (stateRank(runStateKey(a)) - stateRank(runStateKey(b)))
     || String(a.run_id).localeCompare(String(b.run_id)));
 }
 
+// needsYou names the runs the inbox marks for the decision pane: halted,
+// stalled, and failed runs.
+function needsYou(r) {
+  return ["halted", "stalled", "failed"].includes(runStateKey(r));
+}
+
 // allowedActionsFor folds one run row through the ACTIONS gate: the same
-// table the detail header uses, applied to the board row's own fields.
+// table the detail header uses, applied to the board row's own fields. A
+// stalled run is gated as halted: it waits on the operator, and the Chief
+// answers any verb its budget gate refuses with the typed refusal, shown
+// verbatim (SPEC-045 AC7).
 function allowedActionsFor(r) {
-  const state = stateKey(r.state);
+  const state = isStalled(r) ? "halted" : stateKey(r.state);
   return ACTIONS.filter((a) => a.from.includes(state)
     && !(a.needsResumeRoute && r.resume_supported !== true));
 }
 
 function inboxKind(r) {
-  const k = stateKey(r.state);
+  const k = runStateKey(r);
   if (k === "halted") return r.halt ? `Halted · ${r.halt.reason}` : "Halted";
+  if (k === "stalled") return "Stalled · no session progress";
   if (k === "failed") return "Failed";
   if (k === "running") return "Running";
   if (k === "claimed") return "Claimed";
@@ -270,7 +321,9 @@ function inboxKind(r) {
 
 function inboxRow(r) {
   const row = el("div", "inbox-row");
-  row.dataset.state = stateKey(r.state);
+  row.dataset.state = runStateKey(r);
+  if (needsYou(r)) row.dataset.needs = "you";
+  if (r.run_id === selectedDecision) row.dataset.selected = "true";
 
   const pick = el("button", "inbox-pick");
   pick.type = "button";
@@ -284,17 +337,6 @@ function inboxRow(r) {
   row.appendChild(pick);
 
   row.appendChild(el("span", "inbox-age", fmtAge(r.last_heartbeat_ts) || "—"));
-
-  const acts = el("span", "inbox-actions");
-  for (const a of allowedActionsFor(r)) {
-    const b = el("button", `inbox-act inbox-${a.verb}`,
-      a.verb[0].toUpperCase() + a.verb.slice(1));
-    b.type = "button";
-    b.dataset.run = r.run_id;
-    b.dataset.verb = a.verb;
-    acts.appendChild(b);
-  }
-  row.appendChild(acts);
   return row;
 }
 
@@ -302,9 +344,9 @@ function renderInbox(rows) {
   const host = $("inbox-list");
   host.replaceChildren();
   const list = inboxRows(rows);
-  const halted = list.filter((r) => stateKey(r.state) === "halted").length;
-  const running = list.filter((r) => ["running", "claimed"].includes(stateKey(r.state))).length;
-  const queued = list.filter((r) => stateKey(r.state) === "new").length;
+  const halted = list.filter(needsYou).length;
+  const running = list.filter((r) => ["running", "claimed"].includes(runStateKey(r))).length;
+  const queued = list.filter((r) => runStateKey(r) === "new").length;
   $("inbox-count").textContent = String(halted);
   $("inbox-note").textContent = list.length
     ? `then ${running} running · ${queued} queued`
@@ -316,10 +358,189 @@ function renderInbox(rows) {
   for (const r of list) host.appendChild(inboxRow(r));
 }
 
-async function postInboxAction(r, action) {
+// --- The decision pane (CDT-697 AC2) ---------------------------------
+// The pane beside the inbox turns the selected run into one decision: a
+// plain-language headline question, three choice cards — each a label, a
+// one-line effect, and a tag, one marked "Recommended" — the
+// "Why it halted" reading, the output tail, and a steer note. The cards
+// read the same gated actions as the detail header; the resume_supported
+// cell gates Resume.
+const DECISION_OUTPUT_LINES = 12;
+
+const CHOICES = [
+  { verb: "resume", label: "Resume",
+    effect: "Take over the same session and continue from its last step." },
+  { verb: "retry", label: "Retry",
+    effect: "Start a fresh attempt from the ticket. Uses one retry." },
+  { verb: "stop", label: "Stop",
+    effect: "Halt the run as stopped by you. Nothing is resumed later." },
+];
+
+// decisionQuestion words the headline in plain language, per state.
+function decisionQuestion(r) {
+  const k = runStateKey(r);
+  if (k === "stalled") return "The session went quiet. Resume it, retry it, or stop it?";
+  if (k === "halted") return "The run halted. Resume it, retry it, or stop it?";
+  if (k === "failed") return "The run failed. Start a fresh attempt, or stop?";
+  if (k === "running") return "The session is live. Nothing is asked of you — stop it if it must not finish.";
+  if (k === "claimed") return "A runner has the run and is starting it. Stop it if that was a mistake.";
+  return "The run is queued. Nothing is asked of you yet.";
+}
+
+// choiceTag names each card's tag: the recommended marker on the first
+// allowed choice (priority resume, retry, stop), the gate's reason on a
+// disabled one, the retry budget on a live Retry, and "Final" on Stop.
+function choiceTag(r, c, allowed, recommended) {
+  if (recommended) return "Recommended";
+  const k = runStateKey(r);
+  if (!allowed) {
+    if (c.verb === "resume" && r.resume_supported !== true) return "no resume route";
+    if (c.verb === "retry" && r.halt && r.halt.retry_remaining <= 0) return "no retries left";
+    return `not valid from ${k}`;
+  }
+  if (c.verb === "retry" && r.halt) {
+    return `${r.halt.retry_remaining} of ${r.halt.retry_budget} retries left`;
+  }
+  if (c.verb === "stop") return "Final";
+  return "";
+}
+
+function choiceCard(r, c) {
+  const allowed = allowedActionsFor(r).some((a) => a.verb === c.verb);
+  const firstAllowed = allowedActionsFor(r)[0];
+  const recommended = allowed && firstAllowed && firstAllowed.verb === c.verb;
+  const btn = el("button", "choice-card");
+  btn.type = "button";
+  btn.dataset.verb = c.verb;
+  btn.appendChild(el("span", "choice-label", c.label));
+  btn.appendChild(el("span", "choice-effect", c.effect));
+  const tag = choiceTag(r, c, allowed, recommended);
+  if (tag) btn.appendChild(el("span", "choice-tag", tag));
+  if (recommended) btn.dataset.recommended = "true";
+  if (!allowed) {
+    btn.disabled = true;
+    btn.title = `${c.verb} is not valid for a ${runStateKey(r)} run`;
+  }
+  return btn;
+}
+
+// decisionWhy words the "Why it halted" block from the journal's own
+// fields: the halt report, the checks reading, the state.
+function decisionWhy(r) {
+  const k = runStateKey(r);
+  if (k === "halted" && r.halt) {
+    const bits = [r.halt.reason];
+    if (r.halt.detail) bits.push(r.halt.detail);
+    bits.push(`retry ${r.halt.retry_remaining}/${r.halt.retry_budget} left`);
+    return bits.join(" — ");
+  }
+  if (k === "stalled") {
+    const c = checksById.get(r.run_id) || {};
+    const since = c.last_progress_ts ? `since ${fmtAge(c.last_progress_ts)}` : "with no progress time";
+    const flag = c.stalled ? "the watchdog's stall limit passed"
+      : "the no-progress bound passed";
+    return `No session progress ${since} — ${flag}. The journal still calls the run running; the Chief lists it here because it waits on you (CDT-697 AC5).`;
+  }
+  if (k === "failed") return "The run failed. The journal rows carry the failure.";
+  if (k === "running") return "The session is live and printing. Nothing is asked of you.";
+  if (k === "claimed") return "A runner claimed the run and is starting the session.";
+  return r.queue_position ? `The run waits in the queue at #${r.queue_position}.`
+    : "The run is new and unclaimed.";
+}
+
+// markInboxSelected highlights the inbox row the decision pane answers.
+function markInboxSelected() {
+  for (const row of $("inbox-list").children) {
+    const pick = row.querySelector && row.querySelector("button.inbox-pick");
+    if (pick && pick.dataset.run === selectedDecision) row.dataset.selected = "true";
+    else if (row.dataset) delete row.dataset.selected;
+  }
+}
+
+function clearDecision() {
+  $("decision-slug").textContent = "";
+  $("decision-age").textContent = "";
+  $("decision-question").textContent = "Nothing needs you. No run is halted, and none is live.";
+  $("decision-choices").replaceChildren();
+  $("decision-why-body").textContent = "—";
+  $("decision-output").replaceChildren();
+  $("decision-steer-form").hidden = true;
+  hideDecisionRefusal();
+}
+
+function renderDecision(rows) {
+  const list = inboxRows(rows);
+  if (!list.some((r) => r.run_id === selectedDecision)) {
+    selectedDecision = list.length ? list[0].run_id : "";
+  }
+  const r = list.find((x) => x.run_id === selectedDecision);
+  if (!r) {
+    clearDecision();
+    return;
+  }
+  markInboxSelected();
+
+  $("decision-slug").textContent =
+    `${r.run_id} · ${r.host || "host?"} · stint ${r.stint || r.attempt || 1}`;
+  const k = runStateKey(r);
+  const age = fmtAge(r.last_heartbeat_ts);
+  $("decision-age").textContent = age ? `${k[0].toUpperCase()}${k.slice(1)} ${age}` : "";
+  $("decision-question").textContent = decisionQuestion(r);
+  $("decision-choices").replaceChildren(
+    ...CHOICES.map((c) => choiceCard(r, c)));
+  $("decision-why-body").textContent = decisionWhy(r);
+  $("decision-steer-form").hidden = false;
+  hideDecisionRefusal();
+}
+
+// refreshDecisionOutput tails the selected run's transcript through the
+// same bounded read the detail page uses. A response for a run the
+// operator has since unselected is dropped.
+async function refreshDecisionOutput() {
+  const id = selectedDecision;
+  if (!id) return;
+  try {
+    const tail = await getJSON(
+      `/v1/runs/${encodeURIComponent(id)}/output?lines=${DECISION_OUTPUT_LINES}`);
+    if (id !== selectedDecision) return;
+    const out = $("decision-output");
+    out.replaceChildren();
+    const lines = (tail.lines || []).slice(-DECISION_OUTPUT_LINES);
+    if (!lines.length) {
+      out.textContent = tail.reason || "— the tail is empty —";
+    } else {
+      for (const line of lines) {
+        for (const part of decodeTranscript(line, tail.host)) {
+          out.appendChild(el("div", "line " + part.cls, part.text));
+        }
+      }
+      out.appendChild(el("div", "out-meta", "— tail —"));
+    }
+  } catch (err) {
+    if (id === selectedDecision) {
+      $("decision-output").textContent = `the output tail is unreadable: ${err.message}`;
+    }
+  }
+}
+
+function showDecisionRefusal(message) {
+  const node = $("decision-refusal");
+  node.textContent = message;
+  node.hidden = false;
+}
+
+function hideDecisionRefusal() {
+  $("decision-refusal").textContent = "";
+  $("decision-refusal").hidden = true;
+}
+
+async function postChoiceAction(r, action) {
+  hideDecisionRefusal();
+  say("you", `${action.verb[0].toUpperCase()}${action.verb.slice(1)} ${r.run_id}`);
   const res = await postAction(r.run_id, action);
+  // The refusal is the API's verbatim typed message (SPEC-045 AC7).
   if (!res.ok) {
-    say("chief", `Refused (${res.status}): ${res.data.error || "the Chief gave no reason"}`);
+    showDecisionRefusal(`Refused (${res.status}): ${res.data.error || "the Chief gave no reason"}`);
     return;
   }
   if (action.verb === "retry") {
@@ -333,6 +554,10 @@ async function postInboxAction(r, action) {
     : `Resumed ${r.run_id} in place.`);
   await refreshBoard();
 }
+
+// --- The console panels (CDT-697 AC1) --------------------------------
+// Halts, Queue, and Checks left the home view and ride the console. The
+// readings are the API's own rows, unchanged.
 
 function haltLine(h) {
   return `${h.run_id}: ${h.reason} — ${h.detail || ""} retry ${h.retry_remaining}/${h.retry_budget}` +
@@ -388,7 +613,7 @@ function syncRunPickers(rows) {
   }
 }
 
-// --- The run detail pane -------------------------------------------
+// --- The run detail view (CDT-697 AC3) -------------------------------
 // Every field is a read of the API: GET /v1/runs/{run} (the detail row),
 // GET /v1/runs/{run}/events (the journal rows), and
 // GET /v1/runs/{run}/output (the bounded transcript tail, polled at ~2 s
@@ -416,6 +641,7 @@ async function openDetail(runID) {
   $("detail-run").textContent = runID;
   $("detail-badge").textContent = "—";
   $("detail-badge").dataset.state = "unknown";
+  $("detail-meta").textContent = "";
   hideRefusal();
   gateActions(null);
   $("detail-premise").textContent = "reading…";
@@ -424,6 +650,7 @@ async function openDetail(runID) {
   $("detail-events").replaceChildren();
   $("detail-output").textContent = "";
   $("output-meta").textContent = "";
+  $("output-silent").textContent = "";
   markSelected();
   window.scrollTo(0, 0);
   await refreshSelected();
@@ -438,7 +665,7 @@ function closeDetail() {
   lastTail = null;
   stopOutputPoll();
   $("detail").hidden = true;
-  showView("board");
+  showView("triage");
   markSelected();
 }
 
@@ -459,8 +686,12 @@ function renderDetail(d) {
   if (d.run_id) selectedRun = d.run_id;
   $("detail-run").textContent = d.run_id || "—";
   const badge = $("detail-badge");
-  badge.textContent = d.state || "new";
-  badge.dataset.state = stateKey(d.state);
+  badge.textContent = badgeText(d);
+  badge.dataset.state = runStateKey(d);
+  $("detail-meta").textContent =
+    `attempt ${d.attempt || 1} · ${d.host || "host?"} · ${d.workflow || "workflow?"}`;
+  $("output-silent").textContent = isStalled(d)
+    ? "stalled — the session waits on the operator" : "";
   $("detail-premise").textContent = d.premise || "the journal names no premise for this run.";
 
   const fields = $("detail-fields");
@@ -486,8 +717,8 @@ function renderDetail(d) {
 }
 
 // renderFacts draws the four facts the detail page leads with (CDT-674
-// AC2): host, model, workflow, and the session's last output time — the
-// CDT-671 progress reading, never a client-side guess.
+// AC2, CDT-697 AC3): host, model, workflow, and the session's last output
+// time — the CDT-671 progress reading, never a client-side guess.
 function renderFacts(d) {
   const facts = $("detail-facts");
   facts.replaceChildren();
@@ -497,19 +728,25 @@ function renderFacts(d) {
   pair(facts, "Last output", fmtAge(progressTS.get(d.run_id) || ""));
 }
 
+// renderEvents draws the journal timeline per the RunDetail artboard: a
+// dot, the time, the row's kind, and the payload as a quiet note.
 function renderEvents(events) {
   const list = $("detail-events");
   list.replaceChildren();
   if (!events.length) item(list, "— the journal holds no rows —");
   for (const ev of events) {
     const li = el("li");
-    li.appendChild(el("span", "kind", `${ev.kind}`));
-    li.appendChild(document.createTextNode(` · ${ev.seq} · ${ev.ts}`));
+    li.appendChild(el("span", "dot"));
+    li.appendChild(el("span", "ts", fmtAge(ev.ts) || ev.ts || ""));
+    const body = el("span");
+    body.appendChild(el("strong", "kind", `${ev.kind}`));
+    body.appendChild(el("span", "note", ` · ${ev.seq}`));
     const raw = JSON.stringify(ev.payload);
     if (raw && raw !== "null") {
-      li.appendChild(document.createTextNode(" · " +
+      body.appendChild(el("span", "note", " · " +
         (raw.length > 300 ? raw.slice(0, 300) + "…" : raw)));
     }
+    li.appendChild(body);
     list.appendChild(li);
   }
 }
@@ -746,7 +983,9 @@ function stopOutputPoll() {
 // Stop, Resume, Retry ride POST /v1/runs/{run}/<verb>. A button is hidden
 // for a state that cannot take the action and disabled only while the
 // state is unsettled (no detail read yet). A host with no resume route in
-// the capability matrix shows no Resume button at all — Retry only.
+// the capability matrix shows no Resume button at all — Retry only. The
+// detail header's buttons and the decision pane's cards ride this one
+// table; a stalled run is gated as halted (CDT-697 AC5).
 const ACTIONS = [
   { id: "action-stop", verb: "stop", from: ["running", "claimed"], body: {} },
   { id: "action-resume", verb: "resume", from: ["halted"], needsResumeRoute: true, body: {} },
@@ -754,7 +993,7 @@ const ACTIONS = [
 ];
 
 function gateActions(detail) {
-  const state = detail ? stateKey(detail.state) : "";
+  const state = detail ? gateState(detail) : "";
   for (const action of ACTIONS) {
     const btn = $(action.id);
     if (!state) {
@@ -773,6 +1012,13 @@ function gateActions(detail) {
   }
 }
 
+// gateState names the state the action table reads for a run: the stalled
+// fold applies — a run that waits on the operator is gated as halted, the
+// states that carry resume and retry (CDT-697 AC5).
+function gateState(r) {
+  return isStalled(r) ? "halted" : stateKey(r.state);
+}
+
 function showRefusal(message) {
   const node = $("detail-refusal");
   node.textContent = message;
@@ -785,7 +1031,7 @@ function hideRefusal() {
 }
 
 // postAction posts one operator verb for any run. The detail header's
-// buttons and the inbox's allowed actions share this one call site: the
+// buttons and the decision pane's cards share this one call site: the
 // gate table's verb names the endpoint (SPEC-045 AC7, CDT-674 AC1).
 function postAction(runID, action) {
   return postJSON(`/v1/runs/${encodeURIComponent(runID)}/${action.verb}`, action.body);
@@ -823,7 +1069,9 @@ for (const action of ACTIONS) {
 // --- Chat with the Chief -------------------------------------------
 // The chat is the C9 verbs, not a new integration: a route is POST
 // /v1/route, a correction is POST /v1/runs/{run}/corrections, and the
-// Chief's answers are the API's own responses.
+// Chief's answers are the API's own responses. The chat rides the console
+// view (CDT-697 AC1); the decision pane's steer note is the home's copy
+// of the same corrections verb.
 
 const TICKET_KIND = "ticket";
 const EPIC_KIND = "epic";
@@ -1040,11 +1288,29 @@ $("steer-form").addEventListener("submit", async (ev) => {
   $("steer-text").value = "";
 });
 
+// The decision pane's steer note posts the same corrections verb for the
+// run the pane shows (CDT-697 AC2).
+$("decision-steer-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const message = $("decision-steer-text").value.trim();
+  const runID = selectedDecision;
+  if (!message || !runID) return;
+  say("you", `Steer ${runID}: ${message}`);
+  const res = await postJSON(`/v1/runs/${encodeURIComponent(runID)}/corrections`,
+    { message });
+  if (!res.ok) {
+    showDecisionRefusal(`Refused (${res.status}): ${res.data.error || "unknown error"}`);
+    return;
+  }
+  say("chief", `Recorded for ${runID} — ${res.data.delivered}.`);
+  $("decision-steer-text").value = "";
+});
+
 // --- The lifecycle graph -------------------------------------------
 // Drawn from GET /v1/graph — the C3 graph JSON, no second model. The
 // layout is computed here from the order fields; the file carries no
 // coordinates. The run's current position is marked: its run-state vertex
-// outlined, its phase vertex filled.
+// outlined, its phase vertex filled. The graph rides the console view.
 
 let graph = null;
 const BOX_W = 104, BOX_H = 34, GAP = 12;
@@ -1163,30 +1429,52 @@ async function loadVersion() {
 }
 
 // --- Wiring ---------------------------------------------------------
+$("nav-triage").addEventListener("click", () => {
+  if (!$("detail").hidden) closeDetail();
+  showView("triage");
+});
+$("nav-route").addEventListener("click", () => {
+  if (!$("detail").hidden) closeDetail();
+  showView("route");
+});
+$("nav-console").addEventListener("click", () => {
+  if (!$("detail").hidden) closeDetail();
+  showView("console");
+});
+
 $("ticket-groups").addEventListener("click", (ev) => {
   const pick = ev.target.closest("button.run-pick");
   if (pick) openDetail(pick.dataset.run);
 });
 
-$("detail-close").addEventListener("click", closeDetail);
 $("detail-back").addEventListener("click", closeDetail);
 $("graph-run").addEventListener("change", markGraph);
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && !$("detail").hidden) closeDetail();
 });
 
-// The inbox: a row opens the run-detail page, an allowed-action button
-// posts its verb for that row's run without opening the page.
-$("inbox-list").addEventListener("click", async (ev) => {
-  const act = ev.target.closest("button.inbox-act");
-  if (act) {
-    const r = runs.find((x) => x.run_id === act.dataset.run);
-    const action = ACTIONS.find((a) => a.verb === act.dataset.verb);
-    if (r && action) await postInboxAction(r, action);
-    return;
-  }
+// The inbox: a row picks the run the decision pane answers (CDT-697 AC1).
+// The pane's cards, steer note, and "Open full detail" carry every action.
+$("inbox-list").addEventListener("click", (ev) => {
   const pick = ev.target.closest("button.inbox-pick");
-  if (pick) await openDetail(pick.dataset.run);
+  if (!pick) return;
+  selectedDecision = pick.dataset.run;
+  renderDecision(runs);
+  refreshDecisionOutput();
+});
+
+// The decision pane: a card posts its verb for the selected run; the
+// footer opens the run detail.
+$("decision-choices").addEventListener("click", async (ev) => {
+  const card = ev.target.closest("button.choice-card");
+  if (!card || card.disabled) return;
+  const r = runs.find((x) => x.run_id === selectedDecision);
+  const action = ACTIONS.find((a) => a.verb === card.dataset.verb);
+  if (r && action) await postChoiceAction(r, action);
+});
+
+$("decision-open").addEventListener("click", () => {
+  if (selectedDecision) openDetail(selectedDecision);
 });
 
 // The Raw toggle flips the session-output panel between the decoded
@@ -1200,12 +1488,14 @@ $("output-raw").addEventListener("click", () => {
 });
 
 $("theme-toggle").addEventListener("click", () =>
-  applyTheme(!document.body.classList.contains("light")));
+  applyTheme(!document.body.classList.contains("dark")));
 
+// Light-first (CDT-697 AC4): the page ships light; a system that prefers
+// dark starts dark. Nothing is stored on the device (SPEC-045 AC9).
 syncRouteForm();
 showModelDefault();
 if (window.matchMedia) {
-  applyTheme(window.matchMedia("(prefers-color-scheme: light)").matches);
+  applyTheme(window.matchMedia("(prefers-color-scheme: dark)").matches);
 }
 refreshBoard();
 loadGraph();

@@ -6,7 +6,7 @@
 <title>Chief — control plane</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body data-view="board">
+<body data-view="triage">
 <header>
   <div class="brand">
     <h1>Chief</h1>
@@ -14,145 +14,186 @@
       <span class="dot" aria-hidden="true"></span><span id="conn-text">connecting…</span>
     </p>
   </div>
+  <nav class="viewnav" aria-label="Views">
+    <button id="nav-triage" type="button" aria-current="page">Needs you</button>
+    <button id="nav-route" type="button" aria-controls="route-view">Run a ticket</button>
+    <button id="nav-console" type="button" aria-controls="console">Console</button>
+  </nav>
   <ul id="tally" class="tally" aria-label="Run states on the board"></ul>
   <button id="theme-toggle" type="button" aria-pressed="false"
-    title="Switch the page between the dark and the light theme">Light</button>
+    title="Switch the page between the light and the dark theme">Dark</button>
   <p class="scope">Loopback only — no remote access</p>
 </header>
 
 <main>
+  <!-- AC1 (CDT-697): the home is the two-pane triage and nothing else —
+       the inbox list left, the decision pane right (Triage.dc.html). -->
   <section id="board" class="main-view">
-    <section id="inbox" class="inbox" aria-label="Runs that need you">
-      <div class="section-head">
-        <h2>Needs you</h2>
-        <span id="inbox-count" class="inbox-count" aria-label="Runs halted and waiting">0</span>
-        <p id="inbox-note" class="muted"></p>
-      </div>
-      <div id="inbox-list" class="inbox-list"></div>
-    </section>
+    <section id="triage" class="triage">
+      <section id="inbox" class="inbox" aria-label="Inbox">
+        <header class="inbox-head">
+          <h1 class="inbox-title-h">Needs you</h1>
+          <span id="inbox-count" class="inbox-count" aria-label="Runs halted and waiting">0</span>
+          <p id="inbox-note" class="inbox-note"></p>
+        </header>
+        <div id="inbox-list" class="inbox-list"></div>
+      </section>
 
+      <section id="decision" class="decision" aria-label="Decision">
+        <div class="decision-meta">
+          <span id="decision-slug" class="mono"></span>
+          <span id="decision-age" class="muted"></span>
+        </div>
+        <h2 id="decision-question">Nothing needs you. No run is halted, and none is live.</h2>
+        <div id="decision-choices" class="choices" role="group" aria-label="Choices"></div>
+        <div class="decision-support">
+          <div id="decision-why" class="why">
+            <div class="why-label">Why it halted</div>
+            <div id="decision-why-body" class="why-body">—</div>
+          </div>
+          <pre id="decision-output" class="why-output" tabindex="0"></pre>
+        </div>
+        <p id="decision-refusal" class="refusal" role="status" hidden></p>
+        <form id="decision-steer-form" class="decision-steer">
+          <label class="steer-label">Add a note to the session when it resumes
+            <textarea id="decision-steer-text" rows="2"
+              placeholder="Optional steer, sent at the next step boundary"></textarea>
+          </label>
+          <div class="decision-foot">
+            <button id="decision-steer-send" type="submit">Send the note</button>
+            <button id="decision-open" type="button">Open full detail</button>
+          </div>
+        </form>
+      </section>
+    </section>
+  </section>
+
+  <!-- The route form leaves the home (AC1): it rides the "Run a ticket"
+       nav, the same form the CDT-672/CDT-674 pins guard. -->
+  <section id="route-view" class="route-view" aria-label="Route work" hidden>
+    <div class="section-head">
+      <h2>Route work</h2>
+    </div>
+    <form id="route-form">
+      <div class="row">
+        <label>Kind
+          <select id="route-kind">
+            <option value="defect">defect — /debug</option>
+            <option value="idea">idea — /brainstorm</option>
+            <option value="epic">epic — child tickets</option>
+            <option value="ticket" selected>ticket — run an existing id</option>
+          </select>
+        </label>
+        <label>Host
+          <select id="route-host">
+            <option value="claude-code">claude-code</option>
+            <option value="grok">grok</option>
+            <option value="omp">omp</option>
+          </select>
+        </label>
+        <label>Agent <span class="muted">(optional)</span>
+          <input id="route-agent" type="text" placeholder="ic5">
+        </label>
+      </div>
+      <p id="model-preview" class="model-preview" aria-live="polite">Model map: not read yet.</p>
+
+      <div id="ticket-box" class="row">
+        <label>Ticket id
+          <input id="route-ticket" type="text" placeholder="CDT-672" required>
+        </label>
+        <label>Autopilot
+          <select id="route-autopilot">
+            <option value="bare">bare — gates self-answer at the default</option>
+            <option value="auto" selected>auto — the run picks the bump</option>
+            <option value="patch">patch</option>
+            <option value="minor">minor</option>
+            <option value="major">major</option>
+            <option value="master">master — land, no release</option>
+          </select>
+        </label>
+      </div>
+      <details id="route-advanced">
+        <summary>Advanced <span class="muted">(run options — an empty field composes nothing)</span></summary>
+        <p class="hint">The Chief validates every value with the plugin's own parsers and
+          answers a refusal. The words below are hints, not a gate.</p>
+        <div class="row">
+          <label>Tier
+            <input id="route-tier" type="text" list="tier-words" placeholder="standard" autocomplete="off">
+            <span class="muted field-hint">light · standard · full</span>
+            <datalist id="tier-words">
+              <option value="light"></option>
+              <option value="standard"></option>
+              <option value="full"></option>
+            </datalist>
+          </label>
+          <label>Council tier
+            <input id="route-council-tier" type="text" list="council-tier-words" placeholder="full" autocomplete="off">
+            <span class="muted field-hint">skip · light · full</span>
+            <datalist id="council-tier-words">
+              <option value="skip"></option>
+              <option value="light"></option>
+              <option value="full"></option>
+            </datalist>
+          </label>
+        </div>
+        <div class="row">
+          <label>Max LOC
+            <input id="route-max-loc" type="text" list="max-loc-words" placeholder="unbound" autocomplete="off">
+            <span class="muted field-hint">a positive integer, or unbound</span>
+            <datalist id="max-loc-words">
+              <option value="unbound"></option>
+            </datalist>
+          </label>
+          <label>Concurrency
+            <input id="route-concurrency" type="number" placeholder="1">
+            <span class="muted field-hint">parallel spawns, at least 1</span>
+          </label>
+        </div>
+        <div class="row">
+          <label>With advisor
+            <input id="route-advisor" type="text" list="advisor-words" placeholder="true" autocomplete="off">
+            <span class="muted field-hint">true for the bare flag, or a model token</span>
+            <datalist id="advisor-words">
+              <option value="true"></option>
+            </datalist>
+          </label>
+        </div>
+        <div class="row">
+          <label>Wallclock cap <span class="muted">(seconds)</span>
+            <input id="route-wallclock-cap" type="number" placeholder="seconds">
+            <span class="muted field-hint">sets AUTOPILOT_WALLCLOCK_CAP for this run only</span>
+          </label>
+          <label>Iteration cap <span class="muted">(stints)</span>
+            <input id="route-iteration-cap" type="number" placeholder="stints">
+            <span class="muted field-hint">sets AUTOPILOT_ITERATION_CAP for this run only</span>
+          </label>
+        </div>
+      </details>
+      <p id="command-preview" class="model-preview" hidden></p>
+
+      <div id="work-box">
+        <label>Title <input id="route-title" type="text" required></label>
+        <label>Premise <textarea id="route-text" rows="3" required></textarea></label>
+      </div>
+      <div id="children-box" hidden>
+        <label>Children <span class="muted">(one per line: Title | premise)</span>
+          <textarea id="route-children" rows="3"></textarea>
+        </label>
+      </div>
+      <button type="submit">Route</button>
+      <p id="route-result" class="result" role="status" hidden></p>
+    </form>
+  </section>
+
+  <!-- The Console view carries everything AC1 lifts out of the home:
+       the run board, the Halts/Queue/Checks panels, the chat, and the
+       lifecycle graph. -->
+  <section id="console" class="console-view" aria-label="Console" hidden>
     <div class="section-head">
       <h2>Run board</h2>
-      <button id="route-toggle" type="button" aria-expanded="false" aria-controls="route-panel">
-        Route work
-      </button>
     </div>
-
     <div id="ticket-groups" class="groups"></div>
     <p id="board-empty" class="empty" hidden>The journal holds no runs. Route work to start one.</p>
-
-    <details id="route-panel">
-      <summary>Route work</summary>
-      <form id="route-form">
-        <div class="row">
-          <label>Kind
-            <select id="route-kind">
-              <option value="defect">defect — /debug</option>
-              <option value="idea">idea — /brainstorm</option>
-              <option value="epic">epic — child tickets</option>
-              <option value="ticket" selected>ticket — run an existing id</option>
-            </select>
-          </label>
-          <label>Host
-            <select id="route-host">
-              <option value="claude-code">claude-code</option>
-              <option value="grok">grok</option>
-              <option value="omp">omp</option>
-            </select>
-          </label>
-          <label>Agent <span class="muted">(optional)</span>
-            <input id="route-agent" type="text" placeholder="ic5">
-          </label>
-        </div>
-        <p id="model-preview" class="model-preview" aria-live="polite">Model map: not read yet.</p>
-
-        <div id="ticket-box" class="row">
-          <label>Ticket id
-            <input id="route-ticket" type="text" placeholder="CDT-672" required>
-          </label>
-          <label>Autopilot
-            <select id="route-autopilot">
-              <option value="bare">bare — gates self-answer at the default</option>
-              <option value="auto" selected>auto — the run picks the bump</option>
-              <option value="patch">patch</option>
-              <option value="minor">minor</option>
-              <option value="major">major</option>
-              <option value="master">master — land, no release</option>
-            </select>
-          </label>
-        </div>
-        <details id="route-advanced">
-          <summary>Advanced <span class="muted">(run options — an empty field composes nothing)</span></summary>
-          <p class="hint">The Chief validates every value with the plugin's own parsers and
-            answers a refusal. The words below are hints, not a gate.</p>
-          <div class="row">
-            <label>Tier
-              <input id="route-tier" type="text" list="tier-words" placeholder="standard" autocomplete="off">
-              <span class="muted field-hint">light · standard · full</span>
-              <datalist id="tier-words">
-                <option value="light"></option>
-                <option value="standard"></option>
-                <option value="full"></option>
-              </datalist>
-            </label>
-            <label>Council tier
-              <input id="route-council-tier" type="text" list="council-tier-words" placeholder="full" autocomplete="off">
-              <span class="muted field-hint">skip · light · full</span>
-              <datalist id="council-tier-words">
-                <option value="skip"></option>
-                <option value="light"></option>
-                <option value="full"></option>
-              </datalist>
-            </label>
-          </div>
-          <div class="row">
-            <label>Max LOC
-              <input id="route-max-loc" type="text" list="max-loc-words" placeholder="unbound" autocomplete="off">
-              <span class="muted field-hint">a positive integer, or unbound</span>
-              <datalist id="max-loc-words">
-                <option value="unbound"></option>
-              </datalist>
-            </label>
-            <label>Concurrency
-              <input id="route-concurrency" type="number" placeholder="1">
-              <span class="muted field-hint">parallel spawns, at least 1</span>
-            </label>
-          </div>
-          <div class="row">
-            <label>With advisor
-              <input id="route-advisor" type="text" list="advisor-words" placeholder="true" autocomplete="off">
-              <span class="muted field-hint">true for the bare flag, or a model token</span>
-              <datalist id="advisor-words">
-                <option value="true"></option>
-              </datalist>
-            </label>
-          </div>
-          <div class="row">
-            <label>Wallclock cap <span class="muted">(seconds)</span>
-              <input id="route-wallclock-cap" type="number" placeholder="seconds">
-              <span class="muted field-hint">sets AUTOPILOT_WALLCLOCK_CAP for this run only</span>
-            </label>
-            <label>Iteration cap <span class="muted">(stints)</span>
-              <input id="route-iteration-cap" type="number" placeholder="stints">
-              <span class="muted field-hint">sets AUTOPILOT_ITERATION_CAP for this run only</span>
-            </label>
-          </div>
-        </details>
-        <p id="command-preview" class="model-preview" hidden></p>
-
-        <div id="work-box">
-          <label>Title <input id="route-title" type="text" required></label>
-          <label>Premise <textarea id="route-text" rows="3" required></textarea></label>
-        </div>
-        <div id="children-box" hidden>
-          <label>Children <span class="muted">(one per line: Title | premise)</span>
-            <textarea id="route-children" rows="3"></textarea>
-          </label>
-        </div>
-        <button type="submit">Route</button>
-        <p id="route-result" class="result" role="status" hidden></p>
-      </form>
-    </details>
 
     <div class="panels">
       <div class="panel">
@@ -168,45 +209,77 @@
         <ul id="checks"></ul>
       </div>
     </div>
+
+    <section id="chat">
+      <h2>Chat with the Chief</h2>
+      <ol id="thread" class="thread"></ol>
+      <form id="correction-form">
+        <h3>Correction</h3>
+        <div class="row">
+          <label>Run
+            <select id="correction-run"></select>
+          </label>
+          <label class="grow">Message <input id="correction-message" type="text" required></label>
+        </div>
+        <button type="submit">Send at the next step boundary</button>
+      </form>
+    </section>
+
+    <section id="graph">
+      <h2>Lifecycle</h2>
+      <div class="row">
+        <label>Mark the position of
+          <select id="graph-run"></select>
+        </label>
+        <span id="graph-legend" class="muted">outline = the run's state · fill = the run's phase</span>
+      </div>
+      <svg id="lifecycle" role="img" aria-label="Control plane lifecycle graph"></svg>
+    </section>
   </section>
 
+  <!-- AC3 (CDT-697): the run detail follows RunDetail.dc.html — header
+       actions, facts strip, timeline (Journal), output with its steer bar. -->
   <aside id="detail" class="detail" aria-label="Run detail" hidden>
     <nav class="crumbs" aria-label="Breadcrumb">
       <button id="detail-back" type="button">Runs</button>
       <span aria-hidden="true">/</span>
       <span id="detail-crumb" class="crumb-run">—</span>
     </nav>
-    <div class="detail-head">
+    <header class="detail-head card">
       <div class="detail-id">
+        <div class="detail-status">
+          <p id="detail-badge" class="badge" data-state="unknown">—</p>
+          <span id="detail-meta" class="mono muted"></span>
+        </div>
         <h2 id="detail-run">—</h2>
-        <p id="detail-badge" class="badge" data-state="unknown">—</p>
       </div>
-      <button id="detail-close" type="button" aria-label="Close the run detail">Close</button>
-    </div>
-
-    <div class="actions" role="group" aria-label="Operator actions">
-      <button id="action-stop" type="button" hidden>Stop</button>
-      <button id="action-resume" type="button" hidden>Resume</button>
-      <button id="action-retry" type="button" hidden>Retry</button>
-    </div>
+      <div class="actions" role="group" aria-label="Operator actions">
+        <button id="action-resume" type="button" class="primary" hidden>Resume</button>
+        <button id="action-retry" type="button" hidden>Retry from scratch</button>
+        <button id="action-stop" type="button" class="danger" hidden>Stop</button>
+      </div>
+    </header>
     <p id="detail-refusal" class="refusal" role="status" hidden></p>
 
     <dl id="detail-facts" class="facts" aria-label="The four facts of the run"></dl>
 
-    <dl id="detail-fields" class="fields"></dl>
-
     <div class="detail-cols">
-      <section class="detail-block">
-        <h3>Premise</h3>
+      <section class="detail-block card">
+        <h3>Premise sent</h3>
         <p id="detail-premise" class="premise">—</p>
         <h3 class="journal-head">Journal</h3>
         <ol id="detail-events" class="events"></ol>
+        <details id="detail-options">
+          <summary>Run options</summary>
+          <dl id="detail-fields" class="fields"></dl>
+        </details>
       </section>
 
       <section class="detail-block output-panel" aria-label="Session output">
         <div class="output-head">
           <h3>Session output</h3>
           <span id="output-meta" class="muted"></span>
+          <span id="output-silent" class="silent"></span>
           <button id="output-raw" type="button" aria-pressed="false"
             title="Show the raw transcript bytes the host wrote">Raw</button>
         </div>
@@ -222,32 +295,6 @@
       </section>
     </div>
   </aside>
-
-  <section id="chat">
-    <h2>Chat with the Chief</h2>
-    <ol id="thread" class="thread"></ol>
-    <form id="correction-form">
-      <h3>Correction</h3>
-      <div class="row">
-        <label>Run
-          <select id="correction-run"></select>
-        </label>
-        <label class="grow">Message <input id="correction-message" type="text" required></label>
-      </div>
-      <button type="submit">Send at the next step boundary</button>
-    </form>
-  </section>
-
-  <section id="graph">
-    <h2>Lifecycle</h2>
-    <div class="row">
-      <label>Mark the position of
-        <select id="graph-run"></select>
-      </label>
-      <span id="graph-legend" class="muted">outline = the run's state · fill = the run's phase</span>
-    </div>
-    <svg id="lifecycle" role="img" aria-label="Control plane lifecycle graph"></svg>
-  </section>
 </main>
 <footer>
   <span class="muted">One surface over the Chief's API — no terminal tab, no second interface.</span>

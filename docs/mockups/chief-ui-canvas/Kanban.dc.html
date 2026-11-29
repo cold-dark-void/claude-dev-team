@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Runs by state</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&amp;family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#EFEDE8}
+a{color:#2F5D50}a:hover{color:#1E3F36}
+.chip{font:500 12px Inter,sans-serif;border-radius:999px;padding:0 12px;height:30px;border:1px solid #CFCBC2;background:#fff;color:#22201C;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height:820px;font-family:Inter,sans-serif;color:#22201C;padding:28px 32px;box-sizing:border-box;display:flex;flex-direction:column;gap:22px">
+  <header style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end">
+    <div>
+      <div style="font-size:12px;color:#5E5A52;letter-spacing:.06em;text-transform:uppercase">claude-dev-team</div>
+      <h1 style="margin:2px 0 0;font-family:'Space Grotesk',sans-serif;font-size:32px;font-weight:700">Run board</h1>
+    </div>
+    <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="chip">Host: any</button>
+      <button class="chip">Workflow: any</button>
+      <button class="chip" style="background:#22201C;color:#fff;border-color:#22201C">+ Run ticket</button>
+    </div>
+  </header>
+  <div style="display:grid;grid-template-columns:repeat(4,minmax(240px,1fr));gap:16px;overflow-x:auto;flex:1">
+    <sc-for list="{{cols}}" as="col" hint-placeholder-count="4">
+      <section aria-label="{{col.name}}" style="background:{{col.bg}};border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:240px">
+        <h2 style="margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px"><span style="width:10px;height:10px;border-radius:3px;background:{{col.dot}}"></span>{{col.name}}<span style="margin-left:auto;color:#5E5A52;font-weight:500">{{col.count}}</span></h2>
+        <sc-for list="{{col.cards}}" as="c" hint-placeholder-count="2">
+          <article style="background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 2px rgba(34,32,28,.08);display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:8px;align-items:center"><span style="font:600 12px Inter,sans-serif;color:#2F5D50">{{c.ticket}}</span><span style="margin-left:auto;font-size:11px;color:#5E5A52;background:#F2F0EB;border-radius:6px;padding:2px 7px">{{c.host}}</span></div>
+            <div style="font-size:14px;font-weight:500;line-height:1.35">{{c.title}}</div>
+            <sc-if value="{{c.hasBar}}" hint-placeholder-val="{{ true }}">
+              <div style="height:6px;background:#ECE9E2;border-radius:3px"><div style="height:6px;width:{{c.pct}};background:{{col.dot}};border-radius:3px"></div></div>
+            </sc-if>
+            <div style="font-size:12px;color:#5E5A52">{{c.meta}}</div>
+            <sc-if value="{{c.hasAction}}" hint-placeholder-val="{{ false }}">
+              <div style="display:flex;gap:6px"><button class="chip" style="height:28px">{{c.a1}}</button><button class="chip" style="height:28px">{{c.a2}}</button></div>
+            </sc-if>
+          </article>
+        </sc-for>
+      </section>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const card = (ticket, title, host, meta, opts) => Object.assign({ ticket, title, host, meta, hasBar: false, pct: '0%', hasAction: false, a1: '', a2: '' }, opts || {});
+    return {
+      cols: [
+        { name: 'Queued', bg: '#E5E2DB', dot: '#8A847A', count: '1', cards: [
+          card('CDT-670', 'Setup restarts chiefd on upgrade', 'Claude', 'waiting for a slot · autopilot auto')
+        ] },
+        { name: 'Running', bg: '#DCE7E2', dot: '#2F5D50', count: '1', cards: [
+          card('CDT-672', 'Web UI v2: operator actions, run detail, design pass', 'Claude', 'Tech Lead review · 42m', { hasBar: true, pct: '70%' })
+        ] },
+        { name: 'Needs you', bg: '#F3E1D6', dot: '#B5532A', count: '2', cards: [
+          card('CDT-671', 'Progress signal for silent runs', 'omp', 'halted: stalled · retry 1 of 2', { hasAction: true, a1: 'Resume', a2: 'Open' }),
+          card('CDT-600', 'CDT-600 dogfood', 'Grok', 'halted: operator stop', { hasAction: true, a1: 'Retry', a2: 'Open' })
+        ] },
+        { name: 'Done', bg: '#E1E6EE', dot: '#3D5A8C', count: '2', cards: [
+          card('CDT-673', 'omp runbook: B1 resolved', 'Grok', 'shipped v2.2.4 · 18m'),
+          card('probe', 'Setup probe', 'native', 'completed · 2m')
+        ] }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

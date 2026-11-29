@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ops console</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&amp;family=Space+Grotesk:wght@500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0E14}
+a{color:#7AA2F7}a:hover{color:#A9C1FF}
+.k{font:500 12px 'JetBrains Mono',monospace;height:32px;padding:0 12px;border-radius:6px;border:1px solid #2A3142;background:#131824;color:#C8D0E0;cursor:pointer}
+.k-go{border-color:#3B5BDB;background:#1B2A55;color:#DCE4FF}
+.k-stop{border-color:#5C2328;color:#FF9AA2}
+</style>
+</helmet>
+<div style="min-height:820px;background:#0B0E14;color:#C8D0E0;font-family:'JetBrains Mono',monospace;font-size:12.5px;display:flex;flex-direction:column">
+  <header style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid #1C2230">
+    <span style="font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:16px;color:#EEF2FA">chief<span style="color:#7AA2F7">/</span>ops</span>
+    <span style="color:#7E879A">127.0.0.1:8090</span>
+    <span style="display:flex;gap:14px;margin-left:auto;flex-wrap:wrap">
+      <span><span style="color:#7DCFA0">●</span> chiefd up 5h12m</span>
+      <span><span style="color:#7DCFA0">●</span> node wsl native</span>
+      <span><span style="color:#F2B866">●</span> 2 halted</span>
+    </span>
+  </header>
+  <div style="display:flex;flex-wrap:wrap;flex:1">
+    <section aria-label="Runs" style="flex:999 1 560px;min-width:0;border-right:1px solid #1C2230;overflow-x:auto">
+      <div style="display:grid;grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:10px 20px;color:#7E879A;border-bottom:1px solid #1C2230"><span></span><span>RUN</span><span>STATE</span><span>HOST</span><span>STINT</span><span>HB</span></div>
+      <sc-for list="{{runs}}" as="r" hint-placeholder-count="6">
+        <div style="display:grid;grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:9px 20px;border-bottom:1px solid #141A26;background:{{r.bg}}">
+          <span style="color:{{r.c}}">{{r.glyph}}</span><span style="color:#EEF2FA">{{r.id}}</span><span style="color:{{r.c}}">{{r.state}}</span><span>{{r.host}}</span><span>{{r.stint}}</span><span style="color:#7E879A">{{r.hb}}</span>
+        </div>
+      </sc-for>
+      <div style="padding:16px 20px;display:flex;gap:8px;flex-wrap:wrap">
+        <label style="display:flex;align-items:center;gap:8px;flex:1 1 300px"><span style="color:#7AA2F7">❯</span><span style="position:absolute;left:-9999px">Command</span><input value="run CDT-670 --autopilot=auto --host claude" style="flex:1;background:#0F131C;border:1px solid #2A3142;border-radius:6px;color:#EEF2FA;font:12.5px 'JetBrains Mono',monospace;height:32px;padding:0 10px"></label>
+        <button class="k k-go">Enter ⏎</button>
+      </div>
+    </section>
+    <section aria-label="Selected run" style="flex:1 1 380px;min-width:0;display:flex;flex-direction:column">
+      <div style="padding:14px 20px;border-bottom:1px solid #1C2230;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <span style="color:#EEF2FA;font-weight:700">cdt-671-progress-signal</span>
+        <span style="color:#F2B866">halted:stalled</span>
+        <span style="margin-left:auto;display:flex;gap:6px"><button class="k k-go">resume</button><button class="k">retry</button><button class="k k-stop">stop</button></span>
+      </div>
+      <div style="padding:14px 20px;display:flex;flex-direction:column;gap:2px;line-height:1.7">
+        <div style="color:#7E879A">── journal</div>
+        <sc-for list="{{events}}" as="e" hint-placeholder-count="7">
+          <div><span style="color:#5D6578">{{e.seq}}</span> <span style="color:#7E879A">{{e.ts}}</span> <span style="color:{{e.c}}">{{e.kind}}</span> <span>{{e.note}}</span></div>
+        </sc-for>
+        <div style="color:#7E879A;margin-top:12px">── session tail · omp</div>
+        <div style="color:#A9B3C6;white-space:pre-line">tool_execution_end bash (go test ./chief/...)
+turn_end
+… no output for 4m 12s</div>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const C = { run: '#7AA2F7', q: '#7E879A', halt: '#F2B866', stop: '#FF9AA2', ok: '#7DCFA0' };
+    const r = (id, state, c, glyph, host, stint, hb, sel) => ({ id, state, c, glyph, host, stint, hb, bg: sel ? '#121A2B' : 'transparent' });
+    return {
+      runs: [
+        r('cdt-672-web-ui-v2', 'running', C.run, '▶', 'claude', '1', '8s', false),
+        r('cdt-671-progress-signal', 'halted:stalled', C.halt, '‖', 'omp', '2', '4m', true),
+        r('cdt-670-setup-restart', 'queued', C.q, '·', 'claude', '—', '—', false),
+        r('cdt-600-dogfood', 'halted:operator', C.stop, '■', 'grok', '1', '31m', false),
+        r('cdt-673-omp-runbook', 'completed', C.ok, '✓', 'grok', '1', '—', false),
+        r('devteam-setup-probe', 'completed', C.ok, '✓', 'native', '1', '—', false)
+      ],
+      events: [
+        { seq: '54', ts: '19:39:43', kind: 'run_claimed', note: 'token 1', c: '#7AA2F7' },
+        { seq: '56', ts: '19:39:43', kind: 'agent.start', note: 'omp --mode rpc', c: '#7AA2F7' },
+        { seq: '59', ts: '19:39:45', kind: 'premise', note: 'delivered', c: '#7DCFA0' },
+        { seq: '88', ts: '20:12:02', kind: 'heartbeat', note: '× 64', c: '#5D6578' },
+        { seq: '152', ts: '20:44:30', kind: 'lease_expired', note: 'stall 108s', c: '#F2B866' },
+        { seq: '153', ts: '20:44:30', kind: 'halted', note: 'stalled · retry 1/2', c: '#F2B866' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

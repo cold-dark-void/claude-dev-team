@@ -47,8 +47,9 @@ func mustMatch(t *testing.T, name, text string, re *regexp.Regexp) {
 }
 
 var (
-	// The board's main view and the container the ticket groups render into.
-	boardMain = regexp.MustCompile(`(?s)<section id="board" class="main-view">.*?id="ticket-groups"`)
+	// The home view (CDT-697 AC1): the two-pane triage is the main view, and
+	// the console carries the ticket-group container.
+	boardMain = regexp.MustCompile(`(?s)<section id="board" class="main-view">.*?id="inbox-list"`)
 	// The detail pane is the secondary pane: it ships closed and opens on
 	// select (SPEC-045 AC5).
 	detailPane = regexp.MustCompile(`<aside id="detail" class="detail"[^>]*hidden[^>]*>`)
@@ -134,8 +135,11 @@ func TestActionButtonsGateOnStateAndCapability(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 
-	for _, id := range []string{"action-stop", "action-resume", "action-retry"} {
-		pattern := `<button id="` + id + `" type="button" hidden>`
+	for _, pattern := range []string{
+		`<button id="action-stop" type="button" class="danger" hidden>`,
+		`<button id="action-resume" type="button" class="primary" hidden>`,
+		`<button id="action-retry" type="button" hidden>`,
+	} {
 		if !strings.Contains(page, pattern) {
 			t.Errorf("index.html lacks the gated action button %q", pattern)
 		}
@@ -508,15 +512,16 @@ func TestTheHomeLeadsWithTheNeedsYouInbox(t *testing.T) {
 		t.Error("the Needs-you inbox renders after the run board, not ahead of it")
 	}
 
-	// Halted runs lead: the inbox orders rows by the board's one urgency rank.
+	// Halted and stalled runs lead: the inbox orders rows by the board's one
+	// urgency rank, the stalled fold applied (CDT-697 AC5).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function inboxRows\(rows\) \{.*stateRank\(stateKey\(a\.state\)\) - stateRank\(stateKey\(b\.state\)\)`))
+		`(?s)function inboxRows\(rows\) \{.*stateRank\(runStateKey\(a\)\) - stateRank\(runStateKey\(b\)\)`))
 
-	// The row actions are the same gate table the detail header uses, and
+	// The card actions are the same gate table the detail header uses, and
 	// Resume rides the run row's resume_supported cell.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function allowedActionsFor\(r\) \{.*a\.from\.includes\(state\).*a\.needsResumeRoute && r\.resume_supported !== true`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`function postInboxAction\(r, action\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`function postChoiceAction\(r, action\)`))
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`\$\("inbox-list"\)\.addEventListener\("click"`))
 }
@@ -533,7 +538,7 @@ func TestPickingARunOpensTheRunDetailPage(t *testing.T) {
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)async function openDetail\(runID\) \{.*showView\("detail"\)`))
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)function closeDetail\(\) \{.*showView\("board"\)`))
+		regexp.MustCompile(`(?s)function closeDetail\(\) \{.*showView\("triage"\)`))
 	mustMatch(t, "style.css", css,
 		regexp.MustCompile(`body\[data-view="detail"\] #board[^{]*\{[^}]*display: none`))
 	mustMatch(t, "index.html", page, regexp.MustCompile(`<button id="detail-back" type="button">Runs</button>`))
@@ -585,19 +590,23 @@ func TestTheSessionOutputRendersReadableLinesPerHost(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(`(?s)if \(outputRaw\) \{.*lines\.join\("\\n"\)`))
 }
 
-// AC3: both pages carry the dark theme by default and a light theme by
-// request — a token swap on body, the operator system's preference first,
-// and no theme state kept on the device (AC9 keeps browser storage out).
-func TestThePagesCarryTheDarkAndLightThemes(t *testing.T) {
+// AC3 (CDT-674), re-anchored by CDT-697 AC4: the canvas is light-first —
+// the page ships light with no theme class and a dark theme by request,
+// the operator system's preference first, and no theme state kept on the
+// device (AC9 keeps browser storage out).
+func TestThePagesCarryTheLightFirstTheme(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
 	mustMatch(t, "index.html", page, regexp.MustCompile(`<button id="theme-toggle"`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`document\.body\.classList\.toggle\("light", light\)`))
-	mustMatch(t, "style.css", css, regexp.MustCompile(`body\.light \{`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`document\.body\.classList\.toggle\("dark", dark\)`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(`body\.dark \{`))
+	if strings.Contains(css, "body.light {") {
+		t.Error("style.css still carries the light-by-class theme: the canvas is light-first")
+	}
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`matchMedia\("\(prefers-color-scheme: light\)"\)`))
+		regexp.MustCompile(`matchMedia\("\(prefers-color-scheme: dark\)"\)`))
 
 	// The narrow rules keep the single column at phone width: the facts
 	// strip and the meta grid collapse, the inbox row wraps.
@@ -607,6 +616,253 @@ func TestThePagesCarryTheDarkAndLightThemes(t *testing.T) {
 		`(?s)@media \(max-width: 620px\) \{.*\.inbox-pick \{ flex-basis: 100%; \}`))
 }
 
+// --- CDT-697: the artboard conformance pass (SPEC-045 AC1–AC5) ---------
+// The proofs are the shipped bytes again — the page has no build step and
+// the lane has no JS runtime — and each one names the structure the
+// operator's acceptance lines pin.
+
+// cssBlock returns the body of one selector rule from the shipped
+// stylesheet, so a token pin reads the rule it belongs to.
+func cssBlock(t *testing.T, css, selector string) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?s)` + regexp.QuoteMeta(selector) + ` \{([^}]*)\}`)
+	m := re.FindStringSubmatch(css)
+	if m == nil {
+		t.Fatalf("style.css ships no %s rule", selector)
+	}
+	return m[1]
+}
+
+// AC1: the home is the two-pane triage and nothing else. The inbox list
+// mounts left at 360–420 px and the decision pane right, per
+// Triage.dc.html; the route form, the Halts/Queue/Checks panels, the
+// chat, and the lifecycle graph ship outside the home section, behind
+// the nav.
+func TestTheHomeIsTheTwoPaneTriage(t *testing.T) {
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
+
+	homeEnd := strings.Index(page, `<section id="route-view"`)
+	if homeEnd < 0 {
+		t.Fatal(`index.html ships no <section id="route-view"> — the home boundary is unpinned`)
+	}
+	home := page[:homeEnd]
+
+	// Both panes mount inside the home, the inbox left of the decision.
+	for _, want := range []string{
+		`<section id="board" class="main-view">`,
+		`<section id="triage" class="triage">`,
+		`<section id="inbox"`, `id="inbox-list"`,
+		`<section id="decision"`,
+	} {
+		if !strings.Contains(home, want) {
+			t.Errorf("the home view ships no %s", want)
+		}
+	}
+	if strings.Index(home, `id="inbox-list"`) > strings.Index(home, `id="decision"`) {
+		t.Error("the home mounts the decision pane before the inbox list: the panes are reversed")
+	}
+
+	// The inbox column is the artboard pair: flex 1 1 360px, max 420px.
+	inbox := cssBlock(t, css, ".inbox")
+	for _, want := range []string{"flex: 1 1 360px", "max-width: 420px"} {
+		if !strings.Contains(inbox, want) {
+			t.Errorf("style.css inbox pane lacks %q: the Triage artboard column did not land", want)
+		}
+	}
+
+	// The home sections AC1 lifts out: absent from the home, shipped in
+	// the page (the route form and the console carry them).
+	for _, id := range []string{`id="route-form"`, `id="halts"`, `id="queue"`,
+		`id="checks"`, `id="chat"`, `id="lifecycle"`, `id="ticket-groups"`} {
+		if strings.Contains(home, id) {
+			t.Errorf("the home view ships %s: AC1 moved it behind the nav", id)
+		}
+		if !strings.Contains(page, id) {
+			t.Errorf("%s left the page entirely: the console view must carry it", id)
+		}
+	}
+
+	// The exits ride the nav: "Run a ticket" and the console.
+	for _, want := range []string{`id="nav-route"`, "Run a ticket", `id="nav-console"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page ships no nav exit %s", want)
+		}
+	}
+}
+
+// AC2: the decision pane is a plain-language headline question and three
+// choice cards — a label, a one-line effect, and a tag, one marked
+// "Recommended" — with the "Why it halted" block, the output tail, and a
+// steer note. Not small buttons. The cards read the same gate table the
+// detail header uses.
+func TestTheDecisionPaneIsChoiceCards(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	for _, want := range []string{
+		`id="decision-question"`,
+		`<div id="decision-choices" class="choices" role="group"`,
+		"Why it halted",
+		`<pre id="decision-output"`,
+		`<form id="decision-steer-form"`,
+		`id="decision-steer-text"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the decision pane ships no %s", want)
+		}
+	}
+
+	// The card grid is the artboard's three columns, and a card is a card:
+	// rounded, padded — not a small button.
+	if !strings.Contains(cssBlock(t, css, ".choices"), "grid-template-columns: repeat(3, minmax(0, 1fr))") {
+		t.Error("style.css ships no repeat(3, minmax(0, 1fr)) choice grid")
+	}
+	card := cssBlock(t, css, ".choice-card")
+	for _, want := range []string{"border-radius: 14px", "padding: 16px"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("the choice card CSS lacks %q: the cards are shrinking to buttons", want)
+		}
+	}
+
+	// The three cards, each with its label, effect line, and the
+	// recommended marker on the first allowed choice.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)const CHOICES = \[.*verb: "resume".*verb: "retry".*verb: "stop".*\];`))
+	for _, want := range []string{
+		`el("span", "choice-label"`, `el("span", "choice-effect"`, `el("span", "choice-tag"`,
+		`Take over the same session and continue from its last step.`,
+		`Start a fresh attempt from the ticket. Uses one retry.`,
+		`Halt the run as stopped by you. Nothing is resumed later.`,
+		`"Recommended"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the decision pane renders no %s", want)
+		}
+	}
+
+	// The cards read the same gate as the detail header: the gate table,
+	// the resume_supported cell, and the no-resume-route tag.
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`allowedActionsFor\(r\)\.some\(\(a\) => a\.verb === c\.verb\)`))
+	if !strings.Contains(js, `"no resume route"`) {
+		t.Error("a host with no resume route gets no card tag naming the gate")
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(`btn\.dataset\.recommended = "true"`))
+	if !strings.Contains(page, `id="decision-open"`) {
+		t.Error("the decision pane ships no route to the full detail")
+	}
+}
+
+// AC3: the run detail matches RunDetail.dc.html — the breadcrumb, the
+// header action group, the four-fact strip, the journal timeline rows,
+// and the dark session-output panel with its steer bar.
+func TestTheRunDetailMatchesTheArtboard(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	for _, want := range []string{
+		`<button id="detail-back" type="button">Runs</button>`,
+		`id="detail-crumb"`,
+		`role="group" aria-label="Operator actions"`,
+		`<dl id="detail-facts" class="facts"`,
+		`<ol id="detail-events" class="events">`,
+		`class="detail-block output-panel"`,
+		`<pre id="detail-output"`,
+		`<form id="steer-form"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the run detail ships no %s", want)
+		}
+	}
+
+	// The facts strip is the artboard's four columns; the output panel is
+	// the dark panel on the light page (the rule anchored at line head).
+	if !strings.Contains(cssBlock(t, css, ".facts"), "grid-template-columns: repeat(4, minmax(0, 1fr))") {
+		t.Error("style.css ships no repeat(4, minmax(0, 1fr)) facts strip")
+	}
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`(?m)^\.output-panel \{[^}]*background: var\(--out-panel\);`))
+
+	// The timeline rows carry the artboard's parts: dot, time, kind, note.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderEvents\(events\) \{.*el\("span", "dot"\).*el\("span", "ts".*el\("strong", "kind".*el\("span", "note"`))
+}
+
+// AC4: the visual language is the canvas — light-first, the white/orange
+// accent, Inter and JetBrains Mono. docs/mockups/cdt-672/design.css is
+// dropped as a reference: no web asset names it.
+func TestTheVisualLanguageIsTheCanvas(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	// Light-first: the root theme is the white canvas, no class required.
+	root := cssBlock(t, css, ":root")
+	for _, want := range []string{"--bg: #FFFFFF", "--accent: #C2410C"} {
+		if !strings.Contains(root, want) {
+			t.Errorf("style.css :root lacks %q: the canvas light theme did not land", want)
+		}
+	}
+
+	// The orange accent family and the dark output token, shipped verbatim.
+	for _, token := range []string{"#C2410C", "#EA580C", "#FFF7ED", "#FFEDD5",
+		"#9A3412", "#0C0C0E"} {
+		if !strings.Contains(css, token) {
+			t.Errorf("style.css carries no %s token", token)
+		}
+	}
+	for _, font := range []string{"Inter", "JetBrains Mono"} {
+		if !strings.Contains(css, font) {
+			t.Errorf("style.css carries no %s stack", font)
+		}
+	}
+
+	// design.css is dropped: it conflicts, and no shipped asset references it.
+	for name, text := range map[string]string{"index.html": page, "app.js": js, "style.css": css} {
+		if strings.Contains(text, "design.css") {
+			t.Errorf("%s references design.css: the CDT-672 sheet is dropped as a reference", name)
+		}
+	}
+}
+
+// AC5 (absorbing CDT-694): a run that waits on the operator never shows as
+// plain "running". The stalled/no_progress checks reading folds the run
+// into Needs-you with its reason, the tally names the stalled state, and
+// the detail badge reads the stalled reading.
+func TestANeedsYouRunNeverShowsPlainRunning(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	// The fold reads the checks row, never a client-side guess.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function isStalled\(r\) \{.*stateKey\(r\.state\) !== "running".*checksById.*c\.stalled.*c\.no_progress`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`function runStateKey\(r\) \{\s*return isStalled\(r\) \? "stalled" : stateKey\(r\.state\);`))
+
+	// The stalled state ranks with the needs-you states, right below halted.
+	mustMatch(t, "app.js", js, regexp.MustCompile(`STATE_ORDER = \["halted", "stalled",`))
+
+	// The inbox names the reason, and the tally folds through runStateKey.
+	if !strings.Contains(js, `"Stalled · no session progress"`) {
+		t.Error("the inbox renders no stalled reason line")
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderTally\(rows\) \{.*runStateKey\(r\)`))
+
+	// The badge reading: a stalled run's state text never reads as the bare
+	// journal state, in the card, the inbox, or the detail header.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function badgeText\(r\) \{.*isStalled\(r\).*\$\{r\.state\} · stalled \(needs you\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`badge\.textContent = badgeText\(d\)`))
+
+	// The stalled state carries its own color token.
+	mustMatch(t, "style.css", css,
+		regexp.MustCompile(`\[data-state="stalled"\] \{ --st: var\(--st-stalled\); \}`))
+}
+
 var (
 	fetchCall  = regexp.MustCompile(`(getJSON|postJSON)\(\s*["\x60]([^"\x60]+)["\x60]`)
 	templateIn = regexp.MustCompile(`\$\{[^}]*\}`)
@@ -614,7 +870,8 @@ var (
 	// substitutes: the output bound is an integer and the action verb comes
 	// from the gate table, so the probe names one legal verb — the other two
 	// are proved mounted in TestNewEndpointsServeOnTheLoopbackHandler.
-	placeholders = strings.NewReplacer("${action.verb}", "stop", "${OUTPUT_LINES}", "200")
+	placeholders = strings.NewReplacer("${action.verb}", "stop",
+		"${OUTPUT_LINES}", "200", "${DECISION_OUTPUT_LINES}", "12")
 )
 
 // AC9: every read the UI makes is a /v1 endpoint of chief.Handler. The fetch
@@ -700,10 +957,11 @@ func TestNewEndpointsServeOnTheLoopbackHandler(t *testing.T) {
 		t.Fatalf("the fixture handler serves off loopback: %v", err)
 	}
 
-	// The page and the new reads ride the one port.
+	// The page and the new reads ride the one port. The served page is the
+	// triage home (CDT-697 AC1): its heading is the Needs-you inbox.
 	page, body := getStatus(t, srv, "/")
-	if page != http.StatusOK || !strings.Contains(body, "Run board") {
-		t.Fatalf("GET / = %d %s, want the board page", page, body)
+	if page != http.StatusOK || !strings.Contains(body, "Needs you") {
+		t.Fatalf("GET / = %d %s, want the triage home page", page, body)
 	}
 	for _, tc := range []struct {
 		path string

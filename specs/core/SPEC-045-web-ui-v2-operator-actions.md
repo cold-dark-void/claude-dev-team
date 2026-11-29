@@ -385,6 +385,68 @@ The CDT-672 TL-review follow-up: the output-poll bound gains its assertion.
   `TestTheOutputTailPollStaysBoundedAroundTwoSeconds`
   (`control-plane/cmd/chiefd/`).  
   Verify: bash control-plane/test.sh
+### CDT-697
+
+- **AC1.** Home is the two-pane triage and nothing else: the inbox list
+  left (~360–420 px), the decision pane right, per
+  `docs/mockups/chief-ui-canvas/Triage.dc.html` (board 10). The route form,
+  the Halts/Queue/Checks panels, the chat, and the lifecycle graph leave
+  the home view (behind "Run a ticket", the palette, or a separate view).
+  Proof: `TestTheHomeIsTheTwoPaneTriage` — the shipped `index.html` mounts
+  the inbox and the decision pane inside the home section, `style.css`
+  carries the `flex: 1 1 360px` + `max-width: 420px` inbox pair, and
+  `route-form`, `halts`, `queue`, `checks`, `chat`, and `lifecycle` ship
+  outside the home section.
+  Verify: bash control-plane/test.sh
+- **AC2.** The decision pane shows a plain-language headline question,
+  three choice cards (a label, a one-line effect, a tag; one marked
+  "Recommended"), a "Why it halted" block, the output tail, and a steer
+  note. Not small buttons. Proof: `TestTheDecisionPaneIsChoiceCards` — the
+  choice-card markup and the `repeat(3, minmax(0, 1fr))` grid ship in the
+  page, the recommended choice carries the "Recommended" tag, and the cards
+  read the same gated actions as the detail header (the `resume_supported`
+  cell gates Resume).
+  Verify: bash control-plane/test.sh
+- **AC3.** The run detail matches `docs/mockups/chief-ui-canvas/RunDetail.dc.html`
+  (board 06): header actions, a facts strip, the timeline (Journal), and
+  the output with its steer bar. Proof: `TestTheRunDetailMatchesTheArtboard`
+  — the breadcrumb, the header action group, the four-fact
+  `repeat(4, minmax(0, 1fr))` strip, the journal event rows, and the dark
+  session-output panel with the steer form ship in the detail view.
+  Verify: bash control-plane/test.sh
+- **AC4.** The visual language comes from the canvas: light-first,
+  white/orange accent, Inter. `docs/mockups/cdt-672/design.css` is dropped
+  as a reference — it conflicts. Proof: `TestTheVisualLanguageIsTheCanvas`
+  — `style.css` defaults to the light canvas with no theme class, carries
+  the Inter and JetBrains Mono stacks, the orange accent tokens (`#C2410C`,
+  `#EA580C`, `#FFF7ED`, `#FFEDD5`, `#9A3412`), and the dark output token
+  (`#0C0C0E`); no web asset references `design.css`.
+  Verify: bash control-plane/test.sh
+- **AC5.** A run that waits on the operator never shows as plain "running":
+  it appears in Needs-you with the reason. This absorbs CDT-694 (the
+  BC-halt card, the needs-you reading, the detail reasoning, and the
+  go-back-to-running transition are delivered here; CDT-694 closes with
+  this ticket). Proof: `TestANeedsYouRunNeverShowsPlainRunning` — a stalled
+  run (the `stalled`/`no_progress` checks reading) folds into the Needs-you
+  inbox with its reason, the tally names the stalled state, and the detail
+  badge reads the stalled reading, never bare `running`.
+  Verify: bash control-plane/test.sh
+- **AC6.** Proof without a browser: the Go tests pin the structure (the
+  two-pane grid, the card markup, the home sections absent) and the token
+  values (AC1–AC5). Plus one operator check: the operator opens
+  `localhost:8090` and confirms it against the artboards before Done. The
+  council claim set names "home matches the Triage artboard" as its own
+  claim. Proof: the AC1–AC5 suites are the browser-free proof; the operator
+  check is recorded in the ship evidence.
+  Verify: bash control-plane/test.sh
+- **AC7.** Byte-pin honesty (the ticket constraint): every CDT-672/CDT-674
+  byte-pin that survives the redesign is updated in place, never weakened
+  silently. The board-grouping, action-gate, autopilot-vocabulary,
+  Advanced-section, API-only, build-identity, and poll-bound proofs keep
+  their assertions; the home-layout, theme-default, and inbox-row proofs
+  move to the artboard shapes AC1–AC5 name.
+  Verify: bash control-plane/test.sh
+
 
 ## Alternatives considered
 
@@ -435,11 +497,15 @@ with landed proof as the work merges):
 - CDT-676 AC1: `control-plane/cmd/chiefd/web_test.go` — the shipped
   `OUTPUT_POLL_MS` const inside its 1500..2500 ms range and the
   `setInterval` that consumes it
+- CDT-697 AC1–AC7: `control-plane/cmd/chiefd/web_test.go` — the two-pane
+  triage home, the decision choice cards, the artboard RunDetail, the canvas
+  tokens, the needs-you stalled fold, and the updated CDT-672/674 pins
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-11-29 | **### CDT-697 AC added:** the operator's six visual-conformance lines become the contract — two-pane triage home, decision choice cards, artboard RunDetail, canvas tokens (light-first, orange accent, Inter), needs-you never plain running (absorbs CDT-694), Go byte-pins + one operator check; AC7 pins byte-pin honesty. |
 | 2026-11-25 | SPEC-045 created (CDT-672): web UI v2 — the existing-ticket route (kind `ticket`), the stop/resume/retry operator actions, the run detail reads (premise, host, events, bounded output tail), and the design pass. The CDT-650 AC1 and CDT-652 records are amended explicitly by the ticket. |
 | 2026-11-25 | M7 omp transcript layout corrected to the landed probe: `~/.omp/agent/sessions/<cwd-slug>/<ISO-ts>_<session-id>.jsonl` — the session id is the filename suffix, so the glob is `*_<session-id>.jsonl`, `.jsonl`-only (a sibling directory shares the stem). Record P-OMP-C-A, session `01a1ddda-7a27-760e-bd6c-a123b85f0b5e`. |
 | 2026-11-27 | **M1 amended (CDT-677, SPEC-046 M8):** the local-store validation is narrowed. "The item file `$MROOT/.claude/backlog/<id>.md` MUST exist — and MUST refuse an unknown id with a typed error before any run row" now applies only to an id that fails the run-id grammar of M2. A grammar-valid id with no local backlog item passes through: the route composes `/orchestrate <ID>`, writes no store row, and the session fetches the tracker item itself, so chiefd gains no Linear dependency. A local item whose frontmatter carries `linear_id: <ID>` equal to the requested id resolves to that item, keeping the `kind: epic` switch. Amended explicitly per M9, not silently widened; SPEC-046 M8 is the source of the new behavior. |

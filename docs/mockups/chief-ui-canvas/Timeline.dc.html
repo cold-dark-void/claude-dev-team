@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Run timeline</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FFFFFF}
+a{color:#5B3FD6}a:hover{color:#3F27A8}
+.b{font:500 13px Inter,sans-serif;height:34px;padding:0 14px;border-radius:8px;border:1px solid #DDDAE8;background:#fff;color:#1D1A2B;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height:820px;font-family:Inter,sans-serif;color:#1D1A2B;padding:28px 32px;box-sizing:border-box;display:flex;flex-direction:column;gap:20px">
+  <header style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+    <h1 style="margin:0;font-size:24px;font-weight:700;letter-spacing:-.01em">Today</h1>
+    <span style="color:#5F5A74;font-size:14px">Wed 25 Nov · 6 runs · 1 node</span>
+    <div style="margin-left:auto;display:flex;gap:4px;background:#F3F1F9;border-radius:10px;padding:4px">
+      <button class="b" style="border:0;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08)">Timeline</button>
+      <button class="b" style="border:0;background:transparent">Table</button>
+    </div>
+  </header>
+  <section aria-label="Timeline" style="border:1px solid #ECEAF3;border-radius:14px;overflow-x:auto">
+    <div style="min-width:900px">
+      <div style="display:grid;grid-template-columns:220px repeat(6,minmax(0,1fr));border-bottom:1px solid #ECEAF3;font:12px 'IBM Plex Mono',monospace;color:#5F5A74">
+        <div style="padding:10px 16px">run</div>
+        <sc-for list="{{hours}}" as="h" hint-placeholder-count="6"><div style="padding:10px 0;border-left:1px solid #F1EFF6;padding-left:8px">{{h}}</div></sc-for>
+      </div>
+      <sc-for list="{{lanes}}" as="l" hint-placeholder-count="6">
+        <div style="display:grid;grid-template-columns:220px minmax(0,1fr);border-bottom:1px solid #F4F2F8;align-items:center;min-height:52px">
+          <div style="padding:8px 16px"><div style="font-size:13px;font-weight:600">{{l.ticket}}</div><div style="font:11px 'IBM Plex Mono',monospace;color:#5F5A74">{{l.host}} · {{l.wf}}</div></div>
+          <div style="position:relative;height:52px">
+            <div style="position:absolute;top:14px;height:24px;left:{{l.left}};width:{{l.width}};background:{{l.bg}};border:1px solid {{l.bd}};border-radius:6px;display:flex;align-items:center;padding:0 8px;box-sizing:border-box;font-size:11.5px;color:{{l.fg}};font-weight:500;white-space:nowrap;overflow:hidden">{{l.label}}</div>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+  <section aria-label="Selected run" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+    <div style="grid-column:span 2;border:1px solid #ECEAF3;border-radius:14px;padding:18px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0;font-size:16px">CDT-672 · Web UI v2</h2><span style="background:#EDE9FE;color:#5B3FD6;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600">running</span>
+        <span style="margin-left:auto;display:flex;gap:8px"><button class="b">Steer</button><button class="b" style="color:#B42318;border-color:#F1C9C4">Stop</button></span></div>
+      <ol style="margin:16px 0 0;padding:0;list-style:none;display:flex;gap:0;flex-wrap:wrap">
+        <sc-for list="{{steps}}" as="s" hint-placeholder-count="6">
+          <li style="flex:1 1 100px;display:flex;flex-direction:column;gap:6px;padding-right:8px"><div style="height:4px;border-radius:2px;background:{{s.c}}"></div><span style="font-size:12px;color:{{s.t}}">{{s.name}}</span></li>
+        </sc-for>
+      </ol>
+    </div>
+    <div style="border:1px solid #ECEAF3;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:8px;font-size:13px">
+      <div style="color:#5F5A74;font-size:12px">Next up</div>
+      <div style="font-weight:600">CDT-670 · Setup restarts chiefd</div>
+      <div style="color:#5F5A74">Starts when CDT-672 ships. One release at a time.</div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const T = { run: ['#EDE9FE', '#C4B5FD', '#3F27A8'], halt: ['#FEF0C7', '#F7C66B', '#7A4A06'], stop: ['#FEE4E2', '#F4A49C', '#912018'], ok: ['#DCFAE6', '#8CD9A8', '#085D3A'], q: ['#F2F4F7', '#D0D5DD', '#475467'] };
+    const lane = (ticket, host, wf, left, width, k, label) => ({ ticket, host, wf, left, width, label, bg: T[k][0], bd: T[k][1], fg: T[k][2] });
+    return {
+      hours: ['15:00', '16:00', '17:00', '18:00', '19:00', '20:00'],
+      lanes: [
+        lane('devteam-setup-probe', 'native', 'probe', '2%', '4%', 'ok', 'completed'),
+        lane('CDT-673', 'grok', 'orchestrate', '10%', '18%', 'ok', 'shipped'),
+        lane('CDT-600', 'grok', 'debug', '30%', '22%', 'stop', 'halted · operator'),
+        lane('CDT-671', 'omp', 'orchestrate', '40%', '34%', 'halt', 'halted · stalled'),
+        lane('CDT-672', 'claude', 'orchestrate', '55%', '45%', 'run', 'running · TL review'),
+        lane('CDT-670', 'claude', 'orchestrate', '88%', '12%', 'q', 'queued')
+      ],
+      steps: [
+        { name: 'Scope', c: '#7C5CF0', t: '#1D1A2B' }, { name: 'Plan', c: '#7C5CF0', t: '#1D1A2B' },
+        { name: 'Build', c: '#7C5CF0', t: '#1D1A2B' }, { name: 'TL review', c: '#C4B5FD', t: '#5B3FD6' },
+        { name: 'QA', c: '#ECEAF3', t: '#5F5A74' }, { name: 'Ship', c: '#ECEAF3', t: '#5F5A74' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Needs-you triage</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FFFFFF}
+a{color:#C2410C}a:hover{color:#9A3412}
+.t{font:600 13px Inter,sans-serif;height:36px;padding:0 14px;border-radius:8px;border:1px solid #E4E4E7;background:#fff;color:#18181B;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height:820px;font-family:Inter,sans-serif;color:#18181B;display:flex;flex-wrap:wrap">
+  <section aria-label="Inbox" style="flex:1 1 360px;max-width:420px;border-right:1px solid #EDEDF0;display:flex;flex-direction:column">
+    <header style="padding:20px 20px 12px;display:flex;align-items:center;gap:10px">
+      <h1 style="margin:0;font-size:18px;font-weight:700">Needs you</h1>
+      <span style="background:#FFEDD5;color:#9A3412;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600">2</span>
+      <span style="margin-left:auto;font-size:12px;color:#71717A">then 1 running · 1 queued</span>
+    </header>
+    <sc-for list="{{items}}" as="i" hint-placeholder-count="4">
+      <a href="#" style="text-decoration:none;color:#18181B;display:flex;gap:12px;padding:14px 20px;border-top:1px solid #F4F4F5;background:{{i.bg}};border-left:3px solid {{i.bar}}">
+        <span style="display:flex;flex-direction:column;gap:4px;min-width:0">
+          <span style="font-size:12px;font-weight:600;color:{{i.c}}">{{i.kind}}</span>
+          <span style="font-size:14px;font-weight:600">{{i.t}}</span>
+          <span style="font-size:12.5px;color:#71717A">{{i.meta}}</span>
+        </span>
+        <span style="margin-left:auto;font-size:12px;color:#71717A;white-space:nowrap">{{i.age}}</span>
+      </a>
+    </sc-for>
+  </section>
+  <section aria-label="Decision" style="flex:999 1 560px;min-width:0;padding:28px 36px;box-sizing:border-box;display:flex;flex-direction:column;gap:20px">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+      <span style="font:500 12px 'JetBrains Mono',monospace;color:#71717A">cdt-671-progress-signal · omp · stint 2</span>
+      <span style="margin-left:auto;font-size:12px;color:#71717A">Halted 4 minutes ago</span>
+    </div>
+    <h2 style="margin:0;font-size:24px;font-weight:700;line-height:1.25">The session went quiet. Resume it, retry it, or stop it?</h2>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+      <sc-for list="{{choices}}" as="c" hint-placeholder-count="3">
+        <button style="text-align:left;border:1px solid {{c.bd}};background:{{c.bg}};border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;cursor:pointer;font-family:Inter,sans-serif;color:#18181B">
+          <span style="font-size:15px;font-weight:700">{{c.label}}</span>
+          <span style="font-size:13px;color:#52525B;line-height:1.45">{{c.what}}</span>
+          <span style="font-size:12px;color:{{c.tagc}};font-weight:600">{{c.tag}}</span>
+        </button>
+      </sc-for>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:16px">
+      <div style="flex:1 1 300px;min-width:0;border:1px solid #EDEDF0;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px">
+        <div style="font-size:12px;color:#71717A;font-weight:600">Why it halted</div>
+        <div style="font-size:14px;line-height:1.5">No session output for 108 seconds after <code>go test ./chief/...</code> finished. The stall limit is 108 s.</div>
+      </div>
+      <div style="flex:1 1 300px;min-width:0;background:#0C0C0E;color:#D4D4D8;border-radius:14px;padding:16px;font:12px 'JetBrains Mono',monospace;line-height:1.7;white-space:pre-line">tool_execution_end bash · ok
+message: wiring the progress row
+turn_end
+— silent —</div>
+    </div>
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">Add a note to the session when it resumes
+      <textarea rows="2" style="font:14px Inter,sans-serif;border:1px solid #E4E4E7;border-radius:10px;padding:10px;resize:none" placeholder="Optional steer, sent at the next step boundary"></textarea>
+    </label>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      items: [
+        { kind: 'Stalled', c: '#C2410C', t: 'CDT-671 · Progress signal', meta: 'omp · retry 1 of 2 left', age: '4m', bg: '#FFF7ED', bar: '#EA580C' },
+        { kind: 'Stopped', c: '#B91C1C', t: 'CDT-600 · dogfood', meta: 'Grok · premise never delivered', age: '31m', bg: '#fff', bar: 'transparent' },
+        { kind: 'Running', c: '#1D4ED8', t: 'CDT-672 · Web UI v2', meta: 'Claude · TL review', age: '42m', bg: '#fff', bar: 'transparent' },
+        { kind: 'Queued', c: '#71717A', t: 'CDT-670 · Setup restart', meta: 'after CDT-672', age: '—', bg: '#fff', bar: 'transparent' }
+      ],
+      choices: [
+        { label: 'Resume', what: 'Take over the same session and continue from its last step.', tag: 'Recommended', tagc: '#C2410C', bd: '#FDBA74', bg: '#FFF7ED' },
+        { label: 'Retry', what: 'Start a fresh attempt from the ticket. Uses the last retry.', tag: '1 retry left', tagc: '#71717A', bd: '#E4E4E7', bg: '#fff' },
+        { label: 'Stop', what: 'Halt the run as stopped by you. Nothing is resumed later.', tag: 'Final', tagc: '#B91C1C', bd: '#E4E4E7', bg: '#fff' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

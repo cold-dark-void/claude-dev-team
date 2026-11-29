@@ -7,6 +7,19 @@ via skip-if-present when `/release` is given an explicit version — do not inve
 section yourself.
 
 
+### v2.7.0
+
+- **Web UI v2.1 — canvas conformance (CDT-697).** The chiefd console home is
+  now the two-pane Needs-you triage from the canvas artboards: the inbox list
+  left, a decision pane right that answers the selected run with a plain-language
+  question, three choice cards (Resume / Retry / Stop, one marked Recommended),
+  the halt reasoning, the session output tail, and a steer note. The run board,
+  Halts/Queue/Checks, chat, and lifecycle graph move behind the Console nav; the
+  route form behind "Run a ticket". Run detail follows the RunDetail artboard:
+  header actions, a four-fact strip, the journal timeline, and the dark output
+  panel. The theme is light-first with the canvas orange accent and Inter.
+  A run whose session goes quiet never shows as plain "running" — it appears in
+  Needs-you as stalled with its reason (absorbs CDT-694).
 ### v2.6.4
 
 - **Canonical evidence assembly: skills/council/assemble-evidence.sh is the single finalize-input path for council gates.** Four verbs (subprocess-only): `bank` parses one investigator `output.json` into a claim bundle (schema-validated; `--salvage` recovers a truncated tail message); `ndjson-append` validates every appended pool line as a bundle object with the required fields (the bare-strings append class, 68 records); `blob-copy` copies each judge `evidence_blob` byte-exact with `jq -j` from the claim's own pool and refuses spliced blobs; `verdict-check` asserts pre-finalize that every blob is a byte-exact substring of a raw_blob in its own claim's pool, exiting 1 with per-claim FAIL lines. Every verb: atomic temp+mv writes; a validation failure never touches the target; writing onto a file being read exits 64 (the slurpfile-empties class). Both gate runbooks (`skills/council/phases-4-5.md` § Phase 5, `skills/autopilot/ship-gate-council.md` § 4) now mandate the CLI and ban ad-hoc jq/awk assembly; `workflow.js` is exempt (recorded scope). SPEC-013 CDT-606. M14 full tier: AC-A VERIFIED 88, AC-B VERIFIED 87 — re-gated after the first-pass ruling (72) found two AC-B sub-clauses mutation-blind: the fix at the suite boundary adds vcheck-claim-pool-scoping, vcheck-own-claim-admissible, and vcheck-multi-blob-fail-lines, each clause cured by a demonstrated mutation, 25 checks green at final HEAD; 35 bundles kept, 0 struck at finalize. Ship-gate merge/patch conf 87, report .claude/council/2026-11-29-claim-25.md. `.gitignore` also gains the `model-prefixes.local.json` fence omitted from v2.6.3. Internal gate machinery ⇒ patch.

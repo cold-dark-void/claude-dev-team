@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Run detail</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FAFAFA}
+a{color:#0B63CE}a:hover{color:#084C9E}
+.a{font:600 13px Inter,sans-serif;height:38px;padding:0 16px;border-radius:10px;border:1px solid #DCDCE0;background:#fff;color:#18181B;cursor:pointer}
+.mono{font-family:'JetBrains Mono',monospace}
+</style>
+</helmet>
+<div style="min-height:820px;font-family:Inter,sans-serif;color:#18181B;padding:24px 32px;box-sizing:border-box;display:flex;flex-direction:column;gap:20px;max-width:1280px;margin:0 auto">
+  <nav aria-label="Breadcrumb" style="font-size:13px;color:#5E5E66"><a href="#">Runs</a> / cdt-671-progress-signal</nav>
+  <header style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;background:#fff;border:1px solid #E7E7EA;border-radius:16px;padding:20px 24px">
+    <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="background:#FFF4E5;color:#9A4A00;border:1px solid #F5C98A;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600">Halted · stalled</span>
+        <span class="mono" style="font-size:12px;color:#5E5E66">CDT-671 · stint 2 · retry 1 of 2 left</span>
+      </div>
+      <h1 style="margin:0;font-size:22px;font-weight:700">A run whose session never starts work looks healthy forever</h1>
+    </div>
+    <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="a" style="background:#18181B;color:#fff;border-color:#18181B">Resume</button>
+      <button class="a">Retry from scratch</button>
+      <button class="a" style="color:#B42318;border-color:#F2C4BF">Stop</button>
+    </div>
+  </header>
+  <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">
+    <sc-for list="{{facts}}" as="f" hint-placeholder-count="4">
+      <div style="background:#fff;border:1px solid #E7E7EA;border-radius:12px;padding:14px 16px"><div style="font-size:12px;color:#5E5E66">{{f.k}}</div><div style="font-size:15px;font-weight:600;margin-top:4px">{{f.v}}</div></div>
+    </sc-for>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:stretch">
+    <section aria-label="Premise and journal" style="flex:1 1 380px;min-width:0;background:#fff;border:1px solid #E7E7EA;border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:14px">
+      <h2 style="margin:0;font-size:14px">Premise sent</h2>
+      <p style="margin:0;font-size:13.5px;line-height:1.55;background:#F4F4F5;border-radius:10px;padding:12px">Run /dev-team:orchestrate CDT-671 --autopilot=auto</p>
+      <h2 style="margin:6px 0 0;font-size:14px">Journal</h2>
+      <ol style="margin:0;padding:0;list-style:none;display:flex;flex-direction:column">
+        <sc-for list="{{events}}" as="e" hint-placeholder-count="6">
+          <li style="display:grid;grid-template-columns:16px 64px minmax(0,1fr);gap:10px;align-items:start;padding:7px 0;font-size:13px"><span style="width:9px;height:9px;border-radius:50%;background:{{e.c}};margin-top:4px"></span><span class="mono" style="font-size:12px;color:#5E5E66">{{e.ts}}</span><span><strong>{{e.kind}}</strong> <span style="color:#5E5E66">{{e.note}}</span></span></li>
+        </sc-for>
+      </ol>
+    </section>
+    <section aria-label="Session output" style="flex:1.4 1 460px;min-width:0;background:#111113;color:#D4D4D8;border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;font-size:14px;color:#fff">Session output</h2><span class="mono" style="font-size:11px;color:#A1A1AA">omp · rpc · live</span><span style="margin-left:auto;font-size:12px;color:#FBBF24">silent 4m 12s</span></div>
+      <div class="mono" style="font-size:12px;line-height:1.7;white-space:pre-line;flex:1">turn_start
+tool_execution_start bash
+  go test ./chief/... -run TestProgress
+tool_execution_end bash · ok 3.1s
+message: Wiring the progress row into /v1/checks.
+tool_execution_start edit chief/checks.go
+tool_execution_end edit
+turn_end</div>
+      <label style="display:flex;gap:8px;align-items:center;background:#1C1C1F;border-radius:10px;padding:6px 6px 6px 12px"><span style="position:absolute;left:-9999px">Steer</span><input placeholder="Steer the session at its next step…" style="flex:1;background:transparent;border:0;outline:0;color:#fff;font:13px Inter,sans-serif;height:34px"><button class="a" style="height:34px;background:#0B63CE;border-color:#0B63CE;color:#fff">Steer</button></label>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      facts: [
+        { k: 'Host', v: 'omp 18.22.0' }, { k: 'Model', v: 'tier-default' },
+        { k: 'Workflow', v: 'orchestrate' }, { k: 'Last output', v: '4m 12s ago' }
+      ],
+      events: [
+        { ts: '19:39:43', kind: 'run_claimed', note: 'token 1', c: '#0B63CE' },
+        { ts: '19:39:43', kind: 'agent.start', note: 'pid 2665430', c: '#0B63CE' },
+        { ts: '19:39:45', kind: 'premise', note: 'delivered', c: '#16A34A' },
+        { ts: '20:40:18', kind: 'output', note: 'last session event', c: '#A1A1AA' },
+        { ts: '20:44:30', kind: 'halted', note: 'stalled · 108 s limit', c: '#D97706' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
