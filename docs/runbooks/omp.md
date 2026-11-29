@@ -48,14 +48,21 @@ Set the key back to its previous value if you had one.
 Verified on omp v18.7.0 (CDT-550 dogfood, 2026-10-13):
 
 - Skills, commands, and agents load and expand. Discovery works.
-- Tool schemas did not attach in the trial. `omp --mode text` with
+- Tool schemas did not attach in that trial. `omp --mode text` with
   OpenAI-compatible providers (local ollama) never issued a real tool
   call; `/orchestrate`, `/council`, `/review-and-commit`, and
-  `/ci-watch` failed at skill invocation. Gate flows are unproven until
-  you run a tool-capable backend.
-- Claude-style hooks did not fire under omp. The plugin ships no
-  `hooks/` directory; hooks stay opt-in through the transcript-mirror
-  skill copy.
+  `/ci-watch` failed at skill invocation. Trial scope only: local
+  ollama behind the `openai-responses` shim.
+  **B1 resolved 2026-11-15:** with
+  `spark-tf/glm5.3-flash-320b-a18b-8x512k-exl3-kv8-dflash2-tp2` over
+  the `openai-completions` shim, real tool calls and a `task` subagent
+  spawn executed in print and RPC mode. B1 was backend-specific (local
+  ollama + the `openai-responses` shim), not an omp host limit.
+  Evidence: `docs/internal/control-plane/host-capability-matrix.md`
+  (omp section, probed 2026-11-15).
+- Claude-style hooks did not fire in that trial (print-mode sessions;
+  PreToolUse untested with a real tool call). The plugin ships no
+  `hooks/` directory. Hooks are per host — see Hooks note below.
 - Memory store and recall script paths work (schema init, write,
   query, load-session). The embeddings path is untested.
 - The omp host flag `--advisor` is an omp-native flag and is unrelated to
@@ -63,6 +70,24 @@ Verified on omp v18.7.0 (CDT-550 dogfood, 2026-10-13):
   `--with-advisor[=<model>]` on `/orchestrate` and `/review-and-commit`, parsed by
   `skills/advisor/parse-flags.sh`; `--advisor` never enables it and never
   errors in that parser.
+
+## Hooks note
+
+Hooks are per host. Facts probed 2026-11-15 and recorded in
+`docs/internal/control-plane/host-capability-matrix.md`:
+
+- Claude Code reads Claude-style `hooks/hooks.json`.
+- omp loads hook files with `--hook=<file>` and exposes the RPC
+  lifecycle event stream: `agent_start`, `turn_start`,
+  `message_start`/`message_end`,
+  `tool_execution_start`/`tool_execution_end`, `turn_end`,
+  `queue_update`, `agent_end`, `prompt_result`, `session_settled`.
+- Grok reads `~/.grok/hooks/*.json` plus project
+  `.grok/hooks/*.json`.
+
+The control plane observes omp through that RPC event stream, so the
+plugin bundles no `hooks/` directory. Decision: document, do not
+bundle.
 
 ## Approval mode
 
@@ -91,10 +116,18 @@ Provider: `enabledProviders=["claude-plugins"]` in profile
 
 ### Blockers
 
-- **B1 — omp tool-calling dead in print mode** (root cause for rows 2–4, 6).
-  Zero `tool_call` events in `--mode json` streams; input tokens constant at
-  2051 across runs (no tool schemas attached). Hypothesis: the
-  `openai-responses` API shim against ollama drops or never attaches tools.
+- **B1 — RESOLVED 2026-11-15** (trial title 2026-10-13: "omp
+  tool-calling dead in print mode"; root cause for rows 2–4, 6).
+  In that trial: zero `tool_call` events in `--mode json` streams; input
+  tokens constant at 2051 across runs (no tool schemas attached).
+  Hypothesis then: the `openai-responses` API shim against ollama drops
+  or never attaches tools. Resolution: with
+  `spark-tf/glm5.3-flash-320b-a18b-8x512k-exl3-kv8-dflash2-tp2` over the
+  `openai-completions` shim, real tool calls and a `task` subagent spawn
+  executed in print and RPC mode. B1 was backend-specific (local ollama
+  + the `openai-responses` shim), not an omp host limit. Evidence:
+  `docs/internal/control-plane/host-capability-matrix.md` (omp section,
+  probed 2026-11-15).
 - **B2 — spark-tf / vault-llama unusable.** No active credential; no models.
   Fell back to local ollama (qwen3.5-9b, devstral-24b).
 - **B3 — gpt-oss-20b backend 500s.** Server-side chat-template bug
@@ -107,11 +140,14 @@ Provider: `enabledProviders=["claude-plugins"]` in profile
 
 ### Follow-ups
 
-1. Fix/verify omp tool attachment in `-p` mode for OpenAI-compatible
-   providers (B1). Blocks all agentic rows.
+1. Restated 2026-11-15: omp tool attachment in `-p` mode for
+   OpenAI-compatible providers (B1) was verified working; it had blocked
+   all agentic rows during the 2026-10-13 trial.
 2. Provision spark-tf/vault-llama credentials (B2).
-3. Decide hook shipping strategy: bundle `hooks/hooks.json` or keep
-   transcript-mirror opt-in and document the omp print-mode limit.
+3. Decided 2026-11-25: document, do not bundle — see the Hooks note.
+   Closed with the local backlog items `omp-gate-rows-rerun` and
+   `omp-hooks-strategy`.
 4. Re-run gate rows (orchestrate gates, council, review-and-commit) with a
-   tool-capable model once B1 and B2 are fixed.
+   tool-capable model — unblocked for B1 (resolved 2026-11-15); B2
+   credentials are the remaining blocker.
 5. File the gpt-oss chat-template 500 (B3) as an infra ticket.
