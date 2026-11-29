@@ -269,12 +269,15 @@ write-model.sh unset-concurrency
   (calls `resolve-model.sh`; empty → `Tier default`) and the winning
   resolved effort (calls `resolve-model.sh --effort`; empty → `inherited`)
   plus the local path. Prints one `concurrency: <N>` line (or
-  `concurrency: unbounded`) from `resolve-model.sh --concurrency`.
-  Read-only.
+  `concurrency: unbounded`) from `resolve-model.sh --concurrency`. Warns
+  per mapped slug whose prefix is unrostered (M37), then prints one
+  `known prefixes:` line. Read-only.
 - `set` — merge `{version:1, agents:{...}}`. Create parent dirs. Trim.
-  Empty after trim or unknown agent → exit 64. `qa` / `council-judge`
-  allowed + M9 warn on stderr. Unparseable existing local → refuse, exit 1.
-  Does not drop `effort`, `concurrency`, or extra top-level keys.
+  Empty after trim or unknown agent → exit 64. Slug grammar violation →
+  refuse, exit 64, no write; unrostered prefix → write with a warn (M37).
+  `qa` / `council-judge` allowed + M9 warn on stderr. Unparseable existing
+  local → refuse, exit 1. Does not drop `effort`, `concurrency`, or extra
+  top-level keys.
 - `unset` — delete that agents key. Missing key is OK. Unknown agent → 64.
   Unparseable existing → refuse, exit 1. Does not drop `effort` or
   `concurrency`.
@@ -299,6 +302,30 @@ write-model.sh unset-concurrency
 Call via `plugin-dir.sh file`. `jq` is required for every write verb
 (`set`, `unset`, `set-effort`, `unset-effort`, `set-concurrency`,
 `unset-concurrency`).
+
+## Slug validation (M37, CDT-603)
+
+`slug-grammar.sh` is the one model-slug grammar + prefix roster seam
+(subprocess CLI, never `source`, read-only):
+
+```
+slug-grammar.sh --check <slug>
+slug-grammar.sh --roster
+```
+
+`--check` exits 0 (well-formed, prefix known — a bare slug is always
+known), 2 (well-formed, prefix not in the roster; warn class), 1
+(malformed; reject class), or 64 on bad argv. Grammar: 1–120 characters
+of `[A-Za-z0-9._:+~-]` segments, at most two segments joined by one `/`;
+no leading, trailing, or doubled slash.
+
+The roster is the built-in prefix list plus the operator extension
+`$MROOT/.claude/dev-team/model-prefixes.local.json`
+(`{"prefixes": ["acme", …]}`, gitignored, shared across worktrees). An
+unparseable extension warns and is ignored. A new host family belongs in
+the extension file — the built-in list is a baseline, and the host is the
+real spawn gate, so class 2 always writes with a warn and only class 1
+refuses.
 
 ## `/setup models`
 

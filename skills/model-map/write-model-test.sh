@@ -563,6 +563,94 @@ for a in council-judge finder debugger council-scribe; do
 done
 
 # =============================================================================
+# M37 slug validation (CDT-603)
+# =============================================================================
+EXTF=".claude/dev-team/model-prefixes.local.json"
+
+# Malformed slug → exit 64, no write, map unchanged.
+BEFORE=$(cat "$MAP" 2>/dev/null || echo ABSENT)
+run set ic5 "two words"
+check_rc M37-refuse-whitespace 64
+AFTER=$(cat "$MAP" 2>/dev/null || echo ABSENT)
+if [ "$BEFORE" = "$AFTER" ]; then pass "M37-no-write-on-refuse"; else fail "M37-no-write-on-refuse: map changed"; fi
+run set ic5 "bad!slug"
+check_rc M37-refuse-metachar 64
+# Every AC1-enumerated malformed class is exercised AT THIS BOUNDARY, not
+# only at the grammar seam (M14 c0 ruling, first pass).
+run set ic5 "/lead"
+check_rc M37-refuse-leading-slash 64
+run set ic5 "trail/"
+check_rc M37-refuse-trailing-slash 64
+run set ic5 "a//b"
+check_rc M37-refuse-double-slash 64
+run set ic5 "a/b/c"
+check_rc M37-refuse-three-segments 64
+run set ic5 "$(printf 'a%.0s' $(seq 1 121))"
+check_rc M37-refuse-over-120 64
+AFTER=$(cat "$MAP" 2>/dev/null || echo ABSENT)
+if [ "$BEFORE" = "$AFTER" ]; then pass "M37-no-write-after-all-refusals"; else fail "M37-no-write-after-all-refusals: map changed"; fi
+
+# Unknown prefix → write proceeds (warn class) with a stderr warn.
+run set ic5 studio-mlx/foo
+check_rc M37-warn-unknown-rc 0
+if [ "$(jq -r '.agents.ic5' "$MAP" 2>/dev/null)" = "studio-mlx/foo" ]; then
+  pass "M37-warn-unknown-writes"
+else
+  fail "M37-warn-unknown-writes: value not written"
+fi
+if grep -q "prefix 'studio-mlx' is not in the model-prefix roster" "$ERRF"; then
+  pass "M37-warn-unknown-stderr-names-prefix"
+else
+  fail "M37-warn-unknown-stderr-names-prefix: err='$(cat "$ERRF")'"; fi
+
+# Known prefix → write with no roster warn.
+run set ic4 sonnet
+check_rc M37-known-rc 0
+if grep -q "model-prefix roster" "$ERRF"; then
+  fail "M37-known-no-warn: roster warn for a known slug: err='$(cat "$ERRF")'"
+else
+  pass "M37-known-no-warn"
+fi
+
+# Extension file admits the family: write is clean.
+mkdir -p "$(dirname "$EXTF")"
+printf '{"prefixes":["studio-mlx"]}\n' >"$EXTF"
+run set ic4 studio-mlx/ok-slug
+check_rc M37-extension-rc 0
+if grep -q "model-prefix roster" "$ERRF"; then
+  fail "M37-extension-clean: warned despite extension: err='$(cat "$ERRF")'"
+else
+  pass "M37-extension-clean"
+fi
+
+# list prints the roster footer and warns for a mapped unknown-prefix slug.
+run list
+check_rc M37-list-rc 0
+if grep -q '^known prefixes: .*anthropic' "$OUTF"; then
+  pass "M37-list-roster-footer"
+else
+  fail "M37-list-roster-footer: out='$(cat "$OUTF")'"
+fi
+rm -f "$EXTF"
+# "warns for EVERY mapped slug" at N=2: two simultaneous unrostered mappings
+# must both warn in one list run (M14 c2 ruling, first pass).
+jq -c '.agents.ic5 = "studio-mlx/foo" | .agents.ic4 = "weirdfam/bar"' "$MAP" >"$MAP.tmp" && mv "$MAP.tmp" "$MAP"
+run list
+if grep -q "prefix 'studio-mlx'" "$ERRF" && grep -q "prefix 'weirdfam'" "$ERRF"; then
+  pass "M37-list-warns-all-mapped-unknown"
+else
+  fail "M37-list-warns-all-mapped-unknown: err='$(cat "$ERRF")'"
+fi
+
+# The extension file is added to runtime .gitignore by the writer fence.
+run set ic4 sonnet
+if grep -qxF ".claude/dev-team/model-prefixes.local.json*" "$PWD/.gitignore"; then
+  pass "M37-gitignore-extension"
+else
+  fail "M37-gitignore-extension: line not in runtime .gitignore"
+fi
+
+# =============================================================================
 # Summary
 # =============================================================================
 echo ""

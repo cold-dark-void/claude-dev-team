@@ -582,6 +582,24 @@ amendment, and the surface retirement land as separate tickets.
   / `unset-concurrency` MUST pass through to `write-model.sh`. Bare list
   MUST include the cap. Usage and routing table MUST list both forms.
 
+- **M37 — Slug validation (CDT-603).** `skills/model-map/slug-grammar.sh`
+  MUST be a subprocess CLI (never `source`). `--check <slug>` exits 0
+  (well-formed, prefix known — a bare slug is always known), 2
+  (well-formed, prefix not in the roster; warn class), 1 (malformed;
+  reject class), 64 + usage on bad argv. `--roster` prints the known
+  prefixes, one per line. The script MUST NOT write files. Grammar: 1–120
+  characters of `[A-Za-z0-9._:+~-]` segments, at most two segments joined
+  by one `/`; no leading, trailing, or doubled slash. The roster is the
+  built-in prefix list plus `$MROOT/.claude/dev-team/model-prefixes.local.json`
+  (`{"prefixes": [<string>, …]}`; non-string and empty entries are skipped;
+  an unparseable file ignores the extension and warns on stderr; the roster
+  keeps working). `write-model.sh set`: class 1 → refuse, exit 64, no
+  write; class 2 → warn on stderr and write (the roster is a baseline; the
+  host is the spawn gate). `write-model.sh list` stays read-only, MUST
+  warn per mapped class-2 slug, and MUST print a `known prefixes:` footer.
+  The extension file joins the runtime `.gitignore` fence list.
+  `/setup models` pass-through is unchanged.
+
 ## MUST NOT
 
 - MUST NOT absorb or alter `HANDOFF_MINER_MODEL` / CDT-203 miner aliases.
@@ -640,6 +658,8 @@ amendment, and the surface retirement land as separate tickets.
 - All 12 `agents/*.md` `model:` AND `effort:` lines match the SPEC-003 § Tier table (M12)
 - `finder` / `debugger` resolve a mapped model and never gain `Write` / `Edit` (M12)
 - `bash skills/spec-tooling/check-format.sh specs/core/SPEC-037-per-agent-model-map.md` exits 0
+- `slug-grammar.sh --check` exit classes 0/2/1/64; bare slugs known; extension admits, unparseable warns and does not admit; `--roster` prints built-ins + extension (M37)
+- `write-model.sh set` refuses malformed slugs (64, no write) and writes unrostered prefixes with a warn; `list` warns mapped unrostered slugs + prints the `known prefixes:` footer, read-only on the no-jq PATH (M37)
 - `write-model.sh set` writes only local `models.local.json`; repo/global unchanged (M18)
 - `write-model.sh list` prints 12 M8 names + local path; empty resolve → `Tier default` (M18)
 - `write-model.sh list` calls `resolve-model.sh` (repo string wins when local omits) (M18)
@@ -711,6 +731,15 @@ Format and rules: SPEC-033 M14(g) and M14(h).
 - **AC12.** `/doctor` check `models.map` validates the `concurrency` key and is WARN-never-FAIL (never FAIL, never silent skip of a present bad value).
   Verify: bash skills/doctor/test.sh
 
+### CDT-603
+
+- **AC1.** Write-time validation: `write-model.sh set <agent> <slug>` refuses a malformed slug (whitespace, shell metacharacters, leading/trailing/doubled slash, three segments, >120 chars, empty) with exit 64 and no write; a well-formed slug with an unrostered prefix writes with a stderr warn naming the prefix.
+  Verify: bash skills/model-map/write-model-test.sh
+- **AC2.** One seam: `slug-grammar.sh --check <slug>` exit classes 0 = known (bare slugs always), 2 = unrostered prefix (warn class), 1 = malformed (reject class), 64 = argv; `--roster` prints built-ins plus the local extension `$MROOT/.claude/dev-team/model-prefixes.local.json`; non-string entries skip; an unparseable extension warns and does not admit.
+  Verify: bash skills/model-map/slug-grammar-test.sh
+- **AC3.** Display: `write-model.sh list` warns for every mapped slug whose prefix is unrostered and prints the `known prefixes:` footer, so `/setup models` surfaces a pickable list; `list` stays read-only and survives the no-jq PATH.
+  Verify: bash skills/model-map/write-model-test.sh
+
 ### CDT-654
 
 - **A.** The name. `council-scribe` is mappable: `mappable-names.sh --is council-scribe` exits 0, `--list` carries 12 names ending `council-scribe`, and `--internal-empty` stays exactly `distiller` and `project-init`. `resolve-model.sh`, `write-model.sh`, and the `/doctor` `models.map` check keep delegating the set to the helper — no literal `council-scribe` appears in `resolve-model.sh`.
@@ -731,6 +760,7 @@ Format and rules: SPEC-033 M14(g) and M14(h).
 
 | Date | Change |
 |------|--------|
+| 2026-11-29 | CDT-603 — **M37** added: the model-slug grammar + prefix roster seam (`skills/model-map/slug-grammar.sh`). `write-model.sh set` refuses malformed slugs (64, no write) and writes unrostered prefixes with a warn; `list` warns on mapped unrostered slugs and prints the `known prefixes:` footer; the runtime `.gitignore` fence gains the extension-file entry. Status stays ACTIVE. |
 | 2026-11-24 | CDT-654 — **M8** gains `council-scribe` (12 names). The **M16 site 4** note is amended: the mappable-set exclusion ends — the Workflow-path scribe sites resolve through the map fence, and the P2 `sonnet` (maintainer ruling 2026-11-18) survives as the fence floor and the Task-path P2 literal; the plugin ships no scribe map key. **M18** and the M8 test lines state 12 names. Status stays ACTIVE. |
 | 2026-11-18 | CDT-641 (SPEC-042): the Model map stops treating council spawns as omit sites. **M14** gains a scope clause — the omit retry stays for the M13 ∪ M16 sites outside the council/workflow covered set, and a covered site takes SPEC-042 M4's sibling-alias retry (never omit, alias fixed at pin time). **M16 site 4** is rewritten: the `/council` fence covers the whole tribunal (Phase 1 extractor, Phase 2 named fallback chain, Phase 2.5, Phase 3, Phase 4, Phase 5 incl. the bundle-cap parts, `--blind` wave + quorum analyst), so the former "MUST NOT wire Phase 1 / Phase 3 / Phase 4 / `--blind`" is inverted; at those sites empty map stdout passes the SPEC-003 § Tier-default alias, a tool-less `council-scribe`-class role pins the literal `sonnet`, and `council-scribe` stays outside the M8 mappable set (CDT-654 owns that join). **M17**'s omit list is scoped to non-council sites and the skill doc gains the two pin classes. **M27** and the MUST NOT line are amended: `skills/council/workflow.js` carries `model` (SPEC-042 M3) and stays `effort`-free (F1). Status stays ACTIVE. |
 | 2026-10-22 | CDT-574-C3 — M33 gains the env-validation clause for `resolve-concurrency.sh`: `COUNCIL_CONCURRENCY` is validated on every path that reaches it, including when `--flag` wins (exit 64 + a stderr warning naming the variable). An empty-string env is unset. The map layer stays lazy: the merge helper reads it only when the flag and env are both unset, so the M30–M32 map contract and the flag > env > map precedence for valid values are unchanged. Status stays ACTIVE. |

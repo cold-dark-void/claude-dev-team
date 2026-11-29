@@ -2433,7 +2433,8 @@ RT_GI="$RT_ROOT/.gitignore"
 for RT_ENTRY in \
   ".claude/handoff/" \
   ".claude/retro/" \
-  ".claude/dev-team/models.local.json*"; do
+  ".claude/dev-team/models.local.json*" \
+  ".claude/dev-team/model-prefixes.local.json*"; do
   grep -qF -- "$RT_ENTRY" "$RT_GI" 2>/dev/null || printf '%s\n' "$RT_ENTRY" >> "$RT_GI"
 done
 ```

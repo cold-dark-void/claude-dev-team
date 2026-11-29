@@ -423,7 +423,8 @@ for ENTRY in \
   ".claude/memory/memory.db-shm" \
   ".claude/handoff/" \
   ".claude/retro/" \
-  ".claude/dev-team/models.local.json*"; do
+  ".claude/dev-team/models.local.json*" \
+  ".claude/dev-team/model-prefixes.local.json*"; do
   grep -qF "$ENTRY" "$GITIGNORE" 2>/dev/null || echo "$ENTRY" >> "$GITIGNORE"
 done
 # Seed carve-out (child-glob + negations) when a pack may be committed
@@ -582,13 +583,13 @@ Local Model map only (SPEC-037). **Do not** write repo
 subprocess. **Not** doctor-gated (unlike `team` / `orchestration`). Unknown
 remainder after a known `models` verb still must not mutate the model map:
 pass through to the CLI (bad argv → exit 64, no JSON write).
-The same fence appends three `.gitignore` lines when they are absent.
+The same fence appends four `.gitignore` lines when they are absent.
 That ignore update is idempotent. It is not a model-map write.
 
 | Invocation | Maps to |
 |------------|---------|
 | `/setup models` | `write-model.sh list` (read-only; model + effort + the spawn concurrency cap) |
-| `/setup models set <agent> <string>` | `write-model.sh set <agent> <string>` |
+| `/setup models set <agent> <string>` | `write-model.sh set <agent> <string>` (malformed slug → exit 64, no write; unrostered prefix → write + warn; SPEC-037 M37) |
 | `/setup models unset <agent>` | `write-model.sh unset <agent>` |
 | `/setup models set-effort <agent> <token>` | `write-model.sh set-effort <agent> <token>` |
 | `/setup models unset-effort <agent>` | `write-model.sh unset-effort <agent>` |
@@ -612,7 +613,8 @@ RT_GI="$RT_ROOT/.gitignore"
 for RT_ENTRY in \
   ".claude/handoff/" \
   ".claude/retro/" \
-  ".claude/dev-team/models.local.json*"; do
+  ".claude/dev-team/models.local.json*" \
+  ".claude/dev-team/model-prefixes.local.json*"; do
   grep -qF -- "$RT_ENTRY" "$RT_GI" 2>/dev/null || printf '%s\n' "$RT_ENTRY" >> "$RT_GI"
 done
 # Remaining args after `models` pass through unchanged (empty → list). A

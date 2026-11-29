@@ -23,6 +23,8 @@ set -euo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 RESOLVE="$HERE/resolve-model.sh"
+# Model-slug grammar + prefix roster: the ONE seam (SPEC-037 M37, CDT-603).
+SLUG="$HERE/slug-grammar.sh"
 # shellcheck source=../lib/portable.sh
 . "$HERE/../lib/portable.sh"
 
@@ -141,13 +143,14 @@ ensure_runtime_gitignore() {
   for entry in \
     ".claude/handoff/" \
     ".claude/retro/" \
-    ".claude/dev-team/models.local.json*"; do
+    ".claude/dev-team/models.local.json*" \
+    ".claude/dev-team/model-prefixes.local.json*"; do
     grep -qF -- "$entry" "$gi" 2>/dev/null || printf '%s\n' "$entry" >> "$gi"
   done
 }
 
 cmd_list() {
-  local agent model effort cap rc
+  local agent model effort cap rc slug_rc roster
   printf 'local: %s\n' "$MAP"
   # M34: report the merged cap through the resolver CLI (never re-merge here).
   rc=0
@@ -165,13 +168,40 @@ cmd_list() {
     [ -n "$effort" ] || effort="inherited"
     printf '%-14s %-16s %s\n' "$agent" "$model" "$effort"
   done
+  # CDT-603 (SPEC-037 M37): flag mapped slugs whose prefix the roster does not
+  # know, then print the roster so the operator can pick a spawnable string.
+  local slug_rc
+  for agent in $(bash "$HERE/mappable-names.sh" --list); do
+    model=$(bash "$RESOLVE" "$agent") || model=""
+    [ -n "$model" ] || continue
+    slug_rc=0
+    bash "$SLUG" --check "$model" || slug_rc=$?
+    if [ "$slug_rc" -eq 2 ]; then
+      warn "model-map: warn: ${agent} maps to '${model}' — prefix '${model%%/*}' is not in the model-prefix roster"
+    fi
+  done
+  # No tr(1) here: list must survive the reduced PATH (no-jq list test).
+  roster=$(bash "$SLUG" --roster)
+  roster="${roster//$'\n'/ }"
+  printf 'known prefixes: %s\n' "$roster"
 }
 
 cmd_set() {
-  local agent=$1 raw=$2 val
+  local agent=$1 raw=$2 val slug_rc=0
   is_mappable "$agent" || usage
   val=$(trim "$raw")
   [ -n "$val" ] || usage
+  # CDT-603 (SPEC-037 M37): refuse a malformed slug before any write. An
+  # unknown prefix is a warn class — the roster is a baseline; the host is
+  # the real spawn gate — so the write proceeds with a loud stderr warn.
+  bash "$SLUG" --check "$val" || slug_rc=$?
+  if [ "$slug_rc" -eq 1 ]; then
+    warn "model-map: '${val}' is not a valid model slug; write refused"
+    exit 64
+  fi
+  if [ "$slug_rc" -eq 2 ]; then
+    warn "model-map: warn: prefix '${val%%/*}' is not in the model-prefix roster; write allowed — the host may reject it at spawn (extend: .claude/dev-team/model-prefixes.local.json)"
+  fi
   need_jq
   # Atomic read-validate-modify-write under the portable lock (CDT-231; CDT-284): local_ok_to_write's
   # validation and the merge+atomic_write below must run as one critical
