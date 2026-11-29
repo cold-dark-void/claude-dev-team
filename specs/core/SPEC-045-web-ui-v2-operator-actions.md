@@ -173,6 +173,35 @@ endpoints — the one interface (CDT-650 AC6).
   the two new GET verbs are served by the same chiefd process on the same
   loopback port as the existing API; the `loopbackOnly` bind guard is
   unchanged and covers them all (AC6).
+- **M11 — The Needs-you triage home (CDT-674).** The home view leads with
+  a Needs-you inbox: every non-terminal run, ordered by the board's one
+  urgency rank, so halted runs come first. Each row carries the actions
+  the gate table (M4/M5/M6) allows for that run, applied to the board row's
+  own fields; the Resume choice is present only when the run's
+  `resume_supported` cell (M7) is true. The inbox reads no endpoint the
+  board does not already read (AC1).
+- **M12 — The run-detail page (CDT-674).** Picking a run opens a
+  run-detail view that replaces the home view and carries a breadcrumb
+  back. The page carries the action buttons (M4/M5/M6), a strip of four
+  facts — host, model, workflow, last output — the premise, the journal
+  timeline, and the session-output panel with a steer input. The steer
+  input posts the corrections verb for the selected run; the last-output
+  fact is the CDT-671 progress reading from `GET /v1/checks` (AC2).
+- **M13 — Readable session output (CDT-674).** The output panel renders
+  the transcript tail (M7) as readable lines per host: the agent's
+  messages, a tool call as its name and one short argument, a tool result
+  as its status and first line. The per-host readings mirror the
+  hostadapter's decoders (SPEC-044 CDT-690): grok `chat_history` records,
+  claude-code stream-json records, omp session messages. A record no
+  decoder claims renders as plain text; a host outside the closed set
+  passes through untouched. The panel keeps a raw toggle that shows the
+  bytes the host wrote (AC4).
+- **M14 — Themes and phone width (CDT-674).** Both views render in the
+  dark theme (default) and the light theme: a token swap on `body`, chosen
+  by the header toggle, with the operating system's preference as the
+  first reading. The page keeps no theme state on the device — the
+  browser-storage ban of AC9 stands. Neither view scrolls horizontally at
+  a 390 px viewport (AC3).
 
 ## SHOULD
 
@@ -310,6 +339,40 @@ endpoints the UI drives, never a Go call into the Chief.
   Proof: `TestTheUIReadsOnlyTheAPI` (`control-plane/cmd/chiefd/`).  
   Verify: bash control-plane/test.sh
 
+### CDT-674
+
+The design pass (M11–M14). The AC numbers are the ticket's.
+
+- **AC1.** Triage home. The home page lists halted runs first, and each
+  row carries the action choices its state allows; Resume is offered only
+  when the host has `CapResume` (the run row's `resume_supported` cell).
+  Proof: `TestTheHomeLeadsWithTheNeedsYouInbox`
+  (`control-plane/cmd/chiefd/`).  
+  Verify: bash control-plane/test.sh
+- **AC2.** The run-detail page. Clicking a run opens the run-detail view:
+  breadcrumb back, action buttons, the four-facts strip (host, model,
+  workflow, last output), premise and journal, and the session-output
+  panel with a steer input riding the corrections verb. Proof:
+  `TestPickingARunOpensTheRunDetailPage` (`control-plane/cmd/chiefd/`).  
+  Verify: bash control-plane/test.sh
+- **AC3.** Themes and width. Both views render in the dark and light
+  themes, and at 390 px with no horizontal scroll. Proof:
+  `TestThePagesCarryTheDarkAndLightThemes` plus the narrow-viewport pins
+  of `TestTheBoardGroupsRunsByTicketWithAttempts`
+  (`control-plane/cmd/chiefd/`).  
+  Verify: bash control-plane/test.sh
+- **AC4.** Readable session output. The panel shows readable lines per
+  host — agent messages, tool calls (name and short argument), tool
+  results (status and first line) — never raw host JSON in readable mode,
+  and keeps a raw toggle. Proof:
+  `TestTheSessionOutputRendersReadableLinesPerHost`
+  (`control-plane/cmd/chiefd/`).  
+  Verify: bash control-plane/test.sh
+- **AC5.** No API regression. Every CDT-672 proof (route vocabulary,
+  action gating, Advanced section, API-only reads, build identity) passes
+  unchanged. Proof: the full `control-plane/cmd/chiefd/` suite.  
+  Verify: bash control-plane/test.sh
+
 ## Alternatives considered
 
 - **Let the operator resume a `halted:operator_halt` run.** Rejected: the
@@ -353,6 +416,9 @@ with landed proof as the work merges):
   `/v1`-only fetch contract
 - The supervision-gate widening for the operator resume is proved in
   `control-plane/agent/agent_test.go`
+- CDT-674 AC1–AC4: `control-plane/cmd/chiefd/web_test.go` — the shipped
+  bytes of the Needs-you inbox, the run-detail view swap, the per-host
+  transcript decoder and raw toggle, and the theme token swap
 
 ## Version History
 
@@ -361,3 +427,4 @@ with landed proof as the work merges):
 | 2026-11-25 | SPEC-045 created (CDT-672): web UI v2 — the existing-ticket route (kind `ticket`), the stop/resume/retry operator actions, the run detail reads (premise, host, events, bounded output tail), and the design pass. The CDT-650 AC1 and CDT-652 records are amended explicitly by the ticket. |
 | 2026-11-25 | M7 omp transcript layout corrected to the landed probe: `~/.omp/agent/sessions/<cwd-slug>/<ISO-ts>_<session-id>.jsonl` — the session id is the filename suffix, so the glob is `*_<session-id>.jsonl`, `.jsonl`-only (a sibling directory shares the stem). Record P-OMP-C-A, session `01a1ddda-7a27-760e-bd6c-a123b85f0b5e`. |
 | 2026-11-27 | **M1 amended (CDT-677, SPEC-046 M8):** the local-store validation is narrowed. "The item file `$MROOT/.claude/backlog/<id>.md` MUST exist — and MUST refuse an unknown id with a typed error before any run row" now applies only to an id that fails the run-id grammar of M2. A grammar-valid id with no local backlog item passes through: the route composes `/orchestrate <ID>`, writes no store row, and the session fetches the tracker item itself, so chiefd gains no Linear dependency. A local item whose frontmatter carries `linear_id: <ID>` equal to the requested id resolves to that item, keeping the `kind: epic` switch. Amended explicitly per M9, not silently widened; SPEC-046 M8 is the source of the new behavior. |
+| 2026-11-28 | **M11–M14 added (CDT-674):** the web UI v2 design pass — the Needs-you triage home (halted first, per-run allowed actions gated on `resume_supported`), the run-detail page (view swap with breadcrumb, four-facts strip, steer input on the corrections verb), the readable per-host session output mirroring the hostadapter decoders with a raw toggle, and the dark/light token swap with the 390 px single column. No new endpoint: every new surface rides the CDT-672 API. |

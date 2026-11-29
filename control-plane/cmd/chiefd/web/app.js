@@ -48,6 +48,35 @@ function say(who, text) {
   $("thread").scrollTop = $("thread").scrollHeight;
 }
 
+// --- Views and theme (CDT-674 AC2/AC3) ---------------------------------
+// The board and the run detail are two views of one page: picking a run
+// swaps to the run-detail view, and the breadcrumb, Close, and Escape swap
+// back. The theme is dark by default and light by request; the toggle
+// answers this page's lifetime only — the page keeps no state on the
+// device (SPEC-045 AC9 forbids browser storage).
+function showView(view) {
+  document.body.dataset.view = view;
+}
+
+function applyTheme(light) {
+  document.body.classList.toggle("light", light);
+  const btn = $("theme-toggle");
+  btn.textContent = light ? "Dark" : "Light";
+  btn.setAttribute("aria-pressed", String(light));
+}
+
+// fmtAge renders a journaled timestamp as the operator's "how long ago"
+// reading; an absent time renders empty, never a guess.
+function fmtAge(ts) {
+  if (!ts) return "";
+  const t = Date.parse(ts);
+  if (Number.isNaN(t)) return ts;
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s ago`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m ago`;
+}
+
 // stateKey folds a lifecycle state to the one token that owns its color:
 // a named halt (halted:<reason>) is one state, so it takes the halt color
 // and prints its reason as text. Color is never the only signal.
@@ -64,6 +93,9 @@ const TERMINAL_STATES = ["completed", "failed"];
 
 let runs = [];
 let selectedRun = "";
+// progressTS maps a run id to the session's last progress time, read from
+// GET /v1/checks (CDT-671). The detail's Last output fact is the one copy.
+let progressTS = new Map();
 
 const STATE_ORDER = ["halted", "failed", "running", "claimed", "new", "completed"];
 
@@ -81,6 +113,9 @@ async function refreshBoard() {
       getJSON("/v1/queue"), getJSON("/v1/checks"),
     ]);
     runs = runsDoc.runs || [];
+    progressTS = new Map((checksDoc.checks || [])
+      .map((c) => [c.run_id, c.last_progress_ts || ""]));
+    renderInbox(runs);
     renderGroups(runs);
     renderTally(runs);
     renderList($("halts"), haltsDoc.halts || [], haltLine);
@@ -202,6 +237,103 @@ function renderTally(rows) {
   }
 }
 
+// --- The Needs-you inbox (CDT-674 AC1) --------------------------------
+// The home page leads with the runs that need a decision: halted runs
+// first, then the live ones, each row carrying the actions the state gate
+// allows for that run. Resume rides the API's resume_supported cell — the
+// matrix's CapResume verdict — so a host with no resume route shows no
+// Resume choice at all, in the inbox as in the detail header.
+function inboxRows(rows) {
+  const live = rows.filter((r) => stateKey(r.state) !== "completed");
+  return live.sort((a, b) =>
+    (stateRank(stateKey(a.state)) - stateRank(stateKey(b.state)))
+    || String(a.run_id).localeCompare(String(b.run_id)));
+}
+
+// allowedActionsFor folds one run row through the ACTIONS gate: the same
+// table the detail header uses, applied to the board row's own fields.
+function allowedActionsFor(r) {
+  const state = stateKey(r.state);
+  return ACTIONS.filter((a) => a.from.includes(state)
+    && !(a.needsResumeRoute && r.resume_supported !== true));
+}
+
+function inboxKind(r) {
+  const k = stateKey(r.state);
+  if (k === "halted") return r.halt ? `Halted · ${r.halt.reason}` : "Halted";
+  if (k === "failed") return "Failed";
+  if (k === "running") return "Running";
+  if (k === "claimed") return "Claimed";
+  if (k === "new") return r.queue_position ? `Queued #${r.queue_position}` : "New";
+  return r.state || "new";
+}
+
+function inboxRow(r) {
+  const row = el("div", "inbox-row");
+  row.dataset.state = stateKey(r.state);
+
+  const pick = el("button", "inbox-pick");
+  pick.type = "button";
+  pick.dataset.run = r.run_id;
+  pick.appendChild(el("span", "inbox-kind", inboxKind(r)));
+  pick.appendChild(el("span", "inbox-title",
+    `${r.ticket || r.run_id} · attempt ${r.attempt || 1}`));
+  const meta = [r.host || "host?", r.workflow || "workflow?"];
+  if (r.halt) meta.push(`retry ${r.halt.retry_remaining}/${r.halt.retry_budget} left`);
+  pick.appendChild(el("span", "inbox-meta", meta.join(" · ")));
+  row.appendChild(pick);
+
+  row.appendChild(el("span", "inbox-age", fmtAge(r.last_heartbeat_ts) || "—"));
+
+  const acts = el("span", "inbox-actions");
+  for (const a of allowedActionsFor(r)) {
+    const b = el("button", `inbox-act inbox-${a.verb}`,
+      a.verb[0].toUpperCase() + a.verb.slice(1));
+    b.type = "button";
+    b.dataset.run = r.run_id;
+    b.dataset.verb = a.verb;
+    acts.appendChild(b);
+  }
+  row.appendChild(acts);
+  return row;
+}
+
+function renderInbox(rows) {
+  const host = $("inbox-list");
+  host.replaceChildren();
+  const list = inboxRows(rows);
+  const halted = list.filter((r) => stateKey(r.state) === "halted").length;
+  const running = list.filter((r) => ["running", "claimed"].includes(stateKey(r.state))).length;
+  const queued = list.filter((r) => stateKey(r.state) === "new").length;
+  $("inbox-count").textContent = String(halted);
+  $("inbox-note").textContent = list.length
+    ? `then ${running} running · ${queued} queued`
+    : "";
+  if (!list.length) {
+    host.appendChild(el("p", "empty", "Nothing needs you. No run is halted, and none is live."));
+    return;
+  }
+  for (const r of list) host.appendChild(inboxRow(r));
+}
+
+async function postInboxAction(r, action) {
+  const res = await postAction(r.run_id, action);
+  if (!res.ok) {
+    say("chief", `Refused (${res.status}): ${res.data.error || "the Chief gave no reason"}`);
+    return;
+  }
+  if (action.verb === "retry") {
+    say("chief", `Retried ${r.run_id}: run ${res.data.run_id} started.`);
+    await refreshBoard();
+    await openDetail(res.data.run_id);
+    return;
+  }
+  say("chief", action.verb === "stop"
+    ? `Stopped ${r.run_id}: the run is halted:${res.data.halted || "operator_halt"}.`
+    : `Resumed ${r.run_id} in place.`);
+  await refreshBoard();
+}
+
 function haltLine(h) {
   return `${h.run_id}: ${h.reason} — ${h.detail || ""} retry ${h.retry_remaining}/${h.retry_budget}` +
     (h.notified ? " (paged)" : " (not paged)");
@@ -277,7 +409,10 @@ function markSelected() {
 async function openDetail(runID) {
   selectedRun = runID;
   detailRun = null;
+  lastTail = null;
   $("detail").hidden = false;
+  showView("detail");
+  $("detail-crumb").textContent = runID;
   $("detail-run").textContent = runID;
   $("detail-badge").textContent = "—";
   $("detail-badge").dataset.state = "unknown";
@@ -285,11 +420,12 @@ async function openDetail(runID) {
   gateActions(null);
   $("detail-premise").textContent = "reading…";
   $("detail-fields").replaceChildren();
+  $("detail-facts").replaceChildren();
   $("detail-events").replaceChildren();
   $("detail-output").textContent = "";
   $("output-meta").textContent = "";
   markSelected();
-  $("detail").scrollIntoView({ block: "nearest" });
+  window.scrollTo(0, 0);
   await refreshSelected();
   await loadEvents(runID);
   await pollOutput(runID);
@@ -299,8 +435,10 @@ async function openDetail(runID) {
 function closeDetail() {
   selectedRun = "";
   detailRun = null;
+  lastTail = null;
   stopOutputPoll();
   $("detail").hidden = true;
+  showView("board");
   markSelected();
 }
 
@@ -343,7 +481,20 @@ function renderDetail(d) {
   // carries is its premise, printed under its own heading above.
   pair(fields, "Wallclock cap", d.wallclock_cap_s ? `${d.wallclock_cap_s} s` : "");
   pair(fields, "Iteration cap", d.iteration_cap_s ? `${d.iteration_cap_s} stints` : "");
+  renderFacts(d);
   gateActions(d);
+}
+
+// renderFacts draws the four facts the detail page leads with (CDT-674
+// AC2): host, model, workflow, and the session's last output time — the
+// CDT-671 progress reading, never a client-side guess.
+function renderFacts(d) {
+  const facts = $("detail-facts");
+  facts.replaceChildren();
+  pair(facts, "Host", d.host);
+  pair(facts, "Model", d.model);
+  pair(facts, "Workflow", d.workflow);
+  pair(facts, "Last output", fmtAge(progressTS.get(d.run_id) || ""));
 }
 
 function renderEvents(events) {
@@ -375,19 +526,195 @@ async function loadEvents(runID) {
 
 // pollOutput reads the transcript tail the API bounds (lines and bytes);
 // an absent transcript answers with its reason, never an error.
+let lastTail = null;
+let outputRaw = false;
+
 async function pollOutput(runID) {
   try {
     const tail = await getJSON(
       `/v1/runs/${encodeURIComponent(runID)}/output?lines=${OUTPUT_LINES}`);
-    const lines = tail.lines || [];
-    $("detail-output").textContent = lines.join("\n") || tail.reason || "— the tail is empty —";
-    $("output-meta").textContent = tail.source
-      ? `${tail.host}: ${lines.length} lines${tail.truncated ? " (bounded)" : ""}`
-      : tail.reason || "";
+    lastTail = tail;
+    renderOutput(tail);
   } catch (err) {
+    lastTail = null;
     $("detail-output").textContent = `the output tail is unreadable: ${err.message}`;
     $("output-meta").textContent = "";
   }
+}
+
+// renderOutput draws the tail in the mode the Raw toggle names. Readable
+// mode decodes each transcript record per host (CDT-674 AC4); raw mode
+// shows the bytes the host wrote, one record per line.
+function renderOutput(tail) {
+  const out = $("detail-output");
+  const lines = tail.lines || [];
+  out.replaceChildren();
+  if (outputRaw) {
+    out.textContent = lines.join("\n") || tail.reason || "— the tail is empty —";
+  } else if (!lines.length) {
+    out.textContent = tail.reason || "— the tail is empty —";
+  } else {
+    for (const line of lines) {
+      for (const part of decodeTranscript(line, tail.host)) {
+        out.appendChild(el("div", "line " + part.cls, part.text));
+      }
+    }
+  }
+  $("output-meta").textContent = tail.source
+    ? `${tail.host}: ${lines.length} lines${tail.truncated ? " (bounded)" : ""}`
+    : tail.reason || "";
+}
+
+// --- The readable session output (CDT-674 AC4) ------------------------
+// The API's tail is the run's raw host transcript: one JSON record per
+// line, escaped as the host wrote it. Each decoder below turns one record
+// into readable lines — the agent's messages, a tool call as its name and
+// one short argument, a tool result as its status and first line. The
+// readings mirror the hostadapter's per-host decoders (SPEC-044 CDT-690):
+// grok's chat_history records, claude-code's stream-json records, omp's
+// session message records. A record no decoder claims renders as plain
+// text, and a host outside the closed set passes through untouched — the
+// tail is never rewritten, only read.
+
+const ARG_KEYS = ["command", "cmd", "target_file", "file_path", "path",
+  "pattern", "query", "prompt", "description", "purpose", "i"];
+
+function clip(text, max) {
+  const flat = String(text).replace(/\s+/g, " ").trim();
+  return flat.length > max ? flat.slice(0, max) + "…" : flat;
+}
+
+function firstLine(text) {
+  const s = String(text || "");
+  const i = s.indexOf("\n");
+  return (i < 0 ? s : s.slice(0, i)).trim();
+}
+
+// blockText flattens a content value: a string, or the text blocks of a
+// content-block array (claude-code and omp shape a result either way).
+function blockText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    const parts = content
+      .filter((b) => b && b.type === "text" && b.text)
+      .map((b) => b.text);
+    if (parts.length) return parts.join("\n");
+  }
+  return "";
+}
+
+// shortArgs names a tool call by its most meaningful argument: the first
+// string value under a known argument key, then any string value at all.
+function shortArgs(obj) {
+  if (!obj || typeof obj !== "object") return "";
+  for (const key of ARG_KEYS) {
+    const v = obj[key];
+    if (typeof v === "string" && v.trim()) return clip(v, 90);
+  }
+  for (const v of Object.values(obj)) {
+    if (typeof v === "string" && v.trim()) return clip(v, 90);
+  }
+  return "";
+}
+
+// resultStatus reads the tool result's status: an explicit non-zero exit
+// names itself, an error flag names itself, and everything else is ok.
+function resultStatus(content, isError) {
+  if (isError) return "failed";
+  const m = /^\s*exit:\s*(\d+)/.exec(content || "");
+  if (m && m[1] !== "0") return `exit ${m[1]}`;
+  return "ok";
+}
+
+function toolLine(name, args) {
+  const short = shortArgs(args);
+  return { cls: "out-tool", text: short ? `tool: ${name} (${short})` : `tool: ${name}` };
+}
+
+function resultLine(content, isError) {
+  const status = resultStatus(content, isError);
+  return {
+    cls: status === "ok" ? "out-ok" : "out-bad",
+    text: `→ ${status} · ${clip(firstLine(content), 160)}`,
+  };
+}
+
+function decodeTranscript(line, host) {
+  const text = line.trim();
+  if (!text) return [];
+  if (text[0] !== "{") return [{ cls: "out-text", text }];
+  let rec;
+  try {
+    rec = JSON.parse(text);
+  } catch (err) {
+    return [{ cls: "out-text", text: clip(text, 240) }];
+  }
+  if (host === "grok") return decodeGrok(rec);
+  if (host === "claude-code") return decodeClaudeCode(rec);
+  if (host === "omp") return decodeOmp(rec);
+  return [{ cls: "out-text", text }];
+}
+
+function decodeGrok(rec) {
+  if (rec.type === "assistant") {
+    const out = [];
+    if (rec.content && rec.content.trim()) out.push({ cls: "out-msg", text: rec.content.trim() });
+    for (const tc of rec.tool_calls || []) {
+      let args = tc.arguments;
+      if (typeof args === "string") {
+        try { args = JSON.parse(args); } catch (err) { args = null; }
+      }
+      out.push(toolLine(tc.name, args));
+    }
+    return out;
+  }
+  if (rec.type === "tool_result") return [resultLine(blockText(rec.content))];
+  if (rec.type === "user") return [{ cls: "out-user", text: "user: " + clip(firstLine(blockText(rec.content)), 160) }];
+  if (rec.type === "system") return [{ cls: "out-meta", text: "system: " + clip(firstLine(blockText(rec.content)), 160) }];
+  // reasoning and every other record is the host's interior, not the
+  // session's printed line.
+  return [];
+}
+
+function decodeClaudeCode(rec) {
+  if (rec.type !== "assistant" && rec.type !== "user") return [];
+  const msg = rec.message || {};
+  const blocks = Array.isArray(msg.content)
+    ? msg.content : [{ type: "text", text: msg.content }];
+  const out = [];
+  for (const b of blocks) {
+    if (!b) continue;
+    if (b.type === "text" && b.text && b.text.trim()) {
+      out.push(rec.type === "user"
+        ? { cls: "out-user", text: "user: " + clip(b.text.trim(), 240) }
+        : { cls: "out-msg", text: b.text.trim() });
+    } else if (b.type === "tool_use") {
+      out.push(toolLine(b.name, b.input));
+    } else if (b.type === "tool_result") {
+      out.push(resultLine(blockText(b.content), b.is_error));
+    }
+  }
+  return out;
+}
+
+function decodeOmp(rec) {
+  if (rec.type !== "message") return [];
+  const msg = rec.message || {};
+  if (msg.role === "toolResult") return [resultLine(blockText(msg.content), msg.isError)];
+  const blocks = Array.isArray(msg.content)
+    ? msg.content : [{ type: "text", text: msg.content }];
+  const out = [];
+  for (const b of blocks) {
+    if (!b) continue;
+    if (b.type === "text" && b.text && b.text.trim()) {
+      out.push(msg.role === "user"
+        ? { cls: "out-user", text: "user: " + clip(b.text.trim(), 240) }
+        : { cls: "out-msg", text: b.text.trim() });
+    } else if (b.type === "toolCall") {
+      out.push(toolLine(b.name, b.arguments));
+    }
+  }
+  return out;
 }
 
 function startOutputPoll() {
@@ -457,12 +784,19 @@ function hideRefusal() {
   $("detail-refusal").hidden = true;
 }
 
+// postAction posts one operator verb for any run. The detail header's
+// buttons and the inbox's allowed actions share this one call site: the
+// gate table's verb names the endpoint (SPEC-045 AC7, CDT-674 AC1).
+function postAction(runID, action) {
+  return postJSON(`/v1/runs/${encodeURIComponent(runID)}/${action.verb}`, action.body);
+}
+
 async function runAction(action) {
   const runID = selectedRun;
   if (!runID) return;
   hideRefusal();
   say("you", `${action.verb[0].toUpperCase()}${action.verb.slice(1)} ${runID}`);
-  const res = await postJSON(`/v1/runs/${encodeURIComponent(runID)}/${action.verb}`, action.body);
+  const res = await postAction(runID, action);
   // The refusal is the API's verbatim typed message (SPEC-045 AC7).
   if (!res.ok) {
     showRefusal(`Refused (${res.status}): ${res.data.error || "the Chief gave no reason"}`);
@@ -689,6 +1023,23 @@ $("correction-form").addEventListener("submit", async (ev) => {
   $("correction-message").value = "";
 });
 
+// The steer note is the detail page's copy of the same C9 verb: a
+// correction for the selected run, delivered at its next step boundary.
+$("steer-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const message = $("steer-text").value.trim();
+  if (!message || !selectedRun) return;
+  say("you", `Steer ${selectedRun}: ${message}`);
+  const res = await postJSON(`/v1/runs/${encodeURIComponent(selectedRun)}/corrections`,
+    { message });
+  if (!res.ok) {
+    say("chief", `Refused (${res.status}): ${res.data.error || "unknown error"}`);
+    return;
+  }
+  say("chief", `Recorded for ${selectedRun} — ${res.data.delivered}.`);
+  $("steer-text").value = "";
+});
+
 // --- The lifecycle graph -------------------------------------------
 // Drawn from GET /v1/graph — the C3 graph JSON, no second model. The
 // layout is computed here from the order fields; the file carries no
@@ -818,13 +1169,44 @@ $("ticket-groups").addEventListener("click", (ev) => {
 });
 
 $("detail-close").addEventListener("click", closeDetail);
+$("detail-back").addEventListener("click", closeDetail);
 $("graph-run").addEventListener("change", markGraph);
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && !$("detail").hidden) closeDetail();
 });
 
+// The inbox: a row opens the run-detail page, an allowed-action button
+// posts its verb for that row's run without opening the page.
+$("inbox-list").addEventListener("click", async (ev) => {
+  const act = ev.target.closest("button.inbox-act");
+  if (act) {
+    const r = runs.find((x) => x.run_id === act.dataset.run);
+    const action = ACTIONS.find((a) => a.verb === act.dataset.verb);
+    if (r && action) await postInboxAction(r, action);
+    return;
+  }
+  const pick = ev.target.closest("button.inbox-pick");
+  if (pick) await openDetail(pick.dataset.run);
+});
+
+// The Raw toggle flips the session-output panel between the decoded
+// reading and the transcript bytes (CDT-674 AC4).
+$("output-raw").addEventListener("click", () => {
+  outputRaw = !outputRaw;
+  const btn = $("output-raw");
+  btn.textContent = outputRaw ? "Readable" : "Raw";
+  btn.setAttribute("aria-pressed", String(outputRaw));
+  if (lastTail) renderOutput(lastTail);
+});
+
+$("theme-toggle").addEventListener("click", () =>
+  applyTheme(!document.body.classList.contains("light")));
+
 syncRouteForm();
 showModelDefault();
+if (window.matchMedia) {
+  applyTheme(window.matchMedia("(prefers-color-scheme: light)").matches);
+}
 refreshBoard();
 loadGraph();
 loadVersion();

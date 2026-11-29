@@ -488,6 +488,124 @@ func TestTheDetailViewRendersTheComposedCommandAndCaps(t *testing.T) {
 	}
 }
 
+// --- CDT-674: the web UI v2 design pass --------------------------------
+// The Needs-you triage home, the run-detail page, the per-host readable
+// session output, and the dark/light themes (SPEC-044 AC1–AC4). The proofs
+// are the shipped bytes again — the page has no build step and the lane has
+// no JS runtime.
+
+// AC1: the home page leads with the Needs-you inbox — halted runs first,
+// each row carrying the actions its state allows, Resume riding the API's
+// resume_supported cell.
+func TestTheHomeLeadsWithTheNeedsYouInbox(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	mustMatch(t, "index.html", page,
+		regexp.MustCompile(`(?s)<section id="inbox".*?id="inbox-list"`))
+	if strings.Index(page, `id="inbox"`) > strings.Index(page, `id="ticket-groups"`) {
+		t.Error("the Needs-you inbox renders after the run board, not ahead of it")
+	}
+
+	// Halted runs lead: the inbox orders rows by the board's one urgency rank.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function inboxRows\(rows\) \{.*stateRank\(stateKey\(a\.state\)\) - stateRank\(stateKey\(b\.state\)\)`))
+
+	// The row actions are the same gate table the detail header uses, and
+	// Resume rides the run row's resume_supported cell.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function allowedActionsFor\(r\) \{.*a\.from\.includes\(state\).*a\.needsResumeRoute && r\.resume_supported !== true`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`function postInboxAction\(r, action\)`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`\$\("inbox-list"\)\.addEventListener\("click"`))
+}
+
+// AC2: picking a run opens the run-detail page — a view swap with a
+// breadcrumb back, a strip of four facts, and a steer note that rides the
+// corrections verb.
+func TestPickingARunOpensTheRunDetailPage(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	mustMatch(t, "app.js", js, regexp.MustCompile(`function showView\(view\) \{`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)async function openDetail\(runID\) \{.*showView\("detail"\)`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function closeDetail\(\) \{.*showView\("board"\)`))
+	mustMatch(t, "style.css", css,
+		regexp.MustCompile(`body\[data-view="detail"\] #board[^{]*\{[^}]*display: none`))
+	mustMatch(t, "index.html", page, regexp.MustCompile(`<button id="detail-back" type="button">Runs</button>`))
+
+	// The page leads with the four facts; the last-output fact is the
+	// CDT-671 progress reading from /v1/checks, never a client-side guess.
+	mustMatch(t, "index.html", page, regexp.MustCompile(`<dl id="detail-facts"`))
+	for _, fact := range []string{`"Host"`, `"Model"`, `"Workflow"`, `"Last output"`} {
+		if !regexp.MustCompile(`pair\(facts, ` + fact).MatchString(js) {
+			t.Errorf("the facts strip draws no %s fact", fact)
+		}
+	}
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`pair\(facts, "Last output", fmtAge\(progressTS\.get\(d\.run_id\)`))
+
+	// The steer note is the corrections verb of the selected run.
+	mustMatch(t, "index.html", page,
+		regexp.MustCompile(`(?s)<form id="steer-form".*?id="steer-text"`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)\$\("steer-form"\)\.addEventListener\("submit".*?/v1/runs/\$\{encodeURIComponent\(selectedRun\)\}/corrections`))
+}
+
+// AC4: the session-output panel renders readable lines per host — the
+// agent's messages, a tool call as its name and a short argument, a tool
+// result as its status and first line — and keeps a raw toggle.
+func TestTheSessionOutputRendersReadableLinesPerHost(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+
+	mustMatch(t, "app.js", js, regexp.MustCompile(`function decodeTranscript\(line, host\)`))
+	for _, reading := range []string{`host === "grok"`, `host === "claude-code"`, `host === "omp"`} {
+		if !strings.Contains(js, reading) {
+			t.Errorf("the decoder names no reading for %s", reading)
+		}
+	}
+	// The three line kinds the AC names.
+	mustMatch(t, "app.js", js, regexp.MustCompile(`cls: "out-msg"`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`function shortArgs\(obj\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`function firstLine\(text\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`→ \$\{status\}`))
+	if strings.Contains(js, ".innerHTML") {
+		t.Error("the output renderer assigns innerHTML: decoded text must land through textContent")
+	}
+
+	// The raw toggle: the bytes the host wrote stay one button away.
+	mustMatch(t, "index.html", page,
+		regexp.MustCompile(`<button id="output-raw" type="button" aria-pressed="false"`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`outputRaw = !outputRaw`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`(?s)if \(outputRaw\) \{.*lines\.join\("\\n"\)`))
+}
+
+// AC3: both pages carry the dark theme by default and a light theme by
+// request — a token swap on body, the operator system's preference first,
+// and no theme state kept on the device (AC9 keeps browser storage out).
+func TestThePagesCarryTheDarkAndLightThemes(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	mustMatch(t, "index.html", page, regexp.MustCompile(`<button id="theme-toggle"`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`document\.body\.classList\.toggle\("light", light\)`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(`body\.light \{`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`matchMedia\("\(prefers-color-scheme: light\)"\)`))
+
+	// The narrow rules keep the single column at phone width: the facts
+	// strip and the meta grid collapse, the inbox row wraps.
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`(?s)@media \(max-width: 620px\) \{.*\.facts \{ grid-template-columns: repeat\(auto-fit, minmax\(8rem, 1fr\)\); \}`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`(?s)@media \(max-width: 620px\) \{.*\.inbox-pick \{ flex-basis: 100%; \}`))
+}
+
 var (
 	fetchCall  = regexp.MustCompile(`(getJSON|postJSON)\(\s*["\x60]([^"\x60]+)["\x60]`)
 	templateIn = regexp.MustCompile(`\$\{[^}]*\}`)
