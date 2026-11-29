@@ -155,6 +155,22 @@ here.
 
 **Engine passes to the Judge** (plan key `phases.5_judgment.inputs` is the
 authoritative per-run list):
+
+**Finalize-input assembly mandate (CDT-606).** Finalize-input assembly —
+banking investigator outputs, appending the kept-bundle pool, reshaping
+judge verdicts, and the pre-finalize blob check — MUST run through
+`skills/council/assemble-evidence.sh` (subprocess CLI, never `source`):
+`bank --output F --claim cN --out F [--salvage]`, `ndjson-append --pool F
+--bundles F --claim cN`, `blob-copy --bundles F --claim cN --judge F --out F`,
+`verdict-check --bundles F --judge F ...`. Ad-hoc jq/awk assembly of these
+files is banned — the script carries the guarantees the hand-rolled path kept
+breaking: byte-exact `jq -j` blob copy, temp+mv atomic writes, append lines
+validated as objects with the required fields, a write target that resolves
+to a file being read refused (exit 64), and a truncated investigator message
+recovered only through `--salvage` with a stderr notice. Run `verdict-check`
+after the judge wave and before `engine.sh finalize`; exit 1 names the
+per-claim FAIL lines (claim, verdict, blob index) — re-shape from the judge
+output, never hand-edit a blob.
 1. Original claims (the list from Phase 1, not narrative summaries) — **always**
 2. Evidence bundles (all bundles from Phase 2 + optional Phase 3 specialist) — **always**
 3. Prosecutor brief (post-strike) — **only when Phase 4 ran**

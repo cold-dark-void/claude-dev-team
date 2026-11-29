@@ -331,6 +331,15 @@ their Phase-4 pin is always `sonnet`.
 
 ## 4. Verdict interpretation
 
+**Assembly mandate (CDT-606).** Assemble every finalize input through
+`skills/council/assemble-evidence.sh` — banking investigator outputs,
+appending the kept-bundle pool, reshaping judge verdicts to admissible
+byte-exact blobs, and running `verdict-check` before `engine.sh finalize`.
+Ad-hoc jq/awk assembly is banned at this gate; the script owns the
+byte-exact, atomic-write, and append-validation guarantees this recipe's
+finalize inputs depend on (`skills/council/phases-4-5.md` § Phase 5 carries
+the verb contract).
+
 Locate this run's `.finalize-meta.json` sidecar (from the invocation's `Council report:`
 line) and run the verdict mapper on it, passing §2's saved card #1 JSON and §3a's resolved
 tier. One invocation is the normal case, and that one sidecar is the whole input. When the

@@ -85,3 +85,4 @@ control-plane/.docker/
 # Project config local layer: the linear_sync opt-in key (SPEC-009 / CDT-646).
 # Process state — never committed product delivery.
 .claude/dev-team/config.json
+.claude/dev-team/model-prefixes.local.json*
