@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -843,6 +844,30 @@ func probeStatus(t *testing.T, srv *httptest.Server, method, path string) (int, 
 		t.Fatal(err)
 	}
 	return res.StatusCode, string(raw)
+}
+
+// CDT-676 (SPEC-045): the output-tail poll keeps the ~2 s bound T4 shipped.
+// The pin is a range, not an exact value: the const carries the bound and the
+// detail pane's setInterval consumes the const, so a silent drift of the
+// number and a timer that bypasses it both fail.
+func TestTheOutputTailPollStaysBoundedAroundTwoSeconds(t *testing.T) {
+	js := webAsset(t, "app.js")
+	m := regexp.MustCompile(`(?m)^const OUTPUT_POLL_MS = (\d+);$`).FindStringSubmatch(js)
+	if m == nil {
+		t.Fatal("app.js ships no OUTPUT_POLL_MS const: the output-tail poll bound is unpinned")
+	}
+	ms, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatalf("OUTPUT_POLL_MS is not a count of milliseconds: %q", m[1])
+	}
+	if ms < 1500 || ms > 2500 {
+		t.Errorf("OUTPUT_POLL_MS = %d ms: the shipped ~2 s bound has drifted (allowed 1500..2500)", ms)
+	}
+	// The timer consumes the const: a dead const beside a raw millisecond
+	// literal leaves the bound unpinned.
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)setInterval\(async \(\) => \{.*\}, OUTPUT_POLL_MS\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`clearInterval\(outputTimer\)`))
 }
 
 func getStatus(t *testing.T, srv *httptest.Server, path string) (int, string) {

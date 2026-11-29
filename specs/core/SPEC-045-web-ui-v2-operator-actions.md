@@ -373,6 +373,19 @@ The design pass (M11–M14). The AC numbers are the ticket's.
   unchanged. Proof: the full `control-plane/cmd/chiefd/` suite.  
   Verify: bash control-plane/test.sh
 
+### CDT-676
+
+The CDT-672 TL-review follow-up: the output-poll bound gains its assertion.
+
+- **AC1.** The output-tail poll stays bounded. The shipped `app.js` carries
+  `const OUTPUT_POLL_MS = <n>;` with 1500 ≤ n ≤ 2500 — a range check on the
+  ~2 s bound, not a brittle exact value — and the detail pane's
+  `setInterval` consumes the constant (a raw millisecond literal at the
+  timer leaves the bound unpinned). Proof:
+  `TestTheOutputTailPollStaysBoundedAroundTwoSeconds`
+  (`control-plane/cmd/chiefd/`).  
+  Verify: bash control-plane/test.sh
+
 ## Alternatives considered
 
 - **Let the operator resume a `halted:operator_halt` run.** Rejected: the
@@ -419,6 +432,9 @@ with landed proof as the work merges):
 - CDT-674 AC1–AC4: `control-plane/cmd/chiefd/web_test.go` — the shipped
   bytes of the Needs-you inbox, the run-detail view swap, the per-host
   transcript decoder and raw toggle, and the theme token swap
+- CDT-676 AC1: `control-plane/cmd/chiefd/web_test.go` — the shipped
+  `OUTPUT_POLL_MS` const inside its 1500..2500 ms range and the
+  `setInterval` that consumes it
 
 ## Version History
 
@@ -428,3 +444,4 @@ with landed proof as the work merges):
 | 2026-11-25 | M7 omp transcript layout corrected to the landed probe: `~/.omp/agent/sessions/<cwd-slug>/<ISO-ts>_<session-id>.jsonl` — the session id is the filename suffix, so the glob is `*_<session-id>.jsonl`, `.jsonl`-only (a sibling directory shares the stem). Record P-OMP-C-A, session `01a1ddda-7a27-760e-bd6c-a123b85f0b5e`. |
 | 2026-11-27 | **M1 amended (CDT-677, SPEC-046 M8):** the local-store validation is narrowed. "The item file `$MROOT/.claude/backlog/<id>.md` MUST exist — and MUST refuse an unknown id with a typed error before any run row" now applies only to an id that fails the run-id grammar of M2. A grammar-valid id with no local backlog item passes through: the route composes `/orchestrate <ID>`, writes no store row, and the session fetches the tracker item itself, so chiefd gains no Linear dependency. A local item whose frontmatter carries `linear_id: <ID>` equal to the requested id resolves to that item, keeping the `kind: epic` switch. Amended explicitly per M9, not silently widened; SPEC-046 M8 is the source of the new behavior. |
 | 2026-11-28 | **M11–M14 added (CDT-674):** the web UI v2 design pass — the Needs-you triage home (halted first, per-run allowed actions gated on `resume_supported`), the run-detail page (view swap with breadcrumb, four-facts strip, steer input on the corrections verb), the readable per-host session output mirroring the hostadapter decoders with a raw toggle, and the dark/light token swap with the 390 px single column. No new endpoint: every new surface rides the CDT-672 API. |
+| 2026-11-29 | **### CDT-676 AC added:** the output-tail poll's ~2 s bound gains its static proof — `OUTPUT_POLL_MS` stays in the 1500..2500 ms range and the detail pane's `setInterval` consumes the constant (CDT-672 TL review P3 b). |
