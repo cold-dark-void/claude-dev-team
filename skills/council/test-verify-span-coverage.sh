@@ -179,7 +179,7 @@ assert_record() {
 # 1. AC1 — the all-covered fixture exits 0, one summary line, silent stderr
 # =============================================================================
 vsc 0 "1 all-covered fixture (backtick spans, path:N, Case N, AC X)" "$CLAIMS_A" "$BUNDLES_A"
-if [ "$(wc -l < "$VSC_OUT")" = "1" ] && grep -qF 'span-audit: covered' "$VSC_OUT"; then
+if [ "$(wc -l < "$VSC_OUT" | tr -d ' ')" = "1" ] && grep -qF 'span-audit: covered' "$VSC_OUT"; then
   ok "1 covered run prints exactly one summary line"
 else
   fail_msg "1 covered run summary: $(cat "$VSC_OUT")"

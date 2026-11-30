@@ -429,6 +429,12 @@ cp_epoch_from_ts() {
       esac
       fmt='%Y-%m-%dT%H:%M:%S'
       ;;
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9])
+      # Zone-less local wall-clock: the shape cp_unit_start_epoch hands over
+      # after dropping systemd's zone token. Dated as UTC, the manager's own
+      # reading in the CI lane (TZ=UTC).
+      fmt='%Y-%m-%dT%H:%M:%S'
+      ;;
     *) return 1 ;;
   esac
   if date -u -j -f "$fmt" "$base" +%s 2>/dev/null; then
@@ -461,14 +467,17 @@ cp_unit_start_epoch() {
   if date -u -d "$ts" +%s 2>/dev/null; then
     return 0
   fi
-  # The BSD/macOS form takes no zone name, and cp_epoch_from_ts takes the
-  # space-free RFC 3339 shape, so the value goes to it date-less.
+  # The BSD/macOS form takes no zone name, so the trailing zone token (the
+  # space-separated abbreviation systemd appends) is dropped — and only that
+  # token. Stripping everything after the first space also lost the time-of-day,
+  # leaving a bare date cp_epoch_from_ts cannot date, which CDT-670 AC3 reads as
+  # the WARN the Linux lane never shows (CDT-285 host-portability class).
   base="$ts"
   case "$base" in
     *.*) base="${base%%.*}" ;;
   esac
   case "$base" in
-    *' '*) base="${base%% *}" ;;
+    *[[:space:]][A-Za-z]*) base="${base% *}" ;;
   esac
   cp_epoch_from_ts "${base/ /T}"
 }
@@ -794,8 +803,12 @@ cp_row_service_env() {
   fi
   cli=$(cp_service_cli)
   # The CLI name reaches bash as argv, never as code (AGENTS.md: untrusted input
-  # is never code), so the lookup reads the way the service's exec does.
-  if resolved=$(cp_run env "PATH=$pathval" bash -c 'command -v -- "$1"' _ "$cli" 2>/dev/null) && [ -n "$resolved" ]; then
+  # is never code), so the lookup reads the way the service's exec does. The
+  # helper interpreter is named by absolute path (cf. skills/intercom/test.sh:142):
+  # `env` resolves its utility in the NEW PATH, and the stamped service PATH
+  # carries no /bin — on macOS bash lives only there, so a bare
+  # `env PATH=… bash` dies 127 before the lookup runs.
+  if resolved=$(cp_run env "PATH=$pathval" "${BASH:-/bin/bash}" -c 'command -v -- "$1"' _ "$cli" 2>/dev/null) && [ -n "$resolved" ]; then
     record_status "$id" 'controlplane' 'PASS' \
       "the service env carries DEVTEAM_MROOT and PATH=$pathval — the host CLI $cli resolves at $resolved (SPEC-043 M5, CDT-666)" '' || return 0
     return 0

@@ -7,6 +7,40 @@ via skip-if-present when `/release` is given an explicit version — do not inve
 section yourself.
 
 
+### v2.8.2
+
+- **`control-plane` reads the service env the way macOS runs it — the required
+  macOS gate stops failing on rows that were never broken.** The host-CLI probe
+  at `skills/control-plane/setup.sh:798` ran `env "PATH=<stamped>" bash -c …`:
+  `env` resolves its utility in the PATH it has just set, and the unit's stamped
+  PATH (`~/.grok/bin`, `~/.local/bin`, `/usr/local/bin:/usr/bin`) carries no
+  `/bin` — the only place macOS keeps bash. The helper died with 127 before the
+  lookup ran, so the row answered
+  `the host CLI grok does not resolve in the service PATH` on a PATH that
+  resolves it fine, and the AC1 footer read 1 fail. The interpreter is now named
+  by absolute path, so the lookup reads only the stamped PATH. The same footer
+  gap came from `cp_unit_start_epoch` stripping *everything* after the first
+  space of systemd's `Thu 2026-11-26 13:00:58 EST` — the time-of-day with the
+  zone token — leaving a bare date BSD `date` cannot date, so
+  `controlplane.chiefd.currency` degraded PASS→WARN on macOS. It now drops the
+  zone token alone, and `cp_epoch_from_ts` gained the zone-less
+  `YYYY-MM-DDTHH:MM:SS` shape it receives from that hand-off. Linux behaviour is
+  unchanged (GNU `date -d` answers first in both paths).
+- **Line counts compare as numbers, not as padded strings.** BSD `wc -l < f`
+  left-pads its answer, so `[ "$(wc -l < f)" = "1" ]` is false on macOS for a
+  one-line file. That made `skills/council/test-verify-span-coverage.sh` fail
+  the required macOS gate on `1 covered run summary` — the verifier's summary
+  line is intact, the test's comparison was the BSD casualty. Fixed at the six
+  string-compare sites (the same suite plus `skills/advisor/test-class-verify.sh`,
+  `test-classify.sh`, `test-enforce.sh`) with the repo's `| tr -d ' '`
+  convention; the arithmetic contexts (`-eq`, `-le`) need no change.
+- **The `macos` CI job gets a 30-minute ceiling.** The lane runs 17–20 minutes
+  of 169 portable suites, so the 20-minute `timeout-minutes` canceled it
+  mid-sweep on the 2.8.0 and 2.8.1 runs with no suite verdict at all
+  (`smoke.yml:160`). Raised to 30, matching `all-tests`; `tools/ci-workflow-test.sh`
+  G2 pins the new value and its `macos-timeout-10` bite now mutates the real
+  baseline, so a future drop back under the measured run fails the gate.
+
 ### v2.8.1
 
 - **The adapt-stem tempfiles are BSD-`mktemp`-safe — the macOS lane stops

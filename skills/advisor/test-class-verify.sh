@@ -388,7 +388,7 @@ if want_ac; then
     --card-gate plan-approve --card-iteration 3 --card-run-start-epoch "$(date +%s)" >/dev/null 2>&1
   RC=$?
   L=$(ledger CDT-CV5)
-  if [ "$RC" -eq 0 ] && [ "$(wc -l < "$L" 2>/dev/null)" = "1" ]; then
+  if [ "$RC" -eq 0 ] && [ "$(wc -l < "$L" 2>/dev/null | tr -d ' ')" = "1" ]; then
     ok "demotion finalize writes exactly one decision card"
     exhibit "AC5: card -> $(cat "$L")"
   else
@@ -406,7 +406,7 @@ if want_ac; then
   fi
 
   LOG="$ST/runs/cv-demote/d-1/class-verify.jsonl"
-  if [ "$(wc -l < "$LOG" 2>/dev/null)" = "1" ] && jq -e 'select(.class == "class-verify" and .decision == "demote" and .ruling == "not-auth-relevant" and .confidence == 85)' "$LOG" >/dev/null 2>&1; then
+  if [ "$(wc -l < "$LOG" 2>/dev/null | tr -d ' ')" = "1" ] && jq -e 'select(.class == "class-verify" and .decision == "demote" and .ruling == "not-auth-relevant" and .confidence == 85)' "$LOG" >/dev/null 2>&1; then
     ok "ruling logged for precision measurement in runs/<run_id>/class-verify.jsonl: one class-verify row with decision: demote"
     exhibit "AC5: log -> $(cat "$LOG")"
   else

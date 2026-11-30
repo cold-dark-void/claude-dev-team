@@ -206,7 +206,7 @@ cls --kind wave-plan --text "shadow probe $I0" --run-id s1 >/dev/null
 SH="$ST/runs/s1/shadow.jsonl"
 H0=$(printf 'shadow probe %s' "$I0" | sha256sum | cut -d' ' -f1)
 [ $((0x${H0:0:13} % 10)) -eq 0 ] && pass "c3-sha256-first13-modulo-zero" || fail "c3-sha256-first13-modulo-zero: $H0"
-if [ -f "$SH" ] && [ "$(wc -l < "$SH")" = "1" ] \
+if [ -f "$SH" ] && [ "$(wc -l < "$SH" | tr -d ' ')" = "1" ] \
   && [ "$(jq -r '.class' "$SH")" = "miss-sample" ]; then
   pass "c3-miss-sample-row-on-modulo-zero"
   pass "c3-miss-sample-exactly-one-row"

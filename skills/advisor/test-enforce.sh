@@ -238,7 +238,7 @@ if want_ac; then
     bad "fence clear line" "rc=$RC out=$OUT"
   fi
   L=$(ledger CDT-ENF)
-  if [ "$(wc -l < "$L" 2>/dev/null)" = "1" ]; then
+  if [ "$(wc -l < "$L" 2>/dev/null | tr -d ' ')" = "1" ]; then
     ok "the clear writes exactly ONE decision card (no duplicate human/auto card)"
   else
     bad "card count" "$(cat "$L" 2>/dev/null)"
@@ -600,9 +600,9 @@ if want_ac; then
     --card-workflow orchestrate --card-ticket CDT-ENF-D --card-gate plan-approve \
     --card-iteration 2 --card-run-start-epoch "$(date +%s)" >/dev/null 2>&1; RC=$?
   LD=$(ledger CDT-ENF-D)
-  if [ "$RC" -eq 0 ] && [ "$(wc -l < "$LD" 2>/dev/null)" = "1" ] \
+  if [ "$RC" -eq 0 ] && [ "$(wc -l < "$LD" 2>/dev/null | tr -d ' ')" = "1" ] \
     && jq -e 'select(.advisor.trigger == "d" and .decision == "proceed" and .actor == "advisor")' "$LD" >/dev/null 2>&1 \
-    && [ "$(wc -l < "$ST/runs/enf-e1/d-1/class-verify.jsonl" 2>/dev/null)" = "1" ]; then
+    && [ "$(wc -l < "$ST/runs/enf-e1/d-1/class-verify.jsonl" 2>/dev/null | tr -d ' ')" = "1" ]; then
     ok "executed C3 demotion finalize writes the distinct trigger-d card (decision proceed, actor advisor) plus its class-verify.jsonl row"
     exhibit "AC6: demotion card advisor -> $(jq -c '.advisor | {trigger, ruling}' "$LD")"
   else
