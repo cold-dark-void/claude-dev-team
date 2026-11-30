@@ -7,6 +7,31 @@ via skip-if-present when `/release` is given an explicit version — do not inve
 section yourself.
 
 
+### v2.8.3
+
+- **The `control-plane` CI job carries jq — its six chief tests stop failing on
+  a missing interpreter.** The chief's option vocabulary is the plugin's
+  own `skills/autopilot/parse-flags.sh` (SPEC-045 M3: exec'd, never a Go copy),
+  and that parser builds its JSON with `jq`. The digest-pinned G-02 image
+  (`golang:1.27-bookworm`) ships none, so every legal token came back as the
+  parser's exit-64 `jq not found` guard — six `chief` tests red on every push,
+  recorded as a known gap in SPEC-044's validation record. The step now installs
+  `jq` in the container before `go build/vet/test`; the G-02 digest stays pinned.
+  Verified in the pinned image: six green where the same container was red
+  (2026-11-30).
+- **Four chief tests await the journal instead of racing it — the Go lane goes
+  quiet in CI.** `TestRetryStartsANewRunWithTheSameTicket` and
+  `TestRetryCarriesTheOriginalOptionsAndCaps` bare-read the state and caps that
+  ride the retry's `run_started` row, which the start path appends after the
+  claim the route waited on; `TestChecksReportsTheProgressTime` and
+  `TestChecksFlagsNoProgressWhileTheHeartbeatStaysFresh` judged a lease through
+  the 1 s `newEngine` stall window, crossable between seed and scan under package
+  parallelism. Both are the SPEC-044 CDT-669 class with its recorded cures: the
+  bounded-poll await before the read, and the wide stall window pinned in the
+  racing test — never in `newEngine`, the takeover fixtures need its 1 s stale
+  lease. The pinned image went from 2 red of 6 full-package runs to 6 of 6 green;
+  `-count=10` on the four is clean.
+
 ### v2.8.2
 
 - **`control-plane` reads the service env the way macOS runs it — the required

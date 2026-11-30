@@ -388,8 +388,13 @@ func TestRetryStartsANewRunWithTheSameTicket(t *testing.T) {
 	if call.Request.OperatorResume {
 		t.Errorf("a retry start carried the operator-resume switch")
 	}
-	if got := stateName(t, eng, "CDT-710-r2"); got != string(journal.StatusRunning) {
-		t.Errorf("the retried run is %s, want running", got)
+	// The start path appends its run_started row AFTER the claim the route
+	// waited on, so the state read must await the append, not bare-read it
+	// (the SPEC-044 CDT-669 AC1 cure, taken from awaitStartIntents: under
+	// package parallelism the bare read answered `claimed` here).
+	if !waitForState(t, eng, "CDT-710-r2", string(journal.StatusRunning), 5*time.Second) {
+		t.Fatalf("the retried run did not reach running within 5s: last read %s",
+			stateName(t, eng, "CDT-710-r2"))
 	}
 	st, err := eng.RunState(context.Background(), "CDT-710-r2")
 	if err != nil {
@@ -567,6 +572,12 @@ func TestRetryCarriesTheOriginalOptionsAndCaps(t *testing.T) {
 	}
 	// The new attempt's own start row carries the caps again: the journal of a
 	// retried run is faithful, so a takeover of it reads the same values back.
+	// The caps ride the run_started row, which lands after the spawn intent
+	// callFor just read: await the row, then read (CDT-669 AC1).
+	if !waitForState(t, eng, "CDT-677-r2", string(journal.StatusRunning), 5*time.Second) {
+		t.Fatalf("the retried run did not reach running within 5s: last read %s",
+			stateName(t, eng, "CDT-677-r2"))
+	}
 	st, err := eng.RunState(ctx, "CDT-677-r2")
 	if err != nil {
 		t.Fatal(err)
@@ -584,6 +595,10 @@ func TestRetryCarriesTheOriginalOptionsAndCaps(t *testing.T) {
 	if bare.Request.WallclockCapS != 0 || bare.Request.IterationCapS != 0 {
 		t.Errorf("retried caps = %d/%d, want 0/0 for a run that carried none",
 			bare.Request.WallclockCapS, bare.Request.IterationCapS)
+	}
+	if !waitForState(t, eng, res.RunID, string(journal.StatusRunning), 5*time.Second) {
+		t.Fatalf("the retried run did not reach running within 5s: last read %s",
+			stateName(t, eng, res.RunID))
 	}
 	bareState, err := eng.RunState(ctx, res.RunID)
 	if err != nil {

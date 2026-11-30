@@ -209,6 +209,13 @@ jobs:
   # a real process with SIGKILL, builds nothing inside a test, skips nothing,
   # and its output goes only under $TMPDIR. `DEVTEAM_STALL_LIMIT=2` inside the test is
   # what keeps it inside the 10-minute timeout.
+  #
+  # CDT-650 — the chief seam is the plugin's own skills/autopilot/parse-flags.sh
+  # (SPEC-045 M3: the option vocabulary is exec'd, never a Go copy), and that
+  # parser builds its JSON with jq. G-02 ships no jq, so the step installs it
+  # before `go test` — without it the seam answers every legal token with
+  # exit-64 "jq not found" and six chief tests go red (the SPEC-044 validation
+  # record, 2026-11-27).
   control-plane:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -224,4 +231,4 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src/control-plane \
             -e GOCACHE=/tmp/gocache -e GOMODCACHE=/tmp/gomodcache \
             -e GOFLAGS=-buildvcs=false -e DEVTEAM_RUNNER="$DEVTEAM_RUNNER" \
-            "$IMAGE" sh -c 'go build ./... && go vet ./... && go test ./...'
+            "$IMAGE" sh -c 'apt-get update -qq && apt-get install -y -qq jq && go build ./... && go vet ./... && go test ./...'

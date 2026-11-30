@@ -649,7 +649,11 @@ func seedRunningAs(t *testing.T, eng *journal.Engine, runID, owner string) (*run
 // whose runner has no output capture reads as no progress time, never as a
 // guess.
 func TestChecksReportsTheProgressTime(t *testing.T) {
-	eng := newEngine(t)
+	eng := newEngineWideStall(t)
+	// The checks reading judges the lease's own window: newEngine's 1 s limit
+	// can elapse between the seed's heartbeat and the Checks scan under package
+	// parallelism, and the fresh run reads as Stalled (the SPEC-044 CDT-669 AC2
+	// cure — the wide limit belongs in the racing test, never in newEngine).
 	ctx := context.Background()
 	m, token := seedRunningAs(t, eng, "r-progress", "node-agent-1")
 	outTS := journal.FormatTS(time.Now().UTC())
@@ -695,6 +699,9 @@ func TestChecksReportsTheProgressTime(t *testing.T) {
 // the bound, and a run with no progress time at all, are never flagged.
 func TestChecksFlagsNoProgressWhileTheHeartbeatStaysFresh(t *testing.T) {
 	eng := newEngine(t)
+	// The fresh-heartbeat pair must not age out mid-test (CDT-669 AC2): the
+	// 1 s default window is crossable under package parallelism; 600 s is not.
+	t.Setenv("DEVTEAM_STALL_LIMIT", "600")
 	t.Setenv("DEVTEAM_NO_PROGRESS_LIMIT", "2")
 	ctx := context.Background()
 

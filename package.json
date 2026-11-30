@@ -1,6 +1,6 @@
 {
   "name": "claude-dev-team",
-  "version": "2.8.2",
+  "version": "2.8.3",
   "description": "The dev-team plugin as one DeepSeek Harness (DSH) bundle: 43 skills, 22 slash commands and 14 role briefs, plus the DSH host adapter that maps them onto native DSH surfaces.",
   "license": "MIT",
   "type": "module",
