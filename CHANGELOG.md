@@ -7,6 +7,81 @@ via skip-if-present when `/release` is given an explicit version — do not inve
 section yourself.
 
 
+### v2.8.0
+
+- **DeepSeek Harness (dsh) becomes a supported host — one bundle row for the
+  whole surface (cdt-dsh-bundle-wrapper).** The repo is now a dsh bundle in
+  place: `cordis.patch.yml` inserts a single `dev-team` row and
+  `dsh/index.js` registers the surfaces the plugin already ships — 43 skills as
+  the `skill` provider (`user-invocable: false` honoured for the 34 model-only
+  ones), 22 commands as slash commands (dsh has no Markdown command loader, so
+  the brief plus your arguments are injected as one user message), and 14 role
+  briefs as runtime `dev-team-<role>` skills, each served with a
+  `<dev-team-host>` preamble carrying the plugin root, the
+  `CLAUDE_PLUGIN_ROOT` export, the tool map and the model-tier note. Preamble
+  text is prepended in memory only; no plugin file is rewritten.
+  `dsh/index.js` imports `node:` builtins only and the bundle declares no
+  runtime `dependencies`, because ESM resolves bare specifiers from the
+  importer's realpath and a `link:` path install resolves from this repo, which
+  has no `node_modules` — a failed import there is not a clean load skip. The
+  rule is pinned in `dsh/dsh-test.sh`, alongside the manifest contract, adapter
+  source invariants, registration order, and version parity with
+  `.claude-plugin/plugin.json`. Additive and inert for Claude Code and
+  opencode: `install.sh` and `.claude-plugin/marketplace.json` are untouched.
+  Setup, verify, permissions, model tiers and undo live in
+  `docs/runbooks/dsh.md`.
+- **`transcript-parse` learns the dsh session log, so warm `/handoff` mines a
+  dsh session (cdt-dsh-transcript-host).** `HOSTS` becomes
+  `("claude","grok","dsh")` and the new `dsh_normalize.py` turns a
+  `${DSH_HOME:-~/.dsh}/sessions/<projectKey(cwd)>/<sid>/session.v4.jsonl.zstd`
+  log into the Claude-shaped gate feed every downstream gate already reads:
+  `surfaceOp` + `shadowedSeqs` linearization, epoch-ms → ISO, per-line cwd
+  replay, `is_error` from the record's `isError`, the injected `source.kind` as
+  `isMeta`, the complete-frame prefix kept on a torn live tail (with a warning,
+  which is what makes a warm mine work mid-session), and a refusal on an
+  unknown non-`ignorable` type. Locate is **pin-only** on purpose — a dsh bucket
+  is the session workspace and subagent children are siblings inside it, so a
+  newest-mtime fallback mines a teammate's transcript. The writer's
+  `projectKey`/`encodeSegment` path encodings are ported and verified
+  byte-exact against the running writer on 20 adversarial cases, which caught
+  one real divergence: the writer encodes the cwd verbatim, so a trailing slash
+  keeps its trailing dash. `hosts.py encode-project` exposes the encodings. The
+  host needs `zstd` on PATH (no Python binding assumed); its suites skip with
+  77 when it is absent and the adapter names the dependency instead of emitting
+  an empty feed. `/retro` gains no dsh path and stays documented as a gap.
+- **Warm discovery picks up a live dsh session, and the adapt-stem exemption
+  covers every host (cdt-dsh-transcript-host).** `discover-warm.sh` puts
+  `DSH_SESSION_ID` into the ladder: explicit Grok env, then live dsh, then Grok
+  cwd-newest gated by a live Claude *or* dsh env, then Claude — a live Claude
+  env still wins, so Claude Code running inside a dsh terminal mines itself.
+  `write_bridge` resolves the root from the adapted feed because
+  `resolve-root` cannot read a zstd log; without that the bridge silently
+  vanished and `plan-fields` fell back to `host=claude` for a dsh session.
+  Engine parity: `ADAPT_STEMS` in `prepass.sh` and `_gadapt` in
+  `commands/handoff.md` now match every `handoff-<host>-adapt.*` stem, where
+  the Grok-only exemption read a dsh feed as a fork and lost M3f
+  (mutation-tested, `mirror-spine-test.sh` T1.8c).
+- **The host tool map carries a dsh column.** Every gated row gains its dsh
+  name — `team_task_create`/`team_task_update` (a claim is a compare-and-set on
+  `expected_revision`), `send_message`, `ask_user_question`,
+  `schedule_create`/`schedule_edit`, `spawn_teammate` + `list_agents` +
+  `team_task_list` — plus the host-specific trap: a successful send does not
+  mean the peer processed it, a skipped answer is not permission, and
+  `inactive` means "no turn running", not "done". Two rows are honest about
+  absence: batch-synchronous fan-out has no dsh primitive and there is no
+  dsh-side spawn-cap enforcement, so `plan.waves[]` is the whole ceiling there;
+  the `model` spawn param has no per-spawn persona field on dsh, where a Claude
+  tier name is not a model id.
+
+- **`read_args`/`_leaf` wrappers replace the heredoc-in-`$()` reads, and the
+  adapt-stem test is glob-free.** C9-conformant argument reading
+  (`read_args() { cat <<'HANDOFF_ARGS' … }`, then `ARGS=$(read_args)`) and the
+  same shape for the prior-leaf python read clear the bash 3.2 heredoc-in-`$()`
+  misparse; `_gadapt` matches the stem with `[[ … == handoff-*-adapt.* ]]`
+  instead of a `case` glob, which is where the C3 zsh-abort hazard came from —
+  the waiver is gone and `commands/handoff.md` sits back under its 12100 B
+  stub cap.
+
 ### v2.7.2
 
 - **Corrections carry a session id after a chief restart (CDT-695).** A

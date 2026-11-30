@@ -433,6 +433,31 @@ else
   bad "T1.8b skipped — adapted jsonl missing"
 fi
 
+# T1.8c: the adapt-stem contract covers EVERY host adapter, not just Grok.
+# ADAPT_STEMS (prepass.sh) and _gadapt (commands/handoff.md) must both name
+# handoff-grok-adapt. and handoff-dsh-adapt.; a host whose frozen feed stem is
+# missing reads as stem≠sid fork and silently loses M3f on that host.
+if [ -n "${ADAPTED:-}" ] && [ -f "$ADAPTED" ]; then
+  for STEM in handoff-grok-adapt. handoff-dsh-adapt.; do
+    ADAPT_TMP2=$(mktemp "$TMP/${STEM}XXXXXX.jsonl")
+    cp "$ADAPTED" "$ADAPT_TMP2"
+    PLAN_GA2="$WORK/adapt-$STEM.json"
+    if run_prep "$SID_G" "$ADAPT_TMP2" "$PLAN_GA2" && [ -f "$PLAN_GA2" ] \
+       && [ "$(json_get "$PLAN_GA2" spine_origin)" = "mirror" ]; then
+      ok
+    else
+      bad "T1.8c $STEM feed must not read as a fork (spine_origin want mirror)"
+    fi
+    rm -f -- "$ADAPT_TMP2"
+  done
+  grep -qF 'handoff-dsh-adapt.' "$PREPASS" \
+    || bad "T1.8c prepass.sh ADAPT_STEMS does not name the dsh adapt stem"
+  grep -qF 'handoff-*-adapt.' "$ROOT/commands/handoff.md" \
+    || bad "T1.8c commands/handoff.md _gadapt no longer matches every host adapt stem"
+else
+  bad "T1.8c skipped — adapted jsonl missing"
+fi
+
 # ---- T1.9 not-ok: lag / missing / in-progress → JSONL ----
 SID_LAG="00000000-0000-4000-8000-m3flag"
 TR_LAG=$(tr_copy "$SID_LAG" "$FIX/plain.jsonl")

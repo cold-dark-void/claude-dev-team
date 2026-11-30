@@ -1,0 +1,14 @@
+# dev-team → DeepSeek Harness (DSH) bundle patch.
+#
+# One inserted row: the DSH host adapter. It registers the plugin's own
+# surfaces with the host — `skills/` as a skill provider, `commands/` as
+# slash commands, `agents/` as role-brief skills — and prepends the host
+# translation that stands in for the Claude Code assumptions (plugin-root
+# resolution, Task/teammate spawning, model tiers).
+#
+# `name` is relative, so it resolves beside this file inside the installed
+# package for any install layout (packed copy, path install, symlink).
+# See docs/runbooks/dsh.md.
+- insert:
+    - id: dev-team
+      name: ./dsh/index.js

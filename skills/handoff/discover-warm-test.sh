@@ -30,11 +30,19 @@ trap 'rm -rf "$WORK"; hermetic_cleanup' EXIT
 # Isolate env so ambient session vars / live Grok sessions cannot leak.
 unset CLAUDE_CODE_SESSION_ID CLAUDE_SESSION_ID SESSION_ID HANDOFF_SESSION_ID CLAUDE_TRANSCRIPT_PATH TRANSCRIPT_PATH
 unset GROK_SESSION_ID GROK_TRANSCRIPT_PATH GROK_CWD CLAUDE_CWD
+# dsh exports DSH_SESSION_ID into every Bash tool call, so a suite running inside
+# a real dsh session has a live pin that would win the ladder and mine the
+# developer's own session. Clear it; the dsh host is covered by
+# discover-warm-dsh-test.sh with its own fixture root.
+unset DSH_SESSION_ID DSH_TRANSCRIPT_PATH DSH_CWD DSH_ADAPTER DSH_HOME
 unset HANDOFF_BRIDGE HANDOFF_DIR HANDOFF_BRIDGE_MAX_AGE
 export CLAUDE_PROJECTS_DIR="$WORK/projects"
 export GROK_SESSIONS_DIR="$WORK/grok-sessions"
 export GROK_ADAPTER="$ADAPTER"
 mkdir -p "$CLAUDE_PROJECTS_DIR/proj-a" "$CLAUDE_PROJECTS_DIR/proj-b" "$GROK_SESSIONS_DIR"
+# Empty dsh root: a fixture-less host resolves nothing instead of ~/.dsh.
+export DSH_SESSIONS_DIR="$WORK/dsh-sessions"
+mkdir -p "$DSH_SESSIONS_DIR"
 # Disable assemble locate fallback unless a test opts in.
 export DISCOVER_ASSEMBLE="$WORK/no-such-assemble.py"
 

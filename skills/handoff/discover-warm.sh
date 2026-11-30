@@ -27,7 +27,20 @@
 #   3. Newest-mtime chat_history.jsonl under the cwd bucket
 #      (urlencode dir if it exists, else a `.cwd` marker match)
 #      — SKIPPED when live Claude env signal is set (no silent hijack)
-#   4. Grok miss → Claude path
+#   4. Grok explicit miss → dsh (live DSH_SESSION_ID) → Grok cwd-newest (gated)
+#   5. dsh miss → Claude path
+#
+# dsh discovery precedence (the harness running the agent; deep host):
+#   1. DSH_TRANSCRIPT_PATH → a session.v4.jsonl.zstd under the sessions root
+#      (sid = parent dir name = the encoded session id)
+#   2. DSH_SESSION_ID → skills/transcript-parse/hosts.py locate --host dsh
+#   3. HANDOFF_SESSION_ID naming a dsh session dir under the sessions root
+#   4. NO newest-mtime fallback, ever: a dsh bucket is keyed by the session's
+#      workspace and subagent children are sibling dirs inside it, so newest
+#      can only mine a sibling session. Miss → Claude.
+#   Live Claude env (CLAUDE_CODE_SESSION_ID / CLAUDE_SESSION_ID) BEATS the dsh
+#   branch: a Claude Code session running inside a dsh terminal is that session
+#   and its own env names it. Same guard blocks Grok cwd-newest under dsh.
 #
 # Claude session id precedence (when Grok miss):
 #   1. $CLAUDE_CODE_SESSION_ID (non-empty) — the var Claude Code actually exports
@@ -38,6 +51,9 @@
 #   5. Basename stem of $CLAUDE_TRANSCRIPT_PATH / $TRANSCRIPT_PATH when *.jsonl
 #   6. Newest-mtime *.jsonl under encoded project dir for live cwd (Claude bridge)
 #   7. fail — clear diagnostic; never freeform live-context
+#
+# dsh source path: skills/transcript-parse/dsh_normalize.py --mode handoff — the
+# same Claude-shaped temp feed contract as Grok (line 2 of stdout).
 #
 # Claude transcript path precedence:
 #   1. $CLAUDE_TRANSCRIPT_PATH if set and is a regular file
@@ -52,7 +68,7 @@
 #   Bridge path: $HANDOFF_BRIDGE, else $HANDOFF_DIR/.live-session.json,
 #   else resolve-root --transcript → HANDOFF_DIR/.live-session.json
 #   Fields: session_id, transcript_path (SOURCE path — Grok chat_history or
-#   Claude jsonl), updated_at, source, host (grok|claude).
+#   Claude jsonl, dsh v4 log), updated_at, source, host (grok|claude|dsh).
 #
 # Test overrides:
 #   CLAUDE_PROJECTS_DIR   — projects root (default ~/.claude/projects)
@@ -61,6 +77,12 @@
 #   GROK_TRANSCRIPT_PATH  — path to chat_history.jsonl (step 1)
 #   GROK_CWD / CLAUDE_CWD — live cwd for urlencode / Claude enc (default: pwd)
 #   GROK_ADAPTER          — path to grok-to-claude-jsonl.py
+#   DSH_SESSIONS_DIR      — dsh sessions root (default $DSH_HOME/sessions, else
+#                           ~/.dsh/sessions)
+#   DSH_SESSION_ID        — dsh session id (dsh exports it into every Bash call)
+#   DSH_TRANSCRIPT_PATH   — path to session.v4.jsonl.zstd (step 1)
+#   DSH_CWD               — live cwd for the dsh bucket (default: pwd)
+#   DSH_ADAPTER           — path to dsh_normalize.py
 #   DISCOVER_ASSEMBLE     — path to assemble.py for locate fallback
 #   DISCOVER_RESOLVE_ROOT — path to resolve-root.sh for bridge write
 #   HANDOFF_BRIDGE        — explicit bridge file path (read + write)
@@ -75,6 +97,13 @@ set -eu
 
 PROJECTS_DIR="${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"
 GROK_SESSIONS_DIR="${GROK_SESSIONS_DIR:-$HOME/.grok/sessions}"
+if [ -n "${DSH_SESSIONS_DIR:-}" ]; then
+  DSH_SESSIONS_DIR="$DSH_SESSIONS_DIR"
+elif [ -n "${DSH_HOME:-}" ]; then
+  DSH_SESSIONS_DIR="$DSH_HOME/sessions"
+else
+  DSH_SESSIONS_DIR="$HOME/.dsh/sessions"
+fi
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 bridge_path() {
@@ -148,11 +177,17 @@ PY
   esac
 }
 
-# write_bridge <sid> <source_transcript> [host]
+# write_bridge <sid> <source_transcript> [host] [resolve_from]
+# resolve_from: a readable JSONL to derive HANDOFF_DIR from, when the stored
+# source is not (dsh stores a zstd log; resolve-root reads JSONL cwd fields and
+# a dash-encoded Claude bucket name, never a compressed frame). Pass the adapted
+# feed here so the bridge lands in the SAME root the /handoff command resolves
+# from its own --transcript call — plan-fields reads host from that file.
 write_bridge() {
-  local sid="$1" tr="$2" host="${3:-}"
+  local sid="$1" tr="$2" host="${3:-}" resolve_from="${4:-}"
   local bp="" hdir="" root_out="" resolve=""
 
+  [ -n "$resolve_from" ] || resolve_from="$tr"
   if bp=$(bridge_path 2>/dev/null); then
     :
   else
@@ -161,8 +196,8 @@ write_bridge() {
     if [ -z "$resolve" ] && [ -f "$HERE/resolve-root.sh" ]; then
       resolve="$HERE/resolve-root.sh"
     fi
-    if [ -n "$resolve" ] && [ -f "$resolve" ] && [ -f "$tr" ]; then
-      root_out=$(bash "$resolve" --transcript "$tr" 2>/dev/null) || root_out=""
+    if [ -n "$resolve" ] && [ -f "$resolve" ] && [ -f "$resolve_from" ]; then
+      root_out=$(bash "$resolve" --transcript "$resolve_from" 2>/dev/null) || root_out=""
       hdir=$(printf '%s\n' "$root_out" | sed -n '3p')
       if [ -n "$hdir" ]; then
         bp="${hdir%/}/.live-session.json"
@@ -328,8 +363,8 @@ grok_cwd_newest_chat_history() {
   fi
 }
 
-# Resolve Grok source. Prints sid\nsource_path on success; rc 1 on miss.
-resolve_grok() {
+# Resolve Grok source, explicit env only (steps 1–2). Prints sid\npath; rc 1 miss.
+resolve_grok_explicit() {
   local sid="" src="" cand="" base parent
 
   # --- step 1: Grok/session env ---
@@ -386,11 +421,17 @@ resolve_grok() {
     fi
   fi
 
-  # --- step 3: cwd newest Grok chat_history (skip if live Claude env) ---
-  if live_claude_env_blocks_grok_cwd; then
+  return 1
+}
+
+# Resolve Grok by the cwd heuristic (step 3). Gated: a live Claude env OR a live
+# dsh session blocks it — a cwd-newest Grok mine under a live session mines
+# somebody else's transcript.
+resolve_grok_newest() {
+  local sid="" src="" cn_out=""
+  if live_claude_env_blocks_grok_cwd || live_dsh_env; then
     return 1
   fi
-  local cn_out
   if cn_out=$(grok_cwd_newest_chat_history 2>/dev/null); then
     sid=$(printf '%s\n' "$cn_out" | sed -n '1p')
     src=$(printf '%s\n' "$cn_out" | sed -n '2p')
@@ -399,8 +440,198 @@ resolve_grok() {
       return 0
     fi
   fi
+  return 1
+}
+
+# Full Grok ladder (explicit, then gated newest). Kept for callers that want
+# Grok end to end in one call; main() interleaves dsh between the two.
+resolve_grok() {
+  local out
+  if out=$(resolve_grok_explicit 2>/dev/null); then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  resolve_grok_newest
+}
+
+# Emit a resolved Grok pair: guard, adapt, bridge, print. rc 0 = packet ready.
+handle_grok_out() {
+  local pair="$1" sid src tr
+  sid=$(printf '%s\n' "$pair" | sed -n '1p')
+  src=$(printf '%s\n' "$pair" | sed -n '2p')
+  [ -n "$sid" ] && [ -n "$src" ] && [ -f "$src" ] || return 1
+  guard_sid "$sid"
+  tr=$(adapt_grok "$sid" "$src") || exit 1
+  # Bridge stores SOURCE chat_history + host=grok (AC12/AC13).
+  write_bridge "$sid" "$src" "grok" || true
+  printf '%s\n%s\n' "$sid" "$tr"
+}
+
+# Session ids become filename components in packet names.
+guard_sid() {
+  local sid="$1"
+  case "$sid" in
+    *[!A-Za-z0-9._-]*|*..*|*'/'*|*'\'*|'')
+      echo "error: warm /handoff: unsafe session id: $sid" >&2
+      exit 1
+      ;;
+  esac
+}
+
+# True when this shell has a definitive live-dsh signal. dsh exports
+# DSH_SESSION_ID into every Bash tool call, so this is the dsh analog of a live
+# Claude env: it names THIS session, and no cwd heuristic may override it.
+live_dsh_env() {
+  [ -n "${DSH_SESSION_ID:-}" ] && return 0
+  if [ -n "${DSH_TRANSCRIPT_PATH:-}" ] && is_dsh_generation "$DSH_TRANSCRIPT_PATH"; then
+    return 0
+  fi
+  return 1
+}
+
+# True iff path is a regular file named session.v4.jsonl.zstd under the dsh root.
+is_dsh_generation() {
+  local p="$1" base abs root
+  [ -n "$p" ] && [ -f "$p" ] || return 1
+  base=$(basename -- "$p")
+  [ "$base" = "session.v4.jsonl.zstd" ] || return 1
+  abs=$(abs_path "$p")
+  root="$DSH_SESSIONS_DIR"
+  if command -v realpath >/dev/null 2>&1; then
+    root=$(realpath -- "$DSH_SESSIONS_DIR" 2>/dev/null || printf '%s' "$DSH_SESSIONS_DIR")
+  fi
+  root="${root%/}"
+  case "$abs" in
+    "$root"/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Locate a dsh session log by id through the shared seam (hosts.py). Prints an
+# absolute path, or empty. Pin-only — hosts._dsh_locate has no newest fallback,
+# and this function must not add one.
+dsh_find_by_sid() {
+  local sid="$1" cwd="" found="" hosts_py
+  [ -n "$sid" ] || return 0
+  hosts_py="$HERE/../transcript-parse/hosts.py"
+  [ -f "$hosts_py" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  cwd="${DSH_CWD:-}"
+  if [ -z "$cwd" ]; then
+    cwd=$(live_cwd 2>/dev/null || true)
+  fi
+  [ -n "$cwd" ] || cwd="."
+  found=$(python3 "$hosts_py" locate --host dsh --session-id "$sid" \
+    --cwd "$cwd" --sessions-dir "$DSH_SESSIONS_DIR" 2>/dev/null) || return 0
+  [ -n "$found" ] && [ -f "$found" ] || return 0
+  abs_path "$found"
+}
+
+# Resolve dsh source. Prints sid\nsource_path on success; rc 1 on miss.
+# Never newest-mtime (see header). A live Claude env wins: a Claude Code
+# session running in a dsh terminal is that session, and its env names it.
+resolve_dsh() {
+  local sid="" src="" cand=""
+
+  if live_claude_env_blocks_grok_cwd; then
+    return 1
+  fi
+
+  # --- step 1: explicit dsh transcript path ---
+  if [ -n "${DSH_TRANSCRIPT_PATH:-}" ] && is_dsh_generation "$DSH_TRANSCRIPT_PATH"; then
+    src=$(abs_path "$DSH_TRANSCRIPT_PATH")
+    if [ -n "${DSH_SESSION_ID:-}" ]; then
+      sid="$DSH_SESSION_ID"
+    else
+      sid=$(basename -- "$(dirname -- "$src")")
+    fi
+    [ -n "$sid" ] || return 1
+    printf '%s\n%s\n' "$sid" "$src"
+    return 0
+  fi
+
+  # --- step 2: DSH_SESSION_ID, then HANDOFF_SESSION_ID naming a dsh session ---
+  for sid in "${DSH_SESSION_ID:-}" "${HANDOFF_SESSION_ID:-}"; do
+    [ -n "$sid" ] || continue
+    case "$sid" in
+      *[!A-Za-z0-9._-]*|*..*|*'/'*|*'\'*) continue ;;
+    esac
+    cand=$(dsh_find_by_sid "$sid")
+    if [ -n "$cand" ] && [ -f "$cand" ]; then
+      printf '%s\n%s\n' "$sid" "$cand"
+      return 0
+    fi
+  done
 
   return 1
+}
+
+# Adapt a dsh v4 log → Claude-shaped temp file (handoff mode: tool_result out).
+# Prints the adapted path. A live dsh log is by definition mid-write; the
+# adapter keeps the complete-frame prefix, so no freshness gate applies here.
+adapt_dsh() {
+  local sid="$1" src="$2"
+  local adapter cwd out err
+  adapter="${DSH_ADAPTER:-}"
+  if [ -z "$adapter" ] && [ -f "$HERE/../transcript-parse/dsh_normalize.py" ]; then
+    adapter="$HERE/../transcript-parse/dsh_normalize.py"
+  fi
+  if [ -z "$adapter" ] || [ ! -f "$adapter" ]; then
+    echo "error: warm /handoff: dsh adapter not found (set DSH_ADAPTER or ship skills/transcript-parse/dsh_normalize.py)" >&2
+    return 1
+  fi
+  if ! command -v zstd >/dev/null 2>&1; then
+    echo "error: warm /handoff: zstd not found on PATH; required to read a dsh session log" >&2
+    return 1
+  fi
+  cwd="${DSH_CWD:-}"
+  if [ -z "$cwd" ]; then
+    cwd=$(live_cwd 2>/dev/null || true)
+  fi
+  if [ -z "$cwd" ]; then
+    echo "error: warm /handoff: cannot resolve cwd for dsh adapter inject" >&2
+    return 1
+  fi
+  # BSD mktemp rejects a suffix after the X-run: create, then rename.
+  out=$(mktemp "${TMPDIR:-/tmp}/handoff-dsh-adapt.XXXXXX") || {
+    echo "error: warm /handoff: mktemp failed for dsh adapter output" >&2
+    return 1
+  }
+  if ! mv "$out" "$out.jsonl"; then
+    rm -f "$out"
+    echo "error: warm /handoff: mktemp failed for dsh adapter output" >&2
+    return 1
+  fi
+  out="$out.jsonl"
+  err=$(mktemp "${TMPDIR:-/tmp}/handoff-dsh-adapt.XXXXXX") || {
+    rm -f "$out"
+    echo "error: warm /handoff: mktemp failed for dsh adapter stderr" >&2
+    return 1
+  }
+  if ! mv "$err" "$err.err"; then
+    rm -f "$out" "$err"
+    echo "error: warm /handoff: mktemp failed for dsh adapter stderr" >&2
+    return 1
+  fi
+  err="$err.err"
+  # The adapter prints its output path (seam CLI contract); this call site
+  # already passes --out, so that print must not reach our stdout — the caller
+  # reads exactly two lines (sid, feed).
+  if ! python3 "$adapter" --in "$src" --out "$out" --cwd "$cwd" --session-id "$sid" \
+       --mode handoff >/dev/null 2>"$err"; then
+    echo "error: warm /handoff: dsh→Claude adapt failed for session $sid" >&2
+    if [ -s "$err" ]; then
+      cat "$err" >&2
+    fi
+    rm -f "$out" "$err"
+    return 1
+  fi
+  rm -f "$err"
+  if [ ! -f "$out" ]; then
+    echo "error: warm /handoff: dsh adapter produced no output at $out" >&2
+    return 1
+  fi
+  printf '%s' "$out"
 }
 
 # Adapt Grok chat_history → Claude-shaped temp file. Prints adapted path.
@@ -645,50 +876,60 @@ error: warm /handoff could not resolve this session's id
   Grok precedence: GROK_SESSION_ID / GROK_TRANSCRIPT_PATH → CLAUDE_* only if
   path is Grok chat_history.jsonl under sessions root → newest chat_history under
   ${GROK_SESSIONS_DIR:-~/.grok/sessions}/<urlencode(cwd)>/*/ (skipped if live Claude env).
+  dsh precedence: DSH_TRANSCRIPT_PATH (a session.v4.jsonl.zstd under the sessions
+  root) → DSH_SESSION_ID → HANDOFF_SESSION_ID, resolved by
+  skills/transcript-parse/hosts.py locate --host dsh under
+  ${DSH_SESSIONS_DIR:-${DSH_HOME:-~/.dsh}/sessions}; a live Claude env beats it;
+  NO newest-mtime fallback (a dsh bucket also holds sibling subagent sessions).
   Claude precedence: CLAUDE_CODE_SESSION_ID → CLAUDE_SESSION_ID →
   HANDOFF_SESSION_ID → .live-session.json bridge (fresh updated_at) →
   basename stem of CLAUDE_TRANSCRIPT_PATH /
   TRANSCRIPT_PATH (*.jsonl) → newest *.jsonl under encoded project cwd in
   CLAUDE_PROJECTS_DIR.
   Use cold /handoff <uuid> on a disk transcript, or export host session env
-  (GROK_SESSION_ID / CLAUDE_CODE_SESSION_ID / CLAUDE_SESSION_ID / *_TRANSCRIPT_PATH)
+  (GROK_SESSION_ID / DSH_SESSION_ID / CLAUDE_CODE_SESSION_ID / CLAUDE_SESSION_ID /
+  *_TRANSCRIPT_PATH)
   before bare /handoff.
   Do NOT call freeform live-context output a warm STM packet (CDT-85 / AC-16).
 EOF
   exit 1
 }
 
-# ---- main: Grok first (explicit / non-gated), else Claude ----
+# ---- main: Grok explicit → live dsh → Grok cwd-newest (gated) → Claude ----
 
 GROK_OUT=""
-if GROK_OUT=$(resolve_grok 2>/dev/null); then
-  SID=$(printf '%s\n' "$GROK_OUT" | sed -n '1p')
-  GROK_SRC=$(printf '%s\n' "$GROK_OUT" | sed -n '2p')
-  if [ -n "$SID" ] && [ -n "$GROK_SRC" ] && [ -f "$GROK_SRC" ]; then
-    # Charset guard — id becomes a filename component in packet names.
-    case "$SID" in
-      *[!A-Za-z0-9._-]*|*..*|*'/'*|*'\\'*|'')
-        echo "error: warm /handoff: unsafe session id: $SID" >&2
-        exit 1
-        ;;
-    esac
-    TR=$(adapt_grok "$SID" "$GROK_SRC") || exit 1
-    # Bridge stores SOURCE chat_history + host=grok (AC12/AC13).
-    write_bridge "$SID" "$GROK_SRC" "grok" || true
+if GROK_OUT=$(resolve_grok_explicit 2>/dev/null); then
+  if handle_grok_out "$GROK_OUT"; then
+    exit 0
+  fi
+fi
+
+# Live dsh session (the harness running this shell). Pin-only: resolve_dsh names
+# THIS session by id and never mines a sibling subagent session from the bucket.
+DSH_OUT=""
+if DSH_OUT=$(resolve_dsh 2>/dev/null); then
+  SID=$(printf '%s\n' "$DSH_OUT" | sed -n '1p')
+  DSH_SRC=$(printf '%s\n' "$DSH_OUT" | sed -n '2p')
+  if [ -n "$SID" ] && [ -n "$DSH_SRC" ] && [ -f "$DSH_SRC" ]; then
+    guard_sid "$SID"
+    TR=$(adapt_dsh "$SID" "$DSH_SRC") || exit 1
+    # Bridge stores the SOURCE v4 log + host=dsh (AC12/AC13 shape). The root is
+    # derived from the adapted feed, because resolve-root cannot read a zstd log.
+    write_bridge "$SID" "$DSH_SRC" "dsh" "$TR" || true
     printf '%s\n%s\n' "$SID" "$TR"
+    exit 0
+  fi
+fi
+
+if GROK_OUT=$(resolve_grok_newest 2>/dev/null); then
+  if handle_grok_out "$GROK_OUT"; then
     exit 0
   fi
 fi
 
 SID=$(resolve_session_id) || fail_no_session
 
-# Charset guard — id becomes a filename component in packet names.
-case "$SID" in
-  *[!A-Za-z0-9._-]*|*..*|*'/'*|*'\\'*|'')
-    echo "error: warm /handoff: unsafe session id: $SID" >&2
-    exit 1
-    ;;
-esac
+guard_sid "$SID"
 
 TR=$(resolve_transcript "$SID") || {
   echo "error: warm /handoff could not locate transcript JSONL for session $SID" >&2

@@ -8,15 +8,15 @@ One rule: when the host lacks a tool, degrade gracefully. Print the
 would-be action and continue, or halt per the gate's fail mode. Never
 fabricate tool output.
 
-| Tool | Claude Code | omp | Fallback guidance |
-|------|-------------|-----|-------------------|
-| `TaskCreate` / `TaskUpdate` | Native shared task list | `task` / `todo` tools | Use the host task or todo tool. If the host has neither, print the task state change and continue. |
-| `SendMessage` | Peer-to-peer teammate DM and broadcast | Not available | Do not assume an addressable orchestrator. Return work as your final output; the spawn caller reads the return value. |
-| `AskUserQuestion` | Interactive prompt | `ask` tool | If the host has no ask path, print the question and halt per the gate's fail mode. Never self-answer a gate. |
-| `CronCreate` | Durable scheduled task | Not available | Use session-only scheduling or print the would-be cron line. `/ci-watch` documents this degrade (session-only when durable is denied). |
-| Agent teams (`TaskList`, teammates, config) | Native teams | Not available | Spawn via the host subagent mechanism, or run the role inline and mark the result self-verified per the fleet-degradation rule. |
-| Batch-synchronous fleet fan-out (council waves under a Spawn concurrency cap) | Spawn a batch, await every return, then spawn the next batch | Not available | Run the batches one after another in plan order. See "The Spawn concurrency cap fan-out" below; the canonical copy is `skills/council/spawn-contract.md` § Degrade path. |
-| `model` param on a spawn (`Task` / `spawn_subagent`, Workflow `agent()`) | Ignored for a namespaced `dev-team:*` roster spawn — the plugin agent file's frontmatter `model:` sets the model (CDT-641) | Honoured. With no `model`, the spawn inherits the session model | Pass an explicit model at every covered council/workflow spawn (SPEC-042 M2): a map-resolved role uses its Model map value, and its SPEC-003 § Tier-default alias when the map is empty; a tool-less scribe-class role pins `sonnet`. Never omit at a covered site. On a model-attributed reject, retry once with the sibling alias, never with `model` omitted (SPEC-042 M4). |
+| Tool | Claude Code | omp | dsh (DeepSeek Harness) | Fallback guidance |
+|------|-------------|-----|------------------------|-------------------|
+| `TaskCreate` / `TaskUpdate` | Native shared task list | `task` / `todo` tools | `team_task_create` / `team_task_update` (shared board, compare-and-set on `expected_revision`); `todo_write` for a local plan | Use the host task or todo tool. If the host has neither, print the task state change and continue. On dsh a claim is a CAS: read the current `revision` first (`team_task_get`), a stale revision changes nothing. |
+| `SendMessage` | Peer-to-peer teammate DM and broadcast | Not available | `send_message` (named teammate targets, including `lead`) | Do not assume an addressable orchestrator. Return work as your final output; the spawn caller reads the return value. A successful send does not mean the peer has processed it. |
+| `AskUserQuestion` | Interactive prompt | `ask` tool | `ask_user_question` | If the host has no ask path, print the question and halt per the gate's fail mode. Never self-answer a gate. A skipped answer is not permission: continue without it and do not ask again. |
+| `CronCreate` | Durable scheduled task | Not available | `schedule_create` / `schedule_edit` (RFC 5545 subset; delivery resumes after downtime, latest missed occurrence only) | Use session-only scheduling or print the would-be cron line. `/ci-watch` documents this degrade (session-only when durable is denied). Create schedules only on explicit user request. |
+| Agent teams (`TaskList`, teammates, config) | Native teams | Not available | `spawn_teammate` + `list_agents` + `team_task_list`; `subagent` for one-shot delegation | Spawn via the host subagent mechanism, or run the role inline and mark the result self-verified per the fleet-degradation rule. `inactive` on dsh means "no turn running", not "done" — re-list, never infer completion from it. |
+| Batch-synchronous fleet fan-out (council waves under a Spawn concurrency cap) | Spawn a batch, await every return, then spawn the next batch | Not available | Not available — `subagent` / `spawn_teammate` start one child per call, with no batch-await primitive | Run the batches one after another in plan order. See "The Spawn concurrency cap fan-out" below; the canonical copy is `skills/council/spawn-contract.md` § Degrade path. |
+| `model` param on a spawn (`Task` / `spawn_subagent`, Workflow `agent()`) | Ignored for a namespaced `dev-team:*` roster spawn — the plugin agent file's frontmatter `model:` sets the model (CDT-641) | Honoured. With no `model`, the spawn inherits the session model | No per-spawn persona field: the role rides as a brief pasted into the child prompt, and a Claude tier name is not a dsh model id. Pass a real dsh model id, or omit and inherit the session model | Pass an explicit model at every covered council/workflow spawn (SPEC-042 M2): a map-resolved role uses its Model map value, and its SPEC-003 § Tier-default alias when the map is empty; a tool-less scribe-class role pins `sonnet`. Never omit at a covered site. On a model-attributed reject, retry once with the sibling alias, never with `model` omitted (SPEC-042 M4). On dsh the tier alias is a Claude name — substitute the dsh model id from the Model map (see the runbook § Model tiers). |
 
 ## The model param on a spawn
 
@@ -29,6 +29,10 @@ The pin in the row above bites only where the host honours the param
   SPEC-042 M7 parity guard holds trivially on this host.
 - Grok host: the param is live, and a spawn with no `model` inherits the
   session model. Every covered council/workflow spawn needs the explicit pin.
+- dsh: dsh takes a model id, not a tier, and has no per-spawn persona field —
+  `agents/*.md` frontmatter `model:` is carried on the served brief as
+  informational `claudeModelTier` only. Pass a dsh model id where a workflow
+  asks for a tier, or omit it and let the child inherit the session model.
 
 Keep the pin on both hosts. Do not add a host probe for model validity; the
 single sibling-alias retry is the whole check (SPEC-042 M4).
@@ -65,6 +69,9 @@ return, then run batch k+1.
   plan-side fix. The config half runs beside it: `[subagents]` in
   `~/.grok/config.toml` sets `max_concurrent = 3` with
   `limit_behavior = "queue"`.
+- **dsh: no host-side enforcement.** dsh runs no Claude Code hooks, so the
+  Grok tripwire has no dsh counterpart; `waves[]` is the only ceiling in play
+  and the plan-side rule is the whole contract on this host.
 
 SPEC-013 § Spawn concurrency cap owns the normative text for these points.
 This map carries the per-host note only.
@@ -76,5 +83,7 @@ This map carries the per-host note only.
   model-pin fence (SPEC-042) depends on how each host treats it.
 - The batch-synchronous fan-out is in scope for the same reason: the Spawn
   concurrency cap (SPEC-013) depends on how each host runs a batch of spawns.
-- Host-specific setup lives in the host runbook: [oh-my-pi (omp)](runbooks/omp.md).
+- Host-specific setup lives in the host runbook: [oh-my-pi (omp)](runbooks/omp.md),
+  [DeepSeek Harness (dsh)](runbooks/dsh.md) — the dsh runbook also covers where
+  that host keeps its session log, which `skills/transcript-parse` reads.
 - Claude Code needs no fallback; every tool above is native there.

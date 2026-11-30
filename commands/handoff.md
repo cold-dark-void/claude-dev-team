@@ -158,7 +158,7 @@ export PRIOR_EVENTS_FILE
 [ -n "$PRIOR_EVENTS_FILE" ] && export FINALIZE_PRIOR_EVENTS="$PRIOR_EVENTS_FILE" || unset FINALIZE_PRIOR_EVENTS 2>/dev/null || true
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/handoff.XXXXXX") \
   || { echo "handoff error: mktemp -d failed for WORK_DIR"; exit 1; }
-_gadapt() { _bn=${1##*/}; [ "${_bn#handoff-grok-adapt.}" != "$_bn" ]; }
+_gadapt() { _bn=${1##*/}; [[ "$_bn" == handoff-*-adapt.* ]]; }
 drop_wd() { rm -rf -- "$WORK_DIR"; _gadapt "${TRANSCRIPT:-}" && rm -f -- "$TRANSCRIPT"; }
 if _gadapt "${TRANSCRIPT:-}"; then
   _gbn=${TRANSCRIPT##*/}

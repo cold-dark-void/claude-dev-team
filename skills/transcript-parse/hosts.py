@@ -38,9 +38,10 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import assemble  # noqa: E402  — sibling module, not a package
+import dsh_normalize  # noqa: E402  — sibling module (dsh host)
 import grok_normalize  # noqa: E402  — sibling module (CDT-156 T3)
 
-HOSTS = ("claude", "grok")
+HOSTS = ("claude", "grok", "dsh")
 MODES = ("scoring", "handoff")
 
 # Default Claude projects root (overridable via locate sessions_dir=).
@@ -49,6 +50,10 @@ DEFAULT_CLAUDE_PROJECTS_DIR = assemble.PROJECTS_DIR
 # Default Grok sessions root when GROK_SESSIONS_DIR unset (resolved at call time).
 DEFAULT_GROK_SESSIONS_DIR = os.path.expanduser("~/.grok/sessions")
 CHAT_HISTORY_BASENAME = "chat_history.jsonl"
+
+# Default dsh session root when DSH_SESSIONS_DIR / DSH_HOME are unset.
+DEFAULT_DSH_SESSIONS_DIR = os.path.expanduser("~/.dsh/sessions")
+DSH_GENERATION_BASENAME = dsh_normalize.GENERATION
 
 
 def _warn(msg: str) -> None:
@@ -357,14 +362,195 @@ def _grok_normalize(
     )
 
 
+def dsh_sessions_root(*, sessions_dir: Optional[str] = None) -> str:
+    """Resolve dsh session root: sessions_dir= > DSH_SESSIONS_DIR > $DSH_HOME/sessions.
+
+    Symmetric to grok_sessions_root: DSH_HOME is the harness's own home, so the
+    sessions root is one below it (`dsh-session-persistence-jsonl`).
+    """
+    if sessions_dir is not None:
+        return os.path.abspath(os.path.expanduser(sessions_dir))
+    env = os.environ.get("DSH_SESSIONS_DIR")
+    if env:
+        return os.path.abspath(os.path.expanduser(env))
+    home = os.environ.get("DSH_HOME")
+    if home:
+        return os.path.join(os.path.abspath(os.path.expanduser(home)), "sessions")
+    return os.path.abspath(DEFAULT_DSH_SESSIONS_DIR)
+
+
+def _utf16_units(text: str) -> "list[str]":
+    """UTF-16 code units of `text`, matching JS string indexing (charCodeAt)."""
+    raw = text.encode("utf-16-le", "surrogatepass")
+    return [raw[i:i + 2].decode("utf-16-le", "surrogatepass")
+            for i in range(0, len(raw), 2)]
+
+
+def _dsh_escape_unit(unit: str) -> str:
+    return "~" + format(ord(unit), "04X")
+
+
+def _dsh_unit_is_safe(unit: str) -> bool:
+    return unit != "~" and len(unit) == 1 and _DSH_SAFE_RE.match(unit) is not None
+
+
+_DSH_SAFE_RE = re.compile(r"[A-Za-z0-9._-]")
+
+
+def dsh_encode_segment(raw: str) -> str:
+    """dsh session-id → one safe path segment (port of `encodeSegment`).
+
+    Safe code units stay literal; every other unit, including `~`, becomes
+    `~XXXX` over UTF-16 code units, so lone surrogates survive.
+    """
+    if raw == "":
+        raise ValueError("cannot encode an empty path segment")
+    if raw == ".":
+        return "~002E"
+    if raw == "..":
+        return "~002E~002E"
+    out = []
+    for unit in _utf16_units(raw):
+        out.append(unit if _dsh_unit_is_safe(unit) else _dsh_escape_unit(unit))
+    return "".join(out)
+
+
+def dsh_encode_cwd(cwd: str) -> str:
+    """dsh project-directory key (port of `projectKey`): the dsh bucket name.
+
+    `/`, `\\`, `:` become `-` with separator runs collapsing to one `-`; safe
+    units (dots and hyphens included) stay literal; anything else is `~XXXX`.
+    Leading `-` runs are stripped, empty becomes `root`, the key is bounded to
+    251 and wrapped in `--…--`. Separator folding and truncation are lossy in
+    the writer, so decode the cwd from the log header, never from the name.
+
+    The writer encodes the recorded cwd **verbatim** — it does not normalize —
+    so neither do we: a trailing slash yields a trailing `-`. Pass an absolute
+    path; the harness records `process.cwd()`, which is always absolute.
+    """
+    if cwd == "":
+        raise ValueError("cannot encode an empty project path")
+    readable = []
+    separator_run = False
+    for unit in _utf16_units(cwd):
+        if unit in ("/", "\\", ":"):
+            if not separator_run:
+                readable.append("-")
+            separator_run = True
+        elif _dsh_unit_is_safe(unit):
+            readable.append(unit)
+            separator_run = False
+        else:
+            readable.append(_dsh_escape_unit(unit))
+            separator_run = False
+    key = "".join(readable).lstrip("-")
+    return "--%s--" % (key[:251] if key else "root")
+
+
+def dsh_project_dir(cwd: str, *, sessions_dir: Optional[str] = None) -> str:
+    """The dsh bucket for a project: <root>/<projectKey(cwd)>."""
+    return os.path.join(dsh_sessions_root(sessions_dir=sessions_dir), dsh_encode_cwd(cwd))
+
+
+def is_dsh_generation(path: str, *, sessions_dir: Optional[str] = None) -> bool:
+    """True when `path` is a dsh generation log under the resolved sessions root."""
+    if not path:
+        return False
+    abs_p = os.path.abspath(os.path.expanduser(path))
+    if os.path.basename(abs_p) != DSH_GENERATION_BASENAME:
+        return False
+    root = dsh_sessions_root(sessions_dir=sessions_dir)
+    return os.path.commonpath([root, abs_p]) == root
+
+
+def _dsh_env_transcript_path(
+    session_id: Optional[str],
+    *,
+    sessions_dir: Optional[str] = None,
+) -> Optional[str]:
+    """Honor DSH_TRANSCRIPT_PATH when under the sessions root, named for the id."""
+    env_path = os.environ.get("DSH_TRANSCRIPT_PATH")
+    if not env_path:
+        return None
+    if not is_dsh_generation(env_path, sessions_dir=sessions_dir):
+        return None
+    abs_p = os.path.abspath(env_path)
+    if session_id:
+        parent = os.path.basename(os.path.dirname(abs_p))
+        if parent != dsh_encode_segment(session_id):
+            return None
+    return abs_p
+
+
+def _dsh_locate(
+    session_id: Optional[str],
+    cwd: str,
+    *,
+    sessions_dir: Optional[str] = None,
+) -> Optional[str]:
+    """dsh locate: DSH_TRANSCRIPT_PATH pin, else by-id. Never newest-mtime.
+
+    Pin-only by design. The bucket is the session's *workspace* and subagent
+    children are sibling directories in it, so newest-mtime in a bucket can
+    silently mine a sibling session — warm self-mine must name its own id.
+
+    A named id is first sought in the bucket for `cwd`, then by exact segment
+    name across the root's project buckets: the agent's shell cwd drifts away
+    from the session workspace (`cd` into a subdir), and the id is a uuid, so
+    an exact-name match is unambiguous where a cwd-derived guess is not.
+    """
+    pinned = _dsh_env_transcript_path(session_id, sessions_dir=sessions_dir)
+    if pinned is not None:
+        return pinned
+    if not session_id:
+        return None
+    if session_id in (".", "..") or os.sep in session_id:
+        return None
+    if os.altsep and os.altsep in session_id:
+        return None
+    segment = dsh_encode_segment(session_id)
+    root = dsh_sessions_root(sessions_dir=sessions_dir)
+    path = os.path.join(dsh_project_dir(cwd, sessions_dir=sessions_dir),
+                        segment, DSH_GENERATION_BASENAME)
+    if os.path.isfile(path):
+        return os.path.abspath(path)
+    try:
+        buckets = sorted(os.listdir(root))
+    except OSError:
+        return None
+    for bucket in buckets:
+        path = os.path.join(root, bucket, segment, DSH_GENERATION_BASENAME)
+        if os.path.isfile(path):
+            return os.path.abspath(path)
+    return None
+
+
+def _dsh_normalize(
+    source_path: str,
+    *,
+    cwd: str,
+    session_id: str,
+    mode: str,
+) -> str:
+    """dsh v4 log → Claude-shaped feed via dsh_normalize (TMPDIR unless out set)."""
+    return dsh_normalize.normalize_to_file(
+        source_path,
+        cwd=cwd,
+        session_id=session_id,
+        mode=mode,
+    )
+
+
 # Dispatch tables — T2/T3 replace stub callables in place or extend maps.
 _LOCATORS: dict[str, Callable[..., Optional[str]]] = {
     "claude": _claude_locate,
     "grok": _grok_locate,
+    "dsh": _dsh_locate,
 }
 _NORMALIZERS: dict[str, Callable[..., str]] = {
     "claude": _claude_normalize,
     "grok": _grok_normalize,
+    "dsh": _dsh_normalize,
 }
 
 
@@ -377,10 +563,12 @@ def locate(
 ) -> Optional[str]:
     """Return absolute source transcript path for host, or None if missing.
 
-    host: "claude" | "grok"
+    host: "claude" | "grok" | "dsh"
     session_id: explicit session uuid, or None for newest under host root
+                (dsh has no newest fallback — it returns None without an id)
     cwd: project directory used for host bucket encoding
-    sessions_dir: optional override root (Claude: projects dir; Grok: sessions dir)
+    sessions_dir: optional override root (Claude: projects dir; Grok: sessions
+                  dir; dsh: sessions root, else $DSH_HOME/sessions)
     """
     h = _require_host(host)
     if not cwd:
@@ -402,6 +590,8 @@ def normalize(
     Claude scoring/handoff: identity (source_path).
     Grok scoring: tool_result kept + name map + exit:N is_error (TMPDIR path).
     Grok handoff: skip tool_result (CDT-92 parity; T8 may wrap handoff script).
+    dsh scoring: zstd-decode, surfaceOp linearize, is_error from isError.
+    dsh handoff: skip tool_result (same CDT-92 spine parity).
     """
     h = _require_host(host)
     m = _require_mode(mode)
@@ -442,7 +632,14 @@ def _cmd_locate(args: argparse.Namespace) -> int:
 
 
 def _cmd_encode_project(args: argparse.Namespace) -> int:
-    sys.stdout.write(dash_encode_cwd(args.cwd))
+    """Print the host project-dir/bucket name for --cwd (default: Claude)."""
+    host = getattr(args, "host", "claude") or "claude"
+    if host == "dsh":
+        sys.stdout.write(dsh_encode_cwd(args.cwd))
+    elif host == "grok":
+        sys.stdout.write(urlencode_cwd(args.cwd))
+    else:
+        sys.stdout.write(dash_encode_cwd(args.cwd))
     return 0
 
 
@@ -480,7 +677,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--host",
         required=True,
         choices=list(HOSTS),
-        help="Host adapter (claude|grok)",
+        help="Host adapter (claude|grok|dsh)",
     )
     loc.add_argument(
         "--session-id",
@@ -501,9 +698,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
     enc = sub.add_parser(
         "encode-project",
-        help="Print the Claude project-dir name for --cwd",
+        help="Print the host project-dir/bucket name for --cwd (claude default)",
     )
     enc.add_argument("--cwd", required=True, help="Project directory to encode")
+    enc.add_argument(
+        "--host",
+        default="claude",
+        choices=list(HOSTS),
+        help="Encoding family (claude|grok|dsh). Defaults to claude.",
+    )
     enc.set_defaults(func=_cmd_encode_project)
 
     norm = sub.add_parser(
@@ -514,7 +717,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--host",
         required=True,
         choices=list(HOSTS),
-        help="Host adapter (claude|grok)",
+        help="Host adapter (claude|grok|dsh)",
     )
     norm.add_argument(
         "--source",

@@ -1441,12 +1441,20 @@ def _mirror_store_root():
     return os.path.join(os.path.expanduser("~"), ".claude", "transcript")
 
 
+# discover-warm writes a frozen host-adapted feed into TMPDIR, so its stem is
+# not the session uuid and must not read as a fork. Every host adapter uses
+# handoff-<host>-adapt.* — keep this list in step with discover-warm.sh
+# (adapt_grok, adapt_dsh) and _gadapt in commands/handoff.md.
+ADAPT_STEMS = ("handoff-grok-adapt.", "handoff-dsh-adapt.")
+
+
 def _mirror_fork_force_jsonl():
     """OQ-F: forkedFrom.sessionId / meta ^parent: / canonical stem ≠ sid.
 
-    discover-warm adapt_grok writes mktemp handoff-grok-adapt.XXXXXX.jsonl
-    (frozen). That stem is not a fork — skip the inequality so Grok warm
-    can still hit M3f. other-stem.jsonl (T1.6) still forces JSONL.
+    discover-warm adapt_grok / adapt_dsh write mktemp
+    handoff-grok-adapt.XXXXXX.jsonl / handoff-dsh-adapt.XXXXXX.jsonl (frozen).
+    That stem is not a fork — skip the inequality so a host-adapted warm
+    capture can still hit M3f. other-stem.jsonl (T1.6) still forces JSONL.
     """
     for rec in records:
         ff = rec["obj"].get("forkedFrom")
@@ -1455,7 +1463,7 @@ def _mirror_fork_force_jsonl():
             if isinstance(sid, str) and sid.strip():
                 return True
     stem = os.path.splitext(os.path.basename(CANONICAL))[0]
-    if stem != UUID and not stem.startswith("handoff-grok-adapt."):
+    if stem != UUID and not stem.startswith(ADAPT_STEMS):
         return True
     meta_path = os.path.join(_mirror_store_root(), UUID, "meta")
     try:

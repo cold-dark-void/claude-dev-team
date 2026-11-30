@@ -401,7 +401,7 @@ Bare warm: **omit `model`** so the miner inherits the session model. MUST NOT fo
 | `balanced` | `sonnet` | `balanced` (identity) |
 | `max` | inherit (omit `model`) | inherit (omit `model`) |
 
-Resolve exact-lowercase `fast|balanced|max` at spawn. Host from `.live-session.json` `host: grok|claude`; missing/unknown/cold → claude. `max` = inherit (omit `model`). Passthrough any other non-empty alias. Host reject → fail-soft inherit. Never dated IDs (`spark-llama`, `grok-4.x`, dated Claude).
+Resolve exact-lowercase `fast|balanced|max` at spawn. Host from `.live-session.json` `host: grok|claude|dsh`; missing/unknown/cold → claude. `max` = inherit (omit `model`). Passthrough any other non-empty alias. Host reject → fail-soft inherit. Never dated IDs (`spark-llama`, `grok-4.x`, dated Claude).
 
 > ⚠ **REAL-DATA FINDING:** `thinking` blocks in real transcripts are frequently
 > **signature-only / encrypted — no plaintext**. The spine KEEPS thinking blocks,
@@ -747,7 +747,7 @@ prepass.sh finalize --uuid <u> --events <dir|file> \
   (skipped on light) · `--light` → `light: true` meta + exact honesty line.
 
 - **Packet headers (fixed order):** `## State now` → `## Through-line` → `## appendix`
-- **Mode header (M10b / CDT-85):** packet meta includes `mode: cold|warm` + `session: <id>` when finalize passes `--mode` (always for prepass finalize). Warm discovery writes `.live-session.json` bridge (`host: grok|claude`); missing session id fails honestly (no freeform dual path).
+- **Mode header (M10b / CDT-85):** packet meta includes `mode: cold|warm` + `session: <id>` when finalize passes `--mode` (always for prepass finalize). Warm discovery writes `.live-session.json` bridge (`host: grok|claude|dsh`); missing session id fails honestly (no freeform dual path).
 - **Light markers (M10c / CDT-91):** `mode: warm` + `light: true` (header + footer);
   honesty exact: `light preset: reduced-cost mine, no annotation; not AC-16-scored.`
 - **Filename (M11):** `<target-MROOT>/.claude/handoff/<YYYYMMDD-HHmm>-<session-id>-<slug>.md`
@@ -761,12 +761,16 @@ prepass.sh finalize --uuid <u> --events <dir|file> \
 - **Cold (M7):** write full packet file; print State now + Through-line; cite path
   for appendix (path MUST equal write path).
 - **Warm (M10 / CDT-92):** file-only under target `.claude/handoff/`; no primary core
-  print. Dual-host via `skills/handoff/discover-warm.sh` (explicit Grok env wins;
-  Grok cwd-newest over stale Claude bridge; live Claude env beats Grok cwd
-  heuristic; else Claude; fail hard if neither) + `--allow-in-progress`. Grok
-  stdout line 2 is Claude-shaped adapted JSONL (prepare-ready); env:
-  `GROK_SESSION_ID`, `GROK_TRANSCRIPT_PATH`, `GROK_SESSIONS_DIR`, `GROK_CWD`.
-  The parse fence stays thin (no host branch).
+  print. Multi-host via `skills/handoff/discover-warm.sh` (explicit Grok env wins;
+  live `DSH_SESSION_ID` next; Grok cwd-newest over stale Claude bridge; live
+  Claude env beats the Grok and dsh cwd heuristics; else Claude; fail hard if
+  none) + `--allow-in-progress`. Grok and dsh stdout line 2 is Claude-shaped
+  adapted JSONL (prepare-ready); env: `GROK_SESSION_ID`, `GROK_TRANSCRIPT_PATH`,
+  `GROK_SESSIONS_DIR`, `GROK_CWD`, `DSH_SESSION_ID`, `DSH_TRANSCRIPT_PATH`,
+  `DSH_SESSIONS_DIR`, `DSH_CWD`. A dsh source is the zstd session log, decoded
+  by `skills/transcript-parse/dsh_normalize.py`; the host is pinned to the named
+  id — dsh has no newest-mtime fallback, because its bucket also holds sibling
+  subagent sessions. The parse fence stays thin (no host branch).
 - **Warm light (M10c):** same warm entry/exit shape; draft filename; no M8 cache;
   skip annotation; the protocol home is `### M10c — light warm preset (protocol)`
   in `skills/handoff/LIGHT.md` (light spawns MUST NOT read this file).
