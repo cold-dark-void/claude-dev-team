@@ -7,6 +7,22 @@ via skip-if-present when `/release` is given an explicit version — do not inve
 section yourself.
 
 
+### v2.7.2
+
+- **Corrections carry a session id after a chief restart (CDT-695).** A
+  correction sent with an empty session id now falls back to the run's
+  journaled `agent.session` fold — the newest row wins, a pending intent
+  survives the crash window, and the id rides the takeover the restart
+  already performs. When a host's steer frame needs a session and no id
+  resolves from the request, the captured session, or the journal, the
+  correction refuses as a typed 409 conflict (`ErrNoSessionForSteer`)
+  instead of steering a sessionless host. Grok hosts require the session
+  id; claude, omp, and miniswe steer frame-free. Named tests cover the
+  journaled fallback, verbatim request ids, the pre-capture refusal
+  window, and the typed conflict.
+
+
+
 ### v2.7.1
 
 - **Chief UI v2 — the canvas set is now the app (CDT-698).** The chiefd web

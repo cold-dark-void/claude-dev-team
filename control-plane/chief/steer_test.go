@@ -3,7 +3,10 @@ package chief
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -431,4 +434,399 @@ func isRunning(t *testing.T, eng *journal.Engine, runID string) bool {
 		return false
 	}
 	return st.Status == journal.StatusRunning
+}
+
+// ---------------------------------------------------------------------------
+// SPEC-044 CDT-695 — the session id a correction addresses (AC4–AC7)
+// ---------------------------------------------------------------------------
+
+// grokSeamSessionID is the session id the Grok seam's session/new response
+// names — the id the node agent journals as the run's agent.session row
+// (CDT-661 AC1) and the id a correction has to address.
+const grokSeamSessionID = "01a20e68-d7e1-4cd0-9eb8-915deef00695"
+
+// acpHandshakeDrain is the client half of the ACP transport the node agent
+// writes before the session opens — initialize, notifications/initialized,
+// session/new (CDT-679 AC1). The Grok child reads these three frames first.
+const acpHandshakeDrain = `read a; read b; read c; `
+
+// grokSteerSeamScript is the Grok twin of steerSeamScript: handshake, the
+// session/new response that names the session, the premise frame into
+// $CDT650_TEST_PREMISE_OUT, then the steer frame into
+// $CDT650_TEST_STEER_OUT.
+const grokSteerSeamScript = acpHandshakeDrain +
+	`printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"` + grokSeamSessionID + `"}}'; ` +
+	`read p; printf '%s\n' "$p" >> "$CDT650_TEST_PREMISE_OUT"; ` +
+	`read s; printf '%s' "$s" > "$CDT650_TEST_STEER_OUT"`
+
+// grokNoSessionSeamScript is the pre-capture window: the child answers no
+// frame that names a session id, so the premise frame — which addresses one
+// session — never renders and the run keeps running.
+const grokNoSessionSeamScript = acpHandshakeDrain + `read p`
+
+// grokShAgent is the Grok ACP seam of the CDT-695 proofs: real supervision of
+// a child that speaks the ACP client half, so the frame under test is the one
+// the session consumed. sessionFrame=false is the pre-capture window.
+type grokShAgent struct {
+	A            *agent.Agent
+	sessionFrame bool
+}
+
+func (s *grokShAgent) Supervise(ctx context.Context, eng *journal.Engine,
+	req agent.StartRequest, sessionOut io.Writer) error {
+	script := grokNoSessionSeamScript
+	if s.sessionFrame {
+		script = grokSteerSeamScript
+	}
+	req.Command, req.Args = "sh", []string{"-c", script}
+	s.A.Runner = agent.Native{Stdout: sessionOut}
+	return s.A.Supervise(ctx, eng, req)
+}
+
+func (s *grokShAgent) Stop(ctx context.Context, eng *journal.Engine,
+	runID string, grace time.Duration) error {
+	return s.A.Stop(ctx, eng, runID, grace)
+}
+
+func (s *grokShAgent) Steer(ctx context.Context, eng *journal.Engine,
+	runID, message string) error {
+	return s.A.Steer(ctx, eng, runID, message)
+}
+
+func (s *grokShAgent) Status(ctx context.Context, eng *journal.Engine,
+	runID string) (agent.StatusReport, error) {
+	return s.A.Status(ctx, eng, runID)
+}
+
+// grokSeamRun is the AC5/AC7 harness: a live Grok run on the ACP seam, and a
+// second chief over the same journal that holds no record of it — the
+// restarted chief whose only session-id source is the journal. It returns the
+// journal, both chiefs, and the files the child writes the steer frame and the
+// premise frame to.
+func grokSeamRun(t *testing.T, runID string, sessionFrame bool) (
+	eng *journal.Engine, live, restarted *Chief, steerOut, premiseOut string) {
+	t.Helper()
+	eng = newEngineWideStall(t)
+	steerOut = filepath.Join(t.TempDir(), "steered.txt")
+	premiseOut = filepath.Join(t.TempDir(), "first-frame.txt")
+	t.Setenv("CDT650_TEST_STEER_OUT", steerOut)
+	t.Setenv("CDT650_TEST_PREMISE_OUT", premiseOut)
+
+	// Each chief carries its own adapter and node-agent seam, as two chiefd
+	// processes on one journal do.
+	seam := func() *hostadapter.Adapter {
+		return &hostadapter.Adapter{Agent: &grokShAgent{
+			A:            &agent.Agent{Runner: agent.Native{Stderr: io.Discard}},
+			sessionFrame: sessionFrame}}
+	}
+	live = NewWithAdapter(eng, seam(), WithTickets(&fakeTickets{slug: runID}),
+		WithModelMap(&fakeModels{}), WithPhone(&fakePhone{}))
+	live.StartWait = 10 * time.Second
+	res, err := live.Route(context.Background(), RouteRequest{
+		Kind: "defect", Title: "Steer the Grok run", Text: "the defect premise",
+		Host: hostadapter.HostGrok})
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+	if res.RunID != runID {
+		t.Fatalf("run id = %q, want %q", res.RunID, runID)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if isRunning(t, eng, runID) && runReady(runID) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the run never started")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	// The agent journals the agent.session row when the child names the id,
+	// after the claim row the route answered on. The pre-capture seam journals
+	// none, so only the sessionFrame shape waits for one.
+	if sessionFrame {
+		awaitJournaledSession(t, live, runID)
+	}
+	restarted = NewWithAdapter(eng, seam(), WithTickets(&fakeTickets{slug: runID}),
+		WithModelMap(&fakeModels{}), WithPhone(&fakePhone{}))
+	return eng, live, restarted, steerOut, premiseOut
+}
+
+// grokPrompt is the encoded ACP session/prompt frame: params.sessionId is the
+// field CDT-695 pins.
+type grokPrompt struct {
+	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
+	Params  struct {
+		SessionID string `json:"sessionId"`
+		Prompt    []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"prompt"`
+	} `json:"params"`
+}
+
+// readGrokPrompt decodes the frame the Grok seam's child consumed.
+func readGrokPrompt(t *testing.T, path string) grokPrompt {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("steered output: %v", err)
+	}
+	var frame grokPrompt
+	if err := json.Unmarshal(raw, &frame); err != nil {
+		t.Fatalf("delivered frame is not JSON: %v (%q)", err, raw)
+	}
+	return frame
+}
+
+// awaitJournaledSession waits for the seam's child to name its session id and
+// returns the id the run journaled.
+func awaitJournaledSession(t *testing.T, c *Chief, runID string) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		id, err := c.takeoverSessionID(context.Background(), runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id != "" {
+			return id
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the child never journaled a session id")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// awaitCompleted waits for the steered run to close: the seam's child exits
+// after it consumes the steer frame, and the supervisor completes the run.
+func awaitCompleted(t *testing.T, eng *journal.Engine, runID string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st, err := eng.RunState(context.Background(), runID)
+		if err == nil && st.IsTerminal() && st.Status == journal.StatusCompleted {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the run never completed")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// steerRows counts the run's agent.steer side-effect rows, split by half. The
+// effect name is spelled out, as premiseFrameRows spells its own.
+func steerRows(t *testing.T, eng *journal.Engine, runID string) (intents, outcomes int) {
+	t.Helper()
+	rows, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return apiCountEffect(rows, "agent.steer")
+}
+
+// assertNoSteerTrail pins the unjournaled half of the refusal: the steer verb
+// never ran, so the run carries no agent.steer row of either half and no
+// frame reached a seam.
+func assertNoSteerTrail(t *testing.T, eng *journal.Engine, runID string, frames []string) {
+	t.Helper()
+	if n, o := steerRows(t, eng, runID); n != 0 || o != 0 {
+		t.Errorf("agent.steer rows = %d intents, %d outcomes, want none "+
+			"(the refusal lands before the verb appends its intent)", n, o)
+	}
+	if len(frames) != 0 {
+		t.Errorf("the seam was handed frames %q, want none", frames)
+	}
+}
+
+// AC5: the journaled agent.session row is the correction's session-id source
+// for a run a restarted chief holds no record of. The proof is the frame the
+// live session consumed, on the seam of
+// TestCorrectionRidesTheSteerPathEndToEnd.
+func TestCorrectionRidesTheJournaledSessionIDOnARestartedChief(t *testing.T) {
+	const runID = "grok-journaled-steer"
+	eng, live, restarted, steerOut, _ := grokSeamRun(t, runID, true)
+	ctx := context.Background()
+
+	// The restarted-chief path: no in-memory record, so the capture cannot be
+	// the id's source.
+	if _, ok := runRecordOf(restarted, runID); ok {
+		t.Fatal("the restarted chief holds a record of the run: the journaled path is not proven")
+	}
+	journaled, err := restarted.takeoverSessionID(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if journaled != grokSeamSessionID {
+		t.Fatalf("the journaled agent.session row names %q, want the captured id %q",
+			journaled, grokSeamSessionID)
+	}
+	// The durable row is the live session's own id, read off the running run.
+	ob, err := live.Adapter.Observe(ctx, eng, runID)
+	if err != nil {
+		t.Fatalf("observe: %v", err)
+	}
+	if ob.SessionID != journaled {
+		t.Errorf("the live capture names %q, want the journaled id %q", ob.SessionID, journaled)
+	}
+
+	// The seam's child is sh, so the run's start record names no host command;
+	// the correction names the frame encoder the way a restarted chief does.
+	const message = "Steer: name the journaled session, token STEER-695-JOURNAL."
+	if err := restarted.Correct(ctx, CorrectRequest{
+		RunID: runID, Message: message, Host: hostadapter.HostGrok}); err != nil {
+		t.Fatalf("correct: %v", err)
+	}
+	awaitCompleted(t, eng, runID)
+
+	frame := readGrokPrompt(t, steerOut)
+	if frame.JSONRPC != "2.0" || frame.Method != "session/prompt" {
+		t.Errorf("delivered frame = %+v, want the ACP session/prompt frame", frame)
+	}
+	if frame.Params.SessionID != journaled {
+		t.Errorf("params.sessionId = %q, want the journaled id %q",
+			frame.Params.SessionID, journaled)
+	}
+	if len(frame.Params.Prompt) != 1 || frame.Params.Prompt[0].Text != message {
+		t.Errorf("prompt = %+v, want the correction %q", frame.Params.Prompt, message)
+	}
+}
+
+// AC4 guard: a request-carried session_id is used verbatim, including when it
+// differs from the journaled id.
+func TestCorrectionUsesTheRequestSessionIDVerbatim(t *testing.T) {
+	const runID = "grok-override-steer"
+	const requestID = "override-9f3c-session-695"
+	eng, _, restarted, steerOut, _ := grokSeamRun(t, runID, true)
+	ctx := context.Background()
+
+	journaled, err := restarted.takeoverSessionID(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if journaled == "" || journaled == requestID {
+		t.Fatalf("the journaled id = %q, want an id the override differs from", journaled)
+	}
+
+	const message = "Steer: the request names the session, token STEER-695-OVERRIDE."
+	if err := restarted.Correct(ctx, CorrectRequest{
+		RunID: runID, Message: message, Host: hostadapter.HostGrok,
+		SessionID: requestID}); err != nil {
+		t.Fatalf("correct: %v", err)
+	}
+	awaitCompleted(t, eng, runID)
+
+	frame := readGrokPrompt(t, steerOut)
+	if frame.Params.SessionID != requestID {
+		t.Errorf("params.sessionId = %q, want the request id %q unchanged (the journal names %q)",
+			frame.Params.SessionID, requestID, journaled)
+	}
+	if len(frame.Params.Prompt) != 1 || frame.Params.Prompt[0].Text != message {
+		t.Errorf("prompt = %+v, want the correction %q", frame.Params.Prompt, message)
+	}
+}
+
+// AC6: a correction with no resolvable session id is a named refusal — the
+// typed error, HTTP 409 through statusOf, and no agent.steer intent row.
+func TestCorrectionWithoutASessionIDRefusesAsATypedConflict(t *testing.T) {
+	const runID = "grok-no-session"
+	eng := newEngine(t)
+	seam := &fakeAgent{}
+	c := newTestChief(t, eng, seam, &fakeTickets{slug: runID}, &fakeModels{}, &fakePhone{})
+	ctx := context.Background()
+
+	res, err := c.Route(ctx, RouteRequest{
+		Kind: "defect", Title: "No session to steer", Text: "the defect premise",
+		Host: hostadapter.HostGrok})
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+	if res.RunID != runID {
+		t.Fatalf("run id = %q, want %q", res.RunID, runID)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !isRunning(t, eng, runID) {
+		if time.Now().After(deadline) {
+			t.Fatal("the run never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if rec, ok := runRecordOf(c, runID); !ok || rec.Cap == nil || rec.Cap.SessionID() != "" {
+		t.Fatal("the run is not the no-id shape: the chief holds a capture that names an id")
+	}
+	if id, err := c.takeoverSessionID(ctx, runID); err != nil || id != "" {
+		t.Fatalf("the journal names session id %q (err %v), want no agent.session row", id, err)
+	}
+
+	err = c.Correct(ctx, CorrectRequest{RunID: runID, Message: "Steer me"})
+	if !errors.Is(err, ErrNoSessionForSteer) {
+		t.Fatalf("correct = %v, want ErrNoSessionForSteer", err)
+	}
+	if got := statusOf(err); got != http.StatusConflict {
+		t.Errorf("statusOf = %d, want %d", got, http.StatusConflict)
+	}
+	if !strings.Contains(err.Error(), runID) ||
+		!strings.Contains(err.Error(), string(hostadapter.HostGrok)) {
+		t.Errorf("the refusal %q does not name both the run and the host", err)
+	}
+
+	// The same refusal over the API: 409 with the named error, not a frame.
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+	status, body := postStatus(t, srv, "/v1/runs/"+runID+"/corrections",
+		`{"message":"Steer me"}`)
+	if status != http.StatusConflict ||
+		!strings.Contains(string(body), "no host session id to steer") {
+		t.Errorf("POST corrections = %d %s, want 409 with the named refusal", status, body)
+	}
+	assertNoSteerTrail(t, eng, runID, seam.steered())
+}
+
+// AC7: the pre-capture window — a Grok run that has started and has printed no
+// session id, and carries no agent.session row — gets the same named 409.
+// Never an empty-session frame, never a journaled-delivered row.
+func TestCorrectionRefusesInThePreCaptureWindow(t *testing.T) {
+	const runID = "grok-pre-capture"
+	eng, live, restarted, steerOut, premiseOut := grokSeamRun(t, runID, false)
+	ctx := context.Background()
+
+	// The window from both sides: the child printed nothing that names a
+	// session, so the premise frame — which addresses one — never rendered; the
+	// journal carries no agent.session row; and the live chief's record names
+	// no id (it records the capture when the start verb returns, which for a
+	// supervised run is when the session ends).
+	rec, ok := runRecordOf(live, runID)
+	if !ok {
+		t.Fatal("the live chief holds no record of the run")
+	}
+	if rec.Cap != nil && rec.Cap.SessionID() != "" {
+		t.Fatalf("the chief's capture names %q: the run is past the pre-capture window",
+			rec.Cap.SessionID())
+	}
+	if id, err := restarted.takeoverSessionID(ctx, runID); err != nil || id != "" {
+		t.Fatalf("the journal names session id %q (err %v), want no agent.session row", id, err)
+	}
+	if _, err := os.Stat(premiseOut); !os.IsNotExist(err) {
+		t.Fatalf("the premise frame rendered (stat: %v): the run is past the pre-capture window",
+			err)
+	}
+
+	err := restarted.Correct(ctx, CorrectRequest{
+		RunID: runID, Message: "Steer me early", Host: hostadapter.HostGrok})
+	if !errors.Is(err, ErrNoSessionForSteer) {
+		t.Fatalf("correct = %v, want ErrNoSessionForSteer", err)
+	}
+	if got := statusOf(err); got != http.StatusConflict {
+		t.Errorf("statusOf = %d, want %d", got, http.StatusConflict)
+	}
+	if _, err := os.Stat(steerOut); !os.IsNotExist(err) {
+		t.Errorf("the session consumed a steer frame (stat: %v), want no frame at all", err)
+	}
+	assertNoSteerTrail(t, eng, runID, nil)
+	if !isRunning(t, eng, runID) {
+		t.Errorf("the run left the running state: the refusal refuses the correction, not the run")
+	}
 }

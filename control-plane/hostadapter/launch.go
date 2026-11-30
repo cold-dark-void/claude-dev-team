@@ -31,6 +31,13 @@ type spec struct {
 	// the frame at the next step boundary — never mid-turn.
 	SteerFrame func(sessionID, message string, seq int) string
 
+	// SteerFrameNeedsSession is the frameNeedsSession premise rule made data
+	// (SPEC-044 CDT-695 AC2/AC3): true when the host's steer frame names the
+	// session it addresses, so a frame built with no session id is
+	// unaddressable. A caller keys its refusal off this value, never off a
+	// hardcoded host list.
+	SteerFrameNeedsSession bool
+
 	// PremiseFrame encodes the work premise into the host's first-turn wire
 	// frame (SPEC-044 CDT-665). It answers ok=false when the frame cannot
 	// render yet: the ACP transport names the session in the frame, so a
@@ -343,6 +350,9 @@ var specs = map[Host]spec{
 		},
 		SteerFrame:   streamJSONUserFrame,
 		PremiseFrame: frameIgnoresSession(streamJSONUserFrame),
+		// streamJSONUserFrame names no session, so a correction needs no id
+		// (AC3).
+		SteerFrameNeedsSession: false,
 		// The stream-json assistant message is the session's printed text —
 		// the route the plugin's banner lands in (CDT-690 AC2).
 		SessionTextFromLine: streamJSONAssistantText,
@@ -380,6 +390,9 @@ var specs = map[Host]spec{
 		// frames can name it.
 		SteerFrame:   grokPromptFrame,
 		PremiseFrame: frameNeedsSession(grokPromptFrame),
+		// grokPromptFrame names params.sessionId, so the steer frame addresses
+		// one session (AC2).
+		SteerFrameNeedsSession: true,
 		// ACP is client-driven: these three frames open the session whose
 		// id the capture reads and the premise names (CDT-679 AC1).
 		HandshakeFrames: grokHandshakeFrames,
@@ -405,6 +418,8 @@ var specs = map[Host]spec{
 		},
 		SteerFrame:   ompSteerFrame,
 		PremiseFrame: frameIgnoresSession(ompSteerFrame),
+		// ompSteerFrame names no session, so a correction needs no id (AC3).
+		SteerFrameNeedsSession: false,
 		// The streamed text_delta events are the session's printed text on the
 		// RPC route the launch rides (CDT-690 AC2).
 		SessionTextFromLine: ompTextDelta,
@@ -423,6 +438,22 @@ func specOf(h Host) (spec, error) {
 		return spec{}, fmt.Errorf("%w: %q is not one of %s", ErrUnknownHost, h, hostList())
 	}
 	return specs[h], nil
+}
+
+// SteerFrameNeedsSession reports whether one host's steer frame names the
+// session it addresses (SPEC-044 CDT-695 AC2/AC3). It is the spec-table read
+// of the frameNeedsSession premise rule, so a caller — the chief's correction
+// path — keys its refusal off the host's contract, never off a hardcoded host
+// list. An unknown host answers false: specOf names it as an error and no
+// spec exists to read. That is not a licence to steer an unknown host with no
+// id — an unknown host cannot steer at all, and Adapter.Steer's route() and
+// specOf refusals stay the fail-closed gate.
+func SteerFrameNeedsSession(h Host) bool {
+	sp, err := specOf(h)
+	if err != nil {
+		return false
+	}
+	return sp.SteerFrameNeedsSession
 }
 
 // sessionIDField returns a line parser that reads a JSON object and returns

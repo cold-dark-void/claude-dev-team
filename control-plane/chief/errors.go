@@ -76,4 +76,12 @@ var (
 	// session id (SPEC-045 M5): the durable agent.session rows are the only
 	// resume source, and the in-memory capture is never one.
 	ErrNoJournaledSession = errors.New("chief: the run journals no host session id")
+	// ErrNoSessionForSteer refuses a correction for a host whose steer frame
+	// names the session it addresses, when no session id resolves anywhere:
+	// the request carries none, the chief holds no capture, and the journal
+	// carries no agent.session row (SPEC-044 CDT-695 AC2). CDT-673's defect
+	// was the silent shape — the empty-id frame was delivered and journaled
+	// delivered while the host ignored it. The refusal is named, maps to 409,
+	// and lands before the steer verb, so no agent.steer intent row exists.
+	ErrNoSessionForSteer = errors.New("chief: the run names no host session id to steer")
 )

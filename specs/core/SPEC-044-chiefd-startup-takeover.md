@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-11-20
 
-**Covers**: `control-plane/cmd/chiefd/main.go`, `control-plane/chief/chief.go`, `control-plane/chief/halts.go`, `control-plane/chief/takeover.go` (new), `control-plane/chief/takeover_test.go` (new), `control-plane/chief/e2e_test.go`, `control-plane/chief/steer_test.go`, `control-plane/agent/agent.go`, `control-plane/agent/agent_test.go`, `control-plane/hostadapter/adapter.go`, `control-plane/hostadapter/launch.go`, `control-plane/hostadapter/hostadapter_test.go`, `control-plane/cmd/node-agent/main.go`, `control-plane/agent/doc.go`, `docs/internal/control-plane/native-runner.md`, `specs/core/SPEC-043-control-plane-setup.md`, `control-plane/VERSION`, `.github/workflows/smoke.yml` (comment-only, if at all)
+**Covers**: `control-plane/cmd/chiefd/main.go`, `control-plane/chief/chief.go`, `control-plane/chief/halts.go`, `control-plane/chief/errors.go`, `control-plane/chief/api.go`, `control-plane/chief/takeover.go` (new), `control-plane/chief/takeover_test.go` (new), `control-plane/chief/e2e_test.go`, `control-plane/chief/steer_test.go`, `control-plane/chief/chief_test.go`, `control-plane/chief/actions_test.go`, `control-plane/agent/agent.go`, `control-plane/agent/agent_test.go`, `control-plane/hostadapter/adapter.go`, `control-plane/hostadapter/launch.go`, `control-plane/hostadapter/hostadapter_test.go`, `control-plane/cmd/node-agent/main.go`, `control-plane/agent/doc.go`, `docs/internal/control-plane/native-runner.md`, `specs/core/SPEC-043-control-plane-setup.md`, `control-plane/VERSION`, `.github/workflows/smoke.yml` (comment-only, if at all)
 
 ---
 
@@ -53,6 +53,17 @@ takeover is not that verb, and no code identifier, journal row, or event may
 be named `adopt`/`re-adopt` for it. The feature's nouns are **takeover**
 (the scan and the lease acquisition) and **adoption** (prose only, as in the
 ticket and ACs). Code identifiers use `takeover`.
+
+Corrections to a host whose steer frame names the session were delivered with
+an empty session id. `Chief.Correct` read the id only from the request and the
+chief's in-memory capture; after a chiefd restart (or for a run the chief
+holds no `runRecord` for) the capture is gone, the Grok ACP frame carried
+`params.sessionId: ""`, Grok ignored it, and the node agent journaled the
+steer delivered (CDT-673). The journal already names the id — the same
+`agent.session` rows the takeover and the resume read — so the correction
+reads them too. One behavior change is intended and named here: a correction
+that lands in the pre-capture window (the host has printed no session id
+yet) refuses with a typed 409 instead of delivering an unaddressable frame.
 
 ## Boundaries
 
@@ -895,6 +906,65 @@ the agent writes frames, never builds them.
   the card are the plugin's writers and this fold reads them. Tech-lead review
   REQUEST-CHANGES with this section, 2026-11-28.
 
+### CDT-695
+
+- **AC1.** The journal is the session-id source for corrections. When
+  `Chief.Correct` (`control-plane/chief/chief.go`) handles a correction whose
+  request carries no `session_id`, the id MUST resolve through the run's
+  journaled `agent.session` side-effect rows via the existing fold —
+  `takeoverSessionID` (`control-plane/chief/takeover.go`), reused, never
+  forked into a second fold: the newest row wins, the outcome payload first
+  and a pending intent payload after, and the in-memory capture
+  (`runRecord.Cap.SessionID()`) keeps today's first precedence. The fold MUST
+  hold on both paths — the run in the chief's memory, and a run known only
+  from the journal (chiefd restarted). A frame that names the session MUST
+  NOT be delivered with an empty session id while the journal carries one.
+  Verify: bash control-plane/test.sh
+- **AC2.** A missing session id is a named refusal, not a silent frame. If no
+  session id resolves — the request field empty, no in-memory capture, no
+  journal row — for a host whose steer frame names the session, keyed off the
+  host spec's frame-needs-session predicate (`SteerFrameNeedsSession` on the
+  `hostadapter` spec table, `control-plane/hostadapter/launch.go`; the
+  `frameNeedsSession` premise rule made data, never a hardcoded host list),
+  `Correct` MUST refuse with `ErrNoSessionForSteer`
+  (`control-plane/chief/errors.go`, a sentinel `errors.Is`-checkable), mapped
+  to HTTP 409 by `statusOf` (`control-plane/chief/api.go`). The refusal text
+  names the run and the host. The refusal happens before any journal write:
+  no `agent.steer` intent row is appended and nothing is journaled
+  delivered.
+  Verify: bash control-plane/test.sh
+- **AC3.** A host whose steer frame names no session is unchanged. Claude
+  Code stream-json and omp RPC corrections proceed exactly as today whether
+  or not a session id resolves; no new check gates them and no row changes.
+  Verify: bash control-plane/test.sh
+- **AC4.** An explicit request override is preserved. A request-carried
+  `session_id` is used verbatim, unchanged, including when it differs from
+  the journaled id.
+  Verify: bash control-plane/test.sh
+- **AC5.** The suite proves the journaled id rides the frame:
+  `control-plane/chief/steer_test.go` sends a correction to a Grok run whose
+  session id exists only in a journaled `agent.session` row — no in-memory
+  record, the restarted-chief path — and asserts the encoded session/prompt
+  frame carries that id in `params.sessionId`.
+  Verify: bash control-plane/test.sh
+- **AC6.** The suite proves the refusal is typed, mapped, and unjournaled:
+  `control-plane/chief/steer_test.go` sends a correction to a Grok run with
+  no resolvable session id and asserts the named error (`errors.Is`-checkable
+  against `ErrNoSessionForSteer`), HTTP 409 through `statusOf`, and no
+  `agent.steer` intent row in the journal.
+  Verify: bash control-plane/test.sh
+- **AC7.** The suite proves the pre-capture window refuses:
+  `control-plane/chief/steer_test.go` sends a correction to a Grok run
+  started but carrying no `agent.session` row yet — the same named 409
+  refusal — never a frame with an empty session id, never a row journaled
+  delivered.
+  Verify: bash control-plane/test.sh
+- **AC8.** [process] Live verification: against a live Grok run, a
+  correction after the fix produces a new turn — the Grok log shows
+  `handle_prompt` for the journaled session id, and no empty-sessionId frame
+  appears. Live-verified once at acceptance; not part of CI. Needs the live
+  Grok credential (the CDT-679 live-proof precedent).
+
 ## Validation
 
 - Spec reviewed and promoted to ACTIVE
@@ -1117,6 +1187,7 @@ the agent writes frames, never builds them.
 
 | Date | Change |
 |------|--------|
+| 2026-11-29 | CDT-695 scoped: corrections to a host whose steer frame names the session are addressed by the journal. `Chief.Correct` resolves a missing request `session_id` from the run's journaled `agent.session` rows through the existing `takeoverSessionID` fold (newest row wins; outcome payload first, pending intent payload after; the in-memory capture keeps first precedence) on both paths — the run in memory and the run known only from the journal after a chiefd restart — and refuses with the new sentinel `ErrNoSessionForSteer` (HTTP 409 through `statusOf`, the text naming run and host, before any journal write) when no id resolves for a host keyed off the new `SteerFrameNeedsSession` predicate on the host spec table (Grok true; Claude Code and omp false, unchanged). Explicit request overrides stay verbatim. One behavior change is named: the pre-capture window (host has printed no session id yet) now refuses with a typed 409 instead of delivering an unaddressable empty-session frame. New `### CDT-695` AC1–AC8 (AC8 [process]: live Grok proof, not CI); proofs in `control-plane/chief/steer_test.go`. The plugin version pair and `control-plane/VERSION` are untouched at scope time. |
 | 2026-11-28 | CDT-690 shipped: a Chief run closes when its workflow ends. A steerable host never exits after its turn — Grok idles in ACP stdio, omp in RPC — so a run that finished stayed `running`, and the only close for a live child was the operator's stop: `halted:operator_halt` on a successful run (the CDT-600 dogfood shape — the session printed `Orchestration complete for CDT-600` and released v2.5.2). The supervision poll tick gains the workflow's own end signals beside the CDT-671 progress reading: the plugin's banner line in the session's captured text tail completes the run with `result.signal: "banner"` and the matched line, and the ticket ledger's terminal decision-card (`decision: "halt"` with `blocking_condition` BC1..BC8) halts it. `hostadapter.Capture` decodes the session's visible text per host (the ACP `agent_message_chunk`, the omp `text_delta`, the stream-json assistant message, the raw line for a host with no framing), joins the streamed chunks, and keeps the newest 128 completed lines; the agent asks for that tail through the new `BannerSource` seam and parses no host output itself. `workflow_halt` joins the closed halt set (retry budget 0, takeover-refused, new vertex and edge in `docs/internal/control-plane/lifecycle-graph.json`). Each leg journals its row before it stops the host process and removes the run files, and neither reads a timer, a threshold, or a stall limit — the CDT-671 no-progress flag stays the only quiet-session signal. The ledger is the plugin's record: the control plane reads it and writes none (docs/adr/0001 § "The narrow-interface boundary"). New `### CDT-690` AC1–AC5 with proofs on both transports; the Overview's new closed-set rule replaces the CDT-660 line "No lifecycle-graph vertex changes", which named that fold's scope. `control-plane/VERSION` `0.5.1` → `0.5.2`; the plugin version pair is untouched. |
 | 2026-11-28 | CDT-675 shipped: `agent.runnerExit` fences a named halt. A child that exits after the stop verb's halt row is a late consequence of that stop, not an independent failure signal: with the replayed state at `journal.StatusHalted` the guard removes the run files and journals nothing, so `run_failed` (legal from a spent halt) can no longer flip a just-stopped run to failed. The fence covers every named halt — each halt path already stops its child — and it protects the stalled-halt auto-resume (`resumesHalt`) from a racing exit. New `### CDT-675` AC1–AC4; proof `TestRunnerExitAfterOperatorHaltLeavesTheHalt` (deterministic, no sleeps). The plugin version pair is untouched. |
 | 2026-11-28 | CDT-671 shipped: the run carries a progress signal and a silent premise gets a name. `halted:premise_undelivered` (retry budget 1, takeover-refused, new vertex and edge in `docs/internal/control-plane/lifecycle-graph.json`) lands through `agent.haltPremise` when the bounded session wait closes the `agent.premise` pair undelivered: the closed pair stays the record, the ride-on ends, a start with no premise journals no pair and halts under no premise AC, and a start that names no first-turn renderer keeps riding on (AC1). The last session output time is a reading of its own — the new `run_progress` kind (closed set: `schema.sql` + `AllKinds`) carries the `hostadapter.Capture` stamp off the same seam the session id rides, `State.last_progress_ts` with `SinceProgress` replays it, and the supervision loop journals it on the poll tick when it advances, never as a heartbeat (AC2). `progress_limit_s` rides the `run_started` payload — `DEVTEAM_NO_PROGRESS_LIMIT` over a 10-minute default, above every stall limit in the map — and `Check.NoProgress` flags a running run whose quiet-since-progress passes its own bound on `/v1/checks` and the board, halting nothing and spending no retry budget, so the heartbeat stall limit stays the only halt trigger for a silent session (AC3). AC4's proofs: `TestSuperviseSilentSessionHaltsPremiseUndelivered` + `TestPremiseUndeliveredHaltPagesThroughTheHaltScan`, and `TestChecksFlagsNoProgressWhileTheHeartbeatStaysFresh`. The plugin version pair is untouched. |

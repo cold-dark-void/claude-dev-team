@@ -1655,3 +1655,31 @@ func TestCaptureTailCoexistsWithTheTransportReadings(t *testing.T) {
 		t.Errorf("LastOutputTS = %q: %v", cap.LastOutputTS(), err)
 	}
 }
+
+// CDT-695 AC2/AC3: the steer frame's need for a session id is spec-table data.
+// Grok's ACP frame names the session it addresses; the Claude Code stream-json
+// and omp RPC frames name none, so their corrections are ungated. mini-swe has
+// no steerable route, and an unknown host has no spec to read — Adapter.Steer's
+// route() and specOf refusals are that host's gate.
+func TestSteerFrameNeedsSessionPredicate(t *testing.T) {
+	cases := []struct {
+		name string
+		host Host
+		want bool
+	}{
+		{"grok names params.sessionId", HostGrok, true},
+		{"claude code user frame names no session", HostClaudeCode, false},
+		{"omp steer frame names no session", HostOmp, false},
+		{"mini-swe has no steer route", HostMiniSwe, false},
+		{"unspecified host", Host(""), false},
+		{"unknown host", Host("codex"), false},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			if got := SteerFrameNeedsSession(tc.host); got != tc.want {
+				t.Errorf("SteerFrameNeedsSession(%q) = %v, want %v", tc.host, got, tc.want)
+			}
+		})
+	}
+}

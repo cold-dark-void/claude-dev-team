@@ -1110,6 +1110,16 @@ type CorrectRequest struct {
 // boundary, without interrupting a turn (AC4): the C6 steer path — the host
 // adapter encodes the host's control-message frame and hands it to the node
 // agent's steer verb — unchanged.
+//
+// The session id the frame addresses resolves in this order (SPEC-044
+// CDT-695 AC1/AC4): the request's session_id verbatim, then the in-memory
+// capture, then the run's journaled agent.session rows through
+// takeoverSessionID — the same fold the takeover reads, reused, never forked,
+// so a correction reaches a run a restarted chief holds no record of. When no
+// id resolves and the host's steer frame names the session it addresses,
+// Correct refuses with ErrNoSessionForSteer before the steer verb runs, so
+// the journal never carries an intent for an unaddressable frame (AC2). A
+// host whose frame names no session is unchanged (AC3).
 func (c *Chief) Correct(ctx context.Context, req CorrectRequest) error {
 	if req.RunID == "" || req.Message == "" {
 		return fmt.Errorf("%w: a correction needs a run and a message", ErrInvalid)
@@ -1132,6 +1142,22 @@ func (c *Chief) Correct(ctx context.Context, req CorrectRequest) error {
 			return err
 		}
 		host = h
+	}
+	if session == "" {
+		// AC1: the journal names the id the request and the capture do not —
+		// the fold is the takeover's, so the restarted-chief path resolves it.
+		id, err := c.takeoverSessionID(ctx, req.RunID)
+		if err != nil {
+			return err
+		}
+		session = id
+	}
+	if session == "" && hostadapter.SteerFrameNeedsSession(host) {
+		// AC2: this frame addresses one session, so an empty id is an
+		// unaddressable frame — CDT-673's defect shape. Refuse before the verb
+		// appends its intent.
+		return fmt.Errorf("%w: run %s on host %s has no session id to address the frame",
+			ErrNoSessionForSteer, req.RunID, host)
 	}
 	return c.Adapter.Steer(ctx, c.eng, hostadapter.SteerRequest{
 		RunID: req.RunID, Host: host, SessionID: session, Message: req.Message,

@@ -324,6 +324,7 @@ func statusOf(err error) int {
 		errors.Is(err, journal.ErrStaleToken), errors.Is(err, journal.ErrNotOwner),
 		errors.Is(err, ErrNotStoppable), errors.Is(err, ErrNotResumable),
 		errors.Is(err, ErrNotRetryable), errors.Is(err, ErrNoJournaledSession),
+		errors.Is(err, ErrNoSessionForSteer),
 		errors.Is(err, journal.ErrBudgetExhausted):
 		return http.StatusConflict
 	default:
