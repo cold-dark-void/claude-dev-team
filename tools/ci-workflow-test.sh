@@ -4,7 +4,7 @@
 # check_workflow FILE prints one "FAIL: <rule>: <detail>" line per violation:
 #   G1 — top-level `permissions: contents: read`, no job-level permissions,
 #        no `write` anywhere in the file.
-#   G2 — every job under `jobs:` sets timeout-minutes (all-tests=20,
+#   G2 — every job under `jobs:` sets timeout-minutes (all-tests=30,
 #        macos=20, rest=10).
 #   G3 — every `uses:` line pins a full 40-hex SHA with a `# vX.Y.Z` comment.
 #   B4 — the bump-class job has fetch-depth: 0, uses check-bump-class.sh
@@ -72,7 +72,7 @@ check_workflow() {
     }
   ' "$file")
 
-  # --- G2: every job has timeout-minutes; all-tests=20, macos=20, others=10. ---
+  # --- G2: every job has timeout-minutes; all-tests=30, macos=20, others=10. ---
   local i
   for ((i = 0; i < ${#job_ids[@]}; i++)); do
     local id="${job_ids[$i]}"
@@ -96,14 +96,13 @@ check_workflow() {
       echo "FAIL: G2: job '$id' has no timeout-minutes"
       continue
     fi
-    if [ "$id" = "all-tests" ] || [ "$id" = "macos" ]; then
-      if [ "$tm" != "20" ]; then
-        echo "FAIL: G2: job '$id' timeout-minutes is $tm, want 20"
-      fi
-    else
-      if [ "$tm" != "10" ]; then
-        echo "FAIL: G2: job '$id' timeout-minutes is $tm, want 10"
-      fi
+    case "$id" in
+      all-tests) want=30 ;;
+      macos) want=20 ;;
+      *) want=10 ;;
+    esac
+    if [ "$tm" != "$want" ]; then
+      echo "FAIL: G2: job '$id' timeout-minutes is $tm, want $want"
     fi
   done
 
@@ -267,6 +266,11 @@ bite "no-timeout" '1,/timeout-minutes:/{/timeout-minutes:/d;}' "G2"
 # all-tests-shallow shape (identical on GNU and BSD sed).
 bite "macos-timeout-10" '/^  macos:$/,/^$/!b
 s/timeout-minutes: 20/timeout-minutes: 10/' "G2"
+
+# All-tests timeout regression 30→20 must FAIL G2 (the suite set runs past 20).
+# Same POSIX block-range shape as macos-timeout-10 (identical on GNU/BSD sed).
+bite "all-tests-timeout-20" '/^  all-tests:$/,/^$/!b
+s/timeout-minutes: 30/timeout-minutes: 20/' "G2"
 
 # Revert one checkout to a moving major tag.
 bite "moving-tag" 's/actions\/checkout@[0-9a-f]{40} # v[0-9.]+/actions\/checkout@v4/' "G3"

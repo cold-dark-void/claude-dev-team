@@ -7,10 +7,35 @@ via skip-if-present when `/release` is given an explicit version — do not inve
 section yourself.
 
 
+### v2.8.1
+
+- **The adapt-stem tempfiles are BSD-`mktemp`-safe — the macOS lane stops
+  aborting mid-suite.** macOS `mktemp` ignores X's that are not trailing:
+  `mktemp "$TMP/handoff-grok-adapt.XXXXXX.jsonl"` creates the *literal* name.
+  T1.8b created one and the suite's cleanup never removed it, so T1.8c's
+  loop — the 2.8.0 adapt-stem parity block — hit `File exists` on its first
+  iteration and aborted the run: `mirror-spine-test.sh` failed the required
+  macOS gate as `modified the working tree` (the aborted cleanup left the
+  literal file in the run's tree). Both sites now take the `discover-warm.sh`
+  product shape — `mktemp` with trailing X's, then rename — so every platform
+  gets a unique file, and the suite finishes and cleans up on BSD.
+- **The `all-tests` CI job gets a 30-minute ceiling.** The lane ran v2.7.2
+  green in 20m3s at zero margin; the dsh fold's four added suites (211 → 215)
+  pushed the 2.8.0 run past the 20-minute `timeout-minutes` and GitHub
+  canceled the job mid-sweep (no suite failure — the 20-minute wall,
+  `smoke.yml:140`). Raised to 30. `tools/ci-workflow-test.sh` G2 is updated to
+  the new value and gains the `all-tests-timeout-20` regression bite, so a
+  future drop back under the measured run fails the gate.
+- **Changelog citation cleanup.** The v2.8.0 bullets cited
+  `cdt-dsh-bundle-wrapper` / `cdt-dsh-transcript-host` — ticket-style slugs
+  that name no backlog item (the `deepseek` branch predates the ticket flow,
+  which is why the fold sweep found nothing to close); the parentheticals are
+  removed.
+
 ### v2.8.0
 
 - **DeepSeek Harness (dsh) becomes a supported host — one bundle row for the
-  whole surface (cdt-dsh-bundle-wrapper).** The repo is now a dsh bundle in
+  whole surface.** The repo is now a dsh bundle in
   place: `cordis.patch.yml` inserts a single `dev-team` row and
   `dsh/index.js` registers the surfaces the plugin already ships — 43 skills as
   the `skill` provider (`user-invocable: false` honoured for the 34 model-only
@@ -31,7 +56,7 @@ section yourself.
   Setup, verify, permissions, model tiers and undo live in
   `docs/runbooks/dsh.md`.
 - **`transcript-parse` learns the dsh session log, so warm `/handoff` mines a
-  dsh session (cdt-dsh-transcript-host).** `HOSTS` becomes
+  dsh session.** `HOSTS` becomes
   `("claude","grok","dsh")` and the new `dsh_normalize.py` turns a
   `${DSH_HOME:-~/.dsh}/sessions/<projectKey(cwd)>/<sid>/session.v4.jsonl.zstd`
   log into the Claude-shaped gate feed every downstream gate already reads:
@@ -50,7 +75,7 @@ section yourself.
   77 when it is absent and the adapter names the dependency instead of emitting
   an empty feed. `/retro` gains no dsh path and stays documented as a gap.
 - **Warm discovery picks up a live dsh session, and the adapt-stem exemption
-  covers every host (cdt-dsh-transcript-host).** `discover-warm.sh` puts
+  covers every host.** `discover-warm.sh` puts
   `DSH_SESSION_ID` into the ladder: explicit Grok env, then live dsh, then Grok
   cwd-newest gated by a live Claude *or* dsh env, then Claude — a live Claude
   env still wins, so Claude Code running inside a dsh terminal mines itself.

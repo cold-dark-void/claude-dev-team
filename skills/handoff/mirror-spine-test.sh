@@ -404,7 +404,11 @@ fi
 # T1.8b: discover-warm mktemp handoff-grok-adapt.XXXXXX.jsonl is not stem≠sid fork.
 # other-stem.jsonl (T1.6) still forces JSONL.
 if [ -n "${ADAPTED:-}" ] && [ -f "$ADAPTED" ]; then
-  ADAPT_TMP=$(mktemp "$TMP/handoff-grok-adapt.XXXXXX.jsonl")
+  # BSD mktemp rejects a suffix after the X-run (it creates the literal name):
+  # mktemp trailing X's, then rename — the discover-warm.sh adapt-tempfile shape.
+  ADAPT_BASE=$(mktemp "$TMP/grok-adapt.XXXXXX") || bad "T1.8b mktemp failed"
+  ADAPT_TMP="$TMP/handoff-grok-adapt.R$RANDOM.jsonl"
+  mv "$ADAPT_BASE" "$ADAPT_TMP"
   cp "$ADAPTED" "$ADAPT_TMP"
   BASE_GA=$(basename "$ADAPT_TMP")
   case "$BASE_GA" in
@@ -439,7 +443,9 @@ fi
 # missing reads as stem≠sid fork and silently loses M3f on that host.
 if [ -n "${ADAPTED:-}" ] && [ -f "$ADAPTED" ]; then
   for STEM in handoff-grok-adapt. handoff-dsh-adapt.; do
-    ADAPT_TMP2=$(mktemp "$TMP/${STEM}XXXXXX.jsonl")
+    ADAPT_BASE2=$(mktemp "$TMP/adapt2.XXXXXX") || bad "T1.8c mktemp failed"
+    ADAPT_TMP2="$TMP/${STEM}R$RANDOM.jsonl"
+    mv "$ADAPT_BASE2" "$ADAPT_TMP2"
     cp "$ADAPTED" "$ADAPT_TMP2"
     PLAN_GA2="$WORK/adapt-$STEM.json"
     if run_prep "$SID_G" "$ADAPT_TMP2" "$PLAN_GA2" && [ -f "$PLAN_GA2" ] \
