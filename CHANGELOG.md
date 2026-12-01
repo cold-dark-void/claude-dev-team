@@ -6,6 +6,22 @@ Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kep
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
 
+### v2.9.1
+- **The master-tag invariant gains its second clause: one commit per release
+  (CDT-708 follow-up).** Recorded case: the v2.9.0 fold landed as one commit,
+  then CI went red on macOS/portability defects and four post-ship fix commits
+  stacked on master as separate commits before the stack was corrected into a
+  single squashed release commit. Now `skills/release/check-master-tagged.sh`
+  also counts the commits between the highest `vX.Y.Z` tag below a tagged
+  default-branch tip and the tip itself: more than one refuses with the fold
+  recipe as remediation (`git reset --soft <prev-tag>`; one commit carrying
+  the CHANGELOG lead as its subject; re-tag; force-push), exactly one passes
+  with the count in the ok line, and a first release (no previous tag) passes.
+  `skills/release/test-master-tagged.sh` carries the bites (2-commit stack
+  refuses, 1-commit release passes, first release passes; 41/0) and
+  `specs/core/SPEC-033-autopilot-policy.md` gains `### CDT-597` **B2** plus
+  the recorded-case history row.
+
 ### v2.9.0
 - **Commands become skills: the 22 user-invocable command files retire into
   `skills/<name>/SKILL.md` Surfaces (CDT-708).** Every `commands/*.md` file is

@@ -47,10 +47,37 @@ if ! git rev-parse --verify -q "${SHA}^{commit}" >/dev/null 2>&1; then
 fi
 
 if TAG=$(git describe --tags --exact-match "$SHA" 2>/dev/null); then
-  echo "check-master-tagged.sh: ok — $SHA is tagged $TAG"
+  # SPEC-033 CDT-597 (extended): the tip is tagged — now count the release's
+  # commits. A release lands as ONE commit: the fold (the commit the tag
+  # names) is the only commit between the previous release tag and this one.
+  # A stack of fold + post-ship CI-fix commits breaks that invariant — fold
+  # them into the release commit instead (reset --soft <prev-tag>, one commit
+  # -F, re-tag, force-push).
+  PREV_TAG=$(git tag --sort=-version:refname --merged "$SHA" | grep -vE "^$TAG$" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+  if [ -n "$PREV_TAG" ]; then
+    COUNT=$(git rev-list --count "$PREV_TAG..$SHA")
+    if [ "$COUNT" -gt 1 ]; then
+      echo "check-master-tagged.sh: refuse — $COUNT commits between $PREV_TAG and the tagged tip $TAG (one commit per release). Fold them: git reset --soft $PREV_TAG; one commit carrying the CHANGELOG lead as its subject; re-tag; force-push." >&2
+      exit 1
+    fi
+  fi
+  echo "check-master-tagged.sh: ok — $SHA is tagged $TAG (${COUNT:-0} commits since ${PREV_TAG:-<none>})"
   exit 0
 fi
 
+# SPEC-033 CDT-597 (extended): the tip is tagged — now count the release's
+# commits. A release lands as ONE commit: the fold (the commit the tag names)
+# is the only commit between the previous release tag and this one. A stack
+# of fold + post-ship CI-fix commits breaks that invariant — fold them into
+# the release commit instead (reset --soft <prev-tag>, one commit -F, re-tag).
+PREV_TAG=$(git tag --sort=-version:refname --merged "$SHA" | grep -vE "^$(git describe --tags --exact-match "$SHA")$" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+if [ -n "$PREV_TAG" ]; then
+  COUNT=$(git rev-list --count "$PREV_TAG..$SHA")
+  if [ "$COUNT" -gt 1 ]; then
+    echo "check-master-tagged.sh: refuse — $COUNT commits between $PREV_TAG and the tagged tip (one commit per release). Fold them: git reset --soft $PREV_TAG; one commit carrying the CHANGELOG lead as its subject; re-tag; force-push." >&2
+    exit 1
+  fi
+fi
 BRANCH=$(git for-each-ref --points-at "$SHA" --format='%(refname:short)' refs/heads | head -1)
 [ -n "$BRANCH" ] || BRANCH="<branch>"
 echo "check-master-tagged.sh: refuse $SHA — no release tag on the default-branch tip (SPEC-033 CDT-597). Land it through the release train instead: /release-train register $BRANCH — the next /release folds the branch and its fold commit is the tag." >&2

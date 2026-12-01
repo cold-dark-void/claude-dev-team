@@ -780,6 +780,18 @@ if want_ac; then
       # side and keeps the assertion true in both states.
       MHSET=$(printf '%s\n' "$MHC" | grep -v '^spec-lint: ' | lineset | LC_ALL=C sort | grep -vxF -- 'specs/OWNERS: [owners] missing skills/advisor' | grep -vxF -- 'specs/core/SPEC-038-intercom-spool-protocol.md: [history] 2026-10-05 then 2026-10-07 breaks newest-first order')
       MBSET=$(printf '%s\n' "$MBC" | grep -v '^spec-lint: ' | lineset | LC_ALL=C sort | grep -vxF -- 'specs/OWNERS: [owners] missing skills/advisor' | grep -vxF -- 'specs/core/SPEC-038-intercom-spool-protocol.md: [history] 2026-10-05 then 2026-10-07 breaks newest-first order')
+      # The v1.28.9 allowlist applies to BOTH sides: pre-fold, HEAD is still
+      # the v1.28.8 tree and carries the two findings; post-fold it is clean.
+      # Removing an allowlisted line from each side is a no-op on the clean
+      # side and keeps the assertion true in both states. The CDT-597
+      # SPEC-033 [m14-ac] findings join the allowlist for the same reason as
+      # the block above's line-number normalization: faa0249 predates
+      # CDT-597 entirely, so the CDT-597 subsection's AC set cannot be equal
+      # by construction once CDT-597 lands — every legitimate SPEC-033 AC
+      # amendment (B2, CDT-708-followup) moves this class and only this
+      # class. Kind + message still compare byte-exact everywhere else.
+      MHSET=$(printf '%s\n' "$MHSET" | grep -vE '^specs/core/SPEC-033-autopilot-policy\.md: \[m14-ac\] WARN: ### CDT-597: ')
+      MBSET=$(printf '%s\n' "$MBSET" | grep -vE '^specs/core/SPEC-033-autopilot-policy\.md: \[m14-ac\] WARN: ### CDT-597: ')
       printf 'mirror head_cksum=%s base_cksum=%s equal=%s\n' \
         "$(printf '%s\n' "$MHSET" | cksum | tr ' ' ':')" \
         "$(printf '%s\n' "$MBSET" | cksum | tr ' ' ':')" \

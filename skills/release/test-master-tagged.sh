@@ -119,6 +119,43 @@ expect_rc 0 "lightweight tag on the tip"
 # --- m3: tagged base + one untagged commit bites ---------------------------
 UNTAGGED=$(make_repo)
 BAD=$(commit_on_master "$UNTAGGED" extra.txt)
+
+# --- m3b: one-commit-per-release (SPEC-033 CDT-597 extended) — a tagged tip
+# carrying 2+ commits since the previous release tag refuses; exactly one
+# commit passes and names the count.
+STACK=$(mktemp -d "${TMPDIR:-/tmp}/master-tagged-stack-XXXXXX")
+git -C "$STACK" init -q -b master
+git -C "$STACK" config user.email "test@example.com"
+git -C "$STACK" config user.name "Test"
+printf 'a\n' >"$STACK/a.txt"; git -C "$STACK" add -A; git -C "$STACK" commit -qm base
+git -C "$STACK" tag v1.0.0
+printf 'b\n' >"$STACK/b.txt"; git -C "$STACK" add -A; git -C "$STACK" commit -qm one
+printf 'c\n' >"$STACK/c.txt"; git -C "$STACK" add -A; git -C "$STACK" commit -qm two
+git -C "$STACK" tag v1.1.0
+run_check "$STACK" "$(git -C "$STACK" rev-parse HEAD)"
+expect_rc 1 "a 2-commit release stack refuses"
+expect_contains "one commit per release"
+expect_contains "reset --soft v1.0.0"
+SINGLE=$(mktemp -d "${TMPDIR:-/tmp}/master-tagged-single-XXXXXX")
+git -C "$SINGLE" init -q -b master
+git -C "$SINGLE" config user.email "test@example.com"
+git -C "$SINGLE" config user.name "Test"
+printf 'a\n' >"$SINGLE/a.txt"; git -C "$SINGLE" add -A; git -C "$SINGLE" commit -qm base
+git -C "$SINGLE" tag v1.0.0
+printf 'b\n' >"$SINGLE/b.txt"; git -C "$SINGLE" add -A; git -C "$SINGLE" commit -qm "feat: v1.1.0 — one release commit"
+git -C "$SINGLE" tag v1.1.0
+run_check "$SINGLE" "$(git -C "$SINGLE" rev-parse HEAD)"
+expect_rc 0 "a 1-commit release passes"
+expect_contains "1 commits since v1.0.0"
+PREVLESS=$(mktemp -d "${TMPDIR:-/tmp}/master-tagged-prevless-XXXXXX")
+git -C "$PREVLESS" init -q -b master
+git -C "$PREVLESS" config user.email "test@example.com"
+git -C "$PREVLESS" config user.name "Test"
+printf 'a\n' >"$PREVLESS/a.txt"; git -C "$PREVLESS" add -A; git -C "$PREVLESS" commit -qm base
+git -C "$PREVLESS" tag v1.0.0
+run_check "$PREVLESS" "$(git -C "$PREVLESS" rev-parse HEAD)"
+expect_rc 0 "a first release with no previous tag passes"
+
 run_check "$UNTAGGED" "$BAD"
 expect_rc 1 "untagged commit on master"
 expect_contains "/release-train register"
