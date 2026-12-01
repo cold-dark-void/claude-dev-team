@@ -297,7 +297,7 @@ ok "workflow.js no longer hardcodes the finding[]-shape brief sentinel" \
   bash -c "! grep -q '_skipped (finding\[\] shape)_' '$WF'"
 
 # ---- Workflow path is full-only, under its own notice -------------------------
-CMD="$ROOT/commands/council.md"
+CMD="$ROOT/skills/council/SKILL.md"
 grep_file "council.md emits the tier-specific Workflow fallback notice" \
   'council: council_tier=light unsupported on the Workflow path; falling back to engine.sh' "$CMD"
 ok "the tier fallback does not reuse CDV-196's availability string" \

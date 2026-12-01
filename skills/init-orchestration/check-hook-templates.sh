@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Template-internal gate (CDT-54 / CDT-46-C8): hook bodies SoT =
-# skills/init-orchestration/SKILL.md fenced templates (plus commands/tdd-gate.md
+# skills/init-orchestration/SKILL.md fenced templates (plus skills/tdd-gate/SKILL.md
 # for tdd-gate) only.
 #
 # Default (no args): for each managed hook, extract the fenced block that
@@ -30,7 +30,7 @@ set -uo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
 SKILL="$ROOT/skills/init-orchestration/SKILL.md"
-TDD_GATE_MD="$ROOT/commands/tdd-gate.md"
+TDD_GATE_MD="$ROOT/skills/tdd-gate/SKILL.md"
 
 HOOKS="task-completed stop-review memory-capture bash-compress precompact-rescue rescue-pointer friction-capture escalation-gate"
 
@@ -143,7 +143,7 @@ for name in $HOOKS tdd-gate; do
   extracted=$(do_extract "$name" 2>/dev/null)
   rc=$?
   if [ "$rc" -ne 0 ]; then
-    if [ "$name" = "tdd-gate" ]; then src_label="commands/tdd-gate.md"; else src_label="SKILL.md"; fi
+    if [ "$name" = "tdd-gate" ]; then src_label="skills/tdd-gate/SKILL.md"; else src_label="SKILL.md"; fi
     echo "check-hook-templates: could not extract template for '$name' from $src_label" >&2
     FAILED+=("$name (template not extractable)")
     continue
@@ -233,5 +233,5 @@ if [ "$RC" -ne 0 ]; then
   exit "$RC"
 fi
 
-echo "check-hook-templates: OK — ${HOOKS// /, }, tdd-gate templates extractable + bash -n clean (SoT: skills/init-orchestration/SKILL.md, commands/tdd-gate.md)"
+echo "check-hook-templates: OK — ${HOOKS// /, }, tdd-gate templates extractable + bash -n clean (SoT: skills/init-orchestration/SKILL.md, skills/tdd-gate/SKILL.md)"
 exit 0

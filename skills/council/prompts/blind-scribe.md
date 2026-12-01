@@ -9,7 +9,7 @@ description: |
 # blind-scribe prompt template
 
 Council `--blind` reviewers spawn `dev-team:council-scribe` with this prompt.
-`commands/council.md` substitutes the variables below. Bug-hunt does not use
+`skills/council/phases-blind.md` substitutes the variables below. Bug-hunt does not use
 this file. Those waves stay on the tool-using reviewer prompts.
 
 ---

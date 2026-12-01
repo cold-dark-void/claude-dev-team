@@ -354,16 +354,16 @@ assert_contains "drift: summary on stderr" "$ERR" "1 managed include region(s) d
 assert_not_contains "drift: summary not on stdout" "$OUT" "region(s) drifted"
 
 # --- discovery: the default file set, AGENTS.md optional (audit gap 2) -------
-mkdir -p "$FIX/scan/agents" "$FIX/scan/skills/p" "$FIX/scan/skills/s" "$FIX/scan/commands"
+mkdir -p "$FIX/scan/agents" "$FIX/scan/skills/p" "$FIX/scan/skills/s" "$FIX/scan/skills/c"
 printf '%s\n' '<!--' 'p' '-->' 'BODY' > "$FIX/scan/skills/p/part.md"
 printf '%s\n' '<!-- include: skills/p/part.md agent=x -->' 'stale' '<!-- /include -->' > "$FIX/scan/agents/a.md"
 printf '%s\n' '<!-- include: skills/p/part.md agent=x -->' 'stale' '<!-- /include -->' > "$FIX/scan/skills/s/b.md"
-printf '%s\n' '<!-- include: skills/p/part.md agent=x -->' 'stale' '<!-- /include -->' > "$FIX/scan/commands/c.md"
+printf '%s\n' '<!-- include: skills/p/part.md agent=x -->' 'stale' '<!-- /include -->' > "$FIX/scan/skills/c/c.md"
 run --root "$FIX/scan" check
 assert_eq "scan: exit 1 on drift" "1" "$RC"
 assert_contains "scan: agents/ file scanned" "$OUT" "agents/a.md"
 assert_contains "scan: skills/ file scanned" "$OUT" "skills/s/b.md"
-assert_contains "scan: commands/ file scanned" "$OUT" "commands/c.md"
+assert_contains "scan: skills/ sub-doc scanned" "$OUT" "skills/c/c.md"
 assert_contains "scan: three regions drifted" "$ERR" "3 managed include region(s) drifted from their partial."
 printf '%s\n' '<!-- include: skills/p/part.md agent=x -->' 'stale' '<!-- /include -->' > "$FIX/scan/AGENTS.md"
 run --root "$FIX/scan" check

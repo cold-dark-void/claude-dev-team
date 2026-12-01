@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # skills/retro-gate/test-retro-fences.sh — SPEC-012 S1-S9 / SPEC-030 R23+
-# (CDT-272 goal 5, "commands/retro.md scheduled"). Runs the Step 1b scheduled
-# path-lock fence of commands/retro.md, extracted with tests/lib/fence.sh, in a
+# (CDT-272 goal 5, the scheduled retro command; CDT-708 moved that surface to
+# skills/retro/SKILL.md). Runs the Step 1b scheduled path-lock fence of
+# skills/retro/SKILL.md, extracted with tests/lib/fence.sh, in a
 # fresh shell inside a fixture git repo against a stub plugin root. The stub
 # scheduled-lock.sh and write-scheduled-report.sh log every call, so the suite
 # sees which script each branch of the fence runs.
@@ -16,11 +17,11 @@
 # Later fences release it by calling invoke-scheduled-report.sh.
 #
 # Hermetic: private TMPDIR/HOME (tests/lib/hermetic.sh). RETRO_MD may name
-# another revision of retro.md; default is this checkout.
+# another revision of the retro skill; default is this checkout.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-RETRO_MD="${RETRO_MD:-$ROOT/commands/retro.md}"
+RETRO_MD="${RETRO_MD:-$ROOT/skills/retro/SKILL.md}"
 
 # shellcheck source=../../tests/lib/hermetic.sh
 . "$ROOT/tests/lib/hermetic.sh"

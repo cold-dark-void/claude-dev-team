@@ -43,9 +43,11 @@ BEGIN { fs_shell_aliases = 1 }
 #       (f) git branch -D, reset --hard, clean -f and push --force/--delete.
 #     Waivable: "# lint-ok: C8" on the line or the line above.
 #
-# C9  argument pass-through in a command fence (path commands/*.md only). A
-#     Bash-tool fence is a fresh shell with no positional arguments, and Claude
-#     Code puts the user text in only where $ARGUMENTS appears.
+# C9  argument pass-through in a user-invocable skill fence (path
+#     skills/<name>/SKILL.md whose first frontmatter block carries no
+#     `user-invocable: false`). A Bash-tool fence is a fresh shell with no
+#     positional arguments, and a skill receives the user's text only as the
+#     text trailing its invocation (no $ARGUMENTS substitution exists).
 #       (a) $@ $* $# $1-$9 (also ${1}, ${@:2}) read at the top level of a fence
 #           that has not run "set --" (function bodies are exempt: they have
 #           their own arguments),
@@ -70,7 +72,7 @@ BEGIN { fs_shell_aliases = 1 }
 #
 # C7 bash-4 / GNU-only constructs (CDT-286), in ```bash, ```sh and ```shell
 # fences and — via SH_SCAN (check-skill-bash.sh) — in consumer-shipped .sh
-# files under commands/, skills/ and agents/. Flags: declare -A, mapfile,
+# files under skills/ and agents/. Flags: declare -A, mapfile,
 # readarray, local -n / declare -n, ${x,,} and ${x^^}, [-1] subscripts,
 # grep -P, bare `sed -i` (no suffix), `find ... -printf`, `touch -d` and
 # `readlink -f`. Scanned text is the code part of the line: comments,
@@ -106,6 +108,7 @@ FNR == 1 {
 
 {
   src[FNR] = $0
+  fm_feed(FNR)
   fs_feed($0, FNR)
 }
 
@@ -118,9 +121,31 @@ function start_file(name) {
   fname = name
   split("", src)
   nfind = 0
-  # C9 reads only command fences: commands/<name>.md (any root prefix).
-  is_cmd = (name ~ /(^|\/)commands\/[^\/]+\.md$/)
+  # C9 reads only user-invocable skill surfaces: skills/<name>/SKILL.md (any
+  # root prefix) whose first frontmatter block carries no
+  # `user-invocable: false`. Sub-docs under skills/<name>/ are not surfaces.
+  is_surface = (name ~ /(^|\/)skills\/[^\/]+\/SKILL\.md$/)
+  fm_state = 0
+  fm_flagged = 0
   fs_reset()
+}
+
+# Frontmatter state for C9's scope: the first `---` block (opening fence on the
+# first line only). Inside it, `user-invocable: false` marks a non-surface.
+function fm_feed(ln) {
+  if (fm_state == 2) return
+  if (ln == 1) {
+    if ($0 ~ /^---[ \t]*$/) fm_state = 1; else fm_state = 2
+    return
+  }
+  if (fm_state != 1) return
+  if ($0 ~ /^---[ \t]*$/) { fm_state = 2; return }
+  if ($0 ~ /^user-invocable:[ \t]*false[ \t]*$/) fm_flagged = 1
+}
+
+# C9 scope: a user-invocable skills/<name>/SKILL.md.
+function c9_on() {
+  return is_surface && !fm_flagged
 }
 
 # Waiver match mirrors lint.py WAIVER_RE: "#", blanks, "lint-ok:", then the
@@ -293,7 +318,7 @@ function scan_heredoc_uses(line, ln,    p, rest, name, j) {
       name = ident_at(line, p)
       if (name in isname) use_event(name, ln, p - 1)
     }
-    if (is_cmd && name == "ARGUMENTS") args_unquoted(ln, "an unquoted heredoc body")
+    if (c9_on() && name == "ARGUMENTS") args_unquoted(ln, "an unquoted heredoc body")
   }
 }
 
@@ -489,20 +514,20 @@ function note_dollar(line, i, ln,    nx, p, name, after) {
   return i + 2
 }
 
-# C9 (a): a positional-parameter read at the top level of a command fence.
+# C9 (a): a positional-parameter read at the top level of a skill-surface fence.
 function pos_read(ln, tok) {
-  if (!is_cmd || nf > 0 || has_set) return
-  add_sub(ln, "C9", "a", tok " is read at the top level of a command fence, where it is empty: a Bash-tool fence is a fresh shell with no arguments, and Claude Code puts the user text in only at $ARGUMENTS — read the text through a quoted heredoc inside a function (read_args() { cat <<'__A__'  $ARGUMENTS  __A__ } then ARGS=$(read_args)), then set -f; set -- $ARGS; set +f")
+  if (!c9_on() || nf > 0 || has_set) return
+  add_sub(ln, "C9", "a", tok " is read at the top level of a user-invocable skill fence, where it is empty: a Bash-tool fence is a fresh shell with no arguments, and a skill receives the user text only as the text trailing its invocation — read the text through a quoted heredoc inside a function (read_args() { cat <<'__A__'  <user-arguments>  __A__ } then ARGS=$(read_args)), then set -f; set -- $ARGS; set +f")
 }
 
 # C9 (b): $ARGUMENTS outside a quoted heredoc and outside double quotes.
 function args_ref(ln) {
-  if (!is_cmd || top_ctx() == "D") return
+  if (!c9_on() || top_ctx() == "D") return
   args_unquoted(ln, "an unquoted word")
 }
 
 function args_unquoted(ln, where) {
-  add_sub(ln, "C9", "b", "$ARGUMENTS in " where " is word-split, glob-expanded or executed by the shell — read it through a quoted heredoc inside a function (read_args() { cat <<'__A__'  $ARGUMENTS  __A__ } then ARGS=$(read_args)), then set -f; set -- $ARGS; set +f)")
+  add_sub(ln, "C9", "b", "$ARGUMENTS in " where " is word-split, glob-expanded or executed by the shell — read it through a quoted heredoc inside a function (read_args() { cat <<'__A__'  <user-arguments>  __A__ } then ARGS=$(read_args)), then set -f; set -- $ARGS; set +f")
 }
 
 # C8 (e): a "# Stop here" comment whose next command is not exit or return.

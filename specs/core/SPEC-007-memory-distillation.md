@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-03-22
 
-**Covers**: `agents/distiller.md`, `/memory distill` (`commands/memory.md`), `/memory config` (`commands/memory.md`), `/memory stats` (`commands/memory.md`)
+**Covers**: `agents/distiller.md`, `/memory distill` (`skills/memory/SKILL.md`), `/memory config` (`skills/memory/SKILL.md`), `/memory stats` (`skills/memory/SKILL.md`)
 
 ## Overview
 
@@ -92,6 +92,7 @@ The memory compression and lifecycle management layer. Compresses raw tier-0 mem
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers path key re-keyed to `skills/memory/SKILL.md` (CDT-708). |
 | 2026-10-01 | WP 2-03: SPEC-007/T1 names the protected-key rejection in `commands/memory.md` Step 5a. Verify: `skills/memory-store/test-config-protected.sh`. |
 | 2026-07-22 | CDT-52 / CDT-46-C6: human-reviewed promote INFERRED→ACTIVE; fixed false C3 VH ACTIVE claim; evidence: Linear CDT-52 ship comment + /spec check exit-0. |
 | 2026-07-22 | CDT-46-C3: retarget Covers `commands/memory-{distill,config,stats}.md` → `/memory distill|config|stats` (`commands/memory.md`); in-body section/test refs updated. (Status was still INFERRED; false "Status stays ACTIVE" claim removed on promote.) |

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # parse-args-test.sh — unit tests for parse-args.sh, the one /retro argument
-# parser (WP 2-02, rv-w1-46). Also checks that commands/retro.md holds no
+# parser (WP 2-02, rv-w1-46). Also checks that skills/retro/SKILL.md holds no
 # second copy of the parser.
 # Run: bash skills/retro-gate/parse-args-test.sh
 set -u
@@ -8,7 +8,7 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 PA="$HERE/parse-args.sh"
-RETRO_MD="${RETRO_MD:-$ROOT/commands/retro.md}"
+RETRO_MD="${RETRO_MD:-$ROOT/skills/retro/SKILL.md}"
 
 # shellcheck source=../../tests/lib/hermetic.sh
 . "$ROOT/tests/lib/hermetic.sh"
@@ -78,7 +78,7 @@ else
   fail_line "unknown flag: rc=$RC err=[$(cat "$HERMETIC_ROOT/err")] out=[$OUT]"
 fi
 
-# ---- commands/retro.md holds the parser call, not a second parser ----------
+# ---- skills/retro/SKILL.md holds the parser call, not a second parser ----------
 # The parser appears once (in parse-args.sh). The old copies were a `for arg in
 # $ARGUMENTS` loop in Step 1 and a second one in Step 2. The same greps find
 # both in a planted copy of the old text (negative control).

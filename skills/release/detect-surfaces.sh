@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # SPEC-041 AC8 shared Surface-detection helper: prints newly added
-# top-level commands/<name>.md paths, one per line. --no-renames
-# throughout, so a rename onto the top level counts as added; the
-# --against mode also counts untracked files (git ls-files --others).
-# Callers: check-bump-class.sh and the ship-gate veto (M9). Shared —
-# do not keep a private copy of this predicate (AC8).
+# user-invocable skills/<name>/SKILL.md paths, one per line. --no-renames
+# throughout, so a rename onto the Surface shape counts as added; the
+# --against mode also counts untracked files (git ls-files --others). A
+# skill whose frontmatter carries `user-invocable: false` is internal and
+# is NOT a Surface (SPEC-030 ### CDT-708 AC9). Callers: check-bump-class.sh
+# and the ship-gate veto (M9). Shared — do not keep a private copy of this
+# predicate (AC8).
 #
 # Usage:
 #   detect-surfaces.sh --against REF   # worktree diff vs REF + untracked
@@ -21,9 +23,10 @@ Usage: detect-surfaces.sh --against REF
        detect-surfaces.sh --cached [REF]
        detect-surfaces.sh --commit REV
 
-Prints newly added top-level commands/<name>.md paths, one per line.
-Nested commands/<sub>/*.md and edits to existing commands are not a
-new Surface.
+Prints newly added user-invocable skills/<name>/SKILL.md paths, one per
+line. A skill flagged `user-invocable: false`, any other path under skills/
+(sub-docs, deeper nesting), and edits to existing skills are not a new
+Surface.
 EOF
 }
 
@@ -66,32 +69,57 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   die_usage "not a git repository"
 fi
 
-# True if p is a new top-level command surface: commands/<name>.md (not
-# commands/<sub>/<name>.md — nested paths are not a new Surface).
+# True if p is a new Surface path: skills/<name>/SKILL.md (exactly one
+# directory level — skills/<name>/NOTE.md and skills/<a>/<b>/SKILL.md are
+# not a Surface).
 is_surface_path() {
-  [[ "$1" =~ ^commands/[^/]+\.md$ ]]
+  [[ "$1" =~ ^skills/[^/]+/SKILL\.md$ ]]
+}
+
+# True if stdin carries `user-invocable: false` in the first frontmatter
+# block — a flagged skill is internal, not a Surface. Same predicate shape
+# as the install.sh stub generator (SPEC-030 AC12), so the two Surface
+# readers agree.
+is_flagged_frontmatter() {
+  awk '
+    NR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
+    fm && /^---[[:space:]]*$/ { exit }
+    fm && /^user-invocable:[[:space:]]*false[[:space:]]*$/ { flag = 1; exit }
+    END { exit flag ? 0 : 1 }
+  '
 }
 
 case "$MODE" in
   against)
     git rev-parse --verify "$ARG" >/dev/null 2>&1 || die_usage "unresolvable ref: $ARG"
-    git diff --no-renames --name-only --diff-filter=A "$ARG" -- commands/ || true
-    git ls-files --others --exclude-standard -- commands/ || true
+    git diff --no-renames --name-only --diff-filter=A "$ARG" -- skills/ || true
+    git ls-files --others --exclude-standard -- skills/ || true
     ;;
   cached)
     REF=${ARG:-HEAD}
     git rev-parse --verify "$REF" >/dev/null 2>&1 || die_usage "unresolvable ref: $REF"
-    git diff --cached --no-renames --name-only --diff-filter=A "$REF" -- commands/ || true
+    git diff --cached --no-renames --name-only --diff-filter=A "$REF" -- skills/ || true
     ;;
   commit)
     git rev-parse --verify "${ARG}^{commit}" >/dev/null 2>&1 || die_usage "unresolvable ref: $ARG"
     if git rev-parse --verify "${ARG}^" >/dev/null 2>&1; then
-      git diff-tree --no-commit-id --no-renames --name-only --diff-filter=A -r "${ARG}^" "${ARG}" -- commands/ || true
+      git diff-tree --no-commit-id --no-renames --name-only --diff-filter=A -r "${ARG}^" "${ARG}" -- skills/ || true
     fi
     ;;
 esac | while IFS= read -r p; do
   [ -n "$p" ] || continue
-  if is_surface_path "$p"; then
-    printf '%s\n' "$p"
+  is_surface_path "$p" || continue
+  # Read the frontmatter from the snapshot the mode collected from, the same
+  # discipline as the version read in check-bump-class.sh: commit tree for
+  # --commit, index for --cached, worktree otherwise. An unreadable file
+  # carries no flag.
+  case "$MODE" in
+    commit) SURF_TEXT=$(git show "${ARG}:${p}" 2>/dev/null || true) ;;
+    cached) SURF_TEXT=$(git show ":${p}" 2>/dev/null || true) ;;
+    *) SURF_TEXT=$(cat -- "$p" 2>/dev/null || true) ;;
+  esac
+  if printf '%s\n' "$SURF_TEXT" | is_flagged_frontmatter; then
+    continue
   fi
+  printf '%s\n' "$p"
 done

@@ -8,7 +8,7 @@
 #     claim-atomic (a raw_blob is never cut mid-bundle), document order
 #   - the single-part path reuse of the unfiltered brief text (prompt
 #     byte-identical to the pre-split render)
-#   - the commands/council.md Task-path recipe names the cap and the merge
+#   - the phases-4-5.md Task-path recipe names the cap and the merge
 #
 # Hermetic: node + jq only, no live council, writes only under TMPDIR.
 set -uo pipefail
@@ -101,15 +101,15 @@ else
   fail_msg "workflow.js: judge section missing the cap routing or single-part brief reuse"
 fi
 
-# Task-path recipe: commands/council.md names the cap, the claim-atomic
+# Task-path recipe: phases-4-5.md names the cap, the claim-atomic
 # split and the concat merge.
-COUNCIL_MD="$ROOT/commands/council.md"
+COUNCIL_MD="$ROOT/skills/council/phases-4-5.md"
 if grep -qF 'JUDGE_BUNDLE_CAP_BYTES = 64000' "$COUNCIL_MD" \
   && grep -qF 'claim-atomic' "$COUNCIL_MD" \
   && grep -q 'concat' "$COUNCIL_MD"; then
-  ok "commands/council.md: judge fan-out recipe names the cap, claim-atomic split and merge"
+  ok "phases-4-5.md: judge fan-out recipe names the cap, claim-atomic split and merge"
 else
-  fail_msg "commands/council.md: judge fan-out recipe missing"
+  fail_msg "phases-4-5.md: judge fan-out recipe missing"
 fi
 
 if [ "$fail" -eq 0 ]; then

@@ -5,7 +5,7 @@
 **Created**: 2026-03-16
 **Ticket**: DIR-001
 
-**Covers**: `commands/adjust-agent.md`, `agents/*.md` (directives loading block), `skills/retro-gate/trial-meta.sh`, `skills/retro-gate/trial-review.sh` (trial loop helpers; review step owned by SPEC-012)
+**Covers**: `skills/adjust-agent/SKILL.md`, `agents/*.md` (directives loading block), `skills/retro-gate/trial-meta.sh`, `skills/retro-gate/trial-review.sh` (trial loop helpers; review step owned by SPEC-012)
 
 ## Overview
 
@@ -113,6 +113,7 @@ None — all ACs confirmed by user. OQ-2 (agent-filtered session scoring) deferr
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers path key re-keyed `commands/adjust-agent.md` → `skills/adjust-agent/SKILL.md` (CDT-708). |
 
 | 2026-10-02 | CDT-403: directives do not apply to the non-behavioral roster agents in SPEC-003 (project-init, distiller, finder, debugger, council-judge, council-scribe). No second roster. |
 | 2026-07-22 | CDT-53: session-boot tiered read pointer → `skills/agent-memory/protocol.md` only; `memory-recall` owns cross-agent search Steps 3–5 (not session-start Step 2). |

@@ -214,11 +214,15 @@ grep -qF -- '--with-advisor' "$RAC" \
   && pass "rac-arg-doc" \
   || fail "rac-arg-doc: review-and-commit lacks --with-advisor"
 
-# No new commands/*.md for the advisor (M10 / MUST NOT).
-if ls "$ROOT"/commands/advisor*.md >/dev/null 2>&1; then
-  fail "no-advisor-command-surface: commands/advisor*.md exists"
+# No new user Surface for the advisor (M10 / MUST NOT): a Surface is an
+# unflagged skills/<name>/SKILL.md (CDT-708); the advisor's own skill stays
+# flagged `user-invocable: false`, so no advisor-named unflagged skill exists.
+if ls "$ROOT"/skills/advisor*/SKILL.md >/dev/null 2>&1 \
+  && awk 'NR==1&&/^---[[:space:]]*$/{fm=1;next} fm&&/^---[[:space:]]*$/{exit} fm&&/^user-invocable:[[:space:]]*false[[:space:]]*$/{f=1;exit} END{exit f?0:1}' \
+       "$ROOT"/skills/advisor*/SKILL.md >/dev/null 2>&1; then
+  pass "no-advisor-surface"
 else
-  pass "no-advisor-command-surface"
+  fail "no-advisor-surface: an advisor skill is missing or not flagged user-invocable: false"
 fi
 
 # Byte-identical off (M11) + first-card enablement (M12) prose present.

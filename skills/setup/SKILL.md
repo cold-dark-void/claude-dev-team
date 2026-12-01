@@ -8,7 +8,6 @@ description: >
   <project|orchestration|team|models|telegram|control-plane|slack> [flags...].
   Bare/unknown prints usage only (no side effects).
 argument-hint: "<project|orchestration|team|models|telegram|control-plane|slack> [flags...]"
-agent: build
 ---
 
 # /setup — Onboarding Dispatcher
@@ -26,6 +25,8 @@ usage block below and **stop**. Do not guess a default sub. Do not create files,
 touch settings, run migrations, or otherwise mutate project state on bare/unknown.
 
 Remaining args (including flags) pass through unchanged to the routed sub.
+The user's arguments arrive as the text that trails the `/dev-team:setup`
+invocation, verbatim.
 
 ### Usage (bare / unknown — prose only, zero side effects)
 
@@ -111,7 +112,7 @@ gated on doctor. Marketplace install has no doctor gate.
 |---------|----------|-----------------|
 | `project` | **skill-delegate** | `skills/scaffold-project/SKILL.md` (internal backend) |
 | `orchestration` | **skill-delegate** | `skills/init-orchestration/SKILL.md` (internal backend) |
-| `team` | **inline** | former `commands/init-team.md` body; flags pass through |
+| `team` | **inline** | the former init-team command body; flags pass through |
 | `models` | **skill-delegate** | `skills/model-map/write-model.sh` via `plugin-dir.sh file` (SPEC-037) |
 | `telegram` | **skill-delegate** | `skills/intercom/setup-telegram.sh` via `plugin-dir.sh file` (SPEC-038) |
 | `control-plane` | **skill-delegate** | `skills/control-plane/setup.sh` via `plugin-dir.sh file` (SPEC-043); prose contract `skills/control-plane/SKILL.md` |
@@ -207,7 +208,8 @@ foreground (not as a background task) so tool permission prompts can be approved
 
 ### Flag handling
 
-Parse flags from remaining args after `team` (or `$ARGUMENTS` for this sub):
+Parse flags from the user's arguments trailing the invocation (the Step 0 fence
+reads the text verbatim):
 - `--refresh` — re-check embedding configuration, re-check extensions, re-run migration for any new .md files
 - `--migrate-only` — only run migration, skip everything else (DB init, extensions, project-init agent)
 - `--no-extensions` — skip binary download (for air-gapped setups where the user installs extensions manually)
@@ -233,7 +235,7 @@ PDH=$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/pl
 printf 'PDH=%s\n' "$PDH" >&2
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)
@@ -622,7 +624,7 @@ done
 # quoted heredoc, then split it with globbing off (skill-lint C9).
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)
@@ -692,7 +694,7 @@ fi
 # quoted heredoc, then split it with globbing off (skill-lint C9).
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)
@@ -750,7 +752,7 @@ fi
 # quoted heredoc, then split it with globbing off (skill-lint C9).
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)

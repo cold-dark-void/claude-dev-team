@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # step-ref-test.sh — CDT-328. A "Step N" token in handoff files must name a
-# heading in commands/handoff.md. Run: bash skills/handoff/step-ref-test.sh
+# heading in skills/handoff/SKILL.md. Run: bash skills/handoff/step-ref-test.sh
 set -u
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-CMD="$ROOT/commands/handoff.md"
+CMD="$ROOT/skills/handoff/SKILL.md"
 
 PASS=0
 FAIL=0
@@ -15,9 +15,9 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL: $*"; }
 HITFILE=$(mktemp "${TMPDIR:-/tmp}/step-ref-hits.XXXXXX")
 HEADFILE=$(mktemp "${TMPDIR:-/tmp}/step-ref-heads.XXXXXX")
 trap 'rm -f -- "$HITFILE" "$HEADFILE"' EXIT
-grep -oE '^## Step [0-9]+[a-z]?' "$CMD" | sed 's/^## //' >"$HEADFILE" || true
+grep -oE '^#{2,3} Step [0-9]+[a-z]?' "$CMD" | sed -E 's/^#{2,3} //' >"$HEADFILE" || true
 if [ -s "$HEADFILE" ]; then ok
-else bad "no Step headings in commands/handoff.md"; fi
+else bad "no Step headings in skills/handoff/SKILL.md"; fi
 
 token_ok() {
   grep -qxF "$1" "$HEADFILE"
@@ -37,7 +37,7 @@ while IFS= read -r line; do
   fi
 done <"$HITFILE"
 if [ "$BAD" -eq 0 ]; then ok
-else bad "$BAD step token(s) do not match a commands/handoff.md heading"; fi
+else bad "$BAD step token(s) do not match a skills/handoff/SKILL.md heading"; fi
 
 echo "step-ref-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

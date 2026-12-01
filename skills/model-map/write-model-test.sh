@@ -510,31 +510,31 @@ fi
 # =============================================================================
 # Surface: /setup usage lists models; adjust-agent has --model sugar
 # =============================================================================
-if grep -qE 'project\|orchestration\|team\|models' "$ROOT/commands/setup.md" \
-   && grep -qF 'models' "$ROOT/commands/setup.md"; then
+if grep -qE 'project\|orchestration\|team\|models' "$ROOT/skills/setup/SKILL.md" \
+   && grep -qF 'models' "$ROOT/skills/setup/SKILL.md"; then
   pass "setup-usage-models"
 else
-  fail "setup-usage-models missing from commands/setup.md"
+  fail "setup-usage-models missing from skills/setup/SKILL.md"
 fi
-if grep -qF -- '--model' "$ROOT/commands/adjust-agent.md" \
-   && grep -qF -- '--model-unset' "$ROOT/commands/adjust-agent.md"; then
+if grep -qF -- '--model' "$ROOT/skills/adjust-agent/SKILL.md" \
+   && grep -qF -- '--model-unset' "$ROOT/skills/adjust-agent/SKILL.md"; then
   pass "adjust-agent-model-sugar"
 else
-  fail "adjust-agent-model-sugar missing from commands/adjust-agent.md"
+  fail "adjust-agent-model-sugar missing from skills/adjust-agent/SKILL.md"
 fi
-if grep -qF 'write-model.sh' "$ROOT/commands/setup.md" \
-   && grep -qF 'write-model.sh' "$ROOT/commands/adjust-agent.md"; then
+if grep -qF 'write-model.sh' "$ROOT/skills/setup/SKILL.md" \
+   && grep -qF 'write-model.sh' "$ROOT/skills/adjust-agent/SKILL.md"; then
   pass "surface-delegates-writer"
 else
   fail "surface-delegates-writer"
 fi
 
 # /setup models routes both concurrency verbs (SPEC-037 M36).
-if grep -qF '/setup models set-concurrency <N>' "$ROOT/commands/setup.md" \
-   && grep -qF '/setup models unset-concurrency' "$ROOT/commands/setup.md"; then
+if grep -qF '/setup models set-concurrency <N>' "$ROOT/skills/setup/SKILL.md" \
+   && grep -qF '/setup models unset-concurrency' "$ROOT/skills/setup/SKILL.md"; then
   pass "setup-models-concurrency-routing"
 else
-  fail "setup-models-concurrency-routing missing verbs in commands/setup.md"
+  fail "setup-models-concurrency-routing missing verbs in skills/setup/SKILL.md"
 fi
 
 # models.local.json.lock is a local runtime file (write-model.sh flock target):
@@ -555,10 +555,10 @@ fi
 # rv-w1-20): finder and debugger are mappable like council-judge; council-scribe
 # joins under CDT-654.
 for a in council-judge finder debugger council-scribe; do
-  if grep -qF "\`$a\`" "$ROOT/commands/adjust-agent.md" && grep -qE "\`finder\` and \`debugger\` (are|is) (mappable|omitted|allowed)|\`finder\` and \`debugger\` are (mappable|omitted|allowed)" "$ROOT/commands/adjust-agent.md"; then
+  if grep -qF "\`$a\`" "$ROOT/skills/adjust-agent/SKILL.md" && grep -qE "\`finder\` and \`debugger\` (are|is) (mappable|omitted|allowed)|\`finder\` and \`debugger\` are (mappable|omitted|allowed)" "$ROOT/skills/adjust-agent/SKILL.md"; then
     pass "adjust-agent-mappable-$a"
   else
-    fail "adjust-agent-mappable-$a: commands/adjust-agent.md does not name it as mappable"
+    fail "adjust-agent-mappable-$a: skills/adjust-agent/SKILL.md does not name it as mappable"
   fi
 done
 

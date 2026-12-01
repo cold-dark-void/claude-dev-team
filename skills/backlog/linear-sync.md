@@ -1,7 +1,7 @@
 # Tracker plane — the `linear_sync` gate and the offline ticket verbs
 
 The one operational copy of the CDT-646 tracker-plane protocol (SPEC-002 D1).
-`skills/backlog/SKILL.md` § Tracker plane, `commands/status.md` § Tracker plane,
+`skills/backlog/SKILL.md` § Tracker plane, `skills/status/SKILL.md` § Tracker plane,
 and the epic / kickoff / orchestrate gate notes cite this file and never restate
 it. Spec: `specs/core/SPEC-009-ticket-workflow.md` § Linear sync is opt-in.
 

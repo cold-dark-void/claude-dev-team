@@ -49,9 +49,9 @@ aid2=$(python3 "$PARSE" anchor turn-1 'claim text' /src/a.jsonl)
 aid3=$(python3 "$PARSE" anchor turn-1 'other' /src/a.jsonl)
 [ "$aid1" = "$aid2" ] && [ "$aid1" != "$aid3" ] && ok || bad "anchor_id is not stable"
 
-RETRO_MD="$HERE/../../commands/retro.md"
+RETRO_MD="$HERE/../../skills/retro/SKILL.md"
 bytes=$(wc -c < "$RETRO_MD")
-[ "$bytes" -lt 25000 ] && ok || bad "retro.md is ${bytes} bytes, want < 25000"
+[ "$bytes" -lt 25000 ] && ok || bad "skills/retro/SKILL.md is ${bytes} bytes, want < 25000"
 
 echo "classify-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

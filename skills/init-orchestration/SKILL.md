@@ -9,7 +9,7 @@ user-invocable: false
 # Init Orchestration (backend for `/setup orchestration`)
 
 > **Entry:** `/setup orchestration`.
-> This file is the skill-delegate backend for `commands/setup.md` — not a
+> This file is the skill-delegate backend for `skills/setup/SKILL.md` — not a
 > primary slash command. The old `/init-orchestration` command was removed at
 > v1.1; this protocol body is permanent (v1.1 contract: protocol-retained backends).
 > Live helpers: `check-hook-templates.sh` (template-internal hygiene

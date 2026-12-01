@@ -1,14 +1,15 @@
 ---
 name: debug
 description: |
-    Phase-gated bug investigation → root-cause → fix → verify cycle.
+    Phase-gated bug investigation → root-cause → fix → verify (full/patch/arch),
+    or premise→implement→adversarial-refuters ticket pipeline (SPEC-014).
     Enforces root-cause-before-edit, failing-test-first, holistic callsite
     scan, reopen/redesign gates (SPEC-029), multi-surface done matrix, and
     self-calibration checklist before any "done" claim.
     Modes: /debug <desc> (full), /debug patch <desc> (fast path),
     /debug arch <desc> (design-first → /kickoff handoff),
     /debug ticket <id> "<premise>" […] (SPEC-014 ticket mode).
-user-invocable: false
+argument-hint: '[patch|arch|ticket] <args…>'
 ---
 
 # Debug
@@ -16,8 +17,8 @@ user-invocable: false
 Phase-gated bug investigation skill that enforces a strict root-cause-before-edit
 discipline: you must write the root cause before touching any file. Use `/debug` any
 time a bug needs systematic investigation — from a quick targeted patch to a
-design-level issue that warrants a `/kickoff` handoff. Entry host:
-`commands/debug.md` (PDH-resolves this skill).
+design-level issue that warrants a `/kickoff` handoff. This file is the full protocol;
+the Surface invocation runs it directly.
 
 > **MUST (SPEC-029):** same-theme reopens, multi-UI products, and isolation-language
 > force redesign / multi-surface verification. See `## Step 1: SPEC-029 gates` below.
@@ -60,21 +61,21 @@ argument string is the description.
 ## Step 0: Parse mode (always first)
 
 ```
-ARGUMENTS = everything after "/debug"
+ARGS_TEXT = the text trailing the "/debug" invocation (verbatim)
 
-If first token of ARGUMENTS == "patch":
+If first token of ARGS_TEXT == "patch":
     MODE = patch
-    DESC = ARGUMENTS with first token removed (trimmed)
-Elif first token of ARGUMENTS == "arch":
+    DESC = ARGS_TEXT with first token removed (trimmed)
+Elif first token of ARGS_TEXT == "arch":
     MODE = arch
-    DESC = ARGUMENTS with first token removed (trimmed)
-Elif first token of ARGUMENTS == "ticket":
+    DESC = ARGS_TEXT with first token removed (trimmed)
+Elif first token of ARGS_TEXT == "ticket":
     MODE = ticket
-    TICKET_ARGS = ARGUMENTS with first token removed (trimmed)
+    TICKET_ARGS = ARGS_TEXT with first token removed (trimmed)
     # do NOT set DESC; ticket uses TICKET / BUG (Step 5)
 Else:
     MODE = full
-    DESC = entire ARGUMENTS string (trimmed)
+    DESC = entire ARGS_TEXT string (trimmed)
 
 If MODE ∈ {full, patch, arch} AND DESC is empty:
     Ask: "What is the bug or issue to debug?"
@@ -937,6 +938,8 @@ unchanged). Exit 64 = invalid cap: stop with usage before any spawn — no
 silent fallback to unbounded. The refuter wave then cites
 `skills/council/spawn-contract.md`; queueing is not a spawn failure.
 
+`full` / `patch` / `arch` do not take the `--concurrency` flag.
+
 ### T.2 Resolve fix-ticket protocol + run pipeline
 
 ```bash
@@ -1095,3 +1098,11 @@ continue the pipeline on assumptions.
 - Do NOT spawn agents in `ticket` mode when ticket-id or premise is missing — usage only
 - Do NOT commit, version-bump, or run `/release` from `ticket` mode (caller owns ship)
 - Do NOT apply SPEC-029 gates in `ticket` mode
+
+## References
+
+- Protocol body: this file
+- Docs: `docs/commands/debug.md`
+- Specs: `specs/core/SPEC-014-debug-workflow.md` (ticket mode included),
+  `specs/core/SPEC-029-debug-reopen-and-surface-gates.md` (SPEC-028 is superseded)
+- Ticket pipeline assets (internal backend for `/debug ticket`): `skills/fix-ticket/`

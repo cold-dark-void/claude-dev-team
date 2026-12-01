@@ -2,7 +2,7 @@
 """plan-fields.py — jq-free plan.json + live-session.json field extraction.
 
 SPEC-018 M19.11 (CDT-266, W1-27, E5): replaces the 4 `jq` calls in
-commands/handoff.md Step 1 with one python3 helper (python3 is already a
+skills/handoff/SKILL.md Step 1 with one python3 helper (python3 is already a
 /handoff dependency via prepass.sh).
 
 Usage:

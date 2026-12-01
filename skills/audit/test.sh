@@ -11,11 +11,10 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 AUDIT="$HERE/audit.sh"
 APPLY_PY="$HERE/apply.py"
 FROM_SESS="$HERE/from-session.sh"
-CMD="$ROOT/commands/audit.md"
 SKILL="$HERE/SKILL.md"
 SPEC="$ROOT/specs/core/SPEC-035-context-audit.md"
 DOCS="$ROOT/docs/commands/audit.md"
-DOCTOR_CMD="$ROOT/commands/doctor.md"
+DOCTOR_CMD="$ROOT/skills/doctor/SKILL.md"
 FMT="$ROOT/skills/spec-tooling/check-format.sh"
 LINT="$ROOT/skills/skill-lint/check-skill-bash.sh"
 # shellcheck source=../../tests/lib/path.sh
@@ -41,8 +40,7 @@ audit() {
 }
 
 # ---- T-pre: surfaces --------------------------------------------------------
-if [ -f "$CMD" ]; then pass "T-pre commands/audit.md exists"; else fail "T-pre commands/audit.md missing"; fi
-if [ -f "$SKILL" ]; then pass "T-pre skills/audit/SKILL.md exists"; else fail "T-pre SKILL.md missing"; fi
+if [ -f "$SKILL" ]; then pass "T-pre skills/audit/SKILL.md exists"; else fail "T-pre skills/audit/SKILL.md missing"; fi
 if [ -f "$AUDIT" ]; then pass "T-pre audit.sh exists"; else fail "T-pre audit.sh missing"; fi
 if [ -f "$SPEC" ]; then pass "T-pre SPEC-035 exists"; else fail "T-pre SPEC-035 missing"; fi
 if [ -f "$DOCS" ]; then pass "T-pre docs/commands/audit.md exists"; else fail "T-pre docs page missing"; fi
@@ -63,8 +61,7 @@ fm_ok() {
     fail "$label missing YAML frontmatter (name/description)"
   fi
 }
-fm_ok "$CMD" "command"
-fm_ok "$SKILL" "skill"
+fm_ok "$SKILL" "Surface"
 
 # ---- T-size: SKILL.md < 40KB; WARN 30KB documented --------------------------
 if [ -f "$SKILL" ]; then
@@ -86,7 +83,7 @@ fi
 
 # ---- T-noreinit: token absent from Surface text -----------------------------
 NOREINIT_HITS=0
-for f in "$CMD" "$SKILL" "$DOCS" "$AUDIT" "$APPLY_PY" "$FROM_SESS"; do
+for f in "$SKILL" "$DOCS" "$AUDIT" "$APPLY_PY" "$FROM_SESS"; do
   [ -f "$f" ] || continue
   if grep -qiE 'reinit' "$f"; then
     fail "T-noreinit token present in $f"
@@ -261,7 +258,7 @@ if [ -f "$AUDIT" ]; then
   fi
 
   # ---- T6: apply refuses command paths --------------------------------------
-  write_finding "$TMP/f-cmd.json" "IS-CMD" "instruction-stack" "$ROOT/commands/audit.md" "audit" "nope" full
+  write_finding "$TMP/f-cmd.json" "IS-CMD" "instruction-stack" "$ROOT/skills/audit/SKILL.md" "audit" "nope" full
   RC=0
   OUT=$(audit apply IS-CMD --from-json "$TMP/f-cmd.json" --yes 2>&1) || RC=$?
   if [ "$RC" -eq 2 ] && printf '%s' "$OUT" | grep -qiE 'commands/|instruction-stack'; then
@@ -598,9 +595,9 @@ else
 fi
 
 # ---- T16: skill-lint on new md ----------------------------------------------
-if [ -f "$LINT" ] && [ -f "$CMD" ] && [ -f "$SKILL" ]; then
+if [ -f "$LINT" ] && [ -f "$SKILL" ]; then
   RC=0
-  OUT=$(bash "$LINT" "$CMD" "$SKILL" "$DOCS" 2>&1) || RC=$?
+  OUT=$(bash "$LINT" "$SKILL" "$DOCS" 2>&1) || RC=$?
   if [ "$RC" -eq 0 ]; then
     pass "T16 skill-lint clean on audit md"
   else

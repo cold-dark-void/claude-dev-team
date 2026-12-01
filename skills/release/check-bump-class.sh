@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SPEC-010 bump-class gate: a new commands/*.md requires minor or major.
+# SPEC-010 bump-class gate: a new unflagged skills/<name>/SKILL.md requires
+# minor or major.
 # Pure subprocess — no LLM, no network, no index mutation.
 #
 # Usage:
@@ -21,9 +22,11 @@ usage() {
   cat >&2 <<'EOF'
 Usage: check-bump-class.sh [--cached] [--against REF] [--commit REV] [--range BASE..TIP]
 
-A newly added top-level commands/*.md file requires plugin.json to bump minor
-or major (not patch, not unchanged). Edits to existing commands, and files
-under commands/*/, are not a new Surface.
+A newly added skills/<name>/SKILL.md whose frontmatter carries no
+`user-invocable: false` requires plugin.json to bump minor or major (not
+patch, not unchanged). Edits to existing skills, skills flagged
+`user-invocable: false`, and files under skills/<name>/ other than
+SKILL.md are not a new Surface.
 
 Version classification uses the X.Y.Z core. Equal cores with a different
 full string classify on the core's own shape (X.0.0 major, X.Y.0 minor,
@@ -288,8 +291,8 @@ if [ "$MODE" = "range" ]; then
 fi
 
 # Surface collection is delegated to detect-surfaces.sh (SPEC-041 AC8 —
-# shared helper, no private copy here). It prints added top-level
-# commands/<name>.md paths, one per line.
+# shared helper, no private copy here). It prints added unflagged
+# skills/<name>/SKILL.md paths, one per line.
 added=()
 old_ver=""
 new_ver=""
@@ -322,8 +325,8 @@ else
   else
     added=()
     while IFS= read -r _line; do added+=("$_line"); done < <(bash "$DETECT" --against "$AGAINST")
-    # Untracked commands/*.md ( /release runs this before git add ) are
-    # counted inside detect-surfaces.sh --against.
+    # Untracked skills/<name>/SKILL.md ( /release runs this before git add )
+    # are counted inside detect-surfaces.sh --against.
     if [ -f .claude-plugin/plugin.json ]; then
       new_ver=$(json_ver < .claude-plugin/plugin.json || true)
     fi
@@ -336,32 +339,32 @@ new_ver=${new_ver:-}
 klass=$(bump_class "$old_ver" "$new_ver")
 
 # Pre-gate runs before the Surface predicate: a stale table fails even with
-# no new command files, so the miss surfaces before the full suite.
+# no new Surfaces, so the miss surfaces before the full suite.
 security_gate "$klass" "$new_ver" || exit 1
 
 if [ "${#added[@]}" -eq 0 ]; then
-  echo "bump-class: no new commands/*.md — ok"
+  echo "bump-class: no new Surfaces — ok"
   exit 0
 fi
 
 if [ -z "$new_ver" ]; then
-  echo "bump-class: new command surface(s) but plugin.json version unreadable" >&2
+  echo "bump-class: new Surface(s) but plugin.json version unreadable" >&2
   printf '  %s\n' "${added[@]}" >&2
-  echo "  new command surfaces require a minor or major bump (AGENTS.md)" >&2
+  echo "  new Surfaces require a minor or major bump (AGENTS.md)" >&2
   echo "  MUST NOT commit/tag/push" >&2
   exit 1
 fi
 
 case "$klass" in
   minor|major)
-    echo "bump-class: ${#added[@]} new command(s), $old_ver -> $new_ver ($klass) — ok"
+    echo "bump-class: ${#added[@]} new Surface(s), $old_ver -> $new_ver ($klass) — ok"
     exit 0
     ;;
 esac
 
-echo "bump-class: new command surface(s) require a minor or major bump, not ${klass}" >&2
+echo "bump-class: new Surface(s) require a minor or major bump, not ${klass}" >&2
 printf '  %s\n' "${added[@]}" >&2
 echo "  plugin.json: $old_ver -> $new_ver ($klass)" >&2
-echo "  AGENTS.md: new command surfaces = minor" >&2
+echo "  AGENTS.md: new Surfaces = minor" >&2
 echo "  MUST NOT commit/tag/push" >&2
 exit 1

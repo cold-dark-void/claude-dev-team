@@ -17,7 +17,7 @@
 #   --transcript <path>     skip M1 locate; stream exactly this file
 #   --allow-in-progress     soften M9 guard to warn-and-proceed
 # Passed by: skills/handoff/precompact-capture.sh and warm /handoff
-# (warm path in commands/handoff.md). Cold user path MUST NOT forward either flag.
+# (warm path in skills/handoff/SKILL.md). Cold user path MUST NOT forward either flag.
 # Independent: --transcript alone still enforces M9.
 #
 # `prepare` — what it does (no LLM — this is the deterministic stage
@@ -1444,7 +1444,7 @@ def _mirror_store_root():
 # discover-warm writes a frozen host-adapted feed into TMPDIR, so its stem is
 # not the session uuid and must not read as a fork. Every host adapter uses
 # handoff-<host>-adapt.* — keep this list in step with discover-warm.sh
-# (adapt_grok, adapt_dsh) and _gadapt in commands/handoff.md.
+# (adapt_grok, adapt_dsh) and _gadapt in skills/handoff/SKILL.md.
 ADAPT_STEMS = ("handoff-grok-adapt.", "handoff-dsh-adapt.")
 
 

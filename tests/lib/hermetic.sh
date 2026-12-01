@@ -22,7 +22,15 @@
 # hermetic_cleanup from that trap.
 
 hermetic_init() {
+  # pwd -P: macOS runners export TMPDIR with a trailing slash (and /var as a
+  # symlink of /private/var), so the raw mktemp template carries a doubled
+  # slash that survives into every path built from HERMETIC_ROOT — while the
+  # engine normalizes via cd/pwd when it computes paths (report-path reserve),
+  # and any WANT string the suite concatenates from $HERMETIC_ROOT/$TMP then
+  # disagrees with the got path char-for-char (v2.9.0 macos lane). Canonicalize
+  # once, here, so both sides of every compare share one spelling.
   HERMETIC_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/hermetic.XXXXXX")
+  HERMETIC_ROOT=$(cd "$HERMETIC_ROOT" && pwd -P)
   export HERMETIC_ROOT
   export TMPDIR="$HERMETIC_ROOT/tmp"
   export HOME="$HERMETIC_ROOT/home"

@@ -4,7 +4,6 @@ description: Unified spec management entry — audit/validate, create, find, lis
   update, reverse-generate from code, generate tests, and full-system reflect.
   Usage /spec <check|create|find|list|update|generate|tests|reflect> [args...]
 argument-hint: "<check|create|find|list|update|generate|tests|reflect> [args...]"
-agent: build
 ---
 
 # /spec — Unified Spec Management

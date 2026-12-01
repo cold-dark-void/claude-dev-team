@@ -215,7 +215,13 @@ print(json.dumps({"type": "assistant/message", "seq": 2, "time": 1763424002000, 
 if run "$META_ONLY" handoff >"$WORK/rc.txt" 2>"$WORK/err.txt"; then
   bad "N10 injected-only session must not satisfy the handoff floor"
 else
-  if grep -q "need .1 user and .1 assistant" "$WORK/err.txt" && grep -q "user=0" "$WORK/err.txt"; then
+  # Needle follows the shipped dsh_normalize.py floor message ("need ≥1
+  # user and ≥1 assistant after filter (got user=N assistant=N)"): match
+  # ASCII-only fragments so the check is locale-independent (a C-locale grep
+  # treats `.` as one byte and cannot match the multibyte ≥).
+  if grep -q "need" "$WORK/err.txt" \
+    && grep -q "user and" "$WORK/err.txt" \
+    && grep -q "user=0 assistant=1)" "$WORK/err.txt"; then
     pass "N10 injected context never satisfies the ≥1 human user floor"
   else
     bad "N10 wrong floor message: $(cat "$WORK/err.txt")"

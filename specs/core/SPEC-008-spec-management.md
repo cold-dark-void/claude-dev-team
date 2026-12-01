@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-03-22
 
-**Covers**: `commands/spec.md` (`/spec <sub>`), `skills/spec-tooling/`, `skills/spec-tooling/source-exclude.md`
+**Covers**: `skills/spec/SKILL.md` (`/spec <sub>`), `skills/spec-tooling/`, `skills/spec-tooling/source-exclude.md`
 
 ## Overview
 
@@ -351,7 +351,7 @@ verifies that each MUST has a TEST. Phase 3 adds an opt-in MUST→test traceabil
 - Verify a fresh `/spec generate` output has all 9 required sections and passes `/spec check` Phase 1 (`skills/spec-tooling/check-format.sh` exits 0; MC-6)
 - Verify the `skills/spec-tooling/spec-skeleton.md` include regions in `/spec generate` and `/spec create` are byte-identical (`bash skills/agent-memory/sync-includes-check.sh check` exits 0)
 - Verify `**Status**:` values and the TDD-index Status column are Axis-A lifecycle words only (no `✅/❌/⚠️` or `🚧/🔄` emoji); verify TDD-index and spec-file Version-History rows are 2-column
-- Verify the four code-alignment consumers (`/spec check` ×2 regions, `/spec update`, `/spec reflect` ×2 regions) carry a byte-identical `skills/spec-tooling/source-exclude.md` include region (`bash skills/agent-memory/sync-includes-check.sh check` exits 0); verify none of the four path-excludes `skills/` or `commands/` (the `*.md` extension exclude handles plugin prose, real `.sh` stays visible)
+- Verify the four code-alignment consumers (`/spec check` ×2 regions, `/spec update`, `/spec reflect` ×2 regions) carry a byte-identical `skills/spec-tooling/source-exclude.md` include region (`bash skills/agent-memory/sync-includes-check.sh check` exits 0); verify none of the four path-excludes `skills/` (the commands/ exclude retired with the directory) (the `*.md` extension exclude handles plugin prose, real `.sh` stays visible)
 - Verify spec discovery is the single category-agnostic `Glob $MROOT/specs/**/*.md` enumerator (no hardcoded per-category dir list in `/spec find`; `/spec list` cross-checks TDD.md against the glob to flag orphans; TDD.md is excluded from the governed-spec set)
 - Verify the 5 canonical language markers (`go.mod`, `package.json`, `Cargo.toml`, `pyproject.toml`+`setup.py`, `*.csproj`) agree across `/spec check`/`/spec reflect`/`/spec generate`/`/spec tests`
 - Verify the post-hoc alignment taxonomy (`MATCH/MISSING/DIFFERS/UNDOCUMENTED`) and `/spec update`'s pre-write code-impact taxonomy (`CODE MATCHES/CODE CONTRADICTS/NO CODE FOUND`) are kept distinct (not conflated)
@@ -385,6 +385,7 @@ verifies that each MUST has a TEST. Phase 3 adds an opt-in MUST→test traceabil
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers path key re-keyed to `skills/spec/SKILL.md`; the source-exclude test bullet drops the retired `commands/` exclude (CDT-708). |
 | 2026-10-12 | spec-validation-checkboxes-mass-rewrite: retired Validation/Test checkbox syntax. Item 8 now requires a `## Validation` section with validation claims; `APPROVED` = validation claims present, each with its evidence (test run, command output, or linked artifact) — the box-counting definition is gone. `check-format.sh` still requires the section but fails a spec still carrying `- [ ]` under Validation/Test. 655 claim lines across all 35 `specs/core/` files became plain bullets (311 Validation + 259 Test unchecked, 57 + 28 checked). |
 | 2026-10-02 | CDT-371 / CDT-382 / W2-46: Version History is newest-first (spec-lint still allows either monotonic direction). `/spec list` does not highlight retired `NEW`. `specs/OWNERS` is the single-owner map. |
 | 2026-10-01 | WP 5-06 (CDT-304): an ACTIVE spec must not cite a DRAFT spec as its normative contract. SPEC-034 stays DRAFT until CDT-292. |

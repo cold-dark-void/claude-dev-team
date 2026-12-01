@@ -5,7 +5,7 @@ Everything for the **claude-dev-team** plugin. New here? Start with the
 
 The command index below mirrors the tiered layout in the
 [project README Commands](../README.md#commands) section (Core / Advanced /
-Internal / Migration-historical). Full per-command pages live under `commands/`
+Internal / Migration-historical). Full per-command pages live under `docs/commands/`
 when one exists; skills-backed Surfaces without a page still appear here.
 
 ## Guides
@@ -23,7 +23,7 @@ when one exists; skills-backed Surfaces without a page still appear here.
 | [Manual operation](runbooks/manual.md) | Driving agents by hand without orchestrators |
 | [Scheduled retro](runbooks/scheduled-retro.md) | Opt-in cron for `/retro --all --auto` |
 | [oh-my-pi (omp) host](runbooks/omp.md) | Run the plugin under omp — enable, verify, undo, known limits |
-| [Transcript mirror](commands/transcript-mirror.md) | Opt-in Stop + SessionEnd recorder; live compressed session record |
+| [Transcript mirror](../docs/commands/transcript-mirror.md) | Opt-in Stop + SessionEnd recorder; live compressed session record |
 
 **Internal (maintainer) docs** — evidence and dogfood gates, not user workflow:
 
@@ -50,18 +50,18 @@ First-ticket lifecycle: install → health → plan → execute → review → s
 
 | Command | Docs | When to use |
 |---------|------|-------------|
-| `/setup` | [setup](commands/setup.md) · [Setup guide](setup.md) | Onboard a project — `project` · `orchestration` · `team` · `models` |
-| `/doctor` | [doctor](commands/doctor.md) | Diagnose install/config health (PASS/WARN/FAIL); read-only default, `--fix` allowlist |
-| `/audit` | [audit](commands/audit.md) | Instruction-stack inventory + skill-size WARN; approve-then-apply |
-| `/kickoff` | [kickoff](commands/kickoff.md) | Parallel PM+TL planning → spec → plan → task graph |
-| `/orchestrate` | [orchestrate](commands/orchestrate.md) · [runbook](runbooks/orchestrate.md) | Full lifecycle: issue → worktree → agents → review → ship/PR |
-| `/debug` | [debug](commands/debug.md) | Phase-gated bug fix (`patch`/`arch`) or ticket pipeline (`ticket`) |
-| `/bug-hunt` | [bug-hunt](commands/bug-hunt.md) | Unknown-defect discovery — discover → refute → plan + proceed-gated materialize → phase handoff emit-only (stages 1–4) |
-| `/council` | [council](commands/council.md) | Adversarial tribunal — reality-check a claim, session slice, or diff |
-| `/release` | [release](commands/release.md) | Bump version (CHANGELOG + plugin JSON), commit, tag, push |
-| `/status` | [status](commands/status.md) | Read-only hub — bare = standup→metrics→worktrees; subs `standup` · `metrics` · `worktree` |
-| `/memory` | [memory](commands/memory.md) · [runbook](runbooks/memory.md) | Unified memory — `config` · `distill` · `export` · `search` · `stats` · `validate` |
-| `/spec` | [spec](commands/spec.md) · [runbook](runbooks/specs.md) | Unified specs — `check` · `create` · `find` · `list` · `update` · `generate` · `tests` · `reflect` |
+| `/setup` | [setup](../docs/commands/setup.md) · [Setup guide](setup.md) | Onboard a project — `project` · `orchestration` · `team` · `models` |
+| `/doctor` | [doctor](../docs/commands/doctor.md) | Diagnose install/config health (PASS/WARN/FAIL); read-only default, `--fix` allowlist |
+| `/audit` | [audit](../docs/commands/audit.md) | Instruction-stack inventory + skill-size WARN; approve-then-apply |
+| `/kickoff` | [kickoff](../docs/commands/kickoff.md) | Parallel PM+TL planning → spec → plan → task graph |
+| `/orchestrate` | [orchestrate](../docs/commands/orchestrate.md) · [runbook](runbooks/orchestrate.md) | Full lifecycle: issue → worktree → agents → review → ship/PR |
+| `/debug` | [debug](../docs/commands/debug.md) | Phase-gated bug fix (`patch`/`arch`) or ticket pipeline (`ticket`) |
+| `/bug-hunt` | [bug-hunt](../docs/commands/bug-hunt.md) | Unknown-defect discovery — discover → refute → plan + proceed-gated materialize → phase handoff emit-only (stages 1–4) |
+| `/council` | [council](../docs/commands/council.md) | Adversarial tribunal — reality-check a claim, session slice, or diff |
+| `/release` | [release](../docs/commands/release.md) | Bump version (CHANGELOG + plugin JSON), commit, tag, push |
+| `/status` | [status](../docs/commands/status.md) | Read-only hub — bare = standup→metrics→worktrees; subs `standup` · `metrics` · `worktree` |
+| `/memory` | [memory](../docs/commands/memory.md) · [runbook](runbooks/memory.md) | Unified memory — `config` · `distill` · `export` · `search` · `stats` · `validate` |
+| `/spec` | [spec](../docs/commands/spec.md) · [runbook](runbooks/specs.md) | Unified specs — `check` · `create` · `find` · `list` · `update` · `generate` · `tests` · `reflect` |
 
 ### Advanced
 
@@ -69,25 +69,25 @@ Program / multi-ticket work, session tuning, and quality gates.
 
 | Command | Docs | When to use |
 |---------|------|-------------|
-| `/epic` | [epic](commands/epic.md) | Decompose an umbrella into sequenced children for `/kickoff` or `/orchestrate` |
-| `/backlog` | [backlog](commands/backlog.md) | Manage backlog items (the local store is the source of truth; Linear is opt-in per project behind the `linear_sync` gate — `skills/backlog/linear-sync.md`); `sweep` purges + walks the open set |
-| `/brainstorm` | [brainstorm](commands/brainstorm.md) · [Idea→Plan](runbooks/idea-to-plan.md) | Socratic design refinement (`--grill` one-Q + recommended answers) |
-| `/craft-loop` | [craft-loop](commands/craft-loop.md) | Design reviewed loop programs for the host `/loop`/`/goal` |
-| `/release-train` | [release-train](commands/release-train.md) | Multi-branch release queue — register, freeze, land via `/release` |
-| `/retro` | [retro](commands/retro.md) · [scheduled runbook](runbooks/scheduled-retro.md) | Scan past sessions for friction; propose directive adjustments |
-| `/handoff` | [handoff](commands/handoff.md) | STM packet / compact seed (State now → Through-line → appendix); cold print core + path, warm file-only |
-| `/compact-transcript` | [compact-transcript](commands/compact-transcript.md) | Bounded Meaning tail from Transcript mirror for the operator to @; not a Compact seed |
-| `/recall` | [recall](commands/recall.md) | Cross-source search: sessions, memory, specs, plans, git history |
-| `/mode` | [mode](commands/mode.md) | Session modes — `focus` (action+evidence) · `blunt` (tone+confidence); `status` / `off` |
-| `/away` | [away](commands/away.md) | Toggle the Telegram intercom Away mode — intercom becomes the primary channel immediately; main UI still mirrors. Same state as `/afk` |
-| `/afk` | [afk](commands/afk.md) | Alias of `/away` — toggle the Telegram intercom Away mode; intercom becomes the primary channel immediately; main UI still mirrors. Same state as `/away` |
-| `/adjust-agent` | [adjust-agent](commands/adjust-agent.md) | View/manage per-agent standing directives (`--apply` for non-interactive) |
-| `/worktree` | [worktree](commands/worktree.md) | Release a plugin worktree (`release <slug>`); list via `/status worktree` |
-| `/ci-watch` | [ci-watch](commands/ci-watch.md) | Poll PR checks / local tests and spawn a fixer (armed by `/orchestrate`) |
-| `/review-and-commit` | [review-and-commit](commands/review-and-commit.md) | Multi-specialist review with confidence scoring; blocks commit on criticals |
-| `/refactor` | [refactor](commands/refactor.md) | Design-first restructuring with behavior-unchanged verification |
-| `/tdd-gate` | [tdd-gate](commands/tdd-gate.md) | Toggle hook TDD enforcement — blocks Write/Edit without tests (`on`/`off`/`status`) |
-| `/wrap-ticket` | [wrap-ticket](commands/wrap-ticket.md) | Close out: verify tasks, capture learnings, re-close tracker, drop worktree |
+| `/epic` | [epic](../docs/commands/epic.md) | Decompose an umbrella into sequenced children for `/kickoff` or `/orchestrate` |
+| `/backlog` | [backlog](../docs/commands/backlog.md) | Manage backlog items (the local store is the source of truth; Linear is opt-in per project behind the `linear_sync` gate — `skills/backlog/linear-sync.md`); `sweep` purges + walks the open set |
+| `/brainstorm` | [brainstorm](../docs/commands/brainstorm.md) · [Idea→Plan](runbooks/idea-to-plan.md) | Socratic design refinement (`--grill` one-Q + recommended answers) |
+| `/craft-loop` | [craft-loop](../docs/commands/craft-loop.md) | Design reviewed loop programs for the host `/loop`/`/goal` |
+| `/release-train` | [release-train](../docs/commands/release-train.md) | Multi-branch release queue — register, freeze, land via `/release` |
+| `/retro` | [retro](../docs/commands/retro.md) · [scheduled runbook](runbooks/scheduled-retro.md) | Scan past sessions for friction; propose directive adjustments |
+| `/handoff` | [handoff](../docs/commands/handoff.md) | STM packet / compact seed (State now → Through-line → appendix); cold print core + path, warm file-only |
+| `/compact-transcript` | [compact-transcript](../docs/commands/compact-transcript.md) | Bounded Meaning tail from Transcript mirror for the operator to @; not a Compact seed |
+| `/recall` | [recall](../docs/commands/recall.md) | Cross-source search: sessions, memory, specs, plans, git history |
+| `/mode` | [mode](../docs/commands/mode.md) | Session modes — `focus` (action+evidence) · `blunt` (tone+confidence); `status` / `off` |
+| `/away` | [away](../docs/commands/away.md) | Toggle the Telegram intercom Away mode — intercom becomes the primary channel immediately; main UI still mirrors. Same state as `/afk` |
+| `/afk` | [afk](../docs/commands/afk.md) | Alias of `/away` — toggle the Telegram intercom Away mode; intercom becomes the primary channel immediately; main UI still mirrors. Same state as `/away` |
+| `/adjust-agent` | [adjust-agent](../docs/commands/adjust-agent.md) | View/manage per-agent standing directives (`--apply` for non-interactive) |
+| `/worktree` | [worktree](../docs/commands/worktree.md) | Release a plugin worktree (`release <slug>`); list via `/status worktree` |
+| `/ci-watch` | [ci-watch](../docs/commands/ci-watch.md) | Poll PR checks / local tests and spawn a fixer (armed by `/orchestrate`) |
+| `/review-and-commit` | [review-and-commit](../docs/commands/review-and-commit.md) | Multi-specialist review with confidence scoring; blocks commit on criticals |
+| `/refactor` | [refactor](../docs/commands/refactor.md) | Design-first restructuring with behavior-unchanged verification |
+| `/tdd-gate` | [tdd-gate](../docs/commands/tdd-gate.md) | Toggle hook TDD enforcement — blocks Write/Edit without tests (`on`/`off`/`status`) |
+| `/wrap-ticket` | [wrap-ticket](../docs/commands/wrap-ticket.md) | Close out: verify tasks, capture learnings, re-close tracker, drop worktree |
 
 ### Internal
 

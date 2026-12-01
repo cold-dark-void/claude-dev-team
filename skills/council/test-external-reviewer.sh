@@ -8,6 +8,7 @@ EXT="$ROOT/skills/council/external-reviewer.sh"
 fail=0
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/ext-rev.XXXXXX")"
+TMP=$(cd "$TMP" && pwd -P)   # macOS TMPDIR carries a trailing slash; keep one spelling for every compare
 trap 'rm -rf "$TMP"' EXIT
 
 ok() { echo "OK: $1"; }
@@ -35,7 +36,14 @@ BIN="$TMP/bin"
 mkdir -p "$BIN"
 BASH_BIN="$(command -v bash)"
 for c in jq head awk grep cat sed dirname; do
-  src="$(command -v "$c" 2>/dev/null || true)"
+  # Search fixed dirs, not PATH: the point of this stub is a PATH holding ONLY
+  # $BIN, so `command -v` must not consult the ambient PATH — and a runner
+  # whose PATH lacks /usr/bin would otherwise skip head and rc=127 inside the
+  # reviewer (macos lane, v2.9.0 CI). First hit wins; none: skip the tool.
+  src=""
+  for d in /usr/bin /bin /usr/local/bin /opt/homebrew/bin; do
+    [ -x "$d/$c" ] && { src="$d/$c"; break; }
+  done
   [ -n "$src" ] && ln -s "$src" "$BIN/$c"
 done
 out="$(PATH="$BIN" "$BASH_BIN" "$EXT" normalize --tool mock --raw-file "$TMP/nofile.txt" --output-shape 'finding[]' 2>"$TMP/sha.err")"

@@ -6,7 +6,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SKILL="$ROOT/skills/review-and-commit/SKILL.md"
-COUNCIL="$ROOT/commands/council.md"
+COUNCIL="$ROOT/skills/council/SKILL.md"
 DOCS="$ROOT/docs/commands/council.md"
 SPEC="$ROOT/specs/core/SPEC-010-code-review-release.md"
 TMPL="$ROOT/skills/council/templates/legacy-review.md"
@@ -23,7 +23,10 @@ one_home() {
   grep -R -l -F --include='*.md' -e "$HEADING" "$1" 2>/dev/null || true
 }
 
-live=$( { one_home "$ROOT/skills/review-and-commit"; one_home "$ROOT/skills/council"; one_home "$ROOT/commands"; } | sort )
+live=$( { one_home "$ROOT/skills/review-and-commit"; one_home "$ROOT/skills/council"; } | sort -u )
+# The render step's prose moved into the engine (phases-6-7.md); the heading
+# set itself must still be single-homed to the template — any second copy of
+# the heading anywhere under either skill tree fails the one-home predicate.
 if [ "$live" = "$TMPL" ]; then
   ok "the Step 6 heading lives only in the council template"
 else
@@ -52,9 +55,9 @@ else
 fi
 
 if grep -qF 'equivalent to /review-and-commit' "$COUNCIL"; then
-  bad "commands/council.md still calls --diff equivalent to review-and-commit"
+  bad "council SKILL.md still calls --diff equivalent to review-and-commit"
 else
-  ok "commands/council.md does not call the commands equivalent"
+  ok "council SKILL.md does not call the commands equivalent"
 fi
 if printf '%s\n' 'equivalent to /review-and-commit' | grep -qF 'equivalent to /review-and-commit'; then
   ok "control: the equivalent-phrase probe matches the old wording"
@@ -80,7 +83,7 @@ diff_review=$(awk '
   /^### Diff user-facing review/ { insec = 1; next }
   insec && /^### / { exit }
   insec { print }
-' "$COUNCIL")
+' "$ROOT/skills/council/phases-6-7.md")
 if printf '%s\n' "$diff_review" | grep -qF 'skills/review-and-commit/bucket.sh' \
   && printf '%s\n' "$diff_review" | grep -qF 'skills/council/templates/legacy-review.md'; then
   ok "council --diff prints the shared template via bucket.sh"

@@ -379,21 +379,21 @@ check_intercom_poller_stale() {
 
 check_intercom_slack() {
   # Stub posture only. Do not probe a Slack sidecar or compose project.
-  # Reads commands/setup.md only.
+  # Reads skills/setup/SKILL.md only.
   local id="intercom.slack" group="intercom"
-  local setup="$PLUGIN_ROOT/commands/setup.md"
+  local setup="$PLUGIN_ROOT/skills/setup/SKILL.md"
   if [ ! -f "$setup" ]; then
     record "$id" "$group" "WARN" \
-      "commands/setup.md absent — cannot confirm /setup slack stub" \
-      "restore commands/setup.md Slack stub (Slack ships in v1.1/v2.)"
+      "skills/setup/SKILL.md absent — cannot confirm /setup slack stub" \
+      "restore skills/setup/SKILL.md Slack stub (Slack ships in v1.1/v2.)"
     return 0
   fi
   if grep -qF 'Slack ships in v1.1/v2.' "$setup"; then
     record "$id" "$group" "PASS" "Slack ships in v1.1/v2." ""
   else
     record "$id" "$group" "WARN" \
-      "commands/setup.md missing /setup slack stub sentence" \
-      "restore commands/setup.md Slack stub (Slack ships in v1.1/v2.)"
+      "skills/setup/SKILL.md missing /setup slack stub sentence" \
+      "restore skills/setup/SKILL.md Slack stub (Slack ships in v1.1/v2.)"
   fi
 }
 

@@ -73,7 +73,7 @@ chmod +x "$FAKE_BIN/opencode"
 # cannot detect mutations.
 CLEAN_BIN="$(mktemp -d "${TMPDIR:-/tmp}/cdt95clean.XXXXXX")"
 temps+=("$CLEAN_BIN")
-for t in bash sh find wc tr grep sed jq basename dirname mkdir rm ln cat cut sort readlink sha256sum shasum mktemp chmod ls seq env; do
+for t in bash sh find wc tr grep sed jq awk basename dirname mkdir rm ln cat cut sort readlink sha256sum shasum mktemp chmod ls seq env; do
   p="$(command -v "$t" 2>/dev/null)" && ln -sf "$p" "$CLEAN_BIN/$t"
 done
 if command -v shasum >/dev/null 2>&1; then
@@ -95,6 +95,7 @@ after="$(snapshot "$XDG_CONFIG_HOME/opencode")"
 [ "$rc" -eq 0 ] && ok "AC1 dry-run exit 0" || bad "AC1 dry-run exit ($rc)"
 [ "$before" = "$after" ] && ok "AC1 dry-run left config tree unchanged" || { bad "AC1 dry-run mutated the tree"; diff <(echo "$before") <(echo "$after") || true; }
 grep -q '\[dry-run\]' <<<"$out" && ok "AC1 dry-run printed planned mutations" || bad "AC1 dry-run printed no plan"
+grep -q 'command stubs into' <<<"$out" && ok "AC1 dry-run planned the command stub generation" || bad "AC1 dry-run planned no command stubs"
 # opencode.json must be byte-identical (risk item 1).
 grep -q '"ic4"' "$XDG_CONFIG_HOME/opencode/opencode.json" && ok "AC1 opencode.json pins untouched" || bad "AC1 opencode.json was rewritten in dry-run"
 # ---------------------------------------------------------------------------
@@ -173,7 +174,7 @@ mkdir -p "$XDG_CONFIG_HOME/opencode"
 capture env PATH="$FAKE_BIN:$PATH" bash "$INSTALL" </dev/null
 [ "$rc" -eq 0 ] && ok "AC5 normal install exit 0" || bad "AC5 normal install exit ($rc)"
 [ -d "$XDG_CONFIG_HOME/opencode/agents/dev-team" ] && [ "$(ls -A "$XDG_CONFIG_HOME/opencode/agents/dev-team")" ] && ok "AC5 agents generated" || bad "AC5 agents not generated"
-[ -L "$XDG_CONFIG_HOME/opencode/commands/dev-team" ] && ok "AC5 commands symlink created" || bad "AC5 commands symlink missing"
+[ -d "$XDG_CONFIG_HOME/opencode/commands/dev-team" ] && [ ! -L "$XDG_CONFIG_HOME/opencode/commands/dev-team" ] && ok "AC5 commands stub dir generated (not a symlink)" || bad "AC5 commands stub dir missing or symlinked"
 
 # AC5-advisor (CDT-558 / SPEC-039 AC6): the opencode copy of the real
 # agents/advisor.md strips its frontmatter tools:/model: lines (opencode
@@ -184,6 +185,71 @@ if [ -f "$adv" ] && awk 'BEGIN{n=0;fm=0} /^---[[:space:]]*$/{n++; if(n==1)fm=1; 
 else
   bad "AC5-advisor opencode advisor.md still carries frontmatter tools/model"
 fi
+
+# ---------------------------------------------------------------------------
+# AC5c (CDT-708 / SPEC-030 AC12): the stub set is in bijection with the
+# user-invocable skill set, derived from the live tree. Every unflagged
+# skills/<name>/SKILL.md has a stub naming that skill (with the install.sh
+# generator marker and the $ARGUMENTS pass-through); every flagged skill has
+# none; nothing else is in the directory. Hermetic: the install target is a
+# temp HOME/XDG config dir, the source tree is the live checkout.
+# ---------------------------------------------------------------------------
+STUB_DIR="$XDG_CONFIG_HOME/opencode/commands/dev-team"
+user_skills="$(for f in "$SCRIPT_DIR"/skills/*/SKILL.md; do
+  [ -f "$f" ] || continue
+  awk -v f="$f" '
+    NR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
+    fm && /^---[[:space:]]*$/ { exit }
+    fm && /^user-invocable:[[:space:]]*false[[:space:]]*$/ { flag = 1; exit }
+    END { if (!flag) { sub(/\/SKILL\.md$/, "", f); sub(/^.*\//, "", f); print f } }
+  ' "$f"
+done | sort)"
+n_user=$(printf '%s\n' "$user_skills" | grep -c . || true)
+n_stub=$(find "$STUB_DIR" -maxdepth 1 -type f -name '*.md' 2>/dev/null | wc -l | tr -d ' ')
+if [ "$n_stub" -eq "$n_user" ] && [ "$n_user" -gt 0 ]; then
+  ok "AC5c stub count equals the user-invocable skill count ($n_user)"
+else
+  bad "AC5c stub count $n_stub != user-invocable skill count $n_user"
+fi
+missing=''; marked=''; passthru=''; desc=''
+for n in $user_skills; do
+  s="$STUB_DIR/$n.md"
+  [ -f "$s" ] || { missing="$missing $n"; continue; }
+  grep -qF 'dev-team:generated-stub' "$s" || marked="$marked $n"
+  grep -qF '$ARGUMENTS' "$s" || passthru="$passthru $n"
+  grep -qE '^description: ".+"$' "$s" || desc="$desc $n"
+  grep -qF "Invoke the dev-team skill \`$n\`" "$s" || bad "AC5c stub $n.md does not name its skill"
+done
+[ -z "$missing" ] && ok "AC5c every user-invocable skill has a stub" || bad "AC5c stubs missing for:$missing"
+[ -z "$marked" ] && ok "AC5c every stub carries the generator marker" || bad "AC5c stubs without marker:$marked"
+[ -z "$passthru" ] && ok "AC5c every stub passes through \$ARGUMENTS" || bad "AC5c stubs without \$ARGUMENTS:$passthru"
+[ -z "$desc" ] && ok "AC5c every stub has a non-empty description" || bad "AC5c stubs with an empty description:$desc"
+extra=''
+for s in "$STUB_DIR"/*.md; do
+  [ -e "$s" ] || continue
+  b=$(basename "$s" .md)
+  printf '%s\n' "$user_skills" | grep -qx "$b" || extra="$extra $b"
+done
+[ -z "$extra" ] && ok "AC5c no stub for a non-invocable skill" || bad "AC5c stubs for flagged/unknown skills:$extra"
+flagged_count=0
+for f in "$SCRIPT_DIR"/skills/*/SKILL.md; do
+  [ -f "$f" ] || continue
+  if awk 'NR==1&&/^---[[:space:]]*$/{fm=1;next} fm&&/^---[[:space:]]*$/{exit} fm&&/^user-invocable:[[:space:]]*false[[:space:]]*$/{f=1;exit} END{exit f?0:1}' "$f"; then
+    flagged_count=$((flagged_count + 1))
+  fi
+done
+[ "$flagged_count" -gt 0 ] && ok "AC5c live tree has flagged skills to exclude ($flagged_count)" || bad "AC5c no flagged skill in the tree — the exclusion arm is vacuous"
+
+# AC5d: the generator is idempotent — a re-install regenerates the same stubs
+# and leaves no stub behind for a skill that has since been flagged internal.
+before="$(snapshot "$STUB_DIR")"
+capture env PATH="$FAKE_BIN:$PATH" bash "$INSTALL" </dev/null
+after="$(snapshot "$STUB_DIR")"
+[ "$rc" -eq 0 ] && [ "$before" = "$after" ] && ok "AC5d re-install regenerates identical stubs" || { bad "AC5d re-install changed the stub tree"; diff <(echo "$before") <(echo "$after") || true; }
+mkdir -p "$STUB_DIR"
+printf '%s\n' '---' 'dev-team:generated-stub: true' '---' > "$STUB_DIR/ghost.md"
+capture env PATH="$FAKE_BIN:$PATH" bash "$INSTALL" </dev/null
+[ ! -e "$STUB_DIR/ghost.md" ] && ok "AC5d stale stub removed by re-install" || bad "AC5d stale stub survived re-install"
 
 # AC5b: a default install does not drop an existing pin.
 H="$(mk_home)"
@@ -224,7 +290,7 @@ grep -q '"custom"' "$XDG_CONFIG_HOME/opencode/opencode.json" && ok "AC8 assign k
 # product agent.
 FIX="$(mk_home)"
 cp "$INSTALL" "$FIX/install.sh"
-mkdir -p "$FIX/agents" "$FIX/commands"
+mkdir -p "$FIX/agents"
 printf '%s\n' '---' 'tools: Read, Write' 'model: sonnet' 'effort: medium' '---' '' 'tools: keep-body' 'model: keep-body' > "$FIX/agents/one.md"
 H="$(mk_home)"
 export HOME="$H" XDG_CONFIG_HOME="$H/.config"
@@ -242,9 +308,9 @@ grep -q 'effort: medium' "$gen" && ok "AC9 effort line kept" || bad "AC9 effort 
 # AC10: jq failure leaves the previous install intact and prints FAIL, not an abort.
 H="$(mk_home)"
 export HOME="$H" XDG_CONFIG_HOME="$H/.config"
-mkdir -p "$XDG_CONFIG_HOME/opencode/agents/dev-team" "$XDG_CONFIG_HOME/opencode/commands"
+mkdir -p "$XDG_CONFIG_HOME/opencode/agents/dev-team" "$XDG_CONFIG_HOME/opencode/commands/dev-team"
 printf 'marker\n' > "$XDG_CONFIG_HOME/opencode/agents/dev-team/marker"
-ln -s "$SCRIPT_DIR/commands" "$XDG_CONFIG_HOME/opencode/commands/dev-team"
+printf '%s\n' '---' 'dev-team:generated-stub: true' '---' '' 'x' > "$XDG_CONFIG_HOME/opencode/commands/dev-team/one.md"
 printf '{"agent":{"ic4":{"model":"keep/me"}}}\n' > "$XDG_CONFIG_HOME/opencode/opencode.json"
 JQ_BIN="$(mk_home)"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$JQ_BIN/jq"
@@ -273,7 +339,7 @@ after="$(snapshot "$XDG_CONFIG_HOME/opencode")"
 grep -q 'not strict JSON' <<<"$out" && ok "AC11 JSONC message" || bad "AC11 JSONC message missing"
 [ "$before" = "$after" ] && ok "AC11 JSONC left the install intact" || bad "AC11 JSONC mutated the install"
 
-# AC12: uninstall removes our symlink, the generated agents dir, and pins.
+# AC12: uninstall removes the generated stubs, the generated agents dir, and pins.
 H="$(mk_home)"
 export HOME="$H" XDG_CONFIG_HOME="$H/.config"
 mkdir -p "$XDG_CONFIG_HOME/opencode"
@@ -283,12 +349,12 @@ printf '{"agent":{"ic4":{"model":"keep/me"},"custom":{"model":"z/z"}}}\n' > "$XD
 capture env PATH="$FAKE_BIN:$PATH" bash "$UNINSTALL" </dev/null
 [ "$rc" -eq 0 ] && ok "AC12 uninstall exit 0" || bad "AC12 uninstall exit ($rc)"
 [ ! -e "$XDG_CONFIG_HOME/opencode/agents/dev-team" ] && ok "AC12 agents dir removed" || bad "AC12 agents dir remains"
-[ ! -e "$XDG_CONFIG_HOME/opencode/commands/dev-team" ] && ok "AC12 commands symlink removed" || bad "AC12 commands symlink remains"
+[ ! -e "$XDG_CONFIG_HOME/opencode/commands/dev-team" ] && ok "AC12 generated stub dir removed" || bad "AC12 generated stub dir remains"
 grep -q 'keep/me' "$XDG_CONFIG_HOME/opencode/opencode.json" && bad "AC12 pin remains" || ok "AC12 dev-team pin removed"
 grep -q '"custom"' "$XDG_CONFIG_HOME/opencode/opencode.json" && ok "AC12 unrelated pin kept" || bad "AC12 unrelated pin removed"
 
-# AC12b: a foreign commands/dev-team is kept, and the generated agents dir is
-# still removed.
+# AC12b: a foreign commands/dev-team is kept (its entries are not generated
+# stubs), and the generated agents dir is still removed.
 H="$(mk_home)"
 export HOME="$H" XDG_CONFIG_HOME="$H/.config"
 mkdir -p "$XDG_CONFIG_HOME/opencode/commands/dev-team" "$XDG_CONFIG_HOME/opencode/agents/dev-team"
@@ -318,11 +384,12 @@ capture env PATH="$CLEAN_BIN" bash "$UNINSTALL" </dev/null
 [ "$rc" -eq 0 ] && grep -qi 'opencode not detected' <<<"$out" && ok "AC12d absent opencode skips uninstall" || bad "AC12d absent opencode rc=$rc out=$out"
 
 # AC13 (CDT-628-C1): the control-plane service directory never lands in the
-# installed tree — install.sh copies only agents/ and links commands/, so a
-# planted service artifact (including an executable) stays uninstalled.
+# installed tree — install.sh copies only agents/ and generates command stubs
+# from skills/, so a planted service artifact (including an executable) stays
+# uninstalled.
 FIXX="$(mk_home)"
 cp "$INSTALL" "$FIXX/install.sh"
-mkdir -p "$FIXX/agents" "$FIXX/commands" "$FIXX/control-plane"
+mkdir -p "$FIXX/agents" "$FIXX/control-plane"
 printf '%s\n' '---' 'tools: Read' 'model: sonnet' 'effort: medium' '---' > "$FIXX/agents/one.md"
 printf '0.1.0\n' > "$FIXX/control-plane/VERSION"
 printf '#!/bin/sh\necho compiled-service\n' > "$FIXX/control-plane/service.sh"

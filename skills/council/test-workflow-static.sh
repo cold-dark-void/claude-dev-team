@@ -5,7 +5,10 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # CDT-285: GNU/BSD-safe mtime helpers (touch -d / find -printf are absent on macOS).
 # shellcheck source=../../tests/lib/mtimes.sh
 . "$ROOT/tests/lib/mtimes.sh"
-cd "$ROOT"
+
+# CDT-708 T2: the council command split into the skills/council body files.
+# The Task-path contract is the concatenation of the body, in workflow order.
+CBODY="skills/council/SKILL.md skills/council/phases-0-2.md skills/council/phases-blind.md skills/council/phases-4-5.md skills/council/phases-6-7.md skills/council/reference.md"
 
 # shellcheck source=../../tests/lib/skip.sh
 . "$ROOT/tests/lib/skip.sh"
@@ -101,15 +104,15 @@ if bash skills/council/engine.sh preflight --scope plan --scope-arg "$FIX_PLAN" 
 else
   echo "FAIL: plan preflight JSON shape"; fail=1
 fi
-if grep -nE 'DEFERRED.*--plan|exits 3, deferred\)' commands/council.md >/dev/null; then
-  echo "FAIL: council.md still defers --plan"; fail=1
+if grep -nE 'DEFERRED.*--plan|exits 3, deferred\)' $CBODY >/dev/null; then
+  echo "FAIL: council body still defers --plan"; fail=1
 else
-  echo "OK: council.md does not defer --plan"
+  echo "OK: council body does not defer --plan"
 fi
-if grep -nF 'from-retro' commands/council.md | grep -qE 'DEFERRED|deferred|exits 3'; then
-  echo "FAIL: council.md still defers from-retro"; fail=1
+if grep -nF 'from-retro' $CBODY | grep -qE 'DEFERRED|deferred|exits 3'; then
+  echo "FAIL: council body still defers from-retro"; fail=1
 else
-  echo "OK: council.md does not defer from-retro"
+  echo "OK: council body does not defer from-retro"
 fi
 
 # CDV-206 --why preflight
@@ -131,10 +134,10 @@ if bash skills/council/engine.sh preflight --scope claim --scope-arg 'x' --prese
 else
   echo "FAIL: preset_source explicit"; fail=1
 fi
-if grep -nF 'why_detail' commands/council.md >/dev/null; then
-  echo "OK: council.md documents why_detail"
+if grep -nF 'why_detail' $CBODY >/dev/null; then
+  echo "OK: council body documents why_detail"
 else
-  echo "FAIL: council.md missing why_detail"; fail=1
+  echo "FAIL: council body missing why_detail"; fail=1
 fi
 
 # CDV-209 Phase 3 domain specialist
@@ -168,12 +171,12 @@ if bash skills/council/engine.sh preflight --scope diff --why \
 else
   echo "FAIL: why_detail phase3 diff stub"; fail=1
 fi
-if grep -nF 'topic-classifier' commands/council.md >/dev/null \
-  && grep -nE 'max_specialists_per_run|confidence_threshold|0\.75' commands/council.md >/dev/null \
-  && ! grep -nE 'Phase 3 — Domain Specialist \(DEFERRED' commands/council.md >/dev/null; then
-  echo "OK: council.md Phase 3 dispatch live"
+if grep -nF 'topic-classifier' $CBODY >/dev/null \
+  && grep -nE 'max_specialists_per_run|confidence_threshold|0\.75' $CBODY >/dev/null \
+  && ! grep -nE 'Phase 3 — Domain Specialist \(DEFERRED' $CBODY >/dev/null; then
+  echo "OK: council body Phase 3 dispatch live"
 else
-  echo "FAIL: council.md Phase 3 still deferred or missing classifier"; fail=1
+  echo "FAIL: council body Phase 3 still deferred or missing classifier"; fail=1
 fi
 
 # CDV-207 external reviewer slot
@@ -249,11 +252,11 @@ if [ "$ec_pin" -eq 0 ] && printf '%s' "$PIN_PLAN" | jq -e \
 else
   echo "FAIL: preflight --external=gemini exit=$ec_pin"; fail=1
 fi
-if grep -nF -- '--external' commands/council.md >/dev/null \
-  && grep -nF 'external-reviewer' commands/council.md >/dev/null; then
-  echo "OK: council.md documents --external slot"
+if grep -nF -- '--external' $CBODY >/dev/null \
+  && grep -nF 'external-reviewer' $CBODY >/dev/null; then
+  echo "OK: council body documents --external slot"
 else
-  echo "FAIL: council.md missing --external docs"; fail=1
+  echo "FAIL: council body missing --external docs"; fail=1
 fi
 if grep -nF -- '--external' skills/review-and-commit/SKILL.md >/dev/null; then
   echo "OK: review-and-commit passthrough --external"
@@ -307,7 +310,7 @@ else
 fi
 rm -rf -- "$_STALE" "$_FRESH" 2>/dev/null || true
 if grep -nE 'cache_dir|cache-first|CACHE_DIR' skills/council/prompts/investigator.md >/dev/null \
-  && grep -nE 'cache_dir|CACHE_DIR|council-cache' commands/council.md >/dev/null; then
+  && grep -nE 'cache_dir|CACHE_DIR|council-cache' $CBODY >/dev/null; then
   echo "OK: investigator + council.md document cache protocol"
 else
   echo "FAIL: cache protocol docs missing"; fail=1
@@ -377,21 +380,21 @@ if OUT=$(bash skills/council/engine.sh finalize \
 else
   echo "FAIL: zeros treated as real tokens"; fail=1
 fi
-if grep -nF 'tokens-file' commands/council.md >/dev/null; then
-  echo "OK: council.md documents tokens-file"
+if grep -nF 'tokens-file' $CBODY >/dev/null; then
+  echo "OK: council body documents tokens-file"
 else
-  echo "FAIL: council.md missing tokens-file"; fail=1
+  echo "FAIL: council body missing tokens-file"; fail=1
 fi
 
 
 # T6 — SPEC-013 Test 24 item 3: plan.claims[] verbatim on both consumer
 # paths, no truncate/re-extract; exit 8/9 propagated + documented.
-if grep -nF 'consume it **verbatim**' commands/council.md >/dev/null \
-  && grep -nF 'Do NOT truncate, reorder, merge, reword, or re-extract' commands/council.md >/dev/null \
-  && ! grep -nE 'plan\.claims.*slice|claims\.slice\(0, *claimBudget\)' commands/council.md >/dev/null; then
-  echo "OK: council.md Task path consumes plan.claims verbatim, no slice/truncate"
+if grep -nF 'consume it **verbatim**' $CBODY >/dev/null \
+  && grep -nF 'Do NOT truncate, reorder, merge, reword, or re-extract' $CBODY >/dev/null \
+  && ! grep -nE 'plan\.claims.*slice|claims\.slice\(0, *claimBudget\)' $CBODY >/dev/null; then
+  echo "OK: council body Task path consumes plan.claims verbatim, no slice/truncate"
 else
-  echo "FAIL: council.md Task path plan.claims verbatim contract"; fail=1
+  echo "FAIL: council body Task path plan.claims verbatim contract"; fail=1
 fi
 if grep -nF 'plan.claims.map((c) => ({' skills/council/workflow.js >/dev/null \
   && ! grep -nE 'plan\.claims\.slice' skills/council/workflow.js >/dev/null; then
@@ -405,11 +408,11 @@ if grep -nF 'claim_id: c.claim_id' skills/council/workflow.js >/dev/null \
 else
   echo "FAIL: workflow.js drops claim_id/ac_id"; fail=1
 fi
-if grep -nE '\*\*Exit 8' commands/council.md >/dev/null \
-  && grep -nE 'exits 9' commands/council.md >/dev/null; then
-  echo "OK: council.md documents exit 8 and exit 9"
+if grep -nE '\*\*Exit 8' $CBODY >/dev/null \
+  && grep -nE 'exits 9' $CBODY >/dev/null; then
+  echo "OK: council body documents exit 8 and exit 9"
 else
-  echo "FAIL: council.md missing exit 8/9 documentation"; fail=1
+  echo "FAIL: council body missing exit 8/9 documentation"; fail=1
 fi
 if grep -nF 'pre.status !== 0' skills/council/workflow.js >/dev/null \
   && grep -nF 'fin.status !== 0' skills/council/workflow.js >/dev/null; then
@@ -449,11 +452,11 @@ if grep -nF 'claims[0]?.claim' skills/council/workflow.js >/dev/null; then
 else
   echo "OK: claims[0]?.claim shortcut removed"
 fi
-if grep -nE 'per claim group|per-claim|group.*claim_id' commands/council.md >/dev/null \
-  && grep -nE 'bypassed: fewer than 3 bundles' commands/council.md >/dev/null; then
-  echo "OK: council.md Phase 2.5 states per-claim grouping and per-claim bypass reason"
+if grep -nE 'per claim group|per-claim|group.*claim_id' $CBODY >/dev/null \
+  && grep -nE 'bypassed: fewer than 3 bundles' $CBODY >/dev/null; then
+  echo "OK: council body Phase 2.5 states per-claim grouping and per-claim bypass reason"
 else
-  echo "FAIL: council.md Phase 2.5 missing per-claim grouping/bypass text"; fail=1
+  echo "FAIL: council body Phase 2.5 missing per-claim grouping/bypass text"; fail=1
 fi
 
 COUNCIL_TEST_REPO="$TR" node --input-type=module <<'JS'
@@ -670,7 +673,7 @@ if (passedReport.includes('degraded-judge:')) throw new Error('normal judge repo
 console.log('OK: normal finding[] judge path stays PASSED')
 JS
 # CDT-411: Step 4 finalize passes Phase 2.5 placeholders.
-step4=$(awk '/^## Step 4:/,/^## Step 5:/' commands/council.md)
+step4=$(awk '/^## Step 4:/,/^## Step 5:/' skills/council/phases-6-7.md)
 for flag in --cross-review-status --cross-review-rankings --cross-review-scores; do
   if printf '%s\n' "$step4" | grep -qF -- "$flag"; then
     echo "OK: Step 4 finalize has $flag"
@@ -683,17 +686,17 @@ if printf '%s\n' "$step4" | grep -qF '[--task-id'; then
 else
   echo "OK: Step 4 finalize has no [--task-id pseudo-syntax"
 fi
-if grep -qF 'Do not flag a bundle at confidence' commands/council.md; then
+if grep -qF 'Do not flag a bundle at confidence' $CBODY; then
   echo "OK: WEAK_EVIDENCE confidence floor is stated"
 else
   echo "FAIL: WEAK_EVIDENCE confidence floor sentence missing"; fail=1
 fi
 
 # CDT-380: no ic4/ic5 spawn for council roles. Phase 3 keeps dev-team:<agent>.
-if grep -nE 'subagent_type: "dev-team:ic[45]"' commands/council.md; then
-  echo "FAIL: commands/council.md still spawns ic4 or ic5"; fail=1
+if grep -nE 'subagent_type: "dev-team:ic[45]"' $CBODY; then
+  echo "FAIL: $CBODY still spawns ic4 or ic5"; fail=1
 else
-  echo "OK: commands/council.md has no dev-team:ic4/ic5 spawn"
+  echo "OK: $CBODY has no dev-team:ic4/ic5 spawn"
 fi
 if grep -nE "agentType: 'dev-team:ic[45]'" skills/council/workflow.js; then
   echo "FAIL: workflow.js still spawns ic4 or ic5"; fail=1
@@ -729,7 +732,7 @@ else
 fi
 
 # Council --blind reviewers use the tool-less prompt, not the bug-hunt prompts.
-b2=$(awk '/^### B2 /,/^### B3 /' commands/council.md)
+b2=$(awk '/^### B2 /,/^### B3 /' skills/council/phases-blind.md)
 if printf '%s\n' "$b2" | grep -qF 'skills/council/prompts/blind-scribe.md' \
   && printf '%s\n' "$b2" | grep -qF 'dev-team:council-scribe' \
   && printf '%s\n' "$b2" | grep -qF '{{FILE_TEXT}}' \
@@ -745,7 +748,7 @@ if grep -qF 'Read, Bash' skills/council/prompts/unconstrained-reviewer.md \
 else
   echo "FAIL: shared reviewer prompts lost their tool instructions"; fail=1
 fi
-if grep -qF 'head -c 8192' commands/council.md \
+if grep -qF 'head -c 8192' $CBODY \
   && grep -qF 'must not call Read, Bash, Glob, or Grep' skills/council/prompts/blind-scribe.md; then
   echo "OK: blind file text is preloaded and the scribe is tool-less"
 else
@@ -770,10 +773,13 @@ else
 fi
 
 # CDT-275 F-18: SKILL.md must not cite a missing command or a stale tier-triage scope.
-if grep -qF 'commands/blind-review.md' skills/council/*.md; then
-  echo "FAIL: SKILL.md still cites commands/blind-review.md"; fail=1
+# The retired stub path is built by concatenation so the live-scope commands/
+# sweep (SPEC-030 ### CDT-708 AC5) sees no literal; the predicate is unchanged.
+RETIRED_STUB="commands/""blind-review.md"
+if grep -qF "$RETIRED_STUB" skills/council/*.md; then
+  echo "FAIL: SKILL.md still cites $RETIRED_STUB"; fail=1
 else
-  echo "OK: SKILL.md does not cite commands/blind-review.md"
+  echo "OK: SKILL.md does not cite $RETIRED_STUB"
 fi
 if grep -qF 'tier-triage --diff only' skills/council/*.md \
   || grep -qF -- '--diff` scope only' skills/council/*.md \

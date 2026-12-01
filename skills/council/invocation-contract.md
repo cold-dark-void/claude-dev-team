@@ -4,9 +4,9 @@
 
 ### CLI arguments
 
-`engine.sh` is the single entry point. It is invoked by `commands/council.md`
-(thin passthrough) and by `skills/review-and-commit/SKILL.md` (passes a scope +
-preset selector). The argument surface:
+`engine.sh` is the single entry point. It is invoked by `skills/council/SKILL.md`
+(Steps 0–2 translate the user surface) and by `skills/review-and-commit/SKILL.md`
+(passes a scope + preset selector). The argument surface:
 
 | Argument | Purpose | Status in COUNCIL-001 |
 |---|---|---|
@@ -25,7 +25,7 @@ preset selector). The argument surface:
 | `--workflow` | Opt-in Workflow execution path (CDV-196); orthogonal to tribunal scope | Supported — **not** applied to `--blind` |
 | `--why` | Print flavors used + specialist reasoning after summary | Supported (CDV-206) |
 | `--external[=codex\|gemini]` | Optional external investigator slot (codex → gemini) | Supported (CDV-207) |
-| `--council-tier=<light\|full>` | Command-surface tier override. `commands/council.md` maps it to engine `--tier`. Not an `engine.sh` flag | Supported (CDT-126) |
+| `--council-tier=<light\|full>` | Surface-level tier override. `skills/council/SKILL.md` maps it to engine `--tier`. Not an `engine.sh` flag | Supported (CDT-126) |
 | `--tier light\|full` | Engine preflight tier. Absent means `full`. `skip` is refused | Supported (CDT-126) |
 | `--concurrency N` | Spawn concurrency cap: at most `N` fleet subagent spawns in flight for this run, `N` an integer ≥ 1, no upper ceiling. Resolution `--concurrency` > `COUNCIL_CONCURRENCY` > Model map `concurrency`; unset = unbounded. Task path: the contract line in `skills/council/spawn-contract.md`. Workflow path: `chunkedParallel` in `skills/lib/chunked-parallel.js` (shared with fix-ticket) | Supported (CDT-573) |
 | (no scope) | — | **Hard fail, non-zero exit** |
@@ -40,11 +40,11 @@ Scope exclusivity: exactly one of `<claim>`, `--session`, `--plan`, `--diff`,
 without `--blind`, or `--blind` combined with another scope, MUST fail loudly.
 There is **no** `--no-council` flag. `--workflow` is **not** a scope — it only
 selects the execution transport for tribunal paths (see Workflow execution
-path); MUST NOT apply to `--blind`. For tribunal scopes, `commands/council.md`
+path); MUST NOT apply to `--blind`. For tribunal scopes, `skills/council/SKILL.md`
 translates the user surface into the engine's single `--scope <name>` — the
 engine itself takes one `--scope` value. `--blind` never reaches `engine.sh`
-preflight; it is orchestrated entirely by `commands/council.md` per §
-Blind-review path. A zero-scope invocation reaches the engine as an empty
+preflight; it is orchestrated entirely by `skills/council/SKILL.md` +
+`skills/council/phases-blind.md` per § Blind-review path. A zero-scope invocation reaches the engine as an empty
 `--scope` and MUST exit non-zero with a clear stderr message. (SPEC-013 § Command Shape & Scope)
 
 `--plan <path>` is live (CDV-208): missing/unreadable path → exit 2 with a clear
@@ -58,6 +58,39 @@ or unreadable file, invalid JSON, or empty `fabricated_claim_text` → exit 2.
 Present → preset `generic`, Phase 1 **skip**, investigation plan includes
 `resolved_claim` (claim text) with `scope_arg` still the anchor-id. Fixture:
 `skills/council/fixtures/from-retro-anchor.json`.
+
+### Investigation plan JSON
+
+The investigation-plan JSON emitted by `preflight` contains at minimum:
+`scope`, `scope_arg`, `resolved_claim` (claim text when `scope` is `from-retro`;
+empty otherwise), `preset`, `output_shape`, `task_id` (or null),
+`claim_budget`, `phases.1_claim_extraction.skip` (bool — true when extraction
+should be skipped, i.e. for single pasted claims and `--from-retro`),
+`flavors` (array), and `external` (`{requested:false}` or
+`{requested:true, status:available|skipped, tool, prefer, helper, flavor}`).
+`concurrency` (integer) is present **only** when a Spawn concurrency cap
+resolved from flag / `COUNCIL_CONCURRENCY` / Model map (CDT-573); an absent key
+means unbounded. Every wave the Surface drives reads that one field — it is
+the single carrier of the resolved cap (Spawn contract line:
+`skills/council/spawn-contract.md`; Workflow chunking:
+`skills/council/workflow.js`). Do not
+re-resolve the cap from the flag or the env mid-run.
+With a cap set, preflight also carries the **wave plan** (SPEC-013 § waves[],
+CDT-594): `waves` — an array of `{wave, batch, spawns[]}` objects holding the
+batch structure of every wave whose slot set needs no LLM (`phase2` when the
+claim set is known, `phase3` at 1 slot, `phase4` at 2 slots) — and
+`waves_pending` — the wave names that need Phase 1 (`["phase2","phase2.5"]` for
+the `session`, `plan`, and `diff` scopes). Both keys are **absent** when the cap
+is unset. A wave named in `waves_pending` has no batches yet: the fence expands
+it through the emitter (§ Phase 1.5, wave-plan emission) before it spawns. No
+fence computes batch boundaries of its own — `plan.waves[]` is the only carrier
+of the partition, and the fleet fences iterate it (§ Phase 2, § Phase 2.5).
+For an M14 per-AC split run (SPEC-033 M14(g); SPEC-013 Phase 1 "M14 per-AC
+split") the plan additionally carries `claims` (`[{claim_id, ac_id, claim,
+source_locator, claim_type, verify, tool_budget}]`), `ac_source` (path), and `process_acs` (ids).
+Non-M14 plans never carry these three keys.
+
+
 
 ### Presets
 

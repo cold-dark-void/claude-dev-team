@@ -125,7 +125,7 @@ With `<COMMAND>` resolved by the orchestrator at spawn time (not left as a place
   Step 0's `jq -r '.council_tier // "null"'` renders parse-flags.sh's JSON `null` as the
   4-character string `"null"`, not empty/unset; same idiom as `AUTOPILOT_BUMP` two lines
   above it in Step 0) → `<COMMAND>` = `/council "<CLAIM>" --task-id <task_id>`
-  — this runs at `full`: `commands/council.md` Step 1.5.1 does not auto-grade any scope it
+  — this runs at `full`: `skills/council/SKILL.md` Step 1.5.1 does not auto-grade any scope it
   resolves on its own (the diff-scope auto-grading trigger was removed entirely — Task 3's
   F-A fix; §§ 1.5.2–1.5.4's grading procedure now runs only for a caller that grades its own
   diff and supplies the result externally, e.g. `ship-gate-council.md`'s M14(e) pass). Building

@@ -9,7 +9,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HELPER="$SCRIPT_DIR/signing-sandbox.sh"
 DISCLOSE="$SCRIPT_DIR/disclose-force-overwrite.sh"
 SKILL="$SCRIPT_DIR/SKILL.md"
-SETUP="$SCRIPT_DIR/../../commands/setup.md"
+SETUP="$SCRIPT_DIR/../../skills/setup/SKILL.md"
 DOCS_SETUP="$SCRIPT_DIR/../../docs/setup.md"
 
 PASS=0
@@ -68,7 +68,7 @@ echo "=== test-signing-sandbox (CDT-211) ==="
 assert_file "helper exists" "$HELPER"
 assert_file "disclose helper exists" "$DISCLOSE"
 assert_file "SKILL.md exists" "$SKILL"
-assert_file "commands/setup.md exists" "$SETUP"
+assert_file "skills/setup/SKILL.md exists" "$SETUP"
 assert_file "docs/setup.md exists" "$DOCS_SETUP"
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/signing-sandbox-test.XXXXXX")
@@ -423,9 +423,9 @@ assert_not_contains "greenfield excludedCommands has no git" "$GF" '"git"'
 
 # setup docs one sentence
 if grep -qiE 'Step 2.*sign' "$SETUP" || grep -qiE 'detects commit signing' "$SETUP"; then
-  PASS=$((PASS + 1)); echo "  ok  commands/setup.md mentions Step 2 commit signing"
+  PASS=$((PASS + 1)); echo "  ok  skills/setup/SKILL.md mentions Step 2 commit signing"
 else
-  FAIL=$((FAIL + 1)); echo "  FAIL commands/setup.md missing Step 2 commit-signing sentence"
+  FAIL=$((FAIL + 1)); echo "  FAIL skills/setup/SKILL.md missing Step 2 commit-signing sentence"
 fi
 if grep -qiE 'Step 2.*sign' "$DOCS_SETUP" || grep -qiE 'detects commit signing' "$DOCS_SETUP"; then
   PASS=$((PASS + 1)); echo "  ok  docs/setup.md mentions Step 2 commit signing"

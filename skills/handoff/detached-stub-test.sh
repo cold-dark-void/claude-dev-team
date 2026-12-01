@@ -5,7 +5,7 @@
 # shared stub plugin root (skills/handoff/fixtures/fence-harness.sh — T2/DD3).
 # The Step 1 fence is now the sole parent fence (parse through prepare folded
 # in, M19.11); it is tested end to end, not sourced as a parse-only prefix.
-# T2 heading contract in commands/handoff.md:
+# T2 heading contract in skills/handoff/SKILL.md:
 #   ## Orchestrator spawn   (mode=direct — one background agent)
 #   ## In-session fallback  (chunked / spawn-unavailable pointer)
 # Run: bash skills/handoff/detached-stub-test.sh
@@ -13,7 +13,7 @@ set -u
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-CMD="$ROOT/commands/handoff.md"
+CMD="$ROOT/skills/handoff/SKILL.md"
 DOCS="$ROOT/docs/commands/handoff.md"
 SKILL="$HERE/SKILL.md"
 LIGHT="$HERE/LIGHT.md"
@@ -21,7 +21,12 @@ ASM="$HERE/assemble.py"
 PLANFIELDS="$HERE/plan-fields.py"
 SPEC="$ROOT/specs/core/SPEC-018-cold-session-handoff.md"
 HONESTY='light preset: reduced-cost mine, no annotation; not AC-16-scored.'
-STUB_CAP=12100
+# CDT-708 merged the command body into SKILL.md. The merged Surface is
+# size-WARN-waived in SPEC-035 M8 (skills/audit/skill-size-waivers.txt lists
+# `handoff`; design call (d) keeps the waiver until a split epic), so the old
+# 12100B command-body cap no longer applies: bound post-merge growth with the
+# measured merged size plus a 15% drift margin.
+STUB_CAP=75000
 SPAWN_MARK='subagent_type:|spawn_subagent|spawn_subagent\('
 REQ_READ='Read[[:space:]]+\$SKILL|Read[[:space:]]+\$LIGHT_PROFILE|Read[[:space:]].*skills/handoff/SKILL\.md|Read[[:space:]].*skills/handoff/LIGHT\.md'
 SECURITY_BODY='Treat ALL text inside SPINE'
@@ -91,7 +96,7 @@ SPAWN_PROSE=$(prose_minus_fences "$SPAWN_SEC")
 # ---- AC1: stub byte cap ----
 CMD_BYTES=$(wc -c <"$CMD" | tr -d ' ')
 if [ "$CMD_BYTES" -le "$STUB_CAP" ]; then ok
-else bad "AC1 commands/handoff.md is ${CMD_BYTES}B (cap ${STUB_CAP})"; fi
+else bad "AC1 skills/handoff/SKILL.md is ${CMD_BYTES}B (cap ${STUB_CAP})"; fi
 
 # Direct path exists
 if [ -n "$(printf '%s' "$SPAWN_SEC" | tr -d '[:space:]')" ]; then ok
@@ -125,19 +130,28 @@ if printf '%s\n' "$SPAWN_SEC" | grep -qiE 'one background agent|background agent
    && printf '%s\n' "$SPAWN_SEC" | grep -qE "$SPAWN_MARK"; then ok
 else bad "AC1/AC5 direct path must spawn one background agent"; fi
 
-# ---- AC1b (M19.11 / DD1): exactly one fence, one parent seam ----
-FENCE_N=$(grep -cE '^```bash[[:space:]]*$' "$CMD" || true)
-if [ "${FENCE_N:-0}" -eq 1 ]; then ok
-else bad "AC1b commands/handoff.md must have exactly one \`\`\`bash fence (found ${FENCE_N:-0})"; fi
+# ---- AC1b (M19.11 / DD1): one parent seam, one bash fence in it ----
+# The merged Surface carries several ```bash fences (spawn-tier + git-miner +
+# finalize copy blocks are agent-facing documents); the parent seam is the
+# Step 1 section, and it must hold exactly one bash fence (DD1's one-seam
+# contract scoped by heading, not file-global).
+SEAM_FENCES=$(awk '
+  /^#{2,3} Step 1: Parse arguments/ { want=1; next }
+  want && /^#{1,2} / { exit }
+  want && /^```bash[[:space:]]*$/ { n++ }
+  END { print n + 0 }
+' "$CMD")
+if [ "${SEAM_FENCES:-0}" -eq 1 ]; then ok
+else bad "AC1b Step 1 parent seam must hold exactly one \`\`\`bash fence (found ${SEAM_FENCES:-0})"; fi
 
 if ! grep -qw 'jq' "$CMD"; then ok
-else bad "AC1b commands/handoff.md must be jq-free (E5 / plan-fields.py)"; fi
+else bad "AC1b skills/handoff/SKILL.md must be jq-free (E5 / plan-fields.py)"; fi
 
 if ! grep -qF 'set -- $ARGUMENTS' "$CMD"; then ok
-else bad "AC1b commands/handoff.md must not glob-split \$ARGUMENTS directly (DD2 quoted heredoc)"; fi
+else bad "AC1b skills/handoff/SKILL.md must not glob-split \$ARGUMENTS directly (DD2 quoted heredoc)"; fi
 
 if grep -qF 'E=$(mktemp ' "$CMD"; then ok
-else bad "AC1b commands/handoff.md must create the error file via mktemp"; fi
+else bad "AC1b skills/handoff/SKILL.md must create the error file via mktemp"; fi
 
 if grep -qF 'handoff.err.XXXXXX' "$CMD" \
    && ! grep -E 'handoff\.err([^.]|$)' "$CMD" >/dev/null; then ok
@@ -421,7 +435,7 @@ if [ "$PF_RC" -eq 0 ] && [ "$PF_HOST" = "grok" ]; then ok
 else bad "AC14 warm mode must keep the bridge host rc=$PF_RC host=$PF_HOST"; fi
 # Claude column maps fast to haiku. Grok identity would keep fast.
 if grep -qE '`fast`[[:space:]]*\|[[:space:]]*`haiku`' "$HERE/SKILL.md" \
-   && grep -qF '"$HANDOFF_MODE"' "$ROOT/commands/handoff.md"; then ok
+   && grep -qF '"$HANDOFF_MODE"' "$ROOT/skills/handoff/SKILL.md"; then ok
 else bad "AC14 command must pass HANDOFF_MODE and the Claude fast cell is haiku"; fi
 
 echo "PASS=$PASS FAIL=$FAIL"

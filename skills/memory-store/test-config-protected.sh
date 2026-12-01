@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # covers: SPEC-007/T1
-# Runs the shipped Step 5a fence in commands/memory.md. A protected key must
+# Runs the shipped Step 5a fence in skills/memory/SKILL.md. A protected key must
 # exit 1. A settable key must fall through.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)

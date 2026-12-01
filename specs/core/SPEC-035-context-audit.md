@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-08-16
 
-**Covers**: `commands/audit.md`, `skills/audit/SKILL.md`, `skills/audit/audit.sh`, `skills/audit/apply.py`, `skills/audit/from-session.sh`, `skills/audit/test.sh`, `docs/commands/audit.md`
+**Covers**: `skills/audit/SKILL.md` (user entry + protocol, CDT-708 merge), `skills/audit/audit.sh`, `skills/audit/apply.py`, `skills/audit/from-session.sh`, `skills/audit/test.sh`, `docs/commands/audit.md`
 
 ## Overview
 
@@ -20,7 +20,7 @@ hygiene. Skill splits and handoff packet fields are separate workstreams
 ## MUST
 
 - **M1 — Surface.** The user-facing command MUST be `/audit` with
-  `commands/audit.md` + `skills/audit/` (YAML `name` + `description` required).
+  `skills/audit/SKILL.md` (YAML `name` + `description` required; CDT-708 retired the `commands/audit.md` host).
 - **M2 — Read-only default.** Bare `/audit` (and `inventory`) MUST perform zero
   writes under the project or `~/.claude`. Scratch files MAY use `$TMPDIR`.
 - **M3 — Inventory.** A default run MUST list instruction-stack layers
@@ -43,9 +43,9 @@ hygiene. Skill splits and handoff packet fields are separate workstreams
   with that flag).
 - **M7 — Apply path allowlist.** `/audit apply <id|batch>` MUST write only
   instruction-stack files (`CLAUDE.md`, `AGENTS.md`, `directives.md`). It MUST
-  refuse paths under `skills/**` or `commands/**`. Path checks MUST use
+  refuse paths under `skills/**` (CDT-708 retired the `commands/**` half of this allowlist). Path checks MUST use
   `realpath` (not `abspath` alone) so a symlink whose target is under
-  `skills/**` or `commands/**`, or whose basename is not an instruction-stack
+  `skills/**`, or whose basename is not an instruction-stack
   file, is refused. A `skills` or `commands` directory outside the enclosing
   repo (a parent folder named `skills` that is not the plugin tree) MUST NOT
   refuse an instruction-stack file inside a nested repo. A `.git` file (linked
@@ -60,6 +60,11 @@ hygiene. Skill splits and handoff packet fields are separate workstreams
   `skills/audit/skill-size-waivers.txt`, in which case the status is WARN.
   Apply MUST NOT rewrite `skills/**`. `skills/audit/SKILL.md` MUST ship under
   the 40KB cap.
+  CDT-708 outcome: merging the command hosts grew the skill bodies — `council`
+  stayed under the cap because its command half was split into `phases-*.md`
+  (39,762 bytes); `debug`, `handoff` and `setup` absorbed their command host and
+  now ship over 40KB under the waiver file, alongside the pre-existing
+  `refactor`, `kickoff`, `init-orchestration` and `release` waivers.
 - **M9 — `--from-session`.** If shipped, `--from-session <id>` MUST call
   `skills/transcript-parse` locate only (`hosts.py`) and MUST NOT add a second
   transcript parse engine. Locate/parse diagnostics MUST go to stderr.
@@ -74,7 +79,7 @@ hygiene. Skill splits and handoff packet fields are separate workstreams
 - Inventory on a fixture with user-global, parent, project, and directives
       files lists each layer (M3, M4)
 - Apply rejects a finding with empty or passages-only evidence (M6)
-- Apply refuses `skills/**` and `commands/**` targets (M7)
+- Apply refuses `skills/**` targets (M7)
 - Command/skill/docs/cli text does not ship a stack-rebuild alias (M1)
 - `skills/audit/SKILL.md` is under 40960 bytes and documents the 30KB WARN
       threshold (M8)
@@ -97,6 +102,7 @@ hygiene. Skill splits and handoff packet fields are separate workstreams
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): M1 names `skills/audit/SKILL.md` as the Surface; M7's apply-path refusal drops the retired `commands/**` half; M8 cites the split/waiver outcome (`council` split into `phases-*.md`; `debug`/`handoff`/`setup` waived). |
 | 2026-10-02 | CDT-391: Covers is a header line, before Version History. |
 | 2026-08-16 | Initial DRAFT — CDT-200 /audit v1 (CDT-196-C4) |
 | 2026-08-16 | Promoted ACTIVE on v1.8.0 land |

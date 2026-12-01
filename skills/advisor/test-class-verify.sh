@@ -568,10 +568,12 @@ fi
 set_ac AC9
 if want_ac; then
 
-  if [ ! -e "$ROOT/agents/class-verify.md" ] && [ ! -e "$ROOT/commands/class-verify.md" ]; then
-    ok "no new agent role and no new Surface (no agents/class-verify.md, no commands/class-verify.md)"
+  # A Surface is an unflagged skills/<name>/SKILL.md (CDT-708): no
+  # skills/class-verify/SKILL.md of any flag state, no new agent role.
+  if [ ! -e "$ROOT/agents/class-verify.md" ] && [ ! -e "$ROOT/skills/class-verify/SKILL.md" ]; then
+    ok "no new agent role and no new Surface (no agents/class-verify.md, no skills/class-verify/SKILL.md)"
   else
-    bad "no new role or Surface" "agents/class-verify.md or commands/class-verify.md exists"
+    bad "no new role or Surface" "agents/class-verify.md or skills/class-verify/SKILL.md exists"
   fi
   if grep -q '^name: advisor' "$ROOT/agents/advisor.md"; then
     ok "agents/advisor.md still names exactly the advisor role"

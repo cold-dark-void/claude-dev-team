@@ -233,7 +233,7 @@ auto-selected):
   bash fence, so writing the shell variable name `$COUNCIL_TIER_OVERRIDE`
   literally into it would never expand; the agent would pass `/council` the
   four-character flag value `$COUNCIL_TIER_OVERRIDE`, which
-  `commands/council.md` hard-fail #6 rejects outright. `commands/council.md`
+  `skills/council/SKILL.md` hard-fail #6 rejects outright. `skills/council/SKILL.md`
   Step 1.5 honors the supplied tier at any scope and passes it straight
   through to `--tier` with no grading run (Task 3's "any scope" path — do not
   duplicate that grading logic here). Confirm a `verdict[]`-shape index entry
@@ -244,7 +244,7 @@ auto-selected):
   `AUTOPILOT_BUMP`, and a test here MUST be `[ "$COUNCIL_TIER_OVERRIDE" = "null" ]`,
   never an emptiness check) — the IC agent's spawn prompt instructs a plain
   `/council "<CLAIM>" --task-id <task_id>` invocation (claim scope), which
-  runs at `full` (`commands/council.md` Step 1.5.1 does not
+  runs at `full` (`skills/council/SKILL.md` Step 1.5.1 does not
   auto-grade any scope it resolves on its own — the diff-scope auto-grading
   trigger was removed entirely, Task 3's F-A fix; see Step 8). Confirm the
   index entry exists before proceeding to `TaskUpdate(completed)`.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tools/tdd-gate-test.sh — wp-1-10-gate-hooks T5, AC F.
-# Verifies commands/tdd-gate.md's fence contract (C9) and the emitted
+# Verifies skills/tdd-gate/SKILL.md's fence contract (C9) and the emitted
 # tdd-gate.sh hook's graduated-enforcement behaviour, hermetically.
 set -u
 
@@ -11,7 +11,7 @@ ROOT=$(cd "$HERE/.." && pwd)
 
 require_cmd python3 git bash sed grep
 
-MD="$ROOT/commands/tdd-gate.md"
+MD="$ROOT/skills/tdd-gate/SKILL.md"
 EXTRACT="$ROOT/skills/init-orchestration/check-hook-templates.sh"
 BASH_BIN=$(command -v bash)
 
@@ -44,7 +44,7 @@ check_not_contains() {
 }
 
 if [ ! -f "$MD" ]; then
-  fail "commands/tdd-gate.md not found at $MD"
+  fail "skills/tdd-gate/SKILL.md not found at $MD"
   echo
   echo "PASS=$PASS FAIL=$FAIL"
   exit 1

@@ -16,32 +16,32 @@
 #       fences under the first heading of <file> that holds <heading-needle>.
 #       `check` proves the heading still holds a bash fence and that the suite
 #       names the heading; `run` runs each suite once from the repo root.
-suite	commands/setup.md	Sub: `team`	skills/memory-store/test-setup-team-fences.sh	/setup team: every bash fence runs in a fresh shell against fixture repos and DBs
+suite	skills/setup/SKILL.md	Sub: `team`	skills/memory-store/test-setup-team-fences.sh	/setup team: every bash fence runs in a fresh shell against fixture repos and DBs
 suite	skills/memory-store/modes/distill.md	## Step 5: Check distill_enabled	skills/memory-store/test-memory-md-fences.sh	/memory distill: the agent-selection fence runs against a fixture DB
 suite	skills/validate-memory/host-pipeline.md	### Step 10.1	skills/memory-store/test-memory-md-fences.sh	/memory validate --deep: the tier-1 digest listing runs with and without --agent
 suite	skills/validate-memory/host-pipeline.md	### Step 10.5	skills/memory-store/test-memory-md-fences.sh	/memory validate --deep: the source-ID reconcile fence drops the stale ID
 suite	skills/memory-recall/SKILL.md	## Step 4: Semantic search	skills/memory-recall/test-fences.sh	memory-recall Step 4 runs in each embedding mode against a fixture DB
-suite	commands/retro.md	### Step 1b: Scheduled path lock	skills/retro-gate/test-retro-fences.sh	/retro scheduled: the Step 1b lock fence runs against stub lock and report scripts
-suite	commands/retro.md	### Step 2d: Empty-set guard	skills/retro-gate/scheduled-retro-test.sh	/retro scheduled: the empty-set fence writes a report and releases the lock
-suite	commands/retro.md	### Step 3b: Gate each session	skills/retro-gate/test-w1-21.sh	/retro --all: the 2s per-file cap and the gate-stdout cache
-suite	commands/retro.md	### Step 3c: Early exit if nothing flagged	skills/retro-gate/scheduled-retro-test.sh	/retro scheduled: the all-smooth fence writes a report and releases the lock
-suite	commands/retro.md	### Step 6a: Short-circuit on empty input	skills/retro-gate/test-w1-21.sh	/retro: TRIAL_DECISIONS blocks the empty short-circuit
-suite	commands/retro.md	### Step 6i: Scheduled report	skills/retro-gate/scheduled-retro-test.sh	/retro scheduled: the final fence omits parked rows and releases the lock
-suite	commands/retro.md	### Step 2c: Apply filters	skills/retro-gate/test-w1-21.sh	/retro: freshness.sh runs under bash so dash sh cannot disable the guard
+suite	skills/retro/SKILL.md	### Step 1b: Scheduled path lock	skills/retro-gate/test-retro-fences.sh	/retro scheduled: the Step 1b lock fence runs against stub lock and report scripts
+suite	skills/retro/SKILL.md	### Step 2d: Empty-set guard	skills/retro-gate/scheduled-retro-test.sh	/retro scheduled: the empty-set fence writes a report and releases the lock
+suite	skills/retro/SKILL.md	### Step 3b: Gate each session	skills/retro-gate/test-w1-21.sh	/retro --all: the 2s per-file cap and the gate-stdout cache
+suite	skills/retro/SKILL.md	### Step 3c: Early exit if nothing flagged	skills/retro-gate/scheduled-retro-test.sh	/retro scheduled: the all-smooth fence writes a report and releases the lock
+suite	skills/retro/SKILL.md	### Step 6a: Short-circuit on empty input	skills/retro-gate/test-w1-21.sh	/retro: TRIAL_DECISIONS blocks the empty short-circuit
+suite	skills/retro/SKILL.md	### Step 6i: Scheduled report	skills/retro-gate/scheduled-retro-test.sh	/retro scheduled: the final fence omits parked rows and releases the lock
+suite	skills/retro/SKILL.md	### Step 2c: Apply filters	skills/retro-gate/test-w1-21.sh	/retro: freshness.sh runs under bash so dash sh cannot disable the guard
 suite	skills/review-and-commit/SKILL.md	## Step 5: Finalize	skills/review-and-commit/test-fences.sh	review-and-commit finalize runs against a stub council engine
 suite	skills/refactor/SKILL.md	## Step 1b	skills/refactor/test-fences.sh	/refactor Step 1b path guard (CDT-356): relative path kept, out-of-tree rejected, no git fatal
-suite	commands/audit.md	## Step 1: Resolve audit.sh and invoke	skills/skill-lint/test-command-fences.sh	/audit: the words and a * reach audit.sh intact through the quoted $ARGUMENTS heredoc (C9, rv-w1-46)
-suite	commands/compact-transcript.md	## Step 2: Invoke	skills/skill-lint/test-command-fences.sh	/compact-transcript: a sid and a * reach the script intact
-suite	commands/doctor.md	## Step 2: Invoke doctor	skills/skill-lint/test-command-fences.sh	/doctor: flags and a * reach doctor.sh intact
-suite	commands/status.md	### Step 2: Invoke rollup	skills/skill-lint/test-command-fences.sh	/status: a section and a * reach rollup.sh intact
-suite	commands/setup.md	Sub: `models`	skills/skill-lint/test-command-fences.sh	/setup models: the models word is dropped and the rest reaches write-model.sh intact
-suite	commands/setup.md	### Step 0: Doctor hard-gate	skills/skill-lint/test-command-fences.sh	/setup team: --skip-doctor is found in the user text, not in $@
+suite	skills/audit/SKILL.md	## Step 1: Resolve audit.sh and invoke	skills/skill-lint/test-command-fences.sh	/audit: the words and a * reach audit.sh intact through the quoted-heredoc pass-through fence (C9, rv-w1-46)
+suite	skills/compact-transcript/SKILL.md	## Step 2: Invoke	skills/skill-lint/test-command-fences.sh	/compact-transcript: a sid and a * reach the script intact
+suite	skills/doctor/SKILL.md	## Step 2: Invoke doctor	skills/skill-lint/test-command-fences.sh	/doctor: flags and a * reach doctor.sh intact
+suite	skills/status/SKILL.md	### Step 2: Invoke rollup	skills/skill-lint/test-command-fences.sh	/status: a section and a * reach rollup.sh intact
+suite	skills/setup/SKILL.md	Sub: `models`	skills/skill-lint/test-command-fences.sh	/setup models: the models word is dropped and the rest reaches write-model.sh intact
+suite	skills/setup/SKILL.md	### Step 0: Doctor hard-gate	skills/skill-lint/test-command-fences.sh	/setup team: --skip-doctor is found in the user text, not in $@
 suite	skills/memory-store/modes/export.md	## Step 1: Export seed pack	skills/skill-lint/test-command-fences.sh	/memory export: the flags reach export-seed-pack.sh and MROOT is the only extra word
-suite	commands/worktree.md	Step 3:	skills/skill-lint/test-command-fences.sh	/worktree release: the slug is read and validated from the user text
-suite	commands/adjust-agent.md	## Step 3: Model map	skills/skill-lint/test-command-fences.sh	/adjust-agent --model/--effort: the agent and flags reach write-model.sh
-suite	commands/adjust-agent.md	## Step 4: Dashboard mode	skills/skill-lint/test-command-fences.sh	/adjust-agent dashboard: an empty directives file gives one 0 (CDT-362)
-suite	commands/retro.md	## Step 1: Parse arguments	skills/skill-lint/test-command-fences.sh	/retro Step 1: the one parser, words intact
-suite	commands/retro.md	Step 2a	skills/skill-lint/test-command-fences.sh	/retro --all --host grok with no Grok session prints its error (CDT-362)
+suite	skills/worktree/SKILL.md	Step 3:	skills/skill-lint/test-command-fences.sh	/worktree release: the slug is read and validated from the user text
+suite	skills/adjust-agent/SKILL.md	## Step 3: Model map	skills/skill-lint/test-command-fences.sh	/adjust-agent --model/--effort: the agent and flags reach write-model.sh
+suite	skills/adjust-agent/SKILL.md	## Step 4: Dashboard mode	skills/skill-lint/test-command-fences.sh	/adjust-agent dashboard: an empty directives file gives one 0 (CDT-362)
+suite	skills/retro/SKILL.md	## Step 1: Parse arguments	skills/skill-lint/test-command-fences.sh	/retro Step 1: the one parser, words intact
+suite	skills/retro/SKILL.md	Step 2a	skills/skill-lint/test-command-fences.sh	/retro --all --host grok with no Grok session prints its error (CDT-362)
 suite	skills/debug/SKILL.md	## Step 0c: Load bug-specific context	skills/debug/test-fences.sh	/debug Step 0c: a relative path survives sanitization and an empty path does not call git log
 suite	skills/debug/SKILL.md	### S.1 Theme key + reopen status	skills/debug/test-fences.sh	/debug S.1: theme-status.sh resolves through plugin-dir on a consumer cwd
 suite	skills/backlog/SKILL.md	Subcommand: `reconcile`	tools/fence-exec/test-later-fences.sh	/backlog reconcile: the later fence self-resolves PDH with PDH unset and no literal <PDH> in a path (CDT-502-C5)

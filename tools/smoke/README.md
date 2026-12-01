@@ -22,7 +22,7 @@ bash tools/smoke/run.sh
 
 | Kind | Path shape | What it checks |
 |------|------------|-----------------|
-| Surface | `commands/*.md`, `skills/<name>/SKILL.md` | Frontmatter parses and has `name` and `description`. Every top-level ` ```bash ` fence passes `bash -n`. |
+| Surface | `skills/<name>/SKILL.md` | Frontmatter parses and has `name` and `description`. A user-invocable skill with a present-but-empty `argument-hint` fails. Every top-level ` ```bash ` fence passes `bash -n`. |
 | Agent | `agents/*.md` | Frontmatter parses and has `name`, `description`, `tools`, `model`, `effort`. `model` and `effort` must hold an approved value. Bash fences parse. |
 | Sub-doc | every other `skills/**/*.md` | Bash fences parse. |
 | Script | every `*.sh` file, and every file under `githooks/` | The script parses (`bash -n`). |
@@ -50,10 +50,12 @@ bash tools/smoke/run.sh path/to/file.md  # explicit target list: check only thes
 bash tools/smoke/run.sh --invoke-flags    # also invoke declared --help/--check
 ```
 
-No-arg discovery finds the Surface (`commands/*.md`,
-`skills/<name>/SKILL.md`) and Agent (`agents/*.md`) sets with a
-directory listing, and the Sub-doc set with a filesystem walk of
-`skills/`. Only the Script set (every `*.sh` anywhere, plus every
+No-arg discovery finds the Surface (`skills/<name>/SKILL.md`) and Agent
+(`agents/*.md`) sets with a directory listing, and the Sub-doc set with a
+filesystem walk of `skills/`. A root `commands` directory is retired
+(CDT-708): discovery reports the directory itself as one FAIL row naming the
+retirement, and an explicit target under it fails the same way. Only the
+Script set (every `*.sh` anywhere, plus every
 file under `githooks/`) walks `git ls-files --cached --others
 --exclude-standard` (tracked plus untracked-not-ignored files); when
 the root is not a git work tree (for example a `--root` fixture

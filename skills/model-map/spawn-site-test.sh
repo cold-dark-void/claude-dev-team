@@ -25,14 +25,15 @@ skills/epic/mode-a-decompose.md
 skills/debug/SKILL.md
 skills/fix-ticket/SKILL.md
 skills/council/model-map.md
-commands/council.md
+skills/council/phases-0-2.md
+skills/council/phases-4-5.md
 skills/bug-hunt/s1-discover.md
 skills/bug-hunt/s2-refute.md
 '
 
 # M16 negatives: must not mention resolve-model.sh (handoff miner stays unwired).
 NEGATIVES='
-commands/handoff.md
+skills/handoff/SKILL.md
 '
 
 # M12 roster (SPEC-003 § Tier table). Values are YAML tokens: name:model:effort.
@@ -342,7 +343,8 @@ MAPPABLE_SH="$HERE/mappable-names.sh"
 
 # Covered Task-path markdown files (SPEC-042 M1 home files + the gate recipe).
 COVERED_MD='
-commands/council.md
+skills/council/SKILL.md
+skills/council/reference.md
 skills/council/model-map.md
 skills/council/phases-0-2.md
 skills/council/phases-4-5.md
@@ -521,8 +523,11 @@ has_p2_prose() {
 # sites only. Every naming line sits inside the file's Phase-4 section — the M14
 # gate recipe is the only writer, so no other council site may reference it.
 knob_scope_findings() {
+  # CDT-708: the Phase-4 contract spans the spec body and the dispatch driver
+  # (two sibling H3s after the council split), so the knob scope is the run of
+  # Phase-4 sections from the first `### Phase 4` heading to Phase 5.
   kn_tot=$(grep -cF 'COUNCIL_PHASE4_MODEL' "$1")
-  kn_in=$(section_from "$1" '^### Phase 4' | grep -cF 'COUNCIL_PHASE4_MODEL')
+  kn_in=$(awk '/^### Phase 4/{p=1} p && /^### Phase 5/{exit} p' "$1" | grep -cF 'COUNCIL_PHASE4_MODEL')
   [ "$kn_tot" = "$kn_in" ] \
     || printf 'FIND|M5|0|%s: %s of %s COUNCIL_PHASE4_MODEL lines sit outside the Phase-4 section — the knob consumer is scoped to the Phase-4 brief dispatches\n' "$2" "$((kn_tot - kn_in))" "$kn_tot"
 }
@@ -648,19 +653,19 @@ manifest_row() {
 # Covered-site manifest (SPEC-042 M1). Every row is one covered spawn block;
 # a row that cannot be located is a finding.
 MANIFEST='
-commands/council.md|Extract claims from session|fence|P2|Phase 1 extractor (session/diff)
-commands/council.md|Extract claims from plan|fence|P2|Phase 1 extractor (plan)
-commands/council.md|Investigate claim|fence|P1|Phase 2 investigator + fallback chain
-commands/council.md|Cross-review evidence bundles|fence|P2|Phase 2.5 cross-reviewer
-commands/council.md|Classify claim topic|fence|P2|Phase 3 classifier (scribe-class)
-commands/council.md|Domain specialist investigation|fence|P1|Phase 3 specialist
-commands/council.md|Prosecute claims against evidence|fence|P2KNOB|Phase 4 prosecutor
-commands/council.md|Defend claims with evidence|fence|P2KNOB|Phase 4 Devil'\''s Advocate
-commands/council.md|Judge claims from evidence|fence|P1|Phase 5 judge (+ bundle-cap parts)
-commands/council.md|Blind review unconstrained|fence|P2|--blind team wave
-commands/council.md|Blind review lens|fence|P2|--blind lens wave
-commands/council.md|Blind review quorum analysis|fence|P2|--blind quorum analyst
-commands/council.md|Council tier triage|fence|GATE-OOS|1.5.3 triage call (non-council)
+skills/council/phases-0-2.md|Extract claims from session|fence|P2|Phase 1 extractor (session/diff)
+skills/council/phases-0-2.md|Extract claims from plan|fence|P2|Phase 1 extractor (plan)
+skills/council/phases-0-2.md|Investigate claim|fence|P1|Phase 2 investigator + fallback chain
+skills/council/phases-blind.md|Cross-review evidence bundles|fence|P2|Phase 2.5 cross-reviewer
+skills/council/phases-4-5.md|Classify claim topic|fence|P2|Phase 3 classifier (scribe-class)
+skills/council/phases-4-5.md|Domain specialist investigation|fence|P1|Phase 3 specialist
+skills/council/phases-4-5.md|Prosecute claims against evidence|fence|P2KNOB|Phase 4 prosecutor
+skills/council/phases-4-5.md|Defend claims with evidence|fence|P2KNOB|Phase 4 Devil'\''s Advocate
+skills/council/phases-4-5.md|Judge claims from evidence|fence|P1|Phase 5 judge (+ bundle-cap parts)
+skills/council/phases-blind.md|Blind review unconstrained|fence|P2|--blind team wave
+skills/council/phases-blind.md|Blind review lens|fence|P2|--blind lens wave
+skills/council/phases-blind.md|Blind review quorum analysis|fence|P2|--blind quorum analyst
+skills/council/reference.md|Council tier triage|fence|GATE-OOS|1.5.3 triage call (non-council)
 skills/council/model-map.md|^### Extractor |section|P2|Phase 1 extractor fence
 skills/council/model-map.md|^### Investigator |section|P1|Phase 2 investigator fence
 skills/council/model-map.md|^### Cross-reviewer |section|P2|Phase 2.5 cross-reviewer fence
@@ -865,14 +870,14 @@ else
 fi
 
 # ---- AC3 / M5: the Phase-4 knob consumer is scoped to the Phase-4 sites ----
-for rel in commands/council.md skills/council/phases-4-5.md; do
+for rel in skills/council/phases-0-2.md skills/council/phases-4-5.md; do
   report_findings "$(knob_scope_findings "$ROOT/$rel" "$rel")"
 done
 
 # ---- AC4: host-reject prose at covered sites names the sibling alias ----
-# The SKILL.md host-reject paragraph names both pin classes, so it is in scope
-# for the pin==sibling carve-out check too.
-for rel in commands/council.md skills/council/model-map.md skills/model-map/SKILL.md; do
+# The Phase-0-2 (finder) and Phase-4/5 (judge) host-reject paragraphs name both
+# pin classes, so they are in scope for the pin==sibling carve-out check too.
+for rel in skills/council/phases-0-2.md skills/council/phases-4-5.md skills/council/model-map.md skills/model-map/SKILL.md; do
   f="$ROOT/$rel"
   if [ ! -f "$f" ]; then
     bad "M4 $rel missing"
@@ -1100,14 +1105,14 @@ else
 
   # M5 knob scope: a knob reader outside the Phase-4 section bites; the clean
   # tree (Phase-4 dispatch sites only) does not.
-  { printf '%s\n' '## Notes' '' 'Read COUNCIL_PHASE4_MODEL at the extractor spawn.'; cat "$ROOT/commands/council.md"; } \
+  { printf '%s\n' '## Notes' '' 'Read COUNCIL_PHASE4_MODEL at the extractor spawn.'; cat "$ROOT/skills/council/phases-4-5.md"; } \
     > "$BITE_DIR/knob_scope.md"
   if [ -n "$(knob_scope_findings "$BITE_DIR/knob_scope.md" fixture-knob)" ]; then
     ok
   else
     bad "M6 bite M5: a knob reference outside the Phase-4 section did not bite"
   fi
-  bite_clean "$(knob_scope_findings "$ROOT/commands/council.md" commands/council.md)" 'knob scope on the clean tree'
+  bite_clean "$(knob_scope_findings "$ROOT/skills/council/phases-4-5.md" skills/council/phases-4-5.md)" 'knob scope on the clean tree'
 
   # SPEC-042 M4 pin==sibling carve-out: host-reject prose that names the P2 pin
   # must carry the carve-out; P1-only prose stays out of scope; a file with no

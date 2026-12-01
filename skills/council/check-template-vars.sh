@@ -4,8 +4,9 @@
 # Contract enforced (recurrence-prevention for the dead-sub / literal-leak class):
 #   Each prompt's own `## Variables` table is authoritative (SPEC-013). For each
 #   COVERED prompt, TWO downstream sources MUST name exactly that var set:
-#     (A) commands/council.md  — the `with substitutions:` block following the
-#         prompt's `prompt:` line (the runtime substitution contract).
+#     (A) the council skill body — skills/council/phases-0-2.md, phases-4-5.md,
+#         phases-blind.md, reference.md: the `with substitutions:` block
+#         following the
 #     (B) skills/council/SKILL.md — the prompt's row in the "Documented variables
 #         per template" table (the documented contract).
 #   Both halves are MUSTs in SPEC-013; both are enforced here.
@@ -20,13 +21,13 @@
 # Covered prompts: claim-extractor, plan-extractor, investigator, topic-classifier,
 # cross-reviewer, phase4-brief, judge, blind-scribe (council --blind reviewers),
 # quorum-analyst (--blind path, CDT-46-C3), tier-triage (shared grading
-# procedure, commands/council.md §§ 1.5.2–1.5.4; ship-gate numstat, not a
+# procedure, skills/council/reference.md §§ 1.5.2–1.5.4; ship-gate numstat, not a
 # /council --diff auto-grade).
 # unconstrained-reviewer and lens-reviewer stay uncovered here: bug-hunt owns
 # those tool-using prompts. Council --blind does not substitute them.
 #
 # phase4-brief.md is the merged Phase-4 template (AUDIT-P1-4C-1) that replaced
-# the former prosecutor.md + advocate.md. It is referenced in council.md TWICE
+# the former prosecutor.md + advocate.md. It is referenced in the council body TWICE
 # (the Prosecutor spawn and the Devil's Advocate spawn) — both substitution
 # blocks name the SAME var set with different values. council_subs() therefore
 # collects the UNION of {{VARS}} across ALL substitution blocks naming a given
@@ -35,7 +36,7 @@
 #
 # Exit 0  -> all covered prompts match in BOTH sources.
 # Exit 1  -> at least one covered prompt drifted (readable diff printed).
-#              DRIFT[<name>]       = council.md substitution drift.
+#              DRIFT[<name>]       = council-body substitution drift.
 #              SKILL-DRIFT[<name>] = SKILL.md documented-table drift.
 # Exit 2  -> structural failure (a covered block or table could not be located).
 #
@@ -55,7 +56,10 @@ else
   ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 fi
 
-COUNCIL="$ROOT/commands/council.md"
+# CDT-708 T2 split: the `with substitutions:` blocks live with their phases
+# (the Task-path stage files and the shared grading procedure). Source A is
+# that body, concatenated — the same reader shape as SKILL_BODY below.
+COUNCIL_BODY_FILES="$ROOT/skills/council/phases-0-2.md $ROOT/skills/council/phases-blind.md $ROOT/skills/council/phases-4-5.md $ROOT/skills/council/reference.md"
 SKILL="$ROOT/skills/council/SKILL.md"
 PROMPT_DIR="$ROOT/skills/council/prompts"
 
@@ -69,6 +73,11 @@ cat "$ROOT"/skills/council/SKILL.md "$ROOT"/skills/council/model-map.md \
   "$ROOT"/skills/council/phases-6-7.md "$ROOT"/skills/council/schemas.md \
   "$ROOT"/skills/council/reference.md > "$SKILL_BODY"
 
+# Source A of the substitution contract: the same four body files, concatenated
+# so one awk pass sees every `with substitutions:` block (phases split, CDT-708 T2).
+COUNCIL_BODY=$(mktemp "${TMPDIR:-/tmp}/council-subst-body.XXXXXX")
+cat $COUNCIL_BODY_FILES > "$COUNCIL_BODY"
+
 COVERED="${COUNCIL_TEMPLATE_COVERED:-claim-extractor plan-extractor investigator topic-classifier cross-reviewer phase4-brief judge blind-scribe quorum-analyst tier-triage}"
 # Prompts workflow.js loadPrompt / extractVars actually fills.
 WF_COVERED="claim-extractor plan-extractor investigator cross-reviewer phase4-brief judge"
@@ -81,7 +90,7 @@ if [ -n "$DEFERRED" ]; then
   echo "NOTE: council template-var gate DEFERS (does not check): ${DEFERRED}" >&2
 fi
 
-for f in "$COUNCIL" "$SKILL"; do
+for f in $COUNCIL_BODY_FILES "$SKILL"; do
   if [ ! -f "$f" ]; then
     echo "FAIL: required file not found: $f" >&2
     exit 2
@@ -93,7 +102,7 @@ prompt_vars() {
   bash "$GEN" vars "$1"
 }
 
-# Extract the {{VARS}} commands/council.md SUBSTITUTES for a given prompt.
+# Extract the {{VARS}} the council skill body SUBSTITUTES for a given prompt.
 # A substitution block runs from a `prompt: skills/council/prompts/<name>.md`
 # line up to (and not including) the next code-fence line (```).
 #
@@ -112,7 +121,7 @@ council_subs() {
     $0 ~ ("prompt:[[:space:]]*skills/council/prompts/" name "\\.md") { grab=1; next }
     grab && /^[[:space:]]*```/ { grab=0 }
     grab { print }
-  ' "$COUNCIL" \
+  ' $COUNCIL_BODY \
     | grep -oE "$VAR_RE" \
     | sort -u
 }
@@ -201,13 +210,13 @@ raise_status() {
 
 # compare_source <name> <label> <declared-set> <source-set>
 #   declared = authoritative prompt-table var set
-#   source   = the downstream set (council.md subs OR SKILL.md doc row)
+#   source   = the downstream set (council-body subs OR SKILL.md doc row)
 # Sets status=1 and prints a labeled diff on any mismatch; prints OK otherwise.
 compare_source() {
   local name="$1" label="$2" declared="$3" source="$4"
   local src_desc src_noun
   case "$label" in
-    DRIFT)       src_desc="council.md substitutions"; src_noun="substituted in council.md" ;;
+    DRIFT)       src_desc="council-body substitutions"; src_noun="substituted in the council body" ;;
     SKILL-DRIFT) src_desc="SKILL.md documented-variables table"; src_noun="documented in SKILL.md" ;;
     *)           src_desc="$label"; src_noun="present in $label" ;;
   esac
@@ -266,7 +275,7 @@ for name in $COVERED; do
     continue
   fi
 
-  # (A) runtime substitution contract — commands/council.md
+  # (A) runtime substitution contract — the council body (phases-*/reference.md)
   compare_source "$name" "DRIFT"       "$declared" "$(council_subs "$name")"
   # (B) documented contract — skills/council/SKILL.md
   compare_source "$name" "SKILL-DRIFT" "$declared" "$(skill_vars "$name")"
@@ -329,7 +338,7 @@ if [ -z "${COUNCIL_TEMPLATE_COVERED:-}" ] || [ -d "$ROOT/skills/council/template
 fi
 
 if [ "$status" -eq 0 ]; then
-  echo "PASS: all covered council prompts (${COVERED}) match in council.md AND SKILL.md."
+  echo "PASS: all covered council prompts (${COVERED}) match in the council body AND SKILL.md."
 else
   echo "FAIL: council template-variable contract has drifted (see above)." >&2
 fi

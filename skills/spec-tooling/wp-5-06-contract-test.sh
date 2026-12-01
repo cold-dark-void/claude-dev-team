@@ -93,7 +93,7 @@ else
 fi
 
 m1=$(awk '/^\- \*\*M1 /,/^\- \*\*M2 /' "$ROOT/specs/archive/SPEC-028-fix-ticket-workflow.md")
-if printf '%s\n' "$m1" | grep -q 'commands/debug.md' \
+if printf '%s\n' "$m1" | grep -q 'skills/debug/SKILL.md' \
    && ! printf '%s\n' "$m1" | grep -q 'MUST be a Deprecation stub'; then
   pass "SPEC-028 M1 does not require a deprecation stub"
 else

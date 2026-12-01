@@ -5,10 +5,13 @@ description: |
     jointly decompose an epic into child tickets + cross-ticket DAG; persist
     via Linear preferred + local write-through; walk ready children by handing each to
     /kickoff or /orchestrate. Composition layer only — never reimplements the
-    ticket lifecycle. Usage: /epic <EPIC-ID> ["text"] | status | complete |
+    ticket lifecycle. PM mandatory per child; Linear optional (Project
+    create/link best-effort — SPEC-025 M12 / skill A.6). Multi-child Mode B
+    applies between-child context discipline (M13) by default.
+    Usage: /epic <EPIC-ID> ["text"] | status | complete |
     block | unblock | sync | --redecompose | [--autopilot[=<token>]] |
     [--no-context-discipline] | [--worktree] [--release <bump>]
-user-invocable: false
+argument-hint: "<EPIC-ID> [\"text\"] [--worktree] [--release <bump>] [--autopilot[=<token>]] [--no-context-discipline] | status | complete | block | unblock | sync [--dry-run] | --redecompose"
 ---
 
 # Epic — Umbrella Decomposition & Sequenced Orchestration
@@ -49,6 +52,7 @@ Writers serialize via exclusive flock on `$MROOT/.claude/epics/.lock`
 | `/epic sync <ID> [--dry-run]` | Refresh local `state.json` from Linear (M15) when state may be stale |
 | `/epic … --worktree` | (decompose/execute/resume/`--redecompose` only) Enable epic integration-worktree mode (SPEC-025 M14 / CDT-141). Bare flag only — value forms hard-fail (exit 64). Persists `worktree_enabled=true` on init when set. After init (and on resume when state enabled): ensure **one** integration worktree `epic-<EPIC-ID>` (C2). On resume: omit to honor store; present must match state or exit 64 (C6). Illegal on `status` \| `complete` \| `block` \| `unblock` \| `sync`. |
 | `/epic … --release <bump>` | (with `--worktree` only) End-of-epic release bump intent; `<bump>` ∈ {patch,minor,major}. Space form canonical; `--release=<bump>` accepted alias. Alone / bare / `each`\|`end` / without `--worktree` → exit 64, zero side effects. Persists `release_bump` on init. Resume: omit honors store (no silent clear); mismatch → 64 (C6). After last child: Mode B.7 seal once (squash → one `/release <bump>` → `sealed=true`; C5). Without this flag: no epic seal, unless a new decompose carries a release-bump `--autopilot` token, which sets the same intent (Step 0.5). |
+| `/epic … [--autopilot[=<token>]]` | (with decompose/resume) self-answer the A.5/B.3 scope gates (SPEC-033 / CDT-111-C4). Flag beats `AUTOPILOT=1`; `<token>` ∈ {patch,minor,major,master} — release bumps or the land-no-release sentinel `master`. A release bump is seal-intent (BC5 / CDT-196); `master` never sets `release_bump`. Mode B keeps walking the ready-set in the same run until: B.3 halt/`n`, empty ready-set, all children completed (then B.7 iff `release_bump`), only blocked/in_progress remain, M13 seed-fail, or user interrupt — not after the first shipped child. Full semantics + the hard-fail list: `run-start.md` Steps 0.4–0.5. |
 | `/epic … --no-context-discipline` | Debug opt-out of M13 between-child boundary (default **on**) |
 
 Execution mode (`kickoff` | `orchestrate`) is chosen **once** at first execute
@@ -57,6 +61,9 @@ and stored in `state.json` (L7).
 **Context discipline (M13 / CDT-127):** default **on** for multi-child Mode B.
 Debug opt-out: `--no-context-discipline` **or** `EPIC_NO_CONTEXT_DISCIPLINE=1`.
 Single-child epics: no mandatory boundary. See **B.6**.
+
+Arguments arrive as the text trailing the invocation; treat everything after the
+command name as the user's arguments.
 
 ---
 
@@ -133,6 +140,8 @@ end-of-epic with `release_bump` set, **MAY** run **B.7** seal composition
 MUST NOT create per-child worktrees, remove worktrees (including the integration
 tree on child wrap), re-implement kickoff/orchestrate WT lifecycle, or fork
 `/release`'s version/tag/push contract.
+
+Host tools: on hosts without `TaskCreate`/`SendMessage`/`AskUserQuestion`/`CronCreate`, degrade per [docs/host-tool-map.md](docs/host-tool-map.md) — print the would-be action, or halt per the gate's fail mode.
 
 ---
 

@@ -217,8 +217,8 @@ func TestRouteDefectNamesTheSurfaceAndStartsTheRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("route: %v", err)
 	}
-	if res.Surface.Name != "debug" || res.Surface.Path != "commands/debug.md" {
-		t.Errorf("surface = %+v, want /debug (commands/debug.md)", res.Surface)
+	if res.Surface.Name != "debug" || res.Surface.Path != "skills/debug/SKILL.md" {
+		t.Errorf("surface = %+v, want /debug (skills/debug/SKILL.md)", res.Surface)
 	}
 	if res.RunID != "staging-deploy-hangs" {
 		t.Errorf("run id = %q, want the ticket slug", res.RunID)
@@ -1105,8 +1105,8 @@ func TestRouteExistingEpicRoutesTheEpicPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("route: %v", err)
 	}
-	if res.Surface.Name != "epic" || res.Surface.Path != "commands/epic.md" {
-		t.Errorf("surface = %+v, want epic (commands/epic.md)", res.Surface)
+	if res.Surface.Name != "epic" || res.Surface.Path != "skills/epic/SKILL.md" {
+		t.Errorf("surface = %+v, want epic (skills/epic/SKILL.md)", res.Surface)
 	}
 	if want := "/epic CDT-628 --autopilot=auto"; res.Command != want {
 		t.Errorf("command = %q, want %q", res.Command, want)
@@ -1278,8 +1278,8 @@ func TestRouteResolvesALinearIDFrontmatterMatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("route: %v", err)
 	}
-	if res.Surface.Name != "epic" || res.Surface.Path != "commands/epic.md" {
-		t.Errorf("surface = %+v, want epic (commands/epic.md) from the matched item",
+	if res.Surface.Name != "epic" || res.Surface.Path != "skills/epic/SKILL.md" {
+		t.Errorf("surface = %+v, want epic (skills/epic/SKILL.md) from the matched item",
 			res.Surface)
 	}
 	if want := "/epic CDT-626 --autopilot=auto"; res.Command != want {

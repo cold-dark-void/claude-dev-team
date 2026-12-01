@@ -679,8 +679,15 @@ if want_ac; then
     # Findings only: the trailing `spec-lint: …` summary line moves with the
     # count, so both sides drop it before compare. The two `grep -vxF` arms
     # are the v1.28.9 allowlist — the only permitted HEAD-vs-base delta.
-    HSET=$(printf '%s\n' "$LINT_OUT" | grep -v '^spec-lint: ' | LC_ALL=C sort)
-    BSET=$(printf '%s\n' "$BASE_OUT" | grep -v '^spec-lint: ' | LC_ALL=C sort | grep -vxF -- 'specs/OWNERS: [owners] missing skills/advisor' | grep -vxF -- 'specs/core/SPEC-038-intercom-spool-protocol.md: [history] 2026-10-05 then 2026-10-07 breaks newest-first order')
+    # Line numbers are normalized out before compare (CDT-708 R-C defect 10):
+    # the `[ac-style]` and `[m14-ac]` findings embed the source line, and a
+    # mechanical edit above the cited line (e.g. a Version-History row) drifts
+    # the number between HEAD and the pinned base with no semantic change.
+    # The compare still bites on everything else: finding kind, AC id, and
+    # the full message text.
+    lineset() { sed -E 's/\(line [0-9]+\)/(line N)/g'; }
+    HSET=$(printf '%s\n' "$LINT_OUT" | grep -v '^spec-lint: ' | lineset | LC_ALL=C sort)
+    BSET=$(printf '%s\n' "$BASE_OUT" | grep -v '^spec-lint: ' | lineset | LC_ALL=C sort | grep -vxF -- 'specs/OWNERS: [owners] missing skills/advisor' | grep -vxF -- 'specs/core/SPEC-038-intercom-spool-protocol.md: [history] 2026-10-05 then 2026-10-07 breaks newest-first order')
     if [ -n "$BASE_OUT" ] && [ "$HSET" = "$BSET" ]; then
       ok speclint-findings-set-equal
       printf 'HEAD vs faa0249 spec-lint: equal after the v1.28.9 delta (%s)\n' "$(printf '%s\n' "$LINT_OUT" | tail -1)"
@@ -771,8 +778,8 @@ if want_ac; then
       # the v1.28.8 tree and carries the two findings; post-fold it is clean.
       # Removing an allowlisted line from each side is a no-op on the clean
       # side and keeps the assertion true in both states.
-      MHSET=$(printf '%s\n' "$MHC" | grep -v '^spec-lint: ' | LC_ALL=C sort | grep -vxF -- 'specs/OWNERS: [owners] missing skills/advisor' | grep -vxF -- 'specs/core/SPEC-038-intercom-spool-protocol.md: [history] 2026-10-05 then 2026-10-07 breaks newest-first order')
-      MBSET=$(printf '%s\n' "$MBC" | grep -v '^spec-lint: ' | LC_ALL=C sort | grep -vxF -- 'specs/OWNERS: [owners] missing skills/advisor' | grep -vxF -- 'specs/core/SPEC-038-intercom-spool-protocol.md: [history] 2026-10-05 then 2026-10-07 breaks newest-first order')
+      MHSET=$(printf '%s\n' "$MHC" | grep -v '^spec-lint: ' | lineset | LC_ALL=C sort | grep -vxF -- 'specs/OWNERS: [owners] missing skills/advisor' | grep -vxF -- 'specs/core/SPEC-038-intercom-spool-protocol.md: [history] 2026-10-05 then 2026-10-07 breaks newest-first order')
+      MBSET=$(printf '%s\n' "$MBC" | grep -v '^spec-lint: ' | lineset | LC_ALL=C sort | grep -vxF -- 'specs/OWNERS: [owners] missing skills/advisor' | grep -vxF -- 'specs/core/SPEC-038-intercom-spool-protocol.md: [history] 2026-10-05 then 2026-10-07 breaks newest-first order')
       printf 'mirror head_cksum=%s base_cksum=%s equal=%s\n' \
         "$(printf '%s\n' "$MHSET" | cksum | tr ' ' ':')" \
         "$(printf '%s\n' "$MBSET" | cksum | tr ' ' ':')" \

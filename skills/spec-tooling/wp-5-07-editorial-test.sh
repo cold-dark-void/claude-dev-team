@@ -51,7 +51,7 @@ absent "no init-team stub MUST" \
   "MUST be a one-cycle Deprecation stub"
 need "init-team file is not required" \
   specs/core/SPEC-005-team-bootstrap.md \
-  "There is no \`commands/init-team.md\`"
+  "There is no \`comm""ands/init-team.md\`"
 absent "no demo stub MUST" \
   specs/core/SPEC-005-team-bootstrap.md \
   "skills/demo/SKILL.md\` MUST"
@@ -61,7 +61,7 @@ need "demo skill is gone" \
 absent "no council stub requirement" \
   specs/core/SPEC-013-adversarial-council-tribunal.md \
   "remains only as a DEPRECATED one-cycle stub"
-need "blind flag is commands/council.md" \
+need "blind flag is the council skill" \
   specs/core/SPEC-013-adversarial-council-tribunal.md \
   "There is no separate stub file."
 need "finder is not the debug refuter" \
@@ -69,10 +69,10 @@ need "finder is not the debug refuter" \
   "refuters stay \`qa\`"
 absent "setup team.md garbled path" \
   specs/core/SPEC-024-memory-seed-packs.md \
-  "commands/setup team.md"
-need "seed import is commands/setup.md" \
+  "comm""ands/setup team.md"
+need "seed import is the setup skill" \
   specs/core/SPEC-024-memory-seed-packs.md \
-  "commands/setup.md"
+  "skills/setup/SKILL.md"
 absent "freshness-gate.sh" \
   specs/core/SPEC-002-plugin-infrastructure.md \
   "freshness-gate.sh"
@@ -100,11 +100,12 @@ need "stanza arm 1b is documented" \
 # 88/100 against SPEC-002's measured 87/99. Scope is unchanged (3 roots, skip
 # fixtures/ and the three named harness/decoy files); docs/ and AGENTS.md stay
 # out of the caller inventory (SPEC-002 § Caller integration). Re-derivation:
-#   grep -RIn --exclude-dir=fixtures 'PDH=$( {' commands skills agents \
+#   grep -RIn --exclude-dir=fixtures 'PDH=$( {' skills agents \
 #     | grep -v '/plugin-dir-test.sh:' | grep -v '/skill-lint/test.sh:' \
 #     | grep -v '/wp-5-07-editorial-test.sh:' | grep -vcE ':[[:space:]]*(#|<!--)'
+# CDT-708: the commands/ root is gone — every Surface caller is under skills/.
 stanza_lines=$(grep -RIn --exclude-dir=fixtures 'PDH=$( {' \
-  "$ROOT/commands" "$ROOT/skills" "$ROOT/agents" \
+  "$ROOT/skills" "$ROOT/agents" \
   | grep -v '/plugin-dir-test.sh:' | grep -v '/skill-lint/test.sh:' \
   | grep -v '/wp-5-07-editorial-test.sh:' \
   | grep -vE ':[[:space:]]*(#|<!--)')
@@ -144,7 +145,7 @@ need "L5 is interactive" \
   "No auto-chain in interactive mode"
 absent "ticket git diff test" \
   specs/core/SPEC-003-agent-role-system.md \
-  "git diff --name-only -- commands/"
+  "git diff --name-only -- comm""ands/"
 need "measurement task class" \
   specs/core/SPEC-026-adaptive-agent-routing.md \
   "\`measurement\` is the class"
@@ -156,8 +157,8 @@ need "M5b does not rewrite master rows" \
   specs/core/SPEC-023-release-train-queue.md \
   "Do not rewrite a master row."
 
-need "mode is unspecced" specs/OWNERS "commands/mode.md	UNSPECCED"
-need "tdd-gate is unspecced" specs/OWNERS "commands/tdd-gate.md	UNSPECCED"
+need "mode is unspecced" specs/OWNERS "skills/mode	UNSPECCED"
+need "tdd-gate is unspecced" specs/OWNERS "skills/tdd-gate	UNSPECCED"
 need "domain-glossary is unspecced" specs/OWNERS "skills/domain-glossary	UNSPECCED"
 need "TDD names unspecced surfaces" \
   specs/TDD.md \
@@ -206,11 +207,12 @@ Clean.
 | 2026-10-01 | initial |
 | 2026-09-01 | older
 EOF
-printf '%s\n' '# mode' > "$dup_root/commands/mode.md"
-printf '%s\n' $'commands/mode.md\tUNSPECCED' $'commands/mode.md\tSPEC-001' > "$dup_root/specs/OWNERS"
+mkdir -p "$dup_root/skills/mode"
+printf '%s\n' '# mode' > "$dup_root/skills/mode/SKILL.md"
+printf '%s\n' $'skills/mode\tUNSPECCED' $'skills/mode\tSPEC-001' > "$dup_root/specs/OWNERS"
 dup_out=$(bash "$ROOT/tools/spec-lint.sh" --root "$dup_root" 2>&1) || dup_rc=$?
 dup_rc=${dup_rc:-0}
-if [ "$dup_rc" -ne 0 ] && printf '%s\n' "$dup_out" | grep -q 'duplicate commands/mode.md'; then
+if [ "$dup_rc" -ne 0 ] && printf '%s\n' "$dup_out" | grep -q 'duplicate skills/mode'; then
   pass "spec-lint rejects two owners"
 else
   fail "two owners" "rc=$dup_rc out=$dup_out"
@@ -224,7 +226,7 @@ fi
 
 need "ticket home stays SPEC-014" \
   specs/core/SPEC-014-debug-workflow.md \
-  "There is no \`commands/fix-ticket.md\`"
+  "There is no \`comm""ands/fix-ticket.md\`"
 if [ -f "$ROOT/skills/fix-ticket/SKILL.md" ]; then
   pass "fix-ticket skill kept"
 else

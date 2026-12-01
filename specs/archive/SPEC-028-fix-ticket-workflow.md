@@ -5,9 +5,9 @@
 **Created**: 2026-07-14
 **Issue**: CDV-197
 
-**Covers**: `/debug ticket` entry via `commands/debug.md` + `skills/debug/SKILL.md` (SPEC-014 host); `skills/fix-ticket/` (internal skill-delegate backend; old `/fix-ticket` command removed at v1.1); optional `skills/fix-ticket/workflow.js`
+**Covers**: `/debug ticket` entry via `skills/debug/SKILL.md` (SPEC-014 host; CDT-708 retired the root `commands/` directory — the former `commands/<name>.md` path shape no longer exists); `skills/fix-ticket/` (internal skill-delegate backend; old `/fix-ticket` command removed at v1.1); optional `skills/fix-ticket/workflow.js`
 
-> **Entry Surface (CDT-46-C4 / CDT-52):** user entry is `/debug ticket …` via `commands/debug.md` + `skills/debug/SKILL.md`. **This spec is DEPRECATED and superseded by SPEC-014 `ticket` mode.** The MUSTs below are not authoritative. The file is retained. Archival is CDT-294. Do not require `commands/fix-ticket.md`, `docs/commands/fix-ticket.md`, or a README listing of `/fix-ticket`.
+> **Entry Surface (CDT-46-C4 / CDT-52; CDT-708):** user entry is `/debug ticket …` via `skills/debug/SKILL.md`. **This spec is DEPRECATED and superseded by SPEC-014 `ticket` mode.** The MUSTs below are not authoritative. The file is retained. Archival is CDT-294. Do not require `commands/fix-ticket.md`, `docs/commands/fix-ticket.md`, or a README listing of `/fix-ticket`.
 
 ---
 
@@ -32,7 +32,7 @@ The premise→implement→adversarial-refuters pipeline (originally `/fix-ticket
 
 ### Surface & invocation
 
-- **M1 — Thin entry.** User entry is `/debug ticket` via thin `commands/debug.md` (SPEC-014). Protocol MUST live in a skill reachable from that entry (`skills/debug/` and/or retained fix-ticket protocol files). Do not require `commands/fix-ticket.md`. That host file is gone.
+- **M1 — Thin entry.** User entry is `/debug ticket` via the user-invocable skill `skills/debug/SKILL.md` (SPEC-014). Protocol MUST live in a skill reachable from that entry (`skills/debug/` and/or retained fix-ticket protocol files). Removal of a user-invocable skill Surface is the deprecation-stub trigger (CDT-708 R-C amendment of the CDT-46-C4 mechanism: the one-cycle stub-on-removal intent is unchanged; the trigger's path shape is retargeted from the retired root `commands/<name>.md` host file to the skill Surface `skills/<name>/SKILL.md`). `skills/fix-ticket/` is a retained protocol backend (`user-invocable: false`), never a stub candidate.
 - **M2 — YAML frontmatter.** Live Surfaces MUST declare `name` and `description` in YAML frontmatter for discovery (stubs included).
 - **M3 — Required args.** Invocation is `/debug ticket <ticket-id> "<bug/premise>"` (legacy `/fix-ticket …` equivalent). Missing ticket-id or premise MUST produce a usage error and MUST NOT spawn agents.
 - **M4 — Optional flags.** Skill MUST accept: `--fix "<instructions>"`, `--agent ic4|ic5` (default `ic4`), `--lenses a,b` (default `correctness,completeness`), `--worktree <path>`.
@@ -132,7 +132,7 @@ The premise→implement→adversarial-refuters pipeline (originally `/fix-ticket
 
 | Date | Change |
 |------|--------|
-| 2026-10-01 | WP 5-06 (CDT-301): superseded by SPEC-014 `ticket` mode. MUSTs here are not authoritative. Stub requirements for `commands/fix-ticket.md` and a README `/fix-ticket` listing are dropped. |
+| 2026-11-30 | CDT-708 R-C: M1 retargeted to the skill-Surface regime — the deprecation-stub trigger is the removal of a user-invocable skill Surface (`skills/<name>/SKILL.md`), replacing the retired `commands/<name>.md` host-file shape; Covers and the Entry-Surface note repointed. One-cycle stub-on-removal intent unchanged. || 2026-10-01 | WP 5-06 (CDT-301): superseded by SPEC-014 `ticket` mode. MUSTs here are not authoritative. Stub requirements for `commands/fix-ticket.md` and a README `/fix-ticket` listing are dropped. |
 | 2026-10-01 | Premise spawn is `debugger` (named fallback `ic5`). M11 bans `CHANGELOG.md`, not a README version section. |
 | 2026-07-22 | CDT-52 / CDT-46-C6 D4: Status ACTIVE→DEPRECATED (file retained — never delete). Folded protocol home remains authoritative for `/debug ticket` pipeline until v1.1 full merge; entry Surface is `/debug ticket` via SPEC-014; Covers added (fix-ticket stubs + debug ticket entry). |
 | 2026-07-22 | CDT-46-C4: entry Surface moves to `/debug ticket` (SPEC-014 host). M1/M3 retargeted; command+skill become Deprecation stubs. Full SPEC-028→SPEC-014 fold deferred to W5. |

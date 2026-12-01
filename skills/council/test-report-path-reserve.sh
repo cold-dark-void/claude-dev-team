@@ -20,6 +20,7 @@ pass=0
 
 # shellcheck source=../../tests/lib/hermetic.sh
 . "$ROOT/tests/lib/hermetic.sh"
+. "$ROOT/skills/lib/portable.sh"   # portable_sha256: the BSD lane has shasum, not sha256sum (CDT-284)
 hermetic_init
 
 # ---- Guard: this suite must never rewrite the shared MROOT index ------------
@@ -28,7 +29,7 @@ _gc=$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null) \
   || _MROOT="$ROOT"
 SHARED_IDX="$_MROOT/.claude/council/index.json"
 if [ -f "$SHARED_IDX" ]; then
-  SHARED_SUM_BEFORE=$(sha256sum "$SHARED_IDX" | awk '{print $1}')
+  SHARED_SUM_BEFORE=$(portable_sha256 "$SHARED_IDX")
 else
   SHARED_SUM_BEFORE="absent"
 fi
@@ -129,8 +130,8 @@ RPA2=$(jq -r '.report_path' "$R2/plan-a.json")
 # separate probe, no race.
 T2="$(basename "$RPA2")"; T2="${T2%-claim.md}"
 BASE2="$R2/.claude/council/${T2}-claim.md"
-SUM_REPORT_BEFORE=$(sha256sum "$BASE2" | awk '{print $1}')
-SUM_META_BEFORE=$(sha256sum "${BASE2}.finalize-meta.json" | awk '{print $1}')
+SUM_REPORT_BEFORE=$(portable_sha256 "$BASE2")
+SUM_META_BEFORE=$(portable_sha256 "${BASE2}.finalize-meta.json")
 (
   cd "$R2" || exit 1
   bash "$ENGINE" preflight --scope claim --scope-arg "y" > plan-b.json
@@ -141,8 +142,8 @@ NEXT2="$R2/.claude/council/${T2}-claim-2.md"
 ok "2 first report still present" test -f "$BASE2"
 ok "2 second run reserved -2 for the report" test -f "$NEXT2"
 ok "2 second run reserved -2 for the sidecar" test -f "${NEXT2}.finalize-meta.json"
-SUM_REPORT_AFTER=$(sha256sum "$BASE2" | awk '{print $1}')
-SUM_META_AFTER=$(sha256sum "${BASE2}.finalize-meta.json" | awk '{print $1}')
+SUM_REPORT_AFTER=$(portable_sha256 "$BASE2")
+SUM_META_AFTER=$(portable_sha256 "${BASE2}.finalize-meta.json")
 ok_eq "2 first report bytes unchanged" "$SUM_REPORT_AFTER" "$SUM_REPORT_BEFORE"
 ok_eq "2 first sidecar bytes unchanged" "$SUM_META_AFTER" "$SUM_META_BEFORE"
 RP2B=$(jq -r '.report_path' "$R2/plan-b.json")
@@ -346,7 +347,7 @@ ok_eq "7 index row report_path agrees with the reserved path" "$IDX7" "$EXPECT7"
 # found it — every case above ran inside its own per-case temp repo.
 # ==============================================================================
 if [ -f "$SHARED_IDX" ]; then
-  SHARED_SUM_AFTER=$(sha256sum "$SHARED_IDX" | awk '{print $1}')
+  SHARED_SUM_AFTER=$(portable_sha256 "$SHARED_IDX")
 else
   SHARED_SUM_AFTER="absent"
 fi

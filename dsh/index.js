@@ -2,28 +2,28 @@
  * DeepSeek Harness (DSH) host adapter for the dev-team plugin.
  *
  * The plugin's Markdown is written for Claude Code. DSH reads the same
- * Markdown, so this adapter ships it to DSH's three native surfaces instead of
+ * Markdown, so this adapter ships it to DSH's two native surfaces instead of
  * translating it:
  *
  * - `skills/`   → a `ctx.skills` provider named `dev-team` over the packaged
- *   skill tree, with the host preamble prepended to every loaded body.
- * - `commands/` → `ctx.commands` slash commands; each handler injects the
- *   command brief plus the user's arguments as one user message.
+ *   skill tree, with the host preamble prepended to every loaded body. Every
+ *   dev-team Surface is a user-invocable skill, so the host's own skill
+ *   invocation (`/name`) is the slash surface: the adapter registers no
+ *   commands of its own.
  * - `agents/`   → runtime skills named `dev-team-<role>` that any DSH
  *   subagent can load as a role brief.
  *
  * The adapter imports `node:` builtins only. That is a hard requirement, not a
  * preference: DSH installs a local path as a symlink into the profile, so a
  * bare `@deepseek-ai/…` import resolves from this repo, where no DSH packages
- * are installed, and the plugin row fails to load. The skill shapes, the
- * message shape, and the invocation grammar below mirror the host contracts.
+ * are installed, and the plugin row fails to load. The skill shapes and the
+ * invocation grammar below mirror the host contracts.
  *
- * The adapter is read-only: it never rewrites a plugin file, and it keeps the
- * split between `commands/` and `skills/` exactly as the repo defines it.
+ * The adapter is read-only: it never rewrites a plugin file, and it serves the
+ * `skills/` tree exactly as the repo lays it out.
  *
  * @module claude-dev-team/dsh
  */
-import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 export const name = "dev-team";
 
 /** The host services this adapter contributes to. */
-export const inject = ["skills", "commands"];
+export const inject = ["skills"];
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 
@@ -40,7 +40,6 @@ const moduleDir = dirname(fileURLToPath(import.meta.url));
 const packageRoot = dirname(moduleDir);
 
 const skillsRoot = join(packageRoot, "skills");
-const commandsRoot = join(packageRoot, "commands");
 const agentsRoot = join(packageRoot, "agents");
 
 /** Skill-provider name; unique in the layer, kebab-case. */
@@ -56,9 +55,6 @@ const BUNDLED_RANK = 600;
 /** Skill-name grammar, mirroring `@deepseek-ai/dsh-skill`. */
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** Command-name grammar, mirroring `@deepseek-ai/dsh-commands`. */
-const COMMAND_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-
 /** Leading YAML frontmatter block of a plugin Markdown file. */
 const FRONTMATTER = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n?/;
 
@@ -73,14 +69,13 @@ const TRUTHY = new Set(["1", "true", "yes", "on"]);
 const FALSY = new Set(["0", "false", "no", "off"]);
 
 /**
- * The Claude Code → DSH translation, prepended to every skill body and command
- * brief this adapter serves. Compact on purpose: it rides along with each
- * loaded surface.
+ * The Claude Code → DSH translation, prepended to every skill body this
+ * adapter serves. Compact on purpose: it rides along with each loaded surface.
  */
 const HOST_PREAMBLE = [
 	`<dev-team-host host="dsh" pluginRoot="${packageRoot}">`,
 	"The dev-team brief below was written for Claude Code. This block is the host translation; apply it wherever the brief and this block differ.",
-	`- Plugin paths: \`skills/…\`, \`commands/…\`, \`agents/…\`, \`tools/…\`, \`docs/…\` in the brief are plugin-root-relative. Read them at ${packageRoot}/skills/…`,
+	`- Plugin paths: \`skills/…\`, \`agents/…\`, \`tools/…\`, \`docs/…\` in the brief are plugin-root-relative. Read them at ${packageRoot}/skills/…`,
 	`- Plugin scripts: run them from the project working directory with the plugin root exported — \`CLAUDE_PLUGIN_ROOT=${packageRoot} bash ${packageRoot}/skills/<skill>/<script>.sh <args>\`. Exporting it satisfies \`skills/plugin-dir.sh\` tier 0, so nested scripts resolve too. Never \`cd\` into the plugin root: plugin state belongs under the project's \`$MROOT/.claude/…\`, and \`$CLAUDE_PLUGIN_ROOT\` is not exported into DSH shells for you.`,
 	"- Host tools: `TaskCreate`/`TaskList`/`TaskUpdate`/`TaskGet` → `team_task_create`/`team_task_list`/`team_task_update`/`team_task_get`; `SendMessage` → `send_message`; `AskUserQuestion` → `ask_user_question`; `CronCreate` → `schedule_create`; `Task(...)`/`subagent_type` spawns → the `subagent` tool, with the matching `dev-team-<role>` skill as the child's role brief. `spawn_teammate` + `send_message` for durable, addressable teammates.",
 	"- Model tiers `opus`/`sonnet`/`haiku` are Claude names. Pass a DSH model id, omit the model and inherit the session default, or read the DSH column of `skills/model-map`.",
@@ -145,7 +140,7 @@ function readMarkdown(file) {
 
 /**
  * Sorted Markdown files directly inside a directory. Directories are not
- * walked: `commands/` and `agents/` are flat by repo convention.
+ * walked: `agents/` is flat by repo convention.
  * @param dir - absolute directory path.
  * @returns Absolute paths, sorted by file name.
  */
@@ -230,45 +225,8 @@ function discoverSkills() {
 }
 
 /**
- * Render one command invocation as the model-visible prompt text.
- * @param command - command name, without the slash.
- * @param args - the user's trimmed input after the command name.
- * @param body - the command brief, frontmatter removed.
- * @returns The text injected as a user message.
- */
-function commandText(command, args, body) {
-	return [
-		HOST_PREAMBLE,
-		"",
-		`<dev-team-command name="/${command}">`,
-		body,
-		"</dev-team-command>",
-		"",
-		args === "" ? "User arguments: (none supplied)" : `User arguments: ${args}`,
-		"",
-		`Run the /${command} brief above against the current project. \`$ARGUMENTS\` in the brief refers to the user arguments line.`,
-	].join("\n");
-}
-
-/**
- * Build one user-role message, in the shape `@deepseek-ai/dsh-llm` defines
- * (`{ id, role, content, source }`, frozen): the message a human typed, with
- * the command brief attached.
- * @param text - the complete message text.
- * @returns The frozen message for `agent.followup`.
- */
-function userMessage(text) {
-	return Object.freeze({
-		id: randomUUID(),
-		role: "user",
-		content: Object.freeze([Object.freeze({ type: "text", text })]),
-		source: Object.freeze({ kind: "user" }),
-	});
-}
-
-/**
- * Register the packaged skills, commands and role briefs with DSH.
- * @param ctx - the plugin context, with `skills` and `commands` injected.
+ * Register the packaged skills and role briefs with DSH.
+ * @param ctx - the plugin context, with `skills` injected.
  * @returns void
  */
 export function apply(ctx) {
@@ -298,7 +256,7 @@ export function apply(ctx) {
 	}));
 
 	// Role briefs: runtime skills, model-facing only. The `dev-team-` prefix
-	// keeps them clear of the plugin's own 43 skill names and of host skills.
+	// keeps them clear of the plugin's own 57 skill names and of host skills.
 	for (const file of markdownFiles(agentsRoot)) {
 		const document = readMarkdown(file);
 		const role = document.fields.get("name") ?? basename(file, ".md");
@@ -317,24 +275,6 @@ export function apply(ctx) {
 				...model === "" ? {} : { claudeModelTier: model },
 				...document.fields.get("mode") === void 0 ? {} : { devTeamMode: document.fields.get("mode") },
 				...document.fields.get("effort") === void 0 ? {} : { devTeamEffort: document.fields.get("effort") },
-			},
-		}));
-	}
-
-	// Slash commands: DSH has no Markdown command loader, so each
-	// `commands/<name>.md` becomes a registered command whose handler hands the
-	// brief to the agent as one user message, with the typed arguments attached.
-	for (const file of markdownFiles(commandsRoot)) {
-		const document = readMarkdown(file);
-		const command = document.fields.get("name") ?? basename(file, ".md");
-		if (COMMAND_NAME.test(command) === false) continue;
-		disposers.push(ctx.commands.register({
-			name: command,
-			description: document.fields.get("description") ?? `dev-team /${command}`,
-			input: { hint: document.fields.get("argument-hint") ?? "[arguments]" },
-			handler: ({ agent, rawInput }) => {
-				agent.followup(userMessage(commandText(command, rawInput.trim(), document.body)));
-				return { kind: "success", text: `dev-team: /${command} handed to the agent.` };
 			},
 		}));
 	}

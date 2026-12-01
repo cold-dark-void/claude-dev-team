@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # skills/memory-store/test-memory-md-fences.sh — SPEC-021 wp-1-12-fence-state
-# ACs (CDT-264 [07 F-2]: `# lint-ok` inside SQL strings in commands/memory.md).
-# Runs three `sqlite3` fences of commands/memory.md in fresh shells against a
+# ACs (CDT-264 [07 F-2]: `# lint-ok` inside SQL strings in skills/memory/SKILL.md).
+# Runs three `sqlite3` fences of skills/memory/SKILL.md in fresh shells against a
 # real fixture DB (schema.sql). Each fence used to hold a waiver INSIDE a
 # double-quoted SQL string, so sqlite3 got `# lint-ok: C1` as SQL text (parse
 # error) and the fence returned nothing. Each fence now rebuilds its own input

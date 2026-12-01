@@ -1053,7 +1053,7 @@ fi
 # T18l — existing T0–T17 still pass is implied by this suite completing
 
 # Wire check: setup callers pass --gate=
-if grep -q 'bash "\$DOCTOR_SH" --gate=team' "$PLUGIN_ROOT/commands/setup.md" \
+if grep -q 'bash "\$DOCTOR_SH" --gate=team' "$PLUGIN_ROOT/skills/setup/SKILL.md" \
    && grep -q 'bash "\$DOCTOR_SH" --gate=orchestration' "$PLUGIN_ROOT/skills/init-orchestration/SKILL.md"; then
   pass "T18m setup Step 0 fences pass --gate=team|orchestration"
 else
@@ -3413,7 +3413,7 @@ else
   fail "T30m2 intercom.sh probes slack daemons or state"
 fi
 
-# T30n — commands/setup.md absent → WARN (scratch PLUGIN_ROOT)
+# T30n — skills/setup/SKILL.md absent → WARN (scratch PLUGIN_ROOT)
 T30PLUG="$TMP/t30-plugin"
 mkdir -p "$T30PLUG/skills/doctor/checks" "$T30PLUG/skills/lib"
 cp "$PLUGIN_ROOT/skills/doctor/doctor.sh" "$T30PLUG/skills/doctor/"
@@ -3675,7 +3675,7 @@ fi
 # =============================================================================
 
 # T33a — the /adjust-agent dashboard source lists no advisor (M33: MUST NOT list)
-ADV_CNT=$(grep -c 'advisor' "$PLUGIN_ROOT/commands/adjust-agent.md" 2>/dev/null || true)
+ADV_CNT=$(grep -c 'advisor' "$PLUGIN_ROOT/skills/adjust-agent/SKILL.md" 2>/dev/null || true)
 if [ "$ADV_CNT" = "0" ]; then
   pass "T33a /adjust-agent dashboard lists no advisor (grep -c = 0)"
 else

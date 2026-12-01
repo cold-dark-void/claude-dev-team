@@ -5,7 +5,7 @@
 **Created**: 2026-06-04
 **Rework**: 2026-07-23 (CDT-79) — STM packet / compact seed (replaces prior inject-brief M4)
 
-**Covers**: `skills/handoff/SKILL.md`, `commands/handoff.md`, `skills/transcript-parse/` (consumed; owned by SPEC-012)
+**Covers**: `skills/handoff/SKILL.md`, `skills/handoff/SKILL.md`, `skills/transcript-parse/` (consumed; owned by SPEC-012)
 
 ---
 
@@ -322,6 +322,7 @@ The numbered Test section above is the acceptance map. This table is the script 
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers path key re-keyed to `skills/handoff/SKILL.md` (CDT-708). |
 | 2026-10-12 | CDT-540: the PDH stanza's marketplace loop gained the dev-team identity check (grep on `.claude-plugin/plugin.json`), growing `commands/handoff.md` by ~95 B; the M19 stub cap moves 12000 → 12100. No behavioral change to the stub. |
 | 2026-10-02 | CDT-391: Covers is a header line. Status has no trailing spaces. |
 | 2026-10-01 | WP 4-06: `--slug` rejects a missing value or a following flag. The parent error file is a `handoff.err.XXXXXX` temp removed on exit. Prepare prefers the co-located transcript-mirror. PreCompact retention keeps the newest numeric sequence. Stale step numbers in handoff prose match a heading in `commands/handoff.md` or they are section names. |

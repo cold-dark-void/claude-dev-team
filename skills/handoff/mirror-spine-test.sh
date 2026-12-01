@@ -438,7 +438,7 @@ else
 fi
 
 # T1.8c: the adapt-stem contract covers EVERY host adapter, not just Grok.
-# ADAPT_STEMS (prepass.sh) and _gadapt (commands/handoff.md) must both name
+# ADAPT_STEMS (prepass.sh) and _gadapt (skills/handoff/SKILL.md) must both name
 # handoff-grok-adapt. and handoff-dsh-adapt.; a host whose frozen feed stem is
 # missing reads as stem≠sid fork and silently loses M3f on that host.
 if [ -n "${ADAPTED:-}" ] && [ -f "$ADAPTED" ]; then
@@ -458,8 +458,8 @@ if [ -n "${ADAPTED:-}" ] && [ -f "$ADAPTED" ]; then
   done
   grep -qF 'handoff-dsh-adapt.' "$PREPASS" \
     || bad "T1.8c prepass.sh ADAPT_STEMS does not name the dsh adapt stem"
-  grep -qF 'handoff-*-adapt.' "$ROOT/commands/handoff.md" \
-    || bad "T1.8c commands/handoff.md _gadapt no longer matches every host adapt stem"
+  grep -qF 'handoff-*-adapt.' "$ROOT/skills/handoff/SKILL.md" \
+    || bad "T1.8c skills/handoff/SKILL.md _gadapt no longer matches every host adapt stem"
 else
   bad "T1.8c skipped — adapted jsonl missing"
 fi

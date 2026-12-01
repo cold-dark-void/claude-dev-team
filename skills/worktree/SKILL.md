@@ -2,7 +2,6 @@
 name: worktree
 description: Release (remove) a plugin-managed worktree under .worktrees/<slug>. Usage /worktree release <slug>. For listing, use /status worktree.
 argument-hint: "release <slug>"
-agent: build
 ---
 
 # /worktree
@@ -33,6 +32,9 @@ For status/list of plugin-managed worktrees, use:
 
 Slug rules (same as the lib): `[A-Za-z0-9_-]+` only. Reject empty or invalid
 slugs before calling release.
+
+The user's arguments arrive as the text that trails the `/dev-team:worktree`
+invocation, verbatim.
 
 ## Step 1: Parse args (no lib yet)
 
@@ -80,7 +82,7 @@ WT_LIB=$(bash "$PDH/skills/plugin-dir.sh" file skills/worktree-lib.sh)
 # arguments and no $slug: read the text through a quoted heredoc (skill-lint C9).
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)
@@ -138,7 +140,7 @@ WT_LIB=$(bash "$PDH/skills/plugin-dir.sh" file skills/worktree-lib.sh)
 # Same slug as the preview fence: read and validate it again (every fence is a fresh shell).
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)

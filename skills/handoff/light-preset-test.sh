@@ -15,7 +15,7 @@ THRASH="$FIX/events-thrash.json"
 GITBLOB="$FIX/git-state.txt"
 LIGHT_HONESTY='light preset: reduced-cost mine, no annotation; not AC-16-scored.'
 
-# Step-4 PRIOR_LEAF reader — must match commands/handoff.md defense exactly
+# Step-4 PRIOR_LEAF reader — must match skills/handoff/SKILL.md defense exactly
 # (light:true cache → no-prior; events present + no light → print leaf).
 read_prior_leaf() {
   PRIOR_CACHE="$1" python3 - <<'PYDELTA'

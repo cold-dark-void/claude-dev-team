@@ -80,7 +80,7 @@ PROCEDURE
 ---------
 1. Form ONE concrete, falsifiable question the claim rests on. Example:
    claim "retry uses exponential backoff" -> question "does the retry
-   function in commands/retro.md call a backoff helper or compute a
+   function in skills/retro/SKILL.md call a backoff helper or compute a
    delay that grows between attempts?"
 2. Pick the cheapest tool call that would answer it (usually Grep or
    Read on the file named in SOURCE_LOCATOR). Do not cite the cache.
@@ -93,7 +93,7 @@ PROCEDURE
    - raw_blob: the complete stdout of reproducible_command (NOT a paraphrase, NOT a summary)
    - file_line: "path:line" locator for the cited content
    - reproducible_command: the exact command a human could re-run to get
-     the same stdout (e.g. "grep -n 'retry' commands/retro.md")
+     the same stdout (e.g. "grep -n 'retry' skills/retro/SKILL.md")
 6. If after 5 calls you found NO evidence either way, return an empty
    bundle list with reason_if_empty = "no evidence found". Do NOT
    speculate. Do NOT write a verdict. Silence is the correct answer.

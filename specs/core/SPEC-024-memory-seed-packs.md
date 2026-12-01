@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-07-03
 
-**Covers**: `/memory export` (`commands/memory.md`), `commands/setup.md` (Step 5.5 import), `agents/project-init.md` (seed awareness), `skills/memory-store/export-seed-pack.sh`, `skills/memory-store/import-seed-pack.sh`, `skills/memory-store/seed-common.sh`, `skills/memory-store/test-seed-pack.sh`, `skills/memory-store/SKILL.md` (M5 host-script note).
+**Covers**: `/memory export` (`skills/memory/SKILL.md`), `skills/setup/SKILL.md` (Step 5.5 import), `agents/project-init.md` (seed awareness), `skills/memory-store/export-seed-pack.sh`, `skills/memory-store/import-seed-pack.sh`, `skills/memory-store/seed-common.sh`, `skills/memory-store/test-seed-pack.sh`, `skills/memory-store/SKILL.md` (M5 host-script note).
 
 ---
 
@@ -108,6 +108,7 @@ The pack is a **transport format, not a second memory system**. Everything about
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers keys re-keyed to `skills/memory/SKILL.md` and `skills/setup/SKILL.md` (Step 5.5 import) (CDT-708). |
 
 | 2026-10-02 | CDT-314 / CDT-391: import entry is `commands/setup.md`. Covers is a header line. There is no `commands/setup team.md`. |
 | 2026-10-01 | WP 3-08: `--agent` merges one manifest entry and does not delete other agents. Trailer project name is a slug. A body line `---` is escaped. Import stores the sanitized body, enforces the fallback line cap, and dedupes by hash per agent. Status stays ACTIVE. |

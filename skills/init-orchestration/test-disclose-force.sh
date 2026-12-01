@@ -8,7 +8,7 @@ set -u
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HELPER="$SCRIPT_DIR/disclose-force-overwrite.sh"
 SKILL="$SCRIPT_DIR/SKILL.md"
-SETUP="$SCRIPT_DIR/../../commands/setup.md"
+SETUP="$SCRIPT_DIR/../../skills/setup/SKILL.md"
 
 PASS=0
 FAIL=0

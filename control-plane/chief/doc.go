@@ -5,9 +5,10 @@
 // # Routing
 //
 // A route turns one request into the Surface that serves it. The Surface set
-// is the plugin's own — /debug (commands/debug.md) for a defect, /brainstorm
-// (skills/brainstorm/SKILL.md) for an idea, /epic (commands/epic.md) for an
-// epic — and none of them is reimplemented here. The fourth kind, ticket
+// is the plugin's own — /debug (skills/debug/SKILL.md) for a defect,
+// /brainstorm (skills/brainstorm/SKILL.md) for an idea, /epic
+// (skills/epic/SKILL.md) for an epic — and none of them is reimplemented
+// here. The fourth kind, ticket
 // (SPEC-045 M9), routes an existing backlog id to /orchestrate
 // (skills/orchestrate/SKILL.md), or /epic for an epic item, and writes no
 // new ticket record. A route names the Surface in the run's workflow field,

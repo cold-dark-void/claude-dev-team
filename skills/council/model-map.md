@@ -156,7 +156,7 @@ P2 pin. Tool-less. Spawn `subagent_type: "dev-team:council-scribe"` with
 `model: sonnet` for each unconstrained team, each lens reviewer, and the single
 quorum analyst. No `resolve-model.sh` call.
 
-Dispatch surface: `commands/council.md` mirrors every pin above at its phase
+Dispatch surface: `skills/council/SKILL.md` mirrors every pin above at its phase
 block. The P1 fences there expand `skills/model-map/spawn-fence.md`
 byte-identically (Phase 2 `finder`, Phase 5 `council-judge`; the Phase 3
 specialist reuses that canonical fence with its own `<AGENT>`).

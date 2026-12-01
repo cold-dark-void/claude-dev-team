@@ -2,7 +2,6 @@
 name: retro
 description: Session retrospective — scan past sessions for friction patterns and propose targeted behavioral adjustments for team agents or plain Claude. Supports Claude Code and Grok hosts via --host. --all --auto writes a scheduled report under .claude/retro/.
 argument-hint: "[<session-id>] [--host claude|grok|all] [--all] [--auto] [--why]"
-agent: build
 ---
 
 # /retro
@@ -24,7 +23,8 @@ HOST_CWD="${WTROOT:-$(pwd)}"
 
 ## Step 1: Parse arguments
 
-Parse the raw arguments string (everything after `/retro`).
+The user's arguments arrive as the text that trails the `/dev-team:retro`
+invocation, verbatim (everything after the command name).
 
 Extract flags and positional arg:
 
@@ -39,7 +39,7 @@ PARSE_ARGS=$(bash "$PDH/skills/plugin-dir.sh" file skills/retro-gate/parse-args.
 # the same lines again (each fence is a fresh shell).
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)
@@ -119,7 +119,7 @@ if [ -z "$PLUGIN_ROOT" ] && [ -f skills/retro-gate/discover.sh ]; then
 fi
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)

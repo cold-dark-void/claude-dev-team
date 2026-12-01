@@ -9,7 +9,7 @@ user-invocable: false
 # Scaffold Project with TDD Workflow (backend for `/setup project`)
 
 > **Entry:** `/setup project`.
-> This file is the skill-delegate backend for `commands/setup.md` — not a
+> This file is the skill-delegate backend for `skills/setup/SKILL.md` — not a
 > primary slash command. The old `/scaffold-project` command was removed at
 > v1.1; this protocol body is permanent (v1.1 contract: protocol-retained backends).
 

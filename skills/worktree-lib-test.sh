@@ -646,7 +646,7 @@ check_c4_markers() {
     FAIL=$((FAIL + 1)); echo "  FAIL $name missing the 'yes is not confirmation' rule sentence"
   fi
 }
-check_c4_markers "commands/worktree.md" "$ROOT/commands/worktree.md"
+check_c4_markers "skills/worktree/SKILL.md" "$ROOT/skills/worktree/SKILL.md"
 # wrap-ticket SKILL.md is T3's file (parallel wave-1 task) -- red here until
 # T3's commit lands; expected per the plan's C4 handshake note.
 check_c4_markers "skills/wrap-ticket/SKILL.md" "$ROOT/skills/wrap-ticket/SKILL.md"

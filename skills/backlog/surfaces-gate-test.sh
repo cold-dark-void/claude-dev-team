@@ -148,10 +148,10 @@ rm -rf "$R"
 
 # ================================================================ AC4 /status
 
-surface_binds_gate "status" "commands/status.md:bind"
+surface_binds_gate "status" "skills/status/SKILL.md:bind"
 # /status and its standup backend are readers: they carry no Linear MCP call site
 STATUS_LINEAR=$(grep -nE 'get_issue|save_issue|list_issues|list_issue_statuses|Linear (Done|In Review)' \
-  "$ROOT/commands/status.md" "$ROOT/skills/standup/SKILL.md" | grep -v 'MUST NOT' || true)
+  "$ROOT/skills/status/SKILL.md" "$ROOT/skills/standup/SKILL.md" | grep -v 'MUST NOT' || true)
 if [ -z "$STATUS_LINEAR" ]; then ok "AC4" "status-has-no-linear-call-site"
 else fail "AC4" "status-has-no-linear-call-site" "$STATUS_LINEAR"; fi
 R=$(new_project status)

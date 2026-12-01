@@ -33,7 +33,7 @@ COMMON="$HERE/common.sh"
 POLLER="$HERE/poller.sh"
 WATCH="$HERE/watch.sh"
 SETUP="$HERE/setup-telegram.sh"
-SETUP_MD="$PLUGIN_ROOT/commands/setup.md"
+SETUP_MD="$PLUGIN_ROOT/skills/setup/SKILL.md"
 FIXTURES="$HERE/fixtures"
 TEST_TOKEN="123456789:TEST-TOKEN-NOT-REAL"
 SENTINEL="123456789:TEST-SENTINEL-TOKEN"
@@ -1390,7 +1390,7 @@ if [ -s "$slack_fence" ] && grep -q "Slack ships in v1.1/v2." "$slack_fence"; th
     bad "AC5 slack stub: rc=$rc out=[$out] writes=[$(ls -A "$ac5dir")]"
   fi
 else
-  bad "AC5 could not extract the slack fence from commands/setup.md"
+  bad "AC5 could not extract the slack fence from skills/setup/SKILL.md"
 fi
 
 # ---- AC1: setup-telegram token hygiene -------------------------------------------
@@ -1863,9 +1863,9 @@ fi
 
 if grep -qi 'shared bot' "$SETUP_MD" && grep -qi 'memory' "$SETUP_MD" \
   && grep -qi 'member name' "$SETUP_MD" && grep -qi 'reuse' "$SETUP_MD"; then
-  ok "CDT-512-C2 AC3 commands/setup.md agent rules (no shared bot from memory; reuse vs replace)"
+  ok "CDT-512-C2 AC3 skills/setup/SKILL.md agent rules (no shared bot from memory; reuse vs replace)"
 else
-  bad "CDT-512-C2 AC3 commands/setup.md missing agent rules"
+  bad "CDT-512-C2 AC3 skills/setup/SKILL.md missing agent rules"
 fi
 
 rb="$PLUGIN_ROOT/docs/runbooks/setup-telegram.md"
@@ -2179,9 +2179,9 @@ fi
 
 if grep -qi 'pipe' "$SETUP_MD" && grep -qi 'Enter' "$SETUP_MD" \
   && grep -q '30' "$SETUP_MD" && grep -qi 'pairing' "$SETUP_MD"; then
-  ok "CDT-512-C4 AC4 commands/setup.md documents the agent pairing wait"
+  ok "CDT-512-C4 AC4 skills/setup/SKILL.md documents the agent pairing wait"
 else
-  bad "CDT-512-C4 AC4 commands/setup.md missing agent pairing wait"
+  bad "CDT-512-C4 AC4 skills/setup/SKILL.md missing agent pairing wait"
 fi
 
 # CDT-512-C5: sendChatAction lives on ir_send_text only; no pickup, no keepalive.
@@ -2435,9 +2435,9 @@ fi
 if grep -qi 'daemon' "$SETUP_MD" && grep -qi 'watch.sh' "$SETUP_MD" \
   && grep -qiE 'do not arm|does not arm|skip' "$SETUP_MD" \
   && grep -qi 'intercom' "$SETUP_MD"; then
-  ok "CDT-509 AC10 commands/setup.md documents daemon mode (no watch.sh arm)"
+  ok "CDT-509 AC10 skills/setup/SKILL.md documents daemon mode (no watch.sh arm)"
 else
-  bad "CDT-509 AC10 commands/setup.md missing daemon-mode / skip-watch"
+  bad "CDT-509 AC10 skills/setup/SKILL.md missing daemon-mode / skip-watch"
 fi
 
 if [ -f "$RB" ] \
@@ -2848,18 +2848,18 @@ else
   bad "CDT-527 unknown flag: rc=$rc out=$out"
 fi
 
-# commands/setup.md forwards --start-daemon (C9 ARGS + shift telegram)
+# skills/setup/SKILL.md forwards --start-daemon (C9 ARGS + shift telegram)
 if grep -q -- '--start-daemon' "$SETUP_MD" \
   && grep -q 'bash "$TG_SETUP" "$@"' "$SETUP_MD" \
   && grep -q '__A__' "$SETUP_MD" \
   && ! grep -q 'takes no flags' "$SETUP_MD"; then
-  ok "CDT-527 AC7 commands/setup.md C9-forwards --start-daemon"
+  ok "CDT-527 AC7 skills/setup/SKILL.md C9-forwards --start-daemon"
 else
-  bad "CDT-527 AC7 commands/setup.md missing C9 ARGS / --start-daemon / still takes-no-flags"
+  bad "CDT-527 AC7 skills/setup/SKILL.md missing C9 ARGS / --start-daemon / still takes-no-flags"
 fi
 
 # ---- CDT-527 T5 docs (AC9) — SKILL, runbook, docs/commands/setup, TDD ----------
-# commands/setup.md + setup-telegram.sh are T4; AC9 here greps T5-owned docs.
+# skills/setup/SKILL.md + setup-telegram.sh are T4; AC9 here greps T5-owned docs.
 DOCS_SETUP="$PLUGIN_ROOT/docs/commands/setup.md"
 SKILL_MD="${SKILL_MD:-$HERE/SKILL.md}"
 RB="${RB:-$PLUGIN_ROOT/docs/runbooks/setup-telegram.md}"
@@ -2876,7 +2876,7 @@ if grep -q 'ir_docker_available' "$SKILL_MD" \
   && grep -qi 'TTY-less' "$SKILL_MD" \
   && grep -qi 'alpine' "$SKILL_MD" \
   && grep -qi 'remaining args' "$SKILL_MD" \
-  && grep -q 'commands/setup.md' "$SKILL_MD" \
+  && grep -q 'skills/setup/SKILL.md' "$SKILL_MD" \
   && grep -qi 'watch.sh' "$SKILL_MD" \
   && grep -qiE 'operator-only|MUST NOT invoke' "$SKILL_MD" \
   && grep -qi 'probe.sh' "$SKILL_MD" \

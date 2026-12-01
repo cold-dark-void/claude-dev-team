@@ -99,9 +99,9 @@ check "F4: exactly three findings (function bodies, text, heredoc, comment are s
 # F5 — path literals against the repo (goal 4). The fixture root holds
 # skills/plugin-dir.sh, skills/real/lib.sh and skills/real/schema.sql.
 # ---------------------------------------------------------------------------
-run_h check --manifest none --root "$FIX/f5-root" "$FIX/f5-root/commands/paths.md"
+run_h check --manifest none --root "$FIX/f5-root" "$FIX/f5-root/skills/paths/SKILL.md"
 check "F5: exits 1" is_rc 1
-for l in 8 9 10 11 18; do check "F5: missing path at line $l" has_at "commands/paths.md" "$l" F5; done
+for l in 8 9 10 11 18; do check "F5: missing path at line $l" has_at "skills/paths/SKILL.md" "$l" F5; done
 check "F5: exactly five findings (existing paths, placeholders, globs, comments, heredoc are silent)" count_is F5 5
 check "F5: a \$PLUGIN_DIR leaf resolves next to the plugin-dir.sh dir literal" out_has 'path literal skills/real/absent.sql does not exist'
 
@@ -137,20 +137,28 @@ check "list: a row names file, start, end, heading and info" out_has "$(printf '
 check "list: four fences" test "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" -eq 4
 
 # ---------------------------------------------------------------------------
-# No-argument discovery covers commands/, skills/**, agents/ and AGENTS.md, and
-# skips skill-lint fixtures (coverage bite-test).
+# No-argument discovery covers skills/** (every depth), agents/ and AGENTS.md,
+# and skips skill-lint fixtures (coverage bite-test). CDT-708: the retired
+# command directory is no longer in the scan set at all — a planted file under
+# one is never scanned (the smoke harness owns the FAIL-row bite). The planted
+# path is built from $CMDTREE so the retired literal path stays out of this
+# suite (SPEC-030 CDT-708 AC6 live scope).
 # ---------------------------------------------------------------------------
 TREE="$HERMETIC_ROOT/tree"
-mkdir -p "$TREE/commands" "$TREE/skills/deep/nested" "$TREE/agents" "$TREE/skills/skill-lint/fixtures"
+CMDTREE="$TREE/commands"
+mkdir -p "$CMDTREE" "$TREE/skills/deep/nested" "$TREE/agents" "$TREE/skills/skill-lint/fixtures"
 PLANT=$(printf '# Plant\n\n```bash\nreturn 1\n```\n')
-for loc in commands/a.md skills/deep/nested/b.md agents/c.md AGENTS.md skills/skill-lint/fixtures/planted.md; do
+for loc in skills/a.md skills/deep/nested/b.md agents/c.md AGENTS.md skills/skill-lint/fixtures/planted.md; do
   printf '%s\n' "$PLANT" > "$TREE/$loc"
 done
+printf '%s\n' "$PLANT" > "$CMDTREE/a.md"
+CMD_REL="${CMDTREE#"$TREE"/}"
 run_h check --manifest none --root "$TREE"
 check "discovery: exit 1" is_rc 1
-for loc in commands/a.md skills/deep/nested/b.md agents/c.md AGENTS.md; do
+for loc in skills/a.md skills/deep/nested/b.md agents/c.md AGENTS.md; do
   check "discovery: $loc is scanned" has_at "$loc" 4 F4
 done
+check "discovery: the retired-dir plant is out of the scan set" out_lacks "$CMD_REL"
 check "discovery: fixtures directory is skipped" out_lacks "fixtures/planted.md"
 check "discovery: four findings" count_is F4 4
 
@@ -184,88 +192,88 @@ check "usage: a --manifest that is not a file exits 64" is_rc 64
 # to their fence; `run` executes each suite once.
 # ---------------------------------------------------------------------------
 M="$HERMETIC_ROOT/mroot"
-mkdir -p "$M/commands" "$M/tests"
-printf '# Doc\n\n## Step 1: Do it\n\n```bash\nreturn 1\n```\n\n## Step 2: Other\n\n```bash\nreturn 2\n```\n' > "$M/commands/doc.md"
+mkdir -p "$M/skills/doc" "$M/tests"
+printf '# Doc\n\n## Step 1: Do it\n\n```bash\nreturn 1\n```\n\n## Step 2: Other\n\n```bash\nreturn 2\n```\n' > "$M/skills/doc/SKILL.md"
 printf '#!/usr/bin/env bash\necho "suite-a ran for: Step 1: Do it"\nprintf x >> "%s/count-a"\nexit 0\n' "$HERMETIC_ROOT" > "$M/tests/test-a.sh"
 printf '#!/usr/bin/env bash\necho "suite-b ran for: Step 2: Other"\nexit 3\n' > "$M/tests/test-b.sh"
 TAB=$(printf '\t')
 mrow() { local IFS="$TAB"; printf '%s\n' "$*"; }
 
-mrow exclude F4 commands/doc.md "section: Step 1: Do it" 1 doc-step-one "Step 1 is pseudocode, tracked in the backlog item" > "$M/ok.tsv"
+mrow exclude F4 skills/doc/SKILL.md "section: Step 1: Do it" 1 doc-step-one "Step 1 is pseudocode, tracked in the backlog item" > "$M/ok.tsv"
 run_h check --root "$M" --manifest "$M/ok.tsv"
-check "manifest: a matching exclusion keeps the finding out of the count (Step 2 still reported)" has_at "commands/doc.md" 12 F4
+check "manifest: a matching exclusion keeps the finding out of the count (Step 2 still reported)" has_at "skills/doc/SKILL.md" 12 F4
 check "manifest: one finding and one excluded" out_has "1 findings, 1 excluded"
-check "manifest: an exclusion is printed, never silent" out_has "excluded: [F4] commands/doc.md, 1 finding(s), backlog doc-step-one — Step 1 is pseudocode, tracked in the backlog item"
+check "manifest: an exclusion is printed, never silent" out_has "excluded: [F4] skills/doc/SKILL.md, 1 finding(s), backlog doc-step-one — Step 1 is pseudocode, tracked in the backlog item"
 
-mrow exclude F4 commands/doc.md "outside a function" 2 doc-all "both steps" > "$M/all.tsv"
+mrow exclude F4 skills/doc/SKILL.md "outside a function" 2 doc-all "both steps" > "$M/all.tsv"
 run_h check --root "$M" --manifest "$M/all.tsv"
 check "manifest: exclusions that cover every finding exit 0" is_rc 0
 check "manifest: 0 findings, 2 excluded" out_has "0 findings, 2 excluded"
 
-mrow exclude F4 commands/doc.md "outside a function" 3 doc-all "count too high" > "$M/count.tsv"
+mrow exclude F4 skills/doc/SKILL.md "outside a function" 3 doc-all "count too high" > "$M/count.tsv"
 run_h check --root "$M" --manifest "$M/count.tsv"
 check "manifest: a wrong count is an M1 finding and exits 1" is_rc 1
 check "manifest: the M1 line names the two counts" out_has 'matched 2 finding(s), the manifest says 3'
 
-mrow exclude F4 commands/doc.md "no such text" 1 doc-stale "stale row" > "$M/stale.tsv"
+mrow exclude F4 skills/doc/SKILL.md "no such text" 1 doc-stale "stale row" > "$M/stale.tsv"
 run_h check --root "$M" --manifest "$M/stale.tsv"
 check "manifest: a stale exclusion (matches nothing) is an M1 finding" out_has 'matched 0 finding(s), the manifest says 1'
 check "manifest: the two real findings are still reported" count_is F4 2
 
-mrow exclude F2 commands/doc.md "outside a function" 2 doc-all "wrong check id" > "$M/wrongcheck.tsv"
+mrow exclude F2 skills/doc/SKILL.md "outside a function" 2 doc-all "wrong check id" > "$M/wrongcheck.tsv"
 run_h check --root "$M" --manifest "$M/wrongcheck.tsv"
 check "manifest: an exclusion for another check hides nothing" count_is F4 2
 
-printf 'exclude\tF9\tcommands/doc.md\tx\t1\tslug\treason\n' > "$M/bad1.tsv"
+printf 'exclude\tF9\tskills/doc/SKILL.md\tx\t1\tslug\treason\n' > "$M/bad1.tsv"
 run_h check --root "$M" --manifest "$M/bad1.tsv"
 check "manifest: an unknown check id exits 64" is_rc 64
-printf 'exclude\tF4\tcommands/doc.md\tx\t1\tslug\t\n' > "$M/bad2.tsv"
+printf 'exclude\tF4\tskills/doc/SKILL.md\tx\t1\tslug\t\n' > "$M/bad2.tsv"
 run_h check --root "$M" --manifest "$M/bad2.tsv"
 check "manifest: an empty reason exits 64" is_rc 64
-printf 'exclude\tF4\tcommands/doc.md\tx\t0\tslug\treason\n' > "$M/bad3.tsv"
+printf 'exclude\tF4\tskills/doc/SKILL.md\tx\t0\tslug\treason\n' > "$M/bad3.tsv"
 run_h check --root "$M" --manifest "$M/bad3.tsv"
 check "manifest: a zero count exits 64" is_rc 64
-printf 'exclude\tF4\tcommands/doc.md\tx\t1\tBad Slug\treason\n' > "$M/bad4.tsv"
+printf 'exclude\tF4\tskills/doc/SKILL.md\tx\t1\tBad Slug\treason\n' > "$M/bad4.tsv"
 run_h check --root "$M" --manifest "$M/bad4.tsv"
 check "manifest: a backlog slug with spaces exits 64" is_rc 64
 printf 'frobnicate\ta\tb\n' > "$M/bad5.tsv"
 run_h check --root "$M" --manifest "$M/bad5.tsv"
 check "manifest: an unknown row kind exits 64" is_rc 64
-printf 'suite\tcommands/doc.md\tStep 1\n' > "$M/bad6.tsv"
+printf 'suite\tskills/doc/SKILL.md\tStep 1\n' > "$M/bad6.tsv"
 run_h check --root "$M" --manifest "$M/bad6.tsv"
 check "manifest: a suite row with too few fields exits 64" is_rc 64
 
 # suite rows (static link): the fence exists and the suite names its heading
 {
-  mrow exclude F4 commands/doc.md "outside a function" 2 doc-all "both steps"
-  mrow suite commands/doc.md "Step 1: Do it" tests/test-a.sh "runs step 1"
-  mrow suite commands/doc.md "Step 2: Other" tests/test-b.sh "runs step 2"
+  mrow exclude F4 skills/doc/SKILL.md "outside a function" 2 doc-all "both steps"
+  mrow suite skills/doc/SKILL.md "Step 1: Do it" tests/test-a.sh "runs step 1"
+  mrow suite skills/doc/SKILL.md "Step 2: Other" tests/test-b.sh "runs step 2"
 } > "$M/suites.tsv"
 run_h check --root "$M" --manifest "$M/suites.tsv"
 check "suite rows: linked suites and fences pass the static check" is_rc 0
 
-mrow exclude F4 commands/doc.md "outside a function" 2 doc-all "both" > "$M/link.tsv"
-mrow suite commands/doc.md "Step 9: Missing" tests/test-a.sh "heading absent" >> "$M/link.tsv"
+mrow exclude F4 skills/doc/SKILL.md "outside a function" 2 doc-all "both" > "$M/link.tsv"
+mrow suite skills/doc/SKILL.md "Step 9: Missing" tests/test-a.sh "heading absent" >> "$M/link.tsv"
 run_h check --root "$M" --manifest "$M/link.tsv"
 check "suite rows: a heading that is not in the file is an M1 finding" out_has "has no bash fence under a heading that holds 'Step 9: Missing'"
 check "suite rows: a suite that never names the heading is an M1 finding" out_has "never names the heading 'Step 9: Missing'"
 
-mrow exclude F4 commands/doc.md "outside a function" 2 doc-all "both" > "$M/link2.tsv"
-mrow suite commands/nope.md "Step 1" tests/test-a.sh "file absent" >> "$M/link2.tsv"
-mrow suite commands/doc.md "Step 1: Do it" tests/absent-test.sh "suite absent" >> "$M/link2.tsv"
-mrow suite commands/doc.md "Step 1: Do it" tests/helper.sh "not a suite name" >> "$M/link2.tsv"
+mrow exclude F4 skills/doc/SKILL.md "outside a function" 2 doc-all "both" > "$M/link2.tsv"
+mrow suite skills/nope/SKILL.md "Step 1" tests/test-a.sh "file absent" >> "$M/link2.tsv"
+mrow suite skills/doc/SKILL.md "Step 1: Do it" tests/absent-test.sh "suite absent" >> "$M/link2.tsv"
+mrow suite skills/doc/SKILL.md "Step 1: Do it" tests/helper.sh "not a suite name" >> "$M/link2.tsv"
 printf '# helper\n' > "$M/tests/helper.sh"
 run_h check --root "$M" --manifest "$M/link2.tsv"
-check "suite rows: an absent doc file is an M1 finding" out_has "names commands/nope.md, which does not exist"
+check "suite rows: an absent doc file is an M1 finding" out_has "names skills/nope/SKILL.md, which does not exist"
 check "suite rows: an absent suite is an M1 finding" out_has "names tests/absent-test.sh, which does not exist"
 check "suite rows: a name the all-suites runner would not discover is an M1 finding" out_has "is not a suite name the all-suites runner discovers"
 
 # run: each suite once, a failing suite fails the run and shows its output
 {
-  mrow exclude F4 commands/doc.md "outside a function" 2 doc-all "both steps"
-  mrow suite commands/doc.md "Step 1: Do it" tests/test-a.sh "runs step 1"
-  mrow suite commands/doc.md "Step 1: Do it" tests/test-a.sh "second row, same suite"
-  mrow suite commands/doc.md "Step 2: Other" tests/test-b.sh "runs step 2"
+  mrow exclude F4 skills/doc/SKILL.md "outside a function" 2 doc-all "both steps"
+  mrow suite skills/doc/SKILL.md "Step 1: Do it" tests/test-a.sh "runs step 1"
+  mrow suite skills/doc/SKILL.md "Step 1: Do it" tests/test-a.sh "second row, same suite"
+  mrow suite skills/doc/SKILL.md "Step 2: Other" tests/test-b.sh "runs step 2"
 } > "$M/run.tsv"
 rm -f "$HERMETIC_ROOT/count-a"
 run_h run --root "$M" --manifest "$M/run.tsv"
@@ -277,8 +285,8 @@ check "run: two suites, one failed" out_has "2 suites, 1 failed"
 check "run: a suite listed twice runs once" test "$(wc -c < "$HERMETIC_ROOT/count-a" | tr -d ' ')" -eq 1
 
 {
-  mrow exclude F4 commands/doc.md "outside a function" 2 doc-all "both steps"
-  mrow suite commands/doc.md "Step 1: Do it" tests/test-a.sh "runs step 1"
+  mrow exclude F4 skills/doc/SKILL.md "outside a function" 2 doc-all "both steps"
+  mrow suite skills/doc/SKILL.md "Step 1: Do it" tests/test-a.sh "runs step 1"
 } > "$M/run-ok.tsv"
 run_h run --root "$M" --manifest "$M/run-ok.tsv"
 check "run: all suites passing exits 0" is_rc 0
@@ -287,8 +295,8 @@ check "run: a static finding fails the run (no suite output needed)" is_rc 1
 
 # run: SPEC-030 R8/R19 — a suite that exits 77 (missing tool, root uid) is a SKIP
 {
-  mrow exclude F4 commands/doc.md "outside a function" 2 doc-all "both steps"
-  mrow suite commands/doc.md "Step 1: Do it" tests/test-77.sh "runs step 1, skips on a missing tool"
+  mrow exclude F4 skills/doc/SKILL.md "outside a function" 2 doc-all "both steps"
+  mrow suite skills/doc/SKILL.md "Step 1: Do it" tests/test-77.sh "runs step 1, skips on a missing tool"
 } > "$M/run-skip.tsv"
 printf '#!/usr/bin/env bash\n# Step 1: Do it\nexit 77\n' > "$M/tests/test-77.sh"
 run_h run --root "$M" --manifest "$M/run-skip.tsv"
@@ -333,7 +341,7 @@ mutant f4 's/finding("F4"/nofinding("F4"/' 's/^$//'
 mut_run f4 check --manifest none "$FIX/f4-return.md"
 check "mutant F4 (rule off): the planted returns go unreported" count_is F4 0
 mutant f5 's/^$//' 's/add_finding "F5"/true "F5"/'
-mut_run f5 check --manifest none --root "$FIX/f5-root" "$FIX/f5-root/commands/paths.md"
+mut_run f5 check --manifest none --root "$FIX/f5-root" "$FIX/f5-root/skills/paths/SKILL.md"
 check "mutant F5 (rule off): the planted paths go unreported" count_is F5 0
 # control: the unmodified copy of the harness still reports them
 mutant ctl 's/^$//' 's/^$//'
@@ -346,8 +354,8 @@ check "mutant control: an unmodified copy reports the F4 positives" count_is F4 
 run_h check
 check "live tree: check exits 0" is_rc 0
 check "live tree: no unexcluded finding" summary_zero
-check "live tree: the retro F2 exclusion is gone" out_lacks "excluded: [F2] commands/retro.md, 4 finding(s), backlog wp-2-10-retro-scheduled"
-check "live tree: the retro F3 exclusion is gone" out_lacks "excluded: [F3] commands/retro.md, 1 finding(s), backlog wp-2-10-retro-scheduled"
+check "live tree: the retro F2 exclusion is gone" out_lacks "excluded: [F2] skills/retro/SKILL.md, 4 finding(s), backlog wp-2-10-retro-scheduled"
+check "live tree: the retro F3 exclusion is gone" out_lacks "excluded: [F3] skills/retro/SKILL.md, 1 finding(s), backlog wp-2-10-retro-scheduled"
 check "live tree: the manifest holds no exclude row" test "$(grep -c '^exclude' "$HERE/manifest.tsv")" -eq 0
 re='\(([0-9]+) fences in ([0-9]+) files\)'
 if [[ "$OUT" =~ $re ]] && [ "${BASH_REMATCH[1]}" -ge 400 ] && [ "${BASH_REMATCH[2]}" -ge 150 ]; then
@@ -363,12 +371,12 @@ not() { ! "$@"; }
 has_suite_row() { # has_suite_row MANIFEST FILE NEEDLE — a suite row for FILE whose heading needle holds NEEDLE
   MF="$2" MN="$3" awk -F'\t' '$1 == "suite" && $2 == ENVIRON["MF"] && index($3, ENVIRON["MN"]) > 0 { found = 1 } END { exit !found }' "$1"
 }
-REQ='commands/setup.md|Sub: `team`
+REQ='skills/setup/SKILL.md|Sub: `team`
 skills/memory-store/modes/distill.md|Step 5: Check distill_enabled
 skills/validate-memory/host-pipeline.md|Step 10.1
 skills/validate-memory/host-pipeline.md|Step 10.5
 skills/memory-recall/SKILL.md|Step 4: Semantic search
-commands/retro.md|Step 1b: Scheduled path lock
+skills/retro/SKILL.md|Step 1b: Scheduled path lock
 skills/review-and-commit/SKILL.md|Step 5: Finalize
 skills/refactor/SKILL.md|Step 1b'
 while IFS='|' read -r rf rn || [ -n "$rf" ]; do

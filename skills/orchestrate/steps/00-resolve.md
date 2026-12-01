@@ -19,7 +19,7 @@
   orchestration (CDT-126, SPEC-013 § Council tiering). Scoped like `--autopilot`
   itself — resolved once at Step 0, applies for the whole run. No env-var
   equivalent and never auto-selected; omitting it runs every task-gate council
-  call at `full` (`commands/council.md` does not auto-grade any scope it
+  call at `full` (`skills/council/SKILL.md` does not auto-grade any scope it
   resolves on its own — Task 3's F-A fix). See Step 0 "Council tier
   detection" and Step 9 "Council gate for `requires_council: true` tasks".
 - `[--tier=<light|standard|full>]` — optional, any position: pipeline cost

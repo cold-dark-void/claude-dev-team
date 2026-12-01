@@ -60,7 +60,7 @@ cmd_preflight() {
         concurrency="$2"; concurrency_given="true"; shift 2 ;;
       --concurrency=*)
         concurrency="${1#--concurrency=}"; concurrency_given="true"; shift ;;
-      # CDT-126: tier resolved by the caller (commands/council.md Step 1.5 —
+      # CDT-126: tier resolved by the caller (skills/council/SKILL.md Step 1.5 —
       # grading, or an externally-supplied DRI/ship-gate tier). The engine
       # never grades; it only consumes the resolved value.
       --tier)           need_val "$1" $#; council_tier="$2"; shift 2 ;;
@@ -333,7 +333,7 @@ cmd_preflight() {
   # uses it to drive Phase 1-5 via Task-tool spawns.
   # When --why: include why_detail (CDV-206) for stdout debug after summary.
   # Do not dump raw prompts. phase3_specialist at preflight is a plan stub;
-  # commands/council.md overwrites the printed value after runtime classify (CDV-209).
+  # skills/council/SKILL.md overwrites the printed value after runtime classify (CDV-209).
   # from-retro: resolved_claim is fabricated_claim_text; scope_arg remains anchor-id.
   # Phase 3 skip for finding[] (diff-mode): flavors already cover specialist axes.
   # CDT-126 adds a second, independent skip condition: council_tier == light.
@@ -503,7 +503,7 @@ cmd_preflight() {
         # Phase 4 runs for verdict[]-shape presets at council_tier: full.
         # finding[]-shape (diff-mode) routes specialist findings straight to the
         # judge — there is no prosecutor/advocate step. See review-and-commit/SKILL.md
-        # ("Phase 4 — skipped in diff-mode") and commands/council.md Phase 4.
+        # ("Phase 4 — skipped in diff-mode") and skills/council/phases-4-5.md Phase 4.
         # council_tier: light skips it too (CDT-126) — a second, independent
         # condition, not a restatement of the shape one.
         "4_prosecution_defense": (

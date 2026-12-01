@@ -765,7 +765,7 @@ want "AC1/AC13: the capped plan minus the wave keys == the unset plan bytes" \
 SC="$ROOT/skills/council/spawn-contract.md"
 P2F="$ROOT/skills/council/phases-0-2.md"
 P25F="$ROOT/skills/council/phases-blind.md"
-CMDF="$ROOT/commands/council.md"
+CMDF="$ROOT/skills/council/phases-0-2.md"
 flat() { tr -s '[:space:]' ' ' < "$1"; }
 flat_has() {  # flat_has <label> <needle> <file> — prose pins are line-wrapped
   if flat "$3" | grep -qF -- "$2"; then ok "$1"; else bad "$1 (missing: $2)"; fi

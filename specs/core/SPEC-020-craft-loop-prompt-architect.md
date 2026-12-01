@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-07-03
 
-**Covers**: `commands/craft-loop.md`, `skills/craft-loop/SKILL.md`, `skills/craft-loop/program-template.md`, `skills/craft-loop/examples/`
+**Covers**: `skills/craft-loop/SKILL.md` (user entry + protocol, CDT-708 merge), `skills/craft-loop/program-template.md`, `skills/craft-loop/examples/`
 
 ---
 
@@ -148,7 +148,7 @@ at creation; no contradictory requirements).
       failing
 - `list` shows the crafted program with the correct open-decision count
 - Both shipped examples pass all 6 quality-checklist items
-- `commands/craft-loop.md` and `skills/craft-loop/SKILL.md` carry valid YAML
+- `skills/craft-loop/SKILL.md` and `skills/craft-loop/SKILL.md` carry valid YAML
       frontmatter
 - `retire <name>` on an approved program flips `status:` to `retired`; a
       second retire is a no-op; `list` hides it and `list --all` shows it
@@ -165,6 +165,7 @@ at creation; no contradictory requirements).
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers merged onto `skills/craft-loop/SKILL.md` (user entry + protocol) (CDT-708). |
 | 2026-10-03 | WP 8-B (rv-w3-28/rv-w3-29): added `retire` mode + list `--all` hiding, `check-program.sh` mechanical validation in craft mode, 200-line journal compaction rule, `journal-stats.sh`, spec-sync side ledger, library root single-homed on `$MROOT/.claude/loops`; new `target: goal` example; backlog-burn closes items via the backlog programmatic write-back (SPEC-009 dual-write) instead of hand-editing `.claude/backlog.md`. |
 | 2026-10-01 | WP 2-03: SPEC-020/T1 names the list-mode companion exclusion. Verify: `skills/craft-loop/test-list-exclude.sh`. |
 | 2026-07-14 | Implemented via CDV-183: status DRAFT→ACTIVE; `/craft-loop` craft/refine/list shipped. |

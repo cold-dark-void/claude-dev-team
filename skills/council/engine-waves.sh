@@ -190,7 +190,7 @@ cmd_waves_blind() {
   case ",$lenses," in
     *",,"*) waves_fail "--lenses needs comma-separated non-empty lens names (got: $lenses)" ;;
   esac
-  # Lens NAME validity is commands/council.md Step 1's hard fail; this emitter
+  # Lens NAME validity is skills/council/SKILL.md Step 1's hard fail; this emitter
   # partitions whatever names it is given and invents no lens list of its own.
 
   local cap cap_json="null" slots

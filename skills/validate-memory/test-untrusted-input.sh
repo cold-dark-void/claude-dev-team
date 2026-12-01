@@ -12,8 +12,8 @@ ok() { PASS=$((PASS + 1)); echo "PASS: $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1" >&2; }
 
 MEM="$ROOT/skills/validate-memory/host-pipeline.md"
-RECALL="$ROOT/commands/recall.md"
-RETRO="$ROOT/commands/retro.md"
+RECALL="$ROOT/skills/recall/SKILL.md"
+RETRO="$ROOT/skills/retro/SKILL.md"
 INIT="$ROOT/agents/project-init.md"
 ORCH="$ROOT/skills/init-orchestration/SKILL.md"
 STORE="$ROOT/skills/memory-store/SKILL.md"

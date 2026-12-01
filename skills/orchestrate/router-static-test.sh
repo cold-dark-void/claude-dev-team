@@ -140,9 +140,9 @@ EOF
 if [ -z "$miss" ]; then t_ok
 else t_bad "T6 protocol needles missing from steps/:$miss"; fi
 
-# ---- T7: no commands/orchestrate.md embed of the skill ----
-if [ -f "$ROOT/commands/orchestrate.md" ]; then
-  t_bad "T7 commands/orchestrate.md exists — must not embed the skill monolith"
+# ---- T7: the retired command tree stays gone (CDT-708) ----
+if [ -e "$ROOT/commands" ]; then
+  t_bad "T7 commands/ exists — every Surface is a skills/<name>/SKILL.md"
 else
   t_ok
 fi
@@ -399,7 +399,7 @@ if want_ac; then
 fi
 
 # ---- T15: CDT-244 council Phase 2 flavor-append (AC9) ----
-COUNCIL="$ROOT/commands/council.md"
+COUNCIL="$ROOT/skills/council/phases-0-2.md"
 t15_fail=""
 if ! grep -q 'Phase 2' "$COUNCIL"; then
   t15_fail="$t15_fail missing Phase 2"

@@ -45,7 +45,7 @@ _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
 - `$MROOT/.claude-plugin/plugin.json` — current version
 
 Build a mental inventory of:
-- All commands/skills and what they do
+- All skills and commands and what they do
 - All agents and their capabilities
 - Review workflow, memory system, TDD gates, orchestration features
 - Recent changelog entries (what was added recently — avoid re-discovering it)

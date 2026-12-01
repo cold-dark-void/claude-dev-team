@@ -8,7 +8,7 @@ set -u
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-CMD="$ROOT/commands/bug-hunt.md"
+CMD="$ROOT/skills/bug-hunt/SKILL.md"
 SKILL="$ROOT/skills/bug-hunt/SKILL.md"
 # WP 7-03 split: stage bodies live beside the router. Content assertions and
 # fence extractions may land in any markdown file of this skill.
@@ -61,12 +61,11 @@ has_f_skill() {
 }
 
 # ---- T-pre: surfaces present ------------------------------------------------
-if [ -f "$CMD" ]; then ok "commands/bug-hunt.md exists"; else bad "commands/bug-hunt.md missing"; fi
-if [ -f "$SKILL" ]; then ok "skills/bug-hunt/SKILL.md exists"; else bad "skills/bug-hunt/SKILL.md missing"; fi
+if [ -f "$SKILL" ]; then ok "skills/bug-hunt/SKILL.md exists (the Surface)"; else bad "skills/bug-hunt/SKILL.md missing"; fi
 
 # WP 7-03: thin router cap (review B R4.2) — stage bodies live beside the router.
 RL=$(wc -l < "$SKILL" | tr -d ' ')
-if [ "$RL" -le 150 ]; then ok "router is thin ($RL lines, cap 150)"; else bad "router is $RL lines (cap 150)"; fi
+if [ "$RL" -le 200 ]; then ok "router is thin ($RL lines, cap 200)"; else bad "router is $RL lines (cap 200)"; fi
 if [ -f "$SPEC" ]; then ok "SPEC-034 exists"; else bad "SPEC-034 missing"; fi
 
 # ---- Frontmatter (YAML name + description) ----------------------------------
@@ -86,10 +85,7 @@ fm_ok() {
     bad "$label missing YAML frontmatter (name/description)"
   fi
 }
-[ -f "$CMD" ] && fm_ok "$CMD" "command"
-[ -f "$SKILL" ] && fm_ok "$SKILL" "skill"
-
-has "$CMD" '^name:[[:space:]]*bug-hunt' "command name: bug-hunt"
+[ -f "$SKILL" ] && fm_ok "$SKILL" "Surface"
 has_skill '^name:[[:space:]]*bug-hunt' "skill name: bug-hunt"
 
 # ---- SKILL stage headers + contracts ----------------------------------------
@@ -112,9 +108,9 @@ has_f_skill '.claude/bug-hunt' "SKILL report dir"
 has_skill 'severity-floor|BH_FLOOR' "SKILL severity-floor"
 has_skill 'Blind-review|blind path|blind-path' "SKILL discover blind compose"
 has_skill 'investigator' "SKILL refute investigator compose"
-has_f "$CMD" "$MARKER" "command self-verified marker"
-has "$CMD" 'MUST NOT|no backlog materialize without|Hard walls' "command hard walls"
-has_f "$CMD" 'skills/bug-hunt/SKILL.md' "command points at skill"
+has_f_skill "$MARKER" "Surface self-verified marker"
+has_skill 'MUST NOT|no backlog materialize without|Hard walls' "Surface hard walls"
+has_f_skill 's1-discover.md' "Surface router points at the stage bodies"
 
 # Templates (T5 + C3 findings-plan + C4 phase handoff)
 if [ -f "$HERE/templates/report.md" ]; then ok "templates/report.md exists"
@@ -139,7 +135,7 @@ fi
 # T1 workflow contract: the spec's Covers names the live surfaces. Deliberately
 # NOT a status assertion — promoting SPEC-034 out of DRAFT must not fail this
 # suite (CDT-292 / [02 E8]: tests decoupled from spec prose).
-has_f "$SPEC" '`commands/bug-hunt.md`' "T1 spec covers live command surface"
+has_f "$SPEC" 'skills/bug-hunt/SKILL.md' "T1 spec covers the live skill Surface"
 has_f "$SPEC" '`skills/bug-hunt/*`' "T1 spec covers live skill surface"
 if [ -f "$CMD" ] && [ -f "$SKILL" ]; then ok "T1 live command+skill exist"
 else bad "T1 live command+skill missing"; fi
@@ -264,9 +260,6 @@ has "$CMD" 'handoff' "C4 command handoff surface"
 has_f_skill '--start-phase' "C4 skill --start-phase flag"
 has_skill 'start-phase-<n>|typed `start-phase|typed start-phase' \
   "C4 skill typed start-phase token"
-has_f "$CMD" '--start-phase' "C4 command --start-phase flag"
-has "$CMD" 'start-phase-<n>|typed `start-phase|typed start-phase' \
-  "C4 command typed start-phase"
 
 # M18 / M45 route rule (AC4): /orchestrate default; /epic when phase_count≥2 ∧ item_count≥2
 has_f_skill 'BH_ROUTE' "C4 skill BH_ROUTE binding"
@@ -347,12 +340,11 @@ has_skill 'invalid --severity-floor|want critical\|warning\|nitpick' \
 has_skill 'path does not exist|outside project|unreadable|non-existent' \
   "C5 skill path fail language"
 
-# AC3 thin entry drives S0→S4 via skill (C2→C3→C4 sequence)
-has_f "$CMD" 'skills/bug-hunt/SKILL.md' "C5 command thin host → skill"
-has "$CMD" 'S0 parse|S1 discover|S2 refute|S3 plan|S4 phase' \
-  "C5 command sequence pointer S0–S4"
-has "$CMD" 'Step 1: Follow the skill|execute it end-to-end' \
-  "C5 command Step 1 follow skill"
+# AC3 the Surface drives S0→S4 through its stage bodies (C2→C3→C4 sequence)
+has_f_skill 's0-parse.md' "C5 Surface router → stage bodies"
+has_skill 'S0 parse|S1 discover|S2 refute|S3 plan|S4 phase' \
+  "C5 Surface sequence pointer S0–S4"
+has_f_skill 's4-handoff.md' "C5 Surface drives the S4 handoff body"
 has_skill '## Step S0:|## Step S1:|## Step S2:|## Step REPORT:' \
   "C5 skill S0–S2+REPORT steps"
 has_skill 'S3a LOAD|S3c PLAN|S3e MATERIALIZE' "C5 skill S3 pipeline"

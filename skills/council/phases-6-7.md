@@ -171,7 +171,7 @@ Graceful rules (exit 0 always for token issues — never fail the run):
 4. Task/Workflow envelope fields are **best-effort** — orchestrator fills the
    file; finalize only accepts this simple int map
 
-`commands/council.md` collects usage after Task spawns and passes the file.
+The Step 4 driver below collects usage after Task spawns and passes the file.
 `/status metrics` (CDV-187) is a later display-only consumer of this write path.
 
 **`--why` debug (CDV-206; SPEC-013 SHOULD):** When preflight receives
@@ -194,11 +194,11 @@ Graceful rules (exit 0 always for token issues — never fail the run):
 - `preset_source` is `explicit` when `--preset` was passed, else `inferred`.
 - `phase3_specialist` preflight stubs: `"pending (runtime classify)"` for
   `verdict[]`, `"skipped (diff-mode)"` for `finding[]`. After Phase 3,
-  `commands/council.md` prints the runtime reason instead, e.g.
+  the Step 5 driver below prints the runtime reason instead, e.g.
   `"devops (topic=deploy conf=0.91)"`, `"skipped (no confident match)"`,
   `"skipped (diff-mode)"`, `"skipped (council_tier: light)"`, or
   `"skipped (classifier unusable)"`.
-- `commands/council.md` Step 5 prints a short labeled block from these fields
+- Step 5 (this file) prints a short labeled block from these fields
   after the stdout summary (after any Tokens block). No raw prompt dumps. No
   verdict impact.
 
@@ -324,3 +324,268 @@ using source locators (turn metadata / agent attribution on the transcript
 slice). When authorship is ambiguous, default to plain-Claude routing.
 
 ---
+
+### Strike Enforcement (before finalize)
+
+Before passing outputs to Step 4, scan prosecutor brief, advocate brief, and
+judge output for lines that lack an investigator `tool_use_id` reference.
+Collect these into a `struck_lines` array. The engine's finalize subcommand
+expects this array as input.
+
+Also strike:
+- Any verdict with a value outside the five-term taxonomy
+- Any finding with a severity outside the three-term taxonomy
+- Any verdict or finding line missing an inline raw evidence blob
+
+Struck lines must be preserved — never silently dropped.
+
+
+## Step 4: Finalize and persist
+
+Write collected outputs (evidence bundles, prosecutor brief, advocate brief,
+judge output, struck_lines) to temp files, then call `engine.sh finalize`.
+
+When Phase 4 was skipped, **omit** the `prosecutor_brief` / `advocate_brief`
+keys from the evidence file rather than writing `""`. Finalize reads the skip
+and its reason from the plan and records them in the report's brief sections.
+The tier itself needs no finalize flag — it travels on the plan file.
+
+### Token usage collection (CDV-204; best-effort)
+
+After each Task (or Workflow agent) spawn returns, **best-effort** scrape any
+token-usage fields from the result envelope. Task envelope schema is
+**unverified** — do not hard-depend on a specific field name. When a usable
+integer is found, add it to a phase map:
+
+| Phase | Key |
+|-------|-----|
+| Claim extraction | `1_claim_extraction` |
+| Investigation (sum per claim/flavor) | `2_parallel_investigation` |
+| Cross-review | `2_5_cross_review` |
+| Prosecutor | `4_prosecution` |
+| Advocate | `4_advocate` |
+| Judge | `5_judge` |
+
+Write a tokens JSON file (orchestrator-owned) before finalize:
+
+```json
+{
+  "phases": { "1_claim_extraction": 2341, "5_judge": 12556 },
+  "total": 14897,
+  "source": "task_envelope"
+}
+```
+
+`source` values: `task_envelope` | `workflow` | `partial` | `unavailable`.
+
+- Some phases known, others missing → set `source: "partial"` and include only
+  known positive ints (never invent `0` as real usage).
+- No usable fields on any spawn → either omit the file, or write
+  `{"phases":{},"source":"unavailable"}`. Finalize exits 0 either way and
+  omits the Tokens block / frontmatter keys.
+- Do **not** change `index.json` schema for tokens (CDV-187 is a later
+  display-only consumer of the write path here).
+
+Temp files, each from `mktemp` under `TMPDIR`, each removed on exit:
+
+- `$EVIDENCE_FILE` — evidence-bundle JSON. The orchestrator writes it in this
+  fence before `finalize`.
+- `$JUDGE_FILE` — judge JSON. The orchestrator writes it in this fence before
+  `finalize`.
+- `$TOKENS_FILE` — token-usage JSON. Write it here when any usable ints were
+  collected. Leave it empty to omit `--tokens-file`.
+- `$ARTIFACTS_FILE` — raw claim or diff text for the external slot. Created
+  in the Phase 2 external fence, not here. That fence removes it on exit.
+
+`$PLAN_FILE` was created in Step 2. Phase 2.5 assigns `$CROSS_REVIEW_STATUS`,
+`$CROSS_REVIEW_RANKINGS`, and `$CROSS_REVIEW_SCORES`. Set `DEGRADED=true`
+when any spawn was self-verified.
+
+```bash
+PDH="${PDH:-$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )}"
+ENGINE_SH=$(bash "$PDH/skills/plugin-dir.sh" file skills/council/engine.sh)
+EVIDENCE_FILE=$(mktemp "${TMPDIR:-/tmp}/council-evidence.XXXXXX.json") \
+  || { echo "council error: mktemp failed for EVIDENCE_FILE"; exit 1; }
+JUDGE_FILE=$(mktemp "${TMPDIR:-/tmp}/council-judge.XXXXXX.json") \
+  || { rm -f -- "$EVIDENCE_FILE"; echo "council error: mktemp failed for JUDGE_FILE"; exit 1; }
+TOKENS_FILE=$(mktemp "${TMPDIR:-/tmp}/council-tokens.XXXXXX.json") \
+  || { rm -f -- "$EVIDENCE_FILE" "$JUDGE_FILE"; echo "council error: mktemp failed for TOKENS_FILE"; exit 1; }
+trap 'rm -f -- "$EVIDENCE_FILE" "$JUDGE_FILE" "$TOKENS_FILE"' EXIT
+# PLAN_FILE was written by Step 2 to .claude/council/plan-path. Read it here.
+_gc=$(git rev-parse --git-common-dir 2>/dev/null) \
+  && MROOT=$(cd "$(dirname "$_gc")" && pwd) \
+  || MROOT=$(pwd)
+PLAN_FILE=""
+if [ -f "$MROOT/.claude/council/plan-path" ]; then
+  PLAN_FILE=$(head -1 "$MROOT/.claude/council/plan-path")
+fi
+TASK_ID=$(jq -r '.task_id // empty' "$PLAN_FILE")
+TASK_ARGS=()
+if [ -n "$TASK_ID" ] && [ "$TASK_ID" != "null" ]; then
+  TASK_ARGS=(--task-id "$TASK_ID")
+fi
+VERIFY_ARGS=()
+if [ "${DEGRADED:-false}" = "true" ]; then
+  VERIFY_ARGS=(--verification-mode self-verified)
+fi
+TOKEN_ARGS=()
+if [ -s "$TOKENS_FILE" ]; then
+  TOKEN_ARGS=(--tokens-file "$TOKENS_FILE")
+fi
+"$ENGINE_SH" finalize --plan-file "$PLAN_FILE" \
+  --evidence-file "$EVIDENCE_FILE" \
+  --judge-output "$JUDGE_FILE" \
+  ${TASK_ARGS[@]+"${TASK_ARGS[@]}"} \
+  ${VERIFY_ARGS[@]+"${VERIFY_ARGS[@]}"} \
+  --cross-review-status "$CROSS_REVIEW_STATUS" \
+  --cross-review-rankings "$CROSS_REVIEW_RANKINGS" \
+  --cross-review-scores "$CROSS_REVIEW_SCORES" \
+  ${TOKEN_ARGS[@]+"${TOKEN_ARGS[@]}"}
+```
+
+Finalize best-effort `rm -rf` of `plan.cache_dir` (CDV-211 council-cache under
+TMPDIR). No orchestrator cleanup required.
+
+When any phase set `degraded=true`, pass `--verification-mode self-verified`
+so the report surfaces the marker `self-verified — refuters unavailable`
+(frontmatter + Summary banner). See `skills/council/SKILL.md` § Spawn-failure
+degradation.
+
+The engine renders the report from the appropriate template
+(`skills/council/templates/report-verdict.md` or `report-finding.md`),
+writes it to `.claude/council/`, calls `skills/council/index-writer.sh`
+for task-bound runs, and prints a stdout summary. When `--tokens-file`
+carries usable data, the summary includes a `Tokens:` block and the report
+frontmatter may gain `tokens_total` / `tokens_by_phase` (omitted when
+unavailable).
+
+Capture the engine's stdout. On non-zero exit, print engine stderr verbatim
+and exit non-zero.
+
+
+## Step 5: Print stdout summary
+
+Print the engine's stdout summary verbatim. It will contain:
+
+```
+Council report: <relative path>
+Scope: <scope>
+Preset: <preset> (<output_shape>)
+council_tier=<tier> (<grading_reason>)   # only when tier != full
+verification_mode=<full|self-verified>
+<verdict counts or finding counts by severity>
+<struck lines count>
+
+Tokens:                    # only when --tokens-file had usable data (CDV-204)
+  <phase_key>: <int>
+  Total: <int>
+```
+
+When tokens are partial, the header is `Tokens (partial):`. When the harness
+has no token fields, the entire Tokens block is omitted (never invent `0`).
+The `council_tier=` line appears only for a `light` (non-`full`) run, keeping
+`full`'s stdout byte-identical to pre-tiering behavior.
+
+### Diff user-facing review
+
+When scope is `diff`, `engine.sh finalize` prints the user-facing review on
+stdout after the summary and before it returns. The review is
+`skills/review-and-commit/bucket.sh` over the unstruck findings. The section
+headings live only in `skills/council/templates/legacy-review.md`. Do not
+print a second heading set. Do not read `JUDGE_FILE` from a later shell: the
+Step 4 fence deletes it on exit. The engine file from `report-finding.md`
+stays the canonical report. `/review-and-commit` uses this same template.
+The workflow path prints the same finalize stdout.
+
+### `--why` debug block (CDV-206)
+
+If `plan.why == true`, print a short labeled debug section **after** the
+summary (including any Tokens block; never before; never dump raw prompts).
+Source fields from `plan.why_detail` (emitted by `engine.sh preflight --why`).
+For `phase3_specialist`, prefer the **runtime** reason recorded in Phase 3
+(overwrites preflight stubs `pending (runtime classify)` /
+`skipped (diff-mode)`):
+
+```
+Why:
+  preset: <why_detail.preset> (<why_detail.preset_source>)
+  flavors: <why_detail.flavors joined by ", ">
+  phase3_specialist: <runtime Phase 3 reason, else why_detail.phase3_specialist>
+  claim_budget: <why_detail.claim_budget>
+  waves: <one line per wave>
+```
+
+`waves:` prints the wave plan the run actually used (SPEC-013 § waves[],
+CDT-594): one line per wave in `plan.waves[]`, in plan order, as
+`<wave>: <batches> batches / <spawns> spawns` — read the plan file, because
+§ Phase 1.5 expands `phase2` / `phase2.5` after preflight wrote
+`why_detail.waves`; the preflight array is the stub for the waves it could know.
+Name a wave listed in `waves_pending` with no objects behind it (the zero-slot
+expansion) as `<wave>: no slots`, and one this run has not expanded yet as
+`<wave>: pending (Phase 1)`.
+Omit the `waves:` line entirely when the plan carries no `waves` key (cap
+unset — AC1).
+
+Optional one-line runtime notes (claim ranking / cap applied) may follow the
+bullets when observed during Phases 1–3. Without `--why`, omit this section
+entirely. The flag MUST NOT change verdicts or findings.
+
+
+## Step 6: Surface struck lines
+
+If the engine reported `struck_lines > 0`, print a one-line warning:
+
+```
+Warning: N verdict lines were struck for missing evidence — see <report path> Audit Trail section.
+```
+
+
+## Error Handling
+
+- **No scope and no prior context** → engine exits 2 → print usage and exit
+- **Missing/unreadable `--plan` path** → engine exits 2 → print stderr and exit
+- **Missing/unreadable `--from-retro` anchor** → engine exits 2 → print stderr
+  and exit (`$MROOT/.claude/retro/anchors/<id>.json` not found)
+- **`--blind` combined with another scope** → print usage and exit (Step 0.5)
+- **`--teams` / `--lenses` / `--target` without `--blind`** → print usage and exit
+- **Unknown lens / bad `--teams` / missing `--target` path** → print usage/error and exit
+- **Unknown preset** → engine exits 4 → print stderr and exit
+- **Engine not found** → print clear error mentioning expected paths and exit
+- **Investigator returns no evidence** → legal "no evidence found" outcome;
+  the judge marks the verdict UNVERIFIED with low confidence
+- **Judge attempts to call a tool** → structurally impossible (empty tool
+  allowlist) but if it happens, the evidence-or-silence rule strikes the
+  affected lines
+- **Phase 2 produces zero bundles** → attempt orchestrator self-verify first
+  (`skills/council/SKILL.md` § Spawn-failure degradation); if still empty →
+  engine finalize exits 5 → print stderr and exit. If self-verify yields ≥1
+  bundle, continue with `--verification-mode self-verified`
+- **Index write failure** → engine finalize exits 6 → print stderr and exit
+- **Judge returned malformed output** → engine finalize exits 7 → print stderr and exit
+- **Report path exhausted** (`-2`..`-99` all collide) → engine finalize
+  exits 9 → print stderr and exit. Never overwrite an existing report or
+  sidecar. `--report-out <path>` is unaffected by this reservation — an
+  explicit `--report-out` writes to the exact given path and MAY overwrite
+  it on a repeat run (SPEC-013 Phase 6 "Report no-overwrite" exception).
+  A **relative** `--report-out` resolves under `$MROOT` (the git common-dir
+  parent), never the cwd, and a path inside a linked worktree exits 64 —
+  a report written into a worktree is deleted by `/wrap-ticket`.
+
+## Rules
+
+- This Surface does NOT write code. It orchestrates Task subagents and pipes
+  their outputs through the engine (tribunal) or writes the blind-path report
+  directly.
+- Investigators MUST be blind (no prior assistant narrative passed)
+- Judge MUST NOT have any tool access (enforced by `agents/council-judge.md`)
+- Every verdict line MUST be backed by an investigator tool_use_id
+- Phase 3 (domain specialist, CDV-209): classify claims; pull at most one of
+  devops/ds/qa/pm when confidence ≥ 0.75; skip on weak match, in diff-mode,
+  and at light tier (`skipped (council_tier: light)`); run before Phase 2.5
+- Phase 7 (feedback memory) is DEFERRED. The engine does not run
+  it. `feedback_memory_enabled` is reserved and has no effect until Phase 7
+  is implemented. Do not write `lessons.md` from this Surface.
+- Missing scopes and missing retro anchors MUST fail loudly via engine exit
+  code 2 — never silently substitute another behavior
+- `--blind`: Tier-1 clusters emit as findings with **no** recursive `/council`;
+  no `--no-council` flag; parity flags only with `--blind`

@@ -6,6 +6,42 @@ Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kep
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
 
+### v2.9.0
+- **Commands become skills: the 22 user-invocable command files retire into
+  `skills/<name>/SKILL.md` Surfaces (CDT-708).** Every `commands/*.md` file is
+  gone; its content lands as user-invocable `skills/<name>/SKILL.md` (frontmatter
+  `argument-hint` replaces `$ARGUMENTS` — the string is banned from the 22 live
+  surfaces, carried instead as prose plus a fenced pass-through fence asserted by
+  `skills/skill-lint/test-command-fences.sh`). The adapter registers no command
+  from a `commands/` directory (`dsh/index.js`: skill provider is the only command
+  source; 22 commands + 57 skills + 14 roles, no name twice). `chief.go` maps
+  `defect`→`skills/debug/SKILL.md` and `epic`→`skills/epic/SKILL.md`.
+  `install.sh` writes one generated opencode stub per user-invocable skill (31)
+  into `opencode/commands/dev-team/` — never a symlink — and `uninstall.sh`
+  removes them; `install-test.sh` asserts the bijection (AC12). The gate suites
+  grew the retired-shape checks: `tools/smoke/smoke.py` treats a root
+  `commands/` directory as a FAIL row and an empty `argument-hint` as FAIL
+  (missing key stays PASS); `tools/surface-tree-test.sh`'s live-scope
+  `commands/` sweep, new-Surface detection in
+  `skills/release/detect-surfaces.sh` + `check-bump-class.sh`, and
+  `skills/docs-drift/check.py` all take their Surface set from user-invocable
+  skills; `docs/commands/` keeps its 32 pages. Nine pre-existing unflagged
+  skills ship without `argument-hint` and stay PASS.
+  The 22 slash names are unchanged — `/dev-team:audit` … `/dev-team:worktree`
+  resolve exactly as before; `commands/` retired with no Deprecation cycle, no
+  rename, and no alias shims. The host record (AC3) lives in the CDT-708
+  Linear ship thread: every Surface carries `name`, `description` and
+  `argument-hint`, asserted by `tools/surface-tree-test.sh` per host column.
+  - Follow-up (same tag, `30ff6c6`): the new macOS/CI lanes exposed five
+    portability defects in the grown suites — GNU-only sed range-delete in
+    `surface-tree-test.sh`'s `first_block`, the `/var`→`/private/var`
+    symlink-prefix mismatch in the smoke Case-12 FAIL-row assert, raw
+    `sha256sum` in two council suites (BSD has `shasum`; now
+    `skills/lib/portable.sh` `portable_sha256`), the external-reviewer stub
+    BIN resolved via `command -v` (now fixed-dir search), and the
+    init-orchestration graft tree's missing `skills/tdd-gate/` directory
+    (first real shellcheck execution; QA's clean env had skipped the suite).
+
 ### v2.8.4
 - **The Model map reaches omp — named-role subagents stop silently inheriting
   the session model (CDT-711).** On omp the task-spawn call carries no `model`/`effort`

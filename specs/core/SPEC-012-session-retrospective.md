@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-04-07
 
-**Covers**: `commands/retro.md`, `skills/retro-gate/` (incl. `write-scheduled-report.sh`, `scheduled-lock.sh`, `trial-meta.sh`, `trial-review.sh`), `skills/retro-subagent/`, `skills/transcript-parse/`, friction-capture hook template in `skills/init-orchestration/` (emitted to project `.claude/hooks/friction-capture.sh` by `/setup orchestration` — not dual-copy tracked), integration hooks in `skills/kickoff/SKILL.md` and `skills/orchestrate/SKILL.md`, schedule scaffold `docs/runbooks/scheduled-retro.md`
+**Covers**: `skills/retro/SKILL.md`, `skills/retro-gate/` (incl. `write-scheduled-report.sh`, `scheduled-lock.sh`, `trial-meta.sh`, `trial-review.sh`), `skills/retro-subagent/`, `skills/transcript-parse/`, friction-capture hook template in `skills/init-orchestration/` (emitted to project `.claude/hooks/friction-capture.sh` by `/setup orchestration` — not dual-copy tracked), integration hooks in `skills/kickoff/SKILL.md` and `skills/orchestrate/SKILL.md`, schedule scaffold `docs/runbooks/scheduled-retro.md`
 
 ---
 
@@ -235,7 +235,7 @@ Helpers (pure bash, co-located under `skills/retro-gate/`):
 3. **Grok locate:** cwd-bucket newest + explicit `--host grok <session-id>`; missing explicit Grok → clear error, no Claude fallback.
 4. **Grok normalize:** tool_result preserved; `exit:N≠0` → `is_error`; `write`/`search_replace` → `Write`/`Edit`; stable turn_ids; system/reasoning skipped.
 5. **Grok friction fixture:** synthetic `chat_history` that yields `passed: true` with S1 and/or S2/S3 as designed; not a Claude stub path.
-6. **CLI:** `--host` documented in `commands/retro.md` + `docs/commands/retro.md` + `argument-hint`.
+6. **CLI:** `--host` documented in `skills/retro/SKILL.md` + `docs/commands/retro.md` + `argument-hint`.
 7. **Filters:** Filter-1 (60s) + Filter-2 (retro-of-retro) apply to Grok sources.
 
 **Live friction telemetry ledger (CDV-186):**
@@ -329,6 +329,7 @@ This record moved out of `skills/transcript-parse/SKILL.md` (WP 4-03). The skill
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers/Test path keys re-keyed to `skills/retro/SKILL.md` (CDT-708). |
 | 2026-10-02 | CDT-314: drop the untracked backlog citation for the friction ledger. The MUSTs are the contract. |
 | 2026-10-01 | WP 5-06 (CDT-304): Status APPROVED → ACTIVE. Validation checkboxes are not complete. |
 

@@ -10,7 +10,7 @@ user-invocable: false
 
 # Focus (session mode)
 
-> **Entry:** `/mode focus [on|off|status]`. Live backend for `commands/mode.md`
+> **Entry:** `/mode focus [on|off|status]`. Live backend for `skills/mode/SKILL.md`
 > (OQ6 — not a full tombstone).
 
 Two jobs while ON — both required:

@@ -280,7 +280,7 @@ export function callerWantsTaskPath(t, plan) {
 const LIGHT_NOTICE =
   'council: council_tier=light unsupported on the Workflow path; falling back to engine.sh'
 const TASK_PATH_NOTICE =
-  'council: Phase 3 and --external are the Task path (commands/council.md)'
+  'council: Phase 3 and --external are the Task path (skills/council/SKILL.md)'
 
 export function isUsableAgentResult(result) {
   if (result == null) return false
@@ -739,7 +739,7 @@ export async function runCouncil(runtime) {
       // element. No truncate/reorder/merge/reword/re-extract, and never
       // slice to claimBudget (preflight already enforced the M14 budget).
       // Keep claim_id/ac_id so verdicts can join back to ACs by the
-      // [AC-<id>] tag (Task path parity: commands/council.md).
+      // [AC-<id>] tag (Task path parity: skills/council/SKILL.md).
       claims = plan.claims.map((c) => ({
         claim: c.claim,
         source_locator: c.source_locator,

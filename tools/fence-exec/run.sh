@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPEC-030 R23+: fence-exec harness. Checks and runs the ```bash fences in the
-# plugin's commands, skills and agents (CDT-272). Pure subprocess CLI: bash,
+# plugin's skills and agents (CDT-272; CDT-708 retired the command-file scan
+# set — every Surface is a skills/<name>/SKILL.md). Pure subprocess CLI: bash,
 # awk and POSIX utilities only (no interpreter, no network). See SPEC-030
 # "Fence-exec harness".
 #
@@ -22,7 +23,7 @@
 #           the root. This is the default and the CI entry.
 #
 # FILE arguments replace the no-argument scan set (skill_lint_scan_set:
-# commands, skills and agents *.md plus AGENTS.md, skill-lint fixtures out).
+# skills and agents *.md plus AGENTS.md, skill-lint fixtures out).
 # --root DIR is the repo root that F5 and the manifest resolve against
 # (default: this checkout). --manifest FILE overrides
 # tools/fence-exec/manifest.tsv; --manifest none runs without a manifest.
@@ -101,7 +102,7 @@ if [ "${#ARGFILES[@]}" -gt 0 ]; then
   [ "${#FILES[@]}" -gt 0 ] || die64 "no readable FILE argument"
 else
   while IFS= read -r f || [ -n "$f" ]; do FILES+=("${f#./}"); done < <(cd "$ROOT" && skill_lint_scan_set .)
-  [ "${#FILES[@]}" -gt 0 ] || die64 "no .md file under $ROOT (commands, skills, agents)"
+  [ "${#FILES[@]}" -gt 0 ] || die64 "no .md file under $ROOT (skills, agents)"
 fi
 
 # rel PATH: a path relative to the root when it lies under it

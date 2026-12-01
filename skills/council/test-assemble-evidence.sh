@@ -14,6 +14,7 @@ set -u
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 AE="$SCRIPT_DIR/assemble-evidence.sh"
+. "$SCRIPT_DIR/../lib/portable.sh"   # portable_sha256: the BSD lane has shasum, not sha256sum (CDT-284)
 
 PASS=0
 FAIL=0
@@ -21,6 +22,7 @@ pass() { PASS=$((PASS + 1)); echo "PASS: $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL: $1" >&2; }
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/ae-test.XXXXXX")
+TMP=$(cd "$TMP" && pwd -P)   # macOS TMPDIR carries a trailing slash; keep one spelling for every compare
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
@@ -77,7 +79,7 @@ run bank --output "$TMP/output-after.json" --claim c1 --out "$TMP/banks1.json"
 [ "$RC" -eq 0 ] && pass bank-prose-after || fail "bank-prose-after rc=$RC"
 
 # truncated final message (the C603 class): cut the closing `]}`
-TRUNC=$(printf '%s' "$BANK" | head -c -2)
+TRUNC=${BANK%??}   # cut the closing `]}` — ${var%??}, not `head -c -2` (BSD head rejects a negative byte count)
 wrap "$TMP/output-trunc.json" raw "$TRUNC"
 run bank --output "$TMP/output-trunc.json" --claim c2 --out "$TMP/banks2.json"
 [ "$RC" -eq 1 ] && [ ! -f "$TMP/banks2.json" ] \
@@ -115,10 +117,10 @@ run ndjson-append --pool "$POOL" --bundles "$TMP/banks2.json" --claim c2
 
 # bare JSON strings appended (the 68-record class): object WITHOUT
 # evidence_bundles — whole append refused, pool byte-identical
-BEFORE=$(sha256sum "$POOL")
+BEFORE=$(portable_sha256 "$POOL")
 printf '%s' '{"evidence_bundles":["bare-string-not-an-object"]}' >"$TMP/bare.json"
 run ndjson-append --pool "$POOL" --bundles "$TMP/bare.json" --claim c3
-[ "$RC" -eq 1 ] && [ "$(sha256sum "$POOL")" = "$BEFORE" ] \
+[ "$RC" -eq 1 ] && [ "$(portable_sha256 "$POOL")" = "$BEFORE" ] \
   && pass append-bare-strings-refused || fail "append-bare-strings-refused rc=$RC"
 
 # ---- blob-copy --------------------------------------------------------------
@@ -137,7 +139,7 @@ run blob-copy --bundles "$TMP/all-bundles.json" --claim c0 --judge "$TMP/judge.j
 # of the judge blob (no trailing newline added — the jq -r class)
 EX=$(jq -r '.evidence_blob' "$TMP/verdict.ndjson" | wc -c)
 JBS=$(jq -r '.verdicts[0].evidence_blobs[0]' "$TMP/judge.json" | wc -c)
-[ "$(jq -j '.evidence_blob' "$TMP/verdict.ndjson" | sha256sum)" = "$(jq -j '.verdicts[0].evidence_blobs[0]' "$TMP/judge.json" | sha256sum)" ] \
+[ "$(jq -j '.evidence_blob' "$TMP/verdict.ndjson" | portable_sha256)" = "$(jq -j '.verdicts[0].evidence_blobs[0]' "$TMP/judge.json" | portable_sha256)" ] \
   && pass blobcopy-byte-exact || fail "blobcopy-byte-exact lens: record=$EX judge=$JBS"
 
 # spliced blob across two raw_blobs — refusal, no target

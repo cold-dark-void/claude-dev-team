@@ -674,14 +674,14 @@ fi
 ######################################################################
 
 G_ROOT="$WORK/case-g"
-mkdir -p "$G_ROOT/skills/init-orchestration" "$G_ROOT/commands"
+mkdir -p "$G_ROOT/skills/init-orchestration" "$G_ROOT/skills/tdd-gate" "$G_ROOT/commands"
 cp "$ROOT/skills/init-orchestration/check-hook-templates.sh" "$G_ROOT/skills/init-orchestration/"
 cp "$ROOT/skills/init-orchestration/SKILL.md" "$G_ROOT/skills/init-orchestration/"
-: > "$G_ROOT/commands/tdd-gate.md"
+: > "$G_ROOT/skills/tdd-gate/SKILL.md"
 "$BASH_BIN" "$G_ROOT/skills/init-orchestration/check-hook-templates.sh" > "$WORK/g1.out" 2>"$WORK/g1.err"
 RCG=$?
 if [ "$RCG" -ne 0 ]; then pass; else fail "G: broken tdd-gate.md rc=$RCG want non-zero"; fi
-check_contains "G: tdd-gate failure names commands/tdd-gate.md" "$WORK/g1.err" "for 'tdd-gate' from commands/tdd-gate.md"
+check_contains "G: tdd-gate failure names skills/tdd-gate/SKILL.md" "$WORK/g1.err" "for 'tdd-gate' from skills/tdd-gate/SKILL.md"
 check_not_contains "G: tdd-gate failure does not blame SKILL.md" "$WORK/g1.err" "for 'tdd-gate' from SKILL.md"
 
 ######################################################################
@@ -810,10 +810,10 @@ write_graft_tdd() { # write_graft_tdd FILE
 graft_run() { # graft_run SPECIAL_NAME SPECIAL_BODY OUT ERR — sets GRAFT_RC
   local groot="$WORK/graft-tree"
   rm -rf "$groot"
-  mkdir -p "$groot/skills/init-orchestration" "$groot/commands"
+  mkdir -p "$groot/skills/init-orchestration" "$groot/skills/tdd-gate" "$groot/commands"
   cp "$GATE" "$groot/skills/init-orchestration/"
   write_graft_skill "$groot/skills/init-orchestration/SKILL.md" "$1" "$2"
-  write_graft_tdd "$groot/commands/tdd-gate.md"
+  write_graft_tdd "$groot/skills/tdd-gate/SKILL.md"
   ( cd "$WORK" && PATH="$GRAFT_PATH" "$BASH_BIN" \
       "$groot/skills/init-orchestration/check-hook-templates.sh" > "$3" 2> "$4" )
   GRAFT_RC=$?

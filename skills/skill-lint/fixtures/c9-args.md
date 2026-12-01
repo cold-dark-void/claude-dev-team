@@ -1,8 +1,9 @@
-# C9 fixture: argument pass-through in a command fence
+# C9 fixture: argument pass-through in a user-invocable skill fence
 
-C9 reads only commands/<name>.md. test.sh copies this file to a commands/
-directory, runs skill-lint on the copy, and checks the same copy under
-skills/ for silence. Edit the expected lines in test.sh with this file.
+C9 reads only unflagged skills/<name>/SKILL.md. test.sh copies this file to
+skills/demo/SKILL.md in a temp root (10 [C9] lines), to a copy flagged
+`user-invocable: false` (0), and to skills/demo/NOTE.md, a sub-doc (0). Edit
+the expected lines in test.sh with this file.
 
 ## (a) positional parameters at the top level
 

@@ -21,7 +21,7 @@ cd claude-dev-team
 bash install.sh
 ```
 
-The opencode install script symlinks `commands/` and generates opencode-valid agent files (Claude Code's string `tools:` field is stripped — opencode rejects it) into your opencode config directory (`~/.config/opencode/`). Re-run `bash install.sh` after editing an agent. Skills are added via `opencode.json` `skills.paths`.
+The opencode install script generates opencode-valid agent files (Claude Code's string `tools:` field is stripped — opencode rejects it) and one command stub per user-invocable skill into your opencode config directory (`~/.config/opencode/`). Re-run `bash install.sh` after editing an agent or a user-invocable skill. Skills are added via `opencode.json` `skills.paths`.
 
 Use `--dry-run` to preview every change without writing anything (`bash install.sh --dry-run`, also supported by `uninstall.sh`). The script auto-detects opencode (binary on PATH or an existing config dir) and skips cleanly with a warning if neither is found. It also warns if your opencode agent tree is nearing the ~100-agent cap. Uninstall with `bash uninstall.sh`.
 
@@ -294,15 +294,13 @@ The key under `extraKnownMarketplaces` is the marketplace name (`name` in
 
 ### opencode
 
-For opencode, clone the repo and run `bash install.sh` to install into your opencode config directory (commands are symlinked; agents are copied with the Claude Code `tools:` field stripped, since opencode rejects it — re-run after editing an agent). Commands are accessible as `/dev-team/<command-name>` (e.g., `/dev-team/handoff`, `/dev-team/recall`).
+For opencode, clone the repo and run `bash install.sh` to install into your opencode config directory (agents are copied with the Claude Code `tools:` field stripped, since opencode rejects it, and command stubs are generated from the skills — re-run after editing either). Commands are accessible as `/dev-team/<skill-name>` (e.g., `/dev-team/handoff`, `/dev-team/recall`).
 
-`bash install.sh --dry-run` prints every planned change (removals, dirs, symlink, model pins left unchanged, agent copies) and writes nothing — exits 0. Both scripts auto-detect opencode first: if neither an `opencode` binary on PATH nor an existing config dir is found, install skips with a warning instead of writing into a dead config dir. Install also warns when the opencode agent tree has 100+ agent `.md` files, since opencode may silently ignore agents past that point.
+`bash install.sh --dry-run` prints every planned change (removals, dirs, model pins left unchanged, agent copies, command stubs) and writes nothing — exits 0. Both scripts auto-detect opencode first: if neither an `opencode` binary on PATH nor an existing config dir is found, install skips with a warning instead of writing into a dead config dir. Install also warns when the opencode agent tree has 100+ agent `.md` files, since opencode may silently ignore agents past that point.
 
-Uninstall with `bash uninstall.sh`. It removes the `commands/dev-team` symlink only when that symlink points at this clone's `commands/` directory, removes the generated `agents/dev-team` directory, and deletes the dev-team model pins in `opencode.json`. `bash uninstall.sh --dry-run` prints `would remove: <path>` / `not found: <path>` per target and removes nothing. An unknown flag on either script exits 64 and writes nothing. A default `bash install.sh` does not change existing model pins; `bash install.sh --reset` clears the dev-team pins.
+Uninstall with `bash uninstall.sh`. It removes the generated `~/.config/opencode/commands/dev-team` stub directory only when every entry in it is a stub `install.sh` generated (each carries a `dev-team:generated-stub` marker), removes the generated `agents/dev-team` directory, and deletes the dev-team model pins in `opencode.json`. `bash uninstall.sh --dry-run` prints `would remove: <path>` / `not found: <path>` per target and removes nothing. An unknown flag on either script exits 64 and writes nothing. A default `bash install.sh` does not change existing model pins; `bash install.sh --reset` clears the dev-team pins.
 
-These Surfaces have a `commands/<name>.md` file. After install they are `/dev-team/<name>`: adjust-agent, audit, bug-hunt, compact-transcript, council, craft-loop, debug, doctor, epic, handoff, memory, mode, recall, release-train, retro, setup, spec, status, tdd-gate, worktree.
-
-These Surfaces are skills only. They have no `commands/<name>.md` file, so install does not create a `/dev-team/<name>` command for them. Add this clone's `skills/` directory to `skills.paths` (the block below) and invoke the skill by the `name` in its `SKILL.md`: kickoff, orchestrate, brainstorm, backlog, release, ci-watch, refactor, review-and-commit, wrap-ticket.
+Every Surface is a skill (`skills/<name>/SKILL.md`), so `install.sh` creates a `/dev-team/<name>` command for each user-invocable one — the stub just invokes that skill with your arguments verbatim. Surfaces flagged `user-invocable: false` are internal: no stub is generated for them, and a re-install removes any stub left over from an earlier install. Add this clone's `skills/` directory to `skills.paths` (the block below) to load the skills themselves, including the internal ones.
 
 For skills, add your clone's `skills/` directory to `opencode.json` (skills are
 **not** symlinked by `install.sh` — they are loaded in place from the clone):
@@ -316,8 +314,8 @@ For skills, add your clone's `skills/` directory to `opencode.json` (skills are
 ```
 
 For teammates, add the plugin paths to `opencode.json`. Agents and commands resolve
-from the `install.sh` symlinks under `~/.config/opencode/`; skills still load from
-the clone's `skills/` directory:
+from the directories `install.sh` generates under `~/.config/opencode/`; skills still
+load from the clone's `skills/` directory:
 
 ```json
 {
@@ -332,7 +330,7 @@ Agents and commands need no extra keys: opencode auto-discovers the
 that `install.sh` populates. (`skills.paths` is a real `opencode.json` key;
 `agents.paths` / `commands.paths` are not.)
 
-Note: opencode command names are namespaced as `/dev-team/<command>` (e.g., `/dev-team/handoff` instead of `/handoff`) to avoid conflicts with other plugins and opencode's built-in commands.
+Note: opencode command names are namespaced as `/dev-team/<skill-name>` (e.g., `/dev-team/handoff` instead of `/handoff`) to avoid conflicts with other plugins and opencode's built-in commands.
 
 ## /council
 

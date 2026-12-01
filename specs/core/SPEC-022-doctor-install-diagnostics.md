@@ -4,15 +4,15 @@
 **Category**: core
 **Created**: 2026-07-03
 
-**Covers**: `commands/doctor.md`, `skills/doctor/doctor.sh`, `skills/doctor/SKILL.md`, `skills/doctor/test.sh`, `skills/doctor/checks/intercom.sh`
+**Covers**: `skills/doctor/SKILL.md` (user entry, CDT-708 merge), `skills/doctor/doctor.sh`, `skills/doctor/test.sh`, `skills/doctor/checks/intercom.sh`
 
 ---
 
 ## Overview
 
-A user-invocable `/doctor` command that diagnoses the install/config health of the plugin and its host project in one pass and prints a PASS/WARN/FAIL table with a concrete fix-it line per finding. The top support burden for plugin consumers is *silent misconfiguration*: version-pair drift (`plugin.json` ↔ `CHANGELOG.md`), a missing `sqlite3` or vec extension quietly degrading memory to `.md` fallback, hooks that were never wired (or wired with worktree-unsafe paths), absent optional deps (`jq`, `python3`, `gh`) invisibly disabling features, stale worktree locks, and plugin-cache resolution surprises. Today each of these is debugged by hand; `/doctor` makes them one command away.
+A user-invocable `/doctor` skill (`skills/doctor/SKILL.md`; CDT-708 retired the `commands/doctor.md` host) that diagnoses the install/config health of the plugin and its host project in one pass and prints a PASS/WARN/FAIL table with a concrete fix-it line per finding. The top support burden for plugin consumers is *silent misconfiguration*: version-pair drift (`plugin.json` ↔ `CHANGELOG.md`), a missing `sqlite3` or vec extension quietly degrading memory to `.md` fallback, hooks that were never wired (or wired with worktree-unsafe paths), absent optional deps (`jq`, `python3`, `gh`) invisibly disabling features, stale worktree locks, and plugin-cache resolution surprises. Today each of these is debugged by hand; `/doctor` makes them one command away.
 
-The command is **read-only by default** — it diagnoses and recommends, it never repairs or bootstraps. An explicit `--fix` mode applies only a narrow allowlist of provably-safe repairs (e.g. clearing a stale `distilling_lock`). Output is dual-mode: a human table, and `--json` with meaningful exit codes so the same battery can gate CI or a future `/release` preflight. The check battery is deterministic bash (no LLM, no network), so results are reproducible. Note: the Claude Code harness ships its own built-in `/doctor` (harness install health); the plugin command is namespaced (`dev-team:doctor`), covers plugin/project health only, and never attempts to shadow or replace the built-in.
+The skill is **read-only by default** — it diagnoses and recommends, it never repairs or bootstraps. An explicit `--fix` mode applies only a narrow allowlist of provably-safe repairs (e.g. clearing a stale `distilling_lock`). Output is dual-mode: a human table, and `--json` with meaningful exit codes so the same battery can gate CI or a future `/release` preflight. The check battery is deterministic bash (no LLM, no network), so results are reproducible. Note: the Claude Code harness ships its own built-in `/doctor` (harness install health); the plugin surface is namespaced (`dev-team:doctor`), covers plugin/project health only, and never attempts to shadow or replace the built-in.
 
 **Boundaries & related specs (conflict scan, 2026-07-03):**
 - **SPEC-005 (team bootstrap)** owns all state *creation* via sole entry `/setup`: `/setup team` (DB init, extension downloads, project-init scan, permission sync) and `/setup orchestration` (hooks, sandbox, AGENTS.md emission; protocol body in `skills/init-orchestration`). `/doctor` diagnoses and never bootstraps — when memory/DB/hook state is absent it RECOMMENDS `/setup team` or `/setup orchestration` in its fix-it line and creates nothing itself. There is no `/init-team` or `/init-orchestration` command. `/setup` is the entry.
@@ -54,7 +54,7 @@ The command is **read-only by default** — it diagnoses and recommends, it neve
   self-remediating FAIL; else 0. Bare (no `--gate`) exit contract remains M6 (any FAIL → 2).
   Cross-command: `--gate=orchestration` MUST NOT waive fixit "/setup team" and vice versa.
   Invalid/unknown `--gate` value MUST exit 64. `--skip-doctor` remains a caller concern (M6b).
-- **M7 — `--fix` is a narrow, enumerated allowlist.** `--fix` MUST apply only repairs from an allowlist enumerated in the command doc, where every entry is (i) idempotent, (ii) destructive only to derived or stale state, and (iii) announced (intent printed) before it runs, with confirmation required when stdin is a TTY. Initial allowlist: clear a stale `distilling_lock` (`distill-<epoch>-<pid>` older than 1800s, the same literal as `distill-lock.sh`; a fresh lock stays unless `--force`), remove a STALE-per-SPEC-016 `.wt-lock`, and sweep orphaned `*.tmp` files in `.claude/handoff/cache/`. `--only <id|group>` limits repairs to the owning check (`worktree.distill_lock`, `worktree.locks`, `handoff.tmp`). MUST NOT add transcript-sync (SPEC-036 M11 / M2h). MUST NOT rewrite the Model map (M2i / SPEC-037). MUST NOT add away, topics, spool, poller-stale, or slack repairs (M2k / CDT-532). Everything else stays a fix-it recommendation.
+- **M7 — `--fix` is a narrow, enumerated allowlist.** `--fix` MUST apply only repairs from an allowlist enumerated in the skill doc (`skills/doctor/SKILL.md`), where every entry is (i) idempotent, (ii) destructive only to derived or stale state, and (iii) announced (intent printed) before it runs, with confirmation required when stdin is a TTY. Initial allowlist: clear a stale `distilling_lock` (`distill-<epoch>-<pid>` older than 1800s, the same literal as `distill-lock.sh`; a fresh lock stays unless `--force`), remove a STALE-per-SPEC-016 `.wt-lock`, and sweep orphaned `*.tmp` files in `.claude/handoff/cache/`. `--only <id|group>` limits repairs to the owning check (`worktree.distill_lock`, `worktree.locks`, `handoff.tmp`). MUST NOT add transcript-sync (SPEC-036 M11 / M2h). MUST NOT rewrite the Model map (M2i / SPEC-037). MUST NOT add away, topics, spool, poller-stale, or slack repairs (M2k / CDT-532). Everything else stays a fix-it recommendation.
 - **M8 — MUST NOT repair beyond the allowlist or bootstrap anything.** `/doctor` (plugin surface **`dev-team:doctor`**) MUST NOT: create or initialize memory directories, DBs, or hooks; run or trigger schema migrations; download extensions; bump versions or edit `CHANGELOG.md`/manifests; write `.claude/settings.json` (hook-path repairs are a fix-it pointing at re-running `/setup orchestration`, which owns the rewrite rules); or shadow the Claude Code harness built-in `/doctor` (harness install health — distinct command). Bootstrap is SPEC-005's job in both modes, including `--fix`. Being used as a gate by callers does **not** grant doctor bootstrap rights.
 - **M9 — Single source of truth for expectations.** Expected states MUST be derived from their owning artifact, never from a second hand-maintained list inside `/doctor`: the expected hook set comes from `skills/init-orchestration` **templates** (template SoT per SPEC-002/SPEC-005; dual-copy live-hook gate retired — any remaining template-internal checks MUST NOT require tracked package live files); worktree staleness from SPEC-016's TTL rule (honoring `WT_LOCK_TTL_SECONDS`); plugin resolution by invoking `skills/plugin-dir.sh` as a subprocess (never a private re-implementation of its 3-tier algorithm); version rules from SPEC-002; transcript lag from `transcript-sync --check` stdout (SPEC-036 M11 — never a private freshness/cursor heuristic); Intercom layout from SPEC-038 (`INTERCOM_STATE_ROOT`, `state/away`, `topics.json`, spool) and FRESH `.wt-lock` from SPEC-016 (M2k — never a second state-root or lock-TTL heuristic). If a canonical set changes, `/doctor`'s expectation follows without editing `/doctor`.
 - **M10 — The doctor never crashes on the disease.** `/doctor` itself MUST require only `bash`, `git`, and coreutils. When a tool a check depends on is absent (`sqlite3`, `jq`, `python3`), the dependent check reports SKIP (or the documented degraded state, e.g. ".md fallback mode active") and the run continues to a full table and a valid exit code — a missing dependency MUST NOT abort the battery.
@@ -122,6 +122,7 @@ The command is **read-only by default** — it diagnoses and recommends, it neve
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): `/doctor` is now a user-invocable skill Surface — the overview and M7 name `skills/doctor/SKILL.md` as the command doc (the `commands/doctor.md` host is retired; the naming lock keeping plugin surface `dev-team:doctor` beside the harness built-in is unchanged, OQ-resolved CDV-191). The AC E slack-stub check follows the shipped `intercom.sh` retarget from `commands/setup.md` to `skills/setup/SKILL.md`. |
 | 2026-10-08 | CDT-532: **M2k** — Intercom/away surface (`intercom.away`, `intercom.topics`, `intercom.spool`, `intercom.poller_stale`, `intercom.slack`); WARN-never-FAIL; `--fix` unchanged. Test 19. `## Acceptance criteria` / `### CDT-532`. Status stays ACTIVE. |
 | 2026-10-02 | CDT-371 / CDT-391: Covers is a header line. `/init-team` and `/init-orchestration` are not commands. |
 | 2026-10-01 | WP 4-09 (`wp-4-09-debug-doctor`; CDT-407, CDT-279 `[08 F14]` `[08 F23]` `[08 X4]`, rv-w2-38). **M2b** host match is exact, `host:port`, or a DNS label boundary. **M2c″** nonexec is WARN. **M2g** `resolved_tier` includes `marketplace`. **M7** `--fix` clears a stale `distilling_lock` only, unless `--force`; `--only` limits each repair. Test 11 amended. Status stays ACTIVE. |
@@ -173,7 +174,7 @@ The command is **read-only by default** — it diagnoses and recommends, it neve
 - **E.** Check id `intercom.slack` (group `intercom`) reports the `/setup slack`
   stub posture (`Slack ships in v1.1/v2.`). PASS with stub detail. MUST NOT
   look for slack daemons, slack compose projects, or slack state files.
-  `commands/setup.md` absent or missing the stub sentence → WARN, never FAIL.
+  `skills/setup/SKILL.md` absent or missing the stub sentence → WARN, never FAIL.
   `--fix` MUST NOT write slack state.
   Verify: bash skills/doctor/test.sh
 - **F.** Default `/doctor` and `--json` remain read-only for A–E (M1): intercom
@@ -191,7 +192,7 @@ The command is **read-only by default** — it diagnoses and recommends, it neve
   Verify: bash skills/doctor/test.sh
 - **H.** [process] `bash tools/run-all-tests.sh` exits 0; skill-lint (SPEC-021),
   smoke (SPEC-030), and docs-drift pass. Release bump is patch (no new
-  `commands/*.md`). Never print the `bot_token` file body. Never commit
+  user-invocable Surface, SPEC-010 B). Never print the `bot_token` file body. Never commit
   `.claude/backlog` or `.claude/epics`.
 
 ## Cross-references

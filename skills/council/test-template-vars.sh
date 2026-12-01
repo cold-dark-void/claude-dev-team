@@ -15,7 +15,10 @@ trap 'rm -rf "$TMP"' EXIT
 write_tree() {  # <include-tool2: yes|no>
   local inc="$1"
   rm -rf "$TMP/tree"
-  mkdir -p "$TMP/tree/commands" "$TMP/tree/skills/council/prompts"
+  mkdir -p "$TMP/tree/skills/council/prompts"
+  : > "$TMP/tree/skills/council/phases-blind.md"
+  : > "$TMP/tree/skills/council/phases-4-5.md"
+  : > "$TMP/tree/skills/council/reference.md"
   cat > "$TMP/tree/skills/council/prompts/toy.md" <<'EOF'
 # toy
 
@@ -29,7 +32,7 @@ write_tree() {  # <include-tool2: yes|no>
 ## Output
 EOF
   if [ "$inc" = yes ]; then
-    cat > "$TMP/tree/commands/council.md" <<'EOF'
+    cat > "$TMP/tree/skills/council/phases-0-2.md" <<'EOF'
 prompt: skills/council/prompts/toy.md
   with substitutions:
     {{NAME}}
@@ -40,7 +43,7 @@ EOF
 | `toy.md` | `{{NAME}}`, `{{TOOL2}}` |
 EOF
   else
-    cat > "$TMP/tree/commands/council.md" <<'EOF'
+    cat > "$TMP/tree/skills/council/phases-0-2.md" <<'EOF'
 prompt: skills/council/prompts/toy.md
   with substitutions:
     {{NAME}}
@@ -129,8 +132,9 @@ fi
 # gate the new key passed is enforced, not vacuous.
 write_tree yes
 TREE="$TMP/rt"
-mkdir -p "$TREE/commands" "$TREE/skills/council/prompts" "$TREE/skills/council/templates"
-cp "$TMP/tree/commands/council.md" "$TREE/commands/council.md"
+mkdir -p "$TREE/skills/council/prompts" "$TREE/skills/council/templates"
+for sib in phases-blind phases-4-5 reference; do : > "$TREE/skills/council/$sib.md"; done
+cp "$TMP/tree/skills/council/phases-0-2.md" "$TREE/skills/council/phases-0-2.md"
 cp "$TMP/tree/skills/council/SKILL.md" "$TREE/skills/council/SKILL.md"
 cp "$TMP/tree/skills/council/prompts/toy.md" "$TREE/skills/council/prompts/toy.md"
 cat > "$TREE/skills/council/engine.sh" <<'EOF'

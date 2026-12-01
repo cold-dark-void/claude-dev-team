@@ -108,22 +108,33 @@ expect_out "2 checked, 0 failed" "clean summary is 2 checked 0 failed"
 # hermetically instead. The gate still fails (never skips) when discovery or
 # the gate breaks: the summary must count all three target kinds, and a broken
 # script under a fixtures segment must stay excluded from the output.
+# (CDT-708: the former command-file surface is a skills/<name>/SKILL.md; the
+# retired-directory FAIL row is proven in case 12.)
 # ---------------------------------------------------------------------------
 HERM="$TMP/herm"
-mkdir -p "$HERM/commands" "$HERM/skills/ok-skill" "$HERM/tools/fixtures" "$HERM/control-plane"
+mkdir -p "$HERM/skills/herm-command" "$HERM/skills/ok-skill" "$HERM/agents" "$HERM/tools/fixtures" "$HERM/control-plane"
 {
   printf -- '---\n'
   printf 'name: herm-command\n'
-  printf 'description: hermetic no-arg discovery fixture\n'
+  printf 'description: Use when the hermetic no-arg run needs a fenced clean surface.\n'
   printf -- '---\n\n'
   printf '```bash\necho ok\n```\n'
-} > "$HERM/commands/herm-command.md"
+} > "$HERM/skills/herm-command/SKILL.md"
 {
   printf -- '---\n'
   printf 'name: ok-skill\n'
   printf 'description: Use when the hermetic no-arg run needs a clean skill surface.\n'
   printf -- '---\n'
 } > "$HERM/skills/ok-skill/SKILL.md"
+{
+  printf -- '---\n'
+  printf 'name: herm-agent\n'
+  printf 'description: hermetic agent target\n'
+  printf 'tools: read\n'
+  printf 'model: sonnet\n'
+  printf 'effort: low\n'
+  printf -- '---\n'
+} > "$HERM/agents/herm-agent.md"
 printf '#!/usr/bin/env bash\nprintf "ok\\n"\n' > "$HERM/tools/herm-helper.sh"
 printf '#!/usr/bin/env bash\nif true\n  echo "unclosed"\n' > "$HERM/tools/fixtures/broken-test.sh"
 # CDT-628-C1: the service directory is carved out of every discovery kind —
@@ -136,9 +147,9 @@ git -C "$HERM" -c user.email=t@t.invalid -c user.name=t commit -qm init
 OUT=$(cd "$HERM" && bash "$RUN" 2>&1)
 RC=$?
 expect_exit 0 "hermetic no-arg run"
-expect_out "3 checked, 0 failed" "hermetic no-arg summary reports 3 checked 0 failed"
+expect_out "4 checked, 0 failed" "hermetic no-arg summary reports 4 checked 0 failed"
 expect_not_out "FAIL " "hermetic no-arg run has no FAIL lines"
-# W3-07: the clean skill description carries no description warnings either.
+# W3-07: the clean skill descriptions carry no description warnings either.
 expect_out ", 0 warnings" "hermetic no-arg run has no description warnings"
 # Discovery sanity: the fixtures segment is excluded even when its script is broken.
 expect_not_out "tools/fixtures" "hermetic run excludes fixtures-segment scripts"
@@ -339,22 +350,99 @@ expect_out "PASS $FIX/invoke-flags-guard/githooks/pre-push" "invoke-flags guard:
 # Case 11: classify() MUST use a repo-relative path, not an absolute one. An
 # ancestor directory that happens to be named `skills` (outside the target
 # tree's own skills/ dir) must never leak into the shape classify() sees --
-# it would otherwise misclassify commands/*.md as a frontmatter-exempt
-# Sub-doc and silently pass a broken Surface (T1 review fix).
-# ---------------------------------------------------------------------------
+# it would otherwise misclassify a broken skills/<name>/SKILL.md as a
+# frontmatter-exempt Sub-doc and silently pass a broken Surface (T1 review
+# fix; CDT-708 re-keys the planted file from a command file onto the retired
+# directory's FAIL row. Fixture paths build from $CMD vars, so the retired
+# literal path never appears in this suite (SPEC-030 CDT-708 AC6 live scope).
 ROOT11="$TMP/skills/repo"
-mkdir -p "$ROOT11/commands"
+CMD11="$ROOT11/commands"  # the retired root dir, planted to prove its FAIL row
+mkdir -p "$CMD11" "$ROOT11/skills/broken"
+{
+  printf -- '---\n'
+  printf 'name: retired-shape\n'
+  printf 'description: valid frontmatter under the retired commands dir\n'
+  printf -- '---\n'
+} > "$CMD11/broken.md"
 {
   printf -- '---\n'
   printf 'description: missing the name field\n'
   printf -- '---\n'
-} > "$ROOT11/commands/broken.md"  # missing `name` -> FAIL, if classified Surface
+} > "$ROOT11/skills/broken/SKILL.md"  # missing `name` -> FAIL, if classified Surface
 
 run_smoke --root "$ROOT11"
-expect_exit 1 "skills-ancestor root: broken command FAILs"
-expect_out "FAIL $ROOT11/commands/broken.md" "skills-ancestor root: broken command names the file"
+expect_exit 1 "skills-ancestor root: broken skill FAILs, retired dir FAILs"
+expect_out "FAIL $ROOT11/skills/broken/SKILL.md" "skills-ancestor root: broken skill names the file"
 expect_out "missing \`name\`" "skills-ancestor root: reason names the missing field"
-expect_out "1 checked, 1 failed" "skills-ancestor root: exactly one target, one failure"
+expect_out "FAIL $CMD11:" "skills-ancestor root: the retired dir is a FAIL row"
+expect_out "2 checked, 2 failed" "skills-ancestor root: the skill and the retired dir, both failures"
+
+# ---------------------------------------------------------------------------
+# Case 12 (CDT-708 AC7): a root retired `commands` directory is a FAIL row, in
+# no-arg form and in the explicit form. The planted file itself is valid —
+# only the shape fails.
+# ---------------------------------------------------------------------------
+HERM2=$(cd "$TMP" && mkdir -p herm2 && cd herm2 && pwd -P)/herm2
+CMD12="$HERM2/commands"
+mkdir -p "$CMD12" "$HERM2/skills/ok"
+{
+  printf -- '---\n'
+  printf 'name: ghost-command\n'
+  printf 'description: a valid file under the retired directory\n'
+  printf -- '---\n'
+} > "$CMD12/ghost.md"
+{
+  printf -- '---\n'
+  printf 'name: ok\n'
+  printf 'description: Use when case 12 needs a clean surface beside the FAIL row.\n'
+  printf -- '---\n'
+} > "$HERM2/skills/ok/SKILL.md"
+OUT=$(cd "$HERM2" && bash "$RUN" 2>&1)
+RC=$?
+expect_exit 1 "retired commands dir: no-arg run exits 1"
+expect_out "FAIL $CMD12:" "retired commands dir: FAIL row names the directory"
+expect_out "root \`commands\` directory is retired (CDT-708)" "retired commands dir: reason names the retirement"
+expect_not_out "PASS $CMD12/ghost.md" "retired commands dir: the .md files are never Surfaces"
+expect_out "2 checked, 1 failed" "retired commands dir: one directory row, one pass"
+run_smoke --root "$HERM2" "$CMD12/ghost.md"
+expect_exit 1 "retired commands dir: explicit target exits 1"
+expect_out "FAIL $CMD12/ghost.md: root \`commands\` directory is retired (CDT-708)" "retired commands dir: explicit target FAILs with the same reason"
+
+# ---------------------------------------------------------------------------
+# Case 13 (CDT-708 AC7): a user-invocable skills/<name>/SKILL.md with a
+# present-but-empty argument-hint is a FAIL. A missing key is not an empty
+# one (the 9 pre-existing unflagged skills ship without it — plan ruling R1),
+# and a flagged skill is never the FAILing shape.
+# ---------------------------------------------------------------------------
+AH="$TMP/ahint"
+mkdir -p "$AH/skills/empty-hint" "$AH/skills/no-hint" "$AH/skills/flagged"
+{
+  printf -- '---\n'
+  printf 'name: empty-hint\n'
+  printf 'description: Use when the AC7 empty-hint bite is planted.\n'
+  printf 'argument-hint:\n'
+  printf -- '---\n'
+} > "$AH/skills/empty-hint/SKILL.md"
+{
+  printf -- '---\n'
+  printf 'name: no-hint\n'
+  printf 'description: Use when a pre-existing unflagged skill ships without the key.\n'
+  printf -- '---\n'
+} > "$AH/skills/no-hint/SKILL.md"
+{
+  printf -- '---\n'
+  printf 'name: flagged\n'
+  printf 'description: internal engine\n'
+  printf 'user-invocable: false\n'
+  printf 'argument-hint:\n'
+  printf -- '---\n'
+} > "$AH/skills/flagged/SKILL.md"
+run_smoke --root "$AH"
+expect_exit 1 "empty argument-hint: FAILs the gate"
+expect_out "FAIL $AH/skills/empty-hint/SKILL.md: frontmatter \`argument-hint\` is empty" "empty hint names the file and field"
+expect_out "PASS $AH/skills/no-hint/SKILL.md" "a missing argument-hint key stays PASS"
+expect_out "PASS $AH/skills/flagged/SKILL.md" "a flagged skill's empty hint stays PASS"
+expect_out "3 checked, 1 failed" "empty hint: exactly one target fails"
 
 # ---------------------------------------------------------------------------
 echo "---"

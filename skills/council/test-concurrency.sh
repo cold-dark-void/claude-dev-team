@@ -20,7 +20,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ENGINE="$ROOT/skills/council/engine.sh"
 PREFLIGHT="$ROOT/skills/council/engine-preflight.sh"
 FINALIZE="$ROOT/skills/council/engine-finalize.sh"
-CMD="$ROOT/commands/council.md"
+CMD="$ROOT/skills/council/SKILL.md"
 SKILL="$ROOT/skills/council/SKILL.md"
 TPL_V="$ROOT/skills/council/templates/report-verdict.md"
 TPL_F="$ROOT/skills/council/templates/report-finding.md"
@@ -336,28 +336,29 @@ grep_file "the plan-file form reads plan.concurrency only" 'plan.concurrency' "$
 ngrep_code "waves-lib.sh does not read COUNCIL_CONCURRENCY in code" 'COUNCIL_CONCURRENCY' "$WAVES_LIB"
 ngrep_code "waves-lib.sh does not call resolve-model.sh in code" 'resolve-model.sh' "$WAVES_LIB"
 grep_file "waves-lib.sh sizes a wave from plan.concurrency" '.concurrency' "$WAVES_LIB"
-# The Phase 1.5 emitter fence (commands/council.md) is prose + one bash fence: it
-# passes the plan path, never a cap layer. Bind the scan to that section only —
-# council.md names the env layer legitimately at its flag surface (Step 0.5).
+# The Phase 1.5 emitter fence (skills/council/phases-0-2.md) is prose + one bash
+# fence: it passes the plan path, never a cap layer. Bind the scan to that
+# section only — the Surface names the env layer legitimately at its flag
+# surface (Step 0.5).
 P15="$TMP/phase15.md"
-awk '/^### Phase 1\.5 — Wave-plan emission/{p=1} p && /^### Phase 2 —/{exit} p' "$CMD" > "$P15"
+awk '/^### Phase 1\.5 — Wave-plan emission/{p=1} p && /^### Phase 2 —/{exit} p' "$ROOT/skills/council/phases-0-2.md" > "$P15"
 if [ -s "$P15" ]; then
   ok "the § Phase 1.5 emitter fence extracts"
 else
-  bad "the § Phase 1.5 emitter fence could not be extracted from council.md"
+  bad "the § Phase 1.5 emitter fence could not be extracted from phases-0-2.md"
 fi
 ngrep_file "the emitter fence names no env cap layer" 'COUNCIL_CONCURRENCY' "$P15"
 grep_file "the emitter fence reads the plan path, not a cap value" '--plan-file "$PLAN_FILE"' "$P15"
-want "council.md names --concurrency at least 4 times" "yes" \
+want "SKILL.md names --concurrency at least 4 times" "yes" \
   "$([ "$(grep -c -- '--concurrency' "$CMD")" -ge 4 ] && echo yes || echo no)"
-grep_file "council.md usage lists the cap" '[--concurrency N]' "$CMD"
-grep_file "council.md argument-hint lists the cap" '[--concurrency N]' "$CMD"
+grep_file "SKILL.md usage lists the cap" '[--concurrency N]' "$CMD"
+grep_file "SKILL.md argument-hint lists the cap" '[--concurrency N]' "$CMD"
 grep_file "engine usage lists the cap" '[--concurrency N]' "$ROOT/skills/council/engine-util.sh"
 grep_file "SKILL.md records queueing as non-degradation" 'Queueing is not a spawn failure' "$SKILL"
 if [ -e "$STATE/index.json" ]; then bad "test polluted the shared state dir"; else ok "no index row written by these runs"; fi
 
 # ---- 9. The /council § 0.5.1 fence behaves ----------------------------------
-# Extract the fence from commands/council.md and run it. Claude Code substitutes
+# Extract the fence from SKILL.md and run it. Claude Code substitutes
 # $ARGUMENTS textually, so this harness performs the same substitution.
 # CLAUDE_PLUGIN_ROOT forces plugin-dir.sh at this tree — the fence resolves
 # resolve-concurrency.sh through it.
@@ -366,12 +367,14 @@ RUNF="$TMP/conc-fence-run.sh"
 awk '/^### 0\.5\.1/,/^An absent flag leaves/' "$CMD" \
   | awk '/^```bash$/{f=1;next} /^```$/{if(f)exit} f' > "$FENCE"
 if [ ! -s "$FENCE" ]; then
-  bad "the § 0.5.1 bash fence could not be extracted from council.md"
+  bad "the § 0.5.1 bash fence could not be extracted from SKILL.md"
 else
   FENCE_RC=0
   FENCE_OUT=""
   run_fence() {  # run_fence <args-string>
-    awk -v a="$1" '{ if ($0 == "$ARGUMENTS") print a; else print }' "$FENCE" > "$RUNF"
+    # CDT-708 pattern (a): the skill fence carries the <user-arguments>
+    # placeholder line; the harness performs the model's textual fill.
+    awk -v a="$1" '{ if ($0 == "<user-arguments>") print a; else print }' "$FENCE" > "$RUNF"
     FENCE_OUT=$( cd "$REPO" && env -u COUNCIL_CONCURRENCY CLAUDE_PLUGIN_ROOT="$ROOT" bash "$RUNF" 2>&1 )
     FENCE_RC=$?
   }
@@ -500,14 +503,14 @@ want "invocation-contract.md cites the fence" "yes" \
   "$([ "$(cite_n "$ROOT/skills/council/invocation-contract.md")" -ge 1 ] && echo yes || echo no)"
 want "SKILL.md cites the fence" "yes" \
   "$([ "$(cite_n "$SKILL")" -ge 1 ] && echo yes || echo no)"
-want "council.md cites the fence at every fleet step (≥ 6)" "yes" \
-  "$([ "$(cite_n "$CMD")" -ge 6 ] && echo yes || echo no)"
+want "the council body cites the fence at every fleet step (≥ 6)" "yes" \
+  "$([ "$(cat "$ROOT/skills/council/phases-0-2.md" "$ROOT/skills/council/phases-4-5.md" "$ROOT/skills/council/phases-blind.md" | grep -cF -- "$FENCE_PATH")" -ge 6 ] && echo yes || echo no)"
 
 # Only the fence file may carry the sentence in the plugin's markdown surface
-# (commands/, skills/). Test suites pin it as an expected-value string; that is
+# (skills/). Test suites pin it as an expected-value string; that is
 # an assertion, not a second fence.
 RETIPEDED=$(grep -rlF --include='*.md' -- 'Spawn contract: at most' \
-  "$ROOT/skills" "$ROOT/commands" 2>/dev/null \
+  "$ROOT/skills" 2>/dev/null \
   | grep -vF -- "$FENCE_PATH" || true)
 want "no markdown site retypes the sentence" "" "$RETIPEDED"
 
@@ -562,18 +565,18 @@ want "N×X note in exactly 7 docs files" "7" "$NX_N"
 # unset rule (the AC11 gate text is present when capped, absent when unbounded);
 # a prose-enforced fence keeps the contract line and reads no wave plan at all.
 CAP_FENCES=()
-for cf in commands/council.md skills/council/phases-0-2.md skills/council/phases-blind.md \
+for cf in skills/council/SKILL.md skills/council/phases-0-2.md skills/council/phases-blind.md \
           skills/council/phases-4-5.md skills/bug-hunt/s1-discover.md \
           skills/bug-hunt/s2-refute.md skills/fix-ticket/SKILL.md \
           skills/autopilot/ship-gate-council.md; do
   CAP_FENCES+=("$ROOT/$cf")
 done
 AUDIT=$(cap_audit "${CAP_FENCES[@]}")
-want "AC14: the audit reads every cap fence in the fleet surface" "16" \
+want "AC14: the audit reads every cap fence in the fleet surface" "10" \
   "$(printf '%s\n' "$AUDIT" | wc -l | tr -d ' ')"
-want "AC11: exactly 4 fleet fences state wave-plan enforcement" "4" \
+want "AC11: the fleet fences state wave-plan enforcement (Phase 2 + Phase 2.5)" "2" \
   "$(printf '%s\n' "$AUDIT" | awk '$2=="wave-plan"' | wc -l | tr -d ' ')"
-want "AC11: those fences live in the Phase 2 + Phase 2.5 homes (3 files)" "3" \
+want "AC11: those fences live in the Phase 2 + Phase 2.5 homes (2 files)" "2" \
   "$(printf '%s\n' "$AUDIT" | awk '$2=="wave-plan"{print $1}' | sort -u | wc -l | tr -d ' ')"
 BADWAVE=$(printf '%s\n' "$AUDIT" \
   | awk '$2=="wave-plan" && ($3!="reads-waves" || $4!="states-unset" || $5!="cites-fence"){print $1}')

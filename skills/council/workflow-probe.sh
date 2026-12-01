@@ -9,7 +9,7 @@
 #   - COUNCIL_WORKFLOW_FORCE_FALLBACK=1 always fails the probe (test harness)
 #   - Otherwise succeed; orchestrator still catches dispatch errors and falls back
 #
-# Stderr one-liner on fail is printed by the caller (commands/council.md), not here.
+# Stderr one-liner on fail is printed by the caller (skills/council/SKILL.md), not here.
 
 set -euo pipefail
 

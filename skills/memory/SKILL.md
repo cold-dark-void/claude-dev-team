@@ -2,7 +2,6 @@
 name: memory
 description: Unified memory surface — config, distill, export, search, stats, validate
 argument-hint: "<config|distill|export|search|stats|validate> [args...]"
-agent: build
 ---
 
 # /memory

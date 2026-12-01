@@ -6,7 +6,7 @@ Single source; included byte-identical into the four alignment consumers via
 drift-gated at /release. Cite SPEC-008 (the alignment contract).
 
 Included into (consumers):
-- commands/spec.md (check Phase 2, validate, and update code-impact grep)
+- skills/spec/SKILL.md (check Phase 2, validate, and update code-impact grep)
 - skills/spec-tooling/SKILL.md (reflect Phase 1c inventory + Phase 4 alignment grep)
 NOTE: /spec generate is NOT a consumer — its generation-scope
 scan is a distinct exclusion (it skips skills/ + commands/); it cites SPEC-008 but

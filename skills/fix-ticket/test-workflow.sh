@@ -164,7 +164,7 @@ fi
 
 # Static doc-surface asserts: flag named, helper/fence cited by path, nothing retyped.
 FT_SKILL_MD="$ROOT/skills/fix-ticket/SKILL.md"
-DBG_CMD="$ROOT/commands/debug.md"
+DBG_CMD="$ROOT/skills/debug/SKILL.md"
 DBG_SKILL="$ROOT/skills/debug/SKILL.md"
 TPL="$ROOT/skills/fix-ticket/templates/report.md"
 for f in "$DBG_CMD" "$DBG_SKILL" "$FT_SKILL_MD"; do

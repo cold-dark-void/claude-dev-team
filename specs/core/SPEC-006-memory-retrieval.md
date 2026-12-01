@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-03-22
 
-**Covers**: `skills/memory-recall/SKILL.md` (agent-internal protocol; live again after CDT-46-C3 over-stub), `/memory search` (`commands/memory.md` skill-delegates search to memory-recall), `commands/recall.md`
+**Covers**: `skills/memory-recall/SKILL.md` (agent-internal protocol; live again after CDT-46-C3 over-stub), `/memory search` (`skills/memory/SKILL.md` skill-delegates search to memory-recall), `skills/recall/SKILL.md`
 
 ## Overview
 
@@ -99,6 +99,7 @@ The query layer for agent memories. Provides three search strategies (semantic v
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers path keys re-keyed to `skills/memory/SKILL.md` / `skills/recall/SKILL.md` (CDT-708). |
 | 2026-10-01 | WP 3-07: session load returns non-archived tier-0 beside tier 1 and 2 (`memdb.sh load-session`). Vec tables use `distance_metric=cosine`. |
 | 2026-10-01 | WP 2-03: SPEC-006/T1 names the keyword-literal assertion in `skills/memory-recall/test-fences.sh`. |
 | 2026-09-30 | WP 1-13 (`wp-1-13-setup-team-lembed`; CDT-262 `[07 F-1]`): the MUST "pass file path to GGUF model for lembed (not model name)" is reversed. sqlite-lembed takes a registered model name, so the Step 4 lembed block registers the GGUF (`INSERT INTO temp.lembed_models(name, model) SELECT 'mini', lembed_model_from_file(…)`) on its own connection, after the `.load` lines, and calls `lembed('mini', <query>)`. `skills/memory-recall/test-fences.sh` asserts the order and the name. SPEC-004 owns the name and the statement. Step 4 sources `embed-common.sh` through `plugin-dir.sh` and has no typed copy; when the file does not resolve, it uses keyword search. Status stays ACTIVE. |

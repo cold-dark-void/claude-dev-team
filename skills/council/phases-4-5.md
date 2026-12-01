@@ -48,7 +48,119 @@ line.
 **Downstream:** specialist bundles merge into the Phase 2 set before Phase 2.5
 (and Phase 4/5). Empty pull is normal — not an error.
 
-*Traceability:* SPEC-013 Phase 3; `commands/council.md` Phase 3 dispatch.
+*Traceability:* SPEC-013 Phase 3; the Phase 3 dispatch driver in this file.
+
+### Phase 3 — Domain Specialist (CDV-209; before Phase 2.5) *(dispatch driver)*
+
+Conditional pull of one team agent (`devops` / `ds` / `qa` / `pm`) as an
+**additional blind investigator** when a claim's topic confidently matches.
+Plan fields: `phases.3_domain_specialist` (`deferred: false`,
+`confidence_threshold: 0.75`, `max_specialists_per_run: 1`,
+`classifier_prompt`, `specialist_prompt`).
+
+**Skip entirely (no classify, no spawn) when:**
+- `plan.phases.3_domain_specialist.skipped == true` — set by the engine for
+  diff-mode / `finding[]` (the flavor investigators already cover specialist
+  axes) and for `council_tier: light`, OR
+- `plan.output_shape == "finding[]"`
+
+Record runtime reason for `--why`: `skipped (<plan reason>)` — i.e.
+`skipped (diff-mode)` or `skipped (council_tier: light)`.
+
+**Otherwise — classify every claim:**
+
+For each claim from Phase 1, spawn a cheap classifier Task (parallel OK):
+
+```
+description: "Classify claim topic for domain specialist"
+subagent_type: "dev-team:council-scribe"   # tool-less; tools: ""
+model: sonnet                              # P2 pin (SPEC-042 M2)
+prompt: skills/council/prompts/topic-classifier.md
+  with substitutions:
+    {{CLAIM_TEXT}}  ← claim.claim (verbatim)
+    {{DATA_NONCE}}  ← skills/lib/prompt-frame.sh nonce; prompt-frame.sh strip CLAIM_TEXT first
+```
+
+Pass nothing else — no prior narrative, no other claims, no evidence bundles.
+Classifier returns JSON:
+`{topic, confidence, agent}` with `agent ∈ {devops,ds,qa,pm,null}`.
+
+**Eligibility (orchestrator-enforced):**
+1. Reject malformed / missing JSON → treat that claim as no-match.
+2. Require `agent != null` AND `confidence >= plan.phases.3_domain_specialist.confidence_threshold`
+   (default **0.75**). Below threshold → skip (never invent a specialist).
+3. Cap **1 specialist per run** (`max_specialists_per_run: 1`): if multiple
+   claims qualify, pick the **highest confidence**; ties keep Phase-1 claim
+   order. Do not spawn a second agent even if topics differ.
+
+Topic map (SPEC-013):
+
+| Topic signal | Agent |
+|---|---|
+| deploy / infra / CI / Docker / K8s / rollout | `devops` |
+| metrics / stats / ML / data-pipeline / a-b | `ds` |
+| test / coverage / regression / fixture | `qa` |
+| product / requirements / scope / user-story | `pm` |
+
+If no claim qualifies → record `phase3_specialist_reason =
+"skipped (no confident match)"` and pass Phase 2 bundles unchanged to Phase 2.5.
+
+**When one claim qualifies — spawn the specialist:**
+
+P1 pin: run the canonical fence `skills/model-map/spawn-fence.md` with
+`agent=<agent>` for the winning agent (one fence for this role — resolve the
+agent actually spawned). Non-empty stdout → that `model`; empty → that agent's
+SPEC-003 § Tier-default alias (`devops`/`qa` → `sonnet`, `ds`/`pm` → `opus`).
+NEVER `""`, NEVER omit. Host-reject: retry once with that Tier alias as the
+sibling alias; warn `model-map: host rejected model '<string>' for <agent>;
+retrying with sibling alias '<alias>'`.
+
+```
+description: "Domain specialist investigation (<agent>) for claim <claim-id>"
+subagent_type: "dev-team:<agent>"   # e.g. dev-team:devops — NOT general-purpose
+model: <MODEL>                     # P1 pin: fence stdout; empty → Tier alias (`devops`/`qa` → sonnet, `ds`/`pm` → opus)
+prompt: skills/council/prompts/investigator.md
+  with substitutions:
+    {{CLAIM_TEXT}}      ← winning claim.claim (verbatim)
+    {{SOURCE_LOCATOR}}  ← winning claim.source_locator
+    {{RAW_ARTIFACTS}}   ← same raw artifacts as Phase 2 for that claim
+    {{FLAVOR_DELTA}}    ← domain-specialist delta (below), NOT a flavor file
+    {{CACHE_DIR}}       ← plan.cache_dir (same per-run cache as Phase 2)
+    {{TOOL_BUDGET}}     ← claim.tool_budget, else 5
+    {{VERIFY_COMMAND}}  ← claim.verify, else empty
+```
+
+`{{FLAVOR_DELTA}}` body (paste verbatim; substitute `<agent>` / `<topic>`):
+
+```
+DOMAIN SPECIALIST LENS (<agent>, topic=<topic>)
+You are the project's <agent> agent acting as a council investigator for this
+domain. Use domain judgment to pick the cheapest falsifying tool calls.
+You remain BLIND: raw artifacts + claim only. Do NOT load prior council
+reports, prior verdicts, or assistant narrative. Do NOT write files.
+Return the same evidence-bundle schema as any investigator.
+```
+
+**Blindness + tools:** same as Phase 2 — read-only tools only; no prior
+council reports; evidence-or-silence. Team-agent tool allowlists may be
+broader than investigator flavors — the prompt still forbids Write/Edit and
+mutating Bash; strike violations at bundle validation.
+
+**Collect:** merge specialist evidence bundles into the Phase 2 set for the
+winning claim (tag `investigator: "specialist:<agent>"` for audit). Pass the
+full set to Phase 2.5 (specialist counts toward the ≥3-investigator bar).
+
+**Spawn failure:** if classifier or specialist spawn fails → skip Phase 3
+pull; keep Phase 2 bundles; set `degraded=true` only if specialist was
+required mid-flight and self-verify cannot recover a bundle. Protocol:
+`skills/council/SKILL.md` § Spawn-failure degradation.
+
+**`--why` runtime string** (overwrite preflight stub when printing Step 5):
+- pulled: `"<agent> (topic=<topic> conf=<confidence>)"` e.g. `devops (topic=deploy conf=0.91)`
+- no match: `"skipped (no confident match)"`
+- diff-mode: `"skipped (diff-mode)"`
+- light tier: `"skipped (council_tier: light)"`
+- classifier error / all rejected: `"skipped (classifier unusable)"`
 
 ### Phase 4 — Prosecution & Defense
 
@@ -107,6 +219,89 @@ synthesizes, stubs, or empty-strings a brief the run did not produce.
 The single role-parameterized prompt template `prompts/phase4-brief.md`
 encodes these constraints; the engine spawns it twice (as Prosecutor and as
 Devil's Advocate).
+
+### Phase 4 — Prosecution and Defense *(dispatch driver)*
+
+Run **iff** `plan.phases.4_prosecution_defense.skipped` is absent/false. The
+engine sets `{skipped: true, reason: <why>}` on two independent conditions:
+`finding[]`-shape (diff-mode — specialist findings route straight to the
+Judge; see `skills/review-and-commit/SKILL.md`) and `council_tier: light`
+When skipped, produce **no** brief — Phase 5 and the report record
+the absence (below); never write one from the bundles to fill the gap. That
+substitution is reserved for a *spawn failure* in a run where Phase 4 was
+supposed to run.
+
+Otherwise spawn exactly one Prosecutor and one Devil's Advocate in parallel.
+Both are tool-less `dev-team:council-scribe` briefs and carry the P2 pin
+`model: sonnet` (SPEC-042 M2 — literal pin, no resolver call, no map key;
+maintainer ruling 2026-11-18).
+
+**Phase-4 model knob — consumer clause (SPEC-042 M5 / SPEC-033 M14(m)).** The
+`model: sonnet` pin at both dispatches below is the **default**, not a constant.
+If `COUNCIL_PHASE4_MODEL` is set and ∈ {sonnet, opus}, use that value for both
+briefs — the same value at both dispatch sites, resolved once before the wave.
+The M14 gate recipe (`skills/autopilot/ship-gate-council.md` §3b) is the **only
+writer** of that variable; this stage only reads it. Any other value is ignored
+with one stderr warning and the `sonnet` default (SPEC-042 M5 owns the grammar;
+the recipe implements it — do not re-validate it here). A direct `/council` run
+outside that recipe never sets the variable, so its Phase-4 pin stays `sonnet`.
+The knob is the sanctioned escalation path; it does not relax the SPEC-042 M2
+grammar — `opus` and `sonnet` are the only two values it can carry.
+
+```
+# Phase-4 model pin (SPEC-042 M2 P2 default; SPEC-042 M5 knob consumer):
+# if COUNCIL_PHASE4_MODEL is set and in {sonnet, opus}, pass that value to both
+# briefs below. The M14 gate recipe (skills/autopilot/ship-gate-council.md §3b)
+# is the only writer; any other value is ignored with one stderr warning and the
+# sonnet default.
+Prosecutor:
+  description: "Prosecute claims against evidence"
+  subagent_type: "dev-team:council-scribe"   # tool-less; tools: ""
+  model: sonnet                              # P2 pin (SPEC-042 M2) default; COUNCIL_PHASE4_MODEL consumer (SPEC-042 M5)
+  prompt: skills/council/prompts/phase4-brief.md
+    with substitutions:
+      {{ROLE}}             ← "Prosecutor"
+      {{ROLE_BIAS}}        ← "You prosecute. Your default prior is the claim is
+                             FALSE until the bundles overwhelmingly prove
+                             otherwise. Be brutal: strike anything vague,
+                             paraphrased, or that merely 'sounds right'. Demand
+                             receipts."
+      {{EVIDENCE_FIELD}}   ← "evidence_against"
+      {{EVIDENCE_BUNDLES}} ← Borda-ranked evidence bundles from Phase 2.5
+                             (or Phase 2 if Phase 2.5 was bypassed) — raw,
+                             no narrative
+      {{FLAVOR_DELTA}}     ← contents of skills/council/flavors/jaded-senior.md body
+
+Devil's Advocate:
+  description: "Defend claims with evidence"
+  subagent_type: "dev-team:council-scribe"   # tool-less; tools: ""
+  model: sonnet                              # P2 pin (SPEC-042 M2) default; COUNCIL_PHASE4_MODEL consumer (SPEC-042 M5)
+  prompt: skills/council/prompts/phase4-brief.md
+    with substitutions:
+      {{ROLE}}             ← "Devil's Advocate"
+      {{ROLE_BIAS}}        ← "You defend, to prevent prosecutor monoculture.
+                             Your bias is FOR the claim: look for any defensible
+                             reading of the bundles that supports it, leaning
+                             VERIFIED or PARTIALLY_VERIFIED. But concede when the
+                             bundles truly contradict the claim — a dishonest
+                             advocate is worse than no advocate."
+      {{EVIDENCE_FIELD}}   ← "evidence_for"
+      {{EVIDENCE_BUNDLES}} ← Borda-ranked evidence bundles from Phase 2.5
+                             (or Phase 2 if Phase 2.5 was bypassed) — raw,
+                             no narrative
+      {{FLAVOR_DELTA}}     ← contents of skills/council/flavors/yolo-ic.md body
+```
+
+Both roles receive evidence bundles only — not the original claims, not each
+other's output, not prior narrative. They are BLIND to the original claim
+list and reconstruct the claims under audit from the `claim_id` carried inside
+each bundle.
+
+Collect: prosecutor brief, advocate brief.
+
+**Spawn failure:** if prosecutor and/or advocate spawn fails → orchestrator
+writes the missing brief(s) from evidence bundles with tools; set
+`degraded=true`. Protocol: `skills/council/SKILL.md` § Spawn-failure degradation.
 
 ### Phase 5 — Judgment
 
@@ -271,3 +466,100 @@ with a severity outside the three-term set MUST be struck. (SPEC-013 § Council 
 The Judge reasoning is documented in `agents/council-judge.md` and the
 `prompts/judge.md` template. This SKILL only documents what the engine
 passes to and expects from the Judge — not how it decides.
+
+**Dispatch driver (Task path) — Phase 5.**
+
+### Phase 5 — Judgment *(dispatch driver)*
+
+Spawn the council judge via the Task tool using the agent definition at
+`agents/council-judge.md`. That file declares `tools: ""` — the empty tool
+allowlist is structurally enforced; the judge cannot call any tool. Mapping
+its model MUST NOT add tools. Same fence for later `council-judge` spawns
+of this agent.
+
+Before spawning @council-judge:
+<!-- include: skills/model-map/spawn-fence.md agent=council-judge -->
+```bash
+# lint-ok: C3 — marketplace */ for-loop + -f guarded (SPEC-021 Q2 residual, CDT-82 PDH)
+PDH=$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )
+RESOLVE=$(bash "$PDH/skills/plugin-dir.sh" file skills/model-map/resolve-model.sh)
+MODEL=$(bash "$RESOLVE" "council-judge")
+printf '%s\n' "$MODEL"
+EFFORT=$(bash "$RESOLVE" --effort "council-judge")
+printf '%s\n' "$EFFORT"
+```
+<!-- /include -->
+Bash stdout = model string.
+If MODEL is non-empty: pass it as the Agent model param.
+If MODEL is empty: pass `opus` — `council-judge`'s SPEC-003 § Tier-default alias (P1 floor). NEVER omit `model` at a council site; MUST NOT pass `""`.
+Then `resolve-model.sh --effort` (same agent). Non-empty EFFORT → pass as Agent/Workflow `effort` param; empty → omit (MUST NOT pass `""`).
+Surface resolver stderr to the user. Do not swallow.
+If spawn fails attributed to the model param (invalid/unknown/unsupported model): retry once with the sibling alias `opus` (the alias chosen at pin time — never derived from the rejected string, never an omitted `model`); warn `model-map: host rejected model '<string>' for council-judge; retrying with sibling alias 'opus'`.
+If spawn fails attributed to the `effort` param (invalid/unknown/unsupported effort): retry once omitting effort; warn `model-map: host rejected effort '<token>' for council-judge; retrying with inherited effort`.
+Model host-reject stays independent. Ambiguous failure: do not guess; do not combinatorial-retry both params.
+Other spawn failures MUST NOT be retried as a model or effort fallback.
+
+```
+description: "Judge claims from evidence"
+subagent_type: "dev-team:council-judge"
+model: <MODEL>                     # P1 pin: fence stdout; empty → `opus` (Tier alias)
+prompt: skills/council/prompts/judge.md
+  with substitutions:
+    {{ORIGINAL_CLAIMS}}   ← original claim list from Phase 1 (verbatim records)
+    {{EVIDENCE_BUNDLES}}  ← Borda-ranked evidence bundles from Phase 2.5
+                           (or Phase 2 if Phase 2.5 was bypassed)
+    {{PROSECUTOR_BRIEF}}  ← prosecutor brief (post Phase 4) when Phase 4 ran; else the
+                            literal marker "NOT RUN — Phase 4 skipped (reason: <plan
+                            .phases.4_prosecution_defense.reason>)"
+    {{ADVOCATE_BRIEF}}    ← advocate brief (post Phase 4) when Phase 4 ran; else the same
+                            "NOT RUN — Phase 4 skipped (reason: …)" marker
+    {{OUTPUT_SHAPE}}      ← plan.output_shape ("verdict[]" or "finding[]")
+```
+
+Claims and evidence bundles reach the Judge on **every** run; the two briefs
+are Phase-4-conditional (SPEC-013 Phase 5). An absent brief is marked `NOT
+RUN`, never empty-stringed, stubbed, or reconstructed — `plan.phases
+.5_judgment.inputs` lists what this run actually carries.
+
+**Large bundle sets (judge fan-out, 2026-10-12).** A single judge prompt
+holds the whole bundle block. When that block exceeds 64,000 bytes
+(`JUDGE_BUNDLE_CAP_BYTES = 64000` in `workflow.js`), split the judge spawn
+into claim-atomic parts:
+
+1. Render the bundle block to a temp file and measure it with `wc -c`.
+2. At or under the cap: spawn one judge as above. Done.
+3. Over the cap: partition the claims, in document order, into groups whose
+   bundles stay under the cap. Keep each claim's bundles together — never
+   cut a `raw_blob`. A claim whose own bundles exceed the cap gets its own
+   part.
+4. Spawn the judge once per part. Each part gets: the part's claims only in
+   `{{ORIGINAL_CLAIMS}}`, the part's bundles in `{{EVIDENCE_BUNDLES}}`, the
+   brief lines whose `claim_id` is in the part, and the same
+   `{{OUTPUT_SHAPE}}`. Every part spawn carries the same pinned `model` as the
+   single-judge spawn above — the P1 value resolves once per role (SPEC-042 M1);
+   a part never spawns unpinned and never with `model` omitted.
+5. Merge the parts: `concat` the `verdicts`/`findings` arrays and the
+   `struck_lines` arrays, in part order. If any spawn fails, treat the whole
+   judge as failed (degraded path below) — never finalize a partially
+   judged set.
+
+The Workflow path (`workflow.js`) implements the same rule with
+`partitionJudgeParts` and the same constant. The judge stays tool-less:
+parts are judged from prompt content only (SPEC-013).
+
+Receive the judge's verdict list or finding list.
+
+**Spawn failure:** if judge spawn fails → orchestrator emits judge JSON from
+evidence + briefs (do not grant tools to a spawned judge agent); set
+`degraded=true`. Protocol: `skills/council/SKILL.md` § Spawn-failure degradation.
+
+Expected schemas (canonical taxonomy/schema is normatively defined in SPEC-013; this is a quick reference):
+
+```
+verdict[]  → [{ claim, verdict, confidence, evidence_blob }]
+  verdict values: VERIFIED | PARTIALLY_VERIFIED | UNVERIFIED | CONTRADICTED | FABRICATED
+
+finding[]  → [{ file, line, severity, category, description, suggestion, confidence, tool_use_id }]
+  severity values: critical | warning | nitpick
+```
+

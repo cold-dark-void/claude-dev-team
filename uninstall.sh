@@ -2,15 +2,18 @@
 set -euo pipefail
 
 # Uninstall claude-dev-team from opencode.
-# Agents are generated copies, not symlinks. The commands entry is a symlink
-# and is removed only when it points at this repo's commands/ directory.
+# Both the agent copies and the command stubs are generated, not symlinked.
+# The stub directory is removed only when every entry carries install.sh's
+# generator marker, so a foreign opencode/commands/dev-team directory is never deleted.
 # Dev-team model pins in opencode.json are removed with them.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 OPCODE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 AGENT_DIR="$OPCODE_DIR/agents/dev-team"
-CMD_LINK="$OPCODE_DIR/commands/dev-team"
+CMD_DIR="$OPCODE_DIR/commands/dev-team"
+# install.sh writes this frontmatter key into every generated command stub.
+STUB_MARKER='dev-team:generated-stub'
 CONFIG="$OPCODE_DIR/opencode.json"
 
 DRY_RUN=false
@@ -56,27 +59,39 @@ clear_pins() {
   mv "$tmp" "$CONFIG"
 }
 
+# Ours only when the directory holds at least one entry and every entry is a
+# generated stub: a regular .md file carrying install.sh's marker line. A
+# subdirectory, a hidden file, a non-.md file, an unmarked .md, or an empty
+# directory is the user's. Counting via find (not a glob) so dotfiles count as
+# entries; any count mismatch refuses.
+all_generated_stubs() {
+  local total stubs
+  total=$(find "$CMD_DIR" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
+  [ "$total" -gt 0 ] || return 1
+  stubs=$(find "$CMD_DIR" -mindepth 1 -maxdepth 1 -type f -name '*.md' \
+    -exec grep -lF "$STUB_MARKER" {} \; 2>/dev/null | wc -l | tr -d ' ')
+  [ "$stubs" -eq "$total" ]
+}
+
 remove_commands() {
-  if [ -L "$CMD_LINK" ]; then
-    local dest
-    dest=$(readlink "$CMD_LINK")
-    if [ "$dest" = "$SCRIPT_DIR/commands" ]; then
-      if $DRY_RUN; then
-        echo "would remove: $CMD_LINK"
-      else
-        rm -f "$CMD_LINK"
-        echo "Removed $CMD_LINK"
-      fi
-      return 0
-    fi
-    echo "refusing to remove $CMD_LINK (symlink target is not this repo's commands/)" >&2
+  if [ -L "$CMD_DIR" ]; then
+    echo "refusing to remove $CMD_DIR (it is a symlink, not a generated directory)" >&2
     return 1
   fi
-  if [ -e "$CMD_LINK" ]; then
-    echo "refusing to remove $CMD_LINK (not a symlink to this repo's commands/)" >&2
+  if [ ! -d "$CMD_DIR" ]; then
+    echo "Not found: $CMD_DIR"
+    return 0
+  fi
+  if ! all_generated_stubs; then
+    echo "refusing to remove $CMD_DIR (not the generated dev-team stub directory)" >&2
     return 1
   fi
-  echo "Not found: $CMD_LINK"
+  if $DRY_RUN; then
+    echo "would remove: $CMD_DIR"
+  else
+    rm -rf "$CMD_DIR"
+    echo "Removed $CMD_DIR"
+  fi
 }
 
 remove_agents() {

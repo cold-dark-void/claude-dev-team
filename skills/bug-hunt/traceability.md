@@ -53,9 +53,9 @@ S4 cites **M42–M48** live (CDT-139): load/band/write + route/locks/ARM/M23.
 
 | Component | Relationship |
 |-----------|--------------|
-| `commands/bug-hunt.md` | Thin entry; PDH → this skill; stages 1–4 surface (CDT-139 T5) |
+| `skills/bug-hunt/SKILL.md` | Thin entry; PDH → this skill; stages 1–4 surface (CDT-139 T5) |
 | `skills/council/SKILL.md` | Blind-review path (S1) + investigator + degradation (S2) |
-| `commands/council.md` | Blind-review dispatch surface + substitutions (cite for S1) |
+| `skills/council/phases-blind.md` | Blind-review dispatch surface + substitutions (cite for S1) |
 | `skills/council/prompts/*` | `unconstrained-reviewer`, `lens-reviewer`, `quorum-analyst`, `investigator` |
 | `skills/council/flavors/*` | Existing flavors only for S2 pairs |
 | `skills/backlog/SKILL.md` | § Programmatic write-back — **only** dual-write path for S3e (no fork) |
@@ -79,7 +79,7 @@ S4 cites **M42–M48** live (CDT-139): load/band/write + route/locks/ARM/M23.
 | T2 | S4a LOAD + S4b BAND + zero path |
 | T3 | phase-plan + handoff-phase templates + S4d write |
 | T4 | S4c route + S4e locks + S4f ARM + S4g M23 (**this**) |
-| T5 | `commands/bug-hunt.md` thin host stages 1–4 |
+| T5 | `skills/bug-hunt/SKILL.md` thin host stages 1–4 |
 | T6 | `skills/bug-hunt/test.sh` C4 static contracts |
 | T7 | docs/commands + README touch |
 | T8 | QA AC matrix |

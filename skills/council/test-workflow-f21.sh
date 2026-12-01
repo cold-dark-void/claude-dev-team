@@ -117,7 +117,7 @@ const ext = await runCouncil({
   parallel: async (fns) => Promise.all(fns.map((f) => f())),
 })
 if (ext.ok || ext.exit_code !== 2) throw new Error('external should exit 2: ' + JSON.stringify(ext))
-if (!errs.some((l) => l === 'council: Phase 3 and --external are the Task path (commands/council.md)')) {
+if (!errs.some((l) => l === 'council: Phase 3 and --external are the Task path (skills/council/SKILL.md)')) {
   throw new Error('task-path notice missing: ' + errs.join('\n'))
 }
 const phase3 = await runCouncil({

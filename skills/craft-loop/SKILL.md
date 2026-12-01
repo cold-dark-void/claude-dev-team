@@ -1,12 +1,12 @@
 ---
 name: craft-loop
-description: Loop-prompt architect protocol — designs reviewed, file-persisted
-  loop programs for the built-in /loop and /goal commands. Library at the
-  project's $MROOT/.claude/loops/ with a journal convention and decision-card
-  escalation. Consumed by /craft-loop (craft, refine, retire, list modes).
+description: Design a reviewed, file-persisted loop program for the built-in
+  /loop and /goal commands — guided crafting dialogue, journal-based state,
+  refine-from-journal, retire, and library listing. Library at the project's
+  $MROOT/.claude/loops/ with a journal convention and decision-card escalation.
   Ships no runtime. Supports hold/dogfood (no-write) and declared side
   artifacts under .claude/loops/.
-user-invocable: false
+argument-hint: "[<goal text> | list [--all] | refine <name> | retire <name>]"
 ---
 
 # Craft-Loop Protocol (SPEC-020)
@@ -49,6 +49,36 @@ open decisions.
 **Assets (read from this skill's base directory):**
 - `program-template.md` — canonical skeleton; copy its fenced body
 - `examples/backlog-burn.md`, `examples/spec-sync.md` — seed programs
+
+## Arguments
+
+Arguments arrive as the text trailing the invocation; treat everything after the
+command name as the user's arguments.
+
+```
+/craft-loop <goal text>     # craft a new program (guided dialogue)
+/craft-loop                 # craft mode; you will be asked for the goal
+/craft-loop list            # table of the project's programs + open decisions
+/craft-loop list --all      # include retired programs
+/craft-loop refine <name>   # improve a program from its run journal
+/craft-loop retire <name>   # set status: retired; hidden from list without --all
+```
+
+**Mode routing** — interpret the arguments:
+
+1. Exactly `list` (optionally with `--all`) → **list mode**
+2. Starts with `retire` followed by a name → **retire mode** (bare `retire`:
+   ask which program, offering the library list)
+3. Starts with `refine` followed by a name → **refine mode** (bare `refine`:
+   ask which program, offering the library list)
+4. Anything else (including empty) → **craft mode**; the arguments are the
+   goal, or ask for the goal if empty
+
+**Relationship to the built-ins:** `/loop` / `/goal` are the runtime — they fire
+the prompt, their state is the session, their output is iterations of work. This
+Surface is the architect — it designs the program, keeps state in
+`.claude/loops/` files (editable mid-run), and outputs a reviewed program plus
+its invocation line.
 
 Frontmatter `status` values on programs: `ready` (default) or `retired`.
 Retired programs are hidden from `list` unless `--all` is passed; refine and

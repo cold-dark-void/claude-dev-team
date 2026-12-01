@@ -12,7 +12,7 @@ user-invocable: false
 
 # control-plane — setup protocol (backend for `/setup control-plane`)
 
-> **Entry:** `/setup control-plane` (`commands/setup.md`, SPEC-043 AC14).
+> **Entry:** `/setup control-plane` (`skills/setup/SKILL.md`, SPEC-043 AC14).
 > The engine is `skills/control-plane/setup.sh`. This file states the contract
 > the engine implements; it runs nothing.
 > Spec: `specs/core/SPEC-043-control-plane-setup.md`. Boundary:

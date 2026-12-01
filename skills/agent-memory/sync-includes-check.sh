@@ -19,7 +19,7 @@
 #   check  verify managed regions match their partials (default); exit 1 on drift
 #   apply  rewrite every managed region from its partial
 #
-# With no files, scans the repo's agents/, skills/, commands/ and AGENTS.md for
+# With no files, scans the repo's agents/, skills/ and AGENTS.md for
 # markdown carrying markers. The partial path in each marker is resolved relative
 # to the repo root and MUST stay under it (`../`, `~`, and absolute paths are
 # rejected). A missing partial and an open/close pairing mismatch are hard errors:
@@ -36,7 +36,7 @@ USAGE="Usage: $PROG [check|apply] [--root ROOT] [files...]
   check  verify managed include regions match their partials (default); exit 1 on drift
   apply  rewrite every managed region from its partial
 
-With no files, scans the repo's agents/, skills/, commands/ and AGENTS.md for markdown carrying markers.
+With no files, scans the repo's agents/, skills/ and AGENTS.md for markdown carrying markers.
 Exit 64 on an unrecognised mode or bad usage; exit 1 on drift or a marker/partial
 error (missing partial, path escape, unclosed region)."
 
@@ -103,7 +103,6 @@ if [ ${#files[@]} -eq 0 ]; then
   {
     ls "$root"/agents/*.md 2>/dev/null
     find "$root/skills" -name '*.md' 2>/dev/null
-    find "$root/commands" -name '*.md' 2>/dev/null
     [ -f "$root/AGENTS.md" ] && printf '%s\n' "$root/AGENTS.md"
   } | LC_ALL=C sort -u > "$tmp/scan.list"
   while IFS= read -r f; do

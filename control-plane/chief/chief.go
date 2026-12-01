@@ -40,9 +40,9 @@ type Surface struct {
 // existing-ticket route SPEC-045 M1 adds by amendment. Every path is a real
 // plugin file.
 var surfaces = map[string]Surface{
-	"defect": {"defect", "debug", "commands/debug.md"},
+	"defect": {"defect", "debug", "skills/debug/SKILL.md"},
 	"idea":   {"idea", "brainstorm", "skills/brainstorm/SKILL.md"},
-	"epic":   {"epic", "epic", "commands/epic.md"},
+	"epic":   {"epic", "epic", "skills/epic/SKILL.md"},
 	"ticket": {"ticket", "orchestrate", "skills/orchestrate/SKILL.md"},
 }
 

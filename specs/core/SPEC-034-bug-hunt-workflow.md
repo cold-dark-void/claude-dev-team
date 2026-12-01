@@ -6,7 +6,7 @@
 
 **See also**: SPEC-013, SPEC-009, SPEC-014, SPEC-025, SPEC-017
 
-**Covers**: `commands/bug-hunt.md`, `skills/bug-hunt/*` (stages 1–2 discover→refute runtime —
+**Covers**: `skills/bug-hunt/SKILL.md`, `skills/bug-hunt/*` (stages 1–2 discover→refute runtime —
 CDT-136; stage-3 findings plan + backlog materialize runtime — CDT-138; stage-4 phased handoff
 runtime — CDT-139; Status DRAFT)
 
@@ -410,7 +410,7 @@ repo/worktree root:
     `skills/bug-hunt/*`). Until those files exist, T16 is N/A / deferred to CDT-136 skill+command
     tasks; Covers still names the intended ownership paths.
 17. **T17 — Index.** `specs/TDD.md` Spec Index lists SPEC-034 with Status DRAFT matching this
-    file; Coverage cites `commands/bug-hunt.md` and/or `skills/bug-hunt/*` when present
+    file; Coverage cites `skills/bug-hunt/SKILL.md` and/or `skills/bug-hunt/*` when present
     (stages 1–4 after CDT-139; Status remains DRAFT).
 18. **T18 — M38 stage-3 load.** File requires json-preferred / report fallback load and loud fail
     when both missing:
@@ -524,6 +524,7 @@ Status remains DRAFT until a later epic promote (not a C2 ship gate).
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers/Test keys re-keyed to `skills/bug-hunt/SKILL.md` (CDT-708). |
 | 2026-10-21 | CDT-573: S1/S2 compose SPEC-013 Spawn concurrency cap (M5 `--concurrency`, M16/M33/M34 waves, M49 report FM); Test 27. Status stays DRAFT. |
 | 2026-10-02 | CDT-371: `/orchestrate` is owned by SPEC-009. SPEC-017 stays the DAG and CI-watch spec. Status stays DRAFT. |
 | 2026-10-01 | WP 5-06 (CDT-304): Status stays DRAFT. `skills/bug-hunt/test.sh` T1 requires `**Status**: DRAFT`. Promoting it is CDT-292, not this package. |

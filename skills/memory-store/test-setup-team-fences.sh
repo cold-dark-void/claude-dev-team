@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # skills/memory-store/test-setup-team-fences.sh — SPEC-005 wp-1-13-setup-team-lembed
 # ACs (CDT-261 [10 F1], rv-p0-09 `/setup team` bash). Extracts the bash fences of
-# the `/setup team` sub of commands/setup.md (tests/lib/fence.sh) and runs each
+# the `/setup team` sub of skills/setup/SKILL.md (tests/lib/fence.sh) and runs each
 # one in a fresh `bash`, the way the host runs a fence: one shell per fence,
 # nothing carried over from another fence.
 #
@@ -23,7 +23,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SETUP_MD="${SETUP_MD:-$ROOT/commands/setup.md}"
+SETUP_MD="${SETUP_MD:-$ROOT/skills/setup/SKILL.md}"
 
 # shellcheck source=../../tests/lib/hermetic.sh
 . "$ROOT/tests/lib/hermetic.sh"

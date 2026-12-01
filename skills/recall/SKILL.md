@@ -4,16 +4,15 @@ description: Search all prior work by topic across sessions, memory, specs, plan
   and git history. Outputs claude --resume commands for matching sessions. Usage
   /recall [topic]
 argument-hint: "[topic]"
-agent: build
 ---
 
 # Work Recall
 
-Search all prior work for: **$ARGUMENTS**
+Search all prior work for: **<the topic trailing the invocation>**
 
 ## Your Task
 
-Search across ALL available data sources for "$ARGUMENTS", synthesize findings,
+Search across ALL available data sources for the topic, synthesize findings,
 and present an actionable summary with `claude --resume` commands so the user can
 instantly resume any matching session.
 
@@ -22,9 +21,18 @@ instantly resume any matching session.
 ## Step 0: Read the topic literally
 
 A bare `/recall` has no topic. Stop with usage. Never eval the topic.
+The user's arguments arrive as the text that trails the `/dev-team:recall`
+invocation, verbatim — that text is the topic.
 
 ```bash
-TOPIC=$(bash skills/lib/recall-topic.sh "$ARGUMENTS") || exit $?
+read_args() {
+  cat <<'__A__'
+<user-arguments>
+__A__
+}
+ARGS=$(read_args)
+set -f; set -- $ARGS; set +f
+TOPIC=$(bash skills/lib/recall-topic.sh "$*") || exit $?
 # First line is the literal topic. Second line is the LIKE pattern (\ % _ escaped).
 TOPIC_LITERAL=$(printf '%s\n' "$TOPIC" | head -1)
 TOPIC_LIKE=$(printf '%s\n' "$TOPIC" | tail -1)
@@ -51,7 +59,14 @@ These results will be used to expand the search for sessions.
 ### A. Current Project Git History
 
 ```bash
-TOPIC=$(bash skills/lib/recall-topic.sh "$ARGUMENTS") || exit $?
+read_args() {
+  cat <<'__A__'
+<user-arguments>
+__A__
+}
+ARGS=$(read_args)
+set -f; set -- $ARGS; set +f
+TOPIC=$(bash skills/lib/recall-topic.sh "$*") || exit $?
 TOPIC_LITERAL=$(printf '%s\n' "$TOPIC" | head -1)
 git log --oneline --all --fixed-strings --grep="$TOPIC_LITERAL" -i -20
 ```
@@ -82,7 +97,14 @@ _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
   || MROOT=$(pwd)
 WTROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 MEMDB="$MROOT/.claude/memory/memory.db"
-TOPIC=$(bash skills/lib/recall-topic.sh "$ARGUMENTS") || exit $?
+read_args() {
+  cat <<'__A__'
+<user-arguments>
+__A__
+}
+ARGS=$(read_args)
+set -f; set -- $ARGS; set +f
+TOPIC=$(bash skills/lib/recall-topic.sh "$*") || exit $?
 TOPIC_LIKE=$(printf '%s\n' "$TOPIC" | tail -1)
 sqlite3 -cmd ".timeout 5000" -header -column "$MEMDB" \
   "SELECT agent, type, tier, substr(content, 1, 300) AS content_preview, updated_at
@@ -99,7 +121,14 @@ If USE_DB=false, fall back to grepping .md files:
 _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
   && MROOT=$(cd "$(dirname "$_gc")" && pwd) \
   || MROOT=$(pwd)
-TOPIC=$(bash skills/lib/recall-topic.sh "$ARGUMENTS") || exit $?
+read_args() {
+  cat <<'__A__'
+<user-arguments>
+__A__
+}
+ARGS=$(read_args)
+set -f; set -- $ARGS; set +f
+TOPIC=$(bash skills/lib/recall-topic.sh "$*") || exit $?
 TOPIC_LITERAL=$(printf '%s\n' "$TOPIC" | head -1)
 # Project-local agent memory
 grep -F --directories=recurse -i -l -- "$TOPIC_LITERAL" "$MROOT/.claude/memory/"
@@ -118,7 +147,14 @@ Search plan files for the topic:
 _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
   && MROOT=$(cd "$(dirname "$_gc")" && pwd) \
   || MROOT=$(pwd)
-TOPIC=$(bash skills/lib/recall-topic.sh "$ARGUMENTS") || exit $?
+read_args() {
+  cat <<'__A__'
+<user-arguments>
+__A__
+}
+ARGS=$(read_args)
+set -f; set -- $ARGS; set +f
+TOPIC=$(bash skills/lib/recall-topic.sh "$*") || exit $?
 TOPIC_LITERAL=$(printf '%s\n' "$TOPIC" | head -1)
 grep -F --directories=recurse -i -l -- "$TOPIC_LITERAL" "$MROOT/.claude/plans/"
 ```
@@ -133,7 +169,14 @@ Search spec files:
 _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
   && MROOT=$(cd "$(dirname "$_gc")" && pwd) \
   || MROOT=$(pwd)
-TOPIC=$(bash skills/lib/recall-topic.sh "$ARGUMENTS") || exit $?
+read_args() {
+  cat <<'__A__'
+<user-arguments>
+__A__
+}
+ARGS=$(read_args)
+set -f; set -- $ARGS; set +f
+TOPIC=$(bash skills/lib/recall-topic.sh "$*") || exit $?
 TOPIC_LITERAL=$(printf '%s\n' "$TOPIC" | head -1)
 grep -F --directories=recurse -i -l -- "$TOPIC_LITERAL" "$MROOT/specs/"
 ```
@@ -148,7 +191,14 @@ Search backlog items:
 _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
   && MROOT=$(cd "$(dirname "$_gc")" && pwd) \
   || MROOT=$(pwd)
-TOPIC=$(bash skills/lib/recall-topic.sh "$ARGUMENTS") || exit $?
+read_args() {
+  cat <<'__A__'
+<user-arguments>
+__A__
+}
+ARGS=$(read_args)
+set -f; set -- $ARGS; set +f
+TOPIC=$(bash skills/lib/recall-topic.sh "$*") || exit $?
 TOPIC_LITERAL=$(printf '%s\n' "$TOPIC" | head -1)
 grep -F --directories=recurse -i -l -- "$TOPIC_LITERAL" "$MROOT/.claude/backlog/"
 ```
@@ -159,7 +209,14 @@ Search `~/.claude/projects/` directory names for projects that might match,
 then check their session files:
 
 ```bash
-TOPIC=$(bash skills/lib/recall-topic.sh "$ARGUMENTS") || exit $?
+read_args() {
+  cat <<'__A__'
+<user-arguments>
+__A__
+}
+ARGS=$(read_args)
+set -f; set -- $ARGS; set +f
+TOPIC=$(bash skills/lib/recall-topic.sh "$*") || exit $?
 TOPIC_LITERAL=$(printf '%s\n' "$TOPIC" | head -1)
 ls ~/.claude/projects/ 2>/dev/null | grep -F --ignore-case -- "$TOPIC_LITERAL"
 ```
@@ -169,10 +226,10 @@ ls ~/.claude/projects/ 2>/dev/null | grep -F --ignore-case -- "$TOPIC_LITERAL"
 ## Step 2b: Extract related search terms
 
 From the results of Step 2, extract **related keywords** that someone might have
-used BEFORE the formal identifier "$ARGUMENTS" existed. These are terms that
+used BEFORE the formal identifier in the topic existed. These are terms that
 describe the same concept in plain language.
 
-For example, if "$ARGUMENTS" is "MEM-002" and the spec/plan mentions
+For example, if the topic is "MEM-002" and the spec/plan mentions
 "tiered memory distillation with LLM compression", the related terms would be:
 "tiered distillation", "memory distillation", "LLM compression".
 
@@ -186,7 +243,7 @@ Build a list of up to 8 related search terms (may be fewer if sources are sparse
 Skip generic terms that would produce too many false positives (e.g., "memory",
 "fix").
 
-**If Step 2 returned zero results**, decompose "$ARGUMENTS" itself to seed terms:
+**If Step 2 returned zero results**, decompose the topic itself to seed terms:
 split on hyphens/underscores, strip numeric prefixes/suffixes, and use the
 remaining words as search terms. For example, "MEM-002-tiered-distillation"
 yields "tiered distillation", "tiered", "distillation".
@@ -196,7 +253,7 @@ yields "tiered distillation", "tiered", "distillation".
 ## Step 2c: Search conversation history (with expanded terms)
 
 Search `~/.claude/history.jsonl` for lines where the `display` field matches
-the original "$ARGUMENTS" OR any related term from Step 2b (case-insensitive,
+the original topic OR any related term from Step 2b (case-insensitive,
 partial match). Build a single combined pattern (pipe-delimited alternation)
 and scan the file in one pass — do NOT grep once per term.
 
@@ -206,7 +263,7 @@ Extract the most recent 20 matching entries across all terms combined. Group
 by `sessionId` — each session may have multiple matching prompts.
 
 When reporting sessions, indicate which search term matched:
-- Sessions matching the original "$ARGUMENTS" → show normally
+- Sessions matching the original topic → show normally
 - Sessions matching only expanded terms → mark with `(related: "<term>")`
 
 ---
@@ -216,7 +273,7 @@ When reporting sessions, indicate which search term matched:
 Present findings grouped and sorted by recency (newest first):
 
 ```
-═══ RECALL: $ARGUMENTS ═══════════════════════════════
+═══ RECALL: <topic> ═════════════════════════════════
 
 SESSIONS (sorted by most recent):
 
@@ -262,7 +319,7 @@ After showing the summary:
 2. **If agent memory found but no sessions:** Summarize the relevant memory
    content. Say: "Found context in agent memory but no matching sessions."
 
-3. **If nothing found:** Say: "No prior work found on '$ARGUMENTS'. Ready to
+3. **If nothing found:** Say: "No prior work found on '<topic>'. Ready to
    start fresh."
 
 ---

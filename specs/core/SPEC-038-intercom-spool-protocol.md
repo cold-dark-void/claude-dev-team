@@ -3,7 +3,7 @@
 **Status**: ACTIVE
 **Category**: core
 **Created**: 2026-10-05
-**Covers**: `skills/intercom/` (`SKILL.md`, `common.sh`, `intercom.sh`, `poller.sh`, `watch.sh`, `daemon.sh`, `start-daemon.sh`, `docker-compose.yml`, `Dockerfile`, `setup-telegram.sh`, `probe.sh`, `test.sh`, `test-poller.sh`, `test-daemon.sh`), `commands/away.md`, `commands/afk.md`, `commands/setup.md` (`telegram` and `slack` subs), `skills/doctor/checks/intercom.sh`, `docs/runbooks/setup-telegram.md`, `README.md`
+**Covers**: `skills/intercom/` (`SKILL.md`, `common.sh`, `intercom.sh`, `poller.sh`, `watch.sh`, `daemon.sh`, `start-daemon.sh`, `docker-compose.yml`, `Dockerfile`, `setup-telegram.sh`, `probe.sh`, `test.sh`, `test-poller.sh`, `test-daemon.sh`), `skills/away/SKILL.md`, `skills/afk/SKILL.md`, `skills/setup/SKILL.md` (`telegram` and `slack` subs), `skills/doctor/checks/intercom.sh`, `docs/runbooks/setup-telegram.md`, `README.md`
 
 ## Overview
 
@@ -1952,7 +1952,7 @@ cycle; the CDT-529 ACs pin it.
 - Existing `state/` dir is chmod 700 (CDT-512-C3 AC7)
 - BotFather preamble before the token prompt; token never printed
       (CDT-512-C2 AC2)
-- `commands/setup.md` agent rules: no shared bot from memory (CDT-512-C2 AC3)
+- `skills/setup/SKILL.md` agent rules: no shared bot from memory (CDT-512-C2 AC3)
 - Operator runbook + README pointer; no Bot API read receipts
       (CDT-512-C2 AC4/AC8)
 - Topics on/off both supported; `is_forum=false` is not an error
@@ -1962,7 +1962,7 @@ cycle; the CDT-529 ACs pin it.
 - Pairing long-polls 30s without a piped Enter; empty queue exits 1
       with no state beyond the token file (CDT-512-C4 AC2)
 - Setup never instructs pasting the token into chat (CDT-512-C4 AC3)
-- `commands/setup.md` documents the agent pairing wait (CDT-512-C4 AC4)
+- `skills/setup/SKILL.md` documents the agent pairing wait (CDT-512-C4 AC4)
 - Pickup sends no typing; outbox drain types once immediately before
       `sendMessage`; no typing-keepalive loop (CDT-512-C5 AC1–AC5)
 - Token file mounted read-only; sentinel absent from image/env/argv
@@ -2070,6 +2070,7 @@ cycle; the CDT-529 ACs pin it.
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers keys re-keyed to `skills/away/SKILL.md`, `skills/afk/SKILL.md`, `skills/setup/SKILL.md` (CDT-708). |
 | 2026-10-20 | CDT-569 — away-sid owner pin: `ir_away_sid_refresh` rewrites `state/away_sid` only from the owner session (resolved sid == `away_sid`) or on first pin (absent/empty); a side session's `send --sid <away_sid>` delivers without flipping ownership; `away on` re-pins (explicit owner intent); `away off` unchanged; patch, no new Surface |
 | 2026-10-19 | CDT-568 — notify-only inbox sidecar (compose service `sidecar`, per-sid batched Telegram notice when the owning session's `state/session/<sid>.heartbeat` is stale, persisted `<sid>.notify.seen` watermark, fail-soft, no lock/offset/consumer); per-session heartbeat touched by CLI `read`/`ask`/`send` + `session_stale_heartbeat_s` config key; `inbox-watch.stamp` becomes a persisted last-seen watermark (first run wakes once on the oldest record; `consumed/` never re-wakes); pickup protocol amended to phase boundaries/subagent waits/user turns with failed-drain logging and fork/compaction re-arm; `read --ack` is the sole sanctioned drain; patch, no new Surface |
 | 2026-10-14 | CDT-567 — `start-daemon.sh` recreates the running Intercom daemon on re-run (`up -d --build --force-recreate`); `/setup telegram` applies plugin updates unattended; `poller.lock` 75 refuse only when identity is down; patch, no new Surface |

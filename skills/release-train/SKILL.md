@@ -7,7 +7,7 @@ description: |
     conflict classes (TDD index, Version-History, CHANGELOG, version JSON), then
     invoke /release with the explicit assigned version. Abort-safe, dry-run,
     never reimplements /release internals.
-user-invocable: false
+argument-hint: "register <branch> | list | drop <branch> | requeue <branch> | start | dry-run | status"
 ---
 
 # Release Train
@@ -17,7 +17,22 @@ and touch the same hot files. **Not a releaser** — all commit/tag/push go
 through `/release <assigned_version>` (SPEC-010). Mechanical state lives in
 `train-lib.sh` (subprocess only; resolve via `plugin-dir.sh` — see fences below).
 
-**Usage**: `/release-train {register,list,drop,requeue,start,dry-run,status} …`
+## Arguments
+
+Arguments arrive as the text trailing the invocation; treat everything after the
+command name as the user's arguments.
+
+| Args | Action |
+|------|--------|
+| `register <branch> [--bump minor\|patch] [--assumed V]` | Queue a branch (manual only). Pass `--bump` and `--assumed` explicitly; `detect-assumed` re-derives the assumed version when omitted, and an omitted `--bump` defaults to `minor`. |
+| `list` | Show queue JSON |
+| `status` | Human summary (maps to train-lib `show-plan`; `list` maps to `list`) |
+| `drop <branch>` | Remove a **pending** or **blocked** entry |
+| `requeue <branch>` | Move a **blocked** entry back to pending and clear the freeze |
+| `dry-run` | Print order + slot versions; no queue, status, or freeze mutation (the idempotent `init` may create the queue dir if absent) |
+| `start` | Freeze (if needed), lock, land each entry via skill loop |
+
+Path resolution prefers the cwd repo root (`git rev-parse --show-toplevel`).
 
 Governing spec: `specs/core/SPEC-023-release-train-queue.md`.
 

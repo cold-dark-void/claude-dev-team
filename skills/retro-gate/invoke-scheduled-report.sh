@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # invoke-scheduled-report.sh — scheduled report + lock release for one fence.
 #
-# commands/retro.md Steps 2d, 3c, 6a, and 6i call this script. A function
+# skills/retro/SKILL.md Steps 2d, 3c, 6a, and 6i call this script. A function
 # defined in the Step 1b fence does not exist in those fresh shells (CDT-324).
 #
 # No-op (exit 0) unless --mode all and --auto 1.

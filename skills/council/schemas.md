@@ -61,11 +61,11 @@ Role prompt templates live at `skills/council/prompts/<name>.md`. Files:
 - `unconstrained-reviewer.md` — bug-hunt unconstrained teams (tool-using; not council `--blind`)
 - `lens-reviewer.md` — bug-hunt lens teams (tool-using; not council `--blind`)
 - `quorum-analyst.md` — `--blind` semantic clustering (CDT-46-C3)
-- `tier-triage.md` — ambiguous-middle council-tier triage (CDT-126). Procedure is `commands/council.md` §§ 1.5.2–1.5.4. The live caller is the autopilot ship gate (`skills/autopilot/ship-gate-council.md` §3a/§3b), which grades its own merge-base numstat. `/council --diff` does not auto-grade (§ 1.5.1). Input is numstat, not a full patch.
+- `tier-triage.md` — ambiguous-middle council-tier triage (CDT-126). Procedure is `skills/council/reference.md` §§ 1.5.2–1.5.4. The live caller is the autopilot ship gate (`skills/autopilot/ship-gate-council.md` §3a/§3b), which grades its own merge-base numstat. `/council --diff` does not auto-grade (§ 1.5.1). Input is numstat, not a full patch.
 
 Templates are Markdown with `{{VARIABLE}}` placeholders. Tribunal templates:
-`engine.sh` / `commands/council.md` substitute before Task/judge. Blind-path
-templates: `commands/council.md` substitutes on the `--blind` path only.
+`engine.sh` / `skills/council/phases-*.md` substitute before Task/judge. Blind-path
+templates: `skills/council/phases-blind.md` substitutes on the `--blind` path only.
 
 **Documented variables per template:**
 

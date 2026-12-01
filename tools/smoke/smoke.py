@@ -2,8 +2,8 @@
 """SPEC-030 smoke harness: load-only static verification of plugin Surfaces.
 
 Four target kinds, classified by path shape (classify()), not extension:
-Surface (commands/*.md, skills/<name>/SKILL.md), Agent (agents/*.md), Sub-doc
-(every other skills/**/*.md) and Script (every *.sh anywhere, test scripts
+Surface (skills/<name>/SKILL.md; CDT-708 retired the command files), Agent (agents/*.md),
+Sub-doc (every other skills/**/*.md) and Script (every *.sh anywhere, test scripts
 included, plus every file under githooks/). This gate asserts each still
 *loads*: frontmatter parses (Surface/Agent require name+description; Agent
 also requires tools/model/effort with model/effort value-domain checks), every
@@ -43,6 +43,19 @@ FLAG_RE = re.compile(r"--help|--check")
 # only — not the SPEC-003 Tier table, which is SPEC-003's to enforce).
 AGENT_MODELS = {"opus", "sonnet", "haiku"}
 AGENT_EFFORTS = {"low", "medium", "high", "xhigh"}
+
+# CDT-708: retired tree shapes. A root directory named here is no Surface
+# source: no-arg discovery reports the directory itself as one FAIL row, and
+# an explicit target under it FAILs with the same reason. `commands` retired:
+# every Surface is a skills/<name>/SKILL.md (SPEC-030 AC7).
+RETIRED_DIRS = {
+    "commands": "root `commands` directory is retired (CDT-708): every Surface "
+                "is a skills/<name>/SKILL.md",
+}
+
+# The Surface file shape on a repo-relative path (CDT-708). Matched on `rel`,
+# never on the absolute path, whose ancestry can false-match (see classify).
+SKILL_SURFACE_RE = re.compile(r"^skills/[^/]+/SKILL\.md$")
 
 
 # --- Vendored from SPEC-021 skills/skill-lint/lint.py extract_blocks() ---
@@ -309,8 +322,16 @@ def _base_frontmatter(text):
     return mapping, None
 
 
-def check_md(path):
-    """Check set for a Surface .md. Returns (ok, reason)."""
+def check_md(path, rel=""):
+    """Check set for a Surface .md. Returns (ok, reason).
+
+    `rel` is the repo-relative path (see check_path). On a
+    `skills/<name>/SKILL.md` that carries no `user-invocable: false` line, a
+    PRESENT-but-empty `argument-hint` is a FAIL (SPEC-030 CDT-708 AC7): the
+    hint is the menu text a host shows for the invocation. A missing key is
+    not an empty one -- the 9 pre-existing unflagged skills ship without the
+    key and are not AC1 Surfaces (plan ruling R1), so they stay PASS.
+    """
     text, err = _read_text(path)
     if text is None:
         return None, err
@@ -318,6 +339,13 @@ def check_md(path):
     mapping, err = _base_frontmatter(text)
     if mapping is None:
         return False, err
+
+    if (SKILL_SURFACE_RE.match(rel)
+            and not any(re.match(r"^user-invocable:\s*false\s*$", ln)
+                        for ln in _frontmatter_raw_lines(text))
+            and "argument-hint" in mapping
+            and not mapping["argument-hint"]):
+        return False, "frontmatter `argument-hint` is empty"
 
     return check_fences(text)
 
@@ -441,6 +469,8 @@ def classify(path):
     - a `.md` whose parent directory is `agents` -> Agent
     - a `.md` below a `skills` segment that is not `skills/<name>/SKILL.md` ->
       Sub-doc
+    - a `.md` under a root `commands` directory -> None (CDT-708: the retired
+      directory; discovery reports it itself as a FAIL row)
     - any other `.md` -> Surface
 
     Returns "surface" | "agent" | "subdoc" | "script" | None (unsupported).
@@ -454,6 +484,8 @@ def classify(path):
         return None
     if parent == "agents":
         return "agent"
+    if parts[0] == "commands" and len(parts) >= 2:
+        return None
     if "skills" in parts[:-1]:
         si = parts.index("skills")
         if base == "SKILL.md" and len(parts) - si == 3:
@@ -484,7 +516,7 @@ def check_path(path, root, invoke_flags=False, warnings_out=None):
             for reason in skill_description_warnings(rel, text):
                 warnings_out.append({"path": path, "reason": reason})
     if kind == "surface":
-        return check_md(path)
+        return check_md(path, rel)
     if kind == "agent":
         return check_agent(path)
     if kind == "subdoc":
@@ -571,13 +603,15 @@ def _walk_scripts(root):
 def discover(root):
     """No-arg discovery of all four target kinds (SPEC-030 Discovery).
 
-    Surface: commands/*.md + skills/<name>/SKILL.md. Agent: agents/*.md.
-    Sub-doc: every other skills/**/*.md. Script: git ls-files (tracked plus
-    untracked-not-ignored) filtered to *.sh or a githooks/ parent, or a sorted
-    filesystem-walk fallback when root is not a git work tree. Excludes any
-    path with a fixtures/.worktrees/node_modules/control-plane segment. Returns a flat list
-    of paths, sorted within each kind, in kind order Surface/Agent/Sub-doc/
-    Script.
+    Surface: every `skills/<name>/SKILL.md`; a root `commands` directory is
+    retired and enters as one FAIL row naming the directory (CDT-708 AC7),
+    never as Surfaces. Agent: agents/*.md. Sub-doc: every other
+    skills/**/*.md. Script: git ls-files (tracked plus untracked-not-ignored)
+    filtered to *.sh or a githooks/ parent, or a sorted filesystem-walk
+    fallback when root is not a git work tree. Excludes any path with a
+    fixtures/.worktrees/node_modules/control-plane segment. Returns a flat
+    list of paths, sorted within each kind, in kind order Surface/Agent/
+    Sub-doc/Script.
     """
     surfaces = []
     agents = []
@@ -585,9 +619,10 @@ def discover(root):
 
     cmd_dir = os.path.join(root, "commands")
     if os.path.isdir(cmd_dir):
-        for name in sorted(os.listdir(cmd_dir)):
-            if name.endswith(".md"):
-                surfaces.append(os.path.join(cmd_dir, name))
+        # CDT-708 AC7: the retired directory is the FAIL row; main() prints
+        # the reason via RETIRED_DIRS. The isdir guard keeps a root without
+        # one clean (the post-CDT-708 live tree).
+        surfaces.append(cmd_dir)
 
     agents_dir = os.path.join(root, "agents")
     if os.path.isdir(agents_dir):
@@ -661,6 +696,16 @@ def main(argv):
     failed = 0
     checked = 0
     for path in targets:
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        top = rel.split("/")[0]
+        if top in RETIRED_DIRS:
+            # CDT-708: the root retired directory (discovered) or an
+            # explicit target under it -- a FAIL row, never a Surface.
+            checked += 1
+            failed += 1
+            results.append({"path": path, "ok": False,
+                            "reason": RETIRED_DIRS[top]})
+            continue
         if not os.path.isfile(path) or not os.access(path, os.R_OK):
             print(f"warn: skipping unreadable path: {path}", file=sys.stderr)
             continue

@@ -22,6 +22,9 @@ The recorder is not a slash Surface.
 
 ## Arguments
 
+The user's arguments arrive as the text that trails the
+`/dev-team:compact-transcript` invocation, verbatim.
+
 | Args | Action |
 |------|--------|
 | _(none)_ | Use the live session id (`discover-warm.sh` line 1) |
@@ -52,7 +55,7 @@ COMPACT_SH=$(bash "$PDH/skills/plugin-dir.sh" file skills/transcript-mirror/comp
 # quoted heredoc, then split it with globbing off (skill-lint C9).
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)

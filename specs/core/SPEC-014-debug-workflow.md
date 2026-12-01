@@ -5,7 +5,7 @@
 **Created**: 2026-04-25
 **See also**: SPEC-029 (reopen detector, multi-surface done gates, concurrent scenario rule); SPEC-028 (DEPRECATED, superseded by this spec's `ticket` mode; archived at `specs/archive/SPEC-028-fix-ticket-workflow.md`.)
 
-**Covers**: `commands/debug.md` (CDT-46-C4), `skills/debug/SKILL.md`, `skills/debug/theme-status.sh` (SPEC-029 gates); `skills/fix-ticket/` (ticket-mode backend); `agents/debugger.md` (root-cause / premise investigation agent, CDT-230)
+**Covers**: `skills/debug/SKILL.md` (CDT-46-C4; thin host merged into the skill, CDT-708), `skills/debug/theme-status.sh` (SPEC-029 gates); `skills/fix-ticket/` (ticket-mode backend); `agents/debugger.md` (root-cause / premise investigation agent, CDT-230)
 
 ---
 
@@ -15,7 +15,7 @@ Defines the `/debug` skill — the bug-handling equivalent of `/brainstorm`. Own
 
 **SPEC-029** adds hard gates that were missing in the first ship: same-theme reopen → forced redesign; multi-UI surface matrix before done; interleaved regression for concurrency bugs; theme log + optional outcomes.
 
-**CDT-46-C4 / CDT-52:** thin host `commands/debug.md` ships; user entry for ticket mode is `/debug ticket`. The protocol MUSTs live in this spec. SPEC-028 is superseded and is not authoritative.
+**CDT-46-C4 / CDT-52:** the thin host `commands/debug.md` shipped alongside `skills/debug/SKILL.md`; CDT-708 retired it and the user entry is `skills/debug/SKILL.md` itself. User entry for ticket mode is `/debug ticket`. The protocol MUSTs live in this spec. SPEC-028 is superseded and is not authoritative.
 
 ---
 
@@ -23,7 +23,7 @@ Defines the `/debug` skill — the bug-handling equivalent of `/brainstorm`. Own
 
 ### Entry & Mode Selection
 
-- MUST ship thin user-invocable host `commands/debug.md` that resolves and follows `skills/debug/SKILL.md` (plugin-dir aware)
+- MUST expose `skills/debug/SKILL.md` as the user-invocable entry (CDT-708: it absorbs the former thin `commands/debug.md` host; the engine helpers stay plugin-dir aware)
 - MUST support four first-token modes (case-sensitive exact match on first arg token):
   - `/debug <description>` → mode `full` (default; entire arg string is the description)
   - `/debug patch <description>` → fast path
@@ -47,7 +47,7 @@ Defines the `/debug` skill — the bug-handling equivalent of `/brainstorm`. Own
 - MUST NOT commit, version-bump, open a PR, or run `/release`. Print next-step hints only.
 - Every spawn prompt MUST include `Output mode: terse`.
 - `full` / `patch` / `arch` gates in this spec and SPEC-029 MUST remain unchanged for non-`ticket` modes
-- There is no `commands/fix-ticket.md`. Do not require that file, a docs page for it, or a README listing of `/fix-ticket`. The live entry is `commands/debug.md`. Protocol files under `skills/fix-ticket/` stay reachable from that entry.
+- There is no `commands/fix-ticket.md`. Do not require that file, a docs page for it, or a README listing of `/fix-ticket`. The live entry is `skills/debug/SKILL.md`. Protocol files under `skills/fix-ticket/` stay reachable from that entry.
 
 ### Root-cause agent (CDT-230)
 
@@ -211,7 +211,7 @@ Defines the `/debug` skill — the bug-handling equivalent of `/brainstorm`. Own
 2. Verify: usage error; no agent spawn
 3. Run `/debug ticket <id> "<premise>"` with a known holding premise (or mock)
 4. Verify: this spec's ticket-mode phases execute (or the skill delegates to `skills/fix-ticket/`); no commit/version mutation
-5. Verify: `commands/debug.md` exists and is the user entry. There is no host command file for the old name.
+5. Verify: `skills/debug/SKILL.md` exists and is the user entry. There is no host command file for the old name.
 
 ### T12: Escalate-path split routes to `/epic`
 1. Run `/debug` on a bug whose escalate-to-kickoff approach decomposes into 2+
@@ -238,7 +238,7 @@ Defines the `/debug` skill — the bug-handling equivalent of `/brainstorm`. Own
 6. Verify: `.claude/memory/debugger/` is not created and `agents/debugger.md` has no memory-protocol include region
 
 ### T15: Refuter wave honors SPEC-013 Spawn concurrency cap (CDT-573)
-1. Grep `skills/fix-ticket/SKILL.md` and `commands/debug.md` for `--concurrency` and the exact contract line
+1. Grep `skills/fix-ticket/SKILL.md` and `skills/debug/SKILL.md` for `--concurrency` and the exact contract line
 2. Verify: the refuter wave cites SPEC-013 (no forked cap protocol)
 3. Verify: `skills/fix-ticket/templates/report.md` frontmatter includes `concurrency:`
 4. Verify: batching does not emit `self-verified — refuters unavailable`
@@ -262,9 +262,9 @@ Defines the `/debug` skill — the bug-handling equivalent of `/brainstorm`. Own
 - Blockers produce exactly one specific question
 - No test suite → warning + reproduction scenario document
 - Refactor committed before fix when refactor path chosen
-- `commands/debug.md` thin host ships; first-token modes include `ticket`
+- `skills/debug/SKILL.md` is the user entry; first-token modes include `ticket`
 - `/debug ticket` missing args → usage, no spawn; no commit/version on green path
-- Ticket mode uses `commands/debug.md` and `skills/fix-ticket/`. There is no separate host command for that old name.
+- Ticket mode uses `skills/debug/SKILL.md` and `skills/fix-ticket/`. There is no separate host command for that old name.
 - The `ticket`-mode premise spawn names `dev-team:debugger`; `full`/`patch`/`arch` root-cause phases assert no named-roster spawn at all (M16 site 3)
 - `debugger` is read-only, memory-less, and falls back to `ic5` on host-reject
 - `--agent ic4|ic5` still selects the implementer only and rejects `debugger`
@@ -289,6 +289,7 @@ Format and rules: SPEC-033 M14(g) and M14(h).
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): The user entry is `skills/debug/SKILL.md` (the thin `commands/debug.md` host is retired); test bullets follow (CDT-708). |
 | 2026-10-21 | CDT-573: ticket-mode `--concurrency N`; refuter wave cites SPEC-013 Spawn concurrency cap; report FM `concurrency:`; T15. Status stays ACTIVE. |
 | 2026-10-02 | CDT-371: spec-gap handoff is `/spec update`, not `/update-spec`. Ticket mode still lives here. There is no `commands/fix-ticket.md`. |
 | 2026-10-01 | WP 5-06 (CDT-301, CDT-304): `ticket` mode protocol lives here. SPEC-028 is not authoritative. Status APPROVED → ACTIVE because Validation is not complete. |

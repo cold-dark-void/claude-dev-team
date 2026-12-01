@@ -14,11 +14,11 @@
 # SCOPED CARVE-OUT (SPEC-018 M14): mid-write reads for PreCompact capture and
 # warm /handoff self-mine. Passed only by:
 #   - skills/handoff/precompact-capture.sh → prepass prepare --allow-in-progress
-#   - warm bare /handoff (commands/handoff.md Step 1w PREPARE_EXTRA)
+#   - warm bare /handoff (skills/handoff/SKILL.md Step 1w PREPARE_EXTRA)
 # Cold /handoff <uuid> and /retro MUST NOT pass it — default exit 9 unchanged.
 #
 # Cross-platform mtime: Linux `stat -c %Y` / macOS `stat -f %m`.
-# Mirrors the 60 s guard in commands/retro.md (Filter 1).
+# Mirrors the 60 s guard in skills/retro/SKILL.md (Filter 1).
 
 set -eu
 

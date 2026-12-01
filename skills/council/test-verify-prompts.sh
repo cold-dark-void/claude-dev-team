@@ -4,7 +4,7 @@
 # Hermetic. Asserts the investigator template's {{TOOL_BUDGET}} /
 # {{VERIFY_COMMAND}} section-block rendering (SPEC-013 Engine Architecture;
 # SPEC-033 M14(a)/(g)) on the Workflow path, and the registration gate
-# (check-template-vars.sh) plus commands/council.md substitution blocks.
+# (check-template-vars.sh) plus the council body substitution blocks.
 #
 # Judge-prompt verify-evidence assertions (Design 5, AC D judge half) are
 # added to this same file by Task 5 (skills/council/prompts/judge.md).
@@ -53,7 +53,7 @@ parse_ac_args "$@"
 PASS=0
 FAIL=0
 
-COUNCIL_MD="$ROOT/commands/council.md"
+COUNCIL_MD="$ROOT/skills/council/phases-0-2.md $ROOT/skills/council/phases-4-5.md"
 fail=0
 
 # slugify <label> — receipt slug from a prose label ([a-z0-9-] only).
@@ -529,13 +529,13 @@ else
   fail_msg "check-template-vars.sh failed: $(cat "$TMP/ctv.out")"
 fi
 
-# ---- commands/council.md: both investigator blocks name both new vars ------
-n_tool_budget=$(grep -c '{{TOOL_BUDGET}}' "$COUNCIL_MD")
-n_verify_command=$(grep -c '{{VERIFY_COMMAND}}' "$COUNCIL_MD")
+# ---- council body: both investigator blocks name both new vars ------
+n_tool_budget=$(cat $COUNCIL_MD | grep -c "{{TOOL_BUDGET}}")
+n_verify_command=$(cat $COUNCIL_MD | grep -c "{{VERIFY_COMMAND}}")
 if [ "$n_tool_budget" -ge 2 ] && [ "$n_verify_command" -ge 2 ]; then
-  ok "commands/council.md: {{TOOL_BUDGET}} and {{VERIFY_COMMAND}} named in both investigator blocks"
+  ok "council body: {{TOOL_BUDGET}} and {{VERIFY_COMMAND}} named in both investigator blocks"
 else
-  fail_msg "commands/council.md: {{TOOL_BUDGET}}/{{VERIFY_COMMAND}} missing from one or both investigator blocks (tool_budget=$n_tool_budget verify_command=$n_verify_command)"
+  fail_msg "council body: {{TOOL_BUDGET}}/{{VERIFY_COMMAND}} missing from one or both investigator blocks (tool_budget=$n_tool_budget verify_command=$n_verify_command)"
 fi
 
 # ---- judge.md: verify-evidence rules (Task 5, AC D judge half) ------------

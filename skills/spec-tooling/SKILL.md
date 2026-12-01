@@ -12,7 +12,7 @@ user-invocable: false
 # Spec Tooling
 
 Backing skill for `/spec generate`, `/spec tests`, and `/spec reflect`
-(commands/spec.md routes those three subs here). The three modes live in this file.
+(skills/spec/SKILL.md routes those three subs here). The three modes live in this file.
 
 Governing contract: `specs/core/SPEC-008-spec-management.md`.
 

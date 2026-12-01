@@ -9,7 +9,7 @@ user-invocable: false
 
 # Blunt (session tone)
 
-> **Entry:** `/mode blunt [on|off|status]`. Live backend for `commands/mode.md`
+> **Entry:** `/mode blunt [on|off|status]`. Live backend for `skills/mode/SKILL.md`
 > (OQ6 — not a full tombstone).
 
 While ON, every human-facing reply is **direct and epistemically honest**.

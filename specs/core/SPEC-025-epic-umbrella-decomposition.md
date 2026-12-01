@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-07-03
 
-**Covers**: `commands/epic.md`, `docs/commands/epic.md`, `skills/epic/SKILL.md`, `skills/epic/epic-lib.sh`, `skills/epic/parse-flags.sh`, `skills/epic/test.sh`, `skills/epic/test-seal-safety.sh`, `skills/lib/git-safety.sh`, `skills/lib/git-safety-test.sh`, `skills/orchestrate/dag-lib.sh`, `skills/standup/SKILL.md`, `skills/wrap-ticket/SKILL.md`.
+**Covers**: `skills/epic/SKILL.md` (user entry + protocol, CDT-708 merge), `docs/commands/epic.md`, `skills/epic/epic-lib.sh`, `skills/epic/parse-flags.sh`, `skills/epic/test.sh`, `skills/epic/test-seal-safety.sh`, `skills/lib/git-safety.sh`, `skills/lib/git-safety-test.sh`, `skills/orchestrate/dag-lib.sh`, `skills/standup/SKILL.md`, `skills/wrap-ticket/SKILL.md`.
 
 ---
 
@@ -222,7 +222,7 @@ Execution mode walks the DAG: each ready child (all dependencies completed) is h
 5. **Linear degradation (M5 / AC6–AC7) + M4.1:** with no Linear MCP configured, the run completes with a single one-line notice and intact backlog/state (no project side effects); with the MCP present, child issues are **linked (adopt) or created** per M4.1 and their IDs recorded in `state.json` — never a blind second create set when parent already has non-canceled children; project create/link/attach failures reuse the same notice and do not block local path; inventory failure skips Linear child creates (local continues).
 6. **Durable state + atomic writes (M6 / AC5):** after approval, `state.json` contains all required fields including nullable `linear_project_id`; a child status transition rewrites it via tmp+rename (no partial-read window); concurrent mutators MUST serialize via exclusive `flock` on `$MROOT/.claude/epics/.lock` covering full state RMW (not held across non-state I/O); concurrent bite-test proves no lost updates. *Schema + atomic writes + flock serialization covered by `skills/epic/test.sh`.*
 7. **DAG-ordered handoff (M7):** a child with a non-completed dependency is never handed off; a ready child is handed to `/kickoff` or `/orchestrate` per the recorded execution mode; a child is not marked `completed` at kickoff-plan time. *Ready-set covered by `skills/epic/test.sh`.*
-8. **Mandatory PM (M8):** in a full epic run, every child handoff includes the PM kickoff pass — including a child whose spec the TL wrote during decomposition; assert no skip-PM flag or prompt path exists in `commands/epic.md` / `skills/epic/SKILL.md`.
+8. **Mandatory PM (M8):** in a full epic run, every child handoff includes the PM kickoff pass — including a child whose spec the TL wrote during decomposition; assert no skip-PM flag or prompt path exists in `skills/epic/SKILL.md` / `skills/epic/SKILL.md`.
 9. **Resume (M9 / AC8):** end the session after wave 1; re-invoke `/epic <EPIC-ID>` in a fresh session → rollup printed, next ready child picked up, no re-decomposition, no duplicate backlog/Linear issue or project writes; when `linear_project_id` is set, resume does not create a second project or re-attach all children; `--redecompose` without confirmation does nothing. *exists/show/init-refuse covered by `skills/epic/test.sh`.*
 10. **Standup rollup (M10):** with an active epic, `/standup` shows per-epic child counts by state and the ready set, sourced from `state.json`. *rollup covered by `skills/epic/test.sh` + standup Step 5.5.*
 11. **No forking (M11):** a full epic run shows `/epic` itself wrote no code, spawned no IC agents, created no worktrees, and wrote nothing under `.claude/tasks/` (entries there belong only to the children's own orchestrations).
@@ -330,6 +330,7 @@ Execution mode walks the DAG: each ready child (all dependencies completed) is h
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers merged onto `skills/epic/SKILL.md` (user entry + protocol) (CDT-708). |
 | 2026-10-12 | CDT-543: `safe-reset --clean-at` gains an optional `<expected_tree>` attestation — with a tree recorded by the caller right after the squash, the form refuses (no reset) when the index or the working tree has drifted from it, closing the end-state attestation window that could discard a tracked edit a user landed on main during a concurrent run. M17 item 7 form amended; autopilot §6.5 passes the fingerprint (SPEC-033). |
 | 2026-10-12 | CDT-544 (is-merged evil merge): `git cherry` ignores merge commits, so a merge tip whose tree carries unique content read as merged and `safe-delete-branch` could delete it. M17 item 4 L2 now requires a non-merge tip for the cherry early-return; a merge tip is decided on the tree (fork-point tree equality exits 0; otherwise the L3 synthetic cherry). Regression: a real evil merge tip refused, a clean merge tip and a patch-equivalent commit tip still merged. |
 

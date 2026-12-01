@@ -420,13 +420,13 @@ fi
 printf 'exhibit: --blind adds no tag, no addendum, no guard; the guard keys on scope==plan + the [forward] prefix + CONTRADICTED/FABRICATED only\n'
 
 # ---- CDT-589-C4 AC6: Task path and --workflow path share the predicate ------
-if grep -qi 'forward-claim addendum' "$ROOT/commands/council.md" \
+if grep -qi 'forward-claim addendum' "$ROOT/skills/council/phases-0-2.md" \
   && grep -qF 'composeRawArtifacts' "$WORKFLOW_JS"; then
-  ok "Task path (commands/council.md) and --workflow path (workflow.js) apply the same predicate (AC6)"
+  ok "Task path (skills/council/phases-0-2.md) and --workflow path (workflow.js) apply the same predicate (AC6)"
 else
   fail_msg "Task-path / --workflow-path predicate parity broken (AC6)"
 fi
-printf 'exhibit: Task path: commands/council.md Forward claim addendum block; --workflow path: workflow.js composeRawArtifacts; one guard: engine-finalize.sh\n'
+printf 'exhibit: Task path: skills/council/phases-0-2.md Forward claim addendum block; --workflow path: workflow.js composeRawArtifacts; one guard: engine-finalize.sh\n'
 
 
 if [ "$fail" -eq 0 ]; then

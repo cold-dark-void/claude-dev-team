@@ -241,7 +241,7 @@ if diff -u "$FIX/tdd-index/want.md" "$OUTF" >/dev/null; then pass
 else fail "tdd-index diff"; diff -u "$FIX/tdd-index/want.md" "$OUTF" | head -30
 fi
 # master rows byte-identical substring
-grep -F '| SPEC-001 | Per-Agent Directives | ACTIVE | commands/adjust-agent.md |' "$OUTF" >/dev/null && pass || fail "master row missing"
+grep -F '| SPEC-001 | Per-Agent Directives | ACTIVE | skills/adjust-agent/SKILL.md |' "$OUTF" >/dev/null && pass || fail "master row missing"
 rm -f "$OUTF"
 
 # An edited SPEC-ID keeps the branch row and drops the master row.

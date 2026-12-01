@@ -103,7 +103,7 @@ Then continue to Step 0.6.
 ## Step 0.6: Install master bump-class hook
 
 This repo ships `githooks/pre-commit` so `git commit` on `master` cannot land a
-new `commands/*.md` on a patch bump (the 1.7.37 class). Install if present:
+new unflagged `skills/<name>/SKILL.md` on a patch bump (the 1.7.37 class). Install if present:
 
 ```bash
 PDH="${PDH:-$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )}"
@@ -154,7 +154,7 @@ Version format: no `v` prefix in files, `v` prefix for git tag and changelog hea
 
 ### Feature-line versioning (multi-PR arcs)
 
-The AGENTS.md rule governs **independent** feature changes: a new command
+The AGENTS.md rule governs **independent** feature changes: a new user
 surface or a default-behavior change is minor; everything else — including a
 bare `feat:` subject with no new surface and no default-behavior change — is
 patch. When a planned feature ships across several sequential releases (a
@@ -165,13 +165,13 @@ one minor line:
   0.37.0) — it is the increment that actually earns minor under the
   AGENTS.md rule.
 - Subsequent increments of the **same** arc take **patch** bumps via an explicit
-  `/release patch`, even though they add capability. A **new** `commands/*.md`
-  file is always a new Surface and **MUST** be minor or major (bump-class gate);
-  feature-line patch is same-surface only.
+  `/release patch`, even though they add capability. A **new** unflagged
+  `skills/<name>/SKILL.md` is always a new Surface and **MUST** be minor or
+  major (bump-class gate); feature-line patch is same-surface only.
 - **Keep the `feat:` commit prefix** on those increments — the subject describes
   the change honestly; the patch bump reflects the feature-line policy, not a
   downgrade of the change to a fix. Do **not** relabel feature increments as `fix:`.
-- A **new** `commands/*.md` is never a feature-line patch (bump-class gate).
+- A **new** unflagged `skills/<name>/SKILL.md` is never a feature-line patch (bump-class gate).
   If a new Surface was already tagged as a patch: fold into the minor, delete
   the patch tag, retag, force-push. Do not leave the false patch in history.
 - Passing nothing (`/release`) auto-detects on the actual change under the
@@ -384,7 +384,7 @@ X=$(bash "$PDH/skills/plugin-dir.sh" file skills/council/check-template-vars.sh)
 bash "$X"
 ```
 
-If it exits non-zero, the council template-variable contract has drifted: `commands/council.md` substitutes a variable set that no longer matches a prompt's authoritative `## Variables` table (a dead substitution or a literal `{{VAR}}` leak into the spawned subagent, per SPEC-013). **Do NOT commit or tag.** Fix `commands/council.md` (and/or the prompt's `## Variables` table) so each covered prompt's substituted set exactly equals its declared set, then re-run until it exits 0. (Covered: claim-extractor, investigator, cross-reviewer, phase4-brief, judge. Nothing is deferred — the former prosecutor/advocate templates were merged into phase4-brief.)
+If it exits non-zero, the council template-variable contract has drifted: the council body (`skills/council/phases-*.md`, `reference.md`) substitutes a variable set that no longer matches a prompt's authoritative `## Variables` table (a dead substitution or a literal `{{VAR}}` leak into the spawned subagent, per SPEC-013). **Do NOT commit or tag.** Fix the council body (and/or the prompt's `## Variables` table) so each covered prompt's substituted set exactly equals its declared set, then re-run until it exits 0. (Covered: claim-extractor, investigator, cross-reviewer, phase4-brief, judge. Nothing is deferred — the former prosecutor/advocate templates were merged into phase4-brief.)
 
 ## Step 4.7: Hook-template hygiene gate (pre-commit gate)
 
@@ -424,7 +424,7 @@ bash "$X"
 If it exits non-zero, a fenced bash block contains a known prompts-as-code defect
 (C1–C10, where C7 is reserved — see skills/skill-lint/SKILL.md). **Do NOT commit or tag.** Fix or waive
 (`# lint-ok: <id>` only if proven safe; C10 cannot be waived), re-run until exit 0.
-(Covered: commands/**/*.md, skills/**/*.md excl. skill-lint/fixtures/, agents/**/*.md, AGENTS.md; SPEC-021.)
+(Covered: skills/**/*.md excl. skill-lint/fixtures/, agents/**/*.md, AGENTS.md; SPEC-021.)
 
 ## Step 4.9: Docs-drift check (pre-commit gate)
 
@@ -451,14 +451,15 @@ X=$(bash "$PDH/skills/plugin-dir.sh" file tools/smoke/run.sh)
 bash "$X"
 ```
 
-If it exits non-zero, one or more Surfaces (commands, skills, or engine scripts) failed to
+If it exits non-zero, one or more Surfaces (skills, or engine scripts) failed to
 load — frontmatter unparseable, missing `name`/`description`, or a bash block that does not
 parse. **Do NOT commit or tag.** Print the `FAIL` lines for the user, fix the broken Surface,
 then re-run until exit 0. Contract lives in SPEC-030.
 
-## Step 4.11: Bump-class gate (new command surface)
+## Step 4.11: Bump-class gate (new Surface)
 
-A newly added `commands/*.md` requires `plugin.json` to bump **minor or major**.
+A newly added `skills/<name>/SKILL.md` whose frontmatter carries no
+`user-invocable: false` requires `plugin.json` to bump **minor or major**.
 Patch (or unchanged) is a hard fail — this is the 1.7.37 class of defect.
 
 ```bash
@@ -469,11 +470,12 @@ bash "$CHECK_BUMP" || exit 1
 ```
 
 Non-zero → **Do NOT commit, tag, or push.** Bump minor (or major) and re-run.
-Edits to existing `commands/*.md` do not trip the gate.
+Edits to existing skills, a skill flagged `user-invocable: false`, and a
+sub-doc under `skills/<name>/` do not trip the gate.
 
 On a minor or major bump the gate also checks the `SECURITY.md`
 supported-versions table (Step 3d). A stale or missing table fails the
-release even with no new command files.
+release even with no new Surfaces.
 
 ## Step 4.12: PDH stanza harness gate (pre-commit gate)
 
@@ -486,7 +488,7 @@ bash "$X"
 ```
 
 If it exits non-zero, the SPEC-002 bootstrap stanza's fallback branches no longer
-resolve, a `skills/`/`commands/`/`agents/` site reintroduced a bare
+resolve, a `skills/`/`agents/` site reintroduced a bare
 `sort -V | tail` version pick, or the canonical stanza is no longer extractable
 from SPEC-002 (vacuous-gate guard). **Do NOT commit or tag.** Fix and re-run
 until exit 0. Contract lives in SPEC-002 ("Locating `plugin-dir.sh` itself").
@@ -513,7 +515,7 @@ Stage the version files **and the actual changed source files** — everything b
 released goes into a single commit:
 ```bash template
 git add CHANGELOG.md .claude-plugin/plugin.json
-git add <the source files this release changes>   # e.g. README.md, agents/, skills/, commands/
+git add <the source files this release changes>   # e.g. README.md, agents/, skills/
 # marketplace.json only if this release actually changed descriptions/refs — not for version
 ```
 Then check `git status --short`: confirm nothing intended is left unstaged and that

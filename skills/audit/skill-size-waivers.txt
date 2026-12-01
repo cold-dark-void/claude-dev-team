@@ -6,3 +6,4 @@ init-orchestration
 debug
 release
 handoff
+setup

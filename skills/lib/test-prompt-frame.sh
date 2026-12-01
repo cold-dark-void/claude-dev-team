@@ -94,11 +94,11 @@ else
   ok "validate-memory dropped the fixed END_BATCH closer"
 fi
 
-if grep -qF '{{DATA_NONCE}}' "$ROOT/commands/council.md" \
+if grep -qF '{{DATA_NONCE}}' "$ROOT/skills/council/phases-4-5.md" \
   && grep -qF '{{DATA_NONCE}}' "$ROOT/skills/council/schemas.md"; then
   ok "council substitution and the skill table name the nonce"
 else
-  bad "DATA_NONCE is missing from council.md or SKILL.md"
+  bad "DATA_NONCE is missing from the phase bodies or SKILL.md"
 fi
 
 stripped=$(printf '%s' "$evil" | bash "$FRAME" strip "$nonce")
@@ -113,7 +113,7 @@ else
   bad "strip dropped the payload: $stripped"
 fi
 
-for f in skills/validate-memory/host-pipeline.md skills/validate-memory/reconcile-host.md skills/fix-ticket/SKILL.md skills/bug-hunt/s1-discover.md commands/council.md; do
+for f in skills/validate-memory/host-pipeline.md skills/validate-memory/reconcile-host.md skills/fix-ticket/SKILL.md skills/bug-hunt/s1-discover.md skills/council/phases-4-5.md; do
   if grep -qF '{{DATA_NONCE}}' "$ROOT/$f" && grep -qF 'prompt-frame.sh strip' "$ROOT/$f"; then
     ok "spawn site strips then substitutes the nonce: $f"
   else

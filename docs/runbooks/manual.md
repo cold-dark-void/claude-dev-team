@@ -287,6 +287,10 @@ printf '%s\n' "## ENG-123 learnings" "<insight>" >> .claude/memory/claude/memory
 
 ## Quick Reference
 
+Every shortcut below is a skill Surface. On opencode each one is installed as a generated
+command stub, namespaced `/dev-team/<name>` (e.g. `/dev-team/kickoff`); `bash install.sh`
+writes the stubs, so re-run it after pulling.
+
 | Phase | Skill shortcut | Manual equivalent |
 |-------|----------------|-------------------|
 | Baseline specs (legacy, once) | `/spec generate` | Read code → write specs manually |

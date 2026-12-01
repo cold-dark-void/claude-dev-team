@@ -50,19 +50,19 @@ R=$(bash "$WRITER" --mroot "$MROOT" --mode all-auto \
   --note "No sessions to retro." 2>/dev/null)
 grep -q 'No sessions to retro' "$R" && ok "empty-set report" || bad "empty-set report"
 
-# 4. Filter 2 still present in commands/retro.md (command-name XML tag)
+# 4. Filter 2 still present in skills/retro/SKILL.md (command-name XML tag)
 filter2_present() {  # filter2_present <file>
   grep -qF '<command-name>/[a-z:-]*retro</command-name>' "$1"
 }
-if filter2_present "$ROOT/commands/retro.md"; then
-  ok "Filter 2 present in commands/retro.md"
+if filter2_present "$ROOT/skills/retro/SKILL.md"; then
+  ok "Filter 2 present in skills/retro/SKILL.md"
 else
-  bad "Filter 2 missing from commands/retro.md"
+  bad "Filter 2 missing from skills/retro/SKILL.md"
 fi
 
 # 4b. Bite: with the Filter 2 line deleted, filter2_present must report missing
 RETRO_COPY="$TMP/retro-no-filter2.md"
-grep -vF '<command-name>/[a-z:-]*retro</command-name>' "$ROOT/commands/retro.md" > "$RETRO_COPY"
+grep -vF '<command-name>/[a-z:-]*retro</command-name>' "$ROOT/skills/retro/SKILL.md" > "$RETRO_COPY"
 if filter2_present "$RETRO_COPY"; then
   bad "Filter 2 bite: line still present after deletion"
 else
@@ -70,19 +70,19 @@ else
 fi
 
 # 5. Filter 1 still delegated to freshness.sh
-if grep -q 'freshness.sh' "$ROOT/commands/retro.md" \
-  && grep -qE 'FRESH_RC|AGE.*60|in-progress' "$ROOT/commands/retro.md"; then
+if grep -q 'freshness.sh' "$ROOT/skills/retro/SKILL.md" \
+  && grep -qE 'FRESH_RC|AGE.*60|in-progress' "$ROOT/skills/retro/SKILL.md"; then
   ok "Filter 1 freshness present"
 else
   bad "Filter 1 freshness missing"
 fi
 
-# 6. Scheduled wire present in commands/retro.md
-if grep -q 'write-scheduled-report' "$ROOT/commands/retro.md" \
-  && grep -q 'scheduled-lock' "$ROOT/commands/retro.md"; then
-  ok "commands/retro.md wires report+lock"
+# 6. Scheduled wire present in skills/retro/SKILL.md
+if grep -q 'write-scheduled-report' "$ROOT/skills/retro/SKILL.md" \
+  && grep -q 'scheduled-lock' "$ROOT/skills/retro/SKILL.md"; then
+  ok "skills/retro/SKILL.md wires report+lock"
 else
-  bad "commands/retro.md missing scheduled wire"
+  bad "skills/retro/SKILL.md missing scheduled wire"
 fi
 
 # 7. SPEC-012 S1–S9
@@ -118,7 +118,7 @@ unset GIT_DIR GIT_WORK_TREE
 REPO="$TMP/repo"
 mkdir -p "$REPO"
 env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" init -q .
-RETRO_MD="$ROOT/commands/retro.md"
+RETRO_MD="$ROOT/skills/retro/SKILL.md"
 F_1B=$(fence_nth "$RETRO_MD" '### Step 1b: Scheduled path lock' 1) || F_1B=""
 F_2D=$(fence_nth "$RETRO_MD" '### Step 2d: Empty-set guard' 1) || F_2D=""
 F_3C=$(fence_nth "$RETRO_MD" '### Step 3c: Early exit if nothing flagged' 1) || F_3C=""

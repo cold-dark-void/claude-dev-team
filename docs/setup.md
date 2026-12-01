@@ -2,7 +2,7 @@
 
 Setup, initialization, and memory configuration for the claude-dev-team plugin.
 
-Primary Surface: **[`/setup`](commands/setup.md)** — `project` · `orchestration` · `team` · `models` (the `/init-team` command was removed at v1.1; use `/setup`).
+Primary Surface: **[`/setup`](../docs/commands/setup.md)** — `project` · `orchestration` · `team` · `models` (the `/init-team` command was removed at v1.1; use `/setup`).
 
 ---
 
@@ -28,7 +28,7 @@ for Claude Code marketplace installs; nothing rewrites `memory.db`.
 
 | Step | When |
 |------|------|
-| Update plugin | Claude Code: marketplace update + reinstall/`/plugin` refresh for `dev-team`. **opencode:** re-run `bash install.sh` so agent copies pick up new agent `.md` text. |
+| Update plugin | Claude Code: marketplace update + reinstall/`/plugin` refresh for `dev-team`. **opencode:** re-run `bash install.sh` so the agent copies and the generated command stubs pick up new `.md` text. |
 | Re-run `/setup team` | **Not required** for this arc. Optional if you want cortex reseeded with domain-glossary awareness from a new project-init scan. |
 | Re-run `/setup orchestration` | **Not required** — no new hooks were added in v0.71–v0.77. Re-run only if your hooks drifted or you never initialized. |
 | Seed `CONTEXT.md` | Optional: add repo-root `CONTEXT.md` (template in `/setup project`, format in `skills/domain-glossary`). Existing projects get it lazily when `/brainstorm` or `/kickoff` first crystallize terms. |

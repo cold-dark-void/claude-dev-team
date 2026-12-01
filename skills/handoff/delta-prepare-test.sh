@@ -218,7 +218,7 @@ PYSLA
     PRIOR_LEAF=""
     unset FINALIZE_PRIOR_EVENTS 2>/dev/null || true
   fi
-  # finalize gate (commands/handoff.md prepare echo)
+  # finalize gate (skills/handoff/SKILL.md prepare echo)
   FIN_ARGS=()
   if [ -n "${PRIOR_EVENTS_FILE:-}" ] && [ -f "$PRIOR_EVENTS_FILE" ]; then
     FIN_ARGS+=(--prior-events "$PRIOR_EVENTS_FILE")

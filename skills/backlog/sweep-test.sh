@@ -1449,8 +1449,8 @@ check "AC16" "sweep.md never names fold-sweep.sh" "0" "$(grep -c 'fold-sweep' "$
 md_rule "AC16" "the protocol forbids sourcing the post-ship sweep" 1 "MUST NOT source the post-ship close-out"
 md_rule "AC16" "the protocol lists the two write classes" 1 "A sweep writes only"
 md_rule "AC16" "the protocol forbids invoking /release" 1 "MUST NOT invoke"
-check "AC16" "commands/backlog.md is absent (skill-only surface)" "absent" \
-  "$(test -e "$HERE/../../commands/backlog.md" && echo present || echo absent)"
+check "AC16" "commands/ is absent (skill-only surfaces)" "absent" \
+  "$(test -e "$HERE/../../commands" && echo present || echo absent)"
 check "AC16" ".gitignore carries the sweeps line" "1" \
   "$(grep -c '^\.claude/sweeps/$' "$GITIGNORE")"
 check_lt "AC16" "SKILL.md stays under the 30720 byte budget" 30720 "$(wc -c < "$SKILL_MD" | tr -d ' ')"

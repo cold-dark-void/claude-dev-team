@@ -3,7 +3,7 @@
 **Status**: ACTIVE
 **Category**: core
 **Created**: 2026-08-26
-**Covers**: `skills/model-map/` (`resolve-model.sh`, `write-model.sh`, `test.sh`, `write-model-test.sh`, `effort-test.sh`, `spawn-site-test.sh`, `SKILL.md`), `commands/setup.md` (`/setup models`), `commands/adjust-agent.md` (`--model` / `--model-unset` / `--effort` / `--effort-unset`), `skills/doctor/doctor.sh` (`models.map`), `skills/orchestrate/steps/04-kickoff.md`, `skills/orchestrate/steps/06-design.md`, `skills/orchestrate/steps/08-execute.md`, `skills/orchestrate/steps/09-review.md`, `skills/orchestrate/steps/10-qa.md`, `skills/post-approve-polish/SKILL.md`, `skills/ci-watch/SKILL.md`, `skills/kickoff/SKILL.md`, `skills/epic/SKILL.md`, `skills/debug/SKILL.md`, `skills/fix-ticket/SKILL.md`, `skills/council/SKILL.md`, `commands/council.md`, `skills/bug-hunt/SKILL.md`, `.gitignore`
+**Covers**: `skills/model-map/` (`resolve-model.sh`, `write-model.sh`, `test.sh`, `write-model-test.sh`, `effort-test.sh`, `spawn-site-test.sh`, `SKILL.md`), `skills/setup/SKILL.md` (`/setup models`), `skills/adjust-agent/SKILL.md` (`--model` / `--model-unset` / `--effort` / `--effort-unset`), `skills/doctor/doctor.sh` (`models.map`), `skills/orchestrate/steps/04-kickoff.md`, `skills/orchestrate/steps/06-design.md`, `skills/orchestrate/steps/08-execute.md`, `skills/orchestrate/steps/09-review.md`, `skills/orchestrate/steps/10-qa.md`, `skills/post-approve-polish/SKILL.md`, `skills/ci-watch/SKILL.md`, `skills/kickoff/SKILL.md`, `skills/epic/SKILL.md`, `skills/debug/SKILL.md`, `skills/fix-ticket/SKILL.md`, `skills/council/SKILL.md`, `skills/bug-hunt/SKILL.md`, `.gitignore`
 
 ## Overview
 
@@ -651,9 +651,9 @@ amendment, and the surface retirement land as separate tickets.
 - `spawn-site-test.sh` greps host-reject retry prose at those sites (M14)
 - Positive M16 sites: `skills/kickoff/SKILL.md`, `skills/epic/SKILL.md`,
       `skills/debug/SKILL.md`, `skills/fix-ticket/SKILL.md`,
-      `skills/council/SKILL.md`, `commands/council.md`,
+      `skills/council/SKILL.md`, `skills/council/SKILL.md`,
       `skills/bug-hunt/SKILL.md` contain `resolve-model.sh` (M16)
-- Negative: `commands/handoff.md` and `skills/handoff/` have no
+- Negative: `skills/handoff/SKILL.md` and `skills/handoff/` have no
       `resolve-model.sh` (M16)
 - All 12 `agents/*.md` `model:` AND `effort:` lines match the SPEC-003 § Tier table (M12)
 - `finder` / `debugger` resolve a mapped model and never gain `Write` / `Edit` (M12)
@@ -774,6 +774,7 @@ Format and rules: SPEC-033 M14(g) and M14(h).
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers keys re-keyed; `--concurrency` consumer cites merged (CDT-708). |
 | 2026-11-29 | CDT-603 — **M37** added: the model-slug grammar + prefix roster seam (`skills/model-map/slug-grammar.sh`). `write-model.sh set` refuses malformed slugs (64, no write) and writes unrostered prefixes with a warn; `list` warns on mapped unrostered slugs and prints the `known prefixes:` footer; the runtime `.gitignore` fence gains the extension-file entry. Status stays ACTIVE. |
 | 2026-11-24 | CDT-654 — **M8** gains `council-scribe` (12 names). The **M16 site 4** note is amended: the mappable-set exclusion ends — the Workflow-path scribe sites resolve through the map fence, and the P2 `sonnet` (maintainer ruling 2026-11-18) survives as the fence floor and the Task-path P2 literal; the plugin ships no scribe map key. **M18** and the M8 test lines state 12 names. Status stays ACTIVE. |
 | 2026-11-18 | CDT-641 (SPEC-042): the Model map stops treating council spawns as omit sites. **M14** gains a scope clause — the omit retry stays for the M13 ∪ M16 sites outside the council/workflow covered set, and a covered site takes SPEC-042 M4's sibling-alias retry (never omit, alias fixed at pin time). **M16 site 4** is rewritten: the `/council` fence covers the whole tribunal (Phase 1 extractor, Phase 2 named fallback chain, Phase 2.5, Phase 3, Phase 4, Phase 5 incl. the bundle-cap parts, `--blind` wave + quorum analyst), so the former "MUST NOT wire Phase 1 / Phase 3 / Phase 4 / `--blind`" is inverted; at those sites empty map stdout passes the SPEC-003 § Tier-default alias, a tool-less `council-scribe`-class role pins the literal `sonnet`, and `council-scribe` stays outside the M8 mappable set (CDT-654 owns that join). **M17**'s omit list is scoped to non-council sites and the skill doc gains the two pin classes. **M27** and the MUST NOT line are amended: `skills/council/workflow.js` carries `model` (SPEC-042 M3) and stays `effort`-free (F1). Status stays ACTIVE. |

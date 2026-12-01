@@ -11,7 +11,7 @@
 # /council) invokes the Task tool and the council-judge agent. This script
 # provides only the deterministic pre/post scaffolding around those
 # LLM-driven phases. Same pattern as retro-gate/gate.sh + retro-subagent +
-# commands/retro.md.
+# skills/retro/SKILL.md.
 #
 # Two execution modes:
 #   preflight — parse args, resolve scope/task-id/preset (from-retro loads

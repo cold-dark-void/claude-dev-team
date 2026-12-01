@@ -472,7 +472,7 @@ run_in 1 build-seed M13-Z
 
 # ---- Protocol greps (CDT-127 T6 / SPEC-025 M8,M11,M13) -----------------------
 SKILL="$HERE/SKILL.md"
-CMD="$HERE/../../commands/epic.md"
+CMD="$HERE/../../skills/epic/SKILL.md"
 [ -f "$SKILL_BODY" ] || fail "skills/epic/SKILL.md missing"
 
 if [ -f "$SKILL_BODY" ]; then
@@ -554,7 +554,7 @@ fi
 # ---- CDT-159 / SPEC-025 M7: AUTOPILOT_ON continue Mode B while ready-set ----
 # Protocol greps only (AC6). Operational home = SKILL B.5, not B.2 empty-set.
 SKILL="$HERE/SKILL.md"
-CMD="$HERE/../../commands/epic.md"
+CMD="$HERE/../../skills/epic/SKILL.md"
 SPEC="$HERE/../../specs/core/SPEC-025-epic-umbrella-decomposition.md"
 DOCS_EPIC="$HERE/../../docs/commands/epic.md"
 B5_BLOCK=$(awk '/^### B\.5 Completion/,/^### B\.6 /' "$SKILL_BODY")
@@ -593,15 +593,15 @@ echo "$B2_BLOCK" | grep -q 'No ready children' \
 echo "$B2_BLOCK" | grep -q 'blocked/in_progress' \
   && pass || fail "CDT-159 B.2 missing blocked/in_progress-only stop"
 
-# (c) commands/epic.md --autopilot row: walk until those stops
+# (c) skills/epic/SKILL.md --autopilot row: walk until those stops
 if [ -f "$CMD" ]; then
-  AP_ROW=$(grep -E '^\| `\[--autopilot' "$CMD")
+  AP_ROW=$(grep -E '^\| .*\[--autopilot' "$CMD")
   echo "$AP_ROW" | grep -q 'keeps walking' \
-    && pass || fail "CDT-159 commands/epic.md --autopilot row missing keeps walking"
+    && pass || fail "CDT-159 skills/epic/SKILL.md --autopilot row missing keeps walking"
   echo "$AP_ROW" | grep -q 'ready-set' \
-    && pass || fail "CDT-159 commands/epic.md --autopilot row missing ready-set"
+    && pass || fail "CDT-159 skills/epic/SKILL.md --autopilot row missing ready-set"
 else
-  fail "CDT-159 commands/epic.md missing"
+  fail "CDT-159 skills/epic/SKILL.md missing"
 fi
 
 # docs execute summary + SPEC-025 M7 (AC7/AC8)
@@ -750,13 +750,13 @@ run_wt 64 init CDV-WT-BAD --title "bad" --mode kickoff --release-bump patch
   && pass || fail "illegal init must not create state"
 
 # docs: commands surface documents flags; rejects banned names as public options
-CMD="$HERE/../../commands/epic.md"
+CMD="$HERE/../../skills/epic/SKILL.md"
 if [ -f "$CMD" ]; then
-  grep -q -- '--worktree' "$CMD" && pass || fail "commands/epic.md missing --worktree"
-  grep -q -- '--release' "$CMD" && pass || fail "commands/epic.md missing --release"
+  grep -q -- '--worktree' "$CMD" && pass || fail "skills/epic/SKILL.md missing --worktree"
+  grep -q -- '--release' "$CMD" && pass || fail "skills/epic/SKILL.md missing --release"
   # banned flags must not appear as accepted args (allow "reject" prose)
   if grep -nE '^\| `\[--bump\]|^\| `\[--land\]|^\| `\[--seal\]' "$CMD" >/dev/null 2>&1; then
-    fail "commands/epic.md documents banned --bump/--land/--seal"
+    fail "skills/epic/SKILL.md documents banned --bump/--land/--seal"
   else
     pass
   fi
@@ -1564,7 +1564,7 @@ fi
 SPEC="$HERE/../../specs/core/SPEC-025-epic-umbrella-decomposition.md"
 DOCS_EPIC="$HERE/../../docs/commands/epic.md"
 SKILL="$HERE/SKILL.md"
-CMD="$HERE/../../commands/epic.md"
+CMD="$HERE/../../skills/epic/SKILL.md"
 
 # (c7-1) SPEC documents CLI table, done-when 1–7, non-public API, illegal combos
 if [ -f "$SPEC" ]; then
@@ -2198,7 +2198,7 @@ echo "=== WP 1-09 epic seal ==="
 W9_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/epic-w109.XXXXXX")
 keep_tmp "$W9_ROOT"
 W9_SKILL="$SKILL_BODY"   # WP 7-04: section bodies live in stage files
-W9_CMD="$HERE/../../commands/epic.md"
+W9_CMD="$HERE/../../skills/epic/SKILL.md"
 W9_DOCS="$HERE/../../docs/commands/epic.md"
 
 # w9 <want-rc> <lib args...> — private EPIC_ROOT; sets OUT, RC.
@@ -2212,13 +2212,13 @@ w9() {
   fi
 }
 
-# --- T1 / CDT-305: commands/epic.md --autopilot row says seal-intent, not "unused"
+# --- T1 / CDT-305: skills/epic/SKILL.md --autopilot row says seal-intent, not "unused"
 # _w9_ap_row_ok <file>: the --autopilot row names seal-intent and release_bump
 # and says neither "Unused" nor "Independent of" (Linear goal: one contract in
-# commands/epic.md, the epic SKILL and SPEC-033).
+# skills/epic/SKILL.md, the epic SKILL and SPEC-033).
 _w9_ap_row_ok() {
   local row
-  row=$(grep -F '| `[--autopilot[=<token>]]` |' "$1" | head -n1)
+  row=$(grep -F '[--autopilot[=<token>]]` |' "$1" | head -n1)
   [ -n "$row" ] || return 1
   printf '%s' "$row" | grep -q 'seal-intent' || return 1
   printf '%s' "$row" | grep -q 'release_bump' || return 1
@@ -2234,14 +2234,14 @@ if _w9_ap_row_ok "$W9_OLD_ROW"; then fail "w109 T1 negative control: old row acc
 W9_IND_ROW=$(mktemp "$W9_ROOT/ind-row.XXXXXX")
 printf '%s\n' '| `[--autopilot[=<token>]]` | A bump is seal-intent and sets release_bump. Independent of `--worktree`/`--release`. |' >"$W9_IND_ROW"
 if _w9_ap_row_ok "$W9_IND_ROW"; then fail "w109 T1 negative control: 'Independent of' row accepted"; else pass; fi
-if _w9_ap_row_ok "$W9_CMD"; then pass; else fail "w109 T1 commands/epic.md --autopilot row: want seal-intent + release_bump, no 'Unused' / 'Independent of'"; fi
+if _w9_ap_row_ok "$W9_CMD"; then pass; else fail "w109 T1 skills/epic/SKILL.md --autopilot row: want seal-intent + release_bump, no 'Unused' / 'Independent of'"; fi
 
 # _w9_no_orth <file>: no "Orthogonal to `--autopilot`" claim (a bump token is seal-intent)
 _w9_no_orth() { if grep -qF 'Orthogonal to `--autopilot`' "$1"; then return 1; fi; return 0; }
 W9_ORTH=$(mktemp "$W9_ROOT/orth.XXXXXX")
 printf '%s\n' 'Without this flag: no epic seal path. Orthogonal to `--autopilot`. |' >"$W9_ORTH"
 if _w9_no_orth "$W9_ORTH"; then fail "w109 T1 negative control: Orthogonal claim accepted"; else pass; fi
-if _w9_no_orth "$W9_CMD"; then pass; else fail "w109 T1 commands/epic.md still says Orthogonal to --autopilot"; fi
+if _w9_no_orth "$W9_CMD"; then pass; else fail "w109 T1 skills/epic/SKILL.md still says Orthogonal to --autopilot"; fi
 if _w9_no_orth "$W9_SKILL"; then pass; else fail "w109 T1 SKILL.md still says Orthogonal to --autopilot"; fi
 if grep -qF 'Token is unused by' "$W9_SKILL"; then fail "w109 T1 SKILL.md Step 0.5 still says the token is unused"; else pass; fi
 
@@ -2670,7 +2670,7 @@ rm -rf "$W9_ROOT"
 
 # ---- CDT-388 / CDT-424 / CDT-281 prose --------------------------------------
 DOCS_EPIC_388="$HERE/../../docs/commands/epic.md"
-CMD_388="$HERE/../../commands/epic.md"
+CMD_388="$HERE/../../skills/epic/SKILL.md"
 # argument-hint flags must appear in the docs flags page
 for flag in --worktree --release --autopilot --no-context-discipline --redecompose --dry-run; do
   if grep -q -- "$flag" "$DOCS_EPIC_388"; then pass
@@ -2696,9 +2696,9 @@ fi
 cmd_desc=$(awk '/^description:/{p=1} /^argument-hint:/{exit} /^---$/ && p && NR>1{exit} p{print}' "$CMD_388")
 if printf '%s\n' "$cmd_desc" | grep -q -- '--autopilot' \
   && printf '%s\n' "$cmd_desc" | grep -q -- '--no-context-discipline'; then
-  pass "cdt388 commands/epic.md description names autopilot and no-context-discipline"
+  pass "cdt388 skills/epic/SKILL.md description names autopilot and no-context-discipline"
 else
-  fail "cdt388 commands/epic.md description missing a flag"
+  fail "cdt388 skills/epic/SKILL.md description missing a flag"
 fi
 skill_desc=$(awk 'BEGIN{p=0} /^description:/{p=1} p{print} /^---$/ && p && NR>1{exit}' "$SKILL_BODY")
 if printf '%s\n' "$skill_desc" | grep -q -- '--autopilot' \

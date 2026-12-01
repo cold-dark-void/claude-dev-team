@@ -78,12 +78,12 @@ make_repo() {
   git -C "$d" init -q -b master
   git -C "$d" config user.email "test@example.com"
   git -C "$d" config user.name "Test"
-  mkdir -p "$d/.claude-plugin" "$d/commands"
+  mkdir -p "$d/.claude-plugin" "$d/skills/status"
   printf '{"name":"t","version":"1.7.36"}\n' >"$d/.claude-plugin/plugin.json"
   printf '%s\n' '### v1.7.36' >"$d/CHANGELOG.md"
-  printf '%s\n' '# existing' >"$d/commands/status.md"
+  printf '%s\n' '# existing' >"$d/skills/status/SKILL.md"
   set_sec "$d" 1.7
-  git -C "$d" add CHANGELOG.md .claude-plugin/plugin.json commands/status.md SECURITY.md
+  git -C "$d" add CHANGELOG.md .claude-plugin/plugin.json skills/status/SKILL.md SECURITY.md
   git -C "$d" commit -q -m "fix: v1.7.36 — baseline"
   printf '%s\n' "$d"
 }
@@ -103,8 +103,17 @@ make_repo_at() {
   printf '%s\n' "$d"
 }
 
-add_command() {
-  printf '%s\n' '---' 'name: audit' 'description: x' '---' >"$1/commands/audit.md"
+add_surface() {
+  mkdir -p "$1/skills/audit"
+  printf '%s\n' '---' 'name: audit' 'description: x' '---' >"$1/skills/audit/SKILL.md"
+}
+
+# add_flagged_surface — an added skills/<name>/SKILL.md carrying
+# `user-invocable: false`: internal, not a Surface (SPEC-030 ### CDT-708 AC9).
+add_flagged_surface() {
+  mkdir -p "$1/skills/flagged-one"
+  printf '%s\n' '---' 'name: flagged-one' 'description: x' \
+    'user-invocable: false' '---' >"$1/skills/flagged-one/SKILL.md"
 }
 
 # make_rename_repo — baseline repo plus a committed skills/foo.md, with
@@ -132,19 +141,19 @@ OUT=$(cd "$NOT_GIT" && bash "$CHECK" 2>&1) && RC=0 || RC=$?
 expect_rc 64 "not-a-git-repo"
 rm -rf "$NOT_GIT"
 
-# no new command + patch
+# no new Surface + patch
 REPO=$(make_repo)
 set_ver "$REPO" "1.7.37"
-printf '%s\n' '# existing edited' >"$REPO/commands/status.md"
+printf '%s\n' '# existing edited' >"$REPO/skills/status/SKILL.md"
 run_in "$REPO"
 expect_rc 0 "edit-existing + patch"
 
-# security pre-gate: minor bump with NO new commands and a stale table
+# security pre-gate: minor bump with NO new Surfaces and a stale table
 # fails closed (the miss surfaces before the full suite, not at the fold gate)
 REPO=$(make_repo)
 set_ver "$REPO" "1.8.0"
 run_in "$REPO"
-expect_rc 1 "minor bump + stale SECURITY.md table (no new commands)"
+expect_rc 1 "minor bump + stale SECURITY.md table (no new Surfaces)"
 expect_contains "does not track minor 1.8"
 expect_contains "gen-supported-versions.sh --write"
 rm -rf "$REPO"
@@ -165,92 +174,92 @@ run_in "$REPO"
 expect_rc 1 "minor bump + missing SECURITY.md"
 rm -rf "$REPO"
 
-# new command + patch
+# new Surface + patch
 REPO=$(make_repo)
 set_ver "$REPO" "1.7.37"
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 1 "new command + patch"
-expect_contains "commands/audit.md"
+expect_rc 1 "new Surface + patch"
+expect_contains "skills/audit/SKILL.md"
 expect_contains "1.7.36 -> 1.7.37"
 expect_contains "MUST NOT commit/tag/push"
 rm -rf "$REPO"
 
-# new command + minor (table regenerated per Step 3d)
+# new Surface + minor (table regenerated per Step 3d)
 REPO=$(make_repo)
 set_ver "$REPO" "1.8.0"
 set_sec "$REPO" 1.8
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 0 "new command + minor"
+expect_rc 0 "new Surface + minor"
 rm -rf "$REPO"
 
-# new command + major (table regenerated per Step 3d)
+# new Surface + major (table regenerated per Step 3d)
 REPO=$(make_repo)
 set_ver "$REPO" "2.0.0"
 set_sec "$REPO" 2.0
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 0 "new command + major"
+expect_rc 0 "new Surface + major"
 rm -rf "$REPO"
 
-# new command + unchanged version
+# new Surface + unchanged version
 REPO=$(make_repo)
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 1 "new command + none"
+expect_rc 1 "new Surface + none"
 expect_contains "1.7.36 -> 1.7.36"
 rm -rf "$REPO"
 
-# --commit: committed patch + new command
+# --commit: committed patch + new Surface
 REPO=$(make_repo)
 set_ver "$REPO" "1.7.37"
-add_command "$REPO"
-git -C "$REPO" add commands/audit.md .claude-plugin/plugin.json
+add_surface "$REPO"
+git -C "$REPO" add skills/audit/SKILL.md .claude-plugin/plugin.json
 git -C "$REPO" commit -q -m "feat: v1.7.37 — /audit"
 run_in "$REPO" --commit HEAD
 expect_rc 1 "--commit new+patch"
 rm -rf "$REPO"
 
-# --commit: committed minor + new command (SECURITY.md folded in per Step 3d)
+# --commit: committed minor + new Surface (SECURITY.md folded in per Step 3d)
 REPO=$(make_repo)
 set_ver "$REPO" "1.8.0"
 set_sec "$REPO" 1.8
-add_command "$REPO"
-git -C "$REPO" add commands/audit.md .claude-plugin/plugin.json SECURITY.md
+add_surface "$REPO"
+git -C "$REPO" add skills/audit/SKILL.md .claude-plugin/plugin.json SECURITY.md
 git -C "$REPO" commit -q -m "feat: v1.8.0 — /audit"
 run_in "$REPO" --commit HEAD
 expect_rc 0 "--commit new+minor"
 rm -rf "$REPO"
 
-# --commit: committed minor + new command but SECURITY.md left stale → the
+# --commit: committed minor + new Surface but SECURITY.md left stale → the
 # pre-gate fails closed even though the Surface predicate would pass.
 REPO=$(make_repo)
 set_ver "$REPO" "1.8.0"
-add_command "$REPO"
-git -C "$REPO" add commands/audit.md .claude-plugin/plugin.json
+add_surface "$REPO"
+git -C "$REPO" add skills/audit/SKILL.md .claude-plugin/plugin.json
 git -C "$REPO" commit -q -m "feat: v1.8.0 — /audit (no SECURITY.md)"
 run_in "$REPO" --commit HEAD
 expect_rc 1 "--commit minor with stale SECURITY.md table"
 expect_contains "SECURITY.md supported-versions table"
 rm -rf "$REPO"
 
-# --cached: staged new command, version not staged (still 1.7.36 on HEAD)
+# --cached: staged new Surface, version not staged (still 1.7.36 on HEAD)
 REPO=$(make_repo)
-add_command "$REPO"
-git -C "$REPO" add commands/audit.md
+add_surface "$REPO"
+git -C "$REPO" add skills/audit/SKILL.md
 run_in "$REPO" --cached
-expect_rc 1 "--cached new command, version unstaged"
+expect_rc 1 "--cached new Surface, version unstaged"
 rm -rf "$REPO"
 
-# --cached: staged new command + minor version (SECURITY.md staged too)
+# --cached: staged new Surface + minor version (SECURITY.md staged too)
 REPO=$(make_repo)
 set_ver "$REPO" "1.8.0"
 set_sec "$REPO" 1.8
-add_command "$REPO"
-git -C "$REPO" add commands/audit.md .claude-plugin/plugin.json SECURITY.md
+add_surface "$REPO"
+git -C "$REPO" add skills/audit/SKILL.md .claude-plugin/plugin.json SECURITY.md
 run_in "$REPO" --cached
-expect_rc 0 "--cached new command + minor staged"
+expect_rc 0 "--cached new Surface + minor staged"
 rm -rf "$REPO"
 
 # --cached: minor staged but SECURITY.md NOT staged — the index still holds
@@ -258,8 +267,8 @@ rm -rf "$REPO"
 REPO=$(make_repo)
 set_ver "$REPO" "1.8.0"
 set_sec "$REPO" 1.8
-add_command "$REPO"
-git -C "$REPO" add commands/audit.md .claude-plugin/plugin.json
+add_surface "$REPO"
+git -C "$REPO" add skills/audit/SKILL.md .claude-plugin/plugin.json
 run_in "$REPO" --cached
 expect_rc 1 "--cached: minor staged, SECURITY.md not staged"
 expect_contains "gen-supported-versions.sh --write"
@@ -276,8 +285,8 @@ rm -rf "$REPO"
 # `git add`). Confirmed against the pre-WP script (fbfe91d): that script
 # returns 0 (wrongly "ok") on this exact fixture.
 REPO=$(make_repo)
-add_command "$REPO"
-git -C "$REPO" add commands/audit.md .claude-plugin/plugin.json
+add_surface "$REPO"
+git -C "$REPO" add skills/audit/SKILL.md .claude-plugin/plugin.json
 set_ver "$REPO" "1.8.0"
 run_in "$REPO" --cached
 expect_rc 1 "--cached: plugin.json staged unchanged, worktree-only minor bump"
@@ -289,22 +298,23 @@ rm -rf "$REPO"
 # minor bump -- the worktree-only downgrade MUST NOT flip this to a
 # violation.
 REPO=$(make_repo)
-add_command "$REPO"
+add_surface "$REPO"
 set_ver "$REPO" "1.8.0"
 set_sec "$REPO" 1.8
-git -C "$REPO" add commands/audit.md .claude-plugin/plugin.json SECURITY.md
+git -C "$REPO" add skills/audit/SKILL.md .claude-plugin/plugin.json SECURITY.md
 set_ver "$REPO" "1.7.37"
 run_in "$REPO" --cached
 expect_rc 0 "--cached: staged minor bump, worktree-only patch downgrade"
 rm -rf "$REPO"
 
-# rename: skills/foo.md -> commands/foo.md, patch bump, each mode. The repo
-# has diff.renames=true, so a clean detection would call it a rename (no
-# new Surface). --no-renames must still see it as an added path.
+# rename onto the Surface shape: skills/foo.md -> skills/foo/SKILL.md, patch
+# bump, each mode. The repo has diff.renames=true, so a clean detection would
+# call it a rename (no new Surface). --no-renames must see it as added.
 
 # --commit mode
 REPO=$(make_rename_repo)
-git -C "$REPO" mv skills/foo.md commands/foo.md
+mkdir -p "$REPO/skills/foo"
+git -C "$REPO" mv skills/foo.md skills/foo/SKILL.md
 set_ver "$REPO" "1.7.37"
 git -C "$REPO" add -A
 git -C "$REPO" commit -q -m "fix: v1.7.37 — rename foo"
@@ -314,7 +324,8 @@ rm -rf "$REPO"
 
 # --cached mode
 REPO=$(make_rename_repo)
-git -C "$REPO" mv skills/foo.md commands/foo.md
+mkdir -p "$REPO/skills/foo"
+git -C "$REPO" mv skills/foo.md skills/foo/SKILL.md
 set_ver "$REPO" "1.7.37"
 git -C "$REPO" add -A
 run_in "$REPO" --cached
@@ -323,7 +334,8 @@ rm -rf "$REPO"
 
 # --against HEAD (default/worktree mode)
 REPO=$(make_rename_repo)
-git -C "$REPO" mv skills/foo.md commands/foo.md
+mkdir -p "$REPO/skills/foo"
+git -C "$REPO" mv skills/foo.md skills/foo/SKILL.md
 set_ver "$REPO" "1.7.37"
 run_in "$REPO" --against HEAD
 expect_rc 1 "rename --against HEAD + patch (diff.renames=true)"
@@ -331,36 +343,36 @@ rm -rf "$REPO"
 
 # pre-release classification (SPEC-010 B2)
 
-# release -> pre-release of the next minor core + new command → ok
+# release -> pre-release of the next minor core + new Surface → ok
 REPO=$(make_repo_at "1.18.17")
 set_ver "$REPO" "1.19.0-pre.1"
 set_sec "$REPO" 1.19
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 0 "pre-release: 1.18.17 -> 1.19.0-pre.1 + new command"
+expect_rc 0 "pre-release: 1.18.17 -> 1.19.0-pre.1 + new Surface"
 rm -rf "$REPO"
 
 # pre-release -> pre-release, same core → still the core's minor line → ok
 REPO=$(make_repo_at "1.19.0-pre.1")
 set_ver "$REPO" "1.19.0-pre.2"
 set_sec "$REPO" 1.19
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 0 "pre-release: 1.19.0-pre.1 -> 1.19.0-pre.2 + new command"
+expect_rc 0 "pre-release: 1.19.0-pre.1 -> 1.19.0-pre.2 + new Surface"
 rm -rf "$REPO"
 
-# release -> pre-release of the next patch core + new command → violation
+# release -> pre-release of the next patch core + new Surface → violation
 REPO=$(make_repo_at "1.18.17")
 set_ver "$REPO" "1.18.18-pre.1"
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 1 "pre-release: 1.18.17 -> 1.18.18-pre.1 + new command (patch core)"
+expect_rc 1 "pre-release: 1.18.17 -> 1.18.18-pre.1 + new Surface (patch core)"
 rm -rf "$REPO"
 
 # release -> pre-release of the SAME core → invalid
 REPO=$(make_repo_at "1.19.0")
 set_ver "$REPO" "1.19.0-pre.1"
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
 expect_rc 1 "pre-release: 1.19.0 -> 1.19.0-pre.1 (invalid, same core)"
 expect_contains "(invalid)"
@@ -372,9 +384,9 @@ rm -rf "$REPO"
 REPO=$(make_repo_at "1.28.9")
 set_ver "$REPO" "2.0.0-pre.1"
 set_sec "$REPO" 2.0
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 0 "arc: 1.28.9 -> 2.0.0-pre.1 + new command (cross-core major)"
+expect_rc 0 "arc: 1.28.9 -> 2.0.0-pre.1 + new Surface (cross-core major)"
 expect_contains "1.28.9 -> 2.0.0-pre.1 (major)"
 rm -rf "$REPO"
 
@@ -383,9 +395,9 @@ rm -rf "$REPO"
 REPO=$(make_repo_at "2.0.0-pre.1")
 set_ver "$REPO" "2.0.0-pre.2"
 set_sec "$REPO" 2.0
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 0 "arc: 2.0.0-pre.1 -> 2.0.0-pre.2 + new command (same-core pre -> pre)"
+expect_rc 0 "arc: 2.0.0-pre.1 -> 2.0.0-pre.2 + new Surface (same-core pre -> pre)"
 expect_contains "2.0.0-pre.1 -> 2.0.0-pre.2 (major)"
 rm -rf "$REPO"
 
@@ -393,18 +405,18 @@ rm -rf "$REPO"
 REPO=$(make_repo_at "2.0.0-pre.9")
 set_ver "$REPO" "2.0.0"
 set_sec "$REPO" 2.0
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 0 "arc: 2.0.0-pre.9 -> 2.0.0 + new command (same-core pre -> final)"
+expect_rc 0 "arc: 2.0.0-pre.9 -> 2.0.0 + new Surface (same-core pre -> final)"
 expect_contains "2.0.0-pre.9 -> 2.0.0 (major)"
 rm -rf "$REPO"
 
 # AC1 — release -> pre-release on the SAME core stays invalid
 REPO=$(make_repo_at "2.0.0")
 set_ver "$REPO" "2.0.0-pre.1"
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 1 "arc: 2.0.0 -> 2.0.0-pre.1 + new command (invalid, same core)"
+expect_rc 1 "arc: 2.0.0 -> 2.0.0-pre.1 + new Surface (invalid, same core)"
 expect_contains "2.0.0 -> 2.0.0-pre.1 (invalid)"
 rm -rf "$REPO"
 
@@ -412,20 +424,20 @@ rm -rf "$REPO"
 # version-down move: invalid.
 REPO=$(make_repo_at "2.0.0-pre.2")
 set_ver "$REPO" "2.0.0-pre.1"
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 1 "arc: 2.0.0-pre.2 -> 2.0.0-pre.1 + new command (invalid, pre-downgrade)"
+expect_rc 1 "arc: 2.0.0-pre.2 -> 2.0.0-pre.1 + new Surface (invalid, pre-downgrade)"
 expect_contains "2.0.0-pre.2 -> 2.0.0-pre.1 (invalid)"
 rm -rf "$REPO"
 
 # AC11 — a pre bump with a new Surface is allowed as a major: the shape of the
-# 'new command + major' case above with a pre-release version.
+# 'new Surface + major' case above with a pre-release version.
 REPO=$(make_repo)
 set_ver "$REPO" "2.0.0-pre.1"
 set_sec "$REPO" 2.0
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
-expect_rc 0 "arc: 1.7.36 -> 2.0.0-pre.1 + new command (major, new Surface)"
+expect_rc 0 "arc: 1.7.36 -> 2.0.0-pre.1 + new Surface (major, new Surface)"
 expect_contains "1.7.36 -> 2.0.0-pre.1 (major)"
 rm -rf "$REPO"
 
@@ -458,22 +470,22 @@ else
   fail "AC2 no new class string: emitted classes '$BC_CLASSES' != 'invalid major minor none patch '"
 fi
 
-# nested commands/sub/y.md is not a top-level Surface
+# A sub-doc skills/<name>/y.md is not a Surface (only SKILL.md is)
 REPO=$(make_repo)
 set_ver "$REPO" "1.7.37"
-mkdir -p "$REPO/commands/sub"
-printf '%s\n' '# nested' >"$REPO/commands/sub/y.md"
+mkdir -p "$REPO/skills/sub"
+printf '%s\n' '# nested' >"$REPO/skills/sub/y.md"
 run_in "$REPO"
-expect_rc 0 "nested commands/sub/y.md + patch — not a top-level surface"
+expect_rc 0 "sub-doc skills/sub/y.md + patch — not a Surface"
 rm -rf "$REPO"
 
-# --range: two commits, first violates (new command + patch), second
+# --range: two commits, first violates (new Surface + patch), second
 # benign — proves --commit HEAD alone is blind to the earlier violation.
 REPO=$(make_repo)
 BASE_SHA=$(git -C "$REPO" rev-parse HEAD)
 set_ver "$REPO" "1.7.37"
-add_command "$REPO"
-git -C "$REPO" add commands/audit.md .claude-plugin/plugin.json
+add_surface "$REPO"
+git -C "$REPO" add skills/audit/SKILL.md .claude-plugin/plugin.json
 git -C "$REPO" commit -q -m "fix: v1.7.37 — /audit (violation)"
 FIRST_SHORT=$(git -C "$REPO" rev-parse --short HEAD)
 printf '%s\n' '# tweak' >"$REPO/CHANGELOG.md"
@@ -527,51 +539,52 @@ expect_rc 64 "detect: --against without a ref"
 
 # added file, still untracked ( /release runs before git add )
 REPO=$(make_repo)
-add_command "$REPO"
+add_surface "$REPO"
 run_detect_in "$REPO" --against HEAD
-expect_rc 0 "detect: --against prints an untracked added command"
-expect_contains "commands/audit.md"
+expect_rc 0 "detect: --against prints an untracked added Surface"
+expect_contains "skills/audit/SKILL.md"
 rm -rf "$REPO"
 
-# nested commands/x/y.md is not a Surface
+# a sub-doc skills/x/y.md is not a Surface
 REPO=$(make_repo)
-mkdir -p "$REPO/commands/x"
-printf '%s\n' '# nested' >"$REPO/commands/x/y.md"
+mkdir -p "$REPO/skills/x"
+printf '%s\n' '# nested' >"$REPO/skills/x/y.md"
 run_detect_in "$REPO" --against HEAD
-expect_rc 0 "detect: nested commands/x/y.md → rc 0"
-expect_empty "detect: nested commands/x/y.md prints nothing"
+expect_rc 0 "detect: sub-doc skills/x/y.md → rc 0"
+expect_empty "detect: sub-doc skills/x/y.md prints nothing"
 rm -rf "$REPO"
 
-# edit of an existing command is not an added Surface
+# edit of an existing skill is not an added Surface
 REPO=$(make_repo)
-printf '%s\n' '# edited' >"$REPO/commands/status.md"
+printf '%s\n' '# edited' >"$REPO/skills/status/SKILL.md"
 run_detect_in "$REPO" --against HEAD
-expect_rc 0 "detect: edit of existing command → rc 0"
-expect_empty "detect: edit of existing command prints nothing"
+expect_rc 0 "detect: edit of existing skill → rc 0"
+expect_empty "detect: edit of existing skill prints nothing"
 rm -rf "$REPO"
 
-# rename onto the top level counts as added (no-renames), via --commit
+# rename onto the Surface shape counts as added (no-renames), via --commit
 REPO=$(make_rename_repo)
-git -C "$REPO" mv skills/foo.md commands/foo.md
+mkdir -p "$REPO/skills/foo"
+git -C "$REPO" mv skills/foo.md skills/foo/SKILL.md
 git -C "$REPO" add -A
 git -C "$REPO" commit -q -m "fix: rename foo"
 run_detect_in "$REPO" --commit HEAD
 expect_rc 0 "detect: --commit rename-onto-top-level → rc 0"
-expect_contains "commands/foo.md"
+expect_contains "skills/foo/SKILL.md"
 rm -rf "$REPO"
 
 # --cached prints staged additions only
 REPO=$(make_repo)
-add_command "$REPO"
-git -C "$REPO" add commands/audit.md
+add_surface "$REPO"
+git -C "$REPO" add skills/audit/SKILL.md
 run_detect_in "$REPO" --cached
-expect_rc 0 "detect: --cached prints a staged added command"
-expect_contains "commands/audit.md"
+expect_rc 0 "detect: --cached prints a staged added Surface"
+expect_contains "skills/audit/SKILL.md"
 rm -rf "$REPO"
 
 # --cached ignores untracked files
 REPO=$(make_repo)
-add_command "$REPO"
+add_surface "$REPO"
 run_detect_in "$REPO" --cached
 expect_rc 0 "detect: --cached untracked → rc 0"
 expect_empty "detect: --cached ignores untracked files"
@@ -586,7 +599,7 @@ printf '0.1.0\n' >"$REPO/control-plane/VERSION"
 git -C "$REPO" add control-plane/VERSION
 run_in "$REPO" --cached
 expect_rc 0 "bump-class: service-only commit, no version bump → rc 0"
-expect_contains "no new commands"
+expect_contains "no new Surfaces"
 rm -rf "$REPO"
 
 # a service-only commit under a patch bump also passes
@@ -614,13 +627,13 @@ run_in "$REPO" --cached
 expect_rc 0 "bump-class: control-plane .md on a patch bump does not trip the Surface rule"
 rm -rf "$REPO"
 
-# the plugin path still fires: a new command surface on a patch bump fails
+# the plugin path still fires: a new Surface surface on a patch bump fails
 REPO=$(make_repo)
-add_command "$REPO"
+add_surface "$REPO"
 set_ver "$REPO" 1.7.37
-git -C "$REPO" add commands/audit.md .claude-plugin/plugin.json
+git -C "$REPO" add skills/audit/SKILL.md .claude-plugin/plugin.json
 run_in "$REPO" --cached
-expect_rc 1 "bump-class: new command + patch still fires (control absent)"
+expect_rc 1 "bump-class: new Surface + patch still fires (control absent)"
 expect_contains "require a minor or major bump"
 rm -rf "$REPO"
 
@@ -650,52 +663,54 @@ else
   fail "AC8 source-inspection: DETECT binding does not name detect-surfaces.sh"
 fi
 
-# 14. Behavioral: --no-renames and rename-onto-top-level-counts-as-added.
+# 14. Behavioral: --no-renames and rename-onto-the-Surface-shape-counts-as-added.
 # Fixtures carry diff.renames=true so the no-renames behavior has something to
-# override; the baseline holds commands/status.md, commands/old.md,
-# commands/sub/tool.md and skills/foo.md.
+# override; the baseline holds skills/status/SKILL.md, skills/old/SKILL.md,
+# skills/sub/tool.md and skills/foo.md.
 make_toprename_repo() {
   local d
   d=$(make_repo)
-  mkdir -p "$d/commands/sub" "$d/skills"
-  printf '%s\n' '# old' >"$d/commands/old.md"
-  printf '%s\n' '# tool' >"$d/commands/sub/tool.md"
+  mkdir -p "$d/skills/old" "$d/skills/sub"
+  printf '%s\n' '# old' >"$d/skills/old/SKILL.md"
+  printf '%s\n' '# tool' >"$d/skills/sub/tool.md"
   printf '%s\n' '# foo' >"$d/skills/foo.md"
-  git -C "$d" add commands skills
+  git -C "$d" add skills
   git -C "$d" commit -q -m "chore: baseline surfaces"
   git -C "$d" config diff.renames true
   printf '%s\n' "$d"
 }
 
-# 14a. rename ONTO the top level: commands/sub/tool.md -> commands/tool.md is
-# counted as added (a new Surface) even with rename detection configured.
+# 14a. rename ONTO the Surface shape: skills/sub/tool.md -> skills/tool/SKILL.md
+# is counted as added (a new Surface) even with rename detection configured.
 REPO=$(make_toprename_repo)
 BASE=$(git -C "$REPO" rev-parse HEAD)
-git -C "$REPO" mv commands/sub/tool.md commands/tool.md
+mkdir -p "$REPO/skills/tool"
+git -C "$REPO" mv skills/sub/tool.md skills/tool/SKILL.md
 run_detect_in "$REPO" --against "$BASE"
-expect_rc 0 "detect: rename-onto-top-level commands/sub/tool.md -> commands/tool.md (against resolved baseline $BASE)"
-expect_contains "commands/tool.md"
+expect_rc 0 "detect: rename-onto-Surface-shape skills/sub/tool.md -> skills/tool/SKILL.md (against resolved baseline $BASE)"
+expect_contains "skills/tool/SKILL.md"
 rm -rf "$REPO"
 
-# 14b. --no-renames is IN EFFECT: a rename that stays on the top level
-# (commands/old.md -> commands/new.md) is flagged as added — with rename
-# detection this pair would collapse to one R record and hide from
+# 14b. --no-renames is IN EFFECT: a rename that stays on the Surface shape
+# (skills/old/SKILL.md -> skills/new/SKILL.md) is flagged as added — with
+# rename detection this pair would collapse to one R record and hide from
 # --diff-filter=A, so flagging it proves --no-renames.
 REPO=$(make_toprename_repo)
 BASE=$(git -C "$REPO" rev-parse HEAD)
-git -C "$REPO" mv commands/old.md commands/new.md
+mkdir -p "$REPO/skills/new"
+git -C "$REPO" mv skills/old/SKILL.md skills/new/SKILL.md
 run_detect_in "$REPO" --against "$BASE"
-expect_rc 0 "detect: --no-renames in effect — commands/old.md -> commands/new.md is an added Surface (not hidden as a rename)"
-expect_contains "commands/new.md"
+expect_rc 0 "detect: --no-renames in effect — skills/old/SKILL.md -> skills/new/SKILL.md is an added Surface (not hidden as a rename)"
+expect_contains "skills/new/SKILL.md"
 rm -rf "$REPO"
 
-# 14c. A plain rename that does NOT touch the top level is not flagged.
+# 14c. A plain rename that does NOT reach the Surface shape is not flagged.
 REPO=$(make_toprename_repo)
 BASE=$(git -C "$REPO" rev-parse HEAD)
 git -C "$REPO" mv skills/foo.md skills/bar.md
 run_detect_in "$REPO" --against "$BASE"
-expect_rc 0 "detect: plain rename skills/foo.md -> skills/bar.md does not touch the top level"
-expect_empty "detect: plain rename away from commands/ prints nothing"
+expect_rc 0 "detect: plain rename skills/foo.md -> skills/bar.md does not reach the Surface shape"
+expect_empty "detect: plain rename between skills/ sub-docs prints nothing"
 rm -rf "$REPO"
 
 # ---- AC8 round-3 closures (helper-call run output + B1–B6 labels) -----------
@@ -726,12 +741,12 @@ exec "$HC/release/detect-surfaces-real.sh" "\$@"
 WEOF
 REPO=$(make_repo)
 set_ver "$REPO" "1.7.37"
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
 HC_CONTROL_RC=$RC
 REPO2=$(make_repo)
 set_ver "$REPO2" "1.7.37"
-add_command "$REPO2"
+add_surface "$REPO2"
 run_check_of "$HC/release/check-bump-class.sh" "$REPO2"
 HC_STUB_RC=$RC
 HC_MARK=$(head -1 "$HC/detect-called.log" 2>/dev/null)
@@ -765,11 +780,11 @@ NOT_GIT=$(mktemp -d "${TMPDIR:-/tmp}/bump-class-b1nogit-XXXXXX")
 chk_b1 64 "not-a-git-repo" "$NOT_GIT"
 rm -rf "$NOT_GIT"
 set_ver "$REPO" "1.7.37"
-add_command "$REPO"
+add_surface "$REPO"
 chk_b1 1 "default-worktree" "$REPO"
 chk_b1 1 "against-HEAD" "$REPO" --against HEAD
 chk_b1 0 "cached-nothing-staged" "$REPO" --cached
-git -C "$REPO" add commands/audit.md .claude-plugin/plugin.json
+git -C "$REPO" add skills/audit/SKILL.md .claude-plugin/plugin.json
 git -C "$REPO" commit -q -m "fix: v1.7.37 — /audit (patch violation)"
 chk_b1 1 "commit-mode" "$REPO" --commit HEAD
 chk_b1 1 "range-mode" "$REPO" --range "${B1_BASE}..HEAD"
@@ -779,74 +794,157 @@ if [ "$B1" = "1" ]; then
   pass "AC8 B1: exit-code contract — usage 64, not-a-git-repo 64, and all modes from run output:$B1_LOG"
 fi
 
-# 17. AC8 B2 — predicate: a nested path is not a Surface, an untracked top-level
-# addition is counted, and a rename onto the top level counts as added.
+# 17. AC8 B2 — predicate: a sub-doc path is not a Surface, an untracked
+# Surface-shape addition is counted, and a rename onto the shape counts as added.
 B2=1
 B2_LOG=""
 REPO=$(make_repo)
 set_ver "$REPO" "1.7.37"
-mkdir -p "$REPO/commands/sub"
-printf '%s\n' '# nested' >"$REPO/commands/sub/x.md"
+mkdir -p "$REPO/skills/sub"
+printf '%s\n' '# nested' >"$REPO/skills/sub/x.md"
 run_in "$REPO"
 B2_LOG="$B2_LOG nested=$RC"
-[ "$RC" -eq 0 ] || { B2=0; fail "AC8 B2: nested commands/sub/x.md tripped the gate (exit $RC)"; }
+[ "$RC" -eq 0 ] || { B2=0; fail "AC8 B2: nested skills/sub/x.md tripped the gate (exit $RC)"; }
 rm -rf "$REPO"
 REPO=$(make_repo)
 set_ver "$REPO" "1.7.37"
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
 B2_LOG="$B2_LOG untracked=$RC"
-if [ "$RC" -ne 1 ] || ! printf '%s\n' "$OUT" | grep -Fq 'commands/audit.md'; then
+if [ "$RC" -ne 1 ] || ! printf '%s\n' "$OUT" | grep -Fq 'skills/audit/SKILL.md'; then
   B2=0
-  fail "AC8 B2: untracked commands/audit.md was not counted as added (exit $RC)"
+  fail "AC8 B2: untracked skills/audit/SKILL.md was not counted as added (exit $RC)"
 fi
 rm -rf "$REPO"
 REPO=$(make_toprename_repo)
 B2_BASE=$(git -C "$REPO" rev-parse HEAD)
-git -C "$REPO" mv commands/sub/tool.md commands/tool.md
+mkdir -p "$REPO/skills/tool"
+git -C "$REPO" mv skills/sub/tool.md skills/tool/SKILL.md
 set_ver "$REPO" "1.7.37"
 run_in "$REPO" --against "$B2_BASE"
-B2_LOG="$B2_LOG rename-onto-top-level=$RC"
-if [ "$RC" -ne 1 ] || ! printf '%s\n' "$OUT" | grep -Fq 'commands/tool.md'; then
+B2_LOG="$B2_LOG rename-onto-surface-shape=$RC"
+if [ "$RC" -ne 1 ] || ! printf '%s\n' "$OUT" | grep -Fq 'skills/tool/SKILL.md'; then
   B2=0
-  fail "AC8 B2: rename commands/sub/tool.md -> commands/tool.md was not counted as added (exit $RC)"
+  fail "AC8 B2: rename skills/sub/tool.md -> skills/tool/SKILL.md was not counted as added (exit $RC)"
 fi
 rm -rf "$REPO"
 if [ "$B2" = "1" ]; then
-  pass "AC8 B2: predicate — nested commands/sub/x.md is NOT a Surface (0), untracked commands/audit.md counts as added (1), rename onto the top level commands/sub/tool.md -> commands/tool.md counts as added (1)$B2_LOG"
+  pass "AC8 B2: predicate — sub-doc skills/sub/x.md is NOT a Surface (0), untracked skills/audit/SKILL.md counts as added (1), rename onto the Surface shape skills/sub/tool.md -> skills/tool/SKILL.md counts as added (1)$B2_LOG"
 fi
 
 # 18. AC8 B3 — fail message: 'bump-class:', every new path, old -> new (class),
 # the AGENTS.md citation, and the commit/tag/push ban.
 REPO=$(make_repo)
 set_ver "$REPO" "1.7.37"
-add_command "$REPO"
+add_surface "$REPO"
 run_in "$REPO"
 B3=1
-[ "$RC" -eq 1 ] || { B3=0; fail "AC8 B3: new command + patch exit $RC != 1"; }
-for b3_need in 'bump-class:' 'commands/audit.md' '1.7.36 -> 1.7.37 (patch)' \
+[ "$RC" -eq 1 ] || { B3=0; fail "AC8 B3: new Surface + patch exit $RC != 1"; }
+for b3_need in 'bump-class:' 'skills/audit/SKILL.md' '1.7.36 -> 1.7.37 (patch)' \
                'AGENTS.md' 'MUST NOT commit/tag/push'; do
   printf '%s\n' "$OUT" | grep -Fq -- "$b3_need" \
     || { B3=0; fail "AC8 B3: fail message missing '$b3_need'"; }
 done
 if [ "$B3" = "1" ]; then
-  pass "AC8 B3: fail message — new command + patch exits 1 and prints 'bump-class:' + the new path 'commands/audit.md' + '1.7.36 -> 1.7.37 (patch)' + the AGENTS.md citation + 'MUST NOT commit/tag/push'"
+  pass "AC8 B3: fail message — new Surface + patch exits 1 and prints 'bump-class:' + the new path 'skills/audit/SKILL.md' + '1.7.36 -> 1.7.37 (patch)' + the AGENTS.md citation + 'MUST NOT commit/tag/push'"
 fi
 rm -rf "$REPO"
 
-# 19. AC8 B6 — MUST NOT: a skill-only addition is not a Surface (patch stands),
-# and an edit to an existing command does not trip the gate.
+# 19. AC8 B6 / CDT-708 AC9 — the predicate keys on the frontmatter flag: a
+# flagged skill-only addition is not a Surface (patch stands), an unflagged
+# skill-only addition IS one (refused), and an edit to an existing skill
+# never trips the gate.
 REPO=$(make_repo)
 set_ver "$REPO" "1.7.37"
-mkdir -p "$REPO/skills/new-skill"
-printf '%s\n' '# new skill' >"$REPO/skills/new-skill/SKILL.md"
-printf '%s\n' '# edited' >"$REPO/commands/status.md"
+add_flagged_surface "$REPO"
+printf '%s\n' '# edited' >"$REPO/skills/status/SKILL.md"
 run_in "$REPO"
-if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -Fq 'no new commands/*.md — ok'; then
-  pass "AC8 B6: must-not — skill-only addition (new skills/new-skill/SKILL.md) plus an edit of commands/status.md on a patch bump exits 0: not treated as a Surface (out: $OUT)"
+if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -Fq 'no new Surfaces — ok'; then
+  pass "AC8 B6: must-not — flagged addition (skills/flagged-one/SKILL.md, user-invocable: false) plus an edit of skills/status/SKILL.md on a patch bump exits 0: not treated as a Surface (out: $OUT)"
 else
-  fail "AC8 B6: skill-only addition wrongly treated as a Surface — exit $RC out: $OUT"
+  fail "AC8 B6: flagged skill addition wrongly treated as a Surface — exit $RC out: $OUT"
 fi
+rm -rf "$REPO"
+
+# CDT-708 AC9 bite 1: added UNFLAGGED skills/newone/SKILL.md on a patch bump
+# is a new Surface and MUST be refused.
+REPO=$(make_repo)
+set_ver "$REPO" "1.7.37"
+mkdir -p "$REPO/skills/newone"
+printf '%s\n' '---' 'name: newone' 'description: x' '---' '# new' >"$REPO/skills/newone/SKILL.md"
+run_in "$REPO"
+if [ "$RC" -eq 1 ] \
+  && printf '%s\n' "$OUT" | grep -Fq 'skills/newone/SKILL.md' \
+  && printf '%s\n' "$OUT" | grep -Fq '1.7.36 -> 1.7.37 (patch)'; then
+  pass "CDT-708 AC9: added unflagged skills/newone/SKILL.md + patch pair is refused (exit 1, path named)"
+else
+  fail "CDT-708 AC9: unflagged skill addition on a patch bump not refused — exit $RC out: $OUT"
+fi
+rm -rf "$REPO"
+
+# CDT-708 AC9 bite 2: the same pair with a minor pair passes (with the
+# SECURITY.md table regenerated per Step 3d).
+REPO=$(make_repo)
+set_ver "$REPO" "1.8.0"
+set_sec "$REPO" 1.8
+mkdir -p "$REPO/skills/newone"
+printf '%s\n' '---' 'name: newone' 'description: x' '---' '# new' >"$REPO/skills/newone/SKILL.md"
+run_in "$REPO"
+expect_rc 0 "CDT-708 AC9: added unflagged skill + minor — ok"
+rm -rf "$REPO"
+
+# CDT-708 AC9 bite 3: added FLAGGED skill + patch pair is allowed (a flagged
+# skill is internal, not a Surface) — the negative control for bite 1.
+REPO=$(make_repo)
+set_ver "$REPO" "1.7.37"
+add_flagged_surface "$REPO"
+run_in "$REPO"
+expect_rc 0 "CDT-708 AC9: added flagged skill (user-invocable: false) + patch — ok"
+rm -rf "$REPO"
+
+# CDT-708 AC9 bite 4: --commit mode over a fixture commit carrying an added
+# unflagged skill + the patch pair — refused (the CI-path mode).
+REPO=$(make_repo)
+set_ver "$REPO" "1.7.37"
+mkdir -p "$REPO/skills/newone"
+printf '%s\n' '---' 'name: newone' 'description: x' '---' '# new' >"$REPO/skills/newone/SKILL.md"
+git -C "$REPO" add skills/newone/SKILL.md .claude-plugin/plugin.json
+git -C "$REPO" commit -q -m "feat: v1.7.37 — /newone"
+run_in "$REPO" --commit HEAD
+expect_rc 1 "CDT-708 AC9: --commit added unflagged skill + patch — refused"
+rm -rf "$REPO"
+
+# CDT-708 AC9 bite 4b: same commit mode, flagged addition + patch — allowed.
+REPO=$(make_repo)
+set_ver "$REPO" "1.7.37"
+add_flagged_surface "$REPO"
+git -C "$REPO" add skills/flagged-one/SKILL.md .claude-plugin/plugin.json
+git -C "$REPO" commit -q -m "feat: v1.7.37 — internal flagged skill"
+run_in "$REPO" --commit HEAD
+expect_rc 0 "CDT-708 AC9: --commit added flagged skill + patch — ok"
+rm -rf "$REPO"
+
+# CDT-708 AC9 bite 5: --cached mode over a staged added unflagged skill +
+# unstaged version (HEAD keeps 1.7.36 → class none) — refused.
+REPO=$(make_repo)
+mkdir -p "$REPO/skills/newone"
+printf '%s\n' '---' 'name: newone' 'description: x' '---' '# new' >"$REPO/skills/newone/SKILL.md"
+git -C "$REPO" add skills/newone/SKILL.md
+run_in "$REPO" --cached
+expect_rc 1 "CDT-708 AC9: --cached staged unflagged skill, version unstaged — refused"
+rm -rf "$REPO"
+
+# CDT-708 AC9 bite 5b: the flag is read from the INDEX snapshot in --cached
+# mode — staged unflagged file, then flagged in the worktree only. The index
+# copy is unflagged, so the Surface stands (the worktree flag MUST NOT leak
+# into the pre-commit gate).
+REPO=$(make_repo)
+mkdir -p "$REPO/skills/newone"
+printf '%s\n' '---' 'name: newone' 'description: x' '---' '# new' >"$REPO/skills/newone/SKILL.md"
+git -C "$REPO" add skills/newone/SKILL.md
+printf '%s\n' '---' 'name: newone' 'description: x' 'user-invocable: false' '---' '# new' >"$REPO/skills/newone/SKILL.md"
+run_in "$REPO" --cached
+expect_rc 1 "CDT-708 AC9: --cached reads the index frontmatter, not the worktree flag"
 rm -rf "$REPO"
 
 # 20. AC8 B4 (advisory) — wiring: /release Step 4.11 runs the checker and

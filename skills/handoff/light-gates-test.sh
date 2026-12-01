@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # light-gates-test.sh — CDT-91 T9c / SPEC-018 M10c test 31 + CDT-203 --miner-model parse
 # Coverage:
-#   (1) Cold + --light → usage fail (static gate in commands/handoff.md + fence run)
+#   (1) Cold + --light → usage fail (static gate in skills/handoff/SKILL.md + fence run)
 #   (2) Bare warm finalize (no --light) still writes M8 cache (regression vs light skip)
 #   (3) CDT-203 AC1–AC5: --miner-model parse/export (flag > env > light > inherit)
 #
@@ -15,7 +15,7 @@ set -u
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-CMD="$ROOT/commands/handoff.md"
+CMD="$ROOT/skills/handoff/SKILL.md"
 PREPASS="$HERE/prepass.sh"
 FIX="$HERE/fixtures"
 THRASH="$FIX/events-thrash.json"
@@ -50,13 +50,13 @@ run_parse() {
 if [ -f "$CMD" ] && [ -x "$PREPASS" ] && [ -f "$THRASH" ] && [ -f "$GITBLOB" ]; then ok
 else bad "T0 missing CMD/PREPASS/fixtures"; fi
 
-# ---- T1: static — commands/handoff.md warm-only gate (AC-2) ----
+# ---- T1: static — skills/handoff/SKILL.md warm-only gate (AC-2) ----
 # Gate: LIGHT=1 && WARM!=1 → usage error + exit 1
 if grep -q 'M10c: --light is warm-only' "$CMD" \
    && grep -qE '\[ "\$LIGHT" = "1" \] && \[ "\$WARM" != "1" \]' "$CMD" \
    && grep -q 'error: --light is warm-only' "$CMD" \
    && grep -q 'Warm-only — not valid with a session uuid' "$CMD"; then ok
-else bad "T1 static warm-only gate missing/broken in commands/handoff.md"; fi
+else bad "T1 static warm-only gate missing/broken in skills/handoff/SKILL.md"; fi
 
 # --light case arm sets both flags
 if grep -qE -- '--light\)' "$CMD" \

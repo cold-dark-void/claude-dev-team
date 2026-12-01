@@ -18,7 +18,7 @@ name_of() { # name_of FILE
   ' "$1"
 }
 
-for f in "$ROOT/commands/craft-loop.md" "$ROOT/skills/craft-loop/SKILL.md"; do
+for f in "$ROOT/skills/craft-loop/SKILL.md"; do
   got=$(name_of "$f")
   [ "$got" = "craft-loop" ] && pass_line "name craft-loop in ${f#"$ROOT/"}" \
     || fail_line "name craft-loop in ${f#"$ROOT/"} (got ${got:-empty})"

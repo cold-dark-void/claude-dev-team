@@ -23,7 +23,7 @@ finder protocol.
 | Authority | Section |
 |-----------|---------|
 | `skills/council/SKILL.md` | § Blind-review path (`--blind`, CDT-46-C3) + Lens delta library |
-| `commands/council.md` | § Blind-review path (B0–B7 dispatch + substitutions) |
+| `skills/council/phases-blind.md` | § Blind-review path (B0–B7 dispatch + substitutions) |
 | Prompts | `skills/council/prompts/unconstrained-reviewer.md`, `lens-reviewer.md`, `quorum-analyst.md` |
 
 **Hard compose rules:**

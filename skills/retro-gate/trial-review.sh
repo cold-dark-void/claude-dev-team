@@ -27,7 +27,7 @@
 #     --decision KEEP|REVERT --decided-by user|auto
 #
 # Session discovery (when --session-scores-file absent) — keep in sync with
-# commands/retro.md Step 2: ~/.claude/projects/, skip mtime < freshness-secs (60),
+# skills/retro/SKILL.md Step 2: ~/.claude/projects/, skip mtime < freshness-secs (60),
 # score via gate.sh. MVP = project-level scores (not agent-filtered; OQ-2).
 set -u
 
@@ -219,7 +219,7 @@ if [ -n "$SCORES_FILE" ]; then
     printf '%s\n' "$mt" >>"$MTIMES_TMP"
   done <"$SCORES_FILE"
 elif [ "$_has_trial" = "1" ]; then
-  # Discover JSONLs under projects-root (keep in sync with commands/retro.md Step 2)
+  # Discover JSONLs under projects-root (keep in sync with skills/retro/SKILL.md Step 2)
   NOW=$(date +%s)
   # Encode MROOT for current-project scope: / → -
   ENC_PROJ=$(printf '%s' "$MROOT" | sed 's|/|-|g')

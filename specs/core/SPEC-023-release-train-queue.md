@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-07-03
 
-**Covers**: `commands/release-train.md` (user entrypoint: register/list/drop/start/dry-run/status), `skills/release-train/SKILL.md` (train protocol: ordering, slot assignment, landing loop), `skills/release-train/train-lib.sh` (subprocess CLI: queue.json state ops + mechanical M5a–d pre-resolvers), `skills/release-train/test-restore-safety.sh` (M12 `restore` decision table, WP 1-05), `skills/release/SKILL.md` (Step 2–3a skip-if-present only; consumed per entry), `.gitignore` (`.claude/release-train/`).
+**Covers**: `skills/release-train/SKILL.md` (user entrypoint + train protocol: register/list/drop/start/dry-run/status; ordering, slot assignment, landing loop), `skills/release-train/train-lib.sh` (subprocess CLI: queue.json state ops + mechanical M5a–d pre-resolvers), `skills/release-train/test-restore-safety.sh` (M12 `restore` decision table, WP 1-05), `skills/release/SKILL.md` (Step 2–3a skip-if-present only; consumed per entry), `.gitignore` (`.claude/release-train/`).
 
 ---
 
@@ -112,6 +112,7 @@ The train is a **sequencer, not a releaser**. It owns queue state, ordering, slo
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers merged onto `skills/release-train/SKILL.md` (user entrypoint + train protocol) (CDT-708). |
 
 | 2026-10-02 | CDT-352 / CDT-371 / CDT-382 / CDT-391: parallel worktree ops are SPEC-016. M5(b) unions Version History newest-first and does not rewrite master row text. `.claude/local-agent/` is not a precedent. Covers is a header line. |
 | 2026-10-01 | WP 5-04 (CDT-359, CDT-415, CDT-282 F23-lock, T-trainlib): M5a keeps one row per SPEC-ID and takes the branch row when that row's text differs. `requeue` is `blocked`→`pending`; `drop` also removes `blocked`. `acquire-lock` is noclobber and reclaims a stale epoch (`RELEASE_TRAIN_LOCK_TTL`, default 1800s). `read_master_version` reads the repo-root `plugin.json`. `resolve-changelog` rewrites only the assigned heading. |

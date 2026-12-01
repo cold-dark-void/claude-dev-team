@@ -926,18 +926,35 @@ if want_ac; then
   else
     bad "SKILL junk wording" "missing 'never parsed as code'"
   fi
-  if [ -z "$(ls "$ROOT/commands" 2>/dev/null | grep -iE 'enforce|advisor')" ]; then
-    ok "no new command Surface (commands/ has no enforce/advisor entry)"
+  # A Surface is an unflagged skills/<name>/SKILL.md (CDT-708): neither the
+  # enforce work nor the advisor seam may add one — no skills/<enforce|advisor>/
+  # directory whose SKILL.md lacks `user-invocable: false`.
+  NEW_SURF=""
+  for d in "$ROOT"/skills/*/SKILL.md; do
+    [ -f "$d" ] || continue
+    name=$(basename "$(dirname "$d")")
+    printf '%s\n' "$name" | grep -qiE 'enforce|advisor' || continue
+    if awk 'NR==1&&/^---[[:space:]]*$/{fm=1;next} fm&&/^---[[:space:]]*$/{exit} fm&&/^user-invocable:[[:space:]]*false[[:space:]]*$/{f=1;exit} END{exit f?0:1}' "$d"; then
+      : # flagged — internal, not a Surface
+    else
+      NEW_SURF="$NEW_SURF $name"
+    fi
+  done
+  if [ -z "$NEW_SURF" ]; then
+    ok "no new command Surface (no enforce/advisor skill is unflagged)"
   else
-    bad "no new Surface" "$(ls "$ROOT/commands" | grep -iE 'enforce|advisor')"
+    bad "no new Surface" "unflagged enforce/advisor skill(s):$NEW_SURF"
   fi
-  # Span receipt: the commands/*.md count is asserted on the real tree.
-  CMDCOUNT=$(ls "$ROOT/commands"/*.md 2>/dev/null | wc -l)
-  if [ -d "$ROOT/commands" ] && [ "$CMDCOUNT" -gt 0 ] \
-    && [ -z "$(ls "$ROOT/commands" 2>/dev/null | grep -iE 'enforce|advisor')" ]; then
-    ok "AC10: executed commands/*.md existence assertion — no commands/*.md added (count $CMDCOUNT, Surface unchanged; no new agent role either)"
+  # Span receipt: the unflagged skills/<name>/SKILL.md count is asserted on
+  # the real tree (the Surface kind post-CDT-708).
+  SURFCOUNT=$(for d in "$ROOT"/skills/*/SKILL.md; do
+    [ -f "$d" ] || continue
+    awk 'NR==1&&/^---[[:space:]]*$/{fm=1;next} fm&&/^---[[:space:]]*$/{exit} fm&&/^user-invocable:[[:space:]]*false[[:space:]]*$/{f=1;exit} END{exit f?0:1}' "$d" || printf '%s\n' "$d"
+  done | wc -l | tr -d '[:space:]')
+  if [ "$SURFCOUNT" -gt 0 ] && [ -z "$NEW_SURF" ]; then
+    ok "AC10: executed skills/*/SKILL.md existence assertion — no unflagged skills/<name>/SKILL.md added (Surface count $SURFCOUNT, unchanged; no new agent role either)"
   else
-    bad "commands span receipt" "count=$CMDCOUNT"
+    bad "skills span receipt" "count=$SURFCOUNT new=$NEW_SURF"
   fi
   if grep -qF 'ADVISOR_ENFORCE' "$SKILL" && grep -qF 'apply --run-id ID --bc bc1-mis-fire' "$SKILL"; then
     ok "executed skills/advisor/SKILL.md check: the advisor SKILL documents ADVISOR_ENFORCE (default off, valid values, junk handling) and apply"

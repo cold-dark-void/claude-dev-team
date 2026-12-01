@@ -9,7 +9,7 @@ description: |
 # unconstrained-reviewer prompt template
 
 Runtime template for unconstrained reviewer agents on the `--blind` path.
-`commands/council.md` substitutes `{{TEAM_ID}}`, `{{FILE_LIST}}`,
+`skills/council/phases-blind.md` substitutes `{{TEAM_ID}}`, `{{FILE_LIST}}`,
 `{{PROJECT_ROOT}}`, `{{SCOPE_NOTE}}` before spawning each parallel Task call.
 
 ---

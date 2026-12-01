@@ -93,11 +93,11 @@ run_lint 1 "$FIX/waived.md"
 echo "$OUT" | grep -q "3 findings, 2 waived" && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "FAIL: summary line wrong: $(echo "$OUT" | tail -1)"; }
 
 # T7: discovery / coverage / CLI edges
-# 1. No-arg --root temp tree: plant C4 in commands/, skills/nested/, agents/, AGENTS.md
+# 1. No-arg --root temp tree: plant C4 in skills/ (top + nested), agents/, AGENTS.md
 T7ROOT=$(mktemp -d)
-mkdir -p "$T7ROOT/commands" "$T7ROOT/skills/deep/nested" "$T7ROOT/agents"
+mkdir -p "$T7ROOT/skills" "$T7ROOT/skills/deep/nested" "$T7ROOT/agents"
 PLANT='```bash'$'\n''V=$(sqlite3 db "PRAGMA busy_timeout=5000; SELECT 1;")'$'\n''```'
-printf '%s\n' "$PLANT" > "$T7ROOT/commands/a.md"
+printf '%s\n' "$PLANT" > "$T7ROOT/skills/top.md"
 printf '%s\n' "$PLANT" > "$T7ROOT/skills/deep/nested/b.md"
 printf '%s\n' "$PLANT" > "$T7ROOT/agents/c.md"
 printf '%s\n' "$PLANT" > "$T7ROOT/AGENTS.md"
@@ -105,7 +105,7 @@ printf '%s\n' "$PLANT" > "$T7ROOT/AGENTS.md"
 mkdir -p "$T7ROOT/skills/skill-lint/fixtures"
 printf '%s\n' "$PLANT" > "$T7ROOT/skills/skill-lint/fixtures/planted.md"
 run_lint 1 --root "$T7ROOT"
-for loc in commands/a.md skills/deep/nested/b.md agents/c.md AGENTS.md; do
+for loc in skills/top.md skills/deep/nested/b.md agents/c.md AGENTS.md; do
   echo "$OUT" | grep -q "$loc" && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "FAIL: no-arg scan missed $loc"; }
 done
 echo "$OUT" | grep -q "skill-lint/fixtures/planted.md" && {
@@ -113,8 +113,8 @@ echo "$OUT" | grep -q "skill-lint/fixtures/planted.md" && {
 } || PASS=$((PASS+1))
 
 # 2. File-list form: scan only named file (other planted not reported)
-run_lint 1 "$T7ROOT/commands/a.md"
-echo "$OUT" | grep -q "commands/a.md" && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "FAIL: file-list missed named file"; }
+run_lint 1 "$T7ROOT/skills/top.md"
+echo "$OUT" | grep -q "skills/top.md" && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "FAIL: file-list missed named file"; }
 echo "$OUT" | grep -q "agents/c.md" && { FAIL=$((FAIL+1)); echo "FAIL: file-list scanned non-named file"; } || PASS=$((PASS+1))
 rm -rf "$T7ROOT"
 
@@ -171,12 +171,12 @@ expect_no_finding C5
 #    against garbage while still exiting 0. Decoys sit both before and after the
 #    canonical section here; a correct heading anchor ignores both.
 T8B=$(mktemp -d)
-mkdir -p "$T8B/specs/core" "$T8B/commands"
+mkdir -p "$T8B/specs/core" "$T8B/skills"
 { printf '# SPEC-002\n\n## Overview\n\n```bash\n%s\n```\n\n' "$DECOY"
   printf '### Locating `plugin-dir.sh` itself\n\n```bash\n# canonical\n%s\n```\n\n' "$CANON"
   printf '### Caller integration\n\n```bash\n%s\n```\n' "$DECOY"; } \
   > "$T8B/specs/core/SPEC-002-plugin-infrastructure.md"
-printf '```bash\n%s\n%s\n```\n' "$C3W" "$CANON" > "$T8B/commands/site.md"
+printf '```bash\n%s\n%s\n```\n' "$C3W" "$CANON" > "$T8B/skills/site.md"
 run_lint 0 --root "$T8B"
 expect_no_finding C5
 expect_no_vacuity "heading anchor did not resolve past the decoy blocks"
@@ -185,8 +185,8 @@ expect_no_vacuity "heading anchor did not resolve past the decoy blocks"
 #    never a silent pass. Three ways to break it, each must be distinct and fatal.
 for BREAK in missing-spec broken-heading no-fence; do
   T8C=$(mktemp -d)
-  mkdir -p "$T8C/specs/core" "$T8C/commands"
-  printf '```bash\n%s\n%s\n```\n' "$C3W" "$CANON" > "$T8C/commands/site.md"
+  mkdir -p "$T8C/specs/core" "$T8C/skills"
+  printf '```bash\n%s\n%s\n```\n' "$C3W" "$CANON" > "$T8C/skills/site.md"
   case "$BREAK" in
     broken-heading)
       printf '### Finding plugin-dir.sh\n\n```bash\n%s\n```\n' "$CANON" \
@@ -203,8 +203,8 @@ done
 # 5. A `# lint-ok: C5` waiver must NOT rescue an unresolvable canonical (that would
 #    re-hide the vacuity the guard exists to expose)
 T8D=$(mktemp -d)
-mkdir -p "$T8D/commands"
-printf '```bash\n# lint-ok: C3,C5\n%s\n```\n' "$CANON" > "$T8D/commands/site.md"
+mkdir -p "$T8D/skills"
+printf '```bash\n# lint-ok: C3,C5\n%s\n```\n' "$CANON" > "$T8D/skills/site.md"
 run_lint 1 --root "$T8D"
 expect_vacuity "C5 waiver silenced the vacuous-gate guard"
 rm -rf "$T8D"
@@ -272,10 +272,10 @@ expect_no_finding C5
 # 3b. C8(d) exemption (CDT-502-C5): the wrapper's `{` sits under an open `$( `
 #     in the default, so it opens a brace group, not a literal — no C8(d)
 #     finding; a literal `${X:-{}}` default still bites.
-T8I=$(mktemp -d); mkdir -p "$T8I/commands"
+T8I=$(mktemp -d); mkdir -p "$T8I/skills"
 { printf '```bash\n%s\n```\n' "$WL"
-  printf '```bash\nX="${Y:-{}}"\n```\n'; } > "$T8I/commands/c8d-exempt.md"
-run_lint 1 "$T8I/commands/c8d-exempt.md"
+  printf '```bash\nX="${Y:-{}}"\n```\n'; } > "$T8I/skills/c8d-exempt.md"
+run_lint 1 "$T8I/skills/c8d-exempt.md"
 [ "$(echo "$OUT" | grep -c '\[C8\]' || true)" = "1" ] && PASS=$((PASS + 1)) || {
   FAIL=$((FAIL + 1)); echo "FAIL: expected exactly 1 [C8] finding in the c8d-exempt probe:"; echo "$OUT" | grep '\[C8\]'
 }
@@ -298,8 +298,8 @@ rm -rf "$T8F" "$T8G"
 #    missing, empty or ambiguous partial → loud non-zero, three distinct ways.
 for BREAK in missing-partial empty-partial ambiguous-partial; do
   T8H=$(mktemp -d)
-  mkdir -p "$T8H/commands" "$T8H/skills/lib"
-  printf '```bash\n%s\n%s\n```\n' "$C3C8W" "$WL" > "$T8H/commands/site.md"
+  mkdir -p "$T8H/skills" "$T8H/skills/lib"
+  printf '```bash\n%s\n%s\n```\n' "$C3C8W" "$WL" > "$T8H/skills/site.md"
   case "$BREAK" in
     empty-partial)     printf '# not the resolver\n' > "$T8H/skills/lib/pdh-later-fence.sh" ;;
     ambiguous-partial) printf '%s\n%s\n' "$WL" "$WL" > "$T8H/skills/lib/pdh-later-fence.sh" ;;
@@ -419,15 +419,15 @@ OUT=$(PATH="$T11/shim:$PATH" bash "$LINT" "$FIX/clean.md" 2>&1); RC=$?
 # no-arg discovery proves C6 and C10 over every globbed location (coverage
 # bite-test), and skips the fixtures directory
 T11R=$(mktemp -d)
-mkdir -p "$T11R/commands" "$T11R/skills/deep/nested" "$T11R/agents" "$T11R/skills/skill-lint/fixtures"
+mkdir -p "$T11R/skills" "$T11R/skills/deep/nested" "$T11R/agents" "$T11R/skills/skill-lint/fixtures"
 PLANT6='```bash'$'\n''MEMDB="$MROOT/m.db"'$'\n''MROOT=$(pwd)'$'\n''```'
 PLANT10='```bash'$'\n''E=1 \  # c'$'\n''  cmd'$'\n''```'
-for loc in commands/a.md skills/deep/nested/b.md agents/c.md AGENTS.md; do
+for loc in skills/top.md skills/deep/nested/b.md agents/c.md AGENTS.md; do
   printf '%s\n%s\n' "$PLANT6" "$PLANT10" > "$T11R/$loc"
 done
 printf '%s\n%s\n' "$PLANT6" "$PLANT10" > "$T11R/skills/skill-lint/fixtures/planted.md"
 run_lint 1 --root "$T11R"
-for loc in commands/a.md skills/deep/nested/b.md agents/c.md AGENTS.md; do
+for loc in skills/top.md skills/deep/nested/b.md agents/c.md AGENTS.md; do
   echo "$OUT" | grep -q "$loc:2: \[C6\]" && echo "$OUT" | grep -q "$loc:6: \[C10\]" && PASS=$((PASS+1)) || {
     FAIL=$((FAIL+1)); echo "FAIL: no-arg scan missed C6/C10 in $loc"; }
 done
@@ -529,29 +529,44 @@ run_lint 1 "$T15B/s.md"
 expect_count C8 2
 rm -rf "$T15B"
 
-# T16: C9 — positional parameters and unquoted $ARGUMENTS in a command fence.
-# The rule reads only commands/<name>.md, so test.sh copies the fixture into a
-# commands/ directory (line numbers stay the same) and into skills/ (silent).
-# Positives: 10-14 (top-level $@ $1 ${@:2} $# and $1 in $(...)), 21 (a read
-# before "set --"), 28 (a read after a function closed), 52-53 (unquoted
-# $ARGUMENTS) and 55 (unquoted heredoc body). Negatives: after "set --",
+# T16: C9 — positional parameters and unquoted $ARGUMENTS in a user-invocable
+# skill surface. The rule reads only unflagged skills/<name>/SKILL.md, so
+# test.sh copies the fixture under a 3-line frontmatter block into
+# skills/demo/SKILL.md (10 findings; every fixture line shifts +4: the
+# 7-line preamble, then the frontmatter), into a copy whose frontmatter
+# flags `user-invocable: false` (0), and into skills/demo/NOTE.md, a sub-doc
+# (0). Positives: 14-18 (top-level $@ $1 ${@:2} $# and $1 in $(...)), 25
+# (a read before "set --"), 32 (a read after a function closed), 56-57
+# (unquoted $ARGUMENTS) and 59 (unquoted heredoc body). Negatives: "set --",
 # function bodies, ${#arr[@]}, single quotes, comments, $0 $$ $? $!, the quoted
 # heredoc convention and "$ARGUMENTS" in double quotes.
 T16=$(mktemp -d)
-mkdir -p "$T16/commands" "$T16/skills"
-cp "$FIX/c9-args.md" "$T16/commands/c9-args.md"
-cp "$FIX/c9-args.md" "$T16/skills/c9-args.md"
-run_lint 1 "$T16/commands/c9-args.md"
-for L in 10 11 12 13 14 21 28 52 53 55; do expect_at C9 c9-args.md "$L"; done
+mkdir -p "$T16/skills/demo"
+cp "$FIX/c9-args.md" "$T16/skills/demo/SKILL.md"
+cp "$FIX/c9-args.md" "$T16/skills/demo/NOTE.md"
+printf -- '---\nname: demo\n---\n' | cat - "$FIX/c9-args.md" > "$T16/skills/demo/UNFLAGGED.md"
+mv "$T16/skills/demo/UNFLAGGED.md" "$T16/skills/demo/SKILL.md"
+run_lint 1 "$T16/skills/demo/SKILL.md"
+for L in 14 15 16 17 18 25 32 56 57 59; do expect_at C9 SKILL.md "$L"; done
 expect_count C9 10
 echo "$OUT" | tail -1 | grep -qx "10 findings, 0 waived" && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "FAIL: C9 fixture summary wrong (another check fired?): $(echo "$OUT" | tail -1)"; }
 echo "$OUT" | grep -q '\[C9\] \$@ is read at the top level' && echo "$OUT" | grep -q '\[C9\] \$ARGUMENTS in an unquoted heredoc body' && PASS=$((PASS+1)) || {
   FAIL=$((FAIL+1)); echo "FAIL: C9 messages must name the token and the unquoted heredoc"; }
-run_lint 0 "$T16/skills/c9-args.md"
+printf -- '---\nname: demo\nuser-invocable: false\n---\n' | cat - "$FIX/c9-args.md" > "$T16/skills/demo/FLAGGED.md"
+mkdir -p "$T16/skills/flagged"
+mv "$T16/skills/demo/FLAGGED.md" "$T16/skills/flagged/SKILL.md"
+run_lint 0 "$T16/skills/flagged/SKILL.md"
 expect_no_finding C9
-# the rule is waivable like C1-C5
-printf '```bash\n# lint-ok: C9\nbash "$S" "$@"\n```\n' > "$T16/commands/w.md"
-run_lint 0 "$T16/commands/w.md"
+run_lint 0 "$T16/skills/demo/NOTE.md"
+expect_no_finding C9
+# a plain .md (not skills/<name>/SKILL.md) is silent, too
+printf '```bash\nbash "$S" "$@"\n```\n' > "$T16/skills/plain.md"
+run_lint 0 "$T16/skills/plain.md"
+expect_no_finding C9
+# the rule is waivable like C1-C5 (the waiver rides a real surface finding)
+mkdir -p "$T16/skills/demo2"
+printf '```bash\n# lint-ok: C9\nbash "$S" "$@"\n```\n' > "$T16/skills/demo2/SKILL.md"
+run_lint 0 "$T16/skills/demo2/SKILL.md"
 echo "$OUT" | tail -1 | grep -qx "1 findings, 1 waived" && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "FAIL: C9 waiver not counted: $(echo "$OUT" | tail -1)"; }
 rm -rf "$T16"
 
@@ -601,16 +616,16 @@ expect_at C8 c8-shift.md 2
 expect_at C8 c8-shift.md 35
 expect_count C8 2
 
-# T20: the .sh pass — C7 over commands/, skills/ and agents/*.sh, one file =
+# T20: the .sh pass — C7 over skills/ and agents/*.sh, one file =
 # one fence; skill-lint/fixtures stays excluded; explicit .sh args are scanned.
 T20=$(mktemp -d)
-mkdir -p "$T20/commands" "$T20/skills/deep" "$T20/skills/skill-lint/fixtures" "$T20/agents"
+mkdir -p "$T20/skills" "$T20/skills/deep" "$T20/skills/skill-lint/fixtures" "$T20/agents"
 printf 'x=${a[-1]}\n' > "$T20/skills/deep/planted.sh"
-printf 'mapfile -t R < f\n' > "$T20/commands/c.sh"
+printf 'mapfile -t R < f\n' > "$T20/skills/top.sh"
 printf 'declare -A H\n' > "$T20/agents/a.sh"
 printf 'touch -d "1 hour ago" f\n' > "$T20/skills/skill-lint/fixtures/excluded.sh"
 run_lint 1 --root "$T20"
-for loc in skills/deep/planted.sh commands/c.sh agents/a.sh; do
+for loc in skills/deep/planted.sh skills/top.sh agents/a.sh; do
   echo "$OUT" | grep -q "$loc:1: \[C7\]" && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "FAIL: .sh pass missed $loc"; }
 done
 echo "$OUT" | grep -q "skill-lint/fixtures/excluded.sh" && { FAIL=$((FAIL+1)); echo "FAIL: fixtures .sh scanned"; } || PASS=$((PASS+1))

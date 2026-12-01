@@ -3,7 +3,7 @@
 **Status**: ACTIVE
 **Category**: core
 **Created**: 2026-04-09
-**Covers**: `commands/council.md`, `skills/council/`, `agents/council-judge.md`, `agents/council-scribe.md` (tool-less internal council role, CDT-380), `agents/finder.md` (Phase 2 investigator body, CDT-230), `skills/review-and-commit/SKILL.md` (diff-mode preset consumer). `/council --blind` is a flag of `commands/council.md`. There is no `commands/council --blind.md`.
+**Covers**: `skills/council/SKILL.md` + `skills/council/` (engine skill, user entry, body files), `agents/council-judge.md`, `agents/council-scribe.md` (tool-less internal council role, CDT-380), `agents/finder.md` (Phase 2 investigator body, CDT-230), `skills/review-and-commit/SKILL.md` (diff-mode preset consumer). `/council --blind` is a flag of `skills/council/SKILL.md`. There is no `commands/council --blind.md`.
 
 ---
 
@@ -185,11 +185,11 @@ where the engine owns it.
   floor. `docs/host-tool-map.md` carries the per-host note.
 
 ### Engine Architecture
-- MUST implement core logic as a skill at `skills/council/` (NOT duplicated inline in commands)
-- MUST expose `commands/council.md` as a thin wrapper over the engine skill
+- MUST implement core logic as a skill at `skills/council/` (NOT duplicated inline elsewhere)
+- MUST expose `skills/council/SKILL.md` as the user-invocable entry over the engine skill (CDT-708: the thin `commands/council.md` wrapper is retired — the SKILL.md is both entry and protocol)
 - MUST refactor `skills/review-and-commit/SKILL.md` to call the same engine with a `preset: diff-mode` — MUST NOT maintain a parallel adversarial pipeline
 - MUST define flavor presets as files in `skills/council/flavors/<name>.md` — each containing name, system-prompt delta, and tool allowlist
-- For every council prompt template under `skills/council/prompts/`, that file's own `## Variables` table is the authoritative declaration of its `{{TEMPLATE_VARIABLE}}` contract; `commands/council.md` substitution blocks and `skills/council/SKILL.md`'s documented-variables table MUST name exactly the variables declared in each prompt's Variables table — no more (no dead substitutions), no fewer (no unsubstituted placeholders leaking into spawned subagents)
+- For every council prompt template under `skills/council/prompts/`, that file's own `## Variables` table is the authoritative declaration of its `{{TEMPLATE_VARIABLE}}` contract; `skills/council/SKILL.md`'s substitution blocks and documented-variables table MUST name exactly the variables declared in each prompt's Variables table — no more (no dead substitutions), no fewer (no unsubstituted placeholders leaking into spawned subagents)
 - **Section blocks (WP 1-15).** A prompt template MAY hold a section: a line `{{#NAME}}`, body lines, and a line `{{/NAME}}`, where `NAME` is a variable in that prompt's Variables table. When the value of `NAME` is empty, the renderer MUST remove both marker lines and every line between them. Otherwise it MUST remove only the two marker lines. The Task path and the Workflow path MUST apply the same rule. Only `skills/council/prompts/investigator.md` holds a section.
 - MUST NOT register Prosecutor, Devil's Advocate, or Domain Specialist as persistent team agents (no entries in `agents/`, no cortex, no `init-team` bootstrap). Three agent files are carved out of this prohibition, on **separate and non-interchangeable** grounds:
   - **`council-judge` — structural tool-lessness.** The Judge's authority rests on an empty tool allowlist, and no per-invocation allowlist-override mechanism exists. Only a persistent agent file can enforce `tools: ""` structurally. This exception is about what the agent *cannot* do.
@@ -478,7 +478,7 @@ claim scope (see Council tiering consequences above).
   - The claim text MUST be exactly: `[AC-<id>] For <ticket_id>, the diff from the merge-base of the origin default branch and HEAD to HEAD satisfies acceptance criterion <id> as written at <path>:<line>. Read the criterion at that locator and judge this criterion only.` It MUST NOT hold AC text.
   - The plan MUST also carry `ac_source` (the path), `process_acs` (the `[process]` AC ids, in document order) and `claim_budget` (the SPEC-033 M14(j) value).
   - For every SPEC-033 M14(g) fail-closed case, preflight MUST exit `8`, MUST print no plan on stdout, and MUST print one stderr line that names the cause.
-  - The Task path (`commands/council.md`) and the Workflow path (`skills/council/workflow.js`) MUST use `plan.claims[]` verbatim when it is present: the same order, text and locators, with claim id `c<i>` equal to the array index. They MUST NOT truncate, reorder, merge, reword or re-extract the claims. When `plan.claims[]` is absent, both paths keep the one-element claim list.
+  - The Task path (`skills/council/SKILL.md`) and the Workflow path (`skills/council/workflow.js`) MUST use `plan.claims[]` verbatim when it is present: the same order, text and locators, with claim id `c<i>` equal to the array index. They MUST NOT truncate, reorder, merge, reword or re-extract the claims. When `plan.claims[]` is absent, both paths keep the one-element claim list.
   - For a claim that does not meet the trigger, the plan JSON MUST NOT change: no new key, the same `claim_budget` (10), and the same investigator prompt with its 5-call budget. The investigator prompt MUST render byte-identical to its form before WP 1-15: `{{TOOL_BUDGET}}` is `5` and the verify section is removed.
 - **Forward claim (CDT-589-C4; plan-scope only).** Glossary term: **Forward claim**. When scope is `--plan`, Phase 1 uses `plan-extractor.md`. A claim that asserts work the plan's own task graph schedules MUST be emitted with the literal prefix `[forward] ` on the claim text (left bracket, `forward`, right bracket, space). No schema field: the record stays `{claim, source_locator, claim_type}` (plus `load_weight` as today). Claims about existing state, including present-tense negatives, and claims about files the task graph does not schedule, MUST stay untagged. A plan with no parsable task graph MUST emit no tagged claims. Tagging is extractor judgment; the engine keys only on the prefix. A missed tag is old behavior (fail-closed). MUST NOT add a bash classifier that infers the tag from claim wording. The extractor HARD RULE (every word of the claim is a substring of `INPUT_TEXT`) MUST exempt only that leading prefix — the same class of engine-recognized prefix as M14 `[AC-<id>]`, applied here by the extractor rather than by a split script.
 
@@ -524,7 +524,7 @@ Default (all spawns succeed): `verification_mode: full` and no banner.
 ### Phase 3 — Dynamic Domain Specialist *(CDV-209)*
 
 Active. Topic classification via `skills/council/prompts/topic-classifier.md`;
-dispatch in `commands/council.md`; plan fields from `engine.sh` preflight
+dispatch in `skills/council/SKILL.md`; plan fields from `engine.sh` preflight
 (`phases.3_domain_specialist.deferred: false`). Runs after Phase 2 and
 **before** Phase 2.5. Diff-mode (`finding[]`) MUST skip Phase 3 (flavor
 investigators already cover specialist axes).
@@ -597,7 +597,7 @@ this skip was previously implementation-only in `engine.sh` preflight and
   - **Reserve at write time.** Finalize MUST reserve the path again before it writes. It MUST create the report file and the sidecar with an exclusive create (`O_EXCL`; bash `noclobber`). If one create fails, finalize MUST remove only the placeholder that it created and try the next candidate. Finalize tries `plan.report_path` first. If that path is taken, it probes from the base candidate with the finalize date.
   - **One path everywhere.** When the reserved path is not `plan.report_path`, finalize MUST write the reserved path to `report_path` in the plan file (tmp + rename) and print one stderr notice. The rendered report, the sidecar, the `Council report:` line and the index `report_path` MUST all use the reserved path.
   - **Exhausted.** When no candidate up to `-99` is free, finalize MUST exit `9` and write no report.
-  - **Explicit path.** `finalize --report-out PATH` keeps its behavior before WP 1-14: it writes exactly `PATH`, reserves nothing, and can overwrite. The caller that passes `--report-out` owns that risk. `commands/council.md` and `skills/council/SKILL.md` MUST state this.
+  - **Explicit path.** `finalize --report-out PATH` keeps its behavior before WP 1-14: it writes exactly `PATH`, reserves nothing, and can overwrite. The caller that passes `--report-out` owns that risk. `skills/council/SKILL.md` MUST state this.
   - A run that fails after the reservation leaves an empty placeholder. Later runs skip it. This is intended: a placeholder is never overwritten.
 - **Finalize-meta sidecar (WP 1-14).** Finalize writes `<report>.finalize-meta.json`. It MUST keep the existing keys and MUST add these keys:
   - `min_verdict_confidence` — the lowest unstruck verdict confidence, floored to an integer (CDT-181), or `null` for `finding[]` runs and for zero unstruck verdicts.
@@ -664,7 +664,7 @@ this skip was previously implementation-only in `engine.sh` preflight and
 Absorbs the former `/blind-review` multi-team peer-review engine into `/council` as a first-class **scope flag** (not an orthogonal path selector like `--workflow`). The blind path is a distinct execution path: it does **not** run tribunal Phases 1–5 (claim extraction → investigation → prosecution → judgment). Clustering + confidence tiering **is** the council verdict for this path.
 
 - MUST implement the `--blind` execution path inside `skills/council/` (engine skill) — MUST NOT maintain a parallel blind-review pipeline outside the council skill after absorption
-- MUST expose `commands/council.md` as the user entry for `/council --blind` (with parity flags). There is no separate stub file.
+- MUST expose `skills/council/SKILL.md` as the user entry for `/council --blind` (with parity flags). There is no separate stub file (CDT-708: the former `commands/council.md` entry is retired).
 - MUST spawn **N unconstrained** reviewer agents + **M lens-differentiated** reviewer agents as one enumerated wave of the Spawn concurrency cap (unset = one parallel wave; cap X = batch-synchronous batches of ≤ X). A batch MUST NOT observe sibling-batch output. "Never sequential fan-out" is a blindness rule, not a speed rule.
   - N from `--teams` (default 3); team IDs `U1..UN`
   - M from `--lenses` (default `security,contributor,spec`); team IDs `L-<lens>`; available lenses: `security`, `contributor`, `spec`, `architecture`, `logic`
@@ -702,7 +702,7 @@ degradation marker — never invent a second string. Distinct from CDV-197
 - MUST single-source prompt and flavor bodies: the Workflow path reads the same `skills/council/prompts/*` and `skills/council/flavors/*` assets as the Task path, honoring each prompt's `## Variables` table contract — MUST NOT fork or inline-duplicate prompt content between the two paths
 - MUST share Workflow authoring conventions with CDV-197 / fix-ticket workflow (adjacent, distinct): notably the args-may-arrive-as-JSON-string guard (`typeof args === 'string' ? JSON.parse(args) : args`)
 - MUST implement the Workflow driver at `skills/council/workflow.js` and hand off plan + evidence + judge JSON files to **existing** `engine.sh finalize` (shared finalize — no dual report renderers). The three `parallel()` sites (investigation, cross-review, prosecutor/advocate) MUST honor the same resolved Spawn concurrency cap as the Task path (chunk helper; Spawn concurrency cap)
-- MUST document opt-in + fallback in `commands/council.md` and `skills/council/SKILL.md`; `/review-and-commit` MUST honor the same opt-in (`--workflow` or `COUNCIL_WORKFLOW=1`) and cite the council dual-path protocol (no parallel pipeline)
+- MUST document opt-in + fallback in `skills/council/SKILL.md`; `/review-and-commit` MUST honor the same opt-in (`--workflow` or `COUNCIL_WORKFLOW=1`) and cite the council dual-path protocol (no parallel pipeline)
 
 
 ---
@@ -722,8 +722,8 @@ degradation marker — never invent a second string. Distinct from CDV-197
 ## Test
 
 ### Test 1 — Single claim audit with fabrication
-1. Paste a known-false claim: `/council "the retry logic in commands/retro.md uses exponential backoff with jitter"`
-2. Observe: investigators spawn, read `commands/retro.md`, return evidence bundles
+1. Paste a known-false claim: `/council "the retry logic in skills/retro/SKILL.md uses exponential backoff with jitter"`
+2. Observe: investigators spawn, read `skills/retro/SKILL.md`, return evidence bundles
 3. Verify: Judge verdict is `FABRICATED` with confidence ≥ 70
 4. Verify: report written to `.claude/council/<date>-*.md`
 5. Verify: Phase 7 is DEFERRED (CDT-325). A normal run must NOT write lessons.md. `feedback_memory_enabled` is reserved and has no effect until Phase 7 is implemented.
@@ -798,7 +798,7 @@ degradation marker — never invent a second string. Distinct from CDV-197
 8. Verify: any bundle in the bottom Borda quartile is labelled `WEAK_EVIDENCE` in the report
 
 ### Test 11 — Spawn-failure self-verified mode
-1. Static: `skills/council/SKILL.md` and `commands/council.md` document spawn-failure degradation with marker `self-verified — refuters unavailable`
+1. Static: `skills/council/SKILL.md` documents spawn-failure degradation with marker `self-verified — refuters unavailable`
 2. Run `engine.sh finalize` with fixtures and `--verification-mode self-verified` — report body contains the marker and frontmatter has `verification_mode: "self-verified"`
 3. Run finalize without the flag (or with `full`) — report has no marker banner and `verification_mode: "full"`
 4. Empty evidence still exits 5 when no self-verify path supplied usable bundles
@@ -853,12 +853,12 @@ degradation marker — never invent a second string. Distinct from CDV-197
 ### Test 21 — From-retro scope (`--from-retro <anchor-id>`, CDV-212)
 1. Static: preflight `--scope from-retro --scope-arg missing-id` exits **2** with stderr naming missing anchor path under `$MROOT/.claude/retro/anchors/`
 2. Static: stage fixture `skills/council/fixtures/from-retro-anchor.json` to `$MROOT/.claude/retro/anchors/<anchor_id>.json`; preflight exits **0**; JSON has `scope=from-retro`, `preset=generic`, `phases.1_claim_extraction.skip=true`, `resolved_claim` matching fixture `fabricated_claim_text`, `scope_arg` = anchor id
-3. Static: `/retro` single-writer contract — `commands/retro.md` persists anchors after validation; subagent emits JSON only
+3. Static: `/retro` single-writer contract — `skills/retro/SKILL.md` persists anchors after validation; subagent emits JSON only
 4. Live (optional): `/council --from-retro <id>` skips Phase 1 and runs Phase 2–5 against the isolated claim
 
 ### Test 22 — Blind-review scope (`--blind`, CDT-46-C3)
-1. Static: `commands/council.md` documents `--blind` as a scope flag mutually exclusive with `"<claim>"|--session|--diff|--plan|--from-retro`, with parity flags `--teams|--lenses|--target`; no `--no-council` flag appears in council or blind-review surfaces
-2. Static: `commands/council.md` documents `/council --blind`. There is no separate stub file.
+1. Static: `skills/council/SKILL.md` documents `--blind` as a scope flag mutually exclusive with `"<claim>"|--session|--diff|--plan|--from-retro`, with parity flags `--teams|--lenses|--target`; no `--no-council` flag appears in council or blind-review surfaces
+2. Static: `skills/council/SKILL.md` documents `/council --blind`. There is no separate stub file.
 3. Static: SPEC-013 Blind-review path requires Tier-1 clusters emit as findings with **no** recursive `/council` invocation; grep of the `--blind` engine path shows zero self-calls to `/council` or a second tribunal pipeline for reverse validation
 4. Static: combining `--blind` with another scope flag, or supplying `--teams`/`--lenses`/`--target` without `--blind`, fails loudly
 5. Live (optional): `/council --blind --teams 2 --lenses security --target skills/council/` spawns unconstrained + lens reviewers in one wave, produces a tiered report under `.claude/council/`, and does not spawn a nested tribunal run
@@ -873,7 +873,7 @@ degradation marker — never invent a second string. Distinct from CDV-197
 ### Test 24 — M14 per-AC split (WP 1-14)
 1. Fixture spec in a temp git repo, committed at `HEAD`. Assert one claim per technical AC in document order, the exact claim template, `source_locator` `<path>:<line>`, `process_acs`, and Phase 1 skip.
 2. Assert exit `8` and no stdout for each SPEC-033 M14(g) fail-closed case, including an uncommitted AC source.
-3. Assert that `plan.claims[]` is not truncated by the Task-path or Workflow-path consumer (static check of `commands/council.md` and `skills/council/workflow.js`).
+3. Assert that `plan.claims[]` is not truncated by the Task-path or Workflow-path consumer (static check of `skills/council/SKILL.md` and `skills/council/workflow.js`).
 
 ### Test 25 — Non-M14 claim plan unchanged (WP 1-14)
 1. Run preflight for a claim that does not meet the M14 trigger. Assert that the plan JSON, without `run_id` and `cache_dir`, equals the committed golden fixture, that `claim_budget` is 10 and that `plan.claims` is absent.
@@ -915,7 +915,7 @@ Deterministic, engine-side, never LLM-live. `skills/council/test-waves.sh` owns 
 ## Validation
 
 - `skills/council/` skill exists with engine protocol documented
-- `commands/council.md` exists as a thin wrapper calling the engine
+- `skills/council/SKILL.md` is the user-invocable entry over the engine (CDT-708: the thin `commands/council.md` wrapper is deleted with the rest of `commands/`)
 - `skills/review-and-commit/SKILL.md` refactored to call the engine with `preset: diff-mode` (SPEC-010 updated via `/spec update`)
 - `skills/council/flavors/` directory contains: paranoid-ic, jaded-senior, yolo-ic, plus the 5 review-and-commit specialists
 - `agents/council-judge.md` exists with `tools: ""` and judges evidence-only (no self-loaded cortex/memory; any `tech-lead` cortex calibration is optional engine-prepended context, not a required load path); engine invokes `council-judge` (not `tech-lead`) for Phase 5
@@ -1078,6 +1078,7 @@ Format and rules: SPEC-033 M14(g) and M14(h).
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Engine-architecture rules, the `--blind` entry, the M14/report-out/Phase-3 dispatch cites and the Validation list now name `skills/council/SKILL.md` as the user entry (the thin `commands/council.md` wrapper is retired); Test 1's planted claim reads the retro skill. |
 | 2026-11-29 | CDT-606: **Canonical evidence assembly.** Output Shapes gains one MUST: finalize-input assembly runs through `skills/council/assemble-evidence.sh` (verbs `bank`, `ndjson-append`, `blob-copy`, `verdict-check`; bash/awk/jq/sed) — ad-hoc jq/awk assembly is banned at the hand-run path and the ship gate. The script owns byte-exact `jq -j` blob copy, temp+mv atomic writes, append lines validated as required-field objects, the read-file write-target refusal (64), and `--salvage` for truncated investigator messages. `verdict-check` asserts blob-substring admissibility per claim BEFORE finalize. Operational copy: `skills/council/phases-4-5.md` § Phase 5 + `skills/autopilot/ship-gate-council.md` § 4. Status stays ACTIVE. |
 | 2026-11-23 | CDT-605: **Pre-judge-wave span audit.** Output Shapes gains one MUST: the WP 1-16 token-coverage caps are audited mechanically **before the first judge part spawns**, not after a judge wave is billed. `engine.sh span-audit --claims C --bundles B [--head SHA]` (core: `skills/council/verify-span-coverage.sh`, bash/awk/jq/sed) checks, per claim with a `verify` command, the Step-1 quote bundle, coverage of every backtick span / `path:N` / `Case N` / `AC X` token outside that quote bundle, HEAD admissibility (the CDT-589 C5 stale-HEAD rule), and elision lines. Exit 0 covered; exit 8 with `span-audit: case N: <cause>` on stderr and the uncovered records on stdout for per-claim re-collection; exit 64 argv/unusable input. Hooks: the Phase 5 hand-run fence (`skills/council/phases-4-5.md` § Phase 5) and the same call in `workflow.js` before the judge parts, both fail closed (no judge spawn). Mirrors the WP 1-16 caps; edits none of them. Operational copy: `phases-4-5.md` § Phase 5, cross-referenced from `phases-6-7.md` § M14 per-AC split. Status stays ACTIVE. |
 | 2026-11-23 | CDT-602: **Judge-shape self-heal + verbatim dispatch verification.** Output Shapes gains one MUST: finalize self-heals known judge-output defects (duplicate top-level keys kept LAST, stray-headed `evidence_blob` rebuilt as the longest line-boundary suffix of exactly one bundle, dropped `[AC-<id>]` prefixes re-attached from the plan) via `skills/council/verify-judge-shape.sh`, with unhealable defects routed to the strike channel (merged into the audit-trail strikes, append-only). Hand-rendered runs MUST verify every investigator/judge dispatch with `skills/council/verify-verbatim-dispatch.sh` before spawning (bounded re-render, then the degraded path); Workflow-path renders are exempt. Operational copy: `skills/council/phases-0-2.md` § Phase 2, `phases-4-5.md` § Phase 5, `phases-6-7.md` § M14 per-AC split. Status stays ACTIVE. |

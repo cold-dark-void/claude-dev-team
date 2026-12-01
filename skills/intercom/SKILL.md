@@ -275,7 +275,7 @@ print the bot token. First miss names `docker CLI`, `compose v2`, or
   pin.
 
 `--start-daemon` is for an already-paired box. The flag is the confirm.
-`commands/setup.md` forwards remaining args to `setup-telegram.sh`.
+`skills/setup/SKILL.md` forwards remaining args to `setup-telegram.sh`.
 Never print the bot token. Re-run keep-existing prints the current mode.
 
 ## Phase-2 daemon

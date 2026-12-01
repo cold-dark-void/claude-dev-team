@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-03-22
 
-**Covers**: `agents/pm.md`, `agents/tech-lead.md`, `agents/ic5.md`, `agents/ic4.md`, `agents/devops.md`, `agents/qa.md`, `agents/ds.md`, `agents/finder.md`, `agents/debugger.md`, `agents/council-judge.md`, `agents/council-scribe.md`, `agents/distiller.md`, `agents/project-init.md`, `agents/advisor.md`, `commands/adjust-agent.md`
+**Covers**: `agents/pm.md`, `agents/tech-lead.md`, `agents/ic5.md`, `agents/ic4.md`, `agents/devops.md`, `agents/qa.md`, `agents/ds.md`, `agents/finder.md`, `agents/debugger.md`, `agents/council-judge.md`, `agents/council-scribe.md`, `agents/distiller.md`, `agents/project-init.md`, `agents/advisor.md`, `skills/adjust-agent/SKILL.md`
 
 ## Overview
 
@@ -116,7 +116,7 @@ Alongside the 7 behavioral agents the plugin ships **non-behavioral roster agent
 - Verify Step 8/10 stay silent: `rg -n 'COPY-ACCEPTED|EXTRACT-DEFERRED|Copy-extract' skills/orchestrate/steps/08-execute.md skills/orchestrate/steps/10-qa.md` (expect no matches)
 - Verify the SPEC-002 canonical-text carve-out is present where the rule is defined and evaluated: `rg -n 'SPEC-002-managed canonical text' specs/core/SPEC-003-agent-role-system.md skills/orchestrate/steps/09-review.md`
 - Verify MC-4 on the 8 council tribunal templates (each file must contain the line `Output mode: terse`): `rg -n 'Output mode: terse' skills/council/prompts/investigator.md skills/council/prompts/cross-reviewer.md skills/council/prompts/claim-extractor.md skills/council/prompts/plan-extractor.md skills/council/prompts/phase4-brief.md skills/council/prompts/judge.md skills/council/prompts/tier-triage.md skills/council/prompts/topic-classifier.md`
-- A change under this spec MUST NOT add a file under `commands/` except edits to `commands/adjust-agent.md`. The roster stays in `agents/`. This is a standing rule, not a ticket diff.
+- A change under this spec MUST NOT add a user-invocable Surface (a new unflagged `skills/<name>/SKILL.md`) except edits to `skills/adjust-agent/SKILL.md`. The roster stays in `agents/`. This is a standing rule, not a ticket diff. (CDT-708: the rule keyed on the commands/ directory before it was retired.)
 
 ## Validation
 
@@ -138,6 +138,7 @@ Alongside the 7 behavioral agents the plugin ships **non-behavioral roster agent
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers re-keyed; the standing no-new-Surface rule keys on a new unflagged `skills/<name>/SKILL.md` (the `commands/` directory is retired). |
 | 2026-10-18 | CDT-562 (SPEC-039 C9): added the third roster category **advisory-internal** with `advisor` (opus/high, per-agent memory via `require-agent.sh --memory`, no directives/cortex). Tier table 13→14 rows, agent definitions 13→14. Behavioral-7 and non-behavioral-6 counts unchanged. Status stays ACTIVE. |
 | 2026-10-13 | spec-003-bootstrap-copy-reason: a this-diff copy of a SPEC-002-managed canonical text (byte-identity test-pinned — the include-drift check (python until the CDT-615 bash port), plugin-dir-test.sh, C5) is already extracted, not a waiver case; bootstrap text that cannot load a helper before it locates the plugin (PDH stanza, later-fence partial, hook bootstraps, managed includes) carries no `## Copy-extract` line. Codifies WP 1-11, accepted outside the written rule until now. Step 9 evaluator cites the carve-out. Status stays ACTIVE. |
 | 2026-10-03 | WP 8-B (rv-w3-18 + CDT-299): recorded the `finder`/`debugger` SendMessage decision (final-message hand-back; SendMessage only for a named running teammate). Behavioral agents gained the managed glossary + hand-back block; behavioral `tools:` order unified; ic5/ic4 commit rule defers to the orchestrator's fold; ic4 merge line dropped; tech-lead alternatives reconciled with the Technical Spec format; council-judge `suggestion` carve-out. |

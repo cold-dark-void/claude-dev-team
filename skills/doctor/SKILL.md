@@ -1,10 +1,10 @@
 ---
 name: doctor
 description: >
-  Install & config diagnostics for the dev-team plugin (SPEC-022). Read-only by
-  default; --fix applies a narrow allowlist. User-facing entry: /doctor
+  Diagnose dev-team plugin + project install/config health (PASS/WARN/FAIL
+  table) (SPEC-022). Read-only by default; --fix for allowlisted repairs only
   (namespaced dev-team:doctor).
-user-invocable: false
+argument-hint: "[--json] [--fix] [--force] [--only <id|group>] [--gate=<orchestration|team>]"
 ---
 
 # doctor
@@ -13,6 +13,12 @@ Deterministic, offline install/config health battery. Diagnoses version pair,
 memory stack, hooks, settings, optional deps, worktree locks, plugin
 resolution, and opted-in transcript mirror lag. Never bootstraps (that is
 `/setup team` / `/setup orchestration`).
+
+## Arguments
+
+Arguments arrive as the text trailing the invocation; treat everything after the
+command name as the user's arguments. Flags may combine: `--json --only memory`.
+Focused transcript lag: `--only transcript` or `--only transcript.mirror_lag`.
 
 Governing spec: `specs/core/SPEC-022-doctor-install-diagnostics.md`.
 
@@ -82,6 +88,47 @@ non-bootstrap — gating is the caller's job.
 ```
 
 `fixit` is null on PASS/SKIP. Schema evolves additively only.
+
+## Step 1: Resolve doctor.sh
+
+Install-aware resolution via `plugin-dir.sh` (script ships in the plugin, not
+necessarily the project tree):
+
+```bash
+# lint-ok: C3 — marketplace */ for-loop + -f guarded (SPEC-021 Q2 residual, CDT-82 PDH)
+PDH=$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )
+printf 'PDH=%s\n' "$PDH" >&2
+DOCTOR_SH=$(bash "$PDH/skills/plugin-dir.sh" file skills/doctor/doctor.sh)
+
+if [ -z "$DOCTOR_SH" ] || [ ! -f "$DOCTOR_SH" ]; then
+  echo "error: skills/doctor/doctor.sh not found in the installed plugin" >&2
+  exit 1
+fi
+```
+
+## Step 2: Invoke doctor (pass-through flags)
+
+Forward any user-supplied flags unchanged. Do not re-parse or re-aggregate:
+
+```bash
+PDH="${PDH:-$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )}"
+DOCTOR_SH=$(bash "$PDH/skills/plugin-dir.sh" file skills/doctor/doctor.sh)
+# The user's arguments arrive as the text trailing this skill's invocation.
+# Copy them verbatim into the quoted heredoc body (skill-lint C9): a Bash-tool
+# fence is a fresh shell with no positional arguments.
+read_args() {
+  cat <<'__A__'
+<user-arguments>
+__A__
+}
+ARGS=$(read_args)
+set -f; set -- $ARGS; set +f
+bash "$DOCTOR_SH" "$@"
+```
+
+## Step 3: Present output
+
+Print the script's stdout as-is (human table or JSON). Do not reformat.
 
 ## Check ids
 
@@ -171,6 +218,19 @@ MUST NOT touch `settings.json`, schema, manifests, CHANGELOG, Model map JSON, or
 | schema_version expected | `skills/memory-store/schema.sql` seed |
 | Transcript lag | `transcript-sync --check` stdout (SPEC-036 M11) |
 | Intercom layout + Away | SPEC-038 (`INTERCOM_STATE_ROOT`, `state/away`, `topics.json`, spool); FRESH `.wt-lock` via `worktree-lib.sh status` (SPEC-016) |
+
+## Scope
+
+- **Display / diagnose only** in default mode — MUST NOT write under `.claude/`,
+  mutate `memory.db` (except the `--fix` distilling_lock clear), or call network.
+- **Worktree-aware** — resolves `$MROOT` via `git rev-parse --git-common-dir`.
+- `transcript.mirror_lag` (group `transcript`) is WARN-never-FAIL; `--fix` does
+  not run transcript-sync.
+- Instruction-stack hygiene (CLAUDE.md, AGENTS.md, directives) is `/audit`, not
+  this battery.
+- Future `/release` preflight adoption is deferred (SPEC-010 revision).
+- The gate override is `--skip-doctor` on the setup subs (SPEC-022 M6c); doctor
+  stays a pure diagnostic — callers own the gate.
 
 ## Naming
 

@@ -7,7 +7,7 @@ set -u
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-CMD="$ROOT/commands/handoff.md"
+CMD="$ROOT/skills/handoff/SKILL.md"
 SKILL="$HERE/SKILL.md"
 LIGHT="$HERE/LIGHT.md"
 PREPASS="$HERE/prepass.sh"
@@ -115,7 +115,7 @@ if grep -qiE 'parent|orchestrator' "$CMD" \
   && grep -qiE 'session tier|session model|parent.*session|orchestrator.*session' "$CMD"; then
   ok
 else
-  bad "T5 commands/handoff.md missing parent/orchestrator session-tier language"
+  bad "T5 skills/handoff/SKILL.md missing parent/orchestrator session-tier language"
 fi
 
 if [ -f "$SPEC" ] && grep -q 'M3e' "$SPEC" \
@@ -221,7 +221,7 @@ if grep -vE '^[[:space:]]*#' "$CMD" | grep -F 'fast tier is likely sufficient fo
    && grep -vE '^[[:space:]]*#' "$CMD" | grep -F 'keep session tier' | grep -qE 'echo|print\('; then
   ok
 else
-  bad "AC8a commands/handoff.md missing live echo/print of exact advisory strings"
+  bad "AC8a skills/handoff/SKILL.md missing live echo/print of exact advisory strings"
 fi
 
 if grep -q '30000' "$CMD" \
@@ -230,7 +230,7 @@ if grep -q '30000' "$CMD" \
    && grep -q 'chunked' "$CMD"; then
   ok
 else
-  bad "AC8b commands/handoff.md must mention 30000 / est_tokens / mode==direct / chunked"
+  bad "AC8b skills/handoff/SKILL.md must mention 30000 / est_tokens / mode==direct / chunked"
 fi
 
 if grep -qiE 'prepare fail|prepare failed' "$CMD" \
@@ -238,7 +238,7 @@ if grep -qiE 'prepare fail|prepare failed' "$CMD" \
    && grep -qE 'cache-HIT' "$CMD"; then
   ok
 else
-  bad "AC8c commands/handoff.md missing no-advisory conditions (prepare fail / missing tokens / cache-HIT)"
+  bad "AC8c skills/handoff/SKILL.md missing no-advisory conditions (prepare fail / missing tokens / cache-HIT)"
 fi
 
 echo "PASS=$PASS FAIL=$FAIL"

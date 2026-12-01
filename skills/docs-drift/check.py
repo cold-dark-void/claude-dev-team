@@ -209,8 +209,8 @@ def skill_exists(root: str, name: str) -> bool:
 
 def skill_is_user_invocable(root: str, name: str) -> bool:
     """True when skills/<name>/SKILL.md exists and does NOT set
-    `user-invocable: false` (CDT-295 / 10 E5: flagged skills are internal
-    engines behind command doors and are not Surfaces)."""
+    `user-invocable: false` (CDT-295 / 10 E5; CDT-708: a flagged skill is an
+    internal engine behind the user Surfaces and is not a Surface itself)."""
     path = os.path.join(root, "skills", name, "SKILL.md")
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
@@ -229,8 +229,10 @@ def skill_is_user_invocable(root: str, name: str) -> bool:
 
 
 def list_surfaces(root: str) -> set[str]:
-    """All user-invocable Surface names: commands/*.md plus unflagged skills."""
-    names = set(list_md_basenames(os.path.join(root, "commands")))
+    """All user-invocable Surface names: the unflagged `skills/<name>/SKILL.md`
+    set (CDT-708 — `commands/` is deleted; every Surface is a user-invocable
+    skill)."""
+    names: set[str] = set()
     skills_dir = os.path.join(root, "skills")
     if os.path.isdir(skills_dir):
         for entry in sorted(os.listdir(skills_dir)):
@@ -301,58 +303,41 @@ def check_cmd_index(root: str, f: Findings) -> None:
     index_names = {n for _, n in indexed}
     index_lines = {n: ln for ln, n in indexed}  # last wins
 
-    cmd_dir = os.path.join(root, "commands")
-    cmd_names = list_md_basenames(cmd_dir)
-
-    # (a) every commands/*.md is indexed
-    for name in sorted(cmd_names):
-        if name not in index_names:
-            path = os.path.join(cmd_dir, f"{name}.md")
-            f.add(
-                path,
-                "cmd-index",
-                f"commands/{name}.md not listed in README ## Commands index",
-                line=1,
-            )
-
-    # (b) every index entry resolves to commands/<name>.md OR a user-invocable
-    # skills/<name>/SKILL.md (a `user-invocable: false` skill is an internal
-    # engine — indexing it advertises a non-Surface; CDT-295 [01 F21]/[10 E5])
+    # (a) every index entry resolves to a user-invocable skills/<name>/SKILL.md
+    # (CDT-708: no `commands/` file backs a row any more; a
+    # `user-invocable: false` skill is an internal engine — indexing it
+    # advertises a non-Surface; CDT-295 [01 F21]/[10 E5])
     for name in sorted(index_names):
-        cmd_ok = name in cmd_names
-        skill_ok = skill_exists(root, name) and skill_is_user_invocable(root, name)
-        if not cmd_ok and not skill_ok:
-            ln = index_lines.get(name, 1)
-            if skill_exists(root, name):
-                msg = (
-                    f"/{name} in README ## Commands points at skills/{name}/ "
-                    "which sets user-invocable: false — index the command door "
-                    "or drop the row"
-                )
-            else:
-                msg = (
-                    f"/{name} in README ## Commands has no commands/{name}.md "
-                    f"or skills/{name}/SKILL.md"
-                )
-            f.add(
-                readme_path,
-                "cmd-index",
-                msg,
-                line=ln,
-                src_lines=src,
+        if skill_exists(root, name) and skill_is_user_invocable(root, name):
+            continue
+        ln = index_lines.get(name, 1)
+        if skill_exists(root, name):
+            msg = (
+                f"/{name} in README ## Commands points at skills/{name}/ "
+                "which sets user-invocable: false — not indexable, drop the row"
             )
+        else:
+            msg = (
+                f"/{name} in README ## Commands has no skills/{name}/SKILL.md"
+            )
+        f.add(
+            readme_path,
+            "cmd-index",
+            msg,
+            line=ln,
+            src_lines=src,
+        )
 
-    # (c) the user-invocable skill set equals the README index: every
+    # (b) the user-invocable skill set equals the README index: every
     # unflagged skill is indexed (CDT-295 Goal)
-    for name in sorted(list_surfaces(root) - cmd_names):
-        if name not in index_names:
-            f.add(
-                os.path.join(root, "skills", name, "SKILL.md"),
-                "cmd-index",
-                f"user-invocable skill skills/{name}/ is not listed in the "
-                "README ## Commands index",
-                line=1,
-            )
+    for name in sorted(list_surfaces(root) - index_names):
+        f.add(
+            os.path.join(root, "skills", name, "SKILL.md"),
+            "cmd-index",
+            f"user-invocable skill skills/{name}/ is not listed in the "
+            "README ## Commands index",
+            line=1,
+        )
 
 
 def check_agent_roster(root: str, f: Findings) -> None:
@@ -566,17 +551,13 @@ def check_docs_hub(root: str, f: Findings) -> None:
             line=1,
         )
 
-    # (c) every user-invocable Surface (command or unflagged skill) has a
-    # docs/commands/<name>.md page (W3-01: docs-drift fails if a surface
-    # lacks a page)
+    # (c) every user-invocable Surface has a docs/commands/<name>.md page
+    # (W3-01: docs-drift fails if a surface lacks a page; CDT-708: the Surface
+    # source file is always skills/<name>/SKILL.md)
     for name in sorted(list_surfaces(root)):
         page = os.path.join(docs_cmd_dir, f"{name}.md")
         if not os.path.isfile(page):
-            src = (
-                os.path.join(root, "commands", f"{name}.md")
-                if name in list_md_basenames(os.path.join(root, "commands"))
-                else os.path.join(root, "skills", name, "SKILL.md")
-            )
+            src = os.path.join(root, "skills", name, "SKILL.md")
             f.add(
                 src,
                 "docs-hub",
@@ -631,13 +612,8 @@ def check_manifest_desc(root: str, f: Findings) -> None:
 
 
 def _skill_ref_files(root: str) -> list[str]:
-    """commands, skills, agents, AGENTS.md, and spec files (Covers lines only)."""
+    """skills, agents, AGENTS.md, and spec files (Covers lines only)."""
     found: list[str] = []
-    cmd_dir = os.path.join(root, "commands")
-    if os.path.isdir(cmd_dir):
-        for name in sorted(os.listdir(cmd_dir)):
-            if name.endswith(".md"):
-                found.append(os.path.join(cmd_dir, name))
     skills = os.path.join(root, "skills")
     if os.path.isdir(skills):
         for dirpath, _dirs, filenames in os.walk(skills):
@@ -680,7 +656,7 @@ def _line_in_skill_ref_scope(path: str, line: str, in_covers: bool) -> bool:
 def check_skill_ref(root: str, f: Findings) -> None:
     """D9: every skills/<name>/<file> literal must exist.
 
-    Scans commands/*.md, skills/**/*.md, agents/*.md, AGENTS.md, and spec
+    Scans skills/**/*.md, agents/*.md, AGENTS.md, and spec
     **Covers** lines (W1-60). A `<!-- drift-ok: skill-ref -->` on the line
     or the line next to it waives one historical mention.
     """
@@ -801,18 +777,16 @@ FLAG_TOKEN_RE = re.compile(r"--[a-z][a-z0-9-]*")
 
 
 def check_cmd_flags(root: str, f: Findings) -> None:
-    """cmd-flags (W3-01): every --flag in a command's argument-hint appears
+    """cmd-flags (W3-01): every --flag in a Surface's argument-hint appears
     on its docs/commands/<name>.md page. Skipped when the page is missing
-    (docs-hub owns that finding)."""
-    cmd_dir = os.path.join(root, "commands")
+    (docs-hub owns that finding). CDT-708: the Surface source is
+    skills/<name>/SKILL.md."""
     docs_cmd_dir = os.path.join(root, "docs", "commands")
-    if not os.path.isdir(cmd_dir):
-        return
-    for name in sorted(list_md_basenames(cmd_dir)):
+    for name in sorted(list_surfaces(root)):
         page = os.path.join(docs_cmd_dir, f"{name}.md")
         if not os.path.isfile(page):
             continue
-        text = read_text(os.path.join(cmd_dir, f"{name}.md"))
+        text = read_text(os.path.join(root, "skills", name, "SKILL.md"))
         if text is None:
             continue
         src_lines = text.splitlines()
@@ -836,7 +810,7 @@ def check_cmd_flags(root: str, f: Findings) -> None:
             f.add(
                 page,
                 "cmd-flags",
-                f"argument-hint flag {token} of commands/{name}.md is not "
+                f"argument-hint flag {token} of skills/{name}/SKILL.md is not "
                 "documented on this page",
                 line=1,
                 src_lines=page_lines,

@@ -146,7 +146,7 @@ If so, verify the referenced skill exists.
 ```
 ## Phase 3: Skill/Command Consistency
 
-### SPEC-001 (commands/spec.md)
+### SPEC-001 (skills/spec/SKILL.md)
 - ✅ Description matches body
 - ⚠️ References `specs/core/` but no such directory found
 

@@ -85,8 +85,9 @@ when malformed: §4 validates it.
 ### c. Veto — deterministic Surface detection (after the LLM, M9)
 
 `detect-surfaces.sh --against <baseline-ref>` runs on the same baseline diff.
-Any printed path is a new top-level `commands/<name>.md` Surface (nested
-paths are not; rename-onto-top-level counts as added):
+Any printed path is a new user-invocable `skills/<name>/SKILL.md` Surface
+(a skill flagged `user-invocable: false` is not; a deeper path under
+`skills/` is not; rename-onto the Surface shape counts as added):
 
 | Stage-1 answer | Surface found | Result |
 |---|---|---|

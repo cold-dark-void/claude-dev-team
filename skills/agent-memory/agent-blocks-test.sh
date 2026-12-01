@@ -142,7 +142,7 @@ fi
 
 # AC4 negatives: advisor absent from the bootstrap roster, the dashboard list,
 # and the pin lists.
-for f in agents/project-init.md commands/adjust-agent.md install.sh uninstall.sh; do
+for f in agents/project-init.md skills/adjust-agent/SKILL.md install.sh uninstall.sh; do
   if grep -qw advisor "$ROOT/$f" 2>/dev/null; then
     fail "advisor absent from $f"
   else

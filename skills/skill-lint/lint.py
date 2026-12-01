@@ -492,13 +492,13 @@ def apply_waivers(findings, src_lines):
 
 
 def discover(root):
-    """No-arg scan set per SPEC-021: commands/skills/agents globs + AGENTS.md.
+    """No-arg scan set per SPEC-021: skills/agents globs + AGENTS.md.
 
     Excludes skills/skill-lint/fixtures/** (Q1) so planted defects do not
     self-fail the live-tree gate.
     """
     out = []
-    for pat in ("commands", "skills", "agents"):
+    for pat in ("skills", "agents"):
         base = os.path.join(root, pat)
         for dirpath, _dirs, files in os.walk(base):
             norm = dirpath.replace(os.sep, "/")

@@ -15,9 +15,14 @@ See also: [Setup & Configuration](../setup.md),
 
 | dev-team | dsh surface | Notes |
 |---|---|---|
-| `skills/<name>/SKILL.md` (43) | the `skill` tool, invoked as `/name` | served by the `dev-team` skill provider; `user-invocable: false` (34 of 43) is honoured, so those stay model-only |
-| `commands/<name>.md` (22) | registered slash commands (`/afk`, `/audit`, …) | dsh has no Markdown command loader, so `dsh/index.js` registers each one and injects the brief plus your arguments as one user message |
+| `skills/<name>/SKILL.md` (57) | the `skill` tool, invoked as `/name` | served by the `dev-team` skill provider; `user-invocable: false` (26 of 57) is honoured, so those stay model-only. Every Surface is a user-invocable skill: the 22 slash names (`/afk`, `/audit`, …) are skills, not commands |
 | `agents/<role>.md` (14) | runtime skills `dev-team-<role>` | dsh has no per-spawn persona field: load the brief, then paste it into the child prompt |
+
+The adapter registers no slash commands of its own: dsh's skill invocation *is*
+the slash surface, so a Surface's `/name` is its skill name. The `/` menu shows
+the skill's `description` only — the frontmatter `argument-hint` is not rendered
+here, so type your arguments after the name as free text (the skill reads them
+as the text trailing the invocation).
 
 Every served body carries a short `<dev-team-host>` preamble: the absolute
 plugin root, the `CLAUDE_PLUGIN_ROOT` export line, the tool map, and the model
@@ -57,7 +62,8 @@ tier note. It is prepended in memory only — no plugin file is rewritten.
    dependency; the `dev-team` row itself shows in the Plugins sidebar (or the
    plugin manager), with the bundle `enabled`.
 2. In a session, the skill catalog lists `advisor`, `council`, `epic`,
-   `kickoff`, `memory-store`, … and the `/` menu lists the 22 commands.
+   `kickoff`, `memory-store`, … and the `/` menu lists the 22 Surfaces
+   (`/afk`, `/audit`, …) among the user-invocable skills.
 3. Plugin-root resolution: ask for `/doctor` (read-only). Its `plugin-dir.sh`
    stanza must print the plugin root, not exit 3. If it cannot find the root,
    the script call is missing the export — the correct form is:

@@ -128,12 +128,14 @@ HARNESS_PLAN
   export CLAUDE_PLUGIN_ROOT="$PLUG"
 }
 
-# harness_extract_fence <src.md> <out-file> — sole ```bash fence under
-# "## Step 1: Parse arguments" (same awk program as light-static-test.sh extract_step1_fence).
+# harness_extract_fence <src.md> <out-file> — first ```bash fence under the
+# "Step 1: Parse arguments" heading (same awk program as
+# light-static-test.sh extract_step1_fence). CDT-708 merged the command body
+# into SKILL.md and demoted the Step headings to `###` (###/## both accepted).
 harness_extract_fence() {
   local src="$1" out="$2"
   awk '
-    /^## Step 1: Parse arguments/ { want=1; next }
+    /^#{2,3} Step 1: Parse arguments/ { want=1; next }
     want && /^```bash[[:space:]]*$/ { on=1; next }
     on && /^```[[:space:]]*$/ { exit }
     on { print }
@@ -141,16 +143,20 @@ harness_extract_fence() {
 }
 
 # harness_run <fence-file> <args> [miner-model] — DD2/DD3: emulate the host's
-# literal $ARGUMENTS substitution, then run as a fresh bash process (not
-# sourced). Hermetic (SPEC-030 R16): TMPDIR is confined to $WORK/tmp and the
-# handoff-specific env vars are stripped before the run so nothing leaks into
-# the caller's real TMPDIR and no operator-exported var can leak in; pass
-# miner-model to re-export HANDOFF_MINER_MODEL after the strip (env-precedence
-# tests). Sets $HARNESS_RC; writes $WORK/run.out and $WORK/run.err.
+# verbatim argument substitution, then run as a fresh bash process (not
+# sourced). CDT-708: the merged SKILL.md fence takes the user's arguments
+# through a quoted heredoc (skill-lint C9) whose body is the
+# `<user-arguments>` marker, so the substitution point moved from a literal
+# $ARGUMENTS token to that heredoc body. Hermetic (SPEC-030 R16): TMPDIR is
+# confined to $WORK/tmp and the handoff-specific env vars are stripped before
+# the run so nothing leaks into the caller's real TMPDIR and no
+# operator-exported var can leak in; pass miner-model to re-export
+# HANDOFF_MINER_MODEL after the strip (env-precedence tests). Sets
+# $HARNESS_RC; writes $WORK/run.out and $WORK/run.err.
 harness_run() {
   local fence_file="$1" args="$2" miner="${3-}" fence
   fence=$(cat "$fence_file")
-  fence=${fence//\$ARGUMENTS/$args}
+  fence=${fence//\<user-arguments\>/$args}
   printf '%s\n' "$fence" >"$WORK/run.sh"
   mkdir -p "$WORK/tmp"
   set +e

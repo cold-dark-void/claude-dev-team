@@ -7,7 +7,8 @@ Thin warm-only execution profile.
   finalize (skip annotation).
 - In-session `--light` chunked (or no-spawn host): parent MAY Read this file
   only. Still MUST NOT Read `skills/handoff/SKILL.md`.
-- **MUST NOT** Read `commands/handoff.md` as a second required load.
+- **MUST NOT** Read the `/handoff` parent stub (`SKILL.md` § Entry — parent stub)
+  as a second required load.
 - Bare `/handoff` (no `--light`) uses `SKILL.md`, not this file.
 
 Pipeline light actually runs: **prepare → miner (chunk if needed, in-session

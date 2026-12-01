@@ -6,24 +6,25 @@ set -u
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-CMD="$ROOT/commands/handoff.md"
+CMD="$HERE/SKILL.md"
 ASM="$HERE/assemble.py"
 SPEC="$ROOT/specs/core/SPEC-018-cold-session-handoff.md"
 SKILL="$HERE/SKILL.md"
 LIGHT="$HERE/LIGHT.md"
 HONESTY='light preset: reduced-cost mine, no annotation; not AC-16-scored.'
 
-# First ```bash fence under "## Step 1: Parse arguments" (light-gates contract).
+# First ```bash fence under the Step 1 heading (light-gates contract).
 extract_step1_fence() {
   awk '
-    /^## Step 1: Parse arguments/ { want=1; next }
+    /^#{2,3} Step 1: Parse arguments/ { want=1; next }
     want && /^```bash[[:space:]]*$/ { on=1; next }
     on && /^```[[:space:]]*$/ { exit }
     on { print }
   ' "$CMD"
 }
 
-# Heading contract (CDT-204 T2): ## Orchestrator spawn / ## In-session fallback
+# Heading contract (CDT-204 T2): Orchestrator spawn / In-session fallback
+# sections (###-level after the CDT-708 merge; section() is level-agnostic).
 section() {
   local file="$1" pat="$2"
   awk -v pat="$pat" '
@@ -46,7 +47,7 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL: $*"; }
 if [ -f "$CMD" ] && [ -f "$ASM" ] && [ -f "$SPEC" ] && [ -f "$SKILL" ] && [ -f "$LIGHT" ]; then ok
 else bad "T-pre missing CMD/ASM/SPEC/SKILL/LIGHT"; fi
 
-# ---- T0: commands/handoff.md pins HANDOFF_MINER_MODEL haiku default for light ----
+# ---- T0: SKILL.md pins HANDOFF_MINER_MODEL haiku default for light ----
 # Exact light-knob export under LIGHT=1 branch (honor operator env when set).
 if grep -qE 'HANDOFF_MINER_MODEL="\$\{HANDOFF_MINER_MODEL:-haiku\}"' "$CMD" \
   && grep -qE 'M10c light knobs|if \[ "\$LIGHT" = "1" \]' "$CMD"; then
@@ -129,24 +130,22 @@ else
   bad "T6b parent --light direct path must MUST NOT Read full SKILL.md"
 fi
 
-# T6c: same MUST NOT sentence also names LIGHT.md (commands/handoff.md:197)
+# T6c: same MUST NOT sentence also names LIGHT.md (skills/handoff/SKILL.md)
 if grep -qF 'Parent MUST NOT Read `skills/handoff/SKILL.md` or `LIGHT.md`' "$CMD"; then
   ok
 else
   bad "T6c parent --light direct path MUST NOT Read LIGHT.md"
 fi
 
-# ---- T7: LIGHT.md is not a required-load of SKILL.md or commands/handoff.md ----
+# ---- T7: LIGHT.md is not a required-load of SKILL.md ----
 # Negated mentions ("MUST NOT Read …") are allowed; a required Read is not.
 if [ -f "$LIGHT" ]; then
   REQ_SKILL=$(grep -nE 'Read[[:space:]].*skills/handoff/SKILL\.md|Read[[:space:]]+\$SKILL' "$LIGHT" 2>/dev/null \
     | grep -vE 'MUST NOT|Do \*\*not\*\*|do \*\*not\*\*|do not Read|Do not Read' || true)
-  REQ_CMD=$(grep -nE 'Read[[:space:]].*commands/handoff\.md' "$LIGHT" 2>/dev/null \
-    | grep -vE 'MUST NOT|Do \*\*not\*\*|do \*\*not\*\*|do not Read|Do not Read' || true)
-  if [ -z "$REQ_SKILL" ] && [ -z "$REQ_CMD" ]; then
+  if [ -z "$REQ_SKILL" ]; then
     ok
   else
-    bad "T7 LIGHT.md instructs required Read of SKILL.md or commands/handoff.md"
+    bad "T7 LIGHT.md instructs required Read of SKILL.md"
   fi
 else
   bad "T7 skipped — LIGHT.md missing"
@@ -177,7 +176,7 @@ else
 fi
 
 # ---- T10: Step 2 light branch resolves LIGHT.md not SKILL.md ----
-if awk '/^## Step 2: Locate the engine/,/^## Step 3:/' "$CMD" \
+if awk '/^#{2,3} Step 2: Locate the engine/,/^#{2,3} Step 3:/' "$CMD" \
     | grep -qE 'skills/handoff/LIGHT\.md'; then
   ok
 else

@@ -34,6 +34,26 @@ Spawn contract: at most <N> spawns in flight — spawn a batch, await all return
   `external-reviewer.sh` are out of the cap. Each site's enforcement tier is
   in § Scope — enforcement tier below.
 
+## Cap resolution and carriage — engine contract (CDT-573)
+
+One number, resolved once per run, covers every enumerated wave of that run.
+The engine spine owns resolution, carriage, and — with `waves[]` (CDT-594) —
+the batch structure; the wave-plan-enforced fences iterate that structure and
+the prose-enforced fences honour the contract line.
+
+| Piece | Contract |
+|---|---|
+| Resolution | `engine-preflight.sh` calls `skills/model-map/resolve-concurrency.sh` (`--flag N` when the user passed the flag, bare otherwise): flag > `COUNCIL_CONCURRENCY` > Model map `concurrency`. No component re-implements that order |
+| Fail-closed | Helper exits `64` (non-integer, `< 1`, missing argument, invalid stored map value) → preflight exits `64` with a message, **writes no plan**, creates no cache dir, touches no state dir. Callers print usage and stop — `64` is never a silent fallback to unbounded |
+| Plan field | `plan.concurrency` = integer when capped; the key is **absent** when unbounded. This is the single carrier: `workflow.js` chunking (T5) and the Task-path spawn fences (T6) read the plan, never the flag or the env |
+| Report frontmatter | `engine-finalize.sh` substitutes `{{CONCURRENCY}}` in the canonical templates → `concurrency: "<N>"`, or `concurrency: "unbounded"`. Templates own the key (CDV-203 — no synthetic prepend). A plan value that is not a positive integer renders `unbounded` and warns on stderr |
+| Unbounded default | Spawn-fence prose stays byte-identical and no contract line is emitted anywhere; no `waves` / `waves_pending` key |
+| Wave plan (CDT-594) | `plan.waves[]` — `{wave, batch, spawns[]}` objects — carries the batch structure; a slot is an index tuple, never a prompt. Preflight emits the LLM-free waves, `plan.waves_pending` names the rest, and `engine.sh waves` (fence: `skills/council/phases-0-2.md` § Phase 1.5) expands `phase2` / `phase2.5` after Phase 1. Two enforcement tiers: **wave-plan-enforced** (Phase 2, Phase 2.5, the two gated council sites — they iterate batches) and **prose-enforced** (Phase 3, Phase 4, Phase 5 parts, `--blind`, `/bug-hunt` S1/S2, `/debug ticket` — contract line only). The fence iterates; it never counts, slices, or re-resolves. Emission is wider than enforcement (SPEC-013 § waves[]) |
+| Contract line | This file is the single copy of the AC8 sentence. Every Task-path fleet spawn fence (Phases 2, 2.5, 3, 4, 5 parts, `--blind`) cites it **by path** and appends the line once when `plan.concurrency` is set, after the fleet instruction — at both tiers. Sites MUST NOT retype the sentence — one copy, grep-identical. § Wave-plan iteration is the single copy of the batch loop the wave-plan-enforced fences cite |
+
+`/kickoff` Step 2 finder fan-out and `external-reviewer.sh` (a bash subprocess,
+not a subagent spawn) are out of the cap.
+
 ## Scope — enforcement tier of every site *(CDT-594)*
 
 Every capped site carries one of two tiers (SPEC-013 § Spawn concurrency cap →
@@ -42,9 +62,9 @@ wave-plan-enforced site adds the batch iteration below.
 
 - **Wave-plan-enforced** — the site iterates its `plan.waves[]` batches
   (§ Wave-plan iteration): the Phase 2 investigator fence
-  (`skills/council/phases-0-2.md` § Phase 2, `commands/council.md` § Phase 2),
+  (`skills/council/phases-0-2.md` § Phase 2),
   the Phase 2.5 cross-reviewer fence (`skills/council/phases-blind.md`
-  § Phase 2.5, `commands/council.md` § Phase 2.5), and the two gated council
+  § Phase 2.5), and the two gated council
   sites (`skills/autopilot/ship-gate-council.md`,
   `skills/orchestrate/steps/08-execute.md`).
 - **Prose-enforced** — contract line only; the site reads no `waves[]`: the
@@ -104,7 +124,7 @@ JSON-array file at `$CLAIMS_FILE` (a path argument, never inline text). The
 emitter merges `phase2` and `phase2.5` into the plan file through tmp + rename,
 drops each emitted name from `waves_pending`, prints the merged `plan.waves` on
 stdout, and is idempotent: a re-run replaces the wave objects it owns. The
-fence is `commands/council.md` § Phase 1.5 (wave-plan emission).
+fence is `skills/council/phases-0-2.md` § Phase 1.5 (wave-plan emission).
 
 - **Zero slots.** The emitter drops only the names it emitted objects for. A
   wave that expands to no slots keeps its name in `waves_pending` with no wave
@@ -130,5 +150,6 @@ not a spawn failure, so the degrade sets no `verification_mode` and emits no
 marker.
 
 *Traceability:* SPEC-013 § Spawn concurrency cap (AC2, AC8), § waves[] (AC11,
-AC13, AC14); `commands/council.md` § Step 2 plan field, § Phase 1.5 (wave-plan
-emission).
+AC13, AC14); `skills/council/SKILL.md` § Step 2 + `invocation-contract.md`
+§ Investigation plan JSON, `skills/council/phases-0-2.md` § Phase 1.5
+(wave-plan emission).

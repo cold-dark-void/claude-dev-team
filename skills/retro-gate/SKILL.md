@@ -186,7 +186,7 @@ signal that field names changed and the gate needs updating.
 
 Phase-1 gate ownership is unchanged. These pure-bash helpers support the
 scheduled `/retro --all --auto` path (report + concurrency + optional webhook).
-Wired from `commands/retro.md` only when both flags are set. Full schedule
+Wired from `skills/retro/SKILL.md` only when both flags are set. Full schedule
 scaffold: `docs/runbooks/scheduled-retro.md`.
 
 ### `write-scheduled-report.sh`
@@ -218,7 +218,7 @@ bash skills/retro-gate/scheduled-lock.sh release <mroot> <token>   # 0; deletes 
 - TTL **2h** (7200s); a stale lock is stolen by rename, then exclusive create
 - Release with no token, or with a token that does not match, leaves the lock in place (exit 0)
 - A missing lock is fail-open (exit 0)
-- `commands/retro.md` Step 1b stores the token at `$MROOT/.claude/retro/scheduled.owner`. `invoke-scheduled-report.sh` writes the report and releases with that token. Step 1b does not release the lock
+- `skills/retro/SKILL.md` Step 1b stores the token at `$MROOT/.claude/retro/scheduled.owner`. `invoke-scheduled-report.sh` writes the report and releases with that token. Step 1b does not release the lock
 - Concurrent scheduled runs: acquire rc 2 → print skip line, exit 0, no report
 
 ### `hint.sh`
@@ -243,7 +243,7 @@ bash skills/retro-gate/classify-test.sh
 PARSED=$(bash skills/retro-gate/parse-args.sh "$@") || exit 1; eval "$PARSED"
 ```
 
-- The one `/retro` argument parser. `commands/retro.md` Steps 1 and 2 call it after they read
+- The one `/retro` argument parser. `skills/retro/SKILL.md` Steps 1 and 2 call it after they read
   `$ARGUMENTS` through a quoted heredoc and split it with `set -f; set -- $ARGS; set +f`
 - Prints `MODE`, `AUTO`, `WHY`, `EXPLICIT_SID`, `HOST` and `HOST_EXPLICIT` as `printf %q`
   assignments; a value is data, never code. Exit 1 with one `error:` line on a bad `--host`
@@ -319,5 +319,5 @@ elif `mean(in_trial) < mean(baseline)` → KEEP; else REVERT (ties → REVERT).
 **MVP limitation:** scores are project-session level (not agent-filtered).
 Gate semantics unchanged — `gate.sh` is the only scorer.
 
-Wired from `commands/retro.md` Step 5.5 (review) and Step 6 apply (NEW tag +
+Wired from `skills/retro/SKILL.md` Step 5.5 (review) and Step 6 apply (NEW tag +
 audit after KEEP/REVERT). Outcomes always route through `/adjust-agent`.

@@ -23,10 +23,10 @@ bad() { echo "FAIL: $1"; fail=1; }
 
 claim="$(jq -r .claim "$PAR/false-claim.json")"
 if printf '%s' "$claim" | grep -q 'exponential backoff' \
-  && ! grep -q 'exponential backoff' commands/retro.md; then
+  && ! grep -q 'exponential backoff' skills/retro/SKILL.md; then
   ok "false-claim premise: retro.md has no exponential backoff"
 else
-  bad "false-claim fixture no longer matches commands/retro.md"
+  bad "false-claim fixture no longer matches skills/retro/SKILL.md"
 fi
 
 true_claim="$(jq -r .claim "$PAR/true-claim.json")"

@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-08-25
 
-**Covers**: `skills/transcript-mirror/SKILL.md`, `skills/transcript-mirror/transcript-mirror.sh`, `skills/transcript-mirror/hook-shim.sh`, `skills/transcript-mirror/install.sh`, `skills/transcript-mirror/transcript-sync.sh`, `skills/transcript-mirror/transcript-sync.py`, `skills/transcript-mirror/strip_main.py`, `skills/transcript-mirror/compact-transcript.sh`, `skills/transcript-mirror/compact-transcript.py`, `skills/transcript-mirror/test.sh`, `skills/transcript-mirror/transcript-sync-test.sh`, `skills/transcript-mirror/compact-transcript-test.sh`, `skills/transcript-parse/hosts.py`, `skills/transcript-parse/hosts-grok-locate-test.sh`, `commands/compact-transcript.md`, `docs/commands/transcript-mirror.md`, `docs/commands/compact-transcript.md`, `skills/transcript-mirror/summarize-transcript.sh`, `skills/transcript-mirror/summarize-transcript.py`, `skills/transcript-mirror/reapply-overlay.sh`, `skills/transcript-mirror/summarize-transcript-test.sh`
+**Covers**: `skills/transcript-mirror/SKILL.md`, `skills/transcript-mirror/transcript-mirror.sh`, `skills/transcript-mirror/hook-shim.sh`, `skills/transcript-mirror/install.sh`, `skills/transcript-mirror/transcript-sync.sh`, `skills/transcript-mirror/transcript-sync.py`, `skills/transcript-mirror/strip_main.py`, `skills/transcript-mirror/compact-transcript.sh`, `skills/transcript-mirror/compact-transcript.py`, `skills/transcript-mirror/test.sh`, `skills/transcript-mirror/transcript-sync-test.sh`, `skills/transcript-mirror/compact-transcript-test.sh`, `skills/transcript-parse/hosts.py`, `skills/transcript-parse/hosts-grok-locate-test.sh`, `skills/compact-transcript/SKILL.md`, `docs/commands/transcript-mirror.md`, `docs/commands/compact-transcript.md`, `skills/transcript-mirror/summarize-transcript.sh`, `skills/transcript-mirror/summarize-transcript.py`, `skills/transcript-mirror/reapply-overlay.sh`, `skills/transcript-mirror/summarize-transcript-test.sh`
 
 ## Overview
 
@@ -633,7 +633,7 @@ verbatim. Channel sidecar taxonomy stays `thinking | tool_result | injection`.
       that sid only (M5 AC2)
 - Unregistered no-args MUST NOT create new sid dirs (M10)
 - Recorder/sync/doctor PRs: `git grep` does not modify
-      `commands/handoff.md`, `precompact-capture.sh`, init-orch `HOOKS=`,
+      `skills/handoff/SKILL.md`, `precompact-capture.sh`, init-orch `HOOKS=`,
       or doctor `EXPECTED_HOOK_` (M3, M12). `skills/handoff/` MAY change
       only under SPEC-018 M3f as a **read** of `main.md` / `--check`
       (CDT-216); MUST NOT change M8 cache schema or PreCompact
@@ -669,7 +669,7 @@ verbatim. Channel sidecar taxonomy stays `thinking | tool_result | injection`.
       `docs/commands/compact-transcript.md` exists and is linked (M1, M14)
 - C7 handoff identity: SPEC-018 Test 40 T1.3 still has no
       `spine_origin`; no new `/handoff` flags (M12, AC4, AC6)
-- C7 bump-class: `commands/compact-transcript.md` added + patch version
+- C7 bump-class: `skills/compact-transcript/SKILL.md` added + patch version
       → `check-bump-class.sh` exits 1; + minor → 0 (SPEC-010 B1–B6, AC5)
 - M15 miss: `--check` not `ok` / no line / helper missing → exit 1,
       store byte-identical; no-args / unknown flags → 64 (M15, AC3, AC10)
@@ -730,6 +730,7 @@ verbatim. Channel sidecar taxonomy stays `thinking | tool_result | injection`.
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers keys and the bump-class C7 bite re-keyed to the skill regime (CDT-708). |
 | 2026-10-02 | CDT-391: Covers is a header line, not a break inside Version History. |
 | 2026-10-01 | WP 5-06 (CDT-304): Status DRAFT → ACTIVE. The mirror ships. |
 | 2026-10-01 | WP 4-03: `install.sh` opt-in helper; user docs resolve scripts through `plugin-dir.sh`; shim tier `CLAUDE_PLUGIN_ROOT` then cwd then cache; fixture signal ratio 0.50. Patch bump. |

@@ -3,8 +3,8 @@
 ## Supported Versions
 | Version | Supported |
 |---------|-----------|
-| 2.8.x | Yes       |
-| < 2.8 | No        |
+| 2.9.x | Yes       |
+| < 2.9 | No        |
 
 ## Reporting a Vulnerability
 

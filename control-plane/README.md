@@ -47,7 +47,7 @@ message and exits `63` with zero side effects. The service CLIs stay off `PATH`:
 the command calls `control-plane/dist/journalctl`,
 `control-plane/dist/node-agent`, and `control-plane/dist/chiefd` by path.
 
-Surface contract: [`commands/setup.md`](../commands/setup.md). Engine and
+Surface contract: [`skills/setup/SKILL.md`](../skills/setup/SKILL.md). Engine and
 protocol: `skills/control-plane/setup.sh`,
 [`skills/control-plane/SKILL.md`](../skills/control-plane/SKILL.md).
 

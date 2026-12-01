@@ -12,8 +12,7 @@ per-project memory, plus skills for spec management and project scaffolding.
 **Key directories:**
 ```
 agents/          # Agent definitions (.md with YAML frontmatter)
-skills/          # Multi-file skill definitions (subdirs)
-commands/        # Single-file slash command definitions (.md)
+skills/          # Skill definitions (subdirs); every user-invocable SKILL.md is a Surface
 .claude-plugin/  # Plugin manifest (plugin.json, marketplace.json)
 .claude/memory/  # Per-agent persistent memory (not committed)
 control-plane/   # Control plane service (CDT-628) — plugin-unowned; see the scoping note below
@@ -43,7 +42,7 @@ Versioning ladder (user-ruled 2026-11-21):
   control-plane arc, CDT-628, is the precedent), a break of install/update
   contracts, or anything that forces migration.
 New opt-in flags with unchanged defaults = patch.
-Enforced on `master` by `githooks/pre-commit` → `skills/release/check-bump-class.sh` (also `/release` Step 4.11 and CI). The default-branch tip must equal a release tag: `githooks/pre-push` → `skills/release/check-master-tagged.sh` refuses an untagged tip and names `/release-train register <branch>` (CDT-597). The hooks fire only after a one-time `bash skills/release/install-git-hooks.sh` (or `git config core.hooksPath githooks`) — do that once per clone. A new `commands/*.md` on a patch bump MUST NOT commit.
+Enforced on `master` by `githooks/pre-commit` → `skills/release/check-bump-class.sh` (also `/release` Step 4.11 and CI). The default-branch tip must equal a release tag: `githooks/pre-push` → `skills/release/check-master-tagged.sh` refuses an untagged tip and names `/release-train register <branch>` (CDT-597). The hooks fire only after a one-time `bash skills/release/install-git-hooks.sh` (or `git config core.hooksPath githooks`) — do that once per clone. A new unflagged `skills/<name>/SKILL.md` (a new Surface) on a patch bump MUST NOT commit.
 
 **Pre-release arc scheme (SPEC-010, CDT-633)** — prose note; no gate enforces the arc rule:
 - During the Control plane arc (control plane Option C+ (CDT-626)), every release is `2.0.0-pre.N` — `plugin.json` bare, tag and CHANGELOG heading with `v`.
@@ -116,8 +115,8 @@ Full contract: `specs/core/SPEC-016-worktree-isolation.md`
 You MUST NOT run parallel `git worktree` operations. SPEC-016 states that rule.
 
 User-facing management:
-- Release: `/worktree release <slug>` (see `commands/worktree.md`)
-- List/status: `/status worktree` (see `commands/status.md`)
+- Release: `/worktree release <slug>` (see `skills/worktree/SKILL.md`)
+- List/status: `/status worktree` (see `skills/status/SKILL.md`)
 
 Sibling-directory worktrees (`$MROOT/../<project>-<id>`) are forbidden when this lib is in use.
 
@@ -282,14 +281,13 @@ Absent file is fine until the first real term crystallizes.
     opencode requires `tools:` to be an object and hard-errors on the string form, so
     `install.sh` strips the `tools:` line when generating the opencode copies. Do NOT
     remove `tools:` here to satisfy opencode — fix it in the install transform instead.
-- **All** command and skill `.md` files require YAML frontmatter: `name`, `description` — without it they won't appear in Claude Code's discovery/suggestion system
-- `commands/<name>.md` — user-invoked slash commands (single file)
-- `skills/<name>/SKILL.md` — multi-file skills needing supporting assets (scripts, schemas), or agent-internal protocols not directly user-invoked (e.g. `memory-store`, `memory-recall`)
-- Both directories are functionally equivalent to Claude Code's plugin loader — the split is organizational only
+- **All** `SKILL.md` files require YAML frontmatter: `name`, `description` — without it they won't appear in Claude Code's discovery/suggestion system
+- `skills/<name>/SKILL.md` — every Surface: a user-invocable skill (no `user-invocable: false` line) is a slash command on every host; a flagged skill is an agent-internal protocol needing supporting assets (scripts, schemas) not directly user-invoked (e.g. `memory-store`, `memory-recall`)
+- The frontmatter flag is the only Surface switch — there is no separate command directory (CDT-708)
 - Plugin JSON files must always be valid JSON — check before commit
   (`python3 -m json.tool <file>` or `jq . <file>`); the release skill verifies
   the pair at `/release` Step 4 and CI runs `install-test.sh`
-- No build step — this is a pure markdown/JSON plugin. Scoping (CDT-628-C1): "no build step" applies to the plugin surfaces only (`agents/`, `skills/`, `commands/`, `.claude-plugin/`). The `control-plane/` service directory is the exception: compiled, containerised plugin-unowned product with its own version (`control-plane/VERSION` — never `.claude-plugin/plugin.json`) and git-ignored build outputs. Its plugin↔service boundary is owned by `docs/adr/0001-journal-engine.md` § "The narrow-interface boundary" — files + CLI calls only — and is cited here, never restated.
+- No build step — this is a pure markdown/JSON plugin. Scoping (CDT-628-C1): "no build step" applies to the plugin surfaces only (`agents/`, `skills/`, `.claude-plugin/`). The `control-plane/` service directory is the exception: compiled, containerised plugin-unowned product with its own version (`control-plane/VERSION` — never `.claude-plugin/plugin.json`) and git-ignored build outputs. Its plugin↔service boundary is owned by `docs/adr/0001-journal-engine.md` § "The narrow-interface boundary" — files + CLI calls only — and is cited here, never restated.
 - Agents may invoke `sqlite3` for memory operations (`Bash(sqlite3:*)` is in the curated allowlist `/setup project` emits for interactive use; `/setup team`, via `project-init`, seeds only `Bash(sqlite3:*)` and `Bash(git:*)` when no sandbox is present, and syncs the sandbox network allowlist)
 - Untrusted input never becomes code. Pass paths and JSONL as argv or environment variables. SQL that carries user or LLM text uses `?` via `bash skills/lib/sqlq.sh`. Check `--agent` with the roster regex `^(pm|tech-lead|ic5|ic4|devops|qa|ds)$` (`skills/lib/require-agent.sh`) before it reaches SQL; memory tooling that handles advisor rows calls it as `require-agent.sh --memory` to admit `advisor` (SPEC-039 M33). A numeric config value must be an integer before it is interpolated.
 - Temp paths in skill/command executable bash blocks MUST use `"${TMPDIR:-/tmp}/…"`

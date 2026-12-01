@@ -6,17 +6,42 @@ description: |
   refute/confirm → user-visible report → findings plan + proceed-gated
   bh-quality backlog materialize → severity-band phase handoff emit-only
   (stages 1–4). MUST NOT invoke /orchestrate|/epic or fix product code; no
-  re-S1–S2 invent. Entry: /bug-hunt [path] [--severity-floor …] [--proceed]
-       | /bug-hunt materialize <path> [--severity-floor …] [--proceed]
-       | /bug-hunt handoff <plan-path> [--start-phase <n]>
-user-invocable: false
+  re-S1–S2 invent.
+argument-hint: '[path | materialize <path> | handoff <plan-path>] [--severity-floor critical|warning|nitpick] [--proceed] [--start-phase N] [--concurrency N]'
 ---
 
 # bug-hunt — Discover → Refute → Materialize → Handoff (stages 1–4)
 
 Protocol for `/bug-hunt` stages **discover**, **refute/confirm**,
 **findings plan + backlog materialize**, and **phase handoff emit-only**.
-Thin command host: `commands/bug-hunt.md` (PDH-resolves this skill).
+
+## Arguments
+
+Arguments arrive as the text trailing the invocation; treat everything after the
+command name as the user's arguments.
+
+```
+# Continuous (discover → refute → report → plan → optional materialize → phase handoff):
+/bug-hunt [path] [--severity-floor <critical|warning|nitpick>] [--proceed] [--start-phase <n>] [--concurrency N]
+
+# Resume materialize (fresh session or re-run):
+/bug-hunt materialize <report|json|plan-path> [--severity-floor <critical|warning|nitpick>] [--proceed]
+
+# Resume phase handoff (post-S3 plan; emit-only):
+/bug-hunt handoff <plan-path> [--start-phase <n>]
+```
+
+Full parse table and session bindings: `s0-parse.md`. Sequence (continuous,
+skill-owned):
+
+```
+S0 parse → S1 discover → S2 refute → REPORT → S3 plan [→ proceed → backlog]
+  → S4 phase-plan + handoff stubs [→ start-phase → print route hint]
+```
+
+Narrow-path smoke shape: `/bug-hunt <existing-subdir> [--severity-floor …]`
+yields report + `-plan.md` + ≥0 backlog (only with proceed) + phase handoff
+stubs — **no** product fixes, **no** engine invoke.
 
 **Governing contract:** `specs/core/SPEC-034-bug-hunt-workflow.md` (DRAFT;
 M8 materialize lock; M38–M41 stage-3 — CDT-138; M42–M48 stage-4 — CDT-139).
@@ -24,7 +49,7 @@ M8 materialize lock; M38–M41 stage-3 — CDT-138; M42–M48 stage-4 — CDT-13
 
 | Stage | Compose from | Do not |
 |-------|--------------|--------|
-| S1 Discover | `skills/council/SKILL.md` § Blind-review path + `commands/council.md` § Blind-review path (SPEC-013) | Nested `/council` user lock; second finder protocol |
+| S1 Discover | `skills/council/SKILL.md` § Blind-review path (SPEC-013) | Nested `/council` user lock; second finder protocol |
 | S2 Refute | SPEC-013 investigator pattern — `skills/council/prompts/investigator.md` + existing `skills/council/flavors/*` | Tribunal Phases 3–5 per candidate; new flavors; `engine.sh` whole-hunt finalize |
 | S3 Materialize | `skills/backlog/SKILL.md` § **Programmatic write-back** (SPEC-009; local write first, the Linear leg runs only when `linear_sync=on` — `skills/backlog/linear-sync.md`) | Second dual-write / index / `add.sh` fork; auto-materialize without M8 proceed |
 | S4 Handoff | templates `phase-plan.md` + `handoff-phase.md` (field contracts); M9 locks | Invoke `/orchestrate`/`/epic`; spawn fix ICs; edit product code; re-S1–S3 invent |

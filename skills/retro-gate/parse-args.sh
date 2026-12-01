@@ -7,7 +7,7 @@
 #   MODE=single|all  AUTO=0|1  WHY=0|1  EXPLICIT_SID=<word>
 #   HOST=claude|grok|all|<empty>  HOST_EXPLICIT=0|1
 #
-# Usage in a /retro fence (commands/retro.md Steps 1 and 2):
+# Usage in a /retro fence (skills/retro/SKILL.md Steps 1 and 2):
 #   PARSED=$(bash "$PARSE_ARGS" "$@") || exit 1
 #   eval "$PARSED"
 #

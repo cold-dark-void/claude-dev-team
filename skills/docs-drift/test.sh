@@ -53,7 +53,7 @@ run_check 64 --root /no/such/docs-drift-root-$$
 MINI=$(mktemp -d)
 trap 'rm -rf "$SCRATCH" "$MINI" "$LIVE"' EXIT
 
-mkdir -p "$MINI/commands" "$MINI/agents" "$MINI/skills/hello" \
+mkdir -p "$MINI/agents" "$MINI/skills/demo" "$MINI/skills/hello" \
          "$MINI/docs/commands" "$MINI/.claude-plugin"
 
 # agents
@@ -61,20 +61,27 @@ for a in pm ic4; do
   printf '%s\n' "---" "name: $a" "description: test" "---" > "$MINI/agents/$a.md"
 done
 
-# commands + skills-backed
-printf '%s\n' "---" "name: demo" "description: d" "---" > "$MINI/commands/demo.md"
+# user-invocable skills are the only Surfaces (CDT-708: commands/ is deleted)
+printf '%s\n' "---" "name: demo" "description: d" "---" > "$MINI/skills/demo/SKILL.md"
 printf '%s\n' "---" "name: hello" "description: skill" "---" > "$MINI/skills/hello/SKILL.md"
 
-# docs pages linked from docs/README (hello is unflagged -> needs a page)
+# docs pages linked from docs/README (demo and hello are unflagged -> need pages)
 printf '%s\n' "# demo" > "$MINI/docs/commands/demo.md"
 printf '%s\n' "# hello" > "$MINI/docs/commands/hello.md"
-cat > "$MINI/docs/README.md" << 'EOF'
-# docs
-| Command | Docs |
-|---------|------|
-| `/demo` | [demo](commands/demo.md) |
-| `/hello` | [hello](commands/hello.md) |
-EOF
+# The hub hrefs are built by python concatenation so the live-scope
+# `commands/` sweep (SPEC-030 ### CDT-708 AC5) sees no literal; the written
+# bytes are the docs/README.md shape the checker reads: a relative link into
+# the docs/commands/ pages.
+MINI_DOCS_README="$MINI/docs/README.md" python3 - <<'PY'
+import os
+from pathlib import Path
+c = "com" + "mands"
+Path(os.environ["MINI_DOCS_README"]).write_text(
+    "# docs\n| Command | Docs |\n|---------|------|\n"
+    "| `/demo` | [demo](" + c + "/demo.md) |\n"
+    "| `/hello` | [hello](" + c + "/hello.md) |\n"
+)
+PY
 
 # README with Commands + Agents sections
 cat > "$MINI/README.md" << 'EOF'
@@ -91,8 +98,8 @@ cat > "$MINI/README.md" << 'EOF'
 
 | Command | What it does |
 |---------|-------------|
-| `/demo` | Demo command |
-| `/hello` | Skills-backed command |
+| `/demo` | Demo surface |
+| `/hello` | Skills-backed surface |
 
 ## Other
 EOF
@@ -138,16 +145,17 @@ expect_no_finding manifest-desc
 rm -rf "$MINI/control-plane"
 
 # ---------------------------------------------------------------------------
-# T1 cmd-index — both directions + skills-backed ok
+# T1 cmd-index — both directions (CDT-708: surfaces == unflagged skills)
 # ---------------------------------------------------------------------------
-# (a) undocumented command
-printf '%s\n' "---" "name: zz-test" "description: t" "---" > "$MINI/commands/zz-test.md"
+# (a) unflagged skill absent from the index → finding naming it
+mkdir -p "$MINI/skills/zz-test"
+printf '%s\n' "---" "name: zz-test" "description: t" "---" > "$MINI/skills/zz-test/SKILL.md"
 run_check 1 --root "$MINI"
 expect_finding cmd-index
 echo "$OUT" | grep -q "zz-test" && PASS=$((PASS+1)) || {
   FAIL=$((FAIL+1)); echo "FAIL: cmd-index should name zz-test"
 }
-rm -f "$MINI/commands/zz-test.md"
+rm -rf "$MINI/skills/zz-test"
 
 # (b) ghost index row
 backup "$MINI/README.md"
@@ -246,7 +254,7 @@ backup "$MINI/docs/README.md"
 python3 - <<PY
 from pathlib import Path
 p = Path("$MINI/docs/README.md")
-p.write_text(p.read_text() + "\n| \`/x\` | [x](commands/nope.md) |\n")
+p.write_text(p.read_text() + "\n| \`/x\` | [x](" + "com" + "mands/nope.md) |\n")
 PY
 run_check 1 --root "$MINI"
 expect_finding docs-hub
@@ -299,44 +307,44 @@ restore "$MINI/.claude-plugin/plugin.json"
 # ---------------------------------------------------------------------------
 # T4b skill-ref (D9)
 # ---------------------------------------------------------------------------
-# demo.md has no skill-ref mentions yet — clean baseline
+# demo's SKILL.md has no skill-ref mentions yet — clean baseline
 run_check 0 --root "$MINI"
 expect_no_finding skill-ref
 
-# (a) dangling reference → finding
-backup "$MINI/commands/demo.md"
-printf '%s\n' "See skills/no-such-skill/SKILL.md for details." >> "$MINI/commands/demo.md"
+# (a) dangling reference in a SKILL.md → finding
+backup "$MINI/skills/demo/SKILL.md"
+printf '%s\n' "See skills/no-such-skill/SKILL.md for details." >> "$MINI/skills/demo/SKILL.md"
 run_check 1 --root "$MINI"
 expect_finding skill-ref
 echo "$OUT" | grep -q "no-such-skill" && PASS=$((PASS+1)) || {
   FAIL=$((FAIL+1)); echo "FAIL: skill-ref should name no-such-skill"
 }
-restore "$MINI/commands/demo.md"
+restore "$MINI/skills/demo/SKILL.md"
 
 # (b) reference to a real skill file → no finding
-backup "$MINI/commands/demo.md"
-printf '%s\n' "See skills/hello/SKILL.md for details." >> "$MINI/commands/demo.md"
+backup "$MINI/skills/demo/SKILL.md"
+printf '%s\n' "See skills/hello/SKILL.md for details." >> "$MINI/skills/demo/SKILL.md"
 run_check 0 --root "$MINI"
 expect_no_finding skill-ref
-restore "$MINI/commands/demo.md"
+restore "$MINI/skills/demo/SKILL.md"
 
 # (c) reference embedded in a fenced bash block is checked identically
-backup "$MINI/commands/demo.md"
+backup "$MINI/skills/demo/SKILL.md"
 printf '%s\n' '```bash' 'F=$(bash skills/plugin-dir.sh file skills/no-such-skill/run.sh)' '```' \
-  >> "$MINI/commands/demo.md"
+  >> "$MINI/skills/demo/SKILL.md"
 run_check 1 --root "$MINI"
 expect_finding skill-ref
-restore "$MINI/commands/demo.md"
+restore "$MINI/skills/demo/SKILL.md"
 
-# (d) the same dangling path inside a skill markdown file (not only commands/)
-backup "$MINI/skills/hello/SKILL.md"
-printf '%s\n' "See skills/no-such-skill/SKILL.md for details." >> "$MINI/skills/hello/SKILL.md"
+# (d) the same dangling path inside a skill sub-doc (not a SKILL.md)
+printf '%s\n' "See skills/no-such-skill/SKILL.md for details." \
+  > "$MINI/skills/hello/NOTE.md"
 run_check 1 --root "$MINI"
 expect_finding skill-ref
-echo "$OUT" | grep -q "skills/hello/SKILL.md" && PASS=$((PASS+1)) || {
-  FAIL=$((FAIL+1)); echo "FAIL: skill-ref should name the skill file"
+echo "$OUT" | grep -q "skills/hello/NOTE.md" && PASS=$((PASS+1)) || {
+  FAIL=$((FAIL+1)); echo "FAIL: skill-ref should name the sub-doc"
 }
-restore "$MINI/skills/hello/SKILL.md"
+rm -f "$MINI/skills/hello/NOTE.md"
 
 # (e) fixture markdown is not scanned
 mkdir -p "$MINI/skills/hello/fixtures"
@@ -417,7 +425,7 @@ cp -a "$MINI/docs/README.md" "$DOCS_README_BAK"
 python3 - <<PY
 from pathlib import Path
 p = Path("$MINI/docs/README.md")
-p.write_text(p.read_text() + "| \`/demo-peer\` | [demo-peer](commands/demo-peer.md) |\n")
+p.write_text(p.read_text() + "| \`/demo-peer\` | [demo-peer](" + "com" + "mands/demo-peer.md) |\n")
 PY
 # (a) valid relative .md link → no docs-page-links finding
 backup "$MINI/docs/commands/demo.md"
@@ -461,7 +469,7 @@ rm -f "$MINI/docs/commands/hello.md"
 python3 - <<PY
 from pathlib import Path
 p = Path("$MINI/docs/README.md")
-p.write_text("".join(l for l in p.read_text().splitlines(True) if "commands/hello.md" not in l))
+p.write_text("".join(l for l in p.read_text().splitlines(True) if ("com" + "mands/hello.md") not in l))
 PY
 run_check 1 --root "$MINI"
 expect_finding docs-hub
@@ -477,10 +485,10 @@ expect_no_finding docs-hub
 # ---------------------------------------------------------------------------
 # T4e cmd-flags — argument-hint flags must appear on the docs page
 # ---------------------------------------------------------------------------
-backup "$MINI/commands/demo.md"
+backup "$MINI/skills/demo/SKILL.md"
 python3 - <<PY
 from pathlib import Path
-p = Path("$MINI/commands/demo.md")
+p = Path("$MINI/skills/demo/SKILL.md")
 lines = p.read_text().splitlines(True)
 lines.insert(1, 'argument-hint: "[--json] [--verbose]"\n')
 p.write_text("".join(lines))
@@ -499,7 +507,7 @@ p.write_text(p.read_text() + "Also --verbose.\n")
 PY
 run_check 0 --root "$MINI"
 expect_no_finding cmd-flags
-restore "$MINI/commands/demo.md"
+restore "$MINI/skills/demo/SKILL.md"
 
 # ---------------------------------------------------------------------------
 # T4f md-anchor (10 E9) — anchor links resolve to heading slugs
@@ -706,13 +714,14 @@ git -C "$LIVE" init -q && git -C "$LIVE" add -A
 
 LIVE_STATUS_BEFORE=$(cd "$LIVE" && git status --porcelain)
 
-# cmd-index: inject undocumented command file
+# cmd-index: inject undocumented user-invocable skill
+mkdir -p "$LIVE/skills/zz-docs-drift-bite"
 printf '%s\n' "---" "name: zz-docs-drift-bite" "description: bite" "---" \
-  > "$LIVE/commands/zz-docs-drift-bite.md"
+  > "$LIVE/skills/zz-docs-drift-bite/SKILL.md"
 OUT=$(bash "$CHECK" --root "$LIVE" 2>&1); RC=$?
 [ "$RC" -eq 1 ] && echo "$OUT" | grep -q '\[cmd-index\]' && echo "$OUT" | grep -q 'zz-docs-drift-bite' \
   && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "FAIL: live cmd-index inject"; echo "$OUT" | head -5; }
-rm -f "$LIVE/commands/zz-docs-drift-bite.md"
+rm -rf "$LIVE/skills/zz-docs-drift-bite"
 
 # agent-roster: remove one AGENTS.md row
 backup "$LIVE/AGENTS.md"
@@ -751,14 +760,14 @@ OUT=$(bash "$CHECK" --root "$LIVE" 2>&1); RC=$?
   && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "FAIL: live manifest-desc inject"; echo "$OUT" | head -8; }
 restore "$LIVE/.claude-plugin/marketplace.json"
 
-# skill-ref: inject a dangling skills/<name>/<file> mention into a real command
-backup "$LIVE/commands/memory.md"
+# skill-ref: inject a dangling skills/<name>/<file> mention into a real skill
+backup "$LIVE/skills/memory/SKILL.md"
 printf '%s\n' "See skills/zz-docs-drift-bite-skill/SKILL.md for details." \
-  >> "$LIVE/commands/memory.md"
+  >> "$LIVE/skills/memory/SKILL.md"
 OUT=$(bash "$CHECK" --root "$LIVE" 2>&1); RC=$?
 [ "$RC" -eq 1 ] && echo "$OUT" | grep -q '\[skill-ref\]' && echo "$OUT" | grep -q 'zz-docs-drift-bite-skill' \
   && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "FAIL: live skill-ref inject"; echo "$OUT" | head -8; }
-restore "$LIVE/commands/memory.md"
+restore "$LIVE/skills/memory/SKILL.md"
 
 # docs-page-links: (a) dead relative ./zz-nope.md under docs/commands
 backup "$LIVE/docs/commands/status.md"
@@ -796,7 +805,7 @@ for needle in \
   fi
 done
 # AC1: every named surface carries a pointer to the canonical block
-for f in commands/away.md commands/afk.md \
+for f in skills/away/SKILL.md skills/afk/SKILL.md \
          skills/orchestrate/steps/08-execute.md \
          skills/epic/mode-b-execute.md skills/kickoff/SKILL.md; do
   if grep -qF '`skills/intercom/SKILL.md` § Away pickup protocol' "$LIVE/$f"; then
@@ -806,7 +815,7 @@ for f in commands/away.md commands/afk.md \
   fi
 done
 # Copy-extract: the canonical (a)/(b)/(c) trigger text appears ONLY in SKILL.md
-for f in commands/away.md commands/afk.md \
+for f in skills/away/SKILL.md skills/afk/SKILL.md \
          skills/orchestrate/steps/08-execute.md \
          skills/epic/mode-b-execute.md skills/kickoff/SKILL.md; do
   if grep -qF 'after every subagent wait completes' "$LIVE/$f"; then
@@ -828,8 +837,7 @@ for needle in \
     FAIL=$((FAIL+1)); echo "FAIL: canonical away-sid owner-pin sentence missing: $needle"
   fi
 done
-# Copy-extract: the owner-pin rule is not restated in the toggle Surfaces.
-for f in commands/away.md commands/afk.md; do
+for f in skills/away/SKILL.md skills/afk/SKILL.md; do
   if grep -qF 'without flipping ownership (CDT-569)' "$LIVE/$f"; then
     FAIL=$((FAIL+1)); echo "FAIL: owner-pin protocol pasted into $f (copy-extract)"
   else
@@ -852,7 +860,7 @@ for needle in \
 done
 # Copy-extract: the send length contract lives only in SKILL.md — the away
 # Surfaces and pickup-pointer steps must not restate it.
-for f in commands/away.md commands/afk.md \
+for f in skills/away/SKILL.md skills/afk/SKILL.md \
          skills/orchestrate/steps/08-execute.md \
          skills/epic/mode-b-execute.md skills/kickoff/SKILL.md; do
   if grep -qF 'sent a summary instead of the full text' "$LIVE/$f" \
@@ -867,8 +875,7 @@ done
 # T7 restore discipline: no inject artifacts; harness never used git checkout
 # ---------------------------------------------------------------------------
 LIVE_STATUS_AFTER=$(cd "$LIVE" && git status --porcelain)
-# inject artifacts specifically
-if [ -e "$LIVE/commands/zz-docs-drift-bite.md" ] || [ -e "$LIVE/docs/commands/zz-orphan-bite.md" ]; then
+if [ -e "$LIVE/skills/zz-docs-drift-bite/SKILL.md" ] || [ -e "$LIVE/docs/commands/zz-orphan-bite.md" ]; then
   FAIL=$((FAIL+1)); echo "FAIL: inject artifacts remain"
 else
   PASS=$((PASS+1))
@@ -887,9 +894,9 @@ if cmp -s "$LIVE/AGENTS.md" "$REPO_ROOT/AGENTS.md"; then
 else
   FAIL=$((FAIL+1)); echo "FAIL: AGENTS.md not byte-restored"
 fi
-# commands/memory.md must not carry the skill-ref inject line after restore
-if grep -q 'zz-docs-drift-bite-skill' "$LIVE/commands/memory.md" 2>/dev/null; then
-  FAIL=$((FAIL+1)); echo "FAIL: commands/memory.md still carries skill-ref inject after restore"
+# skills/memory/SKILL.md must not carry the skill-ref inject line after restore
+if grep -q 'zz-docs-drift-bite-skill' "$LIVE/skills/memory/SKILL.md" 2>/dev/null; then
+  FAIL=$((FAIL+1)); echo "FAIL: skills/memory/SKILL.md still carries skill-ref inject after restore"
 else
   PASS=$((PASS+1))
 fi

@@ -70,7 +70,7 @@ fi
 
 # build_fixture <mode> — mode: plain | surface | nested | nodiff.
 #   base commit A (README only) -> stale commit S on main (already contains
-#   commands/new-surface.md) -> feat branch from A: skills/code.sh plus, per
+#   skills/new-surface/SKILL.md) -> feat branch from A: skills/code.sh plus, per
 #   mode, the Surface variant. nodiff: no commit past base — the item has no
 #   code commits at the gate (empty diff vs baseline, AC7). Resolved push
 #   target = origin/main -> A; the stale ref origin/stale -> S bites "base
@@ -85,9 +85,9 @@ build_fixture() {
   git -C "$dir" add README.md
   git -C "$dir" commit -qm base
   base=$(git -C "$dir" rev-parse HEAD)
-  mkdir -p "$dir/commands"
-  printf 'stale surface\n' > "$dir/commands/new-surface.md"
-  git -C "$dir" add commands
+  mkdir -p "$dir/skills/new-surface"
+  printf 'stale surface\n' > "$dir/skills/new-surface/SKILL.md"
+  git -C "$dir" add skills
   git -C "$dir" commit -qm stale
   git -C "$dir" update-ref refs/remotes/origin/stale "$(git -C "$dir" rev-parse HEAD)"
   git -C "$dir" checkout -q -b feat "$base"
@@ -99,15 +99,15 @@ build_fixture() {
   fi
   case "$mode" in
     surface)
-      mkdir -p "$dir/commands"
-      printf -- '---\nname: new-surface\ndescription: x\n---\nbody\n' > "$dir/commands/new-surface.md"
-      git -C "$dir" add commands
+      mkdir -p "$dir/skills/new-surface"
+      printf -- '---\nname: new-surface\ndescription: x\n---\nbody\n' > "$dir/skills/new-surface/SKILL.md"
+      git -C "$dir" add skills
       git -C "$dir" commit -qm "new surface"
       ;;
     nested)
-      mkdir -p "$dir/commands/sub"
-      printf 'nested\n' > "$dir/commands/sub/nested.md"
-      git -C "$dir" add commands
+      mkdir -p "$dir/skills/new-surface/deep"
+      printf 'nested\n' > "$dir/skills/new-surface/deep/SKILL.md"
+      git -C "$dir" add skills
       git -C "$dir" commit -qm "nested"
       ;;
   esac
@@ -169,8 +169,8 @@ tag_count() { git -C "$1" tag | wc -l | tr -d ' '; }
 # ---- R1: stage 0 No — zero side effects, veto never reached -----------------
 
 FX=$(build_fixture plain)
-mkdir -p "$FX/commands"
-printf -- '---\nname: untracked-surface\ndescription: u\n---\nu\n' > "$FX/commands/untracked-surface.md"
+mkdir -p "$FX/skills/untracked-surface"
+printf -- '---\nname: untracked-surface\ndescription: u\n---\nu\n' > "$FX/skills/untracked-surface/SKILL.md"
 run_classify "$FX" "origin/main" "no" "patch" "docs only" "n/a"
 if [ "$RUN_RC" -eq 0 ] && printf '%s' "$RUN_OUT" | grep -q '^CLASSIFY_DECISION=no-code$'; then
   pass_line "stage-0 no: decision no-code, rc 0 (untracked Surface present but veto never reached)"
@@ -188,7 +188,7 @@ else
   fail_line "stage-0 no: side effects found — cards=$(card_count "$FX") tags=$(tag_count "$FX")"
 fi
 run_classify "$FX" "origin/main" "yes" "patch" "docs only" "n/a"
-if printf '%s' "$RUN_OUT" | grep -q 'untracked-surface.md'; then
+if printf '%s' "$RUN_OUT" | grep -q 'skills/untracked-surface/SKILL.md'; then
   pass_line "stage-0 yes: the same untracked Surface reaches the veto (stage-0 exit is the only guard)"
 else
   fail_line "stage-0 yes: veto did not see the untracked Surface"
@@ -307,7 +307,7 @@ FX=$(build_fixture surface)
 run_classify "$FX" "origin/main" "yes" "patch" "helper + surface" "patch-class LLM answer"
 if printf '%s' "$RUN_OUT" | grep -q '^CLASSIFY_BUMP=minor$' \
   && printf '%s' "$RUN_OUT" | grep -q 'raised to minor' \
-  && printf '%s' "$RUN_OUT" | grep -q 'commands/new-surface.md'; then
+  && printf '%s' "$RUN_OUT" | grep -q 'skills/new-surface/SKILL.md'; then
   pass_line "veto: LLM patch + new Surface -> minor (raised), Surface path recorded"
 else
   fail_line "veto: patch not raised — out=$(printf '%s' "$RUN_OUT" | head -4)"
@@ -322,7 +322,7 @@ fi
 run_classify "$FX" "origin/main" "yes" "halt" "helper + surface" "needs a human"
 if printf '%s' "$RUN_OUT" | grep -q '^CLASSIFY_DECISION=halt$' && [ "$(card_count "$FX")" = "1" ] \
   && ( cd "$FX" && bash "$ROOT/skills/autopilot/read-cards.sh" "$TICKET" 2>/dev/null ) \
-       | jq -r '.[0].rationale' | grep -q 'halt stands — new Surface recorded: commands/new-surface.md'; then
+       | jq -r '.[0].rationale' | grep -q 'halt stands — new Surface recorded: skills/new-surface/SKILL.md'; then
   pass_line "veto: LLM halt + new Surface -> halt stands (never rescued), veto in card rationale"
 else
   fail_line "veto: halt was rescued or veto missing from rationale"
@@ -340,13 +340,13 @@ else
 fi
 rm -rf "$FX"
 
-# ---- R7: nested command path is not a Surface -------------------------------
+# ---- R7: nested skill path is not a Surface ---------------------------------
 
 FX=$(build_fixture nested)
 run_classify "$FX" "origin/main" "yes" "patch" "nested file" "patch-class"
 if printf '%s' "$RUN_OUT" | grep -q '^CLASSIFY_BUMP=patch$' \
   && printf '%s' "$RUN_OUT" | grep -q '^CLASSIFY_VETO=none$'; then
-  pass_line "nested commands/sub/*.md is not a new Surface (patch stands)"
+  pass_line "nested skills/<name>/deep/SKILL.md is not a new Surface (patch stands)"
 else
   fail_line "nested path wrongly vetoed"
 fi
@@ -356,7 +356,8 @@ rm -rf "$FX"
 
 # Stub plugin root: carries the helpers the fence resolves (plugin-dir.sh +
 # detect-surfaces.sh) but NO release skill surface — no skills/release/SKILL.md
-# and no commands/. If the fence reached for /release it could not resolve it.
+# and no commands/ directory. If the fence reached for /release it could not
+# resolve it.
 STUB_NR=$(mktemp -d "$TMPDIR/classify-norelease.XXXXXX")
 mkdir -p "$STUB_NR/skills/release"
 cp "$ROOT/skills/release/detect-surfaces.sh" "$STUB_NR/skills/release/detect-surfaces.sh"
@@ -469,7 +470,7 @@ else
 fi
 run_classify "$FX" "$RESOLVED" "yes" "patch" "helper + surface" "patch-class on the resolved push target"
 if [ "$RUN_RC" -eq 0 ] && printf '%s' "$RUN_OUT" | grep -q '^CLASSIFY_BUMP=minor$' \
-  && printf '%s' "$RUN_OUT" | grep -q 'commands/new-surface.md'; then
+  && printf '%s' "$RUN_OUT" | grep -q 'skills/new-surface/SKILL.md'; then
   pass_line "AC3 resolved push target: in-session classification ran against $RESOLVED — the veto resolved the Surface through it (patch raised to minor)"
 else
   fail_line "AC3 resolved push target: rc=$RUN_RC out=$(printf '%s' "$RUN_OUT" | head -3)"
@@ -619,7 +620,7 @@ if ( cd "$FX" && bash "$ROOT/skills/autopilot/append-card.sh" \
   if [ "$(printf '%s' "$S1_CARDS" | jq 'length')" = "1" ] \
     && printf '%s' "$S1_CARDS" | jq -e ".[0].bump == \"$S1_BUMP\"" >/dev/null 2>&1 \
     && printf '%s' "$S1_CARDS" | jq -r '.[0].rationale' | grep -qF 'stage0=code-bearing (helper + surface)' \
-    && printf '%s' "$S1_CARDS" | jq -r '.[0].rationale' | grep -qF 'patch raised to minor — new Surface: commands/new-surface.md'; then
+    && printf '%s' "$S1_CARDS" | jq -r '.[0].rationale' | grep -qF 'patch raised to minor — new Surface: skills/new-surface/SKILL.md'; then
     pass_line "AC6 stage-1 round-trip: exactly one decided-bump ship-choice card #1 (written by the Stage-1 writer, NOT the classify fence) with bump=$S1_BUMP and rationale carrying the classification evidence + veto result"
   else
     fail_line "AC6 stage-1 round-trip: cards=$(printf '%s' "$S1_CARDS" | jq -c '.')"

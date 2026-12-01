@@ -29,12 +29,22 @@ esac
 SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
 
 # timeout(1) wraps the CLI so a hang becomes emit_error, not a stuck run.
+# BSD/macOS has no timeout(1) — skills/lib/portable.sh's portable_with_timeout
+# (CDT-284) is the portable shim; fall back to it before declaring failure.
 run_ext() {
-  if ! command -v timeout >/dev/null 2>&1; then
-    echo "external-reviewer: timeout(1) not found" >&2
-    return 127
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$EXT_REVIEW_TIMEOUT" "$@"
+    return
   fi
-  timeout "$EXT_REVIEW_TIMEOUT" "$@"
+  if [ -z "${PORTABLE_LOADED:-}" ] && [ -f "$SCRIPT_DIR/../lib/portable.sh" ]; then
+    . "$SCRIPT_DIR/../lib/portable.sh"; PORTABLE_LOADED=1
+  fi
+  if command -v portable_with_timeout >/dev/null 2>&1; then
+    portable_with_timeout "$EXT_REVIEW_TIMEOUT" "$@"
+    return
+  fi
+  echo "external-reviewer: timeout(1) not found and no portable shim" >&2
+  return 127
 }
 
 usage() {

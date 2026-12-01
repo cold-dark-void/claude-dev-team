@@ -42,7 +42,7 @@ run_fence() {
   fence_exec "$prefix" "$REPO" "$text" "$@"
 }
 
-BYTES=$(wc -c < "$ROOT/commands/memory.md")
+BYTES=$(wc -c < "$ROOT/skills/memory/SKILL.md")
 check "router is under 10 KB ($BYTES bytes)" test "$BYTES" -lt 10240
 
 # ---- config: missing key is inserted ----
@@ -117,16 +117,16 @@ check "/spec check SPEC-012 is validate mode" grep -qx 'MODE=validate' "$WORK/sp
 check "/spec check SPEC-012 keeps the id" grep -qx 'SPEC_ID=SPEC-012' "$WORK/spv.out"
 
 # ---- council --workflow is set inside Step 0.5 ----
-CW=$(fence_nth "$ROOT/commands/council.md" "## Step 0.5: Scope parse" 1)
-CW_ON=$(subst_args "$CW" '--diff --workflow') || CW_ON=""
+CW=$(fence_nth "$ROOT/skills/council/SKILL.md" "## Step 0.5: Scope parse" 1)
+CW_ON=$(printf '%s\n' "$CW" | sed 's/^<user-arguments>$/--diff --workflow/') || CW_ON=""
 fence_exec "$WORK/cwon" "$REPO" "$CW_ON"$'\n''printf "FLAG=%s\n" "$_COUNCIL_WORKFLOW_FLAG"'
 check "council --workflow sets the flag" grep -qx 'FLAG=1' "$WORK/cwon.out"
-CW_OFF=$(subst_args "$CW" '--diff') || CW_OFF=""
+CW_OFF=$(printf '%s\n' "$CW" | sed 's/^<user-arguments>$/--diff/') || CW_OFF=""
 fence_exec "$WORK/cwoff" "$REPO" "$CW_OFF"$'\n''printf "FLAG=%s\n" "$_COUNCIL_WORKFLOW_FLAG"'
 check "council without --workflow leaves the flag unset" grep -qx 'FLAG=0' "$WORK/cwoff.out"
 
 # ---- adjust-agent gitignore keeps the seed pack committable ----
-IGN=$(fence_nth "$ROOT/commands/adjust-agent.md" "### Step 6e: Ensure .gitignore coverage" 1)
+IGN=$(fence_nth "$ROOT/skills/adjust-agent/SKILL.md" "### Step 6e: Ensure .gitignore coverage" 1)
 : > "$REPO/.gitignore"
 run_fence "$IGN" "$WORK/ign" CLAUDE_PLUGIN_ROOT="$ROOT" PDH="$ROOT"
 check "gitignore fence exits 0 (rc=$RUN_RC)" test "$RUN_RC" -eq 0

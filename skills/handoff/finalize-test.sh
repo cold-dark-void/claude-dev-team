@@ -309,16 +309,14 @@ if printf '%s' "$BASE" | grep -Eq '^[0-9]{8}-[0-9]{4}-'"${SID}"'-auto-auto-slug\
 else bad "T14 filename shape: $BASE"; fi
 
 # ---- T15: cold path must not document allow-in-progress as cold PREPARE_EXTRA ----
-# Guard: commands/handoff.md cold PREPARE_EXTRA empty; warm alone sets the flag.
-CMD_HANDOFF=$(CDPATH= cd -- "$HERE/../../commands" 2>/dev/null && pwd)/handoff.md
-if [ ! -f "$CMD_HANDOFF" ]; then
-  CMD_HANDOFF="$HERE/../../commands/handoff.md"
-fi
+# Guard: skills/handoff/SKILL.md cold PREPARE_EXTRA empty; warm alone sets the
+# flag (CDT-708: the merged skill Surface is the only home — commands/ retired).
+CMD_HANDOFF="$HERE/SKILL.md"
 if [ -f "$CMD_HANDOFF" ] \
    && grep -q 'PREPARE_EXTRA=()' "$CMD_HANDOFF" \
    && grep -q 'PREPARE_EXTRA=(--transcript "$TRANSCRIPT" --allow-in-progress)' "$CMD_HANDOFF" \
    && grep -q 'Cold.*MUST NOT\|never.*--allow-in-progress.*cold\|no --transcript, no --allow-in-progress' "$CMD_HANDOFF"; then ok
-else bad "T15 cold carve-out docs missing in commands/handoff.md"; fi
+else bad "T15 cold carve-out docs missing in skills/handoff/SKILL.md"; fi
 
 # ---- T16: --spine-tokens present → ratio footer (CDT-83 AC1/AC3/AC4) ----
 RATIO_PKT="$WORK/ratio-packet.md"

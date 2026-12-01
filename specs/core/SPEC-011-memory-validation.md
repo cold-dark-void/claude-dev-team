@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-03-23
 
-**Covers**: `/memory validate` (`commands/memory.md`), `skills/validate-memory/SKILL.md`, `skills/validate-memory/reconcile-lib.sh`, `skills/validate-memory/reconcile-pass.py`, `/memory distill` integration (pre-distill hook), `skills/memory-store/migrate-v3.sh`, `skills/memory-store/migrate-v4.sh`
+**Covers**: `/memory validate` (`skills/memory/SKILL.md`), `skills/validate-memory/SKILL.md`, `skills/validate-memory/reconcile-lib.sh`, `skills/validate-memory/reconcile-pass.py`, `/memory distill` integration (pre-distill hook), `skills/memory-store/migrate-v3.sh`, `skills/memory-store/migrate-v4.sh`
 
 ---
 
@@ -256,6 +256,7 @@ Cross-references agent memories against the live codebase to detect and resolve 
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers path key re-keyed to `skills/memory/SKILL.md` (CDT-708). |
 
 ---
 

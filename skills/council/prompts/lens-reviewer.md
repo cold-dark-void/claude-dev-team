@@ -10,7 +10,7 @@ description: |
 # lens-reviewer prompt template
 
 Runtime template for lens reviewer agents on the `--blind` path.
-`commands/council.md` substitutes `{{TEAM_ID}}`, `{{LENS_NAME}}`,
+`skills/council/phases-blind.md` substitutes `{{TEAM_ID}}`, `{{LENS_NAME}}`,
 `{{FLAVOR_DELTA}}`, `{{FILE_LIST}}`, `{{PROJECT_ROOT}}`, `{{SCOPE_NOTE}}`
 before spawning each parallel Task call. `{{FLAVOR_DELTA}}` reuses the
 investigator-template variable name — value is the lens-delta paragraph from

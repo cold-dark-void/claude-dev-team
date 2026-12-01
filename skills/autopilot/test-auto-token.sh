@@ -213,18 +213,23 @@ else
 fi
 
 if [ -n "$KFENCE" ]; then
-  # <TICKET-ID> substituted per §2 discipline; a read-only probe is appended
-  # AFTER the fence body so the fence's own consumed values reach stdout —
-  # the fence body itself is untouched.
+  # <TICKET-ID> substituted per §2 discipline; the user-arguments sample is
+  # substituted onto the <user-arguments> fill-in line of the C9 heredoc
+  # (canonical pattern (a), CDT-708 — the fence reads the user's text there,
+  # never from positional args; precedent: skills/skill-lint/
+  # test-command-fences.sh subst_args). A read-only probe is appended AFTER
+  # the fence body so the fence's own consumed values reach stdout — the
+  # fence body itself is untouched.
   KSUB=$(printf '%s\n' \
     "$(printf '%s' "$KFENCE" | sed 's|<TICKET-ID>|SPEC041-K1|g')" \
     'printf "KICKOFF_AUTOPILOT_ON=%s KICKOFF_BUMP=%s\n" "$AUTOPILOT_ON" "$AUTOPILOT_BUMP"')
 
   kf_run() { # kf_run <args...> -> K_OUT, K_RC (fence cwd: the hermetic fixture)
-    local f
+    local f sample
+    sample="$*"
     f=$(mktemp "${TMPDIR:-/tmp}/kf-auto.XXXXXX")
-    printf '%s\n' "$KSUB" > "$f.sh"
-    K_OUT=$(cd "$HERMETIC_ROOT" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$f.sh" "$@" 2>/dev/null)
+    printf '%s\n' "${KSUB//$'\n'<user-arguments>$'\n'/$'\n'$sample$'\n'}" > "$f.sh"
+    K_OUT=$(cd "$HERMETIC_ROOT" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$f.sh" 2>/dev/null)
     K_RC=$?
     rm -f "$f" "$f.sh"
   }

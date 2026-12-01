@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: bash skills/retro-gate/test.sh
 
-  # Bump-class: new commands/*.md cannot land as a patch (1.7.37 class)
+  # Bump-class: a new unflagged skills/<name>/SKILL.md cannot land as a patch (1.7.37 class)
   bump-class:
     runs-on: ubuntu-latest
     timeout-minutes: 10

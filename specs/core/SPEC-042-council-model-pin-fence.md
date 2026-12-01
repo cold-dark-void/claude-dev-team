@@ -3,7 +3,7 @@
 **Status**: DRAFT
 **Category**: core
 **Created**: 2026-11-18
-**Covers**: `commands/council.md`, `skills/council/model-map.md`, `skills/council/phases-0-2.md`, `skills/council/phases-4-5.md`, `skills/council/phases-blind.md`, `skills/council/SKILL.md`, `skills/council/workflow.js`, `skills/council/test-workflow-static.sh`, `skills/council/test-workflow-f21.sh`, `skills/model-map/spawn-site-test.sh`, `skills/autopilot/ship-gate-council.md`, `skills/model-map/SKILL.md`, `skills/model-map/spawn-fence.md`, `specs/core/SPEC-037-per-agent-model-map.md` (amendments), `specs/core/SPEC-013-adversarial-council-tribunal.md` (§ Workflow execution path), `specs/core/SPEC-033-autopilot-policy.md` (§ M14 gate recipe)
+**Covers**: `skills/council/SKILL.md`, `skills/council/model-map.md`, `skills/council/phases-0-2.md`, `skills/council/phases-4-5.md`, `skills/council/phases-blind.md`, `skills/council/workflow.js`, `skills/council/test-workflow-static.sh`, `skills/council/test-workflow-f21.sh`, `skills/model-map/spawn-site-test.sh`, `skills/autopilot/ship-gate-council.md`, `skills/model-map/SKILL.md`, `skills/model-map/spawn-fence.md`, `specs/core/SPEC-037-per-agent-model-map.md` (amendments), `specs/core/SPEC-013-adversarial-council-tribunal.md` (§ Workflow execution path), `specs/core/SPEC-033-autopilot-policy.md` (§ M14 gate recipe)
 
 ## Overview
 
@@ -210,7 +210,7 @@ fleet-wide never-omit rule for non-council Grok-host spawns is future work.
   and degrades (M4 carve-out)
 - `skills/autopilot/test-contract-prose.sh` asserts the gate recipe's
   Phase-4 pin default and the escalation recording rule (M5)
-- Host-reject prose at `commands/council.md` and
+- Host-reject prose at `skills/council/SKILL.md` and
   `skills/council/model-map.md` names the sibling alias and no longer
   says "retrying with model omitted" at covered sites (M4)
 
@@ -301,6 +301,7 @@ Format and rules: SPEC-033 M14(g) and M14(h).
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers merged onto `skills/council/SKILL.md` (CDT-708). |
 | 2026-11-24 | CDT-654 — the CDT-654 boundary fold-in lands: `council-scribe` joins `mappable-names.sh` (M8, 12 names), the Workflow-path scribe sites convert to the map fence (P2 `sonnet` floor), and `resolve-model.sh` support is delegated to the helper. The Task-path scribe keeps the P2 literal; the plugin ships no scribe map key. Stays MUST NOT: a shipped scribe map key, a literal `council-scribe` in `resolve-model.sh`, and any `effort` on the Workflow path. Boundary intro, M2/M3/M8, the Test bullet, AC1/AC2/AC6, and the MUST NOT list amended. Status DRAFT. |
 | 2026-11-18 | M4 pin==sibling carve-out (TL review): a P2 pin whose value already equals its sibling alias performs no retry and no warn, and degrades per the site's existing failure path. AC4 and the `test-workflow-f21.sh` Test bullet carry the same rule; AC7 guard-1 wording. Status DRAFT. |
 | 2026-11-18 | Initial DRAFT — CDT-641: explicit model pins on every covered council/workflow spawn (map-resolve with Tier-alias floor for mappable roles, literal `sonnet` policy pin for scribe-class), never-omit sibling-alias host-reject retry, M14 gate Phase-4 pin + escalation recording, fail-closed spawn-site lint, CDT-654 boundary. Status DRAFT. |

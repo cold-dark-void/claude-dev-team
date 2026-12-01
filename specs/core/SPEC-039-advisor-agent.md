@@ -3,7 +3,7 @@
 **Status**: DRAFT
 **Category**: core
 **Created**: 2026-10-13
-**Covers**: `agents/advisor.md`, `skills/advisor/` (`SKILL.md`, `ask.sh`, `parse-flags.sh`, `classify.sh`, `gates.sh`, `residue.sh`, `appeal.sh`, `static-check.sh`, `test.sh`, `test-classify.sh`, `test-gates.sh`, `test-residue.sh`), `skills/agent-memory/advisor-protocol.md`, `skills/model-map/mappable-names.sh`, `skills/lib/require-agent.sh`, `.gitignore`, `AGENTS.md`, `README.md`, `docs/README.md`, `docs/runbooks/omp.md`, `commands/setup.md`, `commands/adjust-agent.md` <!-- drift-ok: skill-ref --> (skills/advisor/* and mappable-names.sh ship with later SPEC-039 children)
+**Covers**: `agents/advisor.md`, `skills/advisor/` (`SKILL.md`, `ask.sh`, `parse-flags.sh`, `classify.sh`, `gates.sh`, `residue.sh`, `appeal.sh`, `static-check.sh`, `test.sh`, `test-classify.sh`, `test-gates.sh`, `test-residue.sh`), `skills/agent-memory/advisor-protocol.md`, `skills/model-map/mappable-names.sh`, `skills/lib/require-agent.sh`, `.gitignore`, `AGENTS.md`, `README.md`, `docs/README.md`, `docs/runbooks/omp.md`, `skills/setup/SKILL.md`, `skills/adjust-agent/SKILL.md` <!-- drift-ok: skill-ref --> (skills/advisor/* and mappable-names.sh ship with later SPEC-039 children)
 
 ## Overview
 
@@ -538,6 +538,7 @@ Glossary term: Advisor (`CONTEXT.md`).
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers keys re-keyed to skill Surfaces (CDT-708). |
 | 2026-11-28 | CDT-588: M18/M21/M24/M25/M26/M34/M40 amended — the finalize vocabulary resolves from the probe's context (trigger c reads the probe's `gate-mode.json` through `gates.sh vocab --bc`, `appeal-c` = `halt-stands\|re-council`, missing file fails closed), `probe` allocates the per-probe directory `runs/<run_id>/<trigger>-<n>/` from the per-trigger counter (per-run `counters.json`/`shadow.jsonl` unchanged), and `finalize` resolves the newest probe and treats a ruling from another probe sequence as absent (exit 64); `skills/advisor/probe-dir.sh` owns the resolution rule; `### CDT-588` ACs; the `t42`/`t43`/`t44` families in `skills/advisor/test.sh` and the `a9` probe-dir checks in `skills/advisor/test-gates.sh`. |
 | 2026-11-24 | CDT-663: M43 added — the advisor finalize card mirrors the run's frozen budget (the freeze is the latest non-`advisor` `plan-approve` card with non-null nested `budget.{tier,source,signals}`; the snapshot travels as process-local `AUTOPILOT_BUDGET_META` and `budget-check.sh` runs argc=4, so the caps are never re-derived from env; absent a freeze, argc=2 with null nested keys); `### CDT-663` ACs; the `t41` freeze-mirror family in `skills/advisor/test.sh`. |
 | 2026-11-24 | CDT-662: M26 amended — a probe increments only its own trigger's counter plus the run total (the `ask.sh` § Increment block wrote all four counters per probe, so one b-probe spent the trigger-d reserve); `### CDT-662` ACs; the `t2e` counter-scope checks in `skills/advisor/test.sh`. |

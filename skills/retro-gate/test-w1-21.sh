@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-w1-21.sh — W1-21 delta in commands/retro.md (freshness shell, trial
+# test-w1-21.sh — W1-21 delta in skills/retro/SKILL.md (freshness shell, trial
 # short-circuit, per-file cap, Step 6d, printed-only SUGGESTED, gate cache).
 # Drives the extracted fences. Headings: ### Step 2c: Apply filters,
 # ### Step 3b: Gate each session, ### Step 6a: Short-circuit on empty input,
@@ -8,7 +8,7 @@ set -u
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-RETRO="$ROOT/commands/retro.md"
+RETRO="$ROOT/skills/retro/SKILL.md"
 FRESHNESS="$ROOT/skills/transcript-parse/freshness.sh"
 PASS=0
 FAIL=0

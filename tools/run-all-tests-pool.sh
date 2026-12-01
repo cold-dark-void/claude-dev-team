@@ -46,6 +46,10 @@ drop_seed_paths_not_cached() { # drop_seed_paths_not_cached -- R37: after
                                # path still in the seed index that is not in
                                # that cached list (staged git rm, or the old
                                # side of git mv). Source index is never copied.
+                               # After rm -f, prune the emptied parent chain:
+                               # the empty directory survives the delete and a
+                               # suite's filesystem-existence guard (test ! -e)
+                               # sees it in first-dispatch workers.
   local p rc=0
   git -C "$SEED" ls-files -z > "$WORKDIR/seed-cached.lst" || return 1
   tr '\0' '\n' < "$WORKDIR/cached.lst" > "$WORKDIR/cached.nl" || return 1
@@ -56,6 +60,7 @@ drop_seed_paths_not_cached() { # drop_seed_paths_not_cached -- R37: after
     fi
     git -C "$SEED" rm -q --cached -- "$p" || rc=1
     rm -f "$SEED/$p" || rc=1
+    rmdir -p --ignore-fail-on-non-empty "$(dirname "$SEED/$p")" 2>/dev/null || true
   done < "$WORKDIR/seed-cached.lst"
   return "$rc"
 }

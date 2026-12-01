@@ -4,7 +4,7 @@
 #
 # Two engines, one report. lint.py runs C1-C5. fence-state.awk (bash + awk, no
 # interpreter) runs C6, C7, C8, C9 and C10 over the same .md file set plus a
-# C7-only pass over every .sh under commands/, skills/ and agents/ (CDT-286;
+# C7-only pass over every .sh under skills/ and agents/ (CDT-286;
 # one file = one fence for the parser). This wrapper merges the
 # finding lines, the "N findings, M waived" summary, --json and the exit code
 # (0 clean, 1 unwaived findings, 64 usage error). If the awk engine fails, the
@@ -43,7 +43,7 @@ case "$py_rc" in
 esac
 
 # Target set for engine 2: the explicit readable files, or the same discovery
-# as lint.py (skill_lint_scan_set: commands/skills/agents *.md + AGENTS.md;
+# as lint.py (skill_lint_scan_set: skills/agents *.md + AGENTS.md;
 # fixtures excluded).
 
 targets=()
@@ -67,7 +67,7 @@ if [ "${#targets[@]}" -gt 0 ]; then
 fi
 
 # Engine 3: C7 over consumer-shipped .sh (CDT-286): every *.sh under
-# commands/, skills/ and agents/ (fixtures excluded), explicit .sh files when
+# skills/ and agents/ (fixtures excluded), explicit .sh files when
 # a file list was given. One file = one fence for the parser; C7-only, so no
 # other rule changes its live-tree behavior. The .sh set is sorted for
 # deterministic output.
@@ -80,7 +80,7 @@ if [ "${#files[@]}" -gt 0 ]; then
   done
 else
   [ -n "$root" ] || root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd)
-  for d in commands skills agents; do
+  for d in skills agents; do
     [ -d "$root/$d" ] || continue
     while IFS= read -r f; do
       [ -n "$f" ] && sh_targets+=("$f")

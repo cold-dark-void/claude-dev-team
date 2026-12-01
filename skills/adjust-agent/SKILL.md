@@ -2,7 +2,6 @@
 name: adjust-agent
 description: View and manage per-agent behavioral directives — standing orders that persist across sessions. Also sets the local Model map via --model / --model-unset / --effort / --effort-unset.
 argument-hint: "[<agent>] [--apply] [--model <string>] [--model-unset] [--effort <token>] [--effort-unset] [<prompt>]"
-agent: build
 ---
 
 # /adjust-agent
@@ -12,6 +11,9 @@ that load before memory, persist across sessions, and cannot be overridden by th
 agent's own reasoning.
 
 ## Arguments
+
+The user's arguments arrive as the text that trails the `/dev-team:adjust-agent`
+invocation, verbatim.
 
 - `/adjust-agent` — Dashboard: show all agents and their directive counts
 - `/adjust-agent <agent>` — Read-only view of current directives for one agent
@@ -90,7 +92,7 @@ fi
 # quoted heredoc, then split it with globbing off (skill-lint C9).
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)
@@ -199,7 +201,7 @@ PDH="${PDH:-$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/s
 PLUGIN_AGENTS=$(bash "$PDH/skills/plugin-dir.sh" dir agents/pm.md)
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)
@@ -224,7 +226,7 @@ _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
 DIRECTIVES_BASE="$MROOT/.claude/memory"
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)
@@ -257,7 +259,7 @@ _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
 DIRECTIVES_BASE="$MROOT/.claude/memory"
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)
@@ -365,7 +367,7 @@ _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
 DIRECTIVES_BASE="$MROOT/.claude/memory"
 read_args() {
   cat <<'__A__'
-$ARGUMENTS
+<user-arguments>
 __A__
 }
 ARGS=$(read_args)

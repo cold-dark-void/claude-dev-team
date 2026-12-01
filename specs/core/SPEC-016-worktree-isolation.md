@@ -5,7 +5,7 @@
 **Created**: 2026-04-28
 
 <!-- drift-ok: skill-ref -->
-**Covers**: `skills/worktree-lib.sh`, `skills/orchestrate/SKILL.md`, `skills/kickoff/SKILL.md` (create-caller, CDT-105), `skills/wrap-ticket/SKILL.md`, `commands/worktree.md` (reduced: `release` only, CDT-46-C4), `commands/status.md` (`/status worktree` read-only list, CDT-46-C4), `AGENTS.md`, `.gitignore`. WP 1-06 adds `skills/worktree-lib-test.sh`, `skills/wrap-ticket/resolve-worktree.sh`, `skills/wrap-ticket/wrap-ticket-test.sh`, `docs/commands/worktree.md` and `docs/commands/wrap-ticket.md`. This spec consumes `skills/lib/git-safety.sh` (SPEC-025 M17).
+**Covers**: `skills/worktree-lib.sh`, `skills/orchestrate/SKILL.md`, `skills/kickoff/SKILL.md` (create-caller, CDT-105), `skills/wrap-ticket/SKILL.md`, `skills/worktree/SKILL.md` (reduced: `release` only, CDT-46-C4), `skills/status/SKILL.md` (`/status worktree` read-only list, CDT-46-C4), `AGENTS.md`, `.gitignore`. WP 1-06 adds `skills/worktree-lib-test.sh`, `skills/wrap-ticket/resolve-worktree.sh`, `skills/wrap-ticket/wrap-ticket-test.sh`, `docs/commands/worktree.md` and `docs/commands/wrap-ticket.md`. This spec consumes `skills/lib/git-safety.sh` (SPEC-025 M17).
 
 ## Overview
 
@@ -106,7 +106,7 @@ Defines a canonical, collision-safe worktree convention for the plugin. Any skil
 
 ### `/worktree` user command (CDV-189; reduced CDT-46-C4)
 
-- MUST provide a user-invocable command `commands/worktree.md` as a **reduced mutate-only** Surface (NOT a Deprecation stub)
+- MUST provide the user-invocable skill `skills/worktree/SKILL.md` as a **reduced mutate-only** Surface (NOT a Deprecation stub; CDT-708 retired the `commands/worktree.md` host)
 - MUST support only the mutating action: `release <slug>`
 - `release <slug>` MUST ask for **chat confirmation** before calling `worktree-lib.sh release <slug>`; on decline, MUST NOT call release
 - **Counts and typed slug (WP 1-06, rv-w3-08).** Before it asks, `release <slug>` MUST run `worktree-lib.sh release --preview <slug>` and show `ahead_of_base`, `ahead_of_upstream` (or `no upstream`), `merged` and `pushed`.
@@ -259,7 +259,7 @@ Caller contract (unchanged): exit `1` → surface stderr and halt; exit `2` → 
 - `wrap-ticket` ticket-ID greps are anchored
 - Parallel `git worktree` operations are forbidden by the MUST NOT in this spec (not by a missing AGENTS.md sentence)
 - `status`/`list`/`register`/`sweep` subcommands exist on the **lib** (CDV-189)
-- `commands/worktree.md` is reduce-to-release only; listing is `/status worktree` (CDT-46-C4)
+- `skills/worktree/SKILL.md` is reduce-to-release only; listing is `/status worktree` (CDT-46-C4)
 - Proposed extension 'Worktree lifecycle hooks' remains DRAFT until provider redesign + promotion
 
 ## Open Questions
@@ -273,6 +273,7 @@ Caller contract (unchanged): exit `1` → surface stderr and halt; exit `2` → 
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): Covers and the reduce-to-release Surface rule name `skills/worktree/SKILL.md` (CDT-708). |
 
 | 2026-10-12 | worktree-lib-dirty-check-swallows-git-errors (CDT-542): `is_worktree_dirty` fails closed — a `git status` error (corrupt index, missing gitdir, permission) now reads as dirty with the git error on stderr, so `release` and the `ensure` STALE reclaim refuse instead of adopting a broken tree as clean. T5b regression uses an unreadable index. |
 

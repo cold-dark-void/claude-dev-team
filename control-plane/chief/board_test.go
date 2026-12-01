@@ -259,9 +259,9 @@ func TestSurfacesStillWorkStandaloneInTheTerminal(t *testing.T) {
 		surface string
 		path    string
 	}{
-		{"defect", "debug", "commands/debug.md"},
+		{"defect", "debug", "skills/debug/SKILL.md"},
 		{"idea", "brainstorm", "skills/brainstorm/SKILL.md"},
-		{"epic", "epic", "commands/epic.md"},
+		{"epic", "epic", "skills/epic/SKILL.md"},
 		{"ticket", "orchestrate", "skills/orchestrate/SKILL.md"},
 	}
 	var listed []string

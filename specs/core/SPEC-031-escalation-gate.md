@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-07-31
 
-**Covers**: `skills/refactor/SKILL.md` (contract home), `skills/debug/SKILL.md`, `skills/review-and-commit/SKILL.md`, `skills/post-approve-polish/SKILL.md`, `skills/init-orchestration/SKILL.md` (hook template), `skills/init-orchestration/check-hook-templates.sh`, `commands/setup.md`, `AGENTS.md` (Worktree Protocol drift fix), `commands/tdd-gate.md` (PreToolUse entry shape, wp-1-10-gate-hooks)
+**Covers**: `skills/refactor/SKILL.md` (contract home), `skills/debug/SKILL.md`, `skills/review-and-commit/SKILL.md`, `skills/post-approve-polish/SKILL.md`, `skills/init-orchestration/SKILL.md` (hook template), `skills/init-orchestration/check-hook-templates.sh`, `skills/setup/SKILL.md`, `AGENTS.md` (Worktree Protocol drift fix), `skills/tdd-gate/SKILL.md` (PreToolUse entry shape, wp-1-10-gate-hooks)
 
 ---
 
@@ -215,7 +215,7 @@ MUST NOT restate it.
   (`bash-compress.sh`) and `memory-capture.sh`; MUST fail open when `jq` is absent.
 - MUST emit the hook script with a shebang as its **first non-empty line** (
   `#!/usr/bin/env bash`), and MUST NOT place variable-resolution lines above the shebang —
-  the defect that `commands/tdd-gate.md`'s template had before wp-1-10-gate-hooks MUST NOT be replicated.
+  the defect that `skills/tdd-gate/SKILL.md`'s template (formerly `commands/tdd-gate.md`) had before wp-1-10-gate-hooks MUST NOT be replicated.
 - MUST add the new hook name to the `HOOKS` list in
   `skills/init-orchestration/check-hook-templates.sh`; a template fence absent from that
   list is silently unverified.
@@ -223,9 +223,9 @@ MUST NOT restate it.
   non-empty `settings.json` `PreToolUse` array. `/setup orchestration` currently merges at
   the event-key level only, and `/tdd-gate on` writes into the same array; the two MUST
   coexist without either clobbering the other.
-- `/tdd-gate on` MUST register its `PreToolUse` entry with `"matcher": "Write|Edit|MultiEdit"`, the tools its script gates. Its dedup identity is then `("Write|Edit|MultiEdit", [tdd-gate.sh command])`, which is distinct from escalation-gate's `("Write|Edit|NotebookEdit", …)`. Before it appends, `/tdd-gate on` MUST remove every element whose command references `tdd-gate.sh`, so an upgraded install holds exactly one entry. The hook body in `commands/tdd-gate.md` MUST sit in a `bash template` fence whose first line is the shebang (wp-1-10-gate-hooks).
+- `/tdd-gate on` MUST register its `PreToolUse` entry with `"matcher": "Write|Edit|MultiEdit"`, the tools its script gates. Its dedup identity is then `("Write|Edit|MultiEdit", [tdd-gate.sh command])`, which is distinct from escalation-gate's `("Write|Edit|NotebookEdit", …)`. Before it appends, `/tdd-gate on` MUST remove every element whose command references `tdd-gate.sh`, so an upgraded install holds exactly one entry. The hook body in `skills/tdd-gate/SKILL.md` MUST sit in a `bash template` fence whose first line is the shebang (wp-1-10-gate-hooks).
 - MUST add the blocking hook to the up-front permission batch disclosure in
-  `commands/setup.md` — a hook that can block tool calls is a material behavior change and
+  `skills/setup/SKILL.md` — a hook that can block tool calls is a material behavior change and
   MUST be disclosed before install.
 
 ### Armed-marker lifecycle — arm on escalate, disarm at handoff completion (CDT-102)
@@ -572,6 +572,7 @@ indefinitely (origin findings: `skills/refactor/SKILL.md` release-fail-skips-dis
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): The tdd-gate template citations move to `skills/tdd-gate/SKILL.md`; the permission-disclosure site is `skills/setup/SKILL.md` (CDT-708). |
 | 2026-10-02 | CDT-371: the AGENTS.md Worktree Protocol cwd-relative drift is already fixed. Keep the PDH-resolved form. |
 | 2026-10-01 | WP 5-06 (CDT-304): Status DRAFT → ACTIVE. The gate and worktree rules are shipped. |
 | 2026-09-28 | wp-1-10-gate-hooks (CDT-383, rv-w1-28): /tdd-gate entry gains matcher "Write\|Edit\|MultiEdit" (identity no longer ("", …)); on-install removes old tdd-gate.sh elements first; hook fence is bash template with the shebang first. |

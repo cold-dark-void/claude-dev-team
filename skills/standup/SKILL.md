@@ -9,7 +9,7 @@ user-invocable: false
 # Standup (backend for `/status standup`)
 
 > **Entry:** `/status standup [TICKET-ID]` (also bare `/status` sequence).
-> This file is the skill-delegate backend for `commands/status.md` — not a
+> This file is the skill-delegate backend for `skills/status/SKILL.md` — not a
 > primary slash command. The old `/standup` command was removed at v1.1; this
 > protocol body is permanent (v1.1 contract: protocol-retained backends).
 

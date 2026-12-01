@@ -39,7 +39,7 @@ NOT score signals, distil, summarize, or rank. Consumers own all of that:
 |------|--------|----------|-----------|
 | `assemble.py` | **present** | CLI `locate` + `assemble` + `assemble-file` (Claude-only) | handoff prepass, retro Step 2 location, PreCompact capture |
 | `hosts.py` | **present** (CDT-156) | Multi-host `locate`/`normalize` + CLI; `HOSTS=("claude","grok","dsh")`; `dsh_encode_cwd`/`dsh_encode_segment` (the writer's path encodings, ported) | retro discovery Step 2; handoff warm discover (`discover-warm.sh`) |
-| `discover-host.sh` | **present** (CDT-156 T5) | Dual-host auto-detect: env pins → newest mtime; stdout is tab-separated `host` `session_id` `path` `source` | `commands/retro.md` Step 2a |
+| `discover-host.sh` | **present** (CDT-156 T5) | Dual-host auto-detect: env pins → newest mtime; stdout is tab-separated `host` `session_id` `path` `source` | `skills/retro/SKILL.md` Step 2a |
 | `grok_normalize.py` | **present** (CDT-156 T3) | Grok chat_history → Claude-shaped JSONL (`scoring` / `handoff`) | `hosts.normalize(host=grok)`; T8 handoff wrap |
 | `dsh_normalize.py` | **present** | dsh v4 zstd log → Claude-shaped JSONL: `surfaceOp`/`shadowedSeqs` linearization, epoch-ms → ISO, per-line cwd replay, `is_error` from `isError`; refuses an unknown non-`ignorable` record type | `hosts.normalize(host=dsh)`; handoff `adapt_dsh` |
 | `parselib.py` | **present** | importable parse primitives | handoff prepass, retro gate |
@@ -119,7 +119,7 @@ from this skill directory.
 ## `discover-host.sh` — dual-host auto-detect (CDT-156 T5) — PRESENT
 
 Thin shell helper over `hosts.py locate` for SPEC-012 auto-detect / OQ2 when
-`--host` is omitted. `commands/retro.md` Step 2a calls this script for the
+`--host` is omitted. `skills/retro/SKILL.md` Step 2a calls this script for the
 auto-detect candidate.
 
 ```
@@ -298,7 +298,7 @@ freshness.sh check <path> [--allow-in-progress]
 **SCOPED CARVE-OUT (SPEC-018 M14):** a PreCompact capture is by definition
 mid-write. Passed by `skills/handoff/precompact-capture.sh` via
 `prepass.sh prepare --allow-in-progress`, and by warm bare `/handoff`
-(`commands/handoff.md` warm `PREPARE_EXTRA`). Cold `/handoff <uuid>` and
+(`skills/handoff/SKILL.md` warm `PREPARE_EXTRA`). Cold `/handoff <uuid>` and
 `/retro` do not pass it — default guard behavior (exit 9) is unchanged.
 With the flag: mtime < 60 s → NOTE on stderr, **exit 0** (warn-and-proceed).
 

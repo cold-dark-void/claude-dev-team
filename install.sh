@@ -12,6 +12,10 @@ set -euo pipefail
 # opencode.json and are written only by --assign-models (see below).
 # Skills are NOT installed here — they load in place from this clone's skills/
 # directory via opencode.json skills.paths (see the echo at the end).
+# opencode has no skill surface, so every user-invocable skill (no
+# `user-invocable: false` in its frontmatter) gets a generated command stub in
+# the opencode commands directory — same generated-copies model as the agents,
+# regenerated on every install (SPEC-030 ### CDT-708 AC12).
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -19,7 +23,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OPCODE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 
 AGENT_DIR="$OPCODE_DIR/agents/dev-team"
-CMD_DIR="$OPCODE_DIR/commands"
+CMD_DIR="$OPCODE_DIR/commands/dev-team"
 
 # Parse flags. Default: agents inherit the session model and existing pins
 # stay. --assign-models opts into the interactive per-tier picker.
@@ -66,7 +70,7 @@ if [ -d "$OPCODE_DIR/agents" ]; then
 fi
 
 # Validate opencode.json before any removal. A jq failure or a comments-style
-# file must leave the previous agents dir, command symlink, and pins in place.
+# file must leave the previous agents dir, command stubs, and pins in place.
 config_file="$OPCODE_DIR/opencode.json"
 json_tmp=""
 cleanup_json_tmp() {
@@ -252,14 +256,12 @@ fi
 
 # Remove any prior install only after config checks. A jq failure above has
 # already exited, so this rm cannot run against a half-applied pin rewrite.
-# rm -rf the command entry too — if a real directory somehow exists there,
-# `ln -sf` would create the link *inside* it ($CMD_DIR/dev-team/commands)
-# rather than replacing it.
+# The command stub directory is wiped wholesale and regenerated on every run,
+# so a stub for a skill that has since been flagged `user-invocable: false`
+# can never survive an upgrade.
 run rm -rf "$OPCODE_DIR/agents/dev-team"
-run rm -rf "$CMD_DIR/dev-team"
+run rm -rf "$CMD_DIR"
 run mkdir -p "$AGENT_DIR" "$CMD_DIR"
-# -n so an existing symlink-to-dir is replaced, not dereferenced into.
-run ln -sfn "$SCRIPT_DIR/commands" "$CMD_DIR/dev-team"
 
 # Generate opencode-valid copies of every agent. Strip tools: and model:
 # only inside the YAML frontmatter (the first two --- lines). A body line
@@ -289,19 +291,112 @@ else
   done
 fi
 
+# Generate one opencode command stub per user-invocable skill: every
+# skills/<name>/SKILL.md whose frontmatter carries no `user-invocable: false`
+# line. A flagged skill is internal and gets no stub, so the stub set and the
+# user-Surface set are in bijection (SPEC-030 ### CDT-708 AC12). Regenerated on
+# every install, exactly like the agent copies above.
+skill_is_user_invocable() {
+  awk '
+    NR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
+    fm && /^---[[:space:]]*$/ { exit }
+    fm && /^user-invocable:[[:space:]]*false[[:space:]]*$/ { flag = 1; exit }
+    END { exit flag + 0 }
+  ' "$1"
+}
+
+# The skill's `description:` value flattened to one line and emitted as a
+# YAML double-quoted scalar: a plain value keeps its own text, a `>`/`|` block
+# value joins its indented lines, a plain multi-line value joins its
+# continuation lines. Whitespace runs collapse so the result is one scalar, and
+# `\` / `"` are escaped per character (gsub replacement strings are
+# escape-sensitive, so this does not use them).
+skill_description() {
+  awk '
+    function esc(s,  i, out, c) {
+      out = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\\" || c == "\"") out = out "\\" c
+        else out = out c
+      }
+      return out
+    }
+    NR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
+    fm && /^---[[:space:]]*$/ { exit }
+    !fm { next }
+    /^description:/ {
+      sub(/^description:[[:space:]]*/, "")
+      if ($0 ~ /^[|>][+-]?[[:space:]]*$/) { block = 1; next }
+      value = $0
+      plain = 1
+      next
+    }
+    plain && /^[[:space:]]+/ { value = value " " $0; next }
+    plain { plain = 0 }
+    block && /^[[:space:]]+/ { value = value " " $0; next }
+    block { block = 0 }
+    END {
+      gsub(/[[:space:]]+/, " ", value)
+      sub(/^ /, "", value)
+      sub(/ $/, "", value)
+      print esc(value)
+    }
+  ' "$1"
+}
+
+# $ARGUMENTS is real substitution in an opencode command file (it is not legal
+# inside a SKILL.md), so the stub is the argument pass-through for opencode.
+# Resolve and validate the description before opening the file, so a failed
+# read can never leave a truncated stub behind (partial-output guard).
+generate_stub() { # generate_stub <skill-md> <name>
+  local desc
+  desc=$(skill_description "$1") || {
+    echo "cannot read the description from $1" >&2
+    return 1
+  }
+  [ -n "$desc" ] || {
+    echo "$1 has an empty description; refusing to generate a stub" >&2
+    return 1
+  }
+  {
+    printf -- '---\n'
+    printf 'description: "%s"\n' "$desc"
+    printf 'dev-team:generated-stub: true\n'
+    printf -- '---\n'
+    printf '\n'
+    printf 'Invoke the dev-team skill `%s` with the text below as its arguments, verbatim.\n' "$2"
+    printf 'Preserve quoting; do not re-parse, expand, or evaluate it.\n'
+    printf '\n'
+    printf '$ARGUMENTS\n'
+  } > "$CMD_DIR/$2.md"
+}
+
+stub_count=0
+for src in "$SCRIPT_DIR"/skills/*/SKILL.md; do
+  [ -f "$src" ] || continue
+  skill_name=$(basename "$(dirname "$src")")
+  skill_is_user_invocable "$src" || continue
+  stub_count=$((stub_count + 1))
+  $DRY_RUN || generate_stub "$src" "$skill_name"
+done
+if $DRY_RUN; then
+  echo "[dry-run] would generate $stub_count opencode command stubs into $CMD_DIR/"
+fi
+
 if $DRY_RUN; then
   echo "[dry-run] no changes made. Plan for claude-dev-team (opencode):"
 else
   echo "Installed claude-dev-team for opencode"
 fi
 echo "  Agents:   $AGENT_DIR/ (generated from $SCRIPT_DIR/agents, frontmatter tools: + model: stripped)"
-echo "  Commands: $CMD_DIR/dev-team -> $SCRIPT_DIR/commands"
+echo "  Commands: $CMD_DIR/ (generated from the user-invocable skills)"
 echo ""
 echo "For skills: add '$SCRIPT_DIR/skills' to opencode.json skills.paths:"
 echo "  \"skills\": { \"paths\": [\"$SCRIPT_DIR/skills\"] }"
 echo ""
-echo "Commands are accessible as /dev-team/<command-name> (e.g., /dev-team/handoff)"
-echo "Re-run 'bash install.sh' after editing an agent (agents are copied, not symlinked)."
+echo "Commands are accessible as /dev-team/<skill-name> (e.g., /dev-team/handoff)"
+echo "Re-run 'bash install.sh' after editing an agent or a user-invocable skill (both are copies, not symlinks)."
 echo "Models: agents inherit the session model by default."
 echo "  'bash install.sh --assign-models' pins models per tier; '--reset' clears pins (back to inherit)."
 echo "Uninstall: run 'bash uninstall.sh' in the claude-dev-team directory"

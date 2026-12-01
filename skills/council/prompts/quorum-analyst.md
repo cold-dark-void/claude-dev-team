@@ -10,7 +10,7 @@ description: |
 # quorum-analyst prompt template
 
 Runtime template for the quorum analyst agent on the `--blind` path.
-`commands/council.md` substitutes `{{ALL_FINDINGS}}`, `{{TEAM_MANIFEST}}`,
+`skills/council/phases-blind.md` substitutes `{{ALL_FINDINGS}}`, `{{TEAM_MANIFEST}}`,
 `{{UNCONSTRAINED_TEAMS}}`, `{{LENS_TEAMS}}`, `{{TOTAL_TEAMS}}` before spawning
 the single Task call.
 

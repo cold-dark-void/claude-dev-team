@@ -5,24 +5,24 @@
 **Created**: 2026-03-22
 
 <!-- drift-ok: skill-ref -->
-**Covers**: `commands/setup.md` (single entry `/setup` with subs `project` | `orchestration` | `team` | `models`), `agents/project-init.md` (invoked by `/setup team`), `skills/memory-store/download-extensions.sh`, `skills/memory-store/test-setup-team-fences.sh` (fence-exec suite for the `/setup team` fences, WP 1-13), `skills/scaffold-project/SKILL.md` (protocol retained; skill-delegate from `/setup project`, CDT-46-C4), `skills/init-orchestration/SKILL.md` (protocol retained; skill-delegate from `/setup orchestration`, CDT-46-C4; Step 4h known-legacy-orphan sweep + Step 9 summary, CDT-76), `skills/init-orchestration/sweep-legacy-orphans.sh`, `skills/init-orchestration/test-sweep-legacy-orphans.sh`, `skills/model-map/write-model.sh` (skill-delegate from `/setup models`, CDT-228)
+**Covers**: `skills/setup/SKILL.md` (single entry `/setup` with subs `project` | `orchestration` | `team` | `models`), `agents/project-init.md` (invoked by `/setup team`), `skills/memory-store/download-extensions.sh`, `skills/memory-store/test-setup-team-fences.sh` (fence-exec suite for the `/setup team` fences, WP 1-13), `skills/scaffold-project/SKILL.md` (protocol retained; skill-delegate from `/setup project`, CDT-46-C4), `skills/init-orchestration/SKILL.md` (protocol retained; skill-delegate from `/setup orchestration`, CDT-46-C4; Step 4h known-legacy-orphan sweep + Step 9 summary, CDT-76), `skills/init-orchestration/sweep-legacy-orphans.sh`, `skills/init-orchestration/test-sweep-legacy-orphans.sh`, `skills/model-map/write-model.sh` (skill-delegate from `/setup models`, CDT-228)
 
 ## Overview
 
 Everything needed to get the dev-team running in a new or existing project. Includes SQLite DB initialization, extension downloads, project scanning, cortex file generation for all 7 agents, project scaffolding (TDD structure for greenfield), and orchestration setup (sandbox, permissions, hooks for brownfield). All bootstrap operations are idempotent.
 
-**User-facing entry:** `/setup <project|orchestration|team|models>` is the **sole** onboarding dispatcher (`commands/setup.md`). The three onboarding subs remain **behaviorally distinct** protocols (greenfield scaffold vs brownfield orchestration vs team memory bootstrap) under one Surface — not three primary slash commands. `models` is a known non-bootstrap sub (local Model map; SPEC-037). There is no `/init-team` command. Do not treat that name as an entry.
+**User-facing entry:** `/setup <project|orchestration|team|models>` is the **sole** onboarding dispatcher (`skills/setup/SKILL.md`; CDT-708 retired the `commands/setup.md` host). The three onboarding subs remain **behaviorally distinct** protocols (greenfield scaffold vs brownfield orchestration vs team memory bootstrap) under one Surface — not three primary slash commands. `models` is a known non-bootstrap sub (local Model map; SPEC-037). There is no `/init-team` command. Do not treat that name as an entry.
 
 ## MUST
 
 ### `/setup` dispatcher entry (CDT-46-C4)
 
-- MUST provide user-invocable `commands/setup.md` with subs: `project` | `orchestration` | `team` | `models`
+- MUST provide the user-invocable skill `skills/setup/SKILL.md` with subs: `project` | `orchestration` | `team` | `models`
 - MUST map: `project` → former scaffold-project behavior; `orchestration` → former init-orchestration behavior; `team` → former init-team behavior (flag pass-through: `--refresh`, `--migrate-only`, `--no-extensions`); `models` → `skills/model-map/write-model.sh` (bare = list; `set` / `unset` pass through; SPEC-037 M20)
 - bare `/setup` or unknown sub MUST print usage and MUST NOT mutate project state; `models` is a known sub
 - MUST keep the three onboarding flows as separate protocols (no merged greenfield/brownfield/team logic) — dispatcher only
 - `/setup models` MUST NOT hard-gate on doctor
-- There is no `commands/init-team.md`. Do not require that file.
+- There is no `commands/init-team.md` (retired with all of `commands/` by CDT-708). Do not require that file.
 
 ### Team Initialization (`/setup team`)
 - MUST use `CREATE TABLE IF NOT EXISTS` and `INSERT OR IGNORE` for DB initialization (idempotent)
@@ -181,7 +181,7 @@ Everything needed to get the dev-team running in a new or existing project. Incl
 
 ### wp-1-13-setup-team-lembed
 
-- **A.** Steps 2, 2.5, 3 and 4 of the `/setup team` sub of `commands/setup.md`, run as extracted in a fresh shell in a temp project with a fake plugin root (`CLAUDE_PLUGIN_ROOT`), find their scripts under `skills/memory-store/`. Step 2 applies `schema.sql` and creates `memory.db` with a `schema_version`. Steps 2.5, 3 and 4 call `migrate.sh`, `download-extensions.sh` and `migrate-md.sh` with the project root as their argument. Stderr holds no missing-file error. No fence sets `PLUGIN_DIR` to the plugin root, and every `$PLUGIN_DIR/<file>` literal in the team fences names a file under `skills/memory-store/` in the repo. Run on `commands/setup.md` at the parent commit, the same suite fails.
+- **A.** Steps 2, 2.5, 3 and 4 of the `/setup team` sub of `skills/setup/SKILL.md`, run as extracted in a fresh shell in a temp project with a fake plugin root (`CLAUDE_PLUGIN_ROOT`), find their scripts under `skills/memory-store/`. Step 2 applies `schema.sql` and creates `memory.db` with a `schema_version`. Steps 2.5, 3 and 4 call `migrate.sh`, `download-extensions.sh` and `migrate-md.sh` with the project root as their argument. Stderr holds no missing-file error. No fence sets `PLUGIN_DIR` to the plugin root, and every `$PLUGIN_DIR/<file>` literal in the team fences names a file under `skills/memory-store/` in the repo. Run on `skills/setup/SKILL.md` at the parent commit, the same suite fails.
   Verify: bash skills/memory-store/test-setup-team-fences.sh
 - **B.** With `migrate.sh` absent from the plugin, the Step 2.5 fence exits 0, prints a warning on stderr and does not run the script. `MEMDB` in Steps 2.5 and 4 comes from `MROOT`: both scripts run only when `<project>/.claude/memory/memory.db` exists, and they do.
   Verify: bash skills/memory-store/test-setup-team-fences.sh
@@ -232,6 +232,7 @@ Everything needed to get the dev-team running in a new or existing project. Incl
 
 | Date | Change |
 |------|--------|
+| 2026-11-30 | CDT-708 T13 (spec amendments): The `/setup` dispatcher Surface is `skills/setup/SKILL.md` (the `commands/setup.md` host is retired); AC A runs on the skill file. |
 
 | 2026-11-19 | CDT-608: classifier-safe self-edit path. `/setup orchestration` pre-seeds the plugin self-edit allow set — `Edit(/CHANGELOG.md)`, `Edit(/.claude-plugin/plugin.json)` (plugin-marker repos only) and `Edit(/.claude/hooks/**)` (unconditional) — into `permissions.allow` of the merged `.claude/settings.json`, then runs one live no-op-write self-edit probe per seeded scope to verify the mechanism early; a refusal prints the `/release` manual-copy fallback (SPEC-010) and is non-fatal. Scoped rules are `Edit`-only: static `Write(path)` rules with a path specifier do not match (Claude Code permissions). Never writes `.claude/settings.local.json`. `### CDT-608` ACs. Status stays ACTIVE. |
 | 2026-10-12 | rv-w3-32: the greenfield scaffold creates memory dirs for the 7 roster agents only (no non-roster `.claude/memory/claude/`); `memory.db` is created only when `sqlite3` is available; `specs/core/` joins the created directory set. |
