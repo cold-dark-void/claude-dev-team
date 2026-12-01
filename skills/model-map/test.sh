@@ -499,6 +499,37 @@ run ic4 --concurrency
 check "M2-fc-agent-then-flag" 0 "haiku" ""
 
 # =============================================================================
+# CDT-711 — omp host adaptation + omp-host fact set (AC1/AC3/AC5/AC6):
+# static grep of committed docs, no host calls.
+# =============================================================================
+SKILL_DOC="$SCRIPT_DIR/SKILL.md"
+OMPHOST_DOC="$SCRIPT_DIR/../../docs/internal/omp-host.md"
+
+docgrep() {
+  # docgrep <id> <file> <needle> — the needle must appear in the doc.
+  local id=$1 f=$2 needle=$3
+  if [ ! -f "$f" ]; then
+    fail "$id missing $f"
+  elif grep -qF -- "$needle" "$f"; then
+    pass "$id"
+  else
+    fail "$id '$f' lacks: $needle"
+  fi
+}
+
+docgrep "CDT711-omp-heading" "$SKILL_DOC" "## omp host adaptation"
+docgrep "CDT711-omp-seam" "$SKILL_DOC" "task.agentModelOverrides"
+docgrep "CDT711-omp-effort-seam" "$SKILL_DOC" 'agent://<id>/effort'
+docgrep "CDT711-omp-slug-check" "$SKILL_DOC" 'slug-grammar.sh'
+docgrep "CDT711-omp-slug-check-argv" "$SKILL_DOC" '--check "$MODEL"'
+docgrep "CDT711-omp-snapshot" "$SKILL_DOC" 'Snapshot the pre-existing record'
+docgrep "CDT711-omp-restore" "$SKILL_DOC" 'restore the snapshot at run end'
+docgrep "CDT711-facts-record" "$OMPHOST_DOC" 'agentModelOverrides'
+docgrep "CDT711-facts-role-default" "$OMPHOST_DOC" 'modelRoles.default'
+docgrep "CDT711-facts-effort-flag" "$OMPHOST_DOC" 'enableEffort'
+docgrep "CDT711-facts-per-call" "$OMPHOST_DOC" 'perCallModel'
+
+# =============================================================================
 # Summary
 # =============================================================================
 echo ""

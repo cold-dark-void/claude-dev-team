@@ -62,6 +62,7 @@ Output mode: terse.
 Before spawning @tech-lead, use the same resolver as the @pm block above.
 Substitute `tech-lead` for `pm` in both `resolve-model.sh` calls and in both
 host-reject warnings. Do not copy the fence.
+On omp, route model-map fence output per skills/model-map/SKILL.md#omp-host-adaptation (seam: task.agentModelOverrides + agent://<id>/effort).
 
 **TL prompt template:**
 

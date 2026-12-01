@@ -122,6 +122,33 @@ for rel in $SITES; do
   fi
 done
 
+# ---- CDT-711 AC2: the omp routing pointer at every covered site ------------
+# One canonical line, byte-identical, at each site that spawns named roster
+# roles; the full text lives once (skills/model-map/SKILL.md § omp host
+# adaptation). Grep-identical text, no paraphrase.
+OMP_POINTER_SITES='
+skills/model-map/spawn-fence.md
+skills/orchestrate/steps/spawn-pm-tl-finder.md
+skills/orchestrate/steps/04-kickoff.md
+skills/orchestrate/steps/06-design.md
+skills/orchestrate/steps/08-execute.md
+skills/orchestrate/steps/09-review.md
+skills/orchestrate/steps/10-qa.md
+skills/kickoff/SKILL.md
+skills/epic/mode-a-decompose.md
+'
+OMP_POINTER='On omp, route model-map fence output per skills/model-map/SKILL.md#omp-host-adaptation (seam: task.agentModelOverrides + agent://<id>/effort).'
+for rel in $OMP_POINTER_SITES; do
+  f="$ROOT/$rel"
+  if [ ! -f "$f" ]; then
+    bad "CDT-711 missing $rel"
+  elif grep -qF -- "$OMP_POINTER" "$f"; then
+    ok
+  else
+    bad "CDT-711 $rel lacks the omp routing pointer line"
+  fi
+done
+
 # ---- M16 negatives: handoff miner must not wire the resolver ----
 for rel in $NEGATIVES; do
   f="$ROOT/$rel"

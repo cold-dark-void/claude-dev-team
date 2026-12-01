@@ -68,3 +68,37 @@ clash appears in a shipped omp version.
 - `omp.marketplace` — WARN on a stale omp marketplace copy: the marketplace
   clone's `plugin.json` version is older than the highest installed
   `~/.claude/plugins/cache` copy. Fix: update the marketplace clone.
+
+## Model resolution for subagent spawns (CDT-711)
+
+Evidence: orchestrator probe 2026-11-30, omp 19.3.0. Routing of
+model-map fence output lives in `skills/model-map/SKILL.md`
+(§ omp host adaptation); the host facts:
+
+- No `model` property on task-spawn `tasks[]` items in the advertised
+  schema on omp 19.3.0. This is gated truth, not absolute: a per-call
+  `model` exists in the wire shape only when `task.perCallModel` is on
+  (operator-gated, default off; project settings can only lower it).
+  Ungated, the per-task keys are
+  `{name?, agent, task, solutionSpace, ...}`.
+- `agents/*.md` frontmatter `model:` is ignored for omp subagent spawns.
+  The child `session_init.resolvedModel` falls back to
+  `modelRoles.default` from `~/.omp/agent/config.yml` (observed:
+  `pm` / `tech-lead` children with frontmatter `model: opus` resolved to
+  the session default, `model:null`).
+- `task.agentModelOverrides` (record `{agent: model-string}`) is the
+  per-agent model seam. User-GLOBAL layer ONLY
+  (`~/.omp/agent/config.yml`; `omp config set` has no project scope for
+  it, `--scope` is list-only). Preset aliases (`sonnet` / `opus` /
+  `fable`) and exact slugs are accepted. Snapshot the pre-existing
+  record before first use (`omp config get task.agentModelOverrides`)
+  and restore the snapshot at run end; the restore verb for the no
+  prior record case is `omp config set task.agentModelOverrides '{}'`.
+- `write agent://<id>/model` is NOT the model seam: it takes a
+  task-agent kind, not a model string.
+- Effort seam: post-spawn `write agent://<id>/effort <token>`; the
+  task-spawn `effort` wire property requires `task.enableEffort=true`,
+  default off.
+- Harness wart: in agent bash, `resolve` is a shell builtin that shadows
+  `skills/plugin-dir.sh`'s internal `resolve()`; invoke it as
+  `/bin/bash skills/plugin-dir.sh file ...`.

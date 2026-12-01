@@ -27,6 +27,7 @@ If spawn fails attributed to the model param (invalid/unknown/unsupported model)
 If spawn fails attributed to the `effort` param (invalid/unknown/unsupported effort): retry once with `effort: low`; warn `model-map: host rejected effort '<token>' for ic4; retrying with inherited effort`.
 Model host-reject stays independent. Ambiguous failure: do not guess; do not combinatorial-retry both params.
 Other spawn failures MUST NOT be retried as a model or effort fallback.
+On omp, route model-map fence output per skills/model-map/SKILL.md#omp-host-adaptation (seam: task.agentModelOverrides + agent://<id>/effort).
 
 ```
 Spawn @ic4 for the single light-tier task (low effort):

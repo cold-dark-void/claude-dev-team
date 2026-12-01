@@ -162,6 +162,71 @@ and warn
 `model-map: host rejected effort '<token>' for <agent>; retrying with inherited effort`.
 Light `@ic4` retry uses `effort: low`. Do not combinatorial-retry with model.
 
+## omp host adaptation
+
+Under **omp** (oh-my-pi) the spawn call carries no `model`/`effort` param
+and `agents/*.md` frontmatter `model:` is ignored for subagent spawns
+(the child resolves `modelRoles.default`). Facts probe-verified on omp
+19.3.0, 2026-11-30; the full host fact set is
+`docs/internal/omp-host.md`. Route fence output through the host seams:
+
+- Non-empty `resolve-model.sh <agent>` stdout → merge a record entry
+  `{"<agent>": "<model-string>"}` into `task.agentModelOverrides`
+  (`omp config set task.agentModelOverrides`) **before** the spawn.
+- Empty stdout → write no key; the session default stands.
+- Preset aliases (`opus` / `sonnet` / `fable`, the Tier-default aliases)
+  are accepted as record values and resolve through the host's
+  `modelPresets`.
+- `write agent://<id>/model` is **not** the model seam: it takes a
+  task-agent kind only, not a model string.
+
+Validate the fence string, then merge the record — the slug check is the
+validation step on this path (`write-model.sh` enforces it on the writer
+path; the seam path bypasses that):
+
+```
+SLUG=$(/bin/bash "$PDH/skills/plugin-dir.sh" file skills/model-map/slug-grammar.sh)
+bash "$SLUG" --check "$MODEL" || { echo "model-map: refusing model '$MODEL' for $AGENT" >&2; exit 64; }
+```
+
+The merge is **MANDATED through jq** — never string-concatenate the JSON.
+A model string containing quotes or braces can otherwise write entries
+for other agents; the resolver's value gate rejects whitespace and
+control characters only, so quotes and braces reach this step:
+
+```
+AGENT=pm MODEL=opus   # placeholder: the resolve fence above supplies both
+SNAPSHOT=$(omp config get task.agentModelOverrides)   # keep for the run-end restore
+MERGED=$(omp config get task.agentModelOverrides | jq -c --arg a "$AGENT" --arg m "$MODEL" '. + {($a): $m}')
+omp config set task.agentModelOverrides "$MERGED"
+# ... spawn; at run end restore the snapshot:
+omp config set task.agentModelOverrides "$SNAPSHOT"
+```
+
+**Global-scope wart.** The key lives only in the user-global layer
+`~/.omp/agent/config.yml` — `omp config set` has no project scope for it
+(`--scope` is list-only). The write affects every omp project's spawns
+for those agents. Snapshot the pre-existing record before the first
+write and restore the snapshot at run end. Restoring `{}` is correct
+only when no record existed: when one did, restore that snapshot —
+restore-to-empty clobbers user state.
+
+**Effort seam.** Fence `--effort` stdout → post-spawn
+`write agent://<id>/effort <token>` on the live child (tokens snap to
+supported levels; no per-agent effort config key exists — global
+`defaultThinkingLevel` only). The task-spawn `effort` wire property
+requires `task.enableEffort=true`, default off on omp. Empty stdout →
+inherited effort, no write.
+
+**Host-reject retry (SPEC-042 M4).** At a covered council/workflow site,
+on a spawn failure attributed to the model pin on omp, retry once with
+the sibling alias merged into the record (the alias fixed at pin time),
+respawn, and warn with the canonical M4 string. MUST NOT omit on that
+retry. P2 sites perform no retry — existing rule, unchanged.
+
+Pointer discipline: this section is the one full text. Every other site
+carries one line pointing here.
+
 ## Spawn concurrency cap
 
 Call `resolve-model.sh --concurrency` as a subprocess via

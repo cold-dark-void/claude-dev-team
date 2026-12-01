@@ -7,6 +7,9 @@
   Multi-agent fences (kickoff Step 2), $AGENT-variable fences (fix-ticket
   implement), and the orchestrate step fences with a leading ITER stint line
   keep their own copies — their bodies are not this exact text.
+
+  On omp, route model-map fence output per skills/model-map/SKILL.md#omp-host-adaptation (seam: task.agentModelOverrides + agent://<id>/effort).
+
 -->
 
 ```bash

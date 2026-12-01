@@ -6,6 +6,25 @@ Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kep
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
 
+### v2.8.4
+- **The Model map reaches omp — named-role subagents stop silently inheriting
+  the session model (CDT-711).** On omp the task-spawn call carries no `model`/`effort`
+  parameter and `agents/*.md` frontmatter `model:` is ignored for subagents, so every
+  fence-resolved model string was dropped on the floor and each child landed on
+  `modelRoles.default`. The seam is the config record `task.agentModelOverrides`
+  (user-global, `~/.omp/agent/config.yml`): `skills/model-map/SKILL.md` gains an
+  **omp host-adaptation section** that routes fence output through it — merge the
+  record entry `{agent: model}` before the spawn, write nothing on empty stdout,
+  effort post-spawn via `write agent://<id>/effort` — with snapshot-merge-restore
+  hygiene for the global write, and the routing note lives once: the seven
+  covered spawn sites carry a one-line pointer, not pasted copies.
+  `docs/internal/omp-host.md` records the probe-verified fact set (omp 19.3.0:
+  advertised `tasks[]` schema has no `model` property, per-call model exists only
+  gated by `task.perCallModel`; `write agent://<id>/model` takes an agent kind, not
+  a model string), and `skills/model-map/test.sh` / `spawn-site-test.sh` pin the
+  docs and every pointer site (11 + 230 checks). Dogfooded live on this very run:
+  `pm`/`task`/`council-judge` children resolved to the map's `opus` preset, not the
+  session default.
 
 ### v2.8.3
 
