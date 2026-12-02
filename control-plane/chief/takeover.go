@@ -373,6 +373,15 @@ func (c *Chief) takeoverSessionID(ctx context.Context, runID string) (string, er
 	if err != nil {
 		return "", err
 	}
+	return sessionIDFromEvents(events), nil
+}
+
+// sessionIDFromEvents is takeoverSessionID's fold over rows the caller already
+// read. A reader that reads the run's rows for its other folds — the output
+// stream's one journal read per tick (SPEC-047 M4) — takes the session id from
+// the same rows and runs no second query. The fold is the one above: newest
+// agent.session row wins, outcome payload first, intent payload after.
+func sessionIDFromEvents(events []journal.Event) string {
 	id := ""
 	for _, ev := range events {
 		if ev.Kind != journal.KindSideEffect {
@@ -393,7 +402,7 @@ func (c *Chief) takeoverSessionID(ctx context.Context, runID string) (string, er
 			id = payload.SessionID
 		}
 	}
-	return id, nil
+	return id
 }
 
 // takeoverStartCommand reads the command of the run's newest recorded

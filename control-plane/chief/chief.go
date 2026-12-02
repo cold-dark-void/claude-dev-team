@@ -167,6 +167,11 @@ type Chief struct {
 	mu   sync.Mutex
 	runs map[string]*runRecord
 
+	// streams is the registry of open GET /v1/stream clients and the tail
+	// cursor their fan-out reads from (SPEC-047 M1/M6). streamHub builds it on
+	// first use under mu.
+	streams *streamHub
+
 	// takeoverSeen holds the takeover report lines this process already put
 	// on stdout, so the repeating scan (SPEC-044 M2) does not write the same
 	// skip or refusal to journald on every tick.
@@ -227,6 +232,30 @@ func WithVersion(version, commit string) Option {
 func WithPluginRoot(dir string) Option {
 	return func(c *Chief) {
 		c.pluginRoot = func() (string, error) { return dir, nil }
+	}
+}
+
+// WithStreamClientsCap sets the open-stream ceiling of GET /v1/stream
+// (SPEC-047 M6): a stream request that arrives at the cap answers 503 before
+// any stream byte. A non-positive value keeps DefaultStreamClientsCap.
+func WithStreamClientsCap(n int) Option {
+	return func(c *Chief) {
+		if n <= 0 {
+			n = DefaultStreamClientsCap
+		}
+		c.streamHub().cap = n
+	}
+}
+
+// WithStreamPoll sets the journal tail interval of GET /v1/stream
+// (SPEC-047 M2): one EventsAfter per tick serves every open stream. A
+// non-positive value keeps DefaultStreamPoll.
+func WithStreamPoll(d time.Duration) Option {
+	return func(c *Chief) {
+		if d <= 0 {
+			d = DefaultStreamPoll
+		}
+		c.streamHub().poll = d
 	}
 }
 

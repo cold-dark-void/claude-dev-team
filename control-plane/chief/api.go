@@ -28,6 +28,7 @@ import (
 //	GET  /v1/runs/{run}                  one run's status
 //	GET  /v1/runs/{run}/events           the run's journal rows (SPEC-045 AC3)
 //	GET  /v1/runs/{run}/output?lines=N   the run's bounded transcript tail (AC3)
+//	GET  /v1/runs/{run}/output/stream    the run's transcript as one SSE feed (SPEC-047 M3)
 //	GET  /v1/model?agent=<agent>         the Model map preflight (AC4)
 //	GET  /v1/queue                       the C5 slot ledger (AC2)
 //	GET  /v1/checks                      the per-run integrity reading (AC2)
@@ -35,6 +36,7 @@ import (
 //	GET  /v1/halts                       named halts, reason + retry budget (AC5)
 //	GET  /v1/graph                       the C3 lifecycle graph (AC3)
 //	GET  /v1/version                     the served build identity (SPEC-043 CDT-678 AC1)
+//	GET  /v1/stream                      the journal as one SSE feed (SPEC-047 M1)
 func (c *Chief) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/route", c.apiRoute)
@@ -42,6 +44,7 @@ func (c *Chief) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/runs/{runID}", c.apiRun)
 	mux.HandleFunc("GET /v1/runs/{runID}/events", c.apiRunEvents)
 	mux.HandleFunc("GET /v1/runs/{runID}/output", c.apiRunOutput)
+	mux.HandleFunc("GET /v1/runs/{runID}/output/stream", c.apiRunOutputStream)
 	mux.HandleFunc("POST /v1/runs/{runID}/corrections", c.apiCorrect)
 	mux.HandleFunc("POST /v1/runs/{runID}/stop", c.apiStop)
 	mux.HandleFunc("POST /v1/runs/{runID}/resume", c.apiResume)
@@ -53,6 +56,7 @@ func (c *Chief) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/halts", c.apiHalts)
 	mux.HandleFunc("GET /v1/graph", c.apiGraph)
 	mux.HandleFunc("GET /v1/version", c.apiVersion)
+	mux.HandleFunc("GET /v1/stream", c.apiStream)
 	return mux
 }
 
@@ -327,6 +331,11 @@ func statusOf(err error) int {
 		errors.Is(err, ErrNoSessionForSteer),
 		errors.Is(err, journal.ErrBudgetExhausted):
 		return http.StatusConflict
+	// The stream registry cap (SPEC-047 M6) is a temporary overload, not a
+	// malformed request and not a conflict with a run's state: the client may
+	// get a slot when one closes.
+	case errors.Is(err, ErrStreamCap):
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}

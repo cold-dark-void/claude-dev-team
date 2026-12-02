@@ -62,6 +62,18 @@ func webAsset(t *testing.T, name string) string {
 	return string(raw)
 }
 
+// webSourceFile reads one file that lives under web/ and is deliberately not
+// embedded — the embed list carries the served assets, and provenance notes
+// stay in the tree (SPEC-047 AC2).
+func webSourceFile(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("web", name))
+	if err != nil {
+		t.Fatalf("web/%s: %v", name, err)
+	}
+	return string(raw)
+}
+
 // mustMatch fails when the shipped bytes lose a structure the AC pins. The
 // patterns are whitespace-tolerant so the page can be reformatted.
 func mustMatch(t *testing.T, name, text string, re *regexp.Regexp) {
@@ -1012,7 +1024,7 @@ func TestTheBundledFontsServeFromTheBinary(t *testing.T) {
 			t.Errorf("the embedded web UI lacks fonts/%s: %v", strings.TrimPrefix(name, "fonts/"), err)
 		}
 	}
-	readme := webAsset(t, "fonts/README.md")
+	readme := webSourceFile(t, "fonts/README.md")
 	for _, want := range []string{"Inter", "JetBrains Mono", "OFL",
 		"https://github.com/rsms/inter/releases", "https://github.com/JetBrains/JetBrainsMono/releases"} {
 		if !strings.Contains(readme, want) {
@@ -1743,15 +1755,28 @@ func TestTheUIReadsOnlyTheAPI(t *testing.T) {
 		t.Error("the action buttons post no /v1/runs/{run}/<verb> endpoint")
 	}
 
-	// No private state source and no streaming channel: the page keeps the
-	// one read source (AC9) and the bounded polling the spec allows. The one
-	// device-local surface is the page's own theme key (CDT-698-C1, pinned in
+	// No private state source: the page keeps the one read source (AC9) plus
+	// the Chief's two live feeds (SPEC-047 M9). The one device-local surface
+	// is the page's own theme key (CDT-698-C1, pinned in
 	// TestThePagesCarryTheLightFirstTheme) — the Chief's state never lands
 	// on the device.
 	for _, banned := range []string{"sessionStorage", "document.cookie",
-		"XMLHttpRequest", "WebSocket", "EventSource", "indexedDB"} {
+		"XMLHttpRequest", "WebSocket", "indexedDB"} {
 		if strings.Contains(js, banned) || strings.Contains(page, banned) {
 			t.Errorf("the UI uses %q: the state source must stay the API", banned)
+		}
+	}
+	// SPEC-047 M9 replaced the blanket EventSource ban with a narrower rule: a
+	// stream is an API read, so every stream target is a same-origin /v1 path
+	// — never an absolute target, never a channel of its own.
+	for _, m := range regexp.MustCompile(`new EventSource\(([^\n]*?)\);`).
+		FindAllStringSubmatch(js, -1) {
+		target := templateIn.ReplaceAllString(m[1], "ui-probe")
+		if strings.Contains(m[1], "://") || strings.Contains(target, "//") {
+			t.Errorf("the UI opens the stream to %q, which leaves loopback", m[1])
+		}
+		if path := strings.Trim(target, "\"'`"); !strings.HasPrefix(path, "/v1/") {
+			t.Errorf("the UI opens a stream at %q: a stream is a /v1 read (SPEC-047 M9)", m[1])
 		}
 	}
 	// Every localStorage touch names the theme key — nothing else stores.
@@ -5021,6 +5046,365 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 		if !strings.Contains(phone, want) {
 			t.Errorf("the 390 px block lacks %s", want)
 		}
+	}
+}
+
+// --- CDT-716-C4: the streams ride the served binary (SPEC-047 AC1/AC2) ----
+
+// AC1: both stream endpoints serve through the UI mount — the one loopback
+// handler the binary runs — so the page reaches each feed on its own origin,
+// with the API's refusals intact.
+func TestTheStreamEndpointsServeOnTheLoopbackHandler(t *testing.T) {
+	_, c := fixtureChief(t)
+	srv := httptest.NewServer(withUI(c.Handler()))
+	t.Cleanup(srv.Close)
+	if err := loopbackOnly(strings.TrimPrefix(srv.URL, "http://")); err != nil {
+		t.Fatalf("the fixture handler serves off loopback: %v", err)
+	}
+
+	for _, path := range []string{"/v1/stream", "/v1/runs/CDT-672/output/stream"} {
+		res, err := probe(srv, "GET", path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		status, ct, cc := res.StatusCode, res.Header.Get("Content-Type"),
+			res.Header.Get("Cache-Control")
+		res.Body.Close()
+		if status != http.StatusOK {
+			t.Errorf("GET %s = %d, want 200 — the endpoint is not mounted on the "+
+				"served handler", path, status)
+			continue
+		}
+		if ct != "text/event-stream" {
+			t.Errorf("GET %s Content-Type = %q, want text/event-stream", path, ct)
+		}
+		if cc != "no-store" {
+			t.Errorf("GET %s Cache-Control = %q, want no-store", path, cc)
+		}
+	}
+
+	// The output stream's typed refusal rides the mount too: an unknown run is
+	// the Chief's 404, never the page.
+	status, body := probeStatus(t, srv, "GET", "/v1/runs/ui-unknown/output/stream")
+	if status != http.StatusNotFound || !strings.Contains(body, "chief: unknown run") {
+		t.Errorf("GET /v1/runs/ui-unknown/output/stream = %d %s, want 404 with the "+
+			"typed refusal", status, body)
+	}
+}
+
+// The usage text names both feeds (AC1's surface): an operator reading the
+// flags learns the streams exist, on the port the process already binds.
+func TestTheUsageTextNamesTheStreamVerbs(t *testing.T) {
+	for _, want := range []string{"/v1/stream", "/v1/runs/{run}/output/stream"} {
+		if !strings.Contains(usage, want) {
+			t.Errorf("chiefd's usage text omits %s: the served feeds are unpinned", want)
+		}
+	}
+}
+
+// AC2: the binary embeds exactly the served asset list. `go:embed web` carries
+// every file under web/ into the binary, so a harness or a note added there
+// (CDT-716-C6 puts the Chromium conformance suite under web/conformance/)
+// rides the release; the explicit list cannot match it.
+func TestTheEmbeddedWebUIIsExactlyTheServedAssetList(t *testing.T) {
+	want := []string{"app.js", "fonts/inter-bold.woff2", "fonts/inter-regular.woff2",
+		"fonts/jetbrains-mono-bold.woff2", "fonts/jetbrains-mono-regular.woff2",
+		"index.html", "style.css"}
+	var got []string
+	err := fs.WalkDir(webFS, "web", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		got = append(got, strings.TrimPrefix(path, "web/"))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(got)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("the binary embeds %v, want exactly %v — the embed list is a file "+
+			"list, so a file outside it stays out of the release", got, want)
+	}
+}
+
+// AC2 (PM b4): every asset the shipped page references serves, and nothing
+// outside the embed list does. A dropped asset 404s the page silently.
+func TestEveryAssetThePageReferencesServes(t *testing.T) {
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
+
+	refs := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?:href|src)="/static/([^"]+)"`).FindAllStringSubmatch(page, -1) {
+		refs[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`url\("(/static/[^"]+)"\)`).FindAllStringSubmatch(css, -1) {
+		refs[strings.TrimPrefix(m[1], "/static/")] = true
+	}
+	if len(refs) != 6 {
+		t.Fatalf("the page references %d assets, want the sheet, the script and the "+
+			"four faces: %v", len(refs), refs)
+	}
+	for _, want := range []string{"style.css", "app.js", "fonts/inter-regular.woff2",
+		"fonts/inter-bold.woff2", "fonts/jetbrains-mono-regular.woff2",
+		"fonts/jetbrains-mono-bold.woff2"} {
+		if !refs[want] {
+			t.Errorf("the shipped page references no %s: the asset list and the page "+
+				"have parted", want)
+		}
+	}
+
+	_, c := fixtureChief(t)
+	srv := httptest.NewServer(withUI(c.Handler()))
+	t.Cleanup(srv.Close)
+
+	for ref := range refs {
+		status, body := getStatus(t, srv, "/static/"+ref)
+		if status != http.StatusOK {
+			t.Errorf("GET /static/%s = %s, want 200 — the page references an asset the "+
+				"binary does not serve", ref, body)
+			continue
+		}
+		if strings.TrimSpace(body) == "" {
+			t.Errorf("GET /static/%s serves no bytes", ref)
+		}
+	}
+
+	// The harness and the provenance note are not served content: no path form
+	// reaches them.
+	for _, path := range []string{
+		"/conformance/stream/test.sh",
+		"/static/../conformance/stream/test.sh",
+		"/static/conformance/stream/test.sh",
+		"/static/../conformance/stream/probe.txt",
+		"/static/fonts/README.md",
+	} {
+		status, body := probeStatus(t, srv, "GET", path)
+		if status == http.StatusOK || strings.Contains(body, "#!/") {
+			t.Errorf("GET %s = %d %s, want the 404 outside the embed list", path, status, body)
+		}
+	}
+}
+
+// --- CDT-716-C5: the page consumes the streams (SPEC-047 AC10/AC11) ----
+// The pins read the served app.js bytes: the stream client's shape is the
+// contract C6's stub-EventSource conformance harness runs against, so the
+// names (journalES, journalStreamUp, scheduleRefresh, armBoardPoll,
+// armOutputPoll, pollsArm, pollsDisarm) and the two gates are pinned here.
+
+// jsFuncBody returns one function's body from app.js, the shape used by the
+// body-scoped assertions.
+func jsFuncBody(t *testing.T, js, header string) string {
+	t.Helper()
+	body := regexp.MustCompile(`(?s)function ` + header + ` \{(.*?)\n\}`).FindStringSubmatch(js)
+	if body == nil {
+		t.Fatalf("app.js ships no %s function", header)
+	}
+	return body[1]
+}
+
+// AC10/M9: the page opens exactly one EventSource to /v1/stream, built in the
+// init-time stream client and in no view render, and the init order is
+// poll-first, stream-takes-over.
+func TestThePageOpensOneJournalStream(t *testing.T) {
+	js := webAsset(t, "app.js")
+	if n := strings.Count(js, `new EventSource("/v1/stream")`); n != 1 {
+		t.Errorf("app.js opens %d journal streams, want the page's one (SPEC-047 M9)", n)
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function openJournalStream\(\) \{.*new EventSource\("/v1/stream"\)`))
+
+	// No view render constructs a stream: the singleton is page-level, so a
+	// per-view stream cannot multiply across the six views.
+	for _, header := range []string{`renderBoard\(rows\)`, `renderKanban\(rows\)`,
+		`renderSummary\(rows\)`, `showView\(view\)`, `openDetail\(runID\)`} {
+		if body := jsFuncBody(t, js, header); strings.Contains(body, "new EventSource(") {
+			t.Errorf("%s constructs a stream: the journal feed is the page's one", header)
+		}
+	}
+
+	// Poll-first, then the stream takes over: the unconditional first board
+	// read, then the arming poll, then the stream.
+	tail := js[strings.LastIndex(js, "syncRouteForm();"):]
+	for _, line := range []string{"refreshBoard();", "armBoardPoll();", "openJournalStream();"} {
+		at := strings.Index(tail, "\n"+line)
+		if at < 0 {
+			t.Fatalf("the init block never runs %s", line)
+		}
+		if line == "refreshBoard();" {
+			continue
+		}
+		want := "refreshBoard();"
+		if line == "openJournalStream();" {
+			want = "armBoardPoll();"
+		}
+		if strings.Index(tail, "\n"+want) > at {
+			t.Errorf("%s runs before %s: the page must poll first and let the stream take over",
+				line, want)
+		}
+	}
+}
+
+// AC10/M9: the open pane streams its own transcript, a run switch closes the
+// previous stream before it reopens, and every streamed line rides the pane's
+// existing renderer.
+func TestTheOutputPaneStreamsTheTranscript(t *testing.T) {
+	js := webAsset(t, "app.js")
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		"new EventSource\\(`/v1/runs/\\$\\{encodeURIComponent\\(runID\\)\\}/output/stream`\\)"))
+
+	closeBody := jsFuncBody(t, js, `closeDetail\(\)`)
+	if !strings.Contains(closeBody, "outputES.close()") {
+		t.Error("closeDetail leaves the transcript stream open: the pane's stream outlives the pane")
+	}
+	openBody := jsFuncBody(t, js, `openDetail\(runID\)`)
+	closeAt, openAt := strings.Index(openBody, "outputES.close()"),
+		strings.Index(openBody, "openOutputStream(")
+	if closeAt < 0 || openAt < 0 || closeAt > openAt {
+		t.Error("openDetail reopens the transcript stream without closing the previous run's: " +
+			"a reused connection carries the old run's byte offset (SPEC-047 ruling 1)")
+	}
+
+	appendBody := jsFuncBody(t, js, `appendStreamedLine\(data, runID\)`)
+	if !strings.Contains(appendBody, "decodeTranscript(") {
+		t.Error("a streamed line bypasses the per-host decoder (CDT-674 AC4)")
+	}
+	if !strings.Contains(appendBody, "OUTPUT_LINES") {
+		t.Error("the streamed pane is unbounded: a long transcript grows the page forever")
+	}
+
+	// Ruling 6: a terminal run's stream is closed by chiefd, so the page closes
+	// it — an open EventSource reconnects forever.
+	stream := jsFuncBody(t, js, `openOutputStream\(runID\)`)
+	m := regexp.MustCompile(`(?s)onerror = \(\) => \{(.*?)\n  \};`).FindStringSubmatch(stream)
+	if m == nil {
+		t.Fatal("the transcript stream ships no onerror handler")
+	}
+	if !strings.Contains(m[1], "TERMINAL_STATES.includes(stateKey(detailRun.state))") ||
+		!strings.Contains(m[1], "close()") {
+		t.Error("the transcript stream reconnects against a terminal run: the browser retries a " +
+			"stream that is finished (SPEC-047 ruling 6)")
+	}
+}
+
+// AC11/M10: while the journal stream is open, neither poll is armed.
+func TestThePollsYieldToTheStreamWhileConnected(t *testing.T) {
+	js := webAsset(t, "app.js")
+	disarm := jsFuncBody(t, js, `pollsDisarm\(\)`)
+	for _, want := range []string{"clearInterval(boardTimer)", "stopOutputPoll()"} {
+		if !strings.Contains(disarm, want) {
+			t.Errorf("pollsDisarm never runs %s: the poll doubles the stream's work (M10)", want)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)journalES\.onopen = \(\) => \{.*pollsDisarm\(\);`))
+
+	// The 5 s board cadence exists inside the gate alone: an interval outside
+	// armBoardPoll is a poll the stream cannot suspend.
+	body := jsFuncBody(t, js, `armBoardPoll\(\)`)
+	if !strings.Contains(body, "setInterval(refreshBoard, 5000)") {
+		t.Error("armBoardPoll starts no 5 s cadence")
+	}
+	outside := strings.Replace(js, body, "", 1)
+	if strings.Contains(outside, "setInterval(refreshBoard, 5000)") {
+		t.Error("a second 5 s board interval lives outside armBoardPoll: it never stands down")
+	}
+}
+
+// AC11/M10: a stream error returns both polls, and the page never reads
+// readyState — the two handlers are the only writers of the up flag.
+func TestThePollsReturnOnStreamError(t *testing.T) {
+	js := webAsset(t, "app.js")
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)journalES\.onerror = \(\) => \{.*pollsArm\(\);`))
+	arm := jsFuncBody(t, js, `pollsArm\(\)`)
+	for _, want := range []string{"armBoardPoll();", "armOutputPoll();"} {
+		if !strings.Contains(arm, want) {
+			t.Errorf("pollsArm never runs %s: a stream drop leaves the page with no cadence", want)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function armOutputPoll\(\) \{.*\$\("detail"\)\.hidden.*`+
+			`TERMINAL_STATES\.includes\(stateKey\(detailRun\.state\)\).*\}, OUTPUT_POLL_MS\);`))
+
+	for _, want := range []string{"journalStreamUp = true;", "journalStreamUp = false;"} {
+		n := strings.Count(js, want)
+		if want == "journalStreamUp = false;" {
+			n-- // the module's `let journalStreamUp = false;` seed
+		}
+		if n != 1 {
+			t.Errorf("app.js writes %s %d times, want the one handler that owns it (M10)", want, n)
+		}
+	}
+	if strings.Contains(js, "readyState") {
+		t.Error("the page polls EventSource.readyState: a third cadence the spec does not allow")
+	}
+}
+
+// The CDT-676 pin, re-run here over the gate refactor: the bound, the interval
+// that consumes it, and the timer it clears all ride armOutputPoll.
+func TestTheOutputPollKeepsItsBoundedInterval(t *testing.T) {
+	js := webAsset(t, "app.js")
+	m := regexp.MustCompile(`(?m)^const OUTPUT_POLL_MS = (\d+);$`).FindStringSubmatch(js)
+	if m == nil {
+		t.Fatal("app.js ships no OUTPUT_POLL_MS const: the output-tail poll bound is unpinned")
+	}
+	ms, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatalf("OUTPUT_POLL_MS is not a count of milliseconds: %q", m[1])
+	}
+	if ms < 1500 || ms > 2500 {
+		t.Errorf("OUTPUT_POLL_MS = %d ms: the shipped ~2 s bound has drifted (allowed 1500..2500)", ms)
+	}
+	body := jsFuncBody(t, js, `armOutputPoll\(\)`)
+	mustMatch(t, "app.js", body, regexp.MustCompile(
+		`(?s)setInterval\(async \(\) => \{.*\}, OUTPUT_POLL_MS\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`clearInterval\(outputTimer\)`))
+}
+
+// M9: the session boundary resets the byte-offset space, so the pane refetches
+// the bounded tail instead of appending across the boundary.
+func TestTheSessionBoundaryRefetchesTheTail(t *testing.T) {
+	js := webAsset(t, "app.js")
+	body := jsFuncBody(t, js, `openOutputStream\(runID\)`)
+	m := regexp.MustCompile(`(?s)addEventListener\("session",.*?\}\);`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("the transcript stream ships no session listener")
+	}
+	if !strings.Contains(m[0], "pollOutput(") {
+		t.Error("the session boundary appends across the offset reset: the pane shows the old transcript")
+	}
+}
+
+// The stream client stays in the one served file, and the page opens exactly
+// two streams: the journal's and the open pane's.
+func TestThePageStaysOneFile(t *testing.T) {
+	js := webAsset(t, "app.js")
+	for _, banned := range []string{"\nimport ", "\nexport ", "require("} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js carries %q: the page ships as one file with no module loader", banned)
+		}
+	}
+	if n := strings.Count(js, "new EventSource("); n != 2 {
+		t.Errorf("app.js opens %d streams, want the journal's one and the open pane's one", n)
+	}
+}
+
+// AC12 (CDT-716-C6, ruling r9): the conformance harness stays out of the
+// binary. The embed directive is a file list, so web/conformance/ cannot enter
+// it today; this pin catches a future widening that swallows the harness,
+// which would ship stubs, fixtures, and a shell script to the browser.
+func TestTheConformanceFilesStayOutOfTheBinary(t *testing.T) {
+	matches, err := fs.Glob(webFS, "web/conformance/*")
+	if err != nil {
+		t.Fatalf("globbing the embedded web UI: %v", err)
+	}
+	if len(matches) != 0 {
+		t.Errorf("the embedded web UI carries %v: web/conformance/ is the suite's own tree, "+
+			"never release content", matches)
 	}
 }
 

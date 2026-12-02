@@ -77,6 +77,13 @@ func (e *Engine) AllEvents(ctx context.Context) ([]Event, error) {
 	return eventsQuery{e.db}.all(ctx)
 }
 
+// EventsAfter returns every row with seq > after, in seq order — the
+// read-side cursor the live streams resume from (SPEC-047 M5). A method
+// on *Engine only: a stream never runs inside a transaction.
+func (e *Engine) EventsAfter(ctx context.Context, after int64) ([]Event, error) {
+	return eventsQuery{e.db}.after(ctx, after)
+}
+
 // RunState replays one run's journal into its current state.
 func (e *Engine) RunState(ctx context.Context, runID string) (*State, error) {
 	events, err := e.Events(ctx, runID)
@@ -353,6 +360,18 @@ func (eq eventsQuery) get(ctx context.Context, runID string) ([]Event, error) {
 
 func (eq eventsQuery) all(ctx context.Context) ([]Event, error) {
 	rows, err := eq.q.QueryContext(ctx, selectEventsSQL+` ORDER BY seq ASC`)
+	if err != nil {
+		return nil, wrapBusy(err)
+	}
+	defer rows.Close()
+	return eq.scan(rows)
+}
+
+// after reads the tail of the journal. seq starts at 1, so a cursor of 0 (or a
+// negative one) reads from the head, and a cursor at or past the last seq
+// returns no rows and no error.
+func (eq eventsQuery) after(ctx context.Context, after int64) ([]Event, error) {
+	rows, err := eq.q.QueryContext(ctx, selectEventsSQL+` WHERE seq > ? ORDER BY seq ASC`, after)
 	if err != nil {
 		return nil, wrapBusy(err)
 	}

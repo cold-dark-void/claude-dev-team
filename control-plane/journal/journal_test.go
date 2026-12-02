@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func openTestEngine(t *testing.T) *Engine {
@@ -272,9 +273,12 @@ func TestAppendOnlyEnforcement(t *testing.T) {
 	// Layer 1: the package surface has no mutation call. The engine exposes
 	// Append, AppendIdempotent, and AppendChecked, and nothing that updates a
 	// row. This assertion fails the build if that set changes shape.
+	// SPEC-047 M5 adds exactly one read-side method, EventsAfter. Every other
+	// name here is unchanged.
 	want := []string{
 		"AllEvents", "Append", "AppendChecked", "AppendIdempotent", "Close", "Events",
-		"ExecContext", "Path", "QueryContext", "QueryRow", "RunState", "Transact",
+		"EventsAfter", "ExecContext", "Path", "QueryContext", "QueryRow", "RunState",
+		"Transact",
 	}
 	if got := exportedMethods(&Engine{}); !reflect.DeepEqual(got, want) {
 		t.Errorf("Engine methods = %v, want %v", got, want)
@@ -292,6 +296,157 @@ func exportedMethods(v any) []string {
 		}
 	}
 	return out
+}
+
+// SPEC-047 M5 + AC9: EventsAfter is the read-side cursor the live streams
+// resume from. It returns every row after a seq, in seq order, and it cannot
+// write.
+func TestEventsAfterReadsAndCannotWrite(t *testing.T) {
+	e := openTestEngine(t)
+	ctx := context.Background()
+
+	// Rows across two runs: the cursor is global to the journal, not per run.
+	appendEvent(t, e, "CDT-643", KindRunClaimed, ClaimPayload{Owner: "a", Token: 1})
+	appendEvent(t, e, "CDT-643", KindHeartbeat, HeartbeatPayload{Owner: "a", Token: 1})
+	appendEvent(t, e, "CDT-716", KindRunClaimed, ClaimPayload{Owner: "b", Token: 2})
+	appendEvent(t, e, "CDT-716", KindHeartbeat, HeartbeatPayload{Owner: "b", Token: 2})
+	withCard, err := NewEvent("CDT-716", KindRunCompleted, CompletePayload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withCard.Card = &CardRef{Path: ".claude/autopilot/CDT-716.jsonl", TS: "2026-11-16T00:00:00Z", RunID: "CDT-716"}
+	if _, err := e.Append(ctx, withCard); err != nil {
+		t.Fatalf("append with card reference: %v", err)
+	}
+	all, err := e.AllEvents(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 5 {
+		t.Fatalf("journal has %d rows, want 5", len(all))
+	}
+	maxSeq := all[len(all)-1].Seq
+
+	t.Run("after <= 0 reads from the head", func(t *testing.T) {
+		for _, after := range []int64{0, -1} {
+			got, err := e.EventsAfter(ctx, after)
+			if err != nil {
+				t.Fatalf("EventsAfter(%d): %v", after, err)
+			}
+			if len(got) != len(all) {
+				t.Fatalf("EventsAfter(%d) returned %d rows, want all %d", after, len(got), len(all))
+			}
+			for i := range got {
+				if got[i].Seq != int64(i+1) {
+					t.Fatalf("EventsAfter(%d) row %d has seq %d, want %d", after, i, got[i].Seq, i+1)
+				}
+				if i > 0 && got[i-1].Seq >= got[i].Seq {
+					t.Fatalf("rows are not ascending in seq: %d then %d", got[i-1].Seq, got[i].Seq)
+				}
+				if got[i].Seq != all[i].Seq {
+					t.Fatalf("EventsAfter(%d) row %d = seq %d, want %d", after, i, got[i].Seq, all[i].Seq)
+				}
+			}
+		}
+	})
+
+	t.Run("a mid-cursor returns exactly the tail", func(t *testing.T) {
+		got, err := e.EventsAfter(ctx, 2)
+		if err != nil {
+			t.Fatalf("EventsAfter(2): %v", err)
+		}
+		if len(got) != 3 {
+			t.Fatalf("EventsAfter(2) returned %d rows, want the 3-row tail", len(got))
+		}
+		for i, ev := range got {
+			if want := int64(i + 3); ev.Seq != want {
+				t.Fatalf("tail row %d has seq %d, want %d", i, ev.Seq, want)
+			}
+			if ev.RunID != "CDT-716" {
+				t.Errorf("tail row %d has run_id %q, want CDT-716", i, ev.RunID)
+			}
+			if ev.Kind != all[i+2].Kind {
+				t.Errorf("tail row %d has kind %q, want %q", i, ev.Kind, all[i+2].Kind)
+			}
+			if string(ev.Payload) != string(all[i+2].Payload) {
+				t.Errorf("tail row %d payload = %s, want %s", i, ev.Payload, all[i+2].Payload)
+			}
+		}
+		want := *all[4].Card
+		if got[2].Card == nil || *got[2].Card != want {
+			t.Fatalf("tail row 2 card = %+v, want %+v", got[2].Card, want)
+		}
+	})
+
+	t.Run("a cursor past the last seq is empty, not an error", func(t *testing.T) {
+		for _, after := range []int64{maxSeq, maxSeq + 100} {
+			got, err := e.EventsAfter(ctx, after)
+			if err != nil {
+				t.Fatalf("EventsAfter(%d) err = %v, want nil", after, err)
+			}
+			if len(got) != 0 {
+				t.Fatalf("EventsAfter(%d) returned %d rows, want none", after, len(got))
+			}
+		}
+	})
+
+	t.Run("a cancelled context returns promptly", func(t *testing.T) {
+		cctx, cancel := context.WithCancel(ctx)
+		cancel()
+		start := time.Now()
+		_, err := e.EventsAfter(cctx, 0)
+		if err == nil {
+			t.Fatal("EventsAfter on a cancelled context returned nil error")
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("cancelled read err = %v, want context.Canceled", err)
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("cancelled read returned after %v, want promptly", d)
+		}
+	})
+
+	t.Run("a closed engine errors, it does not panic", func(t *testing.T) {
+		closed := openTestEngine(t)
+		appendEvent(t, closed, "CDT-716", KindRunClaimed, ClaimPayload{Owner: "c", Token: 1})
+		if err := closed.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := closed.EventsAfter(context.Background(), 0); err == nil {
+			t.Fatal("EventsAfter on a closed engine returned nil error")
+		}
+	})
+
+	// AC9: the method carries rows out and nothing back in. It is a method on
+	// *Engine only, so a stream gets data, never a queryer, a transaction, or
+	// the pool, and cannot write through it.
+	var read func(context.Context, int64) ([]Event, error) = e.EventsAfter
+	_ = read
+	engine, ok := reflect.TypeOf(&Engine{}).MethodByName("EventsAfter")
+	if !ok {
+		t.Fatal("*Engine has no EventsAfter")
+	}
+	if n := engine.Type.NumOut(); n != 2 {
+		t.Fatalf("EventsAfter returns %d values, want 2 (rows, error)", n)
+	}
+	if got := engine.Type.Out(0).String(); got != "[]journal.Event" {
+		t.Errorf("EventsAfter returns %s, want []journal.Event", got)
+	}
+	if _, ok := reflect.TypeOf(&Tx{}).MethodByName("EventsAfter"); ok {
+		t.Error("Tx gained EventsAfter: a stream must never run inside a transaction")
+	}
+	if _, ok := reflect.TypeOf((*Doer)(nil)).Elem().MethodByName("EventsAfter"); ok {
+		t.Error("Doer gained EventsAfter: the write surface stays frozen")
+	}
+
+	// Reading changed nothing in the journal.
+	after, err := e.AllEvents(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(all) {
+		t.Fatalf("journal has %d rows after reads, want %d", len(after), len(all))
+	}
 }
 
 // AC2: the row carries a card reference, never a card copy.

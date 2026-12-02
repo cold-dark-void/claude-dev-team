@@ -1586,6 +1586,12 @@ const OUTPUT_LINES = 200;
 const OUTPUT_POLL_MS = 2000;
 let detailRun = null;
 let outputTimer = null;
+// outputES is the open pane's transcript stream (SPEC-047 M9): one per
+// selected run, closed on a run switch and when the pane closes.
+// streamedLines counts the records the stream appended past the bounded tail,
+// so the pane keeps OUTPUT_LINES records on screen.
+let outputES = null;
+let streamedLines = 0;
 
 function markSelected() {
   for (const card of $("ticket-groups").querySelectorAll(".run-card")) {
@@ -1595,6 +1601,14 @@ function markSelected() {
 }
 
 async function openDetail(runID) {
+  // One stream per run: a browser reconnect carries the byte offset of the
+  // transcript that stream read, so the previous run's feed closes before the
+  // new run's opens (SPEC-047 ruling 1).
+  if (outputES) {
+    outputES.close();
+    outputES = null;
+  }
+  streamedLines = 0;
   selectedRun = runID;
   detailRun = null;
   lastTail = null;
@@ -1619,7 +1633,10 @@ async function openDetail(runID) {
   await refreshSelected();
   await loadEvents(runID);
   await pollOutput(runID);
-  startOutputPoll();
+  openOutputStream(runID);
+  // The pane's tail poll is the fallback: it runs while the journal stream is
+  // down, and the stream's own frames feed the pane while it is up (M10).
+  if (!journalStreamUp) armOutputPoll();
 }
 
 function closeDetail() {
@@ -1627,6 +1644,11 @@ function closeDetail() {
   detailRun = null;
   lastTail = null;
   stopOutputPoll();
+  if (outputES) {
+    outputES.close();
+    outputES = null;
+  }
+  streamedLines = 0;
   $("detail").hidden = true;
   showView("triage");
   markSelected();
@@ -1763,6 +1785,63 @@ function renderOutput(tail) {
   $("output-meta").textContent = tail.source
     ? `${tail.host}: ${lines.length} lines${tail.truncated ? " (bounded)" : ""}`
     : tail.reason || "";
+}
+
+// openOutputStream follows the run's transcript as one stream (SPEC-047 M9).
+// The pane's first paint is the bounded tail above; every frame after it is a
+// line the host wrote. The browser owns the byte-offset resume, so the page
+// names no cursor, and a session boundary — where the offset space restarts —
+// refetches the tail wholesale instead of appending across the boundary.
+function openOutputStream(runID) {
+  if (outputES) {
+    outputES.close();
+  }
+  streamedLines = 0;
+  outputES = new EventSource(`/v1/runs/${encodeURIComponent(runID)}/output/stream`);
+  outputES.onmessage = (ev) => appendStreamedLine(ev.data, runID);
+  outputES.addEventListener("session", () => {
+    streamedLines = 0;
+    pollOutput(runID);
+  });
+  // A terminal run's stream ends by the server's design, so the page closes
+  // it: an open EventSource reconnects forever against a transcript that has
+  // nothing left to append (SPEC-047 ruling 6).
+  outputES.onerror = () => {
+    if (detailRun && TERMINAL_STATES.includes(stateKey(detailRun.state))) {
+      outputES.close();
+      outputES = null;
+    }
+  };
+}
+
+// appendStreamedLine renders one transcript record through the pane's own
+// decode path (CDT-674 AC4); raw mode appends the line the host wrote. The
+// pane keeps the tail's bound: the oldest record leaves as the newest arrives.
+function appendStreamedLine(data, runID) {
+  if (runID !== selectedRun) return;
+  let frame = null;
+  try {
+    frame = JSON.parse(data);
+  } catch (err) {
+    return;
+  }
+  const line = frame && typeof frame.line === "string" ? frame.line : "";
+  const out = $("detail-output");
+  // The first frame of a stream replaces the polled tail's markup: the pane
+  // shows one transcript, never the tail and the stream side by side.
+  if (streamedLines === 0) out.replaceChildren();
+  if (outputRaw) {
+    out.appendChild(el("div", "line", line));
+  } else {
+    for (const part of decodeTranscript(line, lastTail ? lastTail.host : "")) {
+      out.appendChild(el("div", "line " + part.cls, part.text));
+    }
+  }
+  streamedLines += 1;
+  while (out.childElementCount > OUTPUT_LINES) out.removeChild(out.firstElementChild);
+  $("output-meta").textContent = lastTail && lastTail.source
+    ? `${lastTail.host}: streaming`
+    : "streaming";
 }
 
 // --- The readable session output (CDT-674 AC4) ------------------------
@@ -1917,8 +1996,26 @@ function decodeOmp(rec) {
   return out;
 }
 
-function startOutputPoll() {
+// --- The poll gates (SPEC-047 M10) -----------------------------------
+// The two cadences the page owns, each behind one arm/disarm pair, so the
+// stream's two handlers are the only place their state changes.
+
+let boardTimer = null;
+
+// armBoardPoll runs the board's cadence: one read now, then one per 5 s. The
+// immediate read matters on a stream drop, when the page is already stale.
+function armBoardPoll() {
+  if (boardTimer) clearInterval(boardTimer);
+  refreshBoard();
+  boardTimer = setInterval(refreshBoard, 5000);
+}
+
+// armOutputPoll arms the transcript tail poll under the bounds the poll owns:
+// the pane open, the run unfinished (SPEC-045 AC3). The journal stream disarms
+// it while it is connected, and a stream error arms it again (SPEC-047 M10).
+function armOutputPoll() {
   stopOutputPoll();
+  if ($("detail").hidden || !selectedRun) return;
   // A terminal run has no transcript left to follow: the poll is bounded by
   // the pane being open and the run being unfinished (SPEC-045 AC3).
   if (detailRun && TERMINAL_STATES.includes(stateKey(detailRun.state))) return;
@@ -2851,6 +2948,83 @@ $("theme-toggle").addEventListener("click", () => {
   rememberTheme(dark);
 });
 
+// --- The journal stream (SPEC-047 M9/M10) ----------------------------
+// One EventSource serves the whole page: a frame says the journal moved, and
+// the page refetches the documents the board poll read. The browser owns the
+// reconnect and the resume cursor, so the page owns only the gates — the
+// polls stand down while the stream is connected and return when it drops. A
+// frame carries no field the /v1 reads did not send.
+
+let journalES = null;
+let journalStreamUp = false;
+let refreshQueued = false;
+let refreshInFlight = false;
+let refreshRun = "";
+
+// scheduleRefresh coalesces a burst into one round: the fan delivers a whole
+// server tick at once, and one board read covers every row in it (ruling 5).
+// The run a row names rides the same pass, so an open pane's journal list
+// never costs a second trip.
+function scheduleRefresh(runID) {
+  if (runID) refreshRun = runID;
+  if (refreshQueued) return;
+  refreshQueued = true;
+  setTimeout(runCoalescedRefresh, 0);
+}
+
+async function runCoalescedRefresh() {
+  if (refreshInFlight) return;
+  refreshQueued = false;
+  refreshInFlight = true;
+  const run = refreshRun;
+  refreshRun = "";
+  try {
+    await refreshBoard();
+    if (run && run === selectedRun) await loadEvents(run);
+  } finally {
+    refreshInFlight = false;
+  }
+  // Rows that landed while the pass was reading get a pass of their own.
+  if (refreshQueued) setTimeout(runCoalescedRefresh, 0);
+}
+
+function pollsArm() {
+  armBoardPoll();
+  armOutputPoll();
+}
+
+function pollsDisarm() {
+  if (boardTimer) {
+    clearInterval(boardTimer);
+    boardTimer = null;
+  }
+  stopOutputPoll();
+}
+
+function openJournalStream() {
+  journalES = new EventSource("/v1/stream");
+  journalES.onopen = () => {
+    journalStreamUp = true;
+    pollsDisarm();
+  };
+  journalES.onerror = () => {
+    // The browser retries on its own backoff — a full stream registry answers
+    // 503 and lands here — so the polls carry the page until onopen fires
+    // again.
+    journalStreamUp = false;
+    pollsArm();
+  };
+  journalES.onmessage = (ev) => {
+    let row = null;
+    try {
+      row = JSON.parse(ev.data);
+    } catch (err) {
+      row = null;
+    }
+    scheduleRefresh(row && row.run_id ? row.run_id : "");
+  };
+}
+
 // Light-first (CDT-698-C1): the page opens light on every first load, even
 // on a system that prefers dark; a stored dark choice reopens dark.
 syncRouteForm();
@@ -2859,4 +3033,5 @@ applyTheme(storedTheme());
 refreshBoard();
 loadGraph();
 loadVersion();
-setInterval(refreshBoard, 5000);
+armBoardPoll();
+openJournalStream();

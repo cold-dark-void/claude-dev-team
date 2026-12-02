@@ -62,6 +62,8 @@ The API (the only interface; the web UI consumes it):
   GET  /v1/runs, /v1/runs/{run}       run status, from the journal
   GET  /v1/runs/{run}/events          the run's journal rows
   GET  /v1/runs/{run}/output          the bounded transcript tail
+  GET  /v1/stream                     the journal as one SSE feed (SPEC-047)
+  GET  /v1/runs/{run}/output/stream   the run's transcript as one SSE feed
   GET  /v1/model?agent=<agent>        the Model map preflight
   GET  /v1/queue                      the slot ledger
   GET  /v1/checks                     the per-run integrity reading

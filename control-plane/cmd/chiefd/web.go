@@ -13,7 +13,12 @@ import (
 // endpoints of chief.Handler. No build step: the files are plain HTML, CSS,
 // and JavaScript, compiled into the binary by go:embed.
 //
-//go:embed web
+// The list is explicit (CDT-716-C4, SPEC-047 AC2): a file added under web/ is
+// not release content. CDT-716-C6 puts the Chromium conformance harness at
+// web/conformance/, and the fonts directory's README is provenance — neither
+// rides the binary, and neither reaches a route.
+//
+//go:embed web/index.html web/style.css web/app.js web/fonts/*.woff2
 var webFS embed.FS
 
 // uiHandler serves the web UI's static files. The page is delivery, not

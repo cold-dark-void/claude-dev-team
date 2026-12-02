@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CDT-716-C6 dump probe</title>
+</head>
+<body>
+<!-- The dump-timing probe (SPEC-047 AC12, ruling r6). The page lands its DOM
+     after a promise chain and one 0 ms timer — the shape of the page's own
+     coalesced refetch. test.sh reads the marker out of --dump-dom: present,
+     the dump does not race the refetch and no budget flag is added; absent,
+     the run adds --virtual-time-budget. No sleeps, no rerun loop. -->
+<script>
+Promise.resolve().then(() => {
+  setTimeout(() => {
+    document.body.dataset.probe = "PROBE-SETTLED-MARKER";
+  }, 0);
+});
+</script>
+</body>
+</html>
