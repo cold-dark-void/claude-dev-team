@@ -66,6 +66,8 @@
   --st-failed: #B91C1C;
   --st-stopped: #B91C1C;
   --st-new: #71717A;
+  /* The spawn-slot wait (CDT-721-C5): amber, never the stalled orange. */
+  --st-waiting: #A16207;
   --danger: #B91C1C;
   --danger-border: #F2C4BF;
 
@@ -105,6 +107,7 @@ body.dark {
   --st-failed: #FF9AA2;
   --st-stopped: #FF9AA2;
   --st-new: #7E879A;
+  --st-waiting: #F59E0B;
   --danger: #FF9AA2;
   --danger-border: #5C2328;
 
@@ -1033,6 +1036,9 @@ body:not([data-view="detail"]) #detail { display: none; }
 /* A run the operator stopped: its own label color, and no highlight bar —
    the bar belongs to .inbox-row[data-needs="you"] alone (CDT-698-C2 AC1). */
 [data-state="stopped"] { --st: var(--st-stopped); }
+/* A run queued for a spawn slot: its own amber, distinct from the stalled
+   orange, the queued gray, and the running blue (CDT-721-C5 AC2). */
+[data-state="waiting"] { --st: var(--st-waiting); }
 [data-state="new"], [data-state="unknown"] { --st: var(--st-new); }
 
 /* --- Route form, panels, chat, graph (Console view) ------------------ */

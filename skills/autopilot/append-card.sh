@@ -17,7 +17,7 @@
 #     decided_by, bump, confidence, blocking_condition, council_tier,
 #     grading_reason, max_loc, rationale, budget, actor, advisor }
 #   budget = { iteration, iteration_cap, wall_clock_s, wall_clock_cap_s,
-#              tier, source, signals }
+#              tier, source, signals, waited_s }
 #
 # CDT-126: council_tier / grading_reason are additive + nullable, so argc 13 is
 # still legal and means both are null (schema_version stays 1).
@@ -25,6 +25,11 @@
 # CDT-224: nested budget.{tier,source,signals} additive + nullable (still 18
 # top-level keys). Snapshot via process-local AUTOPILOT_BUDGET_META; MUST NOT
 # export META; MUST NOT write AUTOPILOT_*_CAP.
+# CDT-721-C3: nested budget.waited_s additive + nullable, in frozen order after
+# signals (SPEC-033 M9a spawn-slot-wait exclusion). Snapshot via process-local
+# AUTOPILOT_WAITED_S, the same pattern as META: unset/empty -> JSON null, set ->
+# require_nnint before any use. schema_version stays 1; argc and the 19
+# top-level keys are unchanged.
 # CDT-565: optional flag --advisor-json PATH (SPEC-039 M30) appends the
 # additive nullable top-level key `advisor` (object or null) as the 19th key,
 # after actor. schema_version stays 1; argc 13-16 is unchanged. The flag
@@ -395,6 +400,17 @@ else
 fi
 ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
+# CDT-721-C3 / M9a: AUTOPILOT_WAITED_S (cumulative excluded spawn-slot-wait
+# seconds) is process-local only — MUST NOT be exported. Unset/empty -> JSON
+# null (additive nullable: every pre-amendment caller keeps writing
+# waited_s: null). Set -> validated by pattern (AC9) before it reaches jq
+# --argjson, then emitted verbatim.
+BUDGET_WAITED_S_JSON=null
+if [ -n "${AUTOPILOT_WAITED_S:-}" ]; then
+  require_nnint AUTOPILOT_WAITED_S "$AUTOPILOT_WAITED_S"
+  BUDGET_WAITED_S_JSON="$AUTOPILOT_WAITED_S"
+fi
+
 bump_json=$(json_str_or_null "$BUMP")
 council_tier_json=$(json_str_or_null "$COUNCIL_TIER")
 grading_reason_json=$(json_str_or_null "$GRADING_REASON")
@@ -437,6 +453,7 @@ if ! card_line=$(jq -cn \
   --argjson budget_tier "$BUDGET_TIER_JSON" \
   --argjson budget_source "$BUDGET_SOURCE_JSON" \
   --argjson budget_signals "$BUDGET_SIGNALS_JSON" \
+  --argjson budget_waited_s "$BUDGET_WAITED_S_JSON" \
   --arg actor "$ACTOR" \
   --argjson advisor "$ADVISOR_JSON" \
   '{
@@ -463,7 +480,8 @@ if ! card_line=$(jq -cn \
       wall_clock_cap_s: $wall_clock_cap_s,
       tier: $budget_tier,
       source: $budget_source,
-      signals: $budget_signals
+      signals: $budget_signals,
+      waited_s: $budget_waited_s
     },
     actor: $actor,
     advisor: $advisor

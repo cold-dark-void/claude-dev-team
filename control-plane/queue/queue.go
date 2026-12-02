@@ -110,7 +110,8 @@ func key(parts ...string) string {
 	return strings.Join(append([]string{run.RoleQueue}, parts...), ":")
 }
 
-// Grant decides a runner's slot request (AC1, AC2): both caps must admit it.
+// Grant decides a runner's slot request (AC1, AC2): all three caps must
+// admit it.
 //
 // The ledger is the journal's slot effects, folded inside the same
 // BEGIN IMMEDIATE transaction the intent commits in, so the accounting and
@@ -155,11 +156,12 @@ func (q *Queue) Grant(ctx context.Context, owner string, token int64, req Reques
 				return "", "", nil, false, nil
 			}
 
-			// Both caps must admit the grant; either alone makes the runner
-			// wait (AC2). The node cap counts every held runner on the node;
-			// the model cap counts the held runners whose grant key matches
-			// this request's.
-			var heldCount, modelCount int
+			// All three caps must admit the grant; any one alone makes the
+			// runner wait (AC2). The node cap counts every held runner on
+			// the node; the model cap counts the held runners whose grant
+			// key matches this request's; the host cap counts the held
+			// runners on this request's host (CDT-721-C4).
+			var heldCount, modelCount, hostCount int
 			for _, id := range sortedHolds(l) {
 				h := l[id]
 				if h.state != SlotHeld {
@@ -169,12 +171,18 @@ func (q *Queue) Grant(ctx context.Context, owner string, token int64, req Reques
 				if h.grantKey == gk {
 					modelCount++
 				}
+				if h.host == req.Host {
+					hostCount++
+				}
 			}
 			admit := true
 			if c.Concurrency > 0 && heldCount >= c.Concurrency {
 				admit = false
 			}
 			if c.ModelCap > 0 && modelCount >= c.ModelCap {
+				admit = false
+			}
+			if c.HostCap > 0 && hostCount >= c.HostCap {
 				admit = false
 			}
 			granted = admit
@@ -190,7 +198,8 @@ func (q *Queue) Grant(ctx context.Context, owner string, token int64, req Reques
 				waits := countIntents(l, id, EffectWait)
 				landed = EffectWait
 				return EffectWait, WaitKey(req.RunID, req.Runner, waits),
-					waitIntent{Runner: req.Runner, Model: req.Model, GrantKey: gk}, true, nil
+					waitIntent{Runner: req.Runner, Model: req.Model, GrantKey: gk,
+						Host: req.Host}, true, nil
 			}
 
 			// The grant lands. A pending wait for this runner closes with it.
@@ -206,7 +215,7 @@ func (q *Queue) Grant(ctx context.Context, owner string, token int64, req Reques
 			landed = EffectGrant
 			return EffectGrant, GrantKey(req.RunID, req.Runner, releases),
 				grantIntent{Runner: req.Runner, Model: req.Model, GrantKey: gk,
-					ModelCap: c.ModelCap}, true, nil
+					ModelCap: c.ModelCap, Host: req.Host, HostCap: c.HostCap}, true, nil
 		},
 		func(ctx context.Context, tx *journal.Tx, seq int64, created bool) error {
 			// A landed wait stays pending on purpose: its outcome is the
@@ -329,11 +338,12 @@ func jsonMarshal(v any) (json.RawMessage, error) {
 	return raw, nil
 }
 
-// resolveCaps reads the two caps for one request: the node concurrency
+// resolveCaps reads the three caps for one request: the node concurrency
 // setting (the COUNCIL_CONCURRENCY env layer, then the top-level
 // "concurrency" key of the Model map, local > repo > global — the
-// resolve-concurrency.sh chain), and the per-model-endpoint cap named for
-// the request's match key (§ the match key).
+// resolve-concurrency.sh chain), the per-model-endpoint cap named for the
+// request's match key (§ the match key), and the per-host run limit named
+// for the request's host (§ the three caps, CDT-721-C4).
 func (q *Queue) resolveCaps(req Request) (caps, error) {
 	var c caps
 	// Layer 1 of the concurrency setting: the env var the Spawn concurrency
@@ -394,11 +404,45 @@ func (q *Queue) resolveCaps(req Request) (caps, error) {
 				}
 			}
 		}
-		if c.Concurrency != 0 && c.ModelCap != 0 {
-			break // both caps resolved; later layers cannot raise them
+		// The per-host run limit (CDT-721-C4): the first layer that carries
+		// a cap for the request's host wins, local > repo > global — the
+		// model_slots precedence. The lookup is exact on the host name: a
+		// layer that names other hosts names no cap for this one.
+		if c.HostCap == 0 {
+			limits, err := hostSlots(raw, file)
+			if err != nil {
+				return caps{}, err
+			}
+			if n, ok := limits[req.Host]; ok {
+				c.HostCap = n
+			}
+		}
+		if c.Concurrency != 0 && c.ModelCap != 0 && c.HostCap != 0 {
+			break // all three caps resolved; later layers cannot raise them
+		}
+	}
+	// The shipped per-host defaults: a host no layer names falls back on
+	// the CDT-721-C4 AC1 row. An unknown host keeps the queue's unbounded
+	// convention (0).
+	if c.HostCap == 0 {
+		if n, ok := defaultHostCaps[req.Host]; ok {
+			c.HostCap = n
 		}
 	}
 	return c, nil
+}
+
+// Preflight is the pre-claim config check (CDT-721-C4): the request
+// validation and the full caps resolution of a grant, with no journal
+// touch. A caller runs it before it writes any row, so a configuration that
+// fails closed refuses the run before the journal carries it — the
+// SPEC-046 M3 refusal-order shape.
+func (q *Queue) Preflight(req Request) error {
+	if err := req.validate(); err != nil {
+		return err
+	}
+	_, err := q.resolveCaps(req)
+	return err
 }
 
 // Slots is the status-surface read (AC2): every runner in the queue, in
@@ -418,6 +462,7 @@ func (q *Queue) Slots(ctx context.Context) ([]Slot, error) {
 		out = append(out, Slot{
 			RunID: runID, Runner: runner, State: h.state,
 			Model: h.model, GrantKey: h.grantKey, ModelCap: h.modelCap,
+			Host: h.host,
 		})
 	}
 	return out, nil

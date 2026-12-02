@@ -1038,7 +1038,212 @@ the agent writes frames, never builds them.
   scope-confirm.  
   Verify: bash control-plane/test.sh
 
+### CDT-721-C1
+
+- **AC1.** A halt releases the stopped session's spawn slots. Every close
+  that stops the host process through `agent.stopQuiet` — `haltWorkflow`, the
+  handshake, premise, watchdog, banner, and shutdown legs — runs the host's
+  spawn-tripwire release after the runner process is gone: the host hook
+  `~/.claude/hooks/spawn-tripwire.sh` with the `stop` verb and the captured
+  session id as the hook's own stdin JSON (`{"sessionId": …}`, no positional
+  id). The id is the CDT-661 capture reading (`Agent.capturedID`), so a run
+  whose host never named an id releases nothing. Proof:
+  `TestStopQuietReleasesTripwireForTheHaltedSession`
+  (`control-plane/agent/agent_test.go`) names the verb, the payload, and the
+  child's death at release time.  
+  Verify: bash control-plane/test.sh
+- **AC2.** The release prunes the halted session and nothing else. The
+  ledger is the host's record: the agent calls the hook and edits no file of
+  its own, and the hook's `stop` verb drops only the rows of that session
+  id. Proof against the real host hook on a seeded ledger
+  (`SPAWN_TRIPWIRE_STATE_DIR`): the halted session's rows are gone and every
+  live session's row survives
+  (`TestTripwireReleasePrunesOnlyTheHaltedSessionRows`; skipped where the
+  host carries no hook).  
+  Verify: bash control-plane/test.sh
+- **AC3.** The release is fail-open. A missing hook, an unresolvable home,
+  an empty session id, and a failed exec are all silence: no spawn is ever
+  denied and no halt outcome changes because of the release. Proof:
+  `TestTripwireReleaseFailureLeavesTheHaltUnchanged` (the hook exits 1, the
+  run still lands `halted:workflow_halt`) and
+  `TestTripwireReleaseIsANoOpWithNoIDAndNoHook`.  
+  Verify: bash control-plane/test.sh
+- **AC4.** The proofs are in the node-agent suite: the halt that releases
+  the rows, the live rows that survive, and the fail-open pair
+  (`control-plane/agent/agent_test.go`), with the release seam injected
+  through `Agent.Tripwire` (`nil` = disabled) and the hook path through
+  `DEVTEAM_TRIPWIRE_HOOK`.  
+  Verify: bash control-plane/test.sh
+
+### CDT-721-C4
+
+- **AC1.** The per-host run limit is operator config: the Model-map layers
+  carry it as a top-level `host_run_limit` object (key: a host name, value:
+  an integer ≥ 1), read with the layer precedence local > repo > global and
+  the same fail-closed cap-parse rule as `model_slots`. Absent everywhere,
+  the shipped defaults stand: one concurrent run for `grok` and
+  `claude-code`; every other host (omp included) is unbounded until an
+  operator names a row. Proofs: `TestDefaultHostCapsNameGrokAndClaudeCode`
+  and `TestHostCapReadsTheMapLayers` (`control-plane/queue/queue_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC2.** A run over the limit stays queued in the C5 queue: the admission
+  gate refuses its grant, the run keeps its claim and start rows (a start
+  verb's journal proof is answered), spawns nothing, and reads as a
+  `waiting` slot in `queue.Slots`. It heartbeats its lease on every poll
+  tick — the takeover scan never selects a live waiter — and starts when a
+  slot frees. Proofs:
+  `TestAdmissionQueuesSecondRunAndStartsItWhenTheSlotFrees`
+  (`control-plane/agent/agent_test.go`) and
+  `TestHostCapIsPerHostAndIndependent` (`control-plane/queue/queue_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC3.** The two-run scenario is a Go test: with the shipped limit of 1
+  on `grok`, run A spawns; run B claims and stays unspawned (no runner pid,
+  no process, a waiting slot); A completes; B's wait closes granted true and
+  B spawns and completes with no pending effect. Proof:
+  `TestAdmissionQueuesSecondRunAndStartsItWhenTheSlotFrees`
+  (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC4.** A run that leaves the running set frees its host slot. The
+  supervisor releases before every terminal write — `run_completed` and
+  `run_failed` release the lease in their own transactions, and the queue
+  rows are side-effect rows, legal from running only, so the release lands
+  before them (the fold order is asserted) — and before every halt write:
+  the workflow, handshake, premise, and operator-halt legs release the slot
+  ahead of the halt row. A queued run is stoppable: its stop halts it and
+  closes its open wait pair granted false, released true. Release failures
+  are silence and change no halt outcome (the C1 fail-open precedent); a
+  stalled halt and the M8 exits write no release row and the takeover's
+  replay-grant recovers their ledger state. Proofs: the fold-order
+  assertion in `TestAdmissionQueuesSecondRunAndStartsItWhenTheSlotFrees`,
+  `TestStoppedRunningRunFreesTheHostSlot`,
+  `TestStopOfQueuedRunClosesTheWaitReleased`, and
+  `TestAdmissionReleaseFailureLeavesTheHaltUnchanged`.  
+  Verify: bash control-plane/test.sh
+- **AC5.** An invalid or absent `host_run_limit` fails safe per the queue's
+  cap-parse rule (`control-plane/queue/caps.go`): a value that is not an
+  integer ≥ 1 is an `ErrConfig` the queue fails closed on — never
+  unbounded, never a best-effort guess, and a junk value in one layer
+  refuses the read without falling through to a lower layer. The absent
+  case is the shipped default, never unbounded for a capped host.
+  `Queue.Preflight` is the pre-claim read of that rule: a refused config
+  lands no journal row. Proofs: `TestHostRunLimitFailsClosed`
+  (`control-plane/queue/queue_test.go`) and
+  `TestPreflightRefusesBeforeAnyJournalRow`
+  (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC6.** The limit is a per-host constant, shaped by nothing else: the
+  host cap keys on the host name, counts the held runners on that host, and
+  enforces independently of the node concurrency cap and the model cap —
+  the three caps bind separately and a cap on one host never binds another.
+  No per-model or per-ticket shaping rides it (CDT-629 territory). One slot
+  is one runner and the runner identity is the run id, stable across a
+  takeover re-spawn, which re-derives its held grant and records no second
+  grant row. Proofs: `TestHostCapIsPerHostAndIndependent`,
+  `TestAdmissionAdmitsASecondHostIndependently`, and
+  `TestTakeoverRespawnReDerivesTheHeldGrant`.  
+  Verify: bash control-plane/test.sh
+- **AC7.** `control-plane/VERSION` bumps with this capability: the file
+  reads `0.8.0` — a minor, the line's own precedent for a shipped feature
+  (0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.7.0). Proof: `control-plane/VERSION` with
+  the suite green.  
+  Verify: bash control-plane/test.sh
+
+### CDT-721-C5
+
+- **AC1.** The board shows a run the C4 admission gate queued on host
+  capacity as waiting for a spawn slot. The served board payload carries
+  `slot: "waiting"` and `slot_host`, and the page reads
+  "Waiting · spawn slot on \<host\>" on the badge, the inbox kind, and
+  the Queue fact (`#\<pos\> waiting · slot on \<host\>` when a queue
+  position rides; a payload with no host falls closed to "Waiting ·
+  spawn slot"). The journal state stays `running` through the wait (C4
+  AC2), so the `r.slot === "waiting"` fold in `runStateKey` outranks it:
+  a starved run never reads as plain "running". When the wait closes and
+  the slot flips to `held`, the fold falls through and the row reads
+  running again — the clearing needs no client-side timer. Proof:
+  `TestTheBoardPayloadNamesTheWaitingSpawnSlot`
+  (`control-plane/chief/board_test.go`) and
+  `TestTheBoardShowsTheWaitingForASpawnSlotState`
+  (`control-plane/cmd/chiefd/web_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC2.** The waiting state is its own state in every state table,
+  never a relabeled existing one. The `waiting` state key carries its
+  own color token `--st-waiting` (light `#A16207`, dark `#F59E0B`) read
+  through the shared `[data-state="waiting"] { --st: … }` rule,
+  distinct from `new` ("Queued", the gray `--st-new`), `claimed` and
+  `running` (the blues `--st-claimed`/`--st-running`), `stalled` (the
+  orange `--st-stalled`), `halted`, `stopped`, `failed`, and
+  `completed`. It owns a kanban column (in `KANBAN_ORDER` between
+  `claimed` and `running`, headed "Waiting", with its own empty-column
+  note) and an inbox rank (in `STATE_ORDER` between `stopped` and
+  `running`). A starved run needs nothing but time: the needs-you set
+  keeps its closed set (`halted`, `stalled`, `failed`), so `waiting`
+  never pages the operator, and the stalled fold keeps precedence by
+  fold order. Proof: the token, column, rank, and closed-set pins in
+  `TestTheBoardShowsTheWaitingForASpawnSlotState`.  
+  Verify: bash control-plane/test.sh
+- **AC3.** The payload contract is proved on the served document: with
+  a `host_run_limit` of 1 on `grok`, the limit-blocked run's
+  `GET /v1/runs` row carries `slot: "waiting"` and `slot_host: "grok"`
+  and the admitted run's row carries `slot: "held"` with no
+  `slot_host` key at all. Proof:
+  `TestTheBoardPayloadNamesTheWaitingSpawnSlot` decodes the served
+  JSON (`control-plane/chief/board_test.go`). The render leg is proved
+  headlessly on the shipped page source: the fold, the reading
+  constant, the state tables, and the token pair in both theme blocks
+  are pinned in `TestTheBoardShowsTheWaitingForASpawnSlotState`; pixel
+  contrast, hover and focus behavior, and the fold executing in a real
+  browser DOM are not browser-proved.  
+  Verify: bash control-plane/test.sh
+- **AC4.** The change is confined to the chiefd web surface and the
+  board's payload builder: `RunStatus.SlotHost` and the `slotState`
+  fold in `control-plane/chief/chief.go`, and the web assets the
+  surface serves (`control-plane/cmd/chiefd/web/app.js`,
+  `control-plane/cmd/chiefd/web/style.css`, with the proofs in
+  `control-plane/cmd/chiefd/web_test.go`). The ticket's "index.html"
+  letter is read as this web surface: the CDT-697 page keeps its state
+  vocabulary in `app.js` and `style.css`, and `index.html` is static
+  markup the board renders into, unchanged. No new endpoint, journal
+  kind, lifecycle vertex, `queue/` change, or plugin surface. Proof:
+  the C5 commit's `git show --stat` names only these files.  
+  Verify: bash control-plane/test.sh
+
 ## Notes
+
+CDT-721-C4 (chief admission) closes premise P4 (§ Overview): `queue.Queue.Grant`
+has its first production caller. The gate sits inside `agent.Supervise`
+between the run's claim and the spawn, so route starts, takeover re-spawns,
+and resumes all ride it — the one `Supervise` funnel. The caps config is
+pre-flighted before the claim row, so a fail-closed configuration refuses
+the run with no journal row (the SPEC-046 M3 refusal order). The queue's
+`waiting` slot is the waiting state: `queued` is a queue-level status on a
+live runner, not a run state (CDT-642) — no lifecycle-graph vertex and no
+new event kind. The queue's rows are side-effect rows, legal from running
+only, so admission lands after the run is running and every release rides
+ahead of the terminal or halt row it precedes. The Model map's top-level
+`host_run_limit` object rides the same SPEC-037 M22 forward-compatibility
+that `model_slots` rode, and the same reader: `queue.objectCaps` decodes both
+objects, so `model_slots` and `host_run_limit` cannot drift apart.
+
+Two contracts are named for their exact scope. The gate is a gated verb, not
+a global one: admission binds only when `agent.StartRequest.Host` is
+non-empty, because the queue caps on the host name and refuses a request
+that names none. The standalone `node-agent start` CLI verb and every
+host-less start therefore skip the gate — no preflight, no grant, no slot —
+which is fail-open on an unnamed host by design, never fail-closed: an
+operator's un-routed run is not the thing the per-host limit was drawn to
+protect. The stop contract flips for the pre-pidfile window: a stop of a run
+in the running status whose runner pid is not yet recorded no longer refuses
+with `ErrNotRunning`; it lands `halted:operator_halt` and releases the slot,
+because AC4 requires a queued run to be stoppable and the pre-pidfile window
+is exactly that shape. Steer keeps its old refusal there — a correction has
+no stdin to reach.
+
+Two behavior changes are named for the operator: with the shipped defaults a
+second Chief-routed run on the same capped host queues until the first leaves
+the running set (today both start at once), and a stop of a queued run lands
+`halted:operator_halt` — a resumed queued run re-enters the gate and
+re-queues.
 
 The CDT-690 AC3 halt leg reads the ticket ledger's last card without asking
 who wrote it, so a retry after a blocking-condition halt reads the previous
@@ -1273,6 +1478,9 @@ the ledger and writes none (docs/adr/0001 § "The narrow-interface boundary").
 
 | Date | Change |
 |------|--------|
+| 2026-12-02 | CDT-721-C5 shipped: the chief UI shows the spawn-slot wait on the run. The starved run the C4 admission gate queues on host capacity read as plain running — the journal carries its claim and start rows before the spawn — so starvation was invisible until BC6 halted. `chief.RunStatus` gains `slot_host` (the refused grant's host, set only when `slotState`'s strongest slot state is `waiting` — an admitted run carries no marker) and `slotState` returns the strongest state with that state's slot's host. The board page gains the `waiting` state key: `runStateKey` folds `r.slot === "waiting"` after the stopped and stalled folds (it outranks the journal state; on admission the slot flips to `held` and the fold falls through), one named reading `SPAWN_SLOT_WAITING` — "Waiting · spawn slot on \<host\>", host-absent falls closed — read by the card and detail badges, the inbox kind, and the Queue fact, its own amber `--st-waiting` token (light `#A16207`, dark `#F59E0B`) in both theme blocks with `[data-state="waiting"]`, its own kanban column (between `claimed` and `running`) and inbox rank (between `stopped` and `running`); the needs-you set (`halted`/`stalled`/`failed`) is unchanged — a starved run needs nothing but time. Payload proof on the served document: `TestTheBoardPayloadNamesTheWaitingSpawnSlot` (`control-plane/chief/board_test.go`); headless render proof: `TestTheBoardShowsTheWaitingForASpawnSlotState` (`control-plane/cmd/chiefd/web_test.go`) — pixel contrast, hover/focus, and the DOM fold are not browser-proved. New `### CDT-721-C5` AC1–AC4. Confined to `control-plane/chief/chief.go` and the `cmd/chiefd` web assets; the plugin version pair and `control-plane/VERSION` are untouched (C4 owns 0.8.0). |
+| 2026-12-02 | CDT-721-C4 shipped: chief admission gates run starts on the per-host run limit through the C5 queue — premise P4 closed, `queue.Queue.Grant` gains its first production caller. The gate is `agent.Supervise` between the claim and the spawn (the same funnel the takeover re-spawn and the resume ride): `Preflight` refuses a fail-closed caps config before the claim row, then `Grant` admits the run's slot (runner identity = run id, so a takeover re-spawn re-derives its held grant) and a refusal is the C5 `waiting` slot — the run keeps its claim/start rows, spawns nothing, heartbeats its lease on the 100 ms poll cadence, and starts when a slot frees. The third cap `host_run_limit` rides the Model-map layers (local > repo > global, the shared `objectCaps` reader rule — one reader decodes both `model_slots` and `host_run_limit`, so the two maps cannot drift apart — junk fails closed with `ErrConfig`, no fall-through) with shipped defaults 1 for grok and claude-code, unbounded elsewhere (omp included). Release points: before every terminal write (`run_completed`/`run_failed` release the lease, the queue rows are side-effect rows legal from running only, so release precedes them — and every halt write: workflow, handshake, premise, operator-halt) with the C1 fail-open rule; a queued run is stoppable (`halted:operator_halt`, its wait closes granted false / released true); the watchdog halt and the M8 exits recover through the takeover's replay-grant. Named behavior changes: a second Chief-routed run on a capped host queues until the first leaves the running set, and a resumed queued run re-queues at the gate. Named contract scope: the gate binds only when `agent.StartRequest.Host` is non-empty, so the standalone `node-agent start` verb and every host-less start skip it — fail-open on an unnamed host, never fail-closed — and the pre-pidfile stop of a running-status run flips from refusing `ErrNotRunning` to landing `halted:operator_halt` plus the slot release, which AC4's "a queued run is stoppable" requires (steer keeps its refusal; proof `TestStopHaltsBeforeThePidfileAndSteerRefuses`). `Admitter` is the nil-safe seam (`Agent.NewQueue`, the `Tripwire` precedent); the queue rows carry the host and `queue.Slots` shows it for CDT-721-C5. No lifecycle-graph vertex, no new event kind, no new Surface. New `### CDT-721-C4` AC1–AC7 with proofs in `control-plane/queue/queue_test.go` and `control-plane/agent/agent_test.go`. `control-plane/VERSION` `0.7.2` → `0.8.0` (AC7: a capability with an operator-visible default ships as a minor — the line's own precedent 0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.7.0); the plugin version pair is untouched. |
+| 2026-12-02 | CDT-721-C1 scoped: a halt releases the stopped session's spawn-tripwire slots. `haltWorkflow` stops the host before its subagents end, so the host's `SubagentStop` hook never fires and the ledger at `~/.grok/hooks/.spawn-count` keeps the dead session's rows until the 6 h TTL — the CDT-714 shape, where four leaked rows starved sibling runs. `agent.stopQuiet` gains the release after the child is gone, which covers every close that stops a process (the workflow, handshake, premise, watchdog, banner, and shutdown legs); the session id rides the CDT-661 capture seam and travels as the hook's own stdin JSON with the `stop` verb. The seam is `Agent.Tripwire` (`nil` = disabled, the host portability case) over `~/.claude/hooks/spawn-tripwire.sh`, overridable through `DEVTEAM_TRIPWIRE_HOOK`; every failure path is silence, so a broken release never denies a spawn and never changes a halt. The ledger stays the host's record — the agent calls the hook and edits no file of its own (docs/adr/0001 § "The narrow-interface boundary"). New `### CDT-721-C1` AC1–AC4 with proofs in `control-plane/agent/agent_test.go`. The plugin version pair and `control-plane/VERSION` are untouched at scope time. |
 | 2026-11-29 | CDT-695 scoped: corrections to a host whose steer frame names the session are addressed by the journal. `Chief.Correct` resolves a missing request `session_id` from the run's journaled `agent.session` rows through the existing `takeoverSessionID` fold (newest row wins; outcome payload first, pending intent payload after; the in-memory capture keeps first precedence) on both paths — the run in memory and the run known only from the journal after a chiefd restart — and refuses with the new sentinel `ErrNoSessionForSteer` (HTTP 409 through `statusOf`, the text naming run and host, before any journal write) when no id resolves for a host keyed off the new `SteerFrameNeedsSession` predicate on the host spec table (Grok true; Claude Code and omp false, unchanged). Explicit request overrides stay verbatim. One behavior change is named: the pre-capture window (host has printed no session id yet) now refuses with a typed 409 instead of delivering an unaddressable empty-session frame. New `### CDT-695` AC1–AC8 (AC8 [process]: live Grok proof, not CI); proofs in `control-plane/chief/steer_test.go`. The plugin version pair and `control-plane/VERSION` are untouched at scope time. |
 | 2026-11-28 | CDT-690 shipped: a Chief run closes when its workflow ends. A steerable host never exits after its turn — Grok idles in ACP stdio, omp in RPC — so a run that finished stayed `running`, and the only close for a live child was the operator's stop: `halted:operator_halt` on a successful run (the CDT-600 dogfood shape — the session printed `Orchestration complete for CDT-600` and released v2.5.2). The supervision poll tick gains the workflow's own end signals beside the CDT-671 progress reading: the plugin's banner line in the session's captured text tail completes the run with `result.signal: "banner"` and the matched line, and the ticket ledger's terminal decision-card (`decision: "halt"` with `blocking_condition` BC1..BC8) halts it. `hostadapter.Capture` decodes the session's visible text per host (the ACP `agent_message_chunk`, the omp `text_delta`, the stream-json assistant message, the raw line for a host with no framing), joins the streamed chunks, and keeps the newest 128 completed lines; the agent asks for that tail through the new `BannerSource` seam and parses no host output itself. `workflow_halt` joins the closed halt set (retry budget 0, takeover-refused, new vertex and edge in `docs/internal/control-plane/lifecycle-graph.json`). Each leg journals its row before it stops the host process and removes the run files, and neither reads a timer, a threshold, or a stall limit — the CDT-671 no-progress flag stays the only quiet-session signal. The ledger is the plugin's record: the control plane reads it and writes none (docs/adr/0001 § "The narrow-interface boundary"). New `### CDT-690` AC1–AC5 with proofs on both transports; the Overview's new closed-set rule replaces the CDT-660 line "No lifecycle-graph vertex changes", which named that fold's scope. `control-plane/VERSION` `0.5.1` → `0.5.2`; the plugin version pair is untouched. |
 | 2026-11-28 | CDT-675 shipped: `agent.runnerExit` fences a named halt. A child that exits after the stop verb's halt row is a late consequence of that stop, not an independent failure signal: with the replayed state at `journal.StatusHalted` the guard removes the run files and journals nothing, so `run_failed` (legal from a spent halt) can no longer flip a just-stopped run to failed. The fence covers every named halt — each halt path already stops its child — and it protects the stalled-halt auto-resume (`resumesHalt`) from a racing exit. New `### CDT-675` AC1–AC4; proof `TestRunnerExitAfterOperatorHaltLeavesTheHalt` (deterministic, no sleeps). The plugin version pair is untouched. |

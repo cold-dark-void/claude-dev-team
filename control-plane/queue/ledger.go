@@ -10,7 +10,7 @@ import (
 )
 
 // Slot states, the status-surface vocabulary (AC2). SlotHeld is a runner
-// that occupies its slot; SlotWaiting is a live runner both caps refused —
+// that occupies its slot; SlotWaiting is a live runner a cap refused —
 // a queue-level status, not a run state (CDT-642); SlotReleased is a runner
 // that gave its slot back.
 const (
@@ -35,6 +35,9 @@ type Slot struct {
 	// ModelCap is the per-model-endpoint cap the grant named. 0 means
 	// unbounded: no map row for the match key and no "tier-default" row.
 	ModelCap int `json:"model_cap,omitempty"`
+	// Host is the host the grant named (CDT-721-C4); the status surface
+	// shows it and CDT-721-C5 renders it.
+	Host string `json:"host,omitempty"`
 }
 
 // hold is the ledger's record of one (run, runner) pair. It is derived from
@@ -43,10 +46,12 @@ type Slot struct {
 // of the same rows.
 type hold struct {
 	state string
-	// model, grantKey, and modelCap ride the grant that set the state.
+	// model, grantKey, modelCap, and host ride the grant that set the
+	// state (host: the CDT-721-C4 per-host cap keys on it).
 	model    string
 	grantKey string
 	modelCap int
+	host     string
 	// waits and releases carry the runner's wait and release intent rows in
 	// seq order. The counts name the attempt an idempotency key belongs to;
 	// the pending wait is the open pair a later grant or release closes.
@@ -87,6 +92,7 @@ func fold(events []journal.Event) map[string]*hold {
 			h.model = gi.Model
 			h.grantKey = gi.GrantKey
 			h.modelCap = gi.ModelCap
+			h.host = gi.Host
 		case EffectWait:
 			if ef.IntentSeq == 0 {
 				// The intent row: the pending intent IS the waiting state
@@ -101,6 +107,7 @@ func fold(events []journal.Event) map[string]*hold {
 				h.state = SlotWaiting
 				h.model = wi.Model
 				h.grantKey = wi.GrantKey
+				h.host = wi.Host
 				continue
 			}
 			// The outcome row: the closed pair names the state the runner

@@ -5,7 +5,8 @@
 # and env cap BY PATTERN before any arithmetic (AC9): a malformed value exits
 # 64, names the field/variable on stderr, and appends no ledger line. Also
 # checks self-answer.md's AC9 wording (drops "never external input", states
-# the env caps are external input).
+# the env caps are external input). CDT-721-C3 extends the same family to the
+# nested budget.waited_s snapshot env AUTOPILOT_WAITED_S (a30-a35).
 #
 # AC B: self-answer.md §3f holds ONE bash fence (interface contract C5) that
 # reads the freeze via read-cards.sh, calls budget-check.sh, and calls
@@ -274,6 +275,68 @@ if [ "$G_RC" -eq 0 ] && jq -e '.budget.iteration_cap == 9 and .budget.wall_clock
   pass "a21 META set + junk AUTOPILOT_ITERATION_CAP -> rc 0, META caps win (env not re-applied)"
 else
   fail "a21 rc=$G_RC err=$G_ERR"
+fi
+
+# =============================================================================
+# AC A (CDT-721-C3) — append-card.sh: the nested budget.waited_s snapshot
+# AUTOPILOT_WAITED_S is external input, so it gets the same AC9 pattern guard
+# as the env caps: validated the moment it is read, before jq --argjson ever
+# sees it. Malformed -> 64, names the variable, appends no ledger line.
+# =============================================================================
+reset
+run_capture env AUTOPILOT_WAITED_S=abc \
+  bash "$APPEND" orchestrate CDT-A30 plan-approve proceed auto null 70 null run-1 1 10 orch "r"
+if [ "$G_RC" -eq 64 ] && error_names "AUTOPILOT_WAITED_S" && no_ledger CDT-A30; then
+  pass "a30 AUTOPILOT_WAITED_S=abc -> 64, names the variable, no ledger line"
+else
+  fail "a30 rc=$G_RC err=$G_ERR"
+fi
+
+reset
+run_capture env AUTOPILOT_WAITED_S=1234567890123456 \
+  bash "$APPEND" orchestrate CDT-A31 plan-approve proceed auto null 70 null run-1 1 10 orch "r"
+if [ "$G_RC" -eq 64 ] && error_names "AUTOPILOT_WAITED_S" && no_ledger CDT-A31; then
+  pass "a31 AUTOPILOT_WAITED_S 16-digit -> 64 (AC9: at most 15 digits, exact in jq)"
+else
+  fail "a31 rc=$G_RC err=$G_ERR"
+fi
+
+reset
+run_capture env AUTOPILOT_WAITED_S=007 \
+  bash "$APPEND" orchestrate CDT-A32 plan-approve proceed auto null 70 null run-1 1 10 orch "r"
+if [ "$G_RC" -eq 64 ] && error_names "AUTOPILOT_WAITED_S" && no_ledger CDT-A32; then
+  pass "a32 AUTOPILOT_WAITED_S=007 (leading zero) -> 64"
+else
+  fail "a32 rc=$G_RC err=$G_ERR"
+fi
+
+reset
+run_capture env AUTOPILOT_WAITED_S=-1 \
+  bash "$APPEND" orchestrate CDT-A33 plan-approve proceed auto null 70 null run-1 1 10 orch "r"
+if [ "$G_RC" -eq 64 ] && error_names "AUTOPILOT_WAITED_S" && no_ledger CDT-A33; then
+  pass "a33 AUTOPILOT_WAITED_S=-1 -> 64 (non-negative only)"
+else
+  fail "a33 rc=$G_RC err=$G_ERR"
+fi
+
+# Positive controls: 0 and a 15-digit value are legal (AC9 boundary), and the
+# card carries them verbatim (0 stays a number, not null).
+reset
+run_capture env AUTOPILOT_WAITED_S=0 \
+  bash "$APPEND" orchestrate CDT-A34 plan-approve proceed auto null 70 null run-1 1 10 orch "r"
+if [ "$G_RC" -eq 0 ] && jq -e '.budget.waited_s == 0' "$(ledger CDT-A34)" >/dev/null 2>&1; then
+  pass "a34 AUTOPILOT_WAITED_S=0 -> rc 0, budget.waited_s 0"
+else
+  fail "a34 rc=$G_RC err=$G_ERR"
+fi
+
+reset
+run_capture env AUTOPILOT_WAITED_S=999999999999999 \
+  bash "$APPEND" orchestrate CDT-A35 plan-approve proceed auto null 70 null run-1 1 10 orch "r"
+if [ "$G_RC" -eq 0 ] && jq -e '.budget.waited_s == 999999999999999' "$(ledger CDT-A35)" >/dev/null 2>&1; then
+  pass "a35 AUTOPILOT_WAITED_S 15-nines -> rc 0, budget.waited_s exact"
+else
+  fail "a35 rc=$G_RC err=$G_ERR"
 fi
 
 # =============================================================================

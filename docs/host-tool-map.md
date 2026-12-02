@@ -64,11 +64,20 @@ return, then run batch k+1.
   a spawn at 4 in flight (default cap; `SPAWN_TRIPWIRE_MAX` overrides it). It
   fails open: a broken, corrupt, or jq-less tripwire never blocks a spawn. An
   entry older than the 6h TTL is pruned on the next read, so a wedged
-  subagent self-heals and releases its slot. The plugin reads nothing from the
-  ledger — the deny reason reaches the model only, and `waves[]` stays the
-  plan-side fix. The config half runs beside it: `[subagents]` in
-  `~/.grok/config.toml` sets `max_concurrent = 3` with
-  `limit_behavior = "queue"`.
+  subagent self-heals and releases its slot. The liveness prune (CDT-721-C2)
+  runs on the same locked read: it drops a row whose parent session dir is
+  absent, or whose transcript
+  `$SPAWN_TRIPWIRE_SESSIONS_DIR/<enc-cwd>/<sessionId>/events.jsonl` (root
+  default `~/.grok/sessions`, session-dir mtime as the fallback) is quiet past
+  `SPAWN_TRIPWIRE_IDLE_SECONDS` (default 1800 s) — the cure for Chief-routed
+  sessions, which never fire `SubagentStop`. Unknown liveness keeps the row
+  (fail-keep), one probe runs per distinct `sessionId`, and the 6h TTL stays
+  the backstop. The plugin reads nothing from the ledger — the deny reason
+  reaches the model only, and `waves[]` stays the plan-side fix. The config
+  half runs beside it: `[subagents]` in `~/.grok/config.toml` sets
+  `max_concurrent = 3` with `limit_behavior = "queue"`. The floor: bash 4 or
+  later for `local -A`, and GNU `date` (`date -r <file>`) for the mtime
+  probe — this Linux host only, so a future port must re-derive it.
 - **dsh: no host-side enforcement.** dsh runs no Claude Code hooks, so the
   Grok tripwire has no dsh counterpart; `waves[]` is the only ceiling in play
   and the plan-side rule is the whole contract on this host.

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/lifecycle"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
@@ -113,6 +115,17 @@ type Agent struct {
 	// the default.
 	PremiseSessionWait time.Duration
 
+	// Tripwire releases a stopped session's in-flight subagent rows on the
+	// host's spawn-tripwire ledger (SPEC-044 CDT-721). nil means no release:
+	// a host with no hook runs unchanged.
+	Tripwire TripwireReleaser
+
+	// NewQueue builds the admission queue over the run journal (SPEC-044
+	// CDT-721-C4). nil selects queue.New — production self-wires. Tests
+	// inject a stub Admitter, or leave the real queue pointed at the
+	// fixture root the journal's EnvMROOT names.
+	NewQueue func(*journal.Engine) Admitter
+
 	// steerMu serializes the steer verb: two concurrent steers must not
 	// derive the same sequence number n.
 	steerMu sync.Mutex
@@ -139,7 +152,7 @@ func New() (*Agent, error) {
 		return nil, fmt.Errorf("%w: %q is not one of %s", ErrNoRunnerSelected,
 			cfg.Runner, strings.Join(RunnerTypeList(), ", "))
 	}
-	return &Agent{Runner: r}, nil
+	return &Agent{Runner: r, Tripwire: newBashTripwire()}, nil
 }
 
 // StartRequest is one start verb: the run to drive and the host CLI to spawn
@@ -192,6 +205,12 @@ type StartRequest struct {
 	// session is re-used by id and the caps of its own start row stand.
 	WallclockCapS int64
 	IterationCapS int64
+	// Host names the host CLI this start spawns (SPEC-044 CDT-721-C4): the
+	// key of the queue's per-host run limit. The host adapter fills it on
+	// every start and resume; a start that names no host (the standalone
+	// node-agent verb) runs ungated — the queue's Request refuses an empty
+	// host, and an unnamed host has no per-host cap to bind.
+	Host string
 }
 
 // PremiseFrame renders the work premise into one host wire frame — the
@@ -241,6 +260,65 @@ type premiseDelivery struct {
 	// string means nothing to halt for: a delivered turn, a frame with no
 	// renderer, and a write failure are all records, not this halt.
 	undelivered string
+}
+
+// Admitter is the run-queue admission seam (SPEC-044 CDT-721-C4): the
+// queue verbs one supervision drives. control-plane/queue.Queue satisfies
+// it; the seam is the Agent.Tripwire shape — injected through
+// Agent.NewQueue, nil-safe at every call.
+type Admitter interface {
+	// Preflight is the pre-claim config check: it refuses a request whose
+	// caps configuration fails closed, before any journal row lands.
+	Preflight(req queue.Request) error
+	// Grant decides one runner's slot request under the live lease.
+	Grant(ctx context.Context, owner string, token int64, req queue.Request) (bool, error)
+	// Release gives one held runner's slot back under the live lease.
+	Release(ctx context.Context, owner string, token int64, req queue.Request) error
+	// Slots is the slot ledger read. The stop verb derives its release
+	// request from the ledger's own row: Stop carries only a run id, and
+	// the queue refuses a release that names no host.
+	Slots(ctx context.Context) ([]queue.Slot, error)
+}
+
+// admission carries one supervision's slot contract (SPEC-044 CDT-721-C4):
+// the queue, the request the gate and the ledger key on, and the fencing
+// token the grant presents. A nil *admission means the start names no host
+// and no slot binds it — every method below is nil-safe.
+type admission struct {
+	adm   Admitter
+	req   queue.Request
+	token int64
+}
+
+// admits reports whether this start carries the host the queue caps on.
+func (req StartRequest) admits() bool { return req.Host != "" }
+
+// queueRequest is the admission request for one start: one slot is one
+// runner and one run has exactly one runner on its node, so the runner
+// identity is the run id — stable across a takeover re-spawn, which is what
+// the replay-grant path needs (SPEC-044 CDT-721-C4).
+func (req StartRequest) queueRequest() queue.Request {
+	return queue.Request{RunID: req.RunID, Runner: req.RunID, Model: req.Model, Host: req.Host}
+}
+
+// admitter resolves this agent's admission queue: the real queue over the
+// run journal unless a test injects one.
+func (a *Agent) admitter(eng *journal.Engine) Admitter {
+	if a.NewQueue != nil {
+		return a.NewQueue(eng)
+	}
+	return queue.New(eng)
+}
+
+// freeSlot gives the run's slot back, best-effort: a release failure never
+// changes a halt, complete, or fail outcome (the C1 fail-open rule), and a
+// lost release is recovered by the takeover's replay-grant at the run's
+// next supervision (SPEC-044 CDT-721-C4).
+func (a *Agent) freeSlot(ctx context.Context, ad *admission) {
+	if ad == nil {
+		return
+	}
+	_ = ad.adm.Release(ctx, a.owner(), ad.token, ad.req)
 }
 
 // Supervise drives one run to its end and journals every step of it
@@ -316,16 +394,36 @@ func (a *Agent) Supervise(ctx context.Context, eng *journal.Engine, req StartReq
 		return fmt.Errorf("%w: %s", ErrHaltState, st0.Name())
 	}
 
+	// The admission config is pre-flighted before any journal row (SPEC-044
+	// CDT-721-C4, the SPEC-046 M3 refusal-order shape): a host_run_limit
+	// the operator wrote wrong refuses the run here — a pure config read,
+	// no journal write — and the start verb's caller sees the error.
+	var adm Admitter
+	if req.admits() {
+		adm = a.admitter(eng)
+		if err := adm.Preflight(req.queueRequest()); err != nil {
+			return err
+		}
+	}
+
 	token, err := a.claim(ctx, m, req)
 	if err != nil {
 		return err
+	}
+
+	if orphanPID > 0 || orphanContainer != "" {
+		if err := a.killOrphan(ctx, m, token, req.RunID, orphanPID, orphanContainer); err != nil {
+			return err
+		}
 	}
 
 	// A watchdog halt names an owner that stopped proving liveness. The
 	// restarting agent is the liveness coming back, so it resumes and spends
 	// the reason's retry budget; an operator resume spends one retry of the
 	// run's current halt reason the same way (SPEC-045 M5). Every other halt
-	// belongs elsewhere.
+	// belongs elsewhere. The resume rides ahead of admission because the
+	// queue's rows are side-effect rows, legal from running only (SPEC-044
+	// CDT-721-C4).
 	if st, err := m.State(ctx); err == nil && st.Status == journal.StatusHalted &&
 		resumesHalt(st, req.OperatorResume) {
 		if err := m.Resume(ctx, a.owner(), token); err != nil {
@@ -333,8 +431,15 @@ func (a *Agent) Supervise(ctx context.Context, eng *journal.Engine, req StartReq
 		}
 	}
 
-	if orphanPID > 0 || orphanContainer != "" {
-		if err := a.killOrphan(ctx, m, token, req.RunID, orphanPID, orphanContainer); err != nil {
+	// Admission: the run holds a host slot before it spawns (SPEC-044
+	// CDT-721-C4). The claim row landed above, so a start verb's proof is
+	// answered while the run waits; the run never spawns a process over
+	// the host cap.
+	var ad *admission
+	if adm != nil {
+		ad = &admission{adm: adm, req: req.queueRequest(), token: token}
+		proceed, err := a.admit(ctx, m, ad)
+		if err != nil || !proceed {
 			return err
 		}
 	}
@@ -345,7 +450,78 @@ func (a *Agent) Supervise(ctx context.Context, eng *journal.Engine, req StartReq
 	}
 	return a.supervise(ctx, m, token, req.RunID, proc,
 		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame},
-		&handshake{frames: req.Handshake, dir: dir})
+		&handshake{frames: req.Handshake, dir: dir}, ad)
+}
+
+// admit holds the spawn until the queue grants the run's slot (SPEC-044
+// CDT-721-C4). A refused grant IS the waiting state — the queue's pending
+// slot.wait row, the C5 queue's waiting slot, not a run state (CDT-642).
+// The retry rides the supervision poll cadence and heartbeats the lease on
+// every tick, so the takeover scan never races a live waiter.
+//
+// proceed=true means the run holds its slot and the spawn follows.
+// proceed=false with a nil error is the quiet end: a cancelled ctx is the
+// M8 shutdown (the pending wait pair is the takeover's replay-grant to
+// close), and a halt that lands while the run waits (the stop verb of a
+// queued run) closes the slot and ends the supervision quietly — the verb
+// that wrote the halt owns the close. A lost lease exits with the named
+// cause.
+func (a *Agent) admit(ctx context.Context, m *run.Machine, ad *admission) (bool, error) {
+	granted, err := ad.adm.Grant(ctx, a.owner(), ad.token, ad.req)
+	if err == nil && granted {
+		return true, nil
+	}
+	if err != nil {
+		return a.admissionExit(ctx, ad, err)
+	}
+	tick := time.NewTicker(pollInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-tick.C:
+		}
+		st, err := m.State(ctx)
+		if err != nil {
+			return false, fmt.Errorf("agent: admission state: %w", err)
+		}
+		if st.IsTerminal() {
+			return false, nil
+		}
+		if st.Status == journal.StatusHalted {
+			a.freeSlot(ctx, ad)
+			return false, nil
+		}
+		if err := m.Heartbeat(ctx, a.owner(), ad.token); err != nil {
+			return false, fmt.Errorf("agent: admission heartbeat: %w", err)
+		}
+		granted, err := ad.adm.Grant(ctx, a.owner(), ad.token, ad.req)
+		if err != nil {
+			return a.admissionExit(ctx, ad, err)
+		}
+		if granted {
+			return true, nil
+		}
+	}
+}
+
+// admissionExit names why a Grant refused to answer. A terminal run and a
+// halt that moved under this supervisor end the supervision quietly (the
+// verb that wrote them owns the close, and the slot the run never got to
+// use is closed best-effort); a lost lease exits with the named cause, the
+// way the heartbeat leg does.
+func (a *Agent) admissionExit(ctx context.Context, ad *admission, err error) (bool, error) {
+	switch {
+	case errors.Is(err, journal.ErrStaleToken):
+		return false, fmt.Errorf("agent: admission lease lost: %w", err)
+	case errors.Is(err, journal.ErrTerminalState):
+		return false, nil
+	case errors.Is(err, journal.ErrTransition):
+		a.freeSlot(ctx, ad)
+		return false, nil
+	}
+	return false, fmt.Errorf("agent: admission grant: %w", err)
 }
 
 // resumesHalt is the supervision gate's one decision (SPEC-045 M5): a watchdog
@@ -528,7 +704,7 @@ func inheritedDir() string {
 // lease is lost, the handshake is proven dead (SPEC-044 CDT-679 AC3), or the
 // caller cancels the supervision context for a quiet shutdown.
 func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
-	runID string, proc Process, pd *premiseDelivery, hs *handshake) error {
+	runID string, proc Process, pd *premiseDelivery, hs *handshake, ad *admission) error {
 	st, err := m.State(ctx)
 	if err != nil {
 		_ = proc.Stop(0)
@@ -600,6 +776,11 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				a.stopQuiet(proc, 0)
 				return fmt.Errorf("agent: watchdog: %w", err)
 			} else if halted {
+				// The slot is not released here: the halt row has landed, and
+				// the queue's rows are side-effect rows, legal from running
+				// only. The stalled run's takeover re-admission re-derives
+				// the held grant (the replay-grant) and releases at its own
+				// end (SPEC-044 CDT-721-C4).
 				a.stopQuiet(proc, DefaultGrace)
 				return fmt.Errorf("agent: watchdog halted the run")
 			}
@@ -619,7 +800,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			// id that landed on this tick closes the handshake.
 			if hs.active() {
 				if cause := a.handshakeHaltCause(hs, sessionID); cause != "" {
-					return a.haltHandshake(ctx, m, token, runID, proc, cause)
+					return a.haltHandshake(ctx, m, token, runID, proc, cause, ad)
 				}
 			}
 			// The premise is the session's first turn, so it rides ahead of
@@ -637,7 +818,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				// (SPEC-044 CDT-671 AC1). The closed pair is journaled first,
 				// so the record stands under the halt.
 				if pd.undelivered != "" {
-					return a.haltPremise(ctx, m, token, runID, proc, pd.undelivered)
+					return a.haltPremise(ctx, m, token, runID, proc, pd.undelivered, ad)
 				}
 			}
 			if done, err := a.deliverSteers(ctx, m, token, runID, proc); done {
@@ -652,11 +833,11 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			// plugin's success banner closes the run and the terminal
 			// decision-card names the halt. A steerable host stays alive after
 			// its turn on both transports, so its exit is never the signal.
-			if done, err := a.workflowEnd(ctx, m, token, runID, proc); done {
+			if done, err := a.workflowEnd(ctx, m, token, runID, proc, ad); done {
 				return err
 			}
 		case exitErr := <-proc.Done():
-			return a.runnerExit(ctx, m, token, runID, proc, exitErr, hs)
+			return a.runnerExit(ctx, m, token, runID, proc, exitErr, hs, ad)
 		}
 	}
 }
@@ -911,8 +1092,11 @@ func (a *Agent) handshakeHaltCause(hs *handshake, sessionID string) string {
 // on. The machine call presents the live lease token, so a supervisor whose
 // lease moved writes nothing and leaves the run to its real owner.
 func (a *Agent) haltHandshake(ctx context.Context, m *run.Machine, token int64,
-	runID string, proc Process, cause string) error {
+	runID string, proc Process, cause string, ad *admission) error {
 	a.stopQuiet(proc, DefaultGrace)
+	// The slot goes back before the halt row: the queue's rows are
+	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4).
+	a.freeSlot(ctx, ad)
 	if err := m.Halt(ctx, a.owner(), token, run.ReasonHandshakeFailed, cause); err != nil {
 		return fmt.Errorf("%w: %s (halt refused: %w)", ErrHandshakeFailed, cause, err)
 	}
@@ -928,8 +1112,11 @@ func (a *Agent) haltHandshake(ctx context.Context, m *run.Machine, token int64,
 // presents the live lease token, so a supervisor whose lease moved writes
 // nothing and leaves the run to its real owner.
 func (a *Agent) haltPremise(ctx context.Context, m *run.Machine, token int64,
-	runID string, proc Process, cause string) error {
+	runID string, proc Process, cause string, ad *admission) error {
 	a.stopQuiet(proc, DefaultGrace)
+	// The slot goes back before the halt row: the queue's rows are
+	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4).
+	a.freeSlot(ctx, ad)
 	if err := m.Halt(ctx, a.owner(), token, run.ReasonPremiseUndelivered, cause); err != nil {
 		return fmt.Errorf("%w: %s (halt refused: %w)", ErrPremiseUndelivered, cause, err)
 	}
@@ -974,7 +1161,7 @@ func completionBanner(tail []string) (string, bool) {
 // that arrives after a halt never completes the run, and run_completed is not
 // even a legal event from a halt. Nothing here runs on a claimed run.
 func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
-	runID string, proc Process) (bool, error) {
+	runID string, proc Process, ad *admission) (bool, error) {
 	st, err := m.State(ctx)
 	if err != nil {
 		// A replay failure is not a new failure mode for the run: the next tick
@@ -989,13 +1176,17 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	// scoped to this attempt: a card the previous attempt wrote halts nothing
 	// (SPEC-044 CDT-719 AC1).
 	if bc, ok := terminalHaltCard(st.Ticket, st.AttemptTS); ok {
-		return true, a.haltWorkflow(ctx, m, token, runID, proc, st.Ticket, bc)
+		return true, a.haltWorkflow(ctx, m, token, runID, proc, st.Ticket, bc, ad)
 	}
 	line, ok := completionBanner(a.capturedTail())
 	if !ok {
 		return false, nil
 	}
 	result := map[string]any{"exit_code": 0, "signal": "banner", "matched": line}
+	// The slot goes back before the completion: m.Complete releases the
+	// lease in the same transaction, and a Release after it would fail the
+	// fencing check (SPEC-044 CDT-721-C4).
+	a.freeSlot(ctx, ad)
 	if err := m.Complete(ctx, a.owner(), token, result, nil); err != nil {
 		// The refusal says the state moved under this supervisor — the stop
 		// verb closed the run, a halt landed, the lease moved. Nothing is
@@ -1022,9 +1213,12 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 // process. That is the deliberate divergence from haltPremise's stop-then-halt
 // order, which stops first because its record was already closed.
 func (a *Agent) haltWorkflow(ctx context.Context, m *run.Machine, token int64,
-	runID string, proc Process, ticket, bc string) error {
+	runID string, proc Process, ticket, bc string, ad *admission) error {
 	cause := fmt.Sprintf("the last autopilot card of ticket %s is a halt: bc=%s "+
 		"(terminal autopilot card)", ticket, bc)
+	// The slot goes back before the halt row: the queue's rows are
+	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4).
+	a.freeSlot(ctx, ad)
 	if err := m.Halt(ctx, a.owner(), token, run.ReasonWorkflowHalt, cause); err != nil {
 		return fmt.Errorf("%w: %s (halt refused: %w)", ErrWorkflowHalt, cause, err)
 	}
@@ -1183,7 +1377,7 @@ func blockingConditionLabel(raw json.RawMessage) (string, bool) {
 // own reading, not the loop's tick snapshot — an exit that races the tick must
 // not label a run whose capture already holds the id.
 func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
-	runID string, proc Process, exitErr error, hs *handshake) error {
+	runID string, proc Process, exitErr error, hs *handshake, ad *admission) error {
 	// A stop in flight owns the close (the stop verb journals the outcome and
 	// the halt); a completion in flight means the run is already closed; and a
 	// named halt is the close the stop verb already made — halted:<reason> is
@@ -1203,8 +1397,12 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 	if hs.active() && a.capturedID() == "" {
 		cause := fmt.Sprintf("the %s child exited (code %d) before its session/new "+
 			"response named a session id", a.Runner.Name(), code)
-		return a.haltHandshake(ctx, m, token, runID, proc, cause)
+		return a.haltHandshake(ctx, m, token, runID, proc, cause, ad)
 	}
+	// The slot goes back before the terminal write: Complete and Fail
+	// release the lease in their transactions, and a Release after them
+	// would fail the fencing check (SPEC-044 CDT-721-C4).
+	a.freeSlot(ctx, ad)
 	if code == 0 {
 		err := m.Complete(ctx, a.owner(), token, map[string]any{"exit_code": 0}, nil)
 		removeRunFiles(runID)
@@ -1217,8 +1415,92 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 
 // stopQuiet stops a child and reports nothing: the exit that follows carries
 // the reason.
+//
+// The child is gone when proc.Stop returns, so this is where a halted session's
+// host tripwire slots are released: the host's own SubagentStop hook never
+// fires for a session the agent stops under it (SPEC-044 CDT-721 AC1).
 func (a *Agent) stopQuiet(proc Process, grace time.Duration) {
 	_ = proc.Stop(grace)
+	if a.Tripwire != nil {
+		a.Tripwire.Release(a.capturedID())
+	}
+}
+
+// TripwireReleaser is the host spawn-tripwire seam (SPEC-044 CDT-721): the
+// release of one session's in-flight subagent rows. The real implementation is
+// the host's own hook (~/.claude/hooks/spawn-tripwire.sh, SPEC-013 CDT-607);
+// the ledger is the host's record and the agent never edits it directly.
+type TripwireReleaser interface {
+	// Release drops the rows of one session id. An empty id releases nothing,
+	// and a release that cannot run is recorded and never returned: the
+	// halt's outcome never depends on it (AC3).
+	Release(sessionID string)
+}
+
+// EnvTripwireHook overrides the host hook path, the per-invocation override
+// beside DEVTEAM_RUNNER.
+const EnvTripwireHook = "DEVTEAM_TRIPWIRE_HOOK"
+
+// tripwireHookRelPath is the host hook under the agent's own home.
+const tripwireHookRelPath = ".claude/hooks/spawn-tripwire.sh"
+
+// tripwireReleaseWait bounds one release: the hook takes its own lock with a
+// bounded wait, so a host that cannot answer the release never holds a halt.
+const tripwireReleaseWait = 5 * time.Second
+
+// bashTripwire is the seam over the host's spawn-tripwire hook. The script is
+// exec'd as argv with its `stop` verb, and the session id travels as the
+// hook's own stdin JSON — the hook reads no positional id.
+type bashTripwire struct{}
+
+// newBashTripwire returns the host seam.
+func newBashTripwire() TripwireReleaser { return bashTripwire{} }
+
+// Release runs `spawn-tripwire.sh stop` for one session. Fail-open on every
+// path: no id, no hook on this host (host portability), and a failed exec are
+// all silence, because a broken release must never deny a later spawn or
+// change a halt.
+func (bashTripwire) Release(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	script, err := tripwireHookPath()
+	if err != nil || script == "" {
+		return
+	}
+	payload, err := json.Marshal(map[string]string{"sessionId": sessionID})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "agent: tripwire release: %v\n", err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), tripwireReleaseWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", script, "stop")
+	cmd.Stdin = bytes.NewReader(payload)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "agent: tripwire release for %s: %v: %s\n",
+			sessionID, err, strings.TrimSpace(string(out)))
+	}
+}
+
+// tripwireHookPath resolves the host hook: DEVTEAM_TRIPWIRE_HOOK first, else
+// the home path. It answers "" when no hook exists, which is the no-op.
+func tripwireHookPath() (string, error) {
+	if p := strings.TrimSpace(os.Getenv(EnvTripwireHook)); p != "" {
+		return tripwireHookFile(p)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return tripwireHookFile(filepath.Join(home, filepath.FromSlash(tripwireHookRelPath)))
+}
+
+func tripwireHookFile(path string) (string, error) {
+	if _, err := os.Stat(path); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // deliverPremise delivers the work premise as the session's first turn
@@ -1467,6 +1749,32 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 	return false, nil
 }
 
+// stopAdmission rebuilds the release contract for the stop verb (SPEC-044
+// CDT-721-C4): the queue refuses a release that names no host, and Stop
+// carries only a run id, so the host and model ride the ledger's own row —
+// the release names what the grant recorded. nil means the ledger carries
+// nothing to release (the start named no host, or the run never reached
+// the gate).
+func (a *Agent) stopAdmission(ctx context.Context, eng *journal.Engine, st *journal.State) *admission {
+	adm := a.admitter(eng)
+	slots, err := adm.Slots(ctx)
+	if err != nil {
+		return nil
+	}
+	for _, s := range slots {
+		if s.RunID != st.RunID || s.Runner != st.RunID || s.State == queue.SlotReleased || s.Host == "" {
+			continue
+		}
+		model := s.Model
+		if model == "" {
+			model = st.Model
+		}
+		return &admission{adm: adm, token: st.Token,
+			req: queue.Request{RunID: st.RunID, Runner: st.RunID, Model: model, Host: s.Host}}
+	}
+	return nil
+}
+
 // Stop stops a run: the intent row first, then SIGTERM, then SIGKILL after
 // the grace, then the outcome row and the named halt operator_halt. It is the
 // only producer of halted:operator_halt (SPEC-044 M8). It usually runs in a
@@ -1493,11 +1801,16 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 	if err != nil {
 		return err
 	}
+	// The release the C5 ledger is owed (SPEC-044 CDT-721-C4): Stop carries
+	// only a run id, so the release request is the ledger's own row — host
+	// and model as the grant recorded them.
+	ad := a.stopAdmission(ctx, eng, st)
 	if st.Status == journal.StatusClaimed {
 		if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
 			"stopped by the operator before the run recorded a runner"); err != nil {
 			return err
 		}
+		a.freeSlot(ctx, ad) // no slot row lands on a claimed run; nil-safe
 		removeRunFiles(runID)
 		return nil
 	}
@@ -1509,10 +1822,19 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		return recErr
 	}
 	if rec.RunnerPID <= 0 {
-		// The run is running but the supervisor has not recorded the runner
-		// yet (the window between m.Start and the pidfile write): nothing is
-		// signalled, and nothing that implies a signal is journaled.
-		return fmt.Errorf("%w: %s has no recorded runner pid yet", ErrNotRunning, runID)
+		// Running with no recorded runner: the admission queue's shape
+		// (SPEC-044 CDT-721-C4) and the old pre-pidfile window. A queued
+		// run is stoppable: nothing is signalled and nothing that implies
+		// a signal is journaled — the named halt alone, the claimed run's
+		// shape — and its open slot wait closes with it (the release
+		// precedes the halt row, which leaves running).
+		a.freeSlot(ctx, ad)
+		if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
+			"stopped by the operator before the run recorded a runner"); err != nil {
+			return err
+		}
+		removeRunFiles(runID)
+		return nil
 	}
 	stopIntent := map[string]any{"grace_s": int64(grace / time.Second), "pid": rec.RunnerPID}
 	var stop func() error
@@ -1552,6 +1874,9 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 	if _, err := m.Outcome(ctx, st.Owner, st.Token, seq, EffectStop, outcome); err != nil {
 		return err
 	}
+	// The slot goes back before the halt row: the queue's rows are
+	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4).
+	a.freeSlot(ctx, ad)
 	if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
 		fmt.Sprintf("stopped by the operator (pid %d)", rec.RunnerPID)); err != nil {
 		return err

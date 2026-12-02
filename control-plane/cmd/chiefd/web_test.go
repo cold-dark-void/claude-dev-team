@@ -107,7 +107,7 @@ func TestTheBoardGroupsRunsByTicketWithAttempts(t *testing.T) {
 
 	// One status color per state, defined once and read by the board, the
 	// tally, and the detail badge through the --st token.
-	for _, state := range []string{"claimed", "running", "halted", "completed", "failed"} {
+	for _, state := range []string{"claimed", "running", "halted", "completed", "failed", "waiting"} {
 		pattern := `\[data-state="` + state + `"\] \{ --st: var\(--st-` + state + `\); \}`
 		if !regexp.MustCompile(pattern).MatchString(css) {
 			t.Errorf("style.css defines no status color for the %q state", state)
@@ -878,8 +878,10 @@ func TestANeedsYouRunNeverShowsPlainRunning(t *testing.T) {
 	// The fold reads the checks row, never a client-side guess.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function isStalled\(r\) \{.*stateKey\(r\.state\) !== "running".*checksById.*c\.stalled.*c\.no_progress`))
+	// The C5 fold lands last: needs-you keeps precedence over the
+	// spawn-slot wait by this fold order.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function runStateKey\(r\) \{.*isStoppedByYou\(r\).*return isStalled\(r\) \? "stalled" : stateKey\(r\.state\);`))
+		`(?s)function runStateKey\(r\) \{.*isStoppedByYou\(r\).*isStalled\(r\).*return stateKey\(r\.state\);`))
 
 	// The stalled state ranks with the needs-you states, right below halted.
 	mustMatch(t, "app.js", js, regexp.MustCompile(`STATE_ORDER = \["halted", "stalled",`))
@@ -5020,4 +5022,84 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 			t.Errorf("the 390 px block lacks %s", want)
 		}
 	}
+}
+
+// --- SPEC-044 CDT-721-C5: the spawn-slot wait is its own board state ---
+
+// AC1/AC2/AC3 (the render leg, proved headlessly): the page folds the
+// payload's waiting marker (slot "waiting" + slot_host) into its own
+// "waiting" state — its own color token in both themes, its own kanban
+// column, and its own inbox reading "Waiting · spawn slot on <host>" —
+// and the state never enters the needs-you set. The payload legs are
+// proved in chief/board_test.go
+// (TestTheBoardPayloadNamesTheWaitingSpawnSlot). Headlessly verifiable
+// here: the shipped source vocabulary (the CDT-697 evidence shape). NOT
+// verifiable without a browser: pixel contrast, hover/focus behavior, and
+// the fold executing in a real DOM.
+func TestTheBoardShowsTheWaitingForASpawnSlotState(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	// The fold: a run whose payload says slot "waiting" is the waiting
+	// state. It rides after the stopped and stalled folds and outranks
+	// the journal state, which calls the run running while it waits
+	// (C4 AC2), so a limit-blocked run never reads as plain "running".
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function runStateKey\(r\) \{.*isStoppedByYou\(r\).*isStalled\(r\).*r\.slot === "waiting".*return "waiting";.*return stateKey\(r\.state\);`))
+
+	// The inbox order: waiting ranks below the runs you stopped and
+	// above the live runs.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`const STATE_ORDER = \["halted", "stalled", "failed", "stopped", "waiting", "running",`))
+
+	// The kanban: its own column, its own word, and its own calm note.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`const KANBAN_ORDER = \["new", "claimed", "waiting",`))
+	rules := kanbanRulesFor(t, js)
+	if rules.headers["waiting"] != "Waiting" {
+		t.Errorf("the waiting column is headed %q, want the board's own word %q",
+			rules.headers["waiting"], "Waiting")
+	}
+	if rules.notes["waiting"] == "" {
+		t.Error("the empty waiting column ships no note of its own")
+	}
+	if rules.boardWords["waiting"] != "Waiting" {
+		t.Errorf("STATE_WORDS spells the waiting state %q, want %q",
+			rules.boardWords["waiting"], "Waiting")
+	}
+
+	// The AC1 reading, one named const, host-absent falls closed to the
+	// host-less form (the page's no-guess rule).
+	if got := jsStringConst(t, js, `const SPAWN_SLOT_WAITING = "([^"]+)"`); got != "Waiting · spawn slot" {
+		t.Errorf("the spawn-slot reading is %q, want %q", got, "Waiting · spawn slot")
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		"r\\.slot_host \\? `\\$\\{SPAWN_SLOT_WAITING\\} on \\$\\{r\\.slot_host\\}` : SPAWN_SLOT_WAITING"))
+
+	// The same sentence is read by the card badge, the inbox kind, and the
+	// run card's Queue fact.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function badgeText\(r\) \{.*r\.slot === "waiting".*spawnSlotReading\(r\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function inboxKind\(r\) \{.*k === "waiting".*return spawnSlotReading\(r\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		"(?s)queue_position.*`#\\$\\{r\\.queue_position\\} waiting · slot on \\$\\{r\\.slot_host\\}`"))
+
+	// AC2: a starved run needs nothing but time — the needs-you set keeps
+	// its closed set, so waiting never pages the operator.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\["halted", "stalled", "failed"\]\.includes\(runStateKey\(r\)\)`))
+
+	// AC2: one color of its own in both themes — amber, distinct from the
+	// stalled orange (#C2410C / #F2B866), the queued gray, and the running
+	// blue — read through the shared --st token.
+	for _, want := range []struct{ block, name string }{
+		{":root", "light"}, {"body.dark", "dark"}} {
+		block := cssBlock(t, css, want.block)
+		if !strings.Contains(block, "--st-waiting:") {
+			t.Errorf("style.css %s carries no --st-waiting token", want.name)
+		}
+	}
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`\[data-state="waiting"\] \{ --st: var\(--st-waiting\); \}`))
 }

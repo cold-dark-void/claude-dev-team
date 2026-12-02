@@ -196,12 +196,31 @@ function isStoppedByYou(r) {
     && !!r.halt && r.halt.reason === OPERATOR_HALT;
 }
 
-// runStateKey is the board's reading of one run: the stalled fold and the
-// operator-halt fold applied. A run the operator stopped is its own state for
-// the board — it waits on no one.
+// runStateKey is the board's reading of one run: the stalled fold, the
+// operator-halt fold, and the spawn-slot-wait fold applied. A run the
+// operator stopped is its own state for the board — it waits on no one.
+// The waiting fold (CDT-721-C5) rides last: a run the admission gate
+// queued on host capacity carries the payload's slot "waiting" marker,
+// which outranks the journal state — the journal keeps calling the run
+// running until it spawns (C4 AC2), so a starved run never reads as plain
+// "running". A waiter heartbeats its lease, so the stalled fold cannot
+// claim it, and needs-you keeps precedence by this fold order.
 function runStateKey(r) {
   if (isStoppedByYou(r)) return "stopped";
-  return isStalled(r) ? "stalled" : stateKey(r.state);
+  if (isStalled(r)) return "stalled";
+  if (r.slot === "waiting") return "waiting";
+  return stateKey(r.state);
+}
+
+// SPAWN_SLOT_WAITING is the CDT-721-C5 AC1 reading: a run the admission
+// gate queued on host capacity waits for a spawn slot, and the payload's
+// slot_host names the host it would spawn on. A payload with no host
+// falls closed to the host-less reading — the page names the absence and
+// never guesses.
+const SPAWN_SLOT_WAITING = "Waiting · spawn slot";
+
+function spawnSlotReading(r) {
+  return r.slot_host ? `${SPAWN_SLOT_WAITING} on ${r.slot_host}` : SPAWN_SLOT_WAITING;
 }
 
 const TERMINAL_STATES = ["completed", "failed"];
@@ -223,9 +242,10 @@ let checksById = new Map();
 
 // The inbox order (CDT-698-C2 AC1): the runs that wait on a decision lead,
 // the runs the operator stopped follow as plain rows, the live and finished
-// ones fall below them.
-const STATE_ORDER = ["halted", "stalled", "failed", "stopped",
-  "running", "claimed", "new", "completed"];
+// ones fall below them. The spawn-slot wait (CDT-721-C5) sits below the
+// rows you stopped and above the live ones: it waits on time, not you.
+const STATE_ORDER = ["halted", "stalled", "failed", "stopped", "waiting", "running",
+  "claimed", "new", "completed"];
 
 // stateRank is the board's one urgency rank: the position in STATE_ORDER, and
 // a state the order does not name ranks last.
@@ -350,7 +370,7 @@ function runCard(r) {
   pair(meta, "Phase", r.phase);
   pair(meta, "Halt", r.halt ? r.halt.reason : "");
   pair(meta, "Retry budget", r.halt ? `${r.halt.retry_remaining}/${r.halt.retry_budget}` : "");
-  pair(meta, "Queue", r.queue_position ? `#${r.queue_position} waiting` : r.slot);
+  pair(meta, "Queue", queueFact(r));
   pair(meta, "Node", r.owner);
   pair(meta, "Runner", r.runner_type);
   pair(meta, "Workflow", r.workflow);
@@ -361,10 +381,21 @@ function runCard(r) {
 }
 
 // badgeText is AC5's reading: a stalled run's badge never reads as the
-// bare journal state.
+// bare journal state, and a run waiting for a spawn slot wears the C5
+// reading, not the bare journal state (CDT-721-C5 AC1).
 function badgeText(r) {
   if (isStalled(r)) return `${r.state} · stalled (needs you)`;
+  if (r.slot === "waiting") return spawnSlotReading(r);
   return r.state || "new";
+}
+
+// queueFact is the run's Queue fact: the waiting runner's position, and
+// when the payload names the refused grant's host, the fact names the
+// spawn slot it waits on (CDT-721-C5); otherwise the slot state stands.
+function queueFact(r) {
+  if (!r.queue_position) return r.slot;
+  return r.slot_host ? `#${r.queue_position} waiting · slot on ${r.slot_host}`
+    : `#${r.queue_position} waiting`;
 }
 
 function renderTally(rows) {
@@ -422,6 +453,7 @@ function inboxKind(r) {
   if (k === "failed") return "Failed";
   if (k === "running") return "Running";
   if (k === "claimed") return "Claimed";
+  if (k === "waiting") return spawnSlotReading(r);
   if (k === "new") return r.queue_position ? `Queued #${r.queue_position}` : "New";
   return r.state || "new";
 }
@@ -996,7 +1028,7 @@ function renderSummary(rows) {
 // column is a word the operator reads and never a journal token.
 const STATE_WORDS = {
   running: "Running", claimed: "Claimed", new: "Queued",
-  completed: "Completed", failed: "Failed",
+  completed: "Completed", failed: "Failed", waiting: "Waiting",
 };
 const BOARD_STATE_FALLBACK = "the journal names no state for this run";
 const BOARD_NO_HOST = "no host named";
@@ -1154,14 +1186,14 @@ function hideBoardRefusal() {
 // that need you, Done — with the states the artboard's four columns group
 // opened out into the shipped state model, and the run you stopped set apart
 // from the ones that need you.
-const KANBAN_ORDER = ["new", "claimed", "running", "stalled", "halted",
-  "failed", "stopped", "completed"];
+const KANBAN_ORDER = ["new", "claimed", "waiting", "running", "stalled",
+  "halted", "failed", "stopped", "completed"];
 
 // KANBAN_WORDS heads each column in plain words: the artboard's word where it
 // names the column ("Queued", "Needs you", "Done") and the board's word
 // (STATE_WORDS) for the states it leaves out.
 const KANBAN_WORDS = {
-  new: "Queued", claimed: "Claimed", running: "Running",
+  new: "Queued", claimed: "Claimed", waiting: "Waiting", running: "Running",
   stalled: "Stalled", halted: "Needs you", failed: "Failed",
   stopped: "Stopped", completed: "Done",
 };
@@ -1171,6 +1203,7 @@ const KANBAN_WORDS = {
 const KANBAN_EMPTY = {
   new: "No run waits in the queue.",
   claimed: "No runner has taken a run.",
+  waiting: "No run waits for a spawn slot.",
   running: "No session is live.",
   stalled: "No session has gone quiet.",
   halted: "Nothing needs a decision from you.",
@@ -1636,7 +1669,7 @@ function renderDetail(d) {
   pair(fields, "Workflow", d.workflow);
   pair(fields, "Halt", d.halt ? `${d.halt.reason} — retry ${d.halt.retry_remaining}/${d.halt.retry_budget}` : "");
   pair(fields, "Node", d.owner);
-  pair(fields, "Queue", d.queue_position ? `#${d.queue_position} waiting` : d.slot);
+  pair(fields, "Queue", queueFact(d));
   pair(fields, "Runner", d.runner_type);
   // The budget caps in effect (SPEC-046 M9). The composed command the run
   // carries is its premise, printed under its own heading above.

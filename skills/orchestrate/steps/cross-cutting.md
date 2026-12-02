@@ -49,6 +49,86 @@ call first (the same call the recipe already makes at write time, step (b)).
 
 ---
 
+## Spawn slot wait under autopilot (SPEC-033 M9a / CDT-721-C3)
+
+When `AUTOPILOT_ON` and a spawn is **denied by the host** — the spawn tripwire, a
+concurrency cap, or slot exhaustion — the run is blocked on a **Spawn slot**, not
+on a human. That wait is the machine-pause sibling of the approval wait above, so
+it uses the same exclusion: it MUST NOT count toward BC6 (SPEC-033 M9a "Spawn slot
+wait"). `skills/autopilot/SKILL.md` carries the rule; the field set is below.
+
+- **Before the wait:** run the same `budget-check.sh` call the gate recipe already
+  makes at write time. On an **already breached** budget, write the BC6 halt card
+  instead — `decision=halt`, `blocking_condition=6`, a `rationale` that names the
+  breach — and end the run: the orchestrator **does not bracket** the wait, and
+  runs no re-mint fence. A breached budget is a hard stop, not a pause.
+- **At the denial:** bracket the wait — `bash "$SW" begin "<ISSUE-ID>" "$RUN_ID"`,
+  where `$SW` is `skills/autopilot/slot-wait.sh` resolved through
+  `plugin-dir.sh`. `begin` is idempotent over a retry loop: re-entering it on every
+  retry keeps the earliest stamp. It writes **no decision card** — a slot wait is a
+  queue, not an M8 halt — and MUST NOT reach `backoff-state.sh`, so a queued run is
+  never reported as an open blocker.
+- **After the retry spawns:** run the re-mint fence below. Carry the
+  `AUTOPILOT_WAITED_S` it prints into the next `append-card.sh` call as the
+  process-local snapshot (never exported); that lands as `budget.waited_s`, the
+  additive-nullable M13 key (M13 owns the schema — cite it). `RUN_ID` stays the one
+  minted at Step 0. State lives at `$MROOT/.claude/autopilot/<ISSUE-ID>.wait.json`
+  — git-ignored local state like the back-off timer file, not a decision record.
+- **Fail direction:** every state-file failure (unwritable directory, corrupt or
+  missing file, run-id mismatch, clock skew) prints `WAIT_DELTA=0` — the wait
+  counts. A lost bracket over-charges toward a false BC6 halt; it can never
+  under-charge a runaway.
+
+### Re-mint after a spawn slot wait
+
+Run this fence after every spawn retry that follows a denial, before the next
+`budget-check.sh` call or gate card. `RUN_ID` is unchanged — only
+`RUN_START_EPOCH` moves, by the seconds the bracket measured (the SPEC-033 M9a
+synthetic-epoch rule).
+
+```bash template
+# Slot-wait re-mint (SPEC-033 M9a / CDT-721-C3). Carries the excluded slot-wait
+# seconds out of the bracket state file and into the run's synthetic epoch.
+# lint-ok: C3 — marketplace */ for-loop + -f guarded (SPEC-021 Q2 residual, CDT-82 PDH)
+PDH=$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )
+SW=$(bash "$PDH/skills/plugin-dir.sh" file skills/autopilot/slot-wait.sh)
+if [ -z "$SW" ]; then
+  echo "slot-wait re-mint: cannot resolve skills/autopilot/slot-wait.sh via plugin-dir.sh" >&2
+  exit 1
+fi
+: "${RUN_ID:?slot-wait re-mint: RUN_ID must be carried forward from Step 0}"
+: "${RUN_START_EPOCH:?slot-wait re-mint: RUN_START_EPOCH must be carried forward from Step 0}"
+SW_OUT=$(bash "$SW" end "<ISSUE-ID>" "$RUN_ID")
+SW_RC=$?
+if [ "$SW_RC" -ne 0 ]; then
+  echo "slot-wait re-mint: slot-wait.sh end failed (rc=$SW_RC): $SW_OUT" >&2
+  exit 1
+fi
+WAIT_DELTA=$(printf '%s\n' "$SW_OUT" | sed -n 's/^WAIT_DELTA=//p' | tail -n1)
+AUTOPILOT_WAITED_S=$(printf '%s\n' "$SW_OUT" | sed -n 's/^WAITED_S=//p' | tail -n1)
+case "$WAIT_DELTA" in
+  ''|*[!0-9]*)
+    echo "slot-wait re-mint: slot-wait.sh end printed a non-integer WAIT_DELTA: '$SW_OUT'" >&2
+    exit 1
+    ;;
+esac
+case "$AUTOPILOT_WAITED_S" in
+  ''|*[!0-9]*)
+    echo "slot-wait re-mint: slot-wait.sh end printed a non-integer WAITED_S: '$SW_OUT'" >&2
+    exit 1
+    ;;
+esac
+RUN_START_EPOCH=$(( RUN_START_EPOCH + WAIT_DELTA ))   # M9a synthetic epoch; RUN_ID unchanged
+echo "RUN_START_EPOCH=$RUN_START_EPOCH"
+echo "AUTOPILOT_WAITED_S=$AUTOPILOT_WAITED_S"   # process-local snapshot for the next append-card.sh call — never exported
+```
+
+`WAIT_DELTA=0` is a normal outcome, not an error: it is what the CLI prints when
+the bracket was lost (no open wait, a foreign `run_id`, a corrupt file). The run
+then keeps its BC6 charge for that window — the fail-closed direction above.
+
+---
+
 ## Passive notifications (CDV-210)
 
 Tiered, fail-open progress visibility for long `/orchestrate` runs. **Never block**
@@ -79,7 +159,7 @@ milestones. Resolve via plugin-dir (fresh shell each fence):
 
 ```bash
 # lint-ok: C3 — marketplace */ for-loop + -f guarded (SPEC-021 Q2 residual, CDT-82 PDH)
-PDH=$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )
+PDH="${PDH:-$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )}"
 printf 'PDH=%s\n' "$PDH" >&2
 NOTIFY=$(bash "$PDH/skills/plugin-dir.sh" file skills/notify/webhook.sh)
 # Optional context (omit empty):

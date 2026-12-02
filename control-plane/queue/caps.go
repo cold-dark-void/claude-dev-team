@@ -31,9 +31,9 @@ func MatchKey(model string) string {
 	return model
 }
 
-// caps is a resolved cap pair: the node concurrency setting and the
-// per-model-endpoint cap for one match key. Both are enforced
-// independently (AC2).
+// caps is a resolved cap triple: the node concurrency setting, the
+// per-model-endpoint cap for one match key, and the per-host run limit for
+// one host. All three are enforced independently (AC2).
 type caps struct {
 	// Concurrency is the node's Spawn concurrency cap (CDT-573). 0 means
 	// unbounded.
@@ -42,7 +42,18 @@ type caps struct {
 	// match key. 0 means unbounded: no map row for the match key and no
 	// "tier-default" row.
 	ModelCap int
+	// HostCap is the per-host run ceiling the Model map names for the
+	// request's host (CDT-721-C4). 0 means unbounded: no map row for the
+	// host and no shipped default for it.
+	HostCap int
 }
+
+// defaultHostCaps are the shipped per-host ceilings, applied when no
+// Model-map layer names the host (CDT-721-C4 AC1): one concurrent run for
+// grok and claude-code, the two hosts whose sessions starve siblings inside
+// them. omp and every other host stay unbounded until an operator names a
+// row — the deliberate reading of "default 1 for grok and claude-code".
+var defaultHostCaps = map[string]int{"grok": 1, "claude-code": 1}
 
 // parseCap is the one cap reader: a positive decimal integer with no sign,
 // spaces, or leading zeros. resolve-concurrency.sh applies the same rule to
@@ -77,50 +88,67 @@ func concurrencyFromDoc(doc map[string]json.RawMessage, file string) (int, error
 	return n, nil
 }
 
-// modelSlots decodes the top-level "model_slots" object of one Model-map
-// layer. It accepts the same value shapes resolve-model.sh's
-// concurrency_from_layer accepts for the concurrency key: a JSON integer >= 1
-// is a cap; JSON null, an empty string, or an absent key means the layer
-// names no cap. Any other value is a fail-closed configuration error
-// (SPEC-037 M33), reported with the file it came from.
+// objectCaps decodes the top-level object named by key of one Model-map
+// layer — the one cap-object reader the per-model-endpoint and per-host
+// maps share. It accepts the same value shapes resolve-model.sh's
+// concurrency_from_layer accepts for the concurrency key: a JSON integer
+// >= 1 is a cap; JSON null, an empty string, or an absent key means the
+// layer names no cap; an empty key inside the object is refused. Any other
+// value is a fail-closed configuration error (SPEC-037 M33), reported with
+// the key and the file it came from.
 //
-// Unknown top-level keys are ignored, the SPEC-037 M22 reader rule — the
-// same forward-compatibility that lets a pre-CDT-573 reader ignore
-// "concurrency" lets a pre-CDT-649 reader ignore "model_slots".
-func modelSlots(raw []byte, file string) (map[string]int, error) {
+// A layer that is not a JSON object is skipped whole (SPEC-037 M32):
+// resolve-model.sh does the same for its layers. Unknown top-level keys are
+// ignored, the SPEC-037 M22 reader rule — the same forward-compatibility
+// that lets a pre-CDT-573 reader ignore "concurrency" lets a pre-CDT-649
+// reader ignore "model_slots".
+func objectCaps(raw []byte, file, key string) (map[string]int, error) {
 	if len(strings.TrimSpace(string(raw))) == 0 {
 		return nil, nil
 	}
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		// A layer that is not a JSON object is skipped whole (SPEC-037 M32):
-		// resolve-model.sh does the same for its layers.
 		return nil, nil
 	}
-	rawSlots, ok := doc["model_slots"]
+	rawObj, ok := doc[key]
 	if !ok {
 		return nil, nil
 	}
-	if strings.TrimSpace(string(rawSlots)) == "null" {
+	if strings.TrimSpace(string(rawObj)) == "null" {
 		return nil, nil
 	}
-	var slots map[string]json.RawMessage
-	if err := json.Unmarshal(rawSlots, &slots); err != nil {
-		return nil, fmt.Errorf("%w: model_slots in %s is not an object of integer caps", ErrConfig, file)
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(rawObj, &obj); err != nil {
+		return nil, fmt.Errorf("%w: %s in %s is not an object of integer caps", ErrConfig, key, file)
 	}
-	out := make(map[string]int, len(slots))
-	for k, rawVal := range slots {
+	out := make(map[string]int, len(obj))
+	for k, rawVal := range obj {
 		if k == "" {
-			return nil, fmt.Errorf("%w: model_slots in %s carries an empty key", ErrConfig, file)
+			return nil, fmt.Errorf("%w: %s in %s carries an empty key", ErrConfig, key, file)
 		}
 		if strings.TrimSpace(string(rawVal)) == "null" || strings.TrimSpace(string(rawVal)) == `""` {
 			continue
 		}
 		var n int
 		if err := json.Unmarshal(rawVal, &n); err != nil || n < 1 {
-			return nil, fmt.Errorf("%w: model_slots.%s in %s is not an integer >= 1", ErrConfig, k, file)
+			return nil, fmt.Errorf("%w: %s.%s in %s is not an integer >= 1", ErrConfig, key, k, file)
 		}
 		out[k] = n
 	}
 	return out, nil
+}
+
+// modelSlots decodes the top-level "model_slots" object of one Model-map
+// layer: the per-model-endpoint caps, keyed by match key. The reader rule
+// is objectCaps.
+func modelSlots(raw []byte, file string) (map[string]int, error) {
+	return objectCaps(raw, file, "model_slots")
+}
+
+// hostSlots decodes the top-level "host_run_limit" object of one Model-map
+// layer (CDT-721-C4): the per-host run ceilings, keyed by host name. The
+// reader rule is objectCaps. The host string is opaque here: the
+// known-hosts validation lives at the adapter/chief layer.
+func hostSlots(raw []byte, file string) (map[string]int, error) {
+	return objectCaps(raw, file, "host_run_limit")
 }

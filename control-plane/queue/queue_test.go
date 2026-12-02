@@ -59,8 +59,16 @@ func claim(t *testing.T, eng *journal.Engine, runID string) int64 {
 	return token
 }
 
+// request is a plain request on a host the shipped defaults never name, so
+// the host cap stays unbounded in the tests that do not write one.
 func request(runID, runner, model string) Request {
-	return Request{RunID: runID, Runner: runner, Model: model}
+	return Request{RunID: runID, Runner: runner, Model: model, Host: "testhost"}
+}
+
+// hostRequest is a request on a named host — the shape the node agent's
+// admission gate presents (CDT-721-C4).
+func hostRequest(runID, model, host string) Request {
+	return Request{RunID: runID, Runner: runID, Model: model, Host: host}
 }
 
 // stateOf is the status-surface state of one runner.
@@ -610,9 +618,10 @@ func TestRequestValidation(t *testing.T) {
 		name string
 		req  Request
 	}{
-		{"no run id", Request{Runner: "a", Model: "sonnet"}},
-		{"no runner", Request{RunID: "R1", Model: "sonnet"}},
-		{"no model", Request{RunID: "R1", Runner: "a"}},
+		{"no run id", Request{Runner: "a", Model: "sonnet", Host: "grok"}},
+		{"no runner", Request{RunID: "R1", Model: "sonnet", Host: "grok"}},
+		{"no model", Request{RunID: "R1", Runner: "a", Host: "grok"}},
+		{"no host", Request{RunID: "R1", Runner: "a", Model: "sonnet"}},
 	}
 	for _, c := range cases {
 		if _, err := q.Grant(ctx, "runner-a", token, c.req); !errors.Is(err, ErrInvalid) {
@@ -640,6 +649,221 @@ func TestStaleTokenIsRefused(t *testing.T) {
 	if len(events) != 2 { // the claim and the start rows only
 		t.Fatalf("%d events after a stale grant, want 2 (the claim and the start)", len(events))
 	}
+}
+
+// AC1 (CDT-721-C4): the shipped per-host defaults name one run for grok
+// and claude-code; an unnamed host stays unbounded, the queue's standing
+// convention.
+func TestDefaultHostCapsNameGrokAndClaudeCode(t *testing.T) {
+	q, _, _ := newTestQueue(t)
+	for _, c := range []struct {
+		host string
+		want int
+	}{
+		{"grok", 1},
+		{"claude-code", 1},
+		{"omp", 0},
+		{"mini-swe", 0},
+	} {
+		caps, err := q.resolveCaps(hostRequest("R1", "sonnet", c.host))
+		if err != nil {
+			t.Fatalf("resolveCaps %s: %v", c.host, err)
+		}
+		if caps.HostCap != c.want {
+			t.Fatalf("host cap for %s = %d, want %d", c.host, caps.HostCap, c.want)
+		}
+	}
+}
+
+// AC1 (CDT-721-C4): a host_run_limit row resolves with the Model-map
+// precedence (local > repo, first hit per host wins) and outranks the
+// shipped default; a host no layer names keeps the default.
+func TestHostCapReadsTheMapLayers(t *testing.T) {
+	q, _, root := newTestQueue(t)
+	writeMap(t, root, ".claude/dev-team/models.local.json",
+		`{"version":1,"host_run_limit":{"grok":3}}`)
+	writeMap(t, root, ".claude/dev-team/models.json",
+		`{"version":1,"host_run_limit":{"grok":7,"claude-code":2}}`)
+	cases := []struct {
+		host string
+		want int
+	}{
+		{"grok", 3},        // local beats repo and the default
+		{"claude-code", 2}, // first layer naming it is the repo row
+		{"omp", 0},         // named nowhere: unnamed hosts stay unbounded
+	}
+	for _, c := range cases {
+		caps, err := q.resolveCaps(hostRequest("R1", "sonnet", c.host))
+		if err != nil {
+			t.Fatalf("resolveCaps %s: %v", c.host, err)
+		}
+		if caps.HostCap != c.want {
+			t.Fatalf("host cap for %s = %d, want %d", c.host, caps.HostCap, c.want)
+		}
+	}
+	// A layer that names other hosts is not a layer for this host: the
+	// default stands, the model_slots first-hit-per-key rule.
+	q2, _, root2 := newTestQueue(t)
+	writeMap(t, root2, ".claude/dev-team/models.local.json",
+		`{"version":1,"host_run_limit":{"claude-code":5}}`)
+	caps, err := q2.resolveCaps(hostRequest("R1", "sonnet", "grok"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if caps.HostCap != 1 {
+		t.Fatalf("host cap for grok = %d, want the shipped default 1", caps.HostCap)
+	}
+}
+
+// AC5 (CDT-721-C4): a host_run_limit that is not a positive integer fails
+// closed with ErrConfig — the cap-parse rule, never a best-effort guess.
+// A junk value in one layer does not fall through to a lower layer.
+// Preflight is the pre-claim read: it refuses with the same error and
+// touches no journal.
+func TestHostRunLimitFailsClosed(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"zero cap", `{"version":1,"host_run_limit":{"grok":0}}`},
+		{"string cap", `{"version":1,"host_run_limit":{"grok":"2"}}`},
+		{"negative cap", `{"version":1,"host_run_limit":{"grok":-1}}`},
+		{"empty key", `{"version":1,"host_run_limit":{"":2}}`},
+		{"not an object", `{"version":1,"host_run_limit":2}`},
+	}
+	for _, c := range cases {
+		q, _, root := newTestQueue(t)
+		writeMap(t, root, ".claude/dev-team/models.local.json", c.body)
+		if _, err := q.resolveCaps(hostRequest("R1", "sonnet", "grok")); !errors.Is(err, ErrConfig) {
+			t.Fatalf("%s: resolveCaps err = %v, want ErrConfig", c.name, err)
+		}
+		if err := q.Preflight(hostRequest("R1", "sonnet", "grok")); !errors.Is(err, ErrConfig) {
+			t.Fatalf("%s: Preflight err = %v, want ErrConfig", c.name, err)
+		}
+	}
+	// No fall-through: the junk local layer refuses the whole read, the
+	// valid repo row never stands in.
+	q, _, root := newTestQueue(t)
+	writeMap(t, root, ".claude/dev-team/models.local.json",
+		`{"version":1,"host_run_limit":{"grok":"2"}}`)
+	writeMap(t, root, ".claude/dev-team/models.json",
+		`{"version":1,"host_run_limit":{"grok":2}}`)
+	if _, err := q.resolveCaps(hostRequest("R1", "sonnet", "grok")); !errors.Is(err, ErrConfig) {
+		t.Fatalf("junk local layer: err = %v, want ErrConfig (no fall-through)", err)
+	}
+}
+
+// Preflight answers nil for a config that resolves, and ErrInvalid for a
+// request the verbs would refuse. A null cap value names no cap (the
+// modelSlots skip rule) and leaves the shipped default standing.
+func TestPreflightAdmitsValidConfig(t *testing.T) {
+	q, _, root := newTestQueue(t)
+	if err := q.Preflight(hostRequest("R1", "sonnet", "grok")); err != nil {
+		t.Fatalf("Preflight with no layers: %v", err)
+	}
+	writeMap(t, root, ".claude/dev-team/models.local.json",
+		`{"version":1,"host_run_limit":{"grok":null}}`)
+	caps, err := q.resolveCaps(hostRequest("R1", "sonnet", "grok"))
+	if err != nil {
+		t.Fatalf("null cap value: %v", err)
+	}
+	if caps.HostCap != 1 {
+		t.Fatalf("host cap after a null row = %d, want the shipped default 1", caps.HostCap)
+	}
+	if err := q.Preflight(Request{RunID: "R1", Runner: "a", Model: "sonnet"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("Preflight without a host: err = %v, want ErrInvalid", err)
+	}
+}
+
+// AC2/AC6 (CDT-721-C4): the host cap refuses on its own (the node cap and
+// the model cap stay unbounded), does not leak across hosts, closes the
+// refused runner's wait on the later granted attempt (the wait-close rule),
+// and a release frees exactly its own host's count.
+func TestHostCapIsPerHostAndIndependent(t *testing.T) {
+	q, eng, root := newTestQueue(t)
+	ctx := context.Background()
+	writeMap(t, root, ".claude/dev-team/models.local.json",
+		`{"version":1,"host_run_limit":{"grok":1}}`)
+	claim(t, eng, "R1")
+	claim(t, eng, "R2")
+	claim(t, eng, "R3")
+
+	// The first grok runner is admitted; the second trips the host cap
+	// alone — nothing else on this node caps it.
+	r1 := request("R1", "a", "sonnet")
+	r1.Host = "grok"
+	if granted, err := q.Grant(ctx, "runner-a", tokenOf(t, eng, "R1"), r1); err != nil || !granted {
+		t.Fatalf("Grant R1/a: granted=%v err=%v, want granted", granted, err)
+	}
+	r2 := request("R2", "b", "sonnet")
+	r2.Host = "grok"
+	if granted, err := q.Grant(ctx, "runner-a", tokenOf(t, eng, "R2"), r2); err != nil || granted {
+		t.Fatalf("Grant R2/b: granted=%v err=%v, want refused by the host cap", granted, err)
+	}
+	if got := stateOf(t, q, "R2", "b"); got != SlotWaiting {
+		t.Fatalf("runner b state = %q, want waiting", got)
+	}
+
+	// The host cap does not leak: a claude-code runner takes its own
+	// host's first slot while the grok slot is held.
+	c := request("R2", "c", "sonnet")
+	c.Host = "claude-code"
+	if granted, err := q.Grant(ctx, "runner-a", tokenOf(t, eng, "R2"), c); err != nil || !granted {
+		t.Fatalf("Grant R2/c (claude-code): granted=%v err=%v, want granted", granted, err)
+	}
+
+	// The grok release frees the grok count: b's next grant is admitted
+	// and closes its own wait pair (granted true, no pending effect).
+	if err := q.Release(ctx, "runner-a", tokenOf(t, eng, "R1"), r1); err != nil {
+		t.Fatalf("Release R1/a: %v", err)
+	}
+	if granted, err := q.Grant(ctx, "runner-a", tokenOf(t, eng, "R2"), r2); err != nil || !granted {
+		t.Fatalf("Grant R2/b after the release: granted=%v err=%v, want granted", granted, err)
+	}
+	st, err := eng.RunState(ctx, "R2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending := st.PendingEffects(); len(pending) != 0 {
+		t.Fatalf("pending effects on R2 after the grant: %+v, want none", pending)
+	}
+
+	// The release frees exactly one host's count: b's release reopens the
+	// grok slot for R3, and the claude-code row keeps its slot.
+	if err := q.Release(ctx, "runner-a", tokenOf(t, eng, "R2"), r2); err != nil {
+		t.Fatalf("Release R2/b: %v", err)
+	}
+	r3 := request("R3", "d", "sonnet")
+	r3.Host = "grok"
+	if granted, err := q.Grant(ctx, "runner-a", tokenOf(t, eng, "R3"), r3); err != nil || !granted {
+		t.Fatalf("Grant R3/d after b's release: granted=%v err=%v, want granted", granted, err)
+	}
+	if got := stateOf(t, q, "R2", "c"); got != SlotHeld {
+		t.Fatalf("claude-code runner c state = %q, want held", got)
+	}
+
+	// The status surface carries the host (CDT-721-C5 renders it).
+	slots, err := q.Slots(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range slots {
+		if s.RunID == "R1" {
+			if s.Host != "grok" {
+				t.Fatalf("R1 slot = %+v, want host grok", s)
+			}
+		}
+	}
+}
+
+// tokenOf reads the live lease token of one run.
+func tokenOf(t *testing.T, eng *journal.Engine, runID string) int64 {
+	t.Helper()
+	st, err := eng.RunState(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Token
 }
 
 // jsonUnmarshal decodes a journal payload in the tests.

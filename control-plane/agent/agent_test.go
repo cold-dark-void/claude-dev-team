@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
@@ -730,12 +731,14 @@ func TestSuperviseTakeoverKillsTheLiveOrphan(t *testing.T) {
 	}
 }
 
-// AC: the window between the run's start and the pidfile write is
-// fail-closed. Stop and steer refuse a running run with no recorded runner
-// pid (typed error, nothing journaled that implies a signal was sent), and
-// FindProcess refuses pid 0 outright — a signal(0) there would reach this
-// agent's own process group.
-func TestStopAndSteerRefuseBeforeThePidfile(t *testing.T) {
+// AC: the window between the run's start and the pidfile write is the
+// admission queue's shape (SPEC-044 CDT-721-C4). Stop halts a running run
+// that has no recorded runner pid — halted:operator_halt plus the slot
+// release, and nothing journaled that implies a signal was sent — because a
+// queued run is stoppable (AC4). Steer keeps refusing with ErrNotRunning: a
+// correction has no stdin to reach. FindProcess refuses pid 0 outright — a
+// signal(0) there would reach this agent's own process group.
+func TestStopHaltsBeforeThePidfileAndSteerRefuses(t *testing.T) {
 	eng := newEngine(t)
 	runID := "CDT-644"
 	ctx := context.Background()
@@ -752,15 +755,22 @@ func TestStopAndSteerRefuseBeforeThePidfile(t *testing.T) {
 	}
 
 	a := nativeAgent()
-	if err := a.Stop(ctx, eng, runID, time.Second); !errors.Is(err, ErrNotRunning) {
-		t.Fatalf("stop in the pre-pidfile window err = %v, want ErrNotRunning", err)
+	// CDT-721-C4: the pre-pidfile window is the admission queue's shape,
+	// and a queued run is stoppable — the named halt alone, nothing that
+	// implies a signal is journaled. Steer stays refused: a correction has
+	// no stdin to reach.
+	if err := a.Stop(ctx, eng, runID, time.Second); err != nil {
+		t.Fatalf("stop in the pre-pidfile window err = %v, want the named halt", err)
+	}
+	if got := state(t, eng, runID).Name(); got != "halted:operator_halt" {
+		t.Fatalf("state after the pre-pidfile stop = %s, want halted:operator_halt", got)
 	}
 	if err := a.Steer(ctx, eng, runID, "no pid yet"); !errors.Is(err, ErrNotRunning) {
 		t.Fatalf("steer in the pre-pidfile window err = %v, want ErrNotRunning", err)
 	}
 
-	// No signal side effect: not one side_effect row exists, and no pidfile
-	// was created by the refused verbs.
+	// No signal side effect: not one side_effect row exists (no grant was
+	// open, so the stop's release is a no-op), and no pidfile was created.
 	rows, err := eng.Events(ctx, runID)
 	if err != nil {
 		t.Fatal(err)
@@ -2150,7 +2160,7 @@ func TestRunnerExitAfterOperatorHaltLeavesTheHalt(t *testing.T) {
 	}
 	exitErr := proc.Wait()
 
-	if err := a.runnerExit(ctx, m, token, runID, proc, exitErr, &handshake{}); err != nil {
+	if err := a.runnerExit(ctx, m, token, runID, proc, exitErr, &handshake{}, nil); err != nil {
 		t.Fatalf("runnerExit: %v", err)
 	}
 	if got := state(t, eng, runID).Name(); got != "halted:operator_halt" {
@@ -2802,7 +2812,7 @@ func TestWorkflowEndWritesNothingToAHaltedRun(t *testing.T) {
 	defer func() { _ = proc.Stop(0) }()
 
 	for i := 0; i < 3; i++ {
-		done, err := a.workflowEnd(ctx, m, token, runID, proc)
+		done, err := a.workflowEnd(ctx, m, token, runID, proc, nil)
 		if done || err != nil {
 			t.Fatalf("workflowEnd tick %d = (%v, %v), want (false, nil)", i+1, done, err)
 		}
@@ -2973,4 +2983,724 @@ func TestCompletionBannerNamesOnlyALineThatOpensWithIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// childPIDEnv names the file the CDT-721 fixtures' host child writes its own
+// pid to, so the fake host hook can report whether that child is gone at the
+// moment the release runs.
+const childPIDEnv = "DEVTEAM_TEST_CHILD_PIDFILE"
+
+// fakeTripwireHook is the release builder for a marker hook: the script it
+// writes appends the argv it received, its stdin, and whether the recorded
+// child pid is alive, then exits with code.
+func fakeTripwireHook(code int) func(dir, marker, childPID string) string {
+	return func(_, marker, childPID string) string {
+		path := filepath.Join(filepath.Dir(marker), "spawn-tripwire.sh")
+		script := "#!/usr/bin/env bash\n" +
+			"{\n" +
+			"  printf 'argv=%s\\n' \"$*\"\n" +
+			"  printf 'stdin=%s\\n' \"$(cat)\"\n" +
+			"  pid=$(cat '" + childPID + "' 2>/dev/null || true)\n" +
+			"  if [ -n \"$pid\" ] && kill -0 \"$pid\" 2>/dev/null; then\n" +
+			"    printf 'child=alive\\n'\n" +
+			"  else\n" +
+			"    printf 'child=gone\\n'\n" +
+			"  fi\n" +
+			"} >> '" + marker + "'\n" +
+			"exit " + strconv.Itoa(code) + "\n"
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			panic(err)
+		}
+		return path
+	}
+}
+
+// readLines is a file's non-empty lines, and false when the file is absent —
+// the trail of a release that ran, or never ran.
+func readLines(t *testing.T, path string) ([]string, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false
+		}
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, line := range strings.Split(strings.TrimRight(string(raw), "\n"), "\n") {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines, true
+}
+
+// markerValue reads one "key=value" line of the release marker.
+func markerValue(t *testing.T, lines []string, key string) string {
+	t.Helper()
+	for _, line := range lines {
+		if rest, found := strings.CutPrefix(line, key+"="); found {
+			return rest
+		}
+	}
+	t.Fatalf("marker carries no %s= line: %q", key, lines)
+	return ""
+}
+
+// haltingTripwireRun drives the CDT-690 AC3 halt leg on a host child that
+// records its own pid, with a capture naming sessionID — the id the tripwire
+// release reads. hook builds the release script the agent carries; nil keeps
+// the EnvTripwireHook the caller set, for a run against the host's real hook.
+// It returns the marker lines a fake hook wrote, and whether it wrote any.
+func haltingTripwireRun(t *testing.T, eng *journal.Engine, runID, sessionID string,
+	hook func(dir, marker, childPID string) string) ([]string, bool) {
+	t.Helper()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "calls")
+	childPID := filepath.Join(dir, "child.pid")
+	if hook != nil {
+		t.Setenv(EnvTripwireHook, hook(dir, marker, childPID))
+	}
+	t.Setenv(childPIDEnv, childPID)
+
+	ticket := "CDT-644" // startReq's ticket
+	writeCards(t, ticket,
+		cardLine(t, ticket, "proceed", "null", 92),
+		cardLineTS(t, ticket, "halt", "7", 70, currentAttemptTS()))
+
+	cap := &idTailCapture{tailCapture: &tailCapture{decode: acpChunkText}, id: sessionID}
+	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}, Tripwire: newBashTripwire()}
+	err := a.Supervise(context.Background(), eng,
+		startReq(runID, "echo $$ > '"+childPID+"'; "+frameScript(
+			grokACPFrame("The ship gate is blocked at the confidence floor.\n"))))
+	if !errors.Is(err, ErrWorkflowHalt) {
+		t.Fatalf("supervise err = %v, want ErrWorkflowHalt", err)
+	}
+	return readLines(t, marker)
+}
+
+// idTailCapture is the halt test's stdout sink: the session-text tail the
+// banner and card legs read, beside the session id the CDT-661 seam reports —
+// the id the tripwire release names.
+type idTailCapture struct {
+	mu sync.Mutex
+	*tailCapture
+	id string
+}
+
+func (c *idTailCapture) Write(p []byte) (int, error) { return c.tailCapture.Write(p) }
+
+func (c *idTailCapture) SessionID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.id
+}
+
+// AC1: the halt of a run releases the host tripwire slots of the session it
+// stopped. The hook gets its plugin verb (`stop`), the session id travels as
+// the hook's own stdin JSON, and the release lands after the child is gone.
+func TestStopQuietReleasesTripwireForTheHaltedSession(t *testing.T) {
+	eng := newEngine(t)
+	lines, ok := haltingTripwireRun(t, eng, "CDT-721", "sess-721-halted", fakeTripwireHook(0))
+	if !ok {
+		t.Fatal("the host hook ran never: the halt released no tripwire slots")
+	}
+
+	if got := markerValue(t, lines, "argv"); got != "stop" {
+		t.Errorf("hook argv = %q, want the stop verb", got)
+	}
+	if got, want := markerValue(t, lines, "stdin"), `{"sessionId":"sess-721-halted"}`; got != want {
+		t.Errorf("hook stdin = %s, want %s", got, want)
+	}
+	if got := markerValue(t, lines, "child"); got != "gone" {
+		t.Errorf("the host child reads %s at release time, want gone — the "+
+			"release rides after the runner process is gone", got)
+	}
+	if st := state(t, eng, "CDT-721"); st.Name() != "halted:workflow_halt" {
+		t.Errorf("state = %s, want halted:workflow_halt", st.Name())
+	}
+}
+
+// AC2: against the host's real hook, the release prunes the halted session's
+// ledger rows and leaves every live session's rows alone.
+func TestTripwireReleasePrunesOnlyTheHaltedSessionRows(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skipf("no home to resolve the host hook: %v", err)
+	}
+	hook := filepath.Join(home, ".claude", "hooks", "spawn-tripwire.sh")
+	if _, err := os.Stat(hook); err != nil {
+		t.Skipf("the host carries no spawn-tripwire hook: %v", err)
+	}
+
+	eng := newEngine(t)
+	stateDir := t.TempDir()
+	t.Setenv("SPAWN_TRIPWIRE_STATE_DIR", stateDir)
+
+	const halted, live = "sess-721-halted", "sess-721-live"
+	// The host's liveness probe reads the parent session's transcript root by
+	// mtime (SPEC-013 CDT-721-C2): the live session has a fresh transcript,
+	// the halted host has none.
+	sessions := filepath.Join(t.TempDir(), "enc-cwd")
+	if err := os.MkdirAll(filepath.Join(sessions, live), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessions, live, "events.jsonl"),
+		[]byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SPAWN_TRIPWIRE_SESSIONS_DIR", filepath.Dir(sessions))
+
+	epoch := time.Now().Unix()
+	ledger := filepath.Join(stateDir, ".spawn-count")
+	seed := fmt.Sprintf("%d|%s|ic4\n%d|%s|qa\n%d|%s|ic5\n",
+		epoch-30, halted, epoch-20, halted, epoch-10, live)
+	if err := os.WriteFile(ledger, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(EnvTripwireHook, hook)
+	haltingTripwireRun(t, eng, "CDT-721", halted, nil)
+
+	lines, _ := readLines(t, ledger)
+	for _, line := range lines {
+		if strings.Contains(line, "|"+halted+"|") {
+			t.Errorf("the halted session's row survived the release: %s", line)
+		}
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], "|"+live+"|") {
+		t.Errorf("ledger after the release = %q, want the live session's row alone", lines)
+	}
+}
+
+// AC3: a release that fails is nothing to the run. The hook exits 1, and the
+// halt lands exactly as it does on a healthy hook.
+func TestTripwireReleaseFailureLeavesTheHaltUnchanged(t *testing.T) {
+	eng := newEngine(t)
+	if _, ok := haltingTripwireRun(t, eng, "CDT-721", "sess-721-hook-fails",
+		fakeTripwireHook(1)); !ok {
+		t.Fatal("the failing host hook ran never: the halt released no tripwire slots")
+	}
+
+	if st := state(t, eng, "CDT-721"); st.Name() != "halted:workflow_halt" {
+		t.Errorf("state = %s, want halted:workflow_halt", st.Name())
+	}
+	assertRunFilesGone(t, "CDT-721")
+}
+
+// AC3: the release is a no-op where there is nothing to release — no id, and
+// no hook on this host — and it never raises.
+func TestTripwireReleaseIsANoOpWithNoIDAndNoHook(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "calls")
+	hook := fakeTripwireHook(0)(dir, marker, filepath.Join(dir, "child.pid"))
+
+	for _, tc := range []struct{ name, env, id string }{
+		{"no session id", hook, ""},
+		{"no hook on this host", filepath.Join(dir, "absent.sh"), "sess-721"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(EnvTripwireHook, tc.env)
+			newBashTripwire().Release(tc.id)
+			if _, ok := readLines(t, marker); ok {
+				t.Error("the host hook ran, want a no-op")
+			}
+		})
+	}
+}
+
+// --- CDT-721-C4: admission gates run starts on the per-host run limit ---
+
+// admissionHost is the host the admission tests run on: the shipped default
+// caps it at one concurrent run with no Model-map layer written (AC1).
+const admissionHost = "grok"
+
+// admissionQueue opens the real queue over the test journal — the same
+// queue the agent self-wires through journal.MROOT, which newEngine points
+// at the fixture root.
+func admissionQueue(t *testing.T, eng *journal.Engine) *queue.Queue {
+	t.Helper()
+	return queue.New(eng)
+}
+
+// slotStateOf is the C5 ledger state of one run's runner (the runner
+// identity is the run id, CDT-721-C4).
+func slotStateOf(t *testing.T, q *queue.Queue, runID string) string {
+	t.Helper()
+	slots, err := q.Slots(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range slots {
+		if s.RunID == runID && s.Runner == runID {
+			return s.State
+		}
+	}
+	return ""
+}
+
+// waitsFor polls a condition on the test's own cadence.
+func waitsFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if cond() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// fileGone reports whether a path does not exist.
+func fileGone(path string) bool {
+	_, err := os.Stat(path)
+	return os.IsNotExist(err)
+}
+
+// fileExists reports whether a path exists.
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// unspawned reports whether the run has no recorded runner pid: the queued
+// shape (the run is running and its process was never started).
+func unspawned(t *testing.T, runID string) bool {
+	t.Helper()
+	rec, err := readPIDFile(runID)
+	return err == nil && rec.RunnerPID <= 0
+}
+
+// effectIntentSeq is the journal seq of one effect's intent row, 0 when the
+// run carries none.
+func effectIntentSeq(t *testing.T, eng *journal.Engine, runID, effect string) int64 {
+	t.Helper()
+	rows, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seq int64
+	for _, r := range rows {
+		if r.Kind != journal.KindSideEffect {
+			continue
+		}
+		var ef journal.Effect
+		if json.Unmarshal(r.Payload, &ef) != nil || ef.Effect != effect || ef.IntentSeq != 0 {
+			continue
+		}
+		seq = r.Seq
+	}
+	return seq
+}
+
+// kindSeq is the journal seq of one row kind, 0 when the run carries none.
+func kindSeq(t *testing.T, eng *journal.Engine, runID string, kind journal.Kind) int64 {
+	t.Helper()
+	rows, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seq int64
+	for _, r := range rows {
+		if r.Kind == kind {
+			seq = r.Seq
+		}
+	}
+	return seq
+}
+
+// AC2/AC3/AC4: two runs, one host, limit 1. The first spawns; the second
+// claims, stays unspawned, and shows a waiting slot in the C5 ledger; the
+// first completes (its slot release lands before the run_completed row),
+// and the second is granted and spawns. The completed run's host slot is
+// freed by the completion (AC4).
+func TestAdmissionQueuesSecondRunAndStartsItWhenTheSlotFrees(t *testing.T) {
+	eng := newEngine(t)
+	t.Setenv("HOME", t.TempDir()) // no global layer: the shipped default stands
+	dir := t.TempDir()
+	aDone := filepath.Join(dir, "a-done")
+	bSpawn := filepath.Join(dir, "b-spawn")
+	q := admissionQueue(t, eng)
+
+	a := nativeAgent()
+	reqA := startReq("ADMIT-A", "sh")
+	reqA.Host = admissionHost
+	reqA.Args = []string{"-c", fmt.Sprintf("while [ ! -f '%s' ]; do sleep 0.05; done", aDone)}
+	doneA := supervise(t, a, eng, reqA)
+	waitRunner(t, eng, "ADMIT-A")
+
+	reqB := startReq("ADMIT-B", "sh")
+	reqB.Host = admissionHost
+	reqB.Args = []string{"-c", fmt.Sprintf("touch '%s'", bSpawn)}
+	doneB := supervise(t, a, eng, reqB)
+
+	// The second run claims (the route's proof row lands) and waits
+	// unspawned behind the host cap: a waiting slot, no process.
+	waitsFor(t, "ADMIT-B's waiting slot", func() bool {
+		return slotStateOf(t, q, "ADMIT-B") == queue.SlotWaiting
+	})
+	if st := state(t, eng, "ADMIT-B"); st.Status != journal.StatusRunning {
+		t.Fatalf("queued run status = %s, want running (the claim+start rows precede admission)", st.Name())
+	}
+	if !unspawned(t, "ADMIT-B") {
+		t.Fatal("queued run recorded a runner pid: it spawned over the cap")
+	}
+	if fileExists(bSpawn) {
+		t.Fatal("queued run's process started: the host cap did not bind")
+	}
+	if slotStateOf(t, q, "ADMIT-A") != queue.SlotHeld {
+		t.Fatalf("ADMIT-A slot = %q, want held", slotStateOf(t, q, "ADMIT-A"))
+	}
+	// The waiter keeps its lease warm: heartbeats land on the poll ticks,
+	// so the takeover scan never selects a live waiter.
+	waitsFor(t, "a heartbeat on the waiting run", func() bool {
+		return rowsByKind(t, eng, "ADMIT-B", journal.KindHeartbeat) >= 1
+	})
+
+	// The completed run frees its host slot: the release row lands before
+	// run_completed (the fencing rule — Complete releases the lease).
+	if err := os.WriteFile(aDone, []byte("done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitsFor(t, "ADMIT-A's completion", func() bool {
+		return state(t, eng, "ADMIT-A").IsTerminal()
+	})
+	relSeq, doneSeq := effectIntentSeq(t, eng, "ADMIT-A", "slot.release"),
+		kindSeq(t, eng, "ADMIT-A", journal.KindRunCompleted)
+	if relSeq == 0 || doneSeq == 0 || relSeq >= doneSeq {
+		t.Fatalf("fold order: slot.release seq=%d run_completed seq=%d, want release before completion",
+			relSeq, doneSeq)
+	}
+	if slotStateOf(t, q, "ADMIT-A") != queue.SlotReleased {
+		t.Fatalf("ADMIT-A slot = %q, want released", slotStateOf(t, q, "ADMIT-A"))
+	}
+
+	// The freed slot starts the queued run: its wait closes granted true,
+	// it spawns, and it completes.
+	waitsFor(t, "ADMIT-B's spawn", func() bool { return fileExists(bSpawn) })
+	if err := <-doneB; err != nil {
+		t.Fatalf("ADMIT-B supervise: %v", err)
+	}
+	if err := <-doneA; err != nil {
+		t.Fatalf("ADMIT-A supervise: %v", err)
+	}
+	waitsFor(t, "ADMIT-B's completion", func() bool {
+		return state(t, eng, "ADMIT-B").IsTerminal()
+	})
+	if slotStateOf(t, q, "ADMIT-B") != queue.SlotReleased {
+		t.Fatalf("ADMIT-B slot = %q, want released at its end", slotStateOf(t, q, "ADMIT-B"))
+	}
+	if pending := state(t, eng, "ADMIT-B").PendingEffects(); len(pending) != 0 {
+		t.Fatalf("waiting run kept a pending effect: %+v", pending)
+	}
+}
+
+// AC6: the cap is a per-host constant — a claude-code run is admitted
+// independently while the grok host is full.
+func TestAdmissionAdmitsASecondHostIndependently(t *testing.T) {
+	eng := newEngine(t)
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	aHold := filepath.Join(dir, "a-hold")
+	cSpawn := filepath.Join(dir, "c-spawn")
+	q := admissionQueue(t, eng)
+
+	a := nativeAgent()
+	reqA := startReq("ADMIT-A2", "sh")
+	reqA.Host = admissionHost
+	reqA.Args = []string{"-c", fmt.Sprintf("while [ ! -f '%s' ]; do sleep 0.05; done", aHold)}
+	doneA := supervise(t, a, eng, reqA)
+	waitRunner(t, eng, "ADMIT-A2")
+
+	reqC := startReq("ADMIT-C", "sh")
+	reqC.Host = "claude-code"
+	reqC.Args = []string{"-c", fmt.Sprintf("touch '%s'", cSpawn)}
+	doneC := supervise(t, a, eng, reqC)
+
+	waitsFor(t, "the claude-code run's spawn", func() bool { return fileExists(cSpawn) })
+	if slotStateOf(t, q, "ADMIT-C") == queue.SlotWaiting {
+		t.Fatal("the grok host cap bound a claude-code run")
+	}
+	if err := os.WriteFile(aHold, []byte("done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-doneC; err != nil {
+		t.Fatalf("ADMIT-C supervise: %v", err)
+	}
+	if err := <-doneA; err != nil {
+		t.Fatalf("ADMIT-A2 supervise: %v", err)
+	}
+}
+
+// AC4: the halt frees the host slot, not only the completion: the stopped
+// run's slot releases and the queued run starts.
+func TestStoppedRunningRunFreesTheHostSlot(t *testing.T) {
+	eng := newEngine(t)
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	bSpawn := filepath.Join(dir, "b-spawn")
+	q := admissionQueue(t, eng)
+
+	a := nativeAgent()
+	reqA := startReq("ADMIT-A3", "sh")
+	reqA.Host = admissionHost
+	reqA.Args = []string{"-c", "while :; do sleep 0.05; done"}
+	doneA := supervise(t, a, eng, reqA)
+	waitRunner(t, eng, "ADMIT-A3")
+
+	reqB := startReq("ADMIT-B3", "sh")
+	reqB.Host = admissionHost
+	reqB.Args = []string{"-c", fmt.Sprintf("touch '%s'", bSpawn)}
+	doneB := supervise(t, a, eng, reqB)
+	waitsFor(t, "ADMIT-B3's waiting slot", func() bool {
+		return slotStateOf(t, q, "ADMIT-B3") == queue.SlotWaiting
+	})
+
+	if err := a.Stop(context.Background(), eng, "ADMIT-A3", time.Second); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if got := state(t, eng, "ADMIT-A3").Name(); got != "halted:operator_halt" {
+		t.Fatalf("stopped run state = %s, want halted:operator_halt", got)
+	}
+	if err := <-doneA; err != nil {
+		t.Fatalf("ADMIT-A3 supervise: %v", err)
+	}
+	waitsFor(t, "ADMIT-B3's spawn after the halt", func() bool { return fileExists(bSpawn) })
+	if err := <-doneB; err != nil {
+		t.Fatalf("ADMIT-B3 supervise: %v", err)
+	}
+	waitsFor(t, "ADMIT-B3's completion", func() bool {
+		return state(t, eng, "ADMIT-B3").IsTerminal()
+	})
+}
+
+// AC2: a queued run is stoppable. The stop halts it (nothing implies a
+// signal) and closes its open wait pair granted false, released true.
+func TestStopOfQueuedRunClosesTheWaitReleased(t *testing.T) {
+	eng := newEngine(t)
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	aHold := filepath.Join(dir, "a-hold")
+	bSpawn := filepath.Join(dir, "b-spawn")
+	q := admissionQueue(t, eng)
+
+	a := nativeAgent()
+	reqA := startReq("ADMIT-A4", "sh")
+	reqA.Host = admissionHost
+	reqA.Args = []string{"-c", fmt.Sprintf("while [ ! -f '%s' ]; do sleep 0.05; done", aHold)}
+	doneA := supervise(t, a, eng, reqA)
+	waitRunner(t, eng, "ADMIT-A4")
+
+	reqB := startReq("ADMIT-B4", "sh")
+	reqB.Host = admissionHost
+	reqB.Args = []string{"-c", fmt.Sprintf("touch '%s'", bSpawn)}
+	doneB := supervise(t, a, eng, reqB)
+	waitsFor(t, "ADMIT-B4's waiting slot", func() bool {
+		return slotStateOf(t, q, "ADMIT-B4") == queue.SlotWaiting
+	})
+
+	if err := a.Stop(context.Background(), eng, "ADMIT-B4", time.Second); err != nil {
+		t.Fatalf("Stop of the queued run: %v", err)
+	}
+	if got := state(t, eng, "ADMIT-B4").Name(); got != "halted:operator_halt" {
+		t.Fatalf("stopped queued run state = %s, want halted:operator_halt", got)
+	}
+	// The waiter exits quietly on the halt, and the ledger closes the
+	// wait granted false, released true: a released slot, no pending pair.
+	if err := <-doneB; err != nil {
+		t.Fatalf("ADMIT-B4 supervise: %v", err)
+	}
+	waitsFor(t, "ADMIT-B4's release", func() bool {
+		return slotStateOf(t, q, "ADMIT-B4") == queue.SlotReleased
+	})
+	if pending := state(t, eng, "ADMIT-B4").PendingEffects(); len(pending) != 0 {
+		t.Fatalf("the stopped queued run kept a pending effect: %+v", pending)
+	}
+	if fileExists(bSpawn) {
+		t.Fatal("the stopped queued run spawned")
+	}
+	if slotStateOf(t, q, "ADMIT-A4") != queue.SlotHeld {
+		t.Fatalf("the running run lost its slot to the stop of a sibling: %q",
+			slotStateOf(t, q, "ADMIT-A4"))
+	}
+	if err := os.WriteFile(aHold, []byte("done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-doneA; err != nil {
+		t.Fatalf("ADMIT-A4 supervise: %v", err)
+	}
+}
+
+// AC5: a junk host_run_limit refuses the run through Preflight before any
+// journal row lands — the fail-closed cap-parse rule, the refusal order
+// with no row to unwind.
+func TestPreflightRefusesBeforeAnyJournalRow(t *testing.T) {
+	eng := newEngine(t)
+	root := os.Getenv("DEVTEAM_MROOT")
+	path := filepath.Join(root, ".claude", "dev-team")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "models.local.json"),
+		[]byte(`{"version":1,"host_run_limit":{"grok":0}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := nativeAgent()
+	req := startReq("ADMIT-JUNK", "true")
+	req.Host = admissionHost
+	err := a.Supervise(context.Background(), eng, req)
+	if !errors.Is(err, queue.ErrConfig) {
+		t.Fatalf("Supervise with a junk host_run_limit err = %v, want queue.ErrConfig", err)
+	}
+	rows, err := eng.Events(context.Background(), "ADMIT-JUNK")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("%d journal rows after the refused preflight, want none", len(rows))
+	}
+}
+
+// stubAdmitter is the CDT-721-C4 stub queue: it grants everything, its
+// Release always fails, and its Slots answers the rows the test names —
+// the fail-open leg: a release failure never changes a halt outcome.
+type stubAdmitter struct {
+	releases int
+	slots    []queue.Slot
+}
+
+func (s *stubAdmitter) Preflight(queue.Request) error { return nil }
+
+func (s *stubAdmitter) Grant(context.Context, string, int64, queue.Request) (bool, error) {
+	return true, nil
+}
+
+func (s *stubAdmitter) Release(context.Context, string, int64, queue.Request) error {
+	s.releases++
+	return errors.New("stub: release refused")
+}
+
+func (s *stubAdmitter) Slots(context.Context) ([]queue.Slot, error) { return s.slots, nil }
+
+// AC4 (fail-open): a release that fails changes nothing the halt outcome
+// carries: the stop verb lands halted:operator_halt exactly as it does on
+// a healthy ledger, and Supervise exits with no release error.
+func TestAdmissionReleaseFailureLeavesTheHaltUnchanged(t *testing.T) {
+	eng := newEngine(t)
+	stub := &stubAdmitter{slots: []queue.Slot{{
+		RunID: "ADMIT-FAIL", Runner: "ADMIT-FAIL", State: queue.SlotHeld,
+		Model: "sonnet", Host: admissionHost,
+	}}}
+	a := nativeAgent()
+	a.NewQueue = func(*journal.Engine) Admitter { return stub }
+
+	req := startReq("ADMIT-FAIL", "sh")
+	req.Host = admissionHost
+	req.Args = []string{"-c", "while :; do sleep 0.05; done"}
+	done := supervise(t, a, eng, req)
+	waitRunner(t, eng, "ADMIT-FAIL")
+
+	if err := a.Stop(context.Background(), eng, "ADMIT-FAIL", time.Second); err != nil {
+		t.Fatalf("Stop with a failing release: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("supervise with a failing release: %v", err)
+	}
+	if got := state(t, eng, "ADMIT-FAIL").Name(); got != "halted:operator_halt" {
+		t.Fatalf("state = %s, want halted:operator_halt — the named halt stands", got)
+	}
+	if stub.releases == 0 {
+		t.Fatal("the stop released nothing: the release seam never ran")
+	}
+}
+
+// The takeover re-spawn rides the same gate and re-derives its held slot
+// (the replay-grant): a Supervise that takes over a dead supervisor's run
+// with a held slot is admitted without a second grant row.
+func TestTakeoverRespawnReDerivesTheHeldGrant(t *testing.T) {
+	eng := newEngine(t)
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	spawn2 := filepath.Join(dir, "spawn-2")
+	q := admissionQueue(t, eng)
+	ctx := context.Background()
+	runID := "ADMIT-TO"
+
+	// The crash shape: a dead supervisor's run, running under the dead
+	// owner, with a live runner recorded and the slot held by a grant the
+	// dead supervisor recorded.
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	token, err := m.Claim(ctx, deadOwner, "CDT-721", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, deadOwner, token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	proc, err := nativeAgent().Runner.Start(Spec{Command: "sh",
+		Args: []string{"-c", "while :; do sleep 0.05; done"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = proc.Stop(0) }()
+	if err := writePIDFile(runID, proc.PID(), 999999); err != nil {
+		t.Fatal(err)
+	}
+	areq := queue.Request{RunID: runID, Runner: runID, Model: "sonnet", Host: admissionHost}
+	if granted, err := q.Grant(ctx, deadOwner, token, areq); err != nil || !granted {
+		t.Fatalf("plant the dead supervisor's grant: granted=%v err=%v", granted, err)
+	}
+	if slotStateOf(t, q, runID) != queue.SlotHeld {
+		t.Fatal("the planted slot is not held")
+	}
+	time.Sleep(takeoverWait) // the lease ages past its one-second stall limit
+
+	// The takeover: the orphan dies, the lease moves, and admission
+	// re-derives the slot the dead supervisor held.
+	takeover := nativeAgent()
+	req := startReq(runID, "sh")
+	req.Host = admissionHost
+	req.Args = []string{"-c", fmt.Sprintf("touch '%s'; while :; do sleep 0.05; done", spawn2)}
+	done := supervise(t, takeover, eng, req)
+	waitsFor(t, "the re-spawn's runner", func() bool { return fileExists(spawn2) })
+
+	// The replay-grant: one grant intent for the run — the takeover
+	// re-derived the held slot and recorded nothing.
+	if n := grantIntentCount(t, eng, runID); n != 1 {
+		t.Fatalf("%d grant intents after the takeover, want exactly 1 (the replay-grant)", n)
+	}
+	if slotStateOf(t, q, runID) != queue.SlotHeld {
+		t.Fatalf("slot after the takeover = %q, want held", slotStateOf(t, q, runID))
+	}
+	if err := takeover.Stop(context.Background(), eng, runID, time.Second); err != nil {
+		t.Fatalf("stop the re-spawned run: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("takeover supervise: %v", err)
+	}
+}
+
+// grantIntentCount counts one run's slot.grant intent rows.
+func grantIntentCount(t *testing.T, eng *journal.Engine, runID string) int {
+	t.Helper()
+	rows, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, r := range rows {
+		if r.Kind != journal.KindSideEffect {
+			continue
+		}
+		var ef journal.Effect
+		if json.Unmarshal(r.Payload, &ef) == nil && ef.Effect == "slot.grant" && ef.IntentSeq == 0 {
+			n++
+		}
+	}
+	return n
 }

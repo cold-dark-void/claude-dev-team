@@ -1215,6 +1215,11 @@ type RunStatus struct {
 	// Slot is the runner's queue state — held, waiting, or released (the
 	// C5 vocabulary); empty when the run holds no slot.
 	Slot string `json:"slot,omitempty"`
+	// SlotHost is the host the refused grant named — the CDT-721-C5
+	// waiting marker the board renders as "waiting for a spawn slot on
+	// <host>". It is set only when the strongest slot state is waiting:
+	// an admitted (held) run carries no host marker.
+	SlotHost string `json:"slot_host,omitempty"`
 	// Phase is the run's current phase (the board's AC): the lifecycle
 	// vertex the run's latest C3 phase event names. Empty when the spool
 	// carries no phase event for the run — the fold fails closed, and the
@@ -1289,10 +1294,12 @@ func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot) (R
 	if err != nil {
 		return RunStatus{}, err
 	}
+	slot, slotHost := slotState(slots, runID)
 	rs := RunStatus{
 		RunID: runID, State: st.Name(), Ticket: st.Ticket, Workflow: st.Workflow,
 		Model: st.Model, Owner: st.Owner, Stint: st.Stint, LastHeartbeatTS: st.HeartbeatTS,
-		Slot:          slotState(slots, runID),
+		Slot:          slot,
+		SlotHost:      slotHost,
 		Phase:         c.currentPhase(ctx, runID),
 		QueuePosition: queuePosition(slots, runID),
 		RunnerType:    c.runnerType(),
@@ -1307,16 +1314,17 @@ func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot) (R
 }
 
 // slotState picks the strongest queue state a run's runners carry: a runner
-// waiting on a cap outranks one holding its slot.
-func slotState(slots []queue.Slot, runID string) string {
-	state := ""
+// waiting on a cap outranks one holding its slot. The second result is the
+// host that strongest state's slot named (the CDT-721-C5 waiting marker):
+// the refused grant's host for a waiting state, empty for every other.
+func slotState(slots []queue.Slot, runID string) (state, host string) {
 	for _, s := range slots {
 		if s.RunID != runID {
 			continue
 		}
 		switch s.State {
 		case queue.SlotWaiting:
-			return queue.SlotWaiting
+			return queue.SlotWaiting, s.Host
 		case queue.SlotHeld:
 			state = queue.SlotHeld
 		case queue.SlotReleased:
@@ -1325,7 +1333,7 @@ func slotState(slots []queue.Slot, runID string) string {
 			}
 		}
 	}
-	return state
+	return state, ""
 }
 
 // Check is one run of the checks reading (AC2): the run's integrity as the

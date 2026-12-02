@@ -97,6 +97,94 @@ else
   fail "SPEC-033 M9a missing the two-sided ship-step coverage note"
 fi
 
+# ---- CDT-721-C3 static drift guards: the spawn-slot-wait exclusion is the
+# M9a machine-pause sibling, so all three copies MUST carry it together. An
+# orchestrator that follows a copy missing the rule charges a queued run's
+# wall-clock budget for the queue (the recorded CDT-714 failure). -----------
+SLOT_SPEC=$(sed -n '/^  \*\*Spawn slot wait (CDT-721-C3)\.\*\*/,/^$/p' "$ROOT/$SPEC")
+if [ -n "$SLOT_SPEC" ] \
+  && printf '%s' "$SLOT_SPEC" | grep -qF 'MUST NOT count toward BC6' \
+  && printf '%s' "$SLOT_SPEC" | grep -qF 'slot-wait.sh begin' \
+  && printf '%s' "$SLOT_SPEC" | grep -qF 'slot-wait.sh end' \
+  && printf '%s' "$SLOT_SPEC" | grep -qF 'run_start_epoch += WAIT_DELTA'; then
+  pass "SPEC-033 M9a region carries the spawn-slot-wait exclusion with the synthetic-epoch re-mint"
+else
+  fail "SPEC-033 missing the 'Spawn slot wait (CDT-721-C3)' paragraph beside M9a"
+fi
+
+if grep -qF 'Spawn slot wait is excluded from BC6' "$SKILL" \
+  && grep -qF 'slot-wait.sh begin' "$SKILL" \
+  && grep -qF 'slot-wait.sh end' "$SKILL" \
+  && grep -qF 'budget.waited_s' "$SKILL"; then
+  pass "SKILL.md carries the M9a.1 slot-wait exclusion (operational copy in sync)"
+else
+  fail "SKILL.md missing the M9a.1 slot-wait exclusion (drift from SPEC-033 M9a)"
+fi
+
+if grep -qF '## Spawn slot wait under autopilot' "$CROSS_CUTTING" \
+  && grep -qF '### Re-mint after a spawn slot wait' "$CROSS_CUTTING"; then
+  pass "cross-cutting.md carries the slot-wait protocol section + re-mint fence"
+else
+  fail "cross-cutting.md missing the slot-wait protocol section/fence"
+fi
+
+# Sibling order: the slot-wait section sits AFTER the approval-wait section it
+# mirrors (the plan fixes it as the machine-pause sibling, not a rival rule).
+AW_LINE=$(grep -n '^## Approval wait under autopilot' "$CROSS_CUTTING" | head -1 | cut -d: -f1)
+SW_LINE=$(grep -n '^## Spawn slot wait under autopilot' "$CROSS_CUTTING" | head -1 | cut -d: -f1)
+if [ -n "$AW_LINE" ] && [ -n "$SW_LINE" ] && [ "$SW_LINE" -gt "$AW_LINE" ] 2>/dev/null; then
+  pass "cross-cutting.md places the slot-wait section beside the approval-wait section"
+else
+  fail "cross-cutting.md section order: approval=$AW_LINE slot=$SW_LINE (slot must follow)"
+fi
+
+# No-card-at-begin/end + back-off needle: a slot wait is a queue, not an M8
+# halt, so no copy may write a card for it, and the watchdog reader must stay
+# blind to it.
+if grep -qF 'writes no decision card' "$ROOT/$SPEC" \
+  && grep -qF 'No card at begin or end' "$SKILL" \
+  && grep -qF 'no decision card' "$CROSS_CUTTING" \
+  && grep -qF 'backoff-state.sh' "$SKILL"; then
+  pass "all three copies state the slot wait writes no decision card (and cite the back-off reader)"
+else
+  fail "a copy is missing the no-card-at-begin/end rule for a spawn slot wait"
+fi
+
+# Already-breached needle: a breach measured before the wait is a BC6 halt card
+# and NO bracket (mirrors the M9a approval-wait rule).
+if grep -qF 'does not bracket' "$ROOT/$SPEC" \
+  && grep -qF 'does not bracket' "$CROSS_CUTTING" \
+  && grep -qF 'already-breached' "$SKILL"; then
+  pass "all three copies keep the already-breached BC6-halt / no-bracket rule"
+else
+  fail "a copy is missing the already-breached BC6-halt / no-bracket rule"
+fi
+
+# M13 waited_s needle pair: the contract home AND the operational copy document
+# the nested key and its process-local channel.
+if grep -qF '`waited_s`' "$ROOT/$SPEC" \
+  && grep -qF 'AUTOPILOT_WAITED_S' "$ROOT/$SPEC" \
+  && grep -qF '"waited_s": null' "$ROOT/$SPEC" \
+  && grep -qF '`waited_s`' "$SKILL" \
+  && grep -qF 'AUTOPILOT_WAITED_S' "$SKILL" \
+  && grep -qF '"waited_s": null' "$SKILL"; then
+  pass "M13 documents budget.waited_s in SPEC-033 and in SKILL.md (additive nullable, AUTOPILOT_WAITED_S)"
+else
+  fail "M13 waited_s documentation missing from SPEC-033 or SKILL.md"
+fi
+
+# 00-resolve.md pointer: the human-wait fence names its machine-pause sibling
+# and cites the cross-cutting fence instead of forking it.
+if grep -qF 'machine-pause sibling' "$RESOLVE_MD" \
+  && grep -qF 'slot-wait.sh' "$RESOLVE_MD" \
+  && ! grep -qF 'WAIT_DELTA=' "$RESOLVE_MD"; then
+  pass "00-resolve.md points at the slot-wait fence (cite, not fork — no forked fence body)"
+else
+  fail "00-resolve.md slot-wait pointer missing, or a fence body was forked into it"
+fi
+
+# ---- CDT-721-C3 live bite: see TJ3 below (it needs the fixture MROOT) -------
+
 # ---- Extract the re-mint fence (C6) -----------------------------------------
 REMINT_FENCE=$(fence_nth "$RESOLVE_MD" "Re-mint after a human approval wait" 1) || REMINT_FENCE=""
 if [ -z "$REMINT_FENCE" ]; then
@@ -118,6 +206,20 @@ NOW=$(date +%s)
 ORIG_START=$((NOW - 30000))
 CAP_ITER=40
 CAP_WALL=10800
+
+# ---- CDT-721-C3 live bite: a waited-then-clean ledger is not a blocker ------
+# The slot-wait bracket writes no card, so a run that queued and then answered
+# a gate cleanly must not read as an open hard blocker (SPEC-033 M6/M7).
+TICKET3="TJ3"
+env AUTOPILOT_WAITED_S=600 bash "$APPEND" \
+  orchestrate "$TICKET3" plan-approve approve auto null 90 null "run-tj3" 3 900 orchestrator "after a slot wait" \
+  >/dev/null 2>&1
+BO_JSON=$(bash "$ROOT/skills/autopilot/backoff-state.sh" check "$TICKET3" 2>/dev/null)
+if printf '%s' "$BO_JSON" | jq -e '.blocked == false' >/dev/null 2>&1; then
+  pass "a card carrying budget.waited_s leaves backoff-state.sh check blocked:false"
+else
+  fail "backoff-state.sh on a waited-then-clean ledger: $BO_JSON (want blocked:false)"
+fi
 
 # 1) plan-approve freeze card (tier L, 40/10800) via AUTOPILOT_BUDGET_META,
 #    so the wait card below inherits the same frozen caps the run carries.

@@ -106,7 +106,7 @@ func TestAPIQueueAnswersFromTheLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	granted, err := c.Queue.Grant(context.Background(), "node-agent-1", token,
-		queue.Request{RunID: "r-q", Runner: "node-agent-1", Model: "sonnet"})
+		queue.Request{RunID: "r-q", Runner: "node-agent-1", Model: "sonnet", Host: "grok"})
 	if err != nil || !granted {
 		t.Fatalf("grant: granted=%v err=%v", granted, err)
 	}

@@ -8,10 +8,10 @@
 // slot never scales with endpoints. The ruling is recorded in CONTEXT.md and
 // run-budget.md § Amendment, which this package implements.
 //
-// # The two caps
+// # The three caps
 //
-// The queue enforces two caps independently (CONTEXT.md § Slot; AC2). Both
-// must admit a grant; either alone makes the runner wait:
+// The queue enforces three caps independently (CONTEXT.md § Slot; AC2). All
+// three must admit a grant; any one alone makes the runner wait:
 //
 //   - the node concurrency setting — the existing Spawn concurrency cap
 //     (CDT-573): the COUNCIL_CONCURRENCY env layer and the top-level
@@ -24,6 +24,13 @@
 //     documents, so every SPEC-037 M22 reader (a pre-CDT-573 reader that
 //     ignores unknown top-level keys) ignores it, exactly as those readers
 //     already ignore "concurrency".
+//   - the per-host run limit — a per-host ceiling the Model map carries as
+//     its top-level "host_run_limit" object (key: a host name, value: the
+//     integer cap), read with the same layer precedence (local > repo >
+//     global) and the same fail-closed cap-parse rule as "model_slots"
+//     (CDT-721-C4). A host no layer names falls back on the shipped
+//     defaults — one concurrent run for grok and claude-code, unbounded
+//     for every other host.
 //
 // # The match key
 //
@@ -55,10 +62,10 @@
 // (the SPEC-040 AC11 pattern) through the C2 run machine — reused, never
 // forked — inside one fencing-token-checked transaction:
 //
-//	slot.grant   intent: the runner takes a slot, subject to both caps.
+//	slot.grant   intent: the runner takes a slot, subject to all three caps.
 //	             outcome: the grant is live (always true; the transaction
 //	             already proved it).
-//	slot.wait    intent: both caps refused, the runner waits. The idem-
+//	slot.wait    intent: a cap refused, the runner waits. The idem-
 //	             potency key carries the grant epoch, so a later grant
 //	             records a fresh attempt.
 //	slot.release intent: the runner gives its slot back.

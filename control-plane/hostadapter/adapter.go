@@ -158,6 +158,9 @@ func (a *Adapter) Start(ctx context.Context, eng *journal.Engine,
 		Model: req.Model, Command: sp.Command, Args: sp.Args, Env: sp.Env,
 		Premise: req.Premise, PremiseFrame: premiseFrame,
 		Handshake: handshakeFramesOf(req.Host),
+		// SPEC-044 CDT-721-C4: the host names the queue's per-host run
+		// limit, so the admission gate and the slot ledger key on it.
+		Host: string(req.Host),
 		// SPEC-046 M7: the caps that ride this runner's environment are
 		// journaled on the same start, so a retry and a takeover re-spawn
 		// read the run's own values back from the journal.
@@ -263,6 +266,10 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 		// The re-spawn's child is a new agent on the host's transport, so the
 		// handshake rides it too (SPEC-044 CDT-679 AC1).
 		Handshake: handshakeFramesOf(req.Host),
+		// The resume rides the same admission gate as the start: one slot
+		// is one runner, and the run id is stable across the re-spawn, so
+		// the replay-grant re-derives the held slot (SPEC-044 CDT-721-C4).
+		Host: string(req.Host),
 	})
 	return cap, err
 }

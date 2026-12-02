@@ -61,7 +61,7 @@ func TestBoardCarriesStatePhaseHaltBudgetQueueNodeAndRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	granted, err := c.Queue.Grant(context.Background(), "node-agent-1", token1,
-		queue.Request{RunID: "board-run", Runner: "node-agent-1", Model: "sonnet"})
+		queue.Request{RunID: "board-run", Runner: "node-agent-1", Model: "sonnet", Host: "grok"})
 	if err != nil || !granted {
 		t.Fatalf("grant: granted=%v err=%v", granted, err)
 	}
@@ -74,7 +74,7 @@ func TestBoardCarriesStatePhaseHaltBudgetQueueNodeAndRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	granted, err = c.Queue.Grant(context.Background(), "node-agent-2", token2,
-		queue.Request{RunID: "board-run-2", Runner: "node-agent-2", Model: "sonnet"})
+		queue.Request{RunID: "board-run-2", Runner: "node-agent-2", Model: "sonnet", Host: "grok"})
 	if err != nil || granted {
 		t.Fatalf("overflow grant: granted=%v err=%v, want a wait", granted, err)
 	}
@@ -119,6 +119,105 @@ func TestBoardCarriesStatePhaseHaltBudgetQueueNodeAndRunner(t *testing.T) {
 	// phase, and the state still says where the machine is.
 	if waiting.Phase != "" {
 		t.Errorf("phase = %q, want empty without a phase event", waiting.Phase)
+	}
+}
+
+// CDT-721-C5 AC3: the served board payload names the spawn-slot wait. A
+// limit-blocked run carries the waiting marker — slot "waiting" and
+// slot_host naming the host the refused grant named — and an admitted run
+// carries slot "held" with no slot_host at all. The assertions run on the
+// served document (the JSON contract the page reads), never the Go struct.
+func TestTheBoardPayloadNamesTheWaitingSpawnSlot(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{slug: "slot-run"},
+		&fakeModels{}, &fakePhone{})
+
+	// One concurrent run on grok (the Model map's local layer, SPEC-037
+	// M11): the first grant is admitted, the second is the C4 wait.
+	mroot, err := journal.MROOT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeModelMap(t, mroot, `{"version":1,"concurrency":2,"host_run_limit":{"grok":1}}`)
+	m1 := run.New(eng, "slot-run")
+	token1, err := m1.Claim(context.Background(), "node-agent-1", "slot-run", "debug", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m1.Start(context.Background(), "node-agent-1", token1, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	granted, err := c.Queue.Grant(context.Background(), "node-agent-1", token1,
+		queue.Request{RunID: "slot-run", Runner: "node-agent-1", Model: "sonnet", Host: "grok"})
+	if err != nil || !granted {
+		t.Fatalf("grant: granted=%v err=%v", granted, err)
+	}
+	m2 := run.New(eng, "slot-run-2")
+	token2, err := m2.Claim(context.Background(), "node-agent-2", "T", "debug", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Start(context.Background(), "node-agent-2", token2, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	granted, err = c.Queue.Grant(context.Background(), "node-agent-2", token2,
+		queue.Request{RunID: "slot-run-2", Runner: "node-agent-2", Model: "sonnet", Host: "grok"})
+	if err != nil || granted {
+		t.Fatalf("overflow grant: granted=%v err=%v, want a wait", granted, err)
+	}
+
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+
+	raw := get(t, srv, "/v1/runs")
+	var doc struct {
+		Runs []RunStatus `json:"runs"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]RunStatus{}
+	for _, rs := range doc.Runs {
+		byID[rs.RunID] = rs
+	}
+
+	// The limit-blocked run: its journal state is running (C4 AC2 — it
+	// keeps its claim and start rows), so the payload marker is the page's
+	// only waiting fact: slot "waiting" with the refused grant's host.
+	waiting := byID["slot-run-2"]
+	if waiting.State != "running" {
+		t.Errorf("slot-run-2 state = %q, want running: a limit-blocked run keeps its claim and start rows",
+			waiting.State)
+	}
+	if waiting.Slot != queue.SlotWaiting || waiting.SlotHost != "grok" {
+		t.Errorf("slot-run-2 = slot %q slot_host %q, want the waiting marker on grok",
+			waiting.Slot, waiting.SlotHost)
+	}
+	// The admitted run: a held slot and no host marker — the marker is
+	// the wait, never the admission.
+	admitted := byID["slot-run"]
+	if admitted.Slot != queue.SlotHeld || admitted.SlotHost != "" {
+		t.Errorf("slot-run = slot %q slot_host %q, want held with no host marker",
+			admitted.Slot, admitted.SlotHost)
+	}
+	var rows struct {
+		Runs []map[string]json.RawMessage `json:"runs"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows.Runs {
+		if string(row["run_id"]) != `"slot-run"` {
+			continue
+		}
+		found = true
+		if _, present := row["slot_host"]; present {
+			t.Errorf("the admitted run's served row carries a slot_host key: the marker is waiting-only")
+		}
+	}
+	if !found {
+		t.Error("the served document carries no slot-run row")
 	}
 }
 

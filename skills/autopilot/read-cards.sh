@@ -41,6 +41,11 @@
 #     position (19th key, after actor). Pre-CDT-565 18-key cards remain valid
 #     (absent ≡ null). schema_version stays 1. Top-level key count is 19.
 #
+# CDT-721-C3 — nested budget.waited_s (M13/M9a, additive + nullable):
+#   * Absent `waited_s` is backfilled as explicit null after `signals` (frozen
+#     order). Pre-amendment 7-key budget objects remain valid (absent ≡ null).
+#     schema_version stays 1; the top-level key count stays 19.
+#
 # Exit codes:
 #   0   success (including the empty/missing-ledger case)
 #  64   usage error (wrong argc), jq absent, unparseable ledger, or a card
@@ -119,6 +124,7 @@ if ! cards=$(jq -s '
              ensure_null("tier"; "wall_clock_cap_s")
              | ensure_null("source"; "tier")
              | ensure_null("signals"; "source")
+             | ensure_null("waited_s"; "signals")
            )
          else .
          end)

@@ -57,13 +57,21 @@
 # --iteration max / 0-with-no-cards. WP 1-08 also flips the CDT-223
 # --max-loc duplicate rows below from last-wins to exit 64 (SPEC-033 M16 /
 # C8: a repeated --max-loc is now malformed regardless of value).
+#
+# Covers CDT-721-C3 cases (w1)-(w8) for the nested budget.waited_s writer +
+# reader pair (SPEC-033 M9a spawn-slot-wait exclusion / M13): process-local
+# AUTOPILOT_WAITED_S unset/empty → null, set → the integer verbatim, 0 stays 0,
+# the frozen key order (after signals, schema_version 1, 19 top-level keys),
+# coexistence with AUTOPILOT_BUDGET_META, the reader backfill of a
+# pre-amendment budget, the AC9 pattern guard on the env snapshot (64, no
+# ledger line), and --accumulated staying active-only.
 
 set -u
 
 # SPEC-033 AC D (WP 1-08 Task 2): a caller's AUTOPILOT* env MUST NOT leak
 # into this harness's own subject-script invocations — test-env-hermetic.sh
 # runs this whole file with all four set and asserts rc 0 / zero FAIL.
-unset AUTOPILOT AUTOPILOT_WALLCLOCK_CAP AUTOPILOT_ITERATION_CAP AUTOPILOT_BUDGET_META
+unset AUTOPILOT AUTOPILOT_WALLCLOCK_CAP AUTOPILOT_ITERATION_CAP AUTOPILOT_BUDGET_META AUTOPILOT_WAITED_S
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 APPEND="$SCRIPT_DIR/append-card.sh"
@@ -1932,7 +1940,7 @@ fi
 # =============================================================================
 # CDT-224 T2: M13 nested budget.{tier,source,signals} via AUTOPILOT_BUDGET_META
 # =============================================================================
-BUDGET_KEYS='["iteration","iteration_cap","wall_clock_s","wall_clock_cap_s","tier","source","signals"]'
+BUDGET_KEYS='["iteration","iteration_cap","wall_clock_s","wall_clock_cap_s","tier","source","signals","waited_s"]'
 META_S_AUTO='{"iteration_cap":10,"wall_clock_cap_s":1200,"tier":"S","source":"auto","signals":{"tasks":2,"projected_loc":150,"waves":1}}'
 META_MIXED='{"iteration_cap":25,"wall_clock_cap_s":1200,"tier":"S","source":"mixed","signals":{"tasks":2,"projected_loc":150,"waves":1}}'
 
@@ -2770,6 +2778,122 @@ if [ "$SCEN_MUT_FAILS" -ge 1 ] 2>/dev/null; then
   pass "scen negative control: flipped F6 exit expectation fails the runner"
 else
   fail "scen negative control: mutated fixture still passed (runner does not bite)"
+fi
+
+# =============================================================================
+# CDT-721-C3 (w1)-(w8): nested budget.waited_s — writer + reader pair
+# (SPEC-033 M9a spawn-slot-wait exclusion / M13 additive nullable key)
+# =============================================================================
+
+# w1: snapshot unset → waited_s null, frozen order, schema_version 1, 19 keys
+reset
+RC=$(rc_of env -u AUTOPILOT_WAITED_S \
+  bash "$APPEND" orchestrate CDT-W1 plan-approve proceed auto null 70 null run-1 1 10 orch "r")
+L=$(ledger CDT-W1)
+if [ "$RC" -eq 0 ] && jq -e --argjson bk "$BUDGET_KEYS" '
+  (keys_unsorted | length) == 19 and .schema_version == 1
+  and .budget.waited_s == null and (.budget | keys_unsorted) == $bk
+' "$L" >/dev/null 2>&1; then
+  pass "w1 AUTOPILOT_WAITED_S unset → budget.waited_s null, 8-key budget in frozen order"
+else
+  fail "w1 rc=$RC card=$(cat "$L" 2>/dev/null)"
+fi
+
+# w2: snapshot set → the integer verbatim
+reset
+RC=$(rc_of env AUTOPILOT_WAITED_S=300 \
+  bash "$APPEND" orchestrate CDT-W2 plan-approve approve auto null 85 null run-1 2 2000 orch "after a slot wait")
+L=$(ledger CDT-W2)
+if [ "$RC" -eq 0 ] && jq -e '
+  .budget.waited_s == 300 and (.budget | keys_unsorted | last) == "waited_s"
+' "$L" >/dev/null 2>&1; then
+  pass "w2 AUTOPILOT_WAITED_S=300 → budget.waited_s 300 verbatim (last nested key)"
+else
+  fail "w2 rc=$RC card=$(cat "$L" 2>/dev/null)"
+fi
+
+# w3: 0 is a real value, not null
+reset
+RC=$(rc_of env AUTOPILOT_WAITED_S=0 \
+  bash "$APPEND" orchestrate CDT-W3 plan-approve proceed auto null 70 null run-1 1 10 orch "r")
+L=$(ledger CDT-W3)
+if [ "$RC" -eq 0 ] && jq -e '.budget.waited_s == 0' "$L" >/dev/null 2>&1; then
+  pass "w3 AUTOPILOT_WAITED_S=0 → budget.waited_s 0 (a bracket that closed with no wait)"
+else
+  fail "w3 rc=$RC card=$(cat "$L" 2>/dev/null)"
+fi
+
+# w4: empty string reads as unset (null), not as a malformed number
+reset
+RC=$(rc_of env AUTOPILOT_WAITED_S= \
+  bash "$APPEND" orchestrate CDT-W4 plan-approve proceed auto null 70 null run-1 1 10 orch "r")
+L=$(ledger CDT-W4)
+if [ "$RC" -eq 0 ] && jq -e '.budget.waited_s == null' "$L" >/dev/null 2>&1; then
+  pass "w4 AUTOPILOT_WAITED_S empty → budget.waited_s null (empty = unset)"
+else
+  fail "w4 rc=$RC card=$(cat "$L" 2>/dev/null)"
+fi
+
+# w5: reader backfills a pre-amendment 7-key budget (absent ≡ null)
+reset
+mkdir -p "$AUTODIR"
+PRE7=$(ledger CDT-PRE721)
+echo '{"schema_version":1,"type":"autopilot_decision","gate":"plan-approve","blocking_condition":null,"council_tier":null,"grading_reason":null,"max_loc":null,"rationale":"pre-amendment","budget":{"iteration":1,"iteration_cap":25,"wall_clock_s":10,"wall_clock_cap_s":2700,"tier":null,"source":null,"signals":null},"actor":"orch","advisor":null}' > "$PRE7"
+RC=0
+OUT=$(bash "$READ" CDT-PRE721 2>/dev/null) || RC=$?
+BF_OK=$(printf '%s' "$OUT" | jq -e --argjson bk "$BUDGET_KEYS" '
+  (.[0].budget | keys_unsorted) == $bk and .[0].budget.waited_s == null
+' >/dev/null 2>&1 && echo y || echo n)
+if [ "$RC" -eq 0 ] && [ "$BF_OK" = "y" ]; then
+  pass "w5 reader backfills an absent nested budget.waited_s as null in frozen order"
+else
+  fail "w5 rc=$RC out=$OUT"
+fi
+
+# w6: coexists with AUTOPILOT_BUDGET_META (the freeze and the wait are orthogonal)
+reset
+RC=$(rc_of env AUTOPILOT_BUDGET_META="$META_S_AUTO" AUTOPILOT_WAITED_S=120 \
+  bash "$APPEND" orchestrate CDT-W6 plan-approve approve auto null 85 null run-1 1 10 orch "budget_tier=S")
+L=$(ledger CDT-W6)
+if [ "$RC" -eq 0 ] && jq -e '
+  .budget.iteration_cap == 10 and .budget.wall_clock_cap_s == 1200
+  and .budget.tier == "S" and .budget.signals.waves == 1 and .budget.waited_s == 120
+' "$L" >/dev/null 2>&1; then
+  pass "w6 META freeze + AUTOPILOT_WAITED_S=120 land together (frozen caps + waited_s)"
+else
+  fail "w6 rc=$RC card=$(cat "$L" 2>/dev/null)"
+fi
+
+# w7: AC9 — the env snapshot is external input: pattern-checked, names the
+# variable, and appends nothing.
+expect_rc_err 64 "AUTOPILOT_WAITED_S" "w7a AUTOPILOT_WAITED_S=abc → 64, names the variable" \
+  env AUTOPILOT_WAITED_S=abc \
+  bash "$APPEND" orchestrate CDT-W7 plan-approve proceed auto null 70 null run-1 1 10 orch "r"
+expect_rc 64 "w7b AUTOPILOT_WAITED_S=-1 → 64" \
+  env AUTOPILOT_WAITED_S=-1 \
+  bash "$APPEND" orchestrate CDT-W7 plan-approve proceed auto null 70 null run-1 1 10 orch "r"
+expect_rc 64 "w7c AUTOPILOT_WAITED_S=007 (leading zero) → 64" \
+  env AUTOPILOT_WAITED_S=007 \
+  bash "$APPEND" orchestrate CDT-W7 plan-approve proceed auto null 70 null run-1 1 10 orch "r"
+expect_rc 64 "w7d AUTOPILOT_WAITED_S 16 digits → 64" \
+  env AUTOPILOT_WAITED_S=1234567890123456 \
+  bash "$APPEND" orchestrate CDT-W7 plan-approve proceed auto null 70 null run-1 1 10 orch "r"
+if [ ! -e "$(ledger CDT-W7)" ]; then
+  pass "w7e a rejected AUTOPILOT_WAITED_S appends no ledger line"
+else
+  fail "w7e ledger written: $(cat "$(ledger CDT-W7)" 2>/dev/null)"
+fi
+
+# w8: --accumulated stays the active-only max (the excluded wait is never
+# re-charged, and never subtracted a second time, on resume).
+reset
+RC=$(rc_of env AUTOPILOT_WAITED_S=300 \
+  bash "$APPEND" orchestrate CDT-W8 plan-approve approve auto null 85 null run-1 3 2000 orch "after a slot wait")
+ACC=$(bash "$RESUME" --accumulated CDT-W8 2>/dev/null)
+if [ "$RC" -eq 0 ] && [ "$ACC" = "2000" ]; then
+  pass "w8 resume-state.sh --accumulated = 2000 on a card with wall_clock_s 2000 / waited_s 300"
+else
+  fail "w8 rc=$RC accum='$ACC' (want 2000)"
 fi
 
 # =============================================================================

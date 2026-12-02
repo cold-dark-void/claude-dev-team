@@ -378,6 +378,33 @@ target.
   time, and a run that does not wait for a human keeps the old measure. It adds no card field,
   no gate value, no `type` and no ninth BC.
 
+  **Spawn slot wait (CDT-721-C3).** Time that a live `/orchestrate` autopilot run spends
+  blocked on a host **spawn slot** — a denied spawn from the host tripwire, a concurrency
+  cap, or slot exhaustion — MUST NOT count toward BC6. It is the machine-pause sibling of
+  the approval wait above, so it reuses that bracket and that epoch basis instead of adding
+  a second rule. The orchestrator brackets the wait itself: it runs
+  `skills/autopilot/slot-wait.sh begin <ticket_id> <run_id>` at the denial, and
+  `skills/autopilot/slot-wait.sh end <ticket_id> <run_id>` after the retry spawns;
+  `end` prints `WAIT_DELTA` (seconds this bracket measured) and `WAITED_S` (the run's
+  cumulative excluded seconds), and the orchestrator re-mints
+  `run_start_epoch += WAIT_DELTA` by the resume rule above before its next
+  `budget-check.sh` call. `run_id` stays. `budget-check.sh` keeps its argv contract
+  (argc 2 | argc 4 | derive), its wall-clock arithmetic, and its 7-key check JSON: the epoch
+  fed to it is already wait-excluded. The bracket writes no decision card at begin or end —
+  a slot wait is a queue, not an M8 halt — and MUST NOT feed the watchdog back-off
+  (`backoff-state.sh`, which reads halt cards only), so a run that is merely queued never
+  reads as an open blocker. Gate cards carry the cumulative total as `budget.waited_s`
+  (M13). The approval-wait rule holds before the wait as well: when the `budget-check.sh`
+  call the gate recipe already makes reports a breach, the run writes the BC6 halt card and
+  does not bracket the wait, and no re-mint follows. Every state-file failure — unwritable
+  directory, corrupt or missing file, a run-id mismatch, clock skew — degrades to "the wait
+  counts" (`WAIT_DELTA=0`), never to silent exclusion, so a lost bracket can only
+  over-charge toward a false halt; a wait left open by a dead run is discarded on the
+  run-id mismatch and is never credited to a resume. State lives at
+  `$MROOT/.claude/autopilot/<ticket_id>.wait.json` — local state like the back-off timer
+  file, never a decision record. `/kickoff` and `/epic` Mode A are unchanged. Adds no BC, no
+  gate value, no card `type`, and no cap flag.
+
   **Plan lookup and ITER restore (WP 1-08).** `resume-state.sh` finds the plan through
   `skills/lib/plan-resolve.sh`: the plan whose `## Tracking` section has `ticket_id:` exactly
   equal to the ticket id, searched in `<show-toplevel>/.claude/plans` and then
@@ -484,7 +511,7 @@ target.
     "grading_reason": null,
     "max_loc": null,
     "rationale": "<one-line why>",
-    "budget": { "iteration": 0, "iteration_cap": 25, "wall_clock_s": 0, "wall_clock_cap_s": 2700, "tier": null, "source": null, "signals": null },
+    "budget": { "iteration": 0, "iteration_cap": 25, "wall_clock_s": 0, "wall_clock_cap_s": 2700, "tier": null, "source": null, "signals": null, "waited_s": null },
     "actor": "orchestrator",
     "advisor": null
   }
@@ -551,7 +578,16 @@ target.
     keys (`iteration`, `iteration_cap`, `wall_clock_s`, `wall_clock_cap_s`). **CDT-224 /
     M9b** adds three nested keys, **additive and nullable**, inside `budget` only:
     `tier` (`S|M|L|null`), `source` (`auto|env|default|mixed|null`), and `signals`
-    (`{tasks, projected_loc, waves}|null`). The count stayed **18** through
+    (`{tasks, projected_loc, waves}|null`). **CDT-721-C3 / M9a** adds one more nested key,
+    `waited_s`: the cumulative spawn-slot-wait seconds this run has excluded from BC6
+    (M9a "Spawn slot wait"). It is **additive and nullable** — an integer, inserted
+    immediately after `signals` in frozen order, `schema_version` stays `1`, absent ≡ `null`,
+    and `read-cards.sh` MUST backfill an absent `waited_s` as explicit `null` there.
+    `append-card.sh` populates it from the process-local `AUTOPILOT_WAITED_S` snapshot (the
+    `AUTOPILOT_BUDGET_META` pattern: never exported; unset or empty ⇒ `null`; set ⇒ validated
+    by the AC9 pattern before any use, malformed ⇒ exit 64 with no ledger line). It is
+    independent of the cap freeze.
+    The count stayed **18** through
     CDT-224; **CDT-565** (SPEC-039 M30) adds the additive nullable `advisor`
     key and makes it **19**. Gate enum
     stays the frozen 3-value set. `type` stays `autopilot_decision`. `schema_version`
@@ -1909,6 +1945,45 @@ Format and rules: M14(g) and M14(h). Each ticket that ships through M14 has one
   `skills/autopilot/test-ship-gate-guardrails.sh`, `skills/docs-drift/test.sh` and
   `tools/spec-lint.sh`, each exiting 0 on the changed tree.
 
+### CDT-721-C3
+
+- **AC1.** `wall_clock_s` does not advance while the run is blocked on a host spawn slot.
+  The orchestrator brackets each slot wait — `skills/autopilot/slot-wait.sh begin
+  <ticket_id> <run_id>` at the denial, `slot-wait.sh end <ticket_id> <run_id>` after the
+  retry spawns — and re-mints `run_start_epoch += WAIT_DELTA` by the M9a synthetic-epoch
+  rule before its next `budget-check.sh` call, so a run with 2000 s of active time that then
+  queues 300 s is measured at ~2000 s where the un-excluded epoch measures ~2300 s.
+  `budget-check.sh` is untouched: argv 2 | 4 | derive, its arithmetic, and the 7-key check
+  JSON all stay as AC9 fixes them.
+  Verify: bash skills/autopilot/test-slot-wait.sh
+- **AC2.** The card `budget` object records the excluded time as `waited_s` — nested,
+  additive and nullable, an integer inserted after `signals` in frozen order,
+  `schema_version` stays `1`, absent ≡ `null` — populated from the process-local
+  `AUTOPILOT_WAITED_S` snapshot and validated by the AC9 pattern (non-negative integer, at
+  most 15 digits, no leading zero) before use; a malformed snapshot exits 64 and appends no
+  ledger line, and `read-cards.sh` backfills an absent `waited_s` as explicit `null`.
+  Verify: bash skills/autopilot/test-slot-wait.sh
+- **AC3.** The wait rides the M9a synthetic-epoch pattern, so resume re-accumulates active
+  time and never re-charges the excluded wait: cards carry active-only `budget.wall_clock_s`,
+  Step 0 mints `run_start_epoch = now − resume-state.sh --accumulated` from them, and a
+  ledger whose cards carry `wall_clock_s` 2000 with `waited_s` 300 yields 2000. A bracket
+  left open by a dead run is discarded on the run-id mismatch.
+  Verify: bash skills/autopilot/test-slot-wait.sh
+- **AC4.** A run that waits N s for a slot shows `wall_clock_s` unaffected by the wait and
+  `waited_s` equal to N, and BC6 still fires on a genuine work-time breach: 11000 s of
+  recorded active time against a 10800 s cap exits 6 with `"reason":"wall_clock"` both with
+  and without a 60 s bracket. Every bracket state-file failure — unwritable directory,
+  corrupt or missing file, run-id mismatch, clock skew — degrades to `WAIT_DELTA=0`
+  ("the wait counts"), never to silent exclusion, and a bracket writes no decision card.
+  Verify: bash skills/autopilot/test-slot-wait.sh
+- **AC5.** SPEC-033 carries the rule beside M9a (AC3 "Spawn slot wait") and in the M13
+  `budget` field-contract bullet, and the operational copies state the same protocol once:
+  `skills/autopilot/SKILL.md` M9a.1, `skills/orchestrate/steps/cross-cutting.md`
+  § "Spawn slot wait under autopilot" with its "Re-mint after a spawn slot wait" fence, and
+  the `skills/orchestrate/steps/00-resolve.md` pointer that cites that fence instead of
+  forking it.
+  Verify: bash skills/autopilot/test-bc6-approval-wait.sh
+
 ---
 
 ## Test
@@ -1924,6 +1999,7 @@ Format and rules: M14(g) and M14(h). Each ticket that ships through M14 has one
 
 | Date | Change |
 |------|--------|
+| 2026-12-02 | CDT-721-C3: **a spawn-slot wait no longer counts against the BC6 wall-clock budget; the card records it as `budget.waited_s`.** Recorded case: CDT-714 burned 1 h of a 2700 s cap waiting for a host spawn slot and halted on BC6 with no work done. Cause: M9a excluded a human approval wait only, so a machine pause queued behind another run's session charged the anti-runaway cap. Now M9a gains the **Spawn slot wait** paragraph (AC3): the orchestrator brackets each wait with the new `skills/autopilot/slot-wait.sh begin/end` CLI (state at `.claude/autopilot/<ticket_id>.wait.json` — local state like the back-off timer file, never a decision record) and re-mints `run_start_epoch += WAIT_DELTA` by the M9a synthetic-epoch rule, the same basis the approval-wait re-mint uses, so `budget-check.sh` is untouched (argv 2/4/derive, its arithmetic, and the 7-key check JSON unchanged). The bracket writes no decision card at begin or end and never feeds `backoff-state.sh`: a queued run is not an M8 halt and not an open blocker. M13 gains nested additive-nullable `budget.waited_s` (cumulative excluded seconds, inserted after `signals`, `schema_version` stays 1, absent ≡ null, `read-cards.sh` backfills) from the process-local `AUTOPILOT_WAITED_S` snapshot — the CDT-224 shape, writer argc unchanged. The approval-wait breach rule is mirrored: a breach measured before the wait writes the BC6 halt card and does not bracket. Every state-file failure degrades to "the wait counts" (`WAIT_DELTA=0`), never to silent exclusion, so a lost bracket over-charges toward a false halt and can never under-charge a runaway; a bracket left open by a dead run is discarded on the run-id mismatch. Docs synced: `skills/autopilot/SKILL.md` (new M9a.1, the M13 `budget` bullet, the schema example, the writer/reader notes), `skills/orchestrate/steps/cross-cutting.md` (§ "Spawn slot wait under autopilot" plus the "Re-mint after a spawn slot wait" fence), `skills/orchestrate/steps/00-resolve.md` (one pointer to that fence — cited, not forked). No new BC, no gate value, no card `type`, no cap flag. New `### CDT-721-C3` AC subsection; new suite `skills/autopilot/test-slot-wait.sh`, writer/reader family `w1`-`w8` in `skills/autopilot/test.sh`, drift needles in `skills/autopilot/test-bc6-approval-wait.sh`. Unbounded-queue risk is bounded host-side (the tripwire TTL and CDT-721-C1 release-on-halt); a cumulative `waited_s` cap would be a ninth BC and stays out of scope. Status stays ACTIVE. |
 | 2026-12-01 | CDT-708-followup: **the master-tag invariant gains its second clause — one commit per release.** Recorded case: the v2.9.0 fold landed as one commit, then CI went red on macOS/portability defects and FOUR post-ship fix commits stacked on master as separate commits (fold + 4 fixes + a docs amend = five since the previous tag), before the user corrected it into a single squashed release commit. Now (1) **M2 one-commit-per-release invariant**: when a pushed default-branch tip carries an exact-match tag, `skills/release/check-master-tagged.sh` also counts the commits between the highest `vX.Y.Z` tag below it and the tip — more than one refuses with the fold recipe as remediation (`git reset --soft <prev-tag>`; one commit carrying the CHANGELOG lead as its subject; re-tag; force-push), exactly one passes with the count in the ok line, and a first release (no previous tag) passes. Suite bites: 2-commit stack refuses, 1-commit release passes, first release passes (`skills/release/test-master-tagged.sh` m3b). The `### CDT-597` AC block gains **B2**. |
 | 2026-11-25 | CDT-668: **the sweep walk writes decision cards through the writer, never by hand.** Recorded case: a backlog sweep hand-wrote its decision cards into `.claude/autopilot/<ID>.jsonl`, and 12 of 14 ledgers failed the canonical `read-cards.sh` reader — gate values outside the M13 enum (`ship-gate-council`, `run-start`, `qa`), the council pair on `plan-approve` cards, cards missing the `budget`/`actor`/`advisor` keys, a `bump` on a non-`ship-choice` gate, and fabricated run-id epochs and timestamps. The data repair landed 2026-11-24 (`.claude/sweeps/ledger-repair-2026-11-24.jsonl`); this row lands the process. M13 gains the **Sweep cards** bullet: a sweep run writes cards only through `append-card.sh` with the M13 gate enum, the `bump` discipline above, the run's own `run_id` / `run_start_epoch`, and the actor M13 names for the writer; the M14 council card keeps its canonical form (`ship-choice`, `actor: "ship-gate-council"`). `skills/backlog/sweep.md` Step 9e states the card rule and Step 10 gains the **ledger-sweep gate** — the close-out reads every ledger the sweep wrote and a sweep that leaves an unreadable ledger does not exit clean; `skills/autopilot/self-answer.md` §3a records that a sweep run never maps an off-triad gate and that its off-triad checkpoints record in the sweep journal. No script change, no card schema change, no new BC, no fourth gate value. New `### CDT-668` AC subsection; `skills/backlog/sweep-test.sh` carries the static needles plus live writer/reader bites. Status stays ACTIVE. |
 | 2026-11-25 | CDT-667: **the M14 ship-gate council card mirrors the run's frozen budget.** Recorded case (CDT-660 ledger, card 8): card #2 carried `budget.wall_clock_cap_s` 2700 while the run froze 86400 at plan-approve, and its own `wall_clock_s` exceeded the cap it stated. Cause: `skills/autopilot/ship-gate-council.md` §6 owned card #2's write shape as "per `self-answer.md` §3f — not restated", and §3f names the argc-2 env-deriving call, so the writer read the ambient/default cap. Now §6 owns the freeze read for card #2: the latest `plan-approve` card on card #1's ticket with non-null nested `budget.{tier,source,signals}` and `actor` not `advisor`, copied verbatim into process-local `AUTOPILOT_BUDGET_META` and measured with `budget-check.sh` argc=4; the caps are never re-derived from env while a freeze exists (the CDT-663 rule, SPEC-039 M43); absent a freeze the §3f Path-3 argc-2 shape holds with null nested keys; exit 6 stays an outcome, only exit 64 aborts the card. `self-answer.md` §3f gains one pointer sentence (the rule body stays in one place per writer home). No script change, no card schema change, no new BC. New `### CDT-667` AC subsection; the `g12` family in `skills/autopilot/test-ship-gate-guardrails.sh` (static needles, per-needle bites, executable freeze-mirror checks on a fixture ledger). Status stays ACTIVE. |

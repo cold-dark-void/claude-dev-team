@@ -552,7 +552,7 @@ func TestReportsFoldJournalAndQueueState(t *testing.T) {
 		t.Fatal(err)
 	}
 	granted, err := c.Queue.Grant(ctx, "node-agent-1", tok1,
-		queue.Request{RunID: "r1", Runner: "node-agent-1", Model: "sonnet"})
+		queue.Request{RunID: "r1", Runner: "node-agent-1", Model: "sonnet", Host: "grok"})
 	if err != nil || !granted {
 		t.Fatalf("grant: granted=%v err=%v", granted, err)
 	}
