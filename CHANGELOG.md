@@ -6,6 +6,31 @@ Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kep
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
 
+### v2.9.3
+- **The takeover suite's flake fix: `TestTakeoverSetSelection` pins the wide stall limit and injects its clock (CDT-680).**
+  The fixture wrote leases
+  against `Chief.Now`, a real-time clock, so a scheduler delay between the
+  seed writes and the scan pushed the live lease's age past the 1 s stall
+  window and the run flaked red. The test now pins
+  `t.Setenv("DEVTEAM_STALL_LIMIT", "600")` and anchors
+  `seedStart := time.Now().UTC()` before the seed loop; the expired fixture
+  reads `seedStart.Add(700 * time.Second)` and the live fixture reads the
+  seed anchor itself, so the expired reading passes 600 s by construction
+  and the live reading can never age out — the outcome is independent of
+  scheduler delay. `newEngine` keeps its 1 s pin for the fixtures that need
+  that staleness, and the named precedent
+  `TestTakeoverScanLeavesALiveLeaseAlone` already carries the same 600 s
+  pin. The `takeoverClock` doc comment records the seam: a fixture that
+  needs a live lease pins the wide limit itself and does not read the clock
+  at +0 s.
+- **SPEC-044 gains CDT-680 AC1-AC3.** AC1 pins the race-immunity contract for
+  the selection fixture, AC2 confines the change to the test and the spec —
+  no production file in the package moves — and AC3 requires the full suite
+  plus the repeated selection-test run to stay deterministic under load.
+- **`control-plane/VERSION` 0.7.0 → 0.7.1** — the chief-suite test fix
+  touches service code, so the Step 4.14 gate (CDT-692) claims the service
+  patch bump.
+
 ### v2.9.2
 - **`/release` gains Step 4.14: the control-plane VERSION gate (CDT-692).**
   A change set that touches `control-plane/` code — any path under

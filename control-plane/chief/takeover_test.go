@@ -163,6 +163,16 @@ func takeoverScan(t *testing.T, c *Chief) map[string]takeoverCandidate {
 // whose lease has expired at the scan clock.
 func TestTakeoverSetSelection(t *testing.T) {
 	eng := newEngine(t)
+	// The live-clock scan must land inside every seeded lease's window, so pin
+	// a limit no scheduler delay can cross (SPEC-044 ### CDT-680 AC1, the
+	// CDT-656 precedent in TestTakeoverScanLeavesALiveLeaseAlone). The pin is
+	// in this test only: newEngine keeps its 1 s pin for the takeoverClock
+	// (+30 s) fixtures, which need a lease stale at +30 s.
+	t.Setenv("DEVTEAM_STALL_LIMIT", "600")
+	// Anchor the scan clock base before the seeds: every fixture heartbeat
+	// lands at or after this instant, so the live clock's lease age is
+	// non-positive and the expired clock's age passes 600 s by construction.
+	seedStart := time.Now().UTC()
 	fixtures := takeoverFixtures()
 	for _, f := range fixtures {
 		if f.runID != "" {
@@ -170,16 +180,10 @@ func TestTakeoverSetSelection(t *testing.T) {
 		}
 	}
 
-	baseClock := time.Now().UTC()
-	at := func(offset time.Duration) func() time.Time {
-		return func() time.Time { return baseClock.Add(offset) }
-	}
-	// newEngine sets DEVTEAM_STALL_LIMIT=1, so every fixture lease's own stall
-	// limit is 1 s: +30 s is past it, +0 s is inside it.
 	expired := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
-	expired.Now = at(30 * time.Second)
+	expired.Now = func() time.Time { return seedStart.Add(700 * time.Second) }
 	live := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
-	live.Now = at(0)
+	live.Now = func() time.Time { return seedStart }
 
 	gotExpired := takeoverScan(t, expired)
 	gotLive := takeoverScan(t, live)
@@ -324,8 +328,11 @@ var (
 func takeoverOwnerOf() string { return fmt.Sprintf("%s-%d", agent.Owner, os.Getpid()) }
 
 // takeoverClock is a clock offset from the moment the fixtures are seeded.
-// newEngine sets DEVTEAM_STALL_LIMIT=1, so +30s is past every fixture lease
-// and +0s is inside it.
+// newEngine sets DEVTEAM_STALL_LIMIT=1, so +30s is past every fixture lease.
+// A fixture that needs a live lease does not read this clock at +0s — the 1 s
+// window is a scheduler race — it pins the wide limit itself (SPEC-044
+// ### CDT-680 AC1: TestTakeoverSetSelection,
+// TestTakeoverScanLeavesALiveLeaseAlone).
 func takeoverClock(offset time.Duration) func() time.Time {
 	base := time.Now().UTC()
 	return func() time.Time { return base.Add(offset) }

@@ -965,6 +965,36 @@ the agent writes frames, never builds them.
   appears. Live-verified once at acceptance; not part of CI. Needs the live
   Grok credential (the CDT-679 live-proof precedent).
 
+### CDT-680
+
+- **AC1.** The takeover selection fixtures are independent of wall-clock
+  aging: `control-plane/chief/takeover_test.go`
+  `TestTakeoverSetSelection` pins a fixture stall limit a scheduler delay
+  cannot cross — `600` s, the CDT-656 precedent of pinning the wide limit
+  in the racing test (`TestTakeoverScanLeavesALiveLeaseAlone` is the
+  in-file precedent), never in `newEngine`, whose `1` s pin stays because
+  the `takeoverClock(+30 s)` fixtures need a lease stale at +30 s — and
+  anchors its scan clock base before it seeds the fixtures: the
+  expired-clock reading rides an offset past the pinned limit and the
+  live-clock reading rides the fixture heartbeat instant, so the live
+  lease age is non-positive and the expired age exceeds the pinned limit
+  by construction, whatever the Go scheduler does between the seed writes
+  and the scan. The expired/live distinction is carried by the injected
+  `Chief.Now` clock alone.
+  Verify: bash control-plane/test.sh
+- **AC2.** No takeover semantics change: the selection set, the lease
+  gate, and every other takeover fixture and executor test are untouched —
+  the change is confined to the one racing test's limit and clock, and the
+  comment seams that describe the old `1` s live-window shape (the
+  `takeoverClock` doc and the test's fixture comment) name the
+  pinned-limit rule instead.
+  Verify: bash control-plane/test.sh
+- **AC3.** `[process]` The chief suite is deterministic under load:
+  repeated runs of the takeover selection test (e.g. `go test
+  ./control-plane/chief -run TestTakeoverSetSelection -count=10`) and
+  full chief-suite runs pass with no scheduling-dependent failure at a
+  fixed HEAD.
+
 ## Validation
 
 - Spec reviewed and promoted to ACTIVE
