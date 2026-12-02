@@ -509,6 +509,38 @@ for a suite measured red in CI, add a reasoned entry to `tools/test-quarantine.t
 re-run until exit 0. `QUARANTINED` and `PASS` plus a `warn:` line do not block. Contract
 lives in SPEC-030 R1–R17.
 
+## Step 4.14: Control-plane VERSION gate (pre-commit gate)
+
+Run:
+```bash
+# Fresh shell — carry PDH from the stanza fence above; re-set LAST_TAG with the Step 0.5 value (SPEC-021 C1)
+PDH="${PDH:-$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )}"
+CHECK_CP_VER=$(bash "$PDH/skills/plugin-dir.sh" file skills/release/check-control-plane-version.sh)
+# LAST_TAG is the Step 0.5 value; re-set it here with the printed value. A
+# tagless first release prints it empty.
+LAST_TAG="<Step 0.5 LAST_TAG>"
+if [ -z "$LAST_TAG" ]; then
+  echo "cp-version: no previous release tag — skip (tagless first release)"
+else
+  bash "$CHECK_CP_VER" --against "$LAST_TAG" || exit 1
+fi
+```
+
+Gate: a change set that touches `control-plane/` code — any path under
+`control-plane/` other than `control-plane/VERSION` — requires a strictly
+greater `control-plane/VERSION` in the worktree. The service directory owns its
+own version: `control-plane/VERSION`, never `.claude-plugin/plugin.json`.
+
+Non-zero → **Do NOT commit, tag, or push.** Bump `control-plane/VERSION` above
+the value the gate prints, stage it, and re-run until exit 0. A plugin-only
+release (no `control-plane/` path in the change set) and a service-only release
+(only `control-plane/VERSION` changed) both pass. The gate fails closed when
+`control-plane/VERSION` is missing or unparseable on either side while
+`control-plane/` code changed. When `LAST_TAG` is empty the step prints one skip
+line and continues. Contract lives in SPEC-010 `### CDT-692`; the release train
+(SPEC-023 M7/M10) inherits this gate by driving `/release` and carries no copy
+of the logic.
+
 ## Step 5: Commit (one folded commit)
 
 Stage the version files **and the actual changed source files** — everything being

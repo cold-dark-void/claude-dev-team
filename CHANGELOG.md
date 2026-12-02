@@ -6,6 +6,26 @@ Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kep
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
 
+### v2.9.2
+- **`/release` gains Step 4.14: the control-plane VERSION gate (CDT-692).**
+  A change set that touches `control-plane/` code — any path under
+  `control-plane/` other than `control-plane/VERSION` — now requires a
+  strictly greater `control-plane/VERSION` in the worktree before the fold
+  commit; the service directory owns its own version, never
+  `.claude-plugin/plugin.json`. The gate is
+  `skills/release/check-control-plane-version.sh` (subprocess CLI: exit 0 for
+  a plugin-only set, a service-only release, or a strict bump; exit 1 with a
+  `MUST NOT commit/tag/push` refusal naming the changed paths and the
+  `ref -> worktree` pair; exit 64 on usage/unresolvable ref/non-repo cwd;
+  HEAD default, `--against REF`, no network, no LLM, no index/ref mutation).
+  It fails closed when the VERSION is missing or unparseable on the sides a
+  refusal depends on. `skills/release/test-control-plane-version.sh` carries
+  the bites in hermetic temp git repos (44 cases: pass arms, refusal arms,
+  equal/lower never passing with code changed, fail-closed states, usage
+  exits, `--list` discovery). The release train inherits the gate by driving
+  `/release` and carries no copy of the logic;
+  `specs/core/SPEC-010-code-review-release.md` gains `### CDT-692` ACs A–F.
+
 ### v2.9.1
 - **The master-tag invariant gains its second clause: one commit per release
   (CDT-708 follow-up).** Recorded case: the v2.9.0 fold landed as one commit,
