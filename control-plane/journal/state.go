@@ -129,6 +129,13 @@ type State struct {
 	// trigger.
 	ProgressLimitS int64 `json:"progress_limit_s,omitempty"`
 
+	// AttemptTS is the run's attempt boundary: the ts of the run_started row,
+	// moved forward by every run_resumed row (SPEC-044 CDT-719 AC1). It is the
+	// stamp the supervisor's halt-card leg scopes to — a plugin decision-card
+	// written before it belongs to an earlier attempt and halts nothing. A run
+	// that never started carries none.
+	AttemptTS string `json:"attempt_ts,omitempty"`
+
 	ClaimCount     int    `json:"claims"`
 	LeaseTakeovers int    `json:"lease_takeovers"`
 	EventCount     int64  `json:"events"`

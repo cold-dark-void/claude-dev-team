@@ -6,6 +6,23 @@ Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kep
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
 
+### v2.9.4
+- **chiefd's halt-card reading is run-scoped: a retry is no longer re-halted by the prior attempt's card (CDT-719).**
+  The replay-derived `journal.State` carries an attempt boundary,
+  `AttemptTS` — the `run_started` row's ts, moved forward by every
+  `run_resumed` row so a resumed run's earlier stint opens a fresh window.
+  `terminalHaltCard` parses the last card's `ts` with `journal.ParseTS` and
+  ignores a terminal halt card stamped before the boundary, so a retry after
+  a blocking-condition halt starts clean (SPEC-044 AC1). A card at or after
+  the boundary still halts with the named BC — the CDT-690 AC3 behavior is
+  unchanged (AC2) — and a card with an absent or unparseable stamp fails
+  closed and halts: the guard differentiates old attempts and never swallows
+  an explicit operator verdict (AC3). The card's `run_id` is not compared —
+  the plugin ledger names the plugin session, not the control-plane run (AC4).
+  The agent suite pins all four legs: pre-boundary cards halt nothing,
+  at/after-boundary cards halt on both supervise twins, and unparseable
+  stamps halt.
+
 ### v2.9.3
 - **The takeover suite's flake fix: `TestTakeoverSetSelection` pins the wide stall limit and injects its clock (CDT-680).**
   The fixture wrote leases

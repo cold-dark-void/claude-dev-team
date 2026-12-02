@@ -985,8 +985,10 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		return false, nil
 	}
 	// The halt card is read first, so a run whose session both halted and
-	// printed a banner on the same tick lands on the halt (AC3).
-	if bc, ok := terminalHaltCard(st.Ticket); ok {
+	// printed a banner on the same tick lands on the halt (AC3). The read is
+	// scoped to this attempt: a card the previous attempt wrote halts nothing
+	// (SPEC-044 CDT-719 AC1).
+	if bc, ok := terminalHaltCard(st.Ticket, st.AttemptTS); ok {
 		return true, a.haltWorkflow(ctx, m, token, runID, proc, st.Ticket, bc)
 	}
 	line, ok := completionBanner(a.capturedTail())
@@ -1060,10 +1062,11 @@ func cardPath(ticket string) (string, error) {
 	return filepath.Join(mroot, autopilotRelPath, ticket+".jsonl"), nil
 }
 
-// autopilotCard is the part of a decision-card this reading takes: the verdict
-// and the blocking condition. SPEC-033 M13's frozen key order carries both;
-// every other key is data this package never reads.
+// autopilotCard is the part of a decision-card this reading takes: the writer's
+// stamp, the verdict, and the blocking condition. SPEC-033 M13's frozen key
+// order carries all three; every other key is data this package never reads.
 type autopilotCard struct {
+	TS                string          `json:"ts"`
 	Decision          string          `json:"decision"`
 	BlockingCondition json.RawMessage `json:"blocking_condition"`
 }
@@ -1073,8 +1076,8 @@ type autopilotCard struct {
 const cardDecisionHalt = "halt"
 
 // terminalHaltCard reports whether the last card of one ticket's ledger is a
-// halt at a named blocking condition, and names the condition as BC<n>
-// (CDT-690 AC3).
+// halt at a named blocking condition that the run's current attempt wrote, and
+// names the condition as BC<n> (CDT-690 AC3, run-scoped by SPEC-044 CDT-719).
 //
 // The ledger is the plugin's record: no file, no verdict. A run whose ticket is
 // empty, unreadable, malformed as a whole, or outside the safe ticket shape
@@ -1083,7 +1086,13 @@ const cardDecisionHalt = "halt"
 // last card that parsed. That same rule is what makes a superseded halt
 // harmless: an appeal, a reroute, or any later card is the last card, so the
 // run keeps running.
-func terminalHaltCard(ticket string) (string, bool) {
+//
+// boundary is the run's attempt boundary (journal.State.AttemptTS, the
+// run_started row's ts). A card stamped before it is an earlier attempt's
+// verdict and halts nothing (AC1), so a retry after a blocking-condition halt
+// is not halted by the card that halted the attempt it retries. A card stamped
+// at or after it is this attempt's and halts (AC2).
+func terminalHaltCard(ticket, boundary string) (string, bool) {
 	if ticket == "" || !ticketRE.MatchString(ticket) {
 		return "", false
 	}
@@ -1110,7 +1119,28 @@ func terminalHaltCard(ticket string) (string, bool) {
 	if last == nil || last.Decision != cardDecisionHalt {
 		return "", false
 	}
+	if fromPriorAttempt(last.TS, boundary) {
+		return "", false
+	}
 	return blockingConditionLabel(last.BlockingCondition)
+}
+
+// fromPriorAttempt reports whether a halt card predates the run's current
+// attempt: both stamps parse as journal timestamps and the card's precedes the
+// boundary. An absent or unparseable card stamp — and a boundary that does not
+// parse — answers false, so the guard stays decorative for a card the operator
+// wrote by hand: it differentiates old attempts and never swallows an explicit
+// verdict (SPEC-044 CDT-719 AC3).
+func fromPriorAttempt(cardTS, boundary string) bool {
+	card, err := journal.ParseTS(cardTS)
+	if err != nil {
+		return false
+	}
+	start, err := journal.ParseTS(boundary)
+	if err != nil {
+		return false
+	}
+	return card.Before(start)
 }
 
 // blockingConditionLabel names a card's blocking condition as BC<n>. The card

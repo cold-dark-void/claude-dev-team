@@ -264,6 +264,9 @@ func (s *State) applyStarted(ev Event) error {
 	}
 	s.Status = StatusRunning
 	s.HeartbeatTS = ev.TS
+	// The start row opens the attempt: its ts is the boundary a plugin
+	// decision-card is scoped against (SPEC-044 CDT-719 AC1).
+	s.AttemptTS = ev.TS
 	s.touch(ev)
 	return nil
 }
@@ -433,6 +436,10 @@ func (s *State) applyResumed(ev Event) error {
 	s.Status = StatusRunning
 	s.Halt = nil
 	s.HeartbeatTS = ev.TS
+	// The resume opens the next attempt: the boundary moves to this row, so a
+	// card the earlier stint wrote cannot halt the continuation
+	// (SPEC-044 CDT-719 AC1).
+	s.AttemptTS = ev.TS
 	s.touch(ev)
 	return nil
 }

@@ -2436,14 +2436,23 @@ type cardBudget struct {
 	Signals       json.RawMessage `json:"signals"`
 }
 
-// cardLine is one card line as the ledger carries it, newline-terminated.
-// bcRaw is the blocking_condition value in its raw JSON spelling.
+// cardLine is one card line as the ledger carries it, newline-terminated, with
+// the fixture's own stamp. bcRaw is the blocking_condition value in its raw
+// JSON spelling.
 func cardLine(t *testing.T, ticket, decision, bcRaw string, confidence int) string {
+	t.Helper()
+	return cardLineTS(t, ticket, decision, bcRaw, confidence, "2026-11-28T09:00:00Z")
+}
+
+// cardLineTS is one card line carrying the writer's ts — the stamp the
+// run-scoped halt leg reads (SPEC-044 CDT-719 AC1). An empty ts is the card
+// that names no stamp: json.Marshal emits `"ts":""`, the absence the leg reads.
+func cardLineTS(t *testing.T, ticket, decision, bcRaw string, confidence int, ts string) string {
 	t.Helper()
 	card := cardFixture{
 		SchemaVersion:     1,
 		Type:              "autopilot_decision",
-		TS:                "2026-11-28T09:00:00Z",
+		TS:                ts,
 		RunID:             "CDT-690",
 		Workflow:          "orchestrate",
 		TicketID:          ticket,
@@ -2475,6 +2484,15 @@ func cardLine(t *testing.T, ticket, decision, bcRaw string, confidence int) stri
 	}
 	return string(raw) + "\n"
 }
+
+// currentAttemptTS is a card stamp the run's own attempt writes: a stamp at or
+// after any run's attempt boundary (SPEC-044 CDT-719 AC2). The supervision tests
+// run on the real clock, so a fixed stamp is a race with the run's start.
+func currentAttemptTS() string { return journal.FormatTS(time.Now().UTC().Add(time.Hour)) }
+
+// priorAttemptTS is a card stamp an earlier attempt wrote: a stamp before any
+// run's attempt boundary (SPEC-044 CDT-719 AC1).
+func priorAttemptTS() string { return journal.FormatTS(time.Now().UTC().Add(-time.Hour)) }
 
 // writeCards lays down one ticket's decision-card ledger under the test's
 // $MROOT and returns its bytes.
@@ -2581,11 +2599,12 @@ func TestSuperviseBannerCompletesTheRunOverOmpRPC(t *testing.T) {
 }
 
 // terminalCardHaltsTheRun is the halt leg on one steerable transport
-// (CDT-690 AC3): the ticket's ledger ends in a decision-card halt at BC7, so the
-// run lands in the named halt halted:workflow_halt, the host is stopped, and the
-// run files go. The session also prints the success banner: the halt wins, and
-// the run is never completed. The ledger is the plugin's record — the agent
-// reads it and writes nothing.
+// (CDT-690 AC3, run-scoped by CDT-719 AC2): the ticket's ledger ends in a
+// decision-card halt at BC7 that this attempt wrote, so the run lands in the
+// named halt halted:workflow_halt, the host is stopped, and the run files go.
+// The session also prints the success banner: the halt wins, and the run is
+// never completed. The ledger is the plugin's record — the agent reads it and
+// writes nothing.
 func terminalCardHaltsTheRun(t *testing.T, decode func(string) string, frame func(string) string) {
 	t.Helper()
 	eng := newEngine(t)
@@ -2593,7 +2612,7 @@ func terminalCardHaltsTheRun(t *testing.T, decode func(string) string, frame fun
 	ticket := "CDT-644" // startReq's ticket
 	before := writeCards(t, ticket,
 		cardLine(t, ticket, "proceed", "null", 92),
-		cardLine(t, ticket, "halt", "7", 70))
+		cardLineTS(t, ticket, "halt", "7", 70, currentAttemptTS()))
 
 	cap := &tailCapture{decode: decode}
 	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
@@ -2687,6 +2706,52 @@ func TestSuperviseSupersededHaltCardKeepsTheRunRunning(t *testing.T) {
 	}
 }
 
+// SPEC-044 CDT-719 AC1/AC4: a retry does not inherit the previous attempt's halt
+// card. The ticket's ledger ends in a halt card stamped before the run's attempt
+// boundary — the CDT-716 shape, where the operator answered the BC1 question and
+// retried — so the new run survives its first supervision ticks: the state
+// carries the boundary, no run_halted row names workflow_halt, and the run keeps
+// running. The ledger is the plugin's record and stays untouched.
+func TestSuperviseHaltCardFromAPriorAttemptKeepsTheRunRunning(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-716"
+	ticket := "CDT-644"
+	before := writeCards(t, ticket,
+		cardLine(t, ticket, "proceed", "null", 92),
+		cardLineTS(t, ticket, "halt", "7", 70, priorAttemptTS()))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cap := &tailCapture{decode: acpChunkText}
+	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
+	done := make(chan error, 1)
+	go func() {
+		done <- a.Supervise(ctx, eng, startReq(runID,
+			frameScript(grokACPFrame("Resuming the run the BC1 answer unblocked.\n"))))
+	}()
+	waitRunner(t, eng, runID)
+	if st := state(t, eng, runID); st.AttemptTS == "" {
+		t.Error("state carries no attempt boundary — the replay must project one")
+	}
+	time.Sleep(400 * time.Millisecond) // several poll ticks past the card
+
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("supervisor exit = %v, want context.Canceled", err)
+	}
+	if got := state(t, eng, runID).Name(); got != "running" {
+		t.Errorf("state = %s, want running — a prior attempt's halt card halts nothing", got)
+	}
+	for _, kind := range []journal.Kind{journal.KindRunHalted, journal.KindRunCompleted} {
+		if n := rowsByKind(t, eng, runID, kind); n != 0 {
+			t.Errorf("%s rows = %d, want none — the retry survives its first ticks", kind, n)
+		}
+	}
+	if after := readCards(t, ticket); string(after) != string(before) {
+		t.Error("the agent wrote to the ticket's decision-card ledger")
+	}
+}
+
 // AC3: a banner that lands on a run that already carries a named halt completes
 // nothing. The guard is runnerExit's: the close the halt made stands, and the
 // tick writes no row and signals no process.
@@ -2758,45 +2823,72 @@ func TestWorkflowEndWritesNothingToAHaltedRun(t *testing.T) {
 
 // AC3: the card reading. The last card is the verdict, a corrupt line never
 // breaks it, and a halt that names no blocking condition is not this signal.
+// CDT-719 AC1/AC2/AC3 add the attempt boundary: a card stamped before it belongs
+// to a prior attempt, a card at or after it is this attempt's verdict, and a
+// card that names no readable stamp fails closed.
 func TestTerminalHaltCardReading(t *testing.T) {
 	const ticket = "CDT-690"
+	const boundary = "2026-11-28T08:00:00Z" // cardLine's stamp is an hour after it
 	cases := []struct {
 		name     string
 		cards    []string
 		ticket   string
+		boundary string
 		wantBC   string
 		wantHalt bool
 	}{
 		{"the last card is a halt at BC7", []string{
 			cardLine(t, ticket, "proceed", "null", 92),
-			cardLine(t, ticket, "halt", "7", 70)}, ticket, "BC7", true},
+			cardLine(t, ticket, "halt", "7", 70)}, ticket, boundary, "BC7", true},
 		{"the card spells BC7 as a string", []string{
-			cardLine(t, ticket, "halt", `"BC7"`, 70)}, ticket, "BC7", true},
+			cardLine(t, ticket, "halt", `"BC7"`, 70)}, ticket, boundary, "BC7", true},
 		{"the card spells 7 as a string", []string{
-			cardLine(t, ticket, "halt", `"7"`, 70)}, ticket, "BC7", true},
+			cardLine(t, ticket, "halt", `"7"`, 70)}, ticket, boundary, "BC7", true},
 		{"a lower-case bc spelling names the same condition", []string{
-			cardLine(t, ticket, "halt", `"bc3"`, 85)}, ticket, "BC3", true},
+			cardLine(t, ticket, "halt", `"bc3"`, 85)}, ticket, boundary, "BC3", true},
 		{"the last card proceeds", []string{
 			cardLine(t, ticket, "halt", "7", 70),
-			cardLine(t, ticket, "proceed", "null", 91)}, ticket, "", false},
+			cardLine(t, ticket, "proceed", "null", 91)}, ticket, boundary, "", false},
 		{"the last card is a reroute past the halt", []string{
 			cardLine(t, ticket, "halt", "7", 70),
-			cardLine(t, ticket, "reroute-epic", "null", 88)}, ticket, "", false},
+			cardLine(t, ticket, "reroute-epic", "null", 88)}, ticket, boundary, "", false},
 		{"a halt card names no blocking condition", []string{
-			cardLine(t, ticket, "halt", "null", 70)}, ticket, "", false},
+			cardLine(t, ticket, "halt", "null", 70)}, ticket, boundary, "", false},
 		{"a halt card names a condition outside the closed set", []string{
-			cardLine(t, ticket, "halt", "9", 70)}, ticket, "", false},
+			cardLine(t, ticket, "halt", "9", 70)}, ticket, boundary, "", false},
 		{"a corrupt last line is skipped, the halt stands", []string{
 			cardLine(t, ticket, "halt", "7", 70),
-			`{"decision":"halt","blocking_cond` + "\n"}, ticket, "BC7", true},
-		{"every line is corrupt", []string{`not json` + "\n"}, ticket, "", false},
-		{"an empty ledger", nil, ticket, "", false},
+			`{"decision":"halt","blocking_cond` + "\n"}, ticket, boundary, "BC7", true},
+		{"every line is corrupt", []string{`not json` + "\n"}, ticket, boundary, "", false},
+		{"an empty ledger", nil, ticket, boundary, "", false},
 		{"a blank line after the halt", []string{
-			cardLine(t, ticket, "halt", "7", 70), "\n"}, ticket, "BC7", true},
+			cardLine(t, ticket, "halt", "7", 70), "\n"}, ticket, boundary, "BC7", true},
 		{"a run with no ticket", []string{
-			cardLine(t, ticket, "halt", "7", 70)}, "", "", false},
+			cardLine(t, ticket, "halt", "7", 70)}, "", boundary, "", false},
 		{"a ticket id that is not a file name", []string{
-			cardLine(t, ticket, "halt", "7", 70)}, "../evil", "", false},
+			cardLine(t, ticket, "halt", "7", 70)}, "../evil", boundary, "", false},
+		// CDT-719: the halt leg is run-scoped.
+		{"a halt card the previous attempt wrote", []string{
+			cardLine(t, ticket, "proceed", "null", 92),
+			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28T07:00:00Z")},
+			ticket, boundary, "", false},
+		{"the previous attempt's halt, superseded by a proceed", []string{
+			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28T07:00:00Z"),
+			cardLine(t, ticket, "proceed", "null", 91)}, ticket, boundary, "", false},
+		{"a halt card stamped at the boundary is this attempt's", []string{
+			cardLineTS(t, ticket, "halt", "7", 70, boundary)}, ticket, boundary, "BC7", true},
+		{"a halt card stamped after the boundary is this attempt's", []string{
+			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28T09:30:00Z")},
+			ticket, boundary, "BC7", true},
+		{"a halt card that names no ts fails closed", []string{
+			cardLineTS(t, ticket, "halt", "7", 70, "")}, ticket, boundary, "BC7", true},
+		{"a halt card with a loose ts fails closed", []string{
+			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28 07:00")},
+			ticket, boundary, "BC7", true},
+		{"a run with no boundary fails closed", []string{
+			cardLine(t, ticket, "halt", "7", 70)}, ticket, "", "BC7", true},
+		{"a boundary outside the canonical shape fails closed", []string{
+			cardLine(t, ticket, "halt", "7", 70)}, ticket, "not-a-time", "BC7", true},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -2806,10 +2898,10 @@ func TestTerminalHaltCardReading(t *testing.T) {
 			if tc.cards != nil {
 				writeCards(t, ticket, tc.cards...)
 			}
-			bc, ok := terminalHaltCard(tc.ticket)
+			bc, ok := terminalHaltCard(tc.ticket, tc.boundary)
 			if ok != tc.wantHalt || bc != tc.wantBC {
-				t.Errorf("terminalHaltCard(%q) = (%q, %v), want (%q, %v)",
-					tc.ticket, bc, ok, tc.wantBC, tc.wantHalt)
+				t.Errorf("terminalHaltCard(%q, %q) = (%q, %v), want (%q, %v)",
+					tc.ticket, tc.boundary, bc, ok, tc.wantBC, tc.wantHalt)
 			}
 		})
 	}
@@ -2824,7 +2916,7 @@ func TestTerminalHaltCardReading(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(mroot, ".claude", "autopilot", ticket+".jsonl"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if bc, ok := terminalHaltCard(ticket); ok {
+		if bc, ok := terminalHaltCard(ticket, boundary); ok {
 			t.Errorf("terminalHaltCard = (%q, true), want no verdict from a directory", bc)
 		}
 	})

@@ -198,6 +198,10 @@ func TestReplayProjectsEveryKind(t *testing.T) {
 	if st.WallclockCapS != 3600 || st.IterationCapS != 7200 {
 		t.Errorf("caps = %d/%d, want 3600/7200", st.WallclockCapS, st.IterationCapS)
 	}
+	// SPEC-044 CDT-719 AC1: the attempt boundary is the run_started row's ts.
+	if st.AttemptTS == "" || st.AttemptTS != events[1].TS {
+		t.Errorf("attempt boundary = %q, want the run_started ts %q", st.AttemptTS, events[1].TS)
+	}
 	if len(st.Halts) != 2 || st.Halt != nil {
 		t.Errorf("halts = %+v, halt = %+v", st.Halts, st.Halt)
 	}
@@ -363,6 +367,65 @@ func TestReplayCarriesTheNoProgressBound(t *testing.T) {
 		StartPayload{StallLimitS: 60, ProgressLimitS: -1}), 2)
 	if _, err := Replay([]Event{claim, neg}); !errors.Is(err, ErrReplayInconsistent) {
 		t.Errorf("negative bound: err = %v, want %v", err, ErrReplayInconsistent)
+	}
+}
+
+// SPEC-044 CDT-719 AC1: the run's attempt boundary rides the replay — the ts of
+// the run_started row — and run_resumed moves it, so the continuation of a
+// resumed run is a new attempt with its own boundary.
+func TestReplayCarriesTheAttemptBoundary(t *testing.T) {
+	claim := mustSeq(t, mustEvent(t, "A", KindRunClaimed,
+		ClaimPayload{Owner: "w", Token: 1}), 1)
+	start := Event{Seq: 2, TS: "2026-11-16T00:00:00Z", RunID: "A", Kind: KindRunStarted,
+		Payload: mustJSON(t, StartPayload{StallLimitS: 60})}
+	halt := Event{Seq: 3, TS: "2026-11-16T00:05:00Z", RunID: "A", Kind: KindRunHalted,
+		Payload: mustJSON(t, HaltPayload{Reason: "workflow_halt",
+			RetryBudget: 1, RetryRemaining: 1})}
+	resume := Event{Seq: 4, TS: "2026-11-16T00:10:00Z", RunID: "A", Kind: KindRunResumed,
+		Payload: mustJSON(t, ResumePayload{Reason: "workflow_halt"})}
+
+	st, err := Replay([]Event{claim, start})
+	if err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+	if st.AttemptTS != "2026-11-16T00:00:00Z" {
+		t.Errorf("attempt boundary = %q, want the run_started row's ts", st.AttemptTS)
+	}
+	if !strings.Contains(string(mustJSON(t, st)), `"attempt_ts":"2026-11-16T00:00:00Z"`) {
+		t.Errorf("state JSON carries no attempt boundary: %s", mustJSON(t, st))
+	}
+
+	// A halt leaves the boundary alone: the halt is the same attempt's.
+	st, err = Replay([]Event{claim, start, halt})
+	if err != nil {
+		t.Fatalf("Replay through the halt: %v", err)
+	}
+	if st.AttemptTS != "2026-11-16T00:00:00Z" {
+		t.Errorf("attempt boundary = %q, want the run_started ts — a halt row is "+
+			"not a new attempt", st.AttemptTS)
+	}
+
+	// run_resumed opens the next attempt: the boundary moves to the resume row,
+	// so a card the earlier stint wrote can no longer halt the continuation.
+	st, err = Replay([]Event{claim, start, halt, resume})
+	if err != nil {
+		t.Fatalf("Replay through the resume: %v", err)
+	}
+	if st.AttemptTS != "2026-11-16T00:10:00Z" {
+		t.Errorf("attempt boundary = %q, want the run_resumed row's ts", st.AttemptTS)
+	}
+
+	// A run that never started has no boundary to read: the leg reads no verdict
+	// from a claimed run, so the absence is never a guess at one.
+	claimed, err := Replay([]Event{claim})
+	if err != nil {
+		t.Fatalf("Replay of a claimed run: %v", err)
+	}
+	if claimed.AttemptTS != "" {
+		t.Errorf("attempt boundary = %q, want empty before run_started", claimed.AttemptTS)
+	}
+	if strings.Contains(string(mustJSON(t, claimed)), "attempt_ts") {
+		t.Errorf("a boundary-free state serialises the key: %s", mustJSON(t, claimed))
 	}
 }
 

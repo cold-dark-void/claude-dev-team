@@ -995,6 +995,62 @@ the agent writes frames, never builds them.
   full chief-suite runs pass with no scheduling-dependent failure at a
   fixed HEAD.
 
+### CDT-719
+
+- **AC1.** A halt card older than the run's attempt boundary does not halt
+  the run. The halt leg counts a terminal halt card only if the run's current
+  attempt wrote it: the card's `ts` — the writer's UTC RFC3339 second stamp,
+  parsed with `journal.ParseTS` — is at or after the run's attempt boundary,
+  the `run_started` row's ts, carried on `journal.State` from the replay (a
+  new state field) and reset by `run_resumed`, so a resumed run's earlier
+  stint card cannot halt its continuation. The card's `run_id` is not
+  compared: the card writer's run id (`orchestrate-<ticket>-<epoch>`,
+  `skills/autopilot/append-card.sh`) names the plugin session, not the
+  control-plane run, so the two namespaces cannot be matched without new
+  plumbing across the plugin boundary. Proof: the `control-plane/agent` test
+  whose ledger ends with a halt card stamped before the run's start ts halts
+  nothing (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC2.** A halt card the current attempt wrote still halts: a card at or
+  after the boundary halts `halted:workflow_halt` with the named BC, the
+  CDT-690 AC3 behaviour unchanged —
+  `TestSuperviseTerminalHaltCardHaltsTheRunOverGrokACP` and its omp twin stay
+  green. Proof: the same suite's after-the-boundary halt-card test
+  (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC3.** A halt card whose `ts` is absent or unparseable fails closed: it
+  counts as the current attempt's card and halts. The scoping guard
+  differentiates old attempts; it never swallows an explicit verdict, so a
+  hand-written halt card that names no ts halts a fresh run too — the
+  operator's deliberate act. No other fail-safe reading changes: a missing or
+  unreadable ledger, a corrupt line, a halt card that names no blocking
+  condition, and a later non-halt card that supersedes a halt keep the
+  CDT-690 AC3 reading.
+  Verify: bash control-plane/test.sh
+- **AC4.** A retry continues: the retry verb's new run (its own run id and
+  journal, `control-plane/chief` `RetryRequest`) reads no card from a prior
+  attempt, so a run halted at a BC is retryable through the control plane.
+  Proof: the agent-suite test that starts a run whose ticket ledger ends in
+  a pre-boundary halt card and asserts the run survives its first
+  supervision ticks with no `run_halted: workflow_halt` row
+  (`control-plane/agent/agent_test.go`). The live record is the CDT-716
+  retry after this fix lands: the new attempt starts and passes
+  scope-confirm.  
+  Verify: bash control-plane/test.sh
+
+## Notes
+
+The CDT-690 AC3 halt leg reads the ticket ledger's last card without asking
+who wrote it, so a retry after a blocking-condition halt reads the previous
+attempt's halt card on its first tick and halts at once — the CDT-716 repro:
+the operator answered the BC1 question and ran `POST /v1/runs/CDT-716/retry`,
+and CDT-716-r2 halted 6 s later on the BC1 card the prior attempt wrote at
+`2026-12-02T03:02:06Z`. This ticket amends the CDT-690 AC3 close sentence "a
+later run on a ticket whose ledger still ends in a halt card halts on its
+first tick": the halt leg is run-scoped. The card schema and the ledger stay
+untouched — append-only holds (SPEC-033 M13), the control plane still reads
+the ledger and writes none (docs/adr/0001 § "The narrow-interface boundary").
+
 ## Validation
 
 - Spec reviewed and promoted to ACTIVE
