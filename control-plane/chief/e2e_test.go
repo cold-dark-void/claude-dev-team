@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -617,5 +619,373 @@ func waitForFrames(t *testing.T, path string, n int) []string {
 			t.Fatalf("frames file %s never carried %d frames", path, n)
 		}
 		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// --- SPEC-044 CDT-731: the halt card parks the run the board shows ---------
+
+// plantCardWriter copies the plugin's REAL card writer —
+// skills/autopilot/append-card.sh, the ledger's only writer (SPEC-033 M13) —
+// into the fixture plugin root, the same plant the autopilot parser seam
+// uses. The e2e never hand-crafts a budget artifact (D6): the card the halt
+// leg reads is one the plugin's own writer wrote.
+func plantCardWriter(t *testing.T, root string) string {
+	t.Helper()
+	path := filepath.Join(root, "skills", "autopilot", "append-card.sh")
+	src, err := os.ReadFile(filepath.Join("..", "..", "skills", "autopilot",
+		"append-card.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// haltCardArgs is the writer's argv for one decision-halt card: the writer's
+// own vocabulary, its own stamp, and the bounded rationale the board words.
+func haltCardArgs(ticket, gate, bc, rationale string) []string {
+	return []string{"orchestrate", ticket, gate, "halt", "auto",
+		"null", "90", bc, ticket, "1", "1", "qa-e2e", rationale}
+}
+
+// approvalWaitRationale is the D7 approval-wait card's rationale — the
+// prefix the board reads as "waiting for your answer".
+const approvalWaitRationale = "approval-wait: the plan gate needs the operator's answer before the run moves on"
+
+// appendCard shells out to the planted writer with the fixture MROOT as its
+// working directory: the script's MROOT rule follows `git rev-parse` from the
+// process cwd, so the card lands beside the journal in the fixture, never in
+// this checkout's store.
+func appendCard(t *testing.T, writer, mroot string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("bash", append([]string{writer}, args...)...)
+	cmd.Dir = mroot
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("append-card.sh: %v (%s)", err, out)
+	}
+}
+
+// waitForBoardState waits for one run's state the board reads. The card leg
+// reads on the supervision poll tick, so the park lands well inside one
+// heartbeat interval of the card — the deadline below is a junior of the
+// 30 s beat the wide stall limit clamps to, so a later flip fails the bound.
+func waitForBoardState(t *testing.T, srv *httptest.Server, runID, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got := apiState(t, srv, runID)
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("state never reached %s, last state %q", want, got)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// parkedSessionPID is the host session pid the run's handover record carries
+// — the process the CDT-660 signal path stops.
+func parkedSessionPID(t *testing.T, runID string) int {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(os.Getenv("DEVTEAM_MROOT"),
+		".claude", "runs", "agent", runID+".pid"))
+	if err != nil {
+		t.Fatalf("run handover record: %v", err)
+	}
+	var rec struct {
+		RunnerPID int `json:"runner_pid"`
+	}
+	if err := json.Unmarshal(raw, &rec); err != nil || rec.RunnerPID <= 0 {
+		t.Fatalf("handover record = %q (%v), want a live pid", raw, err)
+	}
+	return rec.RunnerPID
+}
+
+// pidAlive reports whether a pid still names a live process.
+func pidAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	return p.Signal(syscall.Signal(0)) == nil
+}
+
+// haltRows are the payloads of every run_halted row the API reports, in
+// journal order.
+func haltRows(t *testing.T, srv *httptest.Server, runID string) []journal.HaltPayload {
+	t.Helper()
+	var out []journal.HaltPayload
+	for _, e := range apiClosedKinds(t, srv, runID) {
+		if e.Kind != journal.KindRunHalted {
+			continue
+		}
+		var h journal.HaltPayload
+		if err := json.Unmarshal(e.Payload, &h); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, h)
+	}
+	if len(out) == 0 {
+		t.Fatalf("%s carries no run_halted rows", runID)
+	}
+	return out
+}
+
+// pastCardSecond waits until the wall clock's SECOND has moved past the
+// writer's stamp: journal stamps truncate to the second and the boundary rule
+// is `card.Before(start)`, so a card appended in the boundary's own second
+// reads as this attempt's — the pre-boundary fixture must never race that.
+func pastCardSecond(t *testing.T, ledger string) {
+	t.Helper()
+	raw, err := os.ReadFile(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	var card struct {
+		TS string `json:"ts"`
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &card); err != nil {
+		t.Fatalf("ledger tail is not a card: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if journal.FormatTS(time.Now()) > card.TS {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the wall clock never passed the card's stamp")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// SPEC-044 CDT-731 AC5 (with AC1, AC3, AC4, AC7): the integration proof. A
+// run grown through the chief's own route path parks on a GENUINE halt card
+// the plugin's own writer appended mid-run (D6 — never a hand-crafted budget
+// artifact): the board reports halted:workflow_halt inside one heartbeat
+// interval while the host session stays open, the halt report carries the
+// card question (gate + rationale, the approval-wait reading's source), the
+// operator's correction resumes before it steers, the halt–resume–halt cycle
+// replays cleanly, and the operator closes the parked run.
+func TestABoardRunParksOnAGenuineHaltCardAndTheCorrectionAnswersIt(t *testing.T) {
+	// The steer seam supervises a real child, so it runs on the wide stall
+	// limit (newEngineWideStall): a loaded runner must not race the stall
+	// limit into a stall answer on the correction.
+	eng := newEngineWideStall(t)
+	frames := filepath.Join(t.TempDir(), "frames.txt")
+	t.Setenv("CDT672_TEST_FRAMES", frames)
+	plantTicket(t, "CDT-731", "")
+	root, _ := plantAutopilotParser(t, 0)
+	writer := plantCardWriter(t, root)
+	plantHostCLI(t, "omp", cdt672SeamCLI)
+	mroot := os.Getenv("DEVTEAM_MROOT")
+
+	c := NewWithAdapter(eng, &hostadapter.Adapter{Agent: hostadapter.NewClient(
+		&agent.Agent{Runner: agent.Native{Stderr: io.Discard}})},
+		WithTickets(&fakeTickets{slug: "CDT-731"}),
+		WithModelMap(&fakeModels{model: "opus", source: "map"}),
+		WithPhone(&fakePhone{}), WithPluginRoot(root))
+	c.StartWait = 10 * time.Second
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+
+	// Route: the board grows the run through the chief's own route path.
+	var routed RouteResult
+	if err := json.Unmarshal(post(t, srv, "/v1/route",
+		`{"kind":"ticket","ticket_id":"CDT-731","host":"omp","autopilot":"patch"}`),
+		&routed); err != nil {
+		t.Fatal(err)
+	}
+	if routed.RunID != "CDT-731" {
+		t.Fatalf("route = %s, want the CDT-731 run", routed.RunID)
+	}
+	waitForBoardState(t, srv, "CDT-731", string(journal.StatusRunning))
+	if !runReady("CDT-731") {
+		t.Fatal("the routed run never recorded its runner handover")
+	}
+
+	// Mid-run: the plugin's own writer appends the halt card into the
+	// run's ledger.
+	appendCard(t, writer, mroot, haltCardArgs("CDT-731", "plan-approve", "1",
+		approvalWaitRationale)...)
+
+	// AC1: the board shows the park inside one heartbeat interval while
+	// the session stays open.
+	waitForBoardState(t, srv, "CDT-731", "halted:"+run.ReasonWorkflowHalt)
+	pid := parkedSessionPID(t, "CDT-731")
+	if !pidAlive(pid) {
+		t.Error("the parked run's host session reads dead, want alive")
+	}
+
+	// AC4: the halt report carries the card question — the gate and the
+	// rationale the board words from, "waiting for your answer" for the
+	// approval-wait prefix (the board's wording is the web fold's proof).
+	detail := apiDetail(t, srv, "CDT-731")
+	if detail.Halt == nil || detail.Halt.Reason != run.ReasonWorkflowHalt {
+		t.Fatalf("halt report = %+v, want the workflow halt", detail.Halt)
+	}
+	if detail.Halt.Gate != "plan-approve" || detail.Halt.Rationale != approvalWaitRationale {
+		t.Errorf("halt question = gate %q rationale %q, want the card's",
+			detail.Halt.Gate, detail.Halt.Rationale)
+	}
+	if detail.Halt.Budget != 0 || detail.Halt.Remaining != 0 {
+		t.Errorf("halt budget = %d/%d, want 0/0 — the park spends no retry",
+			detail.Halt.Budget, detail.Halt.Remaining)
+	}
+
+	// AC3: the correction resumes before it steers, and the parked session
+	// is the one that hears the answer.
+	const answer = "the operator's answer to the plan gate"
+	post(t, srv, "/v1/runs/CDT-731/corrections", `{"message":"`+answer+`"}`)
+	waitForBoardState(t, srv, "CDT-731", string(journal.StatusRunning))
+	var haltAt, resumedAt = -1, -1
+	for i, e := range apiClosedKinds(t, srv, "CDT-731") {
+		switch e.Kind {
+		case journal.KindRunHalted:
+			if haltAt < 0 {
+				haltAt = i
+			}
+		case journal.KindRunResumed:
+			if resumedAt < 0 {
+				resumedAt = i
+			}
+		}
+	}
+	if haltAt < 0 || resumedAt < 0 || resumedAt < haltAt {
+		t.Fatalf("row order = halt@%d resumed@%d, want the resume behind the halt",
+			haltAt, resumedAt)
+	}
+	framesLines := waitForFrames(t, frames, 2)
+	if !strings.Contains(framesLines[1], answer) {
+		t.Errorf("second frame = %q, want the correction the parked session heard",
+			framesLines[1])
+	}
+
+	// The halt–resume–halt cycle replays cleanly: a second genuine card
+	// lands at the resumed attempt's boundary and parks the run again,
+	// spending no retry budget the correction never had.
+	appendCard(t, writer, mroot, haltCardArgs("CDT-731", "plan-approve", "1",
+		approvalWaitRationale)...)
+	waitForBoardState(t, srv, "CDT-731", "halted:"+run.ReasonWorkflowHalt)
+
+	// AC7: the operator closes the parked run through the board's stop.
+	status, out := postStatus(t, srv, "/v1/runs/CDT-731/stop", "{}")
+	if status != http.StatusAccepted {
+		t.Fatalf("stop of the parked run = %d %s, want 202", status, out)
+	}
+	var stopped StopResult
+	if err := json.Unmarshal(out, &stopped); err != nil {
+		t.Fatal(err)
+	}
+	if stopped.RunID != "CDT-731" || stopped.Halted != run.ReasonOperatorHalt {
+		t.Errorf("stop = %+v, want the operator halt on CDT-731", stopped)
+	}
+	waitForBoardState(t, srv, "CDT-731", "halted:"+run.ReasonOperatorHalt)
+	if pidAlive(pid) {
+		t.Error("the closed run's host session reads alive, want dead — the CDT-660 signal path")
+	}
+	halts := haltRows(t, srv, "CDT-731")
+	if len(halts) != 3 {
+		t.Fatalf("run_halted rows = %d, want the park, the re-park, and the close",
+			len(halts))
+	}
+	for _, h := range halts[:2] {
+		if h.Reason != run.ReasonWorkflowHalt || h.Detail == "" ||
+			h.RetryBudget != 0 || h.RetryRemaining != 0 {
+			t.Errorf("park row = %+v, want the card's question at budget 0", h)
+		}
+	}
+	if halts[2].Reason != run.ReasonOperatorHalt {
+		t.Errorf("close row = %+v, want the operator halt", halts[2])
+	}
+	detail = apiDetail(t, srv, "CDT-731")
+	if detail.Halt == nil || detail.Halt.Reason != run.ReasonOperatorHalt ||
+		detail.Halt.Gate != "" || detail.Halt.Rationale != "" {
+		t.Errorf("halt report after the close = %+v, want the operator close "+
+			"with no card question", detail.Halt)
+	}
+}
+
+// SPEC-044 CDT-731 AC6: the CDT-719 pre-boundary guard across the scoped set,
+// end to end. A GENUINE halt card the plugin's writer appended to the run's
+// NESTED CHILD ledger before the attempt boundary halts nothing: the run the
+// board routed survives its first supervision ticks still running.
+func TestABoardRunSurvivesAPreBoundaryHaltCardInANestedChildLedger(t *testing.T) {
+	eng := newEngineWideStall(t)
+	frames := filepath.Join(t.TempDir(), "frames.txt")
+	t.Setenv("CDT672_TEST_FRAMES", frames)
+	plantTicket(t, "CDT-731", "")
+	root, _ := plantAutopilotParser(t, 0)
+	writer := plantCardWriter(t, root)
+	plantHostCLI(t, "omp", cdt672SeamCLI)
+	mroot := os.Getenv("DEVTEAM_MROOT")
+
+	// Before the run exists: the child ledger's halt card is pre-boundary
+	// by construction — the writer stamps now, the attempt starts later —
+	// and the card's ticket id names the nested child ledger, the
+	// CDT-716-C3.jsonl-under-CDT-716 shape the union read must scope.
+	appendCard(t, writer, mroot, haltCardArgs("CDT-731-C3", "ship-choice", "6",
+		"the ship gate is blocked at the confidence floor")...)
+	ledger := filepath.Join(mroot, ".claude", "autopilot", "CDT-731-C3.jsonl")
+	if _, err := os.Stat(ledger); err != nil {
+		t.Fatalf("the writer left no nested child ledger: %v", err)
+	}
+	pastCardSecond(t, ledger)
+
+	c := NewWithAdapter(eng, &hostadapter.Adapter{Agent: hostadapter.NewClient(
+		&agent.Agent{Runner: agent.Native{Stderr: io.Discard}})},
+		WithTickets(&fakeTickets{slug: "CDT-731"}),
+		WithModelMap(&fakeModels{model: "opus", source: "map"}),
+		WithPhone(&fakePhone{}), WithPluginRoot(root))
+	c.StartWait = 10 * time.Second
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+
+	var routed RouteResult
+	if err := json.Unmarshal(post(t, srv, "/v1/route",
+		`{"kind":"ticket","ticket_id":"CDT-731","host":"omp","autopilot":"patch"}`),
+		&routed); err != nil {
+		t.Fatal(err)
+	}
+	if routed.RunID != "CDT-731" {
+		t.Fatalf("route = %s, want the CDT-731 run", routed.RunID)
+	}
+	waitForBoardState(t, srv, "CDT-731", string(journal.StatusRunning))
+	if !runReady("CDT-731") {
+		t.Fatal("the routed run never recorded its runner handover")
+	}
+
+	// The run survives its first supervision ticks: the premise frame the
+	// poll tick delivered proves the loop is past the card read, and
+	// several ticks past it the state still says running with no halt row.
+	waitForFrames(t, frames, 1)
+	time.Sleep(400 * time.Millisecond) // several poll ticks past the card
+	if got := apiState(t, srv, "CDT-731"); got != string(journal.StatusRunning) {
+		d := apiDetail(t, srv, "CDT-731")
+		haltDetail := ""
+		if d.Halt != nil {
+			haltDetail = d.Halt.Detail
+		}
+		t.Errorf("state = %s (halt detail %q; attempt boundary %q), want "+
+			"running — a pre-boundary card in a child ledger halts nothing (AC6)",
+			got, haltDetail, replayedState(t, eng, "CDT-731").AttemptTS)
+	}
+	if n := apiKindCount(apiClosedKinds(t, srv, "CDT-731"),
+		journal.KindRunHalted); n != 0 {
+		t.Errorf("run_halted rows = %d, want none (AC6)", n)
+	}
+
+	// Cleanup: close the run so no blocked seam child outlives the test.
+	post(t, srv, "/v1/runs/CDT-731/stop", "{}")
+	waitForBoardState(t, srv, "CDT-731", "halted:"+run.ReasonOperatorHalt)
+	if st := replayedState(t, eng, "CDT-731"); st.Name() != "halted:operator_halt" {
+		t.Errorf("replayed state = %s, want halted:operator_halt", st.Name())
 	}
 }

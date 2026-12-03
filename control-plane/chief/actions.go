@@ -43,17 +43,21 @@ type RetryRequest struct {
 
 // Stop halts a run to halted:operator_halt (SPEC-045 M4). It is valid from
 // running — the node agent's signal path: intent row, stop, outcome row, named
-// halt — and from claimed, where the run holds no recorded runner and the
-// agent's stop verb journals the named halt alone. Every other state refuses
-// with ErrNotStoppable.
+// halt — from claimed, where the run holds no recorded runner and the agent's
+// stop verb journals the named halt alone, and from the parked halt
+// halted:workflow_halt (SPEC-044 CDT-731 AC7), where the close stops the live
+// session the park kept, releases the slot the card-halt leg held, and lands
+// the operator halt on the parked state. Every other state refuses with
+// ErrNotStoppable.
 func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
 	st, err := c.actionState(ctx, runID)
 	if err != nil {
 		return StopResult{}, err
 	}
-	if st.Status != journal.StatusRunning && st.Status != journal.StatusClaimed {
+	parked := st.IsParkedWorkflow()
+	if st.Status != journal.StatusRunning && st.Status != journal.StatusClaimed && !parked {
 		return StopResult{}, fmt.Errorf(
-			"%w: run %s is %s; stop is valid from running and claimed",
+			"%w: run %s is %s; stop is valid from running, claimed, and the parked halt",
 			ErrNotStoppable, runID, st.Name())
 	}
 	if err := c.Adapter.Stop(ctx, c.eng, runID, agent.DefaultGrace); err != nil {

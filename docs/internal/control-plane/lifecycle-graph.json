@@ -787,6 +787,19 @@
       "defined_at": "control-plane/journal/replay.go:383",
       "source": "control-plane/agent/agent.go:1022",
       "notes": "The node agent names the halt when the last decision-card of the run's ticket ledger is a halt at a blocking condition (SPEC-033 M6, CDT-690 AC3). The card's writer is the plugin's; the agent reads the ledger and never writes one (docs/adr/0001 § the narrow-interface boundary)."
+    },
+    {
+      "id": "halted-workflow_halt-halted-operator_halt",
+      "from": "halted:workflow_halt",
+      "to": "halted:operator_halt",
+      "event": "run_halted",
+      "kind": "transition",
+      "gate": "",
+      "label": "The operator closed the parked run",
+      "guards": [],
+      "defined_at": "control-plane/journal/replay.go:409",
+      "source": "specs/core/SPEC-044-chiefd-startup-takeover.md:1306",
+      "notes": "The stop verb takes the parked state (SPEC-044 CDT-731 AC7): the close stops the live session the park kept, releases the slot the card-halt leg held, and lands the operator halt on the parked state. The fold's only halt-to-halt edge; every other run_halted from a halt state stays refused."
     }
   ],
   "kill_test_boundaries": [

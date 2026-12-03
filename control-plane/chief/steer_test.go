@@ -32,11 +32,18 @@ import (
 // re-sent the premise shows up as a second line.
 type shAgent struct {
 	A *agent.Agent
+	// seam, when set, replaces the default two-frame child script with one
+	// the test pins.
+	seam string
 }
 
 func (s *shAgent) Supervise(ctx context.Context, eng *journal.Engine,
 	req agent.StartRequest, sessionOut io.Writer) error {
-	req.Command, req.Args = "sh", []string{"-c", steerSeamScript}
+	script := steerSeamScript
+	if s.seam != "" {
+		script = s.seam
+	}
+	req.Command, req.Args = "sh", []string{"-c", script}
 	s.A.Runner = agent.Native{Stdout: sessionOut}
 	return s.A.Supervise(ctx, eng, req)
 }
@@ -828,5 +835,246 @@ func TestCorrectionRefusesInThePreCaptureWindow(t *testing.T) {
 	assertNoSteerTrail(t, eng, runID, nil)
 	if !isRunning(t, eng, runID) {
 		t.Errorf("the run left the running state: the refusal refuses the correction, not the run")
+	}
+}
+
+// parkSeamScript is the steer seam's parked child: session frame, premise
+// frame, then it blocks on the steer frame, writes it out, and lingers two
+// seconds before its exit — long enough for the test to read the resumed
+// run's state between the delivery and the close.
+const parkSeamScript = `printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
+	`read l; printf '%s\n' "$l" >> "$CDT650_TEST_PREMISE_OUT"; ` +
+	`read l; printf '%s' "$l" > "$CDT650_TEST_STEER_OUT"; sleep 2`
+
+// SPEC-044 CDT-731 AC3/AC4: a correction on a run parked at
+// halted:workflow_halt resumes before it steers — through the chief's route
+// path the row order is run_halted, run_resumed, the steer intent, and the
+// run stands running again while the parked session is still the one that
+// hears the answer. The HaltReport the board reads carries the card question
+// the park wrote — the gate and the bounded rationale beside the BC — and a
+// halt that is no card's question carries neither.
+func TestCorrectionResumesAParkedRunBeforeItSteers(t *testing.T) {
+	eng := newEngineWideStall(t)
+	out := filepath.Join(t.TempDir(), "steered.txt")
+	premise := filepath.Join(t.TempDir(), "first-frame.txt")
+	t.Setenv("CDT650_TEST_STEER_OUT", out)
+	t.Setenv("CDT650_TEST_PREMISE_OUT", premise)
+
+	ad := &hostadapter.Adapter{Agent: &shAgent{A: &agent.Agent{
+		Runner: agent.Native{Stderr: io.Discard}}, seam: parkSeamScript}}
+	tickets := &fakeTickets{slug: "run-steer"}
+	c := NewWithAdapter(eng, ad, WithTickets(tickets), WithModelMap(&fakeModels{}),
+		WithPhone(&fakePhone{}))
+	c.StartWait = 10 * time.Second
+
+	const premiseText = "the defect premise"
+	res, err := c.Route(context.Background(), RouteRequest{
+		Kind: "defect", Title: "Answer me", Text: premiseText,
+		Host: hostadapter.HostOmp})
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if isRunning(t, eng, res.RunID) && runReady(res.RunID) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the run never started")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// Park: the card halt's run_halted row — the detail the park writes, the
+	// question the board words (SPEC-044 CDT-731 AC4).
+	const cause = "the last autopilot card of ticket run-steer is a halt: " +
+		"bc=BC6 (terminal autopilot card) gate=ship-choice rationale=the ship gate is blocked"
+	if err := parkOnTheCardQuestion(t, eng, res.RunID, cause); err != nil {
+		t.Fatal(err)
+	}
+	if st := replayedState(t, eng, res.RunID); st.Name() != "halted:workflow_halt" {
+		t.Fatalf("state after the park = %s, want halted:workflow_halt", st.Name())
+	}
+
+	// The board's halt report carries the card question the park wrote: the
+	// gate and the bounded rationale beside the BC (AC4).
+	rs, err := c.Run(context.Background(), res.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs.Halt == nil || rs.Halt.Reason != run.ReasonWorkflowHalt {
+		t.Fatalf("run halt report = %+v, want a workflow_halt", rs.Halt)
+	}
+	if rs.Halt.Gate != "ship-choice" || rs.Halt.Rationale != "the ship gate is blocked" {
+		t.Errorf("halt report = gate %q rationale %q, want the card's question",
+			rs.Halt.Gate, rs.Halt.Rationale)
+	}
+	halts, err := c.Halts(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row *HaltReport
+	for i := range halts {
+		if halts[i].RunID == res.RunID && halts[i].Reason == run.ReasonWorkflowHalt {
+			row = &halts[i]
+		}
+	}
+	if row == nil {
+		t.Fatalf("halts = %+v, want the parked run's row", halts)
+	}
+	if row.Gate != "ship-choice" || row.Rationale != "the ship gate is blocked" {
+		t.Errorf("halts row = gate %q rationale %q, want the card's question",
+			row.Gate, row.Rationale)
+	}
+
+	const message = "the answer to the gate's question"
+	if err := c.Correct(context.Background(), CorrectRequest{
+		RunID: res.RunID, Message: message}); err != nil {
+		t.Fatalf("correct: %v", err)
+	}
+
+	// The resume lands before the steer intent, and the state stands running
+	// again before the live session has heard the frame.
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		st := replayedState(t, eng, res.RunID)
+		if st.Status == journal.StatusRunning {
+			break
+		}
+		if st.IsTerminal() {
+			t.Fatalf("the run ended at %s before the resume was observed running", st.Name())
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the run never resumed; state is %s", replayedState(t, eng, res.RunID).Name())
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	assertTheResumeLeadsTheSteer(t, eng, res.RunID, 1)
+
+	// The parked session is the one that hears the answer: the steer frame
+	// the child consumed carries the correction's message.
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		raw, err := os.ReadFile(out)
+		if err == nil && len(raw) > 0 {
+			var frame struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(raw, &frame) != nil {
+				t.Fatalf("delivered frame is not JSON: %q", raw)
+			}
+			if frame.Type != "steer" || frame.Message != message {
+				t.Errorf("delivered frame = %q, want the omp steer frame with the correction", raw)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the session never consumed the steer frame")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// The child exits after the frame and the run completes: the resident
+	// supervision loop kept reading from the resumed attempt.
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		st := replayedState(t, eng, res.RunID)
+		if st.IsTerminal() && st.Status == journal.StatusCompleted {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the run never completed; state is %s", replayedState(t, eng, res.RunID).Name())
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// A halt whose row is no card's question carries neither field: the
+	// question is the workflow halt's alone.
+	op := run.New(eng, "CDT-731-op")
+	opToken, err := op.Claim(context.Background(), "runner-op", "CDT-731-op", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := op.Start(context.Background(), "runner-op", opToken, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := op.Halt(context.Background(), "runner-op", opToken,
+		run.ReasonOperatorHalt, "stopped by the operator (pid 4242)"); err != nil {
+		t.Fatal(err)
+	}
+	ors, err := c.Run(context.Background(), "CDT-731-op")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ors.Halt == nil || ors.Halt.Reason != run.ReasonOperatorHalt {
+		t.Fatalf("operator halt report = %+v, want halted:operator_halt", ors.Halt)
+	}
+	if ors.Halt.Gate != "" || ors.Halt.Rationale != "" {
+		t.Errorf("operator halt report = gate %q rationale %q, want neither — "+
+			"no card asked it a question", ors.Halt.Gate, ors.Halt.Rationale)
+	}
+}
+
+// parkOnTheCardQuestion journals the card halt's run_halted row under the
+// run's live lease — the state the correction meets. The ledger itself is the
+// plugin's record; the park's row is the machine's.
+func parkOnTheCardQuestion(t *testing.T, eng *journal.Engine, runID, detail string) error {
+	t.Helper()
+	st, err := eng.RunState(context.Background(), runID)
+	if err != nil {
+		return err
+	}
+	m := run.New(eng, runID)
+	return m.Halt(context.Background(), st.Owner, st.Token, run.ReasonWorkflowHalt, detail)
+}
+
+// replayedState is the run's replayed state.
+func replayedState(t *testing.T, eng *journal.Engine, runID string) *journal.State {
+	t.Helper()
+	st, err := eng.RunState(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("replay %s: %v", runID, err)
+	}
+	return st
+}
+
+// assertTheResumeLeadsTheSteer reads the run's journal and checks the resume
+// door's order: every steer intent lands behind the run_resumed row that
+// opened its attempt, one pair per correction.
+func assertTheResumeLeadsTheSteer(t *testing.T, eng *journal.Engine, runID string, want int) {
+	t.Helper()
+	rows, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resumed, steers []int64
+	for _, ev := range rows {
+		if ev.Kind == journal.KindRunResumed {
+			resumed = append(resumed, ev.Seq)
+			continue
+		}
+		if ev.Kind != journal.KindSideEffect {
+			continue
+		}
+		var eff journal.Effect
+		if json.Unmarshal(ev.Payload, &eff) != nil {
+			t.Fatalf("side_effect row %d is not the payload shape: %s", ev.Seq, ev.Payload)
+		}
+		if eff.Effect == agent.EffectSteer {
+			steers = append(steers, ev.Seq)
+		}
+	}
+	if len(resumed) != want || len(steers) != want {
+		t.Fatalf("rows: %d run_resumed, %d steer intents; want %d pairs", len(resumed), len(steers), want)
+	}
+	for i := 0; i < want; i++ {
+		if steers[i] <= resumed[i] {
+			t.Errorf("steer intent seq %d did not land behind its resume seq %d", steers[i], resumed[i])
+		}
+		if i > 0 && resumed[i] <= steers[i-1] {
+			t.Errorf("resume seq %d did not land behind the prior steer intent seq %d",
+				resumed[i], steers[i-1])
+		}
 	}
 }

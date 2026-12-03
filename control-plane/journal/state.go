@@ -18,6 +18,17 @@ const (
 	StatusFailed    Status = "failed"    // terminal failure
 )
 
+// ReasonWorkflowHalt is the parked halt (SPEC-044 CDT-731 AC1): the run's own
+// workflow ended in a decision-card halt, and the session that asked the
+// question stays alive beside the halted state until the operator answers.
+// The reason's retry budget lives in the run package and stays 0.
+const ReasonWorkflowHalt = "workflow_halt"
+
+// ReasonOperatorHalt is the operator's close (SPEC-045 M4). The stop verb is
+// its only producer, and from the parked halt the close lands on the parked
+// state (SPEC-044 CDT-731 AC7) — the fold's one halt-to-halt edge.
+const ReasonOperatorHalt = "operator_halt"
+
 // HaltReasons is the closed set of named halt states (AC6). Each one carries a
 // reason and a retry budget in State.Halt; the budgets live in the run package.
 var HaltReasons = []string{
@@ -28,7 +39,7 @@ var HaltReasons = []string{
 	"operator_halt",       // a human stopped it
 	"handshake_failed",    // the host never opened the session the client asked for (CDT-679)
 	"premise_undelivered", // the session never took the work premise it started with (CDT-671)
-	"workflow_halt",       // the workflow's own last decision-card said halt (CDT-690)
+	ReasonWorkflowHalt,    // the workflow's own last decision-card said halt (CDT-690)
 }
 
 func ValidHaltReason(s string) bool {
@@ -50,6 +61,11 @@ type Halt struct {
 	Remaining int    `json:"retry_remaining"`
 	TS        string `json:"ts"`
 	Seq       int64  `json:"seq"`
+	// Resumed marks the halt a run_resumed left (SPEC-044 CDT-731 AC3): the
+	// mark is the budget window's boundary, so the reason's remaining count
+	// reads the halts since the last resume and a halt–resume–halt cycle
+	// never exhausts a window the operator's correction never opened.
+	Resumed bool `json:"resumed,omitempty"`
 }
 
 // Failure is the terminal failure record.
@@ -169,6 +185,35 @@ func (s *State) Name() string {
 
 // IsTerminal reports whether the run is finished.
 func (s *State) IsTerminal() bool { return s != nil && s.Terminal }
+
+// IsParkedWorkflow reports whether the state is the parked halt whose session
+// stays alive (SPEC-044 CDT-731 AC2). The fold tolerates the parked session's
+// liveness and reading rows from this state alone; every other halt keeps the
+// closed fold. The agent's verbs and the chief's stop read this one predicate.
+func (s *State) IsParkedWorkflow() bool {
+	return s != nil && s.Status == StatusHalted && s.Halt != nil &&
+		s.Halt.Reason == ReasonWorkflowHalt
+}
+
+// HaltPriorCount is the halt count a reason's remaining retry budget derives
+// from (AC6): every halt of the reason, except the parked halt's, whose
+// window re-opens at every run_resumed (SPEC-044 CDT-731 AC3). The budget
+// governs the automatic resume, never the operator's correction, so a
+// halt–resume–halt cycle re-enters the same window and every landed halt row
+// carries retry_remaining 0.
+func (s *State) HaltPriorCount(reason string) int {
+	n := 0
+	for _, h := range s.Halts {
+		if h.Reason != reason {
+			continue
+		}
+		if reason == ReasonWorkflowHalt && h.Resumed {
+			continue
+		}
+		n++
+	}
+	return n
+}
 
 // PendingEffects returns the side effects with no outcome row, in seq order
 // (AC3 + AC5): the reconciler's work list.

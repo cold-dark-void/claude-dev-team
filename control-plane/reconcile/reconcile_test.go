@@ -550,6 +550,96 @@ func TestSpentHaltBudgetFailsTheRun(t *testing.T) {
 	}
 }
 
+// SPEC-044 CDT-731 AC2: a parked run is the operator's question, not a failed
+// run. The spent-budget fold exempts halted:workflow_halt, so a parked run
+// whose budget is 0 survives every reconcile pass.
+func TestReconcileLeavesTheParkedRunParked(t *testing.T) {
+	f := newFixture(t)
+	owner := "runner-a"
+	token := f.claimStart("CDT-731", owner, "sonnet")
+	m := f.machine("CDT-731")
+	ctx := context.Background()
+	if err := m.Halt(ctx, owner, token, run.ReasonWorkflowHalt, "bc=6"); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.state("CDT-731"); st.Halt == nil || st.Halt.Remaining != 0 {
+		t.Fatalf("the parked halt's budget is not spent: %+v", st.Halt)
+	}
+	f.clk.advance(10 * time.Minute)
+
+	rep := f.reconcile(aliveProbe)
+	if hasAction(rep, ActionResumeFailed) {
+		t.Fatalf("the reconciler failed a parked run: %+v", rep.Findings)
+	}
+	if st := f.state("CDT-731"); st.Name() != "halted:workflow_halt" {
+		t.Fatalf("state = %s, want the run to stay parked", st.Name())
+	}
+
+	// The next pass neither fails it nor doubles a repair row.
+	if rep := f.reconcile(aliveProbe); hasAction(rep, ActionResumeFailed) {
+		t.Fatalf("the second pass failed a parked run: %+v", rep.Findings)
+	}
+	if st := f.state("CDT-731"); st.Name() != "halted:workflow_halt" {
+		t.Fatalf("state = %s, want the run to stay parked", st.Name())
+	}
+}
+
+// The exemption is the parked halt's alone: a fold-reachable halt whose
+// budget is spent still fails the run.
+func TestSpentBudgetFailsAHaltedRunThatIsNotParked(t *testing.T) {
+	f := newFixture(t)
+	owner := "runner-a"
+	token := f.claimStart("CDT-731-b", owner, "sonnet")
+	m := f.machine("CDT-731-b")
+	ctx := context.Background()
+	if err := m.Halt(ctx, owner, token, run.ReasonBudgetExhausted, "the run budget ran out"); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.state("CDT-731-b"); st.Halt == nil || st.Halt.Remaining != 0 {
+		t.Fatalf("the spent halt: %+v", st.Halt)
+	}
+
+	rep := f.reconcile(aliveProbe)
+	if !hasAction(rep, ActionResumeFailed) {
+		t.Fatalf("no resume-failed repair; findings %+v", rep.Findings)
+	}
+	if st := f.state("CDT-731-b"); st.Name() != "failed" {
+		t.Fatalf("state = %s, want failed", st.Name())
+	}
+}
+
+// The fold's exemption is keyed on the parked halt alone. runOne defers an
+// operator halt before the fold, but the fold itself never exempts it: an
+// operator halt whose budget is spent still fails here.
+func TestSpentBudgetFoldFailsAnOperatorHalt(t *testing.T) {
+	f := newFixture(t)
+	owner := "runner-a"
+	token := f.claimStart("CDT-731-c", owner, "sonnet")
+	m := f.machine("CDT-731-c")
+	ctx := context.Background()
+	if err := m.Halt(ctx, owner, token, run.ReasonOperatorHalt, "the maintainer said stop"); err != nil {
+		t.Fatal(err)
+	}
+	st := f.state("CDT-731-c")
+	lease, err := m.ReadLease(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &pass{
+		ctx: ctx, eng: f.eng, probe: aliveProbe, now: f.clk.t, mroot: f.repo,
+		rep: &Report{MROOT: f.repo}, seen: seenRepairs(st),
+		global: map[repairKey]bool{},
+		state:  st, lease: lease, hasLease: true, machine: m,
+	}
+	if err := p.leaseAndState("CDT-731-c"); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.state("CDT-731-c"); st.Name() != "failed" {
+		t.Fatalf("state = %s, want failed — the fold exempts the parked halt alone",
+			st.Name())
+	}
+}
+
 // A journal that cannot be replayed is a finding, not a panic and not a repair.
 func TestUnreplayableJournalIsDeferred(t *testing.T) {
 	f := newFixture(t)

@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -2523,6 +2525,14 @@ func writeCards(t *testing.T, ticket string, cards ...string) []byte {
 	return []byte(body)
 }
 
+// writeChildCards lays down one nested child ledger (<ticket>-<child>.jsonl)
+// under the test's $MROOT — the file an epic walker's child writes beside the
+// ticket's own ledger (SPEC-044 CDT-731 AC1).
+func writeChildCards(t *testing.T, ticket, child string, cards ...string) []byte {
+	t.Helper()
+	return writeCards(t, ticket+"-"+child, cards...)
+}
+
 // readCards is the ledger's current bytes — the file the node agent must leave
 // untouched.
 func readCards(t *testing.T, ticket string) []byte {
@@ -2611,36 +2621,56 @@ func TestSuperviseBannerCompletesTheRunOverOmpRPC(t *testing.T) {
 // terminalCardHaltsTheRun is the halt leg on one steerable transport
 // (CDT-690 AC3, run-scoped by CDT-719 AC2): the ticket's ledger ends in a
 // decision-card halt at BC7 that this attempt wrote, so the run lands in the
-// named halt halted:workflow_halt, the host is stopped, and the run files go.
-// The session also prints the success banner: the halt wins, and the run is
-// never completed. The ledger is the plugin's record — the agent reads it and
-// writes nothing.
-func terminalCardHaltsTheRun(t *testing.T, decode func(string) string, frame func(string) string) {
+// named halt halted:workflow_halt and parks there (SPEC-044 CDT-731 AC1/D8)
+// — the host session stays alive, the run files stay, and the supervision
+// loop keeps ticking from the halted state. The session also prints the
+// success banner: the halt wins, and the run is never completed. The ledger
+// is the plugin's record — the agent reads it and writes nothing.
+//
+// child names the nested child ledger the halt card lands in instead of the
+// ticket's own file (SPEC-044 CDT-731 AC1): the epic walker's child writes
+// its cards beside the ticket's ledger — the CDT-716 shape the own-file read
+// missed — and the union read must still halt on it. Empty reads the own
+// ledger, the pre-CDT-731 shape.
+func terminalCardHaltsTheRun(t *testing.T, decode func(string) string, frame func(string) string, child string) {
 	t.Helper()
 	eng := newEngine(t)
 	runID := "CDT-690"
 	ticket := "CDT-644" // startReq's ticket
-	before := writeCards(t, ticket,
-		cardLine(t, ticket, "proceed", "null", 92),
-		cardLineTS(t, ticket, "halt", "7", 70, currentAttemptTS()))
+	own := []string{cardLine(t, ticket, "proceed", "null", 92)}
+	var before []byte
+	var childBefore []byte
+	if child == "" {
+		before = writeCards(t, ticket, append(own,
+			cardLineTS(t, ticket, "halt", "7", 70, currentAttemptTS()))...)
+	} else {
+		before = writeCards(t, ticket, own...)
+		childBefore = writeChildCards(t, ticket, child,
+			cardLineTS(t, ticket+"-"+child, "halt", "7", 70, currentAttemptTS()))
+	}
 
 	cap := &tailCapture{decode: decode}
 	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
-	err := a.Supervise(context.Background(), eng, reqWithFrames(frame))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- a.Supervise(ctx, eng, reqWithFrames(frame))
+	}()
 
-	if !errors.Is(err, ErrWorkflowHalt) {
-		t.Fatalf("supervise err = %v, want ErrWorkflowHalt", err)
-	}
-	st := state(t, eng, runID)
-	if st.Name() != "halted:workflow_halt" {
-		t.Fatalf("state = %s, want halted:workflow_halt", st.Name())
-	}
+	waitsFor(t, "the halt card to park the run", func() bool {
+		return state(t, eng, runID).Name() == "halted:workflow_halt"
+	})
 	h := haltedRow(t, eng, runID)
 	if h.Reason != run.ReasonWorkflowHalt {
 		t.Errorf("halt reason = %q, want %q", h.Reason, run.ReasonWorkflowHalt)
 	}
 	if !strings.Contains(h.Detail, "bc=BC7") || !strings.Contains(h.Detail, "terminal autopilot card") {
 		t.Errorf("halt detail = %q, want the blocking condition and the card it names", h.Detail)
+	}
+	if !strings.Contains(h.Detail, "gate=ship-choice") ||
+		!strings.Contains(h.Detail, "rationale=the ship gate is blocked") {
+		t.Errorf("halt detail = %q, want the gate and the rationale the card asked at", h.Detail)
 	}
 	if h.Budget != 0 || h.Remaining != 0 {
 		t.Errorf("halt budget = %d (remaining %d), want 0 — the plugin's verdict needs no re-spawn",
@@ -2652,12 +2682,44 @@ func terminalCardHaltsTheRun(t *testing.T, decode func(string) string, frame fun
 	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 0 {
 		t.Errorf("run_completed rows = %d, want none — a halted workflow is not completed", n)
 	}
-	if got := probePID(spawnedPID(t, eng, runID)); got != processDead {
-		t.Errorf("the host process reads %s, want %s — a halted run stops its host", got, processDead)
+	// Parked: the host session stays alive and the run files stay — the
+	// session that asked the question is the one that hears the answer.
+	if got := probePID(spawnedPID(t, eng, runID)); got != processAlive {
+		t.Errorf("the host process reads %s, want %s — a parked run keeps its session",
+			got, processAlive)
 	}
-	assertRunFilesGone(t, runID)
+	if rec, err := readPIDFile(runID); err != nil || rec.RunnerPID == 0 {
+		t.Errorf("the park removed the handover record: %+v (err %v)", rec, err)
+	}
+	// The supervision loop keeps ticking from the halted state: the parked
+	// run's heartbeats keep landing past the halt (AC2).
+	beats := rowsByKind(t, eng, runID, journal.KindHeartbeat)
+	waitsFor(t, "a heartbeat from the parked run", func() bool {
+		return rowsByKind(t, eng, runID, journal.KindHeartbeat) > beats
+	})
+	if got := state(t, eng, runID).Name(); got != "halted:workflow_halt" {
+		t.Errorf("state after the parked beat = %s, want halted:workflow_halt", got)
+	}
+
+	// The park ends on the run's close, not on the halt: the cancelled ctx is
+	// the M8 quiet shutdown, which writes no row.
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("supervise err = %v, want context.Canceled", err)
+	}
+	if got := state(t, eng, runID).Name(); got != "halted:workflow_halt" {
+		t.Errorf("state after the shutdown = %s, want the park to stand", got)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 0 {
+		t.Errorf("run_completed rows = %d, want none — a halted workflow is not completed", n)
+	}
 	if after := readCards(t, ticket); string(after) != string(before) {
 		t.Error("the agent wrote to the ticket's decision-card ledger")
+	}
+	if child != "" {
+		if after := readCards(t, ticket+"-"+child); string(after) != string(childBefore) {
+			t.Error("the agent wrote to the nested child's decision-card ledger")
+		}
 	}
 }
 
@@ -2672,12 +2734,332 @@ func reqWithFrames(frame func(string) string) StartRequest {
 
 // AC3 on Grok ACP stdio: the terminal halt card halts the run, banner and all.
 func TestSuperviseTerminalHaltCardHaltsTheRunOverGrokACP(t *testing.T) {
-	terminalCardHaltsTheRun(t, acpChunkText, grokACPFrame)
+	terminalCardHaltsTheRun(t, acpChunkText, grokACPFrame, "")
 }
 
 // AC3 on omp RPC: the same halt on the JSONL stream's deltas.
 func TestSuperviseTerminalHaltCardHaltsTheRunOverOmpRPC(t *testing.T) {
-	terminalCardHaltsTheRun(t, ompDeltaText, ompRPCFrame)
+	terminalCardHaltsTheRun(t, ompDeltaText, ompRPCFrame, "")
+}
+
+// CDT-731 AC1 on Grok ACP stdio: the halt card lands in the epic walker's
+// nested child ledger — the CDT-716 shape — and the union read halts the run
+// on it within the same tick, banner and all.
+func TestSuperviseTerminalHaltCardInANestedChildLedgerHaltsTheRunOverGrokACP(t *testing.T) {
+	terminalCardHaltsTheRun(t, acpChunkText, grokACPFrame, "C3")
+}
+
+// CDT-731 AC1 on omp RPC: the same halt from the nested child ledger's cards.
+func TestSuperviseTerminalHaltCardInANestedChildLedgerHaltsTheRunOverOmpRPC(t *testing.T) {
+	terminalCardHaltsTheRun(t, ompDeltaText, ompRPCFrame, "C3")
+}
+
+// SPEC-044 CDT-731 AC2: a parked run stays parked. The still-open session's
+// heartbeats and progress rows keep landing from halted:workflow_halt and
+// move nothing but their own readings — the state and the halt row stand, and
+// no completion or failure follows the park.
+func TestSuperviseParkedRunKeepsItsRows(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-731"
+	ticket := "CDT-644" // startReq's ticket
+	writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, currentAttemptTS()))
+
+	pc := &progressCapture{}
+	a := &Agent{Runner: Native{Stdout: pc, Stderr: io.Discard}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- a.Supervise(ctx, eng, startReq(runID,
+			`while :; do printf 'working\n'; sleep 0.05; done`))
+	}()
+
+	waitsFor(t, "the halt card to park the run", func() bool {
+		return state(t, eng, runID).Name() == "halted:workflow_halt"
+	})
+	beats := rowsByKind(t, eng, runID, journal.KindHeartbeat)
+	progress := len(progressRows(t, eng, runID))
+	waitsFor(t, "heartbeats past the park", func() bool {
+		return rowsByKind(t, eng, runID, journal.KindHeartbeat) >= beats+2
+	})
+	waitsFor(t, "progress rows past the park", func() bool {
+		return len(progressRows(t, eng, runID)) > progress
+	})
+
+	st := state(t, eng, runID)
+	if st.Name() != "halted:workflow_halt" {
+		t.Errorf("state = %s, want halted:workflow_halt — the rows move no state", st.Name())
+	}
+	if st.Halt == nil || st.Halt.Reason != run.ReasonWorkflowHalt {
+		t.Errorf("the halt row did not stand: %+v", st.Halt)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 1 {
+		t.Errorf("run_halted rows = %d, want the park's one", n)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted) +
+		rowsByKind(t, eng, runID, journal.KindRunFailed); n != 0 {
+		t.Errorf("terminal rows = %d, want none — the parked run waits", n)
+	}
+	if got := probePID(spawnedPID(t, eng, runID)); got != processAlive {
+		t.Errorf("the host process reads %s, want %s — the parked session stays open",
+			got, processAlive)
+	}
+}
+
+// SPEC-044 CDT-731 D8: the card-halt leg keeps the run's host slot held. The
+// session it parks is still live, so a released slot would let the host admit
+// runs past its cap while parked sessions live — the queued sibling stays
+// queued until the parked run's close. The other halt legs' releases are the
+// contrasts TestStoppedRunningRunFreesTheHostSlot and the completion fold
+// already prove.
+func TestWorkflowHaltKeepsTheHostSlotHeld(t *testing.T) {
+	eng := newEngine(t)
+	t.Setenv("HOME", t.TempDir()) // no global layer: the shipped default stands
+	dir := t.TempDir()
+	bSpawn := filepath.Join(dir, "b-spawn")
+	q := admissionQueue(t, eng)
+
+	a := nativeAgent()
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	doneA := make(chan error, 1)
+	reqA := startReq("ADMIT-P", "sh")
+	reqA.Host = admissionHost
+	reqA.Args = []string{"-c", "while :; do sleep 0.05; done"}
+	go func() { doneA <- a.Supervise(ctxA, eng, reqA) }()
+	waitRunner(t, eng, "ADMIT-P")
+
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
+	doneB := make(chan error, 1)
+	reqB := startReq("ADMIT-Q", "sh")
+	reqB.Host = admissionHost
+	reqB.Args = []string{"-c", fmt.Sprintf("touch '%s'", bSpawn)}
+	go func() { doneB <- a.Supervise(ctxB, eng, reqB) }()
+	waitsFor(t, "ADMIT-Q's waiting slot", func() bool {
+		return slotStateOf(t, q, "ADMIT-Q") == queue.SlotWaiting
+	})
+
+	// The card halts the run and parks it. The slot stays held: the parked
+	// session is live, so the queued run stays queued.
+	ticket := "CDT-644" // startReq's ticket
+	writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, currentAttemptTS()))
+	waitsFor(t, "the parked halt", func() bool {
+		return state(t, eng, "ADMIT-P").Name() == "halted:workflow_halt"
+	})
+	time.Sleep(400 * time.Millisecond) // several poll ticks past the card
+	if got := slotStateOf(t, q, "ADMIT-P"); got != queue.SlotHeld {
+		t.Errorf("parked run's slot = %q, want held (D8)", got)
+	}
+	if fileExists(bSpawn) {
+		t.Fatal("the queued run spawned over a parked session's slot")
+	}
+	if got := slotStateOf(t, q, "ADMIT-Q"); got != queue.SlotWaiting {
+		t.Errorf("queued run slot = %q, want waiting", got)
+	}
+}
+
+// SPEC-044 CDT-731 AC7: the operator can close a parked run. The stop verb
+// takes the parked state, stops the live host session on the CDT-660 signal
+// path, lands halted:operator_halt on the parked state, and releases the
+// host slot the card-halt leg held (D8's close-side release). The resident
+// supervision loop ends on the close, and the close journals no stop intent
+// or outcome row — the fold refuses side-effect rows from a halt state, and
+// the close's only rows are the release and the halt.
+func TestStopClosesAParkedRun(t *testing.T) {
+	eng := newEngine(t)
+	t.Setenv("HOME", t.TempDir()) // no global layer: the shipped default stands
+	q := admissionQueue(t, eng)
+
+	a := nativeAgent()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	req := startReq("CLOSE-P", "sh")
+	req.Host = admissionHost
+	req.Args = []string{"-c", "while :; do sleep 0.05; done"}
+	go func() { done <- a.Supervise(ctx, eng, req) }()
+	waitRunner(t, eng, "CLOSE-P")
+
+	// The card halts the run and parks it, session and slot alive.
+	ticket := "CDT-644" // startReq's ticket
+	writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, currentAttemptTS()))
+	waitsFor(t, "the parked halt", func() bool {
+		return state(t, eng, "CLOSE-P").Name() == "halted:workflow_halt"
+	})
+	if got := slotStateOf(t, q, "CLOSE-P"); got != queue.SlotHeld {
+		t.Fatalf("parked run's slot = %q, want held before the close (D8)", got)
+	}
+	pid := spawnedPID(t, eng, "CLOSE-P")
+	if got := probePID(pid); got != processAlive {
+		t.Fatalf("parked session reads %s, want alive before the close", got)
+	}
+
+	// The operator closes the parked run.
+	if err := a.Stop(context.Background(), eng, "CLOSE-P", DefaultGrace); err != nil {
+		t.Fatalf("stop of the parked run: %v", err)
+	}
+	st := state(t, eng, "CLOSE-P")
+	if st.Name() != "halted:operator_halt" {
+		t.Errorf("state after the close = %s, want halted:operator_halt", st.Name())
+	}
+	if n := rowsByKind(t, eng, "CLOSE-P", journal.KindRunHalted); n != 2 {
+		t.Errorf("run_halted rows = %d, want the park and the close", n)
+	}
+	for _, e := range st.Effects {
+		if e.Effect == EffectStop {
+			t.Errorf("the close journaled a %s row (%s), want none — "+
+				"the fold refuses side-effect rows from a halt state", e.Effect, e.Key)
+		}
+	}
+	if got := slotStateOf(t, q, "CLOSE-P"); got != queue.SlotReleased {
+		t.Errorf("parked run's slot after the close = %q, want released (D8)", got)
+	}
+	if got := probePID(pid); got != processDead {
+		t.Errorf("parked session after the close reads %s, want dead — "+
+			"the CDT-660 signal path stopped it", got)
+	}
+	if !fileGone(pidPath("CLOSE-P")) {
+		t.Error("the pidfile survived the close, want the run files gone")
+	}
+
+	// The resident loop ends on the close.
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("the resident loop ended with %v, want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the resident loop did not end on the close")
+	}
+}
+
+// The rework's finding 1: a parked run whose host session dies on its own
+// must not brick the close door or leak the D8-held slot. The hold premise —
+// the session the park keeps is still live — is gone once the session is
+// not: the exit releases the slot through the close-side release the fold
+// already tolerates, keeps the run files the close door reads, and leaves
+// the halt row standing for the operator's reading. The close then lands
+// without a live pid to signal.
+func TestParkedRunsDeadSessionFreesTheSlotAndKeepsTheCloseDoor(t *testing.T) {
+	eng := newEngine(t)
+	t.Setenv("HOME", t.TempDir()) // no global layer: the shipped default stands
+	q := admissionQueue(t, eng)
+
+	a := nativeAgent()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	req := startReq("PARK-D", "sh")
+	req.Host = admissionHost
+	req.Args = []string{"-c", "while :; do sleep 0.05; done"}
+	go func() { done <- a.Supervise(ctx, eng, req) }()
+	waitRunner(t, eng, "PARK-D")
+
+	// The card parks the run: session and slot alive (D8).
+	ticket := "CDT-644" // startReq's ticket
+	writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, currentAttemptTS()))
+	waitsFor(t, "the parked halt", func() bool {
+		return state(t, eng, "PARK-D").Name() == "halted:workflow_halt"
+	})
+	pid := spawnedPID(t, eng, "PARK-D")
+	if got := probePID(pid); got != processAlive {
+		t.Fatalf("parked session reads %s, want alive", got)
+	}
+	if got := slotStateOf(t, q, "PARK-D"); got != queue.SlotHeld {
+		t.Fatalf("parked run's slot = %q, want held before the exit (D8)", got)
+	}
+
+	// The parked session dies on its own — the host crash the close never
+	// ordered.
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatalf("kill of the parked session: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the resident loop ended with %v, want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the resident loop did not end on the parked session's exit")
+	}
+
+	// The slot is released, the close door's run files survive, and the halt
+	// row stands for the operator's reading.
+	if got := slotStateOf(t, q, "PARK-D"); got != queue.SlotReleased {
+		t.Errorf("parked run's slot after the session's exit = %q, want released", got)
+	}
+	if fileGone(pidPath("PARK-D")) {
+		t.Error("the pidfile died with the session, want it kept — the close door reads it")
+	}
+	st := state(t, eng, "PARK-D")
+	if st.Name() != "halted:workflow_halt" {
+		t.Errorf("state after the session's exit = %s, want the park still standing", st.Name())
+	}
+	if st.Halt == nil || st.Halt.Reason != run.ReasonWorkflowHalt {
+		t.Errorf("the halt row did not stand: %+v", st.Halt)
+	}
+	if n := rowsByKind(t, eng, "PARK-D", journal.KindRunHalted); n != 1 {
+		t.Errorf("run_halted rows = %d, want the park's one", n)
+	}
+	if n := rowsByKind(t, eng, "PARK-D", journal.KindRunFailed) +
+		rowsByKind(t, eng, "PARK-D", journal.KindRunCompleted); n != 0 {
+		t.Errorf("terminal rows = %d, want none — the exit is not the run's end", n)
+	}
+
+	// The close door still works: the operator closes the dead parked run
+	// with no live pid to signal.
+	if err := a.Stop(context.Background(), eng, "PARK-D", DefaultGrace); err != nil {
+		t.Fatalf("stop of the dead parked run: %v", err)
+	}
+	if st := state(t, eng, "PARK-D"); st.Name() != "halted:operator_halt" {
+		t.Errorf("state after the close = %s, want halted:operator_halt", st.Name())
+	}
+	if !fileGone(pidPath("PARK-D")) {
+		t.Error("the pidfile survived the close, want the run files gone")
+	}
+	if got := slotStateOf(t, q, "PARK-D"); got != queue.SlotReleased {
+		t.Errorf("parked run's slot after the close = %q, want released", got)
+	}
+}
+
+// The rework's finding 2 (steer door): the resume must never land unbacked. A
+// parked run whose pidfile is gone refuses the correction before the
+// run_resumed row — the old order resumed first and failed on the pidfile
+// read, leaving a supervisor-less running run the takeover scan selects
+// mid-answer.
+func TestSteerOnAParkedRunWithoutAPidfileRefusesBeforeItResumes(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-731-STEER"
+	ctx := context.Background()
+
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	token, err := m.Claim(ctx, deadOwner, runID, "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, deadOwner, token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	// The park, with the run files already gone: the shape a dead host leaves
+	// behind when no close ever landed.
+	cause := "the last autopilot card of ticket CDT-731 is a halt: " +
+		"bc=BC6 (terminal autopilot card) gate=ship-choice rationale=the ship gate is blocked"
+	if err := m.Halt(ctx, deadOwner, token, run.ReasonWorkflowHalt, cause); err != nil {
+		t.Fatal(err)
+	}
+
+	a := nativeAgent()
+	if err := a.Steer(ctx, eng, runID, "the answer"); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("steer on a parked run with no pidfile: err = %v, want %v", err, ErrNotRunning)
+	}
+	if st := state(t, eng, runID); st.Name() != "halted:workflow_halt" {
+		t.Errorf("state after the refused steer = %s, want the park still standing", st.Name())
+	}
+	if n := resumedRows(t, eng, runID); n != 0 {
+		t.Errorf("run_resumed rows = %d, want none — the resume never lands unbacked", n)
+	}
 }
 
 // AC3: a halt card the workflow moved past is not the terminal card. The run
@@ -2846,59 +3228,106 @@ func TestTerminalHaltCardReading(t *testing.T) {
 		boundary string
 		wantBC   string
 		wantHalt bool
+		// siblings are the other ledgers of the set, keyed by their file
+		// stem — "CDT-690-C3" is the nested child ledger the epic walker's
+		// child writes, "CDT-714" a neighbouring ticket's ledger the set
+		// must never reach.
+		siblings map[string][]string
 	}{
 		{"the last card is a halt at BC7", []string{
 			cardLine(t, ticket, "proceed", "null", 92),
-			cardLine(t, ticket, "halt", "7", 70)}, ticket, boundary, "BC7", true},
+			cardLine(t, ticket, "halt", "7", 70)}, ticket, boundary, "BC7", true, nil},
 		{"the card spells BC7 as a string", []string{
-			cardLine(t, ticket, "halt", `"BC7"`, 70)}, ticket, boundary, "BC7", true},
+			cardLine(t, ticket, "halt", `"BC7"`, 70)}, ticket, boundary, "BC7", true, nil},
 		{"the card spells 7 as a string", []string{
-			cardLine(t, ticket, "halt", `"7"`, 70)}, ticket, boundary, "BC7", true},
+			cardLine(t, ticket, "halt", `"7"`, 70)}, ticket, boundary, "BC7", true, nil},
 		{"a lower-case bc spelling names the same condition", []string{
-			cardLine(t, ticket, "halt", `"bc3"`, 85)}, ticket, boundary, "BC3", true},
+			cardLine(t, ticket, "halt", `"bc3"`, 85)}, ticket, boundary, "BC3", true, nil},
 		{"the last card proceeds", []string{
 			cardLine(t, ticket, "halt", "7", 70),
-			cardLine(t, ticket, "proceed", "null", 91)}, ticket, boundary, "", false},
+			cardLine(t, ticket, "proceed", "null", 91)}, ticket, boundary, "", false, nil},
 		{"the last card is a reroute past the halt", []string{
 			cardLine(t, ticket, "halt", "7", 70),
-			cardLine(t, ticket, "reroute-epic", "null", 88)}, ticket, boundary, "", false},
+			cardLine(t, ticket, "reroute-epic", "null", 88)}, ticket, boundary, "", false, nil},
 		{"a halt card names no blocking condition", []string{
-			cardLine(t, ticket, "halt", "null", 70)}, ticket, boundary, "", false},
+			cardLine(t, ticket, "halt", "null", 70)}, ticket, boundary, "", false, nil},
 		{"a halt card names a condition outside the closed set", []string{
-			cardLine(t, ticket, "halt", "9", 70)}, ticket, boundary, "", false},
+			cardLine(t, ticket, "halt", "9", 70)}, ticket, boundary, "", false, nil},
 		{"a corrupt last line is skipped, the halt stands", []string{
 			cardLine(t, ticket, "halt", "7", 70),
-			`{"decision":"halt","blocking_cond` + "\n"}, ticket, boundary, "BC7", true},
-		{"every line is corrupt", []string{`not json` + "\n"}, ticket, boundary, "", false},
-		{"an empty ledger", nil, ticket, boundary, "", false},
+			`{"decision":"halt","blocking_cond` + "\n"}, ticket, boundary, "BC7", true, nil},
+		{"every line is corrupt", []string{`not json` + "\n"}, ticket, boundary, "", false, nil},
+		{"an empty ledger", nil, ticket, boundary, "", false, nil},
 		{"a blank line after the halt", []string{
-			cardLine(t, ticket, "halt", "7", 70), "\n"}, ticket, boundary, "BC7", true},
+			cardLine(t, ticket, "halt", "7", 70), "\n"}, ticket, boundary, "BC7", true, nil},
 		{"a run with no ticket", []string{
-			cardLine(t, ticket, "halt", "7", 70)}, "", boundary, "", false},
+			cardLine(t, ticket, "halt", "7", 70)}, "", boundary, "", false, nil},
 		{"a ticket id that is not a file name", []string{
-			cardLine(t, ticket, "halt", "7", 70)}, "../evil", boundary, "", false},
+			cardLine(t, ticket, "halt", "7", 70)}, "../evil", boundary, "", false, nil},
 		// CDT-719: the halt leg is run-scoped.
 		{"a halt card the previous attempt wrote", []string{
 			cardLine(t, ticket, "proceed", "null", 92),
 			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28T07:00:00Z")},
-			ticket, boundary, "", false},
+			ticket, boundary, "", false, nil},
 		{"the previous attempt's halt, superseded by a proceed", []string{
 			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28T07:00:00Z"),
-			cardLine(t, ticket, "proceed", "null", 91)}, ticket, boundary, "", false},
+			cardLine(t, ticket, "proceed", "null", 91)}, ticket, boundary, "", false, nil},
 		{"a halt card stamped at the boundary is this attempt's", []string{
-			cardLineTS(t, ticket, "halt", "7", 70, boundary)}, ticket, boundary, "BC7", true},
+			cardLineTS(t, ticket, "halt", "7", 70, boundary)}, ticket, boundary, "BC7", true, nil},
 		{"a halt card stamped after the boundary is this attempt's", []string{
 			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28T09:30:00Z")},
-			ticket, boundary, "BC7", true},
+			ticket, boundary, "BC7", true, nil},
 		{"a halt card that names no ts fails closed", []string{
-			cardLineTS(t, ticket, "halt", "7", 70, "")}, ticket, boundary, "BC7", true},
+			cardLineTS(t, ticket, "halt", "7", 70, "")}, ticket, boundary, "BC7", true, nil},
+		// CDT-731: the halt leg reads the ticket's ledger and every nested
+		// child ledger beside it — never the whole directory.
+		{"a halt in a nested child ledger halts", []string{
+			cardLine(t, ticket, "proceed", "null", 92)},
+			ticket, boundary, "BC7", true,
+			map[string][]string{"CDT-690-C3": {
+				cardLineTS(t, ticket+"-C3", "halt", "7", 70, "2026-11-28T09:30:00Z")}}},
+		{"a later non-halt card in a child ledger supersedes the own halt", []string{
+			cardLine(t, ticket, "halt", "7", 70)},
+			ticket, boundary, "", false,
+			map[string][]string{"CDT-690-C3": {
+				cardLineTS(t, ticket+"-C3", "proceed", "null", 91, "2026-11-28T09:30:00Z")}}},
+		{"the newest card across the set is the terminal card", []string{
+			cardLineTS(t, ticket, "proceed", "null", 91, "2026-11-28T09:30:00Z")},
+			ticket, boundary, "", false,
+			map[string][]string{"CDT-690-C3": {
+				cardLine(t, ticket+"-C3", "halt", "7", 70)}}},
+		{"a halt in another ticket's ledger is outside the set (CDT-714)", []string{
+			cardLine(t, ticket, "proceed", "null", 92)},
+			ticket, boundary, "", false,
+			map[string][]string{"CDT-714": {
+				cardLine(t, "CDT-714", "halt", "6", 70)}}},
+		{"an at-or-after card in a child ledger is not hidden by a later pre-boundary card", []string{
+			cardLine(t, ticket, "proceed", "null", 92)},
+			ticket, boundary, "BC7", true,
+			map[string][]string{"CDT-690-C3": {
+				cardLine(t, ticket+"-C3", "halt", "7", 70),
+				cardLineTS(t, ticket+"-C3", "proceed", "null", 91, "2026-11-28T07:00:00Z")}}},
+		{"a pre-boundary card in a child ledger halts nothing", []string{
+			cardLine(t, ticket, "proceed", "null", 92)},
+			ticket, boundary, "", false,
+			map[string][]string{"CDT-690-C3": {
+				cardLineTS(t, ticket+"-C3", "halt", "7", 70, "2026-11-28T07:00:00Z")}}},
+		{"a corrupt line in a child ledger is skipped, the child's halt stands", nil,
+			ticket, boundary, "BC7", true,
+			map[string][]string{"CDT-690-C3": {
+				`{"decision":"halt","blocking_cond` + "\n",
+				cardLineTS(t, ticket+"-C3", "halt", "7", 70, "2026-11-28T09:30:00Z")}}},
+		{"a child ledger of only corrupt lines contributes nothing, the own halt stands", []string{
+			cardLine(t, ticket, "halt", "7", 70)},
+			ticket, boundary, "BC7", true,
+			map[string][]string{"CDT-690-C3": {`not json` + "\n"}}},
 		{"a halt card with a loose ts fails closed", []string{
 			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28 07:00")},
-			ticket, boundary, "BC7", true},
+			ticket, boundary, "BC7", true, nil},
 		{"a run with no boundary fails closed", []string{
-			cardLine(t, ticket, "halt", "7", 70)}, ticket, "", "BC7", true},
+			cardLine(t, ticket, "halt", "7", 70)}, ticket, "", "BC7", true, nil},
 		{"a boundary outside the canonical shape fails closed", []string{
-			cardLine(t, ticket, "halt", "7", 70)}, ticket, "not-a-time", "BC7", true},
+			cardLine(t, ticket, "halt", "7", 70)}, ticket, "not-a-time", "BC7", true, nil},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -2908,10 +3337,13 @@ func TestTerminalHaltCardReading(t *testing.T) {
 			if tc.cards != nil {
 				writeCards(t, ticket, tc.cards...)
 			}
-			bc, ok := terminalHaltCard(tc.ticket, tc.boundary)
-			if ok != tc.wantHalt || bc != tc.wantBC {
+			for stem, cards := range tc.siblings {
+				writeCards(t, stem, cards...)
+			}
+			halt, ok := terminalHaltCard(tc.ticket, tc.boundary)
+			if ok != tc.wantHalt || halt.bc != tc.wantBC {
 				t.Errorf("terminalHaltCard(%q, %q) = (%q, %v), want (%q, %v)",
-					tc.ticket, tc.boundary, bc, ok, tc.wantBC, tc.wantHalt)
+					tc.ticket, tc.boundary, halt.bc, ok, tc.wantBC, tc.wantHalt)
 			}
 		})
 	}
@@ -2926,8 +3358,8 @@ func TestTerminalHaltCardReading(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(mroot, ".claude", "autopilot", ticket+".jsonl"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if bc, ok := terminalHaltCard(ticket, boundary); ok {
-			t.Errorf("terminalHaltCard = (%q, true), want no verdict from a directory", bc)
+		if halt, ok := terminalHaltCard(ticket, boundary); ok {
+			t.Errorf("terminalHaltCard = (%q, true), want no verdict from a directory", halt.bc)
 		}
 	})
 
@@ -2947,6 +3379,41 @@ func TestTerminalHaltCardReading(t *testing.T) {
 		}
 		if _, err := cardPath("../evil"); !errors.Is(err, ErrTicketID) {
 			t.Errorf("cardPath for a ticket id that is not a file name = err %v, want ErrTicketID", err)
+		}
+	})
+
+	// CDT-731 AC1/AC6: the union read is the ticket's own ledger plus the
+	// nested child ledgers the epic walker writes beside it — the
+	// <ticket>-*.jsonl prefix shape, never the whole directory.
+	t.Run("the ledger set is the ticket's file and its nested children", func(t *testing.T) {
+		eng := newEngine(t)
+		_ = eng
+		mroot, err := journal.MROOT()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeCards(t, ticket, cardLine(t, ticket, "proceed", "null", 92))
+		writeChildCards(t, ticket, "C3", cardLine(t, ticket+"-C3", "halt", "6", 70))
+		writeChildCards(t, ticket, "C4", cardLine(t, ticket+"-C4", "halt", "6", 70))
+		writeCards(t, "CDT-714", cardLine(t, "CDT-714", "halt", "6", 70))
+		dir := filepath.Join(mroot, ".claude", "autopilot")
+		if err := os.WriteFile(filepath.Join(dir, ticket+"-notes.txt"), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths, err := cardLedgerPaths(ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{
+			filepath.Join(dir, ticket+".jsonl"),
+			filepath.Join(dir, ticket+"-C3.jsonl"),
+			filepath.Join(dir, ticket+"-C4.jsonl"),
+		}
+		if !reflect.DeepEqual(paths, want) {
+			t.Errorf("cardLedgerPaths = %q, want %q", paths, want)
+		}
+		if _, err := cardLedgerPaths("../evil"); !errors.Is(err, ErrTicketID) {
+			t.Errorf("cardLedgerPaths for a ticket id that is not a file name = err %v, want ErrTicketID", err)
 		}
 	})
 }
@@ -3051,7 +3518,11 @@ func markerValue(t *testing.T, lines []string, key string) string {
 // records its own pid, with a capture naming sessionID — the id the tripwire
 // release reads. hook builds the release script the agent carries; nil keeps
 // the EnvTripwireHook the caller set, for a run against the host's real hook.
-// It returns the marker lines a fake hook wrote, and whether it wrote any.
+// The card halt parks the run (SPEC-044 CDT-731 AC1): the park releases no
+// tripwire slots while the session lives — its spawn rows are still in
+// flight — so the run also closes the supervision the M8 way, and the close
+// that stops the process is where the release rides. It returns the marker
+// lines a hook wrote, and whether it wrote any.
 func haltingTripwireRun(t *testing.T, eng *journal.Engine, runID, sessionID string,
 	hook func(dir, marker, childPID string) string) ([]string, bool) {
 	t.Helper()
@@ -3070,11 +3541,27 @@ func haltingTripwireRun(t *testing.T, eng *journal.Engine, runID, sessionID stri
 
 	cap := &idTailCapture{tailCapture: &tailCapture{decode: acpChunkText}, id: sessionID}
 	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}, Tripwire: newBashTripwire()}
-	err := a.Supervise(context.Background(), eng,
-		startReq(runID, "echo $$ > '"+childPID+"'; "+frameScript(
-			grokACPFrame("The ship gate is blocked at the confidence floor.\n"))))
-	if !errors.Is(err, ErrWorkflowHalt) {
-		t.Fatalf("supervise err = %v, want ErrWorkflowHalt", err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- a.Supervise(ctx, eng,
+			startReq(runID, "echo $$ > '"+childPID+"'; "+frameScript(
+				grokACPFrame("The ship gate is blocked at the confidence floor.\n"))))
+	}()
+
+	waitsFor(t, "the halt card to park the run", func() bool {
+		return state(t, eng, runID).Name() == "halted:workflow_halt"
+	})
+	if _, ok := readLines(t, marker); ok {
+		t.Fatal("the park released tripwire slots: the parked session's rows are in flight")
+	}
+
+	// The close that stops the process carries the release: the M8 shutdown
+	// leg stops the child, and the release rides after it.
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("supervise err = %v, want context.Canceled", err)
 	}
 	return readLines(t, marker)
 }
@@ -3096,9 +3583,12 @@ func (c *idTailCapture) SessionID() string {
 	return c.id
 }
 
-// AC1: the halt of a run releases the host tripwire slots of the session it
-// stopped. The hook gets its plugin verb (`stop`), the session id travels as
-// the hook's own stdin JSON, and the release lands after the child is gone.
+// AC1: the close that stops a run's session releases the host tripwire slots
+// of the session it stopped (CDT-721-C1). The card halt parks the run
+// (SPEC-044 CDT-731 AC1) and releases nothing while the session lives; the
+// M8 shutdown leg stops the child, and the release rides after it — the hook
+// gets its plugin verb (`stop`), the session id travels as the hook's own
+// stdin JSON, and the release lands after the child is gone.
 func TestStopQuietReleasesTripwireForTheHaltedSession(t *testing.T) {
 	eng := newEngine(t)
 	lines, ok := haltingTripwireRun(t, eng, "CDT-721", "sess-721-halted", fakeTripwireHook(0))
@@ -3174,7 +3664,7 @@ func TestTripwireReleasePrunesOnlyTheHaltedSessionRows(t *testing.T) {
 }
 
 // AC3: a release that fails is nothing to the run. The hook exits 1, and the
-// halt lands exactly as it does on a healthy hook.
+// parked halt and its file trail land exactly as they do on a healthy hook.
 func TestTripwireReleaseFailureLeavesTheHaltUnchanged(t *testing.T) {
 	eng := newEngine(t)
 	if _, ok := haltingTripwireRun(t, eng, "CDT-721", "sess-721-hook-fails",
@@ -3185,7 +3675,11 @@ func TestTripwireReleaseFailureLeavesTheHaltUnchanged(t *testing.T) {
 	if st := state(t, eng, "CDT-721"); st.Name() != "halted:workflow_halt" {
 		t.Errorf("state = %s, want halted:workflow_halt", st.Name())
 	}
-	assertRunFilesGone(t, "CDT-721")
+	// The park keeps the run files, and the M8 close leaves them for the
+	// next supervisor: the handover record stands through both.
+	if rec, err := readPIDFile("CDT-721"); err != nil || rec.RunnerPID == 0 {
+		t.Errorf("the handover record did not survive the park: %+v (err %v)", rec, err)
+	}
 }
 
 // AC3: the release is a no-op where there is nothing to release — no id, and
@@ -3703,4 +4197,134 @@ func grantIntentCount(t *testing.T, eng *journal.Engine, runID string) int {
 		}
 	}
 	return n
+}
+
+// SPEC-044 CDT-731 AC3: a correction resumes before it steers. A steer on a
+// run parked at halted:workflow_halt journals run_resumed first — under the
+// live lease token the steer verb already carries — then records the steer
+// line, and the run stands running again. The park's halt row keeps
+// retry_remaining 0: the budget governs the automatic resume, never the
+// operator's correction, so the halt–resume–halt cycle parks and resumes
+// again without a refusal, while a steer on every other halt stays refused.
+func TestSteerOnAParkedRunResumesBeforeItSteers(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-731"
+	ctx := context.Background()
+
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	token, err := m.Claim(ctx, deadOwner, "CDT-731", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, deadOwner, token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePIDFile(runID, 999999, 999999); err != nil {
+		t.Fatal(err)
+	}
+	cause := "the last autopilot card of ticket CDT-731 is a halt: " +
+		"bc=BC6 (terminal autopilot card) gate=ship-choice rationale=the ship gate is blocked"
+	if err := m.Halt(ctx, deadOwner, token, run.ReasonWorkflowHalt, cause); err != nil {
+		t.Fatal(err)
+	}
+
+	a := nativeAgent()
+	const answer = "the answer to the gate's question"
+	if err := a.Steer(ctx, eng, runID, answer); err != nil {
+		t.Fatalf("steer on the parked run: %v", err)
+	}
+	assertResumedBeforeEachSteer(t, eng, runID, 1)
+
+	st := state(t, eng, runID)
+	if st.Name() != "running" {
+		t.Fatalf("state after the correction = %s, want running", st.Name())
+	}
+	if len(st.Halts) != 1 || st.Halts[0].Remaining != 0 || st.Halts[0].Budget != 0 {
+		t.Fatalf("halt rows after the resume = %+v, want one parked row with budget 0 remaining 0",
+			st.Halts)
+	}
+	lines, err := readSteerLines(runID)
+	if err != nil || len(lines) != 1 || lines[0].Message != answer {
+		t.Fatalf("steer lines = %+v (err %v), want the correction's message", lines, err)
+	}
+
+	// The cycle: a later halt card re-parks the resumed run and the next
+	// correction resumes it again — the halt–resume–halt cycle neither
+	// exhausts a budget the correction never had nor refuses a replay.
+	for i := 2; i <= 3; i++ {
+		if err := m.Halt(ctx, deadOwner, token, run.ReasonWorkflowHalt, cause); err != nil {
+			t.Fatalf("re-park %d: %v", i, err)
+		}
+		if st := state(t, eng, runID); st.Name() != "halted:workflow_halt" ||
+			st.Halt.Remaining != 0 {
+			t.Fatalf("after re-park %d: state = %s halt %+v, want halted:workflow_halt with remaining 0",
+				i, st.Name(), st.Halt)
+		}
+		if err := a.Steer(ctx, eng, runID, fmt.Sprintf("the answer, round %d", i)); err != nil {
+			t.Fatalf("steer on re-parked run %d: %v", i, err)
+		}
+		assertResumedBeforeEachSteer(t, eng, runID, i)
+		if st := state(t, eng, runID); st.Name() != "running" {
+			t.Fatalf("after correction %d: state = %s, want running", i, st.Name())
+		}
+	}
+
+	// The door is the parked halt's alone: a steer on another named halt
+	// keeps today's refusal, and it writes nothing.
+	if err := m.Halt(ctx, deadOwner, token, run.ReasonOperatorHalt, "stopped by the operator"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Steer(ctx, eng, runID, "no stdin to reach"); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("steer on halted:operator_halt: err = %v, want %v", err, ErrNotRunning)
+	}
+	if n := resumedRows(t, eng, runID); n != 3 {
+		t.Errorf("run_resumed rows after the refusal = %d, want the three corrections' 3", n)
+	}
+}
+
+// assertResumedBeforeEachSteer reads the run's journal and checks the resume
+// door's order: every steer intent lands behind the run_resumed row that
+// opened its attempt, one pair per correction.
+func assertResumedBeforeEachSteer(t *testing.T, eng *journal.Engine, runID string, want int) {
+	t.Helper()
+	rows, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resumed, steers []int64
+	for _, ev := range rows {
+		if ev.Kind == journal.KindRunResumed {
+			resumed = append(resumed, ev.Seq)
+			continue
+		}
+		if ev.Kind != journal.KindSideEffect {
+			continue
+		}
+		var eff journal.Effect
+		if json.Unmarshal(ev.Payload, &eff) != nil {
+			t.Fatalf("side_effect row %d is not the payload shape: %s", ev.Seq, ev.Payload)
+		}
+		if eff.Effect == EffectSteer {
+			steers = append(steers, ev.Seq)
+		}
+	}
+	if len(resumed) != want || len(steers) != want {
+		t.Fatalf("rows: %d run_resumed, %d steer intents; want %d pairs", len(resumed), len(steers), want)
+	}
+	for i := 0; i < want; i++ {
+		if steers[i] <= resumed[i] {
+			t.Errorf("steer intent seq %d did not land behind its resume seq %d", steers[i], resumed[i])
+		}
+		if i > 0 && resumed[i] <= steers[i-1] {
+			t.Errorf("resume seq %d did not land behind the prior steer intent seq %d",
+				resumed[i], steers[i-1])
+		}
+	}
+}
+
+// resumedRows counts the run's run_resumed rows.
+func resumedRows(t *testing.T, eng *journal.Engine, runID string) int {
+	t.Helper()
+	return rowsByKind(t, eng, runID, journal.KindRunResumed)
 }

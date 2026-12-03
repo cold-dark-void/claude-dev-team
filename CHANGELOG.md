@@ -6,6 +6,16 @@ Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kep
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
 
+### v2.9.7
+
+- **A halt card parks the run instead of leaving it 'running' when the host session halts but stays open (CDT-731; SPEC-044 § CDT-731).** The detection source is the run's own autopilot journal — the ticket ledger plus every nested `<ticket>-*.jsonl` child, never a neighbour ticket's — so a parked run is found within one heartbeat while the session is still open and heartbeating. Control-plane `VERSION` moves to 0.9.1.
+- **Heartbeats are not progress (CDT-731 AC2).** The parked fold accepts heartbeat, stint, and run-progress rows from `halted:workflow_halt` only; every other halt refuses them, and a run parked past its spent budget is exempt from the reconcile fold so the park survives the reaper.
+- **A correction resumes the parked run before it steers (CDT-731 AC3).** The steer door journals `run_resumed` first — in the CDT-679 row order — and the resume spends no budget.
+- **The board asks the card's question (CDT-731 AC4).** The run's `run_halted` row carries the card's BC, gate, and bounded rationale; the page renders the park through its live stream, and the approval-wait branch shows the card as a question.
+- **The end-to-end proof grows the run through the chief's own route path (CDT-731 AC5).** The e2e plants the plugin's real `skills/autopilot/append-card.sh` as the only card writer, appends a genuine halt card mid-run against a live session, and reads `halted:workflow_halt` then `running` back off `GET /v1/runs`.
+- **A pre-boundary card halts nothing (CDT-731 AC6).** A card stamped before the attempt boundary — in the run's own ledger or a nested child's — is skipped by `fromPriorAttempt`, so the scoped set is safe across retries.
+- **The operator's stop accepts the parked run (CDT-731 AC7).** chiefd's stop verb lands `halted:operator_halt` under the parked halt row and refuses a closed halt again.
+
 ### v2.9.6
 
 - **The Chief UI updates live over server-sent streams (CDT-716 epic; SPEC-047).** The page opens one long-lived stream per feed — the journal and the per-run transcript — and the polls yield to them. The browser resumes each feed on its own terms: the journal by seq, the transcript by byte offset. The arc ships the spec, the read-side cursor, both server endpoints, the browser client, a conformance harness, and a live end-to-end walk. Control-plane `VERSION` moves to 0.9.0.

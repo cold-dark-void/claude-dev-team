@@ -1277,6 +1277,49 @@ type HaltReport struct {
 	Remaining int    `json:"retry_remaining"`
 	TS        string `json:"ts"`
 	Notified  bool   `json:"notified"`
+	// Gate and Rationale are the card question the run is parked on
+	// (SPEC-044 CDT-731 AC4): the gate the terminal halt card asked at and
+	// the bounded rationale it gave, parsed out of the workflow halt's
+	// detail. Empty on every halt no card wrote.
+	Gate      string `json:"gate,omitempty"`
+	Rationale string `json:"rationale,omitempty"`
+}
+
+// workflowHaltQuestion parses the card question out of a workflow halt's
+// detail — the format the agent's park writes: the terminal card's BC, its
+// gate, and its bounded rationale. A detail that is not that sentence — any
+// other halt's row — parses to no question.
+//
+// COPY-ACCEPTED: divergence-expected — the sentence is one writer-pinned
+// format (SPEC-044 CDT-731 AC4) that two runtimes read: this RE2 literal and
+// the board's JavaScript (WORKFLOW_HALT_DETAIL_RE). Two runtimes cannot share
+// one regex literal, and the lane runs no JS runtime that could execute a
+// shared fixture on the board's side, so each reader pins the sentence in its
+// own suite — the chief tests parse it here; web_test.go pins the shipped
+// bytes there.
+var workflowHaltQuestionRE = regexp.MustCompile(
+	`^the last autopilot card of ticket \S+ is a halt: bc=\S+ ` +
+		`\(terminal autopilot card\) gate=(.*) rationale=(.*)$`)
+
+// haltQuestion splits the card question out of a run_halted detail. The
+// greedy gate group meets the last ` rationale=` in the sentence, so a
+// rationale that repeats the key stays whole.
+func haltQuestion(detail string) (gate, rationale string) {
+	m := workflowHaltQuestionRE.FindStringSubmatch(detail)
+	if m == nil {
+		return "", ""
+	}
+	return m[1], m[2]
+}
+
+// haltReport builds one HaltReport from a replayed halt row.
+func haltReport(runID string, h journal.Halt) HaltReport {
+	gate, rationale := haltQuestion(h.Detail)
+	return HaltReport{
+		RunID: runID, Seq: h.Seq, Reason: h.Reason, Detail: h.Detail,
+		Gate: gate, Rationale: rationale,
+		Budget: h.Budget, Remaining: h.Remaining, TS: h.TS,
+	}
 }
 
 // Runs reports every run in the journal (AC2): the replayed state of each,
@@ -1334,10 +1377,8 @@ func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot) (R
 		RunnerType:    c.runnerType(),
 	}
 	if st.Halt != nil {
-		rs.Halt = &HaltReport{
-			RunID: runID, Seq: st.Halt.Seq, Reason: st.Halt.Reason, Detail: st.Halt.Detail,
-			Budget: st.Halt.Budget, Remaining: st.Halt.Remaining, TS: st.Halt.TS,
-		}
+		h := haltReport(runID, *st.Halt)
+		rs.Halt = &h
 	}
 	return rs, nil
 }
@@ -1526,10 +1567,7 @@ func (c *Chief) haltRows(ctx context.Context) ([]HaltReport, error) {
 			return nil, err
 		}
 		for _, h := range st.Halts {
-			out = append(out, HaltReport{
-				RunID: id, Seq: h.Seq, Reason: h.Reason, Detail: h.Detail,
-				Budget: h.Budget, Remaining: h.Remaining, TS: h.TS,
-			})
+			out = append(out, haltReport(id, h))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -310,9 +310,13 @@ func (p *pass) leaseAndState(runID string) error {
 			"reconcile: lease owner "+lease.Owner+" is not a live process")
 	}
 
-	// A halt whose retries are spent has no way out but failed (AC6). The
-	// budget is the run package's, not a number this package owns.
-	if st.Status == journal.StatusHalted && st.Halt != nil && st.Halt.Remaining == 0 {
+	// A halt whose retries are spent has no way out but failed (AC6) — except
+	// the parked workflow halt (SPEC-044 CDT-731 AC2): the run is the
+	// operator's question, so it waits for the answer instead of a fail row,
+	// on this pass and on every pass after it. The budget is the run
+	// package's, not a number this package owns.
+	if st.Status == journal.StatusHalted && st.Halt != nil && st.Halt.Remaining == 0 &&
+		st.Halt.Reason != run.ReasonWorkflowHalt {
 		obs := fmt.Sprintf("run is halted:%s and that halt's retry budget %d is spent",
 			st.Halt.Reason, st.Halt.Budget)
 		if err := p.repair(runID, CategoryState, runID, obs, ActionResumeFailed); err != nil {

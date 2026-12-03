@@ -327,8 +327,11 @@ func (a *Agent) freeSlot(ctx context.Context, ad *admission) {
 // and then supervises: heartbeats inside the stall limit, steers delivered at
 // step boundaries, a clean exit completed, a failing exit failed, and — on a
 // steerable host that stays alive after its turn — the workflow's own end
-// signals: the plugin's success banner completes the run and the terminal
-// decision-card halts it by name (CDT-690).
+// signals: the plugin's success banner completes the run, and the terminal
+// decision-card halts the run by name and parks it there (CDT-690; SPEC-044
+// CDT-731) — the session stays alive beside the halted state, the host slot
+// stays held, and the supervision loop keeps ticking from the halted state
+// until the operator's close lands.
 //
 // The returned error carries the terminal reason when the run ends failed, so
 // a caller (and the systemd unit's Restart=on-failure) can react.
@@ -765,7 +768,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 					a.stopQuiet(proc, 0)
 					return fmt.Errorf("agent: state after heartbeat failure: %w", stateErr)
 				}
-				if pendingEffect(st, EffectStop) || st.IsTerminal() {
+				if pendingEffect(st, EffectStop) || st.IsTerminal() || closedByOperator(st) {
 					removeRunFiles(runID)
 					return nil
 				}
@@ -1148,7 +1151,10 @@ func completionBanner(tail []string) (string, bool) {
 // (CDT-690 AC1/AC2/AC3) on the supervision poll tick, beside the progress
 // reading: the plugin's success banner in the session's output tail, and the
 // terminal decision-card of the run's ticket. It answers done=true when the
-// supervision ends, with the error the supervision returns.
+// supervision ends, with the error the supervision returns. The card halt is
+// the exception since SPEC-044 CDT-731: it parks the run and the supervision
+// stays resident, so the card leg answers done=false once the halt landed —
+// and done=true only when the halt was refused.
 //
 // A steerable host does not exit after its turn — Grok idles in ACP stdio mode
 // and omp in RPC mode — so runnerExit never fires for a run that finished.
@@ -1175,8 +1181,17 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	// printed a banner on the same tick lands on the halt (AC3). The read is
 	// scoped to this attempt: a card the previous attempt wrote halts nothing
 	// (SPEC-044 CDT-719 AC1).
-	if bc, ok := terminalHaltCard(st.Ticket, st.AttemptTS); ok {
-		return true, a.haltWorkflow(ctx, m, token, runID, proc, st.Ticket, bc, ad)
+	if halt, ok := terminalHaltCard(st.Ticket, st.AttemptTS); ok {
+		if err := a.haltWorkflow(ctx, m, token, st.Ticket, halt); err != nil {
+			return true, err
+		}
+		// The halt landed and the run parks (SPEC-044 CDT-731 AC1): the
+		// session stays alive beside the halted state, so the supervision
+		// loop stays resident and keeps ticking from it — heartbeats, the
+		// progress reading, and the fold the parked rows ride. The close
+		// belongs to the operator stop or the operator's correction, never
+		// to this leg.
+		return false, nil
 	}
 	line, ok := completionBanner(a.capturedTail())
 	if !ok {
@@ -1203,28 +1218,61 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 }
 
 // haltWorkflow lands the run in the named halt halted:workflow_halt
-// (CDT-690 AC3) and stops the host process. The halt row carries the blocking
-// condition the card named, so the board and the page read bc=<n> with the
-// halt.
+// (CDT-690 AC3) and parks it there (SPEC-044 CDT-731 AC1): the row is the
+// question the card asked, so the host session stays alive beside it — no
+// stop, no run-file removal, and the host slot stays held (D8), because the
+// session it parks is live and a released slot would let the host admit past
+// its cap while parked sessions live. The close belongs to the operator stop
+// or the operator's correction; the slot frees at the run's close.
 //
-// The row lands before the process is touched (AC2), and the machine call
+// The row lands before anything else is touched (AC2), and the machine call
 // presents the live lease token: a refusal means this supervisor is no longer
-// the fenced owner, so it stops nothing — the run's real owner owns its
-// process. That is the deliberate divergence from haltPremise's stop-then-halt
-// order, which stops first because its record was already closed.
+// the fenced owner, so it parks nothing — the run's real owner owns it. That
+// is the deliberate divergence from haltPremise's stop-then-halt order, which
+// stops first because its record was already closed.
 func (a *Agent) haltWorkflow(ctx context.Context, m *run.Machine, token int64,
-	runID string, proc Process, ticket, bc string, ad *admission) error {
-	cause := fmt.Sprintf("the last autopilot card of ticket %s is a halt: bc=%s "+
-		"(terminal autopilot card)", ticket, bc)
-	// The slot goes back before the halt row: the queue's rows are
-	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4).
-	a.freeSlot(ctx, ad)
+	ticket string, halt terminalHalt) error {
+	cause := workflowHaltCause(ticket, halt)
 	if err := m.Halt(ctx, a.owner(), token, run.ReasonWorkflowHalt, cause); err != nil {
 		return fmt.Errorf("%w: %s (halt refused: %w)", ErrWorkflowHalt, cause, err)
 	}
-	a.stopQuiet(proc, DefaultGrace)
-	removeRunFiles(runID)
-	return fmt.Errorf("%w: %s", ErrWorkflowHalt, cause)
+	// Parked: the session, the run files, and the host slot stay (D8). The
+	// supervision loop keeps ticking from the halted state.
+	return nil
+}
+
+// terminalHalt is the terminal card's verdict the halt leg parks a run on:
+// the blocking condition it names and the gate and rationale it asked its
+// question at (SPEC-044 CDT-731 AC4).
+type terminalHalt struct {
+	bc        string
+	gate      string
+	rationale string
+}
+
+// rationaleBound is the run_halted detail's bound on the card's free-text
+// rationale (SPEC-044 CDT-731 AC4): the row carries the question, not the
+// whole card.
+const rationaleBound = 240
+
+// workflowHaltCause is the run_halted detail: the BC the halt names, the gate
+// the card asked at, and the card's rationale bounded to rationaleBound —
+// the question the parked session waits on (SPEC-044 CDT-731 AC4). The keys
+// are stable, so the board can word the reading from the row.
+func workflowHaltCause(ticket string, halt terminalHalt) string {
+	return fmt.Sprintf("the last autopilot card of ticket %s is a halt: bc=%s "+
+		"(terminal autopilot card) gate=%s rationale=%s",
+		ticket, halt.bc, halt.gate, boundRunes(halt.rationale, rationaleBound))
+}
+
+// boundRunes cuts s to at most n runes, so a card rationale past the bound
+// never carries more than the row's question needs.
+func boundRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
 }
 
 // autopilotRelPath is the plugin's decision-card ledger directory under $MROOT
@@ -1256,67 +1304,147 @@ func cardPath(ticket string) (string, error) {
 	return filepath.Join(mroot, autopilotRelPath, ticket+".jsonl"), nil
 }
 
-// autopilotCard is the part of a decision-card this reading takes: the writer's
-// stamp, the verdict, and the blocking condition. SPEC-033 M13's frozen key
-// order carries all three; every other key is data this package never reads.
+// cardLedgerPaths is the set of ledgers the halt leg reads (SPEC-044 CDT-731
+// AC1): the ticket's own ledger and every nested child ledger the epic walker
+// writes beside it — the <ticket>-*.jsonl prefix shape, the
+// CDT-716-C3.jsonl-under-CDT-716 shape. The set never widens past the prefix,
+// so a neighbouring ticket's ledger — CDT-714 beside CDT-716, whose BC6 card
+// the CDT-716-r3 boundary would have read as its own — is never in it. The
+// path set is ordered, so the merge of the cards is deterministic.
+func cardLedgerPaths(ticket string) ([]string, error) {
+	own, err := cardPath(ticket)
+	if err != nil {
+		return nil, err
+	}
+	paths := []string{own}
+	mroot, err := journal.MROOT()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(filepath.Join(mroot, autopilotRelPath))
+	if err != nil {
+		// No ledger directory: the own ledger is absent with it, and an
+		// absent ledger is no verdict.
+		return paths, nil
+	}
+	prefix := ticket + "-"
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".jsonl") {
+			paths = append(paths, filepath.Join(mroot, autopilotRelPath, name))
+		}
+	}
+	return paths, nil
+}
+
+// autopilotCard is the part of a decision-card this reading takes: the
+// writer's stamp, the verdict, the blocking condition, and the gate and
+// rationale the halt parks the run on (SPEC-044 CDT-731 AC4). SPEC-033 M13's
+// frozen key order carries all of them; every other key is data this package
+// never reads.
 type autopilotCard struct {
 	TS                string          `json:"ts"`
 	Decision          string          `json:"decision"`
 	BlockingCondition json.RawMessage `json:"blocking_condition"`
+	Gate              string          `json:"gate"`
+	Rationale         string          `json:"rationale"`
 }
 
 // cardDecisionHalt is the card verdict that ends a run — SPEC-033 M6's guard
 // outcome, written by the plugin's writer as decision "halt".
 const cardDecisionHalt = "halt"
 
-// terminalHaltCard reports whether the last card of one ticket's ledger is a
-// halt at a named blocking condition that the run's current attempt wrote, and
-// names the condition as BC<n> (CDT-690 AC3, run-scoped by SPEC-044 CDT-719).
+// terminalHaltCard reports whether the newest card of the run's ticket ledger
+// set is a halt at a named blocking condition that the run's current attempt
+// wrote, and carries the condition as BC<n> beside the gate and rationale the
+// card asked its question at (CDT-690 AC3, run-scoped by SPEC-044 CDT-719,
+// widened to the nested child ledgers by SPEC-044 CDT-731).
 //
-// The ledger is the plugin's record: no file, no verdict. A run whose ticket is
-// empty, unreadable, malformed as a whole, or outside the safe ticket shape
+// The set is the ticket's own ledger plus every <ticket>-*.jsonl child ledger
+// (cardLedgerPaths) — the epic walker's children write their own cards beside
+// the ticket's ledger, and CDT-716-r3 carried three BC6 cards its own-file
+// read never saw. The cards of the set merge into one verdict: the newest card
+// at or after the boundary is the terminal card, a halt at a named BC halts,
+// and a later non-halt card in any file of the set supersedes it.
+//
+// The ledgers are the plugin's record: no file, no verdict. A run whose ticket
+// is empty, unreadable, malformed as a whole, or outside the safe ticket shape
 // halts on nothing, and a corrupt line is skipped rather than fatal
-// (control-plane/chief/halts.go's torn-last-line rule) — the last card is the
-// last card that parsed. That same rule is what makes a superseded halt
-// harmless: an appeal, a reroute, or any later card is the last card, so the
-// run keeps running.
+// (control-plane/chief/halts.go's torn-last-line rule) — a corrupt line never
+// becomes a card of the set. That same rule is what makes a superseded halt
+// harmless: an appeal, a reroute, or any later card is the terminal card, so
+// the run keeps running.
 //
 // boundary is the run's attempt boundary (journal.State.AttemptTS, the
 // run_started row's ts). A card stamped before it is an earlier attempt's
 // verdict and halts nothing (AC1), so a retry after a blocking-condition halt
 // is not halted by the card that halted the attempt it retries. A card stamped
-// at or after it is this attempt's and halts (AC2).
-func terminalHaltCard(ticket, boundary string) (string, bool) {
+// at or after it is this attempt's and halts (AC2). Every guard holds per card
+// and no card is matched on its run_id: the CDT-716-C3 card the walker's own
+// run_id wrote would still have been missed by a run_id match — the writer
+// names the file the ticket's id picks.
+func terminalHaltCard(ticket, boundary string) (terminalHalt, bool) {
 	if ticket == "" || !ticketRE.MatchString(ticket) {
-		return "", false
+		return terminalHalt{}, false
 	}
-	path, err := cardPath(ticket)
+	paths, err := cardLedgerPaths(ticket)
 	if err != nil {
-		return "", false
+		return terminalHalt{}, false
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	var last *autopilotCard
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	var terminal *autopilotCard
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
 			continue
 		}
-		var card autopilotCard
-		if json.Unmarshal([]byte(line), &card) != nil {
-			continue
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var card autopilotCard
+			if json.Unmarshal([]byte(line), &card) != nil {
+				continue
+			}
+			if fromPriorAttempt(card.TS, boundary) {
+				continue
+			}
+			terminal = newerCard(terminal, &card)
 		}
-		last = &card
 	}
-	if last == nil || last.Decision != cardDecisionHalt {
-		return "", false
+	if terminal == nil || terminal.Decision != cardDecisionHalt {
+		return terminalHalt{}, false
 	}
-	if fromPriorAttempt(last.TS, boundary) {
-		return "", false
+	bc, ok := blockingConditionLabel(terminal.BlockingCondition)
+	if !ok {
+		return terminalHalt{}, false
 	}
-	return blockingConditionLabel(last.BlockingCondition)
+	return terminalHalt{bc: bc, gate: terminal.Gate, rationale: terminal.Rationale}, true
+}
+
+// newerCard returns the card that stands as the terminal one. A card whose
+// stamp the writer failed to imprint cannot be shown to precede the boundary
+// or another card, so it wins over any readable stamp — the CDT-719 fail-closed
+// rule. Two readable stamps order by time; equal stamps order by the scan's
+// read order — append order inside one ledger, the directory's filename order
+// across the ledger set (cardLedgerPaths reads os.ReadDir's order) — so the
+// last card read stands as the verdict.
+func newerCard(a, b *autopilotCard) *autopilotCard {
+	if a == nil {
+		return b
+	}
+	ta, aerr := journal.ParseTS(a.TS)
+	tb, berr := journal.ParseTS(b.TS)
+	switch {
+	case aerr != nil:
+		return a
+	case berr != nil:
+		return b
+	case !tb.Before(ta):
+		return b
+	default:
+		return a
+	}
 }
 
 // fromPriorAttempt reports whether a halt card predates the run's current
@@ -1389,7 +1517,23 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 	if err != nil {
 		return err
 	}
-	if pendingEffect(st, EffectStop) || st.IsTerminal() || st.Status == journal.StatusHalted {
+	if pendingEffect(st, EffectStop) || st.IsTerminal() {
+		removeRunFiles(runID)
+		return nil
+	}
+	// A parked halt whose session exits on its own is the park's premise
+	// dying, not the run's end: the hold premise — the session the park
+	// keeps is still live (D8) — is gone once the session is not, so the
+	// slot goes back through the close-side release the fold already
+	// tolerates from the parked state, the run files stay for the close
+	// door, and the halt row stands for the operator's reading. Every other
+	// halt keeps CDT-675's fence: the halt is the close, and a child that
+	// exits after it journals no run_failed over it.
+	if st.IsParkedWorkflow() {
+		a.freeSlot(ctx, ad)
+		return nil
+	}
+	if st.Status == journal.StatusHalted {
 		removeRunFiles(runID)
 		return nil
 	}
@@ -1786,6 +1930,14 @@ func (a *Agent) stopAdmission(ctx context.Context, eng *journal.Engine, st *jour
 // A claimed run takes the verb too (SPEC-045 M4): it holds no recorded runner
 // yet, so nothing is signalled and nothing that implies a signal is journaled —
 // the stop is the named halt alone.
+//
+// A run parked on its halt card takes the verb too (SPEC-044 CDT-731 AC7):
+// the same signal path stops the live session the park kept, the close
+// releases the slot the card-halt leg held (D8), and the operator halt lands
+// on the parked state — the fold's one halt-to-halt edge. No intent or
+// outcome row rides: the fold refuses side-effect rows from a halt state, so
+// the close's only rows are the release and the halt, and the resident
+// supervision loop ends on the close.
 func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, grace time.Duration) error {
 	if grace < 0 {
 		return fmt.Errorf("%w: %s", ErrGraceInvalid, grace)
@@ -1814,7 +1966,8 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		removeRunFiles(runID)
 		return nil
 	}
-	if st.Status != journal.StatusRunning {
+	parked := st.IsParkedWorkflow()
+	if st.Status != journal.StatusRunning && !parked {
 		return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
 	}
 	rec, recErr := readPIDFile(runID)
@@ -1850,35 +2003,57 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		stop = func() error { return cs.StopContainer(rec.Container, grace) }
 	} else {
 		p, err := FindProcess(rec.RunnerPID)
-		if err != nil {
+		// The parked close survives the session's own exit: the pidfile the
+		// park kept names a dead pid then, and there is nothing to signal —
+		// the close is the release and the halt alone. A running run keeps
+		// today's refusal; its dead runner is the takeover's case.
+		if err != nil && !(parked && errors.Is(err, ErrNotRunning)) {
 			return err
 		}
-		stop = func() error { _ = p.Stop(grace); return nil }
+		stop = func() error {
+			if p != nil {
+				_ = p.Stop(grace)
+			}
+			return nil
+		}
 	}
 
 	// Journal first: the stop is recorded before the process is signalled, so
 	// a crash between the row and the signal leaves the trail (and the
 	// supervising process steps aside on the unanswered intent). The verbs
 	// present the recorded owner and token: the identity the live lease
-	// carries, which the run machine fences on.
-	seq, _, err := m.Intent(ctx, st.Owner, st.Token, fmt.Sprintf("agent:stop:%s#1", runID),
-		EffectStop, stopIntent)
-	if err != nil {
-		return err
-	}
-	_ = stop()
-	outcome := map[string]any{"stopped": true}
-	if rec.Container != "" {
-		outcome["container"] = rec.Container
-	}
-	if _, err := m.Outcome(ctx, st.Owner, st.Token, seq, EffectStop, outcome); err != nil {
-		return err
+	// carries, which the run machine fences on. The parked close skips both
+	// rows — the fold refuses side-effect rows from a halt state — so its
+	// trail is the release and the halt alone, and the resident loop steps
+	// aside on the close itself (SPEC-044 CDT-731 AC7).
+	if !parked {
+		seq, _, err := m.Intent(ctx, st.Owner, st.Token, fmt.Sprintf("agent:stop:%s#1", runID),
+			EffectStop, stopIntent)
+		if err != nil {
+			return err
+		}
+		_ = stop()
+		outcome := map[string]any{"stopped": true}
+		if rec.Container != "" {
+			outcome["container"] = rec.Container
+		}
+		if _, err := m.Outcome(ctx, st.Owner, st.Token, seq, EffectStop, outcome); err != nil {
+			return err
+		}
+	} else {
+		_ = stop()
 	}
 	// The slot goes back before the halt row: the queue's rows are
-	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4).
+	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4). The
+	// parked close releases from the parked state — the fold accepts the
+	// release row it is owed (AC7), and the halt lands on top of the park.
 	a.freeSlot(ctx, ad)
-	if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
-		fmt.Sprintf("stopped by the operator (pid %d)", rec.RunnerPID)); err != nil {
+	detail := fmt.Sprintf("stopped by the operator (pid %d)", rec.RunnerPID)
+	if parked {
+		detail = fmt.Sprintf("stopped by the operator (pid %d) while the run waited on its halt card",
+			rec.RunnerPID)
+	}
+	if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt, detail); err != nil {
 		return err
 	}
 	removeRunFiles(runID)
@@ -1909,9 +2084,10 @@ func (a *Agent) Steer(ctx context.Context, eng *journal.Engine, runID, message s
 	if err != nil {
 		return err
 	}
-	if st.Status != journal.StatusRunning {
-		return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
-	}
+	// The pidfile read rides ahead of the resume door: a resume must never
+	// land unbacked. A correction on a run whose recorded runner is already
+	// gone refuses here, before the run_resumed row moves the state to a
+	// running no supervisor carries.
 	rec, err := readPIDFile(runID)
 	if err != nil {
 		return err
@@ -1919,6 +2095,28 @@ func (a *Agent) Steer(ctx context.Context, eng *journal.Engine, runID, message s
 	if rec.RunnerPID <= 0 {
 		// The pre-pidfile window: no recorded process, nothing to deliver to.
 		return fmt.Errorf("%w: %s has no recorded runner pid yet", ErrNotRunning, runID)
+	}
+	if st.Status != journal.StatusRunning {
+		// The resume door (SPEC-044 CDT-731 AC3): a correction on a run
+		// parked at halted:workflow_halt resumes before it steers — the run
+		// is the operator's question, and the answer is a steer. The live
+		// lease token the steer verb already carries journals the
+		// run_resumed row first, so the order is the CDT-679 AC1
+		// journal-first order and the fold replays the resumed attempt. The
+		// resume spends no retry budget: workflow_halt stays a budget-0
+		// reason. Every other halt keeps today's refusal.
+		if !st.IsParkedWorkflow() {
+			return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
+		}
+		if err := m.Resume(ctx, st.Owner, st.Token); err != nil {
+			return err
+		}
+		// The resume moved the state: the steer proceeds on the resumed
+		// attempt — its fresh boundary and heartbeat age, and the recorded
+		// effects the steer count derives from.
+		if st, err = m.State(ctx); err != nil {
+			return err
+		}
 	}
 	limit := time.Duration(st.StallLimitS) * time.Second
 	lost := limit > 0 && st.SinceHeartbeat(nowOr(a.Now)) > limit
@@ -2279,6 +2477,15 @@ func countEffects(st *journal.State, effect string) int {
 func pendingEffect(st *journal.State, effect string) bool {
 	_, found := pendingIntent(st, effect)
 	return found
+}
+
+// closedByOperator reports whether the state moved to the operator halt the
+// stop verb wrote — the parked run's close (SPEC-044 CDT-731 AC7). The
+// resident loop ends on the close: the stop verb owns the host signal, the
+// files, and the slot, so the loop steps aside without writing a row.
+func closedByOperator(st *journal.State) bool {
+	return st != nil && st.Status == journal.StatusHalted && st.Halt != nil &&
+		st.Halt.Reason == run.ReasonOperatorHalt
 }
 
 // pendingIntent returns one unanswered intent of an effect name, the oldest

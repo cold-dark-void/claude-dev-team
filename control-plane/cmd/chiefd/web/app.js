@@ -184,8 +184,62 @@ const HALT_READINGS = {
 };
 const HALT_FALLBACK_READING = "Halted · it needs your decision";
 
+// WORKFLOW_HALT is the parked halt's reason token (SPEC-044 CDT-731 AC1),
+// and APPROVAL_WAIT is the rationale prefix the autopilot writes before it
+// blocks on a human answer (SPEC-033 M8).
+const WORKFLOW_HALT = "workflow_halt";
+const APPROVAL_WAIT_PREFIX = "approval-wait:";
+
+// WORKFLOW_HALT_DETAIL_RE reads the run_halted detail the halt leg journals
+// (SPEC-044 CDT-731 AC4): the BC, the gate the card asked at, and the card's
+// bounded rationale. The keys are the leg's pinned format, so the board words
+// the reading from the row and never guesses.
+//
+// COPY-ACCEPTED: divergence-expected — the sentence is one writer-pinned
+// format that two runtimes read: this JavaScript literal and the chief's RE2
+// (workflowHaltQuestionRE). Two runtimes cannot share one regex literal, and
+// the lane runs no JS runtime that could execute a shared fixture on this
+// side, so each reader pins the sentence in its own suite — web_test.go pins
+// these shipped bytes; the chief tests parse the same sentence.
+const WORKFLOW_HALT_DETAIL_RE =
+  /^the last autopilot card of ticket (.+) is a halt: bc=(\S+) \(terminal autopilot card\) gate=(\S+) rationale=(.*)$/;
+
+// workflowHaltCard picks the card question out of the halt report: the
+// payload's gate and rationale fields when the served row carries them, the
+// pinned detail format otherwise. Neither present answers null — the board
+// keeps its static reading and never invents a question.
+function workflowHaltCard(r) {
+  if (!r.halt || r.halt.reason !== WORKFLOW_HALT) return null;
+  let gate = r.halt.gate || "";
+  let rationale = r.halt.rationale || "";
+  if (!gate || !rationale) {
+    const m = WORKFLOW_HALT_DETAIL_RE.exec(r.halt.detail || "");
+    if (m) {
+      gate = gate || m[3];
+      rationale = rationale || m[4];
+    }
+  }
+  if (!gate || !rationale) return null;
+  return { gate: gate, rationale: rationale };
+}
+
+// workflowHaltReading words the parked run's reading from the card: the gate
+// and the rationale the session waits on. An approval-wait card reads as
+// "waiting for your answer" (CDT-731 D7); any other rationale names the gate
+// that asked and the question it wrote.
+function workflowHaltReading(card) {
+  if (card.rationale.startsWith(APPROVAL_WAIT_PREFIX)) {
+    return `Halted · waiting for your answer at the ${card.gate} gate`;
+  }
+  return `Halted · the ${card.gate} gate asks: ${card.rationale}`;
+}
+
 function haltReading(r) {
   if (!r.halt) return "Halted";
+  if (r.halt.reason === WORKFLOW_HALT) {
+    const card = workflowHaltCard(r);
+    if (card) return workflowHaltReading(card);
+  }
   return HALT_READINGS[r.halt.reason] || HALT_FALLBACK_READING;
 }
 
@@ -443,7 +497,10 @@ function waitsOnOperator(r) {
 // verbatim (SPEC-045 AC7).
 function allowedActionsFor(r) {
   const state = isStalled(r) ? "halted" : stateKey(r.state);
-  return ACTIONS.filter((a) => a.from.includes(state)
+  const parked = state === "halted" && !!r.halt && r.halt.reason === WORKFLOW_HALT;
+  return ACTIONS.filter((a) =>
+    (a.from.includes(state) || (a.parkedHaltToo && parked))
+    && !(a.exceptParkedHalt && parked)
     && !(a.needsResumeRoute && r.resume_supported !== true));
 }
 
@@ -630,11 +687,28 @@ const CHOICES = [
     effect: "Halt the run as stopped by you. Nothing is resumed later." },
 ];
 
+// workflowHaltQuestion words the parked run's headline question from the
+// card: the gate the operator must answer and the rationale the session
+// waits on. An approval-wait card carries its remainder as the answer that
+// is being waited for (CDT-731 AC4/D7).
+function workflowHaltQuestion(card) {
+  if (card.rationale.startsWith(APPROVAL_WAIT_PREFIX)) {
+    const answer = card.rationale.slice(APPROVAL_WAIT_PREFIX.length);
+    return `The ${card.gate} gate is waiting for your answer: ${answer} — resume it, retry it, or stop it?`;
+  }
+  return `The ${card.gate} gate asks: ${card.rationale} — resume it, retry it, or stop it?`;
+}
+
 // decisionQuestion words the headline in plain language, per state.
 function decisionQuestion(r) {
   const k = runStateKey(r);
   if (k === "stalled") return "The session went quiet. Resume it, retry it, or stop it?";
-  if (k === "halted") return "The run halted. Resume it, retry it, or stop it?";
+  if (k === "halted") {
+    const card = r.halt && r.halt.reason === WORKFLOW_HALT
+      ? workflowHaltCard(r) : null;
+    if (card) return workflowHaltQuestion(card);
+    return "The run halted. Resume it, retry it, or stop it?";
+  }
   if (k === "failed") return "The run failed. Start a fresh attempt, or stop?";
   if (k === "stopped") return "You stopped this run. Start a fresh attempt, or leave it stopped?";
   if (k === "running") return "The session is live. Nothing is asked of you — stop it if it must not finish.";
@@ -2047,8 +2121,16 @@ function stopOutputPoll() {
 // detail header's buttons and the decision pane's cards ride this one
 // table; a stalled run is gated as halted (CDT-697 AC5).
 const ACTIONS = [
-  { id: "action-stop", verb: "stop", from: ["running", "claimed"], body: {} },
-  { id: "action-resume", verb: "resume", from: ["halted"], needsResumeRoute: true, body: {} },
+  // Stop is valid from the parked halt too (SPEC-044 CDT-731 AC7): a run in
+  // halted:workflow_halt waits on the operator, so the operator may close it.
+  // The parked-only branch checks the halt reason — the stop of a run in any
+  // other named halt stays refused (SPEC-045 M4).
+  { id: "action-stop", verb: "stop", from: ["running", "claimed"], parkedHaltToo: true, body: {} },
+  // Resume is not valid from the parked halt (SPEC-044 CDT-731 AC7): the
+  // workflow_halt budget stays 0, so the Chief's resume gate always refuses
+  // it there — the recovery path is the correction's resume (AC3), the
+  // steer box beside the decision cards.
+  { id: "action-resume", verb: "resume", from: ["halted"], needsResumeRoute: true, exceptParkedHalt: true, body: {} },
   { id: "action-retry", verb: "retry", from: ["failed", "halted"], body: {} },
 ];
 
@@ -2062,7 +2144,12 @@ function gateActions(detail) {
       btn.title = "the run's state is not settled yet";
       continue;
     }
-    let allowed = action.from.includes(state);
+    const parked = state === "halted" && !!detail.halt
+      && detail.halt.reason === WORKFLOW_HALT;
+    let allowed = action.from.includes(state) || (action.parkedHaltToo && parked);
+    if (allowed && action.exceptParkedHalt && parked) {
+      allowed = false;
+    }
     if (allowed && action.needsResumeRoute && detail.resume_supported !== true) {
       allowed = false;
     }

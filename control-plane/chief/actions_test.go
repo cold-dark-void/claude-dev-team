@@ -104,7 +104,10 @@ func (f *actionsAgent) Supervise(ctx context.Context, eng *journal.Engine,
 
 // Stop mirrors agent.Stop: from claimed the stop is the journal's named halt
 // alone (nothing is signalled, so no agent.stop row is written); from running
-// it is the intent, the outcome, and the halt.
+// it is the intent, the outcome, and the halt; and from the parked halt the
+// close is the halt alone too — the fold refuses side-effect rows from a halt
+// state, so the close's trail carries nothing that implies a signal
+// (SPEC-044 CDT-731 AC7).
 func (f *actionsAgent) Stop(ctx context.Context, eng *journal.Engine,
 	runID string, grace time.Duration) error {
 	f.mu.Lock()
@@ -119,6 +122,11 @@ func (f *actionsAgent) Stop(ctx context.Context, eng *journal.Engine,
 	if st.Status == journal.StatusClaimed {
 		return m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
 			"stopped by the operator before the run recorded a runner")
+	}
+	if st.Status == journal.StatusHalted && st.Halt != nil &&
+		st.Halt.Reason == run.ReasonWorkflowHalt {
+		return m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
+			"stopped by the operator while the run waited on its halt card")
 	}
 	seq, _, err := m.Intent(ctx, st.Owner, st.Token, fmt.Sprintf("agent:stop:%s#1", runID),
 		agent.EffectStop, map[string]any{"grace_s": int64(grace / time.Second), "pid": 4321})
@@ -272,6 +280,76 @@ func TestStopHaltsRunningAndClaimedRuns(t *testing.T) {
 	}
 	if n := countRows(t, eng, "r-claimed", journal.KindSideEffect, agent.EffectStop); n != 0 {
 		t.Errorf("the claimed stop journaled %d agent.stop rows, want none", n)
+	}
+}
+
+// seedParked leaves a run in the state the card-halt leg parks it in
+// (SPEC-044 CDT-731 AC1): halted:workflow_halt with the card's question in
+// the halt row, under a live lease the close rides.
+func seedParked(t *testing.T, eng *journal.Engine, runID string) {
+	t.Helper()
+	ctx := context.Background()
+	m := run.New(eng, runID)
+	token, err := m.Claim(ctx, takeoverOwner, runID, "orchestrate", takeoverModel)
+	if err != nil {
+		t.Fatalf("claim %s: %v", runID, err)
+	}
+	if err := m.StartWithCaps(ctx, takeoverOwner, token, takeoverModel, 0, 0); err != nil {
+		t.Fatalf("start %s: %v", runID, err)
+	}
+	if err := m.Halt(ctx, takeoverOwner, token, run.ReasonWorkflowHalt,
+		"BC6: the run budget ran out"); err != nil {
+		t.Fatalf("park %s: %v", runID, err)
+	}
+}
+
+// AC7 (SPEC-044 CDT-731): the operator can close a parked run. The chief's
+// gate accepts halted:workflow_halt and hands the close to the node agent's
+// stop verb, which lands halted:operator_halt on the parked state — the
+// parked run's halt row stays on the trail beneath it. A stop from any other
+// named halt stays refused (SPEC-045 M4, unchanged elsewhere).
+func TestStopClosesAParkedRun(t *testing.T) {
+	eng := newEngine(t)
+	ag := &actionsAgent{}
+	c := newActionsChief(t, eng, ag)
+	seedParked(t, eng, "r-parked")
+	seedRoutedRun(t, eng, "r-stalled", "grok", "", "halted")
+
+	res, err := c.Stop(context.Background(), "r-parked")
+	if err != nil {
+		t.Fatalf("stop of the parked run: %v", err)
+	}
+	if res.RunID != "r-parked" || res.Halted != run.ReasonOperatorHalt {
+		t.Errorf("stop = %+v, want the operator halt on the parked run", res)
+	}
+	if got := stateName(t, eng, "r-parked"); got != "halted:operator_halt" {
+		t.Errorf("stop left %s, want halted:operator_halt", got)
+	}
+	if n := countRows(t, eng, "r-parked", journal.KindRunHalted, ""); n != 2 {
+		t.Errorf("run_halted rows = %d, want the park and the close", n)
+	}
+	// The parked close journals nothing that implies a signal: the fold
+	// refuses side-effect rows from a halt state, so the close's only rows
+	// are the release and the halt.
+	if n := countRows(t, eng, "r-parked", journal.KindSideEffect, agent.EffectStop); n != 0 {
+		t.Errorf("the parked close journaled %d agent.stop rows, want none", n)
+	}
+	stops := ag.stopCalls()
+	if len(stops) != 1 || stops[0].RunID != "r-parked" ||
+		stops[0].Grace != agent.DefaultGrace {
+		t.Errorf("stop verbs = %+v, want one call on r-parked at the default grace", stops)
+	}
+
+	// A stop from any other named halt stays refused.
+	_, err = c.Stop(context.Background(), "r-stalled")
+	if !errors.Is(err, ErrNotStoppable) {
+		t.Errorf("stop from halted:stalled: err = %v, want %v", err, ErrNotStoppable)
+	}
+	if got := stateName(t, eng, "r-stalled"); got != "halted:stalled" {
+		t.Errorf("the refused stop moved %s, want halted:stalled", got)
+	}
+	if n := len(ag.stopCalls()); n != 1 {
+		t.Errorf("stop verbs after the refusal = %d, want the parked close only", n)
 	}
 }
 

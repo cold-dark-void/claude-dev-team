@@ -20,9 +20,12 @@ import (
 // grant admits the runner, granted false and released true when a release
 // ends the wait first.
 const (
-	EffectGrant   = "slot.grant"
-	EffectWait    = "slot.wait"
-	EffectRelease = "slot.release"
+	EffectGrant = "slot.grant"
+	EffectWait  = "slot.wait"
+	// The fold names the release row too (journal.EffectSlotRelease): the
+	// close of a parked run lands it from the parked halt (SPEC-044
+	// CDT-731 AC7). One source of truth, so the two cannot drift.
+	EffectRelease = journal.EffectSlotRelease
 )
 
 // AllEffects is the closed effect set of the queue, in contract order.

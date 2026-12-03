@@ -411,12 +411,7 @@ func (m *Machine) halt(ctx context.Context, owner string, token int64, reason, d
 					return transition{}, err
 				}
 			}
-			prior := 0
-			for _, h := range st.Halts {
-				if h.Reason == reason {
-					prior++
-				}
-			}
+			prior := st.HaltPriorCount(reason)
 			remaining := budget - prior
 			if remaining < 0 {
 				return transition{}, fmt.Errorf("%w: %s budget %d is spent (halt %d)",

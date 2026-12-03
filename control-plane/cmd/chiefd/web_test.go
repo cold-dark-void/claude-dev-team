@@ -2142,11 +2142,14 @@ func seedSummaryChief(t *testing.T, rows []chief.RunDetail) *chief.Chief {
 }
 
 // jsGateActions lifts the shipped action gate: each verb, the states it is
-// valid from, and whether it needs the host's resume route.
+// valid from, whether it needs the host's resume route, and whether the
+// parked halt excepts it.
 type jsGateAction struct {
 	verb            string
 	from            []string
+	parkedHaltToo   bool
 	needsResumeRout bool
+	exceptParked    bool
 }
 
 func jsGateActions(t *testing.T, js string) []jsGateAction {
@@ -2170,7 +2173,9 @@ func jsGateActions(t *testing.T, js string) []jsGateAction {
 		out = append(out, jsGateAction{
 			verb:            verb[1],
 			from:            from,
+			parkedHaltToo:   strings.Contains(line, "parkedHaltToo: true"),
 			needsResumeRout: strings.Contains(line, "needsResumeRoute: true"),
+			exceptParked:    strings.Contains(line, "exceptParkedHalt: true"),
 		})
 	}
 	if len(out) == 0 {
@@ -2416,8 +2421,9 @@ func TestTheSummaryNeedsCardsCarryOneActionAndDetails(t *testing.T) {
 	for _, r := range reading.needs {
 		primaries[r.RunID] = primaryLabelFor(gate, labels, r)
 	}
-	if primaries["cdt-671-progress-row"] != "Resume" {
-		t.Errorf("the halted run's primary action is %q, want the gate's Resume",
+	if primaries["cdt-671-progress-row"] != "Stop" {
+		t.Errorf("the parked run's primary action is %q, want the gate's Stop — "+
+			"the resume gate always refuses a parked run (the workflow_halt budget stays 0)",
 			primaries["cdt-671-progress-row"])
 	}
 	if primaries["cdt-674-readable-output"] != "Retry" {
@@ -2454,15 +2460,20 @@ func TestTheSummaryNeedsCardsCarryOneActionAndDetails(t *testing.T) {
 
 // primaryLabelFor applies the lifted gate table to one fixture row the way
 // allowedActionsFor does: the first verb whose from list names the run's key,
-// with the resume route honored. The fixture carries no checks row, so the
-// stalled fold leaves every key as the journal's.
+// with the parked halt's exceptions and the resume route honored. The
+// fixture carries no checks row, so the stalled fold leaves every key as the
+// journal's.
 func primaryLabelFor(gate []jsGateAction, labels map[string]string, r chief.RunDetail) string {
 	key := jsStateKey(r.State)
 	if r.Halt != nil && r.Halt.Reason == "operator_halt" {
 		key = "stopped"
 	}
+	parked := key == "halted" && r.Halt != nil && r.Halt.Reason == "workflow_halt"
 	for _, a := range gate {
-		if !containsString(a.from, key) {
+		if !containsString(a.from, key) && !(a.parkedHaltToo && parked) {
+			continue
+		}
+		if a.exceptParked && parked {
 			continue
 		}
 		if a.needsResumeRout && !r.ResumeSupported {
@@ -2774,7 +2785,17 @@ func boardDrawerVerbs(rules boardRules, b inboxReading) []string {
 	state := jsStateKey(b.row.State)
 	var out []string
 	for _, a := range rules.gate {
-		if !containsString(a.from, state) {
+		// The parked-halt branch (SPEC-044 CDT-731 AC7): stop rides a run in
+		// halted:workflow_halt beside its own from-list, and only that halt;
+		// the actions the parked halt excepts (resume — the workflow_halt
+		// budget stays 0, so the Chief's resume gate always refuses it) stay
+		// hidden there.
+		parked := state == "halted" && b.row.Halt != nil &&
+			b.row.Halt.Reason == "workflow_halt"
+		if !containsString(a.from, state) && !(a.parkedHaltToo && parked) {
+			continue
+		}
+		if a.exceptParked && parked {
 			continue
 		}
 		if a.needsResumeRout && !b.row.ResumeSupported {
@@ -3023,8 +3044,12 @@ func TestTheBoardDrawerVerbsRideTheRunPageGate(t *testing.T) {
 	// The fixture's verbs are the gate's, per state: a finished run is left
 	// with the none line, never an invented verb.
 	want := map[string][]string{
-		"cdt-672-web-ui-v2":       {"Stop"},
-		"cdt-671-progress-row":    {"Resume", "Retry"},
+		"cdt-672-web-ui-v2": {"Stop"},
+		// A parked run can be closed now (SPEC-044 CDT-731 AC7): the drawer
+		// offers Stop and Retry. Resume stays hidden there — the
+		// workflow_halt budget stays 0, so the Chief's resume gate always
+		// refuses it; the recovery path is the correction's resume (AC3).
+		"cdt-671-progress-row":    {"Stop", "Retry"},
 		"cdt-674-readable-output": {"Retry"},
 		"cdt-690-web-ui-v2":       {"Resume", "Retry"},
 		"cdt-688-docs-sync":       nil,
@@ -5486,4 +5511,90 @@ func TestTheBoardShowsTheWaitingForASpawnSlotState(t *testing.T) {
 	}
 	mustMatch(t, "style.css", css, regexp.MustCompile(
 		`\[data-state="waiting"\] \{ --st: var\(--st-waiting\); \}`))
+}
+
+// --- SPEC-044 CDT-731 AC4: the board asks the question the card wrote -----
+
+// AC4: a parked run (halted:workflow_halt) words its needs-you reading and
+// its decision-pane question from the halt card — the gate the operator must
+// answer and the rationale the session waits on — instead of the static
+// sentence. An approval-wait card (rationale prefix `approval-wait:`, D7)
+// reads as "waiting for your answer". The parked state stays in the
+// needs-you set, so the question renders through the same folds as every
+// other needs-you run (inbox, summary card, board row, pane). Headlessly
+// verifiable here: the shipped source vocabulary and the fold order. NOT
+// verifiable without a browser: the pixels.
+func TestTheBoardAsksTheWorkflowHaltsQuestion(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The card question is read from the served halt report — the gate and
+	// rationale fields when the payload carries them, the pinned run_halted
+	// detail format otherwise — and never guessed when neither is present.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function workflowHaltCard\(r\) \{`+
+			`.*r\.halt\.reason !== WORKFLOW_HALT.*r\.halt\.gate.*r\.halt\.rationale`+
+			`.*WORKFLOW_HALT_DETAIL_RE\.exec\(r\.halt\.detail`+
+			`.*return \{ gate: gate, rationale: rationale \};`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)const WORKFLOW_HALT_DETAIL_RE =\s*\n\s*/\^the last autopilot card of ticket`))
+
+	// The parked run's reading words itself from the card; every other halt
+	// keeps its static reading, and a card-less row falls closed to it.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function haltReading\(r\) \{.*r\.halt\.reason === WORKFLOW_HALT.*`+
+			`workflowHaltReading\(card\).*HALT_READINGS\[r\.halt\.reason\]`))
+	if !strings.Contains(js, "Halted · waiting for your answer at the ${card.gate} gate") {
+		t.Error("an approval-wait card reads as no waiting-for-your-answer line")
+	}
+	if !strings.Contains(js, "Halted · the ${card.gate} gate asks: ${card.rationale}") {
+		t.Error("a non-approval-wait card reads as no gate-and-question line")
+	}
+
+	// The approval-wait and non-approval-wait wordings are distinct branches,
+	// keyed on the pinned rationale prefix (D7), and both carry the gate.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function workflowHaltReading\(card\) \{.*startsWith\(APPROVAL_WAIT_PREFIX\)`+
+			`.*return .*return `))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)const APPROVAL_WAIT_PREFIX = "approval-wait:";`))
+
+	// The pane's headline question carries the card's question text: the
+	// gate the operator must answer and the rationale the session waits on.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function workflowHaltQuestion\(card\) \{.*`+
+			`\$\{card\.gate\} gate is waiting for your answer: \$\{answer\}`+
+			`.*\$\{card\.gate\} gate asks: \$\{card\.rationale\}`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function decisionQuestion\(r\) \{.*k === "halted"\) \{.*`+
+			`workflowHaltQuestion\(card\).*"The run halted\. Resume it, retry it, or stop it\?"`))
+
+	// The parked state stays in the needs-you set (the fold is unchanged),
+	// so the question reaches the inbox, the summary card, and the pane.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\["halted", "stalled", "failed"\]\.includes\(runStateKey\(r\)\)`))
+}
+
+// AC7: the operator can close a parked run — Stop is offered for
+// halted:workflow_halt in the same gate table the detail header and the
+// decision pane read, and the parked-only branch keys on the halt reason so
+// the stop of a run in any other named halt stays hidden (SPEC-045 M4).
+func TestStopIsOfferedForAParkedRun(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The gate table: stop's row carries the parked-halt branch.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)const ACTIONS = \[.*verb: "stop".*parkedHaltToo: true`))
+
+	// Both folds of the table — the board's allowedActionsFor and the detail
+	// header's gateActions — allow stop only when the halt reason names the
+	// parked halt.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function allowedActionsFor\(r\) \{.*`+
+			`const parked = state === "halted" && !!r\.halt && r\.halt\.reason === WORKFLOW_HALT;`+
+			`.*a\.parkedHaltToo && parked`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function gateActions\(detail\) \{.*`+
+			`const parked = state === "halted" && !!detail\.halt`+
+			`\s*\n\s*&& detail\.halt\.reason === WORKFLOW_HALT;`+
+			`.*action\.parkedHaltToo && parked`))
 }

@@ -1136,3 +1136,76 @@ func countKind(t *testing.T, eng *journal.Engine, runID string, kind journal.Kin
 	}
 	return n
 }
+
+// SPEC-044 CDT-731 AC3: the parked halt's budget window — a halt–resume–halt
+// cycle through the real writer lands every row and replays it, and every
+// halt row carries retry_remaining 0. The window is the replay's
+// derivation too, so a reopen reads the same cycle back (the machine's State
+// re-replays the journal before every read, so a writer/derivation drift
+// fails loudly here).
+func TestWorkflowHaltBudgetWindowsTheResumedCycle(t *testing.T) {
+	m, eng, clk := newTestMachine(t, "CDT-731", "sonnet")
+	ctx := context.Background()
+
+	token, err := m.Claim(ctx, "runner-a", "CDT-731", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "runner-a", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+
+	cause := "the last autopilot card of ticket CDT-731 is a halt: " +
+		"bc=BC6 (terminal autopilot card) gate=ship-choice rationale=the ship gate is blocked"
+	for i := 1; i <= 3; i++ {
+		if err := m.Halt(ctx, "runner-a", token, ReasonWorkflowHalt, cause); err != nil {
+			t.Fatalf("park %d: %v", i, err)
+		}
+		st, err := m.State(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Name() != "halted:workflow_halt" {
+			t.Fatalf("after park %d: state = %s, want halted:workflow_halt", i, st.Name())
+		}
+		if st.Halt.Remaining != 0 || st.Halt.Budget != 0 {
+			t.Fatalf("after park %d: halt = %+v, want budget 0 remaining 0", i, st.Halt)
+		}
+		if i < 3 {
+			// The correction's resume: no retry budget is spent, and the
+			// boundary the resume opens re-scopes the halt-card leg.
+			if err := m.Resume(ctx, "runner-a", token); err != nil {
+				t.Fatalf("resume %d: %v", i, err)
+			}
+			st, err = m.State(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Name() != "running" {
+				t.Fatalf("after resume %d: state = %s, want running", i, st.Name())
+			}
+			if st.AttemptTS != journal.FormatTS(clk.now()) {
+				t.Fatalf("after resume %d: attempt boundary = %q, want the resume row's stamp",
+					i, st.AttemptTS)
+			}
+		}
+		clk.advance(time.Second)
+	}
+
+	// The reopen reads the same cycle back from the journal alone.
+	st, err := eng.RunState(ctx, "CDT-731")
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if st.Name() != "halted:workflow_halt" {
+		t.Fatalf("reopened state = %s, want halted:workflow_halt", st.Name())
+	}
+	if len(st.Halts) != 3 {
+		t.Fatalf("reopened halt rows = %d, want 3", len(st.Halts))
+	}
+	for i, h := range st.Halts {
+		if h.Reason != ReasonWorkflowHalt || h.Remaining != 0 {
+			t.Fatalf("reopened halt row %d = %+v, want workflow_halt with remaining 0", i, h)
+		}
+	}
+}

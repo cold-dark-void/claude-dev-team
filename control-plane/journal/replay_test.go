@@ -429,6 +429,173 @@ func TestReplayCarriesTheAttemptBoundary(t *testing.T) {
 	}
 }
 
+// SPEC-044 CDT-731 AC2: the fold tolerates the parked session's rows from
+// halted:workflow_halt — the heartbeat refreshes the liveness reading, the
+// stint and the progress row move their own fields, and none of them moves
+// the state or resets the halt row. Every other halt keeps today's refusal,
+// and a second run_halted from the parked state is still refused — the
+// Stop-close transition site belongs to the stop verb.
+func TestReplayFoldsTheParkedRunRows(t *testing.T) {
+	claim := mustSeq(t, mustEvent(t, "A", KindRunClaimed,
+		ClaimPayload{Owner: "w", Token: 1}), 1)
+	start := mustSeq(t, mustEvent(t, "A", KindRunStarted, StartPayload{StallLimitS: 60}), 2)
+	stintOne := Event{Seq: 3, TS: "2026-11-16T00:01:00Z", RunID: "A", Kind: KindStintStarted,
+		Payload: mustJSON(t, StintPayload{Stint: 1})}
+	halt := Event{Seq: 4, TS: "2026-11-16T00:05:00Z", RunID: "A", Kind: KindRunHalted,
+		Payload: mustJSON(t, HaltPayload{Reason: ReasonWorkflowHalt,
+			RetryBudget: 0, RetryRemaining: 0})}
+	beat := Event{Seq: 5, TS: "2026-11-16T00:06:00Z", RunID: "A", Kind: KindHeartbeat,
+		Payload: mustJSON(t, HeartbeatPayload{Owner: "w", Token: 1})}
+	stintTwo := Event{Seq: 6, TS: "2026-11-16T00:07:00Z", RunID: "A", Kind: KindStintStarted,
+		Payload: mustJSON(t, StintPayload{Stint: 2})}
+	prog := Event{Seq: 7, TS: "2026-11-16T00:08:00Z", RunID: "A", Kind: KindRunProgress,
+		Payload: mustJSON(t, ProgressPayload{LastOutputTS: "2026-11-16T00:07:30Z"})}
+
+	st, err := Replay([]Event{claim, start, stintOne, halt, beat, stintTwo, prog})
+	if err != nil {
+		t.Fatalf("Replay through the parked run's rows: %v", err)
+	}
+	if st.Name() != "halted:workflow_halt" {
+		t.Errorf("state = %s, want halted:workflow_halt — the rows move no state", st.Name())
+	}
+	if st.HeartbeatTS != "2026-11-16T00:07:00Z" {
+		t.Errorf("heartbeat time = %q, want the parked liveness rows' last stamp — "+
+			"a stint is a heartbeat", st.HeartbeatTS)
+	}
+	if st.Stint != 2 {
+		t.Errorf("stint = %d, want 2 — the parked stint moves its own count", st.Stint)
+	}
+	if st.ProgressTS != "2026-11-16T00:07:30Z" {
+		t.Errorf("progress time = %q, want the parked session's output time", st.ProgressTS)
+	}
+	if st.Halt == nil || st.Halt.Reason != ReasonWorkflowHalt || st.Halt.Remaining != 0 {
+		t.Errorf("the halt row did not stand: %+v", st.Halt)
+	}
+
+	// Every other halt keeps the closed fold: the rows are the parked
+	// session's alone.
+	for _, reason := range []string{"stalled", "operator_halt"} {
+		// The halt row itself must be valid: the budget is the reason's, so
+		// the arithmetic check does not fire before the fold's refusal.
+		haltPayload := HaltPayload{Reason: reason, RetryBudget: 2, RetryRemaining: 2}
+		if reason == "operator_halt" {
+			haltPayload = HaltPayload{Reason: reason, RetryBudget: 0, RetryRemaining: 0}
+		}
+		other := Event{Seq: 4, TS: "2026-11-16T00:05:00Z", RunID: "A", Kind: KindRunHalted,
+			Payload: mustJSON(t, haltPayload)}
+		rows := []Event{
+			{Seq: 5, TS: "2026-11-16T00:06:00Z", RunID: "A", Kind: KindHeartbeat,
+				Payload: mustJSON(t, HeartbeatPayload{Owner: "w", Token: 1})},
+			{Seq: 5, TS: "2026-11-16T00:06:00Z", RunID: "A", Kind: KindStintStarted,
+				Payload: mustJSON(t, StintPayload{Stint: 2})},
+			{Seq: 5, TS: "2026-11-16T00:06:00Z", RunID: "A", Kind: KindRunProgress,
+				Payload: mustJSON(t, ProgressPayload{LastOutputTS: "2026-11-16T00:05:30Z"})},
+		}
+		for _, row := range rows {
+			_, err := Replay([]Event{claim, start, other, row})
+			if !errors.Is(err, ErrTransition) {
+				t.Errorf("%s from halted:%s: err = %v, want %v",
+					row.Kind, reason, err, ErrTransition)
+			}
+		}
+	}
+
+	// A second run_halted from the parked state is refused: the state's close
+	// belongs to the stop verb's own transition (Task 6), not to this fold.
+	again := Event{Seq: 5, TS: "2026-11-16T00:09:00Z", RunID: "A", Kind: KindRunHalted,
+		Payload: mustJSON(t, HaltPayload{Reason: ReasonWorkflowHalt,
+			RetryBudget: 0, RetryRemaining: 0})}
+	if _, err := Replay([]Event{claim, start, stintOne, halt, again}); !errors.Is(err, ErrTransition) {
+		t.Errorf("run_halted from halted:workflow_halt: err = %v, want %v", err, ErrTransition)
+	}
+}
+
+// SPEC-044 CDT-731 AC7: the operator's close folds from the parked state.
+// The stop verb releases the slot before it lands the halt (the CDT-721-C4
+// order), so the close's rows reach the fold as slot.release rows from
+// halted:workflow_halt and then the one new transition edge,
+// halted:workflow_halt → halted:operator_halt. Every other run_halted from
+// a halt state keeps today's refusal, and a liveness row after the close is
+// refused — the loop that ends on the close writes nothing past it.
+func TestReplayFoldsTheParkedClose(t *testing.T) {
+	claim := mustSeq(t, mustEvent(t, "A", KindRunClaimed,
+		ClaimPayload{Owner: "w", Token: 1}), 1)
+	start := mustSeq(t, mustEvent(t, "A", KindRunStarted, StartPayload{StallLimitS: 60}), 2)
+	park := Event{Seq: 3, TS: "2026-11-16T00:05:00Z", RunID: "A", Kind: KindRunHalted,
+		Payload: mustJSON(t, HaltPayload{Reason: ReasonWorkflowHalt,
+			RetryBudget: 0, RetryRemaining: 0})}
+	release := Event{Seq: 4, TS: "2026-11-16T00:06:00Z", RunID: "A", Kind: KindSideEffect,
+		Payload: mustJSON(t, Effect{Effect: EffectSlotRelease,
+			Intent: json.RawMessage(`{"runner":"A"}`)})}
+	release.IdempotencyKey = "slot.release\x00A\x00A\x000"
+	released := Event{Seq: 5, TS: "2026-11-16T00:06:01Z", RunID: "A", Kind: KindSideEffect,
+		Payload: mustJSON(t, Effect{Effect: EffectSlotRelease, IntentSeq: 4,
+			Outcome: json.RawMessage(`{"runner":"A"}`)})}
+	beat := Event{Seq: 6, TS: "2026-11-16T00:06:02Z", RunID: "A", Kind: KindHeartbeat,
+		Payload: mustJSON(t, HeartbeatPayload{Owner: "w", Token: 1})}
+	closed := Event{Seq: 7, TS: "2026-11-16T00:06:03Z", RunID: "A", Kind: KindRunHalted,
+		Payload: mustJSON(t, HaltPayload{Reason: ReasonOperatorHalt,
+			Detail:      "stopped by the operator (pid 4321) while the run waited on its halt card",
+			RetryBudget: 0, RetryRemaining: 0})}
+
+	st, err := Replay([]Event{claim, start, park, release, released, beat, closed})
+	if err != nil {
+		t.Fatalf("Replay through the parked close: %v", err)
+	}
+	if st.Name() != "halted:operator_halt" {
+		t.Errorf("state = %s, want halted:operator_halt — the close landed on the park", st.Name())
+	}
+	if st.Halt == nil || st.Halt.Reason != ReasonOperatorHalt || st.Halt.Remaining != 0 {
+		t.Errorf("the close did not stand: %+v", st.Halt)
+	}
+	if len(st.Halts) != 2 {
+		t.Errorf("halts = %d, want the park and the close", len(st.Halts))
+	}
+
+	// A liveness row after the close is refused: the run's close is the last
+	// word, and the loop that ends on it writes nothing past it.
+	after := Event{Seq: 8, TS: "2026-11-16T00:07:00Z", RunID: "A", Kind: KindHeartbeat,
+		Payload: mustJSON(t, HeartbeatPayload{Owner: "w", Token: 1})}
+	if _, err := Replay([]Event{claim, start, park, release, released, beat, closed,
+		after}); !errors.Is(err, ErrTransition) {
+		t.Errorf("heartbeat from halted:operator_halt: err = %v, want %v", err, ErrTransition)
+	}
+
+	// A second run_halted from the closed state is refused: the close is the
+	// only transition edge the fold gains.
+	again := Event{Seq: 8, TS: "2026-11-16T00:07:00Z", RunID: "A", Kind: KindRunHalted,
+		Payload: mustJSON(t, HaltPayload{Reason: ReasonWorkflowHalt,
+			RetryBudget: 0, RetryRemaining: 0})}
+	if _, err := Replay([]Event{claim, start, park, release, released, beat, closed,
+		again}); !errors.Is(err, ErrTransition) {
+		t.Errorf("run_halted from halted:operator_halt: err = %v, want %v", err, ErrTransition)
+	}
+
+	// The close edge is operator_halt's alone: a workflow halt riding on the
+	// parked state keeps today's refusal (the T3 shape, on the closed trail).
+	if _, err := Replay([]Event{claim, start, park, release, released, beat,
+		again}); !errors.Is(err, ErrTransition) {
+		t.Errorf("run_halted workflow_halt from the parked trail: err = %v, want %v",
+			err, ErrTransition)
+	}
+
+	// Every other halt keeps the closed fold: a run_halted from
+	// halted:stalled, and the release row from halted:stalled — the
+	// release-from-a-halt shape is the parked close's alone.
+	stalled := Event{Seq: 3, TS: "2026-11-16T00:05:00Z", RunID: "A", Kind: KindRunHalted,
+		Payload: mustJSON(t, HaltPayload{Reason: "stalled", RetryBudget: 2, RetryRemaining: 2})}
+	if _, err := Replay([]Event{claim, start, stalled,
+		closed}); !errors.Is(err, ErrTransition) {
+		t.Errorf("run_halted from halted:stalled: err = %v, want %v", err, ErrTransition)
+	}
+	stalledRelease := release
+	stalledRelease.Seq = 4
+	if _, err := Replay([]Event{claim, start, stalled,
+		stalledRelease}); !errors.Is(err, ErrTransition) {
+		t.Errorf("slot.release from halted:stalled: err = %v, want %v", err, ErrTransition)
+	}
+}
+
 func TestReplayStateChecks(t *testing.T) {
 	t.Run("unknown kind is refused by validation", func(t *testing.T) {
 		ev := Event{TS: "2026-11-16T00:00:00Z", RunID: "r", Kind: "made_up",
@@ -825,5 +992,85 @@ func TestReplayCapsSurviveATakeoverReclaim(t *testing.T) {
 		ClaimPayload{Owner: "w2", Token: 3, Ticket: "A", Workflow: "epic"}), 4)
 	if _, err := Replay(append(append([]Event(nil), evs...), moved)); !errors.Is(err, ErrReplayInconsistent) {
 		t.Fatalf("re-claim that moves the workflow err = %v, want ErrReplayInconsistent", err)
+	}
+}
+
+// SPEC-044 CDT-731 AC3: the resume refusal excepts the parked halt — a
+// run_resumed from halted:workflow_halt with zero remaining is the
+// correction's resume, the resume opens the next attempt boundary, and the
+// halt–resume–halt cycle replays cleanly with retry_remaining 0 on every
+// halt row. Every other spent halt keeps its refusal, and a writer that
+// fabricates a nonzero remaining on a parked halt is refused as
+// inconsistent.
+func TestReplayResumesTheSpentParkedHalt(t *testing.T) {
+	claim := mustSeq(t, mustEvent(t, "A", KindRunClaimed,
+		ClaimPayload{Owner: "w", Token: 1}), 1)
+	start := mustSeq(t, mustEvent(t, "A", KindRunStarted, StartPayload{StallLimitS: 60}), 2)
+	park := mustSeq(t, mustEvent(t, "A", KindRunHalted,
+		HaltPayload{Reason: ReasonWorkflowHalt, RetryBudget: 0, RetryRemaining: 0}), 3)
+	resume := mustSeq(t, mustEvent(t, "A", KindRunResumed,
+		ResumePayload{Reason: ReasonWorkflowHalt}), 4)
+
+	st, err := Replay([]Event{claim, start, park, resume})
+	if err != nil {
+		t.Fatalf("resume from halted:workflow_halt with no remaining: %v", err)
+	}
+	if st.Name() != "running" {
+		t.Fatalf("state after the resume = %s, want running", st.Name())
+	}
+	if st.AttemptTS != resume.TS {
+		t.Errorf("attempt boundary = %q, want the resume row's own stamp %q",
+			st.AttemptTS, resume.TS)
+	}
+
+	// The cycle: a later halt card re-parks the resumed run, and every halt
+	// row carries retry_remaining 0 — the budget governs the automatic
+	// resume, never the operator's correction.
+	parkTwo := mustSeq(t, mustEvent(t, "A", KindRunHalted,
+		HaltPayload{Reason: ReasonWorkflowHalt, RetryBudget: 0, RetryRemaining: 0}), 5)
+	resumeTwo := mustSeq(t, mustEvent(t, "A", KindRunResumed,
+		ResumePayload{Reason: ReasonWorkflowHalt}), 6)
+	parkThree := mustSeq(t, mustEvent(t, "A", KindRunHalted,
+		HaltPayload{Reason: ReasonWorkflowHalt, RetryBudget: 0, RetryRemaining: 0}), 7)
+	rows := []Event{claim, start, park, resume, parkTwo, resumeTwo, parkThree}
+	st, err = Replay(rows)
+	if err != nil {
+		t.Fatalf("halt–resume–halt cycle: %v", err)
+	}
+	if st.Name() != "halted:workflow_halt" {
+		t.Fatalf("state after the cycle = %s, want halted:workflow_halt", st.Name())
+	}
+	for i, h := range st.Halts {
+		if h.Reason != ReasonWorkflowHalt || h.Remaining != 0 || h.Budget != 0 {
+			t.Errorf("halt row %d = %+v, want workflow_halt with budget 0 remaining 0", i, h)
+		}
+	}
+
+	// A run_resumed the resumed state just left cannot repeat: one resume
+	// opens one attempt, and the second is a transition refusal.
+	double := mustSeq(t, mustEvent(t, "A", KindRunResumed,
+		ResumePayload{Reason: ReasonWorkflowHalt}), 8)
+	again := mustSeq(t, mustEvent(t, "A", KindRunResumed,
+		ResumePayload{Reason: ReasonWorkflowHalt}), 9)
+	if _, err := Replay(append(append(append([]Event(nil), rows...), double), again)); !errors.Is(err, ErrTransition) {
+		t.Errorf("second run_resumed from the resumed attempt: err = %v, want %v", err, ErrTransition)
+	}
+
+	// A writer that reports a nonzero remaining on a parked halt fabricates a
+	// budget the reason never had: the replay refuses it.
+	fabricated := mustSeq(t, mustEvent(t, "A", KindRunHalted,
+		HaltPayload{Reason: ReasonWorkflowHalt, RetryBudget: 0, RetryRemaining: 1}), 5)
+	if _, err := Replay([]Event{claim, start, park, resume, fabricated}); !errors.Is(err, ErrReplayInconsistent) {
+		t.Errorf("parked halt reporting remaining 1: err = %v, want %v", err, ErrReplayInconsistent)
+	}
+
+	// Every other spent halt keeps the refusal: operator_halt is budget 0,
+	// and its resume is the budget refusal it always was.
+	opHalt := mustSeq(t, mustEvent(t, "A", KindRunHalted,
+		HaltPayload{Reason: "operator_halt", RetryBudget: 0, RetryRemaining: 0}), 3)
+	opResume := mustSeq(t, mustEvent(t, "A", KindRunResumed,
+		ResumePayload{Reason: "operator_halt"}), 4)
+	if _, err := Replay([]Event{claim, start, opHalt, opResume}); !errors.Is(err, ErrBudgetExhausted) {
+		t.Errorf("resume from halted:operator_halt: err = %v, want %v", err, ErrBudgetExhausted)
 	}
 }

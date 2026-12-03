@@ -811,3 +811,52 @@ func (b *singleReadBody) Read(p []byte) (int, error) {
 }
 
 func (b *singleReadBody) Close() error { return nil }
+
+// SPEC-044 CDT-731 AC4: the halt and its resume reach the page stream — both
+// journal rows ride the stream's own channel with their payloads intact, so
+// the board reflects the halt and the operator's resume without a reload
+// (SPEC-047's stream contract, unchanged).
+func TestStreamCarriesTheWorkflowHaltAndResumeRows(t *testing.T) {
+	eng := newEngine(t)
+	c, _ := streamChief(t, eng, WithStreamPoll(5*time.Millisecond))
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+
+	r := openStream(t, srv, "")
+	haltDetail := "the last autopilot card of ticket CDT-731 is a halt: bc=BC1 " +
+		"(terminal autopilot card) gate=plan-approve rationale=approval-wait: the " +
+		"plan asks for your approval before the implement wave"
+	haltSeq := appendRow(t, eng, "run-parked", journal.KindRunHalted, journal.HaltPayload{
+		Reason: "workflow_halt", Detail: haltDetail, RetryBudget: 0, RetryRemaining: 0,
+	})
+	// The halt row reaches the stream with the card's question intact — the
+	// gate and the rationale the board words the reading from.
+	haltFrame := r.next(t)
+	haltID, err := strconv.ParseInt(parseSSEFrame(haltFrame).id, 10, 64)
+	if err != nil {
+		t.Fatalf("the halt frame carries no journal seq: %q (%v)", haltFrame, err)
+	}
+	if haltID != haltSeq {
+		t.Fatalf("the halt frame id = %d, want %d", haltID, haltSeq)
+	}
+	for _, want := range []string{
+		fmt.Sprintf(`"kind":"run_halted"`),
+		fmt.Sprintf(`"seq":%d`, haltSeq),
+		`"reason":"workflow_halt"`,
+		`gate=plan-approve`,
+		`rationale=approval-wait: the plan asks for your approval before the implement wave`,
+	} {
+		if !strings.Contains(haltFrame, want) {
+			t.Errorf("the halt frame lacks %s\nframe: %s", want, haltFrame)
+		}
+	}
+
+	resumeSeq := appendRow(t, eng, "run-parked", journal.KindRunResumed,
+		journal.ResumePayload{Reason: "workflow_halt"})
+	if got := r.nextSeq(t); got != resumeSeq {
+		t.Fatalf("the resume frame id = %d, want %d", got, resumeSeq)
+	}
+	if resumeSeq <= haltSeq {
+		t.Fatalf("resume seq %d does not follow the halt seq %d", resumeSeq, haltSeq)
+	}
+}

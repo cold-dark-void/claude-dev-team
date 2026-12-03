@@ -276,7 +276,10 @@ func (s *State) applyStint(ev Event) error {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return fmt.Errorf("%w: stint_started: %v", ErrReplayInconsistent, err)
 	}
-	if s.Status != StatusRunning {
+	// The stint is legal from running, and from the parked workflow halt
+	// whose session stays alive (SPEC-044 CDT-731 AC2): it moves its own
+	// count and never leaves the halt.
+	if s.Status != StatusRunning && !s.IsParkedWorkflow() {
 		return fmt.Errorf("%w: stint_started from %s", ErrTransition, s.Name())
 	}
 	if p.Stint != s.Stint+1 {
@@ -294,7 +297,10 @@ func (s *State) applyHeartbeat(ev Event) error {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return fmt.Errorf("%w: heartbeat: %v", ErrReplayInconsistent, err)
 	}
-	if s.Status != StatusRunning {
+	// The heartbeat is legal from running, and from the parked workflow halt
+	// whose session stays alive (SPEC-044 CDT-731 AC2): it refreshes the
+	// liveness reading and never leaves the halt.
+	if s.Status != StatusRunning && !s.IsParkedWorkflow() {
 		return fmt.Errorf("%w: heartbeat from %s", ErrTransition, s.Name())
 	}
 	if p.Token != s.Token || p.Owner != s.Owner {
@@ -307,15 +313,16 @@ func (s *State) applyHeartbeat(ev Event) error {
 }
 
 // applyProgress folds one run_progress row in (SPEC-044 CDT-671 AC2). The row
-// is legal from running only — a claimed run has no session to read output
-// from — and it moves the progress reading alone: HeartbeatTS is untouched, so
-// the watchdog keeps its own input.
+// is legal from running — a claimed run has no session to read output from —
+// and from the parked workflow halt whose session stays alive (SPEC-044
+// CDT-731 AC2). It moves the progress reading alone: HeartbeatTS is untouched,
+// so the watchdog keeps its own input.
 func (s *State) applyProgress(ev Event) error {
 	var p ProgressPayload
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return fmt.Errorf("%w: run_progress: %v", ErrReplayInconsistent, err)
 	}
-	if s.Status != StatusRunning {
+	if s.Status != StatusRunning && !s.IsParkedWorkflow() {
 		return fmt.Errorf("%w: run_progress from %s", ErrTransition, s.Name())
 	}
 	if _, err := ParseTS(p.LastOutputTS); err != nil {
@@ -327,12 +334,24 @@ func (s *State) applyProgress(ev Event) error {
 	return nil
 }
 
+// EffectSlotRelease is the queue's slot-release row (control-plane/queue's
+// EffectRelease). The fold names it because the close of a parked run
+// (SPEC-044 CDT-731 AC7) lands it from the parked halt: CDT-721-C4's order
+// puts every release ahead of the halt row it precedes, and the park holds
+// the slot until the close. The row moves no state.
+const EffectSlotRelease = "slot.release"
+
+// applySideEffect folds one side-effect row in (AC3): the intent records the
+// effect before it is performed, the outcome closes it.
 func (s *State) applySideEffect(ev Event) error {
 	var p Effect
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return fmt.Errorf("%w: side_effect: %v", ErrReplayInconsistent, err)
 	}
-	if s.Status != StatusRunning {
+	// The row is legal from running, and from the parked workflow halt whose
+	// close releases the slot it held (SPEC-044 CDT-731 AC7): the release
+	// moves no state. Every other effect keeps today's refusal.
+	if s.Status != StatusRunning && !(s.IsParkedWorkflow() && p.Effect == EffectSlotRelease) {
 		return fmt.Errorf("%w: side_effect from %s", ErrTransition, s.Name())
 	}
 
@@ -387,17 +406,19 @@ func (s *State) applyHalted(ev Event) error {
 		return fmt.Errorf("%w: halt reason %q is not in the closed set", ErrReplayInconsistent, p.Reason)
 	}
 	if s.Status != StatusClaimed && s.Status != StatusRunning {
-		return fmt.Errorf("%w: run_halted from %s", ErrTransition, s.Name())
+		// The operator's close rides on the parked halt (SPEC-044 CDT-731
+		// AC7): a stop of a run parked on its halt card lands
+		// halted:operator_halt on the parked state. It is the fold's only
+		// halt-to-halt edge; every other run_halted from a halt state keeps
+		// today's refusal.
+		if !s.IsParkedWorkflow() || p.Reason != ReasonOperatorHalt {
+			return fmt.Errorf("%w: run_halted from %s", ErrTransition, s.Name())
+		}
 	}
 	if p.RetryBudget < 0 {
 		return fmt.Errorf("%w: retry_budget %d", ErrReplayInconsistent, p.RetryBudget)
 	}
-	prior := 0
-	for _, h := range s.Halts {
-		if h.Reason == p.Reason {
-			prior++
-		}
-	}
+	prior := s.HaltPriorCount(p.Reason)
 	// The k-th halt of a reason leaves budget-(k-1) resumes.
 	want := p.RetryBudget - prior
 	if p.RetryRemaining != want {
@@ -430,8 +451,17 @@ func (s *State) applyResumed(ev Event) error {
 	if p.Reason != s.Halt.Reason {
 		return fmt.Errorf("%w: resume %q, halted %q", ErrReplayInconsistent, p.Reason, s.Halt.Reason)
 	}
-	if s.Halt.Remaining < 1 {
+	// The parked halt spends no budget (SPEC-044 CDT-731 AC3): the budget
+	// governs the automatic resume, never the operator's correction, so the
+	// correction's resume is legal from halted:workflow_halt at zero
+	// remaining. Every other halt keeps the spent check.
+	if s.Halt.Remaining < 1 && s.Halt.Reason != ReasonWorkflowHalt {
 		return fmt.Errorf("%w: %s budget %d is spent", ErrBudgetExhausted, s.Halt.Reason, s.Halt.Budget)
+	}
+	// The mark is the window's boundary: the reason's next halt derives its
+	// remaining from the halts after this resume (SPEC-044 CDT-731 AC3).
+	if n := len(s.Halts); n > 0 {
+		s.Halts[n-1].Resumed = true
 	}
 	s.Status = StatusRunning
 	s.Halt = nil
