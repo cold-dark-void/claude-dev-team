@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Run timeline</title>
+<style>
+/* Local OFL fonts (reference/fonts/). Repo-local set: Inter (regular, bold)
+   and JetBrains Mono (regular, bold). Fraunces, Space Grotesk, and IBM Plex
+   Mono have no repo-local OFL file; they resolve to the same container
+   fallback (DejaVu) on both measured sides of the conformance diff. */
+@font-face{font-family:Inter;font-style:normal;font-weight:400;src:url("fonts/inter-regular.woff2") format("woff2")}
+@font-face{font-family:Inter;font-style:normal;font-weight:700;src:url("fonts/inter-bold.woff2") format("woff2")}
+/* IBM Plex Mono: no repo-local OFL file; container fallback applies */
+</style>
+<style>
+body{margin:0;background:#FFFFFF}
+a{color:#5B3FD6}a:hover{color:#3F27A8}
+.b{font:500 13px Inter,sans-serif;height:34px;padding:0 14px;border-radius:8px;border:1px solid #DDDAE8;background:#fff;color:#1D1A2B;cursor:pointer}
+</style>
+</head>
+<body>
+<div data-conf="view-root" style="min-height:820px;font-family:Inter,sans-serif;color:#1D1A2B;padding:28px 32px;box-sizing:border-box;display:flex;flex-direction:column;gap:20px">
+  <header style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+    <h1 style="margin:0;font-size:24px;font-weight:700;letter-spacing:-.01em">Today</h1>
+    <span style="color:#5F5A74;font-size:14px">Wed 25 Nov · 6 runs · 1 node</span>
+    <div style="margin-left:auto;display:flex;gap:4px;background:#F3F1F9;border-radius:10px;padding:4px">
+      <button class="b" style="border:0;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08)">Timeline</button>
+      <button class="b" style="border:0;background:transparent">Table</button>
+    </div>
+  </header>
+  <section data-conf="timeline-table" aria-label="Timeline" style="border:1px solid #ECEAF3;border-radius:14px;overflow-x:auto">
+    <div style="min-width:900px">
+      <div style="display:grid;grid-template-columns:220px repeat(6,minmax(0,1fr));border-bottom:1px solid #ECEAF3;font:12px 'IBM Plex Mono',monospace;color:#5F5A74">
+        <div style="padding:10px 16px">run</div>
+<div style="padding:10px 0;border-left:1px solid #F1EFF6;padding-left:8px">15:00</div>
+<div style="padding:10px 0;border-left:1px solid #F1EFF6;padding-left:8px">16:00</div>
+<div style="padding:10px 0;border-left:1px solid #F1EFF6;padding-left:8px">17:00</div>
+<div style="padding:10px 0;border-left:1px solid #F1EFF6;padding-left:8px">18:00</div>
+<div style="padding:10px 0;border-left:1px solid #F1EFF6;padding-left:8px">19:00</div>
+<div style="padding:10px 0;border-left:1px solid #F1EFF6;padding-left:8px">20:00</div>
+      </div>
+        <div style="display:grid;grid-template-columns:220px minmax(0,1fr);border-bottom:1px solid #F4F2F8;align-items:center;min-height:52px">
+          <div style="padding:8px 16px"><div style="font-size:13px;font-weight:600">devteam-setup-probe</div><div style="font:11px 'IBM Plex Mono',monospace;color:#5F5A74">native · probe</div></div>
+          <div style="position:relative;height:52px">
+            <div data-conf="timeline-bar" style="position:absolute;top:14px;height:24px;left:2%;width:4%;background:#DCFAE6;border:1px solid #8CD9A8;border-radius:6px;display:flex;align-items:center;padding:0 8px;box-sizing:border-box;font-size:11.5px;color:#085D3A;font-weight:500;white-space:nowrap;overflow:hidden">completed</div>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:220px minmax(0,1fr);border-bottom:1px solid #F4F2F8;align-items:center;min-height:52px">
+          <div style="padding:8px 16px"><div style="font-size:13px;font-weight:600">CDT-673</div><div style="font:11px 'IBM Plex Mono',monospace;color:#5F5A74">grok · orchestrate</div></div>
+          <div style="position:relative;height:52px">
+            <div data-conf="timeline-bar" style="position:absolute;top:14px;height:24px;left:10%;width:18%;background:#DCFAE6;border:1px solid #8CD9A8;border-radius:6px;display:flex;align-items:center;padding:0 8px;box-sizing:border-box;font-size:11.5px;color:#085D3A;font-weight:500;white-space:nowrap;overflow:hidden">shipped</div>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:220px minmax(0,1fr);border-bottom:1px solid #F4F2F8;align-items:center;min-height:52px">
+          <div style="padding:8px 16px"><div style="font-size:13px;font-weight:600">CDT-600</div><div style="font:11px 'IBM Plex Mono',monospace;color:#5F5A74">grok · debug</div></div>
+          <div style="position:relative;height:52px">
+            <div data-conf="timeline-bar" style="position:absolute;top:14px;height:24px;left:30%;width:22%;background:#FEE4E2;border:1px solid #F4A49C;border-radius:6px;display:flex;align-items:center;padding:0 8px;box-sizing:border-box;font-size:11.5px;color:#912018;font-weight:500;white-space:nowrap;overflow:hidden">halted · operator</div>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:220px minmax(0,1fr);border-bottom:1px solid #F4F2F8;align-items:center;min-height:52px">
+          <div style="padding:8px 16px"><div style="font-size:13px;font-weight:600">CDT-671</div><div style="font:11px 'IBM Plex Mono',monospace;color:#5F5A74">omp · orchestrate</div></div>
+          <div style="position:relative;height:52px">
+            <div data-conf="timeline-bar" style="position:absolute;top:14px;height:24px;left:40%;width:34%;background:#FEF0C7;border:1px solid #F7C66B;border-radius:6px;display:flex;align-items:center;padding:0 8px;box-sizing:border-box;font-size:11.5px;color:#7A4A06;font-weight:500;white-space:nowrap;overflow:hidden">halted · stalled</div>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:220px minmax(0,1fr);border-bottom:1px solid #F4F2F8;align-items:center;min-height:52px">
+          <div style="padding:8px 16px"><div style="font-size:13px;font-weight:600">CDT-672</div><div style="font:11px 'IBM Plex Mono',monospace;color:#5F5A74">claude · orchestrate</div></div>
+          <div style="position:relative;height:52px">
+            <div data-conf="timeline-bar" style="position:absolute;top:14px;height:24px;left:55%;width:45%;background:#EDE9FE;border:1px solid #C4B5FD;border-radius:6px;display:flex;align-items:center;padding:0 8px;box-sizing:border-box;font-size:11.5px;color:#3F27A8;font-weight:500;white-space:nowrap;overflow:hidden">running · TL review</div>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:220px minmax(0,1fr);border-bottom:1px solid #F4F2F8;align-items:center;min-height:52px">
+          <div style="padding:8px 16px"><div style="font-size:13px;font-weight:600">CDT-670</div><div style="font:11px 'IBM Plex Mono',monospace;color:#5F5A74">claude · orchestrate</div></div>
+          <div style="position:relative;height:52px">
+            <div data-conf="timeline-bar" style="position:absolute;top:14px;height:24px;left:88%;width:12%;background:#F2F4F7;border:1px solid #D0D5DD;border-radius:6px;display:flex;align-items:center;padding:0 8px;box-sizing:border-box;font-size:11.5px;color:#475467;font-weight:500;white-space:nowrap;overflow:hidden">queued</div>
+          </div>
+        </div>
+    </div>
+  </section>
+  <section aria-label="Selected run" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+    <div data-conf="selected-run" style="grid-column:span 2;border:1px solid #ECEAF3;border-radius:14px;padding:18px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0;font-size:16px">CDT-672 · Web UI v2</h2><span style="background:#EDE9FE;color:#5B3FD6;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600">running</span>
+        <span style="margin-left:auto;display:flex;gap:8px"><button class="b">Steer</button><button class="b" style="color:#B42318;border-color:#F1C9C4">Stop</button></span></div>
+      <ol data-conf="step-track" style="margin:16px 0 0;padding:0;list-style:none;display:flex;gap:0;flex-wrap:wrap">
+          <li style="flex:1 1 100px;display:flex;flex-direction:column;gap:6px;padding-right:8px"><div style="height:4px;border-radius:2px;background:#7C5CF0"></div><span style="font-size:12px;color:#1D1A2B">Scope</span></li>
+          <li style="flex:1 1 100px;display:flex;flex-direction:column;gap:6px;padding-right:8px"><div style="height:4px;border-radius:2px;background:#7C5CF0"></div><span style="font-size:12px;color:#1D1A2B">Plan</span></li>
+          <li style="flex:1 1 100px;display:flex;flex-direction:column;gap:6px;padding-right:8px"><div style="height:4px;border-radius:2px;background:#7C5CF0"></div><span style="font-size:12px;color:#1D1A2B">Build</span></li>
+          <li style="flex:1 1 100px;display:flex;flex-direction:column;gap:6px;padding-right:8px"><div style="height:4px;border-radius:2px;background:#C4B5FD"></div><span style="font-size:12px;color:#5B3FD6">TL review</span></li>
+          <li style="flex:1 1 100px;display:flex;flex-direction:column;gap:6px;padding-right:8px"><div style="height:4px;border-radius:2px;background:#ECEAF3"></div><span style="font-size:12px;color:#5F5A74">QA</span></li>
+          <li style="flex:1 1 100px;display:flex;flex-direction:column;gap:6px;padding-right:8px"><div style="height:4px;border-radius:2px;background:#ECEAF3"></div><span style="font-size:12px;color:#5F5A74">Ship</span></li>
+      </ol>
+    </div>
+    <div style="border:1px solid #ECEAF3;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:8px;font-size:13px">
+      <div style="color:#5F5A74;font-size:12px">Next up</div>
+      <div style="font-weight:600">CDT-670 · Setup restarts chiefd</div>
+      <div style="color:#5F5A74">Starts when CDT-672 ships. One release at a time.</div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

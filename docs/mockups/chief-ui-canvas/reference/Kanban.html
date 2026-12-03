@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Runs by state</title>
+<style>
+/* Local OFL fonts (reference/fonts/). Repo-local set: Inter (regular, bold)
+   and JetBrains Mono (regular, bold). Fraunces, Space Grotesk, and IBM Plex
+   Mono have no repo-local OFL file; they resolve to the same container
+   fallback (DejaVu) on both measured sides of the conformance diff. */
+/* Space Grotesk: no repo-local OFL file; container fallback applies */
+@font-face{font-family:Inter;font-style:normal;font-weight:400;src:url("fonts/inter-regular.woff2") format("woff2")}
+@font-face{font-family:Inter;font-style:normal;font-weight:700;src:url("fonts/inter-bold.woff2") format("woff2")}
+</style>
+<style>
+body{margin:0;background:#EFEDE8}
+a{color:#2F5D50}a:hover{color:#1E3F36}
+.chip{font:500 12px Inter,sans-serif;border-radius:999px;padding:0 12px;height:30px;border:1px solid #CFCBC2;background:#fff;color:#22201C;cursor:pointer}
+</style>
+</head>
+<body>
+<div data-conf="view-root" style="min-height:820px;font-family:Inter,sans-serif;color:#22201C;padding:28px 32px;box-sizing:border-box;display:flex;flex-direction:column;gap:22px">
+  <header style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end">
+    <div>
+      <div style="font-size:12px;color:#5E5A52;letter-spacing:.06em;text-transform:uppercase">claude-dev-team</div>
+      <h1 style="margin:2px 0 0;font-family:'Space Grotesk',sans-serif;font-size:32px;font-weight:700">Run board</h1>
+    </div>
+    <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="chip">Host: any</button>
+      <button class="chip">Workflow: any</button>
+      <button class="chip" style="background:#22201C;color:#fff;border-color:#22201C">+ Run ticket</button>
+    </div>
+  </header>
+  <div style="display:grid;grid-template-columns:repeat(4,minmax(240px,1fr));gap:16px;overflow-x:auto;flex:1">
+      <section data-conf="kanban-col" aria-label="Queued" style="background:#E5E2DB;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:240px">
+        <h2 style="margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px"><span style="width:10px;height:10px;border-radius:3px;background:#8A847A"></span>Queued<span style="margin-left:auto;color:#5E5A52;font-weight:500">1</span></h2>
+          <article data-conf="kanban-card" style="background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 2px rgba(34,32,28,.08);display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:8px;align-items:center"><span style="font:600 12px Inter,sans-serif;color:#2F5D50">CDT-670</span><span style="margin-left:auto;font-size:11px;color:#5E5A52;background:#F2F0EB;border-radius:6px;padding:2px 7px">Claude</span></div>
+            <div style="font-size:14px;font-weight:500;line-height:1.35">Setup restarts chiefd on upgrade</div>
+            <div style="font-size:12px;color:#5E5A52">waiting for a slot · autopilot auto</div>
+          </article>
+      </section>
+      <section data-conf="kanban-col" aria-label="Running" style="background:#DCE7E2;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:240px">
+        <h2 style="margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px"><span style="width:10px;height:10px;border-radius:3px;background:#2F5D50"></span>Running<span style="margin-left:auto;color:#5E5A52;font-weight:500">1</span></h2>
+          <article data-conf="kanban-card" style="background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 2px rgba(34,32,28,.08);display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:8px;align-items:center"><span style="font:600 12px Inter,sans-serif;color:#2F5D50">CDT-672</span><span style="margin-left:auto;font-size:11px;color:#5E5A52;background:#F2F0EB;border-radius:6px;padding:2px 7px">Claude</span></div>
+            <div style="font-size:14px;font-weight:500;line-height:1.35">Web UI v2: operator actions, run detail, design pass</div>
+              <div data-conf="card-progress" style="height:6px;background:#ECE9E2;border-radius:3px"><div style="height:6px;width:70%;background:#2F5D50;border-radius:3px"></div></div>
+            <div style="font-size:12px;color:#5E5A52">Tech Lead review · 42m</div>
+          </article>
+      </section>
+      <section data-conf="kanban-col" aria-label="Needs you" style="background:#F3E1D6;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:240px">
+        <h2 style="margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px"><span style="width:10px;height:10px;border-radius:3px;background:#B5532A"></span>Needs you<span style="margin-left:auto;color:#5E5A52;font-weight:500">2</span></h2>
+          <article data-conf="kanban-card" style="background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 2px rgba(34,32,28,.08);display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:8px;align-items:center"><span style="font:600 12px Inter,sans-serif;color:#2F5D50">CDT-671</span><span style="margin-left:auto;font-size:11px;color:#5E5A52;background:#F2F0EB;border-radius:6px;padding:2px 7px">omp</span></div>
+            <div style="font-size:14px;font-weight:500;line-height:1.35">Progress signal for silent runs</div>
+            <div style="font-size:12px;color:#5E5A52">halted: stalled · retry 1 of 2</div>
+              <div data-conf="card-action" style="display:flex;gap:6px"><button class="chip" style="height:28px">Resume</button><button class="chip" style="height:28px">Open</button></div>
+          </article>
+          <article data-conf="kanban-card" style="background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 2px rgba(34,32,28,.08);display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:8px;align-items:center"><span style="font:600 12px Inter,sans-serif;color:#2F5D50">CDT-600</span><span style="margin-left:auto;font-size:11px;color:#5E5A52;background:#F2F0EB;border-radius:6px;padding:2px 7px">Grok</span></div>
+            <div style="font-size:14px;font-weight:500;line-height:1.35">CDT-600 dogfood</div>
+            <div style="font-size:12px;color:#5E5A52">halted: operator stop</div>
+              <div data-conf="card-action" style="display:flex;gap:6px"><button class="chip" style="height:28px">Retry</button><button class="chip" style="height:28px">Open</button></div>
+          </article>
+      </section>
+      <section data-conf="kanban-col" aria-label="Done" style="background:#E1E6EE;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:240px">
+        <h2 style="margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px"><span style="width:10px;height:10px;border-radius:3px;background:#3D5A8C"></span>Done<span style="margin-left:auto;color:#5E5A52;font-weight:500">2</span></h2>
+          <article data-conf="kanban-card" style="background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 2px rgba(34,32,28,.08);display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:8px;align-items:center"><span style="font:600 12px Inter,sans-serif;color:#2F5D50">CDT-673</span><span style="margin-left:auto;font-size:11px;color:#5E5A52;background:#F2F0EB;border-radius:6px;padding:2px 7px">Grok</span></div>
+            <div style="font-size:14px;font-weight:500;line-height:1.35">omp runbook: B1 resolved</div>
+            <div style="font-size:12px;color:#5E5A52">shipped v2.2.4 · 18m</div>
+          </article>
+          <article data-conf="kanban-card" style="background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 2px rgba(34,32,28,.08);display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:8px;align-items:center"><span style="font:600 12px Inter,sans-serif;color:#2F5D50">probe</span><span style="margin-left:auto;font-size:11px;color:#5E5A52;background:#F2F0EB;border-radius:6px;padding:2px 7px">native</span></div>
+            <div style="font-size:14px;font-weight:500;line-height:1.35">Setup probe</div>
+            <div style="font-size:12px;color:#5E5A52">completed · 2m</div>
+          </article>
+      </section>
+  </div>
+</div>
+</body>
+</html>

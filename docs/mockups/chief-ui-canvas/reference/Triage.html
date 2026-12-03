@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Needs-you triage</title>
+<style>
+/* Local OFL fonts (reference/fonts/). Repo-local set: Inter (regular, bold)
+   and JetBrains Mono (regular, bold). Fraunces, Space Grotesk, and IBM Plex
+   Mono have no repo-local OFL file; they resolve to the same container
+   fallback (DejaVu) on both measured sides of the conformance diff. */
+@font-face{font-family:Inter;font-style:normal;font-weight:400;src:url("fonts/inter-regular.woff2") format("woff2")}
+@font-face{font-family:Inter;font-style:normal;font-weight:700;src:url("fonts/inter-bold.woff2") format("woff2")}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:400;src:url("fonts/jetbrains-mono-regular.woff2") format("woff2")}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:700;src:url("fonts/jetbrains-mono-bold.woff2") format("woff2")}
+</style>
+<style>
+body{margin:0;background:#FFFFFF}
+a{color:#C2410C}a:hover{color:#9A3412}
+.t{font:600 13px Inter,sans-serif;height:36px;padding:0 14px;border-radius:8px;border:1px solid #E4E4E7;background:#fff;color:#18181B;cursor:pointer}
+</style>
+</head>
+<body>
+<div data-conf="view-root" style="min-height:820px;font-family:Inter,sans-serif;color:#18181B;display:flex;flex-wrap:wrap">
+  <section aria-label="Inbox" style="flex:1 1 360px;max-width:420px;border-right:1px solid #EDEDF0;display:flex;flex-direction:column">
+    <header style="padding:20px 20px 12px;display:flex;align-items:center;gap:10px">
+      <h1 style="margin:0;font-size:18px;font-weight:700">Needs you</h1>
+      <span style="background:#FFEDD5;color:#9A3412;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600">2</span>
+      <span style="margin-left:auto;font-size:12px;color:#71717A">then 1 running · 1 queued</span>
+    </header>
+      <a data-conf="inbox-item" href="#" style="text-decoration:none;color:#18181B;display:flex;gap:12px;padding:14px 20px;border-top:1px solid #F4F4F5;background:#FFF7ED;border-left:3px solid #EA580C">
+        <span style="display:flex;flex-direction:column;gap:4px;min-width:0">
+          <span style="font-size:12px;font-weight:600;color:#C2410C">Stalled</span>
+          <span style="font-size:14px;font-weight:600">CDT-671 · Progress signal</span>
+          <span style="font-size:12.5px;color:#71717A">omp · retry 1 of 2 left</span>
+        </span>
+        <span style="margin-left:auto;font-size:12px;color:#71717A;white-space:nowrap">4m</span>
+      </a>
+      <a data-conf="inbox-item" href="#" style="text-decoration:none;color:#18181B;display:flex;gap:12px;padding:14px 20px;border-top:1px solid #F4F4F5;background:#fff;border-left:3px solid transparent">
+        <span style="display:flex;flex-direction:column;gap:4px;min-width:0">
+          <span style="font-size:12px;font-weight:600;color:#B91C1C">Stopped</span>
+          <span style="font-size:14px;font-weight:600">CDT-600 · dogfood</span>
+          <span style="font-size:12.5px;color:#71717A">Grok · premise never delivered</span>
+        </span>
+        <span style="margin-left:auto;font-size:12px;color:#71717A;white-space:nowrap">31m</span>
+      </a>
+      <a data-conf="inbox-item" href="#" style="text-decoration:none;color:#18181B;display:flex;gap:12px;padding:14px 20px;border-top:1px solid #F4F4F5;background:#fff;border-left:3px solid transparent">
+        <span style="display:flex;flex-direction:column;gap:4px;min-width:0">
+          <span style="font-size:12px;font-weight:600;color:#1D4ED8">Running</span>
+          <span style="font-size:14px;font-weight:600">CDT-672 · Web UI v2</span>
+          <span style="font-size:12.5px;color:#71717A">Claude · TL review</span>
+        </span>
+        <span style="margin-left:auto;font-size:12px;color:#71717A;white-space:nowrap">42m</span>
+      </a>
+      <a data-conf="inbox-item" href="#" style="text-decoration:none;color:#18181B;display:flex;gap:12px;padding:14px 20px;border-top:1px solid #F4F4F5;background:#fff;border-left:3px solid transparent">
+        <span style="display:flex;flex-direction:column;gap:4px;min-width:0">
+          <span style="font-size:12px;font-weight:600;color:#71717A">Queued</span>
+          <span style="font-size:14px;font-weight:600">CDT-670 · Setup restart</span>
+          <span style="font-size:12.5px;color:#71717A">after CDT-672</span>
+        </span>
+        <span style="margin-left:auto;font-size:12px;color:#71717A;white-space:nowrap">—</span>
+      </a>
+  </section>
+  <section aria-label="Decision" style="flex:999 1 560px;min-width:0;padding:28px 36px;box-sizing:border-box;display:flex;flex-direction:column;gap:20px">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+      <span style="font:500 12px 'JetBrains Mono',monospace;color:#71717A">cdt-671-progress-signal · omp · stint 2</span>
+      <span style="margin-left:auto;font-size:12px;color:#71717A">Halted 4 minutes ago</span>
+    </div>
+    <h2 data-conf="triage-question" style="margin:0;font-size:24px;font-weight:700;line-height:1.25">The session went quiet. Resume it, retry it, or stop it?</h2>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+        <button data-conf="choice-card" style="text-align:left;border:1px solid #FDBA74;background:#FFF7ED;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;cursor:pointer;font-family:Inter,sans-serif;color:#18181B">
+          <span style="font-size:15px;font-weight:700">Resume</span>
+          <span style="font-size:13px;color:#52525B;line-height:1.45">Take over the same session and continue from its last step.</span>
+          <span style="font-size:12px;color:#C2410C;font-weight:600">Recommended</span>
+        </button>
+        <button data-conf="choice-card" style="text-align:left;border:1px solid #E4E4E7;background:#fff;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;cursor:pointer;font-family:Inter,sans-serif;color:#18181B">
+          <span style="font-size:15px;font-weight:700">Retry</span>
+          <span style="font-size:13px;color:#52525B;line-height:1.45">Start a fresh attempt from the ticket. Uses the last retry.</span>
+          <span style="font-size:12px;color:#71717A;font-weight:600">1 retry left</span>
+        </button>
+        <button data-conf="choice-card" style="text-align:left;border:1px solid #E4E4E7;background:#fff;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;cursor:pointer;font-family:Inter,sans-serif;color:#18181B">
+          <span style="font-size:15px;font-weight:700">Stop</span>
+          <span style="font-size:13px;color:#52525B;line-height:1.45">Halt the run as stopped by you. Nothing is resumed later.</span>
+          <span style="font-size:12px;color:#B91C1C;font-weight:600">Final</span>
+        </button>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:16px">
+      <div style="flex:1 1 300px;min-width:0;border:1px solid #EDEDF0;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px">
+        <div style="font-size:12px;color:#71717A;font-weight:600">Why it halted</div>
+        <div style="font-size:14px;line-height:1.5">No session output for 108 seconds after <code>go test ./chief/...</code> finished. The stall limit is 108 s.</div>
+      </div>
+      <div data-conf="haltpanel-log" style="flex:1 1 300px;min-width:0;background:#0C0C0E;color:#D4D4D8;border-radius:14px;padding:16px;font:12px 'JetBrains Mono',monospace;line-height:1.7;white-space:pre-line">tool_execution_end bash · ok
+message: wiring the progress row
+turn_end
+— silent —</div>
+    </div>
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">Add a note to the session when it resumes
+      <textarea rows="2" style="font:14px Inter,sans-serif;border:1px solid #E4E4E7;border-radius:10px;padding:10px;resize:none" placeholder="Optional steer, sent at the next step boundary"></textarea>
+    </label>
+  </section>
+</div>
+</body>
+</html>

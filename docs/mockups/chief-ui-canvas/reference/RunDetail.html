@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Run detail</title>
+<style>
+/* Local OFL fonts (reference/fonts/). Repo-local set: Inter (regular, bold)
+   and JetBrains Mono (regular, bold). Fraunces, Space Grotesk, and IBM Plex
+   Mono have no repo-local OFL file; they resolve to the same container
+   fallback (DejaVu) on both measured sides of the conformance diff. */
+@font-face{font-family:Inter;font-style:normal;font-weight:400;src:url("fonts/inter-regular.woff2") format("woff2")}
+@font-face{font-family:Inter;font-style:normal;font-weight:700;src:url("fonts/inter-bold.woff2") format("woff2")}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:400;src:url("fonts/jetbrains-mono-regular.woff2") format("woff2")}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:700;src:url("fonts/jetbrains-mono-bold.woff2") format("woff2")}
+</style>
+<style>
+body{margin:0;background:#FAFAFA}
+a{color:#0B63CE}a:hover{color:#084C9E}
+.a{font:600 13px Inter,sans-serif;height:38px;padding:0 16px;border-radius:10px;border:1px solid #DCDCE0;background:#fff;color:#18181B;cursor:pointer}
+.mono{font-family:'JetBrains Mono',monospace}
+</style>
+</head>
+<body>
+<div data-conf="view-root" style="min-height:820px;font-family:Inter,sans-serif;color:#18181B;padding:24px 32px;box-sizing:border-box;display:flex;flex-direction:column;gap:20px;max-width:1280px;margin:0 auto">
+  <nav aria-label="Breadcrumb" style="font-size:13px;color:#5E5E66"><a href="#">Runs</a> / cdt-671-progress-signal</nav>
+  <header data-conf="detail-header" style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;background:#fff;border:1px solid #E7E7EA;border-radius:16px;padding:20px 24px">
+    <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="background:#FFF4E5;color:#9A4A00;border:1px solid #F5C98A;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600">Halted · stalled</span>
+        <span class="mono" style="font-size:12px;color:#5E5E66">CDT-671 · stint 2 · retry 1 of 2 left</span>
+      </div>
+      <h1 style="margin:0;font-size:22px;font-weight:700">A run whose session never starts work looks healthy forever</h1>
+    </div>
+    <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="a" style="background:#18181B;color:#fff;border-color:#18181B">Resume</button>
+      <button class="a">Retry from scratch</button>
+      <button class="a" style="color:#B42318;border-color:#F2C4BF">Stop</button>
+    </div>
+  </header>
+  <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">
+      <div data-conf="fact-card" style="background:#fff;border:1px solid #E7E7EA;border-radius:12px;padding:14px 16px"><div style="font-size:12px;color:#5E5E66">Host</div><div style="font-size:15px;font-weight:600;margin-top:4px">omp 18.22.0</div></div>
+      <div data-conf="fact-card" style="background:#fff;border:1px solid #E7E7EA;border-radius:12px;padding:14px 16px"><div style="font-size:12px;color:#5E5E66">Model</div><div style="font-size:15px;font-weight:600;margin-top:4px">tier-default</div></div>
+      <div data-conf="fact-card" style="background:#fff;border:1px solid #E7E7EA;border-radius:12px;padding:14px 16px"><div style="font-size:12px;color:#5E5E66">Workflow</div><div style="font-size:15px;font-weight:600;margin-top:4px">orchestrate</div></div>
+      <div data-conf="fact-card" style="background:#fff;border:1px solid #E7E7EA;border-radius:12px;padding:14px 16px"><div style="font-size:12px;color:#5E5E66">Last output</div><div style="font-size:15px;font-weight:600;margin-top:4px">4m 12s ago</div></div>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:stretch">
+    <section aria-label="Premise and journal" style="flex:1 1 380px;min-width:0;background:#fff;border:1px solid #E7E7EA;border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:14px">
+      <h2 style="margin:0;font-size:14px">Premise sent</h2>
+      <p style="margin:0;font-size:13.5px;line-height:1.55;background:#F4F4F5;border-radius:10px;padding:12px">Run /dev-team:orchestrate CDT-671 --autopilot=auto</p>
+      <h2 style="margin:6px 0 0;font-size:14px">Journal</h2>
+      <ol style="margin:0;padding:0;list-style:none;display:flex;flex-direction:column">
+          <li data-conf="journal-row" style="display:grid;grid-template-columns:16px 64px minmax(0,1fr);gap:10px;align-items:start;padding:7px 0;font-size:13px"><span style="width:9px;height:9px;border-radius:50%;background:#0B63CE;margin-top:4px"></span><span class="mono" style="font-size:12px;color:#5E5E66">19:39:43</span><span><strong>run_claimed</strong> <span style="color:#5E5E66">token 1</span></span></li>
+          <li data-conf="journal-row" style="display:grid;grid-template-columns:16px 64px minmax(0,1fr);gap:10px;align-items:start;padding:7px 0;font-size:13px"><span style="width:9px;height:9px;border-radius:50%;background:#0B63CE;margin-top:4px"></span><span class="mono" style="font-size:12px;color:#5E5E66">19:39:43</span><span><strong>agent.start</strong> <span style="color:#5E5E66">pid 2665430</span></span></li>
+          <li data-conf="journal-row" style="display:grid;grid-template-columns:16px 64px minmax(0,1fr);gap:10px;align-items:start;padding:7px 0;font-size:13px"><span style="width:9px;height:9px;border-radius:50%;background:#16A34A;margin-top:4px"></span><span class="mono" style="font-size:12px;color:#5E5E66">19:39:45</span><span><strong>premise</strong> <span style="color:#5E5E66">delivered</span></span></li>
+          <li data-conf="journal-row" style="display:grid;grid-template-columns:16px 64px minmax(0,1fr);gap:10px;align-items:start;padding:7px 0;font-size:13px"><span style="width:9px;height:9px;border-radius:50%;background:#A1A1AA;margin-top:4px"></span><span class="mono" style="font-size:12px;color:#5E5E66">20:40:18</span><span><strong>output</strong> <span style="color:#5E5E66">last session event</span></span></li>
+          <li data-conf="journal-row" style="display:grid;grid-template-columns:16px 64px minmax(0,1fr);gap:10px;align-items:start;padding:7px 0;font-size:13px"><span style="width:9px;height:9px;border-radius:50%;background:#D97706;margin-top:4px"></span><span class="mono" style="font-size:12px;color:#5E5E66">20:44:30</span><span><strong>halted</strong> <span style="color:#5E5E66">stalled · 108 s limit</span></span></li>
+      </ol>
+    </section>
+    <section data-conf="session-output" aria-label="Session output" style="flex:1.4 1 460px;min-width:0;background:#111113;color:#D4D4D8;border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;font-size:14px;color:#fff">Session output</h2><span class="mono" style="font-size:11px;color:#A1A1AA">omp · rpc · live</span><span style="margin-left:auto;font-size:12px;color:#FBBF24">silent 4m 12s</span></div>
+      <div class="mono" style="font-size:12px;line-height:1.7;white-space:pre-line;flex:1">turn_start
+tool_execution_start bash
+  go test ./chief/... -run TestProgress
+tool_execution_end bash · ok 3.1s
+message: Wiring the progress row into /v1/checks.
+tool_execution_start edit chief/checks.go
+tool_execution_end edit
+turn_end</div>
+      <label data-conf="session-input" style="display:flex;gap:8px;align-items:center;background:#1C1C1F;border-radius:10px;padding:6px 6px 6px 12px"><span style="position:absolute;left:-9999px">Steer</span><input placeholder="Steer the session at its next step…" style="flex:1;background:transparent;border:0;outline:0;color:#fff;font:13px Inter,sans-serif;height:34px"><button class="a" style="height:34px;background:#0B63CE;border-color:#0B63CE;color:#fff">Steer</button></label>
+    </section>
+  </div>
+</div>
+</body>
+</html>

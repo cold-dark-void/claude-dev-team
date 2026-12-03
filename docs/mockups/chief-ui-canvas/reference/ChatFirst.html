@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat with the Chief</title>
+<style>
+/* Local OFL fonts (reference/fonts/). Repo-local set: Inter (regular, bold)
+   and JetBrains Mono (regular, bold). Fraunces, Space Grotesk, and IBM Plex
+   Mono have no repo-local OFL file; they resolve to the same container
+   fallback (DejaVu) on both measured sides of the conformance diff. */
+@font-face{font-family:Inter;font-style:normal;font-weight:400;src:url("fonts/inter-regular.woff2") format("woff2")}
+@font-face{font-family:Inter;font-style:normal;font-weight:700;src:url("fonts/inter-bold.woff2") format("woff2")}
+</style>
+<style>
+body{margin:0;background:#F4F5F2}
+a{color:#2563A8}a:hover{color:#174A80}
+.pill{font:500 12px Inter,sans-serif;height:30px;padding:0 12px;border-radius:999px;border:1px solid #D7DAD2;background:#fff;color:#1F2420;cursor:pointer}
+</style>
+</head>
+<body>
+<div data-conf="view-root" style="min-height:820px;font-family:Inter,sans-serif;color:#1F2420;display:flex;flex-wrap:wrap">
+  <section aria-label="Chief chat" style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column;background:#fff;border-right:1px solid #E3E5DF">
+    <header style="padding:18px 28px;border-bottom:1px solid #EEF0EB;display:flex;align-items:center;gap:12px">
+      <div style="width:34px;height:34px;border-radius:50%;background:#1F2420;color:#fff;display:grid;place-items:center;font-weight:700">C</div>
+      <div><div style="font-weight:600">Chief</div><div style="font-size:12px;color:#5D635B">Drives tickets to done · autopilot auto</div></div>
+    </header>
+    <div data-conf="chat-thread" style="flex:1;padding:24px 28px;display:flex;flex-direction:column;gap:16px;max-width:760px">
+      <div data-conf="chat-message" style="align-self:flex-end;background:#1F2420;color:#fff;border-radius:16px 16px 4px 16px;padding:10px 14px;font-size:14px;max-width:70%">Run CDT-670 next, on Claude. Ship as a patch.</div>
+      <div data-conf="chat-message" style="background:#F4F5F2;border-radius:16px 16px 16px 4px;padding:12px 14px;font-size:14px;max-width:80%;line-height:1.5">Queued <strong>CDT-670</strong> behind CDT-672. It starts when CDT-672 ships, so the two releases do not collide.</div>
+      <article data-conf="notice-card" style="border:1px solid #E3E5DF;border-radius:14px;padding:14px;max-width:80%;display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;gap:8px;align-items:center"><span style="width:8px;height:8px;border-radius:50%;background:#C2410C"></span><strong style="font-size:14px">CDT-671 needs you</strong><span style="margin-left:auto;font-size:12px;color:#5D635B">4 min ago</span></div>
+        <div style="font-size:13.5px;line-height:1.5;color:#3A4038">The omp session went quiet after <code>go test ./chief/...</code> and the run halted as stalled. One retry is left.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="pill" style="background:#1F2420;color:#fff;border-color:#1F2420">Resume</button><button class="pill">Show session tail</button><button class="pill">Stop</button></div>
+      </article>
+      <div data-conf="chat-message" style="background:#F4F5F2;border-radius:16px 16px 16px 4px;padding:12px 14px;font-size:14px;max-width:80%;line-height:1.5">CDT-673 shipped as v2.2.4. Linear is Done and the worktree is released.</div>
+    </div>
+    <form data-conf="chat-input" style="padding:16px 28px 24px;display:flex;flex-direction:column;gap:10px" onsubmit="return false">
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="pill">Run a ticket</button><button class="pill">Report a defect</button><button class="pill">New idea</button><button class="pill">Plan an epic</button></div>
+      <label style="display:flex;gap:10px;align-items:center;border:1px solid #D7DAD2;border-radius:14px;padding:6px 6px 6px 14px"><span style="position:absolute;left:-9999px">Message the Chief</span><input placeholder="Tell the Chief what to do…" style="flex:1;border:0;outline:0;font:14px Inter,sans-serif;height:36px"><button class="pill" style="height:36px;background:#2563A8;color:#fff;border-color:#2563A8">Send</button></label>
+    </form>
+  </section>
+  <aside aria-label="Runs" style="flex:1 1 340px;max-width:420px;padding:22px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px">
+    <h2 style="margin:0 0 4px;font-size:13px;color:#5D635B;font-weight:600;text-transform:uppercase;letter-spacing:.06em">Runs</h2>
+      <div data-conf="run-list-item" style="background:#fff;border:1px solid #E3E5DF;border-radius:12px;padding:12px 14px;display:flex;gap:12px;align-items:center">
+        <span style="width:10px;height:10px;border-radius:50%;background:#2563A8;flex:none"></span>
+        <div style="min-width:0"><div style="font-size:13.5px;font-weight:600">CDT-672 · Web UI v2</div><div style="font-size:12px;color:#5D635B">Claude · TL review · 42m</div></div>
+        <span style="margin-left:auto;font-size:12px;color:#2563A8;font-weight:600">Running</span>
+      </div>
+      <div data-conf="run-list-item" style="background:#fff;border:1px solid #E3E5DF;border-radius:12px;padding:12px 14px;display:flex;gap:12px;align-items:center">
+        <span style="width:10px;height:10px;border-radius:50%;background:#C2410C;flex:none"></span>
+        <div style="min-width:0"><div style="font-size:13.5px;font-weight:600">CDT-671 · Progress signal</div><div style="font-size:12px;color:#5D635B">omp · retry 1 of 2</div></div>
+        <span style="margin-left:auto;font-size:12px;color:#C2410C;font-weight:600">Stalled</span>
+      </div>
+      <div data-conf="run-list-item" style="background:#fff;border:1px solid #E3E5DF;border-radius:12px;padding:12px 14px;display:flex;gap:12px;align-items:center">
+        <span style="width:10px;height:10px;border-radius:50%;background:#5D635B;flex:none"></span>
+        <div style="min-width:0"><div style="font-size:13.5px;font-weight:600">CDT-670 · Setup restart</div><div style="font-size:12px;color:#5D635B">Claude · after CDT-672</div></div>
+        <span style="margin-left:auto;font-size:12px;color:#5D635B;font-weight:600">Queued</span>
+      </div>
+      <div data-conf="run-list-item" style="background:#fff;border:1px solid #E3E5DF;border-radius:12px;padding:12px 14px;display:flex;gap:12px;align-items:center">
+        <span style="width:10px;height:10px;border-radius:50%;background:#B91C1C;flex:none"></span>
+        <div style="min-width:0"><div style="font-size:13.5px;font-weight:600">CDT-600 · dogfood</div><div style="font-size:12px;color:#5D635B">Grok · operator stop</div></div>
+        <span style="margin-left:auto;font-size:12px;color:#B91C1C;font-weight:600">Stopped</span>
+      </div>
+      <div data-conf="run-list-item" style="background:#fff;border:1px solid #E3E5DF;border-radius:12px;padding:12px 14px;display:flex;gap:12px;align-items:center">
+        <span style="width:10px;height:10px;border-radius:50%;background:#15803D;flex:none"></span>
+        <div style="min-width:0"><div style="font-size:13.5px;font-weight:600">CDT-673 · omp runbook</div><div style="font-size:12px;color:#5D635B">Grok · v2.2.4</div></div>
+        <span style="margin-left:auto;font-size:12px;color:#15803D;font-weight:600">Shipped</span>
+      </div>
+  </aside>
+</div>
+</body>
+</html>

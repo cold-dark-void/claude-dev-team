@@ -1,0 +1,150 @@
+// CDT-714 T3 fixture view (SPEC-048 M10/AC8): the /v1 documents the staged
+// live page reads, folded from the recorded journal rows in fixture.json —
+// recorded rows only, never an invented one. The folds mirror chiefd's own
+// readers for the kinds this window carries: the board row and the detail
+// doc (chief/status, chief/detail.go detailOf), the queue slot state
+// (queue/ledger.go), and the checks reading, whose flags the window cannot
+// assert (no run_progress and no repair rows exist in it). The stream frames
+// are the rows themselves. The stub reads window.__fixtures.lookup(path)
+// with the query stripped, exactly as the stream harness's stub.js does.
+(() => {
+  "use strict";
+
+  const conf = window.__conf || {};
+  const fx = conf.fixture || {};
+  const events = Array.isArray(fx.events) ? fx.events : [];
+  const identity = (fx.provenance && fx.provenance.derived) || {};
+  const HOST_BY_COMMAND = { claude: "claude-code", grok: "grok", omp: "omp" };
+
+  // attemptFromRunID (chief/detail.go): 1 for a plain slug, N for "-r<N>".
+  function attemptOf(runID) {
+    const i = runID.lastIndexOf("-r");
+    if (i < 0) return 1;
+    const tail = runID.slice(i + 2);
+    const n = parseInt(tail, 10);
+    return n >= 2 && String(n) === tail ? n : 1;
+  }
+
+  // One fold per run: the replayed board row (journal.State for the kinds
+  // the window carries) plus the detail fields detailOf folds onto it.
+  function foldRun(rows) {
+    const d = { run_id: rows[0].run_id, state: "", stint: 0, halt: null };
+    const start = {}; // the newest run_started row's caps and limits
+    for (const ev of rows) {
+      const p = ev.payload || {};
+      if (ev.kind === "run_claimed") {
+        d.state = "claimed";
+        d.owner = p.owner; d.ticket = p.ticket;
+        d.workflow = p.workflow; d.model = p.model;
+      } else if (ev.kind === "lease_acquired") {
+        d.owner = p.owner;
+      } else if (ev.kind === "run_started") {
+        d.state = "running";
+        start.stall_limit_s = p.stall_limit_s || 0;
+        start.wallclock_cap_s = p.wallclock_cap_s || 0;
+        start.iteration_cap_s = p.iteration_cap_s || 0;
+        if (p.model) d.model = p.model;
+      } else if (ev.kind === "stint_started") {
+        d.stint = p.stint || d.stint;
+      } else if (ev.kind === "heartbeat") {
+        d.last_heartbeat_ts = ev.ts;
+      } else if (ev.kind === "run_progress") {
+        d.last_progress_ts = ev.ts;
+      } else if (ev.kind === "run_halted") {
+        d.state = "halted:" + p.reason;
+        d.halt = { run_id: d.run_id, seq: ev.seq, reason: p.reason,
+          detail: p.detail || "", retry_budget: p.retry_budget || 0,
+          retry_remaining: p.retry_remaining || 0, ts: ev.ts, notified: false };
+      } else if (ev.kind === "run_completed") {
+        d.state = "completed";
+      } else if (ev.kind === "run_failed") {
+        d.state = "failed";
+      } else if (ev.kind === "side_effect") {
+        if (p.effect === "slot.grant" && p.outcome) d.slotState = "held";
+        if (p.effect === "slot.wait" && !p.outcome) d.slotState = "waiting";
+        if (p.effect === "slot.wait" && p.outcome) d.slotState = "";
+        if (p.effect === "slot.release") d.slotState = "released";
+        if (p.effect === "agent.start" && !p.intent_seq && p.intent
+          && HOST_BY_COMMAND[String(p.intent.command || "")]) {
+          d.host = HOST_BY_COMMAND[p.intent.command];
+          d.attempt = p.intent.attempt || d.attempt || 1;
+        }
+        if (p.effect === "agent.premise") {
+          const raw = p.outcome || p.intent || {};
+          if (raw.premise) d.premise = raw.premise;
+        }
+      }
+    }
+    d.wallclock_cap_s = start.wallclock_cap_s;
+    d.iteration_cap_s = start.iteration_cap_s;
+    d.stall_limit_s = start.stall_limit_s;
+    d.attempt = d.attempt || attemptOf(d.run_id);
+    return d;
+  }
+
+  // Group the rows by run, in recorded order — the order the board lists.
+  const byRun = new Map();
+  for (const ev of events) {
+    if (!byRun.has(ev.run_id)) byRun.set(ev.run_id, []);
+    byRun.get(ev.run_id).push(ev);
+  }
+  const folded = [];
+  for (const rows of byRun.values()) folded.push(foldRun(rows));
+
+  // The board row: the status the board reads, slot state strongest-first
+  // (waiting outranks held, per queue.slotState).
+  function boardRow(d) {
+    const r = { run_id: d.run_id, state: d.state, ticket: d.ticket,
+      workflow: d.workflow, model: d.model, owner: d.owner, stint: d.stint,
+      last_heartbeat_ts: d.last_heartbeat_ts };
+    if (d.halt) r.halt = d.halt;
+    if (d.slotState) r.slot = d.slotState;
+    return r;
+  }
+
+  // The detail doc: the board row plus detailOf's folds (the host the start
+  // record names, the newest agent.premise row's premise, the attempt the
+  // run id names, the caps the run_started row journals).
+  function detailRow(d) {
+    return Object.assign(boardRow(d), {
+      premise: d.premise || "", host: d.host || "",
+      attempt: d.attempt, resume_supported: d.host ? true : false,
+      wallclock_cap_s: d.wallclock_cap_s, iteration_cap_s: d.iteration_cap_s
+    });
+  }
+
+  const docs = {
+    "/v1/runs": { runs: folded.map(boardRow) },
+    "/v1/halts": { halts: folded.filter((d) => d.halt).map((d) => d.halt) },
+    "/v1/queue": { slots: folded.filter((d) => d.slotState).map((d) => ({
+      run_id: d.run_id, runner: d.run_id, state: d.slotState,
+      model: d.model || "", grant_key: d.model || "", host_cap: 1 })) },
+    "/v1/checks": { checks: folded.map((d) => ({ run_id: d.run_id,
+      state: d.state, stalled: false, no_progress: false,
+      last_progress_ts: d.last_progress_ts || "", repairs: 0 })) },
+    "/v1/graph": conf.graph || { vertices: [], edges: [] },
+    "/v1/version": identity.version || {},
+    "/v1/model": identity.model_default || {}
+  };
+
+  window.__fixtures = {
+    runID: (fx.provenance && fx.provenance.pick) || "",
+    lookup(url) {
+      const runDoc = /^\/v1\/runs\/([^/]+)(\/events|\/output)?$/.exec(url);
+      if (runDoc) {
+        const rows = byRun.get(decodeURIComponent(runDoc[1]));
+        if (!rows) return undefined;
+        if (runDoc[2] === "/events") {
+          return { run_id: runDoc[1], events: rows };
+        }
+        if (runDoc[2] === "/output") {
+          // The tail reads the host's transcript, outside the journal: the
+          // fixture answers the empty tail the API serves a run with none.
+          return { host: "", lines: [], truncated: false };
+        }
+        return detailRow(folded.find((d) => d.run_id === runDoc[1]));
+      }
+      return Object.prototype.hasOwnProperty.call(docs, url) ? docs[url] : undefined;
+    }
+  };
+})();

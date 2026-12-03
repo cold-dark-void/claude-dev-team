@@ -51,11 +51,13 @@
 | SPEC-045 | Web UI v2 — Operator Actions, Run Detail, the Existing-Ticket Route, and the Design Pass | ACTIVE | `specs/core/SPEC-045-web-ui-v2-operator-actions.md`; `control-plane/chief/` (chief.go, api.go, actions.go new, output.go new, errors.go, seams.go, board.go, tests); `control-plane/agent/agent.go` (claimed stop, operator-resume gate); `control-plane/hostadapter/adapter.go`; `control-plane/cmd/chiefd/web/`; `docs/internal/control-plane/index.md` (CDT-650 AC1 + CDT-652 amendments) (CDT-672) |
 | SPEC-046 | Ticket-Route Run Options — the /orchestrate Options and the Budget Caps on the Chief's Existing-Ticket Route | DRAFT | `specs/core/SPEC-046-ticket-route-run-options.md`; `control-plane/chief/` (chief.go, api.go, errors.go, seams.go, detail.go, tests); `control-plane/run/` (machine.go — StartWithCaps); `control-plane/agent/agent.go`; `control-plane/hostadapter/adapter.go`; `control-plane/journal/` (replay.go, state.go — StartPayload caps); `control-plane/cmd/chiefd/web/`; `docs/internal/control-plane/run-budget.md`; SPEC-045 M1 amendment (CDT-677) |
 | SPEC-047 | Chief Live Streams — SSE Push for the Journal and the Session Output | ACTIVE | `specs/core/SPEC-047-chief-live-streams.md`; `control-plane/chief/` (stream.go new, stream_test.go + stream_output_test.go new, api.go, chief.go); `control-plane/journal/engine.go` (EventsAfter); `control-plane/cmd/chiefd/` (main.go, web.go, web/app.js, web/conformance/stream/ new, stream_restart_test.go new, web_test.go) (CDT-716) |
+| SPEC-048 | Chief UI Conformance Checker — Measure Each Screen Against Its Artboard | DRAFT | `specs/core/SPEC-048-chief-ui-conformance-checker.md`; `docs/mockups/chief-ui-canvas/reference/` (new: generate.sh, generated pages, fonts); `control-plane/cmd/chiefd/web/conformance/` (check.sh new, Dockerfile new, measurement harness); `control-plane/cmd/chiefd/web_conformance_layerA_test.go` new (CDT-714) |
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-03 | CDT-714: SPEC-048 Chief UI Conformance Checker registered — index row (Status DRAFT). |
 | 2026-12-02 | CDT-716: SPEC-047 Chief Live Streams registered — index row (Status ACTIVE). |
 | 2026-11-30 | CDT-708 T13: all Surfaces are user-invocable `skills/<name>/SKILL.md` — index Coverage columns re-keyed off the retired `commands/*.md` paths (SPEC-001/005/006/007/008/009/011/012/013/014/016/018/020/022/023/024/025/031/034/035/036/038/042/043 rows; the SPEC-027 DEPRECATED row keeps its archived history). |
 | 2026-11-27 | CDT-677: SPEC-046 Ticket-Route Run Options registered — index row (Status DRAFT). |

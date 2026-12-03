@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CDT-714 T3 dump probe</title>
+<style>
+/* The same shape the measurement runs under: one local webfont, one write
+   at parse time, one write inside document.fonts.ready. The recorded T0(d)
+   ruling (Chromium 156.0.8078.114, 2026-12-03): plain --dump-dom races the
+   fonts.ready write away, so every measurement run carries
+   --virtual-time-budget=500. The runner re-reads this probe each run and
+   fails loudly when the READY marker stops landing under the budget. */
+@font-face{font-family:Inter;font-style:normal;font-weight:400;src:url("fonts/inter-regular.woff2") format("woff2")}
+body{font-family:Inter,sans-serif}
+</style>
+</head>
+<body>
+<!-- Static text first: the font load must be pending when the ready
+     promise is made, or fonts.ready resolves before the load starts and
+     the probe stops measuring the shape the measurement runs under. -->
+<p id="probe-text">The probe text loads the same local Inter face.</p>
+<script>
+"use strict";
+function mark(id, text) {
+  const pre = document.createElement("pre");
+  pre.id = id;
+  pre.textContent = text;
+  document.body.appendChild(pre);
+}
+mark("probe-sync", "PROBE-SYNC-MARKER");
+document.fonts.ready.then(() => {
+  mark("probe-ready", "PROBE-READY-MARKER loaded="
+    + document.fonts.check("16px Inter"));
+});
+</script>
+</body>
+</html>

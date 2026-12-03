@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Command palette</title>
+<style>
+/* Local OFL fonts (reference/fonts/). Repo-local set: Inter (regular, bold)
+   and JetBrains Mono (regular, bold). Fraunces, Space Grotesk, and IBM Plex
+   Mono have no repo-local OFL file; they resolve to the same container
+   fallback (DejaVu) on both measured sides of the conformance diff. */
+@font-face{font-family:Inter;font-style:normal;font-weight:400;src:url("fonts/inter-regular.woff2") format("woff2")}
+@font-face{font-family:Inter;font-style:normal;font-weight:700;src:url("fonts/inter-bold.woff2") format("woff2")}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:400;src:url("fonts/jetbrains-mono-regular.woff2") format("woff2")}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:700;src:url("fonts/jetbrains-mono-bold.woff2") format("woff2")}
+</style>
+<style>
+body{margin:0;background:#16161A}
+a{color:#A5B4FC}a:hover{color:#C7D2FE}
+kbd{font:500 11px 'JetBrains Mono',monospace;background:#2A2A31;border:1px solid #3A3A43;border-bottom-width:2px;border-radius:5px;padding:1px 6px;color:#D4D4DC}
+</style>
+</head>
+<body>
+<div data-conf="view-root" style="min-height:820px;font-family:Inter,sans-serif;color:#E4E4EA;background:#16161A;position:relative;overflow:hidden">
+  <div aria-hidden="true" style="padding:28px 40px;display:flex;flex-direction:column;gap:14px;opacity:.35">
+    <div style="font-size:22px;font-weight:700">Runs</div>
+<div style="height:44px;border-radius:10px;background:#202027"></div>
+<div style="height:44px;border-radius:10px;background:#202027"></div>
+<div style="height:44px;border-radius:10px;background:#202027"></div>
+<div style="height:44px;border-radius:10px;background:#202027"></div>
+<div style="height:44px;border-radius:10px;background:#202027"></div>
+<div style="height:44px;border-radius:10px;background:#202027"></div>
+  </div>
+  <div style="position:absolute;inset:0;background:rgba(10,10,14,.55)"></div>
+  <section data-conf="palette-dialog" role="dialog" aria-label="Command palette" style="position:absolute;left:50%;top:110px;transform:translateX(-50%);width:min(680px,92%);background:#1E1E24;border:1px solid #33333C;border-radius:16px;box-shadow:0 30px 80px rgba(0,0,0,.5);overflow:hidden">
+    <label style="display:flex;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid #2C2C34">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9C9CA8" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span style="position:absolute;left:-9999px">Command</span>
+      <input data-conf="palette-input" value="run cdt-6" style="flex:1;background:transparent;border:0;outline:0;color:#fff;font:17px Inter,sans-serif">
+      <kbd>esc</kbd>
+    </label>
+    <div style="padding:8px">
+      <div style="font-size:11px;color:#8B8B96;text-transform:uppercase;letter-spacing:.08em;padding:8px 10px">Run ticket</div>
+        <button style="width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;border:0;border-radius:10px;background:#2B2B45;color:#E4E4EA;font:14px Inter,sans-serif;text-align:left;cursor:pointer">
+          <span data-conf="palette-item" style="font:500 12px 'JetBrains Mono',monospace;color:#A5B4FC">CDT-670</span>Setup restarts chiefd on upgrade<span style="margin-left:auto;font-size:12px;color:#8B8B96">Backlog · High</span>
+        </button>
+        <button style="width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:#E4E4EA;font:14px Inter,sans-serif;text-align:left;cursor:pointer">
+          <span data-conf="palette-item" style="font:500 12px 'JetBrains Mono',monospace;color:#A5B4FC">CDT-671</span>Progress signal for silent runs<span style="margin-left:auto;font-size:12px;color:#8B8B96">Halted · resume?</span>
+        </button>
+        <button style="width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:#E4E4EA;font:14px Inter,sans-serif;text-align:left;cursor:pointer">
+          <span data-conf="palette-item" style="font:500 12px 'JetBrains Mono',monospace;color:#A5B4FC">CDT-673</span>omp runbook: B1 resolved<span style="margin-left:auto;font-size:12px;color:#8B8B96">Shipped</span>
+        </button>
+      <div style="font-size:11px;color:#8B8B96;text-transform:uppercase;letter-spacing:.08em;padding:12px 10px 8px">Actions</div>
+        <button style="width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:#E4E4EA;font:14px Inter,sans-serif;text-align:left;cursor:pointer">
+          <span data-conf="action-row" style="width:22px;height:22px;border-radius:6px;background:#7F1D1D;display:inline-block"></span>Stop the selected run<span style="margin-left:auto"><kbd>S</kbd></span>
+        </button>
+        <button style="width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:#E4E4EA;font:14px Inter,sans-serif;text-align:left;cursor:pointer">
+          <span data-conf="action-row" style="width:22px;height:22px;border-radius:6px;background:#78350F;display:inline-block"></span>Resume a stalled run<span style="margin-left:auto"><kbd>R</kbd></span>
+        </button>
+        <button style="width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:#E4E4EA;font:14px Inter,sans-serif;text-align:left;cursor:pointer">
+          <span data-conf="action-row" style="width:22px;height:22px;border-radius:6px;background:#1E3A8A;display:inline-block"></span>Steer the selected run<span style="margin-left:auto"><kbd>/</kbd></span>
+        </button>
+        <button style="width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:#E4E4EA;font:14px Inter,sans-serif;text-align:left;cursor:pointer">
+          <span data-conf="action-row" style="width:22px;height:22px;border-radius:6px;background:#14532D;display:inline-block"></span>Open session output<span style="margin-left:auto"><kbd>O</kbd></span>
+        </button>
+    </div>
+    <footer style="display:flex;gap:16px;padding:10px 18px;border-top:1px solid #2C2C34;font-size:12px;color:#8B8B96;flex-wrap:wrap">
+      <span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>⏎</kbd> run with autopilot auto</span><span><kbd>⇧</kbd><kbd>⏎</kbd> choose host</span>
+    </footer>
+  </section>
+</div>
+</body>
+</html>
