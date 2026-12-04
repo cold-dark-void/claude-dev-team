@@ -16,10 +16,10 @@
 #
 # Fonts: the helmet's Google Fonts link is replaced by a local @font-face
 # block pointing at reference/fonts/ (repo-local OFL woff2 only). The
-# repo-local set is Inter and JetBrains Mono (regular + bold). Fraunces, Space
-# Grotesk, and IBM Plex Mono have no repo-local OFL file and resolve to the
-# same container fallback (DejaVu) on both measured sides of the conformance
-# diff — the block records that caveat in every generated page.
+# repo-local set covers every helmet family: Inter and JetBrains Mono
+# (regular + bold) plus the CDT-715-C1 latin subsets — Fraunces, Space
+# Grotesk, and IBM Plex Mono (regular + medium). No page falls back to a
+# container font on either measured side of the conformance diff.
 #
 # Usage: generate.sh [--check] [--out DIR]
 #   --check   regenerate into a temp dir under ${TMPDIR:-/tmp} and diff against
@@ -122,16 +122,16 @@ triage-question|<h2 style="margin:0;font-size:24px;font-weight:700;line-height:1
 choice-card|<button style="text-align:left;border:1px solid
 haltpanel-log|background:#0C0C0E;color:#D4D4D8'
 
-FONT_NOTE='/* Local OFL fonts (reference/fonts/). Repo-local set: Inter (regular, bold)
-   and JetBrains Mono (regular, bold). Fraunces, Space Grotesk, and IBM Plex
-   Mono have no repo-local OFL file; they resolve to the same container
-   fallback (DejaVu) on both measured sides of the conformance diff. */'
+FONT_NOTE='/* Local OFL fonts (reference/fonts/). Repo-local set: Inter (regular, bold),
+   JetBrains Mono (regular, bold), Fraunces, Space Grotesk, and IBM Plex Mono
+   (regular, medium) — every helmet family resolves to a bundled woff2 on
+   both measured sides of the conformance diff. */'
 
 die() { printf 'generate.sh: %s\n' "$*" >&2; exit 1; }
 
 # font_block BOARD-FILE — @font-face rules for the families the board's helmet
-# loads, in helmet order (deduplicated). Families outside the repo-local OFL
-# set carry no local rule and keep the recorded fallback.
+# loads, in helmet order (deduplicated). Every helmet family is in the
+# repo-local OFL set, so no page keeps a font fallback.
 font_block() {
     _fams=$(sed -n '/^<helmet>$/,/^<\/helmet>$/p' "$1" \
         | grep -o 'family=[^&">]*' | sed 's/^family=//' | tr '+' ' ' | sed 's/:.*$//' \
@@ -147,6 +147,16 @@ font_block() {
             'JetBrains Mono')
                 printf '@font-face{font-family:%s;font-style:normal;font-weight:400;src:url("fonts/jetbrains-mono-regular.woff2") format("woff2")}\n' "'JetBrains Mono'"
                 printf '@font-face{font-family:%s;font-style:normal;font-weight:700;src:url("fonts/jetbrains-mono-bold.woff2") format("woff2")}\n' "'JetBrains Mono'"
+                ;;
+            Fraunces)
+                printf '@font-face{font-family:Fraunces;font-style:normal;font-weight:500 600;src:url("fonts/fraunces-latin.woff2") format("woff2")}\n'
+                ;;
+            'Space Grotesk')
+                printf '@font-face{font-family:%s;font-style:normal;font-weight:500 700;src:url("fonts/space-grotesk-latin.woff2") format("woff2")}\n' "'Space Grotesk'"
+                ;;
+            'IBM Plex Mono')
+                printf '@font-face{font-family:%s;font-style:normal;font-weight:400;src:url("fonts/ibm-plex-mono-regular.woff2") format("woff2")}\n' "'IBM Plex Mono'"
+                printf '@font-face{font-family:%s;font-style:normal;font-weight:500;src:url("fonts/ibm-plex-mono-medium.woff2") format("woff2")}\n' "'IBM Plex Mono'"
                 ;;
             *)
                 printf '/* %s: no repo-local OFL file; container fallback applies */\n' "$family"

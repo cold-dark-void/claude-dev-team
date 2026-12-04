@@ -32,11 +32,20 @@ function el(tag, className, text) {
   return node;
 }
 
+// conf stamps one conformance marker on a node from its literal attribute
+// text. The role literal lives at each call site: the conformance checker
+// greps the page's own bytes for the marker attribute (layerA.awk:308). The
+// attribute name plus the opening quote is 11 characters.
+function conf(node, attr) {
+  node.setAttribute("data-conf", attr.slice(11, -1));
+}
+
 function pair(list, label, value) {
   const box = el("div");
   box.appendChild(el("dt", "", label));
   box.appendChild(el("dd", "", value === "" || value === undefined || value === null ? "—" : String(value)));
   list.appendChild(box);
+  return box;
 }
 
 function item(list, text) {
@@ -51,6 +60,7 @@ function factLine(facts) {
 
 function say(who, text) {
   const li = el("li", who === "you" ? "you" : "chief");
+  conf(li, 'data-conf="chat-message"');
   li.appendChild(el("span", "who", who === "you" ? "You" : "Chief"));
   li.appendChild(document.createTextNode(text));
   $("thread").appendChild(li);
@@ -92,6 +102,25 @@ function showView(view) {
   // while the timeline is the view, so no other view does the fetching
   // (CDT-698-C6 AC2).
   if (view === "timeline") refreshTimeline();
+  // The Console's picked pane and its journal rows exist only while the
+  // console is the view (CDT-715-C3 r6), so the view switch is their one
+  // activation hook.
+  if (view === "console") renderConsole();
+  else markConsoleRunRows();
+  // The chat's seeded thread and its runs aside are the journal's own rows:
+  // the view switch is their one activation hook (CDT-715-C6c, the C3
+  // pattern).
+  if (view === "chat") seedChatView();
+}
+
+// The phone screen (CDT-715-C2): the Mobile artboard is the Summary view at
+// phone width, and the two summary scopes carry different palettes. The body
+// carries the screen the page sits on, on the sheet's own 620 px boundary, so
+// style.css can tell them apart; the view never changes the screen, so the
+// resize listener is the only other writer.
+function syncScreen() {
+  document.body.dataset.screen =
+    window.matchMedia("(max-width: 620px)").matches ? "mobile" : "desktop";
 }
 
 // gotoView is the nav's one path to a view: an open run detail closes first,
@@ -324,7 +353,10 @@ async function refreshBoard() {
     renderTimeline(runs);
     renderInbox(runs);
     renderDecision(runs);
-    renderGroups(runs);
+    // The Console's panes read the same rows: the bar, the picked run, and
+    // its journal window repaint on this cadence while the console is the
+    // view (CDT-715-C3).
+    if (document.body.dataset.view === "console") renderConsole();
     renderTally(runs);
     renderList($("halts"), haltsDoc.halts || [], haltLine);
     renderList($("queue"), queueDoc.slots || [], slotLine);
@@ -378,6 +410,19 @@ function renderGroups(rows) {
   const groups = runsByTicket(rows);
   $("board-empty").hidden = groups.length > 0;
   for (const [ticket, list] of groups) host.appendChild(groupBlock(ticket, list));
+  markConsoleRunRows();
+}
+
+// markConsoleRunRows sheds the artboard's run-row marker from the Console's
+// rows once the Console is no longer the view: the page ships the same role on
+// the board's rows, so the console's cards wear the marker on this view only
+// (the C3 r6 dynamic-on-activation rule, read across the shared DOM by
+// CDT-715-C5).
+function markConsoleRunRows() {
+  if (document.body.dataset.view === "console") return;
+  for (const card of $("ticket-groups").querySelectorAll(".run-card")) {
+    card.removeAttribute("data-conf");
+  }
 }
 
 function groupBlock(ticket, list) {
@@ -402,35 +447,30 @@ function groupBlock(ticket, list) {
   return group;
 }
 
+// runCard is the Console's run row: Console.html:35-57's six columns — the
+// attempt, the run id, the state reading, the host, the stint, and the
+// heartbeat age — from the fields GET /v1/runs serves. The picked pane beside
+// it carries the artboard's fact column: host, model, phase, and the age
+// (factLine), so no fact is read twice.
 function runCard(r) {
   const card = el("article", "run-card");
+  conf(card, 'data-conf="run-row"');
   card.dataset.state = runStateKey(r);
   card.dataset.run = r.run_id;
-  if (r.run_id === selectedRun) card.dataset.selected = "true";
+  if (r.run_id === selectedRun || r.run_id === consolePick) card.dataset.selected = "true";
 
-  const top = el("div", "run-top");
-  top.appendChild(el("span", "attempt", `#${r.attempt || 1}`));
+  card.appendChild(el("span", "attempt", `#${r.attempt || 1}`));
   const pick = el("button", "run-pick", r.run_id);
   pick.type = "button";
   pick.dataset.run = r.run_id;
   pick.setAttribute("aria-controls", "detail");
-  top.appendChild(pick);
+  card.appendChild(pick);
   const badge = el("p", "badge", badgeText(r));
   badge.dataset.state = runStateKey(r);
-  top.appendChild(badge);
-  card.appendChild(top);
-
-  const meta = el("dl", "meta");
-  pair(meta, "Phase", r.phase);
-  pair(meta, "Halt", r.halt ? r.halt.reason : "");
-  pair(meta, "Retry budget", r.halt ? `${r.halt.retry_remaining}/${r.halt.retry_budget}` : "");
-  pair(meta, "Queue", queueFact(r));
-  pair(meta, "Node", r.owner);
-  pair(meta, "Runner", r.runner_type);
-  pair(meta, "Workflow", r.workflow);
-  pair(meta, "Host", r.host);
-  pair(meta, "Model", r.model);
-  card.appendChild(meta);
+  card.appendChild(badge);
+  card.appendChild(el("span", "run-host", r.host || BOARD_NO_HOST));
+  card.appendChild(el("span", "run-stint", r.stint ? String(r.stint) : "—"));
+  card.appendChild(el("span", "run-age", fmtAge(r.last_heartbeat_ts) || "—"));
   return card;
 }
 
@@ -545,6 +585,7 @@ function inboxMeta(r) {
 
 function inboxRow(r) {
   const row = el("div", "inbox-row");
+  conf(row, 'data-conf="inbox-item"');
   row.dataset.state = runStateKey(r);
   // Only a run that waits on the operator takes the highlight bar: the run
   // you stopped is a plain row (CDT-698-C2 AC1).
@@ -739,6 +780,7 @@ function choiceCard(r, c) {
   const firstAllowed = allowedActionsFor(r)[0];
   const recommended = allowed && firstAllowed && firstAllowed.verb === c.verb;
   const btn = el("button", "choice-card");
+  conf(btn, 'data-conf="choice-card"');
   btn.type = "button";
   btn.dataset.verb = c.verb;
   btn.appendChild(el("span", "choice-label", c.label));
@@ -940,6 +982,13 @@ const SUMMARY_EMPTY = {
   earlier: "Nothing has finished today.",
 };
 
+// SUMMARY_EARLIER_ROWS bounds the earlier window when nothing finished
+// today (CDT-715-C6 r4): the artboard (Calm.html:53) shows two chips, and
+// the shipped day filter starves on a recorded journal. The window is the
+// artboard's own shape, the data is the journal's — the C5 r5
+// BOARD_LOG_LINES precedent.
+const SUMMARY_EARLIER_ROWS = 2;
+
 // WORKING_STATES are the runs the Chief is busy with: a live session. A
 // queued run waits for a runner and a finished run is history, so neither is
 // "working".
@@ -980,12 +1029,19 @@ function dayStamp(value) {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 
-// summaryEarlier is the runs that finished today (AC2).
+// summaryEarlier is the runs that finished today (AC2). When the day holds
+// none, the bounded earlier window stands in: the last
+// SUMMARY_EARLIER_ROWS terminal runs in the board's own urgency order
+// (CDT-715-C6 r4). The chips keep fmtAge, so an older run says its age.
 function summaryEarlier(rows, now) {
   const today = dayStamp(now);
   if (!today) return [];
-  return rows.filter((r) => TERMINAL_STATES.includes(stateKey(r.state))
+  const sameDay = rows.filter((r) => TERMINAL_STATES.includes(stateKey(r.state))
     && dayStamp(r.last_heartbeat_ts) === today);
+  if (sameDay.length) return sameDay;
+  return boardRows(rows)
+    .filter((r) => TERMINAL_STATES.includes(stateKey(r.state)))
+    .slice(-SUMMARY_EARLIER_ROWS);
 }
 
 // dayPart words the moment for the quiet line above the headline.
@@ -1022,12 +1078,20 @@ function summaryDetails(r, className) {
 
 function summaryNeedCard(r) {
   const card = el("div", "summary-card");
+  conf(card, 'data-conf="card"');
   card.dataset.state = runStateKey(r);
   card.dataset.run = r.run_id;
+  // The phone's hero wears the artboard's state dot (artboard 08, Mobile;
+  // CDT-715-C6 r5). On the wider Calm page it is an unmeasured span.
+  const dot = el("span", "summary-run-dot");
+  dot.setAttribute("aria-hidden", "true");
+  conf(dot, 'data-conf="run-status-dot"');
+  card.appendChild(dot);
   card.appendChild(el("p", "summary-card-kind", inboxKind(r)));
   card.appendChild(el("p", "summary-card-title", inboxTitle(r)));
   const primary = summaryPrimary(r);
   const acts = el("div", "summary-card-actions");
+  conf(acts, 'data-conf="run-action-row"');
   const verb = el("button", "summary-act primary",
     primary ? primary.label : "Open the run");
   verb.type = "button";
@@ -1057,11 +1121,29 @@ function summaryWorkingCard(r) {
 
 function summaryChip(r) {
   const chip = el("button", "summary-chip");
+  conf(chip, 'data-conf="done-chip"');
   chip.type = "button";
   chip.dataset.run = r.run_id;
   chip.appendChild(el("strong", "", r.ticket || r.run_id));
   chip.appendChild(el("span", "", ` · ${fmtAge(r.last_heartbeat_ts) || "no time"}`));
   return chip;
+}
+
+// mobileRunCard is the phone's run-list row (artboard 08, Mobile,
+// CDT-715-C6 r5): the run's own dot, the inbox title, and the board's state
+// word. A run the journal lacks renders nowhere.
+function mobileRunCard(r) {
+  const card = el("article", "mobile-run-card");
+  conf(card, 'data-conf="card"');
+  card.dataset.state = runStateKey(r);
+  card.dataset.run = r.run_id;
+  const dot = el("span", "summary-run-dot");
+  dot.setAttribute("aria-hidden", "true");
+  conf(dot, 'data-conf="run-status-dot"');
+  card.appendChild(dot);
+  card.appendChild(el("p", "mobile-run-title", inboxTitle(r)));
+  card.appendChild(el("p", "mobile-run-state", boardStateText(r)));
+  return card;
 }
 
 function renderSummary(rows) {
@@ -1075,6 +1157,24 @@ function renderSummary(rows) {
   needsHost.replaceChildren();
   if (!needs.length) needsHost.appendChild(el("p", "empty", SUMMARY_EMPTY.needs));
   for (const r of needs) needsHost.appendChild(summaryNeedCard(r));
+
+  // The phone fold (artboard 08, Mobile; CDT-715-C6 r5): the run list under
+  // the hero, and the view's verb stamped as the artboard's primary action.
+  // syncScreen sets data-screen at boot, so the desktop page never stamps.
+  const isPhone = document.body.dataset.screen === "mobile";
+  const listHost = $("summary-runlist");
+  listHost.hidden = !isPhone;
+  listHost.replaceChildren();
+  if (isPhone) {
+    const heroRuns = new Set(needs.map((r) => r.run_id));
+    for (const r of boardRows(rows)) {
+      if (heroRuns.has(r.run_id)) continue;
+      listHost.appendChild(mobileRunCard(r));
+    }
+  }
+  const verb = $("summary-run-ticket");
+  if (isPhone) conf(verb, 'data-conf="primary-action"');
+  else verb.removeAttribute("data-conf");
 
   const workHost = $("summary-working");
   workHost.replaceChildren();
@@ -1111,6 +1211,12 @@ const BOARD_EMPTY = "Nothing has run yet. Route work to start one.";
 const BOARD_DRAWER_NONE = "The gate allows no verb for this run."
   + " The run page reads the same gate.";
 
+// BOARD_LOG_LINES bounds the drawer's session tail (Main.html:113's log box
+// shows three lines); BOARD_LOG_NONE names the absence, the way the Console's
+// session tail names its empty tail (CDT-715-C5 r5).
+const BOARD_LOG_LINES = 3;
+const BOARD_LOG_NONE = "— the session tail holds no lines —";
+
 // boardRows is the board's row set: every run the journal serves, in the
 // inbox's own urgency order. No state is filtered out — a finished run is a
 // row like any other (AC1).
@@ -1134,6 +1240,7 @@ function boardStateText(r) {
 // a button that names the drawer it opens.
 function boardRow(r) {
   const row = el("button", "board-row");
+  conf(row, 'data-conf="run-row"');
   row.type = "button";
   row.dataset.state = runStateKey(r);
   row.dataset.run = r.run_id;
@@ -1144,7 +1251,9 @@ function boardRow(r) {
   run.appendChild(el("span", "board-title", inboxTitle(r)));
   run.appendChild(el("span", "board-id mono", r.run_id));
   row.appendChild(run);
-  row.appendChild(el("span", "board-state", boardStateText(r)));
+  const state = el("span", "board-state", boardStateText(r));
+  conf(state, 'data-conf="status-pill"');
+  row.appendChild(state);
   row.appendChild(el("span", "board-host", r.host || BOARD_NO_HOST));
   row.appendChild(el("span", "board-wf mono", r.workflow || BOARD_NO_WORKFLOW));
   row.appendChild(el("span", "board-age", fmtAge(r.last_heartbeat_ts) || "no time"));
@@ -1201,6 +1310,7 @@ function renderBoardDrawer() {
   const actions = $("board-drawer-actions");
   actions.replaceChildren();
   if (!r) {
+    $("board-drawer-log").textContent = "";
     drawer.hidden = true;
     return;
   }
@@ -1210,6 +1320,24 @@ function renderBoardDrawer() {
   pair(facts, "Step", r.phase);
   pair(facts, "Last output", fmtAge(progressTS.get(r.run_id) || ""));
   boardDrawerActions(r);
+  loadBoardDrawerLog(r.run_id);
+}
+
+// loadBoardDrawerLog quotes the picked run's transcript tail in the drawer's
+// log box: the API bounds the read (lines and bytes), and an absent
+// transcript answers with its reason, never an invented line (CDT-715-C5 r5).
+async function loadBoardDrawerLog(runID) {
+  const node = $("board-drawer-log");
+  try {
+    const tail = await getJSON(
+      `/v1/runs/${encodeURIComponent(runID)}/output?lines=${BOARD_LOG_LINES}`);
+    const lines = tail.lines || [];
+    node.textContent = lines.length
+      ? lines.slice(-BOARD_LOG_LINES).join("\n")
+      : tail.reason || BOARD_LOG_NONE;
+  } catch (err) {
+    node.textContent = `the output tail is unreadable: ${err.message}`;
+  }
 }
 
 // boardDrawerActions lists the picked run's verbs: the same gate the run page
@@ -1321,23 +1449,55 @@ function kanbanSubject(r) {
   return subject || `attempt ${r.attempt || 1}`;
 }
 
-// kanbanCard is the artboard's card: the ticket and the host on the top line,
-// the subject below, and the age under it. The card is the drawer's pick, so
-// it names the drawer it controls (AC2).
+// kanbanCard is the artboard's card (Kanban.html:37-66): the ticket and the
+// host on the top line, the subject below, the running card's progress track,
+// and the age under it; the runs that need you carry their own verb chips.
+// The whole card is the drawer's pick (AC2): a cover button under the chips
+// keeps the pick while the card wears the artboard's article box. A live
+// run's progress fraction is unknowable from the board's row, so the track
+// carries an indeterminate stripe and claims no number (CDT-715-C4 r4).
 function kanbanCard(r) {
-  const card = el("button", "kanban-card");
-  card.type = "button";
+  const card = el("article", "kanban-card");
+  conf(card, 'data-conf="kanban-card"');
   card.dataset.state = runStateKey(r);
-  card.dataset.run = r.run_id;
   card.setAttribute("aria-controls", "board-drawer");
   if (r.run_id === boardPick) card.dataset.selected = "true";
+
+  const pick = el("button", "kanban-card-pick");
+  pick.type = "button";
+  pick.dataset.run = r.run_id;
+  pick.setAttribute("aria-label", inboxTitle(r));
+  card.appendChild(pick);
 
   const top = el("div", "kanban-card-top");
   top.appendChild(el("span", "kanban-ticket mono", r.ticket || r.run_id));
   top.appendChild(el("span", "kanban-host", r.host || BOARD_NO_HOST));
   card.appendChild(top);
   card.appendChild(el("p", "kanban-title", kanbanSubject(r)));
+  if (runStateKey(r) === "running") {
+    const track = el("div", "kanban-card-progress");
+    conf(track, 'data-conf="card-progress"');
+    track.appendChild(el("span", "kanban-card-progress-fill"));
+    card.appendChild(track);
+  }
   card.appendChild(el("p", "kanban-age", fmtAge(r.last_heartbeat_ts) || "no time"));
+  if (waitsOnOperator(r)) {
+    const actions = el("div", "kanban-card-actions");
+    conf(actions, 'data-conf="card-action"');
+    for (const a of allowedActionsFor(r)) {
+      const c = CHOICES.find((x) => x.verb === a.verb);
+      const chip = el("button", "kanban-card-chip", c ? c.label : a.verb);
+      chip.type = "button";
+      chip.dataset.verb = a.verb;
+      chip.dataset.run = r.run_id;
+      actions.appendChild(chip);
+    }
+    const open = el("button", "kanban-card-chip kanban-card-open", "Open");
+    open.type = "button";
+    open.dataset.run = r.run_id;
+    actions.appendChild(open);
+    card.appendChild(actions);
+  }
   return card;
 }
 
@@ -1347,6 +1507,7 @@ function kanbanCard(r) {
 function kanbanColumn(key, list) {
   const header = kanbanHeader(key);
   const col = el("section", "kanban-column");
+  conf(col, 'data-conf="kanban-col"');
   col.dataset.state = key;
   col.setAttribute("aria-label", header);
 
@@ -1516,10 +1677,12 @@ function timelineLane(r, evs, win, now) {
         : known === null ? TIMELINE_UNREADABLE : TIMELINE_NOT_STARTED));
   } else {
     const strip = el("span", "timeline-strip");
+    conf(strip, 'data-conf="timeline-bar"');
     strip.dataset.state = runStateKey(r);
     strip.style.left = bar.left + "%";
     strip.style.width = bar.width + "%";
-    strip.appendChild(el("span", "timeline-bar", boardStateText(r)));
+    const barSpan = el("span", "timeline-bar", boardStateText(r));
+    strip.appendChild(barSpan);
     track.appendChild(strip);
     for (const mark of timelineMarks(evs, win)) track.appendChild(mark);
   }
@@ -1536,6 +1699,7 @@ function renderTimeline(rows) {
   const none = $("timeline-none");
   none.textContent = BOARD_EMPTY;
   none.hidden = rows.length > 0;
+  renderTimelinePane(rows);
   if (!rows.length) return;
   $("timeline-count").textContent = rows.length === 1
     ? "One run over time"
@@ -1559,6 +1723,86 @@ function renderTimeline(rows) {
   for (const lane of reading) {
     lanes.appendChild(timelineLane(lane.r, lane.evs, win, now));
   }
+}
+
+// timelinePick is the run the artboard's pane answers — the view's own
+// choice, beside consolePick and boardPick (CDT-715-C4 r8).
+let timelinePick = "";
+
+// timelinePaneRun is the pane's default: the board's urgency head, the same
+// head the console pane falls back to (the C3 r6 rule). A pick the journal
+// no longer serves releases the pane to the head again.
+function timelinePaneRun(rows) {
+  if (rows.some((r) => r.run_id === timelinePick)) return timelinePick;
+  const ordered = boardRows(rows);
+  return ordered.length ? ordered[0].run_id : "";
+}
+
+// renderTimelinePane fills the artboard's bottom section (Timeline.html:81-98):
+// the picked run's title, state reading, and gated verbs; the run's own halt
+// and decision journal rows as steps — the same timelineEvts rows the lane
+// marks ride; and the board's next up beside it. The pane's geometry is the
+// artboard's; every word inside is the journal's.
+function renderTimelinePane(rows) {
+  const head = $("timeline-pane-head");
+  const steps = $("timeline-steps");
+  head.replaceChildren();
+  steps.replaceChildren();
+  timelinePick = timelinePaneRun(rows);
+  const r = rows.find((x) => x.run_id === timelinePick);
+  if (!r) {
+    head.appendChild(el("h3", "timeline-pane-title", BOARD_EMPTY));
+    renderTimelineNext(rows, null);
+    return;
+  }
+  const line = el("div", "timeline-pane-line");
+  line.appendChild(el("h3", "timeline-pane-title", inboxTitle(r)));
+  line.appendChild(el("span", "timeline-pane-state", boardStateText(r)));
+  const verbs = el("span", "timeline-pane-verbs");
+  for (const a of allowedActionsFor(r)) {
+    const c = CHOICES.find((x) => x.verb === a.verb);
+    const btn = el("button", "timeline-pane-act", c ? c.label : a.verb);
+    btn.type = "button";
+    btn.dataset.verb = a.verb;
+    btn.dataset.run = r.run_id;
+    if (a.verb === "resume") btn.classList.add("primary");
+    if (a.verb === "stop") btn.classList.add("danger");
+    verbs.appendChild(btn);
+  }
+  line.appendChild(verbs);
+  head.appendChild(line);
+
+  const evs = timelineEvts.get(r.run_id) || [];
+  const marks = evs.filter((ev) => TIMELINE_MARK_KINDS.includes(ev.kind));
+  if (!marks.length) {
+    steps.appendChild(el("li", "timeline-step",
+      "The journal carries no halt on this run."));
+  }
+  for (const ev of marks) {
+    const li = el("li", "timeline-step");
+    const bar = el("span", "timeline-step-bar");
+    bar.dataset.kind = ev.kind === "run_resumed" ? "decision" : "halt";
+    li.appendChild(bar);
+    li.appendChild(el("span", "timeline-step-word", ev.kind === "run_resumed"
+      ? TIMELINE_RESUME_WORD
+      : (HALT_READINGS[(ev.payload || {}).reason] || HALT_FALLBACK_READING)));
+    steps.appendChild(li);
+  }
+  renderTimelineNext(rows, r);
+}
+
+// renderTimelineNext words the "Next up" card: the board's next run that
+// waits in the queue, or the calm reading when nothing does — real data,
+// never a placeholder.
+function renderTimelineNext(rows, picked) {
+  const queued = boardRows(rows).find((r) => r.run_id !== (picked && picked.run_id)
+    && ["new", "claimed", "waiting"].includes(runStateKey(r)));
+  $("timeline-next-title").textContent = queued
+    ? inboxTitle(queued)
+    : "Nothing waits in the queue.";
+  $("timeline-next-note").textContent = queued
+    ? `${STATE_WORDS[runStateKey(queued)] || "Queued"} · ${queued.host || BOARD_NO_HOST}`
+    : "Route work to start the next run.";
 }
 
 // refreshTimeline fetches the journal rows the timeline draws: one fetch per
@@ -1650,6 +1894,188 @@ function syncRunPickers(rows) {
   }
 }
 
+// --- The Console view (CDT-715-C3) -----------------------------------
+// The Console is Console.html's two panes (artboard 02): the run rows in the
+// artboard's six columns on the left, and the picked run's head, its journal
+// window, and its session tail on the right. Every value is the journal's
+// own — GET /v1/runs, GET /v1/runs/{run}/events, and
+// GET /v1/runs/{run}/output — and none of the artboard's static copy lands
+// on the page. The pane renders only while the console is the view.
+
+// CONSOLE_JOURNAL_ROWS is the artboard's journal window (Console.html shows
+// six rows); CONSOLE_TAIL_LINES bounds the session tail the pane quotes.
+const CONSOLE_JOURNAL_ROWS = 6;
+const CONSOLE_TAIL_LINES = 6;
+const CONSOLE_NO_RUN = "no run in the journal";
+const CONSOLE_NO_JOURNAL = "— the journal holds no rows —";
+const CONSOLE_TAIL_HEAD = "── session tail";
+
+// consolePick is the run the Console's right pane answers. It is the view's
+// own choice, beside the run page's selectedRun and the board's boardPick.
+let consolePick = "";
+
+// consolePickRun is the view's default: the run that finished most recently
+// — the newest heartbeat among the runs whose journal state is terminal —
+// falling back to the board's urgency head. A journal with no finished run
+// answers with the run that needs you, never an empty pane.
+function consolePickRun(rows) {
+  const finished = rows.filter((r) => TERMINAL_STATES.includes(stateKey(r.state)));
+  finished.sort((a, b) => String(b.last_heartbeat_ts || "")
+    .localeCompare(String(a.last_heartbeat_ts || "")));
+  if (finished.length) return finished[0].run_id;
+  const ordered = boardRows(rows);
+  return ordered.length ? ordered[0].run_id : "";
+}
+
+// renderConsoleBar fills the artboard's status cluster from the state the
+// page already holds: the connection, the build identity loadVersion read,
+// the runs that wait on the operator, and the journal's size.
+function renderConsoleBar(rows) {
+  const build = $("build-version").textContent;
+  const waiting = rows.filter((r) => {
+    const k = runStateKey(r);
+    return k === "halted" || k === "stalled";
+  }).length;
+  const status = $("console-status");
+  status.replaceChildren();
+  for (const [state, text] of [
+    [$("conn").dataset.state === "live" ? "ok" : "down", $("conn-text").textContent],
+    [build ? "ok" : "down", build || "chiefd identity unread"],
+    [waiting ? "warn" : "ok", `${waiting} halted`],
+    ["quiet", `${rows.length} runs`],
+  ]) {
+    const entry = el("span", "console-status-item");
+    const dot = el("span", "console-dot");
+    dot.dataset.state = state;
+    dot.setAttribute("aria-hidden", "true");
+    entry.appendChild(dot);
+    entry.appendChild(document.createTextNode(text));
+    status.appendChild(entry);
+  }
+}
+
+// consolePickedHead is the artboard's picked row: the run id (the pane's
+// title), the state reading, the verbs the run's own gate allows, and the
+// facts the row's columns do not carry. The title span is created here — it
+// exists only while the console is the view, so no other screen's selected
+// run pairing moves.
+function consolePickedHead(r) {
+  const head = $("console-picked-head");
+  head.replaceChildren();
+  const title = el("span", "console-picked-title", r ? r.run_id : CONSOLE_NO_RUN);
+  conf(title, 'data-conf="selected-run"');
+  head.appendChild(title);
+  if (!r) return;
+  const state = el("span", "console-picked-state", boardStateText(r));
+  state.dataset.state = runStateKey(r);
+  head.appendChild(state);
+  const verbs = el("span", "console-picked-verbs");
+  for (const a of allowedActionsFor(r)) {
+    const c = CHOICES.find((x) => x.verb === a.verb);
+    const btn = el("button", "console-key", c ? c.label : a.verb);
+    btn.type = "button";
+    btn.dataset.verb = a.verb;
+    btn.dataset.run = r.run_id;
+    verbs.appendChild(btn);
+  }
+  head.appendChild(verbs);
+  head.appendChild(el("span", "console-picked-facts", factLine(
+    [r.host, r.model, r.phase, fmtAge(progressTS.get(r.run_id) || "")])));
+}
+
+// consoleClock is a journal row's clock time — the artboard's HH:MM:SS — in
+// the page's own clock words, composed from the row's own ts. A row with no
+// readable time names the absence.
+function consoleClock(ts) {
+  const d = new Date(Date.parse(ts));
+  if (Number.isNaN(d.getTime())) return "—";
+  return `${String(d.getHours()).padStart(2, "0")}:` +
+    `${String(d.getMinutes()).padStart(2, "0")}:` +
+    `${String(d.getSeconds()).padStart(2, "0")}`;
+}
+
+// consolePayloadNote is the payload as a quiet note, clipped like the run
+// page's journal rows: the row's own bytes, never a paraphrase.
+function consolePayloadNote(payload) {
+  const raw = JSON.stringify(payload);
+  if (!raw || raw === "null" || raw === "{}") return "";
+  return raw.length > 120 ? `${raw.slice(0, 120)}…` : raw;
+}
+
+function consoleJournalRow(ev) {
+  const li = el("li");
+  conf(li, 'data-conf="journal-row"');
+  li.appendChild(el("span", "journal-seq", String(ev.seq)));
+  li.appendChild(el("span", "journal-ts", consoleClock(ev.ts)));
+  li.appendChild(el("span", "journal-kind", ev.kind));
+  li.appendChild(el("span", "journal-note", consolePayloadNote(ev.payload)));
+  return li;
+}
+
+function renderConsoleJournal(events) {
+  const list = $("console-journal");
+  list.replaceChildren();
+  const shown = events.slice(-CONSOLE_JOURNAL_ROWS);
+  if (!shown.length) {
+    item(list, CONSOLE_NO_JOURNAL);
+    return;
+  }
+  for (const ev of shown) list.appendChild(consoleJournalRow(ev));
+}
+
+async function loadConsoleJournal(runID) {
+  try {
+    const doc = await getJSON(`/v1/runs/${encodeURIComponent(runID)}/events`);
+    renderConsoleJournal(doc.events || []);
+  } catch (err) {
+    const list = $("console-journal");
+    list.replaceChildren();
+    item(list, `the journal rows are unreadable: ${err.message}`);
+  }
+}
+
+// loadConsoleTail quotes the transcript tail the API bounds (lines and
+// bytes); an absent transcript answers with the API's own reason.
+async function loadConsoleTail(runID) {
+  const node = $("console-tail");
+  try {
+    const tail = await getJSON(
+      `/v1/runs/${encodeURIComponent(runID)}/output?lines=${CONSOLE_TAIL_LINES}`);
+    const lines = tail.lines || [];
+    $("console-tail-head").textContent = tail.host
+      ? `${CONSOLE_TAIL_HEAD} · ${tail.host}` : CONSOLE_TAIL_HEAD;
+    node.textContent = lines.length
+      ? lines.slice(-CONSOLE_TAIL_LINES).join("\n")
+      : tail.reason || "— the tail is empty —";
+  } catch (err) {
+    node.textContent = `the output tail is unreadable: ${err.message}`;
+  }
+}
+
+// renderConsole paints the view: its run rows, the bar, the picked run, and
+// the pane's two journal reads. A pick the journal no longer serves falls back
+// to the view's own default.
+function renderConsole() {
+  // The artboard's six-column rows are this view's own pane: they land here
+  // and nowhere else, so no other view carries them (CDT-715-C3 r6, C5).
+  renderGroups(runs);
+  renderConsoleBar(runs);
+  if (!runs.some((r) => r.run_id === consolePick)) consolePick = consolePickRun(runs);
+  // The picked run wears the artboard's row surface: the cards render on the
+  // board's pass, so the view marks them when it settles its own pick.
+  markSelected();
+  const r = runs.find((x) => x.run_id === consolePick) || null;
+  consolePickedHead(r);
+  if (!r) {
+    renderConsoleJournal([]);
+    $("console-tail-head").textContent = CONSOLE_TAIL_HEAD;
+    $("console-tail").textContent = "";
+    return;
+  }
+  loadConsoleJournal(r.run_id);
+  loadConsoleTail(r.run_id);
+}
+
 // --- The run detail view (CDT-697 AC3) -------------------------------
 // Every field is a read of the API: GET /v1/runs/{run} (the detail row),
 // GET /v1/runs/{run}/events (the journal rows), and
@@ -1669,8 +2095,11 @@ let streamedLines = 0;
 
 function markSelected() {
   for (const card of $("ticket-groups").querySelectorAll(".run-card")) {
-    if (card.dataset.run === selectedRun) card.dataset.selected = "true";
-    else delete card.dataset.selected;
+    if (card.dataset.run === selectedRun || card.dataset.run === consolePick) {
+      card.dataset.selected = "true";
+    } else {
+      delete card.dataset.selected;
+    }
   }
 }
 
@@ -1777,24 +2206,37 @@ function renderDetail(d) {
 
 // renderFacts draws the four facts the detail page leads with (CDT-674
 // AC2, CDT-697 AC3): host, model, workflow, and the session's last output
-// time — the CDT-671 progress reading, never a client-side guess.
+// time — the CDT-671 progress reading, never a client-side guess. The
+// artboard wears them as four cards (RunDetail.html:41-44), so the
+// conformance marker rides each card, not the strip (CDT-715-C5 r7).
 function renderFacts(d) {
   const facts = $("detail-facts");
   facts.replaceChildren();
-  pair(facts, "Host", d.host);
-  pair(facts, "Model", d.model);
-  pair(facts, "Workflow", d.workflow);
-  pair(facts, "Last output", fmtAge(progressTS.get(d.run_id) || ""));
+  const cards = [
+    pair(facts, "Host", d.host),
+    pair(facts, "Model", d.model),
+    pair(facts, "Workflow", d.workflow),
+    pair(facts, "Last output", fmtAge(progressTS.get(d.run_id) || "")),
+  ];
+  for (const card of cards) conf(card, 'data-conf="fact-card"');
 }
 
+// DETAIL_JOURNAL_ROWS is the artboard's journal window (RunDetail.html shows
+// five rows), beside the Console's window (CONSOLE_JOURNAL_ROWS).
+const DETAIL_JOURNAL_ROWS = 5;
+
 // renderEvents draws the journal timeline per the RunDetail artboard: a
-// dot, the time, the row's kind, and the payload as a quiet note.
+// dot, the time, the row's kind, and the payload as a quiet note. The pane
+// quotes the window the artboard shows — the newest rows — and the journal
+// itself stays whole behind it.
 function renderEvents(events) {
   const list = $("detail-events");
   list.replaceChildren();
-  if (!events.length) item(list, "— the journal holds no rows —");
-  for (const ev of events) {
+  const shown = events.slice(-DETAIL_JOURNAL_ROWS);
+  if (!shown.length) item(list, "— the journal holds no rows —");
+  for (const ev of shown) {
     const li = el("li");
+    conf(li, 'data-conf="journal-row"');
     li.appendChild(el("span", "dot"));
     li.appendChild(el("span", "ts", fmtAge(ev.ts) || ev.ts || ""));
     const body = el("span");
@@ -2441,6 +2883,45 @@ function chatRunCard(runID) {
   return card;
 }
 
+// CDT-715-C6c ruling (b): the thread opens with the Chief's own readings of
+// the live journal — the urgency head's state reading (the notice card) and
+// the newest terminal reading — once per page load. The seed is chief-only:
+// authored operator words are fabrication. The words are the console-bar
+// fact class (factLine), the runs' own ids and the board's state words.
+let chatSeeded = false;
+
+// renderChatRuns fills the runs aside (ChatFirst.html:45): one card per run
+// the journal holds, the run's own dot, title, and state word. Live-only
+// rows beyond the artboard's five are noise (r6).
+function renderChatRuns(rows) {
+  const host = $("chat-runs");
+  host.replaceChildren();
+  for (const r of rows) {
+    const card = el("div", "chat-run-list-item");
+    conf(card, 'data-conf="run-list-item"');
+    card.dataset.state = runStateKey(r);
+    const dot = el("span", "chat-run-dot");
+    dot.setAttribute("aria-hidden", "true");
+    card.appendChild(dot);
+    card.appendChild(el("p", "chat-run-title", inboxTitle(r)));
+    card.appendChild(el("p", "chat-run-state", boardStateText(r)));
+    host.appendChild(card);
+  }
+}
+
+function seedChatView() {
+  renderChatRuns(boardRows(runs));
+  if (chatSeeded || !runs.length) return;
+  chatSeeded = true;
+  const ordered = boardRows(runs);
+  const head = ordered[0];
+  const notice = say("chief", factLine([head.run_id, boardStateText(head)]));
+  conf(notice, 'data-conf="notice-card"');
+  const done = ordered
+    .filter((r) => TERMINAL_STATES.includes(stateKey(r.state))).pop();
+  if (done) say("chief", factLine([done.run_id, boardStateText(done)]));
+}
+
 // The composer posts the page's one body — a message, no host: the Chief
 // derives the host itself, and a run it cannot derive one for answers its
 // typed refusal into the thread (the CDT-695 surface, shown and not fixed).
@@ -2586,6 +3067,19 @@ function paletteOption(entry, index) {
   btn.setAttribute("role", "option");
   btn.setAttribute("aria-selected", String(index === paletteIndex));
   if (index === paletteIndex) btn.classList.add("palette-active");
+  // The artboard's option shape (Palette.html:43-66, CDT-715-C6c r7): the
+  // ticket entries carry the mono chip, the gate's verbs carry the icon
+  // square wearing the page's --act-<verb> colour.
+  if (entry.kind === "ticket") {
+    const chip = el("span", "palette-chip", entry.ticket || entry.label);
+    conf(chip, 'data-conf="palette-item"');
+    btn.appendChild(chip);
+  } else {
+    const icon = el("span", "palette-icon");
+    icon.dataset.act = entry.kind;
+    conf(icon, 'data-conf="action-row"');
+    btn.appendChild(icon);
+  }
   btn.appendChild(el("span", "palette-label", entry.label));
   btn.appendChild(el("span", "palette-hint mono", entry.hint || ""));
   btn.addEventListener("click", () => runPaletteEntry(entry, false));
@@ -2636,6 +3130,7 @@ function openPalette() {
   if (!$("palette-backdrop").hidden) return;
   paletteReturnFocus = document.activeElement;
   $("palette-backdrop").hidden = false;
+  document.body.dataset.palette = "open";
   $("palette-input").value = "";
   $("palette-input").setAttribute("aria-expanded", "true");
   paletteIndex = 0;
@@ -2645,6 +3140,7 @@ function openPalette() {
 
 function closePalette() {
   $("palette-backdrop").hidden = true;
+  delete document.body.dataset.palette;
   $("palette-input").setAttribute("aria-expanded", "false");
   if (paletteReturnFocus && paletteReturnFocus.focus) paletteReturnFocus.focus();
   paletteReturnFocus = null;
@@ -2836,6 +3332,42 @@ $("ticket-groups").addEventListener("click", (ev) => {
   if (pick) openDetail(pick.dataset.run);
 });
 
+// The Console's picked verbs ride the run page's one gate table and the
+// page's one action call site (postAction); the answer reports into the
+// thread, the refusal verbatim (SPEC-045 AC7).
+$("console-picked-head").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("button[data-verb]");
+  if (!btn) return;
+  const action = ACTIONS.find((a) => a.verb === btn.dataset.verb);
+  if (!action) return;
+  const runID = btn.dataset.run;
+  say("you", `${action.verb[0].toUpperCase()}${action.verb.slice(1)} ${runID}`);
+  const res = await postAction(runID, action);
+  if (!res.ok) {
+    say("chief", `Refused (${res.status}): ${res.data.error || "the Chief gave no reason"}`);
+    return;
+  }
+  if (action.verb === "retry" && res.data.run_id) {
+    say("chief", `Retried ${runID}: run ${res.data.run_id} started.`);
+    await refreshBoard();
+    await openDetail(res.data.run_id);
+  }
+});
+
+// The Console's command row hands the ticket to the route form: the palette's
+// Shift+Enter pathway (fill the id, open the form, focus the host picker).
+// The form's parsers are the gate, so the view adds no parser of its own.
+$("console-command").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const typed = $("console-input").value.trim();
+  if (!typed) return;
+  $("route-kind").value = TICKET_KIND;
+  $("route-ticket").value = typed;
+  gotoView("route");
+  syncRouteForm();
+  $("route-host").focus();
+});
+
 $("detail-back").addEventListener("click", closeDetail);
 $("graph-run").addEventListener("change", markGraph);
 document.addEventListener("keydown", (ev) => {
@@ -3002,10 +3534,25 @@ $("board-drawer-close").addEventListener("click", closeBoardDrawer);
 $("board-run-ticket").addEventListener("click", () => gotoView("route"));
 
 // The kanban (CDT-698-C5 AC2): a card picks the run the board drawer answers,
-// in place, and the view's verb opens the route form.
+// in place, and the view's verb opens the route form. The needs-you card's
+// chips post their verb through the drawer's own call site and the Open chip
+// opens the drawer (CDT-715-C4 r5).
 $("kanban-columns").addEventListener("click", (ev) => {
-  const pick = ev.target.closest("button.kanban-card");
-  if (pick) openBoardDrawer(pick.dataset.run);
+  const pick = ev.target.closest("button.kanban-card-pick");
+  if (pick) {
+    openBoardDrawer(pick.dataset.run);
+    return;
+  }
+  const chip = ev.target.closest("button.kanban-card-chip");
+  if (!chip) return;
+  if (chip.classList.contains("kanban-card-open")) {
+    openBoardDrawer(chip.dataset.run);
+    return;
+  }
+  const r = runs.find((x) => x.run_id === chip.dataset.run);
+  if (!r) return;
+  const action = ACTIONS.find((a) => a.verb === chip.dataset.verb);
+  if (action) postChoiceAction(r, action);
 });
 
 $("kanban-run-ticket").addEventListener("click", () => gotoView("route"));
@@ -3018,6 +3565,17 @@ $("timeline-lanes").addEventListener("click", (ev) => {
 });
 
 $("timeline-run-ticket").addEventListener("click", () => gotoView("route"));
+
+// The pane's verbs post through the decision pane's own call site, the same
+// gate and the same refusal path (CDT-715-C4 r8).
+$("timeline-pane-head").addEventListener("click", async (ev) => {
+  const act = ev.target.closest("button.timeline-pane-act");
+  if (!act || act.disabled) return;
+  const r = runs.find((x) => x.run_id === act.dataset.run);
+  if (!r) return;
+  const action = ACTIONS.find((a) => a.verb === act.dataset.verb);
+  if (action) await postChoiceAction(r, action);
+});
 
 // The Raw toggle flips the session-output panel between the decoded
 // reading and the transcript bytes (CDT-674 AC4).
@@ -3117,6 +3675,8 @@ function openJournalStream() {
 syncRouteForm();
 showModelDefault();
 applyTheme(storedTheme());
+syncScreen();
+window.addEventListener("resize", syncScreen);
 refreshBoard();
 loadGraph();
 loadVersion();

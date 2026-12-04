@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -86,7 +87,7 @@ func mustMatch(t *testing.T, name, text string, re *regexp.Regexp) {
 var (
 	// The home view (CDT-697 AC1): the two-pane triage is the main view, and
 	// the console carries the ticket-group container.
-	boardMain = regexp.MustCompile(`(?s)<section id="board" class="main-view">.*?id="inbox-list"`)
+	boardMain = regexp.MustCompile(`(?s)<section id="board" class="main-view"[^>]*>.*?id="inbox-list"`)
 	// The detail pane is the secondary pane: it ships closed and opens on
 	// select (SPEC-045 AC5).
 	detailPane = regexp.MustCompile(`<aside id="detail" class="detail"[^>]*hidden[^>]*>`)
@@ -700,7 +701,7 @@ func TestTheHomeIsTheTwoPaneTriage(t *testing.T) {
 
 	// Both panes mount inside the home, the inbox left of the decision.
 	for _, want := range []string{
-		`<section id="board" class="main-view">`,
+		`<section id="board" class="main-view" data-conf="view-root">`,
 		`<section id="triage" class="triage">`,
 		`<section id="inbox"`, `id="inbox-list"`,
 		`<section id="decision"`,
@@ -837,9 +838,26 @@ func TestTheRunDetailMatchesTheArtboard(t *testing.T) {
 	mustMatch(t, "style.css", css, regexp.MustCompile(
 		`(?m)^\.output-panel \{[^}]*background: var\(--out-panel\);`))
 
+	// The artboard's palette is the view's own (CDT-715-C2, r8): the run
+	// detail scope carries RunDetail.dc.html's near-white, ink, blue, cards,
+	// rules, and greys.
+	detailScope := cssBlock(t, css, `body[data-view="detail"]`)
+	for _, want := range []string{"--bg: #FAFAFA", "--text: #18181B",
+		"--accent: #0B63CE", "--accent-hover: #084C9E", "--panel: #FFFFFF",
+		"--panel2: #F4F4F5", "--border: #E7E7EA", "--muted: #5E5E66",
+		"--faint: #5E5E66"} {
+		if !strings.Contains(detailScope, want) {
+			t.Errorf("the run detail scope lacks %q: the RunDetail artboard did not land", want)
+		}
+	}
+
 	// The timeline rows carry the artboard's parts: dot, time, kind, note.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderEvents\(events\) \{.*el\("span", "dot"\).*el\("span", "ts".*el\("strong", "kind".*el\("span", "note"`))
+	// CDT-715-C5 P3-4: the window is the artboard's own — RunDetail.html
+	// shows five journal rows, so the slice is five and no more.
+	mustMatch(t, "app.js", js, regexp.MustCompile(`const DETAIL_JOURNAL_ROWS = 5;`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`events\.slice\(-DETAIL_JOURNAL_ROWS\)`))
 }
 
 // AC4: the visual language is the canvas — light-first, the white/orange
@@ -976,12 +994,48 @@ func TestTheDarkThemeMatchesTheConsoleArtboard(t *testing.T) {
 			t.Errorf("body.dark lacks the Console token %q", token)
 		}
 	}
+	// The Console view is the artboard in its own scope (CDT-715-C2 r8): the
+	// dark palette rides the view in the light theme too, so the view's ink
+	// lands on the view's surfaces and never on a white panel.
+	consoleScope := cssBlock(t, css, `body[data-view="console"]`)
+	for _, token := range []string{
+		"--bg: #0B0E14", "--panel: #131824", "--panel2: #0F131C",
+		"--border: #1C2230", "--border2: #2A3142", "--border3: #141A26",
+		"--text: #C8D0E0", "--muted: #7E879A", "--sub: #A9B3C6",
+		"--faint: #7E879A", "--field: #0F131C",
+		"--accent: #7AA2F7", "--accent-hover: #A9C1FF",
+	} {
+		if !strings.Contains(consoleScope, token) {
+			t.Errorf("the console scope lacks the Console token %q: the view ships ink without its surfaces", token)
+		}
+	}
 	// The output panel is the Console session tail: its line colors are the
 	// artboard's in both themes.
 	for _, token := range []string{"#EEF2FA", "#7AA2F7", "#7DCFA0", "#FF9AA2", "#A9C1FF"} {
 		if !strings.Contains(css, token) {
 			t.Errorf("style.css carries no %s output token", token)
 		}
+	}
+
+	// CDT-715-C4 P2-1/P3-2: the Layer A typography literals are the artboard's
+	// own, and the checker's measured font-size rides its ±2 px group, so the
+	// sheet keeps them as literals: the command input at 12.5px, the picked
+	// title at 700.
+	if b := cssBlock(t, css, `body[data-view="console"] [data-conf="command-input"]`); !strings.Contains(b, "font-size: 12.5px") {
+		t.Error("the console's command input lost the artboard's 12.5px")
+	}
+	if b := cssBlock(t, css, `body[data-view="console"] [data-conf="selected-run"]`); !strings.Contains(b, "font-weight: 700") {
+		t.Error("the console's picked title lost the artboard's 700 weight")
+	}
+
+	// CDT-715-C5 P3-5: the console's run-row marker is dynamic — the strip
+	// sheds it while another view is up, and every activation path calls it,
+	// so the shared DOM never ships two run-row owners.
+	js := webAsset(t, "app.js")
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function markConsoleRunRows\(\) \{.*document\.body\.dataset\.view === "console".*card\.removeAttribute\("data-conf"\)`))
+	if n := strings.Count(js, "markConsoleRunRows("); n != 3 {
+		t.Errorf("app.js names markConsoleRunRows %d times, want 3: the declaration and its two call sites", n)
 	}
 }
 
@@ -1007,7 +1061,9 @@ func TestTheServedPageLeavesLoopbackForNothing(t *testing.T) {
 		}
 	}
 	for _, face := range []string{"inter-regular.woff2", "inter-bold.woff2",
-		"jetbrains-mono-regular.woff2", "jetbrains-mono-bold.woff2"} {
+		"jetbrains-mono-regular.woff2", "jetbrains-mono-bold.woff2",
+		"fraunces-latin.woff2", "space-grotesk-latin.woff2",
+		"ibm-plex-mono-regular.woff2", "ibm-plex-mono-medium.woff2"} {
 		mustMatch(t, "style.css", css,
 			regexp.MustCompile(regexp.QuoteMeta(`url("/static/fonts/`+face+`")`)))
 	}
@@ -1019,14 +1075,19 @@ func TestTheServedPageLeavesLoopbackForNothing(t *testing.T) {
 // served content.
 func TestTheBundledFontsServeFromTheBinary(t *testing.T) {
 	for _, name := range []string{"fonts/inter-regular.woff2", "fonts/inter-bold.woff2",
-		"fonts/jetbrains-mono-regular.woff2", "fonts/jetbrains-mono-bold.woff2"} {
+		"fonts/jetbrains-mono-regular.woff2", "fonts/jetbrains-mono-bold.woff2",
+		"fonts/fraunces-latin.woff2", "fonts/space-grotesk-latin.woff2",
+		"fonts/ibm-plex-mono-regular.woff2", "fonts/ibm-plex-mono-medium.woff2"} {
 		if _, err := fs.Stat(webFS, "web/"+name); err != nil {
 			t.Errorf("the embedded web UI lacks fonts/%s: %v", strings.TrimPrefix(name, "fonts/"), err)
 		}
 	}
 	readme := webSourceFile(t, "fonts/README.md")
 	for _, want := range []string{"Inter", "JetBrains Mono", "OFL",
-		"https://github.com/rsms/inter/releases", "https://github.com/JetBrains/JetBrainsMono/releases"} {
+		"https://github.com/rsms/inter/releases", "https://github.com/JetBrains/JetBrainsMono/releases",
+		"Fraunces", "Space Grotesk", "IBM Plex Mono",
+		"https://fonts.gstatic.com/s/fraunces", "https://fonts.gstatic.com/s/spacegrotesk",
+		"https://fonts.gstatic.com/s/ibmplexmono"} {
 		if !strings.Contains(readme, want) {
 			t.Errorf("fonts/README.md does not record %q", want)
 		}
@@ -1037,7 +1098,9 @@ func TestTheBundledFontsServeFromTheBinary(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	for _, name := range []string{"inter-regular.woff2", "inter-bold.woff2",
-		"jetbrains-mono-regular.woff2", "jetbrains-mono-bold.woff2"} {
+		"jetbrains-mono-regular.woff2", "jetbrains-mono-bold.woff2",
+		"fraunces-latin.woff2", "space-grotesk-latin.woff2",
+		"ibm-plex-mono-regular.woff2", "ibm-plex-mono-medium.woff2"} {
 		res, err := probe(srv, "GET", "/static/fonts/"+name)
 		if err != nil {
 			t.Fatalf("GET /static/fonts/%s: %v", name, err)
@@ -2632,17 +2695,29 @@ func TestTheSummaryViewIsBuiltNotPlaceholder(t *testing.T) {
 		t.Error("the narrow page leaves the Summary panels in two columns: 375 px overflows")
 	}
 
-	// The shipped tokens win: Calm's Fraunces, beige, and teal are not in the
-	// epic's sheet.
-	for _, banned := range []string{"Fraunces", "#F7F5F0", "#23211D", "#2B5F75", "#6A6458"} {
-		if strings.Contains(css, banned) {
-			t.Errorf("style.css carries the Calm mockup value %s: the epic's tokens win", banned)
+	// The Calm artboard's palette is the Summary view's own (CDT-715-C2):
+	// the scope carries its beige, ink, and teal, and the Fraunces face
+	// CDT-715-C1 bundles rides the view's --serif token. r8: the block carries
+	// the artboard's surfaces and secondary inks too — its muted grey IS the
+	// view's --muted (Calm.html:25), so the ban on it is lifted and the value
+	// is pinned here; TestEachViewStaysReadableOnItsOwnPalette keeps it at
+	// WCAG AA on the view's own panel.
+	calmScope := cssBlock(t, css, `body[data-view="summary"]`)
+	for _, want := range []string{`--serif: "Fraunces"`, "--bg: #F7F5F0",
+		"--accent: #2B5F75", "--text: #23211D", "--panel: #FFFFFF",
+		"--muted: #6A6458", "--sub: #425157"} {
+		if !strings.Contains(calmScope, want) {
+			t.Errorf("the Summary scope lacks %q: the Calm artboard did not land", want)
 		}
 	}
 	// The headline is the page's own type at the artboard's size, and the dark
 	// theme needs no extra rule: every Summary rule reads the tokens.
+	// The headline is the page's own type at the artboard's size (CDT-715-C6
+	// r4: the Calm artboard's Fraunces 44px rides the view's --serif token),
+	// and the dark theme needs no extra rule: every Summary rule reads the
+	// tokens.
 	mustMatch(t, "style.css", css,
-		regexp.MustCompile(`(?s)#summary-headline \{[^}]*font-size: 32px[^}]*\}`))
+		regexp.MustCompile(`(?s)#summary-headline \{[^}]*font-family: var\(--serif\)[^}]*font-size: 44px[^}]*\}`))
 	for _, sel := range []string{".summary-needs", ".summary-card", ".summary-chip"} {
 		block := cssBlock(t, css, sel)
 		if !strings.Contains(block, "var(--panel") && !strings.Contains(block, "var(--accent-soft") {
@@ -2950,7 +3025,7 @@ func TestPickingABoardRowOpensTheDrawerWithoutLeavingTheBoard(t *testing.T) {
 		t.Error("the board view is still the C1 placeholder panel")
 	}
 	for _, want := range []string{
-		`<aside id="board-drawer" class="board-drawer" aria-label="Selected run" hidden>`,
+		`<aside id="board-drawer" class="board-drawer" aria-label="Selected run" hidden data-conf="selected-run">`,
 		`id="board-drawer-slug"`, `id="board-drawer-title"`,
 		`<dl id="board-drawer-facts"`, `id="board-drawer-actions"`,
 		`id="board-drawer-refusal"`, `id="board-drawer-open"`, `id="board-drawer-close"`,
@@ -3143,11 +3218,32 @@ func TestTheBoardViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 	if narrow == nil || !strings.Contains(narrow[1], ".board-row") {
 		t.Error("the narrow page leaves the board rows in five columns: 375 px overflows")
 	}
+	// CDT-715-C5 P3-3: the nav column is the artboard's fluid rail. A flat
+	// 220 px measures the root short of the artboard's 1265 at the wide
+	// window, so the calc shape itself is the pin, and the two consumers pay
+	// it back.
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-view="board"\] \{ --rail: calc\(220px \+ \(100vw - 780px\) / 1000\); \}`))
+	if n := strings.Count(css, "var(--rail)"); n != 2 {
+		t.Errorf("style.css pays the rail back in %d rules, want 2 (the nav column and the board's margin)", n)
+	}
 
-	// The shipped tokens win: Main.dc.html's blues and greys stay in the mockup.
-	for _, banned := range []string{"#3451D1", "#F6F7F9", "#1B1F27", "#EEF1FC", "#0F1420", "#C9D3E6"} {
+	// The Main artboard's palette is the board view's own (CDT-715-C2): the
+	// scope carries Main.dc.html's cool grey, ink, blue, cards, and greys.
+	mainScope := cssBlock(t, css, `body[data-view="board"]`)
+	for _, want := range []string{"--bg: #F6F7F9", "--text: #1B1F27",
+		"--accent: #3451D1", "--accent-hover: #2238A8", "--panel: #FFFFFF",
+		"--panel2: #F1F2F5", "--muted: #5B6372", "--sub: #4A5161",
+		"--log-bg: #0F1420"} {
+		if !strings.Contains(mainScope, want) {
+			t.Errorf("the board scope lacks %q: the Main artboard did not land", want)
+		}
+	}
+	// CDT-715-C5 P3-6: the artboard's log colour ships as the scope's own
+	// --log-bg token, so it is named and no longer a bare mockup value.
+	for _, banned := range []string{"#EEF1FC"} {
 		if strings.Contains(css, banned) {
-			t.Errorf("style.css carries the Main mockup value %s: the epic's tokens win", banned)
+			t.Errorf("style.css carries the Main mockup value %s: no shipped token names it", banned)
 		}
 	}
 }
@@ -3422,7 +3518,7 @@ func TestAKanbanCardNamesTheTicketHostAndAgeAndOpensTheBoardDrawer(t *testing.T)
 		t.Fatal("app.js ships no kanbanCard renderer")
 	}
 	for _, want := range []string{
-		`el("button", "kanban-card")`, `card.type = "button"`,
+		`el("article", "kanban-card")`, `el("button", "kanban-card-pick")`,
 		"r.ticket || r.run_id", "r.host || BOARD_NO_HOST",
 		`fmtAge(r.last_heartbeat_ts) || "no time"`,
 		`card.setAttribute("aria-controls", "board-drawer")`,
@@ -3454,7 +3550,7 @@ func TestAKanbanCardNamesTheTicketHostAndAgeAndOpensTheBoardDrawer(t *testing.T)
 	// The card is the drawer's pick: the click path names the shipped opener
 	// and changes no view, opens no page, and posts no verb (AC2).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("kanban-columns"\)\.addEventListener\("click".*closest\("button\.kanban-card"\).*openBoardDrawer`))
+		`(?s)\$\("kanban-columns"\)\.addEventListener\("click".*closest\("button\.kanban-card-pick"\).*openBoardDrawer`))
 	handler := regexp.MustCompile(
 		`(?s)\$\("kanban-columns"\)\.addEventListener\("click", \(ev\) => \{(.*?)\n\}\);`).
 		FindStringSubmatch(js)
@@ -3642,6 +3738,12 @@ func TestTheKanbanViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 	if !strings.Contains(cssBlock(t, css, ".kanban-columns"), "minmax(240px,") {
 		t.Error(".kanban-columns ships no 240 px column: the artboard's layout is absent")
 	}
+	// CDT-715-C4 P2-1/P3-2: the card's face is the artboard's own literal
+	// (Kanban.html's 16px), and the checker measures font-size inside its
+	// ±2 px group, so the sheet keeps it as a literal.
+	if !strings.Contains(cssBlock(t, css, ".kanban-card"), "font-size: 16px") {
+		t.Error(".kanban-card lost the artboard's 16px face")
+	}
 	if !strings.Contains(cssBlock(t, css, ".kanban-layout"), "display: flex") {
 		t.Error(".kanban-layout ships no flex rule: the drawer is not beside the columns")
 	}
@@ -3668,13 +3770,23 @@ func TestTheKanbanViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 		t.Error("the narrow page leaves the kanban in its wide columns: 375 px overflows")
 	}
 
-	// The shipped tokens win: Kanban.dc.html's greens and beiges stay in the
-	// mockup.
-	for _, banned := range []string{"#EFEDE8", "#2F5D50", "#1E3F36", "#22201C",
-		"#5E5A52", "#F2F0EB", "#E5E2DB", "#8A847A", "#DCE7E2", "#B5532A",
-		"#F3E1D6", "#E1E6EE", "#3D5A8C", "#CFCBC2", "#ECE9E2"} {
+	// The Kanban artboard's palette is the view's own (CDT-715-C2): the scope
+	// carries Kanban.dc.html's beige, ink, green, cards, and greys. The
+	// column tints and the track landed as the view's own per-state tokens
+	// with CDT-715-C4; the state dots stay var(--st), so their mockup colors
+	// stay out.
+	kanbanScope := cssBlock(t, css, `body[data-view="kanban"]`)
+	for _, want := range []string{"--bg: #EFEDE8", "--text: #22201C",
+		"--accent: #2F5D50", "--accent-hover: #1E3F36", "--panel: #FFFFFF",
+		"--panel2: #F2F0EB", "--border: #CFCBC2", "--muted: #5E5A52",
+		"--faint: #5E5A52"} {
+		if !strings.Contains(kanbanScope, want) {
+			t.Errorf("the kanban scope lacks %q: the Kanban artboard did not land", want)
+		}
+	}
+	for _, banned := range []string{"#B5532A", "#3D5A8C"} {
 		if strings.Contains(css, banned) {
-			t.Errorf("style.css carries the Kanban mockup value %s: the epic's tokens win", banned)
+			t.Errorf("style.css carries the Kanban mockup value %s: no shipped token names it", banned)
 		}
 	}
 }
@@ -4149,11 +4261,31 @@ func TestTheTimelineIsBuiltOnTheArtboardLayout(t *testing.T) {
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(`const TIMELINE_TICKS = 6;`))
 
-	// The shipped tokens win: Timeline.dc.html's purples stay in the mockup.
-	for _, banned := range []string{"#5B3FD6", "#3F27A8", "#C4B5FD", "#EDE9FE",
-		"#ECEAF3", "#F3F1F9", "#5F5A74", "#1D1A2B", "#7C5CF0", "#F1EFF6"} {
+	// CDT-715-C4 P2-1/P3-2: the bar's type is the artboard's literal pair —
+	// 11.5px/500 — pinned on the rule the checker reads (the data-conf
+	// selector), because the measured font-size rides the ±2 px group.
+	barType := cssBlock(t, css, `body[data-view="timeline"] [data-conf="timeline-bar"]`)
+	if !strings.Contains(barType, "font-size: 11.5px") || !strings.Contains(barType, "font-weight: 500") {
+		t.Error("the timeline bar lost the artboard's 11.5px/500 type")
+	}
+
+	// The Timeline artboard's palette is the view's own (CDT-715-C2): the
+	// scope carries Timeline.dc.html's white, ink, purple, rules, and greys.
+	// The running bar's tint landed as a --bar-* token with CDT-715-C4; the
+	// axis borders and the step fills name shipped tokens, so their mockup
+	// literals stay out of the sheet.
+	timelineScope := cssBlock(t, css, `body[data-view="timeline"]`)
+	for _, want := range []string{"--bg: #FFFFFF", "--text: #1D1A2B",
+		"--accent: #5B3FD6", "--accent-hover: #3F27A8", "--panel: #FFFFFF",
+		"--panel2: #F3F1F9", "--border: #ECEAF3", "--muted: #5F5A74",
+		"--sub: #475467", "--faint: #5F5A74"} {
+		if !strings.Contains(timelineScope, want) {
+			t.Errorf("the timeline scope lacks %q: the Timeline artboard did not land", want)
+		}
+	}
+	for _, banned := range []string{"#F1EFF6", "#7C5CF0"} {
 		if strings.Contains(css, banned) {
-			t.Errorf("style.css carries the Timeline mockup value %s: the epic's tokens win", banned)
+			t.Errorf("style.css carries the Timeline mockup value %s: no shipped token names it", banned)
 		}
 	}
 }
@@ -4263,7 +4395,8 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 		}
 	}
 	// The composer: the artboard's four starts, the run picker, the message
-	// input, and Send.
+	// input, and Send. The picker keeps its id and its picker role; the
+	// aside's cards own the run-list-item role (CDT-715-C6c r6/r11).
 	for _, want := range []string{
 		`<form id="chat-composer"`, `<select id="chat-run">`,
 		`id="chat-message"`, `type="submit"`, `Run a ticket`,
@@ -4334,12 +4467,16 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 		t.Error("the narrow page leaves the thread bubbles wide: 375 px overflows")
 	}
 
-	// The shipped tokens win: ChatFirst.dc.html's palette stays in the
-	// mockup.
-	for _, banned := range []string{"#F4F5F2", "#2563A8", "#174A80",
-		"#D7DAD2", "#1F2420", "#E3E5DF", "#EEF0EB", "#5D635B", "#3A4038"} {
-		if strings.Contains(css, banned) {
-			t.Errorf("style.css carries the ChatFirst mockup value %s: the epic's tokens win", banned)
+	// The ChatFirst artboard's palette is the view's own (CDT-715-C2): the
+	// scope carries its whole sheet — pale green, ink, blue, rules, and the
+	// two secondary inks — so no ChatFirst value stays banned (r8).
+	chatScope := cssBlock(t, css, `body[data-view="chat"]`)
+	for _, want := range []string{"--bg: #F4F5F2", "--text: #1F2420",
+		"--accent: #2563A8", "--accent-hover: #174A80", "--panel: #FFFFFF",
+		"--panel2: #EEF0EB", "--border: #E3E5DF", "--border2: #D7DAD2",
+		"--muted: #5D635B", "--sub: #3A4038"} {
+		if !strings.Contains(chatScope, want) {
+			t.Errorf("the chat scope lacks %q: the ChatFirst artboard did not land", want)
 		}
 	}
 }
@@ -4600,14 +4737,31 @@ func TestTheCommandPaletteIsAnOverlayNotAView(t *testing.T) {
 		t.Error(".palette kbd names no mono token: the artboard's key chips ride the page's faces")
 	}
 
-	// The shipped tokens win: Palette.dc.html's own palette stays in the
-	// mockup.
-	for _, banned := range []string{"#16161A", "#1E1E24", "#33333C", "#2C2C34",
-		"#A5B4FC", "#C7D2FE", "#8B8B96", "#2B2B45", "#7F1D1D", "#78350F",
-		"#1E3A8A", "#14532D", "#E4E4EA", "#D4D4DC", "#2A2A31", "#3A3A43",
-		"#9C9CA8", "#202027"} {
+	// The Palette artboard's palette is the overlay's own (CDT-715-C2, r8):
+	// the backdrop scope carries the artboard's dark surfaces too, so the
+	// dialog, its search field, and its key chips stay readable in the light
+	// theme as well as the dark one. Its action-row chips and key-bg values
+	// name no shipped token, so they stay out of the sheet, and the scrim's
+	// own translucent background is untouched.
+	paletteScope := cssBlock(t, css, `.palette-backdrop`)
+	for _, want := range []string{"--bg: #16161A", "--text: #E4E4EA",
+		"--accent: #A5B4FC", "--accent-hover: #C7D2FE", "--panel: #1E1E24",
+		"--panel2: #2B2B45", "--border: #33333C", "--muted: #9C9CA8",
+		"--sub: #D4D4DC", "--field: #1E1E24"} {
+		if !strings.Contains(paletteScope, want) {
+			t.Errorf("the palette scope lacks %q: the Palette artboard did not land", want)
+		}
+	}
+	if !strings.Contains(css, "rgba(10, 10, 14, .55)") {
+		t.Error("the palette scrim lost its translucent background: the overlay is opaque")
+	}
+	// CDT-715-C6 QA P3: the four action colours are out of this list — the
+	// shipped --act-* tokens carry them in rgb() form, so a hex ban guarded
+	// nothing. #8B8B96 returns: the artboard's group-head grey reads 4.06:1 on
+	// the highlighted option row and no shipped token names it.
+	for _, banned := range []string{"#2C2C34", "#2A2A31", "#202027", "#8B8B96"} {
 		if strings.Contains(css, banned) {
-			t.Errorf("style.css carries the Palette mockup value %s: the epic's tokens win", banned)
+			t.Errorf("style.css carries the Palette mockup value %s: no shipped token names it", banned)
 		}
 	}
 }
@@ -4982,11 +5136,33 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 		t.Error(".mobile-top-act.primary names no panel and ink token: the first verb is unreadable on the dark card")
 	}
 
-	// The shipped tokens win: Mobile.dc.html's own palette stays in the mockup.
-	for _, banned := range []string{"#FEE2E2", "#991B1B", "#111114", "#FBBF24", "#27272A",
-		"#F5F5F7", "#4F46E5", "#3730A3", "#DC2626", "#16A34A", "#6B6B76"} {
+	// The Mobile artboard's palette is the phone's own (CDT-715-C2, r8): the
+	// summary scope narrowed by data-screen carries its cool grey, ink,
+	// indigo, cards, and greys. The screen rides the body from app.js on the
+	// sheet's own 620 px boundary, which is what separates it from the Calm
+	// scope. Its badge and state colours name no shipped token, so they stay
+	// out of the sheet.
+	mobileScope := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"]`)
+	for _, want := range []string{"--bg: #F5F5F7", "--text: #111114",
+		"--accent: #4F46E5", "--accent-hover: #3730A3", "--panel: #FFFFFF",
+		"--panel2: #F5F5F7", "--border: #D4D4D8", "--muted: #6B6B76"} {
+		if !strings.Contains(mobileScope, want) {
+			t.Errorf("the mobile summary scope lacks %q: the Mobile artboard did not land", want)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function syncScreen\(\) \{.*document\.body\.dataset\.screen.*`+
+			`window\.matchMedia\("\(\s*max-width: 620px\)"\)\.matches \? "mobile" : "desktop"`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`syncScreen\(\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`window\.addEventListener\("resize", syncScreen\);`))
+	// CDT-715-C6 lands the artboard's dot palette as mobile-scope --dot-*
+	// tokens, so its amber, red, and green are token-named and off the ban
+	// list. The badge's and the hero stop verb's mockup values stay banned:
+	// no shipped token names them.
+	for _, banned := range []string{"#FEE2E2", "#991B1B", "#27272A"} {
 		if strings.Contains(css, banned) {
-			t.Errorf("style.css carries the Mobile mockup value %s: the epic's tokens win", banned)
+			t.Errorf("style.css carries the Mobile mockup value %s: no shipped token names it", banned)
 		}
 	}
 }
@@ -5132,8 +5308,12 @@ func TestTheUsageTextNamesTheStreamVerbs(t *testing.T) {
 // (CDT-716-C6 puts the Chromium conformance suite under web/conformance/)
 // rides the release; the explicit list cannot match it.
 func TestTheEmbeddedWebUIIsExactlyTheServedAssetList(t *testing.T) {
-	want := []string{"app.js", "fonts/inter-bold.woff2", "fonts/inter-regular.woff2",
+	want := []string{"app.js",
+		"fonts/fraunces-latin.woff2",
+		"fonts/ibm-plex-mono-medium.woff2", "fonts/ibm-plex-mono-regular.woff2",
+		"fonts/inter-bold.woff2", "fonts/inter-regular.woff2",
 		"fonts/jetbrains-mono-bold.woff2", "fonts/jetbrains-mono-regular.woff2",
+		"fonts/space-grotesk-latin.woff2",
 		"index.html", "style.css"}
 	var got []string
 	err := fs.WalkDir(webFS, "web", func(path string, d fs.DirEntry, err error) error {
@@ -5169,9 +5349,9 @@ func TestEveryAssetThePageReferencesServes(t *testing.T) {
 	for _, m := range regexp.MustCompile(`url\("(/static/[^"]+)"\)`).FindAllStringSubmatch(css, -1) {
 		refs[strings.TrimPrefix(m[1], "/static/")] = true
 	}
-	if len(refs) != 6 {
+	if len(refs) != 10 {
 		t.Fatalf("the page references %d assets, want the sheet, the script and the "+
-			"four faces: %v", len(refs), refs)
+			"eight faces: %v", len(refs), refs)
 	}
 	for _, want := range []string{"style.css", "app.js", "fonts/inter-regular.woff2",
 		"fonts/inter-bold.woff2", "fonts/jetbrains-mono-regular.woff2",
@@ -5597,4 +5777,190 @@ func TestStopIsOfferedForAParkedRun(t *testing.T) {
 			`const parked = state === "halted" && !!detail\.halt`+
 			`\s*\n\s*&& detail\.halt\.reason === WORKFLOW_HALT;`+
 			`.*action\.parkedHaltToo && parked`))
+}
+
+// --- CDT-715-C2 r9: per-view legibility ---------------------------------
+
+// cssPalette parses one top-level rule's custom properties into a token map.
+// The shipped palette tokens are literal hex in :root, body.dark, and every
+// per-view block, so a merge is a plain map overlay in cascade order.
+// cssComments matches one CSS comment, for the palette reader below.
+var cssComments = regexp.MustCompile(`(?s)/\*.*?\*/`)
+
+func cssPalette(t *testing.T, css, selector string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	// Strip comments first: the split below is on ';', so a comment inside a
+	// rule would carry the declaration that follows it into the previous
+	// token's value and the palette would read the cascade's fallback.
+	body := cssComments.ReplaceAllString(cssBlock(t, css, selector), " ")
+	for _, decl := range strings.Split(body, ";") {
+		name, value, ok := strings.Cut(decl, ":")
+		if !ok {
+			continue
+		}
+		if name = strings.TrimSpace(name); strings.HasPrefix(name, "--") {
+			out[name] = strings.TrimSpace(value)
+		}
+	}
+	return out
+}
+
+// cssPaletteMerge overlays the later rules on the earlier ones: the cascade
+// the browser applies for one theme.
+func cssPaletteMerge(sets ...map[string]string) map[string]string {
+	merged := map[string]string{}
+	for _, set := range sets {
+		for k, v := range set {
+			merged[k] = v
+		}
+	}
+	return merged
+}
+
+// wcagLuminance is the WCAG 2.x relative luminance of a hex colour: sRGB
+// channels linearized, then the 0.2126/0.7152/0.0722 sum.
+func wcagLuminance(t *testing.T, hex string) float64 {
+	t.Helper()
+	digits := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(hex), "#"))
+	if len(digits) == 3 {
+		digits = digits[0:1] + digits[0:1] + digits[1:2] + digits[1:2] + digits[2:3] + digits[2:3]
+	}
+	if len(digits) != 6 {
+		t.Fatalf("%q is not a 3- or 6-digit hex colour", hex)
+	}
+	var rgb [3]float64
+	for i := range rgb {
+		v, err := strconv.ParseInt(digits[i*2:i*2+2], 16, 64)
+		if err != nil {
+			t.Fatalf("%q: channel %q is not hex: %v", hex, digits[i*2:i*2+2], err)
+		}
+		c := float64(v) / 255
+		if c <= 0.03928 {
+			c /= 12.92
+		} else {
+			c = math.Pow((c+0.055)/1.055, 2.4)
+		}
+		rgb[i] = c
+	}
+	return 0.2126*rgb[0] + 0.7152*rgb[1] + 0.0722*rgb[2]
+}
+
+// wcagContrast is the WCAG 2.x contrast ratio of an ink on a surface.
+func wcagContrast(t *testing.T, ink, surface string) float64 {
+	t.Helper()
+	l1, l2 := wcagLuminance(t, ink), wcagLuminance(t, surface)
+	if l1 < l2 {
+		l1, l2 = l2, l1
+	}
+	return (l1 + 0.05) / (l2 + 0.05)
+}
+
+// r9: every live scope ships a palette its own ink can sit on. The effective
+// palette per theme is the cascade merge (:root, then body.dark in the dark
+// theme, then the view's block); the pairs are the ink/surface pairings the
+// shipped sheet writes. Every ratio reaches WCAG AA for body text (4.5:1) —
+// in BOTH themes, because a per-view block cascades last and its palette is
+// effective in the light theme and the dark one. --faint joins the floor on
+// the surface its own scope paints it on, per the surface map below.
+func TestEachViewStaysReadableOnItsOwnPalette(t *testing.T) {
+	css := webAsset(t, "style.css")
+	root := cssPalette(t, css, ":root")
+	dark := cssPalette(t, css, "body.dark")
+
+	scopes := []string{
+		`body[data-view="board"]`,
+		`body[data-view="console"]`,
+		`body[data-view="kanban"]`,
+		`body[data-view="timeline"]`,
+		`body[data-view="chat"]`,
+		`body[data-view="detail"]`,
+		`.palette-backdrop`,
+		`body[data-view="summary"]`,
+		`body[data-view="summary"][data-screen="mobile"]`,
+	}
+	// Triage and route carry no block: they read :root, and body.dark in the
+	// dark theme.
+	shared := []string{"triage", "route"}
+
+	pairs := [][2]string{
+		{"--text", "--bg"},
+		{"--text", "--panel"},
+		{"--text", "--panel2"},
+		{"--text", "--field"},
+		{"--muted", "--panel"},
+		{"--sub", "--panel"},
+		// CDT-715-C7 r3 item 1 (D2): the output island is a pairing of its own
+		// — its ink on its surface, in every scope, both themes.
+		{"--out-ink", "--out-bg"},
+	}
+	const minContrast = 4.5
+
+	// r8: the block declares the whole palette its artboard implies, so the
+	// view's ink never lands on the other theme's surfaces.
+	declared := []string{"--panel", "--panel2", "--border", "--border2",
+		"--muted", "--sub", "--faint", "--field"}
+
+	// CDT-715-C7 r3 item 1 (D1): --faint is ink, and it clears the same AA
+	// floor on the surface the scope's own sheet paints it on. Most scopes
+	// paint it on their panel — a journal row-number, the events dot's
+	// fallback fill, a step-bar fill, a search placeholder. Two scopes paint it
+	// only on a dark island, so they read the island: the board's faint is the
+	// drawer log's reference-pinned ink on --log-bg, and the phone's is its
+	// hero's age ink on the hero's own --out-bg. A faint ink that lands on both
+	// surfaces cannot clear 4.5:1 on a white panel and a near-black island at
+	// once, which is why the floor is a surface map and not one global pair.
+	faintSurface := map[string][]string{
+		`body[data-view="board"]`:                         {"--log-bg"},
+		`body[data-view="summary"][data-screen="mobile"]`: {"--out-bg"},
+	}
+
+	check := func(what string, palette map[string]string, faintOn []string) {
+		t.Helper()
+		for _, pair := range pairs {
+			ink, surface := palette[pair[0]], palette[pair[1]]
+			if ink == "" || surface == "" {
+				t.Errorf("%s: %s or %s carries no value: the pair cannot be read",
+					what, pair[0], pair[1])
+				continue
+			}
+			if ratio := wcagContrast(t, ink, surface); ratio < minContrast {
+				t.Errorf("%s: %s %s on %s %s = %.2f:1, want >= %.1f:1",
+					what, pair[0], ink, pair[1], surface, ratio, minContrast)
+			}
+		}
+		for _, surface := range faintOn {
+			ink, bg := palette["--faint"], palette[surface]
+			if ink == "" || bg == "" {
+				t.Errorf("%s: --faint or %s carries no value: the faint floor cannot be read",
+					what, surface)
+				continue
+			}
+			if ratio := wcagContrast(t, ink, bg); ratio < minContrast {
+				t.Errorf("%s: --faint %s on %s %s = %.2f:1, want >= %.1f:1",
+					what, ink, surface, bg, ratio, minContrast)
+			}
+		}
+	}
+
+	for _, scope := range scopes {
+		block := cssPalette(t, css, scope)
+		for _, name := range declared {
+			if block[name] == "" {
+				t.Errorf("%s declares no %s: the block ships ink without the artboard's surface", scope, name)
+			}
+		}
+		surfaces, ok := faintSurface[scope]
+		if !ok {
+			surfaces = []string{"--panel"}
+		}
+		check(scope+" light", cssPaletteMerge(root, block), surfaces)
+		check(scope+" dark", cssPaletteMerge(root, dark, block), surfaces)
+	}
+	// The two shared scopes read the page-wide palette: their ink is the
+	// theme's, not an artboard's, so no faint surface map covers them.
+	for _, name := range shared {
+		check(name+" light", cssPaletteMerge(root), nil)
+		check(name+" dark", cssPaletteMerge(root, dark), nil)
+	}
 }

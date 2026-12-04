@@ -10,10 +10,10 @@ package main
 // two callers, since check.sh execs the same file for its Layer A rows.
 //
 // Rows follow the checker's format (M1): screen, token, expected, actual,
-// PASS/FAIL. layerABaselines records the v2.7.1 baseline (AC2), so the suite
-// stays green on this branch while the printed rows show the drift the epic
-// closes. An epic child that lands a token, a family, or a data-conf marker
-// must update that table: the gate refuses to move in either direction.
+// PASS/FAIL. layerABaselines records the drift transcript (AC2): the scope
+// tokens landed with CDT-715-C2 and the data-conf markers with CDT-715-C8. An
+// epic child that lands a token, a family, or a data-conf marker must update
+// that table: the gate refuses to move in either direction.
 
 import (
 	"bytes"
@@ -52,7 +52,10 @@ var layerAScreens = []layerAScreen{
 	{"ChatFirst", `body[data-view="chat"]`},
 	{"RunDetail", `body[data-view="detail"]`},
 	{"Palette", `.palette-backdrop`}, // the Ctrl+K overlay: no data-view value
-	{"Mobile", `body[data-view="summary"]`},
+	// Calm and Mobile are the same live view: the phone is the Summary view
+	// at 390 px, and app.js narrows the scope with body[data-screen]
+	// (CDT-715-C2). check.sh's scope_of carries the same string.
+	{"Mobile", `body[data-view="summary"][data-screen="mobile"]`},
 	{"Calm", `body[data-view="summary"]`},
 	{"Triage", `body[data-view="triage"]`},
 }
@@ -63,55 +66,58 @@ type layerABaseline struct {
 	// role table owns it (M2); this pin is the consumer's copy, so a vocabulary
 	// change surfaces as a failing row set.
 	roles []string
-	// failTokens lists the scope token rows the live UI fails at the baseline.
+	// failTokens lists the scope token rows the live UI fails. CDT-715-C2
+	// landed every scope token, so the pin is empty: a token that regresses
+	// out of its body[data-view] block surfaces here.
 	failTokens []string
-	// marked lists the roles the live templates mark with data-conf. No role is
-	// marked at the baseline, which is what makes the checker bite (AC2).
+	// marked lists the roles the live templates mark with data-conf. Since
+	// CDT-715-C8 every role is marked, so a role that unmarks regresses (AC2).
 	marked []string
 }
 
-// layerABaselines is the baseline transcript: Calm, Kanban, and Timeline fail
-// their scope tokens (AC2), Triage is the conformed home (CDT-697), and the
-// live markup carries no data-conf marker.
+// layerABaselines is the drift transcript: each screen's scope carries its
+// artboard's tokens (the token half landed in CDT-715-C2) and the live markup
+// marks every role the artboard names (the marker half landed in CDT-715-C8).
 var layerABaselines = map[string]layerABaseline{
 	"Main": {
-		roles:      []string{"board-table", "primary-action", "run-log", "run-row", "selected-run", "sidebar", "sidebar-link", "status-pill", "view-root"},
-		failTokens: []string{layerABackground, layerAAccent, layerAText},
+		roles: []string{"board-table", "primary-action", "run-log", "run-row", "selected-run", "sidebar", "sidebar-link", "status-pill", "view-root"},
+		marked: []string{"board-table", "primary-action", "run-log", "run-row", "selected-run", "sidebar", "sidebar-link", "status-pill", "view-root"},
 	},
 	"Console": {
-		roles:      []string{"command-input", "console-header", "journal-row", "run-row", "selected-run", "view-root"},
-		failTokens: []string{layerABackground, layerAAccent, layerAText},
+		roles: []string{"command-input", "console-header", "journal-row", "run-row", "selected-run", "view-root"},
+		marked: []string{"command-input", "console-header", "journal-row", "run-row", "selected-run", "view-root"},
 	},
 	"Kanban": {
-		roles:      []string{"card-action", "card-progress", "kanban-card", "kanban-col", "view-root"},
-		failTokens: []string{layerABackground, layerAAccent, layerAText},
+		roles: []string{"card-action", "card-progress", "kanban-card", "kanban-col", "view-root"},
+		marked: []string{"card-action", "card-progress", "kanban-card", "kanban-col", "view-root"},
 	},
 	"Timeline": {
-		roles:      []string{"selected-run", "step-track", "timeline-bar", "timeline-table", "view-root"},
-		failTokens: []string{layerAAccent, layerAText},
+		roles: []string{"selected-run", "step-track", "timeline-bar", "timeline-table", "view-root"},
+		marked: []string{"selected-run", "step-track", "timeline-bar", "timeline-table", "view-root"},
 	},
 	"ChatFirst": {
-		roles:      []string{"chat-input", "chat-message", "chat-thread", "notice-card", "run-list-item", "view-root"},
-		failTokens: []string{layerABackground, layerAAccent, layerAText},
+		roles: []string{"chat-input", "chat-message", "chat-thread", "notice-card", "run-list-item", "view-root"},
+		marked: []string{"chat-input", "chat-message", "chat-thread", "notice-card", "run-list-item", "view-root"},
 	},
 	"RunDetail": {
-		roles:      []string{"detail-header", "fact-card", "journal-row", "session-input", "session-output", "view-root"},
-		failTokens: []string{layerABackground, layerAAccent},
+		roles: []string{"detail-header", "fact-card", "journal-row", "session-input", "session-output", "view-root"},
+		marked: []string{"detail-header", "fact-card", "journal-row", "session-input", "session-output", "view-root"},
 	},
 	"Palette": {
-		roles:      []string{"action-row", "palette-dialog", "palette-input", "palette-item", "view-root"},
-		failTokens: []string{layerABackground, layerAAccent, layerAText},
+		roles: []string{"action-row", "palette-dialog", "palette-input", "palette-item", "view-root"},
+		marked: []string{"action-row", "palette-dialog", "palette-input", "palette-item", "view-root"},
 	},
 	"Mobile": {
-		roles:      []string{"card", "primary-action", "run-status-dot", "view-root"},
-		failTokens: []string{layerABackground, layerAAccent, layerAText},
+		roles: []string{"card", "primary-action", "run-status-dot", "view-root"},
+		marked: []string{"card", "primary-action", "run-status-dot", "view-root"},
 	},
 	"Calm": {
-		roles:      []string{"done-chip", "run-action-row", "view-root"},
-		failTokens: []string{layerABackground, layerAAccent, layerAText},
+		roles: []string{"done-chip", "run-action-row", "view-root"},
+		marked: []string{"done-chip", "run-action-row", "view-root"},
 	},
 	"Triage": {
 		roles: []string{"choice-card", "haltpanel-log", "inbox-item", "triage-question", "view-root"},
+		marked: []string{"choice-card", "haltpanel-log", "inbox-item", "triage-question", "view-root"},
 	},
 }
 
@@ -320,23 +326,65 @@ func TestLayerALiveScopeCarriesArtboardTokens(t *testing.T) {
 	}
 }
 
-// AC2: the checker bites. At the baseline the Calm, Kanban, and Timeline scopes
-// fail their artboard tokens, and no live template carries a marker.
+// wantMarkers is the marker inventory: the literal data-conf= occurrences
+// across index.html and app.js. CDT-715-C8 landed 39 static attributes in
+// index.html and 18 conf() call-site literals in app.js; CDT-715-C3 moved the
+// Console's artboard onto the page: view-root on <main> (+1), and the
+// console's selected-run and journal-row conf() call sites (+2), with
+// command-input moving from #route-ticket to the console's input (net 0).
+// CDT-715-C4 landed the Kanban and Timeline artboards: the timeline pane's
+// selected-run card and step-track ol as static attributes (+2), and the
+// timelineMarks step-track call site removed (−1), with the card-progress,
+// card-action, and timeline-bar conf sites relocating inside their renderers
+// (net 0). CDT-715-C5 landed the Main and Run detail artboards: the Summary
+// verb's conf and the drawer facts dl's conf dropped (−2), the drawer's log box
+// as a static attribute (+1), the renderFacts fact-card call site (+1), and the
+// drawer's action row marked as a run-action row (+1). CDT-715-C6b landed
+// the Calm and Mobile artboards: the static phone-home dot's conf dropped
+// (−1, the dot stays as C9 chrome), and the summary hero's dot, the phone
+// run-list card and its dot, and the phone-scoped primary-action stamp
+// marked in the renderers (+4). CDT-715-C6c landed the Chat and Palette
+// artboards: the composer pills' and the run picker's confs dropped (−2 —
+// the seeded notice card and the runs aside own those roles) and the seed's
+// notice-card stamp and the aside's card site were added (+2); the palette
+// option's conf moved onto the chip/icon spans carrying the same two
+// literals (net 0, r9). A marker added or
+// dropped without a matching layerABaselines
+// update reds here; the landed diff is the truth (grep -o 'data-conf='
+// web/index.html web/app.js | wc -l).
+const wantMarkers = 64
+
+// AC2: the checker bites on drift, in two halves. This is the Layer A half:
+// every screen's Layer A rows pass. CDT-715-C2 landed the scope tokens and
+// CDT-715-C8 the markers; C3 retired Console from the bites list, C4 Timeline,
+// C5 Main and RunDetail, C6a Triage, C6b Calm and Mobile, and C6c ChatFirst and
+// Palette — every screen's artboard markup has landed. C7's drift flip (r1
+// item 6, ruling D4) reverses the old bites loop into this affirmative
+// assert: a token, a face, a typography literal, or a marker that leaves any
+// screen's Layer A rows red reds here, not only in check.sh (CDT-715-C5 P3-1).
+// The Layer B half is the checker's own exit-code gate: check.sh's ratified
+// roster and the per-screen live-only ceilings make every FAIL row a
+// regression, and check-test.sh pins the ROSTER counts exactly per screen and
+// per role. The marker inventory below is the source-side bite and stays: the
+// landed diff is the truth (grep -o 'data-conf=' web/index.html web/app.js |
+// wc -l).
 func TestLayerABaselineBitesEveryUnconformedScreen(t *testing.T) {
 	rows := layerACollect(t)
-	for _, name := range []string{"Calm", "Kanban", "Timeline"} {
+	for _, screen := range layerAScreens {
+		name := screen.artboard
 		fails := 0
 		for _, row := range rows[name] {
 			if !row.pass {
 				fails++
 			}
 		}
-		if fails == 0 {
-			t.Errorf("%s: every Layer A row passes against the v2.7.1 live UI: the checker does not bite (AC2)", name)
+		if fails != 0 {
+			t.Errorf("%s: %d Layer A rows fail against the live UI: the artboard's tokens, face, typography, or markers moved (AC2)",
+				name, fails)
 		}
 	}
 	markers := strings.Count(webAsset(t, "index.html")+webAsset(t, "app.js"), "data-conf=")
-	if markers != 0 {
-		t.Errorf("the live templates carry %d data-conf markers: the AC2 baseline recorded none", markers)
+	if markers != wantMarkers {
+		t.Errorf("the live templates carry %d data-conf markers, the inventory says %d: update the markers or wantMarkers", markers, wantMarkers)
 	}
 }

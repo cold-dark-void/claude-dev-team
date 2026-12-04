@@ -25,9 +25,16 @@
 #     is all-PASS (M1 — a fault is never a skip).
 #   AC5 — the M3 comparison semantics over the same jq program check.sh
 #     runs: colour and font exact; size, padding, gap, radius, width within
-#     ±2 px; a role on one side and missing on the other is a FAIL row.
-#   AC2 spot — the real check.sh run on this branch exits 1 with FAIL rows on
-#     Calm, Kanban, and Timeline (the v2.7.1 baseline state, AC2).
+#     ±2 px; a role on one side and missing on the other is a FAIL row. The
+#     C7 roster classes ride here too: the roster verdict, the live-only
+#     class, and the over-ceiling row, driven through check.sh's own program.
+#   AC2 spot — the real check.sh run on this branch exits 0. CDT-715-C7's
+#     drift flip turns the ratified designed drift (the per-screen roster keys
+#     and the shared-DOM live-only class) into the ROSTER verdict, so every
+#     FAIL row is a regression and the checker is an exit-code gate (C6 QA
+#     P3(3)). The section pins the run exactly: zero non-roster FAIL rows, the
+#     per-screen ROSTER count, and the per-role ROSTER bucket for the rostered
+#     roles (C6 QA P3(1), C8 P3(c)).
 #
 # Usage: bash control-plane/cmd/chiefd/web/conformance/check-test.sh [--layer-a]
 #   --layer-a runs only the AC7 capture and the Layer A cross-check.
@@ -117,15 +124,18 @@ else
   ok AC8 "loopback-only: no non-loopback URL in the lane or the reference pages"
 fi
 FONTS="$ROOT/docs/mockups/chief-ui-canvas/reference/fonts"
+WEBFONTS="$ROOT/control-plane/cmd/chiefd/web/fonts"
 shopt -s nullglob
 OFL_FAIL=0
 WOFF2_N=0
-for f in "$FONTS"/*.woff2; do
+for dir in "$FONTS" "$WEBFONTS"; do
+for f in "$dir"/*.woff2; do
   WOFF2_N=$((WOFF2_N + 1))
   if [ ! -f "${f%.woff2}.OFL.txt" ]; then
     bad AC8 "no OFL license beside $(basename "$f")"
     OFL_FAIL=1
   fi
+done
 done
 shopt -u nullglob
 if [ "$WOFF2_N" -eq 0 ]; then
@@ -335,10 +345,10 @@ if [ "$AC1_RC" -eq 0 ]; then
 else
   bad AC1 "the all-PASS staged run exits $AC1_RC, expected 0"
 fi
-if [ "$(tail -1 "$WORK/ac1-pass.out")" = "conformance: PASS" ]; then
-  ok AC1 "the run ends on the all-PASS verdict"
+if [ "$(tail -1 "$WORK/ac1-pass.out")" = "conformance: PASS — 0 designed-drift row(s) rostered" ]; then
+  ok AC1 "the run ends on the all-PASS verdict with its roster count"
 else
-  bad AC1 "the run does not end on conformance: PASS"
+  bad AC1 "the run does not end on the all-PASS verdict: $(tail -1 "$WORK/ac1-pass.out")"
 fi
 if [ "$(grep -c '^screen ' "$WORK/ac1-pass.out")" -eq 2 ]; then
   ok AC1 "one header row per layer"
@@ -348,14 +358,14 @@ fi
 if awk -v screens="$SCREENS" '
     /^(Layer A|Layer B) \(SPEC-048/ { next }
     /^screen +token +expected +actual +result$/ { next }
-    /^conformance: PASS$/ { next }
+    /^conformance: (PASS|FAIL)/ { next }
     {
       good = 0
       n = split(screens, S, " ")
       for (i = 1; i <= n; i++) if ($1 == S[i]) good = 1
       if (!good) { print "row does not start with a screen name: " $0; badline = 1; exit 1 }
       if (NF < 5) { print "row is short of five fields: " $0; badline = 1; exit 1 }
-      if ($NF != "PASS" && $NF != "FAIL") { print "row verdict is not PASS/FAIL: " $0; badline = 1; exit 1 }
+      if ($NF != "PASS" && $NF != "FAIL" && $NF != "ROSTER") { print "row verdict is not PASS/FAIL/ROSTER: " $0; badline = 1; exit 1 }
       seen[$1] = 1
     }
     END {
@@ -365,7 +375,7 @@ if awk -v screens="$SCREENS" '
       if (m != 10) { print m " screens in the output, expected 10"; exit 1 }
     }' \
     "$WORK/ac1-pass.out" >"$WORK/ac1-fmt.err"; then
-  ok AC1 "every row is screen | role/token | expected | actual | PASS/FAIL, all 10 screens"
+  ok AC1 "every row is screen | role/token | expected | actual | PASS/FAIL/ROSTER, all 10 screens"
 else
   bad AC1 "row format: $(cat "$WORK/ac1-fmt.err")"
 fi
@@ -446,11 +456,16 @@ if [ ! -s "$WORK/cmp.jq" ] || ! grep -q 'def props' "$WORK/cmp.jq"; then
   exit 1
 fi
 CELL='{"role":"cell","i":0,"fontFamily":"Inter, sans-serif","fontSize":"16px","fontWeight":"600","color":"rgb(18, 52, 86)","backgroundColor":"rgb(240, 240, 240)","padding":"4px 8px","gap":"8px","borderRadius":"6px","w":320}'
-case_run() { # ac label ref-row live-row token want-verdict assert-no-other-FAIL
+ITEM='{"role":"palette-item","i":1,"fontFamily":"Inter, sans-serif","fontSize":"16px","fontWeight":"600","color":"rgb(18, 52, 86)","backgroundColor":"rgb(240, 240, 240)","padding":"4px 8px","gap":"8px","borderRadius":"6px","w":320}'
+ITEM_WIDE='{"role":"palette-item","i":1,"fontFamily":"Inter, sans-serif","fontSize":"16px","fontWeight":"600","color":"rgb(18, 52, 86)","backgroundColor":"rgb(240, 240, 240)","padding":"4px 8px","gap":"8px","borderRadius":"6px","w":330}'
+case_run() { # ac label ref-row live-row token want-verdict assert-no-other-FAIL [screen]
+  # The program takes the screen as a named value; an empty one keeps the
+  # roster and the live-only class inert, which is what the M3 cases run.
+  local screen="${7:-}"
   printf '{"rows":[%s]}' "$2" >"$WORK/c5r.json"
   printf '{"rows":[%s]}' "$3" >"$WORK/c5l.json"
   if ! jq -nrc -f "$WORK/cmp.jq" --slurpfile R "$WORK/c5r.json" --slurpfile L "$WORK/c5l.json" \
-      >"$WORK/c5.tsv"; then
+      --arg screen "$screen" >"$WORK/c5.tsv"; then
     bad AC5 "$1: the comparison program failed"
     return 0
   fi
@@ -527,20 +542,169 @@ case_run "role missing from the live side fails" \
   "" "extra[0]:data-conf" FAIL 0
 case_run "role missing from the reference side fails" "" "$CELL" "cell[0]:data-conf" FAIL 0
 
+# CDT-715-C7 r1: the ROSTER class, over the same program. A roster key's drift
+# reads ROSTER on its own screen and stays a FAIL on any other; a roster key
+# that matches emits PASS (a cell retires by improvement).
+case_run "a roster key rosters its own screen's drift" "$ITEM" "$ITEM_WIDE" \
+  "palette-item[1]:width" ROSTER 0 Palette
+case_run "the same drift on another screen stays a FAIL" "$ITEM" "$ITEM_WIDE" \
+  "palette-item[1]:width" FAIL 0 Main
+case_run "a roster key that matches emits PASS" "$ITEM" "$ITEM" \
+  "palette-item[1]:width" PASS 1 Palette
+# The live-only class: under its ceiling a live-only row reads ROSTER, and the
+# class stays inert (every row a FAIL) when the caller names no screen.
+case_run "a live-only row rosters under its ceiling" "" "$CELL" \
+  "cell[0]:data-conf" ROSTER 0 Palette
+case_run "an empty screen: the live-only row stays a FAIL" "" "$CELL" \
+  "cell[0]:data-conf" FAIL 0
+
+many_live() { # count — $count synthetic live rows as one measurement JSON
+  local rows="" i
+  for ((i = 0; i < $1; i++)); do
+    if [ -n "$rows" ]; then
+      rows+=","
+    fi
+    rows+="{\"role\":\"cell\",\"i\":$i,\"fontFamily\":\"Inter, sans-serif\",\"fontSize\":\"16px\",\"fontWeight\":\"600\",\"color\":\"rgb(18, 52, 86)\",\"backgroundColor\":\"rgb(240, 240, 240)\",\"padding\":\"4px 8px\",\"gap\":\"8px\",\"borderRadius\":\"6px\",\"w\":320}"
+  done
+  printf '{"rows":[%s]}' "$rows"
+}
+
+# Over the ratified ceiling is a new marker in the shared DOM: it emits the
+# live-only-drift FAIL row, so a marker regression bites the exit code.
+printf '{"rows":[]}' >"$WORK/c5r.json"
+many_live 57 >"$WORK/c5l.json"
+if jq -nrc -f "$WORK/cmp.jq" --slurpfile R "$WORK/c5r.json" --slurpfile L "$WORK/c5l.json" \
+    --arg screen Main >"$WORK/c5.tsv" \
+    && awk -F'\t' '$1 == "live-only-drift" && $NF == "FAIL" { found = 1 } END { exit !found }' \
+        "$WORK/c5.tsv"; then
+  ok AC5 "57 live-only rows on Main (ceiling 56) emit the live-only-drift FAIL row"
+else
+  bad AC5 "the over-ceiling run carries no live-only-drift FAIL row"
+fi
+many_live 56 >"$WORK/c5l.json"
+if jq -nrc -f "$WORK/cmp.jq" --slurpfile R "$WORK/c5r.json" --slurpfile L "$WORK/c5l.json" \
+    --arg screen Main >"$WORK/c5.tsv" \
+    && awk -F'\t' -v want=56 '{ n++; if ($NF == "FAIL") f++; if ($NF == "ROSTER") r++ }
+        END { exit !(n == want && r == want && !f) }' "$WORK/c5.tsv"; then
+  ok AC5 "56 live-only rows on Main roster: the ceiling itself is not a fail"
+else
+  bad AC5 "the at-ceiling run is not all-ROSTER: $(cut -f4 "$WORK/c5.tsv" | sort | uniq -c | tr '\n' ' ')"
+fi
+
 # ------------------------------------------------------- AC2 spot assertion --
-echo "== AC2 spot — the real run on this branch bites (v2.7.1 baseline state)"
+# CDT-715-C7's drift flip: the real run is green. Every designed-drift row is
+# rostered, so a FAIL row is a regression and the exit code bites. The pins are
+# exact in both directions — a marker added, a marker lost, and a roster cell
+# that retires by improvement all bite (C6 QA P3(1), C8 P3(c)). The counts are
+# pinned from the ratified roster (plan Appendix A) with CDT-715-C5 P3-6's
+# --log-bg token retiring Main run-log[0]:backgroundColor.
+echo "== AC2 spot — the real run on this branch is green (the C7 drift flip)"
 AC2_RC=0
 bash "$CHECK" >"$WORK/ac2.out" 2>"$WORK/ac2.err" || AC2_RC=$?
-if [ "$AC2_RC" -eq 1 ]; then
-  ok AC2 "the real run exits 1"
+if [ "$AC2_RC" -eq 0 ]; then
+  ok AC2 "the real run exits 0"
 else
-  bad AC2 "the real run exits $AC2_RC, expected 1"
+  bad AC2 "the real run exits $AC2_RC, expected 0"
+  sed 's/^/  /' "$WORK/ac2.err" >&2
 fi
+if grep -qE ' FAIL$' "$WORK/ac2.out"; then
+  bad AC2 "the real run carries a non-roster FAIL row: $(grep -E ' FAIL$' "$WORK/ac2.out" | head -3 | tr '\n' '|')"
+else
+  ok AC2 "zero non-roster FAIL rows (the checker is an exit-code gate)"
+fi
+if grep -qxE 'conformance: PASS — [0-9]+ designed-drift row\(s\) rostered' "$WORK/ac2.out"; then
+  ok AC2 "the run ends on the PASS verdict with its roster count"
+else
+  bad AC2 "the run does not end on the PASS verdict: $(tail -1 "$WORK/ac2.out")"
+fi
+
+# Per screen: the ratified roster keys plus the live-only class.
+cat >"$WORK/ac2.roster" <<'PIN'
+Calm 77
+ChatFirst 84
+Console 78
+Kanban 67
+Main 77
+Mobile 87
+Palette 78
+RunDetail 75
+Timeline 89
+Triage 72
+PIN
+awk '($NF == "ROSTER") && NF >= 5 { c[$1]++ } END { for (s in c) print s, c[s] }' \
+  "$WORK/ac2.out" | sort >"$WORK/ac2.roster-got"
+if diff -u "$WORK/ac2.roster" "$WORK/ac2.roster-got" >"$WORK/ac2.roster-diff"; then
+  ok AC2 "the per-screen ROSTER counts are exact (roster keys + live-only class)"
+else
+  bad AC2 "the per-screen ROSTER counts moved: $(tr '\n' '|' <"$WORK/ac2.roster-diff")"
+fi
+
+# Per role, per screen: the rostered roles' ROSTER buckets — the role's roster
+# keys plus its live-only rows. A role's marker count drifting inside one
+# screen bites here. Main run-log carries no row: CDT-715-C5 P3-6's --log-bg
+# token retired its only roster cell, and the bucket moved to zero.
+cat >"$WORK/ac2.roles" <<'PIN'
+Calm done-chip 2
+Calm run-action-row 1
+ChatFirst chat-message 6
+ChatFirst notice-card 1
+Console run-row 8
+Kanban card-action 1
+Main primary-action 1
+Main run-row 2
+Main sidebar-link 11
+Main status-pill 10
+Mobile card 6
+Mobile primary-action 2
+Mobile run-status-dot 3
+Mobile view-root 10
+Palette palette-item 2
+Timeline timeline-bar 14
+Triage choice-card 3
+PIN
+awk '($NF == "ROSTER") && NF >= 5 { role = $2; sub(/\[.*/, "", role); c[$1 " " role]++ }
+     END { for (k in c) print k, c[k] }' "$WORK/ac2.out" | sort >"$WORK/ac2.roles-got"
+awk 'NR == FNR { want[$1 " " $2] = $3; next }
+     { got[$1 " " $2] = $3 }
+     END { for (k in want) printf "%s %s\n", k, (k in got ? got[k] : 0) }' \
+  "$WORK/ac2.roles" "$WORK/ac2.roles-got" | sort >"$WORK/ac2.roles-observed"
+if diff -u "$WORK/ac2.roles" "$WORK/ac2.roles-observed" >"$WORK/ac2.roles-diff"; then
+  ok AC2 "the per-role ROSTER buckets are exact for the rostered roles"
+else
+  bad AC2 "the per-role ROSTER buckets moved: $(tr '\n' '|' <"$WORK/ac2.roles-diff")"
+fi
+# The ratified role vocabulary: a live marker under a name no reference page
+# carries (a rename, a new role) surfaces as a ROSTER row outside this list,
+# where a count shift alone can hide.
+ROLES="board-table card card-action card-progress chat-input chat-message \
+chat-thread choice-card command-input console-header detail-header done-chip \
+haltpanel-log inbox-item kanban-card kanban-col notice-card palette-dialog \
+palette-input palette-item primary-action run-action-row run-list-item run-log \
+run-row run-status-dot selected-run session-input session-output sidebar \
+sidebar-link status-pill step-track timeline-bar timeline-table \
+triage-question view-root"
+if awk -v roles="$ROLES" '
+    ($NF == "ROSTER") && NF >= 5 {
+      role = $2; sub(/\[.*/, "", role)
+      n = split(roles, R, " "); good = 0
+      for (i = 1; i <= n; i++) if (R[i] == role) good = 1
+      if (!good) { print $1 " " $2 ": no reference page names the role"; badline = 1 }
+    }
+    END { exit badline }' "$WORK/ac2.out" >"$WORK/ac2.vocab.err"; then
+  ok AC2 "every ROSTER row names a role the ratified pages carry"
+else
+  bad AC2 "role vocabulary: $(head -3 "$WORK/ac2.vocab.err" | tr '\n' '|')"
+fi
+# CDT-715-C2 landed the scope tokens and CDT-715-C8 the markers, and C6c
+# retired the last artboard typography rows: the token rows below keep passing,
+# and every non-roster Layer B row the run prints is a regression.
 for S in Calm Kanban Timeline; do
-  if awk -v s="$S" '$1 == s && $NF == "FAIL" { f = 1 } END { exit !f }' "$WORK/ac2.out"; then
-    ok AC2 "$S carries FAIL rows"
+  if awk -v s="$S" '$1 == s && ($2 == "background" || $2 == "accent" \
+        || $2 == "text" || $2 == "font-family") { t++; if ($NF == "PASS") p++ }
+      END { exit !(t == 4 && p == 4) }' "$WORK/ac2.out"; then
+    ok AC2 "$S passes its four scope token rows (the tokens landed)"
   else
-    bad AC2 "$S carries no FAIL row"
+    bad AC2 "$S does not pass all four scope token rows"
   fi
 done
 if grep -qE '^Calm +[a-z-]+\[[0-9]+\]:data-conf ' "$WORK/ac2.out"; then

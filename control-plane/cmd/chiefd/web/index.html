@@ -14,15 +14,15 @@
       <span class="dot" aria-hidden="true"></span><span id="conn-text">connecting…</span>
     </p>
   </div>
-  <nav class="viewnav" aria-label="Views">
-    <button id="nav-summary" type="button" aria-controls="view-summary">Summary</button>
-    <button id="nav-triage" type="button" aria-current="page" aria-controls="board">Needs you</button>
-    <button id="nav-board" type="button" aria-controls="view-board">Board</button>
-    <button id="nav-kanban" type="button" aria-controls="view-kanban">Kanban</button>
-    <button id="nav-timeline" type="button" aria-controls="view-timeline">Timeline</button>
-    <button id="nav-chat" type="button" aria-controls="view-chat">Chat</button>
-    <button id="nav-console" type="button" aria-controls="console">Console</button>
-    <button id="nav-route" type="button" aria-controls="route-view">Run a ticket</button>
+  <nav class="viewnav" aria-label="Views" data-conf="sidebar">
+    <button id="nav-summary" type="button" aria-controls="view-summary" data-conf="sidebar-link">Summary</button>
+    <button id="nav-triage" type="button" aria-current="page" aria-controls="board" data-conf="sidebar-link">Needs you</button>
+    <button id="nav-board" type="button" aria-controls="view-board" data-conf="sidebar-link">Board</button>
+    <button id="nav-kanban" type="button" aria-controls="view-kanban" data-conf="sidebar-link">Kanban</button>
+    <button id="nav-timeline" type="button" aria-controls="view-timeline" data-conf="sidebar-link">Timeline</button>
+    <button id="nav-chat" type="button" aria-controls="view-chat" data-conf="sidebar-link">Chat</button>
+    <button id="nav-console" type="button" aria-controls="console" data-conf="sidebar-link">Console</button>
+    <button id="nav-route" type="button" aria-controls="route-view" data-conf="sidebar-link">Run a ticket</button>
   </nav>
   <ul id="tally" class="tally" aria-label="Run states on the board"></ul>
   <button id="theme-toggle" type="button" aria-pressed="false"
@@ -30,10 +30,10 @@
   <p class="scope">Loopback only — no remote access</p>
 </header>
 
-<main>
+<main data-conf="view-root">
   <!-- AC1 (CDT-697): the home is the two-pane triage and nothing else —
        the inbox list left, the decision pane right (Triage.dc.html). -->
-  <section id="board" class="main-view">
+  <section id="board" class="main-view" data-conf="view-root">
     <section id="triage" class="triage">
       <section id="inbox" class="inbox" aria-label="Inbox">
         <header class="inbox-head">
@@ -69,14 +69,14 @@
           <span id="decision-slug" class="mono"></span>
           <span id="decision-age" class="muted"></span>
         </div>
-        <h2 id="decision-question">Nothing needs you. No run waits on a decision.</h2>
+        <h2 id="decision-question" data-conf="triage-question">Nothing needs you. No run waits on a decision.</h2>
         <div id="decision-choices" class="choices" role="group" aria-label="Choices"></div>
         <div class="decision-support">
           <div id="decision-why" class="why">
             <div class="why-label">Why it halted</div>
             <div id="decision-why-body" class="why-body">—</div>
           </div>
-          <pre id="decision-output" class="why-output" tabindex="0"></pre>
+          <pre id="decision-output" class="why-output" tabindex="0" data-conf="haltpanel-log"></pre>
         </div>
         <p id="decision-refusal" class="refusal" role="status" hidden></p>
         <form id="decision-steer-form" class="decision-steer">
@@ -214,13 +214,46 @@
 
   <!-- The Console view carries everything AC1 lifts out of the home:
        the run board, the Halts/Queue/Checks panels, and the lifecycle
-       graph. The chat is its own view now (CDT-698-C7). -->
-  <section id="console" class="console-view" aria-label="Console" hidden>
-    <div class="section-head">
-      <h2>Run board</h2>
+       graph. The chat is its own view now (CDT-698-C7).
+       CDT-715-C3: the bar, the two panes, the column head, and the command
+       row are Console.html's own structure (artboard 02); every value in
+       them is the journal's — the runs, the picked run, its events, and its
+       transcript tail. The Halts/Queue/Checks panels and the graph ride
+       below the panes: the artboard measures none of them. -->
+  <section id="console" class="console-view" aria-label="Console" hidden data-conf="view-root">
+    <header class="console-bar" data-conf="console-header">
+      <span class="console-brand">chief<span class="console-brand-slash">/</span>ops</span>
+      <span class="console-addr">127.0.0.1:8090</span>
+      <span class="console-status" id="console-status"></span>
+    </header>
+    <div class="console-panes">
+      <section class="console-runs" aria-labelledby="console-runs-head">
+        <h2 id="console-runs-head" class="sr-only">Run board</h2>
+        <div class="console-columns" aria-hidden="true">
+          <span></span><span>Run</span><span>State</span><span>Host</span><span>Stint</span><span>HB</span>
+        </div>
+        <div id="ticket-groups" class="groups"></div>
+        <p id="board-empty" class="empty" hidden>The journal holds no runs. Route work to start one.</p>
+        <form id="console-command" class="console-command">
+          <label class="console-command-field">
+            <span class="console-caret" aria-hidden="true">❯</span>
+            <span class="sr-only">Command</span>
+            <input id="console-input" type="text" placeholder="run CDT-670 --autopilot=auto"
+              data-conf="command-input">
+          </label>
+          <button class="console-key console-key-go" type="submit">Enter ⏎</button>
+        </form>
+      </section>
+      <section class="console-picked" aria-label="Selected run">
+        <div class="console-picked-head" id="console-picked-head"></div>
+        <div class="console-picked-body">
+          <p class="console-note">── journal</p>
+          <ul id="console-journal" class="console-journal"></ul>
+          <p class="console-note" id="console-tail-head">── session tail</p>
+          <div id="console-tail" class="console-tail"></div>
+        </div>
+      </section>
     </div>
-    <div id="ticket-groups" class="groups"></div>
-    <p id="board-empty" class="empty" hidden>The journal holds no runs. Route work to start one.</p>
 
     <div class="panels">
       <div class="panel">
@@ -253,7 +286,7 @@
        headline on the live situation, the Needs-you cards beside the Working
        now panel, and the runs that finished today below. The layout is the
        artboard's; the type and colors are the epic's shipped tokens. -->
-  <section id="view-summary" class="summary-view" aria-label="Summary" hidden>
+  <section id="view-summary" class="summary-view" aria-label="Summary" hidden data-conf="view-root">
     <header class="summary-head">
       <div class="summary-lead">
         <p id="summary-when" class="summary-when"></p>
@@ -271,6 +304,11 @@
         <div id="summary-working"></div>
       </section>
     </div>
+    <!-- CDT-715-C6 (artboard 08, Mobile): the phone's run list, every run the
+         journal holds except the hero's. renderSummary fills it and lifts the
+         hidden attribute only on the phone; the page's own fold hides it on
+         every wider screen. -->
+    <div id="summary-runlist" class="summary-runlist" hidden></div>
     <section class="summary-earlier" aria-label="Earlier today">
       <h2>Earlier today</h2>
       <div id="summary-earlier" class="summary-chips"></div>
@@ -280,14 +318,14 @@
        the journal holds, in the artboard's five columns, with the picked run
        answered in the drawer beside the table. The layout is the artboard's;
        the type and colors are the epic's shipped tokens. -->
-  <section id="view-board" class="board-view" aria-label="Runs board" hidden>
+  <section id="view-board" class="board-view" aria-label="Runs board" hidden data-conf="view-root">
     <header class="board-head">
       <h2>Runs</h2>
       <p id="board-count" class="board-count" aria-live="polite"></p>
-      <button id="board-run-ticket" type="button" class="primary">Run a ticket</button>
+      <button id="board-run-ticket" type="button" class="primary" data-conf="primary-action">Run a ticket</button>
     </header>
     <div class="board-layout">
-      <div class="board-table">
+      <div class="board-table" data-conf="board-table">
         <div class="board-columns" aria-hidden="true">
           <span>Run</span><span>State</span><span>Host</span><span>Workflow</span><span>Age</span>
         </div>
@@ -295,13 +333,18 @@
         <p id="board-none" class="empty" hidden></p>
       </div>
       <div id="board-drawer-slot" class="drawer-slot">
-        <aside id="board-drawer" class="board-drawer" aria-label="Selected run" hidden>
+        <aside id="board-drawer" class="board-drawer" aria-label="Selected run" hidden data-conf="selected-run">
           <p id="board-drawer-slug" class="mono muted"></p>
           <h3 id="board-drawer-title">—</h3>
           <dl id="board-drawer-facts" class="board-drawer-facts"></dl>
+          <!-- CDT-715-C5 r5: the artboard's log box (Main.html:113) rides the
+               drawer, filled from GET /v1/runs/{run}/output — the same bounded
+               tail read the Console's session tail uses. An empty tail names
+               the absence in the page's own words. -->
+          <pre id="board-drawer-log" class="board-drawer-log" data-conf="run-log"></pre>
           <p id="board-drawer-refusal" class="refusal" role="status" hidden></p>
           <div id="board-drawer-actions" class="board-drawer-actions"
-            role="group" aria-label="Run actions"></div>
+            role="group" aria-label="Run actions" data-conf="run-action-row"></div>
           <div class="board-drawer-foot">
             <button id="board-drawer-open" type="button" class="primary">Open the full run page</button>
             <button id="board-drawer-close" type="button">Close</button>
@@ -313,12 +356,15 @@
   <!-- CDT-698-C5: the Runs kanban, per artboard 03 (Kanban.dc.html) — one
        column per run state in the artboard's order, the run you stopped in a
        column of its own, and the picked card answered in the board drawer.
-       The layout is the artboard's; the type and colors are the epic's
-       shipped tokens. -->
-  <section id="view-kanban" class="kanban-view" aria-label="Runs kanban" hidden>
+       CDT-715-C4: the view wears the artboard's header, grid, and card box;
+       the words and the data stay the page's own shipped tokens. -->
+  <section id="view-kanban" class="kanban-view" aria-label="Runs kanban" hidden data-conf="view-root">
     <header class="kanban-head">
-      <h2>Runs by state</h2>
-      <p id="kanban-count" class="kanban-count" aria-live="polite"></p>
+      <div class="kanban-head-main">
+        <p class="kanban-eyebrow">claude-dev-team</p>
+        <h2>Runs by state</h2>
+        <p id="kanban-count" class="kanban-count" aria-live="polite"></p>
+      </div>
       <button id="kanban-run-ticket" type="button" class="primary">Run a ticket</button>
     </header>
     <div class="kanban-layout">
@@ -329,67 +375,90 @@
   <!-- CDT-698-C6: the Runs timeline, per artboard 04 (Timeline.dc.html) —
        one lane per run beside a shared time axis, each bar drawn from the
        run's own journal rows, with its halts and the decisions that lifted
-       them as marks. The layout is the artboard's; the type and colors are
-       the epic's shipped tokens. -->
-  <section id="view-timeline" class="timeline-view" aria-label="Runs timeline" hidden>
+       them as marks. CDT-715-C4: the view wears the artboard's header,
+       frame, bar box, and bottom pane (the picked run, its halt and
+       decision steps, and the board's next up); the words and the data
+       stay the page's own shipped tokens. The drawer slot sits after the
+       pane so the pane keeps the artboard's selected-run position. -->
+  <section id="view-timeline" class="timeline-view" aria-label="Runs timeline" hidden data-conf="view-root">
     <header class="timeline-head">
       <h2>Timeline</h2>
       <p id="timeline-count" class="timeline-count" aria-live="polite"></p>
+      <span class="timeline-modes" role="group" aria-label="Timeline display">
+        <span class="timeline-pill" aria-current="true">Timeline</span>
+        <span class="timeline-pill">Table</span>
+      </span>
       <button id="timeline-run-ticket" type="button" class="primary">Run a ticket</button>
     </header>
     <div class="timeline-layout">
-      <div class="timeline-frame">
+      <div class="timeline-frame" data-conf="timeline-table">
         <div class="timeline-grid">
           <div id="timeline-axis" class="timeline-axis" aria-hidden="true"></div>
           <div id="timeline-lanes" class="timeline-lanes"></div>
         </div>
       </div>
-      <div id="timeline-drawer-slot" class="drawer-slot"></div>
     </div>
+    <section class="timeline-pane" aria-label="Selected run">
+      <article class="timeline-pane-run" data-conf="selected-run">
+        <header class="timeline-pane-head" id="timeline-pane-head"></header>
+        <ol class="timeline-steps" id="timeline-steps" data-conf="step-track"></ol>
+      </article>
+      <article class="timeline-pane-next" aria-label="Next up">
+        <p class="timeline-next-label">Next up</p>
+        <p class="timeline-next-title" id="timeline-next-title"></p>
+        <p class="timeline-next-note" id="timeline-next-note"></p>
+      </article>
+    </section>
+    <div id="timeline-drawer-slot" class="drawer-slot"></div>
     <p id="timeline-none" class="empty" hidden></p>
   </section>
   <!-- CDT-698-C7: the chat view (artboard 05, ChatFirst) — the Chief's
        head over the page's one conversation thread, and a composer whose
        message reaches a run through the corrections verb. -->
-  <section id="view-chat" class="chat-view" aria-label="Chief chat" hidden>
-    <header class="chat-head">
-      <span class="chat-avatar" aria-hidden="true">C</span>
-      <div class="chat-who">
-        <h2>Chief</h2>
-        <p class="chat-sub">Drives tickets to done · autopilot auto</p>
-      </div>
-    </header>
-    <ol id="thread" class="chat-thread" aria-label="Conversation with the Chief"></ol>
-    <div id="chat-drawer-slot" class="drawer-slot"></div>
-    <form id="chat-composer" class="chat-composer">
-      <div id="chat-pills" class="chat-pills">
-        <button type="button" class="chat-pill" data-kind="ticket">Run a ticket</button>
-        <button type="button" class="chat-pill" data-kind="ticket">Report a defect</button>
-        <button type="button" class="chat-pill" data-kind="ticket">New idea</button>
-        <button type="button" class="chat-pill" data-kind="epic">Plan an epic</button>
-      </div>
-      <div class="chat-entry">
-        <label>Run
-          <select id="chat-run"></select>
-        </label>
-        <label class="grow">Message the Chief
-          <input id="chat-message" type="text" required
-            placeholder="Tell the Chief what to do…">
-        </label>
-        <button type="submit" class="primary">Send</button>
-      </div>
-    </form>
+  <section id="view-chat" class="chat-view" aria-label="Chief chat" hidden data-conf="view-root">
+    <!-- CDT-715-C6c (artboard 05, ChatFirst.html:23/:42): the pane carries
+         the conversation, the runs aside lists the journal beside it. -->
+    <div class="chat-pane">
+      <header class="chat-head">
+        <span class="chat-avatar" aria-hidden="true">C</span>
+        <div class="chat-who">
+          <h2>Chief</h2>
+          <p class="chat-sub">Drives tickets to done · autopilot auto</p>
+        </div>
+      </header>
+      <ol id="thread" class="chat-thread" aria-label="Conversation with the Chief" data-conf="chat-thread"></ol>
+      <div id="chat-drawer-slot" class="drawer-slot"></div>
+      <form id="chat-composer" class="chat-composer" data-conf="chat-input">
+        <div id="chat-pills" class="chat-pills">
+          <button type="button" class="chat-pill" data-kind="ticket">Run a ticket</button>
+          <button type="button" class="chat-pill" data-kind="ticket">Report a defect</button>
+          <button type="button" class="chat-pill" data-kind="ticket">New idea</button>
+          <button type="button" class="chat-pill" data-kind="epic">Plan an epic</button>
+        </div>
+        <div class="chat-entry">
+          <label>Run
+            <select id="chat-run"></select>
+          </label>
+          <label class="grow">Message the Chief
+            <input id="chat-message" type="text" required
+              placeholder="Tell the Chief what to do…">
+          </label>
+          <button type="submit" class="primary">Send</button>
+        </div>
+      </form>
+    </div>
+    <aside id="chat-runs" class="chat-runs" aria-label="Runs"></aside>
   </section>
 
   <!-- AC3 (CDT-697): the run detail follows RunDetail.dc.html — header
        actions, facts strip, timeline (Journal), output with its steer bar. -->
-  <aside id="detail" class="detail" aria-label="Run detail" hidden>
+  <aside id="detail" class="detail" aria-label="Run detail" hidden data-conf="view-root">
     <nav class="crumbs" aria-label="Breadcrumb">
       <button id="detail-back" type="button">Runs</button>
       <span aria-hidden="true">/</span>
       <span id="detail-crumb" class="crumb-run">—</span>
     </nav>
-    <header class="detail-head card">
+    <header class="detail-head card" data-conf="detail-header">
       <div class="detail-id">
         <div class="detail-status">
           <p id="detail-badge" class="badge" data-state="unknown">—</p>
@@ -419,7 +488,7 @@
         </details>
       </section>
 
-      <section class="detail-block output-panel" aria-label="Session output">
+      <section class="detail-block output-panel" aria-label="Session output" data-conf="session-output">
         <div class="output-head">
           <h3>Session output</h3>
           <span id="output-meta" class="muted"></span>
@@ -428,7 +497,7 @@
             title="Show the raw transcript bytes the host wrote">Raw</button>
         </div>
         <pre id="detail-output" class="output" tabindex="0"></pre>
-        <form id="steer-form" class="steer">
+        <form id="steer-form" class="steer" data-conf="session-input">
           <label class="steer-input">
             <span class="sr-only">Steer note for the session</span>
             <input id="steer-text" type="text"
@@ -445,16 +514,16 @@
        Esc closes it. The list filters the tickets the journal serves and
        the selected run's actions; the run verbs ride the board drawer's
        gate. -->
-  <div id="palette-backdrop" class="palette-backdrop" hidden>
+  <div id="palette-backdrop" class="palette-backdrop" hidden data-conf="view-root">
     <section id="palette" class="palette" role="dialog" aria-modal="true"
-      aria-label="Command palette">
+      aria-label="Command palette" data-conf="palette-dialog">
       <label class="palette-search">
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
           stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <span class="sr-only">Command</span>
         <input id="palette-input" type="text" role="combobox" aria-expanded="false"
           aria-controls="palette-list" autocomplete="off" spellcheck="false"
-          placeholder="Type to run a ticket or act on the selected run…">
+          placeholder="Type to run a ticket or act on the selected run…" data-conf="palette-input">
         <kbd>esc</kbd>
       </label>
       <div id="palette-list" class="palette-list" role="listbox"

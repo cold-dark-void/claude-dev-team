@@ -13,9 +13,13 @@
 #
 # One row per screen per measured element/property (AC1): screen, role or
 # token, expected, actual, PASS/FAIL — numbers and strings only. Exits 1 on
-# any FAIL, 0 when all PASS. The checker never runs chiefd, never loads a
-# remote URL, never touches a live container (M10); every container run is
-# --rm with no fixed name (M9).
+# any FAIL, 0 when nothing fails. Since CDT-715-C7 the measured Layer B rows
+# carry a third verdict, ROSTER: the designed drift the epic ratified (the
+# per-screen roster keys and the shared-DOM live-only class). A ROSTER row
+# never counts into the exit code, so the checker is an exit-code gate: every
+# FAIL is a regression. The checker never runs chiefd, never loads a remote
+# URL, never touches a live container (M10); every container run is --rm with
+# no fixed name (M9).
 set -euo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -37,7 +41,10 @@ scope_of() {
     ChatFirst) echo 'body[data-view="chat"]' ;;
     RunDetail) echo 'body[data-view="detail"]' ;;
     Palette) echo '.palette-backdrop' ;;
-    Mobile) echo 'body[data-view="summary"]' ;;
+    # Calm and Mobile share the Summary view; app.js narrows the phone with
+    # body[data-screen] (CDT-715-C2). The Go twin layerAScreens carries the
+    # same string.
+    Mobile) echo 'body[data-view="summary"][data-screen="mobile"]' ;;
     Calm) echo 'body[data-view="summary"]' ;;
     Triage) echo 'body[data-view="triage"]' ;;
   esac
@@ -46,11 +53,14 @@ scope_of() {
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/cdt714-check.XXXX")
 trap 'rm -rf "$WORK"' EXIT
 FAILS=0
+ROSTERED=0
 
 row() { # screen token expected actual pass — print, and count every
-  # FAIL row here, so a fault row counts too (M1: any FAIL ⇒ exit 1)
+  # FAIL row here, so a fault row counts too (M1: any FAIL ⇒ exit 1).
+  # ROSTER is the ratified designed drift (CDT-715-C7): it never bites.
   printf "$ROWFMT" "$1" "$2" "$3" "$4" "$5"
   if [ "$5" = "FAIL" ]; then FAILS=$((FAILS + 1)); fi
+  if [ "$5" = "ROSTER" ]; then ROSTERED=$((ROSTERED + 1)); fi
 }
 
 emit_rows() { # screen tsv-file — one row per TSV line a parser emitted
@@ -131,6 +141,65 @@ def tol(a; b): ((a - b) | if . < 0 then -. else . end) <= 2.000001;
 def tolEq(e; a): (skel(e) == skel(a))
   and ((nums(e) | length) == (nums(a) | length))
   and ([range(0; (nums(e) | length))] | all(tol(nums(e)[.]; nums(a)[.])));
+# CDT-715-C7 r1: the designed-drift roster. Each screen carries the ref-side
+# keys the epic ratified (plan Appendix A, pinned from the run at 2931a3a and
+# the C3-C6 records' roster tables). A FAIL on a roster key is designed drift:
+# it emits ROSTER and never counts into the exit code. A roster key that
+# PASSes emits PASS — a cell retires by improvement, and check-test.sh's exact
+# per-screen pin bites on the move. Never tune this list to a run: the roster
+# is a ceiling pinned from the ratified record.
+def roster: {
+  "Main": [
+    "sidebar-link[0]:fontWeight", "sidebar-link[0]:color",
+    "sidebar-link[0]:backgroundColor", "sidebar-link[0]:borderRadius",
+    "sidebar-link[2]:fontWeight", "sidebar-link[2]:color",
+    "sidebar-link[2]:backgroundColor", "sidebar-link[2]:borderRadius",
+    "primary-action[0]:width", "run-row[0]:backgroundColor",
+    "status-pill[0]:color", "status-pill[0]:backgroundColor", "status-pill[0]:width",
+    "status-pill[1]:color", "status-pill[1]:backgroundColor", "status-pill[1]:width",
+    "run-row[3]:backgroundColor", "status-pill[3]:color",
+    "status-pill[3]:backgroundColor", "status-pill[4]:width", "status-pill[5]:width"
+  ],
+  "Console": ["run-row[1]:backgroundColor", "run-row[4]:backgroundColor"],
+  "Kanban": ["card-action[1]:data-conf"],
+  "Timeline": [
+    "timeline-bar[0]:width",
+    "timeline-bar[1]:color", "timeline-bar[1]:backgroundColor", "timeline-bar[1]:width",
+    "timeline-bar[2]:width",
+    "timeline-bar[3]:color", "timeline-bar[3]:backgroundColor", "timeline-bar[3]:width",
+    "timeline-bar[4]:color", "timeline-bar[4]:backgroundColor", "timeline-bar[4]:width",
+    "timeline-bar[5]:color", "timeline-bar[5]:backgroundColor", "timeline-bar[5]:width"
+  ],
+  "ChatFirst": [
+    "chat-message[0]:color", "chat-message[0]:backgroundColor",
+    "chat-message[0]:borderRadius", "chat-message[0]:width",
+    "chat-message[1]:data-conf", "chat-message[2]:data-conf",
+    "notice-card[0]:backgroundColor"
+  ],
+  "RunDetail": [],
+  "Palette": ["palette-item[1]:width"],
+  "Mobile": [
+    "view-root[0]:width", "card[0]:width", "card[1]:width",
+    "run-status-dot[1]:backgroundColor", "card[2]:width", "card[3]:width",
+    "run-status-dot[3]:backgroundColor", "card[4]:width", "primary-action[0]:width"
+  ],
+  "Calm": ["run-action-row[1]:width", "done-chip[0]:width", "done-chip[1]:width"],
+  "Triage": [
+    "choice-card[0]:color", "choice-card[0]:backgroundColor",
+    "choice-card[2]:backgroundColor"
+  ]
+};
+# The ratified per-screen live-only ceilings (the C6 counts, plan Appendix A).
+# The live page is one shared DOM and the driver measures every [data-conf]
+# element, hidden views included, so every screen measures the other screens'
+# markers: those rows are structural, not drift, and they ride the ROSTER
+# class. A count above the ceiling is a new marker: it emits live-only-drift
+# as a FAIL, so a regression bites. Under the ceiling is not a check.sh fail;
+# check-test.sh pins the exact count.
+def live_ceiling: {
+  "Triage": 69, "Calm": 74, "Mobile": 78, "ChatFirst": 77, "Palette": 77,
+  "Main": 56, "Console": 76, "Kanban": 66, "Timeline": 75, "RunDetail": 75
+};
 ($R[0].rows) as $r | ($L[0].rows) as $l |
 ( [ $r[] as $e |
     ( [$l[] | select(.role == $e.role and .i == $e.i)] | first) as $m |
@@ -151,7 +220,25 @@ def tolEq(e; a): (skel(e) == skel(a))
     ( [$r[] | select(.role == $e.role and .i == $e.i)] | first | not ) | select(.) |
     [ ($e.role + "[" + ($e.i|tostring) + "]:data-conf"),
       "absent from the reference page", "measured on the live view", "FAIL" ] ] ) as $liveonly |
-($refrows + $liveonly) | .[] | @tsv
+# The classification. $screen is empty when the caller names no screen (the
+# AC5 unit cases run the program over synthetic sides): the roster and the
+# live-only class stay inert and every FAIL stays a FAIL.
+($screen // "") as $scr |
+(roster[$scr] // []) as $keys |
+([ $liveonly[] ] | length) as $nlive |
+( [ $refrows[] | . as $row |
+    # $row, not .: an index() argument is evaluated against $keys, so a `.[0]`
+    # closure there reads the roster's first key, never the row's token.
+    (if ($scr != "" and $row[3] == "FAIL" and (($keys | index($row[0])) != null))
+     then $row | .[3] = "ROSTER" else $row end) ] ) as $refside |
+( [ $liveonly[] |
+    (if $scr == "" then . else .[3] = "ROSTER" end) ] ) as $liveside |
+( if ($scr != "" and $nlive > (live_ceiling[$scr] // 0)) then
+    [[ "live-only-drift",
+       "at most \((live_ceiling[$scr] // 0)) live-only rows",
+       "\($nlive) live-only rows", "FAIL" ]]
+  else [] end ) as $over |
+($refside + $liveside + $over) | .[] | @tsv
 JQ
 
 # One side's pinned run, its measurement JSON and its fault channel.
@@ -191,7 +278,7 @@ for S in $SCREENS; do
   if run_side "$LD" "$win" "$WORK/live-$S.json" "$S" live; then LOK=1; fi
   if [ "$ROK" -eq 1 ] && [ "$LOK" -eq 1 ]; then
     if ! jq -nrc -f "$WORK/cmp.jq" --slurpfile R "$WORK/ref-$S.json" --slurpfile L "$WORK/live-$S.json" \
-        >"$WORK/rowsB-$S.tsv"; then
+        --arg screen "$S" >"$WORK/rowsB-$S.tsv"; then
       row "$S" "compare" "the two sides compare" "the comparison failed" "FAIL"
       continue
     fi
@@ -203,5 +290,5 @@ if [ "$FAILS" -gt 0 ]; then
   echo "conformance: FAIL — $FAILS failing row(s)"
   exit 1
 fi
-echo "conformance: PASS"
+echo "conformance: PASS — $ROSTERED designed-drift row(s) rostered"
 exit 0

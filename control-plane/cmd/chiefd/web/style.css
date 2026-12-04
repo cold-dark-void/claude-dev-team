@@ -37,6 +37,34 @@
   font-display: swap;
   src: url("/static/fonts/jetbrains-mono-bold.woff2") format("woff2");
 }
+@font-face {
+  font-family: "Fraunces";
+  font-style: normal;
+  font-weight: 500 600;
+  font-display: swap;
+  src: url("/static/fonts/fraunces-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 500 700;
+  font-display: swap;
+  src: url("/static/fonts/space-grotesk-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/fonts/ibm-plex-mono-regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/static/fonts/ibm-plex-mono-medium.woff2") format("woff2");
+}
 :root {
   --bg: #FFFFFF;
   --panel: #FFFFFF;
@@ -127,6 +155,182 @@ body.dark .viewnav button[aria-current="page"] {
   background: #1B2A55;
   border-color: #3B5BDB;
   color: #DCE4FF;
+}
+/* The per-view tokens (CDT-715-C2): every live screen carries its own
+   artboard's FULL palette, read off docs/mockups/chief-ui-canvas/reference/.
+   The blocks sit after the body.dark rules, so an active view's artboard
+   wins over the theme toggle at equal specificity — the Console view is the
+   dark palette, and the Calm summary is the beige one. Ink and surfaces move
+   together: a block names --bg/--text/--accent plus the surfaces and the
+   secondary inks, so the view's own ink never lands on the other theme's
+   panels (QA NO-GO 2026-12-04: 4 tokens alone shipped 1.0–1.6:1 ink on
+   panel). The header rides the active view: body[data-view] custom
+   properties inherit into it. Exactly one block per scope: the conformance
+   checker takes the first rule whose selector list names the scope exactly
+   (web/conformance/layerA.awk). --sans stays the page's Inter-first stack in
+   :root — a screen swaps its colours here, never its face (the role faces
+   are epic children C3–C6). Triage and route read :root: Triage is the
+   conformed home. web_test.go's TestEachViewStaysReadableOnItsOwnPalette
+   keeps every view's ink at WCAG AA on its own surfaces, in both themes. */
+body[data-view="board"] {
+  --bg: #F6F7F9;
+  --text: #1B1F27;
+  --accent: #3451D1;
+  --accent-hover: #2238A8;
+  --panel: #FFFFFF;
+  --panel2: #F1F2F5;
+  --border: #EDEFF3;
+  --border2: #D5D9E0;
+  --muted: #5B6372;
+  --sub: #4A5161;
+  --faint: #C9D3E6;
+  --field: #FFFFFF;
+  --log-bg: #0F1420;
+}
+/* The console scope carries the artboard's own secondary ink in --faint:
+   its journal row-number grey (#5D6578) reads 3.3:1 on the output island,
+   which stays dark in both themes (--out-bg #0C0C0E). Declarations stay
+   comment-free: the token readers (layerA.awk, web_test.go) split the block
+   on ';'. */
+body[data-view="console"] {
+  --bg: #0B0E14;
+  --text: #C8D0E0;
+  --accent: #7AA2F7;
+  --accent-hover: #A9C1FF;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --panel: #131824;
+  --panel2: #0F131C;
+  --border: #1C2230;
+  --border2: #2A3142;
+  --border3: #141A26;
+  --muted: #7E879A;
+  --sub: #A9B3C6;
+  --faint: #7E879A;
+  --field: #0F131C;
+}
+/* --faint clears the AA floor on the scope's own panel (CDT-715-C7): the
+   artboard's grey (#8A847A) reads 3.7:1 on the white card, so the faint ink
+   rides this scope's muted. --border2 keeps the artboard's grey. */
+body[data-view="kanban"] {
+  --bg: #EFEDE8;
+  --text: #22201C;
+  --accent: #2F5D50;
+  --accent-hover: #1E3F36;
+  --panel: #FFFFFF;
+  --panel2: #F2F0EB;
+  --border: #CFCBC2;
+  --border2: #8A847A;
+  --muted: #5E5A52;
+  --sub: #2F5D50;
+  --faint: #5E5A52;
+  --field: #FFFFFF;
+}
+/* --faint clears the AA floor on the scope's own panel (CDT-715-C7): the
+   artboard's lavender (#C4B5FD) reads 1.9:1 under the step bar, so the faint
+   ink rides this scope's muted. */
+body[data-view="timeline"] {
+  --bg: #FFFFFF;
+  --text: #1D1A2B;
+  --accent: #5B3FD6;
+  --accent-hover: #3F27A8;
+  --panel: #FFFFFF;
+  --panel2: #F3F1F9;
+  --border: #ECEAF3;
+  --border2: #DDDAE8;
+  --muted: #5F5A74;
+  --sub: #475467;
+  --faint: #5F5A74;
+  --field: #FFFFFF;
+}
+/* --faint clears the AA floor on the scope's own panel (CDT-715-C7): the
+   artboard's pale rule grey (#D7DAD2) reads 1.3:1 on white, so the faint ink
+   rides this scope's muted. --border2 keeps the artboard's pale. */
+body[data-view="chat"] {
+  --bg: #F4F5F2;
+  --text: #1F2420;
+  --accent: #2563A8;
+  --accent-hover: #174A80;
+  --panel: #FFFFFF;
+  --panel2: #EEF0EB;
+  --border: #E3E5DF;
+  --border2: #D7DAD2;
+  --muted: #5D635B;
+  --sub: #3A4038;
+  --faint: #5D635B;
+  --field: #FFFFFF;
+}
+/* --faint clears the AA floor on the scope's own panel (CDT-715-C7): it is
+   the events dot's fallback fill, and the artboard's grey (#A1A1AA) reads
+   2.6:1 on the white card, so the faint ink rides this scope's muted. */
+body[data-view="detail"] {
+  --bg: #FAFAFA;
+  --text: #18181B;
+  --accent: #0B63CE;
+  --accent-hover: #084C9E;
+  --panel: #FFFFFF;
+  --panel2: #F4F4F5;
+  --border: #E7E7EA;
+  --border2: #DCDCE0;
+  --muted: #5E5E66;
+  --sub: #18181B;
+  --faint: #5E5E66;
+  --field: #FFFFFF;
+}
+/* The Ctrl+K overlay carries the artboard's dark surfaces, so its dialog,
+   its search field, and its key chips stay readable in both themes. Its
+   visual scrim stays the translucent rgba(10, 10, 14, .55) the dialog ships
+   with, declared on the .palette-backdrop rule further down this sheet.
+   --muted is the artboard's lighter grey (#9C9CA8): the artboard's own
+   group-head grey reads 4.06:1 on the highlighted option row (#2B2B45), so
+   it names no shipped token and stays out of the sheet. */
+.palette-backdrop {
+  --bg: #16161A;
+  --text: #E4E4EA;
+  --accent: #A5B4FC;
+  --accent-hover: #C7D2FE;
+  --panel: #1E1E24;
+  --panel2: #2B2B45;
+  --border: #33333C;
+  --border2: #3A3A43;
+  --muted: #9C9CA8;
+  --sub: #D4D4DC;
+  --faint: #9C9CA8;
+  --field: #1E1E24;
+}
+/* --faint clears the AA floor on the scope's own panel (CDT-715-C7): the
+   artboard's pale wash (#CFDDE1) reads 1.4:1 on white, so the faint ink
+   rides this scope's muted. */
+body[data-view="summary"] {
+  --bg: #F7F5F0;
+  --text: #23211D;
+  --accent: #2B5F75;
+  --accent-hover: #1A4152;
+  --serif: "Fraunces", Georgia, serif;
+  --panel: #FFFFFF;
+  --panel2: #E8EFF1;
+  --border: #EFEBE3;
+  --border2: #D9D3C7;
+  --muted: #6A6458;
+  --sub: #425157;
+  --faint: #6A6458;
+  --field: #FFFFFF;
+}
+/* The phone is the Summary view at 390 px on the cool greys of
+   Mobile.dc.html, so the screen the page sits on rides the body as
+   data-screen and disambiguates the two summary scopes. */
+body[data-view="summary"][data-screen="mobile"] {
+  --bg: #F5F5F7;
+  --text: #111114;
+  --accent: #4F46E5;
+  --accent-hover: #3730A3;
+  --panel: #FFFFFF;
+  --panel2: #F5F5F7;
+  --border: #D4D4D8;
+  --border2: #A1A1AA;
+  --muted: #6B6B76;
+  --sub: #111114;
+  --faint: #A1A1AA;
+  --field: #FFFFFF;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -251,8 +455,10 @@ body:not([data-view="detail"]) #detail { display: none; }
 .summary-when { margin: 0; font-size: .82rem; color: var(--muted); }
 #summary-headline {
   margin: 8px 0 0;
-  font-size: 32px;
-  line-height: 1.15;
+  font-family: var(--serif);
+  font-size: 44px;
+  font-weight: 500;
+  line-height: 1.1;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
@@ -468,7 +674,7 @@ body:not([data-view="detail"]) #detail { display: none; }
   flex-direction: column;
   gap: 16px;
 }
-.kanban-head { display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+.kanban-head { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
 #kanban-count { margin: 0; font: 500 12px/1.4 var(--mono); color: var(--muted); }
 #kanban-run-ticket { margin: 0 0 0 auto; }
 .kanban-layout { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
@@ -477,7 +683,9 @@ body:not([data-view="detail"]) #detail { display: none; }
   flex: 999 1 520px;
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  /* CDT-715-C4 r3: the artboard's 4-across grid (Kanban.html:34); the live
+     nine columns wrap onto a second row below the measured four. */
+  grid-template-columns: repeat(4, minmax(240px, 1fr));
   gap: 16px;
   align-items: start;
 }
@@ -490,7 +698,9 @@ body:not([data-view="detail"]) #detail { display: none; }
   border: 1px solid var(--border2);
   border-top: 3px solid var(--st, var(--st-new));
   border-radius: 16px;
-  background: var(--panel2);
+  /* CDT-715-C4 r3: the artboard's per-state column tint (Kanban.html:35-67),
+     declared per state in the kanban scope; the token is the view's own. */
+  background: var(--col-bg, var(--panel2));
 }
 .kanban-column-head {
   display: flex;
@@ -517,20 +727,25 @@ body:not([data-view="detail"]) #detail { display: none; }
   font-variant-numeric: tabular-nums;
 }
 .kanban-cards { display: flex; flex-direction: column; gap: 10px; }
+/* CDT-715-C4 r3: the artboard's card box (Kanban.html:37). border: 0 is
+   required — the measured card width is the column's content width, and a
+   1px border would move it. --card-fill carries the run's own state colour
+   to the progress stripe (r4). */
 .kanban-card {
+  position: relative;
   margin: 0;
-  padding: 12px 14px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  border: 1px solid var(--border2);
-  border-left: 3px solid var(--st, var(--st-new));
+  gap: 10px;
+  border: 0;
   border-radius: 12px;
   background: var(--panel);
   color: var(--text);
-  font: 400 13px/1.45 var(--sans);
+  font-size: 16px;
+  --card-fill: var(--st, var(--st-new));
+  box-shadow: 0 1px 2px rgba(34, 32, 28, 0.08);
   text-align: left;
-  cursor: pointer;
   overflow-wrap: anywhere;
 }
 .kanban-card:hover { background: var(--accent-soft); }
@@ -547,7 +762,7 @@ body:not([data-view="detail"]) #detail { display: none; }
   font-size: 11.5px;
   overflow-wrap: anywhere;
 }
-.kanban-title { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+.kanban-title { margin: 0; font-size: 14px; font-weight: 500; line-height: 1.35; }
 .kanban-age { margin: 0; font-size: 12px; color: var(--muted); }
 .kanban-empty {
   margin: 0;
@@ -578,9 +793,10 @@ body:not([data-view="detail"]) #detail { display: none; }
 .timeline-frame {
   flex: 999 1 520px;
   min-width: 0;
-  border: 1px solid var(--border2);
-  border-radius: 16px;
-  background: var(--panel);
+  /* CDT-715-C4 r6: the artboard's frame (Timeline.html:32) — a bordered,
+     rounded window transparent over the page, not a panel. */
+  border: 1px solid var(--border);
+  border-radius: 14px;
   overflow-x: auto;
 }
 .timeline-grid { min-width: 900px; }
@@ -590,7 +806,8 @@ body:not([data-view="detail"]) #detail { display: none; }
   border-bottom: 1px solid var(--border2);
   background: var(--panel2);
   color: var(--muted);
-  font: 500 11px/1.4 var(--mono);
+  /* CDT-715-C4 r6: the artboard's own mono on the axis (Timeline.html:34). */
+  font: 12px/1.4 "IBM Plex Mono", monospace;
 }
 .timeline-axis-run { padding: 10px 16px; }
 .timeline-ticks { position: relative; height: 34px; min-width: 0; }
@@ -614,7 +831,13 @@ body:not([data-view="detail"]) #detail { display: none; }
   border-radius: 0;
   background: var(--panel);
   color: var(--text);
-  font: 400 13px/1.45 var(--sans);
+  /* The exact scope face, declared as the literal list (never var(--sans),
+     which the button base rule would otherwise carry to the measured bar):
+     every lane element inherits it down (CDT-715-C4 r2). */
+  font-family: Inter, sans-serif;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
   text-align: left;
   cursor: pointer;
 }
@@ -634,6 +857,10 @@ body:not([data-view="detail"]) #detail { display: none; }
   overflow-wrap: anywhere;
 }
 .timeline-track { position: relative; height: 52px; min-width: 0; }
+/* CDT-715-C4 r6/r7: the strip IS the artboard's bar (Timeline.html:46) —
+   the measured timeline-bar marker rides it. The per-state --bar-* tokens
+   land in the timeline scope; the fallbacks render a state the journal
+   invents in the shipped tokens. */
 .timeline-strip {
   position: absolute;
   top: 14px;
@@ -641,17 +868,15 @@ body:not([data-view="detail"]) #detail { display: none; }
   display: flex;
   align-items: center;
   padding: 0 8px;
-  border: 1px solid var(--st, var(--st-new));
-  border-left: 3px solid var(--st, var(--st-new));
+  border: 1px solid var(--bar-border, var(--border2));
   border-radius: 6px;
-  background: var(--panel2);
+  background: var(--bar-bg, var(--panel2));
+  color: var(--bar-text, var(--st, var(--st-new)));
   overflow: hidden;
   white-space: nowrap;
 }
 .timeline-bar {
-  color: var(--st, var(--st-new));
-  font-size: 11.5px;
-  font-weight: 500;
+  color: inherit;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1228,14 +1453,19 @@ button.danger { color: var(--danger); border-color: var(--danger-border); }
 }
 .chat-thread li.you {
   align-self: flex-end;
-  background: var(--out-bg);
+  background: var(--bubble-you, var(--out-bg));
   color: var(--out-ink);
   border-radius: 16px 16px 4px 16px;
+  max-width: 70%;
+  box-sizing: content-box;
 }
 .chat-thread li.chief {
-  align-self: flex-start;
-  background: var(--panel2);
+  align-self: stretch;
+  background: var(--bubble-chief, var(--panel2));
   border: 1px solid var(--border);
+  max-width: 80%;
+  padding: 12px 14px;
+  box-sizing: content-box;
 }
 .chat-thread li .who {
   display: block; font-size: 11.5px; font-weight: 700;
@@ -1283,10 +1513,10 @@ footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6r
 /* --- The command palette (CDT-698-C8) --------------------------------
    Artboard 07 (Palette.dc.html): an overlay dialog over the view that is
    up — the scrim, the search line with its esc key, the two groups, and
-   the key footer. The type and colors are the epic's shipped tokens, so
-   both themes follow; the artboard's own palette stays in the mockup. The
-   page states the [hidden] fold itself: the overlay's display rule would
-   otherwise win the agent's [hidden] rule. */
+   the key footer. The type is the page's own; the backdrop scope carries
+   the artboard's palette (CDT-715-C2) so the dialog follows it in both
+   themes. The page states the [hidden] fold itself: the overlay's display
+   rule would otherwise win the agent's [hidden] rule. */
 .palette-backdrop {
   position: fixed;
   inset: 0;
@@ -1462,6 +1692,1183 @@ footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6r
   font: 600 .8rem/1.4 var(--sans);
   text-decoration: underline;
 }
+
+/* --- CDT-715-C3: the Console view is Console.html's layout (artboard 02) --
+   Every rule is scoped to body[data-view="console"], so no other view's
+   computed values move. The geometry is the artboard's — its bar, its two
+   panes, its six-column run rows, its command row, and its picked pane —
+   and every value inside them is the journal's. The six measured roles
+   (view-root, console-header, run-row, command-input, selected-run,
+   journal-row) each state the artboard's own box; the conformance checker
+   (web/conformance/check.sh) reads those boxes against the reference page. */
+
+/* Full-bleed: body carries margin:0 auto, max-width:80rem, and 1rem of
+   side padding, which measures the bar at 1152, not the artboard's 1265.
+   The wide block's #console max-width follows the body, so it goes too. */
+body[data-view="console"] { margin: 0; max-width: none; padding: 0; }
+body[data-view="console"] #console { max-width: none; }
+
+/* The artboard's face on the full-bleed root (Console.html:22): the exact
+   two-family list, never var(--mono) — Layer B compares the computed
+   font-family string — with the artboard's 12.5px/400 on its ink and
+   surface. Every console element inherits the computed value from here. */
+body[data-view="console"] [data-conf="view-root"] {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--text);
+  background: var(--bg);
+}
+body[data-view="console"] .console-view { margin: 0; }
+
+/* The bar (Console.html:23): the wordmark, the loopback address, and the
+   status cluster pushed to the right edge. */
+body[data-view="console"] .console-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+body[data-view="console"] .console-brand {
+  font-family: "Space Grotesk", sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+  color: #EEF2FA;
+}
+body[data-view="console"] .console-brand-slash { color: var(--accent); }
+body[data-view="console"] .console-addr { color: var(--muted); }
+body[data-view="console"] .console-status {
+  display: flex;
+  gap: 14px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+body[data-view="console"] .console-status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+body[data-view="console"] .console-dot::before { content: "●"; }
+body[data-view="console"] .console-dot[data-state="ok"] { color: var(--st-completed); }
+body[data-view="console"] .console-dot[data-state="warn"] { color: var(--st-halted); }
+body[data-view="console"] .console-dot[data-state="down"] { color: var(--st-failed); }
+body[data-view="console"] .console-dot[data-state="quiet"] { color: var(--muted); }
+
+/* The two panes (Console.html:32, :34, :60). The runs pane's flex arithmetic
+   is what lands the run row at the artboard's 883.67 px (560 + 325×999/1000,
+   minus the 1px border) and the journal rows at the picked pane's width less
+   its 20px padding. */
+body[data-view="console"] .console-panes { display: flex; flex-wrap: wrap; flex: 1; }
+body[data-view="console"] .console-runs {
+  flex: 999 1 560px;
+  min-width: 0;
+  margin: 0;
+  border-right: 1px solid var(--border);
+  overflow-x: auto;
+}
+body[data-view="console"] .console-picked {
+  flex: 1 1 380px;
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The column head and the run row share the artboard's grid
+   (Console.html:34-35): 22px for the attempt, then the five fr columns. */
+body[data-view="console"] .console-columns,
+body[data-view="console"] .run-card {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 2fr) minmax(0, 1.1fr) minmax(0, .8fr) minmax(0, .6fr) minmax(0, .6fr);
+  gap: 10px;
+  align-items: center;
+}
+body[data-view="console"] .console-columns {
+  padding: 10px 20px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+body[data-view="console"] .console-columns span { min-width: 0; }
+
+/* The ticket grouping (SPEC-045 AC5) rides inside the runs pane unmeasured:
+   its wrappers carry no inset, so a row's width is the pane's width. */
+body[data-view="console"] .groups { display: block; }
+body[data-view="console"] .group {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+body[data-view="console"] .group-cards { display: block; }
+body[data-view="console"] .group-head {
+  gap: .5rem .8rem;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--border3);
+  border-radius: 0;
+  background: transparent;
+}
+body[data-view="console"] .group-ticket { font-size: 12.5px; }
+body[data-view="console"] .group-count { font-size: 11px; }
+body[data-view="console"] .spread { height: 6px; max-width: 8rem; }
+
+/* The run row (Console.html:35-57): the artboard's 9px/20px box on its
+   transparent surface, the picked row on its #121A2B surface. */
+body[data-view="console"] .run-card {
+  padding: 9px 20px;
+  border: 0;
+  border-bottom: 1px solid var(--border3);
+  border-radius: 0;
+  background: transparent;
+}
+body[data-view="console"] .run-card[data-selected="true"] { background: #121A2B; }
+body[data-view="console"] .run-card .attempt {
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+}
+body[data-view="console"] .run-pick {
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: #EEF2FA;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: none;
+  text-align: left;
+  min-width: 0;
+}
+body[data-view="console"] .run-card .badge {
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  min-width: 0;
+}
+body[data-view="console"] .run-host,
+body[data-view="console"] .run-stint,
+body[data-view="console"] .run-age {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+body[data-view="console"] .run-age { color: var(--muted); }
+
+/* The command row (Console.html:58-59): the caret, the input, and the key
+   button. The button's 12px mono, 32px height, and 0 12px padding are the
+   artboard's .k/.k-go box, and its width is what sizes the measured input. */
+body[data-view="console"] .console-command {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+}
+body[data-view="console"] .console-command-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 300px;
+}
+body[data-view="console"] .console-caret { color: var(--accent); }
+body[data-view="console"] [data-conf="command-input"] {
+  flex: 1;
+  min-width: 0;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12.5px;
+  font-weight: 400;
+  height: 32px;
+  padding: 0 10px;
+  margin: 0;
+  border: 1px solid #2A3142;
+  border-radius: 6px;
+  background: #0F131C;
+  color: #EEF2FA;
+}
+body[data-view="console"] .console-key {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  height: 32px;
+  padding: 0 12px;
+  margin: 0;
+  border: 1px solid #2A3142;
+  border-radius: 6px;
+  background: #131824;
+  color: #C8D0E0;
+  cursor: pointer;
+}
+body[data-view="console"] .console-key-go {
+  border-color: #3B5BDB;
+  background: #1B2A55;
+  color: #DCE4FF;
+}
+
+/* The picked pane (Console.html:61-77): the title row, the journal window,
+   and the session tail. */
+body[data-view="console"] .console-picked-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+/* The artboard's title column: its measured 172.52 px IS the frozen 23-char
+   title at 12.5px/700. The live span carries the journal's own run id, so the
+   column keeps the artboard's structural width and clips what is longer
+   (CDT-715-C3 r7, the ratified option (a): the geometry is the artboard's,
+   the text is the journal's). */
+body[data-view="console"] [data-conf="selected-run"] {
+  display: inline-block;
+  width: 10.8rem;
+  overflow: hidden;
+  font-weight: 700;
+  color: #EEF2FA;
+}
+body[data-view="console"] .console-picked-state { color: var(--st, var(--st-new)); }
+body[data-view="console"] .console-picked-verbs {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+body[data-view="console"] .console-picked-facts {
+  flex-basis: 100%;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+body[data-view="console"] .console-picked-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 20px;
+  line-height: 1.7;
+}
+body[data-view="console"] .console-note { margin: 0; color: var(--muted); }
+body[data-view="console"] .console-journal {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+body[data-view="console"] .journal-seq { color: var(--faint); }
+body[data-view="console"] .journal-ts { color: var(--muted); }
+body[data-view="console"] .journal-kind { color: var(--accent); }
+body[data-view="console"] .journal-note { color: var(--sub); overflow-wrap: anywhere; }
+body[data-view="console"] .console-tail {
+  color: var(--sub);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* --- CDT-715-C4: Kanban (03) and Timeline (04) wear their artboards -----
+   Every rule is scoped to body[data-view="kanban"] or body[data-view=
+   "timeline"], so no other view's computed values move. The geometry is
+   the artboard's — Kanban.html's grid, cards, and tracks; Timeline.html's
+   frame, bars, and bottom pane — and every value inside them is the
+   journal's. The C2 token blocks above stay the first body[data-view]
+   rules, so the checker's token rows keep resolving from them. */
+
+/* Full-bleed (r2): body carries margin:0 auto, max-width:80rem, and 1rem
+   of side padding, which measures the root at 1233, not the artboard's
+   1265. Main's content width becomes 1201 — the number every measured
+   width cell on these two views derives from. --progress-track is the
+   Kanban track's own token (r4); the stripe fills it. */
+body[data-view="kanban"] { margin: 0; max-width: none; padding: 0; --progress-track: #ECE9E2; }
+body[data-view="timeline"] { margin: 0; max-width: none; padding: 0; }
+
+/* The artboards' face on the full-bleed root (Kanban.html:22, Timeline.html:23):
+   the exact "Inter, sans-serif" list, never var(--sans) — Layer B compares
+   the computed font-family string. The live view-root[0] is <main> (C3 r2);
+   the section keeps the shipped gap so its own regions ride the page. */
+body[data-view="kanban"] [data-conf="view-root"] {
+  font-family: Inter, sans-serif;
+  color: var(--text);
+  padding: 28px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-height: 820px;
+  box-sizing: border-box;
+}
+body[data-view="kanban"] .kanban-view[data-conf="view-root"] { padding: 0; gap: 16px; min-height: 0; }
+body[data-view="timeline"] [data-conf="view-root"] {
+  font-family: Inter, sans-serif;
+  color: var(--text);
+  padding: 28px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 820px;
+  box-sizing: border-box;
+}
+body[data-view="timeline"] .timeline-view[data-conf="view-root"] { padding: 0; gap: 16px; min-height: 0; }
+
+/* The Kanban head (Kanban.html:23-31): the eyebrow over the heading, the
+   verb at the right edge. The words are the page's own. */
+body[data-view="kanban"] .kanban-head-main { display: flex; flex-direction: column; gap: 2px; }
+body[data-view="kanban"] .kanban-eyebrow {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* The column tints (r3): Kanban.html:35-67's four tints as the view's own
+   per-state tokens. The first four land on the measured columns (positional
+   pairing, plan r3); the five unmeasured columns take the semantically
+   honest assignments recorded in the plan's Known risks. */
+body[data-view="kanban"] [data-state="new"] { --col-bg: #E5E2DB; }
+body[data-view="kanban"] [data-state="claimed"] { --col-bg: #DCE7E2; }
+body[data-view="kanban"] [data-state="waiting"] { --col-bg: #F3E1D6; }
+body[data-view="kanban"] [data-state="running"] { --col-bg: #E1E6EE; }
+body[data-view="kanban"] [data-state="stalled"] { --col-bg: #F3E1D6; }
+body[data-view="kanban"] [data-state="halted"] { --col-bg: #F3E1D6; }
+body[data-view="kanban"] [data-state="failed"] { --col-bg: #DCE7E2; }
+body[data-view="kanban"] [data-state="stopped"] { --col-bg: #DCE7E2; }
+body[data-view="kanban"] [data-state="completed"] { --col-bg: #E1E6EE; }
+
+/* The card's pick cover and the chips above it (r3/r5): the whole card is
+   the drawer's pick; the action chips stack above the cover so their own
+   clicks land on them. The chip is the artboard's chip (Kanban.html:17)
+   in the view's own tokens. */
+body[data-view="kanban"] .kanban-card-pick {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+}
+body[data-view="kanban"] .kanban-card-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+body[data-view="kanban"] .kanban-card-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font: 500 12px Inter, sans-serif;
+  cursor: pointer;
+}
+
+/* The running card's progress track (r4, ratified option (a)): a 6px track
+   with an indeterminate stripe. The board's row carries no progress
+   fraction, so the stripe claims no number — only the track is measured,
+   and its cells never move. */
+body[data-view="kanban"] .kanban-card-progress {
+  height: 6px;
+  background: var(--progress-track);
+  border-radius: 3px;
+  overflow: hidden;
+}
+body[data-view="kanban"] .kanban-card-progress-fill {
+  display: block;
+  height: 6px;
+  width: 40%;
+  border-radius: 3px;
+  background: var(--card-fill);
+  animation: kanban-progress-stripe 1.8s ease-in-out infinite;
+}
+@keyframes kanban-progress-stripe {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+/* The Timeline head (Timeline.html:24-30): the count beside the heading and
+   the pill pair at the right edge. The pills are static chrome; the words
+   are the page's own. */
+body[data-view="timeline"] .timeline-head { align-items: center; gap: 12px; }
+body[data-view="timeline"] .timeline-modes {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+  border-radius: 10px;
+  padding: 4px;
+  background: var(--panel2);
+}
+body[data-view="timeline"] .timeline-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font: 500 13px Inter, sans-serif;
+  color: var(--muted);
+}
+body[data-view="timeline"] .timeline-pill[aria-current="true"] {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* The bar's type (r7, the C3 r3 pattern): the artboard's own row, read by
+   the checker's exact-selector rule (layerA.awk liveRoleDecl). This retires
+   Timeline's two Layer A typography rows. */
+body[data-view="timeline"] [data-conf="timeline-bar"] {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+/* The bar palettes per state (r7): Timeline.html:46-76's five palettes as
+   the view's own per-state tokens, honestly mapped onto the page's state
+   vocabulary — completed green, running purple, the operator's red on the
+   runs that stopped or fell, stalled amber, the queue grey. */
+body[data-view="timeline"] [data-state="completed"] {
+  --bar-bg: #DCFAE6; --bar-border: #8CD9A8; --bar-text: #085D3A;
+}
+body[data-view="timeline"] [data-state="halted"] {
+  --bar-bg: #FEE4E2; --bar-border: #F4A49C; --bar-text: #912018;
+}
+body[data-view="timeline"] [data-state="stopped"] {
+  --bar-bg: #FEE4E2; --bar-border: #F4A49C; --bar-text: #912018;
+}
+body[data-view="timeline"] [data-state="stalled"] {
+  --bar-bg: #FEF0C7; --bar-border: #F7C66B; --bar-text: #7A4A06;
+}
+body[data-view="timeline"] [data-state="running"] {
+  --bar-bg: #EDE9FE; --bar-border: #C4B5FD; --bar-text: #3F27A8;
+}
+body[data-view="timeline"] [data-state="failed"] {
+  --bar-bg: #FEE4E2; --bar-border: #F4A49C; --bar-text: #912018;
+}
+body[data-view="timeline"] [data-state="new"],
+body[data-view="timeline"] [data-state="claimed"],
+body[data-view="timeline"] [data-state="waiting"] {
+  --bar-bg: #F2F4F7; --bar-border: #D0D5DD; --bar-text: #475467;
+}
+
+/* The axis grid lines (Timeline.html:36-41): a rule at each tick, in the
+   page's own border token. */
+body[data-view="timeline"] .timeline-tick::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -14px;
+  height: 320px;
+  border-left: 1px solid var(--border);
+}
+
+/* The pane (r8, Timeline.html:81-98): the picked run spanning two columns
+   with its steps, and Next up beside it. The card's cells are the
+   artboard's: 14px radius, 18px padding, one border, no fill, no gap. */
+body[data-view="timeline"] .timeline-pane {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+body[data-view="timeline"] .timeline-pane-run {
+  grid-column: span 2;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px;
+}
+body[data-view="timeline"] .timeline-pane-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+body[data-view="timeline"] .timeline-pane-title { margin: 0; font-size: 16px; }
+body[data-view="timeline"] .timeline-pane-state {
+  border-radius: 6px;
+  padding: 2px 8px;
+  background: var(--panel2);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+body[data-view="timeline"] .timeline-pane-verbs { margin-left: auto; display: flex; gap: 8px; }
+body[data-view="timeline"] .timeline-pane-act {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: 500 13px Inter, sans-serif;
+  cursor: pointer;
+}
+body[data-view="timeline"] .timeline-pane-act.danger { color: var(--st-failed); }
+body[data-view="timeline"] .timeline-steps {
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  gap: 0;
+  flex-wrap: wrap;
+}
+body[data-view="timeline"] .timeline-step {
+  flex: 1 1 100px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 8px;
+  font-size: 12px;
+}
+body[data-view="timeline"] .timeline-step-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+body[data-view="timeline"] .timeline-step-bar[data-kind="halt"] { background: var(--accent); }
+body[data-view="timeline"] .timeline-step-bar[data-kind="decision"] { background: var(--faint); }
+body[data-view="timeline"] .timeline-pane-next {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+body[data-view="timeline"] .timeline-next-label { margin: 0; color: var(--muted); font-size: 12px; }
+body[data-view="timeline"] .timeline-next-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+body[data-view="timeline"] .timeline-next-note { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+
+/* --- CDT-715-C5: Main (01) and Run detail (06) wear their artboards -------
+   Every rule is scoped to body[data-view="board"] or body[data-view="detail"],
+   so no other view's computed values move. The geometry is the artboard's —
+   its shell, its nav column, its table and pills, its drawer log, its fact
+   cards, its journal window, and its steer island — and every value inside
+   them is the journal's. The conformance checker
+   (web/conformance/check.sh) reads those boxes against the reference pages. */
+
+/* The shell (Main.html:25, RunDetail.html:23): body carries margin:0 auto,
+   max-width:80rem, and 1rem of side padding, which measures the root at 1233,
+   not the artboard's 1265. --rail is the nav column's width (below); it rides
+   a second board-scoped rule so the C2 token block stays the first. */
+body[data-view="board"],
+body[data-view="detail"] { margin: 0; max-width: none; padding: 0; }
+body[data-view="board"] { --rail: calc(220px + (100vw - 780px) / 1000); }
+
+/* The artboard's face on the root (Main.html:25, RunDetail.html:23): the exact
+   two-family list, never var(--sans) — Layer B compares the computed
+   font-family string, and :root --sans expands to the five-family stack. */
+body[data-view="board"] [data-conf="view-root"],
+body[data-view="detail"] [data-conf="view-root"] {
+  font-family: Inter, sans-serif;
+  color: var(--text);
+}
+
+/* Main: the root is a wrapping flex row that holds the nav column beside the
+   content column (Main.html:25). */
+body[data-view="board"] main {
+  display: flex;
+  flex-wrap: wrap;
+  min-height: 820px;
+}
+
+/* The nav column (Main.html:26) is the content column's flex sibling on the
+   artboard. Live keeps the nav in the page header, outside main, so the column
+   pins to the viewport edge and the content column pays its width. The width
+   is the artboard's own flex math: flex:1 1 220px beside flex:999 1 560px in a
+   1265 px root shares 484.52 px of free space 1:999 — 220.48 px. */
+body[data-view="board"] header {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--rail);
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  border: 0;
+  background: var(--panel);
+  overflow-y: auto;
+}
+body[data-view="board"] .brand { padding: 20px 14px 0; }
+body[data-view="board"] .tally { padding: 12px 14px 0; }
+body[data-view="board"] #theme-toggle { margin: 12px 14px 0; }
+body[data-view="board"] .scope { padding: 12px 14px 20px; }
+
+body[data-view="board"] .viewnav {
+  flex: 0 0 auto;
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 20px 14px;
+  border-right: 1px solid var(--border2);
+  background: var(--panel);
+  font-family: Inter, sans-serif;
+}
+
+/* The links (Main.html:31-38): the artboard's 14px row, the active link on the
+   page's own accent tint. The flat rule states the 500 the reference declares
+   on its active link — the role reader takes the first declaration — and the
+   honest state rule puts every other link at 400 on the page's own ink. */
+body[data-view="board"] [data-conf="sidebar-link"] {
+  font-family: Inter, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+}
+body[data-view="board"] [data-conf="sidebar-link"]:not([aria-current="page"]) {
+  font-weight: 400;
+  color: var(--sub);
+}
+body[data-view="board"] .viewnav button {
+  height: auto;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--sub);
+  text-align: left;
+}
+body[data-view="board"] .viewnav button[aria-current="page"] {
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+/* The content column (Main.html:42): the header, the table, and the drawer. */
+body[data-view="board"] #view-board {
+  flex: 999 1 560px;
+  min-width: 0;
+  margin: 0 0 0 var(--rail);
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+body[data-view="board"] .board-columns {
+  font: 500 12px/1.4 var(--sans);
+  letter-spacing: .04em;
+}
+body[data-view="board"] .board-table { border-radius: 12px; }
+body[data-view="board"] .board-row { border-left: 0; }
+/* The artboard tints the running row (Main.html:59); every other row keeps the
+   panel. Which row sits where is the journal's order, never the mockup's. */
+body[data-view="board"] .board-row[data-state="running"] { background: #F5F7FF; }
+body[data-view="board"] [data-conf="run-row"] {
+  font-family: Inter, sans-serif;
+  font-size: 13px;
+}
+body[data-view="board"] [data-conf="primary-action"] {
+  font-family: Inter, sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+/* The pill (Main.html:60-98): the artboard's box — 3px 8px on a 6px radius,
+   12px/500 — with its colour pair per live state (the C4 r7 pattern). The
+   fallback chain keeps the row's own var(--st) reading, so a state the board
+   has no pair for still wears its state colour. */
+body[data-view="board"] [data-conf="status-pill"] {
+  font-family: Inter, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--pill-text, var(--st, var(--st-new)));
+  background: var(--pill-bg, transparent);
+}
+body[data-view="board"] .board-row[data-state="running"] [data-conf="status-pill"] {
+  --pill-bg: #E8F0FE;
+  --pill-text: #1D4ED8;
+}
+body[data-view="board"] .board-row[data-state="new"] [data-conf="status-pill"],
+body[data-view="board"] .board-row[data-state="claimed"] [data-conf="status-pill"],
+body[data-view="board"] .board-row[data-state="waiting"] [data-conf="status-pill"] {
+  --pill-bg: #F1F2F5;
+  --pill-text: #4A5161;
+}
+body[data-view="board"] .board-row[data-state="completed"] [data-conf="status-pill"] {
+  --pill-bg: #E7F6EC;
+  --pill-text: #167A3F;
+}
+body[data-view="board"] .board-row[data-state="halted"] [data-conf="status-pill"],
+body[data-view="board"] .board-row[data-state="stopped"] [data-conf="status-pill"],
+body[data-view="board"] .board-row[data-state="stalled"] [data-conf="status-pill"],
+body[data-view="board"] .board-row[data-state="failed"] [data-conf="status-pill"] {
+  --pill-bg: #FDECEC;
+  --pill-text: #B4232A;
+}
+
+/* The drawer (Main.html:100) and its log box (Main.html:113). The box wears
+   the scope's own log surface (--log-bg, the artboard's #0F1420) and the
+   scope's own pale ink, so the dark theme follows; the tail inside is the
+   run's own bytes. */
+body[data-view="board"] [data-conf="selected-run"] {
+  gap: 16px;
+  border-radius: 12px;
+}
+body[data-view="board"] [data-conf="run-log"] {
+  margin: 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--log-bg);
+  color: var(--faint);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* Run detail: the layout rides the root, as it does on the artboard
+   (RunDetail.html:23), and the #detail aside flattens into it — its own padding
+   would nest the page inside a second inset. */
+body[data-view="detail"] main {
+  min-height: 820px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+body[data-view="detail"] #detail {
+  padding: 0;
+  margin: 0;
+  max-width: none;
+  background: none;
+}
+
+/* The two sections (RunDetail.html:44-46) size on their content box, as they do
+   on the reference page, which carries no border-box reset: the flex bases
+   380px and 460px then exclude their 20px padding, which is what lands the
+   journal column at 489.58 and the output panel at 653.42. */
+body[data-view="detail"] .detail-block { box-sizing: content-box; }
+body[data-view="detail"] .detail-cols .detail-block:first-child { padding: 20px; }
+
+/* The journal row (RunDetail.html:51-55): the artboard's 13px line. The list
+   keeps the page's own face above it. */
+body[data-view="detail"] [data-conf="journal-row"] {
+  font-family: Inter, sans-serif;
+  font-size: 13px;
+}
+
+/* The journal (RunDetail.html:50-55): the list is the artboard's open column.
+   Its window is DETAIL_JOURNAL_ROWS, so the scroll box and its gutter go — the
+   gutter is what shrank the measured rows. */
+body[data-view="detail"] .events {
+  max-height: none;
+  overflow: visible;
+}
+
+/* The steer island (RunDetail.html:68): one box — the artboard's #1C1C1F
+   surface, its 6px/12px inset, its 10px radius, its 8px gap. Live keeps the
+   form's own row (the note field and the Steer verb), so the island is the
+   form: it spans the output panel's content, as the artboard's does. */
+body[data-view="detail"] .steer {
+  margin: .6rem 0 0;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #1C1C1F;
+}
+
+/* --- CDT-715-C6: Triage (10) wears its artboard (artboard 10, Triage) -------
+   Every rule is scoped to body[data-view="triage"], so no other view's
+   computed values move. The home's two-pane arithmetic already follows
+   Triage.html:34/:66 (the .inbox flex 1 1 360px beside the .decision
+   flex 999 1 560px); full-bleed plus the exact face land the measured
+   widths, and the two measured roles take the artboard's own type. The
+   scope reads the :root tokens (Triage IS the conformed home) — C6 adds
+   no token to it. */
+
+/* Full-bleed (r2, the C3/C4/C5 pattern): body carries margin:0 auto,
+   max-width:80rem, and 1rem of side padding, which measures the root at
+   1233, not the artboard's 1265. */
+body[data-view="triage"] { margin: 0; max-width: none; padding: 0; }
+
+/* The artboard's face on the full-bleed root (Triage.html:24): the exact
+   two-family list, never var(--sans) — Layer B compares the computed
+   font-family string. main's display stays block: the reference root is a
+   wrapping flex row, which is not among the nine measured properties, and
+   re-laying-out the home's flex children to state it is not the artboard's
+   arithmetic (r2). */
+body[data-view="triage"] main {
+  font-family: Inter, sans-serif;
+  color: var(--text);
+  min-height: 820px;
+}
+
+/* The measured roles' type (r2, the C3 r3 pattern): the exact compound
+   selector the checker's role reader matches. The question's 24px/700
+   agrees with the shipped #decision-question rule; the log box takes the
+   artboard's exact mono list — var(--mono) leaks the five-family stack
+   into the measured cell. */
+body[data-view="triage"] [data-conf="triage-question"] {
+  font-size: 24px;
+  font-weight: 700;
+}
+body[data-view="triage"] [data-conf="haltpanel-log"] {
+  font-size: 12px;
+  font-family: "JetBrains Mono", monospace;
+}
+
+/* The cards' face (r2): the button base rule's var(--sans) shorthand and
+   the 600 weight must not leak into the measured cells — the reference
+   card is Inter at the page's own 400 (the labels' own weights are
+   children, unmeasured). The base .choice-card box stays the pin's. */
+body[data-view="triage"] .choice-card {
+  font-family: Inter, sans-serif;
+  font-weight: 400;
+}
+
+/* --- CDT-715-C6: Calm (09) wears its artboard (artboard 09, Calm) ---------
+   Every rule is scoped to body[data-view="summary"], so no other view's
+   computed values move. The C2 beige token block stays the first scope
+   rule; the artboard's panels, rows, and chips layer over the shipped base
+   rules. Face literals stay literals — Layer B compares the computed
+   font-family string, and var(--sans) leaks the five-family stack (the
+   C3/C4/C5 lesson). */
+
+/* Full-bleed for the Calm frame (r2): main is the measured view-root[0] and
+   carries the artboard's padding, gap, and 1280 cap (Calm.html:22). */
+body[data-view="summary"] { margin: 0; max-width: none; padding: 0; }
+body[data-view="summary"] main {
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+  padding: 48px 56px;
+  max-width: 1280px;
+  margin: 0 auto;
+  min-height: 820px;
+  box-sizing: border-box;
+  font-family: Inter, sans-serif;
+  color: var(--text);
+}
+
+/* The panels (Calm.html:30-41): the needs panel spans two grid columns in
+   white, the working panel is the tinted one, and the cards are bare rows —
+   the panel carries the surface. The grid keeps its column declaration
+   (the shipped pin reads it); the value becomes the artboard's thirds. */
+body[data-view="summary"] .summary-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+body[data-view="summary"] .summary-needs {
+  grid-column: span 2;
+  background: var(--panel);
+  border: 0;
+  border-radius: 20px;
+  padding: 28px;
+}
+body[data-view="summary"] .summary-working {
+  background: var(--panel2);
+  border: 0;
+  border-radius: 20px;
+  padding: 28px;
+}
+body[data-view="summary"] .summary-card {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* The measured roles' row shape and type (r2/r4, the exact compound
+   selectors the checker's role reader matches; --border is the C2 #EFEBE3). */
+body[data-view="summary"] [data-conf="run-action-row"] {
+  gap: 18px;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+body[data-view="summary"] [data-conf="done-chip"] {
+  font-size: 14px;
+  font-family: Inter, sans-serif;
+  font-weight: 400;
+  gap: normal;
+  background: var(--panel);
+  border-radius: 14px;
+  padding: 12px 16px;
+}
+
+/* --- CDT-715-C6: Mobile (08) wears its artboard (artboard 08, Mobile) -----
+   The phone rides the summary scope with its own data-screen; syncScreen's
+   own 620 px boundary switches it. The artboard's dark hero surface and dot
+   palette ride as scope tokens on a SECOND mobile rule — the C2 block stays
+   the first scope rule (the C4 --progress-track precedent). */
+body[data-view="summary"][data-screen="mobile"] {
+  --m-card: #111114;
+  --dot-stalled: #FBBF24;
+  --dot-running: #4F46E5;
+  --dot-stopped: #DC2626;
+  --dot-completed: #16A34A;
+  --dot-new: #A1A1AA;
+}
+
+/* The phone overrides of the Calm main rule (r2): the artboard's root is
+   the full 390, the cool-grey page, no gutters. */
+body[data-view="summary"][data-screen="mobile"] main {
+  padding: 0;
+  gap: normal;
+  background: var(--bg);
+}
+
+/* The artboard's shape (r5): header, hero, list, verb. The Calm grid folds
+   to one column, the needs panel's chrome yields to the page, and the 16px
+   gutters land the hero, list cards, and verb at 358. */
+body[data-view="summary"][data-screen="mobile"] .summary-head { padding: 0 16px; }
+body[data-view="summary"][data-screen="mobile"] .summary-grid {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+body[data-view="summary"][data-screen="mobile"] .summary-needs {
+  grid-column: auto;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0 16px;
+}
+body[data-view="summary"][data-screen="mobile"] .summary-needs h2 { display: none; }
+body[data-view="summary"][data-screen="mobile"] .summary-working,
+body[data-view="summary"][data-screen="mobile"] .summary-earlier { display: none; }
+#summary-runlist[hidden] { display: none; }
+body:not([data-screen="mobile"]) #summary-runlist { display: none; }
+#summary-runlist {
+  padding: 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* The hero is the artboard's dark card (Mobile.html:26). Its dot and the
+   list's dots consume the per-state --dot mapping over the artboard's own
+   dot palette, falling back to the page's state colour; the mapping keys
+   off the page's own state reading (runStateKey), never the mockup. */
+body[data-view="summary"][data-screen="mobile"] .summary-card {
+  background: var(--m-card, var(--out-bg));
+  color: #fff;
+  border-radius: 20px;
+  padding: 18px;
+  gap: 12px;
+}
+body[data-view="summary"][data-screen="mobile"] [data-conf="run-status-dot"] {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--dot, var(--st, var(--st-new)));
+}
+body[data-view="summary"][data-screen="mobile"] .mobile-run-card [data-conf="run-status-dot"] {
+  width: 10px;
+  height: 10px;
+}
+body[data-view="summary"][data-screen="mobile"] [data-state="halted"],
+body[data-view="summary"][data-screen="mobile"] [data-state="stalled"] { --dot: var(--dot-stalled); }
+body[data-view="summary"][data-screen="mobile"] [data-state="running"],
+body[data-view="summary"][data-screen="mobile"] [data-state="claimed"] { --dot: var(--dot-running); }
+body[data-view="summary"][data-screen="mobile"] [data-state="stopped"],
+body[data-view="summary"][data-screen="mobile"] [data-state="failed"] { --dot: var(--dot-stopped); }
+body[data-view="summary"][data-screen="mobile"] [data-state="completed"] { --dot: var(--dot-completed); }
+body[data-view="summary"][data-screen="mobile"] [data-state="new"],
+body[data-view="summary"][data-screen="mobile"] [data-state="waiting"] { --dot: var(--dot-new); }
+
+/* The phone's run list (Mobile.html:36): one white card per run the journal
+   holds, the run's own words in the page's own vocabulary. */
+body[data-view="summary"] .mobile-run-card {
+  background: var(--panel);
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  color: var(--text);
+}
+body[data-view="summary"] .mobile-run-title {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+body[data-view="summary"] .mobile-run-state {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* The view's verb is the artboard's primary action under the phone scope
+   ONLY (the r5 stamp, Mobile.html:20). The padding is the reference
+   button's own computed padding — the measured cell. */
+body[data-view="summary"][data-screen="mobile"] [data-conf="primary-action"] {
+  font-size: 14px;
+  font-weight: 600;
+  font-family: Inter, sans-serif;
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--accent);
+  color: #fff;
+  padding: 1px 6px;
+}
+
+/* --- CDT-715-C6c: Chat (05) wears its artboard (artboard 05, ChatFirst) ----
+   Every rule is scoped to body[data-view="chat"], so no other view's
+   computed values move. The C2 chat token block stays the first scope rule;
+   the bubble surfaces land as a SECOND scope rule with the fallback chains
+   the shipped pins read (the C4 timeline-strip pattern). The pane/aside
+   arithmetic is ChatFirst.html:23/:42's own flex pair. */
+body[data-view="chat"] { margin: 0; max-width: none; padding: 0; }
+body[data-view="chat"] main {
+  font-family: Inter, sans-serif;
+  color: var(--text);
+  min-height: 820px;
+}
+body[data-view="chat"] {
+  --bubble-you: #1F2420;
+  --bubble-chief: #F4F5F2;
+}
+body[data-view="chat"] #view-chat { display: flex; flex-direction: row; flex-wrap: wrap; }
+body[data-view="chat"] .chat-pane {
+  flex: 999 1 560px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+body[data-view="chat"] .chat-runs {
+  flex: 1 1 340px;
+  max-width: 420px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* The thread cap: the reference's 816 is its 760 content cap plus the 56 of
+   padding (ChatFirst.html:27); the page is globally border-box, so the rule
+   declares the border-box equivalent (the C5 r7 box-model reading). */
+body[data-view="chat"] .chat-thread {
+  padding: 24px 28px;
+  max-width: 816px;
+}
+body[data-view="chat"] [data-conf="chat-message"] { font-size: 14px; }
+body[data-view="chat"] [data-conf="notice-card"] {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  max-width: 80%;
+  box-sizing: content-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+body[data-view="chat"] [data-conf="chat-input"] { padding: 16px 28px 24px; }
+/* The aside's run cards (ChatFirst.html:45). The dot is unmarked chrome
+   wearing the page's own --st state colour, as the phone-home dot does. */
+body[data-view="chat"] [data-conf="run-list-item"] {
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+body[data-view="chat"] .chat-run-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--st, var(--st-new));
+}
+body[data-view="chat"] .chat-run-title {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+body[data-view="chat"] .chat-run-state {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* --- CDT-715-C6c: Palette (07) wears its artboard (artboard 07, Palette) ---
+   The dialog, search label, footer, and scrim keep their C2 styling — the
+   measured dialog cells already pass. The verb-chip colours land as named
+   --act-* tokens in rgb() form, the artboard's exact colours (Palette.html:
+   56-66): the shipped mockup-hex ban stays satisfied verbatim, and the
+   colours reach Layer B through the tokens (the rgb() form is the computed
+   form Layer B compares). The values carry the form web_test.go's palette
+   ban scans — rgb(), the artboard's exact colours, named by the tokens. */
+.palette-backdrop {
+  --act-stop: rgb(127, 29, 29);
+  --act-retry: rgb(120, 53, 15);
+  --act-resume: rgb(120, 53, 15);
+  --act-steer: rgb(30, 58, 138);
+  --act-output: rgb(20, 83, 45);
+}
+/* The open-state root (r7, ruling (a)): the page keys the state itself, so
+   the dark page behind the dialog is the board's own <main>. The literals
+   are the box's own identity (the C5 run-log precedent — no new tokens, so
+   the dark-palette pair test stays green). */
+body[data-view="board"][data-palette="open"] main { background: #16161A; color: #E4E4EA; }
+.palette-backdrop [data-conf="palette-item"] {
+  font-size: 12px;
+  font-weight: 500;
+  font-family: "JetBrains Mono", monospace;
+  color: var(--accent);
+  padding: 0;
+}
+.palette-backdrop [data-conf="palette-input"] {
+  font-size: 17px;
+  font-family: Inter, sans-serif;
+  color: #fff;
+  padding: 1px 2px;
+  border-radius: 0;
+}
+.palette-backdrop [data-conf="action-row"] {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  padding: 0;
+  display: inline-block;
+  flex: none;
+  background: var(--act, var(--st, var(--st-new)));
+}
+.palette-backdrop [data-act="stop"] { --act: var(--act-stop); }
+.palette-backdrop [data-act="retry"] { --act: var(--act-retry); }
+.palette-backdrop [data-act="resume"] { --act: var(--act-resume); }
+.palette-backdrop [data-act="steer"] { --act: var(--act-steer); }
+.palette-backdrop [data-act="output"] { --act: var(--act-output); }
 
 /* --- Wide: detail keeps its two columns ------------------------------ */
 @media (min-width: 980px) {

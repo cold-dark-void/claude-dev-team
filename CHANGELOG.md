@@ -6,6 +6,12 @@ Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kep
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
 
+### v2.9.9
+
+- **Every Chief UI screen wears its own artboard's look (CDT-715 epic, children C1–C8; acceptance record `docs/internal/chief-ui-acceptance.md`).** The live pages now render each screen from its own artboard's tokens — per-screen background, accent, font faces, layout, sizes, spacing, and radii — on self-hosted fonts (Fraunces, Space Grotesk, IBM Plex Mono shipped with their OFL files). The shared header follows the active view; each scope's faint inks meet the contrast floor on their own surfaces. The chat thread stays honest: chief-only readings of live run-journal facts, no authored operator words.
+- **The conformance checker is a real exit-code gate.** One `check.sh` run over all ten screens exits 0 with `PASS — 784 designed-drift row(s) rostered`: 61 ratified reference-side roster keys plus live-only rows under per-screen ceilings, all pinned from recorded runs. Any new off-roster FAIL, over-ceiling live-only row, marker loss, or removed token reds the run; `check-test.sh` pins per-screen and per-role ROSTER counts in both directions, and the marker inventory stays pinned by equality (`wantMarkers` 64). The Layer A drift table moved forward exactly once during the epic and never regressed.
+- Control-plane `VERSION` moves to 0.9.3.
+
 ### v2.9.8
 
 - **The Chief UI conformance checker measures each screen against its artboard (CDT-714; SPEC-048).** `check.sh` prints one transcript — one row per screen, element, and property, exit 1 on any FAIL. Layer A is a token check from pure file reads — the committed flattened reference pages vs the shipped `style.css` — no browser, no Docker (AC7). Layer B renders each reference page and the matching live view (staged copy + recorded journal fixture; never a running chiefd, never a remote URL — M10) inside the pinned container `chief-conformance:cdt-714`, measures every `data-conf="<role>"` element through `getBoundingClientRect()` and computed styles on both sides, and compares with M3's tolerances: colour and font exact, size, padding, gap, radius, and width within ±2 px; a role present on one side only is a FAIL row, not a skip. The baseline run fails on the unmarked live screens (AC2) — epic children 2–4 add the markers until the checker passes. Control-plane `VERSION` moves to 0.9.2.
