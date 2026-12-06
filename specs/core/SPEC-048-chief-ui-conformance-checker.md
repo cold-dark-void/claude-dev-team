@@ -85,7 +85,13 @@ add the markers to the live markup until the checker passes.
   staged tree for the side under measurement (`-v "$dir:/work:ro"`, staged
   from the repo by `stage.sh`, never the raw checkout), and (b) measurement
   runs append `--virtual-time-budget=500` after the pinned chromium flags
-  (the T0(d) `fonts.ready` ruling); the probe run carries none.
+  (the T0(d) `fonts.ready` ruling); the probe run carries none. CDT-753-C4
+  adds two more, both only on the opt-in `--shots DIR` path: (c) the run
+  mounts the operator's directory read-write (`-v "$SHOTS_DIR:/shots"`), and
+  (d) the run that measures one side also passes
+  `--screenshot=/shots/<Screen>-<side>.png`, so each evidence PNG is written
+  by the same container run that produces that side's measurement. The flag
+  changes no measured value and adds no run.
   The Dockerfile at `control-plane/cmd/chiefd/web/conformance/Dockerfile` MUST
   carry base `debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`
   and the chromium `>= 156.0.8078.114` version gate UNCHANGED (maintainer
@@ -209,7 +215,8 @@ for their screens.
   missing-role FAIL (AC5), the verbatim Dockerfile and invocation pins
   (AC4), the fail-closed image-absent branch via a stubbed `docker` on
   `PATH` (AC7), the fixture-provenance and loopback-only and OFL asserts
-  (AC8), and the reference regeneration report (AC6). Its Layer A
+  (AC8), the reference regeneration report (AC6), and the `--shots DIR`
+  evidence-pair section (CDT-753-C4). Its Layer A
   cross-check diffs the two callers' per-screen row
   tables inside the digest-pinned G-02 image
   (`golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea`);
@@ -285,6 +292,154 @@ for their screens.
   checker loads nothing from outside loopback; every bundled font is OFL.
   Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
 
+### CDT-753-C3
+
+  _Superseded in part: CDT-753-C6 AC2 deletes `placement_waiver` and
+  `drift_waiver`, and AC4 re-derives the `presence` and `roster_reasons` sizes._
+
+- **AC1.** The drift roster re-derives from scratch against the C1/C2 row
+  set at base `7e62f4c`: 40 ratified fixture-data property keys
+  (`roster`), 219 one-side presence regions (`presence`), and 17
+  non-fixture property tokens in a provisional `drift_waiver` that
+  CDT-753-C6 clears one screen per commit (empty before any screen counts
+  PASS). The C7 roster keys this supersedes are gone — the ROSTER verdict
+  class the CDT-714 ACs name now rides the re-derived classes.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC2.** Every ratified property key and presence region carries a
+  one-line reason in `roster_reasons` naming the fixture data (259
+  entries), and no roster key is a layout, size, or placement row. The
+  lane enforces the coverage mechanically: a deleted reason line is a
+  lane FAIL, never silent.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC3.** A fixture-data row ROSTERs and a placement row cannot roster:
+  a known fixture-data key (`palette-item[1]:width`) ROSTERs its own
+  screen's drift, a placement token on a presence-listed region stays a
+  FAIL, and placement ROSTERs only through the C1 `placement_waiver`,
+  which C3 carries byte-identical as the documented transitional record.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC4.** The exact property ROSTER set is pinned per screen (57 tokens:
+  the ratified keys plus the `drift_waiver` tokens). A roster key that
+  retires by improvement shrinks the pin; a retired key that regresses
+  re-widens it and the zero-FAIL assertion names the token.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC5.** [process] The roster is never tuned to a run: the derivation
+  record in `check.sh` names its pinned source (the shipped checker's
+  full run at base `7e62f4c`), the C3 plan's Appendix A regenerates the
+  row inventory, and the maps derive through the plan's classification
+  rules — never hand-copied output. The lane's pins are the gate against
+  tuning the roster to any single run.
+- **AC6.** The re-derivation leaves the measurement driver, the fixture
+  chain, and the Layer A Go twin untouched; the Layer A cross-check stays
+  green unchanged.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh --layer-a
+
+### CDT-753-C4
+
+- **AC1.** `check.sh --shots DIR` captures the evidence pairs: 20 PNGs —
+  `<Screen>-ref.png` and `<Screen>-live.png` for the 10 screens — each one
+  written by the same pinned container run that measures that side. No second
+  run per side, no image change: `chief-conformance:cdt-714` is used as pinned
+  (no tag bump, no pull, no build), and the flag adds one rw mount and one
+  chromium action (M4 (c) and (d)). M1's rows stay numbers and strings: the
+  PNGs are files in the operator's directory, never rows, and the row table
+  stays the only verdict.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC2.** The default output is unchanged. With `--shots` unset the checker
+  adds no mount, no flag, and no line: on the passing path stdout is
+  byte-identical to the pre-C4 checker. The one scoped carve-out is the
+  no-flag failure path: when the reference side of a pair fails, the live-side
+  run is skipped (AC4), so a no-flag run whose reference side fails prints
+  fewer rows than the pre-C4 checker did (AC4's loop guard). The passing path
+  — the path the byte-identity claim is exercised on — is byte-identical. A
+  `--shots` run adds no row when every pair lands: the lane proves
+  it byte-for-byte on the stubbed pair, and on the real pair by the row-table
+  shape — the screen, token, and verdict of every line, in order, plus the line
+  count. Two independent real runs differ only in the measured columns'
+  sub-pixel digits (fractional placement x), which the flag does not touch. The
+  operator note (the directory, the naming, the no-open rule) goes to stderr
+  only.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC3.** Validation fails closed before any output. `--shots DIR` is the one
+  accepted form: DIR must be an existing directory writable by the current
+  user, and the checker never creates it. A missing argument, a nonexistent
+  path, a non-directory path, or any unrecognized argument exits 2 with the
+  usage line and zero rows.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC4.** The evidence is fail-closed. After each side's run `check.sh`
+  asserts that side's PNG exists, is non-empty, and carries the 8-byte PNG
+  signature; a miss emits a `shot-file` FAIL row that counts into the exit
+  code. Chromium reports no error when the mount dir is not writable by uid
+  1000, so the host-side file check is the guard, never the exit code. The
+  screen's live run is skipped when the reference side fails, so a broken pair
+  is one `shot-file` row per screen.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC5.** [process] No agent opens the PNGs. Every check and test on them is
+  metadata: file names, `test -s`, the signature bytes, and counts. Who
+  produces it: the checker lane and any operator run; the rule is printed on
+  the `--shots` run's stderr.
+
+### CDT-753-C6
+
+- **AC1.** The live UI closes the measured drift. `check.sh` exits 0 on all 10
+  screens with x, y, width, and height in the compared set: 119 ROSTERed rows,
+  0 FAIL rows, over 411 placement rows and 548 rect-token rows on 137 matched
+  pairs. Every fix is in `control-plane/cmd/chiefd/web/` (`index.html`,
+  `app.js`, `style.css`). No fixture (`fixture.json`), tolerance constant
+  (`tol`/`tolEq`), or roster entry moved to make a screen pass.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC2.** Both provisional waiver maps are deleted. `placement_waiver` (C1)
+  and `drift_waiver` (C3) each ran empty before any screen counted as PASS, per
+  the operator ruling of 2026-12-04 ("a placement/size difference is never
+  waived"), and wave 7 removed the two `def` blocks with their two
+  classification arms and their bindings. The program carries no waiver class:
+  a FAIL row reaches ROSTER only through the two ratified classes, so placement,
+  size, and non-fixture property drift counts into the exit code.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC3.** Placement measures clean on every screen. With `placement_waiver`
+  emptied, the full sweep prints 0 un-clean placement cells on each of the 10
+  screens (411 clean cells: Main 78, Console 60, Kanban 57, Timeline 30,
+  ChatFirst 36, RunDetail 39, Palette 33, Mobile 36, Calm 12, Triage 30).
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC4.** The ratified maps stay ratified and carry no surplus. 22
+  fixture-data property keys (`roster`), 112 one-side presence regions
+  (`presence`), and 134 one-line reasons (`roster_reasons`). Wave 7 retired the
+  106 inert presence keys with their reasons. 100 match no row on either side
+  (rule (b): the artboard draws no such region and the live page's copy is
+  outside the measured set). The remaining 6 Kanban toggle keys measure as
+  matched pairs: the R2 ruling drew the toggle row on both sides, and the
+  presence class keys only one-side `:data-conf` rows. Removal is the direction
+  that bites: a region that returns to one side yields an unlisted FAIL row. The lane pins the three sizes, asserts that every presence
+  key matches a rostered `:data-conf` row and every such row names a key, and
+  keeps the reason-coverage mutation bite.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+- **AC5.** [process] Each sanctioned ruling class landed as product work, one screen per
+  commit: R1 (Main's rail carries the active index), R2 (Kanban's fold, toggle
+  row, and folded-card state pill), R3 (the run you stopped is not a need), R4
+  (Console's flat urgency rows, with per-ticket grouping as the toggle's ON
+  state), R5 (the chat thread is the journal's), Q1 (the Palette lists the four
+  `cdt-67` chips the seam types), Q2 (the console rows in the board's urgency
+  order), Q3 (Triage's parked-halt two-line state), E1–E8 (ruling `1335dbf0`),
+  and K1–K6 with C1 and the E1/E5 residuals (ruling `3e92aabf`). The two
+  sanctioned board additions are logged under the amend classes `R2-toggle` and
+  `R4-toggle` in `docs/internal/chief-ui-acceptance.md`, at the live box, with
+  the measured coordinates. Each class's artifact is pinned by the lane's test
+  suite (`check-test.sh` and `web_test.go`).
+- **AC6.** Visual fixes keep the behaviour green. `control-plane/cmd/chiefd/`
+  `web_test.go` asserts the Kanban fold and its toggle set, the Console
+  disclosure and its saved setting, the ChatFirst notice card, and the Main
+  steer composer; the stream and restart tests are unchanged and green.
+  `go test ./cmd/chiefd/... -count=1` exits 0 and
+  `generate.sh --check` prints `OK: 10 pages byte-identical`.
+  Verify: bash control-plane/test.sh
+- **AC7.** C6 leaves the checker's contract intact. The row format
+  (screen, token, expected, actual, verdict) and the exit contract (0 with no
+  FAIL row, 1 on any FAIL, 2 on a bad `--shots` argument) are unchanged; the
+  AC1 exit-code cases and the AC7 fail-closed case stay in the lane. Across the
+  wave-7 checker edits the plain run's stdout is byte-identical
+  (`sha256 e4b951436cd4fc7a…`), so no row class moved and no region the lane
+  measures lost an entry.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/check-test.sh
+
 ## Alternatives considered
 
 - **Playwright / Node-based harness** — rejected: the maintainer-pinned
@@ -318,6 +473,24 @@ for their screens.
 - **Reference regen.** `generate.sh --check` prints `OK: 10 pages
   byte-identical` and exits 0 (T2, 2026-12-03; re-proven after the rework
   round).
+- **`--shots` evidence pairs (CDT-753-C4).** `bash
+  control-plane/cmd/chiefd/web/conformance/check-test.sh` exits 0
+  (2026-12-04): 148 assertions, 33 of them the shots section — the stubbed
+  shot-file bite (exit 1, exactly 10 rows, empty dir), the stub pair that
+  proves `--shots` adds no stdout byte at all (byte-identical transcripts), the
+  four validation bites (exit 2, no rows), and the real `--shots` run (the
+  exact 20-name set, every PNG non-empty with the 8-byte signature, the
+  row-table shape equal to the plain run). Standalone: one real
+  `check.sh --shots <mktemp>` run exits 0 with 20 named PNGs and the
+  `PASS — 480 designed-drift row(s) rostered` tail. The lane's stub pair pins
+  the new plain run and the new `--shots` run byte-for-byte at the full 480-row
+  length. Separately (TL + QA, 2026-12-04, audited reproduction not pinned in
+  the lane): with a stubbed `docker` the pre-C4 `check.sh` and the new no-flag
+  run print the same 243-line transcript byte-for-byte, stdout and stderr.
+  Between two real runs the measured
+  columns carry sub-pixel jitter (a plain-vs-plain pair moves 6–7 lines of
+  fractional placement across observed runs), so the byte-identity gate is the
+  stub pair and the real pair compares shape.
 
 ## Version History
 
@@ -325,3 +498,4 @@ for their screens.
 |------|--------|
 | 2026-12-03 | SPEC-048 created (CDT-714 child 1): the two-layer conformance checker — Layer A token rows from the committed reference pages, Layer B rendered measurement inside `chief-conformance:cdt-714` — with the v2.7.1 baseline rule, the pinned container invocation, and the checker lane. Rework round 1 (TL review): the Layer A parser moved into the committed `layerA.awk` (one parser, two callers), every FAIL row counts toward the exit code, and the screen↔view table now names the live mechanisms the harness drives. |
 | 2026-12-03 | Rework round 2 (Step 9 review): AC6's Verify line is the checker lane, which now carries the AC6 section that runs `generate.sh --check` and asserts the byte-identity report; the `specs/TDD.md` index row matches the spec heading; the Covers line names the repo-root `.gitattributes` that carries the `linguist-generated` rule. |
+| 2026-12-06 | CDT-753-C6 (waves 4–7): the `### CDT-753-C6` subsection records the live-UI clearance of the measured drift — 119 ROSTERed rows with 0 FAIL, 411 placement rows over 137 matched pairs, both provisional waiver maps emptied and deleted, and the presence map re-derived to 112 regions with 134 reasons. The C3 subsection carries the supersession note. |

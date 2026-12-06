@@ -19,14 +19,14 @@ a{color:#2B5F75}a:hover{color:#1A4152}
   <header style="display:flex;flex-wrap:wrap;gap:24px;align-items:flex-end">
     <div style="max-width:720px">
       <div style="font-size:13px;color:#6A6458">Wednesday afternoon</div>
-      <h1 style="margin:8px 0 0;font-family:Fraunces,serif;font-size:44px;font-weight:500;line-height:1.1;letter-spacing:-.01em">One run is working. Two need a word from you.</h1>
+      <h1 style="margin:8px 0 0;font-family:Fraunces,serif;font-size:44px;font-weight:500;line-height:1.1;letter-spacing:-.01em">One run is working. One run needs a word from you.</h1>
     </div>
     <button class="q" style="margin-left:auto;background:#23211D;color:#fff;border-color:#23211D">Run a ticket</button>
   </header>
   <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px">
     <section aria-label="Needs you" style="grid-column:span 2;background:#fff;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:18px">
       <h2 style="margin:0;font-family:Fraunces,serif;font-size:22px;font-weight:600">Needs you</h2>
-      <sc-for list="{{needs}}" as="n" hint-placeholder-count="2">
+      <sc-for list="{{needs}}" as="n" hint-placeholder-count="1">
         <div style="display:flex;gap:18px;align-items:flex-start;padding-top:16px;border-top:1px solid #EFEBE3;flex-wrap:wrap">
           <div style="flex:1 1 320px;min-width:0"><div style="font-size:12px;color:{{n.c}};font-weight:600;text-transform:uppercase;letter-spacing:.06em">{{n.state}}</div><div style="font-size:17px;font-weight:600;margin-top:4px">{{n.t}}</div><div style="font-size:14px;color:#6A6458;margin-top:6px;line-height:1.5">{{n.why}}</div></div>
           <div style="display:flex;gap:8px"><button class="q" style="background:#2B5F75;color:#fff;border-color:#2B5F75">{{n.a}}</button><button class="q">Details</button></div>
@@ -35,8 +35,8 @@ a{color:#2B5F75}a:hover{color:#1A4152}
     </section>
     <section aria-label="Working now" style="background:#E8EFF1;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:12px">
       <h2 style="margin:0;font-family:Fraunces,serif;font-size:22px;font-weight:600">Working now</h2>
-      <div style="font-size:17px;font-weight:600">CDT-672 · Web UI v2</div>
-      <div style="font-size:14px;color:#425157;line-height:1.5">Claude is in Tech Lead review. Last output 12 seconds ago.</div>
+      <div style="font-size:17px;font-weight:600">CDT-672 · attempt 1</div>
+      <div style="font-size:14px;color:#425157;line-height:1.5">Last output 12s ago.</div>
       <div style="height:8px;background:#CFDDE1;border-radius:4px;margin-top:6px"><div style="height:8px;width:70%;background:#2B5F75;border-radius:4px"></div></div>
       <div style="font-size:13px;color:#425157">Next: CDT-670, when this ships.</div>
     </section>
@@ -44,7 +44,7 @@ a{color:#2B5F75}a:hover{color:#1A4152}
   <section aria-label="Earlier today" style="display:flex;flex-direction:column;gap:10px">
     <h2 style="margin:0;font-size:13px;color:#6A6458;font-weight:600;text-transform:uppercase;letter-spacing:.08em">Earlier today</h2>
     <div style="display:flex;gap:12px;flex-wrap:wrap">
-      <sc-for list="{{done}}" as="d" hint-placeholder-count="2"><div style="background:#fff;border-radius:14px;padding:12px 16px;font-size:14px"><strong>{{d.t}}</strong> <span style="color:#6A6458">· {{d.m}}</span></div></sc-for>
+      <sc-for list="{{done}}" as="d" hint-placeholder-count="2"><div style="background:#fff;border-radius:14px;padding:12px 16px;font-size:14px"><strong>{{d.t}}</strong><span style="color:#6A6458">· {{d.m}}</span></div></sc-for>
     </div>
   </section>
 </div>
@@ -54,12 +54,11 @@ class Component extends DCLogic {
   renderVals() {
     return {
       needs: [
-        { state: 'Stalled', c: '#A15C07', t: 'CDT-671 · Progress signal for silent runs', why: 'The omp session went quiet after a test run. One retry is left.', a: 'Resume' },
-        { state: 'Stopped', c: '#A3322A', t: 'CDT-600 · dogfood', why: 'You stopped it: the session never got its premise. chiefd is now on the current version.', a: 'Retry' }
+        { state: 'Stalled', c: '#A15C07', t: 'CDT-671 · Progress signal for silent runs', why: 'The omp session went quiet after a test run. One retry is left.', a: 'Resume' }
       ],
       done: [
-        { t: 'CDT-673', m: 'shipped v2.2.4' },
-        { t: 'Setup probe', m: 'completed' }
+        { t: 'CDT-673', m: '18m 0s ago' },
+        { t: 'Setup probe', m: '2m 0s ago' }
       ]
     };
   }

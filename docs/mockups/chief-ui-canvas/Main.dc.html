@@ -27,11 +27,14 @@ a{color:#3451D1}a:hover{color:#2238A8}
       <div style="font-weight:600;font-size:15px">Chief</div>
       <span class="mono" style="margin-left:auto;color:#5B6372">v2.2.3</span>
     </div>
-    <a href="#" style="text-decoration:none;color:#1B1F27;background:#EEF1FC;border-radius:8px;padding:9px 10px;font-size:14px;font-weight:500">Runs</a>
+    <a href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Summary</a>
     <a href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Needs you <span style="background:#FDECEC;color:#B4232A;border-radius:10px;padding:1px 7px;font-size:12px;margin-left:6px">2</span></a>
-    <a href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Tickets</a>
-    <a href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Queue</a>
-    <a href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Nodes</a>
+    <a href="#" style="text-decoration:none;color:#1B1F27;background:#EEF1FC;border-radius:8px;padding:9px 10px;font-size:14px;font-weight:500">Board</a>
+    <a href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Kanban</a>
+    <a href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Timeline</a>
+    <a href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Chat</a>
+    <a href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Console</a>
+    <a href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Run a ticket</a>
     <div style="margin-top:auto;padding:12px 10px;border-top:1px solid #EDEFF3;font-size:12px;color:#5B6372;display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:#1F9D55"></span>wsl-node · native</div>
   </nav>
   <main style="flex:999 1 560px;min-width:0;padding:24px 28px;box-sizing:border-box;display:flex;flex-direction:column;gap:20px">
@@ -44,16 +47,16 @@ a{color:#3451D1}a:hover{color:#2238A8}
       </div>
       <div style="margin-left:auto;display:flex;gap:8px">
         <label style="position:relative"><span style="position:absolute;left:-9999px">Ticket id</span><input placeholder="Ticket id, e.g. CDT-600" style="height:36px;width:200px;border:1px solid #D5D9E0;border-radius:8px;padding:0 12px;font:13px Inter,sans-serif"></label>
-        <button class="btn btn-primary">Run ticket</button>
+        <button class="btn btn-primary">Run a ticket</button>
       </div>
     </header>
     <div style="display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start">
       <section aria-label="Run board" style="flex:999 1 520px;min-width:0;background:#fff;border:1px solid #E4E7EC;border-radius:12px;overflow-x:auto">
-        <div class="row" style="color:#5B6372;font-size:12px;font-weight:500;text-transform:uppercase;letter-spacing:.04em"><div>Run</div><div>State</div><div>Host</div><div>Workflow</div><div>Age</div></div>
+        <div class="row" style="color:#5B6372;font-size:12px;line-height:1.4;font-weight:500;text-transform:uppercase;letter-spacing:.04em"><div>Run</div><div>State</div><div>Host</div><div>Workflow</div><div>Age</div></div>
         <sc-for list="{{runs}}" as="r" hint-placeholder-count="6">
           <div class="row" style="background:{{r.rowBg}}">
             <div><div style="font-weight:500">{{r.title}}</div><div class="mono" style="color:#5B6372">{{r.id}}</div></div>
-            <div><span style="display:inline-flex;align-items:center;gap:6px;background:{{r.sBg}};color:{{r.sFg}};border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:{{r.sFg}}"></span>{{r.state}}</span></div>
+            <div><span style="display:inline-flex;align-items:center;gap:6px;background:{{r.sBg}};color:{{r.sFg}};border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:clip;width:100%;box-sizing:border-box"><span style="width:6px;height:6px;border-radius:50%;background:{{r.sFg}}"></span>{{r.state}}</span></div>
             <div>{{r.host}}</div>
             <div class="mono">{{r.wf}}</div>
             <div style="color:#5B6372">{{r.age}}</div>
@@ -62,18 +65,18 @@ a{color:#3451D1}a:hover{color:#2238A8}
       </section>
       <aside aria-label="Selected run" style="flex:1 1 320px;max-width:380px;background:#fff;border:1px solid #E4E7EC;border-radius:12px;padding:20px;box-sizing:border-box;display:flex;flex-direction:column;gap:16px">
         <div>
-          <div class="mono" style="color:#5B6372">cdt-672-web-ui-v2</div>
-          <h2 style="margin:4px 0 0;font-size:17px;font-weight:600">Web UI v2: operator actions</h2>
+          <div class="mono" style="color:#5B6372">cdt-671-progress-signal</div>
+          <h2 style="margin:4px 0 0;font-size:17px;font-weight:600">CDT-671 · attempt 1</h2>
         </div>
         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;font-size:13px">
-          <div><div style="color:#5B6372;font-size:12px">Host</div>Claude Code</div>
+          <div><div style="color:#5B6372;font-size:12px">Host</div>omp</div>
           <div><div style="color:#5B6372;font-size:12px">Model</div>tier-default</div>
-          <div><div style="color:#5B6372;font-size:12px">Step</div>Tech Lead review</div>
-          <div><div style="color:#5B6372;font-size:12px">Last output</div>12 s ago</div>
+          <div><div style="color:#5B6372;font-size:12px">Step</div>Ship gate</div>
+          <div><div style="color:#5B6372;font-size:12px">Last output</div>1h 05m ago</div>
         </div>
-        <div style="background:#0F1420;color:#C9D3E6;border-radius:10px;padding:12px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.6;white-space:pre-line">› TL review: 3 findings, 0 blocking
-› applying polish to app.js
-› go test ./chief/… ok (13/13)</div>
+        <div style="background:#0F1420;color:#C9D3E6;border-radius:10px;padding:12px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.6;white-space:pre-line">› idle 42m, no step event
+› ship gate asks: go test ./chief/…
+› halted · attempt 1</div>
         <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:#5B6372">Steer at the next step boundary
           <textarea rows="2" style="font:13px Inter,sans-serif;border:1px solid #D5D9E0;border-radius:8px;padding:8px;resize:none"></textarea>
         </label>
@@ -105,12 +108,12 @@ class Component extends DCLogic {
         { label: 'Done 2', bg: '#fff', fg: '#1B1F27', bd: '#D5D9E0' }
       ],
       runs: [
-        mk('Web UI v2: operator actions', 'cdt-672-web-ui-v2', 'running', 'running', 'Claude Code', 'orchestrate', '42m', true),
-        mk('Setup restarts chiefd on upgrade', 'cdt-670-setup-restart', 'queued', 'queued', 'Claude Code', 'orchestrate', '—', false),
-        mk('Progress signal for silent runs', 'cdt-671-progress-signal', 'halted · stalled', 'halted', 'omp', 'orchestrate', '1h 05m', false),
-        mk('CDT-600 dogfood', 'cdt-600-dogfood', 'halted · operator', 'halted', 'Grok', 'debug', '31m', false),
-        mk('omp runbook: B1 resolved', 'cdt-673-omp-runbook', 'completed', 'done', 'Grok', 'orchestrate', '18m', false),
-        mk('Setup probe', 'devteam-setup-probe', 'completed', 'done', 'native', 'probe', '2m', false)
+        mk('Progress signal for silent runs', 'cdt-671-progress-signal', 'Halted · the ship gate asks: go test ./chief/...', 'halted', 'omp', 'orchestrate', '1h 05m', true),
+        mk('CDT-600 dogfood', 'cdt-600-dogfood', 'Stopped · by you', 'halted', 'Grok', 'debug', '31m', false),
+        mk('Setup restarts chiefd on upgrade', 'cdt-670-setup-restart', 'Waiting', 'queued', 'Claude Code', 'orchestrate', '—', false),
+        mk('Web UI v2: operator actions', 'cdt-672-web-ui-v2', 'Running', 'running', 'Claude Code', 'orchestrate', '42m', true),
+        mk('omp runbook: B1 resolved', 'cdt-673-omp-runbook', 'Completed', 'done', 'Grok', 'orchestrate', '18m', false),
+        mk('Setup probe', 'devteam-setup-probe', 'Completed', 'done', 'native', 'probe', '2m', false)
       ]
     };
   }

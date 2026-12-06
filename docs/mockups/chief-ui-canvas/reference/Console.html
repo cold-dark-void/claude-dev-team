@@ -34,17 +34,17 @@ a{color:#7AA2F7}a:hover{color:#A9C1FF}
   <div style="display:flex;flex-wrap:wrap;flex:1">
     <section aria-label="Runs" style="flex:999 1 560px;min-width:0;border-right:1px solid #1C2230;overflow-x:auto">
       <div style="display:grid;grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:10px 20px;color:#7E879A;border-bottom:1px solid #1C2230"><span></span><span>RUN</span><span>STATE</span><span>HOST</span><span>STINT</span><span>HB</span></div>
-        <div data-conf="run-row" style="display:grid;grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:9px 20px;border-bottom:1px solid #141A26;background:transparent">
-          <span style="color:#7AA2F7">▶</span><span style="color:#EEF2FA">cdt-672-web-ui-v2</span><span style="color:#7AA2F7">running</span><span>claude</span><span>1</span><span style="color:#7E879A">8s</span>
-        </div>
         <div data-conf="run-row" style="display:grid;grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:9px 20px;border-bottom:1px solid #141A26;background:#121A2B">
           <span style="color:#F2B866">‖</span><span style="color:#EEF2FA">cdt-671-progress-signal</span><span style="color:#F2B866">halted:stalled</span><span>omp</span><span>2</span><span style="color:#7E879A">4m</span>
+        </div>
+        <div data-conf="run-row" style="display:grid;grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:9px 20px;border-bottom:1px solid #141A26;background:transparent">
+          <span style="color:#FF9AA2">■</span><span style="color:#EEF2FA">cdt-600-dogfood</span><span style="color:#FF9AA2">halted:operator</span><span>grok</span><span>1</span><span style="color:#7E879A">31m</span>
         </div>
         <div data-conf="run-row" style="display:grid;grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:9px 20px;border-bottom:1px solid #141A26;background:transparent">
           <span style="color:#7E879A">·</span><span style="color:#EEF2FA">cdt-670-setup-restart</span><span style="color:#7E879A">queued</span><span>claude</span><span>—</span><span style="color:#7E879A">—</span>
         </div>
         <div data-conf="run-row" style="display:grid;grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:9px 20px;border-bottom:1px solid #141A26;background:transparent">
-          <span style="color:#FF9AA2">■</span><span style="color:#EEF2FA">cdt-600-dogfood</span><span style="color:#FF9AA2">halted:operator</span><span>grok</span><span>1</span><span style="color:#7E879A">31m</span>
+          <span style="color:#7AA2F7">▶</span><span style="color:#EEF2FA">cdt-672-web-ui-v2</span><span style="color:#7AA2F7">running</span><span>claude</span><span>1</span><span style="color:#7E879A">8s</span>
         </div>
         <div data-conf="run-row" style="display:grid;grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:9px 20px;border-bottom:1px solid #141A26;background:transparent">
           <span style="color:#7DCFA0">✓</span><span style="color:#EEF2FA">cdt-673-omp-runbook</span><span style="color:#7DCFA0">completed</span><span>grok</span><span>1</span><span style="color:#7E879A">—</span>
@@ -52,6 +52,9 @@ a{color:#7AA2F7}a:hover{color:#A9C1FF}
         <div data-conf="run-row" style="display:grid;grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:9px 20px;border-bottom:1px solid #141A26;background:transparent">
           <span style="color:#7DCFA0">✓</span><span style="color:#EEF2FA">devteam-setup-probe</span><span style="color:#7DCFA0">completed</span><span>native</span><span>1</span><span style="color:#7E879A">—</span>
         </div>
+      <div data-conf="console-toggles" style="display:flex;gap:8px;flex-wrap:wrap" aria-label="Run list grouping">
+        <button data-conf="console-toggle" class="k">Group by ticket</button>
+      </div>
       <div style="padding:16px 20px;display:flex;gap:8px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;flex:1 1 300px"><span style="color:#7AA2F7">❯</span><span style="position:absolute;left:-9999px">Command</span><input data-conf="command-input" value="run CDT-670 --autopilot=auto --host claude" style="flex:1;background:#0F131C;border:1px solid #2A3142;border-radius:6px;color:#EEF2FA;font:12.5px 'JetBrains Mono',monospace;height:32px;padding:0 10px"></label>
         <button class="k k-go">Enter ⏎</button>
@@ -77,6 +80,9 @@ turn_end
 … no output for 4m 12s</div>
       </div>
     </section>
+  </div>
+  <div data-conf="console-toggles" style="display:flex;gap:8px;flex-wrap:wrap;padding:10px 20px" aria-label="Journal detail panels">
+    <button data-conf="console-toggle" class="k">Details</button>
   </div>
 </div>
 </body>

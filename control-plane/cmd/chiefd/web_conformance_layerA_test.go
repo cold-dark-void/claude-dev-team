@@ -84,12 +84,12 @@ var layerABaselines = map[string]layerABaseline{
 		marked: []string{"board-table", "primary-action", "run-log", "run-row", "selected-run", "sidebar", "sidebar-link", "status-pill", "view-root"},
 	},
 	"Console": {
-		roles: []string{"command-input", "console-header", "journal-row", "run-row", "selected-run", "view-root"},
-		marked: []string{"command-input", "console-header", "journal-row", "run-row", "selected-run", "view-root"},
+		roles: []string{"command-input", "console-header", "console-toggle", "console-toggles", "journal-row", "run-row", "selected-run", "view-root"},
+		marked: []string{"command-input", "console-header", "console-toggle", "console-toggles", "journal-row", "run-row", "selected-run", "view-root"},
 	},
 	"Kanban": {
-		roles: []string{"card-action", "card-progress", "kanban-card", "kanban-col", "view-root"},
-		marked: []string{"card-action", "card-progress", "kanban-card", "kanban-col", "view-root"},
+		roles: []string{"card-action", "card-progress", "kanban-card", "kanban-col", "kanban-toggle", "kanban-toggles", "view-root"},
+		marked: []string{"card-action", "card-progress", "kanban-card", "kanban-col", "kanban-toggle", "kanban-toggles", "view-root"},
 	},
 	"Timeline": {
 		roles: []string{"selected-run", "step-track", "timeline-bar", "timeline-table", "view-root"},
@@ -348,11 +348,17 @@ func TestLayerALiveScopeCarriesArtboardTokens(t *testing.T) {
 // the seeded notice card and the runs aside own those roles) and the seed's
 // notice-card stamp and the aside's card site were added (+2); the palette
 // option's conf moved onto the chip/icon spans carrying the same two
-// literals (net 0, r9). A marker added or
+// literals (net 0, r9). CDT-753-C6 (the R2 ruling) landed the Kanban toggle
+// row: the row as a static attribute (+1) and the kanban-toggle chip call
+// site (+1). CDT-753-C6 (the R4 ruling) landed the Console grouping toggle:
+// the row as a static attribute (+1) and the console-toggle chip call site
+// (+1). CDT-753-C6 (ruling 3e92aabf, class C1) landed the Console disclosure
+// toggle the same way: the row as a static attribute (+1) and the chip call
+// site (+1). A marker added or
 // dropped without a matching layerABaselines
 // update reds here; the landed diff is the truth (grep -o 'data-conf='
 // web/index.html web/app.js | wc -l).
-const wantMarkers = 64
+const wantMarkers = 70
 
 // AC2: the checker bites on drift, in two halves. This is the Layer A half:
 // every screen's Layer A rows pass. CDT-715-C2 landed the scope tokens and

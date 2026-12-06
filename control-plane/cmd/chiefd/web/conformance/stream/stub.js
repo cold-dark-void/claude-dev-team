@@ -82,6 +82,31 @@
     if (problems.length) fail(problems.join("; "));
   }
 
+  // CDT-753-C6: the fixture names the instant its rows depict
+  // (provenance.clock). The ages, the day part, and the console clock read
+  // the wall clock, so the stub pins it to that instant: the page prints the
+  // same words on every run, on every day. Date.parse and new Date(ts) keep
+  // reading the rows, and the real Date stays the prototype, so
+  // `value instanceof Date` holds. The stream lane carries no fixture, so it
+  // keeps the real clock.
+  const boot = window.__conf || {};
+  const clock = (boot.fixture && boot.fixture.provenance
+    && boot.fixture.provenance.clock) || "";
+  if (clock && !Number.isNaN(Date.parse(clock))) {
+    const pin = Date.parse(clock);
+    const RealDate = Date;
+    class PinnedDate extends RealDate {
+      constructor(...args) {
+        super(...(args.length ? args : [pin]));
+      }
+
+      static now() {
+        return pin;
+      }
+    }
+    window.Date = PinnedDate;
+  }
+
   // --- The timers: one ledger, no clock ---------------------------------
   window.setTimeout = function (fn, ms) {
     const id = nextId++;

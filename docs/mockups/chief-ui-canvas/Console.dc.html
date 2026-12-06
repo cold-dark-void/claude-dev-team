@@ -35,6 +35,9 @@ a{color:#7AA2F7}a:hover{color:#A9C1FF}
           <span style="color:{{r.c}}">{{r.glyph}}</span><span style="color:#EEF2FA">{{r.id}}</span><span style="color:{{r.c}}">{{r.state}}</span><span>{{r.host}}</span><span>{{r.stint}}</span><span style="color:#7E879A">{{r.hb}}</span>
         </div>
       </sc-for>
+      <div style="display:flex;gap:8px;flex-wrap:wrap" aria-label="Run list grouping">
+        <button class="k">Group by ticket</button>
+      </div>
       <div style="padding:16px 20px;display:flex;gap:8px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;flex:1 1 300px"><span style="color:#7AA2F7">❯</span><span style="position:absolute;left:-9999px">Command</span><input value="run CDT-670 --autopilot=auto --host claude" style="flex:1;background:#0F131C;border:1px solid #2A3142;border-radius:6px;color:#EEF2FA;font:12.5px 'JetBrains Mono',monospace;height:32px;padding:0 10px"></label>
         <button class="k k-go">Enter ⏎</button>
@@ -58,6 +61,9 @@ turn_end
       </div>
     </section>
   </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;padding:10px 20px" aria-label="Journal detail panels">
+    <button class="k">Details</button>
+  </div>
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
@@ -67,10 +73,10 @@ class Component extends DCLogic {
     const r = (id, state, c, glyph, host, stint, hb, sel) => ({ id, state, c, glyph, host, stint, hb, bg: sel ? '#121A2B' : 'transparent' });
     return {
       runs: [
-        r('cdt-672-web-ui-v2', 'running', C.run, '▶', 'claude', '1', '8s', false),
         r('cdt-671-progress-signal', 'halted:stalled', C.halt, '‖', 'omp', '2', '4m', true),
-        r('cdt-670-setup-restart', 'queued', C.q, '·', 'claude', '—', '—', false),
         r('cdt-600-dogfood', 'halted:operator', C.stop, '■', 'grok', '1', '31m', false),
+        r('cdt-670-setup-restart', 'queued', C.q, '·', 'claude', '—', '—', false),
+        r('cdt-672-web-ui-v2', 'running', C.run, '▶', 'claude', '1', '8s', false),
         r('cdt-673-omp-runbook', 'completed', C.ok, '✓', 'grok', '1', '—', false),
         r('devteam-setup-probe', 'completed', C.ok, '✓', 'native', '1', '—', false)
       ],

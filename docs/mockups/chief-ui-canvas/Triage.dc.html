@@ -41,7 +41,7 @@ a{color:#C2410C}a:hover{color:#9A3412}
     <h2 style="margin:0;font-size:24px;font-weight:700;line-height:1.25">The session went quiet. Resume it, retry it, or stop it?</h2>
     <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
       <sc-for list="{{choices}}" as="c" hint-placeholder-count="3">
-        <button style="text-align:left;border:1px solid {{c.bd}};background:{{c.bg}};border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;cursor:pointer;font-family:Inter,sans-serif;color:#18181B">
+        <button style="text-align:left;border:1px solid {{c.bd}};background:{{c.bg}};border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;cursor:pointer;font-family:Inter,sans-serif;color:{{c.fg}}">
           <span style="font-size:15px;font-weight:700">{{c.label}}</span>
           <span style="font-size:13px;color:#52525B;line-height:1.45">{{c.what}}</span>
           <span style="font-size:12px;color:{{c.tagc}};font-weight:600">{{c.tag}}</span>
@@ -51,7 +51,7 @@ a{color:#C2410C}a:hover{color:#9A3412}
     <div style="display:flex;flex-wrap:wrap;gap:16px">
       <div style="flex:1 1 300px;min-width:0;border:1px solid #EDEDF0;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px">
         <div style="font-size:12px;color:#71717A;font-weight:600">Why it halted</div>
-        <div style="font-size:14px;line-height:1.5">No session output for 108 seconds after <code>go test ./chief/...</code> finished. The stall limit is 108 s.</div>
+        <div style="font-size:14px;line-height:1.5">the ship gate asks: go test ./chief/... — the last autopilot card of ticket CDT-671 is a halt: bc=BC1 (terminal autopilot card) gate=ship rationale=go test ./chief/... — 1 of 2 retries left</div>
       </div>
       <div style="flex:1 1 300px;min-width:0;background:#0C0C0E;color:#D4D4D8;border-radius:14px;padding:16px;font:12px 'JetBrains Mono',monospace;line-height:1.7;white-space:pre-line">tool_execution_end bash · ok
 message: wiring the progress row
@@ -69,15 +69,15 @@ class Component extends DCLogic {
   renderVals() {
     return {
       items: [
-        { kind: 'Stalled', c: '#C2410C', t: 'CDT-671 · Progress signal', meta: 'omp · retry 1 of 2 left', age: '4m', bg: '#FFF7ED', bar: '#EA580C' },
+        { kind: 'Halted · the ship gate asks: go test ./chief/...', c: '#C2410C', t: 'CDT-671 · Progress signal', meta: 'omp · retry 1 of 2 left', age: '4m 0s ago', bg: '#FFF7ED', bar: '#EA580C' },
         { kind: 'Stopped', c: '#B91C1C', t: 'CDT-600 · dogfood', meta: 'Grok · premise never delivered', age: '31m', bg: '#fff', bar: 'transparent' },
         { kind: 'Running', c: '#1D4ED8', t: 'CDT-672 · Web UI v2', meta: 'Claude · TL review', age: '42m', bg: '#fff', bar: 'transparent' },
         { kind: 'Queued', c: '#71717A', t: 'CDT-670 · Setup restart', meta: 'after CDT-672', age: '—', bg: '#fff', bar: 'transparent' }
       ],
       choices: [
-        { label: 'Resume', what: 'Take over the same session and continue from its last step.', tag: 'Recommended', tagc: '#C2410C', bd: '#FDBA74', bg: '#FFF7ED' },
-        { label: 'Retry', what: 'Start a fresh attempt from the ticket. Uses the last retry.', tag: '1 retry left', tagc: '#71717A', bd: '#E4E4E7', bg: '#fff' },
-        { label: 'Stop', what: 'Halt the run as stopped by you. Nothing is resumed later.', tag: 'Final', tagc: '#B91C1C', bd: '#E4E4E7', bg: '#fff' }
+        { label: 'Resume', what: 'Take over the same session and continue from its last step.', tag: 'Recommended', tagc: '#C2410C', bd: '#FDBA74', bg: '#FFF7ED', fg: '#71717A' },
+        { label: 'Retry', what: 'Start a fresh attempt from the ticket. Uses the last retry.', tag: '1 retry left', tagc: '#71717A', bd: '#E4E4E7', bg: '#fff', fg: '#18181B' },
+        { label: 'Stop', what: 'Halt the run as stopped by you. Nothing is resumed later.', tag: 'Final', tagc: '#B91C1C', bd: '#E4E4E7', bg: '#FFF7ED', fg: '#18181B' }
       ]
     };
   }

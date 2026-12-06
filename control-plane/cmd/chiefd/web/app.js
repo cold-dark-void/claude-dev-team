@@ -58,10 +58,13 @@ function factLine(facts) {
   return facts.filter(Boolean).join(" · ");
 }
 
+// say draws one bubble. The artboard's bubbles are label-less boxes: the
+// author is the box's alignment, and the page states it again for the reader
+// that cannot see the alignment (CDT-753-C6 ruling 1335dbf0, E1).
 function say(who, text) {
   const li = el("li", who === "you" ? "you" : "chief");
   conf(li, 'data-conf="chat-message"');
-  li.appendChild(el("span", "who", who === "you" ? "You" : "Chief"));
+  li.setAttribute("aria-label", who === "you" ? "You" : "Chief");
   li.appendChild(document.createTextNode(text));
   $("thread").appendChild(li);
   $("thread").scrollTop = $("thread").scrollHeight;
@@ -404,12 +407,22 @@ function groupPriority(list) {
     STATE_ORDER.length);
 }
 
+// renderGroups paints the Console's run list. Ruling R4 (CDT-753-C6): the
+// default is the artboard's flat rows in the board's urgency order — the same
+// order consolePickRun answers, so the list's head and the pane always name one
+// run — and the per-ticket group heads are the "Group by ticket" toggle's ON
+// state (SPEC-045 AC5 as amended). A retry keeps its own row: one card per run,
+// its run id and its attempt on its face.
 function renderGroups(rows) {
   const host = $("ticket-groups");
   host.replaceChildren();
-  const groups = runsByTicket(rows);
-  $("board-empty").hidden = groups.length > 0;
-  for (const [ticket, list] of groups) host.appendChild(groupBlock(ticket, list));
+  const ordered = boardRows(rows);
+  $("board-empty").hidden = ordered.length > 0;
+  if (consoleGroup) {
+    for (const [ticket, list] of runsByTicket(rows)) host.appendChild(groupBlock(ticket, list));
+  } else {
+    for (const r of ordered) host.appendChild(runCard(r));
+  }
   markConsoleRunRows();
 }
 
@@ -1087,11 +1100,18 @@ function summaryNeedCard(r) {
   dot.setAttribute("aria-hidden", "true");
   conf(dot, 'data-conf="run-status-dot"');
   card.appendChild(dot);
-  card.appendChild(el("p", "summary-card-kind", inboxKind(r)));
-  card.appendChild(el("p", "summary-card-title", inboxTitle(r)));
+  // The artboard's row (Calm.html:31) is one flex row: the run's words beside
+  // the verbs. CDT-753-C6 puts the measured run-action-row on that row, so the
+  // words ride inside it.
+  const row = el("div", "summary-card-body");
+  conf(row, 'data-conf="run-action-row"');
+  const words = el("div", "summary-card-text");
+  words.appendChild(el("p", "summary-card-kind", inboxKind(r)));
+  words.appendChild(el("p", "summary-card-title", inboxTitle(r)));
+  words.appendChild(el("p", "summary-card-why", summaryWhy(r)));
+  row.appendChild(words);
   const primary = summaryPrimary(r);
   const acts = el("div", "summary-card-actions");
-  conf(acts, 'data-conf="run-action-row"');
   const verb = el("button", "summary-act primary",
     primary ? primary.label : "Open the run");
   verb.type = "button";
@@ -1100,8 +1120,8 @@ function summaryNeedCard(r) {
   verb.disabled = !primary;
   acts.appendChild(verb);
   acts.appendChild(summaryDetails(r, "summary-act"));
-  card.appendChild(acts);
-  card.appendChild(el("p", "summary-card-why", summaryWhy(r)));
+  row.appendChild(acts);
+  card.appendChild(row);
   return card;
 }
 
@@ -1284,6 +1304,9 @@ function renderBoard(rows) {
 // kanban (CDT-698-C5 AC2).
 function openBoardDrawer(runID) {
   boardPick = runID;
+  // The composer belongs to the picked run: a note typed for another run never
+  // rides the new pick (ruling 3e92aabf, class E5).
+  $("board-drawer-steer-text").value = "";
   dockBoardDrawer();
   hideBoardRefusal();
   $("board-drawer").hidden = false;
@@ -1293,6 +1316,7 @@ function openBoardDrawer(runID) {
 function closeBoardDrawer() {
   boardPick = "";
   $("board-drawer").hidden = true;
+  $("board-drawer-steer-text").value = "";
   hideBoardRefusal();
   renderBoard(runs);
 }
@@ -1349,7 +1373,6 @@ function boardDrawerActions(r) {
   const allowed = allowedActionsFor(r);
   if (!allowed.length) {
     host.appendChild(el("p", "board-drawer-none", BOARD_DRAWER_NONE));
-    return;
   }
   for (const a of allowed) {
     const c = CHOICES.find((x) => x.verb === a.verb);
@@ -1361,6 +1384,14 @@ function boardDrawerActions(r) {
     if (a.verb === "stop") btn.classList.add("danger");
     host.appendChild(btn);
   }
+  // Send steer leads the row, as the artboard draws it (Main.dc.html:84): it is
+  // the composer's submit, reached through the form attribute, so the composer
+  // stays one line and the drawer's box keeps the artboard's height.
+  const send = el("button", "board-act board-steer-send", "Send steer");
+  send.type = "submit";
+  send.setAttribute("form", "board-drawer-steer");
+  send.classList.add("primary");
+  host.insertBefore(send, host.firstChild);
 }
 
 function showBoardRefusal(message) {
@@ -1375,25 +1406,48 @@ function hideBoardRefusal() {
   node.hidden = true;
 }
 
-// --- The Runs kanban view (CDT-698-C5) -------------------------------
-// The kanban view, per artboard 03 (Kanban.dc.html): one column per run
-// state, in the artboard's order, each card carrying the ticket, the host,
-// and the age. The columns come from the board's own reading of a run
-// (runStateKey), so the run the operator stopped folds to "stopped" and
-// rides a column apart from the runs that need you. The header words are the
-// page's own, so no journal token reaches a column, and a column the journal
-// leaves empty stays on the board with a note (the C4 rule set, re-read).
+// --- The Runs kanban view (CDT-698-C5, R2 ruling CDT-753-C6) ----------
+// The kanban view, per artboard 03 (Kanban.dc.html): the artboard's four
+// columns by default, each card carrying the ticket, the host, the state pill,
+// and the age. The R2 ruling (operator, 2026-12-05) supersedes CDT-698-C5 AC1's
+// one-column-per-state rule: every other state folds into a default column and
+// keeps its own pill, so no run disappears, and each folded state has a toggle
+// that opens a column of its own. The columns come from the board's own reading
+// of a run (runStateKey), the header words are the page's own, so no journal
+// token reaches a column, and a column the journal leaves empty stays on the
+// board with a note (the C4 rule set, re-read).
 
-// KANBAN_ORDER is the artboard's column order — Queued, Running, the runs
-// that need you, Done — with the states the artboard's four columns group
-// opened out into the shipped state model, and the run you stopped set apart
-// from the ones that need you.
+// KANBAN_ORDER is the column order — Queued, Running, the runs that need you,
+// Done — with the states the four columns group opened out into the shipped
+// state model. It orders the columns; KANBAN_COLUMNS chooses which are open.
 const KANBAN_ORDER = ["new", "claimed", "waiting", "running", "stalled",
   "halted", "failed", "stopped", "completed"];
 
+// KANBAN_COLUMNS is the artboard's default board (Kanban.dc.html:58-68): the
+// four columns the R2 ruling shows every viewer, in KANBAN_ORDER's order.
+const KANBAN_COLUMNS = ["new", "running", "halted", "completed"];
+
+// KANBAN_FOLD is the R2 folding: claimed and waiting go to Queued, stalled
+// goes to Running, failed goes to Needs you, stopped goes to Done. A state the
+// table does not name goes to Needs you, so a state the journal invents keeps
+// its run on the board where the operator will see it.
+const KANBAN_FOLD = {
+  new: "new", claimed: "new", waiting: "new",
+  running: "running", stalled: "running",
+  halted: "halted", failed: "halted",
+  stopped: "completed", completed: "completed",
+};
+const KANBAN_FOLD_FALLBACK = "halted";
+
+// KANBAN_TOGGLES names the states a viewer can open into a column of their own;
+// KANBAN_TOGGLE_KEY is where that set is saved, per viewer, off by default.
+const KANBAN_TOGGLES = ["claimed", "waiting", "stalled", "failed", "stopped"];
+const KANBAN_TOGGLE_KEY = "chief.kanbanToggles";
+
 // KANBAN_WORDS heads each column in plain words: the artboard's word where it
 // names the column ("Queued", "Needs you", "Done") and the board's word
-// (STATE_WORDS) for the states it leaves out.
+// (STATE_WORDS) for the states it leaves out. A folded card wears the same word
+// as its pill, so the run's own state stays on the card.
 const KANBAN_WORDS = {
   new: "Queued", claimed: "Claimed", waiting: "Waiting", running: "Running",
   stalled: "Stalled", halted: "Needs you", failed: "Failed",
@@ -1415,22 +1469,68 @@ const KANBAN_EMPTY = {
 };
 const KANBAN_EMPTY_FALLBACK = "No run is in this state.";
 
-// kanbanColumns is the column set: the artboard's order, with any state the
-// order does not name added last, so a state the journal invents is still on
-// the board rather than invisible.
-function kanbanColumns(rows) {
-  const keys = KANBAN_ORDER.slice();
+// kanbanFoldOf is one state's default column: the R2 fold, with the needs-you
+// column carrying any state the table does not name.
+function kanbanFoldOf(key) {
+  return KANBAN_FOLD[key] || KANBAN_FOLD_FALLBACK;
+}
+
+// kanbanColumnFor is the column one run rides: its own state when the viewer
+// opened it, the state's default column otherwise. Every run answers exactly
+// one column, so no run disappears when a state folds.
+function kanbanColumnFor(r, toggles) {
+  const key = runStateKey(r);
+  return toggles.includes(key) ? key : kanbanFoldOf(key);
+}
+
+// storedKanbanToggles reads this viewer's toggle set. It is off by default:
+// storage that refuses, holds nothing, or holds anything the row cannot open
+// answers with the empty set, the way the theme key's reader does (CDT-698-C1).
+function storedKanbanToggles() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KANBAN_TOGGLE_KEY) || "[]");
+    return KANBAN_TOGGLES.filter((key) => saved.includes(key));
+  } catch (err) {
+    return [];
+  }
+}
+
+function rememberKanbanToggles(toggles) {
+  try {
+    localStorage.setItem(KANBAN_TOGGLE_KEY, JSON.stringify(toggles));
+  } catch (err) {
+    // Storage refused: the toggles still answer this page's lifetime.
+  }
+}
+
+let kanbanToggles = storedKanbanToggles();
+
+// kanbanOpen is the open column set: the artboard's four, plus a column for
+// every state the viewer toggled on, in KANBAN_ORDER's column order.
+function kanbanOpen(toggles) {
+  const open = KANBAN_COLUMNS.slice();
+  for (const key of KANBAN_TOGGLES) {
+    if (toggles.includes(key) && !open.includes(key)) open.push(key);
+  }
+  return KANBAN_ORDER.filter((key) => open.includes(key));
+}
+
+// kanbanColumns is the column set the viewer sees, with any column the fold
+// names added last, so a state the shipped tables never saw is still on the
+// board rather than invisible.
+function kanbanColumns(rows, toggles) {
+  const keys = kanbanOpen(toggles);
   for (const r of rows) {
-    const key = runStateKey(r);
+    const key = kanbanColumnFor(r, toggles);
     if (!keys.includes(key)) keys.push(key);
   }
   return keys;
 }
 
 // kanbanColumnRows is one column's card set: the board's own urgency order,
-// kept to the column's state.
-function kanbanColumnRows(rows, key) {
-  return boardRows(rows).filter((r) => runStateKey(r) === key);
+// kept to the runs whose column the shipped fold lands on this key.
+function kanbanColumnRows(rows, key, toggles) {
+  return boardRows(rows).filter((r) => kanbanColumnFor(r, toggles) === key);
 }
 
 function kanbanHeader(key) {
@@ -1456,7 +1556,12 @@ function kanbanSubject(r) {
 // keeps the pick while the card wears the artboard's article box. A live
 // run's progress fraction is unknowable from the board's row, so the track
 // carries an indeterminate stripe and claims no number (CDT-715-C4 r4).
-function kanbanCard(r) {
+// K4 (ruling 3e92aabf) narrows R2 clause 2: the state pill rides a FOLDED card
+// only — a card whose own state is not the column it rides. A card in its own
+// column needs no pill, because the column head already names that state, and
+// the artboard's 18 px card top line has no room for a pill the board does not
+// draw. The columnKey argument is the column the card was rendered into.
+function kanbanCard(r, columnKey) {
   const card = el("article", "kanban-card");
   conf(card, 'data-conf="kanban-card"');
   card.dataset.state = runStateKey(r);
@@ -1471,6 +1576,13 @@ function kanbanCard(r) {
 
   const top = el("div", "kanban-card-top");
   top.appendChild(el("span", "kanban-ticket mono", r.ticket || r.run_id));
+  // K4: a folded card keeps its own state pill, so the column's word never
+  // reads as the run's state. A card in its own column draws no pill.
+  if (runStateKey(r) !== columnKey) {
+    const pill = el("span", "kanban-card-state", kanbanHeader(runStateKey(r)));
+    pill.dataset.state = runStateKey(r);
+    top.appendChild(pill);
+  }
   top.appendChild(el("span", "kanban-host", r.host || BOARD_NO_HOST));
   card.appendChild(top);
   card.appendChild(el("p", "kanban-title", kanbanSubject(r)));
@@ -1516,22 +1628,37 @@ function kanbanColumn(key, list) {
   col.appendChild(head);
 
   const cards = el("div", "kanban-cards");
-  for (const r of list) cards.appendChild(kanbanCard(r));
+  for (const r of list) cards.appendChild(kanbanCard(r, key));
   col.appendChild(cards);
   if (!list.length) col.appendChild(el("p", "kanban-empty", kanbanEmptyNote(key)));
   return col;
 }
 
+// renderKanbanToggles draws the R2 toggle row: one chip per state that can open
+// a column of its own, worded with the state's own column word, pressed when the
+// viewer has it open. The row is the board's own chrome: it reads no endpoint.
+function renderKanbanToggles() {
+  const row = $("kanban-toggles");
+  row.replaceChildren();
+  for (const key of KANBAN_TOGGLES) {
+    const on = kanbanToggles.includes(key);
+    const chip = el("button", "kanban-toggle", kanbanHeader(key));
+    chip.type = "button";
+    conf(chip, 'data-conf="kanban-toggle"');
+    chip.dataset.state = key;
+    chip.setAttribute("aria-pressed", on ? "true" : "false");
+    row.appendChild(chip);
+  }
+}
+
 function renderKanban(rows) {
   const host = $("kanban-columns");
   host.replaceChildren();
+  renderKanbanToggles();
   const list = boardRows(rows);
-  const columns = kanbanColumns(list);
-  $("kanban-count").textContent = list.length === 1
-    ? "One run on the board"
-    : `${list.length} runs on the board`;
+  const columns = kanbanColumns(list, kanbanToggles);
   for (const key of columns) {
-    host.appendChild(kanbanColumn(key, kanbanColumnRows(list, key)));
+    host.appendChild(kanbanColumn(key, kanbanColumnRows(list, key, kanbanToggles)));
   }
 }
 
@@ -1914,15 +2041,86 @@ const CONSOLE_TAIL_HEAD = "── session tail";
 // own choice, beside the run page's selectedRun and the board's boardPick.
 let consolePick = "";
 
-// consolePickRun is the view's default: the run that finished most recently
-// — the newest heartbeat among the runs whose journal state is terminal —
-// falling back to the board's urgency head. A journal with no finished run
-// answers with the run that needs you, never an empty pane.
+// CONSOLE_GROUP_LABEL is the one toggle's words and CONSOLE_GROUP_KEY is where
+// this viewer's choice is saved. Ruling R4 (CDT-753-C6): the list is the
+// artboard's flat rows by default and the per-ticket grouping is the toggle's
+// ON state (SPEC-045 AC5 as amended).
+const CONSOLE_GROUP_LABEL = "Group by ticket";
+const CONSOLE_GROUP_KEY = "chief.consoleGroup";
+
+// storedConsoleGroup reads this viewer's grouping. It is off by default:
+// storage that refuses, holds nothing, or holds any other word answers off,
+// the way the theme key's reader does (CDT-698-C1).
+function storedConsoleGroup() {
+  try {
+    return localStorage.getItem(CONSOLE_GROUP_KEY) === "on";
+  } catch (err) {
+    return false;
+  }
+}
+
+function rememberConsoleGroup(on) {
+  try {
+    localStorage.setItem(CONSOLE_GROUP_KEY, on ? "on" : "off");
+  } catch (err) {
+    // Storage refused: the toggle still answers this page's lifetime.
+  }
+}
+
+let consoleGroup = storedConsoleGroup();
+
+// CONSOLE_DETAILS_LABEL words the view's SECOND toggle row and
+// CONSOLE_DETAILS_KEY is where this viewer's choice is saved. Ruling 3e92aabf
+// (CDT-753-C6 wave 6f): the v1 Halts/Queue/Checks panels and the lifecycle
+// graph stay shipped and move behind this one disclosure, collapsed by default,
+// so the console measures the artboard's 820 px box (the R2/R4 toggle pattern).
+const CONSOLE_DETAILS_LABEL = "Details";
+const CONSOLE_DETAILS_KEY = "chief.consoleDetails";
+
+// storedConsoleDetails reads this viewer's disclosure. It is collapsed by
+// default: storage that refuses, holds nothing, or holds any other word answers
+// collapsed, the way the grouping key's reader does.
+function storedConsoleDetails() {
+  try {
+    return localStorage.getItem(CONSOLE_DETAILS_KEY) === "on";
+  } catch (err) {
+    return false;
+  }
+}
+
+function rememberConsoleDetails(on) {
+  try {
+    localStorage.setItem(CONSOLE_DETAILS_KEY, on ? "on" : "off");
+  } catch (err) {
+    // Storage refused: the toggle still answers this page's lifetime.
+  }
+}
+
+let consoleDetails = storedConsoleDetails();
+
+// renderConsoleDetailsToggles draws the disclosure row's one chip and applies
+// this viewer's state to the panels and the graph. The row is the view's own
+// chrome: it reads no endpoint, opens no view, and hides no run.
+function renderConsoleDetailsToggles() {
+  const row = $("console-details-toggles");
+  row.replaceChildren();
+  const chip = el("button", "console-toggle", CONSOLE_DETAILS_LABEL);
+  chip.type = "button";
+  conf(chip, 'data-conf="console-toggle"');
+  chip.setAttribute("aria-pressed", consoleDetails ? "true" : "false");
+  chip.setAttribute("aria-expanded", consoleDetails ? "true" : "false");
+  chip.setAttribute("aria-controls", "console-details-body");
+  row.appendChild(chip);
+  $("console-details-body").hidden = !consoleDetails;
+}
+
+// consolePickRun is the view's default: the board's urgency head — the
+// STATE_ORDER rank with the run id as its tie-break (CDT-753-C6 H2). The pane
+// answers the run the row list puts first, so the highlight and the pane always
+// name the same run: a finished run sits at the tail of the board and a run that
+// needs you sits at its head. An empty journal answers "" and the pane prints
+// CONSOLE_NO_RUN.
 function consolePickRun(rows) {
-  const finished = rows.filter((r) => TERMINAL_STATES.includes(stateKey(r.state)));
-  finished.sort((a, b) => String(b.last_heartbeat_ts || "")
-    .localeCompare(String(a.last_heartbeat_ts || "")));
-  if (finished.length) return finished[0].run_id;
   const ordered = boardRows(rows);
   return ordered.length ? ordered[0].run_id : "";
 }
@@ -1968,6 +2166,9 @@ function consolePickedHead(r) {
   if (!r) return;
   const state = el("span", "console-picked-state", boardStateText(r));
   state.dataset.state = runStateKey(r);
+  // The head prints the reading on one line beside the title, so the words the
+  // box clips away stay readable (the journal note's rule).
+  state.title = boardStateText(r);
   head.appendChild(state);
   const verbs = el("span", "console-picked-verbs");
   for (const a of allowedActionsFor(r)) {
@@ -1983,10 +2184,11 @@ function consolePickedHead(r) {
     [r.host, r.model, r.phase, fmtAge(progressTS.get(r.run_id) || "")])));
 }
 
-// consoleClock is a journal row's clock time — the artboard's HH:MM:SS — in
-// the page's own clock words, composed from the row's own ts. A row with no
-// readable time names the absence.
-function consoleClock(ts) {
+// journalClock is a journal row's clock time — the artboard's HH:MM:SS — in
+// the page's own clock words, composed from the row's own ts. Both journals
+// read it: the Console's pane and the run page's journal, whose time column is
+// the artboard's 64 px cell. A row with no readable time names the absence.
+function journalClock(ts) {
   const d = new Date(Date.parse(ts));
   if (Number.isNaN(d.getTime())) return "—";
   return `${String(d.getHours()).padStart(2, "0")}:` +
@@ -2006,9 +2208,14 @@ function consoleJournalRow(ev) {
   const li = el("li");
   conf(li, 'data-conf="journal-row"');
   li.appendChild(el("span", "journal-seq", String(ev.seq)));
-  li.appendChild(el("span", "journal-ts", consoleClock(ev.ts)));
+  li.appendChild(el("span", "journal-ts", journalClock(ev.ts)));
   li.appendChild(el("span", "journal-kind", ev.kind));
-  li.appendChild(el("span", "journal-note", consolePayloadNote(ev.payload)));
+  const note = el("span", "journal-note", consolePayloadNote(ev.payload));
+  // The row prints one line, so the payload it folds away stays readable:
+  // the note carries the row's own bytes.
+  const raw = JSON.stringify(ev.payload);
+  if (raw && raw !== "null" && raw !== "{}") note.title = raw;
+  li.appendChild(note);
   return li;
 }
 
@@ -2052,12 +2259,27 @@ async function loadConsoleTail(runID) {
   }
 }
 
+// renderConsoleToggles draws the R4 toggle row: the one chip, pressed when this
+// viewer groups the list by ticket. The row is the view's own chrome: it reads
+// no endpoint, opens nothing, and leaves no run off the list.
+function renderConsoleToggles() {
+  const row = $("console-toggles");
+  row.replaceChildren();
+  const chip = el("button", "console-toggle", CONSOLE_GROUP_LABEL);
+  chip.type = "button";
+  conf(chip, 'data-conf="console-toggle"');
+  chip.setAttribute("aria-pressed", consoleGroup ? "true" : "false");
+  row.appendChild(chip);
+}
+
 // renderConsole paints the view: its run rows, the bar, the picked run, and
 // the pane's two journal reads. A pick the journal no longer serves falls back
 // to the view's own default.
 function renderConsole() {
   // The artboard's six-column rows are this view's own pane: they land here
   // and nowhere else, so no other view carries them (CDT-715-C3 r6, C5).
+  renderConsoleToggles();
+  renderConsoleDetailsToggles();
   renderGroups(runs);
   renderConsoleBar(runs);
   if (!runs.some((r) => r.run_id === consolePick)) consolePick = consolePickRun(runs);
@@ -2238,14 +2460,17 @@ function renderEvents(events) {
     const li = el("li");
     conf(li, 'data-conf="journal-row"');
     li.appendChild(el("span", "dot"));
-    li.appendChild(el("span", "ts", fmtAge(ev.ts) || ev.ts || ""));
-    const body = el("span");
+    li.appendChild(el("span", "ts", journalClock(ev.ts)));
+    const body = el("span", "journal-body");
     body.appendChild(el("strong", "kind", `${ev.kind}`));
     body.appendChild(el("span", "note", ` · ${ev.seq}`));
     const raw = JSON.stringify(ev.payload);
     if (raw && raw !== "null") {
-      body.appendChild(el("span", "note", " · " +
-        (raw.length > 300 ? raw.slice(0, 300) + "…" : raw)));
+      const note = el("span", "note", " · " +
+        (raw.length > 300 ? raw.slice(0, 300) + "…" : raw));
+      // The row prints one line, so the clipped tail carries its own bytes.
+      note.title = raw;
+      body.appendChild(note);
     }
     li.appendChild(body);
     list.appendChild(li);
@@ -2883,18 +3108,20 @@ function chatRunCard(runID) {
   return card;
 }
 
-// CDT-715-C6c ruling (b): the thread opens with the Chief's own readings of
-// the live journal — the urgency head's state reading (the notice card) and
-// the newest terminal reading — once per page load. The seed is chief-only:
-// authored operator words are fabrication. The words are the console-bar
-// fact class (factLine), the runs' own ids and the board's state words.
+// CDT-715-C6c ruling (b): the thread opens once per page load. The seed is
+// chief-only: authored operator words are fabrication. The words are the
+// console-bar fact class (factLine), the runs' own ids and the board's state
+// words. CDT-753-C6 ruling (R5) keeps that rule: the thread's own rows, the
+// operator's included, arrive as journal records through GET /v1/chat, and the
+// page authors only the urgency head's reading.
 let chatSeeded = false;
 
-// renderChatRuns fills the runs aside (ChatFirst.html:45): one card per run
-// the journal holds, the run's own dot, title, and state word. Live-only
-// rows beyond the artboard's five are noise (r6).
+// renderChatRuns fills the runs aside's list (ChatFirst.html:44): one card per
+// run the journal holds, the run's own dot, its title over the facts line, and
+// its state word at the end of the row — the artboard's three-record card.
+// Live-only rows beyond the artboard's five are noise (r6).
 function renderChatRuns(rows) {
-  const host = $("chat-runs");
+  const host = $("chat-run-list");
   host.replaceChildren();
   for (const r of rows) {
     const card = el("div", "chat-run-list-item");
@@ -2903,24 +3130,121 @@ function renderChatRuns(rows) {
     const dot = el("span", "chat-run-dot");
     dot.setAttribute("aria-hidden", "true");
     card.appendChild(dot);
-    card.appendChild(el("p", "chat-run-title", inboxTitle(r)));
-    card.appendChild(el("p", "chat-run-state", boardStateText(r)));
+    const copy = el("div", "chat-run-copy");
+    copy.appendChild(el("p", "chat-run-title", inboxTitle(r)));
+    copy.appendChild(el("p", "chat-run-meta", chatRunMeta(r)));
+    card.appendChild(copy);
+    card.appendChild(el("p", "chat-run-state",
+      KANBAN_WORDS[runStateKey(r)] || boardStateText(r)));
     host.appendChild(card);
   }
 }
 
-function seedChatView() {
+// chatRunMeta words the card's facts line the way the artboard does
+// (ChatFirst.html:47): the host, the phase, and the run's own age. A fact the
+// run carries no value for is absent from the line, never a placeholder
+// (CDT-698-C2 AC3); the age names its absence in words.
+function chatRunMeta(r) {
+  return factLine([r.host, r.phase, fmtAge(r.last_heartbeat_ts) || "no time"]);
+}
+
+// E1 (ruling 3e92aabf): the notice is the artboard's 3-part card (ChatFirst.dc.html:26-31)
+// — its head, the run's own reading, and the verbs the gate allows. Every word
+// is a reading the page already prints (the inbox title, the run's age, the
+// decision question, the halt report's retry words, the gate table's verbs), so
+// the card reads no new API and invents no sentence.
+function noticeNarrative(r) {
+  const parts = [decisionQuestion(r)];
+  if (r.halt) parts.push(`${r.halt.retry_remaining} of ${r.halt.retry_budget} retries left.`);
+  const age = fmtAge(r.last_heartbeat_ts);
+  if (age) {
+    const k = runStateKey(r);
+    parts.push(`${k[0].toUpperCase()}${k.slice(1)} ${age}.`);
+  }
+  return parts.join(" ");
+}
+
+function noticeCard(r) {
+  const card = el("li", "chief notice-card");
+  card.setAttribute("aria-label", "Chief");
+  card.dataset.run = r.run_id;
+  conf(card, 'data-conf="notice-card"');
+
+  const head = el("div", "notice-head");
+  const dot = el("span", "notice-dot");
+  dot.dataset.state = runStateKey(r);
+  dot.setAttribute("aria-hidden", "true");
+  head.appendChild(dot);
+  head.appendChild(el("strong", "notice-title", inboxTitle(r)));
+  head.appendChild(el("span", "notice-age", fmtAge(r.last_heartbeat_ts) || "no time"));
+  card.appendChild(head);
+
+  card.appendChild(el("p", "notice-why", noticeNarrative(r)));
+
+  const verbs = el("div", "notice-verbs");
+  for (const a of allowedActionsFor(r)) {
+    const c = CHOICES.find((x) => x.verb === a.verb);
+    const chip = el("button", "notice-verb", c ? c.label : a.verb);
+    chip.type = "button";
+    chip.dataset.verb = a.verb;
+    chip.dataset.run = r.run_id;
+    verbs.appendChild(chip);
+  }
+  const open = el("button", "notice-verb notice-open", "Open");
+  open.type = "button";
+  open.dataset.run = r.run_id;
+  verbs.appendChild(open);
+  card.appendChild(verbs);
+
+  $("thread").appendChild(card);
+  $("thread").scrollTop = $("thread").scrollHeight;
+  return card;
+}
+
+// CDT-753-C6 ruling (R5): the thread's rows are the journal's. GET /v1/chat
+// carries the rows the operator's screen shows, in that order, and each lands
+// through the page's own say() path, so the seeded notice sits at its
+// chronological position among them. The notice row carries no words: the page
+// builds it from the board's own rows. chiefd proper serves no /v1/chat, so an
+// empty read keeps the seed the board rows give.
+async function seedChatView() {
   renderChatRuns(boardRows(runs));
   if (chatSeeded || !runs.length) return;
   chatSeeded = true;
   const ordered = boardRows(runs);
   const head = ordered[0];
-  const notice = say("chief", factLine([head.run_id, boardStateText(head)]));
-  conf(notice, 'data-conf="notice-card"');
-  const done = ordered
-    .filter((r) => TERMINAL_STATES.includes(stateKey(r.state))).pop();
-  if (done) say("chief", factLine([done.run_id, boardStateText(done)]));
+  const sayNotice = () => noticeCard(head);
+  const doc = await getJSON("/v1/chat").catch(() => null);
+  const rows = (doc && doc.messages) || [];
+  if (!rows.length) {
+    sayNotice();
+    const done = ordered
+      .filter((r) => TERMINAL_STATES.includes(stateKey(r.state))).pop();
+    if (done) say("chief", factLine([done.run_id, boardStateText(done)]));
+    return;
+  }
+  for (const m of rows) {
+    if (m.kind === "notice") { sayNotice(); continue; }
+    say(m.author === "operator" ? "you" : "chief", m.text);
+  }
 }
+
+// The notice card's verbs are the page's own verb path: an allowed action
+// posts through the shared action call site and reports into the thread, and
+// Open opens the run the card names (the phone card's path, CDT-698-C9 AC1).
+$("thread").addEventListener("click", async (ev) => {
+  const open = ev.target.closest("button.notice-open");
+  if (open) {
+    openDetail(open.dataset.run);
+    return;
+  }
+  const act = ev.target.closest("button.notice-verb");
+  if (!act || act.disabled) return;
+  const r = runs.find((x) => x.run_id === act.dataset.run);
+  if (!r) return;
+  const action = allowedActionsFor(r).find((a) => a.verb === act.dataset.verb);
+  if (action) await postChoiceAction(r, action);
+});
 
 // The composer posts the page's one body — a message, no host: the Chief
 // derives the host itself, and a run it cannot derive one for answers its
@@ -2985,6 +3309,26 @@ $("decision-steer-form").addEventListener("submit", async (ev) => {
   }
   say("chief", `Recorded for ${runID} — ${res.data.delivered}.`);
   $("decision-steer-text").value = "";
+});
+
+// The board drawer's composer is the artboard's steer note (Main.dc.html:80-84,
+// ruling 3e92aabf class E5): the same C9 corrections verb as the run page's
+// steer note and the chat composer, posted for the picked run. A refusal keeps
+// the note in the field; the drawer's status line carries the API's words.
+$("board-drawer-steer").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const message = $("board-drawer-steer-text").value.trim();
+  if (!message || !boardPick) return;
+  hideBoardRefusal();
+  say("you", `Steer ${boardPick}: ${message}`);
+  const res = await postJSON(`/v1/runs/${encodeURIComponent(boardPick)}/corrections`,
+    { message });
+  if (!res.ok) {
+    showBoardRefusal(`Refused (${res.status}): ${res.data.error || "the Chief gave no reason"}`);
+    return;
+  }
+  say("chief", `Recorded for ${boardPick} — ${res.data.delivered}.`);
+  $("board-drawer-steer-text").value = "";
 });
 
 // --- The command palette (CDT-698-C8) --------------------------------
@@ -3368,6 +3712,27 @@ $("console-command").addEventListener("submit", (ev) => {
   $("route-host").focus();
 });
 
+// The R4 toggle row (CDT-753-C6): one press groups the list by ticket, the next
+// returns it to the artboard's flat urgency order, and the choice is saved for
+// this viewer. The list re-draws from the rows the page already holds — the
+// toggle reads nothing, opens nothing, and changes no view.
+$("console-toggles").addEventListener("click", () => {
+  consoleGroup = !consoleGroup;
+  rememberConsoleGroup(consoleGroup);
+  renderConsoleToggles();
+  renderGroups(runs);
+});
+
+// The disclosure row (CDT-753-C6, ruling 3e92aabf): one press shows the v1
+// Halts/Queue/Checks panels and the lifecycle graph, the next puts them away,
+// and the choice is saved for this viewer. The panels read the endpoints the
+// view already reads; the disclosure opens no view.
+$("console-details-toggles").addEventListener("click", () => {
+  consoleDetails = !consoleDetails;
+  rememberConsoleDetails(consoleDetails);
+  renderConsoleDetailsToggles();
+});
+
 $("detail-back").addEventListener("click", closeDetail);
 $("graph-run").addEventListener("change", markGraph);
 document.addEventListener("keydown", (ev) => {
@@ -3556,6 +3921,22 @@ $("kanban-columns").addEventListener("click", (ev) => {
 });
 
 $("kanban-run-ticket").addEventListener("click", () => gotoView("route"));
+
+// The R2 toggle row (CDT-753-C6): a chip opens its state's own column, a second
+// press folds it back into the artboard's four, and the set is saved for this
+// viewer. The board redraws from the rows it already holds — a toggle reads
+// nothing, opens nothing, and leaves no view.
+$("kanban-toggles").addEventListener("click", (ev) => {
+  const chip = ev.target.closest("button.kanban-toggle");
+  if (!chip) return;
+  const key = chip.dataset.state;
+  if (!KANBAN_TOGGLES.includes(key)) return;
+  kanbanToggles = kanbanToggles.includes(key)
+    ? kanbanToggles.filter((k) => k !== key)
+    : kanbanToggles.concat(key);
+  rememberKanbanToggles(kanbanToggles);
+  renderKanban(runs);
+});
 
 // The timeline (CDT-698-C6 AC3): a bar picks the run the board drawer
 // answers, in place, and the view's verb opens the route form.

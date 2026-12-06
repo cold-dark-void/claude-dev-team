@@ -177,6 +177,7 @@ body[data-view="board"] {
   --text: #1B1F27;
   --accent: #3451D1;
   --accent-hover: #2238A8;
+  --accent-soft: #EEF1FC;
   --panel: #FFFFFF;
   --panel2: #F1F2F5;
   --border: #EDEFF3;
@@ -600,13 +601,18 @@ body:not([data-view="detail"]) #detail { display: none; }
 .board-run { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .board-title { font-weight: 700; overflow-wrap: anywhere; }
 .board-id { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+/* The state cell is one clipped line (ruling R1, CDT-759 89ce7d3b): the long
+   shipped readings ("Halted · the ship gate asks: go test ./chief/…") print in
+   the 1fr column, and a wrapping pill stretches the row and every row under it. */
 .board-state {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   color: var(--st, var(--st-new));
   font: 600 12px/1.35 var(--sans);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
 }
 .board-state::before {
   content: "";
@@ -616,10 +622,15 @@ body:not([data-view="detail"]) #detail { display: none; }
   background: var(--st, var(--st-new));
   flex: 0 0 auto;
 }
+/* The host column and its two neighbours clip to one line (ruling R1): the
+   shipped "no host named" wraps to two lines in the .8fr column and pays 18 px
+   of row height to every row in the table. */
 .board-host, .board-wf, .board-age {
   color: var(--sub);
   font-size: 12.5px;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
 }
 .board-drawer {
   flex: 1 1 320px;
@@ -632,6 +643,22 @@ body:not([data-view="detail"]) #detail { display: none; }
   border: 1px solid var(--border2);
   border-radius: 16px;
   background: var(--panel);
+}
+/* The drawer's own column rhythm is pinned in the board scope below, not here:
+   the artboard's drawer box (Main.html:101, gap 16, padding 20) and the live
+   drawer's records (the head, the fact grid, the log box, the composer, the two
+   verb rows) are coupled through it. Wave 6f paid the artboard's "Steer at the
+   next step boundary" composer (Main.html:115-118, ruling 3e92aabf class E5),
+   so the box measures the artboard's 404.17 px and selected-run[0]:height
+   retired from placement_waiver. */
+/* The drawer's head is one record: the slug and the title lead each other and
+   the column's gap falls after the title, as on the artboard
+   (Main.dc.html:68-71). The base lead is the base column rhythm; the board
+   scope pays the artboard's 4 px. */
+.board-drawer-head {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 #board-drawer-slug { margin: 0; font-size: 12px; }
 #board-drawer-title { margin: 0; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
@@ -650,6 +677,38 @@ body:not([data-view="detail"]) #detail { display: none; }
 }
 .board-drawer-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .board-act { margin: 0; border-color: var(--border2); }
+/* The composer (Main.dc.html:80-84, ruling 3e92aabf class E5): the label leads
+   the field on the drawer's one line and Send steer rides the verb row, so the
+   box pays one 23 px row. The artboard stacks the label over a two-row field;
+   the live drawer carries two button rows where the board draws one, so a
+   stacked field would push the box past the artboard's 404.17 px. */
+.board-drawer-steer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* The base form and label lead is the route form's; the composer is a drawer
+   record, so it leads itself. */
+.board-drawer-steer label {
+  margin: 0;
+  font-size: 12px;
+  line-height: normal;
+  white-space: nowrap;
+}
+.board-drawer-steer textarea {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: 12px/normal var(--sans);
+  padding: 3px 8px;
+  border-radius: 8px;
+  resize: none;
+}
 .board-drawer-none {
   margin: 0;
   font-size: 13px;
@@ -675,16 +734,21 @@ body:not([data-view="detail"]) #detail { display: none; }
   gap: 16px;
 }
 .kanban-head { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
-#kanban-count { margin: 0; font: 500 12px/1.4 var(--mono); color: var(--muted); }
 #kanban-run-ticket { margin: 0 0 0 auto; }
+/* R2 (CDT-753-C6): the toggle row — one chip per state that can open a column
+   of its own. The row wraps with the board; it never scrolls on its own. */
+.kanban-toggles { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .kanban-layout { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
 .drawer-slot { display: contents; }
 .kanban-columns {
   flex: 999 1 520px;
   min-width: 0;
   display: grid;
-  /* CDT-715-C4 r3: the artboard's 4-across grid (Kanban.html:34); the live
-     nine columns wrap onto a second row below the measured four. */
+  /* CDT-715-C4 r3: the artboard's 4-across grid (Kanban.html:34). R2 keeps it
+     as the layout clause: every column keeps its 240 px minimal width, and the
+     columns a viewer opens past the fourth wrap onto the next grid row, so the
+     board grows downward and the page scrolls vertically (no horizontal
+     scroll: the grid's tracks fit the page at every width the view ships). */
   grid-template-columns: repeat(4, minmax(240px, 1fr));
   gap: 16px;
   align-items: start;
@@ -695,8 +759,11 @@ body:not([data-view="detail"]) #detail { display: none; }
   display: flex;
   flex-direction: column;
   gap: 12px;
-  border: 1px solid var(--border2);
-  border-top: 3px solid var(--st, var(--st-new));
+  /* K2 (CDT-753-C6, ruling 3e92aabf): the artboard's column carries its state
+     in the tint and the head's dot (Kanban.dc.html:39-40) and ships no border,
+     so the 1 px rule and the 3 px state top border leave the sheet — they moved
+     every card 1 px right, 3 px down, and 2 px narrower. The state colour rides
+     --st on the head and its dot. */
   border-radius: 16px;
   /* CDT-715-C4 r3: the artboard's per-state column tint (Kanban.html:35-67),
      declared per state in the kanban scope; the token is the view's own. */
@@ -752,6 +819,18 @@ body:not([data-view="detail"]) #detail { display: none; }
 .kanban-card[data-selected="true"] { background: var(--accent-soft); }
 .kanban-card-top { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .kanban-ticket { font-size: 12px; font-weight: 700; color: var(--accent); }
+/* R2 (CDT-753-C6): the card's own state pill. A folded run rides a column
+   headed by another state, so the card carries its state in the same box the
+   host chip uses — the top line keeps its height for every state. */
+.kanban-card-state {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel2);
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
 .kanban-host {
   margin-left: auto;
   padding: 2px 7px;
@@ -1467,10 +1546,6 @@ button.danger { color: var(--danger); border-color: var(--danger-border); }
   padding: 12px 14px;
   box-sizing: content-box;
 }
-.chat-thread li .who {
-  display: block; font-size: 11.5px; font-weight: 700;
-  color: var(--muted); margin-bottom: 2px;
-}
 .chat-run-card { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
 .chat-card-open {
   display: flex; gap: 8px; align-items: center; margin: 0;
@@ -1540,7 +1615,10 @@ footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6r
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px 18px;
+  padding: 16px 18px;
+  /* The label base rule's .35rem block margin (style.css:1285) is the field's
+     own — the artboard's label carries none (Palette.html:34, CDT-753-C6). */
+  margin: 0;
   border-bottom: 1px solid var(--border2);
   color: var(--muted);
 }
@@ -1553,6 +1631,9 @@ footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6r
   background: transparent;
   color: var(--text);
   font-size: 17px;
+  /* The artboard's input rides its own normal line box (Palette.html:36,
+     CDT-753-C6): 17 px normal is the measured 22 with the field's 1 px pad. */
+  line-height: normal;
   font-family: var(--sans);
 }
 .palette-search input::placeholder { color: var(--faint); }
@@ -1560,6 +1641,7 @@ footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6r
   font-family: var(--mono);
   font-size: 11px;
   font-weight: 500;
+  line-height: normal;
   background: var(--panel2);
   border: 1px solid var(--border2);
   border-bottom-width: 2px;
@@ -1572,15 +1654,19 @@ footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6r
   max-height: min(26rem, 60vh);
   overflow-y: auto;
 }
-.palette-group + .palette-group { margin-top: 6px; }
+.palette-group + .palette-group { margin-top: 0; }
 .palette-group-head {
   margin: 0;
   font-size: 11px;
+  line-height: normal;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: .08em;
   padding: 8px 10px;
 }
+/* The second group's head carries the artboard's 12 px top pad
+   (Palette.html:47, CDT-753-C6) — the 37 px row pitch below it pays it. */
+.palette-group + .palette-group .palette-group-head { padding: 12px 10px 8px; }
 .palette-option {
   width: 100%;
   display: flex;
@@ -1592,7 +1678,16 @@ footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6r
   border-radius: 10px;
   background: transparent;
   color: var(--text);
-  font: inherit;
+  /* The artboard declares 14 px Inter at normal weight on every option
+     (Palette.html:39); `font: inherit` carried the page's 15 px/1.45 into the
+     37 px rows. The face stays a literal and the weight states 400 — the
+     button base rule (style.css:1309) is the 600 var(--sans) shorthand these
+     longhands no longer reset, and the measured action-row spans inherit
+     this box's face. */
+  font-size: 14px;
+  line-height: normal;
+  font-weight: 400;
+  font-family: Inter, sans-serif;
   text-align: left;
   cursor: pointer;
 }
@@ -1619,8 +1714,16 @@ footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6r
   font-size: 12px;
   color: var(--muted);
   flex-wrap: wrap;
+  /* Ruling 1335dbf0 E6: the foot is the dialog's last record — the page's
+     global 2rem footer margin is outside a dialog box, and the artboard's foot
+     starts on the list's own 8 px pad (Palette.dc.html:66). Its hint line is
+     12 px on its own box. */
+  margin-top: 0;
+  line-height: normal;
 }
-.palette-foot span { display: inline-flex; align-items: center; gap: 4px; }
+/* The footer's hints are the artboard's plain flex items (Palette.html:67,
+   CDT-753-C6): the block box keeps the gap between the key caps as written. */
+.palette-foot span { display: block; }
 
 /* --- CDT-698-C9: the phone layout (artboard 08, Mobile) ---------------
    At 390 px the home follows Mobile.dc.html: the "N need you" badge, the top
@@ -1716,10 +1819,23 @@ body[data-view="console"] [data-conf="view-root"] {
   font-family: "JetBrains Mono", monospace;
   font-size: 12.5px;
   font-weight: 400;
+  /* The artboard's face carries no leading of its own (Console.html:23): every
+     box in the view rides its font's own line box (12.5 px -> 17, 16 px -> 21),
+     which is what gives the bar its 46 px. */
+  line-height: normal;
   color: var(--text);
   background: var(--bg);
 }
-body[data-view="console"] .console-view { margin: 0; }
+/* C1 (ruling 3e92aabf): the artboard's root is a flex column with the 820 px
+   min-height (Console.dc.html:21) and the panes are its flexing row, so the
+   view measures the artboard's 820 px with the disclosure row under them. */
+body[data-view="console"] .console-view {
+  margin: 0;
+  min-height: 820px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
 
 /* The bar (Console.html:23): the wordmark, the loopback address, and the
    status cluster pushed to the right edge. */
@@ -1795,8 +1911,11 @@ body[data-view="console"] .console-columns {
 }
 body[data-view="console"] .console-columns span { min-width: 0; }
 
-/* The ticket grouping (SPEC-045 AC5) rides inside the runs pane unmeasured:
-   its wrappers carry no inset, so a row's width is the pane's width. */
+/* The run list is flat by default (ruling R4): the cards land in #ticket-groups
+   on the view's own block flow, one under the other, so the list's pitch is the
+   row's own box. The grouping the "Group by ticket" toggle opens rides inside
+   the runs pane unmeasured: its wrappers carry no inset, so a row's width is
+   the pane's width. */
 body[data-view="console"] .groups { display: block; }
 body[data-view="console"] .group {
   border: 0;
@@ -1815,8 +1934,44 @@ body[data-view="console"] .group-ticket { font-size: 12.5px; }
 body[data-view="console"] .group-count { font-size: 11px; }
 body[data-view="console"] .spread { height: 6px; max-width: 8rem; }
 
+/* The toggle row (Console.html:58, class R4-toggle): the artboard's row box —
+   a flex line of the view's own keys, 8 px apart, wrapping with the pane. The
+   chip wears the artboard's .k box (Console.html:14) and its pressed state the
+   .k-go box, the same faces the command row's keys carry. */
+body[data-view="console"] .console-toggles {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0;
+}
+/* C1 (ruling 3e92aabf): the disclosure row is the view's second toggle row and
+   sits on the view's own frame, not inside the run pane, so it pays the pane's
+   20 px side pad (the artboard's Console.dc.html:44 row box). */
+body[data-view="console"] .console-details-row { padding: 10px 20px; }
+body[data-view="console"] [data-conf="console-toggle"] {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  height: 32px;
+  padding: 0 12px;
+  margin: 0;
+  border: 1px solid #2A3142;
+  border-radius: 6px;
+  background: #131824;
+  color: #C8D0E0;
+  cursor: pointer;
+}
+body[data-view="console"] .console-toggle[aria-pressed="true"] {
+  border-color: #3B5BDB;
+  background: #1B2A55;
+  color: #DCE4FF;
+}
+
 /* The run row (Console.html:35-57): the artboard's 9px/20px box on its
-   transparent surface, the picked row on its #121A2B surface. */
+   transparent surface, the picked row on its #121A2B surface. Every cell rides
+   the view's own line box (12.5 px -> 17), the artboard's, which is what makes
+   the flat list's pitch the artboard's 36 px. */
 body[data-view="console"] .run-card {
   padding: 9px 20px;
   border: 0;
@@ -1829,7 +1984,7 @@ body[data-view="console"] .run-card .attempt {
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 400;
-  line-height: 1.4;
+  line-height: normal;
   color: var(--accent);
   background: transparent;
   border: 0;
@@ -1841,7 +1996,7 @@ body[data-view="console"] .run-pick {
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 400;
-  line-height: 1.4;
+  line-height: normal;
   color: #EEF2FA;
   border: 0;
   padding: 0;
@@ -1854,7 +2009,7 @@ body[data-view="console"] .run-card .badge {
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 400;
-  line-height: 1.4;
+  line-height: normal;
   margin: 0;
   padding: 0;
   border: 0;
@@ -1884,6 +2039,10 @@ body[data-view="console"] .console-command-field {
   align-items: center;
   gap: 8px;
   flex: 1 1 300px;
+  /* The artboard's label box (Console.html:59): no leading margin and the
+     view's own face — the page's global label rule is v1 chrome. */
+  margin: 0;
+  font-size: 12.5px;
 }
 body[data-view="console"] .console-caret { color: var(--accent); }
 body[data-view="console"] [data-conf="command-input"] {
@@ -1942,14 +2101,27 @@ body[data-view="console"] [data-conf="selected-run"] {
   font-weight: 700;
   color: #EEF2FA;
 }
-body[data-view="console"] .console-picked-state { color: var(--st, var(--st-new)); }
+body[data-view="console"] .console-picked-state {
+  color: var(--st, var(--st-new));
+  /* The reading prints on the title's line, as the artboard's head packs: the
+     column is the head's content width less the 10.8rem title and the two 8px
+     gaps it sits in, so the verbs keep the artboard's second line. The words
+     the box clips away ride on the span's title. */
+  flex: 0 1 calc(100% - 10.8rem - 16px);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 body[data-view="console"] .console-picked-verbs {
   display: flex;
   gap: 6px;
   margin-left: auto;
 }
 body[data-view="console"] .console-picked-facts {
-  flex-basis: 100%;
+  /* The facts share the verb row's line, as the artboard's head packs. */
+  flex-basis: auto;
+  min-width: 0;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -1960,8 +2132,25 @@ body[data-view="console"] .console-picked-body {
   padding: 14px 20px;
   line-height: 1.7;
 }
+/* The row prints its payload on its own line, as the artboard's does
+   (Console.html:68-73: every row is one line of seq, time, kind, and note).
+   The journal's payload is the row's raw JSON, so the tail folds behind the
+   ellipsis and the note carries the full bytes as its title — the run page's
+   journal fold, the same shape (its rows grew to 46 and 78 for the same
+   reason). */
+body[data-view="console"] [data-conf="journal-row"] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 body[data-view="console"] .console-note { margin: 0; color: var(--muted); }
+/* The journal window is the artboard's flex column (Console.html:66): every row
+   is one line box of the body's 1.7 leading, 2 px apart, so the rows keep the
+   artboard's 23.25 px pitch. */
 body[data-view="console"] .console-journal {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2017,11 +2206,69 @@ body[data-view="timeline"] [data-conf="view-root"] {
   min-height: 820px;
   box-sizing: border-box;
 }
-body[data-view="timeline"] .timeline-view[data-conf="view-root"] { padding: 0; gap: 16px; min-height: 0; }
+/* The timeline section is the artboard's root (Timeline.html:23): it starts at
+   the page top, so the shipped 1.6rem top margin goes, and the root's own 20 px
+   rhythm replaces the shipped 16 px. The head then lands at y 28 and the table
+   at y 90 under a 42 px head. */
+body[data-view="timeline"] .timeline-view[data-conf="view-root"] {
+  margin: 0;
+  padding: 0;
+  gap: 20px;
+  min-height: 0;
+}
 
 /* The Kanban head (Kanban.html:23-31): the eyebrow over the heading, the
    verb at the right edge. The words are the page's own. */
 body[data-view="kanban"] .kanban-head-main { display: flex; flex-direction: column; gap: 2px; }
+/* K2 (ruling 3e92aabf): the board's rhythm. The section is the artboard's root
+   (Kanban.dc.html:21): it starts under the root's own 28 px pad with no 1.6rem
+   section margin, it pays the artboard's 22 px rhythm in place of the shipped
+   16 px, and it fills the root's 820 px box so the grid row can flex (K3). */
+body[data-view="kanban"] .kanban-view[data-conf="view-root"] {
+  margin: 0;
+  padding: 0;
+  gap: 22px;
+  min-height: 0;
+  flex: 1;
+}
+/* K3 (ruling 3e92aabf): the columns stretch. The artboard's grid is the root's
+   flexing row (Kanban.dc.html:37 `flex:1`), so the grid fills the layout and
+   each column fills the grid row. The drawer keeps its own height. */
+body[data-view="kanban"] .kanban-layout { flex: 1; align-items: stretch; }
+body[data-view="kanban"] .kanban-columns { align-items: stretch; }
+body[data-view="kanban"] .kanban-layout .board-drawer { align-self: flex-start; }
+/* K2 (ruling 3e92aabf): the column box is the artboard's section
+   (Kanban.dc.html:39) — no 1.6rem section margin, and no border: the artboard
+   carries its state in the tint and the head's dot, and a 1 px border plus the
+   3 px top border moved every card 1 px right and 3 px down. */
+body[data-view="kanban"] .kanban-column { margin: 0; border: 0; }
+/* K2: the column head rides the artboard's own line box (Kanban.dc.html:40 —
+   13 px at normal leading = 16 px, where 1.35 paid 17.55). */
+body[data-view="kanban"] .kanban-column-head { line-height: normal; }
+/* K2: the card stack rides the column's own 12 px gap (Kanban.dc.html:39 —
+   the artboard's cards are column children, so their pitch is the column's
+   gap, not the shipped 10 px). */
+body[data-view="kanban"] .kanban-cards { gap: 12px; }
+/* K4 (ruling 3e92aabf): the state pill fits the board's 18 px card top line.
+   The card's top line is the artboard's ticket-and-host row
+   (Kanban.dc.html:43): the host chip is 11 px at normal leading with no border,
+   which measures 17.53 px, and the folded card's pill wears the same box. The
+   shipped 11.5 px chip with its 1 px border at the page's 1.45 leading measured
+   22.67 px and pushed the whole card 4.67 px taller. */
+body[data-view="kanban"] .kanban-host,
+body[data-view="kanban"] .kanban-card-state {
+  font-size: 11px;
+  line-height: normal;
+  border: 0;
+}
+/* K4: the age line rides the artboard's 12 px normal box (Kanban.dc.html:47 —
+   15 px, where the page's 1.45 leading paid 17.39). */
+body[data-view="kanban"] .kanban-age { line-height: normal; }
+/* K6 (ruling 3e92aabf): the card's action chip is the artboard's 28 px chip
+   (Kanban.dc.html:49 `style="height:28px"`) and sits on the card's own line:
+   the global button's 8 px top margin made the verb row 36 px. The shared
+   `.chip` and the global button are untouched — every other view's pin holds. */
+body[data-view="kanban"] .kanban-card-chip { margin: 0; }
 body[data-view="kanban"] .kanban-eyebrow {
   margin: 0;
   font-size: 12px;
@@ -2030,18 +2277,48 @@ body[data-view="kanban"] .kanban-eyebrow {
   color: var(--muted);
 }
 
-/* The column tints (r3): Kanban.html:35-67's four tints as the view's own
-   per-state tokens. The first four land on the measured columns (positional
-   pairing, plan r3); the five unmeasured columns take the semantically
-   honest assignments recorded in the plan's Known risks. */
+/* The R2 toggle row (CDT-753-C6, class R2-toggle): the artboard's own chip
+   (Kanban.dc.html:7) in this scope's tokens, which are the artboard's values —
+   #CFCBC2 border, white panel, #22201C ink. The pressed chip is the view's own
+   state, so it rides the accent; the board measures the row in its default,
+   all-off state. The [data-conf] selector is the role Layer A reads its type
+   rows from, so the size and weight ride longhands. */
+body[data-view="kanban"] .kanban-toggle,
+body[data-view="kanban"] [data-conf="kanban-toggle"] {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: Inter, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+body[data-view="kanban"] .kanban-toggle[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--panel);
+  border-color: var(--text);
+}
+
+/* The column tints (r3): Kanban.dc.html:58-68's four tints as the view's own
+   per-state tokens. Under the R2 ruling (CDT-753-C6) the four default columns
+   are the artboard's four, so each tint rides its own column: Queued #E5E2DB,
+   Running #DCE7E2, Needs you #F3E1D6, Done #E1E6EE. Each folded state takes
+   the tint of the column it folds into, so a toggle opens a column the board
+   already colours. */
 body[data-view="kanban"] [data-state="new"] { --col-bg: #E5E2DB; }
-body[data-view="kanban"] [data-state="claimed"] { --col-bg: #DCE7E2; }
-body[data-view="kanban"] [data-state="waiting"] { --col-bg: #F3E1D6; }
-body[data-view="kanban"] [data-state="running"] { --col-bg: #E1E6EE; }
-body[data-view="kanban"] [data-state="stalled"] { --col-bg: #F3E1D6; }
+body[data-view="kanban"] [data-state="claimed"] { --col-bg: #E5E2DB; }
+body[data-view="kanban"] [data-state="waiting"] { --col-bg: #E5E2DB; }
+body[data-view="kanban"] [data-state="running"] { --col-bg: #DCE7E2; }
+body[data-view="kanban"] [data-state="stalled"] { --col-bg: #DCE7E2; }
 body[data-view="kanban"] [data-state="halted"] { --col-bg: #F3E1D6; }
-body[data-view="kanban"] [data-state="failed"] { --col-bg: #DCE7E2; }
-body[data-view="kanban"] [data-state="stopped"] { --col-bg: #DCE7E2; }
+body[data-view="kanban"] [data-state="failed"] { --col-bg: #F3E1D6; }
+body[data-view="kanban"] [data-state="stopped"] { --col-bg: #E1E6EE; }
 body[data-view="kanban"] [data-state="completed"] { --col-bg: #E1E6EE; }
 
 /* The card's pick cover and the chips above it (r3/r5): the whole card is
@@ -2104,8 +2381,18 @@ body[data-view="kanban"] .kanban-card-progress-fill {
 
 /* The Timeline head (Timeline.html:24-30): the count beside the heading and
    the pill pair at the right edge. The pills are static chrome; the words
-   are the page's own. */
-body[data-view="timeline"] .timeline-head { align-items: center; gap: 12px; }
+   are the page's own. The heading is on its own line box (the artboard's h1
+   carries no margin), the segmented control is the artboard's 42 px (a 4 px
+   inset over a 34 px verb), and the base header's padding and bottom rule stay
+   out of the row. That 42 px is the head's height, so the table starts at y 90
+   under the root's 28 px pad and 20 px gap. */
+body[data-view="timeline"] .timeline-head {
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+}
+body[data-view="timeline"] .timeline-head h2 { margin: 0; }
 body[data-view="timeline"] .timeline-modes {
   margin-left: auto;
   display: flex;
@@ -2117,7 +2404,7 @@ body[data-view="timeline"] .timeline-modes {
 body[data-view="timeline"] .timeline-pill {
   display: inline-flex;
   align-items: center;
-  height: 26px;
+  height: 34px;
   padding: 0 12px;
   border-radius: 8px;
   font: 500 13px Inter, sans-serif;
@@ -2136,6 +2423,22 @@ body[data-view="timeline"] [data-conf="timeline-bar"] {
   font-size: 11.5px;
   font-weight: 500;
 }
+
+/* The axis and the lane's two lines ride the artboard's normal leading
+   (Timeline.html:34,39-40): the tick row is 37 px with its 10 px inset over a
+   12 px mono line, and a lane's name column (13 px over 11 px mono) fits inside
+   the artboard's 52 px min-height, which is what puts every bar 14 px into its
+   track and gives the table its 357 px. */
+body[data-view="timeline"] .timeline-axis { line-height: normal; }
+body[data-view="timeline"] .timeline-tick { line-height: normal; }
+body[data-view="timeline"] .timeline-ticket { line-height: normal; }
+body[data-view="timeline"] .timeline-host { line-height: normal; }
+
+/* Ruling 1335dbf0 (E2): the lane column starts where the artboard draws it.
+   The lane's 3 px transparent left rule — the inbox row's needs-you slot,
+   which the lane never fills — pushed the lane's whole grid 3 px right of the
+   artboard's lane box (Timeline.html:39), and every bar's x rides that box. */
+body[data-view="timeline"] .timeline-lane { border-left: 0; }
 
 /* The bar palettes per state (r7): Timeline.html:46-76's five palettes as
    the view's own per-state tokens, honestly mapped onto the page's state
@@ -2183,6 +2486,9 @@ body[data-view="timeline"] .timeline-pane {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
+  /* The artboard's pane row rides the root's rhythm (Timeline.html:23,77): the
+     base section's 1.6rem block margin would add 25.6 px on top of the gap. */
+  margin: 0;
 }
 body[data-view="timeline"] .timeline-pane-run {
   grid-column: span 2;
@@ -2196,6 +2502,10 @@ body[data-view="timeline"] .timeline-pane-line {
   gap: 10px;
   flex-wrap: wrap;
 }
+/* The pane head is the artboard's one row (Timeline.html:78-82), not a page
+   header: the base header's 0.9rem/0.7rem padding and its bottom rule added
+   26.58 px inside the pane. */
+body[data-view="timeline"] .timeline-pane-head { padding: 0; border: 0; }
 body[data-view="timeline"] .timeline-pane-title { margin: 0; font-size: 16px; }
 body[data-view="timeline"] .timeline-pane-state {
   border-radius: 6px;
@@ -2206,8 +2516,13 @@ body[data-view="timeline"] .timeline-pane-state {
   font-weight: 600;
 }
 body[data-view="timeline"] .timeline-pane-verbs { margin-left: auto; display: flex; gap: 8px; }
+/* Ruling 1335dbf0 (E2): the picked pane's verb row is the artboard's one
+   34 px row (Timeline.html:78-82) with nothing above it. The page's global
+   button margin put 8 px on top of the shipped 30 px button, which made the
+   pane's head 38 px and carried the step track 4 px down with it. */
 body[data-view="timeline"] .timeline-pane-act {
-  height: 30px;
+  height: 34px;
+  margin: 0;
   padding: 0 12px;
   border: 1px solid var(--border2);
   border-radius: 8px;
@@ -2232,6 +2547,9 @@ body[data-view="timeline"] .timeline-step {
   gap: 6px;
   padding-right: 8px;
   font-size: 12px;
+  /* The artboard's step track is 25 px: a 4 px bar, 6 px, and a 12 px label on
+     its own line box (Timeline.html:85-88). */
+  line-height: normal;
 }
 body[data-view="timeline"] .timeline-step-bar {
   height: 4px;
@@ -2291,11 +2609,21 @@ body[data-view="board"] main {
    pins to the viewport edge and the content column pays its width. The width
    is the artboard's own flex math: flex:1 1 220px beside flex:999 1 560px in a
    1265 px root shares 484.52 px of free space 1:999 — 220.48 px. */
-body[data-view="board"] header {
+/* The child combinator keeps the page header (the rail) alone in this rule:
+   every view carries its own <header> inside main, and the Main content column
+   opens with .board-head (index.html:322). A descendant selector pins that head
+   to the viewport edge at the rail width, so the whole content column folds
+   under it (the CDT-753-C6 measurement: .board-head at x = 0, 220.50 x 662). */
+body[data-view="board"] > header {
   position: fixed;
   left: 0;
   top: 0;
   bottom: 0;
+  /* The rail runs the length of the artboard's box, not the viewport's: the
+     nav (the artboard's sidebar) is a flex child of a root that declares
+     min-height 820 (Main.html:25), and the rail carries that same box here so
+     the nav measures the artboard's 820. */
+  min-height: 820px;
   width: var(--rail);
   margin: 0;
   padding: 0;
@@ -2313,8 +2641,18 @@ body[data-view="board"] #theme-toggle { margin: 12px 14px 0; }
 body[data-view="board"] .scope { padding: 12px 14px 20px; }
 
 body[data-view="board"] .viewnav {
-  flex: 0 0 auto;
-  width: 100%;
+  /* The rail is the nav (Main.html:28): the artboard's sidebar box IS the
+     whole rail — y 0, the full 820 box, its padding 20/14, its head inside
+     its own top and its foot pinned to its own bottom. The live page keeps
+     its head (the brand) at the rail's top and its foot (the tally, the theme
+     verb, the scope line) at its bottom, so the nav spreads over the full box
+     under the head and RAIL_HEAD is the head's own height at the rail width
+     (20 + the Chief line + the connection line = 54.8): the first link pays
+     it and lands on the artboard's row (Main.html:31, y 76). */
+  --rail-head: 54.8px;
+  position: absolute;
+  inset: 0;
+  width: auto;
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
@@ -2323,33 +2661,47 @@ body[data-view="board"] .viewnav {
   background: var(--panel);
   font-family: Inter, sans-serif;
 }
+body[data-view="board"] .viewnav button:first-child {
+  margin-top: var(--rail-head);
+}
+/* The head and the foot ride above the nav's box: the nav paints over every
+   in-flow sibling, so each names itself positioned, and the tally starts the
+   foot with `margin-top: auto`. */
+body[data-view="board"] .brand,
+body[data-view="board"] .tally,
+body[data-view="board"] #theme-toggle,
+body[data-view="board"] .scope {
+  position: relative;
+  z-index: 1;
+}
+body[data-view="board"] .tally { margin-top: auto; }
 
-/* The links (Main.html:31-38): the artboard's 14px row, the active link on the
-   page's own accent tint. The flat rule states the 500 the reference declares
-   on its active link — the role reader takes the first declaration — and the
-   honest state rule puts every other link at 400 on the page's own ink. */
+/* The links (Main.html:31-38): the rail declares the artboard's active row on
+   the role (14px/500 on the view's own accent tint in an 8px box — the row the
+   artboard declares first, which is the row the reader compares) and every row
+   at rest on the state rule (400, the view's secondary ink, no box). The
+   colours are the board scope's tokens, never literals: the tint is the
+   artboard's own active-row chip, and the page's global tint is off its
+   palette. */
 body[data-view="board"] [data-conf="sidebar-link"] {
   font-family: Inter, sans-serif;
   font-size: 14px;
   font-weight: 500;
+  color: var(--text);
+  background-color: var(--accent-soft);
+  border-radius: 8px;
 }
 body[data-view="board"] [data-conf="sidebar-link"]:not([aria-current="page"]) {
   font-weight: 400;
   color: var(--sub);
+  background-color: transparent;
+  border-radius: 0;
 }
 body[data-view="board"] .viewnav button {
   height: auto;
   padding: 9px 10px;
   border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--sub);
   text-align: left;
-}
-body[data-view="board"] .viewnav button[aria-current="page"] {
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--text);
 }
 
 /* The content column (Main.html:42): the header, the table, and the drawer. */
@@ -2366,11 +2718,44 @@ body[data-view="board"] .board-columns {
   font: 500 12px/1.4 var(--sans);
   letter-spacing: .04em;
 }
+/* The artboard's head is one centred row of 38 px (Main.html:42: the title, the
+   filter chips, and the verb share a line box, and the 36 px .btn carries 1 px
+   borders outside its content box). The page's own head wraps and aligns on the
+   title's baseline, which measures it 62.58 tall; the table and the drawer pay
+   the 24.58 px as their y, and the verb rides 14.39 below the artboard's 24.
+   One non-wrapping centred row of the artboard's height lands all three. */
+body[data-view="board"] .board-head {
+  gap: 12px;
+  align-items: center;
+  flex-wrap: nowrap;
+  height: 38px;
+  padding: 0;
+  border: 0;
+}
+/* The artboard's title states margin:0 (Main.html:43); the h2's own margin rides
+   outside the 36 px verb and grows the head past the artboard's row. */
+body[data-view="board"] .board-head h2 { margin: 0; }
+/* The header row (Main.html:53) is a .row: the artboard's 12 px of vertical
+   padding, not the page's 10 px. The run rows start at the table's top border
+   plus this row, so the 4 px is their y. */
+body[data-view="board"] .board-columns { padding: 12px 16px; }
+/* The run cell (Main.html:59-62) is two normal-leading line boxes with no
+   rhythm between them: the 13 px title over the 12 px mono slug, 32 px together,
+   which is the artboard row (57 = 32 + the 24 px padding + the 1 px rule). The
+   sheet's 1.45 body leading and the cell's own 2 px gap measured 37.52, and the
+   table paid the 5.52 as pitch on every row, the pills with it (CDT-753-C6). */
+body[data-view="board"] .board-run { gap: 0; }
+body[data-view="board"] .board-title { line-height: normal; }
+body[data-view="board"] .board-id { font-size: 12px; line-height: normal; }
 body[data-view="board"] .board-table { border-radius: 12px; }
 body[data-view="board"] .board-row { border-left: 0; }
 /* The artboard tints the running row (Main.html:59); every other row keeps the
    panel. Which row sits where is the journal's order, never the mockup's. */
 body[data-view="board"] .board-row[data-state="running"] { background: #F5F7FF; }
+/* The picked row wears the same wash (ruling 1335dbf0 E7): the artboard's
+   selected row is #F5F7FF (Main.dc.html:110) and it is the urgency head — the
+   run the drawer answers. */
+body[data-view="board"] .board-row[data-selected="true"] { background: #F5F7FF; }
 body[data-view="board"] [data-conf="run-row"] {
   font-family: Inter, sans-serif;
   font-size: 13px;
@@ -2425,14 +2810,40 @@ body[data-view="board"] .board-row[data-state="failed"] [data-conf="status-pill"
 /* The drawer (Main.html:100) and its log box (Main.html:113). The box wears
    the scope's own log surface (--log-bg, the artboard's #0F1420) and the
    scope's own pale ink, so the dark theme follows; the tail inside is the
-   run's own bytes. */
+   run's own bytes. The artboard's box is a three-line window — 3 × 18.4 px of
+   11.5px/1.6 lines over 12 px of padding, 79.2 — so the tail scrolls inside it:
+   the unbounded read measured 318.25 and the drawer paid 227.97 of overflow
+   (CDT-753-C6). The column pays the artboard's own 16 px rhythm (ruling
+   1335dbf0 E5): with the head as one record and the fact grid at the
+   artboard's line boxes, the head measures 40 (16 + the title's 4 px lead +
+   20), the grid 72 (2 × 31 + 10), and the log box starts at 103 + 40 + 16 +
+   72 + 16 = 247, the artboard's y (Main.html:113). */
 body[data-view="board"] [data-conf="selected-run"] {
   gap: 16px;
   border-radius: 12px;
 }
+/* The head is one record on the artboard (Main.dc.html:68-71), so the column
+   pays two gaps above the log, and the head's own lead is the artboard's 4 px.
+   The two line boxes are the artboard's too: 12 px mono and 17 px title on
+   normal leading measure 16 and 20. */
+body[data-view="board"] .board-drawer-head { gap: 4px; }
+body[data-view="board"] #board-drawer-slug { line-height: normal; }
+body[data-view="board"] #board-drawer-title { line-height: normal; }
+/* The fact grid is the artboard's 13 px grid on normal lines (Main.dc.html:72,
+   the label at 12 px): a cell is 15 + 16 = 31 and the grid is 72. */
+body[data-view="board"] .board-drawer-facts {
+  font-size: 13px;
+  line-height: normal;
+}
+body[data-view="board"] .board-drawer-facts dd {
+  margin: 0;
+  font: 600 13px/normal var(--sans);
+}
 body[data-view="board"] [data-conf="run-log"] {
   margin: 0;
   padding: 12px;
+  max-height: 79.2px;
+  overflow-y: auto;
   border-radius: 10px;
   background: var(--log-bg);
   color: var(--faint);
@@ -2462,18 +2873,68 @@ body[data-view="detail"] #detail {
   background: none;
 }
 
+/* Run detail's type rides the artboard's own line boxes (RunDetail.html:26-38):
+   `normal` is what the reference page measures at each size (13 px -> 16,
+   12 px -> 15, 15 px -> 19, 22 px -> 26). The crumb is the head's only lead-in,
+   so a 16 px crumb row puts the head at y 60 under main's 24 px pad and the
+   20 px root gap, and the badge plus the title give the head its 55 px content
+   box (23 + 6 + 26) and the card its 68 px (15 + 4 + 19 + 28 + the 1 px edge). */
+body[data-view="detail"] .crumbs,
+body[data-view="detail"] #detail-back {
+  font-size: 13px;
+  line-height: normal;
+}
+body[data-view="detail"] #detail-badge { line-height: normal; }
+body[data-view="detail"] #detail-run { line-height: normal; }
+body[data-view="detail"] .facts dt { line-height: normal; }
+body[data-view="detail"] .facts dd { line-height: normal; }
+
 /* The two sections (RunDetail.html:44-46) size on their content box, as they do
    on the reference page, which carries no border-box reset: the flex bases
    380px and 460px then exclude their 20px padding, which is what lands the
    journal column at 489.58 and the output panel at 653.42. */
 body[data-view="detail"] .detail-block { box-sizing: content-box; }
-body[data-view="detail"] .detail-cols .detail-block:first-child { padding: 20px; }
+body[data-view="detail"] .detail-cols .detail-block:first-child {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* The journal column's head type (RunDetail.html:48,50): the artboard's 14 px
+   heads on their own line box, the Journal head's 6 px top margin added to the
+   14 px rhythm. That chain is what lands the first row at y 412.92. */
+body[data-view="detail"] .detail-block h3 {
+  margin: 0;
+  font-size: 14px;
+  line-height: normal;
+}
+body[data-view="detail"] .detail-block .journal-head { margin-top: 6px; }
 
 /* The journal row (RunDetail.html:51-55): the artboard's 13px line. The list
-   keeps the page's own face above it. */
+   keeps the page's own face above it, and the row's two line boxes ride
+   `normal` (13 px -> 16, 12 px -> 16), which with the 7 px padding is the
+   artboard's 30 px single-line row. */
 body[data-view="detail"] [data-conf="journal-row"] {
   font-family: Inter, sans-serif;
   font-size: 13px;
+}
+body[data-view="detail"] .events li {
+  line-height: normal;
+  /* The artboard's 64 px time cell (RunDetail.html:52). The row prints its own
+     clock ts (journalClock), which is what fits: an elapsed age ("36m 28s ago")
+     needs 80 and steals the width from the body column, wrapping the row. */
+  grid-template-columns: 16px 64px minmax(0, 1fr);
+}
+body[data-view="detail"] .events .ts { font-size: 12px; line-height: normal; }
+/* The row's body prints one line, as the artboard's does (RunDetail.html:52):
+   the kind, the seq, and the payload note on the row's own line box, the tail
+   folded behind the ellipsis (the payload note carries the full bytes as its
+   title). A wrapping payload note is what made the row 46 and 78 tall. */
+body[data-view="detail"] .events .journal-body {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The journal (RunDetail.html:50-55): the list is the artboard's open column.
@@ -2546,6 +3007,33 @@ body[data-view="triage"] .choice-card {
   font-weight: 400;
 }
 
+/* The artboard's line boxes (CDT-753-C6): the head's 18 px title, and the
+   row's kind/title/meta stack, all ride their own normal line box
+   (Triage.html:26, :33-35). The page's 1.45 body leading is what stretches
+   the 53 px head to 58 and the 84 px row to 87. */
+body[data-view="triage"] .inbox-title-h { line-height: normal; }
+body[data-view="triage"] .inbox-kind { line-height: normal; }
+body[data-view="triage"] .inbox-title { line-height: normal; }
+/* Ruling 1335dbf0 (E3): the fact line stays a line the row can measure. A run
+   that carries no host, phase, or retry prints no fact — never a placeholder —
+   and the artboard's row is still 84 px (Triage.html:31-36), so the line keeps
+   its 15 px box. */
+body[data-view="triage"] .inbox-meta { line-height: normal; min-height: 15px; }
+/* Ruling 1335dbf0 (E3): the column's label lines take the artboard's own normal
+   line box (Triage.html:65, :70, :72, :88). The page's 1.3 leading put 0.5 px
+   on the card's title, 0.59 px on its tag, 1 px on the meta row's age, and
+   2.39 px on the halt panel's label, and the halt log rides all of them. */
+body[data-view="triage"] .decision-meta .muted { font-size: 12px; }
+body[data-view="triage"] .choice-label { line-height: normal; }
+body[data-view="triage"] .choice-tag { line-height: normal; }
+body[data-view="triage"] .why-label { line-height: normal; }
+/* The head carries no rule of its own (Triage.html:25) — the first row's own
+   1 px top border is the seam, and the shipped border-bottom drew it twice.
+   The count badge takes the artboard's 2 px pad (Triage.html:27) so the head
+   measures its 53 px on the title's line box alone. */
+body[data-view="triage"] .inbox-head { border-bottom: 0; }
+body[data-view="triage"] .inbox-count { padding: 2px 9px; }
+
 /* --- CDT-715-C6: Calm (09) wears its artboard (artboard 09, Calm) ---------
    Every rule is scoped to body[data-view="summary"], so no other view's
    computed values move. The C2 beige token block stays the first scope
@@ -2600,6 +3088,8 @@ body[data-view="summary"] .summary-card {
 /* The measured roles' row shape and type (r2/r4, the exact compound
    selectors the checker's role reader matches; --border is the C2 #EFEBE3). */
 body[data-view="summary"] [data-conf="run-action-row"] {
+  display: flex;
+  align-items: flex-start;
   gap: 18px;
   padding: 16px 0 0;
   border-top: 1px solid var(--border);
@@ -2613,6 +3103,115 @@ body[data-view="summary"] [data-conf="done-chip"] {
   background: var(--panel);
   border-radius: 14px;
   padding: 12px 16px;
+  /* The artboard's chip is a borderless white pill on its own normal line box
+     (Calm.html:52): 12 + 17 + 12 = the measured 41 (CDT-753-C6). */
+  border: 0;
+  line-height: normal;
+}
+
+/* --- CDT-753-C6: Calm's placement (artboard 09, Calm) --------------------
+   The artboard root starts at the page top and runs 820 (Calm.html:22), so the
+   site header leaves the flow on the wide page: it rides a fixed bottom bar
+   over the summary's own empty tail. The chat dock docks absolute under the
+   root's foot. Both keep their measured boxes — Calm's presence pin ratifies
+   sidebar[0], sidebar-link[0..7], view-root[1..2], chat-thread[0], and
+   chat-input[0] — and the bar drops the tally and the scope line, which the
+   artboard has no room for. The child combinator keeps the page header alone in
+   that rule: every view carries its own <header> inside main. The summary
+   column then pays the artboard's 36 px rhythm with the head, panel head, and
+   row type on the artboard's line boxes. Triage (Triage.html:24) and ChatFirst
+   (ChatFirst.html:23) start their roots the same way, so they share the bar and
+   the drop; Triage shares the dock, ChatFirst is the dock's own view. The phone
+   starts its root at the page top for the same reason (Mobile.html:20 is the
+   whole 390 x 844 viewport), so it shares all four rules; its own block shrinks
+   the bar to the nav row the 390 frame has room for. Run detail, the timeline,
+   the console, and the board start their roots at the page top for the same
+   reason (RunDetail.html:24, Timeline.html:23, Console.html:23, Kanban.html:22
+   draw no nav), so they share the bar and the drop. */
+body[data-view="summary"] > header,
+body[data-view="triage"] > header,
+body[data-view="chat"] > header,
+body[data-view="detail"] > header,
+body[data-view="timeline"] > header,
+body[data-view="console"] > header,
+body[data-view="kanban"] > header {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: 0;
+  z-index: 6;
+  margin: 0;
+  padding: 10px 16px;
+  gap: .5rem .9rem;
+  border: 0;
+  border-top: 1px solid var(--border2);
+  background: var(--panel);
+}
+body[data-view="summary"] .tally,
+body[data-view="triage"] .tally,
+body[data-view="chat"] .tally,
+body[data-view="detail"] .tally,
+body[data-view="timeline"] .tally,
+body[data-view="console"] .tally,
+body[data-view="kanban"] .tally,
+body[data-view="summary"] .scope,
+body[data-view="triage"] .scope,
+body[data-view="chat"] .scope,
+body[data-view="detail"] .scope,
+body[data-view="timeline"] .scope,
+body[data-view="console"] .scope,
+body[data-view="kanban"] .scope {
+  display: none;
+}
+body[data-view="summary"] main,
+body[data-view="triage"] main {
+  position: relative;
+}
+body[data-view="summary"] #view-chat,
+body[data-view="triage"] #view-chat {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin: 0;
+}
+body[data-view="summary"] .summary-view { margin: 0; gap: 36px; }
+body[data-view="summary"] .summary-head { padding: 0; }
+body[data-view="summary"] .summary-lead { max-width: 720px; }
+body[data-view="summary"] .summary-when { font-size: 13px; line-height: normal; }
+/* Ruling 1335dbf0 (E4): the "Earlier today" head is the artboard's 13 px label
+   at its own line box, its chip row gaps the artboard's 12 px, and its chips
+   carry no top margin (Calm.html:46-49). The page's .8rem leading, 10 px gap,
+   and the global button's 8 px top margin moved the chip row 9.69 px off the
+   flow the amended board measures. */
+body[data-view="summary"] .summary-earlier h2 { font-size: 13px; line-height: normal; }
+body[data-view="summary"] .summary-chips { gap: 12px; }
+body[data-view="summary"] .summary-chip { margin-top: 0; }
+body[data-view="summary"] .summary-needs { gap: 18px; }
+body[data-view="summary"] .summary-needs h2 {
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: normal;
+}
+body[data-view="summary"] .summary-card-title {
+  margin-top: 4px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: normal;
+}
+body[data-view="summary"] .summary-card-why {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+body[data-view="summary"]:not([data-screen="mobile"]) .summary-needs .summary-card {
+  gap: 0;
+}
+body[data-view="summary"]:not([data-screen="mobile"]) .summary-card-text {
+  flex: 1 1 320px;
+  min-width: 0;
 }
 
 /* --- CDT-715-C6: Mobile (08) wears its artboard (artboard 08, Mobile) -----
@@ -2630,10 +3229,18 @@ body[data-view="summary"][data-screen="mobile"] {
 }
 
 /* The phone overrides of the Calm main rule (r2): the artboard's root is
-   the full 390, the cool-grey page, no gutters. */
+   the full 390, the cool-grey page, no gutters. The 844 is the artboard's own
+   root height (Mobile.html:20) in place of the Calm 820 (CDT-753-C6).
+   The width is the frame itself: a layout viewport wider than the device (a
+   headless window keeps a wider viewport than the requested one) would
+   otherwise stretch the root and every card in it, and the Calm centring
+   margin would move the frame off the artboard's x = 0. */
 body[data-view="summary"][data-screen="mobile"] main {
+  width: 390px;
+  margin: 0;
   padding: 0;
   gap: normal;
+  min-height: 844px;
   background: var(--bg);
 }
 
@@ -2641,6 +3248,10 @@ body[data-view="summary"][data-screen="mobile"] main {
    to one column, the needs panel's chrome yields to the page, and the 16px
    gutters land the hero, list cards, and verb at 358. */
 body[data-view="summary"][data-screen="mobile"] .summary-head { padding: 0 16px; }
+/* The artboard's head is flush with the list: Mobile.html's header ends at 76
+   and the hero card starts at 76, so the phone pays no rhythm between the
+   head, the hero, and the run list (the list's own 10 px gap is its own). */
+body[data-view="summary"][data-screen="mobile"] .summary-view { gap: 0; }
 body[data-view="summary"][data-screen="mobile"] .summary-grid {
   grid-template-columns: 1fr;
   gap: 0;
@@ -2697,7 +3308,9 @@ body[data-view="summary"][data-screen="mobile"] [data-state="new"],
 body[data-view="summary"][data-screen="mobile"] [data-state="waiting"] { --dot: var(--dot-new); }
 
 /* The phone's run list (Mobile.html:36): one white card per run the journal
-   holds, the run's own words in the page's own vocabulary. */
+   holds, the run's own words in the page's own vocabulary. The artboard states
+   min-height 44 on its content box; the page's global border-box reads that as
+   44 + the 28 px pad = 72 (the C5 r7 thread-cap translation, CDT-753-C6). */
 body[data-view="summary"] .mobile-run-card {
   background: var(--panel);
   border-radius: 16px;
@@ -2705,7 +3318,7 @@ body[data-view="summary"] .mobile-run-card {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 44px;
+  min-height: 72px;
   color: var(--text);
 }
 body[data-view="summary"] .mobile-run-title {
@@ -2738,6 +3351,89 @@ body[data-view="summary"][data-screen="mobile"] [data-conf="primary-action"] {
   padding: 1px 6px;
 }
 
+/* --- CDT-753-C6: Mobile's placement (artboard 08, Mobile) -----------------
+   The artboard IS the phone (Mobile.html:20: 390 x 844, border-box), so the
+   measured root pays the artboard's own 844 and the view fills it, with the
+   chat dock docked absolute under the root's foot (the Calm r2 pattern). The
+   verb is the artboard's last block: its 12 px/16 px/30 px pad box
+   (Mobile.html:54) sets the button's foot 30 px above the root's, so the verb
+   leaves the head's flow and rides the root's foot. The bar the page header
+   rides is the nav row alone — the brand, the theme toggle, the tally, and the
+   scope line have no room in the 390 frame and Mobile.html draws none of them
+   — and the nav scrolls on one line. The 485 px content floor stays: the wide
+   headline's own measure sets it, and the width cells it moves are ratified
+   property rows (ac2.props is pinned at 57 until T11 re-pins it). */
+body[data-view="summary"][data-screen="mobile"] > header {
+  padding: 0 16px;
+  gap: 0;
+}
+body[data-view="summary"][data-screen="mobile"] .brand,
+body[data-view="summary"][data-screen="mobile"] #theme-toggle {
+  display: none;
+}
+body[data-view="summary"][data-screen="mobile"] .viewnav {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+body[data-view="summary"][data-screen="mobile"] .viewnav button {
+  flex: none;
+}
+body[data-view="summary"][data-screen="mobile"] #view-summary {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+body[data-view="summary"][data-screen="mobile"] #summary-run-ticket {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 30px;
+  margin: 0;
+  width: auto;
+}
+
+/* --- CDT-753-C6 wave 6a: the phone's head foot, hero line, and list gap ---
+   The three rows the artboard fixes that the page did not pay, all on the
+   phone scope:
+   · The head's foot. Mobile.html:22 is 28 + the 36 px title line + 12 = 76,
+     and the hero starts there (Mobile.html:27). The page's head is its when
+     line over a two-line headline; the headline's own leading trims to the
+     measure that keeps the artboard's 76.
+   · The hero dot's line. Mobile.html:28 sets the dot on the row's 15 px line,
+     centred (its centre is 21.5 below the card's foot). The phone's hero has
+     no state row beside the dot, so the dot carries the line's half-leading.
+   · The hero-to-list gap. Mobile.html:26 is one flex column at gap 10, so the
+     list sits 10 below the hero; the page paid no gap (the hero's foot and the
+     list's head touched).
+   The hero's own rhythm is the artboard's column gap, so the Calm panel's
+   intra-text margins and the Calm divider (16 px pad + the 1 px rule,
+   Calm.html's panel rule) do not ride the phone's hero, and the hero's verbs
+   pay the artboard's 48 px verb height — the same literal the view's verb
+   above pays. */
+body[data-view="summary"][data-screen="mobile"] #summary-headline {
+  line-height: 25.5px;
+}
+body[data-view="summary"][data-screen="mobile"] .summary-card > .summary-run-dot {
+  margin-block: calc((15px - 8px) / 2);
+}
+body[data-view="summary"][data-screen="mobile"] #summary-runlist {
+  margin-top: 10px;
+}
+body[data-view="summary"][data-screen="mobile"] .summary-card-title {
+  /* The Calm panel's title margin separates a title from a kind line the
+     phone's hero already spaces with its column gap; the why keeps its own
+     6 px, which is what lands the hero on the artboard's 216.88. */
+  margin-top: 0;
+  line-height: 1.3;
+}
+body[data-view="summary"][data-screen="mobile"] .summary-card [data-conf="run-action-row"] {
+  padding-top: 0;
+  border-top: 0;
+}
+body[data-view="summary"][data-screen="mobile"] .summary-act {
+  min-height: 48px;
+}
+
 /* --- CDT-715-C6c: Chat (05) wears its artboard (artboard 05, ChatFirst) ----
    Every rule is scoped to body[data-view="chat"], so no other view's
    computed values move. The C2 chat token block stays the first scope rule;
@@ -2753,8 +3449,35 @@ body[data-view="chat"] main {
 body[data-view="chat"] {
   --bubble-you: #1F2420;
   --bubble-chief: #F4F5F2;
+  --bubble-you-ink: #fff;
+  /* The notice card's narrative ink (ChatFirst.dc.html:29). */
+  --notice-ink: #3A4038;
 }
+/* The artboard's bubbles are label-less boxes (ChatFirst.html:27, ruling
+   1335dbf0 E1): the author is the box's alignment, so the box carries no
+   author row and keeps the artboard's own leading — the operator's bubble is
+   a normal-leading line in a 10 px pad (37 px), the Chief's is a borderless
+   fill (the sheet's rule belongs to the dock, not to the artboard). E8: the
+   operator's ink is the artboard's #fff, on the scope's own token. */
+body[data-view="chat"] .chat-thread li.you {
+  line-height: normal;
+  color: var(--bubble-you-ink, var(--out-ink));
+}
+body[data-view="chat"] .chat-thread li.chief[data-conf="chat-message"] { border: 0; }
 body[data-view="chat"] #view-chat { display: flex; flex-direction: row; flex-wrap: wrap; }
+/* The artboard's full-height composition (ChatFirst.html:22, CDT-753-C6): the
+   pane fills the 820 root, the thread takes the space between the 72 px head
+   and the composer, and the head's type is the artboard's own 16 px/12 px at
+   normal leading. The Send button states 38 px — the artboard's 36 content box
+   plus its 2 px border, read border-box like the C5 r7 thread cap. */
+body[data-view="chat"] #view-chat {
+  margin: 0;
+  min-height: 820px;
+}
+body[data-view="chat"] .chat-head { padding: 18px 28px; }
+body[data-view="chat"] .chat-who h2 { font-size: 16px; line-height: normal; }
+body[data-view="chat"] .chat-sub { font-size: 12px; line-height: normal; }
+body[data-view="chat"] .chat-entry .primary { height: 38px; }
 body[data-view="chat"] .chat-pane {
   flex: 999 1 560px;
   min-width: 0;
@@ -2777,6 +3500,12 @@ body[data-view="chat"] .chat-runs {
 body[data-view="chat"] .chat-thread {
   padding: 24px 28px;
   max-width: 816px;
+  /* The thread is the pane's flex:1 grow (ChatFirst.html:27): the shipped
+     1.2rem margin and 34rem cap belong to the dock, not to the full-height
+     view (CDT-753-C6). */
+  margin: 0;
+  flex: 1 1 auto;
+  max-height: none;
 }
 body[data-view="chat"] [data-conf="chat-message"] { font-size: 14px; }
 body[data-view="chat"] [data-conf="notice-card"] {
@@ -2788,12 +3517,75 @@ body[data-view="chat"] [data-conf="notice-card"] {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* E1 (ruling 3e92aabf): the artboard's card is a bordered article with no
+     fill of its own (ChatFirst.dc.html:26) — the bubble's fill is a chat
+     message's, not the card's. */
+  background: transparent;
+}
+/* E1's three parts (ChatFirst.dc.html:27-31): the head row (the state dot, the
+   run's title, its age pushed to the end), the narrative on the artboard's
+   13.5px/1.5 line, and the verb row of the artboard's 30 px pills. */
+body[data-view="chat"] .notice-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+body[data-view="chat"] .notice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--st, var(--st-new));
+  flex: none;
+}
+body[data-view="chat"] .notice-title { font-size: 14px; line-height: normal; }
+body[data-view="chat"] .notice-age {
+  margin-left: auto;
+  font-size: 12px;
+  line-height: normal;
+  color: var(--muted);
+}
+body[data-view="chat"] .notice-why {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--notice-ink, var(--ink));
+}
+body[data-view="chat"] .notice-verbs { display: flex; gap: 8px; flex-wrap: wrap; }
+body[data-view="chat"] .notice-verb {
+  height: 30px;
+  margin: 0;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border2);
+  background: var(--panel);
+  color: var(--ink);
+  font-family: Inter, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
 }
 body[data-view="chat"] [data-conf="chat-input"] { padding: 16px 28px 24px; }
+/* The aside's head (ChatFirst.html:42): the artboard's own 13px uppercase
+   label over its cards, 4 above the gap that starts the list. The aside had no
+   head, so every card sat 32 px high of where the artboard starts its first. */
+body[data-view="chat"] .chat-runs-head {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: normal;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+body[data-view="chat"] .chat-run-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 /* The aside's run cards (ChatFirst.html:45). The dot is unmarked chrome
    wearing the page's own --st state colour, as the phone-home dot does. */
 body[data-view="chat"] [data-conf="run-list-item"] {
   background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 12px 14px;
   display: flex;
@@ -2807,18 +3599,38 @@ body[data-view="chat"] .chat-run-dot {
   flex: none;
   background: var(--st, var(--st-new));
 }
-body[data-view="chat"] .chat-run-title {
-  margin: 0;
+/* The card is the artboard's three records (ChatFirst.html:46-48): the title
+   over the facts line, and the state word at the end of the row. The two lines
+   are the artboard's own boxes — 13.5px over 12px on their normal line — which
+   is what makes the card the artboard's 57 tall (12 + 31 + 12 + the 1px border).
+   The facts line folds behind the ellipsis: the row prints one line of facts. */
+body[data-view="chat"] .chat-run-copy {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 14px;
-  font-weight: 700;
+}
+body[data-view="chat"] .chat-run-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: normal;
   overflow-wrap: anywhere;
+}
+body[data-view="chat"] .chat-run-meta {
+  margin: 0;
+  font-size: 12px;
+  line-height: normal;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 body[data-view="chat"] .chat-run-state {
   margin: 0;
   font-size: 12px;
-  color: var(--muted);
+  font-weight: 600;
+  line-height: normal;
+  color: var(--st, var(--st-new));
+  white-space: nowrap;
 }
 
 /* --- CDT-715-C6c: Palette (07) wears its artboard (artboard 07, Palette) ---
@@ -2949,3 +3761,11 @@ body[data-view="board"][data-palette="open"] main { background: #16161A; color: 
 @media (prefers-reduced-motion: reduce) {
   .conn .dot { animation: none; }
 }
+
+/* One page shows one view (CDT-698-C1). The artboard-face rules state display
+   on every element that carries the marker (style.css:2021 and 2032 reach all
+   of them through [data-conf="view-root"], specificity 0,2,1), so they outrank
+   the fold at style.css:1300 and a folded view rides the page in the flow.
+   The guard sits after those rules and carries the same weight, so a folded
+   box stays folded. */
+body [data-conf][hidden] { display: none; }

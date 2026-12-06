@@ -6,6 +6,13 @@ Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kep
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
 
+### v2.9.10
+
+- **The conformance checker measures placement, so a misplaced layout fails (CDT-753 epic, children C1–C6; SPEC-048).** `check.sh` now compares x, y, width, and height on every matched `data-conf` pair within M3's ±2 px, and hidden regions drop out of the measurement (visible-only, C2). The roster was re-derived to fixture-data keys, each with a one-line reason (C3), and `--shots` records per-screen screenshots beside the run (C4).
+- **Both provisional waiver maps are deleted.** `placement_waiver` and `drift_waiver` and their four classification arms are gone from `check.sh`; placement, size, and non-fixture property drift count into the exit code. The ratified maps stay at 22 fixture-data property keys, 112 one-side presence regions, and 134 reasons, pinned by size and by a presence-key↔rostered-row identity check in both directions; 106 inert presence keys retired with their reasons (C6 wave 7).
+- **The live Chief UI now matches its artboards on all ten screens (C6; rulings R1–R5, Q1–Q3, E1–E8, K1–K6).** 45 one-screen commits ship the Kanban fold with its toggle row, folded-card state pill, 28 px chips, and column-head count; the Console's v1 panels and lifecycle graph behind a saved "Details" disclosure; the ChatFirst halt notice as the board's three-part card; the Triage two-line parked-halt state; and the drawer steer composer wired to the real `POST /v1/runs/{id}/corrections` verb. Acceptance record: `docs/internal/chief-ui-acceptance.md` (amend rows 10–27, wave sections).
+- **The full sweep is green with the maps gone:** `check.sh` exits 0 on all 10 screens — 411 placement cells clean across 137 matched pairs, 119 designed-drift rows rostered, 0 FAIL; the lane sits at 155 assertions and 24 new `web_test.go` tests pin the shipped behaviours. Control-plane `VERSION` moves to 0.9.4.
+
 ### v2.9.9
 
 - **Every Chief UI screen wears its own artboard's look (CDT-715 epic, children C1–C8; acceptance record `docs/internal/chief-ui-acceptance.md`).** The live pages now render each screen from its own artboard's tokens — per-screen background, accent, font faces, layout, sizes, spacing, and radii — on self-hosted fonts (Fraunces, Space Grotesk, IBM Plex Mono shipped with their OFL files). The shared header follows the active view; each scope's faint inks meet the contrast floor on their own surfaces. The chat thread stays honest: chief-only readings of live run-journal facts, no authored operator words.

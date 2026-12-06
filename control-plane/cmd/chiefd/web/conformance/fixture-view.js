@@ -14,6 +14,8 @@
   const fx = conf.fixture || {};
   const events = Array.isArray(fx.events) ? fx.events : [];
   const identity = (fx.provenance && fx.provenance.derived) || {};
+  const chatRows = (fx.provenance && fx.provenance.chat) || [];
+  const transcripts = (fx.provenance && fx.provenance.transcript) || {};
   const HOST_BY_COMMAND = { claude: "claude-code", grok: "grok", omp: "omp" };
 
   // attemptFromRunID (chief/detail.go): 1 for a plain slug, N for "-r<N>".
@@ -124,7 +126,12 @@
       last_progress_ts: d.last_progress_ts || "", repairs: 0 })) },
     "/v1/graph": conf.graph || { vertices: [], edges: [] },
     "/v1/version": identity.version || {},
-    "/v1/model": identity.model_default || {}
+    "/v1/model": identity.model_default || {},
+    // The thread the journal records (CDT-753-C6): the chat rows the fixture
+    // carries, in the order the operator's screen shows them. chiefd proper
+    // serves no /v1/chat — the thread is the page's own session — so this key
+    // exists only for the staged page.
+    "/v1/chat": { messages: chatRows }
   };
 
   window.__fixtures = {
@@ -138,8 +145,15 @@
           return { run_id: runDoc[1], events: rows };
         }
         if (runDoc[2] === "/output") {
-          // The tail reads the host's transcript, outside the journal: the
-          // fixture answers the empty tail the API serves a run with none.
+          // The tail reads the host's transcript, outside the journal. The
+          // fixture carries the transcript the artboard's tail shows in
+          // provenance.transcript, keyed by run; a run with none answers the
+          // empty tail the API serves.
+          const t = transcripts[runDoc[1]];
+          if (t) {
+            return { host: t.host || "", lines: t.lines || [],
+              truncated: !!t.truncated };
+          }
           return { host: "", lines: [], truncated: false };
         }
         return detailRow(folded.find((d) => d.run_id === runDoc[1]));
@@ -147,4 +161,76 @@
       return Object.prototype.hasOwnProperty.call(docs, url) ? docs[url] : undefined;
     }
   };
+
+  // seam:typed-string begin
+  // The typed string the Palette artboard's input carries (CDT-753-C6 wave 5b
+  // ruling Q1, CDT-759 defdcc8b): the seam types provenance.palette_query, so
+  // the staged ticket group answers the same rows the board draws.
+  //
+  // Ordering (CDT-753-C6-17): the page's own openPalette() clears the field on
+  // open and refreshBoard() repaints an open palette on its cadence, so writing
+  // the string once after one open is a claim about who writes last. The seam is
+  // a standing guarantee instead: it re-asserts the string on every mutation of
+  // the overlay, and a write is confirmed only by the page's own filter — the
+  // field carries the string and every ticket chip the overlay lists answers it.
+  // A confirmed overlay sets body[data-palette-seam]="typed"; the driver's
+  // settle flag (body[data-conf-done], which measure.js sets with the
+  // measurement) is the read time, and an unfiltered palette at that moment is
+  // a fault on the page's own fault channel, never a silent row delta.
+  const paletteQuery = (fx.provenance && fx.provenance.palette_query) || "";
+  if (conf.screen === "Palette" && paletteQuery) {
+    const backdrop = document.getElementById("palette-backdrop");
+    const input = document.getElementById("palette-input");
+    if (!backdrop || !input) {
+      // A seam with no target is a harness fault, never a silent skip.
+      const pre = document.createElement("pre");
+      pre.id = "conformance-error";
+      pre.textContent = "seam: the staged page carries no palette backdrop or field";
+      document.body.appendChild(pre);
+    } else {
+      const q = paletteQuery.trim().toLowerCase();
+      const fault = (text) => {
+        const seen = document.getElementById("conformance-error");
+        const pre = seen || document.createElement("pre");
+        if (!seen) pre.id = "conformance-error";
+        pre.textContent = seen && seen.textContent ? seen.textContent + "; " + text : text;
+        if (!seen) document.body.appendChild(pre);
+      };
+      // The filter, restated from paletteMatches (app.js): every ticket chip's
+      // own words carry the string, and the field carries it.
+      const chips = () => Array.from(backdrop.querySelectorAll('[data-conf="palette-item"]'));
+      const filtered = () => !backdrop.hidden
+        && input.value.trim().toLowerCase() === q
+        && chips().length > 0
+        && chips().every((c) => c.textContent.trim().toLowerCase().includes(q));
+      const confirm = () => {
+        if (filtered()) document.body.dataset.paletteSeam = "typed";
+        else delete document.body.dataset.paletteSeam;
+      };
+      // A standing observer needs a ceiling: a field the page keeps clearing
+      // past the budget is a fault the read-time assertion names, never a
+      // repaint loop.
+      const WRITE_BUDGET = 24;
+      let writes = 0;
+      new MutationObserver(() => {
+        if (!backdrop.hidden && input.value !== paletteQuery
+            && writes < WRITE_BUDGET) {
+          writes += 1;
+          input.value = paletteQuery;
+          if (typeof window.renderPalette === "function") window.renderPalette();
+        }
+        confirm();
+      }).observe(backdrop, { attributes: true, attributeFilter: ["hidden"],
+        childList: true, subtree: true, characterData: true });
+      new MutationObserver(() => {
+        if (!document.body.dataset.confDone) return;
+        if (filtered()) return;
+        fault('seam: the measured palette is not the typed filter "' + paletteQuery
+          + '" (field="' + input.value + '", chips=' + chips().length
+          + ', open=' + (backdrop.hidden ? "no" : "yes") + ")");
+      }).observe(document.body, { attributes: true, attributeFilter: ["data-conf-done"] });
+      confirm();
+    }
+  }
+  // seam:typed-string end
 })();

@@ -2,8 +2,11 @@
 // sides. The live side's state is set through the page's own pathways — the
 // body[data-view] assignment, the board's drawer, the run page, the
 // palette's Ctrl+K — never by patching page code; the reference side is
-// already its one screen. Every [data-conf] element is measured: its
-// getBoundingClientRect and the computed colour, font, padding, gap, and
+// already its one screen. Every [data-conf] element the active view shows is
+// measured (CDT-753-C2): a folded or zero-box element is outside the screen
+// the state names. Each measured element carries its
+// getBoundingClientRect (width, height, and placement relative to the page
+// root) and the computed colour, font, padding, gap, and
 // radius. The rows land in one <pre id="conf-rows"> so a single --dump-dom
 // carries them (the stream harness's dump pattern). The write happens after
 // document.fonts.ready, so both sides measure the same loaded local font set
@@ -96,18 +99,53 @@
   const PROPS = ["fontFamily", "fontSize", "fontWeight", "color",
     "backgroundColor", "padding", "gap", "borderRadius"];
 
+  // The active-view predicate (CDT-753-C2 decision a): the live page is one
+  // shared DOM, so a fold hides a whole screen's markers. A zero-box element
+  // carries a meaningless rect (every rect value 0) and a folded one is hidden;
+  // neither belongs in the measured set. `position: fixed` is the exception —
+  // a fixed container is visible with a null offsetParent (the palette
+  // backdrop, style.css:1521, and the fixed board header, style.css:2295).
+  function isActive(node, r) {
+    if (r.width <= 0 || r.height <= 0) return false;
+    if (node.offsetParent !== null) return true;
+    return getComputedStyle(node).position === "fixed";
+  }
+
   function measure() {
     const roles = {};
     const rows = [];
+    // CDT-753-C1 (plan decision b): placement is relative to each side's page
+    // root — the reference page's single [data-conf="view-root"] container,
+    // the live page's <body> (the body[data-view] carrier `scope_of` keys on).
+    // Both roots sit at the viewport origin, so root-relative ≡ absolute.
+    // A missing reference root is a harness fault, never a skip.
+    const isRef = conf.side === "ref";
+    const rootEl = isRef ? document.querySelector('[data-conf="view-root"]')
+      : document.body;
+    if (isRef && !rootEl) {
+      fail('root: the reference page carries no [data-conf="view-root"]');
+    }
+    const rootRect = (rootEl || document.documentElement).getBoundingClientRect();
+    // CDT-753-C2 (plan decision c): the reference root is never subject to the
+    // active-view filter — a folded root makes every placement row meaningless,
+    // so it faults the harness the way a missing root does.
+    if (isRef && rootEl && !isActive(rootEl, rootRect)) {
+      fail('root: the reference view-root is folded or zero-box');
+    }
     const nodes = document.querySelectorAll("[data-conf]");
     nodes.forEach((node) => {
       const role = node.getAttribute("data-conf");
+      const r = node.getBoundingClientRect();
+      // CDT-753-C2 (plan decision a): only the active view is measured, and the
+      // drop happens before role numbering, so role[i] is the visible order.
+      if (!isActive(node, r)) return;
       const i = roles[role] || 0;
       roles[role] = i + 1;
-      const r = node.getBoundingClientRect();
       const cs = getComputedStyle(node);
       const row = { role: role, i: i,
-        w: Number(r.width.toFixed(2)), h: Number(r.height.toFixed(2)) };
+        w: Number(r.width.toFixed(2)), h: Number(r.height.toFixed(2)),
+        x: Number((r.left - rootRect.left).toFixed(2)),
+        y: Number((r.top - rootRect.top).toFixed(2)) };
       for (const p of PROPS) row[p] = cs[p];
       rows.push(row);
     });

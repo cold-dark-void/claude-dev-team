@@ -31,11 +31,14 @@ a{color:#3451D1}a:hover{color:#2238A8}
       <div style="font-weight:600;font-size:15px">Chief</div>
       <span class="mono" style="margin-left:auto;color:#5B6372">v2.2.3</span>
     </div>
-    <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#1B1F27;background:#EEF1FC;border-radius:8px;padding:9px 10px;font-size:14px;font-weight:500">Runs</a>
+    <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Summary</a>
     <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Needs you <span style="background:#FDECEC;color:#B4232A;border-radius:10px;padding:1px 7px;font-size:12px;margin-left:6px">2</span></a>
-    <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Tickets</a>
-    <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Queue</a>
-    <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Nodes</a>
+    <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#1B1F27;background:#EEF1FC;border-radius:8px;padding:9px 10px;font-size:14px;font-weight:500">Board</a>
+    <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Kanban</a>
+    <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Timeline</a>
+    <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Chat</a>
+    <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Console</a>
+    <a data-conf="sidebar-link" href="#" style="text-decoration:none;color:#4A5161;padding:9px 10px;font-size:14px">Run a ticket</a>
     <div style="margin-top:auto;padding:12px 10px;border-top:1px solid #EDEFF3;font-size:12px;color:#5B6372;display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:#1F9D55"></span>wsl-node · native</div>
   </nav>
   <main style="flex:999 1 560px;min-width:0;padding:24px 28px;box-sizing:border-box;display:flex;flex-direction:column;gap:20px">
@@ -49,50 +52,50 @@ a{color:#3451D1}a:hover{color:#2238A8}
       </div>
       <div style="margin-left:auto;display:flex;gap:8px">
         <label style="position:relative"><span style="position:absolute;left:-9999px">Ticket id</span><input placeholder="Ticket id, e.g. CDT-600" style="height:36px;width:200px;border:1px solid #D5D9E0;border-radius:8px;padding:0 12px;font:13px Inter,sans-serif"></label>
-        <button data-conf="primary-action" class="btn btn-primary">Run ticket</button>
+        <button data-conf="primary-action" class="btn btn-primary">Run a ticket</button>
       </div>
     </header>
     <div style="display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start">
       <section data-conf="board-table" aria-label="Run board" style="flex:999 1 520px;min-width:0;background:#fff;border:1px solid #E4E7EC;border-radius:12px;overflow-x:auto">
-        <div class="row" style="color:#5B6372;font-size:12px;font-weight:500;text-transform:uppercase;letter-spacing:.04em"><div>Run</div><div>State</div><div>Host</div><div>Workflow</div><div>Age</div></div>
+        <div class="row" style="color:#5B6372;font-size:12px;line-height:1.4;font-weight:500;text-transform:uppercase;letter-spacing:.04em"><div>Run</div><div>State</div><div>Host</div><div>Workflow</div><div>Age</div></div>
           <div data-conf="run-row" class="row" style="background:#F5F7FF">
-            <div><div style="font-weight:500">Web UI v2: operator actions</div><div class="mono" style="color:#5B6372">cdt-672-web-ui-v2</div></div>
-            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#E8F0FE;color:#1D4ED8;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:#1D4ED8"></span>running</span></div>
-            <div>Claude Code</div>
-            <div class="mono">orchestrate</div>
-            <div style="color:#5B6372">42m</div>
-          </div>
-          <div data-conf="run-row" class="row" style="background:#fff">
-            <div><div style="font-weight:500">Setup restarts chiefd on upgrade</div><div class="mono" style="color:#5B6372">cdt-670-setup-restart</div></div>
-            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#F1F2F5;color:#4A5161;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:#4A5161"></span>queued</span></div>
-            <div>Claude Code</div>
-            <div class="mono">orchestrate</div>
-            <div style="color:#5B6372">—</div>
-          </div>
-          <div data-conf="run-row" class="row" style="background:#fff">
             <div><div style="font-weight:500">Progress signal for silent runs</div><div class="mono" style="color:#5B6372">cdt-671-progress-signal</div></div>
-            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#FDECEC;color:#B4232A;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:#B4232A"></span>halted · stalled</span></div>
+            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#FDECEC;color:#B4232A;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:clip;width:100%;box-sizing:border-box"><span style="width:6px;height:6px;border-radius:50%;background:#B4232A"></span>Halted · the ship gate asks: go test ./chief/...</span></div>
             <div>omp</div>
             <div class="mono">orchestrate</div>
             <div style="color:#5B6372">1h 05m</div>
           </div>
           <div data-conf="run-row" class="row" style="background:#fff">
             <div><div style="font-weight:500">CDT-600 dogfood</div><div class="mono" style="color:#5B6372">cdt-600-dogfood</div></div>
-            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#FDECEC;color:#B4232A;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:#B4232A"></span>halted · operator</span></div>
+            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#FDECEC;color:#B4232A;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:clip;width:100%;box-sizing:border-box"><span style="width:6px;height:6px;border-radius:50%;background:#B4232A"></span>Stopped · by you</span></div>
             <div>Grok</div>
             <div class="mono">debug</div>
             <div style="color:#5B6372">31m</div>
           </div>
           <div data-conf="run-row" class="row" style="background:#fff">
+            <div><div style="font-weight:500">Setup restarts chiefd on upgrade</div><div class="mono" style="color:#5B6372">cdt-670-setup-restart</div></div>
+            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#F1F2F5;color:#4A5161;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:clip;width:100%;box-sizing:border-box"><span style="width:6px;height:6px;border-radius:50%;background:#4A5161"></span>Waiting</span></div>
+            <div>Claude Code</div>
+            <div class="mono">orchestrate</div>
+            <div style="color:#5B6372">—</div>
+          </div>
+          <div data-conf="run-row" class="row" style="background:#F5F7FF">
+            <div><div style="font-weight:500">Web UI v2: operator actions</div><div class="mono" style="color:#5B6372">cdt-672-web-ui-v2</div></div>
+            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#E8F0FE;color:#1D4ED8;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:clip;width:100%;box-sizing:border-box"><span style="width:6px;height:6px;border-radius:50%;background:#1D4ED8"></span>Running</span></div>
+            <div>Claude Code</div>
+            <div class="mono">orchestrate</div>
+            <div style="color:#5B6372">42m</div>
+          </div>
+          <div data-conf="run-row" class="row" style="background:#fff">
             <div><div style="font-weight:500">omp runbook: B1 resolved</div><div class="mono" style="color:#5B6372">cdt-673-omp-runbook</div></div>
-            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#E7F6EC;color:#167A3F;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:#167A3F"></span>completed</span></div>
+            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#E7F6EC;color:#167A3F;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:clip;width:100%;box-sizing:border-box"><span style="width:6px;height:6px;border-radius:50%;background:#167A3F"></span>Completed</span></div>
             <div>Grok</div>
             <div class="mono">orchestrate</div>
             <div style="color:#5B6372">18m</div>
           </div>
           <div data-conf="run-row" class="row" style="background:#fff">
             <div><div style="font-weight:500">Setup probe</div><div class="mono" style="color:#5B6372">devteam-setup-probe</div></div>
-            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#E7F6EC;color:#167A3F;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:#167A3F"></span>completed</span></div>
+            <div><span data-conf="status-pill" style="display:inline-flex;align-items:center;gap:6px;background:#E7F6EC;color:#167A3F;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:clip;width:100%;box-sizing:border-box"><span style="width:6px;height:6px;border-radius:50%;background:#167A3F"></span>Completed</span></div>
             <div>native</div>
             <div class="mono">probe</div>
             <div style="color:#5B6372">2m</div>
@@ -100,18 +103,18 @@ a{color:#3451D1}a:hover{color:#2238A8}
       </section>
       <aside data-conf="selected-run" aria-label="Selected run" style="flex:1 1 320px;max-width:380px;background:#fff;border:1px solid #E4E7EC;border-radius:12px;padding:20px;box-sizing:border-box;display:flex;flex-direction:column;gap:16px">
         <div>
-          <div class="mono" style="color:#5B6372">cdt-672-web-ui-v2</div>
-          <h2 style="margin:4px 0 0;font-size:17px;font-weight:600">Web UI v2: operator actions</h2>
+          <div class="mono" style="color:#5B6372">cdt-671-progress-signal</div>
+          <h2 style="margin:4px 0 0;font-size:17px;font-weight:600">CDT-671 · attempt 1</h2>
         </div>
         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;font-size:13px">
-          <div><div style="color:#5B6372;font-size:12px">Host</div>Claude Code</div>
+          <div><div style="color:#5B6372;font-size:12px">Host</div>omp</div>
           <div><div style="color:#5B6372;font-size:12px">Model</div>tier-default</div>
-          <div><div style="color:#5B6372;font-size:12px">Step</div>Tech Lead review</div>
-          <div><div style="color:#5B6372;font-size:12px">Last output</div>12 s ago</div>
+          <div><div style="color:#5B6372;font-size:12px">Step</div>Ship gate</div>
+          <div><div style="color:#5B6372;font-size:12px">Last output</div>1h 05m ago</div>
         </div>
-        <div data-conf="run-log" style="background:#0F1420;color:#C9D3E6;border-radius:10px;padding:12px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.6;white-space:pre-line">› TL review: 3 findings, 0 blocking
-› applying polish to app.js
-› go test ./chief/… ok (13/13)</div>
+        <div data-conf="run-log" style="background:#0F1420;color:#C9D3E6;border-radius:10px;padding:12px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.6;white-space:pre-line">› idle 42m, no step event
+› ship gate asks: go test ./chief/…
+› halted · attempt 1</div>
         <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:#5B6372">Steer at the next step boundary
           <textarea rows="2" style="font:13px Inter,sans-serif;border:1px solid #D5D9E0;border-radius:8px;padding:8px;resize:none"></textarea>
         </label>

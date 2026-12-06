@@ -234,6 +234,8 @@
         </div>
         <div id="ticket-groups" class="groups"></div>
         <p id="board-empty" class="empty" hidden>The journal holds no runs. Route work to start one.</p>
+        <div id="console-toggles" class="console-toggles" role="group"
+             aria-label="Run list grouping" data-conf="console-toggles"></div>
         <form id="console-command" class="console-command">
           <label class="console-command-field">
             <span class="console-caret" aria-hidden="true">❯</span>
@@ -255,31 +257,40 @@
       </section>
     </div>
 
-    <div class="panels">
-      <div class="panel">
-        <h3>Halts</h3>
-        <ul id="halts"></ul>
+    <!-- CDT-753-C6 (ruling 3e92aabf, class C1): the v1 Halts/Queue/Checks
+         panels and the lifecycle graph stay shipped — they move behind ONE
+         disclosure toggle, collapsed by default and saved per viewer, so the
+         console measures the artboard's 820 px box. The row is the view's
+         second toggle row (class R4-toggle, as the grouping row above). -->
+    <div id="console-details-toggles" class="console-toggles console-details-row" role="group"
+         aria-label="Journal detail panels" data-conf="console-toggles"></div>
+    <div id="console-details-body" hidden>
+      <div class="panels">
+        <div class="panel">
+          <h3>Halts</h3>
+          <ul id="halts"></ul>
+        </div>
+        <div class="panel">
+          <h3>Queue</h3>
+          <ul id="queue"></ul>
+        </div>
+        <div class="panel">
+          <h3>Checks</h3>
+          <ul id="checks"></ul>
+        </div>
       </div>
-      <div class="panel">
-        <h3>Queue</h3>
-        <ul id="queue"></ul>
-      </div>
-      <div class="panel">
-        <h3>Checks</h3>
-        <ul id="checks"></ul>
-      </div>
-    </div>
 
-    <section id="graph">
-      <h2>Lifecycle</h2>
-      <div class="row">
-        <label>Mark the position of
-          <select id="graph-run"></select>
-        </label>
-        <span id="graph-legend" class="muted">outline = the run's state · fill = the run's phase</span>
-      </div>
-      <svg id="lifecycle" role="img" aria-label="Control plane lifecycle graph"></svg>
-    </section>
+      <section id="graph">
+        <h2>Lifecycle</h2>
+        <div class="row">
+          <label>Mark the position of
+            <select id="graph-run"></select>
+          </label>
+          <span id="graph-legend" class="muted">outline = the run's state · fill = the run's phase</span>
+        </div>
+        <svg id="lifecycle" role="img" aria-label="Control plane lifecycle graph"></svg>
+      </section>
+    </div>
   </section>
 
   <!-- CDT-698-C3: the Summary view, per artboard 09 (Calm.dc.html) — the
@@ -334,8 +345,10 @@
       </div>
       <div id="board-drawer-slot" class="drawer-slot">
         <aside id="board-drawer" class="board-drawer" aria-label="Selected run" hidden data-conf="selected-run">
-          <p id="board-drawer-slug" class="mono muted"></p>
-          <h3 id="board-drawer-title">—</h3>
+          <div class="board-drawer-head">
+            <p id="board-drawer-slug" class="mono muted"></p>
+            <h3 id="board-drawer-title">—</h3>
+          </div>
           <dl id="board-drawer-facts" class="board-drawer-facts"></dl>
           <!-- CDT-715-C5 r5: the artboard's log box (Main.html:113) rides the
                drawer, filled from GET /v1/runs/{run}/output — the same bounded
@@ -343,6 +356,15 @@
                the absence in the page's own words. -->
           <pre id="board-drawer-log" class="board-drawer-log" data-conf="run-log"></pre>
           <p id="board-drawer-refusal" class="refusal" role="status" hidden></p>
+          <!-- CDT-753-C6 wave 6f (ruling 3e92aabf, class E5): the artboard's
+               steer composer (Main.dc.html:80-84). The label leads the field on
+               the drawer's one line and Send steer rides the verb row below, as
+               the board draws it; the note posts the corrections verb. -->
+          <form id="board-drawer-steer" class="board-drawer-steer">
+            <label for="board-drawer-steer-text">Steer at the next step boundary</label>
+            <textarea id="board-drawer-steer-text" rows="1"
+              placeholder="Say what to change"></textarea>
+          </form>
           <div id="board-drawer-actions" class="board-drawer-actions"
             role="group" aria-label="Run actions" data-conf="run-action-row"></div>
           <div class="board-drawer-foot">
@@ -353,20 +375,27 @@
       </div>
     </div>
   </section>
-  <!-- CDT-698-C5: the Runs kanban, per artboard 03 (Kanban.dc.html) — one
-       column per run state in the artboard's order, the run you stopped in a
-       column of its own, and the picked card answered in the board drawer.
-       CDT-715-C4: the view wears the artboard's header, grid, and card box;
-       the words and the data stay the page's own shipped tokens. -->
+  <!-- CDT-698-C5: the Runs kanban, per artboard 03 (Kanban.dc.html) — the
+       artboard's four state columns with every other state folded into one of
+       them, the run you stopped in Done, and the picked card answered in the
+       board drawer. CDT-715-C4: the view wears the artboard's header, grid, and
+       card box; the words and the data stay the page's own shipped tokens.
+       CDT-753-C6 (R2 ruling): the toggle row under the header opens a folded
+       state into a column of its own; each viewer's set is saved, all off.
+       CDT-753-C6 (K1, ruling 3e92aabf): the head draws no run-count line — the
+       artboard's head is the eyebrow over the heading, and the count rides the
+       column heads: Kanban.dc.html:22 draws no count line, Kanban.dc.html:40
+       draws one per column. -->
   <section id="view-kanban" class="kanban-view" aria-label="Runs kanban" hidden data-conf="view-root">
     <header class="kanban-head">
       <div class="kanban-head-main">
         <p class="kanban-eyebrow">claude-dev-team</p>
         <h2>Runs by state</h2>
-        <p id="kanban-count" class="kanban-count" aria-live="polite"></p>
       </div>
       <button id="kanban-run-ticket" type="button" class="primary">Run a ticket</button>
     </header>
+    <div id="kanban-toggles" class="kanban-toggles" role="group"
+         aria-label="States with a column of their own" data-conf="kanban-toggles"></div>
     <div class="kanban-layout">
       <div id="kanban-columns" class="kanban-columns"></div>
       <div id="kanban-drawer-slot" class="drawer-slot"></div>
@@ -447,7 +476,13 @@
         </div>
       </form>
     </div>
-    <aside id="chat-runs" class="chat-runs" aria-label="Runs"></aside>
+    <aside id="chat-runs" class="chat-runs" aria-label="Runs">
+      <!-- The artboard's aside opens with its own head (ChatFirst.html:42):
+           the "Runs" label above the cards, so the list starts where the
+           artboard starts it. renderChatRuns fills the list, never the head. -->
+      <h2 class="chat-runs-head">Runs</h2>
+      <div id="chat-run-list" class="chat-run-list"></div>
+    </aside>
   </section>
 
   <!-- AC3 (CDT-697): the run detail follows RunDetail.dc.html — header
@@ -482,10 +517,6 @@
         <p id="detail-premise" class="premise">—</p>
         <h3 class="journal-head">Journal</h3>
         <ol id="detail-events" class="events"></ol>
-        <details id="detail-options">
-          <summary>Run options</summary>
-          <dl id="detail-fields" class="fields"></dl>
-        </details>
       </section>
 
       <section class="detail-block output-panel" aria-label="Session output" data-conf="session-output">
@@ -507,6 +538,15 @@
         </form>
       </section>
     </div>
+
+    <!-- The run's journaled options follow the two columns (CDT-753-C6 wave
+         6a): the artboard sizes the columns on the premise and the journal
+         alone (RunDetail.html:44-56), so the composition record is the page's
+         own block under them, not a third row inside the journal column. -->
+    <details id="detail-options">
+      <summary>Run options</summary>
+      <dl id="detail-fields" class="fields"></dl>
+    </details>
   </aside>
 
   <!-- CDT-698-C8: the command palette, per artboard 07 (Palette.dc.html) —

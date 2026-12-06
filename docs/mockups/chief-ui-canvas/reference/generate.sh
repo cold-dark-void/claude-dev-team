@@ -62,21 +62,31 @@ board-table|<section aria-label="Run board"
 run-row|class="row" style="background:
 status-pill|<span style="display:inline-flex;align-items:center;gap:6px;background:
 selected-run|<aside aria-label="Selected run"
-primary-action|<button class="btn btn-primary">Run ticket</button>
+primary-action|<button class="btn btn-primary">Run a ticket</button>
 run-log|background:#0F1420;color:#C9D3E6'
-ROLES_Console='view-root console-header run-row selected-run journal-row command-input
+ROLES_Console='view-root console-header run-row selected-run journal-row command-input console-toggles console-toggle
 view-root|min-height:820px;background:#0B0E14;color:#C8D0E0;font-family:'"'"'JetBrains Mono'"'"',monospace;font-size:12.5px;display:flex;flex-direction:column
 console-header|<header style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:12px 20px
 run-row|grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:9px 20px
 selected-run|<span style="color:#EEF2FA;font-weight:700">
 journal-row|<div><span style="color:#5D6578">
-command-input|<input value="run CDT-670 --autopilot=auto --host claude"'
-ROLES_Kanban='view-root kanban-col kanban-card card-progress card-action
+command-input|<input value="run CDT-670 --autopilot=auto --host claude"
+console-toggles|aria-label="Run list grouping"
+console-toggles|aria-label="Journal detail panels"
+console-toggle|<button class="k">Group by ticket</button>
+console-toggle|<button class="k">Details</button>'
+ROLES_Kanban='view-root kanban-col kanban-card card-progress card-action kanban-toggles kanban-toggle
 view-root|min-height:820px;font-family:Inter,sans-serif;color:#22201C;padding:28px 32px
 kanban-col|<section aria-label="
 kanban-card|<article style="background:#fff;border-radius:12px;padding:14px
 card-progress|<div style="height:6px;background:#ECE9E2
-card-action|<div style="display:flex;gap:6px"><button class="chip" style="height:28px">'
+card-action|<div style="display:flex;gap:6px"><button class="chip" style="height:28px">
+kanban-toggles|aria-label="States with a column of their own"
+kanban-toggle|<button class="chip">Claimed</button>
+kanban-toggle|<button class="chip">Waiting</button>
+kanban-toggle|<button class="chip">Stalled</button>
+kanban-toggle|<button class="chip">Failed</button>
+kanban-toggle|<button class="chip">Stopped</button>'
 ROLES_Timeline='view-root timeline-table timeline-bar selected-run step-track
 view-root|min-height:820px;font-family:Inter,sans-serif;color:#1D1A2B;padding:28px 32px
 timeline-table|<section aria-label="Timeline"
@@ -101,7 +111,7 @@ session-input|<label style="display:flex;gap:8px;align-items:center;background:#
 ROLES_Palette='view-root palette-dialog palette-input palette-item action-row
 view-root|min-height:820px;font-family:Inter,sans-serif;color:#E4E4EA;background:#16161A;position:relative;overflow:hidden
 palette-dialog|<section role="dialog"
-palette-input|<input value="run cdt-6"
+palette-input|<input value="
 palette-item|monospace;color:#A5B4FC">
 action-row|<span style="width:22px;height:22px;border-radius:6px;background:'
 ROLES_Mobile='view-root card run-status-dot primary-action

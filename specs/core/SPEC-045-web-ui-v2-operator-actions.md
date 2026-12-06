@@ -35,8 +35,9 @@ parser. Three operator actions — **stop** (operator halt),
 UI. The run detail view shows the premise, the host, the resolved model, the
 lifecycle state, the journal rows, and a live tail of the session output,
 read from the host transcript read-only. The page gets the design pass: the
-run board is the main view, one status color per state, runs grouped by
-ticket with their attempt numbers, readable at 375 px.
+run board is the main view, one status color per state, the run list flat in
+urgency order with each run's attempt number on its row and a "Group by ticket"
+toggle over the per-ticket grouping, readable at 375 px.
 
 The journal stays the one record: no event kind is added, no lifecycle-graph
 vertex changes, and every read the UI makes rides `chief.Handler`'s
@@ -210,8 +211,9 @@ endpoints — the one interface (CDT-650 AC6).
 - Action buttons SHOULD be hidden for states that cannot take them and
   disabled (not hidden) while the state is merely unsettled; hosts without
   `CapResume` show Retry only — the Resume button is hidden entirely (AC7).
-- The run board SHOULD group runs by ticket and display each run's attempt
-  number beside it (AC5).
+- The run board SHOULD list its runs flat in the board's urgency order, one
+  row per run with its attempt number beside it, and SHOULD group runs by
+  ticket only while the viewer's "Group by ticket" toggle is on (AC5).
 - The design pass SHOULD keep one status color per state across the board,
   the detail view, and the lifecycle drawing, and SHOULD keep the page
   readable at 375 px with no horizontal scroll.
@@ -308,9 +310,19 @@ endpoints the UI drives, never a Go call into the Chief.
   per state (`claimed`, `running`, `halted:<reason>`, `completed`,
   `failed`); run detail opens on select; the page is readable at 375 px
   with no horizontal scroll; static files via `go:embed` with no build
-  step. The board groups runs by ticket and displays the attempt number
-  for each run. Proof: `TestTheBoardGroupsRunsByTicketWithAttempts` and
-  `TestTheUIRidesTheAPISPort` (`control-plane/cmd/chiefd/`).  
+  step. The run list is flat rows in the board's urgency order — the
+  artboard's shape — and a run that carries an attempt (`-rN`) keeps its own
+  row, its run id, and its attempt number visible; rows are never merged.
+  The per-ticket grouping is the "Group by ticket" toggle's ON state: one
+  toggle per viewer, saved in `localStorage` inside try/catch, off by
+  default (ruling R4, CDT-759 comment `a0b50390`, recorded `bb2b4b89`; it
+  amends this criterion's grouping clause). Proof:
+  `TestTheBoardGroupsRunsByTicketWithAttempts`,
+  `TestTheConsoleListIsFlatRowsByDefault`,
+  `TestAFlatConsoleRowKeepsItsRunIDAndAttempt`, and
+  `TestTheConsoleGroupToggleIsSavedAndOffByDefault`
+  (`control-plane/cmd/chiefd/`), with
+  `TestTheUIRidesTheAPISPort` unchanged.  
   Verify: bash control-plane/test.sh
 - **AC6.** Loopback containment. Every new endpoint binds loopback only;
   CDT-672 does not open remote access (CDT-630 owns exposure). Proof:
@@ -501,6 +513,7 @@ with landed proof as the work merges):
 
 | Date | Change |
 |------|--------|
+| 2026-12-06 | **AC5 amended (CDT-753-C6, ruling R4 — CDT-759 comment `a0b50390`, recorded `bb2b4b89`):** the run list's default is the artboard's flat rows in the board's urgency order, each run keeping its own row, run id, and attempt number; the per-ticket grouping becomes the "Group by ticket" toggle's ON state — one toggle per viewer, saved in `localStorage` inside try/catch, off by default. The Overview and the grouping SHOULD bullet carry the same wording, and the AC5 proof set gains the three Console tests. |
 | 2026-11-29 | Format-only repair (CDT-698 seal): Version History re-sorted newest-first; the prose intros above the first AC bullets of `### CDT-674` and `### CDT-676` are removed — the lines the `[history]` and m14-ac-split case 5 checks flag. The removed prose lives in the 2026-11-28 and 2026-11-29 rows below. |
 | 2026-11-29 | **### CDT-697 AC added:** the operator's six visual-conformance lines become the contract — two-pane triage home, decision choice cards, artboard RunDetail, canvas tokens (light-first, orange accent, Inter), needs-you never plain running (absorbs CDT-694), Go byte-pins + one operator check; AC7 pins byte-pin honesty. |
 | 2026-11-29 | **### CDT-676 AC added:** the output-tail poll's ~2 s bound gains its static proof — `OUTPUT_POLL_MS` stays in the 1500..2500 ms range and the detail pane's `setInterval` consumes the constant (CDT-672 TL review P3 b). |

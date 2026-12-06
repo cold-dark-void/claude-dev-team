@@ -27,6 +27,13 @@ a{color:#2F5D50}a:hover{color:#1E3F36}
       <button class="chip" style="background:#22201C;color:#fff;border-color:#22201C">+ Run ticket</button>
     </div>
   </header>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14.47px" aria-label="States with a column of their own">
+    <button class="chip">Claimed</button>
+    <button class="chip">Waiting</button>
+    <button class="chip">Stalled</button>
+    <button class="chip">Failed</button>
+    <button class="chip">Stopped</button>
+  </div>
   <div style="display:grid;grid-template-columns:repeat(4,minmax(240px,1fr));gap:16px;overflow-x:auto;flex:1">
     <sc-for list="{{cols}}" as="col" hint-placeholder-count="4">
       <section aria-label="{{col.name}}" style="background:{{col.bg}};border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:240px">
@@ -40,7 +47,7 @@ a{color:#2F5D50}a:hover{color:#1E3F36}
             </sc-if>
             <div style="font-size:12px;color:#5E5A52">{{c.meta}}</div>
             <sc-if value="{{c.hasAction}}" hint-placeholder-val="{{ false }}">
-              <div style="display:flex;gap:6px"><button class="chip" style="height:28px">{{c.a1}}</button><button class="chip" style="height:28px">{{c.a2}}</button></div>
+              <div style="display:flex;gap:6px"><button class="chip" style="height:28px">{{c.a1}}</button><button class="chip" style="height:28px">{{c.a2}}</button><button class="chip" style="height:28px">{{c.a3}}</button></div>
             </sc-if>
           </article>
         </sc-for>
@@ -52,22 +59,22 @@ a{color:#2F5D50}a:hover{color:#1E3F36}
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
 class Component extends DCLogic {
   renderVals() {
-    const card = (ticket, title, host, meta, opts) => Object.assign({ ticket, title, host, meta, hasBar: false, pct: '0%', hasAction: false, a1: '', a2: '' }, opts || {});
+    const card = (ticket, title, host, meta, opts) => Object.assign({ ticket, title, host, meta, hasBar: false, pct: '0%', hasAction: false, a1: '', a2: '', a3: '' }, opts || {});
     return {
       cols: [
         { name: 'Queued', bg: '#E5E2DB', dot: '#8A847A', count: '1', cards: [
-          card('CDT-670', 'Setup restarts chiefd on upgrade', 'Claude', 'waiting for a slot · autopilot auto')
+          card('CDT-670', 'attempt 1', 'no host named', 'no time')
         ] },
         { name: 'Running', bg: '#DCE7E2', dot: '#2F5D50', count: '1', cards: [
-          card('CDT-672', 'Web UI v2: operator actions, run detail, design pass', 'Claude', 'Tech Lead review · 42m', { hasBar: true, pct: '70%' })
+          card('CDT-672', 'attempt 1', 'no host named', '42m 0s ago', { hasBar: true, pct: '40%' })
         ] },
-        { name: 'Needs you', bg: '#F3E1D6', dot: '#B5532A', count: '2', cards: [
-          card('CDT-671', 'Progress signal for silent runs', 'omp', 'halted: stalled · retry 1 of 2', { hasAction: true, a1: 'Resume', a2: 'Open' }),
-          card('CDT-600', 'CDT-600 dogfood', 'Grok', 'halted: operator stop', { hasAction: true, a1: 'Retry', a2: 'Open' })
+        { name: 'Needs you', bg: '#F3E1D6', dot: '#B5532A', count: '1', cards: [
+          card('CDT-671', 'attempt 1', 'no host named', '4m 0s ago', { hasAction: true, a1: 'Stop', a2: 'Retry', a3: 'Open' })
         ] },
-        { name: 'Done', bg: '#E1E6EE', dot: '#3D5A8C', count: '2', cards: [
-          card('CDT-673', 'omp runbook: B1 resolved', 'Grok', 'shipped v2.2.4 · 18m'),
-          card('probe', 'Setup probe', 'native', 'completed · 2m')
+        { name: 'Done', bg: '#E1E6EE', dot: '#3D5A8C', count: '3', cards: [
+          card('CDT-600', 'attempt 1', 'no host named', '31m 0s ago'),
+          card('CDT-673', 'attempt 1', 'no host named', '18m 0s ago'),
+          card('Setup probe', 'attempt 1', 'no host named', '2m 0s ago')
         ] }
       ]
     };
