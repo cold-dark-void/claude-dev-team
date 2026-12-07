@@ -1234,7 +1234,10 @@ the agent writes frames, never builds them.
   alive, the run files present, and the heartbeats continuing
   (`control-plane/agent/agent_test.go`).  
   Verify: bash control-plane/test.sh
-- **AC2.** A parked run stays parked. After the halt lands, continued
+- **AC2.** A parked run stays parked while the set's terminal card is a
+  halt — CDT-751 AC2 names the one re-read that moves a parked run back, a
+  later card that stops the terminal card from being a halt, and nothing
+  else un-parks it. After the halt lands, continued
   heartbeat, stint, and `run_progress` rows from the still-open session keep
   landing and move nothing but their own readings: the state stays
   `halted:workflow_halt`, the halt row is not reset, and the board's
@@ -1313,6 +1316,102 @@ the agent writes frames, never builds them.
   resume (AC3). Proofs: the actions-suite tests that stop a parked run and
   assert the close, the refusal shapes from the other halts, and the
   resident loop's exit (`control-plane/chief/actions_test.go`).  
+  Verify: bash control-plane/test.sh
+
+### CDT-751
+
+- **AC1.** A same-tick override never parks. A ledger set whose terminal
+  card is a non-halt card stamped at the same `ts` as the halt it answers —
+  the halt card appended first and the override card after it in the same
+  file, both present before the halt leg's first read — never moves the run
+  out of `running`: AC5's equal-`ts` order makes the later card the
+  terminal one, and a non-halt terminal card parks nothing. The run stays
+  `running` across at least two supervision ticks, and the guards are
+  unchanged — the attempt boundary (CDT-719), the closed BC set, the
+  corrupt-line skip, and the fail-closed stamp rule. Proofs: the
+  agent-suite tests that pre-write the halt-then-override pair at one
+  second stamp in the ticket's ledger and hold the run `running` across
+  two ticks (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC2.** A later override clears a parked run. A run parked
+  `halted:workflow_halt` whose terminal card later stops being a halt —
+  the override card lands after the park — returns to `running` within one
+  heartbeat interval of the override card landing: the supervision loop's
+  poll tick re-reads the terminal card from the parked state, finds no
+  halt, and journals `run_resumed` (reason `workflow_halt`, budget 0 —
+  CDT-731 AC3's closed vocabulary) before the loop reads against the
+  resume row's fresh boundary. The parked session's heartbeat, stint, and
+  `run_progress` rows still move only their own fields (CDT-731 AC2,
+  unchanged): heartbeats and progress never un-park — only the re-read
+  that no longer yields a terminal halt moves the state. The host session,
+  its run files, and the held slot carry through the clear, and the board
+  and the live run stream reflect the resume from the `run_resumed` row
+  without a reload (SPEC-047's stream contract, unchanged). Proofs: the
+  agent-suite tests that park a run on a genuine card, append the override
+  mid-run, and assert the resume within a tick with the host process alive
+  and no second session (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC3.** A child halt the epic answered does not park the parent. A
+  nested child ledger's halt card that a later non-halt card in the ledger
+  set supersedes — the CDT-715 shape: the child's `ship-choice` halt and
+  the driver-override merge at the same `ts` — never moves the epic run
+  whose ledger set contains the child ledger. "Answered" is mechanical: a
+  later non-halt card anywhere in the set (own ledger or child) supersedes
+  the halt, past it by time and at equal `ts` by AC5's order. Proofs: the
+  agent-suite tests that append the child's halt card and the epic's
+  override card at one second stamp and hold the epic run `running`
+  (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC4.** A genuine halt still parks. A halt card at a named BC at or
+  after the attempt boundary, with no later card in the ledger set, moves
+  the run `running` → `halted:workflow_halt` within one heartbeat interval,
+  and the run stays parked while the terminal card stands: the host session
+  alive, the slot held, the supervision loop resident, the board groups
+  under "Needs you" with the card's gate and rationale wording, the
+  correction resumes, and the operator stop closes (CDT-731 AC1–AC7,
+  intact). Proofs: the CDT-731 park and close tests re-run against the
+  amended leg (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC5.** The equal-`ts` order is deterministic across the ledger set.
+  (a) Cards of one file at equal `ts` order by append order — line order
+  decides. (b) Cards of different files of the set at equal `ts` order by a
+  defined set order, not the directory read's incidental order: the child
+  ledgers read first in lexicographic name order and the ticket's own
+  ledger read last — the epic's own file is the driver's verdict, so its
+  card wins an equal-`ts` tie over a child's. The last card read stands as
+  the terminal one. (c) A card whose stamp cannot parse keeps the CDT-719
+  fail-closed win over any readable stamp. Pinned by unit tests on the
+  reading function itself — `terminalHaltCard` over fixture ledgers — not
+  only end-to-end state assertions
+  (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC6.** The clear spends no budget and is visible. A run cleared by AC2
+  or AC3 journals `run_resumed` at budget 0 — `run.RetryBudgets` unchanged,
+  no `run_halted` row follows the clear, and the resume row is the same
+  closed kind the correction's resume uses (CDT-731 AC3), so the board and
+  the live run stream carry the state change without a reload. Proofs: the
+  agent-suite tests that count the halt rows and the budget around a clear
+  (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC7.** The boundary is unchanged. Nothing reads cards written before
+  the current attempt's boundary (CDT-719 AC1, extended by CDT-731 AC6): a
+  pre-boundary halt with a pre-boundary override halts nothing; a
+  pre-boundary halt with a post-boundary override halts nothing; a
+  post-boundary halt with no later card halts (AC4). A card stamped exactly
+  at the boundary counts as this attempt's. Proofs: the CDT-719 boundary
+  tests extended to the override pairs
+  (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC8.** The discipline holds. The control plane never writes the ledger
+  (docs/adr/0001 § "The narrow-interface boundary"); the card schema
+  (SPEC-033 M13) is untouched; there is no new Surface, no lifecycle-graph
+  vertex, no new journal kind, and no plugin-side change. The clear rides
+  the existing supervision cadence: the resume lands on the poll tick
+  (`pollInterval`), ahead of any takeover or reconcile action — the parked
+  run's loop keeps heartbeating its lease, so the takeover never selects
+  the run the ledger already cleared. Proofs: the AC2 suite's assertions
+  that the clear lands within one tick with the session and the pid
+  unchanged (`control-plane/agent/agent_test.go`).  
   Verify: bash control-plane/test.sh
 
 ## Notes
@@ -1651,6 +1750,7 @@ gap, not a guarantee.
 
 | Date | Change |
 |------|--------|
+| 2026-12-06 | CDT-751 scoped: equal-`ts` card order and the park's clear leg — a halt card that a later card in the same second supersedes parks nothing, and an override that lands after the park un-parks the run. The live CDT-715 walker record showed the false park: the halt leg's tick read `CDT-715-C8.jsonl` between the halt write and the driver-override merge write at the same RFC3339 second, and CDT-731 AC2's "a parked run stays parked" carried no re-read, so the transient snapshot latched until the operator stopped the run. The terminal-card read keeps its guards (CDT-719: attempt boundary, closed BC set, corrupt-line skip, fail-closed stamp) and gains two rules: the ledger set's read order is pinned — child ledgers first in lexicographic name order, the ticket's own ledger last, so equal-`ts` ties resolve to the last card read (append order inside a file, the pinned set order across it) and an unparseable stamp still wins — and the parked run's supervision leg re-reads the terminal card on the poll tick: a parked run whose terminal card stops being a halt journals `run_resumed` (reason `workflow_halt`, budget 0 — CDT-731 AC3's closed vocabulary, no retry budget spent) and returns to `running` within one heartbeat interval, the resume row's ts the fresh attempt boundary (CDT-719 AC1). CDT-731 AC2's "a parked run stays parked" is conditional: the stay holds only while the set's terminal card is a halt. The clear rides the 100 ms poll cadence, ahead of any takeover or reconcile action, so the takeover never selects a run the ledger already cleared. New `### CDT-751` AC1–AC8 with proofs in `control-plane/agent/agent_test.go` — unit pins on `terminalHaltCard`'s order plus the parked-run clear and boundary tests. Confined to `control-plane/agent`; the card schema (SPEC-033 M13), the ledger's write side, the plugin version pair, and `control-plane/VERSION` are untouched at scope time. |
 | 2026-12-02 | CDT-731 scoped: halt visibility — the halt card halts the run, the run parks for the operator, and the board asks the card's question. The CDT-716 epic walker run (`CDT-716-r3`, live 2026-12-02T03:50:23Z → 17:05:29Z) carried three BC6 halt cards (05:50:46Z, 08:46:09Z, 11:45:49Z) its own-ticket-file reading never saw: the walker's cards landed under the nested child ledgers (`CDT-716-C3.jsonl`, `CDT-716-C4.jsonl`) because the card's file follows the card's `ticket_id`, not the supervising run's ticket. The halt leg's terminal-card read is scoped to the run's ticket ledger plus its nested child ledgers (`<ticket>.jsonl` and `<ticket>-*.jsonl`), newest card at or after the attempt boundary across the set decides (the CDT-719 boundary scoping and fail-closed guards unchanged; the whole-directory scan refused — the CDT-714 card must not halt a run that started seconds earlier). The card-halt leg parks the run `halted:workflow_halt` with the host session alive (amends CDT-690 AC3's stop-and-remove for the card leg; the banner leg keeps its stop), keeps the host slot held (amends CDT-721-C4 AC4's fold order for the workflow leg), tolerates the parked session's heartbeat/stint/progress rows in the fold, exempts the parked run from the reconciler's spent-budget auto-fail, and opens the resume gate to the operator's correction: `POST /v1/runs/{run}/corrections` journals `run_resumed` first, then steers, spending no retry budget (amends CDT-690 AC3's resume-gate refusal; the budget stays 0 and no automatic path resumes the halt). The board words the workflow-halt reading from the card's gate and rationale and reads an approval-wait card as "waiting for your answer"; the CDT-716 live stream carries halt and resume. The stop verb accepts the parked state (amends SPEC-045 M4's valid-from set for `halted:workflow_halt`). New `### CDT-731` AC1–AC7 with proofs across `control-plane/agent`, `control-plane/journal`, `control-plane/reconcile`, `control-plane/chief`, and `control-plane/cmd/chiefd`. The plugin version pair and `control-plane/VERSION` are untouched at scope time. |
 | 2026-12-02 | CDT-721-C5 shipped: the chief UI shows the spawn-slot wait on the run. The starved run the C4 admission gate queues on host capacity read as plain running — the journal carries its claim and start rows before the spawn — so starvation was invisible until BC6 halted. `chief.RunStatus` gains `slot_host` (the refused grant's host, set only when `slotState`'s strongest slot state is `waiting` — an admitted run carries no marker) and `slotState` returns the strongest state with that state's slot's host. The board page gains the `waiting` state key: `runStateKey` folds `r.slot === "waiting"` after the stopped and stalled folds (it outranks the journal state; on admission the slot flips to `held` and the fold falls through), one named reading `SPAWN_SLOT_WAITING` — "Waiting · spawn slot on \<host\>", host-absent falls closed — read by the card and detail badges, the inbox kind, and the Queue fact, its own amber `--st-waiting` token (light `#A16207`, dark `#F59E0B`) in both theme blocks with `[data-state="waiting"]`, its own kanban column (between `claimed` and `running`) and inbox rank (between `stopped` and `running`); the needs-you set (`halted`/`stalled`/`failed`) is unchanged — a starved run needs nothing but time. Payload proof on the served document: `TestTheBoardPayloadNamesTheWaitingSpawnSlot` (`control-plane/chief/board_test.go`); headless render proof: `TestTheBoardShowsTheWaitingForASpawnSlotState` (`control-plane/cmd/chiefd/web_test.go`) — pixel contrast, hover/focus, and the DOM fold are not browser-proved. New `### CDT-721-C5` AC1–AC4. Confined to `control-plane/chief/chief.go` and the `cmd/chiefd` web assets; the plugin version pair and `control-plane/VERSION` are untouched (C4 owns 0.8.0). |
 | 2026-12-02 | CDT-721-C4 shipped: chief admission gates run starts on the per-host run limit through the C5 queue — premise P4 closed, `queue.Queue.Grant` gains its first production caller. The gate is `agent.Supervise` between the claim and the spawn (the same funnel the takeover re-spawn and the resume ride): `Preflight` refuses a fail-closed caps config before the claim row, then `Grant` admits the run's slot (runner identity = run id, so a takeover re-spawn re-derives its held grant) and a refusal is the C5 `waiting` slot — the run keeps its claim/start rows, spawns nothing, heartbeats its lease on the 100 ms poll cadence, and starts when a slot frees. The third cap `host_run_limit` rides the Model-map layers (local > repo > global, the shared `objectCaps` reader rule — one reader decodes both `model_slots` and `host_run_limit`, so the two maps cannot drift apart — junk fails closed with `ErrConfig`, no fall-through) with shipped defaults 1 for grok and claude-code, unbounded elsewhere (omp included). Release points: before every terminal write (`run_completed`/`run_failed` release the lease, the queue rows are side-effect rows legal from running only, so release precedes them — and every halt write: workflow, handshake, premise, operator-halt) with the C1 fail-open rule; a queued run is stoppable (`halted:operator_halt`, its wait closes granted false / released true); the watchdog halt and the M8 exits recover through the takeover's replay-grant. Named behavior changes: a second Chief-routed run on a capped host queues until the first leaves the running set, and a resumed queued run re-queues at the gate. Named contract scope: the gate binds only when `agent.StartRequest.Host` is non-empty, so the standalone `node-agent start` verb and every host-less start skip it — fail-open on an unnamed host, never fail-closed — and the pre-pidfile stop of a running-status run flips from refusing `ErrNotRunning` to landing `halted:operator_halt` plus the slot release, which AC4's "a queued run is stoppable" requires (steer keeps its refusal; proof `TestStopHaltsBeforeThePidfileAndSteerRefuses`). `Admitter` is the nil-safe seam (`Agent.NewQueue`, the `Tripwire` precedent); the queue rows carry the host and `queue.Slots` shows it for CDT-721-C5. No lifecycle-graph vertex, no new event kind, no new Surface. New `### CDT-721-C4` AC1–AC7 with proofs in `control-plane/queue/queue_test.go` and `control-plane/agent/agent_test.go`. `control-plane/VERSION` `0.7.2` → `0.8.0` (AC7: a capability with an operator-visible default ships as a minor — the line's own precedent 0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.7.0); the plugin version pair is untouched. |

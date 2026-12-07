@@ -186,8 +186,10 @@ seam — a real child process — exactly as the CDT-652 board e2e does.
   runner environment only — native and container runners — through the
   run-scoped non-credential channel of M5 with its two-name allowlist.
   They never appear in the premise command line, the chiefd unit
-  environment, or another run's environment. An operator-set cap overrides
-  the Model map for that run (CDT-649 env precedence). Proof:
+  environment, or another run's environment. A run with no caps sees both
+  variables unset, even when the parent process exported them. An
+  operator-set cap overrides the Model map for that run (CDT-649 env
+  precedence). Proof:
   `TestCapsReachTheRunnerEnvironmentPerRun`,
   `TestCapsNeverRideTheCommandOrUnitEnv`, and
   `TestRunEnvChannelAllowlistIsExactlyTheTwoCaps`

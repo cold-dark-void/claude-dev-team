@@ -6,6 +6,12 @@ Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kep
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
 
+### v2.9.11
+
+- **A parked run clears itself the moment its halt card is answered (CDT-751; SPEC-044 § CDT-751).** A live run that parked on a halt card a later card in the same second superseded used to stay parked: the parked branch never re-read the ledger, so a run the board showed as halted while working parked forever. The supervision loop's parked branch now re-reads the terminal card on every 100 ms tick (AC2): a halt still standing keeps the park (AC4), and a superseded halt resumes the run — exactly one `run_resumed` row, reason `workflow_halt`, budget 0 (AC3), the host session, run files, and held slot carrying through. The clear lands ahead of any takeover re-spawn, and the operator's stop keeps its close door on a parked run (AC8).
+- **The card ledger read order is pinned (CDT-751 AC5b).** `cardLedgerPaths` returns child ledgers in lexicographic name order with the ticket's own ledger last, so `newerCard`'s last-read-wins tie rule resolves a cross-file equal-second tie in favour of the driver's own verdict. The directory read's incidental order is gone.
+- **The native runner stops leaking autopilot caps into the child (CDT-751 gate blocker; SPEC-046 AC3).** `childEnv` strips `AUTOPILOT_WALLCLOCK_CAP=` and `AUTOPILOT_ITERATION_CAP=` from the inherited environment, so the orchestrator's frozen budget caps no longer reach a spawned run's own budget checks. Control-plane `VERSION` moves to 0.9.5.
+
 ### v2.9.10
 
 - **The conformance checker measures placement, so a misplaced layout fails (CDT-753 epic, children C1–C6; SPEC-048).** `check.sh` now compares x, y, width, and height on every matched `data-conf` pair within M3's ±2 px, and hidden regions drop out of the measurement (visible-only, C2). The roster was re-derived to fixture-data keys, each with a one-line reason (C3), and `--shots` records per-screen screenshots beside the run (C4).

@@ -2352,24 +2352,31 @@ func frameScript(frames ...string) string {
 	return "printf '%s\\n' " + strings.Join(args, " ") + "; sleep 30"
 }
 
-// payloadOfKind is the payload of the run's last row of one kind.
-func payloadOfKind(t *testing.T, eng *journal.Engine, runID string, kind journal.Kind) json.RawMessage {
+// rowOfKind is the run's last journal row of one kind — the row a proof reads
+// its payload or its stamp from.
+func rowOfKind(t *testing.T, eng *journal.Engine, runID string, kind journal.Kind) journal.Event {
 	t.Helper()
 	rows, err := eng.Events(context.Background(), runID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var last json.RawMessage
+	var last journal.Event
 	found := false
 	for _, r := range rows {
 		if r.Kind == kind {
-			last, found = r.Payload, true
+			last, found = r, true
 		}
 	}
 	if !found {
 		t.Fatalf("run %s carries no %s row", runID, kind)
 	}
 	return last
+}
+
+// payloadOfKind is the payload of the run's last row of one kind.
+func payloadOfKind(t *testing.T, eng *journal.Engine, runID string, kind journal.Kind) json.RawMessage {
+	t.Helper()
+	return rowOfKind(t, eng, runID, kind).Payload
 }
 
 // spawnedPID is the runner pid the run's closed spawn outcome records. The
@@ -2806,6 +2813,512 @@ func TestSuperviseParkedRunKeepsItsRows(t *testing.T) {
 	}
 }
 
+// SPEC-044 CDT-751 AC2: a later override clears a parked run. The run parks
+// on a genuine halt card, the override card lands in the ledger after the
+// park, and the supervision loop's poll tick re-reads the terminal card from
+// the parked state, finds no halt, and journals run_resumed (reason
+// workflow_halt) — the run carries back to running within a tick, the host
+// session and its run files carrying through, and the loop keeps ticking
+// against the resume row's fresh boundary. Heartbeats and progress never
+// un-park: the state stays parked until the override lands.
+func TestSuperviseParkedRunResumesWhenTheTerminalCardStopsBeingAHalt(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-751"
+	ticket := "CDT-644" // startReq's ticket
+	writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, currentAttemptTS()))
+
+	r := startCardLegRun(t, eng, runID)
+	r.waitParked(t)
+	// The parked rows move only their own fields: a heartbeat past the park
+	// while the state stands is the loop ticking from the parked state, and
+	// it must not have un-parked anything.
+	if st := r.ticksPast(t, 1); st.Name() != "halted:workflow_halt" {
+		t.Fatalf("a parked beat moved the state to %s, want the park to stand", st.Name())
+	}
+
+	// The override card lands in the ledger after the park: a later non-halt
+	// card is the set's terminal one, so the halt the run parked on no longer
+	// stands. The append is the plugin's write — the agent touches nothing.
+	before := readCards(t, ticket)
+	override := cardLineTS(t, ticket, "proceed", "null", 91,
+		journal.FormatTS(time.Now().UTC().Add(2*time.Hour)))
+	writeCards(t, ticket, string(before)+override)
+
+	waitsFor(t, "the override to clear the park", func() bool {
+		return state(t, eng, runID).Name() == "running"
+	})
+	if n := resumedRows(t, eng, runID); n != 1 {
+		t.Errorf("run_resumed rows = %d, want exactly one", n)
+	}
+	if got := resumedReason(t, eng, runID); got != run.ReasonWorkflowHalt {
+		t.Errorf("resume reason = %q, want %q", got, run.ReasonWorkflowHalt)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 1 {
+		t.Errorf("run_halted rows = %d, want the park's one — the clear adds no halt row", n)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 0 {
+		t.Errorf("run_completed rows = %d, want none — the resumed run carries on", n)
+	}
+	// The session, its run files, and the loop carry through the clear.
+	if got := probePID(spawnedPID(t, eng, runID)); got != processAlive {
+		t.Errorf("the host process reads %s, want %s — the clear keeps the session",
+			got, processAlive)
+	}
+	if rec, err := readPIDFile(runID); err != nil || rec.RunnerPID == 0 {
+		t.Errorf("the clear removed the handover record: %+v (err %v)", rec, err)
+	}
+	if st := r.ticksPast(t, 2); st.Name() != "running" {
+		t.Errorf("state past the resumed beats = %s, want running", st.Name())
+	}
+	if after := readCards(t, ticket); string(after) != string(before)+override {
+		t.Error("the agent wrote to the ticket's decision-card ledger")
+	}
+	r.quietShutdown(t)
+}
+
+// SPEC-044 CDT-751 AC4 / CDT-731 AC2 amended: a parked run stays parked
+// while the set's terminal card is a halt. The poll tick re-reads the card
+// from the parked state every tick, and the standing halt moves nothing —
+// the park's one run_halted row stands, no second halt lands behind the
+// re-read, and the state stays parked across the ticks.
+func TestSuperviseParkedRunStaysParkedWhileTheHaltCardStands(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-751"
+	ticket := "CDT-644" // startReq's ticket
+	writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, currentAttemptTS()))
+
+	r := startCardLegRun(t, eng, runID)
+	r.waitParked(t)
+	// Several ticks of the resident loop past the park: heartbeats land from
+	// the parked state and each tick re-reads the standing halt card.
+	st := r.ticksPast(t, 3)
+	if st.Name() != "halted:workflow_halt" {
+		t.Errorf("state past the parked beats = %s, want the park to stand", st.Name())
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 1 {
+		t.Errorf("run_halted rows = %d, want exactly one — the re-read re-halts nothing", n)
+	}
+	if n := resumedRows(t, eng, runID); n != 0 {
+		t.Errorf("run_resumed rows = %d, want none while the halt stands", n)
+	}
+	if got := probePID(spawnedPID(t, eng, runID)); got != processAlive {
+		t.Errorf("the host process reads %s, want %s — the parked session stays open",
+			got, processAlive)
+	}
+	r.quietShutdown(t)
+}
+
+// ---------------------------------------------------------------------------
+// SPEC-044 CDT-751 — the equal-stamp order parks nothing, and the park clears
+// ---------------------------------------------------------------------------
+
+// resumedReason is the reason the run's last run_resumed row carries.
+func resumedReason(t *testing.T, eng *journal.Engine, runID string) string {
+	t.Helper()
+	var p journal.ResumePayload
+	if err := json.Unmarshal(payloadOfKind(t, eng, runID, journal.KindRunResumed), &p); err != nil {
+		t.Fatal(err)
+	}
+	return p.Reason
+}
+
+// cardLegRun is one CDT-751 proof run: a supervision loop over a session that
+// prints and never exits, so the decision-card leg is the only signal the loop
+// can act on — no banner, no handshake, no exit. Its fixtures are laid down
+// before it starts, so the card leg's first read sees the whole ledger set and
+// no write/read race is inside the fixture.
+type cardLegRun struct {
+	eng    *journal.Engine
+	runID  string
+	cancel context.CancelFunc
+	done   <-chan error
+}
+
+func startCardLegRun(t *testing.T, eng *journal.Engine, runID string) *cardLegRun {
+	t.Helper()
+	pc := &progressCapture{}
+	a := &Agent{Runner: Native{Stdout: pc, Stderr: io.Discard}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- a.Supervise(ctx, eng, startReq(runID,
+			`while :; do printf 'working\n'; sleep 0.05; done`))
+	}()
+	return &cardLegRun{eng: eng, runID: runID, cancel: cancel, done: done}
+}
+
+// beats is the run's heartbeat count. The loop's poll tick is pollInterval
+// (100 ms) and its heartbeat is half the one-second test stall limit
+// (500 ms), so one heartbeat counted is five of the loop's poll ticks.
+func (r *cardLegRun) beats(t *testing.T) int {
+	t.Helper()
+	return rowsByKind(t, r.eng, r.runID, journal.KindHeartbeat)
+}
+
+// ticksPast waits for n more heartbeats from the resident loop — n × five of
+// its poll ticks — and returns the state they left behind.
+func (r *cardLegRun) ticksPast(t *testing.T, n int) *journal.State {
+	t.Helper()
+	from := r.beats(t)
+	waitsFor(t, fmt.Sprintf("%d heartbeats past the mark", n), func() bool {
+		return r.beats(t) >= from+n
+	})
+	return state(t, r.eng, r.runID)
+}
+
+// waitParked waits for the card leg to park the run.
+func (r *cardLegRun) waitParked(t *testing.T) {
+	t.Helper()
+	waitsFor(t, "the halt card to park the run", func() bool {
+		return state(t, r.eng, r.runID).Name() == "halted:workflow_halt"
+	})
+}
+
+// quietShutdown ends the run the way chiefd's restart does: the cancelled
+// supervision context, which writes no row.
+func (r *cardLegRun) quietShutdown(t *testing.T) {
+	t.Helper()
+	r.cancel()
+	if err := <-r.done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("supervise err = %v, want context.Canceled", err)
+	}
+}
+
+// assertNeverParks proves a pre-written card pair parks nothing: the run
+// reaches running, stays running across two heartbeats (ten poll ticks), and
+// journals no halt, no resume, and no terminal row. ledgers maps each ledger
+// the leg read to the bytes it was handed: the agent reads the ledger and
+// writes nothing (docs/adr/0001 § "The narrow-interface boundary").
+func (r *cardLegRun) assertNeverParks(t *testing.T, ledgers map[string][]byte) {
+	t.Helper()
+	waitsFor(t, "the run to start", func() bool {
+		return state(t, r.eng, r.runID).Name() == "running"
+	})
+	st := r.ticksPast(t, 2)
+	if st.Name() != "running" {
+		t.Errorf("state past two heartbeats = %s, want running — "+
+			"the override is the set's terminal card", st.Name())
+	}
+	for kind, want := range map[journal.Kind]int{
+		journal.KindRunHalted:    0,
+		journal.KindRunResumed:   0,
+		journal.KindRunCompleted: 0,
+		journal.KindRunFailed:    0,
+	} {
+		if n := rowsByKind(t, r.eng, r.runID, kind); n != want {
+			t.Errorf("%s rows = %d, want %d", kind, n, want)
+		}
+	}
+	r.quietShutdown(t)
+	for ticket, before := range ledgers {
+		if after := readCards(t, ticket); string(after) != string(before) {
+			t.Errorf("the agent wrote to the %s decision-card ledger", ticket)
+		}
+	}
+}
+
+// SPEC-044 CDT-751 AC1: a same-tick override never parks. The plugin appended
+// the halt card and then the driver's override card into the ticket's own
+// ledger inside one second — both lines on disk before the halt leg's first
+// read — so the set's terminal card is the override, by AC5's append order,
+// and a non-halt terminal card parks nothing. The CDT-719 guards are unchanged:
+// the pair is stamped at or after the attempt boundary, the halt names BC7 in
+// the closed set, and every line parses.
+func TestSuperviseHaltAndOverrideAtOneStampNeverParksTheRun(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-751"
+	ticket := "CDT-644" // startReq's ticket
+	ts := currentAttemptTS()
+	before := writeCards(t, ticket,
+		cardLineTS(t, ticket, "halt", "7", 70, ts),
+		cardLineTS(t, ticket, "proceed", "null", 91, ts))
+	// The fixture is one second wide: the stamp cannot order the pair, so the
+	// file's line order is what decides the terminal card.
+	if n := strings.Count(string(before), `"ts":"`+ts+`"`); n != 2 {
+		t.Fatalf("fixture carries %d cards stamped %s, want both cards at one stamp", n, ts)
+	}
+
+	startCardLegRun(t, eng, runID).assertNeverParks(t, map[string][]byte{ticket: before})
+}
+
+// SPEC-044 CDT-751 AC3: a child halt the epic answered does not park the
+// parent. The epic walker's child wrote its ship-choice halt into its nested
+// ledger and the driver's override merge landed in the epic's own ledger in the
+// same second — the CDT-715 shape. The pinned set order (AC5b) reads the child
+// first and the epic's own file last, so the epic's card is the set's terminal
+// one and the epic run never parks.
+func TestSuperviseChildLedgerHaltAnsweredByTheEpicAtOneStampNeverParksTheRun(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-751"
+	ticket := "CDT-644"
+	ts := currentAttemptTS()
+	own := writeCards(t, ticket, cardLineTS(t, ticket, "proceed", "null", 91, ts))
+	child := writeChildCards(t, ticket, "C3",
+		cardLineTS(t, ticket+"-C3", "halt", "7", 70, ts))
+
+	startCardLegRun(t, eng, runID).assertNeverParks(t,
+		map[string][]byte{ticket: own, ticket + "-C3": child})
+}
+
+// SPEC-044 CDT-751 AC7: the boundary is unchanged — the override pair obeys it.
+// A halt card stamped before the current attempt's boundary is out of scope,
+// and it halts nothing whether the card that answers it is pre-boundary with it
+// (nothing in scope at all) or this attempt's (a non-halt card is the only one
+// in scope). The run survives its first ticks running — CDT-719 AC1 with the
+// pairs added.
+func TestSupervisePreBoundaryHaltWithAnOverrideKeepsTheRunRunning(t *testing.T) {
+	tests := []struct {
+		name     string
+		haltTS   string
+		override string
+	}{
+		{"the override is pre-boundary with the halt", priorAttemptTS(), priorAttemptTS()},
+		{"the override is this attempt's and the halt is not", priorAttemptTS(), currentAttemptTS()},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := newEngine(t)
+			runID := "CDT-751"
+			ticket := "CDT-644"
+			before := writeCards(t, ticket,
+				cardLineTS(t, ticket, "halt", "7", 70, tc.haltTS),
+				cardLineTS(t, ticket, "proceed", "null", 91, tc.override))
+
+			startCardLegRun(t, eng, runID).assertNeverParks(t, map[string][]byte{ticket: before})
+		})
+	}
+}
+
+// SPEC-044 CDT-751 AC2/AC3: the park clears on an override that lands in the
+// nested child ledger. The run parks on its own ledger's halt card; the
+// driver's answer lands after the park in the epic walker's child ledger — the
+// CDT-716-C8-beside-CDT-716 shape — and the next poll tick's re-read finds that
+// card as the set's terminal one. The clear is one run_resumed row and nothing
+// else: no second halt row, no completion.
+func TestSuperviseParkedRunClearsWhenTheOverrideLandsInAChildLedger(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-751"
+	ticket := "CDT-644"
+	own := writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, currentAttemptTS()))
+	// The child ledger exists and has written no card: the halt the run parks
+	// on is the epic's own card, so the park is genuine.
+	child := writeChildCards(t, ticket, "C3")
+
+	r := startCardLegRun(t, eng, runID)
+	r.waitParked(t)
+	halted := rowsByKind(t, eng, runID, journal.KindRunHalted)
+
+	at := time.Now()
+	// The driver's answer appends to the child ledger the way the plugin's
+	// append-only write does (SPEC-033 M13): read the ledger, write it back with
+	// the new card. card carries its own trailing newline, the way cardLineTS
+	// writes it.
+	override := cardLineTS(t, ticket+"-C3", "proceed", "null", 91,
+		journal.FormatTS(time.Now().UTC().Add(2*time.Hour)))
+	child = writeCards(t, ticket+"-C3", string(readCards(t, ticket+"-C3"))+override)
+	waitsFor(t, "the child ledger's override to clear the park", func() bool {
+		return state(t, eng, runID).Name() == "running"
+	})
+	// AC8: the clear lands within one heartbeat interval — five of this
+	// fixture's 100 ms poll ticks. The lease the parked loop keeps heartbeating
+	// never ages into the takeover's window.
+	if d := time.Since(at); d > 5*pollInterval {
+		t.Errorf("the clear landed %s after the override card, want within one heartbeat interval", d)
+	}
+	if n := resumedRows(t, eng, runID); n != 1 {
+		t.Errorf("run_resumed rows = %d, want exactly one", n)
+	}
+	if got := resumedReason(t, eng, runID); got != run.ReasonWorkflowHalt {
+		t.Errorf("resume reason = %q, want %q", got, run.ReasonWorkflowHalt)
+	}
+	if got := rowsByKind(t, eng, runID, journal.KindRunHalted); got != halted {
+		t.Errorf("run_halted rows = %d after the clear, want the park's %d", got, halted)
+	}
+	if st := r.ticksPast(t, 2); st.Name() != "running" {
+		t.Errorf("state past the clear = %s, want running", st.Name())
+	}
+	if after := readCards(t, ticket); string(after) != string(own) {
+		t.Error("the agent wrote to the ticket's decision-card ledger")
+	}
+	if after := readCards(t, ticket+"-C3"); string(after) != string(child) {
+		t.Error("the agent wrote to the nested child's decision-card ledger")
+	}
+	r.quietShutdown(t)
+}
+
+// parkedCapture is the CDT-751 AC8 stdout sink: the sessionCapture's session id
+// and the progressCapture's stream stamp together, so a clear's tick keeps the
+// run's one session and its progress reading on the capture the run started
+// with. It satisfies SessionSource and ProgressSource the way
+// hostadapter.Capture does.
+type parkedCapture struct {
+	sessionCapture
+	progressCapture
+}
+
+// Write composes the two embedded captures: the session capture takes the first
+// stream line as the session id, the progress capture stamps the write.
+func (c *parkedCapture) Write(p []byte) (int, error) {
+	if _, err := c.sessionCapture.Write(p); err != nil {
+		return 0, err
+	}
+	return c.progressCapture.Write(p)
+}
+
+// SPEC-044 CDT-751 AC6/AC8: the clear spends no budget and takes nothing with
+// it. The parked run's session is the one that asked the question, so the clear
+// must not move the run: the host pid, the attempt, the captured session id,
+// and the run files carry through, and no takeover, second spawn, or second
+// session appears. The journal side of the clear is exactly one run_resumed
+// row — reason workflow_halt, the park's halt row its only halt row, and the
+// workflow_halt budget window re-opened unspent (CDT-731 AC3). The resume row's
+// ts becomes the boundary the next tick reads against (CDT-719 AC1).
+func TestSuperviseParkedRunClearKeepsTheSessionAndSpendsNoBudget(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-751"
+	ticket := "CDT-644" // startReq's ticket
+	const sessionID = "sess-751"
+	writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, currentAttemptTS()))
+
+	cap := &parkedCapture{}
+	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- a.Supervise(ctx, eng, startReq(runID,
+			`printf 'sess-751\n'; while :; do printf 'working\n'; sleep 0.05; done`))
+	}()
+
+	waitsFor(t, "the halt card to park the run", func() bool {
+		return state(t, eng, runID).Name() == "halted:workflow_halt"
+	})
+	waitsFor(t, "the session pair under the live attempt", func() bool {
+		return countEffectRows(t, eng, runID, EffectSession) == 2
+	})
+	sessionKey := "agent:session:" + runID + "#1"
+	haltBefore := haltedRow(t, eng, runID)
+	pidBefore := spawnedPID(t, eng, runID)
+	boundaryBefore := state(t, eng, runID).AttemptTS
+	if boundaryBefore == "" {
+		t.Fatal("the parked run carries no attempt boundary")
+	}
+
+	before := readCards(t, ticket)
+	override := cardLineTS(t, ticket, "proceed", "null", 91,
+		journal.FormatTS(time.Now().UTC().Add(2*time.Hour)))
+	writeCards(t, ticket, string(before)+override)
+	at := time.Now()
+	waitsFor(t, "the override to clear the park", func() bool {
+		return state(t, eng, runID).Name() == "running"
+	})
+	// AC8: the clear lands within one heartbeat interval — five of this
+	// fixture's 100 ms poll ticks.
+	if d := time.Since(at); d > 5*pollInterval {
+		t.Errorf("the clear landed %s after the override card, want within one heartbeat interval", d)
+	}
+
+	// AC6: one resume row, the closed kind, at the reason's budget — the park's
+	// halt row stands as the run's only halt row and its budget window is
+	// unspent.
+	if n := resumedRows(t, eng, runID); n != 1 {
+		t.Errorf("run_resumed rows = %d, want exactly one", n)
+	}
+	if got := resumedReason(t, eng, runID); got != run.ReasonWorkflowHalt {
+		t.Errorf("resume reason = %q, want %q", got, run.ReasonWorkflowHalt)
+	}
+	st := state(t, eng, runID)
+	if st.Halt != nil {
+		t.Errorf("the clear left halt %+v on the state, want none", st.Halt)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 1 {
+		t.Errorf("run_halted rows = %d, want the park's one — the clear adds no halt row", n)
+	}
+	if n := len(st.Halts); n != 1 {
+		t.Fatalf("halt records = %d, want the park's one", n)
+	}
+	h := st.Halts[0]
+	if h.Reason != run.ReasonWorkflowHalt || h.Budget != haltBefore.Budget ||
+		h.Remaining != haltBefore.Remaining || !h.Resumed {
+		t.Errorf("the clear moved the halt record: %+v, want the park's %+v marked resumed",
+			h, haltBefore)
+	}
+	if got, want := h.Budget, run.RetryBudgets[run.ReasonWorkflowHalt]; got != want {
+		t.Errorf("halt retry_budget = %d, want %d — the budget map is unchanged", got, want)
+	}
+	if got := st.HaltPriorCount(run.ReasonWorkflowHalt); got != 0 {
+		t.Errorf("workflow_halt prior halts = %d after the clear, want 0 — the budget is unspent", got)
+	}
+	// AC2: the next tick reads against the resume row's fresh boundary. Card
+	// stamps are second-precise, so the boundary is compared to the resume row
+	// itself, never widened to a finer precision to make the proof pass.
+	if want := rowOfKind(t, eng, runID, journal.KindRunResumed).TS; st.AttemptTS != want {
+		t.Errorf("attempt boundary after the clear = %s, want the run_resumed row's %s (parked at %s)",
+			st.AttemptTS, want, boundaryBefore)
+	}
+
+	// AC8 / ruling Q5: the same session, the same attempt, no takeover.
+	if pid := spawnedPID(t, eng, runID); pid != pidBefore {
+		t.Errorf("runner pid after the clear = %d, want the parked session's %d", pid, pidBefore)
+	}
+	if got := probePID(pidBefore); got != processAlive {
+		t.Errorf("the host process reads %s, want %s — the clear keeps the session",
+			got, processAlive)
+	}
+	if n := countEffectRows(t, eng, runID, EffectStart); n != 2 {
+		t.Errorf("agent.start rows = %d, want the one pair — the clear spawns no second session", n)
+	}
+	if n := countEffectRows(t, eng, runID, EffectSession); n != 2 {
+		t.Errorf("agent.session rows = %d, want the one pair", n)
+	}
+	if n := countKeyRows(t, eng, runID, sessionKey); n != 1 {
+		t.Errorf("rows keyed %s = %d, want the one intent — the id is journaled once", sessionKey, n)
+	}
+	if e := effectByKey(t, eng, runID, sessionKey); e.Pending() ||
+		!strings.Contains(string(e.Outcome), `"session_id":"`+sessionID+`"`) {
+		t.Errorf("the session pair after the clear = %+v, want it closed carrying %q", e, sessionID)
+	}
+	if got := cap.SessionID(); got != sessionID {
+		t.Errorf("the capture's session id = %q, want %q — the run keeps its session", got, sessionID)
+	}
+	for kind, want := range map[journal.Kind]int{
+		journal.KindRunClaimed:   1,
+		journal.KindRunStarted:   1,
+		journal.KindLeaseAcquire: 0,
+	} {
+		if n := rowsByKind(t, eng, runID, kind); n != want {
+			t.Errorf("%s rows = %d, want %d — the clear takes no takeover", kind, n, want)
+		}
+	}
+	if st.LeaseTakeovers != 0 {
+		t.Errorf("lease takeovers = %d, want 0", st.LeaseTakeovers)
+	}
+	// The parked run's handover record carries through the clear: the loop's
+	// next tick, the stop verb, and the takeover door all read it.
+	rec, err := readPIDFile(runID)
+	if err != nil || rec.RunnerPID != pidBefore {
+		t.Errorf("the clear changed the handover record: %+v (err %v), want runner pid %d",
+			rec, err, pidBefore)
+	}
+	if _, err := os.Stat(pidPath(runID)); err != nil {
+		t.Errorf("the pidfile did not survive the clear: %v, want the run files present", err)
+	}
+	beats := rowsByKind(t, eng, runID, journal.KindHeartbeat)
+	waitsFor(t, "heartbeats past the clear", func() bool {
+		return rowsByKind(t, eng, runID, journal.KindHeartbeat) >= beats+2
+	})
+	if got := state(t, eng, runID).Name(); got != "running" {
+		t.Errorf("state past the clear's ticks = %s, want running", got)
+	}
+	if got := readCards(t, ticket); string(got) != string(append(before, []byte(override)...)) {
+		t.Error("the agent wrote to the ticket's decision-card ledger")
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("supervise err = %v, want context.Canceled", err)
+	}
+}
+
 // SPEC-044 CDT-731 D8: the card-halt leg keeps the run's host slot held. The
 // session it parks is still live, so a released slot would let the host admit
 // runs past its cap while parked sessions live — the queued sibling stays
@@ -2931,6 +3444,85 @@ func TestStopClosesAParkedRun(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the resident loop did not end on the close")
+	}
+}
+
+// SPEC-044 CDT-751 AC4: a genuine halt still parks, and the operator can still
+// close it, with the park's clear leg in the loop. Nothing answers the card, so
+// the resident loop's tick re-reads the standing halt every 100 ms and the run
+// stays parked across two heartbeats (ten poll ticks) with the slot held and no
+// resume row; the operator stop then lands halted:operator_halt, stops the
+// session, releases the slot, and ends the loop — CDT-731 AC7 and D8 unchanged.
+func TestStopClosesAParkedRunTheClearLegKeptTicking(t *testing.T) {
+	eng := newEngine(t)
+	t.Setenv("HOME", t.TempDir()) // no global layer: the shipped default stands
+	q := admissionQueue(t, eng)
+
+	a := nativeAgent()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	req := startReq("CLOSE-Q", "sh")
+	req.Host = admissionHost
+	req.Args = []string{"-c", "while :; do sleep 0.05; done"}
+	go func() { done <- a.Supervise(ctx, eng, req) }()
+	waitRunner(t, eng, "CLOSE-Q")
+
+	// The card parks the run: a halt at a named BC at or after the boundary
+	// with no later card in the ledger set.
+	ticket := "CDT-644" // startReq's ticket
+	before := writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, currentAttemptTS()))
+	waitsFor(t, "the parked halt", func() bool {
+		return state(t, eng, "CLOSE-Q").Name() == "halted:workflow_halt"
+	})
+
+	// The clear leg runs on every tick of the resident loop: two heartbeats of
+	// re-reads past the park, and the standing halt moves nothing.
+	beats := rowsByKind(t, eng, "CLOSE-Q", journal.KindHeartbeat)
+	waitsFor(t, "two heartbeats past the park", func() bool {
+		return rowsByKind(t, eng, "CLOSE-Q", journal.KindHeartbeat) >= beats+2
+	})
+	if got := state(t, eng, "CLOSE-Q").Name(); got != "halted:workflow_halt" {
+		t.Fatalf("state past the parked ticks = %s, want the park to stand", got)
+	}
+	if n := resumedRows(t, eng, "CLOSE-Q"); n != 0 {
+		t.Fatalf("run_resumed rows = %d, want none — no card answered the halt", n)
+	}
+	if got := slotStateOf(t, q, "CLOSE-Q"); got != queue.SlotHeld {
+		t.Fatalf("parked run's slot = %q, want held after the clear leg's ticks (D8)", got)
+	}
+	pid := spawnedPID(t, eng, "CLOSE-Q")
+	if got := probePID(pid); got != processAlive {
+		t.Fatalf("parked session reads %s, want alive before the close", got)
+	}
+
+	// The operator closes the parked run.
+	if err := a.Stop(context.Background(), eng, "CLOSE-Q", DefaultGrace); err != nil {
+		t.Fatalf("stop of the parked run: %v", err)
+	}
+	st := state(t, eng, "CLOSE-Q")
+	if st.Name() != "halted:operator_halt" {
+		t.Errorf("state after the close = %s, want halted:operator_halt", st.Name())
+	}
+	if n := rowsByKind(t, eng, "CLOSE-Q", journal.KindRunHalted); n != 2 {
+		t.Errorf("run_halted rows = %d, want the park and the close", n)
+	}
+	if got := slotStateOf(t, q, "CLOSE-Q"); got != queue.SlotReleased {
+		t.Errorf("parked run's slot after the close = %q, want released (D8)", got)
+	}
+	if got := probePID(pid); got != processDead {
+		t.Errorf("parked session after the close reads %s, want dead", got)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("the resident loop ended with %v, want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the resident loop did not end on the operator close")
+	}
+	if after := readCards(t, ticket); string(after) != string(before) {
+		t.Error("the agent wrote to the ticket's decision-card ledger")
 	}
 }
 
@@ -3305,7 +3897,10 @@ func TestTerminalHaltCardReading(t *testing.T) {
 			cardLine(t, ticket, "proceed", "null", 92)},
 			ticket, boundary, "BC7", true,
 			map[string][]string{"CDT-690-C3": {
-				cardLine(t, ticket+"-C3", "halt", "7", 70),
+				// CDT-751 AC5b: the own ledger wins an equal-ts tie, so this
+				// child halt is stamped past the own proceed — the case's
+				// subject is the pre-boundary skip, not the tie.
+				cardLineTS(t, ticket+"-C3", "halt", "7", 70, "2026-11-28T09:30:00Z"),
 				cardLineTS(t, ticket+"-C3", "proceed", "null", 91, "2026-11-28T07:00:00Z")}}},
 		{"a pre-boundary card in a child ledger halts nothing", []string{
 			cardLine(t, ticket, "proceed", "null", 92)},
@@ -3321,6 +3916,45 @@ func TestTerminalHaltCardReading(t *testing.T) {
 			cardLine(t, ticket, "halt", "7", 70)},
 			ticket, boundary, "BC7", true,
 			map[string][]string{"CDT-690-C3": {`not json` + "\n"}}},
+		// CDT-751 AC5: the equal-ts order is defined. Inside one file the
+		// append (line) order decides; across the set the order
+		// cardLedgerPaths returns decides — the children lexicographically,
+		// the ticket's own ledger last — so the last card read stands as
+		// the terminal one. Every card here carries the same second stamp.
+		{"equal ts in one file: the override appended after the halt wins", []string{
+			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28T09:00:00Z"),
+			cardLineTS(t, ticket, "proceed", "null", 91, "2026-11-28T09:00:00Z")},
+			ticket, boundary, "", false, nil},
+		{"equal ts in one file: the halt appended after the override wins", []string{
+			cardLineTS(t, ticket, "proceed", "null", 91, "2026-11-28T09:00:00Z"),
+			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28T09:00:00Z")},
+			ticket, boundary, "BC7", true, nil},
+		{"equal ts across files: the own ledger's override answers the child's halt", []string{
+			cardLineTS(t, ticket, "proceed", "null", 91, "2026-11-28T09:00:00Z")},
+			ticket, boundary, "", false,
+			map[string][]string{"CDT-690-C3": {
+				cardLineTS(t, ticket+"-C3", "halt", "7", 70, "2026-11-28T09:00:00Z")}}},
+		{"equal ts across files: the own ledger's halt answers the child's override", []string{
+			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28T09:00:00Z")},
+			ticket, boundary, "BC7", true,
+			map[string][]string{"CDT-690-C3": {
+				cardLineTS(t, ticket+"-C3", "proceed", "null", 91, "2026-11-28T09:00:00Z")}}},
+		{"equal ts across two child ledgers: the later name is read last", nil,
+			ticket, boundary, "", false,
+			map[string][]string{
+				"CDT-690-C3": {cardLineTS(t, ticket+"-C3", "halt", "7", 70, "2026-11-28T09:00:00Z")},
+				"CDT-690-C4": {cardLineTS(t, ticket+"-C4", "proceed", "null", 91, "2026-11-28T09:00:00Z")}}},
+		// AC5c: the CDT-719 fail-closed stamp rule outranks the set order.
+		{"a child card with an unparseable stamp beats a readable stamp in the own ledger", []string{
+			cardLineTS(t, ticket, "proceed", "null", 91, "2026-11-28T09:30:00Z")},
+			ticket, boundary, "BC7", true,
+			map[string][]string{"CDT-690-C3": {
+				cardLineTS(t, ticket+"-C3", "halt", "7", 70, "2026-11-28 07:00")}}},
+		{"an own card with an unparseable stamp beats a readable stamp in a child ledger", []string{
+			cardLineTS(t, ticket, "proceed", "null", 91, "2026-11-28 07:00")},
+			ticket, boundary, "", false,
+			map[string][]string{"CDT-690-C3": {
+				cardLineTS(t, ticket+"-C3", "halt", "7", 70, "2026-11-28T09:30:00Z")}}},
 		{"a halt card with a loose ts fails closed", []string{
 			cardLineTS(t, ticket, "halt", "7", 70, "2026-11-28 07:00")},
 			ticket, boundary, "BC7", true, nil},
@@ -3405,15 +4039,65 @@ func TestTerminalHaltCardReading(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []string{
-			filepath.Join(dir, ticket+".jsonl"),
 			filepath.Join(dir, ticket+"-C3.jsonl"),
 			filepath.Join(dir, ticket+"-C4.jsonl"),
+			filepath.Join(dir, ticket+".jsonl"),
 		}
 		if !reflect.DeepEqual(paths, want) {
 			t.Errorf("cardLedgerPaths = %q, want %q", paths, want)
 		}
 		if _, err := cardLedgerPaths("../evil"); !errors.Is(err, ErrTicketID) {
 			t.Errorf("cardLedgerPaths for a ticket id that is not a file name = err %v, want ErrTicketID", err)
+		}
+	})
+
+	// CDT-751 AC5b: the set's order is pinned, not the directory read's
+	// incidental one — the children in lexicographic name order, the ticket's
+	// own ledger last, so the own ledger's card wins an equal-ts tie.
+	t.Run("the ledger set order is the children lexicographically then the own ledger", func(t *testing.T) {
+		eng := newEngine(t)
+		_ = eng
+		mroot, err := journal.MROOT()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(mroot, ".claude", "autopilot")
+		// Written newest-name first: the returned order is by name, not by
+		// write order. "C10" precedes "C9" lexicographically.
+		for _, child := range []string{"C9", "C10", "C2"} {
+			writeChildCards(t, ticket, child, cardLine(t, ticket+"-"+child, "proceed", "null", 91))
+		}
+		writeCards(t, ticket, cardLine(t, ticket, "proceed", "null", 91))
+		paths, err := cardLedgerPaths(ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{
+			filepath.Join(dir, ticket+"-C10.jsonl"),
+			filepath.Join(dir, ticket+"-C2.jsonl"),
+			filepath.Join(dir, ticket+"-C9.jsonl"),
+			filepath.Join(dir, ticket+".jsonl"),
+		}
+		if !reflect.DeepEqual(paths, want) {
+			t.Errorf("cardLedgerPaths = %q, want %q", paths, want)
+		}
+	})
+
+	// CDT-751 AC5b: with no ledger directory the set is the own ledger alone.
+	t.Run("an absent ledger directory leaves the set the own ledger alone", func(t *testing.T) {
+		eng := newEngine(t)
+		_ = eng
+		mroot, err := journal.MROOT()
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths, err := cardLedgerPaths(ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{filepath.Join(mroot, ".claude", "autopilot", ticket+".jsonl")}
+		if !reflect.DeepEqual(paths, want) {
+			t.Errorf("cardLedgerPaths = %q, want %q", paths, want)
 		}
 	})
 }

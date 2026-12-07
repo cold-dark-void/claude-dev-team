@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1154,7 +1155,14 @@ func completionBanner(tail []string) (string, bool) {
 // supervision ends, with the error the supervision returns. The card halt is
 // the exception since SPEC-044 CDT-731: it parks the run and the supervision
 // stays resident, so the card leg answers done=false once the halt landed —
-// and done=true only when the halt was refused.
+// and done=true only when the halt was refused. From the parked state the
+// card leg re-reads the terminal card every tick (SPEC-044 CDT-751 AC2): a
+// halt still standing keeps the park (AC4), and a halt a later card
+// superseded resumes the run and answers done=false — the next tick reads
+// against the resume row's fresh boundary. The clear never completes the run
+// in the same tick: the banner leg stays a running-state leg, so a banner
+// the capture holds from the parked stretch is read against the fresh
+// boundary like any other end signal.
 //
 // A steerable host does not exit after its turn — Grok idles in ACP stdio mode
 // and omp in RPC mode — so runnerExit never fires for a run that finished.
@@ -1163,9 +1171,9 @@ func completionBanner(tail []string) (string, bool) {
 //
 // The guard is runnerExit's guard set. The run must stand running: a stop in
 // flight is the stop verb's close, a terminal run is closed, and a named halt
-// is the close the halt already made — which is what makes AC3 free: a banner
-// that arrives after a halt never completes the run, and run_completed is not
-// even a legal event from a halt. Nothing here runs on a claimed run.
+// is the close the halt already made — except the park (CDT-731), whose
+// supervision stays resident: the parked run's card read is the leg's third
+// signal. Nothing here runs on a claimed run.
 func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	runID string, proc Process, ad *admission) (bool, error) {
 	st, err := m.State(ctx)
@@ -1174,7 +1182,31 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		// reads the state again, the way the progress reading does.
 		return false, nil
 	}
-	if st.IsTerminal() || st.Status != journal.StatusRunning || pendingEffect(st, EffectStop) {
+	if st.IsTerminal() || pendingEffect(st, EffectStop) {
+		return false, nil
+	}
+	if st.IsParkedWorkflow() {
+		// The park's clear leg (SPEC-044 CDT-751 AC2): the parked run's
+		// terminal card is re-read every tick from the state that parks —
+		// heartbeats and progress never un-park, only this read moves the
+		// state. A halt still standing is the park keeping its question
+		// (AC4): no second halt row lands behind the re-read. A superseded
+		// halt resumes the run (one run_resumed row, budget 0, reason
+		// workflow_halt — CDT-731 AC3's closed vocabulary), and the host
+		// session, its run files, and the held slot carry through.
+		if _, ok := terminalHaltCard(st.Ticket, st.AttemptTS); ok {
+			return false, nil
+		}
+		if err := m.Resume(ctx, a.owner(), token); err != nil {
+			// A refusal says the state moved under this supervisor — the
+			// operator stop closed the run or the lease moved. Nothing is
+			// forced and nothing is retried here: the next tick's guards
+			// read the state and act on what stands.
+			return false, nil
+		}
+		return false, nil
+	}
+	if st.Status != journal.StatusRunning {
 		return false, nil
 	}
 	// The halt card is read first, so a run whose session both halted and
@@ -1309,32 +1341,43 @@ func cardPath(ticket string) (string, error) {
 // writes beside it — the <ticket>-*.jsonl prefix shape, the
 // CDT-716-C3.jsonl-under-CDT-716 shape. The set never widens past the prefix,
 // so a neighbouring ticket's ledger — CDT-714 beside CDT-716, whose BC6 card
-// the CDT-716-r3 boundary would have read as its own — is never in it. The
-// path set is ordered, so the merge of the cards is deterministic.
+// the CDT-716-r3 boundary would have read as its own — is never in it.
+//
+// The order is pinned (SPEC-044 CDT-751 AC5b), not the directory read's
+// incidental one: the child ledgers in lexicographic name order, the ticket's
+// own ledger last. newerCard's rule — the last card read wins an equal-ts tie —
+// then resolves a cross-file tie in favour of the ticket's own file, the
+// driver's verdict that answers the child. In-file ties keep append order.
 func cardLedgerPaths(ticket string) ([]string, error) {
 	own, err := cardPath(ticket)
 	if err != nil {
 		return nil, err
 	}
-	paths := []string{own}
 	mroot, err := journal.MROOT()
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(filepath.Join(mroot, autopilotRelPath))
+	dir := filepath.Join(mroot, autopilotRelPath)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		// No ledger directory: the own ledger is absent with it, and an
 		// absent ledger is no verdict.
-		return paths, nil
+		return []string{own}, nil
 	}
 	prefix := ticket + "-"
+	var children []string
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".jsonl") {
-			paths = append(paths, filepath.Join(mroot, autopilotRelPath, name))
+			children = append(children, name)
 		}
 	}
-	return paths, nil
+	sort.Strings(children)
+	paths := make([]string, 0, len(children)+1)
+	for _, name := range children {
+		paths = append(paths, filepath.Join(dir, name))
+	}
+	return append(paths, own), nil
 }
 
 // autopilotCard is the part of a decision-card this reading takes: the
@@ -1426,9 +1469,9 @@ func terminalHaltCard(ticket, boundary string) (terminalHalt, bool) {
 // stamp the writer failed to imprint cannot be shown to precede the boundary
 // or another card, so it wins over any readable stamp — the CDT-719 fail-closed
 // rule. Two readable stamps order by time; equal stamps order by the scan's
-// read order — append order inside one ledger, the directory's filename order
-// across the ledger set (cardLedgerPaths reads os.ReadDir's order) — so the
-// last card read stands as the verdict.
+// read order — append order inside one ledger, the pinned set order across
+// the ledger set (cardLedgerPaths returns the children lexicographically and
+// the ticket's own ledger last) — so the last card read stands as the verdict.
 func newerCard(a, b *autopilotCard) *autopilotCard {
 	if a == nil {
 		return b

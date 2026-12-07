@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -123,9 +124,42 @@ func (n Native) CapturedSessionTail() []string {
 	return src.SessionTail()
 }
 
+// capEnvKeys are the two budget-cap names the run-scoped environment channel
+// owns. hostadapter's proven-name table (hostadapter.EnvCapWallclock and
+// EnvCapIteration) is the source of truth; these literals mirror it because
+// hostadapter imports this package and this one cannot import it back.
+var capEnvKeys = [...]string{"AUTOPILOT_WALLCLOCK_CAP=", "AUTOPILOT_ITERATION_CAP="}
+
+// childEnv builds one child environment: the inherited base, minus the
+// budget-cap keys, plus that run's own entries. The cap channel is per run and
+// the adapter's proven-name table owns it, so an inherited cap is a leak, not
+// a default (SPEC-046 AC3): SPEC-033 exports the caps in the orchestrator's own
+// environment, and a parent's cap must not stamp a run that asked for none.
+// Every other inherited entry stays — logins, PATH, and credentials are
+// legitimately the child's (credentials.md § AC-9 native rows).
+func childEnv(base, extra []string) []string {
+	env := make([]string, 0, len(base)+len(extra))
+	for _, e := range base {
+		if !isCapEnvKey(e) {
+			env = append(env, e)
+		}
+	}
+	return append(env, extra...)
+}
+
+func isCapEnvKey(entry string) bool {
+	for _, k := range capEnvKeys {
+		if strings.HasPrefix(entry, k) {
+			return true
+		}
+	}
+	return false
+}
+
 // Start spawns spec.Command as a child process of this agent. The child
 // inherits the agent's environment — its logins, its PATH, its credential
-// files (docs/internal/control-plane/credentials.md § AC-9 native rows).
+// files (docs/internal/control-plane/credentials.md § AC-9 native rows) —
+// except the two budget-cap keys, which only this run's spec.Env entries set.
 //
 // The child's output goes through pipes this runner drains itself, not
 // through exec's copier: a grandchild that outlives its parent holds the
@@ -137,9 +171,10 @@ func (n Native) Start(spec Spec) (Process, error) {
 	}
 	cmd := exec.Command(spec.Command, spec.Args...)
 	cmd.Dir = spec.Dir
-	if len(spec.Env) > 0 {
-		cmd.Env = append(os.Environ(), spec.Env...)
-	}
+	// The base is the agent's own environment on every spawn, so an empty
+	// spec.Env still inherits it — minus the cap keys, which a run with no
+	// caps must not pick up from a parent that exported them.
+	cmd.Env = childEnv(os.Environ(), spec.Env)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("agent: stdin pipe: %w", err)

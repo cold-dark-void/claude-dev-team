@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -107,5 +108,24 @@ func TestNativeRunnerRefusesEmptyCommand(t *testing.T) {
 	var n Native
 	if _, err := n.Start(Spec{}); err == nil {
 		t.Fatal("start of an empty spec was accepted")
+	}
+}
+
+// AC3 (SPEC-046): the budget-cap channel is per run, never process-wide. A
+// parent that exported the caps — SPEC-033 exports them in the orchestrator's
+// own environment — must not stamp a run that asked for none, while every
+// other inherited entry keeps riding.
+func TestChildEnvDropsInheritedCapKeysOnly(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin",
+		"AUTOPILOT_WALLCLOCK_CAP=86400",
+		"AUTOPILOT_ITERATION_CAP=99",
+		"OPENAI_API_KEY=keep-me",
+	}
+	got := childEnv(base, []string{"AUTOPILOT_WALLCLOCK_CAP=7200"})
+
+	want := []string{"PATH=/usr/bin", "OPENAI_API_KEY=keep-me", "AUTOPILOT_WALLCLOCK_CAP=7200"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("child env = %q, want %q", got, want)
 	}
 }

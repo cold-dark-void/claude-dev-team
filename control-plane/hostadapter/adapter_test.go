@@ -179,6 +179,9 @@ func TestCapsReachTheRunnerEnvironmentPerRun(t *testing.T) {
 
 		bareFile := filepath.Join(dir, "bare.txt")
 		t.Setenv("CDT677_TEST_ENV_OUT", bareFile)
+		// The ambient leak SPEC-033 creates: the orchestrator's own
+		// environment carries a cap, and this run asked for none.
+		t.Setenv("AUTOPILOT_WALLCLOCK_CAP", "86400")
 		_, err = a.Start(context.Background(), eng, StartRequest{
 			RunID: "run-bare", Host: HostOmp, Ticket: "CDT-677",
 			Workflow: "orchestrate", Model: "sonnet",
