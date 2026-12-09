@@ -92,12 +92,61 @@ func TestAppendSuccess(t *testing.T) {
 // A missing payload is the empty object, not a usage error.
 func TestAppendDefaultPayload(t *testing.T) {
 	c := newCLI(t)
-	if code := c.call("append", "--run-id", "R", "--kind", "heartbeat"); code != exitOK {
+	if code := c.call("append", "--run-id", "R", "--kind", "run_claimed",
+		"--payload", `{"owner":"runner-a","token":1,"ticket":"R"}`); code != exitOK {
+		t.Fatalf("claim append exit = %d; stderr %s", code, c.stderr.String())
+	}
+	if code := c.call("append", "--run-id", "R", "--kind", "run_started",
+		"--payload", `{"stall_limit_s":108}`); code != exitOK {
+		t.Fatalf("start append exit = %d; stderr %s", code, c.stderr.String())
+	}
+	if code := c.call("append", "--run-id", "R", "--kind", "run_completed"); code != exitOK {
 		t.Fatalf("exit = %d, want 0; stderr %s", code, c.stderr.String())
 	}
 	list := c.events("R")
-	if string(list[0].Payload) != "{}" {
-		t.Fatalf("payload = %s, want {}", list[0].Payload)
+	if string(list[2].Payload) != "{}" {
+		t.Fatalf("payload = %s, want {}", list[2].Payload)
+	}
+}
+
+// QA CDT-763-C3 F1: the append path enforces the state machine's rules. A
+// side effect from a run that has not claimed writes nothing and exits 1 —
+// the row that replay would refuse is never written, so the append-only
+// journal never gains a row it cannot replay.
+func TestAppendSideEffectBeforeClaimIsRefused(t *testing.T) {
+	c := newCLI(t)
+	payload := `{"effect":"ticket.title","intent":{"title":"Run records carry the ticket title"}}`
+	code := c.call("append", "--run-id", "R", "--kind", "side_effect",
+		"--payload", payload, "--idempotency-key", "ticket.title:R")
+	if code != exitFailure {
+		t.Fatalf("pre-claim append exit = %d, want 1; stderr %s", code, c.stderr.String())
+	}
+	if !strings.Contains(c.stderr.String(), "invalid transition") {
+		t.Fatalf("stderr = %q, want the transition refusal", c.stderr.String())
+	}
+	if c.stdout.Len() != 0 {
+		t.Fatalf("stdout = %q, want empty on a refused append", c.stdout.String())
+	}
+	if got := len(c.events("R")); got != 0 {
+		t.Fatalf("the refused append wrote %d rows", got)
+	}
+
+	// Post-claim the same append lands: the fence's first non-empty title
+	// wins against a run the router has claimed.
+	if code := c.call("append", "--run-id", "R", "--kind", "run_claimed",
+		"--payload", `{"owner":"runner-a","token":1,"ticket":"R"}`); code != exitOK {
+		t.Fatalf("claim append exit = %d; stderr %s", code, c.stderr.String())
+	}
+	if code := c.call("append", "--run-id", "R", "--kind", "run_started",
+		"--payload", `{"stall_limit_s":108}`); code != exitOK {
+		t.Fatalf("start append exit = %d; stderr %s", code, c.stderr.String())
+	}
+	if code := c.call("append", "--run-id", "R", "--kind", "side_effect",
+		"--payload", payload, "--idempotency-key", "ticket.title:R"); code != exitOK {
+		t.Fatalf("post-claim append exit = %d; stderr %s", code, c.stderr.String())
+	}
+	if got := len(c.events("R")); got != 3 {
+		t.Fatalf("events = %d, want claim + start + the title intent", got)
 	}
 }
 
@@ -105,6 +154,14 @@ func TestAppendDefaultPayload(t *testing.T) {
 // nothing and exits 1, because the effect behind the key already happened.
 func TestAppendDuplicateKeyExitsOne(t *testing.T) {
 	c := newCLI(t)
+	if code := c.call("append", "--run-id", "R", "--kind", "run_claimed",
+		"--payload", `{"owner":"runner-a","token":1,"ticket":"R"}`); code != exitOK {
+		t.Fatalf("claim append exit = %d; stderr %s", code, c.stderr.String())
+	}
+	if code := c.call("append", "--run-id", "R", "--kind", "run_started",
+		"--payload", `{"stall_limit_s":108}`); code != exitOK {
+		t.Fatalf("start append exit = %d; stderr %s", code, c.stderr.String())
+	}
 	payload := `{"effect":"push","intent":{"ref":"refs/heads/feat"}}`
 	if code := c.call("append", "--run-id", "R", "--kind", "side_effect",
 		"--payload", payload, "--idempotency-key", "R:push:1"); code != exitOK {
@@ -121,8 +178,8 @@ func TestAppendDuplicateKeyExitsOne(t *testing.T) {
 	if c.stdout.Len() != 0 {
 		t.Fatalf("stdout = %q, want empty on a refused append", c.stdout.String())
 	}
-	if got := len(c.events("R")); got != 1 {
-		t.Fatalf("events = %d, want 1: the replay wrote nothing", got)
+	if got := len(c.events("R")); got != 3 {
+		t.Fatalf("events = %d, want 3: the replay wrote nothing", got)
 	}
 }
 
@@ -193,6 +250,14 @@ func TestAppendUsageErrors(t *testing.T) {
 // A full card reference is three columns and nothing else (ADR 0001).
 func TestAppendCardReference(t *testing.T) {
 	c := newCLI(t)
+	if code := c.call("append", "--run-id", "R", "--kind", "run_claimed",
+		"--payload", `{"owner":"runner-a","token":1,"ticket":"R"}`); code != exitOK {
+		t.Fatalf("claim append exit = %d; stderr %s", code, c.stderr.String())
+	}
+	if code := c.call("append", "--run-id", "R", "--kind", "run_started",
+		"--payload", `{"stall_limit_s":108}`); code != exitOK {
+		t.Fatalf("start append exit = %d; stderr %s", code, c.stderr.String())
+	}
 	code := c.call("append", "--run-id", "R", "--kind", "run_completed", "--payload", `{}`,
 		"--card-path", "/m/.claude/autopilot/R.jsonl",
 		"--card-ts", "2026-11-16T12:00:00Z", "--card-run-id", "R")
@@ -200,11 +265,11 @@ func TestAppendCardReference(t *testing.T) {
 		t.Fatalf("exit = %d, want 0; stderr %s", code, c.stderr.String())
 	}
 	list := c.events("R")
-	if list[0].Card == nil {
+	if list[2].Card == nil {
 		t.Fatal("the card reference was not recorded")
 	}
-	if list[0].Card.Path != "/m/.claude/autopilot/R.jsonl" || list[0].Card.TS != "2026-11-16T12:00:00Z" {
-		t.Fatalf("card = %+v", list[0].Card)
+	if list[2].Card.Path != "/m/.claude/autopilot/R.jsonl" || list[2].Card.TS != "2026-11-16T12:00:00Z" {
+		t.Fatalf("card = %+v", list[2].Card)
 	}
 }
 
@@ -286,7 +351,8 @@ func TestReadStateAndEvents(t *testing.T) {
 func TestReadUsageAndFailures(t *testing.T) {
 	t.Run("unknown run exits 1 on stderr", func(t *testing.T) {
 		c := newCLI(t)
-		if code := c.call("append", "--run-id", "R", "--kind", "heartbeat"); code != exitOK {
+		if code := c.call("append", "--run-id", "R", "--kind", "run_claimed",
+			"--payload", `{"owner":"runner-a","token":1,"ticket":"R"}`); code != exitOK {
 			t.Fatalf("append exit = %d", code)
 		}
 		if code := c.call("read", "--run-id", "OTHER", "--state"); code != exitFailure {
@@ -324,23 +390,25 @@ func TestReadUsageAndFailures(t *testing.T) {
 		}
 	})
 
-	t.Run("a journal that cannot be replayed exits 1", func(t *testing.T) {
+	t.Run("a row replay would refuse is refused at append", func(t *testing.T) {
 		c := newCLI(t)
-		// A heartbeat with no claim: appendable, not replayable.
+		// QA CDT-763-C3 F1: the append path carries the state machine's
+		// rules, so a journal the replay refuses cannot be written through
+		// this CLI at all — the poison row never lands.
 		if code := c.call("append", "--run-id", "R", "--kind", "heartbeat",
-			"--payload", `{"owner":"x","token":3}`); code != exitOK {
-			t.Fatalf("append exit = %d, want 0: the append path is the journal, "+
-				"legality is the state machine's; stderr %s", code, c.stderr.String())
+			"--payload", `{"owner":"x","token":3}`); code != exitFailure {
+			t.Fatalf("append exit = %d, want 1: the row is illegal from new; stderr %s",
+				code, c.stderr.String())
 		}
-		if code := c.call("read", "--run-id", "R", "--state"); code != exitFailure {
-			t.Fatalf("exit = %d, want 1; stderr %s", code, c.stderr.String())
+		if !strings.Contains(c.stderr.String(), "invalid transition") {
+			t.Fatalf("stderr = %q, want the transition refusal", c.stderr.String())
 		}
-		if !strings.Contains(c.stderr.String(), "replay") {
-			t.Fatalf("stderr = %q, want the replay failure", c.stderr.String())
+		// Nothing was written: the read finds no rows for the run.
+		if code := c.call("read", "--run-id", "R", "--events"); code != exitFailure {
+			t.Fatalf("read --events exit = %d, want 1 on an empty journal", code)
 		}
-		// The rows are still readable.
-		if code := c.call("read", "--run-id", "R", "--events"); code != exitOK {
-			t.Fatalf("read --events exit = %d, want 0", code)
+		if !strings.Contains(c.stderr.String(), "no events for run") {
+			t.Fatalf("stderr = %q, want the no-events line", c.stderr.String())
 		}
 	})
 }
@@ -389,7 +457,8 @@ func TestEnvJournalPath(t *testing.T) {
 	t.Setenv(journal.EnvMROOT, dir)
 
 	c := &cli{t: t, db: db}
-	if code := c.callRaw("append", "--run-id", "R", "--kind", "heartbeat"); code != exitOK {
+	if code := c.callRaw("append", "--run-id", "R", "--kind", "run_claimed",
+		"--payload", `{"owner":"runner-a","token":1,"ticket":"R"}`); code != exitOK {
 		t.Fatalf("append exit = %d, want 0; stderr %s", code, c.stderr.String())
 	}
 	if _, err := os.Stat(db); err != nil {
@@ -398,7 +467,7 @@ func TestEnvJournalPath(t *testing.T) {
 	if code := c.callRaw("read", "--run-id", "R", "--events"); code != exitOK {
 		t.Fatalf("read exit = %d, want 0; stderr %s", code, c.stderr.String())
 	}
-	if !strings.Contains(c.stdout.String(), `"kind":"heartbeat"`) {
+	if !strings.Contains(c.stdout.String(), `"kind":"run_claimed"`) {
 		t.Fatalf("stdout = %s", c.stdout.String())
 	}
 }

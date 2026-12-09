@@ -232,3 +232,23 @@ jobs:
             -e GOCACHE=/tmp/gocache -e GOMODCACHE=/tmp/gomodcache \
             -e GOFLAGS=-buildvcs=false -e DEVTEAM_RUNNER="$DEVTEAM_RUNNER" \
             "$IMAGE" sh -c 'apt-get update -qq && apt-get install -y -qq jq && go build ./... && go vet ./... && go test ./...'
+
+  # CDT-763-C12 (ruling R4): the conformance lane runs in CI. The lane builds
+  # the pinned chief-conformance:cdt-714 image in-job from the committed
+  # Dockerfile — the base digest and the chromium version gate stay verbatim
+  # (SPEC-048 M4) — then runs the surviving lane against the committed tree.
+  # CDT-763-F2 (operator ruling point 5, T9): the canvas census checker
+  # (check.sh) is REMOVED from the gate — retargeting it to chief-linear is a
+  # full re-implementation, recorded in the acceptance doc. The geometry lane
+  # (reference-free rail health) stays.
+  chief-conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build chief-conformance:cdt-714 and run the conformance lanes
+        run: |
+          set -euo pipefail
+          docker build -t chief-conformance:cdt-714 \
+            control-plane/cmd/chiefd/web/conformance
+          bash control-plane/cmd/chiefd/web/conformance/check-geometry.sh

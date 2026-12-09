@@ -341,6 +341,13 @@ func (s *State) applyProgress(ev Event) error {
 // the slot until the close. The row moves no state.
 const EffectSlotRelease = "slot.release"
 
+// EffectTicketTitle is the run record's ticket title (CDT-763-C3): the
+// workflow's Step 1 journals the store H1 as an intent row keyed
+// "ticket.title:<run>" and closes it with an outcome row that names nothing
+// but its intent seq. The rows move no state — the chief's detail fold reads
+// the title from them.
+const EffectTicketTitle = "ticket.title"
+
 // applySideEffect folds one side-effect row in (AC3): the intent records the
 // effect before it is performed, the outcome closes it.
 func (s *State) applySideEffect(ev Event) error {
@@ -373,6 +380,15 @@ func (s *State) applySideEffect(ev Event) error {
 		})
 		s.touch(ev)
 		return nil
+	}
+
+	if s.Status == StatusNew && p.IntentSeq == 0 {
+		// QA CDT-763-C3 F1: a side effect recorded before the run's claim
+		// leaves the journal permanently unreplayable — the append-only rule
+		// forbids repairing the row, and every read of the run fails with it.
+		// The replay check refuses the row at append instead, so the poison
+		// row is never written and the run stays readable.
+		return fmt.Errorf("%w: side_effect from new", ErrTransition)
 	}
 
 	// Outcome row: it closes the intent at IntentSeq.

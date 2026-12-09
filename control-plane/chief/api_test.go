@@ -122,6 +122,7 @@ func TestAPIQueueAnswersFromTheLedger(t *testing.T) {
 // so it never claims a release it is not. The verb rides the one interface and
 // writes nothing.
 func TestAPIVersionNamesTheServedBuild(t *testing.T) {
+	began := time.Now()
 	eng := newEngine(t)
 	seams := func() []Option {
 		return []Option{WithTickets(&fakeTickets{}), WithModelMap(&fakeModels{}),
@@ -132,8 +133,9 @@ func TestAPIVersionNamesTheServedBuild(t *testing.T) {
 	usrv := httptest.NewServer(unstamped.Handler())
 	t.Cleanup(usrv.Close)
 	var doc struct {
-		Version string `json:"version"`
-		Commit  string `json:"commit"`
+		Version       string `json:"version"`
+		Commit        string `json:"commit"`
+		StartedUnixMS int64  `json:"started_unix_ms"`
 	}
 	if err := json.Unmarshal(get(t, usrv, "/v1/version"), &doc); err != nil {
 		t.Fatal(err)
@@ -152,6 +154,13 @@ func TestAPIVersionNamesTheServedBuild(t *testing.T) {
 	}
 	if doc.Version != "0.4.0" || doc.Commit != "deadbeef" {
 		t.Errorf("/v1/version = %+v, want the stamped version and commit", doc)
+	}
+
+	// started_unix_ms is the uptime's one honest source (CDT-763-C8 AC1,
+	// ruling H2): the moment this Chief was built, in whole milliseconds.
+	if built := time.Now().UnixMilli(); doc.StartedUnixMS < began.UnixMilli() || doc.StartedUnixMS > built {
+		t.Errorf("/v1/version started_unix_ms = %d, want a build time inside [%d, %d]",
+			doc.StartedUnixMS, began.UnixMilli(), built)
 	}
 
 	// An empty stamped version is the unstamped build: the answer is "dev",

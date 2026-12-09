@@ -143,6 +143,16 @@ func (a *Adapter) Start(ctx context.Context, eng *journal.Engine,
 	if err != nil {
 		return nil, err
 	}
+	// CDT-763-C3: the run carries its own id in its environment, so the
+	// workflow's write point journals its title against the run it belongs
+	// to. The entry rides the same fail-closed channel as the caps — the
+	// gate refuses before the node agent sees the start and before any
+	// journal row is written.
+	runEnv, err := runEnvEntry(EnvRunID, req.RunID)
+	if err != nil {
+		return nil, err
+	}
+	sp.Env = append(sp.Env, runEnv)
 	// CDT-665 AC1/AC5: the renderer travels with the spawn on the host's
 	// spec, so a takeover re-spawn with no premise text of its own can still
 	// perform the run's pending premise row. A start that carries a premise
@@ -473,28 +483,31 @@ type agentLaunch struct {
 // SPEC-046 CDT-677 M5 — the run-scoped non-credential environment channel
 // ---------------------------------------------------------------------------
 
-// The budget-cap environment names, written exactly as the plugin names them:
-// the autopilot engine reads both from the session environment
-// (skills/autopilot/budget-check.sh). The channel adds no plugin flag and
-// changes no name (SPEC-033 N12/N14, SPEC-046 M6).
+// The run-scoped environment names, written exactly as the plugin names them:
+// the autopilot engine reads both caps from the session environment
+// (skills/autopilot/budget-check.sh), and the run's write point reads its own
+// id from the session environment (CDT-763-C3, the ticket.title journal
+// append). The channel adds no plugin flag and changes no name
+// (SPEC-033 N12/N14, SPEC-046 M6).
 const (
 	EnvCapWallclock = "AUTOPILOT_WALLCLOCK_CAP"
 	EnvCapIteration = "AUTOPILOT_ITERATION_CAP"
+	EnvRunID        = "AUTOPILOT_RUN_ID"
 )
 
-// runEnvAllowlist is the channel's closed name set: exactly the two cap names.
-// A start that asks the channel for any other name refuses fail-closed — the
-// same shape as the B7 credential gate, and the reason the caps never reach a
-// runner environment through a guessed name.
-var runEnvAllowlist = []string{EnvCapWallclock, EnvCapIteration}
+// runEnvAllowlist is the channel's closed name set: the two cap names and the
+// run's own id. A start that asks the channel for any other name refuses
+// fail-closed — the same shape as the B7 credential gate, and the reason the
+// run environment never carries a name through a guess.
+var runEnvAllowlist = []string{EnvCapWallclock, EnvCapIteration, EnvRunID}
 
 // The channel's typed refusals. They live with the channel; the package's
 // other refusals are in errors.go.
 var (
 	// ErrRunEnvNameNotAllowed is the SPEC-046 M5 fail-closed rule: a name
-	// outside the two-name allowlist never enters the run environment. The
-	// caps are not credentials, so this gate is separate from
-	// ErrCredentialNameUnproven and the B7 table.
+	// outside the closed run-env allowlist never enters the run environment.
+	// The caps and the run id are not credentials, so this gate is separate
+	// from ErrCredentialNameUnproven and the B7 table.
 	ErrRunEnvNameNotAllowed = errors.New("hostadapter: environment name is not on the run-scoped allowlist")
 
 	// ErrRunCapsInvalid refuses a cap that is set to a non-positive value

@@ -110,7 +110,7 @@ func TestTheUIRidesTheAPISPort(t *testing.T) {
 		t.Fatalf("GET / = %d %s, want the page", res.StatusCode, res.Header.Get("Content-Type"))
 	}
 	page := readAll(t, res)
-	for _, marker := range []string{"Run board", "Chief chat", "Lifecycle"} {
+	for _, marker := range []string{"Run board", "Chief chat", "Session tail"} {
 		if !strings.Contains(page, marker) {
 			t.Errorf("the page lacks the %q section", marker)
 		}

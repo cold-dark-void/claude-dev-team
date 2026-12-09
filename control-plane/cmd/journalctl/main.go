@@ -41,6 +41,9 @@ Usage:
 
 Commands:
   append  Appends one event. Prints "ok SEQ" on stdout and nothing else.
+          The event must be legal for the state the run's rows build: a row
+          the replay would refuse — a side effect from a run that has not
+          claimed — writes nothing and exits 1.
           An idempotency key that is already recorded writes nothing and exits 1:
           the effect behind that key already happened (do not repeat it).
   read    --state prints the replayed run state as one JSON object on stdout.
@@ -151,7 +154,12 @@ func appendCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	defer func() { _ = eng.Close() }()
 
-	seq, created, err := eng.AppendIdempotent(context.Background(), ev)
+	// AppendChecked, not AppendIdempotent: the state machine's rules are the
+	// append path's rules (QA CDT-763-C3 F1). A row that replay would refuse
+	// — a side effect from a run that has not claimed — is refused here, so
+	// the append-only journal never gains a row it cannot replay and a
+	// poisoned read can never be created through this CLI.
+	seq, created, err := eng.AppendChecked(context.Background(), ev)
 	if err != nil {
 		fmt.Fprintf(stderr, "journalctl append: %v\n", err)
 		// The journal's own validator refused the row: a bad argument, not a

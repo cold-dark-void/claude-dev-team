@@ -64,14 +64,14 @@ class Component extends DCLogic {
     const T = { run: ['#EDE9FE', '#C4B5FD', '#3F27A8'], halt: ['#FEF0C7', '#F7C66B', '#7A4A06'], stop: ['#FEE4E2', '#F4A49C', '#912018'], ok: ['#DCFAE6', '#8CD9A8', '#085D3A'], q: ['#F2F4F7', '#D0D5DD', '#475467'] };
     const lane = (ticket, host, wf, left, width, k, label) => ({ ticket, host, wf, left, width, label, bg: T[k][0], bd: T[k][1], fg: T[k][2] });
     return {
-      hours: ['19:49', '19:59', '20:09', '20:19', '20:28', '20:38'],
+      hours: ['15:00', '16:00', '17:00', '18:00', '19:00', '20:00'],
       lanes: [
-        lane('CDT-672', 'claude', 'orchestrate', '26.5811%', '73.4189%', 'run', 'running · TL review'),
-        lane('CDT-671', 'omp', 'orchestrate', '0%', '94.1846%', 'halt', 'halted · stalled'),
-        lane('CDT-600', 'grok', 'debug', '9.86189%', '45.0691%', 'stop', 'halted · operator'),
-        lane('CDT-670', 'claude', 'orchestrate', '73.1039%', '1.5%', 'q', 'queued'),
-        lane('CDT-673', 'grok', 'orchestrate', '47.6617%', '26.1691%', 'ok', 'shipped'),
-        lane('devteam-setup-probe', 'native', 'probe', '94.1846%', '2.90768%', 'run', 'completed')
+        lane('devteam-setup-probe', 'native', 'probe', '2%', '4%', 'ok', 'completed'),
+        lane('CDT-673', 'grok', 'orchestrate', '10%', '18%', 'ok', 'shipped'),
+        lane('CDT-600', 'grok', 'debug', '30%', '22%', 'stop', 'halted · operator'),
+        lane('CDT-671', 'omp', 'orchestrate', '40%', '34%', 'halt', 'halted · stalled'),
+        lane('CDT-672', 'claude', 'orchestrate', '55%', '45%', 'run', 'running · TL review'),
+        lane('CDT-670', 'claude', 'orchestrate', '88%', '12%', 'q', 'queued')
       ],
       steps: [
         { name: 'Scope', c: '#7C5CF0', t: '#1D1A2B' }, { name: 'Plan', c: '#7C5CF0', t: '#1D1A2B' },

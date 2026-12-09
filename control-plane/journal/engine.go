@@ -245,6 +245,9 @@ func (t *Tx) Events(ctx context.Context, runID string) ([]Event, error) {
 // the same IMMEDIATE transaction, so an illegal transition is refused before
 // the insert and the transaction writes nothing.
 //
+// A key that is already recorded is the replay case, not an error: the
+// effect behind it happened (AC3). Find the row; write nothing.
+//
 // Replay is the state machine: this is the one place transition legality is
 // checked, so the append path and the recovery path cannot disagree (AC1).
 func (t *Tx) AppendChecked(ctx context.Context, ev Event) (int64, bool, error) {

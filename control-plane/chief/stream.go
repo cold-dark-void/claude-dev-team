@@ -852,7 +852,7 @@ func (c *Chief) apiRunOutputStream(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		host, _ := detailFold(rows)
+		host, _, _ := detailFold(rows)
 		sessionID := sessionIDFromEvents(rows)
 		path, _ := transcriptLocate(host, sessionID)
 

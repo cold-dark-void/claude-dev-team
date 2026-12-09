@@ -107,6 +107,12 @@ type Chief struct {
 	// CLAUDE_SESSION_ID, then the newest transcript).
 	SID string
 
+	// hostname is the node this chiefd runs on, read once at construction
+	// (os.Hostname): GET /v1/version serves it and the rail's foot words it
+	// (CDT-763-F2 ruling T5.7, the started_unix_ms precedent — the process
+	// the page talks to, never a name the page guesses).
+	hostname string
+
 	// version and commit are the build identity this Chief serves: the
 	// control-plane/VERSION and short commit the binary was built from,
 	// stamped in at build time (SPEC-043 CDT-678 AC1). An unstamped binary
@@ -114,6 +120,12 @@ type Chief struct {
 	// it is not.
 	version string
 	commit  string
+
+	// started is the moment this Chief was built. GET /v1/version serves it
+	// as started_unix_ms so the Console's status bar can print an honest
+	// uptime (CDT-763-C8 ruling H2) — the process the page is talking to,
+	// never a clock the page guesses.
+	started time.Time
 
 	// baseCtx is the context the supervision of a routed run lives under —
 	// the chiefd lifetime, never one HTTP request. Defaults to
@@ -326,6 +338,9 @@ func New(eng *journal.Engine, a *agent.Agent, opts ...Option) *Chief {
 // NewWithAdapter is New over a caller-built adapter — the seam tests drive
 // the node agent through.
 func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option) *Chief {
+	// The node name is the process's own host reading, taken once: an OS that
+	// refuses it leaves the field empty, and the foot prints no name (D3).
+	hostname, _ := os.Hostname()
 	c := &Chief{
 		eng:          eng,
 		Adapter:      ad,
@@ -333,6 +348,8 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 		Now:          time.Now,
 		StartWait:    DefaultStartWait,
 		version:      DefaultVersion,
+		started:      time.Now(),
+		hostname:     hostname,
 		baseCtx:      context.Background(),
 		mroot:        journal.MROOT,
 		runs:         map[string]*runRecord{},
@@ -1206,7 +1223,7 @@ func (c *Chief) hostFromJournal(ctx context.Context, runID string) (hostadapter.
 	if len(events) == 0 {
 		return "", fmt.Errorf("%w: %s", ErrUnknownRun, runID)
 	}
-	host, _ := detailFold(events)
+	host, _, _ := detailFold(events)
 	if host == "" {
 		return "", fmt.Errorf("%w: %s names no known host command in its start record; pass host on the correction",
 			ErrNotSteerable, runID)
@@ -1249,6 +1266,16 @@ type RunStatus struct {
 	// <host>". It is set only when the strongest slot state is waiting:
 	// an admitted (held) run carries no host marker.
 	SlotHost string `json:"slot_host,omitempty"`
+	// Host is the matrix host the run rides (CDT-763-C4): the board's
+	// Host column, read off the newest agent.start intent's command
+	// (chief.hostByCommand, detail.detailFold). A run that waits for a
+	// spawn slot keeps the host its refused grant named. Empty when the
+	// journal names no start the rule recognizes.
+	Host string `json:"host,omitempty"`
+	// Title is the ticket title the run's journal names (CDT-763-C4):
+	// the store H1 the ticket.title rows carry. Empty when the journal
+	// names none — the board's fallback reading covers the gap.
+	Title string `json:"title,omitempty"`
 	// Phase is the run's current phase (the board's AC): the lifecycle
 	// vertex the run's latest C3 phase event names. Empty when the spool
 	// carries no phase event for the run — the fold fails closed, and the
@@ -1375,6 +1402,27 @@ func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot) (R
 		Phase:         c.currentPhase(ctx, runID),
 		QueuePosition: queuePosition(slots, runID),
 		RunnerType:    c.runnerType(),
+	}
+	// The board row carries the host and the title (CDT-763-C4): the same
+	// fold the detail page reads (detail.detailFold) — the newest start
+	// record's command names the host, the ticket.title rows name the
+	// title. A run that waits for a spawn slot has no start row yet, so
+	// the refused grant's host stands in.
+	host, _, title := detailFold(events)
+	rs.Host, rs.Title = string(host), title
+	if rs.Host == "" && slot == queue.SlotWaiting {
+		rs.Host = slotHost
+	}
+	if rs.Host == "" {
+		// The journal names no host command (a native runner's seam spawns
+		// no host CLI): the chief's own record of the routed start names
+		// the host — the same reading Correct resolves first (CDT-763-C4).
+		c.mu.Lock()
+		rec, ok := c.runs[runID]
+		c.mu.Unlock()
+		if ok && rec.Host != "" {
+			rs.Host = string(rec.Host)
+		}
 	}
 	if st.Halt != nil {
 		h := haltReport(runID, *st.Halt)

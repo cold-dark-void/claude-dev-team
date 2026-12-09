@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+<!-- CDT-763-F1 (ruling T2): the phone's true 390 px viewport. chromium clamps
+     --window-size at 500 px (measured: innerWidth 500, innerHeight 701), so a
+     390 measurement rides an iframe of exactly 390 px — the page inside the
+     frame reads innerWidth 390, and the geometry driver's phone rows emit
+     there. The frame's own channel (#conf-geometry) is copied into this page's
+     dump so one --dump-dom carries it. -->
+<body>
+<iframe id="f" src="index.html" width="390" height="844" scrolling="no" style="border:0"></iframe>
+<pre id="conf-geometry">pending</pre>
+<script>
+var f = document.getElementById("f");
+var tries = 0;
+function copy() {
+  tries += 1;
+  var text = "";
+  try {
+    var n = f.contentDocument.getElementById("conf-geometry");
+    if (n) text = n.textContent;
+  } catch (err) { text = ""; }
+  if (text && text !== "pending") {
+    document.getElementById("conf-geometry").textContent = text;
+    return;
+  }
+  if (tries < 400) setTimeout(copy, 25);
+}
+f.addEventListener("load", copy);
+</script>
+</body>
+</html>

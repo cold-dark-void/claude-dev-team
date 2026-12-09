@@ -643,8 +643,11 @@ func TestCredentialInjectionIsGatedByProvenNames(t *testing.T) {
 				t.Fatalf("start: %v", err)
 			}
 			env := f.lastStart().Env
-			if len(env) != 1 || env[0] != tc.wantEnv {
-				t.Errorf("env = %q, want [%q]", env, tc.wantEnv)
+			// The run id rides the same channel beside the credential
+			// (CDT-763-C3); the pinned credential entry is still first.
+			if len(env) != 2 || env[0] != tc.wantEnv ||
+				env[1] != EnvRunID+"=run-1" {
+				t.Errorf("env = %q, want [%q %q]", env, tc.wantEnv, EnvRunID+"=run-1")
 			}
 		})
 	}

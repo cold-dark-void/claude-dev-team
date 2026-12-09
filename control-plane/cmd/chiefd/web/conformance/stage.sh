@@ -9,6 +9,17 @@
 #                                       stub fetch/EventSource, the recorded
 #                                       journal fixture, the driver
 #   stage.sh ref <Screen> [dest-dir]    the reference page + the driver
+#   stage.sh render <Screen> [dest-dir] the live view for the acceptance
+#                                       renders (T23): the fixture and the
+#                                       stubs, render-boot.js for the theme
+#                                       and the open action, no driver.
+#                                       Phone ships frame-phone.html too, the
+#                                       390 px frame the phone shots shoot
+#                                       (P2-1)
+#                                       A desktop shot then runs through
+#                                       crop-shot.sh (CDT-763-F5): the shipped
+#                                       PNG is the page's own 1280x820 rows,
+#                                       not the 1280x963 capture
 #   stage.sh probe [dest-dir]           the dump-timing probe (not a screen)
 #
 # The staged page is always index.html. The staged tree is the caller's:
@@ -28,18 +39,25 @@ GRAPH="$ROOT/docs/internal/control-plane/lifecycle-graph.json"
 MODE=${1:-}
 SCREEN=${2:-}
 DEST=${3:-}
+if [ "$MODE" = probe ]; then
+  # probe has no screen argument: its one optional argument is the
+  # destination (check.sh passes "$WORK/probe"). Reading it from $3 made
+  # every probe stage fall through to mktemp and leak a temp dir.
+  DEST=${2:-}
+  SCREEN=
+fi
 
 case "$MODE" in
-  live|ref)
-    [ -n "$SCREEN" ] || { echo "usage: stage.sh live|ref <Screen> [dest-dir]" >&2; exit 2; }
-    case " Main Console Kanban Timeline ChatFirst RunDetail Palette Mobile Calm Triage " in
+  live|ref|render)
+    [ -n "$SCREEN" ] || { echo "usage: stage.sh live|ref|render <Screen> [dest-dir]" >&2; exit 2; }
+    case " Runs Needs Detail Today Kanban Timeline Chat Console Palette Phone " in
       *" $SCREEN "*) ;;
       *) echo "stage: unknown screen: $SCREEN" >&2; exit 2 ;;
     esac
     ;;
   probe) ;;
   *)
-    echo "usage: stage.sh live|ref <Screen> [dest-dir]; stage.sh probe [dest-dir]" >&2
+    echo "usage: stage.sh live|ref|render <Screen> [dest-dir]; stage.sh probe [dest-dir]" >&2
     exit 2
     ;;
 esac
@@ -52,31 +70,58 @@ fi
 
 # One boot file: the screen's config, and on the live side the recorded
 # journal fixture and the lifecycle graph the page reads. The pick is the
-# recorded run the drawer answers; it points at a fixture row.
-PICK=$(jq -r '.provenance.pick // ""' "$HERE/fixture.json")
+# recorded run the drawer answers; it points at a fixture row. A screen whose
+# artboard draws its drawer on another run overrides it in
+# provenance.picks (CDT-763-F2: the runs screen keeps the default
+# cdt-671-progress-signal, the run chief-linear's runs.html draws; every
+# screen keeps provenance.pick until a screen's artboard says otherwise).
+PICK=$(jq -r --arg s "$SCREEN" \
+  '.provenance.picks[$s] // .provenance.pick // ""' "$HERE/fixture.json")
 {
   printf 'window.__conf='
-  if [ "$MODE" = live ]; then
+  if [ "$MODE" = ref ]; then
+    jq -nc --arg side "$MODE" --arg screen "$SCREEN" --arg pick "$PICK" \
+      '{side: $side, screen: $screen, pick: $pick, fixture: null, graph: null}'
+  else
     jq -nc --arg side "$MODE" --arg screen "$SCREEN" --arg pick "$PICK" \
       --slurpfile fx "$HERE/fixture.json" --slurpfile gr "$GRAPH" \
       '{side: $side, screen: $screen, pick: $pick, fixture: $fx[0], graph: $gr[0]}'
-  else
-    jq -nc --arg side "$MODE" --arg screen "$SCREEN" --arg pick "$PICK" \
-      '{side: $side, screen: $screen, pick: $pick, fixture: null, graph: null}'
   fi
   printf ';\n'
 } > "$DEST/conf-boot.js"
 
-if [ "$MODE" = live ]; then
+if [ "$MODE" = live ] || [ "$MODE" = render ]; then
   cp "$HERE/fixture-view.js" "$DEST/"
   cp "$HERE/stream/stub.js" "$DEST/"
   cp "$WEB/app.js" "$DEST/"
   # The page's own paths are the server's; the harness serves it from a file
   # root. Fixtures and stubs load before app.js, the driver last (ruling r1).
+  # The render mode slots render-boot.js into the pre-app chain (T23): the
+  # theme seed must land before app.js's own boot reads it. The open action
+  # rides the boot's load listener.
+  if [ "$MODE" = live ]; then
+    PRE='<script src="conf-boot.js"></script><script src="fixture-view.js"></script><script src="stub.js"></script>'
+    TAIL='<script src="measure.js"></script>'
+  else
+    cp "$HERE/render-boot.js" "$DEST/"
+    # Every shot rides a frame harness: chromium 156 reserves 143 px of window
+    # chrome inside --window-size, so a direct window never lays out at the
+    # shot's size (P2-1: --window-size=390,844 clamps to innerWidth 500;
+    # --window-size=1280,820 measures innerHeight 677). Ship the frame the
+    # screen shoots through: the 390 px frame for the phone, the 1280x820 frame
+    # for the desktop screens.
+    if [ "$SCREEN" = Phone ]; then
+      cp "$HERE/frame-phone.html" "$DEST/"
+    else
+      cp "$HERE/frame-desktop.html" "$DEST/"
+    fi
+    PRE='<script src="conf-boot.js"></script><script src="fixture-view.js"></script><script src="stub.js"></script><script src="render-boot.js"></script>'
+    TAIL=''
+  fi
   sed -e 's#src="/static/app.js"#src="app.js"#' \
       -e 's#href="/static/style.css"#href="style.css"#' \
-      -e 's#<script src="app.js"></script>#<script src="conf-boot.js"></script><script src="fixture-view.js"></script><script src="stub.js"></script><script src="app.js"></script>#' \
-      -e 's#</body>#<script src="measure.js"></script></body>#' \
+      -e "s#<script src=\"app.js\"></script>#$PRE<script src=\"app.js\"></script>#" \
+      -e "s#</body>#$TAIL</body>#" \
       "$WEB/index.html" > "$DEST/index.html"
   # The @font-face families stay identical; only the URL moves to the staged fonts/.
   sed 's#url("/static/fonts/#url("fonts/#g' "$WEB/style.css" > "$DEST/style.css"
@@ -91,9 +136,12 @@ else
 fi
 
 # Every staged page loads the repo-local OFL woff2 set, so both sides measure
-# against the same local font set (the SPEC-048 font-parity rule).
+# against the same local font set (the SPEC-048 font-parity rule). The render
+# mode ships no measurement driver.
 mkdir -p "$DEST/fonts"
 cp "$FONT_SRC"/*.woff2 "$DEST/fonts/"
 
-cp "$HERE/measure.js" "$DEST/"
+if [ "$MODE" != render ]; then
+  cp "$HERE/measure.js" "$DEST/"
+fi
 printf '%s\n' "$DEST"

@@ -66,7 +66,7 @@ func (c *Chief) RunOutput(ctx context.Context, runID string, lines int) (OutputT
 	if len(events) == 0 {
 		return OutputTail{}, fmt.Errorf("%w: %s", ErrUnknownRun, runID)
 	}
-	host, _ := detailFold(events)
+	host, _, _ := detailFold(events)
 	// The session-id fold is takeover.go's — the newest agent.session row,
 	// its outcome payload first and its intent payload after. One extra
 	// journal read on a loopback poll is cheaper than a second copy of it.

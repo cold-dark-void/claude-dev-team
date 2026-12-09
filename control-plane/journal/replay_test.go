@@ -851,6 +851,85 @@ func TestReplayCarriesTheJournaledCaps(t *testing.T) {
 	}
 }
 
+// CDT-763-C3 QA F1: a side_effect row appended before the run's claim leaves
+// the journal permanently unreplayable — the append-only trigger forbids the
+// repair, and every read of the run fails. The check refuses it at append:
+// a side_effect from state new writes nothing, the same fail-closed shape
+// run_started's own pre-claim refusal takes, and a post-claim append lands.
+// The idempotent key replay still answers first: a key that is already
+// recorded is the replay case even for a run id whose state is new, so the
+// replayed key answers without a state check and never writes twice.
+func TestAppendCheckedRefusesASideEffectBeforeTheClaim(t *testing.T) {
+	e, err := OpenPath(context.Background(), filepath.Join(t.TempDir(), "run.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	ctx := context.Background()
+
+	title := mustEvent(t, "A", KindSideEffect, Effect{Effect: EffectTicketTitle,
+		Intent: json.RawMessage(`{"title":"Run records carry the ticket title"}`)})
+	title.IdempotencyKey = "ticket.title:A"
+	if _, _, err := e.AppendChecked(ctx, title); !errors.Is(err, ErrTransition) {
+		t.Fatalf("side_effect with no claim err = %v, want %v", err, ErrTransition)
+	}
+	rows, err := e.Events(ctx, "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("refused append wrote %d rows", len(rows))
+	}
+
+	claim := mustSeq(t, mustEvent(t, "A", KindRunClaimed,
+		ClaimPayload{Owner: "w", Token: 1, Ticket: "A", Workflow: "orchestrate"}), 1)
+	if _, _, err := e.AppendChecked(ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+	start := mustSeq(t, mustEvent(t, "A", KindRunStarted, StartPayload{StallLimitS: 60}), 2)
+	if _, _, err := e.AppendChecked(ctx, start); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.AppendChecked(ctx, title); err != nil {
+		t.Fatalf("side_effect after the claim: %v", err)
+	}
+	rows, err = e.Events(ctx, "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("journal = %d rows, want claim + start + the closed pair", len(rows))
+	}
+
+	// The replay case answers before the state check where the key lives on
+	// the same run: a re-claim re-running Step 1 gets the recorded row's seq
+	// back and writes nothing (AC3).
+	seq, created, err := e.AppendChecked(ctx, title)
+	if err != nil {
+		t.Fatalf("replayed key on the recorded run: %v", err)
+	}
+	if created || seq != 3 {
+		t.Fatalf("replayed key = seq %d created %v, want the recorded seq 3, false", seq, created)
+	}
+
+	// On a run id whose state is new the refusal stands — the replay case is
+	// the key on its own run, never a licence to write into a run that has
+	// not claimed.
+	other := mustEvent(t, "B", KindSideEffect, Effect{Effect: EffectTicketTitle,
+		Intent: json.RawMessage(`{"title":"the replayed key"}`)})
+	other.IdempotencyKey = "ticket.title:A"
+	if _, _, err := e.AppendChecked(ctx, other); !errors.Is(err, ErrTransition) {
+		t.Fatalf("keyed append to a new run err = %v, want %v", err, ErrTransition)
+	}
+	rowsB, err := e.Events(ctx, "B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rowsB) != 0 {
+		t.Fatalf("the refused keyed append wrote %d rows", len(rowsB))
+	}
+}
+
 // The caps are optional. A payload that carries neither key replays green and
 // leaves both unset, and the payload for a caps-free start keeps its old bytes.
 func TestReplayOfAnOldStartRowLeavesTheCapsUnset(t *testing.T) {
@@ -878,6 +957,48 @@ func TestReplayOfAnOldStartRowLeavesTheCapsUnset(t *testing.T) {
 		if strings.Contains(raw, needle) {
 			t.Errorf("state JSON carries %s for unset caps:\n%s", needle, raw)
 		}
+	}
+}
+
+// CDT-763-C3: the ticket.title pair moves no state. A journal that carries
+// one replays green with the pair among its closed effects, and a journal
+// written before the effect existed replays with the same state shape it
+// always had — no title field anywhere, no effect appended.
+func TestReplayFoldsTheTicketTitlePairWithoutStateChange(t *testing.T) {
+	claim := mustSeq(t, mustEvent(t, "A", KindRunClaimed,
+		ClaimPayload{Owner: "w", Token: 1, Ticket: "A", Workflow: "orchestrate"}), 1)
+	start := mustSeq(t, mustEvent(t, "A", KindRunStarted, StartPayload{StallLimitS: 60}), 2)
+	title := mustSeq(t, mustEvent(t, "A", KindSideEffect, Effect{
+		Effect: EffectTicketTitle,
+		Intent: json.RawMessage(`{"title":"Run records carry the ticket title"}`)}), 3)
+	title.IdempotencyKey = "ticket.title:A"
+	out := mustSeq(t, mustEvent(t, "A", KindSideEffect, Effect{
+		Effect:    EffectTicketTitle,
+		Outcome:   json.RawMessage(`{"named":true}`),
+		IntentSeq: 3}), 4)
+	st, err := Replay([]Event{claim, start, title, out})
+	if err != nil {
+		t.Fatalf("Replay of the title pair: %v", err)
+	}
+	if st.Name() != "running" {
+		t.Fatalf("state = %s, want running: the title pair moves no state", st.Name())
+	}
+	e, found := st.EffectByKey("ticket.title:A")
+	if !found || e.Pending() {
+		t.Fatalf("the ticket.title effect = %+v (found %v), want one closed effect", e, found)
+	}
+
+	// A journal written before the effect existed: no title rows anywhere,
+	// and the state keeps its old shape — no title field on the state.
+	before, err := Replay([]Event{claim})
+	if err != nil {
+		t.Fatalf("Replay of an old journal: %v", err)
+	}
+	if raw := string(mustJSON(t, before)); strings.Contains(raw, `"title"`) {
+		t.Errorf("a title-less journal's state carries a title field:\n%s", raw)
+	}
+	if len(before.Effects) != 0 {
+		t.Fatalf("an old journal grows effects: %+v", before.Effects)
 	}
 }
 

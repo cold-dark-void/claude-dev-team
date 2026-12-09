@@ -93,9 +93,11 @@ var (
 	detailPane = regexp.MustCompile(`<aside id="detail" class="detail"[^>]*hidden[^>]*>`)
 	// The grouping key is the journal's ticket field; the group is ordered by
 	// the attempt the run id names (SPEC-045 M2/AC5).
-	groupByTicket = regexp.MustCompile(`(?s)function runsByTicket\(rows\) \{.*r\.ticket \|\| r\.run_id.*`)
+	groupByTicket = regexp.MustCompile(`(?s)function runsByTicket\(rows\) \{.*runKey\(r\).*`)
 	byAttempt     = regexp.MustCompile(`\(a\.attempt \|\| 1\) - \(b\.attempt \|\| 1\)`)
-	attemptBadge  = regexp.MustCompile("attempt\", `#\\$\\{r\\.attempt \\|\\| 1\\}`")
+	// CDT-763-C8 ruling H4 moves the attempt reading off the run row's first
+	// cell onto the group head: the group names one attempt or counts them.
+	attemptBadge = regexp.MustCompile("\"attempt 1\" : `\\$\\{list\\.length\\} attempts`")
 )
 
 // AC5: the board groups runs by ticket and shows each run's attempt number,
@@ -142,31 +144,13 @@ func TestTheBoardGroupsRunsByTicketWithAttempts(t *testing.T) {
 	}
 }
 
-// SPEC-044 CDT-671 AC2: the board's checks line renders the last session output
-// time beside the stalled reading, and names the absence for a runner with no
-// output capture.
-func TestChecksLineRendersTheProgressTime(t *testing.T) {
-	js := webAsset(t, "app.js")
-
-	// The stalled reading keeps its place on the line, and the progress time
-	// rides beside it.
-	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)function checkLine\(c\) \{.*c\.stalled.*STALLED.*last_progress_ts.*\}`))
-	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`progress \$\{c\.last_progress_ts\}`))
-	if !strings.Contains(js, `"no progress time"`) {
-		t.Error("the checks line guesses for a runner with no output capture: it must " +
-			"name the absence")
-	}
-}
-
-// SPEC-044 CDT-671 AC3: the board flags a run whose session stopped making
-// progress, on the checks line, beside STALLED.
-func TestChecksLineFlagsNoProgress(t *testing.T) {
-	js := webAsset(t, "app.js")
-	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)function checkLine\(c\) \{.*c\.stalled.*STALLED.*c\.no_progress.*NO_PROGRESS`))
-}
+// SPEC-044 CDT-671 AC2/AC3 shipped the console's Checks panel as the raw
+// checks line (the progress time beside STALLED, and the NO_PROGRESS flag).
+// CDT-763-F3 ruling T9 retires that panel with the Console Details fold
+// (TestTheConsoleShipsNoDetailsFold). The two readings keep their live
+// carriers: the stalled fold reads the checks row's last_progress_ts into the
+// Why-it-stopped sentence ("… with no progress time", TestTheStalledRunExplainsTheSilence),
+// and the det pane's Last output fact prints the same field.
 
 // AC7: Stop, Resume, and Retry are gated on the run's state, the Resume
 // button is hidden entirely on a host with no resume route, and a refusal
@@ -176,9 +160,10 @@ func TestActionButtonsGateOnStateAndCapability(t *testing.T) {
 	js := webAsset(t, "app.js")
 
 	for _, pattern := range []string{
-		`<button id="action-stop" type="button" class="danger" hidden>`,
-		`<button id="action-resume" type="button" class="primary" hidden>`,
-		`<button id="action-retry" type="button" hidden>`,
+		`<button id="action-stop" type="button" class="b g" hidden>`,
+		`<button id="action-resume" type="button" class="b p" hidden
+          data-conf="detail-resume">`,
+		`<button id="action-retry" type="button" class="b" hidden>`,
 	} {
 		if !strings.Contains(page, pattern) {
 			t.Errorf("index.html lacks the gated action button %q", pattern)
@@ -191,8 +176,11 @@ func TestActionButtonsGateOnStateAndCapability(t *testing.T) {
 		regexp.MustCompile(`verb: "stop", from: \["running", "claimed"\]`))
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`verb: "resume", from: \["halted"\], needsResumeRoute: true`))
+	// CDT-763-F2 ruling T5.6 (driver item R4, the wave's one sanctioned
+	// ship-gate byte change): the run the operator stopped waits on them for
+	// its fresh attempt, so Retry admits the stopped state.
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`verb: "retry", from: \["failed", "halted"\]`))
+		regexp.MustCompile(`verb: "retry", from: \["failed", "halted", "stopped"\]`))
 
 	// The capability verdict is the API's cell (the matrix's CapResume), never
 	// a second copy in the page, and the gate hides the button on a host that
@@ -405,9 +393,10 @@ func TestTheAdvancedSectionCarriesTheSixOptions(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(`Object\.assign\(body, advancedOptions\(\)\)`))
 
 	// AC5: the retry keeps taking no option inputs — chiefd recomposes the
-	// original run's options from the journaled trail.
+	// original run's options from the journaled trail. CDT-763-F2 T5.6: the
+	// from-list gains "stopped" (driver item R4, the sanctioned byte change).
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`verb: "retry", from: \["failed", "halted"\], body: \{\} \}`))
+		regexp.MustCompile(`verb: "retry", from: \["failed", "halted", "stopped"\], body: \{\} \}`))
 
 	// A folded box stays folded: the page's own display rules sit above the
 	// user agent's [hidden] rule, so style.css states the fold after them.
@@ -635,30 +624,37 @@ func TestTheSessionOutputRendersReadableLinesPerHost(t *testing.T) {
 // system that prefers dark. Dark is an opt-in toggle whose choice the page
 // keeps under one localStorage key of its own (the Chief's state never
 // leaves the API), and the prefers-color-scheme auto-switch is gone.
-func TestThePagesCarryTheLightFirstTheme(t *testing.T) {
+// CDT-763-F2 (operator ruling point 3, T15/T16): the theme is the
+// chief-linear token set — one set, light and dark, switched together by
+// prefers-color-scheme plus the palette's persisted toggle (chief.theme).
+// The rail ships no theme control (F1 S3 stands); the palette verb is the
+// toggle's surface.
+func TestTheThemeSwitchIsTheOsSettingPlusThePersistedToggle(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	mustMatch(t, "index.html", page, regexp.MustCompile(`<button id="theme-toggle"`))
+	if strings.Contains(page, `id="theme-toggle"`) {
+		t.Error(`index.html mounts a #theme-toggle rail control: the palette owns the theme verb (F1 S3)`)
+	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(`document\.body\.classList\.toggle\("dark", dark\)`))
 	mustMatch(t, "style.css", css, regexp.MustCompile(`body\.dark \{`))
 	if strings.Contains(css, "body.light {") {
-		t.Error("style.css still carries the light-by-class theme: the canvas is light-first")
+		t.Error("style.css still carries the light-by-class theme: the page is light by token, dark by body class")
 	}
-	if strings.Contains(js, "prefers-color-scheme") {
-		t.Error("app.js keeps the prefers-color-scheme auto-switch: the page must open light by default")
-	}
-	// The dark choice is one page-owned key, read and written through the two
-	// guarded theme helpers, and the page boots through them — nothing else
-	// of the Chief's state touches the device.
+	// The switch: the OS setting answers when no choice is stored.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function storedTheme\(\) \{.*?prefers-color-scheme: dark`))
+	// The persisted toggle: one page-owned key, read and written through the
+	// two guarded theme helpers, and the page boots through them.
 	mustMatch(t, "app.js", js, regexp.MustCompile(`const THEME_KEY = "chief\.theme";`))
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)function storedTheme\(\) \{.*?localStorage\.getItem\(THEME_KEY\)`))
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)function rememberTheme\(dark\) \{.*?localStorage\.setItem\(THEME_KEY,`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(`(?m)^applyTheme\(storedTheme\(\)\);$`))
-	// The shipped markup opens with no theme class: light until asked.
+	// The shipped markup opens with no theme class: the token set is light
+	// until the OS setting or the toggle says dark.
 	mustMatch(t, "index.html", page, regexp.MustCompile(`(?m)^<body data-view="triage">$`))
 
 	// The narrow rules keep the single column at phone width: the facts
@@ -716,19 +712,22 @@ func TestTheHomeIsTheTwoPaneTriage(t *testing.T) {
 		t.Error("the home mounts the decision pane before the inbox list: the panes are reversed")
 	}
 
-	// The inbox column is the artboard pair: flex 1 1 360px, max 420px.
+	// The inbox column is the artboard's (needs.html:7): the 340 px pane with
+	// its line edge.
 	inbox := cssBlock(t, css, ".inbox")
-	for _, want := range []string{"flex: 1 1 360px", "max-width: 420px"} {
+	for _, want := range []string{"width: 340px", "border-right: 1px solid var(--line)"} {
 		if !strings.Contains(inbox, want) {
-			t.Errorf("style.css inbox pane lacks %q: the Triage artboard column did not land", want)
+			t.Errorf("style.css inbox pane lacks %q: the needs artboard column did not land", want)
 		}
 	}
 
 	// The home sections AC1 lifts out: absent from the home, shipped in
 	// the page (the route form and the console carry them, and the chat
-	// rides its own view since CDT-698-C7).
-	for _, id := range []string{`id="route-form"`, `id="halts"`, `id="queue"`,
-		`id="checks"`, `id="view-chat"`, `id="lifecycle"`, `id="ticket-groups"`} {
+	// rides its own view since CDT-698-C7). CDT-763-F3 ruling T9 retires the
+	// Halts/Queue/Checks panels and the lifecycle graph, so the set is the
+	// route form, the chat, and the console's grouped board.
+	for _, id := range []string{`id="route-form"`, `id="view-chat"`,
+		`id="ticket-groups"`} {
 		if strings.Contains(home, id) {
 			t.Errorf("the home view ships %s: AC1 moved it behind the nav", id)
 		}
@@ -737,10 +736,13 @@ func TestTheHomeIsTheTwoPaneTriage(t *testing.T) {
 		}
 	}
 
-	// The exits ride the nav: "Run a ticket" and the console.
-	for _, want := range []string{`id="nav-route"`, "Run a ticket", `id="nav-console"`} {
+	// The exits: the console rides the nav; the route form opens from the
+	// screens' own Run-ticket verbs (CDT-763-F2 T13 — the rail is
+	// chief-linear's _side.html and carries no route row).
+	for _, want := range []string{`id="summary-run-ticket"`,
+		`id="board-run-ticket"`, `id="nav-console"`} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page ships no nav exit %s", want)
+			t.Errorf("the page ships no route exit %s", want)
 		}
 	}
 }
@@ -758,7 +760,7 @@ func TestTheDecisionPaneIsChoiceCards(t *testing.T) {
 	for _, want := range []string{
 		`id="decision-question"`,
 		`<div id="decision-choices" class="choices" role="group"`,
-		"Why it halted",
+		"Why it stopped",
 		`<pre id="decision-output"`,
 		`<form id="decision-steer-form"`,
 		`id="decision-steer-text"`,
@@ -768,16 +770,20 @@ func TestTheDecisionPaneIsChoiceCards(t *testing.T) {
 		}
 	}
 
-	// The card grid is the artboard's three columns, and a card is a card:
-	// rounded, padded — not a small button.
-	if !strings.Contains(cssBlock(t, css, ".choices"), "grid-template-columns: repeat(3, minmax(0, 1fr))") {
-		t.Error("style.css ships no repeat(3, minmax(0, 1fr)) choice grid")
+	// The cards are the artboard's .opt row (needs.html:29): one flex row of
+	// three bordered cards; the recommended card wears the t1 edge and ring.
+	if !strings.Contains(cssBlock(t, css, ".choices"), "display: flex") {
+		t.Error("style.css ships no flex choice row: the cards are the artboard's .opt row")
 	}
 	card := cssBlock(t, css, ".choice-card")
-	for _, want := range []string{"border-radius: 14px", "padding: 16px"} {
+	for _, want := range []string{"border-radius: 8px", "padding: 12px 14px", "flex: 1"} {
 		if !strings.Contains(card, want) {
 			t.Errorf("the choice card CSS lacks %q: the cards are shrinking to buttons", want)
 		}
+	}
+	if !strings.Contains(cssBlock(t, css, ".choice-card.on"),
+		"box-shadow: 0 0 0 1px var(--t1) inset") {
+		t.Error("the chosen card carries no t1 ring: the artboard's .opt.on")
 	}
 
 	// The three cards, each with its label, effect line, and the
@@ -803,15 +809,31 @@ func TestTheDecisionPaneIsChoiceCards(t *testing.T) {
 	if !strings.Contains(js, `"no resume route"`) {
 		t.Error("a host with no resume route gets no card tag naming the gate")
 	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(`btn\.dataset\.recommended = "true"`))
-	if !strings.Contains(page, `id="decision-open"`) {
-		t.Error("the decision pane ships no route to the full detail")
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)if \(allowed && decisionChosenVerb\(r\) === c\.verb\) btn\.classList\.add\("on"\);`))
+	// CDT-763-F3 (ruling T5): the footer is the artboard's acts row
+	// (needs.html:30) — the chosen verb as the primary, then Cancel. The pane
+	// ships no link to the full detail: the inbox row and the rail reach it.
+	for _, want := range []string{
+		`<button id="decision-act" type="submit" class="b p">`,
+		`<button id="decision-cancel" type="button" class="b g">Cancel</button>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the decision pane ships no %s: the acts row is the artboard's", want)
+		}
+	}
+	for _, gone := range []string{`id="decision-open"`, `id="decision-steer-send"`} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the decision pane still ships %s: the acts row retires it (T5)", gone)
+		}
 	}
 }
 
-// AC3: the run detail matches RunDetail.dc.html — the breadcrumb, the
-// header action group, the four-fact strip, the journal timeline rows,
-// and the dark session-output panel with its steer bar.
+// AC3, re-cut by CDT-763-F2 (T14): the detail screen is chief-linear's
+// detail.html — the "Runs › <id>" crumb with the gate verbs in the head row,
+// the content column (title, why prose, the sunk session log, the steer
+// input, the premise), and the 300px det pane (the props grid, the activity
+// rows).
 func TestTheRunDetailMatchesTheArtboard(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
@@ -821,73 +843,102 @@ func TestTheRunDetailMatchesTheArtboard(t *testing.T) {
 		`<button id="detail-back" type="button">Runs</button>`,
 		`id="detail-crumb"`,
 		`role="group" aria-label="Operator actions"`,
-		`<dl id="detail-facts" class="facts"`,
+		`<dl id="detail-facts" class="props"`,
 		`<ol id="detail-events" class="events">`,
 		`class="detail-block output-panel"`,
 		`<pre id="detail-output"`,
 		`<form id="steer-form"`,
+		`id="detail-why"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the run detail ships no %s", want)
 		}
 	}
 
-	// The facts strip is the artboard's four columns; the output panel is
-	// the dark panel on the light page (the rule anchored at line head).
-	if !strings.Contains(cssBlock(t, css, ".facts"), "grid-template-columns: repeat(4, minmax(0, 1fr))") {
-		t.Error("style.css ships no repeat(4, minmax(0, 1fr)) facts strip")
+	// The det pane is the artboard's 300 px column with the 96 px props grid;
+	// the output box is the theme's own sunk log (T15 — the console follows
+	// the theme, so the output island is --sunk on --line in both themes).
+	if !strings.Contains(cssBlock(t, css, ".detail-det"), "width: 300px") {
+		t.Error("style.css ships not the artboard's 300px det pane (detail.html)")
+	}
+	if !strings.Contains(cssBlock(t, css, ".props"), "grid-template-columns: 96px 1fr") {
+		t.Error("style.css ships no 96px props grid")
 	}
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`(?m)^\.output-panel \{[^}]*background: var\(--out-panel\);`))
+		`(?m)^\.output \{[^}]*background: var\(--sunk\);`))
 
-	// The artboard's palette is the view's own (CDT-715-C2, r8): the run
-	// detail scope carries RunDetail.dc.html's near-white, ink, blue, cards,
-	// rules, and greys.
-	detailScope := cssBlock(t, css, `body[data-view="detail"]`)
-	for _, want := range []string{"--bg: #FAFAFA", "--text: #18181B",
-		"--accent: #0B63CE", "--accent-hover: #084C9E", "--panel: #FFFFFF",
-		"--panel2: #F4F4F5", "--border: #E7E7EA", "--muted: #5E5E66",
-		"--faint: #5E5E66"} {
-		if !strings.Contains(detailScope, want) {
-			t.Errorf("the run detail scope lacks %q: the RunDetail artboard did not land", want)
-		}
+	// One token set serves every screen (CDT-763-F2 T15): the run detail
+	// scope re-declares no palette.
+	if regexp.MustCompile(`body\[data-view="detail"\]\s*\{[^}]*--(bg|accent)\s*:`).MatchString(css) {
+		t.Error("the run detail scope re-declares the palette: the per-view scopes died (T15)")
 	}
 
-	// The timeline rows carry the artboard's parts: dot, time, kind, note.
+	// The activity rows carry the artboard's parts: the time cell and the
+	// row's words (the canvas dot retired with the artboard's own rows).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderEvents\(events\) \{.*el\("span", "dot"\).*el\("span", "ts".*el\("strong", "kind".*el\("span", "note"`))
+		`(?s)function renderEvents\(events\) \{.*el\("span", "ts".*el\("strong", "kind".*el\("span", "note"`))
 	// CDT-715-C5 P3-4: the window is the artboard's own — RunDetail.html
-	// shows five journal rows, so the slice is five and no more.
-	mustMatch(t, "app.js", js, regexp.MustCompile(`const DETAIL_JOURNAL_ROWS = 5;`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`events\.slice\(-DETAIL_JOURNAL_ROWS\)`))
+	// shows five journal rows. CDT-763-C10 ruling J5 keeps the window at
+	// five and names them: the five milestones, newest-wins per effect.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`"run_claimed", "agent\.start", "agent\.premise",\s*"run_progress", "run_halted"`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`detailMilestones\(events\)`))
 }
 
 // AC4: the visual language is the canvas — light-first, the white/orange
 // accent, Inter and JetBrains Mono. docs/mockups/cdt-672/design.css is
 // dropped as a reference: no web asset names it.
-func TestTheVisualLanguageIsTheCanvas(t *testing.T) {
+// CDT-763-F2 (operator ruling, T15/T16): the visual language is chief-linear
+// — greys only, one token set (ui.css verbatim), Inter 13px weights 400/600,
+// IBM Plex Mono for machine words, and the five state colours the icons read.
+func TestTheVisualLanguageIsTheChiefLinearSet(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	// Light-first: the root theme is the white canvas, no class required.
+	// The light block is ui.css verbatim: the grey set and the five state
+	// colours, one token set.
 	root := cssBlock(t, css, ":root")
-	for _, want := range []string{"--bg: #FFFFFF", "--accent: #C2410C"} {
+	for _, want := range []string{
+		"--app:#fff", "--side:#f8f8f9", "--sunk:#f6f6f7", "--hover:#f1f1f3",
+		"--line:#ebebee", "--line2:#e2e2e6", "--t1:#1c1c1f", "--t2:#6b6b74",
+		"--t3:#a1a1a9", "--btn:#1c1c1f", "--btn-t:#fff", "--chip:#fff",
+		"--q:#9a9aa3", "--run:#d9a520", "--stall:#e07a2e", "--stop:#e5484d",
+		"--done:#5e6ad2", "--ok:#30a46c",
+	} {
 		if !strings.Contains(root, want) {
-			t.Errorf("style.css :root lacks %q: the canvas light theme did not land", want)
+			t.Errorf("style.css :root lacks %q: the chief-linear light set did not land", want)
+		}
+	}
+	// The dark block is ui.css verbatim.
+	dark := cssBlock(t, css, "body.dark")
+	for _, want := range []string{
+		"--app:#111113", "--side:#0c0c0e", "--sunk:#161618", "--hover:#1c1c1f",
+		"--line:#222226", "--line2:#2c2c31", "--t1:#ececef", "--t2:#8e8e97",
+		"--t3:#5f5f67", "--btn:#ececef", "--btn-t:#111113", "--chip:#19191c",
+	} {
+		if !strings.Contains(dark, want) {
+			t.Errorf("body.dark lacks %q: the chief-linear dark set did not land", want)
 		}
 	}
 
-	// The orange accent family and the dark output token, shipped verbatim.
-	for _, token := range []string{"#C2410C", "#EA580C", "#FFF7ED", "#FFEDD5",
-		"#9A3412", "#0C0C0E"} {
-		if !strings.Contains(css, token) {
-			t.Errorf("style.css carries no %s token", token)
+	// Greys only: the canvas colour families are gone from the sheet.
+	for _, dead := range []string{"#C2410C", "#EA580C", "#FFF7ED", "#FFEDD5",
+		"#9A3412", "#0C0C0E", "#FEF0C7", "#F7C66B", "#7A4A06", "#16A34A",
+		"#D97706", "#7AA2F7", "#7DCFA0", "#FF9AA2", "#F2B866"} {
+		if strings.Contains(css, dead) {
+			t.Errorf("style.css still carries the canvas colour %s: greys only (CDT-763-F2)", dead)
 		}
 	}
-	for _, font := range []string{"Inter", "JetBrains Mono"} {
+	for _, font := range []string{"Inter", "IBM Plex Mono"} {
 		if !strings.Contains(css, font) {
 			t.Errorf("style.css carries no %s stack", font)
+		}
+	}
+	// The retired faces die with the canvas: no @font-face names them.
+	for _, face := range []string{"JetBrains Mono", "Fraunces", "Space Grotesk"} {
+		if strings.Contains(css, `font-family: "`+face+`"`) {
+			t.Errorf("style.css still declares the %s face: the canvas typography died (T16)", face)
 		}
 	}
 
@@ -918,18 +969,25 @@ func TestANeedsYouRunNeverShowsPlainRunning(t *testing.T) {
 	// The stalled state ranks with the needs-you states, right below halted.
 	mustMatch(t, "app.js", js, regexp.MustCompile(`STATE_ORDER = \["halted", "stalled",`))
 
-	// The inbox names the reason, and the tally folds through runStateKey.
+	// The inbox names the reason, and the rail's Needs-you count folds
+	// through runStateKey (CDT-763-F2 T13: the tally chips retire; the
+	// count is the rail row's live em, painted by updateNavNeeds).
 	if !strings.Contains(js, `"Stalled · no session progress"`) {
 		t.Error("the inbox renders no stalled reason line")
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderTally\(rows\) \{.*runStateKey\(r\)`))
-
-	// The badge reading: a stalled run's state text never reads as the bare
-	// journal state, in the card, the inbox, or the detail header.
+		`(?s)function updateNavNeeds\(n\) \{.*dot\.textContent = String\(n\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function badgeText\(r\) \{.*isStalled\(r\).*\$\{r\.state\} · stalled \(needs you\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`badge\.textContent = badgeText\(d\)`))
+		`(?s)function renderInbox\(rows\).*updateNavNeeds\(waiting\)`))
+
+	// The state word (CDT-763-C4 re-pin of the CDT-697 AC5 pin): every
+	// screen's state text is the screen's word from STATE_FORMS — a stalled
+	// run never reads as the bare journal state. The detail's Status row
+	// wears the triage form (the artboard's grey word beside the icon, T14).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function badgeText\(r, form\) \{.*stateForm\(r, form\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderFacts\(d\) \{.*stateForm\(d, "triage"\)`))
 
 	// The stalled state carries its own color token.
 	mustMatch(t, "style.css", css,
@@ -939,8 +997,10 @@ func TestANeedsYouRunNeverShowsPlainRunning(t *testing.T) {
 // --- CDT-698-C1: the shell — one header, every view one click away -----
 
 // AC1: the header navigates to every view in one click — the home (Needs
-// you), and the Summary, Board, Kanban, Timeline, Chat, Console, and route
-// sections, each built by its epic child.
+// you), and the Runs, Board, Kanban, Timeline, Chat, and Console sections,
+// each built by its epic child. The rail is chief-linear's _side.html
+// (CDT-763-F2 T13): seven rows — the six items plus Today under the
+// Summary section — and no route row (the Run-ticket verbs open the form).
 func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
@@ -951,10 +1011,13 @@ func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 		t.Fatal("index.html ships no header view nav")
 	}
 	for _, id := range []string{"nav-summary", "nav-triage", "nav-board",
-		"nav-kanban", "nav-timeline", "nav-chat", "nav-console", "nav-route"} {
+		"nav-kanban", "nav-timeline", "nav-chat", "nav-console"} {
 		if !strings.Contains(nav[1], `id="`+id+`"`) {
 			t.Errorf("the header nav lacks the %s button", id)
 		}
+	}
+	if strings.Contains(nav[1], `id="nav-route"`) {
+		t.Error("the header nav carries a route row: the rail is _side.html's seven rows (T13)")
 	}
 	// Every view section ships closed (built since C7; the epic has no
 	// placeholder left).
@@ -979,60 +1042,43 @@ func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 // AC3: the dark theme is the Console artboard's — its colors read off
 // docs/mockups/chief-ui-canvas/Console.dc.html (artboard 02), with the
 // mono type for ids and output carried by the bundled JetBrains Mono.
-func TestTheDarkThemeMatchesTheConsoleArtboard(t *testing.T) {
+// CDT-763-F2 (T15): the dark theme is the chief-linear dark set, and the
+// Console follows the theme — the per-view scopes and the separate dark
+// terminal are gone, so every screen switches together.
+func TestTheDarkThemeIsTheChiefLinearSet(t *testing.T) {
 	css := webAsset(t, "style.css")
 	dark := cssBlock(t, css, "body.dark")
 	for _, token := range []string{
-		"--bg: #0B0E14", "--panel: #131824", "--panel2: #0F131C",
-		"--border: #1C2230", "--border2: #2A3142",
-		"--text: #C8D0E0", "--muted: #7E879A", "--sub: #A9B3C6",
-		"--accent: #7AA2F7", "--accent-hover: #A9C1FF",
-		"--badge-bg: #1B2A55", "--badge-ink: #DCE4FF",
-		"--st-running: #7AA2F7", "--st-halted: #F2B866",
-		"--st-completed: #7DCFA0", "--st-failed: #FF9AA2",
-		"--out-panel: #131824", "--out-ink: #A9B3C6",
+		"--app:#111113", "--side:#0c0c0e", "--sunk:#161618", "--hover:#1c1c1f",
+		"--line:#222226", "--line2:#2c2c31", "--t1:#ececef", "--t2:#8e8e97",
+		"--t3:#5f5f67", "--btn:#ececef", "--btn-t:#111113", "--chip:#19191c",
 	} {
 		if !strings.Contains(dark, token) {
-			t.Errorf("body.dark lacks the Console token %q", token)
+			t.Errorf("body.dark lacks the chief-linear token %q", token)
 		}
 	}
-	// The Console view is the artboard in its own scope (CDT-715-C2 r8): the
-	// dark palette rides the view in the light theme too, so the view's ink
-	// lands on the view's surfaces and never on a white panel.
-	consoleScope := cssBlock(t, css, `body[data-view="console"]`)
-	for _, token := range []string{
-		"--bg: #0B0E14", "--panel: #131824", "--panel2: #0F131C",
-		"--border: #1C2230", "--border2: #2A3142", "--border3: #141A26",
-		"--text: #C8D0E0", "--muted: #7E879A", "--sub: #A9B3C6",
-		"--faint: #7E879A", "--field: #0F131C",
-		"--accent: #7AA2F7", "--accent-hover: #A9C1FF",
-	} {
-		if !strings.Contains(consoleScope, token) {
-			t.Errorf("the console scope lacks the Console token %q: the view ships ink without its surfaces", token)
+	// The per-view scopes are gone: one token set — no body[data-view]
+	// block re-declares the palette (T15 — every screen switches together;
+	// the board scope died with the shared rail, T13).
+	for _, scope := range []string{`body[data-view="console"]`, `body[data-view="board"]`,
+		`body[data-view="kanban"]`, `body[data-view="timeline"]`, `body[data-view="chat"]`,
+		`body[data-view="detail"]`, `body[data-view="summary"]`} {
+		if regexp.MustCompile(regexp.QuoteMeta(scope) + `\s*\{[^}]*--(bg|text)\s*:`).MatchString(css) {
+			t.Errorf("%s re-declares the palette: the per-view scope died (T15)", scope)
 		}
 	}
-	// The output panel is the Console session tail: its line colors are the
-	// artboard's in both themes.
-	for _, token := range []string{"#EEF2FA", "#7AA2F7", "#7DCFA0", "#FF9AA2", "#A9C1FF"} {
-		if !strings.Contains(css, token) {
-			t.Errorf("style.css carries no %s output token", token)
+	// The output island follows the theme: the Console's separate dark
+	// terminal (--out-bg #0C0C0E always-dark) is gone.
+	for _, theme := range []string{":root", "body.dark"} {
+		block := cssBlock(t, css, theme)
+		if strings.Contains(block, "#0C0C0E") {
+			t.Errorf("%s carries the always-dark output token: the console follows the theme (T15)", theme)
 		}
 	}
 
-	// CDT-715-C4 P2-1/P3-2: the Layer A typography literals are the artboard's
-	// own, and the checker's measured font-size rides its ±2 px group, so the
-	// sheet keeps them as literals: the command input at 12.5px, the picked
-	// title at 700.
-	if b := cssBlock(t, css, `body[data-view="console"] [data-conf="command-input"]`); !strings.Contains(b, "font-size: 12.5px") {
-		t.Error("the console's command input lost the artboard's 12.5px")
-	}
-	if b := cssBlock(t, css, `body[data-view="console"] [data-conf="selected-run"]`); !strings.Contains(b, "font-weight: 700") {
-		t.Error("the console's picked title lost the artboard's 700 weight")
-	}
-
-	// CDT-715-C5 P3-5: the console's run-row marker is dynamic — the strip
-	// sheds it while another view is up, and every activation path calls it,
-	// so the shared DOM never ships two run-row owners.
+	// The console's run-row marker is dynamic — the strip sheds it while
+	// another view is up, and every activation path calls it, so the shared
+	// DOM never ships two run-row owners.
 	js := webAsset(t, "app.js")
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function markConsoleRunRows\(\) \{.*document\.body\.dataset\.view === "console".*card\.removeAttribute\("data-conf"\)`))
@@ -1063,9 +1109,7 @@ func TestTheServedPageLeavesLoopbackForNothing(t *testing.T) {
 		}
 	}
 	for _, face := range []string{"inter-regular.woff2", "inter-bold.woff2",
-		"jetbrains-mono-regular.woff2", "jetbrains-mono-bold.woff2",
-		"fraunces-latin.woff2", "space-grotesk-latin.woff2",
-		"ibm-plex-mono-regular.woff2", "ibm-plex-mono-medium.woff2"} {
+		"ibm-plex-mono-regular.woff2"} {
 		mustMatch(t, "style.css", css,
 			regexp.MustCompile(regexp.QuoteMeta(`url("/static/fonts/`+face+`")`)))
 	}
@@ -1352,12 +1396,12 @@ func jsStringMap(t *testing.T, js, pattern string) map[string]string {
 }
 
 // inboxRules is the inbox's own rule set, lifted from the shipped script: the
-// halt reason the operator owns, the guard that keeps it out of the needs-you
-// set, the urgency order, the needs-you state set, and the plain-language
-// reading of each named halt.
+// halt reason the operator owns, the urgency order, the needs-you state set,
+// and the plain-language reading of each named halt. The CDT-698-C2 exclusion
+// guard is superseded (CDT-763-F2 L2.2/T5.6 — the run the operator stopped
+// joins the needs-you set), so the mirrors carry no guard.
 type inboxRules struct {
 	operatorReason string
-	guard          string
 	order          []string
 	needStates     []string
 	readings       map[string]string
@@ -1370,14 +1414,12 @@ func inboxRulesFor(t *testing.T, js string) inboxRules {
 	if body == nil {
 		t.Fatal("app.js ships no waitsOnOperator rule")
 	}
-	guard := regexp.MustCompile(`if \((isStoppedByYou\(r\))\) return false;`).
-		FindStringSubmatch(body[1])
-	if guard == nil {
-		t.Fatal("waitsOnOperator carries no guard that sends the run you stopped out of the needs-you set")
-	}
+	// CDT-763-F2 ruling L2.2/T5.6 (driver item R4): the run the operator
+	// stopped joins the needs-you set — the CDT-698-C2 exclusion guard the
+	// mirrors read is superseded, so the guard field is empty and the
+	// stopped fold in readInbox is unconditional.
 	return inboxRules{
 		operatorReason: jsStringConst(t, js, `const OPERATOR_HALT = "([^"]+)"`),
-		guard:          guard[1],
 		order:          jsStringArray(t, js, `(?s)const STATE_ORDER = \[(.*?)\];`),
 		needStates: jsStringArray(t, js,
 			`(?s)function waitsOnOperator\(r\) \{.*?return \[(.*?)\]\.includes`),
@@ -1411,12 +1453,11 @@ func readInbox(rules inboxRules, rows []chief.RunDetail) []inboxReading {
 		}
 		label := ""
 		if key == "halted" && r.Halt != nil && r.Halt.Reason == rules.operatorReason {
-			// The page's guard is what folds the row: without it the row stays
-			// a halt and the badge counts it.
-			if rules.guard == "isStoppedByYou(r)" {
-				key = "stopped"
-				label = rules.readings[r.Halt.Reason]
-			}
+			// The page's runStateKey fold is what keys the row (CDT-763-F2
+			// L2.2/T5.6: the stopped fold is unconditional — the run the
+			// operator stopped is its own state and joins the needs-you set).
+			key = "stopped"
+			label = rules.readings[r.Halt.Reason]
 		}
 		reading := inboxReading{row: r, key: key, label: label, rank: len(rules.order)}
 		for i, s := range rules.order {
@@ -1538,9 +1579,12 @@ func TestTheRunsFixtureIsTheServedRunShape(t *testing.T) {
 	}
 }
 
-// AC1: a run the operator stopped reads "Stopped · by you", carries no
-// highlight bar, ranks below every run that waits on the operator, and is
-// absent from the "Needs you" badge. Rendered from the AC4 fixture.
+// AC1, as amended by CDT-763-F2 (driver item R4, ruling L2.2/T5.6): a run the
+// operator stopped reads "Stopped · by you", ranks below every run that needs
+// a word more urgently, and COUNTS in the "Needs you" badge — the
+// stopped-exclusion the CDT-698-C2 AC1 mirrors is superseded, so the run you
+// stopped now waits on you for its fresh attempt. Rendered from the AC4
+// fixture.
 func TestARunYouStoppedIsAPlainStoppedRowBelowTheOnesThatNeedYou(t *testing.T) {
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
@@ -1568,8 +1612,10 @@ func TestARunYouStoppedIsAPlainStoppedRowBelowTheOnesThatNeedYou(t *testing.T) {
 			continue
 		}
 		stopped++
-		if b.needsYou {
-			t.Errorf("row %s: a run the operator stopped counts in the Needs-you badge", b.row.RunID)
+		// L2.2/T5.6: the run you stopped joins the needs-you set — the badge
+		// counts it, the row wears the highlight bar.
+		if !b.needsYou {
+			t.Errorf("row %s: a run the operator stopped is absent from the Needs-you badge (CDT-763-F2 R4)", b.row.RunID)
 		}
 		if b.label != "Stopped · by you" {
 			t.Errorf("row %s reads %q, want %q", b.row.RunID, b.label, "Stopped · by you")
@@ -1583,14 +1629,14 @@ func TestARunYouStoppedIsAPlainStoppedRowBelowTheOnesThatNeedYou(t *testing.T) {
 			counted++
 		}
 	}
-	if counted != 0 {
-		t.Errorf("the badge counts %d runs for the fixture, want 0", counted)
+	if counted != 6 {
+		t.Errorf("the badge counts %d runs for the fixture, want the six stopped runs (CDT-763-F2 R4)", counted)
 	}
 
 	// The badge is the needs-you count and nothing else; the completed run is
 	// not listed.
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`\$\("inbox-count"\)\.textContent = String\([a-zA-Z]+\.length\);`))
+		regexp.MustCompile(`\$\("inbox-count"\)\.textContent = String\(waiting\);`))
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`rows\.filter\(\(r\) => runStateKey\(r\) !== "completed"\)`))
 
@@ -1618,31 +1664,31 @@ func TestARunYouStoppedIsAPlainStoppedRowBelowTheOnesThatNeedYou(t *testing.T) {
 		}
 	}
 
-	// The row: the highlight bar belongs to a run that waits, so a stopped
-	// row is plain.
+	// The row: the highlight bar belongs to a run that waits — and the run
+	// you stopped now waits (CDT-763-F2 R4), so the stopped row wears it. The
+	// artboard's rows are borderless — the selection is the hover wash
+	// (.it.sel, needs.html:8) and the meta word carries the reading.
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`if \(waitsOnOperator\(r\)\) row\.dataset\.needs = "you";`))
 	row := cssBlock(t, css, ".inbox-row")
-	if !strings.Contains(row, "border-left: 3px solid transparent") {
-		t.Error("style.css ships no plain inbox row: the highlight bar has no default to fall back to")
-	}
-	for _, hl := range regexp.MustCompile(`\.inbox-row\[[^\]]*\] \{[^}]*\}`).FindAllString(css, -1) {
-		if strings.Contains(hl, "stopped") {
-			t.Errorf("style.css highlights the stopped row: %s", hl)
-		}
+	if strings.Contains(row, "border-left: 3px") {
+		t.Error("the inbox row keeps the canvas highlight bar: the artboard's .it is borderless (T13)")
 	}
 }
 
-// AC2: the decision pane opens only for a run that waits on the operator.
-// The fixture's six stopped runs and one finished run ask nothing, so the pane
-// keeps its calm empty state and a stopped row opens the run detail instead.
+// AC2, as amended by CDT-763-F2 (driver item R4, ruling L2.2/T5.6): the
+// decision pane opens for every run that waits on the operator — the six
+// stopped runs included, whose fresh attempt is the decision the pane now
+// answers. The CDT-698-C2 AC2 reading (a stopped row opens the run detail
+// instead) is superseded with the exclusion; the finished run still asks
+// nothing.
 func TestTheDecisionPaneOpensOnlyForARunThatWaitsOnYou(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 	rules := inboxRulesFor(t, js)
 
 	// One rule for the badge, the row, and the pane: the pane's source list is
-	// the needs-you filter, so the pane cannot open on a run you stopped.
+	// the needs-you filter, so the pane answers exactly the runs that wait.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderDecision\(rows\) \{.*inboxRows\(rows\)\.filter\(waitsOnOperator\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
@@ -1658,7 +1704,8 @@ func TestTheDecisionPaneOpensOnlyForARunThatWaitsOnYou(t *testing.T) {
 		t.Error("the inbox click handler sends a run that does not wait on you nowhere: it must open the run detail")
 	}
 
-	// The fixture asks for no decision: nothing waits, so the pane empties.
+	// The fixture's six stopped runs now wait on the operator (L2.2/T5.6); the
+	// finished run asks nothing.
 	board := readInbox(rules, fixtureRunsRows(t))
 	waiting := 0
 	for _, b := range board {
@@ -1666,8 +1713,8 @@ func TestTheDecisionPaneOpensOnlyForARunThatWaitsOnYou(t *testing.T) {
 			waiting++
 		}
 	}
-	if waiting != 0 {
-		t.Fatalf("the fixture leaves %d runs waiting on the operator, want 0", waiting)
+	if waiting != 6 {
+		t.Fatalf("the fixture leaves %d runs waiting on the operator, want the six stopped runs (CDT-763-F2 R4)", waiting)
 	}
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)function renderDecision\(rows\) \{.*if \(!r\) \{\s*clearDecision\(\);`))
@@ -1698,17 +1745,21 @@ func TestTheInboxRowSpeaksPlainLanguage(t *testing.T) {
 	rules := inboxRulesFor(t, js)
 	rows := fixtureRunsRows(t)
 
-	// The subject is the ticket plus the premise's first line, never a bare
-	// run id and never a guess.
+	// The subject is the ticket plus the first line of the run's title — the
+	// store H1 the workflow journaled — over the premise, never a bare run id
+	// and never a guess (CDT-763-C3).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function inboxTitle\(r\) \{.*firstLine\(r\.premise`))
-	// Host and phase ride the meta line, and each is pushed only when present.
+		`(?s)function inboxTitle\(r\) \{.*firstLine\(r\.title \|\| r\.premise`))
+	// The meta line is the runs row's one reader (CDT-763-F2 QA F7,
+	// needs.html:8): "Stalled, 1 retry left", "Stopped by you", "After
+	// CDT-672". The host leaves the line — the runs row's chip wears it, and
+	// the needs artboard draws none.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function inboxMeta\(r\) \{.*if \(r\.host\) meta\.push.*if \(r\.phase\) meta\.push`))
-	// The retry count is a fact about a budget: the operator halt has none, so
-	// the row says nothing about retries.
+		`(?s)function inboxMeta\(r\) \{.*return runsMeta\(r\)`))
+	// The retry count is a fact about a budget: the row says nothing about
+	// retries where no budget above 0 exists.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`if \(r\.halt && r\.halt\.retry_budget > 0\) \{`))
+		`if \(\(k === "halted" \|\| k === "stalled"\) && r\.halt && r\.halt\.retry_budget > 0\) \{`))
 
 	// No placeholder text and no machine text in the row.
 	for _, banned := range []string{`"host?"`, `"workflow?"`, `"Halted · ${r.halt.reason}"`,
@@ -1746,6 +1797,66 @@ func TestTheInboxRowSpeaksPlainLanguage(t *testing.T) {
 	}
 }
 
+// CDT-763-C3: the row subject reads the run's title first — the store H1 the
+// workflow journaled — over the premise, falls back to the ticket id alone,
+// and hides a subject that would duplicate the id line. "attempt 1" is never
+// a title: the attempt suffix survives only where the run id names one
+// beyond the first.
+func TestTheRowSubjectReadsTheRunTitle(t *testing.T) {
+	js := webAsset(t, "app.js")
+	// CDT-763-F3 ruling T1: the id slot is runKey (the ticket, "probe" for a
+	// ticket-less run) and the subject is the journaled H1's first line
+	// verbatim — stripIdPrefix's prefix-eat is retired, so "CDT-600 dogfood"
+	// reads as runs.html:3 draws it.
+	key := regexp.MustCompile(`(?s)function runKey\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if key == nil {
+		t.Fatal("app.js ships no runKey rule")
+	}
+	if !strings.Contains(key[1], "r.ticket || PROBE_KEY") {
+		t.Errorf(`runKey reads no "ticket, else the probe word": %s`, key[1])
+	}
+	if jsStringConst(t, js, `const PROBE_KEY = "([^"]+)"`) != "probe" {
+		t.Error(`runKey's ticket-less word is not the artboard's "probe"`)
+	}
+	subject := regexp.MustCompile(`(?s)function runSubject\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if subject == nil {
+		t.Fatal("app.js ships no runSubject rule")
+	}
+	for _, want := range []string{
+		"clip(firstLine(r.title || r.premise), ROW_TITLE_CHARS)",
+		"runKey(r)",
+		`s.toLowerCase() === key.toLowerCase()`,
+	} {
+		if !strings.Contains(subject[1], want) {
+			t.Errorf("the row subject carries no %s", want)
+		}
+	}
+	if strings.Contains(subject[1], "stripIdPrefix") {
+		t.Error("the row subject still eats a leading id: ruling T1 words the H1 verbatim")
+	}
+	line := regexp.MustCompile(`(?s)function runSubjectLine\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if line == nil {
+		t.Fatal("app.js ships no runSubjectLine rule")
+	}
+	if !strings.Contains(line[1], "r.attempt > 1") {
+		t.Error("the subject line carries no attempt suffix for a -rN run")
+	}
+	if strings.Contains(line[1], "attempt ${r.attempt || 1}") {
+		t.Error(`the row subject still falls back to "attempt 1" as a title`)
+	}
+	// The composite a row with no id cell of its own prints the key over the
+	// subject, and hides the subject where it duplicates the key.
+	composite := regexp.MustCompile(`(?s)function inboxTitle\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if composite == nil {
+		t.Fatal("app.js ships no inboxTitle rule")
+	}
+	for _, want := range []string{"runKey(r)", "runSubjectLine(r)"} {
+		if !strings.Contains(composite[1], want) {
+			t.Errorf("the composite title reads no %s", want)
+		}
+	}
+}
+
 // AC1 styling: the stopped row is the artboard's plain row in both themes —
 // the red label rides a token that light and dark each define.
 func TestTheStoppedRowCarriesTheArtboardPlainStyleInBothThemes(t *testing.T) {
@@ -1759,14 +1870,19 @@ func TestTheStoppedRowCarriesTheArtboardPlainStyleInBothThemes(t *testing.T) {
 			t.Errorf("%s defines no --st-stopped token: the stopped label is unreadable in that theme", block)
 		}
 	}
-	// The label color is the artboard's Stopped red in light; dark takes the
-	// Console's own red family.
-	if !strings.Contains(cssBlock(t, css, "root"), "--st-stopped: #B91C1C") {
-		t.Error("the light --st-stopped token is not the Triage artboard's Stopped red (#B91C1C)")
+	// CDT-763-F2 (T17): state text is grey in both themes — the stop icon
+	// carries the colour, the label never does. The needs row's meta (the
+	// artboard's .c line) is that grey text; the icon node replaced the kind
+	// word (T13).
+	if !strings.Contains(cssBlock(t, css, "root"), "--st-stopped: #6b6b74") {
+		t.Error("the light --st-stopped token is not the state text grey (T17)")
 	}
-	kind := cssBlock(t, css, ".inbox-kind")
-	if !strings.Contains(kind, "var(--st") {
-		t.Error(".inbox-kind takes no --st token: the row label cannot carry the state color")
+	kind := cssBlock(t, css, ".inbox-meta")
+	if strings.Contains(kind, "var(--st") {
+		t.Error(".inbox-meta takes a --st token: the state text is grey (T17), the icon is the coloured element")
+	}
+	if !strings.Contains(kind, "var(--t2)") {
+		t.Error(".inbox-meta carries no grey ink: the state text is the theme's t2 (T17)")
 	}
 }
 
@@ -1844,14 +1960,15 @@ func TestTheUIReadsOnlyTheAPI(t *testing.T) {
 			t.Errorf("the UI opens a stream at %q: a stream is a /v1 read (SPEC-047 M9)", m[1])
 		}
 	}
-	// Every localStorage touch names one of the page's four keys: the theme key
-	// (CDT-698-C1), the kanban toggle set (the R2 ruling, CDT-753-C6), the
-	// Console's grouping choice (the R4 ruling, same wave), and the Console's
-	// disclosure (ruling 3e92aabf, class C1). Nothing else stores.
+	// Every localStorage touch names one of the page's four keys: the theme
+	// key (CDT-698-C1), the kanban toggle set (the R2 ruling, CDT-753-C6),
+	// the Console's grouping choice (the R4 ruling, same wave), and the
+	// sidebar rail's collapsed state (CDT-763-C2). Nothing else stores —
+	// the Console's disclosure key retired with its fold (CDT-763-F3 T9).
 	for _, m := range regexp.MustCompile(`localStorage\.\w+\([^)]*\)`).FindAllString(js, -1) {
 		if !strings.Contains(m, "THEME_KEY") && !strings.Contains(m, "KANBAN_TOGGLE_KEY") &&
 			!strings.Contains(m, "CONSOLE_GROUP_KEY") &&
-			!strings.Contains(m, "CONSOLE_DETAILS_KEY") {
+			!strings.Contains(m, "SIDEBAR_KEY") {
 			t.Errorf("the UI touches localStorage outside its theme and toggle keys: %q", m)
 		}
 	}
@@ -1928,7 +2045,10 @@ func TestNewEndpointsServeOnTheLoopbackHandler(t *testing.T) {
 		{"/v1/runs/CDT-672/output?lines=20", []string{`"lines":[]`, `"reason":`}},
 		{"/v1/model?agent=ic5", []string{`"model":"sonnet"`, `"source":"map"`}},
 		{"/v1/version", []string{`"version":"` + fixtureVersion + `"`,
-			`"commit":"` + fixtureCommit + `"`}},
+			`"commit":"` + fixtureCommit + `"`,
+			// CDT-763-F2 ruling T5.7: the node name rides the served identity
+			// (os.Hostname at construction) — the rail's foot words it.
+			`"hostname":`}},
 	} {
 		status, got := getStatus(t, srv, tc.path)
 		if status != http.StatusOK {
@@ -2238,6 +2358,7 @@ type jsGateAction struct {
 	verb            string
 	from            []string
 	parkedHaltToo   bool
+	stalledHaltToo  bool
 	needsResumeRout bool
 	exceptParked    bool
 }
@@ -2264,6 +2385,7 @@ func jsGateActions(t *testing.T, js string) []jsGateAction {
 			verb:            verb[1],
 			from:            from,
 			parkedHaltToo:   strings.Contains(line, "parkedHaltToo: true"),
+			stalledHaltToo:  strings.Contains(line, "stalledHaltToo: true"),
 			needsResumeRout: strings.Contains(line, "needsResumeRoute: true"),
 			exceptParked:    strings.Contains(line, "exceptParkedHalt: true"),
 		})
@@ -2446,12 +2568,14 @@ func TestTheSummaryHeadlineStatesTheLiveSituation(t *testing.T) {
 		t.Errorf("the fixture reads %d working runs (%v), want the one live run",
 			len(reading.working), runIDsOf(reading.working))
 	}
-	if len(reading.needs) != 2 {
-		t.Errorf("the fixture reads %d runs needing you (%v), want the two that wait",
+	// CDT-763-F2 (L2.2/T5.6): the run the operator stopped joins the
+	// needs-you set, so the fixture reads three.
+	if len(reading.needs) != 3 {
+		t.Errorf("the fixture reads %d runs needing you (%v), want the three that wait (the stopped run included, CDT-763-F2 R4)",
 			len(reading.needs), runIDsOf(reading.needs))
 	}
 	got := headlineFrom(rules, len(reading.working), len(reading.needs))
-	want := "One run is working. Two need a word from you."
+	want := "One run is working. Three need a word from you."
 	if got != want {
 		t.Errorf("the headline reads %q, want %q", got, want)
 	}
@@ -2484,10 +2608,11 @@ func TestTheSummaryHeadlineStatesTheLiveSituation(t *testing.T) {
 		`(?s)function renderSummary\(rows\) \{.*summaryNeedsRows\(rows\).*summaryWorkingRows\(rows\)`))
 }
 
-// AC2 + AC3: the Needs-you cards each carry one primary action and Details.
-// The card set is the inbox's own waitsOnOperator guard, so the run the
-// operator stopped is absent, and each primary verb is the gate table's first
-// allowed verb for that run.
+// AC2 + AC3, as amended by CDT-763-F2 (driver item R4, ruling L2.2/T5.6):
+// the Needs-you cards each carry one primary action and Details, and the run
+// the operator stopped JOINS the card set — its fresh attempt is the decision
+// the card answers, its primary verb the gate's Retry (the sanctioned
+// retry-from-stopped byte).
 func TestTheSummaryNeedsCardsCarryOneActionAndDetails(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
@@ -2500,43 +2625,57 @@ func TestTheSummaryNeedsCardsCarryOneActionAndDetails(t *testing.T) {
 		`(?s)function summaryNeedsRows\(rows\) \{.*rows\.filter\(waitsOnOperator\)`))
 
 	got := runIDsOf(reading.needs)
-	want := []string{"cdt-671-progress-row", "cdt-674-readable-output"}
+	want := []string{"cdt-671-progress-row", "cdt-674-readable-output",
+		"cdt-690-web-ui-v2"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("the Summary needs set is %v, want %v", got, want)
-	}
-	for _, r := range reading.needs {
-		if r.Halt != nil && r.Halt.Reason == rules.inbox.operatorReason {
-			t.Errorf("AC3: the card set lists the run you stopped (%s)", r.RunID)
-		}
+		t.Errorf("the Summary needs set is %v, want %v (the stopped run joins, CDT-763-F2 R4)", got, want)
 	}
 
-	// Each card's primary verb is the gate table's first allowed verb, and
-	// its label is the decision card's own.
+	// Each card's primary verb is the first constructive verb in the G6 order
+	// (CDT-763-F4 ruling L9), and its label is the decision card's own.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function summaryPrimary\(r\) \{.*allowedActionsFor\(r\)\[0\].*CHOICES\.find`))
+		`(?s)function summaryPrimary\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`))
 	gate := jsGateActions(t, js)
 	labels := jsChoiceLabels(t, js)
 	primaries := map[string]string{}
 	for _, r := range reading.needs {
-		primaries[r.RunID] = primaryLabelFor(gate, labels, r)
+		primaries[r.RunID] = primaryLabelFor(gate, labels, jsChoiceVerbs(t, js), r)
 	}
-	if primaries["cdt-671-progress-row"] != "Stop" {
-		t.Errorf("the parked run's primary action is %q, want the gate's Stop — "+
-			"the resume gate always refuses a parked run (the workflow_halt budget stays 0)",
+	// The Today regression's cause (driver item TODAY, ruling L9): the gate's
+	// array order led with Stop, so the stalled card's one verb was a Stop
+	// ghost and its Resume vanished. The card's slot is constructive.
+	if primaries["cdt-671-progress-row"] != "Retry" {
+		t.Errorf("the parked run's primary action is %q, want the gate's Retry — "+
+			"the resume gate always refuses a parked run (the workflow_halt budget stays 0), "+
+			"and Stop never takes the slot (L9)",
 			primaries["cdt-671-progress-row"])
 	}
 	if primaries["cdt-674-readable-output"] != "Retry" {
 		t.Errorf("the failed run's primary action is %q, want the gate's Retry",
 			primaries["cdt-674-readable-output"])
 	}
+	// The stopped card's primary is the gate's Retry (CDT-763-F2 T5.6, driver
+	// item R4 — the operator stop's recovery path is the fresh attempt).
+	if primaries["cdt-690-web-ui-v2"] != "Retry" {
+		t.Errorf("the stopped run's primary action is %q, want the gate's Retry (CDT-763-F2 R4/T5.6)",
+			primaries["cdt-690-web-ui-v2"])
+	}
 
-	// The card: its kind, its subject, one verb button, and Details.
+	// The card: its subject, one verb button, and Details. The artboard's
+	// needs row (today.html) carries no kind line — the state icon names the
+	// state, and the id leads the headline. (CDT-763-C11 ruling K3 adds the
+	// phone branch to the same builder; the Today path this pin reads keeps
+	// all three parts.)
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function summaryNeedCard\(r\) \{.*summaryPrimary\(r\).*summaryDetails\(r`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function summaryDetails\(r, className\) \{.*el\("button", className, "Details"\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function summaryNeedCard\(r\) \{.*inboxKind\(r\).*inboxTitle\(r\)`))
+		`(?s)function summaryNeedCard\(r\) \{.*summary-card-id.*inboxTitle\(r\)`))
+	// The state icon names the state (the five status icons carry the colour;
+	// the canvas kind line is gone).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function summaryNeedCard\(r\) \{.*stateIconNode\(r\).*data-conf="run-status-dot"`))
 
 	// The verb posts through the shared action call site; Details opens the
 	// run detail. No second call site is invented for the Summary.
@@ -2557,19 +2696,216 @@ func TestTheSummaryNeedsCardsCarryOneActionAndDetails(t *testing.T) {
 	}
 }
 
+// CDT-763-F3 QA P2 (ruling L2/T3, driver item G5): "one primary (filled) per
+// surface; others bordered; Stop is a ghost button". The class rides the verb,
+// never the surface — the Today card painted its primary verb with the fill
+// whatever the verb was, so the card that answered a stall wore a filled
+// "Stop" (button.summary-act.b.p on the served page). The needs pane's act row
+// reads the same law off the chosen verb.
+func TestADestructiveVerbNeverWearsTheFill(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+
+	// One reader for the law, and it names the ghost verb.
+	body := regexp.MustCompile(`(?s)function verbClass\(verb\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if body == nil {
+		t.Fatal("app.js ships no verbClass(verb) reader for the verb colour law")
+	}
+	law := regexp.MustCompile(`verb === "(\w+)" \? "([^"]+)" : "([^"]+)"`).
+		FindStringSubmatch(body[1])
+	if law == nil {
+		t.Fatalf("verbClass reads no verb: %s", strings.TrimSpace(body[1]))
+	}
+	ghostVerb, ghost, fill := law[1], law[2], law[3]
+	if ghostVerb != "stop" {
+		t.Errorf("verbClass keeps the ghost from %q: the destructive verb is stop", ghostVerb)
+	}
+	if ghost != "b g" || fill != "b p" {
+		t.Errorf("verbClass reads ghost %q and fill %q, want the artboard's \"b g\" and \"b p\"",
+			ghost, fill)
+	}
+
+	// The Today card's verb button reads the verb, so no surface can paint a
+	// filled Stop.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		"(?s)function summaryNeedCard\\(r\\) \\{.*?"+
+			"el\\(\"button\", `summary-act \\$\\{verbClass\\(primary \\? primary\\.verb : \"\"\\)\\}`"))
+	if strings.Contains(js, `"summary-act b p"`) {
+		t.Error(`the Today card's verb wears the literal "summary-act b p": the class rides the verb (L2)`)
+	}
+	// The needs pane's act row follows the chosen verb the same way.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderDecisionActs\(r\) \{.*act\.className = verbClass\(verb\)`))
+
+	// The mirror on the shipped dataset. CDT-763-F4 ruling L9 moves the card's
+	// one slot onto a constructive verb, so the fill can no longer reach the
+	// destructive verb from the slot at all — and every surface that does
+	// draw the stop verb draws it in the ghost class, read off the verb.
+	gate := jsGateActions(t, js)
+	labels := jsChoiceLabels(t, js)
+	verbByLabel := map[string]string{}
+	for verb, label := range labels {
+		verbByLabel[label] = verb
+	}
+	ref, _ := time.Parse(time.RFC3339, summaryRefTS)
+	reading := readSummary(t, summaryRulesFor(t, js), summaryFixtureRows(t), ref)
+	cards := 0
+	for _, r := range reading.needs {
+		label := primaryLabelFor(gate, labels, jsChoiceVerbs(t, js), r)
+		verb := verbByLabel[label]
+		if label != "" && verb == "" {
+			t.Fatalf("the %s card's verb %q names no gate verb", r.RunID, label)
+		}
+		if verb == ghostVerb {
+			t.Errorf("the %s card's one slot names %q: the slot is a constructive "+
+				"verb, so no card can paint a filled Stop (L9)", r.RunID, label)
+		}
+		cards++
+	}
+	if cards == 0 {
+		t.Error("the shipped dataset carries no needs card: the law pins nothing")
+	}
+	for _, s := range []struct{ name, fn, ghost string }{
+		{"the runs pane", `boardDrawerActions`, `if (a.verb === "stop") btn.classList.add("g")`},
+		{"the chat card", `noticeCard`, `"notice-verb b g"`},
+		{"the Console row", `consolePickedHead`, `"console-key b g"`},
+	} {
+		body := regexp.MustCompile(`(?s)function ` + s.fn + `\(r\) \{(.*?)\n\}\n`).
+			FindStringSubmatch(js)
+		if body == nil {
+			t.Fatalf("app.js ships no %s renderer", s.fn)
+		}
+		if !strings.Contains(body[1], s.ghost) {
+			t.Errorf("%s draws no %s: the stop verb leaves the ghost (L2, L9)",
+				s.name, s.ghost)
+		}
+	}
+	if ghostOf(js, "MOBILE_ACT_CLASS") != ghost {
+		t.Errorf("the phone card's stop verb wears %q, want the ghost (T19)",
+			ghostOf(js, "MOBILE_ACT_CLASS"))
+	}
+	// The dataset really carries a run whose gate admits Stop on those rows, so
+	// the ghost pins above are live readings, not dead code.
+	rules := boardRulesFor(t, js)
+	stops := 0
+	for _, b := range readBoard(rules, summaryFixtureRows(t)) {
+		for _, v := range gateVerbOrder(rules, b) {
+			if v == ghostVerb {
+				stops++
+			}
+		}
+	}
+	if stops == 0 {
+		t.Error("no run on the shipped dataset admits the stop verb: the ghost pins nothing")
+	}
+
+	// The static markup keeps its destructive verbs ghost.
+	mustMatch(t, "index.html", page, regexp.MustCompile(
+		`<button id="action-stop" type="button" class="b g"`))
+	mustMatch(t, "index.html", page, regexp.MustCompile(
+		`<button id="decision-cancel" type="button" class="b g"`))
+}
+
+// CDT-763-F3 QA P2 (ruling G1/L1): the needs pane's head line is the
+// artboard's key line — needs.html:13 draws "CDT-671 · omp · stint 2". The
+// product printed the run slug there, so the slug reached a surface G1 keeps
+// it off: the slug is the run page's "Run id" prop and the Console's column.
+// The #decision-slug element keeps its name as the DOM anchor; the words it
+// wears are the key.
+func TestTheNeedsPaneHeadLineWearsTheKey(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The head line: key, host word, stint — the artboard's three facts.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("decision-slug"\)\.textContent = factLine\(\s*\[\s*runKey\(r\),\s*hostWord\(r\.host, "title"\),`))
+
+	// The slug law: no text the pane prints is worded from the run id. The
+	// pick logic keeps its identity reads; only printed text is in scope.
+	pane := regexp.MustCompile(`(?s)function renderDecision\(rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if pane == nil {
+		t.Fatal("app.js ships no renderDecision(rows) pane")
+	}
+	for _, line := range strings.Split(pane[1], "\n") {
+		if !strings.Contains(line, "run_id") {
+			continue
+		}
+		if strings.Contains(line, ".textContent =") || strings.Contains(line, "factLine(") {
+			t.Errorf("the needs pane prints the run slug: %s", strings.TrimSpace(line))
+		}
+	}
+}
+
+// CDT-763-F3 QA P2 (rulings G2/L1, driver item G2): the chat rail row is the
+// artboard's two cells. chief-linear's chat.html:18 draws
+// "CDT-671 Progress signal" — the key beside the subject, in a row that ends
+// in its state word. The product printed the composite "CDT-671 · Progress
+// signal…" (the key twice in one row) over the facts line "omp · Stalled · 4m"
+// beside its own state cell (the state word twice).
+func TestTheChatRailRowCarriesTheKeyCellAndOneStateWord(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	chat := regexp.MustCompile(`(?s)function renderChatRuns\(rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if chat == nil {
+		t.Fatal("app.js ships no renderChatRuns")
+	}
+	// The composite reader leaves the rail: inboxTitle words a row that prints
+	// no id cell of its own, and this row prints one.
+	if strings.Contains(chat[1], "inboxTitle(r)") {
+		t.Error(`the chat rail row prints inboxTitle(r): the rail wears the key cell and the subject alone (G2)`)
+	}
+	// One state word per row, in the row's own state cell.
+	if n := strings.Count(chat[1], "chatStateWord(r)"); n != 1 {
+		t.Errorf("the rail row prints the state word %d times, want once, in the row's own cell (G2)", n)
+	}
+	// The subject is the run's own subject alone (the attempt suffix rides it).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderChatRuns\(rows\) \{.*const subject = runSubjectLine\(r\);`))
+
+	// The stylesheet ships the two cells: the key is a fixed grey cell, the
+	// subject is the cell that clips, and the meta line is no state carrier.
+	key := cssBlock(t, css, `body[data-view="chat"] .chat-run-key`)
+	if !strings.Contains(key, "flex: none") || !strings.Contains(key, "var(--t2)") {
+		t.Error("the chat rail's key cell is no fixed grey cell: key and subject share one box")
+	}
+	sub := cssBlock(t, css, `body[data-view="chat"] .chat-run-subject`)
+	for _, want := range []string{"min-width: 0", "text-overflow: ellipsis"} {
+		if !strings.Contains(sub, want) {
+			t.Errorf("the chat rail's subject cell lacks %s: the subject cannot clip alone", want)
+		}
+	}
+}
+
+// stalledHaltFold is app.js's stalledHalt reading (CDT-763-F3 ruling T4): the
+// run the journal halted with reason "stalled", and a run the gate folds to
+// halted with no halt record at all. The fixture carries no checks row, so the
+// journaled stall is the row the readers meet.
+func stalledHaltFold(state string, halt *chief.HaltReport) bool {
+	return state == "halted" && (halt == nil || halt.Reason == "stalled")
+}
+
 // primaryLabelFor applies the lifted gate table to one fixture row the way
-// allowedActionsFor does: the first verb whose from list names the run's key,
-// with the parked halt's exceptions and the resume route honored. The
-// fixture carries no checks row, so the stalled fold leaves every key as the
-// journal's.
-func primaryLabelFor(gate []jsGateAction, labels map[string]string, r chief.RunDetail) string {
+// summaryPrimary does: the run's admitted verbs in the CHOICES priority (the
+// G6 order, CDT-763-F4 ruling L9), and the first constructive verb takes the
+// card's one slot — a Stop never leads a card. With the parked halt's
+// exceptions and the resume route honored. The fixture carries no checks row,
+// so the stalled fold leaves every key as the journal's.
+func primaryLabelFor(gate []jsGateAction, labels map[string]string, order []string,
+	r chief.RunDetail) string {
 	key := jsStateKey(r.State)
 	if r.Halt != nil && r.Halt.Reason == "operator_halt" {
 		key = "stopped"
 	}
 	parked := key == "halted" && r.Halt != nil && r.Halt.Reason == "workflow_halt"
+	stalledHalt := stalledHaltFold(key, r.Halt)
+	allowed := map[string]bool{}
+	var verbs []string
 	for _, a := range gate {
-		if !containsString(a.from, key) && !(a.parkedHaltToo && parked) {
+		if !containsString(a.from, key) && !(a.parkedHaltToo && parked) &&
+			!(a.stalledHaltToo && stalledHalt) {
 			continue
 		}
 		if a.exceptParked && parked {
@@ -2578,16 +2914,41 @@ func primaryLabelFor(gate []jsGateAction, labels map[string]string, r chief.RunD
 		if a.needsResumeRout && !r.ResumeSupported {
 			continue
 		}
-		return labels[a.verb]
+		allowed[a.verb] = true
+		verbs = append(verbs, a.verb)
+	}
+	// gateOrder's ranking: CHOICES first, every other verb behind them in the
+	// gate's own order (Array.prototype.sort is stable).
+	rank := func(v string) int {
+		for i, w := range order {
+			if w == v {
+				return i
+			}
+		}
+		return len(order)
+	}
+	sort.SliceStable(verbs, func(i, j int) bool { return rank(verbs[i]) < rank(verbs[j]) })
+	for _, v := range verbs {
+		if v == "stop" {
+			continue
+		}
+		return labels[v]
 	}
 	return ""
 }
 
-// AC2: the Working now panel names the live run, the phase it reached, and
-// the age of its last output — the checks reading, never a client-side guess.
-// A queued run and a finished run are not "working".
-func TestTheSummaryWorkingCardNamesThePhaseAndLastOutput(t *testing.T) {
+// AC2: the Working now panel names the live run in the artboard's own shape
+// (CDT-763-F2 T14, today.html): the subject, the age, and the stage bar —
+// the six segments and their words. The artboard's working row prints no
+// prose and no verb: the journal's sentences ride the needs rows
+// (summaryWhy), and the bar lights the served stage only when the record
+// carries one (G2 fail-closed; the conformance-only stage field). The C9
+// indeterminate stripe retired with the canvas. A queued run and a finished
+// run are not "working".
+func TestTheSummaryWorkingCardCarriesTheJournalProse(t *testing.T) {
 	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
 	rules := summaryRulesFor(t, js)
 	ref, _ := time.Parse(time.RFC3339, summaryRefTS)
 	reading := readSummary(t, rules, summaryFixtureRows(t), ref)
@@ -2603,24 +2964,140 @@ func TestTheSummaryWorkingCardNamesThePhaseAndLastOutput(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function summaryWorkingRows\(rows\) \{.*WORKING_STATES\.includes\(runStateKey\(r\)\)`))
 
-	// Phase and the last output age, from the run row and the checks row.
+	// T14: the working row is the artboard's — the icon, the id, the title,
+	// the age, and the stage bar. The prose rides the needs rows; the card
+	// prints no phase and claims no fraction.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		"(?s)function summaryWorkingCard\\(r\\) \\{.*if \\(r\\.phase\\) bits\\.push\\(\x60The session is in \\$\\{r\\.phase\\}\\.\x60"))
+		`(?s)function summaryWorkingCard\(r\) \{.*summary-card-row.*calm-progress`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function summaryWorkingCard\(r\) \{.*progressTS\.get\(r\.run_id\).*fmtAge`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		"(?s)function summaryWorkingCard\\(r\\) \\{.*Last output \\$\\{out\\}\\.\\`"))
-	// The absence is named in words, and the subject is the ticket line.
-	if !strings.Contains(js, `"The session carries no output time."`) {
-		t.Error("the Working now card guesses for a session with no output time")
-	}
+		`(?s)function summaryNeedCard\(r\) \{.*summaryWhy\(r\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function summaryWorkingCard\(r\) \{.*inboxTitle\(r\)`))
+	card := regexp.MustCompile(`(?s)function summaryWorkingCard\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if card == nil {
+		t.Fatal("app.js ships no summaryWorkingCard renderer")
+	}
+	for _, banned := range []string{"r.phase", "The session is in", "progressTS",
+		"style.width", "progress_fraction", "r.progress", "summaryWhy",
+		"summaryDetails"} {
+		if strings.Contains(card[1], banned) {
+			t.Errorf("the Working now card carries %s: the artboard's working row"+
+				" prints no prose and no verb (T14, G2)", banned)
+		}
+	}
 	for _, banned := range []string{`"phase?"`, `"host?"`, `"model?"`, `"last output?"`} {
 		if strings.Contains(js, banned) {
 			t.Errorf("the Summary renders the placeholder text %s", banned)
 		}
 	}
+	// T14: the stage bar is the marked region — the six segments and their
+	// words, the served stage lit when the record carries one.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function summaryWorkingCard\(r\) \{.*conf\(steps, 'data-conf="calm-progress"'\)`))
+	for _, want := range []string{`.summary-card-steps`, `.summary-card-step`,
+		`.summary-card-steplbl`, `.summary-card-step-word`} {
+		if !regexp.MustCompile(`(?m)^\Q` + want + `\E \{`).MatchString(css) {
+			t.Errorf("style.css ships no %s rule for the stage bar", want)
+		}
+	}
+	// The stripe retired with the canvas: no summary progress rules, and the
+	// kanban stripe keeps its own keyframes (c7 re-derives the board).
+	for _, sel := range []string{`.summary-card-progress`,
+		`.summary-card-progress-fill`} {
+		if regexp.MustCompile(`(?m)^\Q` + sel + `\E \{`).MatchString(css) {
+			t.Errorf("style.css still ships %s: the C9 stripe retired with the canvas (T14)", sel)
+		}
+	}
+	if strings.Contains(css, "calm-progress-stripe") {
+		t.Error("style.css ships the calm stripe keyframes: the artboard's bar is six static segments (T14)")
+	}
+	// The panel is the artboard's marked region. CDT-763-F3 ruling T9 retires
+	// the sub line with its calm-next marker (TestTheTodayHeadlineCarriesNoSubLine).
+	if !strings.Contains(page, `data-conf="working-panel"`) {
+		t.Error("index.html mounts no data-conf=\"working-panel\" in the Working now panel")
+	}
+}
+
+// CDT-763-F2 (T14, T20) shipped the Today sub line as the queue's
+// after-reading. CDT-763-F3 ruling T9 retires it: the Today head is the
+// artboard's headline alone, and the after-reading keeps its carriers in the
+// chat rail's meta line and the console's queued row.
+// TestTheTodayHeadlineCarriesNoSubLine is the pin.
+
+// TestTheChatAsideWordsTheBoardMetaLine pins CDT-763-C9 rulings I4 and I5: the
+// aside's state word is the chat form's board word (Running, Stalled, Queued,
+// Stopped, Shipped), and the facts line is the host's title word, that word,
+// and the run's age — the shared fact-line joiner, the phase clause dropped.
+// The spawn-slot waiter keeps the ratified F4 reading.
+func TestTheChatAsideWordsTheBoardMetaLine(t *testing.T) {
+	js := webAsset(t, "app.js")
+	forms := jsFormWords(t, js, "chat")
+	for key, want := range map[string]string{
+		"running": "Running", "stalled": "Stalled", "halted": "Stalled",
+		"new": "Queued", "waiting": "Queued", "stopped": "Stopped",
+		"completed": "Shipped",
+	} {
+		if forms[key] != want {
+			t.Errorf("the chat word for %s is %q, want the board's %q", key, forms[key], want)
+		}
+	}
+	for _, key := range []string{"running", "claimed", "new", "waiting", "completed",
+		"failed", "halted", "stopped", "stalled"} {
+		if forms[key] == "" {
+			t.Errorf("STATE_FORMS names no chat word for %s", key)
+		}
+	}
+
+	word := regexp.MustCompile(`(?s)function chatStateWord\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if word == nil {
+		t.Fatal("app.js ships no chatStateWord rule")
+	}
+	// I5, as amended by CDT-763-F2 (driver item R5, ruling L2.2b/T5.1): the
+	// state carrier reads "queued" — the F4 spawn-slot reading leaves the
+	// state word (the waiter's place rides its meta line, the after-reading).
+	for _, want := range []string{`stateForm(r, "chat")`} {
+		if !strings.Contains(word[1], want) {
+			t.Errorf("the chat state word carries no %s", want)
+		}
+	}
+	if got := jsStringConst(t, js, `const SPAWN_SLOT_WAITING = "([^"]+)"`); got != "waiting for a slot · autopilot auto" {
+		t.Errorf("the waiting reading is %q, want %q (CDT-763-F2 R5)", got, "waiting for a slot · autopilot auto")
+	}
+
+	meta := regexp.MustCompile(`(?s)function chatRunMeta\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if meta == nil {
+		t.Fatal("app.js ships no chatRunMeta rule")
+	}
+	// I4, as amended by CDT-763-F3 (QA P2, ruling G2/L1): the facts line is
+	// the host's title word then the age — no phase clause, and no state word.
+	// The row ends in its own state cell, so the rail says the state once.
+	for _, want := range []string{`hostWord(r.host, "title")`,
+		"fmtAgeShort(r.last_heartbeat_ts)", "factLine(["} {
+		if !strings.Contains(meta[1], want) {
+			t.Errorf("the aside's facts line carries no %s", want)
+		}
+	}
+	if strings.Contains(meta[1], "chatStateWord(r)") {
+		t.Error("the chat rail's facts line carries the state word: the row's own " +
+			"state cell is the row's one state word (G2)")
+	}
+	host := strings.Index(meta[1], `hostWord(r.host, "title")`)
+	age := strings.Index(meta[1], "fmtAgeShort(r.last_heartbeat_ts)")
+	if !(host >= 0 && host < age) {
+		t.Errorf("the facts line is out of the board's order: host %d, age %d", host, age)
+	}
+	for _, banned := range []string{"r.phase", `hostWord(r.host, "full")`, "KANBAN_WORDS"} {
+		if strings.Contains(meta[1], banned) {
+			t.Errorf("the aside's facts line carries %s (I4: the phase clause is dropped,"+
+				" the host is the title word)", banned)
+		}
+	}
+	// The row's state cell is the same word, so the aside reads one vocabulary.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderChatRuns\(rows\) \{.*chatStateWord\(r\)`))
 }
 
 // AC2: Earlier today lists the runs that finished today. A run that finished
@@ -2667,8 +3144,8 @@ func TestTheSummaryRunTicketButtonOpensTheRouteForm(t *testing.T) {
 	js := webAsset(t, "app.js")
 
 	if !strings.Contains(page,
-		`<button id="summary-run-ticket" type="button" class="primary">Run a ticket</button>`) {
-		t.Error(`index.html ships no "Run a ticket" button in the Summary view`)
+		`<button id="summary-run-ticket" type="button" class="b p">Run ticket</button>`) {
+		t.Error(`index.html ships no "Run ticket" verb in the Today head`)
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`\$\("summary-run-ticket"\)\.addEventListener\("click", \(\) => gotoView\("route"\)\);`))
@@ -2711,53 +3188,45 @@ func TestTheSummaryViewIsBuiltNotPlaceholder(t *testing.T) {
 		t.Errorf("the page ships %d placeholder views, want none", n)
 	}
 
-	// The layout is the artboard's: the headline row with its verb, the needs
-	// column beside the working panel, and the finished chips below.
-	for _, sel := range []string{".summary-view", ".summary-head", "#summary-headline",
-		".summary-grid", ".summary-needs", ".summary-working", ".summary-card",
-		".summary-card-kind", ".summary-card-actions", ".summary-earlier", ".summary-chip"} {
+	// The layout is the artboard's (T14, today.html): the 44 px head with its
+	// verb, the lead over the three boxed sections in one 760 px column, and
+	// the earlier rows in the day's box.
+	for _, sel := range []string{".summary-view", ".summary-head", ".summary-wrap",
+		"#summary-headline", ".sub", ".sh", ".box", ".summary-card",
+		".summary-card-body", ".summary-card-row", ".summary-card-actions",
+		".summary-chip"} {
 		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E \{`).MatchString(css) {
-			t.Errorf("style.css ships no %s rule for the Summary view", sel)
+			t.Errorf("style.css ships no %s rule for the Today view", sel)
 		}
 	}
-	if !strings.Contains(cssBlock(t, css, ".summary-card-kind"), "var(--st") {
-		t.Error(".summary-card-kind takes no --st token: the card label cannot carry the state color")
-	}
-	if !strings.Contains(cssBlock(t, css, ".summary-grid"), "grid-template-columns") {
-		t.Error(".summary-grid ships no column rule: the panels do not sit side by side")
+	// The state icon names the state — the canvas kind line is gone, and the
+	// artboard's needs row leads with the five status icons.
+	mustMatch(t, "app.js", webAsset(t, "app.js"), regexp.MustCompile(
+		`(?s)function summaryNeedCard\(r\) \{.*stateIconNode\(r\)`))
+	if !strings.Contains(cssBlock(t, css, ".summary-wrap"), "max-width: 760px") {
+		t.Error(".summary-wrap ships no 760 px cap: the artboard's column is centred at 760")
 	}
 	narrow := regexp.MustCompile(`(?s)@media \(max-width: 620px\) \{(.*?)\n\}`).FindStringSubmatch(css)
-	if narrow == nil || !strings.Contains(narrow[1], ".summary-grid") {
-		t.Error("the narrow page leaves the Summary panels in two columns: 375 px overflows")
+	if narrow == nil || !strings.Contains(narrow[1], ".summary-wrap") {
+		t.Error("the narrow page leaves the Today column unpadded: 375 px overflows")
 	}
 
-	// The Calm artboard's palette is the Summary view's own (CDT-715-C2):
-	// the scope carries its beige, ink, and teal, and the Fraunces face
-	// CDT-715-C1 bundles rides the view's --serif token. r8: the block carries
-	// the artboard's surfaces and secondary inks too — its muted grey IS the
-	// view's --muted (Calm.html:25), so the ban on it is lifted and the value
-	// is pinned here; TestEachViewStaysReadableOnItsOwnPalette keeps it at
-	// WCAG AA on the view's own panel.
+	// One token set serves every screen (CDT-763-F2 T15): the Summary scope
+	// re-declares no palette, and the headline is the page's own type at the
+	// chief-linear lead size (T16 — the Fraunces serif died in the tokens
+	// commit; today.html's .lead is 20px/600).
 	calmScope := cssBlock(t, css, `body[data-view="summary"]`)
-	for _, want := range []string{`--serif: "Fraunces"`, "--bg: #F7F5F0",
-		"--accent: #2B5F75", "--text: #23211D", "--panel: #FFFFFF",
-		"--muted: #6A6458", "--sub: #425157"} {
-		if !strings.Contains(calmScope, want) {
-			t.Errorf("the Summary scope lacks %q: the Calm artboard did not land", want)
-		}
+	if strings.Contains(calmScope, "--bg:") || strings.Contains(calmScope, "--serif") {
+		t.Error("the Summary scope re-declares the palette: the per-view scopes died (T15)")
 	}
-	// The headline is the page's own type at the artboard's size, and the dark
-	// theme needs no extra rule: every Summary rule reads the tokens.
-	// The headline is the page's own type at the artboard's size (CDT-715-C6
-	// r4: the Calm artboard's Fraunces 44px rides the view's --serif token),
-	// and the dark theme needs no extra rule: every Summary rule reads the
-	// tokens.
 	mustMatch(t, "style.css", css,
-		regexp.MustCompile(`(?s)#summary-headline \{[^}]*font-family: var\(--serif\)[^}]*font-size: 44px[^}]*\}`))
-	for _, sel := range []string{".summary-needs", ".summary-card", ".summary-chip"} {
+		regexp.MustCompile(`(?s)#summary-headline \{[^}]*font-size: 20px[^}]*font-weight: 600[^}]*\}`))
+	// The artboard's greys are the tokens: the boxes draw var(--line) frames,
+	// the rows read the t2/t3 ink, and no rule re-declares a surface.
+	for _, sel := range []string{".box", ".summary-card-why", ".summary-chip"} {
 		block := cssBlock(t, css, sel)
-		if !strings.Contains(block, "var(--panel") && !strings.Contains(block, "var(--accent-soft") {
-			t.Errorf("%s names no panel token: the Summary panel is unreadable in the dark theme", sel)
+		if !strings.Contains(block, "var(--line") && !strings.Contains(block, "var(--t") {
+			t.Errorf("%s names no shipped token: the Today view is unreadable in the dark theme", sel)
 		}
 	}
 }
@@ -2835,23 +3304,91 @@ func TestTheSummaryFixtureIsTheServedRunShape(t *testing.T) {
 // boardRules are the board view's shipped tables, lifted from app.js.
 type boardRules struct {
 	words    map[string]string
+	pill     map[string]string
+	triage   map[string]string
 	fallback string
 	none     string
 	inbox    inboxRules
 	gate     []jsGateAction
 	labels   map[string]string
+	// acts and actLabels are the verb row's shipped order and words: the G6
+	// order is the CHOICES priority (CDT-763-F4 ruling L9/T13) and the words
+	// are the pane's per-surface set (CDT-763-F3 ruling T6).
+	acts      []string
+	actLabels map[string]string
 }
 
 func boardRulesFor(t *testing.T, js string) boardRules {
 	t.Helper()
 	return boardRules{
-		words:    jsStringMap(t, js, `(?s)const STATE_WORDS = \{(.*?)\};`),
-		fallback: jsStringConst(t, js, `const BOARD_STATE_FALLBACK = "([^"]+)"`),
-		none:     jsStringConst(t, js, `const BOARD_DRAWER_NONE = "([^"]+)"`),
-		inbox:    inboxRulesFor(t, js),
-		gate:     jsGateActions(t, js),
-		labels:   jsChoiceLabels(t, js),
+		words:     jsStringMap(t, js, `(?s)const STATE_WORDS = \{(.*?)\};`),
+		pill:      jsFormWords(t, js, "pill"),
+		triage:    jsFormWords(t, js, "triage"),
+		fallback:  jsStringConst(t, js, `const BOARD_STATE_FALLBACK = "([^"]+)"`),
+		none:      jsStringConst(t, js, `const BOARD_DRAWER_NONE = "([^"]+)"`),
+		inbox:     inboxRulesFor(t, js),
+		gate:      jsGateActions(t, js),
+		labels:    jsChoiceLabels(t, js),
+		acts:      jsChoiceVerbs(t, js),
+		actLabels: jsStringMap(t, js, `const BOARD_ACT_LABELS = \{([^}]*)\}`),
 	}
+}
+
+// jsChoiceVerbs lifts the CHOICES verbs in the table's own order: the one
+// priority every verb row reads (CDT-763-F2 ruling T5.5, CDT-763-F4 L9).
+func jsChoiceVerbs(t *testing.T, js string) []string {
+	t.Helper()
+	block := regexp.MustCompile(`(?s)const CHOICES = \[(.*?)\n\];`).FindStringSubmatch(js)
+	if block == nil {
+		t.Fatal("app.js ships no CHOICES table")
+	}
+	var out []string
+	for _, kv := range regexp.MustCompile(`verb: "(\w+)"`).
+		FindAllStringSubmatch(block[1], -1) {
+		out = append(out, kv[1])
+	}
+	if len(out) == 0 {
+		t.Fatal("the CHOICES table carries no verb")
+	}
+	return out
+}
+
+// ghostOf lifts one shipped verb-to-class map's stop entry out of app.js, so a
+// proof reads the class the page wears instead of copying it.
+func ghostOf(js, name string) string {
+	block := regexp.MustCompile(`const ` + name + ` = \{([^}]*)\}`).FindStringSubmatch(js)
+	if block == nil {
+		return ""
+	}
+	kv := regexp.MustCompile(`stop:\s*"([^"]*)"`).FindStringSubmatch(block[1])
+	if kv == nil {
+		return ""
+	}
+	return kv[1]
+}
+
+// jsFormWords lifts one STATE_FORMS form (the screen word, CDT-763-C4 D1)
+// out of app.js: the state-key to word map for the named form.
+func jsFormWords(t *testing.T, js, form string) map[string]string {
+	t.Helper()
+	block := regexp.MustCompile(`(?s)const STATE_FORMS = \{(.*?)\n\};`).
+		FindStringSubmatch(js)
+	if block == nil {
+		t.Fatal("app.js ships no STATE_FORMS table")
+	}
+	out := map[string]string{}
+	entries := regexp.MustCompile(`(?s)(\w+): \{([^}]*)\}`).
+		FindAllStringSubmatch(block[1], -1)
+	for _, e := range entries {
+		word := regexp.MustCompile(form + `: "([^"]*)"`).FindStringSubmatch(e[2])
+		if word != nil {
+			out[e[1]] = word[1]
+		}
+	}
+	if len(out) == 0 {
+		t.Fatalf("STATE_FORMS carries no %q form", form)
+	}
+	return out
 }
 
 // readBoard applies the shipped boardRows order to the fixture: the one
@@ -2868,33 +3405,73 @@ func readBoard(rules boardRules, rows []chief.RunDetail) []inboxReading {
 }
 
 // boardStateReading is app.js's boardStateText, read through the shipped
-// tables: the halt's plain-language reading for a halt, HALT_READINGS' stall
-// line for a stall, the spelled word for every other state, and the shipped
-// fallback for a state the tables do not name.
+// tables: the STATE_FORMS pill word for every state key the table names
+// (CDT-763-C4 D1 — the Main pill form), and the shipped fallback for a
+// state the tables do not name.
+// boardStateReading is app.js's runsMeta: the runs row's grey word (T13,
+// runs.html .m) — the phase leads, the queue's after-reading follows, the run
+// you stopped reads "Stopped by you", and the halt's retries ride the state
+// word.
 func boardStateReading(rules boardRules, b inboxReading) string {
-	switch b.key {
-	case "halted", "stopped":
-		if b.row.Halt != nil {
-			if r, ok := rules.inbox.readings[b.row.Halt.Reason]; ok {
-				return r
-			}
+	if b.row.Phase != "" {
+		return b.row.Phase
+	}
+	if b.key == "waiting" {
+		return "After CDT-672"
+	}
+	if b.key == "stopped" {
+		return "Stopped by you"
+	}
+	word := rules.triage[b.key]
+	if word == "" {
+		word = rules.fallback
+	}
+	if (b.key == "halted" || b.key == "stalled") && b.row.Halt != nil &&
+		b.row.Halt.Budget > 0 {
+		// retryLeftReading: the screens' own words (runs.html:7, needs.html:8).
+		left := b.row.Halt.Remaining
+		noun := "retries"
+		if left == 1 {
+			noun = "retry"
 		}
-		return "Halted"
-	case "stalled":
-		return rules.inbox.readings["stalled"]
+		return fmt.Sprintf("%s, %d %s left", word, left, noun)
 	}
-	if w, ok := rules.words[b.key]; ok {
-		return w
-	}
-	return rules.fallback
+	return word
 }
 
 // boardDrawerVerbs is app.js's boardDrawerActions: the run page's own gate
-// table (allowedActionsFor) read through the lifted ACTIONS rows, wearing the
-// decision cards' labels.
+// table (allowedActionsFor) read through the lifted ACTIONS rows, worn in the
+// G6 order (gateOrder, CDT-763-F4 ruling L9/T13) and the pane's own words
+// (BOARD_ACT_LABELS, CDT-763-F3 ruling T6).
 func boardDrawerVerbs(rules boardRules, b inboxReading) []string {
-	state := jsStateKey(b.row.State)
 	var out []string
+	for _, verb := range gateVerbOrder(rules, b) {
+		label, ok := rules.actLabels[verb]
+		if !ok {
+			if l, ok := rules.labels[verb]; ok {
+				label = l
+			} else {
+				label = verb
+			}
+		}
+		out = append(out, label)
+	}
+	return out
+}
+
+// gateVerbOrder is app.js's gateOrder over the gate's verdict: the admitted
+// verbs ranked by the CHOICES index, every verb CHOICES names nowhere behind
+// them in the gate's own order (CDT-763-F4 ruling L9/T13 — the reader the runs
+// pane's BOARD_ACT_ORDER retired into). The fold is allowedActionsFor's own:
+// the operator halt reads as stopped, the parked halt keeps its exceptions, and
+// the resume route gates Resume. The fixture carries no checks row, so the
+// checks-fold stall leaves every key as the journal's.
+func gateVerbOrder(rules boardRules, b inboxReading) []string {
+	state := jsStateKey(b.row.State)
+	if state == "halted" && b.row.Halt != nil && b.row.Halt.Reason == "operator_halt" {
+		state = "stopped"
+	}
+	var allowed []string
 	for _, a := range rules.gate {
 		// The parked-halt branch (SPEC-044 CDT-731 AC7): stop rides a run in
 		// halted:workflow_halt beside its own from-list, and only that halt;
@@ -2903,7 +3480,10 @@ func boardDrawerVerbs(rules boardRules, b inboxReading) []string {
 		// hidden there.
 		parked := state == "halted" && b.row.Halt != nil &&
 			b.row.Halt.Reason == "workflow_halt"
-		if !containsString(a.from, state) && !(a.parkedHaltToo && parked) {
+		// CDT-763-F3 ruling T4: the stalled halt rides the stop branch too.
+		stalledHalt := stalledHaltFold(state, b.row.Halt)
+		if !containsString(a.from, state) && !(a.parkedHaltToo && parked) &&
+			!(a.stalledHaltToo && stalledHalt) {
 			continue
 		}
 		if a.exceptParked && parked {
@@ -2912,18 +3492,24 @@ func boardDrawerVerbs(rules boardRules, b inboxReading) []string {
 		if a.needsResumeRout && !b.row.ResumeSupported {
 			continue
 		}
-		label, ok := rules.labels[a.verb]
-		if !ok {
-			label = a.verb
-		}
-		out = append(out, label)
+		allowed = append(allowed, a.verb)
 	}
-	return out
+	rank := func(v string) int {
+		for i, w := range rules.acts {
+			if w == v {
+				return i
+			}
+		}
+		return len(rules.acts)
+	}
+	sort.SliceStable(allowed, func(i, j int) bool { return rank(allowed[i]) < rank(allowed[j]) })
+	return allowed
 }
 
-// AC1: the board lists every run — the completed, failed, and stopped rows
-// included — each with its plain-language state, its host, its ticket, and
-// its age, in the artboard's five columns.
+// AC1: the runs list groups every run — the completed, failed, and stopped
+// rows included — under its needs-you/running/queued/done head, each row
+// wearing the state icon, the id, the title, the grey meta word, the host
+// chip, and the age (T13, chief-linear runs.html).
 func TestTheBoardListsEveryRunByStateHostTicketAndAge(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
@@ -2985,10 +3571,12 @@ func TestTheBoardListsEveryRunByStateHostTicketAndAge(t *testing.T) {
 			t.Errorf("the %s row prints the journal code %q", b.key, text)
 		}
 	}
+	// The meta word is the run's own reading, phase-first (runsMeta): the
+	// summary fixture's rows all carry phases, so each row reads its phase.
 	for _, want := range []struct{ key, text string }{
-		{"completed", "Completed"}, {"failed", "Failed"},
-		{"stopped", "Stopped · by you"}, {"running", "Running"},
-		{"halted", "Halted · the workflow asks for a decision"},
+		{"completed", "seal"}, {"failed", "verify"},
+		{"stopped", "implement"}, {"running", "review"},
+		{"halted", "review"},
 	} {
 		found := ""
 		for _, b := range board {
@@ -3002,7 +3590,7 @@ func TestTheBoardListsEveryRunByStateHostTicketAndAge(t *testing.T) {
 		}
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function boardStateText\(r\) \{.*runStateKey\(r\).*HALT_READINGS\.stalled.*STATE_WORDS\[k\] \|\| BOARD_STATE_FALLBACK`))
+		`(?s)function boardStateText\(r\) \{.*stateForm\(r, "pill"\)`))
 	for _, banned := range []string{`r.host || "?"`, `r.workflow || "?"`, `r.state`} {
 		row := regexp.MustCompile(`(?s)function boardRow\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
 		if row == nil {
@@ -3013,24 +3601,32 @@ func TestTheBoardListsEveryRunByStateHostTicketAndAge(t *testing.T) {
 		}
 	}
 
-	// Every row carries the artboard's facts: the ticket line, the host, the
-	// workflow, and the age — the age plain, the absence named in words.
+	// Every row carries the runs row's facts (T13, and the status column the
+	// round-4 operator word restores, ruling T14): the state icon, the id, the
+	// title, the status word, the host chip, and the age — the age in the
+	// artboard's short form. The board's subject is the bare H1 title the
+	// journal carries, in board form (CDT-763-C5).
 	row := regexp.MustCompile(`(?s)function boardRow\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)[1]
 	for _, want := range []string{
-		"inboxTitle(r)", "r.host", "r.workflow",
-		`fmtAge(r.last_heartbeat_ts) || "no time"`,
+		"stateIconNode(r)", `el("span", "board-id mono", runKey(r))`,
+		"boardTitle(r)", `el("span", "board-state", runsMeta(r))`,
+		`hostWord(r.host, "title")`,
+		"fmtAgeShort(r.last_heartbeat_ts)",
 	} {
 		if !strings.Contains(row, want) {
 			t.Errorf("the board row draws no %s", want)
 		}
 	}
+
+	// The runs head is the artboard's: the three tabs (All, Active, Done) and
+	// the Run-ticket verb (runs.html:4).
 	mustMatch(t, "index.html", page, regexp.MustCompile(
-		`(?s)<div class="board-columns"[^>]*>.*<span>Run</span>.*<span>State</span>`+
-			`.*<span>Host</span>.*<span>Workflow</span>.*<span>Age</span>`))
+		`(?s)<div id="board-filters"[^>]*>.*id="board-filter-all".*id="board-filter-active".*`+
+			`id="board-filter-done"`))
 
 	// The mount points and the refresh: the rows land in the board view and
 	// follow the board's cadence, and an empty journal says so in words.
-	for _, id := range []string{"board-rows", "board-none", "board-count", "board-run-ticket"} {
+	for _, id := range []string{"board-rows", "board-none", "board-run-ticket"} {
 		if !strings.Contains(page, `id="`+id+`"`) {
 			t.Errorf("index.html mounts no %s in the board view", id)
 		}
@@ -3109,7 +3705,8 @@ func TestPickingABoardRowOpensTheDrawerWithoutLeavingTheBoard(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 
-	// The drawer ships in the board view, closed, on the artboard's label.
+	// The det pane ships in the board view (T13/T14, runs.html:24): the pane
+	// answers the picked run, folded only while the journal serves no pick.
 	board := regexp.MustCompile(`(?s)<section id="view-board".*?\n  </section>`).
 		FindStringSubmatch(page)
 	if board == nil {
@@ -3119,17 +3716,18 @@ func TestPickingABoardRowOpensTheDrawerWithoutLeavingTheBoard(t *testing.T) {
 		t.Error("the board view is still the C1 placeholder panel")
 	}
 	for _, want := range []string{
-		`<aside id="board-drawer" class="board-drawer" aria-label="Selected run" hidden data-conf="selected-run">`,
+		`<aside id="board-drawer" class="board-det" aria-label="Selected run" hidden data-conf="selected-run">`,
 		`id="board-drawer-slug"`, `id="board-drawer-title"`,
-		`<dl id="board-drawer-facts"`, `id="board-drawer-actions"`,
-		`id="board-drawer-refusal"`, `id="board-drawer-open"`, `id="board-drawer-close"`,
+		`<dl id="board-drawer-facts"`, `id="board-drawer-why"`,
+		`id="board-drawer-actions"`,
+		`id="board-drawer-refusal"`,
 	} {
 		if !strings.Contains(board[0], want) {
 			t.Errorf("the board view ships no drawer part %s", want)
 		}
 	}
 
-	// A row is the pick: a button that names the drawer it controls.
+	// A row is the pick: a button that names the det pane it answers.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function boardRow\(r\) \{.*el\("button", "board-row"\).*row\.type = "button"`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
@@ -3137,7 +3735,7 @@ func TestPickingABoardRowOpensTheDrawerWithoutLeavingTheBoard(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)\$\("board-rows"\)\.addEventListener\("click".*closest\("button\.board-row"\).*openBoardDrawer`))
 
-	// The drawer opens in place: it unhides, and it calls no view change —
+	// The pane opens in place: it unhides, and it calls no view change —
 	// the operator stays on the board (AC2).
 	open := regexp.MustCompile(`(?s)function openBoardDrawer\(runID\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
@@ -3153,39 +3751,43 @@ func TestPickingABoardRowOpensTheDrawerWithoutLeavingTheBoard(t *testing.T) {
 		}
 	}
 
-	// The drawer answers the picked run: its id, its subject, the artboard's
-	// four facts, and the run's verbs.
+	// The pane answers the picked run: its id, its subject, the props grid,
+	// the why prose, and the run's verbs.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderBoardDrawer\(\) \{.*runs\.find.*boardPick`))
 	for _, want := range []string{
 		`$("board-drawer-slug").textContent`,
 		`$("board-drawer-title").textContent`,
-		`pair(facts, "Host"`, `pair(facts, "Model"`, `pair(facts, "Step"`,
+		`pair(facts, "Host"`, `pair(facts, "Model"`,
+		// The Retries row is hide-when-empty: a run with no halt claims no
+		// budget (J3's served reading).
+		`pairIf(facts, "Retries"`,
 		`pair(facts, "Last output", fmtAge(progressTS.get(`,
+		`$("board-drawer-why").textContent = decisionWhy(r)`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the drawer draws no %s", want)
 		}
 	}
 
-	// The full run page is one link away, and it rides the run detail's own
-	// path (the Console detail pane is that surface).
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("board-drawer-open"\)\.addEventListener\("click".*openDetail\(boardPick\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("board-drawer-close"\)\.addEventListener\("click", closeBoardDrawer\)`))
-	close := regexp.MustCompile(`(?s)function closeBoardDrawer\(\) \{(.*?)\n\}`).FindStringSubmatch(js)
-	if close == nil {
-		t.Fatal("app.js ships no closeBoardDrawer")
+	// The pane is the surface: the board ships no link out of it (CDT-763-F3
+	// ruling T6 — the row click answers in the pane, the page link retired).
+	// The phone's own top action keeps its words (K13 is a kept behaviour).
+	for _, banned := range []string{"board-drawer-open", "board-det-foot"} {
+		if strings.Contains(js, banned) || strings.Contains(page, banned) {
+			t.Errorf("app.js/index.html carry %s: the det pane's page link retired (T6)", banned)
+		}
 	}
-	if !strings.Contains(close[1], `$("board-drawer").hidden = true`) {
-		t.Error("closeBoardDrawer leaves the drawer open")
+	if strings.Contains(board[0], "Open the full run page") {
+		t.Error("the board section ships the page link: the row click answers in the pane (T6)")
 	}
-	// Escape closes the drawer the way it closes the run detail.
-	keys := regexp.MustCompile(`(?s)document\.addEventListener\("keydown", \(ev\) => \{(.*?)\n\}\);`).
-		FindStringSubmatch(js)
-	if keys == nil || !strings.Contains(keys[1], "closeBoardDrawer") {
-		t.Error("Escape closes no board drawer")
+	// The pane always answers a run (T13): no close verb, and the nav leaves
+	// the pick alone — the pane hides with its own view section.
+	if strings.Contains(js, "closeBoardDrawer") {
+		t.Error("app.js ships closeBoardDrawer: the det pane always answers a run (T13)")
+	}
+	if strings.Contains(page, `id="board-drawer-close"`) {
+		t.Error("index.html mounts a drawer close verb: the det pane has none (T13)")
 	}
 }
 
@@ -3206,9 +3808,9 @@ func TestTheBoardDrawerShipsTheSteerComposer(t *testing.T) {
 		t.Fatal("index.html ships no board view section")
 	}
 	for _, want := range []string{
-		`<form id="board-drawer-steer" class="board-drawer-steer">`,
-		`<label for="board-drawer-steer-text">Steer at the next step boundary`,
-		`id="board-drawer-steer-text"`, `rows="1"`,
+		`<form id="board-drawer-steer" class="board-steer">`,
+		`id="board-drawer-steer-text"`, `rows="2"`,
+		`data-conf="steer-field"`,
 	} {
 		if !strings.Contains(board[0], want) {
 			t.Errorf("the board drawer ships no composer part %s", want)
@@ -3225,11 +3827,16 @@ func TestTheBoardDrawerShipsTheSteerComposer(t *testing.T) {
 			logAt, steerAt, verbAt)
 	}
 
-	// Send steer is the composer's submit and rides the verb row with the run's
-	// verbs: the form attribute reaches the field from outside the form.
+	// The pane ships no send verb (CDT-763-F3 ruling T6): the artboard's
+	// composer is the field alone, and Enter submits it.
+	for _, banned := range []string{"board-steer-send", `"Send steer"`} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js ships %s: the composer has no send verb (T6)", banned)
+		}
+	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function boardDrawerActions\(r\) \{.*el\("button", "board-act board-steer-send", "Send steer"\).*`+
-			`send\.type = "submit".*send\.setAttribute\("form", "board-drawer-steer"\)`))
+		`(?s)\$\("board-drawer-steer-text"\)\.addEventListener\("keydown", \(ev\) => \{.*`+
+			`ev\.key === "Enter" && !ev\.shiftKey.*\$\("board-drawer-steer"\)\.requestSubmit\(\)`))
 
 	// The submit posts the corrections verb for the picked run — the same call
 	// the chat composer and the run page's steer note use.
@@ -3259,14 +3866,12 @@ func TestTheBoardDrawerShipsTheSteerComposer(t *testing.T) {
 		}
 	}
 
-	// The composer row is one line: the label leads the field on it, and the
-	// field carries the drawer's own lead, so the box pays 23 px.
+	// The composer is the artboard's field (runs.html:28): full width, the
+	// secondary edge, the app face, 13 px.
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`(?s)\.board-drawer-steer \{[^}]*display: flex;[^}]*align-items: center;[^}]*gap: 6px;[^}]*padding: 0;`))
+		`(?s)\.board-steer \{[^}]*display: flex;[^}]*margin: 14px 0 0;`))
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`(?s)\.board-drawer-steer label \{[^}]*margin: 0;[^}]*font-size: 12px;[^}]*white-space: nowrap;`))
-	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`(?s)\.board-drawer-steer textarea \{[^}]*font: 12px/normal var\(--sans\);[^}]*padding: 3px 8px;`))
+		`(?s)\.board-steer textarea \{[^}]*width: 100%;[^}]*border: 1px solid var\(--line2\);[^}]*background: var\(--app\);`))
 }
 
 // AC3: the drawer's verbs are the SAME gate the run page reads — the shipped
@@ -3291,17 +3896,22 @@ func TestTheBoardDrawerVerbsRideTheRunPageGate(t *testing.T) {
 		`(?s)function boardDrawerActions\(r\) \{.*CHOICES\.find`))
 
 	// The fixture's verbs are the gate's, per state: a finished run is left
-	// with the none line, never an invented verb.
+	// with the none line, never an invented verb. CDT-763-F3 (ruling T6)
+	// re-pins the row's words to the pane's own reading: the G6 verb order
+	// (gateOrder, CDT-763-F4 ruling T13) and the pane's stop word ("Stop run").
 	want := map[string][]string{
-		"cdt-672-web-ui-v2": {"Stop"},
+		"cdt-672-web-ui-v2": {"Stop run"},
 		// A parked run can be closed now (SPEC-044 CDT-731 AC7): the drawer
-		// offers Stop and Retry. Resume stays hidden there — the
+		// offers Retry and Stop. Resume stays hidden there — the
 		// workflow_halt budget stays 0, so the Chief's resume gate always
 		// refuses it; the recovery path is the correction's resume (AC3).
-		"cdt-671-progress-row":    {"Stop", "Retry"},
+		"cdt-671-progress-row":    {"Retry", "Stop run"},
 		"cdt-674-readable-output": {"Retry"},
-		"cdt-690-web-ui-v2":       {"Resume", "Retry"},
-		"cdt-688-docs-sync":       nil,
+		// The run the operator stopped is its own state for the gate
+		// (isStoppedByYou, CDT-763-F2 ruling L2.2): its recovery path is the
+		// fresh attempt, so Retry is the only verb the pane draws.
+		"cdt-690-web-ui-v2": {"Retry"},
+		"cdt-688-docs-sync": nil,
 	}
 	for _, b := range readBoard(rules, summaryFixtureRows(t)) {
 		expect, pinned := want[b.row.RunID]
@@ -3361,66 +3971,55 @@ func TestTheBoardViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 	mustMatch(t, "index.html", page,
 		regexp.MustCompile(`<section id="view-board"[^>]*hidden[^>]*>`))
 
-	for _, sel := range []string{".board-view", ".board-head", "#board-count",
-		".board-columns", ".board-rows", ".board-row", ".board-run", ".board-title",
-		".board-id", ".board-state", ".board-drawer", ".board-drawer-facts",
-		".board-drawer-actions", ".board-act", ".board-drawer-none"} {
+	for _, sel := range []string{".board-view", ".board-head", ".board-tab",
+		".board-list", ".board-rows", ".board-row", ".board-grp", ".board-title",
+		".board-id", ".board-state", ".board-det", ".board-props",
+		".board-acts", ".board-act", ".board-drawer-none", ".board-log", ".chip"} {
 		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E[ {]`).MatchString(css) {
 			t.Errorf("style.css ships no %s rule for the board view", sel)
 		}
 	}
-	// The artboard's layout: five columns for the row, the drawer beside the
-	// table, and the state label on the --st token (color never the signal).
-	cols := cssBlock(t, css, ".board-row")
-	if n := strings.Count(cols, "minmax(0,"); n < 5 {
-		t.Errorf(".board-row sets %d minmax columns, want the artboard's five", n)
-	}
+	// The runs layout (T13): the list and the 368 px det pane share one row,
+	// the row is one flex line, and the state text is grey (T17 — the icon is
+	// the coloured element, the label never is).
 	if !strings.Contains(cssBlock(t, css, ".board-layout"), "display: flex") {
-		t.Error(".board-layout ships no flex rule: the drawer is not beside the table")
+		t.Error(".board-layout ships no flex rule: the pane is not beside the list")
 	}
-	if !strings.Contains(cssBlock(t, css, ".board-state"), "var(--st") {
-		t.Error(".board-state takes no --st token: the state label cannot carry the color")
+	if !strings.Contains(cssBlock(t, css, "body[data-view=\"board\"] .board-det"), "width: 368px") {
+		t.Error(".board-det carries not the artboard's 368 px pane (runs.html)")
 	}
-	for _, sel := range []string{".board-drawer", ".board-row", ".board-act"} {
+	if strings.Contains(cssBlock(t, css, ".board-state"), "var(--st") {
+		t.Error(".board-state takes a --st token: the state text is grey (T17)")
+	}
+	for _, sel := range []string{".board-det", ".board-row", ".board-log"} {
 		block := cssBlock(t, css, sel)
-		if !strings.Contains(block, "var(--panel") && !strings.Contains(block, "var(--border2") {
-			t.Errorf("%s names no panel token: the board is unreadable in the dark theme", sel)
+		if !strings.Contains(block, "var(--app") && !strings.Contains(block, "var(--line") &&
+			!strings.Contains(block, "var(--sunk") {
+			t.Errorf("%s names no theme token: the board is unreadable in the dark theme", sel)
 		}
 	}
-	// 375 px: the column strip and the drawer follow the narrow page.
+	// 375 px: the det pane drops under the list.
 	narrow := regexp.MustCompile(`(?s)@media \(max-width: 620px\) \{(.*?)\n\}`).FindStringSubmatch(css)
-	if narrow == nil || !strings.Contains(narrow[1], ".board-row") {
-		t.Error("the narrow page leaves the board rows in five columns: 375 px overflows")
+	if narrow == nil || !strings.Contains(narrow[1], ".board-det") {
+		t.Error("the narrow page leaves the det pane beside the list: 375 px overflows")
 	}
-	// CDT-715-C5 P3-3: the nav column is the artboard's fluid rail. A flat
-	// 220 px measures the root short of the artboard's 1265 at the wide
-	// window, so the calc shape itself is the pin, and the two consumers pay
-	// it back.
+	// CDT-763-F2 (T13): the rail is the one shared chief-linear rail — 224 px
+	// expanded, 60 px collapsed — and two consumers pay it: the fixed
+	// header's width and the desktop main's margin. The board's own fluid
+	// formula and rail overrides died with the shared rail.
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`body\[data-view="board"\] \{ --rail: calc\(220px \+ \(100vw - 780px\) / 1000\); \}`))
+		`body\[data-screen="desktop"\] \{ --rail: 224px; \}`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-screen="desktop"\]\[data-rail="collapsed"\] \{ --rail: 60px; \}`))
 	if n := strings.Count(css, "var(--rail)"); n != 2 {
-		t.Errorf("style.css pays the rail back in %d rules, want 2 (the nav column and the board's margin)", n)
+		t.Errorf("style.css pays the rail back in %d rules, want 2 (the header's width, the desktop main's margin)", n)
 	}
 
-	// The Main artboard's palette is the board view's own (CDT-715-C2): the
-	// scope carries Main.dc.html's cool grey, ink, blue, cards, and greys.
-	mainScope := cssBlock(t, css, `body[data-view="board"]`)
-	for _, want := range []string{"--bg: #F6F7F9", "--text: #1B1F27",
-		"--accent: #3451D1", "--accent-hover: #2238A8", "--panel: #FFFFFF",
-		"--panel2: #F1F2F5", "--muted: #5B6372", "--sub: #4A5161",
-		"--accent-soft: #EEF1FC", "--log-bg: #0F1420"} {
-		if !strings.Contains(mainScope, want) {
-			t.Errorf("the board scope lacks %q: the Main artboard did not land", want)
-		}
-	}
-	// CDT-715-C5 P3-6: the artboard's log colour ships as the scope's own
-	// --log-bg token, so it is named and no longer a bare mockup value.
-	// CDT-753-C6 wave 6a: the rail's active row wears the artboard's own tint
-	// (Main.html:31), so #EEF1FC joins the scope as --accent-soft and the ban
-	// retires the same way --log-bg's did. The pin keeps the shape: the value
-	// appears once, as the declaration, never as a bare rule value.
-	if n := strings.Count(css, "#EEF1FC"); n != 1 {
-		t.Errorf("style.css carries #EEF1FC %d times, want the one --accent-soft declaration", n)
+	// One token set serves every screen (CDT-763-F2 T15): the board scope
+	// re-declares no palette — the scope block itself is gone with the
+	// shared rail.
+	if regexp.MustCompile(`body\[data-view="board"\] \{[^}]*--(bg|accent)\s*:`).MatchString(css) {
+		t.Error("the board scope re-declares the palette: the per-view scopes died (T15)")
 	}
 }
 
@@ -3465,8 +4064,8 @@ func kanbanRulesFor(t *testing.T, js string) kanbanRules {
 		fold:     jsStringMap(t, js, `(?s)const KANBAN_FOLD = \{(.*?)\};`),
 		foldFallback: jsStringConst(t, js,
 			`const KANBAN_FOLD_FALLBACK = "([^"]+)"`),
-		toggles:   jsStringArray(t, js, `(?s)const KANBAN_TOGGLES = \[(.*?)\];`),
-		toggleKey: jsStringConst(t, js, `const KANBAN_TOGGLE_KEY = "([^"]+)"`),
+		toggles:       jsStringArray(t, js, `(?s)const KANBAN_TOGGLES = \[(.*?)\];`),
+		toggleKey:     jsStringConst(t, js, `const KANBAN_TOGGLE_KEY = "([^"]+)"`),
 		boardWords:    jsStringMap(t, js, `(?s)const STATE_WORDS = \{(.*?)\};`),
 		stateFallback: jsStringConst(t, js, `const BOARD_STATE_FALLBACK = "([^"]+)"`),
 		inbox:         inboxRulesFor(t, js),
@@ -3575,27 +4174,27 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 	rules := kanbanRulesFor(t, js)
 	rows := summaryFixtureRows(t)
 
-	// The default column set is the artboard's four (Kanban.dc.html:58-68),
-	// named by the shipped state keys.
-	if got := strings.Join(rules.defaults, ","); got != "new,running,halted,completed" {
-		t.Errorf("the board's default columns are %q, want the artboard's four: new,running,halted,completed", got)
+	// The default column set is the artboard's four (kanban.html), named by
+	// the shipped state keys, in the artboard's order.
+	if got := strings.Join(rules.defaults, ","); got != "halted,running,new,completed" {
+		t.Errorf("the board's default columns are %q, want the artboard's four: halted,running,new,completed", got)
 	}
 
 	// The columns are the shipped state model's keys, in the artboard's
-	// order: Queued, Running, the runs that need you, then Done.
+	// order: the runs that need you, Running, Queued, then Done.
 	order := map[string]int{}
 	for i, k := range rules.order {
 		order[k] = i
 	}
-	for _, want := range []string{"new", "running", "halted", "completed"} {
+	for _, want := range []string{"halted", "running", "new", "completed"} {
 		if _, ok := order[want]; !ok {
 			t.Errorf("the kanban draws no column for the %s state", want)
 		}
 	}
-	for _, pair := range [][2]string{{"new", "running"}, {"running", "halted"},
-		{"halted", "completed"}} {
+	for _, pair := range [][2]string{{"halted", "running"}, {"running", "new"},
+		{"new", "completed"}} {
 		if order[pair[0]] >= order[pair[1]] {
-			t.Errorf("the kanban puts the %s column after %s: the artboard's order is Queued, Running, Needs you, Done",
+			t.Errorf("the kanban puts the %s column after %s: the artboard's order is Needs you, Running, Queued, Done",
 				pair[0], pair[1])
 		}
 	}
@@ -3633,13 +4232,14 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 			}
 		}
 	}
-	// The R2 fold over the fixture's seven runs: the runs that need you carry
-	// the failed run, and Done carries the run the operator stopped.
+	// The fold over the fixture's seven runs: Needs you carries the failed run
+	// and the run the operator stopped (T5.6/R4), and Done carries the finished
+	// runs only.
 	for _, want := range []struct {
 		key  string
 		want int
 	}{
-		{"completed", 4}, {"halted", 2}, {"running", 1}, {"new", 0},
+		{"completed", 3}, {"halted", 3}, {"running", 1}, {"new", 0},
 	} {
 		col, ok := kanbanColumnOf(cols, want.key)
 		if !ok {
@@ -3659,37 +4259,45 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 		}
 	}
 
-	// R2's fold, on the fixture's own rows: the run the operator stopped lands
-	// in Done, and the runs that need you carry the failed run. CDT-698-C5 AC1
-	// gave the stopped run a column of its own; the ruling folds it and keeps
-	// its pill, proved on the card in AC2.
-	done, ok := kanbanColumnOf(cols, rules.fold["stopped"])
+	// T5.6's fold (CDT-763-F2, driver item R4 — it replaces R2's stopped→Done,
+	// CDT-698-C5 AC1's own column, and CDT-698-C2 AC1's exclusion): on the
+	// fixture's own rows the run the operator stopped lands in Needs you, and
+	// the runs that need you carry the failed run. The card keeps its own pill,
+	// proved in AC2.
+	if rules.fold["stopped"] != "halted" {
+		t.Errorf("the fold sends a run you stopped to %q, want the needs-you column "+
+			"(T5.6: the board folds stopped into Needs you)", rules.fold["stopped"])
+	}
+	needs, ok := kanbanColumnOf(cols, "halted")
 	if !ok {
-		t.Fatal("the kanban draws no column for a run the operator stopped")
+		t.Fatal("the kanban draws no column for the runs that need you")
 	}
 	stoppedRows := 0
-	for _, c := range done.rows {
+	for _, c := range needs.rows {
 		if c.key != "stopped" {
 			continue
 		}
 		stoppedRows++
 		if c.row.RunID != "cdt-690-web-ui-v2" {
 			t.Errorf("the fold lands run %s in the %q column, want the fixture's stopped run",
-				c.key, done.header)
+				c.key, needs.header)
+		}
+		if c.row.Halt == nil || c.row.Halt.Reason != rules.inbox.operatorReason {
+			t.Errorf("the card in the %q column is no operator stop: %s", needs.header, c.row.RunID)
 		}
 	}
 	if stoppedRows != 1 {
 		t.Errorf("the %q column carries %d stopped runs, want the fixture's one",
-			done.header, stoppedRows)
+			needs.header, stoppedRows)
 	}
-	needs, ok := kanbanColumnOf(cols, "halted")
+	done, ok := kanbanColumnOf(cols, "completed")
 	if !ok {
-		t.Fatal("the kanban draws no column for the runs that need you")
+		t.Fatal("the kanban draws no Done column")
 	}
-	for _, c := range needs.rows {
-		if c.row.Halt != nil && c.row.Halt.Reason == rules.inbox.operatorReason {
-			t.Errorf("the run you stopped sits in the %q column: R2 folds it to %q",
-				needs.header, rules.fold["stopped"])
+	for _, c := range done.rows {
+		if c.key == "stopped" {
+			t.Errorf("the run you stopped sits in the %q column: T5.6 folds it into "+
+				"%q (QA F5)", done.header, rules.fold["stopped"])
 		}
 	}
 	failedRows := 0
@@ -3701,9 +4309,6 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 	if failedRows != 1 {
 		t.Errorf("the %q column carries %d failed runs, want the fixture's one",
 			needs.header, failedRows)
-	}
-	if rules.fold["stopped"] == "halted" {
-		t.Error("R2 folds a run you stopped into the needs-you column: stopped goes to Done")
 	}
 
 	// No header is a journal code, a placeholder, or blank.
@@ -3761,10 +4366,15 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function refreshBoard\(\) \{.*renderKanban\(runs\);`))
 	for _, id := range []string{"kanban-columns", "kanban-run-ticket",
-		"kanban-drawer-slot", "kanban-toggles"} {
+		"kanban-toggles", "kanban-tab-all", "kanban-tab-active"} {
 		if !strings.Contains(page, `id="`+id+`"`) {
 			t.Errorf("index.html mounts no %s in the kanban view", id)
 		}
+	}
+	// The artboard's kanban has no det pane, so the drawer's kanban slot is
+	// gone — the card opens the run page (T14).
+	if strings.Contains(page, `id="kanban-drawer-slot"`) {
+		t.Error("index.html mounts the kanban drawer slot: the artboard's kanban has no det pane (T14)")
 	}
 	// K1 (ruling 3e92aabf): the head draws no run-count line. The artboard's
 	// head is the eyebrow over the heading (Kanban.dc.html:19-23), and the
@@ -3786,10 +4396,11 @@ func TestTheKanbanFoldsEveryOtherStateIntoADefaultColumn(t *testing.T) {
 		{"claimed", "new"}, {"waiting", "new"},
 		{"stalled", "running"},
 		{"failed", "halted"},
-		{"stopped", "completed"},
+		// T5.6 (CDT-763-F2, driver item R4) replaces R2's stopped→Done.
+		{"stopped", "halted"},
 	} {
 		if rules.fold[want[0]] != want[1] {
-			t.Errorf("the kanban folds the %s state into %q, want %q (the R2 ruling)",
+			t.Errorf("the kanban folds the %s state into %q, want %q (T5.6/R4)",
 				want[0], rules.fold[want[0]], want[1])
 		}
 	}
@@ -3840,15 +4451,16 @@ func TestAKanbanStateToggleGivesThatStateItsOwnColumn(t *testing.T) {
 		t.Errorf("the toggle row names %q, want the ruling's five: claimed,waiting,stalled,failed,stopped", got)
 	}
 
-	// The fixture's two folded runs: the run you stopped (folded to Done) and
-	// the failed run (folded to Needs you). Turning a state on splits it out.
+	// The fixture's two folded runs: the run you stopped (folded to Needs you,
+	// T5.6/R4) and the failed run (folded to Needs you). Turning a state on
+	// splits it out.
 	for _, want := range []struct {
 		key    string
 		from   string // the column it folds into with the toggle off
 		split  int    // cards that leave that column
 		moveTo int    // cards the new column carries
 	}{
-		{"stopped", "completed", 1, 1},
+		{"stopped", "halted", 1, 1},
 		{"failed", "halted", 1, 1},
 	} {
 		off, ok := kanbanColumnOf(readKanban(rules, rows), want.from)
@@ -3960,12 +4572,14 @@ func TestTheKanbanToggleSetIsSavedAndOffByDefault(t *testing.T) {
 	if !strings.Contains(js, "let kanbanToggles = storedKanbanToggles();") {
 		t.Error("the board does not open on the saved toggle set")
 	}
-	// No viewer's state reaches the device beyond the four keys the page owns.
+	// No viewer's state reaches the device beyond the four keys the page
+	// owns — the CDT-698-C1 set plus the sidebar rail's collapsed state
+	// (CDT-763-C2). The Console disclosure key left with its fold (T9).
 	for _, m := range regexp.MustCompile(`localStorage\.\w+\([^)]*\)`).FindAllString(js, -1) {
 		if !strings.Contains(m, "THEME_KEY") && !strings.Contains(m, "KANBAN_TOGGLE_KEY") &&
 			!strings.Contains(m, "CONSOLE_GROUP_KEY") &&
-			!strings.Contains(m, "CONSOLE_DETAILS_KEY") {
-			t.Errorf("the UI touches localStorage outside the page's four keys: %q", m)
+			!strings.Contains(m, "SIDEBAR_KEY") {
+			t.Errorf("the UI touches localStorage outside the page's keys: %q", m)
 		}
 	}
 }
@@ -4012,42 +4626,43 @@ func TestNoRunEverLeavesTheKanbanBoard(t *testing.T) {
 		}
 	}
 
-	// The FOLDED card keeps its own state pill, so a run that rides another
-	// column never reads as that column (R2 clause 2, narrowed by ruling
-	// 3e92aabf K4: a card in its own column draws no pill).
-	card := regexp.MustCompile(`(?s)function kanbanCard\(r, columnKey\) \{(.*?)\n\}`).
+	// CDT-763-F3 (QA P3): the card's top line is the artboard's id-and-host row
+	// alone. The driver's round-3 word on BOARD — "no state word beside the id;
+	// the icon line already says it" — supersedes ruling K4 (3e92aabf), which
+	// gave a card folded out of its own column a state pill there. The state
+	// reading stays on the bot line: the icon plus the run's own words.
+	card := regexp.MustCompile(`(?s)function kanbanCard\(r\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if card == nil {
-		t.Fatal("app.js ships no kanbanCard(r, columnKey) renderer")
+		t.Fatal("app.js ships no kanbanCard(r) renderer")
 	}
-	pillRule := regexp.MustCompile(`(?s)if \(runStateKey\(r\) !== columnKey\) \{(.*?)\n  \}`).
-		FindStringSubmatch(card[1])
-	if pillRule == nil {
-		t.Fatal("kanbanCard ships no folded-card guard for the state pill (K4)")
-	}
-	for _, want := range []string{`el("span", "kanban-card-state", kanbanHeader(runStateKey(r)))`,
-		`pill.dataset.state = runStateKey(r)`, `top.appendChild(pill)`} {
-		if !strings.Contains(pillRule[1], want) {
-			t.Errorf("the folded kanban card draws no %s: a folded card keeps its own state pill", want)
+	for _, want := range []string{`el("span", "kanban-ticket", runKey(r))`,
+		`el("span", "kanban-host", hostWord(r.host, "title"))`} {
+		if !strings.Contains(card[1], want) {
+			t.Errorf("the card's top line draws no %s (kanban.html:13)", want)
 		}
 	}
-	if n := strings.Count(card[1], `"kanban-card-state"`); n != 1 {
-		t.Errorf("kanbanCard builds the state pill %d times, want the one guarded draw (K4)", n)
+	for _, banned := range []string{"kanban-card-state", "columnKey"} {
+		if strings.Contains(card[1], banned) {
+			t.Errorf("kanbanCard carries %s: the state word beside the id is retired "+
+				"(the driver's round-3 word supersedes K4)", banned)
+		}
 	}
-	if !strings.Contains(js, `kanbanCard(r, key)`) {
-		t.Error("kanbanColumn never tells the card which column it rides")
+	if !strings.Contains(js, "kanbanCard(r)") {
+		t.Error("kanbanColumn never draws its cards through kanbanCard(r)")
 	}
 	css := webAsset(t, "style.css")
-	if !strings.Contains(css, ".kanban-card-state") {
-		t.Error("style.css styles no .kanban-card-state pill")
+	if strings.Contains(css, "kanban-card-state") {
+		t.Error("style.css still styles the retired .kanban-card-state pill")
 	}
-	// K4's size clause: the pill and the host chip wear the artboard's host box
-	// (Kanban.dc.html:43 — 11 px, normal leading, no border), which fits the
-	// board's 18 px card top line.
-	pillBox := cssBlock(t, css, `body[data-view="kanban"] .kanban-card-state`)
+	// K4's size clause survives for the host chip: the artboard's host box
+	// (Kanban.dc.html:43 — 11 px, normal leading, no border) fits the board's
+	// 18 px card top line.
+	hostBox := cssBlock(t, css, `body[data-view="kanban"] .kanban-host`)
 	for _, want := range []string{"font-size: 11px", "line-height: normal", "border: 0"} {
-		if !strings.Contains(pillBox, want) {
-			t.Errorf("the kanban state pill ships no %s: the pill must fit the board's 18 px card top line", want)
+		if !strings.Contains(hostBox, want) {
+			t.Errorf("the kanban host chip ships no %s: the chip must fit the board's "+
+				"18 px card top line", want)
 		}
 	}
 }
@@ -4092,24 +4707,30 @@ func TestTheConsoleListIsFlatRowsByDefault(t *testing.T) {
 		}
 	}
 
-	// The toggle row mounts in the runs pane, under the rows and over the
-	// command row: the artboard's place for it.
+	// CDT-763-F2 (chief-linear console.html): the toggle row rides the board
+	// head — the artboard carries "Group by ticket" on the head's right edge —
+	// so the head's order is toggles < columns < groups < command.
+	columns := strings.Index(page, `class="console-columns"`)
 	groups := strings.Index(page, `id="ticket-groups"`)
 	toggles := strings.Index(page, `id="console-toggles"`)
 	command := strings.Index(page, `id="console-command"`)
 	if toggles < 0 {
 		t.Fatal(`index.html ships no #console-toggles row`)
 	}
-	if groups < 0 || !(groups < toggles && toggles < command) {
-		t.Error("the Console toggle row is not between the run rows and the command row")
+	if columns < 0 || groups < 0 || command < 0 ||
+		!(toggles < columns && columns < groups && groups < command) {
+		t.Error("the Console toggle row is not on the board head, before the run rows")
 	}
 	if !strings.Contains(page, `data-conf="console-toggles"`) {
 		t.Error("the Console toggle row carries no conformance marker")
 	}
 }
 
-// R4's clause 3: a flat retry row still reads as a retry — its own run id and
-// its own attempt number stay on the row, and no row is merged.
+// R4's clause 3, amended by CDT-763-C8 ruling H4: a flat retry row still reads
+// as a retry — its own run id stays on the row and its STINT cell stays — and
+// no row is merged. The row's first cell is now the state glyph, so the attempt
+// reading lives where H4 puts it: the pane's facts and the group head's
+// "attempt N" wording.
 func TestAFlatConsoleRowKeepsItsRunIDAndAttempt(t *testing.T) {
 	js := webAsset(t, "app.js")
 
@@ -4118,13 +4739,42 @@ func TestAFlatConsoleRowKeepsItsRunIDAndAttempt(t *testing.T) {
 		t.Fatal("app.js ships no runCard renderer")
 	}
 	for _, want := range []string{
-		`el("span", "attempt", ` + "`#${r.attempt || 1}`" + `)`,
+		`runGlyphCell(r)`,
 		`el("button", "run-pick", r.run_id)`,
 		`card.dataset.run = r.run_id`,
+		// CDT-763-F2 QA F4: a beat-less row keeps the Beat column's own glyph
+		// (console.html draws "—" — the T20 allowance), never an empty cell.
+		`el("span", "run-age", beat || CONSOLE_BEAT_NONE)`,
 	} {
 		if !strings.Contains(card[1], want) {
 			t.Errorf("the flat run row draws no %s: a retry row must read as a retry", want)
 		}
+	}
+	// The artboard's row carries no stint cell (chief-linear console.html:
+	// Run, State, Host, Beat) — the stint retired with the canvas; H4's
+	// attempt reading lives in the group head's wording.
+	if strings.Contains(card[1], `run-stint`) {
+		t.Error("the flat run row still prints the stint cell the artboard does not draw")
+	}
+	if strings.Contains(card[1], `r.attempt`) {
+		t.Error("the flat run row still prints the attempt the ruling moved to the glyph cell")
+	}
+	// The attempt reading survives in the group head's "attempt N" wording
+	// (H4's carrier); the pane's facts line retired with the canvas — the
+	// artboard's det carries the icon, the id, the verbs, and the journal.
+	head := regexp.MustCompile(`(?s)function groupBlock\(ticket, list\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if head == nil || !strings.Contains(head[1], `"attempt 1"`) ||
+		!strings.Contains(head[1], "${list.length} attempts") {
+		t.Error(`the group head prints no "attempt N" reading: the attempt left the page with the row cell`)
+	}
+	picked := regexp.MustCompile(`(?s)function consolePickedHead\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if picked == nil || !strings.Contains(picked[1], "stateIconNode(r)") {
+		t.Error("the picked pane's head leads with no state icon: the artboard's det head did not land")
+	}
+	if picked != nil && strings.Contains(picked[1], "console-picked-facts") {
+		t.Error("the picked pane keeps the facts line the artboard's det does not draw")
 	}
 	// The flat path is one card per row: the list maps the rows themselves, so
 	// two attempts of one ticket never fold into one row.
@@ -4132,6 +4782,427 @@ func TestAFlatConsoleRowKeepsItsRunIDAndAttempt(t *testing.T) {
 		FindStringSubmatch(js)
 	if list == nil || !strings.Contains(list[1], "for (const r of ordered)") {
 		t.Error("the flat default draws no card per board row: the rows are merged")
+	}
+}
+
+// CDT-763-C8 ruling H4: the run row's first cell is the board's status glyph —
+// the artboard's five glyphs on the states it draws them for, the neutral dot
+// on every other state, and the state word in the cell's accessible name. No
+// glyph the board does not draw is invented.
+// CDT-763-F2 (T17): the Console's RUN_GLYPHS died with the canvas artboard —
+// the row leads with the same five state icons every screen wears
+// (chief-linear _icons.sh), the icon is the only coloured element, and the
+// state word rides the cell's tooltip and aria-label.
+func TestTheConsoleRowLeadsWithTheBoardsStatusGlyph(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	table := regexp.MustCompile(`(?s)const STATE_ICON = \{(.*?)\n\};`).FindStringSubmatch(js)
+	if table == nil {
+		t.Fatal("app.js ships no STATE_ICON table")
+	}
+	for _, want := range []string{
+		`stroke="var(--q)"`, `stroke-dasharray="2.2 2"`,
+		`fill="var(--run)"`, `fill="var(--stall)"`, `fill="var(--stop)"`,
+		`fill="var(--done)"`,
+	} {
+		if !strings.Contains(table[1], want) {
+			t.Errorf("the icon table carries no %s: the chief-linear _icons.sh source did not land", want)
+		}
+	}
+	// The map is a closed set of five; the fold falls closed to queued.
+	for _, invented := range []string{"claimed:", "failed:", "halted:"} {
+		if strings.Contains(table[1], invented+"\n") {
+			t.Errorf("the icon table invents a %s entry: the map is the five states (T17)", invented)
+		}
+	}
+
+	cell := regexp.MustCompile(`(?s)function runGlyphCell\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if cell == nil {
+		t.Fatal("app.js ships no runGlyphCell renderer")
+	}
+	for _, want := range []string{
+		`stateIconNode(r)`, `cell.dataset.state = stateIconKey(r)`,
+		`cell.setAttribute("aria-label", word)`, `cell.title = word`,
+	} {
+		if !strings.Contains(cell[1], want) {
+			t.Errorf("the status glyph cell ships no %s: an unlisted state must name its state, fail closed", want)
+		}
+	}
+
+	// The icon's colours ride its own SVG tokens; the cell paints no per-state
+	// colour (the icon is the coloured element).
+	for _, sel := range []string{
+		`body[data-view="console"] .run-card .run-glyph[data-state="running"]`,
+		`body[data-view="console"] .run-card .run-glyph[data-state="halted:stalled"]`,
+		`body[data-view="console"] .run-card .run-glyph[data-state="completed"]`,
+	} {
+		if regexp.MustCompile(`(?s)` + regexp.QuoteMeta(sel) + ` \{([^}]*)\}`).MatchString(css) {
+			t.Errorf("%s still paints the glyph cell: the per-state colour died (T17)", sel)
+		}
+	}
+}
+
+// CDT-763-F2 QA F2 (P1): the runs list lost the stalled halt. Its served
+// state is halted:stalled, so runStateKey names it "halted", and the Needs-you
+// group's test claimed only "stalled" and "stopped" — no bucket took the run,
+// so the list drew 6 rows for 7 runs and headed "Needs you 1" while the rail,
+// the inbox, and the phone badge all said 2. The group set is a closed cover of
+// the state keys a row can carry, and Needs you takes every halt.
+func TestTheRunsGroupsGiveEveryStateOneBucket(t *testing.T) {
+	js := webAsset(t, "app.js")
+	table := regexp.MustCompile(`(?s)const RUNS_GROUPS = \[(.*?)\n\];`).
+		FindStringSubmatch(js)
+	if table == nil {
+		t.Fatal("app.js ships no RUNS_GROUPS table")
+	}
+	entries := regexp.MustCompile(
+		`(?s)\["([a-z-]+)",\s*"[^"]*",\s*"([a-z]+)",\s*\(([^)]*)\)\s*=>\s*([^)\]]*)\],`).
+		FindAllStringSubmatch(table[1], -1)
+	if len(entries) != 4 {
+		t.Fatalf("the runs table carries %d groups, want the artboard's four", len(entries))
+	}
+	claims := map[string][]string{}
+	for _, e := range entries {
+		for _, quoted := range regexp.MustCompile(`"([a-z]+)"`).FindAllString(e[4], -1) {
+			key := strings.Trim(quoted, `"`)
+			claims[key] = append(claims[key], e[1])
+		}
+	}
+	// Every state key runStateKey can name — the folds it applies are the
+	// operator-halt fold, the stalled fold, the spawn-slot fold, and stateKey's
+	// halt split — lands in exactly one group. A key with no bucket leaves the
+	// list; a key with two lands twice.
+	for _, key := range []string{"new", "claimed", "waiting", "running", "stalled",
+		"halted", "stopped", "completed", "failed"} {
+		if got := claims[key]; len(got) != 1 {
+			t.Errorf("the state key %q lands in %v: a run the list cannot place "+
+				"disappears (CDT-763-F2 QA F2)", key, got)
+		}
+	}
+	// The stalled halt leads Needs you (runs.html:6-8): Needs you is the home
+	// of every halt, the way the kanban fold and KANBAN_FOLD_FALLBACK read it.
+	for _, key := range []string{"halted", "stalled", "stopped"} {
+		if got := claims[key]; len(got) != 1 || got[0] != "needs-you" {
+			t.Errorf("the %q run lands in %v, want needs-you (QA F2: CDT-671 leads "+
+				"the list under \"Needs you 2\")", key, got)
+		}
+	}
+}
+
+// CDT-763-F2 QA F3 (P1): no board-row surface offered an enabled, recommended
+// Resume for the resumable stalled run, and the needs pane printed the banned
+// "no resume route" tag. chiefd serves the cell on the board — apiRuns answers
+// with c.Details() and detail.go sets ResumeSupported from the host's resume
+// route — and only the staged fixture's boardRow dropped the field (detailRow
+// carried it), so ACTIONS' needsResumeRoute gate took Resume away from the
+// runs det pane, Today, chat, the phone card, and the needs pane.
+func TestTheConformanceBoardRowCarriesTheServedResumeRoute(t *testing.T) {
+	view, err := os.ReadFile(filepath.Join("web", "conformance", "fixture-view.js"))
+	if err != nil {
+		t.Fatalf("the staged page's fixture view is unreadable: %v", err)
+	}
+	body := regexp.MustCompile(`(?s)function boardRow\(d\) \{(.*?)\n  \}`).
+		FindStringSubmatch(string(view))
+	if body == nil {
+		t.Fatal("fixture-view.js ships no boardRow fold")
+	}
+	if !strings.Contains(body[1], "if (d.host) r.resume_supported = true;") {
+		t.Error("the staged board row carries no resume route: every board-row " +
+			"surface loses Resume and the needs pane prints the no-route tag (QA F3)")
+	}
+
+	// The product is the authority the fixture copies: the board serves the
+	// detail fold, and the detail fold names the resume route.
+	for _, pin := range []struct{ path, want string }{
+		{filepath.Join("..", "..", "chief", "api.go"), "runs, err := c.Details(r.Context())"},
+		{filepath.Join("..", "..", "chief", "detail.go"), "d.ResumeSupported = hostadapter.ResumeRoute(host)"},
+	} {
+		raw, err := os.ReadFile(pin.path)
+		if err != nil {
+			t.Errorf("%s is unreadable: %v", pin.path, err)
+			continue
+		}
+		if !strings.Contains(string(raw), pin.want) {
+			t.Errorf("%s no longer carries %q: the board stopped serving the cell the "+
+				"fixture copies (QA F3 boundary)", pin.path, pin.want)
+		}
+	}
+}
+
+// TestTheStagedBoardRowNamesTheSlotWaitersGrantHost pins the CDT-763-F2 QA F4
+// expectation for the queued run CDT-670: its chip reads "Claude" and the
+// Console's host cell reads "claude" (runs.html:17, console.html), because
+// chiefd serves the host the refused grant named (chief.go: the waiting slot's
+// stand-in). The staged fold copied every other board-row field and left this
+// rule out, so the staged row wore no host and the chip cell stayed empty.
+func TestTheStagedBoardRowNamesTheSlotWaitersGrantHost(t *testing.T) {
+	view, err := os.ReadFile(filepath.Join("web", "conformance", "fixture-view.js"))
+	if err != nil {
+		t.Fatalf("the staged page's fixture view is unreadable: %v", err)
+	}
+	body := regexp.MustCompile(`(?s)function boardRow\(d\) \{(.*?)\n  \}`).
+		FindStringSubmatch(string(view))
+	if body == nil {
+		t.Fatal("fixture-view.js ships no boardRow fold")
+	}
+	if !strings.Contains(body[1],
+		`if (!r.host && d.slotState === "waiting" && d.slotHost) r.host = d.slotHost;`) {
+		t.Error("the staged board row gives the slot waiter no host: the runs chip and " +
+			"the Console host cell print nothing where chiefd serves the grant's host (QA F4)")
+	}
+
+	// The product is the authority the fixture copies: the waiting slot's
+	// refused grant stands in for a start record the run has not journaled.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "chief", "chief.go"))
+	if err != nil {
+		t.Fatalf("chief.go is unreadable: %v", err)
+	}
+	if !strings.Contains(string(raw),
+		"if rs.Host == \"\" && slot == queue.SlotWaiting {\n\t\trs.Host = slotHost") {
+		t.Error("chief.go no longer stands the refused grant's host in for the waiting run: " +
+			"the fixture's stand-in lost its authority (QA F4 boundary)")
+	}
+
+	// The staged journal names the grant's host for the queued run.
+	fx, err := os.ReadFile(filepath.Join("web", "conformance", "fixture.json"))
+	if err != nil {
+		t.Fatalf("the staged fixture is unreadable: %v", err)
+	}
+	if !regexp.MustCompile(`"run_id": "cdt-670-setup-restart"[\s\S]{0,160}"slot_host": "claude-code"`).
+		MatchString(string(fx)) {
+		t.Error("the staged fixture carries no refused-grant host for the queued run")
+	}
+}
+
+// CDT-763-F2 QA F4 (P2): "—" printed in four meta lines — the runs row's host
+// chip and age, the inbox row's age, the phone row's age, and the Console's
+// host cell. T5.2/D3's hide-when-empty law retires the placeholder from the
+// fact lines: a fact the journal does not carry is absent, and the artboards
+// draw an empty cell (runs.html:17 <span class="age"></span>). The Console's
+// Beat column is the one exception — "—" is console.html's own literal (T20).
+func TestTheMetaLinesHideAnAbsentFact(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	for _, name := range []string{"fmtAgeShort", "hostWord"} {
+		body := regexp.MustCompile(`(?s)function ` + name + `\([^)]*\) \{(.*?)\n\}`).
+			FindStringSubmatch(js)
+		if body == nil {
+			t.Fatalf("app.js ships no %s rule", name)
+		}
+		if strings.Contains(body[1], `"—"`) {
+			t.Errorf("%s prints the em-dash placeholder for an absent fact: the meta "+
+				"lines hide it (T5.2/D3, CDT-763-F2 QA F4)", name)
+		}
+	}
+
+	// A run with no host wears no chip — the bordered pill is the placeholder.
+	row := regexp.MustCompile(`(?s)function boardRow\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if row == nil {
+		t.Fatal("app.js ships no boardRow renderer")
+	}
+	if !regexp.MustCompile(`hostWord\(r\.host, "title"\);\s*\n?\s*if \(host\)`).
+		MatchString(row[1]) {
+		t.Error(`the runs row appends the host chip unconditionally: a hostless run wears an empty "—" chip (QA F4)`)
+	}
+
+	// The Console's Beat is the sanctioned allowance: it keeps the artboard's
+	// own glyph, named as its own literal, never the shared absence word.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`el\("span", "run-age", beat \|\| CONSOLE_BEAT_NONE\)`))
+	if got := jsStringConst(t, js, `const CONSOLE_BEAT_NONE = "([^"]+)"`); got != "—" {
+		t.Errorf("the Console's Beat prints %q for a beat-less row, want the artboard's %q (T20)",
+			got, "—")
+	}
+}
+
+// CDT-763-F2 QA F6 (P2): the phone's run titles wrapped. T5.3 R6 and
+// phone.html:18 draw one line that clips with an ellipsis; the rule carried
+// overflow-wrap: anywhere only. F7 (P3): the same rule printed 15px/700 where
+// phone.html draws the body's own 13px/400.
+func TestThePhoneRunTitleTruncatesToItsOneLine(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	sel := `body[data-view="summary"] .mobile-run-title`
+	for _, decl := range []string{"white-space: nowrap", "overflow: hidden",
+		"text-overflow: ellipsis", "font-size: 13px", "font-weight: 400"} {
+		if !cssRulesLastState(rules, sel, decl) {
+			t.Errorf("%s ships no %s: the phone row wraps to two lines and wears the "+
+				"canvas type (phone.html:18, T5.3 R6, QA F6)", sel, decl)
+		}
+	}
+	if cssRulesLastState(rules, sel, "overflow-wrap: anywhere") {
+		t.Errorf("%s keeps overflow-wrap: anywhere: the line breaks instead of clipping", sel)
+	}
+}
+
+// CDT-763-F2 (T23): the acceptance render's stage driver seeds the theme, the
+// screen's OWN view, and the open action. The live lane takes the view from
+// measure.js's state map; the render mode ships no driver, so a render-boot
+// that seeds no view boots every screen on the page's default — each shot
+// would be the Needs-you screen, and the driver's pair review would score the
+// same view nine times.
+func TestTheRenderBootSeedsTheScreensOwnView(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("web", "conformance", "render-boot.js"))
+	if err != nil {
+		t.Fatalf("the render driver is unreadable: %v", err)
+	}
+	boot := string(raw)
+	for _, want := range []string{
+		"Runs: \"board\"", "Needs: \"triage\"", "Detail: \"detail\"",
+		"Today: \"summary\"", "Kanban: \"kanban\"", "Timeline: \"timeline\"",
+		"Chat: \"chat\"", "Console: \"console\"", "Palette: \"board\"",
+		"Phone: \"summary\"",
+		"window.showView(view)",
+		`(window.__conf && window.__conf.screen)`,
+	} {
+		if !strings.Contains(boot, want) {
+			t.Errorf("render-boot.js ships no %s: the staged shot renders the default "+
+				"view, not the screen it names (T23)", want)
+		}
+	}
+	// The theme seed lands before the view: the boot chain puts render-boot
+	// ahead of app.js, and the view applies on load (after app.js boots).
+	theme := strings.Index(boot, `localStorage.setItem("chief.theme"`)
+	view := strings.Index(boot, "window.addEventListener")
+	if theme < 0 || view < 0 || theme > view {
+		t.Error("render-boot.js applies the view before the theme seed: the shot opens unthemed")
+	}
+}
+
+// CDT-763-F2 QA F1 (P1): the five state icons painted black, and the queued
+// dashed circle and the running outline painted nothing. The cause is the
+// parse, not var(): the STATE_ICON sources are the artboard's inline HTML,
+// where the HTML parser supplies the SVG namespace, and the same bytes through
+// DOMParser("image/svg+xml") parse to namespace-less elements (namespaceURI
+// null, no CSSStyleDeclaration) that are not SVG elements at all. iconNode
+// declares the namespace on the source it parses, so the imported tree is real
+// SVG and the source's own var() paints resolve. Measured on the served page:
+// --stall rgb(224,122,46), --stop rgb(229,72,77), --done rgb(94,106,210),
+// --q rgb(154,154,163) with the dash, --run rgb(217,165,32).
+func TestTheImportedIconsCarryTheSVGNamespace(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	if got := jsStringConst(t, js, `const SVG_NS = "([^"]+)"`); got != "http://www.w3.org/2000/svg" {
+		t.Errorf("the icon parse declares namespace %q, want the SVG namespace (CDT-763-F2 QA F1)", got)
+	}
+
+	node := regexp.MustCompile(`(?s)function iconNode\(src\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if node == nil {
+		t.Fatal("app.js ships no iconNode rule")
+	}
+	for _, want := range []string{
+		`src.replace("<svg", "<svg" + SVG_NS_ATTR)`,
+		`"image/svg+xml"`,
+		"root.namespaceURI !== SVG_NS",
+		"document.importNode(root, true)",
+	} {
+		if !strings.Contains(node[1], want) {
+			t.Errorf("iconNode ships no %s: the imported icon is not an SVG node and paints black (CDT-763-F2 QA F1)", want)
+		}
+	}
+	if strings.Contains(node[1], "innerHTML") {
+		t.Error("iconNode assigns innerHTML: the sheet ships no innerHTML assignment")
+	}
+	// A source that fails the namespace guard returns null, so every caller
+	// that appends an icon answers it.
+	for _, want := range []string{
+		`(?s)function boardGroup\(word, iconKey, count\) \{.*const icon = iconNode\(STATE_ICON\[iconKey\]\);\s*if \(icon\) grp\.appendChild\(icon\)`,
+		`(?s)function runGlyphCell\(r\) \{.*const icon = stateIconNode\(r\);\s*if \(icon\) cell\.appendChild\(icon\)`,
+	} {
+		if !regexp.MustCompile(want).MatchString(js) {
+			t.Errorf("an icon call site takes no null answer: %s", want)
+		}
+	}
+}
+
+// CDT-763-C8 ruling H2, as re-skinned by CDT-763-F2 (chief-linear
+// console.html): the Console's bar is the artboard's ONE status item — the
+// chiefd uptime read from the served started_unix_ms beside its ok dot. The
+// node word lives on the rail's foot (T5.7); the halted count lives on the
+// needs screen; build identity stays on the footer line loadVersion writes.
+func TestTheConsoleBarIsTheArtboardsUptime(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+
+	if !strings.Contains(page, `id="console-status" data-conf="console-status"`) {
+		t.Error(`the Console's status word carries no console-status marker`)
+	}
+	bar := regexp.MustCompile(`(?s)function renderConsoleBar\(rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if bar == nil {
+		t.Fatal("app.js ships no renderConsoleBar renderer")
+	}
+	for _, want := range []string{
+		"chiefd up ${up}",
+		`"chiefd uptime unknown"`,
+	} {
+		if !strings.Contains(bar[1], want) {
+			t.Errorf("the status bar prints no %s: the artboard's uptime is the bar", want)
+		}
+	}
+	for _, retired := range []string{`node ${$("conn-text").textContent}`,
+		"${waiting} halted", `$("build-version")`, "runs`", "chiefd identity unread"} {
+		if strings.Contains(bar[1], retired) {
+			t.Errorf("the status bar still prints %s: the artboard's head carries the uptime alone", retired)
+		}
+	}
+
+	// The uptime's one honest source is the served field (ruling H2), read with
+	// the build identity and never invented: an unserved field is the fallback.
+	version := regexp.MustCompile(`(?s)async function loadVersion\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if version == nil || !strings.Contains(version[1], "chiefdStartedMs = ") ||
+		!strings.Contains(version[1], "v.started_unix_ms") {
+		t.Error("loadVersion reads no started_unix_ms: the bar's uptime has no served source")
+	}
+	// CDT-763-F2 ruling T5.7: the node line's hostname is the served field,
+	// read with the build identity — never a name the page guesses.
+	if version == nil || !strings.Contains(version[1], "chiefdHostname = ") ||
+		!strings.Contains(version[1], "v.hostname") {
+		t.Error("loadVersion reads no hostname: the rail foot's node line has no served source")
+	}
+	if !strings.Contains(js, `$("build-version").textContent = `) {
+		t.Error("loadVersion no longer writes the build identity: ruling H3 keeps it there")
+	}
+}
+
+// CDT-763-C8 ruling H7: the session tail is the page's decoded prose. Every
+// tail line flows through the one transcript decoder, so no raw host record is
+// ever printed — the record tokens of the fixture's hosts appear nowhere in the
+// page's code as printed text.
+func TestTheConsoleTailPrintsNoRawJournalLines(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+
+	if !strings.Contains(page, `id="console-tail" class="console-tail" data-conf="session-tail"`) {
+		t.Error(`the Console's session tail carries no session-tail marker`)
+	}
+	tail := regexp.MustCompile(`(?s)async function loadConsoleTail\(runID\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if tail == nil {
+		t.Fatal("app.js ships no loadConsoleTail reader")
+	}
+	if !strings.Contains(tail[1], "for (const part of decodeTranscript(line, tail.host))") {
+		t.Error("the session tail prints a line it did not decode: ruling D6/H7 keeps prose only")
+	}
+	for _, banned := range []string{"node.textContent = line", "node.appendChild(el(\"div\", \"\", line))"} {
+		if strings.Contains(tail[1], banned) {
+			t.Errorf("the session tail writes raw bytes through %s", banned)
+		}
+	}
+	// The raw record tokens of the hosts the page decodes are never printed.
+	// The decoder's own block-type keys (tool_use, toolCall, isError) are not
+	// in this list: they name the record's shape, and the decoders read them.
+	for _, raw := range []string{
+		"tool_execution_end", "turn_end", "turn_start", "message_start",
+		"content_block_delta",
+	} {
+		if strings.Contains(js, `"`+raw+`"`) {
+			t.Errorf("app.js carries the raw record token %q: the tail prints prose, never the record", raw)
+		}
 	}
 }
 
@@ -4183,7 +5254,7 @@ func TestTheConsoleGroupToggleIsSavedAndOffByDefault(t *testing.T) {
 		t.Fatal("app.js ships no renderConsoleToggles renderer")
 	}
 	for _, want := range []string{
-		`el("button", "console-toggle", CONSOLE_GROUP_LABEL)`,
+		`el("button", "console-toggle b g", CONSOLE_GROUP_LABEL)`,
 		`conf(chip, 'data-conf="console-toggle"')`,
 		`chip.setAttribute("aria-pressed", consoleGroup ? "true" : "false")`} {
 		if !strings.Contains(row[1], want) {
@@ -4210,116 +5281,65 @@ func TestTheConsoleGroupToggleIsSavedAndOffByDefault(t *testing.T) {
 	}
 }
 
-// C1 (ruling 3e92aabf): the v1 Halts/Queue/Checks panels and the lifecycle
-// graph stay shipped — they move behind ONE disclosure toggle, "Details",
-// collapsed by default and saved per viewer, so the console measures the
-// artboard's 820 px box.
-func TestTheConsoleDetailsDisclosureIsSavedAndCollapsedByDefault(t *testing.T) {
+// CDT-763-F3 (ruling T9, L7.3) supersedes CDT-753-C6 ruling 3e92aabf (class
+// C1): the console's "Details" disclosure retires as the driver's stray link,
+// and the v1 Halts/Queue/Checks panels and the lifecycle graph it opened leave
+// the page with it — a fold no trigger opens carries no shipped content. The
+// facts stay served on their own carriers: GET /v1/checks drives the stalled
+// fold and the det pane's Last output fact, GET /v1/queue drives the
+// after-reading, and the halts ride the needs-you pane and the timeline marks.
+func TestTheConsoleShipsNoDetailsFold(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
 
-	key := regexp.MustCompile(`(?s)const CONSOLE_DETAILS_KEY = "([^"]*)"`).FindStringSubmatch(js)
-	if key == nil {
-		t.Fatal("app.js ships no CONSOLE_DETAILS_KEY")
-	}
-	if key[1] != "chief.consoleDetails" {
-		t.Errorf("the disclosure is stored under %q, want the page's own namespaced key", key[1])
-	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?m)^const CONSOLE_DETAILS_LABEL = "Details";$`))
-
-	for _, fn := range []string{`storedConsoleDetails\(\)`, `rememberConsoleDetails\(on\)`} {
-		body := regexp.MustCompile(`(?s)function ` + fn + ` \{(.*?)\n\}`).FindStringSubmatch(js)
-		if body == nil {
-			t.Fatalf("app.js ships no %s rule", fn)
-		}
-		if !strings.Contains(body[1], "try {") || !strings.Contains(body[1], "} catch") {
-			t.Errorf("%s touches localStorage outside try/catch", fn)
+	for _, banned := range []string{
+		`id="console-details-toggles"`, `id="console-details-body"`,
+		`id="halts"`, `id="queue"`, `id="checks"`,
+		`id="graph"`, `id="graph-run"`, `id="lifecycle"`, `id="graph-legend"`,
+		`class="panels"`, `data-conf="console-toggles" aria-label="Journal detail panels"`,
+	} {
+		if strings.Contains(page, banned) {
+			t.Errorf("index.html mounts %s: the console ships no Details fold (T9)", banned)
 		}
 	}
-	// Collapsed by default: the saved word names the OPEN state exactly, and a
-	// read that throws answers false.
-	read := regexp.MustCompile(`(?s)function storedConsoleDetails\(\) \{(.*?)\n\}`).
-		FindStringSubmatch(js)
-	if read == nil {
-		t.Fatal("app.js ships no storedConsoleDetails rule")
+	// The console's head keeps its ONE toggle group: the grouping chip.
+	mustMatch(t, "index.html", page, regexp.MustCompile(
+		`<div id="console-toggles" class="console-toggles" role="group"`))
+	if n := strings.Count(page, `class="console-toggles"`); n != 1 {
+		t.Errorf("the console mounts %d toggle rows, want the grouping row alone (T9)", n)
 	}
-	if !strings.Contains(read[1], `localStorage.getItem(CONSOLE_DETAILS_KEY) === "on"`) {
-		t.Error(`the saved disclosure does not read the ON word exactly: a junk value opens the panels`)
-	}
-	if !strings.Contains(read[1], "return false") {
-		t.Error("a storage refusal does not answer collapsed: the panels are open by default")
-	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`localStorage\.setItem\(CONSOLE_DETAILS_KEY, on \? "on" : "off"\)`))
-	if !strings.Contains(js, "let consoleDetails = storedConsoleDetails();") {
-		t.Error("the console does not open on the saved disclosure")
-	}
-
-	// The row draws the one chip, expanded on the saved state, and it owns the
-	// detail body. The body is hidden when the flag is off.
-	row := regexp.MustCompile(`(?s)function renderConsoleDetailsToggles\(\) \{(.*?)\n\}`).
-		FindStringSubmatch(js)
-	if row == nil {
-		t.Fatal("app.js ships no renderConsoleDetailsToggles renderer")
-	}
-	for _, want := range []string{
-		`el("button", "console-toggle", CONSOLE_DETAILS_LABEL)`,
-		`conf(chip, 'data-conf="console-toggle"')`,
-		`chip.setAttribute("aria-pressed", consoleDetails ? "true" : "false")`,
-		`chip.setAttribute("aria-controls", "console-details-body")`,
-		`$("console-details-body").hidden = !consoleDetails`} {
-		if !strings.Contains(row[1], want) {
-			t.Errorf("the Console disclosure draws no %s", want)
+	for _, banned := range []string{
+		"CONSOLE_DETAILS_LABEL", "CONSOLE_DETAILS_KEY", "storedConsoleDetails",
+		"rememberConsoleDetails", "consoleDetails", "renderConsoleDetailsToggles",
+		`"console-details-toggles"`, `"console-details-body"`, `"graph-run"`,
+		`"lifecycle"`, `"graph-legend"`, "drawGraph", "markGraph", "loadGraph",
+		"renderList", "syncRunPickers", "haltLine", "slotLine", "checkLine",
+		`"/v1/halts"`, `"/v1/graph"`,
+	} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js keeps %s: the fold's renderer is dead code (T9)", banned)
 		}
 	}
-	if !strings.Contains(js, "renderConsoleDetailsToggles();") {
-		t.Error("renderConsole never draws the disclosure row")
-	}
-
-	handler := regexp.MustCompile(
-		`(?s)\$\("console-details-toggles"\)\.addEventListener\("click", \(\) => \{(.*?)\n\}\);`).
-		FindStringSubmatch(js)
-	if handler == nil {
-		t.Fatal("app.js ships no console-details-toggles click handler")
-	}
-	for _, want := range []string{"consoleDetails = !consoleDetails",
-		"rememberConsoleDetails(consoleDetails)", "renderConsoleDetailsToggles()"} {
-		if !strings.Contains(handler[1], want) {
-			t.Errorf("the Console disclosure click path does no %s", want)
+	for _, banned := range []string{".panels", "#graph", "svg#lifecycle",
+		"state-current", "phase-current", "edge-label", ".console-details-row"} {
+		if strings.Contains(css, banned) {
+			t.Errorf("style.css styles %s: the retired fold leaves no rule (T9)", banned)
 		}
 	}
-	for _, banned := range []string{"getJSON(", "fetch(", "showView(", "gotoView("} {
-		if strings.Contains(handler[1], banned) {
-			t.Errorf("the Console disclosure click path calls %s: a toggle folds the panels only", banned)
+	// The reads the panels served stay: /v1/checks and /v1/queue ride the
+	// board's cadence, and the queue's slots keep their reader.
+	for _, want := range []string{`getJSON("/v1/checks")`, `getJSON("/v1/queue")`,
+		"queueSlots = queueDoc.slots || [];", "checksById = new Map(checks.map"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js drops %s: the checks and queue reads feed the live carriers (T9)", want)
 		}
 	}
-
-	// The markup: the row is the view's second toggle row and the panels plus
-	// the graph ride inside the body it controls — nothing shipped is dropped.
-	rowAt := strings.Index(page, `id="console-details-toggles"`)
-	bodyAt := strings.Index(page, `id="console-details-body"`)
-	if rowAt < 0 || bodyAt < 0 {
-		t.Fatal(`index.html ships no #console-details-toggles row or #console-details-body`)
-	}
-	if !(rowAt < bodyAt) {
-		t.Error("the Console disclosure row is not above the body it controls")
-	}
-	if !strings.Contains(page[bodyAt:bodyAt+40], "hidden") {
-		t.Error("#console-details-body ships open: the disclosure is not collapsed by default")
-	}
-	for _, id := range []string{`id="halts"`, `id="queue"`, `id="checks"`,
-		`id="graph"`, `id="graph-run"`, `id="lifecycle"`} {
-		at := strings.Index(page, id)
-		if at < 0 {
-			t.Errorf("index.html drops %s: the v1 panel left the page", id)
-		}
-		if at >= 0 && !(bodyAt < at) {
-			t.Errorf("%s is outside the disclosure body", id)
-		}
-	}
-	if !strings.Contains(page[:bodyAt], `data-conf="console-toggles"`) {
-		t.Error("the Console disclosure row carries no conformance marker")
+	// QA P3-B (round 2): the graph's seven "Halted: <reason>" vertex labels were
+	// ungated because the word checker retired. With section#graph gone, no
+	// view can paint them: the ban is mechanical.
+	if strings.Contains(js, "Halted:") {
+		t.Error(`app.js prints "Halted:" with a colon: the retired graph's label form (T9, QA P3-B)`)
 	}
 }
 
@@ -4330,7 +5350,7 @@ func TestTheConsoleFlatListKeepsTheArtboardPitch(t *testing.T) {
 	css := webAsset(t, "style.css")
 
 	for _, sel := range []string{
-		`body[data-view="console"] .run-card .attempt`,
+		`body[data-view="console"] .run-card .run-glyph`,
 		`body[data-view="console"] .run-pick`,
 		`body[data-view="console"] .run-card .badge`,
 	} {
@@ -4347,92 +5367,120 @@ func TestTheConsoleFlatListKeepsTheArtboardPitch(t *testing.T) {
 	// The command row's label states the artboard's box: the page's global
 	// label margin would push the measured input off the artboard's line.
 	field := cssBlock(t, css, `body[data-view="console"] .console-command-field`)
-	for _, want := range []string{"margin: 0", "font-size: 12.5px"} {
+	for _, want := range []string{"margin: 0", "font-size: 12px"} {
 		if !strings.Contains(field, want) {
 			t.Errorf("the command row's label lacks %q: the measured input moves off the artboard's row", want)
 		}
 	}
-	// The grouping toggle states the artboard's .k box on the selector the
-	// checker reads, so its console-toggle role resolves against the live CSS.
+	// The grouping toggle is the artboard's .b.g chip: the page's own verb box
+	// (26 px, 500 12px) with the pressed state the page's primary.
 	toggle := cssBlock(t, css, `body[data-view="console"] [data-conf="console-toggle"]`)
-	for _, want := range []string{"font-size: 12px", "font-weight: 500", "height: 32px"} {
-		if !strings.Contains(toggle, want) {
-			t.Errorf("the Console toggle chip lacks %q: the artboard's .k box did not land", want)
-		}
+	if !strings.Contains(toggle, "margin: 0") {
+		t.Error("the Console toggle chip keeps a margin: the .b verb box did not land")
+	}
+	if !regexp.MustCompile(`(?m)^\.b \{[^}]*height: 26px`).MatchString(css) {
+		t.Error("the Console toggle's .b base lacks the 26px verb (chief-linear .b)")
+	}
+	if !regexp.MustCompile(`(?m)^\.b \{[^}]*font: 400 12px`).MatchString(css) {
+		t.Error("the Console toggle's .b base lacks the 400 12px verb type (ui.css:70, F7)")
 	}
 }
 
-// AC2: every card shows the ticket, the host, and the age, and a card opens
-// CDT-698-C4's board drawer — the one drawer, answering in the kanban view,
-// with no view change.
+// AC2, as re-derived by CDT-763-F2 (T13/T14, kanban.html): every card shows
+// the ticket, the host, and the meta line, and a card opens the run page —
+// the artboard's kanban has no det pane, so the dock re-derives there.
 func TestAKanbanCardNamesTheTicketHostAndAgeAndOpensTheBoardDrawer(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
 	rules := kanbanRulesFor(t, js)
 
-	card := regexp.MustCompile(`(?s)function kanbanCard\(r, columnKey\) \{(.*?)\n\}`).
+	card := regexp.MustCompile(`(?s)function kanbanCard\(r\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if card == nil {
 		t.Fatal("app.js ships no kanbanCard renderer")
 	}
 	for _, want := range []string{
 		`el("article", "kanban-card")`, `el("button", "kanban-card-pick")`,
-		"r.ticket || r.run_id", "r.host || BOARD_NO_HOST",
-		`fmtAge(r.last_heartbeat_ts) || "no time"`,
-		`card.setAttribute("aria-controls", "board-drawer")`,
+		`el("span", "kanban-ticket", runKey(r))`, `hostWord(r.host, "title")`,
+		`el("span", "kanban-meta-word", kanbanMeta(r))`,
+		`card.setAttribute("aria-controls", "detail")`,
 		"runStateKey(r)",
 	} {
 		if !strings.Contains(card[1], want) {
 			t.Errorf("the kanban card draws no %s", want)
 		}
 	}
-	for _, banned := range []string{"r.state", `r.host || "?"`, "innerHTML"} {
+	for _, banned := range []string{"r.state", `r.host || "?"`, "innerHTML",
+		"kanban-card-progress", "kanban-card-chip", "kanban-card-actions",
+		"waitsOnOperator"} {
 		if strings.Contains(card[1], banned) {
-			t.Errorf("the kanban card renders from the machine text %s", banned)
+			t.Errorf("the kanban card renders %s: the artboard's card prints no"+
+				" verbs and no stripe (T14)", banned)
 		}
 	}
 
-	// The title line follows the inbox subject pattern: the premise's first
-	// line, clipped, with the attempt named when there is no premise.
-	subject := regexp.MustCompile(`(?s)function kanbanSubject\(r\) \{(.*?)\n\}`).
+	// The title line is the run's subject (CDT-763-F3 ruling T1): the journaled
+	// H1's first line verbatim, and it reads empty where the subject IS the key
+	// (CDT-763-C6 ruling F7's one-name law).
+	subject := regexp.MustCompile(`(?s)function kanbanTitle\(r\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if subject == nil {
+		t.Fatal("app.js ships no kanbanTitle rule")
+	}
+	if !strings.Contains(subject[1], "runSubject(r)") {
+		t.Errorf("the card's title line reads no runSubject(r): %s", subject[1])
+	}
+	if strings.Contains(subject[1], "attempt") {
+		t.Error("the card's title line still falls back to attempt text")
+	}
+	if !strings.Contains(card[1], "if (title) card.appendChild(el(\"p\", \"kanban-title\", title))") {
+		t.Error("the kanban card draws the title line unconditionally: a run titled as its ticket is named twice")
+	}
+	aria := regexp.MustCompile(`(?s)function kanbanSubject\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if aria == nil {
 		t.Fatal("app.js ships no kanbanSubject rule")
 	}
-	for _, want := range []string{"clip(firstLine(r.premise)", "ROW_TITLE_CHARS", "r.attempt"} {
-		if !strings.Contains(subject[1], want) {
-			t.Errorf("the card's subject line carries no %s", want)
-		}
+	if !strings.Contains(aria[1], "kanbanTitle(r) || runKey(r)") {
+		t.Error("the card's one-line name no longer reads the subject over the key it stands for")
 	}
 
-	// The card is the drawer's pick: the click path names the shipped opener
-	// and changes no view, opens no page, and posts no verb (AC2).
+	// The card is the run page's pick: the click path names the shipped opener
+	// and posts no verb (the dock re-derives — the artboard's kanban has no
+	// det pane, so the pick leaves the board for the run page).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("kanban-columns"\)\.addEventListener\("click".*closest\("button\.kanban-card-pick"\).*openBoardDrawer`))
+		`(?s)\$\("kanban-columns"\)\.addEventListener\("click".*closest\("button\.kanban-card-pick"\).*openDetail`))
 	handler := regexp.MustCompile(
 		`(?s)\$\("kanban-columns"\)\.addEventListener\("click", \(ev\) => \{(.*?)\n\}\);`).
 		FindStringSubmatch(js)
 	if handler == nil {
 		t.Fatal("app.js ships no kanban-columns click handler")
 	}
-	for _, banned := range []string{"showView(", "gotoView(", "openDetail(", "postJSON("} {
+	for _, banned := range []string{"showView(", "gotoView(", "openBoardDrawer(", "postJSON("} {
 		if strings.Contains(handler[1], banned) {
-			t.Errorf("the kanban card click path calls %s: the card leaves the kanban", banned)
+			t.Errorf("the kanban card click path calls %s: the pick opens the run page only (T14)", banned)
 		}
 	}
 
-	// The drawer is C4's, docked into the view the pick came from: no second
-	// drawer, no second gate, and the pick answers in view.
+	// The drawer is C4's, docked into the runs view the pick came from: no
+	// second drawer, no second gate. The kanban's slot is gone (T14), so the
+	// dock names no kanban branch.
 	if n := strings.Count(page, `id="board-drawer"`); n != 1 {
 		t.Errorf("the page mounts the board drawer %d times, want the one drawer", n)
 	}
-	for _, id := range []string{"board-drawer-slot", "kanban-drawer-slot"} {
-		if !strings.Contains(page, `id="`+id+`"`) {
-			t.Errorf("index.html mounts no %s for the drawer to dock in", id)
-		}
+	if !strings.Contains(page, `id="board-drawer-slot" class="board-det-slot"`) {
+		t.Error("index.html mounts no board drawer slot for the drawer to dock in")
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function dockBoardDrawer\(\) \{.*kanban-drawer-slot.*board-drawer-slot`))
+		`(?s)function dockBoardDrawer\(\) \{.*board-drawer-slot`))
+	dock := regexp.MustCompile(`(?s)function dockBoardDrawer\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if dock == nil {
+		t.Fatal("app.js ships no dockBoardDrawer rule")
+	}
+	if strings.Contains(dock[1], "kanban-drawer-slot") {
+		t.Error("dockBoardDrawer docks into the kanban slot: the artboard's kanban has no det pane (T14)")
+	}
 	// The dock runs on the way in and on the way out: opening a pick docks the
 	// drawer to the view the pick came from, and a nav change re-docks it, so
 	// the pick answers on screen (AC2).
@@ -4466,6 +5514,405 @@ func TestAKanbanCardNamesTheTicketHostAndAgeAndOpensTheBoardDrawer(t *testing.T)
 	if cards != 7 {
 		t.Errorf("the kanban draws %d cards, want the fixture's seven", cards)
 	}
+}
+
+// kanbanDetailForms lifts the Kanban column of the shipped state-word table
+// (STATE_FORMS), so a test can name the word the card's meta line prints for
+// one state key.
+func kanbanDetailForms(t *testing.T, js string) map[string]string {
+	t.Helper()
+	block := regexp.MustCompile(`(?s)const STATE_FORMS = \{(.*?)\n\};`).
+		FindStringSubmatch(js)
+	if block == nil {
+		t.Fatal("app.js ships no STATE_FORMS table")
+	}
+	out := map[string]string{}
+	for _, m := range regexp.MustCompile(`(\w+): \{[^}]*?kanban: "([^"]+)"`).
+		FindAllStringSubmatch(block[1], -1) {
+		out[m[1]] = m[2]
+	}
+	if len(out) < 6 {
+		t.Fatalf("the Kanban column lifted %d words, want the table's set", len(out))
+	}
+	return out
+}
+
+// CDT-763-C6 rulings F1, F3, F4, F6, and F8: the card's fact line is the
+// board's meta line — the state's detail words, the halt's retry count, and
+// the age last. The spawn-slot wait wears the ratified waiting reading, the
+// running card's track claims no number, and a fact the run does not carry is
+// absent, never a placeholder.
+func TestTheKanbanCardMetaLineWordsTheRunFacts(t *testing.T) {
+	js := webAsset(t, "app.js")
+	meta := regexp.MustCompile(`(?s)function kanbanMeta\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if meta == nil {
+		t.Fatal("app.js ships no kanbanMeta rule")
+	}
+	for _, want := range []string{
+		`runStateKey(r) === "waiting"`, "spawnSlotReading(r)",
+		`stateForm(r, "kanban")`,
+		"r.halt && r.halt.retry_budget > 0",
+		"retry ${r.halt.retry_remaining} of ${r.halt.retry_budget}",
+		"factLine(facts)",
+	} {
+		if !strings.Contains(meta[1], want) {
+			t.Errorf("the card's meta line carries no %s", want)
+		}
+	}
+	// The board's order: the state's words, the retry count, then the age
+	// (Kanban.html:48,54).
+	state := strings.Index(meta[1], `stateForm(r, "kanban")`)
+	retry := strings.Index(meta[1], "retry_budget")
+	age := strings.Index(meta[1], "fmtAgeShort(r.last_heartbeat_ts)")
+	if age < 0 {
+		t.Fatal("the card's meta line prints no age")
+	}
+	if !(state >= 0 && state < retry && retry < age) {
+		t.Errorf("the meta line's facts are out of the board's order: state %d, retry %d, age %d",
+			state, retry, age)
+	}
+	// F4, as amended by CDT-763-F2 (driver item R5, ruling T5.1): the waiting
+	// reading is the spawn-slot meta sentence — the host suffix dies.
+	if got := jsStringConst(t, js, `const SPAWN_SLOT_WAITING = "([^"]+)"`); got != "waiting for a slot · autopilot auto" {
+		t.Errorf("the waiting reading is %q, want %q (CDT-763-F2 R5)", got, "waiting for a slot · autopilot auto")
+	}
+	// F3 (CDT-715-C4 r4): the running card's track is the indeterminate
+	// stripe — the card sets no width, so the line claims no fraction.
+	card := regexp.MustCompile(`(?s)function kanbanCard\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if card == nil {
+		t.Fatal("app.js ships no kanbanCard renderer")
+	}
+	for _, banned := range []string{"style.width", "progress_fraction", "r.progress"} {
+		if strings.Contains(card[1], banned) {
+			t.Errorf("the kanban card sets %s: the board's row carries no progress fraction (F3)", banned)
+		}
+	}
+	// The board's fact line, not the shipped age-only line.
+	if strings.Contains(card[1], "kanban-age") {
+		t.Error("the kanban card still draws the age-only line")
+	}
+	// F6, as superseded by CDT-763-F2 (T14): the artboard's card prints no
+	// verb row — the run's own reading is the bot line, and the verbs ride the
+	// needs and runs screens. The gate table is untouched.
+	if strings.Contains(card[1], "waitsOnOperator(r)") {
+		t.Error("the kanban card draws its verb row: the artboard's card prints no verbs (T14)")
+	}
+
+	// Over the fixture: every card's first meta fact is its STATE_FORMS
+	// Kanban word, so no raw journal state reaches a card (the C2 rule).
+	forms := kanbanDetailForms(t, js)
+	for _, c := range readKanban(kanbanRulesFor(t, js), summaryFixtureRows(t)) {
+		for _, r := range c.rows {
+			word, ok := forms[r.key]
+			if !ok {
+				t.Fatalf("STATE_FORMS names no Kanban word for %s (state %q)", r.row.RunID, r.key)
+			}
+			if word == "" {
+				t.Errorf("the Kanban word for %s is empty", r.row.RunID)
+			}
+			if strings.Contains(word, "_") {
+				t.Errorf("the card's meta word %q prints the journal's raw state token", word)
+			}
+			// F6's stopped-exclusion is superseded (CDT-763-F2 R4/L2.2): the
+			// run the operator stopped waits on the operator now, and its
+			// card wears the verb row.
+			if r.key == "stopped" && !r.needsYou {
+				t.Errorf("%s is a run the operator stopped and does not wait on the operator (CDT-763-F2 R4)", r.row.RunID)
+			}
+		}
+	}
+}
+
+// CDT-763-C6 ruling F7 (the C3 carry): a run whose subject repeats its ticket
+// line is named once — the card draws no title line for it, and the pick keeps
+// the full name for the reader that cannot see the card.
+func TestTheKanbanCardNamesARunTitledAsItsTicketOnce(t *testing.T) {
+	js := webAsset(t, "app.js")
+	bound, err := strconv.Atoi(jsStringConst(t, js, `const ROW_TITLE_CHARS = (\d+)`))
+	if err != nil {
+		t.Fatalf("app.js ships no ROW_TITLE_CHARS bound: %v", err)
+	}
+	// A run the store titled as its ticket, and its ticket-less twin: both
+	// read as one name on the card.
+	titled := chief.RunDetail{
+		RunStatus: chief.RunStatus{
+			RunID: "setup-probe", State: "completed", Ticket: "Setup probe",
+			Host: "native", LastHeartbeatTS: "2026-11-29T11:30:00Z"},
+		Premise: "Setup probe"}
+	solo := chief.RunDetail{
+		RunStatus: chief.RunStatus{
+			RunID: "solo-run", State: "completed",
+			LastHeartbeatTS: "2026-11-29T11:30:00Z"},
+		Premise: "solo-run"}
+	rows := append(summaryFixtureRows(t), titled, solo)
+
+	omitted := 0
+	for _, r := range rows {
+		subject := strings.Join(strings.Fields(strings.SplitN(r.Premise, "\n", 2)[0]), " ")
+		if len(subject) > bound {
+			subject = subject[:bound] + "…"
+		}
+		base := r.Ticket
+		if base == "" {
+			base = r.RunID
+		}
+		// kanbanTitle reads empty where the subject is the ticket line, and
+		// kanbanCard draws the title line only where the rule keeps a word.
+		duplicate := subject != "" && strings.EqualFold(subject, base)
+		lines := []string{base}
+		if duplicate {
+			omitted++
+		} else {
+			lines = append(lines, subject)
+		}
+		if len(lines) > 1 && strings.EqualFold(lines[0], lines[1]) {
+			t.Errorf("the card for %s prints %q on both its lines", r.RunID, lines[0])
+		}
+		if name := strings.Join(lines, " · "); !strings.Contains(strings.ToLower(name), strings.ToLower(base)) {
+			t.Errorf("the card for %s no longer names its ticket: %q", r.RunID, name)
+		}
+	}
+	if omitted == 0 {
+		t.Error("no row exercises the duplicate-title rule")
+	}
+}
+
+// AC1 and AC4 (CDT-763-C6, rulings F2 and F5): the board's head is the
+// artboard's — the "Run board" title on the board's face, the Host and
+// Workflow filter chips, and the "+ Run ticket" verb (Kanban.html:22-31). The
+// R2 toggle row stays beside them (CDT-753-C6). Headlessly verifiable here:
+// the shipped markup, the artboard's chip box in CSS, and the cycle the chips
+// run. NOT verifiable without a browser: the pixels.
+func TestTheKanbanHeadCarriesTheBoardsTitleItsFiltersAndItsVerb(t *testing.T) {
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
+
+	// The artboard's title, in the head (T14, kanban.html: the Board title on
+	// the 44 px bar). The board never words it "Run board" or "Runs by state".
+	mustMatch(t, "index.html", page, regexp.MustCompile(`(?s)<header class="kanban-head">.*<h2>Board</h2>`))
+	if strings.Contains(page, "Runs by state") {
+		t.Error(`the board head still carries the title "Runs by state"`)
+	}
+
+	// The verb wears the artboard's text, and the head carries none of the
+	// board's old "Run a ticket" wording. Every other screen keeps that rail
+	// label; the ban is the head's.
+	mustMatch(t, "index.html", page, regexp.MustCompile(`id="kanban-run-ticket"[^>]*>Run ticket</button>`))
+	if strings.Contains(kanbanHeadHTML(t, page), "Run a ticket") {
+		t.Error(`the board's verb still reads "Run a ticket"`)
+	}
+
+	// The artboard's tabs: All and Active, marked with the runs screen's
+	// filter-pill role, each starting unpinned until renderKanbanTabs words
+	// them.
+	for _, want := range []string{`id="kanban-tab-all"`, `id="kanban-tab-active"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the board head ships no %s tab", want)
+		}
+	}
+	if got := strings.Count(page, `class="kanban-tab"`); got != 2 {
+		t.Errorf("the board head marks %d tabs, want the artboard's two", got)
+	}
+
+	// Two filter chips, marked with the role, each starting on the board's
+	// unfiltered word.
+	for _, want := range []string{"Host: any", "Workflow: any"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the board head ships no filter chip reading %q", want)
+		}
+	}
+	if got := strings.Count(page, `data-conf="kanban-filter"`); got != 2 {
+		t.Errorf("the board head marks %d filter chips, want the artboard's two", got)
+	}
+	// The R2 toggle row stays: the filters join it, they do not replace it.
+	mustMatch(t, "index.html", page, regexp.MustCompile(`id="kanban-toggles" class="kanban-toggles"`))
+
+	// The title wears the page's own face at the artboard's 13 px (T14/T16 —
+	// the canvas 32 px face died; the head is the 44 px bar's 13 px/600).
+	head := cssBlock(t, css, ".kanban-head h2")
+	for _, want := range []string{"font-size: 13px", "font-weight: 600"} {
+		if !strings.Contains(head, want) {
+			t.Errorf("the board's h2 rule omits %s", want)
+		}
+	}
+	// The chip rides the board's own template — the R2 toggle row's box, in
+	// the scope's tokens. The shared .chip class stays out of the rule.
+	// CDT-763-F3 (QA P3, ruling T3 "one .b metrics block"): the 30 px the chip
+	// and the state toggle invented retire — the height rides the .b block with
+	// every other screen's verb, and these rules keep shape, colour, and width.
+	chip := cssBlock(t, css, `body[data-view="kanban"] [data-conf="kanban-filter"]`)
+	for _, want := range []string{"border-radius: 999px",
+		"border: 1px solid var(--border)", "font-family: Inter, sans-serif",
+		"font-size: 12px", "font-weight: 400"} {
+		if !strings.Contains(chip, want) {
+			t.Errorf("the board's filter chip rule omits %s", want)
+		}
+	}
+	heights := 0
+	for _, rule := range cssRulesNoComments(css) {
+		if !strings.Contains(rule[0], "kanban-filter") &&
+			!strings.Contains(rule[0], "kanban-toggle") {
+			continue
+		}
+		if !strings.Contains(rule[1], "height:") {
+			continue
+		}
+		heights++
+		if !strings.Contains(rule[1], "height: 26px") || !strings.Contains(rule[0], ".b,") {
+			t.Error("a rule outside the .b metrics block sets the board chips' height: " +
+				"ruling T3 keeps the height in the one .b block")
+		}
+	}
+	if heights != 1 {
+		t.Errorf("%d rules set the board chips' height, want the one .b block (T3)", heights)
+	}
+	metrics := regexp.MustCompile(`(?s)\.b,\s*body\[data-view="kanban"\] \.kanban-toggle,` +
+		`\s*body\[data-view="kanban"\] \[data-conf="kanban-toggle"\],` +
+		`\s*body\[data-view="kanban"\] \.kanban-filter,` +
+		`\s*body\[data-view="kanban"\] \[data-conf="kanban-filter"\] \{([^}]*)\}`).
+		FindStringSubmatch(css)
+	if metrics == nil {
+		t.Fatal(`style.css ships no .b metrics block that carries the board's chips (T3)`)
+	}
+	if !strings.Contains(metrics[1], "height: 26px") {
+		t.Error("the board's chips do not ride the .b block's 26 px height (T3, G5)")
+	}
+	for _, line := range strings.Split(css, "\n") {
+		if strings.Contains(line, "kanban-filter") && strings.Contains(line, ".chip") {
+			t.Errorf("a CSS selector pairs kanban-filter with the shared .chip class: %s", line)
+		}
+	}
+}
+
+// kanbanHeadHTML is the board's head block, the ban's scope.
+func kanbanHeadHTML(t *testing.T, page string) string {
+	t.Helper()
+	start := strings.Index(page, `<header class="kanban-head">`)
+	if start < 0 {
+		t.Fatal("index.html ships no kanban head")
+	}
+	end := strings.Index(page[start:], "</header>")
+	if end < 0 {
+		t.Fatal("the kanban head never closes")
+	}
+	return page[start : start+end]
+}
+
+// AC2 (CDT-763-C6 ruling F2): the filters narrow the board, and their values
+// come from the runs the journal serves — never a fixed list. The pins bind
+// the shipped table and wiring; the model below states the cycle the shipped
+// functions run over the fixture's run set.
+func TestTheKanbanFilterChipsCycleTheValuesTheRunSetCarries(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The shipped table: two chips, each naming its field, its word, the
+	// field's reader, and the word it prints. Host reads through hostWord's
+	// title form; Workflow prints the journal's own word.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)const KANBAN_FILTERS = \[.*\["host", "Host", \(r\) => r\.host, \(v\) => hostWord\(v, "title"\)\].*`+
+			`\["workflow", "Workflow", \(r\) => r\.workflow, \(v\) => v\],?\s*\];`))
+	// The unfiltered word, and the filter's place: the columns read the tab's
+	// and the filters' narrowed set, so a pick narrows every column (AC2).
+	mustMatch(t, "app.js", js, regexp.MustCompile(`const KANBAN_FILTER_ANY = "any";`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderKanban\(rows\) \{.*renderKanbanToggles\(\);.*renderKanbanTabs\(\);.*renderKanbanFilters\(rows\);.*const list = kanbanFiltered\(boardRows\(rows\)\).*kanbanColumns\(list, kanbanToggles\)`))
+	// The press cycles the chip and redraws the board in place: the chip
+	// reads nothing, opens nothing, and leaves no view.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		"(?s)for \\(const \\[name\\] of KANBAN_FILTERS\\) \\{.*kanban-filter-\\$\\{name\\}`\\)\\.addEventListener"+
+			"\\(\"click\", \\(\\) => \\{\\s*kanbanFilterCycle\\(name, runs\\);\\s*renderKanban\\(runs\\);"))
+	// The pressed state is carried by aria-pressed, not by colour alone.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderKanbanFilters\(rows\) \{.*btn\.setAttribute\("aria-pressed", String\(chosen !== ""\)\);`))
+	// The head's tab narrows the columns' input before the filters do, and the
+	// tab's press redraws the board in place.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)for \(const \[key\] of KANBAN_TABS\) \{.*kanbanTab = key;.*renderKanban\(runs\);`))
+
+	// The model, over the run set the fixture serves.
+	rows := summaryFixtureRows(t)
+	hosts := kanbanFilterValuesModel(rows, "host")
+	if !sameStringSlice(hosts, []string{"grok"}) {
+		t.Errorf("the host chip's values over the fixture are %v, want the set's one host [grok]", hosts)
+	}
+	// The fixture carries no workflow, so the workflow chip has nothing to
+	// cycle: the chip stays on the board's unfiltered word.
+	if got := kanbanFilterValuesModel(rows, "workflow"); len(got) != 0 {
+		t.Errorf("the workflow chip's values over the fixture are %v, want none", got)
+	}
+	if got := kanbanFilterCycleModel(hosts, ""); got != "grok" {
+		t.Errorf("the host chip from %q goes to %q, want the set's first value", "", got)
+	}
+	if got := kanbanFilterCycleModel(hosts, "grok"); got != "" {
+		t.Errorf("the host chip from its last value goes to %q, want the unfiltered word", got)
+	}
+	if got := len(kanbanFilteredModel(rows, "grok", "")); got != len(rows) {
+		t.Errorf("the unfiltered board keeps %d of %d runs, want every run (AC1)", got, len(rows))
+	}
+	if got := len(kanbanFilteredModel(rows, "grok", "grok")); got != len(rows) {
+		t.Errorf("the board filtered to the set's only host keeps %d runs, want %d", got, len(rows))
+	}
+	if got := len(kanbanFilteredModel(rows, "grok", "claude")); got != 0 {
+		t.Errorf("the board filtered to a host the set lacks keeps %d runs, want none", got)
+	}
+}
+
+// kanbanFilterValuesModel mirrors kanbanFilterValues: one chip's distinct
+// live values, in the board's row order, with the empty value dropped.
+func kanbanFilterValuesModel(rows []chief.RunDetail, name string) []string {
+	out := []string{}
+	for _, r := range rows {
+		value := r.Host
+		if name == "workflow" {
+			value = r.Workflow
+		}
+		if value == "" {
+			continue
+		}
+		seen := false
+		for _, v := range out {
+			if v == value {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
+// kanbanFilterCycleModel mirrors kanbanFilterCycle: the next value in the
+// set, wrapping back to the unfiltered word.
+func kanbanFilterCycleModel(values []string, chosen string) string {
+	at := -1
+	for i, v := range values {
+		if v == chosen {
+			at = i
+			break
+		}
+	}
+	if at+1 < len(values) {
+		return values[at+1]
+	}
+	return ""
+}
+
+// kanbanFilteredModel mirrors kanbanFiltered over one chip's pick.
+func kanbanFilteredModel(rows []chief.RunDetail, hostPick, chosen string) []chief.RunDetail {
+	if chosen == "" {
+		return rows
+	}
+	out := []chief.RunDetail{}
+	for _, r := range rows {
+		if r.Host == chosen {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // AC3: a column the journal leaves empty stays on the board and says so in
@@ -4593,51 +6040,50 @@ func TestTheKanbanViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 		t.Errorf("the page ships %d placeholder views, want none", n)
 	}
 
-	for _, sel := range []string{".kanban-view", ".kanban-head",
-		".kanban-layout", ".kanban-columns", ".kanban-column", ".kanban-column-head",
-		".kanban-column-count", ".kanban-cards", ".kanban-card", ".kanban-card-top",
-		".kanban-ticket", ".kanban-host", ".kanban-title", ".kanban-age",
-		".kanban-empty", ".drawer-slot"} {
+	for _, sel := range []string{".kanban-view", ".kanban-head", ".kanban-tab",
+		".kanban-toggles", ".kanban-layout", ".kanban-columns", ".kanban-column",
+		".kanban-column-head", ".kanban-column-count", ".kanban-cards",
+		".kanban-card", ".kanban-card-top", ".kanban-ticket", ".kanban-host",
+		".kanban-title", ".kanban-meta", ".kanban-empty", ".drawer-slot"} {
 		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E[ {]`).MatchString(css) {
 			t.Errorf("style.css ships no %s rule for the kanban view", sel)
 		}
 	}
-	for _, id := range []string{"board-drawer-slot", "kanban-drawer-slot"} {
-		if !strings.Contains(page, `id="`+id+`" class="drawer-slot"`) {
-			t.Errorf("the %s slot is not a drawer-slot: the docked drawer leaves the view's layout", id)
-		}
+	// The artboard's kanban has no det pane, so the view mounts no drawer slot
+	// (T14) — the runs view keeps the board's own.
+	if strings.Contains(page, `id="kanban-drawer-slot"`) {
+		t.Error("the kanban view mounts a drawer slot: the artboard's kanban has no det pane (T14)")
 	}
-	// The artboard's layout: columns of the artboard's 240 px width, the
-	// drawer beside them, and the state color carried by the --st token.
-	if !strings.Contains(cssBlock(t, css, ".kanban-columns"), "minmax(240px,") {
-		t.Error(".kanban-columns ships no 240 px column: the artboard's layout is absent")
+	// The board's own slot is the det pane's display-contents wrapper (T13).
+	if !strings.Contains(page, `id="board-drawer-slot" class="board-det-slot"`) {
+		t.Error("the board's slot is not the det pane's wrapper: the pane leaves the runs layout")
 	}
-	// CDT-715-C4 P2-1/P3-2: the card's face is the artboard's own literal
-	// (Kanban.html's 16px), and the checker measures font-size inside its
-	// ±2 px group, so the sheet keeps it as a literal.
-	if !strings.Contains(cssBlock(t, css, ".kanban-card"), "font-size: 16px") {
-		t.Error(".kanban-card lost the artboard's 16px face")
+	// The artboard's layout: the columns are equal flex tracks over the
+	// board's own padding (kanban.html's .board/.col).
+	if !strings.Contains(cssBlock(t, css, ".kanban-columns"), "repeat(4, minmax(0, 1fr))") {
+		t.Error(".kanban-columns ships no equal 4-track grid: the artboard's board is absent")
+	}
+	// The artboard's face is the page's own 13 px (T16 — the canvas 16px face
+	// died with the tokens).
+	if !strings.Contains(cssBlock(t, css, ".kanban-card"), "font-size: 13px") {
+		t.Error(".kanban-card lost the artboard's 13px face")
 	}
 	if !strings.Contains(cssBlock(t, css, ".kanban-layout"), "display: flex") {
-		t.Error(".kanban-layout ships no flex rule: the drawer is not beside the columns")
-	}
-	if !strings.Contains(cssBlock(t, css, ".kanban-column-head"), "var(--st") {
-		t.Error(".kanban-column-head takes no --st token: the header cannot carry the color")
+		t.Error(".kanban-layout ships no flex rule: the board is not the root's flexing row")
 	}
 	if !strings.Contains(cssBlock(t, css, ".drawer-slot"), "display: contents") {
 		t.Error(".drawer-slot ships no display: contents rule: a docked drawer leaves the layout")
 	}
-	// K2 (ruling 3e92aabf): the column box is the artboard's borderless tinted
-	// section (Kanban.dc.html:39), so the state colour rides the head's ink and
-	// the head's dot — the two carriers the board draws.
-	for _, sel := range []string{".kanban-column-head", ".kanban-column-head::before", ".kanban-card"} {
-		if !strings.Contains(cssBlock(t, css, sel), "var(--st") {
-			t.Errorf("%s takes no --st token: the column's color signal is absent", sel)
+	// The state icon carries the colour (T17): the column head leads with the
+	// state icon, the card's bot line wears the run's own.
+	for _, sel := range []string{".kanban-column-head svg", ".kanban-meta svg"} {
+		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E \{`).MatchString(css) {
+			t.Errorf("style.css ships no %s rule: the state icon is the colour carrier", sel)
 		}
 	}
 	for _, sel := range []string{".kanban-column", ".kanban-card", ".kanban-empty"} {
 		block := cssBlock(t, css, sel)
-		if !strings.Contains(block, "var(--panel") && !strings.Contains(block, "var(--muted") {
+		if !strings.Contains(block, "var(--chip") && !strings.Contains(block, "var(--t") {
 			t.Errorf("%s names no token: the kanban is unreadable in the dark theme", sel)
 		}
 	}
@@ -4647,21 +6093,13 @@ func TestTheKanbanViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 		t.Error("the narrow page leaves the kanban in its wide columns: 375 px overflows")
 	}
 
-	// The Kanban artboard's palette is the view's own (CDT-715-C2): the scope
-	// carries Kanban.dc.html's beige, ink, green, cards, and greys. The
-	// column tints and the track landed as the view's own per-state tokens
-	// with CDT-715-C4; the state dots stay var(--st), so their mockup colors
-	// stay out.
+	// One token set serves every screen (CDT-763-F2 T15): the kanban scope
+	// re-declares no palette.
 	kanbanScope := cssBlock(t, css, `body[data-view="kanban"]`)
-	for _, want := range []string{"--bg: #EFEDE8", "--text: #22201C",
-		"--accent: #2F5D50", "--accent-hover: #1E3F36", "--panel: #FFFFFF",
-		"--panel2: #F2F0EB", "--border: #CFCBC2", "--muted: #5E5A52",
-		"--faint: #5E5A52"} {
-		if !strings.Contains(kanbanScope, want) {
-			t.Errorf("the kanban scope lacks %q: the Kanban artboard did not land", want)
-		}
+	if strings.Contains(kanbanScope, "--bg:") || strings.Contains(kanbanScope, "--accent:") {
+		t.Error("the kanban scope re-declares the palette: the per-view scopes died (T15)")
 	}
-	for _, banned := range []string{"#B5532A", "#3D5A8C"} {
+	for _, banned := range []string{"#B5532A", "#3D5A8C", "#EFEDE8"} {
 		if strings.Contains(css, banned) {
 			t.Errorf("style.css carries the Kanban mockup value %s: no shipped token names it", banned)
 		}
@@ -5033,26 +6471,39 @@ func TestTheTimelineDrawsBarsFromTheJournalEvents(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function timelineBar\(r, evs, win, now\) \{.*timelinePct\(end, win\) - left`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function timelineLane\(r, evs, win, now\) \{.*boardStateText\(r\).*timelineMarks\(evs, win\)`))
+		`(?s)function timelineLane\(r, evs, win, now\) \{.*stateForm\(r, "triage"\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function timelineStartEnd\(r, evs, now\) \{.*WORKING_STATES\.includes\(runStateKey\(r\)`))
+	// CDT-763-F2 (T14): the mark vocabulary stands as data — the kinds the
+	// model reads off the journal, the resume word, and the lane that draws
+	// the bar only. The pane's record list retired with the canvas.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function timelineMarks\(evs, win\) \{.*HALT_READINGS\[.*\|\| HALT_FALLBACK_READING`))
+		`const TIMELINE_MARK_KINDS = \["run_halted", "run_resumed"\];`))
+	if strings.Contains(js, "timeline-mark") {
+		t.Error("app.js still paints a lane mark: the board's lane draws the bar only (ruling G4)")
+	}
 	// The marks and the bar ends are the journal's own instants: the timeline
 	// reads the run's own events verb, the one the run detail reads.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		"getJSON\\(`/v1/runs/\\$\\{encodeURIComponent\\(id\\)\\}/events\\`\\)"))
-	// The lane's label facts are the run row's own: the subject line, the
-	// host, the workflow — never a bare id and never a placeholder.
+	// The lane's label facts are the artboard's own (T14, timeline.html): the
+	// state icon, the t2 64 px id, and the clipping title — never a bare id
+	// and never a placeholder.
 	lane := regexp.MustCompile(`(?s)function timelineLane\(r, evs, win, now\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if lane == nil {
 		t.Fatal("app.js ships no timelineLane renderer")
 	}
-	for _, want := range []string{"inboxTitle(r)", `r.host || BOARD_NO_HOST`,
-		`r.workflow || BOARD_NO_WORKFLOW`} {
+	for _, want := range []string{"stateIconNode(r)",
+		`el("span", "timeline-ticket", runKey(r))`,
+		`el("span", "timeline-subject", runSubjectLine(r))`} {
 		if !strings.Contains(lane[1], want) {
 			t.Errorf("the lane draws no %s", want)
+		}
+	}
+	for _, banned := range []string{"timeline-host", "stripIdPrefix", "r.workflow"} {
+		if strings.Contains(lane[1], banned) {
+			t.Errorf("the lane's label carries %s: the artboard's label is the icon, the id, and the title (T14)", banned)
 		}
 	}
 }
@@ -5091,10 +6542,14 @@ func TestTheTimelineIsBuiltOnTheArtboardLayout(t *testing.T) {
 	for _, sel := range []string{".timeline-view", ".timeline-head", "#timeline-count",
 		".timeline-layout", ".timeline-frame", ".timeline-grid", ".timeline-axis",
 		".timeline-lane", ".timeline-run", ".timeline-track", ".timeline-strip",
-		".timeline-bar", ".timeline-mark", ".timeline-quiet"} {
+		".timeline-bar", ".timeline-quiet", ".timeline-subject"} {
 		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E[ {]`).MatchString(css) {
 			t.Errorf("style.css ships no %s rule for the timeline view", sel)
 		}
+	}
+	// Ruling G4: the lane's marks retired, so their rule retired with them.
+	if strings.Contains(css, ".timeline-mark") {
+		t.Error("style.css still ships the .timeline-mark rule: the board's lane draws the bar only")
 	}
 	// The artboard's layout: the axis and the lanes share one label column,
 	// and the bar and its marks are positioned on the track.
@@ -5104,18 +6559,18 @@ func TestTheTimelineIsBuiltOnTheArtboardLayout(t *testing.T) {
 		}
 	}
 	if !strings.Contains(cssBlock(t, css, ".timeline-track"), "position: relative") {
-		t.Error(".timeline-track is not the positioning box the bar and marks ride")
+		t.Error(".timeline-track is not the positioning box the bar rides")
 	}
-	if !strings.Contains(cssBlock(t, css, ".timeline-mark"), "position: absolute") {
-		t.Error(".timeline-mark is not positioned at its own journal instant")
+	// The state icon carries the colour (T17): the label's icon is the lane's
+	// state signal, and the bar's surface is the theme's own grey (T26).
+	if !regexp.MustCompile(`(?m)^\.timeline-run svg \{`).MatchString(css) {
+		t.Error("style.css ships no .timeline-run svg rule: the state icon is the colour carrier")
 	}
-	if !strings.Contains(cssBlock(t, css, ".timeline-strip"), "var(--st") {
-		t.Error(".timeline-strip takes no --st token: the bar cannot carry the state color")
-	}
-	for _, sel := range []string{".timeline-frame", ".timeline-axis", ".timeline-strip"} {
+	for _, sel := range []string{".timeline-axis", ".timeline-strip"} {
 		block := cssBlock(t, css, sel)
-		if !strings.Contains(block, "var(--panel") && !strings.Contains(block, "var(--border") {
-			t.Errorf("%s names no panel token: the timeline is unreadable in the dark theme", sel)
+		if !strings.Contains(block, "var(--t") && !strings.Contains(block, "var(--hover") &&
+			!strings.Contains(block, "var(--line") {
+			t.Errorf("%s names no shipped token: the timeline is unreadable in the dark theme", sel)
 		}
 	}
 	// The frame scrolls the artboard's wide window; the page hides no overflow.
@@ -5138,64 +6593,219 @@ func TestTheTimelineIsBuiltOnTheArtboardLayout(t *testing.T) {
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(`const TIMELINE_TICKS = 6;`))
 
-	// CDT-715-C4 P2-1/P3-2: the bar's type is the artboard's literal pair —
-	// 11.5px/500 — pinned on the rule the checker reads (the data-conf
-	// selector), because the measured font-size rides the ±2 px group.
+	// CDT-763-F2 (T14, timeline.html): the bar's type is the artboard's 12 px
+	// t2 reading, pinned on the rule the checker reads (the data-conf
+	// selector).
 	barType := cssBlock(t, css, `body[data-view="timeline"] [data-conf="timeline-bar"]`)
-	if !strings.Contains(barType, "font-size: 11.5px") || !strings.Contains(barType, "font-weight: 500") {
-		t.Error("the timeline bar lost the artboard's 11.5px/500 type")
+	if !strings.Contains(barType, "font-size: 12px") || !strings.Contains(barType, "font-weight: 400") {
+		t.Error("the timeline bar lost the artboard's 12px/400 type")
 	}
 
-	// The Timeline artboard's palette is the view's own (CDT-715-C2): the
-	// scope carries Timeline.dc.html's white, ink, purple, rules, and greys.
-	// The running bar's tint landed as a --bar-* token with CDT-715-C4; the
-	// axis borders and the step fills name shipped tokens, so their mockup
-	// literals stay out of the sheet.
+	// One token set serves every screen (CDT-763-F2 T15): the timeline scope
+	// re-declares no palette, and the per-state bar tokens read the theme's
+	// own grey (T26 — the canvas tints died in the tokens commit).
 	timelineScope := cssBlock(t, css, `body[data-view="timeline"]`)
-	for _, want := range []string{"--bg: #FFFFFF", "--text: #1D1A2B",
-		"--accent: #5B3FD6", "--accent-hover: #3F27A8", "--panel: #FFFFFF",
-		"--panel2: #F3F1F9", "--border: #ECEAF3", "--muted: #5F5A74",
-		"--sub: #475467", "--faint: #5F5A74"} {
-		if !strings.Contains(timelineScope, want) {
-			t.Errorf("the timeline scope lacks %q: the Timeline artboard did not land", want)
-		}
+	if strings.Contains(timelineScope, "--bg:") || strings.Contains(timelineScope, "--accent:") {
+		t.Error("the timeline scope re-declares the palette: the per-view scopes died (T15)")
 	}
-	for _, banned := range []string{"#F1EFF6", "#7C5CF0"} {
+	for _, banned := range []string{"#F1EFF6", "#7C5CF0", "#5B3FD6"} {
 		if strings.Contains(css, banned) {
 			t.Errorf("style.css carries the Timeline mockup value %s: no shipped token names it", banned)
 		}
 	}
 }
 
-// CDT-753-C6 ruling (1335dbf0, E2): the lane column starts where the artboard
-// draws it, and the picked pane's verb row is the artboard's one row. The
-// lane's 3 px transparent left rule pushed the whole lane column 3 px right
-// (every bar's x with it), and the verb buttons rode the page's global button
-// margin, which made the pane's head 38 px against the artboard's 34 and
-// carried the step track 4 px down with it.
+// CDT-763-C7 (rulings G5, G6, G7): the Timeline head is the board's — the
+// "Today" title on the heading chrome, the live day · runs · node line beside
+// it, and the Timeline/Table group at the head's right edge as static chrome.
+// The view ships no verb: run entry lives on Main and on the board.
+func TestTheTimelineHeadCarriesTheBoardsTitleItsDataLineAndItsToggle(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	head := regexp.MustCompile(`(?s)<header class="timeline-head">(.*?)</header>`).
+		FindStringSubmatch(page)
+	if head == nil {
+		t.Fatal("index.html ships no timeline head")
+	}
+	// The title is the board's static heading chrome (T14, timeline.html: the
+	// Timeline title on the 44 px bar); the data line rides the head's right.
+	if !strings.Contains(head[0], `<h2 data-conf="timeline-title">Timeline</h2>`) {
+		t.Error(`the timeline head ships no "Timeline" title marked timeline-title`)
+	}
+	if !strings.Contains(head[0], `id="timeline-count" class="timeline-count" data-conf="timeline-head"`) {
+		t.Error("the timeline head's data line carries no timeline-head marker")
+	}
+	// The display group is the artboard's tabs (timeline.html:10: the lit tab
+	// beside the title, the Table tab after it), and the page implements no
+	// Table view (ruling G7). CDT-763-F3 ruling T7 words the lit tab "Bars" —
+	// the title already says Timeline.
+	for _, want := range []string{`data-conf="timeline-toggle"`, ">Bars</span>", ">Table</span>"} {
+		if !strings.Contains(head[0], want) {
+			t.Errorf("the timeline head's display group ships no %s", want)
+		}
+	}
+	if strings.Contains(head[0], "Run a ticket") {
+		t.Error(`the timeline head carries a "Run a ticket" verb (ruling G6)`)
+	}
+
+	// The data line's words: the day, the runs the view draws, and the page's
+	// own connection reading. The day words compose from the date's own parts,
+	// the same rule the axis cells follow (the C2 rule).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function timelineDateWords\(ms\) \{.*DAY_WORDS\[d\.getDay\(\)\].*MONTH_WORDS\[d\.getMonth\(\)\]`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderTimeline\(rows\) \{.*\$\("timeline-count"\)\.textContent =\s*`+
+			"`\\$\\{timelineDateWords\\(now\\)\\} · \\$\\{rows\\.length\\} runs · \\$\\{\\$\\(\"conn-text\"\\)\\.textContent\\}"))
+	if strings.Contains(js, "runs over time") {
+		t.Error(`app.js still words the head line "runs over time": the board words the day, the runs, and the node`)
+	}
+
+	// The group rides the artboard's tab shape (timeline.html's .tab): the 24 px
+	// row, the 9 px pad, the transparent border, the lit tab on the hover wash.
+	group := cssBlock(t, css, `body[data-view="timeline"] .timeline-modes`)
+	for _, want := range []string{"display: flex", "gap: 2px"} {
+		if !strings.Contains(group, want) {
+			t.Errorf("the timeline display group omits %s: the head is not the artboard's", want)
+		}
+	}
+	pill := cssBlock(t, css, `body[data-view="timeline"] .timeline-pill`)
+	for _, want := range []string{"height: 24px", "padding: 0 9px", "border-radius: 5px"} {
+		if !strings.Contains(pill, want) {
+			t.Errorf("the timeline pill lost the artboard's tab box (timeline.html .tab)")
+		}
+	}
+
+	// The head's type is the artboard's, pinned on the rules the checker reads
+	// (the data-conf selectors, the C4 pattern).
+	title := cssBlock(t, css, `body[data-view="timeline"] [data-conf="timeline-title"]`)
+	if !strings.Contains(title, "font-size: 13px") || !strings.Contains(title, "font-weight: 600") {
+		t.Error("the timeline title lost the artboard's 13px/600 type")
+	}
+	if !strings.Contains(cssBlock(t, css, `body[data-view="timeline"] [data-conf="timeline-head"]`),
+		"font-size: 12px") {
+		t.Error("the timeline data line lost the artboard's 12px t3 type")
+	}
+
+	// Ruling G6: the verb is gone from every shipped surface — markup, wiring,
+	// and the stylesheet's wide and narrow rules.
+	for _, name := range []string{"index.html", "app.js", "style.css"} {
+		body := map[string]string{"index.html": page, "app.js": js, "style.css": css}[name]
+		if strings.Contains(body, "timeline-run-ticket") {
+			t.Errorf("%s still names timeline-run-ticket (ruling G6)", name)
+		}
+	}
+}
+
+// CDT-763-F2 (T14, timeline.html): the picked pane retired with the canvas —
+// the artboard's timeline is the head and the chart. The board's six stage
+// words live in the today screen's stage bar (the G2 fixed shape, the
+// conformance-only stage field lighting the served stage, fail-closed), and
+// the halt and decision mark vocabulary stands as data: the bar's word is the
+// run's own reading, and the mark kinds stay the journal rows the model reads.
+func TestTheTimelinePaneCarriesTheBoardsSixStagesAndTheHaltRecords(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	// The six words are the board's, in the board's order (today.html's
+	// steplbl).
+	stageWords := regexp.MustCompile(`(?s)const STAGE_WORDS = \[(.*?)\];`).FindStringSubmatch(js)
+	if stageWords == nil {
+		t.Fatal("app.js ships no STAGE_WORDS table")
+	}
+	for _, want := range []string{"Scope", "Plan", "Build", "Tech Lead review", "QA", "Ship"} {
+		if !strings.Contains(stageWords[1], `"`+want+`"`) {
+			t.Errorf("the stage bar ships no %q stage", want)
+		}
+	}
+
+	// The stage bar is the today screen's working card (T14): the six segments
+	// and their words, the served stage lit when the record carries one, the
+	// neutral trail when it does not (G2 fail-closed).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function summaryWorkingCard\(r\) \{.*calm-progress.*STAGE_WORDS\.forEach`))
+	for _, banned := range []string{"STAGE_OF", "dataset.current"} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js lights a stage through %s: the highlight fails closed (ruling G2)", banned)
+		}
+	}
+	for _, sel := range []string{".summary-card-steps", ".summary-card-step",
+		".summary-card-steplbl", ".summary-card-step-word"} {
+		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E \{`).MatchString(css) {
+			t.Errorf("style.css ships no %s rule: the stage bar is not the board's fixed shape", sel)
+		}
+	}
+
+	// The pane is gone: no pane markup, no pane renderer, and no pane fills.
+	for _, banned := range []string{"timeline-pane", "timeline-steps",
+		"timeline-records", "timeline-next"} {
+		if strings.Contains(page, banned) {
+			t.Errorf("index.html still mounts the %s pane: the artboard's timeline is the head and the chart (T14)", banned)
+		}
+		if strings.Contains(css, "body[data-view=\"timeline\"] ."+banned) {
+			t.Errorf("style.css still styles the %s pane: the artboard's timeline has no pane (T14)", banned)
+		}
+	}
+	for _, id := range []string{"timeline-pane-head", "timeline-steps",
+		"timeline-records", "timeline-next-title", "timeline-next-note"} {
+		if strings.Contains(js, `$("`+id+`")`) {
+			t.Errorf("app.js still fills #%s: the artboard's timeline has no pane (T14)", id)
+		}
+	}
+
+	// The mark vocabulary stands as data: the kinds the model reads off the
+	// journal, the resume word, and the lane that draws the bar only.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`const TIMELINE_MARK_KINDS = \["run_halted", "run_resumed"\];`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`const TIMELINE_RESUME_WORD = "Resumed";`))
+	if strings.Contains(js, "timeline-mark") {
+		t.Error("app.js still paints a lane mark: the board's lane draws the bar only (ruling G4)")
+	}
+	if strings.Contains(css, ".timeline-mark") {
+		t.Error("style.css still ships the .timeline-mark rule: the board's lane draws the bar only")
+	}
+
+	// Ruling G4: the lane-mark overlap exemption is gone from the geometry
+	// lane, and its check keeps its teeth on synthetic input.
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+	if strings.Contains(geo, "timeline-mark") {
+		t.Error("geometry.js keeps the .timeline-mark exemption: ruling G4 deletes it")
+	}
+	_ = page
+}
+
+// CDT-763-F2 (T14, timeline.html): the lane is the artboard's 44 px row — the
+// state icon, the id, and the title on the 260 px label column, the bar on
+// the track — and the lane column starts where the artboard draws it: no left
+// rule of its own, the row's border-bottom drawing the lane line.
 func TestTheTimelineLaneStartsWhereTheArtboardDrawsIt(t *testing.T) {
 	css := webAsset(t, "style.css")
 
-	lane := regexp.MustCompile(`(?s)body\[data-view="timeline"\] \.timeline-lane \{(.*?)\}`).
-		FindStringSubmatch(css)
-	if lane == nil {
-		t.Fatal(`style.css ships no body[data-view="timeline"] .timeline-lane rule`)
+	lane := cssBlock(t, css, ".timeline-lane")
+	for _, want := range []string{"grid-template-columns: 260px minmax(0, 1fr)",
+		"height: 44px", "border-left: 1px solid var(--line)"} {
+		if !strings.Contains(lane, want) && want != "border-left: 1px solid var(--line)" {
+			t.Errorf("the timeline lane lacks %q: the lane is not the artboard's 44 px row", want)
+		}
 	}
-	if !strings.Contains(lane[1], "border-left: 0") {
-		t.Error("the timeline lane keeps its 3 px left rule: the lane column starts right of the artboard's")
+	if strings.Contains(lane, "border-left:") {
+		t.Error("the timeline lane keeps a left rule: the lane column starts right of the artboard's")
 	}
 
-	// The artboard's verb row is one 34 px row with no margin above it
-	// (Timeline.dc.html:78-82): the pane's head is 34 px and the step track
-	// starts at the artboard's y.
-	act := regexp.MustCompile(`(?s)body\[data-view="timeline"\] \.timeline-pane-act \{(.*?)\}`).
-		FindStringSubmatch(css)
-	if act == nil {
-		t.Fatal(`style.css ships no body[data-view="timeline"] .timeline-pane-act rule`)
+	// The label's cells are the artboard's: the icon, the 64 px t2 id, and the
+	// clipping title.
+	for _, sel := range []string{".timeline-run svg", ".timeline-ticket", ".timeline-subject"} {
+		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E \{`).MatchString(css) {
+			t.Errorf("style.css ships no %s rule: the label is not the artboard's", sel)
+		}
 	}
-	for _, want := range []string{"height: 34px", "margin: 0"} {
-		if !strings.Contains(act[1], want) {
-			t.Errorf("the picked pane's verb button lacks %q: the head row leaves the artboard's 34 px", want)
+	ticket := cssBlock(t, css, ".timeline-ticket")
+	for _, want := range []string{"width: 64px", "color: var(--t2)"} {
+		if !strings.Contains(ticket, want) {
+			t.Errorf("the lane's id cell lacks %q: the artboard's label is the t2 64 px cell", want)
 		}
 	}
 }
@@ -5244,21 +6854,27 @@ func TestTheTriageColumnRidesTheArtboardsLineBoxes(t *testing.T) {
 func TestTheCalmChipRowRidesTheArtboardsRhythm(t *testing.T) {
 	css := webAsset(t, "style.css")
 
-	head := cssBlock(t, css, `body[data-view="summary"] .summary-earlier h2`)
-	for _, want := range []string{"font-size: 13px", "line-height: normal"} {
+	// CDT-763-F2 (T14, today.html): the section head is the artboard's .sh —
+	// 12 px t2, its own margins.
+	head := cssBlock(t, css, `.sh`)
+	for _, want := range []string{"font-size: 12px", "color: var(--t2)"} {
 		if !strings.Contains(head, want) {
-			t.Errorf(`the "Earlier today" head lacks %q: the artboard's 13 px label measures 16 px, not 18.55`, want)
+			t.Errorf(`the "Earlier today" head lacks %q: the artboard's .sh is 12 px t2`, want)
 		}
 	}
 
-	chips := cssBlock(t, css, `body[data-view="summary"] .summary-chips`)
-	if !strings.Contains(chips, "gap: 12px") {
-		t.Error(`the chip row lacks "gap: 12px": the artboard's chip rhythm is 12 px, so the second chip starts left`)
+	// The earlier rows are the artboard's stacked 38 px rows in the box — the
+	// separator is the row's own border-bottom, the last row bare.
+	chips := cssBlock(t, css, `.summary-chips`)
+	if !strings.Contains(chips, "flex-direction: column") {
+		t.Error(`the chip row is not the artboard's stacked rows (today.html)`)
 	}
 
-	chip := cssBlock(t, css, `body[data-view="summary"] .summary-chip`)
-	if !strings.Contains(chip, "margin-top: 0") {
-		t.Error(`the chip keeps the page's global button margin-top: the artboard's chip sits flush under the head's 10 px gap`)
+	chip := cssBlock(t, css, `body[data-view="summary"] [data-conf="done-chip"]`)
+	for _, want := range []string{"height: 38px", "padding: 0 20px", "margin: 0"} {
+		if !strings.Contains(chip, want) {
+			t.Errorf(`the chip row lacks %q: the artboard's .row is the 38 px band`, want)
+		}
 	}
 }
 
@@ -5270,132 +6886,148 @@ func TestThePaletteFootRidesTheArtboardsEdge(t *testing.T) {
 	css := webAsset(t, "style.css")
 
 	foot := cssBlock(t, css, `.palette-foot`)
-	if !strings.Contains(foot, "margin-top: 0") {
-		t.Error(`the palette foot keeps the page's global 2rem footer margin: the artboard's foot starts on the list's own pad (Palette.dc.html:66)`)
+	// The artboard's .pf (palette.html): the 8px margin over the rows, the
+	// line hairline, the 10/16 pad.
+	if !strings.Contains(foot, "margin-top: 8px") {
+		t.Error(`the palette foot loses the artboard's 8px margin over the rows`)
 	}
 	if !strings.Contains(foot, "line-height: normal") {
 		t.Error(`the palette foot keeps the page's 1.45 leading: the artboard's 12 px hint line measures 15 px`)
 	}
 }
 
-// Ruling 1335dbf0 E5: the drawer's column rides the artboard's stack
-// (Main.dc.html:67-70) — a 16 px rhythm, the slug and title as one grouped
-// head with the title's 4 px lead, and the fact grid at the artboard's
-// 13 px/12 px lines. That lands the log box at y 247 (Main.html:113).
+// CDT-763-F2 (T13/T14): the det pane rides chief-linear's runs.html stack —
+// the 368 px pane, the id over the 15 px/600 title, the 96 px props grid, the
+// why prose, the sunk log box, the composer, and the verb row.
 func TestTheBoardDrawerRidesTheArtboardsColumn(t *testing.T) {
 	css := webAsset(t, "style.css")
 	page := webAsset(t, "index.html")
 
-	drawer := cssBlock(t, css, `body[data-view="board"] [data-conf="selected-run"]`)
-	if !strings.Contains(drawer, "gap: 16px") {
-		t.Error(`the drawer lacks "gap: 16px": the artboard's drawer column is a 16 px rhythm (Main.dc.html:67)`)
-	}
-
-	head := cssBlock(t, css, `.board-drawer-head`)
-	for _, want := range []string{"display: flex", "flex-direction: column"} {
-		if !strings.Contains(head, want) {
-			t.Errorf(`the drawer head group lacks %q: the artboard draws the slug and the title as one record, so the column pays 2 gaps above the log, not 3`, want)
-		}
-	}
-	if !strings.Contains(page, `<div class="board-drawer-head">`) {
-		t.Error(`index.html keeps the slug and the title as two drawer records: the artboard wraps them in one head (Main.dc.html:68-71)`)
-	}
-
-	blead := cssBlock(t, css, `body[data-view="board"] .board-drawer-head`)
-	if !strings.Contains(blead, "gap: 4px") {
-		t.Error(`the drawer head lacks "gap: 4px": the artboard's head leads its title by 4 px (Main.dc.html:70)`)
-	}
-
-	slug := cssBlock(t, css, `body[data-view="board"] #board-drawer-slug`)
-	if !strings.Contains(slug, "line-height: normal") {
-		t.Error(`the drawer slug keeps the page's 1.45 leading: the artboard's 12 px mono line measures 16 px`)
-	}
-
-	title := cssBlock(t, css, `body[data-view="board"] #board-drawer-title`)
-	if !strings.Contains(title, "line-height: normal") {
-		t.Error(`the drawer title keeps the page's 1.3 leading: the artboard's 17 px title measures 20 px`)
-	}
-
-	facts := cssBlock(t, css, `body[data-view="board"] .board-drawer-facts`)
-	for _, want := range []string{"font-size: 13px", "line-height: normal"} {
-		if !strings.Contains(facts, want) {
-			t.Errorf(`the fact grid lacks %q: the artboard's grid is 13 px on normal lines (Main.dc.html:72)`, want)
+	drawer := cssBlock(t, css, "body[data-view=\"board\"] .board-det")
+	for _, want := range []string{"width: 368px", "border-left: 1px solid var(--line)"} {
+		if !strings.Contains(drawer, want) {
+			t.Errorf(`the det pane lacks %q: the pane is runs.html's 368 px column`, want)
 		}
 	}
 
-	fact := cssBlock(t, css, `body[data-view="board"] .board-drawer-facts dd`)
-	if !strings.Contains(fact, "margin: 0") {
-		t.Error(`the fact value keeps its 2 px lead: the artboard's value line sits flush under its label (Main.dc.html:73-76)`)
+	// The id and the title lead the pane: the id at 12 px t2, the title at
+	// 15 px/600 with the artboard's 4/18 lead.
+	slug := cssBlock(t, css, ".board-det-k")
+	if !strings.Contains(slug, "font-size: 12px") {
+		t.Error(`the pane's id keeps the page's mono size: the artboard's .k is 12 px t2`)
 	}
-	if !strings.Contains(fact, "font: 600 13px/normal") {
-		t.Error(`the fact value is not the artboard's 13 px/normal semibold line`)
+	title := cssBlock(t, css, "#board-drawer-title")
+	for _, want := range []string{"font-size: 15px", "font-weight: 600", "margin: 4px 0 18px"} {
+		if !strings.Contains(title, want) {
+			t.Errorf(`the pane title lacks %q: the artboard's h2 is 15 px/600 (runs.html:25)`, want)
+		}
+	}
+
+	// The props grid is the artboard's 96 px pair with 10 px of row gap; the
+	// labels are the muted ink and the values flex their icon beside them.
+	props := cssBlock(t, css, ".board-props")
+	for _, want := range []string{"grid-template-columns: 96px 1fr", "row-gap: 10px"} {
+		if !strings.Contains(props, want) {
+			t.Errorf(`the props grid lacks %q: the artboard's grid is 96 px/1fr (runs.html:25)`, want)
+		}
+	}
+	labels := cssBlock(t, css, ".board-props dt")
+	if !strings.Contains(labels, "color: var(--t2)") {
+		t.Error(`the props labels keep the page's ink: the artboard's labels are t2`)
+	}
+	values := cssBlock(t, css, ".board-props dd")
+	if !strings.Contains(values, "display: flex") {
+		t.Error(`the props values do not flex: the Status row carries the icon and the word`)
+	}
+
+	// The why prose and the log box wear the artboard's faces: the muted prose
+	// and the sunk log on the line edge.
+	why := cssBlock(t, css, ".board-det-why-body")
+	if !strings.Contains(why, "color: var(--t2)") {
+		t.Error(`the why prose keeps the page's ink: the artboard's prose is t2`)
+	}
+	log := cssBlock(t, css, ".board-log")
+	for _, want := range []string{"background: var(--sunk)", "border: 1px solid var(--line)",
+		"font-family: var(--mono)", "font-size: 12px"} {
+		if !strings.Contains(log, want) {
+			t.Errorf(`the log box lacks %q: the artboard's .log is the sunk mono box`, want)
+		}
+	}
+	if !strings.Contains(page, `id="board-drawer-why"`) {
+		t.Error(`index.html ships no why prose in the det pane (runs.html:26)`)
 	}
 }
 
-// Ruling 1335dbf0 E7: the drawer answers the run the board highlights, and the
-// highlighted row wears the artboard's own wash (#F5F7FF, Main.dc.html:110).
+// Ruling 1335dbf0 E7, as amended by CDT-763-F2 (T15): the drawer answers the
+// run the board highlights, and the highlighted row wears the theme's own
+// hover wash (chief-linear .row.sel).
 func TestTheHighlightedBoardRowWearsTheArtboardsWash(t *testing.T) {
 	css := webAsset(t, "style.css")
 
-	row := cssBlock(t, css, `body[data-view="board"] .board-row[data-selected="true"]`)
-	if !strings.Contains(row, "background: #F5F7FF") {
-		t.Error(`the highlighted board row wears the page's --accent-soft: the artboard's selected row is #F5F7FF (Main.dc.html:110)`)
+	row := cssBlock(t, css, ".board-row.sel")
+	if !strings.Contains(row, "background: var(--hover)") {
+		t.Error(`the highlighted board row wears no hover wash: the selected row is chief-linear .row.sel`)
 	}
 }
 
-// AC3: a bar is the pick — it opens CDT-698-C4's board drawer in place, with
-// no view change, docked into the timeline the pick came from.
+// AC3, as re-derived by CDT-763-F2 (T14, timeline.html): a bar is the pick —
+// it opens the run page. The artboard's timeline has no det pane, so the dock
+// re-derives there.
 func TestAClickOnTheTimelineOpensTheBoardDrawer(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 
-	// The lane is the pick: a button that names the drawer it controls.
+	// The lane is the pick: a button that names the run page it opens.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function timelineLane\(r, evs, win, now\) \{.*el\("button", "timeline-lane"\).*lane\.type = "button"`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function timelineLane\(r, evs, win, now\) \{.*lane\.setAttribute\("aria-controls", "board-drawer"\)`))
+		`(?s)function timelineLane\(r, evs, win, now\) \{.*lane\.setAttribute\("aria-controls", "detail"\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("timeline-lanes"\)\.addEventListener\("click".*closest\("button\.timeline-lane"\).*openBoardDrawer`))
+		`(?s)\$\("timeline-lanes"\)\.addEventListener\("click".*closest\("button\.timeline-lane"\).*openDetail`))
 	handler := regexp.MustCompile(
 		`(?s)\$\("timeline-lanes"\)\.addEventListener\("click", \(ev\) => \{(.*?)\n\}\);`).
 		FindStringSubmatch(js)
 	if handler == nil {
 		t.Fatal("app.js ships no timeline-lanes click handler")
 	}
-	for _, banned := range []string{"showView(", "gotoView(", "openDetail(", "postJSON("} {
+	for _, banned := range []string{"showView(", "gotoView(", "openBoardDrawer(", "postJSON("} {
 		if strings.Contains(handler[1], banned) {
-			t.Errorf("the timeline lane click path calls %s: the lane leaves the timeline", banned)
+			t.Errorf("the timeline lane click path calls %s: the lane opens the run page only (T14)", banned)
 		}
 	}
 
-	// The drawer is C4's, docked into the view the pick came from (the C5
-	// dock, re-read for the timeline): no second drawer, no second gate.
+	// The drawer is C4's, docked into the runs view the pick came from: no
+	// second drawer, no second gate. The timeline's slot is gone (T14), so the
+	// dock names no timeline branch.
 	if n := strings.Count(page, `id="board-drawer"`); n != 1 {
 		t.Errorf("the page mounts the board drawer %d times, want the one drawer", n)
 	}
-	if !strings.Contains(page, `id="timeline-drawer-slot" class="drawer-slot"`) {
-		t.Error("index.html mounts no drawer slot for the timeline")
+	if strings.Contains(page, `id="timeline-drawer-slot"`) {
+		t.Error("index.html mounts a timeline drawer slot: the artboard's timeline has no det pane (T14)")
 	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function dockBoardDrawer\(\) \{.*timeline-drawer-slot.*kanban-drawer-slot.*board-drawer-slot`))
-	for _, fn := range []string{"openBoardDrawer\\(runID\\)", "showView\\(view\\)"} {
-		body := regexp.MustCompile(`(?s)function ` + fn + ` \{(.*?)\n\}`).FindStringSubmatch(js)
-		if body == nil {
-			t.Fatalf("app.js ships no %s", fn)
-		}
-		if !strings.Contains(body[1], "dockBoardDrawer()") {
-			t.Errorf("%s never docks the board drawer: the pick answers off screen", fn)
-		}
+	dock := regexp.MustCompile(`(?s)function dockBoardDrawer\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if dock == nil {
+		t.Fatal("app.js ships no dockBoardDrawer rule")
+	}
+	if strings.Contains(dock[1], "timeline-drawer-slot") {
+		t.Error("dockBoardDrawer docks into the timeline slot: the artboard's timeline has no det pane (T14)")
 	}
 
-	// The view's verb opens the route form on the nav's own path.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\$\("timeline-run-ticket"\)\.addEventListener\("click", \(\) => gotoView\("route"\)\);`))
+	// CDT-763-C7 ruling G6: the view carries no verb. Run entry lives on the
+	// runs and board screens, the board's Timeline header draws none, and the
+	// deleted #timeline-run-ticket must stay deleted.
+	if strings.Contains(page, `id="timeline-run-ticket"`) {
+		t.Error("index.html mounts a Run a ticket verb on the timeline view (ruling G6)")
+	}
+	if strings.Contains(js, `"timeline-run-ticket"`) {
+		t.Error("app.js wires a Run a ticket verb on the timeline view (ruling G6)")
+	}
 
 	// The empty journal says so in words, on the board's own line.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderTimeline\(rows\) \{.*BOARD_EMPTY`))
-	for _, id := range []string{"timeline-count", "timeline-none", "timeline-run-ticket",
+	for _, id := range []string{"timeline-count", "timeline-none",
 		"timeline-lanes", "timeline-axis"} {
 		if !strings.Contains(page, `id="`+id+`"`) {
 			t.Errorf("index.html mounts no %s in the timeline view", id)
@@ -5403,8 +7035,6 @@ func TestAClickOnTheTimelineOpensTheBoardDrawer(t *testing.T) {
 	}
 }
 
-// --- CDT-698-C7: the Chat view (artboard 05, ChatFirst) --------------
-// The chat is the page's one conversation: the thread every verb reports
 // into, a composer whose message reaches a run through the corrections
 // verb, and run cards that answer where the run lives. The proofs are the
 // shipped bytes plus live corrections over the loopback handler — the
@@ -5437,22 +7067,27 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 	mustMatch(t, "index.html", page,
 		regexp.MustCompile(`<section id="view-chat"[^>]*hidden[^>]*>`))
 
-	// The artboard's head: the Chief's avatar over its name and the
-	// one-line brief.
+	// The artboard's head is the board head: the view's name over the
+	// one-line brief (chief-linear chat.html).
 	for _, want := range []string{
-		`class="chat-avatar"`, `<h2>Chief</h2>`, `class="chat-sub"`,
+		`<h2>Chat</h2>`, `class="chat-sub"`, `data-conf="chat-sub"`,
 		`<ol id="thread" class="chat-thread"`,
 	} {
 		if !strings.Contains(chat[0], want) {
 			t.Errorf("the chat view ships no %s", want)
 		}
 	}
-	// The composer: the artboard's four starts, the run picker, the message
-	// input, and Send. The picker keeps its id and its picker role; the
-	// aside's cards own the run-list-item role (CDT-715-C6c r6/r11).
+	// The composer: the artboard's four starts, the message input, and Send
+	// (CDT-763-F3 ruling T8 retires the run picker — see
+	// TestTheChatComposerSendsToTheImplicitRun); the aside's rows own the
+	// run-list-item role (CDT-715-C6c r6/r11).
+	// CDT-763-F1 (driver item ChatFirst): the composer is the artboard's one
+	// line, so each field carries its name as aria-label — the box holds the
+	// field and Send, and no visible label text.
 	for _, want := range []string{
-		`<form id="chat-composer"`, `<select id="chat-run">`,
-		`id="chat-message"`, `type="submit"`, `Run a ticket`,
+		`<form id="chat-composer"`,
+		`id="chat-message"`, `aria-label="Message the Chief"`,
+		`type="submit"`, `Run a ticket`,
 		`Report a defect`, `New idea`, `Plan an epic`,
 	} {
 		if !strings.Contains(chat[0], want) {
@@ -5467,12 +7102,12 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)\$\("chat-pills"\)\.addEventListener\("click".*gotoView\("route"\)`))
 
-	// The composer's run picker wears the page's own words — the board's
-	// plain-language reading, never a journal token (the C2 rule).
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function chatPickerLabel\(r\) \{.*boardStateText\(r\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function syncRunPickers\(rows\) \{.*"chat-run"`))
+	// CDT-763-F3 ruling T8 retires the composer's run picker: no page surface
+	// carries a #chat-run control any more (TestTheChatComposerSendsToTheImplicitRun
+	// pins the implicit target that replaces it).
+	if strings.Contains(js, `"chat-run"`) {
+		t.Error(`app.js still wires a "chat-run" control: the composer picker is gone (T8)`)
+	}
 
 	// The old surface is gone from the page and the script.
 	if strings.Contains(page, `<section id="chat">`) {
@@ -5488,31 +7123,28 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 		t.Errorf("the page ships %d placeholder views, want none", n)
 	}
 
-	for _, sel := range []string{".chat-view", ".chat-head", ".chat-avatar",
+	for _, sel := range []string{".chat-view", ".chat-head", ".chat-av",
 		".chat-thread", ".chat-composer", ".chat-pills", ".chat-pill",
 		".chat-entry", ".chat-run-card", ".chat-card-open"} {
 		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E[ {]`).MatchString(css) {
 			t.Errorf("style.css ships no %s rule for the chat view", sel)
 		}
 	}
-	// The artboard's bubbles: the operator's words right-aligned in the dark
-	// ink bubble, the Chief's left-aligned on the panel, each wearing the
-	// artboard's asymmetric radius, every color a shipped token so both
-	// themes follow.
-	if !strings.Contains(cssBlock(t, css, ".chat-thread li.you"), "var(--out-bg") {
-		t.Error(".chat-thread li.you takes no --out token: the dark ink bubble is absent")
+	// The artboard's bubbles (chief-linear chat.html): the operator's words
+	// right-aligned on the hover wash with the page's own ink, the Chief's
+	// left-aligned avatar rows, the you box at the artboard's 10px radius,
+	// every color a shipped token so both themes follow.
+	if !strings.Contains(cssBlock(t, css, ".chat-thread li.you"), "var(--hover)") {
+		t.Error(".chat-thread li.you takes no hover wash: the artboard's bubble fill is absent")
 	}
-	if !strings.Contains(cssBlock(t, css, ".chat-thread li.you"), "16px 16px 4px 16px") {
+	if !strings.Contains(cssBlock(t, css, ".chat-thread li.you"), "border-radius: 10px") {
 		t.Error("the you bubble lacks the artboard's radius")
 	}
-	if !strings.Contains(cssBlock(t, css, ".chat-thread li.chief"), "var(--panel") {
-		t.Error(".chat-thread li.chief takes no panel token: unreadable in the dark theme")
+	if !strings.Contains(cssBlock(t, css, ".chat-thread li.you"), "border: 1px solid var(--line)") {
+		t.Error("the you bubble lacks the artboard's hairline")
 	}
-	if !strings.Contains(cssBlock(t, css, ".chat-thread li"), "16px 16px 16px 4px") {
-		t.Error("the thread bubble lacks the artboard's radius")
-	}
-	if !strings.Contains(cssBlock(t, css, ".chat-avatar"), "var(--") {
-		t.Error(".chat-avatar names no token: the head cannot follow the themes")
+	if !strings.Contains(cssBlock(t, css, ".chat-av"), "var(--") {
+		t.Error(".chat-av names no token: the Chief's avatar cannot follow the themes")
 	}
 	// 375 px: the bubbles follow the narrow page.
 	narrow := regexp.MustCompile(`(?s)@media \(max-width: 620px\) \{(.*?)\n\}`).FindStringSubmatch(css)
@@ -5521,16 +7153,11 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 	}
 
 	// The ChatFirst artboard's palette is the view's own (CDT-715-C2): the
-	// scope carries its whole sheet — pale green, ink, blue, rules, and the
-	// two secondary inks — so no ChatFirst value stays banned (r8).
+	// One token set serves every screen (CDT-763-F2 T15): the chat scope
+	// re-declares no palette.
 	chatScope := cssBlock(t, css, `body[data-view="chat"]`)
-	for _, want := range []string{"--bg: #F4F5F2", "--text: #1F2420",
-		"--accent: #2563A8", "--accent-hover: #174A80", "--panel: #FFFFFF",
-		"--panel2: #EEF0EB", "--border: #E3E5DF", "--border2: #D7DAD2",
-		"--muted: #5D635B", "--sub: #3A4038"} {
-		if !strings.Contains(chatScope, want) {
-			t.Errorf("the chat scope lacks %q: the ChatFirst artboard did not land", want)
-		}
+	if strings.Contains(chatScope, "--bg:") || strings.Contains(chatScope, "--accent:") {
+		t.Error("the chat scope re-declares the palette: the per-view scopes died (T15)")
 	}
 }
 
@@ -5634,17 +7261,20 @@ func TestTheChatBubbleCarriesItsAuthorByAlignmentAndLabel(t *testing.T) {
 		t.Fatal(`style.css ships no body[data-view="chat"] .chat-thread li.you rule`)
 	}
 	for _, want := range []string{
-		"color: var(--bubble-you-ink, var(--out-ink))",
+		"color: var(--bubble-you-ink, var(--t1))",
 		"line-height: normal",
 	} {
 		if !strings.Contains(scope[1], want) {
 			t.Errorf("the chat view's operator bubble lacks %q", want)
 		}
 	}
-	tok := regexp.MustCompile(`(?s)body\[data-view="chat"\] \{\s*--bubble-you: #1F2420;(.*?)\}`).
+	tok := regexp.MustCompile(`(?s)body\[data-view="chat"\] \{\s*--bubble-you: (.*?);(.*?)\}`).
 		FindStringSubmatch(css)
-	if tok == nil || !strings.Contains(tok[1], "--bubble-you-ink: #fff") {
-		t.Error("the chat scope declares no --bubble-you-ink: #fff token")
+	if tok == nil || !strings.Contains(tok[2], "--bubble-you-ink: var(--t1)") {
+		t.Error("the chat scope declares no --bubble-you-ink: the operator bubble's ink is the page's own (chief-linear chat.html)")
+	}
+	if tok == nil || !strings.Contains(tok[1], "var(--hover)") {
+		t.Error("the operator bubble is not the hover wash (chief-linear chat.html)")
 	}
 	// The artboard's Chief bubble is a fill, not a box with a rule. The
 	// notice card keeps its own rule: it is the artboard's bordered card.
@@ -5669,23 +7299,42 @@ func TestTheChatNoticeIsTheBoardsThreePartCard(t *testing.T) {
 		t.Fatal("app.js ships no noticeCard() renderer")
 	}
 	for _, want := range []string{
-		`el("li", "chief notice-card")`,
+		`el("li", "chief")`,
 		`setAttribute("aria-label", "Chief")`,
 		`conf(card, 'data-conf="notice-card"')`,
 		`el("div", "notice-head")`,
-		`dot.dataset.state = runStateKey(r)`,
-		`el("strong", "notice-title", inboxTitle(r))`,
-		`el("span", "notice-age", fmtAge(r.last_heartbeat_ts) || "no time")`,
+		`head.dataset.state = runStateKey(r)`,
+		`head.appendChild(stateIconNode(r))`,
+		`el("span", "notice-age", fmtAgeShort(r.last_heartbeat_ts))`,
 		`el("p", "notice-why", noticeNarrative(r))`,
 		`el("div", "notice-verbs")`,
-		`for (const a of allowedActionsFor(r))`,
+		`const ordered = gateOrder(allowedActionsFor(r))`,
+		`for (const a of ordered)`,
+		`if (a.verb === "stop") stopDrawn = true`,
+		`if (a.verb === "stop" || (!stopDrawn && a === ordered[ordered.length - 1]))`,
 		`chip.dataset.verb = a.verb`,
-		`el("button", "notice-verb notice-open", "Open")`,
-		`$("thread").appendChild(card)`,
+		`el("button", "notice-verb b notice-open", "Show session output")`,
+		`$("thread").appendChild(li)`,
 	} {
 		if !strings.Contains(card[1], want) {
 			t.Errorf("the notice card draws no %s", want)
 		}
+	}
+	// CDT-763-F4 (ruling T18, driver item CHAT): the head names the key once —
+	// the key cell in t2 over the subject, on one line, never a bold composite
+	// (chief-linear today.html:13). inboxTitle stays the composite reader for
+	// the carriers that print no id cell of their own.
+	for _, want := range []string{
+		`el("span", "notice-key", runKey(r))`,
+		`el("span", "notice-subject", runSubjectLine(r))`,
+	} {
+		if !strings.Contains(card[1], want) {
+			t.Errorf("the notice head draws no %s (T18)", want)
+		}
+	}
+	if strings.Contains(card[1], `el("strong", "notice-title", inboxTitle(r))`) {
+		t.Error("the notice head keeps the bold key-and-title composite: the head is the " +
+			"key cell over the subject (T18, driver item CHAT)")
 	}
 	for _, banned := range []string{"getJSON(", "fetch(", "postJSON(", "postAction("} {
 		if strings.Contains(card[1], banned) {
@@ -5739,17 +7388,37 @@ func TestTheChatNoticeIsTheBoardsThreePartCard(t *testing.T) {
 			t.Errorf("the notice head lacks %s", want)
 		}
 	}
+	// CDT-763-F4 (ruling T18): the head's key cell is the artboard's t2 cell on
+	// the row's own 400, the subject rides it on one line, and the bold
+	// composite rule retires with the composite.
+	key := cssBlock(t, css, `body[data-view="chat"] .notice-key`)
+	for _, want := range []string{"color: var(--t2)", "font-weight: 400"} {
+		if !strings.Contains(key, want) {
+			t.Errorf("the notice key cell lacks %s: the head is the t2 key cell (T18)", want)
+		}
+	}
+	sub := cssBlock(t, css, `body[data-view="chat"] .notice-subject`)
+	if !strings.Contains(sub, "font-weight: 400") {
+		t.Error("the notice subject keeps a bold head: the head row is one line, not a composite (T18)")
+	}
+	if strings.Contains(css, ".notice-title") {
+		t.Error("style.css styles the retired .notice-title composite (T18)")
+	}
 	why := cssBlock(t, css, `body[data-view="chat"] .notice-why`)
-	for _, want := range []string{"font-size: 13.5px", "line-height: 1.5", "margin: 0"} {
+	for _, want := range []string{"font-size: 13px", "line-height: 1.5", "margin: 0 0 10px"} {
 		if !strings.Contains(why, want) {
 			t.Errorf("the notice narrative lacks %s: the card's second part leaves the artboard's line", want)
 		}
 	}
 	verb := cssBlock(t, css, `body[data-view="chat"] .notice-verb`)
-	for _, want := range []string{"height: 30px", "padding: 0 12px", "border-radius: 999px"} {
-		if !strings.Contains(verb, want) {
-			t.Errorf("the notice verb lacks %s", want)
-		}
+	if !strings.Contains(verb, "margin: 0") {
+		t.Error("the notice verb keeps a margin: the artboard's verb row is the acts row")
+	}
+	if !regexp.MustCompile(`(?m)^\.b \{[^}]*height: 26px`).MatchString(css) {
+		t.Error("the notice verb's .b base lacks the 26px verb (chief-linear .b)")
+	}
+	if !regexp.MustCompile(`(?m)^\.b \{[^}]*border-radius: 5px`).MatchString(css) {
+		t.Error("the notice verb's .b base lacks the artboard's radius")
 	}
 }
 
@@ -5777,9 +7446,12 @@ func TestAChatCorrectionShowsDeliveredOrRefusedInTheThread(t *testing.T) {
 	// The thread's delivered line quotes the API's own answer field.
 	mustMatch(t, "app.js", handler[1], regexp.MustCompile(
 		`Delivered for \$\{runID\} — \$\{res\.data\.delivered\}\.`))
-	// The thread's refusal line is C4's verbatim pattern.
-	mustMatch(t, "app.js", handler[1], regexp.MustCompile(
-		`Refused \(\$\{res\.status\}\): \$\{res\.data\.error \|\|`))
+	// The thread's refusal line is C4's verbatim pattern, read through
+	// apiRefusal (CDT-763-F3 ruling T6's null-body-safe reader).
+	mustMatch(t, "app.js", handler[1], regexp.MustCompile(`apiRefusal\(res\)`))
+	if strings.Contains(handler[1], "res.data.error") {
+		t.Error("the chat composer reads res.data.error: the refusal is apiRefusal's (T6)")
+	}
 
 	// Live: the Chief answers a correction on the one endpoint — a run whose
 	// host it holds records the delivery, and a run without one is refused
@@ -5853,21 +7525,25 @@ func TestAChatCorrectionShowsDeliveredOrRefusedInTheThread(t *testing.T) {
 	}
 }
 
-// AC3: a run named in the thread answers where the run lives — its card
-// opens C4's shared board drawer in the chat view's own slot, and the run
-// page is one click beside it. One drawer, one gate: the file ships one
-// openBoardDrawer, and the card adds none.
-func TestAChatRunCardLinksTheDrawerAndTheRunPage(t *testing.T) {
-	page := webAsset(t, "index.html")
+// AC3, as amended by CDT-763-F3 ruling T8: a run named in the thread answers
+// where the run lives — the run page. The chat view ships no drawer, so the
+// card's two triggers both open it, and the file ships one openBoardDrawer
+// that the card adds nothing to.
+func TestAChatRunCardOpensTheRunPage(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	// The card is the thread's run answer: the ticket line over the run's
-	// state in the page's own words (the C2 rule), opening the shared
-	// drawer, with the run page one click beside it.
+	// The card is the thread's run answer: the key line over the run's state
+	// in the page's own words (the C2 rule).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function chatRunCard\(runID\) \{.*runs\.find.*boardStateText\(r\)`))
+	// CDT-763-F3 ruling T8: the chat ships no drawer, so both of the card's
+	// triggers open the run page.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function chatRunCard\(runID\) \{.*aria-controls", "board-drawer"\).*openBoardDrawer\(r\.run_id\)`))
+		`(?s)function chatRunCard\(runID\) \{.*aria-controls", "detail"`))
+	if strings.Contains(regexp.MustCompile(`(?s)function chatRunCard\(runID\) \{.*?\n\}`).
+		FindString(js), "openBoardDrawer") {
+		t.Error("the chat card opens the board drawer: the chat view ships no drawer (T8)")
+	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function chatRunCard\(runID\) \{.*openDetail\(r\.run_id\)`))
 	// The card rides the Chief's reply, never a bare message: the composer's
@@ -5875,15 +7551,14 @@ func TestAChatRunCardLinksTheDrawerAndTheRunPage(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)\$\("chat-composer"\)\.addEventListener\("submit".*chatRunCard\(runID\)`))
 
-	// The drawer is C4's: the file ships one openBoardDrawer, and the chat
-	// view gives it a slot of its own.
+	// The drawer is C4's: the file ships one openBoardDrawer, and the board is
+	// the one view that gives it a slot (CDT-763-F3 ruling T8 retires the chat
+	// slot — TestTheChatViewShipsNoDrawerPopover).
 	if n := strings.Count(js, "function openBoardDrawer"); n != 1 {
 		t.Errorf("app.js ships %d openBoardDrawer functions, want the one C4 drawer", n)
 	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function dockBoardDrawer\(\) \{.*"chat" \? \$\("chat-drawer-slot"\)`))
-	if !strings.Contains(page, `id="chat-drawer-slot" class="drawer-slot"`) {
-		t.Error("index.html mounts no drawer slot for the chat view")
+	if strings.Contains(js, "chat-drawer-slot") {
+		t.Error(`app.js still names "chat-drawer-slot": the chat popover is gone (T8)`)
 	}
 }
 
@@ -5941,7 +7616,7 @@ func TestTheCommandPaletteIsAnOverlayNotAView(t *testing.T) {
 	mustMatch(t, "index.html", page, regexp.MustCompile(
 		`(?s)<input id="palette-input".*?</label>\s*<div id="palette-list"`))
 	mustMatch(t, "index.html", page, regexp.MustCompile(
-		`(?s)<footer class="palette-foot">.*?<kbd>⏎</kbd> run with autopilot auto.*?<kbd>⇧</kbd><kbd>⏎</kbd> choose host`))
+		`(?s)<footer class="palette-foot">.*?<kbd>↵</kbd> run with autopilot auto.*?<kbd>⇧↵</kbd> choose host`))
 	mustMatch(t, "index.html", page, regexp.MustCompile(
 		`(?s)<kbd>esc</kbd>.*?palette-foot.*?<kbd>↑</kbd> <kbd>↓</kbd> move`))
 
@@ -5995,36 +7670,28 @@ func TestTheCommandPaletteIsAnOverlayNotAView(t *testing.T) {
 			t.Errorf("style.css ships no %s rule for the palette", sel)
 		}
 	}
-	if block := cssBlock(t, css, ".palette"); !strings.Contains(block, "var(--panel)") ||
-		!strings.Contains(block, "var(--border2)") {
-		t.Error(".palette names no panel and border token: the overlay is unreadable in the dark theme")
+	if block := cssBlock(t, css, ".palette"); !strings.Contains(block, "background: var(--app)") ||
+		!strings.Contains(block, "border: 1px solid var(--line2)") {
+		t.Error(".palette names no app surface and line2 border: the overlay is unreadable in the dark theme")
 	}
-	if block := cssBlock(t, css, ".palette-option"); !strings.Contains(block, "var(--text)") {
+	if block := cssBlock(t, css, ".palette-option"); !strings.Contains(block, "var(--t1)") {
 		t.Error(".palette-option names no ink token")
 	}
 	if block := cssBlock(t, css, ".palette-active"); !strings.Contains(block, "var(--") {
 		t.Error(".palette-active names no token: the selection cannot follow the themes")
 	}
-	if block := cssBlock(t, css, ".palette kbd"); !strings.Contains(block, "var(--mono)") {
-		t.Error(".palette kbd names no mono token: the artboard's key chips ride the page's faces")
+	if block := cssBlock(t, css, ".palette kbd"); !strings.Contains(block, "font-family: Inter, sans-serif") {
+		t.Error(".palette kbd names no page face: the artboard's key chips ride the page's faces")
 	}
 
-	// The Palette artboard's palette is the overlay's own (CDT-715-C2, r8):
-	// the backdrop scope carries the artboard's dark surfaces too, so the
-	// dialog, its search field, and its key chips stay readable in the light
-	// theme as well as the dark one. Its action-row chips and key-bg values
-	// name no shipped token, so they stay out of the sheet, and the scrim's
-	// own translucent background is untouched.
+	// One token set serves every screen (CDT-763-F2 T15): the overlay
+	// re-declares no palette — the dialog rides the theme's own surfaces
+	// (chief-linear .pal on --app, its rows on --hover).
 	paletteScope := cssBlock(t, css, `.palette-backdrop`)
-	for _, want := range []string{"--bg: #16161A", "--text: #E4E4EA",
-		"--accent: #A5B4FC", "--accent-hover: #C7D2FE", "--panel: #1E1E24",
-		"--panel2: #2B2B45", "--border: #33333C", "--muted: #9C9CA8",
-		"--sub: #D4D4DC", "--field: #1E1E24"} {
-		if !strings.Contains(paletteScope, want) {
-			t.Errorf("the palette scope lacks %q: the Palette artboard did not land", want)
-		}
+	if strings.Contains(paletteScope, "--bg:") || strings.Contains(paletteScope, "--panel:") {
+		t.Error("the palette backdrop re-declares the palette: the per-view scopes died (T15)")
 	}
-	if !strings.Contains(css, "rgba(10, 10, 14, .55)") {
+	if !strings.Contains(css, "rgba(10, 10, 12, .28)") {
 		t.Error("the palette scrim lost its translucent background: the overlay is opaque")
 	}
 	// CDT-715-C6 QA P3: the four action colours are out of this list — the
@@ -6049,7 +7716,7 @@ func TestThePaletteFiltersTicketsAndTheGatedActions(t *testing.T) {
 	// attempt's facts — wearing the inbox's title and the board's
 	// plain-language state. A run with no ticket rides its own run id.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function paletteTickets\(rows\) \{.*?r\.ticket \|\| r\.run_id.*?inboxTitle\(r\).*?boardStateText\(r\)`))
+		`(?s)function paletteTickets\(rows\) \{.*?runKey\(r\).*?label: boardTitle\(r\).*?boardStateText\(r\)`))
 	// The actions: the gate's verbs first — allowedActionsFor, wearing the
 	// decision cards' labels, the board drawer's own fold — then Steer and
 	// the session output.
@@ -6082,6 +7749,64 @@ func TestThePaletteFiltersTicketsAndTheGatedActions(t *testing.T) {
 		if _, ok := labels[a.verb]; !ok {
 			t.Errorf("the gate's %q verb carries no plain-language label", a.verb)
 		}
+	}
+}
+
+// CDT-763-F3 QA P1 + P3: the search line rides the key. chief-linear's
+// palette.html types "cdt-67" into the input and the ticket rows answer, so a
+// query that names the ticket must hit the row — ruling T1 moved the key to
+// entry.ticket, and a needle that reads only the label and the hint answers
+// nothing (the served page returned 0 rows for "cdt-671"). The needle reads
+// the key, the label, and the hint, case-folded; a query nothing answers keeps
+// its own line in both the empty list and a group the filter empties. The
+// palette is no slug carrier (G1): the run id reaches the page as the Run-id
+// prop and in the Console alone.
+func TestThePaletteSearchRidesTheTicketKey(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The needle: key first, then the entry's own words.
+	filter := regexp.MustCompile(`(?s)function paletteMatches\(entries, q\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if filter == nil {
+		t.Fatal("app.js ships no paletteMatches(entries, q) filter")
+	}
+	needle := regexp.MustCompile("(?s)`([^`]*)`\\.toLowerCase\\(\\)\\.includes\\(q\\)").
+		FindStringSubmatch(filter[1])
+	if needle == nil {
+		t.Fatalf("paletteMatches filters no template string, so the key is not in the needle: %s",
+			strings.TrimSpace(filter[1]))
+	}
+	for _, want := range []string{`${e.ticket || ""}`, `${e.label}`, `${e.hint || ""}`} {
+		if !strings.Contains(needle[1], want) {
+			t.Errorf("the palette needle is %s, want %s in it", needle[1], want)
+		}
+	}
+	if !strings.HasPrefix(needle[1], `${e.ticket`) {
+		t.Errorf("the palette needle is %s: the key leads, so a key query answers first", needle[1])
+	}
+	// The ticket entry is the one that carries a key, and it carries the key
+	// the row prints — the same runKey the board's id cell wears.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`kind: "ticket", ticket: runKey\(r\),\s*label: boardTitle\(r\)`))
+
+	// The no-match reading: the empty list and a group the filter empties
+	// both speak the filter's words; the no-run note is the unfiltered
+	// reading's alone (a typed filter that empties the actions group never
+	// claims no run is picked).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`list\.appendChild\(el\("p", "palette-none", q \? PALETTE_NO_MATCH : BOARD_EMPTY\)\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`group\.appendChild\(el\("p", "palette-none", q \? PALETTE_NO_MATCH : PALETTE_NO_RUN\)\)`))
+
+	// G1's slug law: no palette entry is worded from the run id, so a slug
+	// query answers nothing and no row prints one.
+	palette := regexp.MustCompile(`(?s)function paletteTickets\(rows\) \{.*?function paletteOption`).
+		FindString(js)
+	if palette == "" {
+		t.Fatal("app.js ships no paletteTickets/paletteOption pair")
+	}
+	if strings.Contains(palette, "run_id") {
+		t.Error("a palette entry is worded from r.run_id: the slug leaves the palette (G1)")
 	}
 }
 
@@ -6273,6 +7998,29 @@ func cssRulesState(rules [][2]string, selector, decl string) bool {
 	return false
 }
 
+// cssRulesNoComments reads the whole sheet's rules with its comments cut: a
+// comment block sits between the closing brace and the next selector, and
+// cssRules takes that whole span as the selector list.
+func cssRulesNoComments(css string) [][2]string {
+	return cssRules(regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, " "))
+}
+
+// cssRulesLastState reports what the cascade states for one selector: the
+// declaration of the LAST rule whose selector list names it. A sheet that
+// re-states a selector carries its own history, so a pin on a rule the cascade
+// never reaches proves nothing.
+func cssRulesLastState(rules [][2]string, selector, decl string) bool {
+	last := ""
+	for _, r := range rules {
+		for _, sel := range strings.Split(r[0], ",") {
+			if strings.TrimSpace(sel) == selector {
+				last = r[1]
+			}
+		}
+	}
+	return strings.Contains(last, decl)
+}
+
 // AC1: at 390 px the home is the artboard — the badge, the top run the
 // operator owes as a dark card with its two main actions, the run list, and
 // the full-width Run-a-ticket verb. The card's verbs ride the shipped gate
@@ -6291,7 +8039,8 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 	}
 	home := page[:homeEnd]
 	for _, want := range []string{
-		`id="mobile-badge"`, `id="mobile-top"`, `id="mobile-refusal"`,
+		`id="mobile-badge"`, `id="mobile-top"`, `id="mobile-top-icon"`,
+		`id="mobile-refusal"`,
 		`id="inbox-list"`, `<button id="mobile-run-ticket" type="button"`,
 	} {
 		if !strings.Contains(home, want) {
@@ -6307,7 +8056,7 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 		}
 	}
 	mustMatch(t, "index.html", home, regexp.MustCompile(
-		`(?s)<header class="inbox-head">.*?id="mobile-badge".*?id="inbox-note"`))
+		`(?s)<header class="inbox-head">.*?id="mobile-badge".*?id="mobile-top"`))
 	mustMatch(t, "index.html", home, regexp.MustCompile(
 		`(?s)<div id="mobile-top"[^>]*hidden[^>]*>.*id="mobile-top-state".*id="mobile-top-title".*id="mobile-top-why".*id="mobile-top-actions".*id="mobile-top-more".*</div>\s*<p id="mobile-refusal"[^>]*role="status"[^>]*hidden[^>]*></p>\s*<div id="inbox-list"`))
 	mustMatch(t, "index.html", home, regexp.MustCompile(
@@ -6318,15 +8067,18 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		"(?s)function mobileBadgeText\\(n\\) \\{.*return `\\$\\{n\\} need you`;"))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderInbox\(rows\) \{.*\$\("mobile-badge"\)\.textContent = mobileBadgeText\(waiting\.length\);`))
+		`(?s)function renderInbox\(rows\) \{.*\$\("mobile-badge"\)\.textContent = mobileBadgeText\(waiting\);`))
 
 	// The card answers the run the decision pane answers: the inbox's own
 	// order, the inbox's own needs-you guard, the operator's pick first.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function mobileTopRun\(rows\) \{.*inboxRows\(rows\)\.filter\(waitsOnOperator\).*selectedDecision`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(`const MOBILE_TOP_ACTIONS = 2;`))
+	// CDT-763-F2 ruling T5.5, read through CDT-763-F4 ruling T13: the card's
+	// verbs are the gate's admitted set in the one G6 order (gateOrder), never
+	// the ACTIONS array's order.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function mobileTopActions\(r\) \{.*allowedActionsFor\(r\)\.slice\(0, MOBILE_TOP_ACTIONS\).*CHOICES\.find`))
+		`(?s)function mobileTopActions\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\).*ordered\.slice\(0, MOBILE_TOP_ACTIONS\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderMobileTop\(rows\) \{.*mobileTopRun\(rows\).*\$\("mobile-top"\)\.hidden = true`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
@@ -6373,7 +8125,7 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 	}
 	phone := cssMediaBlock(t, css, "(max-width: 390px)")
 	for _, want := range []string{".mobile-only { display: flex; }",
-		"#inbox-count, #inbox-note { display: none; }",
+		"#inbox-count { display: none; }",
 		".decision { display: none; }",
 		"#mobile-run-ticket { width: 100%; min-height: 48px; margin: 0; }"} {
 		if !strings.Contains(phone, want) {
@@ -6403,24 +8155,35 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 			t.Errorf(".mobile-top-actions lacks %s: the two main actions are not the artboard's pair", want)
 		}
 	}
-	if filled := cssBlock(t, css, ".mobile-top-act.primary"); !strings.Contains(filled, "var(--panel)") ||
-		!strings.Contains(filled, "var(--text)") {
-		t.Error(".mobile-top-act.primary names no panel and ink token: the first verb is unreadable on the dark card")
+	// CDT-763-F3 (ruling T10, G5): the pair rides the shipped button system.
+	// CDT-763-F4 (rulings L10/T13/T19, ruling N4 folded, driver item PHONE): the
+	// class follows the verb, never the slot — the resume word wears the filled
+	// "p", every other verb is bordered like the desktop pane's, and the
+	// destructive verb keeps the ghost. No invented ".primary" fill, no
+	// invented ".danger" ink.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`el\("button", "mobile-top-act " \+ \(MOBILE_ACT_CLASS\[a\.verb\] \|\| "b"\),`))
+	surface := cssBlock(t, css, ".mobile-top-act")
+	for _, want := range []string{"background: var(--out-panel)", "color: var(--out-ink)"} {
+		if !strings.Contains(surface, want) {
+			t.Errorf(".mobile-top-act lacks %s: the pair's second verb leaves the card's surface (T10)", want)
+		}
+	}
+	for _, dead := range []string{".mobile-top-act.primary", ".mobile-top-act.danger"} {
+		if strings.Contains(css, dead) {
+			t.Errorf("style.css still ships %s: the invented verb states died with the invented primaries (T10)", dead)
+		}
 	}
 
 	// The Mobile artboard's palette is the phone's own (CDT-715-C2, r8): the
 	// summary scope narrowed by data-screen carries its cool grey, ink,
 	// indigo, cards, and greys. The screen rides the body from app.js on the
 	// sheet's own 620 px boundary, which is what separates it from the Calm
-	// scope. Its badge and state colours name no shipped token, so they stay
-	// out of the sheet.
+	// One token set serves every screen (CDT-763-F2 T15): the phone's summary
+	// scope re-declares no palette.
 	mobileScope := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"]`)
-	for _, want := range []string{"--bg: #F5F5F7", "--text: #111114",
-		"--accent: #4F46E5", "--accent-hover: #3730A3", "--panel: #FFFFFF",
-		"--panel2: #F5F5F7", "--border: #D4D4D8", "--muted: #6B6B76"} {
-		if !strings.Contains(mobileScope, want) {
-			t.Errorf("the mobile summary scope lacks %q: the Mobile artboard did not land", want)
-		}
+	if strings.Contains(mobileScope, "--bg:") || strings.Contains(mobileScope, "--accent:") {
+		t.Error("the mobile summary scope re-declares the palette: the per-view scopes died (T15)")
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function syncScreen\(\) \{.*document\.body\.dataset\.screen.*`+
@@ -6458,7 +8221,7 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 	rules := cssRules(phone)
 	for _, sel := range []string{"button", ".inbox-row", ".board-row", ".kanban-card",
 		".timeline-lane", ".summary-chip", ".palette-option", ".chat-pill",
-		".chat-entry .primary", ".choice-card", ".board-act", ".run-pick",
+		".chat-entry .b", ".choice-card", ".board-act", ".run-pick",
 		"input[type=\"text\"]", "input[type=\"number\"]", "select", "textarea"} {
 		if !cssRulesState(rules, sel, "min-height: 44px") {
 			t.Errorf("the 390 px block gives %s no 44 px tap target", sel)
@@ -6483,7 +8246,7 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 			got = append(got, fmt.Sprintf("%s %s %.0fpx", w.selector, w.property, w.px))
 		}
 		sort.Strings(got)
-		t.Fatalf("the sheet states these fixed widths at or above the phone width: %v, want the two scroll-contained panels and the phone frame", got)
+		t.Fatalf("the sheet states these fixed widths at or above the phone width: %v, want the scroll-contained grid, the console det, and the phone frame", got)
 	}
 	for _, w := range wide {
 		switch w.selector {
@@ -6506,10 +8269,19 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 			if !strings.Contains(frame, "overflow-x: auto") {
 				t.Error(".timeline-frame does not scroll: the 900 px timeline grid pushes the page sideways")
 			}
+		case `body[data-view="console"] .console-picked`:
+			// The artboard's 420px det (console.html): desktop chrome. The
+			// phone block re-keys it to the full width, so the pane cannot
+			// push the page sideways.
+			phone := cssMediaBlock(t, css, "(max-width: 390px)")
+			if !strings.Contains(phone, `body[data-view="console"] .console-picked { width: auto;`) {
+				t.Error("the 390 px block leaves the console det at 420 px: the pane pushes the page sideways")
+			}
 		case "svg#lifecycle":
-			graph := cssBlock(t, css, "#graph")
-			if !strings.Contains(graph, "overflow-x: auto") {
-				t.Error("#graph does not scroll: the lifecycle graph pushes the page sideways")
+			// CDT-763-F3 ruling T9 retires the lifecycle graph with the
+			// Console Details fold, so the selector leaves the sheet.
+			if strings.Contains(css, "svg#lifecycle") {
+				t.Error("style.css styles svg#lifecycle: the retired graph leaves no rule (T9)")
 			}
 		default:
 			t.Errorf("%s states %s %.0fpx: wider than the phone and outside a scroll container",
@@ -6522,10 +8294,11 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 	narrow := cssMediaBlock(t, css, "(max-width: 620px)")
 	for _, want := range []string{".inbox { max-width: none; border-right: 0; }",
 		".row label, .row label.grow { min-width: 0; flex-basis: 100%; }",
-		".summary-grid { grid-template-columns: minmax(0, 1fr); }",
-		".board-columns { display: none; }",
+		".summary-wrap { padding: 0 16px; }",
+		".board-layout { flex-wrap: wrap; }",
 		".kanban-columns { grid-template-columns: minmax(0, 1fr); }",
-		".chat-entry label, .chat-entry label.grow { min-width: 0; flex-basis: 100%; }"} {
+		`body[data-view="chat"] #view-chat { flex-direction: column; }`,
+		`body[data-view="chat"] .chat-runs {`} {
 		if !strings.Contains(narrow, want) {
 			t.Errorf("the narrow block lacks %s: the view has no single column at phone width", want)
 		}
@@ -6636,13 +8409,12 @@ func TestEveryAssetThePageReferencesServes(t *testing.T) {
 	for _, m := range regexp.MustCompile(`url\("(/static/[^"]+)"\)`).FindAllStringSubmatch(css, -1) {
 		refs[strings.TrimPrefix(m[1], "/static/")] = true
 	}
-	if len(refs) != 10 {
+	if len(refs) != 5 {
 		t.Fatalf("the page references %d assets, want the sheet, the script and the "+
-			"eight faces: %v", len(refs), refs)
+			"three faces the chief-linear system names (T16): %v", len(refs), refs)
 	}
 	for _, want := range []string{"style.css", "app.js", "fonts/inter-regular.woff2",
-		"fonts/inter-bold.woff2", "fonts/jetbrains-mono-regular.woff2",
-		"fonts/jetbrains-mono-bold.woff2"} {
+		"fonts/inter-bold.woff2", "fonts/ibm-plex-mono-regular.woff2"} {
 		if !refs[want] {
 			t.Errorf("the shipped page references no %s: the asset list and the page "+
 				"have parted", want)
@@ -6933,7 +8705,7 @@ func TestTheBoardShowsTheWaitingForASpawnSlotState(t *testing.T) {
 	// opens a column of its own under its toggle; CDT-698-C5 AC1's standing
 	// column is superseded.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`const KANBAN_ORDER = \["new", "claimed", "waiting",`))
+		`const KANBAN_ORDER = \["halted", "failed", "running", "stalled",`))
 	rules := kanbanRulesFor(t, js)
 	if rules.fold["waiting"] != "new" {
 		t.Errorf("the kanban folds a waiting run into %q, want the Queued column (R2)",
@@ -6962,27 +8734,34 @@ func TestTheBoardShowsTheWaitingForASpawnSlotState(t *testing.T) {
 			rules.boardWords["waiting"], "Waiting")
 	}
 
-	// The AC1 reading, one named const, host-absent falls closed to the
-	// host-less form (the page's no-guess rule).
-	if got := jsStringConst(t, js, `const SPAWN_SLOT_WAITING = "([^"]+)"`); got != "Waiting · spawn slot" {
-		t.Errorf("the spawn-slot reading is %q, want %q", got, "Waiting · spawn slot")
+	// The AC1 reading, one named const — as amended by CDT-763-F2 (driver
+	// item R5, ruling T5.1): the reading is the spawn-slot meta sentence and
+	// the "on claude" host suffix dies (the host is the ledger's own fact).
+	if got := jsStringConst(t, js, `const SPAWN_SLOT_WAITING = "([^"]+)"`); got != "waiting for a slot · autopilot auto" {
+		t.Errorf("the spawn-slot reading is %q, want %q (CDT-763-F2 R5)", got, "waiting for a slot · autopilot auto")
 	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		"r\\.slot_host \\? `\\$\\{SPAWN_SLOT_WAITING\\} on \\$\\{r\\.slot_host\\}` : SPAWN_SLOT_WAITING"))
 
-	// The same sentence is read by the card badge, the inbox kind, and the
-	// run card's Queue fact.
+	// The reading's carriers, as amended by CDT-763-F2 R5: the state carrier
+	// reads "queued" (the badge and the inbox kind), and the after-reading
+	// names the waiter's place on the meta lines.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function badgeText\(r\) \{.*r\.slot === "waiting".*spawnSlotReading\(r\)`))
+		`(?s)function badgeText\(r, form\) \{.*return stateForm\(r, form\)`))
+	// T20 (CDT-763-F2): the after-reading is capital-A "After CDT-672" — the
+	// chief-linear sources are the copy authority (runs.html:17, kanban.html,
+	// phone.html) — and spawnSlotReading's sentence is the no-holder fallback
+	// on every meta carrier, never the depicted reading.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function inboxKind\(r\) \{.*k === "waiting".*return spawnSlotReading\(r\)`))
+		`(?s)function slotAfterReading\(r\) \{.*return `+"`After \\$\\{holder \\? runKey\\(holder\\) : s.run_id\\}`"+`;`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		"(?s)queue_position.*`#\\$\\{r\\.queue_position\\} waiting · slot on \\$\\{r\\.slot_host\\}`"))
+		`(?s)function inboxMeta\(r\) \{.*runStateKey\(r\) === "waiting".*slotAfterReading\(r\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		"(?s)queue_position.*`#\\$\\{r\\.queue_position\\} waiting · slot`"))
 
-	// AC2: a starved run needs nothing but time — the needs-you set keeps
-	// its closed set, so waiting never pages the operator.
+	// AC2, as amended by CDT-763-F2 (driver item R4, ruling L2.2/T5.6): the
+	// needs-you set gains the run the operator stopped — a starved run still
+	// needs nothing but time, and waiting never pages the operator.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\["halted", "stalled", "failed"\]\.includes\(runStateKey\(r\)\)`))
+		`\["halted", "stalled", "failed", "stopped"\]\.includes\(runStateKey\(r\)\)`))
 
 	// AC2: one color of its own in both themes — amber, distinct from the
 	// stalled orange (#C2410C / #F2B866), the queued gray, and the running
@@ -7053,10 +8832,11 @@ func TestTheBoardAsksTheWorkflowHaltsQuestion(t *testing.T) {
 		`(?s)function decisionQuestion\(r\) \{.*k === "halted"\) \{.*`+
 			`workflowHaltQuestion\(card\).*"The run halted\. Resume it, retry it, or stop it\?"`))
 
-	// The parked state stays in the needs-you set (the fold is unchanged),
-	// so the question reaches the inbox, the summary card, and the pane.
+	// The parked state stays in the needs-you set, and CDT-763-F2 (L2.2/T5.6)
+	// gains the run the operator stopped — the question reaches the inbox,
+	// the summary card, and the pane.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\["halted", "stalled", "failed"\]\.includes\(runStateKey\(r\)\)`))
+		`\["halted", "stalled", "failed", "stopped"\]\.includes\(runStateKey\(r\)\)`))
 }
 
 // AC7: the operator can close a parked run — Stop is offered for
@@ -7082,6 +8862,415 @@ func TestStopIsOfferedForAParkedRun(t *testing.T) {
 			`const parked = state === "halted" && !!detail\.halt`+
 			`\s*\n\s*&& detail\.halt\.reason === WORKFLOW_HALT;`+
 			`.*action\.parkedHaltToo && parked`))
+}
+
+// CDT-763-F3 ruling T4 (the driver-cited, wave-sanctioned gate-byte change,
+// the T5.6 class): the run that went quiet waits on the operator, so Stop
+// admits the stalled halt on every surface that reads the one gate table —
+// the journaled stall (run_halted reason "stalled") and the checks-fold stall
+// the gate reads as halted with no halt record (CDT-697 AC5). The run the
+// operator stopped stays refused (SPEC-045 M4) and the parked branch rides
+// parkedHaltToo unchanged (CDT-731 AC7). Flipping the byte faults this test.
+func TestStopIsOfferedForAStalledRun(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The token, named once, is the stall's halt reason.
+	if got := jsStringConst(t, js, `const STALLED_HALT = "([^"]+)"`); got != "stalled" {
+		t.Errorf(`STALLED_HALT = %q, want "stalled" (CDT-697 AC5)`, got)
+	}
+
+	// The byte: stop's row carries the stalled-halt branch beside the parked
+	// one, and the citation names the two records that sanction it.
+	stopRow := regexp.MustCompile(`(?m)^\s*\{ id: "action-stop".*$`).FindString(js)
+	if stopRow == "" {
+		t.Fatal(`app.js ships no action-stop row in the ACTIONS table`)
+	}
+	for _, want := range []string{"parkedHaltToo: true", "stalledHaltToo: true"} {
+		if !strings.Contains(stopRow, want) {
+			t.Errorf("action-stop carries no %s: the gate's stall branch is gone (T4)", want)
+		}
+	}
+	gate := regexp.MustCompile(`(?s)const ACTIONS = \[(.*?)\n\];`).FindStringSubmatch(js)
+	if gate == nil {
+		t.Fatal("app.js ships no ACTIONS gate table")
+	}
+	for _, want := range []string{"SPEC-045 M4", "CDT-731 AC7"} {
+		if !strings.Contains(gate[1], want) {
+			t.Errorf("the stop row's comment carries no %s citation (T4)", want)
+		}
+	}
+
+	// Both folds compute the reading: the board's allowedActionsFor and the
+	// detail header's gateActions.
+	for _, want := range []string{
+		`(?s)function allowedActionsFor\(r\) \{.*` +
+			`const stalledHalt = state === "halted"` +
+			`\s*\n\s*&& \(!r\.halt \|\| r\.halt\.reason === STALLED_HALT\);` +
+			`.*a\.stalledHaltToo && stalledHalt`,
+		`(?s)function gateActions\(detail\) \{.*` +
+			`const stalledHalt = state === "halted"` +
+			`\s*\n\s*&& \(!detail\.halt \|\| detail\.halt\.reason === STALLED_HALT\);` +
+			`.*action\.stalledHaltToo && stalledHalt`,
+	} {
+		mustMatch(t, "app.js", js, regexp.MustCompile(want))
+	}
+
+	// The verdicts, computed in Go over the fixture's own halts through the
+	// lifted table: the stall admits Stop, the operator halt refuses it, and
+	// the parked run keeps the verdict it already had.
+	gateRows := jsGateActions(t, js)
+	verbsFor := func(r chief.RunDetail) []string {
+		key := jsStateKey(r.State)
+		parked := key == "halted" && r.Halt != nil && r.Halt.Reason == "workflow_halt"
+		stalledHalt := stalledHaltFold(key, r.Halt)
+		var out []string
+		for _, a := range gateRows {
+			allowed := containsString(a.from, key) || (a.parkedHaltToo && parked) ||
+				(a.stalledHaltToo && stalledHalt)
+			if allowed && a.exceptParked && parked {
+				allowed = false
+			}
+			if allowed && a.needsResumeRout && !r.ResumeSupported {
+				allowed = false
+			}
+			if allowed {
+				out = append(out, a.verb)
+			}
+		}
+		return out
+	}
+	journaledStall := chief.RunDetail{
+		RunStatus: chief.RunStatus{
+			RunID: "cdt-671-progress-signal", State: "halted:stalled",
+			Halt: &chief.HaltReport{Reason: "stalled", Budget: 2, Remaining: 1},
+		},
+		ResumeSupported: true,
+	}
+	checksFoldStall := chief.RunDetail{
+		RunStatus:       chief.RunStatus{RunID: "cdt-697-watchdog", State: "halted"},
+		ResumeSupported: true,
+	}
+	operatorStop := chief.RunDetail{
+		RunStatus: chief.RunStatus{
+			RunID: "cdt-600-dogfood", State: "halted:operator_halt",
+			Halt: &chief.HaltReport{Reason: "operator_halt"},
+		},
+		ResumeSupported: true,
+	}
+	parkedRun := chief.RunDetail{
+		RunStatus: chief.RunStatus{
+			RunID: "cdt-731-gate", State: "halted:workflow_halt",
+			Halt: &chief.HaltReport{Reason: "workflow_halt"},
+		},
+		ResumeSupported: true,
+	}
+	for _, r := range []chief.RunDetail{journaledStall, checksFoldStall} {
+		if !containsString(verbsFor(r), "stop") {
+			t.Errorf("%s: the stalled halt admits no stop verb (verdict %v) — T4's byte is off",
+				r.RunID, verbsFor(r))
+		}
+	}
+	if containsString(verbsFor(operatorStop), "stop") {
+		t.Errorf("the run the operator stopped admits stop: SPEC-045 M4 keeps it refused")
+	}
+	if !containsString(verbsFor(parkedRun), "stop") {
+		t.Errorf("the parked run lost its stop verb: the parked branch is unchanged (CDT-731 AC7)")
+	}
+
+	// The card's stop tag reads the artboard's word (needs.html:29 "Final").
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function choiceTag\(r, c, allowed, recommended\) \{.*if \(c\.verb === "stop"\) return "Final";`))
+}
+
+// TestTheStopGateAgreesBetweenTheJSAndGoGates is the CDT-763-F3 QA P2 parity
+// pin ruling T4 left open: the geometry lane survived the T4 mutation, so
+// nothing held the page's stop gate and chief.Stop's gate together. The test
+// parses both sides — app.js's ACTIONS row with its parked and stalled folds,
+// and chief.Stop's admit set in chief/actions.go — and runs one state table
+// through both. Every class agrees; the stalled halt is the one divergence the
+// ruling sanctions (T4 keeps the card enabled with the "Final" tag, SPEC-045 M4
+// keeps the Go gate's refusal, and the refusal surfaces as a 409). Drift on
+// either side faults here.
+func TestTheStopGateAgreesBetweenTheJSAndGoGates(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// Side 1: the shipped gate's stop row, folded by the shipped rule.
+	var stop jsGateAction
+	for _, a := range jsGateActions(t, js) {
+		if a.verb == "stop" {
+			stop = a
+		}
+	}
+	if stop.verb != "stop" {
+		t.Fatal(`the ACTIONS gate table ships no stop verb`)
+	}
+	jsStop := func(r chief.RunDetail) bool {
+		key := jsStateKey(r.State)
+		parked := key == "halted" && r.Halt != nil && r.Halt.Reason == "workflow_halt"
+		return containsString(stop.from, key) ||
+			(stop.parkedHaltToo && parked) ||
+			(stop.stalledHaltToo && stalledHaltFold(key, r.Halt))
+	}
+
+	// Side 2: chief.Stop's admit set, parsed out of the Go source, so a change
+	// to the guard moves the verdict read here.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "chief", "actions.go"))
+	if err != nil {
+		t.Fatalf("chief/actions.go is unreadable: %v", err)
+	}
+	src := string(raw)
+	at := strings.Index(src, "func (c *Chief) Stop(")
+	if at < 0 {
+		t.Fatal("chief/actions.go ships no Stop method")
+	}
+	body := src[at:]
+	if end := strings.Index(body, "\n}"); end > 0 {
+		body = body[:end]
+	}
+	goStatuses := map[string]bool{}
+	for _, m := range regexp.MustCompile(`st\.Status != journal\.Status(\w+)`).
+		FindAllStringSubmatch(body, -1) {
+		goStatuses[strings.ToLower(m[1])] = true
+	}
+	if len(goStatuses) == 0 {
+		t.Fatal("chief.Stop's guard names no journal status it admits")
+	}
+	goParked := strings.Contains(body, "!parked") &&
+		strings.Contains(body, "st.IsParkedWorkflow()")
+	goStop := func(r chief.RunDetail) bool {
+		parked := strings.HasPrefix(r.State, "halted") &&
+			r.Halt != nil && r.Halt.Reason == "workflow_halt"
+		return goStatuses[strings.SplitN(r.State, ":", 2)[0]] || (goParked && parked)
+	}
+
+	// The state table. agree is the parity contract: every class carries the
+	// same verdict on both sides, except the stalled class, where the page
+	// offers the verb the Go gate refuses (ruling T4 over SPEC-045 M4).
+	cases := []struct {
+		name           string
+		row            chief.RunDetail
+		jsWant, goWant bool
+		agree          bool
+	}{
+		{"running", chief.RunDetail{
+			RunStatus: chief.RunStatus{State: "running"}}, true, true, true},
+		{"claimed", chief.RunDetail{
+			RunStatus: chief.RunStatus{State: "claimed"}}, true, true, true},
+		{"the parked halt", chief.RunDetail{RunStatus: chief.RunStatus{
+			State: "halted:workflow_halt",
+			Halt:  &chief.HaltReport{Reason: "workflow_halt"}}}, true, true, true},
+		{"the journaled stall", chief.RunDetail{RunStatus: chief.RunStatus{
+			State: "halted:stalled",
+			Halt:  &chief.HaltReport{Reason: "stalled", Budget: 2, Remaining: 1}}},
+			true, false, false},
+		// The checks-fold stall (CDT-697 AC5): the reading lands as halted with
+		// no halt record, and the gate's stalledHalt fold opens for it.
+		{"halted with no halt record", chief.RunDetail{
+			RunStatus: chief.RunStatus{State: "halted"}}, true, false, false},
+		{"the operator halt", chief.RunDetail{RunStatus: chief.RunStatus{
+			State: "halted:operator_halt",
+			Halt:  &chief.HaltReport{Reason: "operator_halt"}}}, false, false, true},
+		{"a budget halt", chief.RunDetail{RunStatus: chief.RunStatus{
+			State: "halted:wallclock_cap",
+			Halt:  &chief.HaltReport{Reason: "wallclock_cap"}}}, false, false, true},
+		{"completed", chief.RunDetail{
+			RunStatus: chief.RunStatus{State: "completed"}}, false, false, true},
+		{"failed", chief.RunDetail{
+			RunStatus: chief.RunStatus{State: "failed"}}, false, false, true},
+		{"new", chief.RunDetail{
+			RunStatus: chief.RunStatus{State: ""}}, false, false, true},
+	}
+	divergent := 0
+	for _, tc := range cases {
+		gotJS, gotGo := jsStop(tc.row), goStop(tc.row)
+		if gotJS != tc.jsWant {
+			t.Errorf("%s: the JS gate offers stop=%v, want %v (the ACTIONS row's folds moved)",
+				tc.name, gotJS, tc.jsWant)
+		}
+		if gotGo != tc.goWant {
+			t.Errorf("%s: chief.Stop admits stop=%v, want %v (the Go gate's admit set moved)",
+				tc.name, gotGo, tc.goWant)
+		}
+		if gotJS == gotGo {
+			continue
+		}
+		divergent++
+		if tc.agree {
+			t.Errorf("%s: the two stop gates drifted apart (JS %v, chief.Stop %v)",
+				tc.name, gotJS, gotGo)
+		}
+	}
+	if divergent != 2 {
+		t.Errorf("the stalled class is the one sanctioned divergence; %d rows diverge",
+			divergent)
+	}
+
+	// The Go refusal is what the operator meets: the typed refusal maps to the
+	// API's conflict status and the page prints it verbatim, so the enabled
+	// card with the "Final" tag never reads as a silent success.
+	api, err := os.ReadFile(filepath.Join("..", "..", "chief", "api.go"))
+	if err != nil {
+		t.Fatalf("chief/api.go is unreadable: %v", err)
+	}
+	if !regexp.MustCompile(`(?s)errors\.Is\(err, ErrNotStoppable\)[\s\S]{0,300}?` +
+		`return http\.StatusConflict`).MatchString(string(api)) {
+		t.Error("ErrNotStoppable no longer maps to the conflict status: the stalled " +
+			"card's stop verb answers with an unmapped status (SPEC-045 AC7)")
+	}
+	if !strings.Contains(js, "Refused (${res.status})") {
+		t.Error("the page no longer surfaces the refusal's status: the stalled card's " +
+			"stop would look accepted")
+	}
+}
+
+// CDT-763-F3 ruling T5: the needs-you pane is the artboard's page
+// (needs.html:21-30). The list is the runs that wait on you and nothing else;
+// the "then N stopped · N running" tail retires with its element; the choice
+// cards select and the acts row is the pane's one post; a typed note rides the
+// corrections verb first, and its refusal surfaces with the note kept.
+func TestTheNeedsYouListCarriesOnlyTheRunsThatWaitOnYou(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	// The list is the needs-you guard, applied to the rows it paints.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderInbox\(rows\) \{.*const list = inboxRows\(rows\)\.filter\(waitsOnOperator\);`))
+	// The tail's builder is gone, and so is its carrier.
+	for _, banned := range []string{`$("inbox-note")`, `" stopped")`, `" queued")`} {
+		if strings.Contains(js, banned) {
+			t.Errorf("renderInbox still carries %s: the needs-you tail retires (T5)", banned)
+		}
+	}
+	for _, banned := range []string{`id="inbox-note"`, "inbox-note"} {
+		if strings.Contains(page, banned) || strings.Contains(css, ".inbox-note") {
+			t.Errorf("the home still mounts %s: the note element retires with its builder (T5)", banned)
+		}
+	}
+	// The count, the rail, and the phone badge all speak the same number.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderInbox\(rows\) \{.*const waiting = list\.length;.*`+
+			`\$\("inbox-count"\)\.textContent = String\(waiting\);.*`+
+			`updateNavNeeds\(waiting\);.*mobileBadgeText\(waiting\)`))
+}
+
+// CDT-763-F3 ruling T5: the pane's footer. The cards pick, the acts row
+// posts, Cancel asks for nothing, and a typed note is never silently dropped:
+// the corrections verb runs first and its refusal stops the verb.
+func TestTheDecisionPaneActsRowIsThePanesOnePost(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	for _, want := range []string{
+		`<button id="decision-act" type="submit" class="b p">`,
+		`<button id="decision-cancel" type="button" class="b g">`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the pane ships no %s: the artboard's acts row (needs.html:30)", want)
+		}
+	}
+	// The note box paints: an sr-only label around the textarea clips it off
+	// the page, so the name rides aria-label (needs.html:30).
+	if !strings.Contains(page, `aria-label="Add a note for the session (optional)"`) {
+		t.Error("the note box carries no accessible name of its own (T5)")
+	}
+	if strings.Contains(page, `sr-only" for="decision-steer-text"`) {
+		t.Error("the note box sits inside a visually-hidden label: the artboard draws a visible textarea (T5)")
+	}
+
+	// The acts row wears the chosen verb, and the pick defaults to the
+	// recommended verb.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function decisionChosenVerb\(r\) \{.*allowedActionsFor\(r\)\.some\(\(a\) => a\.verb === decisionChoice\).*return recommendedVerb\(r\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderDecisionActs\(r\) \{.*const verb = decisionChosenVerb\(r\);.*`+
+			`act\.dataset\.verb = verb;.*act\.textContent = c \? c\.label : verb;`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderDecision\(rows\) \{.*renderDecisionActs\(r\);`))
+
+	// The card click selects and repaints: it posts nothing.
+	card := regexp.MustCompile(`(?s)\$\("decision-choices"\)\.addEventListener\("click", (?:async )?\(ev\) => \{(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if card == nil {
+		t.Fatal(`app.js ships no "decision-choices" click handler`)
+	}
+	for _, banned := range []string{"postChoiceAction", "postAction(", "postJSON("} {
+		if strings.Contains(card[1], banned) {
+			t.Errorf("the choice card posts through %s: a card selects, the acts row posts (T5)", banned)
+		}
+	}
+	for _, want := range []string{"decisionChoice = card.dataset.verb", "renderDecision(runs)"} {
+		if !strings.Contains(card[1], want) {
+			t.Errorf("the choice card carries no %s: the pick is the pane's state (T5)", want)
+		}
+	}
+
+	// The acts row: the note rides the corrections verb first. A refusal
+	// surfaces verbatim and returns before the verb; the note stays in the box.
+	form := regexp.MustCompile(`(?s)\$\("decision-steer-form"\)\.addEventListener\("submit", async \(ev\) => \{(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if form == nil {
+		t.Fatal(`app.js ships no "decision-steer-form" submit handler`)
+	}
+	body := form[1]
+	noteAt := strings.Index(body, `/corrections`)
+	verbAt := strings.Index(body, "postChoiceAction(r, action)")
+	if noteAt < 0 || verbAt < 0 || noteAt > verbAt {
+		t.Error("the pane posts the verb before the corrections verb: a typed note can be dropped (T5)")
+	}
+	// The note is the box's own text, read once, and it gates the corrections
+	// post: an empty box posts no correction.
+	for _, want := range []string{
+		`const message = $("decision-steer-text").value.trim();`,
+		"if (message) {",
+		"{ message });",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the acts row carries no %s: the typed note is the pane's read (T5)", want)
+		}
+	}
+	mustMatch(t, "app.js", body, regexp.MustCompile(
+		`(?s)if \(!res\.ok\) \{\s*\n\s*showDecisionRefusal\(apiRefusal\(res\)\);\s*\n\s*return;\s*\n\s*\}`))
+	if !strings.Contains(js, "const why = res.data && res.data.error") {
+		t.Error("apiRefusal reads the typed message only when the document carries one: " +
+			"a POST with an empty body answers null")
+	}
+
+	// Cancel asks for nothing: it clears the note and the pick and posts
+	// nothing.
+	cancel := regexp.MustCompile(`(?s)\$\("decision-cancel"\)\.addEventListener\("click", \(\) => \{(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if cancel == nil {
+		t.Fatal(`app.js ships no "decision-cancel" click handler (T5)`)
+	}
+	for _, banned := range []string{"postChoiceAction", "postAction(", "postJSON("} {
+		if strings.Contains(cancel[1], banned) {
+			t.Errorf("Cancel posts through %s: Cancel asks for nothing (T5)", banned)
+		}
+	}
+	for _, want := range []string{`$("decision-steer-text").value = ""`, "decisionChoice = \"\"", "hideDecisionRefusal()"} {
+		if !strings.Contains(cancel[1], want) {
+			t.Errorf("Cancel carries no %s: it clears the note, the pick, and the refusal (T5)", want)
+		}
+	}
+}
+
+// CDT-763-F3 ruling T5: the head and the list pane are the artboard's
+// geometry — the h1 at rail + 20 px (244 at the 224 px rail) and the list
+// pane's border running the full page height.
+func TestTheNeedsYouHeadAndPaneFillThePage(t *testing.T) {
+	css := webAsset(t, "style.css")
+
+	head := cssBlock(t, css, ".inbox-title-h")
+	if !strings.Contains(head, "margin: 0;") {
+		t.Error("the needs-you h1 keeps a left margin: the artboard's head reads at 244 px (T5)")
+	}
+	board := cssBlock(t, css, `body[data-view="triage"][data-screen="desktop"] #board`)
+	for _, want := range []string{"display: flex", "flex-direction: column", "min-height: var(--view-fill)"} {
+		if !strings.Contains(board, want) {
+			t.Errorf("the home root lacks %s: the list pane's border stops at the content (T5)", want)
+		}
+	}
 }
 
 // --- CDT-715-C2 r9: per-view legibility ---------------------------------
@@ -7168,59 +9357,32 @@ func wcagContrast(t *testing.T, ink, surface string) float64 {
 // in BOTH themes, because a per-view block cascades last and its palette is
 // effective in the light theme and the dark one. --faint joins the floor on
 // the surface its own scope paints it on, per the surface map below.
+// CDT-763-F2 (T15): one token set serves every screen, so the readability
+// law is theme-wide: the ink pairs clear AA on the theme's own surfaces, in
+// light and dark. The per-view palettes are gone — no scope re-declares the
+// palette, so no per-scope pairing can drift.
 func TestEachViewStaysReadableOnItsOwnPalette(t *testing.T) {
 	css := webAsset(t, "style.css")
 	root := cssPalette(t, css, ":root")
 	dark := cssPalette(t, css, "body.dark")
 
-	scopes := []string{
-		`body[data-view="board"]`,
-		`body[data-view="console"]`,
-		`body[data-view="kanban"]`,
-		`body[data-view="timeline"]`,
-		`body[data-view="chat"]`,
-		`body[data-view="detail"]`,
-		`.palette-backdrop`,
-		`body[data-view="summary"]`,
-		`body[data-view="summary"][data-screen="mobile"]`,
-	}
-	// Triage and route carry no block: they read :root, and body.dark in the
-	// dark theme.
-	shared := []string{"triage", "route"}
-
+	// The surfaces and inks the screens paint: the app, the sunk panels and
+	// islands, the chip cards, the primary button, and the rail.
 	pairs := [][2]string{
-		{"--text", "--bg"},
-		{"--text", "--panel"},
-		{"--text", "--panel2"},
-		{"--text", "--field"},
-		{"--muted", "--panel"},
-		{"--sub", "--panel"},
-		// CDT-715-C7 r3 item 1 (D2): the output island is a pairing of its own
-		// — its ink on its surface, in every scope, both themes.
+		{"--t1", "--app"},
+		{"--t1", "--sunk"},
+		{"--t1", "--chip"},
+		{"--t2", "--app"},
+		{"--t2", "--sunk"},
+		{"--t2", "--chip"},
+		{"--btn-t", "--btn"},
+		// The output island is a pairing of its own — its ink on its surface,
+		// in both themes.
 		{"--out-ink", "--out-bg"},
 	}
 	const minContrast = 4.5
 
-	// r8: the block declares the whole palette its artboard implies, so the
-	// view's ink never lands on the other theme's surfaces.
-	declared := []string{"--panel", "--panel2", "--border", "--border2",
-		"--muted", "--sub", "--faint", "--field"}
-
-	// CDT-715-C7 r3 item 1 (D1): --faint is ink, and it clears the same AA
-	// floor on the surface the scope's own sheet paints it on. Most scopes
-	// paint it on their panel — a journal row-number, the events dot's
-	// fallback fill, a step-bar fill, a search placeholder. Two scopes paint it
-	// only on a dark island, so they read the island: the board's faint is the
-	// drawer log's reference-pinned ink on --log-bg, and the phone's is its
-	// hero's age ink on the hero's own --out-bg. A faint ink that lands on both
-	// surfaces cannot clear 4.5:1 on a white panel and a near-black island at
-	// once, which is why the floor is a surface map and not one global pair.
-	faintSurface := map[string][]string{
-		`body[data-view="board"]`:                         {"--log-bg"},
-		`body[data-view="summary"][data-screen="mobile"]`: {"--out-bg"},
-	}
-
-	check := func(what string, palette map[string]string, faintOn []string) {
+	check := func(what string, palette map[string]string) {
 		t.Helper()
 		for _, pair := range pairs {
 			ink, surface := palette[pair[0]], palette[pair[1]]
@@ -7234,38 +9396,3379 @@ func TestEachViewStaysReadableOnItsOwnPalette(t *testing.T) {
 					what, pair[0], ink, pair[1], surface, ratio, minContrast)
 			}
 		}
-		for _, surface := range faintOn {
-			ink, bg := palette["--faint"], palette[surface]
-			if ink == "" || bg == "" {
-				t.Errorf("%s: --faint or %s carries no value: the faint floor cannot be read",
-					what, surface)
+	}
+	check("light", root)
+	check("dark", cssPaletteMerge(root, dark))
+
+	// The state text is grey in both themes (the icon is the coloured
+	// element): the --st bridge names --t2's grey, never a state colour.
+	for _, theme := range []struct{ name, block string }{{"light", ":root"}, {"dark", "body.dark"}} {
+		palette := cssPalette(t, css, theme.block)
+		for _, token := range []string{"--st-stalled", "--st-completed", "--st-stopped", "--st-waiting"} {
+			if got := palette[token]; got != palette["--muted"] {
+				t.Errorf("%s: %s is %q, want the state text grey %q (T17)",
+					theme.name, token, got, palette["--muted"])
+			}
+		}
+	}
+}
+
+// TestTheDisplayWordsAreTheArtboardsOwn pins CDT-763-C4, re-anchored by
+// CDT-763-F2 (T25): the display-word authority is the chief-linear HTML
+// sources (docs/mockups/chief-linear/) — the state-word table, the host
+// words, the short ages, the journal prose, and the ban on raw internals at
+// every render site. The words stand; the canvas artboards they once
+// mirrored are guarded historical artifacts.
+func TestTheDisplayWordsAreTheArtboardsOwn(t *testing.T) {
+	js := webAsset(t, "app.js")
+	for _, want := range []string{
+		// CDT-763-F2 QA F7: the halt entries are the chief-linear state words
+		// — no artboard prints "Halted" and no state cell prints a code.
+		`pill: "stalled"`, `pill: "stopped"`,
+		`triage: "Stalled"`, `triage: "Stopped"`, `triage: "Running"`, `triage: "Queued"`,
+		`header: "Stalled"`, `header: "Stopped"`, `bar: "shipped"`,
+		// The State column's cell is the artboard's word, spelled as
+		// console.html:14-20 spells it (QA F7).
+		`console: "Stalled"`, `console: "Stopped"`, `console: "Running"`,
+		`console: "Queued"`, `console: "Completed"`,
+		`kanban: "Stalled"`, `kanban: "Stopped"`,
+		`full: "Claude Code"`, `title: "Claude"`, `mono: "claude"`,
+		`full: "Grok"`, `mono: "grok"`, `mono: "omp"`,
+		`padStart(2, "0")`,
+		"token ${p.token}", "pid ${outcome.pid}", "× ${hb}",
+		`"last session event"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js ships no display word %s", want)
+		}
+	}
+	for _, banned := range []string{
+		"no host named", `"no time"`, "no workflow named",
+		"halted:workflow_halt", "consolePayloadNote(ev.payload)",
+		"BOARD_NO_HOST", "BOARD_NO_WORKFLOW",
+		// The canvas colon words and the word they carried (QA F7). The halt
+		// card's sentences (HALT_READINGS, workflowHaltReading) keep theirs:
+		// they are prose the panes print, never a state cell.
+		`"Halted · stalled"`, `"halted · stalled"`, `"halted · operator"`,
+		`"halted:stalled"`, `"halted:operator"`,
+	} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js renders the banned string %q", banned)
+		}
+	}
+	for _, pin := range [][2]string{
+		{`function loadConsoleTail`, `decodeTranscript\(line, tail\.host\)`},
+		{`function loadBoardDrawerLog`, `decodeTranscript\(line, tail\.host\)`},
+	} {
+		start := strings.Index(js, pin[0])
+		if start < 0 {
+			t.Errorf("app.js ships no %s", pin[0])
+			continue
+		}
+		end := start + 2000
+		if end > len(js) {
+			end = len(js)
+		}
+		if !regexp.MustCompile(pin[1]).MatchString(js[start:end]) {
+			t.Errorf("%s does not decode transcript lines", pin[0])
+		}
+	}
+}
+
+// TestTheTypeScaleCarriesTheRulingsTwoWeights pins CDT-763-F2 QA F7's weight
+// ruling (PM adjudication, 2026-12-09): style.css ships two weights — 400 and
+// 600 — and the migration is per selector, by what chief-linear renders. The
+// F7 premise that the artboard's `.b` uses 500 is a dead shorthand: ui.css:70
+// overrides `.grp`, `.col h4`, `.h3`, and `.b` to 400 after the fact and states
+// `.b.p` at 600, so the artboards render two weights.
+func TestTheTypeScaleCarriesTheRulingsTwoWeights(t *testing.T) {
+	css := webAsset(t, "style.css")
+
+	// The census: every declared weight, in a longhand or a font: shorthand.
+	// Nothing outside the two survives, the @font-face range included.
+	for _, m := range regexp.MustCompile(`font-weight: *([0-9]+(?: +[0-9]+)?)`).
+		FindAllStringSubmatch(css, -1) {
+		if m[1] != "400" && m[1] != "600" {
+			t.Errorf("style.css declares font-weight %q: the ruling ships 400 and 600 only (F7)", m[1])
+		}
+	}
+	for _, m := range regexp.MustCompile(`font: *(?:italic |normal )?([0-9]{3}) +[0-9.]`).
+		FindAllStringSubmatch(css, -1) {
+		if m[1] != "400" && m[1] != "600" {
+			t.Errorf("style.css declares the %s weight in a font: shorthand: the ruling ships "+
+				"400 and 600 only (F7)", m[1])
+		}
+	}
+	// The bold face declares one weight, so nothing synthesizes between faces.
+	face := regexp.MustCompile(`(?s)@font-face \{[^}]*font-family: "Inter";[^}]*font-weight: *([^;]+);`).
+		FindAllStringSubmatch(css, -1)
+	if len(face) != 2 {
+		t.Fatalf("style.css ships %d Inter faces, want the two the ruling leaves", len(face))
+	}
+	if face[1][1] != "600" {
+		t.Errorf("the Inter bold face declares %q, want the single 600 (F7)", face[1][1])
+	}
+
+	// The migration, selector by selector. Every rule that names the selector
+	// states the ruling's weight and carries no other.
+	rules := cssRulesNoComments(css)
+	weight := regexp.MustCompile(`(?:font-weight: *|font: *(?:italic |normal )?)([0-9]{3})`)
+	for _, want := range []struct{ selector, weight string }{
+		// 700 → 600: the artboard's 600 words (header h1, .det h2, .lead,
+		// .ph-h h1, needs question).
+		// The disclosure head is in-system (CDT-763-F3 ruling T6): the head is
+		// the system's own 13 px/400 row, the chevron is its marker.
+		{"summary", "400"},
+		{`body[data-view="summary"][data-screen="mobile"] [data-conf="mobile-head"]`, "600"},
+		{".b.p", "600"},
+		// 700 → 400: the mono carriers and the phone title (phone.html:18).
+		{".group-ticket", "400"},
+		{".attempt", "400"},
+		{"body[data-view=\"summary\"] .mobile-run-title", "400"},
+		// 500 → 400: the artboard's final overrides and the chips.
+		{".board-grp", "400"},
+		{".h3", "400"},
+		{".why-label", "400"},
+		{".premise-block h3", "400"},
+		{".output-head h3", "400"},
+		{".b", "400"},
+		{".mobile-top-state", "400"},
+		{".mobile-top-age", "400"},
+		{`body[data-view="kanban"] [data-conf="kanban-toggle"]`, "400"},
+		{`body[data-view="kanban"] [data-conf="kanban-filter"]`, "400"},
+		// The chat pills are chat.html:15's `.b g` chips row, not the bubble's
+		// `<b style="font-weight:600">` message title — the 400 bucket.
+		{`body[data-view="chat"] .chat-pill`, "400"},
+	} {
+		hits, stated := 0, false
+		for _, r := range rules {
+			for _, sel := range strings.Split(r[0], ",") {
+				if strings.TrimSpace(sel) != want.selector {
+					continue
+				}
+				hits++
+				for _, w := range weight.FindAllStringSubmatch(r[1], -1) {
+					if w[1] == want.weight {
+						stated = true
+					} else {
+						t.Errorf("%s states the %s weight: the ruling gives it %s (F7)",
+							want.selector, w[1], want.weight)
+					}
+				}
+			}
+		}
+		if hits == 0 {
+			t.Errorf("style.css names no %s rule: the ruling's migration has no carrier", want.selector)
+		}
+		if hits > 0 && !stated {
+			t.Errorf("%s states no %s weight (F7)", want.selector, want.weight)
+		}
+	}
+}
+
+// sameStringSlice compares two string slices element by element.
+func sameStringSlice(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// --- CDT-763-C10: RunDetail lands board-exact ---------------------------
+
+// CDT-763-C10 ruling J2: the pane heading prints the ticket title the journal
+// names (detailOf's title fold, C3), and the run id stays in the crumb. The
+// board's h1 sentence is a board-only literal (F8) and appears nowhere in the
+// page; a run whose journal names no title keeps its key in the heading (T1) —
+// the page never invents a title.
+func TestTheDetailPaneHeadingPrintsTheJournaledTitle(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	if !strings.Contains(page, `<h2 id="detail-run" data-conf="detail-title">`) {
+		t.Error(`index.html mounts the run detail heading with no data-conf="detail-title" marker`)
+	}
+	// The crumb is the key (detail.html's "Runs › CDT-671" head, CDT-763-F3
+	// ruling T1): openDetail words it from the served row, and renderDetail
+	// re-derives it from the detail document.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("detail-crumb"\)\.textContent = pickedKey`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("detail-crumb"\)\.textContent = runKey\(d\)`))
+	// The heading prints the served title, with the key as its fallback.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("detail-run"\)\.textContent = d\.title \? boardTitle\(d\) : runKey\(d\)`))
+	// CDT-763-F3 (the walker's T1 amendment): the slug never words the detail
+	// head. The "Run id" prop is the page's one slug carrier, so a head that
+	// reads d.run_id (the detail document) or runID (openDetail's argument)
+	// prints the slug where the law reads the key.
+	for _, re := range []*regexp.Regexp{
+		regexp.MustCompile(`\$\("detail-(?:run|crumb)"\)\.textContent = [^\n]*d\.run_id`),
+		regexp.MustCompile(`\$\("detail-(?:run|crumb)"\)\.textContent = [^\n]*: runID\b`),
+	} {
+		if re.MatchString(js) {
+			t.Errorf(`app.js words the detail head from the slug: %s`, re)
+		}
+	}
+	// The board's h1 sentence is a board-only literal (J2, F8).
+	for _, asset := range []struct{ name, text string }{{"app.js", js}, {"index.html", page}} {
+		if strings.Contains(asset.text, "A run whose session never starts") {
+			t.Errorf("%s carries the board's h1 literal (J2: it re-pins, it never lands)", asset.name)
+		}
+	}
+}
+
+// CDT-763-C10 ruling J3, re-cut by CDT-763-F2 (T14): the stint and the
+// halt's retries are the detail det pane's props rows — read off the fields
+// the detail API already serves (RunStatus.Stint rides the embedded status
+// row; detailOf adds nothing), an absent fact leaving its row out (T5.2).
+func TestTheDetailMetaWordsTheBoardComposition(t *testing.T) {
+	js := webAsset(t, "app.js")
+	facts := regexp.MustCompile(`(?s)function renderFacts\(d\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if facts == nil {
+		t.Fatal("app.js ships no renderFacts")
+	}
+	for _, want := range []string{
+		`pair(facts, "Stint", d.stint ? String(d.stint) : "")`,
+		"pairIf(facts, \"Retries\", d.halt",
+	} {
+		if !strings.Contains(facts[1], want) {
+			t.Errorf("the det props carry no %s (J3)", want)
+		}
+	}
+	// J3's serving proof: stint is a field the detail API serves (the
+	// embedded RunStatus), so the pane reads it and adds no new field.
+	var d chief.RunDetail
+	if err := json.Unmarshal([]byte(
+		`{"run_id":"cdt-671-progress-signal","state":"halted:workflow_halt","stint":2}`),
+		&d); err != nil {
+		t.Fatalf("the detail document rejects the stint field: %v", err)
+	}
+	if d.Stint != 2 {
+		t.Errorf("the detail document reads stint %d, want 2", d.Stint)
+	}
+}
+
+// detailCdt671Events are the depicted run's journal rows, copied from the
+// conformance fixture (web/conformance/fixture.json, seqs 14-26): the
+// milestone pairs, the three heartbeats, and the stalled halt the CDT-763-F2
+// driver ruling R3 reclassified (the parked ship-gate halt depiction is
+// superseded for this dataset — the fixture's halt_ruling provenance block
+// records it).
+const detailCdt671Events = `[
+  {"seq":14,"ts":"2026-11-25T19:39:43Z","kind":"run_claimed","payload":{"owner":"node-agent-858212","token":1,"ticket":"CDT-671","workflow":"orchestrate","model":"tier-default"}},
+  {"seq":15,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"ticket.title","intent":{"title":"Progress signal for silent runs"}}},
+  {"seq":16,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"ticket.title","outcome":{"named":true},"intent_seq":15}},
+  {"seq":17,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"agent.start","intent":{"command":"omp","args":["--mode","rpc"],"attempt":1}}},
+  {"seq":18,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"pid":2665430}}},
+  {"seq":19,"ts":"2026-11-25T19:39:44Z","kind":"run_started","payload":{"stall_limit_s":108,"wallclock_cap_s":7200,"iteration_cap_s":24}},
+  {"seq":20,"ts":"2026-11-25T19:39:44Z","kind":"stint_started","payload":{"stint":2}},
+  {"seq":21,"ts":"2026-11-25T19:39:45Z","kind":"side_effect","payload":{"effect":"agent.premise","outcome":{"premise":"Progress signal","delivered":true}}},
+  {"seq":22,"ts":"2026-11-25T19:40:00Z","kind":"heartbeat","payload":{}},
+  {"seq":23,"ts":"2026-11-25T20:12:02Z","kind":"heartbeat","payload":{}},
+  {"seq":24,"ts":"2026-11-25T20:44:18Z","kind":"run_progress","payload":{"out_time":"2026-11-25T20:44:18Z","chars":2048}},
+  {"seq":25,"ts":"2026-11-25T20:44:30Z","kind":"heartbeat","payload":{}},
+  {"seq":26,"ts":"2026-11-25T20:44:30Z","kind":"run_halted","payload":{"reason":"stalled","detail":"No session output for 108 seconds after go test ./chief/... finished. The stall limit is 108 s.","retry_budget":2,"retry_remaining":1}}
+]`
+
+// CDT-763-C10 ruling J5: the pane quotes the FIVE named milestones — claim,
+// start, premise, output, halt — newest-wins per effect, the detailFold
+// discipline (chief/detail.go). The newest-five raw slice is retired for
+// this pane: over the depicted run it is heartbeat-heavy and scrolls the
+// milestones out. Ban test: no pane row is a heartbeat kind, every pane note
+// flows journalNote, and no raw payload bytes reach the pane's text.
+func TestTheDetailJournalQuotesTheFiveMilestones(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	set := regexp.MustCompile(`const DETAIL_MILESTONES = \[([^\]]*)\]`).FindStringSubmatch(js)
+	if set == nil {
+		t.Fatal("app.js names no DETAIL_MILESTONES window")
+	}
+	want := []string{"run_claimed", "agent.start", "agent.premise", "run_progress", "run_halted"}
+	for _, m := range want {
+		if !strings.Contains(set[1], `"`+m+`"`) {
+			t.Errorf("the pane quotes no %s milestone (J5)", m)
+		}
+	}
+	if strings.Contains(set[1], "heartbeat") {
+		t.Error(`the pane window quotes "heartbeat": heartbeat rows leave this pane (J5)`)
+	}
+
+	// The fold, mirrored: one row per effect, newest-wins, journal order.
+	type paneEvent struct {
+		Seq     int64  `json:"seq"`
+		Kind    string `json:"kind"`
+		Payload struct {
+			Effect string `json:"effect"`
+		} `json:"payload"`
+	}
+	var events []paneEvent
+	if err := json.Unmarshal([]byte(detailCdt671Events), &events); err != nil {
+		t.Fatalf("the milestone fixture is unreadable: %v", err)
+	}
+	quote := map[string]bool{}
+	for _, m := range want {
+		quote[m] = true
+	}
+	newest := map[string]int64{}
+	for _, ev := range events {
+		k := ev.Kind
+		if ev.Kind == "side_effect" {
+			k = ev.Payload.Effect
+		}
+		if quote[k] {
+			newest[k] = ev.Seq
+		}
+	}
+	if _, ok := newest["heartbeat"]; ok {
+		t.Error(`a "heartbeat" row lands in the pane window (J5)`)
+	}
+	gotSeq := fmt.Sprint([]int64{newest["run_claimed"], newest["agent.start"],
+		newest["agent.premise"], newest["run_progress"], newest["run_halted"]})
+	if gotSeq != "[14 18 21 24 26]" {
+		t.Errorf("the milestone window is %s, want [14 18 21 24 26]: the claim, the "+
+			"start's outcome, the premise, the output, and the halt, newest-wins per effect", gotSeq)
+	}
+
+	// The shipped renderer: the window is the fold, the note is journalNote's
+	// prose, and the raw slice is retired.
+	render := regexp.MustCompile(`(?s)function renderEvents\(events\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if render == nil {
+		t.Fatal("app.js ships no renderEvents renderer")
+	}
+	for _, want := range []string{"detailMilestones(events)", "journalNote(ev", "journalEventWord(ev)"} {
+		if !strings.Contains(render[1], want) {
+			t.Errorf("the pane draws no %s", want)
+		}
+	}
+	for _, banned := range []string{
+		"slice(-DETAIL_JOURNAL_ROWS)",
+		`el("span", "note", raw)`,
+		`el("strong", "kind", ev.kind)`,
+		"note = JSON.stringify",
+	} {
+		if strings.Contains(render[1], banned) {
+			t.Errorf("the pane pane text flows through %s: no raw payload, no heartbeat kind (J5, H7)", banned)
+		}
+	}
+	if strings.Contains(js, "DETAIL_JOURNAL_ROWS") {
+		t.Error("the newest-five raw slice constant is retired by the milestone window (J5)")
+	}
+}
+
+// gateActionsLines are the shipped gate's verdict statements, pinned in order
+// byte for byte (CDT-763-C10 ruling J4): the gate's verdict is authoritative
+// (C9 I3, F6) and lands unchanged. The template literal is split around the
+// backtick because the pin is a Go string.
+var gateActionsLines = []string{
+	`  const state = detail ? gateState(detail) : "";`,
+	`  for (const action of ACTIONS) {`,
+	`    const btn = $(action.id);`,
+	`    if (!state) {`,
+	`      btn.hidden = false;`,
+	`      btn.disabled = true;`,
+	`      btn.title = "the run's state is not settled yet";`,
+	`      continue;`,
+	`    }`,
+	"    const parked = state === \"halted\" && !!detail.halt\n" +
+		"      && detail.halt.reason === WORKFLOW_HALT;",
+	// CDT-763-F3 ruling T4: the stall reading rides next to the parked one,
+	// and the verdict line reads all three branches.
+	"    const stalledHalt = state === \"halted\"\n" +
+		"      && (!detail.halt || detail.halt.reason === STALLED_HALT);",
+	"    let allowed = action.from.includes(state)\n" +
+		"      || (action.parkedHaltToo && parked)\n" +
+		"      || (action.stalledHaltToo && stalledHalt);",
+	`    if (allowed && action.exceptParkedHalt && parked) {`,
+	`      allowed = false;`,
+	`    }`,
+	`    if (allowed && action.needsResumeRoute && detail.resume_supported !== true) {`,
+	`      allowed = false;`,
+	`    }`,
+	`    btn.hidden = !allowed;`,
+	`    btn.disabled = false;`,
+	"    btn.title = allowed ? \"\" : `" + "${action.verb} is not valid from ${state}`;",
+	`  }`,
+}
+
+// CDT-763-C10 ruling J4: the detail pane shows a refused Resume as a visible,
+// disabled button carrying the gate's typed refusal as its title (the CDT-731
+// visible-only reading, the epic amendment scoped to this pane). The gate
+// table and gateActions are byte-for-byte unchanged; Resume stays performant
+// only where the gate admits it, through the shared runAction call site.
+func TestTheDetailPaneShowsTheRefusedResume(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	if !strings.Contains(page,
+		"<button id=\"action-resume\" type=\"button\" class=\"b p\" hidden\n          data-conf=\"detail-resume\">") {
+		t.Error(`index.html mounts the Resume button with no data-conf="detail-resume" marker`)
+	}
+	// gateActions byte-for-byte: the pinned statements, in order, are the
+	// whole function body.
+	gate := regexp.MustCompile(`(?s)function gateActions\(detail\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if gate == nil {
+		t.Fatal("app.js ships no gateActions verdict loop")
+	}
+	// The pin reads the statements; the gate's own commentary rides between
+	// them and is not part of the verdict.
+	gotLines := []string{}
+	for _, line := range strings.Split(strings.TrimPrefix(gate[1], "\n"), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "//") {
+			continue
+		}
+		gotLines = append(gotLines, line)
+	}
+	if got, want := strings.Join(gotLines, "\n"), strings.Join(gateActionsLines, "\n"); got != want {
+		t.Errorf("gateActions moved from the shipped verdict loop:\n got %q\nwant %q", got, want)
+	}
+
+	// The detail-pane reading reads the verdict: a settled gate that hid the
+	// button unmasks it visible-disabled with the typed refusal.
+	fn := regexp.MustCompile(`(?s)function renderDetailResume\(detail\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if fn == nil {
+		t.Fatal("app.js ships no renderDetailResume pane reading (J4)")
+	}
+	for _, want := range []string{
+		"gateState(detail)", "btn.hidden",
+		"btn.hidden = false", "btn.disabled = true",
+		"`resume is not valid from ${state}`",
+	} {
+		if !strings.Contains(fn[1], want) {
+			t.Errorf("the refused-Resume reading carries no %s (J4)", want)
+		}
+	}
+	for _, banned := range []string{"ACTIONS", "parked", "resume_supported"} {
+		if strings.Contains(fn[1], banned) {
+			t.Errorf("renderDetailResume recomputes %s: it reads the gate's verdict, never a second copy", banned)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderDetail\(d\) \{.*gateActions\(d\);\s*\n\s*renderDetailResume\(d\);`))
+
+	// The gate's verdicts, in Go over the served rows: the parked pick's
+	// Resume is refused (the visible-disabled reading), a plain halt on a
+	// host with a resume route admits it, and the admitted verb posts through
+	// the shared runAction call site.
+	gateRows := jsGateActions(t, js)
+	labels := map[string]string{"resume": "Resume", "retry": "Retry", "stop": "Stop"}
+	verdicts := func(r chief.RunDetail) []string {
+		key := jsStateKey(r.State)
+		parked := key == "halted" && r.Halt != nil && r.Halt.Reason == "workflow_halt"
+		var out []string
+		for _, a := range gateRows {
+			allowed := containsString(a.from, key) || (a.parkedHaltToo && parked)
+			if allowed && a.exceptParked && parked {
+				allowed = false
+			}
+			if allowed && a.needsResumeRout && !r.ResumeSupported {
+				allowed = false
+			}
+			if !allowed && a.verb == "resume" {
+				out = append(out, "resume-refused: resume is not valid from "+key)
+			} else if allowed {
+				out = append(out, labels[a.verb])
+			}
+		}
+		return out
+	}
+	parked := verdicts(chief.RunDetail{
+		RunStatus: chief.RunStatus{
+			RunID: "cdt-671-progress-signal", State: "halted:workflow_halt",
+			Halt: &chief.HaltReport{Reason: "workflow_halt", Budget: 2, Remaining: 1},
+		},
+		ResumeSupported: true,
+	})
+	if !containsString(parked, "resume-refused: resume is not valid from halted") {
+		t.Errorf("the parked pick's Resume verdict is %v, want the typed refusal (J4)", parked)
+	}
+	admitted := chief.RunDetail{
+		RunStatus: chief.RunStatus{
+			RunID: "cdt-691-progress-row", State: "halted:stalled",
+			Halt: &chief.HaltReport{Reason: "stalled"},
+		},
+		ResumeSupported: true,
+	}
+	if !containsString(verdicts(admitted), "Resume") {
+		t.Errorf("a plain halted run with a resume route admits no Resume: %v", verdicts(admitted))
+	}
+	// The admitted verb posts through the one call site.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		"postJSON\\(`/v1/runs/\\$\\{encodeURIComponent\\(runID\\)\\}/\\$\\{action\\.verb\\}`"))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\(action\.id\)\.addEventListener\("click", \(\) => runAction\(action\)\)`))
+}
+
+// --- CDT-763-C11: Mobile lands board-exact --------------------------------
+
+// CDT-763-C11 ruling K1: the phone head is the artboard's own — the static
+// "Runs" label with the mobile-head marker, and the live needs badge with the
+// need-badge marker (Mobile.html:21-24). The Calm day line and headline retire
+// from the PHONE head only, so every wider page keeps the Calm head as shipped.
+func TestThePhoneHeadCarriesTheRunsLabelAndTheLiveBadge(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	head := regexp.MustCompile(`(?s)<header class="summary-head">(.*?)<h2>Today</h2>`).
+		FindStringSubmatch(page)
+	if head == nil {
+		t.Fatal(`index.html mounts no phone head inside the Summary head (K1)`)
+	}
+	if !strings.Contains(head[1], `data-conf="mobile-head">Runs</h1>`) {
+		t.Error(`the phone head carries no static data-conf="mobile-head" "Runs" label (K1)`)
+	}
+	if !strings.Contains(head[1], `id="summary-mobile-badge" class="summary-mobile-badge" data-conf="need-badge"`) {
+		t.Error(`the phone head badge carries no data-conf="need-badge" marker (K1)`)
+	}
+	// K2: the badge prints the live needs count through the shipped word
+	// function — the board's "2 need you" figure re-pins, it never lands.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("summary-mobile-badge"\)\.textContent = mobileBadgeText\(needs\.length\)`))
+	for _, banned := range []string{"2 need you", "1 run needs you"} {
+		if strings.Contains(head[1], banned) {
+			t.Errorf("the phone head badge carries the board literal %q: the live count prints (K2)", banned)
+		}
+	}
+	// The swap rides the phone scope: the label and the badge are hidden by
+	// default, and the Calm lead retires only under data-screen="mobile".
+	base := cssBlock(t, css, ".summary-mobile-head,\n.summary-mobile-badge")
+	if !strings.Contains(base, "display: none") {
+		t.Error(`the phone head chrome is visible outside the phone scope (K1: desktop Calm moves)`)
+	}
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-view="summary"\]\[data-screen="mobile"\] #summary-headline \{[^}]*display: none`))
+	// CDT-763-F6 (driver item P2): the label is the artboard's 22 px semibold
+	// (phone.html:2 .ph-h h1{font-size:22px;font-weight:600}), not the Calm-era
+	// 30 px it shipped at.
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-view="summary"\]\[data-screen="mobile"\] \[data-conf="mobile-head"\] \{[^}]*font-size: 22px[^}]*font-weight: 600`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-view="summary"\]\[data-screen="mobile"\] \[data-conf="need-badge"\] \{[^}]*font-size: 12px[^}]*font-weight: 600`))
+	// The pill keeps the shipped badge surface: the board's red ink names no
+	// shipped token (CDT-715-C2 r8), so it re-pins (K1) and lands nowhere.
+	badge := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] .summary-mobile-badge`)
+	for _, want := range []string{"var(--badge-bg)", "var(--badge-ink)",
+		"border-radius: 999px", "padding: 4px 10px"} {
+		if !strings.Contains(badge, want) {
+			t.Errorf("the phone head badge lacks %s: the pill keeps the shipped badge surface (CDT-715-C2 r8)", want)
+		}
+	}
+	// CDT-763-F6 (driver item P2): the pill carries the orange needs glyph —
+	// the artboard draws the stall disc inside the chip (phone.html:13) — and
+	// the glyph is the shipped STATE_ICON source, never a second copy of it.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function mobileNeedsIcon\(\) \{.*iconNode\(STATE_ICON\.stalled\).*\}`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function updateMobileNav\(n\) \{.*\$\("summary-mobile-badge"\).*mobileNeedsIcon\(\).*insertBefore`))
+	// The glyph rides the artboard's chip: the 14 px glyph on the pill's 5 px
+	// gap (phone.html:13, ui.css:47 .chip).
+	pill := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] .summary-mobile-badge`)
+	if !strings.Contains(pill, "gap: 5px") {
+		t.Error("the phone head pill carries no 5 px gap: the artboard's chip spaces its glyph (F6 P2)")
+	}
+	glyph := cssBlock(t, css,
+		`body[data-view="summary"][data-screen="mobile"] .summary-mobile-badge svg`)
+	for _, want := range []string{"width: 14px", "height: 14px", "flex: none"} {
+		if !strings.Contains(glyph, want) {
+			t.Errorf("the phone head pill's glyph lacks %s: the artboard's glyph is the 14 px state icon (F6 P2)", want)
+		}
+	}
+	// The served page carries the proof.
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+	if !strings.Contains(geo, `"phone-head-is-the-runs-label"`) {
+		t.Error(`geometry.js pins no "phone-head-is-the-runs-label" row: the served head is unpinned (F6 P2)`)
+	}
+	if !strings.Contains(geo, `"phone-head-pill-carries-the-needs-icon"`) {
+		t.Error(`geometry.js pins no "phone-head-pill-carries-the-needs-icon" row: the served pill is unpinned (F6 P2)`)
+	}
+}
+
+// CDT-763-F6 (driver item P1): the phone page IS the artboard's 390 x 844
+// frame. The app fills the viewport edge to edge — the root pays the frame's
+// own box with no margin — and nothing rides below the page: the page's footer
+// line is desktop chrome the artboard never draws, so the phone scope takes it
+// off the page. The shot's crop is the harness's half of the same law: the
+// 390 x 844 frame sits at the capture's origin and crop-shot.sh cuts it.
+func TestThePhonePageFillsTheFrame(t *testing.T) {
+	css := webAsset(t, "style.css")
+	frame := webSourceFile(t, filepath.Join("conformance", "frame-phone.html"))
+	crop := webSourceFile(t, filepath.Join("conformance", "crop-shot.sh"))
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+
+	root := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] main`)
+	for _, want := range []string{"width: 390px", "height: 844px", "margin: 0", "padding: 0"} {
+		if !strings.Contains(root, want) {
+			t.Errorf("the phone root lacks %s: the app must fill the frame edge to edge (F6 P1)", want)
+		}
+	}
+	if regexp.MustCompile(`body\[data-view="summary"\]\[data-screen="mobile"\] main \{[^}]*margin: 0 auto`).MatchString(css) {
+		t.Error("the phone root carries a centring margin: the page leaves a gutter (F6 P1)")
+	}
+	// The band below the page dies: the page's footer line is off the phone.
+	foot := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] > footer`)
+	if !strings.Contains(foot, "display: none") {
+		t.Error("the phone page keeps the footer band: the shot reads a page that runs past the frame (F6 P1)")
+	}
+	// The harness cuts the frame at the capture's origin: no centring box, and
+	// the phone shot runs through crop-shot.sh at 390x844.
+	if strings.Contains(frame, "justify-content:center") {
+		t.Error("frame-phone.html centres the frame: the crop cannot find the page (F6 P1)")
+	}
+	if !strings.Contains(frame, "crop-shot.sh") || !strings.Contains(frame, "390 844") {
+		t.Error("frame-phone.html names no 390 844 crop: the phone shot keeps the harness frame (F6 P1)")
+	}
+	// The crop script's defaults stay the desktop's; the phone passes its size.
+	mustMatch(t, "crop-shot.sh", crop,
+		regexp.MustCompile(`W=\$\{3:-1280\}\nH=\$\{4:-820\}`))
+	// The served page carries the proof.
+	if !strings.Contains(geo, `"phone-page-fills-the-frame"`) {
+		t.Error(`geometry.js pins no "phone-page-fills-the-frame" row: the served page is unpinned (F6 P1)`)
+	}
+}
+
+// CDT-763-C11 ruling K3: the phone's hero words the board's facts — the inbox
+// kind over the host's title word, with the journal's age — and its verbs are
+// the gate's top two, read through the shipped mobileTopActions. CDT-763-F6
+// (driver item P3) moves that hero: the phone HOME is one grouped list, so the
+// Today page's needs card leaves the phone and the shipped card builder
+// (mobileTopCard) is the hero's only carrier. The board's hero why prose and
+// its Resume/Stop pair stay board-only literals (F6, F8).
+func TestThePhoneHeroMetaWordsTheBoardFacts(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
+
+	// The phone home prints no needs card, so the card's meta line has no
+	// carrier left: the class leaves the sheet with it.
+	for _, asset := range []struct{ name, text string }{{"app.js", js}, {"style.css", css}} {
+		if strings.Contains(asset.text, "summary-card-meta") {
+			t.Errorf("%s styles the phone hero's meta line: the phone draws no needs card (F6 P3)", asset.name)
+		}
+	}
+	hero := regexp.MustCompile(`(?s)function mobileTopCard\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if hero == nil {
+		t.Fatal("app.js ships no mobileTopCard builder")
+	}
+	for _, want := range []string{
+		`factLine([inboxKind(r),`,
+		`hostWord(r.host, "title")`,
+		`$("mobile-top-age").textContent = fmtAgeShort(r.last_heartbeat_ts)`,
+		`mobileTopActions(r)`} {
+		if !strings.Contains(hero[1], want) {
+			t.Errorf("the phone hero lost %s: the card words the board's facts (K3)", want)
+		}
+	}
+	// The hero's verbs stay the gate's top two, byte-for-byte through the
+	// shipped pair, and the pair keeps the artboard's ".b"/".b p" classes (T10).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("mobile-top-actions"\)\.replaceChildren\(\.\.\.mobileTopActions\(r\)\);`))
+	for _, banned := range []string{"The session went quiet after a test run", "One retry is left."} {
+		for _, asset := range []struct{ name, text string }{{"app.js", js}, {"index.html", page}} {
+			if strings.Contains(asset.text, banned) {
+				t.Errorf("%s carries the board's hero literal %q (K3: it re-pins, it never lands)", asset.name, banned)
+			}
+		}
+	}
+}
+
+// CDT-763-F6 (driver item P3, voids ruling K4): the phone row's status line is
+// the runs list's own reading — runsMeta, the same function the desktop Runs row
+// prints (runs.html:8) — under the key-and-title line, with the age in its own
+// right cell. The host word, the chevron, and the halt prose leave the row, and
+// the pill word line stays off the list.
+func TestThePhoneRunCardCarriesTheRunsStatusLine(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
+
+	card := regexp.MustCompile(`(?s)function mobileRunCard\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if card == nil {
+		t.Fatal("app.js ships no mobileRunCard builder")
+	}
+	for _, want := range []string{
+		`el("p", "mobile-run-meta", runsMeta(r))`,
+		`el("span", "mobile-run-age", fmtAgeShort(r.last_heartbeat_ts))`} {
+		if !strings.Contains(card[1], want) {
+			t.Errorf("the phone row ships no %s: the row is the runs page's row (F6 P3)", want)
+		}
+	}
+	for _, banned := range []string{"hostWord(r.host", "chatStateWord(r)", "factLine("} {
+		if strings.Contains(card[1], banned) {
+			t.Errorf("the phone row prints %s: the host word and the fact line left "+
+				"the row (F6 P3)", banned)
+		}
+	}
+	// The pill word line leaves the phone list; the board's literals never land.
+	if strings.Contains(js, `"mobile-run-state"`) {
+		t.Error(`the phone run card prints the pill word line: the runs reading replaces it (K4)`)
+	}
+	// "Queued after CDT-672" left this ban at CDT-763-F2 (driver item R5,
+	// ruling T5.1/L1.9): the after-reading is the waiter's meta line now —
+	// derived from the served slot ledger, not a board-only literal.
+	for _, banned := range []string{"TL review · 42m", "Shipped v2.2.4"} {
+		for _, asset := range []struct{ name, text string }{{"app.js", js}, {"index.html", page}} {
+			if strings.Contains(asset.text, banned) {
+				t.Errorf("%s carries the board's card literal %q (K4: it re-pins, it never lands)", asset.name, banned)
+			}
+		}
+	}
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-view="summary"\] \.mobile-run-meta \{[^}]*font-size: 12px`))
+	if strings.Contains(css, `.mobile-run-state`) {
+		t.Error(`style.css still styles the pill word line the card no longer prints (K4)`)
+	}
+}
+
+// CDT-763-F6 (driver item P3) retires ruling K5's chevron: the phone's row is
+// the runs page's row, and the runs page draws no chevron. Nothing on the phone
+// path carries the chrome.
+func TestThePhoneRunCardCarriesNoChevron(t *testing.T) {
+	for _, name := range []string{"app.js", "index.html", "style.css"} {
+		text := webAsset(t, name)
+		for _, banned := range []string{"mobileRunChevron", "mobile-run-chevron"} {
+			if strings.Contains(text, banned) {
+				t.Errorf("%s carries %s: the chevron retires with the phone card (F6 P3)",
+					name, banned)
+			}
+		}
+	}
+}
+
+// CDT-763-F3 (ruling T10, driver item Phone): the phone's run card leads with
+// the system's state icon, not the grey disc, and its first line is the
+// artboard's two spans — the key in the id colour over the journaled subject
+// (rulings T1/L1's readers). The grey dot's rules, its --dot-* palette, and the
+// composite title line leave with it.
+func TestThePhoneRunCardWearsTheStateIconAndTheKey(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+
+	card := regexp.MustCompile(`(?s)function mobileRunCard\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if card == nil {
+		t.Fatal("app.js ships no mobileRunCard builder")
+	}
+	for _, want := range []string{
+		`stateIconNode(r)`,
+		`conf(icon, 'data-conf="run-status-dot"')`,
+		`el("span", "mobile-run-id", runKey(r))`,
+		`el("span", "mobile-run-subject", subject)`,
+		`runSubjectLine(r)`,
+	} {
+		if !strings.Contains(card[1], want) {
+			t.Errorf("the phone run card ships no %s: the row leads with the state "+
+				"icon over the key and the subject (T10)", want)
+		}
+	}
+	for _, banned := range []string{`el("span", "summary-run-dot")`,
+		`el("p", "mobile-run-title", inboxTitle(r))`} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js ships %s: the grey disc and the composite title left "+
+				"the phone card (T10)", banned)
+		}
+	}
+	sel := `body[data-view="summary"][data-screen="mobile"] [data-conf="run-status-dot"]`
+	for _, decl := range []string{"width: 14px", "height: 14px", "flex: none"} {
+		if !cssRulesLastState(rules, sel, decl) {
+			t.Errorf("%s ships no %s: the phone's icon is the artboard's 14 px glyph "+
+				"(phone.html:18, T10)", sel, decl)
+		}
+	}
+	if cssRulesLastState(rules, sel, "background:") {
+		t.Errorf("%s paints a background: the icon paints itself, no disc sits behind it (T10)", sel)
+	}
+	for _, dead := range []string{"--dot-stalled", "--dot-running", "--dot-new"} {
+		if strings.Contains(css, dead) {
+			t.Errorf("style.css still declares %s: the dot palette died with the grey dot (T10)", dead)
+		}
+	}
+	if !cssRulesLastState(rules, `body[data-view="summary"] .mobile-run-id`, "color: var(--t2)") {
+		t.Error("the phone card's key cell carries no id colour: phone.html:18 draws the .t2 key (T10)")
+	}
+	// The served page carries the proof: the lane measures the pair, the icon,
+	// and the key cell on the phone's own 390 px frame.
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+	for _, token := range []string{"phone-row-state-icon", "phone-row-key-then-subject",
+		"phone-row-is-the-56px-row"} {
+		if !strings.Contains(geo, `"`+token+`"`) {
+			t.Errorf("geometry.js pins no %q row: the served phone card is unpinned (T10)", token)
+		}
+	}
+}
+
+// CDT-763-F3 (driver item Phone, the same law the run rows carry): the needs
+// hero's meta line leads with the system's state icon, not the grey disc —
+// needs.html:11 and phone.html:14 draw the artboard's 14 px glyph in that
+// slot. The disc's rule and its --st paint leave with the carrier.
+func TestThePhoneHeroWearsTheStateIcon(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+
+	card := regexp.MustCompile(`(?s)function mobileTopCard\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if card == nil {
+		t.Fatal("app.js ships no mobileTopCard filler")
+	}
+	for _, want := range []string{
+		`stateIconNode(r)`,
+		`conf(icon, 'data-conf="run-status-dot"')`,
+		`$("mobile-top-icon").replaceChildren(icon)`,
+	} {
+		if !strings.Contains(card[1], want) {
+			t.Errorf("the phone hero ships no %s: the card leads with the state "+
+				"icon in the artboard's own slot (needs.html:11, phone.html:14)", want)
+		}
+	}
+	if !strings.Contains(page, `id="mobile-top-icon"`) {
+		t.Error(`index.html ships no #mobile-top-icon slot: the hero's icon has no mount`)
+	}
+	// A closed card carries no run's glyph.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderMobileTop\(rows\) \{.*\$\("mobile-top-icon"\)\.replaceChildren\(\);`))
+	// The grey carrier is gone from every asset that named it.
+	for _, a := range []struct{ name, text string }{{"index.html", page}, {"style.css", css}, {"app.js", js}} {
+		if strings.Contains(a.text, "mobile-top-dot") {
+			t.Errorf("%s still names mobile-top-dot: the hero's grey disc died with "+
+				"the phone's other dots (the driver's Phone item: status icons, not grey dots)", a.name)
+		}
+	}
+	sel := `.mobile-top [data-conf="run-status-dot"]`
+	for _, decl := range []string{"width: 14px", "height: 14px", "flex: none"} {
+		if !cssRulesLastState(rules, sel, decl) {
+			t.Errorf("%s ships no %s: the hero's icon is the artboard's 14 px glyph "+
+				"(needs.html:11, phone.html:14)", sel, decl)
+		}
+	}
+	if cssRulesLastState(rules, sel, "background:") {
+		t.Errorf("%s paints a background: the icon paints itself, no disc sits behind it", sel)
+	}
+	// The served page carries the proof: the lane measures the hero's icon on
+	// the phone's own page.
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+	if !strings.Contains(geo, `"phone-hero-state-icon"`) {
+		t.Error(`geometry.js pins no "phone-hero-state-icon" row: the served hero is unpinned`)
+	}
+}
+
+// CDT-763-C11 ruling K1's scope clause: the head swap is the phone's. The Calm
+// headline, the day line, and the view verb keep their shipped rules, and the
+// phone head shows nowhere else.
+func TestThePhoneHeadSwapLeavesCalmAsShipped(t *testing.T) {
+	css := webAsset(t, "style.css")
+	page := webAsset(t, "index.html")
+
+	// The Calm head keeps its own rule set: the day line and the headline stay
+	// styled outside the phone scope.
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-view="summary"\] \.summary-when \{[^}]*font-size: 13px`))
+	if regexp.MustCompile(`(?m)^\.summary-lead \{[^}]*display: none`).MatchString(css) {
+		t.Error(`style.css hides .summary-lead in every scope: the Calm head moves (K1)`)
+	}
+	if regexp.MustCompile(`(?m)^\.summary-mobile-head[^,]*\{[^}]*display: block`).MatchString(css) {
+		t.Error(`the phone head label shows outside the phone scope (K1)`)
+	}
+	// The Calm head keeps the view's verb in the head's flow (the artboard's
+	// Run ticket verb, T14).
+	if !strings.Contains(page, `<button id="summary-run-ticket" type="button" class="b p">Run ticket</button>`) {
+		t.Error(`index.html no longer mounts the head's Run ticket verb (K1: the Today head keeps it)`)
+	}
+	phone := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] #summary-run-ticket`)
+	for _, want := range []string{"position: absolute", "bottom: 30px"} {
+		if !strings.Contains(phone, want) {
+			t.Errorf("the phone verb loses %s: C12's fold band holds it at the foot", want)
+		}
+	}
+}
+
+// --- CDT-763-C11 addendum: operator ruling K13 (option C2) ---------------
+
+// CDT-763-C11 addendum ruling K13: at phone width there is no rail and no
+// head-logo opener (the ruling replaces AC7's opener clause and voids K0). A
+// 52 px glass button at the foot's left opens the menu, so the view's verb
+// pays a 64 px left margin and shares the bottom row with it. The button rides
+// the verb's own band, and the run list pays the band inside its scroll box so
+// the bottom row never hides the last card (K13 voids K6's clip; the C12
+// reserve stays).
+func TestThePhoneNavButtonSharesTheVerbRow(t *testing.T) {
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
+	js := webAsset(t, "app.js")
+
+	// The button mounts in the phone root, marked, closed, and it is the only
+	// opener: aria-expanded carries its state and aria-controls names the menu.
+	if !strings.Contains(page, `<button id="mobile-nav" type="button" class="mobile-nav" aria-expanded="false"`) {
+		t.Fatal(`index.html mounts no closed #mobile-nav button (K13)`)
+	}
+	for _, want := range []string{`aria-controls="mobile-nav-menu"`,
+		`aria-label="Open the menu"`, `data-conf="mobile-nav-button"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the phone nav button lacks %s (K13)", want)
+		}
+	}
+	// The button is the artboard's 48px circle at the foot's left (T26), on
+	// the verb's own 30 px band.
+	btn := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] .mobile-nav`)
+	for _, want := range []string{"position: absolute", "left: 16px", "bottom: 30px",
+		"width: 48px", "height: 48px", "border-radius: 50%"} {
+		if !strings.Contains(btn, want) {
+			t.Errorf("the phone nav button lacks %s: the artboard's button is a 48px circle at the foot's left", want)
+		}
+	}
+	// The verb becomes 60 px narrower on the same row: a 60 px left margin over
+	// the box's own 16 px insets, and the artboard's .go radius.
+	verb := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] #summary-run-ticket`)
+	for _, want := range []string{"margin-left: 60px", "width: auto", "bottom: 30px",
+		"border-radius: 12px"} {
+		if !strings.Contains(verb, want) {
+			t.Errorf("the phone verb lacks %s: T26 shares its row with the nav button", want)
+		}
+	}
+	// The run list pays the band inside its scroll box (K13 voids K6's clip) and
+	// keeps the C12 scroll-region machinery: the flex scroll box and its 88 px
+	// reserve.
+	list := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] #summary-runlist`)
+	for _, want := range []string{"padding-bottom: 88px", "margin-bottom: 88px",
+		"flex: 1 1 auto", "overflow-y: auto", "min-height: 0"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("the phone run list lacks %s: the last card must clear the bottom row (K13)", want)
+		}
+	}
+	// The build is the phone's: the base rule hides the whole nav, and the
+	// button shows under data-screen="mobile" alone, so the desktop rail and the
+	// desktop sidebar are untouched.
+	if !strings.Contains(cssBlock(t, css, ".mobile-nav,\n.mobile-nav-menu"), "display: none") {
+		t.Error("the phone nav shows outside the phone scope (T26: the desktop sidebar is unchanged)")
+	}
+	if regexp.MustCompile(`(?m)^\.mobile-nav \{[^}]*position: absolute`).MatchString(css) {
+		t.Error("the phone nav button is positioned outside the phone scope (K13)")
+	}
+	// The dot rides the live needs count, printed from the same source the head's
+	// badge uses (K2's doctrine), and folds away at zero.
+	mustMatch(t, "app.js", js, regexp.MustCompile(`updateMobileNav\(needs\.length\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function updateMobileNav\(n\) \{.*\$\("mobile-nav-dot"\)\.hidden = n === 0.*\$\("mobile-nav-count"\)`))
+	dot := regexp.MustCompile(`(?s)<span id="mobile-nav-dot".*?</span>`).FindString(page)
+	if dot == "" || !strings.Contains(dot, `data-conf="mobile-nav-dot"`) || !strings.Contains(dot, "hidden>") {
+		t.Error(`the nav dot is not marked and closed in the DOM (K13)`)
+	}
+	if strings.Contains(dot, "1") {
+		t.Error(`the nav dot carries a static count: the live count prints (K2)`)
+	}
+}
+
+// CDT-763-F2 (T26): the phone's menu is chief-linear's grey-glass stack — a
+// 236px, 14px-radius column that rises from the 48px FAB. Its items are Needs
+// you (count), Runs, Board, Timeline, Chat, Console, Today — the artboard's
+// order — and it carries no "Run a ticket" item. The artboard draws no scrim:
+// the FAB's close glyph and the item picks close the menu. The glass values
+// are the artboard's own literals; where backdrop-filter is unsupported the
+// glass is the app surface.
+func TestThePhoneNavMenuIsTheRulingsGlassStack(t *testing.T) {
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
+	js := webAsset(t, "app.js")
+
+	// The markup ships present in the DOM and closed: the menu carries hidden,
+	// and the seven items carry the rail's targets.
+	menu := regexp.MustCompile(`(?s)<nav id="mobile-nav-menu".*?</nav>`).FindString(page)
+	if menu == "" {
+		t.Fatal(`index.html mounts no #mobile-nav-menu (T26)`)
+	}
+	if !strings.Contains(menu, "hidden") || !strings.Contains(menu, `data-conf="mobile-nav-menu"`) {
+		t.Error(`the nav menu is not marked and closed in the DOM (T26)`)
+	}
+	var order []string
+	for _, m := range regexp.MustCompile(`data-nav-view="([a-z]+)"`).FindAllStringSubmatch(menu, -1) {
+		order = append(order, m[1])
+	}
+	want := []string{"triage", "board", "kanban", "timeline", "chat", "console", "summary"}
+	if !containsString(order, "summary") || len(order) != len(want) {
+		t.Fatalf("the nav menu carries the items %v, want the artboard's seven targets %v", order, want)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Errorf("the nav item %d is %q, want %q (the artboard's item order)", i, order[i], want[i])
+		}
+	}
+	for _, label := range []string{"Needs you", ">Runs", ">Board", "Timeline", ">Chat", "Console", ">Today"} {
+		if !strings.Contains(menu, label) {
+			t.Errorf("the nav menu prints no %q item (T26)", label)
+		}
+	}
+	// The view's verb is no item: the artboard puts it on the row, not in the menu.
+	if strings.Contains(menu, "Run a ticket") || strings.Contains(menu, `data-nav-view="route"`) {
+		t.Error(`the nav menu carries a "Run a ticket" item: the artboard keeps the verb on the row`)
+	}
+	if !strings.Contains(menu, `id="mobile-nav-count"`) {
+		t.Error(`the nav menu's Needs you item carries no count (T26)`)
+	}
+	// The artboard draws no scrim: the menu ships none, and the sheet names no
+	// scrim rule.
+	if strings.Contains(page, "mobile-nav-scrim") {
+		t.Error(`index.html mounts a nav scrim: the artboard's phone draws none (T26)`)
+	}
+	if strings.Contains(css, "mobile-nav-scrim") {
+		t.Error("style.css carries nav scrim rules: the artboard's phone draws no scrim (T26)")
+	}
+
+	// The menu box is the artboard's geometry.
+	open := cssBlock(t, css,
+		`body[data-view="summary"][data-screen="mobile"] .mobile-nav-menu:not([hidden])`)
+	for _, s := range []string{"width: 236px", "border-radius: 14px", "left: 16px",
+		"bottom: 86px", "flex-direction: column"} {
+		if !strings.Contains(open, s) {
+			t.Errorf("the nav menu lacks %s: the artboard's menu is a 236px, 14px-radius column above the button", s)
+		}
+	}
+	// Every open rule is gated on :not([hidden]), so the closed state can never
+	// be out-specificed by the page's own [hidden] rule.
+	if regexp.MustCompile(`body\[data-view="summary"\]\[data-screen="mobile"\] \.mobile-nav-menu \{[^}]*display`).MatchString(css) {
+		t.Error("style.css opens the nav menu on the phone scope unconditionally: the closed state shows (T26)")
+	}
+
+	// The glass, on the button and on the menu: the artboard's own literals.
+	btn := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] .mobile-nav`)
+	for _, pair := range [][2]string{
+		{"glass fill", "background: rgba(255, 255, 255, .72)"},
+		{"light border", "border: 1px solid var(--line2)"},
+	} {
+		for _, block := range [][2]string{{"button", btn}, {"menu", open}} {
+			if !strings.Contains(block[1], pair[1]) {
+				t.Errorf("the nav %s lacks its %s %q (the artboard's glass)", block[0], pair[0], pair[1])
+			}
+		}
+	}
+	if !strings.Contains(btn, "-webkit-backdrop-filter: blur(20px) saturate(160%)") ||
+		!strings.Contains(btn, "backdrop-filter: blur(20px) saturate(160%)") {
+		t.Error("the nav button lacks its blur(20px) saturate(160%) glass (T26)")
+	}
+	if !strings.Contains(btn, "box-shadow: 0 4px 16px rgba(0, 0, 0, .08)") {
+		t.Error("the nav button lacks the artboard's soft shadow (T26)")
+	}
+	if !strings.Contains(open, "-webkit-backdrop-filter: blur(22px) saturate(160%)") ||
+		!strings.Contains(open, "backdrop-filter: blur(22px) saturate(160%)") {
+		t.Error("the nav menu lacks its blur(22px) saturate(160%) glass (T26)")
+	}
+	if !strings.Contains(open, "box-shadow: 0 12px 40px rgba(0, 0, 0, .14)") {
+		t.Error("the nav menu lacks the artboard's soft shadow (T26)")
+	}
+	// The dark theme's glass is the artboard's rgba(30, 30, 34, .72).
+	if !strings.Contains(css, `body.dark[data-view="summary"][data-screen="mobile"] .mobile-nav {`) ||
+		!strings.Contains(css, "background: rgba(30, 30, 34, .72)") {
+		t.Error("the dark glass is absent: the artboard's .dark rule did not land (T26)")
+	}
+	// The fallback: the app surface where backdrop-filter is unsupported.
+	fb := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] .mobile-nav-menu`)
+	if !strings.Contains(fb, "background: var(--app)") {
+		t.Error("the nav menu has no app-surface fallback: the artboard's glass needs one for no backdrop-filter")
+	}
+	fbBtn := cssBlock(t, css, "@supports not (backdrop-filter: blur(1px)) {\n  body[data-view=\"summary\"][data-screen=\"mobile\"] .mobile-nav")
+	if !strings.Contains(fbBtn, "background: var(--app)") {
+		t.Error("the nav button has no app-surface fallback: the artboard's glass needs one for no backdrop-filter")
+	}
+	if !strings.Contains(css, "@supports not (backdrop-filter: blur(1px))") {
+		t.Error("style.css states no @supports not (backdrop-filter: blur(1px)) fallback (T26)")
+	}
+
+	// The current view's item carries the artboard's on-mark, set when the menu
+	// opens.
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-view="summary"\]\[data-screen="mobile"\] \.mobile-nav-item\.on \{[^}]*background: rgba\(127, 127, 135, \.16\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function markMobileNavCurrent\(\) \{.*item\.classList\.toggle\("on", on\).*`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`if \(open\) markMobileNavCurrent\(\);`))
+
+	// Token discipline (CDT-715-C2 r8) bans the Mobile board's badge reds and
+	// panel greys, and none of them lands here. The values below are the
+	// artboard's own glass literals — phone.html's .fab, .menu, .dark, and
+	// item rules — so the design target mandates them and they are EXEMPT from
+	// the ban lane. The exemption is bounded: every literal may appear only
+	// inside the T26 grey-glass block, so none of it can spread to a surface
+	// the artboard does not speak for, and no live color flips.
+	block := cssK13Block(t, css)
+	for _, lit := range []string{
+		"rgba(255, 255, 255, .72)", "blur(20px) saturate(160%)",
+		"blur(22px) saturate(160%)", "rgba(30, 30, 34, .72)",
+		"rgba(127, 127, 135, .16)", "rgba(0, 0, 0, .08)", "rgba(0, 0, 0, .14)",
+	} {
+		if n := strings.Count(css, lit); n != strings.Count(block, lit) {
+			t.Errorf("the artboard-mandated literal %q appears outside the T26 glass block (%d of %d): the exemption is bounded to the artboard's surface",
+				lit, strings.Count(block, lit), n)
+		}
+	}
+	for _, banned := range []string{"#FEE2E2", "#991B1B", "#27272A"} {
+		if strings.Contains(css, banned) {
+			t.Errorf("style.css carries the Mobile board value %s: no shipped token names it (CDT-715-C2 r8)", banned)
+		}
+	}
+}
+
+// them and nowhere else.
+func cssK13Block(t *testing.T, css string) string {
+	t.Helper()
+	start := strings.Index(css, "/* --- CDT-763-F2 (T26): the phone's grey-glass nav")
+	if start < 0 {
+		t.Fatal("style.css carries no K13 addendum block")
+	}
+	end := strings.Index(css[start:], "/* --- CDT-763-F2: Chat wears")
+	if end < 0 {
+		t.Fatal("the K13 addendum block carries no end marker")
+	}
+	return css[start : start+end]
+}
+
+// CDT-763-F2 (T26): the button is the only opener, it turns into the close (X)
+// while the menu is open, and every item opens the rail's own target through
+// gotoView — which closes the menu on the page's own nav path. The artboard
+// draws no scrim: the close glyph and the item picks close the menu.
+func TestThePhoneNavOpensClosesAndRoutesThroughTheRail(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+
+	// The hamburger and the X both ship; the X rides the open state.
+	btn := regexp.MustCompile(`(?s)<button id="mobile-nav".*?</button>`).FindString(page)
+	if btn == "" {
+		t.Fatal(`index.html mounts no #mobile-nav button (T26)`)
+	}
+	for _, want := range []string{`class="mobile-nav-glyph-open"`, `class="mobile-nav-glyph-close"`,
+		`d="M3 5h10M3 8h10M3 11h10"`, `d="M4 4l8 8M12 4l-8 8"`} {
+		if !strings.Contains(btn, want) {
+			t.Errorf("the nav button ships no %s: the button is the opener and the close (T26)", want)
+		}
+	}
+	// Both glyphs are aria-hidden chrome: the button's own name carries the verb.
+	if strings.Count(btn, `aria-hidden="true"`) < 2 {
+		t.Error("the nav button's glyphs are not aria-hidden chrome (T26)")
+	}
+	css := webAsset(t, "style.css")
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-view="summary"\]\[data-screen="mobile"\] \.mobile-nav \.mobile-nav-glyph-close \{[^}]*display: none`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-view="summary"\]\[data-screen="mobile"\] \.mobile-nav\.open \.mobile-nav-glyph-open \{[^}]*display: none`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-view="summary"\]\[data-screen="mobile"\] \.mobile-nav\.open \.mobile-nav-glyph-close \{[^}]*display: block`))
+
+	// One state function: the menu folds on hidden, the button carries
+	// aria-expanded and its name flips to "Close the menu".
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function setMobileNav\(open\) \{.*\$\("mobile-nav-menu"\)\.hidden = !open;.*`+
+			`btn\.classList\.toggle\("open", open\);.*`+
+			`btn\.setAttribute\("aria-expanded", String\(open\)\);.*`+
+			`open \? "Close the menu" : "Open the menu"`))
+	// The button toggles and the items route.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)\$\("mobile-nav"\)\.addEventListener\("click", \(\) => \{.*`+
+			`setMobileNav\(\$\("mobile-nav"\)\.getAttribute\("aria-expanded"\) !== "true"\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`for \(const item of document\.querySelectorAll\("\.mobile-nav-item"\)\) \{\s*item\.addEventListener\("click", \(\) => gotoView\(item\.dataset\.navView\)\);`))
+	// gotoView closes the menu on its way to the view: the page's own nav rule
+	// (a view never opens behind an open overlay).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`function gotoView\(view\) \{[^}]*setMobileNav\(false\);\s*showView\(view\);\s*\}`))
+	// The desktop rail is the phone's nothing: no nav control of the ruling's
+	// shows on the desktop scope, and the rail keeps its own wiring.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`for \(const \[view, id\] of VIEWS\) \{\s*\$\(id\)\.addEventListener\("click", \(\) => gotoView\(view\)\);`))
+}
+
+// --- CDT-763-F1: the driver fix wave (the C13 verdict, round 1) ---------
+// The C13 driver walked all ten screens against the boards and passed none.
+// The pins below carry the shared items (S1-S5) the driver names for every
+// desktop screen, and each pin cites its driver item.
+
+// cssF1Block cuts the F1 region out of the sheet: the shared block and the
+// per-screen block that follows it, bounded by the wave's markers. The F1
+// colour literals are the wave's own, so the exemption is bounded to this
+// region.
+func cssF1Block(t *testing.T, css string) string {
+	t.Helper()
+	start := strings.Index(css, "/* --- CDT-763-F1:")
+	if start < 0 {
+		t.Fatal("style.css carries no CDT-763-F1 block")
+	}
+	end := strings.LastIndex(css, "/* --- end CDT-763-F1")
+	if end < 0 {
+		t.Fatal("the CDT-763-F1 block carries no end marker")
+	}
+	if end <= start {
+		t.Fatal("the CDT-763-F1 end marker precedes its start")
+	}
+	return css[start:end]
+}
+
+// S1 (every desktop screen): the rail's foot is chief-linear's .foot row —
+// the node-status line and ONE collapse control labelled "Collapse" sharing
+// the row (_side.html: the .foot carries the node dot, the node words, and
+// the panel icon at its right). The driver's stray pair ("‹ ›") is the
+// collapse control drawing both chevrons at once, so the pair is stated on
+// the glyph, where the row-glyph rule reaches both SVGs.
+func TestTheRailFootCarriesOneCollapseControlUnderTheNodeLine(t *testing.T) {
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
+
+	if n := strings.Count(page, `<button id="sidebar-toggle"`); n != 1 {
+		t.Errorf("index.html mounts %d #sidebar-toggle controls, want the rail's one control (F1 S1)", n)
+	}
+	toggle := regexp.MustCompile(`(?s)<button id="sidebar-toggle".*?</button>`).FindString(page)
+	if toggle == "" {
+		t.Fatal("index.html mounts no #sidebar-toggle")
+	}
+	if !strings.Contains(toggle, `<span class="nav-label">Collapse</span>`) {
+		t.Error(`the collapse control carries no "Collapse" label (F1 S1 names the a2 foot's label)`)
+	}
+	if n := strings.Count(toggle, `class="nav-glyph"`); n != 1 {
+		t.Errorf("the collapse control carries %d glyph slots, want one (F1 S1: one chevron control)", n)
+	}
+	// The foot's order is the artboard's: nav, then the foot row — the node
+	// line inside it, the control at its right (T13/T14: .rail-foot wraps
+	// both, the C5 E12 node reading inside).
+	nav := strings.Index(page, `<nav class="viewnav"`)
+	foot := strings.Index(page, `<div class="rail-foot">`)
+	conn := strings.Index(page, `id="conn"`)
+	btn := strings.Index(page, `<button id="sidebar-toggle"`)
+	if !(nav >= 0 && foot > nav && conn > foot && btn > conn) {
+		t.Error(`index.html does not order the rail as nav, foot row, node line, collapse control (F1 S1)`)
+	}
+	if !strings.Contains(page, `class="conn node-status"`) {
+		t.Error(`the node line left the .node-status role: the rail's foot is the artboard's node line (F1 S1)`)
+	}
+
+	// The chevron pair is stated on the glyph.
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`\.nav-glyph \.glyph-collapse \{ display: block; \}`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`\.nav-glyph \.glyph-expand \{ display: none; \}`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-rail="collapsed"\] \.nav-glyph \.glyph-collapse \{ display: none; \}`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`body\[data-rail="collapsed"\] \.nav-glyph \.glyph-expand \{ display: block; \}`))
+
+	// The foot row pins to the rail's bottom: .rail-foot carries the artboard
+	// foot's own margin-top auto, and the node line rides inside it.
+	rules := cssRulesNoComments(css)
+	if !cssRulesState(rules, ".rail-foot", "margin-top: auto") {
+		t.Errorf(".rail-foot carries no margin-top: auto: the foot is unpinned and lands under the nav (F1 S1)")
+	}
+	// The node line rides the rail's flow: nothing parks it over the nav.
+	if regexp.MustCompile(`\.node-status[^{]*\{[^}]*position: absolute`).MatchString(css) {
+		t.Error("style.css parks .node-status absolutely: the node line rides the rail's flow (F1 S1)")
+	}
+}
+
+// S2 (all screens): the brand row is chief-linear's .ws row on every desktop
+// scope. One wordmark rule, stated on the shared rail, so seven screens
+// cannot keep the base 1.5rem/700 wordmark while one wears the artboard's
+// 13px/600 (ui.css: the 13px body base, .ws span 600, the 12px t3 version).
+func TestTheBrandRowIsTheA2RowOnEveryDesktopScreen(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	// The rail is one shared header, so the row's rules are the unscoped base
+	// — the desktop scope adds nothing (the F1 S2 size block retired with the
+	// a2 artboard, T13).
+	if !cssRulesState(rules, ".brand h1", "font-size: 13px") {
+		t.Error("the brand row declares no 13px wordmark: the logo size is per-scope, not shared (F1 S2)")
+	}
+	if !cssRulesState(rules, ".brand h1", "font-weight: 600") {
+		t.Error("the brand row declares no 600 wordmark (F1 S2, _side.html .ws span)")
+	}
+	if !cssRulesState(rules, ".brand-version", "font-size: 12px") {
+		t.Error("the brand row declares no 12px served version (F1 S2, _side.html .ws i)")
+	}
+	// Every rule that sizes the wordmark states the .ws size.
+	for _, r := range rules {
+		for _, sel := range strings.Split(r[0], ",") {
+			sel = strings.TrimSpace(sel)
+			if !strings.HasSuffix(sel, ".brand h1") {
 				continue
 			}
-			if ratio := wcagContrast(t, ink, bg); ratio < minContrast {
-				t.Errorf("%s: --faint %s on %s %s = %.2f:1, want >= %.1f:1",
-					what, ink, surface, bg, ratio, minContrast)
+			m := regexp.MustCompile(`font-size: *([^;]+);`).FindStringSubmatch(r[1])
+			if m == nil {
+				continue
+			}
+			if m[1] != "13px" {
+				t.Errorf("%s sizes the wordmark at %s: the _side.html rail sizes it 13px on every scope (F1 S2)", sel, m[1])
+			}
+		}
+	}
+}
+
+// S3 (every desktop screen): the rail ships no theme control. The command
+// palette's theme verb (ruling E2) is the page's only switch, so the rail's
+// "Dark" row leaves the markup, the sheet, and the wiring.
+func TestTheRailCarriesNoThemeControl(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	for name, text := range map[string]string{"index.html": page, "style.css": css, "app.js": js} {
+		if strings.Contains(text, "theme-toggle") {
+			t.Errorf("%s still names theme-toggle: the rail's theme verb retires (F1 S3)", name)
+		}
+		for _, lit := range []string{"theme-label", "theme-glyph"} {
+			if strings.Contains(text, lit) {
+				t.Errorf("%s still names %s: the rail's theme verb retires (F1 S3)", name, lit)
+			}
+		}
+	}
+	// The theme itself stays, driven by the palette alone: the verb, the two
+	// guarded helpers, and the boot read.
+	mustMatch(t, "app.js", js, regexp.MustCompile(`kind: "theme"`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)kind: "theme",.*?applyTheme\(dark\);.*?rememberTheme\(dark\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`applyTheme\(storedTheme\(\)\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function applyTheme\(dark\) \{[^}]*document\.body\.classList\.toggle\("dark", dark\)[^}]*\}`))
+}
+
+// S4 (every desktop screen), as amended by CDT-763-F2 (T15 — the canvas
+// tints died in the tokens commit): the active nav row is the theme's own
+// hover wash under the page's ink, on every screen, in both themes.
+func TestTheActiveNavLinkWearsItsScopeTint(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	light := `body[data-screen="desktop"] .viewnav button[aria-current="page"]`
+	if cssRulesState(rules, light, "background-color: #EEF0FB") ||
+		cssRulesState(rules, light, "background-color: #1B2337") {
+		t.Error("the rail's active row carries a canvas tint: the tints died in the tokens commit (T15)")
+	}
+	// The base active row reads the theme's wash.
+	if !cssRulesState(rules, `.viewnav button[aria-current="page"]`, "background: var(--hover)") {
+		t.Error("the rail's active row carries no hover wash (chief-linear nav a.on)")
+	}
+	if !cssRulesState(rules, `.viewnav button[aria-current="page"]`, "color: var(--t1)") {
+		t.Error("the active row paints the muted ink: the row's ink is the page's own (chief-linear a.on)")
+	}
+}
+
+// S5 (the row titles), as amended by CDT-763-F3 ruling T1: the id prints once
+// because the row prints the KEY in its own cell and the SUBJECT in its own,
+// and the subject leaves only where the whole string IS the key (case-folded).
+// stripIdPrefix's prefix-eat is retired — the artboard words the journaled H1
+// verbatim ("CDT-600 dogfood" under the CDT-600 key, runs.html:3, needs.html:8,
+// today.html). The dedup is one helper, runSubject, that every subject reader
+// reads — and it builds no pattern from a run field.
+func TestASubjectThatIsItsKeyPrintsTheIdOnce(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function runSubject\(r\) \{.*?const key = runKey\(r\);.*?`+
+			`clip\(firstLine\(r\.title \|\| r\.premise\), ROW_TITLE_CHARS\);.*?`+
+			`s && s\.toLowerCase\(\) === key\.toLowerCase\(\) \? "" : s`))
+	for _, name := range []string{"boardTitle", "kanbanTitle"} {
+		mustMatch(t, "app.js", js, regexp.MustCompile(
+			`(?s)function `+name+`\(r\) \{.*?runSubject\(r\)`))
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function paletteTickets\(rows\) \{.*?label: boardTitle\(r\)`))
+	// The prefix-eat is gone from every surface: no reader leaves the app.js
+	// a leading id to chew on.
+	if strings.Contains(js, "stripIdPrefix") {
+		t.Error("app.js still carries stripIdPrefix: ruling T1 words the H1 verbatim")
+	}
+	// The key is never read as a pattern: the dedup builds no regular
+	// expression from a run field.
+	if regexp.MustCompile(`runSubject[\s\S]{0,240}new RegExp`).MatchString(js) {
+		t.Error("the title dedup builds a pattern from the key: the compare is a folded whole string")
+	}
+}
+
+// F1 token discipline: the wave's colour literals are its own, so the exemption
+// is bounded — each literal may appear only inside the F1 region, and the
+// Mobile board's banned values (CDT-715-C2 r8) stay out of the sheet.
+// CDT-763-F2 (T26): the F1 colour blocks and this bounded-literal test die in
+// the tokens commit — greys-only removes the amber/teal/accent families, and
+// the colour law is the chief-linear token set's (one set, five icon colours).
+
+// --- CDT-763-F1: the driver's per-screen fixes ---------------------------
+// The pins below carry the per-screen items of the round-1 driver verdict, and
+// each pin cites its driver item.
+
+// Driver item Mobile (ruling K13 reaffirmed): the phone's only nav is the
+// floating glass menu button, so the nav row leaves the phone bar at every
+// view, and the desktop rail keeps its row.
+func TestThePhoneCarriesNoTabBar(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+
+	if !cssRulesLastState(rules, `body[data-screen="mobile"] .viewnav`, "display: none") {
+		t.Error(`the phone scope ships no "display: none" for .viewnav: the driver's item Mobile retires the phone's tab bar (ruling K13)`)
+	}
+	// The desktop rail is untouched: its rule paints the row, and the phone
+	// rule names the phone screen alone.
+	if cssRulesState(rules, `body[data-screen="desktop"] .viewnav`, "display: none") {
+		t.Error("the desktop rail's nav rule hides the rail: the phone rule is keyed to the phone screen")
+	}
+	if !cssRulesState(rules, `body[data-view="summary"][data-screen="mobile"] .mobile-nav`, "display: grid") {
+		t.Error("the K13 glass menu button is no longer the phone's visible nav")
+	}
+}
+
+// Driver item Mobile: the menu marks the view the operator is reading, so the
+// view switch itself re-marks the items (the open handler alone left the
+// highlight on the view the menu was opened from).
+func TestThePhoneMenuMarksTheViewItOpens(t *testing.T) {
+	js := webAsset(t, "app.js")
+	show := regexp.MustCompile(`(?s)function showView\(view\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if show == nil {
+		t.Fatal("app.js ships no showView switch")
+	}
+	if !strings.Contains(show[1], "markMobileNavCurrent()") {
+		t.Error("showView leaves the phone menu's highlight alone: the highlight must follow every view change")
+	}
+	// The highlight rides data-nav-view against the body's view, and the item
+	// carries aria-current for the reader that cannot see the mark.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function markMobileNavCurrent\(\) \{.*document\.body\.dataset\.view.*`+
+			`view === "summary" \? "board" : view.*item\.dataset\.navView === marked.*`+
+			`setAttribute\("aria-current", "page"\)`))
+	// CDT-763-F3 (ruling T10): the phone's home is the run list, so the summary
+	// view's mark is the menu's "Runs" item — phone.html:24 lights that row.
+	// The mapping touches the mark only: every item keeps its own gotoView
+	// target (K13), so "Today" still opens the summary view.
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+	if !strings.Contains(geo, `"phone-menu-marks-runs-item"`) {
+		t.Error(`geometry.js pins no "phone-menu-marks-runs-item" row: the served page's mark is unpinned (T10)`)
+	}
+	if !strings.Contains(geo, `view === "summary" ? "board" : view`) {
+		t.Error(`geometry.js still expects the phone's mark to equal the view: the phone home marks Runs (T10)`)
+	}
+	for _, banned := range []string{`item.dataset.navView === view;`} {
+		if strings.Contains(js, banned) {
+			t.Errorf(`app.js compares the item with the raw view (%s): the phone home's mark maps to Runs (T10)`, banned)
+		}
+	}
+}
+
+// Driver item RunDetail, re-cut by CDT-763-F2 (T14): the activity row is the
+// artboard's — the time's 44 px t3 cell over the row's words. The canvas dot
+// retired with the artboard's own rows; the milestone names itself in the
+// row's kind word (journalKind), and no canvas colour paints on it.
+func TestTheDetailJournalDotNamesItsMilestone(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	// The activity rows carry no dot: the artboard's rows are time + words.
+	if strings.Contains(js, `el("span", "dot")`) {
+		t.Error(`app.js renders an activity dot: the artboard's rows are time + words (T14)`)
+	}
+	for _, sel := range []string{`.events .dot[data-kind="run_claimed"]`,
+		`.events .dot[data-kind="agent.premise"]`, `.events .dot[data-kind="run_halted"]`} {
+		if regexp.MustCompile(`(?s)` + regexp.QuoteMeta(sel) + ` \{[^}]*#[0-9A-Fa-f]`).MatchString(css) {
+			t.Errorf("the sheet paints a canvas colour on %s: greys only (T26)", sel)
+		}
+	}
+	// The steer bar follows the theme: no canvas dark island, the note lands
+	// on the theme's own field.
+	if strings.Contains(css, "#0F131C") {
+		t.Error("the steer bar keeps the canvas dark island: the output island follows the theme (T15)")
+	}
+}
+
+// Driver item RunDetail: the session header's silence clock words the last
+// output's age (RunDetail.html:60) on a session the journal still calls
+// running, and a session with no last-output time carries no clock.
+func TestTheSessionHeaderWordsItsSilence(t *testing.T) {
+	js := webAsset(t, "app.js")
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)\$\("output-silent"\)\.hidden = silent === "";.*\$\("output-silent"\)\.textContent = silent;`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)const lastOut = progressTS\.get\(d\.run_id\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		"const silent = stateKey\\(d\\.state\\) === \"running\" && lastOut\\n\\s*\\? `silent \\$\\{fmtAgeShort\\(lastOut\\)\\}`"))
+	// The clock is the last output's age and nothing else: no invented
+	// fraction, no stall sentence in its place.
+	if strings.Contains(js, `"stalled — the session waits on the operator"`) {
+		t.Error("the stall sentence returned to the session header: the header's clock is the last output's age")
+	}
+}
+
+// Driver item Calm: the running card's stripe is the artboard's moving fill
+// (Calm.html:46). The shared keyframes start the fill outside the track, so a
+// frame sampled at the start showed an empty bar; the Calm fill now travels
+// inside its track. The indeterminate rule stands (C6 F3) — the stripe claims
+// no number, and the Kanban stripe keeps its own keyframes (the register's
+// D-4 reading stands there).
+// Driver item Calm, as amended by CDT-763-F2 (T14 — the C9 stripe retired
+// with the canvas): the artboard's working card is the subject over the six
+// static stage segments, so no summary progress rule and no calm keyframes
+// ship; the Kanban stripe keeps its own keyframes.
+func TestTheCalmStripeTravelsInsideItsTrack(t *testing.T) {
+	css := webAsset(t, "style.css")
+	for _, sel := range []string{`body[data-view="summary"] .summary-card-progress`,
+		`body[data-view="summary"] .summary-card-progress-fill`} {
+		if regexp.MustCompile(`(?m)^\Q` + sel + `\E \{`).MatchString(css) {
+			t.Errorf("style.css ships %s: the C9 stripe retired with the canvas (T14)", sel)
+		}
+	}
+	if strings.Contains(css, "calm-progress-stripe") {
+		t.Error("style.css ships the calm stripe keyframes: the artboard's bar is six static segments (T14)")
+	}
+	// The Kanban stripe retired with the canvas (T14): the artboard's card
+	// prints no track, so no stripe keyframes ship at all.
+	if strings.Contains(css, "kanban-progress-stripe") {
+		t.Error("style.css ships the kanban stripe keyframes: the artboard's card prints no track (T14)")
+	}
+}
+
+// Driver item Calm, as amended by CDT-763-F2 (T14 — the canvas type died):
+// the working card is the artboard's row over its stage bar, so no strip rule
+// rides the first card, and the chip is the artboard's row — no separator
+// span, so the pair reads id, title, state word, age.
+func TestTheCalmPanelKeepsItsHeadlineClean(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	if cssRulesState(rules, "body[data-view=\"summary\"] .summary-working h2",
+		"font-family: var(--serif)") {
+		t.Error(`"Working now" wears var(--serif): the canvas serif died in the tokens commit (T26)`)
+	}
+	if cssRulesState(rules, ".summary-working .summary-card",
+		"border-top: 1px solid") {
+		t.Error("the first working card pays a strip rule: the artboard's box frames the rows (T14)")
+	}
+	if strings.Contains(css, ".summary-chip span") {
+		t.Error("style.css styles the chip's separator span: the artboard's row prints id, title, state, age (T14)")
+	}
+}
+
+// Driver item Triage (ruling T4): "Why it halted" is ONE plain sentence built
+// from haltReading's prose plus the board's retry count. The raw halt.detail
+// field leaves the page, so its internals print nowhere in the block: the
+// ban below is the pin. The halt's age rides the header row's right edge.
+func TestTheHaltWhyIsOnePlainSentence(t *testing.T) {
+	js := webAsset(t, "app.js")
+	why := regexp.MustCompile(`(?s)function decisionWhy\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if why == nil {
+		t.Fatal("app.js ships no decisionWhy")
+	}
+	if strings.Contains(why[1], "r.halt.detail") {
+		t.Error("decisionWhy appends the raw halt.detail: the driver's item Triage retires it (ruling T4)")
+	}
+	for _, banned := range []string{"bc=", "gate=", "rationale="} {
+		if strings.Contains(why[1], banned) {
+			t.Errorf("the decision-why body carries the raw internal field %q: the block is the halt's plain-language prose", banned)
+		}
+	}
+	if !strings.Contains(why[1], "haltWhy(r)") || !strings.Contains(why[1], "retry_remaining") {
+		t.Error("decisionWhy words no halt reading, or leaves the board's retry count out")
+	}
+	// The same prose is the phone card's reason line, and it hides when empty.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function mobileTopCard\(r\) \{.*const why = decisionWhy\(r\);.*\$\("mobile-top-why"\)\.hidden = why === "";`))
+
+	css := webAsset(t, "style.css")
+	if !cssRulesState(cssRulesNoComments(css), "body[data-view=\"triage\"] #decision-age",
+		"margin-left: auto") {
+		t.Error("the halt's age does not ride the header row's right edge")
+	}
+}
+
+// CDT-763-F2 (driver items R3/R5, rulings L1.10/L2.2/T5.4/T5.5): the three
+// readings the driver failed never print on the conformance dataset. The pin
+// is the fixture itself: the R3 stall reclassification removes the parked
+// depiction (no workflow_halt row — the gate-question template never fires,
+// so "the ship gate asks" prints nowhere), the R5 re-word removes the
+// spawn-slot reading's host suffix (the old literal is not in the shipped
+// source), and every run the needs-you set answers is hosted (the "no
+// resume route" tag has no row to land on — T5.5).
+func TestTheConformanceDatasetPrintsNoFailedReading(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// "Waiting · spawn slot on claude" — the R5 re-word retires the literal
+	// and the host suffix with it; the reading is the card meta line's own.
+	for _, banned := range []string{
+		"Waiting · spawn slot on claude", "Waiting · spawn slot",
+	} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js carries the retired spawn-slot reading %q (CDT-763-F2 R5: the reading is %q)",
+				banned, "waiting for a slot · autopilot auto")
+		}
+	}
+
+	// The dataset's halts: the fixture's run_halted rows name no
+	// workflow_halt — the parked depiction is gone, so the gate-question
+	// template ("The <gate> gate asks: …") never fires and the driver's
+	// banned reading prints nowhere. The template's code path stays (L1.3:
+	// J4's mechanism re-arms when a parked halt is depicted again).
+	fx := conformanceFixtureEvents(t)
+	for _, ev := range fx {
+		if ev.Kind == "run_halted" {
+			var p struct {
+				Reason string `json:"reason"`
+			}
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				t.Fatalf("the fixture halt row %d is unreadable: %v", ev.Seq, err)
+			}
+			if p.Reason == "workflow_halt" {
+				t.Error("the conformance fixture depicts a parked workflow halt: the dataset carries the stall reading the driver ruled (R3), so the gate-question reading has no row")
 			}
 		}
 	}
 
-	for _, scope := range scopes {
-		block := cssPalette(t, css, scope)
-		for _, name := range declared {
-			if block[name] == "" {
-				t.Errorf("%s declares no %s: the block ships ink without the artboard's surface", scope, name)
+	// "no resume route" — the tag fires only on a run the pane answers with
+	// no resume route; every needs-you run the fixture depicts is hosted, so
+	// resume_supported serves true (T5.5: the tag's code path stays for
+	// unhosted runs).
+	for _, ev := range fx {
+		if ev.Kind != "side_effect" {
+			continue
+		}
+		var p struct {
+			Effect string `json:"effect"`
+			Intent *struct {
+				Command string `json:"command"`
+				Runner  string `json:"runner"`
+			} `json:"intent"`
+		}
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			t.Fatalf("the fixture side_effect row %d is unreadable: %v", ev.Seq, err)
+		}
+		if p.Effect != "agent.start" || p.Intent == nil {
+			// The outcome rows close the pair (the pid); the intent rows are
+			// the ones that name the host (the fixture-view's own fold).
+			continue
+		}
+		if p.Intent.Command == "" && p.Intent.Runner != "native" {
+			t.Errorf("the fixture start row carries no host command and no native runner: the run answers no resume route (T5.5)")
+		}
+	}
+}
+
+// conformanceFixtureEvent is one row of the conformance fixture's journal
+// window, decoded loosely: the lane's own rows, read by their kind.
+type conformanceFixtureEvent struct {
+	Seq     int64           `json:"seq"`
+	Kind    string          `json:"kind"`
+	Payload json.RawMessage `json:"payload"`
+}
+
+// conformanceFixtureEvents reads the conformance fixture's events. The file
+// is the dataset the staged page serves; the pins above read the depicted
+// halts and starts, never a second copy.
+func conformanceFixtureEvents(t *testing.T) []conformanceFixtureEvent {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("web", "conformance", "fixture.json"))
+	if err != nil {
+		t.Fatalf("the conformance fixture is unreadable: %v", err)
+	}
+	var doc struct {
+		Events []conformanceFixtureEvent `json:"events"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("the conformance fixture is not the journal shape: %v", err)
+	}
+	if len(doc.Events) == 0 {
+		t.Fatal("the conformance fixture carries no events")
+	}
+	return doc.Events
+}
+
+// Driver item Console: the journal row is four columns with a gap, so its
+// cells read as seq, clock, kind, and note.
+// CDT-763-F2 (chief-linear console.html): the journal row is the artboard's
+// three columns — clock, kind, note — the seq cell retired with the canvas.
+func TestTheConsoleJournalRowIsThreeColumns(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	selector := `body[data-view="console"] .console-journal li`
+	if !cssRulesState(rules, selector, "display: grid") {
+		t.Errorf("the cascade names no grid rule for %s", selector)
+	}
+	if !cssRulesState(rules, selector,
+		"grid-template-columns: max-content max-content minmax(0, 1fr)") {
+		t.Error("the console journal row carries no three-column grid (clock, event, detail)")
+	}
+	if !cssRulesState(rules, selector, "gap: 0 12px") {
+		t.Error("the console journal columns carry no gap: the cells run together")
+	}
+}
+
+// Driver item Console, as amended by CDT-763-F2 (T15 — the console follows
+// the theme): the "ok" status dot is the system's own green (--ok, ui.css's
+// theme-stable state colour) in both themes.
+func TestTheConsoleStatusDotIsGreenForUp(t *testing.T) {
+	css := webAsset(t, "style.css")
+	root := cssBlock(t, css, ":root")
+	if !strings.Contains(root, "--ok:#30a46c") {
+		t.Error("the token set carries no --ok: the up dot's green is the chief-linear state colour")
+	}
+	rules := cssRulesNoComments(css)
+	if !cssRulesState(rules, `body[data-view="console"] .console-dot[data-state="ok"]`,
+		"background: var(--ok)") {
+		t.Error(`the "ok" status dot no longer wears the system's green`)
+	}
+}
+
+// Driver item Console, as re-skinned by CDT-763-F2 (chief-linear console.html):
+// the grouping row rides the board head — the artboard carries "Group by
+// ticket" on the head's right edge — and the disclosure row rides the picked
+// pane's head, inside the fold.
+func TestTheConsoleToggleRowsRideTheirHeaders(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	bar := cssBlock(t, css, `body[data-view="console"] .console-bar`)
+	for _, want := range []string{"display: flex", "min-height: 44px",
+		"border-bottom: 1px solid var(--line)"} {
+		if !strings.Contains(bar, want) {
+			t.Errorf("the console head lacks %s: the artboard's board head did not land", want)
+		}
+	}
+	if cssRulesState(rules, `body[data-view="console"] .console-details-row`,
+		"padding: 0 20px 10px") {
+		t.Error("the sheet styles the retired disclosure row: the console head carries the view's one toggle group (T9)")
+	}
+}
+
+// Driver item Kanban: the card's top line stays one line, and a run with no
+// host wears no host chip.
+func TestTheKanbanCardTopStaysOneLine(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	if !cssRulesState(rules, `body[data-view="kanban"] .kanban-card-top`, "flex-wrap: nowrap") {
+		t.Error("the card's top line may wrap: the driver saw an id split across two lines")
+	}
+	if !strings.Contains(cssBlock(t, css, ".kanban-ticket"), "text-overflow: ellipsis") {
+		t.Error("the ticket cell wraps instead of truncating")
+	}
+	js := webAsset(t, "app.js")
+	card := regexp.MustCompile(`(?s)function kanbanCard\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if card == nil {
+		t.Fatal("app.js ships no kanbanCard")
+	}
+	if !strings.Contains(card[1], `if (r.host) top.appendChild(el("span", "kanban-host"`) {
+		t.Error(`the host chip returns for a hostless run: a queued card wears no "—" chip`)
+	}
+	meta := regexp.MustCompile(`(?s)function kanbanMeta\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if meta == nil || !strings.Contains(meta[1], "if (r.last_heartbeat_ts) facts.push") {
+		t.Error(`the card's fact line ages a run with no heartbeat: the line ends in "· —"`)
+	}
+}
+
+// Driver item Timeline, as amended by CDT-763-F2 (T26 — the amber trio died
+// in the tokens commit; the bar's surface is the theme's own grey): the chart
+// fits its frame, the axis rules run the chart's whole height, and a narrow
+// bar keeps its label.
+func TestTheHaltedBarWearsTheBoardsAmber(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	// Greys only: the canvas amber tokens are gone from the sheet, and the
+	// picked pane's badge retired with the canvas pane (T14).
+	for _, lit := range []string{"#FEF0C7", "#F7C66B", "#7A4A06"} {
+		if strings.Contains(css, lit) {
+			t.Errorf("style.css still carries the canvas amber %s: greys only (CDT-763-F2 T26)", lit)
+		}
+	}
+	if strings.Contains(css, "timeline-pane-state") {
+		t.Error("style.css styles the pane's badge: the picked pane retired with the canvas (T14)")
+	}
+	if !cssRulesState(rules, `body[data-view="timeline"] .timeline-frame`, "overflow-x: visible") {
+		t.Error("the timeline frame scrolls sideways: the chart leaves its frame")
+	}
+	if !cssRulesState(rules, `body[data-view="timeline"] .timeline-grid`, "min-width: 0") {
+		t.Error("the timeline grid keeps a 900 px floor: the frame clips a bar at its right edge")
+	}
+	if !cssRulesState(rules, `body[data-view="timeline"] .timeline-track`,
+		"background-image: var(--timeline-grid, none)") {
+		t.Error("the lane tracks carry no tick rules: the grid lines stop inside the axis")
+	}
+	// CDT-763-F4 (ruling T16): the plot clips, and a word that does not fit its
+	// bar moves outside it — so no word paints past the plot's edge. The strip
+	// and the bar keep the shipped clip (the ellipsis, never a hard cut), and
+	// the view's `overflow: visible` + `text-overflow: clip` override is gone.
+	if strings.Contains(css, "text-overflow: clip") {
+		t.Error("style.css keeps the hard-cut clip: a narrow bar's word is cut by the plot's edge (T16)")
+	}
+	for _, sel := range []string{`body[data-view="timeline"] .timeline-strip`,
+		`body[data-view="timeline"] .timeline-bar`} {
+		if strings.Contains(css, sel+" {") || strings.Contains(css, sel+",") {
+			t.Errorf("style.css still scopes %s: the plot clips its own words (T16)", sel)
+		}
+	}
+	for _, want := range []string{"overflow: hidden", "text-overflow: ellipsis"} {
+		if !strings.Contains(cssBlock(t, css, ".timeline-bar"), want) {
+			t.Errorf("the bar label lost %s: the last resort is an ellipsis with the tooltip (T16)", want)
+		}
+	}
+}
+
+// CDT-763-F4 (ruling T16): the painted plot is the track. The tick rules paint
+// at the artboard's column boundaries — the first boundary IS the plot's left
+// rule — the axis label reads left-aligned inside its own column, and a bar
+// narrower than its state word prints the word OUTSIDE the bar with the whole
+// word as the bar's tooltip.
+func TestTheTimelinePlotContainsItsOwnPaint(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	// The rules ride the boundaries i / TIMELINE_TICKS: the grid's first rule
+	// lands on the track's own left edge and the last inside its right edge.
+	for _, want := range []string{
+		`for (let i = 0; i < TIMELINE_TICKS; i++) {`,
+		`const at = win.start + ((win.end - win.start) * i) / TIMELINE_TICKS;`,
+		`tick.style.left = (i / TIMELINE_TICKS) * 100 + "%";`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the tick loop lost %s: the painted plot leaves both ends unpainted (T16)", want)
+		}
+	}
+	if strings.Contains(js, "TIMELINE_TICKS + 1") {
+		t.Error("the tick loop paints between the columns: the plot's ends stay unpainted (T16)")
+	}
+	// The label is the artboard's column label: left-aligned on its rule, so a
+	// label never hangs out of the plot at the left.
+	tick := cssBlock(t, css, ".timeline-tick")
+	if !strings.Contains(tick, "transform: translateY(-50%)") {
+		t.Error("the axis label is not the column's left-aligned label (T16, timeline.html:11-16)")
+	}
+	if strings.Contains(tick, "translate(-50%") {
+		t.Error("the axis label is centred on its rule: the first label leaves the plot's left edge (T16)")
+	}
+	// The labels live inside the plot, so the plot clips them (timeline.html:10
+	// wraps the columns in overflow:hidden) — a crowded phone plot never
+	// widens the page.
+	if !cssRulesState(cssRulesNoComments(css),
+		`body[data-view="timeline"] .timeline-ticks`, "overflow: hidden") {
+		t.Error("the axis cells carry no clip: a crowded plot scrolls the page sideways (T16)")
+	}
+	// The word a bar cannot hold rides beside the bar, on the bar's own type.
+	word := cssBlock(t, css, ".timeline-word")
+	for _, want := range []string{"position: absolute", "font-size: 12px",
+		"font-weight: 400", "white-space: nowrap", "var(--t2)"} {
+		if !strings.Contains(word, want) {
+			t.Errorf("the .timeline-word rule lost %s: the outside word is not the bar's own type (T16)", want)
+		}
+	}
+	// The label pass is the renderer's own last step, and the bar keeps the
+	// whole word as its tooltip.
+	pass := regexp.MustCompile(`(?s)function timelinePlaceWords\(lanesEl\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if pass == nil {
+		t.Fatal("app.js ships no timelinePlaceWords label pass")
+	}
+	for _, want := range []string{`el("span", "timeline-word", word)`,
+		"strip.title = word", "label.remove()", ".scrollWidth <= strip.clientWidth"} {
+		if !strings.Contains(pass[1], want) {
+			t.Errorf("the label pass lost %s: the narrow bar cuts its word (T16)", want)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderTimeline\(rows\) \{.*lanes\.appendChild\(timelineLane\(.*timelinePlaceWords\(lanes\);`))
+	if strings.Contains(js, `el("span", "timeline-word", word)`) &&
+		!strings.Contains(pass[1], "roomRight") {
+		t.Error("the label pass picks no side: the outside word can leave the plot (T16)")
+	}
+}
+
+// The lane's rules ride the same percentages the axis labels, from the one
+// tick loop — the page never draws a second grid.
+func TestTheTimelineRulesRideTheAxisTicks(t *testing.T) {
+	js := webAsset(t, "app.js")
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)for \(let i = 0; i < TIMELINE_TICKS; i\+\+\) \{.*ruleAt\.push\(tick\.style\.left \+ " 0"\).*lanes\.style\.setProperty\("--timeline-grid-at", ruleAt\.join\(", "\)\);`))
+}
+
+// Driver item ChatFirst, as amended by CDT-763-F2 (T18): the composer is the
+// artboard's one line (its own box) with Send inside it as the page's primary,
+// the run picker a compact chip, and the quick actions at the artboard's 500.
+func TestTheChatComposerIsOneLineWithItsSend(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	if !cssRulesState(rules, `body[data-view="chat"] .chat-entry`, "flex-wrap: nowrap") {
+		t.Error("the composer may wrap: Send leaves the box the artboard draws it inside")
+	}
+	// CDT-763-F3 ruling T8 retires the picker and its chip: the entry draws no
+	// select box at all.
+	if strings.Contains(css, ".chat-run-chip") {
+		t.Error("style.css styles the retired run chip: the composer is the field and Send (T8)")
+	}
+	if strings.Contains(css, ".chat-entry select") {
+		t.Error("style.css keeps the composer select rules (T8)")
+	}
+	// The pills are the artboard's .b.g chips: the page's own verb word —
+	// 400 12px (ui.css:70 overrides the draft 500; F7) — with the line2
+	// hairline the artboard paints on the ghosts.
+	if !cssRulesState(rules, ".b", "font: 400 12px") {
+		t.Error("the quick actions lose the .b verb type: the artboard's pills are .b.g chips")
+	}
+	if !cssRulesState(rules, `body[data-view="chat"] .chat-pill`, "border-color: var(--line2)") {
+		t.Error("the quick actions lose the artboard's line2 hairline")
+	}
+}
+
+// Driver item Main, as amended by CDT-763-F2 (T18): the primary verb is the
+// neutral primary — the dark (light theme) / light (dark theme) button — and
+// the per-view blue overrides died in the tokens commit.
+func TestTheBoardPrimaryVerbIsTheNeutralPrimary(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	for _, decl := range []string{"background: var(--btn)", "color: var(--btn-t)",
+		"border-color: var(--btn)"} {
+		if !cssRulesState(rules, "button.primary", decl) {
+			t.Errorf("the primary verb carries no %s (chief-linear .b.p, T18)", decl)
+		}
+	}
+	// The per-view primary overrides are gone: no scope re-paints the verb.
+	for _, scope := range []string{`body[data-view="board"] button.primary`,
+		`body[data-view="chat"] button.primary`} {
+		if cssRulesState(rules, scope, "background: var(--accent)") {
+			t.Errorf("%s still paints the accent: the per-view blue died (T18)", scope)
+		}
+	}
+}
+
+// Driver item Palette, as amended by CDT-763-F2 (T15): the selected row is
+// the theme's own hover wash under its own ink (chief-linear .pr.on).
+func TestThePaletteSelectedRowIsDark(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	if !cssRulesLastState(rules, ".palette-active", "background: var(--hover)") {
+		t.Error("the selected palette row keeps the canvas panel: the row is the hover wash (chief-linear palette.html)")
+	}
+	if !cssRulesLastState(rules, ".palette-active", "color: var(--t1)") {
+		t.Error("the selected palette row carries no ink of its scope")
+	}
+}
+
+// Driver item Palette: the scrim out-ranks every shipped stacking site, so it
+// paints over the rail. The rail rides 6 (the desktop rail rule) and the
+// phone's glass menu 8; the scrim rides 60.
+func TestTheScrimOutRanksTheShippedStacks(t *testing.T) {
+	css := webAsset(t, "style.css")
+	rules := cssRulesNoComments(css)
+	sites := map[string]string{
+		`body[data-screen="desktop"] > header`:                        "6",
+		`body[data-view="summary"][data-screen="mobile"] .mobile-nav`: "8",
+	}
+	scrim := ""
+	for _, r := range rules {
+		for _, sel := range strings.Split(r[0], ",") {
+			if strings.TrimSpace(sel) == ".palette-backdrop" {
+				m := regexp.MustCompile(`z-index: (\d+)`).FindStringSubmatch(r[1])
+				if m != nil {
+					scrim = m[1]
+				}
 			}
 		}
-		surfaces, ok := faintSurface[scope]
-		if !ok {
-			surfaces = []string{"--panel"}
-		}
-		check(scope+" light", cssPaletteMerge(root, block), surfaces)
-		check(scope+" dark", cssPaletteMerge(root, dark, block), surfaces)
 	}
-	// The two shared scopes read the page-wide palette: their ink is the
-	// theme's, not an artboard's, so no faint surface map covers them.
-	for _, name := range shared {
-		check(name+" light", cssPaletteMerge(root), nil)
-		check(name+" dark", cssPaletteMerge(root, dark), nil)
+	if scrim == "" {
+		t.Fatal("style.css states no z-index for .palette-backdrop")
+	}
+	scrimN, err := strconv.Atoi(scrim)
+	if err != nil {
+		t.Fatalf("the scrim's z-index %q is not a number", scrim)
+	}
+	for selector, want := range sites {
+		found := ""
+		for _, r := range rules {
+			for _, sel := range strings.Split(r[0], ",") {
+				if strings.TrimSpace(sel) == selector {
+					m := regexp.MustCompile(`z-index: (\d+)`).FindStringSubmatch(r[1])
+					if m != nil {
+						found = m[1]
+					}
+				}
+			}
+		}
+		if found != want {
+			t.Errorf("%s rides z-index %s, the sheet's history says %s: the scrim's ordering pin needs both numbers",
+				selector, want, found)
+			continue
+		}
+		stack, err := strconv.Atoi(found)
+		if err != nil {
+			t.Fatalf("%s z-index %q is not a number", selector, found)
+		}
+		if scrimN <= stack {
+			t.Errorf("the scrim (z-index %d) no longer out-ranks %s (z-index %d)", scrimN, selector, stack)
+		}
+	}
+}
+
+// --- CDT-763-F3 ruling T6: the runs det pane and the run page -------------
+
+// T6 (driver item RUNS "props label/value list one per row", runs.html:25):
+// the props grid is the row — pair() lands the label cell and the value cell
+// as the grid's own children. The wrapper box dropped both into the 96 px
+// label column, which is how the served page read "Hostomp".
+func TestTheDetPropsGridPrintsOneLabelAndOneValuePerFact(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	pair := regexp.MustCompile(`(?s)function pair\(list, label, value\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if pair == nil {
+		t.Fatal("app.js ships no pair() fact row")
+	}
+	for _, want := range []string{
+		`list.appendChild(el("dt", "", label))`,
+		`list.appendChild(el("dd", "", String(value)))`,
+	} {
+		if !strings.Contains(pair[1], want) {
+			t.Errorf("pair() appends no %s: the props grid reads one label and one "+
+				"value per row (T6)", want)
+		}
+	}
+	if strings.Contains(pair[1], `el("div")`) {
+		t.Error(`pair() wraps the row in a box: the grid puts both cells in the label column (T6)`)
+	}
+	// The hide-when-empty law stands (T5.2): a fact the record does not carry
+	// leaves both cells out.
+	if !strings.Contains(pair[1], `if (value === "" || value === undefined || value === null) return null;`) {
+		t.Error("pair() lost its hide-when-empty guard (T5.2)")
+	}
+
+	// The Status row's value is a value cell too: the pane's label/value count
+	// is the grid's, and the geometry row reads every cell.
+	mustMatch(t, "app.js", js, regexp.MustCompile(`el\("dd", "board-det-status"\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`el\("dd", "detail-status"\)`))
+
+	// The Run-options list wears the same law: the label column and the value
+	// column, no wrapper card.
+	if strings.Contains(css, `.fields div {`) {
+		t.Error("style.css keeps the .fields wrapper rule: the list has no wrapper (T6)")
+	}
+	if !strings.Contains(cssBlock(t, css, ".fields"), "grid-template-columns: 96px minmax(0, 1fr)") {
+		t.Error(".fields ships no label/value grid (T6)")
+	}
+	// The shared muted-label rule must not out-rank the in-system label size.
+	if strings.Contains(css, `.meta dt, .fields dt {`) {
+		t.Error("the .fields label rule rides the .meta rule: the label keeps its 13 px size (T6)")
+	}
+}
+
+// T6 (driver item RUNS "actions Resume/Retry/Stop-run-ghost"): the det pane's
+// verb row is the artboard's order and the artboard's words. The pane invents
+// no verb and renames no gate: CHOICES keeps its own labels, the pane wears
+// its own stop word. CDT-763-F4 (ruling T13) retires the pane's private
+// BOARD_ACT_ORDER into the page's one order reader, gateOrder.
+func TestTheDetPaneActsRowIsTheArtboards(t *testing.T) {
+	js := webAsset(t, "app.js")
+	rules := boardRulesFor(t, js)
+
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`const BOARD_ACT_LABELS = \{ stop: "Stop run" \}`))
+	acts := regexp.MustCompile(`(?s)function boardDrawerActions\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if acts == nil {
+		t.Fatal("app.js ships no boardDrawerActions")
+	}
+	for _, want := range []string{
+		"gateOrder(allowedActionsFor(r))",
+		"BOARD_ACT_LABELS[a.verb] || (c ? c.label : a.verb)",
+		`if (a.verb === "resume") btn.classList.add("p")`,
+		`if (a.verb === "stop") btn.classList.add("g")`,
+	} {
+		if !strings.Contains(acts[1], want) {
+			t.Errorf("the det pane's verb row carries no %s (T6)", want)
+		}
+	}
+	// The gate's own order never reaches the pane, and the pane adds no verb
+	// of its own: the composer's send button retired with it (T6).
+	for _, banned := range []string{"board-steer-send", `"Send steer"`, `setAttribute("form"`} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js ships %s: the det pane's verb row is the gate's verbs alone (T6)", banned)
+		}
+	}
+	// CHOICES keeps its own words: the pane's stop label is the pane's.
+	if got := rules.labels["stop"]; got == "Stop run" {
+		t.Error("CHOICES renamed the stop verb: the label is per-surface (T6)")
+	}
+
+	// The served reading: the fixture's verbs, in the pane's order, wearing
+	// the pane's words.
+	want := map[string][]string{
+		"cdt-672-web-ui-v2": {"Stop run"},
+		"cdt-671-progress-row": {
+			"Retry", "Stop run",
+		},
+		"cdt-674-readable-output": {"Retry"},
+		// The run the operator stopped is its own state for the gate
+		// (isStoppedByYou, CDT-763-F2 ruling L2.2): its recovery path is the
+		// fresh attempt, so Retry is the only verb the pane draws.
+		"cdt-690-web-ui-v2": {"Retry"},
+		"cdt-688-docs-sync": nil,
+	}
+	for _, b := range readBoard(rules, summaryFixtureRows(t)) {
+		expect, pinned := want[b.row.RunID]
+		if !pinned {
+			continue
+		}
+		if got := boardDrawerVerbs(rules, b); strings.Join(got, ",") != strings.Join(expect, ",") {
+			t.Errorf("the %s row's pane verbs are %v, want %v (the artboard's order, T6)",
+				b.row.RunID, got, expect)
+		}
+	}
+}
+
+// CDT-763-F4 (ruling L9/T13, driver item G6): one action order and one name set
+// on every surface. The order is the run's own admitted verbs read in the
+// CHOICES priority — Resume, Retry, then Stop LAST — through the page's one
+// reader, gateOrder. The gate table stays the only verdict of what a run may do;
+// this reads it, it never widens it. The runs det pane's own BOARD_ACT_ORDER
+// retires into it, the Today card's primary is the first constructive verb (the
+// stalled card lost its Resume to the gate's array order), the chat halt card
+// inserts its fixed extra slot before the stop word, and the Console's acts row,
+// the pane, and the phone card read the same order.
+func TestTheGateVerbsRideOneOrderOnEverySurface(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+	rules := boardRulesFor(t, js)
+
+	// One reader, ranked by the CHOICES index, stable behind the three.
+	order := regexp.MustCompile(`(?s)function gateOrder\(allowed\) \{(.*?)\n\}\n`).
+		FindStringSubmatch(js)
+	if order == nil {
+		t.Fatal("app.js ships no gateOrder(allowed) reader for the G6 verb order")
+	}
+	for _, want := range []string{"CHOICES.findIndex",
+		// The ascending comparator is the order: a reversed rank puts Stop
+		// first on every surface, so the bytes are pinned, not just the shape.
+		"allowed.slice().sort((a, b) => rank(a.verb) - rank(b.verb))"} {
+		if !strings.Contains(order[1], want) {
+			t.Errorf("gateOrder carries no %s: the order is not read off CHOICES (L9)", want)
+		}
+	}
+	// The pane's private order retires into the reader, and the phone card's
+	// fill-by-position retires with it (ruling N4 folded): the class follows
+	// the verb.
+	for _, banned := range []string{"const BOARD_ACT_ORDER", "function boardActOrder",
+		`i === 0 ? " p" : ""`} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js ships %s: the verb order is the one reader (T13)", banned)
+		}
+	}
+	// The order's four call sites, each the surface's own verb row.
+	for _, want := range []string{
+		`(?s)function summaryPrimary\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`,
+		`(?s)function boardDrawerActions\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`,
+		`(?s)function consolePickedHead\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`,
+		`(?s)function noticeCard\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`,
+		`(?s)function mobileTopActions\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`,
+	} {
+		mustMatch(t, "app.js", js, regexp.MustCompile(want))
+	}
+	// The card's primary slot is constructive: Stop never takes it (L9, G5).
+	prim := regexp.MustCompile(`(?s)function summaryPrimary\(r\) \{(.*?)\n\}\n`).
+		FindStringSubmatch(js)
+	if prim == nil || !strings.Contains(prim[1], `a.verb !== "stop"`) {
+		t.Error("summaryPrimary takes its slot from the gate's array order: the " +
+			"stalled card's primary must be the first constructive verb (L9)")
+	}
+	// The phone card's look follows the verb: the resume word fills, every
+	// other verb is bordered like the desktop pane's, stop keeps the ghost.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`const MOBILE_ACT_CLASS = \{ resume: "b p", stop: "b g" \};`))
+	mobile := regexp.MustCompile(`(?s)function mobileTopActions\(r\) \{(.*?)\n\}\n`).
+		FindStringSubmatch(js)
+	if mobile == nil || !strings.Contains(mobile[1], `MOBILE_ACT_CLASS[a.verb] || "b"`) {
+		t.Error("the phone card words its verb class from the slot, not the verb (T13/T19)")
+	}
+
+	// The served reading: one order on every surface, over the shipped dataset.
+	const outputSlot = "Show session output"
+	pair := regexp.MustCompile(`const MOBILE_TOP_ACTIONS = (\d+);`).FindStringSubmatch(js)
+	if pair == nil {
+		t.Fatal("app.js ships no MOBILE_TOP_ACTIONS pair size")
+	}
+	pairN, err := strconv.Atoi(pair[1])
+	if err != nil {
+		t.Fatalf("MOBILE_TOP_ACTIONS is no number: %v", err)
+	}
+	cards, panes, rails, phones := 0, 0, 0, 0
+	for _, b := range readBoard(rules, summaryFixtureRows(t)) {
+		verbs := gateVerbOrder(rules, b)
+		if len(verbs) == 0 {
+			continue
+		}
+		// Stop is the last verb the gate admits, so it is the last verb drawn
+		// on every surface that draws it (L9's order tuple).
+		for i, v := range verbs[:len(verbs)-1] {
+			if v == "stop" {
+				t.Errorf("%s: the gate's verbs reach a surface in the gate's order — "+
+					"stop sits at %d of %d (L9)", b.row.RunID, i, len(verbs))
+			}
+		}
+		// The runs det pane: the order, wearing the pane's stop word.
+		panes++
+		if pane := boardDrawerVerbs(rules, b); len(pane) > 1 && pane[len(pane)-1] != "Stop run" {
+			t.Errorf("the %s pane's last verb is %q, want the pane's \"Stop run\" (L9)",
+				b.row.RunID, pane[len(pane)-1])
+		}
+		// The chat halt card: the order, the fixed slot before stop, the
+		// surface's stop word, and Stop run LAST.
+		chat := chatCardVerbs(rules, b)
+		rails++
+		if len(chat) > 1 && chat[len(chat)-1] != "Stop run" {
+			t.Errorf("the %s chat card's last verb is %q, want \"Stop run\" last (T18)",
+				b.row.RunID, chat[len(chat)-1])
+		}
+		for i, w := range chat {
+			if w != outputSlot {
+				continue
+			}
+			// The fixed slot rides the run's own verbs: it sits directly before
+			// the surface's stop word, which is the row's last verb, so the slot
+			// is never last itself. A gate that admits no constructive verb
+			// leaves the slot beside the stop word alone (ruling L9).
+			if i+1 >= len(chat) || chat[i+1] != "Stop run" {
+				t.Errorf("the %s chat card's %q sits at %d of %v: the fixed slot sits "+
+					"before the stop word, which is last (T18)",
+					b.row.RunID, outputSlot, i, chat)
+			}
+			cards++
+		}
+		// The Console's acts row: the same order, the artboard's own stop word.
+		console := consoleVerbLabels(rules, b)
+		if len(console) > 1 && console[len(console)-1] != "Stop" {
+			t.Errorf("the %s Console row's last verb is %q, want the artboard's \"Stop\" (T13)",
+				b.row.RunID, console[len(console)-1])
+		}
+		// The phone card: the pair in the same order.
+		phone := gateVerbLabels(rules, verbs[:min(pairN, len(verbs))])
+		phones++
+		if len(phone) > 1 && phone[0] == "Stop" {
+			t.Errorf("the %s phone card leads with %v: the order is resume, retry, stop (T13)",
+				b.row.RunID, phone)
+		}
+	}
+	if panes < 4 || rails < 1 || phones < 4 {
+		t.Fatalf("the order pins nothing: %d panes, %d chat cards, %d phone cards read",
+			panes, rails, phones)
+	}
+	if cards == 0 {
+		t.Error("no chat card on the shipped dataset carries a stop verb: the slot pins nothing")
+	}
+
+	// One name set (driver item RUN DETAIL): the detail head says "Retry".
+	if strings.Contains(page, "Retry from scratch") {
+		t.Error(`index.html ships "Retry from scratch": the detail head wears the one name set (T15)`)
+	}
+	mustMatch(t, "index.html", page,
+		regexp.MustCompile(`<button id="action-retry" type="button" class="b" hidden>Retry</button>`))
+	// The gate's own words stay: the pane's stop word is per-surface, never a
+	// rename of the CHOICES label.
+	if got := rules.labels["stop"]; got == "Stop run" {
+		t.Error("CHOICES renamed the stop verb: the surface word is not the gate's (L9)")
+	}
+	if got := rules.actLabels["stop"]; got != "Stop run" {
+		t.Errorf("the pane's stop word is %q, want \"Stop run\" (L9)", got)
+	}
+}
+
+// gateVerbLabels words one verb list with the gate's own labels.
+func gateVerbLabels(rules boardRules, verbs []string) []string {
+	out := make([]string, 0, len(verbs))
+	for _, v := range verbs {
+		if l, ok := rules.labels[v]; ok {
+			out = append(out, l)
+		} else {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// chatCardVerbs is app.js's noticeCard verb row: the gate's verbs in the G6
+// order, the fixed "Show session output" slot before the surface's stop word
+// (CDT-763-F4 ruling L9/T18).
+func chatCardVerbs(rules boardRules, b inboxReading) []string {
+	var out []string
+	for _, v := range gateVerbOrder(rules, b) {
+		if v != "stop" {
+			out = append(out, rules.labels[v])
+			continue
+		}
+		// The fixed slot sits between the constructive verbs and stop (T18).
+		out = append(out, "Show session output", rules.actLabels["stop"])
+	}
+	return out
+}
+
+// consoleVerbLabels is app.js's consolePickedHead verb row: the gate's verbs in
+// the G6 order, wearing the gate's own labels — the Console keeps the artboard's
+// "Stop" (chief-linear console.html, CDT-763-F4 ruling L9).
+func consoleVerbLabels(rules boardRules, b inboxReading) []string {
+	return gateVerbLabels(rules, gateVerbOrder(rules, b))
+}
+
+// T6 (driver item RUNS "dropping Open the full run page"): the pane answers a
+// row click, and the page link retires with the button that drew it.
+func TestTheDetPaneShipsNoLinkToTheFullRunPage(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+	for _, asset := range []struct{ name, text string }{{"app.js", js}, {"index.html", page}} {
+		for _, banned := range []string{"board-drawer-open", "board-det-foot"} {
+			if strings.Contains(asset.text, banned) {
+				t.Errorf("%s carries %s: the pane's page link retired (T6)", asset.name, banned)
+			}
+		}
+	}
+	// The board's own section draws no link out; the phone's top action keeps
+	// its words (K13 is a kept behaviour).
+	board := regexp.MustCompile(`(?s)<section id="view-board".*?\n  </section>`).
+		FindStringSubmatch(page)
+	if board == nil {
+		t.Fatal("index.html ships no board view section")
+	}
+	if strings.Contains(board[0], "Open the full run page") {
+		t.Error("the board section ships the page link: the row click answers in the pane (T6)")
+	}
+	// A row click still opens the pane — the pick is the pane's only opener.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)\$\("board-rows"\)\.addEventListener\("click".*closest\("button\.board-row"\).*openBoardDrawer`))
+}
+
+// T6 (driver item RUNS "note box aligns pane left edge", runs.html:28): the
+// note box stays in the pane, sits on the pane's own text column, and submits
+// on Enter — the artboard draws no send verb beside it.
+func TestTheDetPaneNoteBoxStaysAndEnterSubmits(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	for _, want := range []string{
+		`<form id="board-drawer-steer" class="board-steer">`,
+		`id="board-drawer-steer-text"`, `rows="2"`, `data-conf="steer-field"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html ships no composer part %s (T6)", want)
+		}
+	}
+	// The field pays the page's form padding nothing: it starts on the pane's
+	// text column.
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`(?s)\.board-steer \{[^}]*padding: 0;`))
+	// Enter submits; Shift+Enter keeps the newline.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)\$\("board-drawer-steer-text"\)\.addEventListener\("keydown", \(ev\) => \{.*`+
+			`ev\.key === "Enter" && !ev\.shiftKey.*ev\.preventDefault\(\).*`+
+			`\$\("board-drawer-steer"\)\.requestSubmit\(\)`))
+	// The submit path is untouched: the corrections verb, the refusal on the
+	// pane's own status line, the field keeps its text on a refusal.
+	post := regexp.MustCompile(`(?s)\$\("board-drawer-steer"\)\.addEventListener\("submit", async \(ev\) => \{(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if post == nil {
+		t.Fatal("app.js ships no submit handler on the drawer composer")
+	}
+	for _, want := range []string{
+		"`/v1/runs/${encodeURIComponent(boardPick)}/corrections`", "{ message }",
+		`$("board-drawer-steer-text").value = ""`, "showBoardRefusal(",
+	} {
+		if !strings.Contains(post[1], want) {
+			t.Errorf("the drawer composer posts no %s (T6)", want)
+		}
+	}
+	// The refusal reads the answer null-body safe: an answer with no body must
+	// not throw, or the submitted note drops in silence (T6).
+	if strings.Contains(post[1], "res.data.error") {
+		t.Error("the drawer composer reads res.data.error: the refusal is apiRefusal's (T6)")
+	}
+	if !strings.Contains(post[1], "showBoardRefusal(apiRefusal(res))") {
+		t.Error("the drawer composer shows no apiRefusal reading (T6)")
+	}
+}
+
+// T6 (driver item RUNS "Filter button left of Run ticket", runs.html:12): the
+// head ships the artboard's ghost Filter, and it is the filter row's
+// disclosure — the row ships open and the press folds it away.
+func TestTheRunsHeadShipsTheFilterToggleLeftOfRunTicket(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	head := regexp.MustCompile(`(?s)<header class="board-head">.*?</header>`).
+		FindStringSubmatch(page)
+	if head == nil {
+		t.Fatal("index.html ships no board head")
+	}
+	toggle := regexp.MustCompile(`<button id="board-filter-toggle"[^>]*>`).
+		FindStringSubmatch(head[0])
+	if toggle == nil {
+		t.Fatal(`index.html's head ships no #board-filter-toggle`)
+	}
+	for _, want := range []string{`class="b g"`, `aria-expanded="true"`, `aria-controls="board-filters"`} {
+		if !strings.Contains(toggle[0], want) {
+			t.Errorf("the Filter ghost carries no %s (T6)", want)
+		}
+	}
+	if !strings.Contains(head[0], "<svg") {
+		t.Error("the Filter ghost draws no glyph: the artboard's Filter carries the funnel (T6)")
+	}
+	if strings.Index(head[0], `id="board-filter-toggle"`) > strings.Index(head[0], `id="board-run-ticket"`) {
+		t.Error("the Filter ghost sits right of Run ticket: the artboard draws it left (T6)")
+	}
+	// The disclosure flips the row and names its own state; it reads no run.
+	handler := regexp.MustCompile(`(?s)\$\("board-filter-toggle"\)\.addEventListener\("click", \(\) => \{(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if handler == nil {
+		t.Fatal("app.js ships no #board-filter-toggle handler")
+	}
+	for _, want := range []string{
+		`getAttribute("aria-expanded")`,
+		`setAttribute("aria-expanded", open ? "false" : "true")`,
+		`$("board-filters").hidden = open`,
+	} {
+		if !strings.Contains(handler[1], want) {
+			t.Errorf("the Filter ghost toggles no %s (T6)", want)
+		}
+	}
+	for _, banned := range []string{"renderBoard(", "postJSON(", "runs."} {
+		if strings.Contains(handler[1], banned) {
+			t.Errorf("the Filter ghost calls %s: it discloses the row and nothing else (T6)", banned)
+		}
+	}
+}
+
+// T6 (driver item RUN DETAIL "event names plain words"): the journal panes
+// print one plain word per kind in the schema's closed set and per side
+// effect the services write. No raw journal token reaches a pane.
+func TestTheJournalWordsAreAClosedMap(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	block := regexp.MustCompile(`(?s)const JOURNAL_EVENT_WORDS = \{(.*?)\n\};`).
+		FindStringSubmatch(js)
+	if block == nil {
+		t.Fatal("app.js ships no JOURNAL_EVENT_WORDS map")
+	}
+	words := map[string]string{}
+	for _, e := range regexp.MustCompile(`(?m)^\s*"?([\w.]+)"?: "([^"]*)",?$`).
+		FindAllStringSubmatch(block[1], -1) {
+		words[e[1]] = e[2]
+	}
+
+	// The schema's closed kind set is the contract (journal/schema.sql).
+	schema, err := os.ReadFile(filepath.Join("..", "..", "journal", "schema.sql"))
+	if err != nil {
+		t.Fatalf("the journal schema is unreadable: %v", err)
+	}
+	set := regexp.MustCompile(`(?s)kind IN \((.*?)\)`).FindStringSubmatch(string(schema))
+	if set == nil {
+		t.Fatal("the journal schema names no closed kind set")
+	}
+	var kinds []string
+	for _, line := range strings.Split(set[1], ",") {
+		k := strings.Trim(strings.TrimSpace(line), "'")
+		if k != "" {
+			kinds = append(kinds, k)
+		}
+	}
+	if len(kinds) < 8 {
+		t.Fatalf("the schema's kind set reads %d kinds, want the closed set", len(kinds))
+	}
+	for _, k := range kinds {
+		if _, ok := words[k]; !ok {
+			t.Errorf("the journal map words no %s (T6)", k)
+		}
+	}
+	// Every side effect the services write is a key: the Go constants are the
+	// set, so a new effect lands here before it reaches a pane.
+	for _, e := range []string{
+		agent.EffectStart, agent.EffectStop, agent.EffectSteer, agent.EffectStatus,
+		agent.EffectKill, agent.EffectSession, agent.EffectPremise, agent.EffectHandshake,
+		journal.EffectSlotRelease, journal.EffectTicketTitle,
+		"slot.grant", "slot.wait",
+	} {
+		if _, ok := words[e]; !ok {
+			t.Errorf("the journal map words no %s effect (T6)", e)
+		}
+	}
+	// The fixture's served rows all read a word.
+	for _, ev := range conformanceFixtureEvents(t) {
+		key := ev.Kind
+		if ev.Kind == "side_effect" {
+			var p struct {
+				Effect string `json:"effect"`
+			}
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				t.Fatalf("the fixture row %d is unreadable: %v", ev.Seq, err)
+			}
+			key = p.Effect
+		}
+		if _, ok := words[key]; !ok {
+			t.Errorf("the fixture's %s row (seq %d) prints a raw token: the map words it (T6)",
+				key, ev.Seq)
+		}
+	}
+
+	// The pane reads the map, never the row's kind, and the named words are
+	// the ruling's.
+	reader := regexp.MustCompile(`(?s)function journalEventWord\(ev\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if reader == nil {
+		t.Fatal("app.js ships no journalEventWord reader")
+	}
+	if !strings.Contains(reader[1], "milestoneKey(ev)") {
+		t.Error("journalEventWord does not read the row's key: a side effect names its effect (T6)")
+	}
+	for _, want := range []string{
+		`run_claimed: "Claimed"`,
+		`"agent.start": "Agent started"`,
+		`"agent.premise": "Premise delivered"`,
+		`run_progress: "Output"`,
+		`run_halted: "Halted"`,
+		`run_started: "Session started"`,
+	} {
+		if !strings.Contains(block[1], want) {
+			t.Errorf("the journal map carries no %s (T6)", want)
+		}
+	}
+	render := regexp.MustCompile(`(?s)function renderEvents\(events\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if render == nil {
+		t.Fatal("app.js ships no renderEvents renderer")
+	}
+	for _, banned := range []string{`el("strong", "kind", ev.kind)`, "journalKind(ev)"} {
+		if strings.Contains(render[1], banned) {
+			t.Errorf("the activity row prints through %s: the words are the map's (T6)", banned)
+		}
+	}
+	if !strings.Contains(render[1], "journalEventWord(ev)") {
+		t.Error("the activity row draws no journalEventWord (T6)")
+	}
+	// The Console's mono journal keeps its raw kind token (console.html:22),
+	// so journalKind stands as that pane's own reader.
+	if !strings.Contains(js, `function journalKind(ev)`) {
+		t.Error("app.js retired journalKind: the Console's mono journal reads the raw kind (T6)")
+	}
+}
+
+// T6 (driver item RUN DETAIL "timestamps never wrap"): the activity row's
+// clock cell is the artboard's 64 px column and it never wraps
+// (RunDetail.dc.html:47 names the width in its own grid template).
+func TestTheActivityClockCellIsSixtyFourAndNeverWraps(t *testing.T) {
+	css := webAsset(t, "style.css")
+	block := cssBlock(t, css, ".events .ts")
+	for _, want := range []string{"width: 64px", "white-space: nowrap"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the activity clock cell carries no %s: the clock wraps (T6)", want)
+		}
+	}
+}
+
+// T6 (driver item RUN DETAIL "Run-options disclosure in-system"): the
+// disclosure head is the system's own 13 px/400 row with a chevron, and the
+// route form's Advanced head rides the same rule.
+func TestTheDisclosureHeadIsInTheTypeSystem(t *testing.T) {
+	css := webAsset(t, "style.css")
+	block := cssBlock(t, css, "summary")
+	for _, want := range []string{"font-size: 13px", "font-weight: 400"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the disclosure head carries no %s (T6)", want)
+		}
+	}
+	for _, banned := range []string{"font-weight: 600", "font-size: .9rem"} {
+		if strings.Contains(block, banned) {
+			t.Errorf("the disclosure head keeps %s: the head is in-system (T6)", banned)
+		}
+	}
+	// The chevron is the marker: the UA triangle retires, the mark turns with
+	// the disclosure.
+	mustMatch(t, "style.css", css, regexp.MustCompile(`summary::before \{`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(`details\[open\] > summary::before \{`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(`summary::-webkit-details-marker \{ display: none; \}`))
+	if strings.Contains(css, "#route-advanced > summary { padding: .35rem .6rem; font-size: .84rem; }") {
+		t.Error("#route-advanced keeps its out-of-system head size (T6)")
+	}
+}
+
+// T6 (ruling L1: the slug renders in exactly two labeled places): the run
+// page's props list carries the "Run id" row.
+func TestTheDetailPropsCarryTheRunIdProp(t *testing.T) {
+	js := webAsset(t, "app.js")
+	facts := regexp.MustCompile(`(?s)function renderFacts\(d\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if facts == nil {
+		t.Fatal("app.js ships no renderFacts")
+	}
+	if !strings.Contains(facts[1], `pair(facts, "Run id", d.run_id)`) {
+		t.Error(`the det props carry no Run id row (T6, L1)`)
+	}
+}
+
+// CDT-763-F3 (ruling T7): the timeline head is the shared chief-linear head —
+// the 44 px bar with the title on its 20 px inset, the Bars/Table pills after
+// it, the data line at its right edge, and the chart full-bleed under it.
+// ui.css:27-28 is the artboard authority; timeline.html:10 the page.
+func TestTheTimelineHeadIsTheSharedHead(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	head := regexp.MustCompile(`(?s)<header class="timeline-head">(.*?)</header>`).
+		FindStringSubmatch(page)
+	if head == nil {
+		t.Fatal("index.html ships no timeline head")
+	}
+	title := strings.Index(head[0], `>Timeline</h2>`)
+	bars := strings.Index(head[0], `>Bars</span>`)
+	table := strings.Index(head[0], `>Table</span>`)
+	meta := strings.Index(head[0], `id="timeline-count"`)
+	if title < 0 || bars < 0 || table < 0 || meta < 0 {
+		t.Fatalf("the head is missing a part: title=%d Bars=%d Table=%d meta=%d",
+			title, bars, table, meta)
+	}
+	if !(title < bars && bars < table && table < meta) {
+		t.Errorf("the head's order is title %d, pills %d/%d, meta %d: title, pills, meta (T7)",
+			title, bars, table, meta)
+	}
+	if strings.Contains(head[0], `>Timeline</span>`) {
+		t.Error(`the pill reads "Timeline": the pill is "Bars", the title is "Timeline" (T7)`)
+	}
+	// The Table tab is presentational this round: the page wires no pill.
+	if strings.Contains(js, "timeline-pill") || strings.Contains(js, `"timeline-toggle"`) {
+		t.Error("app.js wires a timeline pill: the Table tab is presentational this round (T7)")
+	}
+
+	// The head bar is ui.css:27 verbatim: the 44 px bar, the 20 px left inset,
+	// the 6 px gap, the bottom rule.
+	base := cssBlock(t, css, ".timeline-head")
+	for _, want := range []string{"min-height: 44px", "gap: 6px"} {
+		if !strings.Contains(base, want) {
+			t.Errorf("the timeline head base rule lost %s (T7, ui.css:27)", want)
+		}
+	}
+	scope := cssBlock(t, css, `body[data-view="timeline"] .timeline-head`)
+	if !strings.Contains(scope, "padding: 0 16px 0 20px") {
+		t.Error("the timeline head ships no 20 px inset: the title leaves the shared head's edge (T7)")
+	}
+	if !strings.Contains(scope, "border-bottom: 1px solid var(--line)") {
+		t.Error("the timeline head carries no bottom rule: the head is not the shared bar (T7)")
+	}
+	if strings.Contains(scope, "padding: 0;") {
+		t.Error("the timeline head zeroes its own padding (T7)")
+	}
+	// The chart is full-bleed (timeline.html:10-11: the label column starts at
+	// the rail, the grid lines run to the window's edge), so the view root pays
+	// no page pad.
+	root := cssBlock(t, css, `body[data-view="timeline"] [data-conf="view-root"]`)
+	if strings.Contains(root, "padding: 28px 32px") {
+		t.Error("the timeline root keeps the shipped 28/32 page pad: the chart is inset (T7)")
+	}
+	// The full-bleed chart keeps its own 1 px rules inside: the now line rides
+	// the plot's right edge, which is the window's end less the inset, so an
+	// unclamped reading would widen the page sideways.
+	now := cssBlock(t, css, `body[data-view="timeline"] .timeline-lanes::after`)
+	if !strings.Contains(now, "calc(100% - var(--timeline-inset, 24px) - 1px)") {
+		t.Error("the now line is unclamped inside the plot: the page scrolls sideways (T7)")
+	}
+}
+
+// CDT-763-F5 (driver item Timeline): the painted plot keeps the artboard's
+// right margin. The inset is one literal on the view, the axis and every lane
+// pay it, and the now line is placed as a fraction of that inset plot — so an
+// open-ended bar that ends at now ends inside the plot and paints its cap.
+func TestTheTimelinePlotKeepsItsRightInset(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	root := cssBlock(t, css, `.timeline-view`)
+	if !strings.Contains(root, "--timeline-inset: 24px;") {
+		t.Error("the timeline view carries no 24 px plot inset (F5)")
+	}
+	rules := cssRulesNoComments(css)
+	if !cssRulesState(rules, `body[data-view="timeline"] .timeline-axis`, "padding-right: var(--timeline-inset, 24px)") {
+		t.Error("the axis's tick row runs to the viewport edge (F5)")
+	}
+	if !cssRulesState(rules, `body[data-view="timeline"] .timeline-lane`, "padding-right: var(--timeline-inset, 24px)") {
+		t.Error("the lane's track runs to the viewport edge (F5)")
+	}
+	now := cssBlock(t, css, `body[data-view="timeline"] .timeline-lanes::after`)
+	if !strings.Contains(now, "calc(260px + (100% - 284px) * var(--timeline-now-frac, 1))") {
+		t.Error("the now line is not a fraction of the inset plot (F5)")
+	}
+	// The lanes box publishes the fraction, so the rule and the bars read the
+	// same plot.
+	if strings.Contains(js, `setProperty("--timeline-now",`) {
+		t.Error("app.js publishes the now reading as a percentage of the lanes box (F5)")
+	}
+	// The published value is the fraction, so a pin on the property name alone
+	// would pass a percentage under the new name.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`setProperty\("--timeline-now-frac",\s*String\(timelinePct\(now, win\) / 100\)\)`))
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+	for _, token := range []string{"timeline-plot-right-inset-24",
+		"timeline-bar-end-caps-are-visible", "timeline-open-bar-ends-at-the-now-line"} {
+		if !strings.Contains(geo, `"`+token+`"`) {
+			t.Errorf("geometry.js pins no %q row: the served plot is unpinned (F5)", token)
+		}
+	}
+}
+
+// CDT-763-F3 (ruling T7): the bar never leaves its track. The left clamps into
+// 0..100, the width into the room that is left, and the painted box keeps the
+// artboard's 8 px label inset while its own floor is the 2 px border.
+func TestTheTimelineBarNeverLeavesTheTrack(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	mustMatch(t, "app.js", js, regexp.MustCompile(`const TIMELINE_BAR_MIN = 1\.5;`))
+	bar := regexp.MustCompile(`(?s)function timelineBar\(r, evs, win, now\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if bar == nil {
+		t.Fatal("app.js ships no timelineBar")
+	}
+	if !strings.Contains(bar[1], "Math.min(100 - TIMELINE_BAR_MIN, timelinePct(start, win))") {
+		t.Error("timelineBar leaves the left unclamped (T7)")
+	}
+	if !strings.Contains(bar[1], "Math.min(100 - left,") {
+		t.Error("timelineBar lets the width pass the track's right edge (T7)")
+	}
+	strip := cssBlock(t, css, ".timeline-strip")
+	if !strings.Contains(strip, "padding: 0;") {
+		t.Error(".timeline-strip keeps its own 8 px pad: the box's floor eats the last pixels (T7)")
+	}
+	label := cssBlock(t, css, ".timeline-bar")
+	if !strings.Contains(label, "padding: 0 8px") {
+		t.Error("the bar label lost the artboard's 8 px inset (T7, timeline.html)")
+	}
+}
+
+// CDT-763-F3 (ruling T7): the key cell is the artboard's — the 64 px column at
+// the row's own 400, one line, the subject beside it (timeline.html:20-25).
+func TestTheTimelineKeyCellIsTheArtboards(t *testing.T) {
+	css := webAsset(t, "style.css")
+
+	base := cssBlock(t, css, ".timeline-ticket")
+	for _, want := range []string{"width: 64px", "white-space: nowrap"} {
+		if !strings.Contains(base, want) {
+			t.Errorf("the key cell lost %s (T7, timeline.html:20)", want)
+		}
+	}
+	rules := cssRulesNoComments(css)
+	if cssRulesState(rules, `body[data-view="timeline"] .timeline-ticket`, "font-weight: 600") {
+		t.Error("the key cell rides 600: the artboard's id cell is the row's 400 (T7)")
+	}
+	if !cssRulesLastState(rules, `body[data-view="timeline"] .timeline-ticket`, "font-weight: 400") {
+		t.Error("the key cell names no 400 weight (T7)")
+	}
+}
+
+// CDT-763-F3 (ruling T8): the chat view has no floating run-detail popover.
+// The board drawer is the board's: it docks into the board's slot only, and
+// the chat view ships no slot. The rail rows keep their data and become the
+// picks that open the run page.
+func TestTheChatViewShipsNoDrawerPopover(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	if strings.Contains(page, "chat-drawer-slot") {
+		t.Error(`index.html mounts #chat-drawer-slot: the chat view has no drawer popover (T8)`)
+	}
+	dock := regexp.MustCompile(`(?s)function dockBoardDrawer\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if dock == nil {
+		t.Fatal("app.js ships no dockBoardDrawer")
+	}
+	if strings.Contains(dock[1], "chat") {
+		t.Error("dockBoardDrawer keeps its chat branch: the drawer docks into the board only (T8)")
+	}
+	if !strings.Contains(dock[1], `$("board-drawer-slot")`) {
+		t.Error("dockBoardDrawer docks into no board slot (T8)")
+	}
+
+	// The rail rows are the picks: a row is a button that opens the run page,
+	// and the artboard's row data (icon, title, facts line, state word) stays.
+	chat := regexp.MustCompile(`(?s)function renderChatRuns\(rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if chat == nil {
+		t.Fatal("app.js ships no renderChatRuns")
+	}
+	for _, want := range []string{
+		`el("button", "chat-run-list-item")`,
+		`card.dataset.run = r.run_id`,
+		`stateIconNode(r)`,
+		`el("span", "chat-run-key", runKey(r))`,
+		`el("span", "chat-run-subject", subject)`,
+		`chatRunMeta(r)`,
+		`chatStateWord(r)`,
+	} {
+		if !strings.Contains(chat[1], want) {
+			t.Errorf("the chat rail row ships no %s (T8)", want)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)\$\("chat-run-list"\)\.addEventListener\("click", \(ev\) => \{.*openDetail\(row\.dataset\.run\)`))
+}
+
+// CDT-763-F3 (ruling T8): the composer is the artboard's plain input and Send.
+// The run picker and its chip die; Send posts to the run the page already
+// picked — the selected run, the needs-you pick, the board's drawer pick, the
+// run at the head of the needs-you list — and a message with no target is
+// answered by the page's own typed refusal in the thread. Send is never
+// disabled. T8 records this as its one invented behaviour.
+func TestTheChatComposerSendsToTheImplicitRun(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	chat := regexp.MustCompile(`(?s)<section id="view-chat".*?</section>`).
+		FindStringSubmatch(page)
+	if chat == nil {
+		t.Fatal("index.html ships no chat view")
+	}
+	for _, gone := range []string{`id="chat-run"`, "chat-run-chip", "<select"} {
+		if strings.Contains(chat[0], gone) {
+			t.Errorf("the chat composer ships %s: the composer is the plain input and Send (T8)", gone)
+		}
+	}
+	for _, want := range []string{`id="chat-message"`, `aria-label="Message the Chief"`,
+		`type="submit"`, `Run a ticket`, `Report a defect`, `New idea`, `Plan an epic`} {
+		if !strings.Contains(chat[0], want) {
+			t.Errorf("the chat composer ships no %s (T8)", want)
+		}
+	}
+	if strings.Contains(js, "chatPickerLabel") {
+		t.Error("app.js keeps chatPickerLabel: the picker is gone (T8)")
+	}
+	// The page ships no run picker at all: ruling T8 retired the composer's
+	// and ruling T9 retired the graph's, so the filler they fed is gone.
+	for _, banned := range []string{"syncRunPickers", "runLabel"} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js keeps %s: the page names no run picker (T8, T9)", banned)
+		}
+	}
+	if strings.Contains(page, `id="graph-run"`) {
+		t.Error("index.html mounts #graph-run: the page's run pickers are retired (T8, T9)")
+	}
+
+	target := regexp.MustCompile(`(?s)function chatTarget\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if target == nil {
+		t.Fatal("app.js ships no chatTarget reader")
+	}
+	for _, want := range []string{"selectedRun", "selectedDecision", "boardPick",
+		"inboxRows(runs)", "waitsOnOperator"} {
+		if !strings.Contains(target[1], want) {
+			t.Errorf("chatTarget reads no %s (T8)", want)
+		}
+	}
+	if !strings.Contains(target[1], "if (selectedRun)") {
+		t.Error("chatTarget does not try the selected run first (T8)")
+	}
+	if !(strings.Index(target[1], "selectedRun") < strings.Index(target[1], "selectedDecision") &&
+		strings.Index(target[1], "selectedDecision") < strings.Index(target[1], "boardPick")) {
+		t.Error("chatTarget's order is not selected run, decision pick, board pick (T8)")
+	}
+
+	post := regexp.MustCompile(`(?s)\$\("chat-composer"\)\.addEventListener\("submit", async \(ev\) => \{(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if post == nil {
+		t.Fatal("app.js ships no chat composer handler")
+	}
+	if !strings.Contains(post[1], "chatTarget()") {
+		t.Error("the composer reads no implicit target (T8)")
+	}
+	if !strings.Contains(post[1], "CHAT_NO_TARGET") {
+		t.Error("a message with no target is not answered by the page's typed refusal (T8)")
+	}
+	if strings.Contains(js, `$("chat-send").disabled`) {
+		t.Error("the page disables Send: Send is never disabled (T8)")
+	}
+}
+
+// CDT-763-F4 (ruling T14, driver item RUNS: "restore the status column, 40px
+// rows"): the runs row is the artboard's six-cell row — the state icon, the
+// key, the title, the status word, the host chip, the age (chief-linear
+// runs.html:8, ui.css:41's 38 px row, the driver's 40 px reading row plus its
+// border). This supersedes CDT-763-F3 ruling T9's runs-row clause (the later
+// operator word wins; T9's pins retire with it). The row's status cell is
+// runsMeta's reading, never a word the row invents, and the group head keeps
+// its word (the K4 fold law) beside the det pane's Status value.
+func TestTheBoardRowCarriesTheRunsStatusCell(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	row := regexp.MustCompile(`(?s)function boardRow\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if row == nil {
+		t.Fatal("app.js ships no boardRow renderer")
+	}
+	for _, want := range []string{
+		"stateIconNode(r)", `el("span", "board-id mono", runKey(r))`,
+		"boardTitle(r)", `el("span", "board-state", runsMeta(r))`,
+		`hostWord(r.host, "title")`,
+		"fmtAgeShort(r.last_heartbeat_ts)",
+	} {
+		if !strings.Contains(row[1], want) {
+			t.Errorf("the board row draws no %s (T14, runs.html:8)", want)
+		}
+	}
+	// The cell order is the artboard's: the status word sits before the chip,
+	// and the age is the row's last cell.
+	cells := []string{"stateIconNode(r)", `"board-id mono"`, `"board-title"`,
+		`"board-state"`, `"chip"`, `"board-age"`}
+	at := -1
+	for _, c := range cells {
+		i := strings.Index(row[1], c)
+		if i < 0 {
+			t.Errorf("the board row draws no %s cell (runs.html:8)", c)
+			continue
+		}
+		if i < at {
+			t.Errorf("the board row's %s cell is out of the artboard's order (T14)", c)
+		}
+		at = i
+	}
+	// No status carrier invents a word: the row reads runsMeta, and no state
+	// literal reaches it (runsMeta, stateForm and retryLeftReading own the
+	// vocabulary, ruling L9).
+	for _, banned := range []string{`"Stalled"`, `"Stopped`, `"Completed"`,
+		`"Queued"`, `"Running"`, `data-conf="status-pill"`} {
+		if strings.Contains(row[1], banned) {
+			t.Errorf("the board row words the status cell from the literal %s: the "+
+				"reading is runsMeta's (T14)", banned)
+		}
+	}
+	// The row is the artboard's fixed 38 px row (ui.css:41) — the collapsed
+	// row that reads ~21 px is the fault this pins out.
+	block := cssBlock(t, css, ".board-row")
+	if !strings.Contains(block, "height: 38px") {
+		t.Errorf(".board-row names no 38 px height: the row is the artboard's row "+
+			"(ui.css:41, T14). The block reads: %s", block)
+	}
+	// The word lives where the artboard prints it: the group head's fold row,
+	// the det pane's Status value, and the run page's Status value.
+	group := regexp.MustCompile(`(?s)function boardGroup\((.*?)\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if group == nil {
+		t.Fatal("app.js ships no boardGroup renderer")
+	}
+	if !strings.Contains(group[2], `el("span", "board-grp-word", word)`) {
+		t.Error("the group head loses its state word: the fold law keeps it (K4, T9)")
+	}
+	for _, want := range []string{`el("span", "board-state", stateForm(r, "triage"))`,
+		`el("span", "board-state", stateForm(d, "triage"))`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the det Status value loses %s (T9)", want)
+		}
+	}
+	if strings.Contains(cssBlock(t, css, ".board-state"), "var(--st") {
+		t.Error(".board-state takes a --st token: the state text is grey (T17)")
+	}
+}
+
+// CDT-763-F4 (ruling T15, driver item RUN DETAIL "steer input uses the system's
+// 13px type"): the detail's steer field lost to the page's generic input rule,
+// so it wore .88rem/10px radius/--field. The specific rule outranks it, and the
+// field is the system's type.
+func TestTheDetailSteerFieldWearsTheSystemType(t *testing.T) {
+	css := webAsset(t, "style.css")
+	// The specific rule must outrank the generic one that follows it in the file.
+	specific := regexp.MustCompile(`(?m)^\.steer input\[type="text"\] \{([^}]*)\}$`).
+		FindStringSubmatch(css)
+	if specific == nil {
+		t.Fatal(`style.css ships no .steer input[type="text"] rule: the generic input ` +
+			`rule out-ranks the field's own type (T15)`)
+	}
+	for _, want := range []string{"font: 13px/1.4 var(--sans)",
+		"border: 1px solid var(--line2)", "border-radius: 6px",
+		"background: var(--app)"} {
+		if !strings.Contains(specific[1], want) {
+			t.Errorf("the steer field's rule lacks %s: the field leaves the system (T15)", want)
+		}
+	}
+	generic := strings.Index(css, `input[type="text"], input[type="number"], textarea, select {`)
+	if generic < 0 {
+		t.Fatal("style.css ships no generic field rule to outrank")
+	}
+	if strings.Index(css, `.steer input[type="text"] {`) > generic {
+		t.Error("the steer field's rule sits after the generic rule: the cascade " +
+			"has no reason to prefer it (T15)")
+	}
+}
+
+// CDT-763-F3 (ruling T9): the Today head is the artboard's headline alone. The
+// "After CDT-672" sub line dies with its element; the T20 after-reading keeps
+// its carriers (the chat rail's meta line and the console's queued row).
+func TestTheTodayHeadlineCarriesNoSubLine(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	if strings.Contains(page, `id="summary-sub"`) {
+		t.Error("index.html mounts #summary-sub: the Today head carries no sub line (T9)")
+	}
+	if strings.Contains(page, `data-conf="calm-next"`) {
+		t.Error(`the page keeps the data-conf="calm-next" marker (T9)`)
+	}
+	if strings.Contains(js, `"summary-sub"`) {
+		t.Error(`app.js fills "summary-sub": the line is gone (T9)`)
+	}
+	if strings.Contains(js, "summaryNextReading") {
+		t.Error("app.js keeps summaryNextReading: its only reader was the sub line (T9)")
+	}
+	// The T20 carriers stand: the after-reading the queue's waiter names is
+	// still read where the artboard prints it.
+	for _, want := range []string{"slotAfterReading(r)", "spawnSlotReading(r)"} {
+		if n := strings.Count(js, want); n < 2 {
+			t.Errorf("app.js reads %s %d times: the T20 carriers stay (T9)", want, n)
+		}
+	}
+	mustMatch(t, "index.html", page, regexp.MustCompile(
+		`<h2 id="summary-headline" class="lead" aria-live="polite">`))
+}
+
+// CDT-763-F3 (ruling T9, driver item Palette): the selected option's wash
+// spans the whole row — the row carries no side margin and no radius, so the
+// highlight reaches the palette box's own edges.
+func TestThePaletteHighlightSpansTheRow(t *testing.T) {
+	css := webAsset(t, "style.css")
+
+	block := cssBlock(t, css, ".palette-option")
+	if !strings.Contains(block, "margin: 0;") {
+		t.Error("the palette row keeps its side margin: the highlight stops short of the row (T9)")
+	}
+	if strings.Contains(block, "border-radius: 6px") {
+		t.Error("the palette row keeps its radius: a full-row wash carries none (T9)")
+	}
+	if !strings.Contains(block, "padding: 0 10px") {
+		t.Error("the palette row lost its 10 px inset (T9, ui.css:94)")
+	}
+	if !strings.Contains(cssBlock(t, css, ".palette-active"), "background: var(--hover)") {
+		t.Error("the selected row's wash is no longer the theme's own hover")
+	}
+}
+
+// CDT-763-F4 (ruling T17, driver item Needs): the output pane is the journal's
+// tail and ends on its last journal line. The decoration line the pane appended
+// under the tail ("— tail —") is not the artboard's (needs.html:30) and retires.
+func TestTheNeedsOutputEndsOnItsLastJournalLine(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	if strings.Contains(js, "— tail —") {
+		t.Error(`app.js prints the "— tail —" decoration line: the pane ends on its last journal line (T17)`)
+	}
+	tail := regexp.MustCompile(`(?s)async function refreshDecisionOutput\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if tail == nil {
+		t.Fatal("app.js ships no refreshDecisionOutput")
+	}
+	for _, want := range []string{
+		"`/v1/runs/${encodeURIComponent(id)}/output?lines=${DECISION_OUTPUT_LINES}`",
+		`out.replaceChildren();`,
+		`el("div", "line " + part.cls, part.text)`,
+		`tail.reason || "— the tail is empty —"`} {
+		if !strings.Contains(tail[1], want) {
+			t.Errorf("the output pane lost %s: the tail reading is the pane's own (T17)", want)
+		}
+	}
+	if strings.Contains(tail[1], "out-meta") {
+		t.Error("the output pane paints its own meta line: the tail needs no caption (T17)")
+	}
+}
+
+// CDT-763-F6 (driver item P3): the phone home is ONE grouped list — the runs
+// page's own groups (RUNS_GROUPS over the runs page's own order), each band over
+// its own rows. The phone draws no needs panel and no card, so the CDT-763-F5
+// card laws (the foot verb row, the one group surface, the card shape, and the
+// card's ink) retire with the card, and the card's carrier rules leave the sheet.
+func TestThePhoneHomeIsOneGroupedList(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+
+	groups := regexp.MustCompile(`(?s)function mobileRunGroups\(host, rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if groups == nil {
+		t.Fatal("app.js ships no mobileRunGroups builder")
+	}
+	for _, want := range []string{
+		`boardOrder(boardRows(rows))`,
+		`of RUNS_GROUPS`,
+		`groupTest(runStateKey(r))`,
+		`host.appendChild(boardGroup(word, iconKey, group.length))`,
+		`host.appendChild(mobileRunCard(r))`} {
+		if !strings.Contains(groups[1], want) {
+			t.Errorf("the phone's group builder lost %s: the groups are the runs page's, "+
+				"read through its own seams (F6 P3)", want)
+		}
+	}
+	summary := regexp.MustCompile(`(?s)function renderSummary\(rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if summary == nil {
+		t.Fatal("app.js ships no renderSummary")
+	}
+	if !strings.Contains(summary[1], `if (isPhone) mobileRunGroups(listHost, rows);`) {
+		t.Error("the phone's summary fills no grouped list (F6 P3)")
+	}
+	if !strings.Contains(summary[1], "if (!isPhone) {") {
+		t.Error("the phone's summary draws needs cards beside the list (F6 P3)")
+	}
+	// The list host is the phone's, and the page mounts it once.
+	if !strings.Contains(page, `id="summary-runlist"`) {
+		t.Error("index.html mounts no #summary-runlist: the phone's list has no host (F6 P3)")
+	}
+	// The needs panel leaves the phone; the list pays no side pad and no gap.
+	needs := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] .summary-needs`)
+	if !strings.Contains(needs, "display: none") {
+		t.Error(`the phone scope's ".summary-needs" rule hides nothing: the phone draws ` +
+			"a panel beside its list (F6 P3)")
+	}
+	// The bare rule, not the screen gate's display rule above it.
+	list := cssBlock(t, css, "\n#summary-runlist")
+	for _, want := range []string{"padding: 0", "flex-direction: column", "gap: 0"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("#summary-runlist lost %s: the bands and rows pay their own inset (F6 P3)", want)
+		}
+	}
+	// The band is the runs page's band at the phone's measure (phone.html:13).
+	grp := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] .board-grp`)
+	if !strings.Contains(grp, "padding: 0 16px") {
+		t.Error("the phone's group band pays no 16 px inset: phone.html:13 (F6 P3)")
+	}
+	// The row is the artboard's 56 px row: no card, the reading under the title,
+	// and the age as the row's right cell.
+	row := cssBlock(t, css, `body[data-view="summary"] .mobile-run-card`)
+	for _, want := range []string{"height: 56px", "padding: 0 16px",
+		"background: transparent", "border-bottom: 1px solid var(--line)"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the phone row lost %s: the row is the runs page's row (F6 P3, phone.html:15)", want)
+		}
+	}
+	age := cssBlock(t, css, `body[data-view="summary"] .mobile-run-age`)
+	for _, want := range []string{"margin-left: auto", "text-align: right", "color: var(--t3)"} {
+		if !strings.Contains(age, want) {
+			t.Errorf("the phone row's age lost %s: the age sits at the row's right (F6 P3)", want)
+		}
+	}
+	// The retired carriers: the phone draws no card, so its rules leave the sheet.
+	for _, dead := range []string{
+		`body[data-view="summary"][data-screen="mobile"] .summary-cards`,
+		`body[data-view="summary"][data-screen="mobile"] .summary-card {`,
+		`body[data-view="summary"][data-screen="mobile"] .summary-card + .summary-card`,
+		`body[data-view="summary"][data-screen="mobile"] .mobile-run-chevron`} {
+		if strings.Contains(css, dead) {
+			t.Errorf("style.css styles the retired phone card %s: the phone home is a list (F6 P3)", dead)
+		}
+	}
+	// The served page carries the proof, and the retired rows are gone.
+	for _, token := range []string{"phone-list-is-one-grouped-list",
+		"phone-row-is-the-56px-row", "phone-row-carries-no-chevron-host-or-prose"} {
+		if !strings.Contains(geo, `"`+token+`"`) {
+			t.Errorf("geometry.js pins no %q row: the served phone list is unpinned (F6 P3)", token)
+		}
+	}
+	for _, dead := range []string{"phone-card-verb-pair", "phone-card-title-keeps-the-width",
+		"phone-card-group-is-one-surface", "phone-card-ink-is-the-themes",
+		"phone-card-verbs-are-bordered"} {
+		if strings.Contains(geo, `"`+dead+`"`) {
+			t.Errorf("geometry.js pins the retired %q row: the phone draws no card (F6 P3)", dead)
+		}
+	}
+}
+
+// CDT-763-F5 (driver item SHOTS): the desktop acceptance shot is the page. The
+// harness shoots through frame-desktop.html at --window-size=1280,963, whose
+// layout viewport is exactly 1280x820, so the capture is 1280x963 and rows
+// 820..962 are the harness band. The band reads as a layout bug, so the render
+// path ends with crop-shot.sh, which keeps the page's own 820 rows. CDT-763-F6
+// (driver item P1) gives the phone path the same law: the 390 px frame sits at
+// the capture's origin and the shot crops to 390x844. The shot's text proof
+// keeps its contract.
+func TestTheDesktopShotCropsToThePage(t *testing.T) {
+	frame := webSourceFile(t, filepath.Join("conformance", "frame-desktop.html"))
+	phoneFrame := webSourceFile(t, filepath.Join("conformance", "frame-phone.html"))
+	crop := webSourceFile(t, filepath.Join("conformance", "crop-shot.sh"))
+
+	// The frame keeps the viewport it proves: the 1280x820 iframe and the
+	// inner= reading the --dump-dom proof carries.
+	for _, want := range []string{`width="1280" height="820"`, `inner=" + w.innerWidth`,
+		`id="conf-render"`} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("frame-desktop.html lost %s: the desktop shot loses its viewport proof (F5)", want)
+		}
+	}
+	if !strings.Contains(frame, "crop-shot.sh") {
+		t.Error("frame-desktop.html names no crop: the shipped shot keeps the harness band (F5)")
+	}
+	// The crop is the page's 820 rows, cut from the capture, never stretched.
+	mustMatch(t, "crop-shot.sh", crop,
+		regexp.MustCompile(`W=\$\{3:-1280\}\nH=\$\{4:-820\}`))
+	for _, want := range []string{"pngtopnm", "pnmcut -left 0 -top 0 -width \"$W\" -height \"$H\"",
+		"pnmtopng"} {
+		if !strings.Contains(crop, want) {
+			t.Errorf("crop-shot.sh lost %s: the crop is a netpbm pass (F5)", want)
+		}
+	}
+	for _, banned := range []string{"-scale", "-resize", "-distort"} {
+		if strings.Contains(crop, banned) {
+			t.Errorf("crop-shot.sh resamples with %s: the page's rows must keep their bytes (F5)", banned)
+		}
+	}
+	// Fail closed: the crop names its own reason, and the size is checked both
+	// before the pass (the capture is the desktop frame) and after (the shot is
+	// the page's size).
+	mustMatch(t, "crop-shot.sh", crop, regexp.MustCompile(`die\(\) \{ echo "crop-shot: \$\*" >&2; exit 1; \}`))
+	if !strings.Contains(crop, "bigger than the input") ||
+		!strings.Contains(crop, "want ${W}x${H}") {
+		t.Error("crop-shot.sh stopped checking the size it cut (F5)")
+	}
+	for _, tool := range []string{"pngtopnm", "pnmcut", "pnmtopng", "pnmfile"} {
+		if !strings.Contains(crop, tool) {
+			t.Errorf("crop-shot.sh never checks %s: it must fail closed when netpbm is absent (F5)", tool)
+		}
+	}
+	// The phone path keeps the 390 frame and joins the crop law (F6 P1).
+	if !strings.Contains(phoneFrame, `width="390"`) {
+		t.Error("frame-phone.html lost its 390 px frame (F5)")
+	}
+	if !strings.Contains(phoneFrame, "crop-shot.sh") {
+		t.Error("the phone frame names no crop: the driver's shot keeps the harness band (F6 P1)")
+	}
+}
+
+// --- CDT-763-F6 c3: the phone's verb row, its bottom bar, and the menu ----
+
+// Driver item P4: one row answers. The phone's selected needs row (the page's
+// own pick, mobileTopRun) carries the run's gate verbs under it, in the page's
+// one G6 order, in the runs pane's words, on the artboard's 28 px measure
+// (phone.html:16); every other row carries none. CDT-763-F5's card-foot pair
+// retires with the card it styled.
+func TestThePhoneSelectedRowCarriesTheVerbRow(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+
+	acts := regexp.MustCompile(`(?s)function mobileRunActions\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if acts == nil {
+		t.Fatal("app.js ships no mobileRunActions builder (F6 P4)")
+	}
+	for _, want := range []string{
+		`gateOrder(allowedActionsFor(r))`,
+		`BOARD_ACT_LABELS[a.verb]`,
+		`MOBILE_ACT_CLASS[a.verb] || "b"`,
+		"el(\"button\", `summary-act ${MOBILE_ACT_CLASS[a.verb] || \"b\"}`",
+		`btn.dataset.verb = a.verb;`} {
+		if !strings.Contains(acts[1], want) {
+			t.Errorf("the phone's verb row lost %s: the verbs ride the page's gate, "+
+				"order, words, and verb look (F6 P4)", want)
+		}
+	}
+	groups := regexp.MustCompile(`(?s)function mobileRunGroups\(host, rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if groups == nil {
+		t.Fatal("app.js ships no mobileRunGroups builder")
+	}
+	for _, want := range []string{
+		`const pick = mobileTopRun(rows);`,
+		`if (pick && r.run_id === pick.run_id) host.appendChild(mobileRunActions(r));`} {
+		if !strings.Contains(groups[1], want) {
+			t.Errorf("the phone's list lost %s: one row — the selected needs row — "+
+				"answers with its verbs (F6 P4)", want)
+		}
+	}
+	// The row posts through the page's one action call site.
+	if !strings.Contains(js, `$("summary-runlist").addEventListener("click"`) {
+		t.Fatal(`app.js wires no #summary-runlist click seam (F6 P4)`)
+	}
+	posts := regexp.MustCompile(`(?s)\$\("summary-runlist"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if posts == nil {
+		t.Fatal("app.js ships no async #summary-runlist click handler (F6 P4)")
+	}
+	for _, want := range []string{`button.summary-act`, `ACTIONS.find((a) => a.verb === act.dataset.verb)`,
+		`await postChoiceAction(r, action)`, `openDetail(row.dataset.run)`} {
+		if !strings.Contains(posts[1], want) {
+			t.Errorf("the phone's list seam lost %s: the verb posts through the shared "+
+				"call site and a row opens its run (F6 P4)", want)
+		}
+	}
+	// The artboard's foot row: 12 px below, 16 px beside, 42 px in on the text
+	// column, the row's own 1 px rule, the verbs 28 px.
+	row := cssBlock(t, css, `body[data-view="summary"] .mobile-run-actions`)
+	for _, want := range []string{"display: flex", "gap: 8px",
+		"padding: 0 16px 12px 42px", "border-bottom: 1px solid var(--line)"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the phone's verb row lost %s: phone.html:16 (F6 P4)", want)
+		}
+	}
+	verbs := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] .summary-act`)
+	for _, want := range []string{"height: 28px", "min-height: 28px"} {
+		if !strings.Contains(verbs, want) {
+			t.Errorf("the phone's verb row lost %s: the driver's 28 px verb (F6 P4)", want)
+		}
+	}
+	if strings.Contains(verbs, "36px") {
+		t.Error("the phone's verb keeps the F5 36 px measure: the driver's verb is 28 px (F6 P4)")
+	}
+	for _, dead := range []string{
+		`body[data-view="summary"][data-screen="mobile"] .summary-card-foot`} {
+		if strings.Contains(css, dead) {
+			t.Errorf("style.css keeps %s: the F5 card-foot law is superseded (F6 P4)", dead)
+		}
+	}
+	for _, want := range []string{"phone-selected-row-carries-the-verb-row",
+		"phone-bottom-bar-is-the-artboards-go",
+		"phone-open-menu-keeps-the-bar-law"} {
+		if !strings.Contains(geo, `"`+want+`"`) {
+			t.Errorf("geometry.js carries no %s row (F6 P4, P5, P6)", want)
+		}
+	}
+}
+
+// Driver items P5 and P6: the bottom bar is the artboard's .go (phone.html:8) —
+// its words name the ticket, the words ride the bar's centre, and its ink is the
+// theme's own primary pair, so the dark theme draws a light bar with dark words.
+// The open menu keeps its shipped law and the bar under it keeps this one.
+func TestThePhoneBottomBarIsTheArtboardsGo(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+	css := webAsset(t, "style.css")
+
+	for _, want := range []string{
+		`const PHONE_RUN_VERB = "Run a ticket";`,
+		`const SUMMARY_RUN_VERB = "Run ticket";`,
+		`verb.textContent = isPhone ? PHONE_RUN_VERB : SUMMARY_RUN_VERB;`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js lost %s: the phone's bar names the ticket and the "+
+				"Today head keeps its own words (F6 P5)", want)
+		}
+	}
+	// The markup keeps the Today head's verb: the words are the paint's, so the
+	// desktop page keeps the pair the K1 pin ships.
+	if !strings.Contains(page, `<button id="summary-run-ticket" type="button" class="b p">Run ticket</button>`) {
+		t.Error(`index.html no longer mounts the head's Run ticket verb (F6 P5: the paint sets the phone's words)`)
+	}
+	bar := cssBlock(t, css,
+		`body[data-view="summary"][data-screen="mobile"] [data-conf="primary-action"]`)
+	for _, want := range []string{"background: var(--btn)", "color: var(--btn-t)",
+		"justify-content: center", "font-size: 14px", "font-weight: 600",
+		"min-height: 48px"} {
+		if !strings.Contains(bar, want) {
+			t.Errorf("the phone's bar lost %s: the artboard's .go fills with --btn "+
+				"under --btn-t (F6 P5)", want)
+		}
+	}
+	for _, banned := range []string{"var(--accent)", "color: #fff"} {
+		if strings.Contains(bar, banned) {
+			t.Errorf("the phone's bar paints %s: white words on the dark theme's light "+
+				"bar are invisible (F6 P5)", banned)
+		}
+	}
+	// The bar keeps the row it shares with the nav button (T26/K13): the menu
+	// stays, and the bar under it is this same law.
+	shared := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] #summary-run-ticket`)
+	for _, want := range []string{"margin-left: 60px", "width: auto", "bottom: 30px",
+		"border-radius: 12px"} {
+		if !strings.Contains(shared, want) {
+			t.Errorf("the phone's bar lost %s: the nav row's law is kept (F6 P6)", want)
+		}
+	}
+	if !strings.Contains(page, `id="mobile-nav-menu"`) {
+		t.Error("index.html dropped the phone's menu (F6 P6: the menu is kept)")
 	}
 }

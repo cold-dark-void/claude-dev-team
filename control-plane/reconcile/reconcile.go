@@ -432,9 +432,22 @@ func (p *pass) effects(runID string) error {
 
 // effectEvidence asks reality whether the effect behind an intent landed. The
 // intent names its subject in a path or a branch field; anything else has no
-// evidence a reconciler may read. Two effects are self-evidencing and need no
-// reality at all: agent.session and agent.handshake.
+// evidence a reconciler may read. Three effects are self-evidencing and need
+// no reality at all: agent.session, agent.handshake, and ticket.title.
 func (p *pass) effectEvidence(e journal.RecordedEffect) (string, bool) {
+	if e.Effect == journal.EffectTicketTitle {
+		// CDT-763-C3: the title row IS the record — the intent payload names
+		// the store H1 the workflow's Step 1 journaled, and no external
+		// reality re-proves a name the run's own journal already carries.
+		// The pending intent is the crash window between two back-to-back
+		// appends; halting for it would cost the run the way the
+		// agent.session window would (the takeover refuses
+		// halted:reconcile_failed).
+		if title := firstString(intentFields(e.Intent), "title"); title != "" {
+			return fmt.Sprintf("the journal row names the run's ticket title %q", title), true
+		}
+		return "", false
+	}
 	if e.Effect == agent.EffectSession {
 		// SPEC-044 CDT-661 AC1: the session-id row IS the record — the
 		// intent payload carries the captured id, and no external reality

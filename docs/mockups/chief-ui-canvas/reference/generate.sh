@@ -54,41 +54,55 @@ trap cleanup EXIT INT TERM
 # Remaining lines: role|literal-pattern. Each pattern must match at least one
 # produced line; a line may carry only one role. Roles repeat across screens
 # where the element repeats.
-ROLES_Main='view-root sidebar board-table run-row status-pill selected-run primary-action run-log sidebar-link
+#
+# CDT-763-C12 ruling R1: the vocabulary also carries the C5-C11 content
+# roles — the regions the epic's screen children must render against the
+# restored boards (each child record's gap list). They measure ref-only
+# until the owning child lands its live marker, so the checker sees a
+# mockup region the live page lacks instead of skipping it. The boards
+# stay byte-identical (pin 838b041); only the stamps move. Regions whose
+# content sits inside an already-measured region (the Main needs badge in
+# sidebar-link, the Console status icons and Calm verb rows) stay text-gate
+# coverage: their line already carries a region stamp, and one line cannot
+# carry two roles.
+ROLES_Main='view-root sidebar board-table run-row status-pill selected-run primary-action run-log sidebar-link logo version filter-pill ticket-id steer-field
 view-root|min-height:820px;font-family:Inter,sans-serif;color:#1B1F27;display:flex;flex-wrap:wrap
+logo|<div style="width:28px;height:28px;border-radius:8px;background:#3451D1
+version|<span class="mono" style="margin-left:auto;color:#5B6372">v2.2.3</span>
+filter-pill|<button class="btn" style="height:30px;border-radius:15px;
+ticket-id|<input placeholder="Ticket id, e.g. CDT-600"
+steer-field|<textarea rows="2"
 sidebar|<nav aria-label="Main"
 sidebar-link|<a href="#" style="text-decoration:none;color:
 board-table|<section aria-label="Run board"
 run-row|class="row" style="background:
 status-pill|<span style="display:inline-flex;align-items:center;gap:6px;background:
 selected-run|<aside aria-label="Selected run"
-primary-action|<button class="btn btn-primary">Run a ticket</button>
+primary-action|<button class="btn btn-primary">Run ticket</button>
 run-log|background:#0F1420;color:#C9D3E6'
-ROLES_Console='view-root console-header run-row selected-run journal-row command-input console-toggles console-toggle
+ROLES_Console='view-root console-header run-row selected-run journal-row command-input console-status session-tail
 view-root|min-height:820px;background:#0B0E14;color:#C8D0E0;font-family:'"'"'JetBrains Mono'"'"',monospace;font-size:12.5px;display:flex;flex-direction:column
+console-status|<span style="display:flex;gap:14px;margin-left:auto;flex-wrap:wrap">
+session-tail|<div style="color:#A9B3C6;white-space:pre-line">
 console-header|<header style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:12px 20px
 run-row|grid-template-columns:22px minmax(0,2fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.6fr) minmax(0,.6fr);gap:10px;padding:9px 20px
 selected-run|<span style="color:#EEF2FA;font-weight:700">
 journal-row|<div><span style="color:#5D6578">
-command-input|<input value="run CDT-670 --autopilot=auto --host claude"
-console-toggles|aria-label="Run list grouping"
-console-toggles|aria-label="Journal detail panels"
-console-toggle|<button class="k">Group by ticket</button>
-console-toggle|<button class="k">Details</button>'
-ROLES_Kanban='view-root kanban-col kanban-card card-progress card-action kanban-toggles kanban-toggle
+command-input|<input value="run CDT-670 --autopilot=auto --host claude"'
+ROLES_Kanban='view-root kanban-col kanban-card card-progress card-action kanban-filter
 view-root|min-height:820px;font-family:Inter,sans-serif;color:#22201C;padding:28px 32px
+kanban-filter|<button class="chip">Host: any</button>
+kanban-filter|<button class="chip">Workflow: any</button>
 kanban-col|<section aria-label="
 kanban-card|<article style="background:#fff;border-radius:12px;padding:14px
 card-progress|<div style="height:6px;background:#ECE9E2
-card-action|<div style="display:flex;gap:6px"><button class="chip" style="height:28px">
-kanban-toggles|aria-label="States with a column of their own"
-kanban-toggle|<button class="chip">Claimed</button>
-kanban-toggle|<button class="chip">Waiting</button>
-kanban-toggle|<button class="chip">Stalled</button>
-kanban-toggle|<button class="chip">Failed</button>
-kanban-toggle|<button class="chip">Stopped</button>'
-ROLES_Timeline='view-root timeline-table timeline-bar selected-run step-track
+card-action|<div style="display:flex;gap:6px"><button class="chip" style="height:28px">'
+ROLES_Timeline='view-root timeline-table timeline-bar selected-run step-track timeline-title timeline-head timeline-toggle timeline-nextup
 view-root|min-height:820px;font-family:Inter,sans-serif;color:#1D1A2B;padding:28px 32px
+timeline-title|<h1 style="margin:0;font-size:24px;font-weight:700;letter-spacing:-.01em">Today</h1>
+timeline-head|<span style="color:#5F5A74;font-size:14px">Wed 25 Nov · 6 runs · 1 node</span>
+timeline-toggle|<div style="margin-left:auto;display:flex;gap:4px;background:#F3F1F9;border-radius:10px;padding:4px">
+timeline-nextup|<div style="border:1px solid #ECEAF3;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:8px;font-size:13px">
 timeline-table|<section aria-label="Timeline"
 timeline-bar|position:absolute;top:14px;height:24px;left:
 selected-run|<div style="grid-column:span 2;border:1px solid #ECEAF3;border-radius:14px;padding:18px
@@ -101,8 +115,10 @@ chat-message|background:#F4F5F2;border-radius:16px 16px 16px 4px
 notice-card|<article style="border:1px solid #E3E5DF;border-radius:14px;padding:14px
 chat-input|<form style="padding:16px 28px 24px
 run-list-item|<div style="background:#fff;border:1px solid #E3E5DF;border-radius:12px;padding:12px 14px'
-ROLES_RunDetail='view-root detail-header fact-card journal-row session-output session-input
+ROLES_RunDetail='view-root detail-header fact-card journal-row session-output session-input detail-title detail-resume
 view-root|min-height:820px;font-family:Inter,sans-serif;color:#18181B;padding:24px 32px
+detail-title|<h1 style="margin:0;font-size:22px;font-weight:700">
+detail-resume|<button class="a" style="background:#18181B;color:#fff;border-color:#18181B">Resume</button>
 detail-header|<header style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;background:#fff
 fact-card|<div style="background:#fff;border:1px solid #E7E7EA;border-radius:12px;padding:14px 16px
 journal-row|<li style="display:grid;grid-template-columns:16px 64px
@@ -111,18 +127,23 @@ session-input|<label style="display:flex;gap:8px;align-items:center;background:#
 ROLES_Palette='view-root palette-dialog palette-input palette-item action-row
 view-root|min-height:820px;font-family:Inter,sans-serif;color:#E4E4EA;background:#16161A;position:relative;overflow:hidden
 palette-dialog|<section role="dialog"
-palette-input|<input value="
+palette-input|<input value="run cdt-6"
 palette-item|monospace;color:#A5B4FC">
 action-row|<span style="width:22px;height:22px;border-radius:6px;background:'
-ROLES_Mobile='view-root card run-status-dot primary-action
+ROLES_Mobile='view-root card run-status-dot primary-action mobile-head need-badge
 view-root|width:390px;height:844px;box-sizing:border-box;background:#F5F5F7
+mobile-head|<h1 style="margin:0;font-size:30px;font-weight:700;letter-spacing:-.02em">Runs</h1>
+need-badge|<span style="margin-left:auto;background:#FEE2E2;color:#991B1B;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600">2 need you</span>
 card|<article style="background:#111114
 card|<a href="#" style="text-decoration:none;color:#111114;background:#fff
 run-status-dot|<span style="width:8px;height:8px;border-radius:50%;background:#FBBF24">
 run-status-dot|<span style="width:10px;height:10px;border-radius:50%;background:
 primary-action|<button class="m" style="width:100%;background:#4F46E5;color:#fff">'
-ROLES_Calm='view-root run-action-row done-chip
+ROLES_Calm='view-root run-action-row done-chip working-panel calm-progress calm-next
 view-root|min-height:820px;font-family:Inter,sans-serif;color:#23211D;padding:48px 56px
+working-panel|<section aria-label="Working now" style="background:#E8EFF1;border-radius:20px;padding:28px
+calm-progress|<div style="height:8px;background:#CFDDE1;border-radius:4px;margin-top:6px">
+calm-next|<div style="font-size:13px;color:#425157">Next:
 run-action-row|padding-top:16px;border-top:1px solid #EFEBE3
 done-chip|<div style="background:#fff;border-radius:14px;padding:12px 16px;font-size:14px'
 ROLES_Triage='view-root inbox-item triage-question choice-card haltpanel-log

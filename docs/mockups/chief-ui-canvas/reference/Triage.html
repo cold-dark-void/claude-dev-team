@@ -29,11 +29,11 @@ a{color:#C2410C}a:hover{color:#9A3412}
     </header>
       <a data-conf="inbox-item" href="#" style="text-decoration:none;color:#18181B;display:flex;gap:12px;padding:14px 20px;border-top:1px solid #F4F4F5;background:#FFF7ED;border-left:3px solid #EA580C">
         <span style="display:flex;flex-direction:column;gap:4px;min-width:0">
-          <span style="font-size:12px;font-weight:600;color:#C2410C">Halted · the ship gate asks: go test ./chief/...</span>
+          <span style="font-size:12px;font-weight:600;color:#C2410C">Stalled</span>
           <span style="font-size:14px;font-weight:600">CDT-671 · Progress signal</span>
           <span style="font-size:12.5px;color:#71717A">omp · retry 1 of 2 left</span>
         </span>
-        <span style="margin-left:auto;font-size:12px;color:#71717A;white-space:nowrap">4m 0s ago</span>
+        <span style="margin-left:auto;font-size:12px;color:#71717A;white-space:nowrap">4m</span>
       </a>
       <a data-conf="inbox-item" href="#" style="text-decoration:none;color:#18181B;display:flex;gap:12px;padding:14px 20px;border-top:1px solid #F4F4F5;background:#fff;border-left:3px solid transparent">
         <span style="display:flex;flex-direction:column;gap:4px;min-width:0">
@@ -67,7 +67,7 @@ a{color:#C2410C}a:hover{color:#9A3412}
     </div>
     <h2 data-conf="triage-question" style="margin:0;font-size:24px;font-weight:700;line-height:1.25">The session went quiet. Resume it, retry it, or stop it?</h2>
     <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
-        <button data-conf="choice-card" style="text-align:left;border:1px solid #FDBA74;background:#FFF7ED;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;cursor:pointer;font-family:Inter,sans-serif;color:#71717A">
+        <button data-conf="choice-card" style="text-align:left;border:1px solid #FDBA74;background:#FFF7ED;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;cursor:pointer;font-family:Inter,sans-serif;color:#18181B">
           <span style="font-size:15px;font-weight:700">Resume</span>
           <span style="font-size:13px;color:#52525B;line-height:1.45">Take over the same session and continue from its last step.</span>
           <span style="font-size:12px;color:#C2410C;font-weight:600">Recommended</span>
@@ -77,7 +77,7 @@ a{color:#C2410C}a:hover{color:#9A3412}
           <span style="font-size:13px;color:#52525B;line-height:1.45">Start a fresh attempt from the ticket. Uses the last retry.</span>
           <span style="font-size:12px;color:#71717A;font-weight:600">1 retry left</span>
         </button>
-        <button data-conf="choice-card" style="text-align:left;border:1px solid #E4E4E7;background:#FFF7ED;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;cursor:pointer;font-family:Inter,sans-serif;color:#18181B">
+        <button data-conf="choice-card" style="text-align:left;border:1px solid #E4E4E7;background:#fff;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;cursor:pointer;font-family:Inter,sans-serif;color:#18181B">
           <span style="font-size:15px;font-weight:700">Stop</span>
           <span style="font-size:13px;color:#52525B;line-height:1.45">Halt the run as stopped by you. Nothing is resumed later.</span>
           <span style="font-size:12px;color:#B91C1C;font-weight:600">Final</span>
@@ -86,7 +86,7 @@ a{color:#C2410C}a:hover{color:#9A3412}
     <div style="display:flex;flex-wrap:wrap;gap:16px">
       <div style="flex:1 1 300px;min-width:0;border:1px solid #EDEDF0;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px">
         <div style="font-size:12px;color:#71717A;font-weight:600">Why it halted</div>
-        <div style="font-size:14px;line-height:1.5">the ship gate asks: go test ./chief/... — the last autopilot card of ticket CDT-671 is a halt: bc=BC1 (terminal autopilot card) gate=ship rationale=go test ./chief/... — 1 of 2 retries left</div>
+        <div style="font-size:14px;line-height:1.5">No session output for 108 seconds after <code>go test ./chief/...</code> finished. The stall limit is 108 s.</div>
       </div>
       <div data-conf="haltpanel-log" style="flex:1 1 300px;min-width:0;background:#0C0C0E;color:#D4D4D8;border-radius:14px;padding:16px;font:12px 'JetBrains Mono',monospace;line-height:1.7;white-space:pre-line">tool_execution_end bash · ok
 message: wiring the progress row

@@ -980,6 +980,75 @@ func TestHandshakeIntentWithNoAttemptIsNotSelfEvidencing(t *testing.T) {
 	}
 }
 
+// CDT-763-C3: a pending ticket.title intent is self-evidencing — the row IS
+// the record of the run's title. The pass adopts and closes it from its own
+// payload and the run never halts: the microsecond crash window between the
+// intent and its outcome must not cost the run the way the agent.session
+// window must not (the takeover refuses halted:reconcile_failed).
+func TestPendingTicketTitleIntentIsSelfEvidencing(t *testing.T) {
+	f := newFixture(t)
+	owner := "runner-a"
+	token := f.claimStart("CDT-763", owner, "sonnet")
+
+	m := f.machine("CDT-763")
+	key := "ticket.title:CDT-763"
+	if _, _, err := m.Intent(context.Background(), owner, token, key,
+		journal.EffectTicketTitle,
+		map[string]any{"title": "Run records carry the ticket title"}); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.state("CDT-763"); len(st.PendingEffects()) != 1 {
+		t.Fatalf("the intent is not pending: %+v", st.Effects)
+	}
+
+	rep := f.reconcile(aliveProbe)
+	if !hasActionTarget(rep, ActionAdopt, key) {
+		t.Fatalf("no adopt repair for %s; findings %+v", key, rep.Findings)
+	}
+	st := f.state("CDT-763")
+	if st.Name() != "running" {
+		t.Fatalf("state = %s, want running: a self-evidencing intent must not "+
+			"halt the run (the takeover refuses halted:reconcile_failed)", st.Name())
+	}
+	if len(st.PendingEffects()) != 0 {
+		t.Fatalf("the intent is still pending: %+v", st.Effects)
+	}
+	if len(st.Effects) != 1 ||
+		!strings.Contains(string(st.Effects[0].Outcome), "Run records carry the ticket title") {
+		t.Fatalf("outcome row does not adopt the title from the intent payload: %+v", st.Effects)
+	}
+	if second := f.reconcile(aliveProbe); second.EventsAppended != 0 {
+		t.Fatalf("second pass journaled %d events", second.EventsAppended)
+	}
+}
+
+// Self-evidence needs an anchor in the row here too: a ticket.title intent
+// that names no title proves nothing, so the pass defers it like any
+// unprovable effect — the rule is not a blanket pass for the effect name.
+func TestTicketTitleIntentWithNoTitleIsNotSelfEvidencing(t *testing.T) {
+	f := newFixture(t)
+	owner := "runner-a"
+	token := f.claimStart("CDT-763", owner, "sonnet")
+
+	m := f.machine("CDT-763")
+	key := "ticket.title:CDT-763"
+	if _, _, err := m.Intent(context.Background(), owner, token, key,
+		journal.EffectTicketTitle, map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+
+	rep := f.reconcile(aliveProbe)
+	if hasActionTarget(rep, ActionAdopt, key) {
+		t.Fatalf("an intent that names no title was adopted; findings %+v", rep.Findings)
+	}
+	if !hasActionTarget(rep, ActionDeferred, key) {
+		t.Fatalf("no deferred repair for %s; findings %+v", key, rep.Findings)
+	}
+	if st := f.state("CDT-763"); st.Name() != "halted:reconcile_failed" {
+		t.Fatalf("state = %s, want halted:reconcile_failed", st.Name())
+	}
+}
+
 // Self-evidencing means no reality: even a pass whose reality scan failed
 // closes a pending agent.session intent from the row's own payload.
 func TestPendingSessionIntentClosesWithNoReality(t *testing.T) {

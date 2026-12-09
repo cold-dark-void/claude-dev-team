@@ -19,6 +19,75 @@ LINEAR_SYNC=$(bash "$GATE" status --root "$MROOT")   # off (default) | on
 printf 'linear_sync=%s\n' "$LINEAR_SYNC"
 ```
 
+### The run's title (CDT-763-C3)
+
+Journal the title this step resolved, so every run record on the board carries
+its ticket title. Set `RUN_TITLE` from the fetch before the block: the Linear
+issue's title, the backlog item's H1, or the freeform title. The intent row
+names the title; the outcome row closes it. An empty `RUN_TITLE` journals
+nothing — the board's fallback reading covers the gap, and a re-claim may
+fill an empty title, never overwrite a recorded one. Every gap in the block
+(a missing binary, no run id, a stale run id the run does not know, a refused
+append) prints one line and continues: the step never fabricates a title and
+never fails for the journal's sake.
+
+```bash
+# Journal the run's ticket title (CDT-763-C3): intent first, outcome after.
+# RUN_TITLE carries the title the fetch resolved above.
+_gc=$(git rev-parse --git-common-dir 2>/dev/null) \
+  && MROOT=$(cd "$(dirname "$_gc")" && pwd) \
+  || MROOT=$(pwd)
+JCTL="$MROOT/control-plane/dist/journalctl"
+if [ -z "${AUTOPILOT_RUN_ID:-}" ] || [ ! -x "$JCTL" ] || ! command -v jq >/dev/null 2>&1 ||
+  [ -z "${RUN_TITLE:-}" ] ||
+  ! "$JCTL" read --run-id "$AUTOPILOT_RUN_ID" --events >/dev/null 2>&1; then
+  # The read finds the run's rows: a run the journal does not know — a stale
+  # AUTOPILOT_RUN_ID above them all — has no claim row to hang a title on,
+  # and the engine refuses a side effect from that state.
+  printf 'run title: not journaled\n'
+else
+  INTENT=$(jq -cn --arg title "$RUN_TITLE" \
+    '{"effect":"ticket.title","intent":{"title":$title}}')
+  OUT=$("$JCTL" append --run-id "$AUTOPILOT_RUN_ID" --kind side_effect \
+    --payload "$INTENT" --idempotency-key "ticket.title:$AUTOPILOT_RUN_ID" 2>&1)
+  RC=$?
+  case "$RC" in
+    0)
+      SEQ=${OUT#ok }
+      case "$SEQ" in
+        ''|*[!0-9]*)
+          printf 'run title: not journaled\n'
+          ;;
+        *)
+          OUTCOME=$(jq -cn --argjson seq "$SEQ" \
+            '{"effect":"ticket.title","intent_seq":$seq,"outcome":{"named":true}}')
+          if "$JCTL" append --run-id "$AUTOPILOT_RUN_ID" --kind side_effect \
+            --payload "$OUTCOME" >/dev/null 2>&1; then
+            printf 'run title: journaled at seq %s\n' "$SEQ"
+          else
+            printf 'run title: not journaled\n'
+          fi
+          ;;
+      esac
+      ;;
+    1)
+      case "$OUT" in
+        *"already recorded"*)
+          # The key is named: the title this run recorded stands.
+          printf 'run title: already journaled\n'
+          ;;
+        *)
+          printf 'run title: not journaled\n'
+          ;;
+      esac
+      ;;
+    *)
+      printf 'run title: not journaled\n'
+      ;;
+  esac
+fi
+```
+
 - `off` (default): the local backlog store at `$MROOT/.claude/backlog/` is the
   ticket source of truth. MUST NOT issue any Linear MCP call in this step — the
   order below starts at **Backlog**. A bare `<ISSUE-ID>` with no local item is

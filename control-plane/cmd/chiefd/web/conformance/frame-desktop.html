@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<!-- CDT-763-F2 (TL follow-up to 740c870): the desktop render's true 1280x820
+     viewport. chromium 156 in chief-conformance:cdt-714 reserves 143 px of
+     window chrome inside --window-size (measured: --window-size=1280,820
+     measures innerHeight 677; --window-size=1280,963 measures 820), and the
+     143 px strip rides the capture below the page. A direct desktop shot
+     therefore paints a 1280x677 page. This page is the desktop twin of
+     frame-phone.html: the shot runs at --window-size=1280,963, whose layout
+     viewport is exactly 1280x820, and the iframe of exactly 1280x820 fills it,
+     so the PNG's rows 0..819 are the whole page. The strip (rows 820..962) is
+     this body's own background, set to the page's canvas token --app for the
+     shot's theme (#fff light, #111113 dark).
+     CDT-763-F5 (driver item SHOTS): the shipped shot drops that strip. Run the
+     capture through `crop-shot.sh <in.png> <out.png>` and the PNG is 1280x820 —
+     rows 0..819, the page, and every row of it page. The band is a harness
+     artefact and reads as a layout bug, so it never reaches the review pair.
+     The frame's src carries this page's own query, so render-boot.js runs
+     inside the frame and seeds the frame's theme, view, and open state
+     (?theme, ?open=palette, ?open=run-page). #conf-render carries the shot's
+     facts, copied from the frame's document, for the --dump-dom proof. -->
+<body style="margin:0;background:#fff">
+<iframe id="f" src="index.html" width="1280" height="820" scrolling="no" style="border:0;display:block"></iframe>
+<pre id="conf-render" style="position:fixed;left:-10000px;top:0">pending</pre>
+<script>
+var f = document.getElementById("f");
+var q = new URLSearchParams(location.search);
+// One URL answers the shot and its proof: the frame gets the query this page
+// was opened with, so ?theme=dark&open=palette reaches render-boot.js in the
+// frame. The band wears the theme's own canvas colour.
+f.src = "index.html" + location.search;
+document.body.style.background = q.get("theme") === "dark" ? "#111113" : "#fff";
+var tries = 0;
+var last = "";
+// The page settles on its own: the view mounts and the fixture fills it.
+// Report the settled facts; after the retries, report the last reading so the
+// proof never hides behind "pending".
+function report() {
+  tries += 1;
+  var out = "";
+  try {
+    var d = f.contentDocument;
+    var b = d.body;
+    var w = f.contentWindow;
+    var pal = d.getElementById("palette-backdrop");
+    var r = f.getBoundingClientRect();
+    out = "inner=" + w.innerWidth + "x" + w.innerHeight
+      + " screen=" + (b.dataset.screen || "-")
+      + " view=" + (b.dataset.view || "-")
+      + " rail=" + (b.dataset.rail || "-")
+      + " palette=" + (pal && !pal.hidden ? "open" : "closed")
+      + " dark=" + (b.classList.contains("dark") ? "on" : "off")
+      // The band's colour contract: the frame's own canvas colour.
+      + " canvas=" + w.getComputedStyle(b).backgroundColor
+      // The capture proof: the frame box inside this page's viewport.
+      + " frame=" + (r.left + "," + r.top + " " + r.width + "x" + r.height)
+      + " host=" + innerWidth + "x" + innerHeight;
+  } catch (err) { out = ""; }
+  if (out) last = out;
+  var settled = /inner=1280x820/.test(last) && /screen=desktop/.test(last)
+    && !/view=-/.test(last);
+  if (settled || tries >= 400) {
+    document.getElementById("conf-render").textContent = last || "unreadable";
+    return;
+  }
+  setTimeout(report, 25);
+}
+f.addEventListener("load", report);
+</script>
+</body>
+</html>

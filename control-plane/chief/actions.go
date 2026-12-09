@@ -211,7 +211,7 @@ func (c *Chief) resumeWork(ctx context.Context, runID string) (hostadapter.Host,
 	if err != nil {
 		return "", "", err
 	}
-	host, premise := detailFold(events)
+	host, premise, _ := detailFold(events)
 	return host, premise, nil
 }
 

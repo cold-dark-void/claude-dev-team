@@ -2,8 +2,8 @@
   "provenance": {
     "journal": "docs/mockups/chief-ui-canvas/reference (the ratified artboards) — CDT-753-C6 operator ruling option 1 re-records the fixture to the dataset the artboards depict",
     "recorded_at": "2026-12-04T20:10:00Z",
-    "recorded_with": "read off the reference pages with the conformance text dump (stage.sh ref + the pinned container), one run per row: the run ids, tickets, premises, hosts, workflows, stints, halt reasons and retry budgets, slot states, and the ages the artboards print; every events[] row is a journal-schema row (control-plane/journal/schema.sql) for that dataset, with the payload the closed kind set carries",
-    "snapshot_boundary": "the rows stop at seq 50 (events.max seq); the journal keeps appending past it",
+    "recorded_with": "read off the reference pages with the conformance text dump (stage.sh ref + the pinned container), one run per row: the run ids, tickets, premises, hosts, workflows, stints, halt reasons and retry budgets, slot states, and the ages the artboards print; every events[] row is a journal-schema row (control-plane/journal/schema.sql) for that dataset, with the payload the closed kind set carries. CDT-763-C4 re-records the dataset with the six runs' titles as closed ticket.title pairs (the CDT-763-C3 write point: an intent naming the title, the outcome closing it), the probe's agent.start intent naming its runner type, and the hosts the artboards print; the seqs renumber over the inserted rows. CDT-763-C12 F1 appends devteam-setup-probe-r2 (seqs 63-70): the dataset's premise-only attempt-2 run — no ticket.title pair, the premise on an agent.premise outcome, the attempt on the -r2 id and the agent.start intent — so the conformance lane exercises the title-over-premise precedence and the `· attempt N` suffix the titled runs never render. CDT-763-F3 ruling T1 drops the ticket from the two probe runs' run_claimed payloads (seqs 53 and 63): the probe runs are genuinely ticket-less, so every key cell reads the artboard's own \"probe\" word (runs.html:9, kanban.html, today.html) and the journaled title \"Setup probe\" reaches the row once.",
+    "snapshot_boundary": "the rows stop at seq 70 (events.max seq); the journal keeps appending past it",
     "clock": "2026-11-25T20:48:30Z",
     "clock_note": "the instant the artboards depict: the halted run reads 4m old, the stopped run 31m, the running run 42m, the shipped run 18m, the probe 2m, and the queued run has no heartbeat at all. The conformance stub (stream/stub.js) pins Date.now and new Date() to this instant, so fmtAge, dayPart, and consoleClock print the artboard's own words on every run, on every day. Date.parse and Date(new ts) keep reading the rows.",
     "runs": [
@@ -12,22 +12,23 @@
       "cdt-600-dogfood",
       "cdt-670-setup-restart",
       "cdt-673-omp-runbook",
-      "devteam-setup-probe"
+      "devteam-setup-probe",
+      "devteam-setup-probe-r2"
     ],
     "pick": "cdt-671-progress-signal",
-    "pick_note": "the run the staged drawer, run page, and Console pane answer (RunDetail.html:30 and Console.html answer cdt-671-progress-signal); a pointer to a recorded run, not a row. It is the parked halt (provenance.halt_ruling), so its pane is the decision pane the Triage artboard draws. Main.html draws its drawer on cdt-672-web-ui-v2 — one pick serves one run.",
+    "pick_note": "the run the staged drawer, run page, and Console pane answer (chief-linear's detail.html and console.html answer cdt-671-progress-signal); a pointer to a recorded run, not a row. It is the parked halt (provenance.halt_ruling), so its pane is the decision pane the needs screen draws. The runs screen keeps the default: runs.html selects the CDT-671 row and its detail pane answers the same run.",
     "palette_query": "cdt-67",
     "palette_query_note": "CDT-753-C6 wave 5b ruling Q1 (CDT-759 defdcc8b): the string the Palette artboard's input carries. The seam (fixture-view.js) types it into the staged page's field, so the ticket group answers the same four cdt-67 tickets the board draws. app.js paletteMatches filters an entry on its own label and hint, so the string is a substring of those words, never a command line.",
     "artboards": {
       "Main.html": {
         "runs": "all six",
-        "rows": "run id, host, workflow, and age per row (run-row[0..5]: cdt-672-web-ui-v2 claude orchestrate 42m; cdt-670-setup-restart claude orchestrate —; cdt-671-progress-signal omp orchestrate 1h 05m; cdt-600-dogfood grok debug 31m; cdt-673-omp-runbook grok orchestrate 18m; devteam-setup-probe native probe 2m)",
+        "rows": "run id, host, workflow, and age per row (run-row[0..5]: cdt-672-web-ui-v2 Claude Code orchestrate 42m; cdt-670-setup-restart Claude Code orchestrate —; cdt-671-progress-signal omp orchestrate 1h 05m; cdt-600-dogfood Grok debug 31m; cdt-673-omp-runbook Grok orchestrate 18m; devteam-setup-probe native probe 2m)",
         "counts": "All 6 · Running 1 · Halted 2 · Done 2",
         "drawer": "cdt-672-web-ui-v2 (the pick cell the page cannot serve beside RunDetail's pick)"
       },
       "Triage.html": {
         "runs": "cdt-671-progress-signal, cdt-600-dogfood, cdt-672-web-ui-v2, cdt-670-setup-restart",
-        "rows": "inbox-item[0..3] kind = the shipped state reading — row 0 is the parked halt's own workflow-halt reading (app.js workflowHaltReading: \"Halted · the ship gate asks: go test ./chief/...\"), which is two lines in the 360 px column and sets the row's 99 px height; title = ticket · premise first line (CDT-671 · Progress signal, CDT-600 · dogfood, CDT-672 · Web UI v2, CDT-670 · Setup restart); meta = host · phase · retry (omp · retry 1 of 2 left); age = fmtAge(last_heartbeat_ts), the queued row prints —",
+        "rows": "inbox-item[0..3] kind = the STATE_FORMS triage word (app.js inboxKind): Stalled, Stopped, Running, Queued — the parked halt's row 0 wears the stalled word; the card sentence (app.js workflowHaltReading) rides the decision pane, not the row; title = ticket · the H1 first line (CDT-763-C4 D4: CDT-671 · Progress signal for silent runs, CDT-600 · CDT-600 dogfood, CDT-672 · Web UI v2: operator actions, run detail, design pass, CDT-670 · Setup restarts chiefd on upgrade) — the artboard prints clipped forms of the same H1 (fixture-data roster); meta = host · phase · retry (omp · retry 1 of 2 left); age = fmtAge(last_heartbeat_ts), the queued row prints —",
         "pane": "cdt-671-progress-signal · omp · stint 2, halted 4m, retry_budget 2 / retry_remaining 1, parked on the ship gate (run_halted reason workflow_halt, detail per SPEC-044 CDT-731 AC4), why-text go test ./chief/... — the pane the artboard draws is the decision pane of that parked halt"
       },
       "Calm.html": {
@@ -38,7 +39,7 @@
       "Kanban.html": {
         "runs": "all six",
         "columns": "queued cdt-670-setup-restart · running cdt-672-web-ui-v2 · halted cdt-671-progress-signal + cdt-600-dogfood · done cdt-673-omp-runbook + devteam-setup-probe",
-        "card": "ticket, host, premise line, state line"
+        "card": "ticket, host chip (the HOST_WORDS title word), title line (the canonical H1, D4), state line — the artboards own words (halted: stalled · retry 1 of 2, halted: operator stop, shipped v2.2.4 · 18m, completed · 2m, waiting for a slot · autopilot auto), mockup-verbatim cells on the fixture-exception roster"
       },
       "Timeline.html": {
         "runs": "all six, lanes devteam-setup-probe, cdt-673, cdt-600, cdt-671, cdt-672, cdt-670",
@@ -47,12 +48,12 @@
       },
       "Console.html": {
         "runs": "all six, rows in the board's own urgency order (runsByTicket: STATE_ORDER rank, ticket key as tie-break) — cdt-671, cdt-600, cdt-670, cdt-672, cdt-673, devteam-setup-probe; row 0 wears the selection the pane's own pick paints",
-        "cells": "run id, state, host, stint, heartbeat age",
+        "cells": "run id, state, host, stint, heartbeat age — the STATE column wears the STATE_FORMS console word (the artboards' colon forms halted:stalled and halted:operator, mockup-verbatim roster; running, queued, completed), the HOST column the HOST_WORDS mono token, and the HB column fmtAgeShort (8s, 4m, —)",
         "pane": "cdt-671-progress-signal: its journal window (the newest six rows) and its omp session tail"
       },
       "RunDetail.html": {
         "runs": "cdt-671-progress-signal",
-        "facts": "host omp, model tier-default, workflow orchestrate, last output 4m 12s ago (the run_progress row at 20:44:18 against the pinned clock); the Halt fact and the header badge print the row state halted:workflow_halt",
+        "facts": "host omp, model tier-default, workflow orchestrate, last output 4m 12s ago (the run_progress row at 20:44:18 against the pinned clock); the header badge wears the run page's state word (Halted · stalled, STATE_FORMS.header) and the Halt fact words the halt with its retry count — the raw workflow-halt code prints nowhere (CDT-763-C4 D1)",
         "premise": "the row the run was sent with",
         "journal": "the newest five rows of the run"
       },
@@ -97,13 +98,25 @@
           "{\"type\":\"message\",\"message\":{\"role\":\"toolResult\",\"content\":[{\"type\":\"text\",\"text\":\"exit: 0\\nok  github.com/cold-dark-void/claude-dev-team/control-plane/cmd/chiefd  25.232s\"}],\"isError\":false}}",
           "{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"wiring the progress signal into the watchdog\"}]}}"
         ]
+      },
+      "cdt-672-web-ui-v2": {
+        "host": "claude-code",
+        "lines": [
+          "› TL review: 3 findings, 0 blocking",
+          "› applying polish to app.js",
+          "› go test ./chief/… ok (13/13)"
+        ]
       }
     },
     "derived": {
       "version": {
         "version": "2.2.3",
         "commit": "774a287",
-        "recorded_from": "Main.html:33 paints v2.2.3 in the nav badge; the page paints build identity only (app.js loadVersion), no measured row reads it"
+        "recorded_from": "Main.html:33 paints v2.2.3 in the nav badge; the page paints build identity only (app.js loadVersion), no measured row reads it",
+        "hostname": "wsl-node",
+        "hostname_recorded_from": "CDT-763-F2 ruling T5.7: chiefd serves the node name on /v1/version (os.Hostname at construction) and the rail's foot words it — '<hostname> · <runner>'. A static fixture records no process, so this lane records the node the artboards depict: the a2 rail's own foot line (a2-sidebar-expanded.html:27, Main.dc.html:35) is 'wsl-node · native', the driver's R2 verbatim. The runner half reads the setup probe's served host (the devteam-setup-probe run's D2a native reading), never a constant.",
+        "started_unix_ms": 1795620990000,
+        "started_recorded_from": "chiefd stamps its own process start (chief.Chief.started) and /v1/version serves it as started_unix_ms (CDT-763-C8 ruling H2). A static fixture records no process, so this lane records the start the artboards depict: Console.html's status bar prints \"chiefd up 5h12m\" against provenance.clock 2026-11-25T20:48:30Z — the instant stream/stub.js pins Date.now to — so 5h 12m before it (2026-11-25T15:36:30Z) is the recorded start, and the bar words the board's own uptime on every run, on every day."
       },
       "model_default": {
         "model": "tier-default",
@@ -111,18 +124,21 @@
         "recorded_from": "control-plane/run/budget.go TierDefault — the answer the real API serves for an empty ?agent= (chief/seams.go Resolve); RunDetail.html:42 wears it as the Model fact"
       },
       "graph": "verbatim from docs/internal/control-plane/lifecycle-graph.json (the lifecycle package contract file), injected at stage time by stage.sh",
-      "checks_flags": "the /v1/checks rows this fixture serves fold from the recorded rows: cdt-671-progress-signal carries a run_progress row, so no_progress is false for it, and its state is a journal halt, so isStalled (running-only) never claims it — the run reads as the parked halt its run_halted row journals; no repair rows exist in the window, so repairs is 0 for every run",
+      "checks_flags": "the /v1/checks rows this fixture serves fold from the recorded rows: cdt-671-progress-signal carries a run_progress row, so no_progress is false for it, and its state is a journal halt (halted:stalled after the CDT-763-F2 R3 reclassification), so isStalled (running-only) never claims it — the run reads as the stalled halt its run_halted row journals; no repair rows exist in the window, so repairs is 0 for every run",
       "slots": "the /v1/queue rows fold from the recorded slot.* side_effect rows (queue/ledger.go): cdt-672-web-ui-v2 holds its slot (one closed slot.grant pair) and cdt-670-setup-restart waits on the spawn slot (slot.wait with no outcome), which is the queue the Kanban and Triage rows word",
-      "phases": "the runs carry no phase: the phase reading folds from the spool phase records (chief/board.go currentPhase), which are outside the journal, so the field is absent — the page guards it"
+      "phases": "CDT-763-F2 ruling T5.10 (the F1 split-out, the operator's round-2 call): the cdt-672 run_progress row carries the phase the artboards depict — 'Tech Lead review' (Main.dc.html's Step cell) — plus the stage index 3 (the STAGE_WORDS slot of the run's phase, 0-based: Scope, Plan, Build, Tech Lead review, QA, Ship), the fill-fraction source the Kanban/Timeline fill readers consume at the theme wave. The live chiefd's phase reading folds from the spool phase records (chief/board.go currentPhase), outside the journal — a live row with no phase records designed drift, and the page guards the field"
     },
     "halt_ruling": {
-      "kind": "workflow_halt",
-      "ruling": "CDT-753-C6 operator ruling H4 (2026-12-04): cdt-671-progress-signal is parked on a workflow halt, not a watchdog stall. The run_halted row carries reason workflow_halt; the Triage and RunDetail meta re-derive from that reading through the shipped render path, and the fixture carries no sentence of its own.",
-      "detail_format": "the run_halted detail is the writer-pinned parked-halt format (SPEC-044 CDT-731 AC4, agent/agent.go workflowHaltCause): the ticket, the terminal autopilot card BC, the gate it asked at, and the card rationale. app.js WORKFLOW_HALT_DETAIL_RE parses the same bytes, so the board words the pane from the row.",
-      "gate": "ship — the gate the card asked at",
-      "rationale": "go test ./chief/... — the question the artboard prints as the pane why-text (Triage.html:29)",
-      "reads": "parked halt: Stop is allowed (ACTIONS stop.parkedHaltToo), Resume is refused (exceptParkedHalt — the workflow_halt budget stays 0), Retry is allowed from halted. The urgency rank is unchanged: runStateKey is halted for both readings, so the board order stays 671, 600, 670, 672, 673, probe."
-    }
+      "kind": "stalled",
+      "ruling": "CDT-763-F2 driver ruling R3 (2026-12-09, actor claude-opus-driver): cdt-671-progress-signal is the stalled class — a live session whose output went quiet — and SUPERSEDES the CDT-753-C6 operator ruling H4 (2026-12-04) parked-workflow-halt depiction for this dataset. The run_halted row carries reason stalled with the driver's own reason sentence; the Triage and RunDetail meta re-derive from that reading through the shipped render path. J4's visible-disabled Resume re-arms only if a parked workflow halt is depicted again (L1.3).",
+      "detail_format": "the run_halted detail is the driver's plain reason sentence (L4.1, T5.4): 'No session output for 108 seconds after go test ./chief/... finished. The stall limit is 108 s.' — 108 is the served stall_limit_s (the run_started row, seq 19), and the command is the transcript's last session command (provenance.transcript.cdt-671-progress-signal, the bash toolCall), no invention. app.js prints the detail prose for stall reasons (T5.4).",
+      "reads": "stalled halt: Resume is allowed and recommended (R3 — resume_supported serves true on a hosted run, CHOICES priority), Retry is allowed from halted, Stop is refused (the journal halt state; the Chief's own stop gate refuses a named halt). The urgency rank is unchanged: runStateKey is halted for the stalled reading, so the board order stays 671, 600, 670, 672, 673, probe."
+    },
+    "titles": "CDT-763-C4 ruling D4: one canonical store H1 per run on the fixture title rows — cdt-672 \"Web UI v2: operator actions, run detail, design pass\", cdt-671 \"Progress signal for silent runs\", cdt-600 \"CDT-600 dogfood\", cdt-670 \"Setup restarts chiefd on upgrade\", cdt-673 \"omp runbook: B1 resolved\", devteam-setup-probe \"Setup probe\". The artboards print clipped forms of the same H1 (Main.html:51 \"Web UI v2: operator actions\", Triage.html:36 \"CDT-672 · Web UI v2\"); per-screen variance is display clipping only. CDT-763-C12 F1 adds devteam-setup-probe-r2 as the dataset's premise-only run: it carries no ticket.title pair, so its row reads the agent.premise words over the title-over-premise precedence (app.js inboxTitle), and its -r2 id names the attempt the `· attempt N` suffix prints.",
+    "hosts": "CDT-763-C4 ruling D2: the host rides each run's agent.start start record — the claude, grok, and omp commands fold through the existing hostByCommand rule (chief/detail.go detailFold, fixture-view.js), and devteam-setup-probe names its runner type (\"runner\": \"native\") in the intent, the native reading the artboards print (D2a; no hostByCommand widening). app.js HOST_WORDS spells the tokens per screen: Claude Code/Grok/omp/native on Main, Claude/Grok on the Triage and Kanban chips, claude/grok/omp/native in the Console column; an absent host prints the em-dash (D3).",
+    "state_words": "CDT-763-C4 ruling D1: app.js STATE_FORMS words every state per screen (Main pills, Triage kinds, the RunDetail header, the Console STATE column, the Kanban state line, the Timeline bar). The Console colon words, the Kanban card state lines, and the Timeline shipped bar are the artboards' own mockup-verbatim cells on the fixture-exception roster proposal; the raw workflow-halt code prints nowhere.",
+    "picks": {},
+    "picks_note": "CDT-763-C5 ruling E8's per-screen override map, emptied by CDT-763-F2: chief-linear's runs.html selects the CDT-671 row and draws its detail pane on it, so no screen overrides provenance.pick any more. stage.sh resolves the screen's pick as picks[screen] // pick; a screen whose artboard draws its pane on another run re-adds its entry here."
   },
   "events": [
     {
@@ -139,7 +155,32 @@
       }
     },
     {
-      "seq": 2,
+      "ts": "2026-11-25T19:58:00Z",
+      "kind": "side_effect",
+      "run_id": "cdt-672-web-ui-v2",
+      "payload": {
+        "effect": "ticket.title",
+        "intent": {
+          "title": "Web UI v2: operator actions, run detail, design pass"
+        }
+      },
+      "seq": 2
+    },
+    {
+      "ts": "2026-11-25T19:58:00Z",
+      "kind": "side_effect",
+      "run_id": "cdt-672-web-ui-v2",
+      "payload": {
+        "effect": "ticket.title",
+        "outcome": {
+          "named": true
+        },
+        "intent_seq": 2
+      },
+      "seq": 3
+    },
+    {
+      "seq": 4,
       "ts": "2026-11-25T19:58:08Z",
       "run_id": "cdt-672-web-ui-v2",
       "kind": "side_effect",
@@ -152,7 +193,7 @@
       }
     },
     {
-      "seq": 3,
+      "seq": 5,
       "ts": "2026-11-25T19:58:20Z",
       "run_id": "cdt-672-web-ui-v2",
       "kind": "run_started",
@@ -163,7 +204,7 @@
       }
     },
     {
-      "seq": 4,
+      "seq": 6,
       "ts": "2026-11-25T19:58:20Z",
       "run_id": "cdt-672-web-ui-v2",
       "kind": "stint_started",
@@ -172,7 +213,7 @@
       }
     },
     {
-      "seq": 5,
+      "seq": 7,
       "ts": "2026-11-25T19:58:32Z",
       "run_id": "cdt-672-web-ui-v2",
       "kind": "side_effect",
@@ -188,7 +229,7 @@
       }
     },
     {
-      "seq": 6,
+      "seq": 8,
       "ts": "2026-11-25T19:58:33Z",
       "run_id": "cdt-672-web-ui-v2",
       "kind": "side_effect",
@@ -200,7 +241,7 @@
       }
     },
     {
-      "seq": 7,
+      "seq": 9,
       "ts": "2026-11-25T19:58:41Z",
       "run_id": "cdt-672-web-ui-v2",
       "kind": "side_effect",
@@ -213,38 +254,40 @@
       }
     },
     {
-      "seq": 8,
+      "seq": 10,
       "ts": "2026-11-25T19:59:00Z",
       "run_id": "cdt-672-web-ui-v2",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 9,
+      "seq": 11,
       "ts": "2026-11-25T20:02:15Z",
       "run_id": "cdt-672-web-ui-v2",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 10,
+      "seq": 12,
       "ts": "2026-11-25T20:06:30Z",
       "run_id": "cdt-672-web-ui-v2",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 11,
+      "seq": 13,
       "ts": "2026-11-25T20:48:18Z",
       "run_id": "cdt-672-web-ui-v2",
       "kind": "run_progress",
       "payload": {
         "out_time": "2026-11-25T20:48:18Z",
-        "chars": 1290
+        "chars": 1290,
+        "phase": "Tech Lead review",
+        "stage": 3
       }
     },
     {
-      "seq": 12,
+      "seq": 14,
       "ts": "2026-11-25T19:39:43Z",
       "run_id": "cdt-671-progress-signal",
       "kind": "run_claimed",
@@ -257,7 +300,32 @@
       }
     },
     {
-      "seq": 13,
+      "ts": "2026-11-25T19:39:43Z",
+      "kind": "side_effect",
+      "run_id": "cdt-671-progress-signal",
+      "payload": {
+        "effect": "ticket.title",
+        "intent": {
+          "title": "Progress signal for silent runs"
+        }
+      },
+      "seq": 15
+    },
+    {
+      "ts": "2026-11-25T19:39:43Z",
+      "kind": "side_effect",
+      "run_id": "cdt-671-progress-signal",
+      "payload": {
+        "effect": "ticket.title",
+        "outcome": {
+          "named": true
+        },
+        "intent_seq": 15
+      },
+      "seq": 16
+    },
+    {
+      "seq": 17,
       "ts": "2026-11-25T19:39:43Z",
       "run_id": "cdt-671-progress-signal",
       "kind": "side_effect",
@@ -274,7 +342,7 @@
       }
     },
     {
-      "seq": 14,
+      "seq": 18,
       "ts": "2026-11-25T19:39:43Z",
       "run_id": "cdt-671-progress-signal",
       "kind": "side_effect",
@@ -286,7 +354,7 @@
       }
     },
     {
-      "seq": 15,
+      "seq": 19,
       "ts": "2026-11-25T19:39:44Z",
       "run_id": "cdt-671-progress-signal",
       "kind": "run_started",
@@ -297,7 +365,7 @@
       }
     },
     {
-      "seq": 16,
+      "seq": 20,
       "ts": "2026-11-25T19:39:44Z",
       "run_id": "cdt-671-progress-signal",
       "kind": "stint_started",
@@ -306,7 +374,7 @@
       }
     },
     {
-      "seq": 17,
+      "seq": 21,
       "ts": "2026-11-25T19:39:45Z",
       "run_id": "cdt-671-progress-signal",
       "kind": "side_effect",
@@ -319,21 +387,21 @@
       }
     },
     {
-      "seq": 18,
+      "seq": 22,
       "ts": "2026-11-25T19:40:00Z",
       "run_id": "cdt-671-progress-signal",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 19,
+      "seq": 23,
       "ts": "2026-11-25T20:12:02Z",
       "run_id": "cdt-671-progress-signal",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 20,
+      "seq": 24,
       "ts": "2026-11-25T20:44:18Z",
       "run_id": "cdt-671-progress-signal",
       "kind": "run_progress",
@@ -343,26 +411,26 @@
       }
     },
     {
-      "seq": 21,
+      "seq": 25,
       "ts": "2026-11-25T20:44:30Z",
       "run_id": "cdt-671-progress-signal",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 22,
+      "seq": 26,
       "ts": "2026-11-25T20:44:30Z",
       "run_id": "cdt-671-progress-signal",
       "kind": "run_halted",
       "payload": {
-        "reason": "workflow_halt",
-        "detail": "the last autopilot card of ticket CDT-671 is a halt: bc=BC1 (terminal autopilot card) gate=ship rationale=go test ./chief/...",
+        "reason": "stalled",
+        "detail": "No session output for 108 seconds after go test ./chief/... finished. The stall limit is 108 s.",
         "retry_budget": 2,
         "retry_remaining": 1
       }
     },
     {
-      "seq": 23,
+      "seq": 27,
       "ts": "2026-11-25T19:46:30Z",
       "run_id": "cdt-600-dogfood",
       "kind": "run_claimed",
@@ -375,7 +443,32 @@
       }
     },
     {
-      "seq": 24,
+      "ts": "2026-11-25T19:46:30Z",
+      "kind": "side_effect",
+      "run_id": "cdt-600-dogfood",
+      "payload": {
+        "effect": "ticket.title",
+        "intent": {
+          "title": "CDT-600 dogfood"
+        }
+      },
+      "seq": 28
+    },
+    {
+      "ts": "2026-11-25T19:46:30Z",
+      "kind": "side_effect",
+      "run_id": "cdt-600-dogfood",
+      "payload": {
+        "effect": "ticket.title",
+        "outcome": {
+          "named": true
+        },
+        "intent_seq": 28
+      },
+      "seq": 29
+    },
+    {
+      "seq": 30,
       "ts": "2026-11-25T19:46:45Z",
       "run_id": "cdt-600-dogfood",
       "kind": "run_started",
@@ -386,7 +479,7 @@
       }
     },
     {
-      "seq": 25,
+      "seq": 31,
       "ts": "2026-11-25T19:46:45Z",
       "run_id": "cdt-600-dogfood",
       "kind": "stint_started",
@@ -395,7 +488,7 @@
       }
     },
     {
-      "seq": 26,
+      "seq": 32,
       "ts": "2026-11-25T19:46:58Z",
       "run_id": "cdt-600-dogfood",
       "kind": "side_effect",
@@ -409,7 +502,7 @@
       }
     },
     {
-      "seq": 27,
+      "seq": 33,
       "ts": "2026-11-25T19:46:59Z",
       "run_id": "cdt-600-dogfood",
       "kind": "side_effect",
@@ -421,28 +514,28 @@
       }
     },
     {
-      "seq": 28,
+      "seq": 34,
       "ts": "2026-11-25T19:52:10Z",
       "run_id": "cdt-600-dogfood",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 29,
+      "seq": 35,
       "ts": "2026-11-25T20:09:44Z",
       "run_id": "cdt-600-dogfood",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 30,
+      "seq": 36,
       "ts": "2026-11-25T20:17:30Z",
       "run_id": "cdt-600-dogfood",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 31,
+      "seq": 37,
       "ts": "2026-11-25T20:17:30Z",
       "run_id": "cdt-600-dogfood",
       "kind": "run_halted",
@@ -454,7 +547,7 @@
       }
     },
     {
-      "seq": 32,
+      "seq": 38,
       "ts": "2026-11-25T20:30:00Z",
       "run_id": "cdt-670-setup-restart",
       "kind": "run_claimed",
@@ -467,7 +560,32 @@
       }
     },
     {
-      "seq": 33,
+      "ts": "2026-11-25T20:30:00Z",
+      "kind": "side_effect",
+      "run_id": "cdt-670-setup-restart",
+      "payload": {
+        "effect": "ticket.title",
+        "intent": {
+          "title": "Setup restarts chiefd on upgrade"
+        }
+      },
+      "seq": 39
+    },
+    {
+      "ts": "2026-11-25T20:30:00Z",
+      "kind": "side_effect",
+      "run_id": "cdt-670-setup-restart",
+      "payload": {
+        "effect": "ticket.title",
+        "outcome": {
+          "named": true
+        },
+        "intent_seq": 39
+      },
+      "seq": 40
+    },
+    {
+      "seq": 41,
       "ts": "2026-11-25T20:30:05Z",
       "run_id": "cdt-670-setup-restart",
       "kind": "side_effect",
@@ -478,7 +596,7 @@
       }
     },
     {
-      "seq": 34,
+      "seq": 42,
       "ts": "2026-11-25T20:12:30Z",
       "run_id": "cdt-673-omp-runbook",
       "kind": "run_claimed",
@@ -491,7 +609,32 @@
       }
     },
     {
-      "seq": 35,
+      "ts": "2026-11-25T20:12:30Z",
+      "kind": "side_effect",
+      "run_id": "cdt-673-omp-runbook",
+      "payload": {
+        "effect": "ticket.title",
+        "intent": {
+          "title": "omp runbook: B1 resolved"
+        }
+      },
+      "seq": 43
+    },
+    {
+      "ts": "2026-11-25T20:12:30Z",
+      "kind": "side_effect",
+      "run_id": "cdt-673-omp-runbook",
+      "payload": {
+        "effect": "ticket.title",
+        "outcome": {
+          "named": true
+        },
+        "intent_seq": 43
+      },
+      "seq": 44
+    },
+    {
+      "seq": 45,
       "ts": "2026-11-25T20:12:45Z",
       "run_id": "cdt-673-omp-runbook",
       "kind": "run_started",
@@ -502,7 +645,7 @@
       }
     },
     {
-      "seq": 36,
+      "seq": 46,
       "ts": "2026-11-25T20:12:45Z",
       "run_id": "cdt-673-omp-runbook",
       "kind": "stint_started",
@@ -511,7 +654,7 @@
       }
     },
     {
-      "seq": 37,
+      "seq": 47,
       "ts": "2026-11-25T20:12:58Z",
       "run_id": "cdt-673-omp-runbook",
       "kind": "side_effect",
@@ -525,7 +668,7 @@
       }
     },
     {
-      "seq": 38,
+      "seq": 48,
       "ts": "2026-11-25T20:12:59Z",
       "run_id": "cdt-673-omp-runbook",
       "kind": "side_effect",
@@ -537,28 +680,28 @@
       }
     },
     {
-      "seq": 39,
+      "seq": 49,
       "ts": "2026-11-25T20:13:10Z",
       "run_id": "cdt-673-omp-runbook",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 40,
+      "seq": 50,
       "ts": "2026-11-25T20:26:02Z",
       "run_id": "cdt-673-omp-runbook",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 41,
+      "seq": 51,
       "ts": "2026-11-25T20:30:30Z",
       "run_id": "cdt-673-omp-runbook",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 42,
+      "seq": 52,
       "ts": "2026-11-25T20:30:30Z",
       "run_id": "cdt-673-omp-runbook",
       "kind": "run_completed",
@@ -567,20 +710,44 @@
       }
     },
     {
-      "seq": 43,
+      "seq": 53,
       "ts": "2026-11-25T20:44:30Z",
       "run_id": "devteam-setup-probe",
       "kind": "run_claimed",
       "payload": {
         "owner": "node-agent-858212",
         "token": 1,
-        "ticket": "Setup probe",
         "workflow": "probe",
         "model": "tier-default"
       }
     },
     {
-      "seq": 44,
+      "ts": "2026-11-25T20:44:30Z",
+      "kind": "side_effect",
+      "run_id": "devteam-setup-probe",
+      "payload": {
+        "effect": "ticket.title",
+        "intent": {
+          "title": "Setup probe"
+        }
+      },
+      "seq": 54
+    },
+    {
+      "ts": "2026-11-25T20:44:30Z",
+      "kind": "side_effect",
+      "run_id": "devteam-setup-probe",
+      "payload": {
+        "effect": "ticket.title",
+        "outcome": {
+          "named": true
+        },
+        "intent_seq": 54
+      },
+      "seq": 55
+    },
+    {
+      "seq": 56,
       "ts": "2026-11-25T20:44:40Z",
       "run_id": "devteam-setup-probe",
       "kind": "run_started",
@@ -591,7 +758,7 @@
       }
     },
     {
-      "seq": 45,
+      "seq": 57,
       "ts": "2026-11-25T20:44:40Z",
       "run_id": "devteam-setup-probe",
       "kind": "stint_started",
@@ -600,7 +767,7 @@
       }
     },
     {
-      "seq": 46,
+      "seq": 58,
       "ts": "2026-11-25T20:44:52Z",
       "run_id": "devteam-setup-probe",
       "kind": "side_effect",
@@ -609,12 +776,13 @@
         "intent": {
           "command": "true",
           "args": [],
-          "attempt": 1
+          "attempt": 1,
+          "runner": "native"
         }
       }
     },
     {
-      "seq": 47,
+      "seq": 59,
       "ts": "2026-11-25T20:44:53Z",
       "run_id": "devteam-setup-probe",
       "kind": "side_effect",
@@ -626,23 +794,111 @@
       }
     },
     {
-      "seq": 48,
+      "seq": 60,
       "ts": "2026-11-25T20:45:00Z",
       "run_id": "devteam-setup-probe",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 49,
+      "seq": 61,
       "ts": "2026-11-25T20:46:30Z",
       "run_id": "devteam-setup-probe",
       "kind": "heartbeat",
       "payload": {}
     },
     {
-      "seq": 50,
+      "seq": 62,
       "ts": "2026-11-25T20:46:30Z",
       "run_id": "devteam-setup-probe",
+      "kind": "run_completed",
+      "payload": {
+        "outcome": "ok"
+      }
+    },
+    {
+      "seq": 63,
+      "ts": "2026-11-25T20:47:10Z",
+      "run_id": "devteam-setup-probe-r2",
+      "kind": "run_claimed",
+      "payload": {
+        "owner": "node-agent-858212",
+        "token": 2,
+        "workflow": "probe",
+        "model": "tier-default"
+      }
+    },
+    {
+      "seq": 64,
+      "ts": "2026-11-25T20:47:10Z",
+      "run_id": "devteam-setup-probe-r2",
+      "kind": "run_started",
+      "payload": {
+        "stall_limit_s": 108,
+        "wallclock_cap_s": 3600,
+        "iteration_cap_s": 6
+      }
+    },
+    {
+      "seq": 65,
+      "ts": "2026-11-25T20:47:10Z",
+      "run_id": "devteam-setup-probe-r2",
+      "kind": "stint_started",
+      "payload": {
+        "stint": 1
+      }
+    },
+    {
+      "seq": 66,
+      "ts": "2026-11-25T20:47:25Z",
+      "run_id": "devteam-setup-probe-r2",
+      "kind": "side_effect",
+      "payload": {
+        "effect": "agent.premise",
+        "outcome": {
+          "premise": "the native runner probe re-runs after the chiefd restart",
+          "delivered": true
+        }
+      }
+    },
+    {
+      "seq": 67,
+      "ts": "2026-11-25T20:47:25Z",
+      "run_id": "devteam-setup-probe-r2",
+      "kind": "side_effect",
+      "payload": {
+        "effect": "agent.start",
+        "intent": {
+          "command": "true",
+          "args": [],
+          "attempt": 2,
+          "runner": "native"
+        }
+      }
+    },
+    {
+      "seq": 68,
+      "ts": "2026-11-25T20:47:26Z",
+      "run_id": "devteam-setup-probe-r2",
+      "kind": "side_effect",
+      "payload": {
+        "effect": "agent.start",
+        "outcome": {
+          "pid": 2699002
+        }
+      }
+    },
+    {
+      "seq": 69,
+      "ts": "2026-11-25T20:47:30Z",
+      "run_id": "devteam-setup-probe-r2",
+      "kind": "heartbeat",
+      "payload": {}
+    },
+    {
+      "seq": 70,
+      "ts": "2026-11-25T20:47:55Z",
+      "run_id": "devteam-setup-probe-r2",
       "kind": "run_completed",
       "payload": {
         "outcome": "ok"

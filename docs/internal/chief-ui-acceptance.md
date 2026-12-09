@@ -832,3 +832,1008 @@ designed-drift row(s) rostered`, exit 0, 0 FAIL rows, 1763 PASS rows, 411
 placement cells clean across 137 matched pairs on all 10 screens. Plain-run
 stdout is byte-identical (sha256 `e4b951436cd4fc7a…`) before and after the
 surgery; the tech-lead re-run reproduced it independently.
+
+## Mockup immutability rule — CDT-763
+
+Rule: no ticket edits the Chief UI mockup boards. The boards are the design
+source of truth that the conformance checker measures against (SPEC-048). A
+ticket that edits them moves the target it is graded on, so the measurement
+stops meaning anything.
+
+- Scope: every file under `docs/mockups/chief-ui-canvas/` — the ten
+  `*.dc.html` boards, `canvas.json`, `reference/generate.sh`, and every
+  generated page under `reference/`.
+- The only path in is an operator ruling. Record the ruling in this file, in
+  this section, with the ruling reference, the file(s) it covers, and the
+  measured effect. Then add one matching line to the exemption table in
+  `tools/check-chief-ui-mockups.sh`:
+  `# exempt: <repo-relative path>\t<ruling-ref>` (fields split by a tab).
+- The guard enforces both directions. An edited file with no ruling fails the
+  `identity` check. A ruling that matches no edited file fails the
+  `stale-exemption` check, so a table cannot accumulate dead entries.
+  `MOCKUPS_GUARD_EXTRA_EXEMPT` carries the same rulings for one-off runs
+  (colon-separated paths); it is for local checks, not for a landed change.
+- The guard also pins the baseline commit `838b041` (the v2.9.9 / CDT-715 tip)
+  and re-runs `reference/generate.sh --check`. A generated page that a ruling
+  changes needs the board change and the regeneration in the same ruling; a
+  hand-edited page fails `reference-check` on its own.
+- Run it: `bash tools/check-chief-ui-mockups.sh` (exit 0 clean, 1 with one
+  line per failing check). Its suite is `tools/check-chief-ui-mockups-test.sh`.
+
+### CDT-763-C1 — restore of the original mockups (2026-12-07)
+
+CDT-753 edited 17 files in the scope: the eight boards Calm, Console, Kanban,
+Main, Mobile, Palette, Timeline, and Triage; their eight reference pages; and
+`reference/generate.sh`. Those edits were artboard amends made to clear
+conformance FAIL rows, not design decisions by the designer.
+
+CDT-763-C1 restores the whole scope to `838b041`, the v2.9.9 tip, and pins that
+commit as the baseline. The exemption table is empty: no change in the scope
+carries a ruling. Conformance-lane red is the accepted result — the checker
+now measures the live UI against the original design, and re-pinning the
+checker roster belongs to CDT-763-C12.
+
+## CDT-763-C12 — the checker's blind spots close (2026-12-07)
+
+CDT-763-C12 re-pins the conformance checker against the restored boards and
+closes its four blind spots. The measured census moves from 266 FAIL rows at
+the C4 tip (`e97347f`) to 0 FAIL rows at the C12 tip: 572 ROSTERed rows, and
+the run exits 0. The post-QA round (QA GO, 1 P2 + 7 P3) adds the F1
+premise-only fixture run — `devteam-setup-probe-r2`, no title pair, the
+premise on an agent.premise outcome, the `-r2` attempt — so the lane
+exercises the title-over-premise precedence and the `· attempt N` suffix
+(`Setup probe · the native runner probe re-runs after the chiefd restart ·
+attempt 2` measured in the staged Main DOM), with the moved roster rows
+re-derived from the measured run. The run also surfaced one live-page
+defect the overlap gate caught: the phone's run list slid under the pinned
+verb at the fold. The page's root is the artboard's fixed 844 and the list
+scrolls in the space above the verb (the C753-C6 wave-6a shape, kept); the
+R3 paint clip reads a scroll container's clip the same way it reads an
+overflow-hidden one.
+
+### The roster re-pin (rulings R2 and R5)
+
+R5 replaces the ROSTER maps wholesale from the measured run at the final
+tree, never hand-copied. The four classes at the C12 tip:
+
+- **Class r — the re-pin, 205 keys.** Four causes, each citing its ruling:
+  the C2 sidebar rail reflows every desktop screen's live content beside its
+  220 px rail (the boards draw no rail); the C3/C4 display-data fold drives
+  the live boxes with the word table's state words, host words, and short
+  ages; the C3 fixture-data property keys the C1 restore re-exposed; and
+  the C12 F1 premise run's composer-box drift rides the same measured
+  re-pin. The
+  rail's live-side geometry is permanent for the epic's life; the rest
+  retires by improvement as C5-C11 land the board-exact screens.
+- **Class d — the restored-board deferrals, 149 keys.** The C1 restore put
+  the boards back to the pre-CDT-753 design while the live page keeps the
+  C6-wave product work (the fold, the needs gate, the notice card, the verb
+  sets, the list shapes). Each key names the screen child that closes it:
+  Main C5, Kanban C6, Timeline C7, Console C8, Calm and ChatFirst C9,
+  RunDetail C10, Mobile, Triage, and Palette C11.
+- **Class b — the one-side presence regions, 181 instances.** The C2 rail
+  rides live-side only; the R1 content roles measure reference-only until
+  the owning child lands the live marker; the C4-era one-side regions carry
+  forward until the owning child lands board-exact. Nineteen of the 181 are
+  the R1 vocabulary region tokens — one per deferred_vocab role — whose
+  Layer A scan rostered beside their instances; eleven more are the C12 F1
+  premise run's one-side regions (the seventh board row, kanban card,
+  timeline bar, run card, done chip, and their state markers); the AC2
+  mirror names every ROSTERed `:data-conf` row, so the map keys them all.
+- **Class c — the text gate's exemptions, 15 keys.** The D6 rationale covers
+  the board's verbatim diagnostics against the live page's C4-ratified
+  humanized journal, and F2's ratified spawn-slot reading covers the wait
+  rows. R7's groupBlock tooltip and F3's kanban waiting line bind no
+  measured row at this tree; R6 bars self-granted keys.
+
+Class a — the C3 fixture-data property map — retires empty: its 22 keys
+either measure equal now (the C4 word table aligned them) or re-class into
+the re-pin and deferral maps.
+
+### The four new gates
+
+- **The text gate (R8).** Each matched region's visible words emit one
+  `role[i]:text` row beside its property rows — same census, same exit code,
+  the same FAIL semantics as a box row. 99 text rows ROSTER at the C12 tip.
+- **The overlap gate (R3).** The geometry driver emits one row per pair of
+  painted boxes that intersect while neither contains the other. Its
+  measured scope is the page's `main` subtree (`main *`); the rail and
+  header interiors are out of scope, and rail-overlap coverage is content
+  crossing the rail. Containment is not overlap, and the sanctioned
+  view-root wrapper is exempt. The predicate is clip-aware: 8 of the 16
+  pairs the first geometry run flagged are the Kanban progress stripes
+  riding their clipped tracks. The other 8 are the Timeline strip bands,
+  retired through one code-granted exemption — `.timeline-mark` elements
+  on the same track do not pair: the CDT-753-C6 AC2 chrome draws the
+  marks inside the lane band and the boards draw lanes bare, so
+  same-track marks overlap by design; the exemption retires when C7
+  lands the board-exact Timeline. The lane stages a synthetic page that
+  proves the row fires and the wrapper stays silent.
+- **The overflow gate.** The geometry driver compares the page's
+  `scrollWidth` against `documentElement.clientWidth` per screen and
+  viewport; a sideways page is a FAIL row. The lane stages a synthetic
+  sideways page that proves the row fires.
+- **The presence gate.** A region that exists on one side only is a FAIL row
+  unless the screen's ratified presence list names it — the gate that was
+  blind before C12 (a region the mockup draws and the live page lacks never
+  compared at all).
+
+### The R1 vocabulary deferral
+
+The generator's role table — the single vocabulary owner — gains the C5-C11
+content roles (the Main rail header cells, the Console status tail, the
+Kanban filter chips, the Timeline head row, the RunDetail title block, the
+Mobile head and needs badge, and the Calm working panel). The reference pages
+regenerate with the markers; the live markup lands them with the owning
+screen child. Their Layer A rows ROSTER through `deferred_vocab`, their
+reference-only Layer B rows ROSTER through the presence class, and the rows
+pass when the owning child lands. The board `.dc.html` bytes stay pinned at
+`838b041`; `tools/check-chief-ui-mockups.sh` carries the R1 `# exempt:` lines
+for the regenerated reference pages.
+
+### The R4 CI lane
+
+The smoke workflow gains a `chief-conformance` job: it builds
+`chief-conformance:cdt-714` in-job from the committed Dockerfile (R4 amends
+SPEC-048 M4's "no CI lane builds this image"; the base digest and the
+chromium version gate stay verbatim) and runs `check.sh` then
+`check-geometry.sh` against the committed tree. A mockup region the live page
+lacks, a text drift, an overlap, or a sideways scroll fails the job.
+
+### The R9 gate command set
+
+Each of C5-C11 lands with all three green at its HEAD:
+
+```bash
+bash control-plane/cmd/chiefd/web/conformance/check.sh           # the census
+bash control-plane/cmd/chiefd/web/conformance/check-geometry.sh  # the geometry lane
+bash control-plane/cmd/chiefd/web/conformance/check-test.sh      # the lane's self-tests
+```
+
+`check-test.sh` carries the R9 proof-of-target assertion: the reference
+pages regenerate byte-identical (`generate.sh --check`), so the amended
+boards are never the comparison target.
+
+### The fixture-parity carry
+
+The C3 carry's fixture fidelity lands here: `fixture-view.js`'s `boardRow`
+gains `premise`, `attempt`, and `slot_host`, so the live page renders the
+real `/v1/runs` row shape (title-over-premise, the `· attempt N` suffix, the
+slot host) and the text gate measures it. The moved-text delta is the
+fixture-data drift the re-pin's class-r keys carry.
+
+## CDT-763-C5 — the Main screen lands board-exact (2026-12-07)
+
+C5 lands Main's board regions live (rulings E1–E12 in the record
+`main-screen-match-mockup.md`): the logo and version block (`v` +
+version), the four filter pills with live counts, the ticket-id box
+(Enter routes the ticket; empty submits no-op), the two-row steer
+field, the board row order/title/geometry, and the rail foot — the
+node-status row lands, the tally chips, Loopback line, and theme
+toggle retire on Main (the theme verb moves into the command
+palette). 65 roster keys retired, 17 added (Main repins + Palette
+presence); the census moves 1348 PASS / 572 ROSTER → 1501 PASS /
+522 ROSTER, 0 FAIL, exit 0, green at every intermediate commit
+(State B holds).
+
+Two residuals are checker-invisible by ruling: the node-status foot
+prints the live connection line and carries no `data-conf` token, so
+no measured row binds the board's literal `wsl-node · native` (E12 —
+no `/v1/nodes` document exists in the fixture lane); and
+`run-row[2]:text` keeps the live age (4m) against the board's
+`1h 05m` — no journal timestamp reproduces the board's age literals
+(E9). C13's visual acceptance reviews both as designed drift, not
+defects.
+
+## CDT-763-C6 — the Kanban board lands board-exact (2026-12-08)
+
+C6 lands Kanban's board regions live (rulings F1–F8 in the record
+`kanban-board-match-mockup.md`): the head reads `Run board` with the
+board's `+ Run ticket` verb; the Host and Workflow filter chips join
+the header and cycle the values the live run set carries (labels in
+the board's host words per the C4 ruling, filtering on the raw
+value; the ratified R2 toggle row stays); every card carries the
+C3/C4 contract — ticket, host, subject (the title line is omitted
+when it duplicates the ticket line, F7), and the fact line of state
+words, retry, and age, with the ratified `Waiting · spawn slot`
+reading for spawn-slot waits (F4). The operator-stopped card keeps
+zero verbs (F6, CDT-698-C2) and the running card keeps the
+indeterminate stripe (F3, CDT-715-C4 r4 — no invented fraction). The
+census moves 1501 PASS / 522 ROSTER → 1529 PASS / 518 ROSTER, 0 FAIL,
+exit 0, green at every intermediate commit (State B holds). The 31
+C12 Kanban deferrals retire at the final tree; the per-role bucket
+table is re-derived wholesale from the measured run (TL P2-1).
+
+Residuals are checker-invisible by ruling: card meta text rows keep
+live data (ages, `—` host on the pre-spawn waiter, `Setup probe`
+ticket rows) against the board's literals — dataset-bound, the E3
+pattern (F8); `card-action[1]` presence stays rostered for the
+stopped card (F6); the waiting-card meta prints the ratified reading,
+not the board's `waiting for a slot · autopilot auto` (F4). C13's
+visual acceptance reviews all as designed drift, not defects.
+
+## CDT-763-C7 — the Timeline lands board-exact (2026-12-08)
+
+C7 lands Timeline's content regions live (rulings G1–G8 in the record
+`timeline-screen-match-mockup.md`): the head reads `Today` on the
+heading chrome with the live day · runs · node line beside it and the
+Timeline/Table group at the head's right edge in the board's container
+box; the picked pane draws the board's six stage words (`Scope · Plan ·
+Build · TL review · QA · Ship`) as the workflow's fixed shape; the halt
+and decision readings ride an unmarked record list under that bar; and
+the view's `Run a ticket` verb is deleted with no replacement (run
+entry lives on Main and the board). The lane marks retire with their
+`.timeline-mark` rule and the geometry lane's same-track exemption, so
+the board's lane draws the bar only and the overlap gate keeps its
+teeth. The census moves 1529 PASS / 518 ROSTER → 1581 PASS / 514 ROSTER
+at commit 1 → 1580 PASS / 515 ROSTER at the final tree, 0 FAIL, exit 0,
+green at every intermediate commit (State B holds). The 26 C12
+Timeline deferrals retire at the final tree, 35 Timeline re-pins join
+(21 → 56), the 8 R1 presence regions and the 4 `deferred_vocab` entries
+retire with the markers they waited on (marker inventory 80 → 84), and
+the per-role bucket table, the AC5 map sizes (re-pin 267, deferral 59,
+presence 164, roster_text 16) and the rect census (137 pairs, 411
+placement rows, 548 rect rows) are re-derived wholesale from the
+measured run (TL P2-1).
+
+Residuals are checker-invisible by ruling: the head's data line prints
+the journal's seven runs and the page's live connection reading against
+the board's `6 runs · 1 node` — the fixture lane serves no `/v1/nodes`
+document, the E12 pattern (G5); the stage bar's current-stage highlight
+fails closed to the neutral trail, because the run carries no phase the
+page can read and the lifecycle ladder maps onto the board's six words
+only by invention, the E9/F3 pattern (G2); the record list adds 29.39
+px to the pane box and stretches the Next-up card in the same grid row
+(G3); the bars keep their journal-given spans and state words against
+the board's literals, the E3 pattern (G8); and the Timeline/Table group
+is static chrome — no Table view ships, a new product surface being
+outside this child (G7). C13's visual acceptance reviews all as
+designed drift, not defects.
+
+## CDT-763-C8 — the Console lands board-exact (2026-12-08)
+
+C8 lands Console's content regions live (rulings H1–H8 in the record
+`console-screen-match-mockup.md`): the head's status cluster is the
+board's three items — `chiefd up <age>`, `node <connection word>`,
+`<N> halted` — each run row leads with the board's status glyph, and the
+session tail keeps the decoded prose with its own marker. The
+`#attempt` cell retires (H4): the attempt reading stays on the pane
+facts and the group head's `attempt N`. chiefd stamps its own start and
+serves it as `started_unix_ms` on `/v1/version` (H2); the fixture
+records the start the artboards depict — 5h 12m before its pinned clock
+— so the bar words the board's own uptime on every run. The Details
+rows stay, and their presence keys carry their true reasons: ruling R4's
+toggle row and ruling 3e92aabf's disclosure row replace the false C2-rail
+citation (H6). An unmapped state glyph fails closed to a neutral `·` and
+names its state in `title`, `aria-label`, and `data-state` (H4).
+
+The census moves 1580 PASS / 515 ROSTER → 1602 PASS / 517 ROSTER (the
+all-rows form; the `NF>=5` gate form reads 1588) at commit 1 and at the
+final tree, 0 FAIL, exit 0, green at every intermediate commit (State B
+holds). The 10 C12 Console deferrals retire
+at the final tree (rulings H5, H8), 15 Console re-pins join (28 → 43),
+the 4 R1 presence regions and the 2 `deferred_vocab` entries retire with
+the markers they waited on (marker inventory 84 → 86), and
+`roster_text` gains the tail's decoded line with the D6 citation
+ruling H7 requires (16 → 17). The per-role bucket table, the AC5 map
+sizes (re-pin 282, deferral 49, presence 160, roster_text 17) and the
+rect census (139 pairs, 417 placement rows, 556 rect rows) are
+re-derived wholesale from the measured run (TL P2-1).
+
+Residuals are checker-invisible by ruling: the bar words the served
+uptime on the C4 age ladder (`5h 12m`) beside the board's literal
+`5h12m`, and prints the page's live connection reading and live halted
+count against the board's `node wsl native · 2 halted` — dataset-bound,
+the E3 pattern (H3, E12); the row cells carry the glyph, the journal's
+run ids, host words, and live ages in the ratified R4 urgency order
+against the board's literals (H5); the painted row background follows
+the pane's pick, not the board's first row (H5); and the head and root
+words carry the same live data (H8). C13's visual acceptance reviews all
+as designed drift, not defects.
+
+## CDT-763-C9 — Calm's working panel and ChatFirst's aside land board-exact (2026-12-08)
+
+C9 lands the two screens' remaining content regions live (rulings I1–I8
+in the record `calm-chatfirst-match-mockups.md`). Calm's Working now
+panel marks itself (`working-panel`), carries the run's journal prose
+with the progress track (`calm-progress`) and the Next line
+(`calm-next`), and asks for one action: the parked halt's card leads
+with the gate's first allowed verb, `Stop`. ChatFirst's aside words each
+row with the shared `chat` state form — `Running`, `Stalled`, `Queued`,
+`Stopped`, and `Shipped` for the completed run, on the bar's `shipped`
+precedent — over the facts line `host · state · age` (I4, I5).
+The spawn-slot waiter keeps the F4 reading, which outranks the bare
+`Queued`.
+
+The stripe is the C6 F3 indeterminate band (CDT-715-C4 r4): the journal
+carries no progress fraction, so the card sets no width in the DOM and
+claims no number. The narrative line is the shipped `summaryWhy` →
+`haltWhy` prose and the phase clause is dropped (G2). The Next line names
+the first queued run in the C7 G5 composition (the fixture's CDT-670);
+the board's `when this ships` clause is a board-only literal and appears
+nowhere in the page (I2). C9 changes no gate, serves no
+`resume_supported` field, and leaves the a2 rail, the boards, and the
+chat thread's ratified order untouched (I1, I7).
+
+The census moves 1602 PASS / 517 ROSTER → 1627 PASS / 528 ROSTER (the
+all-rows form; the `NF>=5` gate form reads 1612) at commit 1 and at the
+final tree, 0 FAIL, exit 0, green at every intermediate commit (State B
+holds). The 3 Calm `deferred_vocab` entries retire with the markers they
+waited on (marker inventory 86 → 89) and the 6 R1 Calm presence regions
+retire with them (19 → 13). 23 re-pins join — Calm 5 → 17 and ChatFirst
+26 → 37 — for the panel's box and words, the stripe's box, the Next
+line's box and words, the five aside rows' x and width, and the thread's
+third bubble (rulings I2, I4, I7); `run-action-row[1]` keeps its presence
+key with its true reason, ruling I3 (CDT-698-C2, the C6 F6 shape). The
+per-role bucket table, the AC5 map sizes (re-pin 300 after the five ChatFirst
+aside-box keys retire by improvement — the live words match the board,
+ruling R5 retire (TL C9 F1); deferral 49,
+presence 154, roster_text 17) and the rect census (142 pairs, 426
+placement rows, 568 rect rows) are re-derived wholesale from the
+measured run (TL P2-1). Calm carries 39 ROSTER rows and ChatFirst 53.
+
+Residuals are checker-invisible by ruling: the panel words the journal's
+prose and the G5 Next reading against the board's phase clause and
+causal clause, and draws the F3 stripe where the board prints a filled
+bar — dataset-bound, the E3 pattern (I2); the Needs-you card asks for the
+gate's verb, so the board's Stopped card and its `Resume` label stay
+reference-only (I3); the aside rows carry the journal's host words, chat
+state words, and live ages beside the board's `Claude · TL review · 42m`
+literals, and the done chips keep the live age word where the board
+prints `shipped v2.2.4` — invented literals are forbidden, the F8
+pattern (I4, I5, I6); the notice card keeps the gate's verbs against the
+board's `Show session tail` pill (I8); and the rail rows ride both
+screens, the C2 pattern. C13's visual acceptance reviews all as designed
+drift, not defects.
+
+## CDT-763-C10 — RunDetail's head, meta line, refused Resume, and milestone journal land board-exact (2026-12-08)
+
+C10 lands the detail pane's content regions live (rulings J1–J10 in the
+record `rundetail-screen-match-mockup.md`). The heading prints the
+journaled title under `detail-title` and the run id stays in the crumb
+(J2) — the last two of RunDetail's R1 vocabulary deferrals retire with
+the markers (marker inventory 89 → 91). The meta line composes the
+board's fact line `ticket · stint N · retry X of Y` with the shared
+`factLine` over the served detail fields — `stint` rides the embedded
+`RunStatus` (chief.go:1248), so no API field is added (J3, H2) — and an
+absent fact prints the D3 em-dash. A Resume the gate refuses renders
+visible and disabled with the gate's own typed refusal as its title, in
+this pane only: `renderDetailResume` reads `gateActions`' verdict rather
+than recomputing it, so the gate bytes are unchanged (J4) and the parked
+fixture's refusal reads `resume is not valid from halted`. The journal
+quotes the five named milestones — claim, start, premise, output, halt —
+newest-wins per effect, the `detailFold` discipline
+(chief/detail.go:104-110); heartbeats leave the pane (Console's
+`renderConsoleJournal` is unchanged) and the raw journal stays whole
+behind Raw (J5).
+
+The census moves 1627 PASS / 0 FAIL / 528 ROSTER → 1651 PASS / 0 FAIL /
+528 ROSTER at commit 1 and at the final tree, exit 0, green at every
+intermediate commit (State B holds). The all-rows form is
+`awk '$NF=="PASS"{p++} $NF=="FAIL"{f++} $NF=="ROSTER"{r++} END{print p" "f" "r}'`;
+the `NF>=5` gate form reads 1636 PASS / 528 ROSTER (the C7 P3-3
+discipline: both forms named). 14 re-pins join RunDetail (26 → 40) for
+the header's words, the title's box and words, the visible-disabled
+verb's box and ink, the host card's word, the steer field's words, the
+output and halt row words, and the view root's word (J3, J6, J7, J8);
+the 4 `deferred.RunDetail` text keys retire to the re-pin with their
+rulings, the 4 R1 presence regions retire as the marked regions gain
+boxes (154 → 150), `deferred_vocab.RunDetail` retires empty, and 2
+journal words leave the text gate (17 → 15). The AC5 map sizes re-pin at
+the measured 0 314 45 150 15 (the added-key mutation faults the pin),
+the per-screen ROSTER holds at RunDetail 54 with the bucket rows moving
+(`detail-resume` 4 → 5, `detail-title` 4 → 3), and the rect census
+re-pins at 144 pairs, 432 placement rows, 576 rect rows. The R5
+re-derivation is wholesale: the four RunDetail maps are stripped in a
+scratch tree, the one measured run faults exactly the 54 rows the pane
+measures, and the named awk derives 40 re-pins, 0 deferrals, 10
+presence regions, and 4 text-gate rows — the ratified set, identity
+proven (never hand-copied). Five pins are mutation-proven: marker strip,
+slice restore, one-byte gate mutation, gate recompute, and raw-JSON note
+each fault their test.
+
+Residuals are checker-invisible by ruling: the heading prints the
+journaled title where the board's h1 carries the ticket sentence, the
+rows carry the journal's clocks where the board prints `20:40:18`, the
+facts carry the live agent word where the board prints `omp 18.22.0`,
+and the halt row carries the live `haltWhy` prose where the board prints
+`stalled · 108 s limit` — live prose wins, the E9/F3/G2 doctrine, and
+the four board literals re-pin as the pane's measured rows (J6, J7); the
+refused verb renders visible-disabled where the board draws an enabled
+Resume, because the fixture's run is the parked workflow halt the gate
+refuses (J4); and the pane's five milestones are the journaled five for
+this run — a run with fewer effects shows fewer rows, the fold's own
+discipline (J5). C13's visual acceptance reviews all as designed drift,
+not defects.
+
+## CDT-763-C11 — Mobile's head, hero facts, card meta, and chevrons land board-exact (2026-12-08)
+
+C11 lands the phone artboard's content regions live and carries Triage and
+Palette to the same bar (rulings K0–K12 in the record
+`mobile-triage-palette-match-mockups.md`). The phone head prints the board's
+`Runs` label under `mobile-head` beside the need badge under `need-badge`,
+and the Calm headline hides in that scope only, so the desktop summary is
+byte-identical (K1); the marker inventory moves 91 → 93 and Mobile's two
+R1 vocabulary deferrals retire with the markers. The badge prints the live
+count through the shipped `mobileBadgeText`, and the pill keeps the shipped
+badge surface: the board's red names no shipped token (CDT-715-C2 r8), so
+its fill and ink re-pin (K1, K2). The hero card composes the board's fact
+line `Halted · stalled · omp` with the shared `factLine` over the state
+form and the host word (K3), and the hero's verbs are the shipped
+`mobileTopActions` — the gate's top two, read from `gateActions`, whose
+bytes are unchanged (K3). Each run card prints `Host · state · age` with the
+spawn-slot reading outranking a bare `Queued` (K4, the C9 I5 words), and
+carries the board's chevron as a 16 by 16 `aria-hidden` glyph riding the
+card's role (K5). K6 rules the ~36 px fold clip accepted: the page grows
+5789 → 6115 px because the board's own card list is longer, no layout fix
+is made, and the C12 scroll-region CSS is untouched. The Run-a-ticket verb
+and the zero horizontal scroll hold at the phone width (K0, C12's geometry
+rows: scrollWidth 485, verb bottom 814 inside the page).
+
+Triage keeps the shipped `inboxMeta` composition (K7); the board's
+why-in-meta, dependency, and phase clauses re-pin as the pane's measured
+rows, and the Stop card's words land byte-equal. The recommended mark and
+its tint re-pin at the live gate's first-allowed-verb placement (K9) — the
+live colors stay, they never flip toward the board. The decision head keeps
+its live fields (slug · host · stint) and the board's phrasing re-pins (K8).
+Palette ships no product change (K10): the query grammar, the fixture set,
+and Q1's query all stay. Its ten measured rows join the re-pin map, each
+with a one-line reason — the urgency set (F8), the pill words against the
+board's literals, the dialog's box and the action rows' y as dataset-bound
+re-pins, C5's board-stage presence rows kept with their citations, and the
+gate-verb actions winning (F6, I3).
+
+The census moves 1651 PASS / 0 FAIL / 528 ROSTER → 1677 PASS / 0 FAIL /
+526 ROSTER at both commits, exit 0, green at every intermediate tree (State
+B holds). The all-rows form is
+`awk '$NF=="PASS"{p++} $NF=="FAIL"{f++} $NF=="ROSTER"{r++} END{print p" "f" "r}'`;
+the `NF>=5` gate form reads 1662 PASS / 526 ROSTER (the C7 P3-3 discipline:
+both forms named). The per-screen ROSTER moves Mobile 41 → 39 as the four
+R1 presence regions retire and their marked regions gain boxes; Triage holds
+at 51, Palette at 45, and the seven other screens are byte-identical. 33
+re-pins join (314 → 347): Mobile 11 → 24 for the head's box, the badge's box
+and surface, the hero's words, the meta lines, and the chevrons; Triage
+29 → 39 for the inbox words, the recommendation's placement, the decision
+head's words, and the halt panel's box; Palette 0 → 10. All 27 deferrals of
+the three screens retire to the re-pin map with their rulings, so
+`deferred` carries 18 keys (ChatFirst 9, Calm 9), `deferred_vocab.Mobile`
+retires empty, presence moves 150 → 146, and the text gate holds at 15.
+Nothing retires by improvement: every one of the 73 rows the three screens
+measure still differs from the board, so the map carries them all. The AC5
+map sizes re-pin at the measured 0 347 18 146 15 (a scratch map that carries
+one key more, 346, faults the pin), the AC2 bucket table re-derives with
+Mobile's rows (card 12, need-badge 5, run-action-row 1, run-status-dot 10,
+sidebar 1, sidebar-link 8, view-root 2), and the rect census re-pins at 146
+pairs, 438 placement rows, and 584 rect rows. The R5 re-derivation is
+wholesale: the three screens' maps are stripped in a scratch tree, the one
+measured run faults exactly the 73 rows those panes measure (Mobile 24,
+Triage 39, Palette 10), and one named awk derives each ratified key set —
+identity proven for all three (never hand-copied). Seven pins are
+mutation-proven: the marker strip, the hero meta order, the chevron's width,
+the retired pill line, a static badge word, and a global headline hide each
+fault their test, and the map-size probe faults a map off by one key; the
+Layer A baseline mutation faults its own test with 3 rows and 92 markers.
+
+Residuals are checker-invisible by ruling: the badge prints the live count
+where the board prints `2 need you`, and each card meta line carries the live
+host word, state form, and age where the board prints `Queued after CDT-672`
+and `Running · TL review · 42m` — live data wins, the E9/F3/G2 doctrine, and
+the board's literals re-pin as the marked regions' measured rows (K1, K4);
+the recommended choice keeps the gate's own placement and tint (K9); Palette's
+urgency set, pill words, and dialog box stay the shipped reading (K10); and
+the phone page clips its last card ~36 px below the fold, accepted by K6 with
+no layout change. C13's visual acceptance reviews all as designed drift, not
+defects.
+
+### C11 addendum — operator ruling K13, the phone's navigation (2026-12-08)
+
+The operator ruled on the phone-navigation question that K0 declined
+(option C2, carded on `.claude/autopilot/CDT-763-C11.jsonl`, iter 2, conf
+100). K13 replaces the AC7 "head logo opens a drawer" clause and voids K0's
+no-opener ruling and K6's clip accept-and-record. The build is phone-only:
+the desktop sidebar, its rail, and the Calm head are byte-identical.
+
+The reference pair is committed in-branch at
+`docs/mockups/chief-nav-options/mobile-c2-row-{closed,open}.html/.png`. They
+build on `mobile-original.html`, the restored 838b041 Mobile board. No
+`.dc.html` board changes; the mockups guard stays green (10 pages
+byte-identical).
+
+#### The shipped surface
+
+A 52 px floating glass button sits at the foot's left, on the same bottom row
+as "Run a ticket". Tap opens a vertical glass menu that rises from the button:
+228 px wide, 24 px radius, items Summary, Needs you (count badge), Runs,
+Kanban, Timeline, Chat, Console. No "Run a ticket" item. The button turns into
+the close (X) while the menu is open, and a light blurred scrim covers the
+artboard root; its tap closes the menu. The items open the desktop rail's own
+targets through `gotoView`, so the phone invents no route. The markup ships
+present in the DOM and closed, so the closed state is the static dump state
+and the open state is JS.
+
+#### Deviations from the Mobile board (the ruling is the reason)
+
+1. **"Run a ticket" width.** The verb pays `margin-left: 64px` so the button
+   and the verb share the row. It measures 294 px wide at x = 80 where the
+   board draws 358 px at x = 16. Both boxes' foot stays at 814. The re-pin
+   carries `primary-action[0]:width` and `primary-action[0]:x`, cited K13.
+2. **The nav button and its dot.** The board draws no opener, so
+   `mobile-nav-button[0]` and `mobile-nav-dot[0]` are presence regions with
+   the ruling as their citation.
+3. **The glass literals.** The ruling names them: `rgba(255, 255, 255, .52)`,
+   `backdrop-filter: blur(22px) saturate(180%)`, a
+   `1px solid rgba(255, 255, 255, .7)` border,
+   `box-shadow: 0 10px 30px rgba(17, 17, 20, .18), inset 0 1px 0 rgba(255, 255, 255, .8)`,
+   the scrim's `rgba(245, 245, 247, .25)` over `blur(3px)`, the on-mark's
+   `rgba(17, 17, 20, .08)`, the dot's `#EF4444` over
+   `2px solid rgba(255, 255, 255, .9)`. No shipped token names them, exactly
+   as the board's badge red at K1. `web_test.go` carries the ruling-cited
+   exemption, bounded: each literal may appear only inside the K13 block, so
+   none can spread to a surface the ruling does not speak for. The board's
+   `#FEE2E2`, `#991B1B`, and `#27272A` stay banned, and no live colour flips.
+   Where `backdrop-filter` is unsupported the glass is solid white
+   (`var(--panel)`, the phone scope's own panel) under
+   `@supports not (backdrop-filter: blur(1px))`.
+4. **The last card.** K6's clip accept-and-record is void. The run list pays
+   the verb band inside its scroll box (`padding-bottom: 88px`) as well as
+   outside it, so the list scrolls to its end with the last card clear of the
+   bottom row. The C12 machinery is intact: the phone root's fixed 844, the
+   flex scroll region, and the 88 px reserve.
+
+#### Proof
+
+The census moves 1677 PASS / 0 FAIL / 526 ROSTER → 1675 PASS / 0 FAIL /
+530 ROSTER (all-rows form; the `NF>=5` gate form 1662 → 1660 PASS / 530
+ROSTER), exit 0 at every commit. Two PASS rows became designed drift (the
+verb's box) and four ROSTER rows joined. AC2 Mobile 39 → 43:
+`mobile-nav-button 1`, `mobile-nav-dot 1`, `primary-action 2`. The AC5 map
+sizes re-pin at 0 349 18 148 15. The rect census holds at 146 pairs, 438
+placement rows, and 584 rect rows — the new regions are live-side only, so
+they add no matched pair. Markers 93 → 104. Both AC2 tables re-derived
+wholesale from one measured run and diffed to identity. The R5 re-derivation
+for Mobile is wholesale: the maps are stripped in a scratch tree, the one
+measured run faults exactly the 43 rows Mobile measures, and one named awk
+derives the ratified 43-key set (re-pin 26, presence 17) — identity proven,
+never hand-copied.
+
+The geometry lane holds its phone rows: h-scroll 485 ≤ 485, run-verb bottom
+814, phone-bar-box bottom 701/701.
+
+The DOM proof runs in `chief-conformance:cdt-714` at 390 × 844 over the
+staged live page. Closed:
+`btnBox "mobile-nav 16,762 52x52 bottom=814"`,
+`btnAriaExpanded "false"`, `btnAriaLabel "Open the menu"`,
+`btnBg "rgba(255, 255, 255, 0.52)"`,
+`btnBackdrop "blur(22px) saturate(1.8)"`,
+`btnGlyphOpenShown "block"` with `btnGlyphCloseShown "none"`,
+`menuHidden true` / `menuDisplay "none"`, `scrimHidden true` /
+`scrimDisplay "none"`, `dotHidden false` with `dotBg "rgb(239, 68, 68)"`,
+`count "1 hidden=false"`, and the verb
+`"summary-run-ticket 80,766 294x48 bottom=814"` with `verbMarginLeft "64px"`.
+Open, after one dispatched tap on the button: `btnClass "mobile-nav open"`,
+`btnAriaExpanded "true"`, `btnAriaLabel "Close the menu"`,
+`btnGlyphOpenShown "none"` / `btnGlyphCloseShown "block"`,
+`menuHidden false` / `menuDisplay "flex"`,
+`menuBox "mobile-nav-menu 16,372 228x380 bottom=752"`,
+`menuRadius "24px"`, `menuWidth "228px"`, `scrimHidden false` /
+`scrimDisplay "block"`, and the items
+`["Summary[on]","Needs you1","Runs","Kanban","Timeline","Chat","Console"]`.
+A scrim tap returns the page to the closed state verbatim. Scrolled to its
+end, the list reads `last card bottom=668`, `list clip bottom=756`,
+`verb top=766` — the last card clears the bottom row.
+
+Seventeen pins are mutation-proven on scratch copies, the real tree
+untouched: the marker strip, the verb's 64 px margin, an added Run-a-ticket
+item, the menu's 228 px width, the deleted fallback, an unguarded needs dot,
+the deleted scrim handler, the deleted list padding, a glass literal that
+leaks past the K13 block, the close-X rule, `gotoView` that leaves the menu
+open, and an item that stops routing through it each fault their test. On the
+checker side, a stripped presence key, a stripped re-pin key, an inert
+presence key, a dropped bucket row, and one extra map key each fault their
+lane.
+
+The menu, the scrim, and the seven items are hidden in the closed state, so
+the visible-only rule measures no rows for them. Wave 7's rule (T11) bars an
+inert presence key, so they carry none: the browser probe and `web_test.go`
+pin them.
+
+#### Decisions the ruling left open
+
+- The on-mark rides the view the operator is reading, so on the phone home
+  Summary carries it (`aria-current="page"`), where the reference's static
+  mockup marks its own "Runs" row. The items keep the rail's seven targets.
+- "Runs" is the phone's name for the rail's Board target; the ruling names it
+  and the rail's word stays on the desktop.
+- The scrim covers the artboard root (`view-root`), as the reference draws it,
+  so the shipped phone bar at the foot is not dimmed.
+- The items are buttons, like the rail's rows, because they route; the
+  reference's anchors would need hrefs the page does not use.
+- The menu's count badge folds away at zero needs, the rail badge's rule.
+
+## CDT-763-F1 — the driver's round-1 visual fixes (2026-12-08)
+
+The C13 driver walk passed 0 of 10 screens. The record
+`.claude/backlog/c13-fix-wave-driver-visual-fails-all-ten-screens.md` carries
+the driver's list and the binding T/L rulings; the list is the spec. Three
+commits land it: the shared rail items (S1-S5), the per-screen items, and the
+wholesale re-derivation plus this section.
+
+### The fixes that landed
+
+Shared, on every desktop screen:
+
+- **S1** — the rail's foot is the a2 foot: the node-status line above the
+  rail's ONE collapse control, labelled "Collapse"
+  (`a2-sidebar-expanded.html:9-10,25-27`). The stray `‹ ›` pair on the "Run a
+  ticket" row was the collapse control drawing both chevrons: the pair is now
+  stated on the glyph (`.nav-glyph .glyph-*`), so one chevron shows per state.
+  The node line takes the foot's `margin-top: auto`, so "live" stops landing
+  under the nav, and D-1's live word stands.
+- **S2** — the brand row's a2 type (15 px/600 wordmark, 12 px mono version) is
+  stated once on `body[data-screen="desktop"]`, so all ten screens match Main.
+- **S3** — `#theme-toggle` leaves the rail, the sheet, and the wiring. The
+  command palette's theme verb is the page's only switch (ruling E2).
+- **S4** — the active rail row wears the a2 highlight `#EEF0FB` on the light
+  scopes and a dark tint of Console's own accent on its dark scope.
+- **S5** — `stripIdPrefix` drops a leading ticket id and its separator before a
+  title composes, so `inboxTitle`, `boardTitle`, and the palette's ticket label
+  print the id once.
+
+Per screen: Main's verb is the artboard's blue primary and its titles are 500,
+with the drawer's Step row hide-when-empty; Console's journal row is a
+four-column grid with gaps, both toggle rows ride their own header, Details
+clears the foot, and the header dots are green for up on the dark scope;
+Kanban's card header stays one line with a truncating state chip and no empty
+host chip; Timeline's halted bar and badge wear the board's amber, its run
+column is compact, its grid rules ride the axis ticks full height, the chart
+fits the width, and the queued bar carries its word; ChatFirst's composer is
+one line with its Send inside, its run picker a compact chip, and its pills at
+500; RunDetail's dots name their milestone colour, its steer note sits dark
+with a blue verb, and the header words `silent <age>` from the last output;
+Palette's selected row is the artboard's dark row and its scrim out-ranks the
+shipped stacks over the rail; Mobile's tab bar leaves the page at phone width,
+its menu marks the view it opens, and its halted card's reason is
+hide-when-empty prose; Calm's headline keeps its serif and loses its rule, its
+chip separator keeps its space, and its running stripe travels inside the
+track; Triage's "Why it halted" is one plain sentence with the board's retry
+count, the raw `halt.detail` append is gone, and the age rides the row's right
+edge.
+
+### The F1 colour blocks (ruling T3)
+
+Two bounded regions own the wave's literals: the shared block
+(`style.css:4633-4680`) and the per-screen block
+(`style.css:4682-4898`). `TestTheF1BlockKeepsItsOwnLiterals` counts every
+literal in the sheet against its count inside the blocks, so an exemption
+never escapes its block, and the sheet keeps its bans (`#FEE2E2`, `#991B1B`,
+`#27272A`).
+
+| Literal | Sites | Owner |
+|---|---|---|
+| `#EEF0FB` | 1 | F1 only — the a2 active-rail highlight (S4) |
+| `#1D2330`, `#1B2337`, `#DCE6FA` | 1 each | F1 only — Console's dark-scope rail tint (S4) |
+| `#D97706` | 1 | F1 only — the halt dot (`RunDetail.html:56`) |
+| `#FEF0C7`, `#F7C66B`, `#7A4A06` | 2 each | the shipped `stalled` trio, re-used by the `halted` bar (`Timeline.html:52`) |
+| `#16A34A` | 2 | the shipped `--dot-completed`, re-used by the premise dot (`RunDetail.html:54`) |
+| `#EEF2FA` | 8 | shipped ink, re-used by the dark steer note (`RunDetail.html:68`) |
+
+The three re-used values ride their own selector pins, so the F1-only list
+names exactly the wave's new literals.
+
+### The split-out flags
+
+- **Calm's progress fill** — the stripe is visible (the shared keyframes started
+  the fill outside the track). The fill's fraction needs a served field, so the
+  wiring is a chiefd ticket. Ruling C6 F3 (indeterminate) stands.
+- **Main's Step row** — the row hides when the run record carries no step. Its
+  content needs a served phase field on the board row: a chiefd ticket.
+- **The phone's nav on a non-Summary view** — ruling K13 freezes the glass
+  menu's item list, so removing the phone's tab bar (the driver's item Mobile)
+  leaves the menu as the only nav at phone width. A non-Summary view's in-page
+  route back to Summary is a round-2 item.
+- **The register's D-list text** lives on Linear CDT-763; this section records
+  the amendment.
+
+### Register amendment (the L-series ruling)
+
+- **D-15 is killed**: Console's header status dot is green for up/healthy on the
+  dark scope. The dark-scope state set rides the scope's own tokens.
+- **D-4 is killed for Calm only**: the running Calm card's stripe is visible.
+  The Kanban reading of D-4 stands, so Kanban keeps its own keyframes.
+- **D-1..D-14 and D-16 stand**: no live colour or word on a rated surface flips
+  toward the board in this wave. The amber `halted` bar is the improvement path
+  ruling T3 names (the board's own amber), and it retires the R2 red-bar and
+  purple-badge keys.
+
+### Proof
+
+The census moves 1675 PASS / 0 FAIL / 530 ROSTER → 1666 PASS / 0 FAIL / 530
+ROSTER (all-rows form; the `NF>=5` gate form 1660 → 1651 PASS / 530 ROSTER),
+exit 0 at every commit. Nine PASS rows leave the measured set: the phone's nav
+row retires at phone width (ruling K13's glass menu is the only nav), so the
+visible-only rule takes `sidebar[0]` and `sidebar-link[0..7]` out with no DOM
+edit, and the mobile presence map retires those nine keys with the driver
+citation.
+
+AC2 per-screen ROSTER: Console 66 → 75 (the journal's six gap rows and three
+run-row `y` re-pins), Main 34 → 35, ChatFirst 53 → 52, Mobile 43 → 34. The
+bucket table follows: `Console journal-row` 12 → 18, `Console run-row` 25 → 28,
+`Main run-row` 4 → 5, `ChatFirst chat-input` 5 → 4, and `Mobile sidebar`
+1 → 0 with `Mobile sidebar-link` 8 → 0. AC5 map sizes re-pin at
+**0 376 0 139 15** (class a 0, re-pin 376, deferral 0, presence 139, text 15):
+the deferral class retires wholesale into the re-pin map with its rulings, the
+C11 precedent. Markers hold at 104 — no `data-conf` site moved. The rect
+census holds at 146 pairs, 438 placement rows, and 584 rect rows.
+
+The geometry lane moves 181 PASS / 0 FAIL → 189 PASS / 0 FAIL. The new run is
+Mobile at 390 px (`frame390.html`), and its rows emit at `innerWidth === 390`
+alone: `phone-h-scroll-390` (scrollWidth 390 ≤ 390), `phone-tab-bar`
+(`display: none`), and `phone-menu-marks-view` (one lit item,
+`data-nav-view == view`). Chromium clamps `--window-size=390,844` on the dump
+path — measured `innerWidth=500 innerHeight=701 clientW=485` — and the
+`--screenshot` path carries no DOM, so the row measures in the 390 px iframe
+harness (recorded in the lane's comment). The lane fails closed: a frame that
+reports no 390 row yields `the frame measured no 390 px viewport` FAIL.
+
+The R5 re-derivation is wholesale over all ten screens: the five maps are
+stripped in a scratch copy, one measured run faults 530 rows (Main 35, Console
+75, Kanban 78, Timeline 67, ChatFirst 52, RunDetail 54, Palette 45, Mobile 34,
+Calm 39, Triage 51), and one named awk derives each ratified key set — 530
+keys, identity proven against the run, never hand-copied. Ten keys retire by
+improvement (the nine mobile rail presences above, plus
+`ChatFirst chat-input[0]:height`, which the one-line composer measures equal)
+and ten join (`Console journal-row[0..5]:gap`, `Console run-row[0..2]:y`, and
+`Main run-row[3]:text`). Both AC2 tables and the AC5 size pin re-derive from
+the same run.
+
+Mutation lanes on scratch copies (the real tree untouched): the AC5 size probe
+faults a map off by one key, the reason probe names an emptied reason line, the
+AC2 bucket probe names a dropped row, a stripped re-pin key returns its FAIL
+row to the census, `phone-h-scroll-390` fails a page that overflows at 390 px,
+and a moved 390 gate trips the lane's fail-closed row. The wave's 24
+per-screen and shared pins bite the same way (the tab-bar hide, the menu's
+current-view mark, the dot map, the stripe, the plain-sentence why plus its raw
+internals ban, the F1 bounded literals in and out, the scrim ordering, the
+journal grid, the console dot, the head-row box, the kanban line, the amber
+bar, the grid rules, the board verb, the palette row, the composer, the drawer
+Step row, the console toggle seat, and the lane's compact column).
+
+The six T7 DOM probes run in `chief-conformance:cdt-714` (chromium
+`--dump-dom`, phone 390 × 844 through the 390 px frame, desktop 1280 × 820; no
+image is read):
+
+1. Phone menu, view `console`: `console[on](aria-current=page)` with every
+   other item `[off]`, and the lit box `background=rgb(19, 24, 36)
+   color=rgb(200, 208, 224)`; after `gotoView("kanban")`, `kanban[on]`.
+2. Phone at 390: `innerWidth=390 clientW=390`, `.viewnav display=none
+   count=1`, `scrollWidth=390 bodyScrollWidth=390`, `OVER(0)`.
+3. Palette open on a desktop view: `#palette-backdrop pos=fixed z=60 | header
+   pos=fixed z=6`, and `paint@(110,400)=div#palette-backdrop z=60` — the scrim
+   paints over the rail.
+4. Console journal row: `display=grid grid-template-columns=15.0156px
+   60.0156px 52.5156px 176.562px gap=12px 0px`, cells at
+   `x=904.89 | 931.91 | 1003.92 | 1068.44`; the toggle row's parent is
+   `section.console-runs`, under the column heads at `bottom=84`,
+   `toggles-top=84`.
+5. Rail foot: `rail-children=div.brand,nav.viewnav,p#conn,ul#tally,p.scope,
+   button#sidebar-toggle`, `#conn(live) top=312 bottom=354`,
+   `#sidebar-toggle top=614 bottom=650 label="Collapse" last-in-rail=true`,
+   `conn/toggle overlap=false gap=260`, and
+   `glyphs-expanded=collapse:block expand:none` →
+   `collapsed collapse:none expand:block`.
+6. Steer on the run page: `posts=["/v1/runs/cdt-671-progress-signal/corrections"]`
+   from the page's one JSON action call site, the thread tail
+   `li.you[You]:Steer cdt-671-progress-signal: re-run the gate checks first`,
+   and the field `bg=rgba(0, 0, 0, 0)` over the dark island with
+   `button bg=rgb(11, 99, 206)`.
+
+---
+
+## CDT-763-F2 — the chief-linear pivot (fix wave 2)
+
+This section records the acceptance contract of fix wave F2 (ticket
+CDT-763-F2, Linear CDT-780). The operator ruling binds the design target: the
+grey Linear-style system in `docs/mockups/chief-linear/` — greys only, colour
+only in the five status icons, one token set, Inter 13px at weights 400 and
+600, IBM Plex Mono 12px for logs, ids, and commands. Each screen re-skins to
+its own chief-linear artboard. The canvas artboards in
+`docs/mockups/chief-ui-canvas/` stay at commit 838b041 as guarded historical
+artifacts.
+
+### Wave scope
+
+Thirteen behaviour commits land on `feat/epic-CDT-763`: the data and
+behaviour pass (c0), the shared chrome (c1), the rail and the geometry
+retarget (c2), and one commit per screen — runs, needs, detail, today,
+kanban, timeline, chat, console, palette, phone (c3–c12) — then this
+render-mechanism commit. State B gates every commit: `go test ./cmd/chiefd/...`,
+the retargeted `check-geometry.sh`, `tools/check-chief-ui-mockups.sh`, and the
+fixture-provenance tests. The wave ships no acceptance render; the mechanism
+below prepares them.
+
+### Checker verdict
+
+- **T9** — `web/conformance/check.sh` is removed. The canvas-bound checker
+  (the census, the AC2/AC5 buckets, the ROSTER machinery, the presence
+  tripwires) died with the canvas artboards it measured. The ship gate no
+  longer runs it.
+- **T10** — the geometry lane is retargeted. `check-geometry.sh` now stages
+  the live page through `stage.sh live` and runs `geometry.js`, the
+  rail-health driver: the rail's width and pitch at both viewports, the
+  pairwise painted-box overlap gate, the h-scroll bound, and the phone's
+  390px rows. It runs from `control-plane/cmd/chiefd/web/conformance/` in
+  `chief-conformance:cdt-714`.
+- **T11** — the canvas geometry test corpus is gone. The surviving pins
+  re-anchor to the chief-linear HTML sources
+  (`docs/mockups/chief-linear/*.html`), and
+  `TestTheDisplayWordsAreTheArtboardsOwn` keeps its ban/pin mechanism with
+  that authority.
+- **T12** — the ship-gate set for the wave: the full `go test ./cmd/chiefd/...`
+  suite, the retargeted `check-geometry.sh`, and
+  `tools/check-chief-ui-mockups.sh` (scope: `chief-ui-canvas` only, the
+  reference pages byte-identical). The gate bytes stay byte-identical through
+  the wave, except the T5.6 action-retry "stopped" carve-out, which carries
+  its mutation proof in the ticket record.
+
+### Render mechanism (T23)
+
+The renderer produces the acceptance shots from the delivered page. Prepare,
+verify, and run it in the MAIN checkout; the shots land untracked in
+`docs/mockups/acceptance/2.9.12/`.
+
+1. Stage one screen per shot with the render mode:
+   `bash control-plane/cmd/chiefd/web/conformance/stage.sh render <Screen> <dir>`.
+   The mode ships the page, the fixture, the stubs, and `render-boot.js`; it
+   ships no measurement driver. It ships the frame harness the screen shoots
+   through: `frame-desktop.html` for a desktop screen, `frame-phone.html` for
+   the phone.
+2. Seed the theme per shot with the query: append `?theme=light` or
+   `?theme=dark` to the staged `file://` URL. `render-boot.js` writes
+   `chief.theme` before `app.js` boots.
+3. Apply the screen's open state with the query: `?open=palette` dispatches
+   the palette's Ctrl+K, `?open=run-page` opens the staged pick's run page,
+   and `?open=menu` opens the phone menu.
+4. Screenshot every shot through a frame harness. Chromium 156 keeps 143 px
+   of window chrome inside `--window-size`. A `--window-size=W,H` window lays
+   the page out at W x (H-143) and captures W x H. The page paints rows
+   0..(H-144); the last 143 rows are canvas. That build dropped old headless:
+   `--headless`, `--headless=old`, and `--headless=new` all measure the same
+   viewport. `--app` writes no screenshot and `--kiosk` ignores
+   `--window-size`.
+
+   Screenshot a desktop screen through `frame-desktop.html`. It is the render
+   twin of `frame-phone.html`: one iframe of exactly 1280x820, whose `src`
+   carries the shot's own query. `stage.sh render <Screen>` ships it with the
+   page. The 1280x963 window lays the harness out at exactly 1280x820, so the
+   frame fills the page area.
+
+   ```bash
+   docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp \
+     -e HOME=/tmp -v "$dir:/work" chief-conformance:cdt-714 \
+     chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
+     --allow-file-access-from-files --user-data-dir=/tmp/p \
+     --window-size=1280,963 --virtual-time-budget=3000 \
+     --screenshot=/work/Runs-closed-dark.png \
+     "file:///work/frame-desktop.html?theme=dark"
+   ```
+
+   The capture is 1280x963. Rows 0..819 hold the whole 1280x820 page. Rows
+   820..962 are the band: the harness body's own canvas colour (`#fff` light,
+   `#111113` dark). CDT-763-F5 (driver item SHOTS) retires the band from the
+   shot — a flat strip under the page reads as a layout bug. Crop it with the
+   shipped script, from the MAIN checkout:
+
+   ```bash
+   bash control-plane/cmd/chiefd/web/conformance/crop-shot.sh \
+     "$dir/Runs-closed-dark.png" "$dir/Runs-closed-dark-crop.png"
+   mv "$dir/Runs-closed-dark-crop.png" "$dir/Runs-closed-dark.png"
+   ```
+
+   The crop is a netpbm pass (`pngtopnm`, `pnmcut`, `pnmtopng`) run on the
+   host: the pinned container ships no pixel tool. It never resamples, so the
+   page's rows keep their bytes. The shipped desktop shot is 1280x820. Review
+   it whole.
+
+   Prove a desktop shot with text, never with the image. Run the same command
+   with `--dump-dom` and read `<pre id="conf-render">`. The harness copies the
+   frame's facts there. A Runs dark shot reads
+   `inner=1280x820 screen=desktop view=board rail=expanded palette=closed
+   dark=on canvas=rgb(17, 17, 19) frame=0,0 1280x820 host=1280x820`.
+   `inner=1280x820` is the viewport proof and `frame=0,0 1280x820` says the
+   page covers the rows the crop keeps. The Palette shot reads
+   `palette=open` and the Detail shot reads `view=detail`.
+
+   Screenshot every phone shot through the frame harness. Chromium clamps a
+   small window: `--window-size=390,844` measures innerWidth 500, sets
+   `data-screen="desktop"`, and hides the run list. The phone page never
+   renders in a direct phone window.
+   `stage.sh render Phone` ships `frame-phone.html` with the page. It is the
+   render twin of the geometry lane's `frame390.html`: one iframe of exactly
+   390 px, whose `src` carries the shot's own query. `render-boot.js` runs
+   inside the frame, so the frame seeds its own theme, view, and open state.
+
+   ```bash
+   docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp \
+     -e HOME=/tmp -v "$dir:/work" chief-conformance:cdt-714 \
+     chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
+     --allow-file-access-from-files --user-data-dir=/tmp/p \
+     --window-size=500,990 --virtual-time-budget=3000 \
+     --screenshot=/work/Phone-closed-dark.png \
+     "file:///work/frame-phone.html?theme=dark"
+   ```
+
+   A 500x990 window gives a 500x847 page viewport. The 390x844 frame sits at
+   the capture's origin (columns 0..389, rows 0..843), so the crop keeps the
+   page alone. The capture is 500x990; finish the phone shot with the crop, the
+   same netpbm pass the desktop path uses:
+
+   ```bash
+   bash control-plane/cmd/chiefd/web/conformance/crop-shot.sh \
+     "$dir/Phone-closed-dark.png" "$dir/Phone-closed-dark-crop.png" 390 844
+   mv "$dir/Phone-closed-dark-crop.png" "$dir/Phone-closed-dark.png"
+   ```
+
+   The shipped PNG is 390x844. Every row is page: no harness frame, no grey
+   gutters at the sides, no band below the page. `frame=0,0 390x844` in the
+   proof says the frame covers the rows and columns the crop keeps.
+
+   Prove a phone shot with text, never with the image. Run the same command
+   with `--dump-dom` and read `<pre id="conf-render">`. The harness copies the
+   frame's facts there. A closed light shot must read
+   `inner=390x844 screen=mobile view=summary runlist=shown menu=closed
+   dark=off`. The open shots add `menu=open expanded=true open-class=on`,
+   and the dark shots read `dark=on`.
+
+5. The shot set: nine desktop screens (Runs, Needs, Detail, Today, Kanban,
+   Timeline, Chat, Console, Palette) at a 1280x820 page viewport, light and
+   dark — 18 shots. The phone adds four shots on the frame harness: 390x844,
+   closed and open, light and dark — 22 shots in all. Detail and Palette
+   carry their `open` action; each phone open shot carries `open=menu`.
+6. Name each shot `<Screen>-<state>-<theme>.png`. State is the shot's open
+   action, or `closed` when the screen carries none. Review every
+   product-vs-chief-linear pair by eye. An automated judge answers nothing.
+
+The desktop path is smoke-proven on the harness (the 143 px amendment). The
+render mode staged Runs and `frame-desktop.html` produced two byte-differing
+1280x963 PNGs, one per theme, in `chief-conformance:cdt-714`. Both proofs read
+`inner=1280x820 screen=desktop view=board rail=expanded frame=0,0 1280x820
+host=1280x820`. The dark proof reads `dark=on` with
+`canvas=rgb(17, 17, 19)` and the light proof reads `dark=off` with
+`canvas=rgb(255, 255, 255)`. A pixel scan read rows 820..962 flat at each
+theme's canvas colour, and rows 0..819 carried the page. The Palette proof read
+`palette=open` and the Detail proof read `view=detail`. The smoke artifacts are
+deleted. The first mechanism shot the desktop page directly at
+`--window-size=1280,820`; that window lays the page out at 1280x677, so the
+harness retires it.
+
+CDT-763-F5 (driver item SHOTS) smoke-proved the crop the same way. The render
+mode staged Runs, the harness produced the two 1280x963 captures, and
+`crop-shot.sh` turned each into a 1280x820 PNG. Both proofs still read
+`inner=1280x820 … frame=0,0 1280x820 host=1280x820`. A row scan read every
+cropped row (0, 1, 409, 818, 819) byte-identical to the capture's own row, the
+capture's 143 band rows (820..962) all one flat hash, and zero cropped rows flat
+at the canvas colour — the last non-flat row is 819, so the page fills the
+cropped shot to its last row. The two crops differ in bytes. The smoke
+artifacts are deleted.
+
+The phone path is smoke-proven the same way (P2-1). The render mode staged
+Phone and the harness produced four 500x990 PNGs — closed and open, light and
+dark — in `chief-conformance:cdt-714`. Every `--dump-dom` proof read
+`inner=390x844 screen=mobile view=summary runlist=shown rows=5
+frame=55,0 390x844 host=500x847`. The open shots added
+`menu=open expanded=true open-class=on`, the dark shots read `dark=on`, and
+the four shots differ in bytes. The smoke artifacts are deleted. A pixel scan
+on a light closed shot puts the phone at x 55..444, y 0..843, and the band at
+rows 844..989. That scan corrects the y range this section first recorded: the
+band sits under the page, never above it.
+
+CDT-763-F6 (driver item P1) moves the frame to the capture's origin and puts
+the phone shot through the crop. The render mode staged Phone and the harness
+produced the captures at 500x990; every `--dump-dom` proof now reads
+`inner=390x844 screen=mobile view=summary runlist=shown rows=5
+frame=0,0 390x844 host=500x847`. `crop-shot.sh <shot> <out> 390 844` cut each
+to a 390x844 PNG. Rows 0, 1, 409, 842, 843 of each crop are byte-identical to
+the capture's own rows, zero crop rows are flat at the harness band colour
+`rgb(31, 34, 39)`, and the last non-flat row is 830 in both themes — the
+artboard's own bottom padding, so the page fills the shot to its last row. The
+light and dark crops differ in bytes. The smoke artifacts are deleted.

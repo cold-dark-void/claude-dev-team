@@ -272,10 +272,16 @@ func (c *Chief) apiGraph(w http.ResponseWriter, r *http.Request) {
 // build time (SPEC-043 CDT-678 AC1). The values are the binary's own, never a
 // file read, so the answer names the code that is running — what the verify
 // row and the web UI show. An unstamped binary answers DefaultVersion ("dev")
-// and an empty commit. The read writes nothing.
+// and an empty commit. started_unix_ms is when this Chief was built, so the
+// Console's status bar can print the uptime it was served
+// (CDT-763-C8 ruling H2). hostname is the node this process runs on
+// (os.Hostname, CDT-763-F2 ruling T5.7) — the rail's foot words it. The read
+// writes nothing.
 func (c *Chief) apiVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version": c.version, "commit": c.commit,
+		"started_unix_ms": c.started.UnixMilli(),
+		"hostname":        c.hostname,
 	})
 }
 

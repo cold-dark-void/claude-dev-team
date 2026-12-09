@@ -52,6 +52,14 @@
         d.last_heartbeat_ts = ev.ts;
       } else if (ev.kind === "run_progress") {
         d.last_progress_ts = ev.ts;
+        // CDT-763-F2 ruling T5.10: the phase the artboards depict rides the
+        // run_progress row (the fixture's phase source; the live chiefd's
+        // spool phases are outside the journal, so a live row with no phase
+        // records designed drift). stage is the conformance-only fill index
+        // (the STAGE_WORDS slot, 0-based) — the fill readers consume it at
+        // the theme wave; the field lands now so the source is one row.
+        if (p.phase) d.phase = p.phase;
+        if (p.stage !== undefined) d.stage = p.stage;
       } else if (ev.kind === "run_halted") {
         d.state = "halted:" + p.reason;
         d.halt = { run_id: d.run_id, seq: ev.seq, reason: p.reason,
@@ -63,17 +71,34 @@
         d.state = "failed";
       } else if (ev.kind === "side_effect") {
         if (p.effect === "slot.grant" && p.outcome) d.slotState = "held";
-        if (p.effect === "slot.wait" && !p.outcome) d.slotState = "waiting";
+        if (p.effect === "slot.wait" && !p.outcome) {
+          d.slotState = "waiting";
+          // The refused grant's host (CDT-721-C5): the slot.wait row's own
+          // payload names it, the way the queue ledger's Slot.Host does.
+          d.slotHost = p.slot_host || "";
+        }
         if (p.effect === "slot.wait" && p.outcome) d.slotState = "";
         if (p.effect === "slot.release") d.slotState = "released";
         if (p.effect === "agent.start" && !p.intent_seq && p.intent
-          && HOST_BY_COMMAND[String(p.intent.command || "")]) {
-          d.host = HOST_BY_COMMAND[p.intent.command];
+          && (HOST_BY_COMMAND[String(p.intent.command || "")]
+            || p.intent.runner === "native")) {
+          // The native probe spawns no host CLI: its intent names the
+          // runner type, and the board reads that reading (CDT-763-C4
+          // ruling D2a, chief/detail.go detailFold).
+          d.host = HOST_BY_COMMAND[String(p.intent.command || "")]
+            || "native";
           d.attempt = p.intent.attempt || d.attempt || 1;
         }
         if (p.effect === "agent.premise") {
           const raw = p.outcome || p.intent || {};
           if (raw.premise) d.premise = raw.premise;
+        }
+        if (p.effect === "ticket.title") {
+          // CDT-763-C3: the title the workflow's Step 1 journaled — the
+          // detail fold's order (chief/detail.go): the outcome closes the
+          // effect without naming a title, so the intent's title stands.
+          const raw = p.outcome || p.intent || {};
+          if (raw.title) d.title = raw.title;
         }
       }
     }
@@ -94,25 +119,54 @@
   for (const rows of byRun.values()) folded.push(foldRun(rows));
 
   // The board row: the status the board reads, slot state strongest-first
-  // (waiting outranks held, per queue.slotState).
+  // (waiting outranks held, per queue.slotState). The detail fields the real
+  // /v1/runs rows carry ride along (CDT-763-C12 C3 QA F3): premise (the
+  // title-over-premise precedence inboxTitle reads), the attempt number
+  // (the `· attempt N` suffix, omitted for a first attempt like the Go
+  // `attempt,omitempty` tag), and the refused grant's slot_host (the
+  // CDT-721-C5 spawn-slot reading).
   function boardRow(d) {
     const r = { run_id: d.run_id, state: d.state, ticket: d.ticket,
       workflow: d.workflow, model: d.model, owner: d.owner, stint: d.stint,
       last_heartbeat_ts: d.last_heartbeat_ts };
+    if (d.host) r.host = d.host;
+    if (d.title) r.title = d.title;
+    if (d.premise) r.premise = d.premise;
+    // The served row's phase (chief.RunStatus.Phase, omitempty) and the
+    // conformance-only stage index (T5.10).
+    if (d.phase) r.phase = d.phase;
+    if (d.stage !== undefined) r.stage = d.stage;
+    if (d.attempt > 1) r.attempt = d.attempt;
     if (d.halt) r.halt = d.halt;
     if (d.slotState) r.slot = d.slotState;
+    if (d.slotState === "waiting" && d.slotHost) r.slot_host = d.slotHost;
+    // The host rule chiefd serves (chief.go: a run that waits for a spawn
+    // slot has no start record yet, so the refused grant's host stands in).
+    // The staged fold left it out, so the queued row wore no host chip and
+    // the Console's host cell stayed empty where runs.html:17 and
+    // console.html draw the host (CDT-763-F2 QA F4).
+    if (!r.host && d.slotState === "waiting" && d.slotHost) r.host = d.slotHost;
+    // The resume route (CDT-763-F2 QA F3): chiefd's /v1/runs answers with
+    // chief.Details() (chief/api.go), so a real board row carries
+    // resume_supported (chief/detail.go reads it off the host). A hosted run
+    // has a route; the staged row says the same, or every board-row surface
+    // drops Resume and the needs pane prints the no-route tag.
+    if (d.host) r.resume_supported = true;
     return r;
   }
 
   // The detail doc: the board row plus detailOf's folds (the host the start
-  // record names, the newest agent.premise row's premise, the attempt the
-  // run id names, the caps the run_started row journals).
+  // record names, the newest agent.premise row's premise, the title the
+  // ticket.title rows name, the attempt the run id names, the caps the
+  // run_started row journals).
   function detailRow(d) {
-    return Object.assign(boardRow(d), {
+    const r = Object.assign(boardRow(d), {
       premise: d.premise || "", host: d.host || "",
       attempt: d.attempt, resume_supported: d.host ? true : false,
       wallclock_cap_s: d.wallclock_cap_s, iteration_cap_s: d.iteration_cap_s
     });
+    if (d.title) r.title = d.title;
+    return r;
   }
 
   const docs = {

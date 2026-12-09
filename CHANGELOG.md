@@ -5,6 +5,12 @@ Authoritative version history. Prefer **`/release`** to add `### vX.Y.Z` heading
 Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kept
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
+### v2.9.12
+
+- **The Chief UI conformance arc is sealed: the shipped UI matches the chief-linear mockups on all ten screens (CDT-763, C13; the visual acceptance gate closed at round 7 with 10/10 PASS, light and dark).** The product re-skins onto the chief-linear grey design system — one token set with a theme switch that flips all views together, Inter at the artboards' two weights (400/600, census-pinned), IBM Plex Mono for logs and ids, and colour only in the five status icons — and every driver-review round landed: the run-identity law (ticket key everywhere; the slug only as a "Run id" prop and the Console column; "probe" for ticket-less runs; nowrap id cells), one action order and one name set on every surface (primary first, Retry bordered, Stop run ghost last), the app filling the viewport on every screen, the grouped runs list with its status column, the needs-you pane re-scoped to runs that need you with the note textarea and the chosen-verb action, the run detail speaking in plain event words with nowrap timestamps, the timeline contained to its plot with a 24 px right inset and the open-ended running bar ending at the "now" line, and the phone rebuilt to the P-law (edge-to-edge page, grouped list on the shaded band, selected-row actions, the bottom bar's theme-correct ink). A stalled run's Stop card is enabled (SPEC-045 M4 / CDT-731 AC7 amended, driver-cited at C13 round 3) with the JS↔Go gate parity test pinning both readers to one reading.
+- **The acceptance shots are composition-clean and reproducible.** The conformance lane grew to 420 rows over the desktop screens at the true 390 px phone frame (`check-geometry.sh`), the render harness frames the page exactly (`frame-desktop.html` at 1280×820, `frame-phone.html` at 390×844) so no window chrome or harness band rides a shot, and the shipped web assets carry no weight outside the ruling's two.
+- Control-plane `VERSION` moves to 0.9.6.
+
 
 ### v2.9.11
 

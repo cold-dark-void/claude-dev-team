@@ -44,16 +44,16 @@
   // reference page's name. `open` names the overlay the screen carries on
   // top of the view: the board's drawer, the run page, or the palette.
   const STATES = {
-    Main: { view: "board", open: "drawer" },
-    Console: { view: "console" },
+    Runs: { view: "board" },
+    Needs: { view: "triage" },
+    Detail: { view: "detail", open: "run-page" },
+    Today: { view: "summary" },
     Kanban: { view: "kanban" },
     Timeline: { view: "timeline" },
-    ChatFirst: { view: "chat" },
-    RunDetail: { view: "detail", open: "run-page" },
+    Chat: { view: "chat" },
+    Console: { view: "console" },
     Palette: { view: "board", open: "palette" },
-    Mobile: { view: "summary" },
-    Calm: { view: "summary" },
-    Triage: { view: "triage" }
+    Phone: { view: "summary" }
   };
 
   function need(name, fn) {
@@ -98,6 +98,17 @@
   // padding, gap, and radius from the computed style — the M3 properties.
   const PROPS = ["fontFamily", "fontSize", "fontWeight", "color",
     "backgroundColor", "padding", "gap", "borderRadius"];
+
+  // CDT-763-C12 (the checker's blind spots): each measured region also
+  // carries its visible text (innerText — the rendered words, so a region
+  // the mockup paints but the page leaves empty or mislabelled is a row,
+  // not a skip). Whitespace collapses to single spaces.
+  function visibleText(node) {
+    let t = "";
+    if (typeof node.innerText === "string") t = node.innerText;
+    else if (node.textContent) t = node.textContent;
+    return t.replace(/\s+/g, " ").trim();
+  }
 
   // The active-view predicate (CDT-753-C2 decision a): the live page is one
   // shared DOM, so a fold hides a whole screen's markers. A zero-box element
@@ -147,6 +158,7 @@
         x: Number((r.left - rootRect.left).toFixed(2)),
         y: Number((r.top - rootRect.top).toFixed(2)) };
       for (const p of PROPS) row[p] = cs[p];
+      row.tx = visibleText(node);
       rows.push(row);
     });
     const fonts = document.fonts
@@ -154,8 +166,12 @@
           loaded: Array.from(document.fonts)
             .filter((f) => f.status === "loaded").length }
       : null;
+    // The region text rides the same channel: "<" escapes so the one <pre>
+    // stays one line the dump's sed lift can carry whole (the measurement
+    // JSON never breaks out of its element).
     el("conf-rows", JSON.stringify({ side: conf.side || "",
-      screen: conf.screen || "", fonts: fonts, roles: roles, rows: rows }));
+      screen: conf.screen || "", fonts: fonts, roles: roles, rows: rows })
+      .replace(/</g, "\\u003c"));
     document.body.dataset.confDone = "settled";
   }
 

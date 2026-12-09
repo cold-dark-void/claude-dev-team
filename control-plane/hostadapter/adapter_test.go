@@ -18,11 +18,13 @@ import (
 // SPEC-046 CDT-677 M5/AC3 — the run-scoped non-credential environment channel
 // ---------------------------------------------------------------------------
 
-// AC3/M5: the channel's allowlist is exactly the two cap names. The caps are
-// not credentials, so no allowlist name is a B7 proven name, and every other
-// name refuses fail-closed — no guess, no fallback.
-func TestRunEnvChannelAllowlistIsExactlyTheTwoCaps(t *testing.T) {
-	want := []string{"AUTOPILOT_WALLCLOCK_CAP", "AUTOPILOT_ITERATION_CAP"}
+// AC3/M5: the channel's allowlist is the closed run-env set — the two cap
+// names and the run's own id (CDT-763-C3). None of them is a credential, so
+// no allowlist name is a B7 proven name, and every other name refuses
+// fail-closed — no guess, no fallback.
+func TestRunEnvChannelAllowlistIsTheClosedRunEnvSet(t *testing.T) {
+	want := []string{"AUTOPILOT_WALLCLOCK_CAP", "AUTOPILOT_ITERATION_CAP",
+		"AUTOPILOT_RUN_ID"}
 	got := RunEnvAllowlist()
 	if len(got) != len(want) {
 		t.Fatalf("allowlist = %q, want %q", got, want)
@@ -142,7 +144,8 @@ func TestCapsReachTheRunnerEnvironmentPerRun(t *testing.T) {
 		if err != nil {
 			t.Fatalf("start: %v", err)
 		}
-		want := []string{credEnv, "AUTOPILOT_WALLCLOCK_CAP=7200", "AUTOPILOT_ITERATION_CAP=40"}
+		want := []string{credEnv, "AUTOPILOT_WALLCLOCK_CAP=7200", "AUTOPILOT_ITERATION_CAP=40",
+			"AUTOPILOT_RUN_ID=run-1"}
 		got := f.lastStart().Env
 		if len(got) != len(want) {
 			t.Fatalf("env = %q, want %q", got, want)
@@ -175,13 +178,16 @@ func TestCapsReachTheRunnerEnvironmentPerRun(t *testing.T) {
 		}
 		// The child writes and exits, so the file lands whole; the wait is
 		// the deadline, not an assumption.
-		probeFileHas(t, capsFile, "W=[7200] I=[40] K=[sk-probe-value-not-a-secret]")
+		probeFileHas(t, capsFile, "W=[7200] I=[40] K=[sk-probe-value-not-a-secret] R=[run-caps]")
 
 		bareFile := filepath.Join(dir, "bare.txt")
 		t.Setenv("CDT677_TEST_ENV_OUT", bareFile)
 		// The ambient leak SPEC-033 creates: the orchestrator's own
 		// environment carries a cap, and this run asked for none.
 		t.Setenv("AUTOPILOT_WALLCLOCK_CAP", "86400")
+		// CDT-763-C3: the id a run carries is its own — an ambient
+		// AUTOPILOT_RUN_ID never rides another run's child.
+		t.Setenv("AUTOPILOT_RUN_ID", "ambient-not-a-run")
 		_, err = a.Start(context.Background(), eng, StartRequest{
 			RunID: "run-bare", Host: HostOmp, Ticket: "CDT-677",
 			Workflow: "orchestrate", Model: "sonnet",
@@ -189,7 +195,7 @@ func TestCapsReachTheRunnerEnvironmentPerRun(t *testing.T) {
 		if err != nil {
 			t.Fatalf("start: %v", err)
 		}
-		probeFileHas(t, bareFile, "W=[unset] I=[unset] K=[unset]")
+		probeFileHas(t, bareFile, "W=[unset] I=[unset] K=[unset] R=[run-bare]")
 	})
 
 	// The container runner consumes the same Spec.Env channel and carries
@@ -278,9 +284,17 @@ func TestCapsNeverRideTheCommandOrUnitEnv(t *testing.T) {
 				t.Errorf("%s: cap text %q left the environment channel: %s", h, banned, joined)
 			}
 		}
-		want := []string{"AUTOPILOT_WALLCLOCK_CAP=7200", "AUTOPILOT_ITERATION_CAP=40"}
+		// The channel now carries the run's own id too (CDT-763-C3); the
+		// assertion pins the closed set, not a bare cap pair.
+		want := []string{"AUTOPILOT_WALLCLOCK_CAP=7200", "AUTOPILOT_ITERATION_CAP=40",
+			"AUTOPILOT_RUN_ID=run-1"}
 		if len(req.Env) != len(want) {
 			t.Fatalf("%s: env = %q, want %q", h, req.Env, want)
+		}
+		for i := range want {
+			if req.Env[i] != want[i] {
+				t.Errorf("%s: env[%d] = %q, want %q", h, i, req.Env[i], want[i])
+			}
 		}
 	}
 
@@ -298,13 +312,14 @@ func TestCapsNeverRideTheCommandOrUnitEnv(t *testing.T) {
 	if _, err = a.Start(context.Background(), nil, StartRequest{RunID: "run-b", Host: HostOmp}); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.starts[0].Env; len(got) != 1 || got[0] != "AUTOPILOT_WALLCLOCK_CAP=7200" {
+	// The id each run carries is its own (CDT-763-C3): run-b's env is its id
+	// alone — no cap entry of run-a's crosses between them.
+	if got := f.starts[0].Env; len(got) != 2 ||
+		got[0] != "AUTOPILOT_WALLCLOCK_CAP=7200" || got[1] != "AUTOPILOT_RUN_ID=run-a" {
 		t.Errorf("capped run env = %q", got)
 	}
-	for _, e := range f.starts[1].Env {
-		if strings.HasPrefix(e, "AUTOPILOT_") {
-			t.Errorf("the uncapped run inherited a cap: %q", e)
-		}
+	if got := f.starts[1].Env; len(got) != 1 || got[0] != "AUTOPILOT_RUN_ID=run-b" {
+		t.Errorf("the uncapped run inherited a cap: %q", got)
 	}
 
 	// The chiefd unit environment is process-wide and stays clean: the
@@ -319,7 +334,8 @@ func TestCapsNeverRideTheCommandOrUnitEnv(t *testing.T) {
 
 // capsProbeAgent is the NodeAgent seam of the environment probe: it keeps the
 // adapter's launch env and swaps the host CLI for a shell that records the
-// three names the run must carry into $CDT677_TEST_ENV_OUT.
+// four names the run must carry into $CDT677_TEST_ENV_OUT — the two caps, the
+// credential, and the run's own id (CDT-763-C3).
 type capsProbeAgent struct {
 	A *agent.Agent
 }
@@ -328,9 +344,9 @@ func (p *capsProbeAgent) Supervise(ctx context.Context, eng *journal.Engine,
 	req agent.StartRequest, sessionOut io.Writer) error {
 	req.Command, req.Args = "sh", []string{"-c",
 		`printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
-			`printf 'W=[%s] I=[%s] K=[%s]\n' ` +
+			`printf 'W=[%s] I=[%s] K=[%s] R=[%s]\n' ` +
 			`"${AUTOPILOT_WALLCLOCK_CAP-unset}" "${AUTOPILOT_ITERATION_CAP-unset}" ` +
-			`"${OPENAI_API_KEY-unset}" > "$CDT677_TEST_ENV_OUT"`}
+			`"${OPENAI_API_KEY-unset}" "${AUTOPILOT_RUN_ID-unset}" > "$CDT677_TEST_ENV_OUT"`}
 	p.A.Runner = agent.Native{Stdout: sessionOut, Stderr: io.Discard}
 	return p.A.Supervise(ctx, eng, req)
 }

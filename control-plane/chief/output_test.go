@@ -99,6 +99,124 @@ func TestRunDetailCarriesPremiseHostModelState(t *testing.T) {
 	}
 }
 
+// appendTicketTitlePair journals the write point's ticket.title pair: the
+// intent names the title, the outcome closes it with named=true and no title
+// of its own. closed=false leaves the intent pending — the crash window
+// between two back-to-back appends.
+func appendTicketTitlePair(t *testing.T, eng *journal.Engine, runID, title string,
+	closed bool) {
+	t.Helper()
+	ctx := context.Background()
+	intent, err := journal.NewEvent(runID, journal.KindSideEffect, journal.Effect{
+		Effect: journal.EffectTicketTitle,
+		Intent: json.RawMessage(fmt.Sprintf(`{"title":%q}`, title)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent.IdempotencyKey = "ticket.title:" + runID
+	seq, _, err := eng.AppendChecked(ctx, intent)
+	if err != nil {
+		t.Fatalf("append %s ticket.title intent: %v", runID, err)
+	}
+	if !closed {
+		return
+	}
+	out, err := journal.NewEvent(runID, journal.KindSideEffect, journal.Effect{
+		Effect:    journal.EffectTicketTitle,
+		Outcome:   json.RawMessage(`{"named":true}`),
+		IntentSeq: seq,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := eng.AppendChecked(ctx, out); err != nil {
+		t.Fatalf("append %s ticket.title outcome: %v", runID, err)
+	}
+}
+
+// CDT-763-C3 AC1: the run record carries the ticket title the workflow's
+// Step 1 journaled — the ticket.title pair's intent names the store H1 and
+// its outcome closes the effect without naming a title of its own, so the
+// fold reads the intent-then-outcome order the premise fold follows and the
+// newest title-bearing row wins. A pending intent is the crash window
+// between two back-to-back appends: the title it already named shows. A
+// journal written before the effect existed carries no title rows and folds
+// to an empty title — the board's fallback reading covers it, never a
+// fabricated one.
+func TestRunDetailCarriesTheJournaledTicketTitle(t *testing.T) {
+	eng := newEngine(t)
+	c := NewWithAdapter(eng, &hostadapter.Adapter{Agent: &fakeAgent{}},
+		WithTickets(&fakeTickets{}), WithModelMap(&fakeModels{}), WithPhone(&fakePhone{}))
+	seedHostedRun(t, eng, "CDT-763", "CDT-763", "grok", "01a1dead-0000", "")
+	seedHostedRun(t, eng, "CDT-763-r2", "CDT-763", "grok", "01a1dead-0001", "")
+	seedHostedRun(t, eng, "CDT-764", "CDT-764", "grok", "01a1dead-0002", "")
+
+	appendTicketTitlePair(t, eng, "CDT-763", "Run records carry the ticket title", true)
+	// A second title-bearing pair, newer than the first: newest wins.
+	intent, err := journal.NewEvent("CDT-763", journal.KindSideEffect, journal.Effect{
+		Effect: journal.EffectTicketTitle,
+		Intent: json.RawMessage(`{"title":"the newer H1"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent.IdempotencyKey = "ticket.title:CDT-763:reclaimed"
+	if _, _, err := eng.AppendChecked(context.Background(), intent); err != nil {
+		t.Fatal(err)
+	}
+	// The pending intent of a second attempt: the crash-window fold.
+	appendTicketTitlePair(t, eng, "CDT-763-r2", "the pending intent's title", false)
+
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+
+	const wantTitle = "the newer H1"
+	raw := get(t, srv, "/v1/runs/CDT-763")
+	var detail RunDetail
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Title != wantTitle {
+		t.Errorf("detail title = %q, want the newest ticket.title row %q", detail.Title, wantTitle)
+	}
+	if !strings.Contains(string(raw), `"title":"`+wantTitle+`"`) {
+		t.Errorf("the served row carries no title field: %s", raw)
+	}
+
+	var pending RunDetail
+	if err := json.Unmarshal(get(t, srv, "/v1/runs/CDT-763-r2"), &pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending.Title != "the pending intent's title" {
+		t.Errorf("pending intent title = %q, want the title the intent named", pending.Title)
+	}
+
+	// An old journal: no title rows anywhere, the fold answers empty.
+	var old RunDetail
+	if err := json.Unmarshal(get(t, srv, "/v1/runs/CDT-764"), &old); err != nil {
+		t.Fatal(err)
+	}
+	if old.Title != "" {
+		t.Errorf("old-journal title = %q, want empty (the fallback covers it)", old.Title)
+	}
+
+	// The board rows carry the same fold — every view that renders run rows
+	// reads the list.
+	var doc struct {
+		Runs []RunDetail `json:"runs"`
+	}
+	if err := json.Unmarshal(get(t, srv, "/v1/runs"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Runs) != 3 {
+		t.Fatalf("board rows = %d, want the three seeded runs", len(doc.Runs))
+	}
+	if doc.Runs[0].Title != wantTitle {
+		t.Errorf("board row title = %q, want %q", doc.Runs[0].Title, wantTitle)
+	}
+}
+
 // AC6 (SPEC-046 M9): the run detail read shows the run options in effect — the
 // composed command the ticket route sent (the premise the run carries,
 // SPEC-045 AC3) and the two budget caps. Both fold from the journal: the
