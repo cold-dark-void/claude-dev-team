@@ -552,6 +552,14 @@
       // phone-card-verbs-are-bordered): the phone draws no needs card. Its
       // needs rows are the grouped list's own band, and the card's foot law
       // returns as the selected row's action row (driver item P4).
+      // CDT-788 retarget (rules R1, R5): the phone's home list is the board's
+      // Active tab over one row per ticket, so every row-count expectation on
+      // this screen comes from the page's own seams — filterRows(boardRows(runs))
+      // is the list the render draws — never a hand-written count. The floor
+      // pins that the staged fixture carries live work at all.
+      const listSeams = typeof filterRows === "function" &&
+        typeof boardRows === "function" && Array.isArray(runs);
+      const wantRows = listSeams ? filterRows(boardRows(runs)).length : 0;
       // Ruling T10: the run cards lead with the system's state icon (the
       // artboard's 14 px glyph), not the grey disc — the marker paints nothing
       // behind the glyph.
@@ -565,10 +573,11 @@
       });
       row(screen, state, "phone-row-state-icon",
         "one 14 px state icon per run card, no disc behind it",
-        icons.length + " icons, " + good.length + " ok: " +
+        icons.length + " icons/" + wantRows + " rows, " + good.length + " ok: " +
           (icons[0] ? icons[0].tagName.toLowerCase() + " " +
             getComputedStyle(icons[0]).backgroundColor : "-"),
-        icons.length >= 4 && good.length === icons.length);
+        listSeams && icons.length === wantRows && wantRows >= 3 &&
+          good.length === icons.length);
       // Ruling T10 (G1): the card's first line is the key cell over the
       // journaled subject, the artboard's two spans (phone.html:18).
       const keys = Array.from(document.querySelectorAll(
@@ -578,9 +587,10 @@
         ".mobile-run-card .mobile-run-subject"));
       row(screen, state, "phone-row-key-then-subject",
         "the key cell (CDT-nnn/probe) leads every card, the subject follows",
-        keys.length + " keys, " + okKeys.length + " ok, " + subs.length +
+        keys.length + "/" + wantRows + " keys, " + okKeys.length + " ok, " + subs.length +
           " subjects: " + (keys[0] ? keys[0].textContent.trim() : "-"),
-        keys.length >= 4 && okKeys.length === keys.length &&
+        listSeams && keys.length === wantRows && wantRows >= 3 &&
+          okKeys.length === keys.length &&
           subs.length === keys.length);
       // CDT-763-F6 (driver item P3): the phone's home is ONE grouped list — the
       // runs page's own bands, order, and counts (runs.html:6-11) over the same
@@ -596,12 +606,15 @@
         n.classList.contains("mobile-run-card")).length;
       const seamsOk = typeof RUNS_GROUPS !== "undefined" &&
         typeof boardRows === "function" && typeof boardOrder === "function" &&
-        typeof runStateKey === "function" && Array.isArray(runs);
+        typeof filterRows === "function" && typeof runStateKey === "function" &&
+        Array.isArray(runs);
       const want = [];
       if (seamsOk) {
-        const ordered = boardOrder(boardRows(runs));
+        // CDT-788: the bands are the Active list's rows (R5) and the group
+        // tests read the row, not a state key (R1 needs superseded_by).
+        const ordered = filterRows(boardOrder(boardRows(runs)));
         RUNS_GROUPS.forEach(([, word, , test]) => {
-          const n = ordered.filter((r) => test(runStateKey(r))).length;
+          const n = ordered.filter((r) => test(r)).length;
           if (n) want.push(word + ":" + n + "/" + n);
         });
       }
@@ -722,8 +735,8 @@
       });
       row(screen, state, "phone-row-is-the-56px-row",
         "every row: 56 px, no card, one 14 px icon, the grey key, one clipped title line, the runs list's own status reading, the age at the right inset (runs.html:8)",
-        rowCount + " rows off=" + (rowOff.length ? rowOff.slice(0, 3).join(" | ") : "none"),
-        rowCount >= 4 && rowOff.length === 0);
+        rowCount + "/" + wantRows + " rows off=" + (rowOff.length ? rowOff.slice(0, 3).join(" | ") : "none"),
+        listSeams && rowCount === wantRows && wantRows >= 3 && rowOff.length === 0);
       // CDT-763-F6 (driver item P3): what the row must NOT carry — the
       // chevron, the host chip, and the halt prose. The status line stays the
       // runs list's one-clause reading.

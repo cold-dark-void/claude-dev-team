@@ -1289,6 +1289,36 @@ type RunStatus struct {
 	// runner every run on this node rides. Empty when the node has no
 	// selection.
 	RunnerType string `json:"runner_type,omitempty"`
+	// SupersededBy names the ticket's newest attempt (CDT-788 R1, AC1): the
+	// run id of the row that carries the ticket on every list, set on every
+	// older attempt. The newest attempt carries none, and the older attempts
+	// live on its detail under "Earlier attempts" (AC2).
+	SupersededBy string `json:"superseded_by,omitempty"`
+	// ResolvedBy names the completed attempt that resolved this halted
+	// attempt (CDT-788 R2, AC3): a later run_completed on the same ticket
+	// ships the ticket, so the halt asks nothing. A later run_failed
+	// resolves nothing (Step-5 ruling Q1).
+	ResolvedBy string `json:"resolved_by,omitempty"`
+	// Archived is the idle-halt reading (CDT-788 R4, AC5): the run's state
+	// is a halt and its newest journal event is older than archiveAge at
+	// serve time. The clock is the journal's own timestamp, never the page's
+	// wall clock.
+	Archived bool `json:"archived,omitempty"`
+	// NeedsOperator is the live-work reading (CDT-788 R3/R5, AC1/AC6): the
+	// run still pages the operator after R1–R4 — a stalled run, or a halt
+	// the operator did not choose, that is neither superseded, resolved,
+	// nor archived. A failed run never carries it: it is terminal history
+	// (Step-5 ruling Q2).
+	NeedsOperator bool `json:"needs_operator"`
+
+	// The journal readings the live-work fold rides, carried from the replay
+	// so the fold needs no second read. They are unexported: the payload is
+	// the four fields above, and these never reach the page.
+	status       journal.Status
+	haltSeq      int64
+	completedSeq int64
+	newestTS     string
+	quietNow     bool
 }
 
 // HaltReport is one named halt: its reason and its remaining retry budget
@@ -1350,7 +1380,9 @@ func haltReport(runID string, h journal.Halt) HaltReport {
 }
 
 // Runs reports every run in the journal (AC2): the replayed state of each,
-// with its queue slot. The answer is the fold of the rows, never prose.
+// with its queue slot. The answer is the fold of the rows, never prose. The
+// live-work rules (CDT-788 R1–R5) fold last, over the whole set, so one row
+// per ticket and one needs-operator reading reach every reader.
 func (c *Chief) Runs(ctx context.Context) ([]RunStatus, error) {
 	ids, err := c.runIDs(ctx)
 	if err != nil {
@@ -1368,16 +1400,55 @@ func (c *Chief) Runs(ctx context.Context) ([]RunStatus, error) {
 		}
 		out = append(out, rs)
 	}
+	c.foldLiveWork(out, c.now())
 	return out, nil
 }
 
-// Run reports one run (AC2).
+// Run reports one run (AC2). The live-work flags ride it too: they are a
+// ticket's reading, so the row folds with the attempts of its own ticket —
+// the same answer the board gives for it.
 func (c *Chief) Run(ctx context.Context, runID string) (RunStatus, error) {
 	slots, err := c.Queue.Slots(ctx)
 	if err != nil {
 		return RunStatus{}, err
 	}
-	return c.status(ctx, runID, slots)
+	rs, err := c.status(ctx, runID, slots)
+	if err != nil {
+		return RunStatus{}, err
+	}
+	ids, err := c.runIDs(ctx)
+	if err != nil {
+		return RunStatus{}, err
+	}
+	// The attempt grammar (M2) names the family the allocator writes — the
+	// plain slug and its `<slug>-rN` attempts — so one detail read costs the
+	// ticket's attempts and nothing more. The replayed key confirms the pair,
+	// which is the ticket field the journal carries.
+	key := liveWorkKey(rs)
+	group := []RunStatus{rs}
+	for _, id := range ids {
+		if id == runID {
+			continue
+		}
+		if _, ok := attemptOf(key, id); !ok {
+			continue
+		}
+		other, err := c.status(ctx, id, slots)
+		if err != nil {
+			return RunStatus{}, err
+		}
+		if liveWorkKey(other) == key {
+			group = append(group, other)
+		}
+	}
+	c.foldLiveWork(group, c.now())
+	for _, g := range group {
+		if g.RunID == runID {
+			rs.SupersededBy, rs.ResolvedBy = g.SupersededBy, g.ResolvedBy
+			rs.Archived, rs.NeedsOperator = g.Archived, g.NeedsOperator
+		}
+	}
+	return rs, nil
 }
 
 // status builds one run's status from its replay and the slot ledger.
@@ -1403,6 +1474,12 @@ func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot) (R
 		QueuePosition: queuePosition(slots, runID),
 		RunnerType:    c.runnerType(),
 	}
+	// The live-work fold's readings (CDT-788 AC1), carried off the same
+	// replay: the journal's newest event, the halt row's seq, the completed
+	// row's seq, and the watchdog's quiet reading at serve time.
+	rs.status, rs.newestTS = st.Status, st.LastTS
+	rs.haltSeq, rs.completedSeq = liveWorkSeqs(events, st)
+	rs.quietNow = quietReading(st, c.now())
 	// The board row carries the host and the title (CDT-763-C4): the same
 	// fold the detail page reads (detail.detailFold) — the newest start
 	// record's command names the host, the ticket.title rows name the

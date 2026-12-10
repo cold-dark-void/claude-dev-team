@@ -37,7 +37,9 @@ lifecycle state, the journal rows, and a live tail of the session output,
 read from the host transcript read-only. The page gets the design pass: the
 run board is the main view, one status color per state, the run list flat in
 urgency order with each run's attempt number on its row and a "Group by ticket"
-toggle over the per-ticket grouping, readable at 375 px.
+toggle over the per-ticket grouping, readable at 375 px. (Amended CDT-788:
+the board folds a ticket's attempts under their ticket — one row per ticket,
+older attempts on Run detail; the toggle is retired — `### CDT-788` AC2.)
 
 The journal stays the one record: no event kind is added, no lifecycle-graph
 vertex changes, and every read the UI makes rides `chief.Handler`'s
@@ -214,6 +216,8 @@ endpoints — the one interface (CDT-650 AC6).
 - The run board SHOULD list its runs flat in the board's urgency order, one
   row per run with its attempt number beside it, and SHOULD group runs by
   ticket only while the viewer's "Group by ticket" toggle is on (AC5).
+  (Amended CDT-788: one row per ticket is the unconditional default —
+  `### CDT-788` AC2 — and the toggle is retired.)
 - The design pass SHOULD keep one status color per state across the board,
   the detail view, and the lifecycle drawing, and SHOULD keep the page
   readable at 375 px with no horizontal scroll.
@@ -322,7 +326,11 @@ endpoints the UI drives, never a Go call into the Chief.
   `TestAFlatConsoleRowKeepsItsRunIDAndAttempt`, and
   `TestTheConsoleGroupToggleIsSavedAndOffByDefault`
   (`control-plane/cmd/chiefd/`), with
-  `TestTheUIRidesTheAPISPort` unchanged.  
+  `TestTheUIRidesTheAPISPort` unchanged. Amended by CDT-788 (`### CDT-788`
+  AC2): the board folds a ticket's attempts under their ticket — one row
+  per ticket, older attempts on Run detail under "Earlier attempts" — so
+  the per-attempt flat rows and the "Group by ticket" toggle are
+  superseded.  
   Verify: bash control-plane/test.sh
 - **AC6.** Loopback containment. Every new endpoint binds loopback only;
   CDT-672 does not open remote access (CDT-630 owns exposure). Proof:
@@ -455,6 +463,110 @@ endpoints the UI drives, never a Go call into the Chief.
   move to the artboard shapes AC1–AC5 name.
   Verify: bash control-plane/test.sh
 
+### CDT-788
+
+- **AC1.** The server computes the live-work rules once. `GET /v1/runs`
+  serves every derived flag rules R1–R4 need on each row: `superseded_by`
+  — the run id of the newest attempt of the row's ticket when this row is
+  not that attempt (R1); `resolved_by` — the run id of the completed
+  attempt that resolved this halted attempt (R2); `archived` — true when
+  the run's state is halted and its newest journal event is older than
+  7 days (R4); and `needs_operator` — whether the run still pages the
+  operator after R1–R4 (R3, R5) — which a `failed` run never carries, a
+  failed run being terminal history (Step-5 ruling). The page folds these
+  fields; the
+  `waitsOnOperator` rule in `control-plane/cmd/chiefd/web/app.js` stops
+  being an independent client rule, and its CDT-763-F2 stopped-inclusion
+  (ruling L2.2/T5.6) is reversed. No journal row is added, deleted, or
+  rewritten: every flag derives from the replayed journal at serve time and
+  the event set stays closed (ADR 0001). Proof: the served-JSON tests
+  decode the four fields per rule (`control-plane/chief/board_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC2.** One row per ticket (R1). Every list view — Active and All, on
+  Runs, Board, Timeline, and Console — shows one row per ticket: the
+  newest attempt (the plain slug is attempt 1, `<slug>-rN` attempt N; the
+  highest N is the newest) carries the ticket's state, counts, and place.
+  Older attempts appear only on the newest attempt's Run detail, under
+  "Earlier attempts", each with its final state and its own detail link.
+  This supersedes the CDT-753-C6 AC5 default (each attempt keeps its own
+  row, "rows are never merged") and retires the "Group by ticket" toggle,
+  whose grouping is now unconditional. Proof: the board and web tests fold
+  a multi-attempt ticket to one row and list the earlier attempts on the
+  detail (`control-plane/chief/board_test.go`,
+  `control-plane/cmd/chiefd/web_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC3.** A shipped ticket clears its halts (R2). A halted attempt whose
+  ticket carries a later completed attempt (`run_completed`) is resolved:
+  it leaves "Needs you" and every count, and `resolved_by` names the run
+  that completed. The resolution is derived — the halted row keeps its
+  state and its halt payload in the journal. Proof: the fold test with a
+  ticket of six halted attempts and one later completed attempt
+  (`control-plane/chief/board_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC4.** "Stopped by you" is history (R3). A run whose halt reason is
+  `operator_halt` never appears in "Needs you" or any needs-you count,
+  whatever its position in the ticket's attempt chain; its Done-side home
+  keeps the reading the board already gives terminal history. This
+  reverses the CDT-763-F2 stopped-inclusion. Proof: the served-payload and
+  web tests (`control-plane/chief/board_test.go`,
+  `control-plane/cmd/chiefd/web_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC5.** Idle halts archive (R4). A run in a halted state whose newest
+  journal event is older than 7 days at serve time is `archived`: hidden
+  from every default view and every count, visible under All and on Run
+  detail. The 7-day clock reads the journal's own timestamps, never
+  wall-clock assumptions in the page. Proof: the fold test with an
+  injected clock (`control-plane/chief/board_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC6.** Default views show live work (R5). Runs, Board, Timeline, and
+  Console default to the Active filter: running and queued runs, plus the
+  runs that still need the operator after R1–R4 — stalled runs, and halted
+  runs that are not `operator_halt`, not resolved by R2, and not archived.
+  `failed` is terminal, not a halt: it is never Active and never pages the
+  operator (Step-5 ruling on R5's closed membership). All shows every
+  ticket's newest-attempt history, newest first, including resolved,
+  archived, and failed rows. Proof: the served-payload and web tests for
+  the default filter and the All view
+  (`control-plane/cmd/chiefd/web_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC7.** The live journal reads clean, proved on its two clocks. A committed
+  read-only snapshot derived from the live run database — a testdata copy taken
+  from `.claude/runs/run.db` on 2026-12-10, never the live path — serves
+  through the shipped board and answers the premise: that journal reads 29 of
+  its 34 runs in "Needs you" today, with every halted ticket already shipped.
+  The observable is the copy's content, not its location: the live database is
+  read once to derive the snapshot and is never a test input. A frozen journal
+  has no single clock that shows a clean inbox with live running work — R4's
+  7-day bound falls days after the newest event, and each running row passes
+  its own stall bound minutes after it — so the AC names the two clocks the
+  copy can prove:
+  - at the archive clock (the first serve instant past R4's 7 days for every
+    halt that asks for a decision), the halted history reads Needs you 0: no
+    halted row carries `needs_operator`, and the Board's "Needs you" card
+    carries no halted row;
+  - at the live clock (the snapshot's newest event), the inbox is exactly the
+    two unshipped handshake halts — CDT-751 and CDT-753-r6, the halts whose
+    tickets carry no completed attempt — so the fold answers 2, not 29, and
+    every halt the operator chose is history;
+  - past the live clock the copy's running rows go quiet: the stall bound
+    (108 s) is long spent, so the board flags them as the watchdog reading
+    requires. A live chiefd reads the same rule on a live journal.
+  The staged render lane differs at one point, recorded in the fixture's own
+  provenance (`control-plane/cmd/chiefd/web/conformance/fixture.json`,
+  `provenance.checks_flags`): it serves `stalled: false` and
+  `no_progress: false`, because a recorded window carries no clock-derived
+  watchdog reading. The archive-clock render therefore shows the running rows
+  as live work, and the Go test records the stall reading a live chiefd takes
+  there. Proof: `control-plane/chief/snapshot_test.go` — one harness test per
+  claim above — and the live-snapshot render sets for the driver's review (all
+  touched screens, light and dark, one set per clock).  
+  Verify: bash control-plane/test.sh
+- **AC8.** [process] The ship gate holds and the driver's evidence exists:
+  `bash control-plane/test.sh` passes, the retargeted
+  `check-geometry.sh` passes, and the fixture conformance and
+  live-snapshot renders (light and dark) are produced for review. The
+  demoted `check.sh` stays demoted.
+
 
 ## Alternatives considered
 
@@ -508,11 +620,19 @@ with landed proof as the work merges):
 - CDT-697 AC1–AC7: `control-plane/cmd/chiefd/web_test.go` — the two-pane
   triage home, the decision choice cards, the artboard RunDetail, the canvas
   tokens, the needs-you stalled fold, and the updated CDT-672/674 pins
+- CDT-788 AC1–AC7: `control-plane/chief/board_test.go` — the R1–R4 fold with
+  the injected 7-day clock; `control-plane/chief/snapshot_test.go` — the AC7
+  two-clock proof over the committed live snapshot; and
+  `control-plane/cmd/chiefd/web_test.go` — the served page's flags, the retired
+  toggle, and the staged fold's byte-pins on the Go authority
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-10 | **`### CDT-788` AC7 amended (Step 10b DIFFERS):** the single-clock observable ("Needs you = 0 with the one running run live, no Needs-you card") has no clock on the frozen snapshot in the Go lane — R4's archive bound is `2026-12-14T11:12:20Z`, each running row passes its 108 s stall bound minutes after its last heartbeat (`2026-12-10T03:32:52Z`, `2026-12-10T03:32:41Z`), and the copy carries two running runs, not one. AC7 now names the two clocks the copy proves: the archive clock (the halted history reads Needs you 0) and the live clock (the inbox is exactly the two unshipped handshake halts, CDT-751 and CDT-753-r6), plus the running rows' quiet reading past the live clock. It records the staged render lane's one difference — `fixture.json` `provenance.checks_flags` serves `stalled: false` and `no_progress: false`, so the archive-clock render keeps the running rows as live work where the Go test records the stall reading. Proof: `control-plane/chief/snapshot_test.go`. |
+| 2026-12-09 | **Step-5 rulings applied to `### CDT-788` (none halts, SPEC-033 BC1):** Q1 — R2 completion scope is `run_completed` only; a later `run_failed` does not resolve the ticket's halted attempts. Q2 — R5 Active membership is the rule's closed set (running, queued, halted that still needs the operator): `failed` is terminal and drops out of Active and Needs you (AC1, AC6 amended); stalled and unresolved non-`operator_halt` halts stay Active. Q3 — R1 is unconditional, so the CDT-753-C6 "Group by ticket" toggle retires (AC2, unchanged). Q4 — the AC7 proof fixture is a committed read-only testdata snapshot derived from the 2026-12-10 live journal, never the live `.claude/runs/run.db` path; the observable (Needs you = 0, one running run live, no Needs-you board card) is unchanged (AC7 amended). |
+| 2026-12-09 | **`### CDT-788` ACs added; CDT-672 AC5, the Overview sentence, and the grouping SHOULD bullet amended explicitly:** the board shows only live work — chiefd computes R1–R4 server-side on `GET /v1/runs` (`superseded_by`, `resolved_by`, `archived`, `needs_operator`), one row per ticket on every list (the newest `-rN` attempt; older attempts on Run detail under "Earlier attempts"; the "Group by ticket" toggle retired), a shipped ticket clears its older halted attempts, an `operator_halt` is Done-side history and never "Needs you" (reversing the CDT-763-F2 ruling L2.2/T5.6 inclusion), a halt idle for 7 days archives, and Runs/Board/Timeline/Console default to the Active filter with All as history. No journal row is added, deleted, or rewritten — every rule derives from the replayed journal at serve time. |
 | 2026-12-06 | **AC5 amended (CDT-753-C6, ruling R4 — CDT-759 comment `a0b50390`, recorded `bb2b4b89`):** the run list's default is the artboard's flat rows in the board's urgency order, each run keeping its own row, run id, and attempt number; the per-ticket grouping becomes the "Group by ticket" toggle's ON state — one toggle per viewer, saved in `localStorage` inside try/catch, off by default. The Overview and the grouping SHOULD bullet carry the same wording, and the AC5 proof set gains the three Console tests. |
 | 2026-11-29 | Format-only repair (CDT-698 seal): Version History re-sorted newest-first; the prose intros above the first AC bullets of `### CDT-674` and `### CDT-676` are removed — the lines the `[history]` and m14-ac-split case 5 checks flag. The removed prose lives in the 2026-11-28 and 2026-11-29 rows below. |
 | 2026-11-29 | **### CDT-697 AC added:** the operator's six visual-conformance lines become the contract — two-pane triage home, decision choice cards, artboard RunDetail, canvas tokens (light-first, orange accent, Inter), needs-you never plain running (absorbs CDT-694), Go byte-pins + one operator check; AC7 pins byte-pin honesty. |

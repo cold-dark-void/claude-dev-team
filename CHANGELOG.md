@@ -5,6 +5,10 @@ Authoritative version history. Prefer **`/release`** to add `### vX.Y.Z` heading
 Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kept
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
+### v2.9.14
+
+- **Chief shows only live work (CDT-788).** The board, Runs, Timeline, and Console default to Active: one newest `-rN` row per ticket, a shipped ticket (`run_completed`) clears its older halt rows, `operator_halt` sits on the Done-side history, a halt idle 7 days archives, and `failed` is terminal (not Active). `needs_operator` is the only Needs-you clock; a live `running` row on the same ticket is a second clock, not a substitute. Control-plane `VERSION` moves to 0.9.7.
+
 ### v2.9.13
 
 - **CI is green after the seal: the four stale test baselines root-caused and fixed (CDT-763, C14).** The DSH bundle manifest pinned the old plugin version — root `package.json` is a third version-parity surface the `/release` Step-4 pair check does not gate, so v2.9.12's fold missed it; the manifest now carries 2.9.13 (and every future fold must bump all three). The CI workflow law (every job sets `timeout-minutes`) was violated by the new `chief-conformance` job at 20 minutes; it now honours the law (the job ran 85 s). The mockups-guard test tampered `reference/Calm.html` expecting the `identity` refusal, but C12 ruling R1 — folded in v2.9.12 — added table rulings for Calm, so the fixture retargets `reference/Palette.html`, one of the three still-unruled pages. And SPEC-048's five subsections named `check-test.sh`, which C13's T9/T11 retired; their 28 Verify lines now bind to `bash control-plane/test.sh`, the one M14(g)-admissible lane the C13 rework left (the checker's case-10 warning was right — the records, not the gate, were stale). The full suite is green on both lanes: 220 suites (218 passed, 2 skipped) on the Linux lane and 173/173 on the portable lane.

@@ -91,32 +91,40 @@ var (
 	// The detail pane is the secondary pane: it ships closed and opens on
 	// select (SPEC-045 AC5).
 	detailPane = regexp.MustCompile(`<aside id="detail" class="detail"[^>]*hidden[^>]*>`)
-	// The grouping key is the journal's ticket field; the group is ordered by
-	// the attempt the run id names (SPEC-045 M2/AC5).
-	groupByTicket = regexp.MustCompile(`(?s)function runsByTicket\(rows\) \{.*runKey\(r\).*`)
-	byAttempt     = regexp.MustCompile(`\(a\.attempt \|\| 1\) - \(b\.attempt \|\| 1\)`)
-	// CDT-763-C8 ruling H4 moves the attempt reading off the run row's first
-	// cell onto the group head: the group names one attempt or counts them.
-	attemptBadge = regexp.MustCompile("\"attempt 1\" : `\\$\\{list\\.length\\} attempts`")
+	// CDT-788 AC2 (R1): every list carries the ticket's newest attempt, the
+	// fold rides the served superseded_by flag, and the older attempts read on
+	// that newest attempt's detail. The CDT-753-C6 "Group by ticket" toggle
+	// retires with the grouping that is now unconditional.
+	oneRowPerTicket = regexp.MustCompile(`(?s)function ticketRows\(rows\) \{.*rows\.filter\(\(r\) => !r\.superseded_by\)`)
+	ticketFoldIn    = regexp.MustCompile(`(?s)function boardRows\(rows\) \{.*const list = ticketRows\(rows\)`)
+	earlierAttempts = regexp.MustCompile(`(?s)function renderEarlierAttempts\(d\) \{.*runs\.filter\(\(r\) => r\.superseded_by === d\.run_id\)`)
+	attemptsMounted = regexp.MustCompile(`(?s)<section id="detail-attempts"[^>]*>.*id="detail-attempt-rows"`)
 )
 
-// AC5: the board groups runs by ticket and shows each run's attempt number,
-// the board is the main view with the detail as a secondary pane, and one
-// status color is defined per state.
-func TestTheBoardGroupsRunsByTicketWithAttempts(t *testing.T) {
+// AC2 (CDT-788): one row per ticket on every list, the older attempts on the
+// newest attempt's Run detail under "Earlier attempts", the grouping toggle
+// retired; the board is the main view with the detail as a secondary pane, and
+// one status color is defined per state.
+func TestTheBoardListsOneRowPerTicketWithEarlierAttemptsOnTheDetail(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
 	mustMatch(t, "index.html", page, boardMain)
 	mustMatch(t, "index.html", page, detailPane)
-	mustMatch(t, "app.js", js, groupByTicket)
-	mustMatch(t, "app.js", js, byAttempt)
-	mustMatch(t, "app.js", js, attemptBadge)
-	if !strings.Contains(js, "function groupBlock(ticket, list)") {
-		// Ruling R4 (CDT-753-C6) amends AC5: the flat urgency-order list is the
-		// default and groupBlock is the "Group by ticket" toggle's ON state.
-		t.Error("app.js renders no per-ticket group header for the grouping toggle")
+	mustMatch(t, "app.js", js, oneRowPerTicket)
+	mustMatch(t, "app.js", js, ticketFoldIn)
+	mustMatch(t, "app.js", js, earlierAttempts)
+	mustMatch(t, "index.html", page, attemptsMounted)
+	// The toggle and the group heads it switched on leave the page (AC2,
+	// Step-5 ruling Q3): the grouping is unconditional, so a saved choice
+	// would name no state of the list.
+	for _, banned := range []string{"consoleGroup", "runsByTicket", "groupBlock",
+		"Group by ticket"} {
+		if strings.Contains(js, banned) || strings.Contains(page, banned) {
+			t.Errorf("the page still ships %q: the per-ticket grouping is unconditional "+
+				"and its toggle retired (CDT-788 AC2)", banned)
+		}
 	}
 	if strings.Contains(page, `<table id="runs">`) {
 		t.Error("the board is still a flat table: the ticket grouping did not land")
@@ -142,6 +150,172 @@ func TestTheBoardGroupsRunsByTicketWithAttempts(t *testing.T) {
 	if strings.Contains(css, "overflow-x: hidden") {
 		t.Error("style.css hides page overflow instead of preventing it")
 	}
+}
+
+// TestTheStagedFoldDerivesTheAttemptFromTheRunID pins the CDT-788 lane
+// fidelity rule the live journal exposed: the attempt is the run id's (SPEC-045
+// M2), so the staged fold reads it the way chief/detail.go does. The
+// agent.start intent's own attempt field is the node agent's retry counter — a
+// live journal row for `-r6` can name 2 — so a fold that read it would print an
+// Attempt fact the API never serves and rank the ticket's newest attempt (R1)
+// by a number chiefd ignores.
+func TestTheStagedFoldDerivesTheAttemptFromTheRunID(t *testing.T) {
+	view, err := os.ReadFile(filepath.Join("web", "conformance", "fixture-view.js"))
+	if err != nil {
+		t.Fatalf("the staged page's fixture view is unreadable: %v", err)
+	}
+	fold := regexp.MustCompile(`(?s)function foldRun\(rows\) \{(.*?)\n  \}`).
+		FindStringSubmatch(string(view))
+	if fold == nil {
+		t.Fatal("fixture-view.js ships no foldRun fold")
+	}
+	if !strings.Contains(fold[1], "d.attempt = attemptOf(d.run_id);") {
+		t.Error("the staged fold derives the attempt from anything but the run id: the " +
+			"detail's Attempt fact and the R1 newest-attempt ranking drift from chiefd")
+	}
+	if strings.Contains(fold[1], "p.intent.attempt") {
+		t.Error("the staged fold reads the agent.start intent's attempt: the node " +
+			"agent's retry counter outlives the M2 allocation on a retried ticket")
+	}
+
+	// The product is the authority the fold copies.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "chief", "detail.go"))
+	if err != nil {
+		t.Fatalf("chief/detail.go is unreadable: %v", err)
+	}
+	if !strings.Contains(string(raw), "Attempt: attemptFromRunID(rs.RunID)") {
+		t.Error("chief/detail.go stopped deriving the attempt from the run id: the " +
+			"fold lost the rule it mirrors (SPEC-045 M2)")
+	}
+}
+
+// TestTheStagedFoldMirrorsTheGoLiveWorkConstants pins the rest of the CDT-788
+// copy pair: chief/board.go's foldLiveWork is the authority and
+// fixture-view.js restates it on the recorded rows, because the staged render
+// lane runs no Go (plan waiver COPY-ACCEPTED: divergence-expected — the
+// two-runtime ruling CDT-731 records for the halt-detail readers). The constants
+// the restatement can drift on are the R2 completion scope, the R3 halt-reason
+// exclusion, the R4 7-day bound, the R1/R2/R4 subtraction behind needs_operator,
+// and the four served keys. Each is read off the shipped bytes of both lanes, so
+// a rule change in the authority fails this test before the page serves it.
+func TestTheStagedFoldMirrorsTheGoLiveWorkConstants(t *testing.T) {
+	paths := map[string]string{
+		"fixture-view.js": filepath.Join("web", "conformance", "fixture-view.js"),
+		"chief/board.go":  filepath.Join("..", "..", "chief", "board.go"),
+		"chief/chief.go":  filepath.Join("..", "..", "chief", "chief.go"),
+		"run/machine.go":  filepath.Join("..", "..", "run", "machine.go"),
+	}
+	lane := map[string]string{}
+	for name, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%s is unreadable: %v", name, err)
+		}
+		lane[name] = string(raw)
+	}
+	js, board := lane["fixture-view.js"], lane["chief/board.go"]
+
+	// R4 — the archive bound, in each lane's own time unit.
+	if !strings.Contains(board, "const archiveAge = 7 * 24 * time.Hour") {
+		t.Error("chief/board.go no longer states the 7-day archive bound: the staged " +
+			"ARCHIVE_MS mirrors a rule the authority moved (CDT-788 AC5)")
+	}
+	if !strings.Contains(js, "const ARCHIVE_MS = 7 * 24 * 60 * 60 * 1000;") {
+		t.Error("the staged fold archives on a bound other than 7 days: the render lane " +
+			"and chiefd archive different rows (CDT-788 AC5)")
+	}
+
+	// R2 — only a run_completed resolves, in both lanes. The Go fold reads one
+	// kind off the replay; the staged fold sets completedSeq in one branch.
+	if !strings.Contains(board, "ev.Kind == journal.KindRunCompleted") {
+		t.Error("chief/board.go no longer reads run_completed as the resolver row: " +
+			"the staged fold mirrors a moved R2 scope (CDT-788 AC3, ruling Q1)")
+	}
+	if strings.Contains(board, "journal.KindRunFailed") {
+		t.Error("chief/board.go reads run_failed in the live-work fold: a failed " +
+			"attempt ships nothing and resolves nothing (ruling Q1)")
+	}
+	if !strings.Contains(jsKindBranch(t, js, "run_completed"), "d.completedSeq = ev.seq;") {
+		t.Error("the staged fold takes completedSeq from anything but the run_completed " +
+			"row: R2 resolves halts chiefd leaves standing (CDT-788 AC3)")
+	}
+	if strings.Contains(jsKindBranch(t, js, "run_failed"), "completedSeq") {
+		t.Error("the staged fold's run_failed branch feeds R2: the render lane resolves " +
+			"the halts a failed attempt ships nothing for (ruling Q1)")
+	}
+	// The seq guard is R2's "later": the journal's global counter, both sides.
+	if !strings.Contains(board, "other.completedSeq <= rs.haltSeq") {
+		t.Error("chief/board.go dropped the seq guard that orders the resolver after " +
+			"the halt row (CDT-788 AC3)")
+	}
+	if !strings.Contains(js, "o.completedSeq > d.halt.seq") {
+		t.Error("the staged fold resolves a halt a completion does not follow: the " +
+			"render lane clears halts chiefd keeps (CDT-788 AC3)")
+	}
+
+	// R3 — the halt the operator chose is history. The exclusion constant is the
+	// run machine's; the staged lane can only carry its literal.
+	if !regexp.MustCompile(`ReasonOperatorHalt\s*=\s*"operator_halt"`).
+		MatchString(lane["run/machine.go"]) {
+		t.Error("run/machine.go moved the operator-halt reason literal: every fold that " +
+			"excludes it needs the new words (CDT-788 AC4)")
+	}
+	if !strings.Contains(board, "rs.Halt.Reason != run.ReasonOperatorHalt") {
+		t.Error("chief/board.go no longer excludes the operator's own halt from " +
+			"needs_operator: the staged literal mirrors a moved rule (CDT-788 AC4)")
+	}
+	if !strings.Contains(js, `d.halt.reason !== "operator_halt"`) {
+		t.Error("the staged fold pages the operator for a halt they chose: the render " +
+			"lane shows an inbox chiefd keeps clear (CDT-788 AC4)")
+	}
+
+	// The four served keys: chief.go names them, board.go computes them, and the
+	// staged lane serves the same names — the page reads these and no others.
+	for _, field := range []struct{ key, name string }{
+		{"superseded_by", "SupersededBy"},
+		{"resolved_by", "ResolvedBy"},
+		{"archived", "Archived"},
+		{"needs_operator", "NeedsOperator"},
+	} {
+		if !strings.Contains(lane["chief/chief.go"], `json:"`+field.key) {
+			t.Errorf("chief/chief.go serves no %q field: AC1's served set moved", field.key)
+		}
+		if !strings.Contains(board, "rs."+field.name+" =") {
+			t.Errorf("chief/board.go no longer sets %s: the staged fold mirrors a field "+
+				"the authority stopped deriving (CDT-788 AC1)", field.name)
+		}
+		if !strings.Contains(js, "r."+field.key+" =") {
+			t.Errorf("the staged lane serves no %q field: the page reads a board the real "+
+				"API answers differently (CDT-788 AC1)", field.key)
+		}
+	}
+
+	// needs_operator is what survives all three folds, in both lanes.
+	if !strings.Contains(board,
+		"rs.SupersededBy == \"\" && rs.ResolvedBy == \"\" && !rs.Archived") {
+		t.Error("chief/board.go stopped subtracting superseded, resolved, and archived "+
+			"rows from needs_operator (CDT-788 AC1, AC6)")
+	}
+	if !strings.Contains(js, "!d.supersededBy && !d.resolvedBy && !d.archived") {
+		t.Error("the staged fold pages the operator without the R1/R2/R4 subtraction: the "+
+			"render lane counts a chiefd board never shows (CDT-788 AC1, AC6)")
+	}
+}
+
+// jsKindBranch returns the body of one `ev.kind === "<kind>"` branch of the
+// staged fold's replay loop, up to the next branch of the same chain.
+func jsKindBranch(t *testing.T, js, kind string) string {
+	t.Helper()
+	at := strings.Index(js, `ev.kind === "`+kind+`"`)
+	if at < 0 {
+		t.Fatalf("fixture-view.js folds no %q row: the replay loop lost a kind", kind)
+	}
+	rest := js[at:]
+	end := strings.Index(rest, "} else if")
+	if end < 0 {
+		t.Fatalf("the %q branch closes no if/else chain: the replay loop was rewritten", kind)
+	}
+	return rest[:end]
 }
 
 // SPEC-044 CDT-671 AC2/AC3 shipped the console's Checks panel as the raw
@@ -1188,7 +1362,7 @@ const runsFixtureJSON = `{
               "ts": "2026-11-29T08:41:02Z", "notified": true},
      "slot": "released", "phase": "implement", "runner_type": "container",
      "premise": "/orchestrate CDT-691 --autopilot=patch",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-693-session-beat", "state": "halted:operator_halt", "ticket": "CDT-693",
      "owner": "chiefd", "model": "sonnet", "stint": 2, "last_heartbeat_ts": "2026-11-29T08:33:47Z",
      "halt": {"run_id": "cdt-693-session-beat", "seq": 21, "reason": "operator_halt",
@@ -1197,7 +1371,7 @@ const runsFixtureJSON = `{
               "ts": "2026-11-29T08:33:47Z", "notified": true},
      "slot": "released", "phase": "review", "runner_type": "container",
      "premise": "/orchestrate CDT-693 --autopilot=patch",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-694-no-progress", "state": "halted:operator_halt", "ticket": "CDT-694",
      "owner": "chiefd", "model": "sonnet", "stint": 1, "last_heartbeat_ts": "2026-11-29T08:20:11Z",
      "halt": {"run_id": "cdt-694-no-progress", "seq": 9, "reason": "operator_halt",
@@ -1206,7 +1380,7 @@ const runsFixtureJSON = `{
               "ts": "2026-11-29T08:20:11Z", "notified": true},
      "slot": "released", "phase": "implement", "runner_type": "container",
      "premise": "/orchestrate CDT-694",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-695-steer-note", "state": "halted:operator_halt", "ticket": "CDT-695",
      "owner": "chiefd", "model": "sonnet", "stint": 1, "last_heartbeat_ts": "2026-11-29T07:58:30Z",
      "halt": {"run_id": "cdt-695-steer-note", "seq": 17, "reason": "operator_halt",
@@ -1215,7 +1389,7 @@ const runsFixtureJSON = `{
               "ts": "2026-11-29T07:58:30Z", "notified": true},
      "slot": "released", "phase": "implement", "runner_type": "container",
      "premise": "/orchestrate CDT-695 --autopilot=patch",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-696-premise-delivery", "state": "halted:operator_halt", "ticket": "CDT-696",
      "owner": "chiefd", "model": "sonnet", "stint": 3, "last_heartbeat_ts": "2026-11-29T07:41:55Z",
      "halt": {"run_id": "cdt-696-premise-delivery", "seq": 33, "reason": "operator_halt",
@@ -1224,7 +1398,7 @@ const runsFixtureJSON = `{
               "ts": "2026-11-29T07:41:55Z", "notified": true},
      "slot": "released", "phase": "seal", "runner_type": "container",
      "premise": "/orchestrate CDT-696 --autopilot=minor",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-697-two-pane-triage", "state": "halted:operator_halt", "ticket": "CDT-697",
      "owner": "chiefd", "model": "sonnet", "stint": 1, "last_heartbeat_ts": "2026-11-29T07:12:09Z",
      "halt": {"run_id": "cdt-697-two-pane-triage", "seq": 12, "reason": "operator_halt",
@@ -1233,12 +1407,12 @@ const runsFixtureJSON = `{
               "ts": "2026-11-29T07:12:09Z", "notified": true},
      "slot": "released", "phase": "review", "runner_type": "container",
      "premise": "/orchestrate CDT-697 --autopilot=minor",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-690-web-ui-v2", "state": "completed", "ticket": "CDT-690",
      "owner": "chiefd", "model": "sonnet", "stint": 4, "last_heartbeat_ts": "2026-11-29T06:40:00Z",
      "slot": "released", "phase": "seal", "runner_type": "container",
      "premise": "/orchestrate CDT-690 --autopilot=minor",
-     "host": "grok", "attempt": 1, "resume_supported": true}
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false}
   ]
 }`
 
@@ -1396,14 +1570,13 @@ func jsStringMap(t *testing.T, js, pattern string) map[string]string {
 }
 
 // inboxRules is the inbox's own rule set, lifted from the shipped script: the
-// halt reason the operator owns, the urgency order, the needs-you state set,
-// and the plain-language reading of each named halt. The CDT-698-C2 exclusion
-// guard is superseded (CDT-763-F2 L2.2/T5.6 — the run the operator stopped
-// joins the needs-you set), so the mirrors carry no guard.
+// halt reason the operator owns, the urgency order, and the plain-language
+// reading of each named halt. The needs-you set is not a page rule: from
+// CDT-788 AC1 the page reads the served `needs_operator` field, so the
+// reading below takes it off the fixture row, exactly as the page does.
 type inboxRules struct {
 	operatorReason string
 	order          []string
-	needStates     []string
 	readings       map[string]string
 }
 
@@ -1414,16 +1587,19 @@ func inboxRulesFor(t *testing.T, js string) inboxRules {
 	if body == nil {
 		t.Fatal("app.js ships no waitsOnOperator rule")
 	}
-	// CDT-763-F2 ruling L2.2/T5.6 (driver item R4): the run the operator
-	// stopped joins the needs-you set — the CDT-698-C2 exclusion guard the
-	// mirrors read is superseded, so the guard field is empty and the
-	// stopped fold in readInbox is unconditional.
+	// CDT-788 AC1: the needs-you rule is the server's. The page reads the
+	// served `needs_operator` field and ships no state list of its own, so the
+	// lift reads the rule's body and the reading comes from the fixture row.
+	// CDT-763-F2's stopped-inclusion (ruling L2.2/T5.6) is reversed: a halt the
+	// operator chose is Done-side history (R3).
+	if !strings.Contains(body[1], "r.needs_operator === true") {
+		t.Error("waitsOnOperator is not the served needs_operator reading: the page " +
+			"carried a copy of the live-work rule (CDT-788 AC1)")
+	}
 	return inboxRules{
 		operatorReason: jsStringConst(t, js, `const OPERATOR_HALT = "([^"]+)"`),
 		order:          jsStringArray(t, js, `(?s)const STATE_ORDER = \[(.*?)\];`),
-		needStates: jsStringArray(t, js,
-			`(?s)function waitsOnOperator\(r\) \{.*?return \[(.*?)\]\.includes`),
-		readings: jsStringMap(t, js, `(?s)const HALT_READINGS = \{(.*?)\};`),
+		readings:       jsStringMap(t, js, `(?s)const HALT_READINGS = \{(.*?)\};`),
 	}
 }
 
@@ -1466,12 +1642,9 @@ func readInbox(rules inboxRules, rows []chief.RunDetail) []inboxReading {
 				break
 			}
 		}
-		for _, s := range rules.needStates {
-			if s == key {
-				reading.needsYou = true
-				break
-			}
-		}
+		// CDT-788 AC1: the needs-you reading is the served field. The fixture
+		// row carries it the way the API serves it, and the page folds it.
+		reading.needsYou = r.NeedsOperator
 		out = append(out, reading)
 	}
 	return out
@@ -1527,6 +1700,13 @@ func TestTheRunsFixtureIsTheServedRunShape(t *testing.T) {
 		if s.State != want.State {
 			t.Errorf("served %s state = %q, the fixture reads %q", s.RunID, s.State, want.State)
 		}
+		// CDT-788 AC1: the needs-you reading is served, and the fixture
+		// recorded it. An operator halt reads false (R3: it is Done-side
+		// history) and the journal replay must answer the same.
+		if s.NeedsOperator != want.NeedsOperator {
+			t.Errorf("served %s needs_operator = %v, the fixture reads %v",
+				s.RunID, s.NeedsOperator, want.NeedsOperator)
+		}
 		if s.Halt == nil {
 			if want.Halt != nil {
 				t.Errorf("served %s carries no halt report, the fixture carries one", s.RunID)
@@ -1579,12 +1759,11 @@ func TestTheRunsFixtureIsTheServedRunShape(t *testing.T) {
 	}
 }
 
-// AC1, as amended by CDT-763-F2 (driver item R4, ruling L2.2/T5.6): a run the
-// operator stopped reads "Stopped · by you", ranks below every run that needs
-// a word more urgently, and COUNTS in the "Needs you" badge — the
-// stopped-exclusion the CDT-698-C2 AC1 mirrors is superseded, so the run you
-// stopped now waits on you for its fresh attempt. Rendered from the AC4
-// fixture.
+// AC4 (CDT-788, reversing CDT-763-F2 ruling L2.2/T5.6): a run the operator
+// stopped reads "Stopped · by you", ranks below every run that needs a word
+// more urgently, and is absent from the "Needs you" badge — the halt the
+// operator chose is Done-side history (R3), so it asks nothing. Rendered from
+// the AC4 fixture.
 func TestARunYouStoppedIsAPlainStoppedRowBelowTheOnesThatNeedYou(t *testing.T) {
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
@@ -1612,10 +1791,10 @@ func TestARunYouStoppedIsAPlainStoppedRowBelowTheOnesThatNeedYou(t *testing.T) {
 			continue
 		}
 		stopped++
-		// L2.2/T5.6: the run you stopped joins the needs-you set — the badge
-		// counts it, the row wears the highlight bar.
-		if !b.needsYou {
-			t.Errorf("row %s: a run the operator stopped is absent from the Needs-you badge (CDT-763-F2 R4)", b.row.RunID)
+		// R3/AC4: the halt the operator chose is Done-side history — the badge
+		// never counts it and the row carries no needs-you marker.
+		if b.needsYou {
+			t.Errorf("row %s: a run the operator stopped counts in the Needs-you badge (CDT-788 AC4)", b.row.RunID)
 		}
 		if b.label != "Stopped · by you" {
 			t.Errorf("row %s reads %q, want %q", b.row.RunID, b.label, "Stopped · by you")
@@ -1629,8 +1808,8 @@ func TestARunYouStoppedIsAPlainStoppedRowBelowTheOnesThatNeedYou(t *testing.T) {
 			counted++
 		}
 	}
-	if counted != 6 {
-		t.Errorf("the badge counts %d runs for the fixture, want the six stopped runs (CDT-763-F2 R4)", counted)
+	if counted != 0 {
+		t.Errorf("the badge counts %d runs for the fixture, want none: every row is a halt you chose or a shipped run (CDT-788 AC4)", counted)
 	}
 
 	// The badge is the needs-you count and nothing else; the completed run is
@@ -1664,10 +1843,10 @@ func TestARunYouStoppedIsAPlainStoppedRowBelowTheOnesThatNeedYou(t *testing.T) {
 		}
 	}
 
-	// The row: the highlight bar belongs to a run that waits — and the run
-	// you stopped now waits (CDT-763-F2 R4), so the stopped row wears it. The
-	// artboard's rows are borderless — the selection is the hover wash
-	// (.it.sel, needs.html:8) and the meta word carries the reading.
+	// The row: the needs-you marker belongs to a run that waits, and the run
+	// you stopped waits for nothing (CDT-788 AC4). The artboard's rows are
+	// borderless — the selection is the hover wash (.it.sel, needs.html:8) and
+	// the meta word carries the reading.
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`if \(waitsOnOperator\(r\)\) row\.dataset\.needs = "you";`))
 	row := cssBlock(t, css, ".inbox-row")
@@ -1676,12 +1855,11 @@ func TestARunYouStoppedIsAPlainStoppedRowBelowTheOnesThatNeedYou(t *testing.T) {
 	}
 }
 
-// AC2, as amended by CDT-763-F2 (driver item R4, ruling L2.2/T5.6): the
-// decision pane opens for every run that waits on the operator — the six
-// stopped runs included, whose fresh attempt is the decision the pane now
-// answers. The CDT-698-C2 AC2 reading (a stopped row opens the run detail
-// instead) is superseded with the exclusion; the finished run still asks
-// nothing.
+// AC2 and AC4 (CDT-788): the decision pane opens for every run that waits on
+// the operator, and the run the operator stopped is not one of them — CDT-788
+// R3 reverses CDT-763-F2 ruling L2.2/T5.6, so a halt you chose is Done-side
+// history and the pane answers the calm empty state instead. The finished run
+// asks nothing either.
 func TestTheDecisionPaneOpensOnlyForARunThatWaitsOnYou(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
@@ -1704,8 +1882,8 @@ func TestTheDecisionPaneOpensOnlyForARunThatWaitsOnYou(t *testing.T) {
 		t.Error("the inbox click handler sends a run that does not wait on you nowhere: it must open the run detail")
 	}
 
-	// The fixture's six stopped runs now wait on the operator (L2.2/T5.6); the
-	// finished run asks nothing.
+	// The fixture's six stops were the operator's own, and the seventh run
+	// shipped: the page leaves none of them in the needs-you set (AC4).
 	board := readInbox(rules, fixtureRunsRows(t))
 	waiting := 0
 	for _, b := range board {
@@ -1713,8 +1891,8 @@ func TestTheDecisionPaneOpensOnlyForARunThatWaitsOnYou(t *testing.T) {
 			waiting++
 		}
 	}
-	if waiting != 6 {
-		t.Fatalf("the fixture leaves %d runs waiting on the operator, want the six stopped runs (CDT-763-F2 R4)", waiting)
+	if waiting != 0 {
+		t.Fatalf("the fixture leaves %d runs waiting on the operator, want none (CDT-788 AC4)", waiting)
 	}
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)function renderDecision\(rows\) \{.*if \(!r\) \{\s*clearDecision\(\);`))
@@ -2244,7 +2422,7 @@ const summaryFixtureJSON = `{
      "owner": "chiefd", "model": "sonnet", "stint": 3, "last_heartbeat_ts": "2026-11-29T11:57:00Z",
      "slot": "held", "phase": "review", "runner_type": "container",
      "premise": "/orchestrate CDT-672 --autopilot=minor",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-671-progress-row", "state": "halted:workflow_halt", "ticket": "CDT-671",
      "owner": "chiefd", "model": "sonnet", "stint": 1, "last_heartbeat_ts": "2026-11-29T11:40:00Z",
      "halt": {"run_id": "cdt-671-progress-row", "seq": 18, "reason": "workflow_halt",
@@ -2253,12 +2431,12 @@ const summaryFixtureJSON = `{
               "ts": "2026-11-29T11:40:00Z", "notified": true},
      "slot": "released", "phase": "review", "runner_type": "container",
      "premise": "/orchestrate CDT-671 --autopilot=patch",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": true},
     {"run_id": "cdt-674-readable-output", "state": "failed", "ticket": "CDT-674",
      "owner": "chiefd", "model": "sonnet", "stint": 2, "last_heartbeat_ts": "2026-11-29T11:20:00Z",
      "slot": "released", "phase": "verify", "runner_type": "container",
      "premise": "/orchestrate CDT-674 --autopilot=patch",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-690-web-ui-v2", "state": "halted:operator_halt", "ticket": "CDT-690",
      "owner": "chiefd", "model": "sonnet", "stint": 1, "last_heartbeat_ts": "2026-11-29T11:05:00Z",
      "halt": {"run_id": "cdt-690-web-ui-v2", "seq": 11, "reason": "operator_halt",
@@ -2267,22 +2445,22 @@ const summaryFixtureJSON = `{
               "ts": "2026-11-29T11:05:00Z", "notified": true},
      "slot": "released", "phase": "implement", "runner_type": "container",
      "premise": "/orchestrate CDT-690 --autopilot=minor",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-688-docs-sync", "state": "completed", "ticket": "CDT-688",
      "owner": "chiefd", "model": "sonnet", "stint": 1, "last_heartbeat_ts": "2026-11-29T11:30:00Z",
      "slot": "released", "phase": "seal", "runner_type": "container",
      "premise": "/orchestrate CDT-688 --autopilot=patch",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-687-lane-fix", "state": "completed", "ticket": "CDT-687",
      "owner": "chiefd", "model": "sonnet", "stint": 2, "last_heartbeat_ts": "2026-11-29T10:15:00Z",
      "slot": "released", "phase": "seal", "runner_type": "container",
      "premise": "/orchestrate CDT-687 --autopilot=patch",
-     "host": "grok", "attempt": 1, "resume_supported": true},
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-685-macos-lane", "state": "completed", "ticket": "CDT-685",
      "owner": "chiefd", "model": "sonnet", "stint": 1, "last_heartbeat_ts": "2026-11-28T11:15:00Z",
      "slot": "released", "phase": "seal", "runner_type": "container",
      "premise": "/orchestrate CDT-685 --autopilot=patch",
-     "host": "grok", "attempt": 1, "resume_supported": true}
+     "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false}
   ]
 }`
 
@@ -2568,14 +2746,15 @@ func TestTheSummaryHeadlineStatesTheLiveSituation(t *testing.T) {
 		t.Errorf("the fixture reads %d working runs (%v), want the one live run",
 			len(reading.working), runIDsOf(reading.working))
 	}
-	// CDT-763-F2 (L2.2/T5.6): the run the operator stopped joins the
-	// needs-you set, so the fixture reads three.
-	if len(reading.needs) != 3 {
-		t.Errorf("the fixture reads %d runs needing you (%v), want the three that wait (the stopped run included, CDT-763-F2 R4)",
+	// CDT-788 (R3, R5, ruling Q2): the needs set is the served needs_operator
+	// reading, so the halted run that asks for a ruling is the one row that
+	// waits — the operator's own stop and the failed run are history.
+	if len(reading.needs) != 1 {
+		t.Errorf("the fixture reads %d runs needing you (%v), want the one that waits (CDT-788 R3/R5)",
 			len(reading.needs), runIDsOf(reading.needs))
 	}
 	got := headlineFrom(rules, len(reading.working), len(reading.needs))
-	want := "One run is working. Three need a word from you."
+	want := "One run is working. One run needs a word from you."
 	if got != want {
 		t.Errorf("the headline reads %q, want %q", got, want)
 	}
@@ -2608,11 +2787,10 @@ func TestTheSummaryHeadlineStatesTheLiveSituation(t *testing.T) {
 		`(?s)function renderSummary\(rows\) \{.*summaryNeedsRows\(rows\).*summaryWorkingRows\(rows\)`))
 }
 
-// AC2 + AC3, as amended by CDT-763-F2 (driver item R4, ruling L2.2/T5.6):
-// the Needs-you cards each carry one primary action and Details, and the run
-// the operator stopped JOINS the card set — its fresh attempt is the decision
-// the card answers, its primary verb the gate's Retry (the sanctioned
-// retry-from-stopped byte).
+// AC2 and AC4 (CDT-788): the Needs-you cards each carry one primary action and
+// Details, over the set the served reading names. CDT-788 R3 reverses
+// CDT-763-F2 ruling L2.2/T5.6, so the halt the operator chose leaves the card
+// set, and Step-5 ruling Q2 keeps the failed run out of it.
 func TestTheSummaryNeedsCardsCarryOneActionAndDetails(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
@@ -2625,10 +2803,10 @@ func TestTheSummaryNeedsCardsCarryOneActionAndDetails(t *testing.T) {
 		`(?s)function summaryNeedsRows\(rows\) \{.*rows\.filter\(waitsOnOperator\)`))
 
 	got := runIDsOf(reading.needs)
-	want := []string{"cdt-671-progress-row", "cdt-674-readable-output",
-		"cdt-690-web-ui-v2"}
+	want := []string{"cdt-671-progress-row"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("the Summary needs set is %v, want %v (the stopped run joins, CDT-763-F2 R4)", got, want)
+		t.Errorf("the Summary needs set is %v, want %v (CDT-788 R3/R5: the operator's stop "+
+			"and the failed run are history)", got, want)
 	}
 
 	// Each card's primary verb is the first constructive verb in the G6 order
@@ -2650,15 +2828,13 @@ func TestTheSummaryNeedsCardsCarryOneActionAndDetails(t *testing.T) {
 			"and Stop never takes the slot (L9)",
 			primaries["cdt-671-progress-row"])
 	}
-	if primaries["cdt-674-readable-output"] != "Retry" {
-		t.Errorf("the failed run's primary action is %q, want the gate's Retry",
-			primaries["cdt-674-readable-output"])
-	}
-	// The stopped card's primary is the gate's Retry (CDT-763-F2 T5.6, driver
-	// item R4 — the operator stop's recovery path is the fresh attempt).
-	if primaries["cdt-690-web-ui-v2"] != "Retry" {
-		t.Errorf("the stopped run's primary action is %q, want the gate's Retry (CDT-763-F2 R4/T5.6)",
-			primaries["cdt-690-web-ui-v2"])
+	// The rows the reading leaves out of the set carry no card at all: the
+	// failed run is terminal history (Step-5 ruling Q2) and the halt the
+	// operator chose is Done-side history (CDT-788 AC4).
+	for _, gone := range []string{"cdt-674-readable-output", "cdt-690-web-ui-v2"} {
+		if _, ok := primaries[gone]; ok {
+			t.Errorf("the needs card set still carries %s: that run asks nothing (CDT-788 AC4/Q2)", gone)
+		}
 	}
 
 	// The card: its subject, one verb button, and Details. The artboard's
@@ -3256,6 +3432,13 @@ func TestTheSummaryFixtureIsTheServedRunShape(t *testing.T) {
 		if s.State != want.State {
 			t.Errorf("served %s state = %q, the fixture reads %q", s.RunID, s.State, want.State)
 		}
+		// CDT-788 AC1: the needs-you reading is served, and the fixture
+		// recorded it. An operator halt reads false (R3: it is Done-side
+		// history) and the journal replay must answer the same.
+		if s.NeedsOperator != want.NeedsOperator {
+			t.Errorf("served %s needs_operator = %v, the fixture reads %v",
+				s.RunID, s.NeedsOperator, want.NeedsOperator)
+		}
 		if s.Halt == nil {
 			if want.Halt != nil {
 				t.Errorf("served %s carries no halt report, the fixture carries one", s.RunID)
@@ -3516,10 +3699,11 @@ func TestTheBoardListsEveryRunByStateHostTicketAndAge(t *testing.T) {
 	rules := boardRulesFor(t, js)
 	rows := summaryFixtureRows(t)
 
-	// The row set is the whole journal: one urgency sort, no state filter,
-	// and not the inbox's row set (which drops the finished runs).
+	// The row set is one row per ticket (CDT-788 AC2) in the board's own
+	// urgency order — no state filter here (the view's tab narrows it, and the
+	// inbox's row set is separate: it drops the finished runs).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function boardRows\(rows\) \{.*rows\.slice\(\)\.sort.*stateRank\(runStateKey\(a\)\) - stateRank\(runStateKey\(b\)\)`))
+		`(?s)function boardRows\(rows\) \{.*const list = ticketRows\(rows\).*stateRank\(runStateKey\(a\)\) - stateRank\(runStateKey\(b\)\)`))
 	body := regexp.MustCompile(`(?s)function boardRows\(rows\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if body == nil {
@@ -4667,14 +4851,14 @@ func TestNoRunEverLeavesTheKanbanBoard(t *testing.T) {
 	}
 }
 
-// --- Ruling R4, the Console's run list (CDT-753-C6 wave 6d) ------------
-// R4 (CDT-759 comment a0b50390, recorded bb2b4b89): the Console list shows the
-// artboard's flat rows in the board's urgency order by default, and the
-// per-ticket group heads are the "Group by ticket" toggle's ON state
-// (SPEC-045 AC5 as amended).
+// --- The Console's run list (CDT-753-C6 ruling R4, amended by CDT-788 AC2) --
+// R4 (CDT-759 comment a0b50390, recorded bb2b4b89) put the artboard's flat rows
+// first and the per-ticket group heads behind a toggle. CDT-788 AC2 makes one
+// row per ticket unconditional (R1) and retires that toggle; the row it owned
+// carries the list's tabs, and AC6 makes the Active set the default.
 
-// R4's list clause: flat rows in the board's urgency order are the default, and
-// groupBlock answers only the toggle's ON state.
+// R4's list clause, as amended: flat rows in the board's own order, narrowed by
+// the list's tab, with the per-ticket group heads gone from the page.
 func TestTheConsoleListIsFlatRowsByDefault(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
@@ -4684,32 +4868,24 @@ func TestTheConsoleListIsFlatRowsByDefault(t *testing.T) {
 	if list == nil {
 		t.Fatal("app.js ships no renderGroups rule")
 	}
-	if !strings.Contains(list[1], "const ordered = boardRows(rows)") {
-		t.Error("the Console list draws no boardRows(rows): the rows leave the board's urgency order")
+	if !strings.Contains(list[1], "filterRows(boardRows(rows))") {
+		t.Error("the Console list draws no filterRows(boardRows(rows)): the rows leave " +
+			"the board's order and the list's own tab (CDT-788 AC6)")
 	}
-	on := regexp.MustCompile(`(?s)if \(consoleGroup\) \{(.*?)\} else \{`).FindStringSubmatch(list[1])
-	if on == nil {
-		t.Fatal("the Console list does not branch on consoleGroup: the flat artboard shape is not the default")
+	if !strings.Contains(list[1], "runCard(r)") {
+		t.Error("the flat list draws no runCard(r): the artboard's rows did not land")
 	}
-	if !strings.Contains(on[1], "groupBlock(ticket, list)") {
-		t.Error("the toggle's ON state draws no groupBlock: the per-ticket grouping left the page")
-	}
-	off := regexp.MustCompile("(?s)\\} else \\{\n(.*?)\n  \\}").FindStringSubmatch(list[1])
-	if off == nil {
-		t.Fatal("the Console list ships no default branch")
-	}
-	if !strings.Contains(off[1], "runCard(r)") {
-		t.Error("the flat default draws no runCard(r): the artboard's rows did not land")
-	}
-	for _, banned := range []string{"groupBlock(", "group-head", "runsByTicket("} {
-		if strings.Contains(off[1], banned) {
-			t.Errorf("the flat default renders %s: a flat row wears no group head", banned)
+	for _, banned := range []string{"groupBlock(", "group-head", "runsByTicket(", "consoleGroup"} {
+		if strings.Contains(list[1], banned) {
+			t.Errorf("the Console list renders %s: the per-ticket grouping is unconditional "+
+				"and its toggle retired (CDT-788 AC2)", banned)
 		}
 	}
 
 	// CDT-763-F2 (chief-linear console.html): the toggle row rides the board
-	// head — the artboard carries "Group by ticket" on the head's right edge —
-	// so the head's order is toggles < columns < groups < command.
+	// head — the artboard carries its control on the head's right edge — so
+	// the head's order is toggles < columns < groups < command. From CDT-788
+	// the row carries the list's tabs.
 	columns := strings.Index(page, `class="console-columns"`)
 	groups := strings.Index(page, `id="ticket-groups"`)
 	toggles := strings.Index(page, `id="console-toggles"`)
@@ -4759,14 +4935,15 @@ func TestAFlatConsoleRowKeepsItsRunIDAndAttempt(t *testing.T) {
 	if strings.Contains(card[1], `r.attempt`) {
 		t.Error("the flat run row still prints the attempt the ruling moved to the glyph cell")
 	}
-	// The attempt reading survives in the group head's "attempt N" wording
-	// (H4's carrier); the pane's facts line retired with the canvas — the
-	// artboard's det carries the icon, the id, the verbs, and the journal.
-	head := regexp.MustCompile(`(?s)function groupBlock\(ticket, list\) \{(.*?)\n\}`).
+	// The attempt reading's carrier moves with the grouping (CDT-788 AC2): the
+	// newest attempt's detail lists the earlier attempts, each naming its own
+	// run id. The pane's facts line retired with the canvas — the artboard's
+	// det carries the icon, the id, the verbs, and the journal.
+	earlier := regexp.MustCompile(`(?s)function renderEarlierAttempts\(d\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
-	if head == nil || !strings.Contains(head[1], `"attempt 1"`) ||
-		!strings.Contains(head[1], "${list.length} attempts") {
-		t.Error(`the group head prints no "attempt N" reading: the attempt left the page with the row cell`)
+	if earlier == nil || !strings.Contains(earlier[1], "el(\"button\", \"attempt-link\", r.run_id)") {
+		t.Error(`the detail lists no earlier-attempt row: the attempt left the page ` +
+			`with the row cell and the group head (CDT-788 AC2)`)
 	}
 	picked := regexp.MustCompile(`(?s)function consolePickedHead\(r\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
@@ -4848,7 +5025,9 @@ func TestTheConsoleRowLeadsWithTheBoardsStatusGlyph(t *testing.T) {
 // group's test claimed only "stalled" and "stopped" — no bucket took the run,
 // so the list drew 6 rows for 7 runs and headed "Needs you 1" while the rail,
 // the inbox, and the phone badge all said 2. The group set is a closed cover of
-// the state keys a row can carry, and Needs you takes every halt.
+// the state keys a row can carry. From CDT-788 the "Needs you" group is the
+// served needs_operator reading, and the halts it leaves out are Done-side
+// history (AC4).
 func TestTheRunsGroupsGiveEveryStateOneBucket(t *testing.T) {
 	js := webAsset(t, "app.js")
 	table := regexp.MustCompile(`(?s)const RUNS_GROUPS = \[(.*?)\n\];`).
@@ -4856,36 +5035,61 @@ func TestTheRunsGroupsGiveEveryStateOneBucket(t *testing.T) {
 	if table == nil {
 		t.Fatal("app.js ships no RUNS_GROUPS table")
 	}
-	entries := regexp.MustCompile(
-		`(?s)\["([a-z-]+)",\s*"[^"]*",\s*"([a-z]+)",\s*\(([^)]*)\)\s*=>\s*([^)\]]*)\],`).
-		FindAllStringSubmatch(table[1], -1)
-	if len(entries) != 4 {
-		t.Fatalf("the runs table carries %d groups, want the artboard's four", len(entries))
+	// From CDT-788 the tests read the row, so each entry is lifted from its
+	// arrow body to the next entry: the four groups, in the artboard's order.
+	heads := regexp.MustCompile(`(?m)^\s*\["([a-z-]+)",\s*"[^"]*",\s*"([a-z]+)",\s*\(r\)\s*=>`).
+		FindAllStringSubmatchIndex(table[1], -1)
+	if len(heads) != 4 {
+		t.Fatalf("the runs table carries %d groups, want the artboard's four", len(heads))
 	}
+	want := []string{"needs-you", "running", "queued", "done"}
 	claims := map[string][]string{}
-	for _, e := range entries {
-		for _, quoted := range regexp.MustCompile(`"([a-z]+)"`).FindAllString(e[4], -1) {
-			key := strings.Trim(quoted, `"`)
-			claims[key] = append(claims[key], e[1])
+	needsBody := ""
+	for i, h := range heads {
+		key := table[1][h[2]:h[3]]
+		if key != want[i] {
+			t.Errorf("group %d is %q, want the artboard's %q", i, key, want[i])
 		}
+		bodyEnd := len(table[1])
+		if i+1 < len(heads) {
+			bodyEnd = heads[i+1][0]
+		}
+		body := table[1][h[1]:bodyEnd]
+		if key == "needs-you" {
+			needsBody = body
+		}
+		// One claim per group: a body that names a key twice (the done group
+		// folds the operator halt into "stopped" and tests it again) is still
+		// one bucket.
+		seen := map[string]bool{}
+		for _, quoted := range regexp.MustCompile(`"([a-z]+)"`).FindAllStringSubmatch(body, -1) {
+			if seen[quoted[1]] {
+				continue
+			}
+			seen[quoted[1]] = true
+			claims[quoted[1]] = append(claims[quoted[1]], key)
+		}
+	}
+	// Needs you is the served reading, not a state list (CDT-788 AC1).
+	if !strings.Contains(needsBody, "r.needs_operator === true") {
+		t.Error(`the "Needs you" group tests no r.needs_operator: the page carried ` +
+			`its own copy of the live-work rule (CDT-788 AC1)`)
 	}
 	// Every state key runStateKey can name — the folds it applies are the
 	// operator-halt fold, the stalled fold, the spawn-slot fold, and stateKey's
 	// halt split — lands in exactly one group. A key with no bucket leaves the
 	// list; a key with two lands twice.
-	for _, key := range []string{"new", "claimed", "waiting", "running", "stalled",
-		"halted", "stopped", "completed", "failed"} {
-		if got := claims[key]; len(got) != 1 {
-			t.Errorf("the state key %q lands in %v: a run the list cannot place "+
-				"disappears (CDT-763-F2 QA F2)", key, got)
-		}
-	}
-	// The stalled halt leads Needs you (runs.html:6-8): Needs you is the home
-	// of every halt, the way the kanban fold and KANBAN_FOLD_FALLBACK read it.
-	for _, key := range []string{"halted", "stalled", "stopped"} {
-		if got := claims[key]; len(got) != 1 || got[0] != "needs-you" {
-			t.Errorf("the %q run lands in %v, want needs-you (QA F2: CDT-671 leads "+
-				"the list under \"Needs you 2\")", key, got)
+	for key, group := range map[string]string{
+		"new": "queued", "waiting": "queued", "queued": "queued",
+		"claimed": "running", "running": "running", "stalled": "running",
+		"completed": "done", "failed": "done",
+		// CDT-788 AC4: the halt you chose, and every halt the reading leaves
+		// standing, are Done-side history.
+		"halted": "done", "stopped": "done",
+	} {
+		if got := claims[key]; len(got) != 1 || got[0] != group {
+			t.Errorf("the state key %q lands in %v, want %v: a run the list cannot "+
+				"place disappears (CDT-763-F2 QA F2)", key, got, group)
 		}
 	}
 }
@@ -5206,78 +5410,86 @@ func TestTheConsoleTailPrintsNoRawJournalLines(t *testing.T) {
 	}
 }
 
-// R4's storage clause: the grouping choice is per viewer, saved in
-// localStorage under the page's own key inside try/catch, and off by default.
-func TestTheConsoleGroupToggleIsSavedAndOffByDefault(t *testing.T) {
+// CDT-788 AC2/AC6 replaces R4's storage clause: the grouping toggle retires and
+// the row it owned carries the list's tabs, so the Console opens on Active —
+// live work — with All as the newest-first history. The choice is the run list's
+// one shared choice, so no per-viewer key is saved.
+func TestTheConsoleListOpensOnTheActiveTab(t *testing.T) {
 	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
 
-	key := regexp.MustCompile(`(?s)const CONSOLE_GROUP_KEY = "([^"]*)"`).FindStringSubmatch(js)
-	if key == nil {
-		t.Fatal("app.js ships no CONSOLE_GROUP_KEY")
+	// The default is the Active tab, on the page and in the script.
+	if !strings.Contains(js, `let boardFilter = "active";`) {
+		t.Error("the run list does not open on Active: the operator lands on the history (CDT-788 AC6)")
 	}
-	if key[1] != "chief.consoleGroup" {
-		t.Errorf("the Console toggle is stored under %q, want the page's own namespaced key", key[1])
+	if !strings.Contains(page, `data-conf="filter-pill" aria-pressed="true"`) {
+		t.Error("index.html ships no pressed tab: the page opens with no filter marked")
 	}
-	for _, fn := range []string{`storedConsoleGroup\(\)`, `rememberConsoleGroup\(on\)`} {
-		body := regexp.MustCompile(`(?s)function ` + fn + ` \{(.*?)\n\}`).FindStringSubmatch(js)
-		if body == nil {
-			t.Fatalf("app.js ships no %s rule", fn)
-		}
-		if !strings.Contains(body[1], "try {") || !strings.Contains(body[1], "} catch") {
-			t.Errorf("%s touches localStorage outside try/catch", fn)
-		}
-	}
-	// Off by default: the saved word must name the ON state exactly, and a
-	// read that throws answers false.
-	read := regexp.MustCompile(`(?s)function storedConsoleGroup\(\) \{(.*?)\n\}`).
+	// Active is R5's closed set: the served needs_operator reading, plus the
+	// running run and the queue. A halt you chose, a resolved halt, an archived
+	// halt, and a failed run are history (Step-5 rulings Q2/Q3).
+	active := regexp.MustCompile(`(?s)function isActiveRow\(r\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
-	if read == nil {
-		t.Fatal("app.js ships no storedConsoleGroup rule")
+	if active == nil {
+		t.Fatal("app.js ships no isActiveRow rule")
 	}
-	if !strings.Contains(read[1], `localStorage.getItem(CONSOLE_GROUP_KEY) === "on"`) {
-		t.Error(`the saved grouping does not read the ON word exactly: a junk value groups the list`)
+	for _, want := range []string{"r.archived", "r.needs_operator === true",
+		`key === "running"`, `key === "claimed"`, `key === "waiting"`} {
+		if !strings.Contains(active[1], want) {
+			t.Errorf("the Active set names no %s: R5's membership left the page", want)
+		}
 	}
-	if !strings.Contains(read[1], "return false") {
-		t.Error("a storage refusal does not answer off: the list is not flat by default")
+	for _, banned := range []string{`"failed"`, `"completed"`} {
+		if strings.Contains(active[1], banned) {
+			t.Errorf("the Active set names the terminal state %s: a finished run is history "+
+				"(Step-5 ruling Q2)", banned)
+		}
 	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`localStorage\.setItem\(CONSOLE_GROUP_KEY, on \? "on" : "off"\)`))
-	if !strings.Contains(js, "let consoleGroup = storedConsoleGroup();") {
-		t.Error("the Console list does not open on the saved grouping")
+	// All reads newest-first (AC6).
+	newest := regexp.MustCompile(`(?s)function newestFirst\(rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if newest == nil || !strings.Contains(newest[1], "last_heartbeat_ts") {
+		t.Error("the All view draws no newest-first history (CDT-788 AC6)")
 	}
 
-	// The row draws the one chip, pressed on the saved state, and the click
-	// path re-draws the list from the rows the page already holds.
+	// The row draws the tabs, pressed on the shared choice, and the click path
+	// re-draws every list from the rows the page already holds.
 	row := regexp.MustCompile(`(?s)function renderConsoleToggles\(\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if row == nil {
 		t.Fatal("app.js ships no renderConsoleToggles renderer")
 	}
 	for _, want := range []string{
-		`el("button", "console-toggle b g", CONSOLE_GROUP_LABEL)`,
+		"for (const [name, word] of BOARD_FILTERS)",
+		"chip.dataset.filter = name",
 		`conf(chip, 'data-conf="console-toggle"')`,
-		`chip.setAttribute("aria-pressed", consoleGroup ? "true" : "false")`} {
+		`chip.setAttribute("aria-pressed", String(boardFilter === name))`} {
 		if !strings.Contains(row[1], want) {
-			t.Errorf("the Console toggle row draws no %s", want)
+			t.Errorf("the Console tab row draws no %s", want)
 		}
 	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?m)^const CONSOLE_GROUP_LABEL = "Group by ticket";$`))
-	handler := regexp.MustCompile(`(?s)\$\("console-toggles"\)\.addEventListener\("click", \(\) => \{(.*?)\n\}\);`).
+	handler := regexp.MustCompile(`(?s)\$\("console-toggles"\)\.addEventListener\("click", \(ev\) => \{(.*?)\n\}\);`).
 		FindStringSubmatch(js)
 	if handler == nil {
 		t.Fatal("app.js ships no console-toggles click handler")
 	}
-	for _, want := range []string{"consoleGroup = !consoleGroup", "rememberConsoleGroup(consoleGroup)",
-		"renderConsoleToggles()", "renderGroups(runs)"} {
+	for _, want := range []string{"boardFilter = chip.dataset.filter",
+		"renderConsoleToggles()", "applyListFilter()"} {
 		if !strings.Contains(handler[1], want) {
-			t.Errorf("the Console toggle click path does no %s", want)
+			t.Errorf("the Console tab click path does no %s", want)
 		}
 	}
 	for _, banned := range []string{"getJSON(", "fetch(", "showView(", "gotoView("} {
 		if strings.Contains(handler[1], banned) {
-			t.Errorf("the Console toggle click path calls %s: a toggle re-draws the list only", banned)
+			t.Errorf("the Console tab click path calls %s: a tab re-draws the lists only", banned)
 		}
+	}
+	// The runs screen's tabs answer the same choice (AC6: one reading of
+	// "live work" across the views that list runs).
+	runsTabs := regexp.MustCompile(`(?s)for \(const \[name\] of BOARD_FILTERS\) \{(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if runsTabs == nil || !strings.Contains(runsTabs[1], "applyListFilter()") {
+		t.Error("the runs screen's tabs narrow one view only: the list's choice is shared (AC6)")
 	}
 }
 
@@ -5615,11 +5827,11 @@ func TestTheKanbanCardMetaLineWordsTheRunFacts(t *testing.T) {
 			if strings.Contains(word, "_") {
 				t.Errorf("the card's meta word %q prints the journal's raw state token", word)
 			}
-			// F6's stopped-exclusion is superseded (CDT-763-F2 R4/L2.2): the
-			// run the operator stopped waits on the operator now, and its
-			// card wears the verb row.
-			if r.key == "stopped" && !r.needsYou {
-				t.Errorf("%s is a run the operator stopped and does not wait on the operator (CDT-763-F2 R4)", r.row.RunID)
+			// CDT-788 AC4 (R3) restores F6's exclusion: the halt the operator
+			// chose is Done-side history, so its card wears no needs-you
+			// reading and the needs surfaces leave it out.
+			if r.key == "stopped" && r.needsYou {
+				t.Errorf("%s is a run the operator stopped and counts as needing the operator (CDT-788 AC4)", r.row.RunID)
 			}
 		}
 	}
@@ -8757,11 +8969,11 @@ func TestTheBoardShowsTheWaitingForASpawnSlotState(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		"(?s)queue_position.*`#\\$\\{r\\.queue_position\\} waiting · slot`"))
 
-	// AC2, as amended by CDT-763-F2 (driver item R4, ruling L2.2/T5.6): the
-	// needs-you set gains the run the operator stopped — a starved run still
-	// needs nothing but time, and waiting never pages the operator.
+	// AC2 (CDT-788 AC1, R3): the needs-you set is the served reading, so a
+	// starved run needs nothing but time — waiting never pages the operator,
+	// and neither does a halt the operator chose.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\["halted", "stalled", "failed", "stopped"\]\.includes\(runStateKey\(r\)\)`))
+		`(?s)function waitsOnOperator\(r\) \{.*r\.needs_operator === true`))
 
 	// AC2: one color of its own in both themes — amber, distinct from the
 	// stalled orange (#C2410C / #F2B866), the queued gray, and the running
@@ -8832,11 +9044,11 @@ func TestTheBoardAsksTheWorkflowHaltsQuestion(t *testing.T) {
 		`(?s)function decisionQuestion\(r\) \{.*k === "halted"\) \{.*`+
 			`workflowHaltQuestion\(card\).*"The run halted\. Resume it, retry it, or stop it\?"`))
 
-	// The parked state stays in the needs-you set, and CDT-763-F2 (L2.2/T5.6)
-	// gains the run the operator stopped — the question reaches the inbox,
-	// the summary card, and the pane.
+	// The parked state stays in the needs-you set: the served reading takes
+	// every halt the operator did not choose, so the question reaches the
+	// inbox, the summary card, and the pane (CDT-788 AC1).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\["halted", "stalled", "failed", "stopped"\]\.includes\(runStateKey\(r\)\)`))
+		`(?s)function waitsOnOperator\(r\) \{.*r\.needs_operator === true`))
 }
 
 // AC7: the operator can close a parked run — Stop is offered for
@@ -12488,7 +12700,10 @@ func TestThePhoneHomeIsOneGroupedList(t *testing.T) {
 	for _, want := range []string{
 		`boardOrder(boardRows(rows))`,
 		`of RUNS_GROUPS`,
-		`groupTest(runStateKey(r))`,
+		`groupTest(r)`,
+		// CDT-788 AC6: the phone's list obeys the list's tab, the Active set
+		// by default.
+		`boardFilterTest()`,
 		`host.appendChild(boardGroup(word, iconKey, group.length))`,
 		`host.appendChild(mobileRunCard(r))`} {
 		if !strings.Contains(groups[1], want) {

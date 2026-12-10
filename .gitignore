@@ -80,9 +80,16 @@ control-plane/vendor/
 control-plane/.gocache/
 control-plane/.gomodcache/
 control-plane/.docker/
+# Committed journal snapshots under testdata are read-only fixtures (CDT-788
+# AC7). The sidecars an open SQLite handle leaves behind are never committed.
+control-plane/*/testdata/**/*.db-wal
+control-plane/*/testdata/**/*.db-shm
 .wt-lock
 .worktrees/
 # Project config local layer: the linear_sync opt-in key (SPEC-009 / CDT-646).
 # Process state — never committed product delivery.
 .claude/dev-team/config.json
 .claude/dev-team/model-prefixes.local.json*
+
+# Never commit a run journal (private operator data). Tests use synthetic fixtures.
+*.db

@@ -394,3 +394,266 @@ func TestSurfacesStillWorkStandaloneInTheTerminal(t *testing.T) {
 		t.Errorf("RouteKinds = %v, want the closed set %v", RouteKinds, listed)
 	}
 }
+
+// --- CDT-788: the board shows live work (SPEC-045 ### CDT-788) ----------
+//
+// The live-work rules (R1–R5) are the server's, computed once on the served
+// board payload: `superseded_by` (R1), `resolved_by` (R2), `archived` (R4),
+// and `needs_operator` (R3, R5). Every assertion below runs on the served
+// document — the JSON contract the page reads — because the page must fold
+// these fields and never reimplement the rules.
+
+// seedLiveWorkRun drives one run from claim to one named end on the ticket
+// the run belongs to. end is "halted", "completed", "failed", or "running";
+// reason names the halt or the failure. clock, when set, is the machine's
+// clock, so a fixture stamps its journal rows in the past (AC5).
+func seedLiveWorkRun(t *testing.T, eng *journal.Engine, runID, ticket, end, reason string,
+	clock func() time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	m := run.New(eng, runID)
+	if clock != nil {
+		m.Now = clock
+	}
+	token, err := m.Claim(ctx, "node-agent-1", ticket, "debug", "sonnet")
+	if err != nil {
+		t.Fatalf("claim %s: %v", runID, err)
+	}
+	if err := m.Start(ctx, "node-agent-1", token, "sonnet"); err != nil {
+		t.Fatalf("start %s: %v", runID, err)
+	}
+	switch end {
+	case "halted":
+		if err := m.Halt(ctx, "node-agent-1", token, reason, "the test halt"); err != nil {
+			t.Fatalf("halt %s: %v", runID, err)
+		}
+	case "completed":
+		if err := m.Complete(ctx, "node-agent-1", token, map[string]string{"sha": "deadbeef"}, nil); err != nil {
+			t.Fatalf("complete %s: %v", runID, err)
+		}
+	case "failed":
+		if err := m.Fail(ctx, "node-agent-1", token, reason); err != nil {
+			t.Fatalf("fail %s: %v", runID, err)
+		}
+	case "running":
+	default:
+		t.Fatalf("seed %s: unknown end %q", runID, end)
+	}
+}
+
+// servedRuns serves GET /v1/runs through the shipped handler and keys the
+// rows by run id. The decode is the served shape, so a field the payload
+// omits reads as its zero value.
+func servedRuns(t *testing.T, c *Chief) map[string]RunStatus {
+	t.Helper()
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+	var doc struct {
+		Runs []RunStatus `json:"runs"`
+	}
+	if err := json.Unmarshal(get(t, srv, "/v1/runs"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]RunStatus{}
+	for _, rs := range doc.Runs {
+		byID[rs.RunID] = rs
+	}
+	return byID
+}
+
+// servedRunsRaw serves the same document as the untyped rows, so a test can
+// name the keys the payload carries — an omitted field has no key at all.
+func servedRunsRaw(t *testing.T, c *Chief) []map[string]json.RawMessage {
+	t.Helper()
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+	var doc struct {
+		Runs []map[string]json.RawMessage `json:"runs"`
+	}
+	if err := json.Unmarshal(get(t, srv, "/v1/runs"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Runs
+}
+
+// jsonKey reads one string key off an untyped served row.
+func jsonKey(t *testing.T, row map[string]json.RawMessage, key string) string {
+	t.Helper()
+	var s string
+	if err := json.Unmarshal(row[key], &s); err != nil {
+		t.Fatalf("row key %q: %v", key, err)
+	}
+	return s
+}
+
+// AC1, AC2, AC3 (R1, R2): a ticket of six halted attempts and one later
+// completed attempt folds under the newest attempt, and the completion
+// resolves every older halt. The halted rows keep their state in the payload
+// — the fold adds flags, it rewrites nothing.
+func TestTheBoardFoldsATicketsAttemptsUnderTheNewestAttempt(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+
+	// Six halted attempts (the plain slug is attempt 1), then the seventh
+	// attempt, journaled after them all, ships the ticket.
+	for _, id := range []string{"fold-run", "fold-run-r2", "fold-run-r3",
+		"fold-run-r4", "fold-run-r5", "fold-run-r6"} {
+		seedLiveWorkRun(t, eng, id, "fold-run", "halted", run.ReasonStalled, nil)
+	}
+	seedLiveWorkRun(t, eng, "fold-run-r7", "fold-run", "completed", "", nil)
+
+	byID := servedRuns(t, c)
+	if len(byID) != 7 {
+		t.Fatalf("served %d rows, want all 7 attempts of the ticket", len(byID))
+	}
+	newest := byID["fold-run-r7"]
+	if newest.State != "completed" || newest.SupersededBy != "" ||
+		newest.ResolvedBy != "" || newest.NeedsOperator {
+		t.Errorf("newest attempt = %+v, want completed with no fold flags", newest)
+	}
+	for _, id := range []string{"fold-run", "fold-run-r2", "fold-run-r3",
+		"fold-run-r4", "fold-run-r5", "fold-run-r6"} {
+		rs := byID[id]
+		if rs.State != "halted:stalled" || rs.Halt == nil {
+			t.Errorf("%s = %s, want the halted state kept: the fold is derived", id, rs.State)
+		}
+		if rs.SupersededBy != "fold-run-r7" {
+			t.Errorf("%s superseded_by = %q, want fold-run-r7 (R1: the newest attempt is r7)",
+				id, rs.SupersededBy)
+		}
+		if rs.ResolvedBy != "fold-run-r7" {
+			t.Errorf("%s resolved_by = %q, want fold-run-r7 (R2: the completed attempt resolves it)",
+				id, rs.ResolvedBy)
+		}
+		if rs.NeedsOperator {
+			t.Errorf("%s needs_operator = true, want false: a resolved halt asks nothing", id)
+		}
+	}
+
+	// The flags are served: the newest row carries no superseded_by key at
+	// all, and an older row names the run that superseded it.
+	raw := servedRunsRaw(t, c)
+	for _, row := range raw {
+		id := jsonKey(t, row, "run_id")
+		_, hasSuperseded := row["superseded_by"]
+		if want := id != "fold-run-r7"; hasSuperseded != want {
+			t.Errorf("%s served superseded_by present=%v, want %v", id, hasSuperseded, want)
+		}
+	}
+}
+
+// AC1, AC6 (Q1, Q2): a failed run is terminal history. It never carries
+// needs_operator, and a later failed attempt resolves nothing — R2's scope
+// is run_completed alone.
+func TestAFailedRunNeverNeedsTheOperatorAndResolvesNothing(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+
+	seedLiveWorkRun(t, eng, "fail-run", "fail-run", "halted", run.ReasonStalled, nil)
+	seedLiveWorkRun(t, eng, "fail-run-r2", "fail-run", "halted", run.ReasonWorkflowHalt, nil)
+	seedLiveWorkRun(t, eng, "fail-run-r3", "fail-run", "failed", run.ReasonBudgetExhausted, nil)
+
+	byID := servedRuns(t, c)
+	failed := byID["fail-run-r3"]
+	if failed.State != "failed" {
+		t.Fatalf("fail-run-r3 state = %q, want failed", failed.State)
+	}
+	if failed.NeedsOperator {
+		t.Error("the failed row carries needs_operator: a failed run is terminal history")
+	}
+	if failed.SupersededBy != "" || failed.ResolvedBy != "" || failed.Archived {
+		t.Errorf("the failed row carries fold flags: %+v", failed)
+	}
+	// The two halts the failure follows stay unresolved: R2's scope is
+	// run_completed alone (Step-5 ruling Q1), so neither names a resolver.
+	for _, id := range []string{"fail-run", "fail-run-r2"} {
+		rs := byID[id]
+		if rs.ResolvedBy != "" {
+			t.Errorf("%s resolved_by = %q, want empty: a later run_failed does not resolve (Q1)",
+				id, rs.ResolvedBy)
+		}
+		if rs.SupersededBy != "fail-run-r3" {
+			t.Errorf("%s superseded_by = %q, want fail-run-r3", id, rs.SupersededBy)
+		}
+		if rs.NeedsOperator {
+			t.Errorf("%s needs_operator = true, want false: R1 gives the ticket to its newest attempt", id)
+		}
+	}
+}
+
+// AC4 (R3): the run the operator stopped is Done-side history. It never
+// carries needs_operator, whatever its position in the ticket's chain, and
+// it stays on the payload as a row.
+func TestARunTheOperatorStoppedNeverNeedsTheOperator(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+
+	seedLiveWorkRun(t, eng, "stop-run", "stop-run", "halted", run.ReasonStalled, nil)
+	seedLiveWorkRun(t, eng, "stop-run-r2", "stop-run", "halted", run.ReasonOperatorHalt, nil)
+	seedLiveWorkRun(t, eng, "stop-alone", "stop-alone", "halted", run.ReasonOperatorHalt, nil)
+
+	byID := servedRuns(t, c)
+	for _, id := range []string{"stop-run-r2", "stop-alone"} {
+		rs := byID[id]
+		if rs.State != "halted:operator_halt" {
+			t.Fatalf("%s state = %q, want halted:operator_halt", id, rs.State)
+		}
+		if rs.NeedsOperator {
+			t.Errorf("%s needs_operator = true, want false: a halt you chose is history (R3)", id)
+		}
+		if rs.Archived {
+			t.Errorf("%s archived = true at seed time", id)
+		}
+	}
+	if byID["stop-run-r2"].SupersededBy != "" {
+		t.Error("stop-run-r2 is the newest attempt and reads superseded")
+	}
+	if byID["stop-run"].NeedsOperator {
+		t.Error("stop-run needs_operator = true, want false: an older attempt is superseded (R1)")
+	}
+	if byID["stop-run"].SupersededBy != "stop-run-r2" {
+		t.Errorf("stop-run superseded_by = %q, want stop-run-r2", byID["stop-run"].SupersededBy)
+	}
+}
+
+// AC1, AC5 (R4, R5): the 7-day archive clock reads the journal's own
+// timestamps at serve time through the injected clock. The same journal is
+// live work one day after the halt and archived history eight days after it,
+// and a running run whose watchdog reading says the session went quiet is
+// the row that needs the operator.
+func TestAHaltIdleForSevenDaysArchivesOnTheServedBoard(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+
+	seedLiveWorkRun(t, eng, "idle-run", "idle-run", "halted", run.ReasonStalled, nil)
+	seedLiveWorkRun(t, eng, "live-run", "live-run", "running", "", nil)
+
+	base := time.Now().UTC()
+	c.Now = func() time.Time { return base.Add(24 * time.Hour) }
+	byID := servedRuns(t, c)
+	idle := byID["idle-run"]
+	if idle.Archived {
+		t.Errorf("idle-run archived one day after the halt, want live work (R4 is 7 days)")
+	}
+	if !idle.NeedsOperator {
+		t.Error("idle-run needs_operator = false one day after a stalled halt, want true")
+	}
+	// The running run's stall reading (DEVTEAM_STALL_LIMIT=1, one day of
+	// quiet) is the server's needs-operator fold, not a page rule (AC1).
+	if live := byID["live-run"]; !live.NeedsOperator {
+		t.Errorf("live-run = %+v, want needs_operator: the watchdog reading says it went quiet", live)
+	}
+
+	c.Now = func() time.Time { return base.Add(8 * 24 * time.Hour) }
+	byID = servedRuns(t, c)
+	idle = byID["idle-run"]
+	if !idle.Archived {
+		t.Errorf("idle-run archived = false eight days after the halt, want true (R4)")
+	}
+	if idle.NeedsOperator {
+		t.Error("idle-run needs_operator = true after it archived, want false")
+	}
+	if idle.State != "halted:stalled" {
+		t.Errorf("idle-run state = %q, want the halted state kept in the journal reading", idle.State)
+	}
+}

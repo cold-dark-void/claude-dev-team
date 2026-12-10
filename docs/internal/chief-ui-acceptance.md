@@ -1837,3 +1837,88 @@ the capture's own rows, zero crop rows are flat at the harness band colour
 `rgb(31, 34, 39)`, and the last non-flat row is 830 in both themes — the
 artboard's own bottom padding, so the page fills the shot to its last row. The
 light and dark crops differ in bytes. The smoke artifacts are deleted.
+
+## CDT-788 — the board shows only live work (2026-12-10)
+
+SPEC-045 § `### CDT-788` moves the live-work rules (R1–R5) into chiefd:
+`GET /v1/runs` serves `superseded_by`, `resolved_by`, `archived`, and
+`needs_operator`, all derived from the replayed journal. The page folds those
+four fields and keeps no copy of the rule. `waitsOnOperator` reads
+`needs_operator`, the CDT-763-F2 stopped-inclusion (ruling L2.2/T5.6) is
+reversed, the "Group by ticket" toggle retires, and Runs, Board, Timeline, and
+Console open on Active with All as newest-first history.
+
+### Gate
+
+`bash control-plane/test.sh` — exit 0, all packages ok, run twice (before and
+after the lane fidelity fix below). `bash
+control-plane/cmd/chiefd/web/conformance/check-geometry.sh` — exit 0, 420 PASS
+rows, 0 FAIL, both viewports and both themes. `tools/check-chief-ui-mockups.sh`
+— clean, reference check OK: 10 pages byte-identical. `check.sh` stays demoted.
+
+### Fixture renders (T23 mechanism, AC8)
+
+22 shots in `docs/mockups/acceptance/2.9.13/`: the nine desktop screens at
+1280x820, light and dark, and the four phone shots at 390x844. Every desktop
+`--dump-dom` proof reads `inner=1280x820 … frame=0,0 1280x820 host=1280x820`
+with the screen's own `view=` word; the Detail proof adds `view=detail` on the
+`open=run-page` shots and the Palette proof reads `palette=open`. Every phone
+proof reads `inner=390x844 screen=mobile view=summary runlist=shown rows=7
+frame=0,0 390x844 host=500x847`, with `menu=open expanded=true open-class=on`
+on the two open shots and `dark=on` on the two dark shots.
+
+### Live-snapshot renders (AC7)
+
+The committed snapshot at
+`control-plane/chief/testdata/cdt-788-live-snapshot/run.db` (34 runs, 736
+events, newest event `2026-12-10T03:31:04Z`) is staged as the journal fixture:
+`events[]` are the file's own rows in seq order, and `provenance.clock` is the
+serve clock `stream/stub.js` pins `Date.now` to. Two clocks answer the two
+readings the ticket names. 18 shots each, light and dark, Runs, Needs, Detail
+(the `open=run-page` pick, plus an `open=run-page` shot on the six-attempt
+ticket CDT-753-r6), Today, Kanban, Timeline, Console, and Phone.
+
+At `2026-12-10T03:31:04Z` — the instant the snapshot's newest event was
+written — the Runs list opens on Active and reads Needs you 2 (CDT-751,
+CDT-753) and Running 2 (CDT-785, CDT-788). The live board counts 29 of its runs
+in Needs you on this journal: the fold answers one row per ticket, clears the
+shipped tickets, and leaves the two halts that carry no shipped completion.
+CDT-753-r6's detail lists the five earlier attempts, each with its state and
+its own link, and its Attempt fact reads `#6`.
+
+At `2026-12-14T11:12:20Z` — the first clock past R4's seven days for every halt
+that asks for a decision (the newest halt in the file is CDT-763-r3 at
+`2026-12-10T01:58:05Z` and it is an `operator_halt`, which R3 keeps out of the
+inbox; the newest halt that asks is CDT-751 at `2026-12-07T11:12:19Z`) — the
+rail, the Needs screen, Today, and the Kanban head each read
+Needs you 0, with the page's own absence words ("Nothing needs you", "Nothing
+needs a decision from you"). The staged lane serves `stalled: false` and
+`no_progress: false` on `/v1/checks` at that clock (the fixture's recorded
+window has no repair rows and no clock-derived watchdog reading, see
+`fixture-view.js` `CHECKS_FLAGS`), so the two running rows stay live work. The
+Go lane records the reading a live chiefd takes at that clock: with a frozen
+journal the newest heartbeat is four days past a 108-second stall limit, so
+`quietReading` flags both rows — `chief/snapshot_test.go` asserts it.
+
+The single-clock observable AC7 names ("Needs you = 0 with the one running run
+live") has no clock on this snapshot in the Go lane: the archive bound needs
+`2026-12-14T11:12:20Z`, and each running row goes quiet 108 seconds past its
+last heartbeat (`2026-12-10T03:32:52Z` and `2026-12-10T03:32:41Z`). The snapshot
+also carries two running runs, not one.
+`chief/snapshot_test.go` proves both clocks, and the two render sets show them.
+
+### Lane fidelity fix (the snapshot exposed it)
+
+`chief/detail.go` derives the detail's `attempt` from the run id
+(`Attempt: attemptFromRunID(rs.RunID)`, SPEC-045 M2). The staged fold read
+`payload.intent.attempt` first — the node agent's own retry counter, which the
+M2 allocation outgrows: the snapshot's `CDT-753-r6` row names attempt 2. The
+staged page therefore printed `Attempt #2` where chiefd serves 6, and the R1
+newest-attempt ranking ranked by a number chiefd ignores. `fixture-view.js` now
+derives the attempt from the run id, the same single source.
+`TestTheStagedFoldDerivesTheAttemptFromTheRunID` pins it: the test fails on the
+old fold with both messages ("the staged fold derives the attempt from anything
+but the run id", "the staged fold reads the agent.start intent's attempt") and
+passes on the fixed fold. The committed fixture is unchanged by the fix — every
+row there journals the attempt the id already names — and the geometry lane
+still measures 420 PASS, 0 FAIL.

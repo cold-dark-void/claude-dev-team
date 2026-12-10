@@ -767,47 +767,18 @@ async function refreshBoard() {
   }
 }
 
-// runsByTicket groups the board rows by the ticket the journal names
-// (SPEC-045 M2: the run's ticket field is the grouping key, and the run id
-// carries its attempt). A run with no ticket groups under its own id.
-function runsByTicket(rows) {
-  const groups = new Map();
-  for (const r of rows) {
-    const key = runKey(r);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(r);
-  }
-  for (const list of groups.values()) {
-    list.sort((a, b) => (a.attempt || 1) - (b.attempt || 1)
-      || String(a.run_id).localeCompare(String(b.run_id)));
-  }
-  // An operator reads a control board by urgency: a group that needs a
-  // decision leads, a finished group falls to the bottom.
-  return [...groups.entries()].sort((x, y) =>
-    (groupPriority(x[1]) - groupPriority(y[1])) || x[0].localeCompare(y[0]));
-}
-
-function groupPriority(list) {
-  return list.reduce((acc, r) => Math.min(acc, stateRank(runStateKey(r))),
-    STATE_ORDER.length);
-}
-
-// renderGroups paints the Console's run list. Ruling R4 (CDT-753-C6): the
-// default is the artboard's flat rows in the board's urgency order — the same
-// order consolePickRun answers, so the list's head and the pane always name one
-// run — and the per-ticket group heads are the "Group by ticket" toggle's ON
-// state (SPEC-045 AC5 as amended). A retry keeps its own row: one card per run,
-// its run id and its attempt on its face.
+// renderGroups paints the Console's run list: the artboard's flat rows in the
+// board's own order — the same order consolePickRun answers, so the list's head
+// and the pane always name one run — narrowed by the list's tab (AC6).
+// CDT-788 AC2 retires the per-ticket grouping toggle: one row per ticket is
+// unconditional (R1), so the per-ticket group heads leave the page and a
+// ticket's older attempts live on its newest attempt's Run detail.
 function renderGroups(rows) {
   const host = $("ticket-groups");
   host.replaceChildren();
-  const ordered = boardRows(rows);
+  const ordered = filterRows(boardRows(rows));
   $("board-empty").hidden = ordered.length > 0;
-  if (consoleGroup) {
-    for (const [ticket, list] of runsByTicket(rows)) host.appendChild(groupBlock(ticket, list));
-  } else {
-    for (const r of ordered) host.appendChild(runCard(r));
-  }
+  for (const r of ordered) host.appendChild(runCard(r));
   markConsoleRunRows();
 }
 
@@ -821,31 +792,6 @@ function markConsoleRunRows() {
   for (const card of $("ticket-groups").querySelectorAll(".run-card")) {
     card.removeAttribute("data-conf");
   }
-}
-
-function groupBlock(ticket, list) {
-  const group = el("section", "group");
-  const head = el("div", "group-head");
-  head.appendChild(el("h3", "group-ticket", ticket));
-  head.appendChild(el("span", "group-count",
-    list.length === 1 ? "attempt 1" : `${list.length} attempts`));
-  const spread = el("span", "spread");
-  // The spread's tooltip names each attempt in the reader's words: the run id
-  // plus the state word from the D1 word table, never the raw journal token
-  // (CDT-763-C5 ruling E5, closing C12's R7 carry).
-  spread.title = list.map((r) => `${r.run_id}: ${stateForm(r, "triage")}`).join("\n");
-  for (const r of list) {
-    const seg = el("i", "spread-seg");
-    seg.dataset.state = runStateKey(r);
-    spread.appendChild(seg);
-  }
-  head.appendChild(spread);
-  group.appendChild(head);
-
-  const cards = el("div", "group-cards");
-  for (const r of list) cards.appendChild(runCard(r));
-  group.appendChild(cards);
-  return group;
 }
 
 // runCard is the Console's run row: Console.html:35-57's six columns — the
@@ -912,15 +858,16 @@ function inboxRows(rows) {
     || String(a.run_id).localeCompare(String(b.run_id)));
 }
 
-// waitsOnOperator names the runs the inbox marks and the decision pane
-// answers: a halt the operator did not choose, a stall, a failure, and —
-// CDT-763-F2 (driver item R4, ruling L2.2/T5.6) — the run the operator
-// stopped, which now waits on them for its fresh attempt. This supersedes
-// CDT-698-C2 AC1/AC2's stopped-exclusion, C9 I3's one-needs-card shape, and
-// C11 K2's stopped-exclusion on the needs-you surfaces, all epic-scoped and
-// driver-cited.
+// waitsOnOperator is the server's reading, folded (CDT-788 AC1). chiefd
+// computes the live-work rules once on GET /v1/runs (R1–R5) and serves
+// `needs_operator`: a halt the operator did not choose, or a run the watchdog
+// reading says went quiet, that is neither superseded by the ticket's newest
+// attempt, resolved by its shipped attempt, nor archived — and never a failed
+// run, which is terminal history (Step-5 rulings Q1/Q2). The page carries no
+// copy of that rule. This reverses CDT-763-F2 ruling L2.2/T5.6: the run you
+// stopped is Done-side history (R3, AC4), so it is not a needs-you row.
 function waitsOnOperator(r) {
-  return ["halted", "stalled", "failed", "stopped"].includes(runStateKey(r));
+  return !!r && r.needs_operator === true;
 }
 
 // allowedActionsFor folds one run row through the ACTIONS gate: the same
@@ -1807,10 +1754,11 @@ function mobileRunActions(r) {
 // (mobileTopRun, the inbox pick) carries the verb row under it, and every other
 // row carries none.
 function mobileRunGroups(host, rows) {
-  const list = boardOrder(boardRows(rows));
+  const test = boardFilterTest();
+  const list = boardOrder(boardRows(rows)).filter((r) => test(r));
   const pick = mobileTopRun(rows);
   for (const [, word, iconKey, groupTest] of RUNS_GROUPS) {
-    const group = list.filter((r) => groupTest(runStateKey(r)));
+    const group = list.filter((r) => groupTest(r));
     if (!group.length) continue;
     host.appendChild(boardGroup(word, iconKey, group.length));
     for (const r of group) {
@@ -1905,45 +1853,95 @@ const BOARD_DRAWER_NONE = "The gate allows no verb for this run."
 const BOARD_LOG_LINES = 3;
 const BOARD_LOG_NONE = "— the session tail holds no lines —";
 
-// boardRows is the board's row set: every run the journal serves, in the
-// inbox's own urgency order. No state is filtered out — a finished run is a
-// row like any other (AC1).
+// ticketRows is R1's fold (CDT-788 AC2): the ticket's newest attempt carries
+// the ticket on every list, and its older attempts leave every list — they
+// live on that newest attempt's Run detail, under "Earlier attempts". The
+// served `superseded_by` flag is the rule's answer; the page keeps no copy of
+// the attempt grammar.
+function ticketRows(rows) {
+  return rows.filter((r) => !r.superseded_by);
+}
+
+// isActiveRow is the Active filter's membership (R5, AC6): live work only —
+// the running run, the queue, and the rows that still need the operator (the
+// stalled reading, and a halt the operator did not choose that R1–R4 left
+// standing). A completed, failed, stopped, resolved, superseded, or archived
+// row is history: All shows it, Active never does (Step-5 ruling Q2).
+function isActiveRow(r) {
+  if (!r || r.archived) return false;
+  if (r.needs_operator === true) return true;
+  const key = runStateKey(r);
+  return key === "running" || key === "claimed" || key === "new"
+    || key === "waiting" || key === "queued" || key === "stalled";
+}
+
+// newestFirst is the All view's order (AC6): the history reads newest first.
+// The age cell reads the same field, so the order and the printed age agree,
+// and the run id keeps a journal row with no time in a stable place.
+function newestFirst(rows) {
+  return rows.slice().sort((a, b) => String(b.last_heartbeat_ts || "")
+    .localeCompare(String(a.last_heartbeat_ts || ""))
+    || String(b.run_id).localeCompare(String(a.run_id)));
+}
+
+// boardRows is the board's row set: one row per ticket (R1), narrowed by the
+// list's own tab. Under the urgency tabs the inbox's order leads; under All
+// the history reads newest first (AC6).
 function boardRows(rows) {
-  return rows.slice().sort((a, b) =>
+  const list = ticketRows(rows);
+  if (boardFilter === "all") return newestFirst(list);
+  return list.sort((a, b) =>
     (stateRank(runStateKey(a)) - stateRank(runStateKey(b)))
     || String(a.run_id).localeCompare(String(b.run_id)));
 }
 
-// The runs screen's tabs (CDT-763-F2 T13, chief-linear runs.html): All,
-// Active, Done. A tab narrows the groups under it — Active is every run that
-// has not finished, Done the finished ones.
+// The list's tabs (CDT-763-F2 T13, chief-linear runs.html): All, Active, Done.
+// CDT-788 AC6 amends the set and the default: Active is the default the
+// operator lands on, and its membership is R5's closed set — running, the
+// queue, and the rows that still need the operator — with Done the terminal
+// history and All the newest-first history of every ticket.
 const BOARD_FILTERS = [
   ["all", "All", () => true],
-  ["active", "Active", (key) => key !== "completed" && key !== "failed"],
-  ["done", "Done", (key) => key === "completed" || key === "failed"],
+  ["active", "Active", (r) => isActiveRow(r)],
+  ["done", "Done", (r) => TERMINAL_STATES.includes(stateKey(r.state))],
 ];
 
-// boardFilter is the board's own choice, never the inbox's: the tabs live on
-// this view alone.
-let boardFilter = "all";
+// boardFilter is the run list's one choice, shared by the views that list
+// runs — Runs, Console, and the Timeline (AC6) — so the operator's read of
+// "live work" is one reading. It is never the inbox's choice.
+let boardFilter = "active";
 
 // RUNS_GROUPS is the runs list's grouping (T13, runs.html:6-22): the runs
 // that need you lead, the working run follows, the queue follows it, and the
 // finished runs close. Each group wears its own state icon; the word and the
 // count are the group's live reading.
 //
-// The four tests are a closed cover of the state keys a row can carry
-// (CDT-763-F2 QA F2): Needs you takes every halt, the stalled reading and the
-// operator's stop alike. The served stalled run's state is the named halt for
-// a stall, which stateKey folds to "halted", so a test that claimed only
-// "stalled" placed no bucket under it and the run left the list — the head
-// read "Needs you 1" while the rail, the inbox, and the phone badge said 2.
+// From CDT-788 the tests read the row, not the state key: "Needs you" is the
+// served `needs_operator` reading (R3/R5), and the run you stopped, the
+// resolved halt, and the archived halt are Done-side history (AC4). The four
+// tests stay a closed cover of every row a payload can carry
+// (CDT-763-F2 QA F2): a row the needs reading claims leaves the Running band,
+// so it is counted once, and every state key lands in exactly one band.
 const RUNS_GROUPS = [
-  ["needs-you", "Needs you", "stalled",
-    (key) => key === "stalled" || key === "stopped" || key === "halted"],
-  ["running", "Running", "running", (key) => key === "running" || key === "claimed"],
-  ["queued", "Queued", "queued", (key) => key === "new" || key === "waiting" || key === "queued"],
-  ["done", "Done", "done", (key) => key === "completed" || key === "failed"],
+  ["needs-you", "Needs you", "stalled", (r) => r.needs_operator === true],
+  ["running", "Running", "running", (r) => {
+    if (r.needs_operator === true) return false;
+    const key = runStateKey(r);
+    return key === "running" || key === "claimed" || key === "stalled";
+  }],
+  ["queued", "Queued", "queued", (r) => {
+    const key = runStateKey(r);
+    return key === "new" || key === "waiting" || key === "queued";
+  }],
+  ["done", "Done", "done", (r) => {
+    // A halt that still pages the operator lives in "Needs you" (R5), so the
+    // bands stay disjoint: Done is the terminal history, the halt you chose
+    // included.
+    if (r.needs_operator === true) return false;
+    const key = isStoppedByYou(r) ? "stopped" : stateKey(r.state);
+    return key === "completed" || key === "failed" || key === "stopped"
+      || key === "halted";
+  }],
 ];
 
 // RUNS_ROW_ORDER is the row order inside one group (runs.html:7-21): the
@@ -1965,6 +1963,14 @@ function boardOrder(list) {
 function boardFilterTest() {
   const entry = BOARD_FILTERS.find((f) => f[0] === boardFilter);
   return entry ? entry[2] : BOARD_FILTERS[0][2];
+}
+
+// filterRows narrows a row list through the list's own tab (AC6). The views
+// that draw the board's rows — the Console's list and the Timeline — ride it,
+// so one choice answers "live work" on all of them.
+function filterRows(rows) {
+  const test = boardFilterTest();
+  return rows.filter((r) => test(r));
 }
 
 // renderBoardFilters words the tabs (runs.html:4) and marks the chosen one.
@@ -2077,18 +2083,21 @@ function renderBoard(rows) {
   // The list groups by the needs-you/running/queued/done reading (T13); a tab
   // narrows the groups, the group's own order never changes.
   let shown = 0;
+  const visible = [];
   for (const [, word, iconKey, groupTest] of RUNS_GROUPS) {
-    const group = list.filter((r) => groupTest(runStateKey(r)) && test(runStateKey(r)));
+    const group = list.filter((r) => groupTest(r) && test(r));
     if (!group.length) continue;
     host.appendChild(boardGroup(word, iconKey, group.length));
     for (const r of group) {
       host.appendChild(boardRow(r));
+      visible.push(r);
       shown += 1;
     }
   }
   // The det pane always answers a run (runs.html:24): the list's first row is
-  // the pick until the operator chooses one.
-  if (!boardPick && list.length) boardPick = list[0].run_id;
+  // the pick until the operator chooses one. The pick is a row the tab draws,
+  // so the pane never answers a run the Active filter left out.
+  if (!boardPick && visible.length) boardPick = visible[0].run_id;
   const empty = $("board-none");
   empty.textContent = BOARD_EMPTY;
   empty.hidden = shown > 0;
@@ -2305,7 +2314,13 @@ function kanbanFoldOf(key) {
 // one column, so no run disappears when a state folds.
 function kanbanColumnFor(r, toggles) {
   const key = runStateKey(r);
-  return toggles.includes(key) ? key : kanbanFoldOf(key);
+  if (toggles.includes(key)) return key;
+  // CDT-788 AC4: a halt that asks nothing — the one you stopped, the one the
+  // ticket's shipped attempt resolved, the one that archived — is Done-side
+  // history, so it rides the Done column. The needs-you column takes the halts
+  // the served reading says still need you.
+  if (key === "halted" && r.needs_operator !== true) return "completed";
+  return kanbanFoldOf(key);
 }
 
 // storedKanbanToggles reads this viewer's toggle set. It is off by default:
@@ -2369,16 +2384,18 @@ const KANBAN_FILTERS = [
 ];
 const KANBAN_FILTER_ANY = "any";
 
-// The board's tabs (kanban.html's head): All shows every run, Active the runs
-// that have not finished. A tab narrows the columns' input, the way the runs
-// screen's tabs narrow its groups.
+// The board's tabs (kanban.html's head): All shows every ticket's newest
+// attempt, Active the live work (CDT-788 AC6: running, the queue, and the
+// rows that still need the operator). A tab narrows the columns' input, the
+// way the runs screen's tabs narrow its groups.
 const KANBAN_TABS = [
   ["all", "All", () => true],
-  ["active", "Active", (key) => key !== "completed" && key !== "failed"],
+  ["active", "Active", (r) => isActiveRow(r)],
 ];
 
-// The board's picked tab, in the tabs' own key. A page load starts on All.
-let kanbanTab = "all";
+// The board's picked tab, in the tabs' own key. A page load starts on Active
+// (CDT-788 AC6): the board shows live work, and All is the history.
+let kanbanTab = "active";
 
 // kanbanFilters is the board's own choice, never the inbox's: the chips live on
 // this view alone, and a page load starts unfiltered.
@@ -2580,7 +2597,7 @@ function renderKanban(rows) {
   // (AC3).
   const tab = KANBAN_TABS.find(([key]) => key === kanbanTab) || KANBAN_TABS[0];
   const list = kanbanFiltered(boardRows(rows))
-    .filter((r) => tab[2](runStateKey(r)));
+    .filter((r) => tab[2](r));
   const columns = kanbanColumns(list, kanbanToggles);
   for (const key of columns) {
     host.appendChild(kanbanColumn(key, kanbanColumnRows(list, key, kanbanToggles)));
@@ -2785,6 +2802,10 @@ function timelinePlaceWords(lanesEl) {
 // window computed once over every run the board serves, so all the bars and
 // their marks sit on the same axis.
 function renderTimeline(rows) {
+  // One lane per ticket, inside the list's tab (CDT-788 AC2/AC6): the view
+  // draws the tickets the list draws, so the Active default narrows the lanes
+  // exactly as it narrows the rows, and All is the newest-first history.
+  rows = filterRows(boardRows(rows));
   const lanes = $("timeline-lanes");
   lanes.replaceChildren();
   const none = $("timeline-none");
@@ -2905,33 +2926,11 @@ const CONSOLE_TAIL_HEAD = "Session tail";
 // own choice, beside the run page's selectedRun and the board's boardPick.
 let consolePick = "";
 
-// CONSOLE_GROUP_LABEL is the one toggle's words and CONSOLE_GROUP_KEY is where
-// this viewer's choice is saved. Ruling R4 (CDT-753-C6): the list is the
-// artboard's flat rows by default and the per-ticket grouping is the toggle's
-// ON state (SPEC-045 AC5 as amended).
-const CONSOLE_GROUP_LABEL = "Group by ticket";
-const CONSOLE_GROUP_KEY = "chief.consoleGroup";
-
-// storedConsoleGroup reads this viewer's grouping. It is off by default:
-// storage that refuses, holds nothing, or holds any other word answers off,
-// the way the theme key's reader does (CDT-698-C1).
-function storedConsoleGroup() {
-  try {
-    return localStorage.getItem(CONSOLE_GROUP_KEY) === "on";
-  } catch (err) {
-    return false;
-  }
-}
-
-function rememberConsoleGroup(on) {
-  try {
-    localStorage.setItem(CONSOLE_GROUP_KEY, on ? "on" : "off");
-  } catch (err) {
-    // Storage refused: the toggle still answers this page's lifetime.
-  }
-}
-
-let consoleGroup = storedConsoleGroup();
+// CDT-788 AC2 retires the Console's "group by ticket" toggle (and the viewer
+// key it saved) with the grouping it switched on: one row per ticket
+// is unconditional now (R1), so the choice names no state of the list, and a
+// viewer's saved choice would be a choice about nothing. The row the toggle
+// owned carries the list's tabs instead (renderConsoleToggles).
 
 // CDT-763-F3 (ruling T9, L7.3) retires the console's "Details" disclosure and
 // the v1 Halts/Queue/Checks panels plus the lifecycle graph behind it. The
@@ -2968,7 +2967,7 @@ function nodeLineText() {
 // needs you sits at its head. An empty journal answers "" and the pane prints
 // CONSOLE_NO_RUN.
 function consolePickRun(rows) {
-  const ordered = boardRows(rows);
+  const ordered = filterRows(boardRows(rows));
   return ordered.length ? ordered[0].run_id : "";
 }
 
@@ -3224,17 +3223,21 @@ async function loadConsoleTail(runID) {
   }
 }
 
-// renderConsoleToggles draws the R4 toggle row: the one chip, pressed when this
-// viewer groups the list by ticket. The row is the view's own chrome: it reads
-// no endpoint, opens nothing, and leaves no run off the list.
+// renderConsoleToggles draws the list's tabs in the row the retired grouping
+// toggle owned (CDT-788 AC2/AC6): All and Active, pressed on the list's one
+// shared choice. The row is the view's own chrome: it reads no endpoint, opens
+// nothing, and leaves no ticket off the list its tab names.
 function renderConsoleToggles() {
   const row = $("console-toggles");
   row.replaceChildren();
-  const chip = el("button", "console-toggle b g", CONSOLE_GROUP_LABEL);
-  chip.type = "button";
-  conf(chip, 'data-conf="console-toggle"');
-  chip.setAttribute("aria-pressed", consoleGroup ? "true" : "false");
-  row.appendChild(chip);
+  for (const [name, word] of BOARD_FILTERS) {
+    const chip = el("button", "console-toggle b g", word);
+    chip.type = "button";
+    chip.dataset.filter = name;
+    conf(chip, 'data-conf="console-toggle"');
+    chip.setAttribute("aria-pressed", String(boardFilter === name));
+    row.appendChild(chip);
+  }
 }
 
 // renderConsole paints the view: its run rows, the bar, the picked run, and
@@ -3246,11 +3249,14 @@ function renderConsole() {
   renderConsoleToggles();
   renderGroups(runs);
   renderConsoleBar(runs);
-  if (!runs.some((r) => r.run_id === consolePick)) consolePick = consolePickRun(runs);
+  // The pane answers a row the list draws: a pick the tab leaves out falls
+  // back to the list's own head, so the highlight and the pane name one run.
+  const visible = filterRows(boardRows(runs));
+  if (!visible.some((r) => r.run_id === consolePick)) consolePick = consolePickRun(runs);
   // The picked run wears the artboard's row surface: the cards render on the
   // board's pass, so the view marks them when it settles its own pick.
   markSelected();
-  const r = runs.find((x) => x.run_id === consolePick) || null;
+  const r = visible.find((x) => x.run_id === consolePick) || null;
   consolePickedHead(r);
   if (!r) {
     renderConsoleJournal([]);
@@ -3409,8 +3415,34 @@ function renderDetail(d) {
   pair(fields, "Wallclock cap", d.wallclock_cap_s ? `${d.wallclock_cap_s} s` : "");
   pair(fields, "Iteration cap", d.iteration_cap_s ? `${d.iteration_cap_s} stints` : "");
   renderFacts(d);
+  renderEarlierAttempts(d);
   gateActions(d);
   renderDetailResume(d);
+}
+
+// renderEarlierAttempts draws the ticket's older attempts on the newest
+// attempt's detail (CDT-788 AC2): the rows the payload marks superseded_by
+// this run (R1). Each names its run, its final state in the reader's words,
+// and its own detail link. A ticket that never retried carries no section.
+function renderEarlierAttempts(d) {
+  const block = $("detail-attempts");
+  const host = $("detail-attempt-rows");
+  const list = runs.filter((r) => r.superseded_by === d.run_id)
+    .sort((a, b) => (b.attempt || 1) - (a.attempt || 1));
+  host.replaceChildren();
+  block.hidden = list.length === 0;
+  for (const r of list) {
+    const li = el("li", "attempt-row");
+    const link = el("button", "attempt-link", r.run_id);
+    link.type = "button";
+    link.dataset.run = r.run_id;
+    li.appendChild(link);
+    const state = el("span", "attempt-state", stateForm(r, "triage"));
+    state.dataset.state = runStateKey(r);
+    li.appendChild(state);
+    li.appendChild(el("span", "attempt-age", fmtAgeShort(r.last_heartbeat_ts)));
+    host.appendChild(li);
+  }
 }
 
 // renderFacts draws the det pane's props grid (detail.html: the Status row
@@ -4809,21 +4841,41 @@ $("console-command").addEventListener("submit", (ev) => {
   $("route-host").focus();
 });
 
-// The R4 toggle row (CDT-753-C6): one press groups the list by ticket, the next
-// returns it to the artboard's flat urgency order, and the choice is saved for
-// this viewer. The list re-draws from the rows the page already holds — the
-// toggle reads nothing, opens nothing, and changes no view.
-$("console-toggles").addEventListener("click", () => {
-  consoleGroup = !consoleGroup;
-  rememberConsoleGroup(consoleGroup);
+// applyListFilter repaints every view that lists runs (CDT-788 AC6): the runs
+// screen, its phone fold, the Timeline, and the Console. The list's tab is one
+// shared choice, so one press moves all of them to live work or to the history.
+function applyListFilter() {
+  renderBoard(runs);
+  renderSummary(runs);
+  renderTimeline(runs);
+  if (document.body.dataset.view === "console") renderConsole();
+  if (!$("palette-backdrop").hidden) renderPalette();
+}
+
+// The list's tab row (CDT-788 AC2/AC6): a press moves the Console's list to
+// the Active set or back to the newest-first history, on the same choice the
+// runs screen owns. The list re-draws from the rows the page already holds —
+// the tab reads nothing, opens nothing, and changes no view.
+$("console-toggles").addEventListener("click", (ev) => {
+  const chip = ev.target.closest("button[data-filter]");
+  if (!chip) return;
+  boardFilter = chip.dataset.filter;
   renderConsoleToggles();
-  renderGroups(runs);
+  applyListFilter();
 });
 
 // The disclosure row and its panels retire with CDT-763-F3 ruling T9: the
-// console's head carries the view's one toggle group (Group-by) alone.
+// console's head carries the view's one toggle group (the list's tabs) alone.
 
 $("detail-back").addEventListener("click", closeDetail);
+
+// An earlier attempt's link opens that attempt's own detail (CDT-788 AC2): the
+// lists carry one row per ticket, so this is the reader's way back to the
+// superseded rows, and each one answers for itself.
+$("detail-attempt-rows").addEventListener("click", (ev) => {
+  const link = ev.target.closest("button[data-run]");
+  if (link) openDetail(link.dataset.run);
+});
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
   // The palette is an overlay: its Esc closes only the palette, so the run
@@ -5031,12 +5083,13 @@ $("board-filter-toggle").addEventListener("click", () => {
 
 $("board-run-ticket").addEventListener("click", () => gotoView("route"));
 
-// The runs screen's tabs (T13): a tab narrows the groups under it, and the
-// chosen tab carries aria-pressed.
+// The list's tabs (T13): a tab narrows the groups under it, the chosen tab
+// carries aria-pressed, and every view that lists runs follows the choice
+// (CDT-788 AC6).
 for (const [name] of BOARD_FILTERS) {
   $(`board-filter-${name}`).addEventListener("click", () => {
     boardFilter = name;
-    renderBoard(runs);
+    applyListFilter();
   });
 }
 

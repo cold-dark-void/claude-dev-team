@@ -43,6 +43,7 @@
       } else if (ev.kind === "run_started") {
         d.state = "running";
         start.stall_limit_s = p.stall_limit_s || 0;
+        start.progress_limit_s = p.progress_limit_s || 0;
         start.wallclock_cap_s = p.wallclock_cap_s || 0;
         start.iteration_cap_s = p.iteration_cap_s || 0;
         if (p.model) d.model = p.model;
@@ -67,6 +68,7 @@
           retry_remaining: p.retry_remaining || 0, ts: ev.ts, notified: false };
       } else if (ev.kind === "run_completed") {
         d.state = "completed";
+        d.completedSeq = ev.seq;
       } else if (ev.kind === "run_failed") {
         d.state = "failed";
       } else if (ev.kind === "side_effect") {
@@ -87,7 +89,6 @@
           // ruling D2a, chief/detail.go detailFold).
           d.host = HOST_BY_COMMAND[String(p.intent.command || "")]
             || "native";
-          d.attempt = p.intent.attempt || d.attempt || 1;
         }
         if (p.effect === "agent.premise") {
           const raw = p.outcome || p.intent || {};
@@ -105,7 +106,15 @@
     d.wallclock_cap_s = start.wallclock_cap_s;
     d.iteration_cap_s = start.iteration_cap_s;
     d.stall_limit_s = start.stall_limit_s;
-    d.attempt = d.attempt || attemptOf(d.run_id);
+    d.progress_limit_s = start.progress_limit_s;
+    // The attempt is the run id's, exactly as chief/detail.go folds it
+    // (Attempt: attemptFromRunID(rs.RunID), SPEC-045 M2). The agent.start
+    // intent's own attempt field is the node agent's retry counter, which the
+    // M2 allocation can outgrow — a live journal row for `-r6` can name 2 —
+    // so reading it here would make the lane answer the detail's Attempt fact
+    // and the R1 newest-attempt fold with a number chiefd never serves.
+    d.attempt = attemptOf(d.run_id);
+    d.newestTS = rows.length ? rows[rows.length - 1].ts : "";
     return d;
   }
 
@@ -117,6 +126,79 @@
   }
   const folded = [];
   for (const rows of byRun.values()) folded.push(foldRun(rows));
+
+  // CDT-788: the live-work fold chief/board.go's foldLiveWork serves on
+  // /v1/runs, restated on the recorded rows so the staged page reads the four
+  // served fields (superseded_by, resolved_by, archived, needs_operator) and
+  // the page never carries its own copy of the rule.
+  //
+  // The serve clock is provenance.clock — the instant this window was recorded
+  // and the instant stream/stub.js pins Date.now to. A wall clock would archive
+  // every halt in a window recorded weeks ago, so the fold answers the board
+  // the driver saw at recording time.
+  const ARCHIVE_MS = 7 * 24 * 60 * 60 * 1000;
+  const SERVE_MS = Date.parse((fx.provenance && fx.provenance.clock) || "");
+
+  // liveWorkKey (chief.board.go): the ticket, else the run id with its
+  // "-rN" attempt tail cut.
+  function liveWorkKey(d) {
+    if (d.ticket) return d.ticket;
+    const i = d.run_id.lastIndexOf("-r");
+    return i > 0 ? d.run_id.slice(0, i) : d.run_id;
+  }
+
+  // CHECKS_FLAGS is this window's checks reading, the one provenance records
+  // (fixture.json provenance.checks_flags): the running row's phase rides the
+  // run_progress row the artboard depicts, and the halted row is a journal
+  // halt, so no run in the window is quiet. chiefd computes /v1/checks and the
+  // board's needs_operator from one reading (chief/checks.go, chief/board.go
+  // quietReading), so the staged fold takes the running row's page-flag from
+  // these same two flags — one rule, one answer, on both documents.
+  const CHECKS_FLAGS = { stalled: false, noProgress: false };
+
+  // The fold: group by ticket, name the newest attempt, resolve the halts a
+  // later completion follows, archive the halted rows 7 days idle, and set
+  // needs_operator on what is left.
+  const groups = new Map();
+  for (const d of folded) {
+    const key = liveWorkKey(d);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(d);
+  }
+  for (const group of groups.values()) {
+    let newest = group[0];
+    for (const d of group) {
+      if (d.attempt > newest.attempt
+          || (d.attempt === newest.attempt && d.newestTS > newest.newestTS)
+          || (d.attempt === newest.attempt && d.newestTS === newest.newestTS
+              && d.run_id > newest.run_id)) {
+        newest = d;
+      }
+    }
+    for (const d of group) {
+      const halted = d.state.indexOf("halted") === 0;
+      if (d !== newest) d.supersededBy = newest.run_id;
+      if (halted && d.halt) {
+        let resolver = null;
+        for (const o of group) {
+          if (o.completedSeq > d.halt.seq
+              && (resolver === null || o.completedSeq < resolver.completedSeq)) {
+            resolver = o;
+          }
+        }
+        if (resolver) d.resolvedBy = resolver.run_id;
+      }
+      d.archived = halted && Number.isFinite(SERVE_MS)
+        && !Number.isNaN(Date.parse(d.newestTS))
+        && (SERVE_MS - Date.parse(d.newestTS)) > ARCHIVE_MS;
+      // liveWorkNeeds (chief/board.go): a halt pages the operator unless the
+      // operator chose it; a running row pages on its quiet reading; every
+      // other state, failed included, is terminal history.
+      const pages = halted ? d.halt.reason !== "operator_halt"
+        : CHECKS_FLAGS.stalled || CHECKS_FLAGS.noProgress;
+      d.needsOperator = pages && !d.supersededBy && !d.resolvedBy && !d.archived;
+    }
+  }
 
   // The board row: the status the board reads, slot state strongest-first
   // (waiting outranks held, per queue.slotState). The detail fields the real
@@ -152,6 +234,14 @@
     // has a route; the staged row says the same, or every board-row surface
     // drops Resume and the needs pane prints the no-route tag.
     if (d.host) r.resume_supported = true;
+    // The live-work fields chiefd serves on every board row (CDT-788 AC1,
+    // chief/board.go foldLiveWork): superseded_by, resolved_by and archived
+    // are omitempty, needs_operator always rides. The page reads these and
+    // carries no copy of the rule.
+    if (d.supersededBy) r.superseded_by = d.supersededBy;
+    if (d.resolvedBy) r.resolved_by = d.resolvedBy;
+    if (d.archived) r.archived = true;
+    r.needs_operator = !!d.needsOperator;
     return r;
   }
 
@@ -175,8 +265,12 @@
     "/v1/queue": { slots: folded.filter((d) => d.slotState).map((d) => ({
       run_id: d.run_id, runner: d.run_id, state: d.slotState,
       model: d.model || "", grant_key: d.model || "", host_cap: 1 })) },
+    // The checks reading the window records (see CHECKS_FLAGS): the same two
+    // flags the board's needs_operator fold takes for a running row, so the
+    // two documents never answer with two rules.
     "/v1/checks": { checks: folded.map((d) => ({ run_id: d.run_id,
-      state: d.state, stalled: false, no_progress: false,
+      state: d.state, stalled: CHECKS_FLAGS.stalled,
+      no_progress: CHECKS_FLAGS.noProgress,
       last_progress_ts: d.last_progress_ts || "", repairs: 0 })) },
     "/v1/graph": conf.graph || { vertices: [], edges: [] },
     "/v1/version": identity.version || {},

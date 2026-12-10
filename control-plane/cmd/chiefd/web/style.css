@@ -1143,6 +1143,38 @@ body[data-view="triage"][data-screen="desktop"] #board {
 }
 #detail-options { margin-top: 22px; border-color: var(--line2); }
 
+/* CDT-788 AC2 (R1): every list carries one row per ticket, so the ticket's
+   earlier attempts read only on the newest attempt's detail. The row is the
+   page's own fact line: the run id as its link, then the final state and the
+   age, on the activity list's leading. */
+.attempts-block { margin-top: 22px; }
+.attempts-block h3 { font-size: 13px; font-weight: 400; margin: 0 0 8px; }
+.attempts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  font: 13px/2.05 var(--sans);
+}
+.attempts li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.attempt-link {
+  font: 12px/2.05 var(--mono);
+  color: var(--t1);
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: start;
+  cursor: pointer;
+}
+.attempt-state { color: var(--t2); }
+.attempt-age { color: var(--t3); }
+
 /* The session-output panel: the artboard's sunk log box under its own head
    row (the h3, the host words, the silence clock, the Raw verb). */
 .output-panel {
@@ -1865,9 +1897,9 @@ body[data-view="console"] .console-columns span { min-width: 0; }
 
 /* The run list is flat by default (ruling R4): the cards land in
    #ticket-groups on the view's own block flow, one under the other, so the
-   list's pitch is the row's own box. The grouping the "Group by ticket"
-   toggle opens rides inside the runs pane unmeasured: its wrappers carry no
-   inset, so a row's width is the pane's width. */
+   list's pitch is the row's own box. The per-ticket grouping the retired
+   toggle used to open rides inside the runs pane unmeasured: its wrappers
+   carry no inset, so a row's width is the pane's width. */
 body[data-view="console"] .groups { display: block; }
 body[data-view="console"] .group {
   border: 0;

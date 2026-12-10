@@ -277,7 +277,7 @@
       <span class="board-sp" aria-hidden="true"></span>
       <span class="console-status" id="console-status" data-conf="console-status"></span>
       <div id="console-toggles" class="console-toggles" role="group"
-           aria-label="Run list grouping" data-conf="console-toggles"></div>
+           aria-label="Run list filter" data-conf="console-toggles"></div>
     </header>
     <div class="console-panes">
       <section class="console-runs" aria-labelledby="console-runs-head">
@@ -411,12 +411,13 @@
            the tabs filter, the verbs sit right, and the list groups by the
            needs-you/running/queued/done reading with the compact det pane
            beside it. The ticket-id box retires: the Run-ticket verbs open the
-           route form (T13). -->
+           route form (T13). CDT-788 AC6 moves the default tab to Active: the
+           list opens on live work, and All is the newest-first history. -->
       <div id="board-filters" class="board-filters" role="group" aria-label="Filter runs">
         <button id="board-filter-all" type="button" class="board-tab" data-filter="all"
-          data-conf="filter-pill" aria-pressed="true"></button>
-        <button id="board-filter-active" type="button" class="board-tab" data-filter="active"
           data-conf="filter-pill" aria-pressed="false"></button>
+        <button id="board-filter-active" type="button" class="board-tab" data-filter="active"
+          data-conf="filter-pill" aria-pressed="true"></button>
         <button id="board-filter-done" type="button" class="board-tab" data-filter="done"
           data-conf="filter-pill" aria-pressed="false"></button>
       </div>
@@ -637,6 +638,15 @@
         <section class="detail-block premise-block">
           <h3>Premise</h3>
           <p id="detail-premise" class="premise">—</p>
+        </section>
+        <!-- CDT-788 AC2: the ticket's older attempts read here and nowhere
+             else. Every list carries one row per ticket (R1), so the newest
+             attempt's detail is the one place the earlier attempts appear —
+             each with its final state and its own detail link. -->
+        <section id="detail-attempts" class="detail-block attempts-block" hidden
+          aria-label="Earlier attempts">
+          <h3>Earlier attempts</h3>
+          <ul id="detail-attempt-rows" class="attempts"></ul>
         </section>
         <!-- The run's journaled options follow the two columns (CDT-753-C6 wave
              6a): the composition record is the page's own block under them. -->
