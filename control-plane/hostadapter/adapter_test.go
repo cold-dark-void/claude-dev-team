@@ -347,8 +347,8 @@ func (p *capsProbeAgent) Supervise(ctx context.Context, eng *journal.Engine,
 			`printf 'W=[%s] I=[%s] K=[%s] R=[%s]\n' ` +
 			`"${AUTOPILOT_WALLCLOCK_CAP-unset}" "${AUTOPILOT_ITERATION_CAP-unset}" ` +
 			`"${OPENAI_API_KEY-unset}" "${AUTOPILOT_RUN_ID-unset}" > "$CDT677_TEST_ENV_OUT"`}
-	p.A.Runner = agent.Native{Stdout: sessionOut, Stderr: io.Discard}
-	return p.A.Supervise(ctx, eng, req)
+	return p.A.SuperviseWithRunner(ctx, eng, req,
+		agent.Native{Stdout: sessionOut, Stderr: io.Discard})
 }
 
 func (p *capsProbeAgent) Stop(ctx context.Context, eng *journal.Engine,

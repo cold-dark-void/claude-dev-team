@@ -31,22 +31,30 @@ type NodeAgent interface {
 }
 
 // Client binds the seam to the node agent's *agent.Agent. Every verb is the
-// agent's own; Supervise additionally selects the agent's native runner and
-// points its output drain at sessionOut. One Client drives one run at a
-// time, the way cmd/node-agent runs the start verb in its foreground.
+// agent's own; Supervise additionally names the agent's native runner for that
+// one run and points its output drain at sessionOut. One Client drives many
+// runs at once, the way chiefd supervises parallel runs: each start names its
+// own runner, so no run's capture is ever a field the next start overwrites
+// (SPEC-044 CDT-805 AC3).
 type Client struct{ A *agent.Agent }
 
 // NewClient returns the seam over one node agent.
 func NewClient(a *agent.Agent) *Client { return &Client{A: a} }
 
-// Supervise is the agent's start verb with the native runner selected for
-// this call: one host-CLI process on the node's own OS, spawned and
-// supervised by the agent (CDT-644 AC2). The session output is the runner's
-// stdout; the adapter scans it for the session id.
+// Supervise is the agent's start verb with the native runner selected for this
+// run: one host-CLI process on the node's own OS, spawned and supervised by the
+// agent (CDT-644 AC2). The session output is the runner's stdout; the adapter
+// scans it for the session id.
+//
+// The runner travels with the run (SPEC-044 CDT-805 AC3): the agent registers
+// it for req.RunID for the life of that supervision and reads every capture —
+// the session id, the progress time, and the session-text tail the completion
+// banner is scanned from — through it. The adapter's per-run Capture is
+// therefore reachable for its own run alone, and a start of a second run leaves
+// the first run's tail where that run can read it.
 func (c *Client) Supervise(ctx context.Context, eng *journal.Engine,
 	req agent.StartRequest, sessionOut io.Writer) error {
-	c.A.Runner = agent.Native{Stdout: sessionOut}
-	return c.A.Supervise(ctx, eng, req)
+	return c.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
 }
 
 // Stop is the agent's stop verb, unchanged.

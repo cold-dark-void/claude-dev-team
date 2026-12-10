@@ -105,7 +105,10 @@ var runIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // control-plane/journal; it forks neither.
 type Agent struct {
 	// Runner is the selected runner. Start refuses a run when no runner is
-	// selected (fail-closed).
+	// selected (fail-closed). It is the node's selection, shared by every run
+	// this process supervises: a supervised run carries its own runner through
+	// runRunners instead, so a start never overwrites a live run's capture
+	// (SPEC-044 CDT-805 AC3).
 	Runner Runner
 
 	// Now is the clock, injected so a test can move time instead of sleeping.
@@ -130,6 +133,26 @@ type Agent struct {
 	// steerMu serializes the steer verb: two concurrent steers must not
 	// derive the same sequence number n.
 	steerMu sync.Mutex
+
+	// runMu guards runRunners, the per-run runner registry (SPEC-044 CDT-805
+	// AC3): every supervised run carries the runner its start named, so the
+	// run's captures — session id, output time, session-text tail — are
+	// reachable for that run alone. Parallel runs are supervised concurrently
+	// by one Agent, so the map is guarded, and a registration is removed when
+	// its supervision returns.
+	runMu      sync.Mutex
+	runRunners map[string]registeredRunner
+	// runEpoch counts registrations, so only the newest one removes an entry.
+	runEpoch int64
+}
+
+// registeredRunner is one entry of the per-run runner registry: the runner that
+// start named, and the registration that owns it. A re-start of the same run id
+// (the takeover's re-spawn) replaces the entry; the older supervision's exit
+// then leaves the new one standing.
+type registeredRunner struct {
+	runner Runner
+	epoch  int64
 }
 
 // New returns an agent. It resolves the runner selection first: a node with
@@ -341,11 +364,80 @@ func (a *Agent) freeSlot(ctx context.Context, ad *admission) {
 // process signal of its own, so the caller owns the reason. The child is
 // stopped, the pidfile and the lease stay, and no halt row is written — the
 // operator halt belongs to the stop verb alone.
+//
+// Supervise runs on the node's selected runner. A caller that drives one
+// session capture per run — the host adapter — uses SuperviseWithRunner, which
+// gives the run a runner of its own (SPEC-044 CDT-805 AC3).
 func (a *Agent) Supervise(ctx context.Context, eng *journal.Engine, req StartRequest) error {
+	return a.SuperviseWithRunner(ctx, eng, req, a.Runner)
+}
+
+// SuperviseWithRunner is the start verb with the runner of this run alone
+// (SPEC-044 CDT-805 AC3). The caller names the runner the run is supervised
+// with — the host adapter names the native runner over that run's session
+// capture — and the Agent keeps it for the life of the supervision: every
+// capture the loop reads (the session id, the output time, the session-text
+// tail) is that runner's own, and nothing is written to the shared Agent.Runner.
+// A second start therefore never re-points a run that is already supervised,
+// which is the shape of the 2026-12-10 incident.
+//
+// A nil r is the node's unselected runner: the same fail-closed refusal
+// Supervise makes before any row lands.
+func (a *Agent) SuperviseWithRunner(ctx context.Context, eng *journal.Engine,
+	req StartRequest, r Runner) error {
 	if err := validRunID(req.RunID); err != nil {
 		return err
 	}
-	if a.Runner == nil {
+	epoch := a.registerRunner(req.RunID, r)
+	defer a.releaseRunner(req.RunID, epoch)
+	if r == nil {
+		return fmt.Errorf("%w: set $%s or the runner key of the node config",
+			ErrNoRunnerSelected, EnvRunner)
+	}
+	return a.superviseRun(ctx, eng, req)
+}
+
+// registerRunner records one run's runner and answers its registration epoch.
+func (a *Agent) registerRunner(runID string, r Runner) int64 {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	if a.runRunners == nil {
+		a.runRunners = map[string]registeredRunner{}
+	}
+	a.runEpoch++
+	a.runRunners[runID] = registeredRunner{runner: r, epoch: a.runEpoch}
+	return a.runEpoch
+}
+
+// releaseRunner removes one registration, and nothing when a later start of the
+// same run id replaced it.
+func (a *Agent) releaseRunner(runID string, epoch int64) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	if rec, ok := a.runRunners[runID]; ok && rec.epoch == epoch {
+		delete(a.runRunners, runID)
+	}
+}
+
+// runRunner is the runner of one run: the one its start named while that
+// supervision lives, and the node's selection otherwise — a verb that runs
+// outside a supervision (the stop verb, the status verb) and a start that
+// carried the node's own runner both read the shared field.
+func (a *Agent) runRunner(runID string) Runner {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	if rec, ok := a.runRunners[runID]; ok {
+		return rec.runner
+	}
+	return a.Runner
+}
+
+// superviseRun is the start verb on the run's registered runner.
+func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req StartRequest) error {
+	if err := validRunID(req.RunID); err != nil {
+		return err
+	}
+	if a.runRunner(req.RunID) == nil {
 		return fmt.Errorf("%w: set $%s or the runner key of the node config",
 			ErrNoRunnerSelected, EnvRunner)
 	}
@@ -659,16 +751,18 @@ func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
 	}
 
 	dir := inheritedDir()
-	proc, err := a.Runner.Start(Spec{Command: command, Args: args, Env: extraEnv,
+	// The spawn rides the run's own runner (SPEC-044 CDT-805 AC3): this is where
+	// the child's session output is wired, so the capture it drains is this
+	// run's and no later start re-points it.
+	runner := a.runRunner(runID)
+	proc, err := runner.Start(Spec{Command: command, Args: args, Env: extraEnv,
 		Name: containerName(runID)})
 	if err != nil {
 		return nil, "", err
 	}
 	rec := pidRecord{RunnerPID: proc.PID(), SupervisorPID: os.Getpid(),
 		StartedTS: time.Now().Unix()}
-	if a.Runner != nil {
-		rec.RunnerType = a.Runner.Name()
-	}
+	rec.RunnerType = runner.Name()
 	if rec.RunnerType == RunnerContainer {
 		rec.Container = containerName(runID)
 	}
@@ -738,7 +832,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 	// M8 — it writes no row, so the write is skipped and the loop exits below.
 	if hs.active() && ctx.Err() == nil {
 		if err := a.deliverHandshake(ctx, m, token, runID, proc, hs); err != nil {
-			a.stopQuiet(proc, 0)
+			a.stopQuiet(runID, proc, 0)
 			return err
 		}
 		hs.since = nowOr(a.Now)
@@ -755,7 +849,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			// and the lease stay for the next supervisor — its orphan probe
 			// reads the recorded pid and its takeover rides the fencing
 			// token once the lease expires.
-			a.stopQuiet(proc, DefaultGrace)
+			a.stopQuiet(runID, proc, DefaultGrace)
 			return ctx.Err()
 		case <-beat.C:
 			if err := m.Heartbeat(ctx, a.owner(), token); err != nil {
@@ -766,18 +860,18 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				// supervisor exits with the named cause.
 				st, stateErr := m.State(ctx)
 				if stateErr != nil {
-					a.stopQuiet(proc, 0)
+					a.stopQuiet(runID, proc, 0)
 					return fmt.Errorf("agent: state after heartbeat failure: %w", stateErr)
 				}
 				if pendingEffect(st, EffectStop) || st.IsTerminal() || closedByOperator(st) {
 					removeRunFiles(runID)
 					return nil
 				}
-				a.stopQuiet(proc, 0)
+				a.stopQuiet(runID, proc, 0)
 				return fmt.Errorf("agent: heartbeat: %w", err)
 			}
 			if halted, err := m.Watchdog(ctx, a.owner(), token); err != nil {
-				a.stopQuiet(proc, 0)
+				a.stopQuiet(runID, proc, 0)
 				return fmt.Errorf("agent: watchdog: %w", err)
 			} else if halted {
 				// The slot is not released here: the halt row has landed, and
@@ -785,7 +879,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				// only. The stalled run's takeover re-admission re-derives
 				// the held grant (the replay-grant) and releases at its own
 				// end (SPEC-044 CDT-721-C4).
-				a.stopQuiet(proc, DefaultGrace)
+				a.stopQuiet(runID, proc, DefaultGrace)
 				return fmt.Errorf("agent: watchdog halted the run")
 			}
 		case <-poll.C:
@@ -803,7 +897,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			// CDT-679 AC3). The check is after the capture read, so a session
 			// id that landed on this tick closes the handshake.
 			if hs.active() {
-				if cause := a.handshakeHaltCause(hs, sessionID); cause != "" {
+				if cause := a.handshakeHaltCause(runID, hs, sessionID); cause != "" {
 					return a.haltHandshake(ctx, m, token, runID, proc, cause, ad)
 				}
 			}
@@ -812,7 +906,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			if !pd.done {
 				settled, err := a.deliverPremise(ctx, m, token, runID, proc, pd, sessionID)
 				if err != nil {
-					a.stopQuiet(proc, 0)
+					a.stopQuiet(runID, proc, 0)
 					return err
 				}
 				pd.done = settled
@@ -830,7 +924,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				// the close: it kills the child and journals the halt.
 				return nil
 			} else if err != nil {
-				a.stopQuiet(proc, 0)
+				a.stopQuiet(runID, proc, 0)
 				return err
 			}
 			// The workflow's own end signals ride the same tick (CDT-690): the
@@ -895,24 +989,24 @@ type HandshakeSource interface {
 	HandshakeError() string
 }
 
-// capturedID reports the session id the runner's stdout capture holds right
-// now, "" when the runner carries no capture. The handshake's judgements ask
-// this and never the loop's tick snapshot: the snapshot only advances when a
-// journal write lands, so a capture that already holds the id must not read as
-// an open handshake (SPEC-044 CDT-661 AC1, CDT-679 AC3).
-func (a *Agent) capturedID() string {
-	src, ok := a.Runner.(capturedRunner)
+// capturedID reports the session id one run's runner capture holds right now, ""
+// when that runner carries no capture. The handshake's judgements ask this and
+// never the loop's tick snapshot: the snapshot only advances when a journal
+// write lands, so a capture that already holds the id must not read as an open
+// handshake (SPEC-044 CDT-661 AC1, CDT-679 AC3).
+func (a *Agent) capturedID(runID string) string {
+	src, ok := a.runRunner(runID).(capturedRunner)
 	if !ok {
 		return ""
 	}
 	return src.CapturedSessionID()
 }
 
-// capturedOutputTS reports the last output time the runner's capture holds,
-// "" when the runner carries no output capture — the container runner and a
+// capturedOutputTS reports the last output time one run's runner capture holds,
+// "" when that runner carries no output capture — the container runner and a
 // capture-less start (SPEC-044 CDT-671 AC2).
-func (a *Agent) capturedOutputTS() string {
-	src, ok := a.Runner.(capturedProgress)
+func (a *Agent) capturedOutputTS(runID string) string {
+	src, ok := a.runRunner(runID).(capturedProgress)
 	if !ok {
 		return ""
 	}
@@ -938,10 +1032,12 @@ type capturedBanner interface {
 	CapturedSessionTail() []string
 }
 
-// capturedTail reports the session-text tail the runner's capture holds, nil
-// when the runner carries no output capture.
-func (a *Agent) capturedTail() []string {
-	src, ok := a.Runner.(capturedBanner)
+// capturedTail reports the session-text tail one run's runner capture holds, nil
+// when that runner carries no output capture. This is the banner scan's whole
+// source (SPEC-044 CDT-805 AC3): the run's own capture alone, never a field a
+// later start re-points and never a transcript file.
+func (a *Agent) capturedTail(runID string) []string {
+	src, ok := a.runRunner(runID).(capturedBanner)
 	if !ok {
 		return nil
 	}
@@ -962,7 +1058,7 @@ func (a *Agent) capturedTail() []string {
 // next tick retries it, the way the session row does.
 func (a *Agent) journalProgress(ctx context.Context, m *run.Machine, token int64,
 	runID, journaled string) string {
-	ts := a.capturedOutputTS()
+	ts := a.capturedOutputTS(runID)
 	if ts == "" || ts == journaled {
 		return journaled
 	}
@@ -986,7 +1082,7 @@ func (a *Agent) journalProgress(ctx context.Context, m *run.Machine, token int64
 // adoption fallback covers a run whose host never named an id.
 func (a *Agent) journalSessionID(ctx context.Context, m *run.Machine, token int64,
 	runID string) string {
-	id := a.capturedID()
+	id := a.capturedID(runID)
 	if id == "" {
 		return ""
 	}
@@ -1071,11 +1167,11 @@ func (a *Agent) deliverHandshake(ctx context.Context, m *run.Machine, token int6
 // session wait — the same host answer both the premise and this halt wait for.
 // The id is the capture's reading as well as the loop's: an id the host named is
 // an open session, whatever this tick journaled.
-func (a *Agent) handshakeHaltCause(hs *handshake, sessionID string) string {
-	if sessionID != "" || a.capturedID() != "" {
+func (a *Agent) handshakeHaltCause(runID string, hs *handshake, sessionID string) string {
+	if sessionID != "" || a.capturedID(runID) != "" {
 		return ""
 	}
-	if src, ok := a.Runner.(HandshakeSource); ok {
+	if src, ok := a.runRunner(runID).(HandshakeSource); ok {
 		if msg := src.HandshakeError(); msg != "" {
 			return fmt.Sprintf("the host's session/new response carries a "+
 				"JSON-RPC error (%s)", msg)
@@ -1097,7 +1193,7 @@ func (a *Agent) handshakeHaltCause(hs *handshake, sessionID string) string {
 // lease moved writes nothing and leaves the run to its real owner.
 func (a *Agent) haltHandshake(ctx context.Context, m *run.Machine, token int64,
 	runID string, proc Process, cause string, ad *admission) error {
-	a.stopQuiet(proc, DefaultGrace)
+	a.stopQuiet(runID, proc, DefaultGrace)
 	// The slot goes back before the halt row: the queue's rows are
 	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4).
 	a.freeSlot(ctx, ad)
@@ -1117,7 +1213,7 @@ func (a *Agent) haltHandshake(ctx context.Context, m *run.Machine, token int64,
 // nothing and leaves the run to its real owner.
 func (a *Agent) haltPremise(ctx context.Context, m *run.Machine, token int64,
 	runID string, proc Process, cause string, ad *admission) error {
-	a.stopQuiet(proc, DefaultGrace)
+	a.stopQuiet(runID, proc, DefaultGrace)
 	// The slot goes back before the halt row: the queue's rows are
 	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4).
 	a.freeSlot(ctx, ad)
@@ -1130,18 +1226,29 @@ func (a *Agent) haltPremise(ctx context.Context, m *run.Machine, token int64,
 
 // completionBannerRE is the plugin's success banner, the contract
 // skills/orchestrate/steps/12-wrap.md § Print fixes: the line is exactly
-// "Orchestration complete for <ISSUE-ID>".
-var completionBannerRE = regexp.MustCompile(`^Orchestration complete for`)
+// "Orchestration complete for <ISSUE-ID>" — the fixed words, one space, the
+// issue id, and nothing else on the line. The capture group is that id.
+var completionBannerRE = regexp.MustCompile(`^Orchestration complete for (\S+)$`)
 
 // completionBanner answers the banner line of a captured session tail
-// (CDT-690 AC2): the newest tail line that opens with the banner, and false
-// when the tail carries none. The scan is bounded by the tail the capture
-// retains — the agent never reads a transcript — and the issue id the banner
-// names is not compared with the run's ticket: this session printing the banner
-// is the signal, and the run it speaks for is the run this agent supervises.
-func completionBanner(tail []string) (string, bool) {
+// (CDT-690 AC2): the newest tail line that is the plugin's banner, and whose
+// issue id equals this run's ticket, and false when the tail carries none. The
+// scan is bounded by the tail the capture retains — the agent never reads a
+// transcript.
+//
+// SPEC-044 CDT-805 AC1 amends the CDT-690 AC2 rule that "the issue id the banner
+// names is not compared with the run's ticket": that non-comparison is the
+// CDT-805 defect. The id IS compared, with the run's ticket (st.Ticket), and the
+// line is matched whole — a banner that names another ticket, quoted, echoed, or
+// summarised anywhere in this session's visible text, completes nothing. A run
+// with no ticket has no banner: the words alone are never the signal.
+func completionBanner(tail []string, ticket string) (string, bool) {
+	if ticket == "" {
+		return "", false
+	}
 	for i := len(tail) - 1; i >= 0; i-- {
-		if line := strings.TrimSpace(tail[i]); completionBannerRE.MatchString(line) {
+		line := strings.TrimSpace(tail[i])
+		if m := completionBannerRE.FindStringSubmatch(line); m != nil && m[1] == ticket {
 			return line, true
 		}
 	}
@@ -1150,9 +1257,11 @@ func completionBanner(tail []string) (string, bool) {
 
 // workflowEnd reads the two signals that end a Chief-routed workflow
 // (CDT-690 AC1/AC2/AC3) on the supervision poll tick, beside the progress
-// reading: the plugin's success banner in the session's output tail, and the
-// terminal decision-card of the run's ticket. It answers done=true when the
-// supervision ends, with the error the supervision returns. The card halt is
+// reading: the plugin's success banner in this run's own captured session tail
+// (SPEC-044 CDT-805 AC3 — the tail of the run's own runner, never a field a
+// later start re-points), and the terminal decision-card of the run's ticket.
+// It answers done=true when the supervision ends, with the error the
+// supervision returns. The card halt is
 // the exception since SPEC-044 CDT-731: it parks the run and the supervision
 // stays resident, so the card leg answers done=false once the halt landed —
 // and done=true only when the halt was refused. From the parked state the
@@ -1225,7 +1334,7 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		// to this leg.
 		return false, nil
 	}
-	line, ok := completionBanner(a.capturedTail())
+	line, ok := completionBanner(a.capturedTail(runID), st.Ticket)
 	if !ok {
 		return false, nil
 	}
@@ -1244,7 +1353,7 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	// The record stands; now the host process goes, which is the other half of
 	// AC1. The child's exit lands in runnerExit, and its guard leaves a
 	// completed run alone — this path returns first.
-	a.stopQuiet(proc, DefaultGrace)
+	a.stopQuiet(runID, proc, DefaultGrace)
 	removeRunFiles(runID)
 	return true, nil
 }
@@ -1581,9 +1690,9 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 		return nil
 	}
 	code := exitCode(exitErr)
-	if hs.active() && a.capturedID() == "" {
+	if hs.active() && a.capturedID(runID) == "" {
 		cause := fmt.Sprintf("the %s child exited (code %d) before its session/new "+
-			"response named a session id", a.Runner.Name(), code)
+			"response named a session id", a.runRunner(runID).Name(), code)
 		return a.haltHandshake(ctx, m, token, runID, proc, cause, ad)
 	}
 	// The slot goes back before the terminal write: Complete and Fail
@@ -1606,10 +1715,10 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 // The child is gone when proc.Stop returns, so this is where a halted session's
 // host tripwire slots are released: the host's own SubagentStop hook never
 // fires for a session the agent stops under it (SPEC-044 CDT-721 AC1).
-func (a *Agent) stopQuiet(proc Process, grace time.Duration) {
+func (a *Agent) stopQuiet(runID string, proc Process, grace time.Duration) {
 	_ = proc.Stop(grace)
 	if a.Tripwire != nil {
-		a.Tripwire.Release(a.capturedID())
+		a.Tripwire.Release(a.capturedID(runID))
 	}
 }
 

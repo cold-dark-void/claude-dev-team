@@ -1414,6 +1414,100 @@ the agent writes frames, never builds them.
   unchanged (`control-plane/agent/agent_test.go`).  
   Verify: bash control-plane/test.sh
 
+### CDT-805
+
+  CDT-805 scopes the fix for the 2026-12-10T13:58:32Z incident: CDT-785 and
+  CDT-789 ran in parallel on Grok. When CDT-789 finished, chiefd wrote
+  `run_completed` for **both** runs in the same second, both rows carrying the
+  same evidence — `{"exit_code":0,"matched":"Orchestration complete for
+  CDT-789","signal":"banner"}` — so CDT-785's captured tail carried CDT-789's
+  banner line and the banner leg matched it. chiefd then shut the CDT-785
+  session down mid-turn (`turn_ended outcome=cancelled trigger=shutdown`) and
+  released its slot; `completed` is terminal, so the retry refused the run and
+  the driver had to re-route the ticket as CDT-785-r2.
+
+  The root cause has two legs, both in `control-plane/agent/agent.go` and its
+  caller seam:
+
+  1. **The banner contract never compared the ticket.** The CDT-690 AC2 text
+     (spec and the `completionBannerRE` comment block) says the banner "is not
+     compared with the run's ticket" — the session printing the banner is the
+     whole signal. That non-comparison is the CDT-805 defect: a session's
+     visible text can carry another run's banner line (quoted, echoed, or
+     summarised) without that run having finished.
+  2. **The captured tail is shared, so the wrong session's text reaches the
+     wrong sink.** One `chiefd` process builds one `*agent.Agent`
+     (`chief.New(eng, a, …)` in `cmd/chiefd/main.go`), and
+     `hostadapter.Client.Supervise` overwrites `c.A.Runner` with each start's
+     `agent.Native{Stdout: sessionOut}` (`adapter.go:48`). The banner leg reads
+     `a.capturedTail()` through that one shared field, so every live
+     supervision loop reads the tail of the run that started last — run B's
+     banner line lands in run A's completion sink even when run A's own
+     capture never carried it. The per-run `hostadapter.Capture` exists (one
+     per `Adapter.Start`, keyed in the adapter's `runs` map), but the agent
+     cannot reach its own run's capture through the shared field.
+
+  The fix therefore requires both legs: the banner must name the run's ticket,
+  and the tail the banner leg reads must be the run's own capture — each
+  supervised run's runner/capture state is per-run, with no shared field the
+  next start overwrites.
+
+  The note lost right after CDT-789's routing (2026-12-10
+  08:22Z, `delivered: at the next step boundary`, absent from the session's
+  chat history) is CDT-777's evidence and stays out of this scope.
+
+- **AC1.** A completion banner completes only the run whose session printed
+    it, and only when the banner names that run's ticket. The banner leg
+    matches the captured line `Orchestration complete for <ticket>` — the
+    issue id after the fixed words equals the run's ticket exactly (the run's
+    ticket is `st.Ticket` in `workflowEnd`,
+    `control-plane/agent/agent.go`). The CDT-690 AC2 sentence "the issue id
+    the banner names is not compared with the run's ticket" is amended (the
+    non-comparison sentence lives in the AC2-labelled comment block at
+    `completionBannerRE`, `agent.go`): that non-comparison is the CDT-805
+    defect. A banner line that names another ticket — quoted, echoed, or
+    summarised anywhere in the session's visible text — is not this run's
+    end signal: the run keeps riding on unchanged
+    (CDT-690 AC1's close rule in every other respect), journals no
+    `run_completed` row, and its host process is untouched. A run that
+    completes keeps the CDT-690 AC1 payload (`result.signal: "banner"`, the
+    matched line, `result.exit_code: 0`) with the matched line now the run's
+    own banner.  
+  Verify: bash control-plane/test.sh
+- **AC2.** The two-run regression test exists with no sleeps, in both start
+    orders: one suite supervises two runs whose sessions are separate
+    captures — first the order of the incident (run B starts after run A,
+    then one session prints its banner `Orchestration complete for <its
+    ticket>` while the other run's output carries a banner line that names a
+    different ticket), then the reverse order (run A starts after run B). The
+    test asserts exactly one `run_completed` row in each order: the
+    banner-printing run closes `completed`, and the other run stays
+    `running` with its host process alive and its session untouched — no
+    stop, no cancel, no slot release, no halt row. The reverse order also
+    proves the fix against the shared-seam failure shape: the run that
+    started first still reads its own tail after the second run starts.  
+  Verify: bash control-plane/test.sh
+- **AC3.** The banner scan's source is this run's own captured tail, and
+    the scan reads nothing a sibling run can influence: each supervised
+    run's runner/capture state is per-run — the run's own
+    `hostadapter.Capture` (one capture per `Adapter.Start`, the CDT-690 AC2
+    cap unchanged) is reachable for that run alone, with no shared
+    runner/capture field the next start overwrites (the
+    `Client.Supervise`-writes-`c.A.Runner` shape is gone or no longer feeds
+    the banner leg). The scan reads no project session folder, never the
+    newest session in a folder (the shape the driver's watcher once had),
+    and no transcript file. The ticket-name pin rides the completion-banner
+    reading itself, pinned by unit tests beside
+    `TestCompletionBannerNamesOnlyALineThatOpensWithIt` in
+    `control-plane/agent/agent_test.go`: a banner for another ticket, a
+    banner line with trailing text, and a banner quoted inside a longer line
+    match nothing; the run's own banner line, newest wins, still matches. No
+    new journal kind, no lifecycle-graph vertex, no new Surface, and no
+    plugin-side change: the banner line contract
+    (`skills/orchestrate/steps/12-wrap.md` § Print) already prints exactly
+    `Orchestration complete for <ISSUE-ID>`, so the plugin is untouched.  
+  Verify: bash control-plane/test.sh
+
 ## Notes
 
 CDT-721-C4 (chief admission) closes premise P4 (§ Overview): `queue.Queue.Grant`
@@ -1750,6 +1844,7 @@ gap, not a guarantee.
 
 | Date | Change |
 |------|--------|
+| 2026-12-10 | CDT-805 scoped: a completion banner completes only its own run. Live incident 2026-12-10T13:58:32Z — CDT-785 and CDT-789 ran in parallel on Grok; CDT-789's banner `Orchestration complete for CDT-789` sat in CDT-785's captured tail too, and the banner leg wrote `run_completed` for both runs in the same second, then shut the CDT-785 session down mid-turn (`turn_ended outcome=cancelled trigger=shutdown`) and released its slot; `completed` is terminal, so the retry refused and the driver re-routed CDT-785-r2. Root cause is the CDT-690 AC1 rule itself: `completionBannerRE` compares only the fixed words and deliberately never compares the named issue id with the run's ticket. The banner leg's tail source was audited at scope time and is already per-run (one `hostadapter.Capture` per `Adapter.Start`; no project-folder or newest-session read — the driver's watcher shape is refused by pin), so the ticket's "shared source" premise is corrected to the ticket-name defect: the banner leg now matches only `Orchestration complete for <the run's own ticket>` (amends CDT-690 AC1's explicit non-comparison sentence); any other banner line in the session's visible text — quoted, echoed, summarised — completes nothing. New `### CDT-805` AC1–AC3 with proofs in `control-plane/agent/agent_test.go` (the two-run regression test plus the banner-name pins beside `TestCompletionBannerNamesOnlyALineThatOpensWithIt`). The lost note after CDT-789's routing (08:22Z) is CDT-777's evidence and stays out of this scope. The plugin version pair and `control-plane/VERSION` are untouched at scope time. |
 | 2026-12-06 | CDT-751 scoped: equal-`ts` card order and the park's clear leg — a halt card that a later card in the same second supersedes parks nothing, and an override that lands after the park un-parks the run. The live CDT-715 walker record showed the false park: the halt leg's tick read `CDT-715-C8.jsonl` between the halt write and the driver-override merge write at the same RFC3339 second, and CDT-731 AC2's "a parked run stays parked" carried no re-read, so the transient snapshot latched until the operator stopped the run. The terminal-card read keeps its guards (CDT-719: attempt boundary, closed BC set, corrupt-line skip, fail-closed stamp) and gains two rules: the ledger set's read order is pinned — child ledgers first in lexicographic name order, the ticket's own ledger last, so equal-`ts` ties resolve to the last card read (append order inside a file, the pinned set order across it) and an unparseable stamp still wins — and the parked run's supervision leg re-reads the terminal card on the poll tick: a parked run whose terminal card stops being a halt journals `run_resumed` (reason `workflow_halt`, budget 0 — CDT-731 AC3's closed vocabulary, no retry budget spent) and returns to `running` within one heartbeat interval, the resume row's ts the fresh attempt boundary (CDT-719 AC1). CDT-731 AC2's "a parked run stays parked" is conditional: the stay holds only while the set's terminal card is a halt. The clear rides the 100 ms poll cadence, ahead of any takeover or reconcile action, so the takeover never selects a run the ledger already cleared. New `### CDT-751` AC1–AC8 with proofs in `control-plane/agent/agent_test.go` — unit pins on `terminalHaltCard`'s order plus the parked-run clear and boundary tests. Confined to `control-plane/agent`; the card schema (SPEC-033 M13), the ledger's write side, the plugin version pair, and `control-plane/VERSION` are untouched at scope time. |
 | 2026-12-02 | CDT-731 scoped: halt visibility — the halt card halts the run, the run parks for the operator, and the board asks the card's question. The CDT-716 epic walker run (`CDT-716-r3`, live 2026-12-02T03:50:23Z → 17:05:29Z) carried three BC6 halt cards (05:50:46Z, 08:46:09Z, 11:45:49Z) its own-ticket-file reading never saw: the walker's cards landed under the nested child ledgers (`CDT-716-C3.jsonl`, `CDT-716-C4.jsonl`) because the card's file follows the card's `ticket_id`, not the supervising run's ticket. The halt leg's terminal-card read is scoped to the run's ticket ledger plus its nested child ledgers (`<ticket>.jsonl` and `<ticket>-*.jsonl`), newest card at or after the attempt boundary across the set decides (the CDT-719 boundary scoping and fail-closed guards unchanged; the whole-directory scan refused — the CDT-714 card must not halt a run that started seconds earlier). The card-halt leg parks the run `halted:workflow_halt` with the host session alive (amends CDT-690 AC3's stop-and-remove for the card leg; the banner leg keeps its stop), keeps the host slot held (amends CDT-721-C4 AC4's fold order for the workflow leg), tolerates the parked session's heartbeat/stint/progress rows in the fold, exempts the parked run from the reconciler's spent-budget auto-fail, and opens the resume gate to the operator's correction: `POST /v1/runs/{run}/corrections` journals `run_resumed` first, then steers, spending no retry budget (amends CDT-690 AC3's resume-gate refusal; the budget stays 0 and no automatic path resumes the halt). The board words the workflow-halt reading from the card's gate and rationale and reads an approval-wait card as "waiting for your answer"; the CDT-716 live stream carries halt and resume. The stop verb accepts the parked state (amends SPEC-045 M4's valid-from set for `halted:workflow_halt`). New `### CDT-731` AC1–AC7 with proofs across `control-plane/agent`, `control-plane/journal`, `control-plane/reconcile`, `control-plane/chief`, and `control-plane/cmd/chiefd`. The plugin version pair and `control-plane/VERSION` are untouched at scope time. |
 | 2026-12-02 | CDT-721-C5 shipped: the chief UI shows the spawn-slot wait on the run. The starved run the C4 admission gate queues on host capacity read as plain running — the journal carries its claim and start rows before the spawn — so starvation was invisible until BC6 halted. `chief.RunStatus` gains `slot_host` (the refused grant's host, set only when `slotState`'s strongest slot state is `waiting` — an admitted run carries no marker) and `slotState` returns the strongest state with that state's slot's host. The board page gains the `waiting` state key: `runStateKey` folds `r.slot === "waiting"` after the stopped and stalled folds (it outranks the journal state; on admission the slot flips to `held` and the fold falls through), one named reading `SPAWN_SLOT_WAITING` — "Waiting · spawn slot on \<host\>", host-absent falls closed — read by the card and detail badges, the inbox kind, and the Queue fact, its own amber `--st-waiting` token (light `#A16207`, dark `#F59E0B`) in both theme blocks with `[data-state="waiting"]`, its own kanban column (between `claimed` and `running`) and inbox rank (between `stopped` and `running`); the needs-you set (`halted`/`stalled`/`failed`) is unchanged — a starved run needs nothing but time. Payload proof on the served document: `TestTheBoardPayloadNamesTheWaitingSpawnSlot` (`control-plane/chief/board_test.go`); headless render proof: `TestTheBoardShowsTheWaitingForASpawnSlotState` (`control-plane/cmd/chiefd/web_test.go`) — pixel contrast, hover/focus, and the DOM fold are not browser-proved. New `### CDT-721-C5` AC1–AC4. Confined to `control-plane/chief/chief.go` and the `cmd/chiefd` web assets; the plugin version pair and `control-plane/VERSION` are untouched (C4 owns 0.8.0). |

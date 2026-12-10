@@ -887,8 +887,7 @@ func (s *shAgent) Supervise(ctx context.Context, eng *journal.Engine,
 		`printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
 			`read l; printf '%s\n' "$l" >> "$CDT648_TEST_PREMISE_OUT"; ` +
 			`read l; printf '%s' "$l" > "$CDT648_TEST_STEER_OUT"`}
-	s.A.Runner = agent.Native{Stdout: sessionOut}
-	return s.A.Supervise(ctx, eng, req)
+	return s.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
 }
 
 func (s *shAgent) Stop(ctx context.Context, eng *journal.Engine,
@@ -1263,8 +1262,7 @@ const acpShChild = `read a; read b; read c; ` +
 func (s *acpShAgent) Supervise(ctx context.Context, eng *journal.Engine,
 	req agent.StartRequest, sessionOut io.Writer) error {
 	req.Command, req.Args = "sh", []string{"-c", acpShChild}
-	s.A.Runner = agent.Native{Stdout: sessionOut}
-	return s.A.Supervise(ctx, eng, req)
+	return s.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
 }
 
 func (s *acpShAgent) Stop(ctx context.Context, eng *journal.Engine,

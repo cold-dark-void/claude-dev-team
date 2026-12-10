@@ -44,8 +44,7 @@ func (s *shAgent) Supervise(ctx context.Context, eng *journal.Engine,
 		script = s.seam
 	}
 	req.Command, req.Args = "sh", []string{"-c", script}
-	s.A.Runner = agent.Native{Stdout: sessionOut}
-	return s.A.Supervise(ctx, eng, req)
+	return s.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
 }
 
 // steerSeamScript is the two-frame child of the steer seam: session frame,
@@ -101,8 +100,7 @@ func (s *premiseShAgent) Supervise(ctx context.Context, eng *journal.Engine,
 	req.Command, req.Args = "sh", []string{"-c",
 		`printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
 			`read l; printf '%s' "$l" > "$CDT650_TEST_PREMISE_OUT"`}
-	s.A.Runner = agent.Native{Stdout: sessionOut}
-	return s.A.Supervise(ctx, eng, req)
+	return s.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
 }
 
 func (s *premiseShAgent) Stop(ctx context.Context, eng *journal.Engine,
@@ -486,8 +484,7 @@ func (s *grokShAgent) Supervise(ctx context.Context, eng *journal.Engine,
 		script = grokSteerSeamScript
 	}
 	req.Command, req.Args = "sh", []string{"-c", script}
-	s.A.Runner = agent.Native{Stdout: sessionOut}
-	return s.A.Supervise(ctx, eng, req)
+	return s.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
 }
 
 func (s *grokShAgent) Stop(ctx context.Context, eng *journal.Engine,

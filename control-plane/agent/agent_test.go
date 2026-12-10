@@ -2184,6 +2184,14 @@ func TestRunnerExitAfterOperatorHaltLeavesTheHalt(t *testing.T) {
 // (skills/orchestrate/steps/12-wrap.md § Print) as one session line.
 const sessionBanner = "Orchestration complete for CDT-690"
 
+// bannerTicket is the ticket sessionBanner names. Since SPEC-044 CDT-805 AC1
+// the banner is this run's end signal only when the run carries that ticket, so
+// a test that wants its banner leg to fire names it in its start request.
+const bannerTicket = "CDT-690"
+
+// bannerFor is the plugin's banner line for one ticket.
+func bannerFor(ticket string) string { return "Orchestration complete for " + ticket }
+
 // tailCapture is the test shape of hostadapter.Capture for the two steerable
 // transports: it decodes the session's visible text out of the host's frames
 // and keeps the completed lines, so it satisfies BannerSource the way the real
@@ -2568,12 +2576,14 @@ func bannerCompletesTheRun(t *testing.T, decode func(string) string, frame func(
 	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
 
 	// The ticket's ledger is absent: the banner alone is the signal, and no
-	// decision-card is needed for a run that finished.
+	// decision-card is needed for a run that finished. The run carries the
+	// ticket the banner names — the CDT-805 AC1 pin.
 	req := startReq(runID, frameScript(
 		frame("Shipping the release.\n"),
 		frame(sessionBanner+"\n"),
 		frame("Timeline:\n"),
 	))
+	req.Ticket = bannerTicket
 	if err := a.Supervise(context.Background(), eng, req); err != nil {
 		t.Fatalf("supervise: %v", err)
 	}
@@ -2625,6 +2635,202 @@ func TestSuperviseBannerCompletesTheRunOverOmpRPC(t *testing.T) {
 	bannerCompletesTheRun(t, ompDeltaText, ompRPCFrame)
 }
 
+// --- SPEC-044 CDT-805: a completion banner ends only the run that printed it ---
+
+// twinRun is one run of the CDT-805 two-run fixture: its own session capture,
+// its own host child, and the channel its supervision returns on.
+type twinRun struct {
+	cap    *tailCapture
+	done   chan error
+	cancel context.CancelFunc
+}
+
+// startTwinRun supervises one fixture run on the shared agent with a native
+// runner of its own — the shape the host adapter drives, where one
+// Adapter.Start carries one capture. The run's ticket is its run id, so
+// bannerFor(runID) is that run's own banner line.
+func startTwinRun(t *testing.T, a *Agent, eng *journal.Engine, runID string,
+	frames ...string) *twinRun {
+	t.Helper()
+	cap := &tailCapture{decode: acpChunkText}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	req := startReq(runID, frameScript(frames...))
+	req.Ticket = runID
+	req.Host = admissionHost
+	r := &twinRun{cap: cap, done: make(chan error, 1), cancel: cancel}
+	go func() {
+		r.done <- a.SuperviseWithRunner(ctx, eng, req,
+			Native{Stdout: cap, Stderr: io.Discard})
+	}()
+	waitRunner(t, eng, runID)
+	return r
+}
+
+// writeHostRunCap raises the fixture host's run limit so both fixture runs are
+// admitted at once — the parallel shape of the incident.
+func writeHostRunCap(t *testing.T, limit int) {
+	t.Helper()
+	path := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "dev-team")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"version":1,"host_run_limit":{%q:%d}}`, admissionHost, limit)
+	if err := os.WriteFile(filepath.Join(path, "models.local.json"),
+		[]byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// completedMatched is the run's run_completed result.matched line.
+func completedMatched(t *testing.T, eng *journal.Engine, runID string) string {
+	t.Helper()
+	var row struct {
+		Result struct {
+			ExitCode int    `json:"exit_code"`
+			Signal   string `json:"signal"`
+			Matched  string `json:"matched"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(payloadOfKind(t, eng, runID, journal.KindRunCompleted), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Result.Signal != "banner" || row.Result.ExitCode != 0 {
+		t.Errorf("run_completed result = %+v, want exit_code 0, signal banner", row.Result)
+	}
+	return row.Result.Matched
+}
+
+// bannerIsolatesTwoRuns is the CDT-805 AC2 regression: one agent supervises two
+// runs at once, each over its own capture. The carrier's session carries the
+// printer's banner line — a banner naming a ticket this run does not supervise —
+// and the printer's session prints its own banner, then both idle. Exactly one
+// run closes: the printer. The carrier keeps running with its host process
+// alive, its session and slot intact, and its supervision loop resident. Then
+// the carrier's own banner lands in its own capture — after the sibling's start —
+// and the carrier closes on it: the scan reads that run's tail alone, and a
+// later start moves nothing (AC1/AC3).
+//
+// carrierFirst names the start order. True is the incident's shape (the
+// banner's run starts last, so the shared seam of the defect fed its tail to
+// the other run's tick); false is the reverse, which proves the first-started
+// run still reads its own tail once the second run has started.
+func bannerIsolatesTwoRuns(t *testing.T, carrierFirst bool) {
+	t.Helper()
+	eng := newEngine(t)
+	t.Setenv("HOME", t.TempDir()) // no global layer: the shipped caps stand
+	writeHostRunCap(t, 2)         // both fixture runs are admitted at once
+	q := admissionQueue(t, eng)
+	a := nativeAgent() // the node's runner selection; each run brings its own
+
+	carrier, printer := "CDT-805-A", "CDT-805-B"
+	if !carrierFirst {
+		carrier, printer = printer, carrier
+	}
+	line := bannerFor(printer) // the printer's banner, echoed by the carrier
+	first, second := carrier, printer
+	if !carrierFirst {
+		first, second = printer, carrier
+	}
+	carrierFrames := []string{
+		grokACPFrame("Reading the sibling wrap output.\n"),
+		grokACPFrame(line + "\n"),
+	}
+	printerFrames := []string{
+		grokACPFrame("Shipping the release.\n"),
+		grokACPFrame(line + "\n"),
+	}
+	runs := map[string]*twinRun{}
+	for _, id := range []string{first, second} {
+		frames := printerFrames
+		if id == carrier {
+			frames = carrierFrames
+		}
+		runs[id] = startTwinRun(t, a, eng, id, frames...)
+	}
+
+	// The printer closes on its own banner and nothing else does.
+	waitsFor(t, "the printer's completion on its own banner", func() bool {
+		return state(t, eng, printer).Name() == "completed"
+	})
+	if n := rowsByKind(t, eng, printer, journal.KindRunCompleted); n != 1 {
+		t.Errorf("printer run_completed rows = %d, want exactly one", n)
+	}
+	if got := completedMatched(t, eng, printer); got != line {
+		t.Errorf("printer matched = %q, want %q", got, line)
+	}
+	if got := slotStateOf(t, q, printer); got != queue.SlotReleased {
+		t.Errorf("printer's slot = %q, want released — the completion frees it", got)
+	}
+	if err := <-runs[printer].done; err != nil {
+		t.Fatalf("printer supervise err = %v, want nil", err)
+	}
+
+	// The carrier is untouched by its sibling's banner.
+	if got := state(t, eng, carrier).Name(); got != "running" {
+		t.Fatalf("carrier state = %s, want running — a sibling's banner ends nothing", got)
+	}
+	for _, kind := range []journal.Kind{
+		journal.KindRunCompleted, journal.KindRunHalted, journal.KindRunFailed,
+	} {
+		if n := rowsByKind(t, eng, carrier, kind); n != 0 {
+			t.Errorf("carrier %s rows = %d, want none", kind, n)
+		}
+	}
+	for _, effect := range []string{journal.EffectSlotRelease, EffectStop} {
+		if n := countEffectRows(t, eng, carrier, effect); n != 0 {
+			t.Errorf("carrier %s rows = %d, want none — no stop, no slot release", effect, n)
+		}
+	}
+	if got := probePID(spawnedPID(t, eng, carrier)); got != processAlive {
+		t.Errorf("carrier host process reads %s, want %s — the session is untouched",
+			got, processAlive)
+	}
+	if rec, err := readPIDFile(carrier); err != nil || rec.RunnerPID == 0 {
+		t.Errorf("carrier handover record = %+v (err %v), want its runner pid", rec, err)
+	}
+	if got := slotStateOf(t, q, carrier); got != queue.SlotHeld {
+		t.Errorf("carrier's slot = %q, want held", got)
+	}
+	select {
+	case err := <-runs[carrier].done:
+		t.Fatalf("the carrier's supervision ended: %v", err)
+	default:
+	}
+
+	// The carrier's own banner lands in its own capture, after the sibling's
+	// start: this run's tail is the scan's only source.
+	if _, err := runs[carrier].cap.Write(
+		[]byte(grokACPFrame(bannerFor(carrier)+"\n") + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitsFor(t, "the carrier's completion on its own tail", func() bool {
+		return state(t, eng, carrier).Name() == "completed"
+	})
+	if n := rowsByKind(t, eng, carrier, journal.KindRunCompleted); n != 1 {
+		t.Errorf("carrier run_completed rows = %d, want exactly one", n)
+	}
+	if got := completedMatched(t, eng, carrier); got != bannerFor(carrier) {
+		t.Errorf("carrier matched = %q, want %q — the run's own banner",
+			got, bannerFor(carrier))
+	}
+	runs[carrier].cancel()
+	if err := <-runs[carrier].done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("carrier supervise err = %v", err)
+	}
+}
+
+// AC2, the incident's order: the run that prints its banner starts last.
+func TestSuperviseABannerCompletesOnlyItsOwnRun(t *testing.T) {
+	bannerIsolatesTwoRuns(t, true)
+}
+
+// AC2, the reverse order: the run that prints its banner starts first, so the
+// run that started last is the one the shared seam used to read.
+func TestSuperviseABannerCompletesOnlyItsOwnRunInReverseStartOrder(t *testing.T) {
+	bannerIsolatesTwoRuns(t, false)
+}
+
 // terminalCardHaltsTheRun is the halt leg on one steerable transport
 // (CDT-690 AC3, run-scoped by CDT-719 AC2): the ticket's ledger ends in a
 // decision-card halt at BC7 that this attempt wrote, so the run lands in the
@@ -2643,7 +2849,7 @@ func terminalCardHaltsTheRun(t *testing.T, decode func(string) string, frame fun
 	t.Helper()
 	eng := newEngine(t)
 	runID := "CDT-690"
-	ticket := "CDT-644" // startReq's ticket
+	ticket := bannerTicket // reqWithFrames' ticket — the banner's ticket (CDT-805 AC1)
 	own := []string{cardLine(t, ticket, "proceed", "null", 92)}
 	var before []byte
 	var childBefore []byte
@@ -2731,12 +2937,16 @@ func terminalCardHaltsTheRun(t *testing.T, decode func(string) string, frame fun
 }
 
 // reqWithFrames is the halting run's start: a session that reports the blocked
-// gate, prints the banner the wrap step prints on a ship stop, and idles.
+// gate, prints the banner the wrap step prints on a ship stop, and idles. The
+// run carries the banner's ticket, so the halt leg wins over a banner that is
+// this run's own end signal (CDT-690 AC3, CDT-805 AC1).
 func reqWithFrames(frame func(string) string) StartRequest {
-	return startReq("CDT-690", frameScript(
+	req := startReq("CDT-690", frameScript(
 		frame("The ship gate is blocked at the confidence floor.\n"),
 		frame(sessionBanner+"\n"),
 	))
+	req.Ticket = bannerTicket
+	return req
 }
 
 // AC3 on Grok ACP stdio: the terminal halt card halts the run, banner and all.
@@ -4102,35 +4312,57 @@ func TestTerminalHaltCardReading(t *testing.T) {
 	})
 }
 
-// AC2: the banner is a line that opens with the plugin's words. A tail line that
-// merely mentions them, quotes them, or is a chunk of them is not the signal,
-// and the newest banner line is the one that is named.
+// AC2 (CDT-690), the ticket pin of SPEC-044 CDT-805 AC1/AC3: the banner is the
+// plugin's line for this run's ticket — the words, then the ticket, and nothing
+// else on the line. A tail line that merely mentions the words, quotes them,
+// carries trailing text, names a near-miss ticket, or names another ticket is
+// not this run's signal, and the newest line that names this ticket is the one
+// that is named.
 func TestCompletionBannerNamesOnlyALineThatOpensWithIt(t *testing.T) {
 	cases := []struct {
-		name  string
-		tail  []string
-		want  string
-		found bool
+		name   string
+		ticket string
+		tail   []string
+		want   string
+		found  bool
 	}{
-		{"the banner line", []string{"Timeline:", sessionBanner}, sessionBanner, true},
-		{"the newest banner wins", []string{
+		{"the banner line", bannerTicket,
+			[]string{"Timeline:", sessionBanner}, sessionBanner, true},
+		{"the newest banner for this ticket wins", bannerTicket, []string{
 			"Orchestration complete for CDT-1", "work", sessionBanner}, sessionBanner, true},
-		{"leading whitespace is trimmed", []string{"   " + sessionBanner + "  "}, sessionBanner, true},
-		{"a line that quotes it mid-sentence", []string{
+		{"leading whitespace is trimmed", bannerTicket,
+			[]string{"   " + sessionBanner + "  "}, sessionBanner, true},
+		{"a line that quotes it mid-sentence", bannerTicket, []string{
 			"the wrap step prints: " + sessionBanner}, "", false},
-		{"a near miss", []string{"orchestration complete for CDT-690"}, "", false},
-		{"a truncated banner", []string{"Orchestration complete"}, "", false},
-		{"a chunk mid-stream", []string{"Orches"}, "", false},
-		{"an empty tail", nil, "", false},
-		{"a blank tail line", []string{"", "  "}, "", false},
+		{"a near miss", bannerTicket, []string{"orchestration complete for CDT-690"}, "", false},
+		{"a truncated banner", bannerTicket, []string{"Orchestration complete"}, "", false},
+		{"a chunk mid-stream", bannerTicket, []string{"Orches"}, "", false},
+		{"an empty tail", bannerTicket, nil, "", false},
+		{"a blank tail line", bannerTicket, []string{"", "  "}, "", false},
+		// CDT-805 AC1: the issue id the banner names is compared with the run's
+		// ticket — the CDT-690 non-comparison is amended.
+		{"a banner for another ticket", bannerTicket,
+			[]string{"work", bannerFor("CDT-789")}, "", false},
+		{"a newer banner for another ticket does not hide this run's", bannerTicket, []string{
+			sessionBanner, "work", bannerFor("CDT-789")}, sessionBanner, true},
+		{"a banner with trailing text", bannerTicket,
+			[]string{sessionBanner + " — the ship gate is clear"}, "", false},
+		{"a banner quoted inside a longer line", bannerTicket,
+			[]string{`the sibling run printed "Orchestration complete for CDT-690" at its wrap`},
+			"", false},
+		{"a banner naming a prefix of this ticket", bannerTicket,
+			[]string{bannerFor("CDT-69")}, "", false},
+		{"a banner naming a ticket this one prefixes", bannerTicket,
+			[]string{bannerFor("CDT-6905")}, "", false},
+		{"a run with no ticket", "", []string{sessionBanner}, "", false},
 	}
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := completionBanner(tc.tail)
+			got, ok := completionBanner(tc.tail, tc.ticket)
 			if got != tc.want || ok != tc.found {
-				t.Errorf("completionBanner(%q) = (%q, %v), want (%q, %v)",
-					tc.tail, got, ok, tc.want, tc.found)
+				t.Errorf("completionBanner(%q, %q) = (%q, %v), want (%q, %v)",
+					tc.tail, tc.ticket, got, ok, tc.want, tc.found)
 			}
 		})
 	}

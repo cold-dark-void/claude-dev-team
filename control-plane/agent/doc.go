@@ -43,7 +43,11 @@
 // $DEVTEAM_RUNNER (record-ownership row 14), the
 // skills/backlog/linear-gate.sh C7 pattern: first hit wins, one reader, and
 // every unrecognised value resolves to no selection. A node with no selection
-// starts no run (fail-closed).
+// starts no run (fail-closed). The selection is the node's, not one run's: a
+// start that drives its own session capture — the host adapter's — names the
+// runner for that run with SuperviseWithRunner, so one agent process
+// supervises parallel runs and each reads its own captures
+// (SPEC-044 CDT-805 AC3).
 //
 // # Journal-first verbs
 //
@@ -69,7 +73,10 @@
 // (CDT-690): the plugin's "Orchestration complete for <ISSUE-ID>" banner in the
 // captured session text completes the run and names the banner, and a ticket
 // ledger whose last decision-card is a halt lands the run in
-// halted:workflow_halt. Both journal their row before they stop the host
+// halted:workflow_halt. The banner scan reads this run's own capture — never a
+// field a later start re-points — and matches only the banner naming this run's
+// ticket, so a sibling's banner completes nothing (SPEC-044 CDT-805 AC1/AC3).
+// Both journal their row before they stop the host
 // process, and neither is a timeout.
 // A cancelled supervision context is a quiet shutdown (SPEC-044 M8): the
 // runner child stops, the pidfile and the lease row stay, and no halt row is
