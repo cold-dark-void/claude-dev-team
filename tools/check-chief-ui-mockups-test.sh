@@ -60,17 +60,19 @@ MOCKUPS_GUARD_EXTRA_EXEMPT="$SCOPE/Main.dc.html" run_guard
 [ "$RC" -eq 0 ] && pass "ruled board edit exits 0" || fail "ruled board edit rc=$RC out=$OUT"
 reset_scratch
 
-# 4. reference-page edit, no ruling
-printf '\n<!-- tamper -->\n' >> "$REPO/$SCOPE/reference/Calm.html"
+# 4. reference-page edit, no ruling. The target must be a page the guard's own
+# exemption table does not rule: CDT-763-C12 ruling R1 ruled Calm.html and the
+# other regenerated pages, so a ruled page cannot carry this bite (CDT-763-C14).
+printf '\n<!-- tamper -->\n' >> "$REPO/$SCOPE/reference/Palette.html"
 run_guard
 [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^FAIL: identity' \
-  && printf '%s\n' "$OUT" | grep -q "$SCOPE/reference/Calm.html" \
+  && printf '%s\n' "$OUT" | grep -q "$SCOPE/reference/Palette.html" \
   && pass "reference-page edit exits 1 naming identity" \
   || fail "reference-page edit rc=$RC out=$OUT"
 
 # 5. the same reference page carries a ruling: it is derived from the boards,
 # so generate.sh --check is the check that keeps refusing.
-MOCKUPS_GUARD_EXTRA_EXEMPT="$SCOPE/reference/Calm.html" run_guard
+MOCKUPS_GUARD_EXTRA_EXEMPT="$SCOPE/reference/Palette.html" run_guard
 [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^FAIL: reference-check' \
   && ! printf '%s\n' "$OUT" | grep -q '^FAIL: identity' \
   && pass "ruled reference page exits 1 naming reference-check" \
