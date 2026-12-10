@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -269,20 +271,49 @@ func (c *Chief) apiGraph(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiVersion serves GET /v1/version: the identity stamped into this binary at
-// build time (SPEC-043 CDT-678 AC1). The values are the binary's own, never a
-// file read, so the answer names the code that is running — what the verify
-// row and the web UI show. An unstamped binary answers DefaultVersion ("dev")
-// and an empty commit. started_unix_ms is when this Chief was built, so the
-// Console's status bar can print the uptime it was served
-// (CDT-763-C8 ruling H2). hostname is the node this process runs on
-// (os.Hostname, CDT-763-F2 ruling T5.7) — the rail's foot words it. The read
-// writes nothing.
+// build time (SPEC-043 CDT-678 AC1). The version and commit are the binary's
+// own, never a file read, so the answer names the code that is running — what
+// the verify row and the web UI show. An unstamped binary answers
+// DefaultVersion ("dev") and an empty commit. plugin_version is the one
+// exception: it names the plugin the running chiefd serves, and the plugin
+// updates under a live process, so it is read from the manifest at
+// $MROOT/.claude-plugin/plugin.json (SPEC-045 ### CDT-789 AC4) — chiefd's own
+// stamp stays chiefd-only. A manifest the process cannot read answers the
+// empty string, and the page renders no plugin version (the honest-blank law).
+// started_unix_ms is when this Chief was built, so the Console's status bar can
+// print the uptime it was served (CDT-763-C8 ruling H2). hostname is the node
+// this process runs on (os.Hostname, CDT-763-F2 ruling T5.7) — the rail's foot
+// words it. The read writes nothing.
 func (c *Chief) apiVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version": c.version, "commit": c.commit,
+		"plugin_version":  c.pluginVersion(),
 		"started_unix_ms": c.started.UnixMilli(),
 		"hostname":        c.hostname,
 	})
+}
+
+// pluginVersion reads the version the plugin manifest carries — the plugin
+// version the rail names beside chiefd's. The read is the mroot seam's, the
+// same root the store read rides (SPEC-045 M8), and it writes nothing. A
+// missing manifest, an unreadable one, and a manifest with no version all
+// answer the empty string.
+func (c *Chief) pluginVersion() string {
+	root, err := c.mroot()
+	if err != nil {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(root, ".claude-plugin", "plugin.json"))
+	if err != nil {
+		return ""
+	}
+	var manifest struct {
+		Version string `json:"version"`
+	}
+	if jsonUnmarshal(raw, &manifest) != nil {
+		return ""
+	}
+	return manifest.Version
 }
 
 // decodeBody reads one JSON request body. An empty body is an empty object,

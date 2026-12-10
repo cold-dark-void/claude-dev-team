@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +186,61 @@ func TestAPIVersionNamesTheServedBuild(t *testing.T) {
 		t.Errorf("the board changed across the version read: %s then %s", before, after)
 	}
 	if status, body := postStatus(t, ssrv, "/v1/version", `{}`); status != http.StatusMethodNotAllowed {
+		t.Errorf("POST /v1/version = %d %s, want 405", status, body)
+	}
+}
+
+// AC4 (SPEC-045 ### CDT-789): the version payload names the plugin the running
+// chiefd serves beside chiefd's own stamp. The plugin version is the manifest's
+// at $MROOT/.claude-plugin/plugin.json — the plugin updates under a live
+// process, so its version is a read, never a stamp — and a manifest the process
+// cannot read answers the empty string, which the page renders as no version.
+func TestAPIVersionServesThePluginVersionPair(t *testing.T) {
+	eng := newEngine(t)
+	root := t.TempDir()
+	t.Setenv("DEVTEAM_MROOT", root)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+
+	var doc struct {
+		Version       string `json:"version"`
+		PluginVersion string `json:"plugin_version"`
+	}
+	// No manifest: the plugin half is empty, chiefd's half keeps its law.
+	if err := json.Unmarshal(get(t, srv, "/v1/version"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.PluginVersion != "" {
+		t.Errorf("plugin_version = %q with no manifest, want the empty string", doc.PluginVersion)
+	}
+	if doc.Version != DefaultVersion {
+		t.Errorf("version = %q, want %q: chiefd's stamp is its own", doc.Version, DefaultVersion)
+	}
+
+	dir := filepath.Join(root, ".claude-plugin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"name":"dev-team","version":"2.9.14"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(get(t, srv, "/v1/version"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.PluginVersion != "2.9.14" {
+		t.Errorf("plugin_version = %q, want the manifest's 2.9.14", doc.PluginVersion)
+	}
+
+	// The read writes nothing and takes no write method.
+	if err := json.Unmarshal(get(t, srv, "/v1/version"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.PluginVersion != "2.9.14" {
+		t.Errorf("the second read lost the plugin version: %q", doc.PluginVersion)
+	}
+	if status, body := postStatus(t, srv, "/v1/version", `{"version":"9.9.9"}`); status != http.StatusMethodNotAllowed {
 		t.Errorf("POST /v1/version = %d %s, want 405", status, body)
 	}
 }

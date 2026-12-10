@@ -302,21 +302,46 @@ function updateNavNeeds(n) {
   dot.hidden = n === 0;
 }
 
-// fmtAge renders a journaled timestamp as the operator's "how long ago"
-// reading; an absent time renders empty, never a guess.
+// AGE_MONTHS is the ladder's date rung: the three-letter month word the page
+// prints for an age of 14 days and older ("Nov 25"). The page names the months
+// itself so the rung never reads the browser's locale.
+const AGE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// The age ladder's rungs, in seconds: an hour, a day, and fourteen days.
+const AGE_HOUR_S = 3600;
+const AGE_DAY_S = 86400;
+const AGE_DATE_S = 14 * AGE_DAY_S;
+
+// runAgeWords is the operator's age ladder (SPEC-045 ### CDT-789 AC2). One
+// ladder words every age the page prints about a run — the row cells, the inbox
+// rows, the notice card, and the detail facts: under an hour "42m", under a day
+// "5h", under a fortnight "8d", and 14 days and older the date the run's own
+// time names, "Nov 25". A sub-minute age reads "0m": the seconds form retires,
+// and with it the zero-padded compound ("1h 05m") the CDT-763-C4 ladder drew.
+// atMS is the instant the age measures from — the date rung prints its day.
+function runAgeWords(seconds, atMS) {
+  if (seconds < 60) return "0m";
+  if (seconds < AGE_HOUR_S) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < AGE_DAY_S) return `${Math.floor(seconds / AGE_HOUR_S)}h`;
+  if (seconds < AGE_DATE_S) return `${Math.floor(seconds / AGE_DAY_S)}d`;
+  const at = new Date(atMS);
+  return `${AGE_MONTHS[at.getMonth()]} ${at.getDate()}`;
+}
+
+// fmtAge renders a journaled timestamp as the operator's age reading; an
+// absent time renders empty, never a guess (the hide-when-empty law, T5.2).
 function fmtAge(ts) {
   if (!ts) return "";
   const t = Date.parse(ts);
   if (Number.isNaN(t)) return ts;
-  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
-  if (s < 60) return `${s}s ago`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s ago`;
-  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m ago`;
+  return runAgeWords(Math.max(0, Math.round((Date.now() - t) / 1000)), t);
 }
 
-// ageWords is the compact age ladder (CDT-763-C4): 8s, 42m, 1h 05m, with the
-// minutes zero-padded. fmtAgeShort and the bar's uptime read it, so the row's
-// HB cell and the bar's chiefd uptime word the same duration.
+// ageWords is the chiefd-uptime duration (CDT-763-C4): "8s", "42m", "1h 05m",
+// minutes zero-padded. The bar's uptime word is the one age the ladder does
+// not word (the CDT-789 AC2 boundary): it is a running duration of the service,
+// not the age of a run, so it keeps the compound form.
 function ageWords(seconds) {
   if (seconds < 60) return `${seconds}s`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
@@ -324,17 +349,13 @@ function ageWords(seconds) {
     `${String(Math.floor((seconds % 3600) / 60)).padStart(2, "0")}m`;
 }
 
-// fmtAgeShort is the row cell's compact age (CDT-763-C4): the artboard's
-// form — 8s, 42m, 1h 05m — with the minutes zero-padded. A run with no time
-// prints nothing: the fact lines hide an absent fact (the D3 amendment, T5.2;
-// CDT-763-F2 QA F4 retires the em-dash ruling D3 left behind), and the
-// artboards draw the empty cell (runs.html:17). The fact cards keep the
-// precise fmtAge reading.
+// fmtAgeShort is the row cell's age — the same ladder reading fmtAge prints,
+// under the name the row, chip, card, and fact builders call. A run with no
+// time prints nothing: the fact lines hide an absent fact (the D3 amendment,
+// T5.2; CDT-763-F2 QA F4 retires the em-dash ruling D3 left behind), and the
+// artboards draw the empty cell (runs.html:17).
 function fmtAgeShort(ts) {
-  if (!ts) return "";
-  const t = Date.parse(ts);
-  if (Number.isNaN(t)) return ts;
-  return ageWords(Math.max(0, Math.round((Date.now() - t) / 1000)));
+  return fmtAge(ts);
 }
 
 // CONSOLE_BEAT_NONE is the Console's own absence glyph for a beat-less row
@@ -395,7 +416,7 @@ const HALT_READINGS = {
   lease_lost: "Halted · the node lost its lease",
   reconcile_failed: "Halted · the Chief could not read its state",
   budget_exhausted: "Halted · the run budget ran out",
-  handshake_failed: "Halted · the session never opened",
+  handshake_failed: "Could not start · the session never opened",
   premise_undelivered: "Halted · the premise never reached the session",
   workflow_halt: "Halted · the workflow asks for a decision",
   operator_halt: "Stopped · by you",
@@ -466,15 +487,54 @@ function haltReading(r) {
   return HALT_READINGS[r.halt.reason] || HALT_FALLBACK_READING;
 }
 
-// STATE_FORMS is the one state-word table (CDT-763-C4 ruling D1): the word
-// each screen prints for a run, keyed by the run's state key. The forms are
+// HALT_STATE_KEYS is the halt half of the one state table (CDT-789 AC3): the
+// state key each named halt words. A workflow halt is the run asking a
+// question, so it words "Needs a decision" and wears the orange needs mark.
+// "Stalled" names only a run with no session progress — the stall's own halt,
+// the watchdog's stalled flag, or the progress reading's no_progress flag (the
+// isStalled fold, which runs first) — and "Stopped" names only the halt the
+// operator chose (the isStoppedByYou fold, which runs first). A handshake
+// failure never reached a session, so it words "Could not start".
+// HALT_STATE_FALLBACK words every other halt the same way: a lease lost, a
+// state the Chief could not read, a spent budget, and an undelivered premise
+// all stand in HALT_READINGS' own words as a run that needs its operator.
+const HALT_STATE_KEYS = {
+  workflow_halt: "needs",
+  stalled: "stalled",
+  operator_halt: "stopped",
+  handshake_failed: "no_start",
+};
+const HALT_STATE_FALLBACK = "needs";
+
+// HALT_KEYS is the closed set of state keys that word a halt asking its
+// operator — the readings the kanban fold, the retry count, and the decision
+// prose treat as one family. The operator's own stop is not in it: it asks for
+// nothing (CDT-788 AC4), and a quiet session is the stall's own reading.
+const HALT_KEYS = ["halted", "needs", "no_start"];
+
+function isHaltKey(key) {
+  return HALT_KEYS.includes(key);
+}
+
+// haltStateKey is a named halt's state key: the table's reading for the halt
+// report's reason, and the fallback for a reason the table does not name. A
+// halt with no report at all reads the fallback too — the run asks its operator
+// either way, and the row never prints the reason code.
+function haltStateKey(r) {
+  const reason = (r && r.halt && r.halt.reason) || "";
+  return HALT_STATE_KEYS[reason] || HALT_STATE_FALLBACK;
+}
+
+// STATE_FORMS is the one state-word table (CDT-763-C4 ruling D1, superseded
+// here by SPEC-045 ### CDT-789 AC3 wherever the two conflict): the word each
+// screen prints for a run, keyed by the run's state key. The forms are
 // named for the screens: "triage" (Triage.html:26-58 kind word), "pill"
 // (Main.html:51-97 status pill), "header" (RunDetail.html:29 badge),
 // "console" (console.html:14-20 STATE column), "kanban" (Kanban.html:52-64
 // state line), "bar" (Timeline.html:46-76 bar label), and "chat"
 // (ChatFirst.html:47-68 aside word — Running, Stalled, Queued, Stopped,
 // Shipped; CDT-763-C9 ruling I5, completed→Shipped on the bar's precedent).
-// CDT-763-F2 QA F7 re-pins the halt entries to the chief-linear state words
+// CDT-763-F2 QA F7 re-pins the entries to the chief-linear state words
 // (runs.html, needs.html, console.html, timeline.html, phone.html, detail.html
 // — Stalled, Stopped, Queued, Running, Shipped): the system prints no
 // "Halted" word and no journal code in a state cell, so the canvas colon
@@ -482,10 +542,11 @@ function haltReading(r) {
 // The console form is the State column's cell (console.html:14-20), so it
 // wears those words as the artboard spells them. The pill form keeps the
 // lower-case board word (palette.html draws both cases).
-// The halted entry is the stalled reading: the parked
-// workflow halt wears these words too, so the raw workflow halt code
-// prints nowhere on the page (ruling D1; haltReading
-// keeps the long card sentence for the panes that print a sentence).
+// CDT-789 AC3 retires ruling D1's halted-equals-"Stalled" entry: a run is never
+// stalled for parking at a gate. The halted entry is the needs reading it
+// retires into, kept as the alias the fold's fallback words, so no screen
+// composes a state on its own. haltReading keeps the long card sentence for the
+// panes that print a sentence.
 const STATE_FORMS = {
   running: { triage: "Running", pill: "running", header: "Running",
     console: "Running", kanban: "Running", bar: "running", chat: "Running" },
@@ -500,9 +561,18 @@ const STATE_FORMS = {
     chat: "Shipped" },
   failed: { triage: "Failed", pill: "failed", header: "Failed",
     console: "Failed", kanban: "Failed", bar: "failed", chat: "Failed" },
-  halted: { triage: "Stalled", pill: "stalled",
-    header: "Stalled", console: "Stalled",
-    kanban: "Stalled", bar: "stalled", chat: "Stalled" },
+  needs: { triage: "Needs a decision", pill: "needs a decision",
+    header: "Needs a decision", console: "Needs a decision",
+    kanban: "Needs a decision", bar: "needs a decision",
+    chat: "Needs a decision" },
+  no_start: { triage: "Could not start", pill: "could not start",
+    header: "Could not start", console: "Could not start",
+    kanban: "Could not start", bar: "could not start",
+    chat: "Could not start" },
+  halted: { triage: "Needs a decision", pill: "needs a decision",
+    header: "Needs a decision", console: "Needs a decision",
+    kanban: "Needs a decision", bar: "needs a decision",
+    chat: "Needs a decision" },
   stopped: { triage: "Stopped", pill: "stopped",
     header: "Stopped", console: "Stopped",
     kanban: "Stopped", bar: "stopped", chat: "Stopped" },
@@ -519,12 +589,17 @@ function chatStateWord(r) {
   return stateForm(r, "chat");
 }
 
-// STATE_ICON is the system's five status icons (CDT-763-F2 ruling point 3;
+// STATE_ICON is the system's status icons (CDT-763-F2 ruling point 3;
 // T17 — the chief-linear _icons.sh sources, verbatim): the queued dashed
 // circle, the running half circle, the stalled orange !, the stopped red x,
 // and the done filled check. The icons are the ONLY coloured elements in the
 // system — their fills and strokes read the state tokens (--q/--run/--stall/
 // --stop/--done), and the state text next to them stays grey.
+// CDT-789 AC3 adds the two marks the chief-linear source does not carry, in the
+// same icon language at the same 14×14 geometry, one state colour each: the
+// orange needs mark (a filled --stall circle with a white question, the run
+// asking its operator) and the could-not-start mark (a filled --stop circle
+// with a white power glyph, a session that never opened).
 const STATE_ICON = {
   queued:
     '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--q)" stroke-width="1.5" stroke-dasharray="2.2 2"/></svg>',
@@ -532,6 +607,10 @@ const STATE_ICON = {
     '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--run)" stroke-width="1.5"/><path d="M7 3.5a3.5 3.5 0 010 7z" fill="var(--run)"/></svg>',
   stalled:
     '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stall)"/><path d="M7 3.8v3.7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="9.9" r=".95" fill="#fff"/></svg>',
+  needs:
+    '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stall)"/><path d="M5.5 5.4A1.55 1.55 0 117.4 7.6c-.55.35-.9.75-.9 1.45" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/><circle cx="6.5" cy="10.6" r=".95" fill="#fff"/></svg>',
+  no_start:
+    '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stop)"/><path d="M7 3.4v3.3" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/><path d="M4.9 5.2a3.1 3.1 0 104.2 0" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>',
   stopped:
     '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stop)"/><path d="M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>',
   done:
@@ -539,17 +618,17 @@ const STATE_ICON = {
 };
 
 // stateIconKey folds a run row onto the icon key: the run's own state key,
-// with the halt split the way the STATE column splits it — a stalled halt
-// wears the stall icon, every other halt (operator stop, failed) wears the
-// stop icon. The icon map is a closed set of five; a state the fold does not
-// name falls closed to queued (the G2 fail-closed pattern).
+// split the way the STATE column splits it (CDT-789 AC3) — a run with no
+// session progress wears the stall icon, the run that asks a decision wears the
+// orange needs mark, the session that never opened wears the power mark, and
+// every run the operator stopped (and every failure) wears the stop icon. The
+// fold fails closed to queued (the G2 fail-closed pattern).
 function stateIconKey(r) {
   const k = runStateKey(r);
   if (k === "completed") return "done";
   if (k === "stalled") return "stalled";
-  if (k === "halted") {
-    return r.halt && r.halt.reason === "stalled" ? "stalled" : "stopped";
-  }
+  if (k === "needs" || k === "halted") return "needs";
+  if (k === "no_start") return "no_start";
   if (k === "stopped" || k === "failed") return "stopped";
   if (k === "running" || k === "claimed") return "running";
   return "queued";
@@ -647,7 +726,8 @@ function runStateKey(r) {
   if (isStoppedByYou(r)) return "stopped";
   if (isStalled(r)) return "stalled";
   if (r.slot === "waiting") return "waiting";
-  return stateKey(r.state);
+  const key = stateKey(r.state);
+  return key === "halted" ? haltStateKey(r) : key;
 }
 
 // SPAWN_SLOT_WAITING is the spawn-slot meta reading (CDT-763-F2 ruling
@@ -709,11 +789,15 @@ let progressTS = new Map();
 // fold (CDT-697 AC5) and of the Why-it-halted reading.
 let checksById = new Map();
 
-// The inbox order (CDT-698-C2 AC1): the runs that wait on a decision lead,
+// The inbox order (CDT-763-C2 AC1): the runs that wait on a decision lead,
 // the runs the operator stopped follow as plain rows, the live and finished
 // ones fall below them. The spawn-slot wait (CDT-721-C5) sits below the
 // rows you stopped and above the live ones: it waits on time, not you.
-const STATE_ORDER = ["halted", "stalled", "failed", "stopped", "waiting", "running",
+// CDT-789 AC3 names the halt keys the fold now answers: needs (the run that
+// asks), no_start (the session that never opened), and the halted alias the
+// fallback words.
+const STATE_ORDER = ["needs", "halted", "no_start", "stalled", "failed",
+  "stopped", "waiting", "running",
   "claimed", "new", "completed"];
 
 // stateRank is the board's one urgency rank: the position in STATE_ORDER, and
@@ -919,24 +1003,35 @@ const ROW_TITLE_CHARS = 80;
 
 // runKey is the run's id slot on every list, card, header, palette, and phone
 // surface (CDT-763-F3 ruling L1/T1, driver item G1): the ticket the row
-// carries, and "probe" for a run the journal gives no ticket — the word the
-// chief-linear artboards print in the key cell (runs.html:9, timeline.html).
-// The slug reaches the page in exactly two labeled places: the run detail's
-// "Run id" prop and the Console's run column.
+// carries, and for a run the journal gives no ticket a word — "probe" for the
+// setup probe's run, the run whose start record names the native runner with
+// no host CLI, and "ad hoc" for every other ticket-less run, a new-work
+// route's run (CDT-789 AC5). The words are the chief-linear artboards' own
+// (runs.html:9, timeline.html). The slug reaches the page in exactly two
+// labeled places: the run detail's "Run id" prop and the Console's run column.
 const PROBE_KEY = "probe";
+const AD_HOC_KEY = "ad hoc";
+const NATIVE_HOST = "native";
 
 function runKey(r) {
-  return r.ticket || PROBE_KEY;
+  if (r.ticket) return r.ticket;
+  return r.host === NATIVE_HOST ? PROBE_KEY : AD_HOC_KEY;
 }
 
 // runSubject is the row's subject: the first line of the journaled title (the
-// store H1, CDT-763-C3) over the premise, verbatim, bounded to the row. It
-// leaves only where the whole string is the key, case-folded (ruling T1's
-// dedup) — a subject that starts with the key stays, so "CDT-600 dogfood"
-// reads as the artboard draws it.
+// store H1, CDT-763-C3) verbatim, bounded to the row. It leaves only where the
+// whole string is the key, case-folded (ruling T1's dedup) — a subject that
+// starts with the key stays, so "CDT-600 dogfood" reads as the artboard draws
+// it.
+//
+// CDT-789 AC1 kills the premise fallback: a ticket route's premise is its
+// composed command, so the retired `r.title || r.premise` chain made every live
+// row print "/orchestrate CDT-714 --autopilot=patch" as its title. A run whose
+// title never resolves prints no subject, and the row reads the key alone. The
+// premise keeps its own labeled home — the detail pane's premise field.
 function runSubject(r) {
   const key = runKey(r);
-  const s = clip(firstLine(r.title || r.premise), ROW_TITLE_CHARS);
+  const s = clip(firstLine(r.title), ROW_TITLE_CHARS);
   return s && s.toLowerCase() === key.toLowerCase() ? "" : s;
 }
 
@@ -1169,7 +1264,7 @@ function workflowHaltQuestion(card) {
 function decisionQuestion(r) {
   const k = runStateKey(r);
   if (k === "stalled") return "The session went quiet. Resume it, retry it, or stop it?";
-  if (k === "halted") {
+  if (isHaltKey(k)) {
     const card = r.halt && r.halt.reason === WORKFLOW_HALT
       ? workflowHaltCard(r) : null;
     if (card) return workflowHaltQuestion(card);
@@ -1280,8 +1375,10 @@ function renderDecisionActs(r) {
 
 // haltWhy words the halt for the "Why it halted" block: the plain-language
 // reading, with the label the row already carries trimmed off its front.
+// CDT-789 AC3 adds the labels the one state table words (Stalled, Could not
+// start, Needs a decision) to the set the row can carry.
 function haltWhy(r) {
-  return haltReading(r).replace(/^(Halted|Stopped) · /, "");
+  return haltReading(r).replace(/^(Halted|Stopped|Stalled|Could not start|Needs a decision) · /, "");
 }
 
 // decisionWhy words the "Why it halted" block in ONE plain sentence, built
@@ -1292,7 +1389,7 @@ function haltWhy(r) {
 // readable in the run's journal.
 function decisionWhy(r) {
   const k = runStateKey(r);
-  if (k === "halted" && r.halt) {
+  if (isHaltKey(k) && r.halt) {
     if (r.halt.retry_budget > 0) {
       return `${haltWhy(r)} (${r.halt.retry_remaining} of ${r.halt.retry_budget} retries left).`;
     }
@@ -1557,7 +1654,7 @@ function dayLine(now) {
 // pane's reading. No reason code reaches the page (the C2 rule).
 function summaryWhy(r) {
   const k = runStateKey(r);
-  if (k === "halted" || k === "stalled") return haltWhy(r);
+  if (isHaltKey(k) || k === "stalled") return haltWhy(r);
   if (k === "failed") return "The run failed. A fresh attempt starts from the ticket.";
   return decisionWhy(r);
 }
@@ -1948,7 +2045,8 @@ const RUNS_GROUPS = [
 // group's own state reading ranks the rows — in Needs you the stalled run
 // leads the stopped one, in Done the shipped lead the failed — and the run id
 // breaks ties.
-const RUNS_ROW_ORDER = ["halted", "stalled", "stopped", "running", "claimed",
+const RUNS_ROW_ORDER = ["needs", "halted", "no_start", "stalled", "stopped",
+  "running", "claimed",
   "new", "waiting", "queued", "completed", "failed"];
 
 function boardOrder(list) {
@@ -2019,7 +2117,7 @@ function runsMeta(r) {
   if (r.phase) return r.phase;
   if (k === "stopped") return "Stopped by you";
   const word = stateForm(r, "triage");
-  if ((k === "halted" || k === "stalled") && r.halt && r.halt.retry_budget > 0) {
+  if ((isHaltKey(k) || k === "stalled") && r.halt && r.halt.retry_budget > 0) {
     return `${word}, ${retryLeftReading(r)}`;
   }
   return word;
@@ -2046,7 +2144,9 @@ function boardRow(r) {
   const title = el("span", "board-title", boardTitle(r));
   // The cell clips to one line (style.css .board-title); the full subject
   // rides the cell's title so the clipped tail is readable (CDT-763-C5).
-  title.title = clip(firstLine(r.title || r.premise), 240);
+  // The title is the journaled H1 alone — the command premise renders as no
+  // title anywhere (CDT-789 AC1).
+  title.title = clip(firstLine(r.title), 240);
   row.appendChild(title);
   // The status cell (runs.html:8 .m, between the title and the chip).
   row.appendChild(el("span", "board-state", runsMeta(r)));
@@ -2252,8 +2352,8 @@ function hideBoardRefusal() {
 // Done — with the states the four columns group opened out into the shipped
 // state model (kanban.html's column order: Needs you, Running, Queued, Done).
 // It orders the columns; KANBAN_COLUMNS chooses which are open.
-const KANBAN_ORDER = ["halted", "failed", "running", "stalled",
-  "new", "claimed", "waiting", "completed", "stopped"];
+const KANBAN_ORDER = ["halted", "needs", "no_start", "failed", "running",
+  "stalled", "new", "claimed", "waiting", "completed", "stopped"];
 
 // KANBAN_COLUMNS is the artboard's default board (kanban.html): the four
 // columns the R2 ruling shows every viewer, in KANBAN_ORDER's order.
@@ -2262,13 +2362,16 @@ const KANBAN_COLUMNS = ["halted", "running", "new", "completed"];
 // KANBAN_FOLD folds the states into the four columns the artboard draws:
 // claimed and waiting go to Queued, stalled goes to Running, failed goes to
 // Needs you, and a run the operator stopped goes to Needs you — T5.6 (the
-// driver's item R4), which replaces R2's stopped→Done. A state the table does
-// not name goes to Needs you too, so a state the journal invents keeps its run
-// on the board where the operator will see it.
+// driver's item R4), which replaces R2's stopped→Done. The two CDT-789 AC3
+// readings (the run that asks a decision, the session that never opened) are
+// halts that ask their operator, so they fold to Needs you with the rest of
+// them. A state the table does not name goes to Needs you too, so a state the
+// journal invents keeps its run on the board where the operator will see it.
 const KANBAN_FOLD = {
   new: "new", claimed: "new", waiting: "new",
   running: "running", stalled: "running",
-  halted: "halted", failed: "halted",
+  halted: "halted", needs: "halted", no_start: "halted",
+  failed: "halted",
   stopped: "halted", completed: "completed",
 };
 const KANBAN_FOLD_FALLBACK = "halted";
@@ -2286,6 +2389,7 @@ const KANBAN_WORDS = {
   new: "Queued", claimed: "Claimed", waiting: "Waiting", running: "Running",
   stalled: "Stalled", halted: "Needs you", failed: "Failed",
   stopped: "Stopped", completed: "Done",
+  needs: "Needs a decision", no_start: "Could not start",
 };
 
 // KANBAN_EMPTY words a column with no cards, so an empty column reads as a
@@ -2297,6 +2401,8 @@ const KANBAN_EMPTY = {
   running: "No session is live.",
   stalled: "No session has gone quiet.",
   halted: "Nothing needs a decision from you.",
+  needs: "No run asks for your decision.",
+  no_start: "No session failed to open.",
   failed: "No run has failed.",
   stopped: "You have stopped no run.",
   completed: "No run has finished.",
@@ -2319,7 +2425,7 @@ function kanbanColumnFor(r, toggles) {
   // ticket's shipped attempt resolved, the one that archived — is Done-side
   // history, so it rides the Done column. The needs-you column takes the halts
   // the served reading says still need you.
-  if (key === "halted" && r.needs_operator !== true) return "completed";
+  if (isHaltKey(key) && r.needs_operator !== true) return "completed";
   return kanbanFoldOf(key);
 }
 
@@ -4552,20 +4658,28 @@ function paletteRun() {
   return null;
 }
 
+// ticketGroupKey is the palette's freshest-attempt group key (CDT-789 AC5):
+// the ticket the journal carries, and the run id alone where it carries none.
+// "probe" and "ad hoc" word a kind of run, not one run, so the key cell's word
+// cannot group a ticket's attempts.
+function ticketGroupKey(r) {
+  return r.ticket || r.run_id;
+}
+
 // paletteTickets is the "Run a ticket" group: one entry per ticket the
 // journal serves — the freshest attempt's facts — and the run with no
 // ticket rides its own run id.
 function paletteTickets(rows) {
   const latest = new Map();
   for (const r of rows) {
-    const key = runKey(r);
+    const key = ticketGroupKey(r);
     const cur = latest.get(key);
     if (!cur || (r.attempt || 1) > (cur.attempt || 1)) latest.set(key, r);
   }
   // The artboard's ticket row (palette.html): the 58 px id cell carries the
   // key and the flexible cell the subject (CDT-763-F3 ruling T1).
   return boardRows(rows)
-    .filter((r) => latest.get(runKey(r)) === r)
+    .filter((r) => latest.get(ticketGroupKey(r)) === r)
     .map((r) => ({ kind: "ticket", ticket: runKey(r),
       label: boardTitle(r), hint: boardStateText(r),
       state: stateIconKey(r) }));
@@ -4785,10 +4899,13 @@ async function loadVersion() {
     // word. A chief that serves none leaves the bar on its honest fallback.
     chiefdStartedMs = Number.isFinite(v.started_unix_ms) ? v.started_unix_ms : 0;
     chiefdHostname = typeof v.hostname === "string" ? v.hostname : "";
-    // CDT-763-C5 (ruling E4): the rail's brand row carries the board's short
-    // form of the same served identity — "v" plus the version. The footer
-    // line above stays as shipped.
-    $("brand-version").textContent = v.version ? `v${v.version}` : "";
+    // CDT-763-C5 (ruling E4), widened by CDT-789 AC4: the rail's brand row
+    // carries the pair the endpoint serves — the plugin's version (the plugin
+    // updates under a live process, so its version is the read's, never a
+    // stamp) and chiefd's own stamp. An unserved half renders nothing: the
+    // rail shows no version the API did not serve.
+    const plugin = v.plugin_version ? `plugin v${v.plugin_version} · ` : "";
+    $("brand-version").textContent = v.version ? `${plugin}chiefd v${v.version}` : "";
   } catch (err) {
     $("build-version").textContent = "";
     $("brand-version").textContent = "";

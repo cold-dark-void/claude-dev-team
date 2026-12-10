@@ -368,3 +368,6 @@ func bash(ctx context.Context, args []string) (string, error) {
 
 // jsonUnmarshal is the package's one decode helper.
 func jsonUnmarshal(raw []byte, v any) error { return json.Unmarshal(raw, v) }
+
+// jsonMarshal is the package's one encode helper.
+func jsonMarshal(v any) ([]byte, error) { return json.Marshal(v) }

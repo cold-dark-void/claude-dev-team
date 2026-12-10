@@ -1,0 +1,276 @@
+{"seq":1,"ts":"2026-11-19T23:53:00Z","run_id":"cdt-789-synthetic-probe","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":2,"ts":"2026-11-19T23:53:01Z","run_id":"cdt-789-synthetic-probe","kind":"run_started","payload":{"stall_limit_s":108},"key":null}
+{"seq":3,"ts":"2026-11-19T23:53:01Z","run_id":"cdt-789-synthetic-probe","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-probe#1"}
+{"seq":4,"ts":"2026-11-19T23:53:02Z","run_id":"cdt-789-synthetic-probe","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900001},"intent_seq":3},"key":null}
+{"seq":5,"ts":"2026-11-19T23:53:03Z","run_id":"cdt-789-synthetic-probe","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":6,"ts":"2026-11-19T23:53:05Z","run_id":"cdt-789-synthetic-probe","kind":"run_completed","payload":{"result":{"exit_code":0}},"key":null}
+{"seq":7,"ts":"2026-11-24T15:40:00Z","run_id":"cdt-789-synthetic-a","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-a","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":8,"ts":"2026-11-24T15:40:01Z","run_id":"cdt-789-synthetic-a","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":9,"ts":"2026-11-24T15:40:01Z","run_id":"cdt-789-synthetic-a","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-a#1"}
+{"seq":10,"ts":"2026-11-24T15:40:02Z","run_id":"cdt-789-synthetic-a","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900002},"intent_seq":9},"key":null}
+{"seq":11,"ts":"2026-11-24T15:40:03Z","run_id":"cdt-789-synthetic-a","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":12,"ts":"2026-11-24T15:40:05Z","run_id":"cdt-789-synthetic-a","kind":"side_effect","payload":{"effect":"agent.steer","intent":{"message":"synthetic steer for cdt-789-synthetic-a"}},"key":"agent:steer:cdt-789-synthetic-a#1"}
+{"seq":13,"ts":"2026-11-24T15:40:05Z","run_id":"cdt-789-synthetic-a","kind":"side_effect","payload":{"effect":"agent.steer","outcome":{"delivered":true},"intent_seq":12},"key":null}
+{"seq":14,"ts":"2026-11-24T15:40:10Z","run_id":"cdt-789-synthetic-a","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":15,"ts":"2026-11-24T15:40:20Z","run_id":"cdt-789-synthetic-a","kind":"side_effect","payload":{"effect":"agent.stop","intent":{"grace_s":10,"pid":900002}},"key":"agent:stop:cdt-789-synthetic-a#1"}
+{"seq":16,"ts":"2026-11-24T15:40:20Z","run_id":"cdt-789-synthetic-a","kind":"side_effect","payload":{"effect":"agent.stop","outcome":{"stopped":true},"intent_seq":15},"key":null}
+{"seq":17,"ts":"2026-11-24T15:40:21Z","run_id":"cdt-789-synthetic-a","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900002)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":18,"ts":"2026-11-25T09:10:00Z","run_id":"cdt-789-synthetic-a-r2","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-a","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":19,"ts":"2026-11-25T09:10:01Z","run_id":"cdt-789-synthetic-a-r2","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":20,"ts":"2026-11-25T09:10:01Z","run_id":"cdt-789-synthetic-a-r2","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-a-r2#1"}
+{"seq":21,"ts":"2026-11-25T09:10:02Z","run_id":"cdt-789-synthetic-a-r2","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900003},"intent_seq":20},"key":null}
+{"seq":22,"ts":"2026-11-25T09:10:03Z","run_id":"cdt-789-synthetic-a-r2","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":23,"ts":"2026-11-25T09:10:10Z","run_id":"cdt-789-synthetic-a-r2","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":24,"ts":"2026-11-25T09:10:20Z","run_id":"cdt-789-synthetic-a-r2","kind":"run_completed","payload":{"result":{"exit_code":0}},"key":null}
+{"seq":25,"ts":"2026-11-27T07:20:00Z","run_id":"cdt-789-synthetic-b","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-b","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":26,"ts":"2026-11-27T07:20:01Z","run_id":"cdt-789-synthetic-b","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":27,"ts":"2026-11-27T07:20:01Z","run_id":"cdt-789-synthetic-b","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-b#1"}
+{"seq":28,"ts":"2026-11-27T07:20:02Z","run_id":"cdt-789-synthetic-b","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900004},"intent_seq":27},"key":null}
+{"seq":29,"ts":"2026-11-27T07:20:03Z","run_id":"cdt-789-synthetic-b","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":30,"ts":"2026-11-27T07:20:10Z","run_id":"cdt-789-synthetic-b","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":31,"ts":"2026-11-27T07:20:21Z","run_id":"cdt-789-synthetic-b","kind":"run_halted","payload":{"reason":"workflow_halt","detail":"synthetic: the run parked on its decision-card","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":32,"ts":"2026-11-27T10:05:00Z","run_id":"cdt-789-synthetic-b-r2","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-b","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":33,"ts":"2026-11-27T10:05:01Z","run_id":"cdt-789-synthetic-b-r2","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":34,"ts":"2026-11-27T10:05:01Z","run_id":"cdt-789-synthetic-b-r2","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-b-r2#1"}
+{"seq":35,"ts":"2026-11-27T10:05:02Z","run_id":"cdt-789-synthetic-b-r2","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900005},"intent_seq":34},"key":null}
+{"seq":36,"ts":"2026-11-27T10:05:03Z","run_id":"cdt-789-synthetic-b-r2","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":37,"ts":"2026-11-27T10:05:05Z","run_id":"cdt-789-synthetic-b-r2","kind":"side_effect","payload":{"effect":"agent.steer","intent":{"message":"synthetic steer for cdt-789-synthetic-b-r2"}},"key":"agent:steer:cdt-789-synthetic-b-r2#1"}
+{"seq":38,"ts":"2026-11-27T10:05:05Z","run_id":"cdt-789-synthetic-b-r2","kind":"side_effect","payload":{"effect":"agent.steer","outcome":{"delivered":true},"intent_seq":37},"key":null}
+{"seq":39,"ts":"2026-11-27T10:05:10Z","run_id":"cdt-789-synthetic-b-r2","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":40,"ts":"2026-11-27T10:05:20Z","run_id":"cdt-789-synthetic-b-r2","kind":"side_effect","payload":{"effect":"agent.stop","intent":{"grace_s":10,"pid":900005}},"key":"agent:stop:cdt-789-synthetic-b-r2#1"}
+{"seq":41,"ts":"2026-11-27T10:05:20Z","run_id":"cdt-789-synthetic-b-r2","kind":"side_effect","payload":{"effect":"agent.stop","outcome":{"stopped":true},"intent_seq":40},"key":null}
+{"seq":42,"ts":"2026-11-27T10:05:21Z","run_id":"cdt-789-synthetic-b-r2","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900005)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":43,"ts":"2026-11-29T08:15:00Z","run_id":"cdt-789-synthetic-c","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-c","workflow":"epic","model":"tier-default"},"key":null}
+{"seq":44,"ts":"2026-11-29T08:15:01Z","run_id":"cdt-789-synthetic-c","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":45,"ts":"2026-11-29T08:15:01Z","run_id":"cdt-789-synthetic-c","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-c#1"}
+{"seq":46,"ts":"2026-11-29T08:15:02Z","run_id":"cdt-789-synthetic-c","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900006},"intent_seq":45},"key":null}
+{"seq":47,"ts":"2026-11-29T08:15:03Z","run_id":"cdt-789-synthetic-c","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":48,"ts":"2026-11-29T08:15:10Z","run_id":"cdt-789-synthetic-c","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":49,"ts":"2026-11-29T08:15:21Z","run_id":"cdt-789-synthetic-c","kind":"run_halted","payload":{"reason":"workflow_halt","detail":"synthetic: the run parked on its decision-card","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":50,"ts":"2026-11-29T09:30:00Z","run_id":"cdt-789-synthetic-c-r2","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-c","workflow":"epic","model":"tier-default"},"key":null}
+{"seq":51,"ts":"2026-11-29T09:30:01Z","run_id":"cdt-789-synthetic-c-r2","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":52,"ts":"2026-11-29T09:30:01Z","run_id":"cdt-789-synthetic-c-r2","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-c-r2#1"}
+{"seq":53,"ts":"2026-11-29T09:30:02Z","run_id":"cdt-789-synthetic-c-r2","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900007},"intent_seq":52},"key":null}
+{"seq":54,"ts":"2026-11-29T09:30:03Z","run_id":"cdt-789-synthetic-c-r2","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":55,"ts":"2026-11-29T09:30:05Z","run_id":"cdt-789-synthetic-c-r2","kind":"run_halted","payload":{"reason":"workflow_halt","detail":"synthetic: the run parked with no beat at all","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":56,"ts":"2026-11-30T11:00:00Z","run_id":"cdt-789-synthetic-c-r3","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-c","workflow":"epic","model":"tier-default"},"key":null}
+{"seq":57,"ts":"2026-11-30T11:00:01Z","run_id":"cdt-789-synthetic-c-r3","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":58,"ts":"2026-11-30T11:00:01Z","run_id":"cdt-789-synthetic-c-r3","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-c-r3#1"}
+{"seq":59,"ts":"2026-11-30T11:00:02Z","run_id":"cdt-789-synthetic-c-r3","kind":"lease_acquired","payload":{"owner":"synth-owner-b","token":2,"reason":"takeover"},"key":null}
+{"seq":60,"ts":"2026-11-30T11:00:03Z","run_id":"cdt-789-synthetic-c-r3","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900008},"intent_seq":58},"key":null}
+{"seq":61,"ts":"2026-11-30T11:00:04Z","run_id":"cdt-789-synthetic-c-r3","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":62,"ts":"2026-11-30T11:00:10Z","run_id":"cdt-789-synthetic-c-r3","kind":"heartbeat","payload":{"owner":"synth-owner-b","token":2},"key":null}
+{"seq":63,"ts":"2026-11-30T11:00:21Z","run_id":"cdt-789-synthetic-c-r3","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator after the takeover","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":64,"ts":"2026-12-01T09:00:00Z","run_id":"cdt-789-synthetic-d","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-d","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":65,"ts":"2026-12-01T09:00:01Z","run_id":"cdt-789-synthetic-d","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":66,"ts":"2026-12-01T09:00:01Z","run_id":"cdt-789-synthetic-d","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-d#1"}
+{"seq":67,"ts":"2026-12-01T09:00:02Z","run_id":"cdt-789-synthetic-d","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900009},"intent_seq":66},"key":null}
+{"seq":68,"ts":"2026-12-01T09:00:03Z","run_id":"cdt-789-synthetic-d","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":69,"ts":"2026-12-01T09:00:10Z","run_id":"cdt-789-synthetic-d","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":70,"ts":"2026-12-01T09:00:21Z","run_id":"cdt-789-synthetic-d","kind":"run_halted","payload":{"reason":"workflow_halt","detail":"synthetic: the run parked on its decision-card","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":71,"ts":"2026-12-02T09:00:00Z","run_id":"cdt-789-synthetic-d-r2","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-d","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":72,"ts":"2026-12-02T09:00:01Z","run_id":"cdt-789-synthetic-d-r2","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":73,"ts":"2026-12-02T09:00:01Z","run_id":"cdt-789-synthetic-d-r2","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-d-r2#1"}
+{"seq":74,"ts":"2026-12-02T09:00:02Z","run_id":"cdt-789-synthetic-d-r2","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900010},"intent_seq":73},"key":null}
+{"seq":75,"ts":"2026-12-02T09:00:03Z","run_id":"cdt-789-synthetic-d-r2","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":76,"ts":"2026-12-02T09:00:10Z","run_id":"cdt-789-synthetic-d-r2","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":77,"ts":"2026-12-02T09:00:21Z","run_id":"cdt-789-synthetic-d-r2","kind":"run_halted","payload":{"reason":"workflow_halt","detail":"synthetic: the run parked on its decision-card","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":78,"ts":"2026-12-03T09:00:00Z","run_id":"cdt-789-synthetic-d-r3","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-d","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":79,"ts":"2026-12-03T09:00:01Z","run_id":"cdt-789-synthetic-d-r3","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":80,"ts":"2026-12-03T09:00:01Z","run_id":"cdt-789-synthetic-d-r3","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-d-r3#1"}
+{"seq":81,"ts":"2026-12-03T09:00:02Z","run_id":"cdt-789-synthetic-d-r3","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900011},"intent_seq":80},"key":null}
+{"seq":82,"ts":"2026-12-03T09:00:03Z","run_id":"cdt-789-synthetic-d-r3","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":83,"ts":"2026-12-03T09:00:10Z","run_id":"cdt-789-synthetic-d-r3","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":84,"ts":"2026-12-03T09:00:21Z","run_id":"cdt-789-synthetic-d-r3","kind":"run_halted","payload":{"reason":"workflow_halt","detail":"synthetic: the run parked on its decision-card","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":85,"ts":"2026-12-04T09:00:00Z","run_id":"cdt-789-synthetic-d-r4","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-d","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":86,"ts":"2026-12-04T09:00:01Z","run_id":"cdt-789-synthetic-d-r4","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":87,"ts":"2026-12-04T09:00:01Z","run_id":"cdt-789-synthetic-d-r4","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-d-r4#1"}
+{"seq":88,"ts":"2026-12-04T09:00:02Z","run_id":"cdt-789-synthetic-d-r4","kind":"lease_acquired","payload":{"owner":"synth-owner-b","token":2,"reason":"takeover"},"key":null}
+{"seq":89,"ts":"2026-12-04T09:00:03Z","run_id":"cdt-789-synthetic-d-r4","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900012},"intent_seq":87},"key":null}
+{"seq":90,"ts":"2026-12-04T09:00:04Z","run_id":"cdt-789-synthetic-d-r4","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":91,"ts":"2026-12-04T09:00:10Z","run_id":"cdt-789-synthetic-d-r4","kind":"heartbeat","payload":{"owner":"synth-owner-b","token":2},"key":null}
+{"seq":92,"ts":"2026-12-04T09:00:21Z","run_id":"cdt-789-synthetic-d-r4","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator after the takeover","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":93,"ts":"2026-12-05T09:00:00Z","run_id":"cdt-789-synthetic-e","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-e","workflow":"debug","model":"tier-default"},"key":null}
+{"seq":94,"ts":"2026-12-05T09:00:01Z","run_id":"cdt-789-synthetic-e","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":95,"ts":"2026-12-05T09:00:01Z","run_id":"cdt-789-synthetic-e","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-e#1"}
+{"seq":96,"ts":"2026-12-05T09:00:02Z","run_id":"cdt-789-synthetic-e","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900013},"intent_seq":95},"key":null}
+{"seq":97,"ts":"2026-12-05T09:00:03Z","run_id":"cdt-789-synthetic-e","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":98,"ts":"2026-12-05T09:00:04Z","run_id":"cdt-789-synthetic-e","kind":"side_effect","payload":{"effect":"agent.handshake","intent":{"attempt":1,"session_id":""}},"key":"agent:handshake:cdt-789-synthetic-e#1"}
+{"seq":99,"ts":"2026-12-05T09:00:04Z","run_id":"cdt-789-synthetic-e","kind":"side_effect","payload":{"effect":"agent.handshake","outcome":{"attempt":1,"error":"synthetic: the fake host opened no session"},"intent_seq":98},"key":null}
+{"seq":100,"ts":"2026-12-05T09:00:06Z","run_id":"cdt-789-synthetic-e","kind":"lease_acquired","payload":{"owner":"synth-owner-b","token":2,"reason":"takeover"},"key":null}
+{"seq":101,"ts":"2026-12-05T09:00:08Z","run_id":"cdt-789-synthetic-e","kind":"stint_started","payload":{"stint":2,"label":"attempt 2"},"key":null}
+{"seq":102,"ts":"2026-12-05T09:00:10Z","run_id":"cdt-789-synthetic-e","kind":"heartbeat","payload":{"owner":"synth-owner-b","token":2},"key":null}
+{"seq":103,"ts":"2026-12-05T09:00:21Z","run_id":"cdt-789-synthetic-e","kind":"run_halted","payload":{"reason":"handshake_failed","detail":"synthetic: the host never opened the session","retry_budget":1,"retry_remaining":1},"key":null}
+{"seq":104,"ts":"2026-12-05T13:00:00Z","run_id":"cdt-789-synthetic-f","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-f","workflow":"debug","model":"tier-default"},"key":null}
+{"seq":105,"ts":"2026-12-05T13:00:01Z","run_id":"cdt-789-synthetic-f","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":106,"ts":"2026-12-05T13:00:01Z","run_id":"cdt-789-synthetic-f","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-f#1"}
+{"seq":107,"ts":"2026-12-05T13:00:02Z","run_id":"cdt-789-synthetic-f","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900014},"intent_seq":106},"key":null}
+{"seq":108,"ts":"2026-12-05T13:00:03Z","run_id":"cdt-789-synthetic-f","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":109,"ts":"2026-12-05T13:00:10Z","run_id":"cdt-789-synthetic-f","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":110,"ts":"2026-12-05T13:00:21Z","run_id":"cdt-789-synthetic-f","kind":"run_halted","payload":{"reason":"handshake_failed","detail":"synthetic: the host never opened the session","retry_budget":1,"retry_remaining":1},"key":null}
+{"seq":111,"ts":"2026-12-06T08:00:00Z","run_id":"cdt-789-synthetic-f-r2","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-f","workflow":"debug","model":"tier-default"},"key":null}
+{"seq":112,"ts":"2026-12-06T08:00:01Z","run_id":"cdt-789-synthetic-f-r2","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":113,"ts":"2026-12-06T08:00:01Z","run_id":"cdt-789-synthetic-f-r2","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-f-r2#1"}
+{"seq":114,"ts":"2026-12-06T08:00:02Z","run_id":"cdt-789-synthetic-f-r2","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900015},"intent_seq":113},"key":null}
+{"seq":115,"ts":"2026-12-06T08:00:03Z","run_id":"cdt-789-synthetic-f-r2","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":116,"ts":"2026-12-06T08:00:05Z","run_id":"cdt-789-synthetic-f-r2","kind":"run_halted","payload":{"reason":"workflow_halt","detail":"synthetic: the run parked on its decision-card","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":117,"ts":"2026-12-06T08:00:06Z","run_id":"cdt-789-synthetic-f-r2","kind":"run_resumed","payload":{"reason":"workflow_halt"},"key":null}
+{"seq":118,"ts":"2026-12-06T08:00:15Z","run_id":"cdt-789-synthetic-f-r2","kind":"run_halted","payload":{"reason":"workflow_halt","detail":"synthetic: the continuation parked again","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":119,"ts":"2026-12-06T08:00:16Z","run_id":"cdt-789-synthetic-f-r2","kind":"run_resumed","payload":{"reason":"workflow_halt"},"key":null}
+{"seq":120,"ts":"2026-12-06T08:00:18Z","run_id":"cdt-789-synthetic-f-r2","kind":"lease_acquired","payload":{"owner":"synth-owner-b","token":2,"reason":"takeover"},"key":null}
+{"seq":121,"ts":"2026-12-06T08:00:18Z","run_id":"cdt-789-synthetic-f-r2","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":2,"command":"true"}},"key":"agent:start:cdt-789-synthetic-f-r2#2"}
+{"seq":122,"ts":"2026-12-06T08:00:19Z","run_id":"cdt-789-synthetic-f-r2","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":2,"pid":900016},"intent_seq":121},"key":null}
+{"seq":123,"ts":"2026-12-06T08:00:20Z","run_id":"cdt-789-synthetic-f-r2","kind":"stint_started","payload":{"stint":2,"label":"attempt 2"},"key":null}
+{"seq":124,"ts":"2026-12-06T08:00:25Z","run_id":"cdt-789-synthetic-f-r2","kind":"heartbeat","payload":{"owner":"synth-owner-b","token":2},"key":null}
+{"seq":125,"ts":"2026-12-06T08:00:31Z","run_id":"cdt-789-synthetic-f-r2","kind":"run_halted","payload":{"reason":"handshake_failed","detail":"synthetic: the takeover opened no session","retry_budget":1,"retry_remaining":1},"key":null}
+{"seq":126,"ts":"2026-12-06T12:00:00Z","run_id":"cdt-789-synthetic-f-r3","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-f","workflow":"debug","model":"tier-default"},"key":null}
+{"seq":127,"ts":"2026-12-06T12:00:01Z","run_id":"cdt-789-synthetic-f-r3","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":128,"ts":"2026-12-06T12:00:01Z","run_id":"cdt-789-synthetic-f-r3","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-f-r3#1"}
+{"seq":129,"ts":"2026-12-06T12:00:02Z","run_id":"cdt-789-synthetic-f-r3","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900017},"intent_seq":128},"key":null}
+{"seq":130,"ts":"2026-12-06T12:00:03Z","run_id":"cdt-789-synthetic-f-r3","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":131,"ts":"2026-12-06T12:00:04Z","run_id":"cdt-789-synthetic-f-r3","kind":"side_effect","payload":{"effect":"agent.handshake","intent":{"attempt":1,"session_id":""}},"key":"agent:handshake:cdt-789-synthetic-f-r3#1"}
+{"seq":132,"ts":"2026-12-06T12:00:04Z","run_id":"cdt-789-synthetic-f-r3","kind":"side_effect","payload":{"effect":"agent.handshake","outcome":{"attempt":1,"error":"synthetic: the fake host opened no session"},"intent_seq":131},"key":null}
+{"seq":133,"ts":"2026-12-06T12:00:06Z","run_id":"cdt-789-synthetic-f-r3","kind":"lease_acquired","payload":{"owner":"synth-owner-b","token":2,"reason":"takeover"},"key":null}
+{"seq":134,"ts":"2026-12-06T12:00:08Z","run_id":"cdt-789-synthetic-f-r3","kind":"stint_started","payload":{"stint":2,"label":"attempt 2"},"key":null}
+{"seq":135,"ts":"2026-12-06T12:00:10Z","run_id":"cdt-789-synthetic-f-r3","kind":"heartbeat","payload":{"owner":"synth-owner-b","token":2},"key":null}
+{"seq":136,"ts":"2026-12-06T12:00:21Z","run_id":"cdt-789-synthetic-f-r3","kind":"run_halted","payload":{"reason":"handshake_failed","detail":"synthetic: the host never opened the session","retry_budget":1,"retry_remaining":1},"key":null}
+{"seq":137,"ts":"2026-12-07T08:00:00Z","run_id":"cdt-789-synthetic-f-r4","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-f","workflow":"debug","model":"tier-default"},"key":null}
+{"seq":138,"ts":"2026-12-07T08:00:01Z","run_id":"cdt-789-synthetic-f-r4","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":139,"ts":"2026-12-07T08:00:01Z","run_id":"cdt-789-synthetic-f-r4","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-f-r4#1"}
+{"seq":140,"ts":"2026-12-07T08:00:02Z","run_id":"cdt-789-synthetic-f-r4","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900018},"intent_seq":139},"key":null}
+{"seq":141,"ts":"2026-12-07T08:00:03Z","run_id":"cdt-789-synthetic-f-r4","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":142,"ts":"2026-12-07T08:00:10Z","run_id":"cdt-789-synthetic-f-r4","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":143,"ts":"2026-12-07T08:00:21Z","run_id":"cdt-789-synthetic-f-r4","kind":"run_halted","payload":{"reason":"handshake_failed","detail":"synthetic: the host never opened the session","retry_budget":1,"retry_remaining":1},"key":null}
+{"seq":144,"ts":"2026-12-07T10:00:00Z","run_id":"cdt-789-synthetic-f-r5","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-f","workflow":"debug","model":"tier-default"},"key":null}
+{"seq":145,"ts":"2026-12-07T10:00:01Z","run_id":"cdt-789-synthetic-f-r5","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":146,"ts":"2026-12-07T10:00:01Z","run_id":"cdt-789-synthetic-f-r5","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-f-r5#1"}
+{"seq":147,"ts":"2026-12-07T10:00:02Z","run_id":"cdt-789-synthetic-f-r5","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900019},"intent_seq":146},"key":null}
+{"seq":148,"ts":"2026-12-07T10:00:03Z","run_id":"cdt-789-synthetic-f-r5","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":149,"ts":"2026-12-07T10:00:04Z","run_id":"cdt-789-synthetic-f-r5","kind":"side_effect","payload":{"effect":"agent.handshake","intent":{"attempt":1,"session_id":""}},"key":"agent:handshake:cdt-789-synthetic-f-r5#1"}
+{"seq":150,"ts":"2026-12-07T10:00:04Z","run_id":"cdt-789-synthetic-f-r5","kind":"side_effect","payload":{"effect":"agent.handshake","outcome":{"attempt":1,"error":"synthetic: the fake host opened no session"},"intent_seq":149},"key":null}
+{"seq":151,"ts":"2026-12-07T10:00:06Z","run_id":"cdt-789-synthetic-f-r5","kind":"lease_acquired","payload":{"owner":"synth-owner-b","token":2,"reason":"takeover"},"key":null}
+{"seq":152,"ts":"2026-12-07T10:00:08Z","run_id":"cdt-789-synthetic-f-r5","kind":"stint_started","payload":{"stint":2,"label":"attempt 2"},"key":null}
+{"seq":153,"ts":"2026-12-07T10:00:10Z","run_id":"cdt-789-synthetic-f-r5","kind":"heartbeat","payload":{"owner":"synth-owner-b","token":2},"key":null}
+{"seq":154,"ts":"2026-12-07T10:00:21Z","run_id":"cdt-789-synthetic-f-r5","kind":"run_halted","payload":{"reason":"handshake_failed","detail":"synthetic: the host never opened the session","retry_budget":1,"retry_remaining":1},"key":null}
+{"seq":155,"ts":"2026-12-07T12:00:00Z","run_id":"cdt-789-synthetic-f-r6","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-f","workflow":"debug","model":"tier-default"},"key":null}
+{"seq":156,"ts":"2026-12-07T12:00:01Z","run_id":"cdt-789-synthetic-f-r6","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":157,"ts":"2026-12-07T12:00:01Z","run_id":"cdt-789-synthetic-f-r6","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-f-r6#1"}
+{"seq":158,"ts":"2026-12-07T12:00:02Z","run_id":"cdt-789-synthetic-f-r6","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900020},"intent_seq":157},"key":null}
+{"seq":159,"ts":"2026-12-07T12:00:03Z","run_id":"cdt-789-synthetic-f-r6","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":160,"ts":"2026-12-07T12:00:04Z","run_id":"cdt-789-synthetic-f-r6","kind":"side_effect","payload":{"effect":"agent.handshake","intent":{"attempt":1,"session_id":""}},"key":"agent:handshake:cdt-789-synthetic-f-r6#1"}
+{"seq":161,"ts":"2026-12-07T12:00:04Z","run_id":"cdt-789-synthetic-f-r6","kind":"side_effect","payload":{"effect":"agent.handshake","outcome":{"attempt":1,"error":"synthetic: the fake host opened no session"},"intent_seq":160},"key":null}
+{"seq":162,"ts":"2026-12-07T12:00:06Z","run_id":"cdt-789-synthetic-f-r6","kind":"lease_acquired","payload":{"owner":"synth-owner-b","token":2,"reason":"takeover"},"key":null}
+{"seq":163,"ts":"2026-12-07T12:00:08Z","run_id":"cdt-789-synthetic-f-r6","kind":"stint_started","payload":{"stint":2,"label":"attempt 2"},"key":null}
+{"seq":164,"ts":"2026-12-07T12:00:10Z","run_id":"cdt-789-synthetic-f-r6","kind":"heartbeat","payload":{"owner":"synth-owner-b","token":2},"key":null}
+{"seq":165,"ts":"2026-12-07T12:00:21Z","run_id":"cdt-789-synthetic-f-r6","kind":"run_halted","payload":{"reason":"handshake_failed","detail":"synthetic: the host never opened the session","retry_budget":1,"retry_remaining":1},"key":null}
+{"seq":166,"ts":"2026-11-28T14:00:00Z","run_id":"cdt-789-synthetic-g01","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g01","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":167,"ts":"2026-11-28T14:00:01Z","run_id":"cdt-789-synthetic-g01","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":168,"ts":"2026-11-28T14:00:01Z","run_id":"cdt-789-synthetic-g01","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g01#1"}
+{"seq":169,"ts":"2026-11-28T14:00:02Z","run_id":"cdt-789-synthetic-g01","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900021},"intent_seq":168},"key":null}
+{"seq":170,"ts":"2026-11-28T14:00:03Z","run_id":"cdt-789-synthetic-g01","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":171,"ts":"2026-11-28T14:00:10Z","run_id":"cdt-789-synthetic-g01","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":172,"ts":"2026-11-28T14:00:21Z","run_id":"cdt-789-synthetic-g01","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900021)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":173,"ts":"2026-11-30T16:00:00Z","run_id":"cdt-789-synthetic-g02","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g02","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":174,"ts":"2026-11-30T16:00:01Z","run_id":"cdt-789-synthetic-g02","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":175,"ts":"2026-11-30T16:00:01Z","run_id":"cdt-789-synthetic-g02","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g02#1"}
+{"seq":176,"ts":"2026-11-30T16:00:02Z","run_id":"cdt-789-synthetic-g02","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900022},"intent_seq":175},"key":null}
+{"seq":177,"ts":"2026-11-30T16:00:03Z","run_id":"cdt-789-synthetic-g02","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":178,"ts":"2026-11-30T16:00:10Z","run_id":"cdt-789-synthetic-g02","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":179,"ts":"2026-11-30T16:00:21Z","run_id":"cdt-789-synthetic-g02","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900022)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":180,"ts":"2026-12-01T18:00:00Z","run_id":"cdt-789-synthetic-g03","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g03","workflow":"kickoff","model":"tier-default"},"key":null}
+{"seq":181,"ts":"2026-12-01T18:00:01Z","run_id":"cdt-789-synthetic-g03","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":182,"ts":"2026-12-01T18:00:01Z","run_id":"cdt-789-synthetic-g03","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g03#1"}
+{"seq":183,"ts":"2026-12-01T18:00:02Z","run_id":"cdt-789-synthetic-g03","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900023},"intent_seq":182},"key":null}
+{"seq":184,"ts":"2026-12-01T18:00:03Z","run_id":"cdt-789-synthetic-g03","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":185,"ts":"2026-12-01T18:00:10Z","run_id":"cdt-789-synthetic-g03","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":186,"ts":"2026-12-01T18:00:21Z","run_id":"cdt-789-synthetic-g03","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900023)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":187,"ts":"2026-12-02T08:00:00Z","run_id":"cdt-789-synthetic-g04","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g04","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":188,"ts":"2026-12-02T08:00:01Z","run_id":"cdt-789-synthetic-g04","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":189,"ts":"2026-12-02T08:00:01Z","run_id":"cdt-789-synthetic-g04","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g04#1"}
+{"seq":190,"ts":"2026-12-02T08:00:02Z","run_id":"cdt-789-synthetic-g04","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900024},"intent_seq":189},"key":null}
+{"seq":191,"ts":"2026-12-02T08:00:03Z","run_id":"cdt-789-synthetic-g04","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":192,"ts":"2026-12-02T08:00:10Z","run_id":"cdt-789-synthetic-g04","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":193,"ts":"2026-12-02T08:00:21Z","run_id":"cdt-789-synthetic-g04","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900024)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":194,"ts":"2026-12-02T20:00:00Z","run_id":"cdt-789-synthetic-g05","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g05","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":195,"ts":"2026-12-02T20:00:01Z","run_id":"cdt-789-synthetic-g05","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":196,"ts":"2026-12-02T20:00:01Z","run_id":"cdt-789-synthetic-g05","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g05#1"}
+{"seq":197,"ts":"2026-12-02T20:00:02Z","run_id":"cdt-789-synthetic-g05","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900025},"intent_seq":196},"key":null}
+{"seq":198,"ts":"2026-12-02T20:00:03Z","run_id":"cdt-789-synthetic-g05","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":199,"ts":"2026-12-02T20:00:10Z","run_id":"cdt-789-synthetic-g05","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":200,"ts":"2026-12-02T20:00:21Z","run_id":"cdt-789-synthetic-g05","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900025)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":201,"ts":"2026-12-03T10:00:00Z","run_id":"cdt-789-synthetic-g06","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g06","workflow":"debug","model":"tier-default"},"key":null}
+{"seq":202,"ts":"2026-12-03T10:00:01Z","run_id":"cdt-789-synthetic-g06","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":203,"ts":"2026-12-03T10:00:01Z","run_id":"cdt-789-synthetic-g06","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g06#1"}
+{"seq":204,"ts":"2026-12-03T10:00:02Z","run_id":"cdt-789-synthetic-g06","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900026},"intent_seq":203},"key":null}
+{"seq":205,"ts":"2026-12-03T10:00:03Z","run_id":"cdt-789-synthetic-g06","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":206,"ts":"2026-12-03T10:00:10Z","run_id":"cdt-789-synthetic-g06","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":207,"ts":"2026-12-03T10:00:21Z","run_id":"cdt-789-synthetic-g06","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900026)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":208,"ts":"2026-12-04T12:00:00Z","run_id":"cdt-789-synthetic-g07","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g07","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":209,"ts":"2026-12-04T12:00:01Z","run_id":"cdt-789-synthetic-g07","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":210,"ts":"2026-12-04T12:00:01Z","run_id":"cdt-789-synthetic-g07","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g07#1"}
+{"seq":211,"ts":"2026-12-04T12:00:02Z","run_id":"cdt-789-synthetic-g07","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900027},"intent_seq":210},"key":null}
+{"seq":212,"ts":"2026-12-04T12:00:03Z","run_id":"cdt-789-synthetic-g07","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":213,"ts":"2026-12-04T12:00:10Z","run_id":"cdt-789-synthetic-g07","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":214,"ts":"2026-12-04T12:00:21Z","run_id":"cdt-789-synthetic-g07","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900027)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":215,"ts":"2026-12-05T15:00:00Z","run_id":"cdt-789-synthetic-g08","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g08","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":216,"ts":"2026-12-05T15:00:01Z","run_id":"cdt-789-synthetic-g08","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":217,"ts":"2026-12-05T15:00:01Z","run_id":"cdt-789-synthetic-g08","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g08#1"}
+{"seq":218,"ts":"2026-12-05T15:00:02Z","run_id":"cdt-789-synthetic-g08","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900028},"intent_seq":217},"key":null}
+{"seq":219,"ts":"2026-12-05T15:00:03Z","run_id":"cdt-789-synthetic-g08","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":220,"ts":"2026-12-05T15:00:10Z","run_id":"cdt-789-synthetic-g08","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":221,"ts":"2026-12-05T15:00:21Z","run_id":"cdt-789-synthetic-g08","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900028)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":222,"ts":"2026-12-06T09:00:00Z","run_id":"cdt-789-synthetic-g09","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g09","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":223,"ts":"2026-12-06T09:00:01Z","run_id":"cdt-789-synthetic-g09","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":224,"ts":"2026-12-06T09:00:01Z","run_id":"cdt-789-synthetic-g09","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g09#1"}
+{"seq":225,"ts":"2026-12-06T09:00:02Z","run_id":"cdt-789-synthetic-g09","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900029},"intent_seq":224},"key":null}
+{"seq":226,"ts":"2026-12-06T09:00:03Z","run_id":"cdt-789-synthetic-g09","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":227,"ts":"2026-12-06T09:00:10Z","run_id":"cdt-789-synthetic-g09","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":228,"ts":"2026-12-06T09:00:21Z","run_id":"cdt-789-synthetic-g09","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900029)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":229,"ts":"2026-12-06T15:00:00Z","run_id":"cdt-789-synthetic-g10","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g10","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":230,"ts":"2026-12-06T15:00:01Z","run_id":"cdt-789-synthetic-g10","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":231,"ts":"2026-12-06T15:00:01Z","run_id":"cdt-789-synthetic-g10","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g10#1"}
+{"seq":232,"ts":"2026-12-06T15:00:02Z","run_id":"cdt-789-synthetic-g10","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900030},"intent_seq":231},"key":null}
+{"seq":233,"ts":"2026-12-06T15:00:03Z","run_id":"cdt-789-synthetic-g10","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":234,"ts":"2026-12-06T15:00:10Z","run_id":"cdt-789-synthetic-g10","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":235,"ts":"2026-12-06T15:00:21Z","run_id":"cdt-789-synthetic-g10","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator (pid 900030)","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":236,"ts":"2026-12-07T14:00:00Z","run_id":"cdt-789-synthetic-g11","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g11","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":237,"ts":"2026-12-07T14:00:01Z","run_id":"cdt-789-synthetic-g11","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":238,"ts":"2026-12-07T14:00:01Z","run_id":"cdt-789-synthetic-g11","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g11#1"}
+{"seq":239,"ts":"2026-12-07T14:00:02Z","run_id":"cdt-789-synthetic-g11","kind":"lease_acquired","payload":{"owner":"synth-owner-b","token":2,"reason":"takeover"},"key":null}
+{"seq":240,"ts":"2026-12-07T14:00:03Z","run_id":"cdt-789-synthetic-g11","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900031},"intent_seq":238},"key":null}
+{"seq":241,"ts":"2026-12-07T14:00:04Z","run_id":"cdt-789-synthetic-g11","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":242,"ts":"2026-12-07T14:00:10Z","run_id":"cdt-789-synthetic-g11","kind":"heartbeat","payload":{"owner":"synth-owner-b","token":2},"key":null}
+{"seq":243,"ts":"2026-12-07T14:00:21Z","run_id":"cdt-789-synthetic-g11","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator after the takeover","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":244,"ts":"2026-12-07T16:00:00Z","run_id":"cdt-789-synthetic-g12","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g12","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":245,"ts":"2026-12-07T16:00:01Z","run_id":"cdt-789-synthetic-g12","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":246,"ts":"2026-12-07T16:00:01Z","run_id":"cdt-789-synthetic-g12","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g12#1"}
+{"seq":247,"ts":"2026-12-07T16:00:02Z","run_id":"cdt-789-synthetic-g12","kind":"lease_acquired","payload":{"owner":"synth-owner-b","token":2,"reason":"takeover"},"key":null}
+{"seq":248,"ts":"2026-12-07T16:00:03Z","run_id":"cdt-789-synthetic-g12","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900032},"intent_seq":246},"key":null}
+{"seq":249,"ts":"2026-12-07T16:00:04Z","run_id":"cdt-789-synthetic-g12","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":250,"ts":"2026-12-07T16:00:10Z","run_id":"cdt-789-synthetic-g12","kind":"heartbeat","payload":{"owner":"synth-owner-b","token":2},"key":null}
+{"seq":251,"ts":"2026-12-07T16:00:21Z","run_id":"cdt-789-synthetic-g12","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: stopped by the operator after the takeover","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":252,"ts":"2026-12-07T18:00:00Z","run_id":"cdt-789-synthetic-g13","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-g13","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":253,"ts":"2026-12-07T18:00:01Z","run_id":"cdt-789-synthetic-g13","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":254,"ts":"2026-12-07T18:00:01Z","run_id":"cdt-789-synthetic-g13","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-g13#1"}
+{"seq":255,"ts":"2026-12-07T18:00:02Z","run_id":"cdt-789-synthetic-g13","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900033},"intent_seq":254},"key":null}
+{"seq":256,"ts":"2026-12-07T18:00:03Z","run_id":"cdt-789-synthetic-g13","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":257,"ts":"2026-12-07T18:00:10Z","run_id":"cdt-789-synthetic-g13","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":258,"ts":"2026-12-07T18:00:21Z","run_id":"cdt-789-synthetic-g13","kind":"run_halted","payload":{"reason":"operator_halt","detail":"synthetic: the copy's newest halt","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":259,"ts":"2026-12-07T15:00:00Z","run_id":"cdt-789-synthetic-bust","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-bust","workflow":"debug","model":"tier-default"},"key":null}
+{"seq":260,"ts":"2026-12-07T15:00:01Z","run_id":"cdt-789-synthetic-bust","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":261,"ts":"2026-12-07T15:00:01Z","run_id":"cdt-789-synthetic-bust","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-bust#1"}
+{"seq":262,"ts":"2026-12-07T15:00:02Z","run_id":"cdt-789-synthetic-bust","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900034},"intent_seq":261},"key":null}
+{"seq":263,"ts":"2026-12-07T15:00:03Z","run_id":"cdt-789-synthetic-bust","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":264,"ts":"2026-12-07T15:00:10Z","run_id":"cdt-789-synthetic-bust","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}
+{"seq":265,"ts":"2026-12-07T15:00:21Z","run_id":"cdt-789-synthetic-bust","kind":"run_failed","payload":{"reason":"synthetic: the fake host exited 1"},"key":null}
+{"seq":266,"ts":"2026-12-10T10:30:00Z","run_id":"cdt-789-synthetic-live","kind":"run_claimed","payload":{"owner":"synth-owner-a","token":1,"ticket":"cdt-789-synthetic-live","workflow":"orchestrate","model":"tier-default"},"key":null}
+{"seq":267,"ts":"2026-12-10T10:30:01Z","run_id":"cdt-789-synthetic-live","kind":"run_started","payload":{"stall_limit_s":108,"model":"tier-default"},"key":null}
+{"seq":268,"ts":"2026-12-10T10:30:01Z","run_id":"cdt-789-synthetic-live","kind":"side_effect","payload":{"effect":"agent.start","intent":{"args":["agent","--always-approve","stdio"],"attempt":1,"command":"true"}},"key":"agent:start:cdt-789-synthetic-live#1"}
+{"seq":269,"ts":"2026-12-10T10:30:02Z","run_id":"cdt-789-synthetic-live","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"attempt":1,"pid":900035},"intent_seq":268},"key":null}
+{"seq":270,"ts":"2026-12-10T10:31:00Z","run_id":"cdt-789-synthetic-live","kind":"stint_started","payload":{"stint":1,"label":"attempt 1"},"key":null}
+{"seq":271,"ts":"2026-12-10T10:38:00Z","run_id":"cdt-789-synthetic-live","kind":"run_halted","payload":{"reason":"workflow_halt","detail":"synthetic: the run parked on its decision-card","retry_budget":0,"retry_remaining":0},"key":null}
+{"seq":272,"ts":"2026-12-10T10:43:00Z","run_id":"cdt-789-synthetic-live","kind":"run_resumed","payload":{"reason":"workflow_halt"},"key":null}
+{"seq":273,"ts":"2026-12-10T10:43:01Z","run_id":"cdt-789-synthetic-live","kind":"side_effect","payload":{"effect":"agent.session","intent":{"attempt":1,"session_id":"synthetic-session-1"}},"key":"agent:session:cdt-789-synthetic-live#1"}
+{"seq":274,"ts":"2026-12-10T10:43:02Z","run_id":"cdt-789-synthetic-live","kind":"side_effect","payload":{"effect":"agent.session","outcome":{"captured":true},"intent_seq":273},"key":null}
+{"seq":275,"ts":"2026-12-10T10:44:00Z","run_id":"cdt-789-synthetic-live","kind":"run_progress","payload":{"last_output_ts":"2026-12-10T10:43:30Z"},"key":null}
+{"seq":276,"ts":"2026-12-10T11:55:04Z","run_id":"cdt-789-synthetic-live","kind":"heartbeat","payload":{"owner":"synth-owner-a","token":1},"key":null}

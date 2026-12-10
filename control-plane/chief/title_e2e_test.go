@@ -243,3 +243,196 @@ func TestTheRoutedRunCarriesItsJournaledTitleEndToEnd(t *testing.T) {
 		t.Errorf("the refused append moved the recorded title: %+v (found %v)", e, found)
 	}
 }
+
+// --- CDT-789 AC1: chiefd records the title at route time -----------------
+
+// plantTicketH1 writes one backlog item whose H1 is the words it carries —
+// the shape the store holds when a ticket's title differs from its slug
+// (SPEC-045 ### CDT-789 AC1).
+func plantTicketH1(t *testing.T, slug, frontmatter, h1 string) string {
+	t.Helper()
+	dir := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "backlog")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf("# %s\n\n**Status**: PENDING\n\n## Goal\n\ndo the work\n", h1)
+	if frontmatter != "" {
+		body = "---\n" + frontmatter + "\n---\n\n" + body
+	}
+	if err := os.WriteFile(filepath.Join(dir, slug+".md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return slug
+}
+
+// titleRows are a run's ticket.title rows in journal order.
+func titleRows(t *testing.T, eng *journal.Engine, runID string) []journal.Event {
+	t.Helper()
+	events, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []journal.Event
+	for _, ev := range events {
+		if ev.Kind != journal.KindSideEffect {
+			continue
+		}
+		var ef journal.Effect
+		if json.Unmarshal(ev.Payload, &ef) != nil {
+			continue
+		}
+		if ef.Effect == journal.EffectTicketTitle {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// servedTitle reads the title the board list carries for one run, and the
+// detail doc's title beside it — the two served rows every surface renders.
+func servedTitle(t *testing.T, c *Chief, runID string) (string, string) {
+	t.Helper()
+	runs, err := c.Runs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	board := ""
+	for _, rs := range runs {
+		if rs.RunID == runID {
+			board = rs.Title
+		}
+	}
+	detail, err := c.Detail(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return board, detail.Title
+}
+
+// AC1: the ticket route journals the store item's H1 at route time. The seam
+// agent writes no title row of its own, so the one row the journal carries is
+// chiefd's, keyed for the run it routes, and every served row names the H1
+// before the workflow's Step-1 row can land.
+func TestTheTicketRouteJournalsTheStoreTitle(t *testing.T) {
+	eng := newEngine(t)
+	plantTicketH1(t, "CDT-789", "", "Chief shows real ticket titles")
+	root, _ := plantAutopilotParser(t, 0)
+	c := newTicketChief(t, eng, &fakeTickets{slug: "CDT-789"}, &fakeModels{},
+		&fakeAgent{}, root)
+
+	res, err := c.Route(context.Background(), RouteRequest{
+		Kind: "ticket", TicketID: "CDT-789", Host: hostadapter.HostGrok})
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+
+	rows := titleRows(t, eng, res.RunID)
+	if len(rows) != 1 {
+		t.Fatalf("ticket.title rows = %d, want the route's one row", len(rows))
+	}
+	if want := "ticket.title:" + res.RunID; rows[0].IdempotencyKey != want {
+		t.Errorf("the row's key = %q, want %q", rows[0].IdempotencyKey, want)
+	}
+	if !strings.Contains(string(rows[0].Payload), "Chief shows real ticket titles") {
+		t.Errorf("the row names no store H1: %s", rows[0].Payload)
+	}
+
+	board, detail := servedTitle(t, c, res.RunID)
+	if board != "Chief shows real ticket titles" {
+		t.Errorf("the board row title = %q, want the store H1", board)
+	}
+	if detail != "Chief shows real ticket titles" {
+		t.Errorf("the detail title = %q, want the store H1", detail)
+	}
+	// Serving the board is not a second write: the fold's key is taken.
+	if rows := titleRows(t, eng, res.RunID); len(rows) != 1 {
+		t.Errorf("ticket.title rows after a serve = %d, want one", len(rows))
+	}
+}
+
+// AC1: a run the journal leaves untitled backfills once. The item the mirror
+// syncs after the route is the case the fold answers: the first serve that
+// resolves a title appends the one row, the second serve writes nothing, and a
+// ticket that resolves to no titled item is served with no title — the row
+// reads the key alone.
+func TestTheFoldBackfillsAnUntitledRunOnce(t *testing.T) {
+	eng := newEngine(t)
+	root, _ := plantAutopilotParser(t, 0)
+	c := newTicketChief(t, eng, &fakeTickets{slug: "CDT-714"}, &fakeModels{},
+		&fakeAgent{}, root)
+
+	res, err := c.Route(context.Background(), RouteRequest{
+		Kind: "ticket", TicketID: "CDT-714", Host: hostadapter.HostGrok})
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+	if rows := titleRows(t, eng, res.RunID); len(rows) != 0 {
+		t.Fatalf("ticket.title rows = %d, want none for a ticket with no item", len(rows))
+	}
+	if board, _ := servedTitle(t, c, res.RunID); board != "" {
+		t.Errorf("the board row title = %q, want the key-alone reading", board)
+	}
+
+	plantTicketH1(t, "CDT-714", "", "Ship the live board only")
+	board, detail := servedTitle(t, c, res.RunID)
+	if board != "Ship the live board only" {
+		t.Errorf("the board row title = %q, want the backfilled H1", board)
+	}
+	if detail != "Ship the live board only" {
+		t.Errorf("the detail title = %q, want the backfilled H1", detail)
+	}
+	rows := titleRows(t, eng, res.RunID)
+	if len(rows) != 1 {
+		t.Fatalf("ticket.title rows = %d, want the fold's one row", len(rows))
+	}
+	if want := "ticket.title:" + res.RunID; rows[0].IdempotencyKey != want {
+		t.Errorf("the row's key = %q, want %q", rows[0].IdempotencyKey, want)
+	}
+
+	// A second serve is idempotent: the row is there, so the fold writes
+	// nothing and the journal stays append-only.
+	if board, _ = servedTitle(t, c, res.RunID); board != "Ship the live board only" {
+		t.Errorf("the board row title after a second serve = %q", board)
+	}
+	if rows := titleRows(t, eng, res.RunID); len(rows) != 1 {
+		t.Errorf("ticket.title rows after a second serve = %d, want one", len(rows))
+	}
+}
+
+// AC1: the first non-empty title wins (the CDT-763-C3 re-claim rule). A run
+// whose journal already names a title — the workflow's own Step-1 write — keeps
+// it: the fold's append lands under the key the row already carries, so it
+// writes nothing and no row is rewritten (ADR 0001).
+func TestTheFirstJournaledTitleWinsTheFold(t *testing.T) {
+	eng := newEngine(t)
+	root, _ := plantAutopilotParser(t, 0)
+	c := newTicketChief(t, eng, &fakeTickets{slug: "CDT-751"}, &fakeModels{},
+		&fakeAgent{}, root)
+
+	res, err := c.Route(context.Background(), RouteRequest{
+		Kind: "ticket", TicketID: "CDT-751", Host: hostadapter.HostGrok})
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+	// The workflow's Step-1 write, the CDT-763-C3 write point's shape.
+	if err := c.appendTicketTitle(context.Background(), res.RunID,
+		"The workflow named this run"); err != nil {
+		t.Fatal(err)
+	}
+	plantTicketH1(t, "CDT-751", "", "The store H1 that arrives later")
+
+	board, detail := servedTitle(t, c, res.RunID)
+	if board != "The workflow named this run" {
+		t.Errorf("the board row title = %q, want the journaled title", board)
+	}
+	if detail != "The workflow named this run" {
+		t.Errorf("the detail title = %q, want the journaled title", detail)
+	}
+	rows := titleRows(t, eng, res.RunID)
+	if len(rows) != 1 {
+		t.Fatalf("ticket.title rows = %d, want the one row the workflow wrote", len(rows))
+	}
+	if !strings.Contains(string(rows[0].Payload), "The workflow named this run") {
+		t.Errorf("the fold rewrote the recorded title: %s", rows[0].Payload)
+	}
+}

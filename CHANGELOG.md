@@ -5,6 +5,10 @@ Authoritative version history. Prefer **`/release`** to add `### vX.Y.Z` heading
 Pre-written headings (release-train M5c, orchestrate version-sync tasks) are kept
 via skip-if-present when `/release` is given an explicit version — do not invent a
 section yourself.
+### v2.9.15
+
+- **The Chief names real work (CDT-789).** Every surface that names a run now carries the ticket's real title: chiefd records the title at route time from the local store item (the Linear-mirrored record when the mirror is on), backfills once for runs that predate the row kind, and the composed command line is dead as a title — a run whose id resolves to no titled item reads its key alone. One state-word table words every wait ("Needs a decision", "Stalled", "Stopped", "Could not start"), superseding the CDT-763-C4 ruling D1 forms where they conflict; the ages read the operator's ladder ("42m" / "5h" / "8d" / the date, never wrapping); the rail names the served chiefd and plugin version from `/v1/version`; and the key column truncates without overlap, with ticketless runs reading "probe" or "ad hoc". Journal fixtures in the tree are synthetic-only — the repo carries no copy of live run-journal data, and live-data review renders come from a read-only snapshot outside the repo. Control-plane `VERSION` moves to 0.9.8.
+
 ### v2.9.14
 
 - **Chief shows only live work (CDT-788).** The board, Runs, Timeline, and Console default to Active: one newest `-rN` row per ticket, a shipped ticket (`run_completed`) clears its older halt rows, `operator_halt` sits on the Done-side history, a halt idle 7 days archives, and `failed` is terminal (not Active). `needs_operator` is the only Needs-you clock; a live `running` row on the same ticket is a second clock, not a substitute. Control-plane `VERSION` moves to 0.9.7.

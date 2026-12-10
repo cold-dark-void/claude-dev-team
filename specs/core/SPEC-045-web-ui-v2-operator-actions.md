@@ -567,6 +567,101 @@ endpoints the UI drives, never a Go call into the Chief.
   live-snapshot renders (light and dark) are produced for review. The
   demoted `check.sh` stays demoted.
 
+### CDT-789
+
+- **AC1.** Titles. The Chief names real work: the title column carries the
+  ticket's title, the state words name what the run actually waits on, the
+  ages read the operator's ladder, and the rail names the build that serves
+  it. The issue's own premise is the CDT-763-C3 fallback chain: a run whose
+  journal carries no `ticket.title` row falls back to the premise — and a
+  ticket route's premise is its composed command, so live rows read
+  `/orchestrate CDT-714 --autopilot=patch` as a title. Every run with a
+  ticket shows the ticket's title on every surface that names a run. chiefd records the title at route time: it
+  extends the SPEC-046 M8 store read it already performs — the item whose
+  slug or whose frontmatter `linear_id` matches the route's id — journals
+  the item's H1 as the run's title, and the item read stays local: chiefd
+  gains no Linear dependency and makes no network read (M8 unchanged). The
+  local item is the Linear-mirrored record when the mirror is on. Runs
+  whose journal carries no title backfill once: the fold that serves an
+  untitled run with a resolvable title appends one `ticket.title` row under
+  the row kind's idempotency key — first non-empty title wins (the
+  CDT-763-C3 re-claim rule), the journal stays append-only, and no row is
+  rewritten (ADR 0001). A run whose id resolves to no titled item shows the
+  ticket key alone. The composed command never renders as a title anywhere:
+  the `r.title || r.premise` subject chain loses the command premise, and a
+  title that never resolves leaves the row reading the key alone.
+  Proof: a Go route test — the run's served row carries the store item's H1
+  before the workflow's own Step-1 row lands; a fold test — the backfill
+  appends once and is idempotent on a second serve; a web test — no composed
+  command renders as a subject.  
+  Verify: bash control-plane/test.sh
+- **AC2.** Ages. One ladder words every age the page prints about a run —
+  the row cells, the inbox rows, the notice card, the detail facts: under
+  1 hour "42m"; under 24 hours "5h"; under 14 days "8d"; 14 days and older,
+  the date "Nov 25". A sub-minute age reads "0m". The zero-padded compound
+  ("1h 05m") and the seconds form retire from run ages. An age cell never
+  wraps.
+  Proof: a web test pins the ladder's four rungs and the `nowrap` on every
+  age cell.  
+  Verify: bash control-plane/test.sh
+- **AC3.** State words and icons. One mapping table serves every screen
+  that prints a state — no screen words a state on its own. A workflow halt,
+  where the run asks a question, reads "Needs a decision" and wears the
+  orange needs icon. "Stalled" (amber) names only a run with no session
+  progress — the watchdog's stalled flag, the progress reading's
+  `no_progress` flag, or the `stalled` halt. "Stopped" (red ✕) names only
+  the operator's halt. A handshake failure reads "Could not start" with its
+  own icon — never the generic halted words. No state code
+  (`halted:workflow_halt` and friends) reaches a screen. This supersedes the
+  CDT-763-C4 ruling D1 forms where they conflict (the halted-equals-"Stalled"
+  entry), so the conformance fixtures, the roster text, and every byte-pin
+  that carries the old words update in the same change. The needs and the
+  could-not-start marks are new icons in the page's icon language — the
+  chief-linear source carries five, neither of these — at the 14×14
+  geometry, one state colour each, and the state text beside them stays
+  grey.
+  Proof: a web test pins the table's words and icons per state, and the
+  fixtures' updated text rows pass the checker.  
+  Verify: bash control-plane/test.sh
+- **AC4.** Version. The rail's brand row names the running build from
+  `GET /v1/version` — the chiefd version and the plugin's version — never a
+  fixture constant and never a hard-coded string. The endpoint serves both
+  values; the page's own identity keeps its build-stamp law (CDT-678 AC3),
+  and a failed read renders nothing (the honest-blank law unchanged).
+  Proof: an API test — the version payload carries both fields; a web test —
+  the rail renders the served values and the fixture lane carries no
+  hard-coded version where the rail reads.  
+  Verify: bash control-plane/test.sh
+- **AC5.** Layout. The key column truncates with an ellipsis and never
+  overlaps the title: the key and the subject each sit in a cell of their
+  own (`min-width: 0`, `text-overflow: ellipsis`), on every row, card, and
+  pane that prints both. A run the journal gives no ticket reads "probe"
+  (the setup probe's run) or "ad hoc" (a new-work route's run); the slug
+  reaches the page in its two labeled places — Run detail's "Run id" prop
+  and the Console's run column — unchanged.
+  Proof: a web test pins the truncated cells and the ticketless readings.  
+  Verify: bash control-plane/test.sh
+- **AC6.** Proof lanes. The driver's evidence covers both lanes — the
+  fixture lane and the journal-snapshot lane — light and dark, for every
+  screen the change touches, and the shots show the AC1–AC5 readings on real
+  words. The in-tree proof lane is synthetic-only: the harness test
+  (`control-plane/chief/snapshot_test.go`) replays the synthetic journal
+  fixture (`control-plane/chief/testdata/synthetic-journal.jsonl`) —
+  hand-written rows on invented run ids, carrying the shapes the lane proves
+  (titled and ticketless runs, the workflow halt, the handshake halt, the
+  operator's halt, a quiet running row, the terminal rows) — and reads nothing
+  outside the repo tree. No copy of the node's run journal lands in the tree,
+  in any form, text included (the driver's standing notice; a `.db` copy is
+  also banned by the journal ignore rule), so the lane lands with this change
+  as the synthetic fixture, never as a re-derived journal copy. The live-data
+  review renders for the driver's shot set come from a read-only snapshot kept
+  OUTSIDE the repo — the orchestrator's scratchpad — and those renders are
+  never committed.
+  Proof: the driver's shot set for both lanes, light and dark, exists in the
+  ship evidence; the snapshot harness test over the synthetic fixture passes
+  (`control-plane/chief/snapshot_test.go` restored).  
+  Verify: bash control-plane/test.sh
+
 
 ## Alternatives considered
 
@@ -625,11 +720,19 @@ with landed proof as the work merges):
   two-clock proof over the committed live snapshot; and
   `control-plane/cmd/chiefd/web_test.go` — the served page's flags, the retired
   toggle, and the staged fold's byte-pins on the Go authority
+- CDT-789 AC1–AC6: `control-plane/chief/board_test.go` and
+  `control-plane/chief/title_e2e_test.go` — the route-time title, the
+  backfill fold, and the served subject chain;
+  `control-plane/cmd/chiefd/web_test.go` — the age ladder, the state-word
+  table, the served version pair, and the layout cells;
+  `control-plane/chief/snapshot_test.go` — the restored snapshot lane both
+  proof sets read
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-10 | **`### CDT-789` ACs added:** the Chief names real work — the title column carries the ticket's title (recorded at route time from the local store item, backfilled once for old runs, the command line dead as a title), the ages read the operator's ladder ("42m" / "5h" / "8d" / "Nov 25", never wrapping), one mapping table words every state ("Needs a decision" for the workflow halt with its orange needs icon, "Stalled" only for no session progress, "Stopped" only for the operator's halt, "Could not start" for the handshake failure — superseding the CDT-763-C4 ruling D1 forms where they conflict), the rail names the served chiefd and plugin version from `/v1/version`, the key column truncates without overlap and ticketless runs read "probe" or "ad hoc", and the driver's evidence covers the fixture and live-journal snapshot lanes, light and dark — with the snapshot lane restored after the CDT-788 proof file never landed. |
 | 2026-12-10 | **`### CDT-788` AC7 amended (Step 10b DIFFERS):** the single-clock observable ("Needs you = 0 with the one running run live, no Needs-you card") has no clock on the frozen snapshot in the Go lane — R4's archive bound is `2026-12-14T11:12:20Z`, each running row passes its 108 s stall bound minutes after its last heartbeat (`2026-12-10T03:32:52Z`, `2026-12-10T03:32:41Z`), and the copy carries two running runs, not one. AC7 now names the two clocks the copy proves: the archive clock (the halted history reads Needs you 0) and the live clock (the inbox is exactly the two unshipped handshake halts, CDT-751 and CDT-753-r6), plus the running rows' quiet reading past the live clock. It records the staged render lane's one difference — `fixture.json` `provenance.checks_flags` serves `stalled: false` and `no_progress: false`, so the archive-clock render keeps the running rows as live work where the Go test records the stall reading. Proof: `control-plane/chief/snapshot_test.go`. |
 | 2026-12-09 | **Step-5 rulings applied to `### CDT-788` (none halts, SPEC-033 BC1):** Q1 — R2 completion scope is `run_completed` only; a later `run_failed` does not resolve the ticket's halted attempts. Q2 — R5 Active membership is the rule's closed set (running, queued, halted that still needs the operator): `failed` is terminal and drops out of Active and Needs you (AC1, AC6 amended); stalled and unresolved non-`operator_halt` halts stay Active. Q3 — R1 is unconditional, so the CDT-753-C6 "Group by ticket" toggle retires (AC2, unchanged). Q4 — the AC7 proof fixture is a committed read-only testdata snapshot derived from the 2026-12-10 live journal, never the live `.claude/runs/run.db` path; the observable (Needs you = 0, one running run live, no Needs-you board card) is unchanged (AC7 amended). |
 | 2026-12-09 | **`### CDT-788` ACs added; CDT-672 AC5, the Overview sentence, and the grouping SHOULD bullet amended explicitly:** the board shows only live work — chiefd computes R1–R4 server-side on `GET /v1/runs` (`superseded_by`, `resolved_by`, `archived`, `needs_operator`), one row per ticket on every list (the newest `-rN` attempt; older attempts on Run detail under "Earlier attempts"; the "Group by ticket" toggle retired), a shipped ticket clears its older halted attempts, an `operator_halt` is Done-side history and never "Needs you" (reversing the CDT-763-F2 ruling L2.2/T5.6 inclusion), a halt idle for 7 days archives, and Runs/Board/Timeline/Console default to the Active filter with All as history. No journal row is added, deleted, or rewritten — every rule derives from the replayed journal at serve time. |

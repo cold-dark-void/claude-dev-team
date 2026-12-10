@@ -92,7 +92,14 @@ func (c *Chief) detailOf(ctx context.Context, rs RunStatus) RunDetail {
 	if d.Host == "" {
 		d.Host = rs.Host
 	}
+	// The detail's title field shadows the status row's in JSON, so it
+	// inherits the row's reading when the journal fold names no title: the
+	// row carries the route-time title and the fold's backfill (CDT-789 AC1),
+	// and the detail view names the same work the board does.
 	d.Title = title
+	if d.Title == "" {
+		d.Title = rs.Title
+	}
 	d.WallclockCapS, d.IterationCapS = capsFromJournal(events)
 	if host != "" {
 		d.ResumeSupported = hostadapter.ResumeRoute(host)

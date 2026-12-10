@@ -286,9 +286,28 @@ body:not([data-view="detail"]) #detail { display: none; }
   padding: 14px 16px 0;
 }
 .summary-card-text { flex: 1; min-width: 0; }
-.summary-card-headline { margin: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.summary-card-id { color: var(--t2); }
-.summary-card-title { overflow-wrap: anywhere; }
+/* CDT-789 AC5: the headline is two cells — the key and the subject, each
+   clipped in its own box so a long key never reaches into the title. */
+.summary-card-headline {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.summary-card-id {
+  flex: none;
+  min-width: 0;
+  color: var(--t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.summary-card-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .summary-card-why { margin: 2px 0 0; font-size: 13px; line-height: 1.4; color: var(--t2); overflow-wrap: anywhere; }
 .summary-card-age { font-size: 12px; color: var(--t3); white-space: nowrap; }
 .summary-card-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -321,10 +340,10 @@ body:not([data-view="detail"]) #detail { display: none; }
   cursor: pointer;
 }
 .summary-chip:last-child { border-bottom: 0; }
-.summary-chip-id { width: 62px; flex: none; color: var(--t2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+.summary-chip-id { width: 62px; min-width: 0; flex: none; color: var(--t2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .summary-chip-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .summary-chip-meta { color: var(--t2); white-space: nowrap; }
-.summary-chip-age { width: 44px; flex: none; text-align: right; color: var(--t3); }
+.summary-chip-age { width: 44px; flex: none; text-align: right; color: var(--t3); white-space: nowrap; }
 .section-head {
   display: flex;
   gap: 1rem;
@@ -431,8 +450,13 @@ body:not([data-view="detail"]) #detail { display: none; }
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   /* CDT-763-F3 (QA P3, driver item G1): the key cell is a fixed column, so a
-     long key never breaks onto a second line inside it. */
+     long key never breaks onto a second line inside it. CDT-789 AC5: the key
+     clips inside that column with an ellipsis, so it never reaches into the
+     title's cell. */
+  min-width: 0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .board-title {
   flex: 1;
@@ -446,7 +470,9 @@ body:not([data-view="detail"]) #detail { display: none; }
   text-align: left;
 }
 .board-state { color: var(--t2); white-space: nowrap; }
-.board-age { width: 44px; flex: none; text-align: right; color: var(--t3); }
+/* CDT-789 AC2: an age cell never wraps — the ladder's one word ("42m", "5h",
+   "8d", "Nov 25") is the cell's whole content. */
+.board-age { width: 44px; flex: none; text-align: right; color: var(--t3); white-space: nowrap; }
 /* The host chip (runs.html:8): 20 px on a 10 px radius, the muted ink on the
    chip token. */
 .chip {
@@ -667,7 +693,7 @@ body[data-view="board"] .board-det {
   color: var(--t2);
   font-size: 12px;
 }
-.kanban-ticket { color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kanban-ticket { color: var(--t2); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* CDT-763-F3 (QA P3): the card's state pill retired — the driver's round-3 word
    on BOARD ("no state word beside the id; the icon line already says it")
    supersedes K4. The top line is the artboard's id-and-host row. */
@@ -800,6 +826,7 @@ body[data-view="board"] .board-det {
 .timeline-run svg { flex: none; }
 .timeline-ticket {
   width: 64px;
+  min-width: 0;
   flex: none;
   color: var(--t2);
   white-space: nowrap;
@@ -927,6 +954,14 @@ body[data-view="triage"][data-screen="desktop"] #board {
   color: var(--t2);
   font-size: 12px;
 }
+/* CDT-789 AC5: the key is the age line's own cell — it shrinks and clips with
+   an ellipsis, so a long key never reaches the row's other cells. */
+.inbox-id {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .inbox-title {
   display: block;
   margin: 2px 0;
@@ -936,6 +971,8 @@ body[data-view="triage"][data-screen="desktop"] #board {
   text-align: left;
 }
 .inbox-meta { display: block; font-size: 12px; color: var(--t2); overflow-wrap: anywhere; }
+/* CDT-789 AC2: the row's age is one ladder word and it never wraps. */
+.inbox-age { white-space: nowrap; }
 
 /* --- AC2: the decision pane (needs.html:26-33) ------------------------ */
 .decision {
@@ -1173,7 +1210,7 @@ body[data-view="triage"][data-screen="desktop"] #board {
   cursor: pointer;
 }
 .attempt-state { color: var(--t2); }
-.attempt-age { color: var(--t3); }
+.attempt-age { color: var(--t3); white-space: nowrap; }
 
 /* The session-output panel: the artboard's sunk log box under its own head
    row (the h3, the host words, the silence clock, the Raw verb). */
@@ -1288,6 +1325,12 @@ body[data-view="triage"][data-screen="desktop"] #board {
 /* A run the operator stopped: its own label color, and no highlight bar —
    the bar belongs to .inbox-row[data-needs="you"] alone (CDT-698-C2 AC1). */
 [data-state="stopped"] { --st: var(--st-stopped); }
+/* CDT-789 AC3: the two readings the fold words for a halt that is neither the
+   operator's stop nor a quiet session — the run that asks a decision, and the
+   session that never opened. Each takes its family's token; the icon carries
+   the colour and the state text stays grey. */
+[data-state="needs"] { --st: var(--st-halted); }
+[data-state="no_start"] { --st: var(--st-failed); }
 /* A run queued for a spawn slot: its own amber, distinct from the stalled
    orange, the queued gray, and the running blue (CDT-721-C5 AC2). */
 [data-state="waiting"] { --st: var(--st-waiting); }
@@ -1661,6 +1704,7 @@ body.dark .palette-backdrop { background: rgba(0, 0, 0, .55); }
 .palette-active { background: var(--hover); }
 .palette-id {
   width: 58px;
+  min-width: 0;
   flex: none;
   color: var(--t2);
   overflow: hidden;
@@ -2006,6 +2050,7 @@ body[data-view="console"] .run-age {
   color: var(--t3);
   text-align: right;
   min-width: 0;
+  white-space: nowrap;
 }
 
 /* The command footer (console.html): the mono input and the primary Run verb
@@ -3030,11 +3075,21 @@ body[data-view="summary"] .mobile-run-text {
 }
 /* CDT-763-F2 (T5.3 R6, QA F6 + F7): phone.html:18 draws the row's subject as
    one line that clips with an ellipsis, in the sheet's own 13px/400 body type. */
+/* CDT-789 AC5: the row is two cells — the key and the subject, each clipped in
+   its own box, so a long key never reaches into the subject. */
 body[data-view="summary"] .mobile-run-title {
+  display: flex;
+  align-items: baseline;
   margin: 0;
   min-width: 0;
   font-size: 13px;
   font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mobile-run-subject {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3047,7 +3102,12 @@ body[data-view="summary"] .mobile-run-meta {
 /* CDT-763-F3 (ruling T10, G1): the key keeps the artboard's id colour
    (phone.html:18, the .t2 span) over the subject in the body's own ink. */
 body[data-view="summary"] .mobile-run-id {
+  flex: none;
+  min-width: 0;
   color: var(--t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* CDT-763-F6 (driver item P3): the age is the row's right cell — phone.html:15
    draws it as the .t3 span at the row's foot, right-aligned. */
@@ -3057,6 +3117,7 @@ body[data-view="summary"] .mobile-run-age {
   text-align: right;
   font-size: 12px;
   color: var(--t3);
+  white-space: nowrap;
 }
 /* CDT-763-F6 (driver item P3): the group band is the runs list's band, at the
    phone's own measure (phone.html:13 — 34 px of the sunk face, 16 px beside). */
@@ -3420,6 +3481,9 @@ body[data-view="chat"] .notice-head svg { flex: none; }
    artboard's t2 key cell over the subject on one line (chief-linear
    today.html:13), not a bold "key · title" composite. */
 body[data-view="chat"] .notice-who {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -3428,9 +3492,23 @@ body[data-view="chat"] .notice-who {
   font-weight: 400;
   line-height: normal;
 }
-body[data-view="chat"] .notice-key { color: var(--t2); font-weight: 400; }
-body[data-view="chat"] .notice-subject { font-weight: 400; }
-body[data-view="chat"] .notice-age { font-size: 12px; line-height: normal; color: var(--t3); }
+body[data-view="chat"] .notice-key {
+  flex: none;
+  min-width: 0;
+  color: var(--t2);
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body[data-view="chat"] .notice-subject {
+  min-width: 0;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body[data-view="chat"] .notice-age { font-size: 12px; line-height: normal; color: var(--t3); white-space: nowrap; }
 body[data-view="chat"] .notice-why {
   margin: 0 0 10px;
   font-size: 13px;
@@ -3501,13 +3579,21 @@ body[data-view="chat"] .chat-run-title {
   white-space: nowrap;
 }
 body[data-view="chat"] .chat-run-key {
+  /* CDT-789 AC5: the fixed key cell clips inside itself — min-width: 0 lets a
+     key longer than the cell ellipsis, so the subject keeps its own cell. */
   flex: none;
+  min-width: 0;
+  max-width: 100%;
   color: var(--t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
 body[data-view="chat"] .chat-run-subject {
   flex: 1 1 auto;
   min-width: 0;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
