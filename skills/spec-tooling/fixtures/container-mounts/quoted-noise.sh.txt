@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Negative: the shapes a line regex would flag and a token scan must not — a quoted
+# string that mentions docker, a grep pattern that carries the words, a "docker
+# running" sentence, a commented-out run, and a named volume.
+set -euo pipefail
+IMAGE=chief-conformance:cdt-714
+STAGED=$(mktemp -d "${TMPDIR:-/tmp}/lane-noise.XXXX")
+if ! command -v docker >/dev/null 2>&1; then
+  echo "is docker running" >&2
+  exit 1
+fi
+grep -E '(^|[[:space:]])docker[[:space:]]+(pull|run)([[:space:]|&;<>]|$)' "$0" >/dev/null \
+  && echo "the scan pattern matched" >&2
+# docker run --rm -v "$STAGED:/work:ro" "$IMAGE" true
+docker run --rm --network=none \
+  --mount type=bind,source="$PWD/data",target=/work,readonly \
+  -v chief-lane-volume:/work "$IMAGE" true
+rm -rf "$STAGED"

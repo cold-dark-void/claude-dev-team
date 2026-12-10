@@ -17,9 +17,12 @@ One line per assertion (`ok (ACn) …` / `FAIL (ACn) …`), observations
 when any AC line fails, when the pinned image is absent, or when a gate fails.
 Wall time is about 50 s.
 
-`KEEP=1 bash …/walk.sh` keeps the staged lane, copies the witness log to
-`${TMPDIR:-/tmp}/cdt716-last-proxy.log`, and leaves the artifacts in
-`<staged>/out/` (proxy log, chromium logs, chiefd log, dumps).
+The lane stages at the repo's fixed, reused folder `.cache/docker-io/walk/`
+(SPEC-049 M1/M2): it clears the contents at the start of each run and leaves
+them behind, so the two mounted host paths (`/work` and `/out`) are the same
+every run. `KEEP=1 bash …/walk.sh` copies the witness log to
+`${TMPDIR:-/tmp}/cdt716-last-proxy.log`; the other artifacts land in
+`<staged>/out/` (proxy log, chromium logs, chiefd log, dumps) on every run.
 
 The committed `report.md` carries the last measured run, the observations, and
 the composition table.

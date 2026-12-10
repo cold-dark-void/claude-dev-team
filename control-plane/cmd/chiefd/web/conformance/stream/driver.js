@@ -32,6 +32,27 @@
     document.body.appendChild(pre);
   }
 
+  // The board witness carries the rows' own run ids (the `data-run` each row
+  // wears), not the row's visible text: the row's id cell renders the ticket
+  // slug since the CDT-763-C5 re-skin (runKey = r.ticket || "probe"), so a
+  // run id is no longer a fact the board prints. The witness list is what
+  // AC10 asserts — the new attempt's row landed on the frame's own refetch —
+  // and reading it from the attribute keeps the witness deterministic under
+  // the board markup (CDT-791).
+  function snapRuns(id, elementID) {
+    const pane = document.getElementById(elementID);
+    const pre = document.createElement("pre");
+    pre.id = id;
+    if (!pane) { pre.textContent = "MISSING " + elementID; }
+    else {
+      const ids = [];
+      pane.querySelectorAll("[data-run]").forEach((n) => ids.push(n.getAttribute("data-run")));
+      pre.textContent = String(pane.textContent).replace(/\s+/g, " ").trim() +
+        (ids.length ? " runs=" + ids.join(",") : "");
+    }
+    document.body.appendChild(pre);
+  }
+
   async function run() {
     // 1. app.js init ran: refreshBoard, armBoardPoll, openJournalStream. The
     //    stub opened the journal stream on construction and the open fires on
@@ -53,7 +74,7 @@
     S.journal.__fire("message", { data: F.journalFrame });
     await drain(24);
 
-    snap("board-frame", "board-rows");
+    snapRuns("board-frame", "board-rows");
     // 4. A transcript line arrives on the pane's stream (AC10), then a named
     //    session boundary refetches the tail wholesale (M4 coverage).
     S.output.__fire("message", { data: F.lineFrame });

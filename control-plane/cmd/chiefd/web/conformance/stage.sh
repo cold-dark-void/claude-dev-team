@@ -5,11 +5,11 @@
 # delivered index.html/app.js/style.css and the reference side from the
 # committed, generated reference page, and measure.js is appended to both.
 #
-#   stage.sh live <Screen> [dest-dir]   the live view: the page's own files,
+#   stage.sh live <Screen> <dest-dir>   the live view: the page's own files,
 #                                       stub fetch/EventSource, the recorded
 #                                       journal fixture, the driver
-#   stage.sh ref <Screen> [dest-dir]    the reference page + the driver
-#   stage.sh render <Screen> [dest-dir] the live view for the acceptance
+#   stage.sh ref <Screen> <dest-dir>    the reference page + the driver
+#   stage.sh render <Screen> <dest-dir> the live view for the acceptance
 #                                       renders (T23): the fixture and the
 #                                       stubs, render-boot.js for the theme
 #                                       and the open action, no driver.
@@ -20,10 +20,16 @@
 #                                       crop-shot.sh (CDT-763-F5): the shipped
 #                                       PNG is the page's own 1280x820 rows,
 #                                       not the 1280x963 capture
-#   stage.sh probe [dest-dir]           the dump-timing probe (not a screen)
+#   stage.sh probe <dest-dir>           the dump-timing probe (not a screen)
 #
 # The staged page is always index.html. The staged tree is the caller's:
 # stage.sh prints its path on stdout and removes nothing.
+#
+# <dest-dir> is required for every mode (SPEC-049 M1/M2, CDT-785): a container
+# mounts a run-stable path, so stage.sh mints no temp folder of its own. The
+# fixed, reused roots are .cache/docker-io/<tool>/ at the repo root
+# (gitignored) — each lane creates and clears its own root, stages below it,
+# and mounts that root, never a per-run subpath.
 #
 # The live copy's remote font URLs are rewritten to the staged fonts/ — the
 # same repo-local OFL woff2 bytes the reference pages load — so both sides
@@ -32,7 +38,15 @@ set -euo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WEB=$(CDPATH= cd -- "$HERE/.." && pwd)
-ROOT=$(CDPATH= cd -- "$HERE/../../../../../" && pwd)
+# The repo root owns the committed reference/mockup assets this script stages
+# from, and the fixed container-I/O roots the lanes mount. Resolve from $HERE,
+# not the cwd, so the script works from any directory (the lanes' form). Fail
+# closed without it.
+ROOT=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || ROOT=""
+if [ -z "$ROOT" ]; then
+  echo "stage: no repo root at $HERE (git rev-parse --show-toplevel) — cannot resolve the fixed container-I/O folder (SPEC-049 M1)" >&2
+  exit 1
+fi
 REF="$ROOT/docs/mockups/chief-ui-canvas/reference"
 GRAPH="$ROOT/docs/internal/control-plane/lifecycle-graph.json"
 
@@ -40,16 +54,14 @@ MODE=${1:-}
 SCREEN=${2:-}
 DEST=${3:-}
 if [ "$MODE" = probe ]; then
-  # probe has no screen argument: its one optional argument is the
-  # destination (check.sh passes "$WORK/probe"). Reading it from $3 made
-  # every probe stage fall through to mktemp and leak a temp dir.
+  # probe has no screen argument: its one argument is the destination.
   DEST=${2:-}
   SCREEN=
 fi
 
 case "$MODE" in
   live|ref|render)
-    [ -n "$SCREEN" ] || { echo "usage: stage.sh live|ref|render <Screen> [dest-dir]" >&2; exit 2; }
+    [ -n "$SCREEN" ] || { echo "usage: stage.sh live|ref|render <Screen> <dest-dir>" >&2; exit 2; }
     case " Runs Needs Detail Today Kanban Timeline Chat Console Palette Phone " in
       *" $SCREEN "*) ;;
       *) echo "stage: unknown screen: $SCREEN" >&2; exit 2 ;;
@@ -57,16 +69,22 @@ case "$MODE" in
     ;;
   probe) ;;
   *)
-    echo "usage: stage.sh live|ref|render <Screen> [dest-dir]; stage.sh probe [dest-dir]" >&2
+    echo "usage: stage.sh live|ref|render <Screen> <dest-dir>; stage.sh probe <dest-dir>" >&2
     exit 2
     ;;
 esac
 
+# SPEC-049 M1: no mktemp fallback. A dest-dir is required so every staged tree
+# lands under a path the caller owns and reuses.
 if [ -z "$DEST" ]; then
-  DEST=$(mktemp -d "${TMPDIR:-/tmp}/cdt714-conf-$MODE.XXXX")
-else
-  mkdir -p "$DEST"
+  echo "stage: dest-dir is required (SPEC-049 M1) — stage into the caller's fixed, reused folder (the lane root $ROOT/.cache/docker-io/<tool>); usage: stage.sh live|ref|render <Screen> <dest-dir>; stage.sh probe <dest-dir>" >&2
+  exit 2
 fi
+# SPEC-049 M2 gives the create-and-clear duty to the lane that owns a fixed
+# folder. stage.sh stages only into the caller's <dest-dir>, so it creates no
+# folder of its own: a root it made and never wrote would be a fixed folder
+# nothing clears.
+mkdir -p "$DEST"
 
 # One boot file: the screen's config, and on the live side the recorded
 # journal fixture and the lifecycle graph the page reads. The pick is the

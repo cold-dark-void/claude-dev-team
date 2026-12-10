@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Positive: the mount source is a variable assigned from a mktemp variable
+# (transitive chain inside the file).
+set -euo pipefail
+IMAGE=chief-conformance:cdt-714
+ROOT=$(mktemp -d "${TMPDIR:-/tmp}/lane-chain.XXXX")
+STAGE="$ROOT/staged"
+mkdir -p "$STAGE"
+INNER="$STAGE"
+docker run --rm --network=none --tmpfs /tmp -v "$INNER:/work:ro" "$IMAGE" true

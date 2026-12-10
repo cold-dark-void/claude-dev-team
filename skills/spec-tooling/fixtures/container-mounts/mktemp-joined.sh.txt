@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Positive: a `\`-joined docker run whose -v mount sits on the third continuation
+# line — a line regex that only looks at the `docker run` line misses this.
+set -euo pipefail
+IMAGE=chief-conformance:cdt-714
+STAGED=$(mktemp -d "${TMPDIR:-/tmp}/lane-joined.XXXX")
+if ! docker run --rm --network=none --user 1000:1000 --read-only \
+    --tmpfs /tmp \
+    -e HOME=/tmp \
+    -v "$STAGED:/work:ro" \
+    "$IMAGE" \
+    chromium --headless --dump-dom "file:///work/index.html" >"$STAGED/dump.html"; then
+  echo "the run failed" >&2
+  exit 1
+fi

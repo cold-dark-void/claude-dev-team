@@ -310,7 +310,13 @@ API's own), and arms its two polls only while a stream is down.
   `docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp -e HOME=/tmp -v "$PWD:/work:ro" chief-conformance:cdt-714 chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage --user-data-dir=/tmp/p --window-size=1280,820 --dump-dom "file:///work/<page>"`.
   The suite script fails closed — non-zero, naming the image — when the
   image is absent. Proof: `test.sh` in the harness directory, run from
-  the directory the page's relative paths resolve against.  
+  the directory the page's relative paths resolve against.
+  Amended by CDT-785 (SPEC-049 M1/M2): the mounted `$STAGED` tree is the
+  harness's fixed, reused folder `.cache/docker-io/stream-test/` at the
+  repo root (gitignored, cleared between runs, never recreated at a new
+  path) — never a `mktemp` path, so Docker Desktop's bind-mount registry
+  gains no entry per run. The live walk (`stream/live/walk.sh`) mounts the
+  same fixed root plus its fixed `out/` subpath.
   Verify: bash control-plane/cmd/chiefd/web/conformance/stream/test.sh
 
 ## Alternatives considered

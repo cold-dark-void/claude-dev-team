@@ -82,8 +82,15 @@ add the markers to the live markup until the checker passes.
   The one sanctioned deviation: the Phone screen runs
   `--window-size=390,844` (per `canvas.json`, artboard 08 is 390×844).
   The invocation is verbatim except (a) the mount source is the harness's
-  staged tree for the side under measurement (`-v "$dir:/work:ro"`, staged
-  from the repo by `stage.sh`, never the raw checkout), and (b) measurement
+  staged tree for the side under measurement
+  (`-v "$ROOT/.cache/docker-io/<tool>:/work:ro"`, staged under that root by
+  `stage.sh`, never the raw checkout, and the page is addressed below
+  `/work`) — amended by CDT-785
+  (SPEC-049 M1/M2): the staged tree lives in the lane's fixed, reused folder
+  `.cache/docker-io/<tool>/` at the repo root (gitignored, cleared between
+  runs, never recreated at a new path), and the mounted host path is the
+  fixed root itself — never a `mktemp` path or a per-run subdirectory, so
+  Docker Desktop's bind-mount registry gains no entry per run; and (b) measurement
   runs append `--virtual-time-budget=500` after the pinned chromium flags
   (the T0(d) `fonts.ready` ruling); the probe run carries none. CDT-753-C4
   adds two more, both only on the opt-in `--shots DIR` path: (c) the run
@@ -132,7 +139,11 @@ add the markers to the live markup until the checker passes.
   markup.
 - **M9 — Concurrency safety.** Every container run MUST stay ephemeral:
   `--rm`, no fixed container name (SPEC-047 precedent; the live-container
-  tests are not concurrency-safe).
+  tests are not concurrency-safe). Amended by CDT-785 (SPEC-049 M2): the
+  staging root is a fixed, reused folder whose mounted host path never
+  changes between runs, so two runs of the same lane are serial during its
+  clear-between-runs step; different lanes use different folders and run
+  concurrently safely.
 - **M10 — Epic shared rules (AC8).** The fixture driving the live view
   contains only data recorded from a real journal — no invented rows. The
   checker loads nothing from outside loopback. Every bundled font is OFL.

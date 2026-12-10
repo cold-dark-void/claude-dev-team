@@ -21,11 +21,28 @@
 # The pinned image, the run flags, and the fail-closed image check are
 # check.sh's own (M4/M9/AC7): --rm, no fixed container name, no network, the
 # same --virtual-time-budget the measurement writes wait on.
+#
+# Container I/O (SPEC-049 M1/M2, CDT-785): the lane stages into the fixed,
+# reused folder .cache/docker-io/check-geometry at the repo root and mounts
+# that root ONCE per container run (-v "$IO:/work:ro"), navigating the page
+# below /work. The mounted host path is run-stable, so Docker Desktop's
+# bind-mount registry gains no entry per run; per-screen staging lands in
+# stable subdirectories the lane clears at the start of each run.
 set -euo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WEB=$(CDPATH= cd -- "$HERE/.." && pwd)
 IMAGE=chief-conformance:cdt-714
+
+# The fixed I/O root needs the repo. Fail closed when the checkout is absent —
+# every caller of this lane runs inside one. Resolve from $HERE, not the cwd,
+# so the lane works from any directory (the stream lanes' form).
+ROOT=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || ROOT=""
+if [ -z "$ROOT" ]; then
+  echo "FAIL: the geometry lane needs the repo root for its fixed container-I/O folder (SPEC-049 M1)" >&2
+  exit 1
+fi
+IO="$ROOT/.cache/docker-io/check-geometry"
 GEOM_SCREENS=${GEOM_SCREENS:-"Runs Needs Detail Today Kanban Timeline Chat Console"}
 # The desktop-mapped views the 390 px frame measures for page-level overflow
 # (CDT-763-F3 N3): the views whose artboard draws a fixed side pane — the needs
@@ -50,13 +67,17 @@ emit_rows() { # screen json-file — one row per driver row
   done < <(jq -r '.rows[] | [.screen, .state, .token, .expected, .actual, .verdict] | @tsv' "$f")
 }
 
-run_dump() { # staged dir, window WxH, out file — check.sh:161-176's pinned run
-  local dir="$1" win="$2" out="$3"
+# run_dump: the pinned invocation of SPEC-048 M4 (the mount-source clause
+# amended by CDT-785), with the SPEC-049 M2 mount shape — the fixed I/O root
+# is the only mount source, and the page sits below /work at its stable
+# staging subdirectory.
+run_dump() { # staging subdir under $IO, window WxH, out file
+  local sub="$1" win="$2" out="$3"
   docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp \
-    -e HOME=/tmp -v "$dir:/work:ro" "$IMAGE" \
+    -e HOME=/tmp -v "$IO:/work:ro" "$IMAGE" \
     chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
     --user-data-dir=/tmp/p --window-size="$win" --virtual-time-budget=500 \
-    --dump-dom "file:///work/index.html" >"$out" 2>"$out.stderr"
+    --dump-dom "file:///work/$sub/index.html" >"$out" 2>"$out.stderr"
 }
 
 # stage_geometry: stage the live side and append the driver after measure.js,
@@ -77,22 +98,36 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   exit 1
 fi
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/cdt763c2-geom.XXXX")
-trap 'rm -rf "$WORK"' EXIT
+# SPEC-049 M4: the pre-flight probe runs before this lane's first container
+# run. A dead daemon halts here with the docker error text, the operator
+# action, and (inside an autopilot run) one halt card.
+bash "$HERE/probe-docker.sh"
+
+WORK=$IO
+mkdir -p "$WORK"
+# SPEC-049 M2: clear the fixed folder's contents at the start of every run.
+# The folder itself is never deleted, so the mounted host path never moves.
+if ! find "$WORK" -mindepth 1 -maxdepth 1 -exec rm -rf {} +; then
+  echo "FAIL: the geometry lane cannot clear its fixed I/O folder: $WORK (SPEC-049 M2)" >&2
+  exit 1
+fi
 
 echo "geometry (CDT-763-C2): the rail must not clip, cover, or scroll sideways"
 printf "$ROWFMT" screen state token expected actual result
 
 # One measured run per screen and viewport; both rail states ride it.
+# Staging lands in the stable subdirectory "$WORK/$s-$label" (SPEC-049 M2 —
+# the same path every run, overwritten); the mount stays the fixed root.
 run_screen() { # screen win(w,h) label
-  local s="$1" wh="$2" label="$3" d out json err
-  d=$(stage_geometry "$s" "$WORK/$s-$label") || return 0
-  out="$WORK/$s-$label.dump"
-  if ! run_dump "$d" "$wh" "$out"; then
+  local s="$1" wh="$2" label="$3" sub d out json err
+  sub="$s-$label"
+  d=$(stage_geometry "$s" "$WORK/$sub") || return 0
+  out="$WORK/$sub.dump"
+  if ! run_dump "$sub" "$wh" "$out"; then
     row "$s" "$label" "container-run" "exit 0 ($label)" "the run failed: $(head -2 "$out.stderr" | tr '\n' ' ')" "FAIL"
     return 0
   fi
-  json="$WORK/$s-$label.json"
+  json="$WORK/$sub.json"
   sed -n 's/.*<pre id="conf-geometry">\([^<]*\)<\/pre>.*/\1/p' "$out" | head -1 >"$json"
   if [ ! -s "$json" ]; then
     row "$s" "$label" "conf-geometry" "the geometry JSON ($label)" "absent from the dump" "FAIL"
@@ -119,23 +154,26 @@ run_screen() { # screen win(w,h) label
 # desktop screens were never measured there, so a fixed desktop column in the
 # needs inbox and the console det shipped past the frame.
 run_screen_390() { # screen label
-  local s="$1" label="$2" d out json err rows
-  d=$(bash "$HERE/stage.sh" live "$s" "$WORK/$s-$label") || return 0
+  local s="$1" label="$2" sub d out json err rows
+  sub="$s-$label"
+  d=$(bash "$HERE/stage.sh" live "$s" "$WORK/$sub") || return 0
   cp "$HERE/geometry.js" "$HERE/frame390.html" "$d/"
   sed -e 's#</body>#<script src="geometry.js"></script></body>#' \
     "$d/index.html" >"$d/index.geom" && mv "$d/index.geom" "$d/index.html"
-  out="$WORK/$s-$label.dump"
+  out="$WORK/$sub.dump"
+  # The one mount is the fixed I/O root (SPEC-049 M2); the frame and its page
+  # sit below /work in the run-stable staging subdirectory.
   if ! docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp \
-      -e HOME=/tmp -v "$d:/work:ro" "$IMAGE" \
+      -e HOME=/tmp -v "$IO:/work:ro" "$IMAGE" \
       chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
       --allow-file-access-from-files \
       --user-data-dir=/tmp/p --window-size=1280,900 --virtual-time-budget=3000 \
-      --dump-dom "file:///work/frame390.html" >"$out" 2>"$out.stderr"; then
+      --dump-dom "file:///work/$sub/frame390.html" >"$out" 2>"$out.stderr"; then
     row "$s" "$label" "container-run" "exit 0 ($label)" \
       "the run failed: $(head -2 "$out.stderr" | tr '\n' ' ')" "FAIL"
     return 0
   fi
-  json="$WORK/$s-$label.json"
+  json="$WORK/$sub.json"
   sed -n 's/.*<pre id="conf-geometry">\([^<]*\)<\/pre>.*/\1/p' "$out" | head -1 >"$json"
   if [ ! -s "$json" ]; then
     row "$s" "$label" "conf-geometry" "the geometry JSON ($label)" \

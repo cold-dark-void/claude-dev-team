@@ -160,7 +160,14 @@ header {
    the "Summary" section, and the foot (node line + collapse icon). 224 px
    expanded; the 60 px glyph rail collapsed (the C2 mechanism). The tally
    chips and the scope line retire with the canvas. */
-.brand { display: flex; gap: 8px; align-items: center; padding: 6px 8px 14px; }
+.brand { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 8px 14px; }
+/* CDT-785 ship gate (driver ruling on the CDT-789 regression): the version
+   the rail serves is the AC4 pair ("plugin v… · chiefd v…"), longer than the
+   artboard's short .ws <i>, so it must never grow the brand row and push
+   the C chip off its 26 px centre. When the pair does not fit the 224 px
+   row it wraps whole to its own line under the wordmark — the logo row
+   keeps its height and the pair stays visible; when a short version fits,
+   margin-left:auto parks it on the row as _side.html drew. */
 .brand h1 { color: var(--t1); font-size: 13px; font-weight: 600; margin: 0; }
 /* CDT-763-F3 (driver item G3): the version is _side.html's .ws <i> — Inter at
    12px in t3, never the mono family (mono is logs, console ids, commands). */
@@ -2832,7 +2839,11 @@ body[data-screen="desktop"][data-rail="collapsed"] .brand {
   padding-left: 0;
   padding-right: 0;
 }
+/* CDT-785 ship gate: the collapsed 60 px glyph rail keeps the chip alone —
+   the version hides with the wordmark it annotates (the .ws <i> has no
+   collapsed form; the pair's wrapped lines have no room on the glyph rail). */
 body[data-screen="desktop"][data-rail="collapsed"] .brand h1,
+body[data-screen="desktop"][data-rail="collapsed"] .brand-version,
 body[data-screen="desktop"][data-rail="collapsed"] .conn {
   display: none;
 }

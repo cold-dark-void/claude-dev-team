@@ -93,3 +93,8 @@ control-plane/*/testdata/**/*.db-shm
 
 # Never commit a run journal (private operator data). Tests use synthetic fixtures.
 *.db
+
+# Test-container I/O folders (SPEC-049 M1/M2): the fixed, reused host folders
+# the conformance lanes bind-mount, at .cache/docker-io/<tool>/ under the repo
+# root. Run state under a run-stable path — never committed.
+.cache/

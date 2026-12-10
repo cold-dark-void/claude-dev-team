@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Positive: the lane helper takes the staged dir as a parameter and mounts it — the
+# taint reaches the run through the function parameter.
+set -euo pipefail
+IMAGE=chief-conformance:cdt-714
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/lane-param.XXXX")
+mkdir -p "$WORK"
+
+run_dump() { # staged dir, window, out file
+  local dir="$1" win="$2" out="$3"
+  docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp \
+    -e HOME=/tmp -v "$dir:/work:ro" "$IMAGE" \
+    chromium --headless --window-size="$win" --dump-dom "file:///work/index.html" >"$out"
+}
+
+run_screen() { # screen win label
+  local s="$1" wh="$2" label="$3" d
+  d="$WORK/$s-$label"
+  mkdir -p "$d"
+  printf '<html></html>\n' > "$d/index.html"
+  run_dump "$d" "$wh" "$WORK/$s-$label.dump"
+}
+
+run_screen Runs "1280,900" desktop

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Positive: an image outside the sanctioned set (SPEC-049 AC5).
+set -euo pipefail
+docker run --rm --network=none -v "$PWD/data:/work:ro" alpine:3.19 true

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Positive: a scope script reaches for the arch-side registry (SPEC-049 AC7 — no
+# sanctioned cleanup path; the entries clear on the next WSL restart).
+set -euo pipefail
+count=$(grep -c 'docker-desktop-bind-mounts/arch' /proc/mounts)
+echo "arch entries: $count"
+for m in "${TMPDIR:-/tmp}"/docker-desktop-bind-mounts/arch/*; do
+  rm -rf "$m"
+done

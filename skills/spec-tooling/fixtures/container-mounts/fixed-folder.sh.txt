@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Negative: the fixed, reused folder of SPEC-049 M1 method (a) — the lane mounts the
+# stable root, clears its contents between runs, and keeps the pinned image.
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+IMAGE=chief-conformance:cdt-714
+IO="$ROOT/.cache/docker-io/check-geometry"
+mkdir -p "$IO"
+rm -rf "${IO:?}"/*
+
+for s in Runs Needs; do
+  d="$IO/$s-desktop"
+  mkdir -p "$d"
+  printf '<html></html>\n' > "$d/index.html"
+  docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp \
+    -e HOME=/tmp -v "$IO:/work:ro" "$IMAGE" \
+    chromium --headless --dump-dom "file:///work/$s-desktop/index.html" >"$IO/$s.dump"
+done

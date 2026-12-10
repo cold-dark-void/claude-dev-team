@@ -246,6 +246,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # CDT-785 — SPEC-049 M3 (AC2): the static container-I/O lint gates the job
+      # that owns the containers. It is pure bash/awk (no Docker), so it runs
+      # before the build step and fails fast on any mktemp-derived bind mount,
+      # non-sanctioned image, or arch-registry reference in the lane scripts.
+      - name: Lint container bind mounts (SPEC-049 M3)
+        run: bash skills/spec-tooling/check-container-mounts.sh
       - name: Build chief-conformance:cdt-714 and run the conformance lanes
         run: |
           set -euo pipefail

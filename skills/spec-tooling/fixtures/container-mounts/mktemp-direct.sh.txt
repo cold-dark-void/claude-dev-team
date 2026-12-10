@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Positive: the mount source is a mktemp directory (SPEC-049 M1).
+set -euo pipefail
+IMAGE=chief-conformance:cdt-714
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/lane-direct.XXXX")
+trap 'rm -rf "$WORK"' EXIT
+docker run --rm --network=none --read-only --tmpfs /tmp \
+  -v "$WORK:/work:ro" "$IMAGE" chromium --dump-dom "file:///work/index.html"

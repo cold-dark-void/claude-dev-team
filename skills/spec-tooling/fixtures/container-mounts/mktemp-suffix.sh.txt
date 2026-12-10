@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Positive: a suffix path of a mktemp variable is mounted ($VAR/out).
+set -euo pipefail
+IMAGE=chief-conformance:cdt-714
+STAGED=$(mktemp -d "${TMPDIR:-/tmp}/lane-suffix.XXXX")
+mkdir -p "$STAGED/out"
+docker run --rm --network=none --read-only --tmpfs /tmp \
+  -v "$STAGED:/work:ro" -v "$STAGED/out:/out" "$IMAGE" bash /work/inner.sh

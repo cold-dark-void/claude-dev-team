@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Negative (G-02): the digest-pinned build image variable and the fixed checkout root.
+# A temp dir minted here is scratch space and is never mounted.
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+IMAGE='docker.io/library/golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea'
+DIST="$ROOT/control-plane/dist"
+mkdir -p "$DIST"
+
+for target in linux-amd64 linux-arm64; do
+  os=${target%%-*}
+  arch=${target#*-}
+  scratch=$(mktemp -d)
+  printf 'plan\n' > "$scratch/plan"
+  docker run --rm \
+    --user "$(id -u):$(id -g)" \
+    -e HOME=/tmp/gohome \
+    -v "$ROOT":/src -w /src/control-plane \
+    -e GOOS="$os" -e GOARCH="$arch" -e CGO_ENABLED=0 \
+    "$IMAGE" \
+    go build -o "dist/node-agent-$target" ./cmd/node-agent
+  rm -rf "$scratch"
+done

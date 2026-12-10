@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Negative (G-02): CP_IMAGE defaults to the approved digest and the build mounts the
+# fixed checkout root. A temp file minted in one function (rendered, then published)
+# must not taint the parameter that names the checkout root in another function.
+set -euo pipefail
+CP_APPROVED_IMAGE='docker.io/library/golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea'
+CP_IMAGE="${CP_IMAGE:-$CP_APPROVED_IMAGE}"
+
+cp_build() { # root out pkg
+  local root="$1" out="$2" pkg="$3"
+  docker run --rm \
+    --user "$(id -u):$(id -g)" \
+    -e HOME=/tmp/gohome \
+    -v "$root":/src -w /src/control-plane \
+    -e CGO_ENABLED=0 \
+    "$CP_IMAGE" \
+    go build -o "$out" "./cmd/$pkg"
+}
+
+cp_publish() { # tmp dest mode
+  local tmp="$1" dest="$2" mode="$3"
+  install -m "$mode" "$tmp" "$dest"
+}
+
+cp_render() { # dest mode producer
+  local dest="$1" mode="$2" tmp
+  tmp=$(mktemp "${TMPDIR:-/tmp}/dev-team-render.XXXXXX")
+  printf 'unit\n' > "$tmp"
+  cp_publish "$tmp" "$dest" "$mode"
+  rm -f -- "$tmp"
+}
+
+root=$(git rev-parse --show-toplevel)
+cp_build "$root" "$root/control-plane/dist/chiefd" chiefd
+cp_render "$root/chiefd.service" 0644 cat

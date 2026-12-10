@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Positive (caller half): the mount source is the producer script stdout — the
+# mktemp path minted inside producer-stage.sh.
+set -euo pipefail
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+IMAGE=chief-conformance:cdt-714
+d=$(bash "$HERE/producer-stage.sh" live)
+cp "$HERE/geometry.js" "$d/"
+docker run --rm --network=none --read-only --tmpfs /tmp \
+  -v "$d:/work:ro" "$IMAGE" chromium --dump-dom "file:///work/index.html"

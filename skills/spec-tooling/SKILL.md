@@ -24,7 +24,9 @@ Governing contract: `specs/core/SPEC-008-spec-management.md`.
 | `source-exclude.md` | Canonical code-alignment exclude set (SPEC-008 § Source Exclusions). Include via `<!-- include: skills/spec-tooling/source-exclude.md agent=spec -->`. |
 | `check-format.sh` | Mechanized Phase-1 format check (9 required sections). Exit 0 = OK. |
 | `check-ac-clauses.sh` | Flags technical AC clauses no command can check (spec-ac-uncheckable-clause-lint, WARN-grade; wired into `tools/spec-lint.sh`). Exit 0 = clean. |
+| `check-container-mounts.sh` | Static container-I/O lint (SPEC-049 M3): fails any `.sh` under `control-plane/` and `skills/` that bind-mounts a `mktemp`-derived path, names an image outside the sanctioned set, or references the arch bind-mount registry. Pure bash/awk — no Docker. Exit 0 = clean. |
 | `fixtures/` | check-format fixtures (pre/post-fix) and check-ac-clauses fixtures (ac-style-flag/ac-style-clean). |
+| `fixtures/container-mounts/` | check-container-mounts fixtures (positive and negative). Bodies carry the `.sh.txt` suffix: the lint scans every `skills/**/*.sh`, so a `.sh` fixture would be a finding of its own. |
 
 Do NOT hand-edit include regions; refresh from the repo root:
 ```bash

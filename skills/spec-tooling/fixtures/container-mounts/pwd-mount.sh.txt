@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Negative: a fixed checkout path ($PWD) is run-stable, so it is not a finding.
+set -euo pipefail
+docker run --rm --network=none -v "$PWD/skills/spec-tooling:/work:ro" chief-conformance:cdt-714 true

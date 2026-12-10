@@ -12,7 +12,9 @@ bash control-plane/cmd/chiefd/web/conformance/stream/test.sh
 ```
 
 `test.sh` prints one line per assertion and ends with
-`conformance: stream PASS (AC10/AC11/AC12)`.
+`conformance: stream PASS (AC10/AC11/AC12)`. All three conformance lanes run in
+order through one command: `bash
+control-plane/cmd/chiefd/web/conformance/lanes-test.sh` (SPEC-049 AC6).
 
 ## The pinned invocation (AC12)
 
@@ -23,11 +25,16 @@ docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp -e HOME
   --user-data-dir=/tmp/p --window-size=1280,820 --dump-dom "file:///work/<page>"
 ```
 
+`$STAGED` is the harness's fixed, reused folder `.cache/docker-io/stream-test/`
+at the repo root (SPEC-049 M1/M2) — never a `mktemp` path.
+
 - `--network=none` — the page reads files, never the network. The stub `fetch`
   is the only source of `/v1` data.
 - `--user 1000:1000` — an unprivileged user; the harness runs no root.
 - `--read-only` plus `-v "$STAGED:/work:ro"` — the staged tree is read-only, so
-  a page cannot write into the checkout.
+  a page cannot write into the checkout. The mount source is that fixed folder,
+  so the host path is the same on every run and Docker Desktop's bind-mount
+  registry gains no entry per run (SPEC-049 M2).
 - `--tmpfs /tmp -e HOME=/tmp --user-data-dir=/tmp/p` — the only writable ground
   is the tmpfs, which is where chromium writes its profile.
 - `--headless --no-sandbox --disable-gpu --disable-dev-shm-usage` — the
@@ -37,6 +44,9 @@ docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp -e HOME
 The image is `chief-conformance:cdt-714` (Chromium 156 at `/usr/bin/chromium`,
 `CMD ["bash"]`, user `1000:1000`). `test.sh` runs `docker image inspect` first
 and fails closed — non-zero, naming the image — when it is absent (AC12).
+Before its first container run it runs the shared pre-flight probe
+(`conformance/probe-docker.sh`); a dead daemon halts the lane with the docker
+error text and the operator action (SPEC-049 M4).
 
 ## Running it without the container
 
@@ -48,8 +58,9 @@ FAIL: chief-conformance:cdt-714 image is absent — the conformance lane cannot 
 
 ## Staged layout
 
-`test.sh` stages a throwaway directory (`mktemp -d "${TMPDIR:-/tmp}/cdt716-stream.XXXX"`,
-removed on exit) and binds it read-only:
+`test.sh` stages the repo's fixed, reused folder
+`.cache/docker-io/stream-test/` (gitignored, created on first run, cleared at
+the start of every run, never deleted or moved) and binds it read-only:
 
 - `index.html` — the real page, sed-rewritten (`/static/…` → relative) with
   `fixtures.js` and `stub.js` injected before `app.js` and `driver.js` appended.

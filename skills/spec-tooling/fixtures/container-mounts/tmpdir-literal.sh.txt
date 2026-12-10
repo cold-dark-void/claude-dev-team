@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Positive: the mount source is a TMPDIR path — a run-unique base (SPEC-049 M1).
+set -euo pipefail
+IMAGE=chief-conformance:cdt-714
+mkdir -p "${TMPDIR:-/tmp}/lane-stage"
+docker run --rm --network=none -v "${TMPDIR:-/tmp}/lane-stage:/work:ro" "$IMAGE" true

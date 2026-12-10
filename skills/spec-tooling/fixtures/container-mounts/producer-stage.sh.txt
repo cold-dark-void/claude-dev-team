@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Positive (producer half): the script mints a mktemp directory and prints it on
+# stdout, so every caller that mounts the captured path leaks an arch entry — the
+# stage.sh case of SPEC-049 M1.
+set -euo pipefail
+MODE=${1:-live}
+DEST=${2:-}
+if [ -z "$DEST" ]; then
+  DEST=$(mktemp -d "${TMPDIR:-/tmp}/conf-$MODE.XXXX")
+fi
+mkdir -p "$DEST"
+printf 'boot\n' > "$DEST/conf-boot.js"
+printf '%s\n' "$DEST"

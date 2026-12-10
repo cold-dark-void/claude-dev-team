@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Positive: a file-local variable resolves to an image outside the sanctioned set.
+set -euo pipefail
+IMAGE=ubuntu:22.04
+docker create --name lane-scratch -v "$PWD/data:/work:ro" "$IMAGE" true

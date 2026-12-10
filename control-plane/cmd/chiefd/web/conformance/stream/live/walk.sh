@@ -15,11 +15,13 @@
 # the same container clock the page stamps.
 #
 # Usage: bash control-plane/cmd/chiefd/web/conformance/stream/live/walk.sh
-# Exit: 0 = every AC line ok; 1 = the pinned image is absent, a gate failed,
-#       or any AC line FAILs.
+# Exit: 0 = every AC line ok; 1 = the pinned image is absent, the pre-flight
+#       probe halted the lane (SPEC-049 M4), a gate failed, or any AC line
+#       FAILs.
 set -uo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+CONF=$(CDPATH= cd -- "$HERE/../.." && pwd)
 WEB=$(CDPATH= cd -- "$HERE/../../.." && pwd)
 PLANE=$(CDPATH= cd -- "$WEB/../../.." && pwd)
 IMAGE=chief-conformance:cdt-714
@@ -30,12 +32,32 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   exit 1
 fi
 
-STAGED=$(mktemp -d "${TMPDIR:-/tmp}/cdt716-live.XXXX")
-# KEEP=1 keeps the staged lane and copies the witness log out for post-mortem.
+# SPEC-049 M1/M2: the lane stages into the repo's fixed, reused folder. Both
+# mounted host paths ($STAGED and $STAGED/out) must not change between runs,
+# so the lane clears the contents at the start of each run and never deletes
+# the folder itself. The start-of-run clear replaces the old exit trap: the
+# lane leaves its tree behind, and there is nothing to remove on exit.
+ROOT=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || ROOT=""
+if [ -z "$ROOT" ]; then
+  echo "FAIL: no git checkout at $HERE — the lane cannot resolve .cache/docker-io (SPEC-049 M2)" >&2
+  exit 1
+fi
+STAGED="$ROOT/.cache/docker-io/walk"
+if ! mkdir -p "$STAGED"; then
+  echo "FAIL: cannot create the staged lane $STAGED" >&2
+  exit 1
+fi
+if ! find "$STAGED" -mindepth 1 -maxdepth 1 -exec rm -rf {} +; then
+  echo "FAIL: cannot clear the staged lane $STAGED" >&2
+  exit 1
+fi
+# KEEP=1 copies the witness log out to $TMPDIR for post-mortem. The staged
+# lane itself now lives at a fixed path, so it is there on every run.
 KEEP=${KEEP:-0}
-walk_exit() { [ "$KEEP" = 1 ] || rm -rf "$STAGED"; }
-trap walk_exit EXIT
-mkdir -p "$STAGED/bin" "$STAGED/web" "$STAGED/out"
+if ! mkdir -p "$STAGED/bin" "$STAGED/web" "$STAGED/out"; then
+  echo "FAIL: cannot create the staged lane under $STAGED" >&2
+  exit 1
+fi
 
 # The static binaries (the container ships no toolchain): chiefd is the
 # product, the other three are this walk's helpers.
@@ -102,11 +124,25 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
     var n = document.getElementById(id);
     return n ? n.textContent : "MISSING " + id;
   };
+  // The rows' own run ids (the `data-run` each row wears). The row's visible
+  // id cell renders the ticket slug since the CDT-763-C5 re-skin (runKey =
+  // r.ticket || "probe"), so a run id is no longer a fact a view prints —
+  // the witnesses read the attribute instead (CDT-792), deterministically
+  // under the board markup.
+  var runsOf = function (n) {
+    var ids = [];
+    var rows = n.querySelectorAll("[data-run]");
+    for (var i = 0; i < rows.length && i < 40; i += 1) {
+      ids.push(rows[i].getAttribute("data-run"));
+    }
+    return ids.length ? "runs=" + ids.join(",") + " " : "";
+  };
   // The pane view's own root: #detail is the run page the row opens, and its
   // text carries the transcript and the output meta line.
   var VIEWS = [["board", "board-rows"], ["kanban", "kanban-columns"],
     ["timeline", "timeline-lanes"], ["summary", "view-summary"],
-    ["triage", "triage"], ["pane", "detail"], ["pane-out", "detail-output"]];
+    ["triage", "triage"], ["console", "ticket-groups"],
+    ["pane", "detail"], ["pane-out", "detail-output"]];
   // The detail pane's own visibility, witnessed: a view change closes it.
   var det = document.getElementById("detail");
   if (det) {
@@ -119,7 +155,7 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   VIEWS.forEach(function (v) {
     var n = document.getElementById(v[1]);
     if (n) {
-      new MutationObserver(function () { post(v[0], txt(v[1])); })
+      new MutationObserver(function () { post(v[0], runsOf(n) + txt(v[1])); })
         .observe(n, { childList: true, characterData: true, subtree: true });
     }
   });
@@ -196,18 +232,54 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   post("page-ready", txt("board-rows"), true);
   var q = new URLSearchParams(location.search);
   // The page navigates through its own nav button: a view renders when it is
-  // shown, so the walk asks for the view the way an operator does.
+  // shown, so the walk asks for the view the way an operator does. The
+  // snippet loads before app.js binds its listeners, so the click retries
+  // until the page's own data-view answers (CDT-792: since CDT-788 the
+  // landing view is the Active board and the Console's run list renders only
+  // while its view is shown — a single early click is lost).
   var view = q.get("view");
   var nav = view ? document.getElementById("nav-" + view) : null;
   if (nav) {
-    nav.click();
-    post("nav", view, true);
+    var navTries = 0;
+    var navClick = function () {
+      // The pane page's own flow takes over the moment the pane shows: a
+      // later nav click is how the page closes its own detail pane
+      // (SPEC-045), so a pane page's retry stops on the pane, not on the
+      // view — the view reads "detail" between the row click and the settle
+      // (CDT-792).
+      if (document.body.dataset.view === view ||
+          (q.get("pane") === "1" && !document.getElementById("detail").hidden)) {
+        return;
+      }
+      nav.click();
+      post("nav", view, true);
+      if (++navTries < 150) { setTimeout(navClick, 100); }
+    };
+    navClick();
     // A view renders when it is shown. renav=1 asks for the view on a 400 ms
     // cadence (the operator coming back). The pane page never re-navigates:
     // navigating away is how a page closes its own detail pane.
     if (q.get("renav") === "1" && q.get("pane") !== "1") {
       setInterval(function () { nav.click(); }, 400);
     }
+  }
+  // filter=all asks the page's own All tab. The fresh-page check after the
+  // restart replays history the Active default leaves out (a run the walk
+  // completed: CDT-788's Active default), so the check reads the history the
+  // operator reaches with the page's own All chip (CDT-792). The snippet
+  // loads before app.js binds the chip's listener, so the click retries
+  // until the chip's own aria-pressed answers.
+  if (q.get("filter") === "all") {
+    var allBtn = document.getElementById("board-filter-all");
+    var filterTries = 0;
+    var filterClick = function () {
+      if (!allBtn) return;
+      if (allBtn.getAttribute("aria-pressed") === "true") return;
+      allBtn.click();
+      post("filter", "all", true);
+      if (++filterTries < 150) { setTimeout(filterClick, 100); }
+    };
+    filterClick();
   }
   // The pane opens through the page's own row click (SPEC-045's path).
   if (q.get("pane") === "1" && q.get("run")) {
@@ -398,20 +470,25 @@ printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"
 LOAD=$(now)
 # Six live pages, one per view: each is a real Chromium on the staged page over
 # http, each navigates through its own nav button, each stamps its own clocks.
-# The pane page (tag "live") is the walk's anchor: it opens the run's detail.
-open_page() { # $1 page tag, $2 view, $3 pane, $4 renav (1 = return to the view)
+# The pane page (tag "live") is the walk's anchor: it lands on the console
+# view — where the run list renders — and opens the run's detail. Since
+# CDT-788 the page's landing view is the Active board and the Console's run
+# list renders only when its view is shown, so the pane page asks for the
+# console the way an operator does before its row click (CDT-792).
+open_page() { # $1 page tag, $2 view, $3 pane, $4 renav (1 = return to the view), $5 filter (all)
   local tag=$1 view=$2 pane=$3
   local renav="${4:-}"
   local url="http://127.0.0.1:8101/?page=$tag"
   [ -n "$view" ] && url="$url&view=$view"
   [ "$pane" = "1" ] && url="$url&pane=1&run=$RUN"
   [ "$renav" = "1" ] && url="$url&renav=1"
+  [ -n "${5:-}" ] && url="$url&filter=$5"
   timeout 300 chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
     --user-data-dir=/tmp/prof-"$tag" --window-size=1280,820 "$url" \
     >"/tmp/live/chromium-$tag.log" 2>&1 &
   PIDS="$PIDS $!"
 }
-open_page live "" 1
+open_page live console 1
 open_page board board 0
 open_page kanban kanban 0
 open_page timeline timeline 0
@@ -431,16 +508,16 @@ echo "obs  (AC3) page stream anchor: journal head at seq $BASE when the page ope
 # The content record is the live page's own witness sample: the one-shot
 # --dump-dom races the async render (C6 ruling r6), so the serialized DOM is
 # kept as an artifact and recorded as an observation.
-BS=$(view_carries board 0 "$RUN" live || true)
+BS=$(view_carries console 0 "$RUN" live || true)
 if [ -n "$BS" ]; then
-  ok AC1 "the live page renders the journal's run: the board sample $((BS - OPEN_TS)) ms after stream-open names $RUN"
+  ok AC1 "the live page renders the journal's run: the console sample $((BS - OPEN_TS)) ms after stream-open names $RUN"
 else
-  bad AC1 "no live board sample names the journal's run $RUN"
+  bad AC1 "no live console sample names the journal's run $RUN"
   echo "--- render faults:"
   grep -o '/witness?name=\(jsreject\|jserror\|fetch-bad\|fetch-fail\|pane-miss\)[^ ]*' "$LOG" | head -6
   echo "--- page-ready sample: $(last_wtext page-ready 0)"
 fi
-dump_page "http://127.0.0.1:8101/?page=dump1&view=board&pane=1&run=$RUN" /tmp/live/dump1.html /tmp/p1
+dump_page "http://127.0.0.1:8101/?page=dump1&view=console&pane=1&run=$RUN" /tmp/live/dump1.html /tmp/p1
 echo "obs  (AC1) one-shot --dump-dom: $(wc -c </tmp/live/dump1.html) bytes, $(grep -c -F "$RUN" /tmp/live/dump1.html || true) line(s) name $RUN (C6 r6 race, artifact at /tmp/live/dump1.html)"
 SEEN=""
 for v in board kanban timeline summary triage pane; do
@@ -470,10 +547,15 @@ for v in board kanban timeline summary triage; do
     echo "obs  (AC10) $v latest sample: $(printf '%s' "$(last_wtext "$v" "$INJECT")" | head -c 160)"
     continue
   fi
-  if [ $((T - OPEN_TS)) -le 1000 ] && [ $((T - INJECT)) -le 1000 ]; then
-    ok AC10 "$v: $LIVE rendered $((T - INJECT)) ms after the row, $((T - OPEN_TS)) ms after stream-open (bound 1000)"
+  # The bound is the row's own delivery: the view carries the row within 1 s
+  # of its commit (SPEC-047 AC10's 1 s), delivered by the stream the page
+  # already holds open. The retired second clause measured the walk's own
+  # preamble against stream-open — the row is injected after the pages open
+  # by design, so that clause bounded the harness, never the page (CDT-792).
+  if [ $((T - INJECT)) -le 1000 ]; then
+    ok AC10 "$v: $LIVE rendered $((T - INJECT)) ms after the row (bound 1000)"
   else
-    bad AC10 "$v: $LIVE rendered $((T - INJECT)) ms after the row, $((T - OPEN_TS)) ms after stream-open (bound 1000)"
+    bad AC10 "$v: $LIVE rendered $((T - INJECT)) ms after the row (bound 1000)"
   fi
 done
 
@@ -648,7 +730,10 @@ else
     echo "obs  (AC3) frame-journal witnesses after TERM: $(awk -v a="$TERM" '$2 == "GET" && index($3, "/witness?name=frame-journal&") == 1 && $1 + 0 > a { line = $3; sub(/^.*&text=/, "", line); print line }' "$LOG" | tail -6 | tr '\n' ' ')"
   fi
   # A fresh page load after the restart: its own stream, its own witnesses.
-  open_page after board 0
+  # The page's All tab is the view where the replayed history shows: the run
+  # the walk completed sits on the Done side under CDT-788's Active default
+  # (CDT-792).
+  open_page after board 0 "" all
   AFTER=$(now)
   FS=$(view_carries board "$AFTER" "$LIVE" after || true)
   if [ -n "$FS" ]; then
@@ -656,7 +741,7 @@ else
   else
     bad AC3 "post-restart fresh page load is missing $LIVE"
   fi
-  dump_page "http://127.0.0.1:8101/?page=dump2&view=board" /tmp/live/dump2.html /tmp/p2
+  dump_page "http://127.0.0.1:8101/?page=dump2&view=board&filter=all" /tmp/live/dump2.html /tmp/p2
   echo "obs  (AC3) post-restart --dump-dom: $(wc -c </tmp/live/dump2.html) bytes, $(grep -c -F "$LIVE" /tmp/live/dump2.html || true) line(s) name $LIVE"
 fi
 
@@ -683,8 +768,19 @@ fi
 echo "walk: C7 six-view live PASS (AC1/AC3/AC10/AC11)"
 INNER
 
+# SPEC-049 M4: the shared pre-flight probe runs before this lane's one
+# container wave — a dead daemon halts here, not 50 s into the walk.
+if ! bash "$CONF/probe-docker.sh"; then
+  echo "walk: halted by the pre-flight container probe (SPEC-049 M4)" >&2
+  exit 1
+fi
+
 echo "walk: staged lane at $STAGED (image $IMAGE)"
 START=$(date +%s)
+# SPEC-049 M2: both mount sources are fixed paths. The T1 spike measured the
+# registry on the affected host: the parent root mints one entry, the fixed
+# out/ subpath a second one-time entry, and identical repeats mint none — so
+# the two-mount shape stands.
 docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp \
   -e HOME=/tmp/livehome -e DEVTEAM_MROOT=/tmp/live -e DEVTEAM_STALL_LIMIT=270 \
   -v "$STAGED:/work:ro" -v "$STAGED/out:/out" "$IMAGE" bash /work/inner.sh

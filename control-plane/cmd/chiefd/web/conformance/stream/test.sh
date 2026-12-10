@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # CDT-716-C6 Chromium conformance harness for the streams (SPEC-047 M11,
 # AC10/AC11/AC12). The page under test is the real index.html + app.js, staged
-# into a throwaway directory with a stub EventSource, a stub fetch, and stub
-# timers injected before app.js, and the driver appended: git holds no second
-# copy of the app's markup and no copy of app code.
+# into the harness's fixed, reused folder with a stub EventSource, a stub
+# fetch, and stub timers injected before app.js, and the driver appended: git
+# holds no second copy of the app's markup and no copy of app code.
 #
 # Usage: bash control-plane/cmd/chiefd/web/conformance/stream/test.sh
-# Exit: 0 PASS; 1 the pinned image is absent (AC12) or an assertion failed.
+# Exit: 0 PASS; 1 the pinned image is absent (AC12), the container probe
+# halted the lane (SPEC-049 M4), or an assertion failed.
 set -euo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+CONF=$(CDPATH= cd -- "$HERE/.." && pwd)
 WEB=$(CDPATH= cd -- "$HERE/../.." && pwd)
 IMAGE=chief-conformance:cdt-714
 
@@ -19,8 +21,24 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   exit 1
 fi
 
-STAGED=$(mktemp -d "${TMPDIR:-/tmp}/cdt716-stream.XXXX")
-trap 'rm -rf "$STAGED"' EXIT
+# SPEC-049 M4: the shared pre-flight probe runs before this lane's first
+# container run. A dead daemon halts here, with the docker error text and the
+# operator action, instead of failing mid-wave.
+bash "$CONF/probe-docker.sh"
+
+# SPEC-049 M1/M2: the staged tree is the harness's fixed, reused folder. The
+# mounted host path must not change between runs, so the lane clears the
+# contents at the start of each run and never deletes the folder itself
+# (Docker Desktop's bind-mount registry keys on the host path).
+ROOT=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || ROOT=""
+if [ -z "$ROOT" ]; then
+  echo "FAIL: no git checkout at $HERE — the lane cannot resolve .cache/docker-io (SPEC-049 M2)" >&2
+  exit 1
+fi
+STAGED="$ROOT/.cache/docker-io/stream-test"
+mkdir -p "$STAGED" || { echo "FAIL: cannot create the staged folder $STAGED" >&2; exit 1; }
+find "$STAGED" -mindepth 1 -maxdepth 1 -exec rm -rf {} + \
+  || { echo "FAIL: cannot clear the staged folder $STAGED" >&2; exit 1; }
 cp "$WEB/app.js" "$WEB/style.css" "$STAGED/"
 cp "$HERE/stub.js" "$HERE/fixtures.js" "$HERE/driver.js" "$STAGED/"
 mkdir -p "$STAGED/pages"
