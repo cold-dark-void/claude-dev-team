@@ -345,16 +345,34 @@
       <h2 id="summary-headline" class="lead" aria-live="polite">Reading the journal…</h2>
       <!-- CDT-763-F3 (ruling T9): the sub line under the headline retires —
            today.html's head is the lead alone. -->
+      <!-- CDT-790 AC2: each section caps its rows (five Needs-you items, every
+           live run, the last five finished) and carries a "Show all" verb that
+           opens the Runs view on that group's filter. The verb rides the head's
+           own line, so the head keeps its 12 px label. It sits beside the
+           heading, never inside it: a button in the heading would make the
+           heading's own name read "Needs you Show all". -->
       <section class="summary-needs" aria-label="Needs you">
-        <h2 class="sh">Needs you</h2>
+        <div class="sh-row">
+          <h2 class="sh">Needs you</h2>
+          <button id="summary-show-needs" type="button" class="summary-show-all" hidden
+            >Show all</button>
+        </div>
         <div id="summary-needs" class="box summary-cards"></div>
       </section>
-      <section class="summary-working" aria-label="Working now" data-conf="working-panel">
-        <h2 class="sh">Working now</h2>
+      <section class="summary-working" aria-label="Live work" data-conf="working-panel">
+        <div class="sh-row">
+          <h2 class="sh">Live work</h2>
+          <button id="summary-show-live" type="button" class="summary-show-all" hidden
+            >Show all</button>
+        </div>
         <div id="summary-working" class="box"></div>
       </section>
-      <section class="summary-earlier" aria-label="Earlier today">
-        <h2 class="sh">Earlier today</h2>
+      <section class="summary-earlier" aria-label="Recently finished">
+        <div class="sh-row">
+          <h2 class="sh">Recently finished</h2>
+          <button id="summary-show-finished" type="button" class="summary-show-all" hidden
+            >Show all</button>
+        </div>
         <div id="summary-earlier" class="box summary-chips"></div>
       </section>
     </div>
@@ -535,6 +553,10 @@
         <span class="timeline-pill" aria-current="true">Bars</span>
         <span class="timeline-pill">Table</span>
       </span>
+      <!-- CDT-790 AC4: the view's window. The default is the last 24 hours;
+           the lanes draw from the runs whose newest journal event is inside it. -->
+      <div id="timeline-windows" class="timeline-windows" role="group"
+        aria-label="Timeline window"></div>
       <span class="board-sp" aria-hidden="true"></span>
       <p id="timeline-count" class="timeline-count" data-conf="timeline-head" aria-live="polite"></p>
     </header>

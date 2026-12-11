@@ -32,9 +32,9 @@
         "pane": "cdt-671-progress-signal · omp · stint 2, halted 4m, retry_budget 2 / retry_remaining 1, parked with no session progress (run_halted reason stalled, detail per SPEC-044 CDT-731 AC4), why-text go test ./chief/... — the pane the artboard draws is the decision pane of that stalled halt (CDT-789 AC3: its state word is Stalled; a workflow halt's pane words Needs a decision)"
       },
       "Calm.html": {
-        "runs": "cdt-671-progress-signal, cdt-600-dogfood (Needs you), cdt-672-web-ui-v2 (Working now), cdt-673-omp-runbook + devteam-setup-probe (Earlier today)",
+        "runs": "cdt-671-progress-signal, cdt-600-dogfood (Needs you), cdt-672-web-ui-v2 (Live work), cdt-673-omp-runbook + devteam-setup-probe (Recently finished) — CDT-790 AC2 renames the Today heads to the bands it caps; the artboard's 'Working now' and 'Earlier today' heads are the label divergence recorded in the AC6 driver notes",
         "headline": "one working, two needing a word — the working count is the data (1 running); the needs count is the artboard's reading of the run the operator stopped",
-        "chips": "CDT-673 and Setup probe, the two terminal runs of the day"
+        "chips": "CDT-673 and Setup probe, the two newest finished runs (AC2 caps the section at five, so both draw)"
       },
       "Kanban.html": {
         "runs": "all six",

@@ -165,6 +165,9 @@ function syncScreen() {
 function gotoView(view) {
   if (!$("detail").hidden) closeDetail();
   setMobileNav(false);
+  // CDT-790 AC2: Today's "Show all" narrow belongs to the runs list only — a
+  // verb that opens any other view leaves the list whole for the next visit.
+  if (view !== "board") runsGroupFilter = "";
   showView(view);
 }
 
@@ -266,25 +269,39 @@ function rememberTheme(dark) {
   }
 }
 
+// storedChoice and rememberChoice are the page's one localStorage pair
+// (SPEC-003 copy-extract): a read that refuses, holds nothing, or holds a
+// value isKnown rejects answers with the fallback; a write that refuses is
+// swallowed. The rail, the toggle set, and the timeline window ride it. The
+// theme keeps its own pair: its fallback is the OS setting, not a table row.
+function storedChoice(key, isKnown, fallback) {
+  try {
+    const v = localStorage.getItem(key);
+    return isKnown(v) ? v : fallback;
+  } catch (err) {
+    return fallback;
+  }
+}
+
+function rememberChoice(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch (err) {
+    // Storage refused: the choice still answers this page's lifetime.
+  }
+}
+
 // The sidebar rail (CDT-763-C2): expanded is the default on every first
 // load, and a collapsed choice carries to the next visit under one key of
 // its own, guarded like the theme's.
 const SIDEBAR_KEY = "chief.sidebar";
 
 function storedRail() {
-  try {
-    return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
-  } catch (err) {
-    return false;
-  }
+  return storedChoice(SIDEBAR_KEY, (v) => v === "collapsed", "") === "collapsed";
 }
 
 function rememberRail(collapsed) {
-  try {
-    localStorage.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "expanded");
-  } catch (err) {
-    // Storage refused: the toggle still answers this page's lifetime.
-  }
+  rememberChoice(SIDEBAR_KEY, collapsed ? "collapsed" : "expanded");
 }
 
 function applyRail(collapsed) {
@@ -408,19 +425,29 @@ function isStalled(r) {
 // (CDT-698-C2 AC1).
 const OPERATOR_HALT = "operator_halt";
 
-// HALT_READINGS words each named halt for a person. The reason code is a
-// journal token; the inbox row is an operator's sentence, so no code reaches
-// the page and an unnamed reason never prints its code (CDT-698-C2 AC3).
-const HALT_READINGS = {
-  stalled: "Stalled · no session progress",
-  lease_lost: "Halted · the node lost its lease",
-  reconcile_failed: "Halted · the Chief could not read its state",
-  budget_exhausted: "Halted · the run budget ran out",
-  handshake_failed: "Could not start · the session never opened",
-  premise_undelivered: "Halted · the premise never reached the session",
-  workflow_halt: "Halted · the workflow asks for a decision",
-  operator_halt: "Stopped · by you",
+// HALT_CAUSES words each named halt for a person in its two parts: the state
+// word the row leads with, and the halt's own cause clause. The reason code is
+// a journal token; the inbox row is an operator's sentence, so no code reaches
+// the page and an unnamed reason never prints its code (CDT-698-C2 AC3). The
+// cause is data, not prose to cut: CDT-790 AC3 prints it on a card, and
+// haltCause reads it straight off this table.
+const HALT_CAUSES = {
+  stalled: { word: "Stalled", cause: "no session progress" },
+  lease_lost: { word: "Halted", cause: "the node lost its lease" },
+  reconcile_failed: { word: "Halted", cause: "the Chief could not read its state" },
+  budget_exhausted: { word: "Halted", cause: "the run budget ran out" },
+  handshake_failed: { word: "Could not start", cause: "the session never opened" },
+  premise_undelivered: { word: "Halted", cause: "the premise never reached the session" },
+  workflow_halt: { word: "Halted", cause: "the workflow asks for a decision" },
+  operator_halt: { word: "Stopped", cause: "by you" },
 };
+
+// HALT_READINGS is the same table's sentence form: the state word over its
+// cause clause. One table words a halt; nothing restates its prefix.
+const HALT_READINGS = Object.fromEntries(
+  Object.entries(HALT_CAUSES)
+    .map(([reason, { word, cause }]) => [reason, `${word} · ${cause}`]),
+);
 const HALT_FALLBACK_READING = "Halted · it needs your decision";
 
 // WORKFLOW_HALT is the parked halt's reason token (SPEC-044 CDT-731 AC1),
@@ -789,23 +816,10 @@ let progressTS = new Map();
 // fold (CDT-697 AC5) and of the Why-it-halted reading.
 let checksById = new Map();
 
-// The inbox order (CDT-763-C2 AC1): the runs that wait on a decision lead,
-// the runs the operator stopped follow as plain rows, the live and finished
-// ones fall below them. The spawn-slot wait (CDT-721-C5) sits below the
-// rows you stopped and above the live ones: it waits on time, not you.
-// CDT-789 AC3 names the halt keys the fold now answers: needs (the run that
-// asks), no_start (the session that never opened), and the halted alias the
-// fallback words.
-const STATE_ORDER = ["needs", "halted", "no_start", "stalled", "failed",
-  "stopped", "waiting", "running",
-  "claimed", "new", "completed"];
-
-// stateRank is the board's one urgency rank: the position in STATE_ORDER, and
-// a state the order does not name ranks last.
-function stateRank(state) {
-  const i = STATE_ORDER.indexOf(state);
-  return i === -1 ? STATE_ORDER.length : i;
-}
+// CDT-763-C2 AC1's state-word rank (STATE_ORDER/stateRank) retires with
+// CDT-790 AC1: sortRuns orders every screen that draws runs and the group order
+// RUN_SORT_GROUPS is the only rank the page ships. CDT-789 AC3 words the states
+// (STATE_FORMS) and HALT_CAUSES words each halt; nothing reads a state rank.
 
 async function refreshBoard() {
   try {
@@ -935,11 +949,13 @@ function queueFact(r) {
 // runs first, then the live ones. A row is a pick: it fills the decision
 // pane beside it. The actions live in the pane, not in small row buttons
 // (CDT-697 AC2).
+// inboxRows is the Needs-you screen's row set (CDT-763-C2 AC1): every run the
+// journal has not finished, in the page's one order (CDT-790 AC1) — the runs
+// that wait on a decision lead, and inside that group the newest journal event
+// leads. The view narrows it to the runs that wait on you (renderInbox).
 function inboxRows(rows) {
   const live = rows.filter((r) => runStateKey(r) !== "completed");
-  return live.sort((a, b) =>
-    (stateRank(runStateKey(a)) - stateRank(runStateKey(b)))
-    || String(a.run_id).localeCompare(String(b.run_id)));
+  return sortRuns(live);
 }
 
 // waitsOnOperator is the server's reading, folded (CDT-788 AC1). chiefd
@@ -1196,10 +1212,11 @@ function mobileTopCard(r) {
   $("mobile-top-state").textContent = factLine([inboxKind(r),
     r.host ? hostWord(r.host, "title") : ""]);
   $("mobile-top-title").textContent = inboxTitle(r);
-  // CDT-763-F1 (driver item Mobile): the card's reason line is the halt's own
-  // plain-language prose — the sentence the decision pane prints — and a run
-  // with nothing to say leaves the line out, so the card carries no empty gap.
-  const why = decisionWhy(r);
+  // CDT-763-F1 (driver item Mobile) gave the card the pane's prose sentence;
+  // CDT-790 AC3 makes it the one-line reason — the state word and its named
+  // cause — and a run with nothing to say leaves the line out, so the card
+  // carries no empty gap.
+  const why = shortHaltReason(r);
   $("mobile-top-why").hidden = why === "";
   $("mobile-top-why").textContent = why;
   $("mobile-top-age").textContent = fmtAgeShort(r.last_heartbeat_ts);
@@ -1418,6 +1435,38 @@ function decisionWhy(r) {
     : "The run is new and unclaimed.";
 }
 
+// SHORT_REASON_CHARS bounds a card's one-line reason: the gate's rationale is
+// the longest clause a halt carries, and the line the cards print never wraps
+// into a paragraph (SPEC-045 ### CDT-790 AC3).
+const SHORT_REASON_CHARS = 64;
+
+// haltCause words a halt's own named reason, short: the cause clause the halt
+// table carries, and for a run parked at a gate the gate's own question. It
+// composes no sentence — the card joins it to the state word.
+function haltCause(r) {
+  const reason = (r.halt && r.halt.reason) || "";
+  const card = reason === WORKFLOW_HALT ? workflowHaltCard(r) : null;
+  if (card) {
+    return card.rationale.startsWith(APPROVAL_WAIT_PREFIX)
+      ? `waiting for your answer at the ${card.gate} gate`
+      : `the ${card.gate} gate asks: ${clip(card.rationale, SHORT_REASON_CHARS)}`;
+  }
+  if (isStalled(r) && !r.halt) return HALT_CAUSES[STALLED_HALT].cause;
+  const named = HALT_CAUSES[reason];
+  return named ? named.cause : "";
+}
+
+// shortHaltReason is a halt card's one reason line (CDT-790 AC3): the state
+// word from the one state table (CDT-789 AC3 — "Needs a decision", "Stopped",
+// "Could not start", "Stalled") over the halt's own named cause, on one line.
+// The long prose stays on the panes that read a sentence: Run detail, the
+// decision pane, and the runs drawer.
+function shortHaltReason(r) {
+  const word = stateForm(r, "triage");
+  const cause = haltCause(r);
+  return cause ? `${word} · ${cause}` : word;
+}
+
 // markInboxSelected highlights the inbox row the decision pane answers.
 function markInboxSelected() {
   for (const row of $("inbox-list").children) {
@@ -1582,19 +1631,24 @@ const HEADLINE_LINES = {
 const SUMMARY_EMPTY = {
   needs: "Nothing needs a word from you.",
   working: "No run is working.",
-  earlier: "Nothing has finished today.",
+  earlier: "Nothing has finished.",
 };
 
-// SUMMARY_EARLIER_ROWS bounds the earlier window when nothing finished
-// today (CDT-715-C6 r4): the artboard (Calm.html:53) shows two chips, and
-// the shipped day filter starves on a recorded journal. The window is the
-// artboard's own shape, the data is the journal's — the C5 r5
-// BOARD_LOG_LINES precedent.
-const SUMMARY_EARLIER_ROWS = 2;
+// TODAY_NEEDS_ROWS and TODAY_FINISHED_ROWS are the Today view's caps
+// (SPEC-045 ### CDT-790 AC2): the five newest runs that need a word, and the
+// last five finished ones. The live band is uncapped — every running and
+// queued run is work the operator would otherwise miss. Each capped section
+// carries a "Show all" verb into the Runs view when its cap cuts rows; the
+// live band carries the verb whenever it draws rows. The two-row earlier
+// window retires with the day filter it stood in for.
+const TODAY_NEEDS_ROWS = 5;
+const TODAY_FINISHED_ROWS = 5;
 
 // WORKING_STATES are the runs the Chief is busy with: a live session. A
 // queued run waits for a runner and a finished run is history, so neither is
-// "working".
+// "working". The headline's working count and the timeline's open-ended bar
+// read it; the Today view's live band reads the shared groups instead, so it
+// shows the queue beside the live sessions (CDT-790 AC2).
 const WORKING_STATES = ["running", "claimed"];
 
 function countWord(n) {
@@ -1612,39 +1666,45 @@ function summaryHeadline(working, needs) {
   return `${w} ${n}`;
 }
 
-function summaryWorkingRows(rows) {
-  return rows.filter((r) => WORKING_STATES.includes(runStateKey(r)));
+// summaryGroupRows is one Today section's row set (SPEC-045 ### CDT-790 AC2):
+// the page's one order (sortRuns), narrowed to the shared groups the section
+// names. The group tests are RUNS_GROUPS' own, so Today, the Runs list, the
+// Board's columns, and the sort read one membership rule and one order.
+function summaryGroupRows(rows, groups) {
+  return sortRuns(rows).filter((r) => groups.includes(runGroupKey(r)));
 }
 
 // summaryNeedsRows is the inbox's rule, unchanged: the runs that wait on the
-// operator (waitsOnOperator). A run you stopped asks for nothing (AC3).
+// operator (the served needs_operator reading, RUNS_GROUPS' "needs-you" band).
+// A run you stopped asks for nothing (CDT-788 AC4).
 function summaryNeedsRows(rows) {
-  return rows.filter(waitsOnOperator);
+  return summaryGroupRows(rows, ["needs-you"]);
 }
 
-// dayStamp names the calendar day one timestamp falls on, read in the
-// operator's own day terms. An absent or unreadable time has no day, so it is
-// never "today".
-function dayStamp(value) {
-  if (!value) return "";
-  const d = value instanceof Date ? value : new Date(Date.parse(value));
-  if (Number.isNaN(d.getTime())) return "";
-  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+// summaryWorkingRows is the live band (CDT-790 AC2): every running and queued
+// run — the Running and Queued groups, uncapped. A finished run is history and
+// a run that needs you has its own section, so neither lands here.
+function summaryWorkingRows(rows) {
+  return summaryGroupRows(rows, ["running", "queued"]);
 }
 
-// summaryEarlier is the runs that finished today (AC2). When the day holds
-// none, the bounded earlier window stands in: the last
-// SUMMARY_EARLIER_ROWS terminal runs in the board's own urgency order
-// (CDT-715-C6 r4). The chips keep fmtAge, so an older run says its age.
-function summaryEarlier(rows, now) {
-  const today = dayStamp(now);
-  if (!today) return [];
-  const sameDay = rows.filter((r) => TERMINAL_STATES.includes(stateKey(r.state))
-    && dayStamp(r.last_heartbeat_ts) === today);
-  if (sameDay.length) return sameDay;
-  return boardRows(rows)
-    .filter((r) => TERMINAL_STATES.includes(stateKey(r.state)))
-    .slice(-SUMMARY_EARLIER_ROWS);
+// summaryFinishedRows is the finished band (AC2): the Done group — the terminal
+// history, the halt you chose included — newest journal event first, under the
+// CDT-788 Active rule: one newest row per ticket, and a ticket whose newest
+// row is live (Needs you, Running, or Queued) keeps its history in that live
+// row, so the ticket never draws twice on Today. renderSummary keeps the last
+// TODAY_FINISHED_ROWS of them.
+function summaryFinishedRows(rows) {
+  const liveTickets = new Set(
+    summaryGroupRows(rows, ["needs-you", "running", "queued"])
+      .map((r) => ticketGroupKey(r)));
+  const seen = new Set();
+  return summaryGroupRows(rows, ["done"]).filter((r) => {
+    const t = ticketGroupKey(r);
+    if (liveTickets.has(t) || seen.has(t)) return false;
+    seen.add(t);
+    return true;
+  });
 }
 
 // dayLine words the today head's day (today.html: "Wednesday 25 November"):
@@ -1655,13 +1715,14 @@ function dayLine(now) {
   return `${DAY_NAMES[now.getDay()]} ${now.getDate()} ${LONG_MONTHS[now.getMonth()]}`;
 }
 
-// summaryWhy words a card's one line from the journal's own facts: the halt's
-// plain-language reading, the failure's next step, and otherwise the decision
-// pane's reading. No reason code reaches the page (the C2 rule).
+// summaryWhy words a Today card's one line (SPEC-045 ### CDT-790 AC3): a halt
+// card prints the state word and its named cause on one line, never the long
+// prose — the paragraph readings live on Run detail, the decision pane, and
+// the runs drawer. A row that names no halt prints the pane's reading. No
+// reason code reaches the page (the C2 rule).
 function summaryWhy(r) {
   const k = runStateKey(r);
-  if (isHaltKey(k) || k === "stalled") return haltWhy(r);
-  if (k === "failed") return "The run failed. A fresh attempt starts from the ticket.";
+  if (isHaltKey(k) || k === "stalled" || k === "failed") return shortHaltReason(r);
   return decisionWhy(r);
 }
 
@@ -1849,8 +1910,8 @@ function mobileRunActions(r) {
 }
 
 // mobileRunGroups fills the phone's list (CDT-763-F6, driver item P3): the
-// journal in the runs list's own four groups, in the runs list's own order
-// (RUNS_GROUPS + boardOrder), each band over its own rows. Needs you leads the
+// journal in the runs list's own four groups, in the page's one order
+// (RUNS_GROUPS + sortRuns), each band over its own rows. Needs you leads the
 // list, so the phone draws no separate needs panel beside it.
 //
 // Driver item P4: one row answers — the phone's selected needs row
@@ -1858,7 +1919,7 @@ function mobileRunActions(r) {
 // row carries none.
 function mobileRunGroups(host, rows) {
   const test = boardFilterTest();
-  const list = boardOrder(boardRows(rows)).filter((r) => test(r));
+  const list = boardRows(rows).filter((r) => test(r) && inGroupNarrow(r));
   const pick = mobileTopRun(rows);
   for (const [, word, iconKey, groupTest] of RUNS_GROUPS) {
     const group = list.filter((r) => groupTest(r));
@@ -1871,10 +1932,33 @@ function mobileRunGroups(host, rows) {
   }
 }
 
+// SUMMARY_SHOW_ALL names each Today section's "Show all" verb and the group it
+// opens in the Runs view (CDT-790 AC2). The live band opens the Running group;
+// the queued runs it also draws ride the Runs list's Queued band.
+const SUMMARY_SHOW_ALL = [
+  ["summary-show-needs", "needs-you"],
+  ["summary-show-live", "running"],
+  ["summary-show-finished", "done"],
+];
+
+// summaryShowAll stamps one section's verb: AC2 shows it only when that section
+// cut rows. A section that draws everything it has says nothing.
+function summaryShowAll(cuts) {
+  for (const [id, group] of SUMMARY_SHOW_ALL) {
+    $(id).hidden = !cuts[group];
+  }
+}
+
 function renderSummary(rows) {
   const now = new Date();
   const needs = summaryNeedsRows(rows);
   const working = summaryWorkingRows(rows);
+  const finished = summaryFinishedRows(rows);
+  // AC2's caps: the five newest Needs-you items and the last five finished
+  // runs. The live band is uncapped — every running and queued run is live
+  // work — so it cuts nothing and its verb stays hidden.
+  const needsShown = needs.slice(0, TODAY_NEEDS_ROWS);
+  const finishedShown = finished.slice(0, TODAY_FINISHED_ROWS);
   $("summary-when").textContent = dayLine(now);
   $("summary-headline").textContent = summaryHeadline(working.length, needs.length);
 
@@ -1896,8 +1980,8 @@ function renderSummary(rows) {
   // list's own "Needs you" band, so the phone draws no needs panel beside it.
   // The desktop Today page keeps the cards, the empty line, and the order.
   if (!isPhone) {
-    if (!needs.length) needsHost.appendChild(el("p", "empty", SUMMARY_EMPTY.needs));
-    for (const r of needs) needsHost.appendChild(summaryNeedCard(r));
+    if (!needsShown.length) needsHost.appendChild(el("p", "empty", SUMMARY_EMPTY.needs));
+    for (const r of needsShown) needsHost.appendChild(summaryNeedCard(r));
   }
 
   const listHost = $("summary-runlist");
@@ -1920,11 +2004,19 @@ function renderSummary(rows) {
   // after-reading): the Today head is the artboard's headline alone. The
   // after-reading keeps its carriers — the chat rail's meta line and the
   // console's queued row read slotAfterReading.
-  const earlier = summaryEarlier(rows, now);
   const earlyHost = $("summary-earlier");
   earlyHost.replaceChildren();
-  if (!earlier.length) earlyHost.appendChild(el("p", "empty", SUMMARY_EMPTY.earlier));
-  for (const r of earlier) earlyHost.appendChild(summaryChip(r));
+  if (!finishedShown.length) earlyHost.appendChild(el("p", "empty", SUMMARY_EMPTY.earlier));
+  for (const r of finishedShown) earlyHost.appendChild(summaryChip(r));
+  // AC2: each section's "Show all" verb opens the Runs view on its group's
+  // filter, and it rides only a section that cut rows. The live band is
+  // uncapped — every running and queued run is live work — so it cuts no row
+  // and its verb stays hidden.
+  summaryShowAll({
+    "needs-you": needs.length > needsShown.length,
+    running: false,
+    done: finished.length > finishedShown.length,
+  });
 }
 
 // --- The Runs board view (CDT-698-C4) --------------------------------
@@ -1978,24 +2070,12 @@ function isActiveRow(r) {
     || key === "waiting" || key === "queued" || key === "stalled";
 }
 
-// newestFirst is the All view's order (AC6): the history reads newest first.
-// The age cell reads the same field, so the order and the printed age agree,
-// and the run id keeps a journal row with no time in a stable place.
-function newestFirst(rows) {
-  return rows.slice().sort((a, b) => String(b.last_heartbeat_ts || "")
-    .localeCompare(String(a.last_heartbeat_ts || ""))
-    || String(b.run_id).localeCompare(String(a.run_id)));
-}
-
-// boardRows is the board's row set: one row per ticket (R1), narrowed by the
-// list's own tab. Under the urgency tabs the inbox's order leads; under All
-// the history reads newest first (AC6).
+// boardRows is the board's row set: one row per ticket (R1) in the page's one
+// order (CDT-790 AC1). CDT-788 AC6's flat newest-first reading of the All tab
+// is superseded by the shared sort: the history still reads newest event first
+// inside its group, and the groups put the live work above it.
 function boardRows(rows) {
-  const list = ticketRows(rows);
-  if (boardFilter === "all") return newestFirst(list);
-  return list.sort((a, b) =>
-    (stateRank(runStateKey(a)) - stateRank(runStateKey(b)))
-    || String(a.run_id).localeCompare(String(b.run_id)));
+  return sortRuns(ticketRows(rows));
 }
 
 // The list's tabs (CDT-763-F2 T13, chief-linear runs.html): All, Active, Done.
@@ -2012,7 +2092,32 @@ const BOARD_FILTERS = [
 // boardFilter is the run list's one choice, shared by the views that list
 // runs — Runs, Console, and the Timeline (AC6) — so the operator's read of
 // "live work" is one reading. It is never the inbox's choice.
+//
+// CDT-790 AC5: Active is the Console's live-only default as well as the runs
+// list's, and its membership (isActiveRow) is exactly the live work the
+// Console shows: the rows that need you, the running runs, and the queue.
 let boardFilter = "active";
+
+// runsGroupFilter is the Today view's hand-off (CDT-790 AC2): "" draws every
+// band, and a group key draws that band alone. A band is the Runs view's own
+// heading, so the filtered list names itself; the runs screen's tabs clear the
+// narrow, and so does leaving the view.
+let runsGroupFilter = "";
+
+// inGroupNarrow is that hand-off as one predicate: a row is on the list when no
+// band is open, and only in its own band when one is. The runs list and the
+// phone's list read this and nothing else.
+const inGroupNarrow = (r) => !runsGroupFilter || runGroupKey(r) === runsGroupFilter;
+
+// showRunsGroup opens the Runs view on one group's filter (AC2). The list
+// reads its All tab under the narrow, so the band shows the whole history it
+// names rather than the Active set's slice of it.
+function showRunsGroup(group) {
+  runsGroupFilter = group;
+  boardFilter = "all";
+  gotoView("board");
+  applyListFilter();
+}
 
 // RUNS_GROUPS is the runs list's grouping (T13, runs.html:6-22): the runs
 // that need you lead, the working run follows, the queue follows it, and the
@@ -2047,21 +2152,59 @@ const RUNS_GROUPS = [
   }],
 ];
 
-// RUNS_ROW_ORDER is the row order inside one group (runs.html:7-21): the
-// group's own state reading ranks the rows — in Needs you the stalled run
-// leads the stopped one, in Done the shipped lead the failed — and the run id
-// breaks ties.
-const RUNS_ROW_ORDER = ["needs", "halted", "no_start", "stalled", "stopped",
-  "running", "claimed",
-  "new", "waiting", "queued", "completed", "failed"];
+// RUN_SORT_GROUPS is the one group order every screen that draws runs uses
+// (SPEC-045 ### CDT-790 AC1): the runs list's bands, in the runs list's own
+// order — Needs you, Running, Queued, Done. One table decides the bands and the
+// order between them. The state-word rank inside a group retires with
+// RUNS_ROW_ORDER: the CDT-763-C4 ruling D1 ordering it encoded is superseded
+// here (CDT-789 AC3 words the states; this orders them).
+const RUN_SORT_GROUPS = RUNS_GROUPS.map(([key]) => key);
 
-function boardOrder(list) {
-  const rank = (r) => {
-    const i = RUNS_ROW_ORDER.indexOf(runStateKey(r));
-    return i === -1 ? RUNS_ROW_ORDER.length : i;
-  };
-  return list.slice().sort((a, b) => (rank(a) - rank(b))
-    || String(a.run_id).localeCompare(String(b.run_id)));
+// RUN_EVENT_FIELDS are the served timestamps a run row can carry, each named as
+// the pair [the object holding it, the field on it]; "" is the row itself. The
+// newest of them is the row's most recent journal event (AC1): the heartbeat the
+// Chief last heard, and the halt's own row time — a halted run beats no
+// heartbeat, so its halt row is the newest event it has. A row that carries
+// neither yields 0, and the run id tie-break governs it.
+const RUN_EVENT_FIELDS = [["", "last_heartbeat_ts"], ["halt", "ts"]];
+
+// runEventStamp is a row's newest journal event in milliseconds, 0 when the
+// served row names none.
+function runEventStamp(r) {
+  let stamp = 0;
+  for (const [obj, field] of RUN_EVENT_FIELDS) {
+    const holder = obj ? r[obj] : r;
+    const at = holder && holder[field] ? Date.parse(holder[field]) : NaN;
+    if (!Number.isNaN(at) && at > stamp) stamp = at;
+  }
+  return stamp;
+}
+
+// runGroupKey is the shared group one row rides: the RUNS_GROUPS test that
+// claims it (R5's membership, read the same way the runs list's bands read
+// it). A row no band claims has no group.
+function runGroupKey(r) {
+  const band = RUNS_GROUPS.find(([, , , test]) => test(r));
+  return band ? band[0] : "";
+}
+
+function runGroupRank(r) {
+  const i = RUN_SORT_GROUPS.indexOf(runGroupKey(r));
+  return i === -1 ? RUN_SORT_GROUPS.length : i;
+}
+
+// sortRuns is the page's one sort (AC1): the group order Needs you, Running,
+// Queued, Done, and inside a group the newest journal event first with the run
+// id breaking equal stamps. Every screen that draws runs — Today, Needs you,
+// Runs, the Board's columns, the Timeline's lanes, and the Console — routes
+// through it; no screen keeps a second sort implementation. The tie-break is the
+// run id's own code-point order, the same rule the lane's mirror applies.
+function sortRuns(rows) {
+  return rows.slice().sort((a, b) =>
+    (runGroupRank(a) - runGroupRank(b))
+    || (runEventStamp(b) - runEventStamp(a))
+    || (String(a.run_id) < String(b.run_id) ? -1
+      : String(a.run_id) > String(b.run_id) ? 1 : 0));
 }
 
 function boardFilterTest() {
@@ -2199,15 +2342,16 @@ let boardPick = "";
 function renderBoard(rows) {
   const host = $("board-rows");
   host.replaceChildren();
-  const list = boardOrder(boardRows(rows));
+  const list = boardRows(rows);
   renderBoardFilters();
   const test = boardFilterTest();
-  // The list groups by the needs-you/running/queued/done reading (T13); a tab
-  // narrows the groups, the group's own order never changes.
+  // The list groups by the needs-you/running/queued/done reading (T13) in the
+  // page's one order (CDT-790 AC1); a tab narrows the groups, and Today's
+  // "Show all" verb narrows the list to one band (AC2).
   let shown = 0;
   const visible = [];
-  for (const [, word, iconKey, groupTest] of RUNS_GROUPS) {
-    const group = list.filter((r) => groupTest(r) && test(r));
+  for (const [key, word, iconKey, groupTest] of RUNS_GROUPS) {
+    const group = list.filter((r) => groupTest(r) && test(r) && inGroupNarrow(r));
     if (!group.length) continue;
     host.appendChild(boardGroup(word, iconKey, group.length));
     for (const r of group) {
@@ -2452,24 +2596,26 @@ function kanbanColumnFor(r, toggles) {
   return kanbanFoldOf(key);
 }
 
-// storedKanbanToggles reads this viewer's toggle set. It is off by default:
-// storage that refuses, holds nothing, or holds anything the row cannot open
-// answers with the empty set, the way the theme key's reader does (CDT-698-C1).
-function storedKanbanToggles() {
+// isToggleSetJSON is the toggle set's shape: JSON the page can read back as
+// an array. Anything else is a read of nothing.
+function isToggleSetJSON(v) {
   try {
-    const saved = JSON.parse(localStorage.getItem(KANBAN_TOGGLE_KEY) || "[]");
-    return KANBAN_TOGGLES.filter((key) => saved.includes(key));
+    return Array.isArray(JSON.parse(v));
   } catch (err) {
-    return [];
+    return false;
   }
 }
 
+// storedKanbanToggles reads this viewer's toggle set. It is off by default:
+// storage that refuses, holds nothing, or holds anything the row cannot open
+// answers with the empty set, through the page's one storage pair (CDT-698-C1).
+function storedKanbanToggles() {
+  const saved = storedChoice(KANBAN_TOGGLE_KEY, isToggleSetJSON, "[]");
+  return KANBAN_TOGGLES.filter((key) => JSON.parse(saved).includes(key));
+}
+
 function rememberKanbanToggles(toggles) {
-  try {
-    localStorage.setItem(KANBAN_TOGGLE_KEY, JSON.stringify(toggles));
-  } catch (err) {
-    // Storage refused: the toggles still answer this page's lifetime.
-  }
+  rememberChoice(KANBAN_TOGGLE_KEY, JSON.stringify(toggles));
 }
 
 let kanbanToggles = storedKanbanToggles();
@@ -2496,9 +2642,10 @@ function kanbanColumns(rows, toggles) {
   return keys;
 }
 
-// kanbanColumnRows is one column's card set: the board's own urgency order,
-// kept to the runs whose column the shipped fold lands on this key. The input
-// is the filtered row set, so a header filter narrows every column (AC2).
+// kanbanColumnRows is one column's card set: the board's row set in the page's
+// one order (CDT-790 AC1), kept to the runs whose column the shipped fold
+// lands on this key. The input is the filtered row set, so a header filter
+// narrows every column (AC2).
 function kanbanColumnRows(rows, key, toggles) {
   return boardRows(rows).filter((r) => kanbanColumnFor(r, toggles) === key);
 }
@@ -2759,6 +2906,73 @@ const TIMELINE_READING = "reading the journal…";
 const TIMELINE_UNREADABLE = "The journal rows are unreadable.";
 const TIMELINE_NOT_STARTED = "The run has not started yet.";
 
+// TIMELINE_WINDOWS is the view's window set (SPEC-045 ### CDT-790 AC4): the
+// last 24 hours by default, then "7 days", then "All". A run whose newest
+// journal event sits outside the window is not drawn. The table's first row is
+// the window a page opens on.
+const TIMELINE_WINDOWS = [
+  ["24h", "24 h", 24 * 3600000],
+  ["7d", "7 days", 7 * 24 * 3600000],
+  ["all", "All", 0],
+];
+
+// TIMELINE_WINDOW_KEY is where the viewer's choice is saved, off by default,
+// the way the board's toggle set is (CDT-698-C1): AC4's "stays for the session"
+// survives every view switch, every refresh, and every reload.
+const TIMELINE_WINDOW_KEY = "chief.timelineWindow";
+
+// storedTimelineWindow reads the saved window. Storage that refuses, holds
+// nothing, or holds a window the set does not name answers with the default,
+// through the page's one storage pair.
+function storedTimelineWindow() {
+  return storedChoice(TIMELINE_WINDOW_KEY,
+    (v) => TIMELINE_WINDOWS.some(([key]) => key === v),
+    TIMELINE_WINDOWS[0][0]);
+}
+
+function rememberTimelineWindow(key) {
+  rememberChoice(TIMELINE_WINDOW_KEY, key);
+}
+
+// timelineWindowKey is the chosen window, in the set's own key.
+let timelineWindowKey = storedTimelineWindow();
+
+// timelineWindowBound is the chosen window's length in milliseconds; 0 is the
+// window that bounds nothing.
+function timelineWindowBound() {
+  const chosen = TIMELINE_WINDOWS.find(([key]) => key === timelineWindowKey)
+    || TIMELINE_WINDOWS[0];
+  return chosen[2];
+}
+
+// timelineInWindow is the window's law (AC4): the run whose newest journal
+// event is older than the window is history the view leaves out. A run the
+// journal gives no time to has no age to be outside — a queued run has not
+// started, and live work stays in every window. The unbounded window keeps
+// them all.
+function timelineInWindow(r, now) {
+  const bound = timelineWindowBound();
+  if (!bound) return true;
+  const at = runEventStamp(r);
+  if (!at) return true;
+  return now - at <= bound;
+}
+
+// renderTimelineWindows draws the toggles beside the head, pressed on the
+// chosen window. The row is the view's own chrome: it reads no endpoint, opens
+// nothing, and leaves no run off the list its window names.
+function renderTimelineWindows() {
+  const row = $("timeline-windows");
+  row.replaceChildren();
+  for (const [key, word] of TIMELINE_WINDOWS) {
+    const chip = el("button", "board-tab", word);
+    chip.type = "button";
+    chip.dataset.window = key;
+    chip.setAttribute("aria-pressed", String(timelineWindowKey === key));
+    row.appendChild(chip);
+  }
+}
+
 // The axis is the artboard's: six hour lines between the window's ends.
 const TIMELINE_TICKS = 6;
 const MONTH_WORDS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -2931,10 +3145,15 @@ function timelinePlaceWords(lanesEl) {
 // window computed once over every run the board serves, so all the bars and
 // their marks sit on the same axis.
 function renderTimeline(rows) {
-  // One lane per ticket, inside the list's tab (CDT-788 AC2/AC6): the view
-  // draws the tickets the list draws, so the Active default narrows the lanes
-  // exactly as it narrows the rows, and All is the newest-first history.
+  // One lane per ticket, inside the list's tab (CDT-788 AC2/AC6) and the
+  // page's one order (CDT-790 AC1): the view draws the tickets the list draws,
+  // so the Active default narrows the lanes exactly as it narrows the rows.
   rows = filterRows(boardRows(rows));
+  const now = Date.now();
+  // CDT-790 AC4: the window picks the runs. The default is the last 24 hours,
+  // and a run whose newest journal event sits outside it draws no lane.
+  rows = rows.filter((r) => timelineInWindow(r, now));
+  renderTimelineWindows();
   const lanes = $("timeline-lanes");
   lanes.replaceChildren();
   const none = $("timeline-none");
@@ -2944,7 +3163,6 @@ function renderTimeline(rows) {
   // runs the view draws, and the node reading. The board prints "1 node"
   // (Timeline.html:25); the fixture lane serves no /v1/nodes document, so the
   // page prints its own live connection line and never invents the count.
-  const now = Date.now();
   $("timeline-count").textContent =
     `${timelineDateWords(now)} · ${rows.length} runs · ${$("conn-text").textContent}`;
   if (!rows.length) return;
@@ -3003,9 +3221,12 @@ function renderTimeline(rows) {
 // run, the same /v1 verb the run detail reads — the bars and the marks come
 // from the journal's own instants, never a page-side copy (AC2). The rows
 // land while the timeline is the view, so no other view does this work.
+// AC4 scopes the fetch to the runs the window draws: a run outside the window
+// draws no lane, so the page reads no journal rows for it.
 async function refreshTimeline() {
   if (document.body.dataset.view !== "timeline") return;
-  const ids = runs.map((r) => r.run_id);
+  const at = new Date();
+  const ids = runs.filter((r) => timelineInWindow(r, at)).map((r) => r.run_id);
   const docs = await Promise.all(ids.map((id) =>
     getJSON(`/v1/runs/${encodeURIComponent(id)}/events`).catch(() => null)));
   const fetched = new Map();
@@ -3089,8 +3310,9 @@ function nodeLineText() {
   return chiefdHostname;
 }
 
-// consolePickRun is the view's default: the board's urgency head — the
-// STATE_ORDER rank with the run id as its tie-break (CDT-753-C6 H2). The pane
+// consolePickRun is the view's default: the head of the page's one order
+// (CDT-790 AC1) — the needs-you group first, newest journal event first inside
+// it (the CDT-753-C6 H2 rule, re-read on the shared sort). The pane
 // answers the run the row list puts first, so the highlight and the pane always
 // name the same run: a finished run sits at the tail of the board and a run that
 // needs you sits at its head. An empty journal answers "" and the pane prints
@@ -5186,6 +5408,12 @@ $("summary-earlier").addEventListener("click", (ev) => {
 // AC4: the Summary's verb opens the route form, on the nav's own path.
 $("summary-run-ticket").addEventListener("click", () => gotoView("route"));
 
+// CDT-790 AC2: a Today section's "Show all" verb opens the Runs view on that
+// group's filter. A verb that opens a view rides the nav's own path.
+for (const [id, group] of SUMMARY_SHOW_ALL) {
+  $(id).addEventListener("click", () => showRunsGroup(group));
+}
+
 // CDT-763-F2 (T26): the phone's nav button opens and closes the glass menu —
 // the button is the only opener (the artboard draws no scrim). Each item
 // opens its rail target through gotoView, which closes the menu.
@@ -5239,6 +5467,9 @@ $("board-run-ticket").addEventListener("click", () => gotoView("route"));
 for (const [name] of BOARD_FILTERS) {
   $(`board-filter-${name}`).addEventListener("click", () => {
     boardFilter = name;
+    // CDT-790 AC2: a tab is the operator's own word for the list — it lifts the
+    // narrow Today handed over, so no band stays hidden under a new tab.
+    runsGroupFilter = "";
     applyListFilter();
   });
 }
@@ -5297,6 +5528,19 @@ $("kanban-toggles").addEventListener("click", (ev) => {
 $("timeline-lanes").addEventListener("click", (ev) => {
   const pick = ev.target.closest("button.timeline-lane");
   if (pick) openDetail(pick.dataset.run);
+});
+
+// CDT-790 AC4: the window toggles choose the span the lanes are drawn from.
+// The choice is saved, so it stays across a view switch, a refresh, and a
+// reload. Widening the window draws runs whose journal rows the page has not
+// read yet, so the toggle hands the view to refreshTimeline: it fetches the
+// window's runs and repaints the lanes (early-returning off-view).
+$("timeline-windows").addEventListener("click", (ev) => {
+  const chip = ev.target.closest("button[data-window]");
+  if (!chip) return;
+  timelineWindowKey = chip.dataset.window;
+  rememberTimelineWindow(timelineWindowKey);
+  refreshTimeline();
 });
 
 // The Raw toggle flips the session-output panel between the decoded

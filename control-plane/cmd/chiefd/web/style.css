@@ -276,6 +276,25 @@ body:not([data-view="detail"]) #detail { display: none; }
 }
 .sub { margin: 0 0 28px; font-size: 13px; color: var(--t2); }
 .sh { margin: 24px 0 8px; font-size: 12px; font-weight: 400; color: var(--t2); }
+/* The section head's line (CDT-790 AC2): the label and its "Show all" verb are
+   siblings on one row, so the verb is never part of the heading's accessible
+   name. The row carries the gap; the head keeps its own margins. */
+.sh-row { display: flex; align-items: baseline; gap: 8px; }
+/* The Today sections' "Show all" verb (CDT-790 AC2) rides the head's own line:
+   a text verb, no box, so the 12 px section label keeps its height. */
+.summary-show-all {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1;
+  text-decoration: underline;
+  cursor: pointer;
+}
 .box { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .box .empty { margin: 0; padding: 12px 16px; }
 .summary-cards { display: flex; flex-direction: column; }
@@ -315,7 +334,7 @@ body:not([data-view="detail"]) #detail { display: none; }
   text-overflow: ellipsis;
 }
 .summary-card-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.summary-card-why { margin: 2px 0 0; font-size: 13px; line-height: 1.4; color: var(--t2); overflow-wrap: anywhere; }
+.summary-card-why { margin: 2px 0 0; font-size: 13px; line-height: 1.4; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .summary-card-age { font-size: 12px; color: var(--t3); white-space: nowrap; }
 .summary-card-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .summary-working .summary-card + .summary-card { border-top: 1px solid var(--line); }
@@ -544,7 +563,7 @@ body[data-view="board"] .board-det {
 .board-det-status { display: flex; align-items: center; gap: 7px; }
 .h3 { font-weight: 400; margin: 0 0 8px; }
 .board-det-why { margin: 0 0 14px; }
-.board-det-why-body { margin: 0; color: var(--t2); line-height: 1.5; overflow-wrap: anywhere; }
+.board-det-why-body { margin: 0; color: var(--t2); line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The log box (runs.html:27): the sunk face, the line edge, the mono tail. */
 .board-log {
   margin: 0;
@@ -753,6 +772,9 @@ body[data-view="board"] .board-det {
   border-bottom: 1px solid var(--line);
 }
 .timeline-head h2 { margin: 0 10px 0 0; font-size: 13px; font-weight: 600; }
+/* The window toggles (CDT-790 AC4) ride the head's bar on the runs tabs' 24 px
+   box (.board-tab), so the 44 px head keeps its height. */
+.timeline-windows { display: flex; align-items: center; gap: 2px; }
 #timeline-count { margin: 0; font-size: 12px; color: var(--t3); }
 .timeline-layout { flex: 1; display: flex; min-height: 0; }
 .timeline-frame {

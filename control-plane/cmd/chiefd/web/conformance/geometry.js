@@ -595,7 +595,7 @@
       // CDT-763-F6 (driver item P3): the phone's home is ONE grouped list — the
       // runs page's own bands, order, and counts (runs.html:6-11) over the same
       // rows the page drew. The expectation is re-derived in the page from
-      // app.js's own seams (RUNS_GROUPS, boardRows/boardOrder, runStateKey, and
+      // app.js's own seams (RUNS_GROUPS, boardRows/sortRuns, runStateKey, and
       // the runs the render read), so the lane pins the composition and never a
       // hand-written group literal. The needs panel leaves the phone: its rows
       // are the list's own "Needs you" band.
@@ -605,14 +605,16 @@
       const rowCount = kids.filter((n) =>
         n.classList.contains("mobile-run-card")).length;
       const seamsOk = typeof RUNS_GROUPS !== "undefined" &&
-        typeof boardRows === "function" && typeof boardOrder === "function" &&
+        typeof boardRows === "function" && typeof sortRuns === "function" &&
         typeof filterRows === "function" && typeof runStateKey === "function" &&
         Array.isArray(runs);
       const want = [];
       if (seamsOk) {
         // CDT-788: the bands are the Active list's rows (R5) and the group
         // tests read the row, not a state key (R1 needs superseded_by).
-        const ordered = filterRows(boardOrder(boardRows(runs)));
+        // CDT-790 AC1: boardRows is the page's one order (sortRuns), so the
+        // lane re-derives the bands from it and names no second sort.
+        const ordered = filterRows(boardRows(runs));
         RUNS_GROUPS.forEach(([, word, , test]) => {
           const n = ordered.filter((r) => test(r)).length;
           if (n) want.push(word + ":" + n + "/" + n);

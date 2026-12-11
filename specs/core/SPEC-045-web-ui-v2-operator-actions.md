@@ -720,6 +720,70 @@ endpoints the UI drives, never a Go call into the Chief.
   (`control-plane/chief/snapshot_test.go`).
   Proof: the driver's shot set in the ship evidence.
 
+### CDT-790
+
+- **AC1.** One sort rule, one shared function. Every screen that draws runs
+  — Today, Needs you, Runs, Board's columns, Timeline's rows, Console —
+  orders them through one shared sort function in the page's script: group
+  order Needs you, Running, Queued, Done (the CDT-788 R5 membership rule
+  decides the group), and inside a group the rows sort by their most recent
+  journal event, newest first, with the run id breaking equal stamps. The
+  state-word rank inside a group (RUNS_ROW_ORDER's stopped-before-stalled
+  reading, the board column's own order) retires — the CDT-763-C4 ruling D1
+  ordering it encoded is superseded where the two conflict. No screen keeps
+  a second sort implementation. The conformance fixtures and roster text that
+  byte-pin the superseded orderings and prose (SPEC-048's gates) re-pin in the
+  same change; the checker stays green with zero FAIL rows.
+  Proof: a web test renders one payload through every screen and pins the
+  identical order; a unit test pins the group order and the
+  newest-first-within-group rule over a synthetic journal with known
+  stamps.  
+  Verify: bash control-plane/test.sh
+- **AC2.** Today shows the live work and the last five finished, capped.
+  The Today view shows at most the five most recent Needs-you items, every
+  running and queued run, and the last five finished runs, each section
+  carrying a "Show all" link that opens the Runs view on that group's
+  filter (needs-you, running, done). A section with no more rows than its
+  cap shows no link. The two-row earlier-window stand-in
+  (SUMMARY_EARLIER_ROWS) retires.
+  Proof: a web test over a payload with more than five Needs-you and more
+  than five finished runs — the view truncates to five newest each and the
+  link navigates to the filtered Runs view.  
+  Verify: bash control-plane/test.sh
+- **AC3.** Halt cards carry one short reason line. A run card that names a
+  halt prints one short reason line — the state word and its cause from the
+  CDT-789 AC3 mapping table (e.g. "Needs a decision", "Stopped", "Could not
+  start") plus the halt's own named reason, one line, no wrap-into-paragraph.
+  The long prose readings ("You stopped this run. Nothing resumes it…") move
+  to Run detail, which keeps the prose and the recovery guidance; no card on
+  Today, Needs you, Runs, or Board prints the paragraph.
+  Proof: a web test pins the one-line reason on each halt card and the
+  prose's presence on Run detail and absence from the cards.  
+  Verify: bash control-plane/test.sh
+- **AC4.** Timeline defaults to the last 24 hours. The timeline view draws
+  only runs whose events fall inside its window; the default window is the
+  last 24 hours, with "7 days" and "All" toggles beside it. A run whose
+  newest event sits outside the window is not drawn. The toggle choice
+  stays for the session.
+  Proof: a web test over a synthetic journal with runs at 2 h, 3 d, and
+  30 d — the default view draws the 2 h run only; the toggles redraw.  
+  Verify: bash control-plane/test.sh
+- **AC5.** Console defaults to live work only. The Console shows running,
+  queued, and needs-you runs by default; terminal history stays on the
+  other screens. The status bar's "chiefd up" reading derives from the
+  served `started_unix_ms` (the CDT-763-C8 law, unchanged) and prints the
+  real uptime of the serving process.
+  Proof: a web test pins the Console's live-only default over a mixed
+  payload and the uptime's derivation from the served start time.  
+  Verify: bash control-plane/test.sh
+- **AC6.** [process] The driver reviews the shots from both lanes, light
+  and dark. The evidence covers the synthetic fixture lane (in-tree,
+  `control-plane/chief/snapshot_test.go`) and the live-journal snapshot
+  lane kept outside the repo (the CDT-789 AC6 law; never committed) for
+  every screen this change touches, showing the AC1–AC5 readings on real
+  words.
+  Proof: the driver's shot set in the ship evidence.
+
 ## Alternatives considered
 
 - **Let the operator resume a `halted:operator_halt` run.** Rejected: the
@@ -789,6 +853,7 @@ with landed proof as the work merges):
 
 | Date | Change |
 |------|--------|
+| 2026-12-11 | **`### CDT-790` ACs added:** one sort rule and a lighter layout — one shared sort function orders every screen (group order Needs you, Running, Queued, Done; newest event first inside a group, superseding the RUNS_ROW_ORDER state rank), Today caps at five Needs-you items plus all live work plus the last five finished with "Show all" links into the filtered Runs view, halt cards carry one short reason line with the long prose moved to Run detail, the timeline defaults to the last 24 hours with "7 days" and "All" toggles, the Console defaults to live work only with the real chiefd uptime, and the driver's evidence covers the fixture and live-snapshot lanes, light and dark. |
 | 2026-12-10 | **`### CDT-806` ACs added:** the Chief shows the Linear title for every ticket run — the route journals the request's title when the store read names none (AC1), the Step-1 title fence pins its run id to the `AUTOPILOT_RUN_ID` environment variable and one fence (AC2; the live root cause is the CDT-806 run's Step 1 journaling against an invented `orchestrate-CDT-806-…` id instead of the env run id), every existing untitled run backfills from the same tracker read through the local-store `linear_id` + H1 mirror and no surface prints the ticket key twice on one row (AC3), and the driver's evidence rides the outside-the-repo live-journal snapshot lane (AC4, the CDT-789 AC6 law). |
 | 2026-12-10 | **`### CDT-789` ACs added:** the Chief names real work — the title column carries the ticket's title (recorded at route time from the local store item, backfilled once for old runs, the command line dead as a title), the ages read the operator's ladder ("42m" / "5h" / "8d" / "Nov 25", never wrapping), one mapping table words every state ("Needs a decision" for the workflow halt with its orange needs icon, "Stalled" only for no session progress, "Stopped" only for the operator's halt, "Could not start" for the handshake failure — superseding the CDT-763-C4 ruling D1 forms where they conflict), the rail names the served chiefd and plugin version from `/v1/version`, the key column truncates without overlap and ticketless runs read "probe" or "ad hoc", and the driver's evidence covers the fixture and live-journal snapshot lanes, light and dark — with the snapshot lane restored after the CDT-788 proof file never landed. |
 | 2026-12-10 | **`### CDT-788` AC7 amended (Step 10b DIFFERS):** the single-clock observable ("Needs you = 0 with the one running run live, no Needs-you card") has no clock on the frozen snapshot in the Go lane — R4's archive bound is `2026-12-14T11:12:20Z`, each running row passes its 108 s stall bound minutes after its last heartbeat (`2026-12-10T03:32:52Z`, `2026-12-10T03:32:41Z`), and the copy carries two running runs, not one. AC7 now names the two clocks the copy proves: the archive clock (the halted history reads Needs you 0) and the live clock (the inbox is exactly the two unshipped handshake halts, CDT-751 and CDT-753-r6), plus the running rows' quiet reading past the live clock. It records the staged render lane's one difference — `fixture.json` `provenance.checks_flags` serves `stalled: false` and `no_progress: false`, so the archive-clock render keeps the running rows as live work where the Go test records the stall reading. Proof: `control-plane/chief/snapshot_test.go`. |
