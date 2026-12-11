@@ -1183,6 +1183,13 @@ body[data-view="triage"][data-screen="desktop"] #board {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+/* SPEC-050 AC5: the run-not-found pane is a real empty state — its own crumb
+   (Runs › <id>), the heading, one line of copy, and a link back to Runs. No
+   action buttons, no output, no steer, no premise, no options, no activity. */
+.notfound { padding: 24px 32px; }
+.notfound h2 { font-size: 20px; font-weight: 600; line-height: 1.3; margin: 0 0 6px; }
+.notfound-copy { margin: 0; color: var(--t2); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+#detail-notfound-back { text-decoration: none; }
 /* The run's journaled options (CDT-763-F3 ruling T6): the same label/value
    grid the props rows wear — one label cell and one value cell per fact. */
 .fields {
@@ -1435,6 +1442,19 @@ button {
 }
 button:hover { border-color: var(--t2); }
 button:disabled { color: var(--t3); border-color: var(--line); background: var(--sunk); cursor: default; }
+/* SPEC-050 AC4: a run row is a real link, so every row's anchor takes the box
+   the button base rule and the button UA gave it — the border box, no UA
+   margin, the pointer, and no underline. Each row keeps its own class rules;
+   this rule carries only what an anchor does not get from a button. The
+   earlier-attempt link keeps the base rule's top margin: it rides the detail's
+   list, where that gap is the shipped row spacing. */
+a.run-link {
+  box-sizing: border-box;
+  margin: 0;
+  cursor: pointer;
+  text-decoration: none;
+}
+a.attempt-link { margin-top: .5rem; }
 /* T18 (chief-linear buttons): .b.p primary neutral, .b secondary bordered,
    .b.g ghost destructive — Stop run carries no red fill. The row-shaped
    buttons (the board rows, the kanban picks, the choice cards) keep their own
@@ -3732,7 +3752,7 @@ body[data-view="chat"] .chat-run-state {
   .inbox { width: auto; }
   #mobile-run-ticket { width: 100%; min-height: 48px; margin: 0; }
   #mobile-run-ticket { justify-content: center; }
-  button, .inbox-row, .board-row, .kanban-card, .timeline-lane, .summary-chip, .palette-option, .chat-pill, .chat-entry .b, .choice-card, .board-act, .run-pick { min-height: 44px; }
+  button, .inbox-row, .board-row, .kanban-card, .timeline-lane, .summary-chip, .palette-option, .chat-pill, .chat-entry .b, .choice-card, .board-act, .run-pick, .chat-run-list-item, .attempt-link { min-height: 44px; }
   .chat-entry input { height: 44px; }
   /* CDT-763-F3 (QA P2, N2): the det keeps the artboard's full-bleed column at
      the phone's width. flex-wrap put it on its own row and width:auto let it

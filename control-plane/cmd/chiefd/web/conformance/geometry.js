@@ -1019,18 +1019,18 @@
           entry.children.length === 2 && Math.abs(sr.top - fr2.top) <= 8 &&
           sr.right <= er.right - 5 && sr.left > fr2.left &&
           fr2.width >= er.width * 0.5);
-      // The rail rows are the picks (ruling T8): every row a button that
-      // spans the pane, on the pane's own 34 px row.
+      // The rail rows are the picks (ruling T8): every row the SPEC-050 anchor
+      // that spans the pane, on the pane's own 34 px row.
       const pane = document.getElementById("chat-run-list");
       const pr = pane && visible(pane);
       const rows = Array.from(document.querySelectorAll('#chat-run-list [data-conf="run-list-item"]'));
       const bad = rows.filter((n) => {
         const rr = n.getBoundingClientRect();
-        return n.tagName !== "BUTTON" || Math.abs(rr.width - pr.width) > 1 ||
+        return n.tagName !== "A" || Math.abs(rr.width - pr.width) > 1 ||
           rr.height < 34 || rr.bottom > innerH + 0.5;
       }).length;
       row(screen, state, "chat-rail-rows-are-picks",
-        "every rail row a button, the pane's full width, its 34 px row, inside the fold",
+        "every rail row the run-page anchor, the pane's full width, its 34 px row, inside the fold",
         rows.length + " rows off=" + bad + " pane=" +
           (pr ? pr.width.toFixed(2) + "w" : "-") + " first=" +
           (rows.length ? rows[0].getBoundingClientRect().width.toFixed(2) : "-"),

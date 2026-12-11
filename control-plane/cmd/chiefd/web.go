@@ -21,6 +21,49 @@ import (
 //go:embed web/index.html web/style.css web/app.js web/fonts/*.woff2
 var webFS embed.FS
 
+// uiViews is SPEC-050 D1's route table: the view paths that serve the embedded
+// page. The paths are the rail labels the user reads (D1): /today, /needs,
+// /runs, /board, /timeline, /chat, /console, /route. The table is exact —
+// there is no client-side catch-all — so a typo, a broken link, and an
+// unknown API path keep answering 404. The run paths are isUIRoute's clause
+// beside it.
+var uiViews = []string{"/today", "/needs", "/runs", "/board",
+	"/timeline", "/chat", "/console", "/route"}
+
+// uiAliases maps the pre-CDT-717 internal view paths onto the canonical ones
+// (D1). They serve the page — a bookmark or an old link must still land — and
+// the page's own router replaces the URL with the canonical path, so the
+// operator's address bar reads the name the rail prints. The old /board is
+// kept nowhere: /board is the Board's own path now, and the old /board-means-
+// Runs reading has a new home at /runs.
+var uiAliases = map[string]string{
+	"/summary": "/today", "/triage": "/needs", "/kanban": "/board",
+}
+
+// isUIRoute reports whether path names one of the page's routes: a view path
+// from the table, or a run path — /runs/{run_id}, /runs/{run_id}/output, or
+// /runs/{run_id}/events (SPEC-050 D1, D2). r.URL.Path carries no query string,
+// so a route with a query string is the same route.
+func isUIRoute(path string) bool {
+	for _, view := range uiViews {
+		if path == view {
+			return true
+		}
+	}
+	if _, ok := uiAliases[path]; ok {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, "/runs/")
+	if !ok {
+		return false
+	}
+	id, tail, hasTail := strings.Cut(rest, "/")
+	if id == "" {
+		return false
+	}
+	return !hasTail || tail == "output" || tail == "events"
+}
+
 // uiHandler serves the web UI's static files. The page is delivery, not
 // data: the API stays chief.Handler's.
 func uiHandler() http.Handler {
@@ -29,9 +72,24 @@ func uiHandler() http.Handler {
 		panic("chiefd: the embedded web UI is missing: " + err.Error())
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+	servePage := func(w http.ResponseWriter, _ *http.Request) {
 		serveAsset(w, sub, "index.html", "text/html; charset=utf-8")
-	})
+	}
+	mux.HandleFunc("GET /{$}", servePage)
+	// The route table's view paths, and the run paths beside them. withUI
+	// gates both on isUIRoute, so the /runs/ subtree pattern here answers the
+	// run routes and nothing else.
+	for _, view := range uiViews {
+		mux.HandleFunc("GET "+view, servePage)
+	}
+	// The pre-CDT-717 internal paths are aliases (D1): they serve the same
+	// page — an old bookmark must land — and the page's router replaces the
+	// URL with the canonical path, so the address bar reads the name the rail
+	// prints.
+	for alias := range uiAliases {
+		mux.HandleFunc("GET "+alias, servePage)
+	}
+	mux.HandleFunc("GET /runs/", servePage)
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
 		switch name := strings.TrimPrefix(r.URL.Path, "/static/"); name {
 		case "style.css":
@@ -68,13 +126,15 @@ func serveAsset(w http.ResponseWriter, fsys fs.FS, name, contentType string) {
 	_, _ = w.Write(raw)
 }
 
-// withUI mounts the web UI's static routes in front of the Chief's API —
-// one process, one loopback port, one surface. Everything else answers
-// through the API, including its own 404s.
+// withUI mounts the web UI's static routes and its page routes in front of the
+// Chief's API — one process, one loopback port, one surface. Every other path
+// answers through the API, including its own 404s, so the API's typed refusals
+// stay typed (SPEC-050 D1).
 func withUI(api http.Handler) http.Handler {
 	ui := uiHandler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/static/") {
+		if r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/static/") ||
+			isUIRoute(r.URL.Path) {
 			ui.ServeHTTP(w, r)
 			return
 		}

@@ -637,8 +637,23 @@
       </div>
     </header>
     <p id="detail-refusal" class="refusal" role="status" hidden></p>
+    <!-- SPEC-050 AC5: a /runs/{run_id} route whose run the journal does not
+         hold is a real empty state, not a half-drawn detail: the crumb names
+         the id the operator followed, the heading names the absence, one
+         line says what is missing, and the page's own link returns to Runs.
+         No action buttons, no output, no steer, no premise, no options, no
+         activity — an absent run has none of them to show. -->
+    <section id="detail-notfound-pane" class="notfound" hidden>
+      <p class="crumbs" aria-label="Breadcrumb">
+        <a id="detail-notfound-back" class="b" href="/runs">Runs</a>
+        <span aria-hidden="true">›</span>
+        <span id="detail-notfound-crumb">—</span>
+      </p>
+      <h2 id="detail-notfound-heading">Run not found</h2>
+      <p id="detail-notfound-copy" class="notfound-copy"></p>
+    </section>
 
-    <div class="detail-body">
+    <div class="detail-body" id="detail-body">
       <div class="detail-main">
         <h2 id="detail-run" data-conf="detail-title">—</h2>
         <p id="detail-why" class="detail-why"></p>

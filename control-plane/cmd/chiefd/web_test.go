@@ -800,9 +800,9 @@ func TestPickingARunOpensTheRunDetailPage(t *testing.T) {
 
 	mustMatch(t, "app.js", js, regexp.MustCompile(`function showView\(view\) \{`))
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)async function openDetail\(runID\) \{.*showView\("detail"\)`))
+		regexp.MustCompile(`(?s)async function openDetail\(runID, focus = ""\) \{.*showView\("detail"\)`))
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)function closeDetail\(\) \{.*showView\("triage"\)`))
+		regexp.MustCompile(`(?s)function closeDetail\(writeHistory = true\) \{.*showView\("triage"\)`))
 	mustMatch(t, "style.css", css,
 		regexp.MustCompile(`body\[data-view="detail"\] #board[^{]*\{[^}]*display: none`))
 	mustMatch(t, "index.html", page, regexp.MustCompile(`<button id="detail-back" type="button">Runs</button>`))
@@ -4417,7 +4417,7 @@ func TestTheSummaryRunTicketButtonOpensTheRouteForm(t *testing.T) {
 	// One path to a view for the nav and the button alike, so the route form
 	// opens the way it always has, with an open run detail closed first.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function gotoView\(view\) \{.*closeDetail\(\).*showView\(view\);`))
+		`(?s)function gotoView\(view\) \{.*closeDetail\(false\).*showView\(view\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`\$\(id\)\.addEventListener\("click", \(\) => gotoView\(view\)\);`))
 
@@ -5036,13 +5036,14 @@ func TestPickingABoardRowOpensTheDrawerWithoutLeavingTheBoard(t *testing.T) {
 		}
 	}
 
-	// A row is the pick: a button that names the det pane it answers.
+	// A row is the pick: a real link that names the det pane it answers
+	// (SPEC-050 AC4: the row's href is the run's page).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function boardRow\(r\) \{.*el\("button", "board-row"\).*row\.type = "button"`))
+		`(?s)function boardRow\(r\) \{.*runLink\("board-row", r\.run_id\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`row\.setAttribute\("aria-controls", "board-drawer"\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("board-rows"\)\.addEventListener\("click".*closest\("button\.board-row"\).*openBoardDrawer`))
+		`(?s)\$\("board-rows"\)\.addEventListener\("click".*closest\("a\.board-row"\).*openBoardDrawer`))
 
 	// The pane opens in place: it unhides, and it calls no view change —
 	// the operator stays on the board (AC2).
@@ -6094,7 +6095,7 @@ func TestAFlatConsoleRowKeepsItsRunIDAndAttempt(t *testing.T) {
 	}
 	for _, want := range []string{
 		`runGlyphCell(r)`,
-		`el("button", "run-pick", r.run_id)`,
+		`runLink("run-pick", r.run_id)`,
 		`card.dataset.run = r.run_id`,
 		// CDT-763-F2 QA F4: a beat-less row keeps the Beat column's own glyph
 		// (console.html draws "—" — the T20 allowance), never an empty cell.
@@ -6119,7 +6120,7 @@ func TestAFlatConsoleRowKeepsItsRunIDAndAttempt(t *testing.T) {
 	// det carries the icon, the id, the verbs, and the journal.
 	earlier := regexp.MustCompile(`(?s)function renderEarlierAttempts\(d\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
-	if earlier == nil || !strings.Contains(earlier[1], "el(\"button\", \"attempt-link\", r.run_id)") {
+	if earlier == nil || !strings.Contains(earlier[1], `runLink("attempt-link", r.run_id)`) {
 		t.Error(`the detail lists no earlier-attempt row: the attempt left the page ` +
 			`with the row cell and the group head (CDT-788 AC2)`)
 	}
@@ -6793,7 +6794,7 @@ func TestAKanbanCardNamesTheTicketHostAndAgeAndOpensTheBoardDrawer(t *testing.T)
 		t.Fatal("app.js ships no kanbanCard renderer")
 	}
 	for _, want := range []string{
-		`el("article", "kanban-card")`, `el("button", "kanban-card-pick")`,
+		`el("article", "kanban-card")`, `runLink("kanban-card-pick", r.run_id)`,
 		`el("span", "kanban-ticket", runKey(r))`, `hostWord(r.host, "title")`,
 		`el("span", "kanban-meta-word", kanbanMeta(r))`,
 		`card.setAttribute("aria-controls", "detail")`,
@@ -6842,7 +6843,7 @@ func TestAKanbanCardNamesTheTicketHostAndAgeAndOpensTheBoardDrawer(t *testing.T)
 	// and posts no verb (the dock re-derives — the artboard's kanban has no
 	// det pane, so the pick leaves the board for the run page).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("kanban-columns"\)\.addEventListener\("click".*closest\("button\.kanban-card-pick"\).*openDetail`))
+		`(?s)\$\("kanban-columns"\)\.addEventListener\("click".*closest\("a\.kanban-card-pick"\).*openDetail`))
 	handler := regexp.MustCompile(
 		`(?s)\$\("kanban-columns"\)\.addEventListener\("click", \(ev\) => \{(.*?)\n\}\);`).
 		FindStringSubmatch(js)
@@ -8383,13 +8384,14 @@ func TestAClickOnTheTimelineOpensTheBoardDrawer(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 
-	// The lane is the pick: a button that names the run page it opens.
+	// The lane is the pick: SPEC-050 AC4 — the anchor's own href names the run
+	// page it opens, so the row is linkable.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function timelineLane\(r, evs, win, now\) \{.*el\("button", "timeline-lane"\).*lane\.type = "button"`))
+		`(?s)function timelineLane\(r, evs, win, now\) \{.*runLink\("timeline-lane", r\.run_id\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function timelineLane\(r, evs, win, now\) \{.*lane\.setAttribute\("aria-controls", "detail"\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("timeline-lanes"\)\.addEventListener\("click".*closest\("button\.timeline-lane"\).*openDetail`))
+		`(?s)\$\("timeline-lanes"\)\.addEventListener\("click".*closest\("a\.timeline-lane"\).*openDetail`))
 	handler := regexp.MustCompile(
 		`(?s)\$\("timeline-lanes"\)\.addEventListener\("click", \(ev\) => \{(.*?)\n\}\);`).
 		FindStringSubmatch(js)
@@ -9190,10 +9192,10 @@ func TestThePaletteSearchRidesTheTicketKey(t *testing.T) {
 	if !strings.HasPrefix(needle[1], `${e.ticket`) {
 		t.Errorf("the palette needle is %s: the key leads, so a key query answers first", needle[1])
 	}
-	// The ticket entry is the one that carries a key, and it carries the key
-	// the row prints — the same runKey the board's id cell wears.
+	// The ticket entry carries the key the row prints — the same runKey the
+	// board's id cell wears — and the run it links to (SPEC-050 AC4).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`kind: "ticket", ticket: runKey\(r\),\s*label: boardTitle\(r\)`))
+		`kind: "ticket", ticket: runKey\(r\), run: r\.run_id,\s*label: boardTitle\(r\)`))
 
 	// The no-match reading: the empty list and a group the filter empties
 	// both speak the filter's words; the no-run note is the unfiltered
@@ -9205,14 +9207,24 @@ func TestThePaletteSearchRidesTheTicketKey(t *testing.T) {
 		`group\.appendChild\(el\("p", "palette-none", q \? PALETTE_NO_MATCH : PALETTE_NO_RUN\)\)`))
 
 	// G1's slug law: no palette entry is worded from the run id, so a slug
-	// query answers nothing and no row prints one.
+	// query answers nothing and no row prints one. The entry carries the run id
+	// in one field only — run, the link's target (SPEC-050 AC4) — and the
+	// words the row prints (ticket, label, hint) read the key, the subject,
+	// and the state word.
 	palette := regexp.MustCompile(`(?s)function paletteTickets\(rows\) \{.*?function paletteOption`).
 		FindString(js)
 	if palette == "" {
 		t.Fatal("app.js ships no paletteTickets/paletteOption pair")
 	}
-	if strings.Contains(palette, "run_id") {
-		t.Error("a palette entry is worded from r.run_id: the slug leaves the palette (G1)")
+	for _, worded := range []string{`ticket: r.run_id`, `label: r.run_id`,
+		`hint: r.run_id`, `runKey(r.run_id)`} {
+		if strings.Contains(palette, worded) {
+			t.Errorf("a palette entry is worded from %s: the slug leaves the palette (G1)",
+				worded)
+		}
+	}
+	if !strings.Contains(palette, "run: r.run_id") {
+		t.Error("the palette's ticket entry carries no run: the option has no link target")
 	}
 }
 
@@ -9890,7 +9902,7 @@ func TestThePageOpensOneJournalStream(t *testing.T) {
 	// No view render constructs a stream: the singleton is page-level, so a
 	// per-view stream cannot multiply across the six views.
 	for _, header := range []string{`renderBoard\(rows\)`, `renderKanban\(rows\)`,
-		`renderSummary\(rows\)`, `showView\(view\)`, `openDetail\(runID\)`} {
+		`renderSummary\(rows\)`, `showView\(view\)`, `openDetail\(runID, focus = ""\)`} {
 		if body := jsFuncBody(t, js, header); strings.Contains(body, "new EventSource(") {
 			t.Errorf("%s constructs a stream: the journal feed is the page's one", header)
 		}
@@ -9899,15 +9911,17 @@ func TestThePageOpensOneJournalStream(t *testing.T) {
 	// Poll-first, then the stream takes over: the unconditional first board
 	// read, then the arming poll, then the stream.
 	tail := js[strings.LastIndex(js, "syncRouteForm();"):]
-	for _, line := range []string{"refreshBoard();", "armBoardPoll();", "openJournalStream();"} {
+	// The boot's board read is the line the URL open waits on (SPEC-050 AC2).
+	bootRead := "const bootRead = refreshBoard();"
+	for _, line := range []string{bootRead, "armBoardPoll();", "openJournalStream();"} {
 		at := strings.Index(tail, "\n"+line)
 		if at < 0 {
 			t.Fatalf("the init block never runs %s", line)
 		}
-		if line == "refreshBoard();" {
+		if line == bootRead {
 			continue
 		}
-		want := "refreshBoard();"
+		want := bootRead
 		if line == "openJournalStream();" {
 			want = "armBoardPoll();"
 		}
@@ -9926,11 +9940,11 @@ func TestTheOutputPaneStreamsTheTranscript(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		"new EventSource\\(`/v1/runs/\\$\\{encodeURIComponent\\(runID\\)\\}/output/stream`\\)"))
 
-	closeBody := jsFuncBody(t, js, `closeDetail\(\)`)
+	closeBody := jsFuncBody(t, js, `closeDetail\(writeHistory = true\)`)
 	if !strings.Contains(closeBody, "outputES.close()") {
 		t.Error("closeDetail leaves the transcript stream open: the pane's stream outlives the pane")
 	}
-	openBody := jsFuncBody(t, js, `openDetail\(runID\)`)
+	openBody := jsFuncBody(t, js, `openDetail\(runID, focus = ""\)`)
 	closeAt, openAt := strings.Index(openBody, "outputES.close()"),
 		strings.Index(openBody, "openOutputStream(")
 	if closeAt < 0 || openAt < 0 || closeAt > openAt {
@@ -11990,11 +12004,8 @@ func TestThePhoneNavOpensClosesAndRoutesThroughTheRail(t *testing.T) {
 	// gotoView closes the menu on its way to the view: the page's own nav rule
 	// (a view never opens behind an open overlay).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`function gotoView\(view\) \{[^}]*setMobileNav\(false\);[^}]*showView\(view\);\s*\}`))
-	// CDT-790 AC2: the nav also lifts Today's "Show all" narrow, so a band the
-	// operator opened in the runs list never hides under another view.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`function gotoView\(view\) \{[^}]*if \(view !== "board"\) runsGroupFilter = "";[^}]*showView\(view\)`))
+		`function gotoView\(view\) \{[^}]*setMobileNav\(false\);[^}]*showView\(view\);\s*`+
+			`writePath\(VIEW_PATHS\[view\]\);\s*\}`))
 	// The desktop rail is the phone's nothing: no nav control of the ruling's
 	// shows on the desktop scope, and the rail keeps its own wiring.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
@@ -13208,7 +13219,7 @@ func TestTheDetPaneShipsNoLinkToTheFullRunPage(t *testing.T) {
 	}
 	// A row click still opens the pane — the pick is the pane's only opener.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("board-rows"\)\.addEventListener\("click".*closest\("button\.board-row"\).*openBoardDrawer`))
+		`(?s)\$\("board-rows"\)\.addEventListener\("click".*closest\("a\.board-row"\).*openBoardDrawer`))
 }
 
 // T6 (driver item RUNS "note box aligns pane left edge", runs.html:28): the
@@ -13658,16 +13669,17 @@ func TestTheChatViewShipsNoDrawerPopover(t *testing.T) {
 		t.Error("dockBoardDrawer docks into no board slot (T8)")
 	}
 
-	// The rail rows are the picks: a row is a button that opens the run page,
-	// and the artboard's row data (icon, title, facts line, state word) stays.
+	// The rail rows are the picks: a row is SPEC-050 AC4's anchor whose href
+	// names the run page, and the artboard's row data (icon, title, facts line,
+	// state word) stays.
 	chat := regexp.MustCompile(`(?s)function renderChatRuns\(rows\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if chat == nil {
 		t.Fatal("app.js ships no renderChatRuns")
 	}
 	for _, want := range []string{
-		`el("button", "chat-run-list-item")`,
-		`card.dataset.run = r.run_id`,
+		`runLink("chat-run-list-item", r.run_id)`,
+		`card.dataset.state = runStateKey(r)`,
 		`stateIconNode(r)`,
 		`el("span", "chat-run-key", runKey(r))`,
 		`el("span", "chat-run-subject", subject)`,
@@ -14989,521 +15001,720 @@ func TestTheConsoleOpensOnLiveWorkOnly(t *testing.T) {
 		`(?s)function loadVersion\(\) \{.*chiefdStartedMs = .*started_unix_ms`))
 }
 
-// jsAnswerVerb lifts the pane's Answer verb constant, so a proof reads the
-// page's own word for it (SPEC-045 ### CDT-809 AC3).
-func jsAnswerVerb(t *testing.T, js string) string {
-	t.Helper()
-	return jsStringConst(t, js, `const ANSWER = "([^"]+)"`)
+// --- CDT-717: SPEC-050 Chief UI deep links ---------------------------
+
+// The run the UI fixture owns; every deep-link probe names it.
+const uiFixtureRun = "ui-fixture"
+
+// AC1: chiefd serves the embedded page for exactly the route table's path
+// shapes over real HTTP — a route opens in a fresh tab, so the server answers
+// the page there — keeps /v1/* and /static/* on their own handlers, and
+// answers 404 for every path outside the table.
+func TestTheServerServesThePageOnEveryRoute(t *testing.T) {
+	_, c := fixtureChief(t)
+	srv := httptest.NewServer(withUI(c.Handler()))
+	t.Cleanup(srv.Close)
+
+	page := webAsset(t, "index.html")
+	// The canonical paths are the rail labels the user reads (D1): /today,
+	// /needs, /runs, /board, /timeline, /chat, /console, /route — /board is
+	// the Board, and the Runs list's path is /runs, so a run's detail rides
+	// under it.
+	routes := []string{
+		"/today", "/needs", "/runs", "/board", "/timeline", "/chat",
+		"/console", "/route",
+		"/runs/" + uiFixtureRun,
+		"/runs/" + uiFixtureRun + "/output",
+		"/runs/" + uiFixtureRun + "/events",
+	}
+	// The pre-CDT-717 internal paths are aliases: they serve the same page —
+	// an old bookmark must still land — and the page's router replaces the
+	// URL with the canonical path (D1).
+	routes = append(routes, "/summary", "/triage", "/kanban")
+	// A query string rides the same route: the path names the route, the
+	// query is the caller's own.
+	routes = append(routes, "/needs?focus=1", "/runs/"+uiFixtureRun+"/events?after=9")
+	for _, path := range routes {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != http.StatusOK {
+			t.Errorf("GET %s = %d, want the served page", path, res.StatusCode)
+			continue
+		}
+		if ct := res.Header.Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Errorf("GET %s answers %s: the route serves the page", path, ct)
+		}
+		if string(body) != page {
+			t.Errorf("GET %s serves %d bytes, want the embedded index.html's %d",
+				path, len(body), len(page))
+		}
+	}
+
+	// The API keeps its handler: every verb the page reads answers JSON, and
+	// an unknown run keeps its typed refusal (CDT-672 AC3) — never a page.
+	for _, path := range []string{"/v1/runs", "/v1/version", "/v1/checks",
+		"/v1/runs/" + uiFixtureRun, "/v1/runs/" + uiFixtureRun + "/output"} {
+		res, err := probe(srv, http.MethodGet, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ct := res.Header.Get("Content-Type")
+		res.Body.Close()
+		if !strings.Contains(ct, "application/json") {
+			t.Errorf("GET %s answers %s: /v1 keeps its own handler", path, ct)
+		}
+	}
+	if status, body := probeStatus(t, srv, http.MethodGet, "/v1/runs/none-here"); status != http.StatusNotFound {
+		t.Errorf("GET /v1/runs/<unknown> = %d, want the typed 404", status)
+	} else if !strings.Contains(body, "chief: unknown run") {
+		t.Errorf("GET /v1/runs/<unknown> answers %q: the refusal stays typed", body)
+	}
+
+	// /static keeps its table.
+	for path, want := range map[string]string{
+		"/static/style.css": "text/css",
+		"/static/app.js":    "text/javascript",
+	} {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ct := res.Header.Get("Content-Type")
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || !strings.Contains(ct, want) {
+			t.Errorf("GET %s = %d %s, want 200 %s", path, res.StatusCode, ct, want)
+		}
+	}
+
+	// Outside the exact table there is no page: every path below answers 404.
+	// The table is exact — no client-side catch-all swallows a typo (D1) —
+	// and an alias is exact too: a trailing slash or a case change is a
+	// different path, never the page.
+	for _, path := range []string{
+		"/nope", "/summary/", "/Summary", "/today/", "/run/" + uiFixtureRun,
+		"/runs/", "/runs/" + uiFixtureRun + "/logs",
+		"/runs/" + uiFixtureRun + "/output/", "/v1/nope", "/static/none.css",
+	} {
+		if status, _ := getStatus(t, srv, path); status != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want the 404 outside the route table", path, status)
+		}
+	}
 }
 
-// AC3 (SPEC-045 ### CDT-809): a gate decision recommends Answer. The run parked
-// on a workflow halt gains Answer as its recommended card — the note field
-// posts the run's corrections verb — with Retry and Stop secondary, and Resume
-// stays refused there (SPEC-044 CDT-731 AC7). A halt whose reason is not the
-// workflow halt keeps today's reading, and the pane reuses the shipped note box
-// and the shipped card: AC3 adds no layout.
-func TestTheGateDecisionRecommendsAnswer(t *testing.T) {
+// AC2: on load the page reads location.pathname, opens the view it names, and
+// for /runs/{run_id} opens the run detail with that run selected. A path with
+// no route mapping opens the page's default view.
+func TestThePageOpensTheViewAndRunTheURLNames(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The router's route table names the path of every view chiefd serves,
+	// and the paths are the rail labels the user reads (D1): the Today
+	// screen's path is /today, the Runs list's is /runs, the Board's is
+	// /board.
+	table := regexp.MustCompile(`(?s)const VIEW_PATHS = \{(.*?)\n\};`).FindStringSubmatch(js)
+	if table == nil {
+		t.Fatal("app.js ships no VIEW_PATHS route table")
+	}
+	for _, want := range []string{
+		`summary: "/today"`, `triage: "/needs"`, `board: "/runs"`,
+		`kanban: "/board"`, `timeline: "/timeline"`, `chat: "/chat"`,
+		`console: "/console"`, `route: "/route"`,
+	} {
+		if !strings.Contains(table[1], want) {
+			t.Errorf("the route table names no %s: the view has no path (SPEC-050 D1)", want)
+		}
+	}
+
+	// The pre-CDT-717 internal paths are aliases (D1): an old bookmark lands,
+	// and the router replaces the URL with the canonical path in place, so
+	// the address bar reads the name the rail prints.
+	aliases := regexp.MustCompile(`(?s)const PATH_ALIASES = \{(.*?)\n\};`).FindStringSubmatch(js)
+	if aliases == nil {
+		t.Fatal("app.js ships no PATH_ALIASES alias table")
+	}
+	for _, want := range []string{
+		`"/summary": "/today"`, `"/triage": "/needs"`,
+		`"/kanban": "/board"`,
+	} {
+		if !strings.Contains(aliases[1], want) {
+			t.Errorf("the alias table maps no %s: an old path has no canonical home", want)
+		}
+	}
+	// The old /board is kept nowhere: /board is the Board's own path now, and
+	// the old /board-means-Runs reading lives at /runs.
+	if strings.Contains(aliases[1], `"/board":`) {
+		t.Error("the alias table maps /board: the Board's own path is no alias")
+	}
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function canonicalPath\(path\) \{.*PATH_ALIASES\[path\] \|\| path`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)async function openFromURL\(\) \{.*const path = canonicalPath\(location\.pathname\);`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)async function openFromURL\(\) \{.*history\.replaceState\(history\.state, "", path\);`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)async function openFromURL\(\) \{.*await openPath\(path\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`(?m)^const DEFAULT_VIEW = "triage";$`))
+
+	// A path with no mapping is the default view, never a blank page.
+	view := regexp.MustCompile(`(?s)function viewForPath\(path\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if view == nil {
+		t.Fatal("app.js ships no viewForPath rule")
+	}
+	for _, want := range []string{"VIEW_PATHS", "return DEFAULT_VIEW;"} {
+		if !strings.Contains(view[1], want) {
+			t.Errorf("viewForPath carries no %s: an unmapped path has no default view", want)
+		}
+	}
+
+	// The run path names the detail page and its two focuses (D2).
+	runPath := regexp.MustCompile(`(?m)^const RUN_PATH = (.+);$`).FindStringSubmatch(js)
+	if runPath == nil {
+		t.Fatal("app.js ships no RUN_PATH pattern")
+	}
+	for _, want := range []string{`^\/runs\/`, `([^/]+)`, `(output|events)`, `$`} {
+		if !strings.Contains(runPath[1], want) {
+			t.Errorf("RUN_PATH %s carries no %s: the detail page and its focuses are unmapped",
+				runPath[1], want)
+		}
+	}
+	run := regexp.MustCompile(`(?s)function runForPath\(path\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if run == nil {
+		t.Fatal("app.js ships no runForPath rule")
+	}
+	for _, want := range []string{"RUN_PATH.exec(path)", "decodeRunID(m[1])", "m[2] || \"\""} {
+		if !strings.Contains(run[1], want) {
+			t.Errorf("runForPath carries no %s: the URL's run or focus is unread", want)
+		}
+	}
+
+	// The router opens the detail for the run the path names, with the focus
+	// it names, and opens the named view for a view path.
+	open := regexp.MustCompile(`(?s)function openPath\(path\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if open == nil {
+		t.Fatal("app.js ships no openPath renderer")
+	}
+	for _, want := range []string{"runForPath(path)", "openDetail(run.runID, run.focus)",
+		"gotoView(viewForPath(path))"} {
+		if !strings.Contains(open[1], want) {
+			t.Errorf("openPath carries no %s: the URL names a place the page does not open", want)
+		}
+	}
+
+	// Load: the page renders from location.pathname — through its canonical
+	// path — after the board's rows land so the deep link's row pick reads
+	// the served run.
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)refreshBoard\(\).*then\(\(\) => openFromURL\(\)\)`))
+
+	// D2: the focus paths land on the panel they name — the session output,
+	// the journal section. The page has no sub-tabs, so a focus is a focus.
+	panels := regexp.MustCompile(`(?s)const RUN_PANELS = \{(.*?)\n\};`).FindStringSubmatch(js)
+	if panels == nil {
+		t.Fatal("app.js ships no RUN_PANELS focus table")
+	}
+	for _, want := range []string{`output: "detail-output"`, `events: "detail-events"`} {
+		if !strings.Contains(panels[1], want) {
+			t.Errorf("the focus table names no %s (SPEC-050 D2)", want)
+		}
+	}
+	focus := regexp.MustCompile(`(?s)function focusRunPanel\(focus\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if focus == nil {
+		t.Fatal("app.js ships no focusRunPanel rule")
+	}
+	for _, want := range []string{"RUN_PANELS[focus]", "scrollIntoView"} {
+		if !strings.Contains(focus[1], want) {
+			t.Errorf("focusRunPanel carries no %s: the focus path opens no panel", want)
+		}
+	}
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)async function openDetail\(runID, focus = ""\) \{.*focusRunPanel\(focus\)`))
+}
+
+// AC3: navigation writes the path with history.pushState and popstate
+// re-renders the view and the selected run the URL names, so a refresh, a
+// back step, and a forward step land where the operator was.
+func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// One writer, one push: every navigation lands in the browser's history.
+	write := regexp.MustCompile(`(?s)function writePath\(path\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if write == nil {
+		t.Fatal("app.js ships no writePath writer")
+	}
+	for _, want := range []string{"history.pushState(", "location.pathname === path",
+		"if (routingFromURL) return;"} {
+		if !strings.Contains(write[1], want) {
+			t.Errorf("writePath carries no %s: a navigation writes no history entry, or a "+
+				"router render writes one of its own", want)
+		}
+	}
+
+	// The push is the exact entry, and the depth counts only a write that
+	// landed: SPEC-048's conformance lane renders the page from a file://
+	// origin, where pushState throws, and the page keeps navigating in place.
+	if !strings.Contains(write[1], `history.pushState({ path: path, depth: depth }, "", path);`) {
+		t.Errorf("writePath pushes no path+depth entry: %s", write[1])
+	}
+	pushAt := strings.Index(write[1], "history.pushState(")
+	guardAt := strings.Index(write[1], "} catch (err) {")
+	countAt := strings.Index(write[1], "historyDepth = depth;")
+	if guardAt < 0 || pushAt < 0 || guardAt < pushAt {
+		t.Error("writePath leaves the push unguarded: a refused history write stops the render")
+	}
+	if countAt < 0 || countAt < guardAt {
+		t.Error("writePath counts a history entry the push never wrote: back keeps no place")
+	}
+
+	// Every navigation writes: the rail pick, the run pick, and the detail's
+	// close all name the path they open.
+	for _, want := range []struct{ what, re string }{
+		{"the rail pick", `(?s)function gotoView\(view\) \{.*writePath\(VIEW_PATHS\[view\]\)`},
+		{"the run pick", `(?s)async function openDetail\(runID, focus = ""\) \{.*writePath\(pathForRun\(runID, focus\)\)`},
+		{"the detail close", `(?s)function closeDetail\(writeHistory = true\) \{.*writePath\(VIEW_PATHS\[DEFAULT_VIEW\]\)`},
+		{"the palette's output verb", `(?s)if \(entry\.kind === "output"\) \{.*openDetail\(r\.run_id, "output"\)`},
+	} {
+		if !regexp.MustCompile(want.re).MatchString(js) {
+			t.Errorf("%s writes no path: a navigation leaves the URL where it was", want.what)
+		}
+	}
+
+	// D3: one navigation, one entry. The rail pick closes the open run without
+	// writing the home path, so a rail click from /runs/A to /board costs the
+	// board entry alone and back returns to the run the operator left.
+	nav := regexp.MustCompile(`(?s)function gotoView\(view\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if nav == nil {
+		t.Fatal("app.js ships no gotoView rule")
+	}
+	closeAt := strings.Index(nav[1], "closeDetail(false);")
+	writeAt := strings.Index(nav[1], "writePath(VIEW_PATHS[view]);")
+	if closeAt < 0 || writeAt < 0 || closeAt > writeAt {
+		t.Errorf("the rail pick carries no closeDetail(false) before its own write: one rail "+
+			"click from a run pushes two history entries and back lands on triage (%s)", nav[1])
+	}
+	closer := regexp.MustCompile(`(?s)function closeDetail\(writeHistory = true\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if closer == nil {
+		t.Fatal("app.js ships no closeDetail rule")
+	}
+	if !strings.Contains(closer[1], "if (writeHistory) writePath(VIEW_PATHS[DEFAULT_VIEW]);") {
+		t.Errorf("closeDetail writes the home path unconditionally: the nav's close pushes an "+
+			"entry the operator never visited (%s)", closer[1])
+	}
+
+	// popstate re-renders from the URL the browser moved to, and the render
+	// writes no history entry of its own.
+	pop := regexp.MustCompile(`(?s)window\.addEventListener\("popstate", \(\) => \{(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if pop == nil {
+		t.Fatal("app.js ships no popstate handler")
+	}
+	for _, want := range []string{
+		"backInFlight = false;",
+		"historyDepth = (history.state && history.state.depth) || 0;",
+		"openFromURL();",
+	} {
+		if !strings.Contains(pop[1], want) {
+			t.Errorf("the popstate handler carries no %s: back and forward keep no place", want)
+		}
+	}
+	if !strings.Contains(pop[1], "backInFlight = false;") {
+		t.Error("popstate leaves the page's back step in flight: every later back verb answers " +
+			"from a step that already walked and never steps again")
+	}
+
+	// The URL-driven window is the paint, not the load: openPath decides the
+	// destination and paints synchronously, and clears the flag in a finally, so
+	// a click the operator makes while a deep link's reads are in flight is a
+	// navigation of its own and writes its path (D3).
+	open := regexp.MustCompile(`(?s)function openPath\(path\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if open == nil {
+		t.Fatal("app.js ships no openPath renderer")
+	}
+	if strings.Contains(open[1], "await") {
+		t.Error("openPath awaits inside the URL-driven window: a click during the detail's " +
+			"reads writes no history entry, so the URL loses the operator's last place (D3)")
+	}
+	setAt := strings.Index(open[1], "routingFromURL = true;")
+	clearAt := strings.Index(open[1], "routingFromURL = false;")
+	if setAt < 0 || clearAt < 0 || clearAt < setAt {
+		t.Errorf("the URL-driven window opens no flag it closes: a router render writes history "+
+			"of its own, or every later navigation writes nothing (%s)", open[1])
+	}
+	if !strings.Contains(open[1], "} finally {") {
+		t.Error("the URL-driven window has no finally: a paint that throws leaves every " +
+			"later navigation writing no history entry")
+	}
+
+	// D3: the detail's back verb follows the operator's history, so it
+	// returns to where they came from — not always the triage home.
+	back := regexp.MustCompile(`(?s)\$\("detail-back"\)\.addEventListener\("click", \(\) => \{(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if back == nil {
+		t.Fatal("app.js ships no detail-back handler")
+	}
+	for _, want := range []string{"backThroughHistory()", "closeDetail();"} {
+		if !strings.Contains(back[1], want) {
+			t.Errorf("the detail's back verb carries no %s: back always lands on triage (D3)", want)
+		}
+	}
+	down := regexp.MustCompile(`(?s)function backThroughHistory\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if down == nil {
+		t.Fatal("app.js ships no backThroughHistory rule")
+	}
+	for _, want := range []string{"historyDepth > 0", "history.back();",
+		"if (backInFlight) return true;", "backInFlight = true;", "historyDepth -= 1;"} {
+		if !strings.Contains(down[1], want) {
+			t.Errorf("backThroughHistory carries no %s: back leaves the page's history, or two "+
+				"fast clicks ask for two steps and skip the entry between them", want)
+		}
+	}
+
+	// D3: Escape is the detail's own back verb. With page history under the open
+	// run it follows that history, so browser-Back keeps the place the operator
+	// escaped from; with no page history it keeps the shipped close.
+	esc := regexp.MustCompile(`(?s)if \(ev\.key !== "Escape"\) return;(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if esc == nil {
+		t.Fatal("app.js ships no Escape handler")
+	}
+	if !strings.Contains(esc[1], "!backThroughHistory()) closeDetail();") {
+		t.Error("Escape closes the run with a fresh home entry: browser-Back re-opens the run " +
+			"the operator just escaped (D3)")
+	}
+
+	// The router composes paths only: it names no host, so the page never
+	// leaves the origin it was served from (SPEC-050 constraint).
+	for _, banned := range []string{"location.href =", "location.replace(", "location.assign("} {
+		if strings.Contains(js, banned) {
+			t.Errorf("the router writes %s: the router composes paths only", banned)
+		}
+	}
+}
+
+// AC4: the run rows in every view, the palette's run options, and the triage
+// inbox's rows render <a href="/runs/{run_id}">. A click with Ctrl/Cmd or a
+// middle click is never preventDefault-ed, so the browser's open-in-new-tab
+// works; a plain click routes in place through the router.
+func TestRunLinksAreRealAnchors(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	// The page's one run-link builder: an anchor that names the run's page.
+	href := regexp.MustCompile(`(?s)function runHref\(runID\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if href == nil {
+		t.Fatal("app.js ships no runHref rule")
+	}
+	if !strings.Contains(href[1], `pathForRun(runID, "")`) {
+		t.Errorf("runHref composes no run path: %s", href[1])
+	}
+	link := regexp.MustCompile(`(?s)function runLink\(className, runID\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if link == nil {
+		t.Fatal("app.js ships no runLink builder")
+	}
+	for _, want := range []string{`el("a", className)`, `classList.add("run-link")`,
+		"link.href = runHref(runID)", "link.dataset.run = runID"} {
+		if !strings.Contains(link[1], want) {
+			t.Errorf("runLink ships no %s: the run row is no real link (D4)", want)
+		}
+	}
+
+	// Every view's run row is a real link, and no row keeps the button form.
+	for _, row := range []struct{ what, header string }{
+		{"the Console row", `runCard\(r\)`},
+		{"the triage inbox row", `inboxRow\(r\)`},
+		{"the runs row", `boardRow\(r\)`},
+		{"the kanban card", `kanbanCard\(r\)`},
+		{"the timeline lane", `timelineLane\(r, evs, win, now\)`},
+		{"the chat rail row", `renderChatRuns\(rows\)`},
+		{"the Summary's earlier-today row", `summaryChip\(r\)`},
+		{"the phone's run row", `mobileRunCard\(r\)`},
+		{"the detail's earlier-attempt row", `renderEarlierAttempts\(d\)`},
+	} {
+		body := jsFuncBody(t, js, row.header)
+		if !strings.Contains(body, "runLink(") {
+			t.Errorf("%s renders no runLink: its run is not a real link (AC4)", row.what)
+		}
+		if strings.Contains(body, `el("button"`) {
+			t.Errorf("%s still renders a button: the row is no <a href> (AC4)", row.what)
+		}
+	}
+
+	// The palette's run options keep the listbox's aria semantics on the
+	// anchor: role="option" and the aria-selected mark ride the link.
+	option := regexp.MustCompile(`(?s)function paletteOption\(entry, index\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if option == nil {
+		t.Fatal("app.js ships no paletteOption renderer")
+	}
+	for _, want := range []string{`runLink("palette-option", entry.run)`,
+		`setAttribute("role", "option")`, `setAttribute("aria-selected"`} {
+		if !strings.Contains(option[1], want) {
+			t.Errorf("the palette option ships no %s: the run option is no real link, "+
+				"or the listbox lost its role", want)
+		}
+	}
+	// The action rows are the run's verbs, not run links: they stay buttons.
+	if !strings.Contains(option[1], `el("button", "palette-option")`) {
+		t.Error(`the palette's action rows left el("button", "palette-option"): ` +
+			`a verb is not a run link (D4)`)
+	}
+	tickets := regexp.MustCompile(`(?s)function paletteTickets\(rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if tickets == nil || !strings.Contains(tickets[1], "run: r.run_id") {
+		t.Error("the palette's ticket entries name no run: the option has no href to carry")
+	}
+
+	// D4: the page paints the plain click; a click the browser owns — a
+	// modifier key, a middle button, a right button — is never hijacked.
+	plain := regexp.MustCompile(`(?s)function plainClick\(ev\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if plain == nil {
+		t.Fatal("app.js ships no plainClick guard")
+	}
+	for _, want := range []string{"ev.button === 0", "!ev.ctrlKey", "!ev.metaKey",
+		"!ev.shiftKey", "!ev.altKey"} {
+		if !strings.Contains(plain[1], want) {
+			t.Errorf("plainClick guards no %s: a click the browser owns is hijacked (D4)", want)
+		}
+	}
+
+	// The keyboard keeps its keys: an anchor answers Enter the web's own way,
+	// and the page keeps the Space key the row carried as a button.
+	space := regexp.MustCompile(`(?s)document\.addEventListener\("keydown", \(ev\) => \{\s*` +
+		`if \(ev\.key !== " "(.*?)\n\}\);`).FindStringSubmatch(js)
+	if space == nil {
+		t.Fatal(`app.js ships no Space activation for a run link: the row lost the button's key`)
+	}
+	for _, want := range []string{`closest("a.run-link")`, "ev.preventDefault();", "link.click();"} {
+		if !strings.Contains(space[1], want) {
+			t.Errorf("the Space path carries no %s: the keyboard reaches no run", want)
+		}
+	}
+	for _, list := range []string{"inbox-list", "board-rows", "kanban-columns",
+		"timeline-lanes", "ticket-groups", "chat-run-list", "summary-earlier",
+		"summary-runlist", "detail-attempt-rows"} {
+		handler := regexp.MustCompile(`(?s)\$\("` + list +
+			`"\)\.addEventListener\("click", (?:async )?\(ev\) => \{(.*?)\n\}\);`).
+			FindStringSubmatch(js)
+		if handler == nil {
+			t.Errorf("app.js ships no %s click handler", list)
+			continue
+		}
+		if !strings.Contains(handler[1], "plainClick(ev)") {
+			t.Errorf("the %s click path guards no plainClick(ev): it preventDefault-ed "+
+				"every click, so Ctrl/Cmd and the middle click open no new tab (AC4)", list)
+		}
+	}
+
+	// The anchors wear the row's box: the box the button base rule and the
+	// button UA carried moves to the one shared run-link rule, so the
+	// conformance geometry of the row is the shipped one.
+	block := cssBlock(t, css, "a.run-link")
+	for _, want := range []string{"box-sizing: border-box", "margin: 0",
+		"cursor: pointer", "text-decoration: none"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("a.run-link carries no %s: the UA anchor box lands on the row", want)
+		}
+	}
+	// The earlier-attempt link keeps the row spacing the button base rule gave
+	// it on the detail's list.
+	if !strings.Contains(cssBlock(t, css, "a.attempt-link"), "margin-top: .5rem") {
+		t.Error("a.attempt-link loses the detail list's top margin the button base rule carried")
+	}
+	// The phone's 44 px tap target keeps every converted row (CDT-788).
+	tap := regexp.MustCompile(`(?m)^\s*(button[^\n]*min-height: 44px; \})$`).
+		FindStringSubmatch(css)
+	if tap == nil {
+		t.Fatal("style.css ships no 44 px tap-target rule")
+	}
+	for _, sel := range []string{".board-row", ".timeline-lane", ".summary-chip",
+		".palette-option", ".run-pick", ".chat-run-list-item", ".attempt-link"} {
+		if !strings.Contains(tap[1], sel) {
+			t.Errorf("the 44 px tap-target rule sheds %s: the row loses its phone tap target", sel)
+		}
+	}
+
+	// SPEC-048's witnesses read the shipped markup, so the rail witness moves
+	// with the anchor conversion in this change: it measures the anchor rows.
+	witness := regexp.MustCompile(
+		`(?s)document\.querySelectorAll\('#chat-run-list \[data-conf="run-list-item"\]'\)\);(.*?)\.length;`).
+		FindStringSubmatch(webSourceFile(t, filepath.Join("conformance", "geometry.js")))
+	if witness == nil {
+		t.Fatal("geometry.js ships no chat rail row witness")
+	}
+	if !strings.Contains(witness[1], `n.tagName !== "A"`) {
+		t.Error(`the chat rail witness measures no anchor row: the witness stayed on the button (AC4)`)
+	}
+}
+
+// AC5: a /runs/{run_id} route whose run the API does not serve renders the
+// detail page's clear "run not found" state — named copy on the page, never a
+// blank pane and never the API's refusal string as chrome.
+func TestAnUnknownRunReadsRunNotFound(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
 
-	// Answer leads the CHOICES table, so the page's one verb ranking
-	// (gateOrder) reads Answer, Resume, Retry, Stop — Stop stays last (L9).
-	answer := jsAnswerVerb(t, js)
-	if answer != "answer" {
-		t.Fatalf(`ANSWER = %q, want "answer" (AC3)`, answer)
-	}
-	if got := jsChoiceVerbs(t, js); !sameStringSlice(got,
-		[]string{answer, "resume", "retry", "stop"}) {
-		t.Errorf("the CHOICES verbs read %v, want answer, resume, retry, stop (AC3)", got)
-	}
-	// The recommendation is one reader: the gate halt answers, every other run
-	// keeps the gate's first admitted verb in the same priority.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function recommendedVerb\(r\) \{.*if \(isGateHalt\(r\)\) return ANSWER;`+
-			`.*const first = gateOrder\(allowedActionsFor\(r\)\)\[0\]`))
-	// The gate reading is the workflow halt alone.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function isGateHalt\(r\) \{.*isHaltKey\(runStateKey\(r\)\).*`+
-			`!!r\.halt && r\.halt\.reason === WORKFLOW_HALT`))
-	// Answer is the pane's verb, never a gate verb: the gate table is untouched,
-	// so Resume keeps its parked refusal (the workflow_halt budget is 0).
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\{ id: "action-resume", verb: "resume", from: \["halted"\], needsResumeRoute: true,`+
-			` exceptParkedHalt: true, body: \{\} \},`))
-	if strings.Contains(js, `verb: ANSWER, from:`) || strings.Contains(js, `{ verb: "answer", from:`) {
-		t.Error(`the ACTIONS gate table gained an answer row: Answer posts corrections, not a verb (AC3)`)
-	}
-	// The card rides the shipped card builder, and only the gate halt's pane
-	// draws it: every other run keeps the shipped three cards.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function decisionChoices\(r\) \{.*return isGateHalt\(r\) \? CHOICES :`+
-			` CHOICES\.filter\(\(c\) => c\.verb !== ANSWER\);`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("decision-choices"\)\.replaceChildren\(\s*\.\.\.decisionChoices\(r\)\.map\(\(c\) => choiceCard\(r, c\)\)\);`))
-	// The headline question names Answer, in both gate readings.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\$\{card\.gate\} gate asks: \$\{card\.rationale\} — answer it, retry it, or stop it\?`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\$\{answer\} — answer it, retry it, or stop it\?`))
-	if !strings.Contains(js, `"The session went quiet. Resume it, retry it, or stop it?"`) {
-		t.Error("the stall's question moved: a halt that is not the workflow halt keeps today's reading")
-	}
-	// The acts row pre-selects the recommended verb.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderDecisionActs\(r\) \{.*const verb = decisionChosenVerb\(r\);.*`+
-			`act\.dataset\.verb = verb;`))
-	// The pane reuses the shipped note box and the shipped acts row: no new field,
-	// no new layout (the operator's constraint on AC3).
-	for _, want := range []string{`id="decision-steer-form"`, `id="decision-steer-text"`,
-		`aria-label="Add a note for the session (optional)"`, `id="decision-act"`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("index.html ships no %s: AC3 answers on the pane's shipped field", want)
-		}
-	}
-	// The post: Answer rides the run's corrections verb, refuses an empty note,
-	// and posts no gate verb behind it.
-	form := regexp.MustCompile(`(?s)\$\("decision-steer-form"\)\.addEventListener\("submit", async \(ev\) => \{(.*?)\n\}\);`).
-		FindStringSubmatch(js)
-	if form == nil {
-		t.Fatal(`app.js ships no "decision-steer-form" submit handler`)
-	}
-	branch := regexp.MustCompile(`(?s)if \(chosen === ANSWER\) \{(.*?)\n  \}\n`).
-		FindStringSubmatch(form[1])
-	if branch == nil {
-		t.Fatal("the pane's submit handler ships no Answer branch (AC3)")
+	// The empty state rides the page's own markup, folded until the read says
+	// the run is absent: its own crumb (Runs › <id>), the heading, one line of
+	// copy, and a link back to Runs.
+	if !strings.Contains(page, `<section id="detail-notfound-pane" class="notfound" hidden>`) {
+		t.Error(`index.html mounts no #detail-notfound-pane empty state in the run detail`)
 	}
 	for _, want := range []string{
-		"if (!message) {",
-		"showDecisionRefusal(ANSWER_NOTE_MISSING);",
-		"postJSON(`/v1/runs/${encodeURIComponent(runID)}/corrections`,",
-		`$("decision-steer-text").value = "";`,
-		"return;",
+		`<a id="detail-notfound-back" class="b" href="/runs">Runs</a>`,
+		`<span id="detail-notfound-crumb">—</span>`,
+		`<h2 id="detail-notfound-heading">Run not found</h2>`,
+		`<p id="detail-notfound-copy" class="notfound-copy"></p>`,
 	} {
-		if !strings.Contains(branch[1], want) {
-			t.Errorf("the Answer branch carries no %s (AC3)", want)
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html's not-found pane carries no %s", want)
 		}
 	}
-	for _, banned := range []string{"postAction(", "postChoiceAction("} {
-		if strings.Contains(branch[1], banned) {
-			t.Errorf("the Answer branch calls %s: Resume stays refused on the parked halt (CDT-731 AC7)",
-				banned)
-		}
+	if strings.Contains(page, "chief: unknown run") {
+		t.Error("index.html wears the API's refusal string as chrome (D5)")
 	}
 
-	// The model, over the lifted gate table: the parked halt recommends Answer,
-	// and every other halt keeps the reading the shipped gate gives it.
-	gateRows := jsGateActions(t, js)
-	verbs := jsChoiceVerbs(t, js)
-	recommend := func(r chief.RunDetail) string {
-		key := jsStateKey(r.State)
-		parked := key == "halted" && r.Halt != nil && r.Halt.Reason == "workflow_halt"
-		if parked {
-			return answer
-		}
-		var allowed []string
-		for _, a := range gateRows {
-			ok := containsString(a.from, key) || (a.stalledHaltToo && stalledHaltFold(key, r.Halt))
-			if ok && a.exceptParked && parked {
-				ok = false
-			}
-			if ok && a.needsResumeRout && !r.ResumeSupported {
-				ok = false
-			}
-			if ok {
-				allowed = append(allowed, a.verb)
-			}
-		}
-		for _, v := range verbs {
-			if containsString(allowed, v) {
-				return v
-			}
-		}
-		return ""
-	}
-	for _, tc := range []struct {
-		row  chief.RunDetail
-		want string
-	}{
-		{chief.RunDetail{RunStatus: chief.RunStatus{
-			RunID: "cdt-809-gate", State: "halted:workflow_halt",
-			Halt: &chief.HaltReport{Reason: "workflow_halt", Budget: 0, Remaining: 0},
-		}, ResumeSupported: true}, answer},
-		{chief.RunDetail{RunStatus: chief.RunStatus{
-			RunID: "cdt-671-progress-signal", State: "halted:stalled",
-			Halt: &chief.HaltReport{Reason: "stalled", Budget: 2, Remaining: 1},
-		}, ResumeSupported: true}, "resume"},
-		{chief.RunDetail{RunStatus: chief.RunStatus{
-			RunID: "cdt-600-dogfood", State: "halted:operator_halt",
-			Halt: &chief.HaltReport{Reason: "operator_halt"},
-		}, ResumeSupported: true}, "resume"},
-		{chief.RunDetail{RunStatus: chief.RunStatus{
-			RunID: "cdt-809-failed", State: "failed",
-		}, ResumeSupported: true}, "retry"},
-	} {
-		if got := recommend(tc.row); got != tc.want {
-			t.Errorf("the %s pane recommends %q, want %q (AC3)", tc.row.State, got, tc.want)
-		}
-	}
-}
-
-// AC4 (SPEC-045 ### CDT-809): Board Active does not claim nothing finished.
-// Active hides the Done column — it is live work only (CDT-788 R5) — and All
-// keeps the column and every finished card on it.
-func TestTheBoardActiveTabShipsNoDoneColumn(t *testing.T) {
-	js := webAsset(t, "app.js")
-	rules := kanbanRulesFor(t, js)
-	rows := summaryFixtureRows(t)
-
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function kanbanVisibleColumns\(rows, toggles, tabKey\) \{.*`+
-			`const keys = kanbanColumns\(rows, toggles\);.*`+
-			`return tabKey === "active" \? keys\.filter\(\(key\) => key !== "completed"\) : keys;`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderKanban\(rows\) \{.*const columns = kanbanVisibleColumns\(list, kanbanToggles, tab\[0\]\);`))
-
-	// Active's rows, through the shipped membership reader.
-	active := func(r chief.RunDetail) bool {
-		if r.Archived {
-			return false
-		}
-		if r.NeedsOperator {
-			return true
-		}
-		return containsString(jsActiveRowKeys(t, js), jsStateKey(r.State))
-	}
-	var live []chief.RunDetail
-	for _, r := range rows {
-		if active(r) {
-			live = append(live, r)
-		}
-	}
-	if len(live) == 0 {
-		t.Fatal("the fixture carries no Active row: the tab is unproved")
-	}
-
-	// Before AC4, the Active set carries an empty Done column with its note —
-	// the emptiness the AC removes.
-	before, ok := kanbanColumnOf(readKanbanToggled(t, rules, live, nil), "completed")
-	if !ok || len(before.rows) != 0 || before.note == "" {
-		t.Fatalf("Active's column set carries no empty Done column to hide: %+v", before)
-	}
-	// The reader's own rule, lifted: the tab that narrows and the column it
-	// hides. AC4's rule is Active hiding the Done column and nothing else.
-	rule := regexp.MustCompile(`tabKey === "([a-z]+)" \? keys\.filter\(\(key\) => key !== "([a-z_]+)"\) : keys`).
+	// The state is a real empty state, not a half-drawn run: no verb button
+	// (the header's actions fold), the header's own crumb folds, and the
+	// detail body — output, steer, premise, options, activity — folds with
+	// it. The pane names the id the operator followed and one line says what
+	// is missing.
+	show := regexp.MustCompile(`(?s)function showRunNotFound\(\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
-	if rule == nil || rule[1] != "active" || rule[2] != "completed" {
-		t.Fatalf("kanbanVisibleColumns hides %v for the %v tab, want the Done column on Active (AC4)",
-			rule, rule[1])
-	}
-	// Apply the lifted rule: the Active board prints no Done emptiness.
-	for _, c := range readKanbanToggled(t, rules, live, nil) {
-		if c.key == rule[2] {
-			continue
-		}
-		if c.note == rules.notes[rule[2]] {
-			t.Errorf("the Active board prints the Done emptiness in the %q column (AC4)", c.header)
-		}
-	}
-
-	// All keeps the column and its finished cards.
-	all, ok := kanbanColumnOf(readKanbanToggled(t, rules, rows, nil), "completed")
-	if !ok {
-		t.Fatal("the All board ships no Done column (AC4)")
-	}
-	if len(all.rows) == 0 {
-		t.Error("the All board's Done column carries no finished card (AC4)")
-	}
-	if all.note != "" {
-		t.Errorf("the All board's Done column prints the emptiness note %q with finished cards",
-			all.note)
-	}
-	// The other columns and their fold rules are unchanged: the same column
-	// keys, minus the one the tab hides.
-	liveKeys, allKeys := []string{}, []string{}
-	for _, c := range readKanbanToggled(t, rules, live, nil) {
-		if c.key != "completed" {
-			liveKeys = append(liveKeys, c.key)
-		}
-	}
-	for _, c := range readKanbanToggled(t, rules, rows, nil) {
-		allKeys = append(allKeys, c.key)
-	}
-	for _, key := range liveKeys {
-		if !containsString(allKeys, key) {
-			t.Errorf("Active draws the %q column All leaves out (AC4)", key)
-		}
-	}
-}
-
-// AC3, finished (SPEC-045 ### CDT-809, the driver's render review of the second
-// pass): a gate decision recommends Answer on EVERY surface that offers a primary
-// action. The first pass shipped the recommendation on the Needs-you pane alone,
-// so the Today card and the Board drawer drew the Retry the parked budget refuses
-// (SPEC-044 CDT-731 AC7) under a pane that answered. Every surface now reads the
-// page's one verb row (surfaceVerbs), and every Answer verb opens the pane's own
-// note field — the flow that posts POST /v1/runs/{run}/corrections.
-func TestTheGateHaltAnswersOnEverySurface(t *testing.T) {
-	js := webAsset(t, "app.js")
-	page := webAsset(t, "index.html")
-	rules := boardRulesFor(t, js)
-	answer := rules.answer
-	if answer == "" {
-		t.Fatal("app.js ships no ANSWER verb: the pane's card has no verb to lead with")
-	}
-
-	// One reader for every surface's verb row: the gate's admitted verbs in the
-	// G6 order, with the pane's Answer card in front of a gate halt and nowhere
-	// else. Answer is a render reading, never a gate verdict.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function surfaceVerbs\(r\) \{.*const allowed = gateOrder\(allowedActionsFor\(r\)\);.*`+
-			`return isGateHalt\(r\) \? \[\{ verb: ANSWER \}, \.\.\.allowed\] : allowed;`))
-	if strings.Contains(js, `verb: ANSWER, from:`) || strings.Contains(js, `{ verb: "answer", from:`) {
-		t.Error("the ACTIONS gate table gained an answer row: Answer posts corrections, not a verb (AC3)")
-	}
-	// The fill law is one reader, and Answer wears the primary's fill on every
-	// surface: no surface paints the Answer word as a bordered secondary.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function isFillVerb\(verb\) \{.*return verb === "resume" \|\| verb === ANSWER;`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`const MOBILE_ACT_CLASS = \{ resume: "b p", answer: "b p", stop: "b g" \};`))
-
-	// The served reading: on the fixture's gate halt (cdt-671-progress-row, a
-	// workflow halt the served reading pages) the Answer card leads the Today
-	// card's primary, the drawer's verb row, the Console's acts row, and the
-	// chat card's row. No other run gains the card.
-	gate := jsGateActions(t, js)
-	labels := jsChoiceLabels(t, js)
-	order := jsChoiceVerbs(t, js)
-	primaries := 0
-	for _, b := range readBoard(t, rules, summaryFixtureRows(t)) {
-		want := gateHaltReading(b)
-		verbs := surfaceVerbOrder(rules, b)
-		if len(verbs) == 0 {
-			continue
-		}
-		if got := verbs[0] == answer; got != want {
-			t.Errorf("the %s row's surface row leads with %q, want Answer=%v (AC3)",
-				b.row.RunID, verbs[0], want)
-		}
-		for name, drawn := range map[string][]string{
-			"drawer":  boardDrawerVerbs(rules, b),
-			"console": consoleVerbLabels(rules, b),
-			"chat":    chatCardVerbs(rules, b),
-		} {
-			if len(drawn) == 0 {
-				continue
-			}
-			if got := drawn[0] == labels[answer]; got != want {
-				t.Errorf("the %s %s row leads with %q, want Answer=%v (AC3)",
-					b.row.RunID, name, drawn[0], want)
-			}
-		}
-		// The Today card's one primary slot.
-		if primary := primaryLabelFor(gate, labels, order, b.row); primary != "" {
-			primaries++
-			if want && primary != labels[answer] {
-				t.Errorf("the %s Today card's primary is %q, want the pane's Answer (AC3)",
-					b.row.RunID, primary)
-			}
-			if !want && primary == labels[answer] {
-				t.Errorf("the %s Today card leads with Answer: a run that asks no gate "+
-					"decision keeps its shipped primary (AC3)", b.row.RunID)
-			}
-		}
-	}
-	if primaries == 0 {
-		t.Fatal("no card on the shipped dataset carries a primary verb: the pins read nothing")
-	}
-
-	// The pane opens, and every surface's Answer verb opens the SAME one: one
-	// function, mounting the shipped note field that posts the correction.
-	pane := regexp.MustCompile(`(?s)function openAnswerPane\(runID\) \{(.*?)\n\}`).
-		FindStringSubmatch(js)
-	if pane == nil {
-		t.Fatal("app.js ships no openAnswerPane rule (AC3)")
+	if show == nil {
+		t.Fatal("app.js ships no showRunNotFound state")
 	}
 	for _, want := range []string{
-		"selectedDecision = runID", `gotoView("triage")`, "renderDecision(runs)",
-		"refreshDecisionOutput()", `$("decision-steer-text").focus()`} {
-		if !strings.Contains(pane[1], want) {
-			t.Errorf("openAnswerPane does no %s: the Answer verb leaves the pane's flow (AC3)", want)
-		}
-	}
-	// Opening the pane posts nothing: the note field is the post, and an empty
-	// note is refused by the pane's own branch (the AC3 pane test pins it).
-	for _, banned := range []string{"postJSON(", "postAction(", "postChoiceAction("} {
-		if strings.Contains(pane[1], banned) {
-			t.Errorf("openAnswerPane calls %s: opening the pane posts no verb (AC3)", banned)
-		}
-	}
-	// The field the pane opens is the one that posts the correction.
-	for _, want := range []string{`id="decision-steer-form"`, `id="decision-steer-text"`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("index.html ships no %s: Answer opens a field the page does not mount (AC3)", want)
-		}
-	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		"(?s)if \\(chosen === ANSWER\\) \\{.*postJSON\\(\\x60/v1/runs/"+
-			"\\$\\{encodeURIComponent\\(runID\\)\\}/corrections"))
-
-	// Every verb-click surface routes its Answer verb to that one opener: the
-	// Today cards, the phone's grouped list, the phone's hero card, the Board
-	// drawer, the Console's acts row, the chat card, and the palette.
-	for _, seam := range []struct{ id, re string }{
-		{"the Today cards", `(?s)\$\("summary-needs"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
-		{"the phone's list", `(?s)\$\("summary-runlist"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
-		{"the phone's card", `(?s)\$\("mobile-top"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
-		{"the board drawer", `(?s)\$\("board-drawer-actions"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
-		{"the console pane", `(?s)\$\("console-picked-head"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
-		{"the chat card", `(?s)\$\("thread"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
-		{"the palette", `(?s)async function runPaletteEntry\(entry, shift\) \{(.*?)\n\}\n`},
+		`$("detail-notfound-pane").hidden = false;`,
+		`$("detail").querySelector(".actions").hidden = true;`,
+		`$("detail").querySelector(".detail-head .crumbs").hidden = true;`,
+		`$("detail-body").hidden = true;`,
+		`$("detail-notfound-crumb").textContent = id;`,
+		"`No run in the journal has the id ${id}.`",
 	} {
-		body := regexp.MustCompile(seam.re).FindStringSubmatch(js)
-		if body == nil {
-			t.Fatalf("app.js ships no %s verb seam for AC3", seam.id)
+		if !strings.Contains(show[1], want) {
+			t.Errorf("the run-not-found state ships no %s: the absence is not an empty state (D5)", want)
 		}
-		if !strings.Contains(body[1], "=== ANSWER") {
-			t.Errorf("%s names no Answer verb: its primary button is a gate verb, not the pane (AC3)",
-				seam.id)
+	}
+	// The state stops the run's own machinery before the pane paints, so an
+	// absent run never reads further.
+	for _, want := range []string{"stopOutputPoll();", "outputES.close();"} {
+		if !strings.Contains(show[1], want) {
+			t.Errorf("the run-not-found state carries no %s: an absent run must not read on", want)
 		}
-		if !strings.Contains(body[1], "openAnswerPane(") {
-			t.Errorf("%s opens no openAnswerPane: its Answer verb leaves the pane's flow (AC3)",
-				seam.id)
+	}
+	if strings.Contains(show[1], "unknown run") {
+		t.Error("the run-not-found state quotes the API's refusal string (D5)")
+	}
+
+	// The state's restore re-reveals the whole shell — actions, crumb, and
+	// body — so the next detail opens from the page a run's own opening drew.
+	found := regexp.MustCompile(`(?s)function showRunFound\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if found == nil {
+		t.Fatal("app.js ships no showRunFound restore")
+	}
+	for _, want := range []string{
+		`$("detail-notfound-pane").hidden = true;`,
+		`$("detail").querySelector(".actions").hidden = false;`,
+		`$("detail").querySelector(".detail-head .crumbs").hidden = false;`,
+		`$("detail-body").hidden = false;`,
+	} {
+		if !strings.Contains(found[1], want) {
+			t.Errorf("showRunFound restores no %s: the next detail opens from a folded shell", want)
 		}
+	}
+
+	// The state answers the detail read's 404, and every open clears it first.
+	read := regexp.MustCompile(`(?s)async function readDetail\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if read == nil {
+		t.Fatal("app.js ships no readDetail read")
+	}
+	for _, want := range []string{"status === 404", "showRunNotFound();", "return false;"} {
+		if !strings.Contains(read[1], want) {
+			t.Errorf("readDetail carries no %s: an absent run renders no named state", want)
+		}
+	}
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)async function openDetail\(runID, focus = ""\) \{.*if \(!\(await readDetail\(\)\)\) return;`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)async function openDetail\(runID, focus = ""\) \{.*showRunFound\(\);`))
+	// The read carries the status the state keys on.
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)async function getJSON\(path\) \{.*status = res\.status`))
+	// The path's id is read through a decode that never throws: a typed path
+	// the browser cannot decode names no run, so the raw text rides on and the
+	// API's 404 answers the named state.
+	dec := regexp.MustCompile(`(?s)function decodeRunID\(raw\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if dec == nil {
+		t.Fatal("app.js ships no decodeRunID reader")
+	}
+	for _, want := range []string{"decodeURIComponent(raw)", "return raw;"} {
+		if !strings.Contains(dec[1], want) {
+			t.Errorf("decodeRunID carries no %s: a malformed path leaves the page with no read", want)
+		}
+	}
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function runForPath\(path\) \{.*decodeRunID\(m\[1\]\)`))
+	// The heading is the page's mounted copy, and the state re-words no
+	// heading beside a refusal: an absent run reads one named absence.
+	if strings.Contains(show[1], `"Run not found"`) {
+		t.Error("app.js words the not-found heading with a literal: the pane's mounted copy names it")
 	}
 }
 
-// The driver's second defect (SPEC-045 ### CDT-809, the render review): the
-// Board's columns counted the stalled runs under Running while Today and the rail
-// counted the same runs under Needs you. The columns now read the shared
-// membership — the CDT-788 R5 bands the runs list's groups and CDT-790 AC1's one
-// sort both decide — so a run the served reading pages sits in Needs you on every
-// screen, on the Active tab included.
-func TestTheBoardColumnsCountAStalledRunUnderNeedsYou(t *testing.T) {
+// AC6: the API read contract does not grow. Every fetch in the routed page
+// stays inside the registered-verb inventory and the product board's rank is
+// the one CDT-790 ships (RUN_SORT_GROUPS; proved by TestTheUIReadsOnlyTheAPI
+// and TestTheRunsGroupsGiveEveryStateOneBucket over the shipped bytes). This
+// pin is the router's own clause: the router adds no read and no new surface.
+func TestTheRouterAddsNoAPIRead(t *testing.T) {
 	js := webAsset(t, "app.js")
-	rules := kanbanRulesFor(t, js)
 
-	// The one map from the shared bands to the artboard's columns, over the
-	// bands the runs list ships: every band answers a column, and the board
-	// invents no band of its own.
+	// The router names no fetch target of its own: paths are the page's, the
+	// facts stay the /v1 endpoints'.
+	for _, m := range regexp.MustCompile(`fetch\(\s*["\x60]([^"\x60]+)["\x60]`).
+		FindAllStringSubmatch(js, -1) {
+		if !strings.HasPrefix(m[1], "/v1/") {
+			t.Errorf("the page fetches %q: every read stays a /v1 endpoint", m[1])
+		}
+	}
+	if n := strings.Count(js, "new EventSource("); n != 2 {
+		t.Errorf("the routed page opens %d streams, want the journal's one and the pane's one", n)
+	}
+	// CDT-790's one rank is the shipped rank: RUN_SORT_GROUPS derives from
+	// RUNS_GROUPS, and the state-word rank stays retired.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)const KANBAN_GROUPS = \{.*"needs-you": "halted", running: "running",`+
-			` queued: "new", done: "completed",`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function kanbanColumnFor\(r, toggles\) \{.*toggles\.includes\(key\).*`+
-			`KANBAN_GROUPS\[runGroupKey\(r\)\].*return kanbanFoldOf\(key\);`))
-	for _, band := range rules.bands {
-		if _, ok := rules.groups[band.key]; !ok {
-			t.Errorf("the shared band %q maps to no board column: the board keeps a second "+
-				"membership rule (SPEC-045 ### CDT-809)", band.key)
+		`const RUN_SORT_GROUPS = RUNS_GROUPS\.map\(\(\[key\]\) => key\);`))
+	for _, retired := range []string{"const STATE_ORDER", "function stateRank"} {
+		if strings.Contains(js, retired) {
+			t.Errorf("app.js ships %s: CDT-790 AC1 retires the state-word rank, so the "+
+				"page ships one rank (RUN_SORT_GROUPS)", retired)
 		}
 	}
-	for band := range rules.groups {
-		found := false
-		for _, b := range rules.bands {
-			found = found || b.key == band
-		}
-		if !found {
-			t.Errorf("KANBAN_GROUPS names %q: the board's columns read the shipped bands "+
-				"and nothing else (SPEC-045 ### CDT-809)", band)
-		}
-	}
-
-	// The dataset the driver's shot carried: the fixture's runs plus the two
-	// stalled runs that sat in Running on the board and in Needs you everywhere
-	// else.
-	rows := append(summaryFixtureRows(t),
-		chief.RunDetail{RunStatus: chief.RunStatus{
-			RunID: "cdt-809-driver-review", State: "halted:stalled", Ticket: "CDT-809",
-			Host: "grok", NeedsOperator: true,
-			Halt: &chief.HaltReport{Reason: "stalled", Budget: 2, Remaining: 1}}},
-		chief.RunDetail{RunStatus: chief.RunStatus{
-			RunID: "cdt-717-r2", State: "halted:stalled", Ticket: "CDT-717",
-			Host: "grok", NeedsOperator: true,
-			Halt: &chief.HaltReport{Reason: "stalled", Budget: 2, Remaining: 1}}})
-	cols := readKanbanToggled(t, rules, rows, nil)
-	needs, ok := kanbanColumnOf(cols, "halted")
-	if !ok {
-		t.Fatal("the board draws no Needs-you column")
-	}
-	running, ok := kanbanColumnOf(cols, "running")
-	if !ok {
-		t.Fatal("the board draws no Running column")
-	}
-	stalledInNeeds := 0
-	for _, c := range needs.rows {
-		if c.row.State == "halted:stalled" {
-			stalledInNeeds++
-		}
-	}
-	if stalledInNeeds != 2 {
-		t.Errorf("the Needs-you column carries %d stalled runs, want the dataset's two "+
-			"(SPEC-045 ### CDT-809: the rail counts them under Needs you too)", stalledInNeeds)
-	}
-	for _, c := range running.rows {
-		if c.row.NeedsOperator {
-			t.Errorf("the Running column carries %s, which the served reading pages: the "+
-				"board disagrees with Today and the rail (SPEC-045 ### CDT-809)", c.row.RunID)
-		}
-	}
-
-	// The counts agree with the shared bands, screen to screen: each column
-	// holds exactly the rows the band it maps to claims.
-	bandCounts := map[string]int{}
-	for _, b := range readInbox(rules.inbox, rows) {
-		bandCounts[bandKeyOf(rules.bands, b)]++
-	}
-	for band, col := range rules.groups {
-		read, ok := kanbanColumnOf(cols, col)
-		if !ok {
-			t.Errorf("the %q band maps to the %q column, which the board does not draw", band, col)
-			continue
-		}
-		if len(read.rows) != bandCounts[band] {
-			t.Errorf("the %q column counts %d runs, the %q band counts %d: two screens, two "+
-				"memberships (SPEC-045 ### CDT-809)", read.header, len(read.rows), band,
-				bandCounts[band])
-		}
-	}
-
-	// The Active tab is the shot the driver named: live work only, and the
-	// stalled runs stay counted under Needs you there.
-	activeKeys := jsActiveRowKeys(t, js)
-	var live []chief.RunDetail
-	liveNeeds := 0
-	for _, b := range readInbox(rules.inbox, rows) {
-		if b.row.Archived {
-			continue
-		}
-		if b.needsYou {
-			liveNeeds++
-			live = append(live, b.row)
-			continue
-		}
-		if containsString(activeKeys, b.key) {
-			live = append(live, b.row)
-		}
-	}
-	if liveNeeds < 3 {
-		t.Fatalf("the dataset carries %d paged runs: the Active count pins nothing", liveNeeds)
-	}
-	liveCols := readKanbanToggled(t, rules, live, nil)
-	liveNeedsCol, ok := kanbanColumnOf(liveCols, "halted")
-	if !ok {
-		t.Fatal("the Active board draws no Needs-you column")
-	}
-	if len(liveNeedsCol.rows) != liveNeeds {
-		t.Errorf("the Active board counts %d runs under Needs you, the shared rule counts %d "+
-			"(SPEC-045 ### CDT-809)", len(liveNeedsCol.rows), liveNeeds)
-	}
-	liveRunning, ok := kanbanColumnOf(liveCols, "running")
-	if !ok {
-		t.Fatal("the Active board draws no Running column")
-	}
-	for _, c := range liveRunning.rows {
-		if c.row.NeedsOperator {
-			t.Errorf("the Active Running column counts %s, a run the rail counts under Needs "+
-				"you: the driver's defect is unfixed (SPEC-045 ### CDT-809)", c.row.RunID)
+	// The deep-link paths are the only paths the router composes.
+	for _, m := range regexp.MustCompile("= `/runs/[^`]*`;").FindAllString(js, -1) {
+		if !strings.Contains(m, "pathForRun(") && !strings.Contains(m, "/runs/${") {
+			t.Errorf("the router composes the path %s outside pathForRun", m)
 		}
 	}
 }

@@ -9,7 +9,13 @@ const $ = (id) => document.getElementById(id);
 
 async function getJSON(path) {
   const res = await fetch(path);
-  if (!res.ok) throw new Error(`${path}: ${res.status}`);
+  if (!res.ok) {
+    // The status rides the error: a 404 from the run detail is the page's
+    // "run not found" state, not an unreadable pane (SPEC-050 D5).
+    const err = new Error(`${path}: ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
   return res.json();
 }
 
@@ -161,15 +167,222 @@ function syncScreen() {
 // a view never opens behind a stale selection (CDT-698-C3 AC4). The det pane
 // hides with its own view section, so no close rides the nav (T13: the pane
 // always answers a run). The phone's glass menu closes on the same rule
-// (ruling K13).
+// (ruling K13). The nav writes the target's path alone: the close that
+// precedes it writes no entry of its own, so one rail click from a run costs
+// one history entry (SPEC-050 D3).
 function gotoView(view) {
-  if (!$("detail").hidden) closeDetail();
+  if (!$("detail").hidden) closeDetail(false);
   setMobileNav(false);
   // CDT-790 AC2: Today's "Show all" narrow belongs to the runs list only — a
   // verb that opens any other view leaves the list whole for the next visit.
   if (view !== "board") runsGroupFilter = "";
   showView(view);
+  writePath(VIEW_PATHS[view]);
 }
+
+// --- The URL router (SPEC-050) ---------------------------------------
+// Every view and every run has a path (the server's table: web.go), and this
+// is the page's half of it: the page reads location.pathname on load and on
+// popstate, and every navigation writes the path with history.pushState, so a
+// refresh, a back step, and a forward step keep the view and the run the
+// operator was reading (D3). The router composes paths only — it names no
+// host, so the page never leaves the origin that served it.
+const DEFAULT_VIEW = "triage";
+
+// VIEW_PATHS is the page's view table: the path chiefd serves for each view.
+// The paths are the rail labels the user reads (D1): the Today screen's path
+// is /today, the Needs-you inbox's is /needs, the Runs list's is /runs, the
+// Board's columns' is /board.
+const VIEW_PATHS = {
+  summary: "/today", triage: "/needs", board: "/runs", kanban: "/board",
+  timeline: "/timeline", chat: "/chat", console: "/console", route: "/route",
+};
+
+// PATH_ALIASES maps the pre-CDT-717 internal view paths onto the canonical
+// ones (D1): an old bookmark lands, and the address bar reads the name the
+// rail prints. The router replaces an aliased path with the canonical one —
+// history.replaceState, so the alias leaves no entry to walk back into. The
+// old /board is kept nowhere: /board is the Board's own path now, and the
+// old /board-means-Runs reading lives at /runs.
+const PATH_ALIASES = {
+  "/summary": "/today", "/triage": "/needs", "/kanban": "/board",
+};
+
+// RUN_PATH is the detail page and its two focuses (D2): /runs/{run_id},
+// /runs/{run_id}/output, and /runs/{run_id}/events. The detail page shows the
+// session output and the journal together, so the focus words name a panel.
+const RUN_PATH = /^\/runs\/([^/]+)(?:\/(output|events))?$/;
+
+// RUN_PANELS maps each focus word onto the panel it focuses.
+const RUN_PANELS = { output: "detail-output", events: "detail-events" };
+
+// routingFromURL marks a render the URL drove: it paints, and it writes no
+// history entry of its own, so a back step never grows the history it walks.
+let routingFromURL = false;
+
+// historyDepth counts this page's own writes: the detail's back verb follows
+// the operator's history and never steps past the page's first paint (D3).
+let historyDepth = 0;
+
+// backInFlight marks the one step the page has asked the browser for.
+// history.back() answers on popstate, so a second back click in the same turn
+// would step twice and skip the entry between the two; the flag answers it from
+// the step already walking, and popstate clears it.
+let backInFlight = false;
+
+// viewForPath names the view a path opens. A path with no route mapping opens
+// the page's default view — the URL never answers a blank page (AC2).
+function viewForPath(path) {
+  for (const [view, name] of Object.entries(VIEW_PATHS)) {
+    if (name === path) return view;
+  }
+  return DEFAULT_VIEW;
+}
+
+// runForPath names the run a path opens and the focus the path carries; a path
+// that names no run answers null.
+function runForPath(path) {
+  const m = RUN_PATH.exec(path);
+  if (!m) return null;
+  return { runID: decodeRunID(m[1]), focus: m[2] || "" };
+}
+
+// decodeRunID reads the run id out of the path. A malformed escape names no
+// run the API can serve, so the raw text rides on and the API's 404 answers
+// the named state — a typed-in path never leaves the page blank (AC5).
+function decodeRunID(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch (err) {
+    return raw;
+  }
+}
+
+// pathForRun composes the detail page's path for a run and its focus.
+function pathForRun(runID, focus) {
+  const base = `/runs/${encodeURIComponent(runID)}`;
+  return focus ? `${base}/${focus}` : base;
+}
+
+// runHref is the run's own page path — the href every run link carries.
+function runHref(runID) {
+  return pathForRun(runID, "");
+}
+
+// runLink is a real link to one run (D4): an anchor whose href names the run's
+// page, so Ctrl/Cmd-click and middle-click open it in a new tab the way the
+// web always has. The row keeps the class, the dataset.run pick, and the role
+// its surface ships with.
+function runLink(className, runID) {
+  const link = el("a", className);
+  link.classList.add("run-link");
+  link.href = runHref(runID);
+  link.dataset.run = runID;
+  return link;
+}
+
+// plainClick is the page's half of D4: a plain left click is the page's to
+// paint, and every other click — a modifier key, a middle button, a right
+// button, any key held — is the browser's. The page never preventDefault-ed
+// one, so open-in-a-new-tab and the context menu keep working.
+function plainClick(ev) {
+  return ev.button === 0 && !ev.ctrlKey && !ev.metaKey
+    && !ev.shiftKey && !ev.altKey;
+}
+
+// writePath is the router's one history write: a navigation lands in the
+// operator's history, the path the page already carries writes nothing, and a
+// router-driven render writes nothing at all (AC3).
+function writePath(path) {
+  if (routingFromURL) return;
+  if (location.pathname === path) return;
+  const depth = historyDepth + 1;
+  // A file:// origin refuses the write: SPEC-048's conformance lane renders
+  // this page from disk, where pushState throws SecurityError. The view keeps
+  // its in-place navigation there, and the depth counts only real entries.
+  try {
+    history.pushState({ path: path, depth: depth }, "", path);
+  } catch (err) {
+    return;
+  }
+  historyDepth = depth;
+}
+
+// backThroughHistory returns the operator to where they came from (D3): the
+// detail's back verb follows the browser's history the browser's own way.
+function backThroughHistory() {
+  // A second click while the page's one step is walking is answered by that
+  // step: the page never asks for two, so no entry between them is skipped.
+  if (backInFlight) return true;
+  if (historyDepth > 0) {
+    backInFlight = true;
+    // The depth drops with the request; popstate re-reads the real depth from
+    // the entry the browser lands on.
+    historyDepth -= 1;
+    history.back();
+    return true;
+  }
+  return false;
+}
+
+// focusRunPanel opens the panel a focus path names (D2). The detail page ships
+// no sub-tabs, so the focus is a focus: the named panel takes the reading.
+function focusRunPanel(focus) {
+  const id = RUN_PANELS[focus];
+  if (!id) return;
+  const node = $(id);
+  node.scrollIntoView({ block: "center" });
+  if (node.focus) node.focus({ preventScroll: true });
+}
+
+// openPath paints the place a path names: the run detail with that run
+// selected and the focus the path carries, or the view the path names. The
+// URL-driven window covers the paint only — the destination is decided and
+// painted synchronously, and the flag drops before the detail's reads begin,
+// so a click the operator makes while a deep link loads is a navigation of its
+// own and writes its path (D3).
+function openPath(path) {
+  routingFromURL = true;
+  try {
+    const run = runForPath(path);
+    if (run) return openDetail(run.runID, run.focus);
+    gotoView(viewForPath(path));
+    return Promise.resolve();
+  } finally {
+    routingFromURL = false;
+  }
+}
+
+// openFromURL paints the page from location.pathname — the load entry point
+// and the popstate handler's (AC2, AC3). A paint that throws is the pane's own
+// refusal line, never an unhandled rejection at the page's root.
+// canonicalPath resolves an aliased path onto its canonical one (D1): the
+// address bar reads the name the rail prints, so an old bookmark's URL
+// becomes the canonical path the moment the page paints it.
+function canonicalPath(path) {
+  return PATH_ALIASES[path] || path;
+}
+
+async function openFromURL() {
+  try {
+    const path = canonicalPath(location.pathname);
+    if (path !== location.pathname) {
+      // An aliased bookmark: the canonical path replaces it in place, so
+      // the operator's address bar carries the name the rail prints and a
+      // back step never walks back into the alias.
+      history.replaceState(history.state, "", path);
+    }
+    await openPath(path);
+  } catch (err) { /* the pane names the failed read */ }
+}
+
+// Back and forward move through the operator's own trail of views and picks:
+// the URL names the place, and the page renders it (AC3).
+window.addEventListener("popstate", () => {
+  backInFlight = false;
+  historyDepth = (history.state && history.state.depth) || 0;
+  openFromURL();
+});
 
 // --- The phone's glass nav (CDT-763-F2, chief-linear phone.html) --------
 // At phone width the rail stays absent and the page's navigation rises from
@@ -908,9 +1121,8 @@ function runCard(r) {
   if (r.run_id === selectedRun || r.run_id === consolePick) card.dataset.selected = "true";
 
   card.appendChild(runGlyphCell(r));
-  const pick = el("button", "run-pick", r.run_id);
-  pick.type = "button";
-  pick.dataset.run = r.run_id;
+  const pick = runLink("run-pick", r.run_id);
+  pick.textContent = r.run_id;
   pick.setAttribute("aria-controls", "detail");
   card.appendChild(pick);
   const badge = el("p", "badge", badgeText(r, "console"));
@@ -1096,9 +1308,7 @@ function inboxRow(r) {
 
   // The artboard's .it row (needs.html:8): the state icon over the text
   // column — the id and the age on one spread line, the title, the grey meta.
-  const pick = el("button", "inbox-pick");
-  pick.type = "button";
-  pick.dataset.run = r.run_id;
+  const pick = runLink("inbox-pick", r.run_id);
   pick.appendChild(stateIconNode(r));
   const tx = el("span", "inbox-tx");
   const a = el("span", "inbox-a");
@@ -1925,10 +2135,8 @@ function summaryWorkingCard(r) {
 // the title, the state word, and the age — one row in the day's box. The row
 // opens the run it names.
 function summaryChip(r) {
-  const chip = el("button", "summary-chip");
+  const chip = runLink("summary-chip", r.run_id);
   conf(chip, 'data-conf="done-chip"');
-  chip.type = "button";
-  chip.dataset.run = r.run_id;
   chip.appendChild(stateIconNode(r));
   chip.appendChild(el("span", "summary-chip-id", runKey(r)));
   const ti = el("span", "summary-chip-title", runSubjectLine(r));
@@ -1950,10 +2158,9 @@ function summaryChip(r) {
 // the phone's list is desktop Runs at phone width, and every word is the
 // board's own reading (runsMeta), never a literal this screen invents.
 function mobileRunCard(r) {
-  const card = el("article", "mobile-run-card");
+  const card = runLink("mobile-run-card", r.run_id);
   conf(card, 'data-conf="card"');
   card.dataset.state = runStateKey(r);
-  card.dataset.run = r.run_id;
   const icon = stateIconNode(r);
   conf(icon, 'data-conf="run-status-dot"');
   card.appendChild(icon);
@@ -2381,11 +2588,9 @@ function runsMeta(r) {
 // cell ahead of the chip (runs.html:8 .m). The row invents no word. The whole
 // row is the pick, so a row is a button that names the det pane it answers.
 function boardRow(r) {
-  const row = el("button", "board-row");
+  const row = runLink("board-row", r.run_id);
   conf(row, 'data-conf="run-row"');
-  row.type = "button";
   row.dataset.state = runStateKey(r);
-  row.dataset.run = r.run_id;
   row.setAttribute("aria-controls", "board-drawer");
   if (r.run_id === boardPick) row.classList.add("sel");
 
@@ -2909,9 +3114,7 @@ function kanbanCard(r) {
   card.setAttribute("aria-controls", "detail");
   if (r.run_id === boardPick) card.dataset.selected = "true";
 
-  const pick = el("button", "kanban-card-pick");
-  pick.type = "button";
-  pick.dataset.run = r.run_id;
+  const pick = runLink("kanban-card-pick", r.run_id);
   pick.setAttribute("aria-label", inboxTitle(r));
   card.appendChild(pick);
 
@@ -3182,9 +3385,7 @@ function timelineBar(r, evs, win, now) {
 // is the pick: it opens the run page (the artboard's timeline has no det
 // pane, so the dock re-derives there).
 function timelineLane(r, evs, win, now) {
-  const lane = el("button", "timeline-lane");
-  lane.type = "button";
-  lane.dataset.run = r.run_id;
+  const lane = runLink("timeline-lane", r.run_id);
   lane.setAttribute("aria-controls", "detail");
 
   const run = el("span", "timeline-run");
@@ -3759,7 +3960,7 @@ function markSelected() {
   }
 }
 
-async function openDetail(runID) {
+async function openDetail(runID, focus = "") {
   // One stream per run: a browser reconnect carries the byte offset of the
   // transcript that stream read, so the previous run's feed closes before the
   // new run's opens (SPEC-047 ruling 1).
@@ -3772,7 +3973,9 @@ async function openDetail(runID) {
   detailRun = null;
   lastTail = null;
   $("detail").hidden = false;
+  showRunFound();
   showView("detail");
+  writePath(pathForRun(runID, focus));
   // CDT-763-F3 ruling T1: the detail head is the key (detail.html's
   // "Runs › CDT-671") and the content column's title is the subject. The
   // served row names both; a run the board no longer serves wears the key
@@ -3794,16 +3997,74 @@ async function openDetail(runID) {
   $("output-silent").textContent = "";
   markSelected();
   window.scrollTo(0, 0);
-  await refreshSelected();
+  // A run the API does not serve answers 404: the page renders its named
+  // "run not found" state and reads no further (SPEC-050 D5).
+  if (!(await readDetail())) return;
   await loadEvents(runID);
   await pollOutput(runID);
   openOutputStream(runID);
   // The pane's tail poll is the fallback: it runs while the journal stream is
   // down, and the stream's own frames feed the pane while it is up (M10).
   if (!journalStreamUp) armOutputPoll();
+  // D2: /runs/{run_id}/output and /runs/{run_id}/events open this page on the
+  // panel their path names.
+  focusRunPanel(focus);
 }
 
-function closeDetail() {
+// showRunNotFound renders the detail page's empty state: a real absence, not
+// a half-drawn run (D5). The crumb carries the id the operator followed, the
+// heading names the absence, one line says what is missing, and the page's
+// own link returns to Runs. No action buttons, no output, no steer, no
+// premise, no options, no activity — an absent run has none of them.
+function showRunNotFound() {
+  stopOutputPoll();
+  if (outputES) {
+    outputES.close();
+    outputES = null;
+  }
+  hideRefusal();
+  const id = selectedRun || "";
+  $("detail-notfound-pane").hidden = false;
+  $("detail").querySelector(".actions").hidden = true;
+  $("detail").querySelector(".detail-head .crumbs").hidden = true;
+  $("detail-notfound-crumb").textContent = id;
+  $("detail-notfound-copy").textContent =
+    `No run in the journal has the id ${id}.`;
+  $("detail-body").hidden = true;
+}
+
+// showRunFound re-reveals the detail page's own chrome after a not-found
+// paint: the state swap must leave the page exactly as a run's own opening
+// drew it, so the next detail opens from a whole shell.
+function showRunFound() {
+  $("detail-notfound-pane").hidden = true;
+  $("detail").querySelector(".actions").hidden = false;
+  $("detail").querySelector(".detail-head .crumbs").hidden = false;
+  $("detail-body").hidden = false;
+}
+
+// readDetail reads the detail document once and renders it. An absent run
+// lands in the named state; an unreadable one lands in the refusal line, the
+// shipped reading (SPEC-050 D5). It answers whether the pane has a run.
+async function readDetail() {
+  try {
+    renderDetail(await getJSON(`/v1/runs/${encodeURIComponent(selectedRun)}`));
+    return true;
+  } catch (err) {
+    if (err.status === 404) {
+      showRunNotFound();
+      return false;
+    }
+    showRefusal(`The run detail is unreadable: ${err.message}`);
+    return false;
+  }
+}
+
+// closeDetail hides the pane and lands the page on its home view. The nav
+// closes the pane on its way to a target view and passes writeHistory false:
+// the target's own path is the entry that nav writes, so one rail click from a
+// run costs one history entry (SPEC-050 D3).
+function closeDetail(writeHistory = true) {
   selectedRun = "";
   detailRun = null;
   lastTail = null;
@@ -3815,19 +4076,14 @@ function closeDetail() {
   streamedLines = 0;
   $("detail").hidden = true;
   showView("triage");
+  if (writeHistory) writePath(VIEW_PATHS[DEFAULT_VIEW]);
   markSelected();
 }
 
 // refreshSelected re-reads the selected run on the board's cadence so the
 // pane, its colors, and its buttons follow the journal.
 async function refreshSelected() {
-  if (!$("detail").hidden && selectedRun) {
-    try {
-      renderDetail(await getJSON(`/v1/runs/${encodeURIComponent(selectedRun)}`));
-    } catch (err) {
-      showRefusal(`The run detail is unreadable: ${err.message}`);
-    }
-  }
+  if (!$("detail").hidden && selectedRun) await readDetail();
 }
 
 function renderDetail(d) {
@@ -3898,9 +4154,8 @@ function renderEarlierAttempts(d) {
   block.hidden = list.length === 0;
   for (const r of list) {
     const li = el("li", "attempt-row");
-    const link = el("button", "attempt-link", r.run_id);
-    link.type = "button";
-    link.dataset.run = r.run_id;
+    const link = runLink("attempt-link", r.run_id);
+    link.textContent = r.run_id;
     li.appendChild(link);
     const state = el("span", "attempt-state", stateForm(r, "triage"));
     state.dataset.state = runStateKey(r);
@@ -4685,10 +4940,8 @@ function renderChatRuns(rows) {
   const host = $("chat-run-list");
   host.replaceChildren();
   for (const r of rows) {
-    const card = el("button", "chat-run-list-item");
+    const card = runLink("chat-run-list-item", r.run_id);
     conf(card, 'data-conf="run-list-item"');
-    card.type = "button";
-    card.dataset.run = r.run_id;
     card.dataset.state = runStateKey(r);
     card.appendChild(stateIconNode(r));
     const copy = el("div", "chat-run-copy");
@@ -4712,7 +4965,8 @@ function renderChatRuns(rows) {
 // row opens the run page.
 $("chat-run-list").addEventListener("click", (ev) => {
   const row = ev.target.closest('[data-conf="run-list-item"]');
-  if (!row) return;
+  if (!row || !plainClick(ev)) return;
+  ev.preventDefault();
   openDetail(row.dataset.run);
 });
 
@@ -5075,7 +5329,7 @@ function paletteTickets(rows) {
   // key and the flexible cell the subject (CDT-763-F3 ruling T1).
   return boardRows(rows)
     .filter((r) => latest.get(ticketGroupKey(r)) === r)
-    .map((r) => ({ kind: "ticket", ticket: runKey(r),
+    .map((r) => ({ kind: "ticket", ticket: runKey(r), run: r.run_id,
       label: boardTitle(r), hint: boardStateText(r),
       state: stateIconKey(r) }));
 }
@@ -5125,8 +5379,14 @@ let paletteShown = [];
 let paletteReturnFocus = null;
 
 function paletteOption(entry, index) {
-  const btn = el("button", "palette-option");
-  btn.type = "button";
+  // A ticket row is a run, so it is a real link (SPEC-050 AC4): its href
+  // names the run's page and the browser's open-in-a-new-tab works on it. An
+  // action row is a verb, not a run, so it stays a button. Both keep the
+  // listbox's option role and its selection mark.
+  const btn = entry.run
+    ? runLink("palette-option", entry.run)
+    : el("button", "palette-option");
+  if (!entry.run) btn.type = "button";
   btn.id = `palette-opt-${index}`;
   btn.setAttribute("role", "option");
   btn.setAttribute("aria-selected", String(index === paletteIndex));
@@ -5147,7 +5407,13 @@ function paletteOption(entry, index) {
     btn.appendChild(el("span", "palette-label", entry.label));
     btn.appendChild(el("span", "palette-hint mono", entry.hint || ""));
   }
-  btn.addEventListener("click", () => runPaletteEntry(entry, false));
+  btn.addEventListener("click", (ev) => {
+    // D4: the plain click runs the entry in place; a Ctrl/Cmd click, a middle
+    // click, or a right click is the browser's own, and opens the run.
+    if (!plainClick(ev)) return;
+    ev.preventDefault();
+    runPaletteEntry(entry, false);
+  });
   return btn;
 }
 
@@ -5255,7 +5521,9 @@ async function runPaletteEntry(entry, shift) {
   if (!r) return;
   closePalette();
   if (entry.kind === "output") {
-    await openDetail(r.run_id);
+    // The focus path: the palette's output verb opens the detail page on its
+    // session-output panel, the same place /runs/{run_id}/output lands (D2).
+    await openDetail(r.run_id, "output");
     return;
   }
   if (entry.kind === "steer") {
@@ -5320,8 +5588,10 @@ for (const [view, id] of VIEWS) {
 }
 
 $("ticket-groups").addEventListener("click", (ev) => {
-  const pick = ev.target.closest("button.run-pick");
-  if (pick) openDetail(pick.dataset.run);
+  const pick = ev.target.closest("a.run-pick");
+  if (!pick || !plainClick(ev)) return;
+  ev.preventDefault();
+  openDetail(pick.dataset.run);
 });
 
 // The Console's picked verbs ride the run page's one gate table and the
@@ -5392,14 +5662,21 @@ $("console-toggles").addEventListener("click", (ev) => {
 // The disclosure row and its panels retire with CDT-763-F3 ruling T9: the
 // console's head carries the view's one toggle group (the list's tabs) alone.
 
-$("detail-back").addEventListener("click", closeDetail);
+$("detail-back").addEventListener("click", () => {
+  // D3: the detail's back verb returns to where the operator came from — the
+  // browser's own history. With no page history under the open detail, the
+  // button keeps its shipped behavior and closes to the triage home.
+  if (!backThroughHistory()) closeDetail();
+});
 
 // An earlier attempt's link opens that attempt's own detail (CDT-788 AC2): the
 // lists carry one row per ticket, so this is the reader's way back to the
 // superseded rows, and each one answers for itself.
 $("detail-attempt-rows").addEventListener("click", (ev) => {
-  const link = ev.target.closest("button[data-run]");
-  if (link) openDetail(link.dataset.run);
+  const link = ev.target.closest("a[data-run]");
+  if (!link || !plainClick(ev)) return;
+  ev.preventDefault();
+  openDetail(link.dataset.run);
 });
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
@@ -5409,7 +5686,10 @@ document.addEventListener("keydown", (ev) => {
     closePalette();
     return;
   }
-  if (!$("detail").hidden) closeDetail();
+  // Escape is the detail's own back verb: with page history under the open run
+  // it follows that history, so browser-Back keeps the place the operator
+  // escaped from. With no page history it keeps the shipped close (D3).
+  if (!$("detail").hidden && !backThroughHistory()) closeDetail();
 });
 
 // Ctrl+K (Cmd+K on a Mac keyboard) opens the palette from every view — the
@@ -5420,6 +5700,17 @@ document.addEventListener("keydown", (ev) => {
   ev.preventDefault();
   if ($("palette-backdrop").hidden) openPalette();
   else closePalette();
+});
+
+// A run link answers Enter the web's own way; Space activated the row when the
+// row was a button, so the page keeps that key on its links (SPEC-050 AC4).
+// The synthesized click rides the surface's own delegated handler.
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== " " || !ev.target.closest) return;
+  const link = ev.target.closest("a.run-link");
+  if (!link) return;
+  ev.preventDefault();
+  link.click();
 });
 
 // The palette owns the keyboard while it is open: Tab stays on its one tab
@@ -5463,8 +5754,9 @@ $("palette-backdrop").addEventListener("click", (ev) => {
 // finished one — opens the run detail, where its verbs live, and leaves the
 // pane calm (CDT-698-C2 AC2).
 $("inbox-list").addEventListener("click", (ev) => {
-  const pick = ev.target.closest("button.inbox-pick");
-  if (!pick) return;
+  const pick = ev.target.closest("a.inbox-pick");
+  if (!pick || !plainClick(ev)) return;
+  ev.preventDefault();
   const r = runs.find((x) => x.run_id === pick.dataset.run);
   if (r && !waitsOnOperator(r)) {
     openDetail(r.run_id);
@@ -5561,8 +5853,12 @@ $("summary-runlist").addEventListener("click", async (ev) => {
     if (action) await postChoiceAction(r, action);
     return;
   }
-  const row = ev.target.closest("article.mobile-run-card");
-  if (row && row.dataset.run) openDetail(row.dataset.run);
+  const row = ev.target.closest("a.mobile-run-card");
+  if (row && row.dataset.run) {
+    if (!plainClick(ev)) return;
+    ev.preventDefault();
+    openDetail(row.dataset.run);
+  }
 });
 
 $("summary-working").addEventListener("click", (ev) => {
@@ -5571,8 +5867,10 @@ $("summary-working").addEventListener("click", (ev) => {
 });
 
 $("summary-earlier").addEventListener("click", (ev) => {
-  const chip = ev.target.closest("button.summary-chip");
-  if (chip) openDetail(chip.dataset.run);
+  const chip = ev.target.closest("a.summary-chip");
+  if (!chip || !plainClick(ev)) return;
+  ev.preventDefault();
+  openDetail(chip.dataset.run);
 });
 
 // AC4: the Summary's verb opens the route form, on the nav's own path.
@@ -5598,8 +5896,10 @@ for (const item of document.querySelectorAll(".mobile-nav-item")) {
 // drawer verb posts through the shared action call site, the drawer's link
 // opens the run page, and its verb opens the route form.
 $("board-rows").addEventListener("click", (ev) => {
-  const pick = ev.target.closest("button.board-row");
-  if (pick) openBoardDrawer(pick.dataset.run);
+  const pick = ev.target.closest("a.board-row");
+  if (!pick || !plainClick(ev)) return;
+  ev.preventDefault();
+  openBoardDrawer(pick.dataset.run);
 });
 
 $("board-drawer-actions").addEventListener("click", async (ev) => {
@@ -5655,8 +5955,10 @@ for (const [name] of BOARD_FILTERS) {
 // kanban has no det pane, so the dock re-derives there — and the view's verb
 // opens the route form.
 $("kanban-columns").addEventListener("click", (ev) => {
-  const pick = ev.target.closest("button.kanban-card-pick");
-  if (pick) openDetail(pick.dataset.run);
+  const pick = ev.target.closest("a.kanban-card-pick");
+  if (!pick || !plainClick(ev)) return;
+  ev.preventDefault();
+  openDetail(pick.dataset.run);
 });
 
 $("kanban-run-ticket").addEventListener("click", () => gotoView("route"));
@@ -5703,8 +6005,10 @@ $("kanban-toggles").addEventListener("click", (ev) => {
 // G6: the view carries no verb — the board's Timeline header has none, and
 // run entry lives on the runs and board screens.
 $("timeline-lanes").addEventListener("click", (ev) => {
-  const pick = ev.target.closest("button.timeline-lane");
-  if (pick) openDetail(pick.dataset.run);
+  const pick = ev.target.closest("a.timeline-lane");
+  if (!pick || !plainClick(ev)) return;
+  ev.preventDefault();
+  openDetail(pick.dataset.run);
 });
 
 // CDT-790 AC4: the window toggles choose the span the lanes are drawn from.
@@ -5826,7 +6130,11 @@ $("sidebar-toggle").addEventListener("click", () => {
   applyRail(!collapsed);
   rememberRail(!collapsed);
 });
-refreshBoard();
+// The boot's board read is the URL open's precondition (SPEC-050 AC2): the
+// page opens on the rows it serves, so a deep link's crumb, name, and row pick
+// read the run the path names. Poll first, then the stream takes over.
+const bootRead = refreshBoard();
 loadVersion();
 armBoardPoll();
 openJournalStream();
+bootRead.then(() => openFromURL());

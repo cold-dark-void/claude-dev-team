@@ -53,11 +53,13 @@
 | SPEC-047 | Chief Live Streams — SSE Push for the Journal and the Session Output | ACTIVE | `specs/core/SPEC-047-chief-live-streams.md`; `control-plane/chief/` (stream.go new, stream_test.go + stream_output_test.go new, api.go, chief.go); `control-plane/journal/engine.go` (EventsAfter); `control-plane/cmd/chiefd/` (main.go, web.go, web/app.js, web/conformance/stream/ new, stream_restart_test.go new, web_test.go) (CDT-716) |
 | SPEC-048 | Chief UI Conformance Checker — Measure Each Screen Against Its Artboard | DRAFT | `specs/core/SPEC-048-chief-ui-conformance-checker.md`; `docs/mockups/chief-ui-canvas/reference/` (new: generate.sh, generated pages, fonts); `control-plane/cmd/chiefd/web/conformance/` (check.sh new, Dockerfile new, measurement harness); `control-plane/cmd/chiefd/web_conformance_layerA_test.go` new (CDT-714) |
 | SPEC-049 | Test Container I/O — No Leaked Docker Bind Mounts | DRAFT | `specs/core/SPEC-049-test-container-io.md`; `control-plane/cmd/chiefd/web/conformance/` (check-geometry.sh, stage.sh, stream/test.sh, stream/live/walk.sh, probe-docker.sh new); `skills/spec-tooling/check-container-mounts.sh` new; `.gitignore`; `.github/workflows/smoke.yml` (CDT-785) |
+| SPEC-050 | Chief UI Deep Links — a URL for Every View and Run | ACTIVE | `specs/core/SPEC-050-chief-ui-deep-links.md`; `control-plane/cmd/chiefd/web.go` (the route table); `control-plane/cmd/chiefd/web/` (app.js router, index.html, style.css); `control-plane/cmd/chiefd/web_test.go`; `control-plane/cmd/chiefd/web/conformance/geometry.js` (witness markup refresh) (CDT-717) |
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-11 | CDT-717: SPEC-050 Chief UI Deep Links registered — index row (Status ACTIVE). |
 | 2026-12-03 | CDT-714: SPEC-048 Chief UI Conformance Checker registered — index row (Status DRAFT). |
 | 2026-12-02 | CDT-716: SPEC-047 Chief Live Streams registered — index row (Status ACTIVE). |
 | 2026-11-30 | CDT-708 T13: all Surfaces are user-invocable `skills/<name>/SKILL.md` — index Coverage columns re-keyed off the retired `commands/*.md` paths (SPEC-001/005/006/007/008/009/011/012/013/014/016/018/020/022/023/024/025/031/034/035/036/038/042/043 rows; the SPEC-027 DEPRECATED row keeps its archived history). |
