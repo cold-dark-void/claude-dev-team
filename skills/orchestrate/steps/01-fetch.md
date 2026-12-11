@@ -19,27 +19,43 @@ LINEAR_SYNC=$(bash "$GATE" status --root "$MROOT")   # off (default) | on
 printf 'linear_sync=%s\n' "$LINEAR_SYNC"
 ```
 
-### The run's title (CDT-763-C3)
+### The run's title (CDT-763-C3, run-id rule CDT-806 AC2)
 
 Journal the title this step resolved, so every run record on the board carries
-its ticket title. Set `RUN_TITLE` from the fetch before the block: the Linear
-issue's title, the backlog item's H1, or the freeform title. The intent row
-names the title; the outcome row closes it. An empty `RUN_TITLE` journals
-nothing — the board's fallback reading covers the gap, and a re-claim may
-fill an empty title, never overwrite a recorded one. Every gap in the block
-(a missing binary, no run id, a stale run id the run does not know, a refused
-append) prints one line and continues: the step never fabricates a title and
-never fails for the journal's sake.
+its ticket title. Set `RUN_TITLE` inside the fence below to the title the fetch
+resolved: the Linear issue's title, the backlog item's H1, or the freeform
+title. The intent row names the title; the outcome row closes it. An empty
+`RUN_TITLE` journals nothing — the board's fallback reading covers the gap, and
+a re-claim may fill an empty title, never overwrite a recorded one.
+
+Two rules make the row land (SPEC-045 ### CDT-806 AC2):
+
+- **The run id is `$AUTOPILOT_RUN_ID`, alone.** The host adapter exports that
+  variable into the session. Never build an id from the ticket, the slug, the
+  plan file, or the command line. CDT-806's own Step 1 ran this block against an
+  invented `orchestrate-CDT-806-…` id, so the read leg found no run and no row
+  ever landed; CDT-789 and CDT-805 failed the same way. The fence is a step-1
+  block on every tier: `--tier=light` runs steps 0–12, so the fence always runs.
+- **The title and the append ride one fence.** Every bash fence is a fresh
+  shell, so a variable a previous fence set never reaches this block. The fence
+  carries `RUN_TITLE` itself.
+
+Every gap in the block (a missing binary, no run id in the environment, a stale
+run id the run does not know, a refused append) prints one line and continues:
+the step never fabricates a title and never fails for the journal's sake.
 
 ```bash
-# Journal the run's ticket title (CDT-763-C3): intent first, outcome after.
-# RUN_TITLE carries the title the fetch resolved above.
+# Journal the run's ticket title (CDT-763-C3; the run-id rule is CDT-806 AC2):
+# intent first, outcome after. The title and the append pair ride this ONE
+# fence, and $AUTOPILOT_RUN_ID is the only run id this block reads — never a
+# constructed id. Replace the RUN_TITLE value with the title this step resolved.
+RUN_TITLE='<the title this fetch resolved>'
 _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
   && MROOT=$(cd "$(dirname "$_gc")" && pwd) \
   || MROOT=$(pwd)
 JCTL="$MROOT/control-plane/dist/journalctl"
 if [ -z "${AUTOPILOT_RUN_ID:-}" ] || [ ! -x "$JCTL" ] || ! command -v jq >/dev/null 2>&1 ||
-  [ -z "${RUN_TITLE:-}" ] ||
+  [ -z "$RUN_TITLE" ] ||
   ! "$JCTL" read --run-id "$AUTOPILOT_RUN_ID" --events >/dev/null 2>&1; then
   # The read finds the run's rows: a run the journal does not know — a stale
   # AUTOPILOT_RUN_ID above them all — has no claim row to hang a title on,

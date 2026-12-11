@@ -662,6 +662,63 @@ endpoints the UI drives, never a Go call into the Chief.
   (`control-plane/chief/snapshot_test.go` restored).  
   Verify: bash control-plane/test.sh
 
+### CDT-806
+
+- **AC1.** The route accepts the request's title. A ticket route whose store
+  read names no title — no local item and no `linear_id` match (the SPEC-046
+  M8 passthrough), or an item with no H1 — journals the route request's own
+  title under the run's `ticket.title` key. The route-time writer is the
+  first non-empty of the store H1 and the request title: a titled store item
+  stands (first title wins; the CDT-763-C3 re-claim rule unchanged), a route
+  that carries neither journals nothing, and the key-alone reading stays.
+  The web route form shows its title input on the ticket route as optional,
+  posts it with the request, and an epic route applies none of it (the
+  SPEC-046 M4 refusal unchanged).
+  Proof: a Go route test — a Linear-only id routed with a title journals it
+  under `ticket.title:<run>`; routed without one journals nothing; a
+  store-titled id ignores the request title. A web test pins the optional
+  title on the ticket route form.  
+  Verify: bash control-plane/test.sh
+- **AC2.** The workflow's title fence fires on every fetch. The Step-1 fence
+  (CDT-763-C3) journals the title the fetch resolved — the Linear issue's
+  title when the tracker plane carries the ticket, the backlog item's H1,
+  or the freeform title — under the run's own id, first title wins. The
+  live failure this ticket records is a run-id defect, not a fence defect:
+  the CDT-806 run's Step 1 executed the block against an invented run id
+  (`orchestrate-CDT-806-…`) instead of the `AUTOPILOT_RUN_ID` the host
+  adapter exports into the session, so the read leg found no run and no row
+  ever landed — CDT-789 and CDT-805 failed the same way. The fence's step
+  text and block pin the run id to the environment variable alone (never a
+  constructed id) and carry the title and the append in one fence — each
+  bash fence is a fresh shell, so a variable set in a previous fence never
+  reaches the block.
+  Proof: the fence e2e (`control-plane/chief/title_e2e_test.go`) pins the
+  env-sourced run id and the one-fence shape; the changed step text carries
+  the rule.  
+  Verify: bash control-plane/test.sh
+- **AC3.** Existing untitled runs gain their title, or the key once. Every
+  run that exists when this release lands and carries no `ticket.title` row
+  is backfilled from the same tracker read when one is available: the
+  plugin mirrors each untitled run's ticket into the local store as the
+  `linear_id` + H1 record the M8 read resolves — the record's status
+  matching the tracker's state — and the fold's backfill (CDT-789 AC1)
+  serves it, live or terminal, with chiefd gaining no Linear dependency and
+  making no network read (M8 unchanged). A run whose ticket resolves to no
+  title anywhere shows the ticket key exactly once: no surface prints the
+  key twice on one row — the board row's subject cell is empty where the
+  subject would repeat the key.
+  Proof: a fold/backfill test over an untitled run whose ticket a mirrored
+  store item names; a web test pins the single-key row; the live snapshot
+  lane (AC4) shows the backfilled runs titled.  
+  Verify: bash control-plane/test.sh
+- **AC4.** [process] The driver reviews the live lane. The screenshots the driver
+  reviews come from a read-only live-journal snapshot kept outside the repo
+  (the CDT-789 AC6 law; never committed): every run routed after this
+  release shows its Linear title, and the pre-release runs show their
+  backfilled titles or the single-key reading — light and dark, every
+  screen the change touches. The in-tree lane stays synthetic-only
+  (`control-plane/chief/snapshot_test.go`).
+  Proof: the driver's shot set in the ship evidence.
 
 ## Alternatives considered
 
@@ -732,6 +789,7 @@ with landed proof as the work merges):
 
 | Date | Change |
 |------|--------|
+| 2026-12-10 | **`### CDT-806` ACs added:** the Chief shows the Linear title for every ticket run — the route journals the request's title when the store read names none (AC1), the Step-1 title fence pins its run id to the `AUTOPILOT_RUN_ID` environment variable and one fence (AC2; the live root cause is the CDT-806 run's Step 1 journaling against an invented `orchestrate-CDT-806-…` id instead of the env run id), every existing untitled run backfills from the same tracker read through the local-store `linear_id` + H1 mirror and no surface prints the ticket key twice on one row (AC3), and the driver's evidence rides the outside-the-repo live-journal snapshot lane (AC4, the CDT-789 AC6 law). |
 | 2026-12-10 | **`### CDT-789` ACs added:** the Chief names real work — the title column carries the ticket's title (recorded at route time from the local store item, backfilled once for old runs, the command line dead as a title), the ages read the operator's ladder ("42m" / "5h" / "8d" / "Nov 25", never wrapping), one mapping table words every state ("Needs a decision" for the workflow halt with its orange needs icon, "Stalled" only for no session progress, "Stopped" only for the operator's halt, "Could not start" for the handshake failure — superseding the CDT-763-C4 ruling D1 forms where they conflict), the rail names the served chiefd and plugin version from `/v1/version`, the key column truncates without overlap and ticketless runs read "probe" or "ad hoc", and the driver's evidence covers the fixture and live-journal snapshot lanes, light and dark — with the snapshot lane restored after the CDT-788 proof file never landed. |
 | 2026-12-10 | **`### CDT-788` AC7 amended (Step 10b DIFFERS):** the single-clock observable ("Needs you = 0 with the one running run live, no Needs-you card") has no clock on the frozen snapshot in the Go lane — R4's archive bound is `2026-12-14T11:12:20Z`, each running row passes its 108 s stall bound minutes after its last heartbeat (`2026-12-10T03:32:52Z`, `2026-12-10T03:32:41Z`), and the copy carries two running runs, not one. AC7 now names the two clocks the copy proves: the archive clock (the halted history reads Needs you 0) and the live clock (the inbox is exactly the two unshipped handshake halts, CDT-751 and CDT-753-r6), plus the running rows' quiet reading past the live clock. It records the staged render lane's one difference — `fixture.json` `provenance.checks_flags` serves `stalled: false` and `no_progress: false`, so the archive-clock render keeps the running rows as live work where the Go test records the stall reading. Proof: `control-plane/chief/snapshot_test.go`. |
 | 2026-12-09 | **Step-5 rulings applied to `### CDT-788` (none halts, SPEC-033 BC1):** Q1 — R2 completion scope is `run_completed` only; a later `run_failed` does not resolve the ticket's halted attempts. Q2 — R5 Active membership is the rule's closed set (running, queued, halted that still needs the operator): `failed` is terminal and drops out of Active and Needs you (AC1, AC6 amended); stalled and unresolved non-`operator_halt` halts stay Active. Q3 — R1 is unconditional, so the CDT-753-C6 "Group by ticket" toggle retires (AC2, unchanged). Q4 — the AC7 proof fixture is a committed read-only testdata snapshot derived from the 2026-12-10 live journal, never the live `.claude/runs/run.db` path; the observable (Needs you = 0, one running run live, no Needs-you board card) is unchanged (AC7 amended). |

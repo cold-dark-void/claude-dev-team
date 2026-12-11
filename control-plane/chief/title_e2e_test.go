@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
 // titleJctlBin is the journal CLI, built once per suite run: the write point
@@ -434,5 +436,284 @@ func TestTheFirstJournaledTitleWinsTheFold(t *testing.T) {
 	}
 	if !strings.Contains(string(rows[0].Payload), "The workflow named this run") {
 		t.Errorf("the fold rewrote the recorded title: %s", rows[0].Payload)
+	}
+}
+
+// --- CDT-806 AC1: the route's own title fills a store read that names none --
+
+// AC1: the route-time writer is the first non-empty of the store H1 and the
+// request title. A Linear-only id is the SPEC-046 M8 passthrough — the store
+// names no item and no linear_id match — so the route request carries the only
+// title the run can read, and the route journals it under the run's key.
+func TestTheTicketRouteJournalsTheRequestTitle(t *testing.T) {
+	eng := newEngine(t)
+	root, _ := plantAutopilotParser(t, 0)
+	c := newTicketChief(t, eng, &fakeTickets{slug: "CDT-806"}, &fakeModels{},
+		&fakeAgent{}, root)
+
+	res, err := c.Route(context.Background(), RouteRequest{
+		Kind: "ticket", TicketID: "CDT-806", Host: hostadapter.HostGrok,
+		Title: "Chief shows the Linear title for every ticket run"})
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+
+	rows := titleRows(t, eng, res.RunID)
+	if len(rows) != 1 {
+		t.Fatalf("ticket.title rows = %d, want the route's one row", len(rows))
+	}
+	if want := "ticket.title:" + res.RunID; rows[0].IdempotencyKey != want {
+		t.Errorf("the row's key = %q, want %q", rows[0].IdempotencyKey, want)
+	}
+	if !strings.Contains(string(rows[0].Payload),
+		"Chief shows the Linear title for every ticket run") {
+		t.Errorf("the row names no request title: %s", rows[0].Payload)
+	}
+	board, detail := servedTitle(t, c, res.RunID)
+	if board != "Chief shows the Linear title for every ticket run" {
+		t.Errorf("the board row title = %q, want the request title", board)
+	}
+	if detail != "Chief shows the Linear title for every ticket run" {
+		t.Errorf("the detail title = %q, want the request title", detail)
+	}
+}
+
+// AC1: a route that carries neither title journals nothing — the run keeps the
+// key-alone reading, and the fold backfills only from a record that names one.
+func TestTheTicketRouteWithNoTitleJournalsNothing(t *testing.T) {
+	eng := newEngine(t)
+	root, _ := plantAutopilotParser(t, 0)
+	c := newTicketChief(t, eng, &fakeTickets{slug: "CDT-807"}, &fakeModels{},
+		&fakeAgent{}, root)
+
+	res, err := c.Route(context.Background(), RouteRequest{
+		Kind: "ticket", TicketID: "CDT-807", Host: hostadapter.HostGrok,
+		Title: "   "})
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+	if rows := titleRows(t, eng, res.RunID); len(rows) != 0 {
+		t.Fatalf("ticket.title rows = %d, want none for a title-less route: %s",
+			len(rows), rows[0].Payload)
+	}
+	if board, _ := servedTitle(t, c, res.RunID); board != "" {
+		t.Errorf("the board row title = %q, want the key-alone reading", board)
+	}
+}
+
+// AC1: a titled store item stands — the store H1 is first in the writer's
+// order, so the request title is ignored and the first title wins.
+func TestTheStoreTitleStandsOverTheRequestTitle(t *testing.T) {
+	eng := newEngine(t)
+	plantTicketH1(t, "CDT-808", "", "The store H1 stands")
+	root, _ := plantAutopilotParser(t, 0)
+	c := newTicketChief(t, eng, &fakeTickets{slug: "CDT-808"}, &fakeModels{},
+		&fakeAgent{}, root)
+
+	res, err := c.Route(context.Background(), RouteRequest{
+		Kind: "ticket", TicketID: "CDT-808", Host: hostadapter.HostGrok,
+		Title: "The request title that loses"})
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+
+	rows := titleRows(t, eng, res.RunID)
+	if len(rows) != 1 {
+		t.Fatalf("ticket.title rows = %d, want the route's one row", len(rows))
+	}
+	if !strings.Contains(string(rows[0].Payload), "The store H1 stands") {
+		t.Errorf("the row names no store H1: %s", rows[0].Payload)
+	}
+	if strings.Contains(string(rows[0].Payload), "The request title that loses") {
+		t.Errorf("the route overwrote the store H1: %s", rows[0].Payload)
+	}
+	if board, _ := servedTitle(t, c, res.RunID); board != "The store H1 stands" {
+		t.Errorf("the board row title = %q, want the store H1", board)
+	}
+}
+
+// --- CDT-806 AC3: the mirror is the backfill's source ----------------------
+
+// plantMirroredTicket writes the record the plugin mirrors in for a tracker
+// ticket: skills/backlog/add.sh --linear-id <ID> --title <title> — a slug file
+// whose frontmatter carries the tracker id and whose H1 is the tracker title.
+// The M8 read resolves it; chiefd reads no tracker.
+func plantMirroredTicket(t *testing.T, slug, linearID, title string) string {
+	t.Helper()
+	return plantTicketH1(t, slug, "id: "+linearID+"\nlinear_id: "+linearID, title)
+}
+
+// AC3: an existing untitled run gains its title from the mirror. The run routes
+// with no title anywhere, the plugin mirrors its ticket into the store after
+// the route, and the fold's backfill serves the tracker title and writes the
+// run's one ticket.title row.
+func TestTheFoldBackfillsAnUntitledRunFromTheMirror(t *testing.T) {
+	eng := newEngine(t)
+	root, _ := plantAutopilotParser(t, 0)
+	c := newTicketChief(t, eng, &fakeTickets{slug: "CDT-806"}, &fakeModels{},
+		&fakeAgent{}, root)
+
+	res, err := c.Route(context.Background(), RouteRequest{
+		Kind: "ticket", TicketID: "CDT-806", Host: hostadapter.HostGrok})
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+	if rows := titleRows(t, eng, res.RunID); len(rows) != 0 {
+		t.Fatalf("ticket.title rows = %d, want none before the mirror", len(rows))
+	}
+
+	plantMirroredTicket(t, "chief-linear-title", "CDT-806",
+		"Chief shows the Linear title for every ticket run")
+	board, detail := servedTitle(t, c, res.RunID)
+	if board != "Chief shows the Linear title for every ticket run" {
+		t.Errorf("the board row title = %q, want the mirrored tracker title", board)
+	}
+	if detail != "Chief shows the Linear title for every ticket run" {
+		t.Errorf("the detail title = %q, want the mirrored tracker title", detail)
+	}
+	rows := titleRows(t, eng, res.RunID)
+	if len(rows) != 1 {
+		t.Fatalf("ticket.title rows = %d, want the fold's one row", len(rows))
+	}
+	if want := "ticket.title:" + res.RunID; rows[0].IdempotencyKey != want {
+		t.Errorf("the row's key = %q, want %q", rows[0].IdempotencyKey, want)
+	}
+}
+
+// AC3: the mirror serves a terminal run too. A run the journal closed carries
+// no title row; the journal admits no side effect for a terminal state, so the
+// fold names the mirrored title in the served row and writes nothing.
+func TestTheTerminalRunServesTheMirroredTitle(t *testing.T) {
+	eng := newEngine(t)
+	plantMirroredTicket(t, "chief-linear-title", "CDT-789",
+		"Chief shows real ticket titles")
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+
+	m := run.New(eng, "cdt-789-shipped")
+	token, err := m.Claim(context.Background(), "node-agent-1", "CDT-789", "orchestrate", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(context.Background(), "node-agent-1", token, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Complete(context.Background(), "node-agent-1", token,
+		map[string]any{"summary": "shipped"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	runs, err := c.Runs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, rs := range runs {
+		if rs.RunID == "cdt-789-shipped" {
+			found = true
+			if rs.Title != "Chief shows real ticket titles" {
+				t.Errorf("the terminal row title = %q, want the mirrored tracker title", rs.Title)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the board list omits the completed run")
+	}
+	// The terminal journal admits no side effect: the fold names the title and
+	// writes no row (ADR 0001 — the journal keeps the rows it has).
+	if rows := titleRows(t, eng, "cdt-789-shipped"); len(rows) != 0 {
+		t.Errorf("ticket.title rows = %d, want none for a terminal run", len(rows))
+	}
+}
+
+// --- CDT-806 AC2: the Step-1 title fence is env-sourced and one fence -------
+
+// stepFileText reads one /orchestrate step file. The fence the workflow execs
+// is where every run's title row comes from, so the Go lane pins its shape
+// (SPEC-045 ### CDT-806 AC2).
+func stepFileText(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "skills", "orchestrate", "steps", name))
+	if err != nil {
+		t.Fatalf("the /orchestrate step file %s is unreadable: %v", name, err)
+	}
+	return string(raw)
+}
+
+// bashFences returns the body of every ```bash fence in one markdown file, in
+// file order. Each fence is a fresh shell, so the fence body is the unit the
+// pins read.
+func bashFences(text string) []string {
+	var out []string
+	rest := text
+	for {
+		open := strings.Index(rest, "```bash")
+		if open < 0 {
+			return out
+		}
+		body := rest[open+len("```bash"):]
+		end := strings.Index(body, "\n```")
+		if end < 0 {
+			return out
+		}
+		out = append(out, body[:end])
+		rest = body[end+len("\n```"):]
+	}
+}
+
+// AC2: the title fence fires on every fetch. The run id is the environment
+// variable the host adapter exports — never a constructed id — and the title
+// plus the append pair ride one fence, because each bash fence is a fresh
+// shell. The step text carries both rules for the agent that runs the step.
+func TestTheStepOneTitleFenceIsEnvSourcedAndOneFence(t *testing.T) {
+	text := stepFileText(t, "01-fetch.md")
+	var fences []string
+	for _, f := range bashFences(text) {
+		if strings.Contains(f, "ticket.title") {
+			fences = append(fences, f)
+		}
+	}
+	if len(fences) != 1 {
+		t.Fatalf("the step carries %d bash fences that journal a ticket.title row: "+
+			"the title and the append ride ONE fence", len(fences))
+	}
+	fence := fences[0]
+
+	// The title rides the same fence as the append: the block names RUN_TITLE
+	// itself, so no previous fence has to have set it.
+	if !regexp.MustCompile(`(?m)^RUN_TITLE=`).MatchString(fence) {
+		t.Error("the title fence carries no RUN_TITLE= assignment: the title arrives from another fence")
+	}
+	if strings.Contains(fence, "${RUN_TITLE:-}") {
+		t.Error("the title fence reads RUN_TITLE as a carried variable: every bash fence is a fresh shell")
+	}
+
+	// The run id is the environment variable alone: the read leg and both
+	// appends name it, and the block builds no id of its own.
+	ids := regexp.MustCompile(`--run-id\s+(\S+)`).FindAllStringSubmatch(fence, -1)
+	if len(ids) < 3 {
+		t.Fatalf("the fence names %d --run-id arguments, want the read leg and the append pair", len(ids))
+	}
+	for _, m := range ids {
+		if m[1] != `"$AUTOPILOT_RUN_ID"` {
+			t.Errorf("the fence passes --run-id %s: the run id is $AUTOPILOT_RUN_ID alone", m[1])
+		}
+	}
+	for _, bad := range []string{"RUN_ID=", "$RUN_ID", "${RUN_ID", "orchestrate-"} {
+		if strings.Contains(fence, bad) {
+			t.Errorf("the fence builds a run id (%s): the id is the host adapter's environment variable", bad)
+		}
+	}
+
+	// The step text carries the rule, not only the block.
+	prose := strings.ReplaceAll(text, fence, "")
+	for _, want := range []string{
+		"`$AUTOPILOT_RUN_ID`, alone",
+		"Never build an id from the ticket",
+		"The title and the append ride one fence",
+		"orchestrate-CDT-806-…",
+	} {
+		if !strings.Contains(prose, want) {
+			t.Errorf("the step text carries no %q", want)
+		}
 	}
 }

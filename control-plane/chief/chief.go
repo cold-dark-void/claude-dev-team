@@ -675,8 +675,17 @@ func (c *Chief) Route(ctx context.Context, req RouteRequest) (*RouteResult, erro
 		// The title is journaled at route time from the store read this route
 		// already performed (SPEC-045 ### CDT-789 AC1): the run's own row
 		// carries the ticket's H1 before the workflow's Step-1 row can land,
-		// so no surface has to fall back to the composed command.
-		c.journalTicketTitle(ctx, res.RunID, item.Title)
+		// so no surface has to fall back to the composed command. The writer
+		// is the first non-empty of that H1 and the route request's own title
+		// (SPEC-045 ### CDT-806 AC1): a store item with no H1, and the M8
+		// passthrough that names no item at all, take the title the operator
+		// routed with; a titled store item stands, and a route with neither
+		// journals nothing.
+		title := item.Title
+		if title == "" {
+			title = strings.TrimSpace(req.Title)
+		}
+		c.journalTicketTitle(ctx, res.RunID, title)
 		return res, nil
 
 	default:

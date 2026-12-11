@@ -429,6 +429,64 @@ func TestTheRouteFormOffersTheAutopilotVocabulary(t *testing.T) {
 	}
 }
 
+// CDT-806 AC1: the route form shows its title input on the ticket route as
+// optional and posts it with the request. The premise stays the new-work
+// kinds' field: the ticket route composes none.
+func TestTheRouteFormOffersAnOptionalTitleOnTheTicketRoute(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	// The title field ships in a box of its own, outside the new-work box, so
+	// the ticket route can show it.
+	titleBox := regexp.MustCompile(`(?s)<div id="title-box">.*?</div>`).FindString(page)
+	if titleBox == "" {
+		t.Fatal(`index.html ships no <div id="title-box"> — the title field is inside the new-work box`)
+	}
+	if !strings.Contains(titleBox, `id="route-title"`) {
+		t.Error(`the title box ships no id="route-title" input`)
+	}
+	if strings.Contains(titleBox, `id="route-text"`) {
+		t.Error(`the title box carries the premise field: the ticket route would show the premise`)
+	}
+	workBox := regexp.MustCompile(`(?s)<div id="work-box"[^>]*>.*?</div>`).FindString(page)
+	if workBox == "" || !strings.Contains(workBox, `id="route-text"`) {
+		t.Fatal(`index.html ships no premise-only #work-box`)
+	}
+	// The optional reading is the form's own words, shown on the ticket route.
+	hint := regexp.MustCompile(`id="route-title-optional"[^>]*>([^<]+)<`).FindStringSubmatch(page)
+	if hint == nil || !strings.Contains(hint[1], "optional") {
+		t.Error(`the title field ships no "(optional …)" reading for the ticket route`)
+	}
+
+	sync := regexp.MustCompile(`(?s)function syncRouteForm\(\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if sync == nil {
+		t.Fatal("app.js ships no syncRouteForm rule")
+	}
+	if !strings.Contains(sync[1], `$("route-title").required = !ticket;`) {
+		t.Error("the title field is not optional on the ticket route")
+	}
+	if !strings.Contains(sync[1], `$("route-title-optional").hidden = !ticket;`) {
+		t.Error("the optional reading never shows on the ticket route")
+	}
+	if strings.Contains(sync[1], `$("title-box").hidden`) {
+		t.Error("the form hides the title box: the ticket route shows no title field")
+	}
+
+	// The ticket branch posts a title only where the field carries one: an
+	// empty field posts no title at all, and the Chief journals nothing.
+	branch := regexp.MustCompile(`(?s)if \(kind === TICKET_KIND\) \{(.*?)\n  \} else \{`).
+		FindStringSubmatch(js)
+	if branch == nil {
+		t.Fatal("app.js ships no ticket branch in the route submit")
+	}
+	if !strings.Contains(branch[1], `const ticketTitle = $("route-title").value.trim();`) {
+		t.Error("the ticket route reads no trimmed title from the field")
+	}
+	if !strings.Contains(branch[1], "if (ticketTitle) body.title = ticketTitle;") {
+		t.Error("the ticket route posts no title with the request")
+	}
+}
+
 // AC4: the route form previews the Model map's default for the agent the form
 // names. The preview element ships in the page and the script fills it from
 // the /v1/model verb — never from a page-side copy of the Model map.
@@ -2122,7 +2180,7 @@ func TestTheInboxRowSpeaksPlainLanguage(t *testing.T) {
 	// (CDT-763-C3). CDT-789 AC1 retires the premise from the chain: a ticket
 	// route's premise is its composed command, so it words no row.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function runSubject\(r\) \{.*firstLine\(r\.title\)`))
+		`(?s)function subjectOf\(r\) \{.*firstLine\(r\.title\)`))
 	// The meta line is the runs row's one reader (CDT-763-F2 QA F7,
 	// needs.html:8): "Stalled, 1 retry left", "Stopped by you", "After
 	// CDT-672". The host leaves the line — the runs row's chip wears it, and
@@ -2191,18 +2249,27 @@ func TestTheRowSubjectReadsTheRunTitle(t *testing.T) {
 	if jsStringConst(t, js, `const PROBE_KEY = "([^"]+)"`) != "probe" {
 		t.Error(`runKey's ticket-less word is not the artboard's "probe"`)
 	}
-	subject := regexp.MustCompile(`(?s)function runSubject\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	subject := regexp.MustCompile(`(?s)function subjectOf\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
 	if subject == nil {
-		t.Fatal("app.js ships no runSubject rule")
+		t.Fatal("app.js ships no subjectOf rule")
 	}
 	for _, want := range []string{
-		"clip(firstLine(r.title), ROW_TITLE_CHARS)",
+		"firstLine(r.title)",
 		"runKey(r)",
 		`s.toLowerCase() === key.toLowerCase()`,
 	} {
 		if !strings.Contains(subject[1], want) {
 			t.Errorf("the row subject carries no %s", want)
 		}
+	}
+	// The row's bound is the only thing runSubject adds: the dedup lives once,
+	// in subjectOf (SPEC-003 copy-extract, CDT-806 QA round 1).
+	rowSubject := regexp.MustCompile(`(?s)function runSubject\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if rowSubject == nil {
+		t.Fatal("app.js ships no runSubject rule")
+	}
+	if !strings.Contains(rowSubject[1], "clip(subjectOf(r), ROW_TITLE_CHARS)") {
+		t.Error("the row subject is not subjectOf bounded to the row")
 	}
 	// CDT-789 AC1: the composed command is dead as a title — the subject chain
 	// reads the journaled title alone, and an unresolved title leaves the row
@@ -10236,9 +10303,11 @@ func TestTheDetailPaneHeadingPrintsTheJournaledTitle(t *testing.T) {
 		`\$\("detail-crumb"\)\.textContent = pickedKey`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`\$\("detail-crumb"\)\.textContent = runKey\(d\)`))
-	// The heading prints the served title, with the key as its fallback.
+	// The heading prints the served title, with the key as its fallback —
+	// including where the title IS the key and boardTitle empties it
+	// (CDT-806 AC3: the head prints no id cell of its own).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\$\("detail-run"\)\.textContent = d\.title \? boardTitle\(d\) : runKey\(d\)`))
+		`\$\("detail-run"\)\.textContent = runHeading\(d\)`))
 	// CDT-763-F3 (the walker's T1 amendment): the slug never words the detail
 	// head. The "Run id" prop is the page's one slug carrier, so a head that
 	// reads d.run_id (the detail document) or runID (openDetail's argument)
@@ -11395,15 +11464,18 @@ func TestTheActiveNavLinkWearsItsScopeTint(t *testing.T) {
 // and the subject leaves only where the whole string IS the key (case-folded).
 // stripIdPrefix's prefix-eat is retired — the artboard words the journaled H1
 // verbatim ("CDT-600 dogfood" under the CDT-600 key, runs.html:3, needs.html:8,
-// today.html). The dedup is one helper, runSubject, that every subject reader
+// today.html). The dedup is one helper, subjectOf, that every subject reader
 // reads — and it builds no pattern from a run field.
 func TestASubjectThatIsItsKeyPrintsTheIdOnce(t *testing.T) {
 	js := webAsset(t, "app.js")
 
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function runSubject\(r\) \{.*?const key = runKey\(r\);.*?`+
-			`clip\(firstLine\(r\.title\), ROW_TITLE_CHARS\);.*?`+
+		`(?s)function subjectOf\(r\) \{.*?const key = runKey\(r\);.*?`+
+			`firstLine\(r\.title\);.*?`+
 			`s && s\.toLowerCase\(\) === key\.toLowerCase\(\) \? "" : s`))
+	// The row's bound is all runSubject adds over that one dedup.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function runSubject\(r\) \{.*?clip\(subjectOf\(r\), ROW_TITLE_CHARS\)`))
 	for _, name := range []string{"boardTitle", "kanbanTitle"} {
 		mustMatch(t, "app.js", js, regexp.MustCompile(
 			`(?s)function `+name+`\(r\) \{.*?runSubject\(r\)`))
@@ -11417,9 +11489,58 @@ func TestASubjectThatIsItsKeyPrintsTheIdOnce(t *testing.T) {
 	}
 	// The key is never read as a pattern: the dedup builds no regular
 	// expression from a run field.
-	if regexp.MustCompile(`runSubject[\s\S]{0,240}new RegExp`).MatchString(js) {
+	if regexp.MustCompile(`(?:subjectOf|runSubject)[\s\S]{0,240}new RegExp`).MatchString(js) {
 		t.Error("the title dedup builds a pattern from the key: the compare is a folded whole string")
 	}
+}
+
+// CDT-806 AC3: a run whose ticket resolves to no title anywhere shows its key
+// exactly once. The board row's subject cell is empty where the subject would
+// repeat the key — the kanban card's rule (kanbanTitle) — its tooltip carries
+// the deduped subject, and the two surfaces that print no key cell of their own
+// (the board drawer head, the run detail head) keep the key as their name.
+func TestTheBoardRowPrintsTheKeyOnce(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	title := regexp.MustCompile(`(?s)function boardTitle\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if title == nil {
+		t.Fatal("app.js ships no boardTitle rule")
+	}
+	if !strings.Contains(title[1], "runSubject(r)") {
+		t.Errorf("the board subject reads no runSubject dedup: %s", title[1])
+	}
+	if strings.Contains(title[1], "|| runKey(r)") {
+		t.Errorf("the board subject cell falls back to the key, so the row prints it twice: %s", title[1])
+	}
+
+	row := regexp.MustCompile(`(?s)function boardRow\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if row == nil {
+		t.Fatal("app.js ships no boardRow renderer")
+	}
+	if !strings.Contains(row[1], `title.title = clip(boardSubjectFull(r), 240);`) {
+		t.Error("the board row's tooltip carries the raw title: it repeats the key")
+	}
+	full := regexp.MustCompile(`(?s)function boardSubjectFull\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if full == nil {
+		t.Fatal("app.js ships no boardSubjectFull rule")
+	}
+	if !strings.Contains(full[1], "subjectOf(r)") {
+		t.Error("the board tooltip's subject reads no subjectOf dedup")
+	}
+
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("board-drawer-title"\)\.textContent = r \? runHeading\(r\) : "—"`))
+	// The key fallback these two heads share is one helper (SPEC-003
+	// copy-extract, CDT-806 QA round 1): the subject cell, and the key behind it.
+	heading := regexp.MustCompile(`(?s)function runHeading\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if heading == nil {
+		t.Fatal("app.js ships no runHeading rule")
+	}
+	if !strings.Contains(heading[1], "boardTitle(r) || runKey(r)") {
+		t.Errorf("the head's name is not the subject cell with the key behind it: %s", heading[1])
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("detail-run"\)\.textContent = runHeading\(d\)`))
 }
 
 // F1 token discipline: the wave's colour literals are its own, so the exemption

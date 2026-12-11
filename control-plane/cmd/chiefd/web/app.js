@@ -999,7 +999,7 @@ const ROW_TITLE_CHARS = 80;
 // The F1 title dedup (driver item S5) retired in CDT-763-F3 ruling T1: the
 // prefix-eat that led here is gone, because the artboard words the journaled H1
 // verbatim — "CDT-600 dogfood" under the CDT-600 key (runs.html:3, needs.html:8,
-// today.html). runSubject's whole-string case-fold test is the only dedup left.
+// today.html). subjectOf's whole-string case-fold test is the only dedup left.
 
 // runKey is the run's id slot on every list, card, header, palette, and phone
 // surface (CDT-763-F3 ruling L1/T1, driver item G1): the ticket the row
@@ -1018,21 +1018,27 @@ function runKey(r) {
   return r.host === NATIVE_HOST ? PROBE_KEY : AD_HOC_KEY;
 }
 
-// runSubject is the row's subject: the first line of the journaled title (the
-// store H1, CDT-763-C3) verbatim, bounded to the row. It leaves only where the
-// whole string is the key, case-folded (ruling T1's dedup) — a subject that
-// starts with the key stays, so "CDT-600 dogfood" reads as the artboard draws
-// it.
+// subjectOf is the row's subject: the first line of the journaled title (the
+// store H1, CDT-763-C3) verbatim, unclipped. It leaves only where the whole
+// string is the key, case-folded (ruling T1's dedup) — a subject that starts
+// with the key stays, so "CDT-600 dogfood" reads as the artboard draws it.
+// This is the dedup's one copy (SPEC-003 copy-extract); every reader bounds it
+// to its own surface.
 //
 // CDT-789 AC1 kills the premise fallback: a ticket route's premise is its
 // composed command, so the retired `r.title || r.premise` chain made every live
 // row print "/orchestrate CDT-714 --autopilot=patch" as its title. A run whose
 // title never resolves prints no subject, and the row reads the key alone. The
 // premise keeps its own labeled home — the detail pane's premise field.
-function runSubject(r) {
+function subjectOf(r) {
   const key = runKey(r);
-  const s = clip(firstLine(r.title), ROW_TITLE_CHARS);
+  const s = firstLine(r.title);
   return s && s.toLowerCase() === key.toLowerCase() ? "" : s;
+}
+
+// runSubject is that subject bounded to the row.
+function runSubject(r) {
+  return clip(subjectOf(r), ROW_TITLE_CHARS);
 }
 
 // runSubjectLine is the subject with the attempt suffix a "-rN" run id names
@@ -2088,13 +2094,28 @@ function boardStateText(r) {
   return stateForm(r, "pill");
 }
 
-// boardTitle is the board's subject line (runs.html:7 .ti): the store H1 the
-// workflow journaled (CDT-763-C3) over the premise. CDT-763-F3 ruling T1: the
-// id the row prints on its own line no longer leaves the title — the subject
-// is verbatim, and only a subject that IS the key leaves the cell (the row
-// then reads as the key alone).
+// boardSubjectFull is the board cell's tooltip: the whole first line of the
+// journaled title, unclipped, and empty where the whole subject IS the key
+// (SPEC-045 ### CDT-806 AC3) — the cell that clips must not hand the operator
+// a tooltip that repeats the key the row already prints.
+function boardSubjectFull(r) {
+  return subjectOf(r);
+}
+
+// boardTitle is the board's subject cell (runs.html:7 .ti): the store H1 the
+// workflow journaled (CDT-763-C3) verbatim. CDT-763-F3 ruling T1: the subject
+// is verbatim, and CDT-806 AC3 empties the cell where the subject IS the key —
+// the row's id cell prints the key, so the subject cell prints nothing and the
+// row names the run once (the kanban card's rule).
 function boardTitle(r) {
-  return runSubject(r) || runKey(r);
+  return runSubject(r);
+}
+
+// runHeading is the name a surface prints when it carries no id cell of its
+// own: the board's subject cell, and the key where CDT-806 AC3 empties it. The
+// fallback is one copy (SPEC-003 copy-extract, CDT-806 QA round 1).
+function runHeading(r) {
+  return boardTitle(r) || runKey(r);
 }
 
 // retryLeftReading words the budget a halted run still has, in the screens'
@@ -2144,9 +2165,10 @@ function boardRow(r) {
   const title = el("span", "board-title", boardTitle(r));
   // The cell clips to one line (style.css .board-title); the full subject
   // rides the cell's title so the clipped tail is readable (CDT-763-C5).
-  // The title is the journaled H1 alone — the command premise renders as no
-  // title anywhere (CDT-789 AC1).
-  title.title = clip(firstLine(r.title), 240);
+  // The subject is the journaled H1 alone: the command premise renders as no
+  // title anywhere (CDT-789 AC1). Both cells empty the subject where it IS the
+  // key, so the row names the run once (CDT-806 AC3).
+  title.title = clip(boardSubjectFull(r), 240);
   row.appendChild(title);
   // The status cell (runs.html:8 .m, between the title and the chip).
   row.appendChild(el("span", "board-state", runsMeta(r)));
@@ -2229,8 +2251,9 @@ function renderBoardDrawer() {
   const r = runs.find((x) => x.run_id === boardPick);
   $("board-drawer-slug").textContent = r ? runKey(r) : "";
   // The pane names the run by its subject: the board's title form, not the
-  // inbox's "ticket · title".
-  $("board-drawer-title").textContent = r ? boardTitle(r) : "—";
+  // inbox's "ticket · title". The drawer head prints no id cell of its own, so
+  // it keeps the key where the subject cell is empty (CDT-806 AC3).
+  $("board-drawer-title").textContent = r ? runHeading(r) : "—";
   const facts = $("board-drawer-facts");
   facts.replaceChildren();
   const actions = $("board-drawer-actions");
@@ -3423,7 +3446,7 @@ async function openDetail(runID) {
   const picked = runs.find((x) => x.run_id === runID);
   const pickedKey = picked ? runKey(picked) : PROBE_KEY;
   $("detail-crumb").textContent = pickedKey;
-  $("detail-run").textContent = picked ? boardTitle(picked) : pickedKey;
+  $("detail-run").textContent = picked ? runHeading(picked) : pickedKey;
   $("detail-why").textContent = "";
   hideRefusal();
   gateActions(null);
@@ -3480,8 +3503,9 @@ function renderDetail(d) {
   // (detail.html: the "Runs › CDT-671" head, CDT-763-F3 ruling T1). A run
   // whose journal names no title keeps its key in the heading — the page
   // never invents a title, and the slug reaches the page only as the
-  // "Run id" prop this function renders (ruling L1/T1).
-  $("detail-run").textContent = d.title ? boardTitle(d) : runKey(d);
+  // "Run id" prop this function renders (ruling L1/T1). A title that IS the
+  // key reads as no subject (CDT-806 AC3), so the head falls back to the key.
+  $("detail-run").textContent = runHeading(d);
   $("detail-crumb").textContent = runKey(d);
   // The why prose is the page's one plain-sentence reader — the same reading
   // the decision pane and the det pane print (T14).
@@ -4170,6 +4194,10 @@ function syncRouteForm() {
   const ticket = kind === TICKET_KIND;
   $("ticket-box").hidden = !ticket;
   $("route-advanced").hidden = !ticket;
+  // CDT-806 AC1: the ticket route shows the title field as optional. The Chief
+  // keeps a titled store item's H1; the title the form posts fills the gap
+  // only where the store read names none.
+  $("route-title-optional").hidden = !ticket;
   $("work-box").hidden = ticket;
   $("children-box").hidden = kind !== EPIC_KIND;
   $("route-ticket").required = ticket;
@@ -4227,6 +4255,11 @@ $("route-form").addEventListener("submit", async (ev) => {
     // The six run options ride the same request (SPEC-046 M1). Every field is
     // posted, empty included: the Chief composes nothing for an empty one.
     Object.assign(body, advancedOptions());
+    // CDT-806 AC1: the optional title rides the ticket route. An empty field
+    // posts no title at all — the Chief journals nothing for a route that
+    // carries neither a store H1 nor a title.
+    const ticketTitle = $("route-title").value.trim();
+    if (ticketTitle) body.title = ticketTitle;
   } else {
     body.title = $("route-title").value;
     body.text = $("route-text").value;

@@ -6,8 +6,9 @@ package chief
 // hand-written journal: 276 rows over 34 runs, every run id, timestamp,
 // owner, pid, detail, and payload invented for this file
 // (`cdt-789-synthetic-…`, `synth-owner-…`, `synthetic-session-1`). It carries
-// the row kinds and edge cases the lane proves: titled runs and a ticketless
-// probe run, lease takeovers, multi-stint runs, halt/resume cycles, the
+// the row kinds and edge cases the lane proves: untitled runs — no ticket.title
+// row anywhere, the shape CDT-806 AC3 backfills — and a ticketless probe run,
+// lease takeovers, multi-stint runs, halt/resume cycles, the
 // parked workflow halt, the handshake halt, the operator's halt, a running row
 // that goes quiet past its journaled stall bound, and the terminal completed
 // and failed rows.
@@ -463,5 +464,75 @@ func TestTheRunningRowsGoQuietPastTheLiveClock(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("past the live clock the inbox is %s: the quiet run joins the two unshipped halts %s",
 			strings.Join(got, ", "), strings.Join(want, ", "))
+	}
+}
+
+// CDT-806 AC3/AC4: the lane carries the untitled-run shapes. Every fixture run
+// is a run whose journal names no ticket.title row — the live shape this ticket
+// fixes — so the board serves the key-alone reading for all of them, and the
+// probe run names no ticket at all. The mirror record the plugin writes for a
+// tracker ticket (skills/backlog/add.sh --linear-id, the SPEC-046 M8 read) is
+// the lane's backfill input: plant one and the fold names that run from that
+// serve on.
+func TestTheSnapshotLaneCarriesTheUntitledRunShapes(t *testing.T) {
+	rows := loadSnapshot(t)
+	for _, row := range rows {
+		var ef journal.Effect
+		if json.Unmarshal(row.Payload, &ef) == nil && ef.Effect == journal.EffectTicketTitle {
+			t.Fatalf("the fixture carries a ticket.title row at seq %d: the lane is the untitled shape",
+				row.Seq)
+		}
+	}
+
+	c := snapshotChief(t, rows, mustClock(t, newestTS(rows)))
+	runs, err := c.Runs(context.Background())
+	if err != nil {
+		t.Fatalf("the board over the fixture: %v", err)
+	}
+	if len(runs) != 34 {
+		t.Fatalf("the board serves %d rows: the fixture is the 34-run shape", len(runs))
+	}
+	ticketed := 0
+	for _, rs := range runs {
+		if rs.Title != "" {
+			t.Errorf("the board row %s serves title %q: the fixture names no title row", rs.RunID, rs.Title)
+		}
+		if rs.Ticket != "" {
+			ticketed++
+		}
+	}
+	if ticketed != 33 {
+		t.Errorf("the board carries %d ticketed rows: 33 runs name a ticket, the probe run names none",
+			ticketed)
+	}
+
+	// The mirror titles one run and only that run, and a second serve reads the
+	// same title (the fold's append is keyed, so the first title stands).
+	plantMirroredTicket(t, "shots-mirror", "cdt-789-synthetic-g01",
+		"The snapshot lane titles its runs")
+	for serve := 1; serve <= 2; serve++ {
+		runs, err = c.Runs(context.Background())
+		if err != nil {
+			t.Fatalf("the board over the fixture (serve %d): %v", serve, err)
+		}
+		found, titled := false, 0
+		for _, rs := range runs {
+			if rs.RunID == "cdt-789-synthetic-g01" {
+				found = true
+				if rs.Title != "The snapshot lane titles its runs" {
+					t.Errorf("serve %d: the mirrored run serves title %q, want the mirrored H1",
+						serve, rs.Title)
+				}
+			}
+			if rs.Title != "" {
+				titled++
+			}
+		}
+		if !found {
+			t.Fatal("the board list omits cdt-789-synthetic-g01")
+		}
+		if titled != 1 {
+			t.Errorf("serve %d: %d rows carry a title, want the mirrored run alone", serve, titled)
+		}
 	}
 }
