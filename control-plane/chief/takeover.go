@@ -478,6 +478,11 @@ func (c *Chief) takeoverSpawn(ctx context.Context, cand takeoverCandidate,
 // and journals the spawn intent with the host's resume argv at attempt
 // N+1: intent-then-outcome exactly like a start, no new verb, no new effect
 // name for the resume itself. The proof loop is takeoverSpawn's.
+//
+// The adapter owns which argv that is, on one transport (SPEC-044 CDT-760
+// AC1): for Grok it is the ACP launch argv and the spawn's handshake loads
+// the session id named here. The takeover's machine side — this selection,
+// the newest-row session id, the proof loop — is unchanged.
 func (c *Chief) takeoverResume(ctx context.Context, cand takeoverCandidate,
 	host hostadapter.Host, sessionID string, line TakeoverRun) TakeoverRun {
 	since, err := c.takeoverSeq(ctx, cand.RunID)

@@ -19,6 +19,12 @@ import (
 type Capture struct {
 	host Host
 
+	// idSource is the session-id source of the route this spawn rides, when
+	// that is not the host's start source (SPEC-044 CDT-760 AC2: the Grok ACP
+	// load transport answers with result._meta.sessionId, the frame the load
+	// route reads). nil reads the host spec's source.
+	idSource func(line string) string
+
 	mu   sync.Mutex
 	buf  []byte
 	line []byte
@@ -50,6 +56,14 @@ const (
 
 // NewCapture returns the capture of one host session.
 func NewCapture(h Host) *Capture { return &Capture{host: h} }
+
+// NewCaptureRoute returns the capture of one spawn that rides a route whose
+// transport answers a different frame than the host's start route does
+// (SPEC-044 CDT-760 AC2). A nil source is the host's start source, so a route
+// that names none captures exactly like a start.
+func NewCaptureRoute(h Host, idSource func(line string) string) *Capture {
+	return &Capture{host: h, idSource: idSource}
+}
 
 // Write scans the stream line by line and records the first session id the
 // host's matrix AC-4 source names, the session/new refusal when the transport
@@ -111,8 +125,12 @@ func (c *Capture) consumeLine() {
 func (c *Capture) readFrame(line string) {
 	sp, known := specs[c.host]
 	if known {
-		if c.id == "" && sp.SessionIDFromLine != nil {
-			if id := sp.SessionIDFromLine(line); id != "" {
+		src := c.idSource
+		if src == nil {
+			src = sp.SessionIDFromLine
+		}
+		if c.id == "" && src != nil {
+			if id := src(line); id != "" {
 				c.id = id
 			} else if sp.HandshakeFrames != nil && c.handshakeErr == "" {
 				c.handshakeErr = acpSessionNewError(line)

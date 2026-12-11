@@ -1269,9 +1269,23 @@ func TestTakeoverScanResumesFromAPendingSessionIntent(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("starts = %d, want one", len(calls))
 	}
-	want := "-p --output-format json --resume sess-pending"
+	// SPEC-044 CDT-760 AC1: the Grok takeover resume rides one transport — the
+	// ACP launch argv, with the handshake that loads this session id. The
+	// headless `-p … --resume` argv never pairs with the ACP frames.
+	want := "agent --always-approve stdio"
 	if got := strings.Join(calls[0].Request.Args, " "); got != want {
 		t.Errorf("resume argv = %q, want %q", got, want)
+	}
+	if calls[0].Request.Handshake == nil {
+		t.Error("the Grok takeover resume carries no client handshake: its child " +
+			"is a new ACP agent that answers nothing until its client speaks")
+	}
+	for _, banned := range []string{"-p", "--resume", "--output-format"} {
+		for _, arg := range calls[0].Request.Args {
+			if arg == banned {
+				t.Errorf("the ACP takeover resume argv carries the headless token %q", banned)
+			}
+		}
 	}
 }
 

@@ -112,7 +112,7 @@ var matrix = map[Host]map[Capability]Cell{
 		CapHeadlessStream: {HostGrok, CapHeadlessStream, VerdictSupported,
 			"matrix (b) — grok agent stdio (ACP) streams session/update both ways (grok 1.0.77, probed 2026-11-15)"},
 		CapResume: {HostGrok, CapResume, VerdictSupported,
-			"matrix AC-4 Grok — --resume <SESSION_ID_OR_TITLE>, -c/--continue for the newest session in the cwd, --fork-session resumes into a new session id; session id from the headless --output-format json result sessionId (probe P-GK-CTR-2) or, over the ACP transport, the session/new response frame's result.sessionId (probe P-GK-ACP-1, grok 1.0.92, probed 2026-11-24)"},
+			"matrix AC-4 Grok — the ACP resume route (SPEC-044 CDT-760): grok agent --always-approve stdio with the client handshake session/load <captured-id>; the loaded session id comes from the session/load response's result._meta.sessionId (probe P-GK-ACP-4, grok 1.0.106, probed 2026-12-11 — initialize answers agentCapabilities.loadSession: true and session/load answers a result) and, over the start transport, the session/new response frame's result.sessionId (probe P-GK-ACP-1, grok 1.0.92, probed 2026-11-24). The headless --resume/-c/--fork-session flags (probe P-GK-CTR-2) are documented host flags, not adapter routes: that argv speaks no ACP"},
 		CapSteer: {HostGrok, CapSteer, VerdictSupported,
 			"matrix (c), probes P-GK native + P-GK-CTR-3c — ACP session/prompt mid-turn merges into the running turn and is consumed at the next step boundary"},
 	},
@@ -132,6 +132,51 @@ var matrix = map[Host]map[Capability]Cell{
 		CapSteer: {HostMiniSwe, CapSteer, VerdictUnsupported,
 			"matrix mini-swe (c) — documentation-only: no steer or mid-run injection path is documented (https://mini-swe-agent.com/latest/usage/mini/ + https://mini-swe-agent.com/latest/advanced/control_flow/, checked 2026-11-15)"},
 	},
+}
+
+// ACPProbe is the AC3 record of one host's ACP session-load method
+// (SPEC-044 CDT-760): the probe that decided the verdict, its date, and the
+// verdict itself. It lives beside the capability rows because the resume route
+// reads it as a cell — the shipped route follows this record, and the host's
+// CapResume citation names the same probe, so the two cannot disagree (AC3).
+type ACPProbe struct {
+	// Confirmed is the probe's verdict: true only when the host answered a
+	// `session/load` for a captured session id.
+	Confirmed bool
+	// ProbeID is the transcript that decided the verdict, never a bare
+	// "unknown" (matrix AC-2).
+	ProbeID string
+	// Date is the probe date, ISO 8601.
+	Date string
+}
+
+// acpResumeLoad carries the load-method verdict per host. A host with no
+// entry, or a Confirmed false entry, gets SPEC-044 CDT-760 AC1's fallback —
+// a new ACP session whose first prompt is the run's premise row — and never
+// an assumed handshake.
+//
+// Grok: probe P-GK-ACP-4 (grok 1.0.106, /tmp/cdt760-probe2-j6ro, probed
+// 2026-12-11) sent initialize, notifications/initialized, and
+// `session/load` for a session id captured in the same cwd whose process was
+// dead. The initialize result named `agentCapabilities.loadSession: true`;
+// the load request answered with a result (no JSON-RPC error) carrying
+// `result._meta.sessionId`, and the agent replayed the session as
+// `session/update` frames. The transcript's first frames are recorded at
+// testdata/grok-acp-session-load-frames.jsonl.
+var acpResumeLoad = map[Host]ACPProbe{
+	HostGrok: {Confirmed: true, ProbeID: "P-GK-ACP-4", Date: "2026-12-11"},
+}
+
+// ACPLoadConfirmed reports the recorded verdict of one host's ACP
+// `session/load` method with its probe id and date. An unrecorded host is not
+// confirmed: the verdict of a method nobody probed is the fallback, not a
+// handshake.
+func ACPLoadConfirmed(h Host) (probeID, date string, confirmed bool) {
+	p, ok := acpResumeLoad[h]
+	if !ok || !p.Confirmed {
+		return p.ProbeID, p.Date, false
+	}
+	return p.ProbeID, p.Date, true
 }
 
 // cell returns the matrix cell for host × capability. An unknown host is a

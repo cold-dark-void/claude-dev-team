@@ -200,11 +200,13 @@ type ResumeRequest struct {
 	// it; the Continue path (newest session in the working directory)
 	// does not.
 	SessionID string
-	// Continue resumes the newest session in the cwd (Grok `-c/--continue`,
-	// omp `-c/--continue`) instead of by id.
+	// Continue resumes the newest session in the cwd (omp `-c/--continue`)
+	// instead of by id. Grok refuses it: its resume rides the ACP transport,
+	// which names no continue-resume (SPEC-044 CDT-760 AC1) — the by-id load
+	// is the one ACP resume, and it is the takeover's path.
 	Continue bool
-	// Fork resumes into a new session id (Grok `--fork-session`, riding the
-	// resume flag).
+	// Fork resumes into a new session id (the headless `--fork-session`
+	// route). Grok refuses it for the same reason as Continue.
 	Fork bool
 	// OperatorResume passes the chief's operator-resume switch through to the
 	// node agent (SPEC-045 M5): the supervision gate then resumes the run's
@@ -219,10 +221,14 @@ type ResumeRequest struct {
 }
 
 // Resume re-spawns the host session of a dead run along its AC-4 named path.
-// The invocation is the host's resume command — a distinct headless route
-// per host, not the steerable launch (review B1: `grok agent stdio` accepts
-// no resume flags). The machine side is the existing run_resumed path: the
-// node agent's recovery resumes a halted:stalled run and re-spawns the
+// The invocation is one host transport: for the hosts that open their session
+// on their own transport it is the distinct headless resume command (review
+// B1); for a host whose steerable transport is the client's it is that
+// transport — the launch argv plus the handshake that loads the captured
+// session, so the argv and the frames never come from two transports
+// (SPEC-044 CDT-760 AC1). resumeSpawnOf is the single builder of that pair.
+// The machine side is the existing run_resumed path: the node agent's
+// recovery resumes a halted:stalled run and re-spawns the
 // runner as the next attempt (the CDT-626 adoption policy), so the adapter
 // adds no run state and no event kind — no lifecycle-graph change. C8
 // wiring scope: on a halted run this verb must ride the machine's
@@ -241,33 +247,11 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 	if err := route(req.Host, CapResume); err != nil {
 		return nil, err
 	}
-	sp, err := specOf(req.Host)
+	spawn, err := resumeSpawnOf(req)
 	if err != nil {
 		return nil, err
 	}
-	rs := sp.Resume
-	var args []string
-	switch {
-	case req.Continue && rs.Continue != nil:
-		args = append([]string(nil), rs.Continue...)
-	case req.Continue:
-		return nil, refusalOf(req.Host, CapResume,
-			fmt.Sprintf("%s names no steerable continue-resume invocation; the AC-4 row names the flag only parenthetically on its interactive route", req.Host))
-	case req.Fork && rs.Fork != nil:
-		if req.SessionID == "" {
-			return nil, ErrNoSessionID
-		}
-		args = rs.Fork(req.SessionID)
-	case req.Fork:
-		return nil, refusalOf(req.Host, CapResume,
-			fmt.Sprintf("%s names no fork-resume path in the matrix", req.Host))
-	default:
-		if req.SessionID == "" {
-			return nil, ErrNoSessionID
-		}
-		args = rs.ByID(req.SessionID)
-	}
-	cap := NewCapture(req.Host)
+	cap := NewCaptureRoute(req.Host, spawn.SessionIDFromLine)
 	// CDT-665 M16: the resume carries no premise text — the resumed session
 	// continues a session that already opened — yet it carries the host's
 	// first-turn renderer, because this verb is also a takeover re-adoption
@@ -279,11 +263,13 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 	}
 	err = a.supervise(ctx, eng, req.RunID, req.Host, cap, agent.StartRequest{
 		RunID: req.RunID, Ticket: req.Ticket, Workflow: req.Workflow,
-		Model: req.Model, Command: rs.Command, Args: args,
+		Model: req.Model, Command: spawn.Command, Args: spawn.Args,
 		PremiseFrame: premiseFrame, OperatorResume: req.OperatorResume,
 		// The re-spawn's child is a new agent on the host's transport, so the
-		// handshake rides it too (SPEC-044 CDT-679 AC1).
-		Handshake: handshakeFramesOf(req.Host),
+		// handshake rides it too (SPEC-044 CDT-679 AC1) — the handshake of
+		// the transport this argv starts, never the host's start handshake on
+		// top of another argv (CDT-760 AC1).
+		Handshake: spawn.Handshake,
 		// The resume rides the same admission gate as the start: one slot
 		// is one runner, and the run id is stable across the re-spawn, so
 		// the replay-grant re-derives the held slot (SPEC-044 CDT-721-C4).

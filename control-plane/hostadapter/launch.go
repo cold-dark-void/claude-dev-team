@@ -22,8 +22,18 @@ type spec struct {
 	SessionIDFromLine func(line string) string
 
 	// Resume is the AC-4 named resume invocation of the host, distinct
-	// from the steerable launch (review B1).
+	// from the steerable launch (review B1). It is the headless route: a
+	// host whose resume rides its client-opened transport names no argv
+	// here (see ACPResume).
 	Resume resumeSpec
+
+	// ACPResume is the resume route of a host whose steerable transport is
+	// the client's (SPEC-044 CDT-760 AC1): the resume rides the same launch
+	// argv the start rides, so the argv and the handshake frames come from
+	// one transport and the incident shape — a headless `-p` resume argv
+	// under the ACP handshake — is not constructible. nil is the headless
+	// hosts: Claude Code and omp open their session on their own transport.
+	ACPResume *acpResume
 
 	// SteerFrame encodes one correction into the host's control-message
 	// wire format. The message is untrusted text: it travels as data inside
@@ -68,6 +78,12 @@ type spec struct {
 const (
 	acpInitializeRequestID = 0
 	acpSessionNewRequestID = 1
+
+	// acpSessionLoadRequestID is the request id of the resume handshake's
+	// load frame (SPEC-044 CDT-760, probe P-GK-ACP-4). The load frame takes
+	// the place of `session/new` in the handshake, so it shares that id and
+	// the capture reads its answer — and its refusal — by the same id.
+	acpSessionLoadRequestID = acpSessionNewRequestID
 )
 
 // resumeSpec is the AC-4 named resume invocation of one host: a distinct
@@ -86,8 +102,131 @@ type resumeSpec struct {
 	// when the host's matrix row names no steerable continue path.
 	Continue []string
 	// Fork resumes into a new session id; nil when the host names no fork
-	// path (only Grok's matrix row carries --fork-session).
+	// path, and nil for Grok, whose resume rides the ACP transport
+	// (SPEC-044 CDT-760 AC1: the ACP transport names no fork-resume).
 	Fork func(id string) []string
+}
+
+// acpResume is the resume route of a host whose steerable transport is the
+// client's (SPEC-044 CDT-760 AC1). The route names no argv: the resume spawns
+// the host's launch argv, so the frames it writes are the frames that argv
+// answers.
+type acpResume struct {
+	// LoadHandshake renders the handshake that loads one captured session
+	// id. The AC3 probe record decides whether the route writes it
+	// (ACPLoadConfirmed); nil when the host's transport names no load method.
+	LoadHandshake func(sessionID string) func(cwd string) []string
+
+	// LoadedSessionID is the session-id source of the load transport — the
+	// frame the load route answers (SPEC-044 CDT-760 AC2).
+	LoadedSessionID func(line string) string
+}
+
+// resumeSpawn is one resolved resume: the command, the argv, the client
+// handshake, and the session-id source — all of ONE transport (SPEC-044
+// CDT-760 AC1). resumeSpawnOf is the only builder, and each route it returns
+// takes every field from one host transport, so no caller can pair a headless
+// argv with the ACP frames.
+type resumeSpawn struct {
+	Command string
+	Args    []string
+
+	// Handshake is the client half of the transport the argv starts; nil on
+	// a host that opens its session on its own transport.
+	Handshake func(cwd string) []string
+
+	// SessionIDFromLine is the session-id source of the frame this route's
+	// transport answers.
+	SessionIDFromLine func(line string) string
+}
+
+// resumeSpawnOf resolves one resume request into one spawn. The matrix gates
+// the route before this runs (Adapter.Resume); every refusal it can name
+// lands here, before the node agent sees the spawn.
+//
+// A host with an ACPResume route re-spawns its launch argv and writes the
+// handshake of that transport: `session/load` with the captured id when the
+// AC3 probe record confirms the method, the start's `session/new` handshake
+// when it does not — the AC1 fallback, whose first prompt is the run's
+// premise row (CDT-665 M16). A host with no ACP route rides the AC-4 named
+// headless invocation and writes no frames.
+func resumeSpawnOf(req ResumeRequest) (resumeSpawn, error) {
+	sp, err := specOf(req.Host)
+	if err != nil {
+		return resumeSpawn{}, err
+	}
+	if sp.ACPResume != nil {
+		return acpResumeSpawn(req, sp)
+	}
+	rs := sp.Resume
+	switch {
+	case req.Continue && rs.Continue != nil:
+		return headlessResumeSpawn(sp, append([]string(nil), rs.Continue...)), nil
+	case req.Continue:
+		return resumeSpawn{}, refusalOf(req.Host, CapResume,
+			fmt.Sprintf("%s names no steerable continue-resume invocation; the AC-4 row names "+
+				"the flag only parenthetically on its interactive route", req.Host))
+	case req.Fork && rs.Fork != nil:
+		if req.SessionID == "" {
+			return resumeSpawn{}, ErrNoSessionID
+		}
+		return headlessResumeSpawn(sp, rs.Fork(req.SessionID)), nil
+	case req.Fork:
+		return resumeSpawn{}, refusalOf(req.Host, CapResume,
+			fmt.Sprintf("%s names no fork-resume path in the matrix", req.Host))
+	default:
+		if req.SessionID == "" {
+			return resumeSpawn{}, ErrNoSessionID
+		}
+		if rs.ByID == nil {
+			// Fail closed: a host with no headless resume argv never gets
+			// one synthesized here — that is the mixed-transport shape.
+			return resumeSpawn{}, refusalOf(req.Host, CapResume,
+				fmt.Sprintf("%s names no headless resume invocation: its resume rides "+
+					"the transport its steerable launch rides (SPEC-044 CDT-760)", req.Host))
+		}
+		return headlessResumeSpawn(sp, rs.ByID(req.SessionID)), nil
+	}
+}
+
+// headlessResumeSpawn is one resolved spawn on a host's own transport: the
+// AC-4 argv, no client handshake, and the host's start-time session-id
+// source — the frame that route prints its session id on.
+func headlessResumeSpawn(sp spec, args []string) resumeSpawn {
+	return resumeSpawn{Command: sp.Resume.Command, Args: args,
+		SessionIDFromLine: sp.SessionIDFromLine}
+}
+
+// acpResumeSpawn is one resolved spawn on the client-opened transport
+// (SPEC-044 CDT-760 AC1/AC3): the launch argv, so the argv and the handshake
+// agree by construction.
+func acpResumeSpawn(req ResumeRequest, sp spec) (resumeSpawn, error) {
+	switch {
+	case req.Continue:
+		return resumeSpawn{}, refusalOf(req.Host, CapResume,
+			"the ACP transport names no continue-resume: the resume loads one captured "+
+				"session id (SPEC-044 CDT-760 AC1)")
+	case req.Fork:
+		return resumeSpawn{}, refusalOf(req.Host, CapResume,
+			"the ACP transport names no fork-resume: the resume loads one captured "+
+				"session id (SPEC-044 CDT-760 AC1)")
+	}
+	if req.SessionID == "" {
+		return resumeSpawn{}, ErrNoSessionID
+	}
+	args := append([]string(nil), sp.LaunchArgs...)
+	if _, _, confirmed := ACPLoadConfirmed(req.Host); confirmed &&
+		sp.ACPResume.LoadHandshake != nil {
+		return resumeSpawn{Command: sp.LaunchCommand, Args: args,
+			Handshake:         sp.ACPResume.LoadHandshake(req.SessionID),
+			SessionIDFromLine: sp.ACPResume.LoadedSessionID}, nil
+	}
+	// The AC1 fallback: no confirmed load method, so the resume opens a new
+	// ACP session with the start's handshake and the run's premise row is
+	// that session's first prompt. An assumed handshake is never the answer.
+	return resumeSpawn{Command: sp.LaunchCommand, Args: args,
+		Handshake:         handshakeFramesOf(req.Host),
+		SessionIDFromLine: sp.SessionIDFromLine}, nil
 }
 
 // omniJSON builds one compact JSON object from ordered key/value pairs. A
@@ -168,6 +307,16 @@ func grokPromptFrame(sessionID, message string, seq int) string {
 // (P-GK-CTR-3b, the recorded failed variant); the `fs` cells are the probe's
 // — the node agent answers no client request at all.
 func grokHandshakeFrames(cwd string) []string {
+	return append(acpInitializeFrames(),
+		omniJSON("jsonrpc", "2.0", "id", acpSessionNewRequestID, "method", "session/new",
+			"params", json.RawMessage(omniJSON("cwd", cwd, "mcpServers", []any{}))))
+}
+
+// acpInitializeFrames is the half of Grok's ACP handshake that every spawn
+// writes before its session frame — the start's `session/new` and the resume's
+// `session/load` alike open the session behind this pair, so the two routes
+// share the bytes the host requires and cannot drift apart.
+func acpInitializeFrames() []string {
 	return []string{
 		omniJSON("jsonrpc", "2.0", "id", acpInitializeRequestID, "method", "initialize",
 			"params", json.RawMessage(omniJSON(
@@ -177,8 +326,29 @@ func grokHandshakeFrames(cwd string) []string {
 					"fs", json.RawMessage(omniJSON(
 						"readTextFile", false, "writeTextFile", false))))))),
 		omniJSON("jsonrpc", "2.0", "method", "notifications/initialized"),
-		omniJSON("jsonrpc", "2.0", "id", acpSessionNewRequestID, "method", "session/new",
-			"params", json.RawMessage(omniJSON("cwd", cwd, "mcpServers", []any{}))),
+	}
+}
+
+// grokLoadHandshakeFrames is the resume half of Grok's ACP transport (SPEC-044
+// CDT-760 AC1, probe P-GK-ACP-4, grok 1.0.106, probed 2026-12-11): the
+// initialize pair, then the `session/load` request that re-opens one captured
+// session in the cwd the child inherited. The probe sent these three frames to
+// a session whose process was dead and the agent answered the load with a
+// result (no JSON-RPC error) that names the session at
+// `result._meta.sessionId`; the initialize result advertises the method as
+// `agentCapabilities.loadSession: true`.
+//
+// The loaded session idles until its next `session/prompt` — the steer route —
+// so a resume that lands here is steerable, and a run whose premise row is
+// still pending gets that row as this session's first prompt (CDT-665 M16).
+func grokLoadHandshakeFrames(sessionID string) func(cwd string) []string {
+	return func(cwd string) []string {
+		return append(acpInitializeFrames(),
+			omniJSON("jsonrpc", "2.0", "id", acpSessionLoadRequestID, "method", "session/load",
+				"params", json.RawMessage(omniJSON(
+					"sessionId", sessionID,
+					"cwd", cwd,
+					"mcpServers", []any{}))))
 	}
 }
 
@@ -358,28 +528,30 @@ var specs = map[Host]spec{
 		SessionTextFromLine: streamJSONAssistantText,
 	},
 
-	// Grok 1.0.92 — ACP transport (`grok agent --always-approve stdio`) is the
-	// streaming conversational route the steer probes ran on (P-GK native +
-	// P-GK-CTR-3c); the single-turn `-p` route has no mid-run injection
-	// surface (matrix (b)). AC-4 resume rides the headless route, not the
-	// steerable one — `grok agent stdio --help` accepts no resume flags
-	// (review B1): `grok -p --output-format json --resume <id>` is the
-	// P-GK probe invocation, `-c/--continue` resumes the newest session in
-	// the cwd, and `--fork-session` resumes into a new session id; the
-	// session id comes from the headless json result's `sessionId` field or,
-	// over the ACP transport, the `session/new` response frame
-	// (`acpSessionID`, probe P-GK-ACP-1).
+	// Grok 1.0.92 / 1.0.106 — ACP transport (`grok agent --always-approve
+	// stdio`) is the streaming conversational route the steer probes ran on
+	// (P-GK native + P-GK-CTR-3c); the single-turn `-p` route has no mid-run
+	// injection surface (matrix (b)). The matrix AC-4 Grok entry is the ACP
+	// route (SPEC-044 CDT-760, probe P-GK-ACP-4): the resume re-spawns this
+	// same launch argv and its handshake loads the captured session with
+	// `session/load`, whose response names the session at
+	// `result._meta.sessionId` (`acpLoadedSessionID`). The headless
+	// invocation the AC-4 row once named (`grok -p --output-format json
+	// --resume <id>`, probe P-GK-CTR-2, with `-c/--continue` and
+	// `--fork-session`) is no adapter route: that argv speaks no ACP, so
+	// under the client handshake it answered nothing and the takeover of a
+	// Grok run halted handshake_failed (the 2026-12-04 incident), it drops
+	// `--always-approve`, and a session opened there is not steerable.
 	HostGrok: {
 		LaunchCommand:     "grok",
 		LaunchArgs:        []string{"agent", "--always-approve", "stdio"},
 		SessionIDFromLine: acpSessionID(),
-		Resume: resumeSpec{
-			Command:  "grok",
-			ByID:     func(id string) []string { return []string{"-p", "--output-format", "json", "--resume", id} },
-			Continue: []string{"-p", "--output-format", "json", "--continue"},
-			Fork: func(id string) []string {
-				return []string{"-p", "--output-format", "json", "--resume", id, "--fork-session"}
-			},
+		// No headless resume argv: the resume rides ACP, and the refusals
+		// that name these absences are what keep the transports apart.
+		Resume: resumeSpec{Command: "grok"},
+		ACPResume: &acpResume{
+			LoadHandshake:   grokLoadHandshakeFrames,
+			LoadedSessionID: acpLoadedSessionID(),
 		},
 		// ACP session/prompt (JSON-RPC) is both frames: the second prompt
 		// merges into the running turn (P-GK-CTR-3c) — delivered at the next
@@ -521,6 +693,41 @@ func acpSessionID() func(string) string {
 			return ""
 		}
 		return field(string(raw))
+	}
+}
+
+// acpLoadedSessionID returns the session-id source of the ACP load transport
+// (SPEC-044 CDT-760 AC2, probe P-GK-ACP-4): the `session/load` response names
+// the session it re-opened at `result._meta.sessionId`, and its result carries
+// no top-level `sessionId` — the shape `acpSessionID` reads, which is why the
+// resume route names its own source. As on the start transport, only a frame
+// with an `id` answers the session: the replay frames the load streams carry
+// `params.sessionId` and stay progress. The base source is kept for a host
+// whose load answer does carry result.sessionId.
+//
+// Recorded transcript: testdata/grok-acp-session-load-frames.jsonl — the
+// probe's initialize result, one replayed session/update frame, and the
+// session/load response.
+func acpLoadedSessionID() func(string) string {
+	response := acpSessionID()
+	return func(line string) string {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed[0] != '{' {
+			return ""
+		}
+		var frame struct {
+			ID     *int `json:"id"`
+			Result struct {
+				Meta struct {
+					SessionID string `json:"sessionId"`
+				} `json:"_meta"`
+			} `json:"result"`
+		}
+		if json.Unmarshal([]byte(trimmed), &frame) == nil && frame.ID != nil &&
+			frame.Result.Meta.SessionID != "" {
+			return frame.Result.Meta.SessionID
+		}
+		return response(line)
 	}
 }
 

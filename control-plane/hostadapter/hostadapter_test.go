@@ -109,7 +109,7 @@ func TestMatrixCellsGateEveryRoute(t *testing.T) {
 		{HostClaudeCode, CapResume, VerdictSupported, true, "P-CC-A"},
 		{HostClaudeCode, CapSteer, VerdictSupported, true, "P-CC-C"},
 		{HostGrok, CapHeadlessStream, VerdictSupported, true, "ACP"},
-		{HostGrok, CapResume, VerdictSupported, true, "P-GK-CTR-2"},
+		{HostGrok, CapResume, VerdictSupported, true, "P-GK-ACP-4"},
 		{HostGrok, CapSteer, VerdictSupported, true, "P-GK-CTR-3c"},
 		{HostOmp, CapHeadlessStream, VerdictSupported, true, "text_delta"},
 		{HostOmp, CapResume, VerdictSupported, true, "P-OMP-C-A"},
@@ -388,10 +388,11 @@ func TestResumeRoutePredicate(t *testing.T) {
 	}
 }
 
-// AC4: resume rides the matrix named path of the host — a distinct headless
-// invocation, not the steerable launch (review B1: `grok agent stdio`
-// accepts no resume flags) — with one spelling of the continue option
-// (review B2).
+// AC4: resume rides the matrix named path of the host — for the headless
+// hosts a distinct headless invocation, not their steerable launch (review B1)
+// — with one spelling of the continue option (review B2). Grok is the host
+// whose named path IS its steerable launch: the ACP transport (SPEC-044
+// CDT-760 AC1), asserted in TestGrokResumeRidesTheACPTransport.
 func TestResumeFollowsTheNamedPathPerHost(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -401,14 +402,8 @@ func TestResumeFollowsTheNamedPathPerHost(t *testing.T) {
 	}{
 		{"claude code -p --resume (P-CC-A)", resumeReq(HostClaudeCode), "claude",
 			[]string{"-p", "--resume", "sess-123"}},
-		{"grok -p --output-format json --resume (P-GK)", resumeReq(HostGrok), "grok",
-			[]string{"-p", "--output-format", "json", "--resume", "sess-123"}},
-		{"grok --continue (newest in cwd)", ResumeRequest{
-			RunID: "run-1", Host: HostGrok, Continue: true,
-		}, "grok", []string{"-p", "--output-format", "json", "--continue"}},
-		{"grok --fork-session", ResumeRequest{
-			RunID: "run-1", Host: HostGrok, SessionID: "sess-123", Fork: true,
-		}, "grok", []string{"-p", "--output-format", "json", "--resume", "sess-123", "--fork-session"}},
+		{"grok ACP load (CDT-760: the steerable launch argv)", resumeReq(HostGrok), "grok",
+			[]string{"agent", "--always-approve", "stdio"}},
 		{"omp -r (P-OMP-C-A invocation)", resumeReq(HostOmp), "omp",
 			[]string{"-p", "--mode", "json", "-r", "sess-123"}},
 		{"omp --continue (one spelling)", ResumeRequest{
@@ -433,13 +428,18 @@ func TestResumeFollowsTheNamedPathPerHost(t *testing.T) {
 			if !hasSubseq(got.Args, tc.wantSub) {
 				t.Errorf("args = %q, want the resume invocation %q", got.Args, tc.wantSub)
 			}
-			// Review B1 regression: a resume invocation never rides the
-			// steerable transport (grok agent stdio).
-			for _, banned := range []string{"agent", "stdio"} {
-				for _, arg := range got.Args {
-					if arg == banned {
-						t.Errorf("resume args %q carry the steerable launch token %q",
-							got.Args, banned)
+			// Review B1 regression, scoped by SPEC-044 CDT-760: a headless
+			// resume never rides the steerable transport (grok agent stdio).
+			// The host whose resume route is the ACP transport is the named
+			// exception — its argv IS the steerable launch, and that is what
+			// keeps the argv and the handshake on one transport.
+			if specs[tc.req.Host].ACPResume == nil {
+				for _, banned := range []string{"agent", "stdio"} {
+					for _, arg := range got.Args {
+						if arg == banned {
+							t.Errorf("resume args %q carry the steerable launch token %q",
+								got.Args, banned)
+						}
 					}
 				}
 			}
@@ -511,6 +511,28 @@ func TestResumeVariantWithoutNamedPathRefuses(t *testing.T) {
 		ResumeRequest{RunID: "run-1", Host: HostClaudeCode, SessionID: "s", Fork: true})
 	if !errors.As(err, &ref) {
 		t.Fatalf("err = %v, want a Refusal", err)
+	}
+
+	// SPEC-044 CDT-760: Grok's resume rides ACP by session id, so the two
+	// headless variants (the newest-in-cwd continue, the fork into a new id)
+	// refuse on their matrix cell — the ACP transport names no equivalent.
+	// They never fall back to the headless argv that made the incident.
+	for _, variant := range []ResumeRequest{
+		{RunID: "run-1", Host: HostGrok, Continue: true},
+		{RunID: "run-1", Host: HostGrok, SessionID: "sess-123", Fork: true},
+	} {
+		f := &fakeAgent{}
+		_, err = newFakeAdapter(f).Resume(context.Background(), nil, variant)
+		if !errors.As(err, &ref) {
+			t.Fatalf("grok resume %+v err = %v, want a Refusal", variant, err)
+		}
+		if ref.Cell.Host != HostGrok || ref.Cell.Capability != CapResume {
+			t.Errorf("grok variant refusal cell = %+v, want the grok × resume cell",
+				ref.Cell)
+		}
+		if f.startCount() != 0 {
+			t.Errorf("the grok resume variant %+v reached the node agent", variant)
+		}
 	}
 }
 
@@ -1155,7 +1177,10 @@ func TestGrokHandshakeFramesAreTheProbeShapes(t *testing.T) {
 }
 
 // AC1: the handshake rides every Grok spawn — the start and the takeover
-// re-spawn alike — because each spawn's child is a new ACP agent.
+// re-spawn alike — because each spawn's child is a new ACP agent. The start
+// opens its session with `session/new`; the resume loads the captured session
+// with `session/load` (SPEC-044 CDT-760 AC1) — the same transport, the frame
+// that answers the verb.
 func TestHandshakeFramesRideEveryGrokSpawn(t *testing.T) {
 	f := &fakeAgent{}
 	a := newFakeAdapter(f)
@@ -1163,11 +1188,17 @@ func TestHandshakeFramesRideEveryGrokSpawn(t *testing.T) {
 	if _, err := a.Start(context.Background(), eng, startReq(HostGrok)); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if _, err := a.Resume(context.Background(), eng, resumeReq(HostGrok)); err != nil {
+	grokResume := resumeReq(HostGrok)
+	grokResume.SessionID = acpLoadedSession // the id of the recorded load probe
+	if _, err := a.Resume(context.Background(), eng, grokResume); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
 	if len(f.starts) != 2 {
 		t.Fatalf("starts = %d, want the start and the resume", len(f.starts))
+	}
+	wants := [][]string{
+		acpProbeClientFrames(t, "/tmp/wt"),     // Start: session/new
+		acpProbeLoadClientFrames(t, "/tmp/wt"), // Resume: session/load
 	}
 	for i, verb := range []string{"Start", "Resume"} {
 		hs := f.starts[i].Handshake
@@ -1175,9 +1206,16 @@ func TestHandshakeFramesRideEveryGrokSpawn(t *testing.T) {
 			t.Fatalf("%s carries no client handshake: the re-spawn's child is a new "+
 				"ACP agent that answers nothing until its client speaks", verb)
 		}
-		if got := hs("/tmp/wt"); len(got) != acpClientFrames ||
-			got[acpClientFrames-1] != acpProbeClientFrames(t, "/tmp/wt")[acpClientFrames-1] {
-			t.Errorf("%s handshake = %v, want the three probe frames naming the cwd", verb, got)
+		got := hs("/tmp/wt")
+		if len(got) != acpClientFrames {
+			t.Fatalf("%s handshake = %d frames, want the three the probe sent: %v",
+				verb, len(got), got)
+		}
+		for j, want := range wants[i] {
+			if got[j] != want {
+				t.Errorf("%s handshake frame %d = %s\n%s want %s",
+					verb, j, got[j], strings.Repeat(" ", len(verb)+len(" handshake frame  = ")), want)
+			}
 		}
 	}
 	for _, h := range []Host{HostClaudeCode, HostOmp} {
@@ -1682,5 +1720,487 @@ func TestSteerFrameNeedsSessionPredicate(t *testing.T) {
 				t.Errorf("SteerFrameNeedsSession(%q) = %v, want %v", tc.host, got, tc.want)
 			}
 		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// SPEC-044 CDT-760 — a Grok takeover resume rides one transport (ACP)
+// ---------------------------------------------------------------------------
+
+// The P-GK-ACP-4 record (grok 1.0.106, probed 2026-12-11): the three server
+// frames the load transport answered — the initialize result (it names
+// agentCapabilities.loadSession: true), the session replay, and the
+// session/load answer — then the three client frames the probe sent.
+const (
+	acpLoadTranscriptFrames = 3
+	acpLoadClientFrames     = 3
+	// acpLoadedSession is the session id the probe captured and re-loaded.
+	acpLoadedSession = "01a262c3-a548-7de1-99c1-c4d039515f9b"
+)
+
+// acpProbeLoadFrames reads the load probe's transcript: the recorded server
+// frames, then the recorded client frames.
+func acpProbeLoadFrames(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "grok-acp-session-load-frames.jsonl"))
+	if err != nil {
+		t.Fatalf("read the recorded load probe transcript: %v", err)
+	}
+	var lines []string
+	for _, l := range strings.Split(string(raw), "\n") {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != acpLoadTranscriptFrames+acpLoadClientFrames {
+		t.Fatalf("the transcript carries %d frames, want the %d recorded answers "+
+			"and the %d client frames", len(lines), acpLoadTranscriptFrames, acpLoadClientFrames)
+	}
+	return lines
+}
+
+// acpProbeLoadClientFrames is the load probe's client half — initialize,
+// notifications/initialized, and session/load naming the captured session and
+// the cwd (the __CWD__ token of the transcript).
+func acpProbeLoadClientFrames(t *testing.T, cwd string) []string {
+	t.Helper()
+	lines := acpProbeLoadFrames(t)[acpLoadTranscriptFrames:]
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = strings.ReplaceAll(l, acpCWDToken, cwd)
+	}
+	return out
+}
+
+// sameArgs reports whether two argv slices are equal, element by element.
+func sameArgs(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// hasArg reports whether an argv carries one token exactly.
+func hasArg(args []string, want string) bool {
+	for _, a := range args {
+		if a == want {
+			return true
+		}
+	}
+	return false
+}
+
+// AC1: the Grok takeover resume re-spawns on the ACP transport — the launch
+// argv the start rides (--always-approve kept) and the handshake that argv
+// answers, whose third frame loads the captured session id.
+func TestGrokResumeRidesTheACPTransport(t *testing.T) {
+	f := &fakeAgent{}
+	a := newFakeAdapter(f)
+	req := resumeReq(HostGrok)
+	req.SessionID = acpLoadedSession // the id of the recorded load probe
+	if _, err := a.Resume(context.Background(), nil, req); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	got := f.lastStart()
+	sp := specs[HostGrok]
+	if got.Command != sp.LaunchCommand || !sameArgs(got.Args, sp.LaunchArgs) {
+		t.Errorf("resume argv = %s %q, want the ACP launch argv %q: the resume rides the "+
+			"transport its handshake frames speak", got.Command, got.Args, sp.LaunchArgs)
+	}
+	if !hasArg(got.Args, "--always-approve") {
+		t.Errorf("resume argv %q drops --always-approve: the resumed run idles on the "+
+			"first approval prompt", got.Args)
+	}
+	for _, banned := range []string{"-p", "--resume", "--output-format"} {
+		if hasArg(got.Args, banned) {
+			t.Errorf("the ACP resume argv carries the headless transport token %q — the "+
+				"incident shape: headless argv under an ACP handshake", banned)
+		}
+	}
+	if got.Handshake == nil {
+		t.Fatal("the Grok resume carries no client handshake: its child is a new ACP " +
+			"agent that answers nothing until its client speaks")
+	}
+	want := acpProbeLoadClientFrames(t, "/tmp/wt-760")
+	frames := got.Handshake("/tmp/wt-760")
+	if len(frames) != len(want) {
+		t.Fatalf("handshake = %d frames, want the %d the load probe sent: %v",
+			len(frames), len(want), frames)
+	}
+	for i := range want {
+		if frames[i] != want[i] {
+			t.Errorf("handshake frame %d = %s\n%s want %s", i, frames[i],
+				strings.Repeat(" ", len("handshake frame  = ")), want[i])
+		}
+	}
+	var load struct {
+		JSONRPC string `json:"jsonrpc"`
+		ID      int    `json:"id"`
+		Method  string `json:"method"`
+		Params  struct {
+			SessionID  string   `json:"sessionId"`
+			Cwd        string   `json:"cwd"`
+			MCPServers []string `json:"mcpServers"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(frames[acpLoadClientFrames-1]), &load); err != nil {
+		t.Fatalf("the load frame is not JSON: %v (%q)", err, frames[acpLoadClientFrames-1])
+	}
+	if load.JSONRPC != "2.0" || load.ID != acpSessionLoadRequestID ||
+		load.Method != "session/load" || load.Params.SessionID != acpLoadedSession ||
+		load.Params.Cwd != "/tmp/wt-760" || load.Params.MCPServers == nil {
+		t.Errorf("load frame = %q, want the probe's session/load naming %s and the cwd",
+			frames[acpLoadClientFrames-1], acpLoadedSession)
+	}
+}
+
+// AC1 (the ruling's post-fix acceptance check): no hostadapter route produces
+// a mixed-transport spawn. A spawn whose frames the client writes is an ACP
+// spawn, so its argv must be the host's ACP launch argv; a spawn on the host's
+// own transport writes no frames, so its argv must not be the ACP launch argv.
+// On the pre-fix tree the Grok by-id resume fails this check with
+// `grok -p --output-format json --resume <id>` under the ACP handshake.
+func TestNoResumeRouteMixesTransports(t *testing.T) {
+	shapes := []struct {
+		name string
+		req  func(h Host) ResumeRequest
+	}{
+		{"by id", func(h Host) ResumeRequest { return resumeReq(h) }},
+		{"continue", func(h Host) ResumeRequest {
+			return ResumeRequest{RunID: "run-1", Host: h, Continue: true}
+		}},
+		{"fork", func(h Host) ResumeRequest {
+			return ResumeRequest{RunID: "run-1", Host: h, SessionID: "sess-123", Fork: true}
+		}},
+	}
+	for _, h := range Hosts {
+		sp := specs[h]
+		for _, sh := range shapes {
+			sh := sh
+			t.Run(fmt.Sprintf("%s %s", h, sh.name), func(t *testing.T) {
+				f := &fakeAgent{}
+				if _, err := newFakeAdapter(f).Resume(context.Background(), nil,
+					sh.req(h)); err != nil {
+					// A refusal spawns nothing: the shape has no route on
+					// this host, so it cannot mix transports.
+					return
+				}
+				got := f.lastStart()
+				acpArgv := got.Command == sp.LaunchCommand && sameArgs(got.Args, sp.LaunchArgs)
+				clientFrames := got.Handshake != nil
+				if clientFrames && sp.HandshakeFrames == nil {
+					t.Errorf("%s names no client transport, yet its resume spawn carries "+
+						"handshake frames: nothing on that transport answers them", h)
+				}
+				if clientFrames != acpArgv {
+					t.Errorf("mixed transport: the resume argv is %s %q (ACP launch argv: "+
+						"%v) while the spawn writes %v — the argv and the handshake frames "+
+						"must speak one transport", got.Command, got.Args, acpArgv,
+						clientFrames)
+				}
+				if clientFrames {
+					for _, banned := range []string{"-p", "--resume", "-r", "--output-format"} {
+						if hasArg(got.Args, banned) {
+							t.Errorf("the ACP resume argv %q carries the headless resume "+
+								"token %q", got.Args, banned)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// AC3: the shipped route follows the recorded matrix verdict — a confirmed
+// load method rides session/load, and a verdict that is unconfirmed, negative,
+// or missing lands the AC1 fallback (the start's session/new handshake, whose
+// first prompt is the run's premise row), never an assumed handshake. The
+// route reads the same table the Grok CapResume cell cites, so the two name
+// one probe.
+func TestResumeRouteFollowsTheMatrixLoadVerdict(t *testing.T) {
+	cell, err := cell(HostGrok, CapResume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeID, date, confirmed := ACPLoadConfirmed(HostGrok)
+	if !confirmed {
+		t.Fatal("the Grok CapResume cell is supported, so its ACP load method must " +
+			"carry a confirmed probe verdict — an unconfirmed verdict ships the fallback")
+	}
+	if !strings.Contains(cell.Citation, probeID) || !strings.Contains(cell.Citation, date) {
+		t.Errorf("the Grok CapResume cell %q does not cite the verdict's probe (%s, %s)",
+			cell.Citation, probeID, date)
+	}
+
+	last := func(req ResumeRequest, t *testing.T) agent.StartRequest {
+		t.Helper()
+		f := &fakeAgent{}
+		if _, err := newFakeAdapter(f).Resume(context.Background(), nil, req); err != nil {
+			t.Fatalf("resume: %v", err)
+		}
+		return f.lastStart()
+	}
+	// The recorded verdict: the load handshake.
+	got := last(resumeReq(HostGrok), t)
+	if got.Handshake == nil {
+		t.Fatal("the confirmed route carries no handshake")
+	}
+	if m := acpFrameMethod(t, got.Handshake("/tmp/wt-760")[acpLoadClientFrames-1]); m != "session/load" {
+		t.Errorf("the confirmed route writes %q, want session/load", m)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		record ACPProbe
+		absent bool
+	}{
+		{"probe says absent", ACPProbe{Confirmed: false, ProbeID: "P-GK-ACP-4", Date: "2026-12-11"}, false},
+		{"no probe record", ACPProbe{}, true},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			before, had := acpResumeLoad[HostGrok]
+			if tc.absent {
+				delete(acpResumeLoad, HostGrok)
+			} else {
+				acpResumeLoad[HostGrok] = tc.record
+			}
+			defer func() {
+				if had {
+					acpResumeLoad[HostGrok] = before
+				}
+			}()
+			if _, _, confirmed := ACPLoadConfirmed(HostGrok); confirmed {
+				t.Fatal("ACPLoadConfirmed answers confirmed for a verdict that is not confirmed")
+			}
+			got := last(resumeReq(HostGrok), t)
+			if got.Handshake == nil {
+				t.Fatal("the fallback spawn carries no handshake: its child idles forever")
+			}
+			frames := got.Handshake("/tmp/wt-760")
+			if m := acpFrameMethod(t, frames[len(frames)-1]); m != "session/new" {
+				t.Errorf("the fallback route writes %q, want the start's session/new handshake "+
+					"whose first prompt is the run's premise row", m)
+			}
+		})
+	}
+}
+
+// acpFrameMethod reads the JSON-RPC method of one frame, and "" when the frame
+// names none (a response).
+func acpFrameMethod(t *testing.T, frame string) string {
+	t.Helper()
+	var f struct {
+		Method string `json:"method"`
+	}
+	if err := json.Unmarshal([]byte(frame), &f); err != nil {
+		t.Fatalf("frame is not JSON: %v (%q)", err, frame)
+	}
+	return f.Method
+}
+
+// AC2: the capture reads the session id off the frame its own route answers.
+// The load transport answers with result._meta.sessionId (the load probe's
+// response carries no top-level result.sessionId) and the start transport
+// answers with result.sessionId — each source reads its own frame and nothing
+// on the other's.
+func TestCaptureReadsTheRouteAnsweredFrame(t *testing.T) {
+	lines := acpProbeLoadFrames(t)
+
+	load := NewCaptureRoute(HostGrok, acpLoadedSessionID())
+	writeLines(t, load, lines[:acpLoadTranscriptFrames]...)
+	if got := load.SessionID(); got != acpLoadedSession {
+		t.Errorf("the load capture read %q, want the session/load response's id %q",
+			got, acpLoadedSession)
+	}
+	if got := load.HandshakeError(); got != "" {
+		t.Errorf("HandshakeError = %q, want empty: no response refused", got)
+	}
+
+	// The start transport reads no id out of the load response: the two
+	// sources name the two frames their transports answer.
+	start := NewCapture(HostGrok)
+	writeLines(t, start, lines[:acpLoadTranscriptFrames]...)
+	if got := start.SessionID(); got != "" {
+		t.Errorf("the start capture read %q from the load transport, want nothing", got)
+	}
+
+	// The fallback route opens a new session, so its capture is the start's:
+	// it reads the session/new response, and the id it captures is the one the
+	// run journals as its host session id.
+	fallback := NewCaptureRoute(HostGrok, specs[HostGrok].SessionIDFromLine)
+	writeLines(t, fallback, acpSessionNewResponse)
+	if got := fallback.SessionID(); got != acpNewSession {
+		t.Errorf("the fallback capture read %q, want the session/new response's id %q",
+			got, acpNewSession)
+	}
+
+	// A route that names no source captures exactly like a start.
+	noSource := NewCaptureRoute(HostGrok, nil)
+	writeLines(t, noSource, acpSessionNewResponse)
+	if got := noSource.SessionID(); got != acpNewSession {
+		t.Errorf("a route with no source read %q, want the host's start source to read %q",
+			got, acpNewSession)
+	}
+}
+
+// acpNewSession is the session id the recorded session/new response names.
+const acpNewSession = "01a20e68-d7e1-7bc0-9eb8-915deef0e64b"
+
+// acpResumeShAgent is the CDT-760 integration seam: a real node agent over a
+// real journal whose child stands in for a resumed `grok agent
+// --always-approve stdio`. The child consumes the load handshake its stdin is
+// fed, answers with the recorded load transcript, then reads its next frame —
+// the steer — and writes it out. No test execs a host CLI.
+type acpResumeShAgent struct{ A *agent.Agent }
+
+const acpResumeShChild = `read a; read b; read c; ` +
+	`printf '%s\n%s\n%s\n' "$a" "$b" "$c" > "$CDT760_TEST_HANDSHAKE_OUT"; ` +
+	`sed -n '1,3p' "$CDT760_TEST_TRANSCRIPT"; ` +
+	`read s; printf '%s\n' "$s" > "$CDT760_TEST_STEER_OUT"`
+
+func (s *acpResumeShAgent) Supervise(ctx context.Context, eng *journal.Engine,
+	req agent.StartRequest, sessionOut io.Writer) error {
+	req.Command, req.Args = "sh", []string{"-c", acpResumeShChild}
+	return s.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
+}
+
+func (s *acpResumeShAgent) Stop(ctx context.Context, eng *journal.Engine,
+	runID string, grace time.Duration) error {
+	return s.A.Stop(ctx, eng, runID, grace)
+}
+
+func (s *acpResumeShAgent) Steer(ctx context.Context, eng *journal.Engine,
+	runID, message string) error {
+	return s.A.Steer(ctx, eng, runID, message)
+}
+
+func (s *acpResumeShAgent) Status(ctx context.Context, eng *journal.Engine,
+	runID string) (agent.StatusReport, error) {
+	return s.A.Status(ctx, eng, runID)
+}
+
+// AC1/AC2 end to end on the real host spec: the takeover resume spawns the
+// ACP launch argv, the agent writes the load handshake naming the captured
+// session, the capture reads the id off the load response, that id is
+// journaled as the run's host session id, and a steer into the resumed session
+// rides session/prompt at the step boundary.
+func TestGrokResumeThroughTheAgentLoadsTheSessionAndSteers(t *testing.T) {
+	eng := newEngine(t)
+	dir := t.TempDir()
+	handshakeOut := filepath.Join(dir, "handshake.txt")
+	steerOut := filepath.Join(dir, "steer.txt")
+	t.Setenv("CDT760_TEST_HANDSHAKE_OUT", handshakeOut)
+	t.Setenv("CDT760_TEST_STEER_OUT", steerOut)
+	t.Setenv("CDT760_TEST_TRANSCRIPT",
+		filepath.Join("testdata", "grok-acp-session-load-frames.jsonl"))
+
+	a := &Adapter{Agent: &acpResumeShAgent{A: agentNative(io.Discard)}}
+	const runID = "run-resume-760"
+	errc := make(chan error, 1)
+	go func() {
+		_, err := a.Resume(context.Background(), eng, ResumeRequest{
+			RunID: runID, Host: HostGrok, SessionID: acpLoadedSession,
+			Ticket: "CDT-760", Workflow: "orchestrate", Model: "sonnet",
+		})
+		errc <- err
+	}()
+
+	// The steer is handed over while the resumed run runs: the delivery waits
+	// for the step boundary, it never interrupts a turn.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if runReady(runID) && isRunning(t, eng, runID) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the resumed run never started")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if err := a.Steer(context.Background(), eng, SteerRequest{
+		RunID: runID, Host: HostGrok, SessionID: acpLoadedSession,
+		Message: steerReq(HostGrok, acpLoadedSession).Message,
+	}); err != nil {
+		t.Fatalf("steer: %v", err)
+	}
+	if err := <-errc; err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+
+	raw, err := os.ReadFile(handshakeOut)
+	if err != nil {
+		t.Fatalf("handshake output: %v", err)
+	}
+	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := acpProbeLoadClientFrames(t, wd)
+	if len(lines) != len(want) {
+		t.Fatalf("the child read %d frames, want the %d the load probe sent: %q",
+			len(lines), len(want), raw)
+	}
+	for i := range want {
+		if lines[i] != want[i] {
+			t.Errorf("frame %d = %s\nwant %s", i, lines[i], want[i])
+		}
+	}
+
+	// The steer rode the ACP prompt frame naming the loaded session — the
+	// resumed session is steerable, never refused for want of a route.
+	sraw, err := os.ReadFile(steerOut)
+	if err != nil {
+		t.Fatalf("steer output: %v", err)
+	}
+	var prompt struct {
+		Method string `json:"method"`
+		Params struct {
+			SessionID string `json:"sessionId"`
+			Prompt    []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"prompt"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(sraw, &prompt); err != nil {
+		t.Fatalf("delivered frame is not JSON: %v (%q)", err, sraw)
+	}
+	if prompt.Method != "session/prompt" || prompt.Params.SessionID != acpLoadedSession {
+		t.Errorf("delivered frame = %q, want the session/prompt naming %s",
+			sraw, acpLoadedSession)
+	}
+	if len(prompt.Params.Prompt) != 1 ||
+		prompt.Params.Prompt[0].Text != steerReq(HostGrok, acpLoadedSession).Message {
+		t.Errorf("delivered frame carries %v, want the steer text", prompt.Params.Prompt)
+	}
+
+	// The capture read the id off the load response, and the agent journaled
+	// it as the run's host session id — the row the next takeover resumes.
+	obs, err := a.Observe(context.Background(), eng, runID)
+	if err != nil {
+		t.Fatalf("observe: %v", err)
+	}
+	if obs.SessionID != acpLoadedSession {
+		t.Errorf("Observe session id = %q, want the loaded id %q",
+			obs.SessionID, acpLoadedSession)
+	}
+	sessionRow := effectRow(t, eng, runID, "agent:session:"+runID+"#1")
+	if !strings.Contains(string(sessionRow.Outcome), `"session_id":"`+acpLoadedSession+`"`) {
+		t.Errorf("session row outcome %s does not journal the loaded session id",
+			sessionRow.Outcome)
+	}
+	st, err := eng.RunState(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Name() != "completed" {
+		t.Errorf("state = %s, want completed", st.Name())
 	}
 }

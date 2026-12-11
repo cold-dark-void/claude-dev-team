@@ -1508,6 +1508,101 @@ the agent writes frames, never builds them.
     `Orchestration complete for <ISSUE-ID>`, so the plugin is untouched.  
   Verify: bash control-plane/test.sh
 
+### CDT-760
+
+  CDT-760 scopes the fix for the 2026-12-04 reboot test: run CDT-753 was
+  `running` on Grok (session `01a24124-…`). After the reboot chiefd started
+  on its own at the same version and the node agent took the run over
+  (stint 2, reason `takeover`) — both good. The takeover then resumed
+  through `grok -p --output-format json --resume 01a24124-…`
+  (`control-plane/hostadapter/launch.go`, the Grok `resumeSpec.ByID`
+  route), and the node agent's runner sent the ACP handshake frames
+  (`initialize`, then `session/new`) and waited 30 s
+  (`DefaultPremiseSessionWait`) for a `session/new` answer. Headless `-p`
+  mode does not speak ACP stdio, so no answer came: the run went to
+  `halted:handshake_failed` and the slot was released. A Grok run therefore
+  cannot survive a reboot or an agent restart today.
+
+  The root cause is a transport mismatch inside one spawn: the resume
+  route composes the host's headless resume argv (`-p … --resume <id>`)
+  with the host's ACP client handshake. The launch route
+  (`LaunchArgs`: `grok agent --always-approve stdio`) and its handshake
+  agree on one transport; the Grok resume route does not — and it drops
+  `--always-approve` besides, so even with the handshake removed the
+  headless resume would block on an approval prompt. The headless route is
+  also not steerable (the single-turn `-p` route has no mid-run injection
+  surface, matrix (b)), so a resume that landed there would hand back a
+  session the run cannot steer. Removing the handshake alone is therefore
+  not a valid fix.
+
+  The fix: a Grok resume rides one transport — the ACP transport the
+  launch and steer route already ride. The resume either loads the
+  captured session over ACP (`session/load` with the captured session id,
+  or Grok's equivalent) or, when Grok's ACP names no load method, opens a
+  new ACP session whose first prompt resumes the run's workflow from its
+  on-disk state. The handshake reads the session id from the frame the
+  route actually answers. The takeover's machine side is unchanged
+  (CDT-661 AC3's resume-from-journal path, the newest-row session id); only
+  the invocation and its handshake change.
+
+- **AC1.** One transport for a Grok takeover resume. The takeover of a
+    Grok run with a captured session id re-spawns the run through one
+    launch argv and one handshake that agree: the argv is the ACP launch
+    route — `grok agent --always-approve stdio`, `--always-approve` not
+    dropped — and the handshake frames are the frames that argv's
+    transport answers. The incident shape is refused by construction: no
+    route composes the headless `-p` resume argv with the ACP handshake
+    frames, and no Grok resume ships an argv and a handshake that speak
+    different transports. The resume loads the captured session over ACP
+    (`session/load` with the captured id, or Grok's equivalent — decided
+    by AC3's probe) or, when no load method exists, opens a new ACP
+    session (`session/new`) whose first prompt resumes the run's workflow
+    from its on-disk state (the run's journaled premise row per CDT-665
+    M16 is the resume prompt's source). Proofs: hostadapter tests that a
+    Grok resume produces the ACP launch argv and the matching handshake,
+    and that no hostadapter route can produce a mixed-transport spawn
+    (`control-plane/hostadapter/hostadapter_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC2.** The resumed session is steerable and capture-named. A
+    takeover-resumed Grok run steers and completes like a started one: the
+    capture reads the session id from the frame its transport answers —
+    the `session/load` response when the captured session is loaded, the
+    `session/new` response when the AC1 fallback opens a new session —
+    the steer frame rides the ACP `session/prompt` route at the next step
+    boundary (P-GK-CTR-3c, unchanged), and a steer into the resumed run is
+    delivered, never refused for want of a steerable route. When the
+    fallback opened a new session, the new session id is journaled as the
+    run's host session id, so a second takeover resumes the newest id
+    (`takeoverSessionID`'s newest-row rule, unchanged). Proofs:
+    hostadapter tests that steer through a resumed Grok runner and read
+    its capture
+    (`control-plane/hostadapter/hostadapter_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC3.** The probe decides, the code fails closed. Whether Grok's ACP
+    implements `session/load` (or an equivalent) is verified by a live
+    probe before the route ships; the probe's verdict is recorded in
+    `control-plane/hostadapter/matrix.go`'s Grok CapResume cell with the
+    probe id and date. When the method is present, the resume uses it
+    with the captured session id; when it is absent — or the probe cannot
+    confirm it — the resume lands AC1's fallback, never an assumed
+    handshake. The shipped route and the recorded cell verdict cannot
+    disagree: unit pins assert the route follows the cell
+    (`control-plane/hostadapter/hostadapter_test.go`). The matrix AC-4
+    Grok entry is amended to name the ACP resume route in place of the
+    headless one.  
+  Verify: bash control-plane/test.sh
+- **AC4.** Live probe: a takeover of a live Grok run resumes with
+    steering working. Kill the node agent during a running Grok session,
+    let chiefd start (or restart it) and take the run over (stint 2,
+    reason `takeover`): the run returns to `running` on the ACP transport,
+    the session continues its workflow, and a steer lands at the next
+    step boundary. The probe's outcome — load method chosen or fallback
+    taken, session id continuity, steering delivery — is recorded in
+    `control-plane/hostadapter/matrix.go`'s Grok CapResume cell. The
+    CDT-715 ghost slot held after the same reboot is CDT-751's subject and
+    stays out of this scope. (Live evidence, no single proving test file —
+    the unit-provable halves ride AC1–AC3.)
+
 ## Notes
 
 CDT-721-C4 (chief admission) closes premise P4 (§ Overview): `queue.Queue.Grant`

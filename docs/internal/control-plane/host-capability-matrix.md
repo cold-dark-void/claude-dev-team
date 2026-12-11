@@ -179,7 +179,7 @@ The host binary was mounted read-only (`/usr/sbin/sqlite3` → `/home/u/bin/sqli
 
 | Capability | Native | Container | Notes |
 |---|---|---|---|
-| (a) Session resume after process death | **supported** — grok 1.0.77, probed 2026-11-15 | **supported** — grok 1.0.77 in container, probed 2026-11-15 | `--resume <SESSION_ID_OR_TITLE>`; session id from the headless JSON output (`sessionId` field). Container: works with `~/.grok/sessions/` mounted **read-write**; a read-only sessions mount fails (`Couldn't create session: session load was superseded`, exit 1). Probe P-GK-CTR-2 below. |
+| (a) Session resume after process death | **supported** — grok 1.0.77, probed 2026-11-15; ACP load probed grok 1.0.106, 2026-12-11 | **supported** — grok 1.0.77 in container, probed 2026-11-15 | Adapter route (SPEC-044 CDT-760): the ACP transport loads the captured session — `grok agent --always-approve stdio` with the client handshake `session/load`, id from the load response's `result._meta.sessionId` (probe P-GK-ACP-4, § AC-4 Grok). The host's headless flag `--resume <SESSION_ID_OR_TITLE>` (session id from the headless JSON output `sessionId` field, probe P-GK-CTR-2 below) is a documented host flag, not an adapter route: that argv speaks no ACP. Container: works with `~/.grok/sessions/` mounted **read-write**; a read-only sessions mount fails (`Couldn't create session: session load was superseded`, exit 1). |
 | (b) Headless mode with streaming stdin/stdout | **supported** — grok 1.0.77, probed 2026-11-15 | **supported** — grok 1.0.77 in container, probed 2026-11-15 | Streaming stdout via `--output-format streaming-json`; conversational streaming stdin/stdout via `grok agent stdio` (ACP). Single-turn stdin is prompt-supply only. Both reproduced in-container (P-GK-CTR-1, P-GK-CTR-3c). |
 | (c) Steer delivery at the next step boundary | **supported** — grok 1.0.77, probed 2026-11-15 | **supported** — reproduced in-container, grok 1.0.77, probe 2026-11-15 | Mid-turn `session/prompt` injected during a running tool step; delivered at the next boundary. Container reproduction: P-GK-CTR-3c below and the Steer probe record. Adapter note: declare `terminal: false` in the ACP client capabilities so grok executes tools through its own shell (`grokShell`); with `terminal: true` the agent sends a `terminal/create` request to the client and stalls unless the client implements the `terminal/*` methods. |
 | (d) Hooks / lifecycle-event emission path | **supported** — grok 1.0.77, probed 2026-11-15 | **supported** — grok 1.0.77 in container, probed 2026-11-15 | `~/.grok/hooks/*.json` + project `.grok/hooks/*.json`; 15 hook events (doc + live config + ACP capability advertisement). Container: the ro-mounted `PreToolUse` hook config + hook script at the same absolute host path fired and denied a `read_file` of a `.png` (P-GK-CTR-4). |
@@ -629,9 +629,27 @@ A host row without one of these two named paths fails review.
 
 Resume mechanism. `claude -p --resume <session-id>` (also interactive `-r` picker and `-c/--continue` for the most recent session in the directory). Session-id source: the `system/init` event of the stream-json output (present on every headless session start), mirrored on disk at `~/.claude/projects/<cwd-slug>/<session-id>.jsonl`. Verified by probe P-CC-A: session killed with SIGKILL, resumed by id, state intact (probe 2026-11-15, claude 2.1.325). Container Runner: the same flag and session-id source work across container death (P-CON-A, 2026-11-15) — the transcript lives on the host volume `~/.claude/projects/`, so resume needs `~/.claude` mounted read-write, no copy step.
 
-### Grok 1.0.77 — resume path (AC-4)
+### Grok — resume path (AC-4)
 
-Resume mechanism. Flag: `--resume <SESSION_ID_OR_TITLE>` (session id or title; UUID-shaped values always take the id path). Session-id source: the `sessionId` field of the headless `--output-format json` result, or the `end` event under `streaming-json`. Session state persists per working directory under `~/.grok/sessions/`. Companion flags: `-c/--continue` (newest session in cwd), `--fork-session` (resume into a new session id). Probed across process death on 2026-11-15 (evidence under the Grok matrix rows). Checkpoint fallback not required.
+Resume mechanism — the Host adapter calls the ACP transport (SPEC-044 CDT-760). The resume re-spawns the steerable launch `grok agent --always-approve stdio` and its client handshake loads the captured session: `initialize`, `notifications/initialized`, then `session/load` with `{"sessionId": <captured-id>, "cwd": <the child's cwd>, "mcpServers": []}`. Session-id source: the `session/load` response's `result._meta.sessionId` (the response's result carries no top-level `sessionId`); over the start transport, the `session/new` response's `result.sessionId` (probe P-GK-ACP-1). The loaded session idles until its next `session/prompt`, which is the steer route, so a resumed run stays steerable. Session state persists per working directory under `~/.grok/sessions/`, so the load names the session id with the cwd that owns it. Checkpoint fallback not required.
+
+**P-GK-ACP-4 — ACP `session/load` across process death (capability a).** Setup: session `01a262c3-a548-7de1-99c1-c4d039515f9b` in cwd `/tmp/cdt760-probe-MEtb`, created by an ACP session whose process was then killed. CLI `grok 1.0.106 (f5c6f2a85b5a) [stable]`; probe date 2026-12-11; recorded transcript `control-plane/hostadapter/testdata/grok-acp-session-load-frames.jsonl` (the initialize result, one replayed `session/update` frame, the `session/load` response, then the three client frames). Frames sent on stdin:
+
+```
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"terminal":false,"fs":{"readTextFile":false,"writeTextFile":false}}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"01a262c3-a548-7de1-99c1-c4d039515f9b","cwd":"/tmp/cdt760-probe-MEtb","mcpServers":[]}}
+```
+
+Observed: the initialize result advertises the method — `"agentCapabilities":{"loadSession":true, …,"sessionCapabilities":{"list":{},"resume":{},"close":{}}}`. The agent replayed the dead session as `session/update` frames (each `params.sessionId` names it), and the load request answered with a result, not a JSON-RPC error:
+
+```
+{"jsonrpc":"2.0","id":1,"result":{"models":{…},"configOptions":[…],"_meta":{"sessionId":"01a262c3-a548-7de1-99c1-c4d039515f9b",…,"x.ai/sessionDetail":{"sessionId":"01a262c3-a548-7de1-99c1-c4d039515f9b","kind":"build","cwd":"/tmp/cdt760-probe-MEtb","currentModelId":"opus","title":"Reply exactly with the word PONG"},…}}}
+```
+
+Verdict: the ACP load method is present and confirmed. Cell `control-plane/hostadapter/matrix.go` records the same verdict with this probe id and date, and the adapter's Grok resume route reads that record (SPEC-044 CDT-760 AC3).
+
+The host's headless flags stay documented, and are not adapter routes: `--resume <SESSION_ID_OR_TITLE>` (session id or title; UUID-shaped values always take the id path) with the session id from the `sessionId` field of the headless `--output-format json` result (probe P-GK-CTR-2), `-c/--continue` (newest session in cwd), and `--fork-session` (resume into a new session id). The headless `-p` route speaks no ACP stdio, drops `--always-approve`, and has no mid-run injection surface, so it is not steerable: composing it with the ACP handshake halted every Grok takeover `halted:handshake_failed` (the 2026-12-04 incident, SPEC-044 CDT-760).
 
 ### omp 18.7.0 — resume path (AC-4)
 
