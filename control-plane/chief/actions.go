@@ -176,6 +176,12 @@ func (c *Chief) Retry(ctx context.Context, runID string, host hostadapter.Host) 
 		return RetryResult{}, err
 	}
 
+	// The title copy is read before the start (SPEC-045 ### CDT-809 AC1): the
+	// ticket's newest titled attempt is what the new attempt keeps. A ticket
+	// no attempt titled answers the empty string and the route's own precedence
+	// stands, with the fold's backfill as the fallback.
+	title := c.newestAttemptTitle(ctx, st.Ticket, newRunID)
+
 	// The start rides the route's own path — the claim payload, the premise
 	// frame, the caps the old run journaled, and the bounded wait for the
 	// run's first row — so a retry is a start, never a second spawn path.
@@ -186,6 +192,11 @@ func (c *Chief) Retry(ctx context.Context, runID string, host hostadapter.Host) 
 	if err := c.startRun(ctx, RouteRequest{Host: host}, res, st.Ticket, premise, caps); err != nil {
 		return RetryResult{}, err
 	}
+	// The copy is the first title the new run carries (SPEC-045 ### CDT-809 AC1):
+	// it journals under the new run's own key, so the keyed write is the
+	// precedence and a store re-read on this path cannot displace it. This
+	// amends CDT-806 AC1's store-first precedence on the retry path alone.
+	c.journalTicketTitle(ctx, newRunID, title)
 	return RetryResult{RunID: newRunID}, nil
 }
 

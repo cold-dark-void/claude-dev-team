@@ -253,11 +253,20 @@ func TestTheRoutedRunCarriesItsJournaledTitleEndToEnd(t *testing.T) {
 // (SPEC-045 ### CDT-789 AC1).
 func plantTicketH1(t *testing.T, slug, frontmatter, h1 string) string {
 	t.Helper()
+	return plantTicketItem(t, slug, frontmatter, h1, "PENDING")
+}
+
+// plantTicketItem writes one backlog item with the H1 and the **Status** line it
+// carries — the shape the store holds when a ticket's title differs from its
+// slug (SPEC-045 ### CDT-789 AC1) and the tracker-state mirror the fold reads
+// (SPEC-045 ### CDT-806 AC3, ### CDT-809 AC2).
+func plantTicketItem(t *testing.T, slug, frontmatter, h1, status string) string {
+	t.Helper()
 	dir := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "backlog")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf("# %s\n\n**Status**: PENDING\n\n## Goal\n\ndo the work\n", h1)
+	body := fmt.Sprintf("# %s\n\n**Status**: %s\n\n## Goal\n\ndo the work\n", h1, status)
 	if frontmatter != "" {
 		body = "---\n" + frontmatter + "\n---\n\n" + body
 	}

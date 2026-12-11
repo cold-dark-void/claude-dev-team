@@ -224,16 +224,50 @@ func liveWorkResolver(runs []RunStatus, idx []int, rs *RunStatus) string {
 // liveWorkNeeds is the base needs-operator reading (R3, R5): the halt the
 // operator did not choose, and the running run the watchdog reading calls
 // quiet. Every other state is history: completed, failed, and a halt the
-// operator chose all ask nothing.
+// operator chose all ask nothing. The halt reading is widened by
+// SPEC-045 ### CDT-809 AC2: the halt whose ticket's store item reads closed is
+// shipped work, so it joins the R2/R4 Done-side fold and asks nothing.
 func liveWorkNeeds(rs RunStatus) bool {
 	switch rs.status {
 	case journal.StatusHalted:
-		return rs.Halt != nil && rs.Halt.Reason != run.ReasonOperatorHalt
+		return rs.Halt != nil && rs.Halt.Reason != run.ReasonOperatorHalt &&
+			!rs.shippedNow
 	case journal.StatusRunning:
 		return rs.quietNow
 	default:
 		return false
 	}
+}
+
+// closedStoreStatuses is AC2's closed set, the spec's words exactly: a status
+// line that marks COMPLETED, or the FIXED/CLOSED status in the spellings
+// skills/backlog/SKILL.md lists for it. AC2 names this shipped reading and no
+// other; the plugin's own terminal classifier
+// (skills/backlog/terminal-status.sh) is wider — it counts DONE, CLOSED, and a
+// cancelled ticket terminal for pruning — and chiefd does not borrow that
+// meaning: a ticket that was cancelled, not shipped, keeps its halt where the
+// journal put it.
+var closedStoreStatuses = []string{"COMPLETED", "FIXED/CLOSED", "FIXED-CLOSED",
+	"FIXED CLOSED"}
+
+// storeItemClosed reads one **Status** line as shipped work (SPEC-045
+// ### CDT-809 AC2): the line opens with its status word and the plugin appends
+// its closing note to the same line ("COMPLETED (v2.1.24)"), so the match
+// reads the word and what follows it. An empty line — no item, an item with no
+// status line, a store the process cannot read — answers false: the halt stays
+// where the journal puts it.
+func storeItemClosed(status string) bool {
+	line := strings.ToUpper(strings.TrimSpace(status))
+	if line == "" {
+		return false
+	}
+	for _, closed := range closedStoreStatuses {
+		if line == closed || strings.HasPrefix(line, closed+" ") ||
+			strings.HasPrefix(line, closed+"(") {
+			return true
+		}
+	}
+	return false
 }
 
 // journalOlderThan reports whether one journal timestamp falls before now by

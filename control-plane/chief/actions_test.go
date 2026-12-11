@@ -733,3 +733,136 @@ func TestResumeRidesTheUnchangedResumeSeam(t *testing.T) {
 			st.WallclockCapS, st.IterationCapS)
 	}
 }
+
+// seedAttemptRun leaves one attempt of one ticket: the claim names the ticket it
+// belongs to, the start record names the host command, and title journals the
+// ticket.title pair while the run is running — a terminal state admits no side
+// effect, so a titled attempt is written before it closes. terminal moves the
+// run out to halted, failed, or completed; empty leaves it running
+// (SPEC-045 ### CDT-809 AC1).
+func seedAttemptRun(t *testing.T, eng *journal.Engine, runID, ticket, title,
+	terminal string) {
+	t.Helper()
+	ctx := context.Background()
+	m := run.New(eng, runID)
+	token, err := m.Claim(ctx, takeoverOwner, ticket, "orchestrate", takeoverModel)
+	if err != nil {
+		t.Fatalf("claim %s: %v", runID, err)
+	}
+	if err := m.Start(ctx, takeoverOwner, token, takeoverModel); err != nil {
+		t.Fatalf("start %s: %v", runID, err)
+	}
+	seedStartIntent(t, eng, runID, "grok")
+	if title != "" {
+		appendTicketTitlePair(t, eng, runID, title, true)
+	}
+	switch terminal {
+	case "halted":
+		if err := m.Halt(ctx, takeoverOwner, token, run.ReasonStalled, "watchdog"); err != nil {
+			t.Fatalf("halt %s: %v", runID, err)
+		}
+	case "failed":
+		if err := m.Fail(ctx, takeoverOwner, token, "the run failed"); err != nil {
+			t.Fatalf("fail %s: %v", runID, err)
+		}
+	case "completed":
+		if err := m.Complete(ctx, takeoverOwner, token,
+			map[string]string{"sha": "deadbeef"}, nil); err != nil {
+			t.Fatalf("complete %s: %v", runID, err)
+		}
+	case "":
+	default:
+		t.Fatalf("seed %s: unknown terminal %q", runID, terminal)
+	}
+}
+
+// AC1 (SPEC-045 ### CDT-809): a retried run keeps its ticket title. The copy
+// journals under the new attempt's own key, and it is the first title that run
+// carries — the store's H1 for the ticket does not displace it on the retry
+// path (the CDT-806 AC1 precedence, amended there only).
+func TestTheRetryCopiesTheTicketTitleToTheNewAttempt(t *testing.T) {
+	eng := newEngine(t)
+	ag := &actionsAgent{}
+	c := newActionsChief(t, eng, ag)
+	seedAttemptRun(t, eng, "CDT-717", "CDT-717", "Chief deep links", "halted")
+	plantTicketH1(t, "CDT-717", "", "The store H1 the retry path does not take")
+
+	res, err := c.Retry(context.Background(), "CDT-717", "")
+	if err != nil {
+		t.Fatalf("retry CDT-717: %v", err)
+	}
+	if res.RunID != "CDT-717-r2" {
+		t.Fatalf("retry run id = %q, want CDT-717-r2", res.RunID)
+	}
+	rows := titleRows(t, eng, "CDT-717-r2")
+	if len(rows) != 1 {
+		t.Fatalf("ticket.title rows on the new attempt = %d, want the retry's one copy",
+			len(rows))
+	}
+	if want := "ticket.title:CDT-717-r2"; rows[0].IdempotencyKey != want {
+		t.Errorf("the copy's key = %q, want %q", rows[0].IdempotencyKey, want)
+	}
+	if !strings.Contains(string(rows[0].Payload), "Chief deep links") {
+		t.Errorf("the new attempt's row names no copied title: %s", rows[0].Payload)
+	}
+	if strings.Contains(string(rows[0].Payload), "The store H1") {
+		t.Errorf("the retry journaled the store H1, not the copy: %s", rows[0].Payload)
+	}
+	// The served rows read the copy, so the title chain (CDT-789 AC1) carries
+	// it to every surface with no store re-read in front of it.
+	if board, detail := servedTitle(t, c, "CDT-717-r2"); board != "Chief deep links" ||
+		detail != "Chief deep links" {
+		t.Errorf("the served title = board %q detail %q, want the copy", board, detail)
+	}
+}
+
+// AC1 (SPEC-045 ### CDT-809): the copy comes from the ticket's newest titled
+// attempt. An attempt the journal leaves untitled is not the source, and an
+// older titled attempt is outranked by a newer titled one.
+func TestTheRetryCopiesTheNewestTitledAttempt(t *testing.T) {
+	eng := newEngine(t)
+	ag := &actionsAgent{}
+	c := newActionsChief(t, eng, ag)
+	seedAttemptRun(t, eng, "CDT-719", "CDT-719", "The first attempt's title", "halted")
+	seedAttemptRun(t, eng, "CDT-719-r2", "CDT-719", "The newest titled attempt", "halted")
+	seedAttemptRun(t, eng, "CDT-719-r3", "CDT-719", "", "halted")
+
+	res, err := c.Retry(context.Background(), "CDT-719-r3", "")
+	if err != nil {
+		t.Fatalf("retry CDT-719-r3: %v", err)
+	}
+	if res.RunID != "CDT-719-r4" {
+		t.Fatalf("retry run id = %q, want CDT-719-r4", res.RunID)
+	}
+	rows := titleRows(t, eng, "CDT-719-r4")
+	if len(rows) != 1 {
+		t.Fatalf("ticket.title rows on the new attempt = %d, want the retry's one copy",
+			len(rows))
+	}
+	if !strings.Contains(string(rows[0].Payload), "The newest titled attempt") {
+		t.Errorf("the copy = %s, want the ticket's newest titled attempt", rows[0].Payload)
+	}
+}
+
+// AC1 (SPEC-045 ### CDT-809): a retry of a ticket no attempt has titled copies
+// nothing — the new run journals no title row, and the fold's store read stays
+// the fallback that names it.
+func TestTheRetryOfAnUntitledTicketCopiesNothing(t *testing.T) {
+	eng := newEngine(t)
+	ag := &actionsAgent{}
+	c := newActionsChief(t, eng, ag)
+	seedAttemptRun(t, eng, "CDT-721", "CDT-721", "", "halted")
+	plantTicketH1(t, "CDT-721", "", "The store H1 is the fallback")
+
+	res, err := c.Retry(context.Background(), "CDT-721", "")
+	if err != nil {
+		t.Fatalf("retry CDT-721: %v", err)
+	}
+	if rows := titleRows(t, eng, res.RunID); len(rows) != 0 {
+		t.Errorf("the new attempt carries %d ticket.title rows, want none: the ticket has no titled attempt",
+			len(rows))
+	}
+	if board, _ := servedTitle(t, c, res.RunID); board != "The store H1 is the fallback" {
+		t.Errorf("the served title = %q, want the store read's fallback", board)
+	}
+}

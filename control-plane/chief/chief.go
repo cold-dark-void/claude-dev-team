@@ -792,6 +792,11 @@ type ticketItem struct {
 	// no item for the id, or the item carries no H1: the run then reads the
 	// ticket key alone.
 	Title string
+	// Status is the item's **Status** line — the tracker-state mirror the
+	// plugin's own verbs write, and the shipped reading the live-work fold
+	// reads (SPEC-045 ### CDT-806 AC3, ### CDT-809 AC2). Empty when the store
+	// names no item, or the item carries no status line.
+	Status string
 }
 
 // ticketItem resolves one ticket-route id against the local store in the
@@ -808,7 +813,8 @@ func (c *Chief) ticketItem(id string) (ticketItem, error) {
 	dir := filepath.Join(root, ".claude", "backlog")
 	raw, err := os.ReadFile(filepath.Join(dir, id+".md"))
 	if err == nil {
-		return ticketItem{Kind: frontmatterKind(raw), Title: itemH1(raw)}, nil
+		return ticketItem{Kind: frontmatterKind(raw), Title: itemH1(raw),
+			Status: itemStatus(raw)}, nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		// Only a missing item is a passthrough; a store the process cannot
@@ -837,6 +843,20 @@ func itemH1(raw []byte) string {
 	}
 	for _, line := range lines {
 		text, found := strings.CutPrefix(strings.TrimRight(line, "\r"), "# ")
+		if found {
+			return strings.TrimSpace(text)
+		}
+	}
+	return ""
+}
+
+// itemStatus returns a store item's **Status** line — the tracker-state mirror
+// the plugin's own verbs write (SPEC-045 ### CDT-806 AC3) — as the words it
+// carries, with the closing note the plugin appends kept on the line. A file
+// with no status line answers the empty string, and the fold reads nothing.
+func itemStatus(raw []byte) string {
+	for _, line := range strings.Split(string(raw), "\n") {
+		text, found := strings.CutPrefix(strings.TrimRight(line, "\r"), "**Status**:")
 		if found {
 			return strings.TrimSpace(text)
 		}
@@ -876,7 +896,8 @@ func linearIDItem(dir, id string) (ticketItem, error) {
 			if err != nil {
 				return ticketItem{Kind: frontmatterValue(lines, "kind")}, nil
 			}
-			return ticketItem{Kind: frontmatterValue(lines, "kind"), Title: itemH1(raw)}, nil
+			return ticketItem{Kind: frontmatterValue(lines, "kind"), Title: itemH1(raw),
+				Status: itemStatus(raw)}, nil
 		}
 	}
 	return ticketItem{}, nil
@@ -1251,68 +1272,122 @@ func (c *Chief) journalTicketTitle(ctx context.Context, runID, title string) {
 }
 
 // backfillTitle is the fold's reading for a run the journal leaves untitled
-// (SPEC-045 ### CDT-789 AC1): the store's H1 for the run's ticket, and the one
-// ticket.title row that records it. The append is keyed, so a serve that finds
-// the row already there writes nothing and the first title recorded stands —
-// the journal stays append-only and no row is rewritten (ADR 0001). A run the
-// journal will not take a row for (a terminal state admits no side effect) is
-// served with the store's title all the same: the fold names the work, it does
-// not invent it.
+// (SPEC-045 ### CDT-789 AC1, widened by CDT-809 AC1): the title its ticket's
+// newest titled attempt carries, and — when the ticket names no titled
+// attempt — the store's H1 (the CDT-806 AC3 read stays the fallback). The
+// append is keyed, so a serve that finds the row already there writes nothing
+// and the first title recorded stands — the journal stays append-only and no
+// row is rewritten (ADR 0001). A run the journal will not take a row for (a
+// terminal state admits no side effect) is served with that title all the
+// same: the fold names the work, it does not invent it.
 func (c *Chief) backfillTitle(ctx context.Context, runID, ticket string) string {
-	title := c.storeTitle(ticket)
+	title := c.newestAttemptTitle(ctx, ticket, runID)
+	if title == "" {
+		title = c.storeTitle(ticket)
+	}
 	if title == "" {
 		return ""
 	}
-	// The refusal is not the reader's business: the served row names the
-	// store's title either way, and a journal that will not take the row
-	// keeps the rows it has.
+	// The refusal is not the reader's business: the served row names the title
+	// either way, and a journal that will not take the row keeps its rows.
 	_ = c.appendTicketTitle(ctx, runID, title)
 	return title
 }
 
-// titleMemo is the store-reading memo: the record root and store mtime it was
-// read under, and the titles resolved since.
-type titleMemo struct {
-	root   string
-	stamp  time.Time
-	titles map[string]string
-}
-
-// storeTitle resolves one ticket key against the local store through the same
-// M8 lookup the ticket route performs. The fold reads it on every serve and
-// the store is the plugin's, so the answer is memoized per record root and
-// dropped when the store directory's mtime moves — the one cheap signal that
-// the plugin wrote an item since the last read. An id the store names nothing
-// for answers the empty string and the row reads the key alone, never a guess.
-func (c *Chief) storeTitle(ticket string) string {
-	root, err := c.mroot()
+// newestAttemptTitle is the ticket's newest attempt that carries a journaled
+// title (SPEC-045 ### CDT-809 AC1): the copy a retry hands its new attempt and
+// the source an untitled attempt backfills from. Attempts rank by the number
+// the run id names (M2), so the newest titled attempt answers whatever an
+// older untitled one carries; an attempt whose rows name no title is skipped,
+// and a scan that reads nothing answers the empty string — the store read
+// stays the fallback. runID names the attempt to leave out: a retry's new run
+// is not its own source.
+func (c *Chief) newestAttemptTitle(ctx context.Context, ticket, runID string) string {
+	if ticket == "" {
+		return ""
+	}
+	ids, err := c.runIDs(ctx)
 	if err != nil {
 		return ""
+	}
+	best, title := 0, ""
+	for _, id := range ids {
+		at, ok := attemptOf(ticket, id)
+		if !ok || id == runID || at <= best {
+			continue
+		}
+		events, err := c.eng.Events(ctx, id)
+		if err != nil {
+			continue
+		}
+		if _, _, t := detailFold(events); t != "" {
+			best, title = at, t
+		}
+	}
+	return title
+}
+
+// storeRecord is one ticket's memoized store reading: the H1 the fold serves
+// as a title and the **Status** line the live-work fold reads (SPEC-045
+// ### CDT-809 AC2). A ticket the store names nothing for is the zero record.
+type storeRecord struct {
+	title  string
+	status string
+}
+
+// titleMemo is the store-reading memo: the record root and store mtime it was
+// read under, and the ticket readings resolved since.
+type titleMemo struct {
+	root  string
+	stamp time.Time
+	items map[string]storeRecord
+}
+
+// storeRecordFor resolves one ticket key against the local store through the
+// same M8 lookup the ticket route performs. The fold reads it on every serve
+// and the store is the plugin's, so the answer is memoized per record root and
+// dropped when the store directory's mtime moves — the one cheap signal that
+// the plugin wrote an item since the last read. An id the store names nothing
+// for answers the zero record: the row reads the key alone and the halt stays
+// where the journal puts it, never a guess.
+func (c *Chief) storeRecordFor(ticket string) storeRecord {
+	root, err := c.mroot()
+	if err != nil {
+		return storeRecord{}
 	}
 	stamp := storeStampTime(filepath.Join(root, ".claude", "backlog"))
 
 	c.mu.Lock()
 	memo := c.titleMemo
 	if memo == nil || memo.root != root || !memo.stamp.Equal(stamp) {
-		memo = &titleMemo{root: root, stamp: stamp, titles: map[string]string{}}
+		memo = &titleMemo{root: root, stamp: stamp, items: map[string]storeRecord{}}
 		c.titleMemo = memo
 	}
-	c.mu.Unlock()
-
-	c.mu.Lock()
-	title, seen := memo.titles[ticket]
+	rec, seen := memo.items[ticket]
 	c.mu.Unlock()
 	if seen {
-		return title
+		return rec
 	}
-	title = ""
 	if item, err := c.ticketItem(ticket); err == nil {
-		title = item.Title
+		rec = storeRecord{title: item.Title, status: item.Status}
 	}
 	c.mu.Lock()
-	memo.titles[ticket] = title
+	memo.items[ticket] = rec
 	c.mu.Unlock()
-	return title
+	return rec
+}
+
+// storeTitle resolves one ticket key's store H1 through the memoized store
+// read. An id the store names nothing for answers the empty string and the row
+// reads the key alone, never a guess.
+func (c *Chief) storeTitle(ticket string) string {
+	return c.storeRecordFor(ticket).title
+}
+
+// storeStatus resolves one ticket key's store **Status** line through the same
+// memoized store read (SPEC-045 ### CDT-809 AC2). Empty names no line.
+func (c *Chief) storeStatus(ticket string) string {
+	return c.storeRecordFor(ticket).status
 }
 
 // storeStampTime is the backlog directory's modification time — the plugin
@@ -1521,6 +1596,11 @@ type RunStatus struct {
 	completedSeq int64
 	newestTS     string
 	quietNow     bool
+	// shippedNow is the store reading R2's fold rides for a ticket that
+	// shipped without the journal seeing it (SPEC-045 ### CDT-809 AC2): the
+	// halt whose ticket's store item reads closed. The page reads the served
+	// needs_operator reading it folds, so it carries no field of its own.
+	shippedNow bool
 }
 
 // HaltReport is one named halt: its reason and its remaining retry budget
@@ -1682,6 +1762,13 @@ func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot) (R
 	rs.status, rs.newestTS = st.Status, st.LastTS
 	rs.haltSeq, rs.completedSeq = liveWorkSeqs(events, st)
 	rs.quietNow = quietReading(st, c.now())
+	// The shipped reading (SPEC-045 ### CDT-809 AC2): the halt whose ticket's
+	// store item reads closed is Done-side history at serve time. The read is
+	// the fold's own memoized store lookup — chiefd gains no Linear dependency
+	// and makes no network read (the narrow-interface boundary), and a halt
+	// the store says nothing about keeps the reading the journal gives it.
+	rs.shippedNow = st.Status == journal.StatusHalted && st.Ticket != "" &&
+		storeItemClosed(c.storeStatus(st.Ticket))
 	// The board row carries the host and the title (CDT-763-C4): the same
 	// fold the detail page reads (detail.detailFold) — the newest start
 	// record's command names the host, the ticket.title rows name the

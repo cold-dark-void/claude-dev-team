@@ -1094,18 +1094,29 @@
       // their width and their start, never their reach past the fold.
       let worstRight = 0;
       let firstTop = null;
-      let count = 0;
+      const shown = [];
       document.querySelectorAll(".kanban-column").forEach((col) => {
         const r = visible(col);
         if (!r) return;
-        count += 1;
+        shown.push(col.dataset.state);
         worstRight = Math.max(worstRight, r.right);
         if (firstTop === null) firstTop = r.top;
       });
+      // CDT-809 AC4: the pressed tab decides the column set. Active is live
+      // work only (CDT-788 R5) and ships no Done column; All keeps it. The lane
+      // stages the page's default tab, so the count re-pins to that tab's law.
+      const pressed = Array.from(document.querySelectorAll(".kanban-tab"))
+        .filter((b) => b.getAttribute("aria-pressed") === "true");
+      const tab = pressed.length === 1 ? pressed[0].dataset.tab : "none";
+      const wantDone = tab !== "active";
+      const hasDone = shown.includes("completed");
       row(screen, state, "kanban-columns-shrink",
-        "4 columns, right <= " + innerW,
-        count + " cols, right=" + worstRight.toFixed(2),
-        count === 4 && worstRight <= innerW + 0.5);
+        (wantDone ? "4 columns, Done present, right <= "
+          : "3 columns, no Done column, right <= ") + innerW,
+        tab + ": " + shown.length + " cols (" + shown.join(",") +
+          "), right=" + worstRight.toFixed(2),
+        shown.length === (wantDone ? 4 : 3) && hasDone === wantDone &&
+          worstRight <= innerW + 0.5);
       row(screen, state, "kanban-columns-start-inside",
         "the first column starts inside the viewport",
         firstTop === null ? "absent" : firstTop.toFixed(2),

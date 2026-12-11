@@ -1166,9 +1166,11 @@ function mobileTopRun(rows) {
 // box"). The class follows the verb, never the slot (ruling N4 folded): the
 // resume word wears the fill the artboard's card foot draws (phone.html:14,
 // today.html:13), every other verb is bordered like the desktop pane's, and the
-// destructive verb keeps the ghost (ruling L2). A verb the map names nowhere is
-// a plain bordered verb.
-const MOBILE_ACT_CLASS = { resume: "b p", stop: "b g" };
+// destructive verb keeps the ghost (ruling L2). Answer wears the fill too
+// (SPEC-045 ### CDT-809 AC3): a gate halt's card answers, so the phone's primary
+// is the Answer word, never the bordered Retry it shipped. A verb the map names
+// nowhere is a plain bordered verb.
+const MOBILE_ACT_CLASS = { resume: "b p", answer: "b p", stop: "b g" };
 
 // The bottom bar's words. CDT-763-F6 (driver item P5): the phone's bar is the
 // artboard's .go, whose words name the ticket (phone.html:26). The desktop
@@ -1182,9 +1184,10 @@ const SUMMARY_RUN_VERB = "Run ticket";
 // system (phone.html's card foot is ".b p" over ".b"); the class comes from the
 // verb, so a hero whose gate admits only Stop ships a ghost, never a fill. For
 // a stalled run the pair is Resume (filled) over Retry (bordered); a run the
-// operator stopped carries one bordered Retry.
+// operator stopped carries one bordered Retry; a gate halt leads with Answer
+// (SPEC-045 ### CDT-809 AC3).
 function mobileTopActions(r) {
-  const ordered = gateOrder(allowedActionsFor(r));
+  const ordered = surfaceVerbs(r);
   return ordered.slice(0, MOBILE_TOP_ACTIONS).map((a) => {
     const c = CHOICES.find((x) => x.verb === a.verb);
     const btn = el("button", "mobile-top-act " + (MOBILE_ACT_CLASS[a.verb] || "b"),
@@ -1262,7 +1265,24 @@ const DECISION_OUTPUT_LINES = 12;
 // the script: no run waits on a decision (CDT-698-C2 AC2).
 const DECISION_EMPTY = "Nothing needs you. No run waits on a decision.";
 
+// ANSWER is the gate halt's pane verb (SPEC-045 ### CDT-809 AC3): the note the
+// pane's note box carries, posted through the run's corrections verb — the
+// correction the takeover itself rides, the recovery path a workflow_halt
+// budget of 0 leaves open (SPEC-044 CDT-731 AC7). It is the pane's own verb,
+// never a gate verb: the ACTIONS table stays the one verdict of what the run
+// may post.
+const ANSWER = "answer";
+
+// ANSWER_NOTE_MISSING words the pane when Answer is pressed with an empty note
+// box: the note IS the answer, so there is nothing to post.
+const ANSWER_NOTE_MISSING = "Write the answer in the note box first.";
+
 const CHOICES = [
+  // Answer leads the table (SPEC-045 ### CDT-809 AC3): gateOrder ranks the
+  // cards by this index, so a gate halt reads Answer, Retry, Stop, and the
+  // destructive verb stays last (ruling L9/T13 unchanged).
+  { verb: ANSWER, label: "Answer",
+    effect: "Send the note as the gate's answer. The session resumes on it." },
   { verb: "resume", label: "Resume",
     effect: "Take over the same session and continue from its last step." },
   { verb: "retry", label: "Retry",
@@ -1271,16 +1291,40 @@ const CHOICES = [
     effect: "Halt the run as stopped by you. Nothing is resumed later." },
 ];
 
+// isGateHalt is the run parked on a workflow halt card: the pane's Answer
+// recommendation, and the only halt whose note is the gate's answer
+// (SPEC-045 ### CDT-809 AC3). A stall and every other named halt keep the
+// shipped Resume-first reading.
+function isGateHalt(r) {
+  return isHaltKey(runStateKey(r)) && !!r.halt && r.halt.reason === WORKFLOW_HALT;
+}
+
+// choiceAllowed is the pane's one card-eligibility reader: Answer is the gate
+// halt's card, every other verb is the gate table's own verdict. The pane
+// widens nothing — Answer posts the corrections verb, not a gate verb.
+function choiceAllowed(r, verb) {
+  if (verb === ANSWER) return isGateHalt(r);
+  return allowedActionsFor(r).some((a) => a.verb === verb);
+}
+
+// decisionChoices is the card set one run's pane draws: the gate halt gains
+// Answer, every other run keeps the shipped three cards (SPEC-045 ### CDT-809
+// AC3).
+function decisionChoices(r) {
+  return isGateHalt(r) ? CHOICES : CHOICES.filter((c) => c.verb !== ANSWER);
+}
+
 // workflowHaltQuestion words the parked run's headline question from the
 // card: the gate the operator must answer and the rationale the session
 // waits on. An approval-wait card carries its remainder as the answer that
-// is being waited for (CDT-731 AC4/D7).
+// is being waited for (CDT-731 AC4/D7). The question names Answer first: it is
+// the pane's recommended verb (SPEC-045 ### CDT-809 AC3).
 function workflowHaltQuestion(card) {
   if (card.rationale.startsWith(APPROVAL_WAIT_PREFIX)) {
     const answer = card.rationale.slice(APPROVAL_WAIT_PREFIX.length);
-    return `The ${card.gate} gate is waiting for your answer: ${answer} — resume it, retry it, or stop it?`;
+    return `The ${card.gate} gate is waiting for your answer: ${answer} — answer it, retry it, or stop it?`;
   }
-  return `The ${card.gate} gate asks: ${card.rationale} — resume it, retry it, or stop it?`;
+  return `The ${card.gate} gate asks: ${card.rationale} — answer it, retry it, or stop it?`;
 }
 
 // decisionQuestion words the headline in plain language, per state.
@@ -1318,13 +1362,38 @@ function gateOrder(allowed) {
 
 // recommendedVerb is the recommendation's one reading (CDT-763-F2 ruling
 // T5.5, driver item R3): the first ALLOWED verb in the CHOICES priority —
-// resume, then retry, then stop — never the ACTIONS array's order. A stall
-// recommends Resume, a parked halt recommends Retry (K9's own parenthetical,
-// amended driver-cited); the gate's verdicts are untouched, only the order
-// the cards read them in.
+// answer, resume, retry, stop — never the ACTIONS array's order. A gate halt
+// recommends Answer (SPEC-045 ### CDT-809 AC3): the parked halt's budget is 0
+// (CDT-731 AC7), so Resume refuses there by contract and Retry drops the parked
+// work, leaving the correction the takeover itself rides. A stall recommends
+// Resume, a parked halt recommended Retry before that amendment; the gate's
+// verdicts are untouched, only the order the cards read them in.
 function recommendedVerb(r) {
+  if (isGateHalt(r)) return ANSWER;
   const first = gateOrder(allowedActionsFor(r))[0];
   return first ? first.verb : "";
+}
+
+// surfaceVerbs is the verb row every surface draws for one run: the gate's own
+// admitted verbs in the page's one order (gateOrder), with the pane's Answer
+// card leading a gate halt (SPEC-045 ### CDT-809 AC3, the driver's render
+// review: "Answer as the primary action on every surface that offers one"). The
+// Today card, the runs det pane, the Console's acts row, the chat halt card, and
+// both phone rows read it, so a gate halt never ships a Retry primary on one
+// screen and an Answer primary on another. The gate table stays the only verdict
+// of what a run may post: Answer rides the pane's note box and the C9
+// corrections verb, so it joins this reading and never the ACTIONS table.
+function surfaceVerbs(r) {
+  const allowed = gateOrder(allowedActionsFor(r));
+  return isGateHalt(r) ? [{ verb: ANSWER }, ...allowed] : allowed;
+}
+
+// isFillVerb is the fill law's one reader (ruling L2/T18, widened by SPEC-045
+// ### CDT-809 AC3): the constructive verbs wear the artboard's neutral fill —
+// Resume, and Answer, the gate halt's card — so the primary is never a bordered
+// card and every surface paints the same word as the fill.
+function isFillVerb(verb) {
+  return verb === "resume" || verb === ANSWER;
 }
 
 // choiceTag names each card's tag: the recommended marker on the first
@@ -1346,7 +1415,7 @@ function choiceTag(r, c, allowed, recommended) {
 }
 
 function choiceCard(r, c) {
-  const allowed = allowedActionsFor(r).some((a) => a.verb === c.verb);
+  const allowed = choiceAllowed(r, c.verb);
   // T5.5 (CDT-763-F2): the recommended card is the CHOICES priority's first
   // allowed verb, not the ACTIONS array's first.
   const recommended = allowed && recommendedVerb(r) === c.verb;
@@ -1374,7 +1443,7 @@ function choiceCard(r, c) {
 // otherwise (CDT-763-F3 ruling T5). A pick does not outlive its run.
 function decisionChosenVerb(r) {
   if (decisionChoiceRun === r.run_id
-    && allowedActionsFor(r).some((a) => a.verb === decisionChoice)) {
+    && choiceAllowed(r, decisionChoice)) {
     return decisionChoice;
   }
   return recommendedVerb(r);
@@ -1516,7 +1585,7 @@ function renderDecision(rows) {
     [runKey(r), hostWord(r.host, "title"), `stint ${r.stint || r.attempt || 1}`]);
   $("decision-question").textContent = decisionQuestion(r);
   $("decision-choices").replaceChildren(
-    ...CHOICES.map((c) => choiceCard(r, c)));
+    ...decisionChoices(r).map((c) => choiceCard(r, c)));
   renderDecisionActs(r);
   $("decision-why-body").textContent = decisionWhy(r);
   $("decision-steer-form").hidden = false;
@@ -1552,6 +1621,21 @@ async function refreshDecisionOutput() {
       $("decision-output").textContent = `the output tail is unreadable: ${err.message}`;
     }
   }
+}
+
+// openAnswerPane opens the page's one Answer flow (SPEC-045 ### CDT-809 AC3, the
+// driver's render review): the needs view, the run picked in the pane, and its
+// note box focused. Every surface's Answer verb lands here — the Today card, the
+// runs det pane, the Console, the chat card, the phone rows, and the palette —
+// so the note field that posts the correction through
+// POST /v1/runs/{run}/corrections is one flow on every screen, never a second
+// one per surface.
+function openAnswerPane(runID) {
+  selectedDecision = runID;
+  gotoView("triage");
+  renderDecision(runs);
+  refreshDecisionOutput();
+  $("decision-steer-text").focus();
 }
 
 function showDecisionRefusal(message) {
@@ -1726,14 +1810,16 @@ function summaryWhy(r) {
   return decisionWhy(r);
 }
 
-// summaryPrimary is a card's one action: the first constructive verb the gate
-// table allows for this run in the G6 order, wearing the decision card's own
-// label (CDT-763-F4 ruling L9, driver item TODAY). The gate table's own order
-// led with Stop, so a stalled card whose resume route was refused took a Stop
-// ghost as its one verb and the card lost its Resume; the slot is constructive,
-// so a card never leads with the destructive verb.
+// summaryPrimary is a card's one action: the first constructive verb the run's
+// surface row offers, wearing the decision card's own label (CDT-763-F4 ruling
+// L9, driver item TODAY). The gate table's own order led with Stop, so a stalled
+// card whose resume route was refused took a Stop ghost as its one verb and the
+// card lost its Resume; the slot is constructive, so a card never leads with the
+// destructive verb. A gate halt takes the pane's Answer card (SPEC-045
+// ### CDT-809 AC3): the Today card answers a gate decision, it does not offer a
+// Retry the parked budget refuses.
 function summaryPrimary(r) {
-  const first = gateOrder(allowedActionsFor(r)).find((a) => a.verb !== "stop");
+  const first = surfaceVerbs(r).find((a) => a.verb !== "stop");
   if (!first) return null;
   return CHOICES.find((c) => c.verb === first.verb) || null;
 }
@@ -1890,14 +1976,14 @@ function mobileRunCard(r) {
 }
 
 // mobileRunActions is the selected needs row's verb row (CDT-763-F6, driver
-// item P4, phone.html:16): the run's own gate verbs in the page's one G6 order
-// (gateOrder), the runs pane's word for the destructive verb
+// item P4, phone.html:16): the run's own surface verbs in the page's one G6
+// order (surfaceVerbs), the runs pane's word for the destructive verb
 // (BOARD_ACT_LABELS), and the phone's verb look (MOBILE_ACT_CLASS): the resume
 // word fills, every other verb borders, the stop verb ghosts.
 function mobileRunActions(r) {
   const acts = el("div", "mobile-run-actions");
   acts.dataset.run = r.run_id;
-  for (const a of gateOrder(allowedActionsFor(r))) {
+  for (const a of surfaceVerbs(r)) {
     const c = CHOICES.find((x) => x.verb === a.verb);
     const btn = el("button", `summary-act ${MOBILE_ACT_CLASS[a.verb] || "b"}`,
       BOARD_ACT_LABELS[a.verb] || (c ? c.label : a.verb));
@@ -2465,17 +2551,18 @@ async function loadBoardDrawerLog(runID) {
 // run'"); the Console, the Board, and the decision cards keep "Stop".
 const BOARD_ACT_LABELS = { stop: "Stop run" };
 
-// boardDrawerActions lists the picked run's verbs: the same gate the run page
-// reads — allowedActionsFor over the shipped ACTIONS table, with the host's
-// resume route honored — worn in the page's one verb order (gateOrder, ruling
-// T13, which retires the pane's private BOARD_ACT_ORDER) and the artboard's
-// render classes (T18: the primary is the neutral dark button, the secondary
-// bordered, the destructive a ghost with no red fill). The pane adds no gate
-// and invents no verb. CDT-763-F3 (ruling T6, driver item RUNS): the row wears
-// the artboard's own stop word, and the composer's send verb retires with it.
+// boardDrawerActions lists the picked run's verbs: the run's own surface row —
+// the gate's admitted verbs (allowedActionsFor over the shipped ACTIONS table,
+// with the host's resume route honored) in the page's one verb order, led by the
+// pane's Answer card on a gate halt (SPEC-045 ### CDT-809 AC3) — and the
+// artboard's render classes (T18: the primary is the neutral dark button, the
+// secondary bordered, the destructive a ghost with no red fill). The pane adds no
+// gate and invents no verb. CDT-763-F3 (ruling T6, driver item RUNS): the row
+// wears the artboard's own stop word, and the composer's send verb retires with
+// it.
 function boardDrawerActions(r) {
   const host = $("board-drawer-actions");
-  const allowed = gateOrder(allowedActionsFor(r));
+  const allowed = surfaceVerbs(r);
   if (!allowed.length) {
     host.appendChild(el("p", "board-drawer-none", BOARD_DRAWER_NONE));
   }
@@ -2486,7 +2573,7 @@ function boardDrawerActions(r) {
     btn.type = "button";
     btn.dataset.verb = a.verb;
     btn.dataset.run = r.run_id;
-    if (a.verb === "resume") btn.classList.add("p");
+    if (isFillVerb(a.verb)) btn.classList.add("p");
     if (a.verb === "stop") btn.classList.add("g");
     host.appendChild(btn);
   }
@@ -2543,6 +2630,18 @@ const KANBAN_FOLD = {
 };
 const KANBAN_FOLD_FALLBACK = "halted";
 
+// KANBAN_GROUPS maps the shared group a run rides (RUNS_GROUPS' four bands, the
+// CDT-788 R5 membership the runs list's bands and CDT-790 AC1's one sort both
+// read) onto the artboard's column. SPEC-045 ### CDT-809 (the driver's render
+// review) puts the board on that one rule: the run Today and the rail count under
+// Needs you — the stalled run included, where the state fold above gave its
+// state the Running column — rides Needs you on the board too, and the terminal
+// history rides Done. A state the shared bands never claim falls through to the
+// fold, so a state the journal invents keeps its run on the board.
+const KANBAN_GROUPS = {
+  "needs-you": "halted", running: "running", queued: "new", done: "completed",
+};
+
 // KANBAN_TOGGLES names the states a viewer can open into a column of their own;
 // KANBAN_TOGGLE_KEY is where that set is saved, per viewer, off by default.
 const KANBAN_TOGGLES = ["claimed", "waiting", "stalled", "failed", "stopped"];
@@ -2583,16 +2682,19 @@ function kanbanFoldOf(key) {
 }
 
 // kanbanColumnFor is the column one run rides: its own state when the viewer
-// opened it, the state's default column otherwise. Every run answers exactly
+// opened it, the column of the shared group it rides otherwise, and the state's
+// default column for a group the bands never claim. Every run answers exactly
 // one column, so no run disappears when a state folds.
 function kanbanColumnFor(r, toggles) {
   const key = runStateKey(r);
   if (toggles.includes(key)) return key;
-  // CDT-788 AC4: a halt that asks nothing — the one you stopped, the one the
-  // ticket's shipped attempt resolved, the one that archived — is Done-side
-  // history, so it rides the Done column. The needs-you column takes the halts
-  // the served reading says still need you.
-  if (isHaltKey(key) && r.needs_operator !== true) return "completed";
+  // CDT-788 AC4 and SPEC-045 ### CDT-809: one membership rule for every screen.
+  // The bands read the served needs_operator reading, so a halt that asks
+  // nothing — the one you stopped, the one the ticket's shipped attempt
+  // resolved, the one that archived — is Done-side history, and the stalled run
+  // the rail counts under Needs you rides Needs you here, not Running.
+  const col = KANBAN_GROUPS[runGroupKey(r)];
+  if (col) return col;
   return kanbanFoldOf(key);
 }
 
@@ -2640,6 +2742,16 @@ function kanbanColumns(rows, toggles) {
     if (!keys.includes(key)) keys.push(key);
   }
   return keys;
+}
+
+// kanbanVisibleColumns is the column set one tab draws (SPEC-045 ### CDT-809
+// AC4): Active is live work only (CDT-788 R5), so it hides the Done column —
+// the board on Active prints no "No run has finished" while Today lists
+// finished runs. All keeps the column and every finished card on it. The other
+// columns and their fold rules are untouched.
+function kanbanVisibleColumns(rows, toggles, tabKey) {
+  const keys = kanbanColumns(rows, toggles);
+  return tabKey === "active" ? keys.filter((key) => key !== "completed") : keys;
 }
 
 // kanbanColumnRows is one column's card set: the board's row set in the page's
@@ -2870,11 +2982,11 @@ function renderKanban(rows) {
   renderKanbanFilters(rows);
   // The head's tab and filters narrow the columns' input; the column set
   // stays the shipped one, so a filter that empties a column leaves its note
-  // (AC3).
+  // (AC3). Active hides the Done column outright (CDT-809 AC4).
   const tab = KANBAN_TABS.find(([key]) => key === kanbanTab) || KANBAN_TABS[0];
   const list = kanbanFiltered(boardRows(rows))
     .filter((r) => tab[2](r));
-  const columns = kanbanColumns(list, kanbanToggles);
+  const columns = kanbanVisibleColumns(list, kanbanToggles, tab[0]);
   for (const key of columns) {
     host.appendChild(kanbanColumn(key, kanbanColumnRows(list, key, kanbanToggles)));
   }
@@ -3359,14 +3471,15 @@ function consolePickedHead(r) {
   head.replaceChildren(row);
   if (!r) return;
   const verbs = el("div", "console-picked-verbs");
-  for (const a of gateOrder(allowedActionsFor(r))) {
+  for (const a of surfaceVerbs(r)) {
     const c = CHOICES.find((x) => x.verb === a.verb);
     // The artboard's acts row (console.html: Resume, Retry, Stop): the order
-    // is the page's one G6 order (ruling T13, driver item CONSOLE), the resume
-    // word is the primary, the stop word the ghost (T18), the rest bordered.
-    // The Console keeps the artboard's own "Stop" (ruling L9).
+    // is the page's one G6 order (ruling T13, driver item CONSOLE), the
+    // constructive word is the primary, the stop word the ghost (T18), the rest
+    // bordered. The Console keeps the artboard's own "Stop" (ruling L9), and a
+    // gate halt leads with Answer (SPEC-045 ### CDT-809 AC3).
     const look = a.verb === "stop" ? "console-key b g"
-      : a.verb === "resume" ? "console-key b p" : "console-key b";
+      : isFillVerb(a.verb) ? "console-key b p" : "console-key b";
     const btn = el("button", look, c ? c.label : a.verb);
     btn.type = "button";
     btn.dataset.verb = a.verb;
@@ -4674,7 +4787,7 @@ function noticeCard(r) {
   card.appendChild(el("p", "notice-why", noticeNarrative(r)));
 
   const verbs = el("div", "notice-verbs");
-  const ordered = gateOrder(allowedActionsFor(r));
+  const ordered = surfaceVerbs(r);
   let stopDrawn = false;
   for (const a of ordered) {
     const c = CHOICES.find((x) => x.verb === a.verb);
@@ -4694,7 +4807,7 @@ function noticeCard(r) {
       verbs.appendChild(out);
     }
     const look = a.verb === "stop" ? "notice-verb b g"
-      : a.verb === "resume" ? "notice-verb b p" : "notice-verb b";
+      : isFillVerb(a.verb) ? "notice-verb b p" : "notice-verb b";
     const chip = el("button", look,
       BOARD_ACT_LABELS[a.verb] || (c ? c.label : a.verb));
     chip.type = "button";
@@ -4750,6 +4863,12 @@ $("thread").addEventListener("click", async (ev) => {
   if (!act || act.disabled) return;
   const r = runs.find((x) => x.run_id === act.dataset.run);
   if (!r) return;
+  // Answer opens the pane's note flow and posts no gate verb (SPEC-045
+  // ### CDT-809 AC3).
+  if (act.dataset.verb === ANSWER) {
+    openAnswerPane(r.run_id);
+    return;
+  }
   const action = allowedActionsFor(r).find((a) => a.verb === act.dataset.verb);
   if (action) await postChoiceAction(r, action);
 });
@@ -4840,6 +4959,27 @@ $("decision-steer-form").addEventListener("submit", async (ev) => {
   const r = runs.find((x) => x.run_id === runID);
   if (!r) return;
   const message = $("decision-steer-text").value.trim();
+  const chosen = $("decision-act").dataset.verb;
+  // Answer is the gate halt's recommendation (SPEC-045 ### CDT-809 AC3): the
+  // note IS the post, and no gate verb rides behind it — the correction is the
+  // one path the workflow_halt budget of 0 leaves open (CDT-731 AC7). An empty
+  // box is no answer, so the pane says so and posts nothing.
+  if (chosen === ANSWER) {
+    if (!message) {
+      showDecisionRefusal(ANSWER_NOTE_MISSING);
+      return;
+    }
+    say("you", `Answer ${runID}: ${message}`);
+    const res = await postJSON(`/v1/runs/${encodeURIComponent(runID)}/corrections`,
+      { message });
+    if (!res.ok) {
+      showDecisionRefusal(apiRefusal(res));
+      return;
+    }
+    say("chief", `Recorded for ${runID} — ${res.data.delivered}.`);
+    $("decision-steer-text").value = "";
+    return;
+  }
   if (message) {
     say("you", `Steer ${runID}: ${message}`);
     const res = await postJSON(`/v1/runs/${encodeURIComponent(runID)}/corrections`,
@@ -4852,7 +4992,7 @@ $("decision-steer-form").addEventListener("submit", async (ev) => {
     $("decision-steer-text").value = "";
   }
   const action = allowedActionsFor(r)
-    .find((a) => a.verb === $("decision-act").dataset.verb);
+    .find((a) => a.verb === chosen);
   if (action) await postChoiceAction(r, action);
 });
 
@@ -4940,8 +5080,9 @@ function paletteTickets(rows) {
       state: stateIconKey(r) }));
 }
 
-// paletteActions is the selected run's group: the gate's verbs first —
-// allowedActionsFor, wearing the decision cards' labels — then the two
+// paletteActions is the selected run's group: the run's own surface verbs first
+// — surfaceVerbs, wearing the decision cards' labels, so a gate halt carries the
+// Answer entry the pane answers with (SPEC-045 ### CDT-809 AC3) — then the two
 // handoffs the run page owns, then the page's theme switch (CDT-763-C5
 // ruling E2: the board's rail keeps no theme control, so the palette carries
 // it). A run with no allowed verb still carries the handoffs; the gate's
@@ -4953,7 +5094,7 @@ function paletteActions(r) {
   // artboard's action row (palette.html) ends in the verb's own key cap, and
   // the page ships no cap for these verbs, so the row's hint slot stays empty
   // — the slug is a Run-id prop and a Console reading, nowhere else.
-  for (const a of allowedActionsFor(r)) {
+  for (const a of surfaceVerbs(r)) {
     const c = CHOICES.find((x) => x.verb === a.verb);
     out.push({ kind: a.verb, label: c ? c.label : a.verb, hint: "" });
   }
@@ -5131,7 +5272,13 @@ async function runPaletteEntry(entry, shift) {
     return;
   }
   const action = ACTIONS.find((a) => a.verb === entry.kind);
-  if (action) await postChoiceAction(r, action);
+  if (action) {
+    await postChoiceAction(r, action);
+    return;
+  }
+  // Answer is the gate halt's entry (SPEC-045 ### CDT-809 AC3): it opens the
+  // pane's note flow, it posts no verb.
+  if (entry.kind === ANSWER) openAnswerPane(r.run_id);
 }
 
 // The lifecycle graph (GET /v1/graph) retired with CDT-763-F3 ruling T9: it
@@ -5183,6 +5330,12 @@ $("ticket-groups").addEventListener("click", (ev) => {
 $("console-picked-head").addEventListener("click", async (ev) => {
   const btn = ev.target.closest("button[data-verb]");
   if (!btn) return;
+  // Answer opens the pane's note flow and posts no gate verb (SPEC-045
+  // ### CDT-809 AC3).
+  if (btn.dataset.verb === ANSWER) {
+    openAnswerPane(btn.dataset.run);
+    return;
+  }
   const action = ACTIONS.find((a) => a.verb === btn.dataset.verb);
   if (!action) return;
   const runID = btn.dataset.run;
@@ -5330,6 +5483,12 @@ $("mobile-top").addEventListener("click", async (ev) => {
   if (!act || act.disabled) return;
   const r = runs.find((x) => x.run_id === act.dataset.run);
   if (!r) return;
+  // Answer opens the pane's note flow and posts no gate verb (SPEC-045
+  // ### CDT-809 AC3).
+  if (act.dataset.verb === ANSWER) {
+    openAnswerPane(r.run_id);
+    return;
+  }
   const action = allowedActionsFor(r).find((a) => a.verb === act.dataset.verb);
   if (action) await postChoiceAction(r, action);
 });
@@ -5374,6 +5533,12 @@ $("summary-needs").addEventListener("click", async (ev) => {
     openDetail(r.run_id);
     return;
   }
+  // The gate halt's card answers (SPEC-045 ### CDT-809 AC3): the verb opens the
+  // pane's note flow, which posts the correction, and no gate verb rides it.
+  if (act.dataset.verb === ANSWER) {
+    openAnswerPane(r.run_id);
+    return;
+  }
   const action = ACTIONS.find((a) => a.verb === act.dataset.verb);
   if (action) await postChoiceAction(r, action);
 });
@@ -5387,6 +5552,11 @@ $("summary-runlist").addEventListener("click", async (ev) => {
     if (act.disabled) return;
     const r = runs.find((x) => x.run_id === act.dataset.run);
     if (!r) return;
+    // Answer opens the pane's note flow (SPEC-045 ### CDT-809 AC3).
+    if (act.dataset.verb === ANSWER) {
+      openAnswerPane(r.run_id);
+      return;
+    }
     const action = ACTIONS.find((a) => a.verb === act.dataset.verb);
     if (action) await postChoiceAction(r, action);
     return;
@@ -5437,6 +5607,13 @@ $("board-drawer-actions").addEventListener("click", async (ev) => {
   if (!act || act.disabled) return;
   const r = runs.find((x) => x.run_id === act.dataset.run);
   if (!r) return;
+  // The drawer's Answer verb opens the same pane flow the Today card opens
+  // (SPEC-045 ### CDT-809 AC3): one note field posts the correction on every
+  // surface, and no gate verb rides behind it.
+  if (act.dataset.verb === ANSWER) {
+    openAnswerPane(r.run_id);
+    return;
+  }
   const action = ACTIONS.find((a) => a.verb === act.dataset.verb);
   if (action) await postChoiceAction(r, action);
 });

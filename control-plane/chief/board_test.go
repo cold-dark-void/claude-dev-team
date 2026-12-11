@@ -657,3 +657,153 @@ func TestAHaltIdleForSevenDaysArchivesOnTheServedBoard(t *testing.T) {
 		t.Errorf("idle-run state = %q, want the halted state kept in the journal reading", idle.State)
 	}
 }
+
+// AC1 (SPEC-045 ### CDT-809): the fold's backfill widens to the ticket's newest
+// titled attempt. An attempt the journal leaves untitled reads the newest title
+// its own ticket carries — outranking the store's H1, which stays the fallback
+// only when the ticket names no titled attempt.
+func TestAnUntitledAttemptBackfillsFromTheNewestTitledAttempt(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	seedAttemptRun(t, eng, "wide-run", "wide-run", "The first attempt's title", "completed")
+	seedAttemptRun(t, eng, "wide-run-r2", "wide-run", "The newest titled attempt", "completed")
+	seedAttemptRun(t, eng, "wide-run-r3", "wide-run", "", "")
+	plantTicketH1(t, "wide-run", "", "The store H1 the attempt outranks")
+
+	board, detail := servedTitle(t, c, "wide-run-r3")
+	if board != "The newest titled attempt" {
+		t.Errorf("the board row title = %q, want the ticket's newest titled attempt", board)
+	}
+	if detail != "The newest titled attempt" {
+		t.Errorf("the detail title = %q, want the ticket's newest titled attempt", detail)
+	}
+	rows := titleRows(t, eng, "wide-run-r3")
+	if len(rows) != 1 {
+		t.Fatalf("ticket.title rows = %d, want the fold's one row", len(rows))
+	}
+	if want := "ticket.title:wide-run-r3"; rows[0].IdempotencyKey != want {
+		t.Errorf("the row's key = %q, want %q", rows[0].IdempotencyKey, want)
+	}
+
+	// The store read stays the fallback: a ticket no attempt titled serves the
+	// store's H1 (CDT-806 AC3 unchanged).
+	seedAttemptRun(t, eng, "wide-solo", "wide-solo", "", "")
+	plantTicketH1(t, "wide-solo", "", "The store H1 is the fallback")
+	if board, _ := servedTitle(t, c, "wide-solo"); board != "The store H1 is the fallback" {
+		t.Errorf("the untitled ticket's board title = %q, want the store read's fallback", board)
+	}
+}
+
+// plantTicketStatus writes one backlog item whose **Status** line carries the
+// words it names, in the shape skills/backlog/close.sh leaves behind (SPEC-045
+// ### CDT-809 AC2). It returns the slug, which is the item's id.
+func plantTicketStatus(t *testing.T, slug, status string) string {
+	t.Helper()
+	return plantTicketItem(t, slug, "", slug, status)
+}
+
+// AC2 (SPEC-045 ### CDT-809): a shipped ticket leaves Needs you. The halt whose
+// ticket's store item reads closed joins the R2/R4 Done-side fold — the state
+// row, the halt, and the journal are untouched, and needs_operator is false. An
+// open item, no item, and an unreadable item all leave the halt where the
+// journal puts it.
+func TestAShippedTicketLeavesNeedsYou(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+
+	seedLiveWorkRun(t, eng, "ship-run", "ship-run", "halted", run.ReasonWorkflowHalt, nil)
+	plantTicketStatus(t, "ship-run", "COMPLETED (CDT-809) — shipped in v2.9.21")
+	seedLiveWorkRun(t, eng, "fixed-run", "fixed-run", "halted", run.ReasonStalled, nil)
+	plantTicketStatus(t, "fixed-run", "FIXED/CLOSED (CDT-753-C5) — baseline posted")
+	seedLiveWorkRun(t, eng, "open-run", "open-run", "halted", run.ReasonStalled, nil)
+	plantTicketStatus(t, "open-run", "IN_PROGRESS (orchestrator)")
+	seedLiveWorkRun(t, eng, "nostore-run", "nostore-run", "halted", run.ReasonStalled, nil)
+	// The unreadable item: a store entry the read cannot open. The fold reads
+	// nothing, so the halt keeps the reading the journal gives it.
+	seedLiveWorkRun(t, eng, "badstore-run", "badstore-run", "halted", run.ReasonStalled, nil)
+	dir := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "backlog")
+	if err := os.MkdirAll(filepath.Join(dir, "badstore-run.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	byID := servedRuns(t, c)
+	for _, tc := range []struct {
+		id    string
+		state string
+		needs bool
+	}{
+		{"ship-run", "halted:workflow_halt", false},
+		{"fixed-run", "halted:stalled", false},
+		{"open-run", "halted:stalled", true},
+		{"nostore-run", "halted:stalled", true},
+		{"badstore-run", "halted:stalled", true},
+	} {
+		rs := byID[tc.id]
+		if rs.State != tc.state {
+			t.Errorf("%s state = %q, want %q: the fold moves no journal row",
+				tc.id, rs.State, tc.state)
+		}
+		if rs.NeedsOperator != tc.needs {
+			t.Errorf("%s needs_operator = %v, want %v (AC2)", tc.id, rs.NeedsOperator, tc.needs)
+		}
+		if rs.ResolvedBy != "" || rs.SupersededBy != "" || rs.Archived {
+			t.Errorf("%s carries a R1/R2/R4 fold flag: %+v — the shipped reading is its own",
+				tc.id, rs)
+		}
+	}
+}
+
+// AC2 (SPEC-045 ### CDT-809): the R2 reading is unchanged — a later
+// run_completed attempt still resolves the halts it follows, whatever the
+// ticket's store item says.
+func TestAShippedStoreItemLeavesTheR2ReadingUnchanged(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+
+	seedLiveWorkRun(t, eng, "r2-run", "r2-run", "halted", run.ReasonStalled, nil)
+	seedLiveWorkRun(t, eng, "r2-run-r2", "r2-run", "completed", "", nil)
+	plantTicketStatus(t, "r2-run", "COMPLETED")
+
+	byID := servedRuns(t, c)
+	halt := byID["r2-run"]
+	if halt.ResolvedBy != "r2-run-r2" {
+		t.Errorf("the halted attempt resolved_by = %q, want r2-run-r2 (R2 unchanged)",
+			halt.ResolvedBy)
+	}
+	if halt.NeedsOperator {
+		t.Error("the resolved halt needs the operator")
+	}
+}
+
+// AC2 (SPEC-045 ### CDT-809): the shipped reading is AC2's closed set — the two
+// words the AC names, with the closing note the line carries after them. Every
+// open word, a cancelled ticket, and an empty line fold nothing; chiefd borrows
+// none of the plugin's wider pruning vocabulary (DONE, CLOSED).
+func TestTheShippedStatusWordsAreAClosedSet(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		closed bool
+	}{
+		{"COMPLETED", true},
+		{"COMPLETED (CDT-679)", true},
+		{"completed", true},
+		{"  COMPLETED  ", true},
+		{"FIXED/CLOSED", true},
+		{"FIXED/CLOSED (CDT-789) — shipped", true},
+		{"FIXED-CLOSED", true},
+		{"FIXED CLOSED (CDT-677)", true},
+		{"PENDING", false},
+		{"IN_PROGRESS (chief-mirror)", false},
+		{"DEFERRED", false},
+		{"CANCELLED", false},
+		{"CANCELED", false},
+		{"CLOSED", false},
+		{"DONE", false},
+		{"", false},
+		{"NOT COMPLETED", false},
+	} {
+		if got := storeItemClosed(tc.status); got != tc.closed {
+			t.Errorf("storeItemClosed(%q) = %v, want %v", tc.status, got, tc.closed)
+		}
+	}
+}

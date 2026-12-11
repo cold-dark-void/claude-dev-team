@@ -1038,9 +1038,14 @@ func TestTheDecisionPaneIsChoiceCards(t *testing.T) {
 	}
 
 	// The cards read the same gate as the detail header: the gate table,
-	// the resume_supported cell, and the no-resume-route tag.
+	// the resume_supported cell, and the no-resume-route tag. CDT-809 AC3
+	// puts the gate halt's Answer card behind one eligibility reader, so the
+	// card reads choiceAllowed and that reader reads the gate table.
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`allowedActionsFor\(r\)\.some\(\(a\) => a\.verb === c\.verb\)`))
+		regexp.MustCompile(`function choiceCard\(r, c\) \{\s*const allowed = choiceAllowed\(r, c\.verb\);`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function choiceAllowed\(r, verb\) \{.*if \(verb === ANSWER\) return isGateHalt\(r\);.*`+
+			`return allowedActionsFor\(r\)\.some\(\(a\) => a\.verb === verb\);`))
 	if !strings.Contains(js, `"no resume route"`) {
 		t.Error("a host with no resume route gets no card tag naming the gate")
 	}
@@ -3392,9 +3397,15 @@ func jsChoiceLabels(t *testing.T, js string) map[string]string {
 		t.Fatal("app.js ships no CHOICES table")
 	}
 	out := map[string]string{}
-	for _, kv := range regexp.MustCompile(`verb: "(\w+)", label: "([^"]+)"`).
+	for _, kv := range regexp.MustCompile(`verb: (?:"(\w+)"|(ANSWER)), label: "([^"]+)"`).
 		FindAllStringSubmatch(block[1], -1) {
-		out[kv[1]] = kv[2]
+		word := kv[1]
+		if word == "" {
+			// The Answer row names the pane's constant, so its word resolves
+			// through that constant (CDT-809 AC3).
+			word = jsStringConst(t, js, `const ANSWER = "([^"]+)"`)
+		}
+		out[word] = kv[3]
 	}
 	if len(out) == 0 {
 		t.Fatal("the CHOICES table carries no verb and label pair")
@@ -3678,20 +3689,21 @@ func TestTheSummaryNeedsCardsCarryOneActionAndDetails(t *testing.T) {
 	// Each card's primary verb is the first constructive verb in the G6 order
 	// (CDT-763-F4 ruling L9), and its label is the decision card's own.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function summaryPrimary\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`))
+		`(?s)function summaryPrimary\(r\) \{.*surfaceVerbs\(r\)`))
 	gate := jsGateActions(t, js)
 	labels := jsChoiceLabels(t, js)
 	primaries := map[string]string{}
 	for _, r := range reading.needs {
 		primaries[r.RunID] = primaryLabelFor(gate, labels, jsChoiceVerbs(t, js), r)
 	}
-	// The Today regression's cause (driver item TODAY, ruling L9): the gate's
-	// array order led with Stop, so the stalled card's one verb was a Stop
-	// ghost and its Resume vanished. The card's slot is constructive.
-	if primaries["cdt-671-progress-row"] != "Retry" {
-		t.Errorf("the parked run's primary action is %q, want the gate's Retry — "+
-			"the resume gate always refuses a parked run (the workflow_halt budget stays 0), "+
-			"and Stop never takes the slot (L9)",
+	// The gate halt's card answers (SPEC-045 ### CDT-809 AC3, the driver's
+	// render review): the Today card's primary is the pane's Answer, not the
+	// Retry the parked budget refuses. The card's slot stays constructive.
+	if primaries["cdt-671-progress-row"] != "Answer" {
+		t.Errorf("the parked run's primary action is %q, want the pane's Answer — "+
+			"a gate decision answers on every surface, the resume gate always refuses "+
+			"a parked run (the workflow_halt budget stays 0), and Stop never takes the "+
+			"slot (L9)",
 			primaries["cdt-671-progress-row"])
 	}
 	// The rows the reading leaves out of the set carry no card at all: the
@@ -3970,6 +3982,12 @@ func primaryLabelFor(gate []jsGateAction, labels map[string]string, order []stri
 		return len(order)
 	}
 	sort.SliceStable(verbs, func(i, j int) bool { return rank(verbs[i]) < rank(verbs[j]) })
+	// surfaceVerbs' prefix (SPEC-045 ### CDT-809 AC3): a gate halt leads every
+	// surface's row with the pane's Answer card, ahead of the gate's verbs.
+	// CHOICES leads with Answer, pinned by TestTheGateDecisionRecommendsAnswer.
+	if parked && len(order) > 0 {
+		verbs = append([]string{order[0]}, verbs...)
+	}
 	for _, v := range verbs {
 		if v == "stop" {
 			continue
@@ -4574,6 +4592,9 @@ type boardRules struct {
 	// are the pane's per-surface set (CDT-763-F3 ruling T6).
 	acts      []string
 	actLabels map[string]string
+	// answer is the pane's Answer verb (ANSWER, SPEC-045 ### CDT-809 AC3): the
+	// card surfaceVerbs puts in front of a gate halt on every surface.
+	answer string
 }
 
 func boardRulesFor(t *testing.T, js string) boardRules {
@@ -4590,11 +4611,14 @@ func boardRulesFor(t *testing.T, js string) boardRules {
 		labels:    jsChoiceLabels(t, js),
 		acts:      jsChoiceVerbs(t, js),
 		actLabels: jsStringMap(t, js, `const BOARD_ACT_LABELS = \{([^}]*)\}`),
+		answer:    jsStringConst(t, js, `const ANSWER = "([^"]+)"`),
 	}
 }
 
 // jsChoiceVerbs lifts the CHOICES verbs in the table's own order: the one
-// priority every verb row reads (CDT-763-F2 ruling T5.5, CDT-763-F4 L9).
+// priority every verb row reads (CDT-763-F2 ruling T5.5, CDT-763-F4 L9). A row
+// that names the pane's Answer constant resolves through that constant, so the
+// word has one writer in the page (CDT-809 AC3).
 func jsChoiceVerbs(t *testing.T, js string) []string {
 	t.Helper()
 	block := regexp.MustCompile(`(?s)const CHOICES = \[(.*?)\n\];`).FindStringSubmatch(js)
@@ -4602,9 +4626,13 @@ func jsChoiceVerbs(t *testing.T, js string) []string {
 		t.Fatal("app.js ships no CHOICES table")
 	}
 	var out []string
-	for _, kv := range regexp.MustCompile(`verb: "(\w+)"`).
+	for _, kv := range regexp.MustCompile(`verb: (?:"(\w+)"|(ANSWER))`).
 		FindAllStringSubmatch(block[1], -1) {
-		out = append(out, kv[1])
+		word := kv[1]
+		if word == "" {
+			word = jsStringConst(t, js, `const ANSWER = "([^"]+)"`)
+		}
+		out = append(out, word)
 	}
 	if len(out) == 0 {
 		t.Fatal("the CHOICES table carries no verb")
@@ -4696,10 +4724,11 @@ func boardStateReading(rules boardRules, b inboxReading) string {
 // boardDrawerVerbs is app.js's boardDrawerActions: the run page's own gate
 // table (allowedActionsFor) read through the lifted ACTIONS rows, worn in the
 // G6 order (gateOrder, CDT-763-F4 ruling L9/T13) and the pane's own words
-// (BOARD_ACT_LABELS, CDT-763-F3 ruling T6).
+// (BOARD_ACT_LABELS, CDT-763-F3 ruling T6). A gate halt leads with Answer
+// (SPEC-045 ### CDT-809 AC3): the pane answers the decision it is parked on.
 func boardDrawerVerbs(rules boardRules, b inboxReading) []string {
 	var out []string
-	for _, verb := range gateVerbOrder(rules, b) {
+	for _, verb := range surfaceVerbOrder(rules, b) {
 		label, ok := rules.actLabels[verb]
 		if !ok {
 			if l, ok := rules.labels[verb]; ok {
@@ -4758,6 +4787,30 @@ func gateVerbOrder(rules boardRules, b inboxReading) []string {
 	}
 	sort.SliceStable(allowed, func(i, j int) bool { return rank(allowed[i]) < rank(allowed[j]) })
 	return allowed
+}
+
+// gateHaltReading is app.js's isGateHalt for one fixture row (SPEC-045
+// ### CDT-809 AC3): the run the journal parked on a workflow halt — the halt the
+// operator answers. The lane reads the served state and halt reason, the two
+// fields the page reads.
+func gateHaltReading(b inboxReading) bool {
+	return jsStateKey(b.row.State) == "halted" && b.row.Halt != nil &&
+		b.row.Halt.Reason == "workflow_halt"
+}
+
+// surfaceVerbOrder is app.js's surfaceVerbs (SPEC-045 ### CDT-809 AC3, the
+// driver's render review): the gate's admitted verbs in the G6 order, with the
+// pane's Answer card leading a gate halt. Every surface that draws a primary
+// verb for a run reads it — the Today card, the runs det pane, the Console's
+// acts row, the chat halt card, both phone rows, and the palette — so the lane
+// words each of those surfaces through this one reader.
+func surfaceVerbOrder(rules boardRules, b inboxReading) []string {
+	verbs := gateVerbOrder(rules, b)
+	if !gateHaltReading(b) {
+		return verbs
+	}
+	answer := rules.answer
+	return append([]string{answer}, verbs...)
 }
 
 // AC1: the runs list groups every run — the completed, failed, and stopped
@@ -5158,10 +5211,12 @@ func TestTheBoardDrawerVerbsRideTheRunPageGate(t *testing.T) {
 	want := map[string][]string{
 		"cdt-672-web-ui-v2": {"Stop run"},
 		// A parked run can be closed now (SPEC-044 CDT-731 AC7): the drawer
-		// offers Retry and Stop. Resume stays hidden there — the
-		// workflow_halt budget stays 0, so the Chief's resume gate always
-		// refuses it; the recovery path is the correction's resume (AC3).
-		"cdt-671-progress-row":    {"Retry", "Stop run"},
+		// offers Answer, Retry and Stop. Answer leads (SPEC-045 ### CDT-809
+		// AC3): the gate decision is what the operator answers, and the note
+		// field is the one path the parked budget leaves open. Resume stays
+		// hidden there — the workflow_halt budget stays 0, so the Chief's
+		// resume gate always refuses it.
+		"cdt-671-progress-row":    {"Answer", "Retry", "Stop run"},
 		"cdt-674-readable-output": {"Retry"},
 		// The run the operator stopped is its own state for the gate
 		// (isStoppedByYou, CDT-763-F2 ruling L2.2): its recovery path is the
@@ -5294,11 +5349,16 @@ func TestTheBoardViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 // to the shipped shape. It supersedes CDT-698-C5 AC1 (one column per run
 // state), which is why the order alone no longer pins the board.
 type kanbanRules struct {
-	js            string
-	order         []string
-	defaults      []string
-	fold          map[string]string
-	foldFallback  string
+	js           string
+	order        []string
+	defaults     []string
+	fold         map[string]string
+	foldFallback string
+	// groups is KANBAN_GROUPS: the shared band (RUNS_GROUPS' key) mapped onto
+	// the artboard's column, and bands is that table's rules — the CDT-788 R5
+	// membership every screen reads (SPEC-045 ### CDT-809).
+	groups        map[string]string
+	bands         []bandRule
 	toggles       []string
 	toggleKey     string
 	headers       map[string]string
@@ -5307,6 +5367,31 @@ type kanbanRules struct {
 	boardWords    map[string]string
 	stateFallback string
 	inbox         inboxRules
+}
+
+// jsBandColumns lifts KANBAN_GROUPS: the shared band (a RUNS_GROUPS key, quoted
+// where it carries a hyphen) mapped onto the artboard's column. SPEC-045
+// ### CDT-809 puts the board's membership on the bands, so the lane reads the
+// map with the band keys the runs list ships.
+func jsBandColumns(t *testing.T, js string) map[string]string {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)const KANBAN_GROUPS = \{(.*?)\};`).FindStringSubmatch(js)
+	if m == nil {
+		t.Fatal("app.js ships no KANBAN_GROUPS table")
+	}
+	out := map[string]string{}
+	for _, kv := range regexp.MustCompile(`(?:"([-\w]+)"|(\w+)):\s*"([-\w]+)"`).
+		FindAllStringSubmatch(m[1], -1) {
+		key := kv[1]
+		if key == "" {
+			key = kv[2]
+		}
+		out[key] = kv[3]
+	}
+	if len(out) == 0 {
+		t.Fatal("KANBAN_GROUPS carries no band-to-column entry")
+	}
+	return out
 }
 
 func kanbanRulesFor(t *testing.T, js string) kanbanRules {
@@ -5324,21 +5409,29 @@ func kanbanRulesFor(t *testing.T, js string) kanbanRules {
 			`const KANBAN_FOLD_FALLBACK = "([^"]+)"`),
 		toggles:       jsStringArray(t, js, `(?s)const KANBAN_TOGGLES = \[(.*?)\];`),
 		toggleKey:     jsStringConst(t, js, `const KANBAN_TOGGLE_KEY = "([^"]+)"`),
+		groups:        jsBandColumns(t, js),
+		bands:         jsRunBands(t, js),
 		boardWords:    jsStringMap(t, js, `(?s)const STATE_WORDS = \{(.*?)\};`),
 		stateFallback: jsStringConst(t, js, `const BOARD_STATE_FALLBACK = "([^"]+)"`),
 		inbox:         inboxRulesFor(t, js),
 	}
 }
 
-// kanbanColumnKeyOf is the shipped fold for one run state and one viewer: a
-// state the viewer opened keeps its own column, every other state takes the
-// column its default folds into, and a state the table does not name goes to
-// the runs that need you.
-func kanbanColumnKeyOf(rules kanbanRules, toggles []string, state string) string {
-	if containsString(toggles, state) {
-		return state
+// kanbanColumnKeyOf is the shipped column for one row and one viewer (SPEC-045
+// ### CDT-809, the driver's render review): a state the viewer opened keeps its
+// own column, every other row rides the column of the shared band RUNS_GROUPS
+// claims it for — the one CDT-788 R5 membership Today, the rail, and the runs
+// list all read, so the stalled run the rail counts under Needs you rides Needs
+// you here — and a row the bands leave alone takes the column its state folds
+// into, the fallback being the runs that need you.
+func kanbanColumnKeyOf(rules kanbanRules, toggles []string, c inboxReading) string {
+	if containsString(toggles, c.key) {
+		return c.key
 	}
-	if col, ok := rules.fold[state]; ok {
+	if col, ok := rules.groups[bandKeyOf(rules.bands, c)]; ok {
+		return col
+	}
+	if col, ok := rules.fold[c.key]; ok {
 		return col
 	}
 	return rules.foldFallback
@@ -5375,7 +5468,7 @@ func readKanbanToggled(t *testing.T, rules kanbanRules, rows []chief.RunDetail,
 		}
 	}
 	for _, c := range cards {
-		col := kanbanColumnKeyOf(rules, toggles, c.key)
+		col := kanbanColumnKeyOf(rules, toggles, c)
 		if !containsString(columns, col) {
 			columns = append(columns, col)
 		}
@@ -5391,7 +5484,7 @@ func readKanbanToggled(t *testing.T, rules kanbanRules, rows []chief.RunDetail,
 			col.header = rules.stateFallback
 		}
 		for _, c := range cards {
-			if kanbanColumnKeyOf(rules, toggles, c.key) == key {
+			if kanbanColumnKeyOf(rules, toggles, c) == key {
 				col.rows = append(col.rows, c)
 			}
 		}
@@ -5490,14 +5583,16 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 				c.header, ids)
 		}
 	}
-	// The fold over the fixture's seven runs: Needs you carries the failed run
-	// and the run the operator stopped (T5.6/R4), and Done carries the finished
-	// runs only.
+	// The columns over the fixture's seven runs, read through the shared
+	// membership (SPEC-045 ### CDT-809, the driver's render review): Needs you
+	// carries the run the served reading pages, Running the live run, Queued
+	// nothing, and Done the terminal history — the finished runs, the failed run
+	// (Step-5 ruling Q2), and the run the operator stopped (CDT-788 R3/AC4).
 	for _, want := range []struct {
 		key  string
 		want int
 	}{
-		{"completed", 3}, {"halted", 3}, {"running", 1}, {"new", 0},
+		{"completed", 5}, {"halted", 1}, {"running", 1}, {"new", 0},
 	} {
 		col, ok := kanbanColumnOf(cols, want.key)
 		if !ok {
@@ -5517,11 +5612,12 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 		}
 	}
 
-	// T5.6's fold (CDT-763-F2, driver item R4 — it replaces R2's stopped→Done,
-	// CDT-698-C5 AC1's own column, and CDT-698-C2 AC1's exclusion): on the
-	// fixture's own rows the run the operator stopped lands in Needs you, and
-	// the runs that need you carry the failed run. The card keeps its own pill,
-	// proved in AC2.
+	// The shared membership (SPEC-045 ### CDT-809, the driver's render review):
+	// the board's columns read the bands RUNS_GROUPS decides, the same rule
+	// Today, the rail, and the runs list read — so the Needs-you column carries
+	// the rows the served reading pages and nothing else, and the terminal
+	// history rides Done. The fold table stays the per-viewer break-out's reading
+	// (R2's toggle clause) and the fallback for a state the bands never claim.
 	if rules.fold["stopped"] != "halted" {
 		t.Errorf("the fold sends a run you stopped to %q, want the needs-you column "+
 			"(T5.6: the board folds stopped into Needs you)", rules.fold["stopped"])
@@ -5530,43 +5626,34 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 	if !ok {
 		t.Fatal("the kanban draws no column for the runs that need you")
 	}
-	stoppedRows := 0
 	for _, c := range needs.rows {
-		if c.key != "stopped" {
-			continue
-		}
-		stoppedRows++
-		if c.row.RunID != "cdt-690-web-ui-v2" {
-			t.Errorf("the fold lands run %s in the %q column, want the fixture's stopped run",
-				c.key, needs.header)
-		}
-		if c.row.Halt == nil || c.row.Halt.Reason != rules.inbox.operatorReason {
-			t.Errorf("the card in the %q column is no operator stop: %s", needs.header, c.row.RunID)
+		if !c.needsYou {
+			t.Errorf("the %q column carries %s, which the served reading says asks "+
+				"nothing (CDT-788 R5, SPEC-045 ### CDT-809)", needs.header, c.row.RunID)
 		}
 	}
-	if stoppedRows != 1 {
-		t.Errorf("the %q column carries %d stopped runs, want the fixture's one",
-			needs.header, stoppedRows)
+	if needsRows := len(needs.rows); needsRows != 1 {
+		t.Errorf("the %q column carries %d runs, want the fixture's one paged run",
+			needs.header, needsRows)
 	}
 	done, ok := kanbanColumnOf(cols, "completed")
 	if !ok {
 		t.Fatal("the kanban draws no Done column")
 	}
-	for _, c := range done.rows {
-		if c.key == "stopped" {
-			t.Errorf("the run you stopped sits in the %q column: T5.6 folds it into "+
-				"%q (QA F5)", done.header, rules.fold["stopped"])
+	// The run the operator stopped and the failed run are terminal history
+	// (CDT-788 R3/AC4, Step-5 ruling Q2): Today and the rail count them under
+	// Done, so the board counts them there too.
+	for _, key := range []string{"cdt-690-web-ui-v2", "cdt-674-readable-output"} {
+		at := -1
+		for i, c := range done.rows {
+			if c.row.RunID == key {
+				at = i
+			}
 		}
-	}
-	failedRows := 0
-	for _, c := range needs.rows {
-		if c.key == "failed" {
-			failedRows++
+		if at < 0 {
+			t.Errorf("%s is off the %q column: the board disagrees with the shared "+
+				"band the runs list's bands read (SPEC-045 ### CDT-809)", key, done.header)
 		}
-	}
-	if failedRows != 1 {
-		t.Errorf("the %q column carries %d failed runs, want the fixture's one",
-			needs.header, failedRows)
 	}
 
 	// No header is a journal code, a placeholder, or blank.
@@ -5711,17 +5798,18 @@ func TestAKanbanStateToggleGivesThatStateItsOwnColumn(t *testing.T) {
 		t.Errorf("the toggle row names %q, want the ruling's five: claimed,waiting,stalled,failed,stopped", got)
 	}
 
-	// The fixture's two folded runs: the run you stopped (folded to Needs you,
-	// T5.6/R4) and the failed run (folded to Needs you). Turning a state on
-	// splits it out.
+	// The fixture's two folded runs: the run you stopped and the failed run.
+	// The shared band rule (SPEC-045 ### CDT-809) puts both under Done, the way
+	// Today and the rail count them, so the toggle splits each out of the Done
+	// column. Turning a state on opens its own column.
 	for _, want := range []struct {
 		key    string
-		from   string // the column it folds into with the toggle off
+		from   string // the column it rides with the toggle off
 		split  int    // cards that leave that column
 		moveTo int    // cards the new column carries
 	}{
-		{"stopped", "halted", 1, 1},
-		{"failed", "halted", 1, 1},
+		{"stopped", "completed", 1, 1},
+		{"failed", "completed", 1, 1},
 	} {
 		off, ok := kanbanColumnOf(readKanban(t, rules, rows), want.from)
 		if !ok {
@@ -5892,7 +5980,7 @@ func TestNoRunEverLeavesTheKanbanBoard(t *testing.T) {
 		// is never drawn twice.
 		for _, c := range cols {
 			for _, r := range c.rows {
-				if want := kanbanColumnKeyOf(rules, set, r.key); want != c.key {
+				if want := kanbanColumnKeyOf(rules, set, r); want != c.key {
 					t.Errorf("toggle set %v lands run %s in the %q column, want %q",
 						set, r.row.RunID, c.header, want)
 				}
@@ -7122,7 +7210,7 @@ func TestTheKanbanFilterChipsCycleTheValuesTheRunSetCarries(t *testing.T) {
 	// and the filters' narrowed set, so a pick narrows every column (AC2).
 	mustMatch(t, "app.js", js, regexp.MustCompile(`const KANBAN_FILTER_ANY = "any";`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderKanban\(rows\) \{.*renderKanbanToggles\(\);.*renderKanbanTabs\(\);.*renderKanbanFilters\(rows\);.*const list = kanbanFiltered\(boardRows\(rows\)\).*kanbanColumns\(list, kanbanToggles\)`))
+		`(?s)function renderKanban\(rows\) \{.*renderKanbanToggles\(\);.*renderKanbanTabs\(\);.*renderKanbanFilters\(rows\);.*const list = kanbanFiltered\(boardRows\(rows\)\).*kanbanVisibleColumns\(list, kanbanToggles, tab\[0\]\)`))
 	// The press cycles the chip and redraws the board in place: the chip
 	// reads nothing, opens nothing, and leaves no view.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
@@ -7276,14 +7364,18 @@ func TestEveryKanbanColumnStaysVisibleWithAnEmptyNote(t *testing.T) {
 		}
 	}
 
-	// The renderer draws one column per key and never hides one: the note is
-	// a paragraph in the column, taken from the shipped table.
+	// The renderer draws one column per key the tab's column set names, and
+	// the note is a paragraph in the column, taken from the shipped table.
+	// CDT-809 AC4 amends the set, not the drawing: Active drops the Done column
+	// through kanbanVisibleColumns and the renderer still hides no column of
+	// the set it is handed.
 	render := regexp.MustCompile(`(?s)function renderKanban\(rows\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if render == nil {
 		t.Fatal("app.js ships no renderKanban renderer")
 	}
-	for _, want := range []string{"replaceChildren()", "kanbanColumns(list, kanbanToggles)",
+	for _, want := range []string{"replaceChildren()",
+		"kanbanVisibleColumns(list, kanbanToggles, tab[0])",
 		"kanbanColumn(key", "renderKanbanToggles()"} {
 		if !strings.Contains(render[1], want) {
 			t.Errorf("renderKanban does no %s", want)
@@ -8622,7 +8714,7 @@ func TestTheChatNoticeIsTheBoardsThreePartCard(t *testing.T) {
 		`el("span", "notice-age", fmtAgeShort(r.last_heartbeat_ts))`,
 		`el("p", "notice-why", noticeNarrative(r))`,
 		`el("div", "notice-verbs")`,
-		`const ordered = gateOrder(allowedActionsFor(r))`,
+		`const ordered = surfaceVerbs(r)`,
 		`for (const a of ordered)`,
 		`if (a.verb === "stop") stopDrawn = true`,
 		`if (a.verb === "stop" || (!stopDrawn && a === ordered[ordered.length - 1]))`,
@@ -9035,7 +9127,7 @@ func TestThePaletteFiltersTicketsAndTheGatedActions(t *testing.T) {
 	// decision cards' labels, the board drawer's own fold — then Steer and
 	// the session output.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function paletteActions\(r\) \{.*?allowedActionsFor\(r\).*?CHOICES\.find\(\(x\) => x\.verb === a\.verb\)`))
+		`(?s)function paletteActions\(r\) \{.*?surfaceVerbs\(r\).*?CHOICES\.find\(\(x\) => x\.verb === a\.verb\)`))
 	if steer := jsStringConst(t, js, `const PALETTE_STEER = "([^"]+)"`); steer != "Steer the session" {
 		t.Errorf("the palette's steer entry reads %q, want the run page's own words", steer)
 	}
@@ -9392,7 +9484,7 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 	// verbs are the gate's admitted set in the one G6 order (gateOrder), never
 	// the ACTIONS array's order.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function mobileTopActions\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\).*ordered\.slice\(0, MOBILE_TOP_ACTIONS\)`))
+		`(?s)function mobileTopActions\(r\) \{.*surfaceVerbs\(r\).*ordered\.slice\(0, MOBILE_TOP_ACTIONS\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderMobileTop\(rows\) \{.*mobileTopRun\(rows\).*\$\("mobile-top"\)\.hidden = true`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
@@ -10496,9 +10588,10 @@ func TestTheDecisionPaneActsRowIsThePanesOnePost(t *testing.T) {
 	}
 
 	// The acts row wears the chosen verb, and the pick defaults to the
-	// recommended verb.
+	// recommended verb (CDT-809 AC3: on a gate halt that recommendation is
+	// Answer, so the pre-selected card follows it).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function decisionChosenVerb\(r\) \{.*allowedActionsFor\(r\)\.some\(\(a\) => a\.verb === decisionChoice\).*return recommendedVerb\(r\);`))
+		`(?s)function decisionChosenVerb\(r\) \{.*choiceAllowed\(r, decisionChoice\).*return recommendedVerb\(r\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderDecisionActs\(r\) \{.*const verb = decisionChosenVerb\(r\);.*`+
 			`act\.dataset\.verb = verb;.*act\.textContent = c \? c\.label : verb;`))
@@ -12843,9 +12936,9 @@ func TestTheDetPaneActsRowIsTheArtboards(t *testing.T) {
 		t.Fatal("app.js ships no boardDrawerActions")
 	}
 	for _, want := range []string{
-		"gateOrder(allowedActionsFor(r))",
+		"surfaceVerbs(r)",
 		"BOARD_ACT_LABELS[a.verb] || (c ? c.label : a.verb)",
-		`if (a.verb === "resume") btn.classList.add("p")`,
+		`if (isFillVerb(a.verb)) btn.classList.add("p")`,
 		`if (a.verb === "stop") btn.classList.add("g")`,
 	} {
 		if !strings.Contains(acts[1], want) {
@@ -12869,7 +12962,8 @@ func TestTheDetPaneActsRowIsTheArtboards(t *testing.T) {
 	want := map[string][]string{
 		"cdt-672-web-ui-v2": {"Stop run"},
 		"cdt-671-progress-row": {
-			"Retry", "Stop run",
+			// SPEC-045 ### CDT-809 AC3: the gate halt's pane leads with Answer.
+			"Answer", "Retry", "Stop run",
 		},
 		"cdt-674-readable-output": {"Retry"},
 		// The run the operator stopped is its own state for the gate
@@ -12927,13 +13021,19 @@ func TestTheGateVerbsRideOneOrderOnEverySurface(t *testing.T) {
 			t.Errorf("app.js ships %s: the verb order is the one reader (T13)", banned)
 		}
 	}
-	// The order's four call sites, each the surface's own verb row.
+	// The surfaces that draw a primary verb all read the page's one verb row,
+	// surfaceVerbs (SPEC-045 ### CDT-809 AC3), which is gateOrder over the
+	// gate's verdict with the pane's Answer card in front of a gate halt.
 	for _, want := range []string{
-		`(?s)function summaryPrimary\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`,
-		`(?s)function boardDrawerActions\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`,
-		`(?s)function consolePickedHead\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`,
-		`(?s)function noticeCard\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`,
-		`(?s)function mobileTopActions\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\)`,
+		`(?s)function summaryPrimary\(r\) \{.*surfaceVerbs\(r\)`,
+		`(?s)function boardDrawerActions\(r\) \{.*surfaceVerbs\(r\)`,
+		`(?s)function consolePickedHead\(r\) \{.*surfaceVerbs\(r\)`,
+		`(?s)function noticeCard\(r\) \{.*surfaceVerbs\(r\)`,
+		`(?s)function mobileTopActions\(r\) \{.*surfaceVerbs\(r\)`,
+		`(?s)function mobileRunActions\(r\) \{.*surfaceVerbs\(r\)`,
+		`(?s)function paletteActions\(r\) \{.*surfaceVerbs\(r\)`,
+		`(?s)function surfaceVerbs\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\).*` +
+			`isGateHalt\(r\) \? \[\{ verb: ANSWER \}, \.\.\.allowed\] : allowed`,
 	} {
 		mustMatch(t, "app.js", js, regexp.MustCompile(want))
 	}
@@ -12944,10 +13044,11 @@ func TestTheGateVerbsRideOneOrderOnEverySurface(t *testing.T) {
 		t.Error("summaryPrimary takes its slot from the gate's array order: the " +
 			"stalled card's primary must be the first constructive verb (L9)")
 	}
-	// The phone card's look follows the verb: the resume word fills, every
-	// other verb is bordered like the desktop pane's, stop keeps the ghost.
+	// The phone card's look follows the verb: the constructive verbs fill —
+	// Resume, and Answer, the gate halt's card (SPEC-045 ### CDT-809 AC3) —
+	// every other verb is bordered like the desktop pane's, stop keeps the ghost.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`const MOBILE_ACT_CLASS = \{ resume: "b p", stop: "b g" \};`))
+		`const MOBILE_ACT_CLASS = \{ resume: "b p", answer: "b p", stop: "b g" \};`))
 	mobile := regexp.MustCompile(`(?s)function mobileTopActions\(r\) \{(.*?)\n\}\n`).
 		FindStringSubmatch(js)
 	if mobile == nil || !strings.Contains(mobile[1], `MOBILE_ACT_CLASS[a.verb] || "b"`) {
@@ -12966,7 +13067,7 @@ func TestTheGateVerbsRideOneOrderOnEverySurface(t *testing.T) {
 	}
 	cards, panes, rails, phones := 0, 0, 0, 0
 	for _, b := range readBoard(t, rules, summaryFixtureRows(t)) {
-		verbs := gateVerbOrder(rules, b)
+		verbs := surfaceVerbOrder(rules, b)
 		if len(verbs) == 0 {
 			continue
 		}
@@ -13060,10 +13161,11 @@ func gateVerbLabels(rules boardRules, verbs []string) []string {
 
 // chatCardVerbs is app.js's noticeCard verb row: the gate's verbs in the G6
 // order, the fixed "Show session output" slot before the surface's stop word
-// (CDT-763-F4 ruling L9/T18).
+// (CDT-763-F4 ruling L9/T18), and the Answer card in front of a gate halt
+// (SPEC-045 ### CDT-809 AC3).
 func chatCardVerbs(rules boardRules, b inboxReading) []string {
 	var out []string
-	for _, v := range gateVerbOrder(rules, b) {
+	for _, v := range surfaceVerbOrder(rules, b) {
 		if v != "stop" {
 			out = append(out, rules.labels[v])
 			continue
@@ -13074,11 +13176,12 @@ func chatCardVerbs(rules boardRules, b inboxReading) []string {
 	return out
 }
 
-// consoleVerbLabels is app.js's consolePickedHead verb row: the gate's verbs in
-// the G6 order, wearing the gate's own labels — the Console keeps the artboard's
+// consoleVerbLabels is app.js's consolePickedHead verb row: the run's surface
+// verbs in the G6 order — Answer in front of a gate halt (SPEC-045 ### CDT-809
+// AC3) — wearing the gate's own labels; the Console keeps the artboard's
 // "Stop" (chief-linear console.html, CDT-763-F4 ruling L9).
 func consoleVerbLabels(rules boardRules, b inboxReading) []string {
-	return gateVerbLabels(rules, gateVerbOrder(rules, b))
+	return gateVerbLabels(rules, surfaceVerbOrder(rules, b))
 }
 
 // T6 (driver item RUNS "dropping Open the full run page"): the pane answers a
@@ -14031,7 +14134,7 @@ func TestThePhoneSelectedRowCarriesTheVerbRow(t *testing.T) {
 		t.Fatal("app.js ships no mobileRunActions builder (F6 P4)")
 	}
 	for _, want := range []string{
-		`gateOrder(allowedActionsFor(r))`,
+		`surfaceVerbs(r)`,
 		`BOARD_ACT_LABELS[a.verb]`,
 		`MOBILE_ACT_CLASS[a.verb] || "b"`,
 		"el(\"button\", `summary-act ${MOBILE_ACT_CLASS[a.verb] || \"b\"}`",
@@ -14884,4 +14987,523 @@ func TestTheConsoleOpensOnLiveWorkOnly(t *testing.T) {
 		`chiefd up \$\{up\}`+"` : \"chiefd uptime unknown\""))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function loadVersion\(\) \{.*chiefdStartedMs = .*started_unix_ms`))
+}
+
+// jsAnswerVerb lifts the pane's Answer verb constant, so a proof reads the
+// page's own word for it (SPEC-045 ### CDT-809 AC3).
+func jsAnswerVerb(t *testing.T, js string) string {
+	t.Helper()
+	return jsStringConst(t, js, `const ANSWER = "([^"]+)"`)
+}
+
+// AC3 (SPEC-045 ### CDT-809): a gate decision recommends Answer. The run parked
+// on a workflow halt gains Answer as its recommended card — the note field
+// posts the run's corrections verb — with Retry and Stop secondary, and Resume
+// stays refused there (SPEC-044 CDT-731 AC7). A halt whose reason is not the
+// workflow halt keeps today's reading, and the pane reuses the shipped note box
+// and the shipped card: AC3 adds no layout.
+func TestTheGateDecisionRecommendsAnswer(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+
+	// Answer leads the CHOICES table, so the page's one verb ranking
+	// (gateOrder) reads Answer, Resume, Retry, Stop — Stop stays last (L9).
+	answer := jsAnswerVerb(t, js)
+	if answer != "answer" {
+		t.Fatalf(`ANSWER = %q, want "answer" (AC3)`, answer)
+	}
+	if got := jsChoiceVerbs(t, js); !sameStringSlice(got,
+		[]string{answer, "resume", "retry", "stop"}) {
+		t.Errorf("the CHOICES verbs read %v, want answer, resume, retry, stop (AC3)", got)
+	}
+	// The recommendation is one reader: the gate halt answers, every other run
+	// keeps the gate's first admitted verb in the same priority.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function recommendedVerb\(r\) \{.*if \(isGateHalt\(r\)\) return ANSWER;`+
+			`.*const first = gateOrder\(allowedActionsFor\(r\)\)\[0\]`))
+	// The gate reading is the workflow halt alone.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function isGateHalt\(r\) \{.*isHaltKey\(runStateKey\(r\)\).*`+
+			`!!r\.halt && r\.halt\.reason === WORKFLOW_HALT`))
+	// Answer is the pane's verb, never a gate verb: the gate table is untouched,
+	// so Resume keeps its parked refusal (the workflow_halt budget is 0).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\{ id: "action-resume", verb: "resume", from: \["halted"\], needsResumeRoute: true,`+
+			` exceptParkedHalt: true, body: \{\} \},`))
+	if strings.Contains(js, `verb: ANSWER, from:`) || strings.Contains(js, `{ verb: "answer", from:`) {
+		t.Error(`the ACTIONS gate table gained an answer row: Answer posts corrections, not a verb (AC3)`)
+	}
+	// The card rides the shipped card builder, and only the gate halt's pane
+	// draws it: every other run keeps the shipped three cards.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function decisionChoices\(r\) \{.*return isGateHalt\(r\) \? CHOICES :`+
+			` CHOICES\.filter\(\(c\) => c\.verb !== ANSWER\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)\$\("decision-choices"\)\.replaceChildren\(\s*\.\.\.decisionChoices\(r\)\.map\(\(c\) => choiceCard\(r, c\)\)\);`))
+	// The headline question names Answer, in both gate readings.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\{card\.gate\} gate asks: \$\{card\.rationale\} — answer it, retry it, or stop it\?`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\{answer\} — answer it, retry it, or stop it\?`))
+	if !strings.Contains(js, `"The session went quiet. Resume it, retry it, or stop it?"`) {
+		t.Error("the stall's question moved: a halt that is not the workflow halt keeps today's reading")
+	}
+	// The acts row pre-selects the recommended verb.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderDecisionActs\(r\) \{.*const verb = decisionChosenVerb\(r\);.*`+
+			`act\.dataset\.verb = verb;`))
+	// The pane reuses the shipped note box and the shipped acts row: no new field,
+	// no new layout (the operator's constraint on AC3).
+	for _, want := range []string{`id="decision-steer-form"`, `id="decision-steer-text"`,
+		`aria-label="Add a note for the session (optional)"`, `id="decision-act"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html ships no %s: AC3 answers on the pane's shipped field", want)
+		}
+	}
+	// The post: Answer rides the run's corrections verb, refuses an empty note,
+	// and posts no gate verb behind it.
+	form := regexp.MustCompile(`(?s)\$\("decision-steer-form"\)\.addEventListener\("submit", async \(ev\) => \{(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if form == nil {
+		t.Fatal(`app.js ships no "decision-steer-form" submit handler`)
+	}
+	branch := regexp.MustCompile(`(?s)if \(chosen === ANSWER\) \{(.*?)\n  \}\n`).
+		FindStringSubmatch(form[1])
+	if branch == nil {
+		t.Fatal("the pane's submit handler ships no Answer branch (AC3)")
+	}
+	for _, want := range []string{
+		"if (!message) {",
+		"showDecisionRefusal(ANSWER_NOTE_MISSING);",
+		"postJSON(`/v1/runs/${encodeURIComponent(runID)}/corrections`,",
+		`$("decision-steer-text").value = "";`,
+		"return;",
+	} {
+		if !strings.Contains(branch[1], want) {
+			t.Errorf("the Answer branch carries no %s (AC3)", want)
+		}
+	}
+	for _, banned := range []string{"postAction(", "postChoiceAction("} {
+		if strings.Contains(branch[1], banned) {
+			t.Errorf("the Answer branch calls %s: Resume stays refused on the parked halt (CDT-731 AC7)",
+				banned)
+		}
+	}
+
+	// The model, over the lifted gate table: the parked halt recommends Answer,
+	// and every other halt keeps the reading the shipped gate gives it.
+	gateRows := jsGateActions(t, js)
+	verbs := jsChoiceVerbs(t, js)
+	recommend := func(r chief.RunDetail) string {
+		key := jsStateKey(r.State)
+		parked := key == "halted" && r.Halt != nil && r.Halt.Reason == "workflow_halt"
+		if parked {
+			return answer
+		}
+		var allowed []string
+		for _, a := range gateRows {
+			ok := containsString(a.from, key) || (a.stalledHaltToo && stalledHaltFold(key, r.Halt))
+			if ok && a.exceptParked && parked {
+				ok = false
+			}
+			if ok && a.needsResumeRout && !r.ResumeSupported {
+				ok = false
+			}
+			if ok {
+				allowed = append(allowed, a.verb)
+			}
+		}
+		for _, v := range verbs {
+			if containsString(allowed, v) {
+				return v
+			}
+		}
+		return ""
+	}
+	for _, tc := range []struct {
+		row  chief.RunDetail
+		want string
+	}{
+		{chief.RunDetail{RunStatus: chief.RunStatus{
+			RunID: "cdt-809-gate", State: "halted:workflow_halt",
+			Halt: &chief.HaltReport{Reason: "workflow_halt", Budget: 0, Remaining: 0},
+		}, ResumeSupported: true}, answer},
+		{chief.RunDetail{RunStatus: chief.RunStatus{
+			RunID: "cdt-671-progress-signal", State: "halted:stalled",
+			Halt: &chief.HaltReport{Reason: "stalled", Budget: 2, Remaining: 1},
+		}, ResumeSupported: true}, "resume"},
+		{chief.RunDetail{RunStatus: chief.RunStatus{
+			RunID: "cdt-600-dogfood", State: "halted:operator_halt",
+			Halt: &chief.HaltReport{Reason: "operator_halt"},
+		}, ResumeSupported: true}, "resume"},
+		{chief.RunDetail{RunStatus: chief.RunStatus{
+			RunID: "cdt-809-failed", State: "failed",
+		}, ResumeSupported: true}, "retry"},
+	} {
+		if got := recommend(tc.row); got != tc.want {
+			t.Errorf("the %s pane recommends %q, want %q (AC3)", tc.row.State, got, tc.want)
+		}
+	}
+}
+
+// AC4 (SPEC-045 ### CDT-809): Board Active does not claim nothing finished.
+// Active hides the Done column — it is live work only (CDT-788 R5) — and All
+// keeps the column and every finished card on it.
+func TestTheBoardActiveTabShipsNoDoneColumn(t *testing.T) {
+	js := webAsset(t, "app.js")
+	rules := kanbanRulesFor(t, js)
+	rows := summaryFixtureRows(t)
+
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function kanbanVisibleColumns\(rows, toggles, tabKey\) \{.*`+
+			`const keys = kanbanColumns\(rows, toggles\);.*`+
+			`return tabKey === "active" \? keys\.filter\(\(key\) => key !== "completed"\) : keys;`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderKanban\(rows\) \{.*const columns = kanbanVisibleColumns\(list, kanbanToggles, tab\[0\]\);`))
+
+	// Active's rows, through the shipped membership reader.
+	active := func(r chief.RunDetail) bool {
+		if r.Archived {
+			return false
+		}
+		if r.NeedsOperator {
+			return true
+		}
+		return containsString(jsActiveRowKeys(t, js), jsStateKey(r.State))
+	}
+	var live []chief.RunDetail
+	for _, r := range rows {
+		if active(r) {
+			live = append(live, r)
+		}
+	}
+	if len(live) == 0 {
+		t.Fatal("the fixture carries no Active row: the tab is unproved")
+	}
+
+	// Before AC4, the Active set carries an empty Done column with its note —
+	// the emptiness the AC removes.
+	before, ok := kanbanColumnOf(readKanbanToggled(t, rules, live, nil), "completed")
+	if !ok || len(before.rows) != 0 || before.note == "" {
+		t.Fatalf("Active's column set carries no empty Done column to hide: %+v", before)
+	}
+	// The reader's own rule, lifted: the tab that narrows and the column it
+	// hides. AC4's rule is Active hiding the Done column and nothing else.
+	rule := regexp.MustCompile(`tabKey === "([a-z]+)" \? keys\.filter\(\(key\) => key !== "([a-z_]+)"\) : keys`).
+		FindStringSubmatch(js)
+	if rule == nil || rule[1] != "active" || rule[2] != "completed" {
+		t.Fatalf("kanbanVisibleColumns hides %v for the %v tab, want the Done column on Active (AC4)",
+			rule, rule[1])
+	}
+	// Apply the lifted rule: the Active board prints no Done emptiness.
+	for _, c := range readKanbanToggled(t, rules, live, nil) {
+		if c.key == rule[2] {
+			continue
+		}
+		if c.note == rules.notes[rule[2]] {
+			t.Errorf("the Active board prints the Done emptiness in the %q column (AC4)", c.header)
+		}
+	}
+
+	// All keeps the column and its finished cards.
+	all, ok := kanbanColumnOf(readKanbanToggled(t, rules, rows, nil), "completed")
+	if !ok {
+		t.Fatal("the All board ships no Done column (AC4)")
+	}
+	if len(all.rows) == 0 {
+		t.Error("the All board's Done column carries no finished card (AC4)")
+	}
+	if all.note != "" {
+		t.Errorf("the All board's Done column prints the emptiness note %q with finished cards",
+			all.note)
+	}
+	// The other columns and their fold rules are unchanged: the same column
+	// keys, minus the one the tab hides.
+	liveKeys, allKeys := []string{}, []string{}
+	for _, c := range readKanbanToggled(t, rules, live, nil) {
+		if c.key != "completed" {
+			liveKeys = append(liveKeys, c.key)
+		}
+	}
+	for _, c := range readKanbanToggled(t, rules, rows, nil) {
+		allKeys = append(allKeys, c.key)
+	}
+	for _, key := range liveKeys {
+		if !containsString(allKeys, key) {
+			t.Errorf("Active draws the %q column All leaves out (AC4)", key)
+		}
+	}
+}
+
+// AC3, finished (SPEC-045 ### CDT-809, the driver's render review of the second
+// pass): a gate decision recommends Answer on EVERY surface that offers a primary
+// action. The first pass shipped the recommendation on the Needs-you pane alone,
+// so the Today card and the Board drawer drew the Retry the parked budget refuses
+// (SPEC-044 CDT-731 AC7) under a pane that answered. Every surface now reads the
+// page's one verb row (surfaceVerbs), and every Answer verb opens the pane's own
+// note field — the flow that posts POST /v1/runs/{run}/corrections.
+func TestTheGateHaltAnswersOnEverySurface(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+	rules := boardRulesFor(t, js)
+	answer := rules.answer
+	if answer == "" {
+		t.Fatal("app.js ships no ANSWER verb: the pane's card has no verb to lead with")
+	}
+
+	// One reader for every surface's verb row: the gate's admitted verbs in the
+	// G6 order, with the pane's Answer card in front of a gate halt and nowhere
+	// else. Answer is a render reading, never a gate verdict.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function surfaceVerbs\(r\) \{.*const allowed = gateOrder\(allowedActionsFor\(r\)\);.*`+
+			`return isGateHalt\(r\) \? \[\{ verb: ANSWER \}, \.\.\.allowed\] : allowed;`))
+	if strings.Contains(js, `verb: ANSWER, from:`) || strings.Contains(js, `{ verb: "answer", from:`) {
+		t.Error("the ACTIONS gate table gained an answer row: Answer posts corrections, not a verb (AC3)")
+	}
+	// The fill law is one reader, and Answer wears the primary's fill on every
+	// surface: no surface paints the Answer word as a bordered secondary.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function isFillVerb\(verb\) \{.*return verb === "resume" \|\| verb === ANSWER;`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`const MOBILE_ACT_CLASS = \{ resume: "b p", answer: "b p", stop: "b g" \};`))
+
+	// The served reading: on the fixture's gate halt (cdt-671-progress-row, a
+	// workflow halt the served reading pages) the Answer card leads the Today
+	// card's primary, the drawer's verb row, the Console's acts row, and the
+	// chat card's row. No other run gains the card.
+	gate := jsGateActions(t, js)
+	labels := jsChoiceLabels(t, js)
+	order := jsChoiceVerbs(t, js)
+	primaries := 0
+	for _, b := range readBoard(t, rules, summaryFixtureRows(t)) {
+		want := gateHaltReading(b)
+		verbs := surfaceVerbOrder(rules, b)
+		if len(verbs) == 0 {
+			continue
+		}
+		if got := verbs[0] == answer; got != want {
+			t.Errorf("the %s row's surface row leads with %q, want Answer=%v (AC3)",
+				b.row.RunID, verbs[0], want)
+		}
+		for name, drawn := range map[string][]string{
+			"drawer":  boardDrawerVerbs(rules, b),
+			"console": consoleVerbLabels(rules, b),
+			"chat":    chatCardVerbs(rules, b),
+		} {
+			if len(drawn) == 0 {
+				continue
+			}
+			if got := drawn[0] == labels[answer]; got != want {
+				t.Errorf("the %s %s row leads with %q, want Answer=%v (AC3)",
+					b.row.RunID, name, drawn[0], want)
+			}
+		}
+		// The Today card's one primary slot.
+		if primary := primaryLabelFor(gate, labels, order, b.row); primary != "" {
+			primaries++
+			if want && primary != labels[answer] {
+				t.Errorf("the %s Today card's primary is %q, want the pane's Answer (AC3)",
+					b.row.RunID, primary)
+			}
+			if !want && primary == labels[answer] {
+				t.Errorf("the %s Today card leads with Answer: a run that asks no gate "+
+					"decision keeps its shipped primary (AC3)", b.row.RunID)
+			}
+		}
+	}
+	if primaries == 0 {
+		t.Fatal("no card on the shipped dataset carries a primary verb: the pins read nothing")
+	}
+
+	// The pane opens, and every surface's Answer verb opens the SAME one: one
+	// function, mounting the shipped note field that posts the correction.
+	pane := regexp.MustCompile(`(?s)function openAnswerPane\(runID\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if pane == nil {
+		t.Fatal("app.js ships no openAnswerPane rule (AC3)")
+	}
+	for _, want := range []string{
+		"selectedDecision = runID", `gotoView("triage")`, "renderDecision(runs)",
+		"refreshDecisionOutput()", `$("decision-steer-text").focus()`} {
+		if !strings.Contains(pane[1], want) {
+			t.Errorf("openAnswerPane does no %s: the Answer verb leaves the pane's flow (AC3)", want)
+		}
+	}
+	// Opening the pane posts nothing: the note field is the post, and an empty
+	// note is refused by the pane's own branch (the AC3 pane test pins it).
+	for _, banned := range []string{"postJSON(", "postAction(", "postChoiceAction("} {
+		if strings.Contains(pane[1], banned) {
+			t.Errorf("openAnswerPane calls %s: opening the pane posts no verb (AC3)", banned)
+		}
+	}
+	// The field the pane opens is the one that posts the correction.
+	for _, want := range []string{`id="decision-steer-form"`, `id="decision-steer-text"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html ships no %s: Answer opens a field the page does not mount (AC3)", want)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		"(?s)if \\(chosen === ANSWER\\) \\{.*postJSON\\(\\x60/v1/runs/"+
+			"\\$\\{encodeURIComponent\\(runID\\)\\}/corrections"))
+
+	// Every verb-click surface routes its Answer verb to that one opener: the
+	// Today cards, the phone's grouped list, the phone's hero card, the Board
+	// drawer, the Console's acts row, the chat card, and the palette.
+	for _, seam := range []struct{ id, re string }{
+		{"the Today cards", `(?s)\$\("summary-needs"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
+		{"the phone's list", `(?s)\$\("summary-runlist"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
+		{"the phone's card", `(?s)\$\("mobile-top"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
+		{"the board drawer", `(?s)\$\("board-drawer-actions"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
+		{"the console pane", `(?s)\$\("console-picked-head"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
+		{"the chat card", `(?s)\$\("thread"\)\.addEventListener\("click", async \(ev\) => \{(.*?)\n\}\);`},
+		{"the palette", `(?s)async function runPaletteEntry\(entry, shift\) \{(.*?)\n\}\n`},
+	} {
+		body := regexp.MustCompile(seam.re).FindStringSubmatch(js)
+		if body == nil {
+			t.Fatalf("app.js ships no %s verb seam for AC3", seam.id)
+		}
+		if !strings.Contains(body[1], "=== ANSWER") {
+			t.Errorf("%s names no Answer verb: its primary button is a gate verb, not the pane (AC3)",
+				seam.id)
+		}
+		if !strings.Contains(body[1], "openAnswerPane(") {
+			t.Errorf("%s opens no openAnswerPane: its Answer verb leaves the pane's flow (AC3)",
+				seam.id)
+		}
+	}
+}
+
+// The driver's second defect (SPEC-045 ### CDT-809, the render review): the
+// Board's columns counted the stalled runs under Running while Today and the rail
+// counted the same runs under Needs you. The columns now read the shared
+// membership — the CDT-788 R5 bands the runs list's groups and CDT-790 AC1's one
+// sort both decide — so a run the served reading pages sits in Needs you on every
+// screen, on the Active tab included.
+func TestTheBoardColumnsCountAStalledRunUnderNeedsYou(t *testing.T) {
+	js := webAsset(t, "app.js")
+	rules := kanbanRulesFor(t, js)
+
+	// The one map from the shared bands to the artboard's columns, over the
+	// bands the runs list ships: every band answers a column, and the board
+	// invents no band of its own.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)const KANBAN_GROUPS = \{.*"needs-you": "halted", running: "running",`+
+			` queued: "new", done: "completed",`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function kanbanColumnFor\(r, toggles\) \{.*toggles\.includes\(key\).*`+
+			`KANBAN_GROUPS\[runGroupKey\(r\)\].*return kanbanFoldOf\(key\);`))
+	for _, band := range rules.bands {
+		if _, ok := rules.groups[band.key]; !ok {
+			t.Errorf("the shared band %q maps to no board column: the board keeps a second "+
+				"membership rule (SPEC-045 ### CDT-809)", band.key)
+		}
+	}
+	for band := range rules.groups {
+		found := false
+		for _, b := range rules.bands {
+			found = found || b.key == band
+		}
+		if !found {
+			t.Errorf("KANBAN_GROUPS names %q: the board's columns read the shipped bands "+
+				"and nothing else (SPEC-045 ### CDT-809)", band)
+		}
+	}
+
+	// The dataset the driver's shot carried: the fixture's runs plus the two
+	// stalled runs that sat in Running on the board and in Needs you everywhere
+	// else.
+	rows := append(summaryFixtureRows(t),
+		chief.RunDetail{RunStatus: chief.RunStatus{
+			RunID: "cdt-809-driver-review", State: "halted:stalled", Ticket: "CDT-809",
+			Host: "grok", NeedsOperator: true,
+			Halt: &chief.HaltReport{Reason: "stalled", Budget: 2, Remaining: 1}}},
+		chief.RunDetail{RunStatus: chief.RunStatus{
+			RunID: "cdt-717-r2", State: "halted:stalled", Ticket: "CDT-717",
+			Host: "grok", NeedsOperator: true,
+			Halt: &chief.HaltReport{Reason: "stalled", Budget: 2, Remaining: 1}}})
+	cols := readKanbanToggled(t, rules, rows, nil)
+	needs, ok := kanbanColumnOf(cols, "halted")
+	if !ok {
+		t.Fatal("the board draws no Needs-you column")
+	}
+	running, ok := kanbanColumnOf(cols, "running")
+	if !ok {
+		t.Fatal("the board draws no Running column")
+	}
+	stalledInNeeds := 0
+	for _, c := range needs.rows {
+		if c.row.State == "halted:stalled" {
+			stalledInNeeds++
+		}
+	}
+	if stalledInNeeds != 2 {
+		t.Errorf("the Needs-you column carries %d stalled runs, want the dataset's two "+
+			"(SPEC-045 ### CDT-809: the rail counts them under Needs you too)", stalledInNeeds)
+	}
+	for _, c := range running.rows {
+		if c.row.NeedsOperator {
+			t.Errorf("the Running column carries %s, which the served reading pages: the "+
+				"board disagrees with Today and the rail (SPEC-045 ### CDT-809)", c.row.RunID)
+		}
+	}
+
+	// The counts agree with the shared bands, screen to screen: each column
+	// holds exactly the rows the band it maps to claims.
+	bandCounts := map[string]int{}
+	for _, b := range readInbox(rules.inbox, rows) {
+		bandCounts[bandKeyOf(rules.bands, b)]++
+	}
+	for band, col := range rules.groups {
+		read, ok := kanbanColumnOf(cols, col)
+		if !ok {
+			t.Errorf("the %q band maps to the %q column, which the board does not draw", band, col)
+			continue
+		}
+		if len(read.rows) != bandCounts[band] {
+			t.Errorf("the %q column counts %d runs, the %q band counts %d: two screens, two "+
+				"memberships (SPEC-045 ### CDT-809)", read.header, len(read.rows), band,
+				bandCounts[band])
+		}
+	}
+
+	// The Active tab is the shot the driver named: live work only, and the
+	// stalled runs stay counted under Needs you there.
+	activeKeys := jsActiveRowKeys(t, js)
+	var live []chief.RunDetail
+	liveNeeds := 0
+	for _, b := range readInbox(rules.inbox, rows) {
+		if b.row.Archived {
+			continue
+		}
+		if b.needsYou {
+			liveNeeds++
+			live = append(live, b.row)
+			continue
+		}
+		if containsString(activeKeys, b.key) {
+			live = append(live, b.row)
+		}
+	}
+	if liveNeeds < 3 {
+		t.Fatalf("the dataset carries %d paged runs: the Active count pins nothing", liveNeeds)
+	}
+	liveCols := readKanbanToggled(t, rules, live, nil)
+	liveNeedsCol, ok := kanbanColumnOf(liveCols, "halted")
+	if !ok {
+		t.Fatal("the Active board draws no Needs-you column")
+	}
+	if len(liveNeedsCol.rows) != liveNeeds {
+		t.Errorf("the Active board counts %d runs under Needs you, the shared rule counts %d "+
+			"(SPEC-045 ### CDT-809)", len(liveNeedsCol.rows), liveNeeds)
+	}
+	liveRunning, ok := kanbanColumnOf(liveCols, "running")
+	if !ok {
+		t.Fatal("the Active board draws no Running column")
+	}
+	for _, c := range liveRunning.rows {
+		if c.row.NeedsOperator {
+			t.Errorf("the Active Running column counts %s, a run the rail counts under Needs "+
+				"you: the driver's defect is unfixed (SPEC-045 ### CDT-809)", c.row.RunID)
+		}
+	}
 }

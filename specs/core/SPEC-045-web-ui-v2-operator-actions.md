@@ -784,8 +784,87 @@ endpoints the UI drives, never a Go call into the Chief.
   words.
   Proof: the driver's shot set in the ship evidence.
 
+### CDT-809
+
+- **AC1.** A retried run keeps its ticket title. A retry journals the new
+  attempt's title under its own `ticket.title` row, copied from the ticket's
+  newest titled attempt, and the copy is the first title the new run
+  carries — a store re-read on the retry path does not displace it (the
+  CDT-789 AC1 title chain reads it unchanged). This amends the CDT-806 AC1
+  precedence on the retry path only: the store H1 does not outrank the copy
+  there. Resume needs no copy — it continues the same run under the same
+  id, so the run's title rows are already its own. An old attempt the
+  journal leaves untitled backfills from its ticket's newest titled attempt
+  (the CDT-789 AC1 backfill's source widens; the CDT-806 AC3 store read
+  stays the fallback when the ticket carries no titled attempt). The live
+  evidence this records: `CDT-717-r2` showed the bare key while its first
+  attempt carried "Chief deep links".
+  Proof: a chief action test — a retry over a titled attempt journals the
+  copied title under the `-rN` run id and the store read does not displace
+  it; a fold test backfills an untitled attempt from its ticket's newest
+  titled attempt when the store names nothing.  
+  Verify: bash control-plane/test.sh
+- **AC2.** A shipped ticket leaves Needs you. A halted run whose ticket's
+  local store item reads closed — its `**Status**` line marks COMPLETED or
+  FIXED/CLOSED — is Done-side history at serve time: `needs_operator`
+  false, the same fold-out the resolved and archived halts ride (CDT-788
+  R2/R4; the status line is the CDT-806 AC3 status mirror). chiefd reads
+  the store's status line and gains no Linear dependency and no network
+  read (the narrow-interface boundary). The R2 reading is unchanged — a
+  later `run_completed` attempt still resolves the halts it follows — and
+  a store item that is absent or unreadable fails toward the halt staying
+  where the journal puts it. The live evidence this records: CDT-751 and
+  CDT-753 shipped days before, yet their handshake-failure halts kept
+  "Could not start" cards in Needs you.
+  Proof: a fold test — a halted run whose store item reads closed leaves
+  needs-operator while a halt whose item stays open does not, and an
+  unreadable store leaves the halt untouched.  
+  Verify: bash control-plane/test.sh
+- **AC3.** A gate decision recommends Answer. A run parked on a
+  `workflow_halt` at a gate offers Answer as its recommended action: a note
+  field that posts a correction through the run's corrections verb — the
+  correction that resumes the run, the path the takeover already rides.
+  Resume stays refused on the parked halt (the workflow_halt budget is 0,
+  CDT-731 AC7), Retry and Stop stay as secondary actions, and a halt whose
+  reason is not the workflow halt keeps today's recommendation. The
+  decision pane's headline question names Answer, and the pre-selected verb
+  (the acts row's chosen card) follows the recommendation. The conformance
+  fixtures and roster text that byte-pin the superseded wording and marks
+  (SPEC-048's gates) re-pin in the same change; the checker stays green
+  with zero FAIL rows.
+  Proof: a web test — a workflow-halt row's decision pane marks Answer
+  Recommended with its note field and posts the note as a correction;
+  a unit test pins the question wording; the fixture lane re-pins.  
+  Verify: bash control-plane/test.sh
+- **AC4.** Board Active does not claim nothing finished. In Active mode the
+  board's Done column is hidden — Active is live work only (the CDT-788 R5
+  membership), so its Done column carries no "0 · No run has finished"
+  emptiness while Today lists finished runs. All keeps the Done column and
+  its history; the other columns and their fold rules are unchanged.
+  Proof: a web test — Active renders no Done column and no Done emptiness
+  while All renders the column with its finished cards.  
+  Verify: bash control-plane/test.sh
+- **AC5.** [process] The driver reviews the shots from both lanes, light
+  and dark. The evidence covers the synthetic fixture lane (in-tree,
+  `control-plane/chief/snapshot_test.go`) and the live-journal snapshot
+  lane kept outside the repo (the CDT-789 AC6 law; never committed) for
+  every screen this change touches, showing the AC1–AC4 readings on real
+  words — the retried run titled, the shipped tickets out of Needs you,
+  the gate decision recommending Answer, and Active without the Done
+  column.
+  Proof: the driver's shot set in the ship evidence.
+
 ## Alternatives considered
 
+- **Hide the Done column in Active mode instead of wording it.** Rejected
+  for CDT-809 AC4: Active is live work only (CDT-788 R5), so its Done
+  column carries no Active reading to word — hiding it says the same thing
+  without a sentence the operator must read.
+- **Keep Retry as the recommended action on a parked gate halt.** Rejected:
+  the workflow_halt budget is 0 (CDT-731 AC7), so Resume refuses there by
+  contract and Retry starts a fresh attempt that drops the parked work;
+  Answer — the correction the takeover itself uses — is the recovery path
+  that respects the budget.
 - **Let the operator resume a `halted:operator_halt` run.** Rejected: the
   C2 budget contract gives `operator_halt` budget 0 by design — an operator
   resume that bypassed it would fork the budget rule or widen
@@ -848,11 +927,20 @@ with landed proof as the work merges):
   table, the served version pair, and the layout cells;
   `control-plane/chief/snapshot_test.go` — the restored snapshot lane both
   proof sets read
+- CDT-809 AC1: `control-plane/chief/actions_test.go` — the retry's copied
+  title under the `-rN` id — and `control-plane/chief/board_test.go` — the
+  newest-titled-attempt backfill
+- CDT-809 AC2: `control-plane/chief/board_test.go` — the closed-status fold
+  that moves a shipped ticket's halt out of needs-operator
+- CDT-809 AC3/AC4: `control-plane/cmd/chiefd/web_test.go` — the Answer
+  recommendation and note post on the parked gate halt, the question
+  wording, and Active's hidden Done column
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-11 | **`### CDT-809` ACs added:** the Chief on real data — a retried run keeps its ticket title (the copy from the ticket's newest titled attempt outranks a store re-read on the retry path only; untitled old attempts backfill from the newest titled attempt, AC1), a shipped ticket leaves Needs you (a halt whose local store item reads closed joins the R2 resolution reading, AC2), a gate decision recommends Answer (the note field that posts a correction, with Retry and Stop secondary, AC3), Board Active hides its Done column instead of claiming nothing finished (AC4), and the driver reviews the shots from the fixture and live-snapshot lanes, light and dark (AC5, [process]). |
 | 2026-12-11 | **`### CDT-790` ACs added:** one sort rule and a lighter layout — one shared sort function orders every screen (group order Needs you, Running, Queued, Done; newest event first inside a group, superseding the RUNS_ROW_ORDER state rank), Today caps at five Needs-you items plus all live work plus the last five finished with "Show all" links into the filtered Runs view, halt cards carry one short reason line with the long prose moved to Run detail, the timeline defaults to the last 24 hours with "7 days" and "All" toggles, the Console defaults to live work only with the real chiefd uptime, and the driver's evidence covers the fixture and live-snapshot lanes, light and dark. |
 | 2026-12-10 | **`### CDT-806` ACs added:** the Chief shows the Linear title for every ticket run — the route journals the request's title when the store read names none (AC1), the Step-1 title fence pins its run id to the `AUTOPILOT_RUN_ID` environment variable and one fence (AC2; the live root cause is the CDT-806 run's Step 1 journaling against an invented `orchestrate-CDT-806-…` id instead of the env run id), every existing untitled run backfills from the same tracker read through the local-store `linear_id` + H1 mirror and no surface prints the ticket key twice on one row (AC3), and the driver's evidence rides the outside-the-repo live-journal snapshot lane (AC4, the CDT-789 AC6 law). |
 | 2026-12-10 | **`### CDT-789` ACs added:** the Chief names real work — the title column carries the ticket's title (recorded at route time from the local store item, backfilled once for old runs, the command line dead as a title), the ages read the operator's ladder ("42m" / "5h" / "8d" / "Nov 25", never wrapping), one mapping table words every state ("Needs a decision" for the workflow halt with its orange needs icon, "Stalled" only for no session progress, "Stopped" only for the operator's halt, "Could not start" for the handshake failure — superseding the CDT-763-C4 ruling D1 forms where they conflict), the rail names the served chiefd and plugin version from `/v1/version`, the key column truncates without overlap and ticketless runs read "probe" or "ad hoc", and the driver's evidence covers the fixture and live-journal snapshot lanes, light and dark — with the snapshot lane restored after the CDT-788 proof file never landed. |

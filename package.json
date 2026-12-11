@@ -1,6 +1,6 @@
 {
   "name": "claude-dev-team",
-  "version": "2.9.20",
+  "version": "2.9.21",
   "description": "FAANG-style AI dev team plugin: 57 skills (31 user-invocable) + 14 role agents, plus the DSH host adapter that maps them onto native DSH surfaces.",
   "license": "MIT",
   "type": "module",
