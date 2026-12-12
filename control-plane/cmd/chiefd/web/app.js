@@ -928,12 +928,30 @@ function runGlyphCell(r) {
 
 // STAGE_WORDS is the picked pane's stage bar (CDT-763-C7 ruling G2): the
 // workflow's fixed shape, the six stages the artboard names
-// (Timeline.html:78-90). They are static chrome. The current-stage highlight
-// fails closed to a neutral trail: the journal lane carries no phase for the
-// fixture's runs, the spool lifecycle ladder maps onto these six words only by
-// invention (the C5 E9 and C6 F3 precedents), and chiefd ships no new phase
-// field for this child.
+// (Timeline.html:78-90). They are static chrome, and PHASE_STAGES fills them.
 const STAGE_WORDS = ["Scope", "Plan", "Build", "Tech Lead review", "QA", "Ship"];
+
+// PHASE_STAGES is the bar's one reading of the run's phase (SPEC-045 ###
+// CDT-813 AC1): the spool's ladder — the vertices the lifecycle graph names and
+// chief/board.go's currentPhase folds into the served `phase` word — mapped onto
+// STAGE_WORDS in order, one fixed pair per rung. `wrap` is past the bar's last
+// segment, so a run that reached it reads the whole trail lit and the bar gains
+// no seventh segment. A phase word this table does not name fills nothing: the
+// bar fails closed to its neutral trail (ruling G2), which is what the fixture
+// lane's runs read, since the spool wrote no phase for them.
+const PHASE_STAGES = {
+  claim: 0, plan: 1, implement: 2, review: 3, qa: 4, ship: 5, wrap: STAGE_WORDS.length,
+};
+
+// stageIndex is the bar's fill index for one run: the phase rung first, and the
+// conformance-only numeric stage for a row the spool named no phase for — the
+// fixture lane records the artboard's stage on its run_progress row (ruling
+// T5.10). A row that names neither reads -1, the neutral trail.
+function stageIndex(r) {
+  const rung = PHASE_STAGES[r.phase];
+  if (typeof rung === "number") return rung;
+  return typeof r.stage === "number" ? r.stage : -1;
+}
 
 // stateForm is the table's one read: the word the named screen prints. A
 // run with no state is the artboard's "queued" — a run the journal has not
@@ -1757,6 +1775,21 @@ function decisionWhy(r) {
 // into a paragraph (SPEC-045 ### CDT-790 AC3).
 const SHORT_REASON_CHARS = 64;
 
+// clipWords bounds a card's one-line reason on a word boundary (SPEC-045 ###
+// CDT-813 AC4): the cut walks back to the last whole word that fits the bound
+// and ends on the ellipsis, so the line never splits a word. One word longer
+// than the whole bound has no boundary to walk back to; it keeps its head at the
+// bound, because the line stays one line and the ellipsis says the sentence
+// goes on. It always goes on one click away: the detail pane's Why block prints
+// the rationale whole (the CDT-811 AC3 body).
+function clipWords(text, max) {
+  const flat = String(text).replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max);
+  const at = cut.lastIndexOf(" ");
+  return (at > 0 ? cut.slice(0, at) : cut) + "…";
+}
+
 // haltCause words a halt's own named reason, short: the cause clause the halt
 // table carries, and for a run parked at a gate the gate's own question. It
 // composes no sentence — the card joins it to the state word.
@@ -1766,7 +1799,8 @@ function haltCause(r) {
   if (card) {
     return card.rationale.startsWith(APPROVAL_WAIT_PREFIX)
       ? `waiting for your answer at the ${card.gate} gate`
-      : `the ${card.gate} gate asks: ${clip(card.rationale, SHORT_REASON_CHARS)}`;
+      : `the ${card.gate} gate asks: `
+        + `${clipWords(card.rationale, SHORT_REASON_CHARS)}`;
   }
   if (isStalled(r) && !r.halt) return HALT_CAUSES[STALLED_HALT].cause;
   const named = HALT_CAUSES[reason];
@@ -2133,9 +2167,9 @@ function summaryNeedCard(r) {
 // summaryWorkingCard is the Working now panel's card (today.html): the run's
 // subject, the age, and the stage bar. The artboard's working row prints no
 // prose and no verb — the needs rows carry the journal's sentences, and the
-// stage bar is the row's own reading (G2's fixed shape). The bar lights the
-// served stage only when the record carries one; the trail stays neutral
-// when it does not (the conformance-only stage field, G2 fail-closed).
+// stage bar is the row's own reading (G2's fixed shape). The bar fills from the
+// run's phase trail (stageIndex, SPEC-045 ### CDT-813 AC1); the trail stays
+// neutral for a run that names no phase.
 function summaryWorkingCard(r) {
   const card = el("div", "summary-card");
   card.dataset.state = runStateKey(r);
@@ -2148,13 +2182,14 @@ function summaryWorkingCard(r) {
   row.appendChild(el("span", "summary-card-title", runSubjectLine(r)));
   row.appendChild(el("span", "summary-card-age", fmtAgeShort(r.last_heartbeat_ts)));
   card.appendChild(row);
-  // The stage bar (G2's fixed shape): the six segments and their words, the
-  // served stage lit when the record carries one, the neutral trail when it
-  // does not.
+  // The stage bar (G2's fixed shape): the six segments and their words, filled
+  // from the run's own phase trail — the segments it passed wear their lit
+  // state, the phase it occupies wears the current mark, and a run the spool
+  // named no phase for keeps the neutral trail (SPEC-045 ### CDT-813 AC1).
   const steps = el("div", "summary-card-steps");
   conf(steps, 'data-conf="calm-progress"');
   const labels = el("div", "summary-card-steplbl");
-  const stage = typeof r.stage === "number" ? r.stage : -1;
+  const stage = stageIndex(r);
   STAGE_WORDS.forEach((word, i) => {
     const seg = el("span", "summary-card-step");
     if (stage >= 0 && i < stage) seg.classList.add("on");
@@ -2544,8 +2579,9 @@ function boardFilterTest() {
 }
 
 // filterRows narrows a row list through the list's own tab (AC6). The views
-// that draw the board's rows — the Console's list and the Timeline — ride it,
-// so one choice answers "live work" on all of them.
+// that draw the board's rows — the Runs list, the Console's list, and Today's
+// hand-off — ride it, so one choice answers "live work" on all of them. The
+// Timeline rides the window alone (SPEC-045 ### CDT-813 AC2).
 function filterRows(rows) {
   const test = boardFilterTest();
   return rows.filter((r) => test(r));
@@ -3496,10 +3532,11 @@ function timelinePlaceWords(lanesEl) {
 // window computed once over every run the board serves, so all the bars and
 // their marks sit on the same axis.
 function renderTimeline(rows) {
-  // One lane per ticket, inside the list's tab (CDT-788 AC2/AC6) and the
-  // page's one order (CDT-790 AC1): the view draws the tickets the list draws,
-  // so the Active default narrows the lanes exactly as it narrows the rows.
-  rows = filterRows(boardRows(rows));
+  // One lane per ticket, in the page's one order (CDT-790 AC1). CDT-813 AC2:
+  // the window is this view's only run picker — the list's tab (CDT-788 AC6)
+  // narrows the lists, not the chart — so a run that finished inside the window
+  // draws its lane whatever its state, and the head counts the lanes it draws.
+  rows = boardRows(rows);
   const now = Date.now();
   // CDT-790 AC4: the window picks the runs. The default is the last 24 hours,
   // and a run whose newest journal event sits outside it draws no lane.
@@ -4179,6 +4216,7 @@ function renderDetail(d) {
   renderEarlierAttempts(d);
   gateActions(d);
   renderDetailResume(d);
+  renderDetailAnswer(d);
 }
 
 // renderEarlierAttempts draws the ticket's older attempts on the newest
@@ -4700,6 +4738,27 @@ function renderDetailResume(detail) {
   }
 }
 
+// ANSWER_STEER_HINT words the detail header's Answer verb: the note the page's
+// steer box carries IS the gate's answer, so the button moves the caret there
+// and posts nothing itself.
+const ANSWER_STEER_HINT = "Write the answer in the steer note below, then send it.";
+
+// renderDetailAnswer leads a gate halt's detail header with Answer (SPEC-045
+// ### CDT-813 AC3): the Today card already recommends Answer for this state
+// (CDT-809 AC3), so the two screens read the operator the same way. Answer is
+// the pane's verb, never a gate verb (CDT-809 AC3), so it rides no ACTIONS row
+// and gates on the pane's own reading, isGateHalt. Resume keeps the visible-
+// disabled J4 reading and Stop stays live behind it — gateActions computes both
+// untouched — and every other state keeps its shipped header: a running run
+// paints neither Answer (this reader) nor Resume (CDT-811 AC2).
+function renderDetailAnswer(detail) {
+  const btn = $("action-answer");
+  const gate = isGateHalt(detail);
+  btn.hidden = !gate;
+  btn.disabled = !gate;
+  btn.title = gate ? ANSWER_STEER_HINT : "";
+}
+
 // gateState names the state the action table reads for a run: the stalled
 // fold applies — a run that waits on the operator is gated as halted, the
 // states that carry resume and retry (CDT-697 AC5).
@@ -4753,6 +4812,14 @@ async function runAction(action) {
 for (const action of ACTIONS) {
   $(action.id).addEventListener("click", () => runAction(action));
 }
+
+// The header's Answer verb is the pane's note flow on the run page (SPEC-045
+// ### CDT-813 AC3): it opens nothing and posts nothing — it moves the caret to
+// this page's steer box, whose note is the corrections verb the gate's answer
+// rides (the same C9 verb the decision pane's Answer posts, CDT-809 AC3).
+$("action-answer").addEventListener("click", () => {
+  $("steer-text").focus();
+});
 
 // --- The route form ---------------------------------------------------
 // The route is one of the C9 verbs, not a new integration: a route is POST
