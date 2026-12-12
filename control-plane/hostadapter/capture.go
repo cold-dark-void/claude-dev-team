@@ -25,14 +25,23 @@ type Capture struct {
 	// route reads). nil reads the host spec's source.
 	idSource func(line string) string
 
+	// sessionFrame is the session frame of the route this spawn rides: the
+	// frame its handshake sent and the request id it carried (SPEC-044
+	// CDT-807 AC1). The capture reads that frame's answer — and its refusal —
+	// by that id, so a refused `session/load` is named as the load frame's
+	// refusal, never as a `session/new` one.
+	sessionFrame acpSessionFrame
+
 	mu   sync.Mutex
 	buf  []byte
 	line []byte
 	id   string
-	// handshakeErr is the message of the JSON-RPC error the session/new
-	// response carried (SPEC-044 CDT-679 AC3). It is read only while no
-	// session id has landed: once the session is open, a response with the
-	// same id is a prompt answer, not a failed handshake.
+	// handshakeErr is the message of the JSON-RPC error the route's session
+	// response carried (SPEC-044 CDT-679 AC3, CDT-807 AC1: the frame is the
+	// one this spawn sent — session/new on a start, session/load on a resume).
+	// It is read only while no session id has landed: once the session is
+	// open, a response with the same id is a prompt answer, not a failed
+	// handshake.
 	handshakeErr string
 	// lastOut is the moment the stream last landed (SPEC-044 CDT-671 AC2): the
 	// progress reading, stamped from the bytes, never parsed out of them.
@@ -54,20 +63,29 @@ const (
 	sessionTailBytes = 64 << 10
 )
 
-// NewCapture returns the capture of one host session.
-func NewCapture(h Host) *Capture { return &Capture{host: h} }
+// NewCapture returns the capture of one host session. Its transport is the
+// host's start transport, so it reads the start's session frame.
+func NewCapture(h Host) *Capture {
+	return &Capture{host: h, sessionFrame: acpNewSessionFrame}
+}
 
 // NewCaptureRoute returns the capture of one spawn that rides a route whose
 // transport answers a different frame than the host's start route does
 // (SPEC-044 CDT-760 AC2). A nil source is the host's start source, so a route
-// that names none captures exactly like a start.
-func NewCaptureRoute(h Host, idSource func(line string) string) *Capture {
-	return &Capture{host: h, idSource: idSource}
+// that names none captures exactly like a start. frame is the session frame
+// the route sent, and the id its answer carries (SPEC-044 CDT-807 AC1); the
+// zero frame is the start's `session/new`.
+func NewCaptureRoute(h Host, idSource func(line string) string, frame acpSessionFrame) *Capture {
+	if frame.method == "" {
+		frame = acpNewSessionFrame
+	}
+	return &Capture{host: h, idSource: idSource, sessionFrame: frame}
 }
 
 // Write scans the stream line by line and records the first session id the
-// host's matrix AC-4 source names, the session/new refusal when the transport
-// is the client's, and the session's visible text (AC2: captured at start).
+// host's matrix AC-4 source names, the refusal of the session frame its route
+// sent when the transport is the client's, and the session's visible text
+// (AC2: captured at start).
 // Later ids never overwrite an earlier one: the id captured at start is the id
 // every resume rides.
 func (c *Capture) Write(p []byte) (int, error) {
@@ -112,8 +130,8 @@ func (c *Capture) LastOutputTS() string {
 }
 
 // consumeLine parses one complete output line for the session id, for the error
-// the session/new response carries on a host whose transport the client opens
-// (SPEC-044 CDT-679), and for the session's visible text.
+// the route's session response carries on a host whose transport the client
+// opens (SPEC-044 CDT-679, CDT-807 AC1), and for the session's visible text.
 func (c *Capture) consumeLine() {
 	if len(c.line) > 0 {
 		c.readFrame(string(c.line))
@@ -133,7 +151,7 @@ func (c *Capture) readFrame(line string) {
 			if id := src(line); id != "" {
 				c.id = id
 			} else if sp.HandshakeFrames != nil && c.handshakeErr == "" {
-				c.handshakeErr = acpSessionNewError(line)
+				c.handshakeErr = acpSessionFrameError(line, c.sessionFrame.id)
 			}
 		}
 		if sp.SessionTextFromLine != nil {
@@ -191,11 +209,14 @@ func (c *Capture) SessionTail() []string {
 	return append([]string(nil), c.lines...)
 }
 
-// acpSessionNewError reads the message of a JSON-RPC error response to the
-// client's session/new request (probe P-GK-ACP-1 fixes its id), and "" for
-// every other frame. A response that answers with a result is not an error;
-// a notification carries no id.
-func acpSessionNewError(line string) string {
+// acpSessionFrameError reads the message of a JSON-RPC error response to the
+// client's session request — the frame the route sent, `session/new` on the
+// start (probe P-GK-ACP-1 fixes its id) or `session/load` on the resume
+// (probe P-GK-ACP-4) — and "" for every other frame. The id is the route's
+// own, so the refusal the capture reports is the refusal of the frame this
+// spawn sent (SPEC-044 CDT-807 AC1). A response that answers with a result is
+// not an error; a notification carries no id.
+func acpSessionFrameError(line string, requestID int) string {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || trimmed[0] != '{' {
 		return ""
@@ -210,7 +231,7 @@ func acpSessionNewError(line string) string {
 	if json.Unmarshal([]byte(trimmed), &frame) != nil {
 		return ""
 	}
-	if frame.ID == nil || *frame.ID != acpSessionNewRequestID || frame.Error == nil {
+	if frame.ID == nil || *frame.ID != requestID || frame.Error == nil {
 		return ""
 	}
 	if frame.Error.Message == "" {
@@ -228,12 +249,23 @@ func (c *Capture) SessionID() string {
 }
 
 // HandshakeError reports why the host refused to open the session: the
-// message of the JSON-RPC error on the session/new response, empty while the
-// handshake can still land (SPEC-044 CDT-679 AC3). It satisfies the agent
-// package's HandshakeSource seam, which is how the node agent learns of the
-// refusal without parsing host output.
+// message of the JSON-RPC error on the response to the session frame this
+// route sent, empty while the handshake can still land (SPEC-044 CDT-679 AC3).
+// It satisfies the agent package's HandshakeSource seam, which is how the node
+// agent learns of the refusal without parsing host output.
 func (c *Capture) HandshakeError() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.handshakeErr
+}
+
+// HandshakeSessionFrame names the session frame this capture's route sent —
+// "session/new" on the start transport, "session/load" on the resume's load
+// transport (SPEC-044 CDT-807 AC1). It satisfies the agent package's
+// HandshakeFrameSource seam, which is how the node agent names the frame a
+// refusal belongs to in the handshake halt, without parsing host output.
+func (c *Capture) HandshakeSessionFrame() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sessionFrame.method
 }

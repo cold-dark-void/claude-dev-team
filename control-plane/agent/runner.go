@@ -100,6 +100,19 @@ func (n Native) HandshakeError() string {
 	return src.HandshakeError()
 }
 
+// HandshakeSessionFrame reports the session frame the runner's stdout sink says
+// its route sent (SPEC-044 CDT-807 AC1): "session/new" on the start transport,
+// "session/load" on the resume's load transport. The sink reads through
+// HandshakeFrameSource. A nil sink, io.Discard, and any plain writer carry no
+// reading and report "".
+func (n Native) HandshakeSessionFrame() string {
+	src, ok := n.Stdout.(HandshakeFrameSource)
+	if !ok {
+		return ""
+	}
+	return src.HandshakeSessionFrame()
+}
+
 // CapturedOutputTS reports the last output time the runner's stdout sink has
 // stamped (SPEC-044 CDT-671 AC2): the time the capture saw the host's stream,
 // read through ProgressSource. A nil sink, io.Discard, and any plain writer

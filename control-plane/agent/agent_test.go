@@ -1707,6 +1707,27 @@ type acpCapture struct {
 	line    []byte
 	id      string
 	handErr string
+
+	// sessionFrame names the session frame this capture's route sent and
+	// refusedID the request id its answer carries (SPEC-044 CDT-807 AC1). The
+	// zero values are the start's: `session/new`, answered under id 1.
+	sessionFrame string
+	refusedID    int
+}
+
+// The request ids of the two session frames: the start's session/new (probe
+// P-GK-ACP-1) and the resume load route's own id (SPEC-044 CDT-807 AC1).
+const (
+	acpStartRequestID = 1
+	acpLoadRequestID  = 2
+)
+
+// refuseID is the request id this capture's route sent.
+func (c *acpCapture) refuseID() int {
+	if c.refusedID != 0 {
+		return c.refusedID
+	}
+	return acpStartRequestID
 }
 
 // Write consumes the stream byte by byte and parses each complete line: a
@@ -1748,7 +1769,7 @@ func (c *acpCapture) consumeLine() {
 	switch {
 	case frame.Result.SessionID != "" && c.id == "":
 		c.id = frame.Result.SessionID
-	case c.id == "" && frame.ID != nil && *frame.ID == 1 && frame.Error != nil:
+	case c.id == "" && frame.ID != nil && *frame.ID == c.refuseID() && frame.Error != nil:
 		c.handErr = fmt.Sprintf("code %d: %s", frame.Error.Code, frame.Error.Message)
 	}
 }
@@ -1763,6 +1784,18 @@ func (c *acpCapture) HandshakeError() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.handErr
+}
+
+// HandshakeSessionFrame names the session frame this capture's route sent,
+// satisfying HandshakeFrameSource the way hostadapter.Capture does (SPEC-044
+// CDT-807 AC1). A capture that names none is the start's `session/new`.
+func (c *acpCapture) HandshakeSessionFrame() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sessionFrame == "" {
+		return sessionNewFrameName
+	}
+	return c.sessionFrame
 }
 
 // The probe transcript's layout: the frames the agent answered with, then the
@@ -1990,14 +2023,53 @@ func TestSuperviseHandshakeHaltsOnTheSessionNewError(t *testing.T) {
 	h := haltedRow(t, eng, runID)
 	if h.Reason != run.ReasonHandshakeFailed ||
 		!strings.Contains(h.Detail, "session/new") ||
+		strings.Contains(h.Detail, "session/load") ||
 		!strings.Contains(h.Detail, "session load was superseded") {
-		t.Errorf("halt = %+v, want a reason that names the handshake failure", h)
+		t.Errorf("halt = %+v, want a reason that names the handshake failure "+
+			"and the start's session/new frame (SPEC-044 CDT-807 AC1)", h)
 	}
 	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 1 {
 		t.Errorf("run_halted rows = %d, want exactly one", n)
 	}
 	if rec, err := readPIDFile(runID); err != nil || rec.RunnerPID != 0 {
 		t.Errorf("pidfile survived the halt: %+v (err %v)", rec, err)
+	}
+}
+
+// AC1 (CDT-807): a refused `session/load` is named by its own frame. The
+// resume's handshake sends `session/load` under a request id of its own, and
+// the capture reads the refusal by that id, so the halt detail names
+// `session/load` and never `session/new` — the start's wording above is
+// unchanged.
+func TestSuperviseHandshakeHaltsOnTheSessionLoadError(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-807"
+	acpFiles(t)
+	cap := &acpCapture{sessionFrame: "session/load", refusedID: acpLoadRequestID}
+	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
+
+	// The child answers the load handshake with the refusal and idles: the
+	// resumed session never opened, so the run gets a name, not a ride.
+	req := startReq(runID,
+		`read a; read b; read c; `+
+			`printf '%s\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32603,`+
+			`"message":"session load was superseded"}}'; `+
+			`sleep 30`)
+	req.Handshake = acpHandshakeFrames
+
+	err := a.Supervise(context.Background(), eng, req)
+	if !errors.Is(err, ErrHandshakeFailed) {
+		t.Fatalf("supervise err = %v, want ErrHandshakeFailed", err)
+	}
+	if st := state(t, eng, runID); st.Name() != "halted:handshake_failed" {
+		t.Fatalf("state = %s, want the named halt", st.Name())
+	}
+	h := haltedRow(t, eng, runID)
+	if !strings.Contains(h.Detail, "session/load") ||
+		strings.Contains(h.Detail, "session/new") ||
+		!strings.Contains(h.Detail, "session load was superseded") {
+		t.Errorf("halt = %+v, want a detail that names the refused session/load "+
+			"frame and carries its message", h)
 	}
 }
 

@@ -81,9 +81,33 @@ const (
 
 	// acpSessionLoadRequestID is the request id of the resume handshake's
 	// load frame (SPEC-044 CDT-760, probe P-GK-ACP-4). The load frame takes
-	// the place of `session/new` in the handshake, so it shares that id and
-	// the capture reads its answer — and its refusal — by the same id.
-	acpSessionLoadRequestID = acpSessionNewRequestID
+	// the place of `session/new` in the handshake, but it is a request of its
+	// own: JSON-RPC ids are client-chosen and the host's answers echo the id
+	// the client sent — P-GK-ACP-1 answered initialize id 0 and session/new
+	// id 1, and the recorded P-GK-ACP-4 load frame sent id 1 and its answer
+	// echoed id 1. The load route names its own id so the capture reads a
+	// refused load as the load frame's refusal, never as a session/new one
+	// (SPEC-044 CDT-807 AC1).
+	acpSessionLoadRequestID = 2
+)
+
+// acpSessionFrame is the session frame of one client-opened transport: the
+// method the host answers and the request id the route sends it with. The
+// start's `session/new` and the resume's `session/load` are two frames with
+// two ids (SPEC-044 CDT-807 AC1), so a spawn names the frame its handshake
+// writes and the capture reads that frame's answer — and its refusal — by
+// that id.
+type acpSessionFrame struct {
+	method string
+	id     int
+}
+
+var (
+	// acpNewSessionFrame is the start's session frame (probe P-GK-ACP-1).
+	acpNewSessionFrame = acpSessionFrame{method: "session/new", id: acpSessionNewRequestID}
+	// acpLoadSessionFrame is the session frame of the resume's load route
+	// (probe P-GK-ACP-4).
+	acpLoadSessionFrame = acpSessionFrame{method: "session/load", id: acpSessionLoadRequestID}
 )
 
 // resumeSpec is the AC-4 named resume invocation of one host: a distinct
@@ -138,11 +162,22 @@ type resumeSpawn struct {
 	// SessionIDFromLine is the session-id source of the frame this route's
 	// transport answers.
 	SessionIDFromLine func(line string) string
+
+	// SessionFrame names the session frame this route's handshake writes and
+	// the id it carries (SPEC-044 CDT-807 AC1): the capture of this spawn
+	// reads that frame's refusal by that id. A route on the host's own
+	// transport writes no handshake and names the start's frame.
+	SessionFrame acpSessionFrame
 }
 
-// resumeSpawnOf resolves one resume request into one spawn. The matrix gates
-// the route before this runs (Adapter.Resume); every refusal it can name
-// lands here, before the node agent sees the spawn.
+// resumeSpawnOf resolves one resume request into one spawn, given the host's
+// recorded ACP load verdict. The matrix gates the route before this runs
+// (Adapter.Resume); every refusal it can name lands here, before the node
+// agent sees the spawn.
+//
+// The verdict travels as this argument (SPEC-044 CDT-807 AC4): Adapter.Resume
+// reads the recorded matrix record and hands it in, so the route reads no
+// package state of its own and a caller can resolve a route under any record.
 //
 // A host with an ACPResume route re-spawns its launch argv and writes the
 // handshake of that transport: `session/load` with the captured id when the
@@ -150,13 +185,13 @@ type resumeSpawn struct {
 // when it does not — the AC1 fallback, whose first prompt is the run's
 // premise row (CDT-665 M16). A host with no ACP route rides the AC-4 named
 // headless invocation and writes no frames.
-func resumeSpawnOf(req ResumeRequest) (resumeSpawn, error) {
+func resumeSpawnOf(req ResumeRequest, load ACPProbe) (resumeSpawn, error) {
 	sp, err := specOf(req.Host)
 	if err != nil {
 		return resumeSpawn{}, err
 	}
 	if sp.ACPResume != nil {
-		return acpResumeSpawn(req, sp)
+		return acpResumeSpawn(req, sp, load)
 	}
 	rs := sp.Resume
 	switch {
@@ -194,13 +229,17 @@ func resumeSpawnOf(req ResumeRequest) (resumeSpawn, error) {
 // source — the frame that route prints its session id on.
 func headlessResumeSpawn(sp spec, args []string) resumeSpawn {
 	return resumeSpawn{Command: sp.Resume.Command, Args: args,
-		SessionIDFromLine: sp.SessionIDFromLine}
+		SessionIDFromLine: sp.SessionIDFromLine,
+		// No client handshake rides this route, so no frame of its own is
+		// sent; naming the start's frame keeps the capture's reading defined.
+		SessionFrame: acpNewSessionFrame}
 }
 
 // acpResumeSpawn is one resolved spawn on the client-opened transport
 // (SPEC-044 CDT-760 AC1/AC3): the launch argv, so the argv and the handshake
-// agree by construction.
-func acpResumeSpawn(req ResumeRequest, sp spec) (resumeSpawn, error) {
+// agree by construction. The load verdict `load` is the caller's record
+// (SPEC-044 CDT-807 AC4) — this builder reads no package state.
+func acpResumeSpawn(req ResumeRequest, sp spec, load ACPProbe) (resumeSpawn, error) {
 	switch {
 	case req.Continue:
 		return resumeSpawn{}, refusalOf(req.Host, CapResume,
@@ -215,18 +254,22 @@ func acpResumeSpawn(req ResumeRequest, sp spec) (resumeSpawn, error) {
 		return resumeSpawn{}, ErrNoSessionID
 	}
 	args := append([]string(nil), sp.LaunchArgs...)
-	if _, _, confirmed := ACPLoadConfirmed(req.Host); confirmed &&
+	if _, _, confirmed := ACPLoadConfirmed(load); confirmed &&
 		sp.ACPResume.LoadHandshake != nil {
 		return resumeSpawn{Command: sp.LaunchCommand, Args: args,
 			Handshake:         sp.ACPResume.LoadHandshake(req.SessionID),
-			SessionIDFromLine: sp.ACPResume.LoadedSessionID}, nil
+			SessionIDFromLine: sp.ACPResume.LoadedSessionID,
+			// The route writes session/load under its own request id, and its
+			// capture reads that frame's refusal by that id (CDT-807 AC1).
+			SessionFrame: acpLoadSessionFrame}, nil
 	}
 	// The AC1 fallback: no confirmed load method, so the resume opens a new
 	// ACP session with the start's handshake and the run's premise row is
 	// that session's first prompt. An assumed handshake is never the answer.
 	return resumeSpawn{Command: sp.LaunchCommand, Args: args,
 		Handshake:         handshakeFramesOf(req.Host),
-		SessionIDFromLine: sp.SessionIDFromLine}, nil
+		SessionIDFromLine: sp.SessionIDFromLine,
+		SessionFrame:      acpNewSessionFrame}, nil
 }
 
 // omniJSON builds one compact JSON object from ordered key/value pairs. A
@@ -341,6 +384,11 @@ func acpInitializeFrames() []string {
 // The loaded session idles until its next `session/prompt` — the steer route —
 // so a resume that lands here is steerable, and a run whose premise row is
 // still pending gets that row as this session's first prompt (CDT-665 M16).
+//
+// The route sends the load frame under its own request id, not the id the probe
+// happened to choose: the answer echoes the client's id, so the id is the
+// client's to pick, and the client picks one distinct from `session/new`'s so
+// each route reads its own refusal (SPEC-044 CDT-807 AC1).
 func grokLoadHandshakeFrames(sessionID string) func(cwd string) []string {
 	return func(cwd string) []string {
 		return append(acpInitializeFrames(),
@@ -400,6 +448,16 @@ func contentText(raw json.RawMessage) string {
 // lines. A tool_call update, a thought chunk, and any frame that is not an
 // agent-message chunk carry no session text: the banner the plugin prints is
 // the assistant's reply, never a tool transcript.
+//
+// A frame the host marks replay carries no session text either
+// (params._meta.isReplay: true, the marker the P-GK-ACP-4 load probe recorded):
+// during a `session/load` the host replays the captured session, and the text
+// of the stint that already ran is not this run's text — a resumed run's
+// banner tail carries only the resumed stint's own lines, so a replayed banner
+// can never complete it (SPEC-044 CDT-807 AC2). The suppression rides the
+// host's marker, never a window of time: a mid-work takeover whose premise
+// pair is closed lands no first prompt, and its live text is live from the
+// first frame.
 func acpMessageText(line string) string {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || trimmed[0] != '{' {
@@ -412,13 +470,17 @@ func acpMessageText(line string) string {
 				SessionUpdate string          `json:"sessionUpdate"`
 				Content       json.RawMessage `json:"content"`
 			} `json:"update"`
+			Meta struct {
+				IsReplay bool `json:"isReplay"`
+			} `json:"_meta"`
 		} `json:"params"`
 	}
 	if json.Unmarshal([]byte(trimmed), &frame) != nil {
 		return ""
 	}
 	if frame.Method != "session/update" ||
-		frame.Params.Update.SessionUpdate != "agent_message_chunk" {
+		frame.Params.Update.SessionUpdate != "agent_message_chunk" ||
+		frame.Params.Meta.IsReplay {
 		return ""
 	}
 	return contentText(frame.Params.Update.Content)

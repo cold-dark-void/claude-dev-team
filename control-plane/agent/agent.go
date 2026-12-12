@@ -989,6 +989,34 @@ type HandshakeSource interface {
 	HandshakeError() string
 }
 
+// HandshakeFrameSource is the reading of which session frame a client-opened
+// transport sent (SPEC-044 CDT-807 AC1): "session/new" on the start route,
+// "session/load" on the resume's load route, and "" from a sink that carries no
+// reading. The refusal the halt names belongs to that frame, so the halt detail
+// names the frame the route really sent. The agent asks for the name and never
+// parses host output — the same seam HandshakeSource holds.
+type HandshakeFrameSource interface {
+	HandshakeSessionFrame() string
+}
+
+// sessionNewFrameName is the session frame of a start, and the name the halt
+// detail falls back to when the sink carries no reading of its own (SPEC-044
+// CDT-807 AC1).
+const sessionNewFrameName = "session/new"
+
+// handshakeFrameName names the session frame one run's route sent, and the
+// start's frame when that runner carries no reading (SPEC-044 CDT-807 AC1).
+func (a *Agent) handshakeFrameName(runID string) string {
+	src, ok := a.runRunner(runID).(HandshakeFrameSource)
+	if !ok {
+		return sessionNewFrameName
+	}
+	if name := src.HandshakeSessionFrame(); name != "" {
+		return name
+	}
+	return sessionNewFrameName
+}
+
 // capturedID reports the session id one run's runner capture holds right now, ""
 // when that runner carries no capture. The handshake's judgements ask this and
 // never the loop's tick snapshot: the snapshot only advances when a journal
@@ -1162,19 +1190,24 @@ func (a *Agent) deliverHandshake(ctx context.Context, m *run.Machine, token int6
 
 // handshakeHaltCause names why a client handshake cannot complete, and ""
 // while it can still land (SPEC-044 CDT-679 AC3): the host answered the
-// session/new request with a JSON-RPC error, or the bounded wait for the
+// session request with a JSON-RPC error, or the bounded wait for the
 // captured session id ran out with nothing captured. The bound is the premise
 // session wait — the same host answer both the premise and this halt wait for.
 // The id is the capture's reading as well as the loop's: an id the host named is
 // an open session, whatever this tick journaled.
+//
+// The refusal detail names the session frame the route sent (SPEC-044
+// CDT-807 AC1): a refused `session/load` names `session/load`, never
+// `session/new`. The capture reads that refusal by the id its own route sent,
+// so the two frames cannot be confused.
 func (a *Agent) handshakeHaltCause(runID string, hs *handshake, sessionID string) string {
 	if sessionID != "" || a.capturedID(runID) != "" {
 		return ""
 	}
 	if src, ok := a.runRunner(runID).(HandshakeSource); ok {
 		if msg := src.HandshakeError(); msg != "" {
-			return fmt.Sprintf("the host's session/new response carries a "+
-				"JSON-RPC error (%s)", msg)
+			return fmt.Sprintf("the host's %s response carries a "+
+				"JSON-RPC error (%s)", a.handshakeFrameName(runID), msg)
 		}
 	}
 	if !hs.since.IsZero() {

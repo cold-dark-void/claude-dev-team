@@ -1558,7 +1558,14 @@ the agent writes frames, never builds them.
     by AC3's probe) or, when no load method exists, opens a new ACP
     session (`session/new`) whose first prompt resumes the run's workflow
     from its on-disk state (the run's journaled premise row per CDT-665
-    M16 is the resume prompt's source). Proofs: hostadapter tests that a
+    M16 is the resume prompt's source). Grok's `Continue` and `Fork`
+    resume requests refuse with caller-visible matrix refusals that name
+    the ACP transport (`acpResumeSpawn`) — the headless shapes are gone
+    with the argv. The fallback's first prompt rides the run's premise
+    pair: a takeover whose premise pair has closed opens the new session
+    with no first prompt — latent while the load method is confirmed,
+    because the fallback never rides today (recorded note, CDT-807 AC5).
+    Proofs: hostadapter tests that a
     Grok resume produces the ACP launch argv and the matching handshake,
     and that no hostadapter route can produce a mixed-transport spawn
     (`control-plane/hostadapter/hostadapter_test.go`).  
@@ -1736,6 +1743,104 @@ the agent writes frames, never builds them.
   stream that ends before its frame under the fix reports the end error
   and the server-side cause in the failure output. Proofs: the chief
   stream suite at `-count=50 -race` (AC2(b)) records zero failures.
+
+### CDT-807
+
+  CDT-807 scopes the six undocumented drift notes from the CDT-760
+  spec-alignment check (2026-12-11, v2.9.19 pre-ship). Two are code fixes
+  at the Grok ACP resume seam (`control-plane/hostadapter`), one is a
+  citation fix, one is a test-locality refactor, and two are recorded
+  notes with no code change (AC5, also carried as the two sentences
+  CDT-807 appends to CDT-760 AC1). Items 1 and 2 touch a live-probed
+  wire shape; each AC names the evidence its delta rides.
+
+- **AC1.** A refused `session/load` is named by its own frame. The resume
+    handshake's load request carries a request id distinct from the
+    start's `session/new` id — `acpSessionLoadRequestID` no longer
+    aliases `acpSessionNewRequestID` (`launch.go`) — the capture reads
+    the load answer and its refusal by that id (`capture.go`'s error
+    reader takes the id of the frame the route sent, not the shared
+    constant), and the handshake halt's detail names `session/load`,
+    never `session/new`, when the load is refused (`agent.go`
+    `handshakeHaltCause`). The start route's refusal detail is
+    unchanged. The probe-pinning test keeps the recorded P-GK-ACP-4
+    bytes except the load frame's `id` field: the request id is
+    client-chosen JSON-RPC, the probe's answers echo the client's id
+    (initialize id 0, load id 1), and that echo is the evidence the
+    distinct id rides. The recorded probe transcript
+    (`testdata/grok-acp-session-load-frames.jsonl`) and the matrix
+    § P-GK-ACP-4 record stay byte-for-byte what the probe sent; the id
+    delta is recorded here, not by editing the probe record. Proofs:
+    hostadapter tests that a JSON-RPC error response carrying the load
+    request id yields `HandshakeError` and a halt detail that names
+    `session/load` while the `session/new` detail stays worded for
+    `session/new`, and that the load route's session-id reading is
+    indifferent to the id
+    (`control-plane/hostadapter/hostadapter_test.go`,
+    `control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC2.** Replay text never seeds the banner tail. The text the host
+    replays out of the captured session during a `session/load` resume —
+    the `session/update` frames the host marks replay
+    (`params._meta.isReplay: true`, the P-GK-ACP-4 recorded marker) —
+    never reaches `SessionTail`, so a resumed run's banner tail carries
+    only the resumed stint's own text and the CDT-805 AC3 banner scan
+    never reads the previous stint's text. The live
+    `agent_message_chunk` stream (the P-GK-CTR-3c steer record) lands
+    unchanged, and a replay line shaped like the completion banner
+    cannot complete the run. The suppression rides the host's replay
+    marker, not a before-the-first-prompt window: a window would
+    suppress the live text of a mid-work takeover whose premise pair is
+    closed, where no first prompt ever lands (AC5's latent case). This
+    AC is also the ticket's one spec sentence on the live-probe risk:
+    the probe records one replay frame — a `user_message_chunk` — and
+    the marker on an `agent_message_chunk` replay frame is unprobed
+    live, so the test composes the recorded replay envelope with the
+    recorded live chunk kind and the matrix § P-GK-ACP-4 record stays
+    the one-frame evidence. Proofs: hostadapter tests that feed the
+    capture the replay-marked session/update frame in the
+    `agent_message_chunk` kind and assert `SessionTail` stays empty of
+    it while live text still lands
+    (`control-plane/hostadapter/hostadapter_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC3.** The probe-dir citation names the evidence. `matrix.go`'s
+    `acpResumeLoad` comment cites `/tmp/cdt760-probe-MEtb` — the cwd the
+    recorded P-GK-ACP-4 initialize result and the matrix § P-GK-ACP-4
+    record carry — in place of `/tmp/cdt760-probe2-j6ro`. Comment-only;
+    no test proves a citation.
+- **AC4.** The verdict swap is local state.
+    `TestResumeRouteFollowsTheMatrixLoadVerdict`'s unconfirmed and
+    negative cases pass their `ACPProbe` record to the route as an
+    argument — the verdict source travels into `resumeSpawnOf` /
+    `acpResumeSpawn`, and the package's recorded `acpResumeLoad` map is
+    read-only at test time — so no test mutates package-level state and
+    the suite holds under `-race` beside parallel tests. Proofs: the
+    same route-verdict pins ride the parameterized verdict
+    (`control-plane/hostadapter/hostadapter_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC5.** Two recorded notes, no code change, carried as the two
+    sentences CDT-807 appends to CDT-760 AC1. (a) Grok's `Continue` and
+    `Fork` resume requests refuse with caller-visible matrix refusals
+    that name the ACP transport (`acpResumeSpawn`; SPEC-044 CDT-760
+    AC1) — the behavior CDT-760 shipped is now named in its scope text.
+    (b) The AC1 fallback's first prompt is the run's premise row only
+    while the premise pair is PENDING (`deliverPremise`'s
+    `premiseClosed` short-circuit): a mid-work takeover of a run whose
+    premise already closed opens an ACP session with no first prompt —
+    latent while Grok's load verdict is confirmed, because the fallback
+    never rides today. The note names the case; refusing or fixing it is
+    not this ticket's scope.
+- **AC6.** [process] Ship as a patch. The fix lands through `/release`
+    as a patch release: `control-plane/VERSION` moves to `0.9.18` (the
+    SPEC-010 CDT-692 release gate fails closed on a control-plane code
+    change without one — the CDT-808 precedent), and the plugin's
+    version triple (`CHANGELOG.md`, `.claude-plugin/plugin.json`, the
+    root `package.json`) rides the same patch. Gate decision cards
+    record actor `claude-opus-driver`, decided_by `operator` — never
+    decided_by `user`. A foreign flaky test at the ship gate is named in
+    the notes and halts; the driver rules on each one. The delivery
+    commit carries no `.db` file, no render, and no `.claude/runs/`
+    entry.
 
 ## Notes
 
@@ -2073,6 +2178,7 @@ gap, not a guarantee.
 
 | Date | Change |
 |------|--------|
+| 2026-12-12 | CDT-807 scoped (light): six CDT-760 spec-alignment drift notes dispositioned per the operator's rulings — two fixes at the Grok ACP resume seam (a refused `session/load` gets its own request id and a halt detail that names `session/load`; `session/load` replay text marked `isReplay` by the host never seeds `SessionTail`, the banner tail stays this stint's own), the `matrix.go` probe-dir citation corrected to `/tmp/cdt760-probe-MEtb`, `TestResumeRouteFollowsTheMatrixLoadVerdict` refactored onto a parameterized verdict so no test mutates the package-level `acpResumeLoad` map, and two recorded notes with no code change (Grok `Continue`/`Fork` refusals are caller-visible and name the ACP transport; the AC1 fallback's premise-gated first prompt leaves a closed-premise mid-work takeover with no first prompt — latent while the load verdict is confirmed). Both CDT-760 amendments ride its AC1 text. The two wire-shape deltas name their evidence: the distinct request id rides the probe's client-id echo (initialize id 0, load id 1), and the replay suppression rides the P-GK-ACP-4 recorded `params._meta.isReplay: true` marker — the `agent_message_chunk` replay kind is unprobed live and the test composes the recorded envelope with the recorded live chunk kind. `### CDT-807` AC1–AC6; AC6 is the `[process]` release AC (patch, `control-plane/VERSION` → `0.9.18`). |
 | 2026-12-12 | CDT-808 AC6 gap closed: the sweep's detection pattern was the scope, and it was too narrow. The shipped sweep matched `printf .* \| *grep -q` — a literal `-q` directly after `grep`, with a `printf` producer. The defect is the consumer's early exit, which no flag spelling changes, so the same EPIPE flake lived on in `-Fq`, `-Fxq`, `-Eq`, `-Eiq`, `-F -q`, `-E -q`, and `--quiet`, and behind every non-`printf` producer (`git`, `jq`, `sed`, `awk`, `ls`, `env`, `cut`, `echo`, `find`, `tr`, `head`, and the suites' own helpers `flat`, `section`, `md_section`, `audit_section`, `notices`, `grep`). The Tech Lead flagged the first class at `skills/release/test-bump-class.sh:814`/`:826` (`! printf '%s\n' "$OUT" \| grep -Fq …` — `$OUT` is grepped by `-Fq`, so the matched assertion flipped under load). The re-scan uses a quote- and `$( )`-depth-aware scanner: a `\|` inside a quoted string, inside `$( … )`, a `||`, or a `2>&1` is not a pipeline boundary. It enumerated **103 instances across 31 `skills/*/test-*.sh` files** — 85 by the mechanical capture-then-grep rewrite and 18 by hand — and reports **0** sites afterwards, with the pre-fix files as the positive control that the detector fires. Hand classes: a producer after a `\|\|` boundary (`release/test-bump-class.sh:814`, `:826`, `autopilot/test-contract-prose.sh:332`); a producer carrying a redirection, kept whole inside the substitution (`advisor/test-class-verify.sh:496`, `:504`, `council/test-verify-prompts.sh:283`, `council/test-verify-span-coverage.sh:457`, `init-orchestration/test-hook-templates-exec.sh:716`); a quoted literal containing angle brackets (`autopilot/test-end-state-safety.sh:871`); multi-line pipelines (`council/test-workflow-static.sh:881`, `release/test-ship-history.sh:324` — a three-stage producer nested in `$( )`, where the substitution reader drains it, so the early exit cannot kill it — and `validate-memory/test-reconcile.sh:152`, a multi-line python producer captured into `PG_PROBE`); a `bash -c` inner shell, cured for uniformity (`council/test-tier-engine.sh:304`); an awk-program and a function-body producer (`council/test-tier-grade.sh:525`, `epic/test-seal-safety.sh:493`); a command-substitution context (`intercom/test-poller.sh:1214`); and the one inverted consumer — `init-orchestration/test-disclose-force.sh:156` `grep -qv` reads "no line matched" from zero piped lines, where a here-string always feeds one empty line that satisfies `-v`, so the capture carries an explicit `[ -n "$HDR_EXIT1" ]` guard. Static proof: 0 residual sites across all 105 `skills/*/test-*.sh` files, `bash -n` clean on all 31 touched files, every touched file keeps its final newline (`council/test-waves.sh` gained the missing EOF newline), and the q-flag `grep` count per file is unchanged — no assertion added, dropped, or duplicated. Suites, strictly serial: all 31 touched `skills/*/test-*.sh` files — 30 pass, 1 skips at rc=77 (`init-orchestration/test-hook-templates-exec.sh`, `SKIP: … missing command: shellcheck`, the environment skip recorded at ship time); the 8 touched dirs that own a `skills/<dir>/test.sh` runner pass it serially — advisor, autopilot, control-plane, council, epic, intercom, release, release-train. The per-file loop closes suite stdin (`< /dev/null`): a suite's `git` call otherwise eats the loop's file list, so the first pass stopped after 21 files and every skipped file was re-run alone and passed.Version files untouched. |
 | 2026-12-12 | CDT-808 AC5–AC7 shipped: flakes 2 and 3 die at their mechanism. **AC5** — flake 2's mechanism is reproduced on this branch: under `set -o pipefail`, `printf "%s\n" "my file.txt" $tail200000 \| grep -Fxq "my file.txt"` exits **141** with the pattern present (the consumer exits at its first match, the producer's tail write dies of EPIPE, and the pipeline status makes a matched assertion read as missing); the cure `out=$(printf …); grep -Fxq … <<<"$out"` exits **0**. Applied to every early-exit pipe in `skills/review-and-commit/test-scope.sh`, the confirmed line 63 (`spaced path missing`) and line 37 (`git diff --cached --name-only \| grep -qx unstaged.txt`, same early exit, an external producer captured with `out=$(git …)`). No timeout raised, no `set -o pipefail` dropped. Suite: `PASS=17 FAIL=0`. **AC6** — the sweep is exact: 361 instances across 59 `skills/*/test-*.sh` suites (the scope-time count, re-counted on this tree), all rewritten to capture-then-grep in one pass with each check's pattern and `-q`/`-qx`/`-Fxq` flags preserved; the full touched-file list (59 paths, grouped by skill, per-file instance counts) is in this fix's commit message. Evidence: 58 suites pass, 1 skips at rc=77 (`skills/init-orchestration/test-hook-templates-exec.sh` — `SKIP: missing command: shellcheck`, an environment skip); the 10 touched dirs that own a `skills/<dir>/test.sh` runner pass it serially (advisor, autopilot, control-plane, council, craft-loop, epic, intercom, release, retro-gate, skill-lint); `bash -n` is clean on all 59 and none lost its final newline; `grep -lE "printf .* \| *grep -q" skills/*/test-*.sh` now matches 0 files; the 406 instances in `skills/*/test.sh` runners and `skills/worktree-lib-test.sh` are untouched (out of the operator's scope). `grep -q` counts are preserved 1:1 in 58 of 59 files; `skills/review-and-commit/test-fences.sh` gains one because the single `! printf "$1" "$2" \| grep -q X` over two files became the equivalent `! grep -q X <<<"$1" && ! grep -q X <<<"$2"`. **AC7** — flake 3's trigger is named by injected seam, not by hypothesis: two journal reads sit between the SSE headers and the first frame. The first is `replayStream`'s `EventsAfter` (the code-order hypothesis, confirmed). The second is the fan seed's `EventsAfter` in `startFanLocked`, whose error was swallowed — the hub cursor stayed 0, so the replay bound by that snapshot emitted nothing for a journal that held rows, and with the base context cancelled (M8 shutdown) the handler returned a 200 whose first byte was the EOF. Evidence: `TestStreamPreFrameJournalFailureRefusesBeforeAnyStreamByte` (new) fails on the pre-fix tree with `the unseeded hub opened a stream: status 200, 0 frames, row 1 unsent` and `the failed replay read opened a stream: status 200, 0 frames — headers before the first fallible read leave the client an EOF`. The wall-clock flake itself did not recur at `-count=200 -race` (200 PASS, 0 FAIL) — the CDT-810 log that recorded it is gone — so the seam test is the named-path proof and the fix is applied to both reads. Fix: both reads move before `WriteHeader`, `register()`/`startFanLocked()` return the seed read's error, and `statusOf` maps the new `ErrStreamJournal` to 503 before any stream byte — the SPEC-047 M6 cap discipline extended to the read, transient by nature so the client's reconnect is the recovery. The test side names the cause: `openStream` reports a non-200 refusal with the server's body, `next` reports the end error with the frame count, and a refusal is asserted as the JSON envelope with no `data:` byte. **AC2 evidence** (G-02 `golang:1.27-bookworm@sha256:4fa7c968…`, suites strictly serial, never two `go test` runs at once): `bash control-plane/test.sh -race` exit 0, every package `ok`; the three never-parks tests `-count=50 -race` → `ok control-plane/agent 220.5 s`, 0 failures (150 executions); `TestChiefShutdownClosesEveryStreamAndReleasesTheRegistry -count=50 -race` → 50 PASS / 0 FAIL; the whole `-run TestStream` family `-count=50 -race` → 1050 PASS / 0 FAIL; `skills/review-and-commit/test-scope.sh` ran 450 times (nine 50-run cycles) while `bash control-plane/test.sh` ran concurrently → 0 failures on both sides. `control-plane/test.sh` now forwards its arguments to `go test`, so `-race`/`-count=N` reach the lane. The four Live container tests skip in the G-02 lane (no Docker socket), so this run took no container name and collided with nothing. No version file moves: `control-plane/VERSION`, `.claude-plugin/plugin.json`, `CHANGELOG.md`, and the root `package.json` are untouched (AC4 ships the patch). |
 | 2026-12-12 | CDT-808 scope expanded by the operator mid-run: one flake becomes three, all fixed at root cause with no raised timeout. Flake 2 is the SIGPIPE race in `skills/review-and-commit/test-scope.sh` — CI run 48899539462 attempt 1 (2026-12-11T23:55:34Z, v2.9.22) failed `PASS=16 FAIL=1` on `FAIL: spaced path missing: gone.txt` one line below `test-scope.sh: line 63: printf: write error: Broken pipe`: under `set -o pipefail`, `grep -Fxq` exits at its first match and the `printf` builtin's tail write dies of EPIPE, so the matched assertion reports missing — the consumer's early exit, not the data, is the defect. Flake 3 is the EOF failure of `TestChiefShutdownClosesEveryStreamAndReleasesTheRegistry` (`control-plane/chief/stream_test.go:665`) recorded in a CDT-810 ship-gate M14 verify run under a concurrent second suite instance — `apiStream` writes headers before any frame and its only pre-frame code-order exit is a `replayStream` read-error return, but the council's verify log is gone, so the trigger must be named by evidence before the fix. The sweep directive: every `printf … | grep -q` instance in every `skills/*/test-*.sh` suite — 361 instances across 59 suites, enumerated at scope time — takes the same capture-then-grep cure in one pass. Proof rules tighten: the Go flakes run `-count=50 -race` (the shipped flake-1 AC2 evidence ran without `-race` and is re-proven), and `test-scope.sh` runs 50× while `bash control-plane/test.sh` runs concurrently, zero failures. Ship notes: patch release (v2.9.24), the version triple is `CHANGELOG.md` + `.claude-plugin/plugin.json` + the root `package.json` (all 2.9.23; `control-plane` carries no `package.json` and `control-plane/VERSION` stays untouched per AC4), the release commit's `git show --stat` carries no `*.db`/`.claude/runs/`/`.png`, and CI is green before the ship closes; the CDT-810 live-container busyness is not a halt reason. `### CDT-808` now carries AC1–AC7; proofs in `control-plane/agent/agent_test.go`, `control-plane/chief/stream_test.go`, and the swept `skills/*/test-*.sh` suites. |

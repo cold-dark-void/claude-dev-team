@@ -247,11 +247,13 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 	if err := route(req.Host, CapResume); err != nil {
 		return nil, err
 	}
-	spawn, err := resumeSpawnOf(req)
+	// The load verdict travels into the route as this record (SPEC-044
+	// CDT-807 AC4): the matrix is read here, once, and read-only.
+	spawn, err := resumeSpawnOf(req, acpLoadVerdict(req.Host))
 	if err != nil {
 		return nil, err
 	}
-	cap := NewCaptureRoute(req.Host, spawn.SessionIDFromLine)
+	cap := NewCaptureRoute(req.Host, spawn.SessionIDFromLine, spawn.SessionFrame)
 	// CDT-665 M16: the resume carries no premise text — the resumed session
 	// continues a session that already opened — yet it carries the host's
 	// first-turn renderer, because this verb is also a takeover re-adoption

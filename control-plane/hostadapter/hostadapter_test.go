@@ -1285,6 +1285,68 @@ func TestCaptureReportsTheSessionNewRefusal(t *testing.T) {
 	}
 }
 
+// AC1 (CDT-807): the load route reads its own frame. The resume's handshake
+// sends `session/load` under a request id of its own — the id is client-chosen
+// JSON-RPC and the host's answer echoes it (P-GK-ACP-1 answered initialize id 0
+// and session/new id 1; the recorded P-GK-ACP-4 answer echoed the id the probe
+// sent) — so a refused load is read as the load frame's refusal and named for
+// that frame, and a start keeps reading the refusal of `session/new`. The
+// session-id reading of the load transport stays indifferent to the id: the
+// recorded transcript answers under the probe's id and the route reads it.
+func TestLoadRouteReadsItsOwnRequestID(t *testing.T) {
+	refusal := `{"jsonrpc":"2.0","id":%d,"error":{"code":-32603,` +
+		`"message":"session load was superseded"}}`
+	if acpSessionLoadRequestID == acpSessionNewRequestID {
+		t.Fatal("the load frame shares session/new's request id: a refusal " +
+			"cannot name the frame the host refused")
+	}
+
+	// The load route reads the answer to the id it sent, and names that frame.
+	load := NewCaptureRoute(HostGrok, acpLoadedSessionID(), acpLoadSessionFrame)
+	writeLines(t, load,
+		fmt.Sprintf(refusal, acpInitializeRequestID),
+		fmt.Sprintf(refusal, acpSessionNewRequestID),
+	)
+	if got := load.HandshakeError(); got != "" {
+		t.Errorf("HandshakeError = %q, want empty: the load route sent neither id", got)
+	}
+	writeLines(t, load, fmt.Sprintf(refusal, acpSessionLoadRequestID))
+	if got := load.HandshakeError(); !strings.Contains(got, "session load was superseded") ||
+		!strings.Contains(got, "-32603") {
+		t.Errorf("HandshakeError = %q, want the code and message of the load refusal", got)
+	}
+	if got := load.HandshakeSessionFrame(); got != "session/load" {
+		t.Errorf("HandshakeSessionFrame = %q, want the frame the load route sent", got)
+	}
+
+	// The start route stays keyed on session/new's id.
+	start := NewCapture(HostGrok)
+	writeLines(t, start,
+		fmt.Sprintf(refusal, acpSessionLoadRequestID),
+		fmt.Sprintf(refusal, acpSessionNewRequestID),
+	)
+	if got := start.HandshakeError(); !strings.Contains(got, "session load was superseded") {
+		t.Errorf("the start capture read %q, want the refusal answering session/new's id", got)
+	}
+	if got := start.HandshakeSessionFrame(); got != "session/new" {
+		t.Errorf("HandshakeSessionFrame = %q, want the start's frame", got)
+	}
+
+	// The load transport's session-id reading ignores the id: the frame that
+	// names result._meta.sessionId is the load answer, whichever id it carries.
+	for _, id := range []int{acpSessionLoadRequestID, acpSessionNewRequestID} {
+		cap := NewCaptureRoute(HostGrok, acpLoadedSessionID(), acpLoadSessionFrame)
+		writeLines(t, cap, fmt.Sprintf(
+			`{"jsonrpc":"2.0","id":%d,"result":{"_meta":{"sessionId":%q}}}`,
+			id, acpLoadedSession))
+		if got := cap.SessionID(); got != acpLoadedSession {
+			t.Errorf("the load capture read %q from an answer under id %d, want %q — "+
+				"the id is the client's, the frame is the load answer",
+				got, id, acpLoadedSession)
+		}
+	}
+}
+
 // acpShAgent is the CDT-679 integration seam: a real node agent over a real
 // journal whose child stands in for `grok agent --always-approve stdio`. The
 // child consumes the three client frames its stdin is fed, answers with the
@@ -1695,6 +1757,74 @@ func TestCaptureTailCoexistsWithTheTransportReadings(t *testing.T) {
 	}
 }
 
+// acpReplayFrame is one session/update frame the host marks replay. The probe
+// recorded exactly one replay frame — a user_message_chunk carrying
+// params._meta.isReplay: true (P-GK-ACP-4) — and the marker on an
+// agent_message_chunk replay frame is unprobed live (SPEC-044 CDT-807 AC2), so
+// the test composes the recorded envelope with the live chunk kind of the
+// P-GK-CTR-3c steer record. The envelope, the marker, and the content shape
+// stay the recorded bytes; only the kind and the text change.
+func acpReplayFrame(t *testing.T, kind, text string) string {
+	t.Helper()
+	line := acpProbeLoadFrames(t)[1]
+	var frame map[string]any
+	if err := json.Unmarshal([]byte(line), &frame); err != nil {
+		t.Fatalf("the recorded replay frame is not JSON: %v (%q)", err, line)
+	}
+	params, _ := frame["params"].(map[string]any)
+	meta, _ := params["_meta"].(map[string]any)
+	if meta["isReplay"] != true {
+		t.Fatalf("the recorded frame carries no params._meta.isReplay marker, "+
+			"want the P-GK-ACP-4 envelope: %q", line)
+	}
+	update, _ := params["update"].(map[string]any)
+	content, _ := update["content"].(map[string]any)
+	if update == nil || content == nil {
+		t.Fatalf("the recorded frame carries no session/update content: %q", line)
+	}
+	update["sessionUpdate"] = kind
+	content["text"] = text
+	raw, err := json.Marshal(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// AC2 (CDT-807): text the host replays out of the captured session is never
+// this run's text. During a session/load the host replays the session it
+// loaded as session/update frames it marks params._meta.isReplay: true (the
+// marker the P-GK-ACP-4 record carries). None of it reaches the tail the node
+// agent scans (agent.completionBanner reads this tail and nothing else), so a
+// resumed run's tail carries only the resumed stint's own lines and a replayed
+// banner line — the plugin's own success banner, whole — cannot complete the
+// run. The live agent_message_chunk stream (the P-GK-CTR-3c steer record)
+// lands unchanged: the suppression rides the host's marker, never a window of
+// time, so a mid-work takeover whose premise pair is closed keeps its live
+// text from the first frame.
+func TestCaptureDropsReplayedText(t *testing.T) {
+	cap := NewCapture(HostGrok)
+	writeLines(t, cap,
+		acpSessionNewResponse,
+		acpReplayFrame(t, "agent_message_chunk", sessionBanner+"\n"),
+		acpReplayFrame(t, "user_message_chunk", "the closed stint's premise\n"),
+	)
+	if got := cap.SessionTail(); len(got) != 0 {
+		t.Fatalf("SessionTail = %q, want empty: replayed text is not this run's "+
+			"text, and a replayed banner must never complete the run", got)
+	}
+	if got := cap.SessionID(); got != "01a20e68-d7e1-7bc0-9eb8-915deef0e64b" {
+		t.Errorf("SessionID = %q, want the id the session/new response names: "+
+			"dropping replay text costs no transport reading", got)
+	}
+
+	// The live stream lands, unchanged, after the replay.
+	writeLines(t, cap, acpChunkFrame("Resumed. "+sessionBanner+"\n"))
+	if got := cap.SessionTail(); len(got) != 1 || got[0] != "Resumed. "+sessionBanner {
+		t.Errorf("SessionTail = %q, want the live line only", got)
+	}
+}
+
 // CDT-695 AC2/AC3: the steer frame's need for a session id is spec-table data.
 // Grok's ACP frame names the session it addresses; the Claude Code stream-json
 // and omp RPC frames name none, so their corrections are ungated. mini-swe has
@@ -1762,15 +1892,34 @@ func acpProbeLoadFrames(t *testing.T) []string {
 // acpProbeLoadClientFrames is the load probe's client half — initialize,
 // notifications/initialized, and session/load naming the captured session and
 // the cwd (the __CWD__ token of the transcript).
+//
+// The one byte the shipped route changes is the load frame's request id
+// (SPEC-044 CDT-807 AC1). The id is client-chosen JSON-RPC and the host's
+// answer echoes it — P-GK-ACP-1 answered initialize id 0 and session/new id 1,
+// and the recorded load frame sent id 1 and its answer echoed id 1 — so the
+// route sends the load under its own id, distinct from session/new. The
+// recorded transcript keeps the probe's bytes byte-for-byte; the id delta lives
+// here, in the test that pins the route.
 func acpProbeLoadClientFrames(t *testing.T, cwd string) []string {
 	t.Helper()
 	lines := acpProbeLoadFrames(t)[acpLoadTranscriptFrames:]
 	out := make([]string, len(lines))
 	for i, l := range lines {
-		out[i] = strings.ReplaceAll(l, acpCWDToken, cwd)
+		l = strings.ReplaceAll(l, acpCWDToken, cwd)
+		if i == acpLoadClientFrames-1 {
+			want := fmt.Sprintf(`"id":%d,`, acpSessionLoadRequestID)
+			if l = strings.Replace(l, acpProbeLoadIDToken, want, 1); !strings.Contains(l, want) {
+				t.Fatalf("the recorded load frame carries no request id to rewrite: %q", l)
+			}
+		}
+		out[i] = l
 	}
 	return out
 }
+
+// acpProbeLoadIDToken is the request-id field of the recorded load frame — the
+// probe chose session/new's id, id 1.
+const acpProbeLoadIDToken = `"id":1,`
 
 // sameArgs reports whether two argv slices are equal, element by element.
 func sameArgs(got, want []string) bool {
@@ -1922,12 +2071,17 @@ func TestNoResumeRouteMixesTransports(t *testing.T) {
 // first prompt is the run's premise row), never an assumed handshake. The
 // route reads the same table the Grok CapResume cell cites, so the two name
 // one probe.
+//
+// AC4 (CDT-807): the verdict is an argument of the route, so the unconfirmed
+// and negative cases hand `resumeSpawnOf` their own record and never write the
+// package's verdict table — the table is read-only at test time and the suite
+// holds under -race beside parallel tests.
 func TestResumeRouteFollowsTheMatrixLoadVerdict(t *testing.T) {
 	cell, err := cell(HostGrok, CapResume)
 	if err != nil {
 		t.Fatal(err)
 	}
-	probeID, date, confirmed := ACPLoadConfirmed(HostGrok)
+	probeID, date, confirmed := ACPLoadConfirmed(acpLoadVerdict(HostGrok))
 	if !confirmed {
 		t.Fatal("the Grok CapResume cell is supported, so its ACP load method must " +
 			"carry a confirmed probe verdict — an unconfirmed verdict ships the fallback")
@@ -1957,35 +2111,32 @@ func TestResumeRouteFollowsTheMatrixLoadVerdict(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		record ACPProbe
-		absent bool
 	}{
-		{"probe says absent", ACPProbe{Confirmed: false, ProbeID: "P-GK-ACP-4", Date: "2026-12-11"}, false},
-		{"no probe record", ACPProbe{}, true},
+		{"probe says absent", ACPProbe{Confirmed: false, ProbeID: "P-GK-ACP-4", Date: "2026-12-11"}},
+		{"no probe record", ACPProbe{}},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			before, had := acpResumeLoad[HostGrok]
-			if tc.absent {
-				delete(acpResumeLoad, HostGrok)
-			} else {
-				acpResumeLoad[HostGrok] = tc.record
-			}
-			defer func() {
-				if had {
-					acpResumeLoad[HostGrok] = before
-				}
-			}()
-			if _, _, confirmed := ACPLoadConfirmed(HostGrok); confirmed {
+			if _, _, confirmed := ACPLoadConfirmed(tc.record); confirmed {
 				t.Fatal("ACPLoadConfirmed answers confirmed for a verdict that is not confirmed")
 			}
-			got := last(resumeReq(HostGrok), t)
-			if got.Handshake == nil {
+			spawn, err := resumeSpawnOf(resumeReq(HostGrok), tc.record)
+			if err != nil {
+				t.Fatalf("resume: %v", err)
+			}
+			if spawn.Handshake == nil {
 				t.Fatal("the fallback spawn carries no handshake: its child idles forever")
 			}
-			frames := got.Handshake("/tmp/wt-760")
+			frames := spawn.Handshake("/tmp/wt-760")
 			if m := acpFrameMethod(t, frames[len(frames)-1]); m != "session/new" {
 				t.Errorf("the fallback route writes %q, want the start's session/new handshake "+
 					"whose first prompt is the run's premise row", m)
+			}
+			// The capture of this spawn reads the refusal of the frame this
+			// route sent, so the route names it (CDT-807 AC1).
+			if spawn.SessionFrame != acpNewSessionFrame {
+				t.Errorf("the fallback route names the %q frame, want the frame "+
+					"its handshake writes", spawn.SessionFrame.method)
 			}
 		})
 	}
@@ -2012,7 +2163,7 @@ func acpFrameMethod(t *testing.T, frame string) string {
 func TestCaptureReadsTheRouteAnsweredFrame(t *testing.T) {
 	lines := acpProbeLoadFrames(t)
 
-	load := NewCaptureRoute(HostGrok, acpLoadedSessionID())
+	load := NewCaptureRoute(HostGrok, acpLoadedSessionID(), acpLoadSessionFrame)
 	writeLines(t, load, lines[:acpLoadTranscriptFrames]...)
 	if got := load.SessionID(); got != acpLoadedSession {
 		t.Errorf("the load capture read %q, want the session/load response's id %q",
@@ -2033,7 +2184,7 @@ func TestCaptureReadsTheRouteAnsweredFrame(t *testing.T) {
 	// The fallback route opens a new session, so its capture is the start's:
 	// it reads the session/new response, and the id it captures is the one the
 	// run journals as its host session id.
-	fallback := NewCaptureRoute(HostGrok, specs[HostGrok].SessionIDFromLine)
+	fallback := NewCaptureRoute(HostGrok, specs[HostGrok].SessionIDFromLine, acpNewSessionFrame)
 	writeLines(t, fallback, acpSessionNewResponse)
 	if got := fallback.SessionID(); got != acpNewSession {
 		t.Errorf("the fallback capture read %q, want the session/new response's id %q",
@@ -2041,7 +2192,7 @@ func TestCaptureReadsTheRouteAnsweredFrame(t *testing.T) {
 	}
 
 	// A route that names no source captures exactly like a start.
-	noSource := NewCaptureRoute(HostGrok, nil)
+	noSource := NewCaptureRoute(HostGrok, nil, acpNewSessionFrame)
 	writeLines(t, noSource, acpSessionNewResponse)
 	if got := noSource.SessionID(); got != acpNewSession {
 		t.Errorf("a route with no source read %q, want the host's start source to read %q",

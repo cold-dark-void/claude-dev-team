@@ -155,7 +155,7 @@ type ACPProbe struct {
 // a new ACP session whose first prompt is the run's premise row — and never
 // an assumed handshake.
 //
-// Grok: probe P-GK-ACP-4 (grok 1.0.106, /tmp/cdt760-probe2-j6ro, probed
+// Grok: probe P-GK-ACP-4 (grok 1.0.106, /tmp/cdt760-probe-MEtb, probed
 // 2026-12-11) sent initialize, notifications/initialized, and
 // `session/load` for a session id captured in the same cwd whose process was
 // dead. The initialize result named `agentCapabilities.loadSession: true`;
@@ -167,13 +167,19 @@ var acpResumeLoad = map[Host]ACPProbe{
 	HostGrok: {Confirmed: true, ProbeID: "P-GK-ACP-4", Date: "2026-12-11"},
 }
 
-// ACPLoadConfirmed reports the recorded verdict of one host's ACP
-// `session/load` method with its probe id and date. An unrecorded host is not
-// confirmed: the verdict of a method nobody probed is the fallback, not a
-// handshake.
-func ACPLoadConfirmed(h Host) (probeID, date string, confirmed bool) {
-	p, ok := acpResumeLoad[h]
-	if !ok || !p.Confirmed {
+// acpLoadVerdict reads the recorded load verdict of one host out of the matrix
+// table. The table is read-only: a caller takes the record and passes it to
+// the route (SPEC-044 CDT-807 AC4). A host with no entry answers the zero
+// record.
+func acpLoadVerdict(h Host) ACPProbe { return acpResumeLoad[h] }
+
+// ACPLoadConfirmed reports the verdict of one ACP `session/load` record with
+// its probe id and date. The record arrives as the argument, so the route that
+// answers on it reads no package state (SPEC-044 CDT-807 AC4). An unconfirmed
+// record — a negative verdict, or the zero record of a method nobody probed —
+// is the fallback, never an assumed handshake.
+func ACPLoadConfirmed(p ACPProbe) (probeID, date string, confirmed bool) {
+	if !p.Confirmed {
 		return p.ProbeID, p.Date, false
 	}
 	return p.ProbeID, p.Date, true
