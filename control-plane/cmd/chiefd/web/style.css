@@ -1419,9 +1419,14 @@ input[type="text"], input[type="number"], textarea, select {
 .row { display: flex; gap: .8rem; flex-wrap: wrap; }
 .row label { flex: 1; min-width: 9rem; }
 .row label.grow { flex: 3; min-width: 12rem; }
-/* A folded box stays folded: the author display rules above outrank the user
-agent's [hidden] rule, so the page states the fold itself. */
-[hidden] { display: none; }
+/* A folded box stays folded. The fold carries a body-level weight, so it
+   outranks every single-class display rule the page states, above this line
+   and below it — a component rule that sat after the fold at 0,1,0 used to
+   paint its folded boxes (CDT-811 AC2: the run detail's folded verbs). A rule
+   heavier than 0,1,1 that shows a foldable element needs a guard of its own,
+   the way body [data-conf][hidden] guards the views. web_test.go's fold scan
+   reads the cascade for every box that can carry the attribute. */
+body [hidden] { display: none; }
 
 /* --- The Advanced section: the ticket route's run options ------------ */
 #route-advanced { margin-top: .6rem; border-color: var(--border2); }

@@ -492,6 +492,20 @@
     row(screen, state, "h-scroll", "scrollWidth <= " + clientW, String(sw),
       sw <= clientW);
 
+    // CDT-811 AC2 (QA bounce 1): a box the page folds leaves the paint. The
+    // verb row broke this law — .b's display rule sat after the page's fold at
+    // equal weight, so a folded action button computed display: flex and
+    // painted greyed. The engine's own reading, on every staged screen.
+    const folded = Array.from(document.querySelectorAll("[hidden]"));
+    const paintedFold = folded.filter((el) => getComputedStyle(el).display !== "none");
+    const foldName = (el) => (el.id ? "#" + el.id
+      : el.tagName.toLowerCase() + (el.className ? "." + String(el.className).trim().split(/\s+/).join(".") : ""));
+    row(screen, state, "folded-boxes-leave-the-paint",
+      "every box that carries hidden computes display: none",
+      folded.length + " folded, " + paintedFold.length + " painted" +
+        (paintedFold.length ? ": " + paintedFold.map(foldName).join(",") : ""),
+      paintedFold.length === 0);
+
     // CDT-763-F3 (QA P2, N3): the phone's true 390 px frame measures the
     // desktop-mapped views as well (check-geometry.sh's run_screen_390). The
     // law there is the phone's own: the page never scrolls sideways, and a

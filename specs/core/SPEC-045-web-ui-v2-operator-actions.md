@@ -854,8 +854,94 @@ endpoints the UI drives, never a Go call into the Chief.
   column.
   Proof: the driver's shot set in the ship evidence.
 
+### CDT-811
+
+- **AC1.** Retry at zero budget never reads live. A run whose halt has
+  spent its retries — `retry_remaining` 0 — never offers an enabled Retry
+  on any surface: the budget check rides the one gate (the ACTIONS fold
+  `allowedActionsFor` and the detail header's `gateActions` read the same
+  verdict), so the detail header's Retry button renders disabled with
+  "no retries left" as its tooltip, the decision pane's Retry card wears
+  the disabled "no retries left" tag it already words, and the summary
+  cards and the Needs-you row never make Retry the primary. This amends
+  CDT-809 AC3 on the parked gate halt: Retry stays visible as the
+  secondary card there but reads disabled at the halt's 0-of-0 budget,
+  while Answer stays the recommendation and Stop stays live. The live
+  evidence this records: the CDT-809 driver's render review found Run
+  detail offering Retry on a run with 0 of 0 retries left.
+  Proof: a web test — a halted run whose halt carries `retry_remaining`
+  0 renders the disabled Retry with its reason in the detail header and
+  the decision pane, and no surface names Retry as a primary; a halted
+  run with retries left keeps the live Retry.
+  Verify: bash control-plane/test.sh
+- **AC2.** A running run's detail never offers Resume. The
+  visible-disabled Resume reading (the CDT-731 visible-only reading
+  `renderDetailResume` carries) stays the halted pane's answer — it never
+  paints a live run: a run the journal calls running shows Stop as the
+  detail header's only and primary action, with no Resume button beside
+  it, and a claimed run reads the same way. The live evidence this
+  records: the CDT-809 driver's render review found Resume as the
+  primary action on a Running run's detail.
+  Proof: a web test — a running run's detail header carries Stop and no
+  Resume button, and the visible-disabled Resume reading fires only for
+  the halted and stalled states.
+  Verify: bash control-plane/test.sh
+- **AC3.** The Needs-you pane heading is a short readable line. For a run
+  parked at a gate, the pane's heading names the ticket's title and the
+  gate (for example "Chief deep links · the Ship gate asks a question")
+  and never prints the gate's internal question string; the full
+  rationale — including the approval-wait card's answer-remainder, the
+  CDT-731 AC4/D7 reading — stays in the Why-it-halted body. The other
+  states' headings keep their shipped readings.
+  Proof: a web test — a gate halt's pane heading carries the ticket
+  title and the gate name and not the rationale string, while the
+  Why-it-halted body carries the rationale; a unit test pins the
+  wording.
+  Verify: bash control-plane/test.sh
+- **AC4.** No header on any screen ends with a bare separator. Every
+  header line composes its facts through the one joiner that drops empty
+  facts (`factLine`), so the Timeline header — the day, the run count,
+  and the node line — never ends with " ·" when its last fact is empty.
+  A unit test covers an empty trailing item.
+  Proof: a web test — the Timeline header reading with an empty
+  connection line carries no trailing separator, and a unit test pins
+  the empty-trailing-item fold.
+  Verify: bash control-plane/test.sh
+- **AC5.** The conformance checker stays green with zero FAIL rows. The
+  fixture conformance and the byte-pins that pin the wording and marks
+  the ACs above change (the decision pane's question words, the pane's
+  Retry tag on the parked halt) re-pin in the same change
+  (SPEC-048's gates).
+  Proof: `check-geometry.sh` passes on the committed tree with zero FAIL
+  rows, and the Go lane's byte-pins hold.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/lanes-test.sh
+- **AC6.** [process] The driver reviews the renders before ship. Before
+  the ship gate, the run renders Today, Needs you, Runs, Run detail (one
+  running run, and one halted run with 0 retries left), and Timeline on
+  real data into `/tmp/cdt811-renders/` (never committed — the repo is
+  public; the CDT-789 AC6 law) and halts with the paths for the driver's
+  visual review. A fix these shots show needing a layout change halts
+  and asks instead (the operator's binding answer: these fixes remove
+  wrong controls and text, they do not change the layout).
+  Proof: the driver's shot set in the ship evidence.
+
 ## Alternatives considered
 
+- **Hide Retry at zero budget instead of disabling it.** Rejected for
+  CDT-811 AC1: CDT-809 AC3 keeps Retry visible as the parked halt's
+  secondary card, so the disabled card with its "no retries left" tag
+  keeps the pane's shape while the button the budget refuses can never be
+  pressed — hiding it would silently rewrite CDT-809 AC3's pane.
+- **Hide the Resume button on a live run too.** Rejected for CDT-811 AC2:
+  the visible-disabled reading is the CDT-731 visible-only answer the
+  halted pane keeps; restricting it to the halted and stalled states
+  removes it from the live states it never had a reason to paint, without
+  a second visibility rule for the pane's own states.
+- **Shorten the pane heading to the gate name alone.** Rejected for
+  CDT-811 AC3: the key line already carries the ticket key, so the
+  heading's job is the readable sentence — the title plus the gate — and
+  the operator scans the pane without reading the gate's internal
+  question twice (the CDT-790 AC3 short-reason law, applied to the pane).
 - **Hide the Done column in Active mode instead of wording it.** Rejected
   for CDT-809 AC4: Active is live work only (CDT-788 R5), so its Done
   column carries no Active reading to word — hiding it says the same thing
@@ -935,11 +1021,19 @@ with landed proof as the work merges):
 - CDT-809 AC3/AC4: `control-plane/cmd/chiefd/web_test.go` — the Answer
   recommendation and note post on the parked gate halt, the question
   wording, and Active's hidden Done column
+- CDT-811 AC1–AC4: `control-plane/cmd/chiefd/web_test.go` — the spent retry
+  budget on the one gate (the detail header's visible-disabled Retry with its
+  reason, the card's tag, and no Retry primary on any surface), the
+  halted-only visible Resume reading, the gate-halt pane heading that names the
+  ticket and the gate with the rationale in the body, and the header joiner's
+  empty trailing item. AC5: `check-geometry.sh` passes on the committed tree
+  with zero FAIL rows
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-12 | **`### CDT-811` ACs added:** the Chief shows only the actions and text that fit the run's state — a spent retry budget never renders a live Retry anywhere (the gate refuses it at `retry_remaining` 0, amending CDT-809 AC3's parked-halt pane to a disabled-but-visible Retry, AC1), a running run's detail shows Stop as its primary and never the visible-disabled Resume reading (AC2), the Needs-you pane's gate-halt heading names the ticket and the gate instead of the gate's internal question string (AC3), no header line ends with a bare separator when its last fact is empty (AC4), the conformance fixtures re-pin with zero FAIL rows (AC5), and the driver reviews the five-screen render set on real data before ship (AC6, [process]). |
 | 2026-12-11 | **`### CDT-809` ACs added:** the Chief on real data — a retried run keeps its ticket title (the copy from the ticket's newest titled attempt outranks a store re-read on the retry path only; untitled old attempts backfill from the newest titled attempt, AC1), a shipped ticket leaves Needs you (a halt whose local store item reads closed joins the R2 resolution reading, AC2), a gate decision recommends Answer (the note field that posts a correction, with Retry and Stop secondary, AC3), Board Active hides its Done column instead of claiming nothing finished (AC4), and the driver reviews the shots from the fixture and live-snapshot lanes, light and dark (AC5, [process]). |
 | 2026-12-11 | **`### CDT-790` ACs added:** one sort rule and a lighter layout — one shared sort function orders every screen (group order Needs you, Running, Queued, Done; newest event first inside a group, superseding the RUNS_ROW_ORDER state rank), Today caps at five Needs-you items plus all live work plus the last five finished with "Show all" links into the filtered Runs view, halt cards carry one short reason line with the long prose moved to Run detail, the timeline defaults to the last 24 hours with "7 days" and "All" toggles, the Console defaults to live work only with the real chiefd uptime, and the driver's evidence covers the fixture and live-snapshot lanes, light and dark. |
 | 2026-12-10 | **`### CDT-806` ACs added:** the Chief shows the Linear title for every ticket run — the route journals the request's title when the store read names none (AC1), the Step-1 title fence pins its run id to the `AUTOPILOT_RUN_ID` environment variable and one fence (AC2; the live root cause is the CDT-806 run's Step 1 journaling against an invented `orchestrate-CDT-806-…` id instead of the env run id), every existing untitled run backfills from the same tracker read through the local-store `linear_id` + H1 mirror and no surface prints the ticket key twice on one row (AC3), and the driver's evidence rides the outside-the-repo live-journal snapshot lane (AC4, the CDT-789 AC6 law). |

@@ -1182,6 +1182,20 @@ function waitsOnOperator(r) {
   return !!r && r.needs_operator === true;
 }
 
+// NO_RETRIES_LEFT words the budget a halt has spent, in the one form every
+// surface reads: the detail header's disabled Retry tooltip and the decision
+// card's tag (SPEC-045 ### CDT-811 AC1).
+const NO_RETRIES_LEFT = "no retries left";
+
+// retryBudgetSpent is the halt's own budget verdict: the run whose halt reports
+// no retries left has none to spend, so the gate refuses Retry (CDT-811 AC1).
+// A run that names no halt carries no budget, so its fresh attempt stands. The
+// halt the operator chose is exempt: its budget is 0 by design (SPEC-045 M4)
+// and its ruled recovery path is that fresh attempt (CDT-763-F2 ruling T5.6).
+function retryBudgetSpent(r) {
+  return !!r && !!r.halt && r.halt.retry_remaining <= 0 && !isStoppedByYou(r);
+}
+
 // allowedActionsFor folds one run row through the ACTIONS gate: the same
 // table the detail header uses, applied to the board row's own fields. A
 // stalled run is gated as halted: it waits on the operator, and the Chief
@@ -1205,7 +1219,8 @@ function allowedActionsFor(r) {
     (a.from.includes(state) || (a.parkedHaltToo && parked)
       || (a.stalledHaltToo && stalledHalt))
     && !(a.exceptParkedHalt && parked)
-    && !(a.needsResumeRoute && r.resume_supported !== true));
+    && !(a.needsResumeRoute && r.resume_supported !== true)
+    && !(a.refusesSpentBudget && retryBudgetSpent(r)));
 }
 
 // inboxKind is the Triage row's kind word (Triage.html:26-58): the
@@ -1524,17 +1539,35 @@ function decisionChoices(r) {
   return isGateHalt(r) ? CHOICES : CHOICES.filter((c) => c.verb !== ANSWER);
 }
 
-// workflowHaltQuestion words the parked run's headline question from the
-// card: the gate the operator must answer and the rationale the session
-// waits on. An approval-wait card carries its remainder as the answer that
-// is being waited for (CDT-731 AC4/D7). The question names Answer first: it is
-// the pane's recommended verb (SPEC-045 ### CDT-809 AC3).
-function workflowHaltQuestion(card) {
-  if (card.rationale.startsWith(APPROVAL_WAIT_PREFIX)) {
-    const answer = card.rationale.slice(APPROVAL_WAIT_PREFIX.length);
-    return `The ${card.gate} gate is waiting for your answer: ${answer} — answer it, retry it, or stop it?`;
-  }
-  return `The ${card.gate} gate asks: ${card.rationale} — answer it, retry it, or stop it?`;
+// gateName words the halt report's gate token as a name. The park journals the
+// gate in its own form ("ship"); the pane names it (SPEC-045 ### CDT-811 AC3's
+// "the Ship gate").
+function gateName(gate) {
+  return gate ? gate[0].toUpperCase() + gate.slice(1) : "";
+}
+
+// workflowHaltQuestion words the parked run's pane heading (SPEC-045 ###
+// CDT-811 AC3): the ticket's title and the gate it is parked on, on one short
+// readable line — the CDT-790 AC3 short-reason law applied to the pane. The
+// gate's internal question string prints nowhere here: the driver's render
+// review found the pane printing the words the Why-it-halted body already
+// carries. factLine drops a title the journal never named, so a title-less run
+// reads the gate clause alone and the heading never leads on a separator.
+function workflowHaltQuestion(r, card) {
+  const ask = card.rationale.startsWith(APPROVAL_WAIT_PREFIX)
+    ? `the ${gateName(card.gate)} gate waits for your answer`
+    : `the ${gateName(card.gate)} gate asks a question`;
+  return factLine([runHeading(r), ask]);
+}
+
+// approvalWaitAnswer words the answer an approval-wait card waits for
+// (CDT-731 AC4/D7): the card's rationale past its pinned prefix. Any other
+// card, and any halt no card wrote, answers nothing.
+function approvalWaitAnswer(r) {
+  const card = r.halt && r.halt.reason === WORKFLOW_HALT
+    ? workflowHaltCard(r) : null;
+  if (!card || !card.rationale.startsWith(APPROVAL_WAIT_PREFIX)) return "";
+  return card.rationale.slice(APPROVAL_WAIT_PREFIX.length);
 }
 
 // decisionQuestion words the headline in plain language, per state.
@@ -1544,7 +1577,7 @@ function decisionQuestion(r) {
   if (isHaltKey(k)) {
     const card = r.halt && r.halt.reason === WORKFLOW_HALT
       ? workflowHaltCard(r) : null;
-    if (card) return workflowHaltQuestion(card);
+    if (card) return workflowHaltQuestion(r, card);
     return "The run halted. Resume it, retry it, or stop it?";
   }
   if (k === "failed") return "The run failed. Start a fresh attempt, or stop?";
@@ -1614,7 +1647,7 @@ function choiceTag(r, c, allowed, recommended) {
   const k = runStateKey(r);
   if (!allowed) {
     if (c.verb === "resume" && r.resume_supported !== true) return "no resume route";
-    if (c.verb === "retry" && r.halt && r.halt.retry_remaining <= 0) return "no retries left";
+    if (c.verb === "retry" && retryBudgetSpent(r)) return NO_RETRIES_LEFT;
     return `not valid from ${k}`;
   }
   if (c.verb === "retry" && r.halt) {
@@ -1692,10 +1725,15 @@ function haltWhy(r) {
 function decisionWhy(r) {
   const k = runStateKey(r);
   if (isHaltKey(k) && r.halt) {
+    // CDT-811 AC3: the pane's heading is the short line, so the gate's whole
+    // rationale lives here — an approval-wait card names the answer the session
+    // waits on (CDT-731 AC4/D7).
+    const answer = approvalWaitAnswer(r);
+    const why = answer ? `${haltWhy(r)}: ${answer}` : haltWhy(r);
     if (r.halt.retry_budget > 0) {
-      return `${haltWhy(r)} (${r.halt.retry_remaining} of ${r.halt.retry_budget} retries left).`;
+      return `${why} (${r.halt.retry_remaining} of ${r.halt.retry_budget} retries left).`;
     }
-    return `${haltWhy(r)}.`;
+    return `${why}.`;
   }
   if (k === "stalled") {
     const c = checksById.get(r.run_id) || {};
@@ -3476,8 +3514,10 @@ function renderTimeline(rows) {
   // runs the view draws, and the node reading. The board prints "1 node"
   // (Timeline.html:25); the fixture lane serves no /v1/nodes document, so the
   // page prints its own live connection line and never invents the count.
-  $("timeline-count").textContent =
-    `${timelineDateWords(now)} · ${rows.length} runs · ${$("conn-text").textContent}`;
+  // CDT-811 AC4: the line composes through the page's one joiner, so a fact the
+  // page has no value for leaves the line — no header ends on a bare separator.
+  $("timeline-count").textContent = factLine([timelineDateWords(now),
+    `${rows.length} runs`, $("conn-text").textContent]);
   if (!rows.length) return;
 
   const reading = rows.map((r) => ({ r, evs: timelineEvts.get(r.run_id) || [] }));
@@ -4585,7 +4625,9 @@ const ACTIONS = [
   // CDT-763-F2 (driver item R4, ruling T5.6 — the wave's ONE sanctioned
   // ship-gate byte change, mutation-proven): the run the operator stopped
   // waits on them for its fresh attempt, so Retry admits the stopped state.
-  { id: "action-retry", verb: "retry", from: ["failed", "halted", "stopped"], body: {} },
+  // CDT-811 AC1: the same row carries the budget verdict, so the halt that has
+  // spent its retries never offers a live Retry on any surface.
+  { id: "action-retry", verb: "retry", from: ["failed", "halted", "stopped"], refusesSpentBudget: true, body: {} },
 ];
 
 function gateActions(detail) {
@@ -4615,9 +4657,17 @@ function gateActions(detail) {
     if (allowed && action.needsResumeRoute && detail.resume_supported !== true) {
       allowed = false;
     }
-    btn.hidden = !allowed;
-    btn.disabled = false;
-    btn.title = allowed ? "" : `${action.verb} is not valid from ${state}`;
+    // CDT-811 AC1: the budget rides this same verdict. A spent budget is not an
+    // invisible verb — the header keeps the button, disabled, and names the
+    // budget as its reason, the way the decision card's tag already words it.
+    const spentBudget = action.refusesSpentBudget && retryBudgetSpent(detail);
+    if (allowed && spentBudget) {
+      allowed = false;
+    }
+    btn.hidden = !allowed && !spentBudget;
+    btn.disabled = !allowed;
+    btn.title = allowed ? "" : (spentBudget ? NO_RETRIES_LEFT
+      : `${action.verb} is not valid from ${state}`);
   }
 }
 
@@ -4630,10 +4680,20 @@ function gateActions(detail) {
 // gate admits stays visible and enabled, and the click posts through the
 // shared runAction call site. The decision cards, the drawer, and the Console
 // keep their shipped readings: this reading runs at the end of renderDetail.
+//
+// CDT-811 AC2 narrows the reading to the states it was written for. The pane
+// answers a run that waits on its operator, so only a halt paints it — the
+// journal's halt, the stall (gateState's fold), and the halt the operator chose
+// — and a live run's header keeps the gate's own answer: Stop, and no Resume
+// beside it. The CDT-809 driver's render review found Resume as the primary on
+// a Running run's detail; the fill the button wears made the refused verb read
+// as the run's action.
+const RESUME_READING_STATES = ["halted", "stalled"];
+
 function renderDetailResume(detail) {
   const state = gateState(detail);
   const btn = $("action-resume");
-  if (state && btn.hidden) {
+  if (RESUME_READING_STATES.includes(state) && btn.hidden) {
     btn.hidden = false;
     btn.disabled = true;
     btn.title = `resume is not valid from ${state}`;

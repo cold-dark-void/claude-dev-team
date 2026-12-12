@@ -629,13 +629,17 @@ func TestTheAdvancedSectionCarriesTheSixOptions(t *testing.T) {
 	// AC5: the retry keeps taking no option inputs — chiefd recomposes the
 	// original run's options from the journaled trail. CDT-763-F2 T5.6: the
 	// from-list gains "stopped" (driver item R4, the sanctioned byte change).
+	// CDT-811 AC1: the row carries the budget verdict the one gate reads.
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`verb: "retry", from: \["failed", "halted", "stopped"\], body: \{\} \}`))
+		regexp.MustCompile(`verb: "retry", from: \["failed", "halted", "stopped"\],`+
+			` refusesSpentBudget: true, body: \{\} \}`))
 
-	// A folded box stays folded: the page's own display rules sit above the
-	// user agent's [hidden] rule, so style.css states the fold after them.
-	mustMatch(t, "style.css", css, regexp.MustCompile(`\[hidden\] \{ display: none; \}`))
-	if strings.Index(css, ".row { display: flex") > strings.Index(css, "[hidden] { display: none; }") {
+	// A folded box stays folded: a component display rule outranks the user
+	// agent's [hidden] rule, so style.css states the fold at body weight — above
+	// every single-class rule, including the .row and .b boxes below it.
+	// TestAFoldedControlNeverPaints reads the whole cascade.
+	mustMatch(t, "style.css", css, regexp.MustCompile(`body \[hidden\] \{ display: none; \}`))
+	if strings.Index(css, ".row { display: flex") > strings.Index(css, "body [hidden] { display: none; }") {
 		t.Error("style.css states the hidden fold before the .row display rule, so it loses")
 	}
 }
@@ -3353,6 +3357,18 @@ type jsGateAction struct {
 	stalledHaltToo  bool
 	needsResumeRout bool
 	exceptParked    bool
+	// refusesSpentBudget is CDT-811 AC1's budget branch: the verb the halt's
+	// spent retry budget refuses.
+	refusesSpentBudget bool
+}
+
+// retryBudgetSpentReading is app.js's retryBudgetSpent over a served row
+// (SPEC-045 ### CDT-811 AC1): the halt that reports no retries left refuses the
+// fresh attempt. The halt the operator chose keeps it — its budget is 0 by
+// design and the fresh attempt is its ruled recovery path (CDT-763-F2 T5.6).
+func retryBudgetSpentReading(r chief.RunDetail) bool {
+	return r.Halt != nil && r.Halt.Remaining <= 0 &&
+		r.Halt.Reason != "operator_halt"
 }
 
 func jsGateActions(t *testing.T, js string) []jsGateAction {
@@ -3374,12 +3390,13 @@ func jsGateActions(t *testing.T, js string) []jsGateAction {
 			}
 		}
 		out = append(out, jsGateAction{
-			verb:            verb[1],
-			from:            from,
-			parkedHaltToo:   strings.Contains(line, "parkedHaltToo: true"),
-			stalledHaltToo:  strings.Contains(line, "stalledHaltToo: true"),
-			needsResumeRout: strings.Contains(line, "needsResumeRoute: true"),
-			exceptParked:    strings.Contains(line, "exceptParkedHalt: true"),
+			verb:               verb[1],
+			from:               from,
+			parkedHaltToo:      strings.Contains(line, "parkedHaltToo: true"),
+			stalledHaltToo:     strings.Contains(line, "stalledHaltToo: true"),
+			needsResumeRout:    strings.Contains(line, "needsResumeRoute: true"),
+			exceptParked:       strings.Contains(line, "exceptParkedHalt: true"),
+			refusesSpentBudget: strings.Contains(line, "refusesSpentBudget: true"),
 		})
 	}
 	if len(out) == 0 {
@@ -3966,6 +3983,11 @@ func primaryLabelFor(gate []jsGateAction, labels map[string]string, order []stri
 			continue
 		}
 		if a.needsResumeRout && !r.ResumeSupported {
+			continue
+		}
+		// CDT-811 AC1: the spent budget refuses Retry, so no card's primary
+		// slot takes it.
+		if a.refusesSpentBudget && retryBudgetSpentReading(r) {
 			continue
 		}
 		allowed[a.verb] = true
@@ -4775,6 +4797,11 @@ func gateVerbOrder(rules boardRules, b inboxReading) []string {
 		if a.needsResumeRout && !b.row.ResumeSupported {
 			continue
 		}
+		// CDT-811 AC1: the spent budget refuses the verb it budgets, on the one
+		// gate every surface reads.
+		if a.refusesSpentBudget && retryBudgetSpentReading(b.row) {
+			continue
+		}
 		allowed = append(allowed, a.verb)
 	}
 	rank := func(v string) int {
@@ -5212,16 +5239,19 @@ func TestTheBoardDrawerVerbsRideTheRunPageGate(t *testing.T) {
 	want := map[string][]string{
 		"cdt-672-web-ui-v2": {"Stop run"},
 		// A parked run can be closed now (SPEC-044 CDT-731 AC7): the drawer
-		// offers Answer, Retry and Stop. Answer leads (SPEC-045 ### CDT-809
-		// AC3): the gate decision is what the operator answers, and the note
-		// field is the one path the parked budget leaves open. Resume stays
-		// hidden there — the workflow_halt budget stays 0, so the Chief's
-		// resume gate always refuses it.
-		"cdt-671-progress-row":    {"Answer", "Retry", "Stop run"},
+		// offers Answer and Stop. Answer leads (SPEC-045 ### CDT-809 AC3): the
+		// gate decision is what the operator answers, and the note field is the
+		// one path the parked budget leaves open. Resume stays hidden there —
+		// the workflow_halt budget stays 0, so the Chief's resume gate always
+		// refuses it. Retry left the row with SPEC-045 ### CDT-811 AC1: the
+		// halt's 0-of-0 budget refuses it, and the pane draws refused verbs
+		// nowhere (the decision pane keeps the card, disabled, with its tag).
+		"cdt-671-progress-row":    {"Answer", "Stop run"},
 		"cdt-674-readable-output": {"Retry"},
 		// The run the operator stopped is its own state for the gate
 		// (isStoppedByYou, CDT-763-F2 ruling L2.2): its recovery path is the
-		// fresh attempt, so Retry is the only verb the pane draws.
+		// fresh attempt, so Retry is the only verb the pane draws — and the
+		// budget fold never claims it (CDT-811 AC1, ruling T5.6).
 		"cdt-690-web-ui-v2": {"Retry"},
 		"cdt-688-docs-sync": nil,
 	}
@@ -8053,9 +8083,12 @@ func TestTheTimelineHeadCarriesTheBoardsTitleItsDataLineAndItsToggle(t *testing.
 	// the same rule the axis cells follow (the C2 rule).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function timelineDateWords\(ms\) \{.*DAY_WORDS\[d\.getDay\(\)\].*MONTH_WORDS\[d\.getMonth\(\)\]`))
+	// CDT-811 AC4: the line composes through factLine, the page's one joiner, so
+	// a head with no node reading carries no trailing separator.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderTimeline\(rows\) \{.*\$\("timeline-count"\)\.textContent =\s*`+
-			"`\\$\\{timelineDateWords\\(now\\)\\} · \\$\\{rows\\.length\\} runs · \\$\\{\\$\\(\"conn-text\"\\)\\.textContent\\}"))
+			`factLine\(\[timelineDateWords\(now\),\s*`+
+			"`\\$\\{rows\\.length\\} runs`, \\$\\(\\\"conn-text\\\"\\)\\.textContent\\]\\)"))
 	if strings.Contains(js, "runs over time") {
 		t.Error(`app.js still words the head line "runs over time": the board words the day, the runs, and the node`)
 	}
@@ -10245,15 +10278,31 @@ func TestTheBoardAsksTheWorkflowHaltsQuestion(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)const APPROVAL_WAIT_PREFIX = "approval-wait:";`))
 
-	// The pane's headline question carries the card's question text: the
-	// gate the operator must answer and the rationale the session waits on.
+	// The pane's headline is the short readable line SPEC-045 ### CDT-811 AC3
+	// amends: the ticket's title and the gate it is parked on, never the gate's
+	// internal question string. The rationale the headline gives up stays in the
+	// Why-it-halted body (decisionWhy), where the approval-wait card's answer
+	// rides with it.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function workflowHaltQuestion\(card\) \{.*`+
-			`\$\{card\.gate\} gate is waiting for your answer: \$\{answer\}`+
-			`.*\$\{card\.gate\} gate asks: \$\{card\.rationale\}`))
+		`(?s)function workflowHaltQuestion\(r, card\) \{.*`+
+			`\$\{gateName\(card\.gate\)\} gate waits for your answer`+
+			`.*\$\{gateName\(card\.gate\)\} gate asks a question`+
+			`.*return factLine\(\[runHeading\(r\), ask\]\);`))
+	if strings.Contains(js, "answer it, retry it, or stop it?") {
+		t.Error("the pane's heading still asks the three-verb question: CDT-811 AC3 " +
+			"words the heading from the ticket and the gate")
+	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function decisionQuestion\(r\) \{.*isHaltKey\(k\)\) \{.*`+
-			`workflowHaltQuestion\(card\).*"The run halted\. Resume it, retry it, or stop it\?"`))
+			`workflowHaltQuestion\(r, card\).*"The run halted\. Resume it, retry it, or stop it\?"`))
+	// The approval-wait card's answer-remainder rides the halt's prose
+	// (CDT-731 AC4/D7, kept in the body by CDT-811 AC3).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function approvalWaitAnswer\(r\) \{.*startsWith\(APPROVAL_WAIT_PREFIX\)`+
+			`.*card\.rationale\.slice\(APPROVAL_WAIT_PREFIX\.length\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function decisionWhy\(r\) \{.*const answer = approvalWaitAnswer\(r\);`+
+			`.*\$\{haltWhy\(r\)\}: \$\{answer\}`))
 
 	// The parked state stays in the needs-you set: the served reading takes
 	// every halt the operator did not choose, so the question reaches the
@@ -11217,9 +11266,16 @@ var gateActionsLines = []string{
 	`    if (allowed && action.needsResumeRoute && detail.resume_supported !== true) {`,
 	`      allowed = false;`,
 	`    }`,
-	`    btn.hidden = !allowed;`,
-	`    btn.disabled = false;`,
-	"    btn.title = allowed ? \"\" : `" + "${action.verb} is not valid from ${state}`;",
+	// CDT-811 AC1: the spent retry budget rides the same verdict and lands as a
+	// visible, disabled verb that names its reason — never a hidden one.
+	`    const spentBudget = action.refusesSpentBudget && retryBudgetSpent(detail);`,
+	`    if (allowed && spentBudget) {`,
+	`      allowed = false;`,
+	`    }`,
+	`    btn.hidden = !allowed && !spentBudget;`,
+	`    btn.disabled = !allowed;`,
+	"    btn.title = allowed ? \"\" : (spentBudget ? NO_RETRIES_LEFT\n" +
+		"      : " + "`${action.verb} is not valid from ${state}`);",
 	`  }`,
 }
 
@@ -12974,7 +13030,9 @@ func TestTheDetPaneActsRowIsTheArtboards(t *testing.T) {
 		"cdt-672-web-ui-v2": {"Stop run"},
 		"cdt-671-progress-row": {
 			// SPEC-045 ### CDT-809 AC3: the gate halt's pane leads with Answer.
-			"Answer", "Retry", "Stop run",
+			// SPEC-045 ### CDT-811 AC1 drops Retry: the halt's 0-of-0 budget
+			// refuses it, so the pane draws no verb the budget refuses.
+			"Answer", "Stop run",
 		},
 		"cdt-674-readable-output": {"Retry"},
 		// The run the operator stopped is its own state for the gate
@@ -15715,6 +15773,966 @@ func TestTheRouterAddsNoAPIRead(t *testing.T) {
 	for _, m := range regexp.MustCompile("= `/runs/[^`]*`;").FindAllString(js, -1) {
 		if !strings.Contains(m, "pathForRun(") && !strings.Contains(m, "/runs/${") {
 			t.Errorf("the router composes the path %s outside pathForRun", m)
+		}
+	}
+}
+
+// --- SPEC-045 ### CDT-811: only the actions and text the run's state fits ---
+
+// headerVerb is one detail-header button as app.js's gateActions renders it,
+// with the pane's visible-only Resume reading applied (renderDetailResume,
+// ruling J4 as SPEC-045 ### CDT-811 AC2 narrows it). The lane runs no JS
+// runtime, so the proof reads the shipped verdict through the lifted gate table
+// (the CDT-763-C10 J4 pattern).
+type headerVerb struct {
+	verb    string
+	visible bool
+	live    bool
+	title   string
+}
+
+func detailHeaderVerbs(t *testing.T, js string, r chief.RunDetail) []headerVerb {
+	t.Helper()
+	noRetries := jsStringConst(t, js, `const NO_RETRIES_LEFT = "([^"]+)"`)
+	states := jsStringArray(t, js, `const RESUME_READING_STATES = \[([^\]]*)\];`)
+	key := jsStateKey(r.State)
+	if r.Halt != nil && r.Halt.Reason == "operator_halt" {
+		key = "stopped"
+	}
+	parked := key == "halted" && r.Halt != nil && r.Halt.Reason == "workflow_halt"
+	stalledHalt := stalledHaltFold(key, r.Halt)
+	gate := jsGateActions(t, js)
+	out := make([]headerVerb, 0, len(gate))
+	for _, a := range gate {
+		allowed := containsString(a.from, key) || (a.parkedHaltToo && parked) ||
+			(a.stalledHaltToo && stalledHalt)
+		if allowed && a.exceptParked && parked {
+			allowed = false
+		}
+		if allowed && a.needsResumeRout && !r.ResumeSupported {
+			allowed = false
+		}
+		spent := a.refusesSpentBudget && retryBudgetSpentReading(r)
+		if allowed && spent {
+			allowed = false
+		}
+		visible, title := allowed || spent, ""
+		if !allowed {
+			title = fmt.Sprintf("%s is not valid from %s", a.verb, key)
+			if spent {
+				title = noRetries
+			}
+		}
+		if a.verb == "resume" && !visible && containsString(states, key) {
+			visible = true
+		}
+		out = append(out, headerVerb{verb: a.verb, visible: visible,
+			live: allowed, title: title})
+	}
+	return out
+}
+
+// headerVerbOf reads one verb out of a header reading.
+func headerVerbOf(verbs []headerVerb, verb string) headerVerb {
+	for _, v := range verbs {
+		if v.verb == verb {
+			return v
+		}
+	}
+	return headerVerb{verb: verb, title: "the header ships no such verb"}
+}
+
+// factLineReading is app.js's factLine: the facts a row carries joined by the
+// shipped separator, and the facts it carries no value for left out
+// (SPEC-045 ### CDT-811 AC4).
+func factLineReading(t *testing.T, js string, facts []string) string {
+	t.Helper()
+	body := regexp.MustCompile(`(?s)function factLine\(facts\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if body == nil {
+		t.Fatal("app.js ships no factLine joiner")
+	}
+	sep := regexp.MustCompile(`\.filter\(Boolean\)\.join\("([^"]*)"\)`).
+		FindStringSubmatch(body[1])
+	if sep == nil {
+		t.Fatal("factLine is not the empty-dropping joiner CDT-811 AC4 pins")
+	}
+	kept := []string{}
+	for _, f := range facts {
+		if f != "" {
+			kept = append(kept, f)
+		}
+	}
+	return strings.Join(kept, sep[1])
+}
+
+// gateNameReading is app.js's gateName: the halt's gate token, named.
+func gateNameReading(gate string) string {
+	if gate == "" {
+		return ""
+	}
+	return strings.ToUpper(gate[:1]) + gate[1:]
+}
+
+// gatePaneHeadingReading is app.js's workflowHaltQuestion over a served gate
+// halt: the ticket's title and the gate's name through the one joiner, never
+// the gate's own question string (SPEC-045 ### CDT-811 AC3).
+func gatePaneHeadingReading(t *testing.T, js string, r chief.RunDetail) string {
+	t.Helper()
+	prefix := jsStringConst(t, js, `const APPROVAL_WAIT_PREFIX = "([^"]+)"`)
+	ask := fmt.Sprintf("the %s gate asks a question", gateNameReading(r.Halt.Gate))
+	if strings.HasPrefix(r.Halt.Rationale, prefix) {
+		ask = fmt.Sprintf("the %s gate waits for your answer", gateNameReading(r.Halt.Gate))
+	}
+	return factLineReading(t, js, []string{r.Title, ask})
+}
+
+// haltProseReading is app.js's decisionWhy over a gate halt: the halt's plain
+// reading, an approval-wait card's answer, and the budget clause (SPEC-045
+// ### CDT-811 AC3 keeps the gate's whole rationale in this body).
+func haltProseReading(t *testing.T, js string, r chief.RunDetail) string {
+	t.Helper()
+	prefix := jsStringConst(t, js, `const APPROVAL_WAIT_PREFIX = "([^"]+)"`)
+	why := fmt.Sprintf("the %s gate asks: %s", r.Halt.Gate, r.Halt.Rationale)
+	if strings.HasPrefix(r.Halt.Rationale, prefix) {
+		why = fmt.Sprintf("waiting for your answer at the %s gate: %s",
+			r.Halt.Gate, strings.TrimPrefix(r.Halt.Rationale, prefix))
+	}
+	if r.Halt.Budget > 0 {
+		return fmt.Sprintf("%s (%d of %d retries left).", why,
+			r.Halt.Remaining, r.Halt.Budget)
+	}
+	return why + "."
+}
+
+// AC1: a run whose halt has spent its retries never offers an enabled Retry on
+// any surface. The budget rides the one gate — the board's allowedActionsFor
+// fold and the detail header's gateActions read the same verdict — so the
+// header's Retry renders visible and disabled with "no retries left" as its
+// tooltip, the decision card wears the tag it already words, and no surface
+// makes Retry its primary. This amends CDT-809 AC3 on the parked gate halt:
+// Answer stays the recommendation and Stop stays live. The live evidence: the
+// CDT-809 driver's render review found Run detail offering Retry on a run with
+// 0 of 0 retries left.
+func TestARunWithNoRetriesLeftNeverOffersALiveRetry(t *testing.T) {
+	js := webAsset(t, "app.js")
+	rules := boardRulesFor(t, js)
+
+	// One reader for the verdict, and the halt the operator chose is exempt by
+	// name: its budget is 0 by design and its fresh attempt is the ruled
+	// recovery path (CDT-763-F2 ruling T5.6).
+	reader := regexp.MustCompile(`(?s)function retryBudgetSpent\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if reader == nil {
+		t.Fatal("app.js ships no retryBudgetSpent reader (AC1)")
+	}
+	for _, want := range []string{"!!r.halt", "r.halt.retry_remaining <= 0",
+		"!isStoppedByYou(r)"} {
+		if !strings.Contains(reader[1], want) {
+			t.Errorf("retryBudgetSpent carries no %s: the budget verdict is not the halt's own (AC1)", want)
+		}
+	}
+	if n := strings.Count(js, "retryBudgetSpent("); n < 3 {
+		t.Errorf("app.js reads the budget verdict in %d places, want the gate's two folds "+
+			"and the card's tag (AC1)", n)
+	}
+	if got := jsStringConst(t, js, `const NO_RETRIES_LEFT = "([^"]+)"`); got != "no retries left" {
+		t.Errorf("the spent budget words itself %q, want the card's own %q", got, "no retries left")
+	}
+	// Both folds of the one gate read it.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function allowedActionsFor\(r\) \{.*`+
+			`&& !\(a\.refusesSpentBudget && retryBudgetSpent\(r\)\)\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function gateActions\(detail\) \{.*`+
+			`const spentBudget = action\.refusesSpentBudget && retryBudgetSpent\(detail\);`))
+	// The refused verb stays visible, wears the disabled state, and names the
+	// budget as its reason — hiding it would rewrite CDT-809 AC3's pane.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function gateActions\(detail\) \{.*btn\.hidden = !allowed && !spentBudget;\s*\n\s*`+
+			`btn\.disabled = !allowed;\s*\n\s*btn\.title = allowed \? "" : `+
+			`\(spentBudget \? NO_RETRIES_LEFT`))
+	// The decision card's tag reads the same reader and the same words.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function choiceTag\(r, c, allowed, recommended\) \{.*`+
+			`c\.verb === "retry" && retryBudgetSpent\(r\)\) return NO_RETRIES_LEFT;`))
+
+	// The detail header's verdict, in Go over the served shapes.
+	gateHalt := chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "cdt-811-deep-links", State: "halted:workflow_halt", Ticket: "CDT-811",
+		Halt: &chief.HaltReport{Reason: "workflow_halt", Gate: "ship",
+			Rationale: "Approve the ship fold before the tag?",
+			Budget:    0, Remaining: 0}},
+		Title:           "Chief deep links",
+		ResumeSupported: true}
+	verbs := detailHeaderVerbs(t, js, gateHalt)
+	retry := headerVerbOf(verbs, "retry")
+	if !retry.visible || retry.live || retry.title != "no retries left" {
+		t.Errorf("the 0-of-0 halt's Retry renders %+v: the header keeps the button, "+
+			"disabled, and words the budget as its reason (AC1)", retry)
+	}
+	if stop := headerVerbOf(verbs, "stop"); !stop.visible || !stop.live {
+		t.Errorf("the parked halt's Stop renders %+v: Stop stays live at the halt (AC1)", stop)
+	}
+
+	// A halted run with a retry left keeps the live Retry.
+	stalled := chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "cdt-812-quiet", State: "halted:stalled", Ticket: "CDT-812",
+		Halt: &chief.HaltReport{Reason: "stalled", Budget: 2, Remaining: 1}},
+		ResumeSupported: true}
+	if got := headerVerbOf(detailHeaderVerbs(t, js, stalled), "retry"); !got.visible ||
+		!got.live || got.title != "" {
+		t.Errorf("the run with 1 of 2 retries left renders Retry %+v: the live verb stays (AC1)", got)
+	}
+	// The run the operator stopped keeps its fresh attempt (ruling T5.6), and a
+	// failed run carries no budget to spend.
+	stopped := chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "cdt-813-stopped", State: "halted:operator_halt", Ticket: "CDT-813",
+		Halt: &chief.HaltReport{Reason: "operator_halt", Budget: 0, Remaining: 0}},
+		ResumeSupported: true}
+	if got := headerVerbOf(detailHeaderVerbs(t, js, stopped), "retry"); !got.visible || !got.live {
+		t.Errorf("the run the operator stopped renders Retry %+v: the fresh attempt is "+
+			"its recovery path (T5.6, AC1)", got)
+	}
+	failed := chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "cdt-814-failed", State: "failed", Ticket: "CDT-814"},
+		ResumeSupported: true}
+	if got := headerVerbOf(detailHeaderVerbs(t, js, failed), "retry"); !got.visible || !got.live {
+		t.Errorf("the failed run renders Retry %+v: it names no halt and spends no budget (AC1)", got)
+	}
+
+	// No surface makes Retry the primary, and no surface's verb row carries it,
+	// for every run the shipped dataset shows with a spent budget.
+	gate := jsGateActions(t, js)
+	labels := jsChoiceLabels(t, js)
+	order := jsChoiceVerbs(t, js)
+	checked := 0
+	for _, r := range summaryFixtureRows(t) {
+		if !retryBudgetSpentReading(r) {
+			continue
+		}
+		checked++
+		b := inboxReading{row: r, key: jsStateKey(r.State)}
+		for _, v := range surfaceVerbOrder(rules, b) {
+			if v == "retry" {
+				t.Errorf("%s: a surface draws Retry on a run with its budget spent (AC1)", r.RunID)
+			}
+		}
+		if got := primaryLabelFor(gate, labels, order, r); got == labels["retry"] {
+			t.Errorf("%s: the card's primary slot is %q on a run with its budget spent (AC1)",
+				r.RunID, got)
+		}
+		if got := chatCardVerbs(rules, b); containsString(got, labels["retry"]) {
+			t.Errorf("%s: the chat card draws Retry on a run with its budget spent (AC1)", r.RunID)
+		}
+		if got := consoleVerbLabels(rules, b); containsString(got, labels["retry"]) {
+			t.Errorf("%s: the Console's acts row draws Retry on a run with its budget spent (AC1)",
+				r.RunID)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("the shipped dataset depicts no spent-budget run: AC1 pins nothing")
+	}
+}
+
+// AC2: the visible-disabled Resume reading (CDT-763-C10 ruling J4) is the
+// halted pane's answer and never paints a live run. A run the journal calls
+// running shows Stop as the detail header's only action, and a claimed run
+// reads the same way. The live evidence: the CDT-809 driver's render review
+// found Resume as the primary action on a Running run's detail.
+func TestARunningRunsDetailNeverOffersResume(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The reading's state set is the halt's alone, named once, and the reading
+	// asks it before it unhides anything.
+	if got := strings.Join(jsStringArray(t, js,
+		`const RESUME_READING_STATES = \[([^\]]*)\];`), ","); got != "halted,stalled" {
+		t.Errorf(`RESUME_READING_STATES is %q, want the halt's own "halted,stalled" (AC2)`, got)
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderDetailResume\(detail\) \{.*`+
+			`if \(RESUME_READING_STATES\.includes\(state\) && btn\.hidden\) \{`))
+
+	// A live run's header is the gate's answer alone: Stop, visible and live,
+	// and no Resume beside it.
+	for _, state := range []string{"running", "claimed"} {
+		verbs := detailHeaderVerbs(t, js, chief.RunDetail{
+			RunStatus:       chief.RunStatus{RunID: "cdt-815-live", State: state, Ticket: "CDT-815"},
+			ResumeSupported: true})
+		var shown []string
+		for _, v := range verbs {
+			if v.visible {
+				shown = append(shown, v.verb)
+			}
+		}
+		if strings.Join(shown, ",") != "stop" {
+			t.Errorf("the %s detail header shows %v, want the live run's Stop alone (AC2)",
+				state, shown)
+		}
+		if stop := headerVerbOf(verbs, "stop"); !stop.live {
+			t.Errorf("the %s detail header's Stop is %+v: the live run's primary stays "+
+				"pressable (AC2)", state, stop)
+		}
+	}
+
+	// The halt keeps the J4 reading: the gate refused Resume, so the pane shows
+	// it visible, disabled, and titled with the gate's own refusal.
+	halt := chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "cdt-816-lease", State: "halted:lease_lost", Ticket: "CDT-816",
+		Halt: &chief.HaltReport{Reason: "lease_lost", Budget: 1, Remaining: 1}}}
+	got := headerVerbOf(detailHeaderVerbs(t, js, halt), "resume")
+	if !got.visible || got.live || got.title != "resume is not valid from halted" {
+		t.Errorf("the halted run's Resume renders %+v: the pane keeps the visible-only "+
+			"reading with the gate's typed refusal (J4, AC2)", got)
+	}
+}
+
+// AC3: the Needs-you pane's heading for a run parked at a gate names the
+// ticket's title and the gate, and prints the gate's internal question string
+// nowhere. The full rationale — an approval-wait card's answer included
+// (CDT-731 AC4/D7) — stays in the Why-it-halted body. The other states keep
+// their shipped headings (proved by TestTheBoardAsksTheWorkflowHaltsQuestion).
+func TestTheGateHaltPaneHeadingNamesTheTicketAndTheGate(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The heading composes the two facts through the one joiner, off the page's
+	// own title reader, and never interpolates the card's rationale.
+	head := regexp.MustCompile(`(?s)function workflowHaltQuestion\(r, card\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if head == nil {
+		t.Fatal("app.js ships no workflowHaltQuestion heading (AC3)")
+	}
+	for _, want := range []string{"factLine([runHeading(r), ask])", "gateName(card.gate)"} {
+		if !strings.Contains(head[1], want) {
+			t.Errorf("the pane's heading carries no %s: the heading is not the ticket "+
+				"and the gate (AC3)", want)
+		}
+	}
+	if strings.Contains(head[1], "card.rationale}") {
+		t.Error("the pane's heading interpolates the gate's rationale string (AC3)")
+	}
+
+	ask := func(gate string, rationale string) chief.RunDetail {
+		return chief.RunDetail{RunStatus: chief.RunStatus{
+			RunID: "cdt-811-deep-links", State: "halted:workflow_halt",
+			Ticket: "CDT-811",
+			Halt: &chief.HaltReport{Reason: "workflow_halt", Gate: gate,
+				Rationale: rationale, Budget: 0, Remaining: 0}},
+			Title: "Chief deep links"}
+	}
+	plain := ask("ship", "Approve the ship fold before the tag?")
+	if got, want := gatePaneHeadingReading(t, js, plain),
+		"Chief deep links · the Ship gate asks a question"; got != want {
+		t.Errorf("the gate halt's pane heading is %q, want %q (AC3)", got, want)
+	}
+	if strings.Contains(gatePaneHeadingReading(t, js, plain), plain.Halt.Rationale) {
+		t.Error("the pane's heading prints the gate's question string (AC3)")
+	}
+	// The rationale stays in the body the pane prints under the heading.
+	why := haltProseReading(t, js, plain)
+	if !strings.Contains(why, plain.Halt.Rationale) {
+		t.Errorf("the Why-it-halted body is %q: the gate's rationale left the pane (AC3)", why)
+	}
+
+	// An approval-wait card words the heading as the wait, and its
+	// answer-remainder rides the body (CDT-731 AC4/D7).
+	wait := ask("ship", "approval-wait: the driver's ruling on the bump class")
+	if got, want := gatePaneHeadingReading(t, js, wait),
+		"Chief deep links · the Ship gate waits for your answer"; got != want {
+		t.Errorf("the approval-wait heading is %q, want %q (AC3)", got, want)
+	}
+	if body := haltProseReading(t, js, wait); !strings.Contains(body,
+		"the driver's ruling on the bump class") {
+		t.Errorf("the approval-wait body is %q: the answer the card waits for left "+
+			"the pane (AC3)", body)
+	}
+
+	// A run the journal gives no title reads the gate clause alone: the joiner
+	// drops the absent fact, so the heading never leads on a separator.
+	untitled := plain
+	untitled.Title = ""
+	if got, want := gatePaneHeadingReading(t, js, untitled),
+		"the Ship gate asks a question"; got != want {
+		t.Errorf("the title-less gate halt reads %q, want %q (AC3)", got, want)
+	}
+}
+
+// AC4: no header on any screen ends with a bare separator. Every header line
+// composes its facts through the one joiner that drops the facts the record
+// does not carry, so the Timeline's day, run count, and node line never leave
+// a trailing " ·" when the node line is empty.
+func TestNoHeaderLineEndsOnABareSeparator(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The unit fold: the empty trailing item, the all-empty line, and the
+	// full line, through the shipped joiner.
+	if got, want := factLineReading(t, js,
+		[]string{"Wed 25 Nov", "3 runs", ""}), "Wed 25 Nov · 3 runs"; got != want {
+		t.Errorf("the header line with an empty trailing fact is %q, want %q (AC4)", got, want)
+	}
+	if got := factLineReading(t, js, []string{"Wed 25 Nov", "", ""}); got != "Wed 25 Nov" {
+		t.Errorf("the header line with two empty facts is %q, want the one fact (AC4)", got)
+	}
+	if got := factLineReading(t, js, []string{"", "", ""}); got != "" {
+		t.Errorf("the header line with no facts is %q, want the empty line (AC4)", got)
+	}
+	if got := factLineReading(t, js,
+		[]string{"Wed 25 Nov", "3 runs", "chiefd · 1 node"}); got != "Wed 25 Nov · 3 runs · chiefd · 1 node" {
+		t.Errorf("the full header line is %q (AC4)", got)
+	}
+
+	// The Timeline's data line composes through the joiner, and the pane's key
+	// line keeps doing so.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderTimeline\(rows\) \{.*\$\("timeline-count"\)\.textContent =\s*factLine\(\[`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("decision-slug"\)\.textContent = factLine\(`))
+
+	// No header data line hand-joins its last fact: a template literal that
+	// ends on an interpolation prints a bare separator whenever that fact is
+	// absent, which is the reading this AC retires.
+	for _, m := range regexp.MustCompile(
+		`\$\("[a-z-]+"\)\.textContent = `+"`"+`([^`+"`"+`]*)`+"`"+`;`).
+		FindAllStringSubmatch(js, -1) {
+		if strings.Contains(m[1], " · ") && strings.HasSuffix(m[1], "}") {
+			t.Errorf("the header line %q ends on an interpolated fact: the joiner drops "+
+				"an absent fact, the template leaves the separator (AC4)", m[1])
+		}
+	}
+}
+
+// --- The fold cascade (CDT-811 QA bounce 1) -----------------------------
+//
+// The page folds a box by setting its hidden attribute, and style.css states
+// that fold. A component display rule that outranks the fold paints a folded
+// box: the render pass caught it on the run detail's verb row, where .b's
+// display rule sits after the fold at equal weight, so a running run's folded
+// Retry button paints greyed. AC2 gives the running header Stop alone.
+//
+// The scan below is the paint-level pin. It reads the shipped page into a
+// tree, matches every shipped rule against every box that can carry the
+// attribute, and asks the cascade the question the engine asks: does a rule
+// that folds the box win over every rule that gives it a display?
+
+// cssCascadeRule is one selector/body pair of the shipped stylesheet, with the
+// byte offset of its opening brace so the cascade follows the file.
+type cssCascadeRule struct {
+	selector string
+	body     string
+	offset   int
+}
+
+// cssNode is one element of the shipped page: its tag, the attributes the scan
+// models, its place in the file, and its family.
+type cssNode struct {
+	tag     string
+	id      string
+	classes []string
+	conf    string
+	attrs   string
+	line    int
+	parent  *cssNode
+	prev    *cssNode
+	kids    []*cssNode
+}
+
+var (
+	cssCommentRe    = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	cssAtomRe       = regexp.MustCompile(`\[[^\]]*\]|::?[a-z-]+(?:\([^)]*\))?|#[\w-]+|\.[\w-]+|\*|[a-zA-Z][\w-]*`)
+	cssTagRe        = regexp.MustCompile(`(?is)<(/?)([a-z][a-z0-9-]*)((?:"[^"]*"|[^>"])*)>`)
+	cssIDAttrRe     = regexp.MustCompile(`(?i)\bid="([^"]*)"`)
+	cssClassAttrRe  = regexp.MustCompile(`(?i)\bclass="([^"]*)"`)
+	cssConfAttrRe   = regexp.MustCompile(`\bdata-conf="([^"]*)"`)
+	cssHiddenAttrRe = regexp.MustCompile(`(^|\s)hidden(\s|$|=)`)
+	cssScriptRe     = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>`)
+	cssStyleRe      = regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style>`)
+	cssDataViewRe   = regexp.MustCompile(`\[data-view="([^"]+)"\]`)
+	jsHiddenIDRe    = regexp.MustCompile(`\$\("([a-z0-9-]+)"\)\.hidden`)
+	jsHiddenSelRe   = regexp.MustCompile(`querySelector\("([^"]+)"\)\.hidden`)
+	jsViewFoldRe    = regexp.MustCompile(`\$\("([a-z0-9-]+)"\)\.hidden = view !== "([a-z-]+)"`)
+	jsViewsRowRe    = regexp.MustCompile(`\["([\w-]+)",\s*"[\w-]+",\s*"([\w-]*)"\]`)
+	jsViewsTableRe  = regexp.MustCompile(`(?s)const VIEWS = \[.*?\];`)
+)
+
+// cssVoidElements are the tags that never hold a child.
+var cssVoidElements = map[string]bool{"area": true, "base": true, "br": true,
+	"col": true, "embed": true, "hr": true, "img": true, "input": true,
+	"link": true, "meta": true, "param": true, "source": true, "track": true,
+	"wbr": true}
+
+// cssBlanked returns the stylesheet with every comment replaced by spaces. The
+// length is preserved, so a rule's byte offset still names its shipped line.
+func cssBlanked(css string) string {
+	out := []byte(css)
+	for _, span := range cssCommentRe.FindAllStringIndex(css, -1) {
+		for i := span[0]; i < span[1]; i++ {
+			if out[i] != '\n' {
+				out[i] = ' '
+			}
+		}
+	}
+	return string(out)
+}
+
+// cssCascadeRules returns the stylesheet's style rules in file order. An
+// at-rule's own block is skipped, so a rule nested in a media or supports
+// query keeps the cascade weight of its selector alone.
+func cssCascadeRules(css string) []cssCascadeRule {
+	type open struct {
+		selector string
+		offset   int
+	}
+	text := cssBlanked(css)
+	var stack []open
+	var rules []cssCascadeRule
+	var cur strings.Builder
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '{':
+			stack = append(stack, open{strings.TrimSpace(cur.String()), i})
+			cur.Reset()
+		case '}':
+			body := cur.String()
+			cur.Reset()
+			if len(stack) == 0 {
+				continue
+			}
+			top := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if top.selector == "" || strings.HasPrefix(top.selector, "@") {
+				continue
+			}
+			rules = append(rules, cssCascadeRule{top.selector, body, top.offset})
+		default:
+			cur.WriteByte(text[i])
+		}
+	}
+	return rules
+}
+
+// cssLine names the shipped line of a rule, counted from its opening brace in
+// the comment-blanked stylesheet, whose byte offsets match the shipped file.
+func cssLine(text string, offset int) int {
+	return strings.Count(text[:offset], "\n") + 1
+}
+
+// cssSpecificity returns the cascade weight (ids, classes, elements) of the
+// heaviest comma part of a selector. A :not() gate counts its inner attribute
+// twice over, which is the strict reading: it asks a gate to win by weight,
+// never by the ordering it was written to avoid.
+func cssSpecificity(selector string) [3]int {
+	var best [3]int
+	for _, part := range strings.Split(selector, ",") {
+		var s [3]int
+		for _, atom := range cssAtomRe.FindAllString(part, -1) {
+			switch {
+			case strings.HasPrefix(atom, "#"):
+				s[0]++
+			case strings.HasPrefix(atom, "."), strings.HasPrefix(atom, "["):
+				s[1]++
+			case strings.HasPrefix(atom, ":"):
+				s[1] += 1 + strings.Count(atom, "[")
+			case atom == "*":
+			default:
+				s[2]++
+			}
+		}
+		if cssWeighsMore(s, best) {
+			best = s
+		}
+	}
+	return best
+}
+
+// cssWeighsMore reports whether cascade weight a beats weight b outright.
+func cssWeighsMore(a, b [3]int) bool {
+	return a[0] > b[0] || (a[0] == b[0] &&
+		(a[1] > b[1] || (a[1] == b[1] && a[2] > b[2])))
+}
+
+// cssDisplays returns the display values one rule body states.
+func cssDisplays(body string) []string {
+	var out []string
+	for _, decl := range strings.Split(body, ";") {
+		decl = strings.TrimSpace(decl)
+		if !strings.HasPrefix(decl, "display:") {
+			continue
+		}
+		value := strings.TrimSpace(strings.TrimPrefix(decl, "display:"))
+		value = strings.TrimSpace(strings.TrimSuffix(value, "}"))
+		if value != "" {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
+// cssPageTree reads the shipped page into elements with their family links, in
+// document order. Comments, scripts, and inline styles are blanked first, so a
+// comparison inside app.js is never read as a tag.
+func cssPageTree(page string) []*cssNode {
+	marked := cssStyleRe.ReplaceAllString(cssScriptRe.ReplaceAllString(
+		cssCommentRe.ReplaceAllString(page, ""), ""), "")
+	var nodes []*cssNode
+	var cur *cssNode
+	for _, m := range cssTagRe.FindAllStringSubmatchIndex(marked, -1) {
+		tag := strings.ToLower(marked[m[4]:m[5]])
+		if marked[m[2]:m[3]] == "/" {
+			for n := cur; n != nil; n = n.parent {
+				if n.tag == tag {
+					cur = n.parent
+					break
+				}
+			}
+			continue
+		}
+		n := &cssNode{tag: tag, attrs: marked[m[6]:m[7]],
+			line: strings.Count(marked[:m[0]], "\n") + 1, parent: cur}
+		if loc := cssIDAttrRe.FindStringSubmatchIndex(n.attrs); loc != nil {
+			n.id = n.attrs[loc[2]:loc[3]]
+		}
+		if loc := cssClassAttrRe.FindStringSubmatchIndex(n.attrs); loc != nil {
+			n.classes = strings.Fields(n.attrs[loc[2]:loc[3]])
+		}
+		if loc := cssConfAttrRe.FindStringSubmatchIndex(n.attrs); loc != nil {
+			n.conf = n.attrs[loc[2]:loc[3]]
+		}
+		if cur != nil {
+			if len(cur.kids) > 0 {
+				n.prev = cur.kids[len(cur.kids)-1]
+			}
+			cur.kids = append(cur.kids, n)
+		}
+		nodes = append(nodes, n)
+		if !cssVoidElements[n.tag] && !strings.HasSuffix(strings.TrimSpace(n.attrs), "/") {
+			cur = n
+		}
+	}
+	return nodes
+}
+
+// cssNodeLabel names an element the way the page names it: #id, then its
+// classes, then its data-conf marker.
+func cssNodeLabel(n *cssNode) string {
+	name := ""
+	if n.id != "" {
+		name += "#" + n.id
+	}
+	for _, class := range n.classes {
+		name += "." + class
+	}
+	if n.conf != "" {
+		name += "[data-conf=" + n.conf + "]"
+	}
+	return name
+}
+
+// cssPartSteps splits one comma part into its compounds and the combinator that
+// precedes each of them (' ', '>', '+', '~'; 0 for the first).
+func cssPartSteps(part string) ([]byte, []string) {
+	var combs []byte
+	var compounds []string
+	var cur strings.Builder
+	pending := byte(0)
+	depth := 0
+	flush := func() {
+		if s := strings.TrimSpace(cur.String()); s != "" {
+			compounds = append(compounds, s)
+			combs = append(combs, pending)
+			pending = 0
+			cur.Reset()
+		}
+	}
+	for _, r := range part {
+		switch {
+		case r == '[' || r == '(':
+			depth++
+			cur.WriteRune(r)
+		case r == ']' || r == ')':
+			if depth > 0 {
+				depth--
+			}
+			cur.WriteRune(r)
+		case depth == 0 && (r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '>'):
+			ancestor := r == '>'
+			flush()
+			if ancestor {
+				pending = '>'
+			} else {
+				pending = ' '
+			}
+		case depth == 0 && (r == '+' || r == '~'):
+			flush()
+			pending = byte(r)
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	flush()
+	return combs, compounds
+}
+
+// cssSelectorMatches reports whether a shipped selector names one element of the
+// shipped page, ancestors and all.
+func cssSelectorMatches(selector string, n *cssNode) bool {
+	for _, part := range strings.Split(selector, ",") {
+		combs, compounds := cssPartSteps(part)
+		if len(compounds) == 0 {
+			continue
+		}
+		if cssMatchStep(compounds, combs, len(compounds)-1, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// cssMatchStep matches the compounds right to left, the way an engine does.
+func cssMatchStep(compounds []string, combs []byte, i int, n *cssNode) bool {
+	if n == nil || !cssCompoundMatches(compounds[i], n) {
+		return false
+	}
+	if i == 0 {
+		return true
+	}
+	switch combs[i] {
+	case '>':
+		return cssMatchStep(compounds, combs, i-1, n.parent)
+	case '+':
+		return cssMatchStep(compounds, combs, i-1, n.prev)
+	case '~':
+		if n.parent == nil {
+			return false
+		}
+		for _, sib := range n.parent.kids {
+			if sib == n {
+				return false
+			}
+			if cssMatchStep(compounds, combs, i-1, sib) {
+				return true
+			}
+		}
+		return false
+	default:
+		for a := n.parent; a != nil; a = a.parent {
+			if cssMatchStep(compounds, combs, i-1, a) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// cssCompoundMatches reports whether one compound selector names the element. A
+// state pseudo-class or an attribute the scan does not model is assumed to
+// match, so the scan stays strict.
+func cssCompoundMatches(compound string, n *cssNode) bool {
+	for _, atom := range cssAtomRe.FindAllString(compound, -1) {
+		switch {
+		case strings.HasPrefix(atom, ":"):
+			continue
+		case strings.HasPrefix(atom, "["):
+			inner := atom[1 : len(atom)-1]
+			name := strings.TrimSpace(inner)
+			value := ""
+			if i := strings.IndexAny(name, "=~^$|*"); i >= 0 {
+				value = strings.Trim(strings.TrimSpace(name[i+1:]), "\"'")
+				name = strings.TrimSpace(name[:i])
+			}
+			if name == "hidden" {
+				continue // every box the scan reads can carry it
+			}
+			if name != "data-conf" {
+				continue
+			}
+			if n.conf == "" || (value != "" && n.conf != value) {
+				return false
+			}
+		case strings.HasPrefix(atom, "."):
+			if !strings.Contains(" "+strings.Join(n.classes, " ")+" ", " "+atom[1:]+" ") {
+				return false
+			}
+		case strings.HasPrefix(atom, "#"):
+			if n.id != atom[1:] {
+				return false
+			}
+		case atom == "*":
+			continue
+		default:
+			if !strings.EqualFold(atom, n.tag) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// cssViewGates returns the body[data-view] value app.js pairs with each folded
+// box: showView writes the value and folds that view's section in one breath,
+// so a rule gated on the value cannot paint the folded box.
+func cssViewGates(js string) map[string]string {
+	gates := map[string]string{}
+	for _, m := range jsViewFoldRe.FindAllStringSubmatch(js, -1) {
+		gates[m[1]] = m[2]
+	}
+	table := jsViewsTableRe.FindString(js)
+	for _, m := range jsViewsRowRe.FindAllStringSubmatch(table, -1) {
+		if m[2] != "" {
+			gates[m[2]] = m[1]
+		}
+	}
+	return gates
+}
+
+// cssRuleIsViewGated reports whether every ancestor condition of the rule's
+// subject names the paired view value.
+func cssRuleIsViewGated(selector string, n *cssNode, gates map[string]string) bool {
+	want, ok := gates[n.id]
+	if !ok || n.id == "" {
+		return false
+	}
+	for _, part := range strings.Split(selector, ",") {
+		combs, compounds := cssPartSteps(part)
+		if len(compounds) < 2 || !cssMatchStep(compounds, combs, len(compounds)-1, n) {
+			continue
+		}
+		gated := true
+		for _, ancestor := range compounds[:len(compounds)-1] {
+			m := cssDataViewRe.FindStringSubmatch(ancestor)
+			if m == nil || m[1] != want {
+				gated = false
+				break
+			}
+		}
+		if gated {
+			return true
+		}
+	}
+	return false
+}
+
+// cssFoldTargets returns every element of the shipped page that can carry the
+// hidden attribute: the boxes the markup folds and the boxes app.js folds.
+func cssFoldTargets(t *testing.T, page, js string) []*cssNode {
+	t.Helper()
+	nodes := cssPageTree(page)
+	if len(nodes) < 100 {
+		t.Fatalf("the fold scan read %d elements from index.html: the parser is off", len(nodes))
+	}
+	byID := map[string]*cssNode{}
+	for _, n := range nodes {
+		if n.id != "" && byID[n.id] == nil {
+			byID[n.id] = n
+		}
+	}
+	targets := map[*cssNode]bool{}
+	for _, n := range nodes {
+		if cssHiddenAttrRe.MatchString(n.attrs) {
+			targets[n] = true
+		}
+	}
+	for _, m := range jsHiddenIDRe.FindAllStringSubmatch(js, -1) {
+		if n := byID[m[1]]; n != nil {
+			targets[n] = true // mounting is pinned by TestTheServedPageMountsEveryIdTheScriptReachesFor
+		}
+	}
+	for _, m := range jsHiddenSelRe.FindAllStringSubmatch(js, -1) {
+		for _, n := range nodes {
+			if cssSelectorMatches(m[1], n) {
+				targets[n] = true
+			}
+		}
+	}
+	var list []*cssNode
+	for _, n := range nodes {
+		if targets[n] {
+			list = append(list, n)
+		}
+	}
+	if len(list) == 0 {
+		t.Fatal("the fold scan finds no folded element in the shipped page")
+	}
+	return list
+}
+
+// AC2 (CDT-811): a folded control does not paint. For every box the page can
+// fold, the scan reads the shipped cascade and asks what the engine asks: does
+// a rule that folds the box win over every rule that gives it a display? The
+// verb row is the case the render pass caught — a running run's header leads
+// with Stop alone, so a folded Retry must leave the paint.
+func TestAFoldedControlNeverPaints(t *testing.T) {
+	css := webAsset(t, "style.css")
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+	text := cssBlanked(css)
+	rules := cssCascadeRules(css)
+	if len(rules) < 100 {
+		t.Fatalf("the fold scan read %d rules from style.css: the parser is off", len(rules))
+	}
+
+	var folds []cssCascadeRule
+	for _, rule := range rules {
+		if !strings.Contains(rule.selector, "[hidden]") {
+			continue
+		}
+		for _, value := range cssDisplays(rule.body) {
+			if value == "none" {
+				folds = append(folds, rule)
+				break
+			}
+		}
+	}
+	if len(folds) == 0 {
+		t.Fatal("style.css states no [hidden] fold rule")
+	}
+
+	gates := cssViewGates(js)
+	for _, n := range cssFoldTargets(t, page, js) {
+		label := fmt.Sprintf("index.html:%d <%s%s>", n.line, n.tag, cssNodeLabel(n))
+		reached := false
+		for _, fold := range folds {
+			if cssSelectorMatches(fold.selector, n) {
+				reached = true
+				break
+			}
+		}
+		if !reached {
+			t.Errorf("no fold rule reaches %s: the box carries the attribute and "+
+				"nothing folds it in the cascade", label)
+			continue
+		}
+		for _, rule := range rules {
+			if strings.Contains(rule.selector, ":not([hidden])") {
+				continue // an open rule gated on the fold cannot paint a folded box
+			}
+			if cssRuleIsViewGated(rule.selector, n, gates) {
+				continue // app.js pairs that view value with the fold
+			}
+			if !cssSelectorMatches(rule.selector, n) {
+				continue
+			}
+			weight := cssSpecificity(rule.selector)
+			for _, value := range cssDisplays(rule.body) {
+				if value == "none" {
+					continue
+				}
+				beaten := false
+				for _, fold := range folds {
+					if !cssSelectorMatches(fold.selector, n) {
+						continue
+					}
+					if cssWeighsMore(cssSpecificity(fold.selector), weight) ||
+						(cssSpecificity(fold.selector) == weight && fold.offset > rule.offset) {
+						beaten = true
+						break
+					}
+				}
+				if !beaten {
+					t.Errorf("%s carries the hidden attribute and still paints: the rule at "+
+						"style.css:%d (%s) states display: %s at weight %v and no fold rule outranks it (AC2)",
+						label, cssLine(text, rule.offset), rule.selector, value, weight)
+				}
+			}
 		}
 	}
 }
