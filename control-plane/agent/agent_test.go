@@ -231,6 +231,17 @@ func TestSuperviseSteerThenOperatorStop(t *testing.T) {
 		e, ok := st.EffectByKey("agent:steer:" + runID + "#1")
 		return ok && !e.Pending()
 	}, "the steer outcome")
+	// The steer effect closes on the runner's pipe write, which lands in the
+	// kernel buffer before the child reaches `read l` — a loaded box
+	// schedules the child's exec tens of milliseconds later (the M14
+	// eight-way concurrent run caught exactly this). The message is already
+	// in the pipe at effect close, so the bounded poll cannot mask a lost
+	// steer: either the child consumes it and writes the file, or the poll
+	// times out fail-closed.
+	waitForMount(t, 10*time.Second, func() bool {
+		_, err := os.Stat(out)
+		return err == nil
+	})
 	raw, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatalf("steered output: %v", err)

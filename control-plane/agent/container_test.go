@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -291,6 +292,29 @@ func liveDocker(t *testing.T) string {
 	return bin
 }
 
+// liveName mints the container name of one live test: the run suffix carries
+// the test process id, so two concurrent suite runs own disjoint names inside
+// the devteam-run- namespace and cannot collide (SPEC-051 AC1). The name stays
+// deterministic and greppable, so an operator can still find a leaked test
+// container.
+func liveName(t *testing.T, suffix string) string {
+	t.Helper()
+	return containerName("live-" + suffix + "-" + strconv.Itoa(os.Getpid()))
+}
+
+// liveRemove registers removal of one live container in the test cleanup,
+// before the test starts it (SPEC-051 AC2). t.Cleanup runs on the pass, fail,
+// and panic paths, so a mid-test fatal takes the container with it — the
+// invocation's --rm covers only a container that exits. The removal is
+// best-effort: on the normal path --rm already took it, and "No such
+// container" is not a failure here.
+func liveRemove(t *testing.T, docker, name string) {
+	t.Helper()
+	t.Cleanup(func() {
+		_ = exec.Command(docker, "rm", "-f", name).Run()
+	})
+}
+
 // liveContainer is a Container whose session mounts a scratch state file, so
 // the live tests need no host CLI login. The session interpreter is the
 // image's own dash, extracted from the approved image: a host shell carries
@@ -350,6 +374,8 @@ func extractImageShell(t *testing.T, docker string) string {
 // grace, here observed as the trap handler firing inside the session.
 func TestContainerRunnerStartSteersAndStopsLive(t *testing.T) {
 	c := liveContainer(t)
+	name := liveName(t, "steer")
+	liveRemove(t, c.DockerBin, name)
 	wt := t.TempDir()
 	steered := filepath.Join(wt, "steered.txt")
 	p, err := c.Start(Spec{
@@ -358,7 +384,7 @@ func TestContainerRunnerStartSteersAndStopsLive(t *testing.T) {
 			// The wait loop is the trap-interruptible wait: a foreground
 			// sleep would defer the TERM trap past the stop grace.
 			`read l; printf '%s' "$l" > ` + steered + `; trap 'touch ` + wt + `/termed; exit 0' TERM; while :; do sleep 1 & wait $!; done`},
-		Name: containerName("live-steer"),
+		Name: name,
 		Dir:  wt,
 	})
 	if err != nil {
@@ -385,7 +411,7 @@ func TestContainerRunnerStartSteersAndStopsLive(t *testing.T) {
 		_, err := os.Stat(filepath.Join(wt, "termed"))
 		return err == nil
 	})
-	if live, _ := c.ContainerRunning(containerName("live-steer")); live {
+	if live, _ := c.ContainerRunning(name); live {
 		t.Error("container still running after the stop")
 	}
 }
@@ -394,12 +420,14 @@ func TestContainerRunnerStartSteersAndStopsLive(t *testing.T) {
 // the socket absent from its own mount namespace.
 func TestContainerSessionNeverSeesTheDockerSocketLive(t *testing.T) {
 	c := liveContainer(t)
+	name := liveName(t, "socket")
+	liveRemove(t, c.DockerBin, name)
 	var out strings.Builder
 	c.Stdout = &out
 	p, err := c.Start(Spec{
 		Command: "sh",
 		Args:    []string{"-c", `if [ -e /var/run/docker.sock ]; then echo present; else echo absent; fi`},
-		Name:    containerName("live-socket"),
+		Name:    name,
 	})
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -434,13 +462,15 @@ func TestContainerSessionNeverSeesTheDockerSocketLive(t *testing.T) {
 // restart rows).
 func TestContainerResumeSurvivesDeathOverTheMountedPathsLive(t *testing.T) {
 	c := liveContainer(t)
+	name := liveName(t, "resume")
+	liveRemove(t, c.DockerBin, name)
 	wt := t.TempDir()
 	stateFile := filepath.Join(wt, "session-state.txt")
 
 	first, err := c.Start(Spec{
 		Command: "sh",
 		Args:    []string{"-c", `printf 'resumable-state' > ` + stateFile + `; echo done`},
-		Name:    containerName("live-resume"),
+		Name:    name,
 		Dir:     wt,
 	})
 	if err != nil {
@@ -461,7 +491,7 @@ func TestContainerResumeSurvivesDeathOverTheMountedPathsLive(t *testing.T) {
 		Command: "sh",
 		Args: []string{"-c",
 			`cp ` + stateFile + ` ` + stateFile + `.resumed; echo resumed`},
-		Name: containerName("live-resume"),
+		Name: name,
 		Dir:  wt,
 	})
 	if err != nil {

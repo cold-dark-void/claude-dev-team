@@ -54,11 +54,13 @@
 | SPEC-048 | Chief UI Conformance Checker — Measure Each Screen Against Its Artboard | DRAFT | `specs/core/SPEC-048-chief-ui-conformance-checker.md`; `docs/mockups/chief-ui-canvas/reference/` (new: generate.sh, generated pages, fonts); `control-plane/cmd/chiefd/web/conformance/` (check.sh new, Dockerfile new, measurement harness); `control-plane/cmd/chiefd/web_conformance_layerA_test.go` new (CDT-714) |
 | SPEC-049 | Test Container I/O — No Leaked Docker Bind Mounts | DRAFT | `specs/core/SPEC-049-test-container-io.md`; `control-plane/cmd/chiefd/web/conformance/` (check-geometry.sh, stage.sh, stream/test.sh, stream/live/walk.sh, probe-docker.sh new); `skills/spec-tooling/check-container-mounts.sh` new; `.gitignore`; `.github/workflows/smoke.yml` (CDT-785) |
 | SPEC-050 | Chief UI Deep Links — a URL for Every View and Run | ACTIVE | `specs/core/SPEC-050-chief-ui-deep-links.md`; `control-plane/cmd/chiefd/web.go` (the route table); `control-plane/cmd/chiefd/web/` (app.js router, index.html, style.css); `control-plane/cmd/chiefd/web_test.go`; `control-plane/cmd/chiefd/web/conformance/geometry.js` (witness markup refresh) (CDT-717) |
+| SPEC-051 | Live Container Tests — Unique Names, Guaranteed Cleanup, Concurrency-Proofed | DRAFT | `specs/core/SPEC-051-live-container-test-concurrency.md`; `control-plane/agent/container_test.go` (`liveName`, `liveRemove`); `control-plane/agent/container_state_test.go`; `control-plane/concurrency-test.sh` new (CDT-810) |
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-11 | CDT-810: SPEC-051 Live Container Tests — Unique Names, Guaranteed Cleanup, Concurrency-Proofed registered — index row (Status DRAFT). |
 | 2026-12-11 | CDT-717: SPEC-050 Chief UI Deep Links registered — index row (Status ACTIVE). |
 | 2026-12-03 | CDT-714: SPEC-048 Chief UI Conformance Checker registered — index row (Status DRAFT). |
 | 2026-12-02 | CDT-716: SPEC-047 Chief Live Streams registered — index row (Status ACTIVE). |

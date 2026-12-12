@@ -15,6 +15,8 @@ import (
 // this test holds the state-mount half.
 func TestContainerStateCrossesTheRWStateMountsLive(t *testing.T) {
 	c := liveContainer(t)
+	name := liveName(t, "state")
+	liveRemove(t, c.DockerBin, name)
 	rows := c.stateMounts("sh")
 	if len(rows) == 0 {
 		t.Fatal("no state mounts wired")
@@ -25,7 +27,7 @@ func TestContainerStateCrossesTheRWStateMountsLive(t *testing.T) {
 	first, err := c.Start(Spec{
 		Command: "sh",
 		Args:    []string{"-c", `printf 'state-mount-state' > ` + stateFile + `; echo done`},
-		Name:    containerName("live-state"),
+		Name:    name,
 	})
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -45,7 +47,7 @@ func TestContainerStateCrossesTheRWStateMountsLive(t *testing.T) {
 		Command: "sh",
 		Args: []string{"-c",
 			`cp ` + stateFile + ` ` + stateFile + `.crossed; echo crossed`},
-		Name: containerName("live-state"),
+		Name: name,
 	})
 	if err != nil {
 		t.Fatalf("start: %v", err)
