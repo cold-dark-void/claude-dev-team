@@ -8131,10 +8131,10 @@ func TestTheTimelineHeadCarriesTheBoardsTitleItsDataLineAndItsToggle(t *testing.
 
 // CDT-763-F2 (T14, timeline.html): the picked pane retired with the canvas —
 // the artboard's timeline is the head and the chart. The board's six stage
-// words live in the today screen's stage bar (the G2 fixed shape, the
-// conformance-only stage field lighting the served stage, fail-closed), and
-// the halt and decision mark vocabulary stands as data: the bar's word is the
-// run's own reading, and the mark kinds stay the journal rows the model reads.
+// words live in the today screen's stage bar (the G2 fixed shape, filled from
+// the run's phase trail — SPEC-045 ### CDT-813 AC1), and the halt and decision
+// mark vocabulary stands as data: the bar's word is the run's own reading, and
+// the mark kinds stay the journal rows the model reads.
 func TestTheTimelinePaneCarriesTheBoardsSixStagesAndTheHaltRecords(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
@@ -14726,8 +14726,9 @@ func TestEveryScreenDrawsRunsInTheOneSharedOrder(t *testing.T) {
 			t.Errorf("%s calls .sort( itself: a second sort implementation survives (AC1)", fn)
 		}
 	}
-	// The Console, the Timeline, and the Board's columns read the runs list's
-	// row set, so they inherit its order.
+	// The Console and the Board's columns read the runs list's row set, so they
+	// inherit its order. The Timeline reads the same set and narrows it by its
+	// window alone (SPEC-045 ### CDT-813 AC2).
 	for _, seam := range []string{`filterRows(boardRows(rows))`,
 		`boardRows(rows).filter((r) => kanbanColumnFor(r, toggles) === key)`} {
 		if !strings.Contains(js, seam) {
@@ -14836,9 +14837,10 @@ func TestAHaltCardCarriesOneShortReasonLine(t *testing.T) {
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`You stopped this run\. Nothing resumes it: a fresh attempt from the ticket is the way forward\.`))
-	// The parked gate's question rides the same one line, clipped.
+	// The parked gate's question rides the same one line, clipped on a word
+	// boundary (SPEC-045 ### CDT-813 AC4).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function haltCause\(r\) \{.*the \$\{card\.gate\} gate asks: \$\{clip\(card\.rationale, SHORT_REASON_CHARS\)\}`))
+		`(?s)function haltCause\(r\) \{.*the \$\{card\.gate\} gate asks: `+"`"+`.*clipWords\(card\.rationale, SHORT_REASON_CHARS\)`))
 	// The cause is read off the table, never cut out of a sentence
 	// (SPEC-003 copy-extract): one table words a halt, in prose and on a card.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
@@ -15781,9 +15783,10 @@ func TestTheRouterAddsNoAPIRead(t *testing.T) {
 
 // headerVerb is one detail-header button as app.js's gateActions renders it,
 // with the pane's visible-only Resume reading applied (renderDetailResume,
-// ruling J4 as SPEC-045 ### CDT-811 AC2 narrows it). The lane runs no JS
-// runtime, so the proof reads the shipped verdict through the lifted gate table
-// (the CDT-763-C10 J4 pattern).
+// ruling J4 as SPEC-045 ### CDT-811 AC2 narrows it) and the gate halt's Answer
+// primary applied (renderDetailAnswer, SPEC-045 ### CDT-813 AC3). The lane runs
+// no JS runtime, so the proof reads the shipped verdict through the lifted gate
+// table (the CDT-763-C10 J4 pattern).
 type headerVerb struct {
 	verb    string
 	visible bool
@@ -15802,7 +15805,15 @@ func detailHeaderVerbs(t *testing.T, js string, r chief.RunDetail) []headerVerb 
 	parked := key == "halted" && r.Halt != nil && r.Halt.Reason == "workflow_halt"
 	stalledHalt := stalledHaltFold(key, r.Halt)
 	gate := jsGateActions(t, js)
-	out := make([]headerVerb, 0, len(gate))
+	// renderDetailAnswer (CDT-813 AC3) gates on the page's one gate-halt reader,
+	// isGateHalt — a halt whose report names the workflow gate, the parked reading
+	// above — and leads the header with the pane's verb.
+	answer := headerVerb{verb: "answer", visible: parked, live: parked}
+	if parked {
+		answer.title = jsStringConst(t, js, `const ANSWER_STEER_HINT = "([^"]+)"`)
+	}
+	out := make([]headerVerb, 0, len(gate)+1)
+	out = append(out, answer)
 	for _, a := range gate {
 		allowed := containsString(a.from, key) || (a.parkedHaltToo && parked) ||
 			(a.stalledHaltToo && stalledHalt)
@@ -16734,5 +16745,489 @@ func TestAFoldedControlNeverPaints(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// --- SPEC-045 ### CDT-813: the phase trail, the window's lane set, the gate
+// halt's Answer, and the word-boundary reason line -------------------------
+
+// stageBarWords lifts the shipped STAGE_WORDS table.
+func stageBarWords(t *testing.T, js string) []string {
+	t.Helper()
+	return jsStringArray(t, js, `(?s)const STAGE_WORDS = \[(.*?)\];`)
+}
+
+// phaseRungs lifts the shipped PHASE_STAGES table: the spool's phase ladder
+// mapped onto the stage bar's segments. STAGE_WORDS.length is read as the bar's
+// word count, the way app.js resolves it.
+func phaseRungs(t *testing.T, js string) map[string]int {
+	t.Helper()
+	block := regexp.MustCompile(`(?s)const PHASE_STAGES = \{(.*?)\};`).
+		FindStringSubmatch(js)
+	if block == nil {
+		t.Fatal("app.js ships no PHASE_STAGES table (AC1)")
+	}
+	out := map[string]int{}
+	for _, m := range regexp.MustCompile(`(\w+): (STAGE_WORDS\.length|\d+)`).
+		FindAllStringSubmatch(block[1], -1) {
+		if m[2] == "STAGE_WORDS.length" {
+			out[m[1]] = len(stageBarWords(t, js))
+			continue
+		}
+		at, err := strconv.Atoi(m[2])
+		if err != nil {
+			t.Fatalf("PHASE_STAGES names the rung %q for %s, which the lane cannot read",
+				m[2], m[1])
+		}
+		out[m[1]] = at
+	}
+	if len(out) == 0 {
+		t.Fatal("PHASE_STAGES names no ladder rung (AC1)")
+	}
+	return out
+}
+
+// stageTrailReading is the today screen's stage bar for one served row, as
+// summaryWorkingCard paints it through stageIndex: each of the bar's segments
+// marked "on" (the run passed it), "cur" (the phase the run occupies), or ""
+// (the neutral trail). `stage` is the conformance-only numeric field; -1 is the
+// row that carries none (SPEC-045 ### CDT-813 AC1).
+func stageTrailReading(t *testing.T, js, phase string, stage int) []string {
+	t.Helper()
+	rungs := phaseRungs(t, js)
+	at, named := rungs[phase]
+	if !named {
+		at = stage
+	}
+	trail := make([]string, len(stageBarWords(t, js)))
+	for i := range trail {
+		switch {
+		case at >= 0 && i == at:
+			trail[i] = "cur"
+		case at >= 0 && i < at:
+			trail[i] = "on"
+		}
+	}
+	return trail
+}
+
+// AC1: the stage bar fills from the run's own phase trail. The bar reads the
+// served `phase` word (chief/board.go's currentPhase, the spool's ladder) through
+// one fixed mapping, lights the segments the run passed, marks the segment it
+// occupies, reads `wrap` past the bar's last segment, and keeps the neutral grey
+// trail for a run the spool never wrote. The live evidence: the CDT-811 render
+// review found both live runs' six bars grey 46 minutes in, one past Build and QA.
+func TestTheStageBarFillsFromTheRunsPhase(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// One fixed mapping, in the bar's own order: the ladder's six rungs name the
+	// bar's six words, and `wrap` is the rung past the bar's last segment, so the
+	// whole trail reads lit and the bar gains no seventh segment.
+	rungs := phaseRungs(t, js)
+	words := stageBarWords(t, js)
+	for _, rung := range []struct{ name, word string }{
+		{"claim", "Scope"}, {"plan", "Plan"}, {"implement", "Build"},
+		{"review", "Tech Lead review"}, {"qa", "QA"}, {"ship", "Ship"},
+	} {
+		at, ok := rungs[rung.name]
+		if !ok {
+			t.Errorf("PHASE_STAGES names no %q rung (AC1)", rung.name)
+			continue
+		}
+		if at < 0 || at >= len(words) {
+			t.Errorf("the %q rung is %d, outside the bar's %d segments (AC1)",
+				rung.name, at, len(words))
+			continue
+		}
+		if words[at] != rung.word {
+			t.Errorf("the ladder's %q rung lights %q, want %q (AC1)",
+				rung.name, words[at], rung.word)
+		}
+	}
+	if at, ok := rungs["wrap"]; !ok || at != len(words) {
+		t.Errorf("the map reads wrap rung %v, want %d, one past the bar's last "+
+			"segment (AC1)", at, len(words))
+	}
+
+	// The bar fills from that reading and nothing else: the served phase first,
+	// the conformance-only numeric stage for a row the spool named no phase for,
+	// and -1 — the neutral trail — for a row that names neither.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function summaryWorkingCard\(r\) \{.*const stage = stageIndex\(r\);`))
+	reader := regexp.MustCompile(`(?s)function stageIndex\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if reader == nil {
+		t.Fatal("app.js ships no stageIndex reader (AC1)")
+	}
+	for _, want := range []string{"PHASE_STAGES[r.phase]", `typeof rung === "number"`,
+		`typeof r.stage === "number" ? r.stage : -1`} {
+		if !strings.Contains(reader[1], want) {
+			t.Errorf("stageIndex carries no %s: the bar is not the phase trail, the "+
+				"conformance fill, and the neutral trail (AC1)", want)
+		}
+	}
+	// The bar's marks: the passed segments lit, the current segment marked, the
+	// word under it wearing the same reading.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)STAGE_WORDS\.forEach.*i < stage\) seg\.classList\.add\("on"\);\s*\n\s*`+
+			`if \(stage >= 0 && i === stage\) seg\.classList\.add\("cur"\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`lbl\.classList\.add\(i === stage \? "cur" : "on"\)`))
+
+	// The readings, over the served shapes.
+	for _, tc := range []struct {
+		name, phase string
+		stage       int
+		want        string
+	}{
+		{"mid-ladder", "implement", -1, "on,on,cur,,,"},
+		{"the first rung", "claim", -1, "cur,,,,,"},
+		{"the last rung", "ship", -1, "on,on,on,on,on,cur"},
+		{"wrap reads past the bar", "wrap", -1, "on,on,on,on,on,on"},
+		{"no phase keeps the neutral trail", "", -1, ",,,,,"},
+		{"a phase the map does not name", "Tech Lead review", -1, ",,,,,"},
+		{"the fixture lane's recorded fill", "Tech Lead review", 3, "on,on,on,cur,,"},
+	} {
+		if got := strings.Join(stageTrailReading(t, js, tc.phase, tc.stage), ","); got != tc.want {
+			t.Errorf("%s: the stage bar reads %q, want %q (AC1)", tc.name, got, tc.want)
+		}
+	}
+}
+
+// cdt813TimelineRows is AC2's journal: live work, three runs that finished inside
+// the last 24 hours (the CDT-811 render review's 2-to-11-hour set), one finished
+// outside it, and one queued run with no event to age.
+func cdt813TimelineRows(t *testing.T) []chief.RunDetail {
+	t.Helper()
+	base := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string {
+		return base.Add(-d).Format(time.RFC3339)
+	}
+	return []chief.RunDetail{
+		{RunStatus: chief.RunStatus{RunID: "cdt-813-live", State: "running",
+			Ticket: "CDT-813", LastHeartbeatTS: at(30 * time.Minute)}},
+		{RunStatus: chief.RunStatus{RunID: "cdt-813-done-2h", State: "completed",
+			Ticket: "CDT-801", LastHeartbeatTS: at(2 * time.Hour)}},
+		{RunStatus: chief.RunStatus{RunID: "cdt-813-done-5h", State: "completed",
+			Ticket: "CDT-802", LastHeartbeatTS: at(5 * time.Hour)}},
+		{RunStatus: chief.RunStatus{RunID: "cdt-813-halt-11h", State: "halted:workflow_halt",
+			Ticket: "CDT-803", NeedsOperator: true,
+			Halt: &chief.HaltReport{Reason: "workflow_halt", Gate: "ship", TS: at(11 * time.Hour)}}},
+		{RunStatus: chief.RunStatus{RunID: "cdt-813-done-3d", State: "completed",
+			Ticket: "CDT-804", LastHeartbeatTS: at(3 * 24 * time.Hour)}},
+		{RunStatus: chief.RunStatus{RunID: "cdt-813-new", State: "new", Ticket: "CDT-805"}},
+	}
+}
+
+// AC2: the window is the Timeline's only run picker. The lanes stop applying the
+// board's row filter on top of the window, so Timeline at "24 h" draws every run
+// that was active in the last 24 hours — finished runs included — and the header
+// count names every lane it draws. The "7 days" and "All" windows keep the same
+// law. The live evidence: the CDT-811 render review found five runs finished 2 to
+// 11 hours earlier missing at "24 h" while Today's "Recently finished" named them.
+func TestTheTimelineWindowIsTheOnlyRunPicker(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The view draws the board's row set and narrows it by the window alone.
+	body := regexp.MustCompile(`(?s)function renderTimeline\(rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if body == nil {
+		t.Fatal("app.js ships no renderTimeline rule")
+	}
+	if strings.Contains(body[1], "filterRows(") {
+		t.Error("the Timeline applies the list's tab on top of its window: the Active " +
+			"default drops the finished runs the window names (AC2)")
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderTimeline\(rows\) \{.*rows = boardRows\(rows\);.*`+
+			`rows = rows\.filter\(\(r\) => timelineInWindow\(r, now\)\)`))
+	// The head's count is the lanes the view draws (the CDT-811 AC4 joiner).
+	if !strings.Contains(body[1], "${rows.length} runs") {
+		t.Error("the Timeline head counts no lane set: the header leaves the runs the " +
+			"view draws unnamed (AC2)")
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderTimeline\(rows\) \{.*\$\("timeline-count"\)\.textContent =\s*`+
+			`factLine\(\[timelineDateWords\(now\),`))
+
+	// The window's law over AC2's journal, with the list's tab left out of it.
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	windows := timelineWindows(t, js)
+	fields := jsEventFields(t, js)
+	lanes := func(key string) []string {
+		var out []string
+		for _, r := range cdt813TimelineRows(t) {
+			ms := windows[key]
+			stamp, ok := runEventStampMs(t, r, fields)
+			if ms != 0 && ok && now.UnixMilli()-stamp > ms {
+				continue
+			}
+			out = append(out, r.RunID)
+		}
+		return out
+	}
+	for _, tc := range []struct{ key, want string }{
+		{"24h", "cdt-813-live,cdt-813-done-2h,cdt-813-done-5h,cdt-813-halt-11h,cdt-813-new"},
+		{"7d", "cdt-813-live,cdt-813-done-2h,cdt-813-done-5h,cdt-813-halt-11h," +
+			"cdt-813-done-3d,cdt-813-new"},
+		{"all", "cdt-813-live,cdt-813-done-2h,cdt-813-done-5h,cdt-813-halt-11h," +
+			"cdt-813-done-3d,cdt-813-new"},
+	} {
+		if got := strings.Join(lanes(tc.key), ","); got != tc.want {
+			t.Errorf("the %s window draws %v, want %v (AC2)", tc.key, got, tc.want)
+		}
+	}
+
+	// The lanes the Active default leaves out are exactly the finished runs the
+	// window names: the set the view now draws. The parked halt stays Active
+	// through the served needs_operator flag, the flag the board's own fold sets
+	// on a halt that still pages its operator.
+	keys := jsActiveRowKeys(t, js)
+	rows := cdt813TimelineRows(t)
+	var dropped []string
+	for _, r := range lanes("24h") {
+		for _, row := range rows {
+			if row.RunID != r {
+				continue
+			}
+			if !row.NeedsOperator && !containsString(keys, jsStateKey(row.State)) {
+				dropped = append(dropped, r)
+			}
+		}
+	}
+	if strings.Join(dropped, ",") != "cdt-813-done-2h,cdt-813-done-5h" {
+		t.Errorf("the runs the Active tab drops inside the 24 h window are %v, want the "+
+			"two finished runs the lanes now carry (AC2)", dropped)
+	}
+	// The header names every lane it draws: the count is the lane set's length,
+	// so the five rows above read "5 runs" at "24 h".
+	if n := len(lanes("24h")); n != 5 {
+		t.Errorf("the 24 h window draws %d lanes, want the five runs the header "+
+			"counts (AC2)", n)
+	}
+}
+
+// AC3: a run parked at a gate leads its Run detail with Answer, the recommendation
+// the Today card already leads (CDT-809 AC3). The verb focuses the page's steer
+// box — the corrections verb the page already carries — and posts nothing itself;
+// Resume keeps its visible-disabled reading and Stop stays live behind it. Every
+// other state keeps its shipped header, and the CDT-811 AC2 law holds: a running
+// run's detail paints neither Resume nor Answer.
+func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+
+	// The header mounts the verb, leading the group in the fill, folded by
+	// default (the gate's order: answer, resume, retry, stop).
+	group := regexp.MustCompile(`(?s)<div class="actions"[^>]*>(.*?)</div>`).
+		FindStringSubmatch(page)
+	if group == nil {
+		t.Fatal("index.html mounts no detail-header action group (AC3)")
+	}
+	var order []string
+	for _, m := range regexp.MustCompile(`id="(action-[a-z]+)"`).FindAllStringSubmatch(group[1], -1) {
+		order = append(order, strings.TrimPrefix(m[1], "action-"))
+	}
+	if strings.Join(order, ",") != "answer,resume,retry,stop" {
+		t.Errorf("the detail header's verbs are %v, want Answer to lead the gate's "+
+			"order (AC3)", order)
+	}
+	for _, want := range []string{
+		`id="action-answer" type="button" class="b p" hidden`,
+		`>Answer</button>`,
+	} {
+		if !strings.Contains(group[1], want) {
+			t.Errorf("the detail header's Answer verb carries no %s: the primary is not "+
+				"the fill word the cards word (AC3)", want)
+		}
+	}
+
+	// Answer is the pane's verb, never a gate verb: the ACTIONS table names it
+	// nowhere, so the gate's verdict of what a run may post is unchanged.
+	for _, a := range jsGateActions(t, js) {
+		if a.verb == "answer" {
+			t.Error("the ACTIONS gate table carries an answer verb: Answer posts the " +
+				"corrections verb, never a gate verb (CDT-809 AC3, AC3)")
+		}
+	}
+
+	// The pane renders it through the page's one gate-halt reader, after the gate
+	// table has computed Resume and Stop, and the press focuses the steer box.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderDetailAnswer\(detail\) \{.*isGateHalt\(detail\).*`+
+			`btn\.hidden = !gate;\s*\n\s*btn\.disabled = !gate;`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)gateActions\(d\);\s*renderDetailResume\(d\);\s*renderDetailAnswer\(d\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("action-answer"\)\.addEventListener\("click", \(\) => \{\s*`+
+			`\$\("steer-text"\)\.focus\(\);`))
+	hint := jsStringConst(t, js, `const ANSWER_STEER_HINT = "([^"]+)"`)
+	if !strings.Contains(strings.ToLower(hint), "steer") {
+		t.Errorf("the Answer verb's hint is %q: it names no steer note for the operator "+
+			"to write (AC3)", hint)
+	}
+
+	// The reading: a gate halt leads with Answer, live, over a Resume the gate
+	// refused and a Stop that stays pressable.
+	halt := chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "cdt-813-gate", State: "halted:workflow_halt", Ticket: "CDT-813",
+		Halt: &chief.HaltReport{Reason: "workflow_halt", Gate: "ship",
+			Rationale: "Approve the ship fold before the tag?",
+			Budget:    1, Remaining: 1}},
+		Title: "Chief live readings", ResumeSupported: true}
+	verbs := detailHeaderVerbs(t, js, halt)
+	if len(verbs) == 0 || verbs[0].verb != "answer" {
+		t.Fatalf("the gate halt's header leads with %+v, want Answer first (AC3)", verbs)
+	}
+	if answer := verbs[0]; !answer.visible || !answer.live {
+		t.Errorf("the gate halt's Answer renders %+v: the primary must be visible and "+
+			"pressable (AC3)", answer)
+	}
+	if resume := headerVerbOf(verbs, "resume"); !resume.visible || resume.live {
+		t.Errorf("the gate halt's Resume renders %+v: it keeps the visible-disabled "+
+			"reading (AC3, CDT-811 AC2)", resume)
+	}
+	if stop := headerVerbOf(verbs, "stop"); !stop.visible || !stop.live {
+		t.Errorf("the gate halt's Stop renders %+v: Stop stays live behind Answer (AC3)", stop)
+	}
+
+	// A running run's header paints neither verb (the CDT-811 AC2 law, widened to
+	// Answer): Stop alone.
+	for _, state := range []string{"running", "claimed"} {
+		live := detailHeaderVerbs(t, js, chief.RunDetail{RunStatus: chief.RunStatus{
+			RunID: "cdt-813-live", State: state, Ticket: "CDT-813"},
+			ResumeSupported: true})
+		var shown []string
+		for _, v := range live {
+			if v.visible {
+				shown = append(shown, v.verb)
+			}
+		}
+		if strings.Join(shown, ",") != "stop" {
+			t.Errorf("the %s detail header shows %v, want the live run's Stop alone (AC3)",
+				state, shown)
+		}
+	}
+
+	// Every other halt keeps its shipped header: no Answer beside it.
+	for _, tc := range []struct{ state, reason string }{
+		{"halted:lease_lost", "lease_lost"},
+		{"halted:stalled", "stalled"},
+		{"halted:operator_halt", "operator_halt"},
+	} {
+		other := chief.RunDetail{RunStatus: chief.RunStatus{
+			RunID: "cdt-813-halt", State: tc.state, Ticket: "CDT-813",
+			Halt: &chief.HaltReport{Reason: tc.reason, Budget: 1, Remaining: 1}},
+			ResumeSupported: true}
+		if got := headerVerbOf(detailHeaderVerbs(t, js, other), "answer"); got.visible {
+			t.Errorf("the %s detail header paints Answer: the verb belongs to the gate "+
+				"halt alone (AC3)", tc.state)
+		}
+	}
+}
+
+// clipWordsReading is app.js's word-boundary clip over the shipped bound: the
+// flat line, the walk back to the last whole word, and the ellipsis (SPEC-045
+// ### CDT-813 AC4).
+func clipWordsReading(t *testing.T, js, text string) string {
+	t.Helper()
+	body := regexp.MustCompile(`(?s)function clipWords\(text, max\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if body == nil {
+		t.Fatal("app.js ships no clipWords fold (AC4)")
+	}
+	for _, want := range []string{"flat.slice(0, max)", `cut.lastIndexOf(" ")`,
+		`at > 0 ? cut.slice(0, at) : cut`} {
+		if !strings.Contains(body[1], want) {
+			t.Errorf("clipWords carries no %s: the clip does not walk back to the last "+
+				"whole word (AC4)", want)
+		}
+	}
+	bound := regexp.MustCompile(`const SHORT_REASON_CHARS = (\d+);`).FindStringSubmatch(js)
+	if bound == nil {
+		t.Fatal("app.js names no SHORT_REASON_CHARS bound (AC4)")
+	}
+	max, err := strconv.Atoi(bound[1])
+	if err != nil {
+		t.Fatalf("SHORT_REASON_CHARS is %q, which the lane cannot read", bound[1])
+	}
+	mark := regexp.MustCompile(`\) \+ "([^"]+)";`).FindStringSubmatch(body[1])
+	if mark == nil {
+		t.Fatal("clipWords ends no clipped line with an ellipsis (AC4)")
+	}
+	flat := strings.Join(strings.Fields(text), " ")
+	if len(flat) <= max {
+		return flat
+	}
+	cut := flat[:max]
+	if at := strings.LastIndex(cut, " "); at > 0 {
+		cut = cut[:at]
+	}
+	return cut + mark[1]
+}
+
+// AC4: a shortened "Why it stopped" line cuts at a word boundary. The clip that
+// bounds SHORT_REASON_CHARS walks back to the last whole word and ends on the
+// ellipsis, and the run's full rationale stays one click away — the detail pane's
+// Why block prints it whole. The live evidence: the CDT-811 render review found
+// the line cut mid-word at "…Timeline; DOM/p.".
+func TestAShortReasonCutsAtTheLastWholeWord(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The card's reason line rides the word-boundary fold, at the shipped bound.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function haltCause\(r\) \{.*clipWords\(card\.rationale, SHORT_REASON_CHARS\)`))
+
+	long := "Approve the ship fold before the tag lands, because the Timeline; " +
+		"DOM/progress readings changed under it"
+	line := clipWordsReading(t, js, long)
+	flat := strings.Join(strings.Fields(long), " ")
+	mark := regexp.MustCompile(`\) \+ "([^"]+)";`).
+		FindStringSubmatch(regexp.MustCompile(`(?s)function clipWords\(text, max\) \{(.*?)\n\}`).
+			FindStringSubmatch(js)[1])[1]
+	if !strings.HasSuffix(line, mark) {
+		t.Errorf("the card's reason line %q ends on no ellipsis: the reader never learns "+
+			"the rationale continues (AC4)", line)
+	}
+	head := strings.TrimSuffix(line, mark)
+	if head == "" || len(head) >= len(flat) {
+		t.Fatalf("the clipped line %q bounds nothing (AC4)", line)
+	}
+	if flat[len(head)] != ' ' {
+		t.Errorf("the reason line %q cuts mid-word at %q: the cut is not a word "+
+			"boundary (AC4)", line, flat[max(0, len(head)-8):min(len(flat), len(head)+8)])
+	}
+	if !strings.HasPrefix(flat, head) {
+		t.Errorf("the reason line %q is no prefix of the rationale (AC4)", line)
+	}
+
+	// A word longer than the whole bound has no boundary to walk back to: the
+	// line keeps its head at the bound and the ellipsis, so the card stays one
+	// line.
+	oneWord := strings.Repeat("x", 90)
+	bound := regexp.MustCompile(`const SHORT_REASON_CHARS = (\d+);`).FindStringSubmatch(js)
+	max, err := strconv.Atoi(bound[1])
+	if err != nil {
+		t.Fatalf("SHORT_REASON_CHARS is %q, which the lane cannot read", bound[1])
+	}
+	if got, want := clipWordsReading(t, js, oneWord), oneWord[:max]+mark; got != want {
+		t.Errorf("the longer-than-the-bound word reads %q, want the bounded head %q (AC4)",
+			got, want)
+	}
+
+	// A rationale that fits prints whole, with no ellipsis.
+	short := "Approve the ship fold?"
+	if got := clipWordsReading(t, js, short); got != short {
+		t.Errorf("the short rationale reads %q, want it whole (AC4)", got)
+	}
+
+	// The full rationale stays one click away: the detail pane's Why block prints
+	// it uncut (the CDT-811 AC3 body).
+	why := haltProseReading(t, js, chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "cdt-813-gate", State: "halted:workflow_halt", Ticket: "CDT-813",
+		Halt: &chief.HaltReport{Reason: "workflow_halt", Gate: "ship",
+			Rationale: long, Budget: 0, Remaining: 0}}})
+	if !strings.Contains(why, long) {
+		t.Errorf("the Why block is %q: the gate's whole rationale left the pane (AC4)", why)
 	}
 }
