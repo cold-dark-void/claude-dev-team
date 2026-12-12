@@ -72,7 +72,34 @@ return, then run batch k+1.
   `SPAWN_TRIPWIRE_IDLE_SECONDS` (default 1800 s) — the cure for Chief-routed
   sessions, which never fire `SubagentStop`. Unknown liveness keeps the row
   (fail-keep), one probe runs per distinct `sessionId`, and the 6h TTL stays
-  the backstop. The plugin reads nothing from the ledger — the deny reason
+  the backstop.
+  The ledger row is `<start_epoch>|<sessionId>|<subagentType>[|<subagentId>]`,
+  keyed by the parent session id; the 4th field is written when the
+  `SubagentStart` payload names the subagent, and it does (CDT-741, captured on
+  this host). The `SubagentStop` payload names the subagent, not the parent:
+  `sessionId` is the subagent's own session id, `subagentId` equals it,
+  `subagentType` carries the type, and the raw event name is `subagent_stop`. So
+  the release path (CDT-741) matches the exact row whose 4th field equals the
+  payload id; a `stop` with no matching id falls back to the oldest row of that
+  `(sessionId, subagentType)` pair. A `stop` with a session id and no type, the
+  Chief's path, releases every row of that session, and `--release-all` forces
+  that form. A payload that names no row is a no-op. The same locked read consults the host's
+  per-subagent registry
+  `$SPAWN_TRIPWIRE_SESSIONS_DIR/<enc-cwd>/<sessionId>/subagents/<subagentId>/meta.json`
+  (fields `subagent_type`, `status`) and drops rows of a live parent past the
+  count of terminal entries of that `(session, type)` pair, so a finished
+  subagent releases its slot even when no `SubagentStop` matched. The registry
+  is an observed host contract, not a documented one: an absent, empty,
+  unparsable, or schema-drifted registry drops nothing (fail-keep), and one scan
+  runs per distinct parent. Create `$STATE_DIR/.spawn-capture` to log each raw
+  `SubagentStop` payload as one line in
+  `$STATE_DIR/.spawn-count.stop-events.log`; the log is size-capped by
+  `SPAWN_TRIPWIRE_CAPTURE_BYTES` (default 64 KB) and capture never changes a
+  decision; the captured payload field set is recorded in SPEC-013
+  § `### CDT-741` AC-A. `SPAWN_TRIPWIRE_STATE_DIR` overrides the state dir, and
+  `bash ~/.claude/hooks/spawn-tripwire.sh self-test` runs the suite in private
+  state dirs.
+  The plugin reads nothing from the ledger — the deny reason
   reaches the model only, and `waves[]` stays the plan-side fix. The config
   half runs beside it: `[subagents]` in `~/.grok/config.toml` sets
   `max_concurrent = 3` with `limit_behavior = "queue"`. The floor: bash 4 or
