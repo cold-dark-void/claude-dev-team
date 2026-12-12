@@ -210,11 +210,26 @@ is `master` (or force land-no-release when token is a release bump).
    § in `cross-cutting.md`):
    - release: detail = `resume-ship released <bump>`
    - land-no-release: detail = `resume-ship landed land/<ISSUE-ID> (no release, registered)`
-6. Append one decision card to the ticket ledger if append-card is available:
-   `gate=ship-choice`, `decision=merge`, `decided_by=user`,
+6. Append one decision card to the ticket ledger **through
+   `skills/autopilot/append-card.sh`** — the only legitimate writer, never a
+   raw-JSON ledger append — if append-card is available:
+   `gate=ship-choice`, `decision=merge`,
    `blocking_condition=null`, `bump=<resolved token>`, rationale notes path
    (`human override of BC7 via --resume-ship` + `release` or `land-no-release`)
-   (never rewrite prior halt cards).
+   (never rewrite prior halt cards). `decided_by` records **who answered**
+   (SPEC-033 M13): `decided_by=user` when the human typed the answer in this
+   session; `decided_by=operator` when the answer arrived as a
+   chiefd correction from an operator (the driver-relayed case), with `actor`
+   verbatim as given.
+
+```
+# Resolve the writer through plugin-dir.sh first (SPEC-002, install-aware):
+#   APPCARD=$(bash "$PDH/skills/plugin-dir.sh" file skills/autopilot/append-card.sh)
+# then call it — 13 positional args, decided_by fifth:
+skills/autopilot/append-card.sh orchestrate <ISSUE-ID> ship-choice merge \
+  <user|operator> <bump> 90 null <run_id> <iteration> <wall_clock_s> \
+  <actor-as-given> "human override of BC7 via --resume-ship (<release|land-no-release>)"
+```
 
 **Failure:** any land abort (`/release` pre-commit gate, land-no-release
 commit/push fail, ship-history dirty) → stop; leave wrap for later; print the

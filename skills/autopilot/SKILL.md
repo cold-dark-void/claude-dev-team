@@ -521,7 +521,7 @@ The schema is **frozen** here (this SKILL fixes the shape). The writer and reade
   "ticket_id": "CDT-111-C1",
   "gate": "scope-confirm | plan-approve | ship-choice",
   "decision": "proceed | approve | pr | merge | reroute-epic | halt",
-  "decided_by": "auto | user",
+  "decided_by": "auto | user | operator",
   "bump": "patch | minor | major | master | null",
   "confidence": 0,
   "blocking_condition": null,
@@ -552,13 +552,22 @@ The schema is **frozen** here (this SKILL fixes the shape). The writer and reade
   **not** "verified". The card MAY carry
   council-style fields (`confidence`, `rationale`) but MUST keep `decision` separate so the
   answer is never conflated with a verification verdict (N6).
-- `decided_by` records **who answered this gate**: `auto` when autopilot self-answered per its
-  checklist with no blocking condition firing, or `user` when the card records a human's
-  resolution after a halt (the human answered the question that triggered a
-  BC1/BC3/BC4/BC6/BC7/BC8 halt, and this card captures their answer). It is orthogonal to
-  `decision` (the answer itself) and to `actor` (which component *wrote* the card) — all three
-  coexist. This matches the SPEC-001 M7 precedent, whose `directive-history.jsonl` already uses
-  `decided_by ∈ user | auto` for exactly this user-vs-auto provenance.
+- `decided_by` records **who answered this gate**: `auto` when autopilot self-answered per
+  its checklist with no blocking condition firing; `user` applies
+  only when the human typed the answer in the session
+  (the human answered the question that triggered a
+  BC1/BC3/BC4/BC6/BC7/BC8 halt, and this card captures their answer); or `operator`
+  (**CDT-815**) when the decision arrived as a **chiefd correction from an operator** —
+  someone other than the session's own user relayed it through the driver. The three values
+  are exhaustive; the writer rejects every other one with exit 64 and appends nothing. Record
+  an `operator` answer through `skills/autopilot/append-card.sh` with `actor` verbatim as
+  given — a raw-JSON ledger append stays forbidden (one writer, M13). The value is additive:
+  `schema_version` stays `1`, `user` stays valid, and no old ledger line is rewritten. It is
+  orthogonal to `decision` (the answer itself) and to `actor` (which component *wrote* the
+  card) — all three coexist. The M14 ship-gate stamp keys on `decided_by == "auto"` alone, so
+  an `operator` card never satisfies the stamp. This matches the SPEC-001 M7 precedent, whose
+  `directive-history.jsonl` already uses `decided_by ∈ user | auto` for exactly this
+  user-vs-auto provenance.
 - `bump` is non-null **only** on a `ship-choice` card. Allowed non-null values are the
   `/release` tokens (`patch` | `minor` | `major`) **or** the land-no-release sentinel
   `master` (M2 / CDT-195). `master` is **not** a release version and MUST NOT be passed to
@@ -649,8 +658,8 @@ Contract notes (writer):
   Nested `waited_s` comes from the process-local `AUTOPILOT_WAITED_S` snapshot
   (CDT-721-C3) and is independent of META: unset/empty ⇒ `null`, set ⇒ pattern-checked
   non-negative integer. MUST NOT export it.
-- Enforced M13 invariants: `bump` non-null **only** when `gate=ship-choice`; `confidence` < 80
-  **required** when `blocking_condition=7`; `council_tier`/`grading_reason` non-null **only**
+- Enforced M13 invariants: `decided_by` is one of `auto | user | operator` (CDT-815); `bump` non-null **only**
+  when `gate=ship-choice`; `confidence` < 80 **required** when `blocking_condition=7`; `council_tier`/`grading_reason` non-null **only**
   when `gate=ship-choice` (CDT-126 — deliberately weaker than M13's prose rule, which scopes
   them to the M14 card alone; see `ship-gate-council.md` §6 for why the writer cannot tell
   the two ship-choice cards apart). `rationale` and `grading_reason` reject newlines/control

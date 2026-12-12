@@ -491,7 +491,7 @@ else
   fail "sw25 SPEC-033 M13 budget bullet missing waited_s"
 fi
 
-ACSUB=$(sed -n '/^### CDT-721-C3$/,/^---$/p' "$ROOT/$SPEC")
+ACSUB=$(awk '/^### CDT-721-C3$/{f=1;next} f && /^### /{exit} f && /^---$/{exit} f' "$ROOT/$SPEC")
 ACN=$(printf '%s\n' "$ACSUB" | grep -c '^- \*\*AC' || true)
 ACV=$(printf '%s\n' "$ACSUB" | grep -c '^  Verify: bash skills/autopilot/' || true)
 if [ -n "$ACSUB" ] && [ "$ACN" -eq 5 ] && [ "$ACV" -eq 5 ]; then
@@ -538,10 +538,13 @@ else
 fi
 
 VH_TOP=$(grep -m1 '^| 20[0-9][0-9]-[0-9][0-9]-[0-9][0-9] |' "$ROOT/$SPEC")
-if grep -q '^| 2026-12-02 |' <<<"$VH_TOP" && grep -q 'CDT-721-C3' <<<"$VH_TOP"; then
-  pass "sw30 SPEC-033 Version History top row is the dated 2026-12-02 CDT-721-C3 row (newest first)"
+VH_TOP_DATE=$(printf '%s' "$VH_TOP" | sed -n 's/^| \(20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\) |.*/\1/p')
+VH_ROW_721=$(grep -m1 '^| 2026-12-02 | CDT-721-C3:' "$ROOT/$SPEC")
+if [ -n "$VH_ROW_721" ] && [ -n "$VH_TOP_DATE" ] \
+   && [ ! "$VH_TOP_DATE" \< "2026-12-02" ]; then
+  pass "sw30 SPEC-033 keeps the dated 2026-12-02 CDT-721-C3 row and the table newest-first (top: $VH_TOP_DATE)"
 else
-  fail "sw30 Version History top row: $VH_TOP"
+  fail "sw30 Version History: cdt721-row='$VH_ROW_721' top-date='$VH_TOP_DATE'"
 fi
 
 # ---- sw31: run the cross-cutting fence for real -----------------------------

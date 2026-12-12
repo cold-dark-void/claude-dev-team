@@ -503,7 +503,7 @@ target.
     "ticket_id": "CDT-111-C1",
     "gate": "scope-confirm | plan-approve | ship-choice",
     "decision": "proceed | approve | pr | merge | reroute-epic | halt",
-    "decided_by": "auto | user",
+    "decided_by": "auto | user | operator",
     "bump": "patch | minor | major | master | null",
     "confidence": 0,
     "blocking_condition": null,
@@ -532,12 +532,21 @@ target.
     `proceed` / `approve` / `bump=patch`, not "verified". The card MAY carry council-style fields
     (`confidence`, `rationale`) but MUST keep `decision` separate so the answer is never conflated
     with a verification verdict.
-  - `decided_by` records **who answered this gate**: `auto` when autopilot self-answered per its
-    checklist with no blocking condition firing, or `user` when the card records a human's
-    resolution after a halt (the human answered the question that triggered a
-    BC1/BC3/BC4/BC6/BC7/BC8 halt, and this card captures their answer). It is orthogonal to
-    `decision` (the answer itself) and to `actor` (which component *wrote* the card) — all three
-    coexist. This matches the SPEC-001 M7 precedent, whose `directive-history.jsonl` already uses
+  - `decided_by` records **who answered this gate**: `auto` when autopilot self-answered per
+    its checklist with no blocking condition firing; `user` applies
+    only when the human typed the answer in the session
+    (the human answered the question that triggered a
+    BC1/BC3/BC4/BC6/BC7/BC8 halt, and this card captures their answer); or `operator`
+    (**CDT-815**) when the decision arrived as a **chiefd correction from an operator** —
+    someone other than the session's own user relayed it through the driver. The three values
+    are exhaustive; the writer rejects every other one with exit 64 and appends nothing. Record
+    an `operator` answer through `skills/autopilot/append-card.sh` with `actor` verbatim as
+    given — a raw-JSON ledger append stays forbidden (M13 names one writer). The value is
+    additive: `schema_version` stays `1`, `user` stays valid, and no old ledger line is
+    rewritten. It is orthogonal to `decision` (the answer itself) and to `actor` (which
+    component *wrote* the card) — all three coexist. The M14(a) ship-gate stamp keys on
+    `decided_by == "auto"` alone, so an `operator` card never satisfies the stamp. This matches
+    the SPEC-001 M7 precedent, whose `directive-history.jsonl` already uses
     `decided_by ∈ user | auto` for exactly this user-vs-auto provenance.
   - `bump` is non-null **only** on a `ship-choice` card. Allowed non-null values are the
     `/release` tokens (`patch` | `minor` | `major`) **or** the land-no-release sentinel `master`
@@ -1984,6 +1993,48 @@ Format and rules: M14(g) and M14(h). Each ticket that ships through M14 has one
   forking it.
   Verify: bash skills/autopilot/test-bc6-approval-wait.sh
 
+### CDT-815
+
+  Recorded case: a chiefd-driven run received the operator's answer at a gate and could not
+  record it — `skills/autopilot/append-card.sh` accepts only `auto | user`, so CDT-717 and
+  CDT-807 wrote `decided_by: user` for an answer no human typed in the session (each fixed by a
+  superseding raw-JSON card, the bypass this ticket closes), and CDT-810 wrote ship cards as
+  `decided_by: auto`. The driver's answer is neither: it arrived as a chiefd correction from an
+  operator.
+
+- **AC1.** `skills/autopilot/append-card.sh` accepts `decided_by: operator` as a third
+  valid value, additive to the frozen M13 enum: `operator` records a decision that arrived
+  as a chiefd correction from an operator (someone other than the session's own user). The
+  card carries `actor` verbatim as given. `auto` (autopilot self-answered) and `user` (the
+  human typed the answer in the session) keep their current meanings; the M13 key order,
+  every cross-field invariant, and `schema_version` 1 are unchanged, and no old ledger line
+  is rewritten — the CDT-717 / CDT-807 superseding cards stand.
+  Verify: bash skills/autopilot/test-card-validation.sh
+- **AC2.** The writer still rejects every other value: an unknown `decided_by` exits 64,
+  names the field on stderr, and appends no ledger line, exactly as today.
+  Verify: bash skills/autopilot/test-card-validation.sh
+- **AC3.** The schema home and the operational docs say when to use each value:
+  `specs/core/SPEC-033-autopilot-policy.md` M13 (schema line + field contract) and
+  `skills/autopilot/SKILL.md` (schema example + field contract) gain `operator` beside
+  `auto | user`; `skills/autopilot/self-answer.md` states the split (R2 unchanged — the
+  self-answer engine still writes only `auto`; `operator` cards come from the
+  operator-corrections path; `user` cards only from the halt-resume owner when the human
+  typed the answer); and the gate docs that record a human's answer
+  (`skills/orchestrate/steps/11-ship.md` § resume-ship) keep `user` for the in-session human
+  and use `operator` for a driver-relayed answer.
+  Verify: bash skills/autopilot/test-card-validation.sh
+- **AC4.** Every card-ledger reader keeps its semantics under the new value: the M14
+  ship-gate stamp still requires `decided_by == "auto"` — an `operator` card never
+  satisfies the stamp; the Chief UI's terminal-card reading (`control-plane/agent`) reads
+  decision / gate / blocking condition / rationale only and is untouched; and no reader
+  counts an `operator` card as `user` or `auto`.
+  Verify: bash skills/autopilot/test-ship-gate-verdict.sh
+- **AC5.** An operator correction answered at a gate is recorded through the writer: the
+  operational docs carry the `append-card.sh` call (`decided_by: operator`, `actor` as
+  given) as the only legitimate way to record the answer, a raw-JSON ledger append stays
+  forbidden, and the test exercises the write path end to end against a fixture ledger.
+  Verify: bash skills/autopilot/test-card-validation.sh
+
 ---
 
 ## Test
@@ -1999,6 +2050,7 @@ Format and rules: M14(g) and M14(h). Each ticket that ships through M14 has one
 
 | Date | Change |
 |------|--------|
+| 2026-12-12 | CDT-815: **the `decided_by` enum gains `operator` — a decision that arrived as a chiefd correction.** Recorded case: a chiefd-driven run received the operator's answer at a gate and could not record it — `skills/autopilot/append-card.sh` accepted only `auto | user`, so CDT-717 and CDT-807 wrote `decided_by: user` for an answer no human typed in the session (each closed by a superseding raw-JSON card, the bypass this row lands) and CDT-810 wrote ship cards as `decided_by: auto`. Now M13's `decided_by` is the three-value set `auto | user | operator` (AC1): `operator` records the driver-relayed answer with `actor` verbatim as given, `auto` (self-answer engine) and `user` (the human typed the answer in the session) keep their meanings, and the writer rejects every other value exactly as before — exit 64, the field named on stderr, no ledger line (AC2). Key order, every cross-field invariant, and `schema_version` 1 are unchanged and no old ledger line is rewritten. Docs carry the split (AC3): the M13 schema line + field contract and `skills/autopilot/SKILL.md`, `skills/autopilot/self-answer.md` (R2 unchanged — the engine still writes only `auto`; `operator` cards come from the operator-corrections path, `user` cards only from the halt-resume owner), and `skills/orchestrate/steps/11-ship.md` § resume-ship, which keeps `user` for the in-session human and carries the writer call with `operator` for a driver-relayed answer (AC5 — a raw-JSON ledger append stays forbidden). Readers keep their semantics (AC4): the M14(a) stamp still requires `decided_by == "auto"`, so an `operator` card never satisfies it, and `control-plane/agent` reads decision / gate / blocking condition / rationale only. No new key, gate value, `type`, BC, or writer argc. New `### CDT-815` AC subsection; families `o1`–`o14` in `skills/autopilot/test-card-validation.sh` and the `cdt815` stamp needles in `skills/autopilot/test-ship-gate-verdict.sh`. Status stays ACTIVE. |
 | 2026-12-02 | CDT-721-C3: **a spawn-slot wait no longer counts against the BC6 wall-clock budget; the card records it as `budget.waited_s`.** Recorded case: CDT-714 burned 1 h of a 2700 s cap waiting for a host spawn slot and halted on BC6 with no work done. Cause: M9a excluded a human approval wait only, so a machine pause queued behind another run's session charged the anti-runaway cap. Now M9a gains the **Spawn slot wait** paragraph (AC3): the orchestrator brackets each wait with the new `skills/autopilot/slot-wait.sh begin/end` CLI (state at `.claude/autopilot/<ticket_id>.wait.json` — local state like the back-off timer file, never a decision record) and re-mints `run_start_epoch += WAIT_DELTA` by the M9a synthetic-epoch rule, the same basis the approval-wait re-mint uses, so `budget-check.sh` is untouched (argv 2/4/derive, its arithmetic, and the 7-key check JSON unchanged). The bracket writes no decision card at begin or end and never feeds `backoff-state.sh`: a queued run is not an M8 halt and not an open blocker. M13 gains nested additive-nullable `budget.waited_s` (cumulative excluded seconds, inserted after `signals`, `schema_version` stays 1, absent ≡ null, `read-cards.sh` backfills) from the process-local `AUTOPILOT_WAITED_S` snapshot — the CDT-224 shape, writer argc unchanged. The approval-wait breach rule is mirrored: a breach measured before the wait writes the BC6 halt card and does not bracket. Every state-file failure degrades to "the wait counts" (`WAIT_DELTA=0`), never to silent exclusion, so a lost bracket over-charges toward a false halt and can never under-charge a runaway; a bracket left open by a dead run is discarded on the run-id mismatch. Docs synced: `skills/autopilot/SKILL.md` (new M9a.1, the M13 `budget` bullet, the schema example, the writer/reader notes), `skills/orchestrate/steps/cross-cutting.md` (§ "Spawn slot wait under autopilot" plus the "Re-mint after a spawn slot wait" fence), `skills/orchestrate/steps/00-resolve.md` (one pointer to that fence — cited, not forked). No new BC, no gate value, no card `type`, no cap flag. New `### CDT-721-C3` AC subsection; new suite `skills/autopilot/test-slot-wait.sh`, writer/reader family `w1`-`w8` in `skills/autopilot/test.sh`, drift needles in `skills/autopilot/test-bc6-approval-wait.sh`. Unbounded-queue risk is bounded host-side (the tripwire TTL and CDT-721-C1 release-on-halt); a cumulative `waited_s` cap would be a ninth BC and stays out of scope. Status stays ACTIVE. |
 | 2026-12-01 | CDT-708-followup: **the master-tag invariant gains its second clause — one commit per release.** Recorded case: the v2.9.0 fold landed as one commit, then CI went red on macOS/portability defects and FOUR post-ship fix commits stacked on master as separate commits (fold + 4 fixes + a docs amend = five since the previous tag), before the user corrected it into a single squashed release commit. Now (1) **M2 one-commit-per-release invariant**: when a pushed default-branch tip carries an exact-match tag, `skills/release/check-master-tagged.sh` also counts the commits between the highest `vX.Y.Z` tag below it and the tip — more than one refuses with the fold recipe as remediation (`git reset --soft <prev-tag>`; one commit carrying the CHANGELOG lead as its subject; re-tag; force-push), exactly one passes with the count in the ok line, and a first release (no previous tag) passes. Suite bites: 2-commit stack refuses, 1-commit release passes, first release passes (`skills/release/test-master-tagged.sh` m3b). The `### CDT-597` AC block gains **B2**. |
 | 2026-11-25 | CDT-668: **the sweep walk writes decision cards through the writer, never by hand.** Recorded case: a backlog sweep hand-wrote its decision cards into `.claude/autopilot/<ID>.jsonl`, and 12 of 14 ledgers failed the canonical `read-cards.sh` reader — gate values outside the M13 enum (`ship-gate-council`, `run-start`, `qa`), the council pair on `plan-approve` cards, cards missing the `budget`/`actor`/`advisor` keys, a `bump` on a non-`ship-choice` gate, and fabricated run-id epochs and timestamps. The data repair landed 2026-11-24 (`.claude/sweeps/ledger-repair-2026-11-24.jsonl`); this row lands the process. M13 gains the **Sweep cards** bullet: a sweep run writes cards only through `append-card.sh` with the M13 gate enum, the `bump` discipline above, the run's own `run_id` / `run_start_epoch`, and the actor M13 names for the writer; the M14 council card keeps its canonical form (`ship-choice`, `actor: "ship-gate-council"`). `skills/backlog/sweep.md` Step 9e states the card rule and Step 10 gains the **ledger-sweep gate** — the close-out reads every ledger the sweep wrote and a sweep that leaves an unreadable ledger does not exit clean; `skills/autopilot/self-answer.md` §3a records that a sweep run never maps an off-triad gate and that its off-triad checkpoints record in the sweep journal. No script change, no card schema change, no new BC, no fourth gate value. New `### CDT-668` AC subsection; `skills/backlog/sweep-test.sh` carries the static needles plus live writer/reader bites. Status stays ACTIVE. |

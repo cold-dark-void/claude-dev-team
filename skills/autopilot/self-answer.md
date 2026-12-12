@@ -406,8 +406,10 @@ When the card's budget `source` is `auto` or `mixed`, `rationale` **MUST mention
 `<decided_by>` is **always `auto`** on every card this engine writes — clean answer, BC5
 reroute, or hard-block halt alike, **including when `max_loc` is non-null**. A halt/reroute
 card records **autopilot's own** decision to stop or reroute, not a human's answer.
-**C3 never writes a `decided_by:"user"` card**; `user` cards are written later by the
-halt-resume owner when a human resolves a halt — out of scope for this engine.
+**C3 never writes a `decided_by:"user"` or `decided_by:"operator"` card**; `user` cards are
+written later by the halt-resume owner when the human typed the answer in the session, and
+`operator` cards come from the operator-corrections path when the answer arrived as a chiefd
+correction from an operator (SPEC-033 M13, CDT-815). Both are out of scope for this engine.
 
 ### g. Advisor ruling — consumption and the BC8 unavailable fallback (SPEC-039 C8)
 
@@ -661,8 +663,10 @@ deliberately does **not** reproduce M13's enum members, numeric bounds, or chars
 - **Own escalation transport.** Surfacing a halt to a human (webhook vs. inline print, OQ1)
   belongs to **the blocking-condition handler** (the halt-escalation owner). This engine
   writes the `halt` card and returns.
-- **Write user-decided cards.** `decided_by:"user"` halt-resume cards come later from the
-  **halt-resume owner**, never from this engine (§3f).
+- **Write user- or operator-decided cards.** `decided_by:"user"` halt-resume cards come later
+  from the **halt-resume owner**, and `decided_by:"operator"` cards come from the
+  **operator-corrections path** — an answer that arrived as a chiefd correction from an
+  operator (SPEC-033 M13, CDT-815). Neither ever comes from this engine (§3f).
 - **Increment the `qa_bounces` counter.** That counter is owned by the orchestrator /
   SPEC-026; this engine only *reads the caller-supplied value* for the BC2 compare.
 - **Script the judgment BCs or the per-gate checklists.** BCs 1,3,4,5,7,8 and the M4/M5
@@ -689,6 +693,11 @@ deliberately does **not** reproduce M13's enum members, numeric bounds, or chars
   halt and reroute cards **and** cards with a non-null `max_loc`. Future readers must
   **not** assume C3 ever writes `user` cards — those come from the halt-resume owner
   (§3f). The non-null `max_loc` field is the cap's user provenance (M13).
+  The provenance split has three values (SPEC-033 M13, CDT-815): `auto` is this engine and
+  nothing else, `operator` cards come from the operator-corrections path — an answer that
+  arrived as a chiefd correction from an operator, recorded through `append-card.sh` with
+  `actor` verbatim as given — and `user` is only an answer the human typed in the session.
+  This rule is unchanged by CDT-815: the engine never writes either of the other two.
 - **R3 — Contract-home / N4.** This engine cites the checklists, BC definitions, budget
   numbers, and schema fields by name/ordinal from `skills/autopilot/SKILL.md`; it never
   forks or restates them (§1).

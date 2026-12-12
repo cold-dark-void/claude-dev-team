@@ -45,6 +45,10 @@
 # boolean, question_hash string, trigger a|b|c|d, cache_hit boolean, timeout
 # boolean, marker string|null) —
 # any other shape is a hard 64 with no ledger line.
+# CDT-815: decided_by gains the additive third value `operator`
+# (auto|user|operator) — the answer arrived as a chiefd correction from an
+# operator. Key order, argc, every cross-field invariant, and schema_version 1
+# are unchanged; `actor` is recorded verbatim as given.
 # Argc is 13 (all optionals null) | 14 (max_loc, council pair null) |
 # 15 (council pair, max_loc null) | 16 (council pair + max_loc).
 # Any other argc → 64. Council_tier without grading_reason is not a valid shape.
@@ -167,9 +171,12 @@ case "$DECISION" in
   *) die "invalid decision '$DECISION' (expected proceed|approve|pr|merge|reroute-epic|halt)" ;;
 esac
 
+# CDT-815: `operator` = the answer arrived as a chiefd correction from an
+# operator (not the session's own user). M13 owns the semantics; the M14 stamp
+# still keys on auto alone.
 case "$DECIDED_BY" in
-  auto|user) ;;
-  *) die "invalid decided_by '$DECIDED_BY' (expected auto|user)" ;;
+  auto|user|operator) ;;
+  *) die "invalid decided_by '$DECIDED_BY' (expected auto|user|operator)" ;;
 esac
 
 case "$BUMP" in

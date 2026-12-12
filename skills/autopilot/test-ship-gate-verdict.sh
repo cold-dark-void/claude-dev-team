@@ -32,6 +32,9 @@
 #   Tech-lead review round 2 (B-1): an absent, null or false verification_mode
 #     must not be defaulted to "full" by `// "full"` (fail-open) -- each halts,
 #     BC7, confidence 0.
+#   CDT-815 AC4: the stamp shape pins decided_by == "auto", so a card #1 written
+#     with decided_by "operator" (the new writer value) fails it -- guard 3
+#     halts BC7 at confidence 0.
 #
 # Every produced card2 JSON is also piped through append-card.sh in a
 # hermetic temp git repo (never the live .claude/autopilot/) and MUST
@@ -268,6 +271,27 @@ full_check "process-pass stamp-shape-ok" light
 assert_field "process-pass stamp-shape-ok" ".decision" "merge"
 assert_field "process-pass stamp-shape-ok" ".blocking_condition" "null"
 assert_field "process-pass stamp-shape-ok" ".confidence" "90"
+
+# =============================================================================
+# CDT-815 AC4 — the M14 stamp stays auto-only: a decided_by: operator card #1
+# never satisfies it. (SPEC-033 M14(a) stamp shape; the writer accepts the new
+# value, so the reader must keep rejecting it here.)
+# =============================================================================
+if grep -qF -- '.decided_by == "auto"' "$MAPPER"; then
+  pass "cdt815 stamp-needle: the mapper stamp shape pins decided_by == \"auto\""
+else
+  fail "cdt815 stamp-needle: mapper stamp shape no longer pins decided_by == \"auto\""
+fi
+
+run_mapper --meta "$FIX/meta-guard3.json" --card1 "$FIX/card1-decided-by-operator.json" --tier light
+full_check "cdt815 stamp-fail decided_by=operator" light
+assert_field "cdt815 stamp-fail decided_by=operator" ".decision" "halt"
+assert_field "cdt815 stamp-fail decided_by=operator" ".blocking_condition" "7"
+assert_field "cdt815 stamp-fail decided_by=operator" ".confidence" "0"
+case "$(printf '%s' "$G_OUT" | jq -r '.rationale')" in
+  *"stamp shape"*) pass "cdt815 stamp-fail decided_by=operator: rationale names the stamp cause" ;;
+  *) fail "cdt815 stamp-fail decided_by=operator: rationale missing stamp cause: $G_OUT" ;;
+esac
 
 # =============================================================================
 # Unreadable meta -> halt, confidence 0, bump null

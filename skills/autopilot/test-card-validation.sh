@@ -13,6 +13,12 @@
 # append-card.sh. Extracted via tests/lib/fence.sh (C6) and run in a fresh
 # shell against a fixture ledger.
 #
+# CDT-815 (family o1-o14): the decided_by enum gains `operator` — a decision
+# that arrived as a chiefd correction from an operator. Accept bites, unchanged
+# rejects for every other value, the doc split (SPEC-033 M13 / SKILL.md /
+# self-answer.md / 11-ship.md resume-ship), and the writer path exercised end to
+# end on a fixture ledger.
+#
 # Runs no live council; writes only under a hermetic TMPDIR (never the real
 # .claude/autopilot/). THIS SCRIPT IS A SUBPROCESS CLI — NEVER SOURCE IT.
 set -uo pipefail
@@ -1038,6 +1044,170 @@ printf "ADV_OBJ_PATH=%s\n" "$ADVISOR_OBJ"'
     fail "g8 rc=$G_RC left=$G_LEFT ledger=$(cat "$(ledger CDT-G-REJECT)" 2>/dev/null) err=$G_ERR"
   fi
   rm -rf "$G_GT"; G_TRAILER=""; G_GATE=plan-approve
+fi
+
+# =============================================================================
+# CDT-815 — decided_by gains `operator` (SPEC-033 AC1, AC2, AC3, AC5)
+#
+# `operator` records a decision that arrived as a chiefd correction from an
+# operator (not the session's own user). Writer accepts it; every other value
+# still exits 64. Docs carry the auto / operator / user split.
+# =============================================================================
+SPEC33="$ROOT/specs/core/SPEC-033-autopilot-policy.md"
+SKILL_MD="$SCRIPT_DIR/SKILL.md"
+SHIP_STEP="$ROOT/skills/orchestrate/steps/11-ship.md"
+
+# o1 — operator is accepted; `actor` is recorded verbatim as given (AC1).
+reset
+run_capture bash "$APPEND" orchestrate CDT-O1 ship-choice merge operator patch \
+  90 null run-o1 3 120 claude-opus-driver "operator answered the ship gate"
+if [ "$G_RC" -eq 0 ] && jq -e '
+     .decided_by == "operator" and .actor == "claude-opus-driver"
+     and .gate == "ship-choice" and .decision == "merge" and .bump == "patch"
+     and .schema_version == 1
+   ' "$(ledger CDT-O1)" >/dev/null 2>&1; then
+  pass "o1 decided_by=operator -> rc 0, card records operator + actor verbatim"
+else
+  fail "o1 rc=$G_RC err=$G_ERR card=$(cat "$(ledger CDT-O1)" 2>/dev/null)"
+fi
+
+# o2 — the M13 frozen key order is unchanged for an operator card (AC1).
+KEYORDER='schema_version type ts run_id workflow ticket_id gate decision decided_by bump confidence blocking_condition council_tier grading_reason max_loc rationale budget actor advisor'
+G_KEYS=$(jq -r 'keys_unsorted | join(" ")' "$(ledger CDT-O1)" 2>/dev/null)
+if [ "$G_KEYS" = "$KEYORDER" ]; then
+  pass "o2 operator card keeps the 19-key frozen M13 order"
+else
+  fail "o2 key order: $G_KEYS"
+fi
+
+# o3 — `auto` and `user` keep working (AC1: additive, no migration).
+reset
+run_capture bash "$APPEND" orchestrate CDT-O3 plan-approve approve auto \
+  null 90 null run-o3 1 10 orchestrator "self-answered"
+G_RC_AUTO=$G_RC
+run_capture bash "$APPEND" orchestrate CDT-O3 ship-choice merge user \
+  patch 90 null run-o3 2 20 orchestrator "human typed the answer"
+if [ "$G_RC_AUTO" -eq 0 ] && [ "$G_RC" -eq 0 ] \
+   && [ "$(jq -s -r '[.[].decided_by] | join(",")' "$(ledger CDT-O3)")" = "auto,user" ]; then
+  pass "o3 auto and user remain valid; ledger keeps both cards in order"
+else
+  fail "o3 rc_auto=$G_RC_AUTO rc=$G_RC ledger=$(cat "$(ledger CDT-O3)" 2>/dev/null)"
+fi
+
+# o4 — every other value still exits 64, names the field, appends nothing (AC2).
+for bad in BOGUS Operator OPERATOR "operator " "" auto__ user2; do
+  reset
+  run_capture bash "$APPEND" orchestrate CDT-O4 plan-approve approve "$bad" \
+    null 90 null run-o4 1 10 orch "r"
+  if [ "$G_RC" -eq 64 ] && error_names "decided_by" && no_ledger CDT-O4; then
+    pass "o4 decided_by='$bad' -> 64, names decided_by, no ledger line"
+  else
+    fail "o4 decided_by='$bad' rc=$G_RC err=$G_ERR"
+  fi
+done
+
+# o5 — cross-field invariants are NOT weakened by the new value (AC1/AC2).
+reset
+run_capture bash "$APPEND" orchestrate CDT-O5 plan-approve proceed operator patch \
+  90 null run-o5 1 10 orch "r"
+if [ "$G_RC" -eq 64 ] && error_names "bump" && no_ledger CDT-O5; then
+  pass "o5a operator + bump on plan-approve -> 64 (bump stays ship-choice-only)"
+else
+  fail "o5a rc=$G_RC err=$G_ERR"
+fi
+
+reset
+run_capture bash "$APPEND" orchestrate CDT-O6 plan-approve proceed operator null \
+  90 null run-o6 1 10 orch "r" light "graded for operator"
+if [ "$G_RC" -eq 64 ] && error_names "council_tier" && no_ledger CDT-O6; then
+  pass "o6b operator + council pair on plan-approve -> 64 (council pair stays ship-choice-only)"
+else
+  fail "o6b rc=$G_RC err=$G_ERR"
+fi
+
+reset
+run_capture bash "$APPEND" orchestrate CDT-O7 ship-choice halt operator null \
+  90 7 run-o7 1 10 orch "r"
+if [ "$G_RC" -eq 64 ] && error_names "confidence" && no_ledger CDT-O7; then
+  pass "o7 operator + blocking_condition=7 at confidence 90 -> 64 (BC7 invariant intact)"
+else
+  fail "o7 rc=$G_RC err=$G_ERR"
+fi
+
+# o8 — AC5 end to end: an operator answer reaches an existing fixture ledger
+# through the writer only, and the canonical reader still reads the ledger.
+reset
+run_capture bash "$APPEND" orchestrate CDT-O8 plan-approve approve auto \
+  null 90 null run-o8 1 10 orchestrator "self-answered plan"
+[ "$G_RC" -eq 0 ] || fail "o8 setup: plan-approve card rc=$G_RC err=$G_ERR"
+run_capture bash "$APPEND" orchestrate CDT-O8 ship-choice merge operator master \
+  95 null run-o8 2 20 claude-opus-driver "operator correction at the ship gate"
+if [ "$G_RC" -ne 0 ]; then
+  fail "o8 operator card append rc=$G_RC err=$G_ERR"
+else
+  run_capture bash "$READ" CDT-O8
+  G_LAST=$(jq -r '.[-1].decided_by' <<<"$G_OUT" 2>/dev/null)
+  G_N=$(jq -r 'length' <<<"$G_OUT" 2>/dev/null)
+  if [ "$G_RC" -eq 0 ] && [ "$G_N" = "2" ] && [ "$G_LAST" = "operator" ]; then
+    pass "o8 write path end to end: writer appended the operator card, read-cards.sh reads both"
+  else
+    fail "o8 reader rc=$G_RC n=$G_N last=$G_LAST out=$G_OUT"
+  fi
+fi
+
+# o9 — the schema home and the contract home carry the widened enum (AC3).
+if grep -qF -- '"decided_by": "auto | user | operator"' "$SPEC33" \
+   && grep -qF -- '"decided_by": "auto | user | operator"' "$SKILL_MD"; then
+  pass "o9 SPEC-033 M13 and SKILL.md schema both list auto | user | operator"
+else
+  fail "o9 schema enum line missing from SPEC-033 and/or SKILL.md"
+fi
+
+# o10 — both homes say an operator answer is a chiefd correction (AC3).
+if grep -qF -- 'chiefd correction from an operator' "$SPEC33" \
+   && grep -qF -- 'chiefd correction from an operator' "$SKILL_MD"; then
+  pass "o10 SPEC-033 M13 and SKILL.md define operator as a chiefd correction"
+else
+  fail "o10 operator definition missing from SPEC-033 and/or SKILL.md"
+fi
+
+# o11 — `user` is narrowed to an answer the human typed in the session (AC3).
+if grep -qF -- 'only when the human typed the answer in the session' "$SPEC33" \
+   && grep -qF -- 'only when the human typed the answer in the session' "$SKILL_MD"; then
+  pass "o11 SPEC-033 M13 and SKILL.md scope user to an in-session typed answer"
+else
+  fail "o11 user-scope wording missing from SPEC-033 and/or SKILL.md"
+fi
+
+# o12 — the M14 stamp still requires auto (AC3 states it in both homes).
+if grep -qF -- 'never satisfies the stamp' "$SPEC33" \
+   && grep -qF -- 'never satisfies the stamp' "$SKILL_MD"; then
+  pass "o12 both homes state an operator card never satisfies the M14 stamp"
+else
+  fail "o12 stamp statement missing from SPEC-033 and/or SKILL.md"
+fi
+
+# o13 — self-answer.md keeps R2 (engine writes only auto) and states the split (AC3).
+if grep -qF -- 'R2 — `decided_by` always `auto`' "$SELF_ANSWER" \
+   && grep -qF -- 'cards come from the operator-corrections path' "$SELF_ANSWER" \
+   && grep -qF -- 'chiefd correction from an operator' "$SELF_ANSWER"; then
+  pass "o13 self-answer.md keeps R2 and names the operator-corrections path"
+else
+  fail "o13 self-answer.md is missing the R2 heading or the operator split"
+fi
+
+# o14 — 11-ship.md § resume-ship: user for the in-session human, operator for a
+# driver-relayed answer, recorded through the writer, never raw JSON (AC3, AC5).
+SHIP_SECTION=$(awk '/^### Resume ship after BC7 override/{f=1; print; next}
+                    f && /^### /{exit} f{print}' "$SHIP_STEP")
+if grep -qF -- 'decided_by=user' <<<"$SHIP_SECTION" \
+   && grep -qF -- 'chiefd correction from an operator' <<<"$SHIP_SECTION" \
+   && grep -qF -- 'append-card.sh' <<<"$SHIP_SECTION" \
+   && grep -qF -- '<user|operator>' <<<"$SHIP_SECTION" \
+   && grep -qF -- 'raw-JSON' <<<"$SHIP_SECTION"; then
+  pass "o14 resume-ship carries the writer call with user/operator and forbids raw JSON"
+else
+  fail "o14 resume-ship section is missing the decided_by split or the writer call"
 fi
 
 echo "PASS=$PASS FAIL=$FAIL"
