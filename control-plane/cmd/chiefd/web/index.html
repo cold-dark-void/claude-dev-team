@@ -630,6 +630,11 @@
       </nav>
       <span class="board-sp" aria-hidden="true"></span>
       <div class="actions" role="group" aria-label="Operator actions">
+        <!-- CDT-813 AC3: a run parked at a gate answers where the Today card
+             asks (CDT-809 AC3), so Answer leads the header. It is the pane's
+             verb, never a gate verb, and it focuses this page's steer box. -->
+        <button id="action-answer" type="button" class="b p" hidden
+          data-conf="detail-answer">Answer</button>
         <button id="action-resume" type="button" class="b p" hidden
           data-conf="detail-resume">Resume</button>
         <button id="action-retry" type="button" class="b" hidden>Retry</button>
