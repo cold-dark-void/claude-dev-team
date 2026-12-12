@@ -1124,6 +1124,16 @@ with landed proof as the work merges):
   ticket and the gate with the rationale in the body, and the header joiner's
   empty trailing item. AC5: `check-geometry.sh` passes on the committed tree
   with zero FAIL rows
+- CDT-813 AC1–AC4: `control-plane/cmd/chiefd/web_test.go` — the stage bar read
+  from the served phase (the ladder's six rungs on the bar's six words, `wrap`
+  past the last segment, the neutral trail with no phase), the window as the
+  Timeline's only run picker (finished runs draw lanes at "24 h", the head
+  counts the lanes it draws, "7 days" and "All" keep the law), the gate halt's
+  detail header leading with Answer over the disabled Resume and live Stop with
+  the live run painting neither verb, and the reason line cut at the last whole
+  word with the rationale whole on the Why block. AC5: `check-geometry.sh`
+  passes on the committed tree with zero FAIL rows — the Timeline lane set
+  re-pins from 3 lanes to the 6 the window draws
 
 ## Version History
 
