@@ -221,7 +221,7 @@ write_wait SWE7 other-run "$((NOW - 900))" 900
 RC=$(run_end SWE7 run-7)
 ST=$(cat "$(wfile SWE7)" 2>/dev/null)
 if [ "$RC" = "0" ] && [ "$(kv WAIT_DELTA)" = "0" ] && [ "$(kv WAITED_S)" = "0" ] \
-   && ! printf '%s' "$ST" | grep -q 'other-run'; then
+   && ! grep -q 'other-run' <<<"$ST"; then
   pass "sw7 end with a mismatched run_id prints 0, discards the stale record, exits 0"
 else
   fail "sw7 rc=$RC out='$(cat "$TMP/sw.out")' state='$ST'"
@@ -538,7 +538,7 @@ else
 fi
 
 VH_TOP=$(grep -m1 '^| 20[0-9][0-9]-[0-9][0-9]-[0-9][0-9] |' "$ROOT/$SPEC")
-if printf '%s' "$VH_TOP" | grep -q '^| 2026-12-02 |' && printf '%s' "$VH_TOP" | grep -q 'CDT-721-C3'; then
+if grep -q '^| 2026-12-02 |' <<<"$VH_TOP" && grep -q 'CDT-721-C3' <<<"$VH_TOP"; then
   pass "sw30 SPEC-033 Version History top row is the dated 2026-12-02 CDT-721-C3 row (newest first)"
 else
   fail "sw30 Version History top row: $VH_TOP"

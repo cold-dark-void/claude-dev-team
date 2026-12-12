@@ -29,7 +29,7 @@ SPEC="specs/core/SPEC-013-adversarial-council-tribunal.md"
 # printed by a node block. The block is the check; the receipt names it.
 line_ok() {
   local slug=$1 want=$2 out=$3
-  if printf '%s\n' "$out" | grep -qF -- "$want"; then
+  if grep -qF -- "$want" <<<"$out"; then
     ok "$slug"
   else
     bad "$slug" "node block did not print: $want"
@@ -286,7 +286,7 @@ if want_ac; then
   do
     slug=${pair%%:*}
     want=${pair#*:}
-    if printf '%s\n' "$SECMAP" | grep -qF -- "$want"; then
+    if grep -qF -- "$want" <<<"$SECMAP"; then
       echo "OK: $SPEC states the Forward claim rule under $want"
       ok "$slug"
     else

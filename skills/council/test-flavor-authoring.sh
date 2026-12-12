@@ -56,8 +56,8 @@ JS
 out="$(flavor_js)" || { echo "FAIL: flavor authoring"; echo "$out"; exit 1; }
 
 printf '%s\n' "$out"
-printf '%s\n' "$out" | grep -q 'OK: flavorDelta strips authoring notes' || fail=1
-printf '%s\n' "$out" | grep -q 'OK: loadFlavor(paranoid-ic) omits the authoring note' || fail=1
+grep -q 'OK: flavorDelta strips authoring notes' <<<"$out" || fail=1
+grep -q 'OK: loadFlavor(paranoid-ic) omits the authoring note' <<<"$out" || fail=1
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES PRESENT"; fi
 exit "$fail"

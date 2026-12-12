@@ -51,7 +51,7 @@ assert_file() {
 
 assert_contains() {
   local name="$1" hay="$2" needle="$3"
-  if printf '%s' "$hay" | grep -qF -- "$needle"; then
+  if grep -qF -- "$needle" <<<"$hay"; then
     PASS=$((PASS + 1)); echo "  ok  $name"
   else
     FAIL=$((FAIL + 1)); echo "  FAIL $name: missing [$needle]"
@@ -60,7 +60,7 @@ assert_contains() {
 
 assert_not_contains() {
   local name="$1" hay="$2" needle="$3"
-  if printf '%s' "$hay" | grep -qF -- "$needle"; then
+  if grep -qF -- "$needle" <<<"$hay"; then
     FAIL=$((FAIL + 1)); echo "  FAIL $name: unexpected [$needle]"
   else
     PASS=$((PASS + 1)); echo "  ok  $name"
@@ -241,9 +241,9 @@ T5_RC=$?
 set -e
 BLOB=$(sqlite3 "$T5/.claude/memory/memory.db" "SELECT group_concat(content, char(10)) FROM memories;" 2>/dev/null || true)
 if [ "$T5_RC" -eq 0 ] && [ -f "$T5/.claude/memory/ic5/lessons.md.migrated" ] && [ ! -f "$T5/.claude/memory/ic5/lessons.md" ] \
-  && printf '%s' "$BLOB" | grep -qF '# NEVER run this against prod' \
-  && printf '%s' "$BLOB" | grep -qF '#42 was the ticket' \
-  && printf '%s' "$BLOB" | grep -qF 'ENDMARKER stays in the migrated body'; then
+  && grep -qF '# NEVER run this against prod' <<<"$BLOB" \
+  && grep -qF '#42 was the ticket' <<<"$BLOB" \
+  && grep -qF 'ENDMARKER stays in the migrated body' <<<"$BLOB"; then
   PASS=$((PASS + 1)); echo "  ok  T5 migrate-md keeps hash lines, splits, renames source"
 else
   FAIL=$((FAIL + 1)); echo "  FAIL T5 migrate-md rc=$T5_RC migrated=$([ -f "$T5/.claude/memory/ic5/lessons.md.migrated" ] && echo yes || echo no)"
@@ -278,8 +278,8 @@ T5C_RC=$?
 set -e
 T5C_BLOB=$(sqlite3 "$T5C/.claude/memory/memory.db" "SELECT group_concat(content, char(10)) FROM memories;" 2>/dev/null || true)
 if [ "$T5C_RC" -eq 0 ] && [ -f "$T5C/.claude/memory/ds/memory.md.migrated" ] \
-  && printf '%s' "$T5C_BLOB" | grep -qF 'TAILBIT' \
-  && printf '%s' "$T5C_BLOB" | grep -qF 'XXXX'; then
+  && grep -qF 'TAILBIT' <<<"$T5C_BLOB" \
+  && grep -qF 'XXXX' <<<"$T5C_BLOB"; then
   PASS=$((PASS + 1)); echo "  ok  T5 short tail stays with the previous chunk"
 else
   FAIL=$((FAIL + 1)); echo "  FAIL T5 short tail rc=$T5C_RC"

@@ -549,7 +549,7 @@ authority --ruling-file "$TMP/rul-proceed.json" >/dev/null 2>&1
 [ $? -eq 64 ] && pass "r5-c-vocab-proceed-exit-64" || fail "r5-c-vocab-proceed-exit-64"
 
 OUT=$(authority --ruling-file "$TMP/rul-agree.json")
-printf '%s' "$OUT" | jq -r '.authority' | grep -qx 'proceed' \
+grep -qx 'proceed' <<<"$(printf '%s' "$OUT" | jq -r '.authority')" \
   && fail "r5-proceed-never-emitted" || pass "r5-proceed-never-emitted"
 
 rm -rf "$ST"

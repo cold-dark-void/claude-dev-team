@@ -370,8 +370,10 @@ func statusOf(err error) int {
 		return http.StatusConflict
 	// The stream registry cap (SPEC-047 M6) is a temporary overload, not a
 	// malformed request and not a conflict with a run's state: the client may
-	// get a slot when one closes.
-	case errors.Is(err, ErrStreamCap):
+	// get a slot when one closes. The stream's pre-frame journal read failure
+	// (SPEC-044 CDT-808 AC7) is the same kind of temporary: the reconnect
+	// retries the read.
+	case errors.Is(err, ErrStreamCap), errors.Is(err, ErrStreamJournal):
 		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError

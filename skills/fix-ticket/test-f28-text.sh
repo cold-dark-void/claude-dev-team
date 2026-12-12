@@ -8,7 +8,7 @@ fail=0
 ok() { pass=$((pass + 1)); echo "OK: $*"; }
 bad() { fail=$((fail + 1)); echo "FAIL: $*"; }
 
-if printf '%s\n' 'Spawned as ic5.' | grep -qF 'Spawned as ic5'; then
+if grep -qF 'Spawned as ic5' <<<"$(printf '%s\n' 'Spawned as ic5.')"; then
   ok "control: old premise spawn line is detectable"
 else
   bad "control: premise detector is dead"

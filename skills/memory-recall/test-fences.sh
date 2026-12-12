@@ -81,7 +81,7 @@ cat > "$WORK/bin/sqlite3" <<'SHIM'
 #!/usr/bin/env bash
 # Stand-in for heredoc SQL that holds a `.load` line; everything else is real.
 in=$(cat)
-if printf '%s\n' "$in" | grep -q '^\.load'; then
+if grep -q '^\.load' <<<"$in"; then
   { printf '%s\n' "$in"; printf -- '-----\n'; } >> "$SHIM_LOG"
   exit 0
 fi
@@ -195,7 +195,7 @@ check "Step 4 lembed: the first argument of every lembed() call is the model nam
 check "Step 4 lembed: no .load of a path with an empty root" bash -c '! grep -qE "^\.load \"?/(vec0|lembed0)" "$1"' _ "$SHIM_LOG"
 check "Step 4 lembed: no sqlite3 error text on stderr" bash -c '! grep -qiE "cannot open shared object|no such module|parse error" "$1"' _ "$WORK/s4lembed.err"
 check "Step 4: the semantic heredoc passes -bail to sqlite3 (a failed registration never runs the MATCH query)" \
-  bash -c 'printf "%s\n" "$1" | grep -qF "sqlite3 -cmd \".timeout 5000\" -bail \"\$MEMDB\" <<EOSQL"' _ "$STEP4"
+  bash -c 'grep -qF "sqlite3 -cmd \".timeout 5000\" -bail \"\$MEMDB\" <<EOSQL" <<<"$1"' _ "$STEP4"
 
 # lembed mode, model FILE missing: the guard checks MODEL_PATH, so this is the
 # keyword fallback — not SQL errors from an unregistered model.
@@ -211,9 +211,9 @@ check "Step 4 lembed, model file missing: the keyword fallback matches '100%'" o
 # through plugin-dir.sh (TL fix: no second hand-typed copy in the fence).
 typed_copy_count() { grep -cE "temp\.lembed_models|lembed\('mini'|SELECT 'mini'" || true; } # stdin: fence text
 check "Step 4: the fence sources embed-common.sh through plugin-dir.sh" \
-  bash -c 'printf "%s\n" "$1" | grep -q "plugin-dir.sh\" file skills/memory-store/embed-common.sh"' _ "$STEP4"
+  bash -c 'grep -q "plugin-dir.sh\" file skills/memory-store/embed-common.sh" <<<"$1"' _ "$STEP4"
 check "Step 4: the fence uses embed_lembed_register_sql and \$EMBED_LEMBED_NAME" \
-  bash -c 'printf "%s\n" "$1" | grep -q "embed_lembed_register_sql" && printf "%s\n" "$1" | grep -qF "\$EMBED_LEMBED_NAME"' _ "$STEP4"
+  bash -c 'grep -q "embed_lembed_register_sql" <<<"$1" && grep -qF "\$EMBED_LEMBED_NAME" <<<"$1"' _ "$STEP4"
 check "Step 4: the fence holds no hand-typed registration statement or 'mini' literal (found $(printf '%s\n' "$STEP4" | typed_copy_count))" \
   [ "$(printf '%s\n' "$STEP4" | typed_copy_count)" = 0 ]
 check "control: the copy check counts a planted hand-typed registration" \

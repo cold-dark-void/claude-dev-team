@@ -33,7 +33,7 @@ expect_rc() {
 }
 
 expect_contains() {
-  if printf '%s\n' "$OUT" | grep -Fq -- "$1"; then
+  if grep -Fq -- "$1" <<<"$OUT"; then
     pass "output contains: $1"
   else
     fail "output missing: $1"
@@ -258,7 +258,7 @@ else
 fi
 RC=0
 OUT=$(cd "$REPO_ROOT" && bash tools/run-all-tests.sh --list 2>&1) && RC=0 || RC=$?
-if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -Fxq 'skills/release/test-control-plane-version.sh'; then
+if [ "$RC" -eq 0 ] && grep -Fxq 'skills/release/test-control-plane-version.sh' <<<"$OUT"; then
   pass "tools/run-all-tests.sh discovers this suite"
 else
   fail "tools/run-all-tests.sh --list does not discover this suite (rc $RC)"

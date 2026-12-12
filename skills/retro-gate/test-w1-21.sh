@@ -27,7 +27,7 @@ trap 'rm -rf "$TMP"' EXIT
 DISC="$ROOT/skills/retro-gate/discover.sh"
 [ -f "$DISC" ] && ok "discover.sh present" || bad "discover.sh present"
 CALL=$(grep 'FRESHNESS" check' "$DISC" | head -1)
-printf '%s\n' "$CALL" | grep -q 'bash "$FRESHNESS"' \
+grep -q 'bash "$FRESHNESS"' <<<"$CALL" \
   && ok "Step 2c calls bash freshness" || bad "Step 2c freshness call: ${CALL:-missing}"
 
 mkdir -p "$TMP/bin"
@@ -137,7 +137,7 @@ fi
 # Step 4c reads the cache. It does not run gate.sh again.
 F4C=$(fence_nth "$RETRO" '### Step 4c: Spawn subagents' 1) || F4C=""
 [ -n "$F4C" ] && ok "Step 4c fence extracts" || bad "Step 4c fence extracts"
-if printf '%s\n' "$F4C" | grep -q 'bash "$GATE_SH"'; then
+if grep -q 'bash "$GATE_SH"' <<<"$F4C"; then
   bad "Step 4c still runs gate.sh"
 else
   ok "Step 4c does not run gate.sh"
@@ -153,9 +153,9 @@ got=$(cd "$REPO" && env -u GIT_DIR -u GIT_WORK_TREE \
 # Step 4b reads the cache. It does not run gate.sh again.
 # shellcheck source=../../tests/lib/fence.sh
 SEC4=$(md_section "$RETRO" '### Step 4b: Build per-session Task inputs')
-printf '%s\n' "$SEC4" | grep -q 'GATE_CACHE' \
+grep -q 'GATE_CACHE' <<<"$SEC4" \
   && ok "Step 4b names GATE_CACHE" || bad "Step 4b does not name GATE_CACHE"
-if printf '%s\n' "$SEC4" | grep -q 'bash "$GATE_SH"'; then
+if grep -q 'bash "$GATE_SH"' <<<"$SEC4"; then
   bad "Step 4b still re-runs gate.sh"
 else
   ok "Step 4b does not re-run gate.sh"
@@ -163,9 +163,9 @@ fi
 
 # ---- Step 6d reference ------------------------------------------------------
 SEC6B=$(md_section "$RETRO" '### Step 6b: Separate DUPLICATE')
-printf '%s\n' "$SEC6B" | grep -q 'see Step 6d' \
+grep -q 'see Step 6d' <<<"$SEC6B" \
   && ok "duplicates point at Step 6d" || bad "duplicates do not point at Step 6d"
-if printf '%s\n' "$SEC6B" | grep -q 'see Step 6f'; then
+if grep -q 'see Step 6f' <<<"$SEC6B"; then
   bad "duplicates still point at Step 6f"
 else
   ok "duplicates do not point at Step 6f"
@@ -179,7 +179,7 @@ while true; do
   if ! one=$(fence_nth "$RETRO" '### Step 6c: Apply loop' "$n"); then
     break
   fi
-  if printf '%s\n' "$one" | grep -q 'SUGGESTED=\$(( \${SUGGESTED:-0} + 1 ))'; then
+  if grep -q 'SUGGESTED=\$(( \${SUGGESTED:-0} + 1 ))' <<<"$one"; then
     SUG_FENCE=$one
     break
   fi

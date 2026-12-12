@@ -101,7 +101,7 @@ SQL
   fi
   # idempotent
   OUT=$(bash "$MIGRATE_V4" "$R" 2>&1) || true
-  if echo "$OUT" | grep -q "already at v4"; then
+  if grep -q "already at v4" <<<"$(echo "$OUT")"; then
     pass "migrate-v4 idempotent"
   else
     fail "migrate-v4 idempotent: $OUT"
@@ -151,7 +151,7 @@ SQL
   # Expect at least the postgres contradiction pair and/or cache pair
   HAS_PG=0
   if [ -s "$OUTF" ]; then
-    if python3 -c '
+    PG_PROBE=$(python3 -c '
 import json,sys
 pairs=open(sys.argv[1]).read().strip().splitlines()
 found=False
@@ -161,7 +161,8 @@ for line in pairs:
   if "postgresql" in blob:
     found=True
 print("yes" if found else "no")
-' "$OUTF" | grep -q yes; then
+' "$OUTF")
+    if grep -q yes <<<"$PG_PROBE"; then
       HAS_PG=1
     fi
   fi
@@ -277,7 +278,7 @@ print("no")
     "claim A postgres" "claim B no postgres" 70 "needs council")
   ARCH=$(sqlite3 "$DB" "SELECT COUNT(*) FROM memories WHERE archived=TRUE;")
   LOG=$(sqlite3 "$DB" "SELECT action FROM reconcile_log ORDER BY id DESC LIMIT 1;")
-  if echo "$OUT" | grep -q '/council "' && [ "$ARCH" = "0" ] && [ "$LOG" = "deep-audit" ]; then
+  if grep -q '/council "' <<<"$(echo "$OUT")" && [ "$ARCH" = "0" ] && [ "$LOG" = "deep-audit" ]; then
     pass "deep-audit prints /council, no archive"
   else
     fail "deep-audit (out=$OUT arch=$ARCH log=$LOG)"
@@ -337,7 +338,7 @@ print(bad)
   CONTENT=$(sqlite3 "$DB" "SELECT content FROM memories WHERE id=$ID_PM;")
   TIER=$(sqlite3 "$DB" "SELECT tier FROM memories WHERE id=$ID_PM;")
   ARCH=$(sqlite3 "$DB" "SELECT archive_reason FROM memories WHERE id=$ID_TL;")
-  if echo "$CONTENT" | grep -q '\[reconciled:' && [ "$TIER" = "0" ] && [ "$ARCH" = "reconciled" ]; then
+  if grep -q '\[reconciled:' <<<"$(echo "$CONTENT")" && [ "$TIER" = "0" ] && [ "$ARCH" = "reconciled" ]; then
     pass "merge updates winner + tag, archives loser"
   else
     fail "merge content/tier/arch"

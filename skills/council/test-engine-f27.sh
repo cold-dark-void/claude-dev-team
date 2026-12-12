@@ -19,7 +19,7 @@ set +e
 err="$(bash "$ENGINE" preflight --scope bogus --preset generic 2>&1 >/dev/null)"
 rc=$?
 set -e
-if [ "$rc" -eq 2 ] && printf '%s\n' "$err" | grep -q 'unknown scope: bogus'; then
+if [ "$rc" -eq 2 ] && grep -q 'unknown scope: bogus' <<<"$err"; then
   ok "explicit --preset does not skip scope validation"
 else
   bad "bogus scope rc=$rc err=$err"
@@ -51,7 +51,7 @@ set +e
 err="$(PATH="$BIN" "$BASH_BIN" "$ENGINE" finalize --plan-file "$FIX/plan-unbound.json" 2>&1 >/dev/null)"
 rc=$?
 set -e
-if [ "$rc" -eq 127 ] && printf '%s\n' "$err" | grep -q 'python3 is required'; then
+if [ "$rc" -eq 127 ] && grep -q 'python3 is required' <<<"$err"; then
   ok "missing python3 exits 127 with a clear error"
 else
   bad "python3 check rc=$rc err=$err"
@@ -119,7 +119,7 @@ WERR="$(cd "$REPO_WT" && "$BASH_BIN" "$ENGINE" finalize --plan-file "$TMP/plan-k
   --report-out "$REPO_WT/.worktrees/some-wt/r.md" 2>&1 >/dev/null)"
 WRC=$?
 set -e
-if [ "$WRC" -eq 64 ] && printf '%s\n' "$WERR" | grep -q 'not live inside a linked worktree'; then
+if [ "$WRC" -eq 64 ] && grep -q 'not live inside a linked worktree' <<<"$WERR"; then
   ok "report-out inside a linked worktree is refused (64)"
 else
   bad "worktree report-out rc=$WRC err=$WERR"
@@ -138,7 +138,7 @@ WERR="$(cd "$REPO_WT" && "$BASH_BIN" "$ENGINE" finalize --plan-file "$TMP/plan-k
   --report-out "$REPO_WT-link/.worktrees/some-wt/r.md" 2>&1 >/dev/null)"
 WRC=$?
 set -e
-if [ "$WRC" -eq 64 ] && printf '%s\n' "$WERR" | grep -q 'not live inside a linked worktree'; then
+if [ "$WRC" -eq 64 ] && grep -q 'not live inside a linked worktree' <<<"$WERR"; then
   ok "report-out through a symlinked prefix is refused (64)"
 else
   bad "symlinked-prefix report-out rc=$WRC err=$WERR"

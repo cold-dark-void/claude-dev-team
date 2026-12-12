@@ -3205,19 +3205,79 @@ func (r *cardLegRun) quietShutdown(t *testing.T) {
 	}
 }
 
+// parkWindow is the never-parks proof window: ten of the loop's 100 ms poll
+// ticks (SPEC-044 CDT-808 AC1) — the interval the two-heartbeat clock it
+// replaces stood for (2 × the 500 ms beat the 1 s stall limit pins). The park
+// leg reads the terminal card on this tick, so this is the cadence the proof
+// tests. It is a wall-clock span, not a row count: the heartbeat leg can stop
+// advancing (watchdog halt, loop exit) under a loaded runner, and then the
+// verdict the test exists to check is never evaluated.
+const parkWindow = 10 * pollInterval
+
+// neverParksStallLimit is the never-parks fixtures' stall limit, the CDT-656
+// precedent. The watchdog halts by design when the lease goes quiet past the
+// limit and the beat is half the limit, so the 1 s limit newEngine pins leaves
+// one missed beat of margin: a starved beat on a loaded CI runner halts the
+// run inside the proof window. The park leg rides the 100 ms poll tick, so
+// these proofs need no heartbeat and the watchdog stays out of the window.
+const neverParksStallLimit = "270"
+
+// startNeverParksRun starts a never-parks proof run. The wide stall limit is
+// set before the loop starts, so run_started journals it and the loop's
+// watchdog rides it.
+func startNeverParksRun(t *testing.T, eng *journal.Engine, runID string) *cardLegRun {
+	t.Helper()
+	t.Setenv("DEVTEAM_STALL_LIMIT", neverParksStallLimit)
+	return startCardLegRun(t, eng, runID)
+}
+
+// waitsForRun is waitsFor for one proof run. A timeout names the run's state
+// and its halt, resume, completion row counts, and heartbeat count, so a
+// future failure names the exit path it hit — the CI job runs `go test ./...`
+// without -v, so the loop's own cause is not in the log (SPEC-044 CDT-808 AC1).
+func (r *cardLegRun) waitsForRun(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(waitsForDeadline)
+	for {
+		if cond() {
+			return
+		}
+		if time.Now().After(deadline) {
+			st := state(t, r.eng, r.runID)
+			t.Fatalf("timed out waiting for %s: state %s, halt rows %d, resume rows %d, "+
+				"completion rows %d, heartbeats %d",
+				what, st.Name(),
+				rowsByKind(t, r.eng, r.runID, journal.KindRunHalted),
+				resumedRows(t, r.eng, r.runID),
+				rowsByKind(t, r.eng, r.runID, journal.KindRunCompleted),
+				r.beats(t))
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 // assertNeverParks proves a pre-written card pair parks nothing: the run
-// reaches running, stays running across two heartbeats (ten poll ticks), and
-// journals no halt, no resume, and no terminal row. ledgers maps each ledger
-// the leg read to the bytes it was handed: the agent reads the ledger and
-// writes nothing (docs/adr/0001 § "The narrow-interface boundary").
+// reaches running, stays running across the poll-tick window (ten 100 ms
+// ticks), and journals no halt, no resume, and no terminal row. ledgers maps
+// each ledger the leg read to the bytes it was handed: the agent reads the
+// ledger and writes nothing (docs/adr/0001 § "The narrow-interface boundary").
 func (r *cardLegRun) assertNeverParks(t *testing.T, ledgers map[string][]byte) {
 	t.Helper()
-	waitsFor(t, "the run to start", func() bool {
+	r.waitsForRun(t, "the run to start", func() bool {
 		return state(t, r.eng, r.runID).Name() == "running"
 	})
-	st := r.ticksPast(t, 2)
+	time.Sleep(parkWindow)
+	// The window's liveness proof: the loop is still supervising, so the
+	// running state below is a ticked state, not a stale reading. The cancel
+	// in quietShutdown never sees this channel once the loop has reported.
+	select {
+	case err := <-r.done:
+		t.Fatalf("the supervision loop exited inside the park window: %v", err)
+	default:
+	}
+	st := state(t, r.eng, r.runID)
 	if st.Name() != "running" {
-		t.Errorf("state past two heartbeats = %s, want running — "+
+		t.Errorf("state past the poll-tick window = %s, want running — "+
 			"the override is the set's terminal card", st.Name())
 	}
 	for kind, want := range map[journal.Kind]int{
@@ -3259,7 +3319,7 @@ func TestSuperviseHaltAndOverrideAtOneStampNeverParksTheRun(t *testing.T) {
 		t.Fatalf("fixture carries %d cards stamped %s, want both cards at one stamp", n, ts)
 	}
 
-	startCardLegRun(t, eng, runID).assertNeverParks(t, map[string][]byte{ticket: before})
+	startNeverParksRun(t, eng, runID).assertNeverParks(t, map[string][]byte{ticket: before})
 }
 
 // SPEC-044 CDT-751 AC3: a child halt the epic answered does not park the
@@ -3277,7 +3337,7 @@ func TestSuperviseChildLedgerHaltAnsweredByTheEpicAtOneStampNeverParksTheRun(t *
 	child := writeChildCards(t, ticket, "C3",
 		cardLineTS(t, ticket+"-C3", "halt", "7", 70, ts))
 
-	startCardLegRun(t, eng, runID).assertNeverParks(t,
+	startNeverParksRun(t, eng, runID).assertNeverParks(t,
 		map[string][]byte{ticket: own, ticket + "-C3": child})
 }
 
@@ -3305,7 +3365,7 @@ func TestSupervisePreBoundaryHaltWithAnOverrideKeepsTheRunRunning(t *testing.T) 
 				cardLineTS(t, ticket, "halt", "7", 70, tc.haltTS),
 				cardLineTS(t, ticket, "proceed", "null", 91, tc.override))
 
-			startCardLegRun(t, eng, runID).assertNeverParks(t, map[string][]byte{ticket: before})
+			startNeverParksRun(t, eng, runID).assertNeverParks(t, map[string][]byte{ticket: before})
 		})
 	}
 }
@@ -4660,10 +4720,14 @@ func slotStateOf(t *testing.T, q *queue.Queue, runID string) string {
 	return ""
 }
 
+// waitsForDeadline is the deadline every test-side wait rides. SPEC-044
+// CDT-808 AC1: it is not the fix for the never-parks flake and stays at 15 s.
+const waitsForDeadline = 15 * time.Second
+
 // waitsFor polls a condition on the test's own cadence.
 func waitsFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(waitsForDeadline)
 	for {
 		if cond() {
 			return

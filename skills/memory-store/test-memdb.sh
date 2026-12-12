@@ -43,21 +43,21 @@ sqlite3 "$DB" "INSERT INTO memories(agent, type, content, tier, created_at, upda
   ('ic4','lessons','new-lesson',0,'2021-01-01T00:00:00Z','2021-01-01T00:00:00Z'),
   ('ic4','memory','[imported — untrusted] seed-fact',0,'2019-01-01T00:00:00Z','2019-01-01T00:00:00Z');"
 LOAD=$(bash "$MEMDB" load-session "$DB" ic4)
-printf '%s\n' "$LOAD" | grep -qF 'old-lesson' && ok "load keeps pre-digest tier-0" || bad "load hid old-lesson: [$LOAD]"
-printf '%s\n' "$LOAD" | grep -qF 'new-lesson' && ok "load keeps post-digest tier-0" || bad "load hid new-lesson: [$LOAD]"
-printf '%s\n' "$LOAD" | grep -qF 'the-digest' && ok "load keeps tier-1" || bad "load hid digest: [$LOAD]"
-printf '%s\n' "$LOAD" | grep -qF 'seed-fact' && ok "seed row stays visible beside a digest" || bad "load hid seed: [$LOAD]"
-printf '%s\n' "$LOAD" | head -1 | grep -q '^digest|' && ok "tier-1 sorts before tier-0" || bad "first row not digest: [$LOAD]"
+grep -qF 'old-lesson' <<<"$LOAD" && ok "load keeps pre-digest tier-0" || bad "load hid old-lesson: [$LOAD]"
+grep -qF 'new-lesson' <<<"$LOAD" && ok "load keeps post-digest tier-0" || bad "load hid new-lesson: [$LOAD]"
+grep -qF 'the-digest' <<<"$LOAD" && ok "load keeps tier-1" || bad "load hid digest: [$LOAD]"
+grep -qF 'seed-fact' <<<"$LOAD" && ok "seed row stays visible beside a digest" || bad "load hid seed: [$LOAD]"
+grep -q '^digest|' <<<"$(printf '%s\n' "$LOAD" | head -1)" && ok "tier-1 sorts before tier-0" || bad "first row not digest: [$LOAD]"
 
 # Archived tier-0 stays out.
 sqlite3 "$DB" "INSERT INTO memories(agent, type, content, tier, archived) VALUES ('ic4','lessons','gone-lesson',0,1);"
 LOAD2=$(bash "$MEMDB" load-session "$DB" ic4)
-printf '%s\n' "$LOAD2" | grep -qF 'gone-lesson' && bad "load returned archived row" || ok "archived tier-0 stays out"
+grep -qF 'gone-lesson' <<<"$LOAD2" && bad "load returned archived row" || ok "archived tier-0 stays out"
 
 # Cosine CREATE text. No extension required.
 SQL=$(bash -c '. "$1"; vec_create_sql vec_memories_384 384 1' _ "$VEC")
-printf '%s\n' "$SQL" | grep -q 'distance_metric=cosine' && ok "vec_create_sql uses cosine" || bad "create sql: [$SQL]"
-printf '%s\n' "$SQL" | grep -qF 'FLOAT[384]' && ok "vec_create_sql keeps width" || bad "create sql width: [$SQL]"
+grep -q 'distance_metric=cosine' <<<"$SQL" && ok "vec_create_sql uses cosine" || bad "create sql: [$SQL]"
+grep -qF 'FLOAT[384]' <<<"$SQL" && ok "vec_create_sql keeps width" || bad "create sql width: [$SQL]"
 for f in embed-one.sh migrate-md.sh download-extensions.sh; do
   if grep -q 'USING vec0(memory_id INTEGER, embedding FLOAT' "$SCRIPT_DIR/$f"; then
     bad "$f still has an inline L2 vec0 CREATE"
@@ -86,10 +86,10 @@ sqlite3 "$DB" "CREATE TABLE vec_memories_768(id INTEGER);"
 sqlite3 "$DB" "UPDATE sqlite_master SET sql='CREATE VIRTUAL TABLE vec_memories_768 USING vec0(embedding FLOAT[768] distance_metric=cosine)' WHERE name='vec_memories_768';" 2>/dev/null || true
 # sqlite_master.sql is not always writable. Cover the filter with a temp view of the predicate.
 FILT=$(sqlite3 "$DB" "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'vec_memories_[0-9]*' AND name NOT GLOB 'vec_memories_[0-9]*_*' AND IFNULL(sql,'') NOT LIKE '%distance_metric=cosine%';")
-printf '%s\n' "$FILT" | grep -q '_info' && bad "filter kept a shadow table: [$FILT]" || ok "filter drops shadow tables"
-printf '%s\n' "$FILT" | grep -qx 'vec_memories_384' && ok "filter keeps vec_memories_384" || bad "filter dropped vec_memories_384: [$FILT]"
+grep -q '_info' <<<"$FILT" && bad "filter kept a shadow table: [$FILT]" || ok "filter drops shadow tables"
+grep -qx 'vec_memories_384' <<<"$FILT" && ok "filter keeps vec_memories_384" || bad "filter dropped vec_memories_384: [$FILT]"
 # The rebuild SQL is an argv statement. A pipe beside a .load argument is ignored.
-if grep -n 'sqlite3' "$VEC" | grep -q '| sqlite3'; then
+if grep -q '| sqlite3' <<<"$(grep -n 'sqlite3' "$VEC")"; then
   bad "vec-cosine.sh pipes SQL into sqlite3 that already has a .load argument"
 else
   ok "vec-cosine rebuild SQL is not piped into sqlite3"
@@ -114,7 +114,7 @@ if [ -n "$VEC0" ] && sqlite3 :memory: ".load \"$VEC0\"" "SELECT vec_version();" 
   set -e
   assert_eq "live repair rc" "$LRC" "0"
   LSQL=$(sqlite3 "$LDB" "SELECT sql FROM sqlite_master WHERE name='vec_memories_8';")
-  printf '%s\n' "$LSQL" | grep -q 'distance_metric=cosine' && ok "live repair rewrites the metric" || bad "live sql: [$LSQL]"
+ grep -q 'distance_metric=cosine' <<<"$LSQL" && ok "live repair rewrites the metric" || bad "live sql: [$LSQL]"
   LROW=$(sqlite3 "$LDB" ".load \"$VEC0\"" "SELECT memory_id FROM vec_memories_8;")
   assert_eq "live repair keeps the vector row" "$LROW" "1"
   set +e
@@ -139,7 +139,7 @@ grep -q '.timeout 5000' "$CORTEX" && ok "cortex-load timeout present" || bad "co
 grep -q 'HAS_DISTILLED:-0' "$CORTEX" && ok "cortex-load records the prior :-0 default" || bad "cortex-load :-0 note missing"
 
 # Write path must not retry a second INSERT after a successful command.
-if grep -n 'sleep 1' "$PROTO" | grep -q 'INSERT'; then
+if grep -q 'INSERT' <<<"$(grep -n 'sleep 1' "$PROTO")"; then
   bad "protocol still retries INSERT after sleep"
 else
   ok "protocol does not double-insert on retry"

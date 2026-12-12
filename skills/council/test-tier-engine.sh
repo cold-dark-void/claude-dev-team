@@ -301,7 +301,7 @@ CMD="$ROOT/skills/council/SKILL.md"
 grep_file "council.md emits the tier-specific Workflow fallback notice" \
   'council: council_tier=light unsupported on the Workflow path; falling back to engine.sh' "$CMD"
 ok "the tier fallback does not reuse CDV-196's availability string" \
-  bash -c "! grep -n 'council_tier' '$CMD' | grep -q 'Workflow unavailable'"
+  bash -c "! grep -q 'Workflow unavailable' <<<\"\$(grep -n 'council_tier' '$CMD')\""
 
 # ---- CDT-181: floor-normalize confidence (index-writer + engine) -------------
 # All successful index writes run inside $REPO so the shared MROOT index is

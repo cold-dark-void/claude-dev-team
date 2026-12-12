@@ -65,7 +65,7 @@ set +e
 out="$(run_check 2>&1)"
 rc=$?
 set -e
-if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q '{{TOOL2}}'; then
+if [ "$rc" -eq 1 ] && grep -q '{{TOOL2}}' <<<"$out"; then
   echo "OK: omitted {{TOOL2}} fails the checker"
 else
   echo "FAIL: omitted {{TOOL2}} rc=$rc out=$out"; fail=1
@@ -76,7 +76,7 @@ set +e
 out="$(run_check 2>&1)"
 rc=$?
 set -e
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'PASS:'; then
+if [ "$rc" -eq 0 ] && grep -q 'PASS:' <<<"$out"; then
   echo "OK: included {{TOOL2}} passes the checker"
 else
   echo "FAIL: included {{TOOL2}} rc=$rc out=$out"; fail=1
@@ -84,7 +84,7 @@ fi
 
 # Generator is the reader. It must print the digit var.
 gvars="$(bash "$GEN" vars "$TMP/tree/skills/council/prompts/toy.md")"
-if printf '%s\n' "$gvars" | grep -qx '{{TOOL2}}' && printf '%s\n' "$gvars" | grep -qx '{{NAME}}'; then
+if grep -qx '{{TOOL2}}' <<<"$gvars" && grep -qx '{{NAME}}' <<<"$gvars"; then
   echo "OK: generator prints {{TOOL2}}"
 else
   echo "FAIL: generator vars: $gvars"; fail=1
@@ -121,8 +121,8 @@ out="$(bash "$CHECK" 2>&1)"
 rc=$?
 set -e
 if [ "$rc" -eq 0 ] \
-   && printf '%s\n' "$out" | grep -q 'report-verdict.md/REPORT].*{{CONCURRENCY}}' \
-   && printf '%s\n' "$out" | grep -q 'report-finding.md/REPORT].*{{CONCURRENCY}}'; then
+   && grep -q 'report-verdict.md/REPORT].*{{CONCURRENCY}}' <<<"$out" \
+   && grep -q 'report-finding.md/REPORT].*{{CONCURRENCY}}' <<<"$out"; then
   echo "OK: real-tree REPORT gate accepts {{CONCURRENCY}}"
 else
   echo "FAIL: real-tree check rc=$rc"; printf '%s\n' "$out" | tail -12; fail=1
@@ -149,8 +149,8 @@ set +e
 out="$(COUNCIL_TEMPLATE_ROOT="$TREE" COUNCIL_TEMPLATE_COVERED="toy" bash "$CHECK" 2>&1)"
 rc=$?
 set -e
-if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'REPORT-DRIFT\[report-toy.md\]' \
-   && printf '%s\n' "$out" | grep -q '{{NOPE}}'; then
+if [ "$rc" -eq 1 ] && grep -q 'REPORT-DRIFT\[report-toy.md\]' <<<"$out" \
+   && grep -q '{{NOPE}}' <<<"$out"; then
   echo "OK: an unsubstituted template var fails the REPORT gate"
 else
   echo "FAIL: unsubstituted template var rc=$rc out=$out"; fail=1

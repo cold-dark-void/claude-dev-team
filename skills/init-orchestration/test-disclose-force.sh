@@ -153,7 +153,11 @@ if grep -qF -- '--new empty' "$HELPER"; then
 else
   PASS=$((PASS + 1)); echo "  ok  header has no --new empty"
 fi
-if grep -E '^#[[:space:]]+1[[:space:]].*missing key' "$HELPER" | grep -qv -- '--new empty'; then
+# The producer is captured, so the inverted -v consumer keeps its answer: a
+# here-string feeds one empty line where the pipe fed none, and an empty line
+# satisfies -v. The -n test carries the pipeline's "no line, no pass".
+HDR_EXIT1=$(grep -E '^#[[:space:]]+1[[:space:]].*missing key' "$HELPER")
+if [ -n "$HDR_EXIT1" ] && grep -qv -- '--new empty' <<<"$HDR_EXIT1"; then
   PASS=$((PASS + 1)); echo "  ok  header documents exit 1 for missing key"
 else
   FAIL=$((FAIL + 1)); echo "  FAIL header missing exit-1-for-missing-key doc"

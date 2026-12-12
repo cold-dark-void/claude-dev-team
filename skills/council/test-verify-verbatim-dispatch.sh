@@ -79,7 +79,7 @@ mismatch() {
   else
     vvd 1 "$label" --mode "$mode" --template "$tpl" --vars "$vf" --rendered "$ren"
   fi
-  if ! printf '%s\n' "$VVD_OUT" | grep -qE 'MISMATCH at byte [0-9]+'; then
+  if ! grep -qE 'MISMATCH at byte [0-9]+' <<<"$VVD_OUT"; then
     fail_msg "$label report names no byte offset"
     return 0
   fi

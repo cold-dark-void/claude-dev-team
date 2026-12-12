@@ -28,7 +28,7 @@ expect_rc() {
 }
 
 expect_contains() {
-  if printf '%s\n' "$OUT" | grep -Fq -- "$1"; then
+  if grep -Fq -- "$1" <<<"$OUT"; then
     pass "output contains: $1"
   else
     fail "output missing: $1"
@@ -38,7 +38,7 @@ expect_contains() {
 }
 
 expect_not_contains() {
-  if printf '%s\n' "$OUT" | grep -Fq -- "$1"; then
+  if grep -Fq -- "$1" <<<"$OUT"; then
     fail "output unexpectedly contains: $1"
   else
     pass "output does not contain: $1"
@@ -291,22 +291,22 @@ expect_contains "pushed refs/heads/master"
 
 LS=$(git ls-remote "$REMOTE")
 HEAD_SHA=$(git -C "$REPO" rev-parse HEAD)
-if printf '%s\n' "$LS" | grep -q "^$HEAD_SHA[[:space:]]refs/heads/master$"; then
+if grep -q "^$HEAD_SHA[[:space:]]refs/heads/master$" <<<"$LS"; then
   pass "remote branch matches HEAD"
 else
   fail "remote branch mismatch: $LS"
 fi
-if printf '%s\n' "$LS" | grep -q "refs/tags/v0.1.0$"; then
+if grep -q "refs/tags/v0.1.0$" <<<"$LS"; then
   pass "remote has v0.1.0 tag"
 else
   fail "remote missing v0.1.0 tag: $LS"
 fi
-if printf '%s\n' "$LS" | grep -q "refs/tags/junk"; then
+if grep -q "refs/tags/junk" <<<"$LS"; then
   fail "remote unexpectedly has junk tag"
 else
   pass "remote has no junk tag"
 fi
-if printf '%s\n' "$LS" | grep -q "refs/tags/v0.0.9"; then
+if grep -q "refs/tags/v0.0.9" <<<"$LS"; then
   fail "remote unexpectedly has v0.0.9 tag"
 else
   pass "remote has no v0.0.9 tag"
@@ -336,12 +336,12 @@ RC=0
 OUT=$(cd "$FT_REPO" && bash "$PUSH_RELEASE" --tag v0.1.0 --remote origin 2>&1) && RC=0 || RC=$?
 expect_rc 0 "push-release with push.followTags=true"
 FT_LS=$(git ls-remote "$FT_REMOTE")
-if printf '%s\n' "$FT_LS" | grep -q "refs/tags/v0.0.9-stale"; then
+if grep -q "refs/tags/v0.0.9-stale" <<<"$FT_LS"; then
   fail "push.followTags leaked unpushed annotated tag v0.0.9-stale onto remote"
 else
   pass "push.followTags=true does not leak an unpushed annotated tag"
 fi
-if printf '%s\n' "$FT_LS" | grep -q "refs/tags/v0.1.0$"; then
+if grep -q "refs/tags/v0.1.0$" <<<"$FT_LS"; then
   pass "followTags fixture: intended tag v0.1.0 still pushed"
 else
   fail "followTags fixture: intended tag v0.1.0 missing: $FT_LS"
@@ -367,7 +367,7 @@ OUT=$(cd "$REPO" && bash "$PUSH_RELEASE" --tag v0.1.2 --remote origin 2>&1) && R
 expect_rc 1 "push-release non-fast-forward"
 expect_contains "Run by hand"
 LS=$(git ls-remote "$REMOTE")
-if printf '%s\n' "$LS" | grep -q "refs/tags/v0.1.2"; then
+if grep -q "refs/tags/v0.1.2" <<<"$LS"; then
   fail "remote unexpectedly has v0.1.2 tag after failed atomic push"
 else
   pass "remote has no v0.1.2 tag after failed atomic push"

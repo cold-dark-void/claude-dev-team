@@ -25,7 +25,7 @@ nth_matching() { # nth_matching <heading> <grep-needle>
     if ! f=$(fence_nth "$MD" "$1" "$n"); then
       return 1
     fi
-    if printf '%s\n' "$f" | grep -q "$2"; then
+    if grep -q "$2" <<<"$f"; then
       printf '%s\n' "$f"
       return 0
     fi
@@ -50,30 +50,30 @@ run_log() { # run_log <path> <prefix>
 }
 
 run_log src/auth rel
-printf '%s\n' "$(cat "$TMP/rel.out")" | grep -q AUTHLINE \
+grep -q AUTHLINE <<<"$(cat "$TMP/rel.out")" \
   && ok "relative src/auth survives and git log sees it" || bad "relative path log: $(cat "$TMP/rel.out") $(cat "$TMP/rel.err")"
 [ "$RUN_RC" -eq 0 ] && ok "relative path fence exits 0" || bad "relative path fence rc=$RUN_RC"
-printf '%s\n' "$(cat "$TMP/rel.err")" | grep -q 'fatal:' \
+grep -q 'fatal:' <<<"$(cat "$TMP/rel.err")" \
   && bad "relative path produced a fatal" || ok "relative path has no fatal"
 
 run_log ../outside trav
-printf '%s\n' "$(cat "$TMP/trav.out")" | grep -q 'Path traversal' \
+grep -q 'Path traversal' <<<"$(cat "$TMP/trav.out")" \
   && ok "../outside is rejected" || bad "traversal not rejected"
 [ "$RUN_RC" -eq 0 ] && ok "traversal fence exits 0" || bad "traversal fence rc=$RUN_RC"
-printf '%s\n' "$(cat "$TMP/trav.err")" | grep -q 'fatal:' \
+grep -q 'fatal:' <<<"$(cat "$TMP/trav.err")" \
   && bad "traversal produced a fatal" || ok "traversal has no fatal"
 
 run_log "" empty
-printf '%s\n' "$(cat "$TMP/empty.err")" | grep -q 'fatal:' \
+grep -q 'fatal:' <<<"$(cat "$TMP/empty.err")" \
   && bad "empty path produced a fatal" || ok "empty path has no fatal"
-printf '%s\n' "$(cat "$TMP/empty.out")" | grep -q 'skip git log' \
+grep -q 'skip git log' <<<"$(cat "$TMP/empty.out")" \
   && ok "empty path skips git log" || bad "empty path did not skip"
 [ "$RUN_RC" -eq 0 ] && ok "empty path fence exits 0" || bad "empty path fence rc=$RUN_RC"
 
 run_log /etc/passwd outside
-printf '%s\n' "$(cat "$TMP/outside.out")" | grep -q 'git log skipped' \
+grep -q 'git log skipped' <<<"$(cat "$TMP/outside.out")" \
   && ok "outside path skips git log" || bad "outside path did not skip"
-printf '%s\n' "$(cat "$TMP/outside.out")" | grep -q AUTHLINE \
+grep -q AUTHLINE <<<"$(cat "$TMP/outside.out")" \
   && bad "outside path ran git log" || ok "outside path did not log the repo file"
 [ "$RUN_RC" -eq 0 ] && ok "outside path fence exits 0" || bad "outside path fence rc=$RUN_RC"
 
@@ -82,11 +82,11 @@ FINDF=$(nth_matching '## Step 0c: Load bug-specific context' 'skip test scan') |
 if [ -n "$FINDF" ]; then
   text=$(printf '%s\n' "$FINDF" | sed 's|<affected-path>|src/auth|g')
   fence_exec "$TMP/findrel" "$REPO" "$text"
-  printf '%s\n' "$(cat "$TMP/findrel.err")" | grep -q 'fatal:' \
+  grep -q 'fatal:' <<<"$(cat "$TMP/findrel.err")" \
     && bad "test-scan relative path fatal" || ok "test-scan relative path has no fatal"
   text=$(printf '%s\n' "$FINDF" | sed 's|<affected-path>|../outside|g')
   fence_exec "$TMP/findtrav" "$REPO" "$text"
-  printf '%s\n' "$(cat "$TMP/findtrav.out")" | grep -q 'Path traversal' \
+  grep -q 'Path traversal' <<<"$(cat "$TMP/findtrav.out")" \
     && ok "test-scan rejects ../outside" || bad "test-scan did not reject traversal"
 fi
 
@@ -114,8 +114,8 @@ env -u GIT_DIR -u GIT_WORK_TREE git -C "$CONS" init -q .
 MKT="$TMP/home-ok/.claude/plugins/marketplaces/dev-team"
 plug "$MKT"
 fence_exec "$TMP/resolved" "$CONS" "$S1" HOME="$TMP/home-ok"
-if printf '%s\n' "$(cat "$TMP/resolved.out")" | grep -q 'THEME_KEY=' \
-  && ! printf '%s\n' "$(cat "$TMP/resolved.err" "$TMP/resolved.out")" | grep -q 'theme-status.sh unresolved'; then
+if grep -q 'THEME_KEY=' <<<"$(cat "$TMP/resolved.out")" \
+  && ! grep -q 'theme-status.sh unresolved' <<<"$(cat "$TMP/resolved.err" "$TMP/resolved.out")"; then
   ok "consumer cwd with no CLAUDE_PLUGIN_ROOT resolves theme-status.sh"
 else
   bad "resolved lookup out=$(cat "$TMP/resolved.out") err=$(cat "$TMP/resolved.err")"
@@ -123,9 +123,9 @@ fi
 
 fence_exec "$TMP/missing" "$CONS" "$S1" HOME="$TMP/home-empty"
 blob=$(cat "$TMP/missing.out" "$TMP/missing.err")
-printf '%s\n' "$blob" | grep -q 'WARN: theme-status.sh unresolved — SPEC-029 reopen count unavailable' \
+grep -q 'WARN: theme-status.sh unresolved — SPEC-029 reopen count unavailable' <<<"$blob" \
   && ok "unresolved helper warns" || bad "missing warn: $blob"
-printf '%s\n' "$blob" | grep -q 'REOPEN_COUNT=0' \
+grep -q 'REOPEN_COUNT=0' <<<"$blob" \
   && bad "unresolved helper printed REOPEN_COUNT=0" || ok "unresolved helper does not assert reopen 0"
 
 echo "---"

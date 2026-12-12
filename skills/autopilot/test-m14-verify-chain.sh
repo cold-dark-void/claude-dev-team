@@ -406,7 +406,7 @@ conformance_check() {
       [ "$bac" = "$ac" ] || continue
       blob=$(jq -r ".[$i].raw_blob" "$bundles")
       first_line=$(printf '%s\n' "$blob" | awk 'NR==1')
-      if [ -z "${quote_arr[$qi]}" ] && printf '%s' "$first_line" | grep -qE "^${ac_line}: - \*\*${ac}\.\*\*"; then
+      if [ -z "${quote_arr[$qi]}" ] && grep -qE "^${ac_line}: - \*\*${ac}\.\*\*" <<<"$first_line"; then
         quote_arr[$qi]="$blob"
       else
         other_arr[$qi]="${other_arr[$qi]}
@@ -473,7 +473,7 @@ $blob"
     [ -z "${quote_arr[$ti]}" ] && { ti=$((ti + 1)); continue; }
     while IFS= read -r tok || [ -n "$tok" ]; do
       [ -z "$tok" ] && continue
-      if ! printf '%s\n' "${other_arr[$ti]}" | grep -qF -- "$tok"; then
+      if ! grep -qF -- "$tok" <<<"${other_arr[$ti]}"; then
         echo "CC-FAIL: AC $ac: token '$tok' has no bundle line"
         rc=1
       fi
@@ -513,7 +513,7 @@ cc_assert() {
   if [ "$want" = nonzero ] && [ "$rc" -eq 0 ]; then good=0; fi
   if [ "$got_count" != "$want_count" ]; then good=0; fi
   for needle in "$@"; do
-    printf '%s\n' "$out" | grep -qF -- "$needle" || good=0
+ grep -qF -- "$needle" <<<"$out" || good=0
   done
   if [ "$good" -eq 1 ]; then
     ok "6 conformance_check: $label"

@@ -3,6 +3,7 @@ package chief
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,6 +67,14 @@ func openStream(t *testing.T, srv *httptest.Server, lastEventID string) *streamR
 		raw = &lastEventID
 	}
 	resp := streamResponse(t, srv, raw)
+	// A refusal is named here, with the server's own cause: a test that reads
+	// a refused stream must not report a bare EOF (SPEC-044 CDT-808 AC7).
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("GET /v1/stream answered %d, not a stream: %s",
+			resp.StatusCode, strings.TrimSpace(string(body)))
+	}
 	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
 		t.Errorf("Content-Type = %q, want text/event-stream", ct)
 	}
@@ -141,7 +150,10 @@ func (r *streamReader) next(t *testing.T) string {
 	case f := <-r.frames:
 		return f
 	case err := <-r.ends:
-		t.Fatalf("the stream ended before the frame: %v", err)
+		// The end error and the frames that arrived first name the shape: 0
+		// frames is a pre-frame end (SPEC-044 CDT-808 AC7).
+		t.Fatalf("the stream ended before the frame: %v (%d frame(s) had arrived)",
+			err, len(r.frames))
 	case <-time.After(streamTimeout):
 		t.Fatal("no stream frame arrived")
 	}
@@ -666,6 +678,102 @@ func TestChiefShutdownClosesEveryStreamAndReleasesTheRegistry(t *testing.T) {
 		r.close()
 	}
 	awaitRegistry(t, c, 0)
+}
+
+// SPEC-044 CDT-808 AC7: a journal read that fails before the first frame is a
+// refusal, never a 200 whose first byte is an EOF.
+//
+// This is flake 3's shape. Chief shutdown ends every stream (SPEC-047 M8), so
+// a client that connects after the cancel lives on its replay, and two reads
+// sit between the SSE headers and that first frame: the replay's EventsAfter,
+// and the fan seed's EventsAfter whose failure startFanLocked swallowed and
+// left the hub cursor at 0. Either one handed the client a 200, no frame, and
+// an immediate EOF — the recorded `the stream ended before the frame: EOF` —
+// with no cause anywhere. Both reads are pre-header now, so the answer is the
+// JSON error envelope with zero stream bytes.
+func TestStreamPreFrameJournalFailureRefusesBeforeAnyStreamByte(t *testing.T) {
+	t.Run("the fan seed read fails", func(t *testing.T) {
+		eng := newEngine(t)
+		c, cancel := streamChief(t, eng, WithStreamPoll(5*time.Millisecond))
+		srv := httptest.NewServer(c.Handler())
+		t.Cleanup(srv.Close)
+		seq := appendRow(t, eng, "run-a", journal.KindRunStarted, map[string]any{"i": 0})
+
+		// The hub's tail read fails, so the fan start seeds no cursor: the hub
+		// cursor stays 0 while the journal holds row seq.
+		hub := c.streamHub()
+		hub.query = func(context.Context, int64) ([]journal.Event, error) {
+			return nil, errors.New("injected: database is locked")
+		}
+		cancel()
+
+		resp := streamResponse(t, srv, nil)
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode == http.StatusOK {
+			frames := newStreamReader(resp.Body).drain(t)
+			t.Fatalf("the unseeded hub opened a stream: status 200, %d frames, row %d unsent — "+
+				"the replay bound by the unseeded cursor writes nothing and the M8 wake closes the 200",
+				len(frames), seq)
+		}
+		assertStreamRefusal(t, resp, http.StatusServiceUnavailable, "the stream journal read failed")
+	})
+
+	t.Run("the replay read fails", func(t *testing.T) {
+		eng := newEngine(t)
+		c, cancel := streamChief(t, eng, WithStreamPoll(5*time.Millisecond))
+		srv := httptest.NewServer(c.Handler())
+		t.Cleanup(srv.Close)
+		appendRow(t, eng, "run-a", journal.KindRunStarted, map[string]any{"i": 0})
+		cancel()
+		// The journal goes unreadable with the request in flight: both pre-frame
+		// reads ride the same engine, so the refusal names the read that failed.
+		if err := eng.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		resp := streamResponse(t, srv, nil)
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode == http.StatusOK {
+			frames := newStreamReader(resp.Body).drain(t)
+			t.Fatalf("the failed replay read opened a stream: status 200, %d frames — "+
+				"headers before the first fallible read leave the client an EOF", len(frames))
+		}
+		if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+			t.Errorf("the refusal Content-Type = %q, want the JSON error envelope", ct)
+		}
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(body), "data:") {
+			t.Errorf("the refusal carried stream bytes: %s", body)
+		}
+		if resp.StatusCode == http.StatusOK || resp.StatusCode < 400 {
+			t.Errorf("the failed replay read answered %d, want a refusal", resp.StatusCode)
+		}
+	})
+}
+
+// assertStreamRefusal proves a stream refusal is the JSON error envelope with
+// no stream byte in it, and that its message names the cause.
+func assertStreamRefusal(t *testing.T, resp *http.Response, want int, cause string) {
+	t.Helper()
+	if resp.StatusCode != want {
+		t.Errorf("status = %d, want %d", resp.StatusCode, want)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("Content-Type = %q, want the JSON error envelope", ct)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), "data:") {
+		t.Errorf("the refusal carried stream bytes: %s", body)
+	}
+	if !strings.Contains(string(body), cause) {
+		t.Errorf("the refusal does not name %q: %s", cause, body)
+	}
 }
 
 // The slow-consumer ruling: a client whose 256-frame queue fills is

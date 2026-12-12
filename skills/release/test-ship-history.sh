@@ -50,7 +50,7 @@ run_check() { # run_check <expected_exit> [args...]  — usage-only OK outside r
 }
 
 expect_contains() {
-  if printf '%s\n' "$OUT" | grep -Fq -- "$1"; then
+  if grep -Fq -- "$1" <<<"$OUT"; then
     pass "output contains: $1"
   else
     fail "output missing: $1"
@@ -237,7 +237,7 @@ tag_at_head "$REPO" "v0.5.1"
 run_in_repo "$REPO" -- --since "$SHIP_START"
 expect_rc 1 "D3 double release-shaped"
 # D1 and/or D3 should fire
-if printf '%s\n' "$OUT" | grep -Eq 'D1:|D3:'; then
+if grep -Eq 'D1:|D3:' <<<"$OUT"; then
   pass "D1 or D3 on double release-shaped"
 else
   fail "expected D1 or D3 on double release-shaped: $OUT"
@@ -274,7 +274,7 @@ SHIP_START=$(head_sha "$REPO")
 git -C "$REPO" branch v9.9.9
 run_in_repo "$REPO" -- --since "$SHIP_START" --expect-tag "v9.9.9=${SHIP_START}"
 expect_rc 0 "expect-tag for a branch with no matching tag is not a D4 finding"
-if printf '%s\n' "$OUT" | grep -Fq "D4:"; then
+if grep -Fq "D4:" <<<"$OUT"; then
   fail "unexpected D4 finding for a same-named branch with no tag: $OUT"
 else
   pass "no D4 finding for a same-named branch with no tag"
@@ -322,8 +322,8 @@ rm -rf "$REPO"
 if grep -Eiq '(^|[^[:alnum:]_-])(git[[:space:]]+(commit|tag|push|rebase|reset|branch[[:space:]]+-D)|git[[:space:]]+tag[[:space:]]+-d)' \
   "$CHECK"; then
   # allow only in comments / usage strings — re-check non-comment lines
-  if grep -Ev '^[[:space:]]*#' "$CHECK" | grep -Ev 'usage|Usage|Does not|MUST NOT|no ref' \
-    | grep -Eiq 'git[[:space:]]+(commit|push|rebase|reset)\b|git[[:space:]]+tag[[:space:]]' \
+  if grep -Eiq 'git[[:space:]]+(commit|push|rebase|reset)\b|git[[:space:]]+tag[[:space:]]' \
+    <<<"$(grep -Ev '^[[:space:]]*#' "$CHECK" | grep -Ev 'usage|Usage|Does not|MUST NOT|no ref')" \
     ; then
     fail "check-ship-history.sh appears to mutate refs"
   else
@@ -365,7 +365,7 @@ expect_contains "D4:"
 expect_contains "tag snapshot"
 # same repo, no --tag-snapshot → no D4 snapshot finding at all
 run_in_repo "$REPO" -- --since "$SHIP_START"
-if printf '%s\n' "$OUT" | grep -Fq "tag snapshot"; then
+if grep -Fq "tag snapshot" <<<"$OUT"; then
   fail "unexpected tag-snapshot finding without --tag-snapshot: $OUT"
 else
   pass "no D4 snapshot finding without --tag-snapshot flag"

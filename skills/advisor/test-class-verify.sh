@@ -209,7 +209,7 @@ if want_ac; then
   # b (reserve 4) stays under its reserve so the global is the binder.
   for i in 1 2; do ADVISOR_MAX_CALLS=2 cv_probe_raw --trigger b --question "mc q$i" --run-id cv-mc >/dev/null 2>&1; done
   OUT=$(ADVISOR_MAX_CALLS=2 cv_probe_raw --trigger b --question "mc q3" --run-id cv-mc)
-  if printf '%s' "$OUT" | jq -r '.reason' | grep -qF 'global per-run cap exhausted (2)'; then
+  if grep -qF 'global per-run cap exhausted (2)' <<<"$(printf '%s' "$OUT" | jq -r '.reason')"; then
     ok "ADVISOR_MAX_CALLS still lowers only the global cap (d included)"
   else
     bad "global cap lowering" "out=$OUT"
@@ -272,7 +272,7 @@ if want_ac; then
   OUT2=$(cd "$FX" && env ADVISOR_STATE_ROOT="$ST2" STUB="$STUB" PDH="$STUB" \
     ADVISOR_ON=true TICKET_CLASS=auth-secrets CV_EVIDENCE_DIR="$EV" ADVISOR_MODEL=test-model \
     bash -c "$FENCE" 2>&1); RC2=$?
-  if [ "$RC2" -eq 0 ] && printf '%s' "$OUT2" | jq -r '.action' | grep -qF 'cap'; then
+  if [ "$RC2" -eq 0 ] && grep -qF 'cap' <<<"$(printf '%s' "$OUT2" | jq -r '.action')"; then
     ok "second probe in the same run returns action: cap (at most one probe per run)"
   else
     bad "second probe capped" "rc=$RC2 out=$OUT2"
@@ -339,7 +339,7 @@ set_ac AC4
 if want_ac; then
 
   DFENCE=$(demote_fence)
-  if printf '%s' "$DFENCE" | grep -qF 'class-verify: not-auth-relevant'; then
+  if grep -qF 'class-verify: not-auth-relevant' <<<"$DFENCE"; then
     ok "demotion fence extractable and prints the class-verify skip line"
   else
     bad "demotion fence extractable" "no class-verify skip line in the demotion fence"
@@ -423,12 +423,12 @@ set_ac AC6
 if want_ac; then
 
   SECTION=$(awk '/^#### Step 6c class-verify probe/{f=1; print; next} f&&/^### /{exit} f{print}' "$D06")
-  if printf '%s' "$SECTION" | grep -qi 'demotion-only' && printf '%s' "$SECTION" | grep -qi 'never raised'; then
+  if grep -qi 'demotion-only' <<<"$SECTION" && grep -qi 'never raised' <<<"$SECTION"; then
     ok "6c section states demotion-only and that none is never raised"
   else
     bad "demotion-only prose" "section lacks the demotion-only / never-raised statement"
   fi
-  if printf '%s' "$SECTION" | grep -qE 'TICKET_CLASS=auth-secrets|ticket_class=auth-secrets'; then
+  if grep -qE 'TICKET_CLASS=auth-secrets|ticket_class=auth-secrets' <<<"$SECTION"; then
     bad "no ticket_class rewrite" "the section assigns ticket_class"
   else
     ok "no ticket_class rewrite: the section only compares, never assigns"
@@ -493,7 +493,8 @@ if want_ac; then
   (cd "$FX" && ADVISOR_STATE_ROOT="$ST" STUB="$STUB" PDH="$STUB" \
     timeout 20 bash "$ASK" finalize --run-id cv-timeout --timeout) >/dev/null 2>&1
   HASH=$(jq -r '.question_hash' "$ST/runs/cv-timeout/d-1/spawn-request.json")
-  if jq -r '.status' "$ST/runs/cv-timeout/d-1/status.json" 2>/dev/null | grep -qF 'timeout' \
+  if grep -qF 'timeout' \
+    <<<"$(jq -r '.status' "$ST/runs/cv-timeout/d-1/status.json" 2>/dev/null)" \
     && [ ! -f "$ST/cache/$HASH.json" ]; then
     ok "finalize --timeout records status only and never caches (retry is a fresh spawn)"
   else
@@ -501,7 +502,7 @@ if want_ac; then
   fi
   (cd "$FX" && ADVISOR_STATE_ROOT="$ST" STUB="$STUB" PDH="$STUB" \
     timeout 20 bash "$ASK" finalize --run-id cv-timeout --spawn-fail) >/dev/null 2>&1
-  if jq -r '.status' "$ST/runs/cv-timeout/d-1/status.json" 2>/dev/null | grep -qF 'spawn-fail'; then
+  if grep -qF 'spawn-fail' <<<"$(jq -r '.status' "$ST/runs/cv-timeout/d-1/status.json" 2>/dev/null)"; then
     ok "finalize --spawn-fail records status (council path)"
   else
     bad "spawn-fail status" "$(cat "$ST/runs/cv-timeout/d-1/status.json" 2>/dev/null)"

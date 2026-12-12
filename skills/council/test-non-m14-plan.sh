@@ -377,13 +377,13 @@ process.exit(bad === 0 ? 0 : 1)
 JS
 }
   NOOP_JS="$(noop_js)"
-  if [ $? -eq 0 ] && printf '%s\n' "$NOOP_JS" | grep -q '^OK: composeRawArtifacts is a no-op at scope=claim'; then
+  if [ $? -eq 0 ] && grep -q '^OK: composeRawArtifacts is a no-op at scope=claim' <<<"$NOOP_JS"; then
     ok "composeRawArtifacts is a no-op at scope=claim (M14 ship-gate, AC6)"
   else
     fail_msg "composeRawArtifacts scope=claim no-op check failed"
     printf '%s\n' "$NOOP_JS" | sed 's/^/    /'
   fi
-  if printf '%s\n' "$NOOP_JS" | grep -q 'FAIL:'; then
+  if grep -q 'FAIL:' <<<"$NOOP_JS"; then
     fail_msg "composeRawArtifacts fired outside plan scope (AC6 scope exclusions)"
   else
     ok "composeRawArtifacts is a no-op at scope=diff, session (transcript-slice), from-retro (AC6)"
@@ -400,8 +400,8 @@ SPLIT_OUT="$(M14_AC_SOURCE=worktree bash "$ROOT/skills/council/m14-ac-split.sh" 
   wp-e2e-split skills/council/fixtures/m14-split/valid-spec.md 2>"$TMP/split.err")"
 SPLIT_RC=$?
 printf 'CMD exit=%s\n' "$SPLIT_RC"
-if [ "$SPLIT_RC" -eq 0 ] && printf '%s' "$SPLIT_OUT" | grep -q '"acs"'; then
-  if printf '%s' "$SPLIT_OUT" | grep -qF '[forward] '; then
+if [ "$SPLIT_RC" -eq 0 ] && grep -q '"acs"' <<<"$SPLIT_OUT"; then
+  if grep -qF '[forward] ' <<<"$SPLIT_OUT"; then
     fail_msg "m14-ac-split.sh output carries a [forward] tag (AC6)"
   else
     ok "m14-ac-split.sh acs[] carries no [forward] tag; the split path fails closed as today (AC6)"

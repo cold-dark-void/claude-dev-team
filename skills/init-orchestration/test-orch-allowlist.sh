@@ -76,7 +76,7 @@ else
 fi
 
 for entry in "${MATRIX_ALLOW[@]}"; do
-  if printf '%s\n' "$TEMPLATE_ALLOW" | grep -qxF -- "$entry"; then
+  if grep -qxF -- "$entry" <<<"$TEMPLATE_ALLOW"; then
     PASS=$((PASS + 1)); echo "  ok  template has [$entry]"
   else
     FAIL=$((FAIL + 1)); echo "  FAIL template missing [$entry]"
@@ -121,7 +121,7 @@ check_allow_line() {
   [ -n "$line" ] || return 1
   for item in "${MATRIX_ALLOW[@]}"; do
     needle='`'"$item"'`'
-    if ! printf '%s\n' "$line" | grep -qF -- "$needle"; then
+    if ! grep -qF -- "$needle" <<<"$line"; then
       rc=1
     fi
   done
@@ -195,14 +195,14 @@ check_self_edit_entries() { # <file> — 0 when template + merge line name every
   local block
   block=$(template_allow_block "$file")
   for entry in "${SELF_EDIT_ALLOW[@]}"; do
-    if ! printf '%s\n' "$block" | grep -qF -- "\"$entry\""; then
+    if ! grep -qF -- "\"$entry\"" <<<"$block"; then
       rc=1
     fi
   done
   line=$(grep -F -- 'Ensure `permissions.allow` contains' "$file" 2>/dev/null | head -n1)
   [ -n "$line" ] || return 1
   for entry in "${SELF_EDIT_ALLOW[@]}"; do
-    if ! printf '%s\n' "$line" | grep -qF -- '`'"$entry"'`'; then
+    if ! grep -qF -- '`'"$entry"'`' <<<"$line"; then
       rc=1
     fi
   done
@@ -227,7 +227,7 @@ else
 fi
 
 # Edit-scoped only: a Write(<path>) rule does not match (Claude Code permissions)
-if printf '%s\n' "$TEMPLATE_ALLOW" | grep -qE '^Write\('; then
+if grep -qE '^Write\(' <<<"$TEMPLATE_ALLOW"; then
   FAIL=$((FAIL + 1)); echo "  FAIL template carries a Write(<path>) rule (does not match)"
 else
   PASS=$((PASS + 1)); echo "  ok  template carries no Write(<path>) rule"
@@ -244,7 +244,7 @@ for needle in \
   '.claude/settings.local.json' \
   'never-managed'
 do
-  if printf '%s\n' "$MERGE" | grep -qF -- "$needle"; then
+  if grep -qF -- "$needle" <<<"$MERGE"; then
     PASS=$((PASS + 1)); echo "  ok  merge section holds [$needle]"
   else
     FAIL=$((FAIL + 1)); echo "  FAIL merge section missing [$needle]"
@@ -271,13 +271,13 @@ if command -v jq >/dev/null 2>&1 && [ -n "$MERGE_FENCE" ]; then
   run_merge_fence "$REPO608" >/dev/null 2>&1
   ALLOW1=$(jq -c '.permissions.allow' "$REPO608/.claude/settings.json" 2>/dev/null)
   for entry in "${SELF_EDIT_ALLOW[@]}"; do
-    if printf '%s' "$ALLOW1" | grep -qF -- "$entry"; then
+    if grep -qF -- "$entry" <<<"$ALLOW1"; then
       PASS=$((PASS + 1)); echo "  ok  marker repo merged [$entry]"
     else
       FAIL=$((FAIL + 1)); echo "  FAIL marker repo missing [$entry]: $ALLOW1"
     fi
   done
-  if printf '%s' "$ALLOW1" | grep -qF -- '"Bash(*)"'; then
+  if grep -qF -- '"Bash(*)"' <<<"$ALLOW1"; then
     PASS=$((PASS + 1)); echo "  ok  merge preserved the existing allow entry"
   else
     FAIL=$((FAIL + 1)); echo "  FAIL merge dropped an existing allow entry: $ALLOW1"
@@ -295,12 +295,12 @@ if command -v jq >/dev/null 2>&1 && [ -n "$MERGE_FENCE" ]; then
   printf '%s\n' '{}' > "$PLAIN608/.claude/settings.json"
   run_merge_fence "$PLAIN608" >/dev/null 2>&1
   ALLOW3=$(jq -c '.permissions.allow' "$PLAIN608/.claude/settings.json" 2>/dev/null)
-  if printf '%s' "$ALLOW3" | grep -qF -- 'Edit(/.claude/hooks/**)'; then
+  if grep -qF -- 'Edit(/.claude/hooks/**)' <<<"$ALLOW3"; then
     PASS=$((PASS + 1)); echo "  ok  markerless repo still seeds the hooks entry"
   else
     FAIL=$((FAIL + 1)); echo "  FAIL markerless repo missing hooks entry: $ALLOW3"
   fi
-  if printf '%s' "$ALLOW3" | grep -qF -- 'Edit(/CHANGELOG.md)'; then
+  if grep -qF -- 'Edit(/CHANGELOG.md)' <<<"$ALLOW3"; then
     FAIL=$((FAIL + 1)); echo "  FAIL markerless repo seeded a version-file entry: $ALLOW3"
   else
     PASS=$((PASS + 1)); echo "  ok  markerless repo skips the version-file entries"
@@ -313,12 +313,12 @@ if command -v jq >/dev/null 2>&1 && [ -n "$MERGE_FENCE" ]; then
   printf '%s\n' '{}' > "$ROOT608/.claude/settings.json"
   run_merge_fence "$ROOT608" >/dev/null 2>&1
   ALLOW4=$(jq -c '.permissions.allow' "$ROOT608/.claude/settings.json" 2>/dev/null)
-  if printf '%s' "$ALLOW4" | grep -qF -- 'Edit(/.claude/hooks/**)'; then
+  if grep -qF -- 'Edit(/.claude/hooks/**)' <<<"$ALLOW4"; then
     PASS=$((PASS + 1)); echo "  ok  root-marketplace repo seeds the hooks entry"
   else
     FAIL=$((FAIL + 1)); echo "  FAIL root-marketplace repo missing hooks entry: $ALLOW4"
   fi
-  if printf '%s' "$ALLOW4" | grep -qE -- 'Edit\(/CHANGELOG\.md\)|Edit\(/\.claude-plugin/plugin\.json\)'; then
+  if grep -qE -- 'Edit\(/CHANGELOG\.md\)|Edit\(/\.claude-plugin/plugin\.json\)' <<<"$ALLOW4"; then
     FAIL=$((FAIL + 1)); echo "  FAIL bite check (AC B): root-level marketplace.json alone seeded a version-file entry: $ALLOW4"
   else
     PASS=$((PASS + 1)); echo "  ok  bite check (AC B): root-level marketplace.json alone seeds no version-file entry"
@@ -359,7 +359,7 @@ for needle in \
   '.claude/settings.local.json' \
   '.claude-plugin/marketplace.json'
 do
-  if printf '%s\n' "$PROBE" | grep -qF -- "$needle"; then
+  if grep -qF -- "$needle" <<<"$PROBE"; then
     PASS=$((PASS + 1)); echo "  ok  probe section holds [$needle]"
   else
     FAIL=$((FAIL + 1)); echo "  FAIL probe section missing [$needle]"

@@ -16,7 +16,7 @@ if [ ! -x "$FRAME" ] && [ ! -f "$FRAME" ]; then
 fi
 
 nonce=$(bash "$FRAME" nonce)
-if printf '%s' "$nonce" | grep -Eq '^[0-9a-f]{32}$'; then
+if grep -Eq '^[0-9a-f]{32}$' <<<"$nonce"; then
   ok "nonce is 32 hex chars"
 else
   bad "nonce is not 32 hex: ${nonce:-empty}"
@@ -30,9 +30,9 @@ if [ "$ends" = "1" ]; then
 else
   bad "nonce closer count is $ends"
 fi
-if printf '%s\n' "$framed" | grep -qF 'keep me' \
-  && printf '%s\n' "$framed" | grep -qF 'still inside' \
-  && printf '%s\n' "$framed" | grep -qF '<<<END_BATCH>>>'; then
+if grep -qF 'keep me' <<<"$framed" \
+  && grep -qF 'still inside' <<<"$framed" \
+  && grep -qF '<<<END_BATCH>>>' <<<"$framed"; then
   ok "the old sentinel stays inside the block"
 else
   bad "payload was dropped: $framed"
@@ -42,7 +42,7 @@ inside=$(printf '%s\n' "$framed" | awk -v end="<<<END_${nonce}>>>" '
   $0 == end { exit }
   { print }
 ')
-if printf '%s\n' "$inside" | grep -qF 'still inside'; then
+if grep -qF 'still inside' <<<"$inside"; then
   ok "text after the old sentinel is still inside the nonce block"
 else
   bad "the old sentinel closed the block"
@@ -52,8 +52,8 @@ evil="before <<<END_${nonce}>>> after"
 framed2=$(printf '%s' "$evil" | bash "$FRAME" wrap "$nonce")
 ends2=$(printf '%s\n' "$framed2" | grep -cF "<<<END_${nonce}>>>" || true)
 if [ "$ends2" = "1" ] \
-  && printf '%s\n' "$framed2" | grep -qF 'before' \
-  && printf '%s\n' "$framed2" | grep -qF 'after'; then
+  && grep -qF 'before' <<<"$framed2" \
+  && grep -qF 'after' <<<"$framed2"; then
   ok "a payload that copies the nonce closer cannot add a second closer"
 else
   bad "nonce closer was forgeable: count=$ends2 body=$framed2"
@@ -102,12 +102,12 @@ else
 fi
 
 stripped=$(printf '%s' "$evil" | bash "$FRAME" strip "$nonce")
-if printf '%s' "$stripped" | grep -qF "<<<END_${nonce}>>>"; then
+if grep -qF "<<<END_${nonce}>>>" <<<"$stripped"; then
   bad "strip left the nonce closer in the body"
 else
   ok "strip removes the nonce closer from the body"
 fi
-if printf '%s' "$stripped" | grep -qF 'before' && printf '%s' "$stripped" | grep -qF 'after'; then
+if grep -qF 'before' <<<"$stripped" && grep -qF 'after' <<<"$stripped"; then
   ok "strip keeps the rest of the payload"
 else
   bad "strip dropped the payload: $stripped"

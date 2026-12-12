@@ -768,7 +768,7 @@ P25F="$ROOT/skills/council/phases-blind.md"
 CMDF="$ROOT/skills/council/phases-0-2.md"
 flat() { tr -s '[:space:]' ' ' < "$1"; }
 flat_has() {  # flat_has <label> <needle> <file> — prose pins are line-wrapped
-  if flat "$3" | grep -qF -- "$2"; then ok "$1"; else bad "$1 (missing: $2)"; fi
+  if grep -qF -- "$2" <<<"$(flat "$3")"; then ok "$1"; else bad "$1 (missing: $2)"; fi
 }
 want "AC13/AC16: spawn-contract.md holds exactly one copy of the contract line" "1" \
   "$(grep -c 'Spawn contract: at most <N> spawns in flight' "$SC")"

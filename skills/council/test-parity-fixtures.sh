@@ -22,7 +22,7 @@ ok() { echo "OK: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
 claim="$(jq -r .claim "$PAR/false-claim.json")"
-if printf '%s' "$claim" | grep -q 'exponential backoff' \
+if grep -q 'exponential backoff' <<<"$claim" \
   && ! grep -q 'exponential backoff' skills/retro/SKILL.md; then
   ok "false-claim premise: retro.md has no exponential backoff"
 else
@@ -30,7 +30,7 @@ else
 fi
 
 true_claim="$(jq -r .claim "$PAR/true-claim.json")"
-if printf '%s' "$true_claim" | grep -q 'tools:' \
+if grep -q 'tools:' <<<"$true_claim" \
   && grep -q 'tools: ""' agents/council-judge.md; then
   ok "true-claim premise: council-judge tools are empty"
 else
@@ -77,9 +77,9 @@ FENCE='skills/council/spawn-contract.md'
 # requires one copy of that string in the tree, in the fence file.
 SPEC_SENT=$(sed -n 's/.*`\([^`]*spawns in flight[^`]*\)`.*/\1/p' "$SPEC" | head -1)
 if [ -n "$SPEC_SENT" ] \
-  && printf '%s' "$SPEC_SENT" | grep -qF 'at most <N> spawns in flight' \
-  && printf '%s' "$SPEC_SENT" | grep -qF 'await all returns, then the next batch' \
-  && printf '%s' "$SPEC_SENT" | grep -qF 'Never exceed.'; then
+  && grep -qF 'at most <N> spawns in flight' <<<"$SPEC_SENT" \
+  && grep -qF 'await all returns, then the next batch' <<<"$SPEC_SENT" \
+  && grep -qF 'Never exceed.' <<<"$SPEC_SENT"; then
   ok "the Task-path contract line is the single canonical sentence"
 else
   bad "SPEC-013 lost the contract line the partition model derives from"

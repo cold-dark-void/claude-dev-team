@@ -257,7 +257,7 @@ mk_ready_epic() {
     TREE_BEFORE=$(git -C "$REPO" write-tree)
     seal_run "$REPO" seal "$EPIC_ID" --abort
     [ "$RC" -eq 1 ] && pass || fail "F-2 dirty bare abort rc=$RC (want 1) out=$OUT"
-    printf '%s\n' "$OUT" | grep -qi dirty && printf '%s\n' "$OUT" | grep -qi refuse \
+ grep -qi dirty <<<"$OUT" && grep -qi refuse <<<"$OUT" \
       && pass || fail "F-2 stderr missing dirty+refuse (out=$OUT)"
     [ "$(git -C "$REPO" status --porcelain)" = "$STATUS_BEFORE" ] \
       && pass || fail "F-2 porcelain changed across refused abort"
@@ -274,7 +274,7 @@ mk_ready_epic() {
     printf 'line1\nmore\n' >>"$REPO/README.md"
     seal_run "$REPO" seal "$EPIC_ID" --abort
     [ "$RC" -eq 1 ] && pass || fail "F-3 unstaged-edit bare abort rc=$RC (want 1) out=$OUT"
-    printf '%s\n' "$OUT" | grep -qi dirty && printf '%s\n' "$OUT" | grep -qi refuse \
+ grep -qi dirty <<<"$OUT" && grep -qi refuse <<<"$OUT" \
       && pass || fail "F-3 stderr missing dirty+refuse (out=$OUT)"
     rm -rf "$REPO"
   fi
@@ -287,11 +287,11 @@ mk_ready_epic() {
     printf 'wip\n' >"$REPO/user-notes.txt"
     seal_run "$REPO" seal "$EPIC_ID" --abort --force
     [ "$RC" -eq 0 ] && pass || fail "F-4 abort --force rc=$RC out=$OUT"
-    git -C "$REPO" stash list | grep -q "epic-seal-${EPIC_ID}-" \
+    grep -q "epic-seal-${EPIC_ID}-" <<<"$(git -C "$REPO" stash list)" \
       && pass || fail "F-4 named stash missing (stash list: $(git -C "$REPO" stash list))"
     STASH_REF=$(git -C "$REPO" stash list | grep "epic-seal-${EPIC_ID}-" | head -1 | cut -d: -f1)
     if [ -n "$STASH_REF" ]; then
-      git -C "$REPO" stash show -p "$STASH_REF" | grep -q 'force-edit' \
+      grep -q 'force-edit' <<<"$(git -C "$REPO" stash show -p "$STASH_REF")" \
         && pass || fail "F-4 stash does not hold the tracked edit"
     else
       fail "F-4 no stash ref to inspect"
@@ -315,9 +315,9 @@ mk_ready_epic() {
     STASH_AFTER=$(git -C "$REPO" stash list | wc -l | tr -d ' ')
     [ "$STASH_AFTER" -eq "$STASH_BEFORE" ] \
       && pass || fail "F-4b created a stash with nothing tracked to save (before=$STASH_BEFORE after=$STASH_AFTER)"
-    printf '%s' "$ERR" | grep -qi 'no tracked edits to stash' \
+    grep -qi 'no tracked edits to stash' <<<"$ERR" \
       && pass || fail "F-4b stderr falsely claims a stash (err=$ERR)"
-    printf '%s' "$ERR" | grep -q 'stash@{0}' \
+    grep -q 'stash@{0}' <<<"$ERR" \
       && fail "F-4b stderr names stash@{0} (can belong to another session)" || pass
     [ -f "$REPO/user-notes.txt" ] && pass || fail "F-4b untracked file wiped by force"
     rm -rf "$REPO"
@@ -344,9 +344,9 @@ mk_ready_epic() {
     seal_run "$REPO" seal "$EPIC_ID"
     [ "$RC" -eq 0 ] || fail "G-1 setup: handoff seal rc=$RC out=$OUT"
     ON_FAILURE=$(printf '%s\n' "$OUT" | jq -r '.on_failure // empty')
-    printf '%s' "$ON_FAILURE" | grep -q -- '--force' \
+    grep -q -- '--force' <<<"$ON_FAILURE" \
       && fail "G-1 on_failure still names --force ($ON_FAILURE)" || pass
-    printf '%s' "$ON_FAILURE" | grep -q -- '--abort' \
+    grep -q -- '--abort' <<<"$ON_FAILURE" \
       && pass || fail "G-1 on_failure missing bare --abort ($ON_FAILURE)"
     rm -rf "$REPO"
   fi
@@ -356,10 +356,10 @@ mk_ready_epic() {
   # both do — see the two greps below).
   if grep -q -- '--abort --force' "$SKILL_MD"; then
     B7_BLOCK=$(awk '/^\*\*B\.7/,/^\*\*(B\.8|C\.)/' "$SKILL_MD")
-    printf '%s' "$B7_BLOCK" | grep -q -- 'seal --abort --force' \
+    grep -q -- 'seal --abort --force' <<<"$B7_BLOCK" \
       && fail "G-2 B.7 recovery step still names --abort --force as routine" || pass
     ROW=$(grep -n '^| Seal failure' "$SKILL_MD" || true)
-    printf '%s' "$ROW" | grep -q -- '--abort --force' \
+    grep -q -- '--abort --force' <<<"$ROW" \
       && fail "G-2 'Seal failure' edge-case row still names --abort --force as routine" || pass
   else
     fail "G-2 negative control absent: SKILL.md no longer contains '--abort --force' at all — grep below is meaningless"
@@ -371,12 +371,12 @@ mk_ready_epic() {
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     CTX=$(sed -n "$((n > 2 ? n - 2 : 1)),$((n + 2))p" "$SKILL_MD")
-    printf '%s' "$CTX" | grep -qi 'stash then reset' || BAD=$((BAD + 1))
+ grep -qi 'stash then reset' <<<"$CTX" || BAD=$((BAD + 1))
   done < <(grep -n -- '--force' "$SKILL_MD" | cut -d: -f1)
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     CTX=$(sed -n "$((n > 2 ? n - 2 : 1)),$((n + 2))p" "$LIB")
-    printf '%s' "$CTX" | grep -qi 'stash then reset' || BAD=$((BAD + 1))
+ grep -qi 'stash then reset' <<<"$CTX" || BAD=$((BAD + 1))
   done < <(grep -n -- '--force' "$LIB" | cut -d: -f1)
   [ "$BAD" -eq 0 ] && pass || fail "G-3 $BAD --force mention(s) not paired with 'stash then reset'"
 }
@@ -399,7 +399,7 @@ mk_ready_epic() {
     printf 'notes\n' >"$REPO/user-notes.txt"
     seal_run "$REPO" seal "$EPIC_ID"
     [ "$RC" -eq 1 ] && pass || fail "N-1 dirty non-default branch: rc=$RC (want 1) out=$OUT"
-    printf '%s\n' "$OUT" | grep -qi dirty && printf '%s\n' "$OUT" | grep -qi refuse \
+ grep -qi dirty <<<"$OUT" && grep -qi refuse <<<"$OUT" \
       && pass || fail "N-1 stderr missing dirty+refuse (out=$OUT)"
     [ "$(git -C "$REPO" symbolic-ref --short HEAD 2>/dev/null)" = "other" ] \
       && pass || fail "N-1 HEAD branch moved off 'other' before the dirty gate (got $(git -C "$REPO" symbolic-ref --short HEAD 2>/dev/null))"
@@ -420,8 +420,8 @@ mk_ready_epic() {
     OTHER_SHA=$(git -C "$REPO" rev-parse HEAD)
     seal_run "$REPO" seal "$EPIC_ID"
     [ "$RC" -eq 1 ] && pass || fail "N-2 clean non-default branch: rc=$RC (want 1) out=$OUT"
-    printf '%s\n' "$OUT" | grep -q 'HEAD is other, not master' \
-      && printf '%s\n' "$OUT" | grep -q 'check out master' \
+    grep -q 'HEAD is other, not master' <<<"$OUT" \
+      && grep -q 'check out master' <<<"$OUT" \
       && pass || fail "N-2 stderr must say 'HEAD is other, not master' and 'check out master' (out=$OUT)"
     [ "$(git -C "$REPO" symbolic-ref --short HEAD 2>/dev/null)" = "other" ] \
       && pass || fail "N-2 HEAD branch moved off 'other' (got $(git -C "$REPO" symbolic-ref --short HEAD 2>/dev/null))"
@@ -439,7 +439,7 @@ mk_ready_epic() {
     git -C "$REPO" checkout -q --detach
     seal_run "$REPO" seal "$EPIC_ID"
     [ "$RC" -eq 1 ] && pass || fail "N-2b detached HEAD: rc=$RC (want 1) out=$OUT"
-    printf '%s\n' "$OUT" | grep -q 'HEAD is detached, not master' \
+    grep -q 'HEAD is detached, not master' <<<"$OUT" \
       && pass || fail "N-2b stderr must say 'HEAD is detached, not master' (out=$OUT)"
     [ -z "$(git -C "$REPO" symbolic-ref -q HEAD 2>/dev/null)" ] && pass || fail "N-2b HEAD was re-attached"
     [ "$(git -C "$REPO" rev-parse HEAD)" = "$MASTER_SHA0" ] && pass || fail "N-2b HEAD sha moved"
@@ -459,7 +459,7 @@ mk_ready_epic() {
       && pass || fail "N-3 handoff JSON must name default_branch trunk (out=$OUT)"
     [ "$(git -C "$REPO" symbolic-ref --short HEAD 2>/dev/null)" = "trunk" ] \
       && pass || fail "N-3 HEAD must be trunk"
-    git -C "$REPO" diff --cached --name-only | grep -q '^payload.txt$' \
+    grep -q '^payload.txt$' <<<"$(git -C "$REPO" diff --cached --name-only)" \
       && pass || fail "N-3 payload.txt not staged on trunk"
     rm -rf "$REPO"
   fi
@@ -473,7 +473,7 @@ mk_ready_epic() {
     git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/elsewhere
     seal_run "$REPO" seal "$EPIC_ID"
     [ "$RC" -eq 1 ] && pass || fail "N-4 no local default branch: rc=$RC (want 1) out=$OUT"
-    printf '%s\n' "$OUT" | grep -q 'elsewhere' && pass || fail "N-4 stderr must name the branch (out=$OUT)"
+ grep -q 'elsewhere' <<<"$OUT" && pass || fail "N-4 stderr must name the branch (out=$OUT)"
     [ "$(git -C "$REPO" rev-parse HEAD)" = "$MASTER_SHA0" ] && pass || fail "N-4 HEAD moved"
     git -C "$REPO" diff --cached --quiet && pass || fail "N-4 squash staged on a wrong branch"
     rm -rf "$REPO"
@@ -490,7 +490,7 @@ mk_ready_epic() {
 
   # N-6: static — seal has no `git ... checkout` (it refuses instead), and the
   # squash-stage dirty gate is called once (negative control: planted pre-fix text).
-  _n6_checkout() { grep -v '^[[:space:]]*#' "$1" | grep -q 'git -C "\$main" checkout'; }
+  _n6_checkout() { grep -q 'git -C "\$main" checkout' <<<"$(grep -v '^[[:space:]]*#' "$1")"; }
   N6_PLANT=$(mktemp "${TMPDIR:-/tmp}/seal-n6.XXXXXX")
   printf '%s\n' '    if ! git -C "$main" checkout -q "$default" 2>/dev/null; then' >"$N6_PLANT"
   if _n6_checkout "$N6_PLANT"; then pass; else fail "N-6 negative control: planted checkout not detected"; fi
@@ -644,7 +644,7 @@ mk_ready_epic() {
   [ "$RC" -eq 0 ] || fail "S-5 auto-state init rc=$RC out=$OUT"
   s5_run S5-NULL
   [ "$RC" -eq 64 ] && pass || fail "S-5 resume auto over null release_bump rc=$RC (want 64) out=$OUT"
-  printf '%s\n' "$OUT" | grep -q 'release_bump: auto' \
+  grep -q 'release_bump: auto' <<<"$OUT" \
     && pass || fail "S-5 auto refusal must not recommend --release auto (out=$OUT)"
   s5_run S5-AUTO
   [ "$RC" -eq 0 ] && pass || fail "S-5 resume over stored auto rc=$RC out=$OUT"

@@ -11,12 +11,12 @@ bad() { fail=$((fail + 1)); echo "FAIL: $*"; }
 
 # Planted negative: the predicate still sees the old strings.
 neg='feat/<ISSUE-ID>-<slug>'
-if printf '%s\n' "$neg" | grep -qF 'feat/<ISSUE-ID>-<slug>'; then
+if grep -qF 'feat/<ISSUE-ID>-<slug>' <<<"$neg"; then
   ok "control: old feat/<ID>-<slug> form is detectable"
 else
   bad "control: branch-form detector is dead"
 fi
-if printf '%s\n' 'Claude commits automatically' | grep -qF 'commits automatically'; then
+if grep -qF 'commits automatically' <<<"$(printf '%s\n' 'Claude commits automatically')"; then
   ok "control: auto-commit claim is detectable"
 else
   bad "control: auto-commit detector is dead"
@@ -107,7 +107,7 @@ fi
 
 agents="$ROOT/AGENTS.md"
 row=$(awk -F'|' '$2 ~ /^[[:space:]]*`finder`[[:space:]]*$/ { print; exit }' "$agents")
-if printf '%s\n' "$row" | grep -qF '/kickoff'; then
+if grep -qF '/kickoff' <<<"$row"; then
   ok "AGENTS.md finder row names /kickoff"
 else
   bad "AGENTS.md finder row omits /kickoff ($row)"

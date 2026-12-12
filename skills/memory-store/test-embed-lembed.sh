@@ -125,7 +125,7 @@ EOF_ALL
 case "$all" in
   *"vec_to_json(lembed("*)
     [ -n "${SHIM_STDERR_OK:-}" ] && echo "warning: noise on stderr from the extension" >&2
-    if printf '%s\n' "$all" | grep -q 'char(9)'; then
+    if grep -q 'char(9)' <<<"$all"; then
       # migrate-md batch SELECT: "<id><TAB>vec_to_json(...)" lines. The shim
       # cannot execute SQL, so tests name the fixture's row ids in
       # SHIM_VEC_IDS (comma-separated; default '1').
@@ -206,8 +206,8 @@ check "embed-one lembed failure: still exits 0 (rc=$RUN_RC)" [ "$RUN_RC" -eq 0 ]
 check "embed-one lembed failure: one line is added to .errors.log" [ "$(errors_lines "$P1")" = 1 ]
 ERRLINE="$(tail -1 "$P1/.claude/memory/.errors.log" 2>/dev/null || true)"
 check "embed-one lembed failure: the line is '<UTC ts> embed embed-one memory 1: ...' (got: $ERRLINE)" \
-  bash -c 'printf "%s\n" "$1" | grep -qE "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z embed embed-one memory 1: "' _ "$ERRLINE"
-check "embed-one lembed failure: the line carries the sqlite error text" bash -c 'printf "%s\n" "$1" | grep -qF "no such table: vec_memories_384"' _ "$ERRLINE"
+  bash -c 'grep -qE "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z embed embed-one memory 1: " <<<"$1"' _ "$ERRLINE"
+check "embed-one lembed failure: the line carries the sqlite error text" bash -c 'grep -qF "no such table: vec_memories_384" <<<"$1"' _ "$ERRLINE"
 
 # model file missing: no sqlite call, one error line naming the file
 P2="$WORK/p2"
@@ -412,7 +412,7 @@ check "embed_error_count: an empty memdir argument → 0" bash -c '[ "$1" = 0 ]'
 printf '%s\n' '2026-01-01T00:00:00Z other site not an embed line' >> "$C1/.errors.log"
 check "embed_error_count: 2 embed lines + 1 foreign line → 2" bash -c '[ "$1" = 2 ]' _ "$(helper embed_error_count "$C1")"
 check "embed_error_last: the timestamp of the last embed line" \
-  bash -c 'printf "%s\n" "$1" | grep -qE "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$" && [ "$1" = "$(awk "\$2 == \"embed\" { t = \$1 } END { print t }" "$2")" ]' _ "$(helper embed_error_last "$C1")" "$C1/.errors.log"
+  bash -c 'grep -qE "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$" <<<"$1" && [ "$1" = "$(awk "\$2 == \"embed\" { t = \$1 } END { print t }" "$2")" ]' _ "$(helper embed_error_last "$C1")" "$C1/.errors.log"
 
 # a project directory whose name holds a single quote: the registration SQL-escapes the model path
 PQ="$WORK/p'q"

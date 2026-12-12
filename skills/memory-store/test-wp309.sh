@@ -92,12 +92,12 @@ check "MEMORY_COMPRESS=0 forces COMPRESS off" grep -qx 'COMPRESS=false' "$WORK/c
 
 # ---- rewrite calls the shipped embed-one ----
 REW=$(fence_nth "$ROOT/skills/validate-memory/host-pipeline.md" "### On REWRITE" 1)
-check "rewrite fence calls embed-one.sh" bash -c 'printf "%s\n" "$1" | grep -q "skills/memory-store/embed-one.sh"' _ "$REW"
+check "rewrite fence calls embed-one.sh" bash -c 'grep -q "skills/memory-store/embed-one.sh" <<<"$1"' _ "$REW"
 sqlite3 "$DB" "UPDATE config SET value='lembed' WHERE key='embedding_mode';"
 run_fence "$REW" "$WORK/rew" CLAUDE_PLUGIN_ROOT="$ROOT" PDH="$ROOT" MEM_ID=1 MEM_AGENT=pm SCORE=50 REWRITE_CONTENT='rewritten fact'
 check "rewrite exits 0 (rc=$RUN_RC)" test "$RUN_RC" -eq 0
 BODY=$(sqlite3 "$DB" "SELECT content FROM memories WHERE id=1;")
-check "rewrite stores the new content" bash -c 'printf "%s" "$1" | grep -q "rewritten fact"' _ "$BODY"
+check "rewrite stores the new content" bash -c 'grep -q "rewritten fact" <<<"$1"' _ "$BODY"
 META=$(sqlite3 "$DB" "SELECT COUNT(*) FROM embedding_meta WHERE memory_id=1;")
 if [ "$META" != "0" ]; then
   check "rewrite left an embedding_meta row" test "$META" -ge 1

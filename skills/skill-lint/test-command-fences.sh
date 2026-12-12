@@ -132,7 +132,7 @@ text=$(fence_nth "$SKD/setup/SKILL.md" "### Step 0: Doctor hard-gate" 1)
 text=$(subst_args "$text" '--refresh --skip-doctor *') || text=""
 if [ -n "$text" ]; then
   run_fence "$text" "$ROOT"
-  if [ "$RC" -eq 0 ] && printf '%s' "$ERR" | grep -q 'WARNING: doctor gate skipped'; then
+  if [ "$RC" -eq 0 ] && grep -q 'WARNING: doctor gate skipped' <<<"$ERR"; then
     pass_line "setup team: --skip-doctor in the user's text skips the gate"
   else
     fail_line "setup team: rc=$RC err=[$(printf '%s' "$ERR" | head -c 200)]"
@@ -211,7 +211,7 @@ retro_grok() { # retro_grok <fence-text> — sets RC, ERR
 if command -v python3 >/dev/null 2>&1; then
   RETRO2=$(fence_nth "$SKD/retro/SKILL.md" "Step 2a" 1)
   if retro_grok "$RETRO2"; then
-    if [ "$RC" -eq 1 ] && printf '%s' "$ERR" | grep -q 'error: no Grok sessions found'; then
+    if [ "$RC" -eq 1 ] && grep -q 'error: no Grok sessions found' <<<"$ERR"; then
       pass_line "retro --all --host grok with no Grok session prints its error"
     else
       fail_line "retro grok no-sessions: rc=$RC err=[$(printf '%s' "$ERR" | head -c 300)]"
@@ -225,7 +225,7 @@ if command -v python3 >/dev/null 2>&1; then
     printf '%s\n' "$OLD2" > "$WORK/discover-old.sh"
     chmod +x "$WORK/discover-old.sh"
     MODE=all HOST=grok HOST_EXPLICIT=1 bash "$WORK/discover-old.sh" >"$WORK/old.out" 2>"$WORK/old.err" || true
-    if printf '%s' "$(cat "$WORK/old.err")" | grep -q 'error: no Grok sessions found'; then
+    if grep -q 'error: no Grok sessions found' <<<"$(cat "$WORK/old.err")"; then
       fail_line "control: the old '|| echo 0' text still prints the Grok error (the test does not bite)"
     else
       pass_line "control: the old '|| echo 0' text skips the Grok error"
@@ -244,7 +244,7 @@ git -C "$DASH_REPO" init -q .
 : > "$DASH_REPO/.claude/memory/pm/directives.md"
 DASH=$(fence_nth "$SKD/adjust-agent/SKILL.md" "## Step 4: Dashboard mode" 1)
 run_fence "$DASH" "$DASH_REPO"
-if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -Eq '^pm +0 +Tier default +inherited$' && printf '%s\n' "$OUT" | grep -Eq '^tech-lead +0 +Tier default +inherited$'; then
+if [ "$RC" -eq 0 ] && grep -Eq '^pm +0 +Tier default +inherited$' <<<"$OUT" && grep -Eq '^tech-lead +0 +Tier default +inherited$' <<<"$OUT"; then
   pass_line "adjust-agent dashboard: an empty file and a missing file each give one 0"
 else
   fail_line "adjust-agent dashboard: rc=$RC out=[$OUT] err=[$(printf '%s' "$ERR" | head -c 200)]"
@@ -252,7 +252,7 @@ fi
 OLD_DASH=$(swap "$DASH" "|| true); COUNT=\${COUNT:-0}" '|| echo 0)') || OLD_DASH=""
 if [ -n "$OLD_DASH" ]; then
   run_fence "$OLD_DASH" "$DASH_REPO"
-  if printf '%s\n' "$OUT" | grep -Eq '^pm +0 +Tier default +inherited$'; then
+  if grep -Eq '^pm +0 +Tier default +inherited$' <<<"$OUT"; then
     fail_line "control: the old '|| echo 0' dashboard still prints one clean pm row (the test does not bite)"
   else
     pass_line "control: the old '|| echo 0' dashboard breaks the pm row"

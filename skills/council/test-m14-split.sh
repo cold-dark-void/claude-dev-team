@@ -229,7 +229,7 @@ fi
 # 9. Usage documents exit 8
 # ==============================================================================
 USAGE_OUT="$(bash "$ENGINE" 2>&1 1>/dev/null || true)"
-if printf '%s' "$USAGE_OUT" | grep -q '8 M14 per-AC split'; then
+if grep -q '8 M14 per-AC split' <<<"$USAGE_OUT"; then
   ok "9 usage documents exit 8"
 else
   fail_msg "9 usage documents exit 8 (got: $USAGE_OUT)"

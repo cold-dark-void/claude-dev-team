@@ -1603,6 +1603,140 @@ the agent writes frames, never builds them.
     stays out of this scope. (Live evidence, no single proving test file —
     the unit-provable halves ride AC1–AC3.)
 
+### CDT-808
+
+  CDT-808 scopes three flakes. The operator widened the ticket mid-run
+  (2026-12-12) from one to the three flaky failures that bit the
+  v2.9.19–v2.9.22 ship window; each is fixed at its root cause, never by
+  raising a timeout.
+
+  **Flake 1** — CI run 48731109422, attempt 1 (2026-12-11T06:49:45Z, the
+  v2.9.19 release commit `c68e51fc`, the G-02
+  `golang:1.27-bookworm@sha256:4fa7c968…` job):
+
+  > --- FAIL: TestSuperviseChildLedgerHaltAnsweredByTheEpicAtOneStampNeverParksTheRun (15.04s)
+  >     agent_test.go:3269: timed out waiting for 2 heartbeats past the mark
+
+  Attempt 2 on the same SHA passed with no code change, and the test did
+  not fail in the 15 smoke runs before this one.
+
+  The failure line is not a park-verdict assertion. It is
+  `assertNeverParks`'s liveness clock — `ticksPast(t, 2)` — timing out: the
+  run reached `running`, but the supervision loop's heartbeat rows stopped
+  advancing, so the never-parks verdict the test exists to check was never
+  evaluated. The race is in the proof's clock, not the park mechanic. The
+  never-parks window rides the heartbeat leg of the shared serial
+  supervision loop — a beat every `clamp(limit/2, 250ms, 30s)` = 500 ms at
+  the fixture's 1 s `DEVTEAM_STALL_LIMIT`, against a watchdog that halts
+  (by design) when quiet passes the limit: one missed beat of margin. The
+  loop's own 100 ms poll leg (the `run_progress` commit per tick at
+  `synchronous=FULL`, plus the park leg's reads) shares that loop, and the
+  CI job runs every control-plane package concurrently in one container on
+  a loaded runner — the same load shape that made the live container tests
+  flake (CDT-810) and that CDT-656 already fixed once for
+  `TestSuperviseSteerThenOperatorStop` by refusing to race the 1 s limit.
+  One delayed beat under that load can trip the watchdog or exit the loop,
+  the heartbeats stop, and `assertNeverParks` waits out `waitsFor`'s
+  15 s deadline. Which exit path fired is not recorded: the CI job runs
+  `go test ./...` without `-v`, so the loop's cause is not in the log —
+  the fix's failure output must name it next time.
+
+  The stderr line beside the failure is unrelated:
+  `agent: tripwire release for sess-721-hook-fails: exit status 1` is the
+  expected output of `TestTripwireReleaseFailureLeavesTheHaltUnchanged` —
+  a deliberately failing fake hook whose release path fails open and
+  prints to stderr (agent.go `bashTripwire.Release`) — interleaved into
+  the job log by `go test`.
+
+  Flake 1 is fixed and shipped on this branch (`956697ad`); AC1 and AC3
+  stand as recorded.
+
+- **AC1.** The never-parks proof is load-independent. The CDT-751 AC1,
+  AC3, and AC7 proofs — the `assertNeverParks` users — re-clock their
+  park window against the poll tick cadence, the 100 ms tick the park leg
+  reads on and the thing the proof actually tests, instead of the
+  heartbeat leg; the window stays at least as long as the two-heartbeat
+  window it replaces (at least ten poll ticks), and the assertion set
+  keeps its meaning: the run reads `running` across the window, journals
+  no halt, resume, or completion row, and writes to no ledger. The
+  family's fixture stall limit is widened so the watchdog cannot fire
+  inside the window under CI load (the CDT-656 precedent: a loaded runner
+  must not race the 1 s limit), and `waitsFor`'s 15 s deadline is not
+  raised as the fix. The supervision loop's production code,
+  `terminalHaltCard`, and the CDT-719 and CDT-751 guards are untouched.
+  A wait that times out reports the run's state and its halt, resume, and
+  completion row counts, so a future failure names its cause. Proofs: the
+  agent-suite never-parks tests
+  (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC2.** [process] Every flake is dead at CI scale. (a) The three
+  never-parks tests — `TestSuperviseHaltAndOverrideAtOneStampNeverParksTheRun`,
+  `TestSuperviseChildLedgerHaltAnsweredByTheEpicAtOneStampNeverParksTheRun`,
+  and `TestSupervisePreBoundaryHaltWithAnOverrideKeepsTheRunRunning` — run
+  with `-count=50 -race` inside the G-02 image
+  (`golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea`,
+  the CDT-627 approved digest the CI job itself pins) and record zero
+  failures, and `bash control-plane/test.sh -race` passes once in the
+  same image — `-race` is required; the pre-expansion AC2 evidence ran
+  without it and must be re-proven. (b) Flake 3's proof rides the same
+  standard: the chief stream test named in AC7 runs `-count=50 -race` in
+  the same image with zero failures. (c)
+  `skills/review-and-commit/test-scope.sh` runs 50 times in a loop WHILE
+  `bash control-plane/test.sh` runs concurrently, and both record zero
+  failures — the CDT-810 load shape the flakes bit in. (Execution
+  evidence, recorded in the fix notes — no single proving test file.)
+- **AC3.** The stderr line is named unrelated. The fix notes state that
+  `agent: tripwire release for sess-721-hook-fails: exit status 1` is the
+  expected output of `TestTripwireReleaseFailureLeavesTheHaltUnchanged`'s
+  deliberately failing fake hook, interleaved into the job log by
+  `go test`, and not a cause of this failure.
+- **AC4.** [process] Ship as a patch. The fixes land through `/release`
+  as a patch release (v2.9.25 from v2.9.24 — CDT-810 landed on master as
+  v2.9.24 while this ticket ran): a test-only robustness fix,
+  no Surface, no `control-plane/VERSION` bump (the CDT-656 precedent) —
+  `control-plane` carries no `package.json` (checked at scope time), so
+  the version triple this release bumps is `CHANGELOG.md`,
+  `.claude-plugin/plugin.json`, and the root `package.json` (all at
+  2.9.24 on master; the DSH manifest rides the same release). The release
+  commit's `git show --stat` carries no `*.db` file, no `.claude/runs/`
+  entry, and no `.png` — process files never sneak into a delivery
+  commit — and CI on the release commit is green before the ship closes.
+  No render review rides this ticket.
+
+- **AC5.** Flake 2's root cause dies at the mechanism. Every
+  early-exit `grep -q` in `skills/review-and-commit/test-scope.sh` that
+  reads a producer through a pipe — the `printf … | grep -q` assertions
+  and the `git … | grep -q` pipelines of the same shape — reads a
+  captured variable instead (`grep -q … <<<"$out"` or its equivalent),
+  so no producer can die of SIGPIPE under `set -o pipefail` and turn a
+  matched assertion into a failure. No timeout is raised and no
+  `set -o pipefail` is dropped: the failure mode is removed, not
+  silenced. Proofs: the suite re-runs green, and its
+  `grep … <<<"$var"` shape is audited by the sweep's own check
+  (AC6).  
+  Verify: bash skills/review-and-commit/test-scope.sh
+- **AC6.** The sweep: every `printf … | grep -q` instance in every
+  `skills/*/test-*.sh` suite dies the same death. All 361 instances
+  across the 59 suites the glob matches are re-written to the
+  capture-then-grep shape of AC5 — the sweep lists every touched file in
+  the fix notes — and each touched suite passes. No timeout is raised
+  anywhere. (The sweep's proof is the union of the touched suites: the
+  all-tests lane runs them all, and no single test file proves the
+  union.) Proofs: the swept suites pass, listed per file in the fix
+  notes.
+- **AC7.** Flake 3 is root-caused first, then fixed. The EOF failure of
+  `TestChiefShutdownClosesEveryStreamAndReleasesTheRegistry`
+  (`control-plane/chief/stream_test.go:665`) is reproduced or
+  instrumented to name its trigger — the code-order hypothesis is the
+  `replayStream` read-error return (headers land, zero frames, immediate
+  EOF), but the recorded evidence is gone, so the fix run proves which
+  path fired before touching anything. The fix targets that root cause —
+  the server's pre-frame error path or the test's one-shot read against
+  it, whichever the evidence names — and never a raised timeout. A
+  stream that ends before its frame under the fix reports the end error
+  and the server-side cause in the failure output. Proofs: the chief
+  stream suite at `-count=50 -race` (AC2(b)) records zero failures.
+
 ## Notes
 
 CDT-721-C4 (chief admission) closes premise P4 (§ Overview): `queue.Queue.Grant`
@@ -1939,6 +2073,11 @@ gap, not a guarantee.
 
 | Date | Change |
 |------|--------|
+| 2026-12-12 | CDT-808 AC6 gap closed: the sweep's detection pattern was the scope, and it was too narrow. The shipped sweep matched `printf .* \| *grep -q` — a literal `-q` directly after `grep`, with a `printf` producer. The defect is the consumer's early exit, which no flag spelling changes, so the same EPIPE flake lived on in `-Fq`, `-Fxq`, `-Eq`, `-Eiq`, `-F -q`, `-E -q`, and `--quiet`, and behind every non-`printf` producer (`git`, `jq`, `sed`, `awk`, `ls`, `env`, `cut`, `echo`, `find`, `tr`, `head`, and the suites' own helpers `flat`, `section`, `md_section`, `audit_section`, `notices`, `grep`). The Tech Lead flagged the first class at `skills/release/test-bump-class.sh:814`/`:826` (`! printf '%s\n' "$OUT" \| grep -Fq …` — `$OUT` is grepped by `-Fq`, so the matched assertion flipped under load). The re-scan uses a quote- and `$( )`-depth-aware scanner: a `\|` inside a quoted string, inside `$( … )`, a `||`, or a `2>&1` is not a pipeline boundary. It enumerated **103 instances across 31 `skills/*/test-*.sh` files** — 85 by the mechanical capture-then-grep rewrite and 18 by hand — and reports **0** sites afterwards, with the pre-fix files as the positive control that the detector fires. Hand classes: a producer after a `\|\|` boundary (`release/test-bump-class.sh:814`, `:826`, `autopilot/test-contract-prose.sh:332`); a producer carrying a redirection, kept whole inside the substitution (`advisor/test-class-verify.sh:496`, `:504`, `council/test-verify-prompts.sh:283`, `council/test-verify-span-coverage.sh:457`, `init-orchestration/test-hook-templates-exec.sh:716`); a quoted literal containing angle brackets (`autopilot/test-end-state-safety.sh:871`); multi-line pipelines (`council/test-workflow-static.sh:881`, `release/test-ship-history.sh:324` — a three-stage producer nested in `$( )`, where the substitution reader drains it, so the early exit cannot kill it — and `validate-memory/test-reconcile.sh:152`, a multi-line python producer captured into `PG_PROBE`); a `bash -c` inner shell, cured for uniformity (`council/test-tier-engine.sh:304`); an awk-program and a function-body producer (`council/test-tier-grade.sh:525`, `epic/test-seal-safety.sh:493`); a command-substitution context (`intercom/test-poller.sh:1214`); and the one inverted consumer — `init-orchestration/test-disclose-force.sh:156` `grep -qv` reads "no line matched" from zero piped lines, where a here-string always feeds one empty line that satisfies `-v`, so the capture carries an explicit `[ -n "$HDR_EXIT1" ]` guard. Static proof: 0 residual sites across all 105 `skills/*/test-*.sh` files, `bash -n` clean on all 31 touched files, every touched file keeps its final newline (`council/test-waves.sh` gained the missing EOF newline), and the q-flag `grep` count per file is unchanged — no assertion added, dropped, or duplicated. Suites, strictly serial: all 31 touched `skills/*/test-*.sh` files — 30 pass, 1 skips at rc=77 (`init-orchestration/test-hook-templates-exec.sh`, `SKIP: … missing command: shellcheck`, the environment skip recorded at ship time); the 8 touched dirs that own a `skills/<dir>/test.sh` runner pass it serially — advisor, autopilot, control-plane, council, epic, intercom, release, release-train. The per-file loop closes suite stdin (`< /dev/null`): a suite's `git` call otherwise eats the loop's file list, so the first pass stopped after 21 files and every skipped file was re-run alone and passed.Version files untouched. |
+| 2026-12-12 | CDT-808 AC5–AC7 shipped: flakes 2 and 3 die at their mechanism. **AC5** — flake 2's mechanism is reproduced on this branch: under `set -o pipefail`, `printf "%s\n" "my file.txt" $tail200000 \| grep -Fxq "my file.txt"` exits **141** with the pattern present (the consumer exits at its first match, the producer's tail write dies of EPIPE, and the pipeline status makes a matched assertion read as missing); the cure `out=$(printf …); grep -Fxq … <<<"$out"` exits **0**. Applied to every early-exit pipe in `skills/review-and-commit/test-scope.sh`, the confirmed line 63 (`spaced path missing`) and line 37 (`git diff --cached --name-only \| grep -qx unstaged.txt`, same early exit, an external producer captured with `out=$(git …)`). No timeout raised, no `set -o pipefail` dropped. Suite: `PASS=17 FAIL=0`. **AC6** — the sweep is exact: 361 instances across 59 `skills/*/test-*.sh` suites (the scope-time count, re-counted on this tree), all rewritten to capture-then-grep in one pass with each check's pattern and `-q`/`-qx`/`-Fxq` flags preserved; the full touched-file list (59 paths, grouped by skill, per-file instance counts) is in this fix's commit message. Evidence: 58 suites pass, 1 skips at rc=77 (`skills/init-orchestration/test-hook-templates-exec.sh` — `SKIP: missing command: shellcheck`, an environment skip); the 10 touched dirs that own a `skills/<dir>/test.sh` runner pass it serially (advisor, autopilot, control-plane, council, craft-loop, epic, intercom, release, retro-gate, skill-lint); `bash -n` is clean on all 59 and none lost its final newline; `grep -lE "printf .* \| *grep -q" skills/*/test-*.sh` now matches 0 files; the 406 instances in `skills/*/test.sh` runners and `skills/worktree-lib-test.sh` are untouched (out of the operator's scope). `grep -q` counts are preserved 1:1 in 58 of 59 files; `skills/review-and-commit/test-fences.sh` gains one because the single `! printf "$1" "$2" \| grep -q X` over two files became the equivalent `! grep -q X <<<"$1" && ! grep -q X <<<"$2"`. **AC7** — flake 3's trigger is named by injected seam, not by hypothesis: two journal reads sit between the SSE headers and the first frame. The first is `replayStream`'s `EventsAfter` (the code-order hypothesis, confirmed). The second is the fan seed's `EventsAfter` in `startFanLocked`, whose error was swallowed — the hub cursor stayed 0, so the replay bound by that snapshot emitted nothing for a journal that held rows, and with the base context cancelled (M8 shutdown) the handler returned a 200 whose first byte was the EOF. Evidence: `TestStreamPreFrameJournalFailureRefusesBeforeAnyStreamByte` (new) fails on the pre-fix tree with `the unseeded hub opened a stream: status 200, 0 frames, row 1 unsent` and `the failed replay read opened a stream: status 200, 0 frames — headers before the first fallible read leave the client an EOF`. The wall-clock flake itself did not recur at `-count=200 -race` (200 PASS, 0 FAIL) — the CDT-810 log that recorded it is gone — so the seam test is the named-path proof and the fix is applied to both reads. Fix: both reads move before `WriteHeader`, `register()`/`startFanLocked()` return the seed read's error, and `statusOf` maps the new `ErrStreamJournal` to 503 before any stream byte — the SPEC-047 M6 cap discipline extended to the read, transient by nature so the client's reconnect is the recovery. The test side names the cause: `openStream` reports a non-200 refusal with the server's body, `next` reports the end error with the frame count, and a refusal is asserted as the JSON envelope with no `data:` byte. **AC2 evidence** (G-02 `golang:1.27-bookworm@sha256:4fa7c968…`, suites strictly serial, never two `go test` runs at once): `bash control-plane/test.sh -race` exit 0, every package `ok`; the three never-parks tests `-count=50 -race` → `ok control-plane/agent 220.5 s`, 0 failures (150 executions); `TestChiefShutdownClosesEveryStreamAndReleasesTheRegistry -count=50 -race` → 50 PASS / 0 FAIL; the whole `-run TestStream` family `-count=50 -race` → 1050 PASS / 0 FAIL; `skills/review-and-commit/test-scope.sh` ran 450 times (nine 50-run cycles) while `bash control-plane/test.sh` ran concurrently → 0 failures on both sides. `control-plane/test.sh` now forwards its arguments to `go test`, so `-race`/`-count=N` reach the lane. The four Live container tests skip in the G-02 lane (no Docker socket), so this run took no container name and collided with nothing. No version file moves: `control-plane/VERSION`, `.claude-plugin/plugin.json`, `CHANGELOG.md`, and the root `package.json` are untouched (AC4 ships the patch). |
+| 2026-12-12 | CDT-808 scope expanded by the operator mid-run: one flake becomes three, all fixed at root cause with no raised timeout. Flake 2 is the SIGPIPE race in `skills/review-and-commit/test-scope.sh` — CI run 48899539462 attempt 1 (2026-12-11T23:55:34Z, v2.9.22) failed `PASS=16 FAIL=1` on `FAIL: spaced path missing: gone.txt` one line below `test-scope.sh: line 63: printf: write error: Broken pipe`: under `set -o pipefail`, `grep -Fxq` exits at its first match and the `printf` builtin's tail write dies of EPIPE, so the matched assertion reports missing — the consumer's early exit, not the data, is the defect. Flake 3 is the EOF failure of `TestChiefShutdownClosesEveryStreamAndReleasesTheRegistry` (`control-plane/chief/stream_test.go:665`) recorded in a CDT-810 ship-gate M14 verify run under a concurrent second suite instance — `apiStream` writes headers before any frame and its only pre-frame code-order exit is a `replayStream` read-error return, but the council's verify log is gone, so the trigger must be named by evidence before the fix. The sweep directive: every `printf … | grep -q` instance in every `skills/*/test-*.sh` suite — 361 instances across 59 suites, enumerated at scope time — takes the same capture-then-grep cure in one pass. Proof rules tighten: the Go flakes run `-count=50 -race` (the shipped flake-1 AC2 evidence ran without `-race` and is re-proven), and `test-scope.sh` runs 50× while `bash control-plane/test.sh` runs concurrently, zero failures. Ship notes: patch release (v2.9.24), the version triple is `CHANGELOG.md` + `.claude-plugin/plugin.json` + the root `package.json` (all 2.9.23; `control-plane` carries no `package.json` and `control-plane/VERSION` stays untouched per AC4), the release commit's `git show --stat` carries no `*.db`/`.claude/runs/`/`.png`, and CI is green before the ship closes; the CDT-810 live-container busyness is not a halt reason. `### CDT-808` now carries AC1–AC7; proofs in `control-plane/agent/agent_test.go`, `control-plane/chief/stream_test.go`, and the swept `skills/*/test-*.sh` suites. |
+| 2026-12-11 | CDT-808 shipped: the never-parks proof stops racing CI's load. Test-side only, in `control-plane/agent/agent_test.go`. `assertNeverParks` re-clocks its park window onto the poll tick: `parkWindow` is ten `pollInterval` ticks (1 s — the interval the two-heartbeat clock stood for) and a wall-clock span, not a heartbeat row count, so a stalled heartbeat leg can no longer time the proof out before its verdict is evaluated; the loop's liveness is proved by the supervision goroutine still being open across the window, and the `running`-state, zero halt/resume/completion/failure row, and ledger-untouched assertions stand as before. The three `assertNeverParks` users (the CDT-751 AC1/AC3/AC7 proofs) start through `startNeverParksRun`, which pins the CDT-656 wide `DEVTEAM_STALL_LIMIT` (270) before the loop starts so the watchdog cannot fire inside the window; `waitsFor`'s 15 s deadline is unchanged (named as `waitsForDeadline`) and is not the fix; `waitsForRun` reports the run's state and its halt, resume, completion, and heartbeat row counts on a timeout, so a future failure names its exit path. AC2 evidence: `bash control-plane/test.sh` green in the G-02 image `golang:1.27-bookworm@sha256:4fa7c968…` (agent 53.6 s, all packages `ok`, exit 0) and the three never-parks tests at `-count=50` in the same image — 250 PASS lines, 0 FAIL, `ok … control-plane/agent 216.6 s`. AC3: the `agent: tripwire release for sess-721-hook-fails: exit status 1` stderr line is the expected output of `TestTripwireReleaseFailureLeavesTheHaltUnchanged`'s deliberately failing fake hook, interleaved by `go test`, not a cause. The supervision loop, `terminalHaltCard`, and the CDT-719/751 guards are untouched; `control-plane/VERSION` and the plugin version pair are untouched (AC4 ships the patch). |
+| 2026-12-11 | CDT-808 scoped: the never-parks proof stops racing CI's load. CI run 48731109422 attempt 1 (2026-12-11T06:49:45Z, the v2.9.19 release commit `c68e51fc`) failed `TestSuperviseChildLedgerHaltAnsweredByTheEpicAtOneStampNeverParksTheRun` at 15.04 s on `agent_test.go:3269: timed out waiting for 2 heartbeats past the mark` — the run reached `running` but the supervision loop's heartbeat rows stopped advancing, so the never-parks verdict was never evaluated; attempt 2 on the same SHA passed with no code change. The race is the proof's clock, not the park mechanic: `assertNeverParks` rides the heartbeat leg of the shared serial supervision loop — a 500 ms beat against the fixture's 1 s `DEVTEAM_STALL_LIMIT`, one missed beat of margin to the designed watchdog halt — while the loop's own 100 ms poll leg (a `run_progress` commit per tick at `synchronous=FULL`) shares it, and the CI job runs every control-plane package concurrently in one container on a loaded runner (the CDT-810 and CDT-656 load shape). The fix is test-side: the CDT-751 AC1/AC3/AC7 proofs re-clock their park window against the poll tick cadence (≥ ten poll ticks, the window the two-heartbeat clock stood for), the family's fixture stall limit widens so the watchdog cannot fire inside the window (the CDT-656 precedent), `waitsFor`'s 15 s deadline is not raised as the fix, and a timeout reports the run's state and row counts so the loop's exit cause is named — the current log cannot say whether the watchdog or another early exit fired, because the CI job runs without `-v`. The stderr line beside the failure is named unrelated: `agent: tripwire release for sess-721-hook-fails: exit status 1` is the expected output of `TestTripwireReleaseFailureLeavesTheHaltUnchanged`'s deliberately failing fake hook, interleaved by `go test`. New `### CDT-808` AC1–AC4 with proofs in `control-plane/agent/agent_test.go`; AC2's `-count=50` run rides the G-02 image `golang:1.27-bookworm@sha256:4fa7c968…` the CI job pins. Confined to `control-plane/agent/agent_test.go`; the supervision loop, `terminalHaltCard`, and the CDT-719/751 guards are untouched, and the plugin version pair and `control-plane/VERSION` are untouched at scope time. |
 | 2026-12-10 | CDT-805 scoped: a completion banner completes only its own run. Live incident 2026-12-10T13:58:32Z — CDT-785 and CDT-789 ran in parallel on Grok; CDT-789's banner `Orchestration complete for CDT-789` sat in CDT-785's captured tail too, and the banner leg wrote `run_completed` for both runs in the same second, then shut the CDT-785 session down mid-turn (`turn_ended outcome=cancelled trigger=shutdown`) and released its slot; `completed` is terminal, so the retry refused and the driver re-routed CDT-785-r2. Root cause is the CDT-690 AC1 rule itself: `completionBannerRE` compares only the fixed words and deliberately never compares the named issue id with the run's ticket. The banner leg's tail source was audited at scope time and is already per-run (one `hostadapter.Capture` per `Adapter.Start`; no project-folder or newest-session read — the driver's watcher shape is refused by pin), so the ticket's "shared source" premise is corrected to the ticket-name defect: the banner leg now matches only `Orchestration complete for <the run's own ticket>` (amends CDT-690 AC1's explicit non-comparison sentence); any other banner line in the session's visible text — quoted, echoed, summarised — completes nothing. New `### CDT-805` AC1–AC3 with proofs in `control-plane/agent/agent_test.go` (the two-run regression test plus the banner-name pins beside `TestCompletionBannerNamesOnlyALineThatOpensWithIt`). The lost note after CDT-789's routing (08:22Z) is CDT-777's evidence and stays out of this scope. The plugin version pair and `control-plane/VERSION` are untouched at scope time. |
 | 2026-12-06 | CDT-751 scoped: equal-`ts` card order and the park's clear leg — a halt card that a later card in the same second supersedes parks nothing, and an override that lands after the park un-parks the run. The live CDT-715 walker record showed the false park: the halt leg's tick read `CDT-715-C8.jsonl` between the halt write and the driver-override merge write at the same RFC3339 second, and CDT-731 AC2's "a parked run stays parked" carried no re-read, so the transient snapshot latched until the operator stopped the run. The terminal-card read keeps its guards (CDT-719: attempt boundary, closed BC set, corrupt-line skip, fail-closed stamp) and gains two rules: the ledger set's read order is pinned — child ledgers first in lexicographic name order, the ticket's own ledger last, so equal-`ts` ties resolve to the last card read (append order inside a file, the pinned set order across it) and an unparseable stamp still wins — and the parked run's supervision leg re-reads the terminal card on the poll tick: a parked run whose terminal card stops being a halt journals `run_resumed` (reason `workflow_halt`, budget 0 — CDT-731 AC3's closed vocabulary, no retry budget spent) and returns to `running` within one heartbeat interval, the resume row's ts the fresh attempt boundary (CDT-719 AC1). CDT-731 AC2's "a parked run stays parked" is conditional: the stay holds only while the set's terminal card is a halt. The clear rides the 100 ms poll cadence, ahead of any takeover or reconcile action, so the takeover never selects a run the ledger already cleared. New `### CDT-751` AC1–AC8 with proofs in `control-plane/agent/agent_test.go` — unit pins on `terminalHaltCard`'s order plus the parked-run clear and boundary tests. Confined to `control-plane/agent`; the card schema (SPEC-033 M13), the ledger's write side, the plugin version pair, and `control-plane/VERSION` are untouched at scope time. |
 | 2026-12-02 | CDT-731 scoped: halt visibility — the halt card halts the run, the run parks for the operator, and the board asks the card's question. The CDT-716 epic walker run (`CDT-716-r3`, live 2026-12-02T03:50:23Z → 17:05:29Z) carried three BC6 halt cards (05:50:46Z, 08:46:09Z, 11:45:49Z) its own-ticket-file reading never saw: the walker's cards landed under the nested child ledgers (`CDT-716-C3.jsonl`, `CDT-716-C4.jsonl`) because the card's file follows the card's `ticket_id`, not the supervising run's ticket. The halt leg's terminal-card read is scoped to the run's ticket ledger plus its nested child ledgers (`<ticket>.jsonl` and `<ticket>-*.jsonl`), newest card at or after the attempt boundary across the set decides (the CDT-719 boundary scoping and fail-closed guards unchanged; the whole-directory scan refused — the CDT-714 card must not halt a run that started seconds earlier). The card-halt leg parks the run `halted:workflow_halt` with the host session alive (amends CDT-690 AC3's stop-and-remove for the card leg; the banner leg keeps its stop), keeps the host slot held (amends CDT-721-C4 AC4's fold order for the workflow leg), tolerates the parked session's heartbeat/stint/progress rows in the fold, exempts the parked run from the reconciler's spent-budget auto-fail, and opens the resume gate to the operator's correction: `POST /v1/runs/{run}/corrections` journals `run_resumed` first, then steers, spending no retry budget (amends CDT-690 AC3's resume-gate refusal; the budget stays 0 and no automatic path resumes the halt). The board words the workflow-halt reading from the card's gate and rationale and reads an approval-wait card as "waiting for your answer"; the CDT-716 live stream carries halt and resume. The stop verb accepts the parked state (amends SPEC-045 M4's valid-from set for `halted:workflow_halt`). New `### CDT-731` AC1–AC7 with proofs across `control-plane/agent`, `control-plane/journal`, `control-plane/reconcile`, `control-plane/chief`, and `control-plane/cmd/chiefd`. The plugin version pair and `control-plane/VERSION` are untouched at scope time. |

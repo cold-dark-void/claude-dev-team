@@ -173,7 +173,7 @@ LEDGER="$AUTODIR/$TICKET.jsonl"
 run_capture bash "$APPEND" \
   orchestrate "$TICKET" ship-choice proceed auto auto 90 null run-1 1 10 claude "bump:auto is invalid"
 if [ "$G_RC" -eq 64 ]; then
-  if printf '%s' "$G_ERR" | grep -q "^error: .*bump"; then
+  if grep -q "^error: .*bump" <<<"$G_ERR"; then
     pass "auto-card append-card rejects bump=auto (rc=64, names bump)"
   else
     fail "auto-card rc=64 but stderr does not name bump: $G_ERR"
@@ -396,7 +396,7 @@ if [ -n "$CFENCE" ]; then
   CF_OUT=$(cd "$FX" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$cf.sh" 2>/dev/null)
   CF_RC=$?
   rm -f "$cf" "$cf.sh"
-  if [ "$CF_RC" -eq 0 ] && printf '%s' "$CF_OUT" | grep -q '^CLASSIFY_DECISION=halt$'; then
+  if [ "$CF_RC" -eq 0 ] && grep -q '^CLASSIFY_DECISION=halt$' <<<"$CF_OUT"; then
     pass "auto-card real flow: the classify fence halt path ran (rc 0, decision=halt) and wrote its card via append-card"
   else
     fail "auto-card real flow: classify fence halt rc=$CF_RC out=$(printf '%s' "$CF_OUT" | head -2)"

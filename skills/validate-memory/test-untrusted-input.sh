@@ -31,7 +31,7 @@ if grep -F "sys.argv[1]" "$MEM" >/dev/null 2>&1; then
   GOT=$(python3 -c 'import os,sys; print(os.path.normpath(os.path.join(sys.argv[1], sys.argv[2])))' /proj "x'); import os; os.system('touch $MARK'); ('" 2>/dev/null || true)
   if [ -f "$MARK" ]; then
     bad "path payload executed"
-  elif printf '%s' "$GOT" | grep -qF "touch"; then
+  elif grep -qF "touch" <<<"$GOT"; then
     ok "quote-bearing path is printed literally"
   else
     bad "path helper output missing payload: $GOT"
@@ -88,7 +88,7 @@ if [ -f "$TOPIC_SH" ]; then
   OUT=$(bash "$TOPIC_SH" '$(touch '"$MARK/pwned"')' 2>"$MARK/err") || true
   if [ -e "$MARK/pwned" ]; then
     bad "recall topic executed a command substitution"
-  elif printf '%s\n' "$OUT" | head -1 | grep -qF '$(touch'; then
+  elif grep -qF '$(touch' <<<"$(printf '%s\n' "$OUT" | head -1)"; then
     ok "recall topic stays literal"
   else
     bad "recall topic output unexpected: $OUT"
@@ -134,7 +134,7 @@ if grep -q 'Do not write `defaultMode`' "$INIT"; then
 else
   bad "project-init still seeds defaultMode"
 fi
-if grep -q "mkdir -p \"\$MROOT/.claude\"" "$INIT" && grep -B5 'mkdir -p "\$MROOT/.claude"' "$INIT" | grep -q 'git rev-parse --git-common-dir'; then
+if grep -q "mkdir -p \"\$MROOT/.claude\"" "$INIT" && grep -q 'git rev-parse --git-common-dir' <<<"$(grep -B5 'mkdir -p "\$MROOT/.claude"' "$INIT")"; then
   ok "project-init derives MROOT before writing CLAUDE.md"
 else
   bad "project-init CLAUDE.md fence does not derive MROOT"

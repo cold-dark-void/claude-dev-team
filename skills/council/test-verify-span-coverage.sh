@@ -197,12 +197,12 @@ fi
 
 # The C5 contract, pinned on the same fixture: the `raw "blob"` span IS in the
 # bundle read with jq -r, and a jq -c read of the same bundle would not hold it.
-if jq -r '.[].raw_blob' "$BUNDLES_A" | grep -qF -- 'raw "blob"'; then
+if grep -qF -- 'raw "blob"' <<<"$(jq -r '.[].raw_blob' "$BUNDLES_A")"; then
   ok "1 C5: jq -r extraction holds the span containing a double quote"
 else
   fail_msg "1 C5: jq -r extraction lost the double-quoted span"
 fi
-if jq -c '.[].raw_blob' "$BUNDLES_A" | grep -qF -- 'raw "blob"'; then
+if grep -qF -- 'raw "blob"' <<<"$(jq -c '.[].raw_blob' "$BUNDLES_A")"; then
   fail_msg "1 C5 bite: the fixture's span survives jq -c — the fixture is not a -c case"
 else
   ok "1 C5 bite: the same span is invisible to jq -c (the class the verifier must survive)"
@@ -285,7 +285,7 @@ B_QONLY="$TMP/bundles-quote-only.json"
 drop "$B_QONLY" grep_2 "$BUNDLES_A"
 vsc 8 "3d a token held only by the quote bundle is uncovered" "$CLAIMS_A" "$B_QONLY"
 assert_record "3d the quote bundle's own span is reported" "backtick" "raw \"blob\""
-if printf '%s\n' "$QUOTE_BLOB" | grep -qF -- 'raw "blob"'; then
+if grep -qF -- 'raw "blob"' <<<"$QUOTE_BLOB"; then
   ok "3d fixture sanity: the quote bundle does hold that span"
 else
   fail_msg "3d fixture: the quote bundle does not hold the span"
@@ -444,7 +444,7 @@ eng() {  # eng <want> <label> <claims> <bundles>
   if [ "$want" = 0 ] && ! grep -qF 'span-audit: covered' "$TMP/eng.out"; then
     fail_msg "$label: no summary line"; return 0
   fi
-  if [ "$want" = 8 ] && ! head -1 "$TMP/eng.err" | grep -qF 'span-audit: case '; then
+  if [ "$want" = 8 ] && ! grep -qF 'span-audit: case ' <<<"$(head -1 "$TMP/eng.err")"; then
     fail_msg "$label: no case line"; return 0
   fi
   ok "$label (rc=$rc)"
@@ -454,7 +454,7 @@ eng 8 "7 engine.sh span-audit propagates 8" "$CLAIMS_A" "$B_SPAN"
 bash "$ENGINE" span-audit --claims "$CLAIMS_A" >"$TMP/u8.err" 2>&1
 [ $? -eq 64 ] && grep -qF 'usage: span-audit' "$TMP/u8.err" \
   && ok "7 engine.sh span-audit propagates 64" || fail_msg "7 engine 64 contract"
-if bash "$ENGINE" help 2>&1 | grep -qF 'span-audit'; then
+if grep -qF 'span-audit' <<<"$(bash "$ENGINE" help 2>&1)"; then
   ok "7 engine.sh usage names the span-audit subcommand"
 else
   fail_msg "7 engine.sh usage text has no span-audit entry"
@@ -463,7 +463,7 @@ fi
 # =============================================================================
 # 8. AC7 — bash/awk/jq/sed only: no interpreter in the deliverable
 # =============================================================================
-if sed 's/#.*//' "$VSC" | grep -qE '(^|[;&|(])(node|python3?|ruby|perl)([ (]|$)'; then
+if grep -qE '(^|[;&|(])(node|python3?|ruby|perl)([ (]|$)' <<<"$(sed 's/#.*//' "$VSC")"; then
   fail_msg "8 the verifier invokes an interpreter"
   sed 's/#.*//' "$VSC" | grep -nE '(node|python3?|ruby|perl)' | sed 's/^/    /'
 else
@@ -525,7 +525,7 @@ else
 fi
 
 # Guard: nothing wrote into the live worktree.
-if git -C "$ROOT" status --porcelain | grep -qF 'skills/council/fixtures/verify-span-coverage'; then
+if grep -qF 'skills/council/fixtures/verify-span-coverage' <<<"$(git -C "$ROOT" status --porcelain)"; then
   ok "8 guard: fixture dir is the suite's own input (untracked work in progress)"
 fi
 

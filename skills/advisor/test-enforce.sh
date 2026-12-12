@@ -256,7 +256,7 @@ if want_ac; then
   # Span receipts: field bytes, on-values, and the rationale template, read
   # back from the executed clear card.
   FIELDS=$(jq -r '"gate: \(.gate) / decision: \(.decision) / blocking_condition: \(.blocking_condition) / decided_by: \(.decided_by) / actor: \(.actor) / schema_version \(.schema_version)"' "$L" 2>/dev/null)
-  if printf '%s' "$FIELDS" | grep -qF 'gate: plan-approve / decision: proceed / blocking_condition: null / decided_by: auto / actor: advisor'; then
+  if grep -qF 'gate: plan-approve / decision: proceed / blocking_condition: null / decided_by: auto / actor: advisor' <<<"$FIELDS"; then
     ok "AC2: executed clear card field bytes read back from the ledger — gate: plan-approve, decision: proceed, blocking_condition: null, decided_by: auto, actor: advisor (schema_version 1); actual: $FIELDS"
     exhibit "AC2: $FIELDS"
   else
@@ -305,7 +305,7 @@ set_ac AC3
 if want_ac; then
 
   OUT=$(run_fence enforce=1 run_id=enf-b1 ruling=halt-stands ticket=CDT-ENF31); RC=$?
-  if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF 'advisor enforce: halt stands' && [ ! -s "$(ledger CDT-ENF31)" ]; then
+  if [ "$RC" -eq 0 ] && grep -qF 'advisor enforce: halt stands' <<<"$OUT" && [ ! -s "$(ledger CDT-ENF31)" ]; then
     ok "halt-stands ruling: the halt stands, no card"
     exhibit "AC3: $OUT"
   else
@@ -313,7 +313,7 @@ if want_ac; then
   fi
 
   OUT=$(run_fence enforce=1 run_id=enf-b2 conf=79 ticket=CDT-ENF32); RC=$?
-  if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF 'confidence below 80' && [ ! -s "$(ledger CDT-ENF32)" ]; then
+  if [ "$RC" -eq 0 ] && grep -qF 'confidence below 80' <<<"$OUT" && [ ! -s "$(ledger CDT-ENF32)" ]; then
     ok "confidence 79: the halt stands (fail-closed)"
     exhibit "AC3: $OUT"
   else
@@ -329,13 +329,13 @@ if want_ac; then
   fi
 
   OUT=$(run_fence enforce=1 run_id=enf-b3 conf=abc ticket=CDT-ENF33); RC=$?
-  if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF 'halt stands' && [ ! -s "$(ledger CDT-ENF33)" ]; then
+  if [ "$RC" -eq 0 ] && grep -qF 'halt stands' <<<"$OUT" && [ ! -s "$(ledger CDT-ENF33)" ]; then
     ok "junk confidence: apply exits 64 and the fence fails closed"
   else
     bad "junk confidence fails closed" "rc=$RC out=$OUT"
   fi
   OUT=$(run_fence enforce=1 run_id=enf-b4 conf=101 ticket=CDT-ENF34); RC=$?
-  if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF 'halt stands' && [ ! -s "$(ledger CDT-ENF34)" ]; then
+  if [ "$RC" -eq 0 ] && grep -qF 'halt stands' <<<"$OUT" && [ ! -s "$(ledger CDT-ENF34)" ]; then
     ok "confidence 101: apply exits 64, the halt stands"
   else
     bad "conf 101 fails closed" "rc=$RC out=$OUT"
@@ -344,7 +344,7 @@ if want_ac; then
   # Missing ruling file: jq cannot build the advisor object -> halt stands.
   OUT=$(run_fence enforce=1 run_id=enf-b5 ticket=CDT-ENF35 \
     ruling_file="$HERMETIC_ROOT/no-such-ruling.json"); RC=$?
-  if printf '%s' "$OUT" | grep -qF 'cannot build the advisor object' && [ ! -s "$(ledger CDT-ENF35)" ]; then
+  if grep -qF 'cannot build the advisor object' <<<"$OUT" && [ ! -s "$(ledger CDT-ENF35)" ]; then
     ok "missing ruling file: no advisor object, no card, the halt stands"
   else
     bad "missing ruling file fails closed" "rc=$RC out=$OUT"
@@ -352,7 +352,7 @@ if want_ac; then
 
   # Writer-side validation failure: a junk iteration is a budget-check 64.
   OUT=$(run_fence enforce=1 run_id=enf-b6 iter=notanint ticket=CDT-ENF36); RC=$?
-  if printf '%s' "$OUT" | grep -qF 'halt stands' && [ ! -s "$(ledger CDT-ENF36)" ]; then
+  if grep -qF 'halt stands' <<<"$OUT" && [ ! -s "$(ledger CDT-ENF36)" ]; then
     ok "writer-side validation failure (budget-check 64): the halt stands, no card"
   else
     bad "writer reject fails closed" "rc=$RC out=$OUT"
@@ -367,7 +367,7 @@ if want_ac; then
   ask "" finalize --run-id enf-t1 --timeout >/dev/null 2>&1; RC=$?
   OUT=$(run_fence enforce=1 run_id=enf-t1 ruling_file="$HERMETIC_ROOT/no-such-ruling.json" ticket=CDT-ENF37); RC2=$?
   if [ "$RC" -eq 0 ] && [ -f "$ST/runs/enf-t1/a-1/status.json" ] && [ ! -f "$ST/runs/enf-t1/a-1/ruling.json" ] \
-    && [ "$RC2" -eq 0 ] && printf '%s' "$OUT" | grep -qF 'halt stands' && [ ! -s "$(ledger CDT-ENF37)" ]; then
+    && [ "$RC2" -eq 0 ] && grep -qF 'halt stands' <<<"$OUT" && [ ! -s "$(ledger CDT-ENF37)" ]; then
     ok "executed timeout path — finalize --timeout records status only (no ruling.json), the fence runs and the halt stands (no card)"
     exhibit "AC3: $OUT"
   else
@@ -379,7 +379,7 @@ if want_ac; then
   ask "" finalize --run-id enf-t2 --spawn-fail >/dev/null 2>&1; RC=$?
   OUT=$(run_fence enforce=1 run_id=enf-t2 ruling_file="$HERMETIC_ROOT/no-such-ruling.json" ticket=CDT-ENF38); RC2=$?
   if [ "$RC" -eq 0 ] && [ -f "$ST/runs/enf-t2/a-1/status.json" ] && [ ! -f "$ST/runs/enf-t2/a-1/ruling.json" ] \
-    && [ "$RC2" -eq 0 ] && printf '%s' "$OUT" | grep -qF 'halt stands' && [ ! -s "$(ledger CDT-ENF38)" ]; then
+    && [ "$RC2" -eq 0 ] && grep -qF 'halt stands' <<<"$OUT" && [ ! -s "$(ledger CDT-ENF38)" ]; then
     ok "executed spawn-fail path — finalize --spawn-fail caches no ruling, the fence runs and the halt stands (no card)"
   else
     bad "executed spawn-fail path" "rc=$RC rc2=$RC2 out=$OUT"
@@ -389,7 +389,7 @@ if want_ac; then
   OUT=$(ask "" probe --trigger a --question "bc1 mis-fire second opinion (refuse case)?" --bc 1 --run-id enf-t3); RC=$?
   OUT2=$(run_fence enforce=1 run_id=enf-t3 ruling_file="$HERMETIC_ROOT/no-such-ruling.json" ticket=CDT-ENF39); RC2=$?
   if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -e '.action == "refuse"' >/dev/null 2>&1 \
-    && [ "$RC2" -eq 0 ] && printf '%s' "$OUT2" | grep -qF 'halt stands' && [ ! -s "$(ledger CDT-ENF39)" ]; then
+    && [ "$RC2" -eq 0 ] && grep -qF 'halt stands' <<<"$OUT2" && [ ! -s "$(ledger CDT-ENF39)" ]; then
     ok "executed refuse path — the unmapped probe emits action refuse, no spawn-request ruling, the fence leaves the halt stands (no card)"
     exhibit "AC3: refuse -> $(printf '%s' "$OUT" | jq -r '.reason') | $OUT2"
   else
@@ -401,7 +401,7 @@ if want_ac; then
   OUT=$(ask test-model probe --trigger d --question "cap probe two" --run-id enf-t4); RC=$?
   OUT2=$(run_fence enforce=1 run_id=enf-t4 ruling_file="$HERMETIC_ROOT/no-such-ruling.json" ticket=CDT-ENF310); RC2=$?
   if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -e '.action == "cap"' >/dev/null 2>&1 \
-    && [ "$RC2" -eq 0 ] && printf '%s' "$OUT2" | grep -qF 'halt stands' && [ ! -s "$(ledger CDT-ENF310)" ]; then
+    && [ "$RC2" -eq 0 ] && grep -qF 'halt stands' <<<"$OUT2" && [ ! -s "$(ledger CDT-ENF310)" ]; then
     ok "executed cap path — the second probe returns action cap, no spawn, the fence leaves the halt stands (no card)"
     exhibit "AC3: cap -> $(printf '%s' "$OUT" | jq -r '.reason') | $OUT2"
   else
@@ -432,7 +432,7 @@ if want_ac; then
     esac
     OUT=$(ADVISOR_ENFORCE=1 g apply --run-id "enf-c-$ID" --bc "$ID" --ruling "$R" --confidence 93); RC=$?
     if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -e '.applied == false' >/dev/null 2>&1 \
-      && printf '%s' "$OUT" | jq -r '.reason' | grep -qF 'bc1-mis-fire'; then
+      && grep -qF 'bc1-mis-fire' <<<"$(printf '%s' "$OUT" | jq -r '.reason')"; then
       ok "apply on $ID: applied:false naming the 6c scope (non-6c BC1 unaffected)"
     else
       bad "apply scope $ID" "rc=$RC out=$OUT"
@@ -579,7 +579,7 @@ if want_ac; then
     bad "distinct triggers" "missing trigger \"a\" / trigger \"d\""
   fi
   ENF_BLOCK=$(enforce_fence)
-  if printf '%s' "$ENF_BLOCK" | grep -qF 'class-verify'; then
+  if grep -qF 'class-verify' <<<"$ENF_BLOCK"; then
     bad "no class-verify row" "the enforce fence writes a class-verify artifact"
   else
     ok "the enforce fence writes no class-verify.jsonl row (distinct from the C3 log)"
@@ -762,7 +762,7 @@ if want_ac; then
   # Span receipt: the executed denylist path names M23.
   OUT=$(ADVISOR_ENFORCE=true g apply --run-id enf-h3m --bc bc3 --ruling halt --confidence 93); RC=$?
   ERR=$(cat "$HERMETIC_ROOT/g.err")
-  if [ "$RC" -eq 64 ] && printf '%s' "$ERR" | grep -qF 'M23 denylist'; then
+  if [ "$RC" -eq 64 ] && grep -qF 'M23 denylist' <<<"$ERR"; then
     ok "AC8: M23 denylist unchanged — executed apply --bc bc3 exits 64 with the stable refusal reason ($ERR)"
     exhibit "AC8: M23 -> $ERR"
   else
@@ -785,14 +785,14 @@ if want_ac; then
   ask test-model probe --trigger d --question "M26 reserve probe" --run-id enf-h5 >/dev/null 2>&1
   OUT=$(ask test-model probe --trigger d --question "M26 reserve probe two" --run-id enf-h5); RC=$?
   if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -e '.action == "cap"' >/dev/null 2>&1 \
-    && printf '%s' "$OUT" | jq -r '.reason' | grep -qF 'reserve exhausted (1)'; then
+    && grep -qF 'reserve exhausted (1)' <<<"$(printf '%s' "$OUT" | jq -r '.reason')"; then
     ok "executed M26 cap path — the trigger-d reserve exhausts to action cap with reason 'reserve exhausted (1)' (M26 unchanged by enforce)"
     exhibit "AC8: M26 -> $(printf '%s' "$OUT" | jq -r '.reason')"
   else
     bad "executed M26 caps" "rc=$RC out=$OUT"
   fi
   OUT=$(ADVISOR_MAX_CALLS=2 ask test-model probe --trigger a --question "M26 global one" --run-id enf-h6 >/dev/null 2>&1; ADVISOR_MAX_CALLS=2 ask test-model probe --trigger a --question "M26 global two" --run-id enf-h6 >/dev/null 2>&1; ADVISOR_MAX_CALLS=2 ask test-model probe --trigger a --question "M26 global three" --run-id enf-h6); RC=$?
-  if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -r '.reason' | grep -qF 'global per-run cap exhausted (2)'; then
+  if [ "$RC" -eq 0 ] && grep -qF 'global per-run cap exhausted (2)' <<<"$(printf '%s' "$OUT" | jq -r '.reason')"; then
     ok "executed M26 global cap — ADVISOR_MAX_CALLS=2 lowers only the global per-run total (cap reason exhibited)"
   else
     bad "executed M26 global cap" "rc=$RC out=$OUT err=$(cat "$HERMETIC_ROOT/ask.err" 2>/dev/null)"
@@ -899,7 +899,7 @@ if want_ac; then
   # arm was never executed — every run dir here holds at most counters,
   # spawn-requests written by the probe, and logs, never a live agent.
   FENCE_TXT=$(enforce_fence)
-  if ! printf '%s' "$FENCE_TXT" | grep -qE 'subagent_type|Agent tool|claude -p|grok ' \
+  if ! grep -qE 'subagent_type|Agent tool|claude -p|grok ' <<<"$FENCE_TXT" \
     && ! grep -qE 'subagent_type|Agent tool' "$GATES" \
     && ! grep -qE 'curl |https?://' "$GATES"; then
     ok "no live LLM — the executed fence text and gates.sh carry no Agent tool, no subagent_type, no network call (absence verified by grep over the executed artifacts)"
@@ -933,7 +933,7 @@ if want_ac; then
   for d in "$ROOT"/skills/*/SKILL.md; do
     [ -f "$d" ] || continue
     name=$(basename "$(dirname "$d")")
-    printf '%s\n' "$name" | grep -qiE 'enforce|advisor' || continue
+ grep -qiE 'enforce|advisor' <<<"$name" || continue
     if awk 'NR==1&&/^---[[:space:]]*$/{fm=1;next} fm&&/^---[[:space:]]*$/{exit} fm&&/^user-invocable:[[:space:]]*false[[:space:]]*$/{f=1;exit} END{exit f?0:1}' "$d"; then
       : # flagged — internal, not a Surface
     else

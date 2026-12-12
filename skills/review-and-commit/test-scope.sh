@@ -24,8 +24,8 @@ git -C "$TMP/repo" add tracked.txt
 printf 'unstaged\n' >"$TMP/repo/unstaged.txt"
 printf 'brand-new\n' >"$TMP/repo/brand-new.txt"
 paths=$(bash "$CHANGED" -C "$TMP/repo" paths)
-printf '%s\n' "$paths" | grep -Fxq brand-new.txt && ok "untracked file is in the changed set" || bad "untracked missing: $paths"
-printf '%s\n' "$paths" | grep -Fxq tracked.txt && ok "staged file is in the changed set" || bad "staged missing: $paths"
+grep -Fxq brand-new.txt <<<"$paths" && ok "untracked file is in the changed set" || bad "untracked missing: $paths"
+grep -Fxq tracked.txt <<<"$paths" && ok "staged file is in the changed set" || bad "staged missing: $paths"
 
 # Refuse when a dirty path is outside the reviewed list. Nothing new is staged.
 printf 'tracked.txt\nbrand-new.txt\n' >"$TMP/list-partial"
@@ -34,7 +34,7 @@ if bash "$STAGE" -C "$TMP/repo" --list "$TMP/list-partial" >/dev/null 2>"$TMP/re
 else
   ok "stage-reviewed refuses a path outside the reviewed set"
 fi
-if git -C "$TMP/repo" diff --cached --name-only | grep -qx unstaged.txt; then
+if grep -qx unstaged.txt <<<"$(git -C "$TMP/repo" diff --cached --name-only)"; then
   bad "refused run still staged unstaged.txt"
 else
   ok "refused run did not stage the extra path"
@@ -47,8 +47,8 @@ else
   bad "stage-reviewed rejected the full set"
 fi
 cached=$(git -C "$TMP/repo" diff --cached --name-only | sort)
-printf '%s\n' "$cached" | grep -Fxq brand-new.txt && ok "commit index contains the untracked file" || bad "index missing brand-new.txt: $cached"
-printf '%s\n' "$cached" | grep -Fxq unstaged.txt && ok "commit index contains the reviewed unstaged file" || bad "index missing unstaged.txt"
+grep -Fxq brand-new.txt <<<"$cached" && ok "commit index contains the untracked file" || bad "index missing brand-new.txt: $cached"
+grep -Fxq unstaged.txt <<<"$cached" && ok "commit index contains the reviewed unstaged file" || bad "index missing unstaged.txt"
 
 printf 'gone\n' >"$TMP/repo/gone.txt"
 git -C "$TMP/repo" add gone.txt
@@ -58,9 +58,9 @@ mkdir -p "$TMP/repo/newdir"
 printf 'a\n' >"$TMP/repo/newdir/a.txt"
 printf 'space\n' >"$TMP/repo/my file.txt"
 paths2=$(bash "$CHANGED" -C "$TMP/repo" paths)
-printf '%s\n' "$paths2" | grep -Fxq gone.txt && ok "staged deletion is in the changed set" || bad "deletion missing: $paths2"
-printf '%s\n' "$paths2" | grep -Fxq newdir/a.txt && ok "file inside a new directory is in the changed set" || bad "nested untracked missing: $paths2"
-printf '%s\n' "$paths2" | grep -Fxq 'my file.txt' && ok "untracked path with a space is in the changed set" || bad "spaced path missing: $paths2"
+grep -Fxq gone.txt <<<"$paths2" && ok "staged deletion is in the changed set" || bad "deletion missing: $paths2"
+grep -Fxq newdir/a.txt <<<"$paths2" && ok "file inside a new directory is in the changed set" || bad "nested untracked missing: $paths2"
+grep -Fxq 'my file.txt' <<<"$paths2" && ok "untracked path with a space is in the changed set" || bad "spaced path missing: $paths2"
 printf '%s\n' "$paths2" >"$TMP/list-del"
 if bash "$STAGE" -C "$TMP/repo" --list "$TMP/list-del"; then
   ok "stage-reviewed accepts the changed set, including a deletion and a nested file"
@@ -69,10 +69,10 @@ else
 fi
 
 report=$(printf '%s\n' '[{"file":"a.js","line":4,"severity":"warning","category":"logic","description":"LOGIC_WARNING_MARKER","suggestion":"x","confidence":90,"tool_use_id":"t"}]' | bash "$BUCKET")
-printf '%s\n' "$report" | grep -q 'LOGIC_WARNING_MARKER' && ok "logic warning appears in the rendered report" || bad "logic warning missing: $report"
-printf '%s\n' "$report" | grep -q '## Critical Issues' && ok "logic warning is in Critical Issues" || bad "logic warning section: $report"
+grep -q 'LOGIC_WARNING_MARKER' <<<"$report" && ok "logic warning appears in the rendered report" || bad "logic warning missing: $report"
+grep -q '## Critical Issues' <<<"$report" && ok "logic warning is in Critical Issues" || bad "logic warning section: $report"
 other=$(printf '%s\n' '[{"file":"b.js","line":1,"severity":"warning","category":"nope","description":"OTHER_MARKER","suggestion":"x","confidence":80,"tool_use_id":"t"}]' | bash "$BUCKET")
-printf '%s\n' "$other" | grep -q '## Other' && ok "unknown category lands in Other" || bad "Other bucket missing: $other"
+grep -q '## Other' <<<"$other" && ok "unknown category lands in Other" || bad "Other bucket missing: $other"
 
 # Every category literal the flavors and the external mapper emit has a bucket.
 cats=$(grep -h '"category":' "$ROOT"/skills/council/flavors/*.md | sed -n 's/.*"category": *"\([^"]*\)".*/\1/p' | sort -u)
@@ -100,10 +100,10 @@ JS
 
 printf '%s\n' '{"flavors":["logic","security","compliance","quality","simplification"],"external":{"status":"available"}}' >"$TMP/plan.json"
 line=$(bash "$STATS" "$TMP/plan.json" 3 2 1)
-printf '%s\n' "$line" | grep -q 'from 6 agents' && ok "stats line counts the external reviewer" || bad "stats line: $line"
+grep -q 'from 6 agents' <<<"$line" && ok "stats line counts the external reviewer" || bad "stats line: $line"
 printf '%s\n' '{"flavors":["logic","security"],"external":{"status":"skipped"}}' >"$TMP/plan2.json"
 line2=$(bash "$STATS" "$TMP/plan2.json" 1 1 0)
-printf '%s\n' "$line2" | grep -q 'from 2 agents' && ok "stats line omits a skipped external slot" || bad "stats line 2: $line2"
+grep -q 'from 2 agents' <<<"$line2" && ok "stats line omits a skipped external slot" || bad "stats line 2: $line2"
 
 echo
 echo "PASS=$pass FAIL=$fail"

@@ -63,6 +63,13 @@ var streamKinds = map[journal.Kind]bool{
 // byte.
 var ErrStreamCap = errors.New("chief: the stream registry is at its client cap")
 
+// ErrStreamJournal refuses a stream whose journal read failed before its first
+// byte (SPEC-044 CDT-808 AC7). statusOf maps it to 503 beside ErrStreamCap:
+// the read is transient, so the client's reconnect is the recovery. It exists
+// so a failed read is a named refusal — the chained cause carries the read
+// error — where the flake was a 200 whose first byte was an EOF.
+var ErrStreamJournal = errors.New("chief: the stream journal read failed")
+
 // streamEvent is one SSE data document: the journal row's own fields and
 // nothing else (SPEC-047 M1). The field order is the frame's contract.
 type streamEvent struct {
@@ -194,19 +201,26 @@ func (h *streamHub) interval() time.Duration {
 // covers (lastID, S] and the live tail covers (S, ∞): no row sits in both
 // halves and no row sits in neither (SPEC-047 M1).
 //
-// The third result is false at the cap, with nothing registered.
-func (h *streamHub) register() (*streamClient, int64, bool) {
+// The third result is false at the cap, with nothing registered. The fourth is
+// the fan seed's read failure (SPEC-044 CDT-808 AC7): nothing is registered
+// then, and the caller refuses the stream before its first byte, because an
+// unseeded cursor is a snapshot bound that drops every row the client never
+// sees.
+func (h *streamHub) register() (*streamClient, int64, bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.clients)+len(h.output) >= h.cap {
-		return nil, 0, false
+		return nil, 0, false, nil
 	}
 	cl := &streamClient{frames: make(chan streamFrame, streamFrameBuffer)}
 	h.clients[cl] = struct{}{}
 	if len(h.clients) == 1 {
-		h.startFanLocked()
+		if err := h.startFanLocked(); err != nil {
+			delete(h.clients, cl)
+			return nil, 0, false, err
+		}
 	}
-	return cl, h.cursor, true
+	return cl, h.cursor, true, nil
 }
 
 // registerOutput adds one output-stream client. It takes a slot in the same
@@ -246,10 +260,12 @@ func (h *streamHub) unregister(cl *streamClient) {
 }
 
 // startFanLocked starts the tail poll for the first client. The caller holds
-// the hub lock.
-func (h *streamHub) startFanLocked() {
+// the hub lock. Its error is the seed read's (SPEC-044 CDT-808 AC7): with no
+// seed there is no cursor, so the fan starts on nothing and the caller refuses
+// the client that asked for it.
+func (h *streamHub) startFanLocked() error {
 	if h.cancel != nil {
-		return
+		return nil
 	}
 	base := h.base
 	ctx := context.Background()
@@ -264,10 +280,19 @@ func (h *streamHub) startFanLocked() {
 	// duplicates for a client resuming from its own Last-Event-ID, and an
 	// overflow past the frame buffer on a deep journal. One read at fan start;
 	// the client's replay covers (its Last-Event-ID, tail] exactly once.
-	if events, err := h.query(context.Background(), 0); err == nil && len(events) > 0 {
+	events, err := h.query(context.Background(), 0)
+	if err != nil {
+		// CDT-808 AC7: the swallow is the defect. A cursor that stays 0 bounds
+		// every client's replay below the journal's rows, and the live tail
+		// queues nothing for a stream whose base context is already done —
+		// the client read a 200 and an EOF. Name it and start no fan.
+		return fmt.Errorf("%w: %w", ErrStreamJournal, err)
+	}
+	if len(events) > 0 {
 		h.cursor = events[len(events)-1].Seq
 	}
 	go h.fan(ctx, h.gen)
+	return nil
 }
 
 // fan is the hub's tail poll: one EventsAfter per tick serves every client
@@ -453,19 +478,35 @@ func (c *Chief) apiStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hub := c.streamHub()
-	cl, snapshot, ok := hub.register()
+	cl, snapshot, ok, err := hub.register()
+	if err != nil {
+		// The fan seed read failed: no cursor, so no honest replay bound.
+		// Refuse with the JSON envelope before any stream byte (CDT-808 AC7).
+		writeError(w, err)
+		return
+	}
 	if !ok {
 		writeError(w, fmt.Errorf("%w: %d open streams", ErrStreamCap, hub.clientCap()))
 		return
 	}
 	defer hub.unregister(cl)
 
+	// The replay read is pre-header as well (SPEC-044 CDT-808 AC7): the rows
+	// this stream replays are in hand before the first byte, so a journal read
+	// that fails answers the JSON envelope and never a 200 that closes with no
+	// frame. The output stream reads its rows the same way before its headers.
+	events, err := c.eng.EventsAfter(r.Context(), lastID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	lastSeen, sawRow, err := c.replayStream(r.Context(), w, flusher, lastID, snapshot)
+	lastSeen, sawRow, err := c.replayStream(w, flusher, lastID, snapshot, events)
 	if err != nil {
 		return
 	}
@@ -533,16 +574,15 @@ func (c *Chief) apiStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// replayStream emits every in-scope row after lastID up to the snapshot the
+// replayStream emits every in-scope row of events up to the snapshot the
 // registry took, and returns the highest seq it emitted. Rows above the
 // snapshot belong to the live tail, which drops anything at or below lastSeen.
 // The second result says the journal held a row above lastID at all.
-func (c *Chief) replayStream(ctx context.Context, w io.Writer, f http.Flusher,
-	lastID, snapshot int64) (int64, bool, error) {
-	events, err := c.eng.EventsAfter(ctx, lastID)
-	if err != nil {
-		return lastID, false, err
-	}
+//
+// The rows arrive read: apiStream reads them before it writes the headers, so
+// a failed read is a refusal with no stream byte in it (SPEC-044 CDT-808 AC7).
+func (c *Chief) replayStream(w io.Writer, f http.Flusher,
+	lastID, snapshot int64, events []journal.Event) (int64, bool, error) {
 	// sawRow says the journal holds a row above the cursor. It is what tells
 	// apiStream that a cursor with nothing to replay sits beyond the journal,
 	// rather than above rows that are waiting for it.

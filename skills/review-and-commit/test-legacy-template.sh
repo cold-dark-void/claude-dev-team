@@ -59,7 +59,7 @@ if grep -qF 'equivalent to /review-and-commit' "$COUNCIL"; then
 else
   ok "council SKILL.md does not call the commands equivalent"
 fi
-if printf '%s\n' 'equivalent to /review-and-commit' | grep -qF 'equivalent to /review-and-commit'; then
+if grep -qF 'equivalent to /review-and-commit' <<<"$(printf '%s\n' 'equivalent to /review-and-commit')"; then
   ok "control: the equivalent-phrase probe matches the old wording"
 else
   bad "control: the equivalent-phrase probe is dead"
@@ -84,8 +84,8 @@ diff_review=$(awk '
   insec && /^### / { exit }
   insec { print }
 ' "$ROOT/skills/council/phases-6-7.md")
-if printf '%s\n' "$diff_review" | grep -qF 'skills/review-and-commit/bucket.sh' \
-  && printf '%s\n' "$diff_review" | grep -qF 'skills/council/templates/legacy-review.md'; then
+if grep -qF 'skills/review-and-commit/bucket.sh' <<<"$diff_review" \
+  && grep -qF 'skills/council/templates/legacy-review.md' <<<"$diff_review"; then
   ok "council --diff prints the shared template via bucket.sh"
 else
   bad "council --diff has no shared-template render step"
@@ -103,7 +103,7 @@ s3=$(awk '
   insec && /^## / { exit }
   insec { print }
 ' "$SKILL")
-if printf '%s\n' "$s3" | grep -qF -- '--tier full'; then
+if grep -qF -- '--tier full' <<<"$s3"; then
   ok "the preflight fence passes --tier full"
 else
   bad "the preflight fence does not pass --tier full"
@@ -155,9 +155,9 @@ fin_out=$(bash "$ENG" finalize --plan-file "$FIN/plan.json" \
 fin_rc=$?
 set -e
 if [ "$fin_rc" -eq 0 ] \
-  && printf '%s\n' "$fin_out" | grep -qF '## Other' \
-  && printf '%s\n' "$fin_out" | grep -qF 'must remain unstruck' \
-  && ! printf '%s\n' "$fin_out" | grep -qF 'must be struck and must not block'; then
+  && grep -qF '## Other' <<<"$fin_out" \
+  && grep -qF 'must remain unstruck' <<<"$fin_out" \
+  && ! grep -qF 'must be struck and must not block' <<<"$fin_out"; then
   ok "diff finalize prints the unstruck legacy review"
 else
   bad "diff finalize review rc=$fin_rc err=$(head -c 200 "$FIN/err") out=$(printf '%s' "$fin_out" | head -c 300)"
@@ -173,7 +173,7 @@ claim_out=$(bash "$ENG" finalize --plan-file "$FIN/claim-plan.json" \
   --judge-output "$FIXDIR/judge-mixed.json" --report-out "$FIN/claim.md" 2>"$FIN/claim.err")
 claim_rc=$?
 set -e
-if printf '%s\n' "$claim_out" | grep -qF '## Other'; then
+if grep -qF '## Other' <<<"$claim_out"; then
   bad "claim finalize printed the diff review (rc=$claim_rc)"
 else
   ok "claim finalize does not print the diff review"

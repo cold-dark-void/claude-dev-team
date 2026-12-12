@@ -107,7 +107,7 @@ assert_rationale_shape() {
   case "$rationale" in
     *$'\n'*) fail "$label: rationale has an embedded newline" ; return ;;
   esac
-  if printf '%s' "$rationale" | grep -q '[[:cntrl:]]'; then
+  if grep -q '[[:cntrl:]]' <<<"$rationale"; then
     fail "$label: rationale has a control char"
   else
     pass "$label: rationale has no control chars"

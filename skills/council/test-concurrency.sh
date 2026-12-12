@@ -88,7 +88,7 @@ ngrep_file() {  # ngrep_file <label> <fixed-string> <file>
   if grep -qF -- "$2" "$3"; then bad "$1 (present: $2 in $3)"; else ok "$1"; fi
 }
 ngrep_code() {  # ngrep_code <label> <fixed-string> <file> — full-line comments stripped
-  if sed 's/^[[:space:]]*#.*//' "$3" | grep -qF -- "$2"; then
+  if grep -qF -- "$2" <<<"$(sed 's/^[[:space:]]*#.*//' "$3")"; then
     bad "$1 (present in code: $2 in $3)"
   else
     ok "$1"
@@ -96,10 +96,10 @@ ngrep_code() {  # ngrep_code <label> <fixed-string> <file> — full-line comment
 }
 flat() { tr -s '[:space:]' ' ' < "$1"; }  # fenced prose wraps; match the flattened file
 flat_has() {  # flat_has <label> <fixed-string> <file>
-  if flat "$3" | grep -qF -- "$2"; then ok "$1"; else bad "$1 (missing: $2 in $3)"; fi
+  if grep -qF -- "$2" <<<"$(flat "$3")"; then ok "$1"; else bad "$1 (missing: $2 in $3)"; fi
 }
 ngrep_flat() {  # ngrep_flat <label> <fixed-string> <file>
-  if flat "$3" | grep -qF -- "$2"; then bad "$1 (present: $2 in $3)"; else ok "$1"; fi
+  if grep -qF -- "$2" <<<"$(flat "$3")"; then bad "$1 (present: $2 in $3)"; else ok "$1"; fi
 }
 # cap_audit <file>... — one row per Spawn-concurrency-cap fence paragraph:
 # <file> <tier> <waves-read> <unset-clause> <contract-cite>. A paragraph runs
@@ -385,8 +385,8 @@ else
   done
   for c in "--diff --concurrency 0" "--diff --concurrency abc" "--diff --concurrency 2.5" "--diff --concurrency" "--diff --concurrency=" "--blind --concurrency -3"; do
     run_fence "$c"
-    if [ "$FENCE_RC" = "64" ] && printf '%s\n' "$FENCE_OUT" | grep -qF 'Usage: /council' \
-       && printf '%s\n' "$FENCE_OUT" | grep -qF -- '--concurrency'; then
+    if [ "$FENCE_RC" = "64" ] && grep -qF 'Usage: /council' <<<"$FENCE_OUT" \
+       && grep -qF -- '--concurrency' <<<"$FENCE_OUT"; then
       ok "fence fails closed 64 + usage on '$c'"
     else
       bad "fence on '$c': rc=$FENCE_RC (want 64 with usage), out=$(printf '%s' "$FENCE_OUT" | head -1)"

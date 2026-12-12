@@ -67,7 +67,7 @@ env CURL_DELAY=3 bash "$POLLER" > "$HERMETIC_ROOT/a.out" 2>&1 &
 APA=$!
 sleep 1
 run_poller
-if [ "$P_RC" -eq 75 ] && printf '%s' "$P_ERR" | grep -q "another poller holds the lock" \
+if [ "$P_RC" -eq 75 ] && grep -q "another poller holds the lock" <<<"$P_ERR" \
   && [ "$(offset_val)" = "100" ]; then
   ok "AC22 second concurrent start exits 75 without state mutation"
 else
@@ -88,7 +88,7 @@ seed_token
 mkdir -m 700 -p "$STATE_ROOT/state"
 printf 'abc\n' > "$STATE_ROOT/state/offset"
 run_poller
-if [ "$P_RC" -eq 2 ] && printf '%s' "$P_ERR" | grep -q "refusing to fetch" \
+if [ "$P_RC" -eq 2 ] && grep -q "refusing to fetch" <<<"$P_ERR" \
   && [ ! -s "$CALLS_LOG" ] && [ "$(offset_val)" = "abc" ]; then
   ok "AC22 non-numeric offset: exit 2, no fetch, no state advance"
 else
@@ -222,7 +222,7 @@ seed_paired "197372681"
 put_resp_file "getUpdates" "$FIXTURES/ratelimited-429.json"
 run_poller
 hb_age=$(( $(date +%s) - $(stat -c %Y "$STATE_ROOT/state/heartbeat" 2>/dev/null || echo 0) ))
-if [ "$P_RC" -eq 0 ] && printf '%s' "$P_ERR" | grep -q "retry_after=2" \
+if [ "$P_RC" -eq 0 ] && grep -q "retry_after=2" <<<"$P_ERR" \
   && [ "$(offset_val)" = "100" ] && [ "$hb_age" -le 5 ]; then
   ok "429 response: retry_after honored in the log, exit 0, offset unchanged, heartbeat touched"
 else
@@ -267,7 +267,7 @@ put_outbox "main" "keep me"
 put_resp "getUpdates" '{"ok":true,"result":[]}'
 put_resp "sendMessage" '__CURL_FAIL__'
 run_poller
-if [ "$P_RC" -eq 0 ] && printf '%s' "$P_ERR" | grep -q "record kept" \
+if [ "$P_RC" -eq 0 ] && grep -q "record kept" <<<"$P_ERR" \
   && [ "$(find "$STATE_ROOT/spool/main/outbox" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')" = "1" ]; then
   ok "drain: failed send keeps the record and the cycle still exits 0"
 else
@@ -360,7 +360,7 @@ PATH="${PATH#"$BB_BIN:"}"
 if [ "$P_RC" -eq 0 ] \
   && [ "$(find "$HERMETIC_ROOT/tmp" -maxdepth 1 -name 'intercom-longread-*' 2>/dev/null | wc -l | tr -d ' ')" = "0" ] \
   && [ "$(find "$STATE_ROOT/spool/main/outbox" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')" = "1" ] \
-  && printf '%s' "$P_ERR" | grep -q "record kept"; then
+  && grep -q "record kept" <<<"$P_ERR"; then
   ok "CDT-528: failing sendDocument removes the temp dir and keeps the record for retry"
 else
   bad "CDT-528 fail path: rc=$P_RC err=$P_ERR"
@@ -662,9 +662,9 @@ unset CURL_STDERR_ECHO
 hb_after=$(stat -c %Y "$STATE_ROOT/state/heartbeat" 2>/dev/null || echo 0)
 if [ "$W_RC" -eq 0 ] && [ -z "$W_OUT" ] \
   && [ "$hb_after" -gt "$hb_aged" ] && [ "$(offset_val)" = "$off_before" ] \
-  && ! printf '%s' "$W_OUT" | grep -q 'poller:' \
-  && ! printf '%s' "$W_OUT" | grep -q 'curl:' \
-  && ! printf '%s' "$W_OUT" | grep -q '\[scrubbed\]'; then
+  && ! grep -q 'poller:' <<<"$W_OUT" \
+  && ! grep -q 'curl:' <<<"$W_OUT" \
+  && ! grep -q '\[scrubbed\]' <<<"$W_OUT"; then
   ok "CDT-512-C1 AC2 paired idle: empty stdout, rc 0, heartbeat advances, offset unchanged, no poller stderr"
 else
   bad "CDT-512-C1 idle: rc=$W_RC out=[$W_OUT] hb $hb_aged->$hb_after off=$(offset_val)"
@@ -689,7 +689,7 @@ put_resp "getUpdates" "$(result_body "$(upd_msg 100 197372681 "hello there secre
 run_watch
 want="intercom: inbound sid=main path=$STATE_ROOT/spool/main/inbox"
 if [ "$W_RC" -eq 0 ] && [ "$W_OUT" = "$want" ] \
-  && ! printf '%s' "$W_OUT" | grep -q 'hello there secret'; then
+  && ! grep -q 'hello there secret' <<<"$W_OUT"; then
   ok "CDT-512-C1 AC3 inbound one sid: exact wake grammar, no message text"
 else
   bad "CDT-512-C1 inbound one: rc=$W_RC out=[$W_OUT] want=[$want]"
@@ -707,7 +707,7 @@ want="intercom: inbound sid=sess-a,sess-b path=$STATE_ROOT/spool/sess-a/inbox $S
 if [ "$W_RC" -eq 0 ] && [ "$W_OUT" = "$want" ] \
   && [ "$(inbox_n sess-a)" = "1" ] && [ "$(inbox_n sess-b)" = "1" ] \
   && [ "$(inbox_n main)" = "0" ] \
-  && ! printf '%s' "$W_OUT" | grep -q 'secret'; then
+  && ! grep -q 'secret' <<<"$W_OUT"; then
   ok "CDT-512-C1 (CDT-535 sticky) inbound two sids: mapped topics route to their own sid with zero pending, no body dump"
 else
   bad "CDT-512-C1 inbound two: rc=$W_RC out=[$W_OUT] want=[$want] a=$(inbox_n sess-a) b=$(inbox_n sess-b) main=$(inbox_n main)"
@@ -863,7 +863,7 @@ want_in="intercom: inbound sid=main path=$STATE_ROOT/spool/main/inbox"
 want_both="$want_in
 intercom: poller exit 4"
 if [ "$W_RC" -eq 0 ] && [ "$W_OUT" = "$want_both" ] \
-  && ! printf '%s' "$W_OUT" | grep -q 'combined secret'; then
+  && ! grep -q 'combined secret' <<<"$W_OUT"; then
   ok "CDT-512-C1 AC4 combined: inbound then failure"
 else
   bad "CDT-512-C1 combined: rc=$W_RC out=[$W_OUT] want=[$want_both]"
@@ -884,8 +884,8 @@ ok_empty_result
 export CURL_STDERR_ECHO=1
 run_watch
 unset CURL_STDERR_ECHO
-if [ "$W_RC" -eq 0 ] && ! printf '%s' "$W_OUT" | grep -qF "$SENTINEL" \
-  && ! printf '%s' "$W_ERR" | grep -qF "$SENTINEL" \
+if [ "$W_RC" -eq 0 ] && ! grep -qF "$SENTINEL" <<<"$W_OUT" \
+  && ! grep -qF "$SENTINEL" <<<"$W_ERR" \
   && ! grep -qF "$SENTINEL" "$ARGV_LOG" 2>/dev/null; then
   ok "CDT-512-C1 AC6 sentinel absent from adapter stdout/stderr/argv"
 else
@@ -930,7 +930,7 @@ if [ "$P_RC" -eq 0 ] && [ "$(inbox_n solo)" = "1" ] && [ "$(inbox_n main)" = "0"
   && [ "$(jq -r '.text' "$(inbox_files solo)")" = "stray reply" ] \
   && [ "$(offset_val)" = "301" ] \
   && [ "$(calls_count createForumTopic)" = "0" ] \
-  && ! printf '%s' "$P_ERR" | grep -q "unmapped"; then
+  && ! grep -q "unmapped" <<<"$P_ERR"; then
   ok "CDT-529 AC2 unmapped thread + exactly one active session routes to that sid"
 else
   bad "CDT-529 AC2: rc=$P_RC solo=$(inbox_n solo) main=$(inbox_n main) err=$P_ERR"
@@ -991,7 +991,7 @@ put_resp "getUpdates" "$(result_body "$(upd_msg 300 197372681 "to a stale topic"
 run_poller
 if [ "$P_RC" -eq 0 ] && [ "$(inbox_n sess-a)" = "1" ] && [ "$(inbox_n other)" = "0" ] \
   && [ "$(inbox_n main)" = "0" ] \
-  && ! printf '%s' "$P_ERR" | grep -q "unmapped"; then
+  && ! grep -q "unmapped" <<<"$P_ERR"; then
   ok "CDT-529 AC5 theft regression: inactive mapped thread routes to its own sid, not the single active session"
 else
   bad "CDT-529 AC5 theft: rc=$P_RC a=$(inbox_n sess-a) other=$(inbox_n other) main=$(inbox_n main) err=$P_ERR"
@@ -1139,7 +1139,7 @@ put_resp "getUpdates" "$(result_body "$(upd_msg 300 197372681 "plain talk")")"
 run_poller
 warn_lines=$(printf '%s\n' "$P_ERR" | grep -c 'correlation miss' || true)
 if [ "$P_RC" -eq 0 ] && [ "$(inbox_n main)" = "1" ] && [ "$warn_lines" -eq 1 ] \
-  && printf '%s' "$P_ERR" | grep -q 'session sess-x has an unanswered question'; then
+  && grep -q 'session sess-x has an unanswered question' <<<"$P_ERR"; then
   ok "CDT-529 Q3 plain chat + non-default pending: one correlation-miss warn naming sess-x"
 else
   bad "CDT-529 Q3 miss: rc=$P_RC main=$(inbox_n main) warns=$warn_lines err=$P_ERR"
@@ -1151,7 +1151,7 @@ put_pending "main" "q_m1" "main active" "$(date +%s)"
 put_resp "getUpdates" "$(result_body "$(upd_msg 300 197372681 "plain again")")"
 run_poller
 if [ "$P_RC" -eq 0 ] && [ "$(inbox_n main)" = "1" ] \
-  && ! printf '%s' "$P_ERR" | grep -q 'correlation miss'; then
+  && ! grep -q 'correlation miss' <<<"$P_ERR"; then
   ok "CDT-529 Q3 plain chat + only-default pending: no correlation-miss warn"
 else
   bad "CDT-529 Q3 default-pending: rc=$P_RC main=$(inbox_n main) err=$P_ERR"
@@ -1165,7 +1165,7 @@ ok_empty_result
 put_resp_file "createForumTopic" "$FIXTURES/rejected-400.json"
 run_poller
 if [ "$P_RC" -eq 0 ] && [ "$(calls_count createForumTopic)" = "1" ] \
-  && printf '%s' "$P_ERR" | grep -q 'createForumTopic rejected' \
+  && grep -q 'createForumTopic rejected' <<<"$P_ERR" \
   && [ "$(calls_count sendMessage)" = "1" ] \
   && grep -Fq 'text=need an answer' "$ARGV_LOG" \
   && ! grep -Fq 'message_thread_id=' "$ARGV_LOG" \
@@ -1205,13 +1205,13 @@ put_resp_file "createForumTopic" "$FIXTURES/rejected-400.json"
 run_poller
 rej="$STATE_ROOT/state/topic-reject.tsv"
 if [ "$P_RC" -eq 0 ] && [ "$(calls_count createForumTopic)" = "1" ] \
-  && printf '%s' "$P_ERR" | grep -q 'createForumTopic rejected' \
+  && grep -q 'createForumTopic rejected' <<<"$P_ERR" \
   && [ "$(calls_count sendMessage)" = "1" ] \
   && ! grep -Fq 'message_thread_id=' "$ARGV_LOG" \
   && [ "$(wc -l < "$rej" 2>/dev/null | tr -d ' ')" = "1" ] \
   && [ "$(stat -c %a "$rej" 2>/dev/null || stat -f %Lp "$rej")" = "600" ] \
   && [ "$(cut -f1 "$rej")" = "cache-sid" ] \
-  && [ "$(cut -f2 "$rej" | grep -Eq '^[0-9]+$' && echo yes)" = "yes" ]; then
+  && [ "$(grep -Eq '^[0-9]+$' <<<"$(cut -f2 "$rej")" && echo yes)" = "yes" ]; then
   ok "CDT-531 AC3 first 400 rejection: one call, warn once, cached sid<TAB>epoch 0600, plain chat"
 else
   bad "CDT-531 AC3 first rejection: rc=$P_RC calls=$(calls_count createForumTopic) rej=[$(cat "$rej" 2>/dev/null)] mode=$(stat -c %a "$rej" 2>/dev/null) err=$P_ERR"
@@ -1220,7 +1220,7 @@ put_outbox "cache-sid" "second try"
 run_poller
 if [ "$P_RC" -eq 0 ] && [ "$(calls_count createForumTopic)" = "0" ] \
   && [ "$(calls_count sendMessage)" = "1" ] \
-  && ! printf '%s' "$P_ERR" | grep -q 'createForumTopic rejected' \
+  && ! grep -q 'createForumTopic rejected' <<<"$P_ERR" \
   && grep -Fq 'text=second try' "$ARGV_LOG" \
   && ! grep -Fq 'message_thread_id=' "$ARGV_LOG"; then
   ok "CDT-531 AC3 cached sid: zero create calls, no re-warn, plain-chat delivery"
@@ -1286,7 +1286,7 @@ seed_paired "197372681"
 put_outbox "dead-sid" "transport down"
 printf '__CURL_FAIL__\n' > "$RESP_DIR/createForumTopic"
 run_poller
-if [ "$P_RC" -eq 0 ] && printf '%s' "$P_ERR" | grep -q 'cannot reach Telegram for outbox' \
+if [ "$P_RC" -eq 0 ] && grep -q 'cannot reach Telegram for outbox' <<<"$P_ERR" \
   && [ -f "$STATE_ROOT/spool/dead-sid/outbox/900000000_0_test.json" ] \
   && [ ! -e "$STATE_ROOT/state/topic-reject.tsv" ]; then
   ok "CDT-531 AC4 transport failure is not cached and the record is kept"

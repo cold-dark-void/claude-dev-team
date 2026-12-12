@@ -522,7 +522,7 @@ else
 fi
 
 # Fail-closed emitter must not depend on jq.
-if awk '/^fail_closed\(\)/,/^}/' "$TG" | grep -q 'jq'; then
+if grep -q 'jq' <<<"$(awk '/^fail_closed\(\)/,/^}/' "$TG")"; then
   echo "FAIL: fail_closed() depends on jq"; record_fail "fail_closed() depends on jq"; fail=1
 else
   echo "OK: fail_closed() is jq-free"

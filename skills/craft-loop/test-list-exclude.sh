@@ -56,13 +56,13 @@ printf '%s\n' findings > "$LOOPS/$STEM.findings.md"
 printf '%s\n' ledger > "$LOOPS/$STEM.ledger.md"
 
 OUT=$(cd "$ROOT" && bash -c "$FENCE")
-printf '%s\n' "$OUT" | grep -qx "$LOOPS/$STEM.md" \
+grep -qx "$LOOPS/$STEM.md" <<<"$OUT" \
   && pass_line "program file is listed" || fail_line "program file is listed"
-printf '%s\n' "$OUT" | grep -q "$STEM.journal.md" \
+grep -q "$STEM.journal.md" <<<"$OUT" \
   && fail_line "journal companion excluded" || pass_line "journal companion excluded"
-printf '%s\n' "$OUT" | grep -q "$STEM.findings.md" \
+grep -q "$STEM.findings.md" <<<"$OUT" \
   && fail_line "findings companion excluded" || pass_line "findings companion excluded"
-printf '%s\n' "$OUT" | grep -q "$STEM.ledger.md" \
+grep -q "$STEM.ledger.md" <<<"$OUT" \
   && fail_line "ledger companion excluded" || pass_line "ledger companion excluded"
 
 echo "craft-loop list exclude: $pass passed, $fail failed"

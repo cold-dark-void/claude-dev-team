@@ -45,7 +45,7 @@ REAL_SQLITE=$(command -v sqlite3)
 cat > "$SHIM/sqlite3" <<EOF
 #!/usr/bin/env bash
 in=\$(cat)
-if printf '%s\n' "\$in" | grep -q '^\\.load'; then
+if grep -q '^\\.load' <<<"\$in"; then
   printf '%s\n' "\$in" >> "$FIX/shim.log"
   exit 0
 fi
@@ -133,7 +133,7 @@ set +e
 PATH="$DL/bin:$PATH" bash "$HERE/download-extensions.sh" "$DL/proj" >"$DL/out" 2>"$DL/err"
 DL_RC=$?
 set -e
-if [ "$DL_RC" -eq 0 ] && grep -q 'SHA-256 mismatch' "$DL/err" && ! find "$DL/proj" -name '.dl.*' -o -name '.partial.*' | grep -q .; then
+if [ "$DL_RC" -eq 0 ] && grep -q 'SHA-256 mismatch' "$DL/err" && ! grep -q . <<<"$(find "$DL/proj" -name '.dl.*' -o -name '.partial.*')"; then
   ok "failed download verifies the temp file, then leaves no partial"
 else
   bad "download temp rc=$DL_RC err=$(head -n 20 "$DL/err")"

@@ -256,7 +256,7 @@ set +e
 UOUT=$(LC_ALL=C python3 "$HERE/assemble.py" assemble-file "$UNI" 2>"$WORK/uni.err")
 URC=$?
 set -e
-if [ "$URC" -eq 0 ] && printf '%s\n' "$UOUT" | grep -q 'héllo'; then
+if [ "$URC" -eq 0 ] && grep -q 'héllo' <<<"$UOUT"; then
   pass "utf-8 under LC_ALL=C"
 else
   bad "utf-8 under LC_ALL=C rc=$URC"

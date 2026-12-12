@@ -169,7 +169,7 @@ if [ ! -f "$DAEMON" ]; then
 else
   out=$(bash -c '. "'"$DAEMON"'"' 2>&1)
   rc=$?
-  if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'subprocess CLI'; then
+  if [ "$rc" -eq 1 ] && grep -q 'subprocess CLI' <<<"$out"; then
     ok "CDT-509 AC5 daemon.sh refuses to be sourced (rc 1 + message)"
   else
     bad "CDT-509 AC5 daemon.sh source guard: rc=$rc out=$out"
@@ -187,7 +187,7 @@ else
     ok "CDT-509 AC5 daemon.sh has no py/node/rb/pl interpreter"
   fi
 
-  if grep -nE 'sendChatAction' "$DAEMON" | grep -qE 'while |sleep '; then
+  if grep -qE 'while |sleep ' <<<"$(grep -nE 'sendChatAction' "$DAEMON")"; then
     bad "CDT-509 AC9 daemon.sh typing-keepalive loop"
   else
     ok "CDT-509 AC9 daemon.sh has no typing-keepalive loop"
@@ -521,7 +521,7 @@ if [ ! -f "$START_DAEMON" ]; then
 else
   out=$(bash -c '. "'"$START_DAEMON"'"' 2>&1)
   rc=$?
-  if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'subprocess CLI'; then
+  if [ "$rc" -eq 1 ] && grep -q 'subprocess CLI' <<<"$out"; then
     ok "CDT-527 AC5 start-daemon.sh refuses to be sourced (rc 1 + message)"
   else
     bad "CDT-527 AC5 start-daemon.sh source guard: rc=$rc out=$out"
@@ -535,8 +535,8 @@ else
   rc=$?
   assert_no_compose_up "CDT-527 AC5 start-daemon uid 0"
   assert_no_docker_pull "CDT-527 AC5 start-daemon uid 0"
-  if [ "$rc" -eq 1 ] && ! printf '%s' "$out" | grep -qF "$SENTINEL" \
-    && ! printf '%s' "$out" | grep -qF "$TEST_TOKEN"; then
+  if [ "$rc" -eq 1 ] && ! grep -qF "$SENTINEL" <<<"$out" \
+    && ! grep -qF "$TEST_TOKEN" <<<"$out"; then
     ok "CDT-527 AC5 start-daemon.sh INTERCOM_UID=0 → rc 1, no up, token-free"
   else
     bad "CDT-527 AC5 start-daemon uid 0: rc=$rc out=$out"
@@ -553,8 +553,8 @@ else
     out=$(bash "$START_DAEMON" 2>&1)
     rc=$?
     assert_no_compose_up "CDT-527 AC6 start-daemon held lock"
-    if [ "$rc" -eq 75 ] && printf '%s' "$out" | grep -q 'watch.sh' \
-      && ! printf '%s' "$out" | grep -qF "$SENTINEL"; then
+    if [ "$rc" -eq 75 ] && grep -q 'watch.sh' <<<"$out" \
+      && ! grep -qF "$SENTINEL" <<<"$out"; then
       ok "CDT-527 AC6 start-daemon.sh held poller.lock → rc 75, mentions watch.sh"
     else
       bad "CDT-527 AC6 start-daemon held lock: rc=$rc out=$out"
@@ -573,7 +573,7 @@ else
   rc=$?
   assert_no_docker_pull "CDT-567 AC1 start-daemon identity running"
   if [ "$rc" -eq 0 ] && docker_mock_logged_up \
-    && ! printf '%s' "$out" | grep -q 'watch.sh'; then
+    && ! grep -q 'watch.sh' <<<"$out"; then
     ok "CDT-567 AC1 identity running: up -d --build --force-recreate (no exit-0 skip)"
   else
     bad "CDT-567 AC1 identity running: rc=$rc log=$(tr '\n' ' ' < "${DOCKER_MOCK_LOG:-/dev/null}") out=$out"
@@ -592,7 +592,7 @@ else
     rc=$?
     assert_no_docker_pull "CDT-567 AC2 start-daemon lock-held running"
     if [ "$rc" -eq 0 ] && docker_mock_logged_up \
-      && ! printf '%s' "$out" | grep -q 'watch.sh'; then
+      && ! grep -q 'watch.sh' <<<"$out"; then
       ok "CDT-567 AC2 identity running + held lock: up --force-recreate, rc 0 (not 75)"
     else
       bad "CDT-567 AC2 lock-held running: rc=$rc out=$out log=$(tr '\n' ' ' < "${DOCKER_MOCK_LOG:-/dev/null}")"
@@ -621,7 +621,7 @@ else
 
   # token sentinel absent from argv/env log and stdout/stderr
   leak=""
-  printf '%s' "$out" | grep -qF "$SENTINEL" && leak="$leak stdout/stderr"
+ grep -qF "$SENTINEL" <<<"$out" && leak="$leak stdout/stderr"
   grep -qF "$SENTINEL" "$DOCKER_MOCK_LOG" 2>/dev/null && leak="$leak argv-log"
   grep -qF "$SENTINEL" "$DOCKER_MOCK_ENV" 2>/dev/null && leak="$leak env-log"
   if [ -z "$leak" ] && [ "$rc" -eq 0 ]; then
@@ -688,7 +688,7 @@ if [ -f "$COMPOSE" ]; then
   side_block=$(awk '/^  sidecar:/{f=1; print; next} f && /^  [A-Za-z][A-Za-z-]*:/{f=0} f' "$COMPOSE")
 fi
 side_has() { # PATTERN — rc 0 when PATTERN matches the sidecar service block
-  [ -n "$side_block" ] && printf '%s\n' "$side_block" | grep -Eq "$1"
+  [ -n "$side_block" ] && grep -Eq "$1" <<<"$side_block"
 }
 side_ac4() { # LABEL PATTERN
   if side_has "$2"; then ok "CDT-568 AC4 sidecar $1"; else bad "CDT-568 AC4 sidecar $1 missing"; fi
@@ -729,14 +729,14 @@ AC4_PIN=$(grep -Eo 'docker\.io/library/alpine@sha256:[0-9a-f]{64}' "$COMPOSE" 2>
 AC4_FROM_PIN=$(grep -Eo '^FROM .*@sha256:[0-9a-f]{64}$' "$DOCKERFILE" 2>/dev/null | head -n 1)
 echo "--- exhibit AC4 sidecar image pin: compose-base-pin=[$AC4_PIN] dockerfile-from=[$AC4_FROM_PIN] ---"
 if [ -n "$side_block" ] && side_has 'dockerfile:[[:space:]]*skills/intercom/Dockerfile' \
-  && printf '%s' "$AC4_PIN" | grep -Eq '@sha256:[0-9a-f]{64}$' \
-  && printf '%s' "$AC4_FROM_PIN" | grep -Eq '@sha256:[0-9a-f]{64}$'; then
+  && grep -Eq '@sha256:[0-9a-f]{64}$' <<<"$AC4_PIN" \
+  && grep -Eq '@sha256:[0-9a-f]{64}$' <<<"$AC4_FROM_PIN"; then
   ok "AC4 sidecar service image is digest-pinned ($AC4_PIN)"
 else
   bad "AC4 sidecar image pin missing: compose=[$AC4_PIN] from=[$AC4_FROM_PIN]"
 fi
 echo "--- exhibit AC4 sidecar cap_drop span: $(printf '%s\n' "$side_block" | grep 'cap_drop:' | head -n 1 | sed 's/^[[:space:]]*//') ---"
-if printf '%s\n' "$side_block" | grep -Eq '^[[:space:]]*cap_drop:[[:space:]]*\["ALL"\][[:space:]]*$'; then
+if grep -Eq '^[[:space:]]*cap_drop:[[:space:]]*\["ALL"\][[:space:]]*$' <<<"$side_block"; then
   ok 'AC4 sidecar cap_drop equals the exact span ["ALL"]'
 else
   bad "AC4 sidecar cap_drop is not exactly [\"ALL\"]: $(printf '%s\n' "$side_block" | grep 'cap_drop:' | head -n 1)"

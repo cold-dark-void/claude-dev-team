@@ -103,10 +103,10 @@ fi
 # wall-clock budget for the queue (the recorded CDT-714 failure). -----------
 SLOT_SPEC=$(sed -n '/^  \*\*Spawn slot wait (CDT-721-C3)\.\*\*/,/^$/p' "$ROOT/$SPEC")
 if [ -n "$SLOT_SPEC" ] \
-  && printf '%s' "$SLOT_SPEC" | grep -qF 'MUST NOT count toward BC6' \
-  && printf '%s' "$SLOT_SPEC" | grep -qF 'slot-wait.sh begin' \
-  && printf '%s' "$SLOT_SPEC" | grep -qF 'slot-wait.sh end' \
-  && printf '%s' "$SLOT_SPEC" | grep -qF 'run_start_epoch += WAIT_DELTA'; then
+  && grep -qF 'MUST NOT count toward BC6' <<<"$SLOT_SPEC" \
+  && grep -qF 'slot-wait.sh begin' <<<"$SLOT_SPEC" \
+  && grep -qF 'slot-wait.sh end' <<<"$SLOT_SPEC" \
+  && grep -qF 'run_start_epoch += WAIT_DELTA' <<<"$SLOT_SPEC"; then
   pass "SPEC-033 M9a region carries the spawn-slot-wait exclusion with the synthetic-epoch re-mint"
 else
   fail "SPEC-033 missing the 'Spawn slot wait (CDT-721-C3)' paragraph beside M9a"
@@ -288,7 +288,7 @@ if [ -n "$REMINT_FENCE" ]; then
   # Same check from the ORIGINAL (pre-wait) run start reports a wall_clock breach.
   RC=0
   BREACH_JSON=$(bash "$BUDGET" 3 "$ORIG_START" "$CAP_ITER" "$CAP_WALL" 2>/dev/null) || RC=$?
-  if [ "$RC" -eq 6 ] && printf '%s' "$BREACH_JSON" | grep -q '"reason":"wall_clock"'; then
+  if [ "$RC" -eq 6 ] && grep -q '"reason":"wall_clock"' <<<"$BREACH_JSON"; then
     pass "budget-check.sh reports a wall_clock breach from the original (pre-wait) run start"
   else
     fail "budget-check.sh rc=$RC (want 6, wall_clock) from the original run start"
@@ -297,7 +297,7 @@ if [ -n "$REMINT_FENCE" ]; then
   # RUN_ID stays whatever the caller already carries — the fence never touches it.
   RUN_ID_BEFORE="orchestrate-$TICKET-$ORIG_START"
   RUN_ID_AFTER_BODY=$(printf '%s\n' "$REMINT_FENCE" | sed "s#<ISSUE-ID>#$TICKET#g")
-  if ! printf '%s' "$RUN_ID_AFTER_BODY" | grep -q 'RUN_ID='; then
+  if ! grep -q 'RUN_ID=' <<<"$RUN_ID_AFTER_BODY"; then
     pass "re-mint fence never assigns RUN_ID (unchanged)"
   else
     fail "re-mint fence assigns RUN_ID — it must stay the Step-0 literal"
@@ -345,7 +345,7 @@ NEG_EOF
   rm -rf "$NEGROOT"
   if [ "$NEG_RC" -eq 0 ]; then
     fail "re-mint fence exited 0 with an unresolvable RS (want non-zero)"
-  elif printf '%s' "$NEG_OUT" | grep -q '^RUN_START_EPOCH='; then
+  elif grep -q '^RUN_START_EPOCH=' <<<"$NEG_OUT"; then
     fail "re-mint fence printed RUN_START_EPOCH with an unresolvable RS"
   elif [ -z "$NEG_STDERR" ]; then
     fail "re-mint fence wrote nothing to stderr on an unresolvable RS"

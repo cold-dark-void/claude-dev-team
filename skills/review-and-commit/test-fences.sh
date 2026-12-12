@@ -109,9 +109,9 @@ check "Step 3: the printed plan file exists and holds the preflight output" \
 # validation, so no fence here may call a resolver, and an absent flag must add
 # nothing to the engine argv.
 check "Step 3: the fence forwards --concurrency" \
-  bash -c 'printf "%s\n" "$1" | grep -q -- "--concurrency"' _ "$STEP3"
+  bash -c 'grep -q -- "--concurrency" <<<"$1"' _ "$STEP3"
 check "Step 3: the fence calls no concurrency resolver (one merge, in the engine)" \
-  bash -c '! printf "%s\n" "$1" | grep -qE "resolve-concurrency|resolve-model|COUNCIL_CONCURRENCY"' _ "$STEP3"
+  bash -c '! grep -qE "resolve-concurrency|resolve-model|COUNCIL_CONCURRENCY" <<<"$1"' _ "$STEP3"
 check "Step 3: SKILL.md has no resolver --flag form (no re-merge at this call site)" \
   bash -c '! grep -q -- "--flag" "$1"' _ "$SKILL_MD"
 check "Step 3: SKILL.md does not read the Model map layer itself" \
@@ -138,7 +138,7 @@ check "Step 3: the passthrough adds exactly the two cap tokens (argc=9, got $(gr
 check "Step 3: the passthrough keeps --scope diff --preset diff-mode --tier full" \
   bash -c 'grep -qx "arg=--scope" "$1" && grep -qx "arg=diff" "$1" && grep -qx "arg=--preset" "$1" && grep -qx "arg=diff-mode" "$1" && grep -qx "arg=--tier" "$1" && grep -qx "arg=full" "$1"' _ "$STUB_LOG"
 check "Step 3: the cap rides preflight only — Step 1b and Step 5 fences omit it" \
-  bash -c '! printf "%s\n" "$1" "$2" | grep -q -- "--concurrency"' _ "$STEP1B" "$STEP5"
+  bash -c '! grep -q -- "--concurrency" <<<"$1" && ! grep -q -- "--concurrency" <<<"$2"' _ "$STEP1B" "$STEP5"
 check "Step 3: no empty argument reaches the engine" \
   bash -c '! grep -qx "arg=" "$1"' _ "$STUB_LOG"
 
@@ -163,9 +163,9 @@ ctl_c1=$({ bash "$LINT" --json "$ctl_md" 2>/dev/null || true; } | jq '[.[] | sel
 check "control: the detector counts a waived cross-fence read (got $ctl_c1)" [ "$ctl_c1" = "1" ]
 
 # Static 2: no shell expansion of a variable no shell ever sets
-check "Step 5: the fence has no \${degraded…} expansion" bash -c '! printf "%s\n" "$1" | grep -q "\${degraded"' _ "$STEP5"
+check "Step 5: the fence has no \${degraded…} expansion" bash -c '! grep -q "\${degraded" <<<"$1"' _ "$STEP5"
 check "control: the expansion probe fires on the old text" \
-  bash -c 'printf "%s\n" "$1" | grep -q "\${degraded"' _ '  ${degraded:+--verification-mode self-verified}'
+  bash -c 'grep -q "\${degraded" <<<"$1"' _ '  ${degraded:+--verification-mode self-verified}'
 
 # Exec 1: the model fills <PLAN_FILE> and <DEGRADED>=false; every argument
 # reaches the engine

@@ -116,9 +116,9 @@ SUM=$(awk '
   p && /^## / { exit }
   p { print }
 ' "$INIT")
-if printf '%s\n' "$SUM" | grep -qF 'escalation-gate.sh'; then ok
+if grep -qF 'escalation-gate.sh' <<<"$SUM"; then ok
 else bad "Step 9 summary omits escalation-gate.sh"; fi
-if printf '%s\n' "$SUM" | grep -qF 'uncomment test runner'; then
+if grep -qF 'uncomment test runner' <<<"$SUM"; then
   bad "Step 9 still says uncomment test runner"
 else ok; fi
 if grep -qF 'exits 0 by default' "$INIT"; then
@@ -138,12 +138,12 @@ SUM8=$(awk '
 if [ -z "$SUM8" ]; then
   bad "Step 8 summary section not found for cdt-547 check"
 else
-  if printf '%s\n' "$SUM8" | grep -qE '^  @[a-z0-9-]+: '; then
+  if grep -qE '^  @[a-z0-9-]+: ' <<<"$SUM8"; then
     bad "cdt-547 summary template still contains a bare imperative agent directive (@agent: …)"
   else ok; fi
-  if printf '%s\n' "$SUM8" | grep -qF 'STOP — print-only summary'; then ok
+  if grep -qF 'STOP — print-only summary' <<<"$SUM8"; then ok
   else bad "cdt-547 summary template missing the STOP print-only line"; fi
-  if printf '%s\n' "$SUM8" | grep -qF 'this summary is print-only'; then ok
+  if grep -qF 'this summary is print-only' <<<"$SUM8"; then ok
   else bad "cdt-547 summary template missing the print-only marker"; fi
 fi
 

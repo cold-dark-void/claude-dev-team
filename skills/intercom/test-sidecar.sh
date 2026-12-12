@@ -159,8 +159,8 @@ else
   bad "AC5 send count: rc=$S_RC sends=$AC5_SENDS"
 fi
 
-if notices | grep -qF 'reply received, queued to session main: 2 record(s) (qid=11, qid=12)' \
-  && notices | grep -qF 'reply received, queued to session beta: 1 record(s) (qid=21)'; then
+if grep -qF 'reply received, queued to session main: 2 record(s) (qid=11, qid=12)' <<<"$(notices)" \
+  && grep -qF 'reply received, queued to session beta: 1 record(s) (qid=21)' <<<"$(notices)"; then
   ok "AC5 notice grammar carries sid, record count and qids for each stale sid"
 else
   bad "AC5 notice text mismatch: $(notices | tr '\n' '|')"
@@ -173,7 +173,7 @@ else
 fi
 
 if ! grep -qF 'qid=13' "$ARGV_LOG" && ! grep -qF '13.ack' "$ARGV_LOG" \
-  && ! printf '%s' "$S_ERR" | grep -qF '13.ack'; then
+  && ! grep -qF '13.ack' <<<"$S_ERR"; then
   ok "AC5 *.ack* record skipped (no notice, no mention)"
 else
   bad "AC5 ack-suffixed record reached the notice path: $(cat "$ARGV_LOG")"
@@ -208,7 +208,7 @@ fi
 put_inbox ghost 0000000002_32.json 32 # no ghost.heartbeat at all: missing = stale
 run_cycle
 echo "--- exhibit AC6 missing-heartbeat cycle: sends=$(sends) notices=[$(notices | tr '\n' '|')] ---"
-if [ "$(sends)" -eq 1 ] && notices | grep -qF 'reply received, queued to session ghost'; then
+if [ "$(sends)" -eq 1 ] && grep -qF 'reply received, queued to session ghost' <<<"$(notices)"; then
   ok "AC6 missing heartbeat counts as stale (fail-notify)"
 else
   bad "AC6 fail-notify: sends=$(sends) notices=[$(notices | tr '\n' '|')]"
@@ -218,7 +218,7 @@ cfg_edit "$STATE_ROOT/config.json" '. + {session_stale_heartbeat_s: 50}'
 touch_ago "$STATE_ROOT/state/session/main.heartbeat" 100
 run_cycle
 echo "--- exhibit AC6 override cycle (threshold 50): sends=$(sends) notices=[$(notices | tr '\n' '|')] ---"
-if [ "$(sends)" -eq 1 ] && notices | grep -qF 'reply received, queued to session main'; then
+if [ "$(sends)" -eq 1 ] && grep -qF 'reply received, queued to session main' <<<"$(notices)"; then
   ok "AC6 session_stale_heartbeat_s config override honored (age 100s > 50s -> notice)"
 else
   bad "AC6 override: sends=$(sends) notices=[$(notices | tr '\n' '|')]"
@@ -326,7 +326,7 @@ mkdir -m 700 -p "$STATE_ROOT/spool/main/inbox"
 printf 'not json at all\n' > "$STATE_ROOT/spool/main/inbox/broken.json"
 run_cycle
 echo "--- exhibit AC8 malformed record: rc=$S_RC sends=$(sends) stderr=[$S_ERR] ---"
-if [ "$S_RC" -eq 0 ] && [ "$(sends)" -eq 0 ] && printf '%s' "$S_ERR" | grep -q 'malformed'; then
+if [ "$S_RC" -eq 0 ] && [ "$(sends)" -eq 0 ] && grep -q 'malformed' <<<"$S_ERR"; then
   ok "AC8 malformed record JSON: logged and skipped, no send, exit 0"
 else
   bad "AC8 malformed: rc=$S_RC sends=$(sends) err=[$S_ERR]"
@@ -337,7 +337,7 @@ cfg_edit "$STATE_ROOT/config.json" '.members = {"not-numeric": {name: "X", role:
 put_inbox main 0000000001_52.json 52
 run_cycle
 echo "--- exhibit AC8 no operator chat id: rc=$S_RC sends=$(sends) stderr=[$S_ERR] ---"
-if [ "$S_RC" -eq 0 ] && [ "$(sends)" -eq 0 ] && printf '%s' "$S_ERR" | grep -q 'no numeric member chat id'; then
+if [ "$S_RC" -eq 0 ] && [ "$(sends)" -eq 0 ] && grep -q 'no numeric member chat id' <<<"$S_ERR"; then
   ok "AC8 no operator chat id (unpaired): logged, nothing notified, exit 0"
 else
   bad "AC8 unpaired: rc=$S_RC sends=$(sends) err=[$S_ERR]"
@@ -369,7 +369,7 @@ rm -f "$SHIM_DIR/docker" # restore the docker-absent PATH for later legs
 echo
 echo "=== AC9: no second consumer, no poller-surface contact ==="
 
-if ! grep -v '^[[:space:]]*#' "$SIDECAR" | grep -q 'getUpdates'; then
+if ! grep -q 'getUpdates' <<<"$(grep -v '^[[:space:]]*#' "$SIDECAR")"; then
   ok "AC9 sidecar source contains no getUpdates call"
 else
   bad "AC9 getUpdates found in $SIDECAR"
@@ -427,8 +427,8 @@ run_cycle
 echo "--- exhibit AC13 sentinel sweep: sends=$(sends) argv_lines=$(wc -l < "$ARGV_LOG" | tr -d ' ') stderr=[$S_ERR] ---"
 if [ "$(sends)" -eq 1 ] \
   && ! grep -qF "$TEST_TOKEN" "$ARGV_LOG" "$CALLS_LOG" "$ERRF" 2>/dev/null \
-  && ! printf '%s' "$S_OUT" | grep -qF "$TEST_TOKEN" \
-  && ! printf '%s' "$S_ERR" | grep -qF "$TEST_TOKEN" \
+  && ! grep -qF "$TEST_TOKEN" <<<"$S_OUT" \
+  && ! grep -qF "$TEST_TOKEN" <<<"$S_ERR" \
   && ! grep -rqF "$TEST_TOKEN" "$STATE_ROOT" 2>/dev/null; then
   ok "AC13 token absent from argv capture, calls log, stderr, stdout and state files"
 else

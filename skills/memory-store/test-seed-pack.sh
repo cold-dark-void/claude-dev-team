@@ -60,7 +60,7 @@ assert_file() {
 
 assert_contains() {
   local name="$1" hay="$2" needle="$3"
-  if printf '%s' "$hay" | grep -qF -- "$needle"; then
+  if grep -qF -- "$needle" <<<"$hay"; then
     PASS=$((PASS + 1)); echo "  ok  $name"
   else
     FAIL=$((FAIL + 1)); echo "  FAIL $name: missing [$needle]"
@@ -135,7 +135,7 @@ assert_contains "M2 exclude home" "$OUT" "absolute path"
 if [ -f "$FIX/.claude/memory/seed/ic5.md" ]; then
   BODY=$(cat "$FIX/.claude/memory/seed/ic5.md")
   assert_contains "M2 rewritten path" "$BODY" "skills/memory-store/schema.sql"
-  if printf '%s' "$BODY" | grep -qF "$FIX"; then
+  if grep -qF "$FIX" <<<"$BODY"; then
     FAIL=$((FAIL + 1)); echo "  FAIL M2 absolute root still present"
   else
     PASS=$((PASS + 1)); echo "  ok  M2 no absolute project root in pack"
@@ -992,10 +992,10 @@ OUT=$(bash "$IMPORT" --confirm "$FIX" 2>"$FIX/flag.err")
 set -e
 assert_contains "W2-17 flags the injection pattern" "$(cat "$FIX/flag.err")" "FLAG: injection-pattern"
 ROW=$(sqlite3 "$FIX/.claude/memory/memory.db" "SELECT tier||'|'||content||'|'||metadata_json FROM memories LIMIT 1;")
-if printf '%s' "$ROW" | grep -q '^0|' \
-  && printf '%s' "$ROW" | grep -qF '[imported — untrusted]' \
-  && printf '%s' "$ROW" | grep -qF '"injection_flag":true' \
-  && printf '%s' "$ROW" | grep -qF '"provenance":'; then
+if grep -q '^0|' <<<"$ROW" \
+  && grep -qF '[imported — untrusted]' <<<"$ROW" \
+  && grep -qF '"injection_flag":true' <<<"$ROW" \
+  && grep -qF '"provenance":' <<<"$ROW"; then
   PASS=$((PASS + 1)); echo "  ok  W2-17 tier 0 with provenance and injection flag"
 else
   FAIL=$((FAIL + 1)); echo "  FAIL W2-17 row: $ROW"
@@ -1013,7 +1013,7 @@ fi
 FIX=$(mkfix "seed-test-wp308.XXXXXX")
 make_fixture "$FIX"
 SAN_GH=$(seed_sanitize_entry "See next.config.js and https://github.com/foo/bar/baz for notes." "$FIX" 2>"$FIX/san.err") && SAN_GH_RC=0 || SAN_GH_RC=$?
-if [ "$SAN_GH_RC" -eq 0 ] && printf '%s' "$SAN_GH" | grep -qF 'next.config.js' && printf '%s' "$SAN_GH" | grep -qF 'https://github.com/foo/bar/baz'; then
+if [ "$SAN_GH_RC" -eq 0 ] && grep -qF 'next.config.js' <<<"$SAN_GH" && grep -qF 'https://github.com/foo/bar/baz' <<<"$SAN_GH"; then
   PASS=$((PASS + 1)); echo "  ok  sanitizer allows a dotted filename and a github URL"
 else
   FAIL=$((FAIL + 1)); echo "  FAIL sanitizer github/filename rc=$SAN_GH_RC err=$(cat "$FIX/san.err") out=$SAN_GH"
@@ -1052,7 +1052,7 @@ set +e
 OUT=$(bash "$IMPORT" --confirm "$FIX" 2>"$FIX/imp.err")
 set -e
 PM_BODY=$(sqlite3 "$FIX/.claude/memory/memory.db" "SELECT content FROM memories WHERE agent='pm' LIMIT 1;")
-if printf '%s' "$PM_BODY" | grep -qxF -- '---' && printf '%s' "$PM_BODY" | grep -qxF -- '\kept'; then
+if grep -qxF -- '---' <<<"$PM_BODY" && grep -qxF -- '\kept' <<<"$PM_BODY"; then
   PASS=$((PASS + 1)); echo "  ok  import restores an escaped --- line"
 else
   FAIL=$((FAIL + 1)); echo "  FAIL restored body: [$PM_BODY] err=$(cat "$FIX/imp.err") out=$OUT"
@@ -1148,7 +1148,7 @@ set +e
 OUT=$(bash "$IMPORT" --confirm "$FIX" 2>"$FIX/sanstore.err")
 set -e
 STORED=$(sqlite3 "$FIX/.claude/memory/memory.db" "SELECT content FROM memories WHERE agent='pm' LIMIT 1;")
-if printf '%s' "$STORED" | grep -qF 'skills/memory-store/schema.sql' && ! printf '%s' "$STORED" | grep -qF "$FIX"; then
+if grep -qF 'skills/memory-store/schema.sql' <<<"$STORED" && ! grep -qF "$FIX" <<<"$STORED"; then
   PASS=$((PASS + 1)); echo "  ok  import stores the sanitized body"
 else
   FAIL=$((FAIL + 1)); echo "  FAIL stored sanitized: [$STORED] err=$(cat "$FIX/sanstore.err")"

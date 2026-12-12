@@ -80,7 +80,7 @@ run_restore "$R3" 1 "$BASE3"
 [ "$(git -C "$R3" rev-parse HEAD)" = "$TIP3" ] && pass || fail "c3: HEAD moved on halt"
 [ "$(git -C "$R3" rev-parse v1.0.0)" = "$TIP3" ] && pass || fail "c3: tag moved/removed on halt"
 [ -z "$(git -C "$R3" status --porcelain -- ':/')" ] && pass || fail "c3: index/tree dirtied on halt"
-echo "$OUT" | grep -q "HALT" && pass || fail "c3: no HALT message on stderr"
+grep -q "HALT" <<<"$(echo "$OUT")" && pass || fail "c3: no HALT message on stderr"
 
 # ---- Case 4: commit reachable from origin halts (HEAD unchanged) -----------
 R4="$TMPROOT/c4"
@@ -96,7 +96,7 @@ git -C "$R4" push -q origin master
 run_restore "$R4" 1 "$BASE4"
 [ "$(git -C "$R4" rev-parse HEAD)" = "$TIP4" ] && pass || fail "c4: HEAD moved on halt"
 [ -z "$(git -C "$R4" status --porcelain -- ':/')" ] && pass || fail "c4: index/tree dirtied on halt"
-echo "$OUT" | grep -q "HALT" && pass || fail "c4: no HALT message on stderr"
+grep -q "HALT" <<<"$(echo "$OUT")" && pass || fail "c4: no HALT message on stderr"
 
 # ---- Case 5: origin removed -> committed-only range resets -----------------
 R5="$TMPROOT/c5"
@@ -158,7 +158,7 @@ OUT=$(cd "$R8" && PATH="$SHIM8:$PATH" bash "$LIB" restore "$BASE8" 2>&1)
 RC=$?
 [ "$RC" -ne 0 ] && pass || fail "c8: shimmed for-each-ref failure did not halt (rc=$RC)"
 [ "$(git -C "$R8" rev-parse HEAD)" = "$TIP8" ] && pass || fail "c8: HEAD moved despite for-each-ref failure"
-echo "$OUT" | grep -q "HALT" && pass || fail "c8: no HALT message for for-each-ref failure"
+grep -q "HALT" <<<"$(echo "$OUT")" && pass || fail "c8: no HALT message for for-each-ref failure"
 
 # ---- Case 9: static grep -- no `git tag` / `git push` / `git commit` -------
 if grep -nE 'git (tag|push|commit)\b' "$HERE/train-lib.sh" >/dev/null 2>&1; then

@@ -156,7 +156,7 @@ if grep -qF 't.concurrency' "$WF"; then
 else
   bad "workflow.js does not read t.concurrency"
 fi
-if sed -e 's://.*::' "$WF" | grep -qE 'COUNCIL_CONCURRENCY|resolve-concurrency'; then
+if grep -qE 'COUNCIL_CONCURRENCY|resolve-concurrency' <<<"$(sed -e 's://.*::' "$WF")"; then
   bad "workflow.js re-resolves a cap layer (precedence lives in the ONE helper)"
 else
   ok "workflow.js resolves no cap layer of its own"
@@ -234,7 +234,7 @@ run_fence() {  # run_fence [ENV=assignment...] — CONC absent unless passed
       bash "$FENCE_DIR/fence.sh" 2>&1 )
 }
 out=$(run_fence CONC=2) && got=$? || got=$?
-if [ "$got" = "0" ] && printf '%s\n' "$out" | grep -qxF 'CONCURRENCY=2'; then
+if [ "$got" = "0" ] && grep -qxF 'CONCURRENCY=2' <<<"$out"; then
   ok "fence resolves --concurrency 2 to CONCURRENCY=2 through the ONE helper"
 else
   bad "fence CONC=2: rc=$got out=$(printf '%s' "$out" | tail -1)"
@@ -258,13 +258,13 @@ else
   bad "fence CONC=: rc=$got (want 64)"
 fi
 out=$(run_fence COUNCIL_CONCURRENCY=3) && got=$? || got=$?
-if [ "$got" = "0" ] && printf '%s\n' "$out" | grep -qxF 'CONCURRENCY=3'; then
+if [ "$got" = "0" ] && grep -qxF 'CONCURRENCY=3' <<<"$out"; then
   ok "flag absent: the helper resolves the env layer (COUNCIL_CONCURRENCY=3)"
 else
   bad "fence env=3: rc=$got out=$(printf '%s' "$out" | tail -1)"
 fi
 out=$(run_fence) && got=$? || got=$?
-if [ "$got" = "0" ] && printf '%s\n' "$out" | grep -qE '^CONCURRENCY=([1-9][0-9]*)?$'; then
+if [ "$got" = "0" ] && grep -qE '^CONCURRENCY=([1-9][0-9]*)?$' <<<"$out"; then
   ok "flag absent + env unset: helper output is the map layer or empty (unbounded)"
 else
   bad "fence no-layers: rc=$got out=$(printf '%s' "$out" | tail -1)"

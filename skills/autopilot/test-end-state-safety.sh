@@ -91,7 +91,7 @@ subst_block() {
 run_block() {
   local fx="$1" block="$2" outfile out rc check
   check="$(printf '%s\n' "$block" | sed -e 's/!= "<SHIP_START_SHA>"/!= "GUARD_LITERAL"/' -e 's/!= "<STAGED_TREE>"/!= "GUARD_LITERAL"/')"
-  if printf '%s\n' "$check" | grep -qE '<(main-repo-path|branch|card-path|SHIP_START_SHA|STAGED_TREE|AUTOPILOT_BUMP)>'; then
+  if grep -qE '<(main-repo-path|branch|card-path|SHIP_START_SHA|STAGED_TREE|AUTOPILOT_BUMP)>' <<<"$check"; then
     echo "HARNESS ERROR: unsubstituted placeholder survived — aborting suite" >&2
     printf '%s\n' "$block" >&2
     exit 2
@@ -220,7 +220,7 @@ h1() {
   out="$RUN_OUT"
 
   if [ "$rc" -ne 0 ]; then pass_line "H1: §4 exits !=0 on a tracked edit"; else fail_line "H1: §4 exits !=0 on a tracked edit (got rc=$rc)"; fi
-  if printf '%s' "$out" | grep -qF 'ship-choice halt:'; then pass_line "H1: stdout has ship-choice halt:"; else fail_line "H1: stdout has ship-choice halt: (missing)"; fi
+  if grep -qF 'ship-choice halt:' <<<"$out"; then pass_line "H1: stdout has ship-choice halt:"; else fail_line "H1: stdout has ship-choice halt: (missing)"; fi
   if [ "$(cat "$fx/base.txt")" = "$edit_before" ]; then pass_line "H1: tracked edit intact"; else fail_line "H1: tracked edit intact (bytes changed)"; fi
   if [ "$(git -C "$fx" rev-parse HEAD)" = "$head_before" ]; then pass_line "H1: HEAD unchanged"; else fail_line "H1: HEAD unchanged (moved)"; fi
   if [ -z "$(git -C "$fx" status --porcelain=v1 -- feature.txt)" ] && [ ! -e "$fx/feature.txt" ]; then
@@ -241,7 +241,7 @@ h2() {
   out="$RUN_OUT"
 
   if [ "$rc" -eq 0 ]; then pass_line "H2: §4 exits 0 on untracked-only main"; else fail_line "H2: §4 exits 0 on untracked-only main (rc=$rc: $out)"; fi
-  if git -C "$fx" diff --cached --name-only | grep -qxF 'feature.txt'; then
+  if grep -qxF 'feature.txt' <<<"$(git -C "$fx" diff --cached --name-only)"; then
     pass_line "H2: squash staged (feature.txt staged)"
   else
     fail_line "H2: squash staged (feature.txt not staged)"
@@ -260,7 +260,7 @@ h_structural() {
   else
     fail_line "structural: §4 runs is-clean --tracked-only before merge --squash (clean_line=$ln_clean squash_line=$ln_squash)"
   fi
-  if printf '%s\n' "$sec4_text" | grep -qF 'append-card.sh'; then
+  if grep -qF 'append-card.sh' <<<"$sec4_text"; then
     pass_line "structural: §4 text names append-card.sh"
   else
     fail_line "structural: §4 text names append-card.sh"
@@ -365,12 +365,12 @@ i_structural() {
   n="$(printf '%s\n' "$combined" | grep -cF 'reset --hard')"
   if [ "$n" -eq 0 ]; then pass_line "structural: zero 'reset --hard' across §4+§6.5 text"; else fail_line "structural: zero 'reset --hard' across §4+§6.5 text (found $n)"; fi
 
-  if printf '%s\n' "$blocks4" | grep -qF 'safe-reset --clean-at'; then
+  if grep -qF 'safe-reset --clean-at' <<<"$blocks4"; then
     pass_line "structural: safe-reset --clean-at in §4 block"
   else
     fail_line "structural: safe-reset --clean-at in §4 block"
   fi
-  if printf '%s\n' "$blocks65" | grep -qF 'safe-reset --clean-at'; then
+  if grep -qF 'safe-reset --clean-at' <<<"$blocks65"; then
     pass_line "structural: safe-reset --clean-at in §6.5 block"
   else
     fail_line "structural: safe-reset --clean-at in §6.5 block"
@@ -554,7 +554,7 @@ f5_missing_snapshot() {
   else
     fail_line "F5: §5.5 land-no-release exits !=0 when the snapshot is missing (rc=$rc: $out)"
   fi
-  if printf '%s\n' "$out" | grep -qF 'snapshot missing'; then
+  if grep -qF 'snapshot missing' <<<"$out"; then
     pass_line "F5: §5.5 names the missing snapshot"
   else
     fail_line "F5: §5.5 names the missing snapshot: $out"
@@ -567,7 +567,7 @@ f5_missing_snapshot() {
 f6_structural() {
   local blocks55
   blocks55="$(fence_blocks "$END_STATE" "## 5.5 ")"
-  if printf '%s\n' "$blocks55" | grep -qF -- '--tag-snapshot'; then
+  if grep -qF -- '--tag-snapshot' <<<"$blocks55"; then
     pass_line "structural: §5.5 passes --tag-snapshot to check-ship-history.sh"
   else
     fail_line "structural: §5.5 passes --tag-snapshot to check-ship-history.sh"
@@ -621,7 +621,7 @@ f6b_release_needs_no_snapshot() {
 # F7: §5.5 text names /release Step 6 as the ship-history authority on the
 # release path.
 f7_release_authority_text() {
-  if printf '%s\n' "$sec55_text" | grep -qF '/release` Step 5.5 and Step 6'; then
+  if grep -qF '/release` Step 5.5 and Step 6' <<<"$sec55_text"; then
     pass_line "structural: §5.5 text names /release Step 6 as the ship-history authority on the release path"
   else
     fail_line "structural: §5.5 text names /release Step 6 as the ship-history authority on the release path"
@@ -631,12 +631,12 @@ f7_release_authority_text() {
 # ---- G cases (CDT-655): §5-release pre-keyword guard ------------------------
 
 g_structural() {
-  if md_section "$END_STATE" "### 5-release" | grep -qF 'refuse-pre-keyword.sh'; then
+  if grep -qF 'refuse-pre-keyword.sh' <<<"$(md_section "$END_STATE" "### 5-release")"; then
     pass_line "structural: §5-release wires refuse-pre-keyword.sh before /release"
   else
     fail_line "structural: §5-release wires refuse-pre-keyword.sh before /release"
   fi
-  if md_section "$END_STATE" "### 5-release" | grep -qF 'CDT-655'; then
+  if grep -qF 'CDT-655' <<<"$(md_section "$END_STATE" "### 5-release")"; then
     pass_line "structural: §5-release guard cites CDT-655"
   else
     fail_line "structural: §5-release guard cites CDT-655"
@@ -660,12 +660,12 @@ g1_refuses_on_pre() {
   else
     fail_line "G1: §5-release guard exits !=0 on a pre-release version (rc=$rc: $out)"
   fi
-  if printf '%s\n' "$out" | grep -qF 'ship-choice halt:'; then
+  if grep -qF 'ship-choice halt:' <<<"$out"; then
     pass_line "G1: guard prints ship-choice halt:"
   else
     fail_line "G1: guard prints ship-choice halt: (missing)"
   fi
-  if printf '%s\n' "$out" | grep -qF 'CDT-655'; then
+  if grep -qF 'CDT-655' <<<"$out"; then
     pass_line "G1: guard names CDT-655"
   else
     fail_line "G1: guard names CDT-655 (missing)"
@@ -706,22 +706,22 @@ fi
 # it, and touches nothing the train owns (AC C, AC D, AC E).
 l_structural() {
   local npush
-  if printf '%s\n' "$blocks5l" | grep -qF 'git checkout -q -b "land/<ISSUE-ID>"'; then
+  if grep -qF 'git checkout -q -b "land/<ISSUE-ID>"' <<<"$blocks5l"; then
     pass_line "structural: §5-land-no-release cuts a land/<ticket> branch"
   else
     fail_line "structural: §5-land-no-release cuts a land/<ticket> branch"
   fi
-  if printf '%s\n' "$blocks5l" | grep -qF 'git push origin "land/<ISSUE-ID>"'; then
+  if grep -qF 'git push origin "land/<ISSUE-ID>"' <<<"$blocks5l"; then
     pass_line "structural: §5-land-no-release non-force-pushes the land branch"
   else
     fail_line "structural: §5-land-no-release non-force-pushes the land branch"
   fi
-  if printf '%s\n' "$blocks5l" | grep -qF 'register "land/<ISSUE-ID>" --bump patch'; then
+  if grep -qF 'register "land/<ISSUE-ID>" --bump patch' <<<"$blocks5l"; then
     pass_line "structural: §5-land-no-release registers the land branch (--bump patch)"
   else
     fail_line "structural: §5-land-no-release registers the land branch (--bump patch)"
   fi
-  if printf '%s\n' "$blocks5l" | grep -qF 'queue position'; then
+  if grep -qF 'queue position' <<<"$blocks5l"; then
     pass_line "structural: §5-land-no-release prints the registered order"
   else
     fail_line "structural: §5-land-no-release prints the registered order"
@@ -738,33 +738,33 @@ l_structural() {
   code="$(printf '%s\n' "$blocks5l" | sed -e 's/#.*//')"
   banned=0
   for pat in 'set-status' 'freeze' 'show-plan' '--force' 'git tag'; do
-    if printf '%s\n' "$code" | grep -qF -- "$pat"; then
+    if grep -qF -- "$pat" <<<"$code"; then
       fail_line "structural: §5-land-no-release fence is queue-only (found '$pat')"
       banned=1
     fi
   done
-  if printf '%s\n' "$code" | grep -qE '(^|[;&|[:space:]])/release([[:space:]]|$)'; then
+  if grep -qE '(^|[;&|[:space:]])/release([[:space:]]|$)' <<<"$code"; then
     fail_line "structural: §5-land-no-release fence is queue-only (found a /release invoke)"
     banned=1
   fi
   [ "$banned" -eq 0 ] && pass_line "structural: §5-land-no-release fence is queue-only (no /release, no train verbs, no force)"
-  if printf '%s\n' "$sec5l_text" | grep -qF 'land/<ticket>' && printf '%s\n' "$sec5l_text" | grep -qF 'CDT-597'; then
+  if grep -qF 'land/<ticket>' <<<"$sec5l_text" && grep -qF 'CDT-597' <<<"$sec5l_text"; then
     pass_line "structural: §5-land-no-release text names the land branch + CDT-597"
   else
     fail_line "structural: §5-land-no-release text names the land branch + CDT-597"
   fi
   # AC D — §3 accepts the land branch as target and rejects the default branch.
-  if printf '%s\n' "$blocks3" | grep -qF 'LAND_TARGET="land/<ISSUE-ID>"'; then
+  if grep -qF 'LAND_TARGET="land/<ISSUE-ID>"' <<<"$blocks3"; then
     pass_line "structural: §3 sets land/<ticket> as the land target on the sentinel"
   else
     fail_line "structural: §3 sets land/<ticket> as the land target on the sentinel"
   fi
-  if printf '%s\n' "$blocks3" | grep -qF 'show-ref --verify --quiet'; then
+  if grep -qF 'show-ref --verify --quiet' <<<"$blocks3"; then
     pass_line "structural: §3 measures an existing land branch against its recorded base"
   else
     fail_line "structural: §3 measures an existing land branch against its recorded base"
   fi
-  if printf '%s\n' "$blocks3" | grep -F '"<AUTOPILOT_BUMP>" = "master"' | grep -qF '"$LAND_TARGET" = "$DEFAULT_BRANCH"'; then
+  if grep -qF '"$LAND_TARGET" = "$DEFAULT_BRANCH"' <<<"$(printf '%s\n' "$blocks3" | grep -F '"<AUTOPILOT_BUMP>" = "master"')"; then
     pass_line "structural: §3 rejects the default branch as the sentinel land target"
   else
     fail_line "structural: §3 rejects the default branch as the sentinel land target"
@@ -828,7 +828,7 @@ l2_bc3_land_diverged() {
   else
     fail_line "L2: §3 halts when the land branch fell behind origin (rc=$rc: $out)"
   fi
-  if printf '%s\n' "$out" | grep -qF 'ship-choice halt:'; then
+  if grep -qF 'ship-choice halt:' <<<"$out"; then
     pass_line "L2: §3 prints the ship-choice halt line"
   else
     fail_line "L2: §3 prints the ship-choice halt line: $out"
@@ -868,7 +868,7 @@ l5_land_lands_and_registers() {
   else
     fail_line "L5: land/<ticket> branch created at the baseline"
   fi
-  if git -C "$main" ls-tree -r --name-only 'land/<ISSUE-ID>' | grep -qxF feature.txt; then
+  if grep -qxF feature.txt <<<"$(git -C "$main" ls-tree -r --name-only 'land/<ISSUE-ID>')"; then
     pass_line "L5: the fold commit on the land branch carries the squash"
   else
     fail_line "L5: the fold commit on the land branch carries the squash"
@@ -895,7 +895,7 @@ l5_land_lands_and_registers() {
   else
     fail_line "L5: the land branch is registered pending (bump patch): $(cat "$queue" 2>/dev/null | head -c 300)"
   fi
-  if printf '%s\n' "$out" | grep -qF 'queue position 1 of 1'; then
+  if grep -qF 'queue position 1 of 1' <<<"$out"; then
     pass_line "L5: the registered order is printed"
   else
     fail_line "L5: the registered order is printed: $out"
@@ -920,7 +920,7 @@ l6_register_failure_halts() {
   else
     fail_line "L6: §5-land-no-release halts when register fails (rc=$rc: $out)"
   fi
-  if printf '%s\n' "$out" | grep -qF 'release-train register failed'; then
+  if grep -qF 'release-train register failed' <<<"$out"; then
     pass_line "L6: the halt names the register failure"
   else
     fail_line "L6: the halt names the register failure: $out"

@@ -38,7 +38,7 @@ expect_rc() {
 }
 
 expect_contains() {
-  if printf '%s\n' "$OUT" | grep -Fq -- "$1"; then
+  if grep -Fq -- "$1" <<<"$OUT"; then
     pass "output contains: $1"
   else
     fail "output missing: $1"
@@ -657,7 +657,7 @@ if [ "$N_IS_SP" = "0" ] && [ "$N_GITDIFF" = "0" ] && [ "$N_GITLS" = "0" ]; then
 else
   fail "AC8 source-inspection: private Surface copy found — is_surface_path=$N_IS_SP git-diff=$N_GITDIFF git-ls-files=$N_GITLS in $CHECK"
 fi
-if grep -n 'DETECT=' "$CHECK" | grep -q 'detect-surfaces\.sh'; then
+if grep -q 'detect-surfaces\.sh' <<<"$(grep -n 'DETECT=' "$CHECK")"; then
   pass "AC8 source-inspection: check-bump-class.sh DETECT binding points at skills/release/detect-surfaces.sh ($(grep -n 'DETECT=' "$CHECK" | head -1))"
 else
   fail "AC8 source-inspection: DETECT binding does not name detect-surfaces.sh"
@@ -750,9 +750,9 @@ add_surface "$REPO2"
 run_check_of "$HC/release/check-bump-class.sh" "$REPO2"
 HC_STUB_RC=$RC
 HC_MARK=$(head -1 "$HC/detect-called.log" 2>/dev/null)
-if [ -s "$HC/detect-called.log" ] && printf '%s\n' "$HC_MARK" | grep -q -- '--against' \
+if [ -s "$HC/detect-called.log" ] && grep -q -- '--against' <<<"$HC_MARK" \
   && [ "$HC_STUB_RC" -eq "$HC_CONTROL_RC" ] && [ "$HC_STUB_RC" -eq 1 ] \
-  && printf '%s\n' "$OUT" | grep -Fq 'bump-class:'; then
+  && grep -Fq 'bump-class:' <<<"$OUT"; then
   pass "AC8 helper-call: check-bump-class.sh invoked detect-surfaces.sh (marker recorded: '$HC_MARK'; stub exit $HC_STUB_RC == control exit $HC_CONTROL_RC — classification unchanged)"
 else
   fail "AC8 helper-call: marker='$HC_MARK' stub=$HC_STUB_RC control=$HC_CONTROL_RC out: $OUT"
@@ -811,7 +811,7 @@ set_ver "$REPO" "1.7.37"
 add_surface "$REPO"
 run_in "$REPO"
 B2_LOG="$B2_LOG untracked=$RC"
-if [ "$RC" -ne 1 ] || ! printf '%s\n' "$OUT" | grep -Fq 'skills/audit/SKILL.md'; then
+if [ "$RC" -ne 1 ] || ! grep -Fq 'skills/audit/SKILL.md' <<<"$OUT"; then
   B2=0
   fail "AC8 B2: untracked skills/audit/SKILL.md was not counted as added (exit $RC)"
 fi
@@ -823,7 +823,7 @@ git -C "$REPO" mv skills/sub/tool.md skills/tool/SKILL.md
 set_ver "$REPO" "1.7.37"
 run_in "$REPO" --against "$B2_BASE"
 B2_LOG="$B2_LOG rename-onto-surface-shape=$RC"
-if [ "$RC" -ne 1 ] || ! printf '%s\n' "$OUT" | grep -Fq 'skills/tool/SKILL.md'; then
+if [ "$RC" -ne 1 ] || ! grep -Fq 'skills/tool/SKILL.md' <<<"$OUT"; then
   B2=0
   fail "AC8 B2: rename skills/sub/tool.md -> skills/tool/SKILL.md was not counted as added (exit $RC)"
 fi
@@ -842,7 +842,7 @@ B3=1
 [ "$RC" -eq 1 ] || { B3=0; fail "AC8 B3: new Surface + patch exit $RC != 1"; }
 for b3_need in 'bump-class:' 'skills/audit/SKILL.md' '1.7.36 -> 1.7.37 (patch)' \
                'AGENTS.md' 'MUST NOT commit/tag/push'; do
-  printf '%s\n' "$OUT" | grep -Fq -- "$b3_need" \
+  grep -Fq -- "$b3_need" <<<"$OUT" \
     || { B3=0; fail "AC8 B3: fail message missing '$b3_need'"; }
 done
 if [ "$B3" = "1" ]; then
@@ -859,7 +859,7 @@ set_ver "$REPO" "1.7.37"
 add_flagged_surface "$REPO"
 printf '%s\n' '# edited' >"$REPO/skills/status/SKILL.md"
 run_in "$REPO"
-if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -Fq 'no new Surfaces — ok'; then
+if [ "$RC" -eq 0 ] && grep -Fq 'no new Surfaces — ok' <<<"$OUT"; then
   pass "AC8 B6: must-not — flagged addition (skills/flagged-one/SKILL.md, user-invocable: false) plus an edit of skills/status/SKILL.md on a patch bump exits 0: not treated as a Surface (out: $OUT)"
 else
   fail "AC8 B6: flagged skill addition wrongly treated as a Surface — exit $RC out: $OUT"
@@ -874,8 +874,8 @@ mkdir -p "$REPO/skills/newone"
 printf '%s\n' '---' 'name: newone' 'description: x' '---' '# new' >"$REPO/skills/newone/SKILL.md"
 run_in "$REPO"
 if [ "$RC" -eq 1 ] \
-  && printf '%s\n' "$OUT" | grep -Fq 'skills/newone/SKILL.md' \
-  && printf '%s\n' "$OUT" | grep -Fq '1.7.36 -> 1.7.37 (patch)'; then
+  && grep -Fq 'skills/newone/SKILL.md' <<<"$OUT" \
+  && grep -Fq '1.7.36 -> 1.7.37 (patch)' <<<"$OUT"; then
   pass "CDT-708 AC9: added unflagged skills/newone/SKILL.md + patch pair is refused (exit 1, path named)"
 else
   fail "CDT-708 AC9: unflagged skill addition on a patch bump not refused — exit $RC out: $OUT"

@@ -28,7 +28,7 @@ assert_eq() {
 
 assert_contains() {
   local name="$1" hay="$2" needle="$3"
-  if printf '%s' "$hay" | grep -qF -- "$needle"; then pass "$name"
+  if grep -qF -- "$needle" <<<"$hay"; then pass "$name"
   else fail "$name" "missing [$needle] in [$hay]"
   fi
 }
@@ -42,7 +42,7 @@ assert_empty() {
 
 assert_not_contains() {
   local name="$1" hay="$2" needle="$3"
-  if printf '%s' "$hay" | grep -qF -- "$needle"; then fail "$name" "unexpected [$needle] in [$hay]"
+  if grep -qF -- "$needle" <<<"$hay"; then fail "$name" "unexpected [$needle] in [$hay]"
   else pass "$name"
   fi
 }

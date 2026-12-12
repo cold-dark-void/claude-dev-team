@@ -176,7 +176,7 @@ has "1 heading shows the [forward] prefix" "### Claim c0: $FWD_CLAIM" "$REPORT"
 set_ac AC7
 has "1 verdict is UNVERIFIED at 79/100" "**UNVERIFIED** — confidence: 79/100" "$REPORT"
 hasnt "1 no CONTRADICTED badge survives" "**CONTRADICTED**" "$REPORT"
-if audit_section "$REPORT" | grep -qF -- \
+if grep -qF -- <<<"$(audit_section "$REPORT")" \
    "$GUARD_PREFIX struck CONTRADICTED on [forward] claim c0 (pre-implementation bytes inadmissible in plan scope)"; then
   ok "1 the guard line is named in the Audit Trail (AC8)"
 else
@@ -281,7 +281,7 @@ run_finalize d-unscheduled "$FIX/plan-tagged-unscheduled.json" "$FIX/evidence-un
   "$FIX/judge-contradicted-unscheduled.json"
 has "4 guard fires on an unscheduled-file refutation" "$GUARD_PREFIX" "$REPORT"
 set_ac AC8
-if audit_section "$REPORT" | grep -qF -- "$GUARD_PREFIX struck CONTRADICTED on [forward] claim c0"; then
+if grep -qF -- "$GUARD_PREFIX struck CONTRADICTED on [forward] claim c0" <<<"$(audit_section "$REPORT")"; then
   ok "4 the Audit Trail names the discarded refutation (c0)"
 else
   bad "4 the Audit Trail names the discarded refutation (c0)"
@@ -697,12 +697,12 @@ esac
 printf 'exhibit: %s\n' "$(printf '%s\n' "$GUARD_BLOCK" | grep -F 'FORWARD_CLAIM_CAP' | head -1 | sed 's/^[[:space:]]*//')"
 printf 'exhibit: the guard keys on scope==plan + the [forward] prefix + the CONTRADICTED/FABRICATED taxonomy only:\n'
 printf 'exhibit: %s\n' "$(printf '%s\n' "$GUARD_BLOCK" | grep -F 'output_shape == "verdict[]"' | head -1 | sed 's/^[[:space:]]*//')"
-if printf '%s\n' "$GUARD_BLOCK" | grep -qiE 'task_graph|task-map|taskgraph'; then
+if grep -qiE 'task_graph|task-map|taskgraph' <<<"$GUARD_BLOCK"; then
   bad "17 the guard does not re-derive task-graph membership (AC10)"
 else
   ok "17 the guard does not re-derive task-graph membership (AC10)"
 fi
-if printf '%s\n' "$GUARD_BLOCK" | grep -qE 'for [a-z_]+ in .*claims'; then
+if grep -qE 'for [a-z_]+ in .*claims' <<<"$GUARD_BLOCK"; then
   bad "17 no classifier infers the tag from claim wording (AC1)"
 else
   ok "17 no classifier infers the tag from claim wording (AC1)"

@@ -224,7 +224,7 @@ check_rc "A: stop-review dirty repo rc" "$?" "0"
 TIMEOUT_ERE='(^|[[:space:];&|(])g?timeout[[:space:]]'
 for name in $HOOKS; do
   body="$WORK/hooks/${name}.sh"
-  if awk '$0 !~ /^[[:space:]]*#/' "$body" | grep -Eq "$TIMEOUT_ERE"; then
+  if grep -Eq "$TIMEOUT_ERE" <<<"$(awk '$0 !~ /^[[:space:]]*#/' "$body")"; then
     fail "A: '$name' body matches timeout ERE"
   else
     pass
@@ -551,14 +551,14 @@ check_not_contains "C: SKILL.md no 'bounded exposure'" "$ROOT/skills/init-orches
 check_not_contains "C: SKILL.md no 'bounded NOISY allowlist only'" "$ROOT/skills/init-orchestration/SKILL.md" "bounded NOISY allowlist only"
 
 BATCH_BLOCK=$(grep -A3 'Write .claude/hooks/bash-compress.sh (PreToolUse' "$ROOT/skills/init-orchestration/SKILL.md")
-if [ -n "$BATCH_BLOCK" ] && printf '%s' "$BATCH_BLOCK" | grep -q 'compound'; then
+if [ -n "$BATCH_BLOCK" ] && grep -q 'compound' <<<"$BATCH_BLOCK"; then
   pass
 else
   fail "C: permission-batching bash-compress.sh item missing 'compound' (found: ${BATCH_BLOCK:-<none>})"
 fi
 
 PRECOND_BLOCK=$(awk '/Precondition \(CDT-68\)/,/^$/' "$ROOT/skills/init-orchestration/SKILL.md")
-if printf '%s' "$PRECOND_BLOCK" | grep -q 'compound'; then
+if grep -q 'compound' <<<"$PRECOND_BLOCK"; then
   pass
 else
   fail "C: Step 4d Precondition paragraph missing 'compound'"
@@ -572,7 +572,7 @@ for ln in $REGRANT_LINENOS; do
   REGRANT_WINDOWS="$REGRANT_WINDOWS
 ---
 $win"
-  if printf '%s' "$win" | grep -q 'compound'; then
+  if grep -q 'compound' <<<"$win"; then
     REGRANT_HIT=1
   fi
 done
@@ -703,17 +703,17 @@ run_tdd() { # run_tdd TMPDIR SESSION_ID OUT ERR
 # sanitized fallback counter is used instead and no '..' file is created.
 run_tdd "$T_TMP" "../x" "$WORK/case-t/t1.out" "$WORK/case-t/t1.err"
 check_rc "T: traversal session_id rc (1st attempt = hint)" "$?" "0"
-if "$LS_BIN" "$T_TMP" | grep -q '^tdd-gate-untrusted-'; then
+if grep -q '^tdd-gate-untrusted-' <<<"$("$LS_BIN" "$T_TMP")"; then
   pass
 else
   fail "T: sanitized fallback counter missing (got: $("$LS_BIN" "$T_TMP" | tr '\n' ' '))"
 fi
-if "$LS_BIN" "$T_TMP" | grep -Fq '..'; then
+if grep -Fq '..' <<<"$("$LS_BIN" "$T_TMP")"; then
   fail "T: counter file name contains '..'"
 else
   pass
 fi
-if "$LS_BIN" "$WORK/case-t" 2>/dev/null | grep -Eq '^(x|\.\.)'; then
+if grep -Eq '^(x|\.\.)' <<<"$("$LS_BIN" "$WORK/case-t" 2>/dev/null)"; then
   fail "T: unsanitized session_id escaped the counter directory"
 else
   pass
@@ -732,12 +732,12 @@ T_TMP2="$WORK/case-t/tmp2"
 mkdir -p "$T_TMP2"
 run_tdd "$T_TMP2" "01a12844-1589-7033-8bf7-76959da613c9" "$WORK/case-t/t3.out" "$WORK/case-t/t3.err"
 check_rc "T: well-formed session_id rc" "$?" "0"
-if "$LS_BIN" "$T_TMP2" | grep -q '^tdd-gate-01a12844-1589-7033-8bf7-76959da613c9-'; then
+if grep -q '^tdd-gate-01a12844-1589-7033-8bf7-76959da613c9-' <<<"$("$LS_BIN" "$T_TMP2")"; then
   pass
 else
   fail "T: well-formed session_id bucket missing (got: $("$LS_BIN" "$T_TMP2" | tr '\n' ' '))"
 fi
-if "$LS_BIN" "$T_TMP2" | grep -q '^tdd-gate-untrusted-'; then
+if grep -q '^tdd-gate-untrusted-' <<<"$("$LS_BIN" "$T_TMP2")"; then
   fail "T: well-formed session_id wrongly sanitized"
 else
   pass

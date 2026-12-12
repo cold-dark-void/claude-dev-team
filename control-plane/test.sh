@@ -5,11 +5,12 @@
 # script covered the Go lane, and names `control-plane/test.sh` as the
 # follow-up that restores the binding.
 #
-# Usage: bash control-plane/test.sh        # from the repo root (or anywhere)
-# Exit: go test's status.
+# Usage: bash control-plane/test.sh [go test flags]   # from the repo root (or anywhere)
+# Extra flags go to go test, so `-race` and `-count=N` proofs reach the lane
+# (CDT-808 AC2). Exit: go test's status.
 set -euo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 cd "$HERE"
-exec go test ./... -count=1
+exec go test ./... -count=1 "$@"

@@ -28,7 +28,7 @@ expect_rc() {
 }
 
 expect_contains() {
-  if printf '%s\n' "$OUT" | grep -Fq -- "$1"; then
+  if grep -Fq -- "$1" <<<"$OUT"; then
     pass "output contains: $1"
   else
     fail "output missing: $1"
@@ -38,7 +38,7 @@ expect_contains() {
 }
 
 expect_not_contains() {
-  if printf '%s\n' "$OUT" | grep -Fq -- "$1"; then
+  if grep -Fq -- "$1" <<<"$OUT"; then
     fail "output unexpectedly contains: $1"
   else
     pass "output does not contain: $1"

@@ -131,16 +131,16 @@ check "stats, 2 embed lines + 1 foreign line: exits 0 (rc=$RUN_RC)" [ "$RUN_RC" 
 check "stats, 2 embed lines + 1 foreign line: prints 'Embed errors: 2'" grep -qx 'Embed errors: 2' "$WORK/st2.out"
 check "stats: no log detail is printed (the detail can quote memory content)" bash -c '! grep -q "SECRET-CONTENT\|no such table" "$1"' _ "$WORK/st2.out"
 check "control: the detail check would catch a printed log line" \
-  bash -c 'printf "%s\n" "x no such table SECRET-CONTENT" | grep -q "SECRET-CONTENT\|no such table"'
+  bash -c 'grep -q "SECRET-CONTENT\|no such table" <<<"x no such table SECRET-CONTENT"'
 
 # the count comes from embed_error_count in embed-common.sh (resolved through
 # plugin-dir.sh); a plugin root without that file gives "unavailable", not a wrong 0
 check "stats: the fence sources embed-common.sh through plugin-dir.sh and calls embed_error_count" \
-  bash -c 'printf "%s\n" "$1" | grep -q "plugin-dir.sh\" file skills/memory-store/embed-common.sh" && printf "%s\n" "$1" | grep -q "embed_error_count"' _ "$STATS"
+  bash -c 'grep -q "plugin-dir.sh\" file skills/memory-store/embed-common.sh" <<<"$1" && grep -q "embed_error_count" <<<"$1"' _ "$STATS"
 check "stats: the fence holds no copy of the awk counter" \
-  bash -c '! printf "%s\n" "$1" | grep -q "\$2 == \"embed\""' _ "$STATS"
+  bash -c '! grep -q "\$2 == \"embed\"" <<<"$1"' _ "$STATS"
 check "control: the copy check matches the old inline counter" \
-  bash -c 'printf "%s\n" "$1" | grep -q "\$2 == \"embed\""' _ "EMBED_ERRORS=\$(awk '\$2 == \"embed\" { n++ } END { print n + 0 }' \"\$ERRLOG\")"
+  bash -c 'grep -q "\$2 == \"embed\"" <<<"$1"' _ "EMBED_ERRORS=\$(awk '\$2 == \"embed\" { n++ } END { print n + 0 }' \"\$ERRLOG\")"
 mkdir -p "$WORK/noplugin/skills"
 cp "$ROOT/skills/plugin-dir.sh" "$WORK/noplugin/skills/plugin-dir.sh"
 run_fence "$STATS" "$WORK/st3" CLAUDE_PLUGIN_ROOT="$WORK/noplugin"

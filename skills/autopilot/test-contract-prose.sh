@@ -108,7 +108,7 @@ WP108_STR='WP 1-08 (`wp-1-08-autopilot-state`'
 ROW=$(extract_wp108_row "$SPEC")
 if [ -z "$ROW" ]; then
   fail "c1 SPEC-033 Version History missing the WP 1-08 row"
-elif printf '%s\n' "$ROW" | grep -E -q '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \|'; then
+elif grep -E -q '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \|' <<<"$ROW"; then
   pass "c1 SPEC-033 Version History has a dated WP 1-08 row"
 else
   fail "c1 SPEC-033 WP 1-08 row is present but not dated"
@@ -125,7 +125,7 @@ fi
 sed 's/^| 2026-09-28 | WP 1-08 (`wp-1-08-autopilot-state`/| WP 1-08 (`wp-1-08-autopilot-state`/' \
   "$SPEC" > "$TMP/c1-datemut.md"
 ROW_DATEMUT=$(extract_wp108_row "$TMP/c1-datemut.md")
-if [ -n "$ROW_DATEMUT" ] && printf '%s\n' "$ROW_DATEMUT" | grep -E -q '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \|'; then
+if [ -n "$ROW_DATEMUT" ] && grep -E -q '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \|' <<<"$ROW_DATEMUT"; then
   fail "c1-bite2 date-stripped row still matched the dated-row regex"
 else
   pass "c1-bite2 date-stripped row no longer matches the dated-row regex -> check would fail"
@@ -140,7 +140,7 @@ BAD='Evaluated at `scope-confirm` and `plan-approve`'
 GOOD='Evaluated at `scope-confirm` only'
 
 OUTSIDE_AC=$(extract_outside_ac "$SPEC")
-if printf '%s\n' "$OUTSIDE_AC" | grep -F -q -- "$BAD"; then
+if grep -F -q -- "$BAD" <<<"$OUTSIDE_AC"; then
   fail "c2 SPEC-033 (outside AC section) still contains the dual-gate M10.1 phrase"
 else
   pass "c2 SPEC-033 (outside AC section) does not contain the dual-gate M10.1 phrase"
@@ -156,7 +156,7 @@ fi
 # non-empty (it must carry the GOOD phrase from AC4/M10, not just skip past
 # it) -- otherwise the "does not contain BAD" check above could pass on an
 # empty extraction.
-if printf '%s\n' "$OUTSIDE_AC" | grep -F -q -- "$GOOD"; then
+if grep -F -q -- "$GOOD" <<<"$OUTSIDE_AC"; then
   pass "c2-nonvacuous extract_outside_ac carries the scope-confirm-only phrase (AC4/M10) -- not an empty extraction"
 else
   fail "c2-nonvacuous extract_outside_ac does not carry the scope-confirm-only phrase -- the BAD-absence check above would be vacuous"
@@ -178,7 +178,7 @@ fi
 sed 's/Evaluated at `scope-confirm` only/Evaluated at `scope-confirm` and `plan-approve`/' \
   "$SPEC" > "$TMP/c2-spec-mut.md"
 OUTSIDE_AC_MUT=$(extract_outside_ac "$TMP/c2-spec-mut.md")
-if printf '%s\n' "$OUTSIDE_AC_MUT" | grep -F -q -- "$BAD"; then
+if grep -F -q -- "$BAD" <<<"$OUTSIDE_AC_MUT"; then
   pass "c2-bite2 planted BAD outside the AC section is caught by extract_outside_ac -> check would fail"
 else
   fail "c2-bite2 planted BAD outside the AC section was NOT caught by extract_outside_ac"
@@ -234,14 +234,14 @@ RUNID_STR='`run_id` = `orchestrate-<ISSUE-ID>-<RUN_START_EPOCH>`'
 BLOCK_2A=$(extract_sgc_2a "$SG")
 if [ -z "$BLOCK_2A" ]; then
   fail "c4 could not extract ship-gate-council.md §2a"
-elif printf '%s\n' "$BLOCK_2A" | grep -F -q -- "$RUNID_STR"; then
+elif grep -F -q -- "$RUNID_STR" <<<"$BLOCK_2A"; then
   pass "c4 ship-gate-council.md §2a gives the fresh halt card the ISSUE-ID/RUN_START_EPOCH run_id"
 else
   fail "c4 ship-gate-council.md §2a missing the fresh halt card run_id formula"
 fi
 remove_line_substr "$SG" "$TMP/c4-mut.md" "$RUNID_STR"
 MUT_2A=$(extract_sgc_2a "$TMP/c4-mut.md")
-if printf '%s\n' "$MUT_2A" | grep -F -q -- "$RUNID_STR"; then
+if grep -F -q -- "$RUNID_STR" <<<"$MUT_2A"; then
   fail "c4-bite mutated §2a still had the run_id formula"
 else
   pass "c4-bite mutated §2a no longer has the run_id formula -> check would fail"
@@ -255,15 +255,15 @@ ACTOR_LIT="\`ship-gate-council\` (M13's actor discriminator"
 BLOCK_6=$(extract_sgc_6 "$SG")
 if [ -z "$BLOCK_6" ]; then
   fail "c5 could not extract ship-gate-council.md §6"
-elif printf '%s\n' "$BLOCK_6" | grep -F -q -- "$ACTOR_STR" \
-  && printf '%s\n' "$BLOCK_6" | grep -F -q -- "$ACTOR_LIT"; then
+elif grep -F -q -- "$ACTOR_STR" <<<"$BLOCK_6" \
+  && grep -F -q -- "$ACTOR_LIT" <<<"$BLOCK_6"; then
   pass "c5 ship-gate-council.md §6 requires actor ship-gate-council on card #2"
 else
   fail "c5 ship-gate-council.md §6 missing the card #2 actor literal requirement"
 fi
 remove_line_substr "$SG" "$TMP/c5-mut.md" "$ACTOR_LIT"
 MUT_6=$(extract_sgc_6 "$TMP/c5-mut.md")
-if printf '%s\n' "$MUT_6" | grep -F -q -- "$ACTOR_LIT"; then
+if grep -F -q -- "$ACTOR_LIT" <<<"$MUT_6"; then
   fail "c5-bite mutated §6 still had the actor literal"
 else
   pass "c5-bite mutated §6 no longer has the actor literal -> check would fail"
@@ -329,21 +329,21 @@ KNOB_NAME='COUNCIL_PHASE4_MODEL'
 BLOCK_3B=$(extract_sgc_3b "$SG")
 # c-phase4-nonvacuous: the §3b extraction must carry a phrase that predates
 # CDT-641 -- otherwise every "absent -> fail" check below is vacuous.
-if [ -z "$BLOCK_3B" ] || ! printf '%s\n' "$BLOCK_3B" | grep -F -q -- "$NONVAC_3B"; then
+if [ -z "$BLOCK_3B" ] || ! grep -F -q -- "$NONVAC_3B" <<<"$BLOCK_3B"; then
   fail "c-phase4-nonvacuous extract_sgc_3b does not carry the finder-recipe phrase -- the §3b checks below would be vacuous"
 else
   pass "c-phase4-nonvacuous extract_sgc_3b carries the finder-recipe phrase -- non-empty §3b extraction"
 fi
 
 # c-phase4-pin -- both Phase-4 brief dispatches pin sonnet by default.
-if [ -n "$BLOCK_3B" ] && printf '%s\n' "$BLOCK_3B" | grep -F -q -- "$P4_PIN"; then
+if [ -n "$BLOCK_3B" ] && grep -F -q -- "$P4_PIN" <<<"$BLOCK_3B"; then
   pass "c-phase4-pin §3b pins the Phase-4 brief dispatches at model: sonnet by default"
 else
   fail "c-phase4-pin ship-gate-council.md §3b missing the Phase-4 brief sonnet pin default"
 fi
 remove_line_substr "$SG" "$TMP/p4-pin-mut.md" "$P4_PIN"
 MUT_3B=$(extract_sgc_3b "$TMP/p4-pin-mut.md")
-if printf '%s\n' "$MUT_3B" | grep -F -q -- "$P4_PIN"; then
+if grep -F -q -- "$P4_PIN" <<<"$MUT_3B"; then
   fail "c-phase4-pin-bite mutated §3b still had the sonnet pin default"
 else
   pass "c-phase4-pin-bite mutated §3b no longer has the pin default -> check would fail"
@@ -352,11 +352,11 @@ fi
 # c-phase4-knob -- the closed set, the ignore-with-one-warning rule, the
 # case arms that implement it, and the direct-/council ban.
 if [ -n "$BLOCK_3B" ] \
-  && printf '%s\n' "$BLOCK_3B" | grep -F -q -- "$P4_SET" \
-  && printf '%s\n' "$BLOCK_3B" | grep -F -q -- "$P4_ARMS" \
-  && printf '%s\n' "$BLOCK_3B" | grep -F -q -- "$P4_IGN" \
-  && printf '%s\n' "$BLOCK_3B" | grep -F -q -- "$P4_WARN" \
-  && printf '%s\n' "$BLOCK_3B" | grep -F -q -- "$P4_DIRECT"; then
+  && grep -F -q -- "$P4_SET" <<<"$BLOCK_3B" \
+  && grep -F -q -- "$P4_ARMS" <<<"$BLOCK_3B" \
+  && grep -F -q -- "$P4_IGN" <<<"$BLOCK_3B" \
+  && grep -F -q -- "$P4_WARN" <<<"$BLOCK_3B" \
+  && grep -F -q -- "$P4_DIRECT" <<<"$BLOCK_3B"; then
   pass "c-phase4-knob §3b states the COUNCIL_PHASE4_MODEL closed set {sonnet, opus} + ignore-with-one-stderr-warning"
 else
   fail "c-phase4-knob §3b missing the knob grammar (closed set / case arms / ignore-with-one-warning / direct-/council ban)"
@@ -364,7 +364,7 @@ fi
 # c-phase4-knob-bite: drop the closed-set statement; the grammar check fails.
 remove_line_substr "$SG" "$TMP/p4-set-mut.md" "$P4_SET"
 MUT_3B=$(extract_sgc_3b "$TMP/p4-set-mut.md")
-if printf '%s\n' "$MUT_3B" | grep -F -q -- "$P4_SET"; then
+if grep -F -q -- "$P4_SET" <<<"$MUT_3B"; then
   fail "c-phase4-knob-bite mutated §3b still stated the closed set"
 else
   pass "c-phase4-knob-bite mutated §3b no longer states the closed set -> check would fail"
@@ -373,7 +373,7 @@ fi
 # no longer {sonnet, opus}, so the arms check must fail.
 remove_line_substr "$SG" "$TMP/p4-arms-mut.md" "$P4_ARMS"
 MUT_3B=$(extract_sgc_3b "$TMP/p4-arms-mut.md")
-if printf '%s\n' "$MUT_3B" | grep -F -q -- "$P4_ARMS"; then
+if grep -F -q -- "$P4_ARMS" <<<"$MUT_3B"; then
   fail "c-phase4-knob-bite2 mutated §3b still had the closed-set case arms"
 else
   pass "c-phase4-knob-bite2 mutated §3b no longer has the case arms -> check would fail"
@@ -381,7 +381,7 @@ fi
 # c-phase4-knob-bite3: remove the one-warning clause.
 remove_line_substr "$SG" "$TMP/p4-warn-mut.md" "$P4_WARN"
 MUT_3B=$(extract_sgc_3b "$TMP/p4-warn-mut.md")
-if printf '%s\n' "$MUT_3B" | grep -F -q -- "$P4_WARN"; then
+if grep -F -q -- "$P4_WARN" <<<"$MUT_3B"; then
   fail "c-phase4-knob-bite3 mutated §3b still required one stderr warning"
 else
   pass "c-phase4-knob-bite3 mutated §3b no longer requires one warning -> check would fail"
@@ -390,23 +390,23 @@ fi
 # c-phase4-token -- the escalation is recorded on card #2's rationale, and the
 # mapper stays byte-identical (the recipe composes the rationale).
 if [ -n "$BLOCK_3B" ] \
-  && printf '%s\n' "$BLOCK_3B" | grep -F -q -- "$P4_CARRIES" \
-  && printf '%s\n' "$BLOCK_3B" | grep -F -q -- "$P4_TOKEN" \
-  && printf '%s\n' "$BLOCK_3B" | grep -F -q -- "$P4_MAPPER"; then
+  && grep -F -q -- "$P4_CARRIES" <<<"$BLOCK_3B" \
+  && grep -F -q -- "$P4_TOKEN" <<<"$BLOCK_3B" \
+  && grep -F -q -- "$P4_MAPPER" <<<"$BLOCK_3B"; then
   pass "c-phase4-token §3b records an exercised escalation as phase4_model=opus on card #2 rationale, mapper byte-identical"
 else
   fail "c-phase4-token §3b missing the recording rule (card #2 rationale token / mapper byte-identical clause)"
 fi
 remove_line_substr "$SG" "$TMP/p4-token-mut.md" "$P4_TOKEN"
 MUT_3B=$(extract_sgc_3b "$TMP/p4-token-mut.md")
-if printf '%s\n' "$MUT_3B" | grep -F -q -- "$P4_TOKEN"; then
+if grep -F -q -- "$P4_TOKEN" <<<"$MUT_3B"; then
   fail "c-phase4-token-bite mutated §3b still carried the phase4_model=opus token"
 else
   pass "c-phase4-token-bite mutated §3b no longer carries the token -> check would fail"
 fi
 remove_line_substr "$SG" "$TMP/p4-mapper-mut.md" "$P4_MAPPER"
 MUT_3B=$(extract_sgc_3b "$TMP/p4-mapper-mut.md")
-if printf '%s\n' "$MUT_3B" | grep -F -q -- "$P4_MAPPER"; then
+if grep -F -q -- "$P4_MAPPER" <<<"$MUT_3B"; then
   fail "c-phase4-token-bite2 mutated §3b still had the mapper byte-identical clause"
 else
   pass "c-phase4-token-bite2 mutated §3b no longer has the mapper-immunity clause -> check would fail"

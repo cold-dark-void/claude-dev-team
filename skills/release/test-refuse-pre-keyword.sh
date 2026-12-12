@@ -30,7 +30,7 @@ expect_rc() {
 }
 
 expect_contains() {
-  if printf '%s\n' "$OUT" | grep -Fq -- "$1"; then
+  if grep -Fq -- "$1" <<<"$OUT"; then
     pass "output contains: $1"
   else
     fail "output missing: $1"
@@ -117,7 +117,7 @@ else
   fail "SKILL.md Step 1 does not wire refuse-pre-keyword.sh"
 fi
 if grep -qE 'refuse-pre-keyword\.sh.*\|\| (exit|halt)' "$REPO_ROOT/skills/release/SKILL.md" \
-  || grep -B2 -A2 'refuse-pre-keyword.sh' "$REPO_ROOT/skills/release/SKILL.md" | grep -q 'exit'; then
+  || grep -q 'exit' <<<"$(grep -B2 -A2 'refuse-pre-keyword.sh' "$REPO_ROOT/skills/release/SKILL.md")"; then
   pass "SKILL.md halts the release on the guard's refusal"
 else
   fail "SKILL.md guard fence does not halt on refusal"

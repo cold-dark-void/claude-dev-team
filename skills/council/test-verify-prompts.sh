@@ -240,7 +240,7 @@ PNEOF
     # this review round caught twice). Joining with a space first gives
     # every check real fail-closed power.
     RENDER_M14_FLAT="$(tr '\n' ' ' < "$RENDER_M14")"
-    m14_has() { printf '%s' "$RENDER_M14_FLAT" | grep -qF -- "$1"; }
+    m14_has() { grep -qF -- "$1" <<<"$RENDER_M14_FLAT"; }
 
     if m14_has 'a backtick span' \
       && m14_has '`path:N` locator' \
@@ -280,7 +280,7 @@ PNEOF
     MUT_DIFFHUNK="$TMP/render-m14.diffhunk.txt"
     cp "$RENDER_M14" "$MUT_DIFFHUNK"
     echo 'cite the test lines and one diff hunk that back the claim.' >> "$MUT_DIFFHUNK"
-    if tr '\n' ' ' < "$MUT_DIFFHUNK" | grep -qF 'cite the test lines and one diff hunk'; then
+    if grep -qF 'cite the test lines and one diff hunk' <<<"$(tr '\n' ' ' < "$MUT_DIFFHUNK")"; then
       ok "L1 bite: a render copy with the forbidden phrase re-added fails the negative check"
     else
       fail_msg "L1 bite: the negative check missed a re-added forbidden phrase (test bug)"
@@ -426,7 +426,7 @@ C2EOF
       fail_msg "M3: the executed C2 call exited $C2_RC on a clean stub pass (M1 not fixed)"
       [ -s "$TMP/m3.err" ] && cat "$TMP/m3.err" >&2
     fi
-    if printf '%s\n' "$C2_OUT" | grep -qF 'VERIFY exit=0'; then
+    if grep -qF 'VERIFY exit=0' <<<"$C2_OUT"; then
       ok "M3: executed C2 call printed VERIFY exit=0"
     else
       fail_msg "M3: executed C2 call did not print VERIFY exit=0"
@@ -503,12 +503,12 @@ QEOF
         'PASS: test-workflow-static.sh' \
         'VERIFY exit=1'
       do
-        if ! printf '%s\n' "$ACTUAL_FILTER" | grep -qF -- "$expect"; then
+        if ! grep -qF -- "$expect" <<<"$ACTUAL_FILTER"; then
           fail_msg "AC C: C3 filter output missing expected line: $expect"
           c3_ok=0
         fi
       done
-      if printf '%s\n' "$ACTUAL_FILTER" | grep -qF 'noise line'; then
+      if grep -qF 'noise line' <<<"$ACTUAL_FILTER"; then
         fail_msg "AC C: C3 filter output leaked a noise line (filter did not filter)"
         c3_ok=0
       fi
@@ -692,8 +692,8 @@ judge_cap() {
     fail_msg "judge_cap $label: could not extract the cap bullet (anchor not found)"
     return
   fi
-  if printf '%s' "$extract" | grep -qF -- "$key_phrase" \
-    && printf '%s' "$extract" | grep -qF 'MUST get confidence <=79.'; then
+  if grep -qF -- "$key_phrase" <<<"$extract" \
+    && grep -qF 'MUST get confidence <=79.' <<<"$extract"; then
     ok "judge.md: $label cap holds its key phrase and the pinned <=79 threshold"
   else
     fail_msg "judge.md: $label cap missing its key phrase or the pinned <=79 threshold"
@@ -721,7 +721,7 @@ judge_cap() {
     p && /\.$/ {p=0}
   ' "$JUDGE_MD" > "$weakened"
   w_extract="$(judge_cap_extract "$first_line" "$weakened")"
-  if printf '%s' "$w_extract" | grep -qF 'MUST get confidence <=79.'; then
+  if grep -qF 'MUST get confidence <=79.' <<<"$w_extract"; then
     fail_msg "bite: weakening the $label cap to <=90 left the pinned <=79 check passing"
   else
     ok "bite: weakening the $label cap to <=90 fails the pinned-threshold check"
@@ -867,13 +867,13 @@ else
   fail_msg "SKILL.md gained a Phase 8 (AC9)"
 fi
 FC_SEAM="$(awk '/^export function isForwardClaim/,/^export function flavorDelta/' "$ROOT/skills/council/workflow.js")"
-if printf '%s\n' "$FC_SEAM" | grep -qE 'safeAgent|spawnContract|agent\('; then
+if grep -qE 'safeAgent|spawnContract|agent\(' <<<"$FC_SEAM"; then
   fail_msg "the Forward claim seam adds a spawn (AC9)"
 else
   ok "no new spawn: the Forward claim seam is compose-only (AC9)"
 fi
 FC_GUARD="$(awk '/# --- Forward claim guard/,/^# --- Format verdicts/' "$ROOT/skills/council/engine-finalize.sh")"
-if printf '%s\n' "$FC_GUARD" | grep -q 'claim_budget'; then
+if grep -q 'claim_budget' <<<"$FC_GUARD"; then
   fail_msg "the Forward claim guard consumes claim budget (AC9)"
 else
   ok "no claim-budget consumer: the guard block never touches claim_budget (AC9)"

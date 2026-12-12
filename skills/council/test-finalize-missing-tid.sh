@@ -64,7 +64,7 @@ if [ "$RC" -eq 0 ]; then ok "1 mixed finalize exit 0"; else fail_msg "1 mixed fi
 
 # 2. FINDINGS: valid text present; missing-tid descriptions absent from body
 FINDINGS_BODY=$(section "$REPORT" "## Findings")
-if printf '%s' "$FINDINGS_BODY" | grep -qF 'valid high-conf warning with tool_use_id — must remain unstruck'; then
+if grep -qF 'valid high-conf warning with tool_use_id — must remain unstruck' <<<"$FINDINGS_BODY"; then
   ok "2 FINDINGS has valid finding text"
 else
   fail_msg "2 FINDINGS missing valid finding text"
@@ -74,7 +74,7 @@ for bad in \
   'finding with empty tool_use_id — must be struck' \
   'finding with whitespace-only tool_use_id — must be struck'
 do
-  if printf '%s' "$FINDINGS_BODY" | grep -qF -- "$bad"; then
+  if grep -qF -- "$bad" <<<"$FINDINGS_BODY"; then
     fail_msg "2 FINDINGS leaked struck description: $bad"
   else
     ok "2 FINDINGS omits struck: ${bad:0:40}…"
@@ -86,7 +86,7 @@ done
 #    tid "unknown" (bundle) would appear if evidence were rendered. Missing
 #    paths must not produce empty-tid headings; struck trail uses file_line.
 STRUCK_BODY=$(section "$REPORT" "## Audit Trail")
-if printf '%s' "$STRUCK_BODY" | grep -qF 'evidence bundle missing tool_use_id (file_line=skills/council/engine.sh:2)'; then
+if grep -qF 'evidence bundle missing tool_use_id (file_line=skills/council/engine.sh:2)' <<<"$STRUCK_BODY"; then
   ok "3 missing bundle struck by file_line (no unknown placeholder)"
 else
   fail_msg "3 missing bundle strike reason absent"
@@ -99,14 +99,14 @@ else
 fi
 # FINDINGS must not invent tool_use_id: `unknown` for the struck critical
 # (only valid unstruck finding has external:…)
-if printf '%s' "$FINDINGS_BODY" | grep -qF 'tool_use_id: `external:codex:deadbeef`'; then
+if grep -qF 'tool_use_id: `external:codex:deadbeef`' <<<"$FINDINGS_BODY"; then
   ok "3 FINDINGS cites valid external tid"
 else
   fail_msg "3 FINDINGS missing valid external tid"
 fi
 # Literal valid "unknown" is a bundle tid — packaging must NOT strike it.
 # Assert engine did not strike file_line=:1 (the unknown bundle).
-if printf '%s' "$STRUCK_BODY" | grep -qF 'file_line=skills/council/engine.sh:1'; then
+if grep -qF 'file_line=skills/council/engine.sh:1' <<<"$STRUCK_BODY"; then
   fail_msg "3 literal unknown bundle was struck (must remain valid)"
 else
   ok "3 literal unknown bundle not struck"
@@ -125,9 +125,9 @@ ngrep_file "5 COMMIT_GATE not BLOCKED" '**BLOCKED**' "$REPORT"
 
 # 6. Severity table: unstruck only → critical 0, warning 1, nitpick 0
 SEV=$(section "$REPORT" "## Severity Summary")
-if printf '%s\n' "$SEV" | grep -qE '\| critical \| 0 \|' \
-  && printf '%s\n' "$SEV" | grep -qE '\| warning \| 1 \|' \
-  && printf '%s\n' "$SEV" | grep -qE '\| nitpick \| 0 \|'; then
+if grep -qE '\| critical \| 0 \|' <<<"$SEV" \
+  && grep -qE '\| warning \| 1 \|' <<<"$SEV" \
+  && grep -qE '\| nitpick \| 0 \|' <<<"$SEV"; then
   ok "6 severity table unstruck only (c0/w1/n0)"
 else
   fail_msg "6 severity table wrong"; printf '%s\n' "$SEV"
@@ -249,19 +249,19 @@ bash "$ENGINE" finalize \
   --report-out "$REPORT_ALL" >"$OUT_ALL" 2>&1 || RC_ALL=$?
 if [ "$RC_ALL" -eq 0 ]; then ok "10 all-struck exit 0"; else fail_msg "10 all-struck exit $RC_ALL"; fi
 FINDINGS_ALL=$(section "$REPORT_ALL" "## Findings")
-if printf '%s' "$FINDINGS_ALL" | grep -qF '_No findings._'; then
+if grep -qF '_No findings._' <<<"$FINDINGS_ALL"; then
   ok "10 findings body empty (_No findings._)"
 else
   fail_msg "10 findings body not empty"
 fi
 # Ensure no residual finding headings from struck items
-if printf '%s' "$FINDINGS_ALL" | grep -qE '^### \['; then
+if grep -qE '^### \[' <<<"$FINDINGS_ALL"; then
   fail_msg "10 findings body still has ### [ headings"
 else
   ok "10 findings body has no finding headings"
 fi
 STRUCK_ALL=$(section "$REPORT_ALL" "## Audit Trail")
-if printf '%s' "$STRUCK_ALL" | grep -q '^- '; then
+if grep -q '^- ' <<<"$STRUCK_ALL"; then
   ok "10 struck non-empty"
 else
   fail_msg "10 struck empty"
@@ -334,7 +334,7 @@ else
 fi
 grep_file "303 valid claim_id renders" '### Claim c7:' "$REPORT_BAD"
 ngrep_file "303 no Claim ? heading" '### Claim ?:' "$REPORT_BAD"
-if section "$REPORT_BAD" "## Verdicts" | grep -qF 'BOGUS'; then
+if grep -qF 'BOGUS' <<<"$(section "$REPORT_BAD" "## Verdicts")"; then
   fail_msg "303 BOGUS rendered as an unstruck verdict"
 else
   ok "303 BOGUS not in verdicts body"
@@ -452,7 +452,7 @@ RC_LOW=0
 bash "$ENGINE" finalize --plan-file "$PLAN_FILT" --evidence-file "$EVID_OK" \
   --judge-output "$JUDGE_LOW" --report-out "$REPORT_LOW" >"$TMP/low.stdout" 2>&1 || RC_LOW=$?
 if [ "$RC_LOW" -eq 0 ]; then ok "422 filter finalize exit 0"; else fail_msg "422 filter exit $RC_LOW"; cat "$TMP/low.stdout"; fi
-if section "$REPORT_LOW" "## Findings" | grep -qF 'low crit must not block'; then
+if grep -qF 'low crit must not block' <<<"$(section "$REPORT_LOW" "## Findings")"; then
   fail_msg "422 low critical still an unstruck finding"
 else
   ok "422 low critical not an unstruck finding"
@@ -481,7 +481,7 @@ bash "$ENGINE" finalize --plan-file "$PLAN_FILT" --evidence-file "$EVID_OK" \
 if [ "$RC_DEG" -eq 0 ]; then ok "degraded-judge finalize exit 0"; else fail_msg "degraded-judge exit $RC_DEG"; cat "$TMP/degraded.stdout"; fi
 grep_file "degraded-judge stays unstruck" '(degraded-judge: council-judge spawn failed) still blocks' "$REPORT_DEG"
 grep_file "degraded-judge blocks the commit gate" '**BLOCKED**' "$REPORT_DEG"
-if section "$REPORT_DEG" "## Findings" | grep -qF 'low crit must not block'; then
+if grep -qF 'low crit must not block' <<<"$(section "$REPORT_DEG" "## Findings")"; then
   fail_msg "degraded run kept the 79 critical"
 else
   ok "degraded run still strikes the 79 critical"
@@ -491,7 +491,7 @@ grep_file "degraded stdout counts only the failed judge" \
 ngrep_file "degraded stdout omits the 79 critical" 'low crit must not block' "$TMP/degraded.stdout"
 grep_file "422 empty diff summary" '_Not available._' "$REPORT_LOW"
 grep_file "422 empty applicable specs" '_None matched._' "$REPORT_LOW"
-if section "$REPORT_LOW" "## Action Items" | grep -qF 'desc —  [confidence'; then
+if grep -qF 'desc —  [confidence' <<<"$(section "$REPORT_LOW" "## Action Items")"; then
   fail_msg "422 empty suggestion rendered the suggestion clause"
 else
   ok "422 empty suggestion omits the suggestion clause"
@@ -651,7 +651,7 @@ REPORT_B="$TMP/report-bundles.md"
 grep_file "bundle t-one heading rendered" '### `t-one`' "$REPORT_B"
 grep_file "bundle t-two heading rendered" '### `t-two`' "$REPORT_B"
 grep_file "bundle t-one raw blob rendered" 'BUNDLE-ONE raw body' "$REPORT_B"
-if section "$REPORT_B" "## Evidence Bundles" | grep -qF '_No evidence bundles._'; then
+if grep -qF '_No evidence bundles._' <<<"$(section "$REPORT_B" "## Evidence Bundles")"; then
   fail_msg "placeholder shown while bundles exist"
 else
   ok "placeholder absent when bundles render"
@@ -670,7 +670,7 @@ REPORT_B2="$TMP/report-bundles-bad.md"
 (cd "$REPO" && bash "$ENGINE" finalize --plan-file "$PLAN_B" --evidence-file "$EVID_ALLBAD" \
   --judge-output "$JUDGE_B2" --task-id BUNDLE-ALLBAD --report-out "$REPORT_B2") >/dev/null 2>&1
 grep_file "all-struck shows the strike line" 'evidence bundle missing tool_use_id (file_line=c.js:3)' "$REPORT_B2"
-if section "$REPORT_B2" "## Evidence Bundles" | grep -qF '_No evidence bundles._'; then
+if grep -qF '_No evidence bundles._' <<<"$(section "$REPORT_B2" "## Evidence Bundles")"; then
   ok "placeholder shown when every bundle is struck"
 else
   fail_msg "placeholder missing on the all-struck report"

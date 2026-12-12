@@ -193,9 +193,9 @@ else
   if [ "$fwd_rc" -eq 0 ]; then ok "6 test-forward-claim.sh exits 0"; else
     fail_msg "6 test-forward-claim.sh exited $fwd_rc"
   fi
-  printf '%s\n' "$fwd_out" | grep -q '^FAIL:' \
+  grep -q '^FAIL:' <<<"$fwd_out" \
     && fail_msg "6 test-forward-claim.sh printed a FAIL line"
-  printf '%s\n' "$fwd_out" | grep -q '^PASS=[0-9]* FAIL=0$' \
+  grep -q '^PASS=[0-9]* FAIL=0$' <<<"$fwd_out" \
     && ok "6 test-forward-claim.sh reports FAIL=0 ($(printf '%s\n' "$fwd_out" | grep '^PASS=' | tail -1))" \
     || fail_msg "6 test-forward-claim.sh summary is not FAIL=0: $(printf '%s\n' "$fwd_out" | grep '^PASS=' | tail -1)"
   printf '%s\n' "$fwd_out" | grep -E '^(FAIL:|PASS=)' | sed 's/^/    /'

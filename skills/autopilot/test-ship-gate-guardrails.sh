@@ -445,7 +445,7 @@ else
   # count '--' occurrences in what remains.
   REMAINDER=$(printf '%s' "$INVOKE_LINE" | sed -E 's/^\/council "[^"]*" //')
   N_FLAGS=$(printf '%s' "$REMAINDER" | grep -o -- '--[A-Za-z-]*' | wc -l | tr -d ' ')
-  if [ "$N_FLAGS" -eq 1 ] && printf '%s' "$REMAINDER" | grep -q -- '^--council-tier='; then
+  if [ "$N_FLAGS" -eq 1 ] && grep -q -- '^--council-tier=' <<<"$REMAINDER"; then
     pass "g5b §3b invocation line: exactly one flag, --council-tier=<tier>"
   else
     fail "g5b §3b invocation line: expected sole --council-tier flag, got '$REMAINDER'"
@@ -467,14 +467,14 @@ fi
 # cites M14(b)/(i), and does not restate M14(b).
 # =============================================================================
 ROW=$(grep '| 2026-09-26 |' "$SPEC" | grep 'WP 1-14' || true)
-if [ -n "$ROW" ] && printf '%s' "$ROW" | grep -q -- '\.claude/council/'; then
+if [ -n "$ROW" ] && grep -q -- '\.claude/council/' <<<"$ROW"; then
   pass "a1 SPEC-033 Version History: WP 1-14 row names a .claude/council/ report"
 else
   fail "a1 SPEC-033 Version History: WP 1-14 row missing or no .claude/council/ report path"
 fi
 sed -E 's#\.claude/council/[^`; ]*#REDACTED#' "$SPEC" > "$TMP/a1-spec-mut.md"
 MUT_ROW=$(grep '| 2026-09-26 |' "$TMP/a1-spec-mut.md" | grep 'WP 1-14' || true)
-if printf '%s' "$MUT_ROW" | grep -q -- '\.claude/council/'; then
+if grep -q -- '\.claude/council/' <<<"$MUT_ROW"; then
   fail "a1-bite mutation did not remove the report path"
 else
   pass "a1-bite mutated row loses .claude/council/ path -> check would fail"
@@ -617,14 +617,14 @@ fi
 # metacharacter list, and no `run-all-tests.sh` mention.
 # =============================================================================
 ROW2=$(grep '| 2026-09-27 |' "$SPEC" | grep 'WP 1-15' || true)
-if [ -n "$ROW2" ] && printf '%s' "$ROW2" | grep -q 'M14(a)' && printf '%s' "$ROW2" | grep -q 'M14(g)'; then
+if [ -n "$ROW2" ] && grep -q 'M14(a)' <<<"$ROW2" && grep -q 'M14(g)' <<<"$ROW2"; then
   pass "a5 SPEC-033: dated row names WP 1-15, M14(a) and M14(g)"
 else
   fail "a5 SPEC-033: WP 1-15 row missing or missing M14(a)/M14(g) citation"
 fi
 remove_all_substr "$SPEC" "$TMP/a5-spec-mut.md" "M14(g)"
 MUT_ROW2=$(grep '| 2026-09-27 |' "$TMP/a5-spec-mut.md" | grep 'WP 1-15' || true)
-if printf '%s' "$MUT_ROW2" | grep -q 'M14(g)'; then
+if grep -q 'M14(g)' <<<"$MUT_ROW2"; then
   fail "a5-bite mutation did not remove the M14(g) citation from the row"
 else
   pass "a5-bite mutated row loses M14(g) -> check would fail"
@@ -1002,11 +1002,11 @@ fi
 # =============================================================================
 ROW3=$(grep '| 2026-09-28 |' "$SPEC" | grep 'WP 1-16' || true)
 if [ -n "$ROW3" ] \
-  && printf '%s' "$ROW3" | grep -q 'M14(g)' \
-  && printf '%s' "$ROW3" | grep -q 'M14(j)' \
-  && printf '%s' "$ROW3" | grep -q 'elision' \
-  && printf '%s' "$ROW3" | grep -q '79' \
-  && printf '%s' "$ROW3" | grep -q 'can only lower a confidence'
+  && grep -q 'M14(g)' <<<"$ROW3" \
+  && grep -q 'M14(j)' <<<"$ROW3" \
+  && grep -q 'elision' <<<"$ROW3" \
+  && grep -q '79' <<<"$ROW3" \
+  && grep -q 'can only lower a confidence' <<<"$ROW3"
 then
   pass "a6 SPEC-033: dated WP 1-16 row names M14(g), M14(j), elision, 79 and 'can only lower a confidence'"
 else
@@ -1014,7 +1014,7 @@ else
 fi
 remove_all_substr "$SPEC" "$TMP/a6-spec-mut.md" "can only lower a confidence"
 MUT_ROW3=$(grep '| 2026-09-28 |' "$TMP/a6-spec-mut.md" | grep 'WP 1-16' || true)
-if printf '%s' "$MUT_ROW3" | grep -q 'can only lower a confidence'; then
+if grep -q 'can only lower a confidence' <<<"$MUT_ROW3"; then
   fail "a6-bite mutation did not remove the 'can only lower a confidence' phrase"
 else
   pass "a6-bite mutated row loses 'can only lower a confidence' -> check would fail"

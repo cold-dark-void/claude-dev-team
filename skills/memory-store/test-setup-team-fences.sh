@@ -196,14 +196,14 @@ done
 check "control: the flag check counts the old Step 3 line and the old Step 5 test" \
   bash -c '[ "$1" = 2 ]' _ "$(printf '%s\n' 'x && export EXT_GITIGNORE_DONE=1' 'if [ -z "${EXT_GITIGNORE_DONE:-}" ]; then' | count_flag_refs EXT_GITIGNORE_DONE)"
 check "static: the Step 7 prose does not read \$SEED_IMPORT_SUMMARY" \
-  bash -c '! printf "%s\n" "$1" | grep -qF "\$SEED_IMPORT_SUMMARY"' _ "$(md_section "$SETUP_MD" '### Step 7:')"
+  bash -c '! grep -qF "\$SEED_IMPORT_SUMMARY" <<<"$1"' _ "$(md_section "$SETUP_MD" '### Step 7:')"
 
 # Step 5b: one fence; .claude/ is created; settings.json gets the hosts
 S5B_TEXT="$(md_section "$SETUP_MD" '### Step 5b:')"
-check "Step 5b: no 'lint-ok: C1' waiver in the section" bash -c '! printf "%s\n" "$1" | grep -q "lint-ok: C1"' _ "$S5B_TEXT"
-check "control: the waiver check matches a planted waiver" bash -c 'printf "%s\n" "x # lint-ok: C1" | grep -q "lint-ok: C1"'
+check "Step 5b: no 'lint-ok: C1' waiver in the section" bash -c '! grep -q "lint-ok: C1" <<<"$1"' _ "$S5B_TEXT"
+check "control: the waiver check matches a planted waiver" bash -c 'grep -q "lint-ok: C1" <<<"x # lint-ok: C1"'
 check "no 'lint-ok: C1' waiver anywhere in the team sub" \
-  bash -c '! printf "%s\n" "$1" | grep -q "lint-ok: C1"' _ "$TEAM_FENCES"
+  bash -c '! grep -q "lint-ok: C1" <<<"$1"' _ "$TEAM_FENCES"
 
 P2="$WORK/proj2"
 make_proj "$P2" || { echo "FATAL: fixture repo 2"; exit 1; }
@@ -246,13 +246,13 @@ check "Step 5b with EMBEDDING_URL: the existing permissions.defaultMode is kept"
 # says where bash-compress.sh lives is fine, so the check is on the ask itself.
 TEAM_TEXT="$(md_section "$SETUP_MD" '### Step 5b:')"
 check "approval text: the team Step 5b does not ask to approve writing a hook (bash-compress.sh)" \
-  bash -c '! printf "%s\n" "$1" | grep -q "Write .claude/hooks/\|permissionDecision"' _ "$TEAM_TEXT"
+  bash -c '! grep -q "Write .claude/hooks/\|permissionDecision" <<<"$1"' _ "$TEAM_TEXT"
 check "approval text: the team Step 5b still asks for the settings.json merge" \
-  bash -c 'printf "%s\n" "$1" | grep -q "Merge into .claude/settings.json"' _ "$TEAM_TEXT"
+  bash -c 'grep -q "Merge into .claude/settings.json" <<<"$1"' _ "$TEAM_TEXT"
 check "control: the old approval ask (bash-compress.sh) is caught by the same grep" \
-  bash -c 'printf "%s\n" "$1" | grep -q "Write .claude/hooks/\|permissionDecision"' _ '  2. Write .claude/hooks/bash-compress.sh (PreToolUse; permissionDecision:allow'
+  bash -c 'grep -q "Write .claude/hooks/\|permissionDecision" <<<"$1"' _ '  2. Write .claude/hooks/bash-compress.sh (PreToolUse; permissionDecision:allow'
 check "control: the orchestration sub does name bash-compress.sh" \
-  bash -c 'printf "%s\n" "$1" | grep -q "bash-compress"' _ "$(md_section "$SETUP_MD" 'Sub: `orchestration`')"
+  bash -c 'grep -q "bash-compress" <<<"$1"' _ "$(md_section "$SETUP_MD" 'Sub: `orchestration`')"
 
 echo "---"
 echo "setup team fence tests: $pass passed, $fail failed"

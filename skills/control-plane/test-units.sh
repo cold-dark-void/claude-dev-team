@@ -23,7 +23,7 @@ PLUGIN_ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 UNITS="$HERE/units.sh"
 
 # The AC4 guard cases need a non-elevated shell of our own.
-if env | grep -q '^SUDO_'; then
+if grep -q '^SUDO_' <<<"$(env)"; then
   echo "SKIP: this suite runs under sudo — the AC4 guard cases need a clean env"
   exit 77
 fi
@@ -235,12 +235,12 @@ fi
 
 OUT=$(bash -c '. "$1" >/dev/null 2>&1; cp_unit_text node-agent' _ "$UNITS" 2>&1)
 RC=$?
-if [ "$RC" -ne 0 ] && ! printf '%s\n' "$OUT" | grep -q 'ExecStart'; then
+if [ "$RC" -ne 0 ] && ! grep -q 'ExecStart' <<<"$OUT"; then
   ok "cp_unit_text emits no node-agent unit (SPEC-043 M5, D1): rc $RC, no ExecStart"
 else
   bad "cp_unit_text emitted a node-agent unit — SPEC-043 M5 ships chiefd only"
 fi
-if printf '%s\n' "$OUT" | grep -qF -e 'no unit in phase 1'; then
+if grep -qF -e 'no unit in phase 1' <<<"$OUT"; then
   ok "the node-agent unit refusal names the rule (SPEC-043 M5)"
 else
   bad "the node-agent unit refusal is silent: $OUT"
@@ -271,13 +271,13 @@ fi
 OUT=$(bash -c '. "$1" >/dev/null 2>&1; cp_unit_text chiefd' _ "$UNITS" 2>&1)
 for needle in '[Service]' 'ExecStart=%h/.local/bin/chiefd --addr 127.0.0.1:8090' \
   'Restart=on-failure' 'RestartSec=2s' 'WantedBy=default.target'; do
-  if printf '%s\n' "$OUT" | grep -qF -e "$needle"; then
+  if grep -qF -e "$needle" <<<"$OUT"; then
     ok "M5 chiefd unit carries: $needle"
   else
     bad "M5 chiefd unit is missing: $needle"
   fi
 done
-if printf '%s\n' "$OUT" | grep -Eq -e '--addr[[:space:]]+(0\.0\.0\.0|:|\[::\])' -e '0\.0\.0\.0'; then
+if grep -Eq -e '--addr[[:space:]]+(0\.0\.0\.0|:|\[::\])' -e '0\.0\.0\.0' <<<"$OUT"; then
   bad "M5 chiefd unit widens the bind beyond loopback"
 else
   ok "M5 chiefd bind stays loopback (127.0.0.1:8090)"
@@ -295,18 +295,18 @@ UNIT_C=$(bash -c '. "$1" >/dev/null 2>&1; cp_unit_text chiefd' _ "$UNITS" 2>&1)
 for needle in "WorkingDirectory=$CHECKOUT" \
   "Environment=\"DEVTEAM_MROOT=$CHECKOUT\"" \
   "Environment=\"PATH=$GROKBIN:$BIN_DIR:/usr/local/bin:/usr/bin\""; do
-  if printf '%s\n' "$UNIT_C" | grep -qF -e "$needle"; then
+  if grep -qF -e "$needle" <<<"$UNIT_C"; then
     ok "CDT-666 env stamp carries: $needle"
   else
     bad "CDT-666 env stamp is missing: $needle"
   fi
 done
-if printf '%s\n' "$UNIT_C" | grep -qF -e 'Environment="PATH=' ; then
+if grep -qF -e 'Environment="PATH=' <<<"$UNIT_C"; then
   ok "CDT-666 env stamp keeps the systemd defaults in a quoted PATH assignment"
 else
   bad "CDT-666 env stamp emits no PATH assignment"
 fi
-if printf '%s\n' "$UNIT_C" | grep -qF -e "PATH=$GROKBIN:$BIN_DIR"; then
+if grep -qF -e "PATH=$GROKBIN:$BIN_DIR" <<<"$UNIT_C"; then
   ok "CDT-666 PATH order: the probed user CLI dirs precede the systemd defaults"
 else
   bad "CDT-666 PATH order is wrong: $(printf '%s\n' "$UNIT_C" | grep -F 'PATH=' | tr '\n' '|')"
@@ -320,7 +320,7 @@ else
 fi
 OUT=$(bash -c '. "$1" >/dev/null 2>&1; cp_unit_text chiefd "$2"' _ "$UNITS" "$SCRATCH/no-such-dir" 2>&1)
 RC=$?
-if [ "$RC" -ne 0 ] && ! printf '%s\n' "$OUT" | grep -q 'ExecStart'; then
+if [ "$RC" -ne 0 ] && ! grep -q 'ExecStart' <<<"$OUT"; then
   ok "CDT-666 cp_unit_text refuses a checkout root that is not a directory (rc $RC, no unit text)"
 else
   bad "cp_unit_text stamped a WorkingDirectory that does not exist"
@@ -329,7 +329,7 @@ fi
 # A node with no user CLI dirs: the PATH line degrades to the systemd defaults.
 rm -rf "$GROKBIN" "$BIN_DIR"
 UNIT_P=$(bash -c '. "$1" >/dev/null 2>&1; cp_unit_text chiefd' _ "$UNITS" 2>&1)
-if printf '%s\n' "$UNIT_P" | grep -qF -e 'Environment="PATH=/usr/local/bin:/usr/bin"'; then
+if grep -qF -e 'Environment="PATH=/usr/local/bin:/usr/bin"' <<<"$UNIT_P"; then
   ok "CDT-666 PATH degrades to the systemd defaults when no user CLI dir exists"
 else
   bad "CDT-666 PATH degrade is wrong: $(printf '%s\n' "$UNIT_P" | grep -F 'PATH=' | tr '\n' '|')"
@@ -338,7 +338,7 @@ mkdir -p "$GROKBIN"
 
 OUT=$(bash -c '. "$1" >/dev/null 2>&1; cp_unit_text dashboard' _ "$UNITS" 2>&1)
 RC=$?
-if [ "$RC" -ne 0 ] && ! printf '%s\n' "$OUT" | grep -q 'ExecStart'; then
+if [ "$RC" -ne 0 ] && ! grep -q 'ExecStart' <<<"$OUT"; then
   ok "cp_unit_text refuses an unknown service (rc $RC, no unit text)"
 else
   bad "cp_unit_text emitted a unit for an unknown service"
@@ -368,7 +368,7 @@ if [ "$RC" -eq 0 ]; then
 else
   bad "install exited $RC, expected 0 — out: $OUT"
 fi
-if printf '%s\n' "$OUT" | grep -qF '== build ==' && printf '%s\n' "$OUT" | grep -qF '== install =='; then
+if grep -qF '== build ==' <<<"$OUT" && grep -qF '== install ==' <<<"$OUT"; then
   ok "install prints its phase banners (build, install)"
 else
   bad "install printed no phase banners"
@@ -452,7 +452,7 @@ if grep -qF -e '-ldflags -X main.version=dev -X main.commit= ./cmd/chiefd' "$DOC
 else
   bad "CDT-678 AC4 degrade: chiefd argv is $(grep -o -e 'go build -o dist/chiefd.*' "$DOCKER_LOG" | head -n 1)"
 fi
-if grep -F -e 'go build -o dist/node-agent' "$DOCKER_LOG" | grep -qF -e '-ldflags'; then
+if grep -qF -e '-ldflags' <<<"$(grep -F -e 'go build -o dist/node-agent' "$DOCKER_LOG")"; then
   bad "CDT-678 AC4: the node-agent build carries a stamp — only chiefd serves a version"
 else
   ok "CDT-678 AC4: the stamp rides the chiefd build only"
@@ -588,8 +588,8 @@ if [ "$RC" -eq 0 ] && [ "$(cksum <"$DROPIN_DIR/override.conf")" = "$DROPIN_SUM" 
 else
   bad "CDT-666 idempotency: the unit bytes moved under a drop-in (rc $RC, unit=$(cksum <"$UC") vs $UNIT_SUM)"
 fi
-if printf '%s\n' "$OUT" | grep -qF -e 'unchanged:' &&
-  ! printf '%s\n' "$OUT" | grep -qF -e "$DROPIN_DIR"; then
+if grep -qF -e 'unchanged:' <<<"$OUT" &&
+  ! grep -qF -e "$DROPIN_DIR" <<<"$OUT"; then
   ok "CDT-666 idempotency: install reports no write target inside the drop-in directory"
 else
   bad "CDT-666 idempotency: install reported a drop-in write: $(printf '%s\n' "$OUT" | grep -F "$DROPIN_DIR" | tr '\n' '|')"
@@ -617,7 +617,7 @@ if grep -qF -e '--user restart dev-team-chiefd.service' "$SYSTEMCTL_LOG"; then
 else
   bad "CDT-670 AC1: no restart in the systemctl log: $(tr '\n' '|' <"$SYSTEMCTL_LOG")"
 fi
-if printf '%s\n' "$OUT" | grep -qF -e 'restarted: dev-team-chiefd.service'; then
+if grep -qF -e 'restarted: dev-team-chiefd.service' <<<"$OUT"; then
   ok "CDT-670 AC1: install reports the restart it ran"
 else
   bad "CDT-670 AC1: install ran no restart line — out: $(printf '%s\n' "$OUT" | tail -n 2 | tr '\n' '|')"
@@ -749,7 +749,7 @@ for tok in '/usr/bin/pkexec' 'su' 'pkexec'; do
 done
 
 CODE=$(sed -e 's/#.*$//' "$UNITS")
-if printf '%s\n' "$CODE" | grep -Eq -e '(^|[;&|(`$])[[:space:]]*(sudo|pkexec)([[:space:]]|$)'; then
+if grep -Eq -e '(^|[;&|(`$])[[:space:]]*(sudo|pkexec)([[:space:]]|$)' <<<"$CODE"; then
   bad "units.sh runs an elevation command in code position (AC4 static)"
 else
   ok "units.sh has no elevation command in code position (AC4 static)"
@@ -757,7 +757,7 @@ fi
 if [ "$(count_lines 'docker\.io/' "$UNITS")" = '1' ] &&
   grep -qF -e 'docker.io/library/golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea' "$UNITS" &&
   [ "$(count_lines 'golang:' "$UNITS")" = '1' ] &&
-  ! printf '%s\n' "$CODE" | grep -Eq -e '(golang|alpine|ubuntu):[A-Za-z0-9._-]+$'; then
+  ! grep -Eq -e '(golang|alpine|ubuntu):[A-Za-z0-9._-]+$' <<<"$CODE"; then
   ok "units.sh references exactly one image: the approved digest (AC4 static)"
 else
   bad "units.sh carries a second image reference (AC4)"
@@ -845,7 +845,7 @@ if [ "$RC" -eq 0 ]; then
 else
   bad "uninstall exited $RC — out: $OUT"
 fi
-if printf '%s\n' "$OUT" | grep -qF '== uninstall =='; then
+if grep -qF '== uninstall ==' <<<"$OUT"; then
   ok "uninstall prints its phase banner"
 else
   bad "uninstall printed no phase banner"

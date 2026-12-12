@@ -63,7 +63,7 @@ run_capture() {
 # that contains <substring>. Anchoring on "^error: " avoids a vacuous match
 # against the USAGE line (which lists every field name).
 error_names() {
-  printf '%s\n' "$G_ERR" | grep -q "^error: .*$1"
+ grep -q "^error: .*$1" <<<"$G_ERR"
 }
 
 no_ledger() {
@@ -447,9 +447,9 @@ else
     pass "b2 §3f has exactly one bash fence (no second fence)"
   fi
 
-  if printf '%s\n' "$F1" | grep -q 'read-cards.sh' \
-    && printf '%s\n' "$F1" | grep -q 'budget-check.sh' \
-    && printf '%s\n' "$F1" | grep -q 'append-card.sh'; then
+  if grep -q 'read-cards.sh' <<<"$F1" \
+    && grep -q 'budget-check.sh' <<<"$F1" \
+    && grep -q 'append-card.sh' <<<"$F1"; then
     pass "b3 the fence reads the freeze with read-cards.sh and calls budget-check.sh / append-card.sh"
   else
     fail "b3 the fence body is missing one of read-cards.sh / budget-check.sh / append-card.sh"
@@ -877,7 +877,7 @@ else
   . "$FENCE_LIB"
   G_FENCE=$(fence_nth "$SELF_ANSWER" "### g." 1) || G_FENCE=""
 
-  if [ -n "$G_FENCE" ] && printf '%s\n' "$G_FENCE" | grep -q 'advisor unavailable — fell back'; then
+  if [ -n "$G_FENCE" ] && grep -q 'advisor unavailable — fell back' <<<"$G_FENCE"; then
     pass "g1 §3g holds one bash fence carrying the exact BC8 marker"
   else
     fail "g1 §3g fence missing or without the marker"

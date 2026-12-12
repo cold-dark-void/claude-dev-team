@@ -109,7 +109,7 @@ if grep -nE 'DEFERRED.*--plan|exits 3, deferred\)' $CBODY >/dev/null; then
 else
   echo "OK: council body does not defer --plan"
 fi
-if grep -nF 'from-retro' $CBODY | grep -qE 'DEFERRED|deferred|exits 3'; then
+if grep -qE 'DEFERRED|deferred|exits 3' <<<"$(grep -nF 'from-retro' $CBODY)"; then
   echo "FAIL: council body still defers from-retro"; fail=1
 else
   echo "OK: council body does not defer from-retro"
@@ -325,8 +325,8 @@ if OUT=$(bash skills/council/engine.sh finalize \
   --judge-output "$FIX_BASE/judge.json" \
   --report-out "$TOK_OUT/with.md" \
   --tokens-file "$TOK_BASE/tokens-full.json" 2>/dev/null) \
-  && printf '%s\n' "$OUT" | grep -qE '^Tokens:' \
-  && printf '%s\n' "$OUT" | grep -qF 'Total: 78232' \
+  && grep -qE '^Tokens:' <<<"$OUT" \
+  && grep -qF 'Total: 78232' <<<"$OUT" \
   && grep -qF 'tokens_total: 78232' "$TOK_OUT/with.md" \
   && grep -qF '1_claim_extraction: 2341' "$TOK_OUT/with.md"; then
   echo "OK: finalize with tokens → Tokens block + frontmatter"
@@ -338,7 +338,7 @@ if OUT=$(bash skills/council/engine.sh finalize \
   --evidence-file "$FIX_BASE/evidence.json" \
   --judge-output "$FIX_BASE/judge.json" \
   --report-out "$TOK_OUT/without.md" 2>/dev/null) \
-  && ! printf '%s\n' "$OUT" | grep -qE '^Tokens' \
+  && ! grep -qE '^Tokens' <<<"$OUT" \
   && ! grep -qF 'tokens_total' "$TOK_OUT/without.md"; then
   echo "OK: finalize without tokens-file → omit Tokens"
 else
@@ -350,7 +350,7 @@ if OUT=$(bash skills/council/engine.sh finalize \
   --judge-output "$FIX_BASE/judge.json" \
   --report-out "$TOK_OUT/unavail.md" \
   --tokens-file "$TOK_BASE/tokens-unavailable.json" 2>/dev/null) \
-  && ! printf '%s\n' "$OUT" | grep -qE '^Tokens' \
+  && ! grep -qE '^Tokens' <<<"$OUT" \
   && ! grep -qF 'tokens_total' "$TOK_OUT/unavail.md"; then
   echo "OK: finalize source=unavailable → omit Tokens"
 else
@@ -362,8 +362,8 @@ if OUT=$(bash skills/council/engine.sh finalize \
   --judge-output "$FIX_BASE/judge.json" \
   --report-out "$TOK_OUT/partial.md" \
   --tokens-file "$TOK_BASE/tokens-partial.json" 2>/dev/null) \
-  && printf '%s\n' "$OUT" | grep -qE 'Tokens \(partial\):' \
-  && printf '%s\n' "$OUT" | grep -qF 'Total: 59738'; then
+  && grep -qE 'Tokens \(partial\):' <<<"$OUT" \
+  && grep -qF 'Total: 59738' <<<"$OUT"; then
   echo "OK: finalize partial tokens"
 else
   echo "FAIL: finalize partial tokens"; fail=1
@@ -374,7 +374,7 @@ if OUT=$(bash skills/council/engine.sh finalize \
   --judge-output "$FIX_BASE/judge.json" \
   --report-out "$TOK_OUT/zeros.md" \
   --tokens-file "$TOK_BASE/tokens-zeros.json" 2>/dev/null) \
-  && ! printf '%s\n' "$OUT" | grep -qE '^Tokens' \
+  && ! grep -qE '^Tokens' <<<"$OUT" \
   && ! grep -qF 'tokens_total' "$TOK_OUT/zeros.md"; then
   echo "OK: finalize zeros/null phases → omit (no invented 0)"
 else
@@ -675,13 +675,13 @@ JS
 # CDT-411: Step 4 finalize passes Phase 2.5 placeholders.
 step4=$(awk '/^## Step 4:/,/^## Step 5:/' skills/council/phases-6-7.md)
 for flag in --cross-review-status --cross-review-rankings --cross-review-scores; do
-  if printf '%s\n' "$step4" | grep -qF -- "$flag"; then
+  if grep -qF -- "$flag" <<<"$step4"; then
     echo "OK: Step 4 finalize has $flag"
   else
     echo "FAIL: Step 4 finalize missing $flag"; fail=1
   fi
 done
-if printf '%s\n' "$step4" | grep -qF '[--task-id'; then
+if grep -qF '[--task-id' <<<"$step4"; then
   echo "FAIL: Step 4 finalize still contains [--task-id"; fail=1
 else
   echo "OK: Step 4 finalize has no [--task-id pseudo-syntax"
@@ -714,10 +714,10 @@ fi
 # CDT-325: Test 1 must require that a normal run does not write lessons.md.
 # The old step ("feedback memory written to") would fail this check.
 test1=$(awk '/^### Test 1/,/^### Test 2/' specs/core/SPEC-013-adversarial-council-tribunal.md)
-if printf '%s\n' "$test1" | grep -qF 'feedback memory written to'; then
+if grep -qF 'feedback memory written to' <<<"$test1"; then
   echo "FAIL: SPEC-013 Test 1 still requires a lessons.md write"; fail=1
-elif printf '%s\n' "$test1" | grep -qF 'Phase 7 is DEFERRED' \
-  && printf '%s\n' "$test1" | grep -qF 'must NOT write lessons.md'; then
+elif grep -qF 'Phase 7 is DEFERRED' <<<"$test1" \
+  && grep -qF 'must NOT write lessons.md' <<<"$test1"; then
   echo "OK: SPEC-013 Test 1 says Phase 7 is DEFERRED and must NOT write lessons.md"
 else
   echo "FAIL: SPEC-013 Test 1 missing deferred lessons.md wording"; fail=1
@@ -733,11 +733,11 @@ fi
 
 # Council --blind reviewers use the tool-less prompt, not the bug-hunt prompts.
 b2=$(awk '/^### B2 /,/^### B3 /' skills/council/phases-blind.md)
-if printf '%s\n' "$b2" | grep -qF 'skills/council/prompts/blind-scribe.md' \
-  && printf '%s\n' "$b2" | grep -qF 'dev-team:council-scribe' \
-  && printf '%s\n' "$b2" | grep -qF '{{FILE_TEXT}}' \
-  && ! printf '%s\n' "$b2" | grep -qF 'unconstrained-reviewer.md' \
-  && ! printf '%s\n' "$b2" | grep -qF 'lens-reviewer.md'; then
+if grep -qF 'skills/council/prompts/blind-scribe.md' <<<"$b2" \
+  && grep -qF 'dev-team:council-scribe' <<<"$b2" \
+  && grep -qF '{{FILE_TEXT}}' <<<"$b2" \
+  && ! grep -qF 'unconstrained-reviewer.md' <<<"$b2" \
+  && ! grep -qF 'lens-reviewer.md' <<<"$b2"; then
   echo "OK: council blind spawns use blind-scribe.md and council-scribe"
 else
   echo "FAIL: council blind spawn sites still use a tool-using reviewer prompt"; fail=1
@@ -878,16 +878,16 @@ if grep -qF 'plan.concurrency' skills/council/workflow.js \
 else
   echo "FAIL: workflow.js cap read/forward"; fail=1
 fi
-if sed -e 's://.*::' -e 's/^[[:space:]]*\*.*//' skills/council/workflow.js \
-  | grep -qE 'COUNCIL_CONCURRENCY|resolve-concurrency'; then
+if grep -qE 'COUNCIL_CONCURRENCY|resolve-concurrency' \
+  <<<"$(sed -e 's://.*::' -e 's/^[[:space:]]*\*.*//' skills/council/workflow.js)"; then
   echo "FAIL: workflow.js re-resolves the cap (precedence stays in the engine)"; fail=1
 else
   echo "OK: workflow.js resolves no cap layer of its own"
 fi
 # Judge parts stay sequential: one enumerated wave, one spawn per part, no fan-out.
 judge_block=$(awk "/phase\('Judge'\)/,/^  \/\/ --- Finalize/" skills/council/workflow.js)
-if printf '%s\n' "$judge_block" | grep -qF 'for (const part of judgeParts)' \
-  && ! printf '%s\n' "$judge_block" | grep -qE 'chunk\(|parallel\('; then
+if grep -qF 'for (const part of judgeParts)' <<<"$judge_block" \
+  && ! grep -qE 'chunk\(|parallel\(' <<<"$judge_block"; then
   echo "OK: judge parts stay sequential (no fan-out to chunk)"
 else
   echo "FAIL: judge parts path changed shape"; fail=1
