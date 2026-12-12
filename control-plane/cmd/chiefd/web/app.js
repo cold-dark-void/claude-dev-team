@@ -2456,8 +2456,10 @@ const BOARD_FILTERS = [
 ];
 
 // boardFilter is the run list's one choice, shared by the views that list
-// runs — Runs, Console, and the Timeline (AC6) — so the operator's read of
-// "live work" is one reading. It is never the inbox's choice.
+// runs — Runs (and the phone's list with it), Console, and Today's
+// hand-off (AC6) — so the operator's read of "live work" is one reading.
+// The Timeline is not one of them: its window is that view's only run
+// picker (SPEC-045 ### CDT-813 AC2). It is never the inbox's choice.
 //
 // CDT-790 AC5: Active is the Console's live-only default as well as the runs
 // list's, and its membership (isActiveRow) is exactly the live work the
