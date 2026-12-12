@@ -518,15 +518,18 @@ endpoints the UI drives, never a Go call into the Chief.
   wall-clock assumptions in the page. Proof: the fold test with an
   injected clock (`control-plane/chief/board_test.go`).  
   Verify: bash control-plane/test.sh
-- **AC6.** Default views show live work (R5). Runs, Board, Timeline, and
-  Console default to the Active filter: running and queued runs, plus the
-  runs that still need the operator after R1–R4 — stalled runs, and halted
+- **AC6.** Default views show live work (R5). Runs, Board, and Console
+  default to the Active filter: running and queued runs, plus the runs
+  that still need the operator after R1–R4 — stalled runs, and halted
   runs that are not `operator_halt`, not resolved by R2, and not archived.
   `failed` is terminal, not a halt: it is never Active and never pages the
   operator (Step-5 ruling on R5's closed membership). All shows every
   ticket's newest-attempt history, newest first, including resolved,
-  archived, and failed rows. Proof: the served-payload and web tests for
-  the default filter and the All view
+  archived, and failed rows. (Amended 2026-12-12 by CDT-813 AC2: the
+  Timeline leaves this set. The window is that view's only run picker, so
+  the Active filter never narrows its lanes and a run that finished
+  inside the window draws its lane whatever its state.) Proof: the
+  served-payload and web tests for the default filter and the All view
   (`control-plane/cmd/chiefd/web_test.go`).  
   Verify: bash control-plane/test.sh
 - **AC7.** The live journal reads clean, proved on its two clocks. A committed
@@ -930,18 +933,30 @@ endpoints the UI drives, never a Go call into the Chief.
 - **AC1.** The stage bar fills from the run's own phase trail. The six
   segments read the phase the run's payload serves (`phase`, the board's
   fold of the spool's phase events) — not the conformance-only numeric
-  stage the bar lights today. The mapping is fixed and one: the ladder's
-  `claim`, `plan`, `implement`, `review`, `qa`, and `ship` light Scope,
-  Plan, Build, Tech Lead review, QA, and Ship in order, and a run in
-  `wrap` reads past the bar's last segment (all six lit). Segments the
+  stage the bar lit before this change. The mapping is fixed and one: the
+  ladder's `claim`, `plan`, `implement`, `review`, `qa`, and `ship` light
+  Scope, Plan, Build, Tech Lead review, QA, and Ship in order, and a run
+  in `wrap` reads past the bar's last segment (all six lit). Segments the
   run has passed wear their lit state and the current phase wears the
-  current mark; a run whose journal names no phase — a run the spool
-  never wrote, the fixture lane's runs — keeps the neutral grey trail.
+  current mark. The fill has one order and three readings (amended
+  2026-12-12 at Step 10b, Tech Lead endorsed): the served `phase` word
+  first; then, for a row that serves no phase word and carries the
+  conformance fixture's recorded numeric `stage`, that recorded fill —
+  the fixture lane's runs are the ones the spool wrote no phase for, and
+  the fixture's artboard stage is that lane's only fill (ruling T5.10),
+  so it stays as the bar's fail-closed display when no phase word is
+  served; and a row that names neither keeps the neutral grey trail
+  (ruling G2). A live run with no phase data is that last row: it keeps
+  the neutral grey trail. A live run never reads the numeric fill — every
+  phase the ladder names is a rung, and a phase word this mapping does
+  not name fills nothing.
   The live evidence this records: the CDT-811 render review found both
   live runs' six bars grey 46 minutes in, one past Build and QA.
   Proof: a web test — a run whose payload names a mid-ladder phase
   lights its passed segments and marks the current one; a run in
-  `wrap` lights all six; a run with no phase keeps the neutral trail.
+  `wrap` lights all six; a run with no phase and no recorded stage keeps
+  the neutral trail; a run with no phase word and the fixture lane's
+  recorded numeric stage keeps that fill.
   Verify: bash control-plane/test.sh
 - **AC2.** Timeline at "24 h" shows every run that was active at any time
   in the last 24 hours, finished runs included. The window is the
@@ -1139,6 +1154,8 @@ with landed proof as the work merges):
 
 | Date | Change |
 |------|--------|
+| 2026-12-12 | **`### CDT-788` AC6 amended (CDT-813 Step 10b, spec-internal drift):** the Active-default view set is Runs, Board, and Console — the Timeline leaves it. CDT-813 AC2 made the window that view's only run picker, so the Active filter no longer narrows the Timeline's lanes and the AC's list of Active-default views named a view the shipped page no longer filters. No code change: the CDT-813 diff is the source of the new behavior. |
+| 2026-12-12 | **`### CDT-813` AC1 amended (Step 10b, Tech Lead endorsed):** the bar's fill order is named in full. The served `phase` word fills first; a row that serves no phase word and carries the conformance fixture's recorded numeric `stage` keeps that recorded fill as the bar's fail-closed display (the fixture lane's only fill, ruling T5.10); a row that names neither — every live run with no phase data — keeps the neutral grey trail (ruling G2). The live path never reaches the numeric fill: the spool's ladder names a phase for the runs it serves. Code and the web test are unchanged; the AC now names what both already do. |
 | 2026-12-12 | **`### CDT-813` ACs added:** the Chief reads the live run's own trail — the stage bar fills from the run's journaled phase (the ladder's vertices mapped onto the artboard's six words, grey where no phase is journaled, AC1), Timeline at "24 h" keeps every run active in the window with the window as its only run picker and the header count naming every lane (AC2), Run detail leads a gate halt with Answer — the Today card's own recommendation — over the disabled Resume (AC3), a shortened "Why it stopped" line cuts at a word boundary with the full rationale one click away (AC4), the conformance fixtures re-pin with zero FAIL rows (AC5), and the driver reviews the three-screen render set on real data before ship (AC6, [process]). |
 | 2026-12-12 | **`### CDT-811` ACs added:** the Chief shows only the actions and text that fit the run's state — a spent retry budget never renders a live Retry anywhere (the gate refuses it at `retry_remaining` 0, amending CDT-809 AC3's parked-halt pane to a disabled-but-visible Retry, AC1), a running run's detail shows Stop as its primary and never the visible-disabled Resume reading (AC2), the Needs-you pane's gate-halt heading names the ticket and the gate instead of the gate's internal question string (AC3), no header line ends with a bare separator when its last fact is empty (AC4), the conformance fixtures re-pin with zero FAIL rows (AC5), and the driver reviews the five-screen render set on real data before ship (AC6, [process]). |
 | 2026-12-11 | **`### CDT-809` ACs added:** the Chief on real data — a retried run keeps its ticket title (the copy from the ticket's newest titled attempt outranks a store re-read on the retry path only; untitled old attempts backfill from the newest titled attempt, AC1), a shipped ticket leaves Needs you (a halt whose local store item reads closed joins the R2 resolution reading, AC2), a gate decision recommends Answer (the note field that posts a correction, with Retry and Stop secondary, AC3), Board Active hides its Done column instead of claiming nothing finished (AC4), and the driver reviews the shots from the fixture and live-snapshot lanes, light and dark (AC5, [process]). |
