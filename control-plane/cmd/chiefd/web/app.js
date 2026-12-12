@@ -4219,6 +4219,7 @@ function renderDetail(d) {
   gateActions(d);
   renderDetailResume(d);
   renderDetailAnswer(d);
+  renderDetailVerbFill(d);
 }
 
 // renderEarlierAttempts draws the ticket's older attempts on the newest
@@ -4759,6 +4760,29 @@ function renderDetailAnswer(detail) {
   btn.hidden = !gate;
   btn.disabled = !gate;
   btn.title = gate ? ANSWER_STEER_HINT : "";
+}
+
+// detailFillVerb is the detail header's one fill reading: the verb that wears the
+// artboard's fill — its primary style. A gate halt answers, so Answer carries it
+// (SPEC-045 ### CDT-809 AC3); every other run keeps the constructive verb's fill
+// (CDT-763-F3 ruling L2/T18).
+function detailFillVerb(r) {
+  return isGateHalt(r) ? ANSWER : "resume";
+}
+
+// renderDetailVerbFill keeps one filled verb in the detail header (SPEC-045
+// ### CDT-813 AC3, the operator's ruling on the render review). The pane shows a
+// refused Resume visible-and-disabled (ruling J4) and the fill rode the verb, so a
+// gate halt's header painted Answer and Resume in the same primary style — the
+// refused verb read as the run's action, the same defect CDT-811 AC2 closed for a
+// running run. On a gate halt the fill moves to Answer alone and Resume wears the
+// secondary bordered class, the look every non-primary verb in the header wears.
+// The verb's gate verdict, label, order, and enabled state are untouched.
+function renderDetailVerbFill(detail) {
+  const fill = detailFillVerb(detail);
+  for (const verb of [ANSWER, "resume"]) {
+    $("action-" + verb).classList.toggle("p", verb === fill);
+  }
 }
 
 // gateState names the state the action table reads for a run: the stalled

@@ -15783,15 +15783,17 @@ func TestTheRouterAddsNoAPIRead(t *testing.T) {
 
 // headerVerb is one detail-header button as app.js's gateActions renders it,
 // with the pane's visible-only Resume reading applied (renderDetailResume,
-// ruling J4 as SPEC-045 ### CDT-811 AC2 narrows it) and the gate halt's Answer
-// primary applied (renderDetailAnswer, SPEC-045 ### CDT-813 AC3). The lane runs
-// no JS runtime, so the proof reads the shipped verdict through the lifted gate
-// table (the CDT-763-C10 J4 pattern).
+// ruling J4 as SPEC-045 ### CDT-811 AC2 narrows it), the gate halt's Answer
+// primary applied (renderDetailAnswer, SPEC-045 ### CDT-813 AC3), and the pane's
+// fill law applied (renderDetailVerbFill, SPEC-045 ### CDT-813 AC3's operator
+// ruling). The lane runs no JS runtime, so the proof reads the shipped verdict
+// through the lifted gate table (the CDT-763-C10 J4 pattern).
 type headerVerb struct {
 	verb    string
 	visible bool
 	live    bool
 	title   string
+	klass   string
 }
 
 func detailHeaderVerbs(t *testing.T, js string, r chief.RunDetail) []headerVerb {
@@ -15839,6 +15841,53 @@ func detailHeaderVerbs(t *testing.T, js string, r chief.RunDetail) []headerVerb 
 		}
 		out = append(out, headerVerb{verb: a.verb, visible: visible,
 			live: allowed, title: title})
+	}
+	// renderDetailVerbFill (SPEC-045 ### CDT-813 AC3, the operator's render-review
+	// ruling): the header's fill token rides detailFillVerb's one verb — Answer
+	// for a gate halt, Resume for every other run — and leaves the other fillable
+	// verb. The lane mirrors the shipped fold over the shipped markup.
+	fill := "resume"
+	if parked {
+		fill = "answer"
+	}
+	for i := range out {
+		out[i].klass = detailVerbClass(t, out[i].verb, fill)
+	}
+	return out
+}
+
+// detailVerbClass is the class one detail-header verb paints: the class
+// index.html ships for it, with the fill token "p" kept only when the verb is the
+// run's fill verb (renderDetailVerbFill toggles it on the pane's two fillable
+// verbs and touches nothing else).
+func detailVerbClass(t *testing.T, verb, fill string) string {
+	t.Helper()
+	page := webAsset(t, "index.html")
+	shipped := regexp.MustCompile(`id="action-` + verb + `"[^>]*class="([^"]+)"`).
+		FindStringSubmatch(page)
+	if shipped == nil {
+		t.Fatalf("index.html ships no class for the detail header's %s verb", verb)
+	}
+	var tokens []string
+	for _, tok := range strings.Fields(shipped[1]) {
+		if tok != "p" {
+			tokens = append(tokens, tok)
+		}
+	}
+	if verb == fill {
+		tokens = append(tokens, "p")
+	}
+	return strings.Join(tokens, " ")
+}
+
+// filledHeaderVerbs names the verbs a header reading paints with the artboard's
+// fill — the page's primary style.
+func filledHeaderVerbs(verbs []headerVerb) []string {
+	var out []string
+	for _, v := range verbs {
+		if v.visible && containsString(strings.Fields(v.klass), "p") {
+			out = append(out, v.verb)
+		}
 	}
 	return out
 }
@@ -17123,6 +17172,95 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 			t.Errorf("the %s detail header paints Answer: the verb belongs to the gate "+
 				"halt alone (AC3)", tc.state)
 		}
+	}
+}
+
+// AC3 (the operator's ruling on the render review, round 2): on a gate halt the
+// fill — the artboard's primary style, `.b.p` — is Answer's ALONE. The pane shows
+// the Resume the parked budget refuses visible-and-disabled (ruling J4), and the
+// shipped fill rode the verb, so the header painted two filled primaries and the
+// refused verb read as the run's action. Resume now wears the secondary class,
+// the bordered look the pane's other non-primary verbs wear. The CDT-811 AC2 law
+// is untouched: a running run's header paints neither Answer nor Resume, so it
+// paints no fill at all. Every other run keeps the shipped fill on its
+// constructive verb (ruling L2/T18) — a stall still leads with a filled Resume.
+func TestAGateHaltsDetailHeaderFillsAnswerAlone(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The pane's one fill reading, and the fold that applies it after the gate's
+	// verdict and the pane's two verb readings have landed.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function detailFillVerb\(r\) \{.*return isGateHalt\(r\) \? ANSWER : "resume";`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderDetailVerbFill\(detail\) \{.*`+
+			`const fill = detailFillVerb\(detail\);.*\n\s*\}`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("action-" \+ verb\)\.classList\.toggle\("p", verb === fill\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`gateActions\(d\);\s*renderDetailResume\(d\);\s*renderDetailAnswer\(d\);\s*renderDetailVerbFill\(d\);`))
+
+	// The reading: the gate halt's header paints exactly one filled verb, Answer,
+	// over a Resume the gate refused and a Stop that stays live behind it.
+	halt := chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "cdt-813-gate", State: "halted:workflow_halt", Ticket: "CDT-813",
+		Halt: &chief.HaltReport{Reason: "workflow_halt", Gate: "ship",
+			Rationale: "Approve the ship fold before the tag?",
+			Budget:    1, Remaining: 1}},
+		Title: "Chief live readings", ResumeSupported: true}
+	verbs := detailHeaderVerbs(t, js, halt)
+	if got := strings.Join(filledHeaderVerbs(verbs), ","); got != "answer" {
+		t.Errorf("the gate halt's header fills %q, want the fill on Answer alone (AC3)", got)
+	}
+	answer := headerVerbOf(verbs, "answer")
+	if answer.klass != "b p" {
+		t.Errorf("the gate halt's Answer paints class %q: the primary keeps the artboard's "+
+			"fill pair (AC3)", answer.klass)
+	}
+	resume := headerVerbOf(verbs, "resume")
+	if !resume.visible || resume.live {
+		t.Fatalf("the gate halt's Resume renders %+v: it keeps the visible-disabled reading "+
+			"(AC3, CDT-811 AC2)", resume)
+	}
+	if containsString(strings.Fields(resume.klass), "p") {
+		t.Errorf("the gate halt's Resume paints class %q: the refused verb wears the primary "+
+			"style, and the header reads two primaries (AC3)", resume.klass)
+	}
+	if want := "b"; resume.klass != want {
+		t.Errorf("the gate halt's Resume paints class %q, want the secondary %q (AC3)",
+			resume.klass, want)
+	}
+	// The pane's other verbs keep their shipped look: the destructive verb stays
+	// the ghost and the bordered card stays bordered.
+	if stop := headerVerbOf(verbs, "stop"); stop.klass != "b g" {
+		t.Errorf("the gate halt's Stop paints class %q, want the ghost %q (AC3, ruling L2)",
+			stop.klass, "b g")
+	}
+	if retry := headerVerbOf(verbs, "retry"); containsString(strings.Fields(retry.klass), "p") {
+		t.Errorf("the gate halt's Retry paints class %q: the fill is the primary's (AC3)",
+			retry.klass)
+	}
+
+	// The CDT-811 AC2 law, kept as it is: a live run's header paints neither
+	// Answer nor Resume — and so paints no fill at all.
+	for _, state := range []string{"running", "claimed"} {
+		live := detailHeaderVerbs(t, js, chief.RunDetail{RunStatus: chief.RunStatus{
+			RunID: "cdt-813-live", State: state, Ticket: "CDT-813"},
+			ResumeSupported: true})
+		if got := filledHeaderVerbs(live); len(got) != 0 {
+			t.Errorf("the %s detail header fills %v: the live run's header paints Stop alone, "+
+				"so it carries no primary (AC3, CDT-811 AC2)", state, got)
+		}
+	}
+
+	// The ruling is scoped to the gate halt: every other state keeps the shipped
+	// fill on its constructive verb (ruling L2/T18).
+	stall := detailHeaderVerbs(t, js, chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "cdt-813-stall", State: "halted:stalled", Ticket: "CDT-813",
+		Halt: &chief.HaltReport{Reason: "stalled", Budget: 1, Remaining: 1}},
+		Title: "Chief live readings", ResumeSupported: true})
+	if got := strings.Join(filledHeaderVerbs(stall), ","); got != "resume" {
+		t.Errorf("the stalled run's header fills %q, want the shipped fill on Resume (L2/T18)",
+			got)
 	}
 }
 
