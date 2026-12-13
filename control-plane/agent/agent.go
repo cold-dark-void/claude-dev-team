@@ -153,6 +153,11 @@ type Agent struct {
 type registeredRunner struct {
 	runner Runner
 	epoch  int64
+	// legStop is where the shipped close leg stopped for this run on the tick
+	// that last asked, and legStopChanges counts how many times it changed
+	// (SPEC-044 CDT-823 AC3).
+	legStop        string
+	legStopChanges int
 }
 
 // New returns an agent. It resolves the runner selection first: a node with
@@ -1523,21 +1528,77 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	// the banner's signal.
 	card, ok := terminalShipCard(st.Ticket, st.AttemptTS)
 	if !ok {
+		a.noteLegStop(runID, legStopShipCard)
 		return false, nil
 	}
 	if !a.capturedTurnEnd(runID) {
+		a.noteLegStop(runID, legStopTurn)
 		return false, nil
 	}
 	sha, ok := masterCommitForTicket(st.Ticket)
 	if !ok {
+		a.noteLegStop(runID, legStopCommit)
 		return false, nil
 	}
+	a.noteLegStop(runID, legStopAll)
 	result := map[string]any{"exit_code": 0, "signal": "shipped",
 		"matched": shippedEvidence(st.Ticket, card), "commit": sha}
 	if !a.completeRun(ctx, m, token, runID, proc, ad, result) {
 		return false, nil
 	}
 	return true, nil
+}
+
+// The shipped close leg reads its three signals in order and stops at the first
+// that does not stand. legStop names where it stopped on the tick that last
+// asked, and legStopAll is the leg standing on all three — the close is then the
+// machine's to refuse and the run's terminal row carries that (SPEC-044 CDT-823
+// AC3). A leg that refuses is silent, and a driver debugging a run that will not
+// close reads heartbeats and nothing else; this reading names the signal that
+// refused, so the run explains itself.
+//
+// The reading is in-process and journaled nowhere. The kind that would carry it
+// (run_progress) is refused by the events CHECK of the record store this install
+// created, and every write there dies silently (SPEC-044 CDT-823's verified
+// constraint, CDT-824): a missing-signal reading whose write is refused names
+// nothing, so this one travels the status verb the run's own supervision answers
+// through, which touches no store at all.
+const (
+	legStopShipCard = "ship card"
+	legStopTurn     = "ended turn"
+	legStopCommit   = "master commit"
+	legStopAll      = ""
+)
+
+// noteLegStop stores where the leg stopped for one run and counts the change. The
+// store is keyed to change: a signal that stays missing across the loop's 100 ms
+// ticks costs one note, never one per tick. A run with no registration (a verb
+// that runs outside a supervision) notes nothing.
+func (a *Agent) noteLegStop(runID, stop string) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	rec, ok := a.runRunners[runID]
+	if !ok || rec.legStop == stop {
+		return
+	}
+	rec.legStop = stop
+	rec.legStopChanges++
+	a.runRunners[runID] = rec
+}
+
+// legStopOf is one run's last shipped-leg stop, how many times it changed, and
+// whether this process supervises the run that computes it. A run this agent does
+// not supervise answers ok=false: the reading belongs to the supervision that
+// reads the leg, and no surface reports a guessed answer for a run it never
+// watched (SPEC-044 CDT-823 AC3).
+func (a *Agent) legStopOf(runID string) (string, int, bool) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	rec, ok := a.runRunners[runID]
+	if !ok {
+		return "", 0, false
+	}
+	return rec.legStop, rec.legStopChanges, true
 }
 
 // haltWorkflow lands the run in the named halt halted:workflow_halt
@@ -2608,6 +2669,14 @@ type StatusReport struct {
 	PIDState  string `json:"pid_state,omitempty"`
 	Container string `json:"container,omitempty"`
 
+	// ShippedLegStop names where the shipped close leg stopped on the run's last
+	// poll tick (SPEC-044 CDT-823 AC3): "ship card", "ended turn", or "master
+	// commit" — the signal that refused. Empty is a leg standing on all three,
+	// and a run this process does not supervise answers empty too: the reading
+	// lives with the supervision that computes it, so it never depends on a
+	// record store that can refuse the write.
+	ShippedLegStop string `json:"shipped_leg_stop,omitempty"`
+
 	// Journaled reports whether this reading was itself recorded in the
 	// journal: true only on a running run, the one state where a side_effect
 	// row is replayable.
@@ -2650,6 +2719,12 @@ func (a *Agent) Status(ctx context.Context, eng *journal.Engine, runID string) (
 		rep.Runner = cfg.Raw
 	} else if cfg.Selected() {
 		rep.Runner = string(cfg.Runner)
+	}
+	// The shipped close leg's own reading, from the supervision that owns the run
+	// (SPEC-044 CDT-823 AC3): a run that will not close names its missing signal
+	// here, keyed to the tick that changed it.
+	if stop, _, ok := a.legStopOf(runID); ok {
+		rep.ShippedLegStop = stop
 	}
 	if rec, err := readPIDFile(runID); err == nil && rec.RunnerPID > 0 {
 		rep.PID = rec.RunnerPID

@@ -5572,14 +5572,15 @@ const recordedR717TurnEndFrame = `{"timestamp":1797092788,"timestamp_us":1797092
 
 const recordedR741TurnEndFrame = `{"timestamp":1797030578,"timestamp_us":1797030578987260,"method":"_x.ai/session/update","params":{"sessionId":"01a2674b-f8ab-77e2-94ec-04d1a2bb8985","update":{"sessionUpdate":"turn_completed","prompt_id":"01a2674b-f9d2-7e02-8060-9bf77a67cae7","stop_reason":"end_turn","usage":{"inputTokens":2272514,"outputTokens":21801,"totalTokens":2294315,"cachedReadTokens":2109440,"cacheCreationTokens":0,"reasoningTokens":13437,"modelCalls":40,"apiDurationMs":1164100,"modelUsage":{"glm5.3-flash-320b-a18b-8x512k-exl3-kv8-dflash2-tp2":{"inputTokens":2272514,"outputTokens":21801,"totalTokens":2294315,"cachedReadTokens":2109440,"cacheCreationTokens":0,"reasoningTokens":13437,"modelCalls":40,"apiDurationMs":1164100}},"numTurns":40},"elapsed_ms":1216856},"_meta":{"eventId":"01a2674b-f8ab-77e2-94ec-04d1a2bb8985-9288","agentTimestampMs":1797030578987}}}`
 
-// The ids of the three live sessions AC4 names — the closed provenance set of
+// The ids of the four live sessions AC4 names — the closed provenance set of
 // the suite's recorded fixtures. Each id is the sessionId its recorded frames
 // carry: CDT-810 (the driver session this ticket's defect names), CDT-717-r2,
-// and CDT-741.
+// CDT-741, and CDT-819 (the run CDT-823's defect names, added by CDT-823 AC2).
 const (
 	cdt810LiveSession   = "01a267bd-108e-7613-b920-43f91a4a2e87"
 	cdt717r2LiveSession = "01a26b0a-06e0-7d93-902b-f3ae85d347f6"
 	cdt741LiveSession   = "01a2674b-f8ab-77e2-94ec-04d1a2bb8985"
+	cdt819LiveSession   = "01a26d98-33e1-7761-b0a9-0eb6fc235a80"
 )
 
 // liveSessions is that set keyed by session id, valued by the ticket the session
@@ -5589,7 +5590,34 @@ var liveSessions = map[string]string{
 	cdt810LiveSession:   "CDT-810",
 	cdt717r2LiveSession: "CDT-717-r2",
 	cdt741LiveSession:   "CDT-741",
+	cdt819LiveSession:   "CDT-819",
 }
+
+// The CDT-819 run's final turn, as that session recorded it — the first run
+// chiefd 0.9.22 launched, whose shipped close leg never fired (SPEC-044
+// CDT-823). Read verbatim out of
+// ~/.grok/sessions/%2Fhome%2Fmalcolm%2Fvibes%2Fclaude-dev-team/01a26d98-33e1-7761-b0a9-0eb6fc235a80/updates.jsonl
+// (lines 1189, 1203, 1204, captured 2026-12-13): the last visible-text chunk of
+// the turn that wrote the ship-choice merge card, its stop hook, and its
+// turn_completed frame. CDT-812 AC4 fixes the fixture's source; CDT-823 AC2
+// extends the closed provenance set with the session the defect names.
+const recordedCdt819MessageChunkFrame = `{"timestamp":1797150223,"timestamp_us":1797150223283456,"method":"session/update","params":{"sessionId":"01a26d98-33e1-7761-b0a9-0eb6fc235a80","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Card written. Verifying the ledger sequence and that the earlier cards are untouched."}},"_meta":{"totalTokens":182162,"requestTrimmedTokens":60305,"eventId":"01a26d98-33e1-7761-b0a9-0eb6fc235a80-37022","agentTimestampMs":1797150218059,"promptId":"6b330d95-4120-4324-ae5e-186f4f466853","streamStartMs":1797150214629,"turnStartMs":1797150016372,"updateType":"AgentMessageChunk","chunkId":23}}}`
+
+const recordedCdt819StopHookFrame = `{"timestamp":1797150251,"timestamp_us":1797150251336762,"method":"_x.ai/session/update","params":{"sessionId":"01a26d98-33e1-7761-b0a9-0eb6fc235a80","update":{"sessionUpdate":"hook_execution","event_name":"stop","prompt_id":"6b330d95-4120-4324-ae5e-186f4f466853","runs":[{"name":"project/settings:stop[0].hooks[0]","status":{"status":"success","elapsed_ms":13}},{"name":"plugin/ralph-loop/hooks:stop[0].hooks[0]","status":{"status":"success","elapsed_ms":2}},{"name":"plugin/security-guidance/hooks:stop[0].hooks[0]","status":{"status":"success","elapsed_ms":98}}]},"_meta":{"eventId":"01a26d98-33e1-7761-b0a9-0eb6fc235a80-37170","agentTimestampMs":1797150251336}}}`
+
+const recordedCdt819TurnEndFrame = `{"timestamp":1797150251,"timestamp_us":1797150251410946,"method":"_x.ai/session/update","params":{"sessionId":"01a26d98-33e1-7761-b0a9-0eb6fc235a80","update":{"sessionUpdate":"turn_completed","prompt_id":"6b330d95-4120-4324-ae5e-186f4f466853","stop_reason":"end_turn","usage":{"inputTokens":729832,"outputTokens":1119,"totalTokens":730951,"cachedReadTokens":540672,"cacheCreationTokens":0,"reasoningTokens":191,"modelCalls":4,"apiDurationMs":232514,"modelUsage":{"glm5.3-flash-320b-a18b-8x512k-exl3-kv8-dflash2-tp2":{"inputTokens":729832,"outputTokens":1119,"totalTokens":730951,"cachedReadTokens":540672,"cacheCreationTokens":0,"reasoningTokens":191,"modelCalls":4,"apiDurationMs":232514}},"numTurns":4},"elapsed_ms":235038},"_meta":{"eventId":"01a26d98-33e1-7761-b0a9-0eb6fc235a80-37171","agentTimestampMs":1797150251410}}}`
+
+// The CDT-819 run's ACP wire frames — the bytes its capture's stream carried, the
+// recorder file names none of them. The session/new answer carries the session id
+// the run journaled at 04:10:21Z (the agent.session row); the prompt answer is the
+// response that ended the turn the 08:20:16Z steer opened, and that steer's
+// request — id 4, naming session 01a26d98 — is the run's own agent.steer row.
+// ACP v1 requires stopReason on that response, and probe P-GK-ACP-1 fixes the
+// wire envelope (jsonrpc "2.0", the id the client sent).
+const (
+	recordedCdt819SessionNewAnswer = `{"jsonrpc":"2.0","id":1,"result":{"sessionId":"01a26d98-33e1-7761-b0a9-0eb6fc235a80"}}`
+	recordedCdt819PromptAnswer     = `{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}`
+)
 
 // acpFrameIDs reads the two identity fields a recorded Grok frame carries: the
 // sessionId of its params and the recorder's _meta.eventId. An empty answer is
@@ -5615,7 +5643,7 @@ func acpFrameIDs(line string) (sessionID, eventID string) {
 }
 
 // recordedFixtureProvenance is AC4's refusal of an invented fixture. A frame the
-// suite feeds a run must ride one of the three live sessions, its sessionId
+// suite feeds a run must ride one of the four live sessions, its sessionId
 // being wantSession, and carry that session's own eventId — the recorder stamps
 // it `<sessionId>-<n>`. A frame naming a session the host never produced is not
 // a recorded frame, whatever its shape says.
@@ -5626,7 +5654,7 @@ func recordedFixtureProvenance(frame, wantSession string) error {
 			session, wantSession)
 	}
 	if _, ok := liveSessions[session]; !ok {
-		return fmt.Errorf("session %q is not one of the three live sessions", session)
+		return fmt.Errorf("session %q is not one of the four live sessions", session)
 	}
 	if !strings.HasPrefix(event, session+"-") {
 		return fmt.Errorf("the fixture's eventId %q is not the %q shape the recorder stamps",
@@ -5675,16 +5703,54 @@ func acpTurnEndFrame(line string) bool {
 		frame.Params.Update.SessionUpdate == "turn_completed"
 }
 
+// acpPromptTurnEndFrame is the ACP wire's own turn-end frame: the response that
+// answers the client's session/prompt request. ACP v1 requires stopReason on that
+// response (the protocol's PromptResponse), and the frame carries the probe wire's
+// envelope — jsonrpc "2.0" and the id the client sent. The CDT-819 run's journal
+// records the prompt requests it sent: the premise answered id 1
+// (agent.premise intent) and its steers ids 2, 3, and 4 (agent.steer intents), all
+// naming session 01a26d98. This is the frame a live ACP run's stdout carries when
+// its turn ends.
+// COPY-ACCEPTED: divergence-expected — the mirror of the response arm of
+// hostadapter.acpTurnEndFrame; acpTurnEndFrame above mirrors its turn_completed arm.
+func acpPromptTurnEndFrame(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return false
+	}
+	var frame struct {
+		Method string `json:"method"`
+		ID     *int   `json:"id"`
+		Result *struct {
+			StopReason string `json:"stopReason"`
+		} `json:"result"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return false
+	}
+	return frame.Method == "" && frame.ID != nil && frame.Result != nil &&
+		frame.Result.StopReason != ""
+}
+
 // acpRecordedTurnEndFrame is the shipped leg's turn-end reading with AC4's
 // provenance guard on it: the frame must name the host's ended turn and ride one
-// of the three live sessions, stamped with that session's own eventId. A
+// of the four live sessions, stamped with that session's own eventId. A
 // well-formed turn_completed frame from a session the host never produced names
 // no ended turn — the leg stays silent, fail-closed, the CDT-671 capture-less
 // shape.
+//
+// The prompt-response frame is the guard's one exception, because it names no
+// session at all: a JSON-RPC response carries the id of the request it answers
+// and nothing else, so its provenance is the prompt request the run's journal
+// recorded (acpPromptTurnEndFrame's note). AC4 refuses an invented provenance;
+// a frame with no session field to invent has nothing to refuse.
 // COPY-ACCEPTED: divergence-expected — hostadapter.acpTurnEndFrame owns the
 // production decoder and reads the frame's shape only; the provenance guard is
 // the suite's AC4 rule about fixtures, not a reading of the host.
 func acpRecordedTurnEndFrame(line string) bool {
+	if acpPromptTurnEndFrame(line) {
+		return true
+	}
 	if !acpTurnEndFrame(line) {
 		return false
 	}
@@ -5716,6 +5782,25 @@ func shipCardLineFor(t *testing.T, ticket, decision string) string {
 func cardGateLineTS(t *testing.T, ticket, gate, decision, ts string) string {
 	t.Helper()
 	raw := strings.TrimSuffix(cardLineTS(t, ticket, decision, "null", 90, ts), "\n")
+	var card cardFixture
+	if err := json.Unmarshal([]byte(raw), &card); err != nil {
+		t.Fatal(err)
+	}
+	card.Gate = gate
+	out, err := json.Marshal(card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out) + "\n"
+}
+
+// cardGateLineBC is one card of a named gate that also carries a blocking
+// condition — the plan-approve halt card the recorded CDT-819 ledger carries
+// (gate "plan-approve", decision "halt", blocking_condition 1, the spelling
+// skills/autopilot/append-card.sh writes).
+func cardGateLineBC(t *testing.T, ticket, gate, decision, bcRaw, ts string) string {
+	t.Helper()
+	raw := strings.TrimSuffix(cardLineTS(t, ticket, decision, bcRaw, 95, ts), "\n")
 	var card cardFixture
 	if err := json.Unmarshal([]byte(raw), &card); err != nil {
 		t.Fatal(err)
@@ -6101,13 +6186,13 @@ func TestShippedLegReadsNoTurnEndFromAHookFrame(t *testing.T) {
 	}
 }
 
-// AC4: the captured frames come from the three live sessions' real shapes. Each
+// AC4: the captured frames come from the live sessions' real shapes. Each
 // session's own turn-end frame ends the turn of the suite's capture, and each
 // fixture's sessionId and eventId name the session it was recorded from.
 // CDT-717-r2's frame is the negative shape: its turn ends on an error
 // (stop_reason "error", error_kind max_tokens_truncation) and the capture still
 // reports the turn as ended — the frame shape is what the close leg reads.
-func TestRecordedTurnEndFramesSpanTheThreeLiveSessions(t *testing.T) {
+func TestRecordedTurnEndFramesSpanTheFourLiveSessions(t *testing.T) {
 	cases := []struct {
 		name           string
 		fixture        string
@@ -6121,6 +6206,8 @@ func TestRecordedTurnEndFramesSpanTheThreeLiveSessions(t *testing.T) {
 			recordedR717TurnEndFrame, cdt717r2LiveSession, "error", "max_tokens_truncation"},
 		{"the CDT-741 session ends its turn",
 			recordedR741TurnEndFrame, cdt741LiveSession, "end_turn", ""},
+		{"the CDT-819 session ends its turn",
+			recordedCdt819TurnEndFrame, cdt819LiveSession, "end_turn", ""},
 	}
 	spanned := map[string]bool{}
 	for _, tc := range cases {
@@ -6172,12 +6259,15 @@ func TestRecordedTurnEndFramesSpanTheThreeLiveSessions(t *testing.T) {
 	// The whole recorded set rides those sessions — no fixture names a session
 	// the host never produced.
 	for name, fixture := range map[string]string{
-		"recordedCIResultFrame":      recordedCIResultFrame,
-		"recordedCloseoutProseFrame": recordedCloseoutProseFrame,
-		"recordedStopHookFrame":      recordedStopHookFrame,
-		"recordedDriverTurnEndFrame": recordedDriverTurnEndFrame,
-		"recordedR717TurnEndFrame":   recordedR717TurnEndFrame,
-		"recordedR741TurnEndFrame":   recordedR741TurnEndFrame,
+		"recordedCIResultFrame":           recordedCIResultFrame,
+		"recordedCloseoutProseFrame":      recordedCloseoutProseFrame,
+		"recordedStopHookFrame":           recordedStopHookFrame,
+		"recordedDriverTurnEndFrame":      recordedDriverTurnEndFrame,
+		"recordedR717TurnEndFrame":        recordedR717TurnEndFrame,
+		"recordedR741TurnEndFrame":        recordedR741TurnEndFrame,
+		"recordedCdt819MessageChunkFrame": recordedCdt819MessageChunkFrame,
+		"recordedCdt819StopHookFrame":     recordedCdt819StopHookFrame,
+		"recordedCdt819TurnEndFrame":      recordedCdt819TurnEndFrame,
 	} {
 		session, _ := acpFrameIDs(fixture)
 		if _, ok := liveSessions[session]; !ok {
@@ -6188,7 +6278,7 @@ func TestRecordedTurnEndFramesSpanTheThreeLiveSessions(t *testing.T) {
 
 // AC4: a fixture the host never produced is refused. The ship card stands, the
 // master fold stands, and the session streams a well-formed turn_completed frame
-// whose sessionId and eventId name a session none of the three live sessions
+// whose sessionId and eventId name a session none of the four live sessions
 // carries. The frame's shape is the close leg's own signal, so the refusal can
 // only be the provenance guard: the capture reads no ended turn, the shipped leg
 // stays silent, fail-closed, and the run keeps riding — the shape of the
@@ -6218,6 +6308,191 @@ func TestSuperviseShippedLegRefusesATurnEndFrameTheHostNeverProduced(t *testing.
 
 	startShippedLegRun(t, eng, runID, recordedCloseoutProseFrame, invented).
 		assertKeepsTheRunRiding(t, ticket, ledger)
+}
+
+// AC2 (SPEC-044 CDT-823): the CDT-819 shape closes. The first run chiefd 0.9.22
+// launched carried every signal the shipped close leg reads and stayed running
+// until the operator's stop. The shape the CDT-812 proofs never drove: a gate
+// halt card parks the run, the operator's correction answers it through the
+// steer door (which journals run_resumed first and moves the attempt boundary),
+// steers land after the resume, and the terminal card is the ship-choice merge
+// — over the ACP wire frames of that run's session and the fold that names its
+// ticket. The leg names no reason when it refuses, so the failure path names the
+// guard that refused.
+func TestSuperviseTheShippedLegClosesTheCDT819Shape(t *testing.T) {
+	eng := newEngine(t)
+	const runID = "CDT-819"
+	const ticket = "CDT-819"
+	ts := currentAttemptTS()
+	// The recorded ledger up to the park: scope-confirm proceed, plan-approve
+	// approve, then the plan-approve BC1 halt card that parked the run.
+	writeCards(t, ticket,
+		cardGateLineBC(t, ticket, "scope-confirm", "proceed", "null", ts),
+		cardGateLineBC(t, ticket, "plan-approve", "approve", "null", ts),
+		cardGateLineBC(t, ticket, "plan-approve", "halt", "1", ts))
+	// master carries the fold that names the ticket (CDT-819 landed as v2.9.32).
+	sha := masterRepoWithCommits(t, foldSubject(ticket))
+
+	t.Setenv("DEVTEAM_STALL_LIMIT", neverParksStallLimit)
+	a := &Agent{Runner: Native{Stdout: acpTurnEndCapture(), Stderr: io.Discard}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := startReq(runID, frameScript(recordedCdt819SessionNewAnswer,
+		recordedCdt819MessageChunkFrame, recordedCdt819PromptAnswer))
+	req.Ticket = ticket
+	done := make(chan error, 1)
+	go func() { done <- a.Supervise(ctx, eng, req) }()
+	r := &cardLegRun{eng: eng, runID: runID, cancel: cancel, done: done}
+	waitRunner(t, eng, runID)
+
+	// 1. The gate halt card parks the run.
+	r.waitParked(t)
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 1 {
+		t.Errorf("run_halted rows = %d, want the park's one", n)
+	}
+
+	// 2. The operator's correction answers it through the steer door: the
+	// resume row lands first and the steer rides the resumed attempt.
+	if err := a.Steer(ctx, eng, runID,
+		"driver render review: rerun the slow lane, then halt for review"); err != nil {
+		t.Fatalf("the correction's steer: %v", err)
+	}
+	if n := resumedRows(t, eng, runID); n != 1 {
+		t.Fatalf("run_resumed rows = %d, want the correction's one", n)
+	}
+	if got := state(t, eng, runID).Name(); got != "running" {
+		t.Fatalf("state after the correction = %s, want running", got)
+	}
+
+	// 3. Steers on the resumed attempt.
+	if err := a.Steer(ctx, eng, runID,
+		"ship: patch bump, close CDT-819 Done on master"); err != nil {
+		t.Fatalf("the ship steer: %v", err)
+	}
+
+	// 4. The ship-choice cards, the merge card terminal (the recorded rework,
+	// approve, and merge of 06:51:49Z, 07:16:43Z, and 08:23:34Z).
+	before := readCards(t, ticket)
+	writeCards(t, ticket, string(before)+
+		cardGateLineBC(t, ticket, "ship-choice", "rework", "null", ts)+
+		cardGateLineBC(t, ticket, "ship-choice", "approve", "null", ts)+
+		cardGateLineBC(t, ticket, "ship-choice", "merge", "null", ts))
+
+	// 5. The shipped leg closes the run on the poll tick, with no operator stop.
+	deadline := time.Now().Add(5 * time.Second)
+	for state(t, eng, runID).Name() != "completed" {
+		if time.Now().After(deadline) {
+			st := state(t, eng, runID)
+			card, cardOK := terminalShipCard(ticket, st.AttemptTS)
+			_, commitOK := masterCommitForTicket(ticket)
+			_, bannerOK := completionBanner(a.capturedTail(runID), ticket)
+			t.Fatalf("state = %s with the ship card, the master fold, and the recorded "+
+				"turn-end frame all standing (attempt boundary %q): the shipped close leg "+
+				"refused — terminal ship card ok=%v %+v, master commit ok=%v, capture "+
+				"turn-end ok=%v, banner ok=%v, run_halted rows=%d",
+				st.Name(), st.AttemptTS, cardOK, card, commitOK,
+				a.capturedTurnEnd(runID), bannerOK,
+				rowsByKind(t, eng, runID, journal.KindRunHalted))
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 1 {
+		t.Errorf("run_completed rows = %d, want exactly one", n)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 1 {
+		t.Errorf("run_halted rows = %d, want the park's one — no operator stop closed it", n)
+	}
+	var row struct {
+		Result struct {
+			Signal  string `json:"signal"`
+			Matched string `json:"matched"`
+			Commit  string `json:"commit"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(payloadOfKind(t, eng, runID, journal.KindRunCompleted), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Result.Signal != "shipped" || row.Result.Commit != sha {
+		t.Errorf("run_completed result = %+v, want signal shipped and commit %q",
+			row.Result, sha)
+	}
+	if !strings.Contains(row.Result.Matched, "gate=ship-choice") ||
+		!strings.Contains(row.Result.Matched, "decision=merge") {
+		t.Errorf("run_completed matched = %q, want the ship-choice merge card it matched",
+			row.Result.Matched)
+	}
+	assertRunFilesGone(t, runID)
+}
+
+// AC3 (SPEC-044 CDT-823): a poll tick whose shipped-close signals do not all
+// stand names the missing signal, keyed to change. The leg stops at the first
+// signal that does not stand, in its reading order — ship card, ended turn,
+// master commit — and the reading moves only when that stop moves: parkWindow is
+// ten of the loop's 100 ms ticks, and a signal that stays missing across them
+// costs one note. The reading rides the status verb, so it depends on no record
+// store: the events CHECK of the store this install created refuses run_progress
+// and every write there dies silently (CDT-824), and a missing-signal reading
+// whose write is refused names nothing.
+func TestShippedLegNamesTheMissingSignalOncePerChange(t *testing.T) {
+	eng := newEngine(t)
+	const runID = "CDT-812"
+	const ticket = "CDT-644" // startReq's ticket
+	// A terminal card that is no ship, and the master fold that does stand: the
+	// leg's first stop is the card.
+	writeCards(t, ticket, cardGateLineTS(t, ticket, "plan-approve", "proceed",
+		currentAttemptTS()))
+	masterRepoWithCommits(t, foldSubject(ticket))
+
+	t.Setenv("DEVTEAM_STALL_LIMIT", neverParksStallLimit)
+	a := &Agent{Runner: Native{Stdout: acpTurnEndCapture(), Stderr: io.Discard}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- a.Supervise(ctx, eng, startReq(runID, frameScript(recordedCIResultFrame,
+			recordedCloseoutProseFrame, recordedStopHookFrame)))
+	}()
+	r := &cardLegRun{eng: eng, runID: runID, cancel: cancel, done: done}
+	waitRunner(t, eng, runID)
+
+	assertLegStop := func(what string, changes int) {
+		t.Helper()
+		time.Sleep(parkWindow)
+		stop, n, ok := a.legStopOf(runID)
+		if !ok {
+			t.Fatal("the supervision carries no shipped-leg reading — a run that will " +
+				"not close has nothing to say about why (CDT-823 AC3)")
+		}
+		if stop != what {
+			t.Errorf("shipped-leg stop = %q, want %q — the leg names the signal that "+
+				"refused it", stop, what)
+		}
+		if n != changes {
+			t.Errorf("shipped-leg stop changes = %d, want %d — over %d poll ticks a "+
+				"signal that stays missing is noted once, never once per tick",
+				n, changes, parkWindow/pollInterval)
+		}
+		rep, err := a.Status(ctx, eng, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.ShippedLegStop != what {
+			t.Errorf("status shipped_leg_stop = %q, want %q — the board reads the "+
+				"missing signal from the run's own status verb", rep.ShippedLegStop, what)
+		}
+	}
+	assertLegStop(legStopShipCard, 1)
+
+	// The ship card lands. The session streamed a stop hook and no turn-end
+	// frame, so the reading moves once more and stays there.
+	writeCards(t, ticket, shipCardLineFor(t, ticket, "merge"))
+	assertLegStop(legStopTurn, 2)
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 0 {
+		t.Errorf("run_completed rows = %d, want none — naming the missing signal "+
+			"closes nothing", n)
+	}
+	r.quietShutdown(t)
 }
 
 // AC1a: the ship card reading is the CDT-690 AC3 terminal reading narrowed to

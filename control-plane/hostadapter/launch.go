@@ -503,10 +503,28 @@ const (
 	acpTurnEndUpdate  = "turn_completed"
 )
 
-// acpTurnEndFrame is Grok's turn-end source: the turn_completed notification
-// of the ACP extension channel. Every other frame — an agent-message chunk, a
-// tool update, a hook_execution frame on the same channel, a response — names
-// no ended turn.
+// acpTurnEndFrame is Grok's turn-end source, and it reads the ended turn off the
+// frame of the stream the run's capture actually rides:
+//
+//   - the session/prompt response (SPEC-044 CDT-812 AC1c arm (c2), as amended
+//     by CDT-823). ACP v1 ends a turn by answering the client's prompt request,
+//     and that response carries a required stopReason; the wire envelope is
+//     JSON-RPC (probe P-GK-ACP-1's transcript is jsonrpc "2.0" throughout) with
+//     the id the client sent. A response with a stopReason and no method is no
+//     other frame: the session/new answer carries a session id, the initialize
+//     answer a protocol version, and a refusal carries no result. This is the
+//     frame a live ACP run's stdout carries.
+//   - the extension channel's turn_completed notification
+//     (acpTurnEndChannel/acpTurnEndUpdate) — arm (c1) — the frame the CDT-812
+//     AC4 fixtures were read from. It carries the recorder's own envelope
+//     (timestamp, timestamp_us, _meta.eventId) and no jsonrpc key, so it is the
+//     session recorder's stream, not the transport's: reading it alone left
+//     every chief-routed Grok run's shipped close leg silent, because Capture
+//     only ever sees the child's stdout (the CDT-819, CDT-814, and CDT-822 runs
+//     each ran to an operator stop with the leg refusing).
+//
+// Every other frame — an agent-message chunk, a tool update, a hook_execution
+// frame on the same channel, a response with no stopReason — names no ended turn.
 func acpTurnEndFrame(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || trimmed[0] != '{' {
@@ -514,6 +532,10 @@ func acpTurnEndFrame(line string) bool {
 	}
 	var frame struct {
 		Method string `json:"method"`
+		ID     *int   `json:"id"`
+		Result *struct {
+			StopReason string `json:"stopReason"`
+		} `json:"result"`
 		Params struct {
 			Update struct {
 				SessionUpdate string `json:"sessionUpdate"`
@@ -522,6 +544,10 @@ func acpTurnEndFrame(line string) bool {
 	}
 	if json.Unmarshal([]byte(trimmed), &frame) != nil {
 		return false
+	}
+	if frame.Method == "" && frame.ID != nil && frame.Result != nil &&
+		frame.Result.StopReason != "" {
+		return true
 	}
 	return frame.Method == acpTurnEndChannel &&
 		frame.Params.Update.SessionUpdate == acpTurnEndUpdate

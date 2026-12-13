@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -2353,6 +2354,270 @@ func TestGrokResumeThroughTheAgentLoadsTheSessionAndSteers(t *testing.T) {
 	}
 	if st.Name() != "completed" {
 		t.Errorf("state = %s, want completed", st.Name())
+	}
+}
+
+// ---------------------------------------------------------------------------
+// SPEC-044 CDT-823 AC2 — the shipped close leg on the production decode
+// ---------------------------------------------------------------------------
+
+// The recorded CDT-819 session frames — the run chiefd 0.9.22 launched on
+// 2026-12-13 and the shape its shipped close leg never closed. Read verbatim out
+// of
+// ~/.grok/sessions/%2Fhome%2Fmalcolm%2Fvibes%2Fclaude-dev-team/01a26d98-33e1-7761-b0a9-0eb6fc235a80/updates.jsonl
+// (lines 1189 and 1204, captured 2026-12-13); SPEC-044 CDT-812 AC4 fixes the
+// fixture's source and CDT-823 AC2 extends it to the session the defect names.
+const (
+	cdt819Session = "01a26d98-33e1-7761-b0a9-0eb6fc235a80"
+
+	cdt819MessageChunkFrame = `{"timestamp":1797150223,"timestamp_us":1797150223283456,"method":"session/update","params":{"sessionId":"01a26d98-33e1-7761-b0a9-0eb6fc235a80","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Card written. Verifying the ledger sequence and that the earlier cards are untouched."}},"_meta":{"totalTokens":182162,"requestTrimmedTokens":60305,"eventId":"01a26d98-33e1-7761-b0a9-0eb6fc235a80-37022","agentTimestampMs":1797150218059,"promptId":"6b330d95-4120-4324-ae5e-186f4f466853","streamStartMs":1797150214629,"turnStartMs":1797150016372,"updateType":"AgentMessageChunk","chunkId":23}}}`
+
+	cdt819TurnEndFrame = `{"timestamp":1797150251,"timestamp_us":1797150251410946,"method":"_x.ai/session/update","params":{"sessionId":"01a26d98-33e1-7761-b0a9-0eb6fc235a80","update":{"sessionUpdate":"turn_completed","prompt_id":"6b330d95-4120-4324-ae5e-186f4f466853","stop_reason":"end_turn","usage":{"inputTokens":729832,"outputTokens":1119,"totalTokens":730951,"cachedReadTokens":540672,"cacheCreationTokens":0,"reasoningTokens":191,"modelCalls":4,"apiDurationMs":232514,"modelUsage":{"glm5.3-flash-320b-a18b-8x512k-exl3-kv8-dflash2-tp2":{"inputTokens":729832,"outputTokens":1119,"totalTokens":730951,"cachedReadTokens":540672,"cacheCreationTokens":0,"reasoningTokens":191,"modelCalls":4,"apiDurationMs":232514}},"numTurns":4},"elapsed_ms":235038},"_meta":{"eventId":"01a26d98-33e1-7761-b0a9-0eb6fc235a80-37171","agentTimestampMs":1797150251410}}}`
+)
+
+// The CDT-819 run's ACP wire frames — the bytes the run's stdout carried into
+// its Capture. The recorder file names none of them: every recorder frame carries
+// its own envelope (timestamp, timestamp_us, _meta.eventId) and no jsonrpc key,
+// while the wire's frames are JSON-RPC (probe P-GK-ACP-1's transcript is all
+// jsonrpc "2.0"). The session/new answer names the session the run journaled at
+// 04:10:21Z (its agent.session row); the prompt answer is the response that ended
+// the turn the 08:20:16Z steer opened, and that steer's request — id 4, naming
+// session 01a26d98 — is the run's own agent.steer row. ACP v1 requires
+// stopReason on that response.
+const (
+	cdt819SessionNewAnswer = `{"jsonrpc":"2.0","id":1,"result":{"sessionId":"` +
+		cdt819Session + `"}}`
+	cdt819PromptAnswer = `{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}`
+)
+
+// AC1c, CDT-823: the capture is the shipped close leg's turn-end source for the
+// frame the transport actually sends. A live ACP run ends its turn by answering
+// the client's session/prompt request, so a stream of wire frames — the session/new
+// answer, a text chunk, the prompt answer — names the ended turn. The CDT-812
+// fixtures are the session recorder's frames, a stream the run's stdout never
+// carries, so the live leg read no turn end on any run (CDT-819, CDT-814, CDT-822
+// each ran to an operator stop with the leg silent). The guard this pins is
+// Capture.turnEnd, which the agent's capturedTurnEnd reads on every poll tick.
+func TestCaptureReadsTheTurnEndOffThePromptResponseOnTheWire(t *testing.T) {
+	cap := NewCapture(HostGrok)
+	writeLines(t, cap,
+		cdt819SessionNewAnswer,
+		cdt819MessageChunkFrame,
+	)
+	if cap.SessionID() != cdt819Session {
+		t.Fatalf("SessionID = %q, want the session the answer names (%s) — the "+
+			"id-source reading is the same seam", cap.SessionID(), cdt819Session)
+	}
+	if cap.TurnEnded() {
+		t.Error("TurnEnded before the prompt answer = true, want false — the turn is " +
+			"still open, so the shipped leg must not close on it")
+	}
+	writeLines(t, cap, cdt819PromptAnswer)
+	if !cap.TurnEnded() {
+		t.Error("Capture.turnEnd = false on the recorded CDT-819 wire stream: the " +
+			"Grok turn-end source reads no ended turn off the session/prompt response, " +
+			"so capturedTurnEnd refuses the shipped close leg on every live Grok run " +
+			"(SPEC-044 CDT-823 AC1/AC2)")
+	}
+}
+
+// cardLedgerLine is one decision-card line in SPEC-033 M13's frozen key order —
+// the shape skills/autopilot/append-card.sh appends. bcRaw is the raw
+// blocking_condition value (null, or a digit).
+func cardLedgerLine(ts, ticket, gate, decision, bcRaw string) string {
+	return fmt.Sprintf(`{"schema_version":1,"type":"autopilot_decision","ts":%q,`+
+		`"run_id":"CDT-819","workflow":"orchestrate","ticket_id":%q,"gate":%q,`+
+		`"decision":%q,"decided_by":"operator","bump":"patch","confidence":100,`+
+		`"blocking_condition":%s,"council_tier":null,"grading_reason":null,"max_loc":null,`+
+		`"rationale":"the recorded CDT-819 card","budget":{"iteration":0,"iteration_cap":25,`+
+		`"wall_clock_s":0,"wall_clock_cap_s":86400,"tier":null,"source":null,`+
+		`"signals":null,"waited_s":null},"actor":"claude-opus-driver","advisor":null}`+"\n",
+		ts, ticket, gate, decision, bcRaw)
+}
+
+// writeCardLedger lays down one ticket's decision-card ledger under the test's
+// $MROOT.
+func writeCardLedger(t *testing.T, ticket string, cards ...string) string {
+	t.Helper()
+	mroot, err := journal.MROOT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(mroot, ".claude", "autopilot")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Join(cards, "")
+	if err := os.WriteFile(filepath.Join(dir, ticket+".jsonl"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// masterRepoWithFold makes the test's $MROOT a git repository whose master
+// carries one commit — the release fold that names the ticket.
+func masterRepoWithFold(t *testing.T, subject string) string {
+	t.Helper()
+	mroot, err := journal.MROOT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		base := []string{"-C", mroot, "-c", "user.name=CDT-823",
+			"-c", "user.email=cdt823@test.invalid", "-c", "commit.gpgsign=false"}
+		out, err := exec.Command("git", append(base, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "master")
+	path := filepath.Join(mroot, "cdt823-fold")
+	if err := os.WriteFile(path, []byte(subject+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "--", path)
+	git("commit", "-q", "-m", subject)
+	return git("rev-parse", "HEAD")
+}
+
+// AC2 (SPEC-044 CDT-823): the CDT-819 shape closes over the production decode.
+// The suite's CDT-812 proofs rode a test mirror of the capture; this drives the
+// real hostadapter.Capture — the writer the live run's stream landed on —
+// through the shape the live run took: a gate halt card parks the run, the
+// operator's correction answers it through the steer door, and the terminal card
+// is the ship-choice merge over a master fold that names the ticket. The child
+// streams the recorded CDT-819 frames, so the leg's turn-end signal is the
+// production decoder's reading of the host's own bytes.
+func TestShippedLegClosesTheCDT819ShapeOnTheProductionCapture(t *testing.T) {
+	eng := newEngine(t)
+	const runID = "CDT-819"
+	const ticket = "CDT-819"
+	// A stamp this attempt writes: after any run_started and any run_resumed.
+	ts := journal.FormatTS(time.Now().UTC().Add(time.Hour))
+	ledger := writeCardLedger(t, ticket,
+		cardLedgerLine(ts, ticket, "scope-confirm", "proceed", "null"),
+		cardLedgerLine(ts, ticket, "plan-approve", "approve", "null"),
+		cardLedgerLine(ts, ticket, "plan-approve", "halt", "1"))
+	sha := masterRepoWithFold(t, "fix: v2.9.32 — Chief keeps a deep link's place "+
+		"across a refresh ("+ticket+"). The fold the shipped close leg matches.")
+
+	cap := NewCapture(HostGrok)
+	a := &agent.Agent{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	frames := []string{cdt819SessionNewAnswer, cdt819MessageChunkFrame, cdt819PromptAnswer}
+	args := make([]string, 0, len(frames)+2)
+	for _, f := range frames {
+		if strings.ContainsRune(f, '\'') {
+			t.Fatal("a frame argument carries a single quote")
+		}
+		args = append(args, "'"+f+"'")
+	}
+	req := agent.StartRequest{
+		RunID: runID, Ticket: ticket, Workflow: "orchestrate", Model: "sonnet",
+		Command: "sh",
+		Args:    []string{"-c", "printf '%s\\n' " + strings.Join(args, " ") + "; sleep 30"},
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- a.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: cap, Stderr: io.Discard})
+	}()
+
+	waitForState(t, eng, runID, "running with a recorded runner", func(st *journal.State) bool {
+		if st.Status != journal.StatusRunning {
+			return false
+		}
+		mroot, err := journal.MROOT()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The agent's run-file directory (agent.agentRunsRelPath).
+		_, err = os.Stat(filepath.Join(mroot, ".claude", "runs", "agent", runID+".pid"))
+		return err == nil
+	})
+	if !cap.TurnEnded() {
+		t.Fatalf("Capture.TurnEnded = false on the recorded CDT-819 frames: the "+
+			"production decoder read no ended turn from %s (CDT-812 AC1c, CDT-823 AC2)",
+			cdt819Session)
+	}
+
+	// 1. The gate halt card parks the run.
+	waitForState(t, eng, runID, "the halt card to park the run",
+		func(st *journal.State) bool { return st.Name() == "halted:workflow_halt" })
+
+	// 2. The operator's correction answers it through the steer door.
+	if err := a.Steer(ctx, eng, runID, "driver review: ship as a patch"); err != nil {
+		t.Fatalf("the correction's steer: %v", err)
+	}
+	// 3. The ship-choice card, the terminal card of the append-only ledger.
+	writeCardLedger(t, ticket, ledger+
+		cardLedgerLine(ts, ticket, "ship-choice", "merge", "null"))
+
+	// 4. The shipped leg closes the run, and names the guard that refused if it
+	// does not.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st, err := eng.RunState(ctx, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Name() == "completed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("state = %s with the ship-choice merge card, the master fold "+
+				"%s, and the recorded turn-end frame all standing (attempt boundary %q): "+
+				"the shipped close leg refused on the production capture — "+
+				"Capture.TurnEnded = %v, card read reached the leg, halt rows stand",
+				st.Name(), sha[:8], st.AttemptTS, cap.TurnEnded())
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	rows, err := eng.Events(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload string
+	halted := 0
+	for _, ev := range rows {
+		switch ev.Kind {
+		case journal.KindRunCompleted:
+			payload = string(ev.Payload)
+		case journal.KindRunHalted:
+			halted++
+		}
+	}
+	if !strings.Contains(payload, `"signal":"shipped"`) ||
+		!strings.Contains(payload, sha) {
+		t.Errorf("run_completed payload = %s, want signal shipped and commit %s",
+			payload, sha)
+	}
+	if halted != 1 {
+		t.Errorf("run_halted rows = %d, want the park's one — no operator stop closed it",
+			halted)
+	}
+}
+
+// waitForState polls a reading of the replayed state until it holds or the
+// deadline passes.
+func waitForState(t *testing.T, eng *journal.Engine, runID, what string,
+	cond func(*journal.State) bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st, err := eng.RunState(context.Background(), runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cond(st) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s (state %s)", what, st.Name())
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 

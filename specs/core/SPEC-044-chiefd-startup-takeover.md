@@ -1887,10 +1887,19 @@ the agent writes frames, never builds them.
   with the ticket id matched on a word boundary (the CDT-805
   ticket-comparison lesson: CDT-717 must not match CDT-7171, and the
   id is untrusted text shaped by the `ticketRE` guard); and (c) the
-  session's turn has ended — the turn-end frame the host already
-  streams over the captured ACP connection (verified live in the three
-  recorded sessions: `sessionUpdate: "turn_completed"` on the
-  `_x.ai/session/update` extension channel, one per ended turn), decoded
+  session's turn has ended — once, and the reading is sticky: any one
+  ended-turn frame sets it and nothing resets it. The turn-end frame
+  rides one of two streams, and the decoder carries an arm for each
+  (the production-decode proof CDT-823 AC2 demands): (c1) the recorder
+  stream's lifecycle frame — `sessionUpdate: "turn_completed"` on the
+  `_x.ai/session/update` extension channel, one per ended turn,
+  verified live in the recorded CDT-717-r2, CDT-741, and CDT-810
+  sessions and the source of AC4's fixtures; and (c2) the ACP
+  transport's turn-end frame — a JSON-RPC response on the child's
+  stdout with no `method`, a non-null `id`, and a non-empty
+  `result.stopReason`, which is the answer to the client's
+  `session/prompt` request (ACP v1 requires `stopReason` on it). (c2)
+  is the frame a live ACP run's stdout carries. Both arms decode
   through the same per-run capture the banner rides, never a
   newest-session read; a host whose stream names no turn-end frame
   reports none, and the leg stays silent for it (fail-closed, the
@@ -1949,8 +1958,10 @@ the agent writes frames, never builds them.
   `completed`, the host pid dead, the run files gone), the negative
   guards (a halt terminal card, a missing master commit, an un-ended
   turn each keep the run riding), the Stop-after-ship render, and the
-  AC2 idle-wait shape. The captured frames come from the three live
-  sessions' real shapes; a fixture the host never produced is refused.
+  AC2 idle-wait shape. The captured frames come from the four live
+  sessions' real shapes — the three named above plus the CDT-819 session
+  `01a26d98-33e1-7761-b0a9-0eb6fc235a80`, added by CDT-823 — and a
+  fixture the host never produced is refused.
   Verify: bash control-plane/test.sh
 - **AC5.** [process] Ship as a patch release: patch bump only
   (CHANGELOG.md + `.claude-plugin/plugin.json` + the root
@@ -2044,6 +2055,7 @@ the agent writes frames, never builds them.
   the notes and halts; the driver rules on each one. The delivery commit
   carries no `.db` file, no render, and no `.claude/runs/` entry.
 
+
 ### CDT-822
 
   After v2.9.31 (commit `44444812`, chiefd 0.9.22), `GET /v1/runs`
@@ -2121,6 +2133,99 @@ the agent writes frames, never builds them.
   A foreign flaky test at the ship gate is named in the notes and
   halts; the driver rules on each one. The delivery commit carries no
   `.db` file, no render, and no `.claude/runs/` entry.
+
+### CDT-823
+
+  CDT-819 — the first run chiefd 0.9.22 (commit `44444812`, v2.9.31)
+  launched — shipped its ticket and stayed `running` for 13 minutes
+  until the driver's Stop closed it (`run_halted operator_halt`
+  2026-12-13T08:36:48Z). The CDT-812 AC1 shipped close leg never fired,
+  and the record shows every guard it reads stood. The supervisor
+  (chiefd pid 292311, one process, one grok child, attempt 1 — no
+  re-spawn) kept heartbeating every 30 s to the stop, so the 100 ms poll
+  tick ran with the run `running`. The terminal card at 08:23:34Z is
+  ship-choice/merge — the ledger carries the plan-approve halt card (BC1)
+  that parked the run at 06:43:13Z, then ship-choice rework 06:51:49Z,
+  ship-choice approve 07:16:43Z, and the merge card, all after the resume
+  boundary `run_resumed` 06:48:29Z, so the `AttemptTS` boundary reads the
+  merge card. Master carries the fold that names the ticket since
+  07:51:58Z (`git log --format=%H%x09%s -n 500 master` matches
+  `\bCDT-819\b`, replayed live at scope time). The recorded session
+  stream carries five `turn_completed` frames, one per ended turn
+  (05:27:59Z, 06:43:56Z, 07:02:01Z, 07:55:27Z, 08:24:11Z), and the
+  turn-end reading is sticky once any one lands
+  (`hostadapter.Capture.turnEnd` is set once and never reset), so the
+  ended-turn guard stood from 05:27:59Z on. The leg named no reason and
+  wrote no row — the failure is silent, and the silence is its own
+  defect: a driver debugging a run that will not close reads heartbeats
+  and nothing else. Two verified facts bound the fix. The CDT-812 AC4
+  proofs ride the suite's `tailCapture` mirror, not the production
+  `hostadapter.Capture`, and no test in the suite drives the shipped
+  close leg through the CDT-819 shape — halt card, park, operator
+  correction resume, steers, ship card, turn end — so the failing
+  combination has no regression net. And the live record store was
+  created by an older schema whose `events` CHECK refuses
+  `run_progress` (the repo's `control-plane/journal/schema.sql` admits
+  the kind; the live `.claude/runs/run.db` does not; 0 `run_progress`
+  rows in 54,230 events since 2026-11-19), so every `Machine.Progress`
+  write on this install fails and `journalProgress` swallows it — the
+  leg's observability is dead on this install, and no fix may add a
+  signal that dies the same silent way.
+
+- **AC1.** The CDT-812 AC1 shipped close leg holds across the CDT-819
+  shape. A Chief-routed Grok run whose current attempt carried a gate
+  halt card that parked the run, an operator correction that resumed it,
+  and steers after the resume — and whose terminal card is a ship-choice
+  card with decision `merge` or `proceed`, whose ticket names a commit on
+  `master`, and whose session's turn has ended — journals
+  `run_completed` with `result.signal: "shipped"`, the matched card, and
+  the matched commit within one supervision poll tick (the 100 ms
+  cadence) of the last signal landing. No operator stop closes it. The
+  CDT-812 guards stand unchanged: a halt terminal card still wins, the
+  banner leg stays first in reading order, the close order lands the row
+  before the host process is touched, no timer joins the set, no new run
+  state, no new event kind, no lifecycle-graph vertex or edge.
+  Verify: bash control-plane/test.sh
+- **AC2.** A regression test reproduces the CDT-819 run shape end to end
+  and fails before the fix: run started, the gate halt card parking the
+  run (`run_halted workflow_halt`), the operator correction resuming it
+  (`run_resumed` through the steer door), steers after the resume, the
+  ship-choice merge card, and the turn-end frame — then the run closes
+  `completed` with signal `shipped`. The failing assertion names the
+  guard that refused. The frames are recorded ones from the CDT-819
+  session (`01a26d98-33e1-7761-b0a9-0eb6fc235a80`, under
+  `~/.grok/sessions/`), held to the CDT-812 AC4 provenance rule, and the
+  proof covers the production turn-end decode — the
+  `hostadapter.Capture` path the live run rode — not only the suite's
+  `tailCapture` mirror, so a divergence between mirror and production
+  decode cannot hide the defect again.
+  Verify: bash control-plane/test.sh
+- **AC3.** A poll tick whose shipped-close signals do not all stand
+  names the missing signal, so a run that will not close explains
+  itself: the run's journal or a debug line the board can surface carries
+  which of the ship card, the master commit, and the ended turn is
+  absent. The reading is keyed to change — a signal that stays missing
+  across ticks writes once per change, never one row per 100 ms tick —
+  keeps the closed vocabulary, and writes through a channel the deployed
+  record store admits: no new event kind whose write the live `run.db`
+  CHECK refuses, the way every `run_progress` write dies silently on
+  this install. For this patch the reading ships on the agent's Status
+  verb (the `StatusReport` field `shipped_leg_stop`) and the node-agent
+  CLI's `status` verb, which prints that report; the chief board surface
+  — `hostadapter.Adapter.Observe` → `GET /v1/checks` → the board — is
+  deferred, not dropped.
+  Verify: bash control-plane/test.sh
+- **AC4.** [process] Ship as a patch release. `control-plane/VERSION`
+  moves (a control-plane change ships one), and the plugin's version
+  triple (`CHANGELOG.md`, `.claude-plugin/plugin.json`, the root
+  `package.json`) rides the same patch. The plan council's target-state
+  claims are VERIFIED at the ship gate; any other verdict
+  (PARTIALLY_VERIFIED included) halts. Gate decision cards record an
+  answer the driver sent as a correction with actor `claude-opus-driver`
+  and decided_by `operator`; a gate autopilot passes by itself stays
+  decided_by `auto`; never decided_by `user`; never a halt ruling card —
+  a ship approval is decision `merge`. The delivery commit carries no
+  run journal, no `.claude/runs/` entry, no `.db` file, and no render.
 
 ## Notes
 
@@ -2458,6 +2563,8 @@ gap, not a guarantee.
 
 | Date | Change |
 |------|--------|
+| 2026-12-13 | CDT-823 spec-alignment amendment (Step 10b; spec text and one code comment only, no product-behavior change): the shipped turn-end decoder has two arms and CDT-812 AC1c named one. `### CDT-812` AC1c now names both arms and the stream each rides — arm (c1): the recorder stream's `sessionUpdate: "turn_completed"` on the `_x.ai/session/update` extension channel (the AC4 fixtures' source); arm (c2): the ACP transport's turn-end frame, a JSON-RPC response on the child's stdout with no `method`, a non-null `id`, and a non-empty `result.stopReason` — the answer to the client's `session/prompt` request, which ACP v1 requires to carry `stopReason` — and states the AC's meaning unchanged: the session's turn has ended once, the reading sticky. `### CDT-812` AC4's provenance now covers the four live sessions: the CDT-819 session `01a26d98-33e1-7761-b0a9-0eb6fc235a80` joins CDT-717-r2, CDT-741, and CDT-810 (`TestRecordedTurnEndFramesSpanTheThreeLiveSessions` → `TestRecordedTurnEndFramesSpanTheFourLiveSessions`). `### CDT-823` AC3 records the shipped surface for this patch: the missing-signal reading `shipped_leg_stop` rides the agent Status verb and the node-agent CLI's `status` verb, and the chief board surface (`hostadapter.Adapter.Observe` → `GET /v1/checks` → the board) is deferred, not dropped. In `control-plane/hostadapter/launch.go` the `acpTurnEndFrame` citation is corrected from "CDT-823 AC1c" (CDT-823 AC1 has no lettered sub-items) to CDT-812 AC1c arm (c2). |
+| 2026-12-13 | CDT-823 scoped (light): the CDT-812 shipped close leg did not fire on CDT-819, the first run chiefd 0.9.22 launched, and every guard the leg reads stood on the record — the supervisor heartbeated to the operator stop with the merge card (08:23:34Z), the master fold that names the ticket (landed 07:51:58Z, the git read replayed live), and five recorded `turn_completed` frames (the turn-end reading sticky since 05:27:59Z) all standing. The scope-time audit found the CDT-812 AC4 proofs ride the suite's `tailCapture` mirror, not the production `hostadapter.Capture`, and no suite test drives the leg through the halt → park → resume → steer → ship-card → turn-end shape, so the failing combination has no regression net; and the live `.claude/runs/run.db` was created by an older schema whose `events` CHECK refuses `run_progress` (0 `run_progress` rows in 54,230 events since 2026-11-19), so every `Machine.Progress` write on this install fails and `journalProgress` swallows it — a verified constraint any new close-leg signal must not repeat. New `### CDT-823` AC1–AC4; AC4 is the `[process]` release AC (patch; `control-plane/VERSION` moves, the plugin version triple rides). Root cause is not yet named: the reproduction test (AC2) owns that — the suspect set (capture seam after park/resume, the card boundary after resume, the master read on timeout) stays open, unverified. |
 | 2026-12-12 | CDT-814 shipped: the park e2e's correction reaches `running`. The scope-time diagnosis stands unchanged — the evidence named exactly the mechanism it predicted. **AC1** — the trigger is reproduced on the pre-fix tree two ways. (a) The flake: 10 runs of `TestABoardRunParksOnAGenuineHaltCardAndTheCorrectionAnswersIt` at `-race` on the pristine `HEAD` tree → **4 FAIL / 6 PASS**, every failure the CI signature `e2e_test.go:847: state never reached running, last state "halted:workflow_halt"`, the state parked for the whole 10 s deadline. (b) The deterministic pin: new `TestSuperviseTheConsumedHaltCardNeverReHaltsTheResumedAttempt` parks a real supervision loop on a halt card, resumes it through the machine (the corrections verb's one call), then re-stamps the consumed card to the resume row's own `AttemptTS` — the card, the park, and the resume in one journal second, by the fixture and not by clock luck. Pre-fix it fails 3/3 with `state = halted:workflow_halt` and `run_halted rows = 2` (the consumed card re-halted the resumed attempt); post-fix it passes. **AC2** — the fix is the halt leg's read, in `control-plane/agent/agent.go`: the read's identity is the card's position in the append-only ledger (`ledgerCard` = file + line, SPEC-033 M13), because the RFC3339-second stamp cannot order the consumed card, the park row, and the resume row. The supervision loop carries the card its park consumed (`parkConsumed`, `workflowEnd`'s new parameter, noted in `supervise` beside `progressTS`) and the running-state read skips that card and every earlier card of that ledger, so the consumed card is the prior attempt's verdict by construction. `terminalHaltCard` returns the terminal card's position; the parked run's clear read passes no memory, so CDT-751 AC4's standing halt keeps its park and CDT-719 AC1's `card.Before(boundary)` guard is unchanged on both sides. A card the resumed attempt appends after the consumed one — same stamp, next position — still parks (pinned in the same test and by the e2e's second card). Unit pins: that test plus `TestTerminalHaltCardSkipsTheCardAParkConsumed` on the read's identity rule. **AC3** — 50-run proof (G-02 `golang:1.27-bookworm@sha256:4fa7c968…`, the digest the CI control-plane job pins): the e2e at `-race -count=50` in one invocation, with `go test ./... -count=1 -race` running concurrently as the second suite (the CDT-810 load shape). The first two cycles ran before the AC4 sweep and scored 50 PASS and 49 PASS / 1 FAIL — the failure is not the boundary race (`e2e_test.go:819: the routed run never recorded its runner handover`, 0.12 s) and it became sweep finding 2 below. The two cycles after the sweep: **50 PASS / 0 FAIL** each — **100 PASS / 0 FAIL**, zero failures — and both concurrent load suites green (13 packages `ok`, 0 FAIL each). `bash control-plane/test.sh -race` green: 13 packages `ok`, exit 0. **AC4 sweep** — every fixed wait on a state change in `control-plane/chief/e2e_test.go`, inventoried: nine deadline poll loops (the 25 ms `waitForBoardState` and its inline kin, `waitForFrames`, `pastCardSecond`) already ride a poll tick and are unchanged, and two bare reads are cured. (1) `time.Sleep(400 * time.Millisecond)` before the CDT-751 AC6 never-parks assertion → the suite's new `parkWindow`, ten 100 ms supervisor poll ticks — the cadence the card leg reads on (the CDT-808 AC1 pattern). (2) the `runReady` handover check that followed `waitForBoardState(running)` in both CDT-731 route legs — the check-then-act the load proof caught: the board reads `running` off the journal rows while the runner handover record lands with the spawn, so a loaded runner shows the state before the record. Both legs now poll the pair as one condition through the new `waitForRunningHandover`, the shape this file's own route proofs at its head already use. No timeout, deadline, or wait bound is raised anywhere; `c.StartWait` and the 10 s poll deadlines stand unchanged. **Foreign flake named, not fixed (AC5's rule)** — one concurrent load cycle took `control-plane/journal` `TestReplayProjectsEveryKind`: `replay_test.go:203: attempt boundary = "…:30Z", want the run_started ts "…:29Z"`. Pre-existing and untouched by this change: the assertion pins CDT-719 AC1's boundary to the `run_started` row, while CDT-731 AC3/CDT-751 AC2 move the boundary to the `run_resumed` row's ts, so the seed's rows must share one wall-clock second for it to hold — the same second-truncation family, out of this AC's scope (confined to `chief/e2e_test.go`), for the driver to rule on. **AC5** — patch release: `control-plane/VERSION` 0.9.20 → 0.9.21 (the SPEC-010 Step 4.14 gate); the plugin version triple rides the same patch at `/release`. The card schema, the ledger's write side, and the journal are untouched. |
 | 2026-12-12 | CDT-807 scoped (light): six CDT-760 spec-alignment drift notes dispositioned per the operator's rulings — two fixes at the Grok ACP resume seam (a refused `session/load` gets its own request id and a halt detail that names `session/load`; `session/load` replay text marked `isReplay` by the host never seeds `SessionTail`, the banner tail stays this stint's own), the `matrix.go` probe-dir citation corrected to `/tmp/cdt760-probe-MEtb`, `TestResumeRouteFollowsTheMatrixLoadVerdict` refactored onto a parameterized verdict so no test mutates the package-level `acpResumeLoad` map, and two recorded notes with no code change (Grok `Continue`/`Fork` refusals are caller-visible and name the ACP transport; the AC1 fallback's premise-gated first prompt leaves a closed-premise mid-work takeover with no first prompt — latent while the load verdict is confirmed). Both CDT-760 amendments ride its AC1 text. The two wire-shape deltas name their evidence: the distinct request id rides the probe's client-id echo (initialize id 0, load id 1), and the replay suppression rides the P-GK-ACP-4 recorded `params._meta.isReplay: true` marker — the `agent_message_chunk` replay kind is unprobed live and the test composes the recorded envelope with the recorded live chunk kind. `### CDT-807` AC1–AC6; AC6 is the `[process]` release AC (patch, `control-plane/VERSION` → `0.9.18`). |
 | 2026-12-12 | CDT-812 AC3 rework (driver ruling on the render review): the shipped reading stops reading the backlog store. The signal is AC1's own — a ship-choice card with decision `proceed`/`merge` in the ticket's ledger and a commit naming the ticket on `master` (`control-plane/chief/ship.go`, folded by `shippedNow`) — so a ticket routed through the chiefd API with no backlog item (CDT-815, CDT-811) serves Shipped instead of a red Stopped. `storeItemClosed` and `closedStoreStatuses` leave `chief/board.go` and `storeStatus` leaves `chief/chief.go`; SPEC-045 ### CDT-809 AC2's store Status line no longer feeds the shipped reading. The staged conformance lane records `provenance.shipped_tickets` in place of `provenance.store_status`. |
