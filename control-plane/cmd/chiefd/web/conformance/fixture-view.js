@@ -156,6 +156,17 @@
   // these same two flags — one rule, one answer, on both documents.
   const CHECKS_FLAGS = { stalled: false, noProgress: false };
 
+  // SHIPPED_TICKETS is this window's shipped reading: the tickets whose ship
+  // card and master commit stood when the window was recorded
+  // (fixture.json provenance.shipped_tickets). chiefd derives it at serve time
+  // from .claude/autopilot/<ticket>.jsonl and `git log master`
+  // (chief/ship.go, SPEC-044 ### CDT-812 AC3); the staged lane reads the
+  // recorded list, because a staged window carries no ledger file and no
+  // repository. web_test.go pins this reading against chief/ship.go so the two
+  // lanes cannot drift.
+  const SHIPPED_TICKETS = new Set(
+    (fx.provenance && fx.provenance.shipped_tickets) || []);
+
   // The fold: group by ticket, name the newest attempt, resolve the halts a
   // later completion follows, archive the halted rows 7 days idle, and set
   // needs_operator on what is left.
@@ -191,6 +202,13 @@
       d.archived = halted && Number.isFinite(SERVE_MS)
         && !Number.isNaN(Date.parse(d.newestTS))
         && (SERVE_MS - Date.parse(d.newestTS)) > ARCHIVE_MS;
+      // The shipped stop (chief/board.go foldLiveWork, SPEC-044 CDT-812 AC3):
+      // the halt the operator chose on a ticket that carries the ship card and
+      // the master fold. The journal row stays run_halted with reason
+      // operator_halt — the fold serves a reading, the page words it Shipped
+      // beside the Completed icon.
+      d.shipped = halted && !!d.halt && d.halt.reason === "operator_halt"
+        && SHIPPED_TICKETS.has(d.ticket || d.run_id);
       // liveWorkNeeds (chief/board.go): a halt pages the operator unless the
       // operator chose it; a running row pages on its quiet reading; every
       // other state, failed included, is terminal history.
@@ -241,6 +259,7 @@
     if (d.supersededBy) r.superseded_by = d.supersededBy;
     if (d.resolvedBy) r.resolved_by = d.resolvedBy;
     if (d.archived) r.archived = true;
+    if (d.shipped) r.shipped = true;
     r.needs_operator = !!d.needsOperator;
     return r;
   }

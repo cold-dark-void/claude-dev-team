@@ -792,11 +792,6 @@ type ticketItem struct {
 	// no item for the id, or the item carries no H1: the run then reads the
 	// ticket key alone.
 	Title string
-	// Status is the item's **Status** line — the tracker-state mirror the
-	// plugin's own verbs write, and the shipped reading the live-work fold
-	// reads (SPEC-045 ### CDT-806 AC3, ### CDT-809 AC2). Empty when the store
-	// names no item, or the item carries no status line.
-	Status string
 }
 
 // ticketItem resolves one ticket-route id against the local store in the
@@ -813,8 +808,7 @@ func (c *Chief) ticketItem(id string) (ticketItem, error) {
 	dir := filepath.Join(root, ".claude", "backlog")
 	raw, err := os.ReadFile(filepath.Join(dir, id+".md"))
 	if err == nil {
-		return ticketItem{Kind: frontmatterKind(raw), Title: itemH1(raw),
-			Status: itemStatus(raw)}, nil
+		return ticketItem{Kind: frontmatterKind(raw), Title: itemH1(raw)}, nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		// Only a missing item is a passthrough; a store the process cannot
@@ -843,20 +837,6 @@ func itemH1(raw []byte) string {
 	}
 	for _, line := range lines {
 		text, found := strings.CutPrefix(strings.TrimRight(line, "\r"), "# ")
-		if found {
-			return strings.TrimSpace(text)
-		}
-	}
-	return ""
-}
-
-// itemStatus returns a store item's **Status** line — the tracker-state mirror
-// the plugin's own verbs write (SPEC-045 ### CDT-806 AC3) — as the words it
-// carries, with the closing note the plugin appends kept on the line. A file
-// with no status line answers the empty string, and the fold reads nothing.
-func itemStatus(raw []byte) string {
-	for _, line := range strings.Split(string(raw), "\n") {
-		text, found := strings.CutPrefix(strings.TrimRight(line, "\r"), "**Status**:")
 		if found {
 			return strings.TrimSpace(text)
 		}
@@ -896,8 +876,8 @@ func linearIDItem(dir, id string) (ticketItem, error) {
 			if err != nil {
 				return ticketItem{Kind: frontmatterValue(lines, "kind")}, nil
 			}
-			return ticketItem{Kind: frontmatterValue(lines, "kind"), Title: itemH1(raw),
-				Status: itemStatus(raw)}, nil
+			return ticketItem{Kind: frontmatterValue(lines, "kind"),
+				Title: itemH1(raw)}, nil
 		}
 	}
 	return ticketItem{}, nil
@@ -1328,11 +1308,11 @@ func (c *Chief) newestAttemptTitle(ctx context.Context, ticket, runID string) st
 }
 
 // storeRecord is one ticket's memoized store reading: the H1 the fold serves
-// as a title and the **Status** line the live-work fold reads (SPEC-045
-// ### CDT-809 AC2). A ticket the store names nothing for is the zero record.
+// as a title. The store's **Status** line is not read here — the shipped
+// reading is the ship card and the master commit (SPEC-044 ### CDT-812 AC3).
+// A ticket the store names nothing for is the zero record.
 type storeRecord struct {
-	title  string
-	status string
+	title string
 }
 
 // titleMemo is the store-reading memo: the record root and store mtime it was
@@ -1369,7 +1349,7 @@ func (c *Chief) storeRecordFor(ticket string) storeRecord {
 		return rec
 	}
 	if item, err := c.ticketItem(ticket); err == nil {
-		rec = storeRecord{title: item.Title, status: item.Status}
+		rec = storeRecord{title: item.Title}
 	}
 	c.mu.Lock()
 	memo.items[ticket] = rec
@@ -1382,12 +1362,6 @@ func (c *Chief) storeRecordFor(ticket string) storeRecord {
 // reads the key alone, never a guess.
 func (c *Chief) storeTitle(ticket string) string {
 	return c.storeRecordFor(ticket).title
-}
-
-// storeStatus resolves one ticket key's store **Status** line through the same
-// memoized store read (SPEC-045 ### CDT-809 AC2). Empty names no line.
-func (c *Chief) storeStatus(ticket string) string {
-	return c.storeRecordFor(ticket).status
 }
 
 // storeStampTime is the backlog directory's modification time — the plugin
@@ -1587,6 +1561,14 @@ type RunStatus struct {
 	// nor archived. A failed run never carries it: it is terminal history
 	// (Step-5 ruling Q2).
 	NeedsOperator bool `json:"needs_operator"`
+	// Shipped is the Stop-after-ship reading (SPEC-044 CDT-812 AC3): the run
+	// sits in the halt the operator chose and its ticket carries AC1's ship
+	// signals — a ship-choice card in its ledger and a commit naming it on
+	// master — served so the page can word the run Shipped beside the Completed
+	// icon. The journal row stays run_halted with reason operator_halt and State
+	// keeps naming it: this is a serve-time reading, and it never rewrites the
+	// record.
+	Shipped bool `json:"shipped,omitempty"`
 
 	// The journal readings the live-work fold rides, carried from the replay
 	// so the fold needs no second read. They are unexported: the payload is
@@ -1596,10 +1578,10 @@ type RunStatus struct {
 	completedSeq int64
 	newestTS     string
 	quietNow     bool
-	// shippedNow is the store reading R2's fold rides for a ticket that
-	// shipped without the journal seeing it (SPEC-045 ### CDT-809 AC2): the
-	// halt whose ticket's store item reads closed. The page reads the served
-	// needs_operator reading it folds, so it carries no field of its own.
+	// shippedNow is the ship reading the fold rides for a ticket that shipped
+	// without the journal seeing it (SPEC-044 ### CDT-812 AC3): the halt whose
+	// ticket carries the ship card and the master fold. The page reads the
+	// served needs_operator reading it folds, so it carries no field of its own.
 	shippedNow bool
 }
 
@@ -1728,6 +1710,10 @@ func (c *Chief) Run(ctx context.Context, runID string) (RunStatus, error) {
 		if g.RunID == runID {
 			rs.SupersededBy, rs.ResolvedBy = g.SupersededBy, g.ResolvedBy
 			rs.Archived, rs.NeedsOperator = g.Archived, g.NeedsOperator
+			// The shipped reading rides the same fold (SPEC-044 CDT-812 AC3):
+			// the detail page and the Today chip read this doc, so the flag
+			// the fold derived for the row lands on the served answer too.
+			rs.Shipped = g.Shipped
 		}
 	}
 	return rs, nil
@@ -1762,13 +1748,15 @@ func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot) (R
 	rs.status, rs.newestTS = st.Status, st.LastTS
 	rs.haltSeq, rs.completedSeq = liveWorkSeqs(events, st)
 	rs.quietNow = quietReading(st, c.now())
-	// The shipped reading (SPEC-045 ### CDT-809 AC2): the halt whose ticket's
-	// store item reads closed is Done-side history at serve time. The read is
-	// the fold's own memoized store lookup — chiefd gains no Linear dependency
-	// and makes no network read (the narrow-interface boundary), and a halt
-	// the store says nothing about keeps the reading the journal gives it.
+	// The shipped reading (SPEC-044 ### CDT-812 AC3): the halt on a ticket that
+	// shipped is Done-side history at serve time, and the ticket shipped when
+	// AC1's own two signals stand — a ship-choice card in the ticket's ledger
+	// and a commit that names the ticket on master. Both are reads over the
+	// record root, so a ticket routed through the API and never through
+	// /kickoff reads shipped with no backlog item; a ticket that carries
+	// neither signal keeps the reading the journal gives it.
 	rs.shippedNow = st.Status == journal.StatusHalted && st.Ticket != "" &&
-		storeItemClosed(c.storeStatus(st.Ticket))
+		c.shipCardForTicket(st.Ticket) && c.masterCommitForTicket(st.Ticket)
 	// The board row carries the host and the title (CDT-763-C4): the same
 	// fold the detail page reads (detail.detailFold) — the newest start
 	// record's command names the host, the ticket.title rows name the

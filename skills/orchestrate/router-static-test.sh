@@ -1083,14 +1083,137 @@ fi
 if [ -z "$t36_fail" ]; then t_ok
 else t_bad "T36:$t36_fail"; fi
 
-# ---- Harness self-check: the suite defines 39 checks (T0-T36). Check numbers
+# ---- T37: CDT-812 AC2 — the closeout reads the CI verdict inside the turn ----
+# A Grok host delivers a monitor's end frame only inside the NEXT prompt
+# (CDT-810 live evidence: monitor started 2026-12-12T05:14:55Z, exited ~05:37,
+# end frame delivered 05:43:03Z inside the driver's steer turn). A closeout
+# that hands the CI-green wait across the turn boundary therefore never sees
+# the verdict: the ticket ships, the closeout idles, and the run stays
+# "running" (SPEC-044 § CDT-812 AC2). The closeout polls CI in the turn with a
+# bounded loop over skills/ci-watch/poll.sh and never prints the banner on an
+# unverified verdict.
+CIW="$STEPS/12-wrap.md"
+CIV_HEADING='### The CI verdict reads inside the turn (SPEC-044 CDT-812 AC2)'
+t37_fail=""
+CIV=$(md_section "$CIW" 'The CI verdict reads inside the turn')
+if [ -z "$CIV" ]; then
+  t37_fail="$t37_fail missing section"
+else
+  civn=$(grep -cF -- "$CIV_HEADING" "$CIW")
+  if [ "$civn" != "1" ]; then
+    t37_fail="$t37_fail heading count=$civn want=1"
+  fi
+  for phrase in 'inside the turn' 'CDT-810' \
+                'MUST NOT hand the CI wait across the turn boundary' \
+                '**MUST NOT** print' 'Orchestration complete'; do
+    if ! printf '%s\n' "$CIV" | grep -qF -- "$phrase"; then
+      t37_fail="$t37_fail section missing:$phrase"
+    fi
+  done
+  # The named cross-turn waiters are the ones the host cannot wake on in-turn.
+  for waiter in monitor cron CI-watch; do
+    if ! printf '%s\n' "$CIV" | grep -qiF -- "$waiter"; then
+      t37_fail="$t37_fail section names no waiter:$waiter"
+    fi
+  done
+  # Section placement: the verdict is read before the banner block prints it.
+  civline=$(grep -nF -- "$CIV_HEADING" "$CIW" | head -1 | cut -d: -f1)
+  printline=$(grep -nF 'Print (master-land only when ship-history clean' "$CIW" | head -1 | cut -d: -f1)
+  if [ -z "$printline" ]; then
+    t37_fail="$t37_fail banner print block unlabelled"
+  elif [ "${civline:-0}" -gt "${printline:-0}" ]; then
+    t37_fail="$t37_fail section sits after the banner print block"
+  fi
+fi
+# The fence: resolve poll.sh through plugin-dir.sh (never bypass it, never source).
+CIV_FENCE=$(fence_nth "$CIW" 'The CI verdict reads inside the turn' 1)
+if [ -z "$CIV_FENCE" ]; then
+  t37_fail="$t37_fail no bash fence in the section"
+else
+  if ! printf '%s\n' "$CIV_FENCE" | grep -qF 'file skills/ci-watch/poll.sh'; then
+    t37_fail="$t37_fail fence does not resolve poll.sh through plugin-dir.sh"
+  fi
+  if printf '%s\n' "$CIV_FENCE" | grep -qF '"$PDH/skills/ci-watch/poll.sh"'; then
+    t37_fail="$t37_fail fence bypasses plugin-dir.sh for poll.sh"
+  fi
+  if printf '%s\n' "$CIV_FENCE" | grep -qE '(^|[[:space:]])(source|\.)[[:space:]]+"?\$?\{?POLL'; then
+    t37_fail="$t37_fail fence sources poll.sh"
+  fi
+  if printf '%s\n' "$CIV_FENCE" | grep -qE '\btimeout[[:space:]]'; then
+    t37_fail="$t37_fail fence uses GNU-only timeout"
+  fi
+  # Bound: an integer-guarded budget and sleep, and the loop reads the budget.
+  for bound in CI_POLL_BUDGET CI_POLL_SLEEP; do
+    if ! printf '%s\n' "$CIV_FENCE" | grep -qE "^[[:space:]]*${bound}="; then
+      t37_fail="$t37_fail fence has no $bound"
+    fi
+  done
+  if ! printf '%s\n' "$CIV_FENCE" | grep -qF '[!0-9]'; then
+    t37_fail="$t37_fail bound values are not integer-guarded"
+  fi
+  # The poll words: the terminal verdicts break, `wait` keeps polling.
+  if ! printf '%s\n' "$CIV_FENCE" | grep -qE 'done\|fail\|cap\)[[:space:]]*break'; then
+    t37_fail="$t37_fail fence does not break on done|fail|cap"
+  fi
+  for w in 'ci-verdict green' 'ci-verdict fail' 'ci-verdict cap' 'ci-verdict pending'; do
+    if ! printf '%s\n' "$CIV_FENCE" | grep -qF -- "$w"; then
+      t37_fail="$t37_fail fence has no $w path"
+    fi
+  done
+  # Live shape: run the fence against a stub PDH + stub poll.sh.
+  FAKE=$(mktemp -d "${TMPDIR:-/tmp}/orch-ciw.XXXXXX")
+  mkdir -p "$FAKE/skills/ci-watch"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    '[ "${1:-}" = file ] || exit 1' \
+    'printf "%s/%s\n" "$(cd "$(dirname "$0")/.." && pwd)" "$2"' \
+    > "$FAKE/skills/plugin-dir.sh"
+  run_ci_fence() {
+    local word=$1 budget=$2 script rc out
+    printf '%s\n' '#!/usr/bin/env bash' \
+      'printf "%s\n" x >> "${CALLS:-/dev/null}"' \
+      "echo $word" > "$FAKE/skills/ci-watch/poll.sh"
+    chmod +x "$FAKE/skills/ci-watch/poll.sh"
+    script=$(mktemp "${TMPDIR:-/tmp}/orch-ciw-run.XXXXXX")
+    printf '%s\n' "$CIV_FENCE" > "$script"
+    CALLS="$FAKE/calls.$word"
+    : > "$CALLS"
+    out=$(PDH="$FAKE" ISSUE_ID=CDT-812 CI_POLL_BUDGET="$budget" CI_POLL_SLEEP=0 \
+          CALLS="$CALLS" bash "$script" 2>&1)
+    rc=$?
+    rm -f "$script"
+    printf '%s\t%s\t%s\n' "$rc" "$(wc -l < "$CALLS" | tr -d ' ')" "$out"
+  }
+  res=$(run_ci_fence done 3); rc=${res%%$'\t'*}
+  if [ "$rc" -ne 0 ] || ! printf '%s' "$res" | grep -qF 'ci-verdict green'; then
+    t37_fail="$t37_fail green path rc/out=$res"
+  fi
+  res=$(run_ci_fence fail 3); rc=${res%%$'\t'*}
+  if [ "$rc" -eq 0 ] || ! printf '%s' "$res" | grep -qF 'ci-verdict fail'; then
+    t37_fail="$t37_fail fail path rc/out=$res"
+  fi
+  printf '%s' "$res" | grep -qF 'green' && t37_fail="$t37_fail fail path claims green"
+  res=$(run_ci_fence wait 3); rc=${res%%$'\t'*}
+  n=$(printf '%s' "$res" | cut -f2)
+  if [ "$rc" -eq 0 ] || ! printf '%s' "$res" | grep -qF 'ci-verdict pending'; then
+    t37_fail="$t37_fail budget-exhausted path rc/out=$res"
+  fi
+  if [ "$n" != "3" ]; then
+    t37_fail="$t37_fail wait path polled $n times, budget=3"
+  fi
+  printf '%s' "$res" | grep -qF 'green' && t37_fail="$t37_fail pending path claims green"
+  rm -rf "$FAKE"
+fi
+if [ -z "$t37_fail" ]; then t_ok
+else t_bad "T37:$t37_fail"; fi
+
+# ---- Harness self-check: the suite defines 40 checks (T0-T37). Check numbers
 # follow the block label, not the run order (T34 sits next to T14). A total
-# below 39 means a check was skipped silently (stale copy of this file, an
+# below 40 means a check was skipped silently (stale copy of this file, an
 # early return, or an environment-dependent short-circuit) — turn that into
 # an explicit failure instead of a quietly-smaller PASS count. Under --ac the
-# run is a labeled subset, so 39 does not apply.
+# run is a labeled subset, so 40 does not apply.
 if [ -z "${AC_FILTER:-}" ]; then
-  EXPECTED_CHECKS=39
+  EXPECTED_CHECKS=40
   RUN_TOTAL=$((PASS + FAIL))
   if [ "$RUN_TOTAL" -ne "$EXPECTED_CHECKS" ]; then
     t_bad "harness ran $RUN_TOTAL checks, expected $EXPECTED_CHECKS (a check did not run)"

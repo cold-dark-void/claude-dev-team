@@ -168,7 +168,12 @@ esac
 
 case "$DECISION" in
   proceed|approve|pr|merge|reroute-epic|halt) ;;
-  *) die "invalid decision '$DECISION' (expected proceed|approve|pr|merge|reroute-epic|halt)" ;;
+  # CDT-812: ship-choice gains the additive value `rework` — a driver render
+  # review (or any operator review at the ship gate) that orders another pass
+  # without the run ending: the loop returns to the IC, and a later card
+  # supersedes it. Not terminal; halt stays terminal.
+  rework) [ "$GATE" = "ship-choice" ] || die "decision 'rework' requires gate=ship-choice" ;;
+  *) die "invalid decision '$DECISION' (expected proceed|approve|pr|merge|reroute-epic|halt|rework)" ;;
 esac
 
 # CDT-815: `operator` = the answer arrived as a chiefd correction from an

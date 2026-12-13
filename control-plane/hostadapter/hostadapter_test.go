@@ -2355,3 +2355,64 @@ func TestGrokResumeThroughTheAgentLoadsTheSessionAndSteers(t *testing.T) {
 		t.Errorf("state = %s, want completed", st.Name())
 	}
 }
+
+// ---------------------------------------------------------------------------
+// SPEC-044 CDT-812 AC1c — the capture decodes the session's turn-end frame
+// ---------------------------------------------------------------------------
+
+// recordedGrokTurnEndFrame is one turn-end frame as the live Grok host streamed
+// it: the sessionUpdate "turn_completed" frame of the CDT-810 Chief-routed run,
+// read verbatim out of that session's recorded update stream
+// (~/.grok/sessions/<cwd>/01a2680a-77f3-7db0-b89d-589e6d80f876/updates.jsonl,
+// captured 2026-12-11). SPEC-044 CDT-812 AC4 fixes the fixture's source: the
+// frame the host never produced is not a fixture, so this is the recorded
+// bytes, the extension channel and all, not a shape written for the test.
+const recordedGrokTurnEndFrame = `{"timestamp":1797042044,"timestamp_us":1797042044921303,"method":"_x.ai/session/update","params":{"sessionId":"01a2680a-77f3-7db0-b89d-589e6d80f876","update":{"sessionUpdate":"turn_completed","prompt_id":"01a2680a-7928-7550-9398-01be1065ce25","stop_reason":"end_turn","usage":{"inputTokens":179746,"outputTokens":5186,"totalTokens":184932,"cachedReadTokens":144294,"cacheCreationTokens":0,"reasoningTokens":1706,"modelCalls":6,"apiDurationMs":55189,"modelUsage":{"swift1.5-flash-next-125b-a6b-6x256k-oq4e-kv8-mtp":{"inputTokens":179746,"outputTokens":5186,"totalTokens":184932,"cachedReadTokens":144294,"cacheCreationTokens":0,"reasoningTokens":1706,"modelCalls":6,"apiDurationMs":55189}},"numTurns":6},"elapsed_ms":198351},"_meta":{"eventId":"01a2680a-77f3-7db0-b89d-589e6d80f876-35302","agentTimestampMs":1797042044921}}}`
+
+// recordedGrokHookFrame is the other member of the same extension channel —
+// a hook_execution frame from the same recorded stream. It names no ended
+// turn, and it is the frame the reading must not claim.
+const recordedGrokHookFrame = `{"timestamp":1797040490,"timestamp_us":1797040490945446,"method":"_x.ai/session/update","params":{"sessionId":"01a267f5-c7fb-7731-8498-82e8ec5a50dc","update":{"sessionUpdate":"hook_execution","event_name":"user_prompt_submit","prompt_id":"01a267f5-c933-7e90-8924-842c468bc520","runs":[{"name":"plugin/security-guidance/hooks:user_prompt_submit[0].hooks[0]","status":{"status":"success","elapsed_ms":98}}]},"_meta":{"eventId":"01a267f5-c7fb-7731-8498-82e8ec5a50dc-27422","agentTimestampMs":1797040490945}}}`
+
+// AC1c: the capture is the shipped close leg's turn-end source — the agent
+// asks through TurnEndSource and hostadapter owns the decoder. The assertion
+// is the pin: a Capture that stops satisfying the seam reports no ended turn
+// for every host and the leg goes silent with no failing test.
+var _ agent.TurnEndSource = (*Capture)(nil)
+
+// AC1c: the Grok capture answers the ended turn off the frame the host
+// streamed, and answers none for a stream that never named one. The frame
+// carries no session text, so the reading costs the tail nothing.
+func TestCaptureReadsTheRecordedTurnEndFrame(t *testing.T) {
+	cap := NewCapture(HostGrok)
+	writeLines(t, cap,
+		acpSessionNewResponse,
+		acpChunkFrame("Shipped as v2.9.24.\n"),
+		recordedGrokHookFrame,
+	)
+	if cap.TurnEnded() {
+		t.Error("TurnEnded on a stream that named no turn-end frame: the shipped " +
+			"leg reads a turn the host never ended (CDT-812 AC1c)")
+	}
+	writeLines(t, cap, recordedGrokTurnEndFrame)
+	if !cap.TurnEnded() {
+		t.Error("TurnEnded on the recorded turn_completed frame = false, want true")
+	}
+	if got := cap.SessionTail(); len(got) != 1 || got[0] != "Shipped as v2.9.24." {
+		t.Errorf("SessionTail = %q, want only the session's own text — the extension "+
+			"frame carries no session text", got)
+	}
+}
+
+// AC1c, fail-closed: a host whose spec names no turn-end source reports none,
+// whatever its stream carries. The shipped leg stays silent for it, the
+// capture-less shape CDT-671 fixed.
+func TestCaptureTurnEndIsSilentForAHostWithNoSource(t *testing.T) {
+	for _, h := range []Host{HostClaudeCode, HostOmp, HostMiniSwe, Host("no-such-host")} {
+		cap := NewCapture(h)
+		writeLines(t, cap, recordedGrokTurnEndFrame)
+		if cap.TurnEnded() {
+			t.Errorf("TurnEnded on %s = true, want false — the host names no turn-end frame", h)
+		}
+	}
+}

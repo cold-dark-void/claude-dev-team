@@ -2284,11 +2284,16 @@ func bannerFor(ticket string) string { return "Orchestration complete for " + ti
 // real capture cannot be imported here. It reads the same frame fields as
 // hostadapter.Capture and keeps the same tail bound.
 type tailCapture struct {
-	mu      sync.Mutex
-	decode  func(line string) string
-	line    []byte
-	pending []byte
-	lines   []string
+	mu     sync.Mutex
+	decode func(line string) string
+	// turnEnd is the capture's turn-end decoder, the SPEC-044 CDT-812 AC1c
+	// mirror of the host spec's TurnEndFromLine. nil is a host that names no
+	// turn-end frame: the capture reports no ended turn for it.
+	turnEnd     func(line string) bool
+	line        []byte
+	pending     []byte
+	lines       []string
+	turnEndSeen bool
 }
 
 func (c *tailCapture) Write(p []byte) (int, error) {
@@ -2306,9 +2311,21 @@ func (c *tailCapture) Write(p []byte) (int, error) {
 
 func (c *tailCapture) consumeLine() {
 	if len(c.line) > 0 {
-		c.appendText(c.decode(strings.TrimSpace(string(c.line))))
+		line := string(c.line)
+		if c.turnEnd != nil && c.turnEnd(line) {
+			c.turnEndSeen = true
+		}
+		c.appendText(c.decode(strings.TrimSpace(line)))
 	}
 	c.line = c.line[:0]
+}
+
+// TurnEnded reports the ended-turn reading (SPEC-044 CDT-812 AC1c) — the
+// TurnEnded mirror of control-plane/hostadapter/capture.go.
+func (c *tailCapture) TurnEnded() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.turnEndSeen
 }
 
 // appendText joins streamed chunks and keeps the lines they complete, newest
@@ -5514,4 +5531,865 @@ func assertResumedBeforeEachSteer(t *testing.T, eng *journal.Engine, runID strin
 func resumedRows(t *testing.T, eng *journal.Engine, runID string) int {
 	t.Helper()
 	return rowsByKind(t, eng, runID, journal.KindRunResumed)
+}
+
+// ---------------------------------------------------------------------------
+// SPEC-044 CDT-812 — a shipped ticket closes the run it shipped
+// ---------------------------------------------------------------------------
+//
+// The four frames below are verbatim lines of the recorded CDT-810 driver
+// session — the run this ticket's defect names (shipped v2.9.24, journal
+// run_halted operator_halt 2026-12-12T05:50:15Z):
+// ~/.grok/sessions/%2Fhome%2Fmalcolm%2Fvibes%2Fclaude-dev-team/
+// 01a267bd-108e-7613-b920-43f91a4a2e87/updates.jsonl lines 2319-2322. They are
+// the session's last turn: the CI monitor's verdict read inside the turn, the
+// closeout prose, the stop hook, and the turn-end frame. AC4 pins recorded
+// frames — a fixture the host never produced is refused. The recorder's
+// timestamp envelope rides the recorded bytes; the capture decodes the ACP
+// frame inside it and ignores the rest.
+const recordedCIResultFrame = `{"timestamp":1797054358,"timestamp_us":1797054358566619,"method":"session/update","params":{"sessionId":"01a267bd-108e-7613-b920-43f91a4a2e87","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_73d125ea0c1cc8fa32eb0658","status":"completed","content":[{"type":"content","content":{"type":"text","text":"CI RESULT: completed:success\n"}}],"rawOutput":{"type":"Bash","output":[67,73,32,82,69,83,85,76,84,58,32,99,111,109,112,108,101,116,101,100,58,115,117,99,99,101,115,115,10],"output_for_prompt":"exit: 0\nCI RESULT: completed:success\n","exit_code":0,"command":"tail -3 /home/malcolm/.grok/sessions/%2Fhome%2Fmalcolm%2Fvibes%2Fclaude-dev-team/01a267bd-108e-7613-b920-43f91a4a2e87/terminal/monitor-call_a6c13c4c0c41cd31eeb04529.log","truncated":false,"signal":null,"timed_out":false,"description":"Read CI monitor final output","current_dir":"/home/malcolm/vibes/claude-dev-team","output_file":"/home/malcolm/.grok/sessions/%2Fhome%2Fmalcolm%2Fvibes%2Fclaude-dev-team/01a267bd-108e-7613-b920-43f91a4a2e87/terminal/call_73d125ea0c1cc8fa32eb0658.log","total_bytes":29}},"_meta":{"totalTokens":236636,"requestTrimmedTokens":17258,"eventId":"01a267bd-108e-7613-b920-43f91a4a2e87-91516","agentTimestampMs":1797054354651,"promptId":"task-completed-b706605c-3ff9-4b6d-a27b-de446a05005b","streamStartMs":1797054344364,"turnStartMs":1797054183300,"updateType":"ToolCallUpdate","updateParams":{"toolCallId":"call_73d125ea0c1cc8fa32eb0658","status":"Completed"}}}}`
+
+const recordedCloseoutProseFrame = `{"timestamp":1797054365,"timestamp_us":1797054365379376,"method":"session/update","params":{"sessionId":"01a267bd-108e-7613-b920-43f91a4a2e87","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The CI monitor confirms what you reported: **run 48934762089 completed success** (` + "`" + `completed:success` + "`" + `) — the smoke lane is green on the v2.9.24 fold ` + "`" + `d1815e7f` + "`" + `.\n\nThat was the last open item. Everything is closed: Linear Done, worktree released, ledger final at 7 cards, plugin 2.9.24 deployed. No further action pending on CDT-810."}},"_meta":{"totalTokens":236645,"requestTrimmedTokens":17258,"eventId":"01a267bd-108e-7613-b920-43f91a4a2e87-91558","agentTimestampMs":1797054365327,"promptId":"task-completed-b706605c-3ff9-4b6d-a27b-de446a05005b","streamStartMs":1797054354837,"turnStartMs":1797054183300,"updateType":"AgentMessageChunk","chunkId":40}}}`
+
+const recordedStopHookFrame = `{"timestamp":1797054365,"timestamp_us":1797054365523550,"method":"_x.ai/session/update","params":{"sessionId":"01a267bd-108e-7613-b920-43f91a4a2e87","update":{"sessionUpdate":"hook_execution","event_name":"stop","prompt_id":"task-completed-b706605c-3ff9-4b6d-a27b-de446a05005b","runs":[{"name":"project/settings:stop[0].hooks[0]","status":{"status":"success","elapsed_ms":13}},{"name":"plugin/ralph-loop/hooks:stop[0].hooks[0]","status":{"status":"success","elapsed_ms":2}},{"name":"plugin/security-guidance/hooks:stop[0].hooks[0]","status":{"status":"success","elapsed_ms":109}}]},"_meta":{"eventId":"01a267bd-108e-7613-b920-43f91a4a2e87-91562","agentTimestampMs":1797054365523}}}`
+
+const recordedDriverTurnEndFrame = `{"timestamp":1797054365,"timestamp_us":1797054365595406,"method":"_x.ai/session/update","params":{"sessionId":"01a267bd-108e-7613-b920-43f91a4a2e87","update":{"sessionUpdate":"turn_completed","prompt_id":"task-completed-b706605c-3ff9-4b6d-a27b-de446a05005b","stop_reason":"end_turn","usage":{"inputTokens":709489,"outputTokens":246,"totalTokens":709735,"cachedReadTokens":479232,"cacheCreationTokens":0,"reasoningTokens":3,"modelCalls":3,"apiDurationMs":181108,"modelUsage":{"glm5.3-flash-320b-a18b-8x512k-exl3-kv8-dflash2-tp2":{"inputTokens":709489,"outputTokens":246,"totalTokens":709735,"cachedReadTokens":479232,"cacheCreationTokens":0,"reasoningTokens":3,"modelCalls":3,"apiDurationMs":181108}},"numTurns":3},"elapsed_ms":182295},"_meta":{"eventId":"01a267bd-108e-7613-b920-43f91a4a2e87-91563","agentTimestampMs":1797054365595}}}`
+
+// The two frames below are verbatim lines of the other two live sessions AC4
+// names — the last turn-end frame each streamed. They ride beside the CDT-810
+// frames above so the suite proves the close leg over the shapes of all three
+// live sessions, not one (SPEC-044 CDT-812 AC4).
+//
+// CDT-717-r2 — session 01a26b0a-06e0-7d93-902b-f3ae85d347f6, line 84 of
+// ~/.grok/sessions/%2Fhome%2Fmalcolm%2Fvibes%2Fclaude-dev-team/01a26b0a-06e0-7d93-902b-f3ae85d347f6/updates.jsonl.
+// Its final turn ends on an error (stop_reason "error", error_kind
+// max_tokens_truncation) — the negative shape of the same frame.
+//
+// CDT-741 — session 01a2674b-f8ab-77e2-94ec-04d1a2bb8985, the tail line (286) of
+// ~/.grok/sessions/%2Fhome%2Fmalcolm%2Fvibes%2Fclaude-dev-team%2F.worktrees%2FCDT-741/01a2674b-f8ab-77e2-94ec-04d1a2bb8985/updates.jsonl.
+// Its one turn_completed frame, stop_reason end_turn.
+const recordedR717TurnEndFrame = `{"timestamp":1797092788,"timestamp_us":1797092788281910,"method":"_x.ai/session/update","params":{"sessionId":"01a26b0a-06e0-7d93-902b-f3ae85d347f6","update":{"sessionUpdate":"turn_completed","prompt_id":"01a26b0a-0d2d-7080-875b-cb654431f896","stop_reason":"error","agent_result":"response truncated by max_tokens","error_kind":"max_tokens_truncation","error":{"code":-32603,"message":"Internal error","data":{"message":"response truncated by max_tokens","error_kind":"max_tokens_truncation","promptUsage":{"inputTokens":1314591,"outputTokens":1658,"totalTokens":1316249,"cachedReadTokens":1166091,"cacheCreationTokens":0,"reasoningTokens":774,"modelCalls":13,"apiDurationMs":232577,"modelUsage":{"swift1.5-flash-next-125b-a6b-6x256k-oq4e-kv8-mtp":{"inputTokens":1314591,"outputTokens":1658,"totalTokens":1316249,"cachedReadTokens":1166091,"cacheCreationTokens":0,"reasoningTokens":774,"modelCalls":13,"apiDurationMs":232577}},"numTurns":13}}},"usage":{"inputTokens":1314591,"outputTokens":1658,"totalTokens":1316249,"cachedReadTokens":1166091,"cacheCreationTokens":0,"reasoningTokens":774,"modelCalls":13,"apiDurationMs":232577,"modelUsage":{"swift1.5-flash-next-125b-a6b-6x256k-oq4e-kv8-mtp":{"inputTokens":1314591,"outputTokens":1658,"totalTokens":1316249,"cachedReadTokens":1166091,"cacheCreationTokens":0,"reasoningTokens":774,"modelCalls":13,"apiDurationMs":232577}},"numTurns":13},"elapsed_ms":637626},"_meta":{"eventId":"01a26b0a-06e0-7d93-902b-f3ae85d347f6-212047","agentTimestampMs":1797092788200}}}`
+
+const recordedR741TurnEndFrame = `{"timestamp":1797030578,"timestamp_us":1797030578987260,"method":"_x.ai/session/update","params":{"sessionId":"01a2674b-f8ab-77e2-94ec-04d1a2bb8985","update":{"sessionUpdate":"turn_completed","prompt_id":"01a2674b-f9d2-7e02-8060-9bf77a67cae7","stop_reason":"end_turn","usage":{"inputTokens":2272514,"outputTokens":21801,"totalTokens":2294315,"cachedReadTokens":2109440,"cacheCreationTokens":0,"reasoningTokens":13437,"modelCalls":40,"apiDurationMs":1164100,"modelUsage":{"glm5.3-flash-320b-a18b-8x512k-exl3-kv8-dflash2-tp2":{"inputTokens":2272514,"outputTokens":21801,"totalTokens":2294315,"cachedReadTokens":2109440,"cacheCreationTokens":0,"reasoningTokens":13437,"modelCalls":40,"apiDurationMs":1164100}},"numTurns":40},"elapsed_ms":1216856},"_meta":{"eventId":"01a2674b-f8ab-77e2-94ec-04d1a2bb8985-9288","agentTimestampMs":1797030578987}}}`
+
+// The ids of the three live sessions AC4 names — the closed provenance set of
+// the suite's recorded fixtures. Each id is the sessionId its recorded frames
+// carry: CDT-810 (the driver session this ticket's defect names), CDT-717-r2,
+// and CDT-741.
+const (
+	cdt810LiveSession   = "01a267bd-108e-7613-b920-43f91a4a2e87"
+	cdt717r2LiveSession = "01a26b0a-06e0-7d93-902b-f3ae85d347f6"
+	cdt741LiveSession   = "01a2674b-f8ab-77e2-94ec-04d1a2bb8985"
+)
+
+// liveSessions is that set keyed by session id, valued by the ticket the session
+// ran. A frame whose sessionId is not a key of this map is a fixture the host
+// never produced (SPEC-044 CDT-812 AC4).
+var liveSessions = map[string]string{
+	cdt810LiveSession:   "CDT-810",
+	cdt717r2LiveSession: "CDT-717-r2",
+	cdt741LiveSession:   "CDT-741",
+}
+
+// acpFrameIDs reads the two identity fields a recorded Grok frame carries: the
+// sessionId of its params and the recorder's _meta.eventId. An empty answer is
+// a frame that names none, so the caller's provenance check refuses it.
+func acpFrameIDs(line string) (sessionID, eventID string) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return "", ""
+	}
+	// The recorder stamps _meta inside params, beside the update it describes.
+	var frame struct {
+		Params struct {
+			SessionID string `json:"sessionId"`
+			Meta      struct {
+				EventID string `json:"eventId"`
+			} `json:"_meta"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return "", ""
+	}
+	return frame.Params.SessionID, frame.Params.Meta.EventID
+}
+
+// recordedFixtureProvenance is AC4's refusal of an invented fixture. A frame the
+// suite feeds a run must ride one of the three live sessions, its sessionId
+// being wantSession, and carry that session's own eventId — the recorder stamps
+// it `<sessionId>-<n>`. A frame naming a session the host never produced is not
+// a recorded frame, whatever its shape says.
+func recordedFixtureProvenance(frame, wantSession string) error {
+	session, event := acpFrameIDs(frame)
+	if session != wantSession {
+		return fmt.Errorf("the fixture names session %q, want the recorded session %q",
+			session, wantSession)
+	}
+	if _, ok := liveSessions[session]; !ok {
+		return fmt.Errorf("session %q is not one of the three live sessions", session)
+	}
+	if !strings.HasPrefix(event, session+"-") {
+		return fmt.Errorf("the fixture's eventId %q is not the %q shape the recorder stamps",
+			event, session+"-…")
+	}
+	return nil
+}
+
+// unproducedTurnEndFrame is a fixture the host never produced: the recorded
+// CDT-741 turn-end bytes with both identity fields — the sessionId and the
+// eventId, which is the sessionId with a counter suffix — swapped for a session
+// no live session carries. The frame stays well-formed and names an ended turn;
+// only its provenance is invented.
+func unproducedTurnEndFrame(t *testing.T) string {
+	t.Helper()
+	const unproduced = "00000000-0000-0000-0000-000000000000"
+	if n := strings.Count(recordedR741TurnEndFrame, cdt741LiveSession); n != 2 {
+		t.Fatalf("the recorded frame carries its session id %d times, want twice "+
+			"(the sessionId and the eventId) — the swap names both", n)
+	}
+	return strings.ReplaceAll(recordedR741TurnEndFrame, cdt741LiveSession, unproduced)
+}
+
+// acpTurnEndFrame reads the ended turn out of one Grok ACP line — the frame
+// the host streams on the _x.ai/session/update extension channel when the
+// session's turn ends (SPEC-044 CDT-812 AC1c).
+// COPY-ACCEPTED: divergence-expected — hostadapter.acpTurnEndFrame owns the
+// decoder; this is the test's mirror of the same frame fields.
+func acpTurnEndFrame(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return false
+	}
+	var frame struct {
+		Method string `json:"method"`
+		Params struct {
+			Update struct {
+				SessionUpdate string `json:"sessionUpdate"`
+			} `json:"update"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return false
+	}
+	return frame.Method == "_x.ai/session/update" &&
+		frame.Params.Update.SessionUpdate == "turn_completed"
+}
+
+// acpRecordedTurnEndFrame is the shipped leg's turn-end reading with AC4's
+// provenance guard on it: the frame must name the host's ended turn and ride one
+// of the three live sessions, stamped with that session's own eventId. A
+// well-formed turn_completed frame from a session the host never produced names
+// no ended turn — the leg stays silent, fail-closed, the CDT-671 capture-less
+// shape.
+// COPY-ACCEPTED: divergence-expected — hostadapter.acpTurnEndFrame owns the
+// production decoder and reads the frame's shape only; the provenance guard is
+// the suite's AC4 rule about fixtures, not a reading of the host.
+func acpRecordedTurnEndFrame(line string) bool {
+	if !acpTurnEndFrame(line) {
+		return false
+	}
+	session, event := acpFrameIDs(line)
+	if _, ok := liveSessions[session]; !ok {
+		return false
+	}
+	return strings.HasPrefix(event, session+"-")
+}
+
+// acpTurnEndCapture is the session capture of the CDT-812 proofs: the banner
+// tail plus the ended-turn reading, the two signals the shipped close leg
+// shares (SPEC-044 CDT-812 AC1c). Its turn-end reading carries AC4's provenance
+// guard, so a fixture the host never produced ends nothing.
+func acpTurnEndCapture() *tailCapture {
+	return &tailCapture{decode: acpChunkText, turnEnd: acpRecordedTurnEndFrame}
+}
+
+// shipCardLineFor is the terminal ship-choice card the ship gate appends: gate
+// "ship-choice" with the ship ruling's decision, stamped in this attempt
+// (SPEC-044 CDT-812 AC1a, the vocabulary skills/autopilot/append-card.sh writes).
+func shipCardLineFor(t *testing.T, ticket, decision string) string {
+	t.Helper()
+	return cardLineTS(t, ticket, decision, "null", 90, currentAttemptTS())
+}
+
+// cardGateLineTS is one card of the frozen SPEC-033 M13 key order carrying a
+// named gate — a gate the shipped leg must not read as a ship card.
+func cardGateLineTS(t *testing.T, ticket, gate, decision, ts string) string {
+	t.Helper()
+	raw := strings.TrimSuffix(cardLineTS(t, ticket, decision, "null", 90, ts), "\n")
+	var card cardFixture
+	if err := json.Unmarshal([]byte(raw), &card); err != nil {
+		t.Fatal(err)
+	}
+	card.Gate = gate
+	out, err := json.Marshal(card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out) + "\n"
+}
+
+// gitIn runs git in one directory and fails the test on any refusal.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	base := []string{"-C", dir, "-c", "user.name=CDT-812",
+		"-c", "user.email=cdt812@test.invalid", "-c", "commit.gpgsign=false"}
+	cmd := exec.Command("git", append(base, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// masterRepoWithCommits makes the test's $MROOT a git repository whose master
+// branch carries one commit per subject, newest last, and answers the newest
+// commit's sha. The subjects are the release-fold shape the live master
+// carries: "fix: v2.9.24 — <prose> (CDT-810). <body>" (SPEC-044 CDT-812 AC1b).
+func masterRepoWithCommits(t *testing.T, subjects ...string) string {
+	t.Helper()
+	mroot, err := journal.MROOT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, mroot, "init", "-q", "-b", "master")
+	sha := ""
+	for i, subject := range subjects {
+		path := filepath.Join(mroot, fmt.Sprintf("cdt812-commit-%d", i))
+		if err := os.WriteFile(path, []byte(subject+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, mroot, "add", "--", path)
+		gitIn(t, mroot, "commit", "-q", "-m", subject)
+		sha = gitIn(t, mroot, "rev-parse", "HEAD")
+	}
+	return sha
+}
+
+// foldSubject is the master subject a shipped ticket's release fold writes.
+func foldSubject(ticket string) string {
+	return fmt.Sprintf("fix: v2.9.24 — Chief closes a run whose ticket shipped (%s). "+
+		"The close leg reads the ship card, the master fold, and the ended turn.", ticket)
+}
+
+// shippedRunStart supervises one CDT-812 proof run over a Grok ACP session
+// that prints its frames and then idles, the way the steerable host does. The
+// capture carries the banner tail and the ended-turn reading.
+func shippedRunStart(t *testing.T, eng *journal.Engine, runID, ticket string,
+	frames ...string) error {
+	t.Helper()
+	a := &Agent{Runner: Native{Stdout: acpTurnEndCapture(), Stderr: io.Discard}}
+	req := startReq(runID, frameScript(frames...))
+	req.Ticket = ticket
+	return a.Supervise(context.Background(), eng, req)
+}
+
+// startShippedLegRun starts a shipped-leg proof run that keeps riding: the
+// session streams its frames and never exits, so the close legs are the only
+// signals the loop can act on. Its fixtures are laid down before it starts.
+func startShippedLegRun(t *testing.T, eng *journal.Engine, runID string,
+	frames ...string) *cardLegRun {
+	t.Helper()
+	t.Setenv("DEVTEAM_STALL_LIMIT", neverParksStallLimit)
+	a := &Agent{Runner: Native{Stdout: acpTurnEndCapture(), Stderr: io.Discard}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- a.Supervise(ctx, eng, startReq(runID, frameScript(frames...)))
+	}()
+	return &cardLegRun{eng: eng, runID: runID, cancel: cancel, done: done}
+}
+
+// assertKeepsTheRunRiding proves the shipped leg completes nothing: the run
+// reaches running, stays running across the poll-tick window (parkWindow, ten
+// 100 ms ticks), writes no terminal row, and leaves the ledger untouched.
+func (r *cardLegRun) assertKeepsTheRunRiding(t *testing.T, ticket string, ledger []byte) {
+	t.Helper()
+	r.waitsForRun(t, "the run to start", func() bool {
+		return state(t, r.eng, r.runID).Name() == "running"
+	})
+	time.Sleep(parkWindow)
+	select {
+	case err := <-r.done:
+		t.Fatalf("the supervision loop exited inside the poll-tick window: %v", err)
+	default:
+	}
+	st := state(t, r.eng, r.runID)
+	if st.Name() != "running" {
+		t.Errorf("state past the poll-tick window = %s, want running", st.Name())
+	}
+	for kind, want := range map[journal.Kind]int{
+		journal.KindRunCompleted: 0,
+		journal.KindRunHalted:    0,
+		journal.KindRunResumed:   0,
+		journal.KindRunFailed:    0,
+	} {
+		if n := rowsByKind(t, r.eng, r.runID, kind); n != want {
+			t.Errorf("%s rows = %d, want %d", kind, n, want)
+		}
+	}
+	r.quietShutdown(t)
+	if ticket != "" {
+		if after := readCards(t, ticket); string(after) != string(ledger) {
+			t.Errorf("the agent wrote to the %s decision-card ledger", ticket)
+		}
+	}
+}
+
+// AC1 + AC4: the shipped close leg over the recorded CDT-810 session. The
+// ticket's terminal card is the ship card, master carries the fold that names
+// the ticket, and the session ends its turn after the closeout prose. The run
+// closes completed on that tick — one run_completed naming result.signal
+// "shipped", the matched card, and the matched commit — the host process is
+// stopped, and the run files are gone, all with no operator action.
+func TestSuperviseShippedTicketCompletesTheRunOnRecordedGrokFrames(t *testing.T) {
+	eng := newEngine(t)
+	runID := "orchestrate-CDT-810-1797036860"
+	ticket := "CDT-810"
+	writeCards(t, ticket, shipCardLineFor(t, ticket, "merge"))
+	sha := masterRepoWithCommits(t, foldSubject(ticket))
+
+	if err := shippedRunStart(t, eng, runID, ticket,
+		recordedCIResultFrame, recordedCloseoutProseFrame,
+		recordedStopHookFrame, recordedDriverTurnEndFrame); err != nil {
+		t.Fatalf("supervise: %v", err)
+	}
+
+	st := state(t, eng, runID)
+	if st.Name() != "completed" {
+		t.Fatalf("state = %s, want completed — a shipped ticket ends its run", st.Name())
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 1 {
+		t.Errorf("run_completed rows = %d, want exactly one", n)
+	}
+	for kind, want := range map[journal.Kind]int{
+		journal.KindRunHalted:  0,
+		journal.KindRunResumed: 0,
+		journal.KindRunFailed:  0,
+	} {
+		if got := rowsByKind(t, eng, runID, kind); got != want {
+			t.Errorf("%s rows = %d, want %d", kind, got, want)
+		}
+	}
+	var row struct {
+		Result struct {
+			ExitCode int    `json:"exit_code"`
+			Signal   string `json:"signal"`
+			Matched  string `json:"matched"`
+			Commit   string `json:"commit"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(payloadOfKind(t, eng, runID, journal.KindRunCompleted), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Result.Signal != "shipped" || row.Result.ExitCode != 0 {
+		t.Errorf("run_completed result = %+v, want exit_code 0 and signal shipped",
+			row.Result)
+	}
+	for _, want := range []string{ticket, "ship-choice", "merge"} {
+		if !strings.Contains(row.Result.Matched, want) {
+			t.Errorf("run_completed result.matched = %q, want the matched card naming %s",
+				row.Result.Matched, want)
+		}
+	}
+	if row.Result.Commit != sha {
+		t.Errorf("run_completed result.commit = %q, want the matched master commit %q",
+			row.Result.Commit, sha)
+	}
+	if got := probePID(spawnedPID(t, eng, runID)); got != processDead {
+		t.Errorf("the host process reads %s, want %s — a shipped run stops its host",
+			got, processDead)
+	}
+	assertRunFilesGone(t, runID)
+}
+
+// AC1: the ship card's other ship verdict, "proceed", closes the run the same
+// way (the vocabulary skills/autopilot/append-card.sh writes for a ship ruling).
+func TestSuperviseShippedTicketWithAProceedCardCompletesTheRun(t *testing.T) {
+	eng := newEngine(t)
+	runID := "orchestrate-CDT-741-1797029000"
+	ticket := "CDT-741"
+	writeCards(t, ticket, shipCardLineFor(t, ticket, "proceed"))
+	masterRepoWithCommits(t, foldSubject(ticket))
+
+	if err := shippedRunStart(t, eng, runID, ticket,
+		recordedCloseoutProseFrame, recordedDriverTurnEndFrame); err != nil {
+		t.Fatalf("supervise: %v", err)
+	}
+	if st := state(t, eng, runID); st.Name() != "completed" {
+		t.Fatalf("state = %s, want completed", st.Name())
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 1 {
+		t.Errorf("run_completed rows = %d, want exactly one", n)
+	}
+	assertRunFilesGone(t, runID)
+}
+
+// AC2 + AC4: the idle-wait shape, on recorded frames. CDT-810's closeout left
+// its CI monitor running across the turn boundary and idled: the monitor
+// started 2026-12-12T05:14:55Z and exited when CI finished (~05:37Z), and the
+// host delivered its end frame at 05:43:03Z only inside the turn the driver's
+// 05:37:59Z steer opened. The shape the fix produces is below: the closeout
+// reads the CI verdict inside the turn (recordedCIResultFrame — the monitor
+// log read as a tool result), the ship card and the master fold stand, and the
+// turn ends. No operator steer is in the frames and none is needed — the run
+// ends completed on AC1's leg, with zero steer intents recorded.
+func TestSuperviseCIVerdictReadInsideTheTurnClosesTheRunWithNoSteer(t *testing.T) {
+	eng := newEngine(t)
+	runID := "orchestrate-CDT-810-1797054183300"
+	ticket := "CDT-810"
+	writeCards(t, ticket, shipCardLineFor(t, ticket, "merge"))
+	sha := masterRepoWithCommits(t, foldSubject(ticket))
+
+	frames := []string{recordedCIResultFrame, recordedCloseoutProseFrame,
+		recordedStopHookFrame, recordedDriverTurnEndFrame}
+	for _, f := range frames {
+		var fr struct {
+			Method string `json:"method"`
+		}
+		if err := json.Unmarshal([]byte(f), &fr); err != nil {
+			t.Fatalf("recorded frame is not a record: %v", err)
+		}
+		if fr.Method == "session/prompt" {
+			t.Fatalf("the frame set carries an operator steer: %s", fr.Method)
+		}
+	}
+	if !strings.Contains(recordedCIResultFrame, "CI RESULT: completed:success") {
+		t.Fatal("the CI verdict frame is not the recorded in-turn verdict")
+	}
+
+	if err := shippedRunStart(t, eng, runID, ticket, frames...); err != nil {
+		t.Fatalf("supervise: %v", err)
+	}
+
+	if st := state(t, eng, runID); st.Name() != "completed" {
+		t.Fatalf("state = %s, want completed — a shipped ticket with a CI verdict ends its run",
+			st.Name())
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 1 {
+		t.Errorf("run_completed rows = %d, want exactly one", n)
+	}
+	var row struct {
+		Result struct {
+			Signal string `json:"signal"`
+			Commit string `json:"commit"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(payloadOfKind(t, eng, runID, journal.KindRunCompleted), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Result.Signal != "shipped" || row.Result.Commit != sha {
+		t.Errorf("run_completed result = %+v, want signal shipped and commit %q",
+			row.Result, sha)
+	}
+
+	// No operator steer: no steer intent in the journal, none in the control file.
+	events, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range events {
+		if ev.Kind != journal.KindSideEffect {
+			continue
+		}
+		var eff journal.Effect
+		if json.Unmarshal(ev.Payload, &eff) != nil {
+			t.Fatalf("side_effect row %d is not the payload shape: %s", ev.Seq, ev.Payload)
+		}
+		if eff.Effect == EffectSteer {
+			t.Errorf("steer intent seq %d landed — the close needed no operator steer", ev.Seq)
+		}
+	}
+	if lines, err := readSteerLines(runID); err != nil || len(lines) != 0 {
+		t.Errorf("steer control file: %d lines (err %v), want none", len(lines), err)
+	}
+	assertRunFilesGone(t, runID)
+}
+
+// AC1: the halt card keeps its win. A ledger whose terminal card is a halt
+// fires the CDT-690 AC3 halt leg, not the shipped leg — with a master commit
+// and an ended turn both standing, the run parks on workflow_halt and no
+// run_completed row lands.
+func TestSuperviseHaltTerminalCardBeatsTheShippedLeg(t *testing.T) {
+	eng := newEngine(t)
+	runID := "orchestrate-CDT-812-1797060000"
+	ticket := "CDT-644" // startReq's ticket
+	ledger := writeCards(t, ticket,
+		shipCardLineFor(t, ticket, "merge"),
+		cardLineTS(t, ticket, "halt", "7", 60, currentAttemptTS()))
+	masterRepoWithCommits(t, foldSubject(ticket))
+
+	r := startShippedLegRun(t, eng, runID,
+		recordedCloseoutProseFrame, recordedDriverTurnEndFrame)
+	r.waitsForRun(t, "the halt card to park the run", func() bool {
+		return state(t, r.eng, r.runID).Name() == "halted:workflow_halt"
+	})
+	time.Sleep(parkWindow)
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 0 {
+		t.Errorf("run_completed rows = %d, want none — a halt terminal card ships nothing", n)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 1 {
+		t.Errorf("run_halted rows = %d, want exactly one", n)
+	}
+	r.quietShutdown(t)
+	if after := readCards(t, ticket); string(after) != string(ledger) {
+		t.Errorf("the agent wrote to the %s decision-card ledger", ticket)
+	}
+}
+
+// AC1: a master without a commit naming the ticket completes nothing. The ship
+// card stands and the turn has ended; the fold is the missing leg, so the run
+// keeps riding.
+func TestSuperviseShippedLegWithNoMasterCommitKeepsTheRunRiding(t *testing.T) {
+	eng := newEngine(t)
+	runID := "orchestrate-CDT-812-1797060100"
+	ticket := "CDT-644"
+	ledger := writeCards(t, ticket, shipCardLineFor(t, ticket, "merge"))
+	// master exists and carries ships — of other tickets only.
+	masterRepoWithCommits(t, foldSubject("CDT-717"), foldSubject("CDT-741"))
+
+	startShippedLegRun(t, eng, runID,
+		recordedCloseoutProseFrame, recordedDriverTurnEndFrame).
+		assertKeepsTheRunRiding(t, ticket, ledger)
+}
+
+// AC1 (the CDT-805 word-boundary lesson): a master commit that names CDT-7171
+// is no evidence for CDT-717.
+func TestSuperviseShippedLegWithALongerTicketIdOnMasterKeepsTheRunRiding(t *testing.T) {
+	eng := newEngine(t)
+	runID := "orchestrate-CDT-717-1797060200"
+	ticket := "CDT-644"
+	ledger := writeCards(t, ticket, shipCardLineFor(t, ticket, "merge"))
+	masterRepoWithCommits(t, "fix: v2.9.20 — Widen the guard (CDT-7171). "+
+		"The sibling ticket's fold is not this ticket's ship.")
+
+	startShippedLegRun(t, eng, runID,
+		recordedCloseoutProseFrame, recordedDriverTurnEndFrame).
+		assertKeepsTheRunRiding(t, ticket, ledger)
+}
+
+// AC1: a session that never ends its turn completes nothing. The ship card
+// stands and the fold is on master; with no turn-end frame the leg stays
+// silent, fail-closed, and the run keeps riding.
+func TestSuperviseShippedLegWithNoTurnEndFrameKeepsTheRunRiding(t *testing.T) {
+	eng := newEngine(t)
+	runID := "orchestrate-CDT-812-1797060300"
+	ticket := "CDT-644"
+	ledger := writeCards(t, ticket, shipCardLineFor(t, ticket, "merge"))
+	masterRepoWithCommits(t, foldSubject(ticket))
+
+	startShippedLegRun(t, eng, runID,
+		recordedCIResultFrame, recordedCloseoutProseFrame, recordedStopHookFrame).
+		assertKeepsTheRunRiding(t, ticket, ledger)
+}
+
+// AC1c: a hook frame on the same extension channel is no turn end. The stop
+// hook rides _x.ai/session/update beside the turn-end frame; the hook alone
+// completes nothing.
+func TestShippedLegReadsNoTurnEndFromAHookFrame(t *testing.T) {
+	cap := acpTurnEndCapture()
+	if _, err := cap.Write([]byte(recordedStopHookFrame + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if cap.TurnEnded() {
+		t.Error("the stop hook frame read as an ended turn, want no turn end")
+	}
+	if _, err := cap.Write([]byte(recordedDriverTurnEndFrame + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if !cap.TurnEnded() {
+		t.Error("the recorded turn_completed frame read as no turn end")
+	}
+}
+
+// AC4: the captured frames come from the three live sessions' real shapes. Each
+// session's own turn-end frame ends the turn of the suite's capture, and each
+// fixture's sessionId and eventId name the session it was recorded from.
+// CDT-717-r2's frame is the negative shape: its turn ends on an error
+// (stop_reason "error", error_kind max_tokens_truncation) and the capture still
+// reports the turn as ended — the frame shape is what the close leg reads.
+func TestRecordedTurnEndFramesSpanTheThreeLiveSessions(t *testing.T) {
+	cases := []struct {
+		name           string
+		fixture        string
+		session        string
+		wantStopReason string
+		wantErrorKind  string
+	}{
+		{"the CDT-810 driver session ends its turn",
+			recordedDriverTurnEndFrame, cdt810LiveSession, "end_turn", ""},
+		{"the CDT-717-r2 session ends its turn on a truncation error",
+			recordedR717TurnEndFrame, cdt717r2LiveSession, "error", "max_tokens_truncation"},
+		{"the CDT-741 session ends its turn",
+			recordedR741TurnEndFrame, cdt741LiveSession, "end_turn", ""},
+	}
+	spanned := map[string]bool{}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var frame struct {
+				Method string `json:"method"`
+				Params struct {
+					Update struct {
+						SessionUpdate string `json:"sessionUpdate"`
+						StopReason    string `json:"stop_reason"`
+						ErrorKind     string `json:"error_kind"`
+					} `json:"update"`
+				} `json:"params"`
+			}
+			if err := json.Unmarshal([]byte(tc.fixture), &frame); err != nil {
+				t.Fatalf("the fixture is not a record: %v", err)
+			}
+			if frame.Method != "_x.ai/session/update" ||
+				frame.Params.Update.SessionUpdate != "turn_completed" {
+				t.Fatalf("the fixture is not the host's turn-end frame: %s / %s",
+					frame.Method, frame.Params.Update.SessionUpdate)
+			}
+			if frame.Params.Update.StopReason != tc.wantStopReason {
+				t.Errorf("stop_reason = %q, want %q",
+					frame.Params.Update.StopReason, tc.wantStopReason)
+			}
+			if frame.Params.Update.ErrorKind != tc.wantErrorKind {
+				t.Errorf("error_kind = %q, want %q",
+					frame.Params.Update.ErrorKind, tc.wantErrorKind)
+			}
+			if err := recordedFixtureProvenance(tc.fixture, tc.session); err != nil {
+				t.Error(err)
+			}
+			cap := acpTurnEndCapture()
+			if _, err := cap.Write([]byte(tc.fixture + "\n")); err != nil {
+				t.Fatal(err)
+			}
+			if !cap.TurnEnded() {
+				t.Error("the capture read no ended turn from the recorded turn-end frame")
+			}
+			spanned[tc.session] = true
+		})
+	}
+	for session, ticket := range liveSessions {
+		if !spanned[session] {
+			t.Errorf("no turn-end fixture rides the live session %s (%s)", session, ticket)
+		}
+	}
+	// The whole recorded set rides those sessions — no fixture names a session
+	// the host never produced.
+	for name, fixture := range map[string]string{
+		"recordedCIResultFrame":      recordedCIResultFrame,
+		"recordedCloseoutProseFrame": recordedCloseoutProseFrame,
+		"recordedStopHookFrame":      recordedStopHookFrame,
+		"recordedDriverTurnEndFrame": recordedDriverTurnEndFrame,
+		"recordedR717TurnEndFrame":   recordedR717TurnEndFrame,
+		"recordedR741TurnEndFrame":   recordedR741TurnEndFrame,
+	} {
+		session, _ := acpFrameIDs(fixture)
+		if _, ok := liveSessions[session]; !ok {
+			t.Errorf("%s names session %q, which is not one of the live sessions", name, session)
+		}
+	}
+}
+
+// AC4: a fixture the host never produced is refused. The ship card stands, the
+// master fold stands, and the session streams a well-formed turn_completed frame
+// whose sessionId and eventId name a session none of the three live sessions
+// carries. The frame's shape is the close leg's own signal, so the refusal can
+// only be the provenance guard: the capture reads no ended turn, the shipped leg
+// stays silent, fail-closed, and the run keeps riding — the shape of the
+// halt-card and no-master-commit guards.
+func TestSuperviseShippedLegRefusesATurnEndFrameTheHostNeverProduced(t *testing.T) {
+	eng := newEngine(t)
+	runID := "orchestrate-CDT-812-1797060500"
+	ticket := "CDT-644"
+	ledger := writeCards(t, ticket, shipCardLineFor(t, ticket, "merge"))
+	masterRepoWithCommits(t, foldSubject(ticket))
+
+	invented := unproducedTurnEndFrame(t)
+	if !acpTurnEndFrame(invented) {
+		t.Fatal("the planted fixture names no ended turn — the guard must refuse an " +
+			"invented provenance, not an invented frame shape")
+	}
+	if err := recordedFixtureProvenance(invented, cdt741LiveSession); err == nil {
+		t.Fatal("the planted fixture passed the provenance check it must fail")
+	}
+	cap := acpTurnEndCapture()
+	if _, err := cap.Write([]byte(invented + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if cap.TurnEnded() {
+		t.Error("the capture read an ended turn from a frame of an unproduced session")
+	}
+
+	startShippedLegRun(t, eng, runID, recordedCloseoutProseFrame, invented).
+		assertKeepsTheRunRiding(t, ticket, ledger)
+}
+
+// AC1a: the ship card reading is the CDT-690 AC3 terminal reading narrowed to
+// the ship vocabulary, run-scoped by the attempt boundary.
+func TestTerminalShipCardReading(t *testing.T) {
+	const ticket = "CDT-812"
+	const boundary = "2026-11-28T08:00:00Z" // cardLine's stamp is an hour after it
+	const inAttempt = "2026-11-28T09:00:00Z"
+	const priorAttempt = "2026-11-28T07:00:00Z"
+	cases := []struct {
+		name  string
+		cards []string
+		want  bool
+	}{
+		{"the ship card's proceed verdict", []string{cardGateLineTS(t, ticket,
+			"ship-choice", "proceed", inAttempt)}, true},
+		{"the ship card's merge verdict", []string{cardGateLineTS(t, ticket,
+			"ship-choice", "merge", inAttempt)}, true},
+		{"the ship card stamped at the boundary", []string{cardGateLineTS(t, ticket,
+			"ship-choice", "merge", boundary)}, true},
+		{"a halt card is no ship", []string{cardLine(t, ticket, "halt", "6", 70)}, false},
+		{"a halt card after the ship card is no ship", []string{
+			cardGateLineTS(t, ticket, "ship-choice", "merge", priorAttempt),
+			cardLine(t, ticket, "halt", "6", 70)}, false},
+		{"a ship card after a halt card is the ship", []string{
+			cardLineTS(t, ticket, "halt", "6", 70, priorAttempt),
+			cardGateLineTS(t, ticket, "ship-choice", "proceed", inAttempt)}, true},
+		{"an earlier gate's proceed card is no ship", []string{cardGateLineTS(t, ticket,
+			"plan-approve", "proceed", inAttempt)}, false},
+		{"a ship card at a non-ship verdict is no ship", []string{cardGateLineTS(t, ticket,
+			"ship-choice", "reroute-epic", inAttempt)}, false},
+		{"a ship card the previous attempt wrote", []string{cardGateLineTS(t, ticket,
+			"ship-choice", "merge", priorAttempt)}, false},
+		{"no card at all", nil, false},
+		{"an empty ledger", []string{"\n"}, false},
+		{"a corrupt last line is skipped, the ship stands", []string{
+			cardGateLineTS(t, ticket, "ship-choice", "merge", inAttempt),
+			`{"decision":"merge","gate":` + "\n"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DEVTEAM_MROOT", t.TempDir())
+			if tc.cards != nil {
+				writeCards(t, ticket, tc.cards...)
+			}
+			_, got := terminalShipCard(ticket, boundary)
+			if got != tc.want {
+				t.Errorf("terminalShipCard = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// AC1a: the ship card is read from the ledger set, so a nested child's ship
+// card counts (SPEC-044 CDT-731's set), and a ticket outside the safe shape
+// reads no card.
+func TestTerminalShipCardReadsTheLedgerSetAndGuardsTheTicket(t *testing.T) {
+	ticket := "CDT-716"
+	t.Setenv("DEVTEAM_MROOT", t.TempDir())
+	writeChildCards(t, ticket, "c1", shipCardLineFor(t, ticket+"-c1", "merge"))
+	if _, ok := terminalShipCard(ticket, priorAttemptTS()); !ok {
+		t.Error("the child ledger's ship card read as no ship, want the set read")
+	}
+	for _, bad := range []string{"", "CDT-716/../x", "CDT 716"} {
+		if _, ok := terminalShipCard(bad, priorAttemptTS()); ok {
+			t.Errorf("terminalShipCard(%q) read a ship, want the ticketRE guard", bad)
+		}
+	}
+}
+
+// AC1b: the master reading is word-bounded and fails closed.
+func TestMasterCommitForTicket(t *testing.T) {
+	cases := []struct {
+		name     string
+		ticket   string
+		subjects []string
+		want     bool
+	}{
+		{"the fold subject names the ticket", "CDT-810",
+			[]string{foldSubject("CDT-717"), foldSubject("CDT-810")}, true},
+		{"the bare id in parentheses", "CDT-810",
+			[]string{"feat: v2.9.24 — Ship the leg (CDT-810)."}, true},
+		{"a longer id is no match", "CDT-810",
+			[]string{"feat: v2.9.24 — Ship the leg (CDT-8101)."}, false},
+		{"a glued id is no match", "CDT-810",
+			[]string{"feat: v2.9.24 — Ship XCDT-810 today."}, false},
+		{"a subject with no id", "CDT-810",
+			[]string{"feat: v2.9.24 — Ship the leg."}, false},
+		{"an id glued to a path segment is no match", "CDT-810",
+			[]string{"chore: touch .claude/autopilot/CDT-810x.jsonl"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("DEVTEAM_MROOT", dir)
+			masterRepoWithCommits(t, tc.subjects...)
+			_, got := masterCommitForTicket(tc.ticket)
+			if got != tc.want {
+				t.Errorf("masterCommitForTicket(%q) = %v, want %v", tc.ticket, got, tc.want)
+			}
+		})
+	}
+	t.Run("no repository fails closed", func(t *testing.T) {
+		t.Setenv("DEVTEAM_MROOT", t.TempDir())
+		if sha, ok := masterCommitForTicket("CDT-810"); ok {
+			t.Errorf("masterCommitForTicket = %q ok, want no commit with no repo", sha)
+		}
+	})
+	t.Run("an empty master fails closed", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("DEVTEAM_MROOT", dir)
+		gitIn(t, dir, "init", "-q", "-b", "master")
+		if _, ok := masterCommitForTicket("CDT-810"); ok {
+			t.Error("masterCommitForTicket read a commit on an empty master")
+		}
+	})
+	t.Run("a ticket outside the safe shape reads no commit", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("DEVTEAM_MROOT", dir)
+		masterRepoWithCommits(t, foldSubject("CDT-810"))
+		for _, bad := range []string{"", "CDT-810 --output", "CDT.810"} {
+			if _, ok := masterCommitForTicket(bad); ok {
+				t.Errorf("masterCommitForTicket(%q) read a commit, want the ticketRE guard", bad)
+			}
+		}
+	})
+	t.Run("the newest matching commit is the match", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("DEVTEAM_MROOT", dir)
+		older := masterRepoWithCommits(t, foldSubject("CDT-810"))
+		gitIn(t, dir, "commit", "-q", "--allow-empty", "-m", "test: CDT-810 follow-up")
+		want := gitIn(t, dir, "rev-parse", "HEAD")
+		sha, ok := masterCommitForTicket("CDT-810")
+		if !ok || sha != want {
+			t.Errorf("masterCommitForTicket = %q ok=%v, want the newest match %q "+
+				"(the older match %q is the older fold)", sha, ok, want, older)
+		}
+	})
+}
+
+// AC1: the shipped leg runs behind the banner leg in reading order — a session
+// that printed the banner AND shipped journals the banner's signal, the leg
+// that stays first after the halt leg.
+func TestSuperviseBannerLegStaysFirstBeforeTheShippedLeg(t *testing.T) {
+	eng := newEngine(t)
+	runID := "orchestrate-CDT-810-1797060400"
+	ticket := "CDT-810"
+	writeCards(t, ticket, shipCardLineFor(t, ticket, "merge"))
+	masterRepoWithCommits(t, foldSubject(ticket))
+
+	a := &Agent{Runner: Native{Stdout: acpTurnEndCapture(), Stderr: io.Discard}}
+	req := startReq(runID, frameScript(
+		grokACPFrame(bannerFor(ticket)+"\n"),
+		recordedCloseoutProseFrame, recordedDriverTurnEndFrame))
+	req.Ticket = ticket
+	if err := a.Supervise(context.Background(), eng, req); err != nil {
+		t.Fatalf("supervise: %v", err)
+	}
+	if st := state(t, eng, runID); st.Name() != "completed" {
+		t.Fatalf("state = %s, want completed", st.Name())
+	}
+	var row struct {
+		Result struct {
+			Signal string `json:"signal"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(payloadOfKind(t, eng, runID, journal.KindRunCompleted), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Result.Signal != "banner" {
+		t.Errorf("run_completed result.signal = %q, want banner — the banner leg "+
+			"is read first, and the shipped leg adds one signal to the set", row.Result.Signal)
+	}
+	assertRunFilesGone(t, runID)
 }

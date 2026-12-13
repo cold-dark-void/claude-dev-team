@@ -799,6 +799,13 @@ const STATE_FORMS = {
   completed: { triage: "Completed", pill: "completed", header: "Completed",
     console: "Completed", kanban: "Shipped", bar: "shipped",
     chat: "Shipped" },
+  // shipped words the run the operator stopped on a ticket that shipped
+  // (SPEC-044 CDT-812 AC3): the ship is the reading, on every screen, so a
+  // Stop after the ship never reads as a red Stopped. The journal row stays
+  // run_halted with reason operator_halt — the word is a reading.
+  shipped: { triage: "Shipped", pill: "shipped", header: "Shipped",
+    console: "Shipped", kanban: "Shipped", bar: "shipped",
+    chat: "Shipped" },
   failed: { triage: "Failed", pill: "failed", header: "Failed",
     console: "Failed", kanban: "Failed", bar: "failed", chat: "Failed" },
   needs: { triage: "Needs a decision", pill: "needs a decision",
@@ -864,8 +871,8 @@ const STATE_ICON = {
 // every run the operator stopped (and every failure) wears the stop icon. The
 // fold fails closed to queued (the G2 fail-closed pattern).
 function stateIconKey(r) {
-  const k = runStateKey(r);
-  if (k === "completed") return "done";
+  const k = stateRenderKey(r);
+  if (k === "completed" || k === "shipped") return "done";
   if (k === "stalled") return "stalled";
   if (k === "needs" || k === "halted") return "needs";
   if (k === "no_start") return "no_start";
@@ -959,7 +966,7 @@ function stageIndex(r) {
 // "stopped"; every other halt wears the stalled words, and the parked
 // halt's card sentence stays haltReading's.
 function stateForm(r, form) {
-  const key = runStateKey(r) || "new";
+  const key = stateRenderKey(r) || "new";
   const words = STATE_FORMS[key] || STATE_FORMS.new;
   return words[form] || words.triage;
 }
@@ -969,6 +976,25 @@ function stateForm(r, form) {
 function isStoppedByYou(r) {
   return !!r && stateKey(r.state) === "halted"
     && !!r.halt && r.halt.reason === OPERATOR_HALT;
+}
+
+// isShippedStop names the run the operator stopped on a ticket that shipped
+// (SPEC-044 CDT-812 AC3): chiefd serves the shipped reading (chief/board.go
+// foldLiveWork) and the page carries no copy of the store rule. The journal
+// row stays run_halted with reason operator_halt — the reading changes the
+// word and the icon, never the record.
+function isShippedStop(r) {
+  return isStoppedByYou(r) && !!r && r.shipped === true;
+}
+
+// stateRenderKey is the state key the word and the icon print: the board's
+// reading (runStateKey) with the shipped stop reading ahead of it, because a
+// run that shipped reads Shipped wherever the Chief names its state
+// (SPEC-044 CDT-812 AC3). Grouping, band membership, verbs, and actions keep
+// reading runStateKey — the run the operator stopped keeps its stop's verbs.
+function stateRenderKey(r) {
+  if (isShippedStop(r)) return "shipped";
+  return runStateKey(r);
 }
 
 // runStateKey is the board's reading of one run: the stalled fold, the

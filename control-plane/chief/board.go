@@ -97,8 +97,8 @@ func queuePosition(slots []queue.Slot, runID string) int {
 //
 // The rules the board needs are derived here, at serve time, from the
 // replayed journal: no journal row is added, deleted, or rewritten, and the
-// event set stays closed (ADR 0001). The page folds the four served fields
-// and carries no copy of these rules.
+// event set stays closed (ADR 0001). The page folds the served fields and
+// carries no copy of these rules.
 
 // archiveAge is R4's bound (AC5): a halted run whose newest journal event is
 // older than this at serve time is archived history. The bound is the
@@ -153,12 +153,15 @@ func quietReading(st *journal.State, now time.Time) bool {
 		st.SinceProgress(now) > time.Duration(st.ProgressLimitS)*time.Second
 }
 
-// foldLiveWork derives the four served fields for every row (AC1). Rows
+// foldLiveWork derives the served fields for every row (AC1). Rows
 // group by ticket; the newest attempt of a group is the row that carries the
 // ticket (R1), a later run_completed resolves the halts it follows (R2), a
 // halt older than archiveAge archives (R4), and needs_operator is what is
 // left of the halts and the quiet runs after all three (R3, R5). The fold is
-// in place: it sets flags, it never drops a row.
+// in place: it sets flags, it never drops a row, and it rewrites no journal
+// row — the shipped flag CDT-812 AC3 serves rides the ship card and the master
+// commit the same way, so a stopped run on a ticket that shipped says shipped to
+// the page while its run_halted row stands untouched.
 func (c *Chief) foldLiveWork(runs []RunStatus, now time.Time) {
 	groups := map[string][]int{}
 	for i := range runs {
@@ -182,6 +185,14 @@ func (c *Chief) foldLiveWork(runs []RunStatus, now time.Time) {
 			}
 			rs.Archived = rs.status == journal.StatusHalted &&
 				journalOlderThan(rs.newestTS, now, archiveAge)
+			// The shipped stop (SPEC-044 CDT-812 AC3): the halt the operator
+			// chose on a ticket that carries the ship card and the master fold.
+			// The journal row stays
+			// run_halted with reason operator_halt — the fold ships a reading,
+			// it never rewrites the record — and the page words the row Shipped
+			// beside the Completed icon off this flag.
+			rs.Shipped = rs.shippedNow && rs.Halt != nil &&
+				rs.Halt.Reason == run.ReasonOperatorHalt
 			rs.NeedsOperator = liveWorkNeeds(*rs) &&
 				rs.SupersededBy == "" && rs.ResolvedBy == "" && !rs.Archived
 		}
@@ -225,8 +236,9 @@ func liveWorkResolver(runs []RunStatus, idx []int, rs *RunStatus) string {
 // operator did not choose, and the running run the watchdog reading calls
 // quiet. Every other state is history: completed, failed, and a halt the
 // operator chose all ask nothing. The halt reading is widened by
-// SPEC-045 ### CDT-809 AC2: the halt whose ticket's store item reads closed is
-// shipped work, so it joins the R2/R4 Done-side fold and asks nothing.
+// SPEC-044 ### CDT-812 AC3: the halt on a ticket that shipped — the ship card
+// and the master commit — is shipped work, so it joins the R2/R4 Done-side fold
+// and asks nothing.
 func liveWorkNeeds(rs RunStatus) bool {
 	switch rs.status {
 	case journal.StatusHalted:
@@ -237,37 +249,6 @@ func liveWorkNeeds(rs RunStatus) bool {
 	default:
 		return false
 	}
-}
-
-// closedStoreStatuses is AC2's closed set, the spec's words exactly: a status
-// line that marks COMPLETED, or the FIXED/CLOSED status in the spellings
-// skills/backlog/SKILL.md lists for it. AC2 names this shipped reading and no
-// other; the plugin's own terminal classifier
-// (skills/backlog/terminal-status.sh) is wider — it counts DONE, CLOSED, and a
-// cancelled ticket terminal for pruning — and chiefd does not borrow that
-// meaning: a ticket that was cancelled, not shipped, keeps its halt where the
-// journal put it.
-var closedStoreStatuses = []string{"COMPLETED", "FIXED/CLOSED", "FIXED-CLOSED",
-	"FIXED CLOSED"}
-
-// storeItemClosed reads one **Status** line as shipped work (SPEC-045
-// ### CDT-809 AC2): the line opens with its status word and the plugin appends
-// its closing note to the same line ("COMPLETED (v2.1.24)"), so the match
-// reads the word and what follows it. An empty line — no item, an item with no
-// status line, a store the process cannot read — answers false: the halt stays
-// where the journal puts it.
-func storeItemClosed(status string) bool {
-	line := strings.ToUpper(strings.TrimSpace(status))
-	if line == "" {
-		return false
-	}
-	for _, closed := range closedStoreStatuses {
-		if line == closed || strings.HasPrefix(line, closed+" ") ||
-			strings.HasPrefix(line, closed+"(") {
-			return true
-		}
-	}
-	return false
 }
 
 // journalOlderThan reports whether one journal timestamp falls before now by

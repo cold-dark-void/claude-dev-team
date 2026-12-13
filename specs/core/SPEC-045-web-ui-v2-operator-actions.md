@@ -819,9 +819,14 @@ endpoints the UI drives, never a Go call into the Chief.
   where the journal puts it. The live evidence this records: CDT-751 and
   CDT-753 shipped days before, yet their handshake-failure halts kept
   "Could not start" cards in Needs you.
-  Proof: a fold test — a halted run whose store item reads closed leaves
-  needs-operator while a halt whose item stays open does not, and an
-  unreadable store leaves the halt untouched.  
+  Amendment (SPEC-044 ### CDT-812 AC3, driver ruling 2026-12-12): the
+  shipped reading is no longer this store Status line. chiefd derives it
+  from the ticket's ship-choice card and the master commit that names the
+  ticket, so a ticket routed through the chiefd API with no backlog item
+  reads shipped. This AC's needs-operator outcome stands; its source moved.
+  Proof: a fold test — a halted run whose ticket carries the ship card and
+  the master commit leaves needs-operator while a halt whose ticket
+  carries one signal only leaves the halt untouched.
   Verify: bash control-plane/test.sh
 - **AC3.** A gate decision recommends Answer. A run parked on a
   `workflow_halt` at a gate offers Answer as its recommended action: a note

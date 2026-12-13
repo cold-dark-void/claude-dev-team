@@ -258,8 +258,8 @@ func plantTicketH1(t *testing.T, slug, frontmatter, h1 string) string {
 
 // plantTicketItem writes one backlog item with the H1 and the **Status** line it
 // carries — the shape the store holds when a ticket's title differs from its
-// slug (SPEC-045 ### CDT-789 AC1) and the tracker-state mirror the fold reads
-// (SPEC-045 ### CDT-806 AC3, ### CDT-809 AC2).
+// slug (SPEC-045 ### CDT-789 AC1) and the tracker-state mirror the plugin's own
+// verbs write (SPEC-045 ### CDT-806 AC3).
 func plantTicketItem(t *testing.T, slug, frontmatter, h1, status string) string {
 	t.Helper()
 	dir := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "backlog")

@@ -271,13 +271,15 @@ func TestTheStagedFoldMirrorsTheGoLiveWorkConstants(t *testing.T) {
 			"lane shows an inbox chiefd keeps clear (CDT-788 AC4)")
 	}
 
-	// The four served keys: chief.go names them, board.go computes them, and the
+	// The served keys: chief.go names them, board.go computes them, and the
 	// staged lane serves the same names — the page reads these and no others.
+	// `shipped` joins the CDT-788 set with CDT-812 AC3.
 	for _, field := range []struct{ key, name string }{
 		{"superseded_by", "SupersededBy"},
 		{"resolved_by", "ResolvedBy"},
 		{"archived", "Archived"},
 		{"needs_operator", "NeedsOperator"},
+		{"shipped", "Shipped"},
 	} {
 		if !strings.Contains(lane["chief/chief.go"], `json:"`+field.key) {
 			t.Errorf("chief/chief.go serves no %q field: AC1's served set moved", field.key)
@@ -302,6 +304,80 @@ func TestTheStagedFoldMirrorsTheGoLiveWorkConstants(t *testing.T) {
 		t.Error("the staged fold pages the operator without the R1/R2/R4 subtraction: the " +
 			"render lane counts a chiefd board never shows (CDT-788 AC1, AC6)")
 	}
+}
+
+// TestTheStagedShippedReadingMirrorsTheGoShipReading pins the CDT-812 AC3 half
+// of the copy pair: chief/ship.go derives shipped from the ticket's ship-choice
+// card and the master commit that names the ticket, over the halt the operator
+// chose, and fixture-view.js restates that reading on the recorded rows. The
+// staged window carries no ledger file and no repository, so it reads the set
+// the window recorded (fixture.json provenance.shipped_tickets). The card
+// vocabulary, the master reading, and the operator-halt guard are one rule on
+// both lanes, so the conformance checker and the page cannot drift apart.
+func TestTheStagedShippedReadingMirrorsTheGoShipReading(t *testing.T) {
+	js := webSourceFile(t, "conformance/fixture-view.js")
+	read := chiefGoSource(t, "ship.go")
+	board := chiefGoSource(t, "board.go")
+
+	// The card vocabulary is skills/autopilot/append-card.sh's own, and the
+	// staged lane mirrors a ship the authority cannot read.
+	for _, want := range []string{
+		`"ship-choice"`, `"proceed"`, `"merge"`, `".claude/autopilot"`,
+	} {
+		if !strings.Contains(read, want) {
+			t.Errorf("chief/ship.go carries no %s: the staged mirror names a ship "+
+				"vocabulary the authority does not (CDT-812 AC1a, AC3)", want)
+		}
+	}
+	// The master reading is the bounded word-boundary log over the default
+	// branch — the shape the staged lane mirrors as a recorded set.
+	for _, want := range []string{
+		`masterBranch = "master"`, `masterLogDepth`,
+		"regexp.QuoteMeta(ticket)", `--format=%H%x09%s`,
+	} {
+		if !strings.Contains(read, want) {
+			t.Errorf("chief/ship.go's master reading carries no %s: the staged set "+
+				"mirrors a commit read the authority does not make (CDT-812 AC1b, AC3)", want)
+		}
+	}
+	// The staged lane reads the recorded set and the operator's own halt, and
+	// serves the flag the page's word rides.
+	for _, want := range []string{
+		"const SHIPPED_TICKETS = new Set(",
+		"(fx.provenance && fx.provenance.shipped_tickets) || []",
+		"SHIPPED_TICKETS.has(d.ticket || d.run_id)",
+		`d.halt.reason === "operator_halt"`,
+		"if (d.shipped) r.shipped = true;",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("fixture-view.js carries no %s: the staged lane serves a board "+
+				"the checker no longer reads the same way (CDT-812 AC3)", want)
+		}
+	}
+	// The shipped flag stays scoped to the operator's own halt on the authority
+	// lane, and the backlog store is out of the reading on both files.
+	if !strings.Contains(board, "rs.Halt.Reason == run.ReasonOperatorHalt") {
+		t.Error("chief/board.go no longer scopes the shipped flag to the operator's " +
+			"own halt: the staged literal mirrors a moved rule (CDT-812 AC3)")
+	}
+	for _, banned := range []string{"storeItemClosed", "closedStoreStatuses", "storeStatus"} {
+		if strings.Contains(read, banned) || strings.Contains(board, banned) {
+			t.Errorf("chief reads %s in the shipped path: the reading is the ship card "+
+				"and the master commit, so a chiefd-routed ticket with no backlog item "+
+				"reads stopped (CDT-812 AC3)", banned)
+		}
+	}
+}
+
+// chiefGoSource reads one chief package source file — the authority the staged
+// lane mirrors.
+func chiefGoSource(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "chief", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }
 
 // jsKindBranch returns the body of one `ev.kind === "<kind>"` branch of the
@@ -16836,6 +16912,35 @@ func phaseRungs(t *testing.T, js string) map[string]int {
 	return out
 }
 
+// ---------------------------------------------------------------------------
+// SPEC-044 CDT-812 AC3 — the Stop after a ship renders shipped
+// ---------------------------------------------------------------------------
+
+// jsIconKeys lifts app.js's stateIconKey mapping: the state keys that wear each
+// icon, in the table's own order. The lane ships no JS runtime, so the icon
+// rule is read off the shipped reader (the same rule readInbox applies to rows).
+func jsIconKeys(t *testing.T, js string) map[string]string {
+	t.Helper()
+	body := regexp.MustCompile(`(?s)function stateIconKey\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if body == nil {
+		t.Fatal("app.js ships no stateIconKey reader")
+	}
+	out := map[string]string{}
+	for _, m := range regexp.MustCompile(
+		`if \(k === "([^"]+)"(?:\s*\|\|\s*k === "([^"]+)")?\)\s*return "([^"]+)";`).
+		FindAllStringSubmatch(body[1], -1) {
+		out[m[1]] = m[3]
+		if m[2] != "" {
+			out[m[2]] = m[3]
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("stateIconKey maps no state key to an icon")
+	}
+	return out
+}
+
 // stageTrailReading is the today screen's stage bar for one served row, as
 // summaryWorkingCard paints it through stageIndex: each of the bar's segments
 // marked "on" (the run passed it), "cur" (the phase the run occupies), or ""
@@ -17367,5 +17472,183 @@ func TestAShortReasonCutsAtTheLastWholeWord(t *testing.T) {
 			Rationale: long, Budget: 0, Remaining: 0}}})
 	if !strings.Contains(why, long) {
 		t.Errorf("the Why block is %q: the gate's whole rationale left the pane (AC4)", why)
+	}
+}
+
+// jsReaderBody lifts one shipped function body out of app.js.
+func jsReaderBody(t *testing.T, js, name string) string {
+	t.Helper()
+	body := regexp.MustCompile(`(?s)function ` + name + `\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if body == nil {
+		t.Fatalf("app.js ships no %s reader", name)
+	}
+	return body[1]
+}
+
+// AC3 + AC4: the operator's Stop on a run whose ticket already shipped words
+// Shipped and wears the Completed icon, and the stopped run whose ticket is not
+// shipped keeps the red Stopped word and icon. The reading is chiefd's
+// (chief/ship.go reads the ship card and the master commit, and chief/board.go
+// foldLiveWork serves it as `shipped`); the page carries no copy of that rule
+// and no rule of its own.
+func TestTheShippedStopWordsItselfShipped(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	// The fold is the served flag over the operator's own halt, and it is the
+	// word and icon's only new reader: runStateKey is untouched, so the bands,
+	// the groups, and the verbs keep reading the stop.
+	shipped := jsReaderBody(t, js, "isShippedStop")
+	for _, want := range []string{"isStoppedByYou(r)", "r.shipped === true"} {
+		if !strings.Contains(shipped, want) {
+			t.Errorf("isShippedStop carries no %s: the shipped stop is not the "+
+				"served reading over the operator's halt (AC3)", want)
+		}
+	}
+	render := jsReaderBody(t, js, "stateRenderKey")
+	for _, want := range []string{"isShippedStop(r)", `return "shipped"`, "return runStateKey(r)"} {
+		if !strings.Contains(render, want) {
+			t.Errorf("stateRenderKey carries no %s: the word/icon fold is not the "+
+				"board reading plus the shipped stop (AC3)", want)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function runStateKey\(r\) \{.*isStoppedByYou\(r\).*"stopped"`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function stateForm\(r, form\) \{.*const key = stateRenderKey\(r\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function stateIconKey\(r\) \{.*const k = stateRenderKey\(r\)`))
+
+	// The words: every screen that names the state says Shipped. The pill and
+	// the bar wear the same lowercase form the shipped completed row wears.
+	for _, tc := range []struct{ form, want string }{
+		{"triage", "Shipped"}, {"header", "Shipped"}, {"console", "Shipped"},
+		{"kanban", "Shipped"}, {"chat", "Shipped"},
+		{"pill", "shipped"}, {"bar", "shipped"},
+	} {
+		if got := jsFormWords(t, js, tc.form)["shipped"]; got != tc.want {
+			t.Errorf("STATE_FORMS.shipped %s form = %q, want %q (AC3)",
+				tc.form, got, tc.want)
+		}
+	}
+	// The Completed icon is the done mark, and the stopped mark stays red for
+	// the stop that shipped nothing (the CDT-763-C4 state-word pin moves only
+	// for this shipped case).
+	icons := jsIconKeys(t, js)
+	if got := icons["shipped"]; got != "done" {
+		t.Errorf("stateIconKey wears %q for the shipped stop, want the done mark (AC3)", got)
+	}
+	if got := icons["stopped"]; got != "stopped" {
+		t.Errorf("stateIconKey wears %q for a stopped run, want the stopped mark", got)
+	}
+	for _, tc := range []struct{ form, want string }{
+		{"triage", "Stopped"}, {"header", "Stopped"}, {"kanban", "Stopped"},
+		{"chat", "Stopped"}, {"pill", "stopped"}, {"bar", "stopped"},
+	} {
+		if got := jsFormWords(t, js, tc.form)["stopped"]; got != tc.want {
+			t.Errorf("STATE_FORMS.stopped %s form = %q, want %q — an unshipped stop "+
+				"keeps its red Stopped (AC3)", tc.form, got, tc.want)
+		}
+	}
+
+	// The rows, read the way the page reads them: the halt the journal names,
+	// the flag chiefd serves, and the two tables above.
+	rows := []chief.RunDetail{
+		{RunStatus: chief.RunStatus{RunID: "cdt-810-r2", State: "halted:operator_halt",
+			Ticket: "CDT-810", Shipped: true,
+			Halt: &chief.HaltReport{Reason: "operator_halt"}}},
+		{RunStatus: chief.RunStatus{RunID: "cdt-811", State: "halted:operator_halt",
+			Ticket: "CDT-811",
+			Halt:   &chief.HaltReport{Reason: "operator_halt"}}},
+	}
+	for _, tc := range []struct{ id, word, icon string }{
+		{"cdt-810-r2", "Shipped", "done"},
+		{"cdt-811", "Stopped", "stopped"},
+	} {
+		var row chief.RunDetail
+		for _, r := range rows {
+			if r.RunID == tc.id {
+				row = r
+			}
+		}
+		key := "stopped"
+		if row.Shipped && row.Halt != nil &&
+			row.Halt.Reason == jsStringConst(t, js, `const OPERATOR_HALT = "([^"]+)"`) {
+			key = "shipped"
+		}
+		if got := jsFormWords(t, js, "triage")[key]; got != tc.word {
+			t.Errorf("%s words itself %q, want %q (AC3)", tc.id, got, tc.word)
+		}
+		if got := jsIconKeys(t, js)[key]; got != tc.icon {
+			t.Errorf("%s wears the %q mark, want %q (AC3)", tc.id, got, tc.icon)
+		}
+	}
+}
+
+// AC3 (the SPEC-048 half): the staged lane restates the shipped reading on the
+// recorded rows, and the recorded window records no shipped ticket — so every
+// staged row renders exactly as its artboard draws it, including the operator
+// halt the window records. The reading is chief/ship.go's: the ship card and the
+// master commit, recorded by the window as provenance.shipped_tickets because a
+// staged window carries no ledger file and no repository. The checker and the
+// page read one rule.
+func TestTheStagedLaneCarriesTheShippedReading(t *testing.T) {
+	js := webSourceFile(t, "conformance/fixture-view.js")
+	fx, err := os.ReadFile(filepath.Join("web", "conformance", "fixture.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Events []struct {
+			RunID   string `json:"run_id"`
+			Kind    string `json:"kind"`
+			Payload struct {
+				Reason string `json:"reason"`
+				Ticket string `json:"ticket"`
+			} `json:"payload"`
+		} `json:"events"`
+		Provenance struct {
+			ShippedTickets *[]string `json:"shipped_tickets"`
+		} `json:"provenance"`
+	}
+	if err := json.Unmarshal(fx, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.Provenance.ShippedTickets == nil {
+		t.Fatal("fixture.json records no shipped reading: the staged lane folds " +
+			"a shipped reading chiefd computes from data the window never recorded (AC3)")
+	}
+	shipped := map[string]bool{}
+	for _, ticket := range *fixture.Provenance.ShippedTickets {
+		shipped[ticket] = true
+	}
+	byRun := map[string]string{}
+	for _, ev := range fixture.Events {
+		if ev.Kind == "run_claimed" {
+			byRun[ev.RunID] = ev.Payload.Ticket
+		}
+	}
+	for _, ev := range fixture.Events {
+		if ev.Kind != "run_halted" || ev.Payload.Reason != "operator_halt" {
+			continue
+		}
+		ticket := byRun[ev.RunID]
+		if shipped[ticket] {
+			t.Errorf("the staged window records %s (ticket %s) as shipped: the "+
+				"conformance page would render %s Shipped and no lane measures it (AC3)",
+				ev.RunID, ticket, ev.RunID)
+		}
+	}
+	// The staged fold's own shape: the reading is the operator halt on a ticket
+	// the window recorded as shipped, and it is served as `shipped`.
+	for _, want := range []string{
+		`d.halt.reason === "operator_halt"`,
+		"SHIPPED_TICKETS.has(d.ticket || d.run_id)",
+		"if (d.shipped) r.shipped = true;",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("fixture-view.js carries no %s: the staged lane serves a board "+
+				"the checker no longer reads the same way (AC3)", want)
+		}
 	}
 }

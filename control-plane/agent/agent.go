@@ -1077,6 +1077,36 @@ func (a *Agent) capturedTail(runID string) []string {
 	return src.CapturedSessionTail()
 }
 
+// TurnEndSource is the capture contract for the session's ended turn
+// (SPEC-044 CDT-812 AC1c): true once the stream named the host's turn-end
+// frame. The capture decodes the host's frames — the agent asks for the reading
+// and never parses host output itself, the same seam the session id, the
+// progress time, the handshake refusal, and the banner tail ride. A host whose
+// spec names no turn-end frame reports none, so the shipped close leg stays
+// silent for it — the CDT-671 capture-less fail-closed shape.
+type TurnEndSource interface {
+	TurnEnded() bool
+}
+
+// capturedTurnEnd is the runner shape that carries the ended-turn reading: the
+// native runner over a TurnEndSource stdout sink. The container runner and a
+// capture-less start carry none and report no ended turn.
+type capturedTurnEnd interface {
+	CapturedTurnEnded() bool
+}
+
+// capturedTurnEnd reports the ended-turn reading one run's runner capture
+// holds, false when that runner carries no output capture. Like the banner
+// scan, this is the run's own capture alone — never a newest-session read and
+// never a transcript file (SPEC-044 CDT-805 AC3's rule, applied to the turn).
+func (a *Agent) capturedTurnEnd(runID string) bool {
+	src, ok := a.runRunner(runID).(capturedTurnEnd)
+	if !ok {
+		return false
+	}
+	return src.CapturedTurnEnded()
+}
+
 // journalProgress journals the capture's last output time when it has advanced
 // past the time this supervision last recorded, and answers the time now on the
 // journal. The row is the progress reading and nothing else: it is
@@ -1293,11 +1323,101 @@ func completionBanner(tail []string, ticket string) (string, bool) {
 	return "", false
 }
 
-// workflowEnd reads the two signals that end a Chief-routed workflow
+// masterBranch is the branch the shipped close leg reads: the default branch
+// the plugin's release fold lands on (SPEC-044 CDT-812 AC1b).
+const masterBranch = "master"
+
+// masterLogDepth bounds the master log the shipped close leg reads — the
+// recent fold history a shipped ticket's commit rides in. The bound keeps the
+// poll tick's reading cheap on a long-lived repository.
+const masterLogDepth = 500
+
+// masterCommitTimeout bounds one master log read: a git read that hangs is a
+// missing reading, never a hung supervision tick.
+const masterCommitTimeout = 3 * time.Second
+
+// masterCommitForTicket answers the newest commit on master whose subject names
+// the ticket, and its sha (SPEC-044 CDT-812 AC1b). The id is untrusted text, so
+// it passes the ticketRE guard first and is matched on a word boundary — the
+// CDT-805 ticket-comparison lesson: CDT-717 must not match CDT-7171.
+//
+// The read is `git -C $MROOT log` over the default branch, bounded to
+// masterLogDepth commits, newest first, so the first match is the newest fold
+// that names the ticket. Every failure is no commit: no repository, no master,
+// an empty master, a git refusal, a timeout, an unsafe ticket. The leg that
+// reads no commit completes nothing, so a failed read is the fail-closed shape.
+func masterCommitForTicket(ticket string) (string, bool) {
+	if ticket == "" || !ticketRE.MatchString(ticket) {
+		return "", false
+	}
+	mroot, err := journal.MROOT()
+	if err != nil {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), masterCommitTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "-C", mroot, "log",
+		"--format=%H%x09%s", "-n", strconv.Itoa(masterLogDepth), masterBranch).Output()
+	if err != nil {
+		return "", false
+	}
+	named := regexp.MustCompile(`\b` + regexp.QuoteMeta(ticket) + `\b`)
+	for _, line := range strings.Split(string(out), "\n") {
+		sha, subject, ok := strings.Cut(line, "\t")
+		if !ok || strings.TrimSpace(sha) == "" {
+			continue
+		}
+		if named.MatchString(subject) {
+			return strings.TrimSpace(sha), true
+		}
+	}
+	return "", false
+}
+
+// shippedEvidence is the run_completed result.matched text of the shipped close
+// leg: the card it matched, named by its ticket, gate, verdict, and stamp
+// (SPEC-044 CDT-812 AC1). The keys of the row are stable, so the board reads
+// the signal, the card, and the commit from it.
+func shippedEvidence(ticket string, card shipCard) string {
+	return fmt.Sprintf("the terminal autopilot card of ticket %s is a ship "+
+		"(terminal autopilot card) gate=%s decision=%s ts=%s",
+		ticket, card.gate, card.decision, card.ts)
+}
+
+// completeRun closes a running run on a signal the plugin wrote: the slot goes
+// back, the run_completed row lands, and only then the host process and the run
+// files go (CDT-690 AC1's close order). The row lands before the process is
+// touched, so a completion the machine refuses touches nothing: the answer is
+// false and the next tick's guard reads the state the refusal left.
+//
+// The slot goes back before the completion because m.Complete releases the
+// lease in the same transaction, and a Release after it would fail the fencing
+// check (SPEC-044 CDT-721-C4).
+func (a *Agent) completeRun(ctx context.Context, m *run.Machine, token int64,
+	runID string, proc Process, ad *admission, result map[string]any) bool {
+	a.freeSlot(ctx, ad)
+	if err := m.Complete(ctx, a.owner(), token, result, nil); err != nil {
+		// The refusal says the state moved under this supervisor — the stop
+		// verb closed the run, a halt landed, the lease moved. Nothing is
+		// touched: the next tick's guard reads the state and writes nothing,
+		// and an end signal the capture still holds is retried.
+		return false
+	}
+	// The record stands; now the host process goes, which is the other half of
+	// AC1. The child's exit lands in runnerExit, and its guard leaves a
+	// completed run alone — this path returns first.
+	a.stopQuiet(runID, proc, DefaultGrace)
+	removeRunFiles(runID)
+	return true
+}
+
+// workflowEnd reads the signals that end a Chief-routed workflow
 // (CDT-690 AC1/AC2/AC3) on the supervision poll tick, beside the progress
 // reading: the plugin's success banner in this run's own captured session tail
 // (SPEC-044 CDT-805 AC3 — the tail of the run's own runner, never a field a
-// later start re-points), and the terminal decision-card of the run's ticket.
+// later start re-points), the terminal decision-card of the run's ticket, and
+// the machine-readable ship the CDT-812 leg reads (the ship card, the ticket's
+// commit on master, and the session's ended turn).
 // It answers done=true when the supervision ends, with the error the
 // supervision returns. The card halt is
 // the exception since SPEC-044 CDT-731: it parks the run and the supervision
@@ -1320,8 +1440,8 @@ func completionBanner(tail []string, ticket string) (string, bool) {
 //
 // A steerable host does not exit after its turn — Grok idles in ACP stdio mode
 // and omp in RPC mode — so runnerExit never fires for a run that finished.
-// Neither leg is a timeout: each needs a signal the plugin writes, and each
-// journals its row before it touches the process.
+// No leg is a timeout: each needs a signal the plugin or the host writes, and
+// each journals its row before it touches the process (completeRun).
 //
 // The guard is runnerExit's guard set. The run must stand running: a stop in
 // flight is the stop verb's close, a terminal run is closed, and a named halt
@@ -1386,26 +1506,37 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		return false, nil
 	}
 	line, ok := completionBanner(a.capturedTail(runID), st.Ticket)
+	if ok {
+		result := map[string]any{"exit_code": 0, "signal": "banner", "matched": line}
+		if !a.completeRun(ctx, m, token, runID, proc, ad, result) {
+			return false, nil
+		}
+		return true, nil
+	}
+	// The shipped leg (SPEC-044 CDT-812 AC1): the ticket's terminal card is a
+	// ship, a commit naming the ticket sits on master, and the session's turn
+	// has ended. All three stand on this tick — a missing card, a halt terminal
+	// card, a master without the commit, and a turn that never ends complete
+	// nothing, and no timer joins the set (the CDT-690 AC2 no-timeout rule).
+	// The banner leg above is unchanged and stays first in reading order after
+	// the halt leg, so a session that shipped and printed its banner journals
+	// the banner's signal.
+	card, ok := terminalShipCard(st.Ticket, st.AttemptTS)
 	if !ok {
 		return false, nil
 	}
-	result := map[string]any{"exit_code": 0, "signal": "banner", "matched": line}
-	// The slot goes back before the completion: m.Complete releases the
-	// lease in the same transaction, and a Release after it would fail the
-	// fencing check (SPEC-044 CDT-721-C4).
-	a.freeSlot(ctx, ad)
-	if err := m.Complete(ctx, a.owner(), token, result, nil); err != nil {
-		// The refusal says the state moved under this supervisor — the stop
-		// verb closed the run, a halt landed, the lease moved. Nothing is
-		// touched: the next tick's guard reads the state and writes nothing,
-		// and a banner the capture still holds is retried.
+	if !a.capturedTurnEnd(runID) {
 		return false, nil
 	}
-	// The record stands; now the host process goes, which is the other half of
-	// AC1. The child's exit lands in runnerExit, and its guard leaves a
-	// completed run alone — this path returns first.
-	a.stopQuiet(runID, proc, DefaultGrace)
-	removeRunFiles(runID)
+	sha, ok := masterCommitForTicket(st.Ticket)
+	if !ok {
+		return false, nil
+	}
+	result := map[string]any{"exit_code": 0, "signal": "shipped",
+		"matched": shippedEvidence(st.Ticket, card), "commit": sha}
+	if !a.completeRun(ctx, m, token, runID, proc, ad, result) {
+		return false, nil
+	}
 	return true, nil
 }
 
@@ -1557,34 +1688,45 @@ type autopilotCard struct {
 // outcome, written by the plugin's writer as decision "halt".
 const cardDecisionHalt = "halt"
 
-// terminalHaltCard reports whether the newest card of the run's ticket ledger
-// set is a halt at a named blocking condition that the run's current attempt
-// wrote, and carries the condition as BC<n> beside the gate and rationale the
-// card asked its question at (CDT-690 AC3, run-scoped by SPEC-044 CDT-719,
-// widened to the nested child ledgers by SPEC-044 CDT-731).
+// cardGateShipChoice is the ship gate the ship-choice cards ask at, and
+// cardDecisionProceed and cardDecisionMerge are its two ship verdicts — the
+// vocabulary skills/autopilot/append-card.sh writes for a ship ruling. A
+// ship-choice card with any other decision is no ship (SPEC-044 CDT-812 AC1a).
+const (
+	cardGateShipChoice  = "ship-choice"
+	cardDecisionProceed = "proceed"
+	cardDecisionMerge   = "merge"
+)
+
+// terminalCard answers the terminal decision-card of the run's ticket ledger
+// set: the newest card at or after the boundary, over the whole set
+// (CDT-690 AC3, run-scoped by SPEC-044 CDT-719, widened to the nested child
+// ledgers by SPEC-044 CDT-731). The close legs read this one card and each
+// asks its own question of it — the halt leg its blocking condition
+// (terminalHaltCard), the shipped leg its ship verdict (terminalShipCard).
 //
 // The set is the ticket's own ledger plus every <ticket>-*.jsonl child ledger
 // (cardLedgerPaths) — the epic walker's children write their own cards beside
 // the ticket's ledger, and CDT-716-r3 carried three BC6 cards its own-file
 // read never saw. The cards of the set merge into one verdict: the newest card
-// at or after the boundary is the terminal card, a halt at a named BC halts,
-// and a later non-halt card in any file of the set supersedes it.
+// at or after the boundary is the terminal card, and a later card in any file
+// of the set supersedes the earlier one.
 //
 // The ledgers are the plugin's record: no file, no verdict. A run whose ticket
 // is empty, unreadable, malformed as a whole, or outside the safe ticket shape
-// halts on nothing, and a corrupt line is skipped rather than fatal
+// reads nothing, and a corrupt line is skipped rather than fatal
 // (control-plane/chief/halts.go's torn-last-line rule) — a corrupt line never
 // becomes a card of the set. That same rule is what makes a superseded halt
-// harmless: an appeal, a reroute, or any later card is the terminal card, so
-// the run keeps running.
+// harmless: an appeal, a reroute, a ship card, or any later card is the
+// terminal card, so the run keeps running.
 //
 // boundary is the run's attempt boundary (journal.State.AttemptTS, the
 // run_started row's ts). A card stamped before it is an earlier attempt's
-// verdict and halts nothing (AC1), so a retry after a blocking-condition halt
-// is not halted by the card that halted the attempt it retries. A card stamped
-// at or after it is this attempt's and halts (AC2). Every guard holds per card
-// and no card is matched on its run_id: the CDT-716-C3 card the walker's own
-// run_id wrote would still have been missed by a run_id match — the writer
+// verdict and moves nothing (CDT-719 AC1), so a retry after a blocking-
+// condition halt is not halted by the card that halted the attempt it retries.
+// A card stamped at or after it is this attempt's (AC2). Every guard holds per
+// card and no card is matched on its run_id: the CDT-716-C3 card the walker's
+// own run_id wrote would still have been missed by a run_id match — the writer
 // names the file the ticket's id picks.
 //
 // consumed is the halt leg's memory of the card its park already consumed
@@ -1592,16 +1734,15 @@ const cardDecisionHalt = "halt"
 // names: a consumed card is that attempt's verdict, so it is skipped beside the
 // prior-attempt cards. It is nil for a read that parks nothing — the parked
 // run's clear leg (the CDT-751 AC4 read of a halt still standing) keeps its
-// card. The returned ledgerCard is the terminal card's position, which is what
-// a park hands back to the memory.
-func terminalHaltCard(ticket, boundary string,
-	consumed *parkConsumed) (terminalHalt, ledgerCard, bool) {
+// card.
+func terminalCard(ticket, boundary string,
+	consumed *parkConsumed) (*autopilotCard, ledgerCard, bool) {
 	if ticket == "" || !ticketRE.MatchString(ticket) {
-		return terminalHalt{}, ledgerCard{}, false
+		return nil, ledgerCard{}, false
 	}
 	paths, err := cardLedgerPaths(ticket)
 	if err != nil {
-		return terminalHalt{}, ledgerCard{}, false
+		return nil, ledgerCard{}, false
 	}
 	var terminal *autopilotCard
 	var at ledgerCard
@@ -1627,14 +1768,52 @@ func terminalHaltCard(ticket, boundary string,
 			}
 		}
 	}
-	if terminal == nil || terminal.Decision != cardDecisionHalt {
+	return terminal, at, terminal != nil
+}
+
+// terminalHaltCard reports whether the run's terminal card is a halt at a
+// named blocking condition, and carries the condition as BC<n> beside the gate
+// and rationale the card asked its question at (CDT-690 AC3). A terminal card
+// that names no readable blocking condition halts nothing — the CDT-690 guard
+// that keeps a malformed card from ending a run.
+func terminalHaltCard(ticket, boundary string,
+	consumed *parkConsumed) (terminalHalt, ledgerCard, bool) {
+	card, at, ok := terminalCard(ticket, boundary, consumed)
+	if !ok || card.Decision != cardDecisionHalt {
 		return terminalHalt{}, ledgerCard{}, false
 	}
-	bc, ok := blockingConditionLabel(terminal.BlockingCondition)
+	bc, ok := blockingConditionLabel(card.BlockingCondition)
 	if !ok {
 		return terminalHalt{}, ledgerCard{}, false
 	}
-	return terminalHalt{bc: bc, gate: terminal.Gate, rationale: terminal.Rationale}, at, true
+	return terminalHalt{bc: bc, gate: card.Gate, rationale: card.Rationale}, at, true
+}
+
+// shipCard is the terminal card read as a ship: the gate it was answered at,
+// the ship verdict, and the writer's stamp — the evidence the shipped close leg
+// journals beside the matched commit (SPEC-044 CDT-812 AC1a).
+type shipCard struct {
+	gate     string
+	decision string
+	ts       string
+}
+
+// terminalShipCard reports whether the run's terminal card is a ship: the
+// card of the ticket's ledger set that the current attempt wrote last
+// (terminalCard) at gate "ship-choice" with decision "proceed" or "merge",
+// the vocabulary skills/autopilot/append-card.sh writes for a ship ruling
+// (SPEC-044 CDT-812 AC1a). A ledger whose terminal card is a halt answers no
+// ship, so the CDT-690 AC3 halt keeps its win; a ship card the operator's BC7
+// ruling appended after a halt is exactly the ship this reading answers.
+func terminalShipCard(ticket, boundary string) (shipCard, bool) {
+	card, _, ok := terminalCard(ticket, boundary, nil)
+	if !ok || card.Gate != cardGateShipChoice {
+		return shipCard{}, false
+	}
+	if card.Decision != cardDecisionProceed && card.Decision != cardDecisionMerge {
+		return shipCard{}, false
+	}
+	return shipCard{gate: card.Gate, decision: card.Decision, ts: card.TS}, true
 }
 
 // ledgerCard is one card's position in the decision-card ledger set: the ledger

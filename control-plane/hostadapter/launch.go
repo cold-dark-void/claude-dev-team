@@ -70,6 +70,13 @@ type spec struct {
 	// lines (CDT-690 AC2). nil means the host's stream carries no framing to
 	// decode: its lines are the session's text.
 	SessionTextFromLine func(line string) string
+
+	// TurnEndFromLine extracts the ended turn out of one output line
+	// (SPEC-044 CDT-812 AC1c): true for the frame the host streams when the
+	// session's turn ends. nil means the host names no turn-end frame, and
+	// the capture reports none — the shipped close leg stays silent for that
+	// host, the CDT-671 capture-less fail-closed shape.
+	TurnEndFromLine func(line string) bool
 }
 
 // The ACP request ids of the client handshake, pinned to the recorded probe
@@ -486,6 +493,40 @@ func acpMessageText(line string) string {
 	return contentText(frame.Params.Update.Content)
 }
 
+// acpTurnEndChannel is the ACP extension channel the Grok host streams its
+// session lifecycle on, and acpTurnEndUpdate names the ended turn on it
+// (SPEC-044 CDT-812 AC1c, verified live in the recorded streams of the
+// CDT-717-r2, CDT-741, and CDT-810 runs: one turn_completed frame per turn the
+// session ended, carrying its stop_reason, usage, and elapsed time).
+const (
+	acpTurnEndChannel = "_x.ai/session/update"
+	acpTurnEndUpdate  = "turn_completed"
+)
+
+// acpTurnEndFrame is Grok's turn-end source: the turn_completed notification
+// of the ACP extension channel. Every other frame — an agent-message chunk, a
+// tool update, a hook_execution frame on the same channel, a response — names
+// no ended turn.
+func acpTurnEndFrame(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return false
+	}
+	var frame struct {
+		Method string `json:"method"`
+		Params struct {
+			Update struct {
+				SessionUpdate string `json:"sessionUpdate"`
+			} `json:"update"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return false
+	}
+	return frame.Method == acpTurnEndChannel &&
+		frame.Params.Update.SessionUpdate == acpTurnEndUpdate
+}
+
 // ompTextDelta is omp's session-text source: the delta of one streamed
 // text_delta event (matrix (b) P-OMP-C-B: `--mode json` streamed
 // {"type":"message_update","assistantMessageEvent":{"type":"text_delta",
@@ -633,6 +674,9 @@ var specs = map[Host]spec{
 		// The agent_message_chunk stream is the session's printed text, the
 		// surface the plugin's banner is written on (CDT-690 AC2).
 		SessionTextFromLine: acpMessageText,
+		// The extension channel's turn_completed frame is the session's ended
+		// turn, the signal the shipped close leg reads (CDT-812 AC1c).
+		TurnEndFromLine: acpTurnEndFrame,
 	},
 
 	// omp — RPC mode is the steerable route (P-OMP-C-C: the

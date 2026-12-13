@@ -52,6 +52,10 @@ type Capture struct {
 	// chunks that spell it have arrived — this is where they are joined.
 	pending []byte
 	lines   []string
+	// turnEnd is the session's ended turn (SPEC-044 CDT-812 AC1c): true once
+	// the stream named the host's turn-end frame. A host whose spec names no
+	// turn-end source never sets it — the reading reports none, never a guess.
+	turnEnd bool
 }
 
 // The tail the capture retains (CDT-690 AC2): the completed session-text lines
@@ -154,6 +158,9 @@ func (c *Capture) readFrame(line string) {
 				c.handshakeErr = acpSessionFrameError(line, c.sessionFrame.id)
 			}
 		}
+		if sp.TurnEndFromLine != nil && sp.TurnEndFromLine(line) {
+			c.turnEnd = true
+		}
 		if sp.SessionTextFromLine != nil {
 			c.appendText(sp.SessionTextFromLine(line))
 			return
@@ -246,6 +253,18 @@ func (c *Capture) SessionID() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.id
+}
+
+// TurnEnded reports whether the stream named the host's turn-end frame
+// (SPEC-044 CDT-812 AC1c): the session's turn has ended once. A host whose
+// spec names no turn-end source, and a stream that never carried the frame,
+// answer false — the reading reports no ended turn, never a guess. It
+// satisfies the agent package's TurnEndSource seam, the same per-run capture
+// the session id, the progress time, and the banner tail ride.
+func (c *Capture) TurnEnded() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.turnEnd
 }
 
 // HandshakeError reports why the host refused to open the session: the

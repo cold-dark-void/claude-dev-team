@@ -696,33 +696,39 @@ func TestAnUntitledAttemptBackfillsFromTheNewestTitledAttempt(t *testing.T) {
 
 // plantTicketStatus writes one backlog item whose **Status** line carries the
 // words it names, in the shape skills/backlog/close.sh leaves behind (SPEC-045
-// ### CDT-809 AC2). It returns the slug, which is the item's id.
+// ### CDT-806 AC3). It returns the slug, which is the item's id. The shipped
+// reading reads no store item (SPEC-044 ### CDT-812 AC3), so this helper proves
+// the store stays inert.
 func plantTicketStatus(t *testing.T, slug, status string) string {
 	t.Helper()
 	return plantTicketItem(t, slug, "", slug, status)
 }
 
 // AC2 (SPEC-045 ### CDT-809): a shipped ticket leaves Needs you. The halt whose
-// ticket's store item reads closed joins the R2/R4 Done-side fold — the state
-// row, the halt, and the journal are untouched, and needs_operator is false. An
-// open item, no item, and an unreadable item all leave the halt where the
+// ticket carries the ship card and the master fold joins the R2/R4 Done-side
+// fold — the state row, the halt, and the journal are untouched, and
+// needs_operator is false. A ticket with no ship card, a ticket with no master
+// commit, and a ledger the read cannot open all leave the halt where the
 // journal puts it.
 func TestAShippedTicketLeavesNeedsYou(t *testing.T) {
 	eng := newEngine(t)
 	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	masterRepoWithFolds(t, foldSubject("ship-run"), foldSubject("fixed-run"),
+		foldSubject("half-run"))
 
 	seedLiveWorkRun(t, eng, "ship-run", "ship-run", "halted", run.ReasonWorkflowHalt, nil)
-	plantTicketStatus(t, "ship-run", "COMPLETED (CDT-809) — shipped in v2.9.21")
+	plantShipCard(t, "ship-run", "ship-choice", "merge")
 	seedLiveWorkRun(t, eng, "fixed-run", "fixed-run", "halted", run.ReasonStalled, nil)
-	plantTicketStatus(t, "fixed-run", "FIXED/CLOSED (CDT-753-C5) — baseline posted")
+	plantShipCard(t, "fixed-run", "ship-choice", "proceed")
 	seedLiveWorkRun(t, eng, "open-run", "open-run", "halted", run.ReasonStalled, nil)
-	plantTicketStatus(t, "open-run", "IN_PROGRESS (orchestrator)")
-	seedLiveWorkRun(t, eng, "nostore-run", "nostore-run", "halted", run.ReasonStalled, nil)
-	// The unreadable item: a store entry the read cannot open. The fold reads
-	// nothing, so the halt keeps the reading the journal gives it.
-	seedLiveWorkRun(t, eng, "badstore-run", "badstore-run", "halted", run.ReasonStalled, nil)
-	dir := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "backlog")
-	if err := os.MkdirAll(filepath.Join(dir, "badstore-run.md"), 0o755); err != nil {
+	// The half-signal: the master fold landed and no ship card did. One signal
+	// is not the shipped reading, so the halt keeps the reading the journal gives it.
+	seedLiveWorkRun(t, eng, "half-run", "half-run", "halted", run.ReasonStalled, nil)
+	// The unreadable ledger: a path the read cannot open where the ticket's
+	// ledger would be. The fold reads no card, so the halt stays put.
+	seedLiveWorkRun(t, eng, "badledger-run", "badledger-run", "halted", run.ReasonStalled, nil)
+	dir := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "autopilot")
+	if err := os.MkdirAll(filepath.Join(dir, "badledger-run.jsonl"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -735,8 +741,8 @@ func TestAShippedTicketLeavesNeedsYou(t *testing.T) {
 		{"ship-run", "halted:workflow_halt", false},
 		{"fixed-run", "halted:stalled", false},
 		{"open-run", "halted:stalled", true},
-		{"nostore-run", "halted:stalled", true},
-		{"badstore-run", "halted:stalled", true},
+		{"half-run", "halted:stalled", true},
+		{"badledger-run", "halted:stalled", true},
 	} {
 		rs := byID[tc.id]
 		if rs.State != tc.state {
@@ -755,7 +761,9 @@ func TestAShippedTicketLeavesNeedsYou(t *testing.T) {
 
 // AC2 (SPEC-045 ### CDT-809): the R2 reading is unchanged — a later
 // run_completed attempt still resolves the halts it follows, whatever the
-// ticket's store item says.
+// ticket's store item says. The store item is inert for the shipped reading
+// (SPEC-044 ### CDT-812 AC3), so this row proves the store read stays the
+// title's alone.
 func TestAShippedStoreItemLeavesTheR2ReadingUnchanged(t *testing.T) {
 	eng := newEngine(t)
 	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
@@ -775,35 +783,109 @@ func TestAShippedStoreItemLeavesTheR2ReadingUnchanged(t *testing.T) {
 	}
 }
 
-// AC2 (SPEC-045 ### CDT-809): the shipped reading is AC2's closed set — the two
-// words the AC names, with the closing note the line carries after them. Every
-// open word, a cancelled ticket, and an empty line fold nothing; chiefd borrows
-// none of the plugin's wider pruning vocabulary (DONE, CLOSED).
-func TestTheShippedStatusWordsAreAClosedSet(t *testing.T) {
+// AC3 (SPEC-044 ### CDT-812): the operator's Stop on a ticket that shipped
+// serves the shipped reading. The journal row stays run_halted with reason
+// operator_halt — the record is not rewritten — and the served state keeps
+// saying so; the row carries the shipped flag so the page words the run Shipped
+// beside the Completed icon. The reading is AC1's own signal: a ship-choice card
+// with a ship verdict in the ticket's ledger and a commit that names the ticket
+// on master. An operator stop with no ship card, one with no master commit, a
+// halt the operator did not choose, a closed store item with neither signal, and
+// a run the journal already closed all serve no shipped flag — the reading is
+// the operator halt on a ticket that shipped, and nothing wider.
+func TestTheStopAfterAShipServesTheShippedReading(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	masterRepoWithFolds(t, foldSubject("ship-stop"), foldSubject("gate-ship"),
+		foldSubject("nocard-stop"), foldSubject("done-run"))
+
+	seedLiveWorkRun(t, eng, "ship-stop", "ship-stop", "halted", run.ReasonOperatorHalt, nil)
+	plantShipCard(t, "ship-stop", "ship-choice", "merge")
+	seedLiveWorkRun(t, eng, "open-stop", "open-stop", "halted", run.ReasonOperatorHalt, nil)
+	seedLiveWorkRun(t, eng, "gate-ship", "gate-ship", "halted", run.ReasonWorkflowHalt, nil)
+	plantShipCard(t, "gate-ship", "ship-choice", "proceed")
+	// The master fold alone is no ship: the card is the operator's verdict.
+	seedLiveWorkRun(t, eng, "nocard-stop", "nocard-stop", "halted",
+		run.ReasonOperatorHalt, nil)
+	// The ship card alone is no ship: the fold is the release that landed.
+	seedLiveWorkRun(t, eng, "nocommit-stop", "nocommit-stop", "halted",
+		run.ReasonOperatorHalt, nil)
+	plantShipCard(t, "nocommit-stop", "ship-choice", "merge")
+	seedLiveWorkRun(t, eng, "done-run", "done-run", "completed", "", nil)
+	plantShipCard(t, "done-run", "ship-choice", "merge")
+	// The store is inert for this reading (the driver's ruling): a backlog item
+	// that reads COMPLETED with neither signal serves no shipped flag.
+	plantTicketStatus(t, "store-stop", "COMPLETED (CDT-741) — shipped in v2.9.23")
+	seedLiveWorkRun(t, eng, "store-stop", "store-stop", "halted", run.ReasonOperatorHalt, nil)
+
 	for _, tc := range []struct {
-		status string
-		closed bool
+		id      string
+		state   string
+		shipped bool
 	}{
-		{"COMPLETED", true},
-		{"COMPLETED (CDT-679)", true},
-		{"completed", true},
-		{"  COMPLETED  ", true},
-		{"FIXED/CLOSED", true},
-		{"FIXED/CLOSED (CDT-789) — shipped", true},
-		{"FIXED-CLOSED", true},
-		{"FIXED CLOSED (CDT-677)", true},
-		{"PENDING", false},
-		{"IN_PROGRESS (chief-mirror)", false},
-		{"DEFERRED", false},
-		{"CANCELLED", false},
-		{"CANCELED", false},
-		{"CLOSED", false},
-		{"DONE", false},
-		{"", false},
-		{"NOT COMPLETED", false},
+		{"ship-stop", "halted:operator_halt", true},
+		{"open-stop", "halted:operator_halt", false},
+		{"gate-ship", "halted:workflow_halt", false},
+		{"nocard-stop", "halted:operator_halt", false},
+		{"nocommit-stop", "halted:operator_halt", false},
+		{"done-run", "completed", false},
+		{"store-stop", "halted:operator_halt", false},
 	} {
-		if got := storeItemClosed(tc.status); got != tc.closed {
-			t.Errorf("storeItemClosed(%q) = %v, want %v", tc.status, got, tc.closed)
+		rs := servedRuns(t, c)[tc.id]
+		if rs.State != tc.state {
+			t.Errorf("%s state = %q, want %q — the fold rewrites no journal row",
+				tc.id, rs.State, tc.state)
 		}
+		if rs.Shipped != tc.shipped {
+			t.Errorf("%s shipped = %v, want %v (AC3)", tc.id, rs.Shipped, tc.shipped)
+		}
+		// The single-run doc rides the same fold (CDT-812 AC3): the detail
+		// page and the Today chip read /v1/runs/<id>, so the shipped flag the
+		// board row carries lands on this answer too.
+		single, err := c.Run(context.Background(), tc.id)
+		if err != nil {
+			t.Fatalf("Run(%s): %v", tc.id, err)
+		}
+		if single.Shipped != tc.shipped {
+			t.Errorf("Run(%s) shipped = %v, want %v — the single doc misses the fold",
+				tc.id, single.Shipped, tc.shipped)
+		}
+	}
+}
+
+// AC3 (SPEC-044 ### CDT-812): the reading needs no backlog item. A
+// chiefd-routed ticket — routed through the API, never through /kickoff — has
+// no local store item at all, which is exactly how CDT-815 and CDT-811 shipped
+// and then showed a red Stopped. The ship card and the master commit are the
+// whole signal, so the stopped run serves the shipped reading with no store
+// item, no Linear dependency, and no network read.
+func TestAShippedTicketWithNoStoreItemServesTheShippedReading(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	masterRepoWithFolds(t, foldSubject("CDT-815"))
+	plantShipCard(t, "CDT-815", "ship-choice", "merge")
+	seedLiveWorkRun(t, eng, "CDT-815", "CDT-815", "halted", run.ReasonOperatorHalt, nil)
+
+	if _, err := os.Stat(filepath.Join(os.Getenv("DEVTEAM_MROOT"),
+		".claude", "backlog", "CDT-815.md")); !os.IsNotExist(err) {
+		t.Fatalf("the fixture planted a backlog item: the proof needs a store-less ticket")
+	}
+
+	rs := servedRuns(t, c)["CDT-815"]
+	if rs.State != "halted:operator_halt" {
+		t.Errorf("state = %q, want the halt the journal names", rs.State)
+	}
+	if !rs.Shipped {
+		t.Errorf("shipped = false on a ticket with the ship card and the master fold: %+v", rs)
+	}
+	if rs.NeedsOperator {
+		t.Error("the shipped stop pages the operator, want it in the Done-side fold")
+	}
+	single, err := c.Run(context.Background(), "CDT-815")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !single.Shipped {
+		t.Error("Run(CDT-815) shipped = false, want the same reading on the detail doc")
 	}
 }

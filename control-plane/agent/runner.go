@@ -137,6 +137,18 @@ func (n Native) CapturedSessionTail() []string {
 	return src.SessionTail()
 }
 
+// CapturedTurnEnded reports the ended turn the runner's stdout sink has seen
+// (SPEC-044 CDT-812 AC1c): the reading through TurnEndSource, the same capture
+// the banner tail rides. A nil sink, io.Discard, and any plain writer carry no
+// capture and report false — no ended turn, never a guess.
+func (n Native) CapturedTurnEnded() bool {
+	src, ok := n.Stdout.(TurnEndSource)
+	if !ok {
+		return false
+	}
+	return src.TurnEnded()
+}
+
 // capEnvKeys are the two budget-cap names the run-scoped environment channel
 // owns. hostadapter's proven-name table (hostadapter.EnvCapWallclock and
 // EnvCapIteration) is the source of truth; these literals mirror it because
