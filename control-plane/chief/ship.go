@@ -142,6 +142,14 @@ const (
 // matched on a word boundary, so CDT-717 never matches CDT-7171 (the CDT-805
 // ticket-comparison lesson). Every failure is no commit: no repository, no
 // master, an empty master, a git refusal, a timeout, an unsafe ticket.
+//
+// The log behind the match is read once per change of the master ref's on-disk
+// state and the per-ticket match runs over the cached subjects (SPEC-044
+// ### CDT-822 AC2). The board reads the ticket of every halted run that carries
+// a ship card, so the un-cached shape started one git process per such row per
+// serve — measured 40 git processes and 3.4 s per GET /v1/runs on a 107-row
+// board. The cache moves no answer: a new release commit moves the ref state,
+// the next read refreshes, and that ticket reads Shipped within one board poll.
 func (c *Chief) masterCommitForTicket(ticket string) bool {
 	if !ticketIDRE.MatchString(ticket) {
 		return false
@@ -150,19 +158,140 @@ func (c *Chief) masterCommitForTicket(ticket string) bool {
 	if err != nil {
 		return false
 	}
+	state, hasState := masterRefStateOf(root)
+	if !hasState {
+		// No ref state to key on (no repository, no ref, an unreadable ref
+		// directory): the reading takes the uncached path, so it stays exactly
+		// the shipped fail-closed read — one read, and a refusal is no commit.
+		return subjectsNameTicket(c.readMasterLog(root), ticket)
+	}
+	// The lock is held across the refresh, so concurrent board reads start one
+	// git process for a ref change, never one each.
+	//
+	// The ref state is read before the log, so a ref that moves between the two
+	// leaves the cache one poll behind — the same window the un-cached reading
+	// had, and it closes on the next read, which sees the moved state.
+	c.masterMu.Lock()
+	defer c.masterMu.Unlock()
+	cache := c.masterLog
+	if cache == nil || cache.root != root || cache.state != state {
+		cache = &masterLogCache{
+			root:     root,
+			state:    state,
+			subjects: c.readMasterLog(root),
+			verdicts: map[string]bool{},
+		}
+		c.masterLog = cache
+	}
+	if verdict, seen := cache.verdicts[ticket]; seen {
+		return verdict
+	}
+	verdict := subjectsNameTicket(cache.subjects, ticket)
+	cache.verdicts[ticket] = verdict
+	return verdict
+}
+
+// masterRefState is the master ref's on-disk state: the one cheap signal that
+// the ref moved. No git process reads it (SPEC-044 ### CDT-822 AC2).
+type masterRefState struct {
+	mtime time.Time
+	size  int64
+}
+
+// masterLogCache is the cached master log: the record root and the ref state it
+// was read under, the parsed subjects, and the per-ticket verdicts resolved
+// against them. Guarded by Chief.masterMu.
+type masterLogCache struct {
+	root     string
+	state    masterRefState
+	subjects []string
+	verdicts map[string]bool
+}
+
+// masterRefStateOf reads the master ref's state: the loose ref file's mtime and
+// size, falling back to packed-refs — the file the ref's state lives in when git
+// keeps the ref packed. A loose ref that appears after a packed read moves the
+// key, so the cache refreshes. false is "no state to key on" and the caller
+// takes the uncached path; the reading never caches under a state it cannot
+// re-read, so a failed refresh keeps the reading fail-closed.
+func masterRefStateOf(root string) (masterRefState, bool) {
+	refPath, packedPath, ok := masterRefPaths(root)
+	if !ok {
+		return masterRefState{}, false
+	}
+	for _, path := range []string{refPath, packedPath} {
+		info, err := os.Stat(path)
+		if err == nil && !info.IsDir() {
+			return masterRefState{mtime: info.ModTime(), size: info.Size()}, true
+		}
+	}
+	return masterRefState{}, false
+}
+
+// masterRefPaths resolves the master ref file and the packed-refs file of a
+// record root. A linked worktree keeps .git as a file naming its real git dir,
+// so the file is read; content that is not a gitdir line resolves to no paths.
+func masterRefPaths(root string) (refPath, packedPath string, ok bool) {
+	gitDir := filepath.Join(root, ".git")
+	if raw, err := os.ReadFile(gitDir); err == nil {
+		rest, found := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:")
+		dir := strings.TrimSpace(rest)
+		if !found || dir == "" {
+			return "", "", false
+		}
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(root, dir)
+		}
+		gitDir = dir
+	}
+	return filepath.Join(gitDir, "refs", "heads", masterBranch),
+		filepath.Join(gitDir, "packed-refs"), true
+}
+
+// readMasterLog takes the master log and answers its subjects. Every failure is
+// the empty list — no repository, no master, an empty master, a git refusal, a
+// timeout — which is the shipped answer of no commit (SPEC-044 CDT-812 AC1b).
+func (c *Chief) readMasterLog(root string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), masterCommitTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "log",
-		"--format=%H%x09%s", "-n", strconv.Itoa(masterLogDepth), masterBranch).Output()
+	out, err := c.gitRun(ctx, root, "log", "--format=%H%x09%s", "-n",
+		strconv.Itoa(masterLogDepth), masterBranch)
 	if err != nil {
-		return false
+		return nil
 	}
-	named := regexp.MustCompile(`\b` + regexp.QuoteMeta(ticket) + `\b`)
-	for _, line := range strings.Split(string(out), "\n") {
+	return parseMasterLog(out)
+}
+
+// parseMasterLog keeps the subject of every "<sha>\t<subject>" line; a line with
+// no tab carries no subject and is dropped, exactly as the un-cached reading
+// dropped it.
+func parseMasterLog(out string) []string {
+	var subjects []string
+	for _, line := range strings.Split(out, "\n") {
 		_, subject, ok := strings.Cut(line, "\t")
-		if ok && named.MatchString(subject) {
+		if ok {
+			subjects = append(subjects, subject)
+		}
+	}
+	return subjects
+}
+
+// subjectsNameTicket reports whether any master subject names the ticket on a
+// word boundary. The id is untrusted text, so QuoteMeta keeps it a literal.
+func subjectsNameTicket(subjects []string, ticket string) bool {
+	named := regexp.MustCompile(`\b` + regexp.QuoteMeta(ticket) + `\b`)
+	for _, subject := range subjects {
+		if named.MatchString(subject) {
 			return true
 		}
 	}
 	return false
+}
+
+// gitOutput runs one git command over a record root and answers stdout. It is
+// the default behind Chief.gitRun.
+func gitOutput(ctx context.Context, root string, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git",
+		append([]string{"-C", root}, args...)...).Output()
+	return string(out), err
 }

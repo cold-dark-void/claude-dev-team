@@ -2044,6 +2044,84 @@ the agent writes frames, never builds them.
   the notes and halts; the driver rules on each one. The delivery commit
   carries no `.db` file, no render, and no `.claude/runs/` entry.
 
+### CDT-822
+
+  After v2.9.31 (commit `44444812`, chiefd 0.9.22), `GET /v1/runs`
+  answered in 7.7 s with 58 runs — against 0.17 s for
+  `GET /v1/runs/CDT-812`, 0.08 s for `/v1/queue`, and 0.19 s for
+  `/v1/checks` — and `skills/control-plane/setup.sh` failed its own
+  check `controlplane.chiefd.journal` (`GET /v1/runs` timed out after
+  5 s). Every board screen waits on the read, so every chief refresh
+  waited about 8 s. The first suspect was the shipped reading
+  (### CDT-812 AC3): `masterCommitForTicket`
+  (`control-plane/chief/ship.go`) runs
+  `git log --format=%H%x09%s -n 500 master` once per halted run at
+  serve time — 58 runs on the board meant 58 git processes per
+  request. Measurement inverted that premise: on this machine the
+  master log costs about 0.2 s of a 3.2–3.5 s read. The dominant cost
+  is the per-run journal replay in `Chief.status`
+  (`control-plane/chief/chief.go`): `Events` plus `RunState` per row
+  decode every event of every run per request, and the board's run-id
+  read decodes the whole journal again — three full decodes of a
+  53,192-event journal per `GET /v1/runs` (10 runs/360 events = 9 ms;
+  10 runs/31,927 events = 0.60 s; 107 runs/53,192 events = 3.1 s).
+  The fix stays inside `control-plane/chief`: the master log is read
+  once per change of the master ref and the per-ticket match runs
+  over the cached subjects (AC2), and the board's derived state is
+  cached read-through over the journal's append-only tail (AC7) —
+  the readings' answers do not move, only their cost does.
+
+- **AC1.** `GET /v1/runs` answers in under 500 ms with the 58-run
+  board on this machine (the live board has been measured up to 107
+  runs — the bound holds there too), measured with
+  `curl -w '%{time_total}'` — 5 samples recorded before the fix and
+  5 after, in the run's notes.
+- **AC7.** The board read serves from a derived per-run cache inside
+  `control-plane/chief`, refreshed through the journal engine's
+  read-side cursor (`EventsAfter`) and replayed forward
+  (`ReplayFrom`) — no change to the `journal` package, and no second
+  decode of rows already served. A halt or completion appended after
+  one read stands in the next board read — the freshness bound is one
+  poll, and the live-work fold, the quiet reading, and the shipped
+  reading still run at serve time (### CDT-812 AC3). The served rows
+  equal the fold the cache replaced, and a replay error or a
+  regressed journal seq falls back to the full read the cache
+  replaced — the cache never widens or delays an answer.
+  Verify: bash control-plane/test.sh
+- **AC2.** The board read starts at most one git process per request,
+  and none at all while the master ref's on-disk state is unchanged:
+  the reading caches the parsed master log keyed on the ref's state
+  on disk (for example the ref file's mtime and size) and refreshes
+  the cache only when that state changes, so a new release commit
+  naming a ticket makes that ticket's stopped run read Shipped within
+  one board poll. A ref state that cannot be read, a git failure, and
+  a timeout answer no commit exactly as the un-cached reading does —
+  the cache never widens the shipped set, and a refresh that fails
+  keeps the reading fail-closed.
+  Verify: bash control-plane/test.sh
+- **AC3.** The shipped reading answers the same as before the fix:
+  the CDT-812 Linear-only case and the CDT-815, CDT-811, CDT-813, and
+  CDT-807 cases stay green — the word-boundary ticket match
+  (### CDT-812 AC1b, the CDT-805 lesson) and the ledger-set reading
+  are unchanged.
+  Verify: bash control-plane/test.sh
+- **AC4.** A test pins the cost: a board of N runs starts no more
+  than one git process per change of the master ref, and no git
+  process between two changes — no matter how large N is.
+  Verify: bash control-plane/test.sh
+- **AC5.** `skills/control-plane/setup.sh` passes its
+  `controlplane.chiefd.journal` check again.
+- **AC6.** [process] Ship as a patch release: the plugin version pair
+  (CHANGELOG.md + `.claude-plugin/plugin.json`) and
+  `control-plane/VERSION` bump patch only. No UI change; the change
+  stays inside `control-plane/chief`. Gate decision cards record an
+  answer the driver sent as a correction with actor
+  `claude-opus-driver`, decided_by `operator`; a gate autopilot
+  passes by itself stays decided_by `auto`; never decided_by `user`.
+  A foreign flaky test at the ship gate is named in the notes and
+  halts; the driver rules on each one. The delivery commit carries no
+  `.db` file, no render, and no `.claude/runs/` entry.
+
 ## Notes
 
 CDT-721-C4 (chief admission) closes premise P4 (§ Overview): `queue.Queue.Grant`

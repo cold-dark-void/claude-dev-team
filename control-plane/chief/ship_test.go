@@ -1,12 +1,17 @@
 package chief
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+
+	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
 // gitInMroot runs git in the test's $MROOT with the identity the test owns, and
@@ -205,4 +210,150 @@ func TestTheMasterCommitReadingIsWordBounded(t *testing.T) {
 			}
 		}
 	})
+}
+
+// countGitSeam is the master-log subprocess seam of the cost proofs: it counts
+// the git processes the reading starts and answers the real read (SPEC-044
+// ### CDT-822 AC4).
+type countGitSeam struct {
+	calls atomic.Int32
+}
+
+func (g *countGitSeam) run(ctx context.Context, root string, args ...string) (string, error) {
+	g.calls.Add(1)
+	return gitOutput(ctx, root, args...)
+}
+
+// AC4 (SPEC-044 ### CDT-822): a board of N runs starts no more than one git
+// process per change of the master ref, and none between two changes, however
+// large N is. AC2's poll rule rides the same proof: the run of a ticket the
+// master does not name yet reads unshipped, and reads shipped on the poll after
+// the release fold lands.
+func TestTheBoardReadsTheMasterLogOncePerMasterChange(t *testing.T) {
+	const runs = 40
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	seam := &countGitSeam{}
+	c.gitRun = seam.run
+
+	masterRepoWithFolds(t, foldSubject("CDT-815"))
+	plantShipCard(t, "CDT-815", "ship-choice", "merge")
+	plantShipCard(t, "CDT-900", "ship-choice", "merge")
+	for i := 0; i < runs; i++ {
+		seedLiveWorkRun(t, eng, fmt.Sprintf("ship-run-%02d", i), "CDT-815",
+			"halted", run.ReasonOperatorHalt, nil)
+	}
+	// The ticket whose release fold has not landed yet.
+	seedLiveWorkRun(t, eng, "next-run", "CDT-900", "halted", run.ReasonOperatorHalt, nil)
+
+	// Three serves: 3*(N+1) per-ticket reads, one git process.
+	for serve := 1; serve <= 3; serve++ {
+		byID := servedRuns(t, c)
+		if got := seam.calls.Load(); got != 1 {
+			t.Errorf("serve %d: the board started %d git processes, want 1 — the cache "+
+				"is keyed on the master ref, not on the row", serve, got)
+		}
+		if !byID["ship-run-00"].Shipped {
+			t.Errorf("serve %d: the shipped halt reads unshipped — the cache moved an answer", serve)
+		}
+		if byID["next-run"].Shipped {
+			t.Errorf("serve %d: a ticket the master names nothing for reads shipped", serve)
+		}
+	}
+
+	// The release fold for CDT-900 lands: the next serve refreshes exactly once
+	// and that run reads shipped.
+	gitInMroot(t, "commit", "-q", "--allow-empty", "-m", foldSubject("CDT-900"))
+	byID := servedRuns(t, c)
+	if got := seam.calls.Load(); got != 2 {
+		t.Errorf("after the master moved the board started %d git processes, want 2 (one refresh)", got)
+	}
+	if !byID["next-run"].Shipped {
+		t.Error("the ticket the new fold names reads unshipped — the cache never saw the ref move")
+	}
+	// No further change: the polls after it start nothing at all.
+	for i := 0; i < 3; i++ {
+		servedRuns(t, c)
+	}
+	if got := seam.calls.Load(); got != 2 {
+		t.Errorf("between two master changes the board started %d git processes, want 2 — "+
+			"an unchanged ref must read no log", got)
+	}
+}
+
+// AC4: concurrent board reads of one ref state start one git process between
+// them, which is the mutex over the refresh (SPEC-044 ### CDT-822 AC2).
+func TestConcurrentMasterReadsShareOneLog(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	seam := &countGitSeam{}
+	c.gitRun = seam.run
+	masterRepoWithFolds(t, foldSubject("CDT-815"), foldSubject("CDT-811"))
+
+	const readers = 8
+	var wg sync.WaitGroup
+	for i := 0; i < readers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if !c.masterCommitForTicket("CDT-811") {
+				t.Error("a concurrent read answered no commit")
+			}
+			if c.masterCommitForTicket("CDT-900") {
+				t.Error("a concurrent read answered a commit the master does not name")
+			}
+		}()
+	}
+	wg.Wait()
+	if got := seam.calls.Load(); got != 1 {
+		t.Errorf("%d concurrent reads started %d git processes, want 1", readers, got)
+	}
+}
+
+// AC2: a ref state that cannot be read takes the shipped fail-closed read — one
+// read per call, no cache, and a git refusal is still no commit.
+func TestAnUnreadableRefStateReadsWithoutTheCache(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	seam := &countGitSeam{}
+	c.gitRun = seam.run
+	// No repository at all: no ref file, no packed-refs, so no state to key on.
+	for i := 0; i < 3; i++ {
+		if c.masterCommitForTicket("CDT-815") {
+			t.Fatal("the uncached path read a commit with no repository")
+		}
+	}
+	if got := seam.calls.Load(); got != 3 {
+		t.Errorf("the uncached path started %d git processes, want 3 (one read per call)", got)
+	}
+	if state, ok := masterRefStateOf(os.Getenv("DEVTEAM_MROOT")); ok {
+		t.Fatalf("masterRefStateOf found state %+v with no repository", state)
+	}
+}
+
+// AC2: the production ref shape — master packed into packed-refs, the state the
+// record root this service runs on carries — refreshes on the release fold. The
+// fold writes a loose ref, which moves the key, so the ticket reads Shipped on
+// the next read.
+func TestThePackedMasterRefMovesTheCacheKey(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	seam := &countGitSeam{}
+	c.gitRun = seam.run
+	masterRepoWithFolds(t, foldSubject("CDT-815"))
+	gitInMroot(t, "pack-refs", "--all")
+	if _, err := os.Stat(filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".git",
+		"refs", "heads", "master")); !os.IsNotExist(err) {
+		t.Fatal("pack-refs left a loose master ref — the proof needs the packed shape")
+	}
+	if c.masterCommitForTicket("CDT-900") {
+		t.Fatal("the packed master named a ticket it does not carry")
+	}
+	gitInMroot(t, "commit", "-q", "--allow-empty", "-m", foldSubject("CDT-900"))
+	if !c.masterCommitForTicket("CDT-900") {
+		t.Error("the release fold on a packed master left the ticket unshipped")
+	}
+	if got := seam.calls.Load(); got != 2 {
+		t.Errorf("the packed-ref reading started %d git processes, want 2 (one per ref state)", got)
+	}
 }

@@ -196,6 +196,28 @@ type Chief struct {
 	// change, not once per serve. Guarded by mu.
 	titleMemo *titleMemo
 
+	// masterLog memoizes the master log the shipped reading matches over: the
+	// record root and the master ref's on-disk state it was read under, plus
+	// the per-ticket verdicts resolved against it. The board reads it once per
+	// halted run (SPEC-044 ### CDT-822 AC2), so it is read once per ref change,
+	// never once per row. Guarded by masterMu.
+	masterLog *masterLogCache
+
+	// masterMu guards the master-log cache and serializes its refresh, so a
+	// fleet of concurrent board reads starts one git process per ref change.
+	masterMu sync.Mutex
+
+	// board is the derived board cache the board reads serve from (SPEC-044
+	// ### CDT-822 AC7): per run, the replayed state and the readings the
+	// board folds, refreshed through the journal engine's read-side cursor on
+	// every serve. Guarded by board.mu; boardcache.go owns the rules.
+	board boardCache
+
+	// gitRun is the master-log subprocess seam: it runs one git command over a
+	// record root and answers stdout. Tests count the processes through it
+	// (SPEC-044 ### CDT-822 AC4). Defaults to gitOutput.
+	gitRun func(ctx context.Context, root string, args ...string) (string, error)
+
 	// takeoverRep is the last takeover scan's report: the skips (M5) and
 	// refusals (M6) it named. Checks projects it per run so a run the scan
 	// did not take over is named on GET /v1/checks (AC5). Guarded by mu.
@@ -370,6 +392,9 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 	}
 	if c.answeredRead == nil {
 		c.answeredRead = c.takeoverAnswered
+	}
+	if c.gitRun == nil {
+		c.gitRun = gitOutput
 	}
 	if c.tickets == nil {
 		c.tickets = &ticketCLI{root: c.pluginRoot, store: c.mroot}
@@ -1645,10 +1670,18 @@ func haltReport(runID string, h journal.Halt) HaltReport {
 
 // Runs reports every run in the journal (AC2): the replayed state of each,
 // with its queue slot. The answer is the fold of the rows, never prose. The
+// rows serve from the board cache (SPEC-044 ### CDT-822 AC7) and the
 // live-work rules (CDT-788 R1–R5) fold last, over the whole set, so one row
 // per ticket and one needs-operator reading reach every reader.
 func (c *Chief) Runs(ctx context.Context) ([]RunStatus, error) {
-	ids, err := c.runIDs(ctx)
+	return c.boardRuns(ctx)
+}
+
+// runsFull is the board read the cache replaced: the replayed state of every
+// run, decoded from the journal per read. The cache falls back to it — the
+// fail-closed path AC7 names.
+func (c *Chief) runsFull(ctx context.Context) ([]RunStatus, error) {
+	ids, err := c.runIDsFull(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1658,7 +1691,7 @@ func (c *Chief) Runs(ctx context.Context) ([]RunStatus, error) {
 	}
 	out := make([]RunStatus, 0, len(ids))
 	for _, id := range ids {
-		rs, err := c.status(ctx, id, slots)
+		rs, err := c.statusFull(ctx, id, slots)
 		if err != nil {
 			return nil, err
 		}
@@ -1719,8 +1752,28 @@ func (c *Chief) Run(ctx context.Context, runID string) (RunStatus, error) {
 	return rs, nil
 }
 
-// status builds one run's status from its replay and the slot ledger.
+// status builds one run's status from its replay and the slot ledger. The
+// board cache serves the replay when the serve refreshed it (SPEC-044
+// ### CDT-822 AC7); an unknown run or a failed refresh takes the full read.
 func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot) (RunStatus, error) {
+	if err := c.refreshBoard(ctx); err != nil {
+		return c.statusFull(ctx, runID, slots)
+	}
+	e, ok := c.boardSnapshot(runID)
+	if !ok {
+		return c.statusFull(ctx, runID, slots)
+	}
+	return c.boardRow(ctx, e, slots, c.now()), nil
+}
+
+// statusFull builds one run's status from its replay and the slot ledger —
+// the read the cache replaced. The cache falls back to it: an unknown run
+// and a failed refresh both take this path (SPEC-044 ### CDT-822 AC7). The
+// row builds off the same fold the cache carries — the replayed state, the
+// last-wins readings, and the detail — so the two reads answer identically
+// by construction, and the serve-time readings (the shipped reading among
+// them, SPEC-044 ### CDT-812 AC3) still read at serve time.
+func (c *Chief) statusFull(ctx context.Context, runID string, slots []queue.Slot) (RunStatus, error) {
 	events, err := c.eng.Events(ctx, runID)
 	if err != nil {
 		return RunStatus{}, err
@@ -1732,64 +1785,9 @@ func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot) (R
 	if err != nil {
 		return RunStatus{}, err
 	}
-	slot, slotHost := slotState(slots, runID)
-	rs := RunStatus{
-		RunID: runID, State: st.Name(), Ticket: st.Ticket, Workflow: st.Workflow,
-		Model: st.Model, Owner: st.Owner, Stint: st.Stint, LastHeartbeatTS: st.HeartbeatTS,
-		Slot:          slot,
-		SlotHost:      slotHost,
-		Phase:         c.currentPhase(ctx, runID),
-		QueuePosition: queuePosition(slots, runID),
-		RunnerType:    c.runnerType(),
-	}
-	// The live-work fold's readings (CDT-788 AC1), carried off the same
-	// replay: the journal's newest event, the halt row's seq, the completed
-	// row's seq, and the watchdog's quiet reading at serve time.
-	rs.status, rs.newestTS = st.Status, st.LastTS
-	rs.haltSeq, rs.completedSeq = liveWorkSeqs(events, st)
-	rs.quietNow = quietReading(st, c.now())
-	// The shipped reading (SPEC-044 ### CDT-812 AC3): the halt on a ticket that
-	// shipped is Done-side history at serve time, and the ticket shipped when
-	// AC1's own two signals stand — a ship-choice card in the ticket's ledger
-	// and a commit that names the ticket on master. Both are reads over the
-	// record root, so a ticket routed through the API and never through
-	// /kickoff reads shipped with no backlog item; a ticket that carries
-	// neither signal keeps the reading the journal gives it.
-	rs.shippedNow = st.Status == journal.StatusHalted && st.Ticket != "" &&
-		c.shipCardForTicket(st.Ticket) && c.masterCommitForTicket(st.Ticket)
-	// The board row carries the host and the title (CDT-763-C4): the same
-	// fold the detail page reads (detail.detailFold) — the newest start
-	// record's command names the host, the ticket.title rows name the
-	// title. A run that waits for a spawn slot has no start row yet, so
-	// the refused grant's host stands in.
-	host, _, title := detailFold(events)
-	rs.Host, rs.Title = string(host), title
-	if rs.Title == "" && st.Ticket != "" {
-		// The backfill (SPEC-045 ### CDT-789 AC1): a run the journal leaves
-		// untitled whose ticket resolves to a titled item gains its one
-		// ticket.title row here, once, and the served row reads the store's
-		// H1 from this serve onward.
-		rs.Title = c.backfillTitle(ctx, runID, st.Ticket)
-	}
-	if rs.Host == "" && slot == queue.SlotWaiting {
-		rs.Host = slotHost
-	}
-	if rs.Host == "" {
-		// The journal names no host command (a native runner's seam spawns
-		// no host CLI): the chief's own record of the routed start names
-		// the host — the same reading Correct resolves first (CDT-763-C4).
-		c.mu.Lock()
-		rec, ok := c.runs[runID]
-		c.mu.Unlock()
-		if ok && rec.Host != "" {
-			rs.Host = string(rec.Host)
-		}
-	}
-	if st.Halt != nil {
-		h := haltReport(runID, *st.Halt)
-		rs.Halt = &h
-	}
-	return rs, nil
+	e := &boardEntry{st: st}
+	e.fold(events)
+	return c.boardRow(ctx, *e, slots, c.now()), nil
 }
 
 // slotState picks the strongest queue state a run's runners carry: a runner
@@ -1989,7 +1987,18 @@ func (c *Chief) haltRows(ctx context.Context) ([]HaltReport, error) {
 }
 
 // runIDs lists the run ids the journal carries, in first-appearance order.
+// The board cache serves the order when the serve refreshed it (SPEC-044
+// ### CDT-822 AC7); a failed refresh takes the full read.
 func (c *Chief) runIDs(ctx context.Context) ([]string, error) {
+	if err := c.refreshBoard(ctx); err != nil {
+		return c.runIDsFull(ctx)
+	}
+	return c.boardIDs(), nil
+}
+
+// runIDsFull lists the run ids the journal carries, in first-appearance
+// order — the read the cache replaced (SPEC-044 ### CDT-822 AC7).
+func (c *Chief) runIDsFull(ctx context.Context) ([]string, error) {
 	events, err := c.eng.AllEvents(ctx)
 	if err != nil {
 		return nil, err

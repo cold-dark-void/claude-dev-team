@@ -76,26 +76,46 @@ func (c *Chief) Detail(ctx context.Context, runID string) (RunDetail, error) {
 
 // detailOf folds the detail fields onto one replayed status. A run with no
 // readable rows keeps its status row and gains empty detail fields: the
-// detail view never fails because one fold came up empty.
+// detail view never fails because one fold came up empty. The fold reads the
+// board cache when the serve that built the row refreshed it (SPEC-044
+// ### CDT-822 AC7) and the run's rows when it did not — the same fold, never
+// a second decode of rows already served.
 func (c *Chief) detailOf(ctx context.Context, rs RunStatus) RunDetail {
 	d := RunDetail{RunStatus: rs, Attempt: attemptFromRunID(rs.RunID)}
+	if e, ok := c.boardSnapshot(rs.RunID); ok {
+		host := e.detail.host
+		d.Premise = e.detail.premise
+		// The detail's host field shadows the status row's in JSON, so it
+		// inherits the row's reading when the journal fold names no host
+		// command (CDT-763-C4: the waiting slot's host and the routed start).
+		d.Host = string(host)
+		if d.Host == "" {
+			d.Host = rs.Host
+		}
+		// The detail's title field shadows the status row's in JSON, so it
+		// inherits the row's reading when the journal fold names no title: the
+		// row carries the route-time title and the fold's backfill (CDT-789 AC1),
+		// and the detail view names the same work the board does.
+		d.Title = e.detail.title
+		if d.Title == "" {
+			d.Title = rs.Title
+		}
+		d.WallclockCapS, d.IterationCapS = e.caps.wallclockCapS, e.caps.iterationCapS
+		if host != "" {
+			d.ResumeSupported = hostadapter.ResumeRoute(host)
+		}
+		return d
+	}
 	events, err := c.eng.Events(ctx, rs.RunID)
 	if err != nil {
 		return d
 	}
 	host, premise, title := detailFold(events)
 	d.Premise = premise
-	// The detail's host field shadows the status row's in JSON, so it
-	// inherits the row's reading when the journal fold names no host
-	// command (CDT-763-C4: the waiting slot's host and the routed start).
 	d.Host = string(host)
 	if d.Host == "" {
 		d.Host = rs.Host
 	}
-	// The detail's title field shadows the status row's in JSON, so it
-	// inherits the row's reading when the journal fold names no title: the
-	// row carries the route-time title and the fold's backfill (CDT-789 AC1),
-	// and the detail view names the same work the board does.
 	d.Title = title
 	if d.Title == "" {
 		d.Title = rs.Title
@@ -107,99 +127,126 @@ func (c *Chief) detailOf(ctx context.Context, rs RunStatus) RunDetail {
 	return d
 }
 
-// detailFold folds a run's journal rows into the host its start record names,
-// the premise its newest agent.premise row carries, and the ticket title its
-// ticket.title rows name (CDT-763-C3). The newest row wins on all three: a
-// taken-over run carries one start row per attempt, and a resumed attempt's
-// premise supersedes its predecessor. The ticket.title outcome names no title
-// of its own — the intent-then-outcome order the premise follows leaves the
-// intent's title standing within one pair.
-func detailFold(events []journal.Event) (hostadapter.Host, string, string) {
-	var (
-		host    hostadapter.Host
-		premise string
-		title   string
-	)
-	for _, ev := range events {
-		if ev.Kind != journal.KindSideEffect {
-			continue
+// detailState is the fold state of detailFold: one run's host, premise, and
+// title readings. The fold state is a value the board cache keeps per run,
+// so the incremental fold over the journal's tail applies the same
+// per-event rules the full scan applies — one copy of the rule.
+type detailState struct {
+	host    hostadapter.Host
+	premise string
+	title   string
+}
+
+// applyDetail folds one event onto the state: the host the start record
+// names, the premise its newest agent.premise row carries, and the ticket
+// title its ticket.title rows name (CDT-763-C3). The newest row wins on all
+// three: a taken-over run carries one start row per attempt, and a resumed
+// attempt's premise supersedes its predecessor. The ticket.title outcome
+// names no title of its own — the intent-then-outcome order the premise
+// follows leaves the intent's title standing within one pair.
+func (d *detailState) applyDetail(ev journal.Event) {
+	if ev.Kind != journal.KindSideEffect {
+		return
+	}
+	var ef journal.Effect
+	if err := jsonUnmarshal(ev.Payload, &ef); err != nil {
+		return
+	}
+	switch ef.Effect {
+	case agent.EffectStart:
+		// The spawn intent carries the command; the host fold is the
+		// same one a correction rides (chief.hostFromJournal). A
+		// native probe spawns no host CLI: its intent names the
+		// runner type, and the board reads that reading (CDT-763-C4
+		// ruling D2a — no hostByCommand widening).
+		if ef.IntentSeq != 0 {
+			return
 		}
-		var ef journal.Effect
-		if err := jsonUnmarshal(ev.Payload, &ef); err != nil {
-			continue
+		var intent struct {
+			Command string `json:"command"`
+			Runner  string `json:"runner"`
 		}
-		switch ef.Effect {
-		case agent.EffectStart:
-			// The spawn intent carries the command; the host fold is the
-			// same one a correction rides (chief.hostFromJournal). A
-			// native probe spawns no host CLI: its intent names the
-			// runner type, and the board reads that reading (CDT-763-C4
-			// ruling D2a — no hostByCommand widening).
-			if ef.IntentSeq != 0 {
-				continue
-			}
-			var intent struct {
-				Command string `json:"command"`
-				Runner  string `json:"runner"`
-			}
-			if jsonUnmarshal(ef.Intent, &intent) != nil {
-				continue
-			}
-			if h, ok := hostByCommand(filepath.Base(intent.Command)); ok {
-				host = h
-			} else if intent.Runner == string(agent.RunnerNative) {
-				host = hostadapter.Host(agent.RunnerNative)
-			}
-		case agent.EffectPremise:
-			// The outcome payload first, the intent payload after: a pending
-			// intent is the crash window the recovery performs (takeover.go).
-			raw := ef.Outcome
-			if len(raw) == 0 {
-				raw = ef.Intent
-			}
-			var payload struct {
-				Premise string `json:"premise"`
-			}
-			if jsonUnmarshal(raw, &payload) == nil && payload.Premise != "" {
-				premise = payload.Premise
-			}
-		case journal.EffectTicketTitle:
-			// The title the workflow's Step 1 journaled (CDT-763-C3). The
-			// outcome closes the effect without naming a title, so the
-			// intent's title stands within one pair; a newer pair's title
-			// supersedes an older one.
-			raw := ef.Outcome
-			if len(raw) == 0 {
-				raw = ef.Intent
-			}
-			var payload struct {
-				Title string `json:"title"`
-			}
-			if jsonUnmarshal(raw, &payload) == nil && payload.Title != "" {
-				title = payload.Title
-			}
+		if jsonUnmarshal(ef.Intent, &intent) != nil {
+			return
+		}
+		if h, ok := hostByCommand(filepath.Base(intent.Command)); ok {
+			d.host = h
+		} else if intent.Runner == string(agent.RunnerNative) {
+			d.host = hostadapter.Host(agent.RunnerNative)
+		}
+	case agent.EffectPremise:
+		// The outcome payload first, the intent payload after: a pending
+		// intent is the crash window the recovery performs (takeover.go).
+		raw := ef.Outcome
+		if len(raw) == 0 {
+			raw = ef.Intent
+		}
+		var payload struct {
+			Premise string `json:"premise"`
+		}
+		if jsonUnmarshal(raw, &payload) == nil && payload.Premise != "" {
+			d.premise = payload.Premise
+		}
+	case journal.EffectTicketTitle:
+		// The title the workflow's Step 1 journaled (CDT-763-C3). The
+		// outcome closes the effect without naming a title, so the
+		// intent's title stands within one pair; a newer pair's title
+		// supersedes an older one.
+		raw := ef.Outcome
+		if len(raw) == 0 {
+			raw = ef.Intent
+		}
+		var payload struct {
+			Title string `json:"title"`
+		}
+		if jsonUnmarshal(raw, &payload) == nil && payload.Title != "" {
+			d.title = payload.Title
 		}
 	}
-	return host, premise, title
+}
+
+// detailFold folds a run's journal rows into the host its start record names,
+// the premise its newest agent.premise row carries, and the ticket title its
+// ticket.title rows name (CDT-763-C3).
+func detailFold(events []journal.Event) (hostadapter.Host, string, string) {
+	var d detailState
+	for _, ev := range events {
+		d.applyDetail(ev)
+	}
+	return d.host, d.premise, d.title
+}
+
+// capsState is the fold state of capsFromJournal: the budget caps the newest
+// run_started row journals (SPEC-046 M7/M9).
+type capsState struct {
+	wallclockCapS int64
+	iterationCapS int64
+}
+
+// applyCaps folds one event onto the state. The newest row wins, as in
+// detailFold: a taken-over run carries one start row per attempt and each
+// re-spawn journals the caps it re-injected. An absent payload, an
+// undecodable row, and an unset cap all answer 0 — the run keeps the
+// plugin's own budget (SPEC-033 N14).
+func (s *capsState) applyCaps(ev journal.Event) {
+	if ev.Kind != journal.KindRunStarted {
+		return
+	}
+	var p journal.StartPayload
+	if jsonUnmarshal(ev.Payload, &p) != nil {
+		return
+	}
+	s.wallclockCapS, s.iterationCapS = p.WallclockCapS, p.IterationCapS
 }
 
 // capsFromJournal reads the budget caps the newest run_started row journals
-// (SPEC-046 M7/M9). The newest row wins, as in detailFold: a taken-over run
-// carries one start row per attempt and each re-spawn journals the caps it
-// re-injected. An absent payload, an undecodable row, and an unset cap all
-// answer 0 — the run keeps the plugin's own budget (SPEC-033 N14).
+// (SPEC-046 M7/M9).
 func capsFromJournal(events []journal.Event) (wallclockCapS, iterationCapS int64) {
+	var s capsState
 	for _, ev := range events {
-		if ev.Kind != journal.KindRunStarted {
-			continue
-		}
-		var p journal.StartPayload
-		if jsonUnmarshal(ev.Payload, &p) != nil {
-			continue
-		}
-		wallclockCapS, iterationCapS = p.WallclockCapS, p.IterationCapS
+		s.applyCaps(ev)
 	}
-	return wallclockCapS, iterationCapS
+	return s.wallclockCapS, s.iterationCapS
 }
 
 // attemptSuffix is the attempt marker of the M2 run-id allocation: a ticket's

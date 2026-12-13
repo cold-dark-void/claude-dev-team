@@ -121,20 +121,13 @@ func liveWorkKey(rs RunStatus) string {
 	return rs.RunID
 }
 
-// liveWorkSeqs reads the two seq facts R2 needs off one replay: the seq of
-// the halt the run sits in, and the seq of its run_completed row. The seq is
-// the journal's global counter (schema.sql: AUTOINCREMENT), so it orders rows
-// across runs — the only ordering that answers "later" for R2.
-func liveWorkSeqs(events []journal.Event, st *journal.State) (haltSeq, completedSeq int64) {
+// haltSeqOf is the halt-seq half of the live-work seq pair: the seq of the
+// halt the run sits in.
+func haltSeqOf(st *journal.State) int64 {
 	if st.Halt != nil {
-		haltSeq = st.Halt.Seq
+		return st.Halt.Seq
 	}
-	for _, ev := range events {
-		if ev.Kind == journal.KindRunCompleted {
-			completedSeq = ev.Seq
-		}
-	}
-	return haltSeq, completedSeq
+	return 0
 }
 
 // quietReading is the watchdog's and the progress reading's verdict at serve

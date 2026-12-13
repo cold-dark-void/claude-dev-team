@@ -192,7 +192,8 @@ func TestTheStagedFoldDerivesTheAttemptFromTheRunID(t *testing.T) {
 }
 
 // TestTheStagedFoldMirrorsTheGoLiveWorkConstants pins the rest of the CDT-788
-// copy pair: chief/board.go's foldLiveWork is the authority and
+// copy pair: chief/board.go's foldLiveWork is the authority (the R2 kind scope
+// folds in chief/boardcache.go since CDT-822) and
 // fixture-view.js restates it on the recorded rows, because the staged render
 // lane runs no Go (plan waiver COPY-ACCEPTED: divergence-expected — the
 // two-runtime ruling CDT-731 records for the halt-detail readers). The constants
@@ -202,10 +203,11 @@ func TestTheStagedFoldDerivesTheAttemptFromTheRunID(t *testing.T) {
 // a rule change in the authority fails this test before the page serves it.
 func TestTheStagedFoldMirrorsTheGoLiveWorkConstants(t *testing.T) {
 	paths := map[string]string{
-		"fixture-view.js": filepath.Join("web", "conformance", "fixture-view.js"),
-		"chief/board.go":  filepath.Join("..", "..", "chief", "board.go"),
-		"chief/chief.go":  filepath.Join("..", "..", "chief", "chief.go"),
-		"run/machine.go":  filepath.Join("..", "..", "run", "machine.go"),
+		"fixture-view.js":     filepath.Join("web", "conformance", "fixture-view.js"),
+		"chief/board.go":      filepath.Join("..", "..", "chief", "board.go"),
+		"chief/boardcache.go": filepath.Join("..", "..", "chief", "boardcache.go"),
+		"chief/chief.go":      filepath.Join("..", "..", "chief", "chief.go"),
+		"run/machine.go":      filepath.Join("..", "..", "run", "machine.go"),
 	}
 	lane := map[string]string{}
 	for name, path := range paths {
@@ -216,6 +218,9 @@ func TestTheStagedFoldMirrorsTheGoLiveWorkConstants(t *testing.T) {
 		lane[name] = string(raw)
 	}
 	js, board := lane["fixture-view.js"], lane["chief/board.go"]
+	// The R2 kind scope folds in boardcache.go since CDT-822: the cache fold
+	// and the full read share one set of last-wins rules.
+	goFold := board + lane["chief/boardcache.go"]
 
 	// R4 — the archive bound, in each lane's own time unit.
 	if !strings.Contains(board, "const archiveAge = 7 * 24 * time.Hour") {
@@ -228,13 +233,14 @@ func TestTheStagedFoldMirrorsTheGoLiveWorkConstants(t *testing.T) {
 	}
 
 	// R2 — only a run_completed resolves, in both lanes. The Go fold reads one
-	// kind off the replay; the staged fold sets completedSeq in one branch.
-	if !strings.Contains(board, "ev.Kind == journal.KindRunCompleted") {
-		t.Error("chief/board.go no longer reads run_completed as the resolver row: " +
+	// kind off the replay (chief/boardcache.go's fold carries the rule since
+	// CDT-822); the staged fold sets completedSeq in one branch.
+	if !strings.Contains(goFold, "ev.Kind == journal.KindRunCompleted") {
+		t.Error("the Go fold no longer reads run_completed as the resolver row: " +
 			"the staged fold mirrors a moved R2 scope (CDT-788 AC3, ruling Q1)")
 	}
-	if strings.Contains(board, "journal.KindRunFailed") {
-		t.Error("chief/board.go reads run_failed in the live-work fold: a failed " +
+	if strings.Contains(goFold, "journal.KindRunFailed") {
+		t.Error("the Go fold reads run_failed in the live-work fold: a failed " +
 			"attempt ships nothing and resolves nothing (ruling Q1)")
 	}
 	if !strings.Contains(jsKindBranch(t, js, "run_completed"), "d.completedSeq = ev.seq;") {
@@ -6443,9 +6449,12 @@ func TestTheStagedBoardRowNamesTheSlotWaitersGrantHost(t *testing.T) {
 
 	// The product is the authority the fixture copies: the waiting slot's
 	// refused grant stands in for a start record the run has not journaled.
-	raw, err := os.ReadFile(filepath.Join("..", "..", "chief", "chief.go"))
+	// CDT-822 moved the serve-time tail of the board row (the host stand-in
+	// among it) into chief/boardcache.go's finishStatus — the rule, not the
+	// file, is what the fixture copies.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "chief", "boardcache.go"))
 	if err != nil {
-		t.Fatalf("chief.go is unreadable: %v", err)
+		t.Fatalf("chief/boardcache.go is unreadable: %v", err)
 	}
 	if !strings.Contains(string(raw),
 		"if rs.Host == \"\" && slot == queue.SlotWaiting {\n\t\trs.Host = slotHost") {

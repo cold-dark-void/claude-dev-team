@@ -1,0 +1,292 @@
+package chief
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
+)
+
+// The derived board cache (SPEC-044 ### CDT-822 AC7). The board fold decodes
+// the whole journal once per row and once more for the run ids — three full
+// decodes of a 53,192-event journal per GET /v1/runs. The cache holds, per
+// run, the state the replay projects and the readings the board folds, and
+// rolls them forward on every serve through the journal engine's read-side
+// cursor (EventsAfter) and mid-replay snapshot (ReplayFrom): only the rows
+// appended since the last serve decode. No journal row is added, deleted, or
+// rewritten (ADR 0001), and the readings' answers do not move — the cache
+// moves only their cost.
+
+// boardEntry is one run's derived board state: the replayed state snapshot,
+// the live-work seq pair, and the detail readings the board row and the run
+// detail view both fold. The state pointer is immutable once stored — a
+// forward fold replays onto it through ReplayFrom, which clones — so a
+// reader that copied the entry reads a consistent snapshot.
+type boardEntry struct {
+	st           *journal.State
+	completedSeq int64
+	detail       detailState
+	caps         capsState
+}
+
+// fold rolls the entry's last-wins readings forward over rows in seq order —
+// the same per-event rules the full scan applies, so folding the tail
+// reproduces the full scan exactly.
+func (e *boardEntry) fold(evs []journal.Event) {
+	for _, ev := range evs {
+		e.detail.applyDetail(ev)
+		e.caps.applyCaps(ev)
+		if ev.Kind == journal.KindRunCompleted {
+			e.completedSeq = ev.Seq
+		}
+	}
+}
+
+// newBoardEntry replays one run's rows and folds its derived readings —
+// the cold path a fresh cache and a run the cache has not seen both take.
+func newBoardEntry(evs []journal.Event) (*boardEntry, error) {
+	st, err := journal.Replay(evs)
+	if err != nil {
+		return nil, err
+	}
+	e := &boardEntry{st: st}
+	e.fold(evs)
+	return e, nil
+}
+
+// boardCache is the board's derived state. Guarded by mu: a refresh and a
+// snapshot copy never interleave.
+type boardCache struct {
+	mu      sync.Mutex
+	cursor  int64
+	order   []string
+	entries map[string]*boardEntry
+}
+
+// resetLocked drops every cached answer. A failed refresh and a regressed
+// seq both take it, so the next serve rebuilds from the journal — the
+// fail-closed fallback the full read answers.
+func (bc *boardCache) resetLocked() {
+	bc.cursor = 0
+	bc.order = nil
+	bc.entries = nil
+}
+
+// boardMaxSeq reads the journal's current seq high-water mark. The seq is
+// the events table's rowid (schema.sql: AUTOINCREMENT), so the aggregate is
+// O(1) and a fresh journal that regressed it is visible before any row of
+// the wrong journal folds onto a cached state.
+func (c *Chief) boardMaxSeq(ctx context.Context) (int64, error) {
+	var max int64
+	row, err := c.eng.QueryRow(ctx, "SELECT COALESCE(MAX(seq), 0) FROM events")
+	if err != nil {
+		return 0, err
+	}
+	if err := row.Scan(&max); err != nil {
+		return 0, err
+	}
+	return max, nil
+}
+
+// refreshBoard rolls the board cache forward to the journal's tail. The rows
+// appended since the last serve are the whole read, so a halt or a
+// completion appended after one board read stands in the next one — the
+// freshness bound is one poll. Every failure resets the cache, so the
+// caller's fallback is the full read the cache replaced — the cache never
+// widens or delays an answer.
+func (c *Chief) refreshBoard(ctx context.Context) error {
+	bc := &c.board
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+
+	max, err := c.boardMaxSeq(ctx)
+	if err != nil {
+		bc.resetLocked()
+		return err
+	}
+	if bc.cursor > max {
+		// A regressed seq is a fresh journal under the same engine: the
+		// cached states answer a journal that no longer exists.
+		bc.resetLocked()
+	}
+	if bc.cursor == max {
+		return nil
+	}
+	if bc.entries == nil {
+		bc.entries = map[string]*boardEntry{}
+	}
+	evs, err := c.eng.EventsAfter(ctx, bc.cursor)
+	if err != nil {
+		bc.resetLocked()
+		return err
+	}
+	// Group the tail by run, keeping the seq order inside each group and the
+	// first-appearance order across groups — the order the full read's
+	// first-appearance scan answers.
+	var (
+		groups = map[string][]journal.Event{}
+		fresh  []string
+		seen   = map[string]bool{}
+	)
+	for _, ev := range evs {
+		if bc.entries[ev.RunID] == nil && !seen[ev.RunID] {
+			seen[ev.RunID] = true
+			fresh = append(fresh, ev.RunID)
+		}
+		groups[ev.RunID] = append(groups[ev.RunID], ev)
+	}
+	for _, runID := range fresh {
+		bc.order = append(bc.order, runID)
+	}
+	freshSet := map[string]bool{}
+	for _, runID := range fresh {
+		freshSet[runID] = true
+		e, err := newBoardEntry(groups[runID])
+		if err != nil {
+			bc.resetLocked()
+			return err
+		}
+		bc.entries[runID] = e
+	}
+	for runID, tail := range groups {
+		if freshSet[runID] {
+			continue
+		}
+		e := bc.entries[runID]
+		st, err := journal.ReplayFrom(e.st, tail)
+		if err != nil {
+			bc.resetLocked()
+			return err
+		}
+		e.st = st
+		e.fold(tail)
+	}
+	// The cursor is the last folded row's seq: rows appended between the max
+	// read and the tail read fold on the next serve, never twice.
+	if len(evs) > 0 {
+		bc.cursor = evs[len(evs)-1].Seq
+	}
+	return nil
+}
+
+// boardSnapshot copies one run's entry out of the cache under its lock. The
+// callers read it in the same serve that refreshed the cache — Runs and Run
+// refresh first — so a false here is a run the journal carries no rows for,
+// or a serve on the fail-closed path.
+func (c *Chief) boardSnapshot(runID string) (boardEntry, bool) {
+	bc := &c.board
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+	e, ok := bc.entries[runID]
+	if !ok {
+		return boardEntry{}, false
+	}
+	return *e, true
+}
+
+// boardIDs lists the run ids the cache carries, in first-appearance order —
+// the order the full read answers.
+func (c *Chief) boardIDs() []string {
+	bc := &c.board
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+	ids := make([]string, len(bc.order))
+	copy(ids, bc.order)
+	return ids
+}
+
+// boardRuns serves the board rows from the cache and folds the live-work
+// rules over the served set at serve time — the same fold the full read
+// runs, so one row per ticket and one needs-operator reading reach every
+// reader (CDT-788 R1–R5). A refresh that failed answers with the full read.
+func (c *Chief) boardRuns(ctx context.Context) ([]RunStatus, error) {
+	if err := c.refreshBoard(ctx); err != nil {
+		return c.runsFull(ctx)
+	}
+	slots, err := c.Queue.Slots(ctx)
+	if err != nil {
+		return c.runsFull(ctx)
+	}
+	ids := c.boardIDs()
+	now := c.now()
+	out := make([]RunStatus, 0, len(ids))
+	for _, id := range ids {
+		e, ok := c.boardSnapshot(id)
+		if !ok {
+			return c.runsFull(ctx)
+		}
+		out = append(out, c.boardRow(ctx, e, slots, now))
+	}
+	c.foldLiveWork(out, now)
+	return out, nil
+}
+
+// boardRow builds one board row from a cache entry and the serve-time
+// readings: the quiet reading, the shipped reading, the phase, and the
+// queue state all still read at serve time over the served set (AC7).
+func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
+	now time.Time) RunStatus {
+	st := e.st
+	slot, slotHost := slotState(slots, st.RunID)
+	rs := RunStatus{
+		RunID: st.RunID, State: st.Name(), Ticket: st.Ticket, Workflow: st.Workflow,
+		Model: st.Model, Owner: st.Owner, Stint: st.Stint,
+		LastHeartbeatTS: st.HeartbeatTS,
+		Slot:            slot,
+		SlotHost:        slotHost,
+		Phase:           c.currentPhase(ctx, st.RunID),
+		QueuePosition:   queuePosition(slots, st.RunID),
+		RunnerType:      c.runnerType(),
+	}
+	// The live-work fold's readings (CDT-788 AC1), carried off the cached
+	// replay: the halt row's seq, the completed row's seq, and the
+	// watchdog's quiet reading at serve time.
+	rs.status, rs.newestTS = st.Status, st.LastTS
+	rs.haltSeq, rs.completedSeq = haltSeqOf(st), e.completedSeq
+	rs.quietNow = quietReading(st, now)
+	// The shipped reading (SPEC-044 ### CDT-812 AC3) rides the serve-time
+	// fold as before: the ship card and the master commit are read now, so a
+	// release that lands between two polls reads Shipped on the next one.
+	rs.shippedNow = st.Status == journal.StatusHalted && st.Ticket != "" &&
+		c.shipCardForTicket(st.Ticket) && c.masterCommitForTicket(st.Ticket)
+	// The board row carries the host and the title (CDT-763-C4) off the
+	// cached detail fold — the same fold the detail page reads.
+	rs.Host, rs.Title = string(e.detail.host), e.detail.title
+	c.finishStatus(ctx, &rs, st, slot, slotHost)
+	return rs
+}
+
+// finishStatus fills the serve-time tail every status row shares: the title
+// backfill, the host fallbacks, and the halt report.
+func (c *Chief) finishStatus(ctx context.Context, rs *RunStatus, st *journal.State,
+	slot, slotHost string) {
+	if rs.Title == "" && st.Ticket != "" {
+		// The backfill (SPEC-045 ### CDT-789 AC1): a run the journal leaves
+		// untitled whose ticket resolves to a titled item gains its one
+		// ticket.title row here, once, and the served row reads the store's
+		// H1 from this serve onward.
+		rs.Title = c.backfillTitle(ctx, rs.RunID, st.Ticket)
+	}
+	// A run that waits for a spawn slot has no start row yet, so the
+	// refused grant's host stands in.
+	if rs.Host == "" && slot == queue.SlotWaiting {
+		rs.Host = slotHost
+	}
+	if rs.Host == "" {
+		// The journal names no host command (a native runner's seam spawns
+		// no host CLI): the chief's own record of the routed start names
+		// the host — the same reading Correct resolves first (CDT-763-C4).
+		c.mu.Lock()
+		rec, ok := c.runs[rs.RunID]
+		c.mu.Unlock()
+		if ok && rec.Host != "" {
+			rs.Host = string(rec.Host)
+		}
+	}
+	if st.Halt != nil {
+		h := haltReport(rs.RunID, *st.Halt)
+		rs.Halt = &h
+	}
+}
