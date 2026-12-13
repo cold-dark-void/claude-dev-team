@@ -36,16 +36,33 @@ const shipCardRelPath = ".claude/autopilot"
 // cardDecisionProceed and cardDecisionMerge are its two ship verdicts — the
 // vocabulary skills/autopilot/append-card.sh writes for a ship ruling. A
 // ship-choice card with any other decision is no ship (SPEC-044 CDT-812 AC1a).
+// The two gates beside ship-choice (cardGateScopeConfirm, cardGatePlanApprove)
+// and the rest of the verdict vocabulary the phase ladder reads
+// (cardDecisionHalt, cardDecisionRework, cardDecisionPR, cardDecisionApprove)
+// are in the same closed sets (SPEC-044 ### CDT-816 AC2).
+//
+// cardDecisionApprove is the writer's clean-pass word at plan-approve
+// (skills/autopilot/self-answer.md M4 § e: scope-confirm → proceed,
+// plan-approve → approve, ship-choice → pr), so it is the plan-approve verdict
+// the live ledgers carry most.
 const (
-	cardGateShipChoice  = "ship-choice"
-	cardDecisionProceed = "proceed"
-	cardDecisionMerge   = "merge"
+	cardGateShipChoice   = "ship-choice"
+	cardGateScopeConfirm = "scope-confirm"
+	cardGatePlanApprove  = "plan-approve"
+	cardDecisionProceed  = "proceed"
+	cardDecisionApprove  = "approve"
+	cardDecisionMerge    = "merge"
+	cardDecisionHalt     = "halt"
+	cardDecisionRework   = "rework"
+	cardDecisionPR       = "pr"
 )
 
-// decisionCard is the part of one ledger line this reading takes: the gate the
-// card asked at and the verdict it carries. SPEC-033 M13's frozen key order
-// carries both; every other key is data this package never reads.
+// decisionCard is the part of one ledger line these readings take: the gate the
+// card asked at, the verdict it carries, and the stamp the phase fold orders
+// the ledger set on (chief.ledgerPhase). SPEC-033 M13's frozen key order
+// carries all three; every other key is data this package never reads.
 type decisionCard struct {
+	TS       string `json:"ts"`
 	Decision string `json:"decision"`
 	Gate     string `json:"gate"`
 }
@@ -86,15 +103,20 @@ func (c *Chief) cardLedgerPaths(ticket string) ([]string, error) {
 	return append(paths, own), nil
 }
 
-// shipCardForTicket reports whether the ticket's ledger set carries a
-// ship-choice card with a ship verdict — the card the operator's ship ruling
-// wrote (SPEC-044 CDT-812 AC1a, AC3). Any card of the set counts: the reading
-// is ticket-scoped history, so a ship card an earlier attempt wrote stands, and
-// a later halt card does not undo the release that landed. No ledger, an
-// unreadable ledger, and a ticket outside the safe shape all answer no card —
-// the reading fails closed and the halt keeps the reading the journal gives it.
-// A corrupt line is skipped, never fatal (chief/halts.go's torn-last-line rule).
-func (c *Chief) shipCardForTicket(ticket string) bool {
+// foldLedgerCards walks the ticket's decision-card ledger set and hands every
+// readable card to each, in set order — the ledger scaffold the package's two
+// ledger readings share (SPEC-044 ### CDT-812 AC3's ship card, ### CDT-816
+// AC1's phase fold). each answers whether the walk is done: true stops it, and
+// foldLedgerCards answers true when a card stopped it, false when no card did.
+//
+// Every failure is a smaller walk, never a refusal: a ticket outside the safe
+// shape, no ledger directory, an unreadable ledger, and a corrupt line are all
+// skipped (chief/halts.go's torn-last-line rule — the rule SPEC-044
+// ### CDT-812 AC3 and ### CDT-816 AC3 cite by its ship-card reader's name, and
+// the rule this walker now carries). The cost is file reads over
+// the record root and nothing else — the ### CDT-822 AC2 law: no subprocess per
+// row or per request.
+func (c *Chief) foldLedgerCards(ticket string, each func(decisionCard) bool) bool {
 	paths, err := c.cardLedgerPaths(ticket)
 	if err != nil {
 		return false
@@ -113,15 +135,29 @@ func (c *Chief) shipCardForTicket(ticket string) bool {
 			if jsonUnmarshal([]byte(line), &card) != nil {
 				continue
 			}
-			if card.Gate != cardGateShipChoice {
-				continue
-			}
-			if card.Decision == cardDecisionProceed || card.Decision == cardDecisionMerge {
+			if each(card) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// shipCardForTicket reports whether the ticket's ledger set carries a
+// ship-choice card with a ship verdict — the card the operator's ship ruling
+// wrote (SPEC-044 CDT-812 AC1a, AC3). Any card of the set counts: the reading
+// is ticket-scoped history, so a ship card an earlier attempt wrote stands, and
+// a later halt card does not undo the release that landed. No ledger, an
+// unreadable ledger, and a ticket outside the safe shape all answer no card —
+// the reading fails closed and the halt keeps the reading the journal gives it.
+// The walk, the skip rules, and the cost law are foldLedgerCards'.
+func (c *Chief) shipCardForTicket(ticket string) bool {
+	return c.foldLedgerCards(ticket, func(card decisionCard) bool {
+		if card.Gate != cardGateShipChoice {
+			return false
+		}
+		return card.Decision == cardDecisionProceed || card.Decision == cardDecisionMerge
+	})
 }
 
 // masterBranch is the branch the shipped reading reads: the default branch the

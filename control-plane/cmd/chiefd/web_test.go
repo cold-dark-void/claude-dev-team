@@ -24,7 +24,6 @@ import (
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	runmachine "github.com/cold-dark-void/claude-dev-team/control-plane/run"
-	"github.com/cold-dark-void/claude-dev-team/control-plane/spool"
 )
 
 // postBody posts one JSON body and returns the status and the body.
@@ -1836,10 +1835,7 @@ func seedStoppedRunsChief(t *testing.T, stoppedIDs []string, completedID string)
 
 	return chief.NewWithAdapter(eng, hostadapter.New(&agent.Agent{}),
 		chief.WithModelMap(fixtureModels{}),
-		chief.WithVersion(fixtureVersion, fixtureCommit),
-		chief.WithPhaseEvents(func(context.Context, string) ([]spool.Record, error) {
-			return nil, nil
-		}))
+		chief.WithVersion(fixtureVersion, fixtureCommit))
 }
 
 // ticketOfRunID names the ticket a slug run id carries: the first two
@@ -3194,9 +3190,6 @@ func fixtureChief(t *testing.T, opts ...chief.Option) (*journal.Engine, *chief.C
 		append([]chief.Option{
 			chief.WithModelMap(fixtureModels{}),
 			chief.WithVersion(fixtureVersion, fixtureCommit),
-			chief.WithPhaseEvents(func(context.Context, string) ([]spool.Record, error) {
-				return nil, nil
-			}),
 		}, opts...)...)
 	return eng, c
 }
@@ -3423,10 +3416,7 @@ func seedSummaryChief(t *testing.T, rows []chief.RunDetail) *chief.Chief {
 
 	return chief.NewWithAdapter(eng, hostadapter.New(&agent.Agent{}),
 		chief.WithModelMap(fixtureModels{}),
-		chief.WithVersion(fixtureVersion, fixtureCommit),
-		chief.WithPhaseEvents(func(context.Context, string) ([]spool.Record, error) {
-			return nil, nil
-		}))
+		chief.WithVersion(fixtureVersion, fixtureCommit))
 }
 
 // jsGateActions lifts the shipped action gate: each verb, the states it is
@@ -7759,10 +7749,7 @@ func seedTimelineChief(t *testing.T) *chief.Chief {
 
 	return chief.NewWithAdapter(eng, hostadapter.New(&agent.Agent{}),
 		chief.WithModelMap(fixtureModels{}),
-		chief.WithVersion(fixtureVersion, fixtureCommit),
-		chief.WithPhaseEvents(func(context.Context, string) ([]spool.Record, error) {
-			return nil, nil
-		}))
+		chief.WithVersion(fixtureVersion, fixtureCommit))
 }
 
 // servedEvents reads one run's journal rows off a live handler — the same
@@ -16891,7 +16878,7 @@ func stageBarWords(t *testing.T, js string) []string {
 	return jsStringArray(t, js, `(?s)const STAGE_WORDS = \[(.*?)\];`)
 }
 
-// phaseRungs lifts the shipped PHASE_STAGES table: the spool's phase ladder
+// phaseRungs lifts the shipped PHASE_STAGES table: the served phase ladder
 // mapped onto the stage bar's segments. STAGE_WORDS.length is read as the bar's
 // word count, the way app.js resolves it.
 func phaseRungs(t *testing.T, js string) map[string]int {
@@ -16975,10 +16962,10 @@ func stageTrailReading(t *testing.T, js, phase string, stage int) []string {
 }
 
 // AC1: the stage bar fills from the run's own phase trail. The bar reads the
-// served `phase` word (chief/board.go's currentPhase, the spool's ladder) through
+// served `phase` word (chief/board.go's currentPhase, the derived ladder) through
 // one fixed mapping, lights the segments the run passed, marks the segment it
 // occupies, reads `wrap` past the bar's last segment, and keeps the neutral grey
-// trail for a run the spool never wrote. The live evidence: the CDT-811 render
+// trail for a run that serves no phase. The live evidence: the CDT-811 render
 // review found both live runs' six bars grey 46 minutes in, one past Build and QA.
 func TestTheStageBarFillsFromTheRunsPhase(t *testing.T) {
 	js := webAsset(t, "app.js")
@@ -17013,7 +17000,7 @@ func TestTheStageBarFillsFromTheRunsPhase(t *testing.T) {
 	}
 
 	// The bar fills from that reading and nothing else: the served phase first,
-	// the conformance-only numeric stage for a row the spool named no phase for,
+	// the conformance-only numeric stage for a row that serves no phase,
 	// and -1 — the neutral trail — for a row that names neither.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function summaryWorkingCard\(r\) \{.*const stage = stageIndex\(r\);`))

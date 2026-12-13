@@ -2227,6 +2227,107 @@ the agent writes frames, never builds them.
   a ship approval is decision `merge`. The delivery commit carries no
   run journal, no `.claude/runs/` entry, no `.db` file, and no render.
 
+### CDT-816
+  On 2026-12-12 every served run answered `phase: null` — 57 of 57 on
+  the live board. The served field folds the C3 phase-event spool
+  (CDT-642 C3), and the spool has no writer: `$MROOT/.claude/runs/spool/`
+  is empty, so `currentPhase` fails closed to nothing and every Chief UI
+  phase bar (SPEC-045 ### CDT-813 AC1) stays grey on real data. The
+  served phase reads the durable records the run already writes instead —
+  the run's own journal rows and its ticket's decision-card ledger. The
+  live `run.db` schema drift (the `events` CHECK refusing `run_progress`)
+  and the silent `journalProgress` swallow are CDT-824's, not this
+  ticket's: the phase reading writes no journal row and reads no
+  `run_progress` row, so the two tickets are independent.
+
+- **AC1.** `GET /v1/runs` and `GET /v1/runs/{id}` serve the run's current
+  phase on the served `phase` field, in the vocabulary the Chief UI's
+  stage bar reads (SPEC-045 ### CDT-813 AC1): `claim`, `plan`,
+  `implement`, `review`, `qa`, `ship`, `wrap`. The reading is serve-time
+  and derived (the CDT-788 shape): it folds the replayed journal state
+  and the ticket's decision-card ledger set — `.claude/autopilot/<ticket>.jsonl`
+  plus its `<ticket>-*.jsonl` child ledgers, the ledger-set rule of
+  ### CDT-812 AC3 — so both board reads answer identically by
+  construction (### CDT-822 AC7). No new journal event kind, no spool
+  write, no orchestrate-skill change, and the UI consumes the word
+  unchanged.
+  Verify: bash control-plane/test.sh
+- **AC2.** The mapping is one and fixed. A run whose journal carries no
+  rows serves no phase. A claimed run whose ledger set carries no mapped
+  card serves `claim`. The last mapped card in the ledger set wins:
+  scope-confirm `halt`/`rework` → `claim`; scope-confirm
+  `proceed`/`approve` → `plan`; plan-approve `halt`/`rework` → `plan`;
+  plan-approve `proceed`/`approve` → `implement`; ship-choice
+  `halt`/`proceed`/`approve`/`pr` → `ship`; ship-choice
+  `rework` → `implement`; ship-choice `merge` → `wrap`. A
+  `run_completed` row serves `wrap`; a failed run with no mapped card
+  keeps `claim`. A decision the mapping does not name (`reroute-epic`)
+  leaves the reading at the previous mapped card's rung. `review` and
+  `qa` are never served by this reading — the ledger carries no signal
+  between plan-approve and ship-choice, so that stretch serves
+  `implement` (the coarseness is named, not guessed away). The numeric
+  `stage` field stays unset on live rows: the fixture lane's recorded
+  fill (SPEC-045 ### CDT-813 AC1) is conformance-only.
+  *Errata (2026-12-13, Tech Lead review of the first delivery): each gate's
+  clean-pass spelling is mapped beside `proceed`, so the table names
+  `proceed`/`approve` at scope-confirm, plan-approve, and ship-choice.
+  `skills/autopilot/self-answer.md` M4 § e answers a clean gate
+  scope-confirm → `proceed`, plan-approve → `approve`, ship-choice → `pr`, and
+  the live ledgers carry plan-approve `approve` 259 times against `proceed` 44
+  (scope-confirm `approve` 2, ship-choice `approve` 1), so a table that named
+  only `proceed` served `plan` for most runs past plan-approve. The rungs,
+  their order, the win rule, and the fail-closed law are unchanged: this
+  extends the decision vocabulary of the same mapping.*
+  Verify: bash control-plane/test.sh
+- **AC3.** The reading fails closed (the CDT-813 AC1 law): a run with no
+  phase data — no `run_claimed` row and no mapped card — keeps `phase`
+  absent, and the UI keeps the neutral grey trail. An unreadable or
+  corrupt ledger line is skipped, never fatal (the
+  `shipCardForTicket` torn-line rule); a ledger that cannot be read
+  leaves the journal-derived rung standing.
+  Verify: bash control-plane/test.sh
+- **AC4.** The reading obeys the CDT-822 cost law: file reads over the
+  record root only — no subprocess per row or per request (the
+  ### CDT-822 AC2 lesson) — no journal row added, deleted, or
+  rewritten, and the served rows equal the fold on the cache and on the
+  full-read fallback.
+  Verify: bash control-plane/test.sh
+- **AC5.** Unit tests cover each transition — `claim` → `plan` →
+  `implement` → `ship` → `wrap` — the parked-at-gate readings, a run
+  with no phase data (the null case), the child-ledger set, and a
+  corrupt ledger line.
+  Verify: bash control-plane/test.sh
+- **AC6.** [process] Before ship, the run renders Today on real data
+  with a run past Plan — the branch chiefd over copies of the live
+  journal and the live ledger set (never the live files; never
+  committed), light and dark — into `/tmp/CDT-816-renders/`, and halts
+  with the paths for the driver's visual review. The phase on the
+  installed chiefd is post-deploy; the driver's live verification of
+  the served bars happens after release (the operator's binding
+  answer). Ship as a patch release: the plugin version pair
+  (CHANGELOG.md + `.claude-plugin/plugin.json`) and
+  `control-plane/VERSION` bump patch only; the delivery commit's
+  subject ends `(CDT-816)` and carries no render, no `.db` file, and no
+  `.claude/runs/` entry.
+
+## Alternatives considered — CDT-816
+
+- **Write the C3 spool from the run's lease owner (CDT-642 AC4's stated
+  shape).** Rejected for AC1: the only phase signal such a writer could
+  derive is the same ledger fold — a writer would duplicate the derive
+  one hop away and add a second record-root file the fold must keep in
+  step with the journal, when the serve-time fold can read the record
+  the run already writes.
+- **Derive the phase from the run's `run_halted` rows (the gate name the
+  park's detail carries, CDT-731 AC4).** Rejected for AC2: the journal
+  carries no gate mark for a self-answered card — autopilot proceeds
+  past scope-confirm and plan-approve without a halt row — so the
+  journal alone cannot place a run between gates; the ledger is the
+  gate history.
+- **A new journal event kind carrying the phase.** Rejected for AC1:
+  the operator's binding answer names this a halt-and-ask condition, and
+  the ledger answers without one.
+
 ## Notes
 
 CDT-721-C4 (chief admission) closes premise P4 (§ Overview): `queue.Queue.Grant`
@@ -2563,6 +2664,8 @@ gap, not a guarantee.
 
 | Date | Change |
 |------|--------|
+| 2026-12-13 | CDT-816 AC2 errata (Tech Lead REQUEST CHANGES on the first delivery, `d4e324d6`): the mapping's clean-pass vocabulary was incomplete. `skills/autopilot/self-answer.md` M4 § e answers a clean gate `scope-confirm → proceed`, `plan-approve → approve`, `ship-choice → pr`, so the dominant plan-approve verdict on the live record is `approve` (259 against 44 `proceed`; scope-confirm `approve` 2, ship-choice `approve` 1) and a table that named only `proceed` served `plan` for most runs past plan-approve. AC2's table now names `proceed`/`approve` at all three gates — the rungs, their order, the last-mapped-card rule, and the fail-closed law are unchanged, and the AC's ladder proofs now plant `approve` cards. The same review landed the copy-extract the plan owed (SPEC-003): `chief.foldLedgerCards` is the ledger-set walk `shipCardForTicket` and `ledgerPhase` now share, each keeping only its per-card rule, and `cardMovesOn` names its own fail-closed arm — an unparseable stamp keeps the best card, so a first mapped card stamped unparseably freezes the reading at the earliest rung the set proved. |
+| 2026-12-13 | CDT-816 scoped (light): the served `phase` is null on every live run because the C3 phase-event spool (CDT-642 C3) has no writer — `$MROOT/.claude/runs/spool/` is empty, so `chief.currentPhase` fails closed to nothing and every Chief UI phase bar (SPEC-045 ### CDT-813 AC1) stays grey on real data. The served phase derives at serve time from the records the run already writes — the replayed journal state plus the ticket's decision-card ledger set (the `### CDT-812` AC3 ledger-set rule), mapped onto the UI's ladder vocabulary (`claim`/`plan`/`implement`/`review`/`qa`/`ship`/`wrap`; last mapped card wins, `run_completed` → `wrap`, no data → absent). No new journal event kind, no spool write, no orchestrate-skill change. The live `run.db` CHECK drift and the silent `journalProgress` swallow stay CDT-824's — the phase reading writes no journal row and reads no `run_progress` row. New `### CDT-816` AC1–AC5 plus AC6 as the `[process]` release AC (patch; renders into `/tmp/CDT-816-renders/` for the driver's review, live bars verified post-deploy per the operator's binding answer). |
 | 2026-12-13 | CDT-823 spec-alignment amendment (Step 10b; spec text and one code comment only, no product-behavior change): the shipped turn-end decoder has two arms and CDT-812 AC1c named one. `### CDT-812` AC1c now names both arms and the stream each rides — arm (c1): the recorder stream's `sessionUpdate: "turn_completed"` on the `_x.ai/session/update` extension channel (the AC4 fixtures' source); arm (c2): the ACP transport's turn-end frame, a JSON-RPC response on the child's stdout with no `method`, a non-null `id`, and a non-empty `result.stopReason` — the answer to the client's `session/prompt` request, which ACP v1 requires to carry `stopReason` — and states the AC's meaning unchanged: the session's turn has ended once, the reading sticky. `### CDT-812` AC4's provenance now covers the four live sessions: the CDT-819 session `01a26d98-33e1-7761-b0a9-0eb6fc235a80` joins CDT-717-r2, CDT-741, and CDT-810 (`TestRecordedTurnEndFramesSpanTheThreeLiveSessions` → `TestRecordedTurnEndFramesSpanTheFourLiveSessions`). `### CDT-823` AC3 records the shipped surface for this patch: the missing-signal reading `shipped_leg_stop` rides the agent Status verb and the node-agent CLI's `status` verb, and the chief board surface (`hostadapter.Adapter.Observe` → `GET /v1/checks` → the board) is deferred, not dropped. In `control-plane/hostadapter/launch.go` the `acpTurnEndFrame` citation is corrected from "CDT-823 AC1c" (CDT-823 AC1 has no lettered sub-items) to CDT-812 AC1c arm (c2). |
 | 2026-12-13 | CDT-823 scoped (light): the CDT-812 shipped close leg did not fire on CDT-819, the first run chiefd 0.9.22 launched, and every guard the leg reads stood on the record — the supervisor heartbeated to the operator stop with the merge card (08:23:34Z), the master fold that names the ticket (landed 07:51:58Z, the git read replayed live), and five recorded `turn_completed` frames (the turn-end reading sticky since 05:27:59Z) all standing. The scope-time audit found the CDT-812 AC4 proofs ride the suite's `tailCapture` mirror, not the production `hostadapter.Capture`, and no suite test drives the leg through the halt → park → resume → steer → ship-card → turn-end shape, so the failing combination has no regression net; and the live `.claude/runs/run.db` was created by an older schema whose `events` CHECK refuses `run_progress` (0 `run_progress` rows in 54,230 events since 2026-11-19), so every `Machine.Progress` write on this install fails and `journalProgress` swallows it — a verified constraint any new close-leg signal must not repeat. New `### CDT-823` AC1–AC4; AC4 is the `[process]` release AC (patch; `control-plane/VERSION` moves, the plugin version triple rides). Root cause is not yet named: the reproduction test (AC2) owns that — the suspect set (capture seam after park/resume, the card boundary after resume, the master read on timeout) stays open, unverified. |
 | 2026-12-12 | CDT-814 shipped: the park e2e's correction reaches `running`. The scope-time diagnosis stands unchanged — the evidence named exactly the mechanism it predicted. **AC1** — the trigger is reproduced on the pre-fix tree two ways. (a) The flake: 10 runs of `TestABoardRunParksOnAGenuineHaltCardAndTheCorrectionAnswersIt` at `-race` on the pristine `HEAD` tree → **4 FAIL / 6 PASS**, every failure the CI signature `e2e_test.go:847: state never reached running, last state "halted:workflow_halt"`, the state parked for the whole 10 s deadline. (b) The deterministic pin: new `TestSuperviseTheConsumedHaltCardNeverReHaltsTheResumedAttempt` parks a real supervision loop on a halt card, resumes it through the machine (the corrections verb's one call), then re-stamps the consumed card to the resume row's own `AttemptTS` — the card, the park, and the resume in one journal second, by the fixture and not by clock luck. Pre-fix it fails 3/3 with `state = halted:workflow_halt` and `run_halted rows = 2` (the consumed card re-halted the resumed attempt); post-fix it passes. **AC2** — the fix is the halt leg's read, in `control-plane/agent/agent.go`: the read's identity is the card's position in the append-only ledger (`ledgerCard` = file + line, SPEC-033 M13), because the RFC3339-second stamp cannot order the consumed card, the park row, and the resume row. The supervision loop carries the card its park consumed (`parkConsumed`, `workflowEnd`'s new parameter, noted in `supervise` beside `progressTS`) and the running-state read skips that card and every earlier card of that ledger, so the consumed card is the prior attempt's verdict by construction. `terminalHaltCard` returns the terminal card's position; the parked run's clear read passes no memory, so CDT-751 AC4's standing halt keeps its park and CDT-719 AC1's `card.Before(boundary)` guard is unchanged on both sides. A card the resumed attempt appends after the consumed one — same stamp, next position — still parks (pinned in the same test and by the e2e's second card). Unit pins: that test plus `TestTerminalHaltCardSkipsTheCardAParkConsumed` on the read's identity rule. **AC3** — 50-run proof (G-02 `golang:1.27-bookworm@sha256:4fa7c968…`, the digest the CI control-plane job pins): the e2e at `-race -count=50` in one invocation, with `go test ./... -count=1 -race` running concurrently as the second suite (the CDT-810 load shape). The first two cycles ran before the AC4 sweep and scored 50 PASS and 49 PASS / 1 FAIL — the failure is not the boundary race (`e2e_test.go:819: the routed run never recorded its runner handover`, 0.12 s) and it became sweep finding 2 below. The two cycles after the sweep: **50 PASS / 0 FAIL** each — **100 PASS / 0 FAIL**, zero failures — and both concurrent load suites green (13 packages `ok`, 0 FAIL each). `bash control-plane/test.sh -race` green: 13 packages `ok`, exit 0. **AC4 sweep** — every fixed wait on a state change in `control-plane/chief/e2e_test.go`, inventoried: nine deadline poll loops (the 25 ms `waitForBoardState` and its inline kin, `waitForFrames`, `pastCardSecond`) already ride a poll tick and are unchanged, and two bare reads are cured. (1) `time.Sleep(400 * time.Millisecond)` before the CDT-751 AC6 never-parks assertion → the suite's new `parkWindow`, ten 100 ms supervisor poll ticks — the cadence the card leg reads on (the CDT-808 AC1 pattern). (2) the `runReady` handover check that followed `waitForBoardState(running)` in both CDT-731 route legs — the check-then-act the load proof caught: the board reads `running` off the journal rows while the runner handover record lands with the spawn, so a loaded runner shows the state before the record. Both legs now poll the pair as one condition through the new `waitForRunningHandover`, the shape this file's own route proofs at its head already use. No timeout, deadline, or wait bound is raised anywhere; `c.StartWait` and the 10 s poll deadlines stand unchanged. **Foreign flake named, not fixed (AC5's rule)** — one concurrent load cycle took `control-plane/journal` `TestReplayProjectsEveryKind`: `replay_test.go:203: attempt boundary = "…:30Z", want the run_started ts "…:29Z"`. Pre-existing and untouched by this change: the assertion pins CDT-719 AC1's boundary to the `run_started` row, while CDT-731 AC3/CDT-751 AC2 move the boundary to the `run_resumed` row's ts, so the seed's rows must share one wall-clock second for it to hold — the same second-truncation family, out of this AC's scope (confined to `chief/e2e_test.go`), for the driver to rule on. **AC5** — patch release: `control-plane/VERSION` 0.9.20 → 0.9.21 (the SPEC-010 Step 4.14 gate); the plugin version triple rides the same patch at `/release`. The card schema, the ledger's write side, and the journal are untouched. |

@@ -969,20 +969,21 @@ function runGlyphCell(r) {
 const STAGE_WORDS = ["Scope", "Plan", "Build", "Tech Lead review", "QA", "Ship"];
 
 // PHASE_STAGES is the bar's one reading of the run's phase (SPEC-045 ###
-// CDT-813 AC1): the spool's ladder — the vertices the lifecycle graph names and
-// chief/board.go's currentPhase folds into the served `phase` word — mapped onto
-// STAGE_WORDS in order, one fixed pair per rung. `wrap` is past the bar's last
-// segment, so a run that reached it reads the whole trail lit and the bar gains
-// no seventh segment. A phase word this table does not name fills nothing: the
-// bar fails closed to its neutral trail (ruling G2), which is what the fixture
-// lane's runs read, since the spool wrote no phase for them.
+// CDT-813 AC1): the phase ladder — the vertices the lifecycle graph names and
+// chief/board.go's currentPhase derives into the served `phase` word
+// (SPEC-044 ### CDT-816) — mapped onto STAGE_WORDS in order, one fixed pair per
+// rung. `wrap` is past the bar's last segment, so a run that reached it reads
+// the whole trail lit and the bar gains no seventh segment. A phase word this
+// table does not name fills nothing: the bar fails closed to its neutral trail
+// (ruling G2), which is what the fixture lane's runs read, since its phase words
+// come from its run_progress row and never from the served ladder.
 const PHASE_STAGES = {
   claim: 0, plan: 1, implement: 2, review: 3, qa: 4, ship: 5, wrap: STAGE_WORDS.length,
 };
 
 // stageIndex is the bar's fill index for one run: the phase rung first, and the
-// conformance-only numeric stage for a row the spool named no phase for — the
-// fixture lane records the artboard's stage on its run_progress row (ruling
+// conformance-only numeric stage for a row the served phase names nothing for —
+// the fixture lane records the artboard's stage on its run_progress row (ruling
 // T5.10). A row that names neither reads -1, the neutral trail.
 function stageIndex(r) {
   const rung = PHASE_STAGES[r.phase];
@@ -2240,8 +2241,8 @@ function summaryWorkingCard(r) {
   card.appendChild(row);
   // The stage bar (G2's fixed shape): the six segments and their words, filled
   // from the run's own phase trail — the segments it passed wear their lit
-  // state, the phase it occupies wears the current mark, and a run the spool
-  // named no phase for keeps the neutral trail (SPEC-045 ### CDT-813 AC1).
+  // state, the phase it occupies wears the current mark, and a run that serves
+  // no phase keeps the neutral trail (SPEC-045 ### CDT-813 AC1).
   const steps = el("div", "summary-card-steps");
   conf(steps, 'data-conf="calm-progress"');
   const labels = el("div", "summary-card-steplbl");

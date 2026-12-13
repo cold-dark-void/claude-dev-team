@@ -1,7 +1,6 @@
 package chief
 
 import (
-	"context"
 	"strings"
 	"time"
 
@@ -9,54 +8,135 @@ import (
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
-	"github.com/cold-dark-void/claude-dev-team/control-plane/spool"
 )
 
-// spoolPhases is the default phase-event read: the C3 phase-event spool
-// (control-plane/spool) — the phase-event contract that names the lifecycle
-// vertex a run occupies. The chief reads it; it never writes it: the
-// spool's one writer is the run's lease owner (control-plane/run,
-// CDT-642 AC4).
-type spoolPhases struct{}
+// The phase ladder (SPEC-044 ### CDT-816 AC1): the words the Chief UI's stage
+// bar reads (SPEC-045 ### CDT-813 AC1 — cmd/chiefd/web/app.js PHASE_STAGES maps
+// them onto the six segments). The page consumes the word unchanged; review
+// and qa are on the bar but this reading never serves them (AC2).
+const (
+	phaseClaim     = "claim"
+	phasePlan      = "plan"
+	phaseImplement = "implement"
+	phaseShip      = "ship"
+	phaseWrap      = "wrap"
+)
 
-// PhaseEvents reads one run's phase events, in spool order.
-func (spoolPhases) PhaseEvents(_ context.Context, runID string) ([]spool.Record, error) {
-	sp, err := spool.OpenDefault()
-	if err != nil {
-		return nil, err
-	}
-	recs, err := sp.Records()
-	if err != nil {
-		return nil, err
-	}
-	var out []spool.Record
-	for _, r := range recs {
-		if r.RunID == runID {
-			out = append(out, r)
+// phaseForCard is AC2's one fixed mapping: the rung one mapped decision card
+// places the run on, and whether the mapping names the card at all. A card the
+// mapping does not name — a reroute-epic, a merge at plan-approve, a gate
+// outside the three — is no card, and the reading stays on the rung the
+// previous mapped card set.
+//
+// The clean-pass word rides both spellings: skills/autopilot/self-answer.md M4
+// § e answers a clean gate scope-confirm → proceed, plan-approve → approve,
+// ship-choice → pr, so `approve` is the plan-approve verdict the live ledgers
+// carry most (259 approve against 44 proceed on the live record), and a mapping
+// that named only `proceed` would park every autopilot run at plan.
+func phaseForCard(gate, decision string) (string, bool) {
+	switch gate {
+	case cardGateScopeConfirm:
+		switch decision {
+		case cardDecisionHalt, cardDecisionRework:
+			return phaseClaim, true
+		case cardDecisionProceed, cardDecisionApprove:
+			return phasePlan, true
+		}
+	case cardGatePlanApprove:
+		switch decision {
+		case cardDecisionHalt, cardDecisionRework:
+			return phasePlan, true
+		case cardDecisionProceed, cardDecisionApprove:
+			return phaseImplement, true
+		}
+	case cardGateShipChoice:
+		switch decision {
+		case cardDecisionHalt, cardDecisionProceed, cardDecisionApprove, cardDecisionPR:
+			return phaseShip, true
+		case cardDecisionRework:
+			return phaseImplement, true
+		case cardDecisionMerge:
+			return phaseWrap, true
 		}
 	}
-	return out, nil
+	return "", false
 }
 
-// currentPhase folds one run's phase events into the phase the board
-// reports (AC2): the phase the run's latest phase event names — the
-// lifecycle vertex the run occupies on the /orchestrate ladder. The fold
-// fails closed: no phase event, no phase — the state field still says
-// where the machine is, and a broken spool never breaks the board.
-func (c *Chief) currentPhase(ctx context.Context, runID string) string {
-	read := c.phaseEvents
-	if read == nil {
-		read = spoolPhases{}.PhaseEvents
+// ledgerPhase folds the ticket's decision-card ledger set onto the ladder and
+// answers the rung its last mapped card names (AC2). The set is the ticket's
+// own ledger plus every nested child ledger beside it, and it is the ticket's
+// history, so no attempt boundary bounds it: the same scope the ship card
+// takes. The walk, the skip rules, and the cost law are foldLedgerCards'
+// (ship.go) — this reading's half is the per-card rule below, and no card stops
+// the walk because the fold wants the whole set. A run whose ticket is empty
+// answers no card: cardLedgerPaths refuses the empty id.
+//
+// The set merges by stamp: the newer stamp wins and an equal stamp advances,
+// because the ledger is append-only (SPEC-033 M13) so a card read later of a
+// set read in one pass is the later verdict.
+func (c *Chief) ledgerPhase(ticket string) string {
+	phase, bestTS, have := "", "", false
+	c.foldLedgerCards(ticket, func(card decisionCard) bool {
+		p, ok := phaseForCard(card.Gate, card.Decision)
+		if ok && (!have || cardMovesOn(bestTS, card.TS)) {
+			phase, bestTS, have = p, card.TS, true
+		}
+		return false
+	})
+	return phase
+}
+
+// cardMovesOn reports whether a card read later of the ledger set wins over the
+// best the reading has: the newer stamp wins and an equal stamp advances. A
+// stamp that does not parse on either side cannot order the cards, so the best
+// stands — the conservative, fail-closed arm: a first mapped card stamped
+// unparseably freezes the reading against every later parseable card, and the
+// phase keeps the earliest rung the set proved rather than guessing a later one
+// from a stamp the reading cannot read.
+func cardMovesOn(bestTS, cardTS string) bool {
+	best, errBest := journal.ParseTS(bestTS)
+	next, errCard := journal.ParseTS(cardTS)
+	if errBest != nil || errCard != nil {
+		return false
 	}
-	recs, err := read(ctx, runID)
-	if err != nil {
+	return !next.Before(best)
+}
+
+// currentPhase derives the phase the board serves for one run (SPEC-044
+// ### CDT-816 AC1): a serve-time fold of the replayed journal state and the
+// ticket's decision-card ledger set onto the phase ladder — the CDT-788 shape,
+// over the durable records the run already writes. The journal's claim row
+// gives the claim rung and a run_completed row the wrap rung; the ledger's last
+// mapped card sets the rung in between (AC2).
+//
+// The C3 phase-event spool this field used to fold has no writer — the spool is
+// empty on the live record, so every served row answered null (CDT-816's
+// premise, 57 of 57). The spool package and its contract stay untouched: the
+// served phase stops reading it, and the run writes no new record for it (no
+// new journal event kind, no spool write, no orchestrate-skill change).
+//
+// The reading fails closed (AC3): a run the journal carries no rows for, and
+// one whose rows carry no claim with no mapped card in its ledger set, serves
+// no phase, and the page keeps its neutral grey trail. The numeric stage field
+// stays unset on live rows (AC2) — the fixture lane's recorded fill is
+// conformance-only.
+//
+// The board cache entry is the only input, so the cached row and the full-read
+// fallback answer identically by construction (AC4, ### CDT-822 AC7).
+func (c *Chief) currentPhase(e boardEntry) string {
+	st := e.st
+	if st == nil {
 		return ""
 	}
 	phase := ""
-	for _, r := range recs {
-		if p := strings.TrimSpace(r.Phase); p != "" {
-			phase = p
-		}
+	if st.Status != journal.StatusNew {
+		phase = phaseClaim
+	}
+	if p := c.ledgerPhase(st.Ticket); p != "" {
+		phase = p
+	}
+	if e.completedSeq > 0 {
+		phase = phaseWrap
 	}
 	return phase
 }

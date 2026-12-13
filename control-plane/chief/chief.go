@@ -20,7 +20,6 @@ import (
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/lifecycle"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
-	"github.com/cold-dark-void/claude-dev-team/control-plane/spool"
 )
 
 // Surface is one existing plugin Surface the Chief routes to. The Chief
@@ -160,10 +159,6 @@ type Chief struct {
 	// the model-token grammar is the plugin's own advisor parser
 	// (SPEC-039 M37), never a chief copy of the charset.
 	advisor AdvisorValidator
-
-	// phaseEvents is the C3 phase-event read the board's current-phase
-	// fold rides (control-plane/spool). Nil is the default spool read.
-	phaseEvents func(ctx context.Context, runID string) ([]spool.Record, error)
 
 	// runnerOnce and runner resolve the node's runner selection once, so
 	// every board row names the same runner.
@@ -350,13 +345,6 @@ func WithAdvisorValidator(v AdvisorValidator) Option {
 
 // WithSID pins the Intercom session id of the operator channel.
 func WithSID(sid string) Option { return func(c *Chief) { c.SID = sid } }
-
-// WithPhaseEvents replaces the C3 phase-event read the board's
-// current-phase fold rides. The default reads the default spool
-// (control-plane/spool). Tests inject a fixture.
-func WithPhaseEvents(read func(ctx context.Context, runID string) ([]spool.Record, error)) Option {
-	return func(c *Chief) { c.phaseEvents = read }
-}
 
 // New returns a chief over one journal, its C5 queue, and the C6 host
 // adapter built on one node agent.
@@ -1552,10 +1540,12 @@ type RunStatus struct {
 	// the store H1 the ticket.title rows carry. Empty when the journal
 	// names none — the board's fallback reading covers the gap.
 	Title string `json:"title,omitempty"`
-	// Phase is the run's current phase (the board's AC): the lifecycle
-	// vertex the run's latest C3 phase event names. Empty when the spool
-	// carries no phase event for the run — the fold fails closed, and the
-	// state field still says where the machine is.
+	// Phase is the run's current phase (the board's AC): the rung of the
+	// Chief UI's stage bar that the replayed journal state and the ticket's
+	// decision-card ledger set fold onto at serve time (SPEC-044 ### CDT-816
+	// AC1). Empty when the run carries no phase data — no claim row and no
+	// mapped card — the reading fails closed, and the state field still says
+	// where the machine is.
 	Phase string `json:"phase,omitempty"`
 	// QueuePosition is the run's waiting runner's position in the queue:
 	// 1-based among the waiting slots, in ledger order. 0 means the run

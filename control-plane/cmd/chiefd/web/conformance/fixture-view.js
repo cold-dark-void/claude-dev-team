@@ -54,11 +54,12 @@
       } else if (ev.kind === "run_progress") {
         d.last_progress_ts = ev.ts;
         // CDT-763-F2 ruling T5.10: the phase the artboards depict rides the
-        // run_progress row (the fixture's phase source; the live chiefd's
-        // spool phases are outside the journal, so a live row with no phase
-        // records designed drift). stage is the conformance-only fill index
-        // (the STAGE_WORDS slot, 0-based) — the fill readers consume it at
-        // the theme wave; the field lands now so the source is one row.
+        // run_progress row (the fixture's phase source; the live chiefd
+        // derives the phase from the journal and the ticket's ledger set —
+        // SPEC-044 ### CDT-816 — so a fixture row records its own phase).
+        // stage is the conformance-only fill index (the STAGE_WORDS slot,
+        // 0-based) — the fill readers consume it at the theme wave; the field
+        // lands now so the source is one row.
         if (p.phase) d.phase = p.phase;
         if (p.stage !== undefined) d.stage = p.stage;
       } else if (ev.kind === "run_halted") {

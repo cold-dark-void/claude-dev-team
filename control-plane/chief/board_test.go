@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,37 +14,23 @@ import (
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
-	"github.com/cold-dark-void/claude-dev-team/control-plane/spool"
 )
 
 // AC2: the board shows, per run, state, current phase, halt reason, retry
 // budget, queue position, node, and runner type — every field from journal,
-// queue, spool, and node state, never prose. A waiting runner ranks in the
-// queue; a held one does not. The node column is the replayed owner — the
-// node agent that holds the run.
+// queue, the ticket's decision-card ledger, and node state, never prose. A
+// waiting runner ranks in the queue; a held one does not. The node column is
+// the replayed owner — the node agent that holds the run.
 func TestBoardCarriesStatePhaseHaltBudgetQueueNodeAndRunner(t *testing.T) {
 	eng := newEngine(t)
 	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{slug: "board-run"},
 		&fakeModels{}, &fakePhone{})
 
-	// The C3 phase-event read: the fixture spool the fold rides — the
-	// default spool of the fixture root, the C3 contract's own path.
-	sp, err := spool.OpenDefault()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, rec := range []spool.Record{
-		{RunID: "board-run", Phase: "claim", Kind: spool.KindStart},
-		{RunID: "board-run", Phase: "claim", Kind: spool.KindEnd},
-		{RunID: "board-run", Phase: "plan", Kind: spool.KindStart},
-	} {
-		if _, _, err := sp.Emit(spool.Record{
-			TS: "2026-11-18T12:00:00Z", RunID: rec.RunID,
-			Phase: rec.Phase, Kind: rec.Kind,
-		}); err != nil {
-			t.Fatalf("spool %s/%s: %v", rec.Phase, rec.Kind, err)
-		}
-	}
+	// The phase reading's record (SPEC-044 ### CDT-816): the ticket's
+	// decision-card ledger, the file skills/autopilot/append-card.sh owns.
+	// The scope-confirm proceed card is what places this run in plan.
+	plantLedger(t, "board-run.jsonl",
+		phaseCardLine("2026-11-18T12:00:00Z", "scope-confirm", "proceed"))
 
 	// A run on a capped model: one held slot, then a waiter. The cap comes
 	// from the Model map's local layer (SPEC-037 M11), the C5 chain.
@@ -115,10 +102,11 @@ func TestBoardCarriesStatePhaseHaltBudgetQueueNodeAndRunner(t *testing.T) {
 		t.Errorf("board-run-2 = %+v (halt %+v), want halted:stalled at queue position 1 with the budget",
 			waiting, waiting.Halt)
 	}
-	// No phase event for the second run: the fold fails closed to an empty
-	// phase, and the state still says where the machine is.
-	if waiting.Phase != "" {
-		t.Errorf("phase = %q, want empty without a phase event", waiting.Phase)
+	// The second run's ticket carries no ledger: the reading answers the
+	// journal's own rung — the run is claimed, so it serves claim
+	// (SPEC-044 ### CDT-816 AC2).
+	if waiting.Phase != "claim" {
+		t.Errorf("phase = %q, want claim from the journal's claim rung", waiting.Phase)
 	}
 }
 
@@ -887,5 +875,374 @@ func TestAShippedTicketWithNoStoreItemServesTheShippedReading(t *testing.T) {
 	}
 	if !single.Shipped {
 		t.Error("Run(CDT-815) shipped = false, want the same reading on the detail doc")
+	}
+}
+
+// --- SPEC-044 ### CDT-816: the served phase --------------------------------
+//
+// The phase the board serves is derived at serve time from the replayed
+// journal state and the ticket's decision-card ledger set. The tests below
+// fold the ladder rung by rung (AC2), read the child-ledger set (AC1), skip
+// corrupt lines (AC3), fail closed on no phase data (AC3), and serve one
+// answer on the cache and on the full read (AC4).
+
+// phaseCardLine is one decision card of the ticket's ledger set, as the phase
+// reading takes it: the gate the card asked at, its verdict, and the stamp the
+// fold orders the set on (SPEC-033 M13's keys, the subset this reading reads).
+func phaseCardLine(ts, gate, decision string) string {
+	return `{"ts":"` + ts + `","gate":"` + gate +
+		`","decision":"` + decision + `"}` + "\n"
+}
+
+// plantLedger appends raw lines to one ledger file of the record root's
+// autopilot directory — the file skills/autopilot/append-card.sh owns. The name
+// is the file's own, so a test writes a child ledger beside the ticket's.
+func plantLedger(t *testing.T, name string, lines ...string) {
+	t.Helper()
+	dir := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "autopilot")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, name),
+		os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, line := range lines {
+		if _, err := f.WriteString(line); err != nil {
+			t.Fatalf("plant %s: %v", name, err)
+		}
+	}
+}
+
+// phaseSeedRun journals one run to a leg of its lifecycle: "claimed",
+// "running", "halted", "completed", or "failed".
+func phaseSeedRun(t *testing.T, eng *journal.Engine, runID, ticket, leg string) {
+	t.Helper()
+	seedBoardEvent(t, eng, runID, journal.KindRunClaimed,
+		journal.ClaimPayload{Owner: "node-agent-1", Token: 1, Ticket: ticket,
+			Workflow: "orchestrate", Model: "sonnet"})
+	if leg == "claimed" {
+		return
+	}
+	seedBoardEvent(t, eng, runID, journal.KindRunStarted,
+		journal.StartPayload{StallLimitS: 3600})
+	switch leg {
+	case "halted":
+		seedBoardEvent(t, eng, runID, journal.KindRunHalted,
+			journal.HaltPayload{Reason: run.ReasonWorkflowHalt, RetryBudget: 2,
+				RetryRemaining: 2})
+	case "completed":
+		seedBoardEvent(t, eng, runID, journal.KindRunCompleted,
+			journal.CompletePayload{})
+	case "failed":
+		seedBoardEvent(t, eng, runID, journal.KindRunFailed,
+			journal.FailPayload{Reason: "crashed"})
+	}
+}
+
+// phaseEntryOf answers the board entry one run's journal rows project — the
+// shape boardRow threads into the phase reading, cache and full read alike.
+func phaseEntryOf(t *testing.T, eng *journal.Engine, runID string) boardEntry {
+	t.Helper()
+	evs, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := newBoardEntry(evs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return *e
+}
+
+// AC2: the mapping is one and fixed. The run's journal gives the claim rung
+// and the ledger's last mapped card moves it: scope-confirm halt/rework parks
+// claim, its proceed opens plan; plan-approve halt/rework parks plan, its
+// proceed opens implement; ship-choice halt/proceed/pr parks ship, its rework
+// returns to implement, and its merge is wrap. A run_completed row is wrap and
+// a decision the mapping does not name leaves the rung where it stood.
+func TestServedPhaseFoldsTheLedgerOntoThePhaseLadder(t *testing.T) {
+	const (
+		ts1 = "2026-12-11T09:00:00Z"
+		ts2 = "2026-12-11T10:00:00Z"
+		ts3 = "2026-12-11T11:00:00Z"
+		ts4 = "2026-12-11T12:00:00Z"
+	)
+	cases := []struct {
+		name  string
+		leg   string
+		cards []string
+		want  string
+	}{
+		{"a claimed run with no card", "claimed", nil, "claim"},
+		{"a running run with no card", "running", nil, "claim"},
+		{"a halted run with no card", "halted", nil, "claim"},
+		{"a failed run with no mapped card", "failed", nil, "claim"},
+		{"scope-confirm halt parks claim", "running",
+			[]string{phaseCardLine(ts1, "scope-confirm", "halt")}, "claim"},
+		{"scope-confirm rework parks claim", "running",
+			[]string{phaseCardLine(ts1, "scope-confirm", "rework")}, "claim"},
+		{"scope-confirm proceed opens plan", "running",
+			[]string{phaseCardLine(ts1, "scope-confirm", "proceed")}, "plan"},
+		// The writer's clean-pass word at plan-approve is `approve`, not
+		// `proceed` (skills/autopilot/self-answer.md M4 § e: scope-confirm →
+		// proceed, plan-approve → approve, ship-choice → pr), and the live
+		// ledgers show plan-approve approve 259 against proceed 44. An
+		// unmapped `approve` would park every autopilot run at plan.
+		{"scope-confirm approve opens plan", "running",
+			[]string{phaseCardLine(ts1, "scope-confirm", "approve")}, "plan"},
+		{"plan-approve approve opens implement", "running",
+			[]string{phaseCardLine(ts1, "scope-confirm", "proceed"),
+				phaseCardLine(ts2, "plan-approve", "approve")}, "implement"},
+		{"ship-choice approve is ship", "running",
+			[]string{phaseCardLine(ts2, "plan-approve", "approve"),
+				phaseCardLine(ts3, "ship-choice", "approve")}, "ship"},
+		{"the autopilot ladder through approve", "running",
+			[]string{phaseCardLine(ts1, "scope-confirm", "proceed"),
+				phaseCardLine(ts2, "plan-approve", "approve"),
+				phaseCardLine(ts3, "ship-choice", "pr")}, "ship"},
+		{"plan-approve halt parks plan", "running",
+			[]string{phaseCardLine(ts1, "scope-confirm", "proceed"),
+				phaseCardLine(ts2, "plan-approve", "halt")}, "plan"},
+		{"plan-approve rework parks plan", "running",
+			[]string{phaseCardLine(ts1, "scope-confirm", "proceed"),
+				phaseCardLine(ts2, "plan-approve", "rework")}, "plan"},
+		{"plan-approve proceed opens implement", "running",
+			[]string{phaseCardLine(ts1, "scope-confirm", "proceed"),
+				phaseCardLine(ts2, "plan-approve", "proceed")}, "implement"},
+		{"ship-choice halt parks ship", "running",
+			[]string{phaseCardLine(ts2, "plan-approve", "proceed"),
+				phaseCardLine(ts3, "ship-choice", "halt")}, "ship"},
+		{"ship-choice proceed is ship", "running",
+			[]string{phaseCardLine(ts2, "plan-approve", "proceed"),
+				phaseCardLine(ts3, "ship-choice", "proceed")}, "ship"},
+		{"ship-choice pr is ship", "running",
+			[]string{phaseCardLine(ts2, "plan-approve", "proceed"),
+				phaseCardLine(ts3, "ship-choice", "pr")}, "ship"},
+		{"ship-choice rework returns to implement", "running",
+			[]string{phaseCardLine(ts2, "plan-approve", "proceed"),
+				phaseCardLine(ts3, "ship-choice", "rework")}, "implement"},
+		{"ship-choice merge is wrap", "running",
+			[]string{phaseCardLine(ts2, "plan-approve", "proceed"),
+				phaseCardLine(ts3, "ship-choice", "merge")}, "wrap"},
+		{"the full ladder ends at wrap", "running",
+			[]string{phaseCardLine(ts1, "scope-confirm", "proceed"),
+				phaseCardLine(ts2, "plan-approve", "proceed"),
+				phaseCardLine(ts3, "ship-choice", "proceed"),
+				phaseCardLine(ts4, "ship-choice", "merge")}, "wrap"},
+		{"the last mapped card wins", "running",
+			[]string{phaseCardLine(ts3, "ship-choice", "merge"),
+				phaseCardLine(ts4, "ship-choice", "halt")}, "ship"},
+		{"a reroute after a halt is unmapped", "running",
+			[]string{phaseCardLine(ts3, "ship-choice", "halt"),
+				phaseCardLine(ts4, "scope-confirm", "reroute-epic")}, "ship"},
+		{"a reroute leaves the rung it lands on", "running",
+			[]string{phaseCardLine(ts2, "plan-approve", "proceed"),
+				phaseCardLine(ts3, "ship-choice", "reroute-epic")}, "implement"},
+		{"an unmapped gate is no card", "running",
+			[]string{phaseCardLine(ts1, "bc7", "halt"),
+				phaseCardLine(ts2, "scope-confirm", "halt")}, "claim"},
+		{"a merge at plan-approve is unmapped", "running",
+			[]string{phaseCardLine(ts1, "scope-confirm", "approve"),
+				phaseCardLine(ts2, "plan-approve", "merge")}, "plan"},
+		{"run_completed serves wrap", "completed", nil, "wrap"},
+		{"run_completed answers past the ledger", "completed",
+			[]string{phaseCardLine(ts2, "plan-approve", "proceed")}, "wrap"},
+		{"the ledger outlives a failed run", "failed",
+			[]string{phaseCardLine(ts2, "plan-approve", "proceed")}, "implement"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := newEngine(t)
+			c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{},
+				&fakeModels{}, &fakePhone{})
+			phaseSeedRun(t, eng, "CDT-816", "CDT-816", tc.leg)
+			if tc.cards != nil {
+				plantLedger(t, "CDT-816.jsonl", tc.cards...)
+			}
+			if got := c.currentPhase(phaseEntryOf(t, eng, "CDT-816")); got != tc.want {
+				t.Errorf("phase = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// AC1: the ledger set is the ticket's own ledger plus every <ticket>-*.jsonl
+// child ledger the epic walker writes beside it (the ledger-set rule of
+// SPEC-044 ### CDT-812 AC3). A neighbouring ticket's ledger is never in the
+// set, and the newest card of the whole set wins across files.
+func TestServedPhaseReadsTheWholeLedgerSet(t *testing.T) {
+	const (
+		ownTS   = "2026-12-11T09:00:00Z"
+		childTS = "2026-12-11T10:00:00Z"
+	)
+	cases := []struct {
+		name  string
+		plant func(t *testing.T)
+		want  string
+	}{
+		{"the child ledger's card counts", func(t *testing.T) {
+			plantLedger(t, "CDT-816-C1.jsonl",
+				phaseCardLine(childTS, "plan-approve", "proceed"))
+		}, "implement"},
+		{"the newest card of the set wins across files", func(t *testing.T) {
+			plantLedger(t, "CDT-816.jsonl",
+				phaseCardLine(ownTS, "ship-choice", "merge"))
+			plantLedger(t, "CDT-816-C1.jsonl",
+				phaseCardLine(childTS, "ship-choice", "halt"))
+		}, "ship"},
+		{"the own ledger's later card wins", func(t *testing.T) {
+			plantLedger(t, "CDT-816-C1.jsonl",
+				phaseCardLine(ownTS, "scope-confirm", "proceed"))
+			plantLedger(t, "CDT-816.jsonl",
+				phaseCardLine(childTS, "plan-approve", "halt"))
+		}, "plan"},
+		{"a neighbouring ticket's ledger is not in the set", func(t *testing.T) {
+			plantLedger(t, "CDT-8165.jsonl",
+				phaseCardLine(childTS, "ship-choice", "merge"))
+			plantLedger(t, "CDT-816-C1.jsonl",
+				phaseCardLine(childTS, "plan-approve", "proceed"))
+		}, "implement"},
+		{"a file that is not a ledger is not in the set", func(t *testing.T) {
+			plantLedger(t, "CDT-816-report.md",
+				phaseCardLine(childTS, "ship-choice", "merge"))
+			plantLedger(t, "CDT-816.jsonl.jsonl",
+				phaseCardLine(childTS, "ship-choice", "merge"))
+		}, "claim"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := newEngine(t)
+			c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{},
+				&fakeModels{}, &fakePhone{})
+			phaseSeedRun(t, eng, "CDT-816", "CDT-816", "running")
+			tc.plant(t)
+			if got := c.currentPhase(phaseEntryOf(t, eng, "CDT-816")); got != tc.want {
+				t.Errorf("phase = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// AC3: the reading fails closed. An unreadable or corrupt ledger line is
+// skipped, never fatal; a ledger that cannot be read leaves the journal rung
+// standing; and a run with no phase data at all — no run_claimed row and no
+// mapped card — keeps the phase absent.
+func TestServedPhaseFailsClosedOnBadAndAbsentData(t *testing.T) {
+	const ts1 = "2026-12-11T09:00:00Z"
+	cases := []struct {
+		name  string
+		plant func(t *testing.T)
+		want  string
+	}{
+		{"a torn line is skipped, the card stands", func(t *testing.T) {
+			plantLedger(t, "CDT-816.jsonl",
+				`{"ts":"2026-12-11T09:00:00Z","gate":"plan-approve","decisi`+"\n",
+				phaseCardLine(ts1, "plan-approve", "proceed"))
+		}, "implement"},
+		{"a ledger of nothing but corrupt lines answers no card", func(t *testing.T) {
+			plantLedger(t, "CDT-816.jsonl",
+				`{"decision":"merge","gate":`+"\n", "not json at all\n", "\n")
+		}, "claim"},
+		{"a child ledger that cannot be read leaves the journal rung", func(t *testing.T) {
+			dir := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "autopilot")
+			if err := os.MkdirAll(filepath.Join(dir, "CDT-816-C1.jsonl"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "claim"},
+		{"an absent ledger directory answers no card", func(t *testing.T) {}, "claim"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := newEngine(t)
+			c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{},
+				&fakeModels{}, &fakePhone{})
+			phaseSeedRun(t, eng, "CDT-816", "CDT-816", "running")
+			tc.plant(t)
+			if got := c.currentPhase(phaseEntryOf(t, eng, "CDT-816")); got != tc.want {
+				t.Errorf("phase = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// AC3: a run with no phase data serves no phase. A run the journal carries no
+// rows for answers absent, and so does a replayed state that names no claim —
+// the state replay projects from no rows, which is what the cache hands the
+// reading before any claim lands. A mapped card is phase data on its own.
+func TestServedPhaseNeedsPhaseData(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{},
+		&fakeModels{}, &fakePhone{})
+	if got := c.currentPhase(boardEntry{}); got != "" {
+		t.Errorf("phase of no journal rows = %q, want absent", got)
+	}
+	// A state with no claim row (journal.StatusNew) and a ticket whose ledger
+	// carries nothing readable: the null case, phase absent.
+	uncharted := boardEntry{st: &journal.State{RunID: "CDT-817", Ticket: "CDT-817"}}
+	plantLedger(t, "CDT-817.jsonl",
+		`{"ts":"2026-12-11T09:00:00Z","gate":"ship-choice","decisi`+"\n")
+	if got := c.currentPhase(uncharted); got != "" {
+		t.Errorf("phase of no claim row and no card = %q, want absent", got)
+	}
+	plantLedger(t, "CDT-817.jsonl",
+		phaseCardLine("2026-12-11T10:00:00Z", "plan-approve", "proceed"))
+	if got := c.currentPhase(uncharted); got != "implement" {
+		t.Errorf("phase of a mapped card with no claim row = %q, want implement", got)
+	}
+}
+
+// AC1 and AC4: the served payload carries the derived phase on both board
+// reads — the cache and the full-read fallback answer identically — and a
+// ticket's ledger set, children included, reaches the row. The reading is file
+// reads over the record root only: no journal row lands, so the served rows
+// carry the same journal state on both paths. The ledger is the ticket's
+// history (SPEC-044 ### CDT-812 AC3's scope), so both attempts of CDT-823 read
+// the child ledger's ship-choice card.
+func TestTheServedBoardPayloadCarriesTheDerivedPhase(t *testing.T) {
+	eng := newEngine(t)
+	seedTestBoard(t, eng)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{},
+		&fakeModels{}, &fakePhone{})
+	plantLedger(t, "CDT-822.jsonl",
+		phaseCardLine("2026-12-11T09:00:00Z", "plan-approve", "proceed"))
+	plantLedger(t, "CDT-823-C1.jsonl",
+		phaseCardLine("2026-12-11T09:30:00Z", "ship-choice", "pr"))
+
+	ctx := context.Background()
+	served, err := c.Runs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"CDT-822":    "implement",
+		"CDT-823":    "ship",
+		"CDT-823-r2": "ship",
+		"CDT-824":    "wrap",
+		"CDT-825":    "claim",
+	}
+	got := map[string]string{}
+	for _, rs := range served {
+		got[rs.RunID] = rs.Phase
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("served phases = %v, want %v", got, want)
+	}
+	for _, rs := range fullBoardRows(t, c) {
+		if rs.Phase != want[rs.RunID] {
+			t.Errorf("full read %s phase = %q, want %q",
+				rs.RunID, rs.Phase, want[rs.RunID])
+		}
+	}
+	for runID, phase := range want {
+		rs, err := c.Run(ctx, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rs.Phase != phase {
+			t.Errorf("Run(%s) phase = %q, want %q", runID, rs.Phase, phase)
+		}
 	}
 }

@@ -224,8 +224,9 @@ func (c *Chief) boardRuns(ctx context.Context) ([]RunStatus, error) {
 }
 
 // boardRow builds one board row from a cache entry and the serve-time
-// readings: the quiet reading, the shipped reading, the phase, and the
-// queue state all still read at serve time over the served set (AC7).
+// readings: the quiet reading, the shipped reading, the phase (the entry's
+// replay plus the ticket's ledger set, SPEC-044 ### CDT-816), and the queue
+// state all still read at serve time over the served set (AC7).
 func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 	now time.Time) RunStatus {
 	st := e.st
@@ -236,9 +237,12 @@ func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 		LastHeartbeatTS: st.HeartbeatTS,
 		Slot:            slot,
 		SlotHost:        slotHost,
-		Phase:           c.currentPhase(ctx, st.RunID),
-		QueuePosition:   queuePosition(slots, st.RunID),
-		RunnerType:      c.runnerType(),
+		// The phase reading (SPEC-044 ### CDT-816) rides the same cached
+		// replay the row is built off, so the cache and the full-read
+		// fallback answer identically.
+		Phase:         c.currentPhase(e),
+		QueuePosition: queuePosition(slots, st.RunID),
+		RunnerType:    c.runnerType(),
 	}
 	// The live-work fold's readings (CDT-788 AC1), carried off the cached
 	// replay: the halt row's seq, the completed row's seq, and the
