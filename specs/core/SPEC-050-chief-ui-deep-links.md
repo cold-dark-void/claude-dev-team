@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-12-11
 
-**Covers**: `control-plane/cmd/chiefd/web.go`, `control-plane/cmd/chiefd/web/app.js`, `control-plane/cmd/chiefd/web/index.html`, `control-plane/cmd/chiefd/web/style.css`, `control-plane/cmd/chiefd/web_test.go`, `control-plane/cmd/chiefd/web/conformance/` (witness markup refresh only)
+**Covers**: `control-plane/cmd/chiefd/web.go`, `control-plane/cmd/chiefd/web/app.js`, `control-plane/cmd/chiefd/web/index.html`, `control-plane/cmd/chiefd/web/style.css`, `control-plane/cmd/chiefd/web_test.go`, `control-plane/cmd/chiefd/web/conformance/` (witness markup refresh only), `control-plane/cmd/chiefd/web/conformance/deep-links/` (CDT-819 browser lane)
 
 ---
 
@@ -44,6 +44,18 @@ No new API surface: the page keeps reading only the endpoints
 `chief.Handler` serves (the `TestTheUIReadsOnlyTheAPI` inventory does not
 grow). The product board's `STATE_ORDER` urgency rank is ratified and is
 not disturbed.
+
+CDT-819 found a defect in that shipped router: it loses the place on
+reload. The driver could not reproduce the report in a browser (chiefd
+listens on loopback only, so the pinned container cannot reach the
+operator's running chiefd), and the unit pins do not catch whatever
+paints the default view or rewrites the path after `openFromURL()`
+runs. CDT-717's ACs proved the router's units; CDT-819's ACs prove the
+behavior in the pinned browser against a running chiefd. The lane
+follows SPEC-047's live-walk pattern (`stream/live/walk.sh`): the
+harness boots chiefd inside the `chief-conformance:cdt-714` container
+and drives the real page over `http` — no `--virtual-time-budget` on a
+live page.
 
 ## Constraints
 
@@ -194,6 +206,39 @@ not disturbed.
   routed page stays inside the registered-verb inventory
   (`TestTheUIReadsOnlyTheAPI` passes unchanged), and the product board's
   `STATE_ORDER` rank is byte-identical.
+  Verify: bash control-plane/test.sh
+
+### CDT-819
+
+- **AC1.** [process] Reproduce before the fix. Before any fix lands, the
+  refresh behavior on every path in AC2/AC3 is recorded by the
+  deep-links lane's gates against a live chiefd in the pinned browser
+  (view + address bar after each refresh), the root cause is named in
+  code, and the before/after table is written to
+  `/tmp/CDT-819-renders/` for the driver's review before ship. The
+  renders are never committed.
+- **AC2.** A refresh keeps the view. A reload of each view path —
+  `/today`, `/needs`, `/runs`, `/board`, `/timeline`, `/chat`,
+  `/console`, `/route`, and the aliases `/summary`, `/triage`,
+  `/kanban` (which land on their canonical views) — paints the same
+  view it painted before the reload, and the address bar reads the
+  same canonical path. No refresh lands on the default view.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/deep-links/test.sh
+- **AC3.** A refresh keeps the run. A reload of `/runs/{run_id}`,
+  `/runs/{run_id}/output`, and `/runs/{run_id}/events` paints the same
+  run detail (and the same output/journal focus) it painted before the
+  reload, and the address bar reads the same path.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/deep-links/test.sh
+- **AC4.** Every navigation writes the URL. Each rail click changes the
+  address bar to that view's canonical path, and each run pick (row,
+  palette, or triage inbox) changes it to that run's path, in the
+  pinned browser against a live chiefd.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/deep-links/test.sh
+- **AC5.** The fix does not regress the router's shipped contract. The
+  defect's root cause is fixed in `app.js` without changing the route
+  table (M1), the no-catch-all rule (M2), or the anchor contract (M6);
+  the conformance witnesses and the shipped-markup pins move only if
+  the fix changes the markup. `bash control-plane/test.sh` passes.
   Verify: bash control-plane/test.sh
 
 ## Test

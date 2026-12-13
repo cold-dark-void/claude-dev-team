@@ -376,6 +376,36 @@ async function openFromURL() {
   } catch (err) { /* the pane names the failed read */ }
 }
 
+// bootPath is the address bar as the boot reads it, held until the view and
+// the run are painted (CDT-819).
+const bootPath = canonicalPath(location.pathname);
+
+// paintBootPath paints the place the boot path names before any read lands.
+// The shipped markup paints the default view, and the boot's board read can
+// be slow — chiefd answers GET /v1/runs behind the journal's writes, and
+// getJSON sets no timeout — so a refresh of a deep link read the home view,
+// and a run path opened no run, for as long as that read was in flight. The
+// run path paints the detail page in the reading state it already ships; the
+// boot's URL open then fills it from the rows the read brings, which is
+// SPEC-050 AC2's ordering for the row pick. The paint is the URL's, so it
+// writes no history entry of its own, and the view the markup already carries
+// is painted no further.
+function paintBootPath() {
+  const run = runForPath(bootPath);
+  if (!run && viewForPath(bootPath) === document.body.dataset.view) return;
+  routingFromURL = true;
+  try {
+    if (run) {
+      $("detail").hidden = false;
+      showView("detail");
+      return;
+    }
+    gotoView(viewForPath(bootPath));
+  } finally {
+    routingFromURL = false;
+  }
+}
+
 // Back and forward move through the operator's own trail of views and picks:
 // the URL names the place, and the page renders it (AC3).
 window.addEventListener("popstate", () => {
@@ -6316,4 +6346,7 @@ const bootRead = refreshBoard();
 loadVersion();
 armBoardPoll();
 openJournalStream();
+// The URL paints on its own, synchronously: a slow board read must not leave
+// the operator on the markup's default view (CDT-819).
+paintBootPath();
 bootRead.then(() => openFromURL());
