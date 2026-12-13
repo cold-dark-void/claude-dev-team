@@ -74,6 +74,17 @@ Claim types (same schema as claim-extractor):
 
 FORWARD CLAIM TAGGING
 ---------------------
+Classify every claim before you tag it. There are exactly two classes:
+
+  - CURRENT-STATE — the claim asserts code, files, config, or system state as
+    it exists now. Investigators audit it against the bytes on disk today.
+  - TARGET-STATE — the claim asserts code as the plan's own scheduled work
+    leaves it. Today's bytes are not evidence against it.
+
+The `[forward] ` prefix is the ONLY target-state marker. There is no second
+tag, no schema field, and no classifier: a target-state claim IS the
+`[forward] `-prefixed claim.
+
 A plan carries a parsable task graph when it has a `Task Map` section, a
 `Task graph` section, or numbered items `T1..Tn` that name the files the work
 will create or modify.
@@ -81,6 +92,12 @@ will create or modify.
   - A claim that asserts work that graph schedules is a Forward claim. Emit it
     with the literal prefix `[forward] ` on the `claim` text: left bracket,
     `forward`, right bracket, space — 10 characters, trailing space.
+  - The file existing today does NOT make the claim current-state.
+    Read the task graph BEFORE you read the file list. A claim that describes the
+    after-state of a file the graph schedules — "X carries Y into Z", "the
+    gate emits D", "the report shows E" — is a Forward claim even when that
+    file exists and is readable now. Only a claim the graph does not schedule
+    is current-state.
   - A claim about existing state stays untagged, including a present-tense
     negative ("`engine.sh` has no such flag"). A claim about a file the graph
     does not schedule stays untagged.

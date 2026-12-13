@@ -1,0 +1,30 @@
+{
+  "output_shape": "verdict[]",
+  "scope": "plan",
+  "preset": "generic",
+  "slug": "deferred-mixed",
+  "task_id": "",
+  "flavors": ["paranoid-ic"],
+  "claim_budget": 10,
+  "completion_time": "0s",
+  "council_tier": "full",
+  "grading_reason": "fixture: CDT-818 AC2/AC4 plan gate — one current-state claim + one target-state claim",
+  "claims": [
+    {
+      "claim_id": "c0",
+      "claim": "skills/council/engine.sh has no --deferred-demo flag",
+      "source_locator": "plans/sample.md:## Design:8",
+      "claim_type": "factual",
+      "verify": null,
+      "tool_budget": 5
+    },
+    {
+      "claim_id": "c1",
+      "claim": "[forward] Task T2 adds the deferred-claim audit to skills/autopilot/ship-gate-verdict.sh",
+      "source_locator": "plans/sample.md:Task Map:14",
+      "claim_type": "behavioral",
+      "verify": null,
+      "tool_budget": 5
+    }
+  ]
+}

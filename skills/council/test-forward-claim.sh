@@ -9,8 +9,9 @@
 #
 # Layers covered:
 #   AC7(a-e) the engine guard: `[forward] ` + scope==plan +
-#            CONTRADICTED/FABRICATED -> UNVERIFIED at min(conf, 79) with a
-#            `forward-claim-guard:` Audit Trail line
+#            CONTRADICTED/FABRICATED -> DEFERRED (CDT-818 AC2 replaces the old
+#            cap-79 UNVERIFIED rewrite) with a `forward-claim-guard:` Audit
+#            Trail line that names the ship-gate check
 #   AC5      the guard keys on prefix + scope + taxonomy ONLY: a native
 #            UNVERIFIED >= 80 on a tagged claim is NOT clamped
 #   AC4/AC8  report_labels.label_verdict prefix-tolerant text matching, the
@@ -167,14 +168,16 @@ halt_count() {
 }
 
 # =============================================================================
-# 1. AC7(a) tagged plan claim refuted on absence -> guard fires, caps at 79
+# 1. AC7(a) tagged plan claim refuted on absence -> guard fires, DEFERRED
 # =============================================================================
 set_ac AC7
 run_finalize a-tagged "$FIX/plan-tagged.json" "$FIX/evidence-absence.json" "$FIX/judge-contradicted.json"
 set_ac AC8
 has "1 heading shows the [forward] prefix" "### Claim c0: $FWD_CLAIM" "$REPORT"
 set_ac AC7
-has "1 verdict is UNVERIFIED at 79/100" "**UNVERIFIED** — confidence: 79/100" "$REPORT"
+has "1 verdict is DEFERRED at the judge confidence" "**DEFERRED** — confidence: 92/100" "$REPORT"
+has "1 the report names the ship-gate check (CDT-818 AC2)" \
+  "DEFERRED to the ship-gate deferred-claim audit" "$REPORT"
 hasnt "1 no CONTRADICTED badge survives" "**CONTRADICTED**" "$REPORT"
 if grep -qF -- <<<"$(audit_section "$REPORT")" \
    "$GUARD_PREFIX struck CONTRADICTED on [forward] claim c0 (pre-implementation bytes inadmissible in plan scope)"; then
@@ -190,10 +193,10 @@ ok_eq "1 sidecar struck_count == 1 (guard line counted, AC8)" "$(jq -r .struck_c
 printf 'exhibit: finalize-meta.json struck_count and the struck lines reflect the guard\n'
 printf 'exhibit: %s\n' "$(grep -m1 '^## Audit Trail' "$REPORT")"
 set_ac AC7
-ok_eq "1 sidecar verdict is UNVERIFIED" \
-  "$(jq -r '.unstruck_verdicts[0].verdict' "$META")" "UNVERIFIED"
-ok_eq "1 sidecar confidence capped at 79" \
-  "$(jq -r '.unstruck_verdicts[0].confidence' "$META")" "79"
+ok_eq "1 sidecar verdict is DEFERRED" \
+  "$(jq -r '.unstruck_verdicts[0].verdict' "$META")" "DEFERRED"
+ok_eq "1 sidecar keeps the judge confidence (no cap)" \
+  "$(jq -r '.unstruck_verdicts[0].confidence' "$META")" "92"
 ok_eq "1 sidecar keeps the tagged claim text" \
   "$(jq -r '.unstruck_verdicts[0].claim' "$META")" "$FWD_CLAIM"
 ok_eq "1 sidecar verdict_counts.CONTRADICTED == 0" \
@@ -202,16 +205,35 @@ set_ac AC9
 ok_eq "1 the row is rewritten, not dropped (AC9: no claim-budget loss)" \
   "$(jq -r .unstruck_verdict_count "$META")" "1"
 set_ac AC7
-ok_eq "1 sidecar max_verdict_confidence == 79" \
-  "$(jq -r .max_verdict_confidence "$META")" "79"
-ok_eq "1 stdout counts UNVERIFIED 1 / CONTRADICTED 0" \
+ok_eq "1 sidecar max_verdict_confidence == 92" \
+  "$(jq -r .max_verdict_confidence "$META")" "92"
+ok_eq "1 stdout counts UNVERIFIED 0 / CONTRADICTED 0" \
   "$(grep -F 'PARTIALLY_VERIFIED:' "$OUT" | sed 's/.*UNVERIFIED/UNVERIFIED/')" \
-  "UNVERIFIED: 1  CONTRADICTED: 0  FABRICATED: 0"
+  "UNVERIFIED: 0  CONTRADICTED: 0  FABRICATED: 0"
 set_ac AC8
 ok_eq "1 stdout Struck lines == 1" "$(grep -F 'Struck lines:' "$OUT" | tr -dc '0-9')" "1"
 set_ac AC5
 ok_eq "1 Step 6c halt list is empty for the tagged claim" "$(halt_count "$META")" "0"
-printf 'exhibit: the rewritten verdict is UNVERIFIED at confidence <= 79 — it cannot trip the Step 6c halt list\n'
+printf 'exhibit: the rewritten verdict is DEFERRED — it is not in the Step 6c halt predicate, so it cannot block plan-approve\n'
+
+# CDT-818 AC2: the deferred set rides to the ship gate in the sidecar.
+set_ac AC7
+ok_eq "1 sidecar deferred_claims has one entry" \
+  "$(jq -r '(.deferred_claims // []) | length' "$META")" "1"
+ok_eq "1 sidecar deferred_claims[0].claim_id" \
+  "$(jq -r '.deferred_claims[0].claim_id' "$META")" "c0"
+ok_eq "1 sidecar deferred_claims[0].claim keeps the tag" \
+  "$(jq -r '.deferred_claims[0].claim' "$META")" "$FWD_CLAIM"
+ok_eq "1 sidecar ship_gate_check names the §4c ship-gate audit" \
+  "$(jq -r '.deferred_claims[0].ship_gate_check' "$META" \
+     | grep -cF 'skills/autopilot/ship-gate-council.md §4c')" "1"
+ok_eq "1 stdout names the deferred count" \
+  "$(grep -F 'Deferred claims (ship-gate audit):' "$OUT")" \
+  "Deferred claims (ship-gate audit): 1"
+ok_eq "1 the summary table keeps the five frozen taxonomy rows (AC6)" \
+  "$(sed -n '/^| Taxonomy | Count |/,/^$/p' "$REPORT" | grep -c '^| [A-Z_]* | [0-9]* |')" "5"
+ok_eq "1 the summary table lists no DEFERRED row (judge taxonomy frozen, AC6)" \
+  "$(grep -c '^| DEFERRED |' "$REPORT")" "0"
 
 # =============================================================================
 # 2. AC7(b) identical claim text WITHOUT the prefix -> CONTRADICTED survives
@@ -289,13 +311,15 @@ fi
 exhibit_audit "$REPORT"
 ok_eq "4 sidecar struck_count == 1" "$(jq -r .struck_count "$META")" "1"
 set_ac AC7
-has "4 verdict rewritten to UNVERIFIED at 79/100" "**UNVERIFIED** — confidence: 79/100" "$REPORT"
-ok_eq "4 sidecar verdict is UNVERIFIED" \
-  "$(jq -r '.unstruck_verdicts[0].verdict' "$META")" "UNVERIFIED"
-ok_eq "4 sidecar confidence capped from 91 to 79" \
-  "$(jq -r '.unstruck_verdicts[0].confidence' "$META")" "79"
+has "4 verdict rewritten to DEFERRED at 91/100" "**DEFERRED** — confidence: 91/100" "$REPORT"
+ok_eq "4 sidecar verdict is DEFERRED" \
+  "$(jq -r '.unstruck_verdicts[0].verdict' "$META")" "DEFERRED"
+ok_eq "4 sidecar keeps the judge confidence 91 (no cap)" \
+  "$(jq -r '.unstruck_verdicts[0].confidence' "$META")" "91"
 ok_eq "4 stdout Struck lines == 1" "$(grep -F 'Struck lines:' "$OUT" | tr -dc '0-9')" "1"
 ok_eq "4 Step 6c halt list is empty" "$(halt_count "$META")" "0"
+ok_eq "4 the over-inclusive case is deferred to the ship gate too" \
+  "$(jq -r '(.deferred_claims // []) | length' "$META")" "1"
 
 # =============================================================================
 # 5. AC7(e) XYZ-434-shaped replay: two tagged claims at 88 / 92, plus one
@@ -317,20 +341,26 @@ set_ac AC7
 ok_eq "5 no tagged claim leaves as CONTRADICTED/FABRICATED" \
   "$(jq -r '[.unstruck_verdicts[] | select(.claim | startswith("[forward] "))
              | select(.verdict=="CONTRADICTED" or .verdict=="FABRICATED")] | length' "$META")" "0"
-ok_eq "5 no tagged claim leaves as UNVERIFIED >= 80" \
+ok_eq "5 no tagged claim leaves on the Step 6c halt predicate" \
   "$(jq -r '[.unstruck_verdicts[] | select(.claim | startswith("[forward] "))
-             | select(.confidence >= 80)] | length' "$META")" "0"
+             | select((.verdict == "CONTRADICTED" or .verdict == "FABRICATED"
+                       or .verdict == "UNVERIFIED") and .confidence >= 80)] | length' "$META")" "0"
 ok_eq "5 the Step 6c halt list is empty for the tagged claims" \
   "$(halt_count "$META" "[forward] ")" "0"
+ok_eq "5 both tagged claims land in deferred_claims[] (AC2)" \
+  "$(jq -r '[.deferred_claims[].claim_id] | join(",")' "$META")" "c0,c1"
 ok_eq "5 the untagged c2 keeps CONTRADICTED at 91 (guard is targeted)" \
   "$(jq -r '.unstruck_verdicts[] | select(.claim | startswith("tools/deploy.sh"))
              | "\(.verdict):\(.confidence)"' "$META")" "CONTRADICTED:91"
-ok_eq "5 stdout counts UNVERIFIED 2 / CONTRADICTED 1" \
+ok_eq "5 stdout counts UNVERIFIED 0 / CONTRADICTED 1" \
   "$(grep -F 'PARTIALLY_VERIFIED:' "$OUT" | sed 's/.*UNVERIFIED/UNVERIFIED/')" \
-  "UNVERIFIED: 2  CONTRADICTED: 1  FABRICATED: 0"
+  "UNVERIFIED: 0  CONTRADICTED: 1  FABRICATED: 0"
 ok_eq "5 stdout Struck lines == 2" "$(grep -F 'Struck lines:' "$OUT" | tr -dc '0-9')" "2"
+ok_eq "5 stdout names the deferred count" \
+  "$(grep -F 'Deferred claims (ship-gate audit):' "$OUT")" \
+  "Deferred claims (ship-gate audit): 2"
 exhibit_audit "$REPORT"
-printf 'exhibit: the XYZ-434 replay leaves no blocking verdict on tagged claims: no CONTRADICTED/FABRICATED, no UNVERIFIED >= 80\n'
+printf 'exhibit: the XYZ-434 replay leaves no blocking verdict on tagged claims: each is DEFERRED to the ship gate, and the untagged current-state claim stays refutable\n'
 
 # =============================================================================
 # 6. AC5 FABRICATED is rewritten too
@@ -339,19 +369,21 @@ set_ac AC5
 run_finalize f-fabricated "$FIX/plan-tagged.json" "$FIX/evidence-absence.json" "$FIX/judge-fabricated.json"
 has "6 the guard names the FABRICATED verdict" \
   "$GUARD_PREFIX struck FABRICATED on [forward] claim c0" "$REPORT"
-has "6 FABRICATED rewritten to UNVERIFIED at 79/100" "**UNVERIFIED** — confidence: 79/100" "$REPORT"
+has "6 FABRICATED rewritten to DEFERRED at 97/100" "**DEFERRED** — confidence: 97/100" "$REPORT"
 hasnt "6 no FABRICATED badge survives" "**FABRICATED**" "$REPORT"
-ok_eq "6 sidecar verdict is UNVERIFIED" \
-  "$(jq -r '.unstruck_verdicts[0].verdict' "$META")" "UNVERIFIED"
-ok_eq "6 sidecar caps 97 to 79" "$(jq -r '.unstruck_verdicts[0].confidence' "$META")" "79"
+ok_eq "6 sidecar verdict is DEFERRED" \
+  "$(jq -r '.unstruck_verdicts[0].verdict' "$META")" "DEFERRED"
+ok_eq "6 sidecar keeps the judge confidence 97 (no cap)" "$(jq -r '.unstruck_verdicts[0].confidence' "$META")" "97"
 ok_eq "6 sidecar verdict_counts.FABRICATED == 0" "$(jq -r '.verdict_counts.FABRICATED' "$META")" "0"
 ok_eq "6 sidecar struck_count == 1" "$(jq -r .struck_count "$META")" "1"
 ok_eq "6 stdout counts FABRICATED 0" \
   "$(grep -F 'PARTIALLY_VERIFIED:' "$OUT" | sed 's/.*UNVERIFIED/UNVERIFIED/')" \
-  "UNVERIFIED: 1  CONTRADICTED: 0  FABRICATED: 0"
+  "UNVERIFIED: 0  CONTRADICTED: 0  FABRICATED: 0"
 ok_eq "6 stdout Struck lines == 1" "$(grep -F 'Struck lines:' "$OUT" | tr -dc '0-9')" "1"
+ok_eq "6 the FABRICATED row is deferred, not dropped" \
+  "$(jq -r '(.deferred_claims // []) | length' "$META")" "1"
 exhibit_audit "$REPORT"
-printf 'exhibit: scope==plan + [forward] prefix + the CONTRADICTED/FABRICATED taxonomy is the whole key: FABRICATED is rewritten to UNVERIFIED at 79\n'
+printf 'exhibit: scope==plan + [forward] prefix + the CONTRADICTED/FABRICATED taxonomy is the whole key: FABRICATED is deferred to the ship gate with its confidence intact\n'
 
 # =============================================================================
 # 7. AC5 the predicate stays narrow: a NATIVE UNVERIFIED at 95 on a tagged
@@ -387,8 +419,10 @@ set_ac AC5
 has "8 the guard fires through the text match" "$GUARD_PREFIX" "$REPORT"
 set_ac AC4
 ok_eq "8 sidecar struck_count == 1" "$(jq -r .struck_count "$META")" "1"
-ok_eq "8 sidecar verdict capped to UNVERIFIED 79" \
-  "$(jq -r '.unstruck_verdicts[0] | "\(.verdict):\(.confidence)"' "$META")" "UNVERIFIED:79"
+ok_eq "8 sidecar verdict rewritten to DEFERRED, confidence intact" \
+  "$(jq -r '.unstruck_verdicts[0] | "\(.verdict):\(.confidence)"' "$META")" "DEFERRED:88"
+ok_eq "8 the text-matched claim is deferred under the record id" \
+  "$(jq -r '.deferred_claims[0].claim_id' "$META")" "c0"
 # SPEC-013 Phase 6 "Finalize-meta sidecar": unstruck_verdicts stays a plain
 # copy of the judge verdicts, so it keeps the raw (untagged) text the judge
 # emitted, while the report heading shows the resolved tagged record.
@@ -396,7 +430,7 @@ ok_eq "8 sidecar keeps the judge's raw untagged claim text" \
   "$(jq -r '.unstruck_verdicts[0].claim' "$META")" "$BARE_CLAIM"
 ok_eq "8 stdout counts no CONTRADICTED" \
   "$(grep -F 'PARTIALLY_VERIFIED:' "$OUT" | sed 's/.*UNVERIFIED/UNVERIFIED/')" \
-  "UNVERIFIED: 1  CONTRADICTED: 0  FABRICATED: 0"
+  "UNVERIFIED: 0  CONTRADICTED: 0  FABRICATED: 0"
 ok_eq "8 stdout Struck lines == 1" "$(grep -F 'Struck lines:' "$OUT" | tr -dc '0-9')" "1"
 ok_eq "8 Step 6c halt list is empty" "$(halt_count "$META")" "0"
 
@@ -408,8 +442,8 @@ run_finalize h2-tagged-verdict-text "$FIX/plan-untagged.json" "$FIX/evidence-abs
   "$FIX/judge-tagged-text.json"
 has "8b heading shows the untagged claim record" "### Claim c0: $BARE_CLAIM" "$REPORT"
 has "8b the guard fires on the verdict's own tag" "$GUARD_PREFIX" "$REPORT"
-ok_eq "8b sidecar verdict capped to UNVERIFIED 79" \
-  "$(jq -r '.unstruck_verdicts[0] | "\(.verdict):\(.confidence)"' "$META")" "UNVERIFIED:79"
+ok_eq "8b sidecar verdict rewritten to DEFERRED, confidence intact" \
+  "$(jq -r '.unstruck_verdicts[0] | "\(.verdict):\(.confidence)"' "$META")" "DEFERRED:88"
 ok_eq "8b stdout Struck lines == 1" "$(grep -F 'Struck lines:' "$OUT" | tr -dc '0-9')" "1"
 
 # =============================================================================
@@ -421,8 +455,8 @@ run_finalize i-claim-id "$FIX/plan-tagged.json" "$FIX/evidence-absence.json" \
   "$FIX/judge-contradicted-bare-id.json"
 has "9 the claim_id match resolves the tagged text" "### Claim c0: $FWD_CLAIM" "$REPORT"
 has "9 the guard fires on the claim_id match" "$GUARD_PREFIX" "$REPORT"
-ok_eq "9 sidecar verdict capped to UNVERIFIED 79" \
-  "$(jq -r '.unstruck_verdicts[0] | "\(.verdict):\(.confidence)"' "$META")" "UNVERIFIED:79"
+ok_eq "9 sidecar verdict rewritten to DEFERRED via the claim_id match" \
+  "$(jq -r '.unstruck_verdicts[0] | "\(.verdict):\(.confidence)"' "$META")" "DEFERRED:90"
 ok_eq "9 sidecar struck_count == 1" "$(jq -r .struck_count "$META")" "1"
 ok_eq "9 stdout Struck lines == 1" "$(grep -F 'Struck lines:' "$OUT" | tr -dc '0-9')" "1"
 
@@ -659,15 +693,17 @@ has "16 Extracted Claims lists the tagged claim id + text" \
 has "16 the heading shows the tag through the evidence claim list" \
   "### Claim c0: $FWD_CLAIM" "$REPORT"
 has "16 the guard fires on the evidence-file claim list" "$GUARD_PREFIX" "$REPORT"
-has "16 the verdict is capped to UNVERIFIED at 79/100" "**UNVERIFIED** — confidence: 79/100" "$REPORT"
+has "16 the verdict is DEFERRED at 92/100" "**DEFERRED** — confidence: 92/100" "$REPORT"
 set_ac AC8
 ok_eq "16 sidecar struck_count == 1" "$(jq -r .struck_count "$META")" "1"
 set_ac AC7
-ok_eq "16 sidecar verdict is UNVERIFIED" \
-  "$(jq -r '.unstruck_verdicts[0].verdict' "$META")" "UNVERIFIED"
+ok_eq "16 sidecar verdict is DEFERRED" \
+  "$(jq -r '.unstruck_verdicts[0].verdict' "$META")" "DEFERRED"
+ok_eq "16 the evidence-file claim list feeds deferred_claims[]" \
+  "$(jq -r '.deferred_claims[0].claim' "$META")" "$FWD_CLAIM"
 ok_eq "16 stdout counts no CONTRADICTED" \
   "$(grep -F 'PARTIALLY_VERIFIED:' "$OUT" | sed 's/.*UNVERIFIED/UNVERIFIED/')" \
-  "UNVERIFIED: 1  CONTRADICTED: 0  FABRICATED: 0"
+  "UNVERIFIED: 0  CONTRADICTED: 0  FABRICATED: 0"
 ok_eq "16 stdout Struck lines == 1" "$(grep -F 'Struck lines:' "$OUT" | tr -dc '0-9')" "1"
 ok_eq "16 Step 6c halt list is empty" "$(halt_count "$META")" "0"
 exhibit_audit "$REPORT"
@@ -683,8 +719,14 @@ ok_eq "17 the guard has exactly one prefix constant" \
 ok_eq "17 the prefix constant is the 10-char tag" \
   "$(printf '%s\n' "$GUARD_BLOCK" | grep -F 'FORWARD_CLAIM_PREFIX = ' | sed -E 's/.*= (.*)/\1/')" \
   '"[forward] "'
-ok_eq "17 the guard cap is 79" \
-  "$(printf '%s\n' "$GUARD_BLOCK" | grep -F 'FORWARD_CLAIM_CAP = ' | sed -E 's/.*= (.*)/\1/')" "79"
+ok_eq "17 the guard carries no confidence cap (CDT-818 AC2)" \
+  "$(printf '%s\n' "$GUARD_BLOCK" | grep -cF 'FORWARD_CLAIM_CAP')" "0"
+ok_eq "17 the guard writes the DEFERRED verdict exactly once" \
+  "$(printf '%s\n' "$GUARD_BLOCK" | grep -cF 'fc_item["verdict"] = DEFERRED_VERDICT')" "1"
+ok_eq "17 the guard records deferred_claims[] exactly once" \
+  "$(printf '%s\n' "$GUARD_BLOCK" | grep -cF 'deferred_claims.append')" "1"
+ok_eq "17 the guard is scoped to plan scope (DEFERRED never leaves plan scope)" \
+  "$(printf '%s\n' "$GUARD_BLOCK" | grep -cF 'plan.get("scope") == "plan"')" "1"
 case "$GUARD_BLOCK" in
   *'output_shape == "verdict[]" and plan.get("scope") == "plan"'*)
     ok "17 the guard keys on verdict[] + scope==plan only" ;;
@@ -694,7 +736,7 @@ case "$GUARD_BLOCK" in
   *'"CONTRADICTED", "FABRICATED"'*) ok "17 the guard covers exactly the two blocking terms" ;;
   *) bad "17 the guard covers exactly the two blocking terms" ;;
 esac
-printf 'exhibit: %s\n' "$(printf '%s\n' "$GUARD_BLOCK" | grep -F 'FORWARD_CLAIM_CAP' | head -1 | sed 's/^[[:space:]]*//')"
+printf 'exhibit: %s\n' "$(printf '%s\n' "$GUARD_BLOCK" | grep -F 'DEFERRED_VERDICT = ' | head -1 | sed 's/^[[:space:]]*//')"
 printf 'exhibit: the guard keys on scope==plan + the [forward] prefix + the CONTRADICTED/FABRICATED taxonomy only:\n'
 printf 'exhibit: %s\n' "$(printf '%s\n' "$GUARD_BLOCK" | grep -F 'output_shape == "verdict[]"' | head -1 | sed 's/^[[:space:]]*//')"
 if grep -qiE 'task_graph|task-map|taskgraph' <<<"$GUARD_BLOCK"; then
@@ -727,9 +769,9 @@ ok_eq "17 no Phase 8 exists in the council protocol (AC9)" \
   "$(grep -c 'Phase 8' "$ROOT/skills/council/SKILL.md")" "0"
 
 # =============================================================================
-# 18. Determinism + the floor/cap interaction. The guard is a pure function of
-#     (prefix, scope, verdict, confidence): same inputs, same bytes, twice.
-#     A float confidence floors before it caps.
+# 18. Determinism + the floor rule. The guard is a pure function of
+#     (prefix, scope, verdict): same inputs, same bytes, twice. It rewrites the
+#     verdict only — a float confidence floors, and is never capped (CDT-818).
 # =============================================================================
 set_ac AC7
 run_finalize r-determinism-a "$FIX/plan-xyz-434.json" "$FIX/evidence-xyz-434.json" "$FIX/judge-xyz-434.json"
@@ -756,17 +798,19 @@ printf 'exhibit: the guard is deterministic: same fixture triple, byte-identical
 set_ac AC5
 sed 's/"confidence": 92,/"confidence": 92.7,/' "$FIX/judge-contradicted.json" > "$TMP/judge-float.json"
 run_finalize s-float-conf "$FIX/plan-tagged.json" "$FIX/evidence-absence.json" "$TMP/judge-float.json"
-ok_eq "18 a float confidence caps to 79, not 92" \
-  "$(jq -r '.unstruck_verdicts[0].confidence' "$META")" "79"
+ok_eq "18 a float confidence floors to 92 and is not capped (CDT-818)" \
+  "$(jq -r '.unstruck_verdicts[0].confidence' "$META")" "92"
 ok_eq "18 the guard names the original verdict on a float row" \
   "$(grep -cF -- "$GUARD_PREFIX struck CONTRADICTED on [forward] claim c0" "$REPORT")" "1"
 sed 's/"confidence": 42,/"confidence": 42,/' "$FIX/judge-contradicted.json" \
   | sed 's/"confidence": 92,/"confidence": 42,/' > "$TMP/judge-low.json"
 run_finalize t-low-conf "$FIX/plan-tagged.json" "$FIX/evidence-absence.json" "$TMP/judge-low.json"
-ok_eq "18 a confidence under the cap is left alone (min, not a clamp-to-79)" \
+ok_eq "18 a low confidence is left alone (the guard never rewrites confidence)" \
   "$(jq -r '.unstruck_verdicts[0].confidence' "$META")" "42"
-has "18 the guard still fires under the cap" "$GUARD_PREFIX" "$REPORT"
-has "18 the verdict renders as UNVERIFIED at 42/100" "**UNVERIFIED** — confidence: 42/100" "$REPORT"
+has "18 the guard still fires at a low confidence" "$GUARD_PREFIX" "$REPORT"
+has "18 the verdict renders as DEFERRED at 42/100" "**DEFERRED** — confidence: 42/100" "$REPORT"
+ok_eq "18 a low-confidence deferral is still recorded for the ship gate" \
+  "$(jq -r '.deferred_claims[0].claim_id' "$META")" "c0"
 
 # Guard: never wrote into the real worktree .claude/council
 if [ -f "$ROOT/.claude/council/index.json" ] \

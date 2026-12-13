@@ -51,6 +51,9 @@
 #        MUST-NOT-re-derive-from-env rule, and the §3f Path-3 argc-2 fallback.
 #        One bite per needle, plus executable freeze-mirror checks (g12c-g12f)
 #        on a fixture ledger seeded through the real writer.
+#   g13 (CDT-818 rework) — the merge-base probe has one implementation:
+#        `skills/autopilot/merge-base-range.sh`. Executable resolve / fail-closed
+#        checks, plus §3a + §4c call the script and the doc keeps no probe copy.
 #   a6 — SPEC-033 has a dated 2026-09-28 WP 1-16 row naming M14(g), M14(j),
 #        the no-elision rule and the judge caps ("can only lower a
 #        confidence"); SPEC-013 has a dated 2026-09-28 WP 1-16 row.
@@ -238,6 +241,26 @@ extract_sgc_3b() {
   awk '
     /^### 3b\./ { grab = 1 }
     grab && /^## / { exit }
+    grab { print }
+  ' "$1"
+}
+
+# extract_sgc_3a <ship-gate-council.md path> -- the §3a block ("### 3a."
+# heading up to, not including, the "### 3b." heading).
+extract_sgc_3a() {
+  awk '
+    /^### 3a\./ { grab = 1 }
+    grab && /^### 3b\./ { exit }
+    grab { print }
+  ' "$1"
+}
+
+# extract_sgc_4c <ship-gate-council.md path> -- the §4c block ("### 4c."
+# heading up to, not including, the "## 5." heading).
+extract_sgc_4c() {
+  awk '
+    /^### 4c\./ { grab = 1 }
+    grab && /^## 5\./ { exit }
     grab { print }
   ' "$1"
 }
@@ -645,7 +668,11 @@ fi
 
 # =============================================================================
 # g6 (WP 1-15 AC G) — ship-gate-verdict.sh is byte-identical to the pinned
-# blob (re-pinned at CDT-609 for the M14(b) step-6 pass-with-note branch).
+# blob (re-pinned at CDT-609 for the M14(b) step-6 pass-with-note branch;
+# re-pinned at CDT-818 for the optional --deferred deferred-claim audit:
+# SPEC-013 § CDT-818 AC3 — only VERIFIED clears a deferred claim, everything
+# else halts BC7 at confidence 0; the M14(b)/(d)/(i) paths and every existing
+# output shape are unchanged).
 # =============================================================================
 assert_blob_hash "$VERDICT_SH" "$VERDICT_BLOB" "g6 ship-gate-verdict.sh"
 
@@ -993,6 +1020,113 @@ else
   fi
 
   rm -f "$FXM/.claude/autopilot/$FX_TICKET.jsonl"
+fi
+
+# =============================================================================
+# g13 (CDT-818 rework, TL review) — the merge-base probe has ONE implementation:
+# skills/autopilot/merge-base-range.sh, N3a's `origin/HEAD` probe extracted.
+# §3a (the M14(e) tier grade) and §4c (the CDT-818 deferred-claim audit) are
+# separate shells (SPEC-021 C1), so each fence RE-RESOLVES the range by CALLING
+# this script — a shared implementation, not a second default-branch resolution
+# path (SPEC-033 M14(e)).
+#   g13a — resolves a range: `DEFAULT=` + `MERGE_BASE=` on stdout, exit 0
+#   g13b — no `origin/HEAD`: non-zero exit, empty stdout, the cause on stderr
+#   g13c — the §3a and §4c fences both call the script (one bite each)
+#   g13e — the doc carries no executable copy of the probe (with a bite)
+# =============================================================================
+MERGE_RANGE_SH="$SCRIPT_DIR/merge-base-range.sh"
+PROBE_LIT='DEFAULT_REF=$(git symbolic-ref refs/remotes/origin/HEAD)'
+PROBE_SNIP="$PROBE_LIT"
+g13_sec_call() {  # g13_sec_call <3a|4c> <file> -- print that §3x/§4x extract
+  case "$1" in
+    3a) extract_sgc_3a "$2" ;;
+    4c) extract_sgc_4c "$2" ;;
+  esac
+}
+
+if [ ! -f "$MERGE_RANGE_SH" ]; then
+  fail "g13a skills/autopilot/merge-base-range.sh is missing"
+elif [ ! -x "$MERGE_RANGE_SH" ]; then
+  fail "g13a skills/autopilot/merge-base-range.sh is not executable (fences call it by path)"
+else
+  pass "g13a skills/autopilot/merge-base-range.sh is present and executable"
+  require_cmd git
+  # Fixture: a private repo with origin/master and origin/HEAD, exactly the
+  # shape §3a/§4c run against.
+  MRFX="$TMP/g13-repo"
+  mkdir -p "$MRFX"
+  git init -q "$MRFX"
+  git -C "$MRFX" config user.email fixture@example.invalid
+  git -C "$MRFX" config user.name "fixture"
+  printf '%s\n' 'package board' > "$MRFX/board.go"
+  git -C "$MRFX" add board.go
+  git -C "$MRFX" commit -q -m "base commit"
+  git -C "$MRFX" update-ref refs/remotes/origin/master HEAD
+  git -C "$MRFX" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
+  MR_BASE=$(git -C "$MRFX" merge-base origin/master HEAD)
+  MR_ERR="$TMP/g13-a.err"
+  MR_OUT=$( cd "$MRFX" && bash "$MERGE_RANGE_SH" 2>"$MR_ERR" ) && MR_RC=0 || MR_RC=$?
+  MR_DEFAULT=$(printf '%s\n' "$MR_OUT" | sed -n 's/^DEFAULT=//p')
+  MR_GOT=$(printf '%s\n' "$MR_OUT" | sed -n 's/^MERGE_BASE=//p')
+  if [ "$MR_RC" -eq 0 ] && [ "$MR_DEFAULT" = "origin/master" ] && [ "$MR_GOT" = "$MR_BASE" ]; then
+    pass "g13a resolved range: DEFAULT=origin/master, MERGE_BASE=$MR_GOT, exit 0"
+  else
+    fail "g13a probe gave rc=$MR_RC DEFAULT='$MR_DEFAULT' MERGE_BASE='$MR_GOT' (want origin/master / $MR_BASE; stderr: $(tr '\n' ' ' < "$MR_ERR"))"
+  fi
+
+  # g13b — a repo with no origin/HEAD at all: fail closed, print nothing.
+  MRFX2="$TMP/g13-bare"
+  mkdir -p "$MRFX2"
+  git init -q "$MRFX2"
+  git -C "$MRFX2" config user.email fixture@example.invalid
+  git -C "$MRFX2" config user.name "fixture"
+  printf '%s\n' 'package board' > "$MRFX2/board.go"
+  git -C "$MRFX2" add board.go
+  git -C "$MRFX2" commit -q -m "base commit"
+  MRB_ERR="$TMP/g13-b.err"
+  MRB_OUT=$( cd "$MRFX2" && bash "$MERGE_RANGE_SH" 2>"$MRB_ERR" ) && MRB_RC=0 || MRB_RC=$?
+  if [ "$MRB_RC" -ne 0 ] && [ -z "$MRB_OUT" ] && [ -s "$MRB_ERR" ]; then
+    pass "g13b unresolvable origin/HEAD: exit $MRB_RC, empty stdout, a cause on stderr"
+  else
+    fail "g13b unresolvable origin/HEAD gave rc=$MRB_RC stdout='$MRB_OUT' stderr-bytes=$(wc -c < "$MRB_ERR" | tr -d ' ') (want non-zero, empty stdout, a stderr cause)"
+  fi
+fi
+
+# g13c — both fences resolve through the script, not a copy of the probe.
+for g13_sec in 3a 4c; do
+  g13_sec_call "$g13_sec" "$SG" > "$TMP/g13-live-$g13_sec.md"
+  if [ ! -s "$TMP/g13-live-$g13_sec.md" ]; then
+    fail "g13c could not extract §$g13_sec from ship-gate-council.md"
+  elif has "$TMP/g13-live-$g13_sec.md" "skills/autopilot/merge-base-range.sh"; then
+    pass "g13c §$g13_sec resolves the range through skills/autopilot/merge-base-range.sh"
+  else
+    fail "g13c §$g13_sec does not call skills/autopilot/merge-base-range.sh"
+  fi
+  remove_all_substr "$SG" "$TMP/g13-$g13_sec-mut.md" "skills/autopilot/merge-base-range.sh"
+  g13_sec_call "$g13_sec" "$TMP/g13-$g13_sec-mut.md" > "$TMP/g13-$g13_sec-mutsec.md"
+  if has "$TMP/g13-$g13_sec-mutsec.md" "skills/autopilot/merge-base-range.sh"; then
+    fail "g13c-bite §$g13_sec still names the probe script after the mutation"
+  else
+    pass "g13c-bite mutated §$g13_sec loses the probe call -> check would fail"
+  fi
+done
+
+# g13e — the doc holds no executable copy of the probe: one implementation, in the script.
+# (The §3a prose table may name the git command; the code lives only in the script.)
+if has "$SG" "$PROBE_LIT"; then
+  fail "g13e ship-gate-council.md still carries its own executable copy of the probe"
+else
+  pass "g13e ship-gate-council.md carries no executable copy of the probe"
+fi
+env SGC_PROBE="$PROBE_SNIP" awk '
+  BEGIN { p = ENVIRON["SGC_PROBE"] }
+  { print }
+  /^### 3a\./ && !d { print p; d = 1 }
+' "$SG" > "$TMP/g13-e-mut.md"
+if has "$TMP/g13-e-mut.md" "$PROBE_LIT"; then
+  pass "g13e-bite injected probe copy in §3a is detected -> check would fail"
+else
+  fail "g13e-bite injected probe copy in §3a was not detected"
 fi
 
 # =============================================================================

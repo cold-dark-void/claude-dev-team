@@ -143,16 +143,27 @@ never at TaskCreate time (M14(e)).
 **Resolve the graded diff.** M14 has no diff of its own, and **nothing is staged** at
 firing time: the `git merge --squash` staging happens *after* this gate (N3a, `/orchestrate`
 Step 11). The graded input is therefore the merge-base range M14(e) names, resolved through
-**N3a's own** `origin/HEAD` probe. Reuse that probe as-is; M14(e) forbids inventing a second
-diff-resolution or default-branch-resolution path:
+**N3a's own** `origin/HEAD` probe — `skills/autopilot/merge-base-range.sh`, the one
+implementation of that probe. It prints `DEFAULT=` and `MERGE_BASE=` on stdout and exits `65`
+with the cause on stderr when `origin/HEAD` cannot resolve. M14(e) forbids inventing a second
+diff-resolution or default-branch-resolution path, so every fence **calls** that script and no
+fence restates it:
 
 ```bash
-DEFAULT_REF=$(git symbolic-ref refs/remotes/origin/HEAD)  # e.g. refs/remotes/origin/master
-DEFAULT="${DEFAULT_REF#refs/remotes/}"                    # e.g. origin/master
-MERGE_BASE=$(git merge-base "$DEFAULT" HEAD)
-NUMSTAT=$(git diff --numstat "$MERGE_BASE"..HEAD)
-RAW=$(git diff --raw "$MERGE_BASE"..HEAD)                 # optional grader input
+# Each fence is its own shell (SPEC-021 C1) — re-resolve the range here.
+RANGE=$(skills/autopilot/merge-base-range.sh) || RANGE=""
+DEFAULT=$(printf '%s\n' "$RANGE" | sed -n 's/^DEFAULT=//p')
+MERGE_BASE=$(printf '%s\n' "$RANGE" | sed -n 's/^MERGE_BASE=//p')
+NUMSTAT=""
+RAW=""
+if [ -n "$MERGE_BASE" ]; then
+  NUMSTAT=$(git diff --numstat "$MERGE_BASE"..HEAD) || NUMSTAT=""
+  RAW=$(git diff --raw "$MERGE_BASE"..HEAD) || RAW=""   # optional grader input
+fi
 ```
+
+An empty `$MERGE_BASE` **is** the unresolvable-probe case. Grade the empty `$NUMSTAT` and take
+the fail-closed `full` route below; never build a range from an empty base.
 
 > **The same probe, two different consequences — do not conflate them.**
 > `git symbolic-ref refs/remotes/origin/HEAD` is run at two points in the same M14 flow, and
@@ -186,8 +197,9 @@ way that step does:
   restate that prompt, its substitutions, or § 1.5.4's validation table.
 
 **Fail closed to `full`.** SPEC-013's *Fail-closed contract* governs and is not restated.
-Every M14-side failure — unresolvable `origin/HEAD`, a failing `git merge-base` / `git diff`,
-an empty range diff, `tier-grade.sh` exit `2` or unparseable stdout, a `tier` outside
+Every M14-side failure — unresolvable `origin/HEAD` (`merge-base-range.sh` exit `65`), a
+failing `git diff`, an empty range diff, `tier-grade.sh` exit `2` or unparseable stdout, a
+`tier` outside
 `{light, full, middle}`, and every triage failure in § 1.5.4's table — resolves the tier to
 `full` with `grading_reason` naming the cause (`fail-closed: <short cause>`), so a
 fail-closed `full` stays distinguishable from a graded one.
@@ -350,6 +362,9 @@ input for a split pass:
 ```bash template
 skills/autopilot/ship-gate-verdict.sh --meta <report>.finalize-meta.json --card1 <card1.json> --tier <tier>
 ```
+
+When the plan-approve council left any claim `DEFERRED`, §4c audits those claims first and appends
+its `--deferred <audit.json>` argument to this one call — still one call per attempt (M14(i)).
 
 Its stdout object IS card #2's `decision`, `blocking_condition`, `confidence`, `bump` and
 `rationale` (SPEC-033 M14(b), M14(i)) — the mapper is the only implementation of the
@@ -560,6 +575,98 @@ The defect this closes: feeding `-claim-5.finalize-meta.json` alone. Its `ac_cla
 `[{c0, AC12}]`, so the mapper audits one AC, sees it clear, and card #2 ships with 10 of 11
 technical ACs unaudited and no signal that they were ever in scope.
 
+### 4c. Deferred-claim audit (SPEC-013 § CDT-818 AC2–AC4)
+
+At plan-approve the council audited a **target-state** claim — one tagged `[forward] `, which
+asserts the code the plan's own task graph leaves behind — against bytes that predate the fix.
+`skills/council/engine-finalize.sh` records such a claim as `DEFERRED` and writes the set to that
+run's sidecar as `deferred_claims[]` (`claim_id`, `claim`, `ship_gate_check`). This section
+audits every one of them against the code this branch actually wrote, then hands the verdicts to
+§4's mapper. It adds no council phase, no spawn, and no claim-budget consumer (AC7): the audit is
+this pass's own tool work.
+
+**Firing rule.** Read the plan-approve council sidecar: the `<report>.finalize-meta.json` of the
+report the Step 6c `/council --plan` invocation printed on stdout. Take that printed path, never
+a filename pattern — the §4b Step 1 rule applies verbatim.
+
+- `deferred_claims[]` absent, null, or empty **and** no S22-pre-ruling plan-approve card (below):
+  write no audit file and call §4's mapper exactly as written. The pass stays byte-identical to a
+  pre-CDT-818 run.
+- A non-empty set, or one carded claim: run the audit. MUST NOT skip it because §4's mapper
+  already returned a pass — an unaudited deferred set is an unverified promise.
+- The plan-approve council ran and its sidecar is unreadable: recover the set from that report's
+  Audit Trail (every `forward-claim-guard:` line names one `claim_id`) and audit those claims.
+  When the report is unusable too, call the mapper with
+  `--no-report "deferred-claim audit: plan-approve deferred set unavailable"` (§5's shape).
+  Never sweep a day-level filename pattern for the sidecar (§4b Step 1's ban, same reason).
+
+**The S22-pre-ruling set (AC4).** A target-state claim whose classification was missed reaches
+plan-approve as `CONTRADICTED` and is cleared there by the operator's S22 pre-ruling card. Read
+the ticket ledger with `skills/autopilot/read-cards.sh <ISSUE-ID>` and take every card with
+`gate == "plan-approve"` whose `rationale` carries the token `S22 pre-ruling`. Each named claim
+joins the audit under the `claim_id` the rationale carries (`s22-1`, `s22-2`, … when it names
+none). The card shape is unchanged (`decision: approve`, `actor: claude-opus-driver`,
+`decided_by: operator`, never `halt` — S23). That card clears plan-approve only. It never clears
+this gate, and this audit MUST NOT read it as a verdict.
+
+**Audit each claim against the implemented diff.** Resolve the range with §3a's probe script —
+`skills/autopilot/merge-base-range.sh` is the one default-branch path M14 permits, so re-resolve
+it in this fence (SPEC-021 C1: fences are separate shells). Calling the same script is a shared
+implementation, not a second resolution path:
+
+```bash
+# Fresh shell — re-resolve the merge-base range (SPEC-021 C1; §3a's one probe).
+RANGE=$(skills/autopilot/merge-base-range.sh) || RANGE=""
+MERGE_BASE=$(printf '%s\n' "$RANGE" | sed -n 's/^MERGE_BASE=//p')
+if [ -n "$MERGE_BASE" ]; then
+  git diff --find-renames "$MERGE_BASE"..HEAD
+fi
+```
+
+For each claim, run its own `ship_gate_check`, then read every file the claim names at `HEAD`
+beside those hunks. Record one verdict per claim, in SPEC-013's 5-value taxonomy, with the
+confidence you measured:
+
+- `VERIFIED` — the diff makes the claim true, end to end.
+- `PARTIALLY_VERIFIED` — part of the claim landed. Under AC3 this **blocks ship**. It is not a
+  soft pass and MUST NOT be recorded to spare a halt.
+- `UNVERIFIED` / `CONTRADICTED` / `FABRICATED` — the diff does not make the claim true, refutes
+  it, or the claim cites code that is not there.
+
+The evidence is the diff and the code at `HEAD`. MUST NOT mark a claim `VERIFIED` from the plan
+text, the ticket body, memory, an advisor ruling, or a checkbox (SPEC-033 M14(g)). On a
+fleet-degraded run the audit stays this pass's own tool work — the `AGENTS.md` marker rule
+applies, and a self-verified audit clears nothing.
+
+When the probe cannot resolve a range — `merge-base-range.sh` exits non-zero (its `65`) and
+leaves `$MERGE_BASE` empty, so the fence above runs no diff — record `UNVERIFIED` for every
+claim in the set with the cause in `ship_gate_check`, and let the mapper halt.
+MUST NOT treat an unresolvable range as "no deferred claims".
+
+**Hand the verdicts to §4's mapper.** Write one audit file for the attempt — one file per
+ship-choice attempt, never one per run — and pass it as the mapper's `--deferred` argument. On a
+split pass (§4b) the call is the same single merged-meta call, with `--deferred` appended:
+
+```bash template
+skills/autopilot/ship-gate-verdict.sh --meta <report>.finalize-meta.json --card1 <card1.json> --tier <tier> --deferred "<run-dir>/deferred-audit.json"
+```
+
+The file carries one entry per audited claim:
+
+```json
+{"deferred_claims":[
+  {"claim_id":"c1","claim":"[forward] …","ship_gate_check":"…",
+   "audit_verdict":"VERIFIED","audit_confidence":93}
+]}
+```
+
+§4's mapper owns the decision rule (M14(i)) and this pass MUST NOT apply it by hand: only
+`VERIFIED` clears. Any other verdict — `PARTIALLY_VERIFIED` included — prints `decision: halt`,
+`blocking_condition: 7`, `confidence: 0`, `bump: null` with a rationale that names each failing
+`claim_id=VERDICT`. §6 records that object as card #2 verbatim, and §4's tier-aware BC7 re-offer
+applies. A halt here is a resolved-negative on a promise the plan made, so autopilot MUST NOT
+self-answer it (M7) and MUST NOT re-grade the verdict to clear it: the fix is the missing work.
+
 ## 5. Degraded-run rule
 
 The verdict mapper (`skills/autopilot/ship-gate-verdict.sh`) detects a degraded or
@@ -734,6 +841,11 @@ newlines/control chars.
 - **Feed the mapper's output back into the council.** `skills/autopilot/ship-gate-verdict.sh`
   runs after the verdict, MUST NOT read evidence, spawn an agent, call `/council`, or write a
   file, and MUST NOT feed anything to the council (M14(i)).
+- **Carry `DEFERRED` outside plan scope.** `DEFERRED` lives in exactly two places: the
+  plan-approve council's finalize layer and §4c's ship-gate audit (SPEC-013 § CDT-818 AC6). The
+  diff mode, the Step 9 task gate, `m14-ac-split.sh` claims, transcript-slice scope,
+  `--from-retro`, and `--blind` gain neither the verdict value nor this audit, and the judge's
+  5-value taxonomy stays frozen.
 - **BC7-halt a Grok nested child because `/council` cannot spawn.** That is §2b
   `needs-parent-M14` (CDT-512-C6 / M14(l)), not §5. §5 still applies at
   `nest_depth` 0. MUST NOT write a BC7 halt for nest depth. MUST NOT invent a

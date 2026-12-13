@@ -12,11 +12,25 @@
 # nothing (M14(i) "Limits"). It is not a render helper (M14(a)/(i)).
 #
 # Usage:
-#   ship-gate-verdict.sh --meta <sidecar.json> --card1 <card1.json> --tier <light|full|skip>
-#   ship-gate-verdict.sh --no-report <cause> --card1 <card1.json> --tier <light|full|skip>
+#   ship-gate-verdict.sh --meta <sidecar.json> --card1 <card1.json> --tier <light|full|skip> [--deferred <audit.json>]
+#   ship-gate-verdict.sh --no-report <cause> --card1 <card1.json> --tier <light|full|skip> [--deferred <audit.json>]
 #
 # --meta / --no-report are mutually exclusive; exactly one is required.
 # --card1 and --tier are always required.
+#
+# --deferred <audit.json> (CDT-818 AC3, optional) is the ship-gate deferred-claim
+# audit: every claim the plan-approve council left DEFERRED (the plan-approve
+# sidecar's `deferred_claims[]`) plus any S22-pre-ruling carded claim, each one
+# audited against the branch diff vs the merge-base by the gate recipe
+# (skills/autopilot/ship-gate-council.md §4c). Shape:
+#   {"deferred_claims":[{"claim_id":"c1","claim":"[forward] …",
+#                        "ship_gate_check":"…","audit_verdict":"VERIFIED",
+#                        "audit_confidence":90}]}
+# Every entry MUST be an object with a non-empty string claim_id and an
+# audit_verdict inside the 5-value taxonomy; audit_confidence, when present,
+# MUST be a number in 0..100. Only VERIFIED clears a claim — PARTIALLY_VERIFIED
+# blocks (AC3 strict; no softening). An absent key, an empty array, or an audit
+# where every claim is VERIFIED is a no-op.
 #
 # Stdout (exit 0 on EVERY computed outcome, never partial):
 #   {"decision":"pr|merge|halt","blocking_condition":null|7,
@@ -43,6 +57,10 @@
 #     FABRICATED                                          (M14(b) step 4)
 #   - on a pass path, card1.decision is not "pr" or
 #     "merge" (missing/null/other)                        (malformed card #1)
+#   - --deferred audit unreadable / not a JSON object / an entry outside the
+#     shape above                                          (malformed deferred audit)
+#   - one or more --deferred entries whose audit_verdict is not VERIFIED
+#     (PARTIALLY_VERIFIED included)                              (CDT-818 AC3)
 #
 # Agree outcome (M14(b) step 6): every technical AC VERIFIED/PARTIALLY_VERIFIED
 # at confidence >= 80 -> decision/bump copied from card #1, blocking_condition=null,
@@ -67,7 +85,7 @@ set -euo pipefail
 # THIS SCRIPT IS A SUBPROCESS CLI — NEVER SOURCE IT.
 
 SELF="ship-gate-verdict"
-USAGE="Usage: $SELF.sh (--meta <sidecar.json> | --no-report <cause>) --card1 <card1.json> --tier <light|full|skip>"
+USAGE="Usage: $SELF.sh (--meta <sidecar.json> | --no-report <cause>) --card1 <card1.json> --tier <light|full|skip> [--deferred <audit.json>]"
 
 die() {
   echo "error: $SELF: $1" >&2
@@ -85,6 +103,7 @@ META_PATH=""
 NOREPORT_CAUSE=""
 CARD1_PATH=""
 TIER=""
+DEFERRED_PATH=""
 
 require_value() {  # require_value <flag-name> <remaining-argc> <next-arg>
   [ "$2" -ge 2 ] || die "$1 requires a value"
@@ -111,6 +130,10 @@ while [ $# -gt 0 ]; do
       require_value "--tier" "$#" "${2:-}"
       [ -z "$TIER" ] || die "--tier specified more than once"
       TIER="$2"; shift 2 ;;
+    --deferred)
+      require_value "--deferred" "$#" "${2:-}"
+      [ -z "$DEFERRED_PATH" ] || die "--deferred specified more than once"
+      DEFERRED_PATH="$2"; shift 2 ;;
     *)
       die "unknown argument: $1" ;;
   esac
@@ -175,6 +198,50 @@ read_json_object() {
 # ---- M14(b) step 1: no usable report ----------------------------------------
 if [ "$MODE" = "no-report" ]; then
   halt0 "$NOREPORT_CAUSE"
+fi
+
+# ---- CDT-818 AC3: the deferred-claim audit ----------------------------------
+# Claims the plan-approve council left DEFERRED (target-state claims, judged on
+# pre-fix bytes) plus any S22-pre-ruling carded claim are audited against the
+# branch diff vs the merge-base by skills/autopilot/ship-gate-council.md §4c,
+# which hands the verdicts here. This mapper owns the rule and it is strict:
+# only VERIFIED clears. PARTIALLY_VERIFIED blocks ship exactly as a CONTRADICTED
+# claim does — halt, BC7, confidence 0, bump null.
+if [ -n "$DEFERRED_PATH" ]; then
+  read_json_object "$DEFERRED_PATH" "deferred-claim audit" || halt0 "$READ_JSON_ERR"
+  DEFERRED_JSON="$READ_JSON_OUT"
+  # Shape guard first, always fail-closed: a malformed audit must never reach the
+  # per-claim comparison (concatenating a non-string claim_id into the rationale
+  # aborts jq with no output — the B4a class).
+  if ! printf '%s' "$DEFERRED_JSON" \
+      | jq -e '(.deferred_claims // []) | type == "array"' >/dev/null 2>&1; then
+    halt0 "mapper: malformed deferred-claim audit"
+  fi
+  if ! printf '%s' "$DEFERRED_JSON" \
+      | jq -e 'def taxonomy: ["VERIFIED","PARTIALLY_VERIFIED","UNVERIFIED","CONTRADICTED","FABRICATED"];
+               taxonomy as $tax
+               | (.deferred_claims // [])
+               | all(.[]; (type == "object")
+                     and ((.claim_id | type) == "string" and (.claim_id | length) > 0)
+                     and ((.audit_verdict) as $av
+                          | (($av | type) == "string" and ($tax | index($av)) != null))
+                     and ((has("audit_confidence") | not)
+                          or ((.audit_confidence | type) == "number"
+                              and .audit_confidence >= 0
+                              and .audit_confidence <= 100)))' \
+      >/dev/null 2>&1; then
+    halt0 "mapper: malformed deferred-claim audit"
+  fi
+  DEF_FAILED=$(printf '%s' "$DEFERRED_JSON" | jq -r \
+    '[(.deferred_claims // [])[]
+      | select(.audit_verdict != "VERIFIED")
+      | "\(.claim_id)=\(.audit_verdict)\(
+          if (.audit_confidence | type) == "number"
+          then "@" + ((.audit_confidence | floor) | tostring) else "" end)"]
+     | join(", ")' 2>/dev/null) || halt0 "mapper: malformed deferred-claim audit"
+  if [ -n "$DEF_FAILED" ]; then
+    halt0 "deferred claim(s) not VERIFIED at the ship gate: $DEF_FAILED"
+  fi
 fi
 
 # ---- Read the finalize-meta sidecar -----------------------------------------

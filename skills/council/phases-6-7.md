@@ -52,6 +52,16 @@ is also null when zero verdicts are unstruck); `verification_mode` is always
 verdicts to ACs — SPEC-033 M14(b)/(i) owns that mapping, in
 `skills/autopilot/ship-gate-verdict.sh`.
 
+**Deferred claims (CDT-818 AC2):** a plan-scope run whose forward-claim guard fired
+adds `deferred_claims[]` — one `{claim_id, claim, ship_gate_check}` object per
+`[forward] ` claim it rewrote to `DEFERRED`. The key is absent, never `[]`, on every
+run that deferred nothing and on every non-plan scope. `DEFERRED` is a
+finalize-layer value in plan scope only: the judge taxonomy, `verdict_counts`, the
+summary table, and `worst_verdict` stay frozen at their five terms, and the value is
+not in the Step 6c halt predicate. The sole consumer is
+`skills/autopilot/ship-gate-council.md` §4c, which re-audits each entry against the
+implemented diff at the ship gate.
+
 **Report frontmatter (YAML):** templates own the FM shape
 (`templates/report-verdict.md` / `templates/report-finding.md` carry a single
 YAML block with placeholders). Finalize substitutes `{{…}}` in-place and does

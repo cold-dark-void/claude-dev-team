@@ -702,15 +702,27 @@ unstruck_items, judge_strikes = validate_judge(
 )
 engine_strikes.extend(judge_strikes)
 
-# --- Forward claim guard (CDT-589-C4, SPEC-013 Phase 5 backstop) ---
-# In plan scope a `[forward] ` claim asserts work the plan's own task graph
-# schedules, so pre-implementation bytes are inadmissible evidence against it.
-# The judge rule is the primary layer; this is the deterministic backstop so a
+# --- Forward claim guard (CDT-589-C4, SPEC-013 Phase 5 backstop; CDT-818 AC2) ---
+# In plan scope a `[forward] ` claim asserts the target state the plan's own task
+# graph schedules, so pre-implementation bytes are inadmissible evidence against
+# it. The judge rule is the primary layer; this is the deterministic backstop so a
 # tagged claim cannot leave finalize on the Step 6c halt list. Key is the
 # exact 10-char prefix only — never re-derive task-graph membership here (AC10).
 # Task and Workflow paths share this finalize, so both get the guard.
+# CDT-818: the rewrite target is DEFERRED, not the old cap-79 UNVERIFIED dead end.
+# A DEFERRED claim carries the ship-gate check that will verify it, in the report,
+# the Audit Trail, and the sidecar `deferred_claims[]` (consumed by
+# skills/autopilot/ship-gate-council.md §4c). DEFERRED is a finalize-layer value in
+# plan scope only: the judge's 5-value taxonomy (VERDICT_OK, the summary table,
+# verdict_counts, worst_verdict) stays frozen, and DEFERRED is not in the Step 6c
+# halt predicate, so it never blocks plan-approve. The judge confidence stands —
+# nothing clamps it, because nothing gates on it here.
 FORWARD_CLAIM_PREFIX = "[forward] "
-FORWARD_CLAIM_CAP = 79
+DEFERRED_VERDICT = "DEFERRED"
+DEFERRED_SHIP_GATE_CHECK = ("audit this claim against the branch diff vs the merge-base "
+                            "of the origin default branch and HEAD at the ship gate "
+                            "(skills/autopilot/ship-gate-council.md §4c)")
+deferred_claims = []
 if output_shape == "verdict[]" and plan.get("scope") == "plan":
     for fc_item in unstruck_items:
         fc_verd = fc_item.get("verdict")
@@ -726,12 +738,18 @@ if output_shape == "verdict[]" and plan.get("scope") == "plan":
             continue
         engine_strikes.append(
             "forward-claim-guard: struck %s on [forward] claim %s "
-            "(pre-implementation bytes inadmissible in plan scope)"
-            % (fc_verd, fc_cid)
+            "(pre-implementation bytes inadmissible in plan scope) — DEFERRED: %s"
+            % (fc_verd, fc_cid, DEFERRED_SHIP_GATE_CHECK)
         )
-        fc_item["verdict"] = "UNVERIFIED"
-        fc_item["confidence"] = min(_as_int_conf(fc_item.get("confidence")),
-                                    FORWARD_CLAIM_CAP)
+        fc_item["verdict"] = DEFERRED_VERDICT
+        fc_claim = fc_text if isinstance(fc_text, str) and fc_text else fc_item.get("claim", "")
+        if not isinstance(fc_claim, str):
+            fc_claim = ""
+        deferred_claims.append({
+            "claim_id": fc_cid,
+            "claim": fc_claim,
+            "ship_gate_check": DEFERRED_SHIP_GATE_CHECK,
+        })
 
 # --- Format verdicts / findings (unstruck only) ---
 max_verified_confidence = None
@@ -750,6 +768,10 @@ if output_shape == "verdict[]":
                  "FABRICATED": "FABRICATED"}.get(verd, verd)
         verdict_lines.append(f"### Claim {cid}: {claim}\n")
         verdict_lines.append(f"**{badge}** — confidence: {conf}/100\n")
+        if verd == DEFERRED_VERDICT:
+            # CDT-818 AC2: the report names the ship-gate check that verifies it.
+            verdict_lines.append(f"DEFERRED to the ship-gate deferred-claim audit — "
+                                 f"{DEFERRED_SHIP_GATE_CHECK}\n")
         verdict_lines.append(f"```\n{blob}\n```\n")
     verdicts_md = "\n".join(verdict_lines) if verdict_lines else "_No verdicts._"
 
@@ -1125,6 +1147,13 @@ meta = {
     "unstruck_findings": unstruck_findings,
 }
 
+# CDT-818 AC2: the plan-scope deferred set rides to the ship gate, which re-audits
+# every entry against the implemented diff (skills/autopilot/ship-gate-council.md
+# §4c). The key is additive and absent — never [] — outside plan scope and on any
+# run that deferred nothing, so every pre-CDT-818 sidecar stays byte-identical.
+if deferred_claims:
+    meta["deferred_claims"] = deferred_claims
+
 # M14 per-AC split (WP 1-14; SPEC-013 Phase 6 "Finalize-meta sidecar"): only
 # when the plan carries AC-bound claims (an M14 split ran at preflight).
 # Finalize copies these from the plan verbatim -- it never matches verdicts
@@ -1198,6 +1227,15 @@ PYEOF
     v_fabricated=$(jq -r '.verdict_counts.FABRICATED // 0' "$meta_path")
     printf 'VERIFIED: %d  PARTIALLY_VERIFIED: %d  UNVERIFIED: %d  CONTRADICTED: %d  FABRICATED: %d\n' \
       "$v_verified" "$v_partial" "$v_unverified" "$v_contradicted" "$v_fabricated"
+
+    # CDT-818 AC2: a plan-scope run that deferred target-state claims names the
+    # count so the driver carries it to the ship gate. The line is absent when
+    # nothing was deferred, so every other run's stdout stays byte-identical.
+    local deferred_count
+    deferred_count=$(jq -r '(.deferred_claims // []) | length' "$meta_path")
+    if [ "${deferred_count:-0}" -gt 0 ]; then
+      printf 'Deferred claims (ship-gate audit): %d\n' "$deferred_count"
+    fi
 
     # Needs-attention block: any non-VERIFIED unstruck verdict
     local attention_count=$(( v_partial + v_unverified + v_contradicted + v_fabricated ))

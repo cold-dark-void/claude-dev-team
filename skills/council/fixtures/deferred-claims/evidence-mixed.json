@@ -1,0 +1,14 @@
+[
+  {
+    "tool_use_id": "t1",
+    "raw_blob": "$ grep -rn -- '--deferred-demo' skills/council/engine.sh\nskills/council/engine.sh:118:    --deferred-demo) shift ;;\n",
+    "file_line": "skills/council/engine.sh:118",
+    "reproducible_command": "grep -rn -- '--deferred-demo' skills/council/engine.sh"
+  },
+  {
+    "tool_use_id": "t2",
+    "raw_blob": "$ grep -c 'deferred_claims' skills/autopilot/ship-gate-verdict.sh\n0\n$ git rev-parse --abbrev-ref HEAD\nfeat/deferred-mixed\n",
+    "file_line": "skills/autopilot/ship-gate-verdict.sh:0",
+    "reproducible_command": "grep -c 'deferred_claims' skills/autopilot/ship-gate-verdict.sh"
+  }
+]
