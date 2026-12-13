@@ -686,6 +686,35 @@ func waitForBoardState(t *testing.T, srv *httptest.Server, runID, want string) {
 	}
 }
 
+// waitForRunningHandover waits for the running state and the run's runner
+// handover record together — the pair the route proofs at the top of this file
+// poll as one condition. The board reads running off the journal rows and the
+// handover record lands with the spawn, so a loaded runner shows the state
+// before the record: a bare runReady check after the state read is a
+// check-then-act race (SPEC-044 CDT-814 AC4).
+func waitForRunningHandover(t *testing.T, srv *httptest.Server, runID string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if apiState(t, srv, runID) == string(journal.StatusRunning) && runReady(runID) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run %s never reached running on a recorded runner handover, "+
+				"last state %q", runID, apiState(t, srv, runID))
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// parkWindow is the never-parks proof window of this suite: ten of the
+// supervisor's poll ticks (agent.pollInterval, the cadence the card leg reads
+// on). The board's e2e sits outside that package, so the tick is spelled here.
+// A window measured in ticks, not in a bare span, is the CDT-808 AC1 rule: the
+// proof's absence assertion means "no tick of the leg that parks took the card",
+// and the tick is the thing it reads.
+const parkWindow = 10 * 100 * time.Millisecond
+
 // parkedSessionPID is the host session pid the run's handover record carries
 // — the process the CDT-660 signal path stops.
 func parkedSessionPID(t *testing.T, runID string) int {
@@ -806,10 +835,7 @@ func TestABoardRunParksOnAGenuineHaltCardAndTheCorrectionAnswersIt(t *testing.T)
 	if routed.RunID != "CDT-731" {
 		t.Fatalf("route = %s, want the CDT-731 run", routed.RunID)
 	}
-	waitForBoardState(t, srv, "CDT-731", string(journal.StatusRunning))
-	if !runReady("CDT-731") {
-		t.Fatal("the routed run never recorded its runner handover")
-	}
+	waitForRunningHandover(t, srv, "CDT-731")
 
 	// Mid-run: the plugin's own writer appends the halt card into the
 	// run's ledger.
@@ -957,16 +983,13 @@ func TestABoardRunSurvivesAPreBoundaryHaltCardInANestedChildLedger(t *testing.T)
 	if routed.RunID != "CDT-731" {
 		t.Fatalf("route = %s, want the CDT-731 run", routed.RunID)
 	}
-	waitForBoardState(t, srv, "CDT-731", string(journal.StatusRunning))
-	if !runReady("CDT-731") {
-		t.Fatal("the routed run never recorded its runner handover")
-	}
+	waitForRunningHandover(t, srv, "CDT-731")
 
 	// The run survives its first supervision ticks: the premise frame the
-	// poll tick delivered proves the loop is past the card read, and
-	// several ticks past it the state still says running with no halt row.
+	// poll tick delivered proves the loop is past the card read, and a window
+	// of poll ticks past it the state still says running with no halt row.
 	waitForFrames(t, frames, 1)
-	time.Sleep(400 * time.Millisecond) // several poll ticks past the card
+	time.Sleep(parkWindow)
 	if got := apiState(t, srv, "CDT-731"); got != string(journal.StatusRunning) {
 		d := apiDetail(t, srv, "CDT-731")
 		haltDetail := ""

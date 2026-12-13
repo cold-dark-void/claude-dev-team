@@ -3202,6 +3202,130 @@ func TestSuperviseParkedRunStaysParkedWhileTheHaltCardStands(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// SPEC-044 CDT-814 — the card a park consumed is the prior attempt's verdict
+// ---------------------------------------------------------------------------
+
+// SPEC-044 CDT-814 AC1/AC2: the same-second boundary. Journal stamps carry
+// seconds (journal.FormatTS), so when the halt card, the park, and the
+// correction's run_resumed row land in one wall-clock second — the normal case,
+// because the park lands within one poll tick of the card — the consumed card
+// carries the resumed attempt's own boundary stamp and CDT-719 AC1's
+// card.Before(boundary) guard is false on equal stamps. The fixture pins that
+// shape by construction: the card is re-stamped to the resume row's own stamp
+// after the resume lands, so the seconds are equal by the fixture, not by clock
+// luck. The consumed card is the prior attempt's verdict, so the resumed run
+// reaches running and stays there and journals no second halt row; a card the
+// resumed attempt writes after it — the same stamp, the next position of the
+// append-only ledger — still parks (AC2's other side).
+func TestSuperviseTheConsumedHaltCardNeverReHaltsTheResumedAttempt(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-814"
+	ticket := "CDT-644" // startReq's ticket
+	writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, currentAttemptTS()))
+
+	r := startCardLegRun(t, eng, runID)
+	r.waitParked(t)
+
+	// The operator's correction: the one machine call the corrections verb
+	// makes, on the loop's live owner and token.
+	st := state(t, eng, runID)
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	if err := m.Resume(context.Background(), st.Owner, st.Token); err != nil {
+		t.Fatalf("the correction's resume: %v", err)
+	}
+	// The same-second trigger, pinned: the consumed card re-stamped to the
+	// resume row's own stamp, so the card and the boundary are one second.
+	resumeTS := state(t, eng, runID).AttemptTS
+	if resumeTS == "" {
+		t.Fatal("the resume row left no attempt boundary")
+	}
+	writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, resumeTS))
+
+	// The resumed attempt reads the ledger over several poll ticks: the card
+	// its park consumed halts nothing, and the run keeps running.
+	time.Sleep(parkWindow)
+	if got := state(t, eng, runID).Name(); got != "running" {
+		t.Errorf("state = %s, want running — the card the park consumed is the "+
+			"prior attempt's verdict, whatever journal second it shares with the "+
+			"resume row (attempt boundary %q)", got, resumeTS)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 1 {
+		t.Errorf("run_halted rows = %d, want the park's one — the consumed card "+
+			"re-halts nothing", n)
+	}
+	if n := resumedRows(t, eng, runID); n != 1 {
+		t.Errorf("run_resumed rows = %d, want the correction's one", n)
+	}
+
+	// AC2's other side: a genuinely new halt card of the resumed attempt —
+	// the same stamp, the next position of the append-only ledger — parks.
+	before := readCards(t, ticket)
+	writeCards(t, ticket, string(before)+cardLineTS(t, ticket, "halt", "7", 70, resumeTS))
+	r.waitParked(t)
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 2 {
+		t.Errorf("run_halted rows = %d, want the park and the re-park — a card "+
+			"the resumed attempt writes after the consumed one still halts", n)
+	}
+	r.quietShutdown(t)
+}
+
+// SPEC-044 CDT-814 AC2: the read's identity rule. The consumed card is named by
+// its position in the append-only ledger (SPEC-033 M13) — file and line —
+// because its stamp is the boundary's own second and orders nothing. Every card
+// at or before that position of that ledger is the prior attempt's verdict; a
+// card after it keeps its power to halt, at the same stamp.
+func TestTerminalHaltCardSkipsTheCardAParkConsumed(t *testing.T) {
+	eng := newEngine(t)
+	_ = eng
+	const ticket = "CDT-814"
+	const boundary = "2026-11-28T08:00:00Z" // cardLine's stamp is an hour after it
+	own, err := cardPath(ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCards(t, ticket,
+		cardLine(t, ticket, "proceed", "null", 92),
+		cardLine(t, ticket, "halt", "7", 70))
+
+	halt, at, ok := terminalHaltCard(ticket, boundary, nil)
+	if !ok || halt.bc != "BC7" {
+		t.Fatalf("terminalHaltCard = (%q, %v), want the BC7 halt", halt.bc, ok)
+	}
+	if at.path != own || at.index != 1 {
+		t.Fatalf("the terminal card is %s line %d, want %s line 1 — the halt's "+
+			"position in the ledger", at.path, at.index, own)
+	}
+
+	var consumed parkConsumed
+	consumed.note(at.path, at.index)
+	if _, _, ok := terminalHaltCard(ticket, boundary, &consumed); ok {
+		t.Error("the consumed card answered a halt — the card a park consumed is the " +
+			"prior attempt's verdict for the attempt it resumed")
+	}
+
+	// A card the resumed attempt appends after the consumed one carries the
+	// same stamp and is the verdict.
+	before := readCards(t, ticket)
+	writeCards(t, ticket, string(before)+cardLine(t, ticket, "halt", "3", 70))
+	halt, at, ok = terminalHaltCard(ticket, boundary, &consumed)
+	if !ok || halt.bc != "BC3" {
+		t.Fatalf("terminalHaltCard after the append = (%q, %v), want the BC3 halt",
+			halt.bc, ok)
+	}
+	if at.path != own || at.index != 2 {
+		t.Errorf("the terminal card is %s line %d, want %s line 2", at.path, at.index, own)
+	}
+
+	// The newest park's card stands: every card at or before it in that
+	// append-only ledger is older than the park that answered it.
+	consumed.note(at.path, at.index)
+	if _, _, ok := terminalHaltCard(ticket, boundary, &consumed); ok {
+		t.Error("a card at or before the newest consumed card answered a halt")
+	}
+}
+
+// ---------------------------------------------------------------------------
 // SPEC-044 CDT-751 — the equal-stamp order parks nothing, and the park clears
 // ---------------------------------------------------------------------------
 
@@ -4139,7 +4263,7 @@ func TestWorkflowEndWritesNothingToAHaltedRun(t *testing.T) {
 	defer func() { _ = proc.Stop(0) }()
 
 	for i := 0; i < 3; i++ {
-		done, err := a.workflowEnd(ctx, m, token, runID, proc, nil)
+		done, err := a.workflowEnd(ctx, m, token, runID, proc, nil, nil)
 		if done || err != nil {
 			t.Fatalf("workflowEnd tick %d = (%v, %v), want (false, nil)", i+1, done, err)
 		}
@@ -4327,7 +4451,7 @@ func TestTerminalHaltCardReading(t *testing.T) {
 			for stem, cards := range tc.siblings {
 				writeCards(t, stem, cards...)
 			}
-			halt, ok := terminalHaltCard(tc.ticket, tc.boundary)
+			halt, _, ok := terminalHaltCard(tc.ticket, tc.boundary, nil)
 			if ok != tc.wantHalt || halt.bc != tc.wantBC {
 				t.Errorf("terminalHaltCard(%q, %q) = (%q, %v), want (%q, %v)",
 					tc.ticket, tc.boundary, halt.bc, ok, tc.wantBC, tc.wantHalt)
@@ -4345,7 +4469,7 @@ func TestTerminalHaltCardReading(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(mroot, ".claude", "autopilot", ticket+".jsonl"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if halt, ok := terminalHaltCard(ticket, boundary); ok {
+		if halt, _, ok := terminalHaltCard(ticket, boundary, nil); ok {
 			t.Errorf("terminalHaltCard = (%q, true), want no verdict from a directory", halt.bc)
 		}
 	})

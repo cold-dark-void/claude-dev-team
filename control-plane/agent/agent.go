@@ -824,6 +824,11 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 	// (SPEC-044 CDT-671 AC2); the empty string means the runner carries no
 	// capture, or nothing has landed yet.
 	progressTS := ""
+	// consumed is this supervision's memory of the halt card its park consumed
+	// (SPEC-044 CDT-814 AC2). It rides the loop, which stays resident across a
+	// park and the correction's resume, so the resumed attempt never reads the
+	// card the park answered as its own verdict.
+	var consumed parkConsumed
 
 	// A transport the client opens gets its handshake before the loop turns:
 	// the host answers nothing until the frames land, so the capture, the
@@ -931,7 +936,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			// plugin's success banner closes the run and the terminal
 			// decision-card names the halt. A steerable host stays alive after
 			// its turn on both transports, so its exit is never the signal.
-			if done, err := a.workflowEnd(ctx, m, token, runID, proc, ad); done {
+			if done, err := a.workflowEnd(ctx, m, token, runID, proc, ad, &consumed); done {
 				return err
 			}
 		case exitErr := <-proc.Done():
@@ -1306,6 +1311,13 @@ func completionBanner(tail []string, ticket string) (string, bool) {
 // the capture holds from the parked stretch is read against the fresh
 // boundary like any other end signal.
 //
+// consumed is the loop's park memory (SPEC-044 CDT-814 AC2): the halt leg's
+// running-state read skips the card the loop's own park consumed, so the
+// correction's resume reaches running inside the card's own second, and a card
+// the resumed attempt writes after it still parks. The parked run's clear read
+// passes no memory — the halt still standing is the park keeping its question
+// (CDT-751 AC4).
+//
 // A steerable host does not exit after its turn — Grok idles in ACP stdio mode
 // and omp in RPC mode — so runnerExit never fires for a run that finished.
 // Neither leg is a timeout: each needs a signal the plugin writes, and each
@@ -1317,7 +1329,7 @@ func completionBanner(tail []string, ticket string) (string, bool) {
 // supervision stays resident: the parked run's card read is the leg's third
 // signal. Nothing here runs on a claimed run.
 func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
-	runID string, proc Process, ad *admission) (bool, error) {
+	runID string, proc Process, ad *admission, consumed *parkConsumed) (bool, error) {
 	st, err := m.State(ctx)
 	if err != nil {
 		// A replay failure is not a new failure mode for the run: the next tick
@@ -1336,7 +1348,7 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		// halt resumes the run (one run_resumed row, budget 0, reason
 		// workflow_halt — CDT-731 AC3's closed vocabulary), and the host
 		// session, its run files, and the held slot carry through.
-		if _, ok := terminalHaltCard(st.Ticket, st.AttemptTS); ok {
+		if _, _, ok := terminalHaltCard(st.Ticket, st.AttemptTS, nil); ok {
 			return false, nil
 		}
 		if err := m.Resume(ctx, a.owner(), token); err != nil {
@@ -1354,11 +1366,17 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	// The halt card is read first, so a run whose session both halted and
 	// printed a banner on the same tick lands on the halt (AC3). The read is
 	// scoped to this attempt: a card the previous attempt wrote halts nothing
-	// (SPEC-044 CDT-719 AC1).
-	if halt, ok := terminalHaltCard(st.Ticket, st.AttemptTS); ok {
+	// (SPEC-044 CDT-719 AC1), and neither does the card this loop's own park
+	// consumed (SPEC-044 CDT-814 AC2 — the correction's resume reaches running
+	// inside that card's second).
+	if halt, at, ok := terminalHaltCard(st.Ticket, st.AttemptTS, consumed); ok {
 		if err := a.haltWorkflow(ctx, m, token, st.Ticket, halt); err != nil {
 			return true, err
 		}
+		// The park landed on this card, so it is the card the run's halt row
+		// stands on: the next attempt this loop supervises reads it as the
+		// prior attempt's verdict (SPEC-044 CDT-814 AC2).
+		consumed.note(at.path, at.index)
 		// The halt landed and the run parks (SPEC-044 CDT-731 AC1): the
 		// session stays alive beside the halted state, so the supervision
 		// loop stays resident and keeps ticking from it — heartbeats, the
@@ -1568,21 +1586,31 @@ const cardDecisionHalt = "halt"
 // and no card is matched on its run_id: the CDT-716-C3 card the walker's own
 // run_id wrote would still have been missed by a run_id match — the writer
 // names the file the ticket's id picks.
-func terminalHaltCard(ticket, boundary string) (terminalHalt, bool) {
+//
+// consumed is the halt leg's memory of the card its park already consumed
+// (SPEC-044 CDT-814 AC2), and the read answers for the attempt that memory
+// names: a consumed card is that attempt's verdict, so it is skipped beside the
+// prior-attempt cards. It is nil for a read that parks nothing — the parked
+// run's clear leg (the CDT-751 AC4 read of a halt still standing) keeps its
+// card. The returned ledgerCard is the terminal card's position, which is what
+// a park hands back to the memory.
+func terminalHaltCard(ticket, boundary string,
+	consumed *parkConsumed) (terminalHalt, ledgerCard, bool) {
 	if ticket == "" || !ticketRE.MatchString(ticket) {
-		return terminalHalt{}, false
+		return terminalHalt{}, ledgerCard{}, false
 	}
 	paths, err := cardLedgerPaths(ticket)
 	if err != nil {
-		return terminalHalt{}, false
+		return terminalHalt{}, ledgerCard{}, false
 	}
 	var terminal *autopilotCard
+	var at ledgerCard
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
 		}
-		for _, line := range strings.Split(string(data), "\n") {
+		for i, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" {
 				continue
@@ -1591,20 +1619,70 @@ func terminalHaltCard(ticket, boundary string) (terminalHalt, bool) {
 			if json.Unmarshal([]byte(line), &card) != nil {
 				continue
 			}
-			if fromPriorAttempt(card.TS, boundary) {
+			if fromPriorAttempt(card.TS, boundary) || consumed.holds(path, i) {
 				continue
 			}
-			terminal = newerCard(terminal, &card)
+			if next := newerCard(terminal, &card); next == &card {
+				terminal, at = &card, ledgerCard{path: path, index: i}
+			}
 		}
 	}
 	if terminal == nil || terminal.Decision != cardDecisionHalt {
-		return terminalHalt{}, false
+		return terminalHalt{}, ledgerCard{}, false
 	}
 	bc, ok := blockingConditionLabel(terminal.BlockingCondition)
 	if !ok {
-		return terminalHalt{}, false
+		return terminalHalt{}, ledgerCard{}, false
 	}
-	return terminalHalt{bc: bc, gate: terminal.Gate, rationale: terminal.Rationale}, true
+	return terminalHalt{bc: bc, gate: terminal.Gate, rationale: terminal.Rationale}, at, true
+}
+
+// ledgerCard is one card's position in the decision-card ledger set: the ledger
+// file and the card's 0-based line in it. The ledger is append-only
+// (SPEC-033 M13), so a card keeps its position for the life of the run and
+// every card before it in that file is at or before it.
+//
+// The position, not the stamp, is the identity the halt leg needs: journal
+// stamps are RFC3339 seconds (journal.FormatTS), so a card the park consumed,
+// the park's own row, and the correction's run_resumed row all carry one stamp
+// when they land in one wall-clock second — the normal case, because the park
+// leg lands within one poll tick of the card. The stamp cannot order them
+// (SPEC-044 CDT-814).
+type ledgerCard struct {
+	path  string
+	index int
+}
+
+// parkConsumed is one supervision's memory of the halt card its park consumed —
+// the card the run's own halt row stands on (SPEC-044 CDT-814 AC2). The
+// resumed attempt reads the ledger through it, so the consumed card is the
+// prior attempt's verdict by construction and never by clock luck, and a card
+// the resumed attempt writes after it keeps its power to halt.
+//
+// The memory is the resident supervision's, the shape SPEC-044 CDT-731 AC1
+// draws: a parked run's supervision loop stays open beside the halted state and
+// the operator's correction lands on that same loop. A nil *parkConsumed reads
+// every card.
+type parkConsumed struct {
+	card *ledgerCard
+}
+
+// holds reports whether the card at path line index is the consumed one, or an
+// earlier card of the same append-only ledger.
+func (p *parkConsumed) holds(path string, index int) bool {
+	return p != nil && p.card != nil && p.card.path == path && index <= p.card.index
+}
+
+// note records the card a park just consumed. The newest park's card stands:
+// it is the newest verdict the run answered, and every card before it in that
+// ledger is older than the park that answered it.
+func (p *parkConsumed) note(path string, index int) {
+	if p == nil {
+		return
+	}
+	if p.card == nil || p.card.path != path || index > p.card.index {
+		p.card = &ledgerCard{path: path, index: index}
+	}
 }
 
 // newerCard returns the card that stands as the terminal one. A card whose
