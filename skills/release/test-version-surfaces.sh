@@ -343,5 +343,23 @@ run_check "$R"
 expect_rc 1 "long CHANGELOG with no version heading"
 expect_contains "<no version in CHANGELOG.md>"
 
+# --- c20: the readers use the BSD-safe sed brace form (macOS lane) -----------
+# BSD sed (macOS) requires a semicolon before the closing brace of a `{ … }`
+# block. GNU sed accepts `{s/…/…/p;q}`; BSD sed exits 1 on it, so every reader
+# returned nothing and the gate reported all three surfaces as missing —
+# fail-closed on a fully consistent tree (CI run 49282537854). `q}` is the
+# GNU-only form; `q;}` is the form both seds accept.
+GNU_BRACE=$(awk '/^[[:space:]]*#/ { next } /q}/ { printf "%d:%s\n", NR, $0 }' "$CHECK")
+if [ -z "$GNU_BRACE" ]; then
+  pass "no GNU-only sed brace block (q}) in the checker"
+else
+  fail "GNU-only sed brace block (BSD sed needs ';}'): $GNU_BRACE"
+fi
+if grep -qF 'p;q;}' "$CHECK"; then
+  pass "the readers close their sed brace block with ';}'"
+else
+  fail "the readers do not use the BSD-safe ';}' brace form"
+fi
+
 printf '\nPASS=%d FAIL=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
