@@ -175,6 +175,7 @@ echo "-- CDT-608 self-edit allow set (AC A)"
 SELF_EDIT_ALLOW=(
   'Edit(/CHANGELOG.md)'
   'Edit(/.claude-plugin/plugin.json)'
+  'Edit(/package.json)'
   'Edit(/.claude/hooks/**)'
 )
 
@@ -224,6 +225,16 @@ if check_self_edit_entries "$NO_CHANGELOG"; then
   FAIL=$((FAIL + 1)); echo "  FAIL bite check (AC A): copy without Edit(/CHANGELOG.md) should FAIL but passed"
 else
   PASS=$((PASS + 1)); echo "  ok  bite check (AC A): copy without Edit(/CHANGELOG.md) reports FAIL"
+fi
+
+# CDT-827 bite check (AC A): a template that omits the package.json surface fails
+NO_PACKAGE="$TMP608/SKILL-no-package.md"
+sed '/^      "Edit(\/package\.json)",$/d' "$SKILL" > "$NO_PACKAGE"
+
+if check_self_edit_entries "$NO_PACKAGE"; then
+  FAIL=$((FAIL + 1)); echo "  FAIL bite check (AC A/CDT-827): copy without Edit(/package.json) should FAIL but passed"
+else
+  PASS=$((PASS + 1)); echo "  ok  bite check (AC A/CDT-827): copy without Edit(/package.json) reports FAIL"
 fi
 
 # Edit-scoped only: a Write(<path>) rule does not match (Claude Code permissions)
@@ -305,6 +316,12 @@ if command -v jq >/dev/null 2>&1 && [ -n "$MERGE_FENCE" ]; then
   else
     PASS=$((PASS + 1)); echo "  ok  markerless repo skips the version-file entries"
   fi
+  # CDT-827: the package.json scope rides the same marker condition.
+  if grep -qF -- 'Edit(/package.json)' <<<"$ALLOW3"; then
+    FAIL=$((FAIL + 1)); echo "  FAIL bite check (AC B): markerless repo seeded Edit(/package.json): $ALLOW3"
+  else
+    PASS=$((PASS + 1)); echo "  ok  bite check (AC B): markerless repo skips Edit(/package.json)"
+  fi
   # Bite check (AC B): a root-level marketplace.json alone is not a plugin marker —
   # both markers must sit under .claude-plugin/.
   ROOT608="$TMP608/root-marketplace-repo"
@@ -318,7 +335,7 @@ if command -v jq >/dev/null 2>&1 && [ -n "$MERGE_FENCE" ]; then
   else
     FAIL=$((FAIL + 1)); echo "  FAIL root-marketplace repo missing hooks entry: $ALLOW4"
   fi
-  if grep -qE -- 'Edit\(/CHANGELOG\.md\)|Edit\(/\.claude-plugin/plugin\.json\)' <<<"$ALLOW4"; then
+  if grep -qE -- 'Edit\(/CHANGELOG\.md\)|Edit\(/\.claude-plugin/plugin\.json\)|Edit\(/package\.json\)' <<<"$ALLOW4"; then
     FAIL=$((FAIL + 1)); echo "  FAIL bite check (AC B): root-level marketplace.json alone seeded a version-file entry: $ALLOW4"
   else
     PASS=$((PASS + 1)); echo "  ok  bite check (AC B): root-level marketplace.json alone seeds no version-file entry"
@@ -381,17 +398,19 @@ if [ -n "$PROBE_FENCE" ] && command -v openssl >/dev/null 2>&1; then
   printf '%s\n' '{"name":"x"}' > "$P608/.claude-plugin/plugin.json"
   printf '%s\n' '{"name":"m"}' > "$P608/.claude-plugin/marketplace.json"
   printf '%s\n' '# changelog' > "$P608/CHANGELOG.md"
+  printf '%s\n' '{"name":"p"}' > "$P608/package.json"
   P_COUNT=$(run_fence "$P608" "$PROBE_FENCE" 2>/dev/null | grep -c '^probe-before:')
-  if [ "$P_COUNT" = "3" ]; then
-    PASS=$((PASS + 1)); echo "  ok  plugin repo probes all three scopes"
+  if [ "$P_COUNT" = "4" ]; then
+    PASS=$((PASS + 1)); echo "  ok  plugin repo probes all four scopes (CDT-827: package.json included)"
   else
-    FAIL=$((FAIL + 1)); echo "  FAIL plugin repo probed $P_COUNT scopes, expected 3"
+    FAIL=$((FAIL + 1)); echo "  FAIL plugin repo probed $P_COUNT scopes, expected 4"
   fi
   # Bite check (AC C): no .claude-plugin/ markers → hooks scope only
   Q608="$TMP608/probe-plain"
   mkdir -p "$Q608/.claude"
   printf '%s\n' '{"name":"m"}' > "$Q608/marketplace.json"
   printf '%s\n' '# changelog' > "$Q608/CHANGELOG.md"
+  printf '%s\n' '{"name":"p"}' > "$Q608/package.json"
   Q_COUNT=$(run_fence "$Q608" "$PROBE_FENCE" 2>/dev/null | grep -c '^probe-before:')
   if [ "$Q_COUNT" = "1" ]; then
     PASS=$((PASS + 1)); echo "  ok  bite check (AC C): unmarked repo probes the hooks scope only"

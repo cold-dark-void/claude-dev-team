@@ -14,10 +14,10 @@ The foundational layer that makes dev-team a valid Claude Code plugin. Defines t
 
 ## MUST
 
-- MUST maintain a **version pair**: `plugin.json` `"version"` and `CHANGELOG.md` latest `### vX.Y.Z` heading — both MUST be semantically identical (format may differ: `X.Y.Z` in JSON, `vX.Y.Z` in changelog headings and git tags). The changelog lives in `CHANGELOG.md` (repo root); `README.md` carries only a pointer to it and is not a version-synced file.
+- MUST maintain the **version surfaces** — three files, one version (CDT-827): `plugin.json` `"version"`, `CHANGELOG.md` latest `### vX.Y.Z` heading, and the root `package.json` `"version"` (the DSH bundle manifest, which `dsh/dsh-test.sh` asserts equals `plugin.json`). All three MUST be semantically identical (format may differ: `X.Y.Z` in JSON, `vX.Y.Z` in changelog headings and git tags). `skills/release/check-version-surfaces.sh` (`/release` Step 4.15) enforces the three-way match (SPEC-010 `### CDT-827`). The changelog lives in `CHANGELOG.md` (repo root); `README.md` carries only a pointer to it and is not a version-synced file.
 - MUST NOT require a per-plugin `"version"` field in `marketplace.json`. Install channels pin via git refs on `source.ref` (e.g. `stable` / `master`). Description fields duplicated on `marketplace.json` `plugins[]` MUST still match `plugin.json` (docs-drift `manifest-desc` / SPEC-010 D5).
-- MUST use semantic versioning (MAJOR.MINOR.PATCH) for the version pair
-- MUST use format: no `v` prefix in `plugin.json` version field, `v` prefix for git tags and `CHANGELOG.md` changelog headings
+- MUST use semantic versioning (MAJOR.MINOR.PATCH) for every version surface
+- MUST use format: no `v` prefix in the `plugin.json` and `package.json` version fields, `v` prefix for git tags and `CHANGELOG.md` changelog headings
 - MUST include a `TaskCompleted` hook in `.claude/settings.json` that runs `bash "${CLAUDE_PROJECT_DIR}/.claude/hooks/task-completed.sh"`
 - MUST validate both `plugin.json` and `marketplace.json` as parseable JSON before allowing task completion (exit code 2 on failure)
 - MUST send hook error output to stderr, not stdout
@@ -355,7 +355,7 @@ Measured at **v1.18.2: 50 caller files, 207 emissions, all byte-identical** (`gr
 ## Test
 
 - Verify `plugin.json` and `marketplace.json` parse as valid JSON
-- Verify version strings are semantically identical across the version pair (`plugin.json` ↔ `CHANGELOG.md` heading, accounting for `v` prefix difference); `marketplace.json` MUST NOT be required to carry `plugins[].version`
+- Verify version strings are semantically identical across the three version surfaces (`plugin.json` ↔ `CHANGELOG.md` heading ↔ root `package.json`, accounting for the `v` prefix difference on the changelog heading); `marketplace.json` MUST NOT be required to carry `plugins[].version`
 - Verify TaskCompleted hook exits 2 on malformed JSON, exits 0 on valid JSON
 - Verify hook skips validation when files are missing (no false failures)
 - Verify settings.json contains required sandbox, permissions, and hook entries
@@ -397,6 +397,7 @@ Measured at **v1.18.2: 50 caller files, 207 emissions, all byte-identical** (`gr
 
 | Date | Change |
 |------|--------|
+| 2026-12-14 | CDT-827: the version-sync MUST is the **three-surface** contract, not a pair — the root `package.json` `"version"` (the DSH bundle manifest) joins `plugin.json` `"version"` and the `CHANGELOG.md` `### vX.Y.Z` heading, because release `v2.9.36` bumped only the pair and CI failed `dsh/dsh-test.sh`'s bundle-version assertion. `skills/release/check-version-surfaces.sh` (`/release` Step 4.15) enforces the three-way match (SPEC-010 `### CDT-827`). `marketplace.json` stays version-less (unchanged MUST NOT). |
 | 2026-11-30 | CDT-708 T13 (spec amendments): Stanza carrier scopes and the caller table move from the deleted `commands/*.md` files to their owning skills (`skills/retro/SKILL.md`, `skills/council/SKILL.md`, `skills/setup/SKILL.md`, `skills/handoff/SKILL.md`, `skills/debug/SKILL.md`, `skills/doctor/SKILL.md`, `skills/status/SKILL.md`, `skills/worktree/SKILL.md`, `skills/epic/SKILL.md`, `skills/adjust-agent/SKILL.md`); the F pin cites `skills/tdd-gate/SKILL.md`; emissions re-measured at 88 caller files / 102. |
 | 2026-11-28 | CDT-673 scoped: `docs/runbooks/omp.md` stops contradicting the phase-0 host matrix (2026-11-15). The runbook marks blocker B1 (omp tool-calling dead in print mode) resolved with the host-matrix omp-section facts — real tool calls and a `task` subagent spawn ran in print and RPC mode; B1 was backend-specific (local ollama + the `openai-responses` shim), not an omp host limit — and records the hook-shipping decision as a per-host Hooks note (Claude Code `hooks/hooks.json`; omp `--hook=<file>` + RPC lifecycle events; Grok `~/.grok/hooks/*.json`): document, do not bundle, so the plugin still packages no `hooks/` directory (§ Hook packaging unchanged). Docs-only patch; no product surface. `### CDT-673` AC1–AC5. |
 | 2026-11-28 | CDT-240: reach-limit hardening of the CDT-233 verdict assertions in `skills/plugin-dir-test.sh`, plus the spec prose that states their reach. No product change, no new command surface. **Gap 1 + 2 (V2)** — the tripwire now asserts the no-silent-flag contract on `root`, `file` AND `dir` (exit 0 with a non-empty resolved path) and asserts **stderr empty** on all three: a build that hardens argv on one subcommand, or that warns on an unknown tag and still exits 0, fails the harness. Falsification evidence (2026-11-28): rejecting argv beyond the relpath in `cmd_file` flips the three `file` lines (`rc=64 want=0`); the same mutation in `cmd_dir` flips the three `dir` lines; a `main()` warning on any `--`-bearing argv leaves every exit-code and stdout line `ok` while flipping the three `is silent (stderr empty)` lines (PASS=311 FAIL=3). The product file was restored byte-identical (sha256) after each RED run. **Gap 3 (Q2)** — recorded as deliberately unmechanized: the harness never sees a host-set `CLAUDE_PLUGIN_ROOT` (FR #48230), so a CI assertion on it is vacuous, and the only home that can observe one — a live-session probe, a `/doctor` WARN row — is new surface deferred under this sweep's patch-only directive. **Gaps 4 + 5 (boundaries written down, CDT-234 G3 precedent)** — V1.1 grades a harness-written stub and V1.2 a harness-composed pipeline, so neither can fail on a product mutation (the product-graded family is V1.3, V1.4, V2); V1.4's 1.0.0-vs-2.0.0 fixture is decided by `-k1,1V`, so the CDT-508 channel-rank key `-k2,2n` never executes there and the equal-VER tie-break stays CDT-232 / CDT-508 coverage; the stale `path_ver_pick` pin in the V1.4 comment re-anchored 58-71 → 65-78. § Stanza irreducibility carries the reach and boundary prose, § Test names the extension, § Acceptance criteria gains `### CDT-240`. Harness: `PASS=307` → `PASS=314`, exit 0. Status stays ACTIVE. |
@@ -452,7 +453,7 @@ Measured at **v1.18.2: 50 caller files, 207 emissions, all byte-identical** (`gr
 | 2026-03-22 | Initial spec generated by /generate-specs |
 ## Cross-references
 
-- SPEC-010: Code Review & Release — release skill bumps the version pair (`plugin.json` and `CHANGELOG.md`)
+- SPEC-010: Code Review & Release — release skill bumps the version surfaces (`plugin.json`, `CHANGELOG.md`, `package.json`)
 - SPEC-003: Agent Role System — settings.json enables agent teams
 - SPEC-005: Team Bootstrap — init-orchestration writes/merges settings.json, sets AGENT_TEAMS env var
 - SPEC-013: Adversarial Council Tribunal — defines council verdicts, confidence taxonomy, and `requires_council` opt-in; TaskCompleted hook enforces verdict gate

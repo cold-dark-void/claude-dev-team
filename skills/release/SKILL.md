@@ -1,16 +1,22 @@
 ---
 name: release
 description: |
-    Use when releasing any version of this plugin — bump the version across the
-    required pair (CHANGELOG.md, plugin.json), commit, tag, and push. Ensures
-    the two version surfaces stay in sync — never skips either. marketplace.json
-    is not versioned (git-ref install channels).
+    Use when releasing any version of this plugin — bump the version across every
+    version surface CI checks (CHANGELOG.md, .claude-plugin/plugin.json,
+    package.json), commit, tag, and push. Ensures the three version surfaces stay
+    in sync — never skips one, and a mismatch halts at the Step 4.15 pre-commit
+    gate. marketplace.json is not versioned (git-ref install channels).
 ---
 
 # Release
 
-Bumps the version in the required pair, then folds the release into a SINGLE
+Bumps the version on every version surface, then folds the release into a SINGLE
 commit (the actual change + the version bump together), tags, and pushes.
+
+**The version surfaces are three files** — `CHANGELOG.md` (the newest
+`### vX.Y.Z` heading), `.claude-plugin/plugin.json` (`"version"`), and the root
+`package.json` (`"version"`, the DSH bundle manifest). One declared version
+drives all three; Step 4.15 refuses the fold when they do not agree (CDT-827).
 
 This repo uses **one commit per release**: the work being released is usually
 still uncommitted in the working tree when `/release` runs (HEAD sits on the last
@@ -35,8 +41,8 @@ bash "$STEP0" || exit $?
 
 - **Halt** on exit 64: print `$STEP0`'s stderr as-is — detached HEAD, or a
   release=end epic/child guard failure (`epic <ID> is in release=end mode
-  until seal (CDT-141)`). Do **not** edit `CHANGELOG.md` / `plugin.json`, do
-  not commit/tag/push.
+  until seal (CDT-141)`). Do **not** edit `CHANGELOG.md` / `plugin.json` /
+  `package.json`, do not commit/tag/push.
 - **Halt** on exit 69: jq is missing while an epics dir exists at
   `$MROOT/.claude/epics` — print `$STEP0`'s stderr as-is, install jq, then
   re-run (nothing changed).
@@ -135,9 +141,10 @@ Resolve the new version using these rules (first match wins):
    bash "$PRE_KEYWORD_GUARD" "<keyword>" || exit 1
    ```
 
-   On rc 1 the release **halts** — do NOT compute a version, bump the pair, commit,
-   tag, or push. `2.0.0-pre.1` + `patch` would compute the final `2.0.0` (SPEC-010
-   § Pre-release arc scheme P1) and cut the arc mid-flight — the CDT-628 failure.
+   On rc 1 the release **halts** — do NOT compute a version, bump the version
+   surfaces, commit, tag, or push. `2.0.0-pre.1` + `patch` would compute the final
+   `2.0.0` (SPEC-010 § Pre-release arc scheme P1) and cut the arc mid-flight — the
+   CDT-628 failure.
    While the version carries a pre-release suffix, the only way forward is
    `/release <explicit-version>` (e.g. the next `2.0.0-pre.N`, or the final cut
    `2.0.0` when the arc completes).
@@ -269,9 +276,17 @@ If version was auto-detected or bump-keyword → never skip (always generate).
 Used by the release train (SPEC-023): train M5c pre-writes the assigned-version
 heading; `/release <assigned_version>` verifies rather than duplicates.
 
-## Step 3: Bump the version pair
+## Step 3: Bump every version surface
 
-Update both files below (3a honors Step 2's skip-if-present); Step 4 verifies the pair matches. If the host classifier refuses one of these edits, use the fallback in 3e — do not touch permissions.
+One declared version (Step 1) drives the whole list below — bump **all three**
+version surfaces (3a honors Step 2's skip-if-present); Step 4 verifies they match
+and Step 4.15 gates the fold on it:
+
+- `CHANGELOG.md` — the newest `### vX.Y.Z` heading (`v` prefix)
+- `.claude-plugin/plugin.json` — `"version"` (no `v` prefix)
+- `package.json` (repo root) — `"version"` (no `v` prefix)
+
+If the host classifier refuses one of these edits, use the fallback in 3e — do not touch permissions.
 
 ### 3a. `CHANGELOG.md`
 If skip-if-present matched in Step 2: verify the heading exists with a non-empty
@@ -288,8 +303,13 @@ pointer to it. Do not re-add changelog entries to the README. (The README may st
 in a release if you altered the command index or other front-page content; stage it as a
 normal source file in Step 5, not as the changelog target.)
 
-### 3b. `.claude-plugin/plugin.json`
-Update `"version"` field to new version string.
+### 3b. `.claude-plugin/plugin.json` and `package.json`
+
+Update the `"version"` field in **both** JSON files to the new version string —
+no `v` prefix in either. `package.json` is the DSH bundle manifest: the v2.9.36
+fold bumped only `plugin.json`, so `package.json` lagged and CI failed
+`dsh/dsh-test.sh`'s `bundle version matches .claude-plugin/plugin.json`
+assertion (SPEC-010 `### CDT-827`). `marketplace.json` is not on the list.
 
 ### 3c. `.claude-plugin/marketplace.json` — do **not** set a version field
 
@@ -314,15 +334,16 @@ With no version argument the generator reads the just-bumped `plugin.json`;
 `security-versions` check fails the release when the table lags `plugin.json`,
 so this step is not optional.
 
-Stage `SECURITY.md` in Step 5 with the version pair. If `--write` produced no
+Stage `SECURITY.md` in Step 5 with the version surfaces. If `--write` produced no
 diff, stage nothing. On a minor or major bump the bump-class pre-gate
 (Step 4.11) fails closed when the table lags the new minor.
 
 ### 3e. Classifier-refusal fallback (manual copy; CDT-608)
 
-The host auto-mode classifier can refuse a Step 3a / 3b edit of the version pair —
-`CHANGELOG.md` or `.claude-plugin/plugin.json` — even with the scoped allows
-(`Edit(/CHANGELOG.md)`, `Edit(/.claude-plugin/plugin.json)`) that
+The host auto-mode classifier can refuse a Step 3a / 3b edit of a version surface —
+`CHANGELOG.md`, `.claude-plugin/plugin.json`, or `package.json` — even with the
+scoped allows
+(`Edit(/CHANGELOG.md)`, `Edit(/.claude-plugin/plugin.json)`, `Edit(/package.json)`) that
 `/setup orchestration` seeds (SPEC-005 `### CDT-608`). A `/setup orchestration`
 live self-edit probe that refuses prints this same block. When such an edit is
 refused:
@@ -333,9 +354,9 @@ refused:
    once per refused file:
 
 ```bash template
-# Fresh shell. TARGET = the refused version-pair file.
-TARGET=".claude-plugin/plugin.json"   # or: CHANGELOG.md
-SCRATCH=$(mktemp "${TMPDIR:-/tmp}/release-version-pair.XXXXXX") \
+# Fresh shell. TARGET = the refused version-surface file.
+TARGET=".claude-plugin/plugin.json"   # or: CHANGELOG.md, package.json
+SCRATCH=$(mktemp "${TMPDIR:-/tmp}/release-version-surface.XXXXXX") \
   || { echo "release: cannot create scratch file" >&2; exit 1; }
 cat > "$SCRATCH" <<'EOF'
 <the full intended content of the file — regenerated, never a partial patch>
@@ -345,22 +366,24 @@ rm -f "$SCRATCH"
 echo "release: $TARGET written via manual-copy fallback"
 ```
 
-3. Verify the version pair (Step 4) before you commit — the fallback is only done
-   when both files carry the identical new version.
+3. Verify the version surfaces (Step 4) before you commit — the fallback is only
+   done when all three surfaces carry the identical new version.
 4. Record the refusal in the release output:
-   `version-pair edit: classifier fallback used (<file>)`.
+   `version-surface edit: classifier fallback used (<file>)`.
 
 **Never** write `.claude/settings.local.json` — at runtime, as a "fix", or to widen
 permissions — to get past a refusal. `/setup orchestration` owns the scoped allows
 (SPEC-005); hand-editing settings to clear a classifier refusal is a FAIL.
 
-## Step 4: Verify the version pair matches
+## Step 4: Verify every version surface matches
 
-Confirm the version string is identical in:
+Confirm the version string is identical in all three version surfaces:
 - `CHANGELOG.md` changelog heading (`### vX.Y.Z`)
 - `.claude-plugin/plugin.json` `"version"` field
+- `package.json` root `"version"` field
 
-If any mismatch: fix before proceeding.
+If any mismatch: fix before proceeding. Step 4.15 runs the machine check for all
+three (`check-version-surfaces.sh`) and refuses the fold on drift.
 
 ## Step 4.5: Include drift-check (pre-commit gate)
 
@@ -541,12 +564,36 @@ line and continues. Contract lives in SPEC-010 `### CDT-692`; the release train
 (SPEC-023 M7/M10) inherits this gate by driving `/release` and carries no copy
 of the logic.
 
+## Step 4.15: Version-surface consistency gate (pre-commit gate)
+
+Run:
+```bash
+# Fresh shell — carry PDH from the stanza fence above (SPEC-021 C1)
+PDH="${PDH:-$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )}"
+CHECK_VERSION_SURFACES=$(bash "$PDH/skills/plugin-dir.sh" file skills/release/check-version-surfaces.sh)
+bash "$CHECK_VERSION_SURFACES" || exit 1
+```
+
+Gate: the newest `### vX.Y.Z` heading in `CHANGELOG.md`, the
+`.claude-plugin/plugin.json` `"version"` field, and the root `package.json`
+`"version"` field MUST all carry one version — the changelog heading's leading
+`v` is the only allowed difference. The checker is node-free on purpose:
+`dsh/dsh-test.sh` requires `node` and skips (exit 77) without it, which would
+gate this step fail-open; that script is unchanged and stays the CI backstop.
+
+Non-zero → **Do NOT commit, tag, or push.** Bump the surface(s) the gate names in
+Step 3 and re-run until exit 0. The gate fails closed on a missing, unreadable,
+or unparseable version on any surface, so a release with no root `package.json`
+refuses here. Contract lives in SPEC-010 `### CDT-827`; the release train
+(SPEC-023) inherits this gate by driving `/release` and carries no copy of the
+logic.
+
 ## Step 5: Commit (one folded commit)
 
 Stage the version files **and the actual changed source files** — everything being
 released goes into a single commit:
 ```bash template
-git add CHANGELOG.md .claude-plugin/plugin.json
+git add CHANGELOG.md .claude-plugin/plugin.json package.json
 git add <the source files this release changes>   # e.g. README.md, agents/, skills/
 # marketplace.json only if this release actually changed descriptions/refs — not for version
 ```
@@ -563,11 +610,11 @@ index allowlist. Do **not** reimplement the gate in prose — call the script.
 PDH="${PDH:-$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )}"
 CHECK_STAGED=$(bash "$PDH/skills/plugin-dir.sh" file skills/release/check-staged-paths.sh)
 # --intended = every path this release intentionally staged (same set as the git add
-# above). Prefer listing the version pair explicitly; the script always allows them
-# even if omitted. Product paths are required for pass when staged.
+# above). Prefer listing the version surfaces explicitly; the script always allows
+# them even if omitted. Product paths are required for pass when staged.
 # Multi-ticket ships only: append --allow-extra PATH [PATH...] for extra product paths.
 bash "$CHECK_STAGED" \
-  --intended CHANGELOG.md .claude-plugin/plugin.json \
+  --intended CHANGELOG.md .claude-plugin/plugin.json package.json \
              <the source files this release changes>
 # e.g. multi-ticket: bash "$CHECK_STAGED" --intended ... --allow-extra other/ticket/file.md
 ```

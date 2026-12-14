@@ -11,6 +11,7 @@ hermetic_init
 SHIP_START="$HERE/ship-start.sh"
 PUSH_RELEASE="$HERE/push-release.sh"
 LEAD_SUMMARY="$HERE/lead-summary.sh"
+CHECK_VERSIONS="$HERE/check-version-surfaces.sh"
 
 PASS=0
 FAIL=0
@@ -582,6 +583,105 @@ expect_rc 0 "push-release --print pre tag"
 expect_contains "refs/tags/v2.0.0-pre.2"
 expect_contains "refs/heads/master"
 rm -rf "$PRE"
+
+# ============ CDT-827: Step 4.15 fixture release (AC4 / AC5) ================
+# A fixture release whose fold bumps only two surfaces must fail the pre-tag
+# version-surface check naming package.json — and the gate runs BEFORE the
+# commit, so the fixture gets no fold commit and no tag. The same fixture with
+# all three bumped passes, commits, and tags.
+make_surfaces_repo() { # make_surfaces_repo <ver> — all three surfaces at <ver>
+  local ver="$1" d
+  d=$(mktemp -d "${TMPDIR:-/tmp}/ver-fold-XXXXXX")
+  git -C "$d" init -q -b master
+  git -C "$d" config user.email "test@example.com"
+  git -C "$d" config user.name "Test"
+  {
+    printf '# Changelog\n\n'
+    printf '### v%s\n- **baseline** — fixture\n' "$ver"
+  } >"$d/CHANGELOG.md"
+  mkdir -p "$d/.claude-plugin"
+  printf '{\n  "name": "dev-team",\n  "version": "%s"\n}\n' "$ver" \
+    >"$d/.claude-plugin/plugin.json"
+  printf '{\n  "name": "claude-dev-team",\n  "version": "%s"\n}\n' "$ver" \
+    >"$d/package.json"
+  printf 'x\n' >"$d/README.md"
+  git -C "$d" add -A
+  git -C "$d" commit -qm "fix: v$ver — baseline"
+  git -C "$d" tag "v$ver"
+  printf '%s\n' "$d"
+}
+
+fold_changelog() { # fold_changelog <dir> <ver> — prepend the new section
+  {
+    printf '# Changelog\n\n'
+    printf '### v%s\n- **fixture fold** — detail (CDT-827)\n\n' "$2"
+    printf '### v2.9.36\n- **baseline** — fixture\n'
+  } >"$1/CHANGELOG.md"
+}
+
+fold_plugin() { # fold_plugin <dir> <ver>
+  printf '{\n  "name": "dev-team",\n  "version": "%s"\n}\n' "$2" \
+    >"$1/.claude-plugin/plugin.json"
+}
+
+fold_package() { # fold_package <dir> <ver>
+  printf '{\n  "name": "claude-dev-team",\n  "version": "%s"\n}\n' "$2" \
+    >"$1/package.json"
+}
+
+FOLD=$(make_surfaces_repo 2.9.36)
+fold_changelog "$FOLD" 2.9.37
+fold_plugin "$FOLD" 2.9.37
+RC=0
+OUT=$(cd "$FOLD" && bash "$CHECK_VERSIONS" 2>&1) && RC=0 || RC=$?
+expect_rc 1 "two-surface fold fails the Step 4.15 pre-tag gate"
+expect_contains "mismatched surface(s): package.json"
+FOLD_COUNT=$(git -C "$FOLD" rev-list --count HEAD)
+FOLD_TAG=$(git -C "$FOLD" tag --list 'v*')
+if [ "$FOLD_COUNT" = "1" ] && [ "$FOLD_TAG" = "v2.9.36" ]; then
+  pass "the refused fold created no commit and no tag"
+else
+  fail "the refused fold moved refs: commits=$FOLD_COUNT tags=[$FOLD_TAG]"
+fi
+
+# The same fixture with the third surface bumped passes, then commits + tags.
+fold_package "$FOLD" 2.9.37
+RC=0
+OUT=$(cd "$FOLD" && bash "$CHECK_VERSIONS" 2>&1) && RC=0 || RC=$?
+expect_rc 0 "three-surface fold passes the Step 4.15 gate"
+expect_contains "version-surfaces: ok"
+git -C "$FOLD" add CHANGELOG.md .claude-plugin/plugin.json package.json README.md
+git -C "$FOLD" commit -qm "fix: v2.9.37 — fixture fold (CDT-827)"
+git -C "$FOLD" tag v2.9.37
+FOLD_COUNT=$(git -C "$FOLD" rev-list --count HEAD)
+FOLD_TAG=$(git -C "$FOLD" tag --list 'v*' | tr '\n' ' ')
+if [ "$FOLD_COUNT" = "2" ] && [ "$FOLD_TAG" = "v2.9.36 v2.9.37 " ]; then
+  pass "the passing fold commits and tags"
+else
+  fail "the passing fold did not ship: commits=$FOLD_COUNT tags=[$FOLD_TAG]"
+fi
+rm -rf "$FOLD"
+
+# Step 4.15 wiring in the /release skill: the section exists, resolves the
+# checker through plugin-dir.sh, and halts on non-zero.
+SKILL_MD="$REPO_ROOT/skills/release/SKILL.md"
+if grep -qF '## Step 4.15: Version-surface consistency gate (pre-commit gate)' "$SKILL_MD"; then
+  pass "SKILL.md declares Step 4.15"
+else
+  fail "SKILL.md has no Step 4.15 version-surface gate section"
+fi
+GATE_FENCE=$(awk '/^## Step 4.15:/ {grab=1; print; next}
+                 /^## / {if (grab) exit}
+                 grab {print}' "$SKILL_MD")
+for needle in 'plugin-dir.sh" file skills/release/check-version-surfaces.sh' \
+              'bash "$CHECK_VERSION_SURFACES" || exit 1' \
+              'Do NOT commit, tag, or push'; do
+  if grep -qF -- "$needle" <<<"$GATE_FENCE"; then
+    pass "Step 4.15 fence holds: $needle"
+  else
+    fail "Step 4.15 fence missing: $needle"
+  fi
+done
 
 # =========================== static (AC A) ====================================
 

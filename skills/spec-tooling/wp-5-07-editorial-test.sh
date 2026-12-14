@@ -117,7 +117,10 @@ fi
 need "measured emission count" \
   specs/core/SPEC-002-plugin-infrastructure.md \
   "${stanza_files} caller files, ${stanza_hits} emissions"
-need "version pair cross-ref" \
+need "version surfaces cross-ref" \
+  specs/core/SPEC-002-plugin-infrastructure.md \
+  "bumps the version surfaces"
+absent "pair wording retired from the cross-ref" \
   specs/core/SPEC-002-plugin-infrastructure.md \
   "bumps the version pair"
 absent "three version files" \

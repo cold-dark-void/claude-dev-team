@@ -454,10 +454,10 @@ sequence created in §4 is **left in place** on the main-repo tree. On this path
 therefore **MUST run the §6.5 block** below to discard the squash-staged index and restore
 HEAD's tree **before returning control**, so a later run does not inherit a half-staged working
 tree. (`git merge --abort` is not usable — the §4 `--squash` records no `MERGE_HEAD`.)
-**Attestation outcome (CDT-543):** `/release` Step 3 edits the version pair (unstaged) before
+**Attestation outcome (CDT-543):** `/release` Step 3 edits the version surfaces (unstaged) before
 the gates run, so on an abort after Step 3 the working tree no longer matches the §4
 fingerprint and the attested reset **refuses — halt for a human, not an automatic restore**.
-The operator resolves by hand (discard the staged squash and the mechanical version-pair edits,
+The operator resolves by hand (discard the staged squash and the mechanical version-surface edits,
 keep anything they recognize as their own) and re-runs; a tracked edit a user landed during the
 run gets the same refusal and is never discarded automatically.
 

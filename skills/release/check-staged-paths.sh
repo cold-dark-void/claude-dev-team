@@ -16,7 +16,8 @@ usage() {
   cat >&2 <<'EOF'
 Usage: check-staged-paths.sh --intended PATH [PATH...] [--allow-extra PATH...]
 
-Allowed set = CHANGELOG.md + .claude-plugin/plugin.json
+Allowed set = the version surfaces (CHANGELOG.md, .claude-plugin/plugin.json,
+              package.json)
               + all --intended paths + all --allow-extra paths.
 
 Exit 0 if every staged path is in allowed; exit 1 on foreign staged path(s);
@@ -85,8 +86,8 @@ fi
 
 ROOT=$(git rev-parse --show-toplevel)
 
-# Always-allowed version pair (S2 / AC-3)
-allowed=("CHANGELOG.md" ".claude-plugin/plugin.json")
+# Always-allowed version surfaces (S2 / AC-3; CDT-827 adds package.json)
+allowed=("CHANGELOG.md" ".claude-plugin/plugin.json" "package.json")
 if [ ${#intended[@]} -gt 0 ]; then
   allowed+=("${intended[@]}")
 fi

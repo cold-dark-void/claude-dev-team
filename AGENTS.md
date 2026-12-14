@@ -20,9 +20,14 @@ control-plane/   # Control plane service (CDT-628) — plugin-unowned; see the s
 
 ## Release Rules — MUST follow on every commit
 
-Two files must have matching versions (SPEC-002):
+Three version surfaces must have matching versions (SPEC-002, CDT-827):
 1. `CHANGELOG.md` — add a `### vX.Y.Z` section at the top (newest first)
 2. `.claude-plugin/plugin.json` — `"version"` field
+3. `package.json` (repo root) — `"version"` field — the DSH bundle manifest;
+   `dsh/dsh-test.sh` asserts it equals `plugin.json`
+
+`skills/release/check-version-surfaces.sh` (`/release` Step 4.15) checks all three
+and refuses the fold on drift.
 
 `marketplace.json` does **not** carry a per-plugin version — install channels
 pin via git refs (`stable` / `master` on `source.ref`). Description sync with
