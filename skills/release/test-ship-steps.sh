@@ -10,6 +10,7 @@ hermetic_init
 
 SHIP_START="$HERE/ship-start.sh"
 PUSH_RELEASE="$HERE/push-release.sh"
+LEAD_SUMMARY="$HERE/lead-summary.sh"
 
 PASS=0
 FAIL=0
@@ -404,6 +405,135 @@ expect_contains "--atomic"
 REMOTE_AFTER=$(git -C "$MM_REMOTE" for-each-ref)
 [ "$REMOTE_BEFORE" = "$REMOTE_AFTER" ] && pass "--print on D2-mismatch still leaves remote unchanged" || fail "--print changed remote"
 rm -rf "$MM" "$MM_REMOTE"
+
+# CDT-825 pre-push fold-ticket seam: push-release.sh runs lead-summary.sh --check
+# at the tag commit, so a fold subject that omits the id the CHANGELOG lead
+# names is refused (exit 1) with the remote unchanged — the CDT-812 shipped
+# close leg can never be starved by a pushed release commit.
+FT2=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-foldticket-XXXXXX")
+git -C "$FT2" init -q -b master
+git -C "$FT2" config user.email "test@example.com"
+git -C "$FT2" config user.name "Test"
+printf 'x\n' >"$FT2/f.txt"
+# lead names CDT-825 in its bold span; the inner " — " cuts the list from the
+# normalized lead, so a D2-matching subject omits it (the f6353ca8 shape).
+printf '%s\n' "# Changelog" "" "### v0.1.0" \
+  "- **Ship the leg — the CDT-812 close (CDT-825)** — detail" >"$FT2/CHANGELOG.md"
+git -C "$FT2" add f.txt CHANGELOG.md
+git -C "$FT2" commit -q -m "feat: v0.1.0 — Ship the leg"
+git -C "$FT2" tag v0.1.0
+FT2_REMOTE=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-foldticket-remote-XXXXXX")
+git init -q --bare "$FT2_REMOTE"
+git -C "$FT2" remote add origin "$FT2_REMOTE"
+FT2_BEFORE=$(git -C "$FT2_REMOTE" for-each-ref)
+RC=0
+OUT=$(cd "$FT2" && bash "$PUSH_RELEASE" --tag v0.1.0 --remote origin 2>&1) && RC=0 || RC=$?
+expect_rc 1 "push-release fold-ticket: subject omits CDT-825"
+expect_contains "CDT-825"
+FT2_AFTER=$(git -C "$FT2_REMOTE" for-each-ref)
+[ "$FT2_BEFORE" = "$FT2_AFTER" ] && pass "fold-ticket refusal leaves remote unchanged" || fail "fold-ticket refusal changed remote"
+if grep -q "refs/tags/v0.1.0" <<<"$(git ls-remote "$FT2_REMOTE")"; then
+  fail "fold-ticket refusal pushed the tag"
+else
+  pass "fold-ticket refusal pushed no tag"
+fi
+# --print skips the seam and pushes nothing
+RC=0
+OUT=$(cd "$FT2" && bash "$PUSH_RELEASE" --tag v0.1.0 --remote origin --print 2>&1) && RC=0 || RC=$?
+expect_rc 0 "push-release fold-ticket --print skips the seam"
+FT2_AFTER2=$(git -C "$FT2_REMOTE" for-each-ref)
+[ "$FT2_BEFORE" = "$FT2_AFTER2" ] && pass "fold-ticket --print leaves remote unchanged" || fail "fold-ticket --print changed remote"
+rm -rf "$FT2" "$FT2_REMOTE"
+
+# Positive control: a lead whose bold span ends with (CDT-825) and a subject
+# ending with the same list passes the seam (D2 + fold arm) and pushes.
+FT3=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-foldticket-ok-XXXXXX")
+git -C "$FT3" init -q -b master
+git -C "$FT3" config user.email "test@example.com"
+git -C "$FT3" config user.name "Test"
+printf 'x\n' >"$FT3/f.txt"
+printf '%s\n' "# Changelog" "" "### v0.1.0" \
+  "- **Ship the leg (CDT-825)** — detail" >"$FT3/CHANGELOG.md"
+git -C "$FT3" add f.txt CHANGELOG.md
+git -C "$FT3" commit -q -m "feat: v0.1.0 — Ship the leg (CDT-825)"
+git -C "$FT3" tag v0.1.0
+FT3_REMOTE=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-foldticket-ok-remote-XXXXXX")
+git init -q --bare "$FT3_REMOTE"
+git -C "$FT3" remote add origin "$FT3_REMOTE"
+RC=0
+OUT=$(cd "$FT3" && bash "$PUSH_RELEASE" --tag v0.1.0 --remote origin 2>&1) && RC=0 || RC=$?
+expect_rc 0 "push-release fold-ticket: subject ending (CDT-825) pushes"
+expect_not_contains "fold subject omits"
+if grep -q "refs/tags/v0.1.0" <<<"$(git ls-remote "$FT3_REMOTE")"; then
+  pass "fold-ticket pass pushed the tag"
+else
+  fail "fold-ticket pass did not push the tag"
+fi
+rm -rf "$FT3" "$FT3_REMOTE"
+
+# CDT-825 AC3 pre-commit seam: /release Step 5 runs lead-summary.sh --check --cached
+# on the staged index (git show :CHANGELOG.md) and `|| exit 1` before git commit, so
+# a fold subject that omits the id the staged lead names refuses the commit — no
+# commit, tag, or push. The fixture runs that gate call directly; HEAD/tags/refs must
+# stay where the base commit left them.
+PC1=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-precommit-XXXXXX")
+git -C "$PC1" init -q -b master
+git -C "$PC1" config user.email "test@example.com"
+git -C "$PC1" config user.name "Test"
+printf 'x\n' >"$PC1/f.txt"
+write_changelog_section "$PC1" "0.0.1" "baseline" "fixture"
+git -C "$PC1" add f.txt CHANGELOG.md
+git -C "$PC1" commit -q -m "fix: v0.0.1 — baseline"
+PC1_HEAD=$(git -C "$PC1" rev-parse HEAD)
+# The release section lives in the INDEX, not just the worktree: --cached reads the
+# index. Lead names CDT-825; the inner " — " cuts the list from the normalized lead,
+# so a D2-matching subject omits it (the f6353ca8 shape).
+printf '%s\n' "# Changelog" "" "### v0.1.0" \
+  "- **Ship the leg — the CDT-812 close (CDT-825)** — detail" \
+  "" "### v0.0.1" "- **baseline** — fixture" >"$PC1/CHANGELOG.md"
+git -C "$PC1" add CHANGELOG.md
+RC=0
+OUT=$(cd "$PC1" && bash "$LEAD_SUMMARY" --check --cached 0.1.0 "feat: v0.1.0 — Ship the leg" 2>&1) && RC=0 || RC=$?
+expect_rc 1 "Step 5 pre-commit --check --cached: staged lead names CDT-825, subject omits it"
+expect_contains "CDT-825"
+expect_contains "fold subject omits shipped ticket(s): CDT-825"
+[ "$(git -C "$PC1" rev-parse HEAD)" = "$PC1_HEAD" ] && pass "pre-commit refusal commits nothing" || fail "pre-commit refusal moved HEAD"
+if [ -z "$(git -C "$PC1" tag -l)" ]; then
+  pass "pre-commit refusal creates no tag"
+else
+  fail "pre-commit refusal created a tag: $(git -C "$PC1" tag -l)"
+fi
+if grep -Fxq CHANGELOG.md <<<"$(git -C "$PC1" diff --cached --name-only)"; then
+  pass "pre-commit refusal leaves the staged CHANGELOG in the index"
+else
+  fail "pre-commit refusal mutated the index"
+fi
+rm -rf "$PC1"
+
+# Positive control: the staged lead ends with (CDT-825) and the subject ends with the
+# same list → the same --check --cached call exits 0 and the fold commit proceeds.
+PC2=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-precommit-ok-XXXXXX")
+git -C "$PC2" init -q -b master
+git -C "$PC2" config user.email "test@example.com"
+git -C "$PC2" config user.name "Test"
+printf 'x\n' >"$PC2/f.txt"
+write_changelog_section "$PC2" "0.0.1" "baseline" "fixture"
+git -C "$PC2" add f.txt CHANGELOG.md
+git -C "$PC2" commit -q -m "fix: v0.0.1 — baseline"
+printf '%s\n' "# Changelog" "" "### v0.1.0" \
+  "- **Ship the leg (CDT-825)** — detail" \
+  "" "### v0.0.1" "- **baseline** — fixture" >"$PC2/CHANGELOG.md"
+git -C "$PC2" add CHANGELOG.md
+RC=0
+OUT=$(cd "$PC2" && bash "$LEAD_SUMMARY" --check --cached 0.1.0 "feat: v0.1.0 — Ship the leg (CDT-825)" 2>&1) && RC=0 || RC=$?
+expect_rc 0 "Step 5 pre-commit --check --cached: subject ending (CDT-825) passes"
+expect_not_contains "fold subject omits"
+git -C "$PC2" commit -q -m "feat: v0.1.0 — Ship the leg (CDT-825)"
+PC2_SUBJECT=$(git -C "$PC2" log -1 --format=%s)
+[ "$PC2_SUBJECT" = "feat: v0.1.0 — Ship the leg (CDT-825)" ] \
+  && pass "pre-commit pass commits the fold with the ticket id" \
+  || fail "pre-commit pass committed the wrong subject: $PC2_SUBJECT"
+rm -rf "$PC2"
 
 # CDT-633 P5 / AC-4: a pre-release tag round-trips the D2 tag-compare path.
 # push-release.sh keeps the --tag suffix arm and passes the full tag version

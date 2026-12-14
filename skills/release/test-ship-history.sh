@@ -59,6 +59,16 @@ expect_contains() {
   fi
 }
 
+expect_not_contains() {
+  if grep -Fq -- "$1" <<<"$OUT"; then
+    fail "output must not contain: $1"
+    echo "  out: $OUT" | head -c 800
+    echo
+  else
+    pass "output has no: $1"
+  fi
+}
+
 expect_rc() {
   if [ "$RC" -eq "$1" ]; then
     pass "$2 → $1"
@@ -839,6 +849,141 @@ else
   fail "linear prev lookup exceeded budget: $CALLS calls > $BUDGET for T=$SHIP_HISTORY_T (O(T^2) regression?)"
 fi
 rm -rf "$REPO" "$SHIM_DIR" "$COUNT_FILE"
+
+# ---------------------------------------------------------------------------
+# CDT-825 / SPEC-010: fold-ticket arm. When the section lead's bold span names
+# shipped tickets (a trailing (slug, …) list), a --check SUBJECT whose summary
+# omits the id exits 1 and names it, so the CDT-812 shipped close leg can read
+# the id off the fold subject. A lead naming no ticket fails open (unchanged).
+# Temp-repo fixtures only — never the live tree.
+# ---------------------------------------------------------------------------
+
+# Subject ending with the lead's (CDT-X) list → PASS.
+REPO=$(make_repo)
+write_changelog_section "$REPO" "7.0.0" "Ship the thing (CDT-X)"
+run_lead "$REPO" -- --check 7.0.0 "feat: v7.0.0 — Ship the thing (CDT-X)"
+expect_rc 0 "--check subject ends with the (CDT-X) list"
+rm -rf "$REPO"
+
+# Defect shape: a lead whose list sits after its last " — " (inner em-dash cuts
+# it from the normalized lead). A subject matching D2 but omitting (CDT-X) →
+# exit 1 naming CDT-X. (The v2.9.34 / f6353ca8 shape.)
+REPO=$(make_repo)
+printf '%s\n' "# Changelog" "" "### v7.0.1" \
+  "- **Ship the thing — the CDT-812 leg (CDT-X)** — detail" >"$REPO/CHANGELOG.md"
+run_lead "$REPO" -- --check 7.0.1 "feat: v7.0.1 — Ship the thing"
+expect_rc 1 "--check subject omits the (CDT-X) list"
+expect_contains "CDT-X"
+expect_contains "fold subject omits shipped ticket(s): CDT-X"
+rm -rf "$REPO"
+
+# Multi-slug (CDT-X, CDT-Y): full list → PASS.
+REPO=$(make_repo)
+write_changelog_section "$REPO" "7.0.2" "Fix both (CDT-X, CDT-Y)"
+run_lead "$REPO" -- --check 7.0.2 "fix: v7.0.2 — Fix both (CDT-X, CDT-Y)"
+expect_rc 0 "--check multi-slug full list"
+rm -rf "$REPO"
+
+# Multi-slug: a subject naming one of two slugs → exit 1 naming the OTHER slug.
+REPO=$(make_repo)
+printf '%s\n' "# Changelog" "" "### v7.0.3" \
+  "- **Fix both (CDT-X) — ships CDT-Y (CDT-X, CDT-Y)** — detail" >"$REPO/CHANGELOG.md"
+run_lead "$REPO" -- --check 7.0.3 "fix: v7.0.3 — Fix both (CDT-X)"
+expect_rc 1 "--check multi-slug naming one of two"
+expect_contains "fold subject omits shipped ticket(s): CDT-Y"
+rm -rf "$REPO"
+
+# A lead naming no ticket anywhere → behaves exactly as before (no fold arm).
+REPO=$(make_repo)
+write_changelog_section "$REPO" "7.0.4" "No ticket here"
+run_lead "$REPO" -- --check 7.0.4 "feat: v7.0.4 — No ticket here"
+expect_rc 0 "--check no-slug lead unchanged"
+rm -rf "$REPO"
+
+# AC1 source coverage: the arm reads the section from the same source --check
+# already reads, so each source flag must carry the arm. Temp repos/files only.
+
+# --changelog PATH: the section lives outside the repo, at a non-default path.
+ALT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/ship-hist-fold-alt-XXXXXX")
+REPO=$(make_repo)
+printf '%s\n' "# Changelog" "" "### v7.1.0" \
+  "- **Ship the leg — the CDT-812 close (CDT-X)** — detail" >"$ALT_DIR/CHANGELOG.md"
+run_lead "$REPO" -- --check --changelog "$ALT_DIR/CHANGELOG.md" 7.1.0 "feat: v7.1.0 — Ship the leg"
+expect_rc 1 "--check --changelog PATH: lead names CDT-X, subject omits it"
+expect_contains "fold subject omits shipped ticket(s): CDT-X"
+printf '%s\n' "# Changelog" "" "### v7.1.0" \
+  "- **Ship the leg (CDT-X)** — detail" >"$ALT_DIR/CHANGELOG.md"
+run_lead "$REPO" -- --check --changelog "$ALT_DIR/CHANGELOG.md" 7.1.0 "feat: v7.1.0 — Ship the leg (CDT-X)"
+expect_rc 0 "--check --changelog PATH: subject ending (CDT-X) passes"
+expect_not_contains "fold subject omits"
+rm -rf "$REPO" "$ALT_DIR"
+
+# --cached: the INDEX is the source (git show :CHANGELOG.md). The worktree copy
+# is deliberately the no-slug shape, so a pass/fail proves the index was read.
+REPO=$(make_repo)
+printf '%s\n' "# Changelog" "" "### v7.2.0" \
+  "- **Ship the leg — the CDT-812 close (CDT-X)** — detail" >"$REPO/CHANGELOG.md"
+git -C "$REPO" add CHANGELOG.md
+printf '%s\n' "# Changelog" "" "### v7.2.0" \
+  "- **Ship the leg — the CDT-812 close** — detail" >"$REPO/CHANGELOG.md"
+run_lead "$REPO" -- --check --cached 7.2.0 "feat: v7.2.0 — Ship the leg"
+expect_rc 1 "--check --cached: staged lead names CDT-X, subject omits it"
+expect_contains "fold subject omits shipped ticket(s): CDT-X"
+rm -rf "$REPO"
+
+REPO=$(make_repo)
+printf '%s\n' "# Changelog" "" "### v7.2.1" \
+  "- **Ship the leg (CDT-X)** — detail" >"$REPO/CHANGELOG.md"
+git -C "$REPO" add CHANGELOG.md
+printf '%s\n' "# Changelog" "" "### v7.2.1" \
+  "- **Ship the leg** — detail" >"$REPO/CHANGELOG.md"
+run_lead "$REPO" -- --check --cached 7.2.1 "feat: v7.2.1 — Ship the leg (CDT-X)"
+expect_rc 0 "--check --cached: staged lead + subject end (CDT-X)"
+expect_not_contains "fold subject omits"
+rm -rf "$REPO"
+
+# --from-commit REV: the committed tree is the source (git show REV:CHANGELOG.md).
+REPO=$(make_repo)
+printf '%s\n' "# Changelog" "" "### v7.3.0" \
+  "- **Ship the leg — the CDT-812 close (CDT-X)** — detail" >"$REPO/CHANGELOG.md"
+commit_all "$REPO" "docs: stage the v7.3.0 release section"
+run_lead "$REPO" -- --check --from-commit HEAD 7.3.0 "feat: v7.3.0 — Ship the leg"
+expect_rc 1 "--check --from-commit REV: committed lead names CDT-X, subject omits it"
+expect_contains "fold subject omits shipped ticket(s): CDT-X"
+rm -rf "$REPO"
+
+REPO=$(make_repo)
+printf '%s\n' "# Changelog" "" "### v7.3.1" \
+  "- **Ship the leg (CDT-X)** — detail" >"$REPO/CHANGELOG.md"
+commit_all "$REPO" "docs: stage the v7.3.1 release section"
+run_lead "$REPO" -- --check --from-commit HEAD 7.3.1 "feat: v7.3.1 — Ship the leg (CDT-X)"
+expect_rc 0 "--check --from-commit REV: subject ending (CDT-X) passes"
+expect_not_contains "fold subject omits"
+rm -rf "$REPO"
+
+# "the output names every missing slug": a subject that omits BOTH slugs of a
+# (CDT-X, CDT-Y) lead is refused with both ids named in one run.
+REPO=$(make_repo)
+printf '%s\n' "# Changelog" "" "### v7.4.0" \
+  "- **Fix both — ships two tickets (CDT-X, CDT-Y)** — detail" >"$REPO/CHANGELOG.md"
+run_lead "$REPO" -- --check 7.4.0 "fix: v7.4.0 — Fix both"
+expect_rc 1 "--check multi-slug subject omits both slugs"
+expect_contains "fold subject omits shipped ticket(s): CDT-X CDT-Y"
+expect_contains "CDT-X"
+expect_contains "CDT-Y"
+rm -rf "$REPO"
+
+# Membership semantics: "that same (slug, …) list" is the close leg's per-slug
+# grammar, not an ordered literal. The raw bold span ends with the reversed list
+# (CDT-Y, CDT-X); the D2-normalized lead (and the matching subject) end with
+# (CDT-X, CDT-Y). Same slugs, opposite order → the arm passes.
+REPO=$(make_repo)
+printf '%s\n' "# Changelog" "" "### v7.5.0" \
+  "- **Fix both (CDT-X, CDT-Y) — see also (CDT-Y, CDT-X)** — detail" >"$REPO/CHANGELOG.md"
+run_lead "$REPO" -- --check 7.5.0 "fix: v7.5.0 — Fix both (CDT-X, CDT-Y)"
+expect_rc 0 "--check slug list matches by membership, not literal order"
+expect_not_contains "fold subject omits"
+rm -rf "$REPO"
 
 # ---------------------------------------------------------------------------
 echo

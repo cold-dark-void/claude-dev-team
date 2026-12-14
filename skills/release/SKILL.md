@@ -605,6 +605,21 @@ git commit -m "$SUBJECT" \
 
 - Non-zero `--check` → **Do NOT commit, tag, or push.** Print the helper
   output as-is (includes `D2:` and the expected subject).
+- **Shipped tickets ride the subject (CDT-825)** — when the `### vX.Y.Z`
+  CHANGELOG lead bullet names the shipped tickets, end both that lead bullet and
+  the fold subject with the ticket list `(slug, …)`. The `--check` gate refuses a
+  subject whose summary omits an id the lead names (exit 1, names every missing
+  slug) — **Do NOT commit, tag, or push.** The CDT-812 shipped close leg
+  (SPEC-044 `### CDT-812` AC1b) reads that subject on the default branch, so a
+  subject that omits the id leaves the run never reading Shipped (the v2.9.34 /
+  `f6353ca8` defect). A release that ships no ticket names none — the lead's slug
+  list is the ship scope (the CHANGELOG is the source of truth).
+- **Author the lead so the list survives (CDT-825)** — the lead bullet must END
+  with the list, inside its bold span. `lead-summary.sh` D2 normalization cuts the
+  lead at its **first** ` — `, so an inner ` — ` before the list cuts the list out
+  of the normalized lead; the gate then refuses until the lead names the list
+  after its last ` — `. Write `- **<summary> (CDT-X, CDT-Y)** — detail`, never
+  `- **<summary> — <tail> (CDT-X)** — detail`.
 - `feat:` for feature releases, `fix:` for fixes/hardening — match the bump from Step 1.
 - Em-dash (`—`) between version and summary, not a hyphen.
 - **Honest identity** — name the agent/model actually performing the release. Do **not** hardcode Claude/Anthropic when the agent is something else (e.g. Grok, Codex, a human). Examples:

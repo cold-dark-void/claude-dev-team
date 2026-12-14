@@ -702,6 +702,13 @@ else
   else
     pass "S12: no hand-written changelog-lead summary in Step 5"
   fi
+  # CDT-825: the Step 5 --check gate aborts the commit (pre-commit refusal), so
+  # a fold subject that omits the shipped-ticket ids never lands.
+  if printf '%s\n' "$STEP5_BODY" | grep -Eq -- '--check.*\|\|[[:space:]]*exit 1'; then
+    pass "S12: Step 5 --check gate aborts the commit (pre-commit refusal)"
+  else
+    fail "S12: Step 5 --check gate has no abort before git commit"
+  fi
 fi
 
 # ---------------------------------------------------------------------------

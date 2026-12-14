@@ -394,10 +394,31 @@ Format and rules: SPEC-033 M14(g) and M14(h). Each ticket that ships through M14
   Verify: bash skills/release/test-control-plane-version.sh
 - **F.** [process] The suite is discovered by `tools/run-all-tests.sh` and passes (the Step 4.13 all-suites gate runs it on the next `/release`).
 
+### CDT-825
+
+  The CDT-812 shipped close leg fires only on a master commit whose subject names
+  the ticket (SPEC-044 ### CDT-812 AC1b, word-boundary match). Release `v2.9.34`
+  (`f6353ca8`) named CDT-823 only in CHANGELOG detail after an inner ` — ` inside
+  the bold lead, so the D2-normalized fold subject omitted the id and chiefd
+  0.9.25 served CDT-823 with `shipped: null` while CDT-812, CDT-819, and CDT-822
+  read `shipped: true`. The release gate must refuse a fold subject that omits a
+  ticket the release ships.
+
+- **AC1.** `lead-summary.sh --check` gains the fold-ticket arm: when the matching `### vX.Y.Z` section's lead bullet names shipped tickets — a trailing `(slug, …)` list at the end of the raw bold span, the same list the fold sweep closes on (`skills/backlog/fold-sweep.sh` reads the lead's trailing parens) — a SUBJECT whose summary does not end with that same `(slug, …)` list exits 1, and the output names every missing slug. A section whose lead bullet carries no trailing slug list behaves exactly as before: no new requirement, no new failure. The arm reads the section from the same source `--check` already reads (`--changelog` / `--cached` / `--from-commit`). `check-ship-history.sh` D2 never calls `--check` (it extracts the lead and compares), so historical tags never retro-fail this arm.
+  Verify: bash skills/release/test-ship-history.sh
+- **AC2.** The refusal is pinned in a temp repo (never the live tree): a release for ticket CDT-X whose CHANGELOG section lead ends `(CDT-X)` but whose fold subject omits `(CDT-X)` fails `--check` with the missing id named; the same release with the subject ending `(CDT-X)` passes. A multi-ticket fold `(CDT-X, CDT-Y)` passes only when the subject ends with the full list — a subject that names one of the two slugs fails and names the other.
+  Verify: bash skills/release/test-ship-history.sh
+- **AC3.** Both commit-subject seams enforce the arm through the one `--check` call — no second gate copy: `/release` Step 5's pre-commit `--check --cached` refuses the commit (no commit, tag, or push), and `push-release.sh`'s pre-push `--check --from-commit` refuses the push (remote unchanged, exit 1). The autopilot merge path (`skills/autopilot/end-state.md` §5-release) inherits through `/release`; `end-state.md` gains no copy of the rule.
+  Verify: bash skills/release/test-ship-steps.sh
+- **AC4.** The commit-style section of `skills/release/SKILL.md` (Step 5) states the rule: a release that ships a ticket ends its CHANGELOG lead bullet and its fold subject with the ticket list `(slug, …)`, because the shipped close leg reads that subject — a subject that omits the id leaves the run never reading Shipped. The same section states the authoring constraint the arm implies: the lead bullet must end with the list so D2 normalization keeps it — an inner ` — ` between the summary and the list cuts the list out of the normalized lead, and the gate refuses until the lead names the list after its last ` — `.
+  Verify: bash skills/release/test.sh
+- **AC5.** [process] CDT-825 ships as a patch release through `/release` with the version triple at one version (`CHANGELOG.md`, `.claude-plugin/plugin.json`, root `package.json` — the root `package.json` rides until CDT-827 ships), and the CDT-825 fold subject ends `(CDT-825)` and passes the new gate: the gate is dogfooded on its own release fold.
+
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-13 | CDT-825: fold subject names the shipped tickets — `lead-summary.sh --check` refuses (exit 1, ids named) a fold subject whose summary does not end with the `(slug, …)` list the `### vX.Y.Z` CHANGELOG lead names, so the CDT-812 shipped close leg (SPEC-044 ### CDT-812 AC1b) can never be starved by a release commit that omits the id (the v2.9.34 defect: `f6353ca8` served CDT-823 `shipped: null`). Both `--check` seams enforce — Step 5 pre-commit and `push-release.sh` pre-push; `check-ship-history.sh` D2 is unchanged (no historical retro-fail). Scope bound: the gate keys on the CHANGELOG lead's own slug list, so a section that names no ticket anywhere fails open — the CHANGELOG stays the ship-scope SoT. The slug-list grammar is re-derived in `lead-summary.sh` beside `fold-sweep.sh`'s existing parser (fold-sweep untouched; `EXTRACT-DEFERRED: pre-existing-dup`). `### CDT-825` ACs 1–5; AC5 is the `[process]` release AC. |
 | 2026-12-01 | CDT-692: control-plane version gate — new `skills/release/check-control-plane-version.sh` fails a `/release` that changes `control-plane/` without a strictly greater `control-plane/VERSION` (fail-closed on missing/unparseable VERSION); `SKILL.md` Step 4.14 runs it against `LAST_TAG` before the fold commit; the release train inherits by invocation, no copy. `### CDT-692` ACs A–F. |
 | 2026-11-30 | CDT-708 T13 (spec amendments): the Bump-class gate's Surface predicate (B1–B6) retargets from added `commands/*.md` files to added user-invocable `skills/<name>/SKILL.md` files (design call (b): a new unflagged skill is the new-Surface shape; a flagged skill and any sub-doc are not), delegating to the shared `skills/release/detect-surfaces.sh` helper (SPEC-041 AC8). Docs-drift D2 keys the `cmd-index` index on the unflagged-skill Surface set, D4 gains the per-Surface docs page, D9's scan set drops the `commands/*.md` root; the Test bites (D2, D9, bump-class) re-key their injections. |
 | 2026-11-24 | CDT-615: gate 4.5 moves to bash — `skills/agent-memory/sync-includes-check.sh` is the single implementation of the managed-include drift-gate (check + apply), the Step 4.5 fence resolves and runs it through `plugin-dir.sh file`, and the retired python engine plus its suite are deleted in the same change set. Contract, exit table, and drift-diff shapes are pinned by `skills/agent-memory/test-sync-includes-check.sh`. Patch class: the gate surface is unchanged. `### CDT-615` ACs A–F. |
