@@ -141,11 +141,13 @@ type server struct {
 // client is attached, and the live queue of the one attached client (AC2's
 // replay-then-live contract).
 type stream struct {
-	mu      sync.Mutex
-	gap     []byte
-	ch      chan []byte
-	conn    net.Conn
-	dropped int
+	mu   sync.Mutex
+	gap  []byte
+	ch   chan []byte
+	conn net.Conn
+	// droppedWarned pins the live-queue drop report to one line per stream. The
+	// dropped bytes are not counted: nothing reads a count of them.
+	droppedWarned bool
 	// gapWarned pins the gap-bound report to one line per stream.
 	gapWarned bool
 
@@ -269,14 +271,14 @@ func (s *server) publish(name string) func([]byte) {
 		case st.ch <- b:
 		default:
 			// AC1's bound: a client that falls this far behind never blocks the
-			// runner's pipe, so its bytes are dropped and counted. The first
-			// drop of the stream names it on the shim's log — the log rides the
-			// journal of the scope, so an operator sees what the run lost.
-			if st.dropped == 0 && st.logf != nil {
+			// runner's pipe, so its bytes are dropped. The first drop of the
+			// stream names it on the shim's log — the log rides the journal of
+			// the scope, so an operator sees what the run lost.
+			if !st.droppedWarned && st.logf != nil {
+				st.droppedWarned = true
 				st.logf("shim: the %s stream is dropping bytes to a client that fell "+
 					"behind (the live queue of %d chunks is full)", st.name, liveQueue)
 			}
-			st.dropped += len(b)
 		}
 	}
 }
@@ -538,10 +540,13 @@ func (s *server) stream(conn net.Conn, enc *json.Encoder, name string) {
 
 // detach clears the live subscriber, so publishing resumes buffering into the
 // gap. The client's bytes are then buffered for the next attach (the shim keeps
-// reading the runner for the whole chiefd gap, AC1). Closing the queue ends the
-// writer leg, so a detached stream leaves no goroutine behind: publishing goes
-// to the gap from the moment the slot is cleared, and the queue is only ever
-// sent to under st.mu.
+// reading the runner for the whole chiefd gap, AC1). Every byte still in the
+// queue is one the client never got, so it joins the gap before the queue
+// closes: the writer leg holds the chunk it dequeued ahead of these, and the
+// close is what wakes it to fold that chunk in front of them. Clearing the slot
+// and draining under one st.mu hold is what keeps a publish out of the middle —
+// publishing goes to the gap from the moment the slot is cleared, and the queue
+// is only ever sent to under st.mu.
 func (st *stream) detach(conn net.Conn) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -552,12 +557,18 @@ func (st *stream) detach(conn net.Conn) {
 	if q := st.ch; q != nil {
 		st.ch = nil
 		close(q)
+		for v := range q {
+			st.gap = append(st.gap, v...)
+		}
+		st.trimGap()
 	}
 }
 
 // detachIntoGap is the detach of a stream whose write to its client failed: the
 // bytes that never went out are not lost — they head the gap buffer the next
 // client replays, ahead of everything buffered after them and in order (AC2).
+// b is the chunk this leg dequeued before the queue's current contents were ever
+// published, so b goes in first and the queue follows in its own order.
 func (st *stream) detachIntoGap(conn net.Conn, b []byte) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -565,26 +576,17 @@ func (st *stream) detachIntoGap(conn net.Conn, b []byte) {
 		st.conn = nil
 		if q := st.ch; q != nil {
 			st.ch = nil
-			for {
-				select {
-				case v, ok := <-q:
-					if !ok {
-						st.gap = append(st.gap, b...)
-						st.trimGap()
-						return
-					}
-					st.gap = append(st.gap, v...)
-				default:
-					close(q)
-					st.gap = append(st.gap, b...)
-					st.trimGap()
-					return
-				}
+			st.gap = append(st.gap, b...)
+			close(q)
+			for v := range q {
+				st.gap = append(st.gap, v...)
 			}
+			st.trimGap()
+			return
 		}
 	}
-	// The gap was already re-armed by the read leg: prepend, so the bytes that
-	// failed to go out stay ahead of the bytes written after them.
+	// The gap was already re-armed by the read leg, which drained its queue into
+	// the gap: prepend, so the bytes that failed to go out stay ahead of them.
 	st.gap = append(append(make([]byte, 0, len(b)+len(st.gap)), b...), st.gap...)
 	st.trimGap()
 }

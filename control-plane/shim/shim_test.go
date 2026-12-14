@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -765,5 +766,121 @@ func TestStreamDetachRearmsTheGapAtOnce(t *testing.T) {
 			t.Fatalf("reattach: %v", aerr)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// foldConn is a stream connection a test owns: writes are recorded and reads
+// answer EOF at once, so a stream leg runs to its end without a socket.
+type foldConn struct {
+	// The stream legs touch only Read, Write and Close; the rest of the
+	// interface is here to satisfy net.Conn.
+	net.Conn
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *foldConn) Read([]byte) (int, error) { return 0, io.EOF }
+
+func (c *foldConn) Write(b []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.Write(b)
+}
+
+func (c *foldConn) Close() error { return nil }
+
+func (c *foldConn) Bytes() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte(nil), c.buf.Bytes()...)
+}
+
+// behindStream is the state of an attached client that fell behind: conn holds
+// the slot, and the live queue holds the chunks published after the one the
+// writer leg holds.
+func behindStream(queued ...string) (*server, *stream, *foldConn) {
+	s := &server{cfg: Config{Spec: Spec{RunID: "run-fold"}}}
+	st := &stream{name: streamStdout, ch: make(chan []byte, liveQueue)}
+	conn := &foldConn{}
+	st.conn = conn
+	for _, q := range queued {
+		st.ch <- []byte(q)
+	}
+	s.streams = map[string]*stream{streamStdout: st}
+	return s, st, conn
+}
+
+// splitStreamFrame reads the attach reply off a recorded stream and hands back
+// the replay bytes that follow it.
+func splitStreamFrame(t *testing.T, raw []byte) (Reply, string) {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var rep Reply
+	if err := dec.Decode(&rep); err != nil {
+		t.Fatalf("decode the attach reply of %q: %v", raw, err)
+	}
+	tail, err := io.ReadAll(dec.Buffered())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The decoder leaves the reply frame's terminating newline in its buffer;
+	// everything after it is the replay.
+	return rep, strings.TrimPrefix(string(tail), "\n")
+}
+
+// CDT-829 AC2: the fold of a detach. Whichever leg wins, the gap must hold every
+// byte the client never got, in the runner's order, ahead of everything published
+// after the detach: the reattach replays the gap, so a byte lost here is a byte
+// lost from the turn, and an inverted pair is an out-of-order turn.
+func TestDetachFoldsTheUndeliveredQueueIntoTheGap(t *testing.T) {
+	const head = "HEAD\n"             // the chunk the writer leg holds
+	const queued = "Q1\nQ2\n"         // published after it, never delivered
+	const post = "POST\n"             // published after the detach
+	const want = head + queued + post // the replay the next client must see
+	for _, tc := range []struct {
+		name string
+		// detach runs the leg that wins the detach, holding head.
+		detach func(st *stream, conn *foldConn, head []byte)
+	}{
+		// The write to the client failed: the write leg is the winner and folds
+		// the chunk it holds ahead of the queue it drains.
+		{"the write failure wins", func(st *stream, conn *foldConn, head []byte) {
+			st.detachIntoGap(conn, head)
+		}},
+		// The client's connection reached EOF: the read leg clears the slot and
+		// folds the queue; the writer leg wakes on the closed connection holding
+		// its own chunk and folds it ahead of them.
+		{"the client EOF wins", func(st *stream, conn *foldConn, head []byte) {
+			st.detach(conn)
+			st.detachIntoGap(conn, head)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, st, conn := behindStream("Q1\n", "Q2\n")
+			tc.detach(st, conn, []byte(head))
+			// The slot is free, so publishing buffers into the gap again.
+			s.publish(streamStdout)([]byte(post))
+			if got := string(st.gap); got != want {
+				t.Fatalf("the gap after %s = %q, want %q: the detach lost or reordered "+
+					"the bytes the client never got (AC2)", tc.name, got, want)
+			}
+
+			// The reattach replays exactly the gap: stream() answers with its
+			// size and hands the bytes over before any live byte.
+			reattached := &foldConn{}
+			s.stream(reattached, json.NewEncoder(reattached), streamStdout)
+			rep, replayed := splitStreamFrame(t, reattached.Bytes())
+			if !rep.OK {
+				t.Fatalf("the reattach refused: %+v", rep)
+			}
+			if rep.Replayed != len(want) {
+				t.Fatalf("the reattach replays %d bytes, want %d (%q)",
+					rep.Replayed, len(want), want)
+			}
+			if replayed != want {
+				t.Fatalf("the reattach replays %q, want %q in the runner's order (AC2)",
+					replayed, want)
+			}
+		})
 	}
 }

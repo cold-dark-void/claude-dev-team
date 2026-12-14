@@ -131,13 +131,16 @@ func TestShimRunRidesTheChiefdUnitRestart(t *testing.T) {
 	// handed over in order before live output. The shim notices the departed
 	// client on the byte it reads next, and that byte rides the queue of the
 	// client that left — the marker after it is the first the gap buffer holds.
-	// Two markers past the restart is where the replay is provably non-empty.
+	// Two markers past the restart is where the replay is provably non-empty;
+	// four is where it carries a run of markers long enough to prove the order,
+	// since a byte boundary can cut the first and the last one.
 	mid := countRideMarks(t, logPath)
-	waitForRideMarks(t, logPath, mid+2, 15*time.Second)
+	waitForRideMarks(t, logPath, mid+4, 15*time.Second)
 	replay, replayed := attachRideReplay(t, conn, 15*time.Second)
 	if !strings.Contains(replay, "MARK") {
 		t.Fatalf("the replay of the chiefd gap carries no marker (%d bytes): %q", replayed, replay)
 	}
+	assertRideMarkerOrder(t, replay, countRideMarks(t, logPath))
 	t.Logf("the shim replayed %d bytes of the chiefd gap: %s", replayed,
 		strings.ReplaceAll(strings.TrimSpace(replay), "\n", " | "))
 
@@ -390,6 +393,50 @@ func readRideReplay(t *testing.T, s *shim.Stream) string {
 		t.Fatalf("read the replay of %d bytes: %v", s.Replayed, err)
 	}
 	return string(raw)
+}
+
+// assertRideMarkerOrder pins the replay's order, not just its content: the
+// markers it carries are a consecutive ascending run — MARK k+1 follows MARK k —
+// and each is a line the runner wrote before the attach. A fold that drops a
+// queued marker skips a number; a fold that appends the writer leg's chunk last
+// inverts one (SPEC-044 CDT-829 AC2). written is the turn's own marker count,
+// read after the attach: every replayed byte predates the attach, so no replayed
+// marker can be one the runner wrote after it.
+func assertRideMarkerOrder(t *testing.T, replay string, written int) {
+	t.Helper()
+	var nums []int
+	lines := strings.Split(replay, "\n")
+	// The gap is byte-buffered, so the boundary can cut a marker in half: the
+	// first and the last fragment are the runner's, not the fold's. Every whole
+	// marker line between them rides the replay in the runner's order.
+	for _, l := range lines[:len(lines)-1] {
+		if !strings.HasPrefix(l, "MARK ") {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(l, "MARK ")))
+		if err != nil {
+			t.Fatalf("the replay carries the marker line %q: %v", l, err)
+		}
+		nums = append(nums, n)
+	}
+	if len(nums) < 2 {
+		t.Fatalf("the replay carries %d whole markers, want at least 2 to prove the order: %q",
+			len(nums), replay)
+	}
+	for i := 1; i < len(nums); i++ {
+		if nums[i] != nums[i-1]+1 {
+			t.Fatalf("the replay's markers are %v: MARK %d does not follow MARK %d — the "+
+				"detach fold lost or reordered the bytes of a client that left (AC2)",
+				nums, nums[i], nums[i-1]+1)
+		}
+	}
+	// Every replayed byte predates the attach, so no replayed marker is one the
+	// runner wrote after it (the log is the runner's own count of what it wrote).
+	if nums[0] < 1 || nums[len(nums)-1] > written {
+		t.Fatalf("the replay's markers %v reach past the %d markers the turn wrote before "+
+			"the attach", nums, written)
+	}
+	t.Logf("the replay carries markers %d..%d in order", nums[0], nums[len(nums)-1])
 }
 
 // waitForRideMarks blocks until a run's turn log carries n markers.
