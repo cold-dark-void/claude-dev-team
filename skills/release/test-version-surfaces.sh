@@ -6,7 +6,9 @@
 # allowed difference), exits 1 on drift — including the v2.9.36 shape (the pair
 # bumped, package.json stale) — and fails closed on a missing/unparseable
 # surface, and exits 64 on usage. The Step 4.15 wiring and Step 3/Step 5
-# three-surface wording are asserted at the end.
+# three-surface wording are asserted at the end. c19 runs the gate against a
+# CHANGELOG.md of the live repo's size (643 headings) — the small fixtures hid
+# the reader's SIGPIPE-on-head defect.
 # Isolated temp git repos only — never the live worktree.
 # Run: bash skills/release/test-version-surfaces.sh
 set -u
@@ -86,6 +88,26 @@ make_repo() { # make_repo [changelog-ver] [plugin-ver] [package-ver]
 set_package_ver() { # set_package_ver <dir> <value>
   printf '{\n  "name": "claude-dev-team",\n  "version": "%s"\n}\n' "$2" \
     >"$1/package.json" || return 1
+}
+
+BIG_HEADINGS=643
+
+make_big_repo() { # make_big_repo <changelog-ver> <plugin-ver> <package-ver> [headings]
+  # make_repo() with a long CHANGELOG.md: the newest heading, then
+  # "headings - 1" older ones, so the file matches the live repo's shape
+  # (643 `### ` headings over ~3000 lines). c19 needs that size: the small
+  # fixtures never filled a pipe, so the reader's SIGPIPE-on-head defect (c0
+  # of the M14 ship gate) stayed invisible in this suite.
+  local cl="${1:-2.9.36}" n="${4:-$BIG_HEADINGS}" d i
+  d=$(make_repo "$@") || return 1
+  {
+    printf '# Changelog\n\n### %s\n- **newest** — detail\n\n' "$cl"
+    for ((i = n - 1; i > 0; i--)); do
+      printf '### v2.8.%d\n- **fixture** — detail\n\n' "$i"
+    done
+  } >"$d/CHANGELOG.md" || return 1
+  git -C "$d" commit -qam 'long changelog' || return 1
+  printf '%s\n' "$d"
 }
 
 # --- c0: the checker ships executable ---------------------------------------
@@ -282,6 +304,44 @@ if [ "$RC" -eq 0 ] && grep -Fxq 'skills/release/test-version-surfaces.sh' <<<"$O
 else
   fail "tools/run-all-tests.sh --list does not discover this suite (rc $RC)"
 fi
+
+# --- c19: a CHANGELOG of the live repo's size (643 headings) -----------------
+# The M14 ship gate found the defect these cases pin: the changelog reader was
+# `sed … | head -1`, head closed the pipe after one line, sed died of SIGPIPE
+# (exit 141), pipefail failed the read, and the gate reported the changelog
+# surface as missing on a fully consistent tree. The gate must pass a long
+# CHANGELOG, and it must stay fail-closed on one.
+R=$(make_big_repo "v2.9.36" "2.9.36" "2.9.36")
+headings=$(grep -c '^### ' "$R/CHANGELOG.md")
+if [ "$headings" -ge 600 ]; then
+  pass "the long-CHANGELOG fixture carries $headings headings"
+else
+  fail "the long-CHANGELOG fixture is too small: $headings headings"
+fi
+run_check "$R"
+expect_rc 0 "all three surfaces agree on a long CHANGELOG"
+expect_contains "version-surfaces: ok"
+expect_contains "2.9.36"
+
+# Mirror case: the gate must refuse a long CHANGELOG whose newest heading
+# disagrees, naming the changelog surface and its value.
+R=$(make_big_repo "v2.9.35" "2.9.36" "2.9.36")
+run_check "$R"
+expect_rc 1 "long CHANGELOG newest heading lags both JSON surfaces"
+expect_contains "mismatched surface(s): CHANGELOG.md"
+expect_contains "  CHANGELOG.md: v2.9.35"
+
+# A long CHANGELOG with no version heading stays a missing surface.
+R=$(make_big_repo "v2.9.36" "2.9.36" "2.9.36")
+{
+  printf '# Changelog\n\n'
+  for ((i = BIG_HEADINGS; i > 0; i--)); do
+    printf '## Unreleased %d\n- **fixture** — detail\n\n' "$i"
+  done
+} >"$R/CHANGELOG.md"
+run_check "$R"
+expect_rc 1 "long CHANGELOG with no version heading"
+expect_contains "<no version in CHANGELOG.md>"
 
 printf '\nPASS=%d FAIL=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

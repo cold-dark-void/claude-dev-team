@@ -73,11 +73,17 @@ is_version() { # bare or v-prefixed semver core, optional -pre / +build suffix
 }
 
 changelog_ver() { # newest `### <version>` heading token (first heading wins)
-  sed -n 's/^###[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p' "$1" | head -1
+  # Quit after the first heading: `sed … | head -1` on the real CHANGELOG.md
+  # (2993 lines, 643 headings) makes sed outlive head, so sed dies of SIGPIPE
+  # (exit 141) and `set -o pipefail` turns that into a failed read → the
+  # changelog surface reads as missing on a consistent tree. Early quit keeps
+  # the reader self-contained: at most one line out, exit 0.
+  sed -n '/^###[[:space:]]/{s/^###[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p;q}' "$1"
 }
 
 json_ver() { # top-level "version" value of a 2-space-indented JSON document
-  sed -n 's/^  "version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1" | head -1
+  # Same early-quit shape as changelog_ver() — same SIGPIPE-vs-head race.
+  sed -n '/^  "version"[[:space:]]*:[[:space:]]*"/{s/^  "version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p;q}' "$1"
 }
 
 # read_surface <path> <reader> — sets SURFACE_RAW / SURFACE_STATE /
@@ -96,7 +102,10 @@ read_surface() {
     SURFACE_STATE="missing"
     return 0
   fi
-  raw=$("$reader" "$path" 2>/dev/null | head -1) || raw=""
+  # No `| head -1` here: the readers quit after their first match, so the
+  # capture is already one line, and a downstream head would race the reader
+  # into a SIGPIPE exit that `|| raw=""` silently reports as a missing surface.
+  raw=$("$reader" "$path" 2>/dev/null) || raw=""
   if [ -z "$raw" ]; then
     SURFACE_STATE="missing"
     return 0
