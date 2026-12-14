@@ -78,12 +78,15 @@ changelog_ver() { # newest `### <version>` heading token (first heading wins)
   # (exit 141) and `set -o pipefail` turns that into a failed read → the
   # changelog surface reads as missing on a consistent tree. Early quit keeps
   # the reader self-contained: at most one line out, exit 0.
-  sed -n '/^###[[:space:]]/{s/^###[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p;q}' "$1"
+  # Close the brace block with `;}` — BSD sed (the macOS lane) requires the
+  # semicolon before `}` and exits 1 on `q}`; GNU sed accepts both.
+  sed -n '/^###[[:space:]]/{s/^###[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p;q;}' "$1"
 }
 
 json_ver() { # top-level "version" value of a 2-space-indented JSON document
-  # Same early-quit shape as changelog_ver() — same SIGPIPE-vs-head race.
-  sed -n '/^  "version"[[:space:]]*:[[:space:]]*"/{s/^  "version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p;q}' "$1"
+  # Same early-quit shape as changelog_ver() — same SIGPIPE-vs-head race, and
+  # the same BSD-safe `;}` brace close.
+  sed -n '/^  "version"[[:space:]]*:[[:space:]]*"/{s/^  "version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p;q;}' "$1"
 }
 
 # read_surface <path> <reader> — sets SURFACE_RAW / SURFACE_STATE /
