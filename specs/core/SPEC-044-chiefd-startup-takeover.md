@@ -2310,6 +2310,79 @@ the agent writes frames, never builds them.
   subject ends `(CDT-816)` and carries no render, no `.db` file, and no
   `.claude/runs/` entry.
 
+### CDT-826
+
+  chiefd 0.9.25 (commit `f6353ca8`, CDT-823) closed CDT-816's run in the
+  middle of its release. On 2026-12-13 the CDT-812 AC1 shipped leg
+  journaled `run_completed` with `signal: shipped` and commit
+  `e3e35c4e` — the release fold's commit on LOCAL `master` — after the
+  ship-choice merge card of 18:07:04Z and an ended-turn reading that had
+  latched on an earlier turn of the same session. The result: local
+  `master` ahead of `origin/master` by one, no `v2.9.35` tag, no push,
+  no CI run, Linear not closed — a release stopped half done. Two
+  causes, both in the leg's signal set: the commit signal reads the
+  local ref, and the turn-end reading is sticky, so neither proved
+  what the close asserts — that the release left the machine and the
+  turn that did it has ended.
+
+- **AC1.** The shipped close leg reads a released commit, never a
+  local one. The commit that names the run's ticket must be reachable
+  from `origin/master` — the remote-tracking ref the push moves —
+  read `git -C $MROOT log --format=%H%x09%s%cI -n 500 origin/master`
+  with the ticket id matched on a word boundary (the CDT-805 lesson,
+  unchanged). A fold that landed on local `master` before the tag and
+  the push — the CDT-816 shape — reads no commit, and the leg stays
+  silent until the push moves the ref; the close then lands within one
+  poll tick. `master` as the read branch is gone from this leg: the
+  CDT-812 AC1(b) read is superseded on exactly this point. No
+  `origin/master` (no remote, a fresh clone), an unreadable read, a git
+  refusal, a timeout, an unsafe ticket — no commit, the fail-closed
+  shape the leg already carries. The journaled row keeps its shape:
+  `result.signal: "shipped"`, the matched card, the matched commit's
+  sha.
+  Verify: bash control-plane/test.sh
+- **AC2.** The ended-turn signal belongs to the current turn. The
+  capture records the stamp of the last ended-turn frame it decoded,
+  and the leg closes only when that stamp is at or after both the
+  terminal ship card's stamp and the matched commit's committer date.
+  A turn end that arrived before the ship card, or before the release
+  commit was written, does not close the run — the CDT-816 sticky
+  latch is gone, and the CDT-812 AC1(c) "sticky" wording is
+  superseded on exactly this point. Stamps are second-granularity
+  (the CDT-814 lesson), so a tie — a turn end in the same second as
+  the card or the commit — counts as after: within one second the
+  order is unknowable and every signal stands, which is what the
+  close asserts. An unparseable card stamp, commit date, or turn-end
+  stamp fails closed. No new journal row, no new event kind, no
+  attempt boundary on the reading — the turn-end stamp is the run's
+  own capture, the CDT-805 AC3 seam.
+  Verify: bash control-plane/test.sh
+- **AC3.** The suite reproduces the CDT-816 shape end to end: a
+  ship-choice merge card in the ticket's ledger, an ended-turn frame
+  that arrived before the card, and a release commit naming the ticket
+  on local `master` only — the run must NOT close (`running` across
+  the ticks, no `run_completed` row). Then the same commit lands on
+  `origin/master` and a later ended-turn frame arrives — the run
+  closes `completed` with `result.signal: "shipped"` within one poll
+  tick. The negative guards ride the same test: a run whose turn end
+  predates the release commit stays riding after the push.
+  Verify: bash control-plane/test.sh
+- **AC4.** [process] Ship as a patch release (the operator's binding
+  answer): the delivery commit subject ends `(CDT-826)` — the CDT-825
+  rule stays in force — and carries no run journal, no `.claude/runs/`
+  entry, no `.db` file, no render. Before the release, the run appends
+  a `ship-choice` card with decision `rework`, actor
+  `claude-opus-driver`, decided_by `operator`, rationale "hold the
+  shipped close leg until push"; then commit, tag, push, watch CI,
+  close Linear, and append the `ship-choice` `merge` card as the last
+  step. Never a `halt` decision card (S23).
+
+  Scope note (not an AC): the chief-side shipped render
+  (`control-plane/chief/ship.go` `masterCommitForTicket`, the CDT-812
+  AC3 `shippedNow` reading) keeps its local-`master` read — it renders
+  a stopped run as Shipped after the fact and is not the close leg.
+  Only the close leg's signal set changes.
+
 ## Alternatives considered — CDT-816
 
 - **Write the C3 spool from the run's lease owner (CDT-642 AC4's stated
@@ -2664,6 +2737,7 @@ gap, not a guarantee.
 
 | Date | Change |
 |------|--------|
+| 2026-12-13 | CDT-826 scoped (light): the CDT-812 AC1 shipped close leg fired mid-release on CDT-816 — it journaled `run_completed` `signal: shipped` on the release fold's LOCAL `master` commit `e3e35c4e` (18:18:28Z) while local `master` was ahead of `origin/master` by one, with no `v2.9.35` tag, no push, no CI, Linear open; the ended-turn reading had latched on an earlier turn. Two causes, both in the leg's signal set. New `### CDT-826` AC1–AC3: the commit signal reads `origin/master` (the remote-tracking ref the push moves — chosen over a `vX.Y.Z` tag, which exists before the push), and the ended-turn signal is scoped to the current turn by stamping the last ended-turn frame and requiring it at or after both the ship card's stamp and the matched commit's committer date (second-granularity ties count as after — the CDT-814 stamp lesson). The chief-side shipped render (`ship.go` `shippedNow`) keeps its local-`master` read — scope note, not an AC. AC4 is the `[process]` release AC (patch; subject ends `(CDT-826)`; rework card first, merge card last, per the operator's binding answer). CDT-812 AC1(b) and AC1(c) are superseded on exactly those two points. |
 | 2026-12-13 | CDT-816 AC2 errata (Tech Lead REQUEST CHANGES on the first delivery, `d4e324d6`): the mapping's clean-pass vocabulary was incomplete. `skills/autopilot/self-answer.md` M4 § e answers a clean gate `scope-confirm → proceed`, `plan-approve → approve`, `ship-choice → pr`, so the dominant plan-approve verdict on the live record is `approve` (259 against 44 `proceed`; scope-confirm `approve` 2, ship-choice `approve` 1) and a table that named only `proceed` served `plan` for most runs past plan-approve. AC2's table now names `proceed`/`approve` at all three gates — the rungs, their order, the last-mapped-card rule, and the fail-closed law are unchanged, and the AC's ladder proofs now plant `approve` cards. The same review landed the copy-extract the plan owed (SPEC-003): `chief.foldLedgerCards` is the ledger-set walk `shipCardForTicket` and `ledgerPhase` now share, each keeping only its per-card rule, and `cardMovesOn` names its own fail-closed arm — an unparseable stamp keeps the best card, so a first mapped card stamped unparseably freezes the reading at the earliest rung the set proved. |
 | 2026-12-13 | CDT-816 scoped (light): the served `phase` is null on every live run because the C3 phase-event spool (CDT-642 C3) has no writer — `$MROOT/.claude/runs/spool/` is empty, so `chief.currentPhase` fails closed to nothing and every Chief UI phase bar (SPEC-045 ### CDT-813 AC1) stays grey on real data. The served phase derives at serve time from the records the run already writes — the replayed journal state plus the ticket's decision-card ledger set (the `### CDT-812` AC3 ledger-set rule), mapped onto the UI's ladder vocabulary (`claim`/`plan`/`implement`/`review`/`qa`/`ship`/`wrap`; last mapped card wins, `run_completed` → `wrap`, no data → absent). No new journal event kind, no spool write, no orchestrate-skill change. The live `run.db` CHECK drift and the silent `journalProgress` swallow stay CDT-824's — the phase reading writes no journal row and reads no `run_progress` row. New `### CDT-816` AC1–AC5 plus AC6 as the `[process]` release AC (patch; renders into `/tmp/CDT-816-renders/` for the driver's review, live bars verified post-deploy per the operator's binding answer). |
 | 2026-12-13 | CDT-823 spec-alignment amendment (Step 10b; spec text and one code comment only, no product-behavior change): the shipped turn-end decoder has two arms and CDT-812 AC1c named one. `### CDT-812` AC1c now names both arms and the stream each rides — arm (c1): the recorder stream's `sessionUpdate: "turn_completed"` on the `_x.ai/session/update` extension channel (the AC4 fixtures' source); arm (c2): the ACP transport's turn-end frame, a JSON-RPC response on the child's stdout with no `method`, a non-null `id`, and a non-empty `result.stopReason` — the answer to the client's `session/prompt` request, which ACP v1 requires to carry `stopReason` — and states the AC's meaning unchanged: the session's turn has ended once, the reading sticky. `### CDT-812` AC4's provenance now covers the four live sessions: the CDT-819 session `01a26d98-33e1-7761-b0a9-0eb6fc235a80` joins CDT-717-r2, CDT-741, and CDT-810 (`TestRecordedTurnEndFramesSpanTheThreeLiveSessions` → `TestRecordedTurnEndFramesSpanTheFourLiveSessions`). `### CDT-823` AC3 records the shipped surface for this patch: the missing-signal reading `shipped_leg_stop` rides the agent Status verb and the node-agent CLI's `status` verb, and the chief board surface (`hostadapter.Adapter.Observe` → `GET /v1/checks` → the board) is deferred, not dropped. In `control-plane/hostadapter/launch.go` the `acpTurnEndFrame` citation is corrected from "CDT-823 AC1c" (CDT-823 AC1 has no lettered sub-items) to CDT-812 AC1c arm (c2). |

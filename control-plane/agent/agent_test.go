@@ -2294,6 +2294,13 @@ type tailCapture struct {
 	pending     []byte
 	lines       []string
 	turnEndSeen bool
+	// turnEndTS is the stamp of the LAST ended-turn frame the mirror decoded —
+	// the TurnEndTS mirror of control-plane/hostadapter/capture.go (SPEC-044
+	// CDT-826 AC2).
+	turnEndTS time.Time
+	// turnEndAt is the mirror's clock for that stamp; nil is time.Now. A proof
+	// that orders the ended turn beside the ship card names its own clock.
+	turnEndAt func() time.Time
 }
 
 func (c *tailCapture) Write(p []byte) (int, error) {
@@ -2314,10 +2321,30 @@ func (c *tailCapture) consumeLine() {
 		line := string(c.line)
 		if c.turnEnd != nil && c.turnEnd(line) {
 			c.turnEndSeen = true
+			c.turnEndTS = c.clock()
 		}
 		c.appendText(c.decode(strings.TrimSpace(line)))
 	}
 	c.line = c.line[:0]
+}
+
+// clock is the mirror's stamp clock: the named clock when the proof brought one,
+// the wall clock otherwise — the capture's own stamping shape (SPEC-044
+// CDT-826 AC2).
+func (c *tailCapture) clock() time.Time {
+	if c.turnEndAt != nil {
+		return c.turnEndAt()
+	}
+	return time.Now().UTC()
+}
+
+// stampTurnEndAt pins the mirror's stamp clock to one instant, so a proof orders
+// the ended turn beside the ship card and the release commit by stamp and not by
+// clock luck (SPEC-044 CDT-826 AC2).
+func (c *tailCapture) stampTurnEndAt(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.turnEndAt = func() time.Time { return at }
 }
 
 // TurnEnded reports the ended-turn reading (SPEC-044 CDT-812 AC1c) — the
@@ -2326,6 +2353,18 @@ func (c *tailCapture) TurnEnded() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.turnEndSeen
+}
+
+// TurnEndTS reports the stamp of the last ended-turn frame the mirror decoded,
+// "" when it has decoded none (SPEC-044 CDT-826 AC2) — the TurnEndTS mirror of
+// control-plane/hostadapter/capture.go.
+func (c *tailCapture) TurnEndTS() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.turnEndTS.IsZero() {
+		return ""
+	}
+	return journal.FormatTS(c.turnEndTS)
 }
 
 // appendText joins streamed chunks and keeps the lines they complete, newest
@@ -2615,7 +2654,7 @@ func cardLineTS(t *testing.T, ticket, decision, bcRaw string, confidence int, ts
 // currentAttemptTS is a card stamp the run's own attempt writes: a stamp at or
 // after any run's attempt boundary (SPEC-044 CDT-719 AC2). The supervision tests
 // run on the real clock, so a fixed stamp is a race with the run's start.
-func currentAttemptTS() string { return journal.FormatTS(time.Now().UTC().Add(time.Hour)) }
+func currentAttemptTS() string { return journal.FormatTS(currentAttemptClock()) }
 
 // priorAttemptTS is a card stamp an earlier attempt wrote: a stamp before any
 // run's attempt boundary (SPEC-044 CDT-719 AC1).
@@ -5764,17 +5803,43 @@ func acpRecordedTurnEndFrame(line string) bool {
 // acpTurnEndCapture is the session capture of the CDT-812 proofs: the banner
 // tail plus the ended-turn reading, the two signals the shipped close leg
 // shares (SPEC-044 CDT-812 AC1c). Its turn-end reading carries AC4's provenance
-// guard, so a fixture the host never produced ends nothing.
+// guard, so a fixture the host never produced ends nothing. Its stamp clock
+// rides the ship cards' fixture clock (currentAttemptTS), so the ended turn
+// stands at or after the card it closes on (SPEC-044 CDT-826 AC2).
 func acpTurnEndCapture() *tailCapture {
-	return &tailCapture{decode: acpChunkText, turnEnd: acpRecordedTurnEndFrame}
+	return &tailCapture{decode: acpChunkText, turnEnd: acpRecordedTurnEndFrame,
+		turnEndAt: currentAttemptClock}
 }
+
+// currentAttemptClock is currentAttemptTS's clock — a stamp this attempt writes,
+// one hour ahead of the wall clock the fixtures lay down.
+func currentAttemptClock() time.Time { return time.Now().UTC().Add(time.Hour) }
 
 // shipCardLineFor is the terminal ship-choice card the ship gate appends: gate
 // "ship-choice" with the ship ruling's decision, stamped in this attempt
 // (SPEC-044 CDT-812 AC1a, the vocabulary skills/autopilot/append-card.sh writes).
 func shipCardLineFor(t *testing.T, ticket, decision string) string {
 	t.Helper()
-	return cardLineTS(t, ticket, decision, "null", 90, currentAttemptTS())
+	return shipCardLineAt(t, ticket, decision, currentAttemptTS())
+}
+
+// shipCardLineAt is the terminal ship-choice card stamped at a named instant —
+// the card a release appended at a moment the proof names (SPEC-044 CDT-826 AC3).
+func shipCardLineAt(t *testing.T, ticket, decision, ts string) string {
+	t.Helper()
+	return cardLineTS(t, ticket, decision, "null", 90, ts)
+}
+
+// writeCaptureFrames streams frames into a test capture the way the host's
+// stdout stream does — the proof's way to land a frame in the middle of a run
+// (SPEC-044 CDT-826 AC3).
+func writeCaptureFrames(t *testing.T, cap *tailCapture, frames ...string) {
+	t.Helper()
+	for _, f := range frames {
+		if _, err := cap.Write([]byte(f + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // cardGateLineTS is one card of the frozen SPEC-033 M13 key order carrying a
@@ -5827,9 +5892,12 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 }
 
 // masterRepoWithCommits makes the test's $MROOT a git repository whose master
-// branch carries one commit per subject, newest last, and answers the newest
-// commit's sha. The subjects are the release-fold shape the live master
-// carries: "fix: v2.9.24 — <prose> (CDT-810). <body>" (SPEC-044 CDT-812 AC1b).
+// branch carries one commit per subject, newest last, each pushed to the
+// repository's origin remote, and answers the newest commit's sha. The push is
+// what makes origin/master — the ref the shipped close leg reads — carry the
+// fold (SPEC-044 CDT-826 AC1). The subjects are the release-fold shape the live
+// master carries: "fix: v2.9.24 — <prose> (CDT-810). <body>" (SPEC-044
+// CDT-812 AC1b).
 func masterRepoWithCommits(t *testing.T, subjects ...string) string {
 	t.Helper()
 	mroot, err := journal.MROOT()
@@ -5837,17 +5905,67 @@ func masterRepoWithCommits(t *testing.T, subjects ...string) string {
 		t.Fatal(err)
 	}
 	gitIn(t, mroot, "init", "-q", "-b", "master")
+	addOriginRemote(t)
 	sha := ""
-	for i, subject := range subjects {
-		path := filepath.Join(mroot, fmt.Sprintf("cdt812-commit-%d", i))
-		if err := os.WriteFile(path, []byte(subject+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		gitIn(t, mroot, "add", "--", path)
-		gitIn(t, mroot, "commit", "-q", "-m", subject)
-		sha = gitIn(t, mroot, "rev-parse", "HEAD")
+	for _, subject := range subjects {
+		sha = commitOnMaster(t, subject)
 	}
 	return sha
+}
+
+// addOriginRemote gives the test's $MROOT an origin remote — a bare repository
+// beside it — so origin/master is the remote-tracking ref a push moves
+// (SPEC-044 CDT-826 AC1).
+func addOriginRemote(t *testing.T) {
+	t.Helper()
+	mroot, err := journal.MROOT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := mroot + "-origin.git"
+	if err := os.MkdirAll(remote, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, remote, "init", "-q", "--bare", "-b", "master")
+	gitIn(t, mroot, "remote", "add", "origin", remote)
+}
+
+// pushMasterToOrigin pushes local master to origin, moving origin/master to the
+// released tip (SPEC-044 CDT-826 AC1's push).
+func pushMasterToOrigin(t *testing.T) {
+	t.Helper()
+	mroot, err := journal.MROOT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, mroot, "push", "-q", "origin", "master")
+}
+
+// commitOnMaster writes one release-fold commit on master and pushes it, so the
+// commit is released, and answers its sha.
+func commitOnMaster(t *testing.T, subject string) string {
+	t.Helper()
+	sha := commitOnLocalMaster(t, subject)
+	pushMasterToOrigin(t)
+	return sha
+}
+
+// commitOnLocalMaster writes one release-fold commit on LOCAL master and leaves
+// origin/master where it was — the CDT-816 shape: the fold landed, the push has
+// not moved the ref (SPEC-044 CDT-826 AC1). It answers the commit's sha.
+func commitOnLocalMaster(t *testing.T, subject string) string {
+	t.Helper()
+	mroot, err := journal.MROOT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(mroot, fmt.Sprintf("cdt812-commit-%d", time.Now().UnixNano()))
+	if err := os.WriteFile(path, []byte(subject+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, mroot, "add", "--", path)
+	gitIn(t, mroot, "commit", "-q", "-m", subject)
+	return gitIn(t, mroot, "rev-parse", "HEAD")
 }
 
 // foldSubject is the master subject a shipped ticket's release fold writes.
@@ -6384,7 +6502,7 @@ func TestSuperviseTheShippedLegClosesTheCDT819Shape(t *testing.T) {
 		if time.Now().After(deadline) {
 			st := state(t, eng, runID)
 			card, cardOK := terminalShipCard(ticket, st.AttemptTS)
-			_, commitOK := masterCommitForTicket(ticket)
+			_, _, commitOK := masterCommitForTicket(ticket)
 			_, bannerOK := completionBanner(a.capturedTail(runID), ticket)
 			t.Fatalf("state = %s with the ship card, the master fold, and the recorded "+
 				"turn-end frame all standing (attempt boundary %q): the shipped close leg "+
@@ -6423,6 +6541,205 @@ func TestSuperviseTheShippedLegClosesTheCDT819Shape(t *testing.T) {
 			row.Result.Matched)
 	}
 	assertRunFilesGone(t, runID)
+}
+
+// AC3 (SPEC-044 CDT-826): the CDT-816 shape closes nothing, and the released
+// commit beside a current turn end closes within one tick. The live failure:
+// chiefd 0.9.25 journaled run_completed signal shipped on the release fold's
+// LOCAL master commit, after the ship-choice merge card and on an ended-turn
+// reading that had latched on an earlier turn of the same session — local master
+// ahead of origin/master by one, no tag, no push, no CI run, Linear open. The
+// leg's own reading names each refusal, and the negative guard (a turn end that
+// predates the release commit) rides the same proof.
+func TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd(t *testing.T) {
+	eng := newEngine(t)
+	const runID = "orchestrate-CDT-816-1797100308"
+	const ticket = "CDT-816"
+	attempt := time.Now().UTC().Truncate(time.Second)
+	cardTS := journal.FormatTS(attempt.Add(time.Hour))
+
+	// origin/master carries the previous release only; the fold that names this
+	// ticket landed on LOCAL master and the push has not moved the ref
+	// (SPEC-044 CDT-826 AC1).
+	masterRepoWithCommits(t, foldSubject("CDT-741"))
+	fold := commitOnLocalMaster(t, foldSubject(ticket))
+
+	t.Setenv("DEVTEAM_STALL_LIMIT", neverParksStallLimit)
+	cap := acpTurnEndCapture()
+	// The ended turn the capture latched on an earlier turn of this session: it
+	// predates the ship card and the release commit (CDT-826 AC2).
+	cap.stampTurnEndAt(attempt.Add(-time.Hour))
+	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	req := startReq(runID, "sleep 30")
+	req.Ticket = ticket
+	go func() { done <- a.Supervise(ctx, eng, req) }()
+	waitRunner(t, eng, runID)
+
+	writeCaptureFrames(t, cap, recordedCloseoutProseFrame, recordedDriverTurnEndFrame)
+	writeCards(t, ticket, shipCardLineAt(t, ticket, "merge", cardTS))
+
+	// 1. The CDT-816 tick: the ship card stands, the session has ended a turn,
+	// and master carries the fold — the leg reads no released commit, and the
+	// turn end predates the card. Nothing closes.
+	time.Sleep(parkWindow)
+	if stop, _, ok := a.legStopOf(runID); !ok || stop != legStopCommit {
+		t.Errorf("shipped-leg stop = %q ok=%v, want %q — the leg names the local-only "+
+			"fold as the missing signal (CDT-823 AC3)", stop, ok, legStopCommit)
+	}
+	assertKeepsRunning(t, eng, runID)
+
+	// 2. The push moves origin/master, so the commit signal stands. The run keeps
+	// riding: its ended turn predates the release commit, and a turn end from an
+	// earlier turn is not the release's turn end (CDT-826 AC2, AC3's guard).
+	pushMasterToOrigin(t)
+	time.Sleep(parkWindow)
+	if stop, _, ok := a.legStopOf(runID); !ok || stop != legStopTurn {
+		t.Errorf("shipped-leg stop = %q ok=%v, want %q — after the push the stale turn "+
+			"end is the signal that refuses", stop, ok, legStopTurn)
+	}
+	assertKeepsRunning(t, eng, runID)
+
+	// 3. The turn that did the release ends, after the card and the commit.
+	// The close rides the poll loop's next evaluation: the seam counts every
+	// poll tick's evaluation, and the ticks that run after the ended turn is
+	// readable are the close's own budget — the AC's one-poll-tick bound made
+	// observable (SPEC-044 CDT-826 AC3). The capture's decode is synchronous,
+	// so the instant writeCaptureFrames returns is the instant the leg can
+	// read the fresh stamp.
+	var tickMu sync.Mutex
+	var tickStamps []time.Time
+	a.PollTick = func() {
+		tickMu.Lock()
+		tickStamps = append(tickStamps, time.Now())
+		tickMu.Unlock()
+	}
+	cap.stampTurnEndAt(attempt.Add(2 * time.Hour))
+	writeCaptureFrames(t, cap, recordedDriverTurnEndFrame)
+	turnedAt := time.Now()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for state(t, eng, runID).Name() != "completed" {
+		if time.Now().After(deadline) {
+			st := state(t, eng, runID)
+			_, _, commitOK := masterCommitForTicket(ticket)
+			t.Fatalf("state = %s with the merge card at %s, the released fold %s, and an "+
+				"ended turn stamped after both: the shipped close leg refused (attempt "+
+				"boundary %q, released commit ok=%v, leg stop %q)",
+				st.Name(), cardTS, fold[:8], st.AttemptTS, commitOK, stopOf(a, runID))
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 1 {
+		t.Errorf("run_completed rows = %d, want exactly one", n)
+	}
+	tickMu.Lock()
+	ticksAfter := 0
+	for _, ts := range tickStamps {
+		if !ts.Before(turnedAt) {
+			ticksAfter++
+		}
+	}
+	tickMu.Unlock()
+	// The run output exhibits the bound itself: the log line prints the tick
+	// count the close consumed, so the passing run names the number and the
+	// assertion behind it (SPEC-044 CDT-826 AC3's one-poll-tick bound).
+	t.Logf("the shipped close consumed %d poll tick(s) after the ended turn stood",
+		ticksAfter)
+	if ticksAfter != 1 {
+		t.Errorf("poll ticks between the readable ended turn and the close = %d, want "+
+			"exactly one — the close rides the poll loop's next evaluation "+
+			"(SPEC-044 CDT-826 AC3)", ticksAfter)
+	}
+	var row struct {
+		Result struct {
+			Signal  string `json:"signal"`
+			Matched string `json:"matched"`
+			Commit  string `json:"commit"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(payloadOfKind(t, eng, runID, journal.KindRunCompleted), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Result.Signal != "shipped" || row.Result.Commit != fold {
+		t.Errorf("run_completed result = %+v, want signal shipped and the released "+
+			"commit %q", row.Result, fold)
+	}
+	if !strings.Contains(row.Result.Matched, "gate=ship-choice") ||
+		!strings.Contains(row.Result.Matched, "decision=merge") {
+		t.Errorf("run_completed matched = %q, want the ship-choice merge card",
+			row.Result.Matched)
+	}
+	assertRunFilesGone(t, runID)
+}
+
+// stopOf is the leg stop for a failure message.
+func stopOf(a *Agent, runID string) string {
+	stop, _, _ := a.legStopOf(runID)
+	return stop
+}
+
+// assertKeepsRunning proves the shipped leg completed nothing on this stretch:
+// the run stands running with no terminal row.
+func assertKeepsRunning(t *testing.T, eng *journal.Engine, runID string) {
+	t.Helper()
+	st := state(t, eng, runID)
+	if st.Name() != "running" {
+		t.Fatalf("state = %s, want running — the shipped close leg closed a run it must "+
+			"leave riding (SPEC-044 CDT-826 AC3)", st.Name())
+	}
+	for kind, want := range map[journal.Kind]int{
+		journal.KindRunCompleted: 0,
+		journal.KindRunHalted:    0,
+		journal.KindRunResumed:   0,
+		journal.KindRunFailed:    0,
+	} {
+		if n := rowsByKind(t, eng, runID, kind); n != want {
+			t.Errorf("%s rows = %d, want %d", kind, n, want)
+		}
+	}
+}
+
+// AC2 (SPEC-044 CDT-826): the ended-turn stamp orders the close. It must stand
+// at or after the ship card and the released commit, a tie counts as after (the
+// CDT-814 lesson), and any unparseable stamp fails closed.
+func TestTurnEndClosesReleaseStampRule(t *testing.T) {
+	const card = "2026-12-13T18:07:04Z"
+	const commit = "2026-12-13T18:18:28Z"
+	cases := []struct {
+		name   string
+		turn   string
+		card   string
+		commit string
+		want   bool
+	}{
+		{"the turn end after both closes", "2026-12-13T18:18:29Z", card, commit, true},
+		{"a tie with the card counts as after", card, card, "2026-12-13T18:07:00Z", true},
+		{"a tie with the card that predates the commit closes nothing", card, card,
+			commit, false},
+		{"a tie with the commit counts as after", commit, card, commit, true},
+		{"the turn end predates the card", "2026-12-13T18:07:03Z", card, commit, false},
+		{"the turn end predates the commit", "2026-12-13T18:18:27Z", card, commit, false},
+		{"a commit date in another zone is ordered in time", "2026-12-13T18:18:29Z",
+			card, "2026-12-13T13:18:28-05:00", true},
+		{"a commit in another zone that ties the card stands", commit, card,
+			"2026-12-13T13:07:04-05:00", true},
+		{"no turn-end stamp", "", card, commit, false},
+		{"an unparseable turn-end stamp", "yesterday", card, commit, false},
+		{"an unparseable card stamp", commit, "not-a-stamp", commit, false},
+		{"an unparseable commit date", commit, card, "18:18", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := turnEndClosesRelease(tc.turn, tc.card, tc.commit); got != tc.want {
+				t.Errorf("turnEndClosesRelease(%q, %q, %q) = %v, want %v",
+					tc.turn, tc.card, tc.commit, got, tc.want)
+			}
+		})
+	}
 }
 
 // AC3 (SPEC-044 CDT-823): a poll tick whose shipped-close signals do not all
@@ -6563,7 +6880,8 @@ func TestTerminalShipCardReadsTheLedgerSetAndGuardsTheTicket(t *testing.T) {
 	}
 }
 
-// AC1b: the master reading is word-bounded and fails closed.
+// AC1b (CDT-826 AC1): the released-commit reading is word-bounded and fails
+// closed.
 func TestMasterCommitForTicket(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -6589,7 +6907,7 @@ func TestMasterCommitForTicket(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("DEVTEAM_MROOT", dir)
 			masterRepoWithCommits(t, tc.subjects...)
-			_, got := masterCommitForTicket(tc.ticket)
+			_, _, got := masterCommitForTicket(tc.ticket)
 			if got != tc.want {
 				t.Errorf("masterCommitForTicket(%q) = %v, want %v", tc.ticket, got, tc.want)
 			}
@@ -6597,7 +6915,7 @@ func TestMasterCommitForTicket(t *testing.T) {
 	}
 	t.Run("no repository fails closed", func(t *testing.T) {
 		t.Setenv("DEVTEAM_MROOT", t.TempDir())
-		if sha, ok := masterCommitForTicket("CDT-810"); ok {
+		if sha, _, ok := masterCommitForTicket("CDT-810"); ok {
 			t.Errorf("masterCommitForTicket = %q ok, want no commit with no repo", sha)
 		}
 	})
@@ -6605,8 +6923,38 @@ func TestMasterCommitForTicket(t *testing.T) {
 		dir := t.TempDir()
 		t.Setenv("DEVTEAM_MROOT", dir)
 		gitIn(t, dir, "init", "-q", "-b", "master")
-		if _, ok := masterCommitForTicket("CDT-810"); ok {
+		if _, _, ok := masterCommitForTicket("CDT-810"); ok {
 			t.Error("masterCommitForTicket read a commit on an empty master")
+		}
+	})
+	t.Run("no origin/master fails closed", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("DEVTEAM_MROOT", dir)
+		gitIn(t, dir, "init", "-q", "-b", "master")
+		commitOnLocalMaster(t, foldSubject("CDT-810"))
+		if _, _, ok := masterCommitForTicket("CDT-810"); ok {
+			t.Error("masterCommitForTicket read a commit with no origin/master — a " +
+				"repository with no remote is the fail-closed shape (CDT-826 AC1)")
+		}
+	})
+	t.Run("a commit on local master only reads no commit", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("DEVTEAM_MROOT", dir)
+		masterRepoWithCommits(t, foldSubject("CDT-717"))
+		// The CDT-816 shape: the fold landed on local master and the push has
+		// not moved origin/master, so nothing has been released.
+		commitOnLocalMaster(t, foldSubject("CDT-810"))
+		if sha, _, ok := masterCommitForTicket("CDT-810"); ok {
+			t.Errorf("masterCommitForTicket = %q, want no commit: local master ahead "+
+				"of origin/master is an unpushed fold, not a ship (CDT-826 AC1)", sha)
+		}
+		pushMasterToOrigin(t)
+		sha, _, ok := masterCommitForTicket("CDT-810")
+		if !ok {
+			t.Fatal("the same commit read no commit after the push moved origin/master")
+		}
+		if want := gitIn(t, dir, "rev-parse", "HEAD"); sha != want {
+			t.Errorf("masterCommitForTicket = %q, want the released commit %q", sha, want)
 		}
 	})
 	t.Run("a ticket outside the safe shape reads no commit", func(t *testing.T) {
@@ -6614,7 +6962,7 @@ func TestMasterCommitForTicket(t *testing.T) {
 		t.Setenv("DEVTEAM_MROOT", dir)
 		masterRepoWithCommits(t, foldSubject("CDT-810"))
 		for _, bad := range []string{"", "CDT-810 --output", "CDT.810"} {
-			if _, ok := masterCommitForTicket(bad); ok {
+			if _, _, ok := masterCommitForTicket(bad); ok {
 				t.Errorf("masterCommitForTicket(%q) read a commit, want the ticketRE guard", bad)
 			}
 		}
@@ -6623,12 +6971,26 @@ func TestMasterCommitForTicket(t *testing.T) {
 		dir := t.TempDir()
 		t.Setenv("DEVTEAM_MROOT", dir)
 		older := masterRepoWithCommits(t, foldSubject("CDT-810"))
-		gitIn(t, dir, "commit", "-q", "--allow-empty", "-m", "test: CDT-810 follow-up")
-		want := gitIn(t, dir, "rev-parse", "HEAD")
-		sha, ok := masterCommitForTicket("CDT-810")
+		want := commitOnMaster(t, "test: CDT-810 follow-up")
+		sha, _, ok := masterCommitForTicket("CDT-810")
 		if !ok || sha != want {
 			t.Errorf("masterCommitForTicket = %q ok=%v, want the newest match %q "+
 				"(the older match %q is the older fold)", sha, ok, want, older)
+		}
+	})
+	t.Run("the match carries the committer date", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("DEVTEAM_MROOT", dir)
+		masterRepoWithCommits(t, foldSubject("CDT-810"))
+		_, date, ok := masterCommitForTicket("CDT-810")
+		if !ok {
+			t.Fatal("masterCommitForTicket read no commit")
+		}
+		// The leg orders the close on this stamp, so it parses as the RFC3339
+		// date git's %cI writes (SPEC-044 CDT-826 AC1/AC2).
+		if _, err := time.Parse(time.RFC3339, date); err != nil {
+			t.Errorf("committer date = %q, want the RFC3339 shape git's %%cI writes: %v",
+				date, err)
 		}
 	})
 }

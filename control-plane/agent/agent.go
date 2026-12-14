@@ -114,6 +114,12 @@ type Agent struct {
 	// Now is the clock, injected so a test can move time instead of sleeping.
 	Now func() time.Time
 
+	// PollTick is the supervision loop's poll seam, injected so a test can
+	// count the poll evaluations a close consumed (SPEC-044 CDT-826 AC3's
+	// one-poll-tick bound). It fires at the end of every poll tick's
+	// evaluation, including the tick that closes the run. nil runs unchanged.
+	PollTick func()
+
 	// PremiseSessionWait overrides DefaultPremiseSessionWait for the
 	// premise delivery's bounded poll for the captured session id. Zero is
 	// the default.
@@ -941,8 +947,12 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			// plugin's success banner closes the run and the terminal
 			// decision-card names the halt. A steerable host stays alive after
 			// its turn on both transports, so its exit is never the signal.
-			if done, err := a.workflowEnd(ctx, m, token, runID, proc, ad, &consumed); done {
-				return err
+			done, werr := a.workflowEnd(ctx, m, token, runID, proc, ad, &consumed)
+			if a.PollTick != nil {
+				a.PollTick()
+			}
+			if done {
+				return werr
 			}
 		case exitErr := <-proc.Done():
 			return a.runnerExit(ctx, m, token, runID, proc, exitErr, hs, ad)
@@ -1100,16 +1110,49 @@ type capturedTurnEnd interface {
 	CapturedTurnEnded() bool
 }
 
-// capturedTurnEnd reports the ended-turn reading one run's runner capture
-// holds, false when that runner carries no output capture. Like the banner
-// scan, this is the run's own capture alone — never a newest-session read and
-// never a transcript file (SPEC-044 CDT-805 AC3's rule, applied to the turn).
+// capturedTurnEnd reports the ended-turn latch one run's runner capture holds,
+// false when that runner carries no output capture. Like the banner scan, this
+// is the run's own capture alone — never a newest-session read and never a
+// transcript file (SPEC-044 CDT-805 AC3's rule, applied to the turn).
+//
+// The shipped close leg reads the stamp (capturedTurnEndTS), not this latch:
+// the latch is sticky, and the sticky latch closed CDT-816 mid-release
+// (SPEC-044 CDT-826 AC2).
 func (a *Agent) capturedTurnEnd(runID string) bool {
 	src, ok := a.runRunner(runID).(capturedTurnEnd)
 	if !ok {
 		return false
 	}
 	return src.CapturedTurnEnded()
+}
+
+// TurnEndTSSource is the capture contract for the stamp of the session's last
+// ended turn (SPEC-044 CDT-826 AC2): the moment the capture decoded its last
+// turn-end frame, and "" when it has decoded none. The capture owns the clock
+// and the decoding; the agent asks for the reading, the same seam the session
+// id, the progress time, and the banner tail ride.
+type TurnEndTSSource interface {
+	TurnEndTS() string
+}
+
+// capturedTurnEndTS is the runner shape that carries the ended-turn stamp: the
+// native runner over a TurnEndTSSource stdout sink. The container runner and a
+// capture-less start carry none and report no stamp.
+type capturedTurnEndTS interface {
+	CapturedTurnEndTS() string
+}
+
+// capturedTurnEndTS reports the ended-turn stamp one run's runner capture
+// holds, "" when that runner carries no output capture or the stream has named
+// no turn-end frame. The shipped close leg requires it at or after both the
+// terminal ship card and the release commit (SPEC-044 CDT-826 AC2), so an
+// absent stamp is the fail-closed shape, never a guess.
+func (a *Agent) capturedTurnEndTS(runID string) string {
+	src, ok := a.runRunner(runID).(capturedTurnEndTS)
+	if !ok {
+		return ""
+	}
+	return src.CapturedTurnEndTS()
 }
 
 // journalProgress journals the capture's last output time when it has advanced
@@ -1328,9 +1371,12 @@ func completionBanner(tail []string, ticket string) (string, bool) {
 	return "", false
 }
 
-// masterBranch is the branch the shipped close leg reads: the default branch
-// the plugin's release fold lands on (SPEC-044 CDT-812 AC1b).
-const masterBranch = "master"
+// originMasterRef is the ref the shipped close leg reads: the remote-tracking
+// ref the release push moves (SPEC-044 CDT-826 AC1). The plugin's fold lands on
+// local master first, so the local ref is not the release: reading it closed
+// CDT-816's run mid-release, on a commit no tag, push, CI run, or Linear close
+// had followed.
+const originMasterRef = "origin/master"
 
 // masterLogDepth bounds the master log the shipped close leg reads — the
 // recent fold history a shipped ticket's commit rides in. The bound keeps the
@@ -1341,42 +1387,82 @@ const masterLogDepth = 500
 // missing reading, never a hung supervision tick.
 const masterCommitTimeout = 3 * time.Second
 
-// masterCommitForTicket answers the newest commit on master whose subject names
-// the ticket, and its sha (SPEC-044 CDT-812 AC1b). The id is untrusted text, so
-// it passes the ticketRE guard first and is matched on a word boundary — the
-// CDT-805 ticket-comparison lesson: CDT-717 must not match CDT-7171.
+// commitLineRE is one line of the log the shipped close leg reads: the subject
+// git's %s writes, with the committer date git's %cI glues to its end — strict
+// ISO 8601 with the offset (SPEC-044 CDT-826 AC1's format). The subject group is
+// greedy, so a subject that carries a date names its own, and the tail is the
+// commit's.
+var commitLineRE = regexp.MustCompile(
+	`^(.*)(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))$`)
+
+// masterCommitForTicket answers the newest commit on origin/master whose subject
+// names the ticket, its sha, and that commit's committer date (SPEC-044 CDT-826
+// AC1, which supersedes the CDT-812 AC1b read of local master). The id is
+// untrusted text, so it passes the ticketRE guard first and is matched on a word
+// boundary — the CDT-805 ticket-comparison lesson: CDT-717 must not match
+// CDT-7171.
 //
-// The read is `git -C $MROOT log` over the default branch, bounded to
-// masterLogDepth commits, newest first, so the first match is the newest fold
-// that names the ticket. Every failure is no commit: no repository, no master,
-// an empty master, a git refusal, a timeout, an unsafe ticket. The leg that
-// reads no commit completes nothing, so a failed read is the fail-closed shape.
-func masterCommitForTicket(ticket string) (string, bool) {
+// The read is `git -C $MROOT log --format=%H%x09%s%cI` over origin/master,
+// bounded to masterLogDepth commits, newest first, so the first match is the
+// newest released fold that names the ticket. Every failure is no commit: no
+// repository, no origin/master (no remote, a fresh clone), an empty ref, a git
+// refusal, a timeout, an unsafe ticket, a line whose tail names no committer
+// date. The leg that reads no commit completes nothing, so a failed read is the
+// fail-closed shape.
+func masterCommitForTicket(ticket string) (sha, date string, ok bool) {
 	if ticket == "" || !ticketRE.MatchString(ticket) {
-		return "", false
+		return "", "", false
 	}
 	mroot, err := journal.MROOT()
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), masterCommitTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "git", "-C", mroot, "log",
-		"--format=%H%x09%s", "-n", strconv.Itoa(masterLogDepth), masterBranch).Output()
+		"--format=%H%x09%s%cI", "-n", strconv.Itoa(masterLogDepth), originMasterRef).Output()
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	named := regexp.MustCompile(`\b` + regexp.QuoteMeta(ticket) + `\b`)
 	for _, line := range strings.Split(string(out), "\n") {
-		sha, subject, ok := strings.Cut(line, "\t")
-		if !ok || strings.TrimSpace(sha) == "" {
+		lineSha, rest, cut := strings.Cut(line, "\t")
+		if !cut || strings.TrimSpace(lineSha) == "" {
 			continue
 		}
-		if named.MatchString(subject) {
-			return strings.TrimSpace(sha), true
+		m := commitLineRE.FindStringSubmatch(rest)
+		if m == nil {
+			continue
+		}
+		if named.MatchString(m[1]) {
+			return strings.TrimSpace(lineSha), m[2], true
 		}
 	}
-	return "", false
+	return "", "", false
+}
+
+// turnEndClosesRelease reports whether the capture's ended-turn stamp belongs to
+// the turn that shipped the ticket (SPEC-044 CDT-826 AC2): it stands at or after
+// both the terminal ship card's stamp and the matched commit's committer date.
+// A turn end that arrived before the ship card, or before the release commit
+// was written, closes nothing — the CDT-816 sticky latch is gone. Stamps are
+// second-granularity (the CDT-814 lesson), so a tie counts as after: within one
+// second the order is unknowable and every signal stands. An unparseable stamp
+// on any side fails closed.
+func turnEndClosesRelease(turnEndTS, cardTS, commitTS string) bool {
+	turn, err := journal.ParseTS(turnEndTS)
+	if err != nil {
+		return false
+	}
+	card, err := journal.ParseTS(cardTS)
+	if err != nil {
+		return false
+	}
+	commit, err := time.Parse(time.RFC3339, commitTS)
+	if err != nil {
+		return false
+	}
+	return !turn.Before(card) && !turn.Before(commit.UTC())
 }
 
 // shippedEvidence is the run_completed result.matched text of the shipped close
@@ -1422,7 +1508,8 @@ func (a *Agent) completeRun(ctx context.Context, m *run.Machine, token int64,
 // (SPEC-044 CDT-805 AC3 — the tail of the run's own runner, never a field a
 // later start re-points), the terminal decision-card of the run's ticket, and
 // the machine-readable ship the CDT-812 leg reads (the ship card, the ticket's
-// commit on master, and the session's ended turn).
+// commit released on origin/master, and the session's ended turn stamped after
+// both — SPEC-044 CDT-826).
 // It answers done=true when the supervision ends, with the error the
 // supervision returns. The card halt is
 // the exception since SPEC-044 CDT-731: it parks the run and the supervision
@@ -1518,14 +1605,15 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		}
 		return true, nil
 	}
-	// The shipped leg (SPEC-044 CDT-812 AC1): the ticket's terminal card is a
-	// ship, a commit naming the ticket sits on master, and the session's turn
-	// has ended. All three stand on this tick — a missing card, a halt terminal
-	// card, a master without the commit, and a turn that never ends complete
-	// nothing, and no timer joins the set (the CDT-690 AC2 no-timeout rule).
-	// The banner leg above is unchanged and stays first in reading order after
-	// the halt leg, so a session that shipped and printed its banner journals
-	// the banner's signal.
+	// The shipped leg (SPEC-044 CDT-812 AC1, amended by CDT-826): the ticket's
+	// terminal card is a ship, a commit naming the ticket is released on
+	// origin/master, and the session's current turn has ended — its end stamped
+	// at or after both the ship card and that commit. All of it stands on this
+	// tick — a missing card, a halt terminal card, no released commit, and a turn
+	// that never ends or ended before the release complete nothing, and no timer
+	// joins the set (the CDT-690 AC2 no-timeout rule). The banner leg above is
+	// unchanged and stays first in reading order after the halt leg, so a session
+	// that shipped and printed its banner journals the banner's signal.
 	card, ok := terminalShipCard(st.Ticket, st.AttemptTS)
 	if !ok {
 		a.noteLegStop(runID, legStopShipCard)
@@ -1535,9 +1623,16 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		a.noteLegStop(runID, legStopTurn)
 		return false, nil
 	}
-	sha, ok := masterCommitForTicket(st.Ticket)
+	sha, commitTS, ok := masterCommitForTicket(st.Ticket)
 	if !ok {
 		a.noteLegStop(runID, legStopCommit)
+		return false, nil
+	}
+	// The signals are one release, not three facts from three moments: the ended
+	// turn that closes the run is the turn the release happened in, so a latch
+	// from an earlier turn — the CDT-816 shape — closes nothing.
+	if !turnEndClosesRelease(a.capturedTurnEndTS(runID), card.ts, commitTS) {
+		a.noteLegStop(runID, legStopTurn)
 		return false, nil
 	}
 	a.noteLegStop(runID, legStopAll)
@@ -1549,13 +1644,14 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	return true, nil
 }
 
-// The shipped close leg reads its three signals in order and stops at the first
-// that does not stand. legStop names where it stopped on the tick that last
-// asked, and legStopAll is the leg standing on all three — the close is then the
+// The shipped close leg reads its signals in order and stops at the first that
+// does not stand. legStop names where it stopped on the tick that last asked,
+// and legStopAll is the leg standing on all of them — the close is then the
 // machine's to refuse and the run's terminal row carries that (SPEC-044 CDT-823
 // AC3). A leg that refuses is silent, and a driver debugging a run that will not
 // close reads heartbeats and nothing else; this reading names the signal that
-// refused, so the run explains itself.
+// refused, so the run explains itself. An ended turn that predates the ship card
+// or the released commit is an ended turn that does not stand (CDT-826 AC2).
 //
 // The reading is in-process and journaled nowhere. The kind that would carry it
 // (run_progress) is refused by the events CHECK of the record store this install

@@ -56,6 +56,11 @@ type Capture struct {
 	// the stream named the host's turn-end frame. A host whose spec names no
 	// turn-end source never sets it — the reading reports none, never a guess.
 	turnEnd bool
+	// turnEndTS is the moment of the LAST ended-turn frame the capture decoded
+	// (SPEC-044 CDT-826 AC2). The shipped close leg reads it to prove the ended
+	// turn belongs to the current turn: a later frame moves the reading, so the
+	// stamp is never the sticky latch that closed CDT-816 mid-release.
+	turnEndTS time.Time
 }
 
 // The tail the capture retains (CDT-690 AC2): the completed session-text lines
@@ -160,6 +165,7 @@ func (c *Capture) readFrame(line string) {
 		}
 		if sp.TurnEndFromLine != nil && sp.TurnEndFromLine(line) {
 			c.turnEnd = true
+			c.turnEndTS = time.Now().UTC()
 		}
 		if sp.SessionTextFromLine != nil {
 			c.appendText(sp.SessionTextFromLine(line))
@@ -265,6 +271,20 @@ func (c *Capture) TurnEnded() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.turnEnd
+}
+
+// TurnEndTS returns the journal stamp of the LAST ended-turn frame the capture
+// decoded (SPEC-044 CDT-826 AC2), and "" when the stream has named none. Each
+// ended-turn frame restamps the reading, so the shipped close leg reads the
+// current turn's end — the reading is not the sticky latch that closed CDT-816
+// mid-release. It satisfies the agent package's TurnEndTSSource seam.
+func (c *Capture) TurnEndTS() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.turnEndTS.IsZero() {
+		return ""
+	}
+	return journal.FormatTS(c.turnEndTS)
 }
 
 // HandshakeError reports why the host refused to open the session: the

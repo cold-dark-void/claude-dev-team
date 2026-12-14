@@ -2455,7 +2455,9 @@ func writeCardLedger(t *testing.T, ticket string, cards ...string) string {
 }
 
 // masterRepoWithFold makes the test's $MROOT a git repository whose master
-// carries one commit — the release fold that names the ticket.
+// carries one commit — the release fold that names the ticket — pushed to an
+// origin remote, so origin/master carries it: the shipped close leg reads the
+// remote-tracking ref the push moves (SPEC-044 CDT-826 AC1).
 func masterRepoWithFold(t *testing.T, subject string) string {
 	t.Helper()
 	mroot, err := journal.MROOT()
@@ -2472,6 +2474,14 @@ func masterRepoWithFold(t *testing.T, subject string) string {
 		}
 		return strings.TrimSpace(string(out))
 	}
+	remote := mroot + "-origin.git"
+	if err := os.MkdirAll(remote, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", remote, "init", "-q", "--bare",
+		"-b", "master").CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v\n%s", err, out)
+	}
 	git("init", "-q", "-b", "master")
 	path := filepath.Join(mroot, "cdt823-fold")
 	if err := os.WriteFile(path, []byte(subject+"\n"), 0o644); err != nil {
@@ -2479,6 +2489,8 @@ func masterRepoWithFold(t *testing.T, subject string) string {
 	}
 	git("add", "--", path)
 	git("commit", "-q", "-m", subject)
+	git("remote", "add", "origin", remote)
+	git("push", "-q", "origin", "master")
 	return git("rev-parse", "HEAD")
 }
 
@@ -2494,12 +2506,6 @@ func TestShippedLegClosesTheCDT819ShapeOnTheProductionCapture(t *testing.T) {
 	eng := newEngine(t)
 	const runID = "CDT-819"
 	const ticket = "CDT-819"
-	// A stamp this attempt writes: after any run_started and any run_resumed.
-	ts := journal.FormatTS(time.Now().UTC().Add(time.Hour))
-	ledger := writeCardLedger(t, ticket,
-		cardLedgerLine(ts, ticket, "scope-confirm", "proceed", "null"),
-		cardLedgerLine(ts, ticket, "plan-approve", "approve", "null"),
-		cardLedgerLine(ts, ticket, "plan-approve", "halt", "1"))
 	sha := masterRepoWithFold(t, "fix: v2.9.32 — Chief keeps a deep link's place "+
 		"across a refresh ("+ticket+"). The fold the shipped close leg matches.")
 
@@ -2543,7 +2549,17 @@ func TestShippedLegClosesTheCDT819ShapeOnTheProductionCapture(t *testing.T) {
 			cdt819Session)
 	}
 
+	// The cards carry the wall clock, and the ledger lands after the run is
+	// running: the shipped close leg orders the close on the card's stamp (the
+	// ended turn must be at or after it), and a card of this attempt is one the
+	// running run writes (SPEC-044 CDT-826 AC2).
+	//
 	// 1. The gate halt card parks the run.
+	ts := journal.FormatTS(time.Now().UTC())
+	ledger := writeCardLedger(t, ticket,
+		cardLedgerLine(ts, ticket, "scope-confirm", "proceed", "null"),
+		cardLedgerLine(ts, ticket, "plan-approve", "approve", "null"),
+		cardLedgerLine(ts, ticket, "plan-approve", "halt", "1"))
 	waitForState(t, eng, runID, "the halt card to park the run",
 		func(st *journal.State) bool { return st.Name() == "halted:workflow_halt" })
 
@@ -2553,9 +2569,14 @@ func TestShippedLegClosesTheCDT819ShapeOnTheProductionCapture(t *testing.T) {
 	}
 	// 3. The ship-choice card, the terminal card of the append-only ledger.
 	writeCardLedger(t, ticket, ledger+
-		cardLedgerLine(ts, ticket, "ship-choice", "merge", "null"))
+		cardLedgerLine(journal.FormatTS(time.Now().UTC()), ticket,
+			"ship-choice", "merge", "null"))
+	// 4. The turn that shipped the ticket ends. The capture's ended-turn stamp
+	// moves with this frame, at or after the card's stamp — the CDT-816 sticky
+	// latch of the turn that streamed above closes nothing (CDT-826 AC2).
+	writeLines(t, cap, cdt819PromptAnswer)
 
-	// 4. The shipped leg closes the run, and names the guard that refused if it
+	// 5. The shipped leg closes the run, and names the guard that refused if it
 	// does not.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -2644,6 +2665,7 @@ const recordedGrokHookFrame = `{"timestamp":1797040490,"timestamp_us":1797040490
 // is the pin: a Capture that stops satisfying the seam reports no ended turn
 // for every host and the leg goes silent with no failing test.
 var _ agent.TurnEndSource = (*Capture)(nil)
+var _ agent.TurnEndTSSource = (*Capture)(nil)
 
 // AC1c: the Grok capture answers the ended turn off the frame the host
 // streamed, and answers none for a stream that never named one. The frame
@@ -2669,6 +2691,50 @@ func TestCaptureReadsTheRecordedTurnEndFrame(t *testing.T) {
 	}
 }
 
+// AC2 (SPEC-044 CDT-826): the capture stamps the LAST ended-turn frame it
+// decoded. The shipped close leg orders the close on this stamp, so a latch from
+// an earlier turn — the CDT-816 shape that closed a run mid-release — cannot
+// stand in for the release's own turn end.
+func TestCaptureStampsTheLastTurnEndFrame(t *testing.T) {
+	cap := NewCapture(HostGrok)
+	if got := cap.TurnEndTS(); got != "" {
+		t.Errorf("TurnEndTS on an untouched capture = %q, want \"\" — no ended turn, "+
+			"no stamp (CDT-826 AC2)", got)
+	}
+	writeLines(t, cap, cdt819SessionNewAnswer, cdt819MessageChunkFrame)
+	if got := cap.TurnEndTS(); got != "" {
+		t.Errorf("TurnEndTS on a stream that named no turn-end frame = %q, want \"\"", got)
+	}
+
+	before := time.Now().UTC().Add(-time.Second)
+	writeLines(t, cap, cdt819PromptAnswer)
+	first := cap.TurnEndTS()
+	at, err := journal.ParseTS(first)
+	if err != nil {
+		t.Fatalf("TurnEndTS = %q, want the journal stamp of the frame the capture "+
+			"decoded: %v", first, err)
+	}
+	if at.Before(before) {
+		t.Errorf("TurnEndTS = %q, want the moment the frame landed (at or after %s)",
+			first, journal.FormatTS(before))
+	}
+
+	// The reading is not sticky: the next ended turn restamps it. The proof
+	// re-streams the frame until the second rolls over, on a deadline.
+	deadline := time.Now().Add(5 * time.Second)
+	for cap.TurnEndTS() == first {
+		if time.Now().After(deadline) {
+			t.Fatal("the wall clock never crossed the stamp's second — the proof " +
+				"cannot show a stamp that moves")
+		}
+		time.Sleep(20 * time.Millisecond)
+		writeLines(t, cap, cdt819PromptAnswer)
+	}
+	if !cap.TurnEnded() {
+		t.Error("TurnEnded went false on a later turn-end frame")
+	}
+}
+
 // AC1c, fail-closed: a host whose spec names no turn-end source reports none,
 // whatever its stream carries. The shipped leg stays silent for it, the
 // capture-less shape CDT-671 fixed.
@@ -2678,6 +2744,10 @@ func TestCaptureTurnEndIsSilentForAHostWithNoSource(t *testing.T) {
 		writeLines(t, cap, recordedGrokTurnEndFrame)
 		if cap.TurnEnded() {
 			t.Errorf("TurnEnded on %s = true, want false — the host names no turn-end frame", h)
+		}
+		if got := cap.TurnEndTS(); got != "" {
+			t.Errorf("TurnEndTS on %s = %q, want \"\" — no ended turn, no stamp "+
+				"(CDT-826 AC2)", h, got)
 		}
 	}
 }
