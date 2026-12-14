@@ -160,6 +160,7 @@ UC="$UNIT_DIR/dev-team-chiefd.service"      # the one unit phase 1 ships (M5)
 UL="$UNIT_DIR/dev-team-node-agent.service"  # the pre-T8 unit M5 drops
 BA="$BIN_DIR/node-agent"
 BC="$BIN_DIR/chiefd"
+BS="$BIN_DIR/chief-shim"   # the per-run shim supervisor (SPEC-044 CDT-829 AC1)
 
 reset_state() { # fresh install targets + fake logs
   rm -rf "$HOME/.local" "$HOME/.config" "$CHECKOUT/control-plane/dist"
@@ -190,7 +191,7 @@ count_lines() { # count_lines <regex> <file>
 }
 
 clean_home() { # rc 0 when no install target exists
-  [ ! -e "$BA" ] && [ ! -e "$BC" ] && [ ! -e "$UC" ] && [ ! -e "$UL" ]
+  [ ! -e "$BA" ] && [ ! -e "$BC" ] && [ ! -e "$BS" ] && [ ! -e "$UC" ] && [ ! -e "$UL" ]
 }
 
 journal_intact() { # rc 0 when the journal file is byte-identical
@@ -262,10 +263,10 @@ else
   bad "CP_UNIT_SERVICES is '$UNIT_SVCS', expected 'chiefd'"
 fi
 BIN_SVCS=$(bash -c '. "$1" >/dev/null 2>&1; printf %s "$CP_SERVICES"' _ "$UNITS" 2>&1)
-if [ "$BIN_SVCS" = 'node-agent chiefd' ]; then
-  ok "CP_SERVICES still installs both binaries (SPEC-043 M3)"
+if [ "$BIN_SVCS" = 'node-agent chiefd chief-shim' ]; then
+  ok "CP_SERVICES installs the three binaries (SPEC-043 M3, SPEC-044 CDT-829 AC1)"
 else
-  bad "CP_SERVICES is '$BIN_SVCS', expected 'node-agent chiefd'"
+  bad "CP_SERVICES is '$BIN_SVCS', expected 'node-agent chiefd chief-shim'"
 fi
 
 OUT=$(bash -c '. "$1" >/dev/null 2>&1; cp_unit_text chiefd' _ "$UNITS" 2>&1)
@@ -373,17 +374,18 @@ if grep -qF '== build ==' <<<"$OUT" && grep -qF '== install ==' <<<"$OUT"; then
 else
   bad "install printed no phase banners"
 fi
-if [ -f "$BA" ] && [ -f "$BC" ]; then
-  ok "install places both binaries under \$HOME/.local/bin (M3)"
+if [ -f "$BA" ] && [ -f "$BC" ] && [ -f "$BS" ]; then
+  ok "install places node-agent, chiefd and chief-shim under \$HOME/.local/bin (M3, SPEC-044 AC1)"
 else
-  bad "install did not place both binaries"
+  bad "install did not place all three binaries"
 fi
 MA=$(mode_of "$BA" 2>/dev/null)
 MC=$(mode_of "$BC" 2>/dev/null)
-if [ "$MA" = '755' ] && [ "$MC" = '755' ]; then
+MS=$(mode_of "$BS" 2>/dev/null)
+if [ "$MA" = '755' ] && [ "$MC" = '755' ] && [ "$MS" = '755' ]; then
   ok "install sets binaries to mode 755 (M3)"
 else
-  bad "binary modes are $MA/$MC, expected 755"
+  bad "binary modes are $MA/$MC/$MS, expected 755"
 fi
 if [ -f "$UC" ] && [ ! -e "$UL" ]; then
   ok "install writes the chiefd unit and no node-agent unit (SPEC-043 M5, D1)"
@@ -419,15 +421,16 @@ if [ -n "$reload_line" ] && [ -n "$enable_line" ] && [ "$reload_line" -lt "$enab
 else
   bad "daemon-reload did not precede enable --now"
 fi
-if [ "$(count_lines 'docker.io/library/golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea' "$DOCKER_LOG")" = '2' ]; then
-  ok "the build uses the approved digest for both binaries (M2(f)/AC4)"
+if [ "$(count_lines 'docker.io/library/golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea' "$DOCKER_LOG")" = '3' ]; then
+  ok "the build uses the approved digest for every binary (M2(f)/AC4)"
 else
-  bad "the build did not run twice on the approved digest"
+  bad "the build did not run on the approved digest for all three binaries"
 fi
 for needle in '--rm' '--user' '-e HOME=/tmp/gohome' '-e GOOS=linux' '-e GOARCH=amd64' \
   'CGO_ENABLED=0' 'GOCACHE=/tmp/gocache' 'GOMODCACHE=/tmp/gomodcache' \
   '-e GOFLAGS=-buildvcs=false' 'go build -o dist/node-agent ./cmd/node-agent' \
-  'go build -o dist/chiefd -ldflags'; do
+  'go build -o dist/chiefd -ldflags' \
+  'go build -o dist/chief-shim ./cmd/chief-shim'; do
   if grep -qF -e "$needle" "$DOCKER_LOG"; then
     ok "build argv carries: $needle (M4)"
   else
@@ -493,7 +496,8 @@ else
   bad "CDT-678 AC4 junk VERSION: argv=$(grep -o -e 'go build -o dist/chiefd.*' "$STAMP_LOG" | head -n 1) out=$(cat "$SCRATCH/junk.out")"
 fi
 if grep -qF -e 'fake-binary node-agent linux/amd64' "$CHECKOUT/control-plane/dist/node-agent" &&
-  grep -qF -e 'fake-binary chiefd linux/amd64' "$CHECKOUT/control-plane/dist/chiefd"; then
+  grep -qF -e 'fake-binary chiefd linux/amd64' "$CHECKOUT/control-plane/dist/chiefd" &&
+  grep -qF -e 'fake-binary chief-shim linux/amd64' "$CHECKOUT/control-plane/dist/chief-shim"; then
   ok "build outputs land in control-plane/dist with the host GOOS/GOARCH (M4)"
 else
   bad "build outputs are missing or name the wrong target"
@@ -503,9 +507,9 @@ if [ ! -e "$BIN_DIR/journalctl" ]; then
 else
   bad "install installed a journalctl name into $BIN_DIR"
 fi
-if [ -d "$BIN_DIR" ] && [ "$(ls -A "$BIN_DIR" | wc -l | tr -d ' ')" = '2' ] &&
-  [ -f "$BA" ] && [ -f "$BC" ]; then
-  ok "install writes exactly node-agent and chiefd into ~/.local/bin"
+if [ -d "$BIN_DIR" ] && [ "$(ls -A "$BIN_DIR" | wc -l | tr -d ' ')" = '3' ] &&
+  [ -f "$BA" ] && [ -f "$BC" ] && [ -f "$BS" ]; then
+  ok "install writes exactly node-agent, chiefd and chief-shim into ~/.local/bin"
 else
   bad "~/.local/bin holds the wrong set: $(ls -A "$BIN_DIR" 2>/dev/null | tr '\n' ' ')"
 fi
@@ -525,6 +529,7 @@ fi
 touch_ago "$UC" 300
 touch_ago "$BA" 300
 touch_ago "$BC" 300
+touch_ago "$BS" 300
 UC_M=$(mtime_of "$UC")
 run_fn cp_install
 if [ "$RC" -eq 0 ]; then
@@ -532,13 +537,13 @@ if [ "$RC" -eq 0 ]; then
 else
   bad "idempotent second install exited $RC — out: $OUT"
 fi
-if [ "$(printf '%s\n' "$OUT" | grep -c '^unchanged:' || true)" = '3' ]; then
-  ok "second install reports all three targets unchanged (M12 write-only-when-differs)"
+if [ "$(printf '%s\n' "$OUT" | grep -c '^unchanged:' || true)" = '4' ]; then
+  ok "second install reports all four targets unchanged (M12 write-only-when-differs)"
 else
-  bad "second install did not report 3 unchanged targets: $(printf '%s\n' "$OUT" | tr '\n' '|')"
+  bad "second install did not report 4 unchanged targets: $(printf '%s\n' "$OUT" | tr '\n' '|')"
 fi
 NOW=$(date +%s)
-for f in "$UC" "$BA" "$BC"; do
+for f in "$UC" "$BA" "$BC" "$BS"; do
   m=$(mtime_of "$f")
   if [ -n "$m" ] && [ $((NOW - m)) -ge 200 ]; then
     ok "second install left the mtime of $(basename "$f") alone (no rewrite)"

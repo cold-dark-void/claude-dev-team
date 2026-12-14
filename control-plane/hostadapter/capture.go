@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -61,7 +63,25 @@ type Capture struct {
 	// turn belongs to the current turn: a later frame moves the reading, so the
 	// stamp is never the sticky latch that closed CDT-816 mid-release.
 	turnEndTS time.Time
+
+	// knownIDs are the request ids of the frames this client sent: the session
+	// frame of the route it rides, the in-flight id the run's shim reported
+	// across a chiefd restart, and every steer frame id written since
+	// (SPEC-044 CDT-829 AC2). A response that answers an id outside the set is
+	// ignored with one log line — never a crash and never a dropped turn end,
+	// because the ended-turn reading keys on the frame's shape, not on this set.
+	knownIDs map[int]bool
+	// notedIDs dedups the unknown-id log line: one line per id, not per frame.
+	notedIDs map[int]bool
+	// inflight is the newest in-flight request id the capture was handed across
+	// a chiefd restart (SPEC-044 CDT-829 AC2). It is the reading a reattached
+	// client answers: the turn the previous client left open.
+	inflight int
 }
+
+// captureLog is where a capture names a response it cannot match: chiefd's
+// stdout, which journald captures — the same sink the takeover report uses.
+var captureLog io.Writer = os.Stdout
 
 // The tail the capture retains (CDT-690 AC2): the completed session-text lines
 // the node agent scans for the workflow's banner, and the one unfinished line
@@ -75,7 +95,7 @@ const (
 // NewCapture returns the capture of one host session. Its transport is the
 // host's start transport, so it reads the start's session frame.
 func NewCapture(h Host) *Capture {
-	return &Capture{host: h, sessionFrame: acpNewSessionFrame}
+	return newCapture(h, nil, acpNewSessionFrame)
 }
 
 // NewCaptureRoute returns the capture of one spawn that rides a route whose
@@ -88,7 +108,91 @@ func NewCaptureRoute(h Host, idSource func(line string) string, frame acpSession
 	if frame.method == "" {
 		frame = acpNewSessionFrame
 	}
-	return &Capture{host: h, idSource: idSource, sessionFrame: frame}
+	return newCapture(h, idSource, frame)
+}
+
+// newCapture is the one constructor: the route's session frame is the first id
+// this client knows an answer to.
+func newCapture(h Host, idSource func(line string) string, frame acpSessionFrame) *Capture {
+	return &Capture{host: h, idSource: idSource, sessionFrame: frame,
+		knownIDs: map[int]bool{frame.id: true}, notedIDs: map[int]bool{}}
+}
+
+// NoteInflight records the in-flight request id a run's shim reported across a
+// chiefd restart (SPEC-044 CDT-829 AC2): the response that ends the turn
+// belongs to the frame the previous client wrote, so this capture matches it.
+func (c *Capture) NoteInflight(id int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.knownIDs == nil {
+		c.knownIDs = map[int]bool{}
+	}
+	if id > 0 {
+		c.knownIDs[id] = true
+		c.inflight = id
+	}
+}
+
+// InflightRequestID is the newest in-flight request id this capture was handed
+// across a chiefd restart (SPEC-044 CDT-829 AC2), 0 when none was named.
+func (c *Capture) InflightRequestID() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.inflight
+}
+
+// NoteRequestID records one request id this client wrote (SPEC-044 CDT-829
+// AC2): the frame's own id is how the capture matches the response that answers
+// it, so the response of a frame the agent wrote — the handshake, the first
+// turn, a correction — is never read as a stranger's.
+func (c *Capture) NoteRequestID(id int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.knownIDs == nil {
+		c.knownIDs = map[int]bool{}
+	}
+	c.knownIDs[id] = true
+}
+
+// noteUnknownResponse names a response frame whose id this client never sent:
+// one log line per id, and the frame is ignored (SPEC-044 CDT-829 AC2). The
+// ended-turn reading above keys on the frame's shape, so an unmatched id never
+// drops a turn end, and nothing here can fail a parse far enough to crash the
+// chief.
+func (c *Capture) noteUnknownResponse(line string) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return
+	}
+	var frame struct {
+		Method string          `json:"method"`
+		ID     *int            `json:"id"`
+		Result json.RawMessage `json:"result"`
+		Error  json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return
+	}
+	if frame.Method != "" || frame.ID == nil ||
+		(len(frame.Result) == 0 && len(frame.Error) == 0) {
+		return
+	}
+	id := *frame.ID
+	if c.knownIDs[id] {
+		return
+	}
+	if c.notedIDs == nil {
+		c.notedIDs = map[int]bool{}
+	}
+	if c.notedIDs[id] {
+		return
+	}
+	c.notedIDs[id] = true
+	if captureLog != nil {
+		fmt.Fprintf(captureLog,
+			"hostadapter: the %s host answered request id %d, which this client never "+
+				"sent: the response is ignored (SPEC-044 CDT-829 AC2)\n", c.host, id)
+	}
 }
 
 // Write scans the stream line by line and records the first session id the
@@ -151,6 +255,7 @@ func (c *Capture) consumeLine() {
 // readFrame applies every reading of one output line.
 func (c *Capture) readFrame(line string) {
 	sp, known := specs[c.host]
+	c.noteUnknownResponse(line)
 	if known {
 		src := c.idSource
 		if src == nil {

@@ -54,7 +54,29 @@ func NewClient(a *agent.Agent) *Client { return &Client{A: a} }
 // the first run's tail where that run can read it.
 func (c *Client) Supervise(ctx context.Context, eng *journal.Engine,
 	req agent.StartRequest, sessionOut io.Writer) error {
-	return c.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
+	return c.A.SuperviseWithRunner(ctx, eng, req, c.runnerFor(sessionOut))
+}
+
+// runnerFor names the runner of one run (SPEC-044 CDT-829 AC1): the node's
+// shim-backed runner over this run's own session sink, so the run's host
+// process and stdio live in the run's shim while the capture stays this run's.
+// A node whose selection is not shim-backed gets the plain native runner —
+// byte-for-byte the runner every start rode before CDT-829.
+func (c *Client) runnerFor(sessionOut io.Writer) agent.Runner {
+	if base, ok := c.A.Runner.(*agent.ShimRunner); ok {
+		runShim := *base
+		runShim.Native = agent.Native{Stdout: sessionOut}
+		return &runShim
+	}
+	return agent.Native{Stdout: sessionOut}
+}
+
+// AdoptSupervise is the node agent's reattach verb (SPEC-044 CDT-829 AC2): the
+// run keeps the host process its shim owns, and this client becomes the
+// session's client again over the shim's socket.
+func (c *Client) AdoptSupervise(ctx context.Context, eng *journal.Engine,
+	req agent.StartRequest, sessionOut io.Writer) error {
+	return c.A.AdoptWithRunner(ctx, eng, req, c.runnerFor(sessionOut))
 }
 
 // Stop is the agent's stop verb, unchanged.
@@ -280,12 +302,81 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 	return cap, err
 }
 
+// AdoptRequest is one reattachment to a run's live shim (SPEC-044 CDT-829 AC2).
+// It names no argv, no handshake, and no session id: the run's host process and
+// its open session are already there, and this verb takes the client side of
+// the transport again.
+type AdoptRequest struct {
+	RunID    string
+	Ticket   string
+	Workflow string
+	Model    string
+	Host     Host
+	// InflightRequestID is the newest ACP request id the run's shim reported, 0
+	// when it named none. The steer counter continues from it so a correction
+	// after the reattach never reuses an id the host still owes an answer for
+	// (SPEC-044 CDT-829 AC2).
+	InflightRequestID int
+}
+
+// Adopter is the node agent's optional reattach verb. The adapter asks for it
+// through the seam, so a node agent with no shim route is unchanged and the
+// existing fakes keep their shape.
+type Adopter interface {
+	AdoptSupervise(ctx context.Context, eng *journal.Engine,
+		req agent.StartRequest, sessionOut io.Writer) error
+}
+
+// Adopt reattaches to a live run through its shim: no spawn, no new attempt, no
+// host transport, no journal verb of its own (SPEC-044 CDT-829 AC2). The capture
+// is the start's capture — the transport this session opened on — seeded with the
+// in-flight id the shim reported, so the response that ends the turn is matched
+// and the run's turn continues.
+//
+// It is the takeover's preferred road; a node agent that carries no reattach
+// route refuses with the named error, and the caller takes the CDT-660 re-spawn
+// (AC5).
+func (a *Adapter) Adopt(ctx context.Context, eng *journal.Engine,
+	req AdoptRequest) (*Capture, error) {
+	adopter, ok := a.Agent.(Adopter)
+	if !ok {
+		return nil, fmt.Errorf("hostadapter: the node agent carries no shim reattach route, "+
+			"so run %s takes the takeover re-spawn (SPEC-044 CDT-829 AC2/AC5)", req.RunID)
+	}
+	cap := NewCapture(req.Host)
+	cap.NoteInflight(req.InflightRequestID)
+	a.seedSeq(req.RunID, req.InflightRequestID)
+	// The re-adoption carries no premise text of its own: the run's PENDING
+	// premise row carries it, and the renderer is the host's (CDT-665 M16) —
+	// the same pairing the resume rides.
+	premiseFrame, err := premiseFrameOf(req.Host, "")
+	if err != nil {
+		return nil, err
+	}
+	err = adopter.AdoptSupervise(ctx, eng, agent.StartRequest{
+		RunID: req.RunID, Ticket: req.Ticket, Workflow: req.Workflow,
+		Model: req.Model, PremiseFrame: premiseFrame,
+		Host: string(req.Host),
+	}, cap)
+	return cap, err
+}
+
 // ResumeRoute reports whether the matrix names a supported resume cell for a
 // host (CDT-661 AC4). It is the pre-check a caller runs before it asks for a
 // resume — the takeover's adoption path uses it to choose between
 // Adapter.Resume and a fresh Start. A false answer is the cell's verdict, never
 // an error: an unknown host has no route either.
 func ResumeRoute(h Host) bool { return route(h, CapResume) == nil }
+
+// StreamRoute reports whether the matrix names a supported
+// headless-streaming cell for a host (SPEC-044 CDT-829 AC6). It is the
+// pre-check a caller runs before it asks for a shim reattach: a run whose
+// host streams its session over the pipe the shim owns can be reattached,
+// and one whose cell is documentation-only cannot. The matrix gains no cell
+// for the reattach — the existing stream capability is the gate. A false
+// answer is the cell's verdict, never an error: an unknown host has no route
+// either.
+func StreamRoute(h Host) bool { return route(h, CapHeadlessStream) == nil }
 
 // PremiseRoute returns the first-turn frame renderer of one host — the frame
 // that carries a run's work premise into the session as its first turn
@@ -389,7 +480,11 @@ func (a *Adapter) Steer(ctx context.Context, eng *journal.Engine,
 	if err != nil {
 		return err
 	}
-	frame := sp.SteerFrame(req.SessionID, req.Message, a.nextSeq(req.RunID))
+	seq := a.nextSeq(req.RunID)
+	frame := sp.SteerFrame(req.SessionID, req.Message, seq)
+	// The id this frame carries is one the run's capture must recognise — the
+	// response that ends the turn answers it (SPEC-044 CDT-829 AC2).
+	a.withCapture(req.RunID, func(c *Capture) { c.NoteRequestID(seq) })
 	return a.Agent.Steer(ctx, eng, req.RunID, frame)
 }
 
@@ -604,6 +699,35 @@ func (a *Adapter) nextSeq(runID string) int {
 	}
 	a.seqs[runID]++
 	return a.seqs[runID]
+}
+
+// seedSeq raises one run's request-id counter to the id the run's shim reported
+// as in flight (SPEC-044 CDT-829 AC2). A restarted chiefd continues the id space
+// of the client that ran before it, so a correction after the reattach never
+// reuses an id the host still owes an answer for.
+func (a *Adapter) seedSeq(runID string, id int) {
+	if id <= 0 {
+		return
+	}
+	a.seqMu.Lock()
+	defer a.seqMu.Unlock()
+	if a.seqs == nil {
+		a.seqs = map[string]int{}
+	}
+	if id > a.seqs[runID] {
+		a.seqs[runID] = id
+	}
+}
+
+// withCapture runs one reading over the capture a run's start recorded. A run
+// the adapter never started carries none.
+func (a *Adapter) withCapture(runID string, fn func(*Capture)) {
+	a.mu.Lock()
+	rec, ok := a.runs[runID]
+	a.mu.Unlock()
+	if ok && rec.Cap != nil {
+		fn(rec.Cap)
+	}
 }
 
 // refusalOf builds the AC6 refusal of an unsupported shape inside an

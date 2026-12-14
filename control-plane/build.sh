@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# build.sh — the node agent's build entry (CDT-644).
+# build.sh — the node binaries' build entry (CDT-644, CDT-829).
 #
-# Builds control-plane/cmd/node-agent for the three phase-0 targets
+# Builds control-plane/cmd/node-agent and control-plane/cmd/chief-shim for the
+# three phase-0 targets
 # (docs/internal/control-plane/node-agent-build-probe.md § AC-8) inside the
 # G-02-approved Go image, digest-pinned:
 #
@@ -21,6 +22,8 @@
 #                             the host in the phase-0 probe)
 #   node-agent-linux-arm64    the DGX Spark (built, not run here)
 #   node-agent-darwin-arm64   the Mac (built, not run here)
+#   chief-shim-<target>       the per-run process supervisor
+#                             (SPEC-044 CDT-829 AC1), installed beside chiefd
 #
 # Usage: bash control-plane/build.sh [target ...]
 #   target is one of: linux-amd64, linux-arm64, darwin-arm64. No argument
@@ -49,17 +52,19 @@ fi
 for target in $TARGETS; do
   os=${target%%-*}
   arch=${target#*-}
-  out="dist/node-agent-$target"
-  printf 'building %s...\n' "$target"
-  docker run --rm \
-    --user "$(id -u):$(id -g)" \
-    -e HOME=/tmp/gohome \
-    -v "$ROOT":/src -w /src/control-plane \
-    -e GOOS="$os" -e GOARCH="$arch" -e CGO_ENABLED=0 \
-    -e GOCACHE=/tmp/gocache -e GOMODCACHE=/tmp/gomodcache \
-    -e GOFLAGS=-buildvcs=false \
-    "$IMAGE" \
-    go build -o "$out" ./cmd/node-agent
+  for pkg in node-agent chief-shim; do
+    out="dist/$pkg-$target"
+    printf 'building %s...\n' "$pkg-$target"
+    docker run --rm \
+      --user "$(id -u):$(id -g)" \
+      -e HOME=/tmp/gohome \
+      -v "$ROOT":/src -w /src/control-plane \
+      -e GOOS="$os" -e GOARCH="$arch" -e CGO_ENABLED=0 \
+      -e GOCACHE=/tmp/gocache -e GOMODCACHE=/tmp/gomodcache \
+      -e GOFLAGS=-buildvcs=false \
+      "$IMAGE" \
+      go build -o "$out" "./cmd/$pkg"
+  done
 done
 
 printf '\nbuilt:\n'

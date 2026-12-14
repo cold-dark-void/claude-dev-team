@@ -27,8 +27,8 @@ banner, and stops at the first failure:
 |-------|-------|--------|
 | `preflight` | `preflight.sh` (`cp_preflight`) | Reads the node: platform, systemd user manager, `/etc/wsl.conf`, checkout, docker, the image pin, the runner selection. Writes nothing (SPEC-043 M2, AC9). |
 | `build (journal CLI)` | `setup.sh` (`cp_build_journal`) | Builds `control-plane/dist/journalctl` — the verify tool. It is never an install target, so it is built first: a failure leaves nothing installed. |
-| `build` | `units.sh` (`cp_build`) | Builds `node-agent` and `chiefd` for the host GOOS/GOARCH inside the approved digest. The chiefd build stamps the identity `GET /v1/version` serves: `-ldflags -X main.version=<control-plane/VERSION> -X main.commit=<short sha>` (`cp_build_stamp`); a checkout with no readable `VERSION` and no git metadata stamps `dev` with no commit and the build still succeeds (SPEC-043 CDT-678 AC1/AC4). Outputs land in `control-plane/dist/` (git-ignored). |
-| `install` | `units.sh` (`cp_install`) | Places both binaries at `%h/.local/bin/` (mode 755), writes the chiefd unit to `%h/.config/systemd/user/` (mode 644), removes a `dev-team-node-agent.service` an earlier install left behind and resets failed units when it does, runs `systemctl --user daemon-reload`, then `enable --now` on the chiefd unit. When it wrote the chiefd binary or the unit file it then runs `systemctl --user restart dev-team-chiefd.service` (SPEC-043 CDT-670 AC1). The node agent ships as a CLI with no unit (SPEC-043 M3/M5). |
+| `build` | `units.sh` (`cp_build`) | Builds `node-agent`, `chief-shim`, and `chiefd` for the host GOOS/GOARCH inside the approved digest. The chiefd build stamps the identity `GET /v1/version` serves: `-ldflags -X main.version=<control-plane/VERSION> -X main.commit=<short sha>` (`cp_build_stamp`); a checkout with no readable `VERSION` and no git metadata stamps `dev` with no commit and the build still succeeds (SPEC-043 CDT-678 AC1/AC4). Outputs land in `control-plane/dist/` (git-ignored). |
+| `install` | `units.sh` (`cp_install`) | Places the three binaries at `%h/.local/bin/` (mode 755), writes the chiefd unit to `%h/.config/systemd/user/` (mode 644), removes a `dev-team-node-agent.service` an earlier install left behind and resets failed units when it does, runs `systemctl --user daemon-reload`, then `enable --now` on the chiefd unit. When it wrote the chiefd binary or the unit file it then runs `systemctl --user restart dev-team-chiefd.service` (SPEC-043 CDT-670 AC1). The node agent ships as a CLI with no unit (SPEC-043 M3/M5); `chief-shim` ships as a binary with no unit — chiefd launches one per run (SPEC-044 CDT-829 AC1). |
 | `verify` | `setup.sh` (`cp_verify`) | Prints the SPEC-043 M6 table and exits per the code contract below. |
 
 ## Modes and exit codes (SPEC-043 M1/M7, AC12)
@@ -37,7 +37,7 @@ banner, and stops at the first failure:
 |------------|--------|
 | `setup.sh` | The four phases above. |
 | `setup.sh --status` | The verify table alone. Zero writes: no build, no install, no probe start, and no journal read on a node with no journal file (the journal CLI creates one on open, M1). Read-only preflight only (M2 (a)-(d), (g)). |
-| `setup.sh --uninstall` | Stops and disables the chiefd unit, removes the unit file, both binaries, and any stale node-agent unit, runs `daemon-reload` then `reset-failed`, prints the Windows-side steps, exits 0 (M9). |
+| `setup.sh --uninstall` | Stops and disables the chiefd unit, removes the unit file, the three binaries, and any stale node-agent unit, runs `daemon-reload` then `reset-failed`, prints the Windows-side steps, exits 0 (M9). |
 | `setup.sh --help` | Usage, exit 0. |
 
 | Exit | Meaning |
@@ -60,6 +60,8 @@ One row per check, each with a fix-it line on every WARN and FAIL, then the
 |--------|-------|
 | `controlplane.units.chiefd` | `systemctl --user is-active` and `is-enabled` on `dev-team-chiefd.service` — the only unit phase 1 ships (M5). |
 | `controlplane.chiefd.currency` | The unit's `ExecMainStartTimestamp` against the mtime of the installed `%h/.local/bin/chiefd`. Started at or after the binary write → PASS; started before it → FAIL with `systemctl --user restart dev-team-chiefd.service`; an unreadable timestamp or mtime → WARN, never a spurious FAIL (CDT-670 AC3). The detail also names the `version` and `commit` the running chiefd answers on `GET http://127.0.0.1:8090/v1/version` — the identity stamped into the binary that is running (CDT-678 AC2). A version read that fails, answers no `version` field, or has no HTTP client on `PATH` is named in the detail as unreadable: the verdict stays the start-vs-mtime rule, the row never fails on a read it cannot make. |
+| `controlplane.chiefd.ride` | The runs the board served before the install replaced the chiefd binary. Each is read after the restart: journal state `running`/`claimed` with the run's shim socket present (`$MROOT/.claude/runs/shim/<run-id>/shim.sock`) → adopted; alive with no socket → `fallback: re-spawn (no shim)` (WARN — the run was spawned by a chiefd that had no shims, so the CDT-660 re-spawn carries it, SPEC-044 CDT-829 AC3); a terminal state → it rode out. A run still riding on nothing when `CP_RIDE_WAIT` (default 90 s) expires is a FAIL. With no restart, or with nothing riding, the row is a PASS that says so; `--status` SKIPs it. |
+| `controlplane.chiefd.rollback` | Present only when an install restarted chiefd and the table has a FAIL row: restore the binary saved before the replace, restart the unit, and re-run the ride wait. Restored and riding → PASS; a failed publish, a failed restart, or a run left unadopted → FAIL with the path of the saved binary (SPEC-044 CDT-829 AC4). |
 | `controlplane.node-agent` | The **installed** `%h/.local/bin/node-agent` answers `status-node` with exit 0 — a binary row: the agent ships no unit, so nothing supervises it (M5/M6). The `control-plane/dist/` build output is not an install: with only that copy present the row is a WARN that names the install path. |
 | `controlplane.chiefd.api` | HTTP GET on `http://127.0.0.1:8090/v1/runs`. Loopback only, always. The same API answers `GET /v1/version` with the `version` and `commit` stamped into the running binary (`dev` and an empty commit when the build carried no stamp) — the one source the currency row and the web UI both read (CDT-678 AC1/AC3). |
 | `controlplane.probe` | The journal state of run `devteam-setup-probe`. With no journal file the row is a WARN `no journal` and the read is skipped — `journalctl` creates a database it is only asked to read, and `--status` writes nothing (M1). |
@@ -107,6 +109,34 @@ from spec § Q1a/Q1b/Q1c:
 5. The probe command's own exit code is not journaled (spec § Q1c, a
    control-plane defect owned by a follow-up ticket). Do not compensate by
    parsing probe output.
+
+## The upgrade ride (SPEC-044 CDT-829 AC3/AC4)
+
+An upgrade does not wait for an idle moment. A run survives the chiefd restart
+because it rides on its own `chief-shim`: a per-run process supervisor (the
+containerd-shim shape — this "shim" is a process supervisor, not the glossary's
+Deprecation-stub alias) that chiefd launches in its own transient systemd scope,
+so the runner and its stdio sit outside the unit's `KillMode=control-group`
+cgroup. The restarted chiefd reconnects to each live shim socket and reattaches
+as the run's client: no new attempt, no new journal event kind.
+
+The installer's half of that contract:
+
+1. Before the replace, snapshot the runs the board serves
+   (`GET /v1/runs`) and copy the installed `chiefd` binary to a temp file.
+2. Install. `cp_install` reports the unit it restarted through
+   `$CP_RESTARTED_UNIT`; an install that wrote nothing restarted nothing.
+3. `controlplane.chiefd.ride` waits, bounded by `CP_RIDE_WAIT` (default 90 s,
+   polled every `CP_RIDE_POLL`), for each snapshotted run to be riding again.
+4. With any FAIL row in the table, `controlplane.chiefd.rollback` restores the
+   saved binary, restarts the unit through the same path, and re-runs the wait,
+   so the runs ride the rollback too.
+
+A run spawned by a chiefd that had no shims has no socket to adopt: the row
+reports `fallback: re-spawn (no shim)` as a WARN — the first rollout of the
+shimmed chiefd cannot adopt what predates it, and the CDT-660 takeover carries
+that run (AC3/AC5). `$DEVTEAM_CHIEF_SHIM=off` opts the runner route out and
+restores the pre-change child spawn.
 
 ## Idempotency (SPEC-043 M12, AC2)
 

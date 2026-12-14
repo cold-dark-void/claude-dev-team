@@ -1,0 +1,637 @@
+package shim
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// shimBinPath is the chief-shim binary, built once per suite run: the launcher
+// execs a real binary, so the launch path is proven against the artifact
+// (control-plane/chief/title_e2e_test.go's shape — the build lives in TestMain).
+var shimBinPath string
+
+func TestMain(m *testing.M) {
+	os.Exit(setupShimSuite(m))
+}
+
+func setupShimSuite(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "cdt829-shim-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "shim suite: temp dir:", err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	pkg, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "shim suite: work dir:", err)
+		return 1
+	}
+	shimBinPath = filepath.Join(dir, "chief-shim")
+	cmd := exec.Command(goTool(), "build", "-o", shimBinPath,
+		filepath.Join("..", "cmd", "chief-shim"))
+	cmd.Dir = pkg
+	cmd.Env = os.Environ()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "shim suite: build ./cmd/chief-shim: %v\n%s\n", err, out)
+		return 1
+	}
+	return m.Run()
+}
+
+func goTool() string {
+	if root := os.Getenv("GOROOT"); root != "" {
+		if p := filepath.Join(root, "bin", "go"); isExec(p) {
+			return p
+		}
+	}
+	if p, err := exec.LookPath("go"); err == nil {
+		return p
+	}
+	fmt.Fprintln(os.Stderr, "shim suite: no go tool")
+	os.Exit(1)
+	return ""
+}
+
+func isExec(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
+}
+
+// waitForFile blocks until a runner-written marker appears, so a test reads the
+// gap buffer of a run that really wrote while no client was attached.
+func waitForFile(t *testing.T, path string, bound time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(bound)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("no %s within %s", path, bound)
+}
+
+// startShim runs Serve in the background against a temp socket and returns the
+// socket path plus a stopper.
+func startShim(t *testing.T, spec Spec) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "shim.sock")
+	ready := make(chan error, 1)
+	go func() { ready <- Serve(t.Context(), Config{Spec: spec, SocketPath: path}) }()
+	t.Cleanup(func() {
+		_ = os.RemoveAll(filepath.Dir(path))
+		if err := <-ready; err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Logf("shim serve: %v", err)
+		}
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if c, err := net.Dial("unix", path); err == nil {
+			_ = c.Close()
+			return path
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no shim socket at %s", path)
+	return ""
+}
+
+func dialPath(t *testing.T, path string) *Client {
+	t.Helper()
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatalf("dial %s: %v", path, err)
+	}
+	_ = conn.Close()
+	return &Client{path: path}
+}
+
+func readAllWithin(t *testing.T, r io.Reader, want string, bound time.Duration) string {
+	t.Helper()
+	type res struct {
+		s   string
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		buf := make([]byte, 0, 4096)
+		one := make([]byte, 1)
+		deadline := time.NewTimer(bound)
+		defer deadline.Stop()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				n, err := r.Read(one)
+				if n > 0 {
+					buf = append(buf, one[0])
+					if strings.Contains(string(buf), want) {
+						ch <- res{s: string(buf)}
+						return
+					}
+				}
+				if err != nil {
+					ch <- res{s: string(buf), err: err}
+					return
+				}
+			}
+		}()
+		select {
+		case <-done:
+		case <-deadline.C:
+			ch <- res{s: string(buf), err: fmt.Errorf("timeout reading %q", want)}
+		}
+	}()
+	got := <-ch
+	if !strings.Contains(got.s, want) {
+		t.Fatalf("stream carried %q, want %q (err %v)", got.s, want, got.err)
+	}
+	return got.s
+}
+
+// CDT-829 AC1/AC7: the shim owns the runner and answers its pinned protocol on
+// a private socket. The status frame carries the version, the runner pid, and
+// the liveness; the socket and its directory keep their private modes.
+func TestServeOwnsTheRunnerAndAnswersStatus(t *testing.T) {
+	path := startShim(t, Spec{RunID: "run-status",
+		Command: "/bin/sh", Args: []string{"-c", "echo hello-from-the-runner; sleep 30"}})
+	c := dialPath(t, path)
+	rep, err := c.Status()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if rep.Version != ProtocolVersion || rep.RunID != "run-status" {
+		t.Fatalf("status frame = %+v, want version %d run run-status", rep, ProtocolVersion)
+	}
+	if !rep.Running || rep.PID <= 0 {
+		t.Fatalf("status frame = %+v, want a live runner pid", rep)
+	}
+	if _, err := os.Stat(fmt.Sprintf("/proc/%d", rep.PID)); err != nil {
+		t.Fatalf("the runner pid %d is not a process: %v", rep.PID, err)
+	}
+	if info, err := os.Stat(path); err != nil {
+		t.Fatalf("socket stat: %v", err)
+	} else if info.Mode().Perm() != 0o600 {
+		t.Errorf("socket mode = %o, want 0600 (AC7: the socket stays private)", info.Mode().Perm())
+	}
+
+}
+
+// CDT-829 AC1: the shim keeps reading the runner's stdout for the whole chiefd
+// gap — nothing is attached here — and AC2: on reattach the buffer replays in
+// order before live output.
+func TestGapBufferReplaysBeforeLiveOutput(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "two")
+	path := startShim(t, Spec{RunID: "run-gap",
+		Command: "/bin/sh",
+		Args: []string{"-c", `echo line-one; echo line-two; touch ` + marker +
+			`; sleep 1; echo line-three; sleep 30`}})
+	c := dialPath(t, path)
+	// The runner wrote its first two lines while no client was attached: that is
+	// the chiefd gap this AC is about.
+	waitForFile(t, marker, 5*time.Second)
+	s, err := c.Attach(streamStdout)
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	defer s.Close()
+	if s.Replayed == 0 {
+		t.Fatalf("attach handed over %d buffered bytes, want the gap buffer", s.Replayed)
+	}
+	got := readAllWithin(t, s.Conn, "line-three", 5*time.Second)
+	for _, want := range []string{"line-one", "line-two", "line-three"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the replayed stream lost %q: %q", want, got)
+		}
+	}
+	if i, j := strings.Index(got, "line-one"), strings.Index(got, "line-two"); i > j {
+		t.Errorf("the replay is out of order: %q", got)
+	}
+}
+
+// CDT-829 AC2: the in-flight request id rides the restart through the shim —
+// the write verb carries it, the status frame reports the newest one, and the
+// bytes still land on the runner's stdin as data.
+func TestWriteCarriesTheInflightRequestID(t *testing.T) {
+	frame := `{"jsonrpc":"2.0","id":7,"method":"session/prompt"}`
+	path := startShim(t, Spec{RunID: "run-id",
+		Command: "/bin/sh", Args: []string{"-c", "read -r line; printf '%s' \"$line\"; sleep 30"}})
+	c := dialPath(t, path)
+	s, err := c.Attach(streamStdout)
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	defer s.Close()
+	if _, err := c.Write(frame+"\n", 7); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	readAllWithin(t, s.Conn, "session/prompt", 5*time.Second)
+	rep, err := c.Status()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if rep.RequestID != 7 {
+		t.Errorf("status request id = %d, want 7 (AC2: the in-flight id rides the restart)",
+			rep.RequestID)
+	}
+}
+
+// CDT-829 AC7: a socket version this build does not speak is refused in full.
+func TestUnknownProtocolVersionIsRefused(t *testing.T) {
+	path := startShim(t, Spec{RunID: "run-ver",
+		Command: "/bin/sh", Args: []string{"-c", "sleep 30"}})
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	if err := json.NewEncoder(conn).Encode(Request{Version: ProtocolVersion + 1, Op: OpStatus}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	var rep Reply
+	if err := json.NewDecoder(conn).Decode(&rep); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if rep.OK || rep.Reason != ReasonVersion {
+		t.Fatalf("version reply = %+v, want a %q refusal", rep, ReasonVersion)
+	}
+}
+
+// CDT-829 AC7: the gap buffer is bounded, so a run whose chiefd gap outlasts
+// the buffer never blocks on a full pipe. The newest bytes survive.
+func TestGapBufferIsBounded(t *testing.T) {
+	path := startShim(t, Spec{RunID: "run-bound",
+		Command: "/bin/sh",
+		Args: []string{"-c", fmt.Sprintf(
+			`dd if=/dev/zero bs=1024 count=%d 2>/dev/null | tr '\0' 'x'; echo TAIL; sleep 30`,
+			gapCap/1024+256)}})
+	c := dialPath(t, path)
+	deadline := time.Now().Add(20 * time.Second)
+	var s *Stream
+	for time.Now().Before(deadline) {
+		var err error
+		s, err = c.Attach(streamStdout)
+		if err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if s == nil {
+		t.Fatalf("attach never succeeded")
+	}
+	defer s.Close()
+	if s.Replayed > gapCap {
+		t.Errorf("replayed %d bytes, want at most the %d-byte bound", s.Replayed, gapCap)
+	}
+	// The newest bytes survive: the tail the runner wrote last is what the
+	// reattached client reads, not the bytes the bound dropped.
+	buf := make([]byte, 8192)
+	tail := ""
+	readDeadline := time.Now().Add(20 * time.Second)
+	for !strings.Contains(tail, "TAIL") && time.Now().Before(readDeadline) {
+		n, err := s.Conn.Read(buf)
+		tail += string(buf[:n])
+		if len(tail) > 1<<16 {
+			tail = tail[len(tail)-1024:]
+		}
+		if err != nil {
+			break
+		}
+	}
+	if !strings.Contains(tail, "TAIL") {
+		t.Errorf("the tail did not survive the bound: read %q", tail)
+	}
+}
+
+// CDT-829 AC5: a stop goes through the shim, the runner dies with it, and the
+// socket file is removed so a scan meets no stale shim twice.
+func TestStopEndsTheRunnerAndRemovesTheSocket(t *testing.T) {
+	path := startShim(t, Spec{RunID: "run-stop",
+		Command: "/bin/sh", Args: []string{"-c", "sleep 30"}})
+	c := dialPath(t, path)
+	rep, err := c.Status()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	pid := rep.PID
+	if _, err := c.Stop(2 * time.Second); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); os.IsNotExist(err) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); err == nil {
+		t.Fatalf("runner pid %d survived the stop through the shim", pid)
+	}
+	// The socket is removed on the shim's way out, after the bounded exit tail.
+	deadline = time.Now().Add(exitTail + 3*time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("the socket file survived the shim's exit: %s", path)
+}
+
+// CDT-829 AC5: the runner's own exit is the exit event the watcher streams, so
+// a supervising chiefd closes the turn on the same reading it had before the
+// shim.
+func TestExitEventReachesTheWatcher(t *testing.T) {
+	path := startShim(t, Spec{RunID: "run-exit",
+		Command: "/bin/sh", Args: []string{"-c", "sleep 0.3; exit 3"}})
+	c := dialPath(t, path)
+	ev, err := c.WatchExit()
+	if err != nil {
+		t.Fatalf("watch exit: %v", err)
+	}
+	if ev.Code != 3 {
+		t.Errorf("exit code = %d, want 3", ev.Code)
+	}
+}
+
+// CDT-829 AC5: a live run's numbered signal reaches the runner through the
+// shim, never a direct signal past it.
+func TestSignalReachesTheRunner(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "term")
+	path := startShim(t, Spec{RunID: "run-sig", Command: "/bin/sh",
+		Args: []string{"-c", `trap 'touch ` + marker + `; exit 0' TERM; sleep 30 & wait`}})
+	c := dialPath(t, path)
+	if _, err := c.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("signal: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(marker); err == nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("the runner never saw SIGTERM (no %s)", marker)
+}
+
+// fakeSystemdRun writes a stand-in for systemd-run: it records the argv it was
+// given and execs the command after the `--` separator, so a test drives the
+// whole launch path without a systemd manager.
+func fakeSystemdRun(t *testing.T) (script, argvFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	argvFile = filepath.Join(dir, "argv.txt")
+	script = filepath.Join(dir, "systemd-run")
+	body := `#!/bin/sh
+printf '%s\n' "$@" > "` + argvFile + `"
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--" ]; then shift; break; fi
+  shift
+done
+exec "$@"
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write the fake systemd-run: %v", err)
+	}
+	return script, argvFile
+}
+
+// CDT-829 AC1: chiefd launches the shim through `systemd-run --user --scope`
+// with a unit named for the run, and the runner it owns answers on the
+// versioned socket.
+func TestLaunchSpawnsTheRunnerInItsTransientScope(t *testing.T) {
+	sr, argvFile := fakeSystemdRun(t)
+	t.Setenv("DEVTEAM_MROOT", t.TempDir())
+	l := &Launcher{Bin: shimBinPath, SystemdRun: sr, Warn: io.Discard}
+	c, err := l.Launch(Spec{RunID: "CDT-829.launch", Command: "/bin/sh",
+		Args: []string{"-c", "echo scoped; sleep 30"}})
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	defer func() { _, _ = c.Stop(time.Second) }()
+	raw, err := os.ReadFile(argvFile)
+	if err != nil {
+		t.Fatalf("read the recorded argv: %v", err)
+	}
+	argv := string(raw)
+	for _, want := range []string{"--user\n", "--scope\n", "--unit=dev-team-shim-CDT-829.launch-"} {
+		if !strings.Contains(argv, want) {
+			t.Errorf("the launch argv lacks %q:\n%s", want, argv)
+		}
+	}
+	if !strings.Contains(argv, shimBinPath+"\n") || !strings.Contains(argv, "serve\n") {
+		t.Errorf("the launch argv does not exec chief-shim serve:\n%s", argv)
+	}
+	rep, err := c.Status()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if rep.Version != ProtocolVersion || !rep.Running {
+		t.Fatalf("status = %+v, want a live shim on protocol %d", rep, ProtocolVersion)
+	}
+	s, err := c.Attach(streamStdout)
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	defer s.Close()
+	readAllWithin(t, s.Conn, "scoped", 5*time.Second)
+}
+
+// CDT-829 AC1: the spawn spec travels on the shim's stdin pipe, never argv and
+// never a file, because it carries the run's environment.
+func TestLaunchCarriesTheEnvironmentOnThePipe(t *testing.T) {
+	sr, _ := fakeSystemdRun(t)
+	t.Setenv("DEVTEAM_MROOT", t.TempDir())
+	l := &Launcher{Bin: shimBinPath, SystemdRun: sr, Warn: io.Discard}
+	out := filepath.Join(t.TempDir(), "env.txt")
+	c, err := l.Launch(Spec{RunID: "CDT-829.env", Command: "/bin/sh",
+		Args: []string{"-c", `printf '%s' "$CDT829_SECRET" > "` + out + `" && sleep 30`},
+		Env:  []string{"PATH=/usr/bin:/bin", "CDT829_SECRET=from-the-pipe"}})
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	defer func() { _, _ = c.Stop(time.Second) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(out); err == nil && len(raw) > 0 {
+			if string(raw) != "from-the-pipe" {
+				t.Fatalf("the runner read %q", raw)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("the runner never read its environment from the pipe")
+}
+
+// CDT-829 AC1: a host without `systemd-run --user --scope` is a named refusal
+// the caller degrades on, and the warning lands once.
+// CDT-829 AC1 on a real host: the runner leaves the launcher's cgroup, so the
+// chiefd unit's KillMode=control-group reaches neither the shim nor the runner.
+// The scope is a real transient systemd scope; a host with no user manager
+// skips, and the AC1 child-spawn fallback has its own case.
+func TestLaunchPutsTheRunnerOutsideTheLaunchersCgroup(t *testing.T) {
+	l := &Launcher{Bin: shimBinPath, Warn: io.Discard}
+	if ok, why := l.Available(); !ok {
+		t.Skipf("no transient systemd scope on this host (AC1 names the fallback): %s", why)
+	}
+	t.Setenv("DEVTEAM_MROOT", shortMROOT(t))
+	c, err := l.Launch(Spec{RunID: "CDT-829.cgroup", Command: "/bin/sh",
+		Args: []string{"-c", "echo scoped; sleep 30"}})
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	defer func() { _, _ = c.Stop(2 * time.Second) }()
+	rep, err := c.Status()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	self, err := cgroupOf(os.Getpid())
+	if err != nil {
+		t.Skipf("no readable cgroup on this host: %v", err)
+	}
+	runner, err := cgroupOf(rep.PID)
+	if err != nil {
+		t.Fatalf("runner cgroup: %v", err)
+	}
+	if runner == self {
+		t.Fatalf("runner pid %d rides the launcher cgroup %s: a unit restart kills the "+
+			"run (AC1)", rep.PID, runner)
+	}
+	if !strings.Contains(runner, l.scopeName("CDT-829.cgroup")) {
+		t.Errorf("runner cgroup = %s, want the run's own scope %s",
+			runner, l.scopeName("CDT-829.cgroup"))
+	}
+}
+
+// shortMROOT is a record root whose shim socket path fits the unix socket
+// limit: the temp root's top directory, which is where a real node's shallow
+// $MROOT lives.
+func shortMROOT(t *testing.T) string {
+	t.Helper()
+	root := os.TempDir()
+	if i := strings.Index(root[1:], "/"); i >= 0 {
+		root = root[:1+i]
+	}
+	dir, err := os.MkdirTemp(root, "dt")
+	if err != nil {
+		t.Fatalf("temp root %s: %v", root, err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// cgroupOf is the cgroup path a process rides, read from /proc.
+func cgroupOf(pid int) (string, error) {
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	if err != nil {
+		return "", err
+	}
+	line := strings.TrimSpace(string(raw))
+	if i := strings.LastIndex(line, "\n"); i >= 0 {
+		line = strings.TrimSpace(line[i+1:])
+	}
+	// The v2 line is "0::<path>"; a v1 line carries a controller between the
+	// colons. The path is what the assertion compares.
+	if parts := strings.SplitN(line, ":", 3); len(parts) == 3 {
+		line = strings.TrimSpace(parts[2])
+	}
+	if line == "" {
+		return "", fmt.Errorf("no cgroup line for pid %d", pid)
+	}
+	return line, nil
+}
+
+// CDT-829 AC1: a record root so deep that the socket path passes the unix
+// socket limit is the same refusal as a host with no scope — the caller runs
+// the child-spawn shape. The refusal names the path it measured.
+func TestLaunchRefusesAnUnbindableSocketPath(t *testing.T) {
+	deep := strings.Repeat("d", 40) + "/" + strings.Repeat("e", 40)
+	t.Setenv("DEVTEAM_MROOT", "/tmp/"+deep)
+	l := &Launcher{Bin: shimBinPath, SystemdRun: "/bin/true", Warn: io.Discard}
+	_, err := l.Launch(Spec{RunID: "CDT-829.deep", Command: "/bin/true"})
+	if !errors.Is(err, ErrNoScope) {
+		t.Fatalf("launch of an unbindable path = %v, want ErrNoScope", err)
+	}
+	if !strings.Contains(err.Error(), "unix socket limit") {
+		t.Errorf("the refusal names no limit: %v", err)
+	}
+	if fits, _ := SocketPathFits("CDT-829.deep"); fits {
+		t.Errorf("SocketPathFits answered a %d-byte root as bindable", len(deep))
+	}
+}
+
+func TestLaunchRefusesAHostWithNoScope(t *testing.T) {
+	t.Setenv("DEVTEAM_MROOT", t.TempDir())
+	warn := &strings.Builder{}
+	l := &Launcher{Bin: shimBinPath, Warn: warn,
+		LookPath: func(string) (string, error) { return "", exec.ErrNotFound }}
+	ok, why := l.Available()
+	if ok {
+		t.Fatalf("Available() = true with no systemd-run on PATH")
+	}
+	if !strings.Contains(why, "systemd-run") {
+		t.Errorf("the refusal names %q, want it to name systemd-run", why)
+	}
+	_, err := l.Launch(Spec{RunID: "CDT-829.noscope", Command: "/bin/true"})
+	if !errors.Is(err, ErrNoScope) {
+		t.Fatalf("Launch error = %v, want ErrNoScope", err)
+	}
+	l.WarnNoScope(why)
+	l.WarnNoScope(why)
+	if n := strings.Count(warn.String(), "chief-shim is unavailable"); n != 1 {
+		t.Errorf("the AC1 warning landed %d times, want once", n)
+	}
+	if !strings.Contains(warn.String(), "SPEC-044 CDT-829 AC1") {
+		t.Errorf("the warning does not cite the AC: %s", warn.String())
+	}
+}
+
+// CDT-829 AC7: a launch that never answers undoes itself — no socket file and
+// no run directory are left behind for a later scan to meet twice.
+func TestLaunchFailureLeavesNoStaleShim(t *testing.T) {
+	sr, _ := fakeSystemdRun(t)
+	root := t.TempDir()
+	t.Setenv("DEVTEAM_MROOT", root)
+	l := &Launcher{Bin: shimBinPath, SystemdRun: sr, Warn: io.Discard,
+		Dial: func(string, time.Duration) (*Client, error) {
+			return nil, errors.New("the shim never answered")
+		}}
+	if _, err := l.Launch(Spec{RunID: "CDT-829.dead", Command: "/bin/true"}); err == nil {
+		t.Fatalf("Launch answered no error")
+	}
+	if _, err := os.Stat(filepath.Join(root, ".claude", "runs", "shim", "CDT-829.dead")); !os.IsNotExist(err) {
+		t.Errorf("the failed launch left its run directory behind: %v", err)
+	}
+}
+
+// CDT-829 AC7: the run store's per-run directory keeps its private mode.
+func TestRunDirIsPrivate(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DEVTEAM_MROOT", root)
+	dir, err := MakeRunDir("CDT-829.mode")
+	if err != nil {
+		t.Fatalf("MakeRunDir: %v", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Errorf("run dir mode = %o, want 0700", info.Mode().Perm())
+	}
+	RemoveRunDir("CDT-829.mode")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("RemoveRunDir left %s", dir)
+	}
+}

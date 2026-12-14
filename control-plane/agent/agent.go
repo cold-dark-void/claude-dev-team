@@ -190,7 +190,11 @@ func New() (*Agent, error) {
 	var r Runner
 	switch cfg.Runner {
 	case RunnerNative:
-		r = Native{}
+		// The native runner rides the per-run shim wherever the host can scope a
+		// process, so a chiefd restart leaves the run's host process alive
+		// (SPEC-044 CDT-829 AC1); $DEVTEAM_CHIEF_SHIM=off and a host with no
+		// scope answer the plain child spawn.
+		r = NewShimRunner(Native{})
 	case RunnerContainer:
 		r = Container{}
 	default:
@@ -528,8 +532,9 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 		return err
 	}
 
-	if orphanPID > 0 || orphanContainer != "" {
-		if err := a.killOrphan(ctx, m, token, req.RunID, orphanPID, orphanContainer); err != nil {
+	if orphanPID > 0 || orphanContainer != "" || pidRec.ShimSocket != "" {
+		if err := a.killOrphan(ctx, m, token, req.RunID, orphanPID, orphanContainer,
+			pidRec.ShimSocket); err != nil {
 			return err
 		}
 	}
@@ -654,15 +659,28 @@ func resumesHalt(st *journal.State, operator bool) bool {
 // intent-then-outcome under the fresh token, before the takeover re-spawns
 // (the adoption policy). It runs after the claim, so the trail carries the
 // new owner's token. A native orphan is named by pid; a container orphan by
-// its container name.
+// its container name; a shim orphan by the socket its shim serves — that one
+// is stopped through the shim, so the runner, its transient scope, and the
+// socket file all end together (SPEC-044 CDT-829 AC5).
 func (a *Agent) killOrphan(ctx context.Context, m *run.Machine, token int64,
-	runID string, pid int, container string) error {
+	runID string, pid int, container, socket string) error {
 	var (
-		p       Process
-		target  any
-		stopErr error
+		stop   func() error
+		target any
 	)
-	if container != "" {
+	switch {
+	case socket != "":
+		live, err := shimRunnerLive(socket)
+		if err != nil {
+			return err
+		}
+		if !live {
+			// The shim's runner died with it: nothing to stop.
+			return nil
+		}
+		target = map[string]any{"shim": socket}
+		stop = func() error { return stopViaShim(socket, DefaultGrace) }
+	case container != "":
 		cs, ok := a.Runner.(containerStopper)
 		if !ok {
 			return fmt.Errorf("%w: run %s recorded container %q but this node does not select the container runner",
@@ -677,9 +695,9 @@ func (a *Agent) killOrphan(ctx context.Context, m *run.Machine, token int64,
 			// The orphan died between the probe and the kill: nothing to stop.
 			return nil
 		}
-	} else {
-		var err error
-		p, err = FindProcess(pid)
+		stop = func() error { return cs.StopContainer(container, DefaultGrace) }
+	default:
+		p, err := FindProcess(pid)
 		switch {
 		case err == nil:
 		case errors.Is(err, ErrNotRunning):
@@ -689,6 +707,7 @@ func (a *Agent) killOrphan(ctx context.Context, m *run.Machine, token int64,
 			return err
 		}
 		target = map[string]any{"pid": pid}
+		stop = func() error { return p.Stop(DefaultGrace) }
 	}
 	st, err := m.State(ctx)
 	if err != nil {
@@ -699,16 +718,14 @@ func (a *Agent) killOrphan(ctx context.Context, m *run.Machine, token int64,
 	if err != nil {
 		return err
 	}
-	if container != "" {
-		cs := a.Runner.(containerStopper)
-		stopErr = cs.StopContainer(container, DefaultGrace)
-	} else {
-		stopErr = p.Stop(DefaultGrace)
-	}
+	stopErr := stop()
 	outcome := map[string]any{"stopped": stopErr == nil}
-	if container != "" {
+	switch {
+	case socket != "":
+		outcome["shim"] = socket
+	case container != "":
 		outcome["container"] = container
-	} else {
+	default:
 		outcome["pid"] = pid
 	}
 	if _, oerr := m.Outcome(ctx, a.owner(), token, seq, EffectKill, outcome); oerr != nil {
@@ -777,7 +794,7 @@ func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
 	// run's and no later start re-points it.
 	runner := a.runRunner(runID)
 	proc, err := runner.Start(Spec{Command: command, Args: args, Env: extraEnv,
-		Name: containerName(runID)})
+		Name: containerName(runID), RunID: runID})
 	if err != nil {
 		return nil, "", err
 	}
@@ -786,6 +803,12 @@ func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
 	rec.RunnerType = runner.Name()
 	if rec.RunnerType == RunnerContainer {
 		rec.Container = containerName(runID)
+	}
+	// A shim-owned run records the socket its shim serves, so a later stop,
+	// an orphan kill, and a restarted chiefd's scan all reach the runner
+	// through the shim (SPEC-044 CDT-829 AC5).
+	if socketed, ok := proc.(shimSocketed); ok {
+		rec.ShimSocket = socketed.ShimSocket()
 	}
 	if err := writePIDRecord(runID, rec); err != nil {
 		_ = proc.Stop(0)
@@ -1060,6 +1083,28 @@ func (a *Agent) capturedID(runID string) string {
 	return src.CapturedSessionID()
 }
 
+// capturedRequestID is the runner shape that records the request id of a frame
+// the supervision loop writes (SPEC-044 CDT-829 AC2).
+type capturedRequestID interface {
+	CaptureRequestID(int)
+}
+
+// noteFrameID hands the request id of one outbound frame to the run's capture
+// seam before the frame is written: the response that answers it — the
+// `session/prompt` answer that ends the turn — is then a frame this client
+// knows, across a chiefd restart included. The id is read from the frame this
+// process wrote; host output never reaches here. A frame with no id (a plain
+// text correction, a notification) names nothing.
+func (a *Agent) noteFrameID(runID, frame string) {
+	id := frameRequestID(frame)
+	if id <= 0 {
+		return
+	}
+	if w, ok := a.runRunner(runID).(capturedRequestID); ok {
+		w.CaptureRequestID(id)
+	}
+}
+
 // capturedOutputTS reports the last output time one run's runner capture holds,
 // "" when that runner carries no output capture — the container runner and a
 // capture-less start (SPEC-044 CDT-671 AC2).
@@ -1293,6 +1338,7 @@ func (a *Agent) deliverHandshake(ctx context.Context, m *run.Machine, token int6
 	frames := hs.frames(hs.dir)
 	var writeErr error
 	for _, f := range frames {
+		a.noteFrameID(runID, f)
 		if writeErr = proc.Steer(f); writeErr != nil {
 			break
 		}
@@ -2386,6 +2432,7 @@ func (a *Agent) deliverPremise(ctx context.Context, m *run.Machine, token int64,
 	// proc.Steer is the runner's frame writer: one JSON frame line on the
 	// child's stdin. The steer verb hands over an already-encoded frame, so
 	// the first turn and a correction ride the same pipe.
+	a.noteFrameID(runID, frame)
 	writeErr := proc.Steer(frame)
 	outcome := map[string]any{"delivered": writeErr == nil, "attempt": attempt}
 	if sessionID != "" {
@@ -2518,6 +2565,7 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 		}
 		// The supervising process holds the stdin pipe: it is the only
 		// writer of a control message to the runner process.
+		a.noteFrameID(runID, msg)
 		if err := proc.Steer(msg); err != nil {
 			return false, err
 		}
@@ -2627,7 +2675,14 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 	}
 	stopIntent := map[string]any{"grace_s": int64(grace / time.Second), "pid": rec.RunnerPID}
 	var stop func() error
-	if rec.Container != "" {
+	switch {
+	case rec.ShimSocket != "":
+		// SPEC-044 CDT-829 AC5: a shim-owned run stops through its shim, which
+		// ends the runner and its transient scope and removes the socket. A
+		// signal past the shim would orphan both.
+		stopIntent["shim"] = rec.ShimSocket
+		stop = func() error { return stopViaShim(rec.ShimSocket, grace) }
+	case rec.Container != "":
 		// A container run is stopped by name: the container outlives its
 		// client process, so the recorded pid reaches only the client.
 		cs, ok := a.Runner.(containerStopper)
@@ -2637,7 +2692,7 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		}
 		stopIntent["container"] = rec.Container
 		stop = func() error { return cs.StopContainer(rec.Container, grace) }
-	} else {
+	default:
 		p, err := FindProcess(rec.RunnerPID)
 		// The parked close survives the session's own exit: the pidfile the
 		// park kept names a dead pid then, and there is nothing to signal —
@@ -2931,6 +2986,13 @@ type pidRecord struct {
 	StartedTS     int64      `json:"started_unix"`
 	RunnerType    RunnerType `json:"runner_type,omitempty"`
 	Container     string     `json:"container,omitempty"`
+	// ShimSocket is the socket of the shim that owns this runner
+	// (SPEC-044 CDT-829 AC5): the stop verb and the orphan kill reach the
+	// runner through it, never as a signal past the shim, which would orphan
+	// the runner and its transient scope. Empty is a run the shim does not
+	// own — the native child spawn, the container runner, and every record
+	// written before CDT-829.
+	ShimSocket string `json:"shim_socket,omitempty"`
 }
 
 // live reports whether the recorded supervisor is alive. A dead supervisor's
@@ -3239,6 +3301,13 @@ func clamp(d, lo, hi time.Duration) time.Duration {
 func exitCode(err error) int {
 	if err == nil {
 		return 0
+	}
+	// The shim-backed runner reports the runner's code through its own exit
+	// error (SPEC-044 CDT-829): any carrier of the code answers, so the
+	// supervision loop reads one exit vocabulary for both runners.
+	var coder interface{ ExitCode() int }
+	if errors.As(err, &coder) {
+		return coder.ExitCode()
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {

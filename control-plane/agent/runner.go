@@ -32,6 +32,11 @@ type Spec struct {
 	// container after; the native runner ignores it. Empty means the
 	// container runner refuses the start.
 	Name string
+	// RunID is the run this process supervises. The shim-backed runner names
+	// its socket with it (SPEC-044 CDT-829 AC7: one socket per run, under the
+	// run store's per-run directory); the native and container runners
+	// ignore it.
+	RunID string
 }
 
 // Process is one runner process the agent supervises. The native runner
@@ -86,6 +91,26 @@ func (n Native) CapturedSessionID() string {
 		return ""
 	}
 	return src.SessionID()
+}
+
+// RequestIDSink is the capture contract for the frames this process writes
+// (SPEC-044 CDT-829 AC2): the request id of every frame that leaves for the
+// runner, so the capture matches the response that answers it. The hostadapter
+// capture is its only production implementation.
+type RequestIDSink interface {
+	NoteRequestID(int)
+}
+
+// CaptureRequestID hands the request id of one frame the supervision loop
+// writes to the capture this runner drains (SPEC-044 CDT-829 AC2). A sink that
+// reads no ids — io.Discard, a plain writer, a capture-less start — takes it
+// and remembers nothing.
+func (n Native) CaptureRequestID(id int) {
+	sink, ok := n.Stdout.(RequestIDSink)
+	if !ok {
+		return
+	}
+	sink.NoteRequestID(id)
 }
 
 // HandshakeError reports the session refusal the runner's stdout sink captured

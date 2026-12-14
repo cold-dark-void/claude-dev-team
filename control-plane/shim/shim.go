@@ -1,0 +1,565 @@
+package shim
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// gapCap bounds the buffer of runner output the shim holds while no client is
+// attached (SPEC-044 CDT-829 AC1): a run whose chiefd gap outlasts the buffer
+// drops the oldest bytes, so the runner never blocks on a full pipe and the
+// shim's memory stays bounded.
+const gapCap = 1 << 20
+
+// liveQueue is the depth of a subscriber's byte queue. A subscriber that falls
+// this far behind is dropped (its bytes are lost, the stream stays alive); the
+// queue is what keeps a slow reader from ever blocking the runner's pipe.
+const liveQueue = 256
+
+// exitTail is how long the socket stays open after the runner exits: the window
+// in which a supervising chiefd reads the exit event and the reply of the verb
+// that stopped the runner. It is bounded, so a shim never outlives its runner
+// by more than this.
+const exitTail = 2 * time.Second
+
+// Config is one shim's contract: the runner to own and the socket to serve.
+type Config struct {
+	// Spec is the runner spawn contract, read from the launch pipe.
+	Spec Spec
+	// SocketPath is the run's socket. Empty selects SocketPath(Spec.RunID).
+	SocketPath string
+	// Logf is the shim's log sink, nil meaning the discard sink. The shim runs
+	// detached in its own scope, so its writer is inherited from the launcher
+	// (journald for a chiefd launched under a unit).
+	Logf func(format string, args ...any)
+}
+
+// Serve owns one runner process and serves its socket until the runner exits
+// and every attached stream has drained (SPEC-044 CDT-829 AC1/AC2). It removes
+// the socket on the way out, so a scan never meets a stale socket (AC5).
+//
+// The runner is a child of this process and this process runs in its own
+// transient systemd scope (the launcher's doing), so the chiefd unit's
+// KillMode=control-group reaches neither of them.
+func Serve(ctx context.Context, cfg Config) error {
+	if cfg.Spec.RunID == "" || cfg.Spec.Command == "" {
+		return fmt.Errorf("%w: a shim needs a run id and a runner command", ErrInvalid)
+	}
+	path := cfg.SocketPath
+	if path == "" {
+		var err error
+		path, err = SocketPath(cfg.Spec.RunID)
+		if err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(dirOf(path), 0o700); err != nil {
+		return fmt.Errorf("shim: create %s: %w", dirOf(path), err)
+	}
+	s := &server{cfg: cfg, path: path, logf: cfg.Logf, exitWatch: map[chan ExitEvent]bool{},
+		streams: map[string]*stream{streamStdout: {}, streamStderr: {}}}
+	ln, err := listen(path)
+	if err != nil {
+		return err
+	}
+	s.ln = ln
+	go s.acceptLoop()
+
+	if err := s.spawn(); err != nil {
+		s.closeAll()
+		return err
+	}
+	s.log("shim %s: runner pid %d owns %s on %s (scope %s)", s.cfg.Spec.RunID,
+		s.pid(), s.cfg.Spec.Command, path, s.cfg.Spec.ScopeUnit)
+	go s.reap()
+
+	<-s.doneCh()
+	s.log("shim %s: runner pid %d exited (%v)", s.cfg.Spec.RunID, s.pid(), s.waitErr)
+	// The exit tail: the socket stays up for one bounded window after the runner
+	// is gone, so a supervising chiefd reads the exit event and the reply of the
+	// verb that stopped the runner before the socket closes.
+	<-time.After(exitTail)
+	s.closeAll()
+	return s.exitErr()
+}
+
+// stream names of the runner's output.
+const (
+	streamStdout = "stdout"
+	streamStderr = "stderr"
+)
+
+// ErrInvalid is the shape refusal of a shim contract.
+var ErrInvalid = errors.New("shim: invalid contract")
+
+// server is one running shim.
+type server struct {
+	cfg  Config
+	path string
+	logf func(string, ...any)
+
+	ln     net.Listener
+	mu     sync.Mutex
+	conns  []net.Conn
+	closed bool
+
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+
+	// exitErr is the runner's wait result, written by reap before s.done
+	// closes.
+	waitErr error
+	done    chan struct{}
+
+	// requestID is the newest in-flight ACP request id the client reported
+	// (AC2). The shim stores it and never parses the frame it rode.
+	requestID int
+
+	exitMu    sync.Mutex
+	exitWatch map[chan ExitEvent]bool
+	exitEvent *ExitEvent
+
+	// streams is fixed at construction: stdout and stderr.
+	streams map[string]*stream
+}
+
+// stream is one output stream's fan-out: the gap buffer that fills while no
+// client is attached, and the live queue of the one attached client (AC2's
+// replay-then-live contract).
+type stream struct {
+	mu      sync.Mutex
+	gap     []byte
+	ch      chan []byte
+	conn    net.Conn
+	dropped int
+}
+
+func (s *server) log(format string, args ...any) {
+	if s.logf != nil {
+		s.logf(format, args...)
+	}
+}
+
+func dirOf(path string) string { return filepath.Dir(path) }
+
+// spawn starts the runner as this shim's child. The environment is the spec's
+// verbatim: the launcher resolved it (the agent's own child-environment rule
+// runs there), so the shim assembles nothing.
+func (s *server) spawn() error {
+	cmd := exec.Command(s.cfg.Spec.Command, s.cfg.Spec.Args...)
+	cmd.Dir = s.cfg.Spec.Dir
+	if len(s.cfg.Spec.Env) > 0 {
+		cmd.Env = s.cfg.Spec.Env
+	}
+	cmd.Stdin = nil
+	cmd.Stdout = nil
+	cmd.Stderr = nil
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("shim: stdin pipe: %w", err)
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("shim: stdout pipe: %w", err)
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("shim: stderr pipe: %w", err)
+	}
+	cmd.Stdout, cmd.Stderr = outW, errW
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("shim: spawn %s: %w", s.cfg.Spec.Command, err)
+	}
+	// The shim holds no write end: the runner owns the stream, and the wait
+	// lands the moment the runner's own process exits.
+	_ = outW.Close()
+	_ = errW.Close()
+	s.cmd, s.stdin = cmd, stdin
+	s.done = make(chan struct{})
+	go pump(outR, s.publish(streamStdout))
+	go pump(errR, s.publish(streamStderr))
+	return nil
+}
+
+// reap waits for the runner and publishes its exit to the stream drains and
+// the exit watchers.
+func (s *server) reap() {
+	defer close(s.done)
+	err := s.cmd.Wait()
+	s.waitErr = err
+	code := 0
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitCode()
+		} else {
+			code = -1
+		}
+	}
+	s.publishExit(ExitEvent{Event: "exit", Code: code, Err: errText(err)})
+	// Every byte the pumps published is queued by now: the pumps see EOF the
+	// moment the runner's write ends close, which is the exit this wait
+	// returned from. Closing the streams after it loses no queued byte.
+	s.closeStreams()
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func (s *server) doneCh() <-chan struct{} { return s.done }
+
+func (s *server) exitErr() error { return s.waitErr }
+
+// publish returns the sink of one output stream.
+func (s *server) publish(name string) func([]byte) {
+	st := s.streams[name]
+	return func(b []byte) {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		if st.ch == nil {
+			// No client is attached: buffer it, oldest dropped past the cap
+			// (AC1's bound — the runner must never block on a full pipe).
+			st.gap = append(st.gap, b...)
+			if n := len(st.gap); n > gapCap {
+				st.gap = append(st.gap[:0], st.gap[n-gapCap:]...)
+			}
+			return
+		}
+		select {
+		case st.ch <- b:
+		default:
+			st.dropped++
+		}
+	}
+}
+
+// publishExit hands the exit event to every exit watcher.
+func (s *server) publishExit(ev ExitEvent) {
+	s.exitMu.Lock()
+	s.exitEvent = &ev
+	for ch := range s.exitWatch {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+	s.exitMu.Unlock()
+}
+
+// acceptLoop serves connections until the listener closes.
+func (s *server) acceptLoop() {
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			return
+		}
+		s.track(conn)
+		go s.handle(conn)
+	}
+}
+
+func (s *server) track(c net.Conn) {
+	s.mu.Lock()
+	if !s.closed {
+		s.conns = append(s.conns, c)
+	}
+	s.mu.Unlock()
+}
+
+func (s *server) untrack(c net.Conn) {
+	s.mu.Lock()
+	for i, v := range s.conns {
+		if v == c {
+			s.conns = append(s.conns[:i], s.conns[i+1:]...)
+			break
+		}
+	}
+	s.mu.Unlock()
+}
+
+// closeAll closes the listener and every connection, and removes the socket
+// file: a scan meets no stale shim twice (AC5).
+func (s *server) closeAll() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	conns := s.conns
+	s.conns = nil
+	s.mu.Unlock()
+	_ = s.ln.Close()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	_ = os.Remove(s.path)
+	_ = os.Remove(dirOf(s.path))
+}
+
+// handle serves one connection: one request frame, then the answer, then close.
+func (s *server) handle(conn net.Conn) {
+	defer func() {
+		s.untrack(conn)
+		_ = conn.Close()
+	}()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(bufio.NewReader(conn))
+	var req Request
+	if err := readFrame(dec, &req); err != nil {
+		_ = writeFrame(enc, Reply{Error: err.Error()})
+		return
+	}
+	if req.Version != ProtocolVersion {
+		// AC7: a version this shim does not speak is refused in full — never a
+		// half-spoken socket.
+		_ = writeFrame(enc, Reply{Error: fmt.Sprintf("%v: client %d, shim %d",
+			ErrVersion, req.Version, ProtocolVersion), Reason: ReasonVersion,
+			Version: ProtocolVersion})
+		return
+	}
+	switch req.Op {
+	case OpStatus:
+		_ = writeFrame(enc, s.status())
+	case OpWrite:
+		_ = writeFrame(enc, s.write(req.Data, req.RequestID))
+	case OpSteer:
+		_ = writeFrame(enc, s.write(req.Data+"\n", req.RequestID))
+	case OpStop:
+		_ = writeFrame(enc, s.stop(time.Duration(req.GraceMS)*time.Millisecond))
+	case OpSignal:
+		_ = writeFrame(enc, s.signal(syscall.Signal(req.Signal)))
+	case OpStdout, OpStderr:
+		s.stream(conn, enc, req.Op)
+	case OpExit:
+		s.watchExit(conn, enc)
+	default:
+		_ = writeFrame(enc, Reply{Error: fmt.Sprintf("shim: unknown op %q", req.Op)})
+	}
+}
+
+// status is the one-frame reading of the run.
+func (s *server) status() Reply {
+	r := Reply{OK: true, Version: ProtocolVersion, RunID: s.cfg.Spec.RunID}
+	s.exitMu.Lock()
+	r.RequestID = s.requestID
+	s.exitMu.Unlock()
+	if s.cmd != nil && s.cmd.Process != nil {
+		r.PID = s.cmd.Process.Pid
+	}
+	select {
+	case <-s.done:
+		r.Running = false
+		r.Code = exitCode(s.waitErr)
+	default:
+		r.Running = true
+	}
+	return r
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode()
+	}
+	return -1
+}
+
+func (s *server) running() bool {
+	select {
+	case <-s.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// write delivers bytes to the runner's stdin and records the frame's request
+// id (AC2: the in-flight id rides the restart through the shim, which stores
+// the newest one it was told about and never parses the frame).
+func (s *server) write(data string, requestID int) Reply {
+	if !s.running() {
+		return Reply{Error: "shim: the runner has exited"}
+	}
+	if _, err := io.WriteString(s.stdin, data); err != nil {
+		return Reply{Error: fmt.Sprintf("shim: write: %v", err)}
+	}
+	if requestID != 0 {
+		s.exitMu.Lock()
+		if requestID > s.requestID {
+			s.requestID = requestID
+		}
+		s.exitMu.Unlock()
+	}
+	return Reply{OK: true, Running: true, PID: s.pid()}
+}
+
+func (s *server) pid() int {
+	if s.cmd != nil && s.cmd.Process != nil {
+		return s.cmd.Process.Pid
+	}
+	return 0
+}
+
+// stop signals the runner and waits for the exit: SIGTERM, then SIGKILL after
+// the grace; a zero grace is SIGKILL now.
+func (s *server) stop(grace time.Duration) Reply {
+	if grace == 0 {
+		grace = -1
+	}
+	if !s.running() {
+		return Reply{OK: true, Running: false, Code: exitCode(s.waitErr)}
+	}
+	if grace >= 0 {
+		_ = s.signal(syscall.SIGTERM)
+		select {
+		case <-s.done:
+			return Reply{OK: true, Running: false, Code: exitCode(s.waitErr), PID: s.pid()}
+		case <-time.After(grace):
+		}
+	}
+	_ = s.signal(syscall.SIGKILL)
+	<-s.done
+	return Reply{OK: true, Running: false, Code: exitCode(s.waitErr), PID: s.pid()}
+}
+
+func (s *server) signal(sig syscall.Signal) Reply {
+	if s.cmd == nil || s.cmd.Process == nil {
+		return Reply{Error: "shim: no runner process"}
+	}
+	if err := s.cmd.Process.Signal(sig); err != nil {
+		if errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH) {
+			return Reply{OK: true, Running: false, Code: exitCode(s.waitErr)}
+		}
+		return Reply{Error: fmt.Sprintf("shim: signal %d: %v", int(sig), err)}
+	}
+	return Reply{OK: true, Running: s.running(), PID: s.pid()}
+}
+
+// stream answers the attach reply, replays the gap buffer, then streams live
+// bytes until the runner exits (AC2: every line the runner wrote while no
+// client was attached, in order, before live output).
+func (s *server) stream(conn net.Conn, enc *json.Encoder, name string) {
+	st := s.streams[name]
+	st.mu.Lock()
+	if st.ch != nil {
+		st.mu.Unlock()
+		_ = writeFrame(enc, Reply{Error: "shim: a client is already attached to this stream"})
+		return
+	}
+	replay := st.gap
+	st.gap = nil
+	ch := make(chan []byte, liveQueue)
+	st.ch = ch
+	st.conn = conn
+	st.mu.Unlock()
+
+	if err := writeFrame(enc, Reply{OK: true, Running: s.running(), PID: s.pid(),
+		Version: ProtocolVersion, RunID: s.cfg.Spec.RunID, Replayed: len(replay)}); err != nil {
+		st.detach(conn)
+		return
+	}
+	if len(replay) > 0 {
+		if _, err := conn.Write(replay); err != nil {
+			st.detach(conn)
+			return
+		}
+	}
+	for b := range ch {
+		if _, err := conn.Write(b); err != nil {
+			st.detach(conn)
+			return
+		}
+	}
+}
+
+// detach clears the live subscriber, so publishing resumes buffering into the
+// gap. The client's bytes are then buffered for the next attach (the shim keeps
+// reading the runner for the whole chiefd gap, AC1).
+func (st *stream) detach(conn net.Conn) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.conn == conn {
+		st.ch = nil
+		st.conn = nil
+	}
+}
+
+// closeStreams closes every live stream after its queue drains.
+func (s *server) closeStreams() {
+	for _, st := range s.streams {
+		st.mu.Lock()
+		if st.ch != nil {
+			close(st.ch)
+			st.ch = nil
+		}
+		st.mu.Unlock()
+	}
+}
+
+// watchExit streams the runner's one exit event, then closes.
+func (s *server) watchExit(conn net.Conn, enc *json.Encoder) {
+	ch := make(chan ExitEvent, 1)
+	s.exitMu.Lock()
+	if s.exitEvent != nil {
+		ev := *s.exitEvent
+		s.exitMu.Unlock()
+		_ = writeFrame(enc, Reply{OK: true, Running: false})
+		_ = writeFrame(enc, ev)
+		return
+	}
+	s.exitWatch[ch] = true
+	s.exitMu.Unlock()
+	defer func() {
+		s.exitMu.Lock()
+		delete(s.exitWatch, ch)
+		s.exitMu.Unlock()
+	}()
+	if err := writeFrame(enc, Reply{OK: true, Running: true, PID: s.pid()}); err != nil {
+		return
+	}
+	select {
+	case ev := <-ch:
+		_ = writeFrame(enc, ev)
+	case <-s.done:
+		s.exitMu.Lock()
+		ev := s.exitEvent
+		s.exitMu.Unlock()
+		if ev != nil {
+			_ = writeFrame(enc, *ev)
+		}
+	}
+}
+
+// pump copies one output pipe to the sink until every writer of it is gone.
+func pump(r *os.File, sink func([]byte)) {
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			sink(append([]byte(nil), buf[:n]...))
+		}
+		if err != nil {
+			_ = r.Close()
+			return
+		}
+	}
+}
