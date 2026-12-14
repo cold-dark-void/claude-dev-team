@@ -69,6 +69,9 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	s := &server{cfg: cfg, path: path, logf: cfg.Logf, exitWatch: map[chan ExitEvent]bool{},
 		streams: map[string]*stream{streamStdout: {}, streamStderr: {}}}
+	for name, st := range s.streams {
+		st.name, st.logf = name, s.log
+	}
 	ln, err := listen(path)
 	if err != nil {
 		return err
@@ -143,6 +146,30 @@ type stream struct {
 	ch      chan []byte
 	conn    net.Conn
 	dropped int
+	// gapWarned pins the gap-bound report to one line per stream.
+	gapWarned bool
+
+	// name and logf are the drop report's identity and sink: bytes dropped for a
+	// client that fell behind are named on the shim's log, never silent (AC1).
+	name string
+	logf func(string, ...any)
+}
+
+// trimGap enforces AC1's bound on the gap buffer: the newest gapCap bytes are
+// kept, the oldest are dropped, so the runner never blocks on a full pipe and
+// the shim's memory stays bounded. The caller holds st.mu.
+func (st *stream) trimGap() {
+	if n := len(st.gap); n > gapCap {
+		st.gap = append(st.gap[:0], st.gap[n-gapCap:]...)
+		// The bound is what carries AC1's promise, so a drop past it is named on
+		// the shim's log — once per stream, so a long gap stays readable.
+		if !st.gapWarned && st.logf != nil {
+			st.gapWarned = true
+			st.logf("shim: the %s stream is over its gap bound of %d bytes and drops "+
+				"the oldest bytes (the newest %d are kept, the runner never blocks)",
+				st.name, gapCap, gapCap)
+		}
+	}
 }
 
 func (s *server) log(format string, args ...any) {
@@ -235,15 +262,21 @@ func (s *server) publish(name string) func([]byte) {
 			// No client is attached: buffer it, oldest dropped past the cap
 			// (AC1's bound — the runner must never block on a full pipe).
 			st.gap = append(st.gap, b...)
-			if n := len(st.gap); n > gapCap {
-				st.gap = append(st.gap[:0], st.gap[n-gapCap:]...)
-			}
+			st.trimGap()
 			return
 		}
 		select {
 		case st.ch <- b:
 		default:
-			st.dropped++
+			// AC1's bound: a client that falls this far behind never blocks the
+			// runner's pipe, so its bytes are dropped and counted. The first
+			// drop of the stream names it on the shim's log — the log rides the
+			// journal of the scope, so an operator sees what the run lost.
+			if st.dropped == 0 && st.logf != nil {
+				st.logf("shim: the %s stream is dropping bytes to a client that fell "+
+					"behind (the live queue of %d chunks is full)", st.name, liveQueue)
+			}
+			st.dropped += len(b)
 		}
 	}
 }
@@ -472,20 +505,32 @@ func (s *server) stream(conn net.Conn, enc *json.Encoder, name string) {
 	st.conn = conn
 	st.mu.Unlock()
 
+	// The shim learns that its client left by reading the stream connection: a
+	// client sends nothing on a stream, so the EOF of this read is its
+	// departure. A shim that learns only from a failed write keeps the slot of a
+	// stream that carries no traffic at the detach moment, and the restarted
+	// chiefd never gets that stream (AC2). Closing the connection here also
+	// wakes the writer leg below.
+	go func() {
+		_, _ = io.Copy(io.Discard, conn)
+		st.detach(conn)
+		_ = conn.Close()
+	}()
+
 	if err := writeFrame(enc, Reply{OK: true, Running: s.running(), PID: s.pid(),
 		Version: ProtocolVersion, RunID: s.cfg.Spec.RunID, Replayed: len(replay)}); err != nil {
-		st.detach(conn)
+		st.detachIntoGap(conn, replay)
 		return
 	}
 	if len(replay) > 0 {
 		if _, err := conn.Write(replay); err != nil {
-			st.detach(conn)
+			st.detachIntoGap(conn, replay)
 			return
 		}
 	}
 	for b := range ch {
 		if _, err := conn.Write(b); err != nil {
-			st.detach(conn)
+			st.detachIntoGap(conn, b)
 			return
 		}
 	}
@@ -493,14 +538,55 @@ func (s *server) stream(conn net.Conn, enc *json.Encoder, name string) {
 
 // detach clears the live subscriber, so publishing resumes buffering into the
 // gap. The client's bytes are then buffered for the next attach (the shim keeps
-// reading the runner for the whole chiefd gap, AC1).
+// reading the runner for the whole chiefd gap, AC1). Closing the queue ends the
+// writer leg, so a detached stream leaves no goroutine behind: publishing goes
+// to the gap from the moment the slot is cleared, and the queue is only ever
+// sent to under st.mu.
 func (st *stream) detach(conn net.Conn) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.conn == conn {
-		st.ch = nil
-		st.conn = nil
+	if st.conn != conn {
+		return
 	}
+	st.conn = nil
+	if q := st.ch; q != nil {
+		st.ch = nil
+		close(q)
+	}
+}
+
+// detachIntoGap is the detach of a stream whose write to its client failed: the
+// bytes that never went out are not lost — they head the gap buffer the next
+// client replays, ahead of everything buffered after them and in order (AC2).
+func (st *stream) detachIntoGap(conn net.Conn, b []byte) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.conn == conn {
+		st.conn = nil
+		if q := st.ch; q != nil {
+			st.ch = nil
+			for {
+				select {
+				case v, ok := <-q:
+					if !ok {
+						st.gap = append(st.gap, b...)
+						st.trimGap()
+						return
+					}
+					st.gap = append(st.gap, v...)
+				default:
+					close(q)
+					st.gap = append(st.gap, b...)
+					st.trimGap()
+					return
+				}
+			}
+		}
+	}
+	// The gap was already re-armed by the read leg: prepend, so the bytes that
+	// failed to go out stay ahead of the bytes written after them.
+	st.gap = append(append(make([]byte, 0, len(b)+len(st.gap)), b...), st.gap...)
+	st.trimGap()
 }
 
 // closeStreams closes every live stream after its queue drains.

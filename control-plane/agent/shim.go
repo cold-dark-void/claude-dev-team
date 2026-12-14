@@ -408,6 +408,23 @@ func (p *shimProcess) Stop(grace time.Duration) error {
 // shimStopWait bounds the wait for the shim's own exit report after a stop.
 const shimStopWait = 30 * time.Second
 
+// shimDetacher is the seam the quiet shutdown uses: a supervised process that
+// can release this agent's hold and keep running.
+type shimDetacher interface{ Detach() }
+
+// Detach releases this agent's shim connection and both output streams and
+// leaves the runner running (SPEC-044 CDT-829 AC6). The shim sees its client
+// leave and re-arms the gap buffering of each stream, so the bytes the runner
+// writes in the chiefd gap are replayed to the client that reconnects (AC2).
+// It speaks no verb: the stop verb belongs to an operator's stop and to the
+// named halts, never to a restart.
+func (p *shimProcess) Detach() {
+	for _, s := range p.streams {
+		_ = s.Close()
+	}
+	p.closeOne.Do(func() { _ = p.conn.Close() })
+}
+
 // Signal sends one signal to the runner through its shim.
 func (p *shimProcess) Signal(sig syscall.Signal) error {
 	if _, err := p.conn.Signal(sig); err != nil {

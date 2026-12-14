@@ -77,7 +77,7 @@ func (c *Client) call(req Request) (Reply, error) {
 func exchange(conn net.Conn, req Request) (Reply, error) {
 	req.Version = ProtocolVersion
 	enc := json.NewEncoder(conn)
-	lr := newLineReader(conn)
+	lr := NewLineReader(conn)
 	if err := writeFrame(enc, req); err != nil {
 		return Reply{}, err
 	}

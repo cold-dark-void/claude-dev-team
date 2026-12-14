@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,11 +16,6 @@ import (
 // takes the CDT-660 fallback — never a half-spoken socket. The pin lives in
 // control-plane/shim; this is the name the takeover scan reads.
 const ShimProtocolVersion = shim.ProtocolVersion
-
-// shimStoreRelPath is the shim root under $MROOT: the run store's per-run
-// directories, the same git-ignored tree the journal, the pidfiles, and the
-// spool live in.
-const shimStoreRelPath = ".claude/runs/shim"
 
 // shimStopGrace is the chief's stop grace through the shim.
 const shimStopGrace = 10 * time.Second
@@ -64,7 +58,7 @@ func newShimSockets(mroot func() (string, error)) *shimSockets {
 		if err != nil {
 			return "", err
 		}
-		return filepath.Join(root, filepath.FromSlash(shimStoreRelPath)), nil
+		return shim.StoreDir(root), nil
 	}}
 }
 
@@ -75,7 +69,7 @@ func (s *shimSockets) socketPath(runID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, runID, "shim.sock"), nil
+	return shim.SocketInStore(root, runID), nil
 }
 
 // Probe reads one run's shim, answering false for a socket that is absent,

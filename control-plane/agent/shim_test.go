@@ -721,8 +721,9 @@ func serveShim(t *testing.T, args ...string) (*shim.Client, shim.Reply) {
 	}
 }
 
-// AC3: steering a run through the socket reaches the runner's stdin — the bytes
+// AC7: steering a run through the socket reaches the runner's stdin — the bytes
 // travel as data, never as a command line, and the runner answers on its stdout.
+// The steer verb is one of the two verbs the socket carries (AC7).
 func TestShimSteerReachesTheRunnersStdin(t *testing.T) {
 	c, _ := serveShim(t, "-c", "cat")
 	out := &lockedBuf{}

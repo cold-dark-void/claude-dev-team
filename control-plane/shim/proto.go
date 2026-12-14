@@ -112,6 +112,25 @@ type Spec struct {
 	ScopeUnit string `json:"scope_unit,omitempty"`
 }
 
+// storeRelPath is the shim root under a record root: the run store's per-run
+// directories, the same git-ignored tree the journal, the pidfiles, and the
+// spool live in (SPEC-044 CDT-829 AC7).
+const storeRelPath = ".claude/runs/shim"
+
+// StoreDir is the shim root under a record root the caller already resolved.
+// RunDir answers it from $MROOT; a process that scans every run's shim — the
+// restarted chiefd's sweep — reads the store through this, because the root it
+// scans is its own record root, not the $MROOT lookup.
+func StoreDir(root string) string {
+	return filepath.Join(root, filepath.FromSlash(storeRelPath))
+}
+
+// SocketInStore is one run's socket inside a shim root the caller resolved with
+// StoreDir — the sweep's reading of the path SocketPath binds.
+func SocketInStore(store, runID string) string {
+	return filepath.Join(store, runID, "shim.sock")
+}
+
 // RunDir is the run store's per-run directory for the shim socket, under the
 // git-ignored run-state tree (.claude/runs/, the same root the journal, the
 // pidfiles, and the spool live in).
@@ -120,17 +139,17 @@ func RunDir(runID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(mroot, ".claude", "runs", "shim", runID), nil
+	return filepath.Join(StoreDir(mroot), runID), nil
 }
 
 // SocketPath is the run's socket: one per run, under the per-run directory
 // (AC7: local-only, no network listener).
 func SocketPath(runID string) (string, error) {
-	dir, err := RunDir(runID)
+	mroot, err := journal.MROOT()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "shim.sock"), nil
+	return SocketInStore(StoreDir(mroot), runID), nil
 }
 
 // maxSocketPathLen is the sockaddr_un limit: a unix socket path at or past it
@@ -213,18 +232,21 @@ func readFrame(r *json.Decoder, v any) error {
 	return nil
 }
 
-// lineReader reads one newline-terminated frame at a time and never one byte
+// LineReader reads one newline-terminated frame at a time and never one byte
 // past it. A buffering decoder would swallow the raw stream bytes that follow
 // an attach reply, so the reply is read byte-wise and the stream keeps the
-// connection's full position (AC2's replay must not lose a byte).
-type lineReader struct {
+// connection's full position (AC2's replay must not lose a byte). It is the
+// package's one line reader: the launch pipe's spec, every socket frame, and
+// the shim's own stdin spec are read through it.
+type LineReader struct {
 	r io.Reader
 }
 
-func newLineReader(r io.Reader) *lineReader { return &lineReader{r: r} }
+// NewLineReader returns the frame reader over r.
+func NewLineReader(r io.Reader) *LineReader { return &LineReader{r: r} }
 
-// readLine returns the next frame's bytes, without the newline.
-func (l *lineReader) readLine() ([]byte, error) {
+// ReadLine returns the next frame's bytes, without the newline.
+func (l *LineReader) ReadLine() ([]byte, error) {
 	var out []byte
 	one := make([]byte, 1)
 	for {
@@ -249,8 +271,8 @@ func (l *lineReader) readLine() ([]byte, error) {
 }
 
 // decodeLine reads and decodes one frame.
-func (l *lineReader) decodeLine(v any) error {
-	raw, err := l.readLine()
+func (l *LineReader) decodeLine(v any) error {
+	raw, err := l.ReadLine()
 	if err != nil {
 		return fmt.Errorf("shim: frame: %w", err)
 	}

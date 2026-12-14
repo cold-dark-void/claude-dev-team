@@ -126,6 +126,7 @@ CP_PROBE_START_OUT=''
 # The SPEC-044 CDT-829 ride state: the runs riding before the upgrade restart,
 # the binary the AC4 rollback restores, and the per-run verdicts.
 CP_RIDE_IDS=''
+CP_RIDE_BASE=''
 CP_RIDE_SAVED=''
 CP_RIDE_VERDICT=''
 CP_RIDE_RESTARTED=0
@@ -1155,10 +1156,13 @@ cp_shim_socket() { # cp_shim_socket <run-id> — the run's shim socket path (AC7
 
 cp_ride_snapshot() {
   # CDT-829 AC3, the pre-replace half: record the runs chiefd serves as riding,
-  # and save the binary the AC4 rollback restores. An unreadable board reads as
-  # "nothing riding" — the row then says so, and no run is blamed for it.
-  local bin rc=0 body
+  # the seq each one's journal had reached (the AC3 discriminator reads the rows
+  # that land AFTER this moment), and save the binary the AC4 rollback restores.
+  # An unreadable board reads as "nothing riding" — the row then says so, and no
+  # run is blamed for it.
+  local bin rc=0 body rid rows seq
   CP_RIDE_IDS=''
+  CP_RIDE_BASE=''
   CP_RIDE_SAVED=''
   if ! command -v curl >/dev/null 2>&1; then
     return 0
@@ -1170,6 +1174,18 @@ cp_ride_snapshot() {
   CP_RIDE_IDS=$(printf '%s' "$body" \
     | grep -o -e '"run_id":"[^"]*"' \
     | sed -e 's/^"run_id":"//' -e 's/"$//' | sort -u | tr '\n' ' ')
+  for rid in $CP_RIDE_IDS; do
+    seq=0
+    if rows=$(cp_run_events "$rid"); then
+      seq=$(printf '%s\n' "$rows" | tail -n 1 \
+        | sed -n 's/^{"seq":\([0-9][0-9]*\).*/\1/p')
+      case "$seq" in
+        '' | *[!0-9]*) seq=0 ;;
+      esac
+    fi
+    CP_RIDE_BASE="$CP_RIDE_BASE$rid $seq
+"
+  done
   bin=$(cp_bin_path chiefd) || return 0
   if [ ! -f "$bin" ]; then
     return 0
@@ -1211,14 +1227,82 @@ cp_run_state_json() { # cp_run_state_json <run-id> — the journal state; rc 1 u
   return 0
 }
 
+cp_run_events() { # cp_run_events <run-id> — the run's journal rows as NDJSON; rc 1 unreadable
+  local bin db rc=0 val
+  bin=$(cp_dist_bin journalctl)
+  if [ ! -x "$bin" ]; then
+    return 1
+  fi
+  db=$(cp_probe_db)
+  if [ ! -f "$db" ]; then
+    return 1
+  fi
+  if val=$(cp_run "$bin" read --run-id "$1" --events --db "$db" 2>/dev/null); then rc=0; else rc=$?; fi
+  if [ "$rc" -ne 0 ] || [ -z "$val" ]; then
+    return 1
+  fi
+  printf '%s\n' "$val"
+  return 0
+}
+
+cp_ride_base() { # cp_ride_base <run-id> — the run's newest journal seq before the restart
+  local rid base
+  while IFS=' ' read -r rid base || [ -n "$rid" ]; do
+    [ "$rid" = "$1" ] || continue
+    case "$base" in
+      '' | *[!0-9]*) break ;;
+    esac
+    printf '%s\n' "$base"
+    return 0
+  done <<BASE
+$CP_RIDE_BASE
+BASE
+  printf '0\n'
+  return 0
+}
+
+cp_ride_road() {
+  # cp_ride_road <ndjson rows> <baseline seq> — the road the restarted chiefd
+  # took for one run, read from its rows after the baseline:
+  #   adopted   the adoption's stint label `adopted attempt N` (SPEC-044 CDT-829
+  #             AC2) — the same runner, the same attempt
+  #   fallback  a fresh `agent.start` effect — the CDT-660 re-spawn, attempt N+1
+  #   (empty)   the rows name no road yet
+  # The newest road row wins: a run whose rows carry both met two chiefd roads.
+  local row seq road=''
+  while IFS= read -r row || [ -n "$row" ]; do
+    [ -n "$row" ] || continue
+    seq=$(printf '%s' "$row" | sed -n 's/^{"seq":\([0-9][0-9]*\).*/\1/p')
+    [ -n "$seq" ] || continue
+    if [ "$seq" -le "$2" ]; then
+      continue
+    fi
+    case "$row" in
+      *'"kind":"stint_started"'*'"label":"adopted attempt '*) road='adopted' ;;
+      *'"effect":"agent.start"'*) road='fallback' ;;
+    esac
+  done <<ROWS
+$1
+ROWS
+  printf '%s\n' "$road"
+  return 0
+}
+
 cp_run_ride() {
   # cp_run_ride <run-id> — one verdict word for the AC3 wait:
-  #   adopted   rides again and the run's shim socket is there (the AC2 reattach)
-  #   fallback  rides again with no shim socket (AC3 first rollout)
-  #   done      the run reached a terminal state — it rode out
-  #   unreadable the state is not readable at all
-  #   pending   alive by its rows, not riding yet
-  local val status sock
+  #   adopted    the restarted chiefd reattached the run through its shim — the
+  #              journal's newest road row is the adoption's `adopted attempt N`
+  #              stint label, so the turn continued on its own attempt (AC2)
+  #   fallback   the journal's newest road row is a fresh `agent.start` effect —
+  #              the takeover re-spawned the run (AC3's first rollout)
+  #   done       the run reached a terminal state — it rode out
+  #   unreadable the state or the journal is not readable at all
+  #   pending    alive by its rows, no road named yet
+  # The journal is the discriminator AC3 names. A shim socket is NOT one: the
+  # re-spawned attempt of the first rollout is spawned by the shim-capable
+  # chiefd, so its socket binds inside the ride window and a socket reading
+  # answers "adopted" for a run whose turn did not continue.
+  local val status rows road
   if ! val=$(cp_run_state_json "$1"); then
     printf 'unreadable\n'
     return 0
@@ -1235,12 +1319,15 @@ cp_run_ride() {
       return 0
       ;;
   esac
-  sock=$(cp_shim_socket "$1")
-  if [ -e "$sock" ]; then
-    printf 'adopted\n'
-  else
-    printf 'fallback\n'
+  if ! rows=$(cp_run_events "$1"); then
+    printf 'unreadable\n'
+    return 0
   fi
+  road=$(cp_ride_road "$rows" "$(cp_ride_base "$1")")
+  case "$road" in
+    adopted | fallback) printf '%s\n' "$road" ;;
+    *) printf 'pending\n' ;;
+  esac
   return 0
 }
 
@@ -1323,7 +1410,7 @@ RID
   if [ "$npend" -gt 0 ] || [ "$timed_out" -eq 1 ]; then
     record_status "$id" 'controlplane' 'FAIL' \
       "$npend of the runs riding before the restart are not riding $CP_RIDE_WAIT s after it: $detail (SPEC-044 CDT-829 AC3)" \
-      'read the takeover scan: journalctl read --run-id <run-id> --events, then run: systemctl --user restart $(cp_unit_name chiefd)' || return 0
+      "read the takeover scan: journalctl read --run-id <run-id> --events — the road is the \`adopted attempt N\` stint label or a fresh agent.start row; the shim socket is $(cp_shim_socket '<run-id>'); then run: systemctl --user restart \$(cp_unit_name chiefd)" || return 0
     return 0
   fi
   if [ "$nfall" -gt 0 ]; then

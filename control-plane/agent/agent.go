@@ -892,13 +892,14 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 		case <-ctx.Done():
 			// Quiet shutdown (SPEC-044 M8): the caller cancelled the
 			// supervision context — chiefd's restart, not an operator stop.
-			// Stop the child inside the stop grace and write nothing: the
-			// ctx is gone, so no journal write on it is trustworthy, and the
-			// closed event set has no live-lease release verb. The pidfile
-			// and the lease stay for the next supervisor — its orphan probe
-			// reads the recorded pid and its takeover rides the fencing
-			// token once the lease expires.
-			a.stopQuiet(runID, proc, DefaultGrace)
+			// Write nothing: the ctx is gone, so no journal write on it is
+			// trustworthy, and the closed event set has no live-lease release
+			// verb. The pidfile and the lease stay for the next supervisor —
+			// its orphan probe reads the recorded pid and its takeover rides
+			// the fencing token once the lease expires. The child is released
+			// the way a restart allows: a shim-supervised run rides the
+			// restart with its turn (SPEC-044 CDT-829 AC6).
+			a.releaseQuiet(runID, proc, DefaultGrace)
 			return ctx.Err()
 		case <-beat.C:
 			if err := m.Heartbeat(ctx, a.owner(), token); err != nil {
@@ -2237,6 +2238,24 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 	err = m.Fail(ctx, a.owner(), token, fmt.Sprintf("runner-exited:%d", code))
 	removeRunFiles(runID)
 	return err
+}
+
+// releaseQuiet is the quiet shutdown's release of the supervised process
+// (SPEC-044 M8). A plain child belongs to this process's cgroup and this agent
+// holds its stdio pipes, so it cannot outlive a restart: it stops and the next
+// chiefd re-spawns a fresh attempt. A shim-supervised run is the exception
+// (SPEC-044 CDT-829 AC6): the runner lives in its own scope with its shim
+// holding the stdio, so this agent releases its socket and streams and the
+// runner keeps working — the restarted chiefd adopts the same runner through
+// the same socket, on the same attempt. The tripwire keeps its slots on that
+// path: the host session is still working, which is the parked-session rule
+// (SPEC-044 CDT-731 AC1).
+func (a *Agent) releaseQuiet(runID string, proc Process, grace time.Duration) {
+	if d, ok := proc.(shimDetacher); ok {
+		d.Detach()
+		return
+	}
+	a.stopQuiet(runID, proc, grace)
 }
 
 // stopQuiet stops a child and reports nothing: the exit that follows carries

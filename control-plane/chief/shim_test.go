@@ -310,7 +310,7 @@ func TestTakeoverRefusesAShimVersionItDoesNotSpeak(t *testing.T) {
 	}
 }
 
-// AC6: the reattach rides the matrix's stream cell — a host whose
+// AC2: the reattach rides the matrix's stream cell — a host whose
 // headless-streaming row is documentation-only is never adopted, and the
 // matrix gains no cell for the reattach.
 func TestTakeoverAdoptIsGatedByTheStreamCapability(t *testing.T) {
@@ -329,7 +329,7 @@ func TestTakeoverAdoptIsGatedByTheStreamCapability(t *testing.T) {
 		t.Fatalf("TakeoverScan: %v", err)
 	}
 	if len(ag.adopted()) != 0 {
-		t.Errorf("adopts = %d, want none: mini-swe has no stream cell (AC6)", len(ag.adopted()))
+		t.Errorf("adopts = %d, want none: mini-swe has no stream cell (AC2)", len(ag.adopted()))
 	}
 	if len(rep.Taken) != 0 {
 		t.Errorf("taken = %v, want the matrix refusal the scan gave before CDT-829",
@@ -343,7 +343,7 @@ func TestTakeoverAdoptIsGatedByTheStreamCapability(t *testing.T) {
 	}
 }
 
-// AC6: the stream-cell gate is the matrix reading, host by host.
+// AC2: the stream-cell gate is the matrix reading, host by host.
 func TestStreamRoutePredicate(t *testing.T) {
 	tests := []struct {
 		host hostadapter.Host
@@ -453,7 +453,12 @@ func TestShimSocketOfAnotherVersionIsSilent(t *testing.T) {
 			return
 		}
 		defer conn.Close()
+		// Speak the socket's shape: read the request, answer, then hold the
+		// connection open until the client leaves. Closing with the request
+		// still unread resets the peer and drops the answer.
+		_, _ = shim.NewLineReader(conn).ReadLine()
 		_, _ = conn.Write([]byte(`{"ok":true,"version":99,"pid":4242,"running":true}` + "\n"))
+		_, _ = io.Copy(io.Discard, conn)
 	}()
 	if _, ok := newShimSockets(journal.MROOT).Probe("r-old"); !ok {
 		t.Fatal("a shim socket that answered was read as no shim")

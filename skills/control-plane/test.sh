@@ -98,6 +98,7 @@ AGENT_LOG="$STATE/agent.log"
 CURL_LOG="$STATE/curl.log"
 LOGINCTL_LOG="$STATE/loginctl.log"
 JOURNAL_STATE="$STATE/journal-state"
+RIDE_EVENTS="$STATE/ride-events"
 STOP_FLAG="$STATE/stop-called"
 EXEC_LOG="$STATE/execstart.log"
 DB_CREATE_LOG="$STATE/journal-db-created.log"
@@ -129,6 +130,7 @@ fi
 shift
 fdb=''
 rid=''
+fevents=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --db)
@@ -139,6 +141,9 @@ while [ $# -gt 0 ]; do
       rid="${2:-}"
       shift 2 2>/dev/null || shift $#
       ;;
+    --events)
+      fevents=1
+      shift ;;
     *) shift ;;
   esac
 done
@@ -146,6 +151,19 @@ if [ -n "$fdb" ] && [ ! -f "$fdb" ]; then
   mkdir -p "$(dirname -- "$fdb")"
   : >"$fdb"
   printf 'created %s\n' "$fdb" >>"${CP_FAKE_DB_CREATE_LOG:-/dev/null}"
+fi
+# `--events` answers the run's rows as NDJSON from the per-run events fixture.
+# A restart lands the planted after-rows (the fake systemctl's doing), which is
+# how the CDT-829 AC3 cases show the new chiefd's rows appearing after the
+# driver took its baseline.
+if [ "$fevents" = "1" ]; then
+  ef="${CP_FAKE_EVENTS_FILE:-}.${rid}"
+  if [ -s "$ef" ]; then
+    cat "$ef"
+    exit 0
+  fi
+  printf 'journalctl read: no events for run "%s"\n' "$rid" >&2
+  exit 1
 fi
 st=''
 if [ -f "${CP_FAKE_STATE_FILE:-}" ]; then
@@ -306,6 +324,17 @@ for a in "$@"; do
   case "$a" in *.service) unit="$a" ;; esac
 done
 state="${CP_FAKE_SYSTEM_STATE:-running}"
+# CDT-829 AC3: a chiefd restart lands the rows the new chiefd writes — one
+# riding run's takeover road, planted by the case as `<events>.<run>.after`.
+# The driver took its journal baseline before this restart, so these are exactly
+# the rows the AC3 discriminator reads.
+if [ "$verb" = "restart" ] && [ -n "${CP_FAKE_EVENTS_FILE:-}" ]; then
+  for _ev in "$CP_FAKE_EVENTS_FILE".*.after; do
+    [ -f "$_ev" ] || continue
+    _rid=${_ev#"$CP_FAKE_EVENTS_FILE".}
+    cat "$_ev" >>"${CP_FAKE_EVENTS_FILE}.${_rid%.after}" || exit 1
+  done
+fi
 case "$verb" in
   is-system-running)
     printf '%s\n' "$state"
@@ -515,6 +544,7 @@ reset_state() { # fresh install targets, fresh logs, WSL2-with-systemd node
   : >"$AGENT_LOG"; : >"$CURL_LOG"; : >"$LOGINCTL_LOG"; : >"$STOP_FLAG"
   : >"$DB_CREATE_LOG"
   rm -f -- "$JOURNAL_STATE".*
+  rm -f -- "$RIDE_EVENTS" "$RIDE_EVENTS".*
   rm -rf -- "$CHECKOUT/.claude/runs/shim"
   printf 'norows\n' >"$JOURNAL_STATE"
   printf '[boot]\nsystemd=true\n' >"$WSLCONF"
@@ -527,6 +557,7 @@ reset_state() { # fresh install targets, fresh logs, WSL2-with-systemd node
   export CP_FAKE_NA_START_FAIL='' CP_FAKE_NA_PIDFILE=none CP_FAKE_NA_PIDFILE_PID="$LIVED"
   export CP_FAKE_JOURNAL_ERR=0
   export CP_FAKE_STATE_FILE="$JOURNAL_STATE" DEVTEAM_MROOT="$CHECKOUT"
+  export CP_FAKE_EVENTS_FILE="$RIDE_EVENTS"
   export DEVTEAM_CP_MROOT="$CHECKOUT" DEVTEAM_CP_WSLCONF="$WSLCONF"
   export CP_FAKE_DOCKER_LOG="$DOCKER_LOG" CP_FAKE_SYSTEMCTL_LOG="$SYSTEMCTL_LOG"
   export CP_FAKE_JOURNAL_LOG="$JOURNAL_LOG" CP_FAKE_AGENT_LOG="$AGENT_LOG"
@@ -1854,6 +1885,36 @@ ride_socket() { # ride_socket — the run's shim is live at the AC7 store path
   : >"$RIDE_SOCK"
 }
 
+# The AC3 discriminator is the journal, not the socket: the rows a run carried
+# into the restart are the baseline, and the rows the restarted chiefd writes
+# name its road. The fake systemctl lands the `.after` rows on the restart.
+ride_events() { # ride_events — the rows the run carried into the restart
+  printf '%s\n' \
+    "{\"seq\":1,\"ts\":\"2026-12-14T09:00:00Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"run_claimed\",\"payload\":{\"workflow\":\"orchestrate\",\"model\":\"sonnet\"}}" \
+    "{\"seq\":2,\"ts\":\"2026-12-14T09:00:01Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"run_started\",\"payload\":{\"model\":\"sonnet\"}}" \
+    "{\"seq\":3,\"ts\":\"2026-12-14T09:00:02Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"side_effect\",\"payload\":{\"effect\":\"agent.start\",\"intent\":{\"command\":\"/usr/local/bin/claude\",\"attempt\":1}},\"idempotency_key\":\"agent:start:$RIDE_ID#1\"}" \
+    >"$RIDE_EVENTS.$RIDE_ID"
+}
+
+ride_road() { # ride_road adopted|fallback — the rows the restarted chiefd writes
+  case "$1" in
+    adopted)
+      printf '%s\n' \
+        "{\"seq\":4,\"ts\":\"2026-12-14T09:01:00Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"lease_acquired\",\"payload\":{\"owner\":\"node-agent-77\",\"token\":2,\"reason\":\"takeover\"}}" \
+        "{\"seq\":5,\"ts\":\"2026-12-14T09:01:01Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"stint_started\",\"payload\":{\"stint\":2,\"label\":\"adopted attempt 1\"}}" \
+        >"$RIDE_EVENTS.$RIDE_ID.after"
+      ;;
+    fallback)
+      printf '%s\n' \
+        "{\"seq\":4,\"ts\":\"2026-12-14T09:01:00Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"lease_acquired\",\"payload\":{\"owner\":\"node-agent-77\",\"token\":2,\"reason\":\"takeover\"}}" \
+        "{\"seq\":5,\"ts\":\"2026-12-14T09:01:01Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"side_effect\",\"payload\":{\"effect\":\"agent.kill\",\"intent\":{\"pid\":4242}},\"idempotency_key\":\"agent:stop:$RIDE_ID#1\"}" \
+        "{\"seq\":6,\"ts\":\"2026-12-14T09:01:02Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"side_effect\",\"payload\":{\"effect\":\"agent.start\",\"intent\":{\"command\":\"/usr/local/bin/claude\",\"attempt\":2}},\"idempotency_key\":\"agent:start:$RIDE_ID#2\"}" \
+        "{\"seq\":7,\"ts\":\"2026-12-14T09:01:03Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"stint_started\",\"payload\":{\"stint\":2,\"label\":\"plan\"}}" \
+        >"$RIDE_EVENTS.$RIDE_ID.after"
+      ;;
+  esac
+}
+
 # An upgrade is a chiefd binary with new bytes: CP_FAKE_EXECUTABLE=1 makes the
 # build fake write an executable chiefd, which is what makes cp_install replace
 # the binary and restart the unit (CDT-670 AC1).
@@ -1861,6 +1922,8 @@ reset_state
 export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
 run_setup
 ride_run
+ride_events
+ride_road adopted
 ride_socket
 export CP_FAKE_EXECUTABLE=1
 run_setup
@@ -1882,11 +1945,17 @@ else
 fi
 reset_state
 
-# AC3, the first rollout: a run spawned by a chiefd with no shims has no socket
-# to adopt — the row says the CDT-660 re-spawn carries it, and stays WARN.
+# AC3, the first rollout: the run was spawned by a chiefd with no shims, so the
+# takeover re-spawns it — the row says the CDT-660 re-spawn carries it and stays
+# WARN. The re-spawned attempt is spawned by the shim-capable chiefd, so its
+# socket binds inside the ride window: the socket is present and the journal is
+# what names the road.
 export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
 run_setup
 ride_run
+ride_events
+ride_road fallback
+ride_socket
 export CP_FAKE_EXECUTABLE=1
 run_setup
 if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.ride)" = 'WARN' ] &&
@@ -1897,10 +1966,12 @@ else
 fi
 reset_state
 
-# AC3, the bound: a run the new chiefd never adopts is a FAIL after CP_RIDE_WAIT.
+# AC3, the bound: a run the new chiefd never adopts names no road in the journal
+# and is a FAIL after CP_RIDE_WAIT.
 export CP_RIDE_WAIT=2 CP_RIDE_POLL=1
 run_setup
 ride_run
+ride_events
 printf '{"run_id":"%s","status":"halted","terminal":false,"owner":"host:1","token":1,"stall_limit_s":108,"last_heartbeat_ts":"%s"}\n' \
   "$RIDE_ID" "$(fmt_ts -20)" >"$JOURNAL_STATE.$RIDE_ID"
 export CP_FAKE_EXECUTABLE=1
@@ -1919,6 +1990,8 @@ export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
 run_setup
 cp -- "$BC" "$SCRATCH/chiefd-before-upgrade"
 ride_run
+ride_events
+ride_road adopted
 ride_socket
 # A replaced binary is what makes cp_install restart chiefd (CDT-670 AC1); the
 # stale start timestamp is the FAIL row that triggers the rollback.

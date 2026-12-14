@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -85,9 +86,18 @@ func waitForFile(t *testing.T, path string, bound time.Duration) {
 // socket path plus a stopper.
 func startShim(t *testing.T, spec Spec) string {
 	t.Helper()
+	return startShimLogged(t, spec, nil)
+}
+
+// startShimLogged is startShim with the shim's log sink: a test that proves what
+// the shim says about a drop reads it here.
+func startShimLogged(t *testing.T, spec Spec, logf func(string, ...any)) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "shim.sock")
 	ready := make(chan error, 1)
-	go func() { ready <- Serve(t.Context(), Config{Spec: spec, SocketPath: path}) }()
+	go func() {
+		ready <- Serve(t.Context(), Config{Spec: spec, SocketPath: path, Logf: logf})
+	}()
 	t.Cleanup(func() {
 		_ = os.RemoveAll(filepath.Dir(path))
 		if err := <-ready; err != nil && !errors.Is(err, os.ErrProcessDone) {
@@ -311,6 +321,39 @@ func TestGapBufferIsBounded(t *testing.T) {
 	if !strings.Contains(tail, "TAIL") {
 		t.Errorf("the tail did not survive the bound: read %q", tail)
 	}
+}
+
+// CDT-829 AC1: the bound carries the promise, so a drop past it is named on the
+// shim's log — an operator can see what a long chiefd gap cost the run.
+func TestGapBoundDropIsNamedOnTheLog(t *testing.T) {
+	var mu sync.Mutex
+	var lines []string
+	startShimLogged(t, Spec{RunID: "run-gaplog",
+		Command: "/bin/sh",
+		Args: []string{"-c", fmt.Sprintf(
+			`dd if=/dev/zero bs=1024 count=%d 2>/dev/null | tr '\0' 'x'; echo TAIL; sleep 30`,
+			gapCap/1024+256)}},
+		func(format string, args ...any) {
+			mu.Lock()
+			defer mu.Unlock()
+			lines = append(lines, fmt.Sprintf(format, args...))
+		})
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		var named []string
+		for _, l := range lines {
+			if strings.Contains(l, "gap bound") {
+				named = append(named, l)
+			}
+		}
+		mu.Unlock()
+		if len(named) > 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("the shim never named the gap-bound drop on its log: %v", lines)
 }
 
 // CDT-829 AC5: a stop goes through the shim, the runner dies with it, and the
@@ -633,5 +676,94 @@ func TestRunDirIsPrivate(t *testing.T) {
 	RemoveRunDir("CDT-829.mode")
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("RemoveRunDir left %s", dir)
+	}
+}
+
+// CDT-829 AC2: a restarted chiefd reattaches every stream of the run. The shim
+// learns that its client left by reading the stream connection — a client writes
+// nothing on a stream, so the EOF of that read is the departure. A shim that
+// learns only from a failed write keeps the slot of a stream that carries no
+// traffic, and the new chiefd never gets that stream: the run cannot be adopted.
+func TestStreamSlotFreesWhenTheClientLeaves(t *testing.T) {
+	path := startShim(t, Spec{RunID: "run-quiet",
+		Command: "/bin/sh", Args: []string{"-c", "echo out; sleep 6"}})
+	c := dialPath(t, path)
+	out, err := c.Attach(streamStdout)
+	if err != nil {
+		t.Fatalf("attach stdout: %v", err)
+	}
+	readAllWithin(t, out.Conn, "out", 5*time.Second)
+	quiet, err := c.Attach(streamStderr)
+	if err != nil {
+		t.Fatalf("attach the runner's silent stderr: %v", err)
+	}
+	_ = out.Close()
+	_ = quiet.Close()
+	if rep, err := c.Status(); err != nil || !rep.Running {
+		t.Fatalf("the runner exited early: %+v (err %v)", rep, err)
+	}
+
+	// Both slots are free again while the runner still lives, which is what the
+	// reattach of a restarted chiefd needs: the runner's own exit closes every
+	// stream, and a pass earned that way proves nothing. The bound is the
+	// retry's deadline, kept inside the runner's life.
+	for _, name := range []string{streamStdout, streamStderr} {
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			s2, aerr := c.Attach(name)
+			if aerr == nil {
+				_ = s2.Close()
+				if rep, serr := c.Status(); serr != nil || !rep.Running {
+					t.Fatalf("the %s slot freed only with the runner: %+v (err %v)",
+						name, rep, serr)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the %s stream stayed attached to the departed client: %v (AC2)",
+					name, aerr)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+}
+
+// CDT-829 AC2: the detach re-arms the gap buffer at once. The line the runner
+// writes after the client leaves is the head of the next replay — the shim must
+// not lose it in the queue of the client that just went.
+func TestStreamDetachRearmsTheGapAtOnce(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "gap")
+	path := startShim(t, Spec{RunID: "run-detach", Command: "/bin/sh",
+		Args: []string{"-c", "echo first; sleep 0.6; echo second; touch " + marker + "; sleep 3"}})
+	c := dialPath(t, path)
+	s, err := c.Attach(streamStdout)
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	readAllWithin(t, s.Conn, "first", 5*time.Second)
+	// The chiefd gap starts here. The marker is touched after the echo, so the
+	// shim has read that line off the runner's pipe by the time it appears.
+	_ = s.Close()
+	waitForFile(t, marker, 5*time.Second)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s2, aerr := c.Attach(streamStdout)
+		if aerr == nil {
+			got := readAllWithin(t, s2.Conn, "second", 5*time.Second)
+			replayed := s2.Replayed
+			_ = s2.Close()
+			if replayed == 0 {
+				t.Fatalf("the reattach replays %d buffered bytes: the line the runner wrote "+
+					"after the client left is lost (AC2)", replayed)
+			}
+			if !strings.Contains(got, "second") {
+				t.Errorf("the reattached stream = %q, want the line written in the gap (AC2)", got)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("reattach: %v", aerr)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

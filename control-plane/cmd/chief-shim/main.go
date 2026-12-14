@@ -92,7 +92,7 @@ func exitCodeOf(err error) int {
 // exits. The spec is never argv and never a file: it carries the run's
 // environment (SPEC-044 CDT-829 AC7).
 func serve(stdin io.Reader, stderr io.Writer) error {
-	raw, err := readLine(stdin)
+	raw, err := shim.NewLineReader(stdin).ReadLine()
 	if err != nil {
 		return fmt.Errorf("read the spawn spec on stdin: %w", err)
 	}
@@ -113,29 +113,6 @@ func serve(stdin io.Reader, stderr io.Writer) error {
 		return err
 	}
 	return nil
-}
-
-// readLine reads the first line of r, which may be longer than a scanner buffer.
-func readLine(r io.Reader) ([]byte, error) {
-	var out []byte
-	buf := make([]byte, 4096)
-	for {
-		n, err := r.Read(buf)
-		if n > 0 {
-			for i := 0; i < n; i++ {
-				if buf[i] == '\n' {
-					return append(out, buf[:i]...), nil
-				}
-			}
-			out = append(out, buf[:n]...)
-		}
-		if err != nil {
-			if len(out) == 0 {
-				return nil, err
-			}
-			return out, nil
-		}
-	}
 }
 
 // client is the operator-facing half: status, probe, and stop.
