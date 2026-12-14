@@ -2467,7 +2467,12 @@ the agent writes frames, never builds them.
   runner live outside the chiefd cgroup and survive
   `KillMode=control-group`; the shim owns the runner and its stdio and
   exposes one local Unix socket per run; a new chiefd reconnects to
-  each live shim at startup and reattaches as the ACP client. The
+  each live shim at startup and reattaches as the ACP client. Two
+  fallbacks keep the closed set closed: a host without
+  `systemd-run --user --scope` degrades to today's child spawn with
+  one warning (AC1), and the first upgrade over a chiefd without
+  shims cannot adopt — those runs re-spawn, named in the verify
+  table (AC3). The
   word **shim** is deliberate and is not the glossary's
   Deprecation-stub alias: the avoided "shim" there is a command file
   that prints its replacement; this shim is a process supervisor. No
@@ -2478,7 +2483,15 @@ the agent writes frames, never builds them.
   the run's host process is owned by the run's shim, spawned in its
   own transient scope, so the unit's `KillMode=control-group` cannot
   reach it, and chiefd holds no pipe the session needs — the client
-  half of the ACP transport reattaches over the shim's socket. A
+  half of the ACP transport reattaches over the shim's socket. The
+  shim keeps reading the runner's stdout for the whole chiefd gap and
+  buffers what arrives — bounded, so a run whose gap outlasts the
+  buffer never blocks on a full pipe and no ACP message is lost
+  (the replay of that buffer is AC2's). A host without
+  `systemd-run --user --scope` does not fail the run: chiefd falls
+  back to today's child spawn — the runner rides chiefd's cgroup as
+  before — and logs one warning, and such a run takes the AC5
+  fallback on the next restart. A
   SIGTERM restart of a supervising chiefd (test unit or fixture —
   never the live `dev-team-chiefd` unit) leaves the fixture run's
   host process alive, its pid and its stdio peer unchanged across the
@@ -2494,9 +2507,18 @@ the agent writes frames, never builds them.
   journals the takeover under the existing event kinds (the
   SPEC-044 closed-set rule: no new kind, no new payload; the
   `lease_acquired` reason `takeover` and the `side_effect` kinds are
-  the record). No correction the run received before the restart is
-  lost and no journal gap opens between the pre-restart tail and the
-  adopted run's next row.
+  the record). On reattach the shim replays the gap buffer of AC1 in
+  order before live output, so the reattached client sees every line
+  the runner wrote while no client was attached. What the new chiefd
+  did not send it must still match: the in-flight ACP request id and
+  the turn it belongs to ride the restart — journaled by the node
+  agent's existing capture seam or held by the shim — so the
+  `session/prompt` response that ends the turn is matched and the
+  turn closes normally. A response carrying an id chiefd does not
+  know is ignored with one log line — never a chiefd crash, never a
+  dropped turn end. No correction the run received before the
+  restart is lost and no journal gap opens between the pre-restart
+  tail and the adopted run's next row.
   Verify: bash control-plane/test.sh
 - **AC3.** `skills/control-plane/setup.sh` upgrades with active runs.
   The bare mode installs the new binary, restarts chiefd, waits —
@@ -2505,7 +2527,15 @@ the agent writes frames, never builds them.
   from the journal and the served run state), and then runs the
   verify table. It never asks the operator to wait for an idle
   moment, and the CDT-670 AC1 restart-on-replace path it already
-  owns gains no second install mechanism.
+  owns gains no second install mechanism. First rollout is the
+  exception the table names, not one it fails on: a run spawned by a
+  chiefd without shims cannot be adopted — its runner died with the
+  old cgroup — so `setup.sh` reports it
+  `fallback: re-spawn (no shim)` in the table (WARN, not FAIL) and
+  the CDT-660 re-spawn of AC5 carries it. The CHANGELOG entry for
+  this release must carry that sentence: a first upgrade lands
+  `fallback: re-spawn (no shim)` rows, and that is the designed
+  path, not a defect.
   Verify: bash skills/control-plane/test.sh
 - **AC4.** If the verify table fails after the upgrade restart,
   `setup.sh` rolls back: it restores the previous chiefd binary
@@ -2517,16 +2547,28 @@ the agent writes frames, never builds them.
 - **AC5.** A run whose shim is gone — the shim crashed, or the box
   rebooted (a scope is not enabled at boot) — falls back to today's
   takeover path: the CDT-660 re-spawn as attempt N+1, unchanged. The
-  journal says which road the run took: the adoption row names the
-  reattach, the fallback row names the re-spawn, and a run that
-  answered neither within the scan's bound pages exactly as the halt
-  scan pages today.
+  road is symmetric both ways: at startup a shim whose run is
+  terminal in the journal — or unknown to it — is an orphan: chiefd
+  stops it through its own socket, the runner dies with it, the
+  scope ends, and the socket file is removed, so a scan meets no
+  stale shim twice. A stop or kill of a live run goes through the
+  run's shim and ends the runner and the scope — never a direct
+  signal past the shim, which would orphan both. The journal says
+  which road the run took: the adoption row names the reattach, the
+  fallback row names the re-spawn, and a run that answered neither
+  within the scan's bound pages exactly as the halt scan pages
+  today.
   Verify: bash control-plane/test.sh
 - **AC6.** The tests prove the operator's two fixtures: a fixture run
   in the middle of a long turn survives a chiefd restart with its
   turn intact (mid-turn marker before, the same turn continues
   after), and a forced verify failure triggers the AC4 rollback with
-  the fixture run surviving that restart too. The proofs run against
+  the fixture run surviving that restart too. The same fixtures
+  carry the restart's new exhibits: output the fixture writes during
+  the chiefd gap reaches the reattached client — every line, in
+  order (AC1/AC2) — and the response that ends the fixture's turn is
+  matched across the restart, an unknown-id response ignored without
+  a crash (AC2). The proofs run against
   a test unit and fixtures; the live `dev-team-chiefd` unit is never
   touched by the suite or the delivery.
 - **AC7.** The shim's socket protocol is versioned and pinned: the
