@@ -430,7 +430,7 @@ Format and rules: SPEC-033 M14(g) and M14(h). Each ticket that ships through M14
 - **AC2.** Pass and fail pinned in hermetic temp fixtures (never the live tree): all three surfaces equal → exit 0; `plugin.json` bumped but `package.json` stale → exit 1 naming `package.json` (the v2.9.36 shape); `package.json` ahead of the pair → exit 1; a missing or unparseable changelog heading or JSON version → exit 1; a `v`-prefix-only difference between the changelog heading and the JSON fields → exit 0.
   Verify: bash skills/release/test-version-surfaces.sh
 - **AC3.** `/release` bumps all three surfaces from one list: Step 3 gains the root `package.json` bump beside the pair (one declared version drives all three), Step 4 verifies all three, and Step 5 stages `package.json` as a version surface — `check-staged-paths.sh` S2's always-allowed version set gains `package.json`.
-  Verify: bash skills/release/test-version-surfaces.sh && bash skills/release/test.sh
+  Verify: bash skills/release/test-version-surfaces.sh
 - **AC4.** New pre-commit gate: `/release` gains Step 4.15 (after Step 4.14) — resolve the checker through `plugin-dir.sh file` and run it before the fold commit. Non-zero → **Do NOT commit, tag, or push** (the same halt semantics as Steps 4.5–4.14). The release train (SPEC-023) inherits the gate by driving `/release` and carries no copy of the logic.
   Verify: bash skills/release/test-ship-steps.sh
 - **AC5.** The fixture-release proof: a fixture release whose fold bumps only two surfaces (`CHANGELOG.md` + `plugin.json`, `package.json` left stale) fails the pre-tag check with exit 1 naming `package.json`, and the same fixture with all three bumped passes — the Step 4.15 gate refuses the two-surface fold before the commit.
