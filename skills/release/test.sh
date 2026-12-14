@@ -75,6 +75,13 @@ stage_pair() {
   git -C "$d" add CHANGELOG.md .claude-plugin/plugin.json
 }
 
+stage_surfaces() { # the three version surfaces (CDT-827 adds package.json)
+  local d="$1"
+  stage_pair "$d"
+  printf '{"name":"t","version":"0.0.1"}\n' >"$d/package.json"
+  git -C "$d" add package.json
+}
+
 stage_file() {
   local d="$1" rel="$2" body="${3:-x}"
   local dir
@@ -124,6 +131,26 @@ stage_pair "$REPO"
 stage_file "$REPO" "skills/release/SKILL.md" "skill body"
 run_in_repo "$REPO" -- --intended skills/release/SKILL.md
 expect_rc 0 "pair+allowed"
+rm -rf "$REPO"
+
+# ---------------------------------------------------------------------------
+# CDT-827 (SPEC-010 S2): package.json is an always-allowed version surface —
+# staged without being named in --intended → 0. The S2 exact-strings predicate
+# is unchanged: a path that only starts with it stays foreign.
+# ---------------------------------------------------------------------------
+REPO=$(make_repo)
+stage_surfaces "$REPO"
+stage_file "$REPO" "skills/release/SKILL.md" "skill body"
+run_in_repo "$REPO" -- --intended skills/release/SKILL.md
+expect_rc 0 "three version surfaces staged, package.json undeclared"
+rm -rf "$REPO"
+
+REPO=$(make_repo)
+stage_surfaces "$REPO"
+stage_file "$REPO" "package.json.bak" "stale copy"
+run_in_repo "$REPO" -- --intended skills/release/SKILL.md
+expect_rc 1 "package.json.bak is foreign (exact strings, no prefix match)"
+expect_contains "package.json.bak"
 rm -rf "$REPO"
 
 # ---------------------------------------------------------------------------
@@ -482,7 +509,7 @@ section_has() { # section_has <label> <needle>
     fail "S3: Step $1 missing: $2"
   fi
 }
-for s in 0 0.5 0.6 4.5 4.6 4.7 4.8 4.9 4.10 4.11 4.12 4.13 5.5 6 6.5; do
+for s in 0 0.5 0.6 4.5 4.6 4.7 4.8 4.9 4.10 4.11 4.12 4.13 4.15 5.5 6 6.5; do
   section_has "$s" 'plugin-dir.sh" file'
 done
 
@@ -832,7 +859,7 @@ else
   fail "S16: Step 3 missing a complete 3e fallback block — SPEC-010 AC1"
 fi
 STEP3_BODY=$(step3_body_from "$SKILL")
-for needle in 'version-pair edit: classifier fallback used' 'Step 4'; do
+for needle in 'version-surface edit: classifier fallback used' 'Step 4'; do
   if printf '%s\n' "$STEP3_BODY" | grep -qF -- "$needle"; then
     pass "S16: 3e holds: $needle"
   else
