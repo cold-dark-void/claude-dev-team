@@ -2606,6 +2606,77 @@ the agent writes frames, never builds them.
   operator's answer. Halt at plan-approve: the shim design above is
   the driver's review object.
 
+### CDT-820
+
+  CDT-820 scopes the foreign flake CDT-814's ship gate named
+  (2026-12-13): `control-plane/journal`
+  `TestReplayProjectsEveryKind` failed once under concurrent load —
+
+  > replay_test.go:203: attempt boundary = "…:30Z", want the run_started ts "…:29Z"
+
+  The test is stale, not the code. The assertion
+  (`journal/replay_test.go:202`) pins the attempt boundary to the
+  `run_started` row's ts and cites "SPEC-044 CDT-719 AC1", but CDT-731
+  AC3 and CDT-751 AC2 moved the boundary to the `run_resumed` row's ts
+  — `applyResume` (`journal/replay.go`) moves `AttemptTS` forward on
+  every resume row, and the `State.AttemptTS` doc
+  (`journal/state.go`) already states that rule. The seed carries two
+  halts and two resumes, so the final state's boundary is the last
+  `run_resumed` row's ts, never the `run_started` row's. Journal
+  stamps are RFC3339 second precision, and the seed appends all its
+  rows in one burst, so `events[1]` and the last resume row can fall
+  in different wall-clock seconds — under load the assertion fails by
+  clock luck, not by a replay defect. Same second-truncation family
+  CDT-814 cured in `control-plane/chief`; CDT-814 confined its scope
+  to `chief/e2e_test.go`, so this package went untouched.
+
+- **AC1.** The root cause is confirmed by evidence, not hypothesis:
+  the fix run records the pre-fix failure evidence in the fix notes
+  (the CDT-814 ship-gate observation, plus the fix run's own
+  reproduction or the pinned trigger), and if the evidence names a
+  different mechanism, this section's diagnosis is corrected and the
+  fix targets what the evidence named. The test's boundary assertion
+  pins the last `run_resumed` row's ts, read back from the seeded rows
+  — row identity, never a wall-clock constant — and its comment cites
+  CDT-719 AC1 as extended by CDT-731 AC3 and CDT-751 AC2. Production
+  code is untouched unless the evidence names a replay defect. No
+  timeout, deadline, or wait bound is raised anywhere.  
+  Verify: bash control-plane/test.sh
+- **AC2.** The sweep: every assertion in `control-plane/journal` that
+  depends on live-seed rows sharing one wall-clock second dies the
+  same death — cured with the same row-identity pattern. Scope-time
+  inventory: exactly one site, the AC1 assertion; every other ts
+  assertion in the package reads a fixed synthetic stamp or asserts
+  presence or absence (the AC3/AC5 emptiness checks), so nothing else
+  can flake on second truncation. The sweep lists every site it found
+  and every cure in the fix notes.
+  Verify: bash control-plane/test.sh
+- **AC3.** [process] The flake is dead at CI scale: the
+  `control-plane/journal` suite runs 50 consecutive times
+  (`-race -count=1`, fifty runs — the CDT-808 and CDT-814 standard)
+  under parallel load — a second suite running concurrently, the
+  CDT-810 load shape — and records zero failures. Execution evidence
+  recorded in the fix notes — no single proving test file.
+- **AC4.** [process] Ship as a patch through `/release`:
+  `control-plane/VERSION` bumps (the CDT-692 gate fails closed on any
+  `control-plane/` change without one — the CDT-810 test-only
+  precedent), and the plugin's version triple (`CHANGELOG.md`,
+  `.claude-plugin/plugin.json`, the root `package.json`) rides the
+  same patch — all three surfaces must match (the CDT-827 rule). The
+  release commit subject ends `(CDT-820)`. The `rework` ship-choice
+  card lands before the release commit; the `merge` card lands only
+  after the push succeeds. Gate decision cards record an answer the
+  driver sent as a correction with actor `claude-opus-driver`,
+  decided_by `operator`; a gate autopilot that passes by itself stays
+  decided_by `auto`; never decided_by `user`; an operator ruling is
+  never recorded with decision `halt`. A plan-council claim
+  contradicted only because it describes post-fix code reads decision
+  `approve` (the S22 pre-ruling, CDT-818) and stands VERIFIED at the
+  ship gate; a claim contradicted about current code still halts. A
+  foreign flaky test at the ship gate is named in the notes and
+  halts; the driver rules on each one. The delivery commit carries no
+  `.db` file, no render, and no `.claude/runs/` entry.
+
 ## Alternatives considered — CDT-829
 
 - **A separate systemd scope for the runner, chiefd unchanged.**
@@ -2983,6 +3054,7 @@ gap, not a guarantee.
 |------|--------|
 | 2026-12-14 | CDT-829 AC-wording reconcile (Tech Lead REQUEST CHANGES on the first delivery, `443bacce`): AC1 promised "no ACP message is lost" beside a gap buffer that is bounded, so the promise now rides the bound — nothing is lost within it, the newest bytes are kept past it, the older ones are dropped and named on the shim's log — and AC2's replay sentence reads "within that buffer's bound". AC2 gained the adoption gate the code applies (the host matrix's stream cell, plus AC7's version pin), which the prose had never named, and AC6 gained the `Verify:` line the other ACs carry, naming its assembly proof `TestShimRunRidesTheChiefdUnitRestart`. No buffer size, AC list, or design choice changed. |
 | 2026-12-14 | CDT-829 scoped (light): chiefd stayed on 0.9.25 through three releases because no idle moment comes — two slots are always in use — and a restart kills a run structurally: the runner is a chiefd child inside the unit's `KillMode=control-group` cgroup, and chiefd holds the ACP stdio pipes, so the session loses its client and today's takeover can only re-spawn a fresh attempt. New `### CDT-829` AC1–AC8 with the design named: a per-run shim supervisor (containerd-shim shape) launched in its own transient systemd scope — it owns the runner and its stdio, exposes one local Unix socket per run, and a restarted chiefd reconnects and reattaches as the ACP client (AC1/AC2); `setup.sh` upgrades with active runs, waits bounded for adoption, and rolls the previous binary back on a failed verify (AC3/AC4, both restarts survivable); a shim gone (crash, reboot) falls back to the CDT-660 re-spawn and the journal says which road (AC5); the socket protocol is versioned and local-only so rollback adoption works (AC7); no new journal event kind (AC2, the closed-set rule). Alternatives rejected and recorded: scope-only (does not restore the client), chiefd re-exec (a special case that still needs the route), one per-node shim daemon (moves the wait-for-idle problem a hop). AC8 is the `[process]` release AC (patch; subject ends `(CDT-829)`; `package.json` rides until CDT-827 ships; the live unit never restarted for evidence — halt at plan-approve, the shim design is the driver's review object). |
+| 2026-12-14 | CDT-820 scoped (light): the foreign flake CDT-814's ship gate named (2026-12-13) — `control-plane/journal` `TestReplayProjectsEveryKind` (`replay_test.go:203: attempt boundary = "…:30Z", want the run_started ts "…:29Z"`) — is a stale test, not a replay defect: the assertion pins CDT-719 AC1's boundary to the `run_started` row while CDT-731 AC3 and CDT-751 AC2 moved it to the `run_resumed` row's ts (`applyResume` already implements that; `State.AttemptTS`'s doc states it), and the seed's two halts and two resumes put the last resume row and `events[1]` in different wall-clock seconds whenever the burst of appends crosses one — RFC3339 second precision, the same second-truncation family CDT-814 cured in `chief/e2e_test.go`. New `### CDT-820` AC1–AC4: the boundary assertion reads the last `run_resumed` row's ts back from the seeded rows (row identity, no wall-clock constant), the package-wide sweep on same-second row dependence found exactly this one site, the CDT-808/CDT-814 50-run `-race` proof under parallel load, and AC4 is the `[process]` release AC (patch; `control-plane/VERSION` moves per the CDT-692 gate, the plugin triple rides, subject ends `(CDT-820)`). Scope-time inventory: no other assertion in `control-plane/journal` depends on live-seed rows sharing a second. |
 | 2026-12-13 | CDT-826 scoped (light): the CDT-812 AC1 shipped close leg fired mid-release on CDT-816 — it journaled `run_completed` `signal: shipped` on the release fold's LOCAL `master` commit `e3e35c4e` (18:18:28Z) while local `master` was ahead of `origin/master` by one, with no `v2.9.35` tag, no push, no CI, Linear open; the ended-turn reading had latched on an earlier turn. Two causes, both in the leg's signal set. New `### CDT-826` AC1–AC3: the commit signal reads `origin/master` (the remote-tracking ref the push moves — chosen over a `vX.Y.Z` tag, which exists before the push), and the ended-turn signal is scoped to the current turn by stamping the last ended-turn frame and requiring it at or after both the ship card's stamp and the matched commit's committer date (second-granularity ties count as after — the CDT-814 stamp lesson). The chief-side shipped render (`ship.go` `shippedNow`) keeps its local-`master` read — scope note, not an AC. AC4 is the `[process]` release AC (patch; subject ends `(CDT-826)`; rework card first, merge card last, per the operator's binding answer). CDT-812 AC1(b) and AC1(c) are superseded on exactly those two points. |
 | 2026-12-13 | CDT-816 AC2 errata (Tech Lead REQUEST CHANGES on the first delivery, `d4e324d6`): the mapping's clean-pass vocabulary was incomplete. `skills/autopilot/self-answer.md` M4 § e answers a clean gate `scope-confirm → proceed`, `plan-approve → approve`, `ship-choice → pr`, so the dominant plan-approve verdict on the live record is `approve` (259 against 44 `proceed`; scope-confirm `approve` 2, ship-choice `approve` 1) and a table that named only `proceed` served `plan` for most runs past plan-approve. AC2's table now names `proceed`/`approve` at all three gates — the rungs, their order, the last-mapped-card rule, and the fail-closed law are unchanged, and the AC's ladder proofs now plant `approve` cards. The same review landed the copy-extract the plan owed (SPEC-003): `chief.foldLedgerCards` is the ledger-set walk `shipCardForTicket` and `ledgerPhase` now share, each keeping only its per-card rule, and `cardMovesOn` names its own fail-closed arm — an unparseable stamp keeps the best card, so a first mapped card stamped unparseably freezes the reading at the earliest rung the set proved. |
 | 2026-12-13 | CDT-816 scoped (light): the served `phase` is null on every live run because the C3 phase-event spool (CDT-642 C3) has no writer — `$MROOT/.claude/runs/spool/` is empty, so `chief.currentPhase` fails closed to nothing and every Chief UI phase bar (SPEC-045 ### CDT-813 AC1) stays grey on real data. The served phase derives at serve time from the records the run already writes — the replayed journal state plus the ticket's decision-card ledger set (the `### CDT-812` AC3 ledger-set rule), mapped onto the UI's ladder vocabulary (`claim`/`plan`/`implement`/`review`/`qa`/`ship`/`wrap`; last mapped card wins, `run_completed` → `wrap`, no data → absent). No new journal event kind, no spool write, no orchestrate-skill change. The live `run.db` CHECK drift and the silent `journalProgress` swallow stay CDT-824's — the phase reading writes no journal row and reads no `run_progress` row. New `### CDT-816` AC1–AC5 plus AC6 as the `[process]` release AC (patch; renders into `/tmp/CDT-816-renders/` for the driver's review, live bars verified post-deploy per the operator's binding answer). |

@@ -198,9 +198,23 @@ func TestReplayProjectsEveryKind(t *testing.T) {
 	if st.WallclockCapS != 3600 || st.IterationCapS != 7200 {
 		t.Errorf("caps = %d/%d, want 3600/7200", st.WallclockCapS, st.IterationCapS)
 	}
-	// SPEC-044 CDT-719 AC1: the attempt boundary is the run_started row's ts.
-	if st.AttemptTS == "" || st.AttemptTS != events[1].TS {
-		t.Errorf("attempt boundary = %q, want the run_started ts %q", st.AttemptTS, events[1].TS)
+	// SPEC-044 CDT-719 AC1, as extended by CDT-731 AC3 and CDT-751 AC2: the
+	// attempt boundary is the last run_resumed row's ts — every resume opens
+	// the next attempt (applyResume). The seed carries two resumes, so read
+	// the boundary row back from the journal: stamps are RFC3339 second
+	// precision and the seed appends in one burst, so no wall-clock constant
+	// can name the row (CDT-820 AC1).
+	lastResume := ""
+	for _, ev := range events {
+		if ev.Kind == KindRunResumed {
+			lastResume = ev.TS
+		}
+	}
+	if lastResume == "" {
+		t.Fatal("seed carried no run_resumed row")
+	}
+	if st.AttemptTS == "" || st.AttemptTS != lastResume {
+		t.Errorf("attempt boundary = %q, want the last run_resumed ts %q", st.AttemptTS, lastResume)
 	}
 	if len(st.Halts) != 2 || st.Halt != nil {
 		t.Errorf("halts = %+v, halt = %+v", st.Halts, st.Halt)
