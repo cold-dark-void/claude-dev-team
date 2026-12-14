@@ -2447,6 +2447,185 @@ the agent writes frames, never builds them.
   `run_progress` rows (the operator's binding pre-ruling). The plan
   council's target-state claims are VERIFIED at the ship gate; any
   other verdict (PARTIALLY_VERIFIED included) halts.
+### CDT-829
+
+  chiefd 0.9.25 (commit `f6353ca8`, v2.9.34) survived three later
+  releases because the only moment an upgrade may restart
+  `dev-team-chiefd.service` — no run active — never comes: two slots
+  are always in use. The reason a restart kills a run is structural
+  (checked on the live box, 2026-12-13): the host runner
+  (`grok agent --always-approve stdio`) is a child of the chiefd
+  process, the unit's `KillMode=control-group` kills every process in
+  the cgroup on restart, and chiefd itself holds the ACP stdio pipes —
+  when chiefd exits, the session loses its client, and today's
+  takeover scan can only re-spawn a fresh attempt (the host session
+  context is gone; `Adapter.Resume` over a live transport is CDT-661's
+  unusable-at-boot route). The fix names its design: a **per-run
+  shim supervisor** — a small detached process, one per run, in the
+  containerd-shim shape. chiefd launches the shim inside its own
+  transient systemd scope (`systemd-run --user --scope`), so shim and
+  runner live outside the chiefd cgroup and survive
+  `KillMode=control-group`; the shim owns the runner and its stdio and
+  exposes one local Unix socket per run; a new chiefd reconnects to
+  each live shim at startup and reattaches as the ACP client. Two
+  fallbacks keep the closed set closed: a host without
+  `systemd-run --user --scope` degrades to today's child spawn with
+  one warning (AC1), and the first upgrade over a chiefd without
+  shims cannot adopt — those runs re-spawn, named in the verify
+  table (AC3). The
+  word **shim** is deliberate and is not the glossary's
+  Deprecation-stub alias: the avoided "shim" there is a command file
+  that prints its replacement; this shim is a process supervisor. No
+  other surface renames.
+
+- **AC1.** A chiefd restart does not end an active run. The runner
+  process and its stdio live outside the chiefd process and cgroup:
+  the run's host process is owned by the run's shim, spawned in its
+  own transient scope, so the unit's `KillMode=control-group` cannot
+  reach it, and chiefd holds no pipe the session needs — the client
+  half of the ACP transport reattaches over the shim's socket. The
+  shim keeps reading the runner's stdout for the whole chiefd gap and
+  buffers what arrives. The buffer is bounded, and the bound is what
+  carries the promise: within the bound no ACP message is lost (the
+  replay of that buffer is AC2's), and a run whose gap outlasts the
+  bound never blocks on a full pipe — the shim keeps the newest bytes,
+  drops the older ones past the bound, and names the drop on its log.
+  A host without
+  `systemd-run --user --scope` does not fail the run: chiefd falls
+  back to today's child spawn — the runner rides chiefd's cgroup as
+  before — and logs one warning, and such a run takes the AC5
+  fallback on the next restart. A
+  SIGTERM restart of a supervising chiefd (test unit or fixture —
+  never the live `dev-team-chiefd` unit) leaves the fixture run's
+  host process alive, its pid and its stdio peer unchanged across the
+  restart.
+  Verify: bash control-plane/test.sh
+- **AC2.** A restarted chiefd adopts every live run with no new
+  attempt. At startup the takeover scan prefers reconnection over the
+  CDT-660 re-spawn: for each run in a supervisable state whose shim
+  socket answers, the new chiefd reattaches as the session's client,
+  resumes the run's state from the journal alone (no attempt
+  increment, no fresh turn — the run's turn continues), delivers any
+  pending correction rows the CDT-665 rule already covers, and
+  journals the takeover under the existing event kinds (the
+  SPEC-044 closed-set rule: no new kind, no new payload; the
+  `lease_acquired` reason `takeover` and the `side_effect` kinds are
+  the record). On reattach the shim replays the gap buffer of AC1 in
+  order before live output, so the reattached client sees every line
+  the runner wrote while no client was attached, within that buffer's
+  bound. The adoption's gate is the host matrix's stream cell: the
+  shim owns the pipe the host's stream rides, so a host with no stream
+  cell is never adopted and takes the AC5 road, and the matrix gains
+  no cell for the reattach. The socket must answer, too: a socket of a
+  version this chiefd does not speak is refused (AC7) and the run takes
+  the same road. What the new chiefd
+  did not send it must still match: the in-flight ACP request id and
+  the turn it belongs to ride the restart — journaled by the node
+  agent's existing capture seam or held by the shim — so the
+  `session/prompt` response that ends the turn is matched and the
+  turn closes normally. A response carrying an id chiefd does not
+  know is ignored with one log line — never a chiefd crash, never a
+  dropped turn end. No correction the run received before the
+  restart is lost and no journal gap opens between the pre-restart
+  tail and the adopted run's next row.
+  Verify: bash control-plane/test.sh
+- **AC3.** `skills/control-plane/setup.sh` upgrades with active runs.
+  The bare mode installs the new binary, restarts chiefd, waits —
+  bounded, with a FAIL on the timeout — until every run that was
+  riding before the restart is riding again (the adoption of AC2, read
+  from the journal and the served run state), and then runs the
+  verify table. It never asks the operator to wait for an idle
+  moment, and the CDT-670 AC1 restart-on-replace path it already
+  owns gains no second install mechanism. First rollout is the
+  exception the table names, not one it fails on: a run spawned by a
+  chiefd without shims cannot be adopted — its runner died with the
+  old cgroup — so `setup.sh` reports it
+  `fallback: re-spawn (no shim)` in the table (WARN, not FAIL) and
+  the CDT-660 re-spawn of AC5 carries it. The CHANGELOG entry for
+  this release must carry that sentence: a first upgrade lands
+  `fallback: re-spawn (no shim)` rows, and that is the designed
+  path, not a defect.
+  Verify: bash skills/control-plane/test.sh
+- **AC4.** If the verify table fails after the upgrade restart,
+  `setup.sh` rolls back: it restores the previous chiefd binary
+  (saved before the replace), restarts chiefd again, waits for the
+  adoption of AC2 once more, and reports the rollback in the table.
+  The live runs survive both restarts — which is why AC7 exists: the
+  previous chiefd must adopt what the new chiefd spawned.
+  Verify: bash skills/control-plane/test.sh
+- **AC5.** A run whose shim is gone — the shim crashed, or the box
+  rebooted (a scope is not enabled at boot) — falls back to today's
+  takeover path: the CDT-660 re-spawn as attempt N+1, unchanged. The
+  road is symmetric both ways: at startup a shim whose run is
+  terminal in the journal — or unknown to it — is an orphan: chiefd
+  stops it through its own socket, the runner dies with it, the
+  scope ends, and the socket file is removed, so a scan meets no
+  stale shim twice. A stop or kill of a live run goes through the
+  run's shim and ends the runner and the scope — never a direct
+  signal past the shim, which would orphan both. The journal says
+  which road the run took: the adoption row names the reattach, the
+  fallback row names the re-spawn, and a run that answered neither
+  within the scan's bound pages exactly as the halt scan pages
+  today.
+  Verify: bash control-plane/test.sh
+- **AC6.** The tests prove the operator's two fixtures: a fixture run
+  in the middle of a long turn survives a chiefd restart with its
+  turn intact (mid-turn marker before, the same turn continues
+  after), and a forced verify failure triggers the AC4 rollback with
+  the fixture run surviving that restart too. The same fixtures
+  carry the restart's new exhibits: output the fixture writes during
+  the chiefd gap reaches the reattached client — every line, in
+  order (AC1/AC2) — and the response that ends the fixture's turn is
+  matched across the restart, an unknown-id response ignored without
+  a crash (AC2). The proofs run against
+  a test unit and fixtures; the live `dev-team-chiefd` unit is never
+  touched by the suite or the delivery. The assembly proof of the
+  first fixture is `TestShimRunRidesTheChiefdUnitRestart`
+  (`control-plane/cmd/chiefd`): a fixture run mid-turn under a real
+  shim in its own scope, a real chiefd restarted with SIGTERM, and the
+  same runner pid writing markers on both sides of the restart.
+  Verify: bash control-plane/test.sh
+- **AC7.** The shim's socket protocol is versioned and pinned: the
+  rollback of AC4 works because the previous chiefd adopts runs whose
+  shims the new chiefd spawned, and a chiefd that meets a socket
+  version it does not speak refuses that run and takes the AC5
+  fallback — never a half-spoken socket. The socket is local-only
+  (Unix domain, under the run store's per-run directory, no network
+  listener) and carries only the run's stdio stream and stop/steer
+  verbs; no credential passes through it and the file mode keeps the
+  socket private to the operator's user.
+  Verify: bash control-plane/test.sh
+- **AC8.** [process] Ship as a patch release (the operator's binding
+  answer): the plugin version pair (CHANGELOG.md +
+  `.claude-plugin/plugin.json`) and `control-plane/VERSION` bump
+  patch, `package.json` rides until CDT-827 ships, and the release
+  commit subject ends `(CDT-829)`. The delivery commit carries no run
+  journal, no `.claude/runs/` entry, no `.db` file, no render. The
+  live `dev-team-chiefd` unit is not restarted by this ticket's
+  evidence — every proof rides a test unit or fixtures, per the
+  operator's answer. Halt at plan-approve: the shim design above is
+  the driver's review object.
+
+## Alternatives considered — CDT-829
+
+- **A separate systemd scope for the runner, chiefd unchanged.**
+  Rejected for AC1: the scope solves only the cgroup kill. chiefd
+  still holds the ACP stdio pipes, so the exit still takes the
+  session's client with it, and a restarted chiefd has no route back
+  into the runner's stdio — the CDT-760 finding that the ACP resume
+  rides the same client-driven transport is exactly why a reattach
+  route must exist, and a scope provides none.
+- **chiefd re-exec (replace the binary in place, keep the process).**
+  Rejected: it dodges the restart but not the problem — an upgrade
+  that changes units, shims, or the runner still needs a real
+  restart, and a crashed chiefd (the reboot contract this spec
+  serves) still loses every run today. The reattach route is the
+  fix; re-exec is a special case that would still need it.
+- **Serializing the takeover through a shim daemon per node (one
+  long-lived supervisor owning all runs).** Rejected for AC2's shape:
+  a per-node daemon is a second chiefd-shaped process to upgrade —
+  the same wait-for-idle problem moves one hop. One shim per run
+  keeps the failure domain per run and the lifecycle exactly the
 
 ## Alternatives considered — CDT-816
 
@@ -2802,6 +2981,8 @@ gap, not a guarantee.
 
 | Date | Change |
 |------|--------|
+| 2026-12-14 | CDT-829 AC-wording reconcile (Tech Lead REQUEST CHANGES on the first delivery, `443bacce`): AC1 promised "no ACP message is lost" beside a gap buffer that is bounded, so the promise now rides the bound — nothing is lost within it, the newest bytes are kept past it, the older ones are dropped and named on the shim's log — and AC2's replay sentence reads "within that buffer's bound". AC2 gained the adoption gate the code applies (the host matrix's stream cell, plus AC7's version pin), which the prose had never named, and AC6 gained the `Verify:` line the other ACs carry, naming its assembly proof `TestShimRunRidesTheChiefdUnitRestart`. No buffer size, AC list, or design choice changed. |
+| 2026-12-14 | CDT-829 scoped (light): chiefd stayed on 0.9.25 through three releases because no idle moment comes — two slots are always in use — and a restart kills a run structurally: the runner is a chiefd child inside the unit's `KillMode=control-group` cgroup, and chiefd holds the ACP stdio pipes, so the session loses its client and today's takeover can only re-spawn a fresh attempt. New `### CDT-829` AC1–AC8 with the design named: a per-run shim supervisor (containerd-shim shape) launched in its own transient systemd scope — it owns the runner and its stdio, exposes one local Unix socket per run, and a restarted chiefd reconnects and reattaches as the ACP client (AC1/AC2); `setup.sh` upgrades with active runs, waits bounded for adoption, and rolls the previous binary back on a failed verify (AC3/AC4, both restarts survivable); a shim gone (crash, reboot) falls back to the CDT-660 re-spawn and the journal says which road (AC5); the socket protocol is versioned and local-only so rollback adoption works (AC7); no new journal event kind (AC2, the closed-set rule). Alternatives rejected and recorded: scope-only (does not restore the client), chiefd re-exec (a special case that still needs the route), one per-node shim daemon (moves the wait-for-idle problem a hop). AC8 is the `[process]` release AC (patch; subject ends `(CDT-829)`; `package.json` rides until CDT-827 ships; the live unit never restarted for evidence — halt at plan-approve, the shim design is the driver's review object). |
 | 2026-12-13 | CDT-826 scoped (light): the CDT-812 AC1 shipped close leg fired mid-release on CDT-816 — it journaled `run_completed` `signal: shipped` on the release fold's LOCAL `master` commit `e3e35c4e` (18:18:28Z) while local `master` was ahead of `origin/master` by one, with no `v2.9.35` tag, no push, no CI, Linear open; the ended-turn reading had latched on an earlier turn. Two causes, both in the leg's signal set. New `### CDT-826` AC1–AC3: the commit signal reads `origin/master` (the remote-tracking ref the push moves — chosen over a `vX.Y.Z` tag, which exists before the push), and the ended-turn signal is scoped to the current turn by stamping the last ended-turn frame and requiring it at or after both the ship card's stamp and the matched commit's committer date (second-granularity ties count as after — the CDT-814 stamp lesson). The chief-side shipped render (`ship.go` `shippedNow`) keeps its local-`master` read — scope note, not an AC. AC4 is the `[process]` release AC (patch; subject ends `(CDT-826)`; rework card first, merge card last, per the operator's binding answer). CDT-812 AC1(b) and AC1(c) are superseded on exactly those two points. |
 | 2026-12-13 | CDT-816 AC2 errata (Tech Lead REQUEST CHANGES on the first delivery, `d4e324d6`): the mapping's clean-pass vocabulary was incomplete. `skills/autopilot/self-answer.md` M4 § e answers a clean gate `scope-confirm → proceed`, `plan-approve → approve`, `ship-choice → pr`, so the dominant plan-approve verdict on the live record is `approve` (259 against 44 `proceed`; scope-confirm `approve` 2, ship-choice `approve` 1) and a table that named only `proceed` served `plan` for most runs past plan-approve. AC2's table now names `proceed`/`approve` at all three gates — the rungs, their order, the last-mapped-card rule, and the fail-closed law are unchanged, and the AC's ladder proofs now plant `approve` cards. The same review landed the copy-extract the plan owed (SPEC-003): `chief.foldLedgerCards` is the ledger-set walk `shipCardForTicket` and `ledgerPhase` now share, each keeping only its per-card rule, and `cardMovesOn` names its own fail-closed arm — an unparseable stamp keeps the best card, so a first mapped card stamped unparseably freezes the reading at the earliest rung the set proved. |
 | 2026-12-13 | CDT-816 scoped (light): the served `phase` is null on every live run because the C3 phase-event spool (CDT-642 C3) has no writer — `$MROOT/.claude/runs/spool/` is empty, so `chief.currentPhase` fails closed to nothing and every Chief UI phase bar (SPEC-045 ### CDT-813 AC1) stays grey on real data. The served phase derives at serve time from the records the run already writes — the replayed journal state plus the ticket's decision-card ledger set (the `### CDT-812` AC3 ledger-set rule), mapped onto the UI's ladder vocabulary (`claim`/`plan`/`implement`/`review`/`qa`/`ship`/`wrap`; last mapped card wins, `run_completed` → `wrap`, no data → absent). No new journal event kind, no spool write, no orchestrate-skill change. The live `run.db` CHECK drift and the silent `journalProgress` swallow stay CDT-824's — the phase reading writes no journal row and reads no `run_progress` row. New `### CDT-816` AC1–AC5 plus AC6 as the `[process]` release AC (patch; renders into `/tmp/CDT-816-renders/` for the driver's review, live bars verified post-deploy per the operator's binding answer). |

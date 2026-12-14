@@ -74,7 +74,9 @@ CP_IMAGE="${CP_IMAGE:-$CP_APPROVED_IMAGE}"
 
 CP_BIN_MODE='755' # binaries, SPEC-043 M3
 CP_UNIT_MODE='644' # unit files, SPEC-043 M3
-CP_SERVICES='node-agent chiefd' # the two phase-1 binaries (M1/M3)
+CP_SERVICES='node-agent chiefd chief-shim' # the three shipped binaries (M1/M3;
+# chief-shim joins them for SPEC-044 CDT-829 AC1 — the per-run process supervisor
+# chiefd launches beside it, so the install writes it into the same directory)
 CP_UNIT_SERVICES='chiefd' # the one supervised service (M5) — no node-agent unit
 # Unit files an earlier install shipped and SPEC-043 M5 (the T8 replan) drops.
 # A surviving one is enabled, its binary is gone, and Restart=on-failure
@@ -88,6 +90,10 @@ CP_DENY_TOKENS='sudo su pkexec'
 # The last cp_publish outcome: 'written' | 'mode' | 'same'. The restart trigger
 # CDT-670 AC1 reads (an out-variable, never stdout parsing).
 CP_PUBLISH_STATE='same'
+# The unit cp_install restarted, empty when it restarted none. The setup.sh
+# driver reads it to tell an upgrade restart from a no-op install before it
+# rides the runs through the restart (SPEC-044 CDT-829 AC3).
+CP_RESTARTED_UNIT=''
 
 # ---- phase banners -----------------------------------------------------------
 
@@ -121,7 +127,7 @@ cp_unit_dir() {
 
 cp_bin_path() { # cp_bin_path <service>
   case "$1" in
-    node-agent | chiefd) ;;
+    node-agent | chiefd | chief-shim) ;;
     *) return 1 ;;
   esac
   printf '%s/%s\n' "$(cp_bin_dir)" "$1"
@@ -512,6 +518,7 @@ cp_publish_fn() { # cp_publish_fn <dest> <mode> <producer> [args...]
 
 cp_install() {
   local root svc rc=0 unit chiefd_dirty=0
+  CP_RESTARTED_UNIT=''
   if ! cp_sudo_guard; then
     return 2
   fi
@@ -586,6 +593,7 @@ cp_install() {
     # process's startup takeover scan re-supervises the in-flight run.
     unit=$(cp_unit_name chiefd)
     if cp_systemctl restart "$unit"; then
+      CP_RESTARTED_UNIT="$unit"
       printf 'restarted: %s (the install replaced its binary or unit — SPEC-043 CDT-670 AC1)\n' "$unit"
     else
       printf 'control-plane: systemctl --user restart %s FAILED (SPEC-043 CDT-670 AC1)\n' "$unit" >&2

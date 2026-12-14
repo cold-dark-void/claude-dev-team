@@ -184,6 +184,13 @@ type Chief struct {
 	// skip or refusal to journald on every tick.
 	takeoverSeen map[string]bool
 
+	// Shims is the live-shim reading the takeover scan prefers: a run whose
+	// shim answers is reattached through its socket, so the turn rides a
+	// chiefd restart with no new attempt (SPEC-044 CDT-829 AC2). It also
+	// answers the startup sweep that stops orphan shims (AC5). nil is no
+	// shims at all — the pre-CDT-829 scan, which only re-spawns.
+	Shims Shims
+
 	// titleMemo memoizes the store reading for one record root: the H1 the
 	// backlog item carries, and the empty string for a ticket the store names
 	// no titled item for. The fold reads it on every serve (CDT-789 AC1) and
@@ -401,6 +408,9 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 	}
 	if c.advisor == nil {
 		c.advisor = &bashAdvisorFlags{root: c.pluginRoot}
+	}
+	if c.Shims == nil {
+		c.Shims = newShimSockets(c.mroot)
 	}
 	return c
 }
@@ -1084,6 +1094,16 @@ func (c *Chief) startSupervised(runID string, req hostadapter.StartRequest) <-ch
 func (c *Chief) startSupervisedResume(runID string, req hostadapter.ResumeRequest) <-chan error {
 	return c.superviseRun(runID, req.Host, func(ctx context.Context) (*hostadapter.Capture, error) {
 		return c.Adapter.Resume(ctx, c.eng, req)
+	})
+}
+
+// startSupervisedAdopt is startSupervised's reattach twin (SPEC-044 CDT-829
+// AC2): the run's capture is recorded exactly like a start's, so Correct keeps
+// steering the session, and the verb is Adapter.Adopt — reconnect to the live
+// shim, spawn nothing — on the chief's base context.
+func (c *Chief) startSupervisedAdopt(runID string, req hostadapter.AdoptRequest) <-chan error {
+	return c.superviseRun(runID, req.Host, func(ctx context.Context) (*hostadapter.Capture, error) {
+		return c.Adapter.Adopt(ctx, c.eng, req)
 	})
 }
 

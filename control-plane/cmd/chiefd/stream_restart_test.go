@@ -92,6 +92,14 @@ func (p *chiefdProc) exitedWithin(within time.Duration) bool {
 // test opens a stream.
 func startChiefd(t *testing.T, dir, db, addr, tag string) *chiefdProc {
 	t.Helper()
+	return startChiefdWithEnv(t, dir, db, addr, tag)
+}
+
+// startChiefdWithEnv is startChiefd with extra environment entries, appended
+// after the fixed list so a caller can move a value it sets — the shim suite
+// runs the takeover clock with a short stall limit (SPEC-044 CDT-829 AC6).
+func startChiefdWithEnv(t *testing.T, dir, db, addr, tag string, extra ...string) *chiefdProc {
+	t.Helper()
 	out, err := os.Create(filepath.Join(dir, "chiefd-"+tag+".out"))
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +120,7 @@ func startChiefd(t *testing.T, dir, db, addr, tag string) *chiefdProc {
 		// the journal gains no row the exactly-once comparison did not write.
 		"DEVTEAM_STALL_LIMIT=270",
 	)
+	cmd.Env = append(cmd.Env, extra...)
 	cmd.Stdout, cmd.Stderr = out, errLog
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

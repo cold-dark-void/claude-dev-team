@@ -241,7 +241,12 @@ func (r TakeoverReport) LinesFor(runID string) []string {
 // unconfirmed start is a report line, and the scan moves to the next run.
 // The only error returned is the pass's own — the selection read, or the
 // caller ending the scan.
+//
+// Before the selection, the pass sweeps the orphan shims — the supervisors of
+// runs the journal already closed (SPEC-044 CDT-829 AC5). Like the takeover
+// itself, the sweep writes no journal row.
 func (c *Chief) TakeoverScan(ctx context.Context) (TakeoverReport, error) {
+	c.sweepShims()
 	cands, err := c.takeoverSet(ctx)
 	if err != nil {
 		return TakeoverReport{}, fmt.Errorf("chief: takeover scan: %w", err)
@@ -342,6 +347,15 @@ func (c *Chief) takeoverOne(ctx context.Context, cand takeoverCandidate) Takeove
 		return line
 	}
 	line.Host = string(host)
+	if rep, ok := c.shimAdoptable(cand.RunID, host); ok {
+		// SPEC-044 CDT-829 AC2: a live shim answers for this run, so the
+		// takeover reconnects to the runner that is already working. No spawn,
+		// no attempt increment, no new event kind — the turn continues.
+		line.Reason = fmt.Sprintf("reattached to the live shim (runner pid %d): "+
+			"the turn continues with no new attempt", rep.PID)
+		return c.takeoverAdopt(ctx, cand, host, rep, line)
+	}
+	note := c.shimRefusal(cand.RunID, host)
 	sessionID, err := c.takeoverSessionID(ctx, cand.RunID)
 	if err != nil {
 		line.Outcome = TakeoverRefused
@@ -354,12 +368,83 @@ func (c *Chief) takeoverOne(ctx context.Context, cand takeoverCandidate) Takeove
 		// continues across the crash. The reason line tells the operator
 		// resume from re-spawn on first reading (S1).
 		line.Reason = fmt.Sprintf("resumed host session %s", sessionID)
-		return c.takeoverResume(ctx, cand, host, sessionID, line)
+		return takeoverRoad(c.takeoverResume(ctx, cand, host, sessionID, line), note)
 	}
 	// CDT-661 AC4: no captured id (before-capture hosts, capture-less
 	// starts) or no resume cell (mini-swe) — CDT-660's fresh re-spawn,
 	// byte-identical.
-	return c.takeoverSpawn(ctx, cand, host, line)
+	return takeoverRoad(c.takeoverSpawn(ctx, cand, host, line), note)
+}
+
+// shimAdoptable is the takeover's reattach decision (SPEC-044 CDT-829
+// AC2/AC6/AC7): the run's host must carry the stream capability — the shim
+// owns the pipe that stream rides, so the matrix's stream cell is the gate
+// and the matrix gains no cell for the reattach — and the run's shim socket
+// must answer with the version this chiefd speaks. A socket that answers
+// nothing, a socket of another version, and a host with no stream cell all
+// answer false: the run takes the CDT-660 road.
+func (c *Chief) shimAdoptable(runID string, host hostadapter.Host) (ShimReport, bool) {
+	if c.Shims == nil || !hostadapter.StreamRoute(host) {
+		return ShimReport{}, false
+	}
+	rep, ok := c.Shims.Probe(runID)
+	if !ok || rep.Version != ShimProtocolVersion {
+		return ShimReport{}, false
+	}
+	return rep, true
+}
+
+// shimRefusal is the one report line a shim that cannot be reattached earns
+// (SPEC-044 CDT-829 AC7): a socket that answers a version this chiefd does
+// not speak is named, then the run takes the fallback below. Every other
+// answer is silence — a run with no shim is the pre-CDT-829 shape, and the
+// takeover has always re-spawned it without comment.
+func (c *Chief) shimRefusal(runID string, host hostadapter.Host) string {
+	if c.Shims == nil {
+		return ""
+	}
+	rep, ok := c.Shims.Probe(runID)
+	if !ok || rep.Version == ShimProtocolVersion {
+		return ""
+	}
+	return fmt.Sprintf("its shim speaks socket version %d and this chiefd speaks %d: "+
+		"the reattach is refused (SPEC-044 CDT-829 AC7)", rep.Version, ShimProtocolVersion)
+}
+
+// takeoverRoad names the road the run took when a shim was there to
+// reattach to and was not taken: the fallback line carries the reason the
+// reattach was skipped, so the report says which road the run rode and why
+// (SPEC-044 CDT-829 AC5/AC7).
+func takeoverRoad(out TakeoverRun, note string) TakeoverRun {
+	if note == "" {
+		return out
+	}
+	if out.Reason == "" {
+		out.Reason = note
+	} else {
+		out.Reason = out.Reason + "; the shim reattach was skipped — " + note
+	}
+	return out
+}
+
+// takeoverAdopt is the reattach branch (SPEC-044 CDT-829 AC2): it re-supervises
+// the run through chief.startSupervisedAdopt — the shim reattach, which spawns
+// nothing — and proves the takeover with takeoverSpawn's proof loop. The
+// in-flight request id the shim names rides the reattach so the turn the run
+// was mid-way through closes normally.
+func (c *Chief) takeoverAdopt(ctx context.Context, cand takeoverCandidate,
+	host hostadapter.Host, rep ShimReport, line TakeoverRun) TakeoverRun {
+	since, err := c.takeoverSeq(ctx, cand.RunID)
+	if err != nil {
+		line.Outcome = TakeoverRefused
+		line.Reason = err.Error()
+		return line
+	}
+	errc := c.startSupervisedAdopt(cand.RunID, hostadapter.AdoptRequest{
+		RunID: cand.RunID, Ticket: cand.Ticket, Workflow: cand.Workflow,
+		Model: cand.Model, Host: host, InflightRequestID: rep.RequestID,
+	})
+	return c.takeoverWatch(ctx, cand, since, errc, line)
 }
 
 // takeoverSessionID reads the run's journaled host session id (SPEC-044

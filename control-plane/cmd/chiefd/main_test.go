@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,15 +26,69 @@ import (
 // no build step, no simulated signal.
 const helperArgsEnv = "CDT660_CHIEFD_ARGS"
 
+// shimBinPath is the chief-shim binary the shim suite's launcher execs, built
+// once per suite run: the launch path is proven against the artifact, so the
+// build lives in TestMain (control-plane/shim's shape) and no test builds.
+// shimBinWhy names why a suite has no binary, for the skip message.
+var shimBinPath, shimBinWhy string
+
 // TestMain doubles as the helper entry point: with helperArgsEnv set, this
 // binary is chiefd, running the argv list that variable carries, and it exits
-// with chiefd's exit code.
+// with chiefd's exit code. As the suite, it builds the shim binary the run-ride
+// fixture launches through (SPEC-044 CDT-829 AC6).
 func TestMain(m *testing.M) {
 	if raw := os.Getenv(helperArgsEnv); raw != "" {
 		args := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
 		os.Exit(run(args, os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	os.Exit(setupShimBin(m))
+}
+
+// setupShimBin builds ./cmd/chief-shim for the suite and removes it after. A
+// suite without the binary runs every test unchanged: the shim suite skips and
+// names why.
+func setupShimBin(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "cdt829-chiefd-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "chiefd suite: temp dir:", err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	pkg, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "chiefd suite: work dir:", err)
+		return 1
+	}
+	path := filepath.Join(dir, "chief-shim")
+	// The package dir is cmd/chiefd, so the sibling command is the build target.
+	cmd := exec.Command(goTool(), "build", "-o", path, filepath.Join("..", "chief-shim"))
+	cmd.Dir = pkg
+	cmd.Env = os.Environ()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		shimBinWhy = fmt.Sprintf("build ./cmd/chief-shim: %v\n%s", err, out)
+		fmt.Fprintln(os.Stderr, "chiefd suite:", shimBinWhy)
+		return m.Run()
+	}
+	shimBinPath = path
+	return m.Run()
+}
+
+// goTool is the go binary the suite builds with: $GOROOT/bin/go, else PATH.
+func goTool() string {
+	if root := os.Getenv("GOROOT"); root != "" {
+		if p := filepath.Join(root, "bin", "go"); isExec(p) {
+			return p
+		}
+	}
+	if p, err := exec.LookPath("go"); err == nil {
+		return p
+	}
+	return "go"
+}
+
+func isExec(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
 }
 
 // AC6: the web UI is loopback-only. A non-loopback --addr is refused with

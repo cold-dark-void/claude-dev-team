@@ -64,6 +64,17 @@
 #   CP_VERSION_URL  the /v1/version read the currency row shows (default: the
 #               CP_HTTP_URL origin + /v1/version)
 #   CP_DOCKER_PS_TIMEOUT  the leftover-container probe
+#   CP_RIDE_WAIT / CP_RIDE_POLL   the SPEC-044 CDT-829 AC3 bound on the adoption
+#               wait after the upgrade restart, and its poll interval (seconds)
+#
+# The upgrade ride (SPEC-044 CDT-829 AC3/AC4): a run survives a chiefd restart
+# on its own shim (control-plane/shim — a process supervisor, not the glossary's
+# Deprecation-stub alias). The install snapshots the runs chiefd serves, saves
+# the binary it replaces, and lets `controlplane.chiefd.ride` wait inside
+# CP_RIDE_WAIT for each of them to ride again. A row that FAILED by then, in any
+# other check, triggers `controlplane.chiefd.rollback`: the saved binary is
+# restored, chiefd restarts again, and the same wait proves the runs rode that
+# restart too.
 #
 # Hermetic suite: skills/control-plane/test.sh.
 
@@ -94,6 +105,9 @@ CP_VERSION_URL="${CP_VERSION_URL:-${CP_HTTP_URL%/v1/*}/v1/version}"
 CP_HTTP_TIMEOUT="${CP_HTTP_TIMEOUT:-5}"
 CP_HTTP_WAIT="${CP_HTTP_WAIT:-10}"
 CP_DOCKER_PS_TIMEOUT="${CP_DOCKER_PS_TIMEOUT:-10}"
+# SPEC-044 CDT-829 AC3: the bound on the adoption wait after the upgrade restart.
+CP_RIDE_WAIT="${CP_RIDE_WAIT:-90}"
+CP_RIDE_POLL="${CP_RIDE_POLL:-2}"
 
 CP_MODE='install'
 CP_VERIFY_MODE='install'
@@ -109,6 +123,13 @@ CP_STATE_LIMIT=''
 # cp_probe_start fills these for the hygiene row.
 CP_PROBE_START_RC=''
 CP_PROBE_START_OUT=''
+# The SPEC-044 CDT-829 ride state: the runs riding before the upgrade restart,
+# the binary the AC4 rollback restores, and the per-run verdicts.
+CP_RIDE_IDS=''
+CP_RIDE_BASE=''
+CP_RIDE_SAVED=''
+CP_RIDE_VERDICT=''
+CP_RIDE_RESTARTED=0
 
 # ---------------------------------------------------------------------------
 # Usage and dispatch (SPEC-043 M1)
@@ -118,11 +139,13 @@ cp_usage() {
   cat <<'EOF'
 Usage: setup.sh [--status | --uninstall] [-h|--help]      (bare = install)
 
-  (bare)        preflight, build in the approved image, install both binaries
-                and the chiefd systemd user unit, enable it, print the verify
-                table
+  (bare)        preflight, build in the approved image, install the three
+                binaries and the chiefd systemd user unit, enable it, print the
+                verify table. Active runs ride the restart on their shims
+                (SPEC-044 CDT-829 AC3); a failed verify row rolls the previous
+                chiefd binary back (AC4).
   --status      the verify table only: read-only, no build, no probe start
-  --uninstall   stop, disable, and remove the unit, remove both binaries,
+  --uninstall   stop, disable, and remove the unit, remove the three binaries,
                 reload and reset failed units (Linux side only); the run
                 journal is never touched; the Windows-side removal steps are
                 printed for the operator
@@ -1118,6 +1141,328 @@ cp_row_wsl_idle() {
 }
 
 # ---------------------------------------------------------------------------
+# The upgrade ride: runs riding through a chiefd restart (SPEC-044 CDT-829)
+# ---------------------------------------------------------------------------
+# chiefd supervises a run through the run's shim (control-plane/shim — a
+# process supervisor, not the glossary's Deprecation-stub alias). A restart
+# therefore costs the run nothing: the new chiefd reconnects to each live shim
+# at startup and reattaches as the run's client. This section is the operator's
+# half of AC3/AC4: what was riding before the replace must be riding after it,
+# inside a bound, and a verify FAIL rolls the binary back.
+
+cp_shim_socket() { # cp_shim_socket <run-id> — the run's shim socket path (AC7 layout)
+  printf '%s/.claude/runs/shim/%s/shim.sock\n' "${DEVTEAM_MROOT:-$CP_MROOT}" "$1"
+}
+
+cp_ride_snapshot() {
+  # CDT-829 AC3, the pre-replace half: record the runs chiefd serves as riding,
+  # the seq each one's journal had reached (the AC3 discriminator reads the rows
+  # that land AFTER this moment), and save the binary the AC4 rollback restores.
+  # An unreadable board reads as "nothing riding" — the row then says so, and no
+  # run is blamed for it.
+  local bin rc=0 body rid rows seq
+  CP_RIDE_IDS=''
+  CP_RIDE_BASE=''
+  CP_RIDE_SAVED=''
+  if ! command -v curl >/dev/null 2>&1; then
+    return 0
+  fi
+  if body=$(curl -fsS -m "$CP_HTTP_TIMEOUT" "$CP_HTTP_URL" 2>&1); then rc=0; else rc=$?; fi
+  if [ "$rc" -ne 0 ] || [ -z "$body" ]; then
+    return 0
+  fi
+  CP_RIDE_IDS=$(printf '%s' "$body" \
+    | grep -o -e '"run_id":"[^"]*"' \
+    | sed -e 's/^"run_id":"//' -e 's/"$//' | sort -u | tr '\n' ' ')
+  for rid in $CP_RIDE_IDS; do
+    seq=0
+    if rows=$(cp_run_events "$rid"); then
+      seq=$(printf '%s\n' "$rows" | tail -n 1 \
+        | sed -n 's/^{"seq":\([0-9][0-9]*\).*/\1/p')
+      case "$seq" in
+        '' | *[!0-9]*) seq=0 ;;
+      esac
+    fi
+    CP_RIDE_BASE="$CP_RIDE_BASE$rid $seq
+"
+  done
+  bin=$(cp_bin_path chiefd) || return 0
+  if [ ! -f "$bin" ]; then
+    return 0
+  fi
+  CP_RIDE_SAVED=$(mktemp "${TMPDIR:-/tmp}/dev-team-chiefd-previous.XXXXXX") || return 0
+  if ! cp -- "$bin" "$CP_RIDE_SAVED"; then
+    printf 'control-plane: the previous chiefd binary could not be saved — a failed upgrade cannot roll back (SPEC-044 CDT-829 AC4).\n' >&2
+    rm -f -- "$CP_RIDE_SAVED"
+    CP_RIDE_SAVED=''
+  fi
+  return 0
+}
+
+cp_ride_cleanup() {
+  # The saved binary is the AC4 rollback's payload; once the verify table has
+  # rendered (rolled back or not), it has no further use.
+  if [ -n "$CP_RIDE_SAVED" ]; then
+    rm -f "$CP_RIDE_SAVED" || return 1
+    CP_RIDE_SAVED=''
+  fi
+  return 0
+}
+
+cp_run_state_json() { # cp_run_state_json <run-id> — the journal state; rc 1 unreadable
+  local bin db rc=0 val
+  bin=$(cp_dist_bin journalctl)
+  if [ ! -x "$bin" ]; then
+    return 1
+  fi
+  db=$(cp_probe_db)
+  if [ ! -f "$db" ]; then
+    return 1
+  fi
+  if val=$(cp_run "$bin" read --run-id "$1" --state --db "$db" 2>/dev/null); then rc=0; else rc=$?; fi
+  if [ "$rc" -ne 0 ] || [ -z "$val" ]; then
+    return 1
+  fi
+  printf '%s\n' "$val"
+  return 0
+}
+
+cp_run_events() { # cp_run_events <run-id> — the run's journal rows as NDJSON; rc 1 unreadable
+  local bin db rc=0 val
+  bin=$(cp_dist_bin journalctl)
+  if [ ! -x "$bin" ]; then
+    return 1
+  fi
+  db=$(cp_probe_db)
+  if [ ! -f "$db" ]; then
+    return 1
+  fi
+  if val=$(cp_run "$bin" read --run-id "$1" --events --db "$db" 2>/dev/null); then rc=0; else rc=$?; fi
+  if [ "$rc" -ne 0 ] || [ -z "$val" ]; then
+    return 1
+  fi
+  printf '%s\n' "$val"
+  return 0
+}
+
+cp_ride_base() { # cp_ride_base <run-id> — the run's newest journal seq before the restart
+  local rid base
+  while IFS=' ' read -r rid base || [ -n "$rid" ]; do
+    [ "$rid" = "$1" ] || continue
+    case "$base" in
+      '' | *[!0-9]*) break ;;
+    esac
+    printf '%s\n' "$base"
+    return 0
+  done <<BASE
+$CP_RIDE_BASE
+BASE
+  printf '0\n'
+  return 0
+}
+
+cp_ride_road() {
+  # cp_ride_road <ndjson rows> <baseline seq> — the road the restarted chiefd
+  # took for one run, read from its rows after the baseline:
+  #   adopted   the adoption's stint label `adopted attempt N` (SPEC-044 CDT-829
+  #             AC2) — the same runner, the same attempt
+  #   fallback  a fresh `agent.start` effect — the CDT-660 re-spawn, attempt N+1
+  #   (empty)   the rows name no road yet
+  # The newest road row wins: a run whose rows carry both met two chiefd roads.
+  local row seq road=''
+  while IFS= read -r row || [ -n "$row" ]; do
+    [ -n "$row" ] || continue
+    seq=$(printf '%s' "$row" | sed -n 's/^{"seq":\([0-9][0-9]*\).*/\1/p')
+    [ -n "$seq" ] || continue
+    if [ "$seq" -le "$2" ]; then
+      continue
+    fi
+    case "$row" in
+      *'"kind":"stint_started"'*'"label":"adopted attempt '*) road='adopted' ;;
+      *'"effect":"agent.start"'*) road='fallback' ;;
+    esac
+  done <<ROWS
+$1
+ROWS
+  printf '%s\n' "$road"
+  return 0
+}
+
+cp_run_ride() {
+  # cp_run_ride <run-id> — one verdict word for the AC3 wait:
+  #   adopted    the restarted chiefd reattached the run through its shim — the
+  #              journal's newest road row is the adoption's `adopted attempt N`
+  #              stint label, so the turn continued on its own attempt (AC2)
+  #   fallback   the journal's newest road row is a fresh `agent.start` effect —
+  #              the takeover re-spawned the run (AC3's first rollout)
+  #   done       the run reached a terminal state — it rode out
+  #   unreadable the state or the journal is not readable at all
+  #   pending    alive by its rows, no road named yet
+  # The journal is the discriminator AC3 names. A shim socket is NOT one: the
+  # re-spawned attempt of the first rollout is spawned by the shim-capable
+  # chiefd, so its socket binds inside the ride window and a socket reading
+  # answers "adopted" for a run whose turn did not continue.
+  local val status rows road
+  if ! val=$(cp_run_state_json "$1"); then
+    printf 'unreadable\n'
+    return 0
+  fi
+  status=$(cp_json_field status "$val")
+  case "$status" in
+    completed | failed)
+      printf 'done\n'
+      return 0
+      ;;
+    running | claimed) ;;
+    *)
+      printf 'pending\n'
+      return 0
+      ;;
+  esac
+  if ! rows=$(cp_run_events "$1"); then
+    printf 'unreadable\n'
+    return 0
+  fi
+  road=$(cp_ride_road "$rows" "$(cp_ride_base "$1")")
+  case "$road" in
+    adopted | fallback) printf '%s\n' "$road" ;;
+    *) printf 'pending\n' ;;
+  esac
+  return 0
+}
+
+cp_ride_wait() {
+  # The bounded AC3 wait. Fills CP_RIDE_VERDICT with `<id> <verdict>` lines.
+  # rc 0 every run settled inside the bound · rc 1 a run was still pending at
+  # the deadline (the timeout the row FAILs on).
+  local deadline rid v pending
+  CP_RIDE_VERDICT=''
+  deadline=$(( $(date +%s) + CP_RIDE_WAIT ))
+  while :; do
+    pending=''
+    CP_RIDE_VERDICT=''
+    for rid in $CP_RIDE_IDS; do
+      v=$(cp_run_ride "$rid")
+      CP_RIDE_VERDICT="$CP_RIDE_VERDICT$rid $v
+"
+      if [ "$v" = 'pending' ]; then
+        pending="$pending $rid"
+      fi
+    done
+    if [ -z "$pending" ]; then
+      return 0
+    fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      return 1
+    fi
+    sleep "$CP_RIDE_POLL"
+  done
+}
+
+cp_row_rides() {
+  # controlplane.chiefd.ride — the AC3 row, one line per pre-restart run.
+  local id='controlplane.chiefd.ride' rid v detail='' npend=0 nfall=0 nadopt=0
+  local timed_out=0
+  cp_row_guard "$id" || return 0
+  if [ "$CP_VERIFY_MODE" = 'status' ]; then
+    record_status "$id" 'controlplane' 'SKIP' \
+      'the ride check belongs to an upgrade install, not to a status read (SPEC-044 CDT-829 AC3)' '' || return 0
+    return 0
+  fi
+  if [ "$CP_RIDE_RESTARTED" -ne 1 ]; then
+    record_status "$id" 'controlplane' 'PASS' \
+      'the install replaced no chiefd binary — no unit restarted, so no run had to ride (SPEC-044 CDT-829 AC3)' '' || return 0
+    return 0
+  fi
+  if [ -z "$CP_RIDE_IDS" ]; then
+    record_status "$id" 'controlplane' 'PASS' \
+      'no run was riding before the restart — nothing had to ride through it (SPEC-044 CDT-829 AC3)' '' || return 0
+    return 0
+  fi
+  cp_ride_wait || timed_out=1
+  while IFS=' ' read -r rid v || [ -n "$rid" ]; do
+    [ -n "$rid" ] || continue
+    case "$v" in
+      adopted)
+        nadopt=$((nadopt + 1))
+        detail="$detail $rid: adopted through its shim, no new attempt;"
+        ;;
+      fallback)
+        nfall=$((nfall + 1))
+        detail="$detail $rid: fallback: re-spawn (no shim);"
+        ;;
+      done)
+        detail="$detail $rid: finished before the restart landed;"
+        ;;
+      unreadable)
+        detail="$detail $rid: state unreadable — no run journal to read;"
+        ;;
+      *)
+        npend=$((npend + 1))
+        detail="$detail $rid: not riding;"
+        ;;
+    esac
+  done <<RID
+${CP_RIDE_VERDICT%
+}
+RID
+  detail=${detail# }
+  if [ "$npend" -gt 0 ] || [ "$timed_out" -eq 1 ]; then
+    record_status "$id" 'controlplane' 'FAIL' \
+      "$npend of the runs riding before the restart are not riding $CP_RIDE_WAIT s after it: $detail (SPEC-044 CDT-829 AC3)" \
+      "read the takeover scan: journalctl read --run-id <run-id> --events — the road is the \`adopted attempt N\` stint label or a fresh agent.start row; the shim socket is $(cp_shim_socket '<run-id>'); then run: systemctl --user restart \$(cp_unit_name chiefd)" || return 0
+    return 0
+  fi
+  if [ "$nfall" -gt 0 ]; then
+    record_status "$id" 'controlplane' 'WARN' \
+      "$detail — a run spawned by a chiefd without shims cannot be adopted; the CDT-660 re-spawn carries it (SPEC-044 CDT-829 AC3)" \
+      'the next chiefd restart adopts these runs: from now on each one rides on its shim' || return 0
+    return 0
+  fi
+  record_status "$id" 'controlplane' 'PASS' \
+    "$nadopt run(s) rode through the restart on their shims: $detail (SPEC-044 CDT-829 AC2/AC3)" '' || return 0
+  return 0
+}
+
+cp_row_rollback() {
+  # CDT-829 AC4: the verify table failed after the upgrade restart. Restore the
+  # binary saved before the replace, restart chiefd through the same CDT-670
+  # AC1 path, ride the runs through this second restart, and report it.
+  local id='controlplane.chiefd.rollback' bin unit
+  if [ "$CP_VERIFY_MODE" != 'install' ] || [ "$CP_RIDE_RESTARTED" -ne 1 ] || [ -z "$CP_RIDE_SAVED" ]; then
+    return 0
+  fi
+  count_statuses
+  if [ "$N_FAIL" -eq 0 ]; then
+    return 0
+  fi
+  cp_banner 'rollback (SPEC-044 CDT-829 AC4)'
+  bin=$(cp_bin_path chiefd) || return 0
+  unit=$(cp_unit_name chiefd)
+  if ! cp_publish "$CP_RIDE_SAVED" "$bin" "$CP_BIN_MODE"; then
+    record_status "$id" 'controlplane' 'FAIL' \
+      "the rollback could not restore the previous chiefd binary to $bin (SPEC-044 CDT-829 AC4)" \
+      "restore it by hand from $CP_RIDE_SAVED, then run: systemctl --user restart $unit" || return 0
+    return 0
+  fi
+  if ! cp_systemctl restart "$unit"; then
+    record_status "$id" 'controlplane' 'FAIL' \
+      "the rollback restored $bin and $unit did not restart (SPEC-044 CDT-829 AC4)" \
+      "systemctl --user restart $unit" || return 0
+    return 0
+  fi
+  if cp_ride_wait; then
+    record_status "$id" 'controlplane' 'PASS' \
+      "the previous chiefd binary is restored, $unit restarted, and the runs rode through the rollback too: ${CP_RIDE_VERDICT//$'\n'/ } (SPEC-044 CDT-829 AC4)" '' || return 0
+  else
+    record_status "$id" 'controlplane' 'FAIL' \
+      "the rollback restarted $unit and a run is still not riding: ${CP_RIDE_VERDICT//$'\n'/ } (SPEC-044 CDT-829 AC4)" \
+      "read the takeover scan: journalctl read --run-id <run-id> --events; the live runs need a chiefd that adopts them" || return 0
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------------------
 # The verify walk, render, and exit (SPEC-043 M6/M7)
 # ---------------------------------------------------------------------------
 
@@ -1127,6 +1472,8 @@ cp_verify() {
   cp_banner verify
   cp_row_unit chiefd
   cp_row_chiefd_currency
+  # SPEC-044 CDT-829 AC3: every run that rode into the restart rides out of it.
+  cp_row_rides
   cp_row_node_agent
   cp_row_chiefd_http
   cp_row_probe
@@ -1140,6 +1487,9 @@ cp_verify() {
   cp_row_wsl_systemd
   cp_row_wsl_autostart
   cp_row_wsl_idle
+  # SPEC-044 CDT-829 AC4: a FAIL in the rows above rolls the binary back. It is
+  # the last row so every verdict is in before the rollback decides.
+  cp_row_rollback
   cp_render_table
   status_exit_code || return $?
   return 0
@@ -1171,8 +1521,23 @@ cp_mode_install() {
   # (SPEC-043 AC9 "no partial state").
   cp_banner 'build (journal CLI)'
   cp_build_journal || return 2
-  cp_install || return $?
-  cp_verify install
+  # SPEC-044 CDT-829 AC3/AC4: record the runs chiefd serves as riding, and save
+  # the binary to restore, both before cp_install replaces it and restarts the
+  # unit (units.sh sets CP_RESTARTED_UNIT when it does).
+  cp_ride_snapshot
+  local irc=0
+  cp_install || irc=$?
+  if [ "$irc" -ne 0 ]; then
+    cp_ride_cleanup
+    return "$irc"
+  fi
+  if [ -n "$CP_RESTARTED_UNIT" ]; then
+    CP_RIDE_RESTARTED=1
+  fi
+  local vrc=0
+  cp_verify install || vrc=$?
+  cp_ride_cleanup
+  return $vrc
 }
 
 cp_mode_status() {

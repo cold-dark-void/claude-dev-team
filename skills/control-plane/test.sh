@@ -98,6 +98,7 @@ AGENT_LOG="$STATE/agent.log"
 CURL_LOG="$STATE/curl.log"
 LOGINCTL_LOG="$STATE/loginctl.log"
 JOURNAL_STATE="$STATE/journal-state"
+RIDE_EVENTS="$STATE/ride-events"
 STOP_FLAG="$STATE/stop-called"
 EXEC_LOG="$STATE/execstart.log"
 DB_CREATE_LOG="$STATE/journal-db-created.log"
@@ -128,12 +129,21 @@ fi
 # (SPEC-043 M1: --status writes nothing on a fresh node).
 shift
 fdb=''
+rid=''
+fevents=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --db)
       fdb="${2:-}"
       shift 2 2>/dev/null || shift $#
       ;;
+    --run-id)
+      rid="${2:-}"
+      shift 2 2>/dev/null || shift $#
+      ;;
+    --events)
+      fevents=1
+      shift ;;
     *) shift ;;
   esac
 done
@@ -142,9 +152,27 @@ if [ -n "$fdb" ] && [ ! -f "$fdb" ]; then
   : >"$fdb"
   printf 'created %s\n' "$fdb" >>"${CP_FAKE_DB_CREATE_LOG:-/dev/null}"
 fi
+# `--events` answers the run's rows as NDJSON from the per-run events fixture.
+# A restart lands the planted after-rows (the fake systemctl's doing), which is
+# how the CDT-829 AC3 cases show the new chiefd's rows appearing after the
+# driver took its baseline.
+if [ "$fevents" = "1" ]; then
+  ef="${CP_FAKE_EVENTS_FILE:-}.${rid}"
+  if [ -s "$ef" ]; then
+    cat "$ef"
+    exit 0
+  fi
+  printf 'journalctl read: no events for run "%s"\n' "$rid" >&2
+  exit 1
+fi
 st=''
 if [ -f "${CP_FAKE_STATE_FILE:-}" ]; then
   st=$(head -n 1 "$CP_FAKE_STATE_FILE" 2>/dev/null)
+fi
+# A per-run answer overrides the shared one (SPEC-044 CDT-829: the upgrade-ride
+# cases read a second run's state next to the probe's).
+if [ -n "$rid" ] && [ -f "${CP_FAKE_STATE_FILE:-}.${rid}" ]; then
+  st=$(head -n 1 "${CP_FAKE_STATE_FILE}.${rid}" 2>/dev/null)
 fi
 if [ -z "$st" ] || [ "$st" = "norows" ]; then
   printf 'journalctl read: no events for run "devteam-setup-probe" in %s\n' "${DEVTEAM_RUN_DB:-run.db}" >&2
@@ -296,6 +324,17 @@ for a in "$@"; do
   case "$a" in *.service) unit="$a" ;; esac
 done
 state="${CP_FAKE_SYSTEM_STATE:-running}"
+# CDT-829 AC3: a chiefd restart lands the rows the new chiefd writes — one
+# riding run's takeover road, planted by the case as `<events>.<run>.after`.
+# The driver took its journal baseline before this restart, so these are exactly
+# the rows the AC3 discriminator reads.
+if [ "$verb" = "restart" ] && [ -n "${CP_FAKE_EVENTS_FILE:-}" ]; then
+  for _ev in "$CP_FAKE_EVENTS_FILE".*.after; do
+    [ -f "$_ev" ] || continue
+    _rid=${_ev#"$CP_FAKE_EVENTS_FILE".}
+    cat "$_ev" >>"${CP_FAKE_EVENTS_FILE}.${_rid%.after}" || exit 1
+  done
+fi
 case "$verb" in
   is-system-running)
     printf '%s\n' "$state"
@@ -487,6 +526,7 @@ UL="$UNIT_DIR/dev-team-node-agent.service"  # the pre-T8 unit SPEC-043 M5 drops
 UC="$UNIT_DIR/dev-team-chiefd.service"
 BA="$BIN_DIR/node-agent"
 BC="$BIN_DIR/chiefd"
+BS="$BIN_DIR/chief-shim"
 PIDFILE="$CHECKOUT/.claude/runs/agent/$PROBE_ID.pid"
 WSLCONF="$SCRATCH/wsl.conf"
 
@@ -503,6 +543,9 @@ reset_state() { # fresh install targets, fresh logs, WSL2-with-systemd node
   : >"$DOCKER_LOG"; : >"$SYSTEMCTL_LOG"; : >"$JOURNAL_LOG"
   : >"$AGENT_LOG"; : >"$CURL_LOG"; : >"$LOGINCTL_LOG"; : >"$STOP_FLAG"
   : >"$DB_CREATE_LOG"
+  rm -f -- "$JOURNAL_STATE".*
+  rm -f -- "$RIDE_EVENTS" "$RIDE_EVENTS".*
+  rm -rf -- "$CHECKOUT/.claude/runs/shim"
   printf 'norows\n' >"$JOURNAL_STATE"
   printf '[boot]\nsystemd=true\n' >"$WSLCONF"
   export CP_FAKE_DOCKER_FAIL=0 CP_FAKE_SYSTEMCTL_FAIL=0 CP_FAKE_SYSTEM_STATE=running
@@ -514,6 +557,7 @@ reset_state() { # fresh install targets, fresh logs, WSL2-with-systemd node
   export CP_FAKE_NA_START_FAIL='' CP_FAKE_NA_PIDFILE=none CP_FAKE_NA_PIDFILE_PID="$LIVED"
   export CP_FAKE_JOURNAL_ERR=0
   export CP_FAKE_STATE_FILE="$JOURNAL_STATE" DEVTEAM_MROOT="$CHECKOUT"
+  export CP_FAKE_EVENTS_FILE="$RIDE_EVENTS"
   export DEVTEAM_CP_MROOT="$CHECKOUT" DEVTEAM_CP_WSLCONF="$WSLCONF"
   export CP_FAKE_DOCKER_LOG="$DOCKER_LOG" CP_FAKE_SYSTEMCTL_LOG="$SYSTEMCTL_LOG"
   export CP_FAKE_JOURNAL_LOG="$JOURNAL_LOG" CP_FAKE_AGENT_LOG="$AGENT_LOG"
@@ -521,6 +565,7 @@ reset_state() { # fresh install targets, fresh logs, WSL2-with-systemd node
   export CP_FAKE_STOP_FLAG="$STOP_FLAG"
   export CP_FAKE_DB_CREATE_LOG="$DB_CREATE_LOG"
   export CP_HTTP_TIMEOUT=1 CP_HTTP_WAIT=1 CP_DOCKER_PS_TIMEOUT=2 CP_ASSUME_TTY=0
+  export CP_RIDE_WAIT=90 CP_RIDE_POLL=2
   export CP_FAKE_EXECUTABLE=0 CP_FAKE_SYSTEMCTL_EXEC=0 CP_FAKE_EXEC_RC=0
   export CP_FAKE_EXEC_LOG="$EXEC_LOG" CP_FAKE_UNIT_DIR="$UNIT_DIR"
   export CP_FAKE_SHOW_EMPTY=0 CP_FAKE_CHIEF_DB=''
@@ -544,6 +589,10 @@ run_setup() { # run_setup [args...] -> OUT (combined), RC
 
 set_journal() { # set_journal <json|norows>
   printf '%s\n' "$1" >"$JOURNAL_STATE"
+}
+
+set_run_journal() { # set_run_journal <run-id> <json> — one run's state row
+  printf '%s\n' "$2" >"$JOURNAL_STATE.$1"
 }
 
 fmt_ts() { # fmt_ts <epoch-offset> -> RFC 3339 UTC, the journal's own shape
@@ -716,14 +765,14 @@ for b in '== preflight ==' '== build ==' '== install ==' '== verify =='; do
     bad "install printed no banner for: $b"
   fi
 done
-if [ "$(footer_of)" = '10 pass / 3 warn / 0 fail / 0 skip' ]; then
+if [ "$(footer_of)" = '11 pass / 3 warn / 0 fail / 0 skip' ]; then
   ok "AC1 table: every row PASS except linger and the two Windows-side rows"
 else
-  bad "AC1 footer is $(footer_of), expected '10 pass / 3 warn / 0 fail / 0 skip' — out: $OUT"
+  bad "AC1 footer is $(footer_of), expected '11 pass / 3 warn / 0 fail / 0 skip' — out: $OUT"
 fi
 for pair in 'controlplane.units.chiefd:PASS' 'controlplane.node-agent:PASS' \
   'controlplane.chiefd.api:PASS' 'controlplane.chiefd.journal:PASS' 'controlplane.chiefd.env:PASS' \
-  'controlplane.chiefd.currency:PASS' \
+  'controlplane.chiefd.currency:PASS' 'controlplane.chiefd.ride:PASS' \
   'controlplane.probe:PASS' 'controlplane.probe.hygiene:PASS' \
   'controlplane.runner:PASS' 'controlplane.wsl2.systemd:PASS' \
   'controlplane.linger:WARN' 'controlplane.wsl2.autostart:WARN' 'controlplane.wsl2.idletimeout:WARN'; do
@@ -736,8 +785,8 @@ for pair in 'controlplane.units.chiefd:PASS' 'controlplane.node-agent:PASS' \
     bad "row $id = '${got:-absent}', expected $want"
   fi
 done
-if [ -x "$BA" ] && [ -x "$BC" ]; then
-  ok "install placed both binaries under \$HOME/.local/bin (M3)"
+if [ -x "$BA" ] && [ -x "$BC" ] && [ -x "$BS" ]; then
+  ok "install placed node-agent, chiefd and chief-shim under \$HOME/.local/bin (M3, SPEC-044 AC1)"
 else
   bad "install placed no binaries"
 fi
@@ -746,10 +795,10 @@ if [ -f "$UC" ] && [ "$(mode_of "$UC")" = '644' ] && [ ! -e "$UL" ]; then
 else
   bad "unit files are wrong (chiefd mode $(mode_of "$UC" 2>/dev/null), node-agent unit present: $([ -e "$UL" ] && echo yes || echo no))"
 fi
-if [ -z "$(ls -A "$BIN_DIR" | grep -v -e '^node-agent$' -e '^chiefd$' || true)" ]; then
+if [ -z "$(ls -A "$BIN_DIR" | grep -v -e '^node-agent$' -e '^chiefd$' -e '^chief-shim$' || true)" ]; then
   ok "install puts no journalctl in ~/.local/bin (AC11)"
 else
-  bad "~/.local/bin holds more than the two binaries: $(ls -A "$BIN_DIR" | tr '\n' ' ')"
+  bad "~/.local/bin holds more than the three binaries: $(ls -A "$BIN_DIR" | tr '\n' ' ')"
 fi
 if grep -qF -e '--user daemon-reload' "$SYSTEMCTL_LOG" &&
   grep -qF -e '--user enable --now dev-team-chiefd.service' "$SYSTEMCTL_LOG" &&
@@ -758,10 +807,10 @@ if grep -qF -e '--user daemon-reload' "$SYSTEMCTL_LOG" &&
 else
   bad "install did not enable the units: $(tr '\n' '|' <"$SYSTEMCTL_LOG")"
 fi
-if [ "$(count_lines "$APPROVED" "$DOCKER_LOG")" = '3' ]; then
-  ok "the build ran three times on the approved digest (node-agent, chiefd, journalctl)"
+if [ "$(count_lines "$APPROVED" "$DOCKER_LOG")" = '4' ]; then
+  ok "the build ran four times on the approved digest (node-agent, chiefd, chief-shim, journalctl)"
 else
-  bad "approved-digest build count is $(count_lines "$APPROVED" "$DOCKER_LOG"), expected 3"
+  bad "approved-digest build count is $(count_lines "$APPROVED" "$DOCKER_LOG"), expected 4"
 fi
 if [ -x "$CHECKOUT/control-plane/dist/journalctl" ]; then
   ok "the journal CLI is built into control-plane/dist (SPEC-043 M11)"
@@ -909,15 +958,15 @@ if [ "$RC" -eq 0 ]; then
 else
   bad "M12: second run rc=$RC — out: $OUT"
 fi
-if [ "$(footer_of)" = '10 pass / 3 warn / 0 fail / 0 skip' ]; then
+if [ "$(footer_of)" = '11 pass / 3 warn / 0 fail / 0 skip' ]; then
   ok "M12: the second run reproduces the same footer (AC2 same verdict)"
 else
   bad "M12: second footer is $(footer_of)"
 fi
-if [ "$(printf '%s\n' "$OUT" | grep -c '^unchanged:' || true)" = '3' ]; then
-  ok "M12: all three targets report unchanged (byte-identical unit file)"
+if [ "$(printf '%s\n' "$OUT" | grep -c '^unchanged:' || true)" = '4' ]; then
+  ok "M12: all four targets report unchanged (byte-identical unit file)"
 else
-  bad "M12: unchanged count is $(printf '%s\n' "$OUT" | grep -c '^unchanged:' || true), expected 3"
+  bad "M12: unchanged count is $(printf '%s\n' "$OUT" | grep -c '^unchanged:' || true), expected 4"
 fi
 if [ "$(mtime_of "$UC")" = "$UC_M" ] && [ "$(cksum "$UC" | awk '{print $2}')" = "$UC_B" ]; then
   ok "AC2: the unit file is untouched — same mtime, same bytes"
@@ -1040,7 +1089,7 @@ reset_state
 # An uninstalled node: the fake unit state and the fake API both say "absent".
 export CP_FAKE_UNIT_ACTIVE=inactive CP_FAKE_UNIT_ENABLED=not-found CP_FAKE_CURL_FAIL=1
 run_setup --status
-if [ "$RC" -eq 0 ] && [ "$(footer_of)" = '2 pass / 10 warn / 0 fail / 1 skip' ]; then
+if [ "$RC" -eq 0 ] && [ "$(footer_of)" = '2 pass / 10 warn / 0 fail / 2 skip' ]; then
   ok "--status on an uninstalled node stays WARN-only and exits 0 (the service is opt-in)"
 else
   bad "--status uninstalled: rc=$RC footer=$(footer_of) — out: $OUT"
@@ -1285,8 +1334,8 @@ if [ "$(status_of controlplane.wsl2.systemd)" = 'SKIP' ] &&
 else
   bad "AC7 native-Linux skips: $(footer_of)"
 fi
-if printf '%s\n' "$OUT" | grep -qE '^10 pass / 0 warn / 0 fail / 3 skip$'; then
-  ok "AC7: native Linux reaches the all-PASS table (10 pass, 3 skip)"
+if printf '%s\n' "$OUT" | grep -qE '^11 pass / 0 warn / 0 fail / 3 skip$'; then
+  ok "AC7: native Linux reaches the all-PASS table (11 pass, 3 skip)"
 else
   bad "AC7 native-Linux footer is $(footer_of)"
 fi
@@ -1811,6 +1860,169 @@ if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.currency)" = 'FAIL' ] &
 else
   bad "CDT-678 AC2 stale: rc=$RC currency=$(status_of controlplane.chiefd.currency) row=$(row_of controlplane.chiefd.currency)"
 fi
+reset_state
+
+# ---- 11e. the upgrade ride (SPEC-044 CDT-829 AC3/AC4) ------------------------
+#
+# A run rides a chiefd restart on its shim (control-plane/shim — a process
+# supervisor, not the glossary's Deprecation-stub alias). These cases prove the
+# installer's half: it snapshots the runs chiefd serves, waits bounded for each
+# to ride again, says so on `controlplane.chiefd.ride`, and rolls the binary
+# back on a FAIL (`controlplane.chiefd.rollback`) with the run riding that
+# restart too. The shim socket fixture is a file at the AC7 store path.
+
+RIDE_ID='CDT-829-ride'
+RIDE_SOCK="$CHECKOUT/.claude/runs/shim/$RIDE_ID/shim.sock"
+
+ride_run() { # ride_run — put a live run on the chiefd board
+  printf 'journal row: devteam-setup-probe run_started\njournal row: devteam-setup-probe run_completed\njournal row: %s run_started\n' "$RIDE_ID" >"$JOURNAL"
+  cp -- "$JOURNAL" "$SCRATCH/journal.copy"
+  set_run_journal "$RIDE_ID" "{\"run_id\":\"$RIDE_ID\",\"status\":\"running\",\"terminal\":false,\"owner\":\"host:1\",\"token\":1,\"stall_limit_s\":108,\"last_heartbeat_ts\":\"$(fmt_ts -20)\"}"
+}
+
+ride_socket() { # ride_socket — the run's shim is live at the AC7 store path
+  mkdir -p "$(dirname -- "$RIDE_SOCK")"
+  : >"$RIDE_SOCK"
+}
+
+# The AC3 discriminator is the journal, not the socket: the rows a run carried
+# into the restart are the baseline, and the rows the restarted chiefd writes
+# name its road. The fake systemctl lands the `.after` rows on the restart.
+ride_events() { # ride_events — the rows the run carried into the restart
+  printf '%s\n' \
+    "{\"seq\":1,\"ts\":\"2026-12-14T09:00:00Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"run_claimed\",\"payload\":{\"workflow\":\"orchestrate\",\"model\":\"sonnet\"}}" \
+    "{\"seq\":2,\"ts\":\"2026-12-14T09:00:01Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"run_started\",\"payload\":{\"model\":\"sonnet\"}}" \
+    "{\"seq\":3,\"ts\":\"2026-12-14T09:00:02Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"side_effect\",\"payload\":{\"effect\":\"agent.start\",\"intent\":{\"command\":\"/usr/local/bin/claude\",\"attempt\":1}},\"idempotency_key\":\"agent:start:$RIDE_ID#1\"}" \
+    >"$RIDE_EVENTS.$RIDE_ID"
+}
+
+ride_road() { # ride_road adopted|fallback — the rows the restarted chiefd writes
+  case "$1" in
+    adopted)
+      printf '%s\n' \
+        "{\"seq\":4,\"ts\":\"2026-12-14T09:01:00Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"lease_acquired\",\"payload\":{\"owner\":\"node-agent-77\",\"token\":2,\"reason\":\"takeover\"}}" \
+        "{\"seq\":5,\"ts\":\"2026-12-14T09:01:01Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"stint_started\",\"payload\":{\"stint\":2,\"label\":\"adopted attempt 1\"}}" \
+        >"$RIDE_EVENTS.$RIDE_ID.after"
+      ;;
+    fallback)
+      printf '%s\n' \
+        "{\"seq\":4,\"ts\":\"2026-12-14T09:01:00Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"lease_acquired\",\"payload\":{\"owner\":\"node-agent-77\",\"token\":2,\"reason\":\"takeover\"}}" \
+        "{\"seq\":5,\"ts\":\"2026-12-14T09:01:01Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"side_effect\",\"payload\":{\"effect\":\"agent.kill\",\"intent\":{\"pid\":4242}},\"idempotency_key\":\"agent:stop:$RIDE_ID#1\"}" \
+        "{\"seq\":6,\"ts\":\"2026-12-14T09:01:02Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"side_effect\",\"payload\":{\"effect\":\"agent.start\",\"intent\":{\"command\":\"/usr/local/bin/claude\",\"attempt\":2}},\"idempotency_key\":\"agent:start:$RIDE_ID#2\"}" \
+        "{\"seq\":7,\"ts\":\"2026-12-14T09:01:03Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"stint_started\",\"payload\":{\"stint\":2,\"label\":\"plan\"}}" \
+        >"$RIDE_EVENTS.$RIDE_ID.after"
+      ;;
+  esac
+}
+
+# An upgrade is a chiefd binary with new bytes: CP_FAKE_EXECUTABLE=1 makes the
+# build fake write an executable chiefd, which is what makes cp_install replace
+# the binary and restart the unit (CDT-670 AC1).
+reset_state
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+export CP_FAKE_EXECUTABLE=1
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.ride)" = 'PASS' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID: adopted through its shim, no new attempt"; then
+  ok "CDT-829 AC3: the run that rode in rides out — the ride row is PASS and names the adoption (rc 0)"
+else
+  bad "CDT-829 AC3 adopted: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+if [ -z "$(row_of controlplane.chiefd.rollback)" ]; then
+  ok "CDT-829 AC4: a verify table with no FAIL row runs no rollback"
+else
+  bad "CDT-829 AC4: a clean verify produced a rollback row: $(row_of controlplane.chiefd.rollback)"
+fi
+if [ "$(status_of controlplane.chiefd.currency)" = 'PASS' ] && journal_intact; then
+  ok "CDT-829 AC3: the restart left the unit current and the run journal untouched"
+else
+  bad "CDT-829 AC3 side effects: currency=$(status_of controlplane.chiefd.currency) journal_intact=$(journal_intact && echo yes || echo no)"
+fi
+reset_state
+
+# AC3, the first rollout: the run was spawned by a chiefd with no shims, so the
+# takeover re-spawns it — the row says the CDT-660 re-spawn carries it and stays
+# WARN. The re-spawned attempt is spawned by the shim-capable chiefd, so its
+# socket binds inside the ride window: the socket is present and the journal is
+# what names the road.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road fallback
+ride_socket
+export CP_FAKE_EXECUTABLE=1
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.ride)" = 'WARN' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'fallback: re-spawn (no shim)'; then
+  ok "CDT-829 AC3: a run with no shim is a WARN that names the fallback, exit 0 (first rollout)"
+else
+  bad "CDT-829 AC3 fallback: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+
+# AC3, the bound: a run the new chiefd never adopts names no road in the journal
+# and is a FAIL after CP_RIDE_WAIT.
+export CP_RIDE_WAIT=2 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+printf '{"run_id":"%s","status":"halted","terminal":false,"owner":"host:1","token":1,"stall_limit_s":108,"last_heartbeat_ts":"%s"}\n' \
+  "$RIDE_ID" "$(fmt_ts -20)" >"$JOURNAL_STATE.$RIDE_ID"
+export CP_FAKE_EXECUTABLE=1
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'are not riding 2 s after it'; then
+  ok "CDT-829 AC3: a run left unadopted past the bound is a FAIL row and exit 2"
+else
+  bad "CDT-829 AC3 timeout: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+
+# AC4: the upgrade verify FAILs, so the install rolls the saved binary back,
+# restarts chiefd again, and the riding run survives BOTH restarts.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+cp -- "$BC" "$SCRATCH/chiefd-before-upgrade"
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+# A replaced binary is what makes cp_install restart chiefd (CDT-670 AC1); the
+# stale start timestamp is the FAIL row that triggers the rollback.
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400
+: >"$SYSTEMCTL_LOG"
+run_setup
+rides=$(grep -c -e 'restart dev-team-chiefd.service' "$SYSTEMCTL_LOG" 2>/dev/null || true)
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.rollback)" = 'PASS' ] &&
+  [ "$(status_of controlplane.chiefd.ride)" = 'PASS' ] &&
+  cmp -s "$BC" "$SCRATCH/chiefd-before-upgrade" && [ "$rides" = '2' ]; then
+  ok "CDT-829 AC4: a FAIL row restores the saved chiefd binary and restarts the unit twice (upgrade + rollback)"
+else
+  bad "CDT-829 AC4 rollback: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) rides=$rides restored=$(cmp -s "$BC" "$SCRATCH/chiefd-before-upgrade" && echo yes || echo no) row=$(row_of controlplane.chiefd.rollback)"
+fi
+if [ "$(status_of controlplane.chiefd.rollback)" = 'PASS' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e "$RIDE_ID adopted"; then
+  ok "CDT-829 AC4: the rollback row names the run riding the rollback restart too"
+else
+  bad "CDT-829 AC4 riding the rollback: $(row_of controlplane.chiefd.rollback)"
+fi
+if journal_intact; then
+  ok "CDT-829 AC4: the two restarts wrote nothing to the run journal"
+else
+  bad "CDT-829 AC4: the journal changed across the restarts"
+fi
+if [ -z "$(ls -1 "${TMPDIR:-/tmp}"/dev-team-chiefd-previous.* 2>/dev/null)" ]; then
+  ok "CDT-829 AC4: the saved binary is removed when the run ends"
+else
+  bad "CDT-829 AC4: a saved chiefd binary was left behind in \$TMPDIR"
+fi
+rm -f -- "$SCRATCH/chiefd-before-upgrade"
 reset_state
 
 # ---- 12. the record-and-render pair is shared, not copied -------------------
