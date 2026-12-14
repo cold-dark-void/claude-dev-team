@@ -641,7 +641,8 @@ is-system-running` → `running` (rc 0).
   `GET http://127.0.0.1:8090/v1/version` (loopback only). A failed or
   unreadable version read degrades: the status still follows the unchanged
   start-vs-mtime rule and the detail says the version could not be read — the
-  row never fails on a read it cannot make (CDT-670 AC3).
+  row never fails on a read it cannot make (CDT-670 AC3), superseded on the
+  served-version read by CDT-831 AC5.
   Verify: bash skills/control-plane/test.sh
 - **AC3.** The web UI shows the served version: the page reads `GET /v1/version`
   and renders the `version` and `commit` the running chiefd serves; a failed

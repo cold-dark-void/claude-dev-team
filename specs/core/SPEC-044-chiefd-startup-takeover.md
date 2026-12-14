@@ -2606,6 +2606,109 @@ the agent writes frames, never builds them.
   operator's answer. Halt at plan-approve: the shim design above is
   the driver's review object.
 
+### CDT-831
+
+  On 2026-12-14 at 16:27Z the driver ran `bash
+  skills/control-plane/setup.sh` with no run active — the first
+  upgrade from chiefd 0.9.25 (`f6353ca8`) to 0.9.30 (`285374bc`). The
+  upgrade took chiefd down in three steps, each a distinct defect.
+  (1) A false verify FAIL: `controlplane.probe` read the run journal
+  with `control-plane/dist/journalctl` still dated 2026-11-19 (journal
+  schema 1) against the new chiefd (journal schema 2) — `journal is
+  2, this build writes 1`. The install built `chiefd`, `chief-shim`,
+  and `node-agent` but skipped the journal CLI because the SPEC-043
+  M12 rule rebuilds it only when the dist binary is absent. (2) The
+  CDT-829 AC4 rollback restored the 0.9.25 binary onto a `run.db` the
+  new chiefd had already migrated to schema 2; 0.9.25 refused it and
+  the unit crash-looped to `start-limit-hit`. (3) Three false PASS
+  rows: `controlplane.chiefd.rollback` passed on a ride wait that had
+  nothing to wait for, both it and `controlplane.chiefd.ride` counted
+  all 74 runs the board lists — terminal runs included — and passed
+  on `state unreadable` verdicts, and
+  `controlplane.chiefd.currency` passed while the served version was
+  unreadable (exit 7). The driver recovered by hand in about 40 s
+  (install the `control-plane/dist/chiefd` build, `systemctl --user
+  reset-failed`, start the unit). The fix makes the upgrade path
+  self-recovering on all three defects; the live unit and the live
+  `run.db` are never touched by this ticket's evidence.
+
+- **AC1.** A bare install builds every binary its verify table runs:
+  `chiefd`, `chief-shim`, `node-agent`, and the journal CLI
+  (`control-plane/dist/journalctl`). The SPEC-043 M12 skip
+  ("present — not rebuilt") is gone from install mode and stays only
+  for `--status`. No verify row reads a binary older than the build
+  this run produced: the probe's journal reads, the ride snapshot's
+  state reads, and the ride verdicts' journal reads all read the
+  freshly built CLI, so a stale reader can never turn a healthy
+  upgrade into a false FAIL again.
+  Verify: bash skills/control-plane/test.sh
+- **AC2.** A rollback across a journal schema change is safe. Before
+  the install replaces the chiefd binary and restarts the unit —
+  before the new chiefd first opens the run journal — the upgrade
+  ride snapshot copies `run.db` (the `cp_probe_db` path) alongside
+  the binary it already saves. A rollback restores that copy
+  together with the saved binary, so the restored chiefd meets the
+  schema it wrote and starts. The rollback row names the restore in
+  its detail, including the bound it carries: journal rows the new
+  chiefd wrote between the copy and the rollback are not in the
+  restored copy — the window is the setup run itself. A snapshot
+  that cannot copy the journal is named in the table and refuses the
+  rollback (the new binary stays) rather than restoring a partial
+  state. A rollback never leaves chiefd unable to start.
+  Verify: bash skills/control-plane/test.sh
+- **AC3.** After a rollback restarts the unit, the rollback row is
+  PASS only when the proof is real: the unit answers
+  `systemctl --user is-active` with `active` and `GET $CP_VERSION_URL`
+  returns a version inside `$CP_HTTP_TIMEOUT`. A unit that is not
+  active — crash-looping or `start-limit-hit` — or a version read
+  that fails is a FAIL whose detail names both facts. The CDT-829
+  AC4 "the runs rode through the rollback too" wording is no longer
+  a PASS on its own.
+  Verify: bash skills/control-plane/test.sh
+- **AC4.** The ride rows count only runs that were riding before the
+  restart. The ride snapshot names a run as riding only when its
+  state is active at snapshot time (`running` or `claimed`, read
+  from the served board or the run journal state); terminal runs the
+  board also lists are excluded from
+  `controlplane.chiefd.ride` and from the rollback's ride wait. With
+  no run active, the ride row says so and passes. An `unreadable`
+  verdict — a run in the ride set whose state or journal cannot be
+  read — is never a PASS: it FAILs the ride row. The rollback row's
+  PASS rests on AC3's proof, never on a ride wait that had nothing
+  to wait for.
+  Verify: bash skills/control-plane/test.sh
+- **AC5.** `controlplane.chiefd.currency` FAILs when the served
+  version is unreadable: the unit is active but `GET $CP_VERSION_URL`
+  does not answer a version field inside `$CP_HTTP_TIMEOUT` —
+  connection refused, timeout, or an answer without a version. The
+  start-vs-mtime rule and the mtime-or-start-unreadable WARN are
+  unchanged. This supersedes CDT-670 AC3's "the currency row never
+  fails on a read it cannot make" on exactly this point: the
+  served-version read is the row's own health signal, not
+  decoration.
+  Verify: bash skills/control-plane/test.sh
+- **AC6.** The hermetic suite reproduces the incident shape end to
+  end on a test unit and fixtures — never the live
+  `dev-team-chiefd` unit, never the live `run.db`: a fixture upgrade
+  whose journal schema moves (an old-schema journal under a chiefd
+  that writes the new schema), a forced verify failure, the rollback
+  restoring both the binary and the journal copy, and a chiefd that
+  serves `GET /v1/version` after the rollback. The same proofs cover
+  the row scope: the ride and rollback rows count only the runs
+  active before the restart, a terminal run is never in the ride
+  set, an unreadable served version FAILs the currency row, and the
+  stale dist journal CLI is rebuilt before any verify read (AC1).
+  Verify: bash skills/control-plane/test.sh
+- **AC7.** [process] Ship as a patch release (the operator's binding
+  answer): the plugin version triple (`CHANGELOG.md`,
+  `.claude-plugin/plugin.json`, `package.json`) and
+  `control-plane/VERSION` bump patch, and the release commit subject
+  ends `(CDT-831)`. The card protocol: no card is ever
+  `decided_by: user`, no decision is ever `halt`; a `rework`
+  ship-choice card lands before the release commit and the `merge`
+  card only after the push succeeds. The delivery commit carries no
+  `.db` file, no `.claude/runs/` entry, no render.
+
 ### CDT-820
 
   CDT-820 scopes the foreign flake CDT-814's ship gate named
@@ -3052,6 +3155,7 @@ gap, not a guarantee.
 
 | Date | Change |
 |------|--------|
+| 2026-12-14 | CDT-831 scoped (light): the 16:27Z upgrade incident, three defects in one run — the verify probe read its journal with `control-plane/dist/journalctl` still on the SPEC-043 M12 "present — not rebuilt" path (schema 1 reader against a schema-2 chiefd: a false FAIL), the CDT-829 AC4 rollback restored the 0.9.25 binary onto a `run.db` the new chiefd had already migrated to schema 2 (crash-loop to `start-limit-hit`, about 40 s of chiefd down, hand-recovered), and three rows passed on nothing (`controlplane.chiefd.rollback` on a ride wait with nothing to wait for, ride rows over all 74 board runs including terminal ones with `state unreadable` counted as riding, `controlplane.chiefd.currency` passing on an unreadable served version). New `### CDT-831` AC1–AC7: the install builds every binary its verify table runs, the journal CLI included (AC1, the M12 skip gone from install mode); the ride snapshot copies `run.db` before the new chiefd first opens it and the rollback restores the copy with the old binary (AC2 — chosen over refusing the rollback, which the ticket offered as the other arm, because it keeps CDT-829 AC4's one rollback contract and loses no riding run; the bound — rows written between copy and restore — is named in the table); the rollback PASS rests on `is-active` plus a served `GET /v1/version` (AC3); the ride rows count only runs active before the restart and never pass on `state unreadable` (AC4); the currency row FAILs on an unreadable served version (AC5, superseding CDT-670 AC3's never-fail rule on exactly this point); the suite reproduces the incident shape on a test unit and fixtures (AC6). AC7 is the `[process]` release AC (patch; subject ends `(CDT-831)`; rework ship-choice card before the release commit, merge card after the push; never `decided_by: user`, never `halt`). |
 | 2026-12-14 | CDT-829 AC-wording reconcile (Tech Lead REQUEST CHANGES on the first delivery, `443bacce`): AC1 promised "no ACP message is lost" beside a gap buffer that is bounded, so the promise now rides the bound — nothing is lost within it, the newest bytes are kept past it, the older ones are dropped and named on the shim's log — and AC2's replay sentence reads "within that buffer's bound". AC2 gained the adoption gate the code applies (the host matrix's stream cell, plus AC7's version pin), which the prose had never named, and AC6 gained the `Verify:` line the other ACs carry, naming its assembly proof `TestShimRunRidesTheChiefdUnitRestart`. No buffer size, AC list, or design choice changed. |
 | 2026-12-14 | CDT-829 scoped (light): chiefd stayed on 0.9.25 through three releases because no idle moment comes — two slots are always in use — and a restart kills a run structurally: the runner is a chiefd child inside the unit's `KillMode=control-group` cgroup, and chiefd holds the ACP stdio pipes, so the session loses its client and today's takeover can only re-spawn a fresh attempt. New `### CDT-829` AC1–AC8 with the design named: a per-run shim supervisor (containerd-shim shape) launched in its own transient systemd scope — it owns the runner and its stdio, exposes one local Unix socket per run, and a restarted chiefd reconnects and reattaches as the ACP client (AC1/AC2); `setup.sh` upgrades with active runs, waits bounded for adoption, and rolls the previous binary back on a failed verify (AC3/AC4, both restarts survivable); a shim gone (crash, reboot) falls back to the CDT-660 re-spawn and the journal says which road (AC5); the socket protocol is versioned and local-only so rollback adoption works (AC7); no new journal event kind (AC2, the closed-set rule). Alternatives rejected and recorded: scope-only (does not restore the client), chiefd re-exec (a special case that still needs the route), one per-node shim daemon (moves the wait-for-idle problem a hop). AC8 is the `[process]` release AC (patch; subject ends `(CDT-829)`; `package.json` rides until CDT-827 ships; the live unit never restarted for evidence — halt at plan-approve, the shim design is the driver's review object). |
 | 2026-12-14 | CDT-820 scoped (light): the foreign flake CDT-814's ship gate named (2026-12-13) — `control-plane/journal` `TestReplayProjectsEveryKind` (`replay_test.go:203: attempt boundary = "…:30Z", want the run_started ts "…:29Z"`) — is a stale test, not a replay defect: the assertion pins CDT-719 AC1's boundary to the `run_started` row while CDT-731 AC3 and CDT-751 AC2 moved it to the `run_resumed` row's ts (`applyResume` already implements that; `State.AttemptTS`'s doc states it), and the seed's two halts and two resumes put the last resume row and `events[1]` in different wall-clock seconds whenever the burst of appends crosses one — RFC3339 second precision, the same second-truncation family CDT-814 cured in `chief/e2e_test.go`. New `### CDT-820` AC1–AC4: the boundary assertion reads the last `run_resumed` row's ts back from the seeded rows (row identity, no wall-clock constant), the package-wide sweep on same-second row dependence found exactly this one site, the CDT-808/CDT-814 50-run `-race` proof under parallel load, and AC4 is the `[process]` release AC (patch; `control-plane/VERSION` moves per the CDT-692 gate, the plugin triple rides, subject ends `(CDT-820)`). Scope-time inventory: no other assertion in `control-plane/journal` depends on live-seed rows sharing a second. |

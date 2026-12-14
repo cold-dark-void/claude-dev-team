@@ -15,8 +15,12 @@
 # path, AC13 hygiene, the CDT-670 chiefd currency row (PASS / FAIL with the
 # restart command / WARN on an unreadable read, AC3) and the CDT-678 AC2
 # served-version display on it (the /v1/version read, the dev/unstamped name,
-# the unreadable-read degrade), the M5 ExecStart target
-# run for real by the fake manager, and the record-status single home.
+# the unreadable read as the CDT-831 AC5 FAIL), the M5 ExecStart target
+# run for real by the fake manager, the record-status single home, and the
+# SPEC-044 CDT-829/CDT-831 upgrade path: the ride set, the ride bound, the
+# unreadable rider, the schema-safe binary + journal rollback, and the rollback
+# proof (is-active + GET /v1/version) — on a test unit and fixtures only, never
+# the live dev-team-chiefd unit and never the live run.db.
 #
 # Run: bash skills/control-plane/test.sh   (exit 0 clean, 1 on any FAIL)
 set -u
@@ -102,10 +106,11 @@ RIDE_EVENTS="$STATE/ride-events"
 STOP_FLAG="$STATE/stop-called"
 EXEC_LOG="$STATE/execstart.log"
 DB_CREATE_LOG="$STATE/journal-db-created.log"
+MIGRATE_LOG="$STATE/schema-migration.log"
 NODE_JSON="$CHECKOUT/.claude/dev-team/node.json"
 : >"$DOCKER_LOG"; : >"$SYSTEMCTL_LOG"; : >"$JOURNAL_LOG"
-: >"$AGENT_LOG"; : >"$CURL_LOG"; : >"$LOGINCTL_LOG"; : >"$EXEC_LOG"
-: >"$STOP_FLAG"
+: >"$AGENT_LOG"; : >"$CURL_LOG"; : >"$LOGINCTL_LOG"
+: >"$EXEC_LOG"; : >"$MIGRATE_LOG"; : >"$DB_CREATE_LOG"; : >"$STOP_FLAG"
 printf 'norows\n' >"$JOURNAL_STATE"
 
 # ---- the service-CLI fakes (planted into control-plane/dist by the build) ----
@@ -119,7 +124,8 @@ if [ "${1:-}" != "read" ]; then
   printf 'fake journalctl: unknown verb\n' >&2
   exit 64
 fi
-if [ "${CP_FAKE_JOURNAL_ERR:-0}" = "1" ]; then
+if [ "${CP_FAKE_JOURNAL_ERR:-0}" = "1" ] ||
+  { [ -n "${CP_FAKE_JOURNAL_BREAK_FILE:-}" ] && [ -f "${CP_FAKE_JOURNAL_BREAK_FILE}" ]; }; then
   printf 'journalctl read: unable to open database file: disk full\n' >&2
   exit 1
 fi
@@ -324,6 +330,25 @@ for a in "$@"; do
   case "$a" in *.service) unit="$a" ;; esac
 done
 state="${CP_FAKE_SYSTEM_STATE:-running}"
+# The SPEC-044 CDT-831 fixture hooks, both fired by a chiefd restart:
+#   CP_FAKE_DB_SCHEMA_MIGRATE=1 — the new chiefd rewrites the run journal into
+#     its new schema (the 2026-12-14 incident shape: the journal the previous
+#     chiefd wrote is gone the moment the new one opens it).
+#   CP_FAKE_JOURNAL_BREAK_ON_RESTART=1 — every journal read after the restart
+#     fails, which is how a ride verdict reads as `unreadable`.
+if [ "$verb" = "restart" ] && [ "${CP_FAKE_DB_SCHEMA_MIGRATE:-0}" = "1" ]; then
+  _db="${DEVTEAM_RUN_DB:-${DEVTEAM_MROOT:-.}/.claude/runs/run.db}"
+  _mig="${CP_FAKE_DB_MIGRATE_LOG:-/dev/null}.migrated"
+  if [ -f "$_db" ] && [ ! -f "$_mig" ]; then
+    printf 'schema 2: journal rows rewritten by the new chiefd\n' >>"$_db"
+    printf 'migrated %s\n' "$_db" >>"${CP_FAKE_DB_MIGRATE_LOG:-/dev/null}"
+    : >"$_mig"
+  fi
+fi
+if [ "$verb" = "restart" ] && [ "${CP_FAKE_JOURNAL_BREAK_ON_RESTART:-0}" = "1" ] &&
+  [ -n "${CP_FAKE_JOURNAL_BREAK_FILE:-}" ]; then
+  printf 'broken\n' >"$CP_FAKE_JOURNAL_BREAK_FILE" || exit 1
+fi
 # CDT-829 AC3: a chiefd restart lands the rows the new chiefd writes — one
 # riding run's takeover road, planted by the case as `<events>.<run>.after`.
 # The driver took its journal baseline before this restart, so these are exactly
@@ -570,6 +595,13 @@ reset_state() { # fresh install targets, fresh logs, WSL2-with-systemd node
   export CP_FAKE_EXEC_LOG="$EXEC_LOG" CP_FAKE_UNIT_DIR="$UNIT_DIR"
   export CP_FAKE_SHOW_EMPTY=0 CP_FAKE_CHIEF_DB=''
   export CP_FAKE_START_TS=now
+  # The SPEC-044 CDT-831 fixture hooks: the schema-moving chiefd restart and the
+  # journal that stops answering after it (both off by default).
+  export CP_FAKE_DB_SCHEMA_MIGRATE=0 CP_FAKE_JOURNAL_BREAK_ON_RESTART=0
+  export CP_FAKE_JOURNAL_BREAK_FILE="$STATE/journal-broken"
+  export CP_FAKE_DB_MIGRATE_LOG="$MIGRATE_LOG"
+  rm -f -- "$CP_FAKE_JOURNAL_BREAK_FILE" "$MIGRATE_LOG.migrated"
+  : >"$MIGRATE_LOG"
   # The identity the running chiefd serves on GET /v1/version (CDT-678 AC2).
   export CP_FAKE_CHIEF_VERSION='0.4.0' CP_FAKE_CHIEF_COMMIT='abc1234'
   export CP_FAKE_VERSION_FAIL=0 CP_FAKE_VERSION_NO_FIELD=0
@@ -593,6 +625,19 @@ set_journal() { # set_journal <json|norows>
 
 set_run_journal() { # set_run_journal <run-id> <json> — one run's state row
   printf '%s\n' "$2" >"$JOURNAL_STATE.$1"
+}
+
+# SPEC-044 CDT-831 AC4: an ACTIVE run on the served board is a rider, so a case
+# that leaves the probe run `running` at install time owes it a readable journal
+# and a road for the restarted chiefd. Without the rows its ride verdict is
+# `unreadable`, which is a FAIL by design, not a probe-flow result.
+probe_rides() { # probe_rides — the probe run carries rows and rides the restart
+  printf '%s\n' \
+    "{\"seq\":1,\"ts\":\"2026-12-14T09:00:00Z\",\"run_id\":\"$PROBE_ID\",\"kind\":\"run_started\",\"payload\":{\"model\":\"native\"}}" \
+    >"$RIDE_EVENTS.$PROBE_ID"
+  printf '%s\n' \
+    "{\"seq\":2,\"ts\":\"2026-12-14T09:01:00Z\",\"run_id\":\"$PROBE_ID\",\"kind\":\"stint_started\",\"payload\":{\"stint\":2,\"label\":\"adopted attempt 1\"}}" \
+    >"$RIDE_EVENTS.$PROBE_ID.after"
 }
 
 fmt_ts() { # fmt_ts <epoch-offset> -> RFC 3339 UTC, the journal's own shape
@@ -993,10 +1038,16 @@ if has 'journal state completed'; then
 else
   bad "M12: the re-run did not report the recorded outcome"
 fi
-if has 'not rebuilt'; then
-  ok "M12: the journal CLI is not rebuilt when it is present"
+if has 'built: control-plane/dist/journalctl' &&
+  grep -qF -e './cmd/journalctl' "$DOCKER_LOG"; then
+  ok "SPEC-044 CDT-831 AC1: install mode rebuilds the journal CLI on every run (the M12 skip is gone)"
 else
-  bad "M12: the journal CLI rebuilt on every run"
+  bad "CDT-831 AC1: the journal CLI was not rebuilt on the second run — out: $(printf '%s\n' "$OUT" | grep -e 'journalctl' | tr '\n' '|')"
+fi
+if ! has 'not rebuilt'; then
+  ok "CDT-831 AC1: no install path reports a stale journal CLI as good enough"
+else
+  bad "CDT-831 AC1: the install reported 'not rebuilt' — a stale reader can outlive the chiefd it reads"
 fi
 
 # ---- 6. --status writes nothing (SPEC-043 M1) --------------------------------
@@ -1345,6 +1396,7 @@ reset_state
 
 reset_state
 set_journal "{\"run_id\":\"devteam-setup-probe\",\"status\":\"running\",\"terminal\":false,\"owner\":\"host:4242\",\"token\":1,\"stall_limit_s\":108,\"last_heartbeat_ts\":\"$(fmt_ts -20)\"}"
+probe_rides
 run_setup
 if [ "$(status_of controlplane.probe)" = 'WARN' ] && [ "$RC" -eq 0 ] &&
   ! grep -qF -e ' start ' "$AGENT_LOG"; then
@@ -1465,6 +1517,7 @@ reset_state
 set_journal "{\"run_id\":\"devteam-setup-probe\",\"status\":\"running\",\"terminal\":false,\"owner\":\"host:4242\",\"token\":1,\"stall_limit_s\":108,\"last_heartbeat_ts\":\"$(fmt_ts -20)\"}"
 PATH_SAVE=$PATH
 PATH="$BSD_BIN:$PATH"
+probe_rides
 run_setup
 PATH=$PATH_SAVE
 if [ "$(status_of controlplane.probe)" = 'WARN' ] && [ "$RC" -eq 0 ] &&
@@ -1488,6 +1541,7 @@ reset_state
 # (spec § Q1a: the takeover start exits 0 and writes one run, not two).
 reset_state
 set_journal "{\"run_id\":\"devteam-setup-probe\",\"status\":\"running\",\"terminal\":false,\"owner\":\"host:4242\",\"token\":1,\"stall_limit_s\":108,\"last_heartbeat_ts\":\"$(fmt_ts -600)\"}"
+probe_rides
 run_setup
 if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.probe)" = 'PASS' ] &&
   [ "$(count_lines ' start --run-id' "$AGENT_LOG")" = '1' ]; then
@@ -1508,6 +1562,7 @@ fi
 # An undatable heartbeat dates as expired, matching run.Lease.Expired.
 reset_state
 set_journal '{"run_id":"devteam-setup-probe","status":"running","terminal":false,"owner":"host:4242","token":1,"stall_limit_s":108,"last_heartbeat_ts":"not-a-timestamp"}'
+probe_rides
 run_setup
 if [ "$(count_lines ' start --run-id' "$AGENT_LOG")" = '1' ] &&
   [ "$(status_of controlplane.probe)" = 'PASS' ]; then
@@ -1811,7 +1866,8 @@ reset_state
 # ---- 11d. the CDT-678 served-version display on the currency row (AC2) -------
 # The verdict stays the CDT-670 AC3 start-vs-mtime rule; the detail additionally
 # names the version + commit the running chiefd answers on its /v1/version verb.
-# A read that cannot be made is named, never a FAIL.
+# SPEC-044 CDT-831 AC5 changed the failure path: an active chiefd that answers no
+# version is the row's own health signal, so the unreadable read is a FAIL.
 
 reset_state
 run_setup
@@ -1843,11 +1899,16 @@ for _shape in failed no-field; do
     export CP_FAKE_VERSION_NO_FIELD=1
   fi
   run_setup
-  if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.currency)" = 'PASS' ] &&
+  if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.currency)" = 'FAIL' ] &&
     row_of controlplane.chiefd.currency | grep -qF -e 'the served version is unreadable'; then
-    ok "CDT-678 AC2: an unreadable version read ($_shape) is named, the verdict stays PASS"
+    ok "CDT-831 AC5: an unreadable served version ($_shape) FAILs the currency row (exit 2)"
   else
-    bad "CDT-678 AC2 degrade ($_shape): rc=$RC currency=$(status_of controlplane.chiefd.currency) row=$(row_of controlplane.chiefd.currency)"
+    bad "CDT-831 AC5 unreadable served version ($_shape): rc=$RC currency=$(status_of controlplane.chiefd.currency) row=$(row_of controlplane.chiefd.currency)"
+  fi
+  if run_setup --status && [ "$(status_of controlplane.chiefd.currency)" = 'WARN' ]; then
+    ok "CDT-831 AC5: --status reads the same unreadable served version as WARN ($_shape)"
+  else
+    bad "CDT-831 AC5 --status served version ($_shape): rc=$RC currency=$(status_of controlplane.chiefd.currency)"
   fi
 done
 reset_state
@@ -1967,13 +2028,27 @@ fi
 reset_state
 
 # AC3, the bound: a run the new chiefd never adopts names no road in the journal
-# and is a FAIL after CP_RIDE_WAIT.
+# and is a FAIL after CP_RIDE_WAIT. The run is `running` at the snapshot — an
+# active state is what makes it a rider (SPEC-044 CDT-831 AC4).
 export CP_RIDE_WAIT=2 CP_RIDE_POLL=1
 run_setup
 ride_run
 ride_events
 printf '{"run_id":"%s","status":"halted","terminal":false,"owner":"host:1","token":1,"stall_limit_s":108,"last_heartbeat_ts":"%s"}\n' \
   "$RIDE_ID" "$(fmt_ts -20)" >"$JOURNAL_STATE.$RIDE_ID"
+export CP_FAKE_EXECUTABLE=1
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.ride)" = 'PASS' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'no run was riding before the restart'; then
+  ok "CDT-831 AC4: a run that was not active at the snapshot is not in the ride set (the row says nothing was riding)"
+else
+  bad "CDT-831 AC4 non-active run: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+export CP_RIDE_WAIT=2 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
 export CP_FAKE_EXECUTABLE=1
 run_setup
 if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
@@ -2023,6 +2098,198 @@ else
   bad "CDT-829 AC4: a saved chiefd binary was left behind in \$TMPDIR"
 fi
 rm -f -- "$SCRATCH/chiefd-before-upgrade"
+reset_state
+
+# ---- 11f. the CDT-831 upgrade incident (SPEC-044 CDT-831 AC1-AC6) -------------
+#
+# The 2026-12-14 16:27Z incident, reproduced end to end on a test unit and
+# fixtures: an old-schema journal under a chiefd upgrade that moves the schema, a
+# forced verify FAIL, a rollback that restores BOTH the binary and the journal
+# copy, and a chiefd that serves GET /v1/version after the rollback. Nothing here
+# is live: every binary is the fake build's, every unit path is the scratch $HOME,
+# every journal is $SCRATCH/…/checkout/.claude/runs/run.db (CDT-831 AC6).
+
+# AC1: the stale dist journal CLI is rebuilt before anything reads with it.
+reset_state
+mkdir -p "$CHECKOUT/control-plane/dist"
+cat >"$CHECKOUT/control-plane/dist/journalctl" <<'STALE'
+#!/usr/bin/env bash
+# A journal CLI from an older install (journal schema 1). Against the schema-2
+# journal the new chiefd wrote it refuses every read — the 16:27Z false FAIL.
+printf 'journalctl read: journal is 2, this build writes 1\n' >&2
+exit 1
+STALE
+chmod 755 "$CHECKOUT/control-plane/dist/journalctl"
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.probe)" = 'PASS' ] &&
+  grep -qF -e 'CP_FAKE_JOURNAL_LOG' "$CHECKOUT/control-plane/dist/journalctl"; then
+  ok "CDT-831 AC1: the install rebuilt the stale dist journal CLI before any verify read (rc 0, no false FAIL)"
+else
+  bad "CDT-831 AC1 stale reader: rc=$RC probe=$(status_of controlplane.probe) dist=$(head -n 4 "$CHECKOUT/control-plane/dist/journalctl" | tr '\n' '|')"
+fi
+if grep -qF -e "$CHECKOUT/control-plane/dist/journalctl read --run-id $PROBE_ID --state" "$JOURNAL_LOG"; then
+  ok "CDT-831 AC1: the probe's journal reads ran through the freshly built CLI (dist path, AC11)"
+else
+  bad "CDT-831 AC1 verify reads: $(tr '\n' '|' <"$JOURNAL_LOG")"
+fi
+reset_state
+
+# AC4: a terminal run the board also lists is never in the ride set — the
+# completed probe run sits on the board beside the riding run.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+export CP_FAKE_EXECUTABLE=1
+run_setup
+if [ "$(status_of controlplane.chiefd.ride)" = 'PASS' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID: adopted" &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e "$PROBE_ID"; then
+  ok "CDT-831 AC4: the ride row counts only the run that was active before the restart (the completed probe run is out)"
+else
+  bad "CDT-831 AC4 ride scope: ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+
+# AC4: an unreadable verdict is never a PASS — a rider whose journal stops
+# answering after the restart FAILs the ride row.
+export CP_RIDE_WAIT=4 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_JOURNAL_BREAK_ON_RESTART=1
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID: state unreadable" &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'an unreadable verdict is never a PASS'; then
+  ok "CDT-831 AC4: a rider whose journal cannot be read FAILs the ride row (exit 2)"
+else
+  bad "CDT-831 AC4 unreadable rider: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+
+# The incident: an upgrade whose chiefd moves the journal schema, a FAIL row that
+# forces the rollback, and the restore of the binary AND the pre-migration journal.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+cp -- "$BC" "$SCRATCH/chiefd-previous"
+ride_run
+# The journal as the snapshot copies it: ride_run rewrote it (the riding run's
+# run_started row), so this is the schema-1 journal the restore must return.
+cp -- "$JOURNAL" "$SCRATCH/journal-schema1"
+ride_events
+ride_road adopted
+ride_socket
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 CP_FAKE_DB_SCHEMA_MIGRATE=1
+: >"$SYSTEMCTL_LOG"
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.rollback)" = 'PASS' ] &&
+  cmp -s "$BC" "$SCRATCH/chiefd-previous"; then
+  ok "CDT-831 AC2: the forced verify FAIL rolled the previous chiefd binary back (exit 2)"
+else
+  bad "CDT-831 AC2 binary rollback: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) restored=$(cmp -s "$BC" "$SCRATCH/chiefd-previous" && echo yes || echo no) row=$(row_of controlplane.chiefd.rollback)"
+fi
+if [ -s "$MIGRATE_LOG" ] && [ "$(count_lines 'schema 2' "$JOURNAL")" = '0' ] &&
+  cmp -s "$JOURNAL" "$SCRATCH/journal-schema1"; then
+  ok "CDT-831 AC2: the new chiefd migrated the journal schema and the rollback restored the pre-migration copy with the binary"
+else
+  bad "CDT-831 AC2 journal restore: migrated=$(count_lines 'migrated' "$MIGRATE_LOG") markers=$(count_lines 'schema 2' "$JOURNAL") equal=$(cmp -s "$JOURNAL" "$SCRATCH/journal-schema1" && echo yes || echo no)"
+fi
+if row_of controlplane.chiefd.rollback | grep -qF -e 'the run journal copy' &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'the bound is this setup run'; then
+  ok "CDT-831 AC2: the rollback row names the copy restore and the bound it carries (rows between copy and restore are lost)"
+else
+  bad "CDT-831 AC2 row detail: $(row_of controlplane.chiefd.rollback)"
+fi
+if [ "$(status_of controlplane.chiefd.rollback)" = 'PASS' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'it serves version 0.4.0 commit abc1234' &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'is-active: active'; then
+  ok "CDT-831 AC3: the rollback PASS names its proof — the unit is active and GET /v1/version answers a version"
+else
+  bad "CDT-831 AC3 rollback proof: $(row_of controlplane.chiefd.rollback)"
+fi
+if [ "$(count_lines '/v1/version' "$CURL_LOG")" -ge '2' ] &&
+  tail -n 6 "$CURL_LOG" | grep -qF -e '/v1/version'; then
+  ok "CDT-831 AC3: the served-version read ran after the rollback restart (chiefd serves GET /v1/version)"
+else
+  bad "CDT-831 AC3 read order: $(tr '\n' '|' <"$CURL_LOG")"
+fi
+if [ "$(status_of controlplane.chiefd.rollback)" = 'PASS' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e "$RIDE_ID adopted"; then
+  ok "CDT-831 AC4: the rollback rode the active run through the second restart and named it"
+else
+  bad "CDT-831 AC4 rollback ride: $(row_of controlplane.chiefd.rollback)"
+fi
+if [ -z "$(ls -1 "${TMPDIR:-/tmp}"/dev-team-run-db-previous.* 2>/dev/null)" ]; then
+  ok "CDT-831 AC2: the journal copy is removed when the run ends"
+else
+  bad "CDT-831 AC2: a saved run.db copy was left behind in \$TMPDIR"
+fi
+rm -f -- "$SCRATCH/chiefd-previous" "$SCRATCH/journal-schema1"
+reset_state
+
+# AC3: a rollback whose unit comes back NOT active — the crash-loop /
+# start-limit-hit shape of the incident — is a FAIL that names both facts.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 CP_FAKE_UNIT_ACTIVE=failed
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.rollback)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'is-active: failed' &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'it serves version 0.4.0'; then
+  ok "CDT-831 AC3: a unit that is not active after the rollback is a FAIL that names both readings (exit 2)"
+else
+  bad "CDT-831 AC3 not-active: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) row=$(row_of controlplane.chiefd.rollback)"
+fi
+reset_state
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_VERSION_FAIL=1
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.currency)" = 'FAIL' ] &&
+  [ "$(status_of controlplane.chiefd.rollback)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'the served version is unreadable' &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'is-active: active'; then
+  ok "CDT-831 AC3/AC5: an unreadable served version FAILs the currency row and refuses the rollback PASS (exit 2)"
+else
+  bad "CDT-831 AC3 unreadable served version: rc=$RC currency=$(status_of controlplane.chiefd.currency) rolled=$(status_of controlplane.chiefd.rollback) row=$(row_of controlplane.chiefd.rollback)"
+fi
+reset_state
+
+# AC2, the refusal arm: a snapshot that cannot copy the journal refuses the
+# rollback and leaves the new binary in place. chmod 000 blocks the copy only for
+# a non-root user, so the case says so on a root run.
+if [ "$(id -u)" -ne 0 ]; then
+  export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+  run_setup
+  cp -- "$BC" "$SCRATCH/chiefd-previous"
+  cp -- "$JOURNAL" "$SCRATCH/journal.copy"
+  chmod 000 "$JOURNAL"
+  export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400
+  run_setup
+  chmod 644 "$JOURNAL"
+  if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.rollback)" = 'FAIL' ] &&
+    row_of controlplane.chiefd.rollback | grep -qF -e 'REFUSED' &&
+    row_of controlplane.chiefd.rollback | grep -qF -e 'the new chiefd binary stays' &&
+    ! cmp -s "$BC" "$SCRATCH/chiefd-previous" && journal_intact; then
+    ok "CDT-831 AC2: a journal the snapshot cannot copy refuses the rollback (the new binary stays, the journal is untouched)"
+  else
+    bad "CDT-831 AC2 refusal: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) restored=$(cmp -s "$BC" "$SCRATCH/chiefd-previous" && echo yes || echo no) row=$(row_of controlplane.chiefd.rollback)"
+  fi
+  rm -f -- "$SCRATCH/chiefd-previous"
+else
+  ok "CDT-831 AC2 refusal: SKIP (root ignores chmod 000, so the copy cannot be forced to fail)"
+fi
 reset_state
 
 # ---- 12. the record-and-render pair is shared, not copied -------------------

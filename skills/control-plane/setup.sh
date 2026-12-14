@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # skills/control-plane/setup.sh — /setup control-plane: one command, three modes
-# (CDT-658 T3; SPEC-043 M1/M6/M7/M10/M11/M12, AC1/AC2/AC3/AC6/AC7/AC10/AC11/AC12/AC13).
+# (CDT-658 T3; SPEC-043 M1/M6/M7/M10/M11/M12, AC1/AC2/AC3/AC6/AC7/AC10/AC11/AC12/AC13;
+# SPEC-044 CDT-829 AC3/AC4 and CDT-831 AC1-AC5 for the upgrade path).
 #
 # SUBPROCESS CLI — never source it. It composes the two modules that own the
 # mechanics: skills/control-plane/preflight.sh (SPEC-043 M2, `cp_preflight`) and
@@ -26,7 +27,9 @@
 # main-process start time with the installed binary's mtime: current is PASS,
 # a process that predates the binary is FAIL with the exact restart command,
 # an unreadable read is WARN. units.sh restarts the unit on a replaced binary
-# (CDT-670 AC1), so a fresh install lands PASS.
+# (CDT-670 AC1), so a fresh install lands PASS. SPEC-044 CDT-831 AC5 adds the
+# served-version verdict: a unit that is running (start time readable) and
+# answers no version on GET $CP_VERSION_URL inside $CP_HTTP_TIMEOUT is a FAIL.
 #
 # The probe (SPEC-043 M11 as ruled by the T0 spike, spec § Q1a/Q1b/Q1c):
 #   - run id `devteam-setup-probe`, one `node-agent start --command <no-op>`;
@@ -75,6 +78,21 @@
 # other check, triggers `controlplane.chiefd.rollback`: the saved binary is
 # restored, chiefd restarts again, and the same wait proves the runs rode that
 # restart too.
+#
+# SPEC-044 CDT-831 hardens that upgrade path (the 2026-12-14 16:27Z incident):
+#   AC1 — install mode rebuilds control-plane/dist/journalctl every run, so no
+#         verify read runs a reader older than the build it is checking;
+#   AC2 — the snapshot also copies the run journal (`cp_probe_db`) before the
+#         new chiefd first opens it, and the rollback restores that copy with
+#         the saved binary, so a rollback across a journal schema change lands
+#         on a journal the restored chiefd can open. A failed copy refuses the
+#         rollback (the new binary stays);
+#   AC3 — the rollback row PASSes on a real proof: the unit is `active` and
+#         GET $CP_VERSION_URL answers a version inside $CP_HTTP_TIMEOUT;
+#   AC4 — the ride set holds only runs whose state was active at the snapshot,
+#         and an `unreadable` verdict FAILs the ride row;
+#   AC5 — `controlplane.chiefd.currency` FAILs when the served version is
+#         unreadable on an active unit.
 #
 # Hermetic suite: skills/control-plane/test.sh.
 
@@ -125,11 +143,20 @@ CP_PROBE_START_RC=''
 CP_PROBE_START_OUT=''
 # The SPEC-044 CDT-829 ride state: the runs riding before the upgrade restart,
 # the binary the AC4 rollback restores, and the per-run verdicts.
+# CDT-831 adds the journal copy the rollback restores beside that binary
+# (CP_RIDE_SAVED_DB) and the flag that refuses the rollback when the copy
+# failed (CP_RIDE_DB_UNCOPYABLE), plus the served-version read the currency and
+# rollback rows share.
 CP_RIDE_IDS=''
 CP_RIDE_BASE=''
 CP_RIDE_SAVED=''
+CP_RIDE_SAVED_DB=''
+CP_RIDE_DB_UNCOPYABLE=0
 CP_RIDE_VERDICT=''
 CP_RIDE_RESTARTED=0
+CP_SERVED_VERSION=''
+CP_SERVED_COMMIT=''
+CP_SERVED_ERR=''
 
 # ---------------------------------------------------------------------------
 # Usage and dispatch (SPEC-043 M1)
@@ -297,13 +324,12 @@ cp_probe_pidfile() {
 
 cp_build_journal() {
   # journalctl is verify plumbing, never an install target (AC11), so it is not
-  # in CP_SERVICES. Build it on demand; a present binary is left alone (M12:
-  # the second run rebuilds nothing and stays silent).
+  # in CP_SERVICES. Install mode builds it on EVERY run (SPEC-044 CDT-831 AC1):
+  # a dist CLI that predates this build reads a journal the new chiefd wrote
+  # with the old schema, and that false FAIL rolls a healthy upgrade back.
+  # The SPEC-043 M12 "present — not rebuilt" skip is gone from install mode;
+  # --status builds nothing at all (M1), which is where that skip lives now.
   local root="$CP_MROOT" saved rc=0
-  if [ -x "$root/control-plane/dist/journalctl" ]; then
-    printf 'built: control-plane/dist/journalctl (present — not rebuilt, SPEC-043 M12)\n'
-    return 0
-  fi
   if [ ! -d "$root/control-plane/cmd/journalctl" ]; then
     printf 'control-plane: no control-plane/cmd/journalctl — the journal CLI cannot be built (SPEC-043 AC5).\n' >&2
     return 2
@@ -576,21 +602,23 @@ cp_row_unit() {
   return 0
 }
 
-cp_served_version_clause() {
-  # The version clause of the chiefd currency row (SPEC-043 CDT-678 AC2): what
-  # the running chiefd answers on GET $CP_VERSION_URL — the identity stamped
-  # into the binary that is running, read from the same loopback API the api
-  # row probes, bounded by $CP_HTTP_TIMEOUT. The clause always prints, and
-  # every failure path prints the unreadable form: the currency row never
-  # fails on this read (CDT-670 AC3).
-  local tool='' body='' rc=0 ver='' sha=''
+cp_served_version_read() {
+  # The GET $CP_VERSION_URL read, bounded by $CP_HTTP_TIMEOUT — the identity
+  # stamped into the binary that is running. Fills CP_SERVED_VERSION and
+  # CP_SERVED_COMMIT (rc 0), or CP_SERVED_ERR with the reason the read cannot be
+  # made (rc 1). SPEC-044 CDT-831 AC5 makes this read a verdict signal on the
+  # currency row and the AC3 proof of the rollback row, not decoration.
+  local tool='' body='' rc=0
+  CP_SERVED_VERSION=''
+  CP_SERVED_COMMIT=''
+  CP_SERVED_ERR=''
   if command -v curl >/dev/null 2>&1; then
     tool='curl'
   elif command -v wget >/dev/null 2>&1; then
     tool='wget'
   else
-    printf 'the served version is unreadable (no HTTP client on PATH)'
-    return 0
+    CP_SERVED_ERR='no HTTP client on PATH'
+    return 1
   fi
   if [ "$tool" = 'curl' ]; then
     body=$(curl -fsS -m "$CP_HTTP_TIMEOUT" "$CP_VERSION_URL" 2>&1) || rc=$?
@@ -598,17 +626,28 @@ cp_served_version_clause() {
     body=$(wget -q -T "$CP_HTTP_TIMEOUT" -t 1 -O - "$CP_VERSION_URL" 2>&1) || rc=$?
   fi
   if [ "$rc" -ne 0 ]; then
-    printf 'the served version is unreadable (GET %s exit %s)' "$CP_VERSION_URL" "$rc"
+    CP_SERVED_ERR=$(printf 'GET %s exit %s' "$CP_VERSION_URL" "$rc")
+    return 1
+  fi
+  CP_SERVED_VERSION=$(cp_json_field version "$body")
+  CP_SERVED_COMMIT=$(cp_json_field commit "$body")
+  if [ -z "$CP_SERVED_VERSION" ]; then
+    CP_SERVED_ERR=$(printf 'GET %s answers no version field' "$CP_VERSION_URL")
+    return 1
+  fi
+  return 0
+}
+
+cp_served_version_clause() {
+  # The version clause of the chiefd currency row (SPEC-043 CDT-678 AC2) built
+  # from the last cp_served_version_read — call the read first. Every failure
+  # path prints the unreadable form.
+  if [ -z "$CP_SERVED_ERR" ]; then
+    printf 'it serves version %s commit %s (GET %s — SPEC-043 CDT-678 AC2)' \
+      "$CP_SERVED_VERSION" "${CP_SERVED_COMMIT:-unstamped}" "$CP_VERSION_URL"
     return 0
   fi
-  ver=$(cp_json_field version "$body")
-  sha=$(cp_json_field commit "$body")
-  if [ -z "$ver" ]; then
-    printf 'the served version is unreadable (GET %s answers no version field)' "$CP_VERSION_URL"
-    return 0
-  fi
-  printf 'it serves version %s commit %s (GET %s — SPEC-043 CDT-678 AC2)' \
-    "$ver" "${sha:-unstamped}" "$CP_VERSION_URL"
+  printf 'the served version is unreadable (%s)' "$CP_SERVED_ERR"
   return 0
 }
 
@@ -619,8 +658,12 @@ cp_row_chiefd_currency() {
   # superseded code (the install restarts it, AC1; this row proves it). An
   # unreadable read is WARN, never a spurious FAIL. CDT-678 AC2 adds the
   # identity the running process serves: the verdict stays the start-vs-mtime
-  # rule, the detail names the version and commit.
-  local id='controlplane.chiefd.currency' unit bin mtime start served
+  # rule, the detail names the version and commit. CDT-831 AC5 supersedes
+  # CDT-670 AC3's "never fails on a read it cannot make" on the served-version
+  # read alone: a unit that is running (readable start time) and answers no
+  # version inside $CP_HTTP_TIMEOUT is a FAIL — that read is the row's own
+  # health signal, not decoration.
+  local id='controlplane.chiefd.currency' unit bin mtime start served served_ok=0
   cp_row_guard "$id" || return 0
   unit=$(cp_unit_name chiefd)
   bin=$(cp_bin_path chiefd)
@@ -632,6 +675,7 @@ cp_row_chiefd_currency() {
   fi
   mtime=$(cp_file_mtime_epoch "$bin") || mtime=''
   start=$(cp_unit_start_epoch "$unit") || start=''
+  if cp_served_version_read; then served_ok=1; fi
   served=$(cp_served_version_clause)
   if [ -z "$mtime" ] || [ -z "$start" ]; then
     record_status "$id" 'controlplane' 'WARN' \
@@ -640,6 +684,12 @@ cp_row_chiefd_currency() {
     return 0
   fi
   if [ "$start" -ge "$mtime" ]; then
+    if [ "$served_ok" -eq 0 ]; then
+      cp_row_absent "$id" \
+        "the running chiefd started after the installed binary was written (process start $start, binary mtime $mtime) but $served — an active chiefd that answers no version inside $CP_HTTP_TIMEOUT s is a FAIL (SPEC-044 CDT-831 AC5)" \
+        "systemctl --user restart $unit — then read: GET $CP_VERSION_URL" || return 0
+      return 0
+    fi
     record_status "$id" 'controlplane' 'PASS' \
       "the running chiefd started after the installed binary was written (process start $start, binary mtime $mtime — SPEC-043 CDT-670 AC3); $served" '' || return 0
     return 0
@@ -1158,12 +1208,39 @@ cp_ride_snapshot() {
   # CDT-829 AC3, the pre-replace half: record the runs chiefd serves as riding,
   # the seq each one's journal had reached (the AC3 discriminator reads the rows
   # that land AFTER this moment), and save the binary the AC4 rollback restores.
+  # SPEC-044 CDT-831 narrows and hardens that snapshot:
+  #   AC4 — a run is riding only when its journal state is active HERE
+  #         (`running`/`claimed`); a terminal run the board also lists is out,
+  #         and a state this snapshot cannot read names no rider.
+  #   AC2 — the run journal (`cp_probe_db`) is copied beside the saved binary
+  #         BEFORE the install replaces the binary and restarts the unit, so the
+  #         rollback restores a journal the saved chiefd can open. A copy that
+  #         fails is recorded and refuses the rollback.
   # An unreadable board reads as "nothing riding" — the row then says so, and no
   # run is blamed for it.
-  local bin rc=0 body rid rows seq
+  local bin rc=0 body rid rows seq db val st
   CP_RIDE_IDS=''
   CP_RIDE_BASE=''
   CP_RIDE_SAVED=''
+  CP_RIDE_SAVED_DB=''
+  CP_RIDE_DB_UNCOPYABLE=0
+  db=$(cp_probe_db)
+  if [ -f "$db" ]; then
+    # The copy goes first: the new chiefd must never open the journal before the
+    # pre-migration bytes are safe (AC2). No journal database at all is a fresh
+    # node — there is no schema to restore, so it is not a copy failure.
+    if CP_RIDE_SAVED_DB=$(mktemp "${TMPDIR:-/tmp}/dev-team-run-db-previous.XXXXXX") &&
+      cp -- "$db" "$CP_RIDE_SAVED_DB"; then
+      :
+    else
+      printf 'control-plane: the run journal %s could not be copied — a failed upgrade cannot roll back (SPEC-044 CDT-831 AC2).\n' "$db" >&2
+      if [ -n "$CP_RIDE_SAVED_DB" ]; then
+        rm -f -- "$CP_RIDE_SAVED_DB" || true
+      fi
+      CP_RIDE_SAVED_DB=''
+      CP_RIDE_DB_UNCOPYABLE=1
+    fi
+  fi
   if ! command -v curl >/dev/null 2>&1; then
     return 0
   fi
@@ -1171,9 +1248,19 @@ cp_ride_snapshot() {
   if [ "$rc" -ne 0 ] || [ -z "$body" ]; then
     return 0
   fi
-  CP_RIDE_IDS=$(printf '%s' "$body" \
+  for rid in $(printf '%s' "$body" \
     | grep -o -e '"run_id":"[^"]*"' \
-    | sed -e 's/^"run_id":"//' -e 's/"$//' | sort -u | tr '\n' ' ')
+    | sed -e 's/^"run_id":"//' -e 's/"$//' | sort -u); do
+    # The state read is the journal CLI this run just built (AC1).
+    val=''
+    st=''
+    if val=$(cp_run_state_json "$rid"); then
+      st=$(cp_json_field status "$val")
+    fi
+    case "$st" in
+      running | claimed) CP_RIDE_IDS="$CP_RIDE_IDS$rid " ;;
+    esac
+  done
   for rid in $CP_RIDE_IDS; do
     seq=0
     if rows=$(cp_run_events "$rid"); then
@@ -1200,11 +1287,15 @@ cp_ride_snapshot() {
 }
 
 cp_ride_cleanup() {
-  # The saved binary is the AC4 rollback's payload; once the verify table has
-  # rendered (rolled back or not), it has no further use.
+  # The saved binary and the saved journal are the AC4 rollback's payload; once
+  # the verify table has rendered (rolled back or not), they have no further use.
   if [ -n "$CP_RIDE_SAVED" ]; then
     rm -f "$CP_RIDE_SAVED" || return 1
     CP_RIDE_SAVED=''
+  fi
+  if [ -n "$CP_RIDE_SAVED_DB" ]; then
+    rm -f "$CP_RIDE_SAVED_DB" || return 1
+    CP_RIDE_SAVED_DB=''
   fi
   return 0
 }
@@ -1360,8 +1451,11 @@ cp_ride_wait() {
 }
 
 cp_row_rides() {
-  # controlplane.chiefd.ride — the AC3 row, one line per pre-restart run.
-  local id='controlplane.chiefd.ride' rid v detail='' npend=0 nfall=0 nadopt=0
+  # controlplane.chiefd.ride — the AC3 row, one line per pre-restart run. The
+  # set is the runs that were ACTIVE at the snapshot (SPEC-044 CDT-831 AC4), and
+  # an `unreadable` verdict — a rider whose state or journal cannot be read at
+  # all — FAILs the row: it is never a PASS.
+  local id='controlplane.chiefd.ride' rid v detail='' npend=0 nfall=0 nadopt=0 nunread=0
   local timed_out=0
   cp_row_guard "$id" || return 0
   if [ "$CP_VERIFY_MODE" = 'status' ]; then
@@ -1395,6 +1489,7 @@ cp_row_rides() {
         detail="$detail $rid: finished before the restart landed;"
         ;;
       unreadable)
+        nunread=$((nunread + 1))
         detail="$detail $rid: state unreadable — no run journal to read;"
         ;;
       *)
@@ -1407,6 +1502,12 @@ ${CP_RIDE_VERDICT%
 }
 RID
   detail=${detail# }
+  if [ "$nunread" -gt 0 ]; then
+    record_status "$id" 'controlplane' 'FAIL' \
+      "$nunread of the runs riding before the restart cannot be read at all — an unreadable verdict is never a PASS (SPEC-044 CDT-831 AC4): $detail" \
+      "read the journal with the CLI this run built: $(cp_dist_bin journalctl) read --run-id <run-id> --state — a reader older than this build cannot read the journal the new chiefd wrote" || return 0
+    return 0
+  fi
   if [ "$npend" -gt 0 ] || [ "$timed_out" -eq 1 ]; then
     record_status "$id" 'controlplane' 'FAIL' \
       "$npend of the runs riding before the restart are not riding $CP_RIDE_WAIT s after it: $detail (SPEC-044 CDT-829 AC3)" \
@@ -1424,11 +1525,41 @@ RID
   return 0
 }
 
+cp_unit_active_state() {
+  # cp_unit_active_state <unit> — the `systemctl --user is-active` answer on
+  # stdout; rc 0 only for `active`. The SPEC-044 CDT-831 AC3 proof reads it.
+  local state='' rc=0
+  if ! command -v systemctl >/dev/null 2>&1; then
+    printf 'unreadable (no systemctl on PATH)\n'
+    return 1
+  fi
+  if state=$(cp_systemctl is-active "$1" 2>/dev/null); then rc=0; else rc=$?; fi
+  state=$(cp_pf_trim "${state%%$'\n'*}")
+  printf '%s\n' "${state:-unreadable}"
+  if [ "$rc" -eq 0 ] && [ "$state" = 'active' ]; then
+    return 0
+  fi
+  return 1
+}
+
+cp_journal_restore_clause() {
+  # cp_journal_restore_clause <copy-path> — the SPEC-044 CDT-831 AC2 sentence
+  # the rollback row names: the copy it restored and the bound the copy carries.
+  printf 'the run journal copy (%s) is restored with it — the copy carries the journal as it stood before the new chiefd first opened it, so rows the new chiefd wrote between the copy and this restore are NOT in it: the bound is this setup run' "$1"
+}
+
 cp_row_rollback() {
   # CDT-829 AC4: the verify table failed after the upgrade restart. Restore the
-  # binary saved before the replace, restart chiefd through the same CDT-670
-  # AC1 path, ride the runs through this second restart, and report it.
-  local id='controlplane.chiefd.rollback' bin unit
+  # binary saved before the replace and, SPEC-044 CDT-831 AC2, the run journal
+  # copy taken beside it, so the restored chiefd meets the schema it wrote.
+  # Restart chiefd through the same CDT-670 AC1 path and prove the unit is
+  # serving again before the row says PASS (CDT-831 AC3: `is-active` answers
+  # `active` AND GET $CP_VERSION_URL answers a version inside $CP_HTTP_TIMEOUT —
+  # the ride wait alone is never a PASS). A snapshot that could not copy the
+  # journal refuses the rollback: the new binary stays (AC2).
+  local id='controlplane.chiefd.rollback' bin unit db restore='' proof
+  local active_state='' active_rc=0 served_ok=0 served=''
+  local rid v npend=0 nunread=0
   if [ "$CP_VERIFY_MODE" != 'install' ] || [ "$CP_RIDE_RESTARTED" -ne 1 ] || [ -z "$CP_RIDE_SAVED" ]; then
     return 0
   fi
@@ -1439,11 +1570,34 @@ cp_row_rollback() {
   cp_banner 'rollback (SPEC-044 CDT-829 AC4)'
   bin=$(cp_bin_path chiefd) || return 0
   unit=$(cp_unit_name chiefd)
+  db=$(cp_probe_db)
+  if [ "$CP_RIDE_DB_UNCOPYABLE" -eq 1 ]; then
+    record_status "$id" 'controlplane' 'FAIL' \
+      "the upgrade snapshot could not copy the run journal ($db), so the rollback is REFUSED and the new chiefd binary stays — restoring the previous binary onto a journal the new chiefd migrated leaves the unit unable to start (SPEC-044 CDT-831 AC2)" \
+      "read the journal by hand: $(cp_dist_bin journalctl) read --run-id <run-id> --state --db $db — then run: systemctl --user restart $unit" || return 0
+    return 0
+  fi
+  if [ -n "$CP_RIDE_SAVED_DB" ]; then
+    # Stop before the restore: a running chiefd holds the journal open and the
+    # restore replaces the whole file (the copy is the pre-migration journal).
+    cp_systemctl stop "$unit" || \
+      printf 'control-plane: systemctl --user stop %s failed — the rollback continues with the journal restore (SPEC-044 CDT-831 AC2).\n' "$unit" >&2
+  fi
   if ! cp_publish "$CP_RIDE_SAVED" "$bin" "$CP_BIN_MODE"; then
     record_status "$id" 'controlplane' 'FAIL' \
       "the rollback could not restore the previous chiefd binary to $bin (SPEC-044 CDT-829 AC4)" \
       "restore it by hand from $CP_RIDE_SAVED, then run: systemctl --user restart $unit" || return 0
     return 0
+  fi
+  if [ -n "$CP_RIDE_SAVED_DB" ]; then
+    if cp -- "$CP_RIDE_SAVED_DB" "$db"; then
+      restore=$(cp_journal_restore_clause "$CP_RIDE_SAVED_DB")
+    else
+      record_status "$id" 'controlplane' 'FAIL' \
+        "the rollback restored $bin but could not put the run journal copy back at $db — the previous chiefd would meet the migrated journal, so the copy is at $CP_RIDE_SAVED_DB for a hand restore (SPEC-044 CDT-831 AC2)" \
+        "cp $CP_RIDE_SAVED_DB $db, then run: systemctl --user restart $unit" || return 0
+      return 0
+    fi
   fi
   if ! cp_systemctl restart "$unit"; then
     record_status "$id" 'controlplane' 'FAIL' \
@@ -1451,14 +1605,43 @@ cp_row_rollback() {
       "systemctl --user restart $unit" || return 0
     return 0
   fi
-  if cp_ride_wait; then
-    record_status "$id" 'controlplane' 'PASS' \
-      "the previous chiefd binary is restored, $unit restarted, and the runs rode through the rollback too: ${CP_RIDE_VERDICT//$'\n'/ } (SPEC-044 CDT-829 AC4)" '' || return 0
-  else
+  # AC3 (CDT-831): the proof the PASS rests on. Both readings name themselves in
+  # every FAIL detail, so a crash-looping or start-limit-hit unit cannot hide.
+  if active_state=$(cp_unit_active_state "$unit"); then active_rc=0; else active_rc=$?; fi
+  if cp_served_version_read; then served_ok=1; fi
+  served=$(cp_served_version_clause)
+  proof="$served, unit $unit is-active: $active_state"
+  if [ "$active_rc" -ne 0 ] || [ "$served_ok" -eq 0 ]; then
+    record_status "$id" 'controlplane' 'FAIL' \
+      "the rollback restored the previous chiefd binary${restore:+ and the journal copy} and restarted $unit, but chiefd is not serving: $proof (SPEC-044 CDT-831 AC3)" \
+      "systemctl --user status $unit — then read: GET $CP_VERSION_URL" || return 0
+    return 0
+  fi
+  cp_ride_wait
+  while IFS=' ' read -r rid v || [ -n "$rid" ]; do
+    [ -n "$rid" ] || continue
+    case "$v" in
+      pending) npend=$((npend + 1)) ;;
+      unreadable) nunread=$((nunread + 1)) ;;
+    esac
+  done <<RV
+${CP_RIDE_VERDICT%
+}
+RV
+  if [ "$npend" -gt 0 ]; then
     record_status "$id" 'controlplane' 'FAIL' \
       "the rollback restarted $unit and a run is still not riding: ${CP_RIDE_VERDICT//$'\n'/ } (SPEC-044 CDT-829 AC4)" \
-      "read the takeover scan: journalctl read --run-id <run-id> --events; the live runs need a chiefd that adopts them" || return 0
+      "read the takeover scan: $(cp_dist_bin journalctl) read --run-id <run-id> --events; the live runs need a chiefd that adopts them" || return 0
+    return 0
   fi
+  if [ "$nunread" -gt 0 ]; then
+    record_status "$id" 'controlplane' 'FAIL' \
+      "the rollback restarted $unit and $nunread of the riding runs cannot be read at all — an unreadable verdict is never a PASS: ${CP_RIDE_VERDICT//$'\n'/ } (SPEC-044 CDT-831 AC4)" \
+      "read the journal with the CLI this run built: $(cp_dist_bin journalctl) read --run-id <run-id> --state" || return 0
+    return 0
+  fi
+  record_status "$id" 'controlplane' 'PASS' \
+    "the previous chiefd binary is restored$restore, $unit restarted, and the runs rode through the rollback too: ${CP_RIDE_VERDICT//$'\n'/ } (proof: $proof — SPEC-044 CDT-829 AC4, CDT-831 AC2/AC3)" '' || return 0
   return 0
 }
 
@@ -1517,13 +1700,16 @@ cp_mode_install() {
   CP_CHECKOUT_ROOT="$CP_MROOT"
   export CP_CHECKOUT_ROOT
   # journalctl is verify plumbing, so it is not an install target (AC11). It is
-  # built first: a checkout that cannot build it stops with nothing installed
-  # (SPEC-043 AC9 "no partial state").
+  # built first, on every install (SPEC-044 CDT-831 AC1): a checkout that cannot
+  # build it stops with nothing installed (SPEC-043 AC9 "no partial state"), and
+  # every verify read below uses this build, never an older dist copy.
   cp_banner 'build (journal CLI)'
   cp_build_journal || return 2
-  # SPEC-044 CDT-829 AC3/AC4: record the runs chiefd serves as riding, and save
-  # the binary to restore, both before cp_install replaces it and restarts the
-  # unit (units.sh sets CP_RESTARTED_UNIT when it does).
+  # SPEC-044 CDT-829 AC3/AC4 + CDT-831 AC2: record the runs chiefd serves as
+  # riding, save the binary to restore, and copy the run journal — all before
+  # cp_install replaces the binary and restarts the unit (units.sh sets
+  # CP_RESTARTED_UNIT when it does), so the new chiefd never opens a journal the
+  # rollback cannot put back.
   cp_ride_snapshot
   local irc=0
   cp_install || irc=$?
