@@ -23,6 +23,11 @@
 -- an event row, or DROP or ALTER any table, through ExecContext. Layer 3
 -- additionally rejects the row mutations at the database level. SQLite has no
 -- DROP or ALTER trigger, so a structure change rests on layer 2 alone.
+-- The one exception lives in the package, not in caller SQL: the open-time
+-- schema migration (journal/migrate.go) rebuilds a stored events table on the
+-- same trusted-DDL channel that applies this file, inside one transaction, and
+-- journal_meta('schema_version') is its audit trail. Rows are copied, never
+-- edited: no event row is ever UPDATEd or DELETEd.
 -- The lease table is NOT the journal: it is the mutable lock record of
 -- record-ownership.md's `single-writer-lease` rule, and every acquisition of
 -- it is journaled as an event, so the audit trail stays append-only.
@@ -34,7 +39,9 @@
 -- are all-null or all-set; journal.CardRef is the only type that can fill them.
 --
 -- Schema version: journal_meta('schema_version'). Journal rows carry no
--- per-row version: the closed kind set below is the contract.
+-- per-row version: the closed kind set below is the contract. A store stamped
+-- with an older version is raised to this one at open (journal/migrate.go);
+-- the seed below is what a NEW store starts at.
 
 PRAGMA foreign_keys = ON;
 
@@ -119,8 +126,12 @@ CREATE TABLE IF NOT EXISTS journal_meta (
   value TEXT NOT NULL
 );
 
+-- schema_version 2 (CDT-824): the events CHECK carries the CDT-671 run_progress
+-- kind. A store created before CDT-671 carries the version-1 CHECK without it,
+-- and CREATE TABLE IF NOT EXISTS never reaches it — journal/migrate.go rebuilds
+-- it at open and restamps this row.
 INSERT OR IGNORE INTO journal_meta(key, value) VALUES
-  ('schema_version', '1'),
+  ('schema_version', '2'),
   ('engine', 'sqlite-behind-narrow-interface'),
   ('adr', 'docs/adr/0001-journal-engine.md'),
   ('owner', 'control-plane-only');

@@ -148,6 +148,11 @@ func (e *Engine) init(ctx context.Context) error {
 	// text, so it does not pass through execGuard (which guards caller SQL). The
 	// driver runs the statements in order and stops at the first failure, which
 	// is what -bail does for the plugin's memdb.sh:35 pattern.
+	//
+	// CREATE TABLE IF NOT EXISTS is a no-op against a table the store already
+	// carries, so applying the script never reaches a stored shape: the reading
+	// below decides what the store actually is, and migrate.go raises one this
+	// build outgrew (SPEC-044 CDT-824 AC2).
 	if _, err := e.db.ExecContext(ctx, schemaSQL); err != nil {
 		return fmt.Errorf("journal: apply schema: %w", err)
 	}
@@ -156,17 +161,29 @@ func (e *Engine) init(ctx context.Context) error {
 	if err := row.Scan(&version); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("journal: read schema_version: %w", err)
 	}
-	if version != "" && version != SchemaVersion {
+	if version == SchemaVersion {
+		return nil
+	}
+	stored, err := parseSchemaVersion(version)
+	if err != nil {
+		return err
+	}
+	if stored > schemaVersionNumber {
 		return fmt.Errorf("%w: journal is %s, this build writes %s",
 			ErrSchemaVersion, version, SchemaVersion)
 	}
-	return nil
+	if stored == schemaVersionNumber {
+		return nil
+	}
+	return e.migrateSchemaVersion(ctx, version)
 }
 
 // SchemaVersion is the journal's own schema version. It is not a card's:
 // SPEC-033 AC6/M13 keeps every decision-card at schema_version 1 and the
-// journal never reads, writes, or bumps one.
-const SchemaVersion = "1"
+// journal never reads, writes, or bumps one. Version 2 (CDT-824) is the events
+// CHECK that carries the CDT-671 run_progress kind: a store stamped 1 with the
+// pre-CDT-671 CHECK is raised to it at open (journal/migrate.go).
+const SchemaVersion = "2"
 
 // Path returns the journal file this engine writes.
 func (e *Engine) Path() string { return e.path }

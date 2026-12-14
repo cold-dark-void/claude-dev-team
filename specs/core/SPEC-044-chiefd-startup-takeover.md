@@ -2383,6 +2383,71 @@ the agent writes frames, never builds them.
   a stopped run as Shipped after the fact and is not the close leg.
   Only the close leg's signal set changes.
 
+### CDT-824
+
+  The live `.claude/runs/run.db` was created by a schema older than the
+  CDT-671 one, and the drift never reached it: `journal.Open` applies
+  `control-plane/journal/schema.sql` with `CREATE TABLE IF NOT EXISTS`,
+  so an existing store keeps its original `events` CHECK forever, and
+  the `journal_meta('schema_version')` gate never moved (still `1`),
+  so nothing refused it. The live CHECK admits the eleven other kinds
+  and refuses `run_progress`, so every `Machine.Progress` write since
+  2026-11-19 — 54,230 events, 0 `run_progress` rows — failed at
+  SQLite, and `agent.journalProgress` (`control-plane/agent/agent.go`)
+  swallowed the error and returned the stale reading: the CDT-671 AC2
+  progress signal, the CDT-816 stall reading's input, and any
+  close-leg observability are dead on this install, silently. SQLite
+  cannot ALTER a CHECK, and the append-only discipline (no package
+  mutation call, `journal.execGuard` refusing every events write and
+  every DROP/ALTER, the `events_no_update`/`events_no_delete`
+  triggers) forbids the rebuild through the guarded surface — the
+  migration must ride the one sanctioned bypass the architecture
+  already owns: the trusted-DDL channel `init` itself uses.
+
+- **AC1.** A journal the current embedded
+  `control-plane/journal/schema.sql` creates accepts and stores every
+  kind in the closed set, including `run_progress`, and
+  `run.Machine.Progress` lands its row on it — the CDT-671 contract
+  pinned against the store this build creates.
+  Verify: bash control-plane/test.sh
+- **AC2.** A store shaped like the live one — created by the
+  pre-CDT-671 DDL whose `events` CHECK omits `run_progress` —
+  migrates at open without data loss: every event row survives with
+  its `seq`, `ts`, `run_id`, `kind`, `payload_json`, idempotency key,
+  and card reference intact, the seq stays monotonic and never
+  reused, the append-only triggers and the `idx_events_*` indexes are
+  rebuilt under their canonical names, and `journal_meta` records the
+  migrated schema version. The migration rides the trusted-DDL
+  channel `init` applies `schema.sql` through — never the guarded
+  Doer — inside one transaction, so a crash mid-migration leaves the
+  old store standing, and a migration that fails refuses the open
+  loudly instead of serving a half-migrated store. A store the
+  current schema already admits is stamped, not rebuilt. A build
+  older than the migrated schema refuses the store through the
+  existing `ErrSchemaVersion` gate — never a silent degrade.
+  Verify: bash control-plane/test.sh
+- **AC3.** A `Machine.Progress` write the store refuses is surfaced,
+  not swallowed: `journalProgress` emits a diagnostic on the agent's
+  stderr channel — keyed to change, so a persistently refused write
+  is noted once, never once per 100 ms poll tick — keeps returning
+  the unchanged reading so the next tick retries, and never fails
+  the run for it (the CDT-671 AC2 rule stands: a refused progress
+  row is not a run failure, but its death is now visible).
+  Verify: bash control-plane/test.sh
+- **AC4.** [process] Ship as a patch release. `control-plane/VERSION`
+  moves to 0.9.28 (journal code changed) and the plugin's version
+  triple (`CHANGELOG.md`, `.claude-plugin/plugin.json`, the root
+  `package.json`) rides `2.9.39`. The release commit subject ends
+  `(CDT-824)` and carries no run journal, no `.claude/runs/` entry,
+  no `.db` file, and no render. This run never opens, writes, or
+  migrates the live `$MROOT/.claude/runs/run.db` — chiefd owns it
+  now; both proof legs run against a copy or a fixture shaped like
+  it. The live store migrates when the driver installs the new
+  chiefd, and post-deploy the driver verifies the live store holds
+  `run_progress` rows (the operator's binding pre-ruling). The plan
+  council's target-state claims are VERIFIED at the ship gate; any
+  other verdict (PARTIALLY_VERIFIED included) halts.
+
 ## Alternatives considered — CDT-816
 
 - **Write the C3 spool from the run's lease owner (CDT-642 AC4's stated

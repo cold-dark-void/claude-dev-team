@@ -20,6 +20,11 @@
 //   - Writes are short: one writer per open, busy timeout 5000 ms on every open
 //     (the skills/memory-store/memdb.sh:35 pattern), and no transaction is held
 //     across a model call, a spawn, or a network round trip (ADR 0001 § Cost 3).
+//   - A store this build outgrew is raised at open, on the trusted-DDL channel,
+//     in one transaction stamped by journal_meta('schema_version') — the one
+//     audited exception to the append-only rule, and the reason a store keeps
+//     its rows when the shape changes (migrate.go, SPEC-044 CDT-824 AC2). A
+//     store newer than this build, or one whose rebuild fails, refuses the open.
 //
 // SQL text in this package is always a package constant. Values reach SQLite
 // only as bound ? parameters in argv — the skills/lib/sqlq.sh convention

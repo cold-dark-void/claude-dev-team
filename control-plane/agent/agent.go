@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,6 +131,11 @@ type Agent struct {
 	// a host with no hook runs unchanged.
 	Tripwire TripwireReleaser
 
+	// Diagnostics is the agent's note channel — the `agent: …` lines that
+	// surface a refused record-store write a run must not die for
+	// (SPEC-044 CDT-824 AC3). nil is os.Stderr.
+	Diagnostics io.Writer
+
 	// NewQueue builds the admission queue over the run journal (SPEC-044
 	// CDT-721-C4). nil selects queue.New — production self-wires. Tests
 	// inject a stub Admitter, or leave the real queue pointed at the
@@ -164,6 +170,10 @@ type registeredRunner struct {
 	// (SPEC-044 CDT-823 AC3).
 	legStop        string
 	legStopChanges int
+	// progressNote is the refusal this run's last progress write met, "" when it
+	// landed. It keys the diagnostic so a persistently refused write is noted
+	// once, never once per poll tick (SPEC-044 CDT-824 AC3).
+	progressNote string
 }
 
 // New returns an agent. It resolves the runner selection first: a node with
@@ -1166,7 +1176,9 @@ func (a *Agent) capturedTurnEndTS(runID string) string {
 // one costs none. An empty reading — no capture, nothing seen yet — journals
 // nothing, so the journal never carries a guessed time. A failed write is
 // never a new failure mode for the run: the reading returns unchanged and the
-// next tick retries it, the way the session row does.
+// next tick retries it, the way the session row does. Its death is surfaced on
+// the diagnostics channel (SPEC-044 CDT-824 AC3) — a store whose events CHECK
+// refuses run_progress killed this signal silently from 2026-11-19 to 2026-12-13.
 func (a *Agent) journalProgress(ctx context.Context, m *run.Machine, token int64,
 	runID, journaled string) string {
 	ts := a.capturedOutputTS(runID)
@@ -1174,9 +1186,34 @@ func (a *Agent) journalProgress(ctx context.Context, m *run.Machine, token int64
 		return journaled
 	}
 	if err := m.Progress(ctx, a.owner(), token, ts); err != nil {
+		a.noteProgressRefusal(runID, err)
 		return journaled
 	}
 	return ts
+}
+
+// noteProgressRefusal surfaces a refused progress write, keyed to change: the
+// loop asks every poll tick, and a store that refuses the kind refuses every
+// one of them. One note per distinct refusal, never one per 100 ms tick
+// (SPEC-044 CDT-824 AC3). The note is the whole remedy — the reading stays
+// unchanged so the next tick retries, and a refused progress row is never a run
+// failure (CDT-671 AC2's rule stands).
+func (a *Agent) noteProgressRefusal(runID string, err error) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	rec, ok := a.runRunners[runID]
+	if !ok || rec.progressNote == err.Error() {
+		// A run this process does not supervise has no registration to key the
+		// note on, and the same refusal already stands noted.
+		return
+	}
+	rec.progressNote = err.Error()
+	a.runRunners[runID] = rec
+	out := a.Diagnostics
+	if out == nil {
+		out = os.Stderr
+	}
+	fmt.Fprintf(out, "agent: progress write refused for %s: %v\n", runID, err)
 }
 
 // journalSessionID journals the session id the runner's capture holds —
