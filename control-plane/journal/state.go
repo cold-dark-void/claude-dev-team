@@ -244,7 +244,9 @@ func (s *State) EffectByKey(key string) (RecordedEffect, bool) {
 }
 
 // SinceHeartbeat is how long the run has gone without a heartbeat or a stint.
-// A stall is judged against State.StallLimitS.
+// It is the raw reading of the liveness stamp: an upper bound on the true quiet,
+// widened by the stamp's own arrival window. A stall is judged with
+// State.StallReading, which carries that bound (SPEC-044 CDT-830 AC1).
 func (s *State) SinceHeartbeat(now time.Time) time.Duration {
 	if s == nil {
 		return 0
@@ -253,15 +255,66 @@ func (s *State) SinceHeartbeat(now time.Time) time.Duration {
 	if ts == "" {
 		ts = s.LastTS
 	}
-	t, err := time.Parse(tsLayout, ts)
-	if err != nil {
-		return 0
-	}
-	d := now.UTC().Sub(t)
-	if d < 0 {
+	d, ok := elapsedSince(ts, now)
+	if !ok {
 		return 0
 	}
 	return d
+}
+
+// StampResolution is the arrival window one canonical stamp names. tsLayout
+// carries no fractional field, so a row stamped at second X landed at a true
+// time anywhere in [X, X+StampResolution): every elapsed reading built from a
+// stamp is an upper bound on the true elapsed time, wider by at most this
+// window. The bound is fixed by the journal format, never tuned
+// (SPEC-044 CDT-830 AC1).
+const StampResolution = time.Second
+
+// elapsedSince measures from a canonical stamp. ok is false when the stamp does
+// not parse, and a stamp ahead of now measures 0.
+func elapsedSince(ts string, now time.Time) (d time.Duration, ok bool) {
+	t, err := time.Parse(tsLayout, ts)
+	if err != nil {
+		return 0, false
+	}
+	d = now.UTC().Sub(t)
+	if d < 0 {
+		return 0, true
+	}
+	return d, true
+}
+
+// LivenessPastLimit is every stall reader's one verdict on a liveness stamp: the
+// quiet the stamp measures at now, and whether that quiet passes limit by more
+// than the stamp's own arrival window. A liveness row that landed inside the
+// limit's window by true elapsed time never passes: the stamp's truncation
+// cannot manufacture a stall. The bound costs a reader at most StampResolution
+// of detection latency. ok is false when the stamp does not parse — the caller
+// names what an unreadable stamp means for it (a run state reads not-stalled, a
+// lease row reads expired).
+func LivenessPastLimit(ts string, limit time.Duration, now time.Time) (quiet time.Duration, passed, ok bool) {
+	quiet, ok = elapsedSince(ts, now)
+	if !ok {
+		return 0, false, false
+	}
+	return quiet, quiet > limit+StampResolution, true
+}
+
+// StallReading is the one stall reading for a replayed state (SPEC-044 CDT-830
+// AC1): the journaled limit, the quiet the liveness stamp measures at now, and
+// whether that quiet passes the limit by more than the stamp's arrival window. A
+// run that is not running, or journals no limit, has no stall to read.
+func (s *State) StallReading(now time.Time) (limit, quiet time.Duration, stalled bool) {
+	if s == nil || s.Status != StatusRunning || s.StallLimitS <= 0 {
+		return 0, 0, false
+	}
+	ts := s.HeartbeatTS
+	if ts == "" {
+		ts = s.LastTS
+	}
+	limit = time.Duration(s.StallLimitS) * time.Second
+	quiet, stalled, _ = LivenessPastLimit(ts, limit, now)
+	return limit, quiet, stalled
 }
 
 // SinceProgress is how long the run's session has gone with no output. A run

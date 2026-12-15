@@ -2195,7 +2195,9 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 	// not terminal, so a child that exits after the halt row would otherwise
 	// journal run_failed over the operator's halt, which a spent budget allows
 	// (CDT-675). A replay failure is not falsified into a read: the error
-	// carries up.
+	// carries up. These reads are the filter, not the fence: a halt that lands
+	// after them is folded by the close's own transaction, which replays the
+	// state it writes into (SPEC-044 CDT-830 AC2).
 	st, err := m.State(ctx)
 	if err != nil {
 		return err
@@ -2232,12 +2234,36 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 	a.freeSlot(ctx, ad)
 	if code == 0 {
 		err := m.Complete(ctx, a.owner(), token, map[string]any{"exit_code": 0}, nil)
+		if errors.Is(err, run.ErrHaltOwnsTheClose) {
+			// The halt landed inside the close's fence: the close's own replayed
+			// state names it, so the fold below is the reading — no exit error,
+			// no row (SPEC-044 CDT-830 AC2).
+			return a.haltOwnedClose(ctx, m, ad, runID)
+		}
 		removeRunFiles(runID)
 		return err
 	}
 	err = m.Fail(ctx, a.owner(), token, fmt.Sprintf("runner-exited:%d", code))
 	removeRunFiles(runID)
 	return err
+}
+
+// haltOwnedClose is the completion close's fold on a halt the run carries: the
+// halt is the close, so the exit answers nil. A parked workflow halt keeps the
+// run files and gives the host slot back, the shape the guard read folds for a
+// park (SPEC-044 CDT-731 AC7); every other halt is the stop verb's close, so the
+// run files go with it (SPEC-044 CDT-830 AC2).
+func (a *Agent) haltOwnedClose(ctx context.Context, m *run.Machine, ad *admission, runID string) error {
+	st, err := m.State(ctx)
+	if err != nil {
+		return err
+	}
+	if st.IsParkedWorkflow() {
+		a.freeSlot(ctx, ad)
+		return nil
+	}
+	removeRunFiles(runID)
+	return nil
 }
 
 // releaseQuiet is the quiet shutdown's release of the supervised process
@@ -2828,8 +2854,7 @@ func (a *Agent) Steer(ctx context.Context, eng *journal.Engine, runID, message s
 			return err
 		}
 	}
-	limit := time.Duration(st.StallLimitS) * time.Second
-	lost := limit > 0 && st.SinceHeartbeat(nowOr(a.Now)) > limit
+	_, _, lost := st.StallReading(nowOr(a.Now))
 
 	n := countEffects(st, EffectSteer) + 1
 	key := fmt.Sprintf("agent:steer:%s#%d", runID, n)

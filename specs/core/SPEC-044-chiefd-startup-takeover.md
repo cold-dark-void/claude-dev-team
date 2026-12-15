@@ -2895,6 +2895,146 @@ the agent writes frames, never builds them.
   halts; the driver rules on each one. The delivery commit carries no
   `.db` file, no render, and no `.claude/runs/` entry.
 
+### CDT-830
+
+  CDT-830 scopes two flaky failures in `control-plane/agent`. CI run
+  49298098525 (2026-12-14, v2.9.41 `ab616777` — a release whose diff
+  touches only `skills/release/` shell files, nothing under
+  `control-plane/`) failed attempt 1 with:
+
+  > --- FAIL: TestSuperviseParkedRunClearKeepsTheSessionAndSpendsNoBudget (1.05s)
+  >     agent_test.go:3844: state past the clear's ticks = halted:stalled, want running
+  >     agent_test.go:3851: supervise err = agent: watchdog halted the run, want context.Canceled
+
+  and attempt 2 of the same run failed a second test in the package:
+
+  > --- FAIL: TestSuperviseSteerThenOperatorStop (0.19s)
+  >     agent_test.go:259: supervisor exit: journal: replay seq 0 (run_completed): journal: invalid transition: run_completed from halted:operator_halt
+
+  The same job passed on v2.9.40.
+
+  **Failure 1** — the scope-time diagnosis names the watchdog's stall
+  reading, and at the fixture's scale it is a code defect, not load
+  luck. Journal stamps are RFC3339 second precision (`journal.FormatTS`
+  truncates down), and the stall reading is
+  `now − HeartbeatTS > stall limit` (`run/machine.go` `stallReading`):
+  a heartbeat the loop journaled in the last moment of a wall second is
+  stored one second early, so a reading taken in the next wall second
+  reads a true quiet of milliseconds as a full second or more. The
+  CDT-751 fixture runs the CDT-656 shape — beat =
+  `clamp(limit/2, 250ms, 30s)` = 500 ms at the fixture's 1 s
+  `DEVTEAM_STALL_LIMIT` — so the one-missed-beat margin the beat design
+  buys is consumed by the stamp's own truncation before any
+  descheduling: a heartbeat stamped at X:59.9 and read at X+1:00.05
+  reads 1.05 s of quiet on a run beaten 0.05 s ago, and a loaded runner
+  adds the deschedule between the beat leg's heartbeat write and the
+  watchdog's read inside the same tick. The run the loop is actively
+  beating lands `halted:stalled` — both CI lines. The bias is invisible
+  at the shipped limits (the model-map stall limits are wall-clock cap
+  ÷ iteration cap, tens of seconds), but it is deterministic once the
+  reading crosses a wall-second boundary inside the margin.
+
+  **Failure 2** — the scope-time diagnosis names a close race in the
+  supervisor, and the journal survived it: the refusal worked.
+  `runnerExit` (`control-plane/agent/agent.go`) reads the state once
+  outside the transaction (`pendingEffect(st, EffectStop) ||
+  st.IsTerminal()` → step aside) and then closes through `m.Complete`,
+  whose `mutate` re-replays inside the fence. The stop verb
+  (`Agent.Stop`) journals its intent row, signals, journals the outcome
+  row — which closes the stop effect — and only then journals the halt
+  row that moves the state to `halted:operator_halt`: a window stands
+  between the outcome row and the halt row where the run reads
+  `running` with no pending stop effect. A child exit whose pre-read
+  lands in that window — or is descheduled past it — reaches
+  `m.Complete`, and the fenced replay refuses the completion from the
+  operator halt (`AppendChecked`'s replay check folds the in-memory
+  event, seq 0, after the halt row — the error's
+  `replay seq 0 (run_completed)` names exactly that fold). The refusal
+  is correct and writes nothing; the defect is that the refusal surfaces
+  as the supervision's exit error instead of the quiet step-aside the
+  stop-owns-the-close doctrine already gives the pre-read — the test's
+  `supervisor exit` assertion fails on a spurious error. The
+  heartbeat-failure path already folds `closedByOperator`; the
+  completion close does not.
+
+- **AC1.** The failure-1 root cause is named by evidence, not
+  hypothesis. The fix run pins the trigger with a proof that fails on
+  the pre-fix tree — a heartbeat row the loop just wrote, stored at
+  second X, and a stall reading taken inside the next wall second,
+  halting a live run at the fixture's 1 s limit — the CDT-808 AC7 seam
+  discipline. If the evidence names a different mechanism, this
+  section's diagnosis is corrected in the fix notes and the fix targets
+  what the evidence named. The cure sits at the mechanism: the stall
+  judgment cannot manufacture a stall from the stamp's own truncation —
+  a liveness row that landed inside the limit's window by true elapsed
+  time never reads stalled — and the reading stays one vocabulary across
+  every stall reader (`stallReading` and the halt gate's lease-expiry
+  re-check in `run/machine.go`, `RecoveryPlan`, the chief board and
+  check readers, and the steer-lost reading in `agent.go`). The bound is
+  the stamp precision the journal format already fixes — no new
+  wall-clock number is tuned, no stall limit is raised, and the
+  takeover vocabulary (`halted:stalled`, the expired-lease door) keeps
+  its meaning; production detection latency may grow by no more than
+  that bound. No timeout, deadline, stall limit, grace, or wait bound
+  is raised anywhere. Proofs: the agent suite, including the new pin.  
+  Verify: bash control-plane/test.sh
+- **AC2.** The supervisor's completion close never races the operator
+  stop. The close folds the stop-owns-the-close doctrine inside the
+  fence: when the state the close's own transaction replays names a
+  halt, the completion close steps aside quietly — the exit is nil, the
+  run files go, no error is surfaced — the same fold the pre-read and
+  the heartbeat-failure path already make outside it. A completion can
+  never stand on a halt. The fail close keeps CDT-675's spent-budget
+  fence untouched, and a refusal that names no halt — a stale token, a
+  terminal state, a fencing loss — still surfaces: the loop must not
+  swallow being fenced out. The fix run pins the interleaving with a
+  proof that fails on the pre-fix tree; if the evidence names a
+  different mechanism, this section's diagnosis is corrected in the fix
+  notes. Proofs: `TestSuperviseSteerThenOperatorStop` and the new pin
+  beside the close fold (`control-plane/agent/agent_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC3.** The sweep: every supervise and watchdog test in
+  `control-plane/agent` that depends on scheduler timing dies the same
+  death. Scope-time inventory: five tests hold or beat a run under the
+  fixture's 1 s limit and read the loop's wall-clock cadence — the two
+  CI-named tests plus `TestSuperviseParkedRunKeepsItsRows`,
+  `TestSuperviseABannerCompletesOnlyItsOwnRunInReverseStartOrder`, and
+  `TestSuperviseSilentSessionHaltsPremiseUndelivered`, each waiting on
+  heartbeat rows whose arrival the watchdog can outrun — and the two
+  park-clear proofs' "the clear landed within one heartbeat interval"
+  wall-clock budget checks (`5 * pollInterval`), which a loaded runner
+  can outrun in the false-fail direction. Each is cured with the AC1 and
+  AC2 pattern — row identity, the fenced fold, or the deterministic
+  clock seam (`Agent.Now`), never a bigger deadline — and the sweep
+  lists every site it found and every cure in the fix notes. No timeout
+  is raised. Proofs: the agent suite.  
+  Verify: bash control-plane/test.sh
+- **AC4.** [process] The flakes are dead at CI scale. The two CI-named
+  tests and the swept set run 50 consecutive times (`-race -count=1`,
+  fifty runs — the CDT-808 and CDT-814 standard) under parallel load —
+  a second suite running concurrently, the CDT-810 load shape — and
+  record zero failures. Execution evidence recorded in the fix notes —
+  no single proving test file.
+- **AC5.** [process] Ship as a patch through `/release`:
+  `control-plane/VERSION` bumps (the CDT-692 gate fails closed on any
+  `control-plane/` change without one — the CDT-810 test-only
+  precedent), and the plugin's version triple (`CHANGELOG.md`,
+  `.claude-plugin/plugin.json`, the root `package.json`) rides the
+  same patch — all three surfaces must match (the CDT-827 rule). The
+  release commit subject ends `(CDT-830)`. The `rework` ship-choice
+  card lands before the release commit; the `merge` card lands only
+  after the push succeeds. Gate decision cards record an answer the
+  driver sent as a correction with actor `claude-opus-driver`,
+  decided_by `operator`; a gate autopilot that passes by itself stays
+  decided_by `auto`; never decided_by `user`; an operator ruling is
+  never recorded with decision `halt`. A plan-council claim
+  contradicted only because it describes post-fix code reads decision
+  `approve` (the S22 pre-ruling, CDT-818) and stands VERIFIED at the
+  ship gate; a claim contradicted about current code still halts. A
+  foreign flaky test at the ship gate is named in the notes and
+  halts; the driver rules on each one. The delivery commit carries no
+  `.db` file, no render, and no `.claude/runs/` entry.
+
 ## Alternatives considered — CDT-829
 
 - **A separate systemd scope for the runner, chiefd unchanged.**
@@ -3404,10 +3544,12 @@ starts the unit and keeps the CDT-831 AC5 single read.
 
 | Date | Change |
 |------|--------|
+| 2026-12-15 | CDT-830 fixed: the stall reading carries the stamp's arrival window, and the completion close folds the stop-owns-the-close doctrine inside the fence. **AC1** — the trigger is pinned, not hypothesized. On the pristine pre-fix tree (`git archive` of the pin commit) all four new proofs fail: `TestStallReadingIsBoundedByTheStampWindow` (`run`) and `TestStallReadingNeverManufacturesAStallFromTheStampWindow` (`agent`) — a beat journaled at 09:30:00.9 carries the stamp `09:30:00` (`tsLayout` has no fractional field), and a watchdog reading 600 ms later answers `watchdog on a run beaten inside the limit: halted=true` — `TestSteerReadingInsideTheStampWindowIsNotLost` (the steer-lost reading calls a run beaten 0.6 s ago lost), and `TestRunnerExitCloseFoldsOnAHaltThatLandsAfterTheGuardRead`, which fails with the CI 49298098525 attempt-2 signature verbatim: `runnerExit: journal: replay seq 0 (run_completed): journal: invalid transition: run_completed from halted:operator_halt`. 20 pre-fix runs of the two CI-named tests under a concurrent suite passed — the shipped flake needs the reading to cross a wall second inside the margin, which the pins force. The scope-time diagnosis stands, uncorrected. Cure: `journal.StampResolution` (the window `tsLayout` fixes, one second) is the bound, and `journal.LivenessPastLimit` / `journal.State.StallReading` are the one vocabulary every stall reader now shares — `run.stallReading` and the halt gate's lease re-check, `Lease.Expired` and `acquireLease`'s compare-and-set cutoff, `RecoveryPlan`, the chief board (`quietReading`) and check (`Checks`) readers, and the agent's steer-lost reading — so a liveness row that landed inside the limit's window by true elapsed time never reads stalled. Detection latency grows by at most that window. No timeout, deadline, stall limit, grace, or wait bound was raised. **AC2** — `Machine.Complete`'s transaction names a halt in the state it replays with the new `run.ErrHaltOwnsTheClose` and writes nothing; `agent.runnerExit` folds that fold in `haltOwnedClose` (nil exit, run files gone; a parked workflow halt keeps its files and returns the slot, CDT-731 AC7's shape). CDT-675's fail fence stands — `Fail` from a halt state still lands — and every refusal that names no halt still surfaces: `TestCompleteStepsAsideOnAHaltInsideTheFence` pins the fold, the no-write, `journal.ErrTerminalState` on the terminal run, and `journal.ErrStaleToken` on a lost lease. **AC3 sweep** — (1) the two park-clear "within one heartbeat interval" wall-clock checks (5 × `pollInterval`, in `TestSuperviseParkedRunClearsWhenTheOverrideLandsInAChildLedger` and `TestSuperviseParkedRunClearKeepsTheSessionAndSpendsNoBudget`) measured the scheduler, not the mechanism; the new `clearKeepsTheLeaseInsideTheWindow` cures them by row identity — it replays the rows up to the clear's own `run_resumed` row and reads them with the one stall reading, so the proof states AC8's property (the parked loop's lease never ages into the takeover's window) and a descheduled poll tick cannot outrun it. (2) The five heartbeat-cadence tests — the two CI-named plus `TestSuperviseParkedRunKeepsItsRows`, `TestSuperviseABannerCompletesOnlyItsOwnRunInReverseStartOrder`, `TestSuperviseSilentSessionHaltsPremiseUndelivered` — are cured by the AC1 mechanism (the manufactured stall was the only thing that could outrun their beats); no wait in them moved. (3) The sweep's new finding: one vocabulary moves the takeover door, so every seam that encodes "this lease is now legally expired" carries the same window — `agent_test.go` `takeoverWait` 1300 → 2300 ms, `killtest/phases.go` `StallSleep` 1300 → 2300 ms and `TakeoverWait` 1500 → 2500 ms, `chief/steer_test.go` 1200 → 2200 ms, `chief/snapshot_test.go` 109 s → 109 s + the window (fixture limit 108 s), `run_test.go` `TestLeaseFencing`'s advance + the window. Each moved by exactly `StampResolution`, the bound the mechanism gained under AC1's allowance, never by a tuned margin. (4) Inventoried and unchanged: the `parkWindow` (10 × 100 ms poll tick) never-parks windows (the CDT-808 AC1 / CDT-814 AC4 shape), the 25 ms `waitsFor`/`waitFor` poll deadlines, `killtest/restart_test.go`'s `waitLeaseExpired` (it polls `Lease.Expired` itself, so it rides the reading), and the reconcile clock advances (minutes). **AC4** — 50-run proof, host runner (go 1.27.2, `-race -count=1`): 50 invocations of the CI-named + swept `agent` set (9 tests) and 50 of the `run` set (3 tests) — 100 invocations, 100 PASS / 0 FAIL — with a second suite (`go test ./... -count=1 -race`) running concurrently as the CDT-810 load shape; the four fixed-name `*Live` container tests are skipped in the load instance so the two suites never collide on `devteam-run-live-*`. Two full load cycles completed under the proof. `bash control-plane/test.sh` (the CI shape) is green: 14 packages `ok`, the four live container tests included. **Foreign `-race` failures named, not fixed (AC5's rule)** — `bash control-plane/test.sh -race` is not green on this box: a shim-socket data-race family fails (`agent`: `TestStopOfAShimRunGoesThroughTheSocket`, `TestShimSteerReachesTheRunnersStdin`, `TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd`; `chief`: `TestShimSocketsReadTheRunStore`, and `TestTakeoverRefusesAShimVersionItDoesNotSpeak` under load; `shim`: `TestServeOwnsTheRunnerAndAnswersStatus`, `TestWriteCarriesTheInflightRequestID`, `TestStopEndsTheRunnerAndRemovesTheSocket`, `TestExitEventReachesTheWatcher`, `TestSignalReachesTheRunner`) plus `TestContainerSessionNeverSeesTheDockerSocketLive`, which fails on the same marker. Every one of them fails identically on the pristine pre-fix tree under the same command on this box (same assertion line, same `race detected` marker), the CI control-plane job runs `go test ./...` without `-race`, and no file in this diff touches `control-plane/shim/`. For the driver to rule on. **AC5** — patch: `control-plane/VERSION` bumps at `/release` (the CDT-692 gate) and the plugin triple rides. |
 | 2026-12-14 | CDT-832 rework (Tech Lead round 1, AC3): the row move stopped being able to drop rows in silence. `cp_db_move_rows` ran `insert or ignore` and read `select changes()`, so a moved row whose `idempotency_key` collided with the pre-open copy (the unique partial index `idx_events_idem`, `control-plane/journal/schema.sql`) was skipped and the `moved`-arm clause still stated the bound as zero — an undercount the restore row certified. The move is now a plain `insert` under `sqlite3 -bail`, the landed count is checked against the source count past the bound, and any undercount refuses the rollback with the reason on the row. Proof: the driver lane seeds a journal carrying `agent:start:CDT-832#1`, has the discarded chiefd write a row on that key past the pre-open `max(seq)`, and asserts the refusal (exit 2, the new binary in place, no zero-bound claim, no copy left behind). The lane also carries the refusal reason on stdout: `cp_db_move_rows` runs inside a command substitution, so a global set there never reaches the row. |
 | 2026-12-14 | CDT-832 implemented (light): the adoption cause is named and fixed — the takeover gate keyed a live run's eligibility on its lease's clock (`Lease.Expired`) while `setup.sh` judges the ride 90 s after the restart and a live lease carries `stall_limit_s=108`, so the incident's adoption was structurally impossible inside its own window; `run.Lease.Takeable` (time-expired OR owner-process-gone) now gates `chief.takeoverSelect` and `acquireLease`, with the compare-and-set keeping its heartbeat cutoff. The rollback restore is row-safe: the pre-open copy is taken with `sqlite3 .backup`, the journal is copied again at the stop moment, and the restore uses the stop copy when the schemas match or moves the newer rows into the pre-open copy across a bump, refusing the rollback when a copy or a move cannot run (AC3/AC4 supersedes CDT-831 AC2's row-loss bound). The currency and rollback rows retry `GET $CP_VERSION_URL` to `$CP_VERSION_WAIT` (default `$CP_RIDE_WAIT`) after an upgrade restart and name the elapsed wait on the FAIL (AC5). Proofs: `TestTwoShimRunsRideTheUpgrade`, `TestLeaseTakeoverAdmitsAGoneOwnerInsideItsStallLimit`, the gone-owner row of `TestTakeoverSetSelectionPredicate`, and the driver's stop-copy / row-move / refusal / bounded-read cases on a real sqlite journal. |
 | 2026-12-14 | CDT-832 scoped (light): the 21:26Z live upgrade incident — the first live CDT-829 test, two active runs, chiefd 0.9.30 (`285374bc`) → v2.9.44 (`c56a17bc`) — failed in a chain of three defects. The new chiefd re-spawned both runs instead of reattaching to the shims the previous build spawned, `controlplane.chiefd.ride` failed 90 s after the restart, and `setup.sh` rolled back to `285374bc`; the CDT-831 AC2 rollback copy was taken before the build, so every row written between the copy and the restore is gone (CDT-830 8156→8122 events, CDT-742 1138→1098, the discarded chiefd's takeover rows included) and CDT-830 lost its host session to a fresh attempt 2; and two verify rows FAILed on `GET /v1/version` reads that hit connection refused too soon after a restart. New `### CDT-832` AC1–AC7: the adoption cause is named by evidence and fixed, the suspect set being the socket protocol handshake, the orphan reaper (the shim scopes embed the spawning chiefd's pid, so a pid-keyed check orphans every live shim), and the takeover order (AC1); the hermetic suite reproduces the incident on a test unit — two fixtures on build-A shims upgrade to build B and are adopted with no new attempt and no new session, and the rollback direction is adopted too (AC2); a rollback never drops journal rows — the restore carries every row through the stop moment and the restored binary can open it, superseding CDT-831 AC2's row-loss bound on exactly that point (AC3); the discarded chiefd's takeover rows stay auditable after the rollback (AC4); the currency and rollback verify rows wait bounded for the served version after each restart before they FAIL, the bound not raised as the fix (AC5). AC6 and AC7 are the `[process]` ACs: the driver repeats the live upgrade with two active runs after release, and the release is a patch via `/release` (subject ends `(CDT-832)`; rework ship-choice card before the release commit, merge card after the push; never `decided_by: user`, never `halt`). The live unit and live `run.db` are read-only for this ticket's evidence. |
 | 2026-12-14 | CDT-831 scoped (light): the 16:27Z upgrade incident, three defects in one run — the verify probe read its journal with `control-plane/dist/journalctl` still on the SPEC-043 M12 "present — not rebuilt" path (schema 1 reader against a schema-2 chiefd: a false FAIL), the CDT-829 AC4 rollback restored the 0.9.25 binary onto a `run.db` the new chiefd had already migrated to schema 2 (crash-loop to `start-limit-hit`, about 40 s of chiefd down, hand-recovered), and three rows passed on nothing (`controlplane.chiefd.rollback` on a ride wait with nothing to wait for, ride rows over all 74 board runs including terminal ones with `state unreadable` counted as riding, `controlplane.chiefd.currency` passing on an unreadable served version). New `### CDT-831` AC1–AC7: the install builds every binary its verify table runs, the journal CLI included (AC1, the M12 skip gone from install mode); the ride snapshot copies `run.db` before the new chiefd first opens it and the rollback restores the copy with the old binary (AC2 — chosen over refusing the rollback, which the ticket offered as the other arm, because it keeps CDT-829 AC4's one rollback contract and loses no riding run; the bound — rows written between copy and restore — is named in the table); the rollback PASS rests on `is-active` plus a served `GET /v1/version` (AC3); the ride rows count only runs active before the restart and never pass on `state unreadable` (AC4); the currency row FAILs on an unreadable served version (AC5, superseding CDT-670 AC3's never-fail rule on exactly this point); the suite reproduces the incident shape on a test unit and fixtures (AC6). AC7 is the `[process]` release AC (patch; subject ends `(CDT-831)`; rework ship-choice card before the release commit, merge card after the push; never `decided_by: user`, never `halt`). |
+| 2026-12-14 | CDT-830 scoped (light): CI run 49298098525 (v2.9.41 `ab616777`, a release that touched only `skills/release/`) failed `TestSuperviseParkedRunClearKeepsTheSessionAndSpendsNoBudget` — a run the loop was actively beating landed `halted:stalled` — and attempt 2 failed `TestSuperviseSteerThenOperatorStop` with a spurious `supervisor exit` from a refused completion. Two diagnoses, both named by evidence: the stall reading (`run/machine.go` `stallReading`) compares wall clock against a second-truncated heartbeat stamp, so at the CDT-656 fixture shape (beat 500 ms at a 1 s limit) the stamp's own truncation consumes the one-missed-beat margin before any descheduling — a heartbeat stored at X:59.9 read at X+1:00.05 reads 1.05 s quiet on a run beaten 0.05 s ago; and `runnerExit` reads the stop-owns-the-close state once outside the transaction, so a child exit landing between the stop verb's outcome row and its halt row reaches `m.Complete` and the fenced refusal (`replay seq 0 (run_completed)` — the in-memory event folded after the halt row) surfaces as the supervision's exit error instead of the quiet step-aside. New `### CDT-830` AC1–AC5: the stall judgment cannot manufacture a stall from the stamp's truncation, one vocabulary across every stall reader, no new wall-clock number tuned (AC1); the completion close folds the stop-owns-the-close doctrine inside the fence while the CDT-675 fail fence and every non-halt refusal still surface (AC2); the sweep cures the five heartbeat-cadence tests and the two park-clear wall-clock budget checks with row identity, the fenced fold, or the `Agent.Now` clock seam, never a bigger deadline (AC3); the CDT-808/CDT-814 50-run `-race` proof under parallel load (AC4); and AC5 is the `[process]` release AC (patch; `control-plane/VERSION` bumps per the CDT-692 gate, the plugin triple rides, subject ends `(CDT-830)`; rework card before the release commit, merge card after the push). |
 | 2026-12-14 | CDT-829 AC-wording reconcile (Tech Lead REQUEST CHANGES on the first delivery, `443bacce`): AC1 promised "no ACP message is lost" beside a gap buffer that is bounded, so the promise now rides the bound — nothing is lost within it, the newest bytes are kept past it, the older ones are dropped and named on the shim's log — and AC2's replay sentence reads "within that buffer's bound". AC2 gained the adoption gate the code applies (the host matrix's stream cell, plus AC7's version pin), which the prose had never named, and AC6 gained the `Verify:` line the other ACs carry, naming its assembly proof `TestShimRunRidesTheChiefdUnitRestart`. No buffer size, AC list, or design choice changed. |
 | 2026-12-14 | CDT-829 scoped (light): chiefd stayed on 0.9.25 through three releases because no idle moment comes — two slots are always in use — and a restart kills a run structurally: the runner is a chiefd child inside the unit's `KillMode=control-group` cgroup, and chiefd holds the ACP stdio pipes, so the session loses its client and today's takeover can only re-spawn a fresh attempt. New `### CDT-829` AC1–AC8 with the design named: a per-run shim supervisor (containerd-shim shape) launched in its own transient systemd scope — it owns the runner and its stdio, exposes one local Unix socket per run, and a restarted chiefd reconnects and reattaches as the ACP client (AC1/AC2); `setup.sh` upgrades with active runs, waits bounded for adoption, and rolls the previous binary back on a failed verify (AC3/AC4, both restarts survivable); a shim gone (crash, reboot) falls back to the CDT-660 re-spawn and the journal says which road (AC5); the socket protocol is versioned and local-only so rollback adoption works (AC7); no new journal event kind (AC2, the closed-set rule). Alternatives rejected and recorded: scope-only (does not restore the client), chiefd re-exec (a special case that still needs the route), one per-node shim daemon (moves the wait-for-idle problem a hop). AC8 is the `[process]` release AC (patch; subject ends `(CDT-829)`; `package.json` rides until CDT-827 ships; the live unit never restarted for evidence — halt at plan-approve, the shim design is the driver's review object). |
 | 2026-12-14 | CDT-820 scoped (light): the foreign flake CDT-814's ship gate named (2026-12-13) — `control-plane/journal` `TestReplayProjectsEveryKind` (`replay_test.go:203: attempt boundary = "…:30Z", want the run_started ts "…:29Z"`) — is a stale test, not a replay defect: the assertion pins CDT-719 AC1's boundary to the `run_started` row while CDT-731 AC3 and CDT-751 AC2 moved it to the `run_resumed` row's ts (`applyResume` already implements that; `State.AttemptTS`'s doc states it), and the seed's two halts and two resumes put the last resume row and `events[1]` in different wall-clock seconds whenever the burst of appends crosses one — RFC3339 second precision, the same second-truncation family CDT-814 cured in `chief/e2e_test.go`. New `### CDT-820` AC1–AC4: the boundary assertion reads the last `run_resumed` row's ts back from the seeded rows (row identity, no wall-clock constant), the package-wide sweep on same-second row dependence found exactly this one site, the CDT-808/CDT-814 50-run `-race` proof under parallel load, and AC4 is the `[process]` release AC (patch; `control-plane/VERSION` moves per the CDT-692 gate, the plugin triple rides, subject ends `(CDT-820)`). Scope-time inventory: no other assertion in `control-plane/journal` depends on live-seed rows sharing a second. |

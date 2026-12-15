@@ -322,6 +322,13 @@ const (
 // watchdog writes nothing and spends no retry budget.
 var errNotStalled = errors.New("run: stall limit not passed")
 
+// ErrHaltOwnsTheClose reports a completion close that a named halt in the run's
+// own replayed state owns (SPEC-044 CDT-830 AC2). It is a fold, not a failure:
+// the halt row is the record, the close wrote nothing, and the supervision that
+// made the close ends quietly on it. A refusal that names no halt — a stale
+// token, a terminal state — is a different error and surfaces unchanged.
+var ErrHaltOwnsTheClose = errors.New("run: a halt owns the close")
+
 // Watchdog compares the run's liveness with its stall limit and journals the
 // named halt state when the limit is passed (AC6). It returns true when it
 // halted the run.
@@ -352,18 +359,18 @@ func (m *Machine) Watchdog(ctx context.Context, owner string, token int64) (bool
 
 // stallReading is the watchdog's reading of a replayed state: the limit, how
 // long the run has been quiet, and whether that quiet period passes the limit.
+// It is journal.State.StallReading, the one vocabulary every stall reader uses:
+// the bound is the heartbeat stamp's own arrival window, so a liveness row that
+// landed inside the limit's window by true elapsed time never reads stalled
+// (SPEC-044 CDT-830 AC1).
 func stallReading(st *journal.State, now time.Time) (limit, quiet time.Duration, stalled bool) {
-	if st.Status != journal.StatusRunning || st.StallLimitS <= 0 {
-		return 0, 0, false
-	}
-	limit = time.Duration(st.StallLimitS) * time.Second
-	quiet = st.SinceHeartbeat(now)
-	return limit, quiet, quiet > limit
+	return st.StallReading(now)
 }
 
 // stallGate is the halt gate the watchdog passes: the liveness re-check that
 // runs inside the halt transaction, over the replayed state and over the lease
-// row. Both must say the owner is gone.
+// row. Both must say the owner is gone, on the one reading and its stamp-window
+// bound (SPEC-044 CDT-830 AC1).
 func (m *Machine) stallGate() haltGate {
 	return func(ctx context.Context, tx *journal.Tx, st *journal.State) error {
 		if _, _, stalled := stallReading(st, m.now()); !stalled {
@@ -508,6 +515,12 @@ func (m *Machine) Repair(ctx context.Context, owner string, token int64,
 // Complete moves running → completed, releases the lease, and carries a
 // decision-card reference when the caller supplies one. A second Complete is
 // refused: the run completes exactly once (AC7).
+//
+// A named halt in the state this transaction replays owns the close: the
+// completion steps aside with ErrHaltOwnsTheClose and writes nothing, so a
+// completion can never stand on a halt (SPEC-044 CDT-830 AC2). The refusals that
+// name no halt — the terminal state, a fencing loss — are checked by mutate ahead
+// of this builder and still surface, and Fail keeps CDT-675's fence untouched.
 func (m *Machine) Complete(ctx context.Context, owner string, token int64,
 	result any, card *journal.CardRef) error {
 	raw, err := marshal(result)
@@ -515,7 +528,10 @@ func (m *Machine) Complete(ctx context.Context, owner string, token int64,
 		return err
 	}
 	_, _, err = m.mutate(ctx, owner, token,
-		func(ctx context.Context, tx *journal.Tx, _ *journal.State) (transition, error) {
+		func(ctx context.Context, tx *journal.Tx, st *journal.State) (transition, error) {
+			if st.Status == journal.StatusHalted {
+				return transition{}, ErrHaltOwnsTheClose
+			}
 			ev, err := m.event(journal.KindRunCompleted, journal.CompletePayload{Result: raw})
 			if err != nil {
 				return transition{}, err
@@ -593,7 +609,7 @@ func (m *Machine) RecoveryPlan(ctx context.Context) (RecoveryPlan, error) {
 		return RecoveryPlan{}, err
 	}
 	if st.Status == journal.StatusRunning && st.StallLimitS > 0 {
-		plan.Stalled = st.SinceHeartbeat(m.now()) > time.Duration(st.StallLimitS)*time.Second
+		_, _, plan.Stalled = stallReading(st, m.now())
 	}
 	plan.PendingEffects = st.PendingEffects()
 

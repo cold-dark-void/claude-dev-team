@@ -32,15 +32,19 @@ type Lease struct {
 }
 
 // Expired reports whether the lease's own stall limit has passed since its last
-// heartbeat, measured at now.
+// heartbeat, measured at now. It is the watchdog's one reading: the beat stamp's
+// arrival window (journal.StampResolution) bounds it, so a lease whose last beat
+// landed inside the limit's window by true elapsed time stays live and the
+// takeover door stays shut (SPEC-044 CDT-830 AC1).
 func (l Lease) Expired(now time.Time) bool {
-	t, err := journal.ParseTS(l.LastHeartbeatTS)
-	if err != nil {
+	limit := time.Duration(l.StallLimitS) * time.Second
+	_, passed, ok := journal.LivenessPastLimit(l.LastHeartbeatTS, limit, now)
+	if !ok {
 		// A lease with an unreadable heartbeat is treated as expired: an owner
 		// that cannot prove liveness must not block a takeover.
 		return true
 	}
-	return now.UTC().Sub(t) > time.Duration(l.StallLimitS)*time.Second
+	return passed
 }
 
 // OwnerLive is the liveness probe of the process a lease owner name carries
@@ -174,11 +178,12 @@ func acquireLease(ctx context.Context, d journal.Doer, runID, owner string,
 	}
 
 	// The compare-and-set admits a heartbeat at or before the cutoff. The clock's
-	// rule sets it at now minus the limit. When the proof is the gone owner
-	// (SPEC-044 CDT-832 AC1), the row's own heartbeat is the newest stamp it can
-	// ever carry, so the cutoff is that stamp: the token check and the owner
-	// check keep fencing the takeover.
-	cutoff := journal.FormatTS(now.Add(-time.Duration(cur.StallLimitS) * time.Second))
+	// rule sets it at now minus the limit and the stamp-window bound the reading
+	// carries (SPEC-044 CDT-830 AC1). When the proof is the gone owner (SPEC-044
+	// CDT-832 AC1), the row's own heartbeat is the newest stamp it can ever carry, so
+	// the cutoff is that stamp: the token check and the owner check keep fencing
+	// the takeover.
+	cutoff := journal.FormatTS(now.Add(-time.Duration(cur.StallLimitS)*time.Second - journal.StampResolution))
 	if !cur.Expired(now) {
 		cutoff = cur.LastHeartbeatTS
 	}

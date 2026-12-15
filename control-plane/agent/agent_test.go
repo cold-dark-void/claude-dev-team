@@ -29,8 +29,10 @@ import (
 const stallLimit = "1"
 
 // takeoverWait is how long a test waits for a dead owner's lease to age past
-// its stall limit before the takeover is legal.
-const takeoverWait = 1300 * time.Millisecond
+// its stall limit before the takeover is legal. The bound is the limit plus the
+// stamp's arrival window (journal.StampResolution, SPEC-044 CDT-830 AC1) — the
+// same reading Lease.Expired applies — plus a margin for the write.
+const takeoverWait = 2300 * time.Millisecond
 
 // deadOwner is the lease identity of a supervisor that no longer exists — a
 // pid no process carries (the "node-agent-<pid>" owner shape).
@@ -3415,6 +3417,52 @@ func resumedReason(t *testing.T, eng *journal.Engine, runID string) string {
 	return p.Reason
 }
 
+// clearKeepsTheLeaseInsideTheWindow is the park-clear proofs' AC8 cadence check
+// read from the journal's rows (SPEC-044 CDT-830 AC3). The rows up to the
+// clear's own run_resumed row are replayed and read with the one stall reading
+// every reader uses, so the proof names the property the wall-clock budget stood
+// for: the lease the parked loop keeps heartbeating never ages into the
+// takeover's window while the park waits for the override. The budget it
+// replaces (5 × pollInterval of wall clock) measured the scheduler instead — a
+// loaded runner spends it in the deschedule between the card write and the
+// loop's read, which says nothing about the lease.
+func clearKeepsTheLeaseInsideTheWindow(t *testing.T, eng *journal.Engine, runID string) {
+	t.Helper()
+	rows, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resume journal.Event
+	found := false
+	for _, r := range rows {
+		if r.Kind == journal.KindRunResumed {
+			resume, found = r, true
+		}
+	}
+	if !found {
+		t.Fatal("the clear journaled no run_resumed row")
+	}
+	var upto []journal.Event
+	for _, r := range rows {
+		if r.Seq > resume.Seq {
+			break
+		}
+		upto = append(upto, r)
+	}
+	st, err := journal.Replay(upto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := journal.ParseTS(resume.TS)
+	if err != nil {
+		t.Fatalf("run_resumed row ts %q: %v", resume.TS, err)
+	}
+	if _, quiet, stalled := st.StallReading(at); stalled {
+		t.Errorf("the run read stalled (%s quiet past the limit) on the state the clear's row lands on — "+
+			"the lease the parked loop keeps heartbeating aged into the takeover's window before the clear", quiet)
+	}
+}
+
 // cardLegRun is one CDT-751 proof run: a supervision loop over a session that
 // prints and never exits, so the decision-card leg is the only signal the loop
 // can act on — no banner, no handshake, no exit. Its fixtures are laid down
@@ -3661,7 +3709,6 @@ func TestSuperviseParkedRunClearsWhenTheOverrideLandsInAChildLedger(t *testing.T
 	r.waitParked(t)
 	halted := rowsByKind(t, eng, runID, journal.KindRunHalted)
 
-	at := time.Now()
 	// The driver's answer appends to the child ledger the way the plugin's
 	// append-only write does (SPEC-033 M13): read the ledger, write it back with
 	// the new card. card carries its own trailing newline, the way cardLineTS
@@ -3672,12 +3719,9 @@ func TestSuperviseParkedRunClearsWhenTheOverrideLandsInAChildLedger(t *testing.T
 	waitsFor(t, "the child ledger's override to clear the park", func() bool {
 		return state(t, eng, runID).Name() == "running"
 	})
-	// AC8: the clear lands within one heartbeat interval — five of this
-	// fixture's 100 ms poll ticks. The lease the parked loop keeps heartbeating
-	// never ages into the takeover's window.
-	if d := time.Since(at); d > 5*pollInterval {
-		t.Errorf("the clear landed %s after the override card, want within one heartbeat interval", d)
-	}
+	// AC8: the lease the parked loop keeps heartbeating never aged into the
+	// takeover's window while the park waited for the override.
+	clearKeepsTheLeaseInsideTheWindow(t, eng, runID)
 	if n := resumedRows(t, eng, runID); n != 1 {
 		t.Errorf("run_resumed rows = %d, want exactly one", n)
 	}
@@ -3761,15 +3805,12 @@ func TestSuperviseParkedRunClearKeepsTheSessionAndSpendsNoBudget(t *testing.T) {
 	override := cardLineTS(t, ticket, "proceed", "null", 91,
 		journal.FormatTS(time.Now().UTC().Add(2*time.Hour)))
 	writeCards(t, ticket, string(before)+override)
-	at := time.Now()
 	waitsFor(t, "the override to clear the park", func() bool {
 		return state(t, eng, runID).Name() == "running"
 	})
-	// AC8: the clear lands within one heartbeat interval — five of this
-	// fixture's 100 ms poll ticks.
-	if d := time.Since(at); d > 5*pollInterval {
-		t.Errorf("the clear landed %s after the override card, want within one heartbeat interval", d)
-	}
+	// AC8: the lease the parked loop keeps heartbeating never aged into the
+	// takeover's window while the park waited for the override.
+	clearKeepsTheLeaseInsideTheWindow(t, eng, runID)
 
 	// AC6: one resume row, the closed kind, at the reason's budget — the park's
 	// halt row stands as the run's only halt row and its budget window is
@@ -7049,4 +7090,194 @@ func TestSuperviseBannerLegStaysFirstBeforeTheShippedLeg(t *testing.T) {
 			"is read first, and the shipped leg adds one signal to the set", row.Result.Signal)
 	}
 	assertRunFilesGone(t, runID)
+}
+
+// ---------------------------------------------------------------------------
+// SPEC-044 CDT-830 — the stall reading's stamp window, and the close's fence
+// ---------------------------------------------------------------------------
+
+// SPEC-044 CDT-830 AC1: the watchdog cannot manufacture a stall from the
+// heartbeat stamp's own truncation. CI run 49298098525 halted a run this loop
+// was actively beating: at this fixture's 1 s limit the beat fires every 500 ms,
+// a beat written in the tail of second X is stamped X (journal tsLayout carries
+// no fractional field), and the watchdog's reading inside second X+1 measures
+// more than 1 s of quiet on a run beaten 0.6 s ago. The reading is bounded by the
+// stamp's arrival window, so the run stays running and spends no retry budget.
+func TestStallReadingNeverManufacturesAStallFromTheStampWindow(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-830"
+	ctx := context.Background()
+	a := nativeAgent()
+	owner := a.owner()
+
+	clk := time.Date(2026, 12, 14, 9, 30, 0, 900_000_000, time.UTC)
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit } // the fixture's 1 s limit
+	m.Now = func() time.Time { return clk }
+	token, err := m.Claim(ctx, owner, "CDT-830", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, owner, token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+
+	// The beat leg: the row the loop writes at 9:30:00.9, stamped "9:30:00".
+	if err := m.Heartbeat(ctx, owner, token); err != nil {
+		t.Fatal(err)
+	}
+	if want := "2026-12-14T09:30:00Z"; state(t, eng, runID).HeartbeatTS != want {
+		t.Fatalf("heartbeat stamp = %s, want the truncated %s", state(t, eng, runID).HeartbeatTS, want)
+	}
+
+	// The watchdog leg, 600 ms later: 0.6 s of true elapsed quiet under a 1 s
+	// limit, 1.5 s on the truncated stamp.
+	clk = clk.Add(600 * time.Millisecond)
+	halted, err := m.Watchdog(ctx, owner, token)
+	if err != nil || halted {
+		t.Fatalf("watchdog on a run beaten inside the limit: halted=%v err=%v, want false, nil — "+
+			"the reading halted a live run", halted, err)
+	}
+	st := state(t, eng, runID)
+	if st.Name() != "running" {
+		t.Fatalf("state = %s, want running", st.Name())
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunHalted); n != 0 {
+		t.Fatalf("run_halted rows = %d, want none — the cancelled stall spends no budget", n)
+	}
+
+	// Past the window the run is stalled for real: the bound is the stamp
+	// precision, so detection lands within one window of the limit.
+	clk = clk.Add(2 * time.Second)
+	if halted, err := m.Watchdog(ctx, owner, token); err != nil || !halted {
+		t.Fatalf("watchdog past the window: halted=%v err=%v, want true, nil", halted, err)
+	}
+	if got := state(t, eng, runID).Name(); got != "halted:stalled" {
+		t.Fatalf("state past the window = %s, want halted:stalled", got)
+	}
+}
+
+// SPEC-044 CDT-830 AC1: the steer-lost reading is the same vocabulary. A run
+// beaten 0.6 s ago under a 1 s limit is not a run whose delivery cannot be
+// guaranteed, so the steer is accepted; a run quiet past the limit's window
+// still answers ErrSteerLost.
+func TestSteerReadingInsideTheStampWindowIsNotLost(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-830"
+	ctx := context.Background()
+
+	clk := time.Date(2026, 12, 14, 9, 30, 0, 900_000_000, time.UTC)
+	now := func() time.Time { return clk }
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	m.Now = now
+	token, err := m.Claim(ctx, deadOwner, "CDT-830", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, deadOwner, token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Heartbeat(ctx, deadOwner, token); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePIDFile(runID, 999999, 999999); err != nil {
+		t.Fatal(err)
+	}
+
+	a := nativeAgent()
+	a.Now = now
+	clk = clk.Add(600 * time.Millisecond) // 1.5 s on the stamp, 0.6 s of true quiet
+	if err := a.Steer(ctx, eng, runID, "inside the window"); err != nil {
+		t.Fatalf("steer inside the window: %v, want it accepted — the run is live", err)
+	}
+
+	clk = clk.Add(2 * time.Second) // past the limit's window: no delivery guarantee
+	if err := a.Steer(ctx, eng, runID, "past the window"); !errors.Is(err, ErrSteerLost) {
+		t.Fatalf("steer past the window: err = %v, want ErrSteerLost", err)
+	}
+}
+
+// haltOnReleaseAdmitter is the CDT-830 interleaving barrier. The completion close
+// releases the slot between its guard read and m.Complete (agent.runnerExit), so
+// a Release that lands the stop verb's halt row puts that halt inside the close's
+// own transaction — the window CI run 49298098525 opened.
+type haltOnReleaseAdmitter struct {
+	stubAdmitter
+	m      *run.Machine
+	owner  string
+	token  int64
+	landed bool
+}
+
+func (h *haltOnReleaseAdmitter) Release(ctx context.Context, _ string, _ int64, _ queue.Request) error {
+	if h.landed {
+		return nil
+	}
+	h.landed = true
+	return h.m.Halt(ctx, h.owner, h.token, run.ReasonOperatorHalt, "stopped by the operator (pid 1234)")
+}
+
+// SPEC-044 CDT-830 AC2: the supervisor's completion close never races the operator
+// stop. The stop verb's halt row lands inside the close's fence: the close folds
+// the stop-owns-the-close doctrine there — the exit is nil, the run files go, and
+// no run_completed row is journaled over the halt.
+func TestRunnerExitCloseFoldsOnAHaltThatLandsAfterTheGuardRead(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-830"
+	ctx := context.Background()
+	a := nativeAgent()
+	owner := a.owner()
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	token, err := m.Claim(ctx, owner, "CDT-830", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, owner, token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	// The stop verb's trail in Agent.Stop's own order: intent, signal, outcome.
+	// The pair is closed, so pendingEffect(EffectStop) is false on the guard read
+	// — the state the guard reads is running. The halt row is the barrier's.
+	seq, _, err := m.Intent(ctx, owner, token, "agent:stop:"+runID+"#1", EffectStop,
+		map[string]any{"grace_s": 1, "pid": 1234})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Outcome(ctx, owner, token, seq, EffectStop,
+		map[string]any{"stopped": true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(t, eng, runID).Name(); got != "running" {
+		t.Fatalf("state before the close = %s, want running", got)
+	}
+	if err := writePIDFile(runID, 1234, os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+
+	// The clean exit of the SIGTERM'd runner: the completion close.
+	proc, err := nativeAgent().Runner.Start(Spec{Command: "sh", Args: []string{"-c", "exit 0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exitErr := proc.Wait()
+
+	barrier := &haltOnReleaseAdmitter{m: m, owner: owner, token: token}
+	ad := &admission{adm: barrier, token: token}
+	if err := a.runnerExit(ctx, m, token, runID, proc, exitErr, &handshake{}, ad); err != nil {
+		t.Fatalf("runnerExit: %v, want nil — the halt the stop verb owns wins the close", err)
+	}
+	if !barrier.landed {
+		t.Fatal("the barrier never fired: the halt row did not land inside the close's window")
+	}
+	if got := state(t, eng, runID).Name(); got != "halted:operator_halt" {
+		t.Errorf("state = %s, want halted:operator_halt — the halt the operator named stands", got)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 0 {
+		t.Errorf("run_completed rows = %d, want none — a completion cannot stand on a halt", n)
+	}
+	if _, err := os.Stat(pidPath(runID)); !os.IsNotExist(err) {
+		t.Errorf("pidfile stat err = %v, want not exist — the close takes the run files", err)
+	}
 }

@@ -88,11 +88,15 @@ const (
 // tuning). The kill test needs a stall it can wait out in wall-clock time.
 const StallLimitSeconds = "1"
 
-// StallSleep is how long the script goes quiet to trip the watchdog for real,
-// past the one-second journal timestamp truncation.
-const StallSleep = 1300 * time.Millisecond
+// StallSleep is how long the script goes quiet to trip the watchdog for real:
+// past the one-second stall limit and past the journal timestamp's arrival
+// window (journal.StampResolution), the bound every stall reader carries
+// (SPEC-044 CDT-830 AC1).
+const StallSleep = 2300 * time.Millisecond
 
 // TakeoverWait is how long the harness waits after a kill before it starts the
 // recovery, so the dead owner's lease is past its own stall limit and the
-// takeover is legal (run.acquireLease, Lease.Expired).
-const TakeoverWait = 1500 * time.Millisecond
+// takeover is legal (run.acquireLease, Lease.Expired). The door opens past the
+// limit and the stamp's arrival window, so the wait carries both (SPEC-044
+// CDT-830 AC1).
+const TakeoverWait = 2500 * time.Millisecond

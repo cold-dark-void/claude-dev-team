@@ -219,7 +219,7 @@ func quietReading(st *journal.State, now time.Time) bool {
 	if st.Status != journal.StatusRunning {
 		return false
 	}
-	if st.StallLimitS > 0 && st.SinceHeartbeat(now) > time.Duration(st.StallLimitS)*time.Second {
+	if _, _, stalled := st.StallReading(now); stalled {
 		return true
 	}
 	return st.ProgressLimitS > 0 && st.ProgressTS != "" &&

@@ -91,7 +91,10 @@ func TestLeaseFencing(t *testing.T) {
 	if source != "map" {
 		t.Fatalf("stall source = %s, want map", source)
 	}
-	clk.advance(limit + time.Second)
+	// The owner goes quiet past its own stall limit and past the stamp window
+	// the expiry reading carries (SPEC-044 CDT-830 AC1); runner-b takes over at
+	// the next token.
+	clk.advance(limit + journal.StampResolution + time.Second)
 
 	tokenB, err := m.Claim(ctx, "runner-b", "CDT-643", "orchestrate", "sonnet")
 	if err != nil {
@@ -1268,4 +1271,155 @@ func TestWorkflowHaltBudgetWindowsTheResumedCycle(t *testing.T) {
 			t.Fatalf("reopened halt row %d = %+v, want workflow_halt with remaining 0", i, h)
 		}
 	}
+}
+
+// SPEC-044 CDT-830 AC1: the stall reading is bounded by the stamp's own arrival
+// window. tsLayout carries no fractional field, so a heartbeat the loop wrote at
+// X+0.9 s lands on the journal stamped X, and a reading taken inside second X+1
+// measures 1.5 s of quiet on a run beaten 0.6 s ago. A liveness row that landed
+// inside the limit's window by true elapsed time never reads stalled, and every
+// stall reader says the same thing at that bound. The bound is the stamp
+// precision, so detection lands within one window of the limit.
+func TestStallReadingIsBoundedByTheStampWindow(t *testing.T) {
+	m, _, clk := newTestMachine(t, "CDT-643", "sonnet")
+	m.Getenv = func(string) string { return "1" } // the env layer: the smallest legal limit
+	ctx := context.Background()
+
+	token, err := m.Claim(ctx, "runner-a", "CDT-643", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "runner-a", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	if limit, _, _ := ResolveStallLimit("sonnet", m.Getenv); limit != time.Second {
+		t.Fatalf("stall limit = %s, want 1s", limit)
+	}
+
+	// The beat: written 900 ms into second 12:00:00, stamped "12:00:00".
+	clk.t = clk.t.Add(900 * time.Millisecond)
+	if err := m.Heartbeat(ctx, "runner-a", token); err != nil {
+		t.Fatal(err)
+	}
+	st, err := m.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "2026-11-16T12:00:00Z"; st.HeartbeatTS != want {
+		t.Fatalf("heartbeat stamp = %s, want the truncated %s", st.HeartbeatTS, want)
+	}
+
+	// The reading, 600 ms after the beat: 0.6 s of true elapsed quiet inside the
+	// 1 s limit, 1.5 s on the truncated stamp.
+	clk.advance(600 * time.Millisecond)
+	if halted, err := m.Watchdog(ctx, "runner-a", token); err != nil || halted {
+		t.Fatalf("watchdog on a run beaten inside the limit: halted=%v err=%v, want false, nil — "+
+			"the stamp's own truncation manufactured a stall", halted, err)
+	}
+	lease, err := m.ReadLease(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease.Expired(clk.now()) {
+		t.Error("the lease reads expired 0.6 s after its beat — the takeover door opened on the stamp's truncation")
+	}
+	plan, err := m.RecoveryPlan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Stalled || plan.LeaseExpired {
+		t.Errorf("recovery plan inside the window = %+v, want no stall and no expired lease", plan)
+	}
+	if st, err = m.State(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st.Name() != "running" || st.Halt != nil {
+		t.Errorf("state after the reading = %s (halt %+v), want running with no halt row", st.Name(), st.Halt)
+	}
+
+	// Past the window the same reading names the stall, so the takeover
+	// vocabulary keeps its meaning: halted:stalled and the expired-lease door.
+	clk.advance(2 * time.Second)
+	if halted, err := m.Watchdog(ctx, "runner-a", token); err != nil || !halted {
+		t.Fatalf("watchdog past the window: halted=%v err=%v, want true, nil", halted, err)
+	}
+	if st, err = m.State(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st.Name() != "halted:stalled" {
+		t.Fatalf("state past the window = %s, want halted:stalled", st.Name())
+	}
+}
+
+// SPEC-044 CDT-830 AC2: the completion close folds the stop-owns-the-close
+// doctrine inside the fence. A halt the stop verb journaled — or one that lands
+// between the loop's guard read and the close's own transaction — is in the
+// state the close replays, so the completion steps aside, writes nothing, and
+// names the fold. The refusals that name no halt still surface, and the fail
+// close keeps CDT-675's fence: a fail from a halt state still lands.
+func TestCompleteStepsAsideOnAHaltInsideTheFence(t *testing.T) {
+	m, _, clk := newTestMachine(t, "CDT-643", "sonnet")
+	m.Getenv = func(string) string { return "1" }
+	ctx := context.Background()
+
+	token, err := m.Claim(ctx, "runner-a", "CDT-643", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "runner-a", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Halt(ctx, "runner-a", token, ReasonOperatorHalt, "stopped by the operator"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := m.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The close on the halt: the fold, not a refusal.
+	if err := m.Complete(ctx, "runner-a", token, map[string]any{"exit_code": 0}, nil); !errors.Is(err, ErrHaltOwnsTheClose) {
+		t.Fatalf("Complete on a halted run: err = %v, want ErrHaltOwnsTheClose", err)
+	}
+	after, err := m.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Name() != "halted:operator_halt" {
+		t.Errorf("state = %s, want halted:operator_halt — the halt the stop verb made stands", after.Name())
+	}
+	if after.EventCount != before.EventCount {
+		t.Errorf("the fold wrote events: %d -> %d, want no write", before.EventCount, after.EventCount)
+	}
+
+	// CDT-675's fail fence is untouched: a fail from the halt state still lands.
+	if err := m.Fail(ctx, "runner-a", token, "stall budget exhausted"); err != nil {
+		t.Fatalf("Fail from the halt state: %v, want it to land", err)
+	}
+
+	// A refusal that names no halt surfaces: the terminal state, then a fencing
+	// loss on a run the close cannot write.
+	if err := m.Complete(ctx, "runner-a", token, nil, nil); !errors.Is(err, journal.ErrTerminalState) {
+		t.Fatalf("Complete on a terminal run: err = %v, want ErrTerminalState", err)
+	}
+	m2, _, clk2 := newTestMachine(t, "CDT-644", "sonnet")
+	m2.Getenv = func(string) string { return "1" }
+	tokenA, err := m2.Claim(ctx, "runner-a", "CDT-644", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Start(ctx, "runner-a", tokenA, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Halt(ctx, "runner-a", tokenA, ReasonOperatorHalt, "stopped by the operator"); err != nil {
+		t.Fatal(err)
+	}
+	clk2.advance(2*time.Second + 2*time.Minute) // the lease ages past limit + window
+	if _, err := m2.Claim(ctx, "runner-b", "CDT-644", "orchestrate", "sonnet"); err != nil {
+		t.Fatalf("takeover claim: %v", err)
+	}
+	if err := m2.Complete(ctx, "runner-a", tokenA, nil, nil); !errors.Is(err, journal.ErrStaleToken) {
+		t.Fatalf("Complete with a lost lease: err = %v, want ErrStaleToken — the fold does not swallow being fenced out", err)
+	}
+	_ = clk
 }

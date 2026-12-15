@@ -1872,8 +1872,7 @@ func (c *Chief) Checks(ctx context.Context) ([]Check, error) {
 		}
 		chk := Check{RunID: id, State: st.Name(), Repairs: len(st.Repairs),
 			LastProgressTS: st.ProgressTS}
-		if st.Status == journal.StatusRunning && st.StallLimitS > 0 &&
-			st.SinceHeartbeat(now) > time.Duration(st.StallLimitS)*time.Second {
+		if _, _, stalled := st.StallReading(now); stalled {
 			chk.Stalled = true
 		}
 		// The progress flag is a reading beside the stall, never an action: no

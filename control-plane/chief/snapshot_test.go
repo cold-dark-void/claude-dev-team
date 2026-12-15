@@ -431,14 +431,15 @@ func TestTheLiveClockInboxIsTheTwoUnshippedHandshakeHalts(t *testing.T) {
 }
 
 // Past the live clock the fixture's running row goes quiet: the stall bound the
-// run_started row journaled is long spent, so the board flags it as the
-// watchdog reading requires and the inbox holds it beside the two halts.
-// A live chiefd reads the same rule on a live journal.
+// run_started row journaled (108 s) is spent by more than the stamp's arrival
+// window, so the board flags it as the watchdog reading requires and the inbox
+// holds it beside the two halts. A live chiefd reads the same rule on a live
+// journal.
 func TestTheRunningRowsGoQuietPastTheLiveClock(t *testing.T) {
 	rows := loadSnapshot(t)
 	live := mustClock(t, newestTS(rows))
 
-	c := snapshotChief(t, rows, live.Add(109*time.Second))
+	c := snapshotChief(t, rows, live.Add(109*time.Second+journal.StampResolution))
 	checks, err := c.Checks(context.Background())
 	if err != nil {
 		t.Fatalf("the checks document over the fixture: %v", err)

@@ -211,7 +211,7 @@ func TestTakeoverRedeliversThePendingPremiseRowFromTheJournal(t *testing.T) {
 	}
 	seedStartIntent(t, eng, "premise-run", "claude")
 	seedPendingPremiseRow(t, eng, "premise-run", rowText)
-	time.Sleep(1200 * time.Millisecond) // the 1 s lease ages past its limit
+	time.Sleep(2200 * time.Millisecond) // the 1 s lease ages past its limit + the stamp window
 
 	seam := &premiseShAgent{A: &agent.Agent{Runner: agent.Native{Stderr: io.Discard}}}
 	c := NewWithAdapter(eng, &hostadapter.Adapter{Agent: seam},
