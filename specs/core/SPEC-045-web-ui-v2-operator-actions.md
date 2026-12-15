@@ -1026,6 +1026,59 @@ endpoints the UI drives, never a Go call into the Chief.
   design).
   Proof: the driver's shot set in the ship evidence.
 
+### CDT-742
+
+- **AC1.** A ticket route carries operator text. `POST /v1/route` with
+  kind `ticket` accepts an optional free-text `text` field. A value that
+  is non-empty after trimming composes the run's premise as the composed
+  command of M3 (the SPEC-046 M2 option order unchanged) followed by one
+  space and the trimmed text — for example
+  `/dev-team:orchestrate CDT-731 --autopilot=patch ignore wall clock` —
+  and the route response echoes that composed premise as `command`. The
+  composition applies whatever surface the id resolves to (`/orchestrate`,
+  or `/epic` for an epic id). An absent, empty, or whitespace-only `text`
+  composes today's exact command byte-for-byte. The plugin gains nothing:
+  no new flag, no parser key — the orchestrate surface owns the reading of
+  trailing operator text, as it does from a terminal. This amends M3's
+  composition wording explicitly: the operator text rides after the pinned
+  option order, and CDT-789 AC1's "the premise is its composed command"
+  reading extends to the composed command plus the operator text.
+  Proof: the composition and byte-exact regression tests
+  (`control-plane/chief/chief_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC2.** The text is stored with the run, and a retry sends it again.
+  The premise the run is sent — command and text together — rides the
+  run's existing `agent.premise` row: no new journal event kind, no
+  `StartPayload` change, and the resume and takeover machinery see it
+  unchanged (they ride the same row). `POST /v1/runs/{run}/retry` starts
+  the next attempt with the same premise read from the old run's journal
+  — the retry path's existing premise read; the retry request body cannot
+  override it. Proof: the retry-fidelity test
+  (`control-plane/chief/actions_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC3.** The UI shows the field and the text. The route form gains an
+  optional operator-text field on the ticket route; the composed-command
+  preview includes it when present; the run detail shows the text the run
+  was sent — its premise, journal-derived, with no private UI state
+  source. Proof: the web test for the field, the preview, and the detail
+  read (`control-plane/cmd/chiefd/web_test.go`).  
+  Verify: bash control-plane/test.sh
+- **AC4.** Tests cover the three behaviours. The Go lane asserts: a route
+  with text composes command plus text; a route without text composes
+  byte-for-byte today's command; a retry of a run whose premise carries
+  text starts the next attempt with the same text. Proof: the CDT-742
+  tests in `control-plane/chief/chief_test.go`,
+  `control-plane/chief/actions_test.go`, and
+  `control-plane/cmd/chiefd/web_test.go`.  
+  Verify: bash control-plane/test.sh
+- **AC5.** [process] The driver reviews the renders before ship. Before
+  the ship gate, the run renders the route form field and the run detail
+  text in light and dark into a temp directory (never committed — the
+  CDT-789 AC6 law: renders never stage) and halts with the paths for the
+  driver's visual review. A fix the shots show needing a layout change
+  halts and asks instead.
+  Proof: the driver's shot set in the ship evidence.
+
 ## Alternatives considered
 
 - **Print the lifecycle's vertex ids on the bar instead of mapping them.**
@@ -1168,6 +1221,7 @@ with landed proof as the work merges):
 
 | Date | Change |
 |------|--------|
+| 2026-12-14 | **`### CDT-742` ACs added:** the ticket route takes free operator text — an optional `text` field on `POST /v1/route` with kind `ticket` composes after the command of M3 (`/dev-team:orchestrate CDT-731 --autopilot=patch ignore wall clock`), the premise row keeps it, a retry sends it again, the route form shows the field, and the run detail shows the text; the driver reviews the light/dark renders before ship ([process]). |
 | 2026-12-12 | **`### CDT-813` AC1 amended (operator ruling on the AC6 render review, accepted as split):** chiefd serves no phase word, so the bar has nothing to fill from. The operator confirmed it for a live run — `GET /v1/runs/CDT-812` answers `phase: null` and `stage: null`, and that run's journal carries no phase event — so AC1 names CDT-816 as the owner of serving the phase. The UI keeps the reader it ships: it fills from the served word once chiefd serves it, and until then the live path keeps the neutral grey trail and the fixture lane keeps its recorded fill (the Step 10b row below). The web test is unchanged. AC3's rejected render was a style defect, not a spec change: Answer is the gate halt's only filled verb and Resume wears the secondary class, which is what AC3 already asks. |
 | 2026-12-12 | **`### CDT-788` AC6 amended (CDT-813 Step 10b, spec-internal drift):** the Active-default view set is Runs, Board, and Console — the Timeline leaves it. CDT-813 AC2 made the window that view's only run picker, so the Active filter no longer narrows the Timeline's lanes and the AC's list of Active-default views named a view the shipped page no longer filters. No code change: the CDT-813 diff is the source of the new behavior. |
 | 2026-12-12 | **`### CDT-813` AC1 amended (Step 10b, Tech Lead endorsed):** the bar's fill order is named in full. The served `phase` word fills first; a row that serves no phase word and carries the conformance fixture's recorded numeric `stage` keeps that recorded fill as the bar's fail-closed display (the fixture lane's only fill, ruling T5.10); a row that names neither — every live run with no phase data — keeps the neutral grey trail (ruling G2). The live path never reaches the numeric fill: the spool's ladder names a phase for the runs it serves. Code and the web test are unchanged; the AC now names what both already do. |

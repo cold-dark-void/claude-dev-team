@@ -570,6 +570,88 @@ func TestTheRouteFormOffersAnOptionalTitleOnTheTicketRoute(t *testing.T) {
 	}
 }
 
+// CDT-742 AC3/AC4: the route form carries the optional operator text on the
+// ticket route, the command preview composes it after the command, and the run
+// detail shows the text as the run's premise — the journal-derived read the
+// page already rides, so the text adds no UI state source (SPEC-045 AC9).
+func TestTheTicketRouteFormCarriesOperatorText(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	// The field ships in a box of its own, hidden by default: the ticket route
+	// shows it, every other kind hides it.
+	box := regexp.MustCompile(`(?s)<div id="operator-box" hidden>.*?</div>`).FindString(page)
+	if box == "" {
+		t.Fatal(`index.html ships no hidden <div id="operator-box"> for the operator text`)
+	}
+	if !strings.Contains(box, `id="route-operator-text"`) {
+		t.Error(`the operator box ships no id="route-operator-text" field`)
+	}
+	hint := regexp.MustCompile(`id="operator-box"[^>]*>[\s\S]{0,200}?<span class="muted">([^<]+)<`).
+		FindStringSubmatch(page)
+	if hint == nil || !strings.Contains(hint[1], "optional") {
+		t.Error(`the operator-text field ships no "(optional …)" reading`)
+	}
+	// The new-work premise keeps its own box: the ticket route composes no
+	// premise, so the two fields never share one.
+	workBox := regexp.MustCompile(`(?s)<div id="work-box"[^>]*>.*?</div>`).FindString(page)
+	if strings.Contains(workBox, `id="route-operator-text"`) {
+		t.Error(`the new-work premise box carries the operator field`)
+	}
+
+	sync := regexp.MustCompile(`(?s)function syncRouteForm\(\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if sync == nil {
+		t.Fatal("app.js ships no syncRouteForm rule")
+	}
+	if !strings.Contains(sync[1], `$("operator-box").hidden = !ticket;`) {
+		t.Error("the operator-text field never shows on the ticket route")
+	}
+
+	// The preview composes the trimmed text after the command, on every surface
+	// the ticket route can ride.
+	body := composedBody.FindString(js)
+	if body == "" {
+		t.Fatal("app.js has no composedCommands() preview function")
+	}
+	if !strings.Contains(body, `const text = $("route-operator-text").value.trim();`) {
+		t.Error("the preview reads no trimmed operator text")
+	}
+	if !strings.Contains(body, "const tail = text ?") {
+		t.Error("the preview composes no tail for the operator text")
+	}
+	for _, form := range []string{
+		"ticket: `/orchestrate ${id} ${flag}${tail}`",
+		"epic: `/epic ${id} ${flag}${tail}`",
+		`${advanced.join(" ")} ${flag}${tail}`,
+	} {
+		if !strings.Contains(body, form) {
+			t.Errorf("the preview composes no command with the operator text: %s", form)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("route-operator-text"\)\.addEventListener\("input", syncRouteForm\)`))
+
+	// The ticket branch posts a text only where the field carries one: an empty
+	// field posts none and the Chief composes today's exact command.
+	branch := regexp.MustCompile(`(?s)if \(kind === TICKET_KIND\) \{(.*?)\n  \} else \{`).
+		FindStringSubmatch(js)
+	if branch == nil {
+		t.Fatal("app.js ships no ticket branch in the route submit")
+	}
+	if !strings.Contains(branch[1], `const operatorText = $("route-operator-text").value.trim();`) {
+		t.Error("the ticket route reads no trimmed operator text from the field")
+	}
+	if !strings.Contains(branch[1], "if (operatorText) body.text = operatorText;") {
+		t.Error("the ticket route posts no text with the request")
+	}
+
+	// Run detail shows the text as the run's premise — the journal-derived read
+	// the composed command already rides.
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`\$\("detail-premise"\)\.textContent = d\.premise`))
+	mustMatch(t, "index.html", page, regexp.MustCompile(`<p id="detail-premise"`))
+}
+
 // AC4: the route form previews the Model map's default for the agent the form
 // names. The preview element ships in the page and the script fills it from
 // the /v1/model verb — never from a page-side copy of the Model map.

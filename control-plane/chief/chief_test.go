@@ -1131,6 +1131,90 @@ func TestRouteExistingEpicRoutesTheEpicPath(t *testing.T) {
 	}
 }
 
+// AC1 (SPEC-045 ### CDT-742): a ticket route carries operator text. The trimmed
+// text composes after the pinned option order, the route echoes the composed
+// premise as `command`, and the spawn carries it as the run's work premise —
+// the text rides the run's existing agent.premise row, never a field of its
+// own. The composition applies on every surface the id resolves to: an epic id
+// rides /epic with the same append.
+func TestTicketRouteComposesOperatorText(t *testing.T) {
+	eng := newEngine(t)
+	plantTicket(t, "CDT-731", "")
+	plantTicket(t, "CDT-628", "kind: epic")
+	root, _ := plantAutopilotParser(t, 0)
+	seam := &fakeAgent{}
+	c := newTicketChief(t, eng, &fakeTickets{slug: "CDT-731"},
+		&fakeModels{model: "opus", source: "map"}, seam, root)
+	ctx := context.Background()
+
+	res, err := c.Route(ctx, RouteRequest{
+		Kind: "ticket", TicketID: "CDT-731", Host: hostadapter.HostGrok,
+		Autopilot: "patch", Text: "  ignore wall clock  "})
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+	const want = "/orchestrate CDT-731 --autopilot=patch ignore wall clock"
+	if res.Command != want {
+		t.Errorf("command = %q, want %q", res.Command, want)
+	}
+	reqs := seam.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("starts = %d, want one", len(reqs))
+	}
+	if reqs[0].Premise != want {
+		t.Errorf("spawn premise = %q, want the composed premise %q", reqs[0].Premise, want)
+	}
+
+	epic, err := c.Route(ctx, RouteRequest{
+		Kind: "ticket", TicketID: "CDT-628", Host: hostadapter.HostGrok,
+		Autopilot: "auto", Text: "fold the children in one wave"})
+	if err != nil {
+		t.Fatalf("route the epic id: %v", err)
+	}
+	if want := "/epic CDT-628 --autopilot=auto fold the children in one wave"; epic.Command != want {
+		t.Errorf("epic command = %q, want %q", epic.Command, want)
+	}
+	reqs = seam.requests()
+	if len(reqs) != 2 {
+		t.Fatalf("starts = %d, want two", len(reqs))
+	}
+	if reqs[1].Premise != epic.Command {
+		t.Errorf("epic spawn premise = %q, want the composed premise %q", reqs[1].Premise, epic.Command)
+	}
+}
+
+// AC1 (SPEC-045 ### CDT-742): an absent, empty, or whitespace-only text composes
+// today's command byte-for-byte and sends that exact premise.
+func TestTicketRouteWithoutOperatorTextComposesByteExact(t *testing.T) {
+	eng := newEngine(t)
+	plantTicket(t, "CDT-732", "")
+	root, _ := plantAutopilotParser(t, 0)
+	seam := &fakeAgent{}
+	c := newTicketChief(t, eng, &fakeTickets{slug: "CDT-732"},
+		&fakeModels{model: "opus", source: "map"}, seam, root)
+	ctx := context.Background()
+
+	const want = "/orchestrate CDT-732 --autopilot=patch"
+	for i, text := range []string{"", "   ", "\t\n "} {
+		res, err := c.Route(ctx, RouteRequest{
+			Kind: "ticket", TicketID: "CDT-732", Host: hostadapter.HostGrok,
+			Autopilot: "patch", Text: text})
+		if err != nil {
+			t.Fatalf("route with text %q: %v", text, err)
+		}
+		if res.Command != want {
+			t.Errorf("text %q: command = %q, want the byte-exact %q", text, res.Command, want)
+		}
+		reqs := seam.requests()
+		if len(reqs) != i+1 {
+			t.Fatalf("text %q: starts = %d, want %d", text, len(reqs), i+1)
+		}
+		if reqs[i].Premise != want {
+			t.Errorf("text %q: spawn premise = %q, want the byte-exact %q", text, reqs[i].Premise, want)
+		}
+	}
+}
+
 // AC1: a token the plugin's own parser refuses (its exit-64 usage code)
 // refuses the route with a typed error before any run row is written.
 func TestRouteRefusesAnIllegalAutopilotToken(t *testing.T) {

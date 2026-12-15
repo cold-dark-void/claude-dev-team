@@ -510,6 +510,37 @@ func TestRetryStartsANewRunWithTheSameTicket(t *testing.T) {
 	}
 }
 
+// AC2 (SPEC-045 ### CDT-742): the operator text is stored with the run — it
+// rides the run's agent.premise row with the command — and a retry sends the
+// same premise again. The retry request body carries no text field, so the
+// journaled premise is the only source of the next attempt's premise.
+func TestRetrySendsTheJournaledPremiseWithItsOperatorText(t *testing.T) {
+	eng := newEngine(t)
+	ag := &actionsAgent{}
+	c := newActionsChief(t, eng, ag)
+	const premise = "/orchestrate CDT-742 --autopilot=patch ignore wall clock"
+	seedRoutedRun(t, eng, "CDT-742", "grok", premise, "failed")
+
+	res, err := c.Retry(context.Background(), "CDT-742", "")
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	call := callFor(t, ag, res.RunID)
+	if call.Request.Premise != premise {
+		t.Errorf("retried premise = %q, want the journaled premise %q",
+			call.Request.Premise, premise)
+	}
+	if call.Request.Ticket != "CDT-742" || call.Request.Workflow != "orchestrate" {
+		t.Errorf("retried work = %+v, want the same ticket and workflow", call.Request)
+	}
+	// The new attempt's own journal carries the text: the premise row the
+	// node agent writes for it is read back by the next detail fold.
+	if !waitForState(t, eng, res.RunID, string(journal.StatusRunning), 5*time.Second) {
+		t.Fatalf("the retried run did not reach running: last read %s",
+			stateName(t, eng, res.RunID))
+	}
+}
+
 // AC7 (SPEC-045 M4/M5/M6): every action refusal is distinct, typed, and served
 // with its status code so the UI renders it verbatim.
 func TestActionRefusalsAreDistinctAndTyped(t *testing.T) {

@@ -4977,15 +4977,19 @@ function composedCommands() {
   if (!id) return null;
   const token = $("route-autopilot").value;
   const flag = token === "bare" ? "--autopilot" : `--autopilot=${token}`;
+  // CDT-742 AC3: the operator text rides after the composed command — one
+  // space and the trimmed words, exactly what the Chief composes.
+  const text = $("route-operator-text").value.trim();
+  const tail = text ? ` ${text}` : "";
   const advanced = advancedFlags();
   if (advanced.length) {
     // SPEC-046 M4: an epic id applies none of these options, so the preview
     // names no /epic command — the Chief refuses that route by name.
-    return { ticket: `/orchestrate ${id} ${advanced.join(" ")} ${flag}`, epic: "" };
+    return { ticket: `/orchestrate ${id} ${advanced.join(" ")} ${flag}${tail}`, epic: "" };
   }
   return {
-    ticket: `/orchestrate ${id} ${flag}`,
-    epic: `/epic ${id} ${flag}`,
+    ticket: `/orchestrate ${id} ${flag}${tail}`,
+    epic: `/epic ${id} ${flag}${tail}`,
   };
 }
 
@@ -4998,6 +5002,9 @@ function syncRouteForm() {
   // keeps a titled store item's H1; the title the form posts fills the gap
   // only where the store read names none.
   $("route-title-optional").hidden = !ticket;
+  // CDT-742 AC3: the operator-text field is the ticket route's alone — a
+  // new-work kind sends its premise through the ticket record, not the line.
+  $("operator-box").hidden = !ticket;
   $("work-box").hidden = ticket;
   $("children-box").hidden = kind !== EPIC_KIND;
   $("route-ticket").required = ticket;
@@ -5026,6 +5033,7 @@ function composedPreview(composed) {
 $("route-kind").addEventListener("change", syncRouteForm);
 $("route-ticket").addEventListener("input", syncRouteForm);
 $("route-autopilot").addEventListener("change", syncRouteForm);
+$("route-operator-text").addEventListener("input", syncRouteForm);
 for (const [id, , previews] of ADVANCED_INPUTS) {
   if (previews) $(id).addEventListener("input", syncRouteForm);
 }
@@ -5060,6 +5068,10 @@ $("route-form").addEventListener("submit", async (ev) => {
     // carries neither a store H1 nor a title.
     const ticketTitle = $("route-title").value.trim();
     if (ticketTitle) body.title = ticketTitle;
+    // CDT-742 AC3: the operator text rides the same request as `text`. An
+    // empty field posts no text at all — the Chief composes the bare command.
+    const operatorText = $("route-operator-text").value.trim();
+    if (operatorText) body.text = operatorText;
   } else {
     body.title = $("route-title").value;
     body.text = $("route-text").value;

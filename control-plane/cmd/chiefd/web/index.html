@@ -187,6 +187,14 @@
           </select>
         </label>
       </div>
+      <!-- The operator text is the ticket route's alone (CDT-742 AC3): it rides
+           after the composed command, so the run starts with the words the
+           operator would type in a terminal. -->
+      <div id="operator-box" hidden>
+        <label>Operator text <span class="muted">(optional — rides after the command)</span>
+          <textarea id="route-operator-text" rows="2" placeholder="ignore wall clock"></textarea>
+        </label>
+      </div>
       <details id="route-advanced">
         <summary>Advanced <span class="muted">(run options — an empty field composes nothing)</span></summary>
         <p class="hint">The Chief validates every value with the plugin's own parsers and

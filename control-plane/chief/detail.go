@@ -24,7 +24,8 @@ type RunDetail struct {
 	// Premise is the work premise the run was sent — the newest
 	// agent.premise row's text. Empty when the run carries none. For a
 	// ticket route it is the composed command (SPEC-046 M9): the command
-	// line the run executes.
+	// line the run executes, plus the operator text the route carried
+	// (SPEC-045 ### CDT-742 AC2).
 	Premise string `json:"premise,omitempty"`
 	// Host is the matrix host the run's start record names
 	// (claude-code / grok / omp). Empty when no start row names a known

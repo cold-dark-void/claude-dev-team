@@ -423,6 +423,8 @@ type RouteRequest struct {
 	// run id of a defect or idea route.
 	Title string `json:"title"`
 	// Text is the premise: it rides the ticket record the Surface reads.
+	// On a ticket route it is the operator's free text, composed after the
+	// command (SPEC-045 ### CDT-742 AC1).
 	Text string `json:"text"`
 	// Agent optionally names a mappable agent (SPEC-037) whose Model map
 	// row resolves the run's model. Empty is the Tier default (AC3); there
@@ -566,8 +568,9 @@ type RouteResult struct {
 	Model       string         `json:"model"`
 	ModelSource string         `json:"model_source"`
 	// Command is the premise a ticket route composes — the command line the
-	// run executes (SPEC-045 M3). Empty for the new-work kinds, whose
-	// premise is the request's text.
+	// run executes (SPEC-045 M3), with the route's trimmed operator text
+	// appended when the request carries one (SPEC-045 ### CDT-742 AC1).
+	// Empty for the new-work kinds, whose premise is the request's text.
 	Command string `json:"command,omitempty"`
 }
 
@@ -689,6 +692,15 @@ func (c *Chief) Route(ctx context.Context, req RouteRequest) (*RouteResult, erro
 			res.Surface = surface
 		}
 		res.Command = composeRunCommand(surface.Name, id, opts)
+		// The operator's free text rides after the pinned option order
+		// (SPEC-045 ### CDT-742 AC1): one space and the trimmed text, so the
+		// premise the run is sent is the command plus the text. Absent or
+		// whitespace-only text composes the SPEC-046 command byte for byte.
+		// The plugin gains no flag for it — the workflow surface reads the
+		// trailing text as it does from a terminal.
+		if text := strings.TrimSpace(req.Text); text != "" {
+			res.Command += " " + text
+		}
 		if res.RunID, err = c.nextAttempt(ctx, id); err != nil {
 			return nil, err
 		}
