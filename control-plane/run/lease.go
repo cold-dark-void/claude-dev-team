@@ -5,6 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
@@ -37,6 +41,68 @@ func (l Lease) Expired(now time.Time) bool {
 		return true
 	}
 	return now.UTC().Sub(t) > time.Duration(l.StallLimitS)*time.Second
+}
+
+// OwnerLive is the liveness probe of the process a lease owner name carries
+// (SPEC-044 CDT-832 AC1). Tests replace it.
+var OwnerLive = processLive
+
+// processLive answers the signal-0 check: a process the kernel knows is alive,
+// one it has no record of is gone, and a probe this platform cannot answer
+// assumes alive, so the clock's rule stands alone.
+func processLive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	switch err := p.Signal(syscall.Signal(0)); {
+	case err == nil, errors.Is(err, syscall.EPERM):
+		// The process exists and is not ours to signal.
+		return true
+	case errors.Is(err, os.ErrProcessDone), errors.Is(err, syscall.ESRCH):
+		return false
+	default:
+		return true
+	}
+}
+
+// ownerPIDRE is the node agent's owner shape — agent.Owner plus the pid of the
+// process that claimed the lease, "node-agent-4321". The lease record names its
+// owner as a free-form string (journal/schema.sql § lease), and this is the one
+// shape that names a process on this node: every other name proves no liveness.
+var ownerPIDRE = regexp.MustCompile(`^node-agent-([1-9][0-9]*)$`)
+
+// OwnerPID is the process the owner name carries, and false when it carries
+// none.
+func (l Lease) OwnerPID() (int, bool) {
+	m := ownerPIDRE.FindStringSubmatch(l.Owner)
+	if m == nil {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(m[1])
+	if err != nil || pid <= 0 {
+		return 0, false
+	}
+	return pid, true
+}
+
+// OwnerGone reports that the process the owner name carries is gone from this
+// node, so the heartbeat it writes can never land again.
+func (l Lease) OwnerGone() bool {
+	pid, ok := l.OwnerPID()
+	return ok && !OwnerLive(pid)
+}
+
+// Takeable reports whether a new owner may take this lease: the clock's own rule
+// (Expired), plus the proof that the owner process is gone (SPEC-044 CDT-832
+// AC1). A chiefd that restarts meets the runs of the process it replaced still
+// inside their stall limit — the last heartbeat lands seconds before the stop —
+// and the takeover of a run whose owner is gone has nothing left to wait for.
+func (l Lease) Takeable(now time.Time) bool {
+	return l.Expired(now) || l.OwnerGone()
 }
 
 const (
@@ -102,12 +168,20 @@ func acquireLease(ctx context.Context, d journal.Doer, runID, owner string,
 		// Same owner: keep the token, so work already in flight stays fenced.
 		return cur.Token, leaseSelf, nil
 	}
-	if !cur.Expired(now) {
+	if !cur.Takeable(now) {
 		return 0, "", fmt.Errorf("%w: run %s is owned by %q (token %d, heartbeat %s, limit %ds)",
 			journal.ErrLeaseHeld, runID, cur.Owner, cur.Token, cur.LastHeartbeatTS, cur.StallLimitS)
 	}
 
+	// The compare-and-set admits a heartbeat at or before the cutoff. The clock's
+	// rule sets it at now minus the limit. When the proof is the gone owner
+	// (SPEC-044 CDT-832 AC1), the row's own heartbeat is the newest stamp it can
+	// ever carry, so the cutoff is that stamp: the token check and the owner
+	// check keep fencing the takeover.
 	cutoff := journal.FormatTS(now.Add(-time.Duration(cur.StallLimitS) * time.Second))
+	if !cur.Expired(now) {
+		cutoff = cur.LastHeartbeatTS
+	}
 	res, err := d.ExecContext(ctx, takeLeaseSQL, owner, ts, ts, int64(stall/time.Second),
 		runID, cur.Token, owner, cutoff)
 	if err != nil {

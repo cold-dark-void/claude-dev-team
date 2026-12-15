@@ -170,6 +170,66 @@ func mustHeartbeat(t *testing.T, runID, owner string, token int64) journal.Event
 	return ev
 }
 
+// SPEC-044 CDT-832 AC1: a chiefd that restarts meets the runs of the process it
+// replaced still inside their stall limit — the last heartbeat lands seconds
+// before the stop, and the limit is 108 s. The owner process is gone, so no
+// heartbeat can ever land again: the lease is takeable at once, which is what
+// lets the restarted chiefd adopt the run's live shim inside the install's own
+// ride window. An owner that is alive, and an owner name that carries no
+// process, keep the clock's rule.
+func TestLeaseTakeoverAdmitsAGoneOwnerInsideItsStallLimit(t *testing.T) {
+	// The probe the lease reads: pid 4242 is gone, every other pid answers.
+	restore := OwnerLive
+	t.Cleanup(func() { OwnerLive = restore })
+	OwnerLive = func(pid int) bool { return pid != 4242 }
+
+	ctx := context.Background()
+	t.Run("the gone owner's lease is takeable inside its stall limit",
+		func(t *testing.T) {
+			m, _, _ := newTestMachine(t, "CDT-832", "sonnet")
+			token, err := m.Claim(ctx, "node-agent-4242", "CDT-832", "orchestrate", "sonnet")
+			if err != nil {
+				t.Fatalf("seed the gone owner's claim: %v", err)
+			}
+			taken, err := m.Claim(ctx, "node-agent-9999", "CDT-832", "orchestrate", "sonnet")
+			if err != nil {
+				t.Fatalf("take the lease of a gone owner inside its limit: %v", err)
+			}
+			if taken != token+1 {
+				t.Fatalf("takeover token = %d, want %d", taken, token+1)
+			}
+			st, err := m.State(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.LeaseTakeovers != 1 {
+				t.Fatalf("takeovers = %d, want 1", st.LeaseTakeovers)
+			}
+		})
+
+	t.Run("an alive owner keeps the clock's rule", func(t *testing.T) {
+		m, _, _ := newTestMachine(t, "CDT-832", "sonnet")
+		if _, err := m.Claim(ctx, "node-agent-1", "CDT-832", "orchestrate", "sonnet"); err != nil {
+			t.Fatalf("seed the live owner's claim: %v", err)
+		}
+		if _, err := m.Claim(ctx, "node-agent-9999", "CDT-832", "orchestrate", "sonnet"); !errors.Is(err, journal.ErrLeaseHeld) {
+			t.Fatalf("take the lease of a live owner inside its limit: err = %v, want ErrLeaseHeld", err)
+		}
+	})
+
+	t.Run("an owner name that carries no process keeps the clock's rule",
+		func(t *testing.T) {
+			m, _, _ := newTestMachine(t, "CDT-832", "sonnet")
+			if _, err := m.Claim(ctx, "runner-a", "CDT-832", "orchestrate", "sonnet"); err != nil {
+				t.Fatalf("seed the claim: %v", err)
+			}
+			if _, err := m.Claim(ctx, "runner-b", "CDT-832", "orchestrate", "sonnet"); !errors.Is(err, journal.ErrLeaseHeld) {
+				t.Fatalf("take the lease of a pid-less owner inside its limit: err = %v, want ErrLeaseHeld",
+					err)
+			}
+		})
+}
+
 // AC6: each named halt state carries a reason and a retry budget, and a resume
 // spends one.
 func TestHaltStatesAndRetryBudget(t *testing.T) {

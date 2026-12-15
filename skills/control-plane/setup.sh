@@ -126,6 +126,11 @@ CP_DOCKER_PS_TIMEOUT="${CP_DOCKER_PS_TIMEOUT:-10}"
 # SPEC-044 CDT-829 AC3: the bound on the adoption wait after the upgrade restart.
 CP_RIDE_WAIT="${CP_RIDE_WAIT:-90}"
 CP_RIDE_POLL="${CP_RIDE_POLL:-2}"
+# SPEC-044 CDT-832 AC5: the bound on the served-version read after a restart. It
+# rides the window the install already has for post-restart evidence
+# ($CP_RIDE_WAIT) and the same poll cadence — the wait is restructured into a
+# bounded retry, no bound is widened (the CDT-808 rule).
+CP_VERSION_WAIT="${CP_VERSION_WAIT:-$CP_RIDE_WAIT}"
 
 CP_MODE='install'
 CP_VERIFY_MODE='install'
@@ -152,11 +157,17 @@ CP_RIDE_BASE=''
 CP_RIDE_SAVED=''
 CP_RIDE_SAVED_DB=''
 CP_RIDE_DB_UNCOPYABLE=0
+# SPEC-044 CDT-832 AC3: the pre-open copy's journal reading (its max events seq
+# and its schema version) and the copy taken the moment the new chiefd stopped.
+CP_RIDE_PREOPEN_SEQ=''
+CP_RIDE_PREOPEN_SCHEMA=''
+CP_RIDE_STOP_DB=''
 CP_RIDE_VERDICT=''
 CP_RIDE_RESTARTED=0
 CP_SERVED_VERSION=''
 CP_SERVED_COMMIT=''
 CP_SERVED_ERR=''
+CP_SERVED_WAIT=0
 
 # ---------------------------------------------------------------------------
 # Usage and dispatch (SPEC-043 M1)
@@ -638,6 +649,49 @@ cp_served_version_read() {
   return 0
 }
 
+cp_served_version_wait() {
+  # The served-version read through the install's post-restart window (SPEC-044
+  # CDT-832 AC5): a chiefd that is restarting refuses the connection for a
+  # moment, and one read taken in that moment is a verdict the row makes too
+  # early — the 2026-12-14 21:26Z incident's false FAIL on
+  # controlplane.chiefd.currency. The read is retried until $CP_VERSION_WAIT
+  # expires, on $CP_RIDE_POLL, and every attempt keeps its own
+  # $CP_HTTP_TIMEOUT budget: the wait is restructured, no bound is widened (the
+  # CDT-808 rule). Fills CP_SERVED_WAIT with the seconds spent. rc 0 on the
+  # first version; rc 1 with CP_SERVED_ERR naming the failed read and the
+  # elapsed wait.
+  local started now
+  CP_SERVED_WAIT=0
+  started=$(date +%s)
+  while :; do
+    if cp_served_version_read; then
+      CP_SERVED_WAIT=$(( $(date +%s) - started ))
+      return 0
+    fi
+    now=$(date +%s)
+    if [ $(( now - started )) -ge "$CP_VERSION_WAIT" ]; then
+      break
+    fi
+    sleep "$CP_RIDE_POLL"
+  done
+  CP_SERVED_WAIT=$(( $(date +%s) - started ))
+  CP_SERVED_ERR=$(printf '%s, retried for %ss against the %ss post-restart bound (SPEC-044 CDT-832 AC5)' \
+    "$CP_SERVED_ERR" "$CP_SERVED_WAIT" "$CP_VERSION_WAIT")
+  return 1
+}
+
+cp_served_window_clause() {
+  # The bound a failed served-version read ran against (SPEC-044 CDT-832 AC5):
+  # the post-restart window with its elapsed wait when this setup run restarted
+  # the unit, the single read's own HTTP budget when it did not.
+  if [ "$CP_RIDE_RESTARTED" -eq 1 ] && [ -n "$CP_RIDE_SAVED" ]; then
+    printf 'answers no version inside the %s s post-restart window (waited %s s)' \
+      "$CP_VERSION_WAIT" "$CP_SERVED_WAIT"
+    return 0
+  fi
+  printf 'answers no version on a single GET inside %s s' "$CP_HTTP_TIMEOUT"
+}
+
 cp_served_version_clause() {
   # The version clause of the chiefd currency row (SPEC-043 CDT-678 AC2) built
   # from the last cp_served_version_read — call the read first. Every failure
@@ -675,7 +729,15 @@ cp_row_chiefd_currency() {
   fi
   mtime=$(cp_file_mtime_epoch "$bin") || mtime=''
   start=$(cp_unit_start_epoch "$unit") || start=''
-  if cp_served_version_read; then served_ok=1; fi
+  # SPEC-044 CDT-832 AC5: an upgrade restart gets the bounded read. A saved
+  # previous binary is what names an upgrade — a fresh install has none, and its
+  # unit start is not a restart.
+  if [ "$CP_RIDE_RESTARTED" -eq 1 ] && [ -n "$CP_RIDE_SAVED" ]; then
+    # This setup run restarted the unit on top of a previous install: the read
+    # rides the post-restart window. One read taken seconds after a restart is
+    # the 21:26Z incident's false FAIL — chiefd served seconds later.
+    if cp_served_version_wait; then served_ok=1; fi
+  elif cp_served_version_read; then served_ok=1; fi
   served=$(cp_served_version_clause)
   if [ -z "$mtime" ] || [ -z "$start" ]; then
     record_status "$id" 'controlplane' 'WARN' \
@@ -686,7 +748,7 @@ cp_row_chiefd_currency() {
   if [ "$start" -ge "$mtime" ]; then
     if [ "$served_ok" -eq 0 ]; then
       cp_row_absent "$id" \
-        "the running chiefd started after the installed binary was written (process start $start, binary mtime $mtime) but $served — an active chiefd that answers no version inside $CP_HTTP_TIMEOUT s is a FAIL (SPEC-044 CDT-831 AC5)" \
+        "the running chiefd started after the installed binary was written (process start $start, binary mtime $mtime) but $served — an active chiefd that $(cp_served_window_clause) is a FAIL (SPEC-044 CDT-831 AC5, CDT-832 AC5)" \
         "systemctl --user restart $unit — then read: GET $CP_VERSION_URL" || return 0
       return 0
     fi
@@ -1224,14 +1286,22 @@ cp_ride_snapshot() {
   CP_RIDE_SAVED=''
   CP_RIDE_SAVED_DB=''
   CP_RIDE_DB_UNCOPYABLE=0
+  CP_RIDE_PREOPEN_SEQ=''
+  CP_RIDE_PREOPEN_SCHEMA=''
+  CP_RIDE_STOP_DB=''
   db=$(cp_probe_db)
   if [ -f "$db" ]; then
     # The copy goes first: the new chiefd must never open the journal before the
     # pre-migration bytes are safe (AC2). No journal database at all is a fresh
     # node — there is no schema to restore, so it is not a copy failure.
     if CP_RIDE_SAVED_DB=$(mktemp "${TMPDIR:-/tmp}/dev-team-run-db-previous.XXXXXX") &&
-      cp -- "$db" "$CP_RIDE_SAVED_DB"; then
-      :
+      cp_db_copy "$db" "$CP_RIDE_SAVED_DB"; then
+      # SPEC-044 CDT-832 AC3: the copy's own reading is the row-move's bound and
+      # the schema the restored binary must open. Unreadable is carried as empty
+      # and the rollback chooses the arm that needs no schema claim.
+      CP_RIDE_PREOPEN_SEQ=$(cp_db_max_seq "$CP_RIDE_SAVED_DB") || CP_RIDE_PREOPEN_SEQ=''
+      CP_RIDE_PREOPEN_SCHEMA=$(cp_db_schema_version "$CP_RIDE_SAVED_DB") ||
+        CP_RIDE_PREOPEN_SCHEMA=''
     else
       printf 'control-plane: the run journal %s could not be copied — a failed upgrade cannot roll back (SPEC-044 CDT-831 AC2).\n' "$db" >&2
       if [ -n "$CP_RIDE_SAVED_DB" ]; then
@@ -1296,6 +1366,10 @@ cp_ride_cleanup() {
   if [ -n "$CP_RIDE_SAVED_DB" ]; then
     rm -f "$CP_RIDE_SAVED_DB" || return 1
     CP_RIDE_SAVED_DB=''
+  fi
+  if [ -n "$CP_RIDE_STOP_DB" ]; then
+    rm -f "$CP_RIDE_STOP_DB" || return 1
+    CP_RIDE_STOP_DB=''
   fi
   return 0
 }
@@ -1542,10 +1616,200 @@ cp_unit_active_state() {
   return 1
 }
 
+cp_db_path_safe() {
+  # cp_db_path_safe <path> — rc 0 when the path can be spoken inside a SQL string
+  # literal. A quote would end the literal, so a path that carries one is refused
+  # (untrusted input never becomes code, AGENTS.md § Code Conventions).
+  case "$1" in
+    *\'*)
+      printf 'the journal path %s carries a quote, so it cannot be named in SQL\n' "$1" >&2
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+cp_db_schema_version() {
+  # cp_db_schema_version <db> — the journal's schema_version (journal_meta), the
+  # number that decides which copy a rollback can restore (SPEC-044 CDT-831 AC2,
+  # CDT-832 AC3). stdout the version; rc 1 when sqlite3, the file, the table, or
+  # the value is unavailable — unreadable is never read as compatible.
+  local v=''
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    return 1
+  fi
+  if [ ! -f "$1" ]; then
+    return 1
+  fi
+  v=$(sqlite3 -cmd '.timeout 5000' "file:$1?mode=ro" \
+    "select value from journal_meta where key = 'schema_version'" 2>/dev/null) || return 1
+  case "$v" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  printf '%s\n' "$v"
+}
+
+cp_db_max_seq() {
+  # cp_db_max_seq <db> — the highest events seq the journal carries, 0 when it
+  # carries no row. The row-move's bound (SPEC-044 CDT-832 AC3): every row past
+  # it belongs to the chiefd being rolled back and must survive the restore.
+  # stdout the number; rc 1 when the journal cannot be read.
+  local v=''
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    return 1
+  fi
+  if [ ! -f "$1" ]; then
+    return 1
+  fi
+  v=$(sqlite3 -cmd '.timeout 5000' "file:$1?mode=ro" \
+    "select coalesce(max(seq), 0) from events" 2>/dev/null) || return 1
+  case "$v" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  printf '%s\n' "$v"
+}
+
+cp_db_copy() {
+  # cp_db_copy <src> <dst> — a copy of a journal database that carries its
+  # committed rows. sqlite3's .backup folds the write-ahead log into one file and
+  # stays consistent against a live writer, which is the state the pre-open copy
+  # is taken in. With no sqlite3 the database trio is copied, a shape that is
+  # only consistent with the writer stopped (the rollback stops the unit first).
+  local src="$1" dst="$2"
+  if [ ! -f "$src" ]; then
+    return 1
+  fi
+  if command -v sqlite3 >/dev/null 2>&1; then
+    cp_db_path_safe "$dst" || return 1
+    sqlite3 -cmd '.timeout 5000' "$src" ".backup '$dst'" 2>/dev/null && [ -s "$dst" ] && return 0
+  fi
+  cp -- "$src" "$dst" || return 1
+  [ -f "$src-wal" ] && cp -- "$src-wal" "$dst-wal"
+  [ -f "$src-shm" ] && cp -- "$src-shm" "$dst-shm"
+  return 0
+}
+
+cp_db_events_columns() { # cp_db_events_columns <db> — the events column names,
+  # comma-joined; rc 1 when the journal or its events table cannot be read.
+  local v=''
+  v=$(sqlite3 -cmd '.timeout 5000' "file:$1?mode=ro" \
+    "select group_concat(name, ',') from pragma_table_info('events')" 2>/dev/null) || return 1
+  case "$v" in
+    '' | *[!A-Za-z0-9_,]*) return 1 ;;
+  esac
+  printf '%s\n' "$v"
+}
+
+cp_db_move_refuse() {
+  # cp_db_move_refuse <reason> — a row move refuses. The reason goes to stdout
+  # (the caller captures it into the rollback row, which runs it through a command
+  # substitution, so a global set here would not survive) and to stderr (the
+  # transcript). rc 1 always.
+  printf '%s\n' "$1"
+  printf '%s\n' "$1" >&2
+  return 1
+}
+
+cp_db_move_rows() {
+  # cp_db_move_rows <dst> <src> <since> — move every events row past seq <since>
+  # from <src> into <dst> on the columns both journals share: SPEC-044 CDT-832
+  # AC3's row-down-migration, the arm a rollback takes when the chiefd being
+  # rolled back raised the schema, so the restored binary opens the copy AND the
+  # copy carries its rows. stdout the moved count on success, the refusal reason
+  # on rc 1 — a row that cannot be moved refuses the rollback.
+  #
+  # The insert is a plain `insert`: the shipped journal carries the unique index
+  # idx_events_idem on idempotency_key (control-plane/journal/schema.sql) plus
+  # CHECK constraints, so `insert or ignore` would skip a colliding row in silence
+  # while the restore row claimed a zero bound over a row that is absent (the
+  # CDT-742 shape). -bail aborts the move on the first refused row, and the landed
+  # count is checked against the source count, so an undercount trips the refusal
+  # arm whatever the cause.
+  local dst="$1" src="$2" since="$3" cols='' shared='' c want='' out='' landed=''
+  cp_db_path_safe "$dst" || return 1
+  cp_db_path_safe "$src" || return 1
+  case "$since" in
+    '' | *[!0-9]*)
+      cp_db_move_refuse "the row-move bound $since is not a seq number"
+      return 1
+      ;;
+  esac
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    cp_db_move_refuse 'no sqlite3 on PATH to move the rows'
+    return 1
+  fi
+  cols=$(cp_db_events_columns "$dst") || {
+    cp_db_move_refuse "the events columns of $dst cannot be read"
+    return 1
+  }
+  shared=$(cp_db_events_columns "$src") || {
+    cp_db_move_refuse "the events columns of $src cannot be read"
+    return 1
+  }
+  # The intersection, in the destination's column order.
+  local keep=''
+  for c in $(printf '%s' "$cols" | tr ',' ' '); do
+    case ",$shared," in
+      *",$c,"*) keep="$keep$c," ;;
+    esac
+  done
+  cols=${keep%,}
+  [ -n "$cols" ] || {
+    cp_db_move_refuse 'the two journals share no events column'
+    return 1
+  }
+  # The count the move owes the destination, read from the source before the move.
+  want=$(sqlite3 -cmd '.timeout 5000' "file:$src?mode=ro" \
+    "select count(*) from events where seq > $since" 2>/dev/null) || {
+    cp_db_move_refuse "the rows past seq $since in $src cannot be counted"
+    return 1
+  }
+  case "$want" in
+    '' | *[!0-9]*)
+      cp_db_move_refuse "the row count of $src is not a number: $want"
+      return 1
+      ;;
+  esac
+  out=$(sqlite3 -bail -cmd '.timeout 5000' "$dst" \
+    "attach database '$src' as mv;
+     insert into main.events ($cols) select $cols from mv.events where seq > $since;
+     select changes();
+     detach database mv;" 2>&1) || {
+    cp_db_move_refuse "the row move failed: $out"
+    return 1
+  }
+  landed=$(printf '%s\n' "$out" | sed -n 1p)
+  case "$landed" in
+    '' | *[!0-9]*)
+      cp_db_move_refuse "the row move answered no count: $out"
+      return 1
+      ;;
+  esac
+  if [ "$landed" -lt "$want" ]; then
+    cp_db_move_refuse "the move landed $landed of the $want row(s) past seq $since — $dst refused $((want - landed)) of them (its unique index idx_events_idem on idempotency_key, or a CHECK constraint)"
+    return 1
+  fi
+  printf '%s\n' "$landed"
+}
+
 cp_journal_restore_clause() {
-  # cp_journal_restore_clause <copy-path> — the SPEC-044 CDT-831 AC2 sentence
-  # the rollback row names: the copy it restored and the bound the copy carries.
-  printf 'the run journal copy (%s) is restored with it — the copy carries the journal as it stood before the new chiefd first opened it, so rows the new chiefd wrote between the copy and this restore are NOT in it: the bound is this setup run' "$1"
+  # cp_journal_restore_clause <copy-path> <arm> <moved> — the restore sentence of
+  # the rollback row (SPEC-044 CDT-832 AC3). <arm> is `stop` (the copy taken the
+  # moment the new chiefd stopped, the shape the restored binary opens because it
+  # wrote the schema) or `moved` (the pre-open copy, with the rows the discarded
+  # chiefd wrote moved into it). Both arms state the bound as zero: a rollback
+  # drops no row.
+  case "$2" in
+    stop)
+      printf 'the run journal is the copy taken the moment the new chiefd stopped (%s) — every row written through that moment is in it, including the rows the discarded chiefd wrote: no row is absent from the restored journal, the bound is zero (SPEC-044 CDT-832 AC3/AC4)' "$1"
+      ;;
+    moved)
+      printf 'the run journal copy (%s) is restored with it and the %s row(s) the discarded chiefd wrote after that copy were moved into it — every row written through the stop moment is in it, including the discarded chiefd'"'"'s takeover rows: no row is absent from the restored journal, the bound is zero (SPEC-044 CDT-832 AC3/AC4)' "$1" "$3"
+      ;;
+    *)
+      printf 'the run journal copy (%s) is restored with it (SPEC-044 CDT-831 AC2)' "$1"
+      ;;
+  esac
 }
 
 cp_row_rollback() {
@@ -1560,6 +1824,7 @@ cp_row_rollback() {
   local id='controlplane.chiefd.rollback' bin unit db restore='' proof
   local active_state='' active_rc=0 served_ok=0 served=''
   local rid v npend=0 nunread=0
+  local journal_src='' arm='' moved='' stop_schema='' move_out=''
   if [ "$CP_VERIFY_MODE" != 'install' ] || [ "$CP_RIDE_RESTARTED" -ne 1 ] || [ -z "$CP_RIDE_SAVED" ]; then
     return 0
   fi
@@ -1582,6 +1847,40 @@ cp_row_rollback() {
     # restore replaces the whole file (the copy is the pre-migration journal).
     cp_systemctl stop "$unit" || \
       printf 'control-plane: systemctl --user stop %s failed — the rollback continues with the journal restore (SPEC-044 CDT-831 AC2).\n' "$unit" >&2
+    # SPEC-044 CDT-832 AC3: the journal at this moment carries every row the
+    # discarded chiefd ever wrote. Copy it now — a copy that cannot be taken
+    # leaves no way to prove the bound, so it refuses the rollback.
+    if CP_RIDE_STOP_DB=$(mktemp "${TMPDIR:-/tmp}/dev-team-run-db-stopped.XXXXXX") &&
+      cp_db_copy "$db" "$CP_RIDE_STOP_DB"; then
+      # The arm is decided by schema, not by preference. The stop copy is the
+      # journal the restored binary is sure to open only when it carries the
+      # schema the pre-open copy carries; a schema bump by the discarded chiefd
+      # sends the rollback down the row-move arm, which restores the pre-open
+      # copy and moves the newer rows into it (AC3/AC4). A journal whose schema
+      # this driver cannot read at all (not a sqlite database) keeps the
+      # CDT-831 AC2 restore — there are no rows to prove a bound about.
+      stop_schema=$(cp_db_schema_version "$CP_RIDE_STOP_DB") || stop_schema=''
+      if [ -z "$stop_schema" ] || [ -z "$CP_RIDE_PREOPEN_SCHEMA" ]; then
+        journal_src="$CP_RIDE_SAVED_DB"
+      elif [ "$stop_schema" = "$CP_RIDE_PREOPEN_SCHEMA" ]; then
+        journal_src="$CP_RIDE_STOP_DB"
+        arm='stop'
+      elif move_out=$(cp_db_move_rows "$CP_RIDE_SAVED_DB" "$CP_RIDE_STOP_DB" "${CP_RIDE_PREOPEN_SEQ:-0}"); then
+        journal_src="$CP_RIDE_SAVED_DB"
+        arm='moved'
+        moved="$move_out"
+      else
+        record_status "$id" 'controlplane' 'FAIL' \
+          "the rollback is REFUSED and the new chiefd binary stays: the discarded chiefd left the journal at schema ${stop_schema:-unreadable} and the rows it wrote after the pre-open copy ($CP_RIDE_SAVED_DB, schema ${CP_RIDE_PREOPEN_SCHEMA:-unreadable}) could not be moved into that copy — ${move_out:-the rows cannot be read}; restoring the previous binary onto a copy that is missing a row would drop it, and a restore never claims a zero bound over an absent row (SPEC-044 CDT-832 AC3)" \
+          "move them by hand, then restore $CP_RIDE_SAVED_DB over $db and run: systemctl --user restart $unit — sqlite3 $CP_RIDE_SAVED_DB \"attach database '$CP_RIDE_STOP_DB' as mv; insert into events select * from mv.events where seq > ${CP_RIDE_PREOPEN_SEQ:-0}\"" || return 0
+        return 0
+      fi
+    else
+      record_status "$id" 'controlplane' 'FAIL' \
+        "the rollback is REFUSED and the new chiefd binary stays: the journal $db could not be copied at the stop moment, so no restore can prove that every row the discarded chiefd wrote survives (SPEC-044 CDT-832 AC3)" \
+        "copy the journal by hand: sqlite3 $db \".backup '$db.stopped'\", then restore $CP_RIDE_SAVED_DB onto a copy of it and run: systemctl --user restart $unit" || return 0
+      return 0
+    fi
   fi
   if ! cp_publish "$CP_RIDE_SAVED" "$bin" "$CP_BIN_MODE"; then
     record_status "$id" 'controlplane' 'FAIL' \
@@ -1589,13 +1888,15 @@ cp_row_rollback() {
       "restore it by hand from $CP_RIDE_SAVED, then run: systemctl --user restart $unit" || return 0
     return 0
   fi
-  if [ -n "$CP_RIDE_SAVED_DB" ]; then
-    if cp -- "$CP_RIDE_SAVED_DB" "$db"; then
-      restore=$(cp_journal_restore_clause "$CP_RIDE_SAVED_DB")
+  if [ -n "$journal_src" ]; then
+    # The discarded chiefd's write-ahead log and shared-memory file belong to the
+    # journal being replaced; left beside the restored file they replay its frames.
+    if cp -- "$journal_src" "$db" && rm -f -- "$db-wal" "$db-shm"; then
+      restore=$(cp_journal_restore_clause "$journal_src" "$arm" "$moved")
     else
       record_status "$id" 'controlplane' 'FAIL' \
-        "the rollback restored $bin but could not put the run journal copy back at $db — the previous chiefd would meet the migrated journal, so the copy is at $CP_RIDE_SAVED_DB for a hand restore (SPEC-044 CDT-831 AC2)" \
-        "cp $CP_RIDE_SAVED_DB $db, then run: systemctl --user restart $unit" || return 0
+        "the rollback restored $bin but could not put the run journal copy back at $db — the previous chiefd would meet the migrated journal, so the copy is at $journal_src for a hand restore (SPEC-044 CDT-831 AC2, CDT-832 AC3)" \
+        "cp $journal_src $db, then run: systemctl --user restart $unit" || return 0
       return 0
     fi
   fi
@@ -1608,7 +1909,7 @@ cp_row_rollback() {
   # AC3 (CDT-831): the proof the PASS rests on. Both readings name themselves in
   # every FAIL detail, so a crash-looping or start-limit-hit unit cannot hide.
   if active_state=$(cp_unit_active_state "$unit"); then active_rc=0; else active_rc=$?; fi
-  if cp_served_version_read; then served_ok=1; fi
+  if cp_served_version_wait; then served_ok=1; fi
   served=$(cp_served_version_clause)
   proof="$served, unit $unit is-active: $active_state"
   if [ "$active_rc" -ne 0 ] || [ "$served_ok" -eq 0 ]; then

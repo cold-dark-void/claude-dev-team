@@ -336,6 +336,17 @@ state="${CP_FAKE_SYSTEM_STATE:-running}"
 #     chiefd wrote is gone the moment the new one opens it).
 #   CP_FAKE_JOURNAL_BREAK_ON_RESTART=1 — every journal read after the restart
 #     fails, which is how a ride verdict reads as `unreadable`.
+# The SPEC-044 CDT-832 fixture hooks, also fired by a restart, on a journal that
+# is a real sqlite database (the shape the row-safe rollback reasons about):
+#   CP_FAKE_DB_ROWS_ON_RESTART=<n> — the new chiefd writes <n> takeover rows.
+#   CP_FAKE_DB_SCHEMA_BUMP=<v> — the new chiefd raises journal_meta
+#     schema_version to <v>, the journal shape the saved binary cannot open.
+#   CP_FAKE_DB_STOP_BREAK=1 — on the STOP verb, the journal becomes unreadable,
+#     which is how the rollback's copy-at-the-stop-moment refusal is exercised.
+if [ "$verb" = "stop" ] && [ "${CP_FAKE_DB_STOP_BREAK:-0}" = "1" ] &&
+  [ -n "${DEVTEAM_RUN_DB:-}" ]; then
+  chmod 000 -- "$DEVTEAM_RUN_DB" 2>/dev/null || true
+fi
 if [ "$verb" = "restart" ] && [ "${CP_FAKE_DB_SCHEMA_MIGRATE:-0}" = "1" ]; then
   _db="${DEVTEAM_RUN_DB:-${DEVTEAM_MROOT:-.}/.claude/runs/run.db}"
   _mig="${CP_FAKE_DB_MIGRATE_LOG:-/dev/null}.migrated"
@@ -343,6 +354,69 @@ if [ "$verb" = "restart" ] && [ "${CP_FAKE_DB_SCHEMA_MIGRATE:-0}" = "1" ]; then
     printf 'schema 2: journal rows rewritten by the new chiefd\n' >>"$_db"
     printf 'migrated %s\n' "$_db" >>"${CP_FAKE_DB_MIGRATE_LOG:-/dev/null}"
     : >"$_mig"
+  fi
+fi
+# The SPEC-044 CDT-832 fixture hooks, both fired by the upgrade restart on a
+# journal that is a real sqlite database:
+#   CP_FAKE_DB_ROWS_ON_RESTART=<n> — the new chiefd appends <n> rows (the rows
+#     a rollback must carry, AC3/AC4).
+#   CP_FAKE_DB_SCHEMA_BUMP=<v> — the new chiefd restamps journal_meta
+#     schema_version to <v> and rebuilds the events table with one extra column
+#     (the journal shape the saved binary cannot open).
+#   CP_FAKE_DB_SCHEMA_ONLY=<v> — the restamp alone, no table rebuild, no rows.
+if [ "$verb" = "restart" ] && [ -n "${CP_FAKE_DB_SCHEMA_ONLY:-}" ] &&
+  [ -f "${DEVTEAM_RUN_DB:-}" ]; then
+  _so="${CP_FAKE_DB_MIGRATE_LOG:-/dev/null}.restamped"
+  if [ ! -f "$_so" ]; then
+    sqlite3 "$DEVTEAM_RUN_DB" \
+      "update journal_meta set value = '${CP_FAKE_DB_SCHEMA_ONLY}' where key = 'schema_version'" || exit 1
+    printf 'restamped %s\n' "$CP_FAKE_DB_SCHEMA_ONLY" >>"${CP_FAKE_DB_MIGRATE_LOG:-/dev/null}"
+    : >"$_so"
+  fi
+fi
+if [ "$verb" = "restart" ] &&
+  { [ -n "${CP_FAKE_DB_ROWS_ON_RESTART:-}" ] || [ -n "${CP_FAKE_DB_SCHEMA_BUMP:-}" ]; }; then
+  _db="${DEVTEAM_RUN_DB:-${DEVTEAM_MROOT:-.}/.claude/runs/run.db}"
+  _row="${CP_FAKE_DB_MIGRATE_LOG:-/dev/null}.rows"
+  if [ -f "$_db" ] && [ ! -f "$_row" ]; then
+    if [ -n "${CP_FAKE_DB_SCHEMA_BUMP:-}" ]; then
+      sqlite3 "$_db" \
+        "update journal_meta set value = '${CP_FAKE_DB_SCHEMA_BUMP}' where key = 'schema_version';
+         create table events_new (seq integer primary key autoincrement, ts text not null,
+           run_id text not null, kind text not null, payload_json text not null default '{}',
+           idempotency_key text, card_path text, card_ts text, card_run_id text, migration_note text);
+         insert into events_new (seq, ts, run_id, kind, payload_json, idempotency_key, card_path, card_ts, card_run_id)
+           select seq, ts, run_id, kind, payload_json, idempotency_key, card_path, card_ts, card_run_id from events;
+         drop table events;
+         alter table events_new rename to events;" || exit 1
+    fi
+    _n="${CP_FAKE_DB_ROWS_ON_RESTART:-0}"
+    _i=1
+    while [ "$_i" -le "$_n" ]; do
+      sqlite3 "$_db" \
+        "insert into events (ts, run_id, kind) values ('2026-12-14T09:30:00Z', 'CDT-832-run', 'run_progress');" ||
+        exit 1
+      _i=$((_i + 1))
+    done
+    printf 'wrote %s rows, schema %s\n' "$_n" "${CP_FAKE_DB_SCHEMA_BUMP:-kept}" \
+      >>"${CP_FAKE_DB_MIGRATE_LOG:-/dev/null}"
+    : >"$_row"
+  fi
+fi
+#   CP_FAKE_DB_DUP_KEY_ON_RESTART=<key> — the new chiefd writes one row whose
+#     idempotency_key is <key>, the key the pre-open copy already carries, so the
+#     row move meets the unique index idx_events_idem.
+if [ "$verb" = "restart" ] && [ -n "${CP_FAKE_DB_DUP_KEY_ON_RESTART:-}" ] &&
+  [ -f "${DEVTEAM_RUN_DB:-}" ]; then
+  _dup="${CP_FAKE_DB_MIGRATE_LOG:-/dev/null}.dupkey"
+  if [ ! -f "$_dup" ]; then
+    sqlite3 "$DEVTEAM_RUN_DB" \
+      "insert into events (ts, run_id, kind, idempotency_key) values
+        ('2026-12-14T09:30:00Z', 'CDT-832-run', 'run_progress',
+         '${CP_FAKE_DB_DUP_KEY_ON_RESTART}')" || exit 1
+    printf 'wrote a row on key %s\n' "$CP_FAKE_DB_DUP_KEY_ON_RESTART" \
+      >>"${CP_FAKE_DB_MIGRATE_LOG:-/dev/null}"
+    : >"$_dup"
   fi
 fi
 if [ "$verb" = "restart" ] && [ "${CP_FAKE_JOURNAL_BREAK_ON_RESTART:-0}" = "1" ] &&
@@ -468,6 +542,11 @@ if [ "${CP_FAKE_CURL_FAIL:-0}" = "1" ]; then
   printf 'curl: (7) Failed to connect to 127.0.0.1 port 8090\n' >&2
   exit 7
 fi
+# The fake curl's transient-failure hook (SPEC-044 CDT-832 AC5):
+#   CP_FAKE_VERSION_REFUSE=<n> — the first n GET /v1/version reads refuse the
+#     connection (curl exit 7, the connection-refused shape a restarting chiefd
+#     answers) and every read after them succeeds. It is how a case proves the
+#     served-version read is retried inside the post-restart window.
 out=''
 wfmt=0
 url=''
@@ -489,6 +568,23 @@ case "$url" in
       printf 'curl: (7) Failed to connect to 127.0.0.1 port 8090\n' >&2
       exit 7
     fi
+    case "${CP_FAKE_VERSION_REFUSE:-}" in
+      '' | *[!0-9]*) : ;;
+      *)
+        if [ -n "${CP_FAKE_VERSION_REFUSE_FILE:-}" ] &&
+          [ -f "$CP_FAKE_VERSION_REFUSE_FILE" ]; then
+          _n=$(cat "$CP_FAKE_VERSION_REFUSE_FILE" 2>/dev/null || printf '0')
+          case "$_n" in
+            '' | *[!0-9]*) _n=0 ;;
+          esac
+          if [ "$_n" -lt "$CP_FAKE_VERSION_REFUSE" ]; then
+            printf '%s\n' "$((_n + 1))" >"$CP_FAKE_VERSION_REFUSE_FILE"
+            printf 'curl: (7) Failed to connect to 127.0.0.1 port 8090\n' >&2
+            exit 7
+          fi
+        fi
+        ;;
+    esac
     if [ "${CP_FAKE_VERSION_NO_FIELD:-0}" != "1" ]; then
       body="{\"version\":\"${CP_FAKE_CHIEF_VERSION:-dev}\",\"commit\":\"${CP_FAKE_CHIEF_COMMIT:-}\"}"
     fi
@@ -600,8 +696,18 @@ reset_state() { # fresh install targets, fresh logs, WSL2-with-systemd node
   export CP_FAKE_DB_SCHEMA_MIGRATE=0 CP_FAKE_JOURNAL_BREAK_ON_RESTART=0
   export CP_FAKE_JOURNAL_BREAK_FILE="$STATE/journal-broken"
   export CP_FAKE_DB_MIGRATE_LOG="$MIGRATE_LOG"
-  rm -f -- "$CP_FAKE_JOURNAL_BREAK_FILE" "$MIGRATE_LOG.migrated"
-  : >"$MIGRATE_LOG"
+  # The SPEC-044 CDT-832 fixture hooks: the rows and schema the discarded chiefd
+  # leaves behind, the unreadable journal at the stop moment, the refusing
+  # served-version read (all off by default).
+  export CP_FAKE_DB_ROWS_ON_RESTART='' CP_FAKE_DB_SCHEMA_BUMP='' CP_FAKE_DB_STOP_BREAK=0
+  export CP_FAKE_DB_SCHEMA_ONLY='' CP_FAKE_DB_DUP_KEY_ON_RESTART=''
+  export CP_FAKE_VERSION_REFUSE='' CP_FAKE_VERSION_REFUSE_FILE="$STATE/version-refusals"
+  # The served-version bound follows CP_RIDE_WAIT (the driver's default), so
+  # unset it and let each case's CP_RIDE_WAIT set it.
+  unset CP_VERSION_WAIT
+  rm -f -- "$CP_FAKE_JOURNAL_BREAK_FILE" "$MIGRATE_LOG.migrated" "$MIGRATE_LOG.rows"
+  rm -f -- "$MIGRATE_LOG.restamped" "$MIGRATE_LOG.dupkey"
+  : >"$MIGRATE_LOG"; : >"$CP_FAKE_VERSION_REFUSE_FILE"
   # The identity the running chiefd serves on GET /v1/version (CDT-678 AC2).
   export CP_FAKE_CHIEF_VERSION='0.4.0' CP_FAKE_CHIEF_COMMIT='abc1234'
   export CP_FAKE_VERSION_FAIL=0 CP_FAKE_VERSION_NO_FIELD=0
@@ -1946,6 +2052,80 @@ ride_socket() { # ride_socket — the run's shim is live at the AC7 store path
   : >"$RIDE_SOCK"
 }
 
+# The 2026-12-14 21:26Z incident ran TWO live runs through the upgrade (CDT-830
+# and CDT-742). These pair fixtures put both on the board, each with its own
+# journal rows, adoption road, and shim socket (SPEC-044 CDT-832 AC2).
+RIDE2_ID='CDT-832-second'
+
+ride_pair() { # ride_pair — two live runs on the served board
+  printf 'journal row: devteam-setup-probe run_started\njournal row: devteam-setup-probe run_completed\njournal row: %s run_started\njournal row: %s run_started\n' \
+    "$RIDE_ID" "$RIDE2_ID" >"$JOURNAL"
+  cp -- "$JOURNAL" "$SCRATCH/journal.copy"
+  set_run_journal "$RIDE_ID" "{\"run_id\":\"$RIDE_ID\",\"status\":\"running\",\"terminal\":false,\"owner\":\"host:1\",\"token\":1,\"stall_limit_s\":108,\"last_heartbeat_ts\":\"$(fmt_ts -20)\"}"
+  set_run_journal "$RIDE2_ID" "{\"run_id\":\"$RIDE2_ID\",\"status\":\"claimed\",\"terminal\":false,\"owner\":\"host:2\",\"token\":1,\"stall_limit_s\":108,\"last_heartbeat_ts\":\"$(fmt_ts -20)\"}"
+}
+
+ride_pair_events() { # ride_pair_events — both runs carry rows into the restart
+  local rid host
+  for rid in "$RIDE_ID" "$RIDE2_ID"; do
+    host='claude'
+    [ "$rid" = "$RIDE2_ID" ] && host='omp'
+    printf '%s\n' \
+      "{\"seq\":1,\"ts\":\"2026-12-14T09:00:00Z\",\"run_id\":\"$rid\",\"kind\":\"run_claimed\",\"payload\":{\"workflow\":\"orchestrate\",\"model\":\"sonnet\"}}" \
+      "{\"seq\":2,\"ts\":\"2026-12-14T09:00:01Z\",\"run_id\":\"$rid\",\"kind\":\"run_started\",\"payload\":{\"model\":\"sonnet\"}}" \
+      "{\"seq\":3,\"ts\":\"2026-12-14T09:00:02Z\",\"run_id\":\"$rid\",\"kind\":\"side_effect\",\"payload\":{\"effect\":\"agent.start\",\"intent\":{\"command\":\"/usr/local/bin/$host\",\"attempt\":1}},\"idempotency_key\":\"agent:start:$rid#1\"}" \
+      >"$RIDE_EVENTS.$rid"
+    printf '%s\n' \
+      "{\"seq\":4,\"ts\":\"2026-12-14T09:01:00Z\",\"run_id\":\"$rid\",\"kind\":\"lease_acquired\",\"payload\":{\"owner\":\"node-agent-77\",\"token\":2,\"reason\":\"takeover\"}}" \
+      "{\"seq\":5,\"ts\":\"2026-12-14T09:01:01Z\",\"run_id\":\"$rid\",\"kind\":\"stint_started\",\"payload\":{\"stint\":2,\"label\":\"adopted attempt 1\"}}" \
+      >"$RIDE_EVENTS.$rid.after"
+    mkdir -p "$(dirname -- "$CHECKOUT/.claude/runs/shim/$rid/shim.sock")"
+    : >"$CHECKOUT/.claude/runs/shim/$rid/shim.sock"
+  done
+}
+
+# CDT-832 AC2, the upgrade direction: two live runs ride one upgrade. Both are
+# adopted through their shims, neither takes a new attempt, and the ride row
+# names both.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_pair
+ride_pair_events
+export CP_FAKE_EXECUTABLE=1
+: >"$SYSTEMCTL_LOG"
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.ride)" = 'PASS' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID: adopted through its shim, no new attempt" &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE2_ID: adopted through its shim, no new attempt"; then
+  ok "CDT-832 AC2: both runs that rode in ride out of the upgrade — the ride row names both adoptions (rc 0)"
+else
+  bad "CDT-832 AC2 pair upgrade: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+
+# CDT-832 AC2, the rollback direction: the verify table FAILs, the rollback
+# restarts chiefd a second time, and both runs — on shims the new chiefd spawned
+# — ride that restart too.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+cp -- "$BC" "$SCRATCH/chiefd-previous"
+ride_pair
+ride_pair_events
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400
+: >"$SYSTEMCTL_LOG"
+run_setup
+restarts=$(grep -c -e 'restart dev-team-chiefd.service' "$SYSTEMCTL_LOG" 2>/dev/null || true)
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.rollback)" = 'PASS' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e "$RIDE_ID adopted" &&
+  row_of controlplane.chiefd.rollback | grep -qF -e "$RIDE2_ID adopted" &&
+  [ "$restarts" = '2' ]; then
+  ok "CDT-832 AC2: the rollback restart rides BOTH runs through the second restart and names them (exit 2)"
+else
+  bad "CDT-832 AC2 pair rollback: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) restarts=$restarts row=$(row_of controlplane.chiefd.rollback)"
+fi
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
 # The AC3 discriminator is the journal, not the socket: the rows a run carried
 # into the restart are the baseline, and the rows the restarted chiefd writes
 # name its road. The fake systemctl lands the `.after` rows on the restart.
@@ -2198,10 +2378,10 @@ else
   bad "CDT-831 AC2 journal restore: migrated=$(count_lines 'migrated' "$MIGRATE_LOG") markers=$(count_lines 'schema 2' "$JOURNAL") equal=$(cmp -s "$JOURNAL" "$SCRATCH/journal-schema1" && echo yes || echo no)"
 fi
 if row_of controlplane.chiefd.rollback | grep -qF -e 'the run journal copy' &&
-  row_of controlplane.chiefd.rollback | grep -qF -e 'the bound is this setup run'; then
-  ok "CDT-831 AC2: the rollback row names the copy restore and the bound it carries (rows between copy and restore are lost)"
+  row_of controlplane.chiefd.rollback | grep -qF -e 'SPEC-044 CDT-831 AC2'; then
+  ok "CDT-832 AC3: a journal whose schema this driver cannot read keeps the CDT-831 AC2 copy restore and names it"
 else
-  bad "CDT-831 AC2 row detail: $(row_of controlplane.chiefd.rollback)"
+  bad "CDT-832 AC3 unreadable-schema row detail: $(row_of controlplane.chiefd.rollback)"
 fi
 if [ "$(status_of controlplane.chiefd.rollback)" = 'PASS' ] &&
   row_of controlplane.chiefd.rollback | grep -qF -e 'it serves version 0.4.0 commit abc1234' &&
@@ -2289,6 +2469,220 @@ if [ "$(id -u)" -ne 0 ]; then
   rm -f -- "$SCRATCH/chiefd-previous"
 else
   ok "CDT-831 AC2 refusal: SKIP (root ignores chmod 000, so the copy cannot be forced to fail)"
+fi
+reset_state
+
+# ---- 11f. SPEC-044 CDT-832: the row-safe rollback, bounded version reads -----
+#
+# The 2026-12-14 21:26Z live upgrade rolled back a ride it had already earned and
+# then dropped 39 journal rows on the way out. These cases cover the driver's
+# half: the rollback restore carries every row through the moment the new chiefd
+# stopped (AC3), the discarded chiefd's takeover rows stay auditable (AC4), and
+# the served-version read waits the post-restart window before it FAILs (AC5).
+# The journal here is a real sqlite database, because a restore of a row set is
+# only provable against a journal that has rows.
+
+SJOURNAL="$SCRATCH/sqlite-run.db"
+
+seed_journal() { # seed_journal <schema-version> [no-events] [keyed] — the journal
+  # shape journal.Open writes: journal_meta with schema_version, and the events
+  # table with the shipped column set (two rows) plus the shipped unique index
+  # idx_events_idem. `no-events` seeds a journal with no events table, the shape
+  # no row move can read. `keyed` gives the second row an idempotency_key, the
+  # key a discarded chiefd can collide with when its row moves.
+  local key='null'
+  if [ "${2:-}" = 'keyed' ] || [ "${3:-}" = 'keyed' ]; then
+    key="'agent:start:CDT-832#1'"
+  fi
+  rm -f -- "$SJOURNAL" "$SJOURNAL-wal" "$SJOURNAL-shm"
+  sqlite3 "$SJOURNAL" \
+    "create table journal_meta (key text primary key, value text not null);
+     insert into journal_meta (key, value) values ('schema_version', '$1');" || return 1
+  if [ "${2:-}" = 'no-events' ]; then
+    return 0
+  fi
+  sqlite3 "$SJOURNAL" \
+    "create table events (seq integer primary key autoincrement, ts text not null,
+       run_id text not null, kind text not null, payload_json text not null default '{}',
+       idempotency_key text, card_path text, card_ts text, card_run_id text);
+     create unique index idx_events_idem on events (idempotency_key)
+       where idempotency_key is not null;
+     insert into events (ts, run_id, kind, idempotency_key) values
+       ('2026-12-14T09:00:00Z', 'CDT-832-run', 'run_claimed', null),
+       ('2026-12-14T09:00:01Z', 'CDT-832-run', 'run_started', $key);" || return 1
+}
+
+journal_count() { # journal_count <db> [<kind>] — the events row count
+  if [ -n "${2:-}" ]; then
+    sqlite3 "$1" "select count(*) from events where kind = '$2'" 2>/dev/null || printf 'unreadable'
+    return 0
+  fi
+  sqlite3 "$1" 'select count(*) from events' 2>/dev/null || printf 'unreadable'
+}
+
+journal_version() { # journal_version <db> — the stored schema_version
+  sqlite3 "$1" "select value from journal_meta where key = 'schema_version'" 2>/dev/null ||
+    printf 'unreadable'
+}
+
+if ! command -v sqlite3 >/dev/null 2>&1; then
+  ok "CDT-832 AC3/AC4: SKIP (no sqlite3 — the journal-row arms need a real journal)"
+  ok "CDT-832 AC4: SKIP (no sqlite3)"
+  ok "CDT-832 AC3 refusal: SKIP (no sqlite3)"
+else
+
+# AC3 + AC4, the stop-copy arm: the discarded chiefd wrote rows and kept the
+# schema, so the journal at the stop moment is the shape the saved binary opens
+# and carries every row.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+seed_journal 2
+cp -- "$BC" "$SCRATCH/chiefd-previous"
+export DEVTEAM_RUN_DB="$SJOURNAL"
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 CP_FAKE_DB_ROWS_ON_RESTART=2
+run_setup
+if [ "$(status_of controlplane.chiefd.rollback)" = 'PASS' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'the copy taken the moment the new chiefd stopped' &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'the bound is zero (SPEC-044 CDT-832 AC3/AC4)'; then
+  ok "CDT-832 AC3: the rollback restores the stop-moment copy and states the bound as zero"
+else
+  bad "CDT-832 AC3 stop arm: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) row=$(row_of controlplane.chiefd.rollback)"
+fi
+if [ "$(journal_count "$SJOURNAL")" = '4' ] && [ "$(journal_version "$SJOURNAL")" = '2' ]; then
+  ok "CDT-832 AC3: the restored journal carries all 4 rows (2 before, 2 written by the discarded chiefd) at the schema the saved binary opens"
+else
+  bad "CDT-832 AC3 row count: rows=$(journal_count "$SJOURNAL") schema=$(journal_version "$SJOURNAL")"
+fi
+if [ "$(journal_count "$SJOURNAL" 'run_progress')" = '2' ]; then
+  ok "CDT-832 AC4: the discarded chiefd's 2 takeover rows are in the restored journal (auditable)"
+else
+  bad "CDT-832 AC4 takeover rows: new_rows=$(journal_count "$SJOURNAL" 'run_progress')"
+fi
+if [ -z "$(ls -1 "${TMPDIR:-/tmp}"/dev-team-run-db-stopped.* 2>/dev/null)" ]; then
+  ok "CDT-832 AC3: the stop-moment copy is removed when the run ends"
+else
+  bad "CDT-832 AC3: a stop-moment copy was left behind in \$TMPDIR"
+fi
+unset DEVTEAM_RUN_DB
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# AC3, the row-move arm: the discarded chiefd raised the schema, so the stop copy
+# is a journal the saved binary cannot open. The restore keeps the pre-open copy
+# and moves the newer rows into it — no row lost, and the old binary still opens.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+seed_journal 1
+cp -- "$BC" "$SCRATCH/chiefd-previous"
+export DEVTEAM_RUN_DB="$SJOURNAL"
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 CP_FAKE_DB_ROWS_ON_RESTART=2 CP_FAKE_DB_SCHEMA_BUMP=2
+run_setup
+if [ "$(status_of controlplane.chiefd.rollback)" = 'PASS' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'were moved into it' &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'the bound is zero (SPEC-044 CDT-832 AC3/AC4)'; then
+  ok "CDT-832 AC3: across a schema bump the rollback moves the discarded chiefd's rows into the pre-open copy"
+else
+  bad "CDT-832 AC3 move arm: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) row=$(row_of controlplane.chiefd.rollback)"
+fi
+if [ "$(journal_count "$SJOURNAL")" = '4' ] && [ "$(journal_version "$SJOURNAL")" = '1' ]; then
+  ok "CDT-832 AC3: the restored journal opens on the saved binary's schema 1 and carries all 4 rows"
+else
+  bad "CDT-832 AC3 move-arm rows: rows=$(journal_count "$SJOURNAL") schema=$(journal_version "$SJOURNAL")"
+fi
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# AC3, the collision arm: the discarded chiefd wrote a row whose idempotency_key
+# the pre-open copy already carries, so the unique index idx_events_idem refuses
+# it and the move cannot land every row. The rollback must refuse: a silent skip
+# lets the restore row claim a zero bound over a row that is absent (the CDT-742
+# shape — an adoption claimed for a runner the discarded chiefd spawned).
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+seed_journal 1 keyed
+cp -- "$BC" "$SCRATCH/chiefd-previous"
+export DEVTEAM_RUN_DB="$SJOURNAL"
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 CP_FAKE_DB_SCHEMA_BUMP=2
+export CP_FAKE_DB_DUP_KEY_ON_RESTART='agent:start:CDT-832#1'
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.rollback)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'the rollback is REFUSED and the new chiefd binary stays' &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'idempotency_key' &&
+  ! cmp -s "$BC" "$SCRATCH/chiefd-previous"; then
+  ok "CDT-832 AC3: a row the destination refuses on its unique idempotency_key refuses the rollback and names it (exit 2)"
+else
+  bad "CDT-832 AC3 collision: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) restored=$(cmp -s "$BC" "$SCRATCH/chiefd-previous" && echo yes || echo no) row=$(row_of controlplane.chiefd.rollback)"
+fi
+if ! row_of controlplane.chiefd.rollback | grep -qF -e 'the bound is zero'; then
+  ok "CDT-832 AC3: the refused restore never claims that no row is absent"
+else
+  bad "CDT-832 AC3 collision claim: row=$(row_of controlplane.chiefd.rollback)"
+fi
+if [ -z "$(ls -1 "${TMPDIR:-/tmp}"/dev-team-run-db-stopped.* 2>/dev/null)" ]; then
+  ok "CDT-832 AC3: a refused move leaves no stop-moment copy behind"
+else
+  bad "CDT-832 AC3 collision: a stop-moment copy was left behind in \$TMPDIR"
+fi
+unset DEVTEAM_RUN_DB
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# AC3, the refusal arm: the rows cannot be read, so the rollback refuses and the
+# new binary stays — a rollback never trades rows for a binary.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+seed_journal 1 no-events
+cp -- "$BC" "$SCRATCH/chiefd-previous"
+export DEVTEAM_RUN_DB="$SJOURNAL"
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 CP_FAKE_DB_SCHEMA_ONLY=2
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.rollback)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'the rollback is REFUSED and the new chiefd binary stays' &&
+  ! cmp -s "$BC" "$SCRATCH/chiefd-previous"; then
+  ok "CDT-832 AC3: rows that cannot be moved refuse the rollback and leave the new binary in place (exit 2)"
+else
+  bad "CDT-832 AC3 refusal: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) restored=$(cmp -s "$BC" "$SCRATCH/chiefd-previous" && echo yes || echo no) row=$(row_of controlplane.chiefd.rollback)"
+fi
+unset DEVTEAM_RUN_DB
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+fi
+
+# AC5: after the upgrade restart the served-version read is retried to the bound,
+# so a chiefd that serves a moment later is a PASS, not a false FAIL.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+cp -- "$BC" "$SCRATCH/chiefd-previous"
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_VERSION_REFUSE=2
+: >"$CURL_LOG"
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.currency)" = 'PASS' ] &&
+  row_of controlplane.chiefd.currency | grep -qF -e 'it serves version 0.4.0 commit abc1234' &&
+  [ "$(count_lines '/v1/version' "$CURL_LOG")" -ge '3' ]; then
+  ok "CDT-832 AC5: two refused reads after the restart are retried — the currency row PASSes inside the window"
+else
+  bad "CDT-832 AC5 retry: rc=$RC currency=$(status_of controlplane.chiefd.currency) reads=$(count_lines '/v1/version' "$CURL_LOG") row=$(row_of controlplane.chiefd.currency)"
+fi
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# AC5, the bound: a read that never answers FAILs only after the window, and the
+# detail names the failed read and the elapsed wait. The bound stays the ride
+# bound (the CDT-808 rule: a restructured wait, never a widened one).
+export CP_RIDE_WAIT=2 CP_RIDE_POLL=1
+run_setup
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_VERSION_REFUSE=99
+: >"$CURL_LOG"
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.currency)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.currency | grep -qF -e 'GET http://127.0.0.1:8090/v1/version exit 7' &&
+  row_of controlplane.chiefd.currency | grep -qF -e 'retried for ' &&
+  row_of controlplane.chiefd.currency | grep -qF -e 'against the 2s post-restart bound' &&
+  [ "$(count_lines '/v1/version' "$CURL_LOG")" -ge '2' ]; then
+  ok "CDT-832 AC5: a served-version read that never answers FAILs at the bound and names the read and the elapsed wait"
+else
+  bad "CDT-832 AC5 bound: rc=$RC currency=$(status_of controlplane.chiefd.currency) reads=$(count_lines '/v1/version' "$CURL_LOG") row=$(row_of controlplane.chiefd.currency)"
 fi
 reset_state
 

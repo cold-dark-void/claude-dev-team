@@ -1,0 +1,8 @@
+=== RUN   TestTwoShimRunsRideTheUpgrade
+    shim_ride_upgrade_test.go:180: run UP1 was adopted by build B on pid 2964940: 3 markers before the upgrade, 4 after
+    shim_ride_upgrade_test.go:180: run UP2 was adopted by build B on pid 2964951: 3 markers before the upgrade, 4 after
+    shim_ride_upgrade_test.go:213: run UP1 was adopted by the rolled-back build A on pid 2964940: 4 markers in all
+    shim_ride_upgrade_test.go:213: run UP2 was adopted by the rolled-back build A on pid 2964951: 4 markers in all
+--- PASS: TestTwoShimRunsRideTheUpgrade (1.02s)
+PASS
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/cmd/chiefd	1.267s

@@ -103,10 +103,20 @@ func (c *Chief) leaseFor(ctx context.Context, runID string) (run.Lease, bool, er
 // takeoverSelect is AC1's closed set as one decision over the replayed state,
 // the lease row, and the scan clock.
 //
-// A `running`/`claimed` run is selected only when its own lease is expired
-// (run.Lease.Expired). A run with no lease row is treated as expired: no
-// owner can prove liveness, which is Lease.Expired's own rule for a lease
-// whose liveness it cannot read.
+// A `running`/`claimed` run is selected only when its own lease is takeable
+// (run.Lease.Takeable): the stall limit has passed, or the owner process is
+// gone. A run with no lease row is treated as takeable: no owner can prove
+// liveness, which is Lease.Expired's own rule for a lease whose liveness it
+// cannot read.
+//
+// The owner-process arm is SPEC-044 CDT-832 AC1. A chiefd that restarts meets
+// the runs of the process it replaced still inside their stall limit — the
+// previous chiefd heartbeats right up to its stop, so the lease expires ~108 s
+// after the restart, past the install's 90 s ride window (skills/control-plane
+// AC3). Waiting the clock out makes the adoption structurally impossible inside
+// the window the ride row judges it in, which is the 21:26Z incident. The
+// outgoing chiefd's process is gone the moment systemd stops it, so the
+// restarted chiefd takes the lease at once and reattaches to the live shim.
 func takeoverSelect(st *journal.State, lease run.Lease, hasLease bool,
 	now time.Time) (takeoverCandidate, bool) {
 	if st == nil {
@@ -119,7 +129,7 @@ func takeoverSelect(st *journal.State, lease run.Lease, hasLease bool,
 		// response and the resume spends the stalled budget (M10).
 		// Both selected states fall through to the one candidate return.
 	case string(journal.StatusRunning), string(journal.StatusClaimed):
-		if hasLease && !lease.Expired(now) {
+		if hasLease && !lease.Takeable(now) {
 			return takeoverCandidate{}, false
 		}
 	default:

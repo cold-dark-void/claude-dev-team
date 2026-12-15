@@ -236,9 +236,18 @@ func candidateIDs(set map[string]takeoverCandidate) []string {
 // AC1 as one closed-set decision: every state name, the lease gate, and the
 // states a journal fixture cannot carry (no events at all, a nil replay).
 func TestTakeoverSetSelectionPredicate(t *testing.T) {
+	// The liveness probe the lease gate reads: the pid 4242 process is gone,
+	// every other pid answers. The gate is the CDT-832 rule — a lease whose
+	// owner process is gone has no heartbeat left to wait for.
+	restoreLive := run.OwnerLive
+	t.Cleanup(func() { run.OwnerLive = restoreLive })
+	run.OwnerLive = func(pid int) bool { return pid != 4242 }
+
 	now := time.Now().UTC()
 	liveLease := run.Lease{RunID: "r", Owner: takeoverOwner, Token: 1,
 		LastHeartbeatTS: journal.FormatTS(now), StallLimitS: 600}
+	goneLease := liveLease
+	goneLease.Owner = "node-agent-4242"
 	staleLease := run.Lease{RunID: "r", Owner: takeoverOwner, Token: 1,
 		LastHeartbeatTS: journal.FormatTS(now.Add(-time.Hour)), StallLimitS: 600}
 	running := func() *journal.State {
@@ -281,6 +290,8 @@ func TestTakeoverSetSelectionPredicate(t *testing.T) {
 		{"halted:stalled", halted(run.ReasonStalled), run.Lease{}, false, true},
 		{"running with a live lease", running(), liveLease, true, false},
 		{"claimed with a live lease", claimed(), liveLease, true, false},
+		{"running with a live lease whose owner process is gone", running(), goneLease, true, true},
+		{"claimed with a live lease whose owner process is gone", claimed(), goneLease, true, true},
 		{"halted:operator_halt", halted(run.ReasonOperatorHalt), staleLease, true, false},
 		{"halted:lease_lost", halted(run.ReasonLeaseLost), staleLease, true, false},
 		{"halted:reconcile_failed", halted(run.ReasonReconcileFailed), staleLease, true, false},

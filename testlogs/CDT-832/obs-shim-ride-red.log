@@ -1,0 +1,13 @@
+=== RUN   TestTwoShimRunsRideTheUpgrade
+    shim_ride_upgrade_test.go:177: OBS UP1 row seq=1 kind=run_claimed ikey="" payload={"owner":"node-agent-4242","token":1,"ticket":"UP1","workflow":"orchestrate","model":"sonnet"}
+    shim_ride_upgrade_test.go:177: OBS UP1 row seq=2 kind=run_started ikey="" payload={"stall_limit_s":108,"model":"sonnet","progress_limit_s":600}
+    shim_ride_upgrade_test.go:177: OBS UP1 row seq=3 kind=side_effect ikey="agent:start:UP1#1" payload={"effect":"agent.start","intent":{"attempt":1,"command":"/tmp/dt1553037077/bin/claude"}}
+    shim_ride_upgrade_test.go:177: OBS UP1 row seq=7 kind=lease_acquired ikey="" payload={"owner":"node-agent-2963063","token":2,"reason":"takeover"}
+    shim_ride_upgrade_test.go:177: OBS UP1 row seq=8 kind=side_effect ikey="queue:slot.grant:UP1:UP1:0" payload={"effect":"slot.grant","intent":{"runner":"UP1","model":"sonnet","grant_key":"sonnet","host":"claude-code","host_cap":1}}
+    shim_ride_upgrade_test.go:177: OBS UP1 row seq=9 kind=side_effect ikey="" payload={"effect":"slot.grant","outcome":{"runner":"UP1"},"intent_seq":8}
+    shim_ride_upgrade_test.go:177: OBS UP1 row seq=10 kind=stint_started ikey="" payload={"stint":1,"label":"adopted attempt 1"}
+    shim_ride_upgrade_test.go:177: run UP1 carries 1 stint rows labelled "adopted attempt 1", want 2, within 1m30s (OBS rows dumped above)
+--- FAIL: TestTwoShimRunsRideTheUpgrade (200.18s)
+FAIL
+FAIL	github.com/cold-dark-void/claude-dev-team/control-plane/cmd/chiefd	200.440s
+FAIL

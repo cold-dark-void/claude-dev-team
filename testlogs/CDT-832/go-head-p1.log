@@ -1,0 +1,21 @@
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/agent	136.714s
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/chief	13.775s
+?   	github.com/cold-dark-void/claude-dev-team/control-plane/cmd/chief-shim	[no test files]
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/cmd/chiefd	40.553s
+?   	github.com/cold-dark-void/claude-dev-team/control-plane/cmd/chiefd/web/conformance/deep-links/proxy	[no test files]
+?   	github.com/cold-dark-void/claude-dev-team/control-plane/cmd/chiefd/web/conformance/stream/live/proxy	[no test files]
+?   	github.com/cold-dark-void/claude-dev-team/control-plane/cmd/chiefd/web/conformance/stream/live/seed	[no test files]
+?   	github.com/cold-dark-void/claude-dev-team/control-plane/cmd/chiefd/web/conformance/stream/live/ssecat	[no test files]
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/cmd/journalctl	0.020s
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/cmd/node-agent	0.078s
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter	0.823s
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/journal	0.048s
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/killtest	48.682s
+?   	github.com/cold-dark-void/claude-dev-team/control-plane/killtest/helper	[no test files]
+?   	github.com/cold-dark-void/claude-dev-team/control-plane/killtest/restart/helper	[no test files]
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/lifecycle	0.040s
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/queue	0.033s
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/reconcile	0.193s
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/run	0.038s
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/shim	213.330s
+ok  	github.com/cold-dark-void/claude-dev-team/control-plane/spool	0.004s

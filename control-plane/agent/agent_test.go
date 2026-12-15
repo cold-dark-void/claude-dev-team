@@ -2554,13 +2554,33 @@ func spawnedPID(t *testing.T, eng *journal.Engine, runID string) int {
 
 // assertRunFilesGone is the close's file trail: the handover record and the
 // steer file both leave with the run.
+//
+// The read is bounded, not immediate. The close journals the terminal row first
+// and takes the host process and its records after it (Agent.completeRun:
+// Machine.Complete → stopQuiet → removeRunFiles), so a test that watches for the
+// row and reads the trail at once races the removal. The removal lands after
+// stopQuiet, which grants the child DefaultGrace, so the bound covers that grace
+// plus slack. The CDT-832 lane run caught the unbounded read under load.
 func assertRunFilesGone(t *testing.T, runID string) {
 	t.Helper()
-	if rec, err := readPIDFile(runID); err != nil || rec.RunnerPID != 0 {
-		t.Errorf("pidfile survived the close: %+v (err %v)", rec, err)
-	}
-	if _, err := os.Stat(steerPath(runID)); !os.IsNotExist(err) {
-		t.Errorf("steer file stat err = %v, want not exist", err)
+	deadline := time.Now().Add(DefaultGrace + 5*time.Second)
+	for {
+		rec, pidErr := readPIDFile(runID)
+		_, statErr := os.Stat(steerPath(runID))
+		pidGone := pidErr != nil || rec.RunnerPID == 0
+		if pidGone && os.IsNotExist(statErr) {
+			return
+		}
+		if time.Now().After(deadline) {
+			if !pidGone {
+				t.Errorf("pidfile survived the close: %+v (err %v)", rec, pidErr)
+			}
+			if !os.IsNotExist(statErr) {
+				t.Errorf("steer file stat err = %v, want not exist", statErr)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

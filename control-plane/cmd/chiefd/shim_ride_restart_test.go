@@ -213,11 +213,19 @@ func shimBinary(t *testing.T) string {
 // step, in order, on stdout and in the run's own turn log.
 func writeRideHost(t *testing.T, dir string) string {
 	t.Helper()
+	return writeRideHostNamed(t, dir, "claude")
+}
+
+// writeRideHostNamed is writeRideHost under one basename: the fixture runs a node
+// whose Model map caps one host at one run, so a fixture that rides two runs at
+// once names two hosts.
+func writeRideHostNamed(t *testing.T, dir, name string) string {
+	t.Helper()
 	bin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatalf("create %s: %v", bin, err)
 	}
-	path := filepath.Join(bin, "claude")
+	path := filepath.Join(bin, name)
 	const script = `#!/bin/sh
 # CDT-829 fixture host: one turn, its markers in order on stdout and in the log.
 n=0
