@@ -8,6 +8,7 @@
 
   const SEED = "CDT-716-seed";
   const LIVE = "CDT-716-live";
+  const STALL = "CDT-716-stall";
 
   // The board's rows: the seed run before the emitted frame, and the new row
   // the refetch carries after it (AC10).
@@ -17,6 +18,13 @@
       model: "sonnet", owner: "node-a", stint: 1,
       last_heartbeat_ts: "2026-12-02T12:00:00Z", phase: "Triage", slot: "held",
       queue_position: 0, runner_type: "claude-code"
+    }, {
+      // A running run whose checks row says stalled: the Board card's reading
+      // (SPEC-045 ### CDT-836 AC4).
+      run_id: STALL, state: "running", ticket: "CDT-836", workflow: "orchestrate",
+      model: "sonnet", owner: "node-a", stint: 1,
+      last_heartbeat_ts: "2026-12-02T11:00:00Z", phase: "Implement",
+      runner_type: "claude-code"
     }]
   };
   const runsAfter = {
@@ -31,8 +39,43 @@
   const checks = {
     checks: [{
       run_id: SEED, state: "running", stalled: false,
-      last_progress_ts: "2026-12-02T12:00:00Z", no_progress: false, repairs: 0
+      last_progress_ts: "2026-12-02T12:00:00Z", no_progress: false,
+      progress_limit_s: 600, repairs: 0
+    }, {
+      run_id: STALL, state: "running", stalled: true,
+      last_progress_ts: "2026-12-02T11:00:00Z", no_progress: true,
+      progress_limit_s: 600, repairs: 0
     }]
+  };
+
+  // The pane's helper agents (chief.SubagentSet), read off the host session
+  // tree by chiefd (SPEC-045 ### CDT-836 AC1). Two completed helpers of one
+  // type and one the host cancelled: the cancelled row leads, and the finished
+  // pair folds into one counted row — "ic5 x2 completed" (AC1, driver ruling
+  // 2026-12-15 1a). The run takes no turn after the cancel, so the row also
+  // carries the not-continued sentence (AC2).
+  const subagents = {
+    host: "grok", session_id: "s-716",
+    source: "/home/operator/.grok/sessions/%2Fhome%2Foperator/s-716/subagents",
+    truncated: false,
+    subagents: [
+      { subagent_id: "h-1", type: "ic5", description: "Design the read",
+        state: "completed", start_ts: "2026-12-02T11:50:00Z",
+        end_ts: "2026-12-02T11:58:00Z" },
+      { subagent_id: "h-3", type: "ic5", description: "Design the stream",
+        state: "completed", start_ts: "2026-12-02T11:30:00Z",
+        end_ts: "2026-12-02T11:35:00Z" },
+      { subagent_id: "h-2", type: "ic4", description: "Implement the read",
+        state: "cancelled", start_ts: "2026-12-02T11:58:00Z",
+        end_ts: "2026-12-02T12:01:00Z",
+        error: "interrupted by process restart" },
+      // One finished helper of its type: the pane draws it as a plain row, so
+      // the fold is for a set the count is worth (SPEC-045 ### CDT-836 AC1,
+      // driver ruling 2026-12-15 18:55Z).
+      { subagent_id: "h-4", type: "ic4", description: "Patch the read",
+        state: "completed", start_ts: "2026-12-02T11:20:00Z",
+        end_ts: "2026-12-02T11:26:00Z" }
+    ]
   };
 
   // The pane's bounded tail (chief.OutputTail). The line is plain text, so
@@ -51,15 +94,35 @@
     attempt: 1, resume_supported: true
   };
 
-  // The kinds ride the journal's closed set (journal.AllKinds).
+  // The kinds ride the journal's closed set (journal.AllKinds). Seqs 3 and 4
+  // are the two runner starts: the second is the re-spawn the transcript marks,
+  // and its own intent names the cause (SPEC-045 ### CDT-836 AC3). The tail's
+  // line carries no timestamp, so the marker anchors at the head of the bounded
+  // tail, where the row's own clock names the point.
   const events = {
     run_id: SEED,
     events: [
       { seq: 1, run_id: SEED, kind: "run_claimed", ts: "2026-12-02T11:59:00Z",
         payload: { owner: "node-a", token: 1 } },
       { seq: 2, run_id: SEED, kind: "run_started", ts: "2026-12-02T12:00:00Z",
-        payload: { host: "grok" } }
+        payload: { host: "grok" } },
+      { seq: 3, run_id: SEED, kind: "side_effect", ts: "2026-12-02T12:00:05Z",
+        payload: { effect: "agent.start",
+          intent: { command: "grok agent --always-approve stdio",
+            args: ["stdio"], attempt: 1 } } },
+      { seq: 4, run_id: SEED, kind: "side_effect", ts: "2026-12-02T12:02:00Z",
+        payload: { effect: "agent.start",
+          intent: { command: "grok agent --always-approve stdio",
+            args: ["stdio"], attempt: 2, reason: "the runner exited" } } }
     ]
+  };
+
+  // The stalled run's card reads its own log tail (the det pane's tail line),
+  // so the lane answers that read too.
+  const stallTail = {
+    host: "grok", session_id: "s-716-stall",
+    source: "/home/operator/.grok/sessions/s-716-stall.jsonl", truncated: false,
+    lines: ["stall-tail-one: the session has been quiet since the last turn"]
   };
 
   const graph = {
@@ -81,6 +144,7 @@
   window.__fixtures = {
     runID: SEED,
     liveID: LIVE,
+    stallID: STALL,
     // The frames the stub EventSource delivers.
     journalFrame: JSON.stringify({ seq: 3, run_id: LIVE, kind: "run_claimed",
       ts: "2026-12-02T12:00:01Z", payload: { owner: "node-b", token: 2 } }),
@@ -103,7 +167,9 @@
         "/v1/model": { model: "sonnet", source: "the tier default" },
         ["/v1/runs/" + SEED]: detail,
         ["/v1/runs/" + SEED + "/events"]: events,
-        ["/v1/runs/" + SEED + "/output"]: output
+        ["/v1/runs/" + SEED + "/output"]: output,
+        ["/v1/runs/" + SEED + "/subagents"]: subagents,
+        ["/v1/runs/" + STALL + "/output"]: stallTail
       };
       return Object.prototype.hasOwnProperty.call(docs, url) ? docs[url] : undefined;
     }

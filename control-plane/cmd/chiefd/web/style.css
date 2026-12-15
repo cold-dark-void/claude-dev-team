@@ -1172,7 +1172,16 @@ body[data-view="triage"][data-screen="desktop"] #board {
 .props { display: grid; grid-template-columns: 96px 1fr; row-gap: 10px; margin: 0 0 20px; }
 .props dt { color: var(--t2); font-weight: 400; }
 .props dd { margin: 0; display: flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
-.detail-status { display: flex; align-items: center; gap: 7px; }
+.detail-status { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+/* CDT-836 AC4: the Stalled badge's own reading — the quiet, the bound, and the
+   last output's time — on the line under the state word. Grey text: the colour
+   stays in the state icon. */
+.stall-reason {
+  flex-basis: 100%;
+  color: var(--t2);
+  font: 12px/1.5 var(--sans);
+  overflow-wrap: anywhere;
+}
 .refusal {
   margin: 0 16px;
   padding: .45rem .6rem;
@@ -1248,6 +1257,101 @@ body[data-view="triage"][data-screen="desktop"] #board {
 .attempt-state { color: var(--t2); }
 .attempt-age { color: var(--t3); white-space: nowrap; }
 
+/* CDT-836 AC1/AC2: the session's helper agents. The row is the page's own
+   fact line on the activity list's leading — grey text, colour only in the
+   state icon — and the not-continued sentence rides the line under it. */
+.helpers-block { margin-top: 22px; }
+.helpers-block h3 { font-size: 13px; font-weight: 400; margin: 0 0 8px; }
+.helpers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  font: 13px/2.05 var(--sans);
+}
+.helpers li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.helpers svg { vertical-align: -2px; }
+.helper-icon { display: inline-flex; align-items: center; }
+.helper-type { color: var(--t1); }
+.helper-state { color: var(--t2); }
+.helper-desc { color: var(--t2); flex: 1 1 auto; min-width: 0; }
+/* CDT-836 AC2 (driver ruling 2026-12-15): the helper's own error text rides
+   the description's inline flow, muted. On its own leading line it read as the
+   heading of the rows under it. */
+.helper-error { color: var(--t3); }
+.helper-age { color: var(--t3); white-space: nowrap; }
+/* AC1 (driver ruling 2026-12-15 1a): the finished helpers fold into one
+   counted row per type. The head is the row's own leading; the rows it folds
+   sit one step under it, and the fold is a native details element so the
+   keyboard opens it. The group row is a block, not the helper row's flex line:
+   the fold's head and its folded rows stack, and the row grows with them. */
+.helper-row.helper-group { display: block; }
+/* The fold is a row, not a card: the page-wide details chrome (the border, the
+   radius, the panel, the top margin) retires here, so the head sits on the
+   list's own leading. */
+.helper-fold {
+  display: block;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.helper-fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 0;
+  list-style: none;
+  cursor: pointer;
+  /* The disclosure head is the system's own row: 13 px / 400 (T6). */
+  font-size: 13px;
+  font-weight: 400;
+}
+.helper-fold > summary::-webkit-details-marker { display: none; }
+/* The head carries exactly one marker and it is the element app.js appends:
+   the system's chevron, centred on the head's text line — right when closed,
+   down when open (driver ruling 2026-12-15 18:55Z). The page-wide
+   pseudo-marker retires on this head; where both ran, the head drew a chevron
+   and a second small glyph under it. */
+.helper-fold > summary::before { content: none; }
+.helper-fold-marker {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-right: 1.5px solid var(--t3);
+  border-bottom: 1.5px solid var(--t3);
+  transform: rotate(-45deg);
+}
+.helper-fold[open] > .helper-fold-head .helper-fold-marker { transform: rotate(45deg); }
+.helper-count { color: var(--t1); }
+/* The folded rows keep the details element's own display: the closed fold
+   hides them, and the open fold stacks them as blocks. A forced display here
+   paints the folded rows through a closed fold. */
+.helper-fold-rows {
+  margin: 0;
+  /* 36 px = the head's marker (6) + gap (8) + state icon (14) + gap (8): the
+     folded rows start under the head's type word. */
+  padding: 0 0 0 36px;
+  list-style: none;
+}
+/* The closed fold's rows carry no painted box: the page states the hiding, so
+   it does not depend on the UA sheet's details rule. */
+.helper-fold:not([open]) > .helper-fold-rows { display: none; }
+.helper-note {
+  flex-basis: 100%;
+  padding-left: 30px;
+  color: var(--t2);
+  font: 12px/1.5 var(--sans);
+}
+
 /* The session-output panel: the artboard's sunk log box under its own head
    row (the h3, the host words, the silence clock, the Raw verb). */
 .output-panel {
@@ -1293,6 +1397,18 @@ body[data-view="triage"][data-screen="desktop"] #board {
 .output .out-user { color: var(--t1); }
 .output .out-meta { color: var(--t2); }
 .output .out-text { color: var(--t1); }
+/* CDT-836 AC3 (driver ruling 2026-12-15 3a): the transcript's own restart
+   marker. It sits on the session's face as a sunk rule, so the operator reads
+   it as the pane's row about the session, not a line the session printed. */
+.output .out-road {
+  background: var(--sunk);
+  color: var(--t2);
+  padding: 0 6px;
+  margin: 2px -6px;
+}
+.output .out-road-ts { font: 12px var(--mono); color: var(--t3); margin-right: 8px; }
+.output .out-road-word { color: var(--t1); font-weight: 400; }
+.output .out-road-cause { color: var(--t2); }
 .steer {
   display: flex;
   gap: 8px;
@@ -1338,7 +1454,16 @@ body[data-view="triage"][data-screen="desktop"] #board {
   gap: 8px;
   align-items: baseline;
   padding: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+}
+/* CDT-836 AC3 (driver ruling 2026-12-15 3c): one line per rail row. The road's
+   words are the row's, so a long cause clips with the whole reading on hover
+   (renderEvents titles the row) rather than wrapping the row to three lines. */
+.events .journal-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .events .dot { display: none; }
 .events .ts { font: 12px/2.05 var(--mono); color: var(--t3); width: 64px; white-space: nowrap; flex: none; }

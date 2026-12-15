@@ -17730,3 +17730,830 @@ func TestTheStagedLaneCarriesTheShippedReading(t *testing.T) {
 		}
 	}
 }
+
+// --- SPEC-045 ### CDT-836: the run view explains a Stalled run ----------
+//
+// The 2026-12-15 incident: the page read a run as Stalled while the transcript
+// looked current. The truth was outside the page — a chiefd upgrade re-spawned
+// the runner, the host cancelled the run's IC4 helper, and no turn ran for
+// about ten hours. The four proofs below pin what the page now carries: the
+// helper rows, the one not-continued line, the restart markers, and the
+// Stalled badge's reason and duration. Every row is drawn from a served
+// document; the page never opens the host session directory.
+
+// AC1: the run detail lists the session's helper agents. The rows arrive
+// through GET /v1/runs/{run}/subagents — chiefd reads the session tree — and
+// each carries the type, the state, the description, the times, and the error
+// the served row names. A state word the set does not name renders as that raw
+// word (fail-closed), and an empty set with a reason names the reason.
+func TestTheRunDetailListsTheSessionsHelperAgents(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	for _, want := range []string{
+		`id="detail-helpers"`,
+		`<ul id="detail-helper-rows" class="helpers">`,
+		`aria-label="Helper agents"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the run detail ships no %s (CDT-836 AC1)", want)
+		}
+	}
+
+	// The one read is the API's. No session path, no directory walk: the
+	// served document is the page's only source.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)async function loadSubagents\(runID\) \{.*getJSON\(.{1}/v1/runs/\$\{encodeURIComponent\(runID\)\}/subagents.{1}\)`))
+	for _, banned := range []string{".grok/sessions", ".claude/projects", "subagents/*/meta.json"} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js names %q: the page reads the session tree through chiefd, "+
+				"never the host directory (CDT-836 AC1)", banned)
+		}
+	}
+
+	// The row is the served row: type, state, description, times, error.
+	row := regexp.MustCompile(`(?s)function helperRow\(h, lastProgress\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if row == nil {
+		t.Fatal("app.js ships no helperRow row builder")
+	}
+	for _, want := range []string{
+		`h.type`, "helperStateWord(h.state)", "helperIconKey(h.state)",
+		`h.description`, "helperTimes(h)", `h.error`, "helperNotContinued(h, lastProgress)",
+	} {
+		if !strings.Contains(row[1], want) {
+			t.Errorf("the helper row carries no %s (CDT-836 AC1)", want)
+		}
+	}
+	// The clock-and-length pair (driver ruling 2026-12-15 1b): the row prints
+	// the start's clock time and the helper's length — "21:05Z · 7 min" — and
+	// retires the two-age pair that named no clock and no length.
+	times := regexp.MustCompile(`(?s)function helperTimes\(h\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if times == nil {
+		t.Fatal("app.js ships no helperTimes time pair")
+	}
+	for _, want := range []string{"stallClock(h.start_ts)", "Date.parse(h.start_ts)",
+		"Date.parse(h.end_ts)", "stallDurationWords"} {
+		if !strings.Contains(times[1], want) {
+			t.Errorf("the helper time pair carries no %s: the row prints no clock and no "+
+				"length (CDT-836 AC1)", want)
+		}
+	}
+	if strings.Contains(js, "function helperAges(") {
+		t.Error("app.js still ships helperAges: the age pair retires (CDT-836 AC1)")
+	}
+	// The counted fold (driver ruling 2026-12-15 1a): a live run drew ~80 flat
+	// rows, so the finished helpers read as one counted row per type that opens
+	// on a click or the keyboard. The fold is a native details/summary pair, and
+	// the head names the count.
+	if collapse := regexp.MustCompile(`const HELPER_COLLAPSE = "(\w+)";`).
+		FindStringSubmatch(js); collapse == nil {
+		t.Fatal(`app.js names no HELPER_COLLAPSE state: the pane folds nothing (CDT-836 AC1)`)
+	} else if collapse[1] != "completed" {
+		t.Errorf("HELPER_COLLAPSE = %q: only a finished helper folds (CDT-836 AC1)", collapse[1])
+	}
+	group := regexp.MustCompile(`(?s)function helperGroupRow\(type, set, lastProgress\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if group == nil {
+		t.Fatal("app.js ships no helperGroupRow counted row")
+	}
+	for _, want := range []string{`el("details", "helper-fold")`, `el("summary", "helper-fold-head")`,
+		"`x${set.length}`", "helperRow(h, lastProgress)"} {
+		if !strings.Contains(group[1], want) {
+			t.Errorf("the counted helper row carries no %s: the fold prints no %s "+
+				"(CDT-836 AC1)", want, want)
+		}
+	}
+	for _, banned := range []string{"innerHTML", "insertAdjacentHTML"} {
+		if strings.Contains(group[1], banned) {
+			t.Errorf("the counted helper row flows host text through %s (CDT-836 AC1)", banned)
+		}
+	}
+	// The head's marker (driver ruling 2026-12-15 18:55Z): one chevron, as an
+	// element the row measures, so the head draws no second glyph beside the
+	// state icon.
+	if !strings.Contains(group[1], `el("span", "helper-fold-marker")`) {
+		t.Error("the counted helper row ships no marker element: the head keeps a " +
+			"pseudo-glyph the row cannot place (CDT-836 AC1)")
+	}
+	// The operator's order: the endings lead, one row each; a state word the set
+	// does not name keeps its own row, so the fold never hides a word the page
+	// cannot name (the fail-closed rule).
+	order := regexp.MustCompile(`(?s)function helperOrder\(rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if order == nil {
+		t.Fatal("app.js ships no helperOrder row order")
+	}
+	for _, want := range []string{"HELPER_ENDED.includes(h.state)", "h.state === HELPER_COLLAPSE",
+		"single.push(h)", "groups.set(key, [])"} {
+		if !strings.Contains(order[1], want) {
+			t.Errorf("the helper order carries no %s: the fold swallows a row it cannot name "+
+				"(CDT-836 AC1)", want)
+		}
+	}
+	// The error text rides the row it describes (driver ruling 2026-12-15, AC2):
+	// inside the description's own inline flow, muted, after the description.
+	if !strings.Contains(row[1], `desc.appendChild(el("span", "helper-error"`) {
+		t.Error("the helper's error text leaves the description span: a leading error line " +
+			"reads as the heading of the rows under it (CDT-836 AC2)")
+	}
+	if strings.Contains(row[1], `li.appendChild(el("span", "helper-error"`) {
+		t.Error("the helper row appends a leading error line of its own (CDT-836 AC2)")
+	}
+	css := webAsset(t, "style.css")
+	if !strings.Contains(css, ".helper-error { color: var(--t3); }") {
+		t.Error("the helper's error text is not muted: it reads as a row heading (CDT-836 AC2)")
+	}
+	if !strings.Contains(css, ".helper-note {") || !strings.Contains(css, "padding-left: 30px;") {
+		t.Error("the not-continued line is not indented under its row (CDT-836 AC2)")
+	}
+	if !strings.Contains(css, ".helper-fold > summary") {
+		t.Error("style.css ships no counted-fold head rule (CDT-836 AC1)")
+	}
+	// The head's marker, in the sheet (driver ruling 2026-12-15 18:55Z): one
+	// chevron, centred on the head's own text line, turning with the disclosure,
+	// and no page-wide card chrome or second glyph around the row.
+	cssFold := cssBlock(t, css, ".helper-fold")
+	for _, want := range []string{"border: 0", "border-radius: 0", "background: transparent"} {
+		if !strings.Contains(cssFold, want) {
+			t.Errorf("the counted fold carries no %s: the fold draws the page-wide card "+
+				"chrome around a row (CDT-836 AC1)", want)
+		}
+	}
+	cssHead := cssBlock(t, css, ".helper-fold > summary")
+	if !strings.Contains(cssHead, "align-items: center") {
+		t.Error("the counted fold head aligns on the baseline: its marker sits above the " +
+			"row text (CDT-836 AC1)")
+	}
+	if !strings.Contains(css, ".helper-fold > summary::before { content: none; }") {
+		t.Error("the counted fold head keeps the page-wide pseudo-marker: the head draws a " +
+			"chevron and a stray glyph (CDT-836 AC1)")
+	}
+	for _, banned := range []string{`content: "+"`, `content: "-"`} {
+		if strings.Contains(css, banned) {
+			t.Errorf("style.css keeps the %s disclosure glyph: a text glyph in a 6 px box reads "+
+				"as an × (CDT-836 AC1)", banned)
+		}
+	}
+	cssMark := cssBlock(t, css, ".helper-fold-marker")
+	for _, want := range []string{"flex: none", "transform: rotate(-45deg)"} {
+		if !strings.Contains(cssMark, want) {
+			t.Errorf("the fold marker carries no %s: the head's chevron is not the system's "+
+				"(CDT-836 AC1)", want)
+		}
+	}
+	if !strings.Contains(css,
+		".helper-fold[open] > .helper-fold-head .helper-fold-marker { transform: rotate(45deg); }") {
+		t.Error("the open fold's marker never turns down (CDT-836 AC1)")
+	}
+	for _, banned := range []string{"innerHTML", "insertAdjacentHTML"} {
+		if strings.Contains(row[1], banned) {
+			t.Errorf("the helper row flows host text through %s: the meta row is untrusted "+
+				"input (CDT-836 AC1)", banned)
+		}
+	}
+
+	// The state set is the observed census, and the render is fail-closed: a
+	// word the table does not name prints that word, never a guess.
+	states := regexp.MustCompile(`(?s)const HELPER_STATES = \{(.*?)\}`).FindStringSubmatch(js)
+	if states == nil {
+		t.Fatal("app.js names no HELPER_STATES set")
+	}
+	for _, word := range []string{"completed", "cancelled", "failed", "running"} {
+		if !strings.Contains(states[1], word+":") {
+			t.Errorf("HELPER_STATES words no %q (CDT-836 AC1)", word)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`function helperStateWord\(state\) \{\s*return HELPER_STATES\[state\] \|\| state`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`function helperIconKey\(state\) \{\s*return HELPER_ICONS\[state\] \|\| "queued"`))
+
+	// The empty set is an answer, not a blank: its reason lands in the block,
+	// and the pane reads it beside the journal window.
+	render := regexp.MustCompile(`(?s)function renderHelpers\(d\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if render == nil {
+		t.Fatal("app.js ships no renderHelpers renderer")
+	}
+	for _, want := range []string{"set.reason", `item(host, set.reason)`, "block.hidden"} {
+		if !strings.Contains(render[1], want) {
+			t.Errorf("the helper block draws no %s (CDT-836 AC1)", want)
+		}
+	}
+	// The rendered order (driver ruling 2026-12-15 1a): the endings lead, the
+	// live rows follow, and the finished helpers arrive as counted groups.
+	for _, want := range []string{"shelves.ended", "shelves.single", "shelves.groups",
+		"helperGroupRow(type, group, last)"} {
+		if !strings.Contains(render[1], want) {
+			t.Errorf("renderHelpers draws no %s: the list keeps the host's flat order "+
+				"(CDT-836 AC1)", want)
+		}
+	}
+	// One finished helper of a type has nothing to count: it reads as a plain row
+	// (driver ruling 2026-12-15 18:55Z).
+	for _, want := range []string{"group.length === 1", "helperRow(group[0], last)"} {
+		if !strings.Contains(render[1], want) {
+			t.Errorf("renderHelpers draws no %s: a type with one finished helper opens a "+
+				"fold over a single row (CDT-836 AC1)", want)
+		}
+	}
+	detail := regexp.MustCompile(`(?s)function renderDetail\(d\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if detail == nil || !strings.Contains(detail[1], "renderHelpers(d)") {
+		t.Error("renderDetail never draws the helper rows (CDT-836 AC1)")
+	}
+
+	// The served document: the read is mounted on the Chief's handler and
+	// answers the empty set with its reason for a run with no session tree.
+	_, c := fixtureChief(t)
+	srv := httptest.NewServer(withUI(c.Handler()))
+	t.Cleanup(srv.Close)
+	status, body := getStatus(t, srv, "/v1/runs/CDT-672/subagents")
+	if status != http.StatusOK {
+		t.Fatalf("GET /v1/runs/CDT-672/subagents = %d %s, want 200", status, body)
+	}
+	if !strings.Contains(string(body), `"subagents":[]`) ||
+		!strings.Contains(string(body), `"reason":`) {
+		t.Errorf("GET /v1/runs/CDT-672/subagents = %s, want the empty array with its reason",
+			body)
+	}
+	// The served row shape: the Go field names are the keys the page reads.
+	out := chiefGoSource(t, "output.go")
+	for _, key := range []string{`json:"type"`, `json:"description"`, `json:"state"`,
+		`json:"start_ts`, `json:"end_ts`, `json:"error`, `json:"subagents"`} {
+		if !strings.Contains(out, key) {
+			t.Errorf("chief/output.go serves no %q field: the helper rows the page draws "+
+				"are not the rows the service answers (CDT-836 AC1)", key)
+		}
+	}
+}
+
+// AC2: a cancelled or failed helper shows with an icon and a label, and while
+// the run has not continued since that helper ended the view says so in one
+// line — the helper's type, its state, the age of its end, and its own error
+// text, closed by the not-continued sentence. A last output after the helper's
+// end renders the icon and the label only.
+func TestACancelledHelperSaysTheRunHasNotContinued(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	line := regexp.MustCompile(`(?s)function helperNotContinued\(h, lastProgress\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if line == nil {
+		t.Fatal("app.js ships no helperNotContinued reader")
+	}
+	body := line[1]
+	// The pair it speaks for, and the two guards that keep the claim honest:
+	// a helper with no end time, and a run with no progress time.
+	if !strings.Contains(js, `const HELPER_ENDED = ["cancelled", "failed"];`) {
+		t.Error("HELPER_ENDED names no cancelled/failed pair (CDT-836 AC2)")
+	}
+	for _, want := range []string{
+		"HELPER_ENDED.includes(h.state)", "!h.end_ts",
+		"Number.isNaN(last)", "last > end",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the not-continued line carries no %s: the reading claims a quiet "+
+				"the rows do not name (CDT-836 AC2)", want)
+		}
+	}
+	// The sentence, in the spec's own words, with the four facts.
+	for _, want := range []string{
+		"the run has not continued since", "h.type", "helperStateWord(h.state)",
+		"fmtAgeShort(h.end_ts)", "h.error",
+	} {
+		if !strings.Contains(strings.ToLower(body), strings.ToLower(want)) {
+			t.Errorf("the not-continued line omits %s (CDT-836 AC2)", want)
+		}
+	}
+	if !strings.Contains(body, "The run has not continued since.") {
+		t.Error("the not-continued line closes on no sentence (CDT-836 AC2)")
+	}
+
+	// The measure is the checks row, never a transcript line: the transcript
+	// carries no timestamps of its own.
+	render := regexp.MustCompile(`(?s)function renderHelpers\(d\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if render == nil || !strings.Contains(render[1],
+		`checksById.get(d ? d.run_id : "") || {}).last_progress_ts`) {
+		t.Error("the helper rows take their last output from anywhere but the checks row " +
+			"(CDT-836 AC2)")
+	}
+
+	// The icon and the label ride every ended row; colour stays in the icon.
+	if !strings.Contains(cssBlock(t, css, ".helper-note"), "color: var(--t2)") {
+		t.Error(".helper-note is not the page's grey: the sentence is not a coloured alarm")
+	}
+	if !strings.Contains(cssBlock(t, css, ".helper-icon"), "display: inline-flex") {
+		t.Error(".helper-icon ships no icon cell: the ended helper wears no mark")
+	}
+	icons := regexp.MustCompile(`(?s)const HELPER_ICONS = \{(.*?)\}`).FindStringSubmatch(js)
+	if icons == nil || !strings.Contains(icons[1], "cancelled: \"stopped\"") ||
+		!strings.Contains(icons[1], "failed: \"stopped\"") {
+		t.Error("HELPER_ICONS wears no stop mark for the ended helpers (CDT-836 AC2)")
+	}
+}
+
+// AC3: the transcript pane shows a marker row at each runner re-spawn,
+// takeover, and session reload, with the time and the cause the journal names.
+// The Go mirror replays the shipped fold over a synthetic journal — one marker
+// per road, each with its cause — and an unmapped road keeps its kind word.
+
+// roadWords is the pane's road vocabulary, byte for byte: the mirror asserts
+// these words and the pin below refuses a JS table that names them otherwise.
+var roadWords = map[string]string{
+	"ROAD_RESPAWN":  "Runner restarted",
+	"ROAD_ADOPT":    "Runner restarted by chiefd upgrade",
+	"ROAD_TAKEOVER": "Takeover",
+	"ROAD_RELOAD":   "Session reloaded",
+}
+
+// The mirror's own names for the same four words.
+const (
+	roadRespawn  = "Runner restarted"
+	roadAdopt    = "Runner restarted by chiefd upgrade"
+	roadTakeover = "Takeover"
+	roadReload   = "Session reloaded"
+)
+
+func TestTheDetailJournalMarksTheRestartRoads(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	roads := regexp.MustCompile(`(?s)function detailRoads\(events\) \{(.*?)\n}`).
+		FindStringSubmatch(js)
+	if roads == nil {
+		t.Fatal("app.js ships no detailRoads fold")
+	}
+	body := roads[1]
+	for _, want := range []string{
+		`p.effect === "agent.start"`, "startIntents > 1",
+		`ev.kind === "stint_started"`,
+		`ev.kind === "run_resumed"`, `p.effect === "agent.session"`,
+		`/^adopted attempt (\d+)$/`,
+		// The journal's stint label rides the payload's own field
+		// (journal.StintPayload), so the fold must read it there.
+		`p.label ||`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the road fold reads no %s: the pane loses a restart road (CDT-836 AC3)",
+				want)
+		}
+	}
+	for name, word := range roadWords {
+		if !strings.Contains(js, "const "+name+" = \""+word+"\";") {
+			t.Errorf("app.js words %s as anything but %q: the mirror asserts a road the "+
+				"pane does not name (CDT-836 AC3)", name, word)
+		}
+	}
+
+	// The cause is the journal's own named words (driver ruling 2026-12-15 3b):
+	// the start intent's reason, the lease, resume, and stint label stamped at
+	// the same instant. The command line the intent carries is never a cause —
+	// it names what the runner ran, not why the run restarted.
+	moment := regexp.MustCompile(`(?s)function roadMoment\(events\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if moment == nil {
+		t.Fatal("app.js ships no roadMoment instant index")
+	}
+	for _, want := range []string{`ev.kind === "lease_acquired"`, `ev.kind === "run_resumed"`,
+		`ev.kind === "stint_started"`, "byTs.get(ev.ts)"} {
+		if !strings.Contains(moment[1], want) {
+			t.Errorf("the instant index reads no %s: a road loses the rows that name it "+
+				"(CDT-836 AC3)", want)
+		}
+	}
+	cause := regexp.MustCompile(`(?s)function roadCause\(moment, payload\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if cause == nil {
+		t.Fatal("app.js ships no roadCause reader")
+	}
+	for _, want := range []string{"intent.reason", "ROAD_CAUSE_LEASE[at.lease]",
+		"ROAD_CAUSE_RESUME[at.resume]", `/^adopted attempt (\d+)$/`, "return \"\""} {
+		if !strings.Contains(cause[1], want) {
+			t.Errorf("the road cause reads no %s (CDT-836 AC3)", want)
+		}
+	}
+	for _, banned := range []string{"intent.command", "intent.args", ".command"} {
+		if strings.Contains(cause[1], banned) {
+			t.Errorf("the road cause reads %s: the command line is not a cause "+
+				"(CDT-836 AC3)", banned)
+		}
+	}
+	for _, want := range []string{
+		`const ROAD_CAUSE_LEASE = { takeover: "a new runner took the run over" };`,
+		`const ROAD_CAUSE_RESUME = { stalled: "the run resumed after its stall" };`,
+		"roadCause(moment.get(ev.ts), p)",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js ships no %s (CDT-836 AC3)", want)
+		}
+	}
+
+	// The marker prints in the transcript, not only in the rail (driver ruling
+	// 2026-12-15 3a). The pane anchors each marker on the record time the journal
+	// reaches, and a host whose records name no time anchors it at the head of
+	// the bounded tail, where the row's own clock names the point.
+	marks := regexp.MustCompile(`(?s)function transcriptRoadMarks\(events, lines, host\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if marks == nil {
+		t.Fatal("app.js ships no transcriptRoadMarks anchor")
+	}
+	for _, want := range []string{"detailRoads(events)", "transcriptLineTime(line, host)",
+		"Number.isNaN(t) && t >= at", "idx = lines.length"} {
+		if !strings.Contains(marks[1], want) {
+			t.Errorf("the transcript anchor reads no %s (CDT-836 AC3)", want)
+		}
+	}
+	marker := regexp.MustCompile(`(?s)function roadMarkerRow\(ev, road\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if marker == nil {
+		t.Fatal("app.js ships no roadMarkerRow marker row")
+	}
+	for _, want := range []string{"out-road", "journalClock(ev.ts)", "road.word", "road.cause"} {
+		if !strings.Contains(marker[1], want) {
+			t.Errorf("the transcript marker carries no %s (CDT-836 AC3)", want)
+		}
+	}
+	for _, banned := range []string{"intent.command", "intent.args"} {
+		if strings.Contains(marker[1], banned) {
+			t.Errorf("the transcript marker prints %s (CDT-836 AC3)", banned)
+		}
+	}
+	output := regexp.MustCompile(`(?s)function renderOutput\(tail\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if output == nil {
+		t.Fatal("app.js ships no renderOutput pane")
+	}
+	for _, want := range []string{"transcriptRoadMarks(detailEvents, lines, tail.host)",
+		"roadMarkerRow(ev, detailRoads(detailEvents).get(ev.seq))"} {
+		if !strings.Contains(output[1], want) {
+			t.Errorf("the transcript pane draws no %s: the restart shows only in the rail "+
+				"(CDT-836 AC3)", want)
+		}
+	}
+	loaded := regexp.MustCompile(`(?s)async function loadEvents\(runID\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if loaded == nil || !strings.Contains(loaded[1], "detailEvents = doc.events || []") {
+		t.Error("loadEvents keeps no journal window for the transcript markers (CDT-836 AC3)")
+	}
+	// The repaint is wholesale, so it runs only while the pane carries no
+	// streamed line: the pane follows the transcript (SPEC-047 AC10).
+	if loaded == nil || !strings.Contains(loaded[1],
+		"streamedLines === 0) renderOutput(lastTail)") {
+		t.Error("loadEvents repaints the tail over the lines the stream appended " +
+			"(CDT-836 AC3 against SPEC-047 AC10)")
+	}
+	css := webAsset(t, "style.css")
+	if !strings.Contains(css, ".output .out-road {") {
+		t.Error("style.css ships no transcript marker rule (CDT-836 AC3)")
+	}
+	// One line per marker (driver ruling 2026-12-15 3c): the rail clips and the
+	// whole reading rides the row's tooltip.
+	li := cssBlock(t, css, ".events li")
+	if !strings.Contains(li, "white-space: nowrap") {
+		t.Error(".events li wraps a marker to three lines (CDT-836 AC3)")
+	}
+	body2 := cssBlock(t, css, ".events .journal-body")
+	for _, want := range []string{"overflow: hidden", "text-overflow: ellipsis", "min-width: 0"} {
+		if !strings.Contains(body2, want) {
+			t.Errorf(".events .journal-body carries no %s: the rail row wraps (CDT-836 AC3)", want)
+		}
+	}
+	if !strings.Contains(js, "span.title = road") {
+		t.Error("the rail row carries no tooltip with its whole reading (CDT-836 AC3)")
+	}
+
+	// The window keeps the five milestones newest-wins and gains every road
+	// row, so the pane shows each re-spawn, takeover, and reload in place.
+	window := regexp.MustCompile(`(?s)function detailMilestones\(events\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if window == nil {
+		t.Fatal("app.js ships no detailMilestones window")
+	}
+	for _, want := range []string{"detailRoads(events)", "!roads.has(ev.seq)",
+		"roads.has(ev.seq)", "a.seq - b.seq"} {
+		if !strings.Contains(window[1], want) {
+			t.Errorf("the pane window carries no %s: the road rows are not in the window "+
+				"(CDT-836 AC3)", want)
+		}
+	}
+	render := regexp.MustCompile(`(?s)function renderEvents\(events\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if render == nil {
+		t.Fatal("app.js ships no renderEvents renderer")
+	}
+	// The road's word replaces the kind word and its cause is the row's note;
+	// a row with no road keeps journalEventWord's word — the fail-closed rule.
+	for _, want := range []string{"roads.get(ev.seq)", "kind.textContent = road.word",
+		"note = road.cause", "journalEventWord(ev)"} {
+		if !strings.Contains(render[1], want) {
+			t.Errorf("the pane draws no %s (CDT-836 AC3)", want)
+		}
+	}
+
+	// The Go mirror of the fold, replayed over a synthetic journal: the same
+	// roads, the same words, the same journal-named causes, in the pane's order.
+	type ev struct {
+		Seq     int64  `json:"seq"`
+		Ts      string `json:"ts"`
+		Kind    string `json:"kind"`
+		Payload struct {
+			Effect  string          `json:"effect"`
+			Reason  string          `json:"reason"`
+			Intent  json.RawMessage `json:"intent"`
+			Outcome json.RawMessage `json:"outcome"`
+			Label   string          `json:"label"`
+		} `json:"payload"`
+	}
+	var events []ev
+	if err := json.Unmarshal([]byte(cdt830RoadEvents), &events); err != nil {
+		t.Fatal(err)
+	}
+	// The instant index the pane builds (roadMoment): the rows stamped at a
+	// road's time are where its cause lives (driver ruling 2026-12-15 3b).
+	type instant struct{ lease, resume, stint string }
+	moments := map[string]instant{}
+	for _, e := range events {
+		m := moments[e.Ts]
+		switch e.Kind {
+		case "lease_acquired":
+			m.lease = e.Payload.Reason
+		case "run_resumed":
+			m.resume = e.Payload.Reason
+		case "stint_started":
+			m.stint = e.Payload.Label
+			for _, raw := range []json.RawMessage{e.Payload.Outcome, e.Payload.Intent} {
+				if m.stint != "" || len(raw) == 0 {
+					continue
+				}
+				var nested map[string]any
+				if json.Unmarshal(raw, &nested) == nil {
+					if s, ok := nested["label"].(string); ok {
+						m.stint = s
+					}
+				}
+			}
+		}
+		moments[e.Ts] = m
+	}
+	// roadCause mirrored: the intent's reason, then the lease, the resume, and
+	// the stint label of the same instant. The command line is never a cause.
+	roadCauseOf := func(at instant, intent map[string]any) string {
+		if s, ok := intent["reason"].(string); ok && s != "" {
+			return s
+		}
+		if at.lease == "takeover" {
+			return "a new runner took the run over"
+		}
+		if at.resume == "stalled" {
+			return "the run resumed after its stall"
+		}
+		if kept := regexp.MustCompile(`^adopted attempt (\d+)$`).FindStringSubmatch(at.stint); kept != nil {
+			return "the run kept attempt " + kept[1]
+		}
+		if took := regexp.MustCompile(`^attempt (\d+)$`).FindStringSubmatch(at.stint); took != nil {
+			return "the run took attempt " + took[1]
+		}
+		return ""
+	}
+	roads2 := map[int64]string{}
+	causes := map[int64]string{}
+	startIntents := 0
+	var lastSession string
+	var lastAttempt float64
+	for _, e := range events {
+		var intent, outcome map[string]any
+		if len(e.Payload.Intent) > 0 {
+			_ = json.Unmarshal(e.Payload.Intent, &intent)
+		}
+		if len(e.Payload.Outcome) > 0 {
+			_ = json.Unmarshal(e.Payload.Outcome, &outcome)
+		}
+		if e.Kind == "side_effect" && e.Payload.Effect == "agent.start" && intent != nil {
+			startIntents++
+			if startIntents > 1 {
+				roads2[e.Seq] = roadRespawn
+				causes[e.Seq] = roadCauseOf(moments[e.Ts], intent)
+			}
+		}
+		if e.Kind == "stint_started" {
+			// The same fold app.js ships: the payload's own label wins
+			// (journal.StintPayload), the nested pair is the fallback.
+			label := e.Payload.Label
+			if label == "" && outcome != nil {
+				if s, ok := outcome["label"].(string); ok {
+					label = s
+				}
+			}
+			if label == "" && intent != nil {
+				if s, ok := intent["label"].(string); ok {
+					label = s
+				}
+			}
+			if strings.HasPrefix(label, "adopted attempt ") {
+				roads2[e.Seq] = roadAdopt
+				causes[e.Seq] = "the run kept " + strings.TrimPrefix(label, "adopted ")
+			}
+		}
+		if e.Kind == "run_resumed" {
+			roads2[e.Seq] = roadTakeover
+			causes[e.Seq] = "the run resumed from its halt"
+		}
+		if e.Kind == "side_effect" && e.Payload.Effect == "agent.session" {
+			rec := intent
+			if outcome != nil {
+				rec = outcome
+			}
+			id, _ := rec["session_id"].(string)
+			attempt, _ := rec["attempt"].(float64)
+			if id != "" && lastSession != "" && id != lastSession && attempt == lastAttempt {
+				roads2[e.Seq] = roadReload
+				causes[e.Seq] = "session " + id
+			}
+			if id != "" {
+				lastSession, lastAttempt = id, attempt
+			}
+		}
+	}
+	if len(roads2) != 7 {
+		t.Fatalf("the synthetic journal names %d roads (%v), want the re-spawns, the "+
+			"adoption stints in both label shapes, the resumed halt, and the session "+
+			"reload", len(roads2), roads2)
+	}
+	for seq, want := range map[int64]string{
+		4: roadAdopt, 5: roadRespawn, 7: roadTakeover, 9: roadReload,
+		10: roadAdopt, 12: roadRespawn, 14: roadRespawn,
+	} {
+		if roads2[seq] != want {
+			t.Errorf("road at seq %d = %q, want %q (CDT-836 AC3)", seq, roads2[seq], want)
+		}
+	}
+	// The cause is the journal's own named words (driver ruling 2026-12-15 3b):
+	// the intent's reason, the lease of the same instant, the stint label of the
+	// same instant. The re-spawn at seq 12 carries only a command line, and its
+	// cause is the takeover lease stamped at its instant. The re-spawn at seq 14
+	// names no cause and keeps its kind word alone (fail-closed).
+	for seq, want := range map[int64]string{
+		4:  "the run kept attempt 1",
+		5:  "the runner exited",
+		7:  "the run resumed from its halt",
+		9:  "session 01a2766c-0762",
+		10: "the run kept attempt 3",
+		12: "a new runner took the run over",
+		14: "",
+	} {
+		if causes[seq] != want {
+			t.Errorf("road at seq %d words its cause %q, want %q (CDT-836 AC3)",
+				seq, causes[seq], want)
+		}
+	}
+	for seq, cause := range causes {
+		if strings.Contains(cause, "grok") || strings.Contains(cause, "--always-approve") {
+			t.Errorf("road at seq %d words its cause %q: the command line is never a "+
+				"cause (CDT-836 AC3)", seq, cause)
+		}
+	}
+	// The unmapped roads: the claim, the premise, and the progress row are not
+	// restarts, and the pane keeps their kind words.
+	for _, seq := range []int64{1, 2, 3, 6, 8, 11, 13} {
+		if _, ok := roads2[seq]; ok {
+			t.Errorf("seq %d reads as a restart road: an unmapped row keeps its kind "+
+				"word (CDT-836 AC3)", seq)
+		}
+	}
+}
+
+// cdt830RoadEvents is the synthetic journal the AC3 mirror replays: a run that
+// started, adopted its attempt after the chiefd upgrade, re-spawned the runner,
+// resumed from its halt, and loaded the session again on the same attempt. The
+// adoption stint rides both label shapes a payload can carry — seq 4 the
+// journal's own top-level label (journal.StintPayload, the shape chiefd serves)
+// and seq 10 the nested outcome label — so the fold is pinned on each.
+// Seqs 11-13 are the live CDT-830 shape the driver's render review named: a
+// takeover lease, a re-spawn whose intent names no reason and carries only a
+// command line, and the stint that opened, all stamped at one instant. Seq 14
+// re-spawns at an instant that names nothing, so its road keeps its kind word.
+const cdt830RoadEvents = `[
+  {"seq":1,"ts":"2026-12-14T20:00:00Z","kind":"run_claimed","payload":{"ticket":"CDT-830"}},
+  {"seq":2,"ts":"2026-12-14T20:00:10Z","kind":"run_started","payload":{"stall_limit_s":108,"progress_limit_s":600}},
+  {"seq":3,"ts":"2026-12-14T20:01:00Z","kind":"side_effect","payload":{"effect":"agent.start","intent":{"command":"grok","args":["-p"],"attempt":1}}},
+  {"seq":4,"ts":"2026-12-14T20:01:01Z","kind":"stint_started","payload":{"stint":9,"label":"adopted attempt 1"}},
+  {"seq":5,"ts":"2026-12-14T21:29:45Z","kind":"side_effect","payload":{"effect":"agent.start","intent":{"command":"grok agent --always-approve stdio","args":[],"attempt":1,"reason":"the runner exited"}}},
+  {"seq":6,"ts":"2026-12-14T21:29:46Z","kind":"side_effect","payload":{"effect":"agent.session","outcome":{"session_id":"01a2766c-0700","attempt":1}}},
+  {"seq":7,"ts":"2026-12-14T21:40:00Z","kind":"run_resumed","payload":{"reason":"stalled"}},
+  {"seq":8,"ts":"2026-12-14T21:41:00Z","kind":"run_progress","payload":{"out_time":"2026-12-14T21:29:00Z"}},
+  {"seq":9,"ts":"2026-12-14T21:42:00Z","kind":"side_effect","payload":{"effect":"agent.session","outcome":{"session_id":"01a2766c-0762","attempt":1}}},
+  {"seq":10,"ts":"2026-12-14T21:43:00Z","kind":"stint_started","payload":{"stint":11,"outcome":{"label":"adopted attempt 3"}}},
+  {"seq":11,"ts":"2026-12-14T22:00:00Z","kind":"lease_acquired","payload":{"reason":"takeover","token":2}},
+  {"seq":12,"ts":"2026-12-14T22:00:00Z","kind":"side_effect","payload":{"effect":"agent.start","intent":{"command":"grok agent --always-approve stdio","args":["stdio"],"attempt":2}}},
+  {"seq":13,"ts":"2026-12-14T22:00:00Z","kind":"stint_started","payload":{"stint":2,"label":"attempt 2"}},
+  {"seq":14,"ts":"2026-12-14T23:59:00Z","kind":"side_effect","payload":{"effect":"agent.start","intent":{"command":"grok agent --always-approve stdio","attempt":3}}}
+]`
+
+// AC4: the Stalled badge shows its reason and duration — the quiet since the
+// last session output, the bound the run's own run_started row journaled, and
+// the last output's clock time. The data is the checks reading plus the
+// progress_limit_s that row now carries; isStalled stays the only trigger, and
+// a run with no progress time never claims the reading.
+func TestTheStalledBadgeNamesItsReasonAndDuration(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+	chief := chiefGoSource(t, "chief.go")
+
+	// The field joins the Check row end to end: journal state → Check → page.
+	if !strings.Contains(chief, `ProgressLimitS int64 `+"`json:\"progress_limit_s,omitempty\"`") {
+		t.Error("chief.Check serves no progress_limit_s: the badge needs a second read " +
+			"for the bound (CDT-836 AC3/AC4)")
+	}
+	if !strings.Contains(chief, "ProgressLimitS: st.ProgressLimitS") {
+		t.Error("chief.Checks serves no bound off the run's run_started state (CDT-836 AC4)")
+	}
+
+	line := regexp.MustCompile(`(?s)function stalledBadgeLine\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if line == nil {
+		t.Fatal("app.js ships no stalledBadgeLine reader")
+	}
+	body := line[1]
+	for _, want := range []string{
+		"isStalled(r)", "c.last_progress_ts", "c.progress_limit_s",
+		"No session output for", " (limit ", "Last output ",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the badge line carries no %s (CDT-836 AC4)", want)
+		}
+	}
+	// A run with no progress time never claims the reading.
+	if !strings.Contains(body, "Number.isNaN(t)") {
+		t.Error("the badge line reads an absent progress time: the reading claims a quiet " +
+			"the run never wrote (CDT-836 AC4)")
+	}
+	// isStalled is the only trigger: the fold the CDT-697 AC5 ruling owns. The
+	// line reads no flag of its own beside it.
+	if strings.Contains(body, "c.no_progress") || strings.Contains(body, "c.stalled") {
+		t.Error("the badge line re-reads the checks flags beside isStalled: the stalled " +
+			"fold is the only trigger (CDT-697 AC5, CDT-836 AC4)")
+	}
+
+	// The duration ladder words the pair the spec names: "10 h 2 min",
+	// "10 min", "45 s".
+	dur := regexp.MustCompile(`(?s)function stallDurationWords\(seconds\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if dur == nil {
+		t.Fatal("app.js ships no stallDurationWords ladder")
+	}
+	for _, want := range []string{"} s", "} min", "} h ", "% AGE_HOUR_S"} {
+		if !strings.Contains(dur[1], want) {
+			t.Errorf("the duration ladder words no %s (CDT-836 AC4)", want)
+		}
+	}
+	if !strings.Contains(js, "function stallClock(ts) {") {
+		t.Error("app.js composes no last-output clock (CDT-836 AC4)")
+	}
+
+	// The badge wears it: the detail pane's status pill prints the line and
+	// the Console's badge cell carries it as its reading.
+	facts := regexp.MustCompile(`(?s)function renderFacts\(d\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if facts == nil {
+		t.Fatal("app.js ships no renderFacts renderer")
+	}
+	for _, want := range []string{"stalledBadgeLine(d)", `el("span", "stall-reason", stall)`,
+		"statusWord.title = stall"} {
+		if !strings.Contains(facts[1], want) {
+			t.Errorf("the detail status badge draws no %s (CDT-836 AC4)", want)
+		}
+	}
+	if !strings.Contains(js, "const stall = stalledBadgeLine(r);\n  if (stall) badge.title = stall;") {
+		t.Error("the Console's badge cell carries no stalled reading (CDT-836 AC4)")
+	}
+	if !strings.Contains(cssBlock(t, css, ".stall-reason"), "color: var(--t2)") {
+		t.Error(".stall-reason is not the page's grey: the reason line is not an alarm")
+	}
+
+	// The Board carries the same line (driver ruling 2026-12-15, AC4): the card
+	// the Board opens for the run prints it on its Status row, and the board row
+	// — the artboard's fixed 38 px — titles its status cell with it.
+	drawer := regexp.MustCompile(`(?s)function renderBoardDrawer\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if drawer == nil {
+		t.Fatal("app.js ships no renderBoardDrawer card")
+	}
+	for _, want := range []string{"stalledBadgeLine(r)", `el("span", "stall-reason", stall)`,
+		"word.title = stall"} {
+		if !strings.Contains(drawer[1], want) {
+			t.Errorf("the Board's card prints no %s: the stalled reading lives only in the "+
+				"run detail (CDT-836 AC4)", want)
+		}
+	}
+	brow := regexp.MustCompile(`(?s)function boardRow\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if brow == nil {
+		t.Fatal("app.js ships no boardRow row builder")
+	}
+	if !strings.Contains(brow[1], "state.title = stall") {
+		t.Error("the board row's status cell carries no stalled reading (CDT-836 AC4)")
+	}
+}

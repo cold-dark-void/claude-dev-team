@@ -702,6 +702,16 @@
           <h3>Earlier attempts</h3>
           <ul id="detail-attempt-rows" class="attempts"></ul>
         </section>
+        <!-- CDT-836 AC1/AC2: the session's helper agents read here — the rows
+             chiefd serves from the host session tree through
+             GET /v1/runs/{run}/subagents. The page never reads the session
+             directory. A helper the host cancelled or lost names itself, and
+             one the run never continued past says so in one line. -->
+        <section id="detail-helpers" class="detail-block helpers-block" hidden
+          aria-label="Helper agents">
+          <h3>Helper agents</h3>
+          <ul id="detail-helper-rows" class="helpers"></ul>
+        </section>
         <!-- The run's journaled options follow the two columns (CDT-753-C6 wave
              6a): the composition record is the page's own block under them. -->
         <details id="detail-options">

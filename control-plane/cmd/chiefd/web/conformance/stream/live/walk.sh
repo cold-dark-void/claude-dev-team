@@ -285,10 +285,12 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   if (q.get("pane") === "1" && q.get("run")) {
     var tries = 0;
     var clickRow = function () {
-      // The run list's own pick button (aria-controls="detail") is the page's
-      // path to the run page; a board row opens the drawer instead.
+      // The run list's own pick link (aria-controls="detail") is the page's
+      // path to the run page; a board row opens the drawer instead. CDT-717
+      // moved the row pick from a button to a real anchor (SPEC-050 D4) — the
+      // driver follows it (CDT-811 AC5's recorded re-pin).
       var host = document.getElementById("ticket-groups");
-      var rows = host ? host.querySelectorAll("button.run-pick[data-run]") : [];
+      var rows = host ? host.querySelectorAll("a.run-pick[data-run]") : [];
       for (var i = 0; i < rows.length; i++) {
         if (rows[i].getAttribute("data-run") === q.get("run")) {
           rows[i].click();

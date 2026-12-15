@@ -22,6 +22,17 @@ const (
 	OutputByteCap      = 64 << 10
 )
 
+// The bounds of the helper-agent read (SPEC-045 ### CDT-836 AC1): the row
+// count, the bytes one meta.json may carry, and the clip of the two free-text
+// fields. A session's helper count is bounded by the host, not by this reader,
+// so the cap keeps one answer inside one page's worth of rows.
+const (
+	MaxSubagents        = 200
+	SubagentMetaByteCap = 1 << 20
+	SubagentDescRunes   = 200
+	SubagentErrRunes    = 300
+)
+
 // OutputTail is one bounded tail of a run's host transcript (SPEC-045 AC3).
 // An absent or unreadable transcript is an explicit empty result: Lines is
 // empty and Reason names why. It is never an error — the detail view polls
@@ -114,6 +125,243 @@ func boundOutputLines(lines int) int {
 func emptyTail(host hostadapter.Host, sessionID, reason string) OutputTail {
 	return OutputTail{Host: string(host), SessionID: sessionID,
 		Lines: []string{}, Reason: reason}
+}
+
+// SubagentRow is one helper agent the host session's subagent tree carries
+// (SPEC-045 ### CDT-836 AC1). The fields are the host's own words: State is
+// the status word the meta row carries, copied verbatim, so a word the state
+// set does not name reaches the page as that word (the fail-closed rule).
+type SubagentRow struct {
+	SubagentID  string `json:"subagent_id"`
+	Type        string `json:"type"`
+	Description string `json:"description"`
+	State       string `json:"state"`
+	StartTS     string `json:"start_ts,omitempty"`
+	EndTS       string `json:"end_ts,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+// SubagentSet is one bounded read of a run's helper agents. Like OutputTail it
+// is never an error for a tree the host does not carry: Subagents is empty and
+// Reason names why. Subagents is never nil, so the page renders an empty set
+// without a null check.
+type SubagentSet struct {
+	Host string `json:"host"`
+	// SessionID is the journaled host session id the tree is read by.
+	SessionID string `json:"session_id,omitempty"`
+	// Source is the subagent directory the rows came from. Empty when there
+	// is no directory to read.
+	Source string `json:"source,omitempty"`
+	// Truncated is true when the answer is not the whole tree: the row bound
+	// cut rows, or a meta row was too large to read.
+	Truncated bool          `json:"truncated"`
+	Subagents []SubagentRow `json:"subagents"`
+	Reason    string        `json:"reason,omitempty"`
+}
+
+// RunSubagents reads one run's helper agents, read-only
+// (SPEC-045 ### CDT-836 AC1). The host and the session id are folded the way
+// RunOutput folds them — the host from the run's start record, the session id
+// from its journaled agent.session rows — and the tree is the session's own
+// subagents directory. An unknown run is the typed error; a tree the host does
+// not carry is the explicit empty result with its reason.
+func (c *Chief) RunSubagents(ctx context.Context, runID string) (SubagentSet, error) {
+	events, err := c.eng.Events(ctx, runID)
+	if err != nil {
+		return SubagentSet{}, err
+	}
+	if len(events) == 0 {
+		return SubagentSet{}, fmt.Errorf("%w: %s", ErrUnknownRun, runID)
+	}
+	host, _, _ := detailFold(events)
+	sessionID, err := c.takeoverSessionID(ctx, runID)
+	if err != nil {
+		return SubagentSet{}, err
+	}
+	if host == "" {
+		return emptySubagents(host, sessionID,
+			"the run's start record names no known host command: there is no session tree to read"), nil
+	}
+	if sessionID == "" {
+		return emptySubagents(host, sessionID,
+			"the journal names no host session id for the run"), nil
+	}
+	dir, reason := subagentsLocate(host, sessionID)
+	if dir == "" {
+		return emptySubagents(host, sessionID, reason), nil
+	}
+	rows, truncated, unreadable, err := readSubagents(dir)
+	if err != nil {
+		return emptySubagents(host, sessionID,
+			fmt.Sprintf("the subagent tree at %s is unreadable: %v", dir, err)), nil
+	}
+	set := SubagentSet{Host: string(host), SessionID: sessionID, Source: dir,
+		Truncated: truncated || unreadable > 0, Subagents: rows}
+	if unreadable > 0 {
+		set.Reason = fmt.Sprintf("%d subagent meta row(s) under %s were unreadable",
+			unreadable, dir)
+	}
+	return set, nil
+}
+
+// emptySubagents is the explicit empty result of SPEC-045 ### CDT-836 AC1.
+func emptySubagents(host hostadapter.Host, sessionID, reason string) SubagentSet {
+	return SubagentSet{Host: string(host), SessionID: sessionID,
+		Subagents: []SubagentRow{}, Reason: reason}
+}
+
+// subagentsLocate resolves the helper-agent directory of one host session and
+// answers the reason there is none. The layout is the one the AC's status
+// census is drawn from — the Grok session tree:
+//
+//	grok  ~/.grok/sessions/<url-encoded cwd>/<id>/subagents/<subagent id>/meta.json
+//
+// The other two hosts keep their own session trees; this read pins only the
+// Grok shape and names that fact as the reason, so an operator learns the
+// reading is bounded by the layout, not by the run. The seams are
+// transcriptLocate's, so a fixture home points both reads.
+func subagentsLocate(host hostadapter.Host, sessionID string) (string, string) {
+	id := sanitizeSessionID(sessionID)
+	if id == "" {
+		return "", fmt.Sprintf("the journaled session id %q is not a usable path segment", sessionID)
+	}
+	home, err := outputRoots.home()
+	if err != nil {
+		return "", fmt.Sprintf("the host home directory is unreadable: %v", err)
+	}
+	cwd, err := outputRoots.cwd()
+	if err != nil {
+		return "", fmt.Sprintf("the working directory is unreadable: %v", err)
+	}
+	if host != hostadapter.HostGrok {
+		return "", fmt.Sprintf("%s carries no subagents/<id>/meta.json tree in the layout this read pins", host)
+	}
+	root := filepath.Join(home, ".grok", "sessions")
+	dir := filepath.Join(root, urlPathEscape(cwd), id, "subagents")
+	if !within(root, dir) {
+		return "", fmt.Sprintf("the resolved subagent directory %s escapes %s", dir, root)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", fmt.Sprintf("no subagent tree at %s: %v", dir, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Sprintf("the subagent path %s is not a directory", dir)
+	}
+	return dir, ""
+}
+
+// subagentMetaFile is one meta.json as the host writes it. Only the fields the
+// AC names are decoded; the prompt and the model fields are not read into the
+// answer.
+type subagentMetaFile struct {
+	SubagentID   string `json:"subagent_id"`
+	SubagentType string `json:"subagent_type"`
+	Description  string `json:"description"`
+	Status       string `json:"status"`
+	StartedAt    string `json:"started_at"`
+	CompletedAt  string `json:"completed_at"`
+	Error        string `json:"error"`
+}
+
+// readSubagents reads one subagent directory: at most MaxSubagents subagent
+// directories, each carrying a meta.json. os.ReadDir sorts by name, so the
+// bound keeps the lexically-last MaxSubagents ids; the host names each
+// subagent directory with a time-sortable id, so that set is the newest
+// MaxSubagents helpers. Rows come back in start order (the oldest first), so
+// the page's rows read as a timeline. truncated names the row bound;
+// unreadable counts the meta rows this read refused.
+func readSubagents(dir string) (rows []SubagentRow, truncated bool, unreadable int, err error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	var named []string
+	for _, e := range entries {
+		// Only a real directory carrying its own meta.json is a helper row:
+		// a side file, and a symlink, are not (os.ReadDir reports a symlink as
+		// a non-directory entry).
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, e.Name(), "meta.json")); err != nil {
+			continue
+		}
+		named = append(named, e.Name())
+	}
+	if len(named) > MaxSubagents {
+		truncated = true
+		named = named[len(named)-MaxSubagents:]
+	}
+	rows = []SubagentRow{}
+	for _, name := range named {
+		row, err := readSubagentMeta(filepath.Join(dir, name, "meta.json"), name)
+		if err != nil {
+			unreadable++
+			continue
+		}
+		rows = append(rows, row)
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].StartTS != rows[j].StartTS {
+			return rows[i].StartTS < rows[j].StartTS
+		}
+		return rows[i].SubagentID < rows[j].SubagentID
+	})
+	return rows, truncated, unreadable, nil
+}
+
+// readSubagentMeta decodes one meta.json. The read is bounded: a file larger
+// than SubagentMetaByteCap is refused (a truncated JSON document decodes to
+// nothing), and the two free-text fields are clipped to their caps. The file
+// opens read-only and is never written.
+func readSubagentMeta(path, dirName string) (SubagentRow, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return SubagentRow{}, err
+	}
+	defer func() { _ = f.Close() }()
+	// One byte past the cap is enough to name an over-cap file, and it keeps
+	// the read bounded without a stat-then-read window.
+	buf, err := io.ReadAll(io.LimitReader(f, SubagentMetaByteCap+1))
+	if err != nil {
+		return SubagentRow{}, err
+	}
+	if int64(len(buf)) > SubagentMetaByteCap {
+		return SubagentRow{}, fmt.Errorf("the meta file is larger than the %d byte bound",
+			SubagentMetaByteCap)
+	}
+	var meta subagentMetaFile
+	if err := jsonUnmarshal(buf, &meta); err != nil {
+		return SubagentRow{}, err
+	}
+	id := meta.SubagentID
+	if id == "" {
+		id = dirName
+	}
+	return SubagentRow{
+		SubagentID:  id,
+		Type:        meta.SubagentType,
+		Description: clipRunes(meta.Description, SubagentDescRunes),
+		State:       meta.Status,
+		StartTS:     meta.StartedAt,
+		EndTS:       meta.CompletedAt,
+		Error:       clipRunes(meta.Error, SubagentErrRunes),
+	}, nil
+}
+
+// clipRunes cuts a host string to n runes so one long prompt line cannot
+// outrun the answer. A cut string says it was cut.
+func clipRunes(s string, n int) string {
+	s = strings.TrimSpace(s)
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	if n <= 1 {
+		return "…"
+	}
+	return strings.TrimRight(string(runes[:n-1]), " \t\n") + "…"
 }
 
 // transcriptLocate resolves the transcript file of one host session and

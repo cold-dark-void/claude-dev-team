@@ -1857,6 +1857,12 @@ type Check struct {
 	// CDT-671 AC3). The flag halts nothing and spends no retry budget, and a run
 	// with no progress time is never flagged.
 	NoProgress bool `json:"no_progress"`
+	// ProgressLimitS is the no-progress bound the run's own run_started row
+	// journaled, in seconds (SPEC-044 CDT-671 AC3). It rides the row so the
+	// Stalled badge can name the bound beside the quiet it passed
+	// (SPEC-045 ### CDT-836 AC4) — the page needs no second read for it. 0 is
+	// the reading for a run that carries no bound, and the badge names none.
+	ProgressLimitS int64 `json:"progress_limit_s,omitempty"`
 	// PendingEffects are the recorded effects with no outcome row — an
 	// effect whose outcome never landed is the reconciler's work list.
 	PendingEffects []string `json:"pending_effects,omitempty"`
@@ -1883,7 +1889,7 @@ func (c *Chief) Checks(ctx context.Context) ([]Check, error) {
 			return nil, err
 		}
 		chk := Check{RunID: id, State: st.Name(), Repairs: len(st.Repairs),
-			LastProgressTS: st.ProgressTS}
+			LastProgressTS: st.ProgressTS, ProgressLimitS: st.ProgressLimitS}
 		if _, _, stalled := st.StallReading(now); stalled {
 			chk.Stalled = true
 		}

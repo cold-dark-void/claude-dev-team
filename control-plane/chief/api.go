@@ -31,6 +31,8 @@ import (
 //	GET  /v1/runs/{run}/events           the run's journal rows (SPEC-045 AC3)
 //	GET  /v1/runs/{run}/output?lines=N   the run's bounded transcript tail (AC3)
 //	GET  /v1/runs/{run}/output/stream    the run's transcript as one SSE feed (SPEC-047 M3)
+//	GET  /v1/runs/{run}/subagents        the run's helper agents, from the host
+//	                                     session tree (SPEC-045 ### CDT-836 AC1)
 //	GET  /v1/model?agent=<agent>         the Model map preflight (AC4)
 //	GET  /v1/queue                       the C5 slot ledger (AC2)
 //	GET  /v1/checks                      the per-run integrity reading (AC2)
@@ -47,6 +49,7 @@ func (c *Chief) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/runs/{runID}/events", c.apiRunEvents)
 	mux.HandleFunc("GET /v1/runs/{runID}/output", c.apiRunOutput)
 	mux.HandleFunc("GET /v1/runs/{runID}/output/stream", c.apiRunOutputStream)
+	mux.HandleFunc("GET /v1/runs/{runID}/subagents", c.apiRunSubagents)
 	mux.HandleFunc("POST /v1/runs/{runID}/corrections", c.apiCorrect)
 	mux.HandleFunc("POST /v1/runs/{runID}/stop", c.apiStop)
 	mux.HandleFunc("POST /v1/runs/{runID}/resume", c.apiResume)
@@ -139,6 +142,20 @@ func (c *Chief) apiRunOutput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, tail)
+}
+
+// apiRunSubagents serves GET /v1/runs/{runID}/subagents: the run's helper
+// agents, read from the host session tree through chiefd
+// (SPEC-045 ### CDT-836 AC1). A tree the host does not carry answers 200 with
+// an empty set and its reason, never an error — the detail view draws the rows
+// it is given.
+func (c *Chief) apiRunSubagents(w http.ResponseWriter, r *http.Request) {
+	set, err := c.RunSubagents(r.Context(), r.PathValue("runID"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, set)
 }
 
 // apiModel serves GET /v1/model?agent=<agent>: the Model map preflight

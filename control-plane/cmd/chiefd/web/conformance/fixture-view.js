@@ -16,6 +16,7 @@
   const identity = (fx.provenance && fx.provenance.derived) || {};
   const chatRows = (fx.provenance && fx.provenance.chat) || [];
   const transcripts = (fx.provenance && fx.provenance.transcript) || {};
+  const subagentSets = (fx.provenance && fx.provenance.subagents) || {};
   const HOST_BY_COMMAND = { claude: "claude-code", grok: "grok", omp: "omp" };
 
   // attemptFromRunID (chief/detail.go): 1 for a plain slug, N for "-r<N>".
@@ -288,10 +289,15 @@
     // The checks reading the window records (see CHECKS_FLAGS): the same two
     // flags the board's needs_operator fold takes for a running row, so the
     // two documents never answer with two rules.
-    "/v1/checks": { checks: folded.map((d) => ({ run_id: d.run_id,
-      state: d.state, stalled: CHECKS_FLAGS.stalled,
-      no_progress: CHECKS_FLAGS.noProgress,
-      last_progress_ts: d.last_progress_ts || "", repairs: 0 })) },
+    "/v1/checks": { checks: folded.map((d) => {
+      const c = { run_id: d.run_id, state: d.state, stalled: CHECKS_FLAGS.stalled,
+        no_progress: CHECKS_FLAGS.noProgress,
+        last_progress_ts: d.last_progress_ts || "", repairs: 0 };
+      // progress_limit_s is omitempty on the served row (chief.Check): a run
+      // that carries no bound serves no key (SPEC-045 ### CDT-836 AC4).
+      if (d.progress_limit_s) c.progress_limit_s = d.progress_limit_s;
+      return c;
+    }) },
     "/v1/graph": conf.graph || { vertices: [], edges: [] },
     "/v1/version": identity.version || {},
     "/v1/model": identity.model_default || {},
@@ -305,12 +311,27 @@
   window.__fixtures = {
     runID: (fx.provenance && fx.provenance.pick) || "",
     lookup(url) {
-      const runDoc = /^\/v1\/runs\/([^/]+)(\/events|\/output)?$/.exec(url);
+      const runDoc = /^\/v1\/runs\/([^/]+)(\/events|\/output|\/subagents)?$/.exec(url);
       if (runDoc) {
         const rows = byRun.get(decodeURIComponent(runDoc[1]));
         if (!rows) return undefined;
         if (runDoc[2] === "/events") {
           return { run_id: runDoc[1], events: rows };
+        }
+        if (runDoc[2] === "/subagents") {
+          // The helper agents chiefd reads off the host session tree
+          // (chief.SubagentSet). The fixture records the rows the artboard
+          // depicts in provenance.subagents, keyed by run; a run with none
+          // answers the explicit empty set with its reason, the answer the
+          // service gives for a tree it does not carry (CDT-836 AC1).
+          const s = subagentSets[runDoc[1]];
+          if (s) {
+            return { host: s.host || "", session_id: s.session_id || "",
+              source: s.source || "", truncated: !!s.truncated,
+              subagents: s.subagents || [], reason: s.reason || "" };
+          }
+          return { host: "", subagents: [], truncated: false,
+            reason: "the fixture session tree carries no helper rows" };
         }
         if (runDoc[2] === "/output") {
           // The tail reads the host's transcript, outside the journal. The

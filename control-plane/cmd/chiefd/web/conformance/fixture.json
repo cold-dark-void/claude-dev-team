@@ -108,6 +108,34 @@
         ]
       }
     },
+    "subagents": {
+      "cdt-671-progress-signal": {
+        "host": "omp",
+        "session_id": "01a1dead-0000-7000-8000-000000000671",
+        "source": "/home/operator/.omp/agent/sessions/-home-operator-proj/2026-11-25T20:35:00Z_01a1dead-0000-7000-8000-000000000671/subagents",
+        "truncated": false,
+        "subagents": [
+          {
+            "subagent_id": "01a1b000-0000-0000-0000-000000000005",
+            "type": "ic5",
+            "description": "Build the progress signal",
+            "state": "completed",
+            "start_ts": "2026-11-25T20:38:00Z",
+            "end_ts": "2026-11-25T20:41:00Z"
+          },
+          {
+            "subagent_id": "01a1b000-0000-0000-0000-000000000006",
+            "type": "ic4",
+            "description": "Wire the watchdog",
+            "state": "cancelled",
+            "start_ts": "2026-11-25T20:41:30Z",
+            "end_ts": "2026-11-25T20:44:30Z",
+            "error": "interrupted by process restart"
+          }
+        ]
+      }
+    },
+    "subagents_note": "the helper agents GET /v1/runs/{run}/subagents serves for the picked run (SPEC-045 ### CDT-836 AC1/AC2, chief.SubagentSet). chiefd reads them off the host session tree; this record is the served document the page draws from, never a tree the page opens. The cancelled helper ends at 20:44:30Z, after the run's last session output (the run_progress row at 20:44:18Z), so the row carries the icon, the label, and the one not-continued line with its error text. A run the fixture names no set for answers the explicit empty set with its reason, the answer the service gives for a tree it does not carry.",
     "derived": {
       "version": {
         "version": "2.2.3",

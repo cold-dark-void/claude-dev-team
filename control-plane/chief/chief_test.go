@@ -733,6 +733,12 @@ func TestChecksFlagsNoProgressWhileTheHeartbeatStaysFresh(t *testing.T) {
 		got.LastProgressTS != old || got.State != "running" {
 		t.Errorf("r-quiet = %+v, want NO_PROGRESS beside a fresh heartbeat", got)
 	}
+	// SPEC-045 ### CDT-836 AC4: the bound rides the row, so the Stalled badge
+	// names the limit the quiet passed without a second read.
+	if got := byID["r-quiet"]; got.ProgressLimitS != 2 {
+		t.Errorf("r-quiet progress_limit_s = %d, want the bound the run_started "+
+			"row journaled (2)", got.ProgressLimitS)
+	}
 	if got := byID["r-live"]; got.NoProgress || got.State != "running" {
 		t.Errorf("r-live = %+v, want no flag: the output is inside the bound", got)
 	}
@@ -758,6 +764,11 @@ func TestChecksFlagsNoProgressWhileTheHeartbeatStaysFresh(t *testing.T) {
 	if got := string(get(t, srv, "/v1/checks")); !strings.Contains(got,
 		`"no_progress":true`) {
 		t.Errorf("checks %s carries no NO_PROGRESS flag", got)
+	}
+	// The bound is served beside the flag (SPEC-045 ### CDT-836 AC4).
+	if got := string(get(t, srv, "/v1/checks")); !strings.Contains(got,
+		`"progress_limit_s":2`) {
+		t.Errorf("checks %s carries no progress_limit_s", got)
 	}
 }
 

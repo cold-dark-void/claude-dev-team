@@ -255,6 +255,16 @@ seam — a real child process — exactly as the CDT-652 board e2e does: every
 step of route → detail → stop → resume/refusal → retry over the HTTP
 endpoints the UI drives, never a Go call into the Chief.
 
+The 2026-12-15 incident: the Chief run view read CDT-830's run as Stalled
+while the transcript's last line looked current. The truth lived outside the
+page: at 21:29Z on 2026-12-14 the chiefd upgrade re-spawned the runner and
+loaded the session again, the host cancelled the run's IC4 helper subagent
+with error "interrupted by process restart", and no turn ran for about ten
+hours. The page shows the helper agents, the restarts, and the stall's
+reason and duration — read-only, through chiefd only. The same helper-agent
+reading feeds CDT-834 (suspend refuses while a helper runs) and the S41
+proposal there.
+
 ## Acceptance criteria
 
 ### CDT-672
@@ -1079,6 +1089,130 @@ endpoints the UI drives, never a Go call into the Chief.
   halts and asks instead.
   Proof: the driver's shot set in the ship evidence.
 
+### CDT-836
+
+- **AC1.** The run detail view lists the session's helper agents. One row
+  per helper the host session's `subagents/*/meta.json` rows carry: the
+  type (`subagent_type`), the description, the state (`running`,
+  `completed`, `cancelled`, `failed`), the start time, the end time, and
+  the `error` text when one is set. chiefd serves the reading — a new
+  `GET /v1/runs/{run}/subagents`, bound to the run's journaled host session
+  id and read through the host session-tree seams the output tail already
+  uses (the grok session tree is the layout this change pins; a host whose
+  session tree carries no `subagents/` rows answers an explicit empty
+  result with its reason, never an error) — and the page never reads the
+  session directory itself. A status word the state set does not name
+  renders as that raw word (fail-closed). The observed status census is
+  the state set's evidence: 14675 completed, 161 cancelled, 86 failed,
+  6 running across the host's recorded sessions (2026-12-15).
+  The list reads in the operator's order, not the host's (the driver's
+  render review, 2026-12-15): the helpers the host cancelled and the
+  helpers that failed lead, one row each, and the finished helpers fold
+  into one counted row per type — "finder x27 completed" — that opens on
+  a click or the keyboard. A type with one finished helper has nothing to
+  count: it draws a plain row. The fold head carries one chevron marker,
+  centred on its own text line — right when closed, down when open — and
+  no second glyph beside the state icon. A row's time pair is the start's
+  clock time and the helper's length, "21:05Z · 7 min"; the pair names no
+  length the host did not close, and a state word outside the set keeps
+  its own row so the fold never hides a word the page cannot name.
+  Proof: a Go unit test over a fixture session tree — every row's fields,
+  the absent-tree empty result with its reason, and an unknown status
+  word's fail-closed render — and a web test that draws the rows from the
+  served document only, pins the ended-first order, the counted fold with
+  its count and expander, the head's single marker element on the text
+  line, the one-finished-helper plain row, and the clock-and-length pair.
+  Verify: bash control-plane/test.sh
+- **AC2.** A cancelled or failed helper shows with an icon and a label.
+  While the run has not continued since that helper ended — the run's last
+  session output (the checks row's `last_progress_ts`) is not after the
+  helper's end time — the view says so in one line, for example
+  "IC4 cancelled 10 h ago (interrupted by process restart). The run has
+  not continued since." The line carries the helper's type, its state, the
+  age of its end, and its own `error` text; the transcript's lines carry
+  no timestamps of their own, so the last output time is the not-continued
+  measure. A run whose last output is after the helper's end shows the
+  icon and the label without the sentence. The helper's own error text
+  rides its row, muted, after the description — never as a leading line of
+  its own, which reads as the heading of the rows under it (the driver's
+  render review, 2026-12-15).
+  Proof: a web test — a cancelled helper with a last output before the
+  helper's end renders the icon, the label, and the one line with the
+  error text and the not-continued sentence; a last output after the end
+  renders the icon and the label only; the error text prints inside the
+  row, after the description.
+  The rendered one line comes from a fixture whose run takes no turn after
+  the cancel, because a live run that continued cannot show it; committed
+  fixtures stay synthetic.
+  Verify: bash control-plane/test.sh
+- **AC3.** The transcript pane shows a marker row at each runner re-spawn,
+  takeover, and session reload, with the time and the cause from the
+  journal (for example "Runner restarted by chiefd upgrade, session
+  reloaded"). The rows are the run's own journal evidence: a fresh
+  `agent.start` attempt or an `adopted attempt N` stint names a re-spawn,
+  a halted-then-resumed road names the takeover, and a new `agent.session`
+  session id on the same attempt names a session reload. Each marker row
+  carries its time and the cause the payload names; a road the mapping
+  does not name keeps the row's kind word (fail-closed). The marker prints
+  in the transcript, not only in the rail (the driver's render review,
+  2026-12-15): the pane anchors each marker at the transcript line the
+  journal's own time reaches, and a host whose records carry no time
+  anchors it at the head of the bounded tail, where the row's own clock
+  names the point. A road's cause is the journal's named words — the start
+  intent's `reason`, the lease row of the same instant, the stint label of
+  the same instant. The command line a start intent carries is never a
+  cause: it names what the runner ran, not why the run restarted, and it
+  reaches no marker row and no tooltip. One marker per line: a rail row
+  clips its cause to one line and carries the whole reading on the row's
+  tooltip.
+  Proof: a web test over a synthetic journal — one marker row per
+  re-spawn, takeover, and reload, each with its time and cause, and an
+  unmapped road's kind-word fall-back; the same fold pins its causes to
+  the journal's words and refuses the command line; the transcript pane
+  draws the marker rows and the rail titles each row its whole reading.
+  Verify: bash control-plane/test.sh
+- **AC4.** The Stalled badge shows its reason and duration: "No session
+  output for 10 h 2 min (limit 10 min). Last output 21:29Z." The data is
+  the checks reading (`no_progress`, `last_progress_ts`) plus the run's
+  `progress_limit_s`, which the checks row serves from the run's
+  `run_started` state — the field joins the `Check` row so the page needs
+  no second fetch. A run with no progress time never claims the reading,
+  and the badge keeps the CDT-697 isStalled fold (absorbing CDT-694) as
+  the only trigger. The Board carries the same line on the card it opens
+  for the run — the det pane's Status row — and the board row titles it
+  (the driver's render review, 2026-12-15).
+  Proof: a web test — a stalled run's badge carries the duration, the
+  limit, and the last output time, the Board's card prints the same line,
+  and a run with no progress time never renders the line.
+  Verify: bash control-plane/test.sh
+- **AC5.** The conformance checker stays green with zero FAIL rows. The
+  byte-pins that pin the copy and marks the ACs above add (the helper
+  rows, the not-continued line, the restart markers, the stalled reason
+  line) re-pin in the same change (SPEC-048's gates).
+  Proof: `check-geometry.sh` passes on the committed tree with zero FAIL
+  rows, and the Go lane's byte-pins hold.
+  Verify: bash control-plane/cmd/chiefd/web/conformance/lanes-test.sh
+- **AC6.** [process] The driver reviews the live render before ship. The
+  run renders Run detail for CDT-830's run of 2026-12-14/15 — the
+  cancelled IC4 helper `01a2766c-0762-7331-96c2-26577895b362` — against
+  the live chiefd into `/tmp/CDT-836-renders/` and halts with the PNG
+  paths for driver review before the ship gate. Committed fixtures stay
+  synthetic; renders, session files, journals, `.claude/runs`, and `.db`
+  files never stage (the repo is public; the CDT-789 AC6 law). The live
+  case carries the restart marker and the not-continued line when its
+  journal names the road; when the live run's journal at render time
+  carries no restart row, that part is post-deploy: the driver verifies
+  after the release.
+  Proof: the driver's shot set in the ship evidence.
+
+  Execution rules the driver set for this run (binding): a patch release
+  through `/release`, the release commit subject ending `(CDT-836)`; ship
+  cards ride the autopilot ledger — a correction the driver answered is a
+  decision card with actor `claude-opus-driver` and `decided_by: operator`,
+  a gate autopilot passes by itself stays `decided_by: auto`, and nothing
+  writes `decided_by: user`; a `rework` ship-choice card lands before the
+  release commit and a `merge` card only after the push; never a `halt`.
+
 ## Alternatives considered
 
 - **Print the lifecycle's vertex ids on the bar instead of mapping them.**
@@ -1221,6 +1355,9 @@ with landed proof as the work merges):
 
 | Date | Change |
 |------|--------|
+| 2026-12-15 | **`### CDT-836` AC1 amended again (driver render review, DRIVER-RULING-836-RENDER-2, on the 16-PNG set):** the counted fold's head carries one chevron marker as an element — an `.helper-fold-marker` box centred on the head's own text line, right when closed and down when open — and no second glyph; the head sheds the page-wide `details` card chrome and the `+`/`-` pseudo-glyph that drew a chevron over a stray mark. A type with one finished helper draws a plain row, not a fold. Proved by the DOM metrics the ruling names (one marker per head, zero "×" text nodes, marker centre within 2 px of the row-text centre, the x1 plain row) in the stream lane and the render witness. No AC moved; the M14 split grammar is unchanged. |
+| 2026-12-15 | **`### CDT-836` AC1–AC4 amended (driver render review, DRIVER-RULING-836-RENDER, on the six-PNG set):** AC1's row shape is the operator's order — the cancelled and failed helpers lead, one row each, and the finished helpers fold into one counted row per type ("finder x27 completed") that opens on a click or the keyboard; a row's time pair is the start's clock time and the helper's length ("21:05Z · 7 min"). AC2's helper error text rides its row, muted, after the description, and the rendered not-continued line comes from a fixture whose run takes no turn after the cancel. AC3 gains the transcript's own marker row at the restart point, pins a road's cause to the journal's named words (the command line a start intent carries is never a cause; a road with no named cause keeps its kind word), and keeps a rail marker to one line with the whole reading on the row's tooltip. AC4 carries the stalled reading on the Board's card as well as the run-detail badge. No AC moved; the M14 split grammar is unchanged. |
+| 2026-12-15 | **`### CDT-836` ACs added:** the Chief explains a Stalled run — the run detail view lists the session's helper agents with their type, description, state, start and end times, and error text, read through a new `GET /v1/runs/{run}/subagents` and never from the session directory directly (AC1), a cancelled or failed helper wears an icon and a label with a one-line "the run has not continued since" reading while the run's last output sits before the helper's end (AC2), the transcript pane marks each runner re-spawn, takeover, and session reload with its time and the journal's cause (AC3), the Stalled badge carries its reason and duration from the checks reading plus the run's `progress_limit_s` on the `Check` row (AC4), the conformance byte-pins re-pin with zero FAIL rows (AC5), and the driver reviews the live CDT-830 render into `/tmp/CDT-836-renders/` before ship (AC6, [process]). |
 | 2026-12-14 | **`### CDT-742` ACs added:** the ticket route takes free operator text — an optional `text` field on `POST /v1/route` with kind `ticket` composes after the command of M3 (`/dev-team:orchestrate CDT-731 --autopilot=patch ignore wall clock`), the premise row keeps it, a retry sends it again, the route form shows the field, and the run detail shows the text; the driver reviews the light/dark renders before ship ([process]). |
 | 2026-12-12 | **`### CDT-813` AC1 amended (operator ruling on the AC6 render review, accepted as split):** chiefd serves no phase word, so the bar has nothing to fill from. The operator confirmed it for a live run — `GET /v1/runs/CDT-812` answers `phase: null` and `stage: null`, and that run's journal carries no phase event — so AC1 names CDT-816 as the owner of serving the phase. The UI keeps the reader it ships: it fills from the served word once chiefd serves it, and until then the live path keeps the neutral grey trail and the fixture lane keeps its recorded fill (the Step 10b row below). The web test is unchanged. AC3's rejected render was a style defect, not a spec change: Answer is the gate halt's only filled verb and Resume wears the secondary class, which is what AC3 already asks. |
 | 2026-12-12 | **`### CDT-788` AC6 amended (CDT-813 Step 10b, spec-internal drift):** the Active-default view set is Runs, Board, and Console — the Timeline leaves it. CDT-813 AC2 made the window that view's only run picker, so the Active filter no longer narrows the Timeline's lanes and the AC's list of Active-default views named a view the shipped page no longer filters. No code change: the CDT-813 diff is the source of the new behavior. |

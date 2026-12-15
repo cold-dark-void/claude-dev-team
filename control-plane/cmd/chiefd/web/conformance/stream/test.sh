@@ -147,6 +147,49 @@ need AC11 '"output_armed":true' "$STAGED/ledger-2" "returned output poll in snap
 # The stream count read last: a stream opened after snapshot 2 is still seen.
 need AC10 '"streams":2' "$STAGED/ledger-3" "journal stream plus pane stream at the settle point"
 
+# CDT-836 AC1: the pane lists the session's helper agents, drawn from the
+# served /v1/runs/{run}/subagents document only — one row per helper, with the
+# type, the state word, and the description the host's meta.json carries.
+witness helpers "$STAGED/helpers"
+need AC1 'ic5' "$STAGED/helpers" "helper row the served document carried"
+need AC1 'Design the read' "$STAGED/helpers" "helper description"
+need AC1 'cancelled' "$STAGED/helpers" "helper state word"
+# CDT-836 AC1 (driver ruling 2026-12-15 1a): the cancelled row leads and the
+# two finished helpers of one type fold into one counted row that opens on a
+# click. 1b: the row's time pair is the start's clock time and the length.
+witness helper-shape "$STAGED/helper-shape"
+need AC1 'order=ic4 cancelled / ic5 x2 completed' "$STAGED/helper-shape" "the ended row first, the counted fold after"
+need AC1 'fold=closed/summary:yes' "$STAGED/helper-shape" "the counted fold with its keyboard expander"
+need AC1 'age=11:58Z · 3 min' "$STAGED/helper-shape" "the clock-and-length pair"
+refuse AC1 'age=start' "$STAGED/helper-shape" "retired run-age pair"
+# CDT-836 AC1 (driver ruling 2026-12-15 18:55Z): the fold head carries one
+# chevron marker — an element, centred on the head's own text — and no glyph the
+# CSS wrote beside it. A type with one finished helper draws a plain row.
+need AC1 'markers=1/1' "$STAGED/helper-shape" "one marker element per fold head"
+need AC1 'xmark=0' "$STAGED/helper-shape" "no stray × text node in a fold head"
+need AC1 'onText:1' "$STAGED/helper-shape" "the marker centred on the head's row text"
+refuse AC1 'onText:0' "$STAGED/helper-shape" "the marker off the head's row text"
+need AC1 'plainCompleted=1' "$STAGED/helper-shape" "a type with one finished helper is a plain row"
+refuse AC1 'markers=2/' "$STAGED/helper-shape" "two markers on one fold head"
+# CDT-836 AC2: the run's last output (12:00:00Z) sits before the cancelled
+# helper's end (12:01:00Z) and the run takes no turn after the cancel, so the
+# row carries the helper's own error text and the one not-continued sentence.
+need AC2 'interrupted by process restart' "$STAGED/helpers" "helper error text"
+need AC2 'The run has not continued since.' "$STAGED/helpers" "not-continued sentence"
+need AC2 'inline=1' "$STAGED/helper-shape" "the error text inside the description span"
+need AC2 'leading=0' "$STAGED/helper-shape" "no leading error line of its own"
+# CDT-836 AC3: the transcript carries the restart marker at the point the
+# journal names, with the cause in the journal's own words (driver ruling
+# 2026-12-15 3a/3b) — never the command line the start intent also carries.
+need AC3 'Runner restarted · the runner exited' "$STAGED/pane-1" "the transcript's restart marker with its journal cause"
+refuse AC3 'grok agent --always-approve' "$STAGED/pane-1" "the command line as a cause"
+# CDT-836 AC4 (driver ruling 2026-12-15): the Board's card prints the stalled
+# reading — the bound and the last output's clock time.
+witness board-card "$STAGED/board-card"
+need AC4 'No session output for' "$STAGED/board-card" "the stalled reading on the Board's card"
+need AC4 '(limit 10 min)' "$STAGED/board-card" "the bound the run's own row journaled"
+need AC4 'Last output 11:00Z.' "$STAGED/board-card" "the last output's clock time"
+
 if [ "$FAILED" -ne 0 ]; then
   echo "conformance: stream FAIL (AC10/AC11/AC12)" >&2
   exit 1

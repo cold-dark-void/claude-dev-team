@@ -661,6 +661,48 @@ function isStalled(r) {
   return !!(c && (c.stalled || c.no_progress));
 }
 
+// stallDurationWords is the Stalled badge's duration ladder
+// (SPEC-045 ### CDT-836 AC4): "10 h 2 min", "10 min", "45 s". The run-age
+// ladder (runAgeWords) is the row cell's one-word form and cannot carry a
+// bound beside a duration, so the badge words its own pair.
+function stallDurationWords(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} s`;
+  if (s < AGE_HOUR_S) return `${Math.round(s / 60)} min`;
+  const h = Math.floor(s / AGE_HOUR_S);
+  const m = Math.round((s % AGE_HOUR_S) / 60);
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
+// stallClock is the badge's last-output time: the hour and minute of the
+// journal's own UTC stamp, with the Z the operator reads beside a session
+// time. The parts are read off the date, never printed as a raw ISO row.
+function stallClock(ts) {
+  const d = new Date(Date.parse(ts));
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getUTCHours()).padStart(2, "0")}:` +
+    `${String(d.getUTCMinutes()).padStart(2, "0")}Z`;
+}
+
+// stalledBadgeLine is the Stalled badge's reading: the quiet since the last
+// session output, the no-progress bound the run's own run_started row
+// journaled, and the last output's clock time
+// (SPEC-045 ### CDT-836 AC4). isStalled (the CDT-697 AC5 fold) is the only
+// trigger, and a run with no progress time never claims the reading.
+function stalledBadgeLine(r) {
+  if (!isStalled(r)) return "";
+  const c = checksById.get(r.run_id) || {};
+  const last = c.last_progress_ts || "";
+  const t = last ? Date.parse(last) : NaN;
+  if (Number.isNaN(t)) return "";
+  const quiet = stallDurationWords((Date.now() - t) / 1000);
+  const limit = Number(c.progress_limit_s) || 0;
+  const bound = limit > 0 ? ` (limit ${stallDurationWords(limit)})` : "";
+  const clock = stallClock(last);
+  return `No session output for ${quiet}${bound}.` +
+    (clock ? ` Last output ${clock}.` : "");
+}
+
 // An operator halt asks nothing: the operator stopped the run on purpose,
 // and its recovery path is a fresh attempt, never a resume prompt
 // (SPEC-045 M4). Triage.dc.html shows it as a plain "Stopped" row — red
@@ -1103,6 +1145,11 @@ let progressTS = new Map();
 // checksById keeps each run's full checks row, the source of the stalled
 // fold (CDT-697 AC5) and of the Why-it-halted reading.
 let checksById = new Map();
+// helperSet is the selected run's helper-agent reading, served by
+// GET /v1/runs/{run}/subagents (SPEC-045 ### CDT-836 AC1). It carries the rows
+// chiefd read off the host session tree plus the reason an empty set names —
+// the page never reads the session directory itself.
+let helperSet = { run_id: "", subagents: [], reason: "" };
 
 // CDT-763-C2 AC1's state-word rank (STATE_ORDER/stateRank) retires with
 // CDT-790 AC1: sortRuns orders every screen that draws runs and the group order
@@ -1202,6 +1249,10 @@ function runCard(r) {
   card.appendChild(pick);
   const badge = el("p", "badge", badgeText(r, "console"));
   badge.dataset.state = runStateKey(r);
+  // AC4: the row's badge carries the stalled reading its cell cannot print —
+  // the quiet, the bound, and the last output's time.
+  const stall = stalledBadgeLine(r);
+  if (stall) badge.title = stall;
   card.appendChild(badge);
   card.appendChild(el("span", "run-host", hostWord(r.host, "mono")));
   const beat = fmtAgeShort(r.last_heartbeat_ts);
@@ -2737,8 +2788,13 @@ function boardRow(r) {
   // key, so the row names the run once (CDT-806 AC3).
   title.title = clip(boardSubjectFull(r), 240);
   row.appendChild(title);
-  // The status cell (runs.html:8 .m, between the title and the chip).
-  row.appendChild(el("span", "board-state", runsMeta(r)));
+  // The status cell (runs.html:8 .m, between the title and the chip). The
+  // row is the artboard's fixed 38 px (runs.html:7), so a stalled run's full
+  // reading rides the cell's tooltip and the card prints the line (AC4).
+  const state = el("span", "board-state", runsMeta(r));
+  const stall = stalledBadgeLine(r);
+  if (stall) state.title = stall;
+  row.appendChild(state);
   // A run with no host wears no chip (T5.2 hide-when-empty, CDT-763-F2 QA F4):
   // the bordered pill is the placeholder the artboard never draws.
   const host = hostWord(r.host, "title");
@@ -2837,7 +2893,18 @@ function renderBoardDrawer() {
   // element) over the grey kind word.
   const st = el("dd", "board-det-status");
   st.appendChild(stateIconNode(r));
-  st.appendChild(el("span", "board-state", stateForm(r, "triage")));
+  const word = el("span", "board-state", stateForm(r, "triage"));
+  st.appendChild(word);
+  // AC4 on the Board's own card: the Stalled reading — the quiet, the bound,
+  // and the last output's time — rides the Status row the pane prints, the
+  // same line the run detail wears beside its badge. The 38 px board row is
+  // the artboard's fixed height (runs.html:7), so the sentence lives on the
+  // card and the row's cell carries it as its tooltip.
+  const stall = stalledBadgeLine(r);
+  if (stall) {
+    word.title = stall;
+    st.appendChild(el("span", "stall-reason", stall));
+  }
   conf(st, 'data-conf="status-pill"');
   facts.appendChild(el("dt", "", "Status"));
   facts.appendChild(st);
@@ -4128,6 +4195,9 @@ async function openDetail(runID, focus = "") {
   $("detail-fields").replaceChildren();
   $("detail-facts").replaceChildren();
   $("detail-events").replaceChildren();
+  helperSet = { run_id: runID, subagents: [], reason: "" };
+  $("detail-helper-rows").replaceChildren();
+  $("detail-helpers").hidden = true;
   $("detail-output").textContent = "";
   $("output-meta").textContent = "";
   $("output-silent").textContent = "";
@@ -4137,6 +4207,7 @@ async function openDetail(runID, focus = "") {
   // "run not found" state and reads no further (SPEC-050 D5).
   if (!(await readDetail())) return;
   await loadEvents(runID);
+  await loadSubagents(runID);
   await pollOutput(runID);
   openOutputStream(runID);
   // The pane's tail poll is the fallback: it runs while the journal stream is
@@ -4273,6 +4344,7 @@ function renderDetail(d) {
   pair(fields, "Iteration cap", d.iteration_cap_s ? `${d.iteration_cap_s} stints` : "");
   renderFacts(d);
   renderEarlierAttempts(d);
+  renderHelpers(d);
   gateActions(d);
   renderDetailResume(d);
   renderDetailAnswer(d);
@@ -4303,6 +4375,225 @@ function renderEarlierAttempts(d) {
   }
 }
 
+// HELPER_STATES words the host's helper-agent states for the row (SPEC-045
+// ### CDT-836 AC1). The state set is the observed census: completed,
+// cancelled, failed, running. A word the table does not name renders as that
+// raw word — the row never invents a state the host did not write.
+const HELPER_STATES = {
+  completed: "completed", cancelled: "cancelled", failed: "failed",
+  running: "running",
+};
+
+// HELPER_ICONS is the same set in the page's icon language: the done mark, the
+// running half circle, and the stop mark for the helpers that ended badly. An
+// unnamed state word wears the queued circle, the fold's fail-closed mark —
+// colour rides the icon alone, the row's text stays grey.
+const HELPER_ICONS = {
+  completed: "done", running: "running", cancelled: "stopped", failed: "stopped",
+};
+
+// HELPER_ENDED is the pair the not-continued line speaks for: a helper the
+// host cancelled and a helper that failed are the two endings that can leave a
+// run with nothing running (SPEC-045 ### CDT-836 AC2).
+const HELPER_ENDED = ["cancelled", "failed"];
+
+// HELPER_COLLAPSE names the one state the pane folds: a long run's finished
+// helpers are its bulk (the live CDT-830 render drew 89 flat rows of 90), so
+// they read as one counted row per type that opens on click. The endings the
+// operator reads first stay whole, one row each
+// (SPEC-045 ### CDT-836 AC1, driver ruling 2026-12-15 1a).
+const HELPER_COLLAPSE = "completed";
+
+function helperStateWord(state) {
+  return HELPER_STATES[state] || state || "unnamed";
+}
+
+// helperIconKey is the row's icon key: the named state's mark, the queued
+// circle for a word the set does not name.
+function helperIconKey(state) {
+  return HELPER_ICONS[state] || "queued";
+}
+
+// helperNotContinued is AC2's one line: for a cancelled or failed helper whose
+// end is at or after the run's last session output, the helper's type, its
+// state, the age of its end, and its own error text, closed by the sentence
+// that says the run never moved. The transcript's lines carry no timestamps of
+// their own, so the checks row's last_progress_ts is the only not-continued
+// measure, and a run with no progress time has no measure to claim.
+function helperNotContinued(h, lastProgress) {
+  if (!HELPER_ENDED.includes(h.state) || !h.end_ts) return "";
+  const end = Date.parse(h.end_ts);
+  if (Number.isNaN(end)) return "";
+  const last = lastProgress ? Date.parse(lastProgress) : NaN;
+  if (Number.isNaN(last) || last > end) return "";
+  const err = h.error ? ` (${h.error})` : "";
+  return `${h.type || "helper"} ${helperStateWord(h.state)} ` +
+    `${fmtAgeShort(h.end_ts)} ago${err}. The run has not continued since.`;
+}
+
+// helperTimes is the row's time pair: the start's clock time and the helper's
+// length — "21:05Z · 7 min" (SPEC-045 ### CDT-836 AC1, driver ruling
+// 2026-12-15 1b). The ages the row printed before named two run-ages and no
+// clock, so "start 22h · end 22h" said nothing about how long the helper ran.
+// A helper with no start names nothing (the hide-when-empty law, T5.2), and a
+// helper with no end names its start alone: a duration the host never closed
+// is not a duration the page invents.
+function helperTimes(h) {
+  const parts = [];
+  const clock = stallClock(h.start_ts);
+  if (clock) parts.push(clock);
+  const s = h.start_ts ? Date.parse(h.start_ts) : NaN;
+  const e = h.end_ts ? Date.parse(h.end_ts) : NaN;
+  if (!Number.isNaN(s) && !Number.isNaN(e) && e >= s) {
+    parts.push(stallDurationWords((e - s) / 1000));
+  }
+  return parts.join(" · ");
+}
+
+// helperTimesTitle is the cell's tooltip: the two ISO stamps the clock pair
+// rounds, so the operator reads the exact minute on hover.
+function helperTimesTitle(h) {
+  const parts = [h.start_ts, h.end_ts].filter(Boolean);
+  return parts.join(" → ");
+}
+
+// helperRow is one helper row: the state's mark, its type, its state word,
+// its description with its error riding muted after it, and its times. A
+// cancelled or failed helper shows the icon and the label; the not-continued
+// sentence joins them only while the run has not continued past that ending
+// (AC2). The row's text is the page's grey — colour rides the icon alone.
+// The error sits inside the description's own inline flow (driver ruling
+// 2026-12-15, AC2): on its own row-leading line it read as the heading of the
+// rows under it.
+function helperRow(h, lastProgress) {
+  const li = el("li", "helper-row");
+  const key = helperIconKey(h.state);
+  const word = helperStateWord(h.state);
+  const cell = el("span", "helper-icon");
+  const icon = iconNode(STATE_ICON[key]);
+  if (icon) cell.appendChild(icon);
+  cell.dataset.state = key;
+  cell.setAttribute("role", "img");
+  cell.setAttribute("aria-label", word);
+  cell.title = word;
+  li.appendChild(cell);
+  li.appendChild(el("span", "helper-type", h.type || "helper"));
+  li.appendChild(el("span", "helper-state", word));
+  const desc = el("span", "helper-desc");
+  if (h.description) desc.appendChild(document.createTextNode(h.description));
+  if (h.error) desc.appendChild(el("span", "helper-error", ` · ${h.error}`));
+  if (desc.childNodes.length) li.appendChild(desc);
+  const age = el("span", "helper-age", helperTimes(h));
+  const title = helperTimesTitle(h);
+  if (title) age.title = title;
+  li.appendChild(age);
+  const line = helperNotContinued(h, lastProgress);
+  if (line) li.appendChild(el("span", "helper-note", line));
+  return li;
+}
+
+// helperGroupRow is one collapsed row for a run's finished helpers of one
+// type: the mark, the type, the count, and the state word —
+// "finder x27 completed" — over the rows it folds (SPEC-045 ### CDT-836 AC1,
+// driver ruling 2026-12-15 1a). The fold is a native details element, so the
+// operator opens it with a click or the keyboard and the page keeps no state
+// the journal has to carry.
+function helperGroupRow(type, set, lastProgress) {
+  const li = el("li", "helper-row helper-group");
+  li.dataset.type = type;
+  li.dataset.count = String(set.length);
+  const det = el("details", "helper-fold");
+  const head = el("summary", "helper-fold-head");
+  // The head's one marker is an element, not a pseudo-glyph (driver ruling
+  // 2026-12-15 18:55Z): the row measures its box, and the page-wide disclosure
+  // pseudo-marker retires on this head so no second glyph rides beside it.
+  const mark = el("span", "helper-fold-marker");
+  mark.setAttribute("aria-hidden", "true");
+  head.appendChild(mark);
+  const key = helperIconKey(HELPER_COLLAPSE);
+  const word = helperStateWord(HELPER_COLLAPSE);
+  const cell = el("span", "helper-icon");
+  const icon = iconNode(STATE_ICON[key]);
+  if (icon) cell.appendChild(icon);
+  cell.dataset.state = key;
+  cell.setAttribute("role", "img");
+  cell.setAttribute("aria-label", `${set.length} ${word}`);
+  cell.title = word;
+  head.appendChild(cell);
+  head.appendChild(el("span", "helper-type", type));
+  head.appendChild(el("span", "helper-count", `x${set.length}`));
+  head.appendChild(el("span", "helper-state", word));
+  det.appendChild(head);
+  const inner = el("ul", "helper-fold-rows");
+  for (const h of set) inner.appendChild(helperRow(h, lastProgress));
+  det.appendChild(inner);
+  li.appendChild(det);
+  return li;
+}
+
+// helperOrder is the pane's row order (driver ruling 2026-12-15 1a): the
+// helpers the host cancelled and the helpers that failed lead — they are the
+// run's news — then every row the state set words as live, then one collapsed
+// row per finished type. A state word the set does not name keeps its own
+// row: the fold never swallows a word it cannot name (the fail-closed rule).
+function helperOrder(rows) {
+  const ended = [];
+  const single = [];
+  const groups = new Map();
+  for (const h of rows) {
+    if (HELPER_ENDED.includes(h.state)) ended.push(h);
+    else if (h.state === HELPER_COLLAPSE) {
+      const key = h.type || "helper";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(h);
+    } else single.push(h);
+  }
+  return { ended, single, groups };
+}
+
+// renderHelpers draws the helper-agent block from the served document only
+// (AC1). An empty set with a reason names the reason; an empty set with no
+// reason leaves the block out — a run with no helpers carries no block.
+function renderHelpers(d) {
+  const block = $("detail-helpers");
+  const host = $("detail-helper-rows");
+  host.replaceChildren();
+  const set = d && helperSet.run_id === d.run_id ? helperSet : null;
+  const rows = (set && set.subagents) || [];
+  const last = (checksById.get(d ? d.run_id : "") || {}).last_progress_ts || "";
+  const shelves = helperOrder(rows);
+  for (const h of shelves.ended) host.appendChild(helperRow(h, last));
+  for (const h of shelves.single) host.appendChild(helperRow(h, last));
+  for (const [type, group] of shelves.groups) {
+    // One finished helper of a type has nothing to count: it reads as a plain
+    // row, and the fold is for a set the count is worth (driver ruling
+    // 2026-12-15 18:55Z).
+    if (group.length === 1) {
+      host.appendChild(helperRow(group[0], last));
+      continue;
+    }
+    host.appendChild(helperGroupRow(type, group, last));
+  }
+  if (!rows.length && set && set.reason) item(host, set.reason);
+  block.hidden = !rows.length && !(set && set.reason);
+}
+
+// loadSubagents reads the run's helper agents once, beside the journal window.
+// An unreadable read names itself in the block; the page never reads the
+// session directory (SPEC-045 ### CDT-836 AC1).
+async function loadSubagents(runID) {
+  try {
+    const doc = await getJSON(`/v1/runs/${encodeURIComponent(runID)}/subagents`);
+    helperSet = { run_id: runID, subagents: doc.subagents || [], reason: doc.reason || "" };
+  } catch (err) {
+    helperSet = {
+      run_id: runID, subagents: [],
+      reason: `the helper-agent read is unreadable: ${err.message}`,
+    };
+  }
+  if (runID === selectedRun) renderHelpers(detailRun);
+}
+
 // renderFacts draws the det pane's props grid (detail.html: the Status row
 // leads with the state icon, then Host, Model, Workflow, Stint, the halt's
 // Retries, and Last output) — read off the fields the detail document serves,
@@ -4313,8 +4604,16 @@ function renderFacts(d) {
   facts.replaceChildren();
   const st = el("dd", "detail-status");
   st.appendChild(stateIconNode(d));
-  st.appendChild(el("span", "board-state", stateForm(d, "triage")));
+  const statusWord = el("span", "board-state", stateForm(d, "triage"));
+  st.appendChild(statusWord);
   conf(st, 'data-conf="status-pill"');
+  // AC4: the Stalled badge names its own reason — the quiet, the bound, and
+  // the last output's time — beside the word it wears.
+  const stall = stalledBadgeLine(d);
+  if (stall) {
+    statusWord.title = stall;
+    st.appendChild(el("span", "stall-reason", stall));
+  }
   facts.appendChild(el("dt", "", "Status"));
   facts.appendChild(st);
   pair(facts, "Host", hostWord(d.host, "full"));
@@ -4351,14 +4650,136 @@ function milestoneKey(ev) {
 
 // detailMilestones folds a run's rows into the pane's window: the newest row
 // of each milestone, in journal order. A row of a kind the pane quotes
-// nothing for — the heartbeat above all — never lands.
+// nothing for — the heartbeat above all — never lands. The restart roads are
+// the window's second half (SPEC-045 ### CDT-836 AC3): every re-spawn,
+// takeover, and session-reload row lands beside the milestones, each in place,
+// because the pane's job on a stalled run is to show the roads it took.
 function detailMilestones(events) {
+  const roads = detailRoads(events);
   const newest = new Map();
   for (const ev of events) {
     const key = milestoneKey(ev);
-    if (DETAIL_MILESTONES.includes(key)) newest.set(key, ev);
+    if (DETAIL_MILESTONES.includes(key) && !roads.has(ev.seq)) newest.set(key, ev);
   }
-  return Array.from(newest.values()).sort((a, b) => a.seq - b.seq);
+  const rows = Array.from(newest.values());
+  const seen = new Set(rows.map((ev) => ev.seq));
+  for (const ev of events) {
+    if (roads.has(ev.seq) && !seen.has(ev.seq)) {
+      rows.push(ev);
+      seen.add(ev.seq);
+    }
+  }
+  return rows.sort((a, b) => a.seq - b.seq);
+}
+
+// The restart roads' words (SPEC-045 ### CDT-836 AC3): the pane names the road
+// the journal evidence names, and a road the table does not name keeps the
+// row's own kind word (the fail-closed rule).
+const ROAD_RESPAWN = "Runner restarted";
+const ROAD_ADOPT = "Runner restarted by chiefd upgrade";
+const ROAD_TAKEOVER = "Takeover";
+const ROAD_RELOAD = "Session reloaded";
+
+// ROAD_CAUSE_LEASE and ROAD_CAUSE_RESUME word the cause tokens the journal's
+// own payloads carry (SPEC-045 ### CDT-836 AC3, driver ruling 2026-12-15 3b).
+// A token the table does not name names no cause, and a road with no named
+// cause keeps its kind word (the fail-closed rule).
+const ROAD_CAUSE_LEASE = { takeover: "a new runner took the run over" };
+const ROAD_CAUSE_RESUME = { stalled: "the run resumed after its stall" };
+
+// roadMoment indexes the rows that share a road's instant: the lease a new
+// runner took, the stint that opened, and the resume that lifted a halt, all
+// keyed by the journal's own ts. A restart row names no cause of its own; the
+// rows stamped at the same instant do, and they are the journal's words
+// (driver ruling 2026-12-15 3b).
+function roadMoment(events) {
+  const byTs = new Map();
+  for (const ev of events) {
+    const p = ev.payload || {};
+    const slot = byTs.get(ev.ts) || {};
+    if (ev.kind === "lease_acquired") slot.lease = p.reason || "";
+    if (ev.kind === "run_resumed") slot.resume = p.reason || "";
+    if (ev.kind === "stint_started") {
+      slot.stint = p.label
+        || (p.outcome || {}).label
+        || (p.intent || {}).label || "";
+    }
+    byTs.set(ev.ts, slot);
+  }
+  return byTs;
+}
+
+// roadCause is a re-spawn's cause, from the journal's named words only: the
+// start intent's own reason, the lease the same instant names, the resume the
+// same instant opens, the stint label the same instant opens. The command line
+// the intent carries is never the cause — it names what the runner ran, not why
+// the run restarted (driver ruling 2026-12-15 3b) — so it reaches no road row
+// and no tooltip.
+function roadCause(moment, payload) {
+  const intent = (payload && payload.intent) || {};
+  if (intent.reason) return String(intent.reason);
+  const at = moment || {};
+  if (ROAD_CAUSE_LEASE[at.lease]) return ROAD_CAUSE_LEASE[at.lease];
+  if (ROAD_CAUSE_RESUME[at.resume]) return ROAD_CAUSE_RESUME[at.resume];
+  const kept = /^adopted attempt (\d+)$/.exec(at.stint || "");
+  if (kept) return `the run kept attempt ${kept[1]}`;
+  const took = /^attempt (\d+)$/.exec(at.stint || "");
+  if (took) return `the run took attempt ${took[1]}`;
+  return "";
+}
+
+// detailRoads names the run's restart roads, seq → {word, cause}: an
+// agent.start intent after the run's first names a re-spawn (the road the
+// upgrade takes, the operator's Retry, and the resume that spawns a fresh
+// runner, on the same attempt or a new one); an "adopted attempt N" stint
+// names the re-spawn a chiefd upgrade left behind (the label adopt.go
+// composes); a resumed halt names the takeover; and a new agent.session id on
+// the attempt it landed on names the session reload. Each cause is the row's
+// own payload, never a guess.
+function detailRoads(events) {
+  const roads = new Map();
+  const moment = roadMoment(events);
+  let startIntents = 0;
+  let lastSession = "";
+  let lastAttempt = null;
+  for (const ev of events) {
+    const p = ev.payload || {};
+    const outcome = p.outcome || {};
+    const intent = p.intent || {};
+    if (ev.kind === "side_effect" && p.effect === "agent.start" && p.intent) {
+      startIntents += 1;
+      if (startIntents > 1) {
+        roads.set(ev.seq, { word: ROAD_RESPAWN, cause: roadCause(moment.get(ev.ts), p) });
+      }
+    }
+    if (ev.kind === "stint_started") {
+      // A stint row carries its label at the payload's top level
+      // (journal.StintPayload) — the shape chiefd serves. The nested pair is
+      // read for the shapes the payloads also carry, so a label is never
+      // missed for riding in the one place the fold expected it.
+      const label = p.label || outcome.label || intent.label || "";
+      const adopted = /^adopted attempt (\d+)$/.exec(label);
+      if (adopted) {
+        roads.set(ev.seq, { word: ROAD_ADOPT, cause: `the run kept attempt ${adopted[1]}` });
+      }
+    }
+    if (ev.kind === "run_resumed") {
+      roads.set(ev.seq, { word: ROAD_TAKEOVER, cause: "the run resumed from its halt" });
+    }
+    if (ev.kind === "side_effect" && p.effect === "agent.session") {
+      const rec = p.outcome || p.intent || {};
+      const id = rec.session_id || "";
+      const attempt = rec.attempt === undefined ? null : rec.attempt;
+      if (id && lastSession && id !== lastSession && attempt === lastAttempt) {
+        roads.set(ev.seq, { word: ROAD_RELOAD, cause: `session ${id}` });
+      }
+      if (id) {
+        lastSession = id;
+        lastAttempt = attempt;
+      }
+    }
+  }
+  return roads;
 }
 
 // renderEvents draws the journal timeline per the RunDetail artboard: a
@@ -4370,6 +4791,7 @@ function renderEvents(events) {
   const list = $("detail-events");
   list.replaceChildren();
   const shown = detailMilestones(events);
+  const roads = detailRoads(events);
   if (!shown.length) item(list, "— the journal holds no rows —");
   for (const ev of shown) {
     const li = el("li");
@@ -4378,13 +4800,26 @@ function renderEvents(events) {
     // over the row's words — no dot, no colour.
     li.appendChild(el("span", "ts", journalClock(ev.ts)));
     const body = el("span", "journal-body");
-    body.appendChild(el("strong", "kind", journalEventWord(ev)));
-    const note = journalNote(ev, heartbeatNo(events, ev));
+    // A restart road wears the road's word and the cause its own payload
+    // names; every other row keeps the kind word and its note (CDT-836 AC3).
+    const road = roads.get(ev.seq) || null;
+    const kind = el("strong", "kind", journalEventWord(ev));
+    let note = journalNote(ev, heartbeatNo(events, ev));
+    if (road) {
+      kind.textContent = road.word;
+      kind.dataset.road = "restart";
+      note = road.cause;
+      li.title = `${road.word}${road.cause ? `, ${road.cause}` : ""}`;
+    }
+    body.appendChild(kind);
     if (note) {
       const span = el("span", "note", ` · ${note}`);
-      // The row prints one line, so the clipped payload stays readable.
-      const raw = JSON.stringify(ev.payload);
-      if (raw && raw !== "null") span.title = raw;
+      // One line per row (driver ruling 2026-12-15 3c): the rail clips, and
+      // the whole reading rides the tooltip — the road's words for a marker,
+      // the payload's bytes for every other row.
+      span.title = road
+        ? `${road.word}${road.cause ? `, ${road.cause}` : ""}`
+        : (JSON.stringify(ev.payload) !== "null" ? JSON.stringify(ev.payload) : "");
       body.appendChild(span);
     }
     li.appendChild(body);
@@ -4395,12 +4830,24 @@ function renderEvents(events) {
 async function loadEvents(runID) {
   try {
     const doc = await getJSON(`/v1/runs/${encodeURIComponent(runID)}/events`);
-    renderEvents(doc.events || []);
+    detailEvents = doc.events || [];
+    renderEvents(detailEvents);
   } catch (err) {
+    detailEvents = [];
     renderEvents([]);
     item($("detail-events"), `the journal rows are unreadable: ${err.message}`);
   }
+  // The transcript's restart markers read these rows, so a tail that painted
+  // before the journal landed repaints with them (CDT-836 AC3). The repaint is
+  // wholesale, and a pane that already carries streamed lines keeps them
+  // (SPEC-047 AC10: the pane follows the transcript), so it runs only while the
+  // pane holds no streamed line; the next tail read carries the markers.
+  if (lastTail && selectedRun === runID && streamedLines === 0) renderOutput(lastTail);
 }
+
+// detailEvents is the detail pane's journal window: the rows the rail prints
+// and the transcript anchors its restart markers on (CDT-836 AC3).
+let detailEvents = [];
 
 // pollOutput reads the transcript tail the API bounds (lines and bytes);
 // an absent transcript answers with its reason, never an error.
@@ -4422,7 +4869,10 @@ async function pollOutput(runID) {
 
 // renderOutput draws the tail in the mode the Raw toggle names. Readable
 // mode decodes each transcript record per host (CDT-674 AC4); raw mode
-// shows the bytes the host wrote, one record per line.
+// shows the bytes the host wrote, one record per line. The restart markers
+// ride the readable pane (SPEC-045 ### CDT-836 AC3, driver ruling 2026-12-15
+// 3a): the transcript is where the operator reads the session, so the restart
+// is a row there, not only in the rail.
 function renderOutput(tail) {
   const out = $("detail-output");
   const lines = tail.lines || [];
@@ -4432,15 +4882,79 @@ function renderOutput(tail) {
   } else if (!lines.length) {
     out.textContent = tail.reason || "— the tail is empty —";
   } else {
+    const marks = transcriptRoadMarks(detailEvents, lines, tail.host);
+    let n = 0;
     for (const line of lines) {
+      for (const ev of marks.get(n) || []) out.appendChild(roadMarkerRow(ev, detailRoads(detailEvents).get(ev.seq)));
       for (const part of decodeTranscript(line, tail.host)) {
         out.appendChild(el("div", "line " + part.cls, part.text));
       }
+      n += 1;
     }
+    for (const ev of marks.get(lines.length) || []) out.appendChild(roadMarkerRow(ev, detailRoads(detailEvents).get(ev.seq)));
   }
   $("output-meta").textContent = tail.source
     ? `${hostWord(tail.host, "mono")}: ${lines.length} lines${tail.truncated ? " (bounded)" : ""}`
     : tail.reason || "";
+}
+
+// roadMarkerRow is the transcript's restart marker: the time, the road's word,
+// and the cause the journal names. It wears the road's own words, never the
+// command line (CDT-836 AC3).
+function roadMarkerRow(ev, road) {
+  if (!road) return el("div", "line out-road", journalClock(ev.ts));
+  const row = el("div", "line out-road");
+  row.dataset.road = "restart";
+  row.appendChild(el("span", "out-road-ts", journalClock(ev.ts)));
+  row.appendChild(el("strong", "out-road-word", road.word));
+  if (road.cause) row.appendChild(el("span", "out-road-cause", ` · ${road.cause}`));
+  row.title = `${road.word}${road.cause ? `, ${road.cause}` : ""} · ${ev.ts}`;
+  return row;
+}
+
+// transcriptLineTime is one transcript record's own stamp, read off the field
+// the host names: Claude Code writes "timestamp", omp writes "ts", and the
+// grok record carries none (SPEC-045 ### CDT-836 AC2: the transcript's lines
+// carry no timestamps of their own). A record that names no time answers NaN.
+function transcriptLineTime(line, host) {
+  const text = (line || "").trim();
+  if (!text || text[0] !== "{") return NaN;
+  let rec;
+  try {
+    rec = JSON.parse(text);
+  } catch (err) {
+    return NaN;
+  }
+  const raw = host === "omp" ? (rec.ts || rec.timestamp)
+    : (rec.timestamp || rec.ts);
+  return raw ? Date.parse(raw) : NaN;
+}
+
+// transcriptRoadMarks anchors the run's restart roads in the printed tail:
+// line index → the rows to print above that line. A host whose records name a
+// time anchors a road at its own instant. The grok record names none, so the
+// road lands at the head of the pane — the bounded tail's first line is the
+// oldest line the pane prints, and a road no printed record time reaches sits
+// at or before it. The row carries the journal's time, so the pane names the
+// point it speaks for; a tail with no lines prints no markers.
+function transcriptRoadMarks(events, lines, host) {
+  const marks = new Map();
+  const roads = detailRoads(events);
+  if (!roads.size || !lines.length) return marks;
+  const times = lines.map((line) => transcriptLineTime(line, host));
+  const head = times.every((t) => Number.isNaN(t)) ? 0 : -1;
+  for (const ev of events) {
+    if (!roads.has(ev.seq)) continue;
+    const at = Date.parse(ev.ts);
+    let idx = head;
+    if (idx < 0 && !Number.isNaN(at)) {
+      idx = times.findIndex((t) => !Number.isNaN(t) && t >= at);
+      if (idx < 0) idx = lines.length;
+    }
+    if (!marks.has(idx)) marks.set(idx, []);
+    marks.get(idx).push(ev);
+  }
+  return marks;
 }
 
 // openOutputStream follows the run's transcript as one stream (SPEC-047 M9).
@@ -6293,6 +6807,9 @@ async function runCoalescedRefresh() {
   try {
     await refreshBoard();
     if (run && run === selectedRun) await loadEvents(run);
+    // The helper rows follow the journal too: a helper the host ends while the
+    // pane is open lands on the next frame (CDT-836 AC1).
+    if (run && run === selectedRun) await loadSubagents(run);
   } finally {
     refreshInFlight = false;
   }
