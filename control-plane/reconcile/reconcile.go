@@ -9,6 +9,7 @@ import (
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
@@ -233,6 +234,10 @@ func (p *pass) runOne(runID string) error {
 
 	machine := run.New(p.eng, runID)
 	machine.Now = func() time.Time { return p.now }
+	// A halt or a fail this pass writes closes the run's queue slot in the
+	// same transaction (SPEC-044 CDT-838 AC1): the reconcile halt wrote no
+	// release at all, so a run it stopped kept counting against its host's cap.
+	machine.Slots = queue.New(p.eng)
 	p.machine = machine
 	p.state = st
 	p.seen = seenRepairs(st)

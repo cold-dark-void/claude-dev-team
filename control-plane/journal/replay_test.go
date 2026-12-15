@@ -594,19 +594,46 @@ func TestReplayFoldsTheParkedClose(t *testing.T) {
 	}
 
 	// Every other halt keeps the closed fold: a run_halted from
-	// halted:stalled, and the release row from halted:stalled — the
-	// release-from-a-halt shape is the parked close's alone.
+	// halted:stalled.
 	stalled := Event{Seq: 3, TS: "2026-11-16T00:05:00Z", RunID: "A", Kind: KindRunHalted,
 		Payload: mustJSON(t, HaltPayload{Reason: "stalled", RetryBudget: 2, RetryRemaining: 2})}
 	if _, err := Replay([]Event{claim, start, stalled,
 		closed}); !errors.Is(err, ErrTransition) {
 		t.Errorf("run_halted from halted:stalled: err = %v, want %v", err, ErrTransition)
 	}
+
+	// SPEC-044 CDT-838 AC2: the release row is not the parked close's alone.
+	// It closes the node's slot ledger and moves no state of the run, so the
+	// takeover sweep can land it on a run whose state already moved — the
+	// halted run the watchdog stopped, and the run that finished.
 	stalledRelease := release
 	stalledRelease.Seq = 4
-	if _, err := Replay([]Event{claim, start, stalled,
-		stalledRelease}); !errors.Is(err, ErrTransition) {
-		t.Errorf("slot.release from halted:stalled: err = %v, want %v", err, ErrTransition)
+	stalledPair := released
+	stalledPair.Seq = 5
+	if _, err := Replay([]Event{claim, start, stalled, stalledRelease,
+		stalledPair}); err != nil {
+		t.Errorf("slot.release from halted:stalled: err = %v, want the pair to fold", err)
+	}
+	done := mustSeq(t, mustEvent(t, "A", KindRunCompleted, CompletePayload{}), 3)
+	termRelease := release
+	termRelease.Seq = 4
+	termPair := released
+	termPair.Seq = 5
+	if _, err := Replay([]Event{claim, start, done, termRelease,
+		termPair}); err != nil {
+		t.Errorf("slot.release from completed: err = %v, want the pair to fold", err)
+	}
+
+	// Before the run runs there is no slot to close: a release row on a new or
+	// claimed run stays refused, the shape CDT-763-C3 F1 refuses a poison row
+	// in.
+	claimOnly := mustSeq(t, mustEvent(t, "A", KindRunClaimed,
+		ClaimPayload{Owner: "w", Token: 1}), 1)
+	earlyRelease := release
+	earlyRelease.Seq = 2
+	if _, err := Replay([]Event{claimOnly,
+		earlyRelease}); !errors.Is(err, ErrTransition) {
+		t.Errorf("slot.release from claimed: err = %v, want %v", err, ErrTransition)
 	}
 }
 

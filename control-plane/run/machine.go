@@ -23,6 +23,27 @@ type Machine struct {
 	Now func() time.Time
 	// Getenv resolves the run-budget env layer. Defaults to os.Getenv.
 	Getenv func(string) string
+	// Slots is the run queue's slot ledger seam (SPEC-044 CDT-838 AC1). When
+	// it is set, the halt, complete, and fail verbs close the run's held slot
+	// inside their own transaction, ahead of the state row, so no lost
+	// best-effort release can leave a held slot on a run whose state moved on.
+	// nil means this machine drives no host-admitted run and writes no slot
+	// row. control-plane/queue.Queue satisfies it; the node agent wires it from
+	// the admission the run carries.
+	Slots SlotReleaser
+}
+
+// SlotReleaser is the seam of the queue's slot ledger inside the machine's own
+// write transaction (SPEC-044 CDT-838 AC1). It closes the slot of one run from
+// the ledger's own rows — the release contract is what the grant recorded, so
+// a caller carries nothing to rebuild it. It runs inside the machine's BEGIN
+// IMMEDIATE transaction, so the release and the state row commit together or
+// not at all.
+//
+// released reports whether a held row was closed; false with a nil error means
+// the ledger carries nothing to release for the run.
+type SlotReleaser interface {
+	ReleaseHeld(ctx context.Context, tx *journal.Tx, runID, cause string) (released bool, err error)
 }
 
 // New returns a machine for runID.
@@ -317,6 +338,11 @@ const (
 	ReasonWorkflowHalt = "workflow_halt"
 )
 
+// haltStateName is the reading a halt transition lands: halted:<reason>.
+func haltStateName(reason string) string {
+	return string(journal.StatusHalted) + ":" + reason
+}
+
 // errNotStalled cancels a watchdog halt inside the transaction. It is not a
 // failure: the run proved alive between the liveness read and the halt, so the
 // watchdog writes nothing and spends no retry budget.
@@ -395,6 +421,25 @@ func (m *Machine) stallGate() haltGate {
 // rolls the transaction back, so the run keeps its retry budget.
 type haltGate func(ctx context.Context, tx *journal.Tx, st *journal.State) error
 
+// releaseSlot closes the run's held slot inside the caller's state transaction
+// (SPEC-044 CDT-838 AC1). The queue's rows are side-effect rows, so the fold is
+// legal while the replayed state is running, and on the parked workflow halt
+// whose close releases the slot it held (SPEC-044 CDT-731 AC7). Any other state
+// carries no slot to close — a claimed run never reached the gate. cause names
+// the state the transition lands on, and the queue journals it on the release
+// row.
+func (m *Machine) releaseSlot(ctx context.Context, tx *journal.Tx,
+	st *journal.State, cause string) error {
+	if m.Slots == nil {
+		return nil
+	}
+	if st.Status != journal.StatusRunning && !st.IsParkedWorkflow() {
+		return nil
+	}
+	_, err := m.Slots.ReleaseHeld(ctx, tx, m.runID, cause)
+	return err
+}
+
 // Halt moves the run to halted:<reason> and journals the reason with its retry
 // budget (AC6). When that reason's budget is already spent it refuses and
 // writes nothing: the caller fails the run instead.
@@ -423,6 +468,15 @@ func (m *Machine) halt(ctx context.Context, owner string, token int64, reason, d
 			if remaining < 0 {
 				return transition{}, fmt.Errorf("%w: %s budget %d is spent (halt %d)",
 					journal.ErrBudgetExhausted, reason, budget, prior+1)
+			}
+			// The slot closes with the halt (SPEC-044 CDT-838 AC1). The parked
+			// workflow halt is the one exception: the card-halt leg keeps the
+			// host session alive and its slot held until the operator's close
+			// (SPEC-044 CDT-731 AC7, D8).
+			if reason != ReasonWorkflowHalt {
+				if err := m.releaseSlot(ctx, tx, st, haltStateName(reason)); err != nil {
+					return transition{}, err
+				}
 			}
 			ev, err := m.event(journal.KindRunHalted, journal.HaltPayload{
 				Reason: reason, Detail: detail, RetryBudget: budget, RetryRemaining: remaining,
@@ -532,6 +586,11 @@ func (m *Machine) Complete(ctx context.Context, owner string, token int64,
 			if st.Status == journal.StatusHalted {
 				return transition{}, ErrHaltOwnsTheClose
 			}
+			// The slot closes with the completion (SPEC-044 CDT-838 AC1), in
+			// the same fence as the state row.
+			if err := m.releaseSlot(ctx, tx, st, string(journal.StatusCompleted)); err != nil {
+				return transition{}, err
+			}
 			ev, err := m.event(journal.KindRunCompleted, journal.CompletePayload{Result: raw})
 			if err != nil {
 				return transition{}, err
@@ -556,7 +615,12 @@ func (m *Machine) Fail(ctx context.Context, owner string, token int64, reason st
 		return fmt.Errorf("%w: run_failed needs a reason", journal.ErrInvalid)
 	}
 	_, _, err := m.mutate(ctx, owner, token,
-		func(ctx context.Context, tx *journal.Tx, _ *journal.State) (transition, error) {
+		func(ctx context.Context, tx *journal.Tx, st *journal.State) (transition, error) {
+			// The slot closes with the failure (SPEC-044 CDT-838 AC1), ahead of
+			// the state row in the same fence.
+			if err := m.releaseSlot(ctx, tx, st, string(journal.StatusFailed)); err != nil {
+				return transition{}, err
+			}
 			ev, err := m.event(journal.KindRunFailed, journal.FailPayload{Reason: reason})
 			if err != nil {
 				return transition{}, err

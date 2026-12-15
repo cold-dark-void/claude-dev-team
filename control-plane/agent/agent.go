@@ -342,6 +342,19 @@ type admission struct {
 // admits reports whether this start carries the host the queue caps on.
 func (req StartRequest) admits() bool { return req.Host != "" }
 
+// releaser is the slot ledger seam the run machine folds its release through
+// (SPEC-044 CDT-838 AC1): the halt, complete, and fail verbs close the held
+// slot inside their own transaction. The real queue answers it; an admitter
+// that carries no in-transaction release seam leaves the machine's slot writes
+// off, and the takeover sweep (SPEC-044 CDT-838 AC2) is the backstop.
+func (ad *admission) releaser() run.SlotReleaser {
+	if ad == nil {
+		return nil
+	}
+	r, _ := ad.adm.(run.SlotReleaser)
+	return r
+}
+
 // queueRequest is the admission request for one start: one slot is one
 // runner and one run has exactly one runner on its node, so the runner
 // identity is the run id — stable across a takeover re-spawn, which is what
@@ -360,9 +373,12 @@ func (a *Agent) admitter(eng *journal.Engine) Admitter {
 }
 
 // freeSlot gives the run's slot back, best-effort: a release failure never
-// changes a halt, complete, or fail outcome (the C1 fail-open rule), and a
-// lost release is recovered by the takeover's replay-grant at the run's
-// next supervision (SPEC-044 CDT-721-C4).
+// changes a halt, complete, or fail outcome (the C1 fail-open rule). It is the
+// order CDT-721-C4 fixed — the release ahead of the state row it precedes — and
+// it is no longer the guarantee: the machine's own fold closes the slot inside
+// the state transaction (SPEC-044 CDT-838 AC1), and a release this call loses is
+// swept by the takeover scan (SPEC-044 CDT-838 AC2). The stalled run's
+// re-admission re-grants through the queue; it no longer re-derives a held grant.
 func (a *Agent) freeSlot(ctx context.Context, ad *admission) {
 	if ad == nil {
 		return
@@ -560,6 +576,9 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 	var ad *admission
 	if adm != nil {
 		ad = &admission{adm: adm, req: req.queueRequest(), token: token}
+		// The halt, complete, and fail verbs close the run's held slot in their own
+		// transaction (SPEC-044 CDT-838 AC1).
+		m.Slots = ad.releaser()
 		proceed, err := a.admit(ctx, m, ad)
 		if err != nil || !proceed {
 			return err
@@ -924,11 +943,11 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				a.stopQuiet(runID, proc, 0)
 				return fmt.Errorf("agent: watchdog: %w", err)
 			} else if halted {
-				// The slot is not released here: the halt row has landed, and
-				// the queue's rows are side-effect rows, legal from running
-				// only. The stalled run's takeover re-admission re-derives
-				// the held grant (the replay-grant) and releases at its own
-				// end (SPEC-044 CDT-721-C4).
+				// The stalled halt closed the slot inside its own transaction
+				// (SPEC-044 CDT-838 AC1, which amends this note's CDT-721-C4
+				// shape): the takeover's re-admission re-enters the queue gate
+				// and re-grants, and a re-admission that finds no capacity
+				// waits the way any run waits.
 				a.stopQuiet(runID, proc, DefaultGrace)
 				return fmt.Errorf("agent: watchdog halted the run")
 			}
@@ -2686,6 +2705,9 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 	// only a run id, so the release request is the ledger's own row — host
 	// and model as the grant recorded them.
 	ad := a.stopAdmission(ctx, eng, st)
+	// The close carries its own release: the halt, complete, and fail verbs
+	// fold the slot row into the state transaction (SPEC-044 CDT-838 AC1).
+	m.Slots = ad.releaser()
 	if st.Status == journal.StatusClaimed {
 		if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
 			"stopped by the operator before the run recorded a runner"); err != nil {

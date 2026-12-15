@@ -3035,6 +3035,170 @@ the agent writes frames, never builds them.
   halts; the driver rules on each one. The delivery commit carries no
   `.db` file, no render, and no `.claude/runs/` entry.
 
+### CDT-838
+
+  Live incident 2026-12-15: `GET /v1/queue` shows CDT-715's slot
+  `held` while the run reads `halted:operator_halt`. The held slot
+  counted against `host_run_limit.grok: 3`, so only two live Grok runs
+  got a slot and CDT-828 and CDT-742-r2 waited; the driver raised the
+  limit to 5 as a workaround (S43). `POST /v1/runs/CDT-715/stop`
+  refuses — "stop is valid from running, claimed, and the parked
+  halt" — and no verb releases the slot: a halted run that is not
+  parked is outside every release path.
+
+  Scope-time audit: the slot fold derives `held` from the journal's
+  grant intent alone (the CDT-649 AC6 intent-counting rule), so the
+  caps count the slot until a release row says otherwise. Every
+  writer today journals the release as separate, best-effort queue
+  transactions ahead of the state row (the CDT-721-C4 order):
+  `freeSlot` before `m.Halt` / `m.Complete` / `m.Fail` in
+  `control-plane/agent/agent.go`, fail-open by the C1 rule — a lost
+  release never changes the halt, and the recorded recovery is the
+  takeover's replay-grant at the run's next supervision, which never
+  comes for a supervision that has ended. The stop verb rebuilds its
+  release contract from the ledger (`stopAdmission`), which skips a
+  held row whose fold names no host; the reconcile halt
+  (`control-plane/reconcile/reconcile.go`) writes no release at all;
+  and the watchdog's stalled halt deliberately holds the slot for its
+  re-admission to re-derive (the CDT-721-C4 note in `agent.go`). Any
+  of these windows — a lost release, an unbuilt contract, a crash
+  between the release rows and the state row — leaves a held slot on
+  a run that will never supervise again. The takeover scan selects
+  only `running`/`claimed` runs with an expired lease and
+  `halted:stalled` runs, and never touches a held slot on a halted or
+  terminal run. The live `run.db` and the live `dev-team-chiefd` unit
+  are read-only for this ticket's evidence; the live CDT-715
+  verification is post-deploy (AC5), by the driver.
+
+- **AC1.** Every halt and every terminal state releases the run's
+  slot in the same transaction that writes the state. The halt,
+  complete, and fail verbs of `run.Machine` fold the slot's release
+  rows into the state transaction itself — the release intent and
+  outcome before the state row, the order CDT-721-C4 already fixes,
+  now inside one fence — so no crash, lost write, or failed
+  best-effort call can leave a held slot on a run whose state moved
+  on. The fold's legality is unchanged: the release rows fold while
+  the replayed state is still running, so no new state-to-effect edge
+  is created and no event kind is added. The release contract is the
+  ledger's own row (the `stopAdmission` shape: host and model as the
+  grant recorded them), rebuilt where the writer needs it — never
+  skipped because a fold field is missing; a held row whose grant
+  intent predates a field releases on what the row carries. The
+  parked workflow halt is the one exception (SPEC-044 CDT-731 AC7's
+  D8, unchanged): the card-halt leg parks the run with its session
+  alive and its slot held until the operator close, so the park's
+  halt writes no release, and the close releases as it does today.
+  The stalled halt releases its slot with the halt now; this amends
+  CDT-721-C4's replay-grant note — the takeover's re-admission of a
+  stalled run re-grants through the queue instead of re-deriving a
+  held grant, and a re-admission that finds no capacity waits the way
+  any run waits. Proofs: per-reason and per-terminal pins in
+  `control-plane/agent` and `control-plane/queue` that fail on the
+  pre-fix tree at the lost-release seam (a release write that dies
+  before the state row leaves the state moved and the slot held on
+  the pre-fix tree, released on the fixed one).  
+  Verify: bash control-plane/test.sh
+- **AC2.** The takeover scan releases a `held` slot whose run is
+  halted (not parked) or terminal, and journals the release with the
+  reason. The scan — startup and each pass on its halt-watch cadence
+  — sweeps the ledger: a hold whose run's replayed state is a named
+  halt other than the parked `halted:workflow_halt`, or `completed`
+  or `failed`, gets its release row, written through the queue's
+  release path with the run's state named in the row (the release
+  intent's payload carries the cause; no new event kind). The sweep
+  never touches a parked run's slot, never touches a run the same
+  pass is re-supervising, and never writes on a run whose state it
+  cannot read — the release is the sweep's only act on the run. This
+  is the backstop that recovers a live leak like CDT-715's on the
+  first post-deploy scan without a manual verb; the write-path cure
+  of AC1 remains the primary. Proofs: a fixture journal with held
+  slots on a halted, a failed, a completed, and a parked run — the
+  scan releases the first three, names the cause on each row, and
+  leaves the parked hold standing (`control-plane/chief`).  
+  Verify: bash control-plane/test.sh
+- **AC3.** `GET /v1/queue` never shows `held` for a run that is not
+  running, claimed, or parked. The guarantee is the ledger's truth,
+  not a serve-time mask: the status surface and the caps fold the
+  same journal rows, so masking the surface would leave
+  `host_run_limit` counting a ghost — the cure is AC1's write-time
+  release and AC2's sweep, and the surface reads what they repaired.
+  A regression proof halts or completes a run under each release path
+  and asserts the queue surface (and the slot count the caps read)
+  shows no held row for it, parked excepted. Proofs: the queue
+  surface tests in `control-plane/chief`.  
+  Verify: bash control-plane/test.sh
+- **AC4.** A test halts a run with each halt reason and checks the
+  slot state. The machine's named halt set — `stalled`,
+  `lease_lost`, `reconcile_failed`, `budget_exhausted`,
+  `operator_halt`, `handshake_failed`, `premise_undelivered`,
+  `workflow_halt` — is driven halt by halt on a run that holds a
+  slot: each halt's transaction carries the release, and the slot
+  reads `released` when the halt's write lands — `workflow_halt`'s
+  park excepted, held until the close per AC1. Both terminal states
+  ride the same proof: `completed` and `failed` release in their own
+  transaction. The closed set is the assertion's source: a reason
+  added to the machine later fails this test until its release is
+  pinned too. Proofs: the per-reason table in
+  `control-plane/queue` (or beside the machine's own suite).  
+  Verify: bash control-plane/test.sh
+- **AC5.** [process] The live CDT-715 slot reads `released` after
+  the release ships. The driver verifies at the release gate
+  `GET /v1/queue` post-deploy — no `held` row for CDT-715 — and may
+  then retire the S43 workaround (`host_run_limit.grok` back to 3).
+  No agent touches the live `run.db` or restarts the live
+  `dev-team-chiefd` unit; the live journal is read-only evidence.
+- **AC6.** [process] Ship as a patch through `/release`:
+  `control-plane/VERSION` bumps (the CDT-692 gate fails closed on any
+  `control-plane/` change without one), and the plugin's version
+  triple (`CHANGELOG.md`, `.claude-plugin/plugin.json`, the root
+  `package.json`) rides the same patch — all three surfaces must
+  match (the CDT-827 rule). The release commit subject ends
+  `(CDT-838)`. The `rework` ship-choice card lands before the release
+  commit; the `merge` card lands only after the push succeeds. Gate
+  decision cards record an answer the driver sent as a correction
+  with actor `claude-opus-driver`, decided_by `operator`; a gate
+  autopilot that passes by itself stays decided_by `auto`; never
+  decided_by `user`; an operator ruling is never recorded with
+  decision `halt`. A plan-council claim contradicted only because it
+  describes post-fix code reads decision `approve` (the S22
+  pre-ruling, CDT-818) and stands VERIFIED at the ship gate; a claim
+  contradicted about current code still halts. A foreign flaky test
+  at the ship gate is named in the notes and halts; the driver rules
+  on each one. The delivery commit carries no `.db` file, no render,
+  and no `.claude/runs/` entry.
+
+## Behavior changes — the release rides the state row (CDT-838)
+
+Named for the operator, and for the fold:
+
+- Every halt, completion, and failure of a host-admitted run closes its queue
+  slot in the same journal transaction that writes the state row: the release
+  intent and its outcome land ahead of the state row. A halted run stops
+  counting against `host_run_limit` the moment it halts, and `GET /v1/queue`
+  reads `released` with it. The release contract is the ledger's own row, so a
+  held row whose grant named no host closes on what the row carries — the shape
+  `stopAdmission` used to skip.
+- The stalled halt keeps no slot for its re-admission. This amends the
+  CDT-721-C4 replay-grant note: the takeover's re-spawn of a `halted:stalled`
+  run re-enters the queue gate and re-grants through it, and a re-admission that
+  finds no capacity waits the way any run waits.
+- The takeover scan sweeps the slot ledger on every pass — startup and each
+  halt-watch tick — and releases a `held` slot whose run reads a named halt
+  other than the parked `halted:workflow_halt`, `completed`, or `failed`. The
+  release intent names the run's state as its cause; no new event kind. The
+  sweep leaves a parked run's slot standing, leaves a run the same pass
+  re-supervises alone, and writes nothing on a run whose state it cannot read.
+  This is what recovers a slot an older chiefd leaked, with no manual verb after
+  the upgrade.
+- The replay's terminal rule gains one named exception: a `slot.release` row is
+  legal from every state at or past running (`journal.apply`,
+  `journal.applySideEffect`). The row closes the node's slot ledger and moves no
+  state of the run; a `completed` or `failed` run can still carry a held slot,
+  and the append-only rule gives the sweep no other way to give it back. Every
+  other event kind keeps AC7's refusal of a row after a terminal state, every
+  other side-effect keeps the running-only rule, and a release row on a `new` or
+  `claimed` run stays refused — the run never held a slot it has not started.
+
 ## Alternatives considered — CDT-829
 
 - **A separate systemd scope for the runner, chiefd unchanged.**
@@ -3540,10 +3704,33 @@ starts the unit and keeps the CDT-831 AC5 single read.
   failed once in four lane runs. The order inside the close belongs to CDT-826's
   owner and is untouched here.
 
+- Halted-run slot release (CDT-838 AC1–AC4): the per-reason table
+  `control-plane/queue/slot_release_test.go` drives every reason in
+  `journal.HaltReasons` plus `completed` and `failed` against the slot state, and
+  pins each release pair ahead of the row that moved the state with that state
+  named as the release's cause; the parked `workflow_halt` is pinned held until
+  its close, a grant that named no host is pinned released, and the caps fold
+  admits a waiter the moment the first run halts (no serve-time mask).
+  `TestMachineHaltReasonsAreThePinnedSet` reads the machine's own `Reason*`
+  constants out of `control-plane/run/machine.go`, so a new halt reason fails
+  until its release is pinned too.
+  `control-plane/agent/slot_release_test.go` proves the stop whose best-effort
+  release verb dies still closes the slot, and that the stalled halt releases
+  with the halt while its re-admission re-grants through the queue.
+  `control-plane/chief/slotsweep_test.go` seeds the incident's leak — held slots
+  on a halted, a failed, a completed, and a parked run — and proves the scan
+  releases the first three with the cause on each row, leaves the park and the
+  run the same pass re-supervises alone, writes nothing on a journal it cannot
+  replay, and serves `GET /v1/queue` with no `held` row for the dead run. With
+  `run.Machine.releaseSlot` stubbed to the pre-fix no-op, every AC1 and AC4 pin
+  fails at that seam (`slot = "held"`).
+
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-15 | CDT-838 implemented (light): the halt now carries its own release. `run.Machine` gained the `Slots` seam (`run.SlotReleaser`): the halt, complete, and fail verbs fold the queue's release intent + outcome ahead of the state row inside their own `BEGIN IMMEDIATE` fence, the parked `workflow_halt` writes none (CDT-731 AC7's D8), and the stalled halt releases with the halt — the CDT-721-C4 replay-grant note is amended: the stalled run's takeover re-admission re-enters the gate and re-grants through the queue. `queue.Queue.ReleaseHeld` closes the slot from the ledger's own held row (a grant that named no host still releases; the intent's `cause` names the state) and `queue.Queue.ReleaseSwept` is the sweep's lease-free path. The agent wires the seam from the admission it carries (`admission.releaser`, `superviseRun`, `adoptRun`, `Stop`) and reconcile wires it from the journal's queue, so the reconcile halt releases too. `chief.sweepSlots` runs on every takeover pass (startup and each halt-watch tick): it releases a held slot whose run reads a named halt other than the parked `halted:workflow_halt`, `completed`, or `failed`, names the state on the row, and skips the pass's own selection set, a parked run, and a run whose journal will not replay (AC2). `journal.apply` exempts `slot.release` from the terminal refusal and `applySideEffect` accepts it from every state at or past running — the row closes the node's slot ledger and moves no run state; `new` and `claimed` keep the refusal. Proofs: the per-reason table `queue/slot_release_test.go` (every `journal.HaltReasons` reason plus `completed`/`failed`, the release pair ahead of the state row, the cause, the hostless grant, the caps fold), the source-pinned closed set (`TestMachineHaltReasonsAreThePinnedSet`), the agent's lost-release seam and stalled re-grant (`agent/slot_release_test.go`), and the sweep plus the queue surface (`chief/slotsweep_test.go`). With the machine's fold disabled the AC1/AC4 pins fail at the lost-release seam with `slot = "held"`. |
+| 2026-12-15 | CDT-838 scoped (light): the live `GET /v1/queue` shows CDT-715's slot `held` on a run that reads `halted:operator_halt` — the leak counted against `host_run_limit.grok: 3` and starved CDT-828 and CDT-742-r2 until the driver raised the limit to 5 (S43) — and no verb releases it: `POST /v1/runs/CDT-715/stop` refuses a halt that is not parked. Scope-time audit: every release today is a separate, best-effort queue transaction ahead of the state row (the CDT-721-C4 order, fail-open per C1), recovered only by the takeover's replay-grant at a next supervision that a halted or completed run never has; `stopAdmission` skips a held row whose fold names no host, the reconcile halt writes no release, and the stalled halt holds its slot for the re-admission to re-derive — any of the windows leaks the slot permanently. New `### CDT-838` AC1–AC4: the halt, complete, and fail verbs carry the slot's release inside the state transaction (the fold's legality unchanged — the release rows fold while the state is still running; no event kind), the parked `halted:workflow_halt` keeps its D8 slot-until-the-close exception, and the stalled halt's release amends CDT-721-C4's replay-grant note (the takeover re-admission re-grants through the queue instead of re-deriving a held grant); the takeover scan sweeps held slots off halted (not parked) and terminal runs each pass and journals the cause (AC2); `GET /v1/queue` never shows `held` for a run that is not running, claimed, or parked — ledger truth, never a serve-time mask, because the caps fold the same rows (AC3); a per-reason pin drives the machine's whole named halt set plus both terminal states against the slot state, workflow_halt's park excepted (AC4). AC5 is the `[process]` post-deploy AC (the driver verifies the live CDT-715 slot reads `released`; live `run.db` and the live unit are read-only evidence) and AC6 the `[process]` release AC (patch; `control-plane/VERSION` bumps, the plugin triple rides; subject ends `(CDT-838)`; rework card before the release commit, merge card after the push, per the operator's binding answers). |
 | 2026-12-15 | CDT-830 fixed: the stall reading carries the stamp's arrival window, and the completion close folds the stop-owns-the-close doctrine inside the fence. **AC1** — the trigger is pinned, not hypothesized. On the pristine pre-fix tree (`git archive` of the pin commit) all four new proofs fail: `TestStallReadingIsBoundedByTheStampWindow` (`run`) and `TestStallReadingNeverManufacturesAStallFromTheStampWindow` (`agent`) — a beat journaled at 09:30:00.9 carries the stamp `09:30:00` (`tsLayout` has no fractional field), and a watchdog reading 600 ms later answers `watchdog on a run beaten inside the limit: halted=true` — `TestSteerReadingInsideTheStampWindowIsNotLost` (the steer-lost reading calls a run beaten 0.6 s ago lost), and `TestRunnerExitCloseFoldsOnAHaltThatLandsAfterTheGuardRead`, which fails with the CI 49298098525 attempt-2 signature verbatim: `runnerExit: journal: replay seq 0 (run_completed): journal: invalid transition: run_completed from halted:operator_halt`. 20 pre-fix runs of the two CI-named tests under a concurrent suite passed — the shipped flake needs the reading to cross a wall second inside the margin, which the pins force. The scope-time diagnosis stands, uncorrected. Cure: `journal.StampResolution` (the window `tsLayout` fixes, one second) is the bound, and `journal.LivenessPastLimit` / `journal.State.StallReading` are the one vocabulary every stall reader now shares — `run.stallReading` and the halt gate's lease re-check, `Lease.Expired` and `acquireLease`'s compare-and-set cutoff, `RecoveryPlan`, the chief board (`quietReading`) and check (`Checks`) readers, and the agent's steer-lost reading — so a liveness row that landed inside the limit's window by true elapsed time never reads stalled. Detection latency grows by at most that window. No timeout, deadline, stall limit, grace, or wait bound was raised. **AC2** — `Machine.Complete`'s transaction names a halt in the state it replays with the new `run.ErrHaltOwnsTheClose` and writes nothing; `agent.runnerExit` folds that fold in `haltOwnedClose` (nil exit, run files gone; a parked workflow halt keeps its files and returns the slot, CDT-731 AC7's shape). CDT-675's fail fence stands — `Fail` from a halt state still lands — and every refusal that names no halt still surfaces: `TestCompleteStepsAsideOnAHaltInsideTheFence` pins the fold, the no-write, `journal.ErrTerminalState` on the terminal run, and `journal.ErrStaleToken` on a lost lease. **AC3 sweep** — (1) the two park-clear "within one heartbeat interval" wall-clock checks (5 × `pollInterval`, in `TestSuperviseParkedRunClearsWhenTheOverrideLandsInAChildLedger` and `TestSuperviseParkedRunClearKeepsTheSessionAndSpendsNoBudget`) measured the scheduler, not the mechanism; the new `clearKeepsTheLeaseInsideTheWindow` cures them by row identity — it replays the rows up to the clear's own `run_resumed` row and reads them with the one stall reading, so the proof states AC8's property (the parked loop's lease never ages into the takeover's window) and a descheduled poll tick cannot outrun it. (2) The five heartbeat-cadence tests — the two CI-named plus `TestSuperviseParkedRunKeepsItsRows`, `TestSuperviseABannerCompletesOnlyItsOwnRunInReverseStartOrder`, `TestSuperviseSilentSessionHaltsPremiseUndelivered` — are cured by the AC1 mechanism (the manufactured stall was the only thing that could outrun their beats); no wait in them moved. (3) The sweep's new finding: one vocabulary moves the takeover door, so every seam that encodes "this lease is now legally expired" carries the same window — `agent_test.go` `takeoverWait` 1300 → 2300 ms, `killtest/phases.go` `StallSleep` 1300 → 2300 ms and `TakeoverWait` 1500 → 2500 ms, `chief/steer_test.go` 1200 → 2200 ms, `chief/snapshot_test.go` 109 s → 109 s + the window (fixture limit 108 s), `run_test.go` `TestLeaseFencing`'s advance + the window. Each moved by exactly `StampResolution`, the bound the mechanism gained under AC1's allowance, never by a tuned margin. (4) Inventoried and unchanged: the `parkWindow` (10 × 100 ms poll tick) never-parks windows (the CDT-808 AC1 / CDT-814 AC4 shape), the 25 ms `waitsFor`/`waitFor` poll deadlines, `killtest/restart_test.go`'s `waitLeaseExpired` (it polls `Lease.Expired` itself, so it rides the reading), and the reconcile clock advances (minutes). **AC4** — 50-run proof, host runner (go 1.27.2, `-race -count=1`): 50 invocations of the CI-named + swept `agent` set (9 tests) and 50 of the `run` set (3 tests) — 100 invocations, 100 PASS / 0 FAIL — with a second suite (`go test ./... -count=1 -race`) running concurrently as the CDT-810 load shape; the four fixed-name `*Live` container tests are skipped in the load instance so the two suites never collide on `devteam-run-live-*`. Two full load cycles completed under the proof. `bash control-plane/test.sh` (the CI shape) is green: 14 packages `ok`, the four live container tests included. **Foreign `-race` failures named, not fixed (AC5's rule)** — `bash control-plane/test.sh -race` is not green on this box: a shim-socket data-race family fails (`agent`: `TestStopOfAShimRunGoesThroughTheSocket`, `TestShimSteerReachesTheRunnersStdin`, `TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd`; `chief`: `TestShimSocketsReadTheRunStore`, and `TestTakeoverRefusesAShimVersionItDoesNotSpeak` under load; `shim`: `TestServeOwnsTheRunnerAndAnswersStatus`, `TestWriteCarriesTheInflightRequestID`, `TestStopEndsTheRunnerAndRemovesTheSocket`, `TestExitEventReachesTheWatcher`, `TestSignalReachesTheRunner`) plus `TestContainerSessionNeverSeesTheDockerSocketLive`, which fails on the same marker. Every one of them fails identically on the pristine pre-fix tree under the same command on this box (same assertion line, same `race detected` marker), the CI control-plane job runs `go test ./...` without `-race`, and no file in this diff touches `control-plane/shim/`. For the driver to rule on. **AC5** — patch: `control-plane/VERSION` bumps at `/release` (the CDT-692 gate) and the plugin triple rides. |
 | 2026-12-14 | CDT-832 rework (Tech Lead round 1, AC3): the row move stopped being able to drop rows in silence. `cp_db_move_rows` ran `insert or ignore` and read `select changes()`, so a moved row whose `idempotency_key` collided with the pre-open copy (the unique partial index `idx_events_idem`, `control-plane/journal/schema.sql`) was skipped and the `moved`-arm clause still stated the bound as zero — an undercount the restore row certified. The move is now a plain `insert` under `sqlite3 -bail`, the landed count is checked against the source count past the bound, and any undercount refuses the rollback with the reason on the row. Proof: the driver lane seeds a journal carrying `agent:start:CDT-832#1`, has the discarded chiefd write a row on that key past the pre-open `max(seq)`, and asserts the refusal (exit 2, the new binary in place, no zero-bound claim, no copy left behind). The lane also carries the refusal reason on stdout: `cp_db_move_rows` runs inside a command substitution, so a global set there never reaches the row. |
 | 2026-12-14 | CDT-832 implemented (light): the adoption cause is named and fixed — the takeover gate keyed a live run's eligibility on its lease's clock (`Lease.Expired`) while `setup.sh` judges the ride 90 s after the restart and a live lease carries `stall_limit_s=108`, so the incident's adoption was structurally impossible inside its own window; `run.Lease.Takeable` (time-expired OR owner-process-gone) now gates `chief.takeoverSelect` and `acquireLease`, with the compare-and-set keeping its heartbeat cutoff. The rollback restore is row-safe: the pre-open copy is taken with `sqlite3 .backup`, the journal is copied again at the stop moment, and the restore uses the stop copy when the schemas match or moves the newer rows into the pre-open copy across a bump, refusing the rollback when a copy or a move cannot run (AC3/AC4 supersedes CDT-831 AC2's row-loss bound). The currency and rollback rows retry `GET $CP_VERSION_URL` to `$CP_VERSION_WAIT` (default `$CP_RIDE_WAIT`) after an upgrade restart and name the elapsed wait on the FAIL (AC5). Proofs: `TestTwoShimRunsRideTheUpgrade`, `TestLeaseTakeoverAdmitsAGoneOwnerInsideItsStallLimit`, the gone-owner row of `TestTakeoverSetSelectionPredicate`, and the driver's stop-copy / row-move / refusal / bounded-read cases on a real sqlite journal. |

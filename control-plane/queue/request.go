@@ -91,6 +91,10 @@ type waitOutcome struct {
 type releaseIntent struct {
 	Runner string `json:"runner"`
 	Model  string `json:"model"`
+	// Cause names the state that closed the slot — halted:<reason>,
+	// completed, failed (SPEC-044 CDT-838). It rides the intent so the ledger
+	// says why the slot closed; the fold reads no field from it.
+	Cause string `json:"cause,omitempty"`
 }
 
 // releaseOutcome is the slot.release outcome payload.

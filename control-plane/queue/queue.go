@@ -314,6 +314,113 @@ func (q *Queue) Release(ctx context.Context, owner string, token int64, req Requ
 	return err
 }
 
+// ReleaseHeld closes every held slot of one run inside a transaction the caller
+// already holds (SPEC-044 CDT-838 AC1). run.Machine calls it from the halt,
+// complete, and fail verbs, so the release rows and the state row commit
+// together: no lost best-effort release, no crash between the two writes, and
+// no failed call can leave a held slot on a run whose state moved on.
+//
+// The contract is the ledger's own row: the runner and the model ride the grant
+// the fold read back, and a held row whose grant named no host still releases —
+// a slot closes on what the ledger carries, never skipped because a field the
+// grant predates is missing.
+//
+// released is false when the ledger carries no held row for the run: nothing was
+// granted, the slot is already closed, or the runner only waits. cause names the
+// state the caller is writing (halted:<reason>, completed, failed) and rides the
+// release intent, so the ledger says why the slot closed. No new event kind.
+func (q *Queue) ReleaseHeld(ctx context.Context, tx *journal.Tx, runID,
+	cause string) (bool, error) {
+	l, err := nodeLedger(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	return releaseHolds(ctx, tx, l, runID, cause)
+}
+
+// ReleaseSwept releases the held slots of one run from the queue's own
+// transaction, the takeover sweep's path (SPEC-044 CDT-838 AC2). The run's lease
+// is not presented: the sweep acts on a run whose supervision has ended, and the
+// release row moves no state of the run, so there is nothing for a fencing token
+// to protect. The run's replayed state names the cause.
+//
+// The state test rides inside the transaction. The sweep reads the ledger and
+// the state outside, and a run can move between those reads and this write:
+// ifState re-reads the run over the rows the write lock already holds, and the
+// release is refused when the run no longer qualifies, so a run the operator
+// resumed in that window keeps its slot.
+func (q *Queue) ReleaseSwept(ctx context.Context, runID, cause string,
+	ifState func(*journal.State) bool) (bool, error) {
+	var released bool
+	err := q.eng.Transact(ctx, func(tx *journal.Tx) error {
+		if ifState != nil {
+			events, err := tx.Events(ctx, runID)
+			if err != nil {
+				return err
+			}
+			st, err := journal.Replay(events)
+			if err != nil {
+				return err
+			}
+			if !ifState(st) {
+				return nil
+			}
+		}
+		l, err := nodeLedger(ctx, tx)
+		if err != nil {
+			return err
+		}
+		ok, err := releaseHolds(ctx, tx, l, runID, cause)
+		released = ok
+		return err
+	})
+	return released, err
+}
+
+// releaseHolds appends one release pair per held runner of runID, in the
+// ledger's own order, over the ledger l the caller folded inside tx. The key is
+// ReleaseKey's own derivation, so a replay of the same write finds its row and
+// the slot closes exactly once.
+func releaseHolds(ctx context.Context, tx *journal.Tx, l map[string]*hold,
+	runID, cause string) (bool, error) {
+	released := false
+	for _, id := range sortedHolds(l) {
+		holder, runner, ok := strings.Cut(id, "\x00")
+		if !ok || holder != runID {
+			continue
+		}
+		h := l[id]
+		if h.state != SlotHeld {
+			continue
+		}
+		raw, err := jsonMarshal(releaseIntent{Runner: runner, Model: h.model, Cause: cause})
+		if err != nil {
+			return false, err
+		}
+		ev, err := journal.NewEvent(runID, journal.KindSideEffect,
+			journal.Effect{Effect: EffectRelease, Intent: raw})
+		if err != nil {
+			return false, err
+		}
+		ev.IdempotencyKey = ReleaseKey(runID, runner, h.releases)
+		seq, created, err := tx.AppendChecked(ctx, ev)
+		if err != nil {
+			return false, err
+		}
+		if !created {
+			// The row was already recorded: the slot is closed and its outcome
+			// pair is on the ledger. Write nothing past it.
+			return true, nil
+		}
+		if err := appendOutcome(ctx, tx, runID, seq, EffectRelease,
+			releaseOutcome{Runner: runner}); err != nil {
+			return false, err
+		}
+		released = true
+	}
+	return released, nil
+}
+
 // appendOutcome appends one outcome row inside the transaction that recorded
 // the intent it closes (AC6). The row is checked against the replay, so an
 // outcome for an intent that already carries one is refused before it lands.

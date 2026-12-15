@@ -136,7 +136,7 @@ func (s *State) apply(ev Event) error {
 		return fmt.Errorf("%w: event for run %q inside run %q",
 			ErrReplayInconsistent, ev.RunID, s.RunID)
 	}
-	if s.Terminal {
+	if s.Terminal && !closesTheSlotLedger(ev) {
 		return fmt.Errorf("%w: %s after %s", ErrTerminalState, ev.Kind, s.Name())
 	}
 
@@ -336,9 +336,10 @@ func (s *State) applyProgress(ev Event) error {
 
 // EffectSlotRelease is the queue's slot-release row (control-plane/queue's
 // EffectRelease). The fold names it because the close of a parked run
-// (SPEC-044 CDT-731 AC7) lands it from the parked halt: CDT-721-C4's order
-// puts every release ahead of the halt row it precedes, and the park holds
-// the slot until the close. The row moves no state.
+// (SPEC-044 CDT-731 AC7) lands it from the parked halt, and because the
+// takeover sweep lands it on a run whose state already moved (SPEC-044
+// CDT-838 AC2): the release closes the node's slot ledger, so the fold
+// accepts it from every state at or past running. The row moves no state.
 const EffectSlotRelease = "slot.release"
 
 // EffectTicketTitle is the run record's ticket title (CDT-763-C3): the
@@ -348,6 +349,21 @@ const EffectSlotRelease = "slot.release"
 // the title from them.
 const EffectTicketTitle = "ticket.title"
 
+// closesTheSlotLedger reports the one row a terminal run still accepts: the
+// queue's slot release. It closes the node's slot ledger and moves no state of
+// the run, and the append-only rule gives the takeover sweep no other way to
+// give a completed or failed run's slot back (SPEC-044 CDT-838 AC2).
+func closesTheSlotLedger(ev Event) bool {
+	if ev.Kind != KindSideEffect {
+		return false
+	}
+	var p Effect
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return false
+	}
+	return p.Effect == EffectSlotRelease
+}
+
 // applySideEffect folds one side-effect row in (AC3): the intent records the
 // effect before it is performed, the outcome closes it.
 func (s *State) applySideEffect(ev Event) error {
@@ -355,10 +371,18 @@ func (s *State) applySideEffect(ev Event) error {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return fmt.Errorf("%w: side_effect: %v", ErrReplayInconsistent, err)
 	}
-	// The row is legal from running, and from the parked workflow halt whose
-	// close releases the slot it held (SPEC-044 CDT-731 AC7): the release
-	// moves no state. Every other effect keeps today's refusal.
-	if s.Status != StatusRunning && !(s.IsParkedWorkflow() && p.Effect == EffectSlotRelease) {
+	// A slot.release row closes the node's slot ledger, not the run: it moves
+	// no state, so it is legal from every state at or past running — running,
+	// any named halt (the parked close, SPEC-044 CDT-731 AC7), and the halted
+	// or terminal run a takeover sweep releases a leaked slot on (SPEC-044
+	// CDT-838 AC2). Before the run runs, the row is refused: the run never held
+	// a slot it has not started, and CDT-763-C3 F1's poison row is unrecoverable
+	// in a run that has not claimed. Every other effect keeps running-only.
+	if p.Effect == EffectSlotRelease {
+		if s.Status == StatusNew || s.Status == StatusClaimed {
+			return fmt.Errorf("%w: side_effect from %s", ErrTransition, s.Name())
+		}
+	} else if s.Status != StatusRunning {
 		return fmt.Errorf("%w: side_effect from %s", ErrTransition, s.Name())
 	}
 

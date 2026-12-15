@@ -1,0 +1,306 @@
+package chief
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
+)
+
+// SPEC-044 CDT-838 AC2 and AC3: the takeover scan sweeps the slot ledger, and
+// the queue surface reads the ledger the sweep repaired. The fixtures below
+// seed the leak the live incident carried — a run whose state moved on a chiefd
+// that released nothing — and the scan is the recovery.
+
+// grantSlot takes one running run through the gate so its slot reads held. The
+// machine it returns carries no slot seam: these fixtures are the pre-fix shape,
+// where a halt, completion, or failure wrote no release.
+func grantSlot(t *testing.T, eng *journal.Engine, runID string) (*run.Machine, int64) {
+	t.Helper()
+	ctx := context.Background()
+	m, token := claim(t, eng, runID)
+	if err := m.Start(ctx, takeoverOwner, token, takeoverModel); err != nil {
+		t.Fatalf("start %s: %v", runID, err)
+	}
+	q := queue.New(eng)
+	granted, err := q.Grant(ctx, takeoverOwner, token, queue.Request{
+		RunID: runID, Runner: runID, Model: takeoverModel, Host: "testhost",
+	})
+	if err != nil || !granted {
+		t.Fatalf("grant %s: %v (granted %v)", runID, err, granted)
+	}
+	return m, token
+}
+
+// slotOf is one run's slot state on the ledger the surface serves.
+func slotOf(t *testing.T, eng *journal.Engine, runID string) string {
+	t.Helper()
+	slots, err := queue.New(eng).Slots(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range slots {
+		if s.RunID == runID {
+			return s.State
+		}
+	}
+	return ""
+}
+
+// releaseCauseOf is the cause the run's newest slot.release intent names — the
+// AC2 proof that the sweep journaled why it released.
+func releaseCauseOf(t *testing.T, eng *journal.Engine, runID string) string {
+	t.Helper()
+	events, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause, found := "", false
+	for _, ev := range events {
+		if ev.Kind != journal.KindSideEffect || !ev.IntentRow() {
+			continue
+		}
+		var ef journal.Effect
+		if err := json.Unmarshal(ev.Payload, &ef); err != nil || ef.Effect != journal.EffectSlotRelease {
+			continue
+		}
+		var payload struct {
+			Cause string `json:"cause"`
+		}
+		if err := json.Unmarshal(ef.Intent, &payload); err != nil {
+			t.Fatalf("release intent payload: %v", err)
+		}
+		cause, found = payload.Cause, true
+	}
+	if !found {
+		t.Fatalf("run %s carries no slot.release intent row", runID)
+	}
+	return cause
+}
+
+// AC2: the scan releases the held slot of a halted, a failed, and a completed
+// run, names each cause on the release row, and leaves the parked run's slot
+// standing.
+func TestTakeoverScanSweepsTheLeakedSlots(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	ctx := context.Background()
+
+	parked := "sweep-parked"
+	for _, tc := range []struct {
+		runID string
+		move  func(m *run.Machine, token int64) error
+		cause string
+	}{
+		{"sweep-halted", func(m *run.Machine, tok int64) error {
+			return m.Halt(ctx, takeoverOwner, tok, run.ReasonOperatorHalt, "the leak")
+		}, "halted:operator_halt"},
+		{"sweep-failed", func(m *run.Machine, tok int64) error {
+			return m.Fail(ctx, takeoverOwner, tok, "the leak")
+		}, "failed"},
+		{"sweep-completed", func(m *run.Machine, tok int64) error {
+			return m.Complete(ctx, takeoverOwner, tok, nil, nil)
+		}, "completed"},
+		{parked, func(m *run.Machine, tok int64) error {
+			return m.Halt(ctx, takeoverOwner, tok, run.ReasonWorkflowHalt, "the operator's card")
+		}, ""},
+	} {
+		m, token := grantSlot(t, eng, tc.runID)
+		if err := tc.move(m, token); err != nil {
+			t.Fatalf("move %s: %v", tc.runID, err)
+		}
+		if got := slotOf(t, eng, tc.runID); got != queue.SlotHeld {
+			t.Fatalf("%s slot after the move = %q, want the leaked held row", tc.runID, got)
+		}
+	}
+
+	var log bytes.Buffer
+	takeoverLog = &log
+	t.Cleanup(func() { takeoverLog = os.Stdout })
+	if _, err := c.TakeoverScan(ctx); err != nil {
+		t.Fatalf("TakeoverScan: %v", err)
+	}
+
+	for _, tc := range []struct{ runID, cause string }{
+		{"sweep-halted", "halted:operator_halt"},
+		{"sweep-failed", "failed"},
+		{"sweep-completed", "completed"},
+	} {
+		if got := slotOf(t, eng, tc.runID); got != queue.SlotReleased {
+			t.Errorf("%s slot = %q, want released by the sweep", tc.runID, got)
+		}
+		if got := releaseCauseOf(t, eng, tc.runID); got != tc.cause {
+			t.Errorf("%s release cause = %q, want the state %q", tc.runID, got, tc.cause)
+		}
+	}
+	if got := slotOf(t, eng, parked); got != queue.SlotHeld {
+		t.Errorf("the parked run's slot = %q, want held — the park holds it until the close", got)
+	}
+	for _, want := range []string{"sweep-halted", "sweep-failed", "sweep-completed"} {
+		if got := log.String(); !strings.Contains(got, want) {
+			t.Errorf("the sweep logged no line for %s: %q", want, got)
+		}
+	}
+}
+
+// AC2: the sweep never touches a run the same pass re-supervises. A
+// halted:stalled run is in the selection set, and its held slot is the grant
+// its re-admission rides.
+func TestSlotSweepLeavesTheResupervisedRun(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	ctx := context.Background()
+
+	const runID = "sweep-stalled"
+	m, token := grantSlot(t, eng, runID)
+	if err := m.Halt(ctx, takeoverOwner, token, run.ReasonStalled, "no heartbeat"); err != nil {
+		t.Fatalf("the stalled halt: %v", err)
+	}
+	cands, err := c.takeoverSet(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resupervised := map[string]bool{}
+	for _, cand := range cands {
+		resupervised[cand.RunID] = true
+	}
+	if !resupervised[runID] {
+		t.Fatal("the stalled run is not in the pass's selection set")
+	}
+	if got := c.sweepSlots(ctx, resupervised); len(got) != 0 {
+		t.Fatalf("the sweep released %d slots, want none — the pass owns this run", len(got))
+	}
+	if got := slotOf(t, eng, runID); got != queue.SlotHeld {
+		t.Fatalf("slot = %q, want held", got)
+	}
+
+	// Out of the pass's hands, the same slot is swept: the rule is the state,
+	// and the pass's own run is the only carve-out.
+	if got := c.sweepSlots(ctx, nil); len(got) != 1 {
+		t.Fatalf("the sweep released %d slots, want the stalled run's", len(got))
+	}
+	if got := slotOf(t, eng, runID); got != queue.SlotReleased {
+		t.Fatalf("slot = %q, want released", got)
+	}
+	if got := releaseCauseOf(t, eng, runID); got != "halted:stalled" {
+		t.Fatalf("release cause = %q, want halted:stalled", got)
+	}
+}
+
+// AC2: a run whose state the pass cannot read is left alone — the sweep writes
+// nothing on a journal it cannot replay.
+func TestSlotSweepSkipsAnUnreadableRun(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	ctx := context.Background()
+
+	const runID = "sweep-poison"
+	m, token := grantSlot(t, eng, runID)
+	if err := m.Halt(ctx, takeoverOwner, token, run.ReasonLeaseLost, "the leak"); err != nil {
+		t.Fatalf("the halt: %v", err)
+	}
+	// Poison the journal: a second run_started row is unreadable to the replay.
+	ev, err := journal.NewEvent(runID, journal.KindRunStarted, journal.StartPayload{StallLimitS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Append(ctx, ev); err != nil {
+		t.Fatalf("append the poison row: %v", err)
+	}
+	if _, err := eng.RunState(ctx, runID); err == nil {
+		t.Fatal("the fixture journal replays, want the poison row to break it")
+	}
+	if got := c.sweepSlots(ctx, nil); len(got) != 0 {
+		t.Fatalf("the sweep released %d slots on an unreadable run, want none", len(got))
+	}
+	if got := slotOf(t, eng, runID); got != queue.SlotHeld {
+		t.Fatalf("slot = %q, want the held row left standing", got)
+	}
+}
+
+// AC3: GET /v1/queue never shows held for a run that is not running, claimed,
+// or parked. The rows the surface serves are the rows the caps fold, so the
+// sweep's repair is what the surface reads — no serve-time mask.
+func TestQueueSurfaceShowsNoHeldForADeadRun(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	ctx := context.Background()
+
+	const runID = "sweep-surface"
+	m, token := grantSlot(t, eng, runID)
+	if err := m.Fail(ctx, takeoverOwner, token, "the leak"); err != nil {
+		t.Fatalf("the failure: %v", err)
+	}
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+
+	if body := slotsBody(t, srv); !strings.Contains(body, queue.SlotHeld) {
+		t.Fatalf("the surface before the sweep carries no held row: %s", body)
+	}
+	if _, err := c.TakeoverScan(ctx); err != nil {
+		t.Fatalf("TakeoverScan: %v", err)
+	}
+	body := slotsBody(t, srv)
+	if strings.Contains(body, queue.SlotHeld) {
+		t.Fatalf("the surface after the sweep still shows held: %s", body)
+	}
+	if !strings.Contains(body, runID) || !strings.Contains(body, queue.SlotReleased) {
+		t.Fatalf("the surface does not show the released row: %s", body)
+	}
+}
+
+// slotsBody is the GET /v1/queue body.
+func slotsBody(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	res, err := http.Get(srv.URL + "/v1/queue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/queue = %d: %s", res.StatusCode, raw)
+	}
+	return string(raw)
+}
+
+// AC2: the sweep's release is fenced on the state it re-reads inside its own
+// transaction. A run the operator resumed between the scan's read and that write
+// keeps its slot — the check-then-act window the scan's own read leaves open is
+// closed by the release path's re-read.
+func TestSlotSweepReleaseRefusesARunThatResumed(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	ctx := context.Background()
+
+	const runID = "sweep-resumed"
+	m, token := grantSlot(t, eng, runID)
+	if err := m.Halt(ctx, takeoverOwner, token, run.ReasonStalled, "no heartbeat"); err != nil {
+		t.Fatalf("the stalled halt: %v", err)
+	}
+	if err := m.Resume(ctx, takeoverOwner, token); err != nil {
+		t.Fatalf("the operator's resume: %v", err)
+	}
+	released, err := c.Queue.ReleaseSwept(ctx, runID, "halted:stalled", sweepReleasesState)
+	if err != nil {
+		t.Fatalf("ReleaseSwept on the resumed run: %v", err)
+	}
+	if released {
+		t.Fatal("the sweep released a running run's slot, want the refusal")
+	}
+	if got := slotOf(t, eng, runID); got != queue.SlotHeld {
+		t.Fatalf("slot = %q, want held — the resumed run keeps its seat", got)
+	}
+}

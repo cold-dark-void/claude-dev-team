@@ -99,6 +99,9 @@ func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequ
 	var ad *admission
 	if adm != nil {
 		ad = &admission{adm: adm, req: req.queueRequest(), token: token}
+		// The halt, complete, and fail verbs close the run's held slot in their own
+		// transaction (SPEC-044 CDT-838 AC1).
+		m.Slots = ad.releaser()
 		proceed, err := a.admit(ctx, m, ad)
 		if err != nil || !proceed {
 			return err

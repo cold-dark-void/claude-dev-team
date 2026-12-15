@@ -255,12 +255,24 @@ func (r TakeoverReport) LinesFor(runID string) []string {
 // Before the selection, the pass sweeps the orphan shims — the supervisors of
 // runs the journal already closed (SPEC-044 CDT-829 AC5). Like the takeover
 // itself, the sweep writes no journal row.
+//
+// After the selection, the pass sweeps the slot ledger (SPEC-044 CDT-838 AC2):
+// a held slot whose run has halted (unparked) or finished is released, and a
+// run the pass is about to re-supervise keeps its own.
 func (c *Chief) TakeoverScan(ctx context.Context) (TakeoverReport, error) {
 	c.sweepShims()
 	cands, err := c.takeoverSet(ctx)
 	if err != nil {
 		return TakeoverReport{}, fmt.Errorf("chief: takeover scan: %w", err)
 	}
+	// The slot sweep (SPEC-044 CDT-838 AC2) runs on the selection set: a run
+	// this pass re-supervises keeps its held slot, because its re-admission is
+	// the pass's own act.
+	resupervised := make(map[string]bool, len(cands))
+	for _, cand := range cands {
+		resupervised[cand.RunID] = true
+	}
+	c.logSlotSweep(c.sweepSlots(ctx, resupervised))
 	var rep TakeoverReport
 	for _, cand := range cands {
 		if err := ctx.Err(); err != nil {
