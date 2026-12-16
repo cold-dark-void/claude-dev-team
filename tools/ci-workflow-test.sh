@@ -12,10 +12,14 @@
 #   B5 — the all-tests job has fetch-depth: 0 (suites read pinned base commits).
 #   B6 — the fence-exec job runs `bash tools/fence-exec/run.sh` (CDT-272).
 #   B7 — the spec-lint job runs `bash tools/spec-lint.sh` (CDT-273).
-#   B8 — the macos job is a required gate: macos-latest, no
+#   B8 — the macos job is a required gate: the CDT-844 event-guarded runs-on
+#        expression (a macos-latest branch and a self-hosted label branch), no
 #        continue-on-error, and `bash tools/run-all-tests.sh --portable
 #        --platform macos` (CDT-502, SPEC-030 R32/R34).
 #   B9 — the hook-templates job runs check-hook-templates.sh (CDT-502).
+#   B10 — no job a pull_request run can reach selects a self-hosted runner:
+#        only the macos job may name the self-hosted labels, and only behind
+#        the pull_request guard ahead of them (CDT-844, SPEC-030 R34).
 #
 # Bash + grep/awk only. Hermetic: no writes outside mktemp.
 set -u
@@ -28,6 +32,20 @@ REPO_ROOT=$(cd "$HERE/.." && pwd)
 hermetic_init
 
 FAIL_COUNT=0
+
+# PR_GUARD — the pull-request arm of the CDT-844 guarded runs-on expression.
+# B10 requires it to precede the self-hosted label list in the same value.
+PR_GUARD="github.event_name == 'pull_request'"
+
+# job_block FILE ID — prints the job block of job ID: the lines between its
+# 2-space key and the next 2-space key (to end of file for the last job).
+job_block() {
+  awk -v id="  $2:" '
+    $0 == id { on=1; next }
+    on && /^  [A-Za-z0-9_-]+:$/ { exit }
+    on { print }
+  ' "$1"
+}
 
 # check_workflow FILE — prints FAIL lines for every violation found in FILE.
 check_workflow() {
@@ -175,17 +193,18 @@ check_workflow() {
     echo "FAIL: B7: spec-lint job does not run bash tools/spec-lint.sh"
   fi
 
-  # --- B8: required macOS gate (CDT-502, SPEC-030 R32/R34). ---
+  # --- B8: required macOS gate (CDT-502, SPEC-030 R32/R34). CDT-844 re-keys
+  #     the runner check onto the event-guarded runs-on expression: it must
+  #     carry the hosted branch (macos-latest) and the self-hosted label
+  #     branch. The pull_request guard ahead of the labels is rule B10. ---
   local mac_block
-  mac_block=$(awk '
-    /^  macos:$/ { on=1; next }
-    on && /^  [A-Za-z0-9_-]+:$/ { exit }
-    on { print }
-  ' "$file")
+  mac_block=$(job_block "$file" macos)
   if [ -z "$mac_block" ]; then
     echo "FAIL: B8: no macos job found"
-  elif ! printf '%s\n' "$mac_block" | grep -qE 'runs-on:[[:space:]]*macos-latest[[:space:]]*$'; then
-    echo "FAIL: B8: macos job does not run on macos-latest"
+  elif ! printf '%s\n' "$mac_block" | grep -qE '^[[:space:]]*runs-on:[[:space:]]*\$\{\{.*macos-latest'; then
+    echo "FAIL: B8: macos job runs-on is not an expression with a macos-latest branch"
+  elif ! printf '%s\n' "$mac_block" | grep -qE 'fromJSON\(.\[.self-hosted'; then
+    echo "FAIL: B8: macos job runs-on has no self-hosted label branch (R32: the lane runs on the Mac mini)"
   elif printf '%s\n' "$mac_block" | grep -qE '^[[:space:]]*continue-on-error:'; then
     echo "FAIL: B8: macos job is continue-on-error (required gate per CDT-502)"
   elif ! printf '%s\n' "$mac_block" | grep -qE 'run:[[:space:]]*bash tools/run-all-tests\.sh --portable --platform macos[[:space:]]*$'; then
@@ -208,6 +227,32 @@ check_workflow() {
   elif ! printf '%s\n' "$ht_block" | grep -qE 'run:[[:space:]]*bash skills/init-orchestration/check-hook-templates\.sh[[:space:]]*$'; then
     echo "FAIL: B9: hook-templates job does not run bash skills/init-orchestration/check-hook-templates.sh"
   fi
+
+  # --- B10: no job a pull_request run can reach selects a self-hosted runner
+  #     (CDT-844, SPEC-030 R34). Only the macos job may name the self-hosted
+  #     labels, and only behind the pull_request guard that precedes them in
+  #     the same runs-on value. ---
+  for ((i = 0; i < ${#job_ids[@]}; i++)); do
+    local b10_id="${job_ids[$i]}"
+    local ro
+    ro=$(job_block "$file" "$b10_id" | grep -E '^[[:space:]]*runs-on:' | head -1)
+    case "$ro" in
+      *self-hosted*) ;;
+      *) continue ;;
+    esac
+    if [ "$b10_id" != macos ]; then
+      echo "FAIL: B10: job '$b10_id' selects a self-hosted runner a pull_request run can reach"
+      continue
+    fi
+    local guarded
+    guarded=$(printf '%s\n' "$ro" | awk -v guard="$PR_GUARD" '
+      { g = index($0, guard); s = index($0, "self-hosted") }
+      END { exit !(g > 0 && s > 0 && g < s) }
+    ' && echo ok)
+    if [ -z "$guarded" ]; then
+      echo "FAIL: B10: macos job selects self-hosted with no $PR_GUARD ahead of the label list"
+    fi
+  done
 }
 
 run_check() { # run_check LABEL FILE — runs check_workflow, counts FAILs.
@@ -230,7 +275,7 @@ LIVE="$REPO_ROOT/.github/workflows/smoke.yml"
 
 # --- Live check: the real workflow must be clean. ---
 if run_check "live" "$LIVE"; then
-  echo "OK: live smoke.yml has no G1/G2/G3/B4/B5/B6/B7/B8/B9 violations"
+  echo "OK: live smoke.yml has no G1/G2/G3/B4/B5/B6/B7/B8/B9/B10 violations"
 else
   echo "FAIL: live smoke.yml has violations (see above)"
 fi
@@ -309,11 +354,12 @@ bite "macos-shallow" '/^  macos:$/,/^  hook-templates:$/!b
 /fetch-depth:/d' "B8"
 
 # Restore the informational skip: continue-on-error present must FAIL B8.
-bite "macos-continue-on-error" 's/^    runs-on: macos-latest$/&\
-    continue-on-error: true/' "B8"
+# Anchored on the guarded runs-on line (CDT-844): the line is unique in the file.
+bite "macos-continue-on-error" 's#^    runs-on: \$\{\{#&\
+    continue-on-error: true#' "B8"
 
 # Point the macOS lane at an ubuntu runner.
-bite "macos-runner" 's/^    runs-on: macos-latest$/    runs-on: ubuntu-latest/' "B8"
+bite "macos-runner" 's#^    runs-on: \$\{\{.*#    runs-on: ubuntu-latest#' "B8"
 
 # Run the suite without --portable --platform macos.
 bite "macos-full" 's#bash tools/run-all-tests\.sh --portable#bash tools/run-all-tests.sh#' "B8"
@@ -323,6 +369,20 @@ bite "no-hook-templates" '/^  hook-templates:$/,/^$/d' "B9"
 
 # Point the hook-templates job at another command.
 bite "hook-templates-wrong-command" 's#bash skills/init-orchestration/check-hook-templates\.sh#bash tools/smoke/run.sh#' "B9"
+
+# CDT-844 — the self-hosted labels with no event guard: a pull_request run would
+# queue for the Mac mini, and a fork PR could reach it.
+bite "macos-self-hosted-unconditional" 's#^    runs-on: \$\{\{.*#    runs-on: ["self-hosted", "macOS", "cdtci"]#' "B10"
+
+# CDT-844 — the guard deleted from the guarded runs-on expression. The `.` arms
+# match the quote characters, so the script needs no nested quoting; `\|` keeps
+# the alternation operator literal.
+bite "macos-pr-guard-gone" 's/github.event_name == .pull_request. \|\| //' "B10"
+
+# CDT-844 — a self-hosted label on a job that is not the macOS lane.
+# POSIX block-range shape (GNU/BSD sed), as in the macos-shallow bite.
+bite "smoke-self-hosted" '/^  smoke:$/,/^  skill-lint:$/!b
+s/runs-on: ubuntu-latest/runs-on: ["self-hosted", "Linux"]/' "B10"
 
 if [ "$FAIL_COUNT" -eq 0 ]; then
   echo "PASS: ci-workflow-test"

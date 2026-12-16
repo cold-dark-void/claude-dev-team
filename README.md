@@ -350,6 +350,27 @@ Contract: `specs/core/SPEC-013-adversarial-council-tribunal.md`.
 - Git (for worktree-aware memory path resolution)
 - `sqlite3` recommended for the SQLite memory backend — agents fall back to `.md` files without it
 
+## CI
+
+CI runs on GitHub Actions in `.github/workflows/smoke.yml`. Each job runs one of
+the plugin's own check suites, and `tools/ci-workflow-test.sh` gates the workflow
+file itself.
+
+The `macos` job is a required gate. It picks its runner from the event:
+
+- A `pull_request` run uses the hosted `macos-latest` runner. A pull request
+  never uses the self-hosted runner.
+- Every other run (a push to `master`, or a dispatch with the default) uses the
+  self-hosted Mac mini runner: labels `self-hosted`, `macOS`, `cdtci`.
+
+When the Mac mini is offline, force the hosted runner: dispatch the `smoke`
+workflow with `macos_runner: hosted`. The `macos` job then runs on
+`macos-latest`.
+
+Gate rule B10 fails the workflow when any job a pull request can run names a
+`self-hosted` label. Contract:
+`specs/core/SPEC-030-smoke-harness-gate.md` (R32, R34).
+
 ## Changelog
 
 See **[CHANGELOG.md](CHANGELOG.md)**. Maintained by the `/release` skill.

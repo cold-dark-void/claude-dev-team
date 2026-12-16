@@ -11,6 +11,14 @@ on:
         description: 'Runner type the kill lane selects (CDT-644; the native runner is the first built and the default once selected)'
         required: false
         default: native
+      macos_runner:
+        description: 'Runner for the macos job (CDT-844). self uses the Mac mini (labels self-hosted, macOS, cdtci); hosted forces macos-latest when the Mac mini is offline. A pull_request run always uses macos-latest.'
+        required: false
+        type: choice
+        default: self
+        options:
+          - self
+          - hosted
 
 permissions:
   contents: read
@@ -155,8 +163,13 @@ jobs:
           done
 
   # CDT-502 — required macOS gate (SPEC-030 R32); quarantine: tools/test-quarantine.txt
+  # CDT-844 — the runner is selected by event: a pull_request run and a dispatch
+  # that forces the hosted runner take macos-latest; every other run (push to
+  # master, default dispatch) takes the Mac mini self-hosted runner. The
+  # pull_request guard stays ahead of the label list — gate rule B10 enforces it,
+  # so a fork pull request can never reach the self-hosted machine.
   macos:
-    runs-on: macos-latest
+    runs-on: ${{ (github.event_name == 'pull_request' || inputs.macos_runner == 'hosted') && 'macos-latest' || fromJSON('["self-hosted", "macOS", "cdtci"]') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
