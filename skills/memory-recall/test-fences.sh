@@ -107,7 +107,7 @@ done
 make_repo() { # make_repo <dir> <with-db 1|0>
   local dir="$1" with_db="$2"
   mkdir -p "$dir/.claude/memory/pm" "$dir/.claude/memory/tech-lead"
-  ( cd "$dir" && git init -q . && git commit -q --allow-empty -m init ) || return 1
+  ( cd "$dir" && git init -b master -q . && git commit -q --allow-empty -m init ) || return 1
   printf 'plain needle.token line\nother needleXtoken line\n' > "$dir/.claude/memory/pm/memory.md"
   printf 'lessons about $(touch pwned)\n' > "$dir/.claude/memory/tech-lead/lessons.md"
   if [ "$with_db" = 1 ]; then

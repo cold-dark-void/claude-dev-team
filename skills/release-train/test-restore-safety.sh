@@ -30,7 +30,7 @@ setup_repo() {
   # setup_repo <dir>
   local d="$1"
   mkdir -p "$d"
-  git -C "$d" init -q
+  git -C "$d" init -b master -q
   git -C "$d" symbolic-ref HEAD refs/heads/master
   git -C "$d" config user.email "test@example.com"
   git -C "$d" config user.name "Test"
@@ -87,7 +87,7 @@ R4="$TMPROOT/c4"
 setup_repo "$R4"
 BASE4=$(git -C "$R4" rev-parse HEAD)
 ORIGIN4="$TMPROOT/c4-origin.git"
-git init -q --bare "$ORIGIN4"
+git init -b master -q --bare "$ORIGIN4"
 git -C "$R4" remote add origin "$ORIGIN4"
 printf 'second\n' >> "$R4/file.txt"
 git -C "$R4" commit -q -am "second commit"
@@ -103,7 +103,7 @@ R5="$TMPROOT/c5"
 setup_repo "$R5"
 BASE5=$(git -C "$R5" rev-parse HEAD)
 ORIGIN5="$TMPROOT/c5-origin.git"
-git init -q --bare "$ORIGIN5"
+git init -b master -q --bare "$ORIGIN5"
 git -C "$R5" remote add origin "$ORIGIN5"
 printf 'second\n' >> "$R5/file.txt"
 git -C "$R5" commit -q -am "second commit"
@@ -124,7 +124,7 @@ R7="$TMPROOT/c7"
 setup_repo "$R7"
 BASE7=$(git -C "$R7" rev-parse HEAD)
 ORIGIN7="$TMPROOT/c7-origin.git"
-git init -q --bare "$ORIGIN7"
+git init -b master -q --bare "$ORIGIN7"
 git -C "$R7" remote add origin "$ORIGIN7"
 git -C "$R7" push -q origin master
 printf 'second\n' >> "$R7/file.txt"

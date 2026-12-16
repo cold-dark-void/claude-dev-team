@@ -81,7 +81,7 @@ expect_rc() {
 make_repo() {
   local d
   d=$(mktemp -d "${TMPDIR:-/tmp}/ship-hist-XXXXXX")
-  git -C "$d" init -q
+  git -C "$d" init -b master -q
   git -C "$d" config user.email "test@example.com"
   git -C "$d" config user.name "Test"
   # avoid GPG / commit.gpgsign noise

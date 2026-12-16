@@ -748,7 +748,7 @@ echo "== close.sh root resolution (AC A, B) =="
 RR_BASE="$TMP/rootres"
 RR_M="$RR_BASE/M"
 mkdir -p "$RR_BASE"
-git init -q "$RR_M"
+git init -b master -q "$RR_M"
 (
   cd "$RR_M"
   : > seed.txt

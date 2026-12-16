@@ -60,7 +60,7 @@ expect_rc() { # expect_rc <want> <label>
 make_repo() {
   local d
   d=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-XXXXXX")
-  git -C "$d" init -q
+  git -C "$d" init -b master -q
   git -C "$d" config user.email "test@example.com"
   git -C "$d" config user.name "Test"
   git -C "$d" commit -q --allow-empty -m "init"
@@ -339,7 +339,7 @@ fi
 make_hook_repo() {
   local d
   d=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-hooks-XXXXXX")
-  git -C "$d" init -q
+  git -C "$d" init -b master -q
   git -C "$d" config user.email "test@example.com"
   git -C "$d" config user.name "Test"
   mkdir -p "$d/githooks"

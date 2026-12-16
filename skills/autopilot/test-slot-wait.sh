@@ -74,7 +74,7 @@ CLAUDE_HOOK_BEFORE=$(_digest "$REAL_HOME/.claude/hooks/.spawn-count")
 
 # ---- Fixture git repo (fake MROOT via git-common-dir) -----------------------
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/slot-wait.XXXXXX")
-git init -q "$TMP" || { echo "FAIL: git init" >&2; exit 1; }
+git init -b master -q "$TMP" || { echo "FAIL: git init" >&2; exit 1; }
 cd "$TMP" || { echo "FAIL: cd $TMP" >&2; exit 1; }
 
 AUTODIR="$TMP/.claude/autopilot"

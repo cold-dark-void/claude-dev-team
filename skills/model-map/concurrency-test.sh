@@ -22,7 +22,7 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/model-map-concurrency-test.XXXXXX")
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
-git init -q "$TMP" || { echo "FAIL: git init" >&2; exit 1; }
+git init -b master -q "$TMP" || { echo "FAIL: git init" >&2; exit 1; }
 cd "$TMP" || { echo "FAIL: cd $TMP" >&2; exit 1; }
 
 OUTF="$TMP/stdout.txt"

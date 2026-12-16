@@ -245,7 +245,7 @@ if want_ac; then
     mkdir -p "$REPO/docs/domain"
     mk_gloss "$REPO/CONTEXT.md" "Mroot-probe-session"
     mk_gloss "$REPO/docs/domain/CONTEXT.md" "Mdoc-probe-session"
-    git init -q "$REPO"
+    git init -b master -q "$REPO"
     ( cd "$REPO" && git add -A && git commit -qm fixture )
     git -C "$REPO" worktree add -q "$REPO/.wt" HEAD
     mk_gloss "$REPO/.wt/CONTEXT.md" "Wtroot-probe-session"
@@ -257,7 +257,7 @@ if want_ac; then
     DOC="$TMP/docsonly"
     mkdir -p "$DOC/docs/domain"
     mk_gloss "$DOC/docs/domain/CONTEXT.md" "Droot-probe-session"
-    git init -q "$DOC"
+    git init -b master -q "$DOC"
     ( cd "$DOC" && git add -A && git commit -qm fixture )
     OUT=$(cd "$DOC" && env -u TICKET_CLASS_GLOSSARY bash "$CLASS" --text "droot-probe-session" 2>/dev/null)
     if [ "$OUT" = "none" ]; then ok docs-domain-fallback

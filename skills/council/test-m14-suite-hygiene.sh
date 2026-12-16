@@ -230,7 +230,7 @@ cp "$FIX/test-nonhermetic.sh" "$FIXREPO/skills/fx/test-nonhermetic.sh"
 chmod +x "$FIXREPO/skills/fx/test-nonhermetic.sh"
 cp "$FIX/test-livecouncil.sh" "$FIXREPO/skills/fx/test-livecouncil.sh"
 chmod +x "$FIXREPO/skills/fx/test-livecouncil.sh"
-git -C "$FIXREPO" init -q
+git -C "$FIXREPO" init -b master -q
 git -C "$FIXREPO" add -A
 git -C "$FIXREPO" commit -q -m fixture
 
@@ -301,7 +301,7 @@ fi
 # than silently passing AC M/N on content that will not ship.
 SRCREPO="$HERMETIC_ROOT/srcrepo-untracked"
 mkdir -p "$SRCREPO/skills/fx"
-git -C "$SRCREPO" init -q
+git -C "$SRCREPO" init -b master -q
 cat > "$SRCREPO/spec-untracked.md" <<'SPEC_EOF'
 # Fixture spec (m14-suite-hygiene untracked-verify-file bite test)
 

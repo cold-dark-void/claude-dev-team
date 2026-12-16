@@ -40,7 +40,7 @@ jq -c '. + [{tool_use_id: "tu-2",
              reproducible_command: "head -5 agents/council-judge.md"}]' \
   "$FIX/evidence.json" > "$EVID"
 trap 'rm -rf "$TMP"; hermetic_cleanup' EXIT
-REPO="$TMP/repo"; mkdir -p "$REPO"; git init -q "$REPO"
+REPO="$TMP/repo"; mkdir -p "$REPO"; git init -b master -q "$REPO"
 
 OUT=""; RC=0
 plan() {  # plan <preflight args...>

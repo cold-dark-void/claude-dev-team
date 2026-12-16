@@ -75,7 +75,7 @@ trap 'rm -rf "$TMP"; hermetic_cleanup' EXIT
 
 REPO="$TMP/repo"
 mkdir -p "$REPO"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 
 # slugify <label> — receipt slug from a prose label ([a-z0-9-] only).
 slugify() {

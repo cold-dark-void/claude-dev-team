@@ -22,7 +22,7 @@ fail=0
 WORK="$HERMETIC_ROOT/work"
 REPO="$WORK/repo"
 mkdir -p "$REPO/.claude/memory"
-( cd "$REPO" && git init -q . && git commit -q --allow-empty -m init ) || { echo "FATAL: fixture repo"; exit 1; }
+( cd "$REPO" && git init -b master -q . && git commit -q --allow-empty -m init ) || { echo "FATAL: fixture repo"; exit 1; }
 DB="$REPO/.claude/memory/memory.db"
 sqlite3 "$DB" < "$ROOT/skills/memory-store/schema.sql" >/dev/null || { echo "FATAL: schema"; exit 1; }
 sqlite3 "$DB" "

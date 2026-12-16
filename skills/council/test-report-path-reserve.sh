@@ -55,7 +55,7 @@ ok_eq() {  # ok_eq <label> <got> <want>
 new_repo() {  # new_repo <name> -> prints absolute path, git-inits it
   local r="$TMP/$1"
   mkdir -p "$r"
-  git init -q "$r"
+  git init -b master -q "$r"
   printf '%s' "$r"
 }
 
@@ -72,7 +72,7 @@ new_repo() {  # new_repo <name> -> prints absolute path, git-inits it
 today_now() {
   local d="$TMP/date-probe-$$-$RANDOM" p base
   mkdir -p "$d"
-  git init -q "$d"
+  git init -b master -q "$d"
   p="$(cd "$d" && bash "$ENGINE" report-path claim)" || return 1
   base="$(basename "$p")"
   printf '%s\n' "${base%-claim.md}"

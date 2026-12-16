@@ -305,7 +305,7 @@ else
 fi
 
 # 4c. Repo-docs evidence is path:line, from a hermetic fixture MROOT.
-FX="$TMP/fxrepo"; mkdir -p "$FX/docs"; git -C "$FX" init -q
+FX="$TMP/fxrepo"; mkdir -p "$FX/docs"; git -C "$FX" init -b master -q
 printf 'omp is the Open MPI runtime for this epic.\n' > "$FX/docs/note.md"
 EVD="$TMP/ev-docs"; rm -rf "$EVD"
 (cd "$FX" && ADVISOR_STATE_ROOT="$ST" timeout 20 bash "$SC" run \

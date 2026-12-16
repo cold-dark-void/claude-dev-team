@@ -917,7 +917,7 @@ FX_TICKET="CDT-667-TEST"
 G12_META='{"iteration_cap":40,"wall_clock_cap_s":10800,"tier":"L","source":"mixed","signals":{"tasks":8,"projected_loc":600,"waves":3}}'
 G12_AMBIENT="-u AUTOPILOT_BUDGET_META AUTOPILOT_ITERATION_CAP=25 AUTOPILOT_WALLCLOCK_CAP=2700"
 G12_EPOCH=$(date +%s)
-if ! git init -q "$FXM"; then
+if ! git init -b master -q "$FXM"; then
   fail "g12c could not git-init the fixture MROOT $FXM"
 else
   # g12c — seed the freeze card through the real writer, then re-run §3f
@@ -1055,7 +1055,7 @@ else
   # shape §3a/§4c run against.
   MRFX="$TMP/g13-repo"
   mkdir -p "$MRFX"
-  git init -q "$MRFX"
+  git init -b master -q "$MRFX"
   git -C "$MRFX" config user.email fixture@example.invalid
   git -C "$MRFX" config user.name "fixture"
   printf '%s\n' 'package board' > "$MRFX/board.go"
@@ -1077,7 +1077,7 @@ else
   # g13b — a repo with no origin/HEAD at all: fail closed, print nothing.
   MRFX2="$TMP/g13-bare"
   mkdir -p "$MRFX2"
-  git init -q "$MRFX2"
+  git init -b master -q "$MRFX2"
   git -C "$MRFX2" config user.email fixture@example.invalid
   git -C "$MRFX2" config user.name "fixture"
   printf '%s\n' 'package board' > "$MRFX2/board.go"

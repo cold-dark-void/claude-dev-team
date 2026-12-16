@@ -56,11 +56,13 @@
 | SPEC-050 | Chief UI Deep Links — a URL for Every View and Run | ACTIVE | `specs/core/SPEC-050-chief-ui-deep-links.md`; `control-plane/cmd/chiefd/web.go` (the route table); `control-plane/cmd/chiefd/web/` (app.js router, index.html, style.css); `control-plane/cmd/chiefd/web_test.go`; `control-plane/cmd/chiefd/web/conformance/geometry.js` (witness markup refresh) (CDT-717) |
 | SPEC-051 | Live Container Tests — Unique Names, Guaranteed Cleanup, Concurrency-Proofed | DRAFT | `specs/core/SPEC-051-live-container-test-concurrency.md`; `control-plane/agent/container_test.go` (`liveName`, `liveRemove`); `control-plane/agent/container_state_test.go`; `control-plane/concurrency-test.sh` new (CDT-810) |
 | SPEC-052 | Chiefd Shim Sweep — Journal-Scoped Ownership | DRAFT | `specs/core/SPEC-052-chiefd-shim-journal-scoping.md`; `control-plane/chief/shim.go` (the sweep's owner gate), `control-plane/chief/takeover.go` (`shimAdoptable`), `control-plane/shim/` (`Spec.Owner`, `Reply.Owner`, the Status answer), `control-plane/agent/agent.go` (the spawn site), `control-plane/journal/engine.go` (`Path`); `docs/internal/control-plane/copied-state-chiefd.md` new (CDT-841) |
+| SPEC-053 | CI Fixtures Declare Their Branch — a defaultBranch-proof test pool | DRAFT | `specs/core/SPEC-053-ci-fixture-default-branch.md`; `skills/lib/fixture-default-branch-test.sh` new (the gate); `skills/lib/fixture-default-branch-mutation-test.sh` new (the mutation proof); `skills/council/test-deferred-claims.sh`; `skills/release/test-ship-steps.sh`; every `git init` fixture under `skills/` and `tools/`; `skills/release/resolve-event-range.sh` new, `.github/workflows/smoke.yml` (the bump-class range step) (CDT-848) |
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-16 | CDT-848: SPEC-053 CI Fixtures Declare Their Branch registered — index row (Status DRAFT). |
 | 2026-12-15 | CDT-841: SPEC-052 Chiefd Shim Sweep — Journal-Scoped Ownership registered — index row (Status DRAFT). |
 | 2026-12-11 | CDT-717: SPEC-050 Chief UI Deep Links registered — index row (Status ACTIVE). |
 | 2026-12-03 | CDT-714: SPEC-048 Chief UI Conformance Checker registered — index row (Status DRAFT). |

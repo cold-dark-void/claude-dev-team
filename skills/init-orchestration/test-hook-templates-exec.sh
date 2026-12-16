@@ -115,7 +115,7 @@ fi
 new_repo() {
   local dir="$1"
   mkdir -p "$dir/.claude/tasks"
-  ( cd "$dir" && git init -q )
+  ( cd "$dir" && git init -b master -q )
 }
 
 write_task() {
@@ -190,7 +190,7 @@ check_lt "A: /dev/null stdin timing" "$EL4" "2"
 # memory-capture: Write /x/a.go adds exactly one row
 MC_REPO="$WORK/case-a-mc"
 mkdir -p "$MC_REPO/.claude/memory"
-( cd "$MC_REPO" && git init -q )
+( cd "$MC_REPO" && git init -b master -q )
 MC_DB="$MC_REPO/.claude/memory/memory.db"
 sqlite3 "$MC_DB" < "$SCHEMA" >/dev/null 2>&1
 jq -n '{"tool_name":"Write","tool_input":{"file_path":"/x/a.go"}}' > "$WORK/mc1.stdin"
@@ -204,7 +204,7 @@ if [ "$MC_CONTENT" = "write /x/a.go" ]; then pass; else fail "A: memory-capture 
 # memory-capture: closed stdin adds no row (fresh repo/db)
 MC_REPO2="$WORK/case-a-mc2"
 mkdir -p "$MC_REPO2/.claude/memory"
-( cd "$MC_REPO2" && git init -q )
+( cd "$MC_REPO2" && git init -b master -q )
 MC_DB2="$MC_REPO2/.claude/memory/memory.db"
 sqlite3 "$MC_DB2" < "$SCHEMA" >/dev/null 2>&1
 ( cd "$MC_REPO2" && "$BASH_BIN" "$MC_HOOK" 0<&- > "$WORK/mc2.out" 2>"$WORK/mc2.err" )
@@ -215,7 +215,7 @@ if [ "$MC_COUNT2" = "0" ]; then pass; else fail "A: memory-capture closed-stdin 
 # stop-review: dirty repo exits 0
 SR_REPO="$WORK/case-a-sr"
 mkdir -p "$SR_REPO"
-( cd "$SR_REPO" && git init -q && echo "one" > f.txt && git add f.txt \
+( cd "$SR_REPO" && git init -b master -q && echo "one" > f.txt && git add f.txt \
   && git commit -q -m init && echo "two" >> f.txt )
 ( cd "$SR_REPO" && "$BASH_BIN" "$SR_HOOK" 0<&- > "$WORK/sr1.out" 2>"$WORK/sr1.err" )
 check_rc "A: stop-review dirty repo rc" "$?" "0"
@@ -351,7 +351,7 @@ if [ "$COUNT" = "1" ]; then pass; else fail "CDT-617 TC: count after a corrupt s
 # ---- stop-review: 3 identical reminders collapse to one final notice --------
 SR2="$WORK/cdt617-sr"
 mkdir -p "$SR2/.claude"
-( cd "$SR2" && git init -q && printf '%s\n' '.claude/' >> .git/info/exclude \
+( cd "$SR2" && git init -b master -q && printf '%s\n' '.claude/' >> .git/info/exclude \
   && echo one > f.txt && git add f.txt && git commit -q -m init && echo two >> f.txt )
 SR_ITER="$SR2/.claude/.stop-review-iterate"
 
@@ -590,7 +590,7 @@ fi
 
 D_MAIN="$WORK/case-d-main"
 mkdir -p "$D_MAIN"
-( cd "$D_MAIN" && git init -q && echo "init" > README && git add README \
+( cd "$D_MAIN" && git init -b master -q && echo "init" > README && git add README \
   && git commit -q -m init )
 D_WT="$WORK/case-d-wt"
 ( cd "$D_MAIN" && git worktree add -q -b case-d-branch "$D_WT" >/dev/null 2>&1 )
@@ -658,7 +658,7 @@ if [ "$WT_COUNT3" = "1" ]; then pass; else fail "D: worktree DB row count after 
 # the seed file so the operator can retry.
 D_FAIL="$WORK/case-d-fail"
 mkdir -p "$D_FAIL/.claude/memory/claude" "$D_FAIL/.claude/memory/memory.db"
-( cd "$D_FAIL" && git init -q )
+( cd "$D_FAIL" && git init -b master -q )
 cp "$WORK/seed-baseline.md" "$D_FAIL/.claude/memory/claude/.seed-baseline.md"
 ( cd "$D_FAIL" && "$BASH_BIN" "$WORK/seed-db.sh" > "$WORK/d4.out" 2>"$WORK/d4.err" )
 RC4=$?

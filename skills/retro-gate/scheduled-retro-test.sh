@@ -117,7 +117,7 @@ unset GIT_DIR GIT_WORK_TREE
 . "$ROOT/tests/lib/fence.sh"
 REPO="$TMP/repo"
 mkdir -p "$REPO"
-env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" init -q .
+env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" init -b master -q .
 RETRO_MD="$ROOT/skills/retro/SKILL.md"
 F_1B=$(fence_nth "$RETRO_MD" '### Step 1b: Scheduled path lock' 1) || F_1B=""
 F_2D=$(fence_nth "$RETRO_MD" '### Step 2d: Empty-set guard' 1) || F_2D=""

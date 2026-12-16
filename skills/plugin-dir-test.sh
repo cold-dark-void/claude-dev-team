@@ -561,7 +561,7 @@ wp11_git() {
 # wp11_repo <dir> — a fresh git repo with one commit that holds README.
 wp11_repo() {
   mkdir -p "$1"
-  wp11_git -C "$1" init -q 2>/dev/null
+  wp11_git -C "$1" init -b master -q 2>/dev/null
   printf 'base\n' > "$1/README"
   wp11_git -C "$1" add -A 2>/dev/null
   wp11_git -C "$1" commit -q -m base 2>/dev/null

@@ -49,7 +49,7 @@ fi
 # ---- Hermetic fixture git repo (fake MROOT via git-common-dir) -------------
 FX="$HERMETIC_ROOT/mroot"
 mkdir -p "$FX"
-git init -q "$FX" || { echo "FAIL: git init" >&2; exit 1; }
+git init -b master -q "$FX" || { echo "FAIL: git init" >&2; exit 1; }
 cd "$FX" || { echo "FAIL: cd $FX" >&2; exit 1; }
 AUTODIR="$FX/.claude/autopilot"
 reset() { rm -rf "$AUTODIR"; }

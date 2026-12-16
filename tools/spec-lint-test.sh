@@ -185,7 +185,7 @@ fi
 # against the worktree top level (and is skipped in the non-git seeds
 # above, which must stay clean).
 seed "$BASE/advisory"
-git -C "$BASE/advisory" init -q
+git -C "$BASE/advisory" init -b master -q
 mkdir -p "$BASE/advisory/skills/x"
 : > "$BASE/advisory/skills/x/test-y.sh"
 cat > "$BASE/advisory/specs/core/SPEC-001-clean.md" << 'EOF'

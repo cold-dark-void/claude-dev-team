@@ -216,7 +216,7 @@ setup_push_repo() {
   git -C "$d" commit -q -m "fix: v0.1.0 — baseline"
   git -C "$d" tag v0.1.0
   rd=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-remote-XXXXXX")
-  git init -q --bare "$rd"
+  git init -b master -q --bare "$rd"
   git -C "$d" remote add origin "$rd"
   printf 'y\n' >>"$d/f.txt"
   git -C "$d" commit -qam "fix: junk parent"
@@ -331,7 +331,7 @@ git -C "$FT_REPO" add CHANGELOG.md
 git -C "$FT_REPO" commit -qam "fix: v0.1.0 — tip"
 git -C "$FT_REPO" tag v0.1.0
 FT_REMOTE=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-followtags-remote-XXXXXX")
-git init -q --bare "$FT_REMOTE"
+git init -b master -q --bare "$FT_REMOTE"
 git -C "$FT_REPO" remote add origin "$FT_REMOTE"
 git -C "$FT_REPO" config push.followTags true
 RC=0
@@ -388,7 +388,7 @@ git -C "$MM" add f.txt CHANGELOG.md
 git -C "$MM" commit -q -m "feat: v0.1.0 — wrong summary"
 git -C "$MM" tag v0.1.0
 MM_REMOTE=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-d2-remote-XXXXXX")
-git init -q --bare "$MM_REMOTE"
+git init -b master -q --bare "$MM_REMOTE"
 git -C "$MM" remote add origin "$MM_REMOTE"
 REMOTE_BEFORE=$(git -C "$MM_REMOTE" for-each-ref)
 RC=0
@@ -424,7 +424,7 @@ git -C "$FT2" add f.txt CHANGELOG.md
 git -C "$FT2" commit -q -m "feat: v0.1.0 — Ship the leg"
 git -C "$FT2" tag v0.1.0
 FT2_REMOTE=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-foldticket-remote-XXXXXX")
-git init -q --bare "$FT2_REMOTE"
+git init -b master -q --bare "$FT2_REMOTE"
 git -C "$FT2" remote add origin "$FT2_REMOTE"
 FT2_BEFORE=$(git -C "$FT2_REMOTE" for-each-ref)
 RC=0
@@ -459,7 +459,7 @@ git -C "$FT3" add f.txt CHANGELOG.md
 git -C "$FT3" commit -q -m "feat: v0.1.0 — Ship the leg (CDT-825)"
 git -C "$FT3" tag v0.1.0
 FT3_REMOTE=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-foldticket-ok-remote-XXXXXX")
-git init -q --bare "$FT3_REMOTE"
+git init -b master -q --bare "$FT3_REMOTE"
 git -C "$FT3" remote add origin "$FT3_REMOTE"
 RC=0
 OUT=$(cd "$FT3" && bash "$PUSH_RELEASE" --tag v0.1.0 --remote origin 2>&1) && RC=0 || RC=$?

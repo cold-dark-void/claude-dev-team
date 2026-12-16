@@ -50,7 +50,7 @@ trap 'rm -rf "$TMP"; hermetic_cleanup' EXIT
 
 REPO="$TMP/repo"
 mkdir -p "$REPO"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 MAP="$REPO/.claude/dev-team/models.local.json"
 rm -f "$MAP"
 

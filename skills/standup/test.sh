@@ -45,7 +45,7 @@ grep -q 'never as .🟡 LIKELY-DONE' "$SKILL" \
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/standup-test.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 REPO="$TMP/repo"
-git -C "$TMP" init -q "$REPO" 2>/dev/null
+git -C "$TMP" init -b master -q "$REPO" 2>/dev/null
 git -C "$REPO" commit -q --allow-empty -m init 2>/dev/null
 mkdir -p "$REPO/.worktrees/poc-123-impl/.claude/memory/ic5" \
          "$REPO/.worktrees/other-ticket/.claude/memory/ic5" \

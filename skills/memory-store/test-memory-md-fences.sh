@@ -43,7 +43,7 @@ fail=0
 WORK="$HERMETIC_ROOT/work"
 REPO="$WORK/repo"
 mkdir -p "$REPO/.claude/memory"
-( cd "$REPO" && git init -q . && git commit -q --allow-empty -m init ) || { echo "FATAL: fixture repo"; exit 1; }
+( cd "$REPO" && git init -b master -q . && git commit -q --allow-empty -m init ) || { echo "FATAL: fixture repo"; exit 1; }
 DB="$REPO/.claude/memory/memory.db"
 sqlite3 "$DB" < "$ROOT/skills/memory-store/schema.sql" > /dev/null || { echo "FATAL: schema"; exit 1; }
 # pm: 3 raw rows (over threshold 2); ic5: 1 raw row. Two tier-1 digests (one per

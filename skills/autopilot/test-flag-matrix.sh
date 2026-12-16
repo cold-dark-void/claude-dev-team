@@ -175,7 +175,7 @@ run_row "ep-passthrough2 --redecompose" "$EPIC_PARSE" 0 \
 LOC_FIXTURE=$(mktemp -d "${TMPDIR:-/tmp}/loc-exclude-fixture.XXXXXX")
 (
   cd "$LOC_FIXTURE" || exit 1
-  git init -q .
+  git init -b master -q .
   mkdir -p sub
   printf '%s\n' 'sub/gen.go linguist-generated=true' > .gitattributes
   : > sub/gen.go

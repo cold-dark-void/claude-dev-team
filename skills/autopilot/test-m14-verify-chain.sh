@@ -47,7 +47,7 @@ ok_eq() {  # ok_eq <label> <got> <want>
 
 REPO="$HERMETIC_ROOT/repo"
 mkdir -p "$REPO/skills/fx"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 cp "$FIX/wp-fx-spec.md" "$REPO/wp-fx-spec.md"
 cp "$FIX"/test-*.sh "$REPO/skills/fx/"
 chmod 755 "$REPO"/skills/fx/test-*.sh
@@ -530,7 +530,7 @@ cc_assert() {
 # deterministic). ----------------------------------------------------------
 REPO2="$HERMETIC_ROOT/repo-recipe"
 mkdir -p "$REPO2/skills/fx"
-git init -q "$REPO2"
+git init -b master -q "$REPO2"
 cp "$RECIPE_FIX/wp-rx-spec.md" "$REPO2/wp-rx-spec.md"
 cp "$RECIPE_FIX/wp-rx-two-subsections-spec.md" "$REPO2/wp-rx-two-subsections-spec.md"
 cp "$RECIPE_FIX"/skills/fx/test-rx-a.sh "$RECIPE_FIX"/skills/fx/test-rx-b.sh "$RECIPE_FIX"/skills/fx/test-rx-c.sh \

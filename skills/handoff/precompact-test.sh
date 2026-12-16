@@ -33,7 +33,7 @@ trap 'rm -rf "$WORK"' EXIT
 # Fake repo the hook writes into — NEVER this repo's real .claude/handoff/.
 REPO="$WORK/repo"
 mkdir -p "$REPO"
-git -C "$REPO" init -q
+git -C "$REPO" init -b master -q
 HDIR="$REPO/.claude/handoff"
 
 # Fixture transcript: 4 good message lines (u1..u4), one fat toolUseResult

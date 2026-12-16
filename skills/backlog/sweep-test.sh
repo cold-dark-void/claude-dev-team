@@ -294,7 +294,7 @@ printf '%s\n' 'not json at all' > "$BADLIN"
 # --- release-tag fixtures (AC12) -------------------------------------------
 TAGR="$WORK/tagrepo"
 mkdir -p "$TAGR"
-git -C "$TAGR" init -q 2>/dev/null
+git -C "$TAGR" init -b master -q 2>/dev/null
 git -C "$TAGR" commit -q --allow-empty -m one
 git -C "$TAGR" tag v1.2.3
 git -C "$TAGR" commit -q --allow-empty -m two
@@ -302,12 +302,12 @@ git -C "$TAGR" tag nightly-9
 git -C "$TAGR" tag v1.2.4-rc1
 NOTAG="$WORK/notag"
 mkdir -p "$NOTAG"
-git -C "$NOTAG" init -q 2>/dev/null
+git -C "$NOTAG" init -b master -q 2>/dev/null
 
 # --- evidence-paths-absent fixture (AC3 (a)) -------------------------------
 EVR="$WORK/evrepo"
 mkdir -p "$EVR/sub dir" "$EVR/src"
-git -C "$EVR" init -q 2>/dev/null
+git -C "$EVR" init -b master -q 2>/dev/null
 printf '%s\n' 'seeded' > "$EVR/gone.md"
 printf '%s\n' 'seeded' > "$EVR/sub dir/gone.md"
 printf '%s\n' 'seeded' > "$EVR/src/a.c"
@@ -342,7 +342,7 @@ cat > "$SH1/specs/core/SPEC-002-fake.md" <<'EOF'
 
 **Created**: 2026-04-01
 EOF
-git -C "$SH1" init -q 2>/dev/null
+git -C "$SH1" init -b master -q 2>/dev/null
 git -C "$SH1" add -A
 git -C "$SH1" commit -q -m ship
 git -C "$SH1" commit -q --allow-empty -m later
@@ -361,12 +361,12 @@ cat > "$SH2/specs/core/SPEC-009-fake.md" <<'EOF'
 
 **Created**: 2025-12-25
 EOF
-git -C "$SH2" init -q 2>/dev/null
+git -C "$SH2" init -b master -q 2>/dev/null
 git -C "$SH2" add -A
 git -C "$SH2" commit -q -m two
 EMPTY="$WORK/emptyrepo"
 mkdir -p "$EMPTY"
-git -C "$EMPTY" init -q 2>/dev/null
+git -C "$EMPTY" init -b master -q 2>/dev/null
 git -C "$EMPTY" commit -q --allow-empty -m e
 
 # --- sweep_sim repos (composition bites) -----------------------------------
@@ -405,7 +405,7 @@ EOF
 printf '%s\n' 'int main(void){return 0;}' > "$REPOA/src/keep.c"
 printf '%s\n' 'deleted at purge' > "$REPOA/gone/x.sh"
 printf '%s\n' 'deleted at purge' > "$REPOA/gone/y.md"
-git -C "$REPOA" init -q 2>/dev/null
+git -C "$REPOA" init -b master -q 2>/dev/null
 git -C "$REPOA" add -A
 GIT_AUTHOR_DATE='2026-05-20T09:00:00 +0000' GIT_COMMITTER_DATE='2026-05-20T09:00:00 +0000' \
   git -C "$REPOA" commit -q -m seed
@@ -465,7 +465,7 @@ cat > "$REPOC/specs/core/SPEC-901-fake.md" <<'EOF'
 **Created**: 2026-01-15
 EOF
 printf '%s\n' 'kept' > "$REPOC/src/keep.c"
-git -C "$REPOC" init -q 2>/dev/null
+git -C "$REPOC" init -b master -q 2>/dev/null
 git -C "$REPOC" add -A
 GIT_COMMITTER_DATE='2026-03-01T09:00:00 +0000' git -C "$REPOC" commit -q -m seed
 git -C "$REPOC" tag v1.0.0
@@ -915,7 +915,7 @@ bash "$SWEEP" journal-append --file "$MIDJ" --json \
   '{"ts":"2026-10-10T09:00:00Z","disposition":"CLOSE","evidence":"two cites","args":"close.sh x","tag_baseline":"v1.9.0","outcome":"closed"}' >/dev/null
 ANN="$WORK/annotated"
 mkdir -p "$ANN"
-git -C "$ANN" init -q 2>/dev/null
+git -C "$ANN" init -b master -q 2>/dev/null
 git -C "$ANN" commit -q --allow-empty -m one
 git -C "$ANN" tag -a v2.0.0 -m rel
 check "AC12" "last-release-tag finds the annotated release tag" "v2.0.0" \
@@ -930,7 +930,7 @@ check "AC12" "tag-date resolves an annotated tag the committerdate probe cannot"
 # R2 blocker 3 — sweep.sh tag-date is the verb the protocol calls in Step 2.
 TD="$WORK/tagdate"
 mkdir -p "$TD"
-git -C "$TD" init -q 2>/dev/null
+git -C "$TD" init -b master -q 2>/dev/null
 GIT_AUTHOR_DATE='2026-03-01T09:00:00 +0000' GIT_COMMITTER_DATE='2026-03-01T09:00:00 +0000' \
   git -C "$TD" commit -q --allow-empty -m light
 git -C "$TD" tag v1.1.0
@@ -1015,7 +1015,7 @@ md_rule "AC11" "the journal is never staged or committed" 1 "never staged or com
 # Journal never staged: a repo that carries the plugin .gitignore.
 IGNR="$WORK/ignrepo"; mkdir -p "$IGNR/.claude/sweeps"
 cp "$GITIGNORE" "$IGNR/.gitignore"
-git -C "$IGNR" init -q 2>/dev/null
+git -C "$IGNR" init -b master -q 2>/dev/null
 git -C "$IGNR" add .gitignore
 git -C "$IGNR" commit -q -m seed
 bash "$SWEEP" journal-append --file "$IGNR/.claude/sweeps/x.jsonl" --json "$INTENT" >/dev/null
@@ -1708,7 +1708,7 @@ make_walk_repo() {
   cp "$GITIGNORE" "$root/.gitignore"
   printf '%s\n' '# Changelog' '' '### v1.2.0' '' '- seed (2026-04-04)' > "$root/CHANGELOG.md"
   printf '%s\n' 'kept' > "$root/src/keep.c"
-  git -C "$root" init -q 2>/dev/null
+  git -C "$root" init -b master -q 2>/dev/null
   git -C "$root" add -A
   GIT_COMMITTER_DATE='2026-04-04T09:00:00 +0000' git -C "$root" commit -q -m seed
   git -C "$root" tag v1.2.0
@@ -1902,7 +1902,7 @@ rm -f "$PLANT668"
 # reads back through the canonical reader, and every CDT-668 defect shape is a
 # writer reject that never reaches the ledger.
 LROOT="$WORK/ledger-root"
-git init -q "$LROOT"
+git init -b master -q "$LROOT"
 mkdir -p "$LROOT/.claude/autopilot"
 card_rc() { # card_rc <args...> — append-card.sh with $LROOT as MROOT
   (cd "$LROOT" && env -u AUTOPILOT_BUDGET_META bash "$APPEND_CARD" "$@" >/dev/null 2>&1; echo $?)

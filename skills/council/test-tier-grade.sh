@@ -19,8 +19,8 @@ REPO="$TMP/repo"; NOTREPO="$TMP/notrepo"; BADREPO="$TMP/badrepo"
 mkdir -p "$REPO" "$NOTREPO" "$BADREPO"
 
 # ---- Scratch repo: content the content-dependent signals need -----------------
-git init -q "$REPO"
-git init -q "$BADREPO"
+git init -b master -q "$REPO"
+git init -b master -q "$BADREPO"
 mkdir -p "$REPO/lib" "$REPO/src" "$REPO/docs" "$REPO/tools"
 printf 'package lib\n' > "$REPO/lib/hub.go"
 for i in 1 2 3 4 5 6; do printf 'import "lib/hub.go"\n' > "$REPO/src/ref0$i.go"; done
@@ -243,7 +243,7 @@ expect "signal 5 foo_test.go is a test" '.tier=="full" and (.critical_signals|ma
 
 GOPS="$TMP/gitops"
 mkdir -p "$GOPS"
-git init -q "$GOPS"
+git init -b master -q "$GOPS"
 g() { git -C "$GOPS" "$@"; }
 gcommit() { g -c user.email=t@t -c user.name=t commit -qm "$1" >/dev/null; }
 uniq_lines() {  # <count> <tag> — distinct content so rename detection pairs deterministically
@@ -372,7 +372,7 @@ expect "fail-closed: --raw missing a numstat path -> full" '.tier=="full" and .b
 # whole diff graded light. Each case below is built with real git.
 
 decoy_repo() {  # <dir> — fresh repo with one seed commit
-  mkdir -p "$1"; git init -q "$1"
+  mkdir -p "$1"; git init -b master -q "$1"
   printf 'seed\n' > "$1/seed.txt"
   git -C "$1" add -A >/dev/null
   git -C "$1" -c user.email=t@t -c user.name=t commit -qm seed >/dev/null
@@ -545,7 +545,7 @@ mkdir -p "$BIN"
 # shellcheck disable=SC2016
 printf '#!/bin/sh\nprintf "x\\0y\\n"\n' > "$BIN/tool"
 chmod +x "$BIN/tool"
-git -C "$BIN" init -q
+git -C "$BIN" init -b master -q
 git -C "$BIN" config user.email t@t
 git -C "$BIN" config user.name t
 git -C "$BIN" add tool
@@ -573,7 +573,7 @@ fi
 # (lib/hub.go above). index.js appears in six files; pkg/index.js does not.
 IX="$TMP/index-fanin"
 mkdir -p "$IX/pkg" "$IX/src"
-git init -q "$IX"
+git init -b master -q "$IX"
 printf 'export const n = 1\n' > "$IX/pkg/index.js"
 for i in 1 2 3 4 5 6; do printf 'see index.js for the entry\n' > "$IX/src/ref$i.js"; done
 git -C "$IX" add -A >/dev/null

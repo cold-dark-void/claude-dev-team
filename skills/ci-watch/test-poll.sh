@@ -30,7 +30,7 @@ trap cleanup EXIT
 export TMPDIR="$TMP/tmp"
 mkdir -p "$TMPDIR"
 
-git init -q "$TMP" || die "git init failed"
+git init -b master -q "$TMP" || die "git init failed"
 cd "$TMP" || die "cd $TMP"
 mkdir -p .claude/ci-watch
 

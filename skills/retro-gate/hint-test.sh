@@ -15,7 +15,7 @@ unset GIT_DIR GIT_WORK_TREE
 
 REPO="$TMP/repo"
 mkdir -p "$REPO"
-env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" init -q .
+env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" init -b master -q .
 env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" -c user.email=t@example.com -c user.name=t commit --allow-empty -q -m init
 
 HOME_DIR="$TMP/home"

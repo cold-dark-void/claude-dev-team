@@ -77,7 +77,7 @@ trap 'rm -rf "$TMP"' EXIT
 make_repo() {
   local d="$1"
   mkdir -p "$d"
-  git -C "$d" init -q
+  git -C "$d" init -b master -q
   git -C "$d" config user.email "t@t.test"
   git -C "$d" config user.name "t"
 }

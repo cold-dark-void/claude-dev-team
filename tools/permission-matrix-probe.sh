@@ -173,7 +173,7 @@ init_scratch() {
   rm -rf "$root"
   mkdir -p "$root"
   cd "$root"
-  git init -q
+  git init -b master -q
   git config user.email "matrix@cdt-51.local"
   git config user.name "CDT-51 Matrix"
   echo "# matrix scratch $mode" > README.md
@@ -448,7 +448,7 @@ mcp_safety_delta() {
     # Minimal project so Write targets are in-tree; MCP comes from user config.
     (
       cd "$root"
-      git init -q
+      git init -b master -q
       git config user.email "matrix@cdt-75.local"
       git config user.name "CDT-75"
       echo "# delta $mode" > README.md

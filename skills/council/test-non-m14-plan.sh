@@ -41,7 +41,7 @@ FAIL=0
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/non-m14-plan-test.XXXXXX")"
 trap 'rm -rf "$TMP"; hermetic_cleanup' EXIT
 REPO="$TMP/repo"; mkdir -p "$REPO"
-git -c user.name=t -c user.email=t@t.invalid init -q "$REPO"
+git -c user.name=t -c user.email=t@t.invalid init -b master -q "$REPO"
 
 # slugify <label> — receipt slug from a prose label ([a-z0-9-] only).
 slugify() {

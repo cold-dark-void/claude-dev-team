@@ -28,7 +28,7 @@ clear_nest_env() {
 make_repo() {
   local d
   d=$(mktemp -d "$TMPDIR/nest-host-repo.XXXXXX")
-  git -C "$d" init -q
+  git -C "$d" init -b master -q
   git -C "$d" config user.email "hermetic@example.invalid"
   git -C "$d" config user.name "hermetic"
   mkdir -p "$d/.claude/epics"

@@ -33,7 +33,7 @@ gs() { # <dir> <sub> [args...]
 new_repo() {
   local d="$1"
   mkdir -p "$d"
-  ( cd "$d" && git init -q && git symbolic-ref HEAD refs/heads/master ) >/dev/null 2>&1
+  ( cd "$d" && git init -b master -q && git symbolic-ref HEAD refs/heads/master ) >/dev/null 2>&1
 }
 
 commit_all() {
@@ -198,7 +198,7 @@ gs "$d" is-pushed HEAD; assert_eq "is-pushed: no origin -> 1" "1" "$?"
 d="$WORK/ip_work"; new_repo "$d"
 printf 'a\n' > "$d/a.txt"; commit_all "$d" "c1"
 origin="$WORK/ip_origin.git"
-( git init -q --bare "$origin" ) >/dev/null 2>&1
+( git init -b master -q --bare "$origin" ) >/dev/null 2>&1
 ( cd "$d" && git remote add origin "$origin" && git push -q origin master && git remote set-head origin master ) >/dev/null 2>&1
 gs "$d" is-pushed HEAD; assert_eq "is-pushed: origin/HEAD contains ref" "0" "$?"
 
@@ -208,7 +208,7 @@ gs "$d" is-pushed HEAD; assert_eq "is-pushed: local commit ahead of origin -> 1"
 d="$WORK/ip_upstream"; new_repo "$d"
 printf 'a\n' > "$d/a.txt"; commit_all "$d" "c1"
 origin2="$WORK/ip_origin2.git"
-( git init -q --bare "$origin2" ) >/dev/null 2>&1
+( git init -b master -q --bare "$origin2" ) >/dev/null 2>&1
 ( cd "$d" && git remote add origin "$origin2" && git push -q origin master:unrelated-branch ) >/dev/null 2>&1
 ( cd "$d" && git checkout -q -b feat ) >/dev/null 2>&1
 printf 'b\n' > "$d/b.txt"; commit_all "$d" "feat c1"
@@ -463,7 +463,7 @@ gs "$WORK/rb_none" resolve-base extra-arg >/dev/null
 assert_eq "resolve-base: extra argument -> usage 64" "64" "$?"
 
 d="$WORK/rb_main_only"; mkdir -p "$d"
-( cd "$d" && git init -q && git symbolic-ref HEAD refs/heads/main ) >/dev/null 2>&1
+( cd "$d" && git init -b main -q && git symbolic-ref HEAD refs/heads/main ) >/dev/null 2>&1
 printf 'a\n' > "$d/a.txt"; commit_all "$d" "c1"
 out=$(gs "$d" resolve-base); rc=$?
 assert_eq "resolve-base: order step 5 (local main, no master) -> rc0" "0" "$rc"
@@ -478,7 +478,7 @@ assert_eq "resolve-base: order step 4 (local master beats local main) -> prints 
 
 d="$WORK/rb_origin_main"; new_repo "$d"
 printf 'a\n' > "$d/a.txt"; commit_all "$d" "c1"
-rb_bare="$WORK/rb_origin_main.git"; ( git init -q --bare "$rb_bare" ) >/dev/null 2>&1
+rb_bare="$WORK/rb_origin_main.git"; ( git init -b master -q --bare "$rb_bare" ) >/dev/null 2>&1
 ( cd "$d" && git remote add origin "$rb_bare" && git push -q origin master:main ) >/dev/null 2>&1
 ( cd "$d" && git fetch -q origin ) >/dev/null 2>&1
 ( cd "$d" && git branch -m master zzz-local ) >/dev/null 2>&1
@@ -488,7 +488,7 @@ assert_eq "resolve-base: order step 3 (origin/main, no origin/master, no local m
 
 d="$WORK/rb_origin_master_beats_main"; new_repo "$d"
 printf 'a\n' > "$d/a.txt"; commit_all "$d" "c1"
-rb_bare2="$WORK/rb_origin_master.git"; ( git init -q --bare "$rb_bare2" ) >/dev/null 2>&1
+rb_bare2="$WORK/rb_origin_master.git"; ( git init -b master -q --bare "$rb_bare2" ) >/dev/null 2>&1
 ( cd "$d" && git remote add origin "$rb_bare2" && git push -q origin master && git push -q origin master:main ) >/dev/null 2>&1
 ( cd "$d" && git branch -m master zzz-local ) >/dev/null 2>&1
 out=$(gs "$d" resolve-base); rc=$?
@@ -497,7 +497,7 @@ assert_eq "resolve-base: order step 2 (origin/master beats origin/main, no origi
 
 d="$WORK/rb_origin_head"; new_repo "$d"
 printf 'a\n' > "$d/a.txt"; commit_all "$d" "c1"
-rb_bare3="$WORK/rb_origin_head.git"; ( git init -q --bare "$rb_bare3" ) >/dev/null 2>&1
+rb_bare3="$WORK/rb_origin_head.git"; ( git init -b master -q --bare "$rb_bare3" ) >/dev/null 2>&1
 ( cd "$d" && git remote add origin "$rb_bare3" && git push -q origin master && git remote set-head origin master ) >/dev/null 2>&1
 out=$(gs "$d" resolve-base); rc=$?
 assert_eq "resolve-base: order step 1 (origin/HEAD symbolic target wins over everything) -> rc0" "0" "$rc"
@@ -505,7 +505,7 @@ assert_eq "resolve-base: order step 1 (origin/HEAD symbolic target wins over eve
 
 d="$WORK/rb_dangling_head"; new_repo "$d"
 printf 'a\n' > "$d/a.txt"; commit_all "$d" "c1"
-rb_bare4="$WORK/rb_dangling_head.git"; ( git init -q --bare "$rb_bare4" ) >/dev/null 2>&1
+rb_bare4="$WORK/rb_dangling_head.git"; ( git init -b master -q --bare "$rb_bare4" ) >/dev/null 2>&1
 ( cd "$d" && git remote add origin "$rb_bare4" && git push -q origin master:main ) >/dev/null 2>&1
 ( cd "$d" && git branch -m master zzz-local ) >/dev/null 2>&1
 # M1 repro (TL review): origin/HEAD -> origin/master (never pushed here;

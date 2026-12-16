@@ -44,7 +44,7 @@ mkdir -p "$ST" "$FX" "$STUB"
 
 # Fixture MROOT: the fence's append-card resolves the ledger from
 # git-common-dir, so the fence runs with cwd inside the fixture repo.
-git init -q "$FX"
+git init -b master -q "$FX"
 
 # PDH stub: `file <rel>` maps to $STUB/<rel>. Real scripts are copied so the
 # extracted fence exercises the shipped code, hermetically.

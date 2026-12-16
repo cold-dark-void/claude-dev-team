@@ -110,7 +110,7 @@ printf '%s\n' 'parent AGENTS layer' > "$TMP/parent/AGENTS.md"
 printf '%s\n' 'project AGENTS freeze-me' > "$PROJ/AGENTS.md"
 printf '%s\n' 'project CLAUDE pointer' > "$PROJ/CLAUDE.md"
 printf '%s\n' 'project directive: tdd' > "$PROJ/.claude/memory/pm/directives.md"
-git init -q "$PROJ"
+git init -b master -q "$PROJ"
 # small + oversized SKILL.md for size WARN
 printf '%s\n' '# ok skill' > "$PLUGIN_F/skills/ok/SKILL.md"
 # 31 KiB of 'x' (no python)
@@ -477,7 +477,7 @@ PY
   NEST="$TMP/home/skills/nested"
   mkdir -p "$NEST"
   printf '%s\n' 'project AGENTS freeze-me' > "$NEST/AGENTS.md"
-  git init -q "$NEST"
+  git init -b master -q "$NEST"
   write_finding "$TMP/f-nest.json" "IS-NEST" "instruction-stack" "$NEST/AGENTS.md" "freeze-me" "kept" full
   RC=0
   OUT=$(audit apply IS-NEST --from-json "$TMP/f-nest.json" --yes 2>&1) || RC=$?
@@ -544,7 +544,7 @@ PY
   INV="$TMP/invoker-repo"
   mkdir -p "$INV/.claude/memory/pm"
   printf '%s\n' 'INVOKER-LEAK-DIRECTIVE' > "$INV/.claude/memory/pm/directives.md"
-  git init -q "$INV"
+  git init -b master -q "$INV"
   RC=0
   OUT=$(
     CDPATH= cd -- "$INV" && bash "$AUDIT" --json --home "$HOME_F" --cwd "$PROJ" --plugin-root "$PLUGIN_F"

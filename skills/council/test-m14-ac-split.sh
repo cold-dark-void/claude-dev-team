@@ -19,7 +19,7 @@ fail_msg() { echo "FAIL: $1"; fail=$((fail + 1)); }
 
 REPO="$HERMETIC_ROOT/repo"
 mkdir -p "$REPO"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 cp "$FIX"/*.md "$REPO"/
 cp "$FIX"/*.sh "$REPO"/
 chmod +x "$REPO"/*.sh

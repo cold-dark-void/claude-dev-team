@@ -78,7 +78,7 @@ fi
 # then preflight with cwd = that repo — nothing under the real MROOT (T5).
 TR="$WORK/repo"
 mkdir -p "$TR"
-git init -q "$TR"
+git init -b master -q "$TR"
 AID=$(jq -r '.anchor_id' "$FIX_ANCHOR")
 ANCHOR_DIR="$TR/.claude/retro/anchors"
 mkdir -p "$ANCHOR_DIR"

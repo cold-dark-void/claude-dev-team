@@ -75,7 +75,7 @@ make_fixture() {
   local root="$1"
   mkdir -p "$root/.claude/memory"
   # minimal git repo so check-ignore / ensure_seed_gitignore work
-  git -C "$root" init -q
+  git -C "$root" init -b master -q
   git -C "$root" config user.email "test@example.com"
   git -C "$root" config user.name "test"
   # Isolate from developer global excludes (e.g. ~/.gitignore with .claude/)
@@ -296,7 +296,7 @@ rm -rf "$FIX"
 echo "-- M10 fallback mode"
 FIX=$(mkfix "seed-test-m10.XXXXXX")
 mkdir -p "$FIX/.claude/memory/ic5"
-git -C "$FIX" init -q
+git -C "$FIX" init -b master -q
 printf '%s\n' ".claude/memory/*" "!.claude/memory/seed/" "!.claude/memory/seed/**" > "$FIX/.gitignore"
 # no sqlite db → fallback
 printf '%s\n' "Core fact: agents write tier 0 only." "Lesson: never skip YAML frontmatter." > "$FIX/.claude/memory/ic5/cortex.md"
@@ -1098,7 +1098,7 @@ rm -rf "$PARENT"
 
 FIX=$(mkfix "seed-test-cap.XXXXXX")
 mkdir -p "$FIX/.claude/memory/pm"
-git -C "$FIX" init -q
+git -C "$FIX" init -b master -q
 printf '%s\n' ".claude/memory/*" "!.claude/memory/seed/" "!.claude/memory/seed/**" > "$FIX/.gitignore"
 printf '%s\n' "Cap lesson one." > "$FIX/.claude/memory/pm/lessons.md"
 bash "$EXPORT" --agent pm "$FIX" >/dev/null

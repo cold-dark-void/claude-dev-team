@@ -48,7 +48,7 @@ probe_case() {
 # engine.sh needs a git repo for MROOT; keep it inside the hermetic root.
 REPO="$HERMETIC_ROOT/repo"
 mkdir -p "$REPO"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 cd "$REPO" || exit 1
 
 # --external takes an optional value (`--external` alone is valid).

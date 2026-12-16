@@ -104,7 +104,7 @@ TMP="$TMPDIR"
 new_repo() {
   local d="$1"
   mkdir -p "$d"
-  ( cd "$d" && git init -q && git symbolic-ref HEAD refs/heads/master ) >/dev/null 2>&1
+  ( cd "$d" && git init -b master -q && git symbolic-ref HEAD refs/heads/master ) >/dev/null 2>&1
 }
 
 commit_all() {

@@ -59,7 +59,7 @@ fi
 
 REPO="$TMP/repo"
 mkdir -p "$REPO"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 # Keep completion_time "0s" on one run; drop it on the other.
 jq 'del(.report_path)' "$FIX/plan-unbound.json" > "$TMP/plan-keep.json"
 jq 'del(.report_path, .completion_time)' "$FIX/plan-unbound.json" > "$TMP/plan-notime.json"
@@ -100,7 +100,7 @@ fi
 # under $MROOT (never the cwd), and a path inside a linked worktree is refused.
 REPO_WT="$TMP/repo-wt"
 mkdir -p "$REPO_WT"
-git init -q "$REPO_WT"
+git init -b master -q "$REPO_WT"
 mkdir -p "$REPO_WT/linked-wt"
 (
   cd "$REPO_WT/linked-wt" || exit 1

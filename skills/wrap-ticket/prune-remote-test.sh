@@ -90,7 +90,7 @@ new_repo() {
 }
 
 new_bare() {
-  git init -q --bare "$1"
+  git init -b master -q --bare "$1"
 }
 
 # work_repo <dir> <bare-dir>: local repo with one base commit, origin set

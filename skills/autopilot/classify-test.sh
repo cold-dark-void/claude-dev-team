@@ -78,7 +78,7 @@ fi
 build_fixture() {
   local mode="$1" dir base
   dir=$(mktemp -d "$TMPDIR/classify-fx.XXXXXX")
-  git -C "$dir" init -q -b main 2>/dev/null || { git -C "$dir" init -q; git -C "$dir" checkout -q -b main; }
+  git -C "$dir" init -q -b main 2>/dev/null || { git -C "$dir" init -b master -q; git -C "$dir" checkout -q -b main; }
   git -C "$dir" config user.email t@t.invalid
   git -C "$dir" config user.name t
   echo base > "$dir/README.md"
@@ -666,7 +666,7 @@ fi
 # release_bump is a hard 64 (seal-intent persists at init only).
 EPI_REJ="$HERMETIC_ROOT/epic-rej.$$"
 mkdir -p "$EPI_REJ"
-git init -q "$EPI_REJ"
+git init -b master -q "$EPI_REJ"
 EPI2_OUT=$(cd "$EPI_REJ" && EPIC_ROOT="$EPI_REJ" bash "$ROOT/skills/epic/epic-lib.sh" \
   init EPIC-SPEC041-N --title t --mode orchestrate 2>&1)
 EPI2_RC=$?
@@ -688,7 +688,7 @@ rm -rf "$EPI_REJ"
 TAG_FENCE=$(fence_nth "$ROOT/skills/release/SKILL.md" "## Step 6: Tag and push" 1)
 if [ -n "$TAG_FENCE" ]; then
   FX=$(mktemp -d "$TMPDIR/classify-fold.XXXXXX")
-  git -C "$FX" init -q -b main 2>/dev/null || { git -C "$FX" init -q; git -C "$FX" checkout -q -b main; }
+  git -C "$FX" init -q -b main 2>/dev/null || { git -C "$FX" init -b master -q; git -C "$FX" checkout -q -b main; }
   git -C "$FX" config user.email t@t.invalid
   git -C "$FX" config user.name t
   mkdir -p "$FX/.claude-plugin"

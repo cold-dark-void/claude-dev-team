@@ -58,7 +58,7 @@ fi
 # ---- Fixture repo: spec.md at the root, one pinned commit -------------------
 REPO="$TMP/repo"
 mkdir -p "$REPO"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 cp "$FIX/spec.md" "$REPO/spec.md"
 git -C "$REPO" add -A
 git -C "$REPO" commit -q -m "fixture: CDT-605 span-audit spec"

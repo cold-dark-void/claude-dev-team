@@ -710,7 +710,7 @@ LIVE=$(mktemp -d)
     cp "$REPO_ROOT/$f" "$LIVE/$f"
   done
 )
-git -C "$LIVE" init -q && git -C "$LIVE" add -A
+git -C "$LIVE" init -b master -q && git -C "$LIVE" add -A
 
 LIVE_STATUS_BEFORE=$(cd "$LIVE" && git status --porcelain)
 

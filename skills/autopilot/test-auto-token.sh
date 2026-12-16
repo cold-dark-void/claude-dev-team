@@ -41,7 +41,7 @@ fi
 # ---- Hermetic fixture git repo (fake MROOT via git-common-dir) -------------
 FX="$HERMETIC_ROOT/mroot"
 mkdir -p "$FX"
-git init -q "$FX" || { echo "FAIL: git init" >&2; exit 1; }
+git init -b master -q "$FX" || { echo "FAIL: git init" >&2; exit 1; }
 cd "$FX" || { echo "FAIL: cd $FX" >&2; exit 1; }
 AUTODIR="$FX/.claude/autopilot"
 
@@ -343,7 +343,7 @@ fi
 
 EPIC_FX="$HERMETIC_ROOT/epic-auto-fx"
 mkdir -p "$EPIC_FX"
-git init -q "$EPIC_FX"
+git init -b master -q "$EPIC_FX"
 EPI_RUN() { # EPI_RUN <args...> -> E_OUT, E_RC (cwd + EPIC_ROOT = the fixture)
   E_OUT=$(cd "$EPIC_FX" && EPIC_ROOT="$EPIC_FX" bash "$ROOT/skills/epic/epic-lib.sh" "$@" 2>&1)
   E_RC=$?

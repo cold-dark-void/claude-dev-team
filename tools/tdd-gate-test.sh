@@ -104,7 +104,7 @@ check_contains "F: dedup identity string" "$MD" '("Write|Edit|MultiEdit", [tdd-g
 # --- functional: graduated enforcement 0,0,2 then Read exits 0 --------------
 REPO="$WORK/repo"
 mkdir -p "$REPO/src"
-( cd "$REPO" && git init -q )
+( cd "$REPO" && git init -b master -q )
 TARGET="$REPO/src/foo.go"
 
 run_hook() {

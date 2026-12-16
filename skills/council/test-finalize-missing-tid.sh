@@ -16,7 +16,7 @@ trap 'rm -rf "$TMP"' EXIT
 # Isolated git repo so task-bound finalize index writes never touch real MROOT.
 REPO="$TMP/repo"
 mkdir -p "$REPO"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 
 # Plan without task_id (avoids index write except case 8).
 # report_path stripped — always pass --report-out under TMPDIR.

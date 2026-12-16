@@ -53,7 +53,7 @@ ok_eq() {  # ok_eq <label> <got> <want>
 
 REPO="$HERMETIC_ROOT/repo"
 mkdir -p "$REPO"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 cp "$FIX"/*.md "$REPO"/
 cp "$FIX"/test-stub.sh "$REPO"/   # WP 1-15 T3: Verify-line target, cp preserves the 755 mode
 git -C "$REPO" add -A

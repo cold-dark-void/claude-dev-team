@@ -575,7 +575,7 @@ assert_out_match "(n) dry-run reports INVALID slug" "$out_n3" 'INVALID slug not 
 Ro="$TMP/o"
 mkdir -p "$Ro"
 Mo="$Ro/M"
-git init -q "$Mo"
+git init -b master -q "$Mo"
 echo seed > "$Mo/seed.txt"
 git -C "$Mo" add seed.txt
 git -C "$Mo" commit -q -m seed

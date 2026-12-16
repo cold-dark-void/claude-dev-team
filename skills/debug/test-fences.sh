@@ -39,7 +39,7 @@ LOGF=$(nth_matching '## Step 0c: Load bug-specific context' 'git log') || LOGF="
 REPO="$TMP/repo"
 mkdir -p "$REPO/src"
 printf '%s\n' 'auth' > "$REPO/src/auth"
-env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" init -q .
+env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" init -b master -q .
 env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" add src/auth
 env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" -c user.email=t@example.com -c user.name=t commit -q -m AUTHLINE
 
@@ -110,7 +110,7 @@ plug() {
 
 CONS="$TMP/consumer"
 mkdir -p "$CONS"
-env -u GIT_DIR -u GIT_WORK_TREE git -C "$CONS" init -q .
+env -u GIT_DIR -u GIT_WORK_TREE git -C "$CONS" init -b master -q .
 MKT="$TMP/home-ok/.claude/plugins/marketplaces/dev-team"
 plug "$MKT"
 fence_exec "$TMP/resolved" "$CONS" "$S1" HOME="$TMP/home-ok"

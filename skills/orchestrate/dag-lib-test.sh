@@ -152,7 +152,7 @@ echo "== (I) ready-set --issue scoping =="
 
 REPO="$HERMETIC_ROOT/repo-i"
 mkdir -p "$REPO"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 git -C "$REPO" config user.email t@example.invalid
 git -C "$REPO" config user.name t
 git -C "$REPO" commit -q --allow-empty -m init
@@ -210,7 +210,7 @@ echo "== (J) ready-set corrupt-tolerant single-process read =="
 
 REPO_J="$HERMETIC_ROOT/repo-j"
 mkdir -p "$REPO_J/.claude/tasks"
-git init -q "$REPO_J"
+git init -b master -q "$REPO_J"
 git -C "$REPO_J" config user.email t@example.invalid
 git -C "$REPO_J" config user.name t
 git -C "$REPO_J" commit -q --allow-empty -m init
@@ -236,7 +236,7 @@ assert_not_contains "J6 warning does not name the no-id file" "$(cat "$STDERR_F"
 # gets its normal ready/warn treatment.
 REPO_J2="$HERMETIC_ROOT/repo-j2"
 mkdir -p "$REPO_J2/.claude/tasks"
-git init -q "$REPO_J2"
+git init -b master -q "$REPO_J2"
 git -C "$REPO_J2" config user.email t@example.invalid
 git -C "$REPO_J2" config user.name t
 git -C "$REPO_J2" commit -q --allow-empty -m init
@@ -253,7 +253,7 @@ assert_eq "J8 stdout is exactly the valid ready task" "$OUT" "J2-2"
 # warning for that file only, and never drops the files after it.
 REPO_J3="$HERMETIC_ROOT/repo-j3"
 mkdir -p "$REPO_J3/.claude/tasks"
-git init -q "$REPO_J3"
+git init -b master -q "$REPO_J3"
 git -C "$REPO_J3" config user.email t@example.invalid
 git -C "$REPO_J3" config user.name t
 git -C "$REPO_J3" commit -q --allow-empty -m init
@@ -278,7 +278,7 @@ fi
 # warning naming the file, and never drop the files after it.
 REPO_J5="$HERMETIC_ROOT/repo-j5"
 mkdir -p "$REPO_J5/.claude/tasks"
-git init -q "$REPO_J5"
+git init -b master -q "$REPO_J5"
 git -C "$REPO_J5" config user.email t@example.invalid
 git -C "$REPO_J5" config user.name t
 git -C "$REPO_J5" commit -q --allow-empty -m init
@@ -301,7 +301,7 @@ if printf '%s' "$OUT" | grep -q 'B-multi'; then pass; else fail "J17 valid file 
 # different issue still frees an in-scope task.
 REPO_J4="$HERMETIC_ROOT/repo-j4"
 mkdir -p "$REPO_J4/.claude/tasks"
-git init -q "$REPO_J4"
+git init -b master -q "$REPO_J4"
 git -C "$REPO_J4" config user.email t@example.invalid
 git -C "$REPO_J4" config user.name t
 git -C "$REPO_J4" commit -q --allow-empty -m init
@@ -319,7 +319,7 @@ echo "== (K) blocked-dep reporting stays off stdout =="
 
 REPO_K="$HERMETIC_ROOT/repo-k"
 mkdir -p "$REPO_K/.claude/tasks"
-git init -q "$REPO_K"
+git init -b master -q "$REPO_K"
 git -C "$REPO_K" config user.email t@example.invalid
 git -C "$REPO_K" config user.name t
 git -C "$REPO_K" commit -q --allow-empty -m init
@@ -339,7 +339,7 @@ echo "== (L) status-of resolution =="
 
 REPO_L="$HERMETIC_ROOT/repo-l"
 mkdir -p "$REPO_L/.claude/tasks"
-git init -q "$REPO_L"
+git init -b master -q "$REPO_L"
 git -C "$REPO_L" config user.email t@example.invalid
 git -C "$REPO_L" config user.name t
 git -C "$REPO_L" commit -q --allow-empty -m init

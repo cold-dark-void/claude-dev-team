@@ -90,17 +90,16 @@ jobs:
           PUSH_AFTER: ${{ github.event.after }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = pull_request ]; then
-            RANGE="$PR_BASE..$PR_HEAD"
-          elif printf '%s' "$PUSH_BEFORE" | grep -qE '^0+$'; then
-            RANGE="origin/master..$PUSH_AFTER"
-          elif git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
-            RANGE="$PUSH_BEFORE..$PUSH_AFTER"
-          else
-            echo "::warning::before=$PUSH_BEFORE is not in history (force push); checking $PUSH_AFTER only"
-            RANGE="$PUSH_AFTER^..$PUSH_AFTER"
+          # CDT-848 (SPEC-053 AC3): range resolution lives in
+          # skills/release/resolve-event-range.sh so test-bump-class.sh can
+          # drive every event shape, workflow_dispatch included. A dispatch run
+          # carries no before/after SHAs; the resolver checks HEAD^..HEAD (or
+          # skips with a ::notice::) and never emits the empty range that made
+          # check-bump-class.sh exit 64.
+          RANGE=$(bash skills/release/resolve-event-range.sh)
+          if [ -n "$RANGE" ]; then
+            bash skills/release/check-bump-class.sh --range "$RANGE"
           fi
-          bash skills/release/check-bump-class.sh --range "$RANGE"
 
   # CDT-174 — SPEC-024 seed pack export/import bite tests (parity with retro-gate CI wiring)
   seed-pack:

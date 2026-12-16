@@ -140,7 +140,7 @@ printf '#!/usr/bin/env bash\nif true\n  echo "unclosed"\n' > "$HERM/tools/fixtur
 # CDT-628-C1: the service directory is carved out of every discovery kind —
 # a broken script planted under control-plane/ must never reach the output.
 printf '#!/usr/bin/env bash\nif true\n  echo "unclosed"\n' > "$HERM/control-plane/broken.sh"
-git -C "$HERM" init -q
+git -C "$HERM" init -b master -q
 git -C "$HERM" add -A
 git -C "$HERM" -c user.email=t@t.invalid -c user.name=t commit -qm init
 

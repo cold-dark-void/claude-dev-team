@@ -46,7 +46,7 @@ REPO_LOGICAL=$(cd "$REPO" && pwd)
 REPO_PHYSICAL=$(cd "$REPO" && pwd -P)
 
 # ---- fixture repo (MROOT and WTROOT come from here) -------------------------
-git -C "$REPO" init -q . || { echo "FAIL: git init"; exit 1; }
+git -C "$REPO" init -b master -q . || { echo "FAIL: git init"; exit 1; }
 
 # ---- extract ----------------------------------------------------------------
 FENCE="$(fence_nth "$RETRO_MD" '### Step 1b: Scheduled path lock' 1)" || FENCE=""

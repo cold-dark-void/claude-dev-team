@@ -148,7 +148,7 @@ rm -rf "$R"
 # ------------------------------------------------------- root resolution rule
 
 R=$(mktemp -d "$TMPDIR/gate-repo.XXXXXX")
-git init -q "$R"
+git init -b master -q "$R"
 mkdir -p "$R/.claude"
 git -C "$R" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m seed
 git -C "$R" worktree add -q "$R/.worktrees/CDT-1" -b feat/CDT-1 2>/dev/null

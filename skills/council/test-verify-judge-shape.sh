@@ -46,7 +46,7 @@ FIX_MT="$ROOT/skills/council/fixtures/finalize-missing-tid"
 
 REPO="$TMP/repo"
 mkdir -p "$REPO"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 
 if [ ! -f "$VJS" ]; then
   echo "FAIL: verify-judge-shape.sh is missing"

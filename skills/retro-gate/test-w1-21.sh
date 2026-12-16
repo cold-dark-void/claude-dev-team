@@ -66,7 +66,7 @@ F6A=$(fence_nth "$RETRO" '### Step 6a: Short-circuit on empty input' 1) || F6A="
 [ -n "$F6A" ] && ok "Step 6a fence extracts" || bad "Step 6a fence extracts"
 REPO="$TMP/repo"
 mkdir -p "$REPO"
-env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" init -q .
+env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" init -b master -q .
 fence_exec "$TMP/trial" "$REPO" "$F6A" CLAUDE_PLUGIN_ROOT="$ROOT" \
   MODE=single AUTO=0 \
   CLASSIFIED_PROPOSALS= OBSERVATIONS= \

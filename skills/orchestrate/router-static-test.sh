@@ -488,7 +488,7 @@ else
     T17_TMP=$(mktemp -d "${TMPDIR:-/tmp}/router-t17.XXXXXX")
     (
       cd "$T17_TMP" || exit 1
-      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q .
+      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -b master -q .
       mkdir -p skills
       : > skills/plugin-dir.sh
       chmod +x skills/plugin-dir.sh

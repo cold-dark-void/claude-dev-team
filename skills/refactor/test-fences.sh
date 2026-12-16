@@ -40,7 +40,7 @@ OUTSIDE="$WORK/elsewhere"
 mkdir -p "$REPO/src" "$REPO/docs" "$SIBLING" "$OUTSIDE"
 
 # ---- fixture repo: src/a.txt with two commits, a test file beside it -------
-git -C "$REPO" init -q . || { echo "FAIL: git init"; exit 1; }
+git -C "$REPO" init -b master -q . || { echo "FAIL: git init"; exit 1; }
 printf 'one\n' > "$REPO/src/a.txt"
 printf 'package src\n' > "$REPO/src/foo_test.go"
 printf 'package docs\n' > "$REPO/docs/bar_test.go"

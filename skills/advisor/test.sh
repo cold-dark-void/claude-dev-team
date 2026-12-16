@@ -517,7 +517,7 @@ if [ "$RC" -eq 64 ]; then pass "t22-bad-evidence-empty-64"; else fail "t22-bad-e
 # git-common-dir MROOT never touches the real .claude/autopilot/.
 # =============================================================================
 FXM="$TMP/fxmroot"
-git init -q "$FXM"
+git init -b master -q "$FXM"
 fin_card() { # fin_card <finalize args...> — finalize with card context, cwd $FXM
   (cd "$FXM" && CLAUDE_PLUGIN_ROOT="$ROOT" ADVISOR_STATE_ROOT="$TSTATE" \
     bash "$ASK" finalize "$@") 2>"$TMP/fin.err"

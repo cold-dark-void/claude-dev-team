@@ -947,6 +947,121 @@ run_in "$REPO" --cached
 expect_rc 1 "CDT-708 AC9: --cached reads the index frontmatter, not the worktree flag"
 rm -rf "$REPO"
 
+# 19b. SPEC-053 AC3 — the CI event-range resolver never degenerates on a
+# workflow_dispatch run. A dispatch event carries no before/after SHAs; the
+# pre-fix workflow step built "^.." from the empty payload and
+# check-bump-class.sh exited 64 (--range requires BASE..TIP), cancelling the
+# all-tests job. Range resolution now lives in resolve-event-range.sh so this
+# suite can drive every event shape. Push and pull_request shapes are asserted
+# unchanged.
+RESOLVE="$HERE/resolve-event-range.sh"
+R_ERR=$(mktemp "${TMPDIR:-/tmp}/bump-class-rerr-XXXXXX")
+R_EVENT="" R_PR_BASE="" R_PR_HEAD="" R_PUSH_BEFORE="" R_PUSH_AFTER="" ERR=""
+
+run_resolve_in() { # run_resolve_in <dir> — reads the R_* event variables above
+  local d="$1"
+  RC=0
+  OUT=$(cd "$d" && EVENT_NAME="$R_EVENT" PR_BASE="$R_PR_BASE" PR_HEAD="$R_PR_HEAD" \
+    PUSH_BEFORE="$R_PUSH_BEFORE" PUSH_AFTER="$R_PUSH_AFTER" bash "$RESOLVE" 2>"$R_ERR") && RC=0 || RC=$?
+  ERR=$(cat "$R_ERR")
+}
+
+REPO=$(make_repo)
+R_BASE=$(git -C "$REPO" rev-parse HEAD)
+printf '%s\n' '# more' >>"$REPO/skills/status/SKILL.md"
+git -C "$REPO" commit -qam "fix: second commit"
+R_TIP=$(git -C "$REPO" rev-parse HEAD)
+
+# dispatch, 2+ commits: the tip range, announced as a notice
+R_EVENT=workflow_dispatch R_PR_BASE="" R_PR_HEAD="" R_PUSH_BEFORE="" R_PUSH_AFTER=""
+run_resolve_in "$REPO"
+expect_rc 0 "SPEC-053 AC3: dispatch resolves with no usage error"
+if [ "$OUT" = "HEAD^..HEAD" ]; then
+  pass "SPEC-053 AC3: dispatch range is the single-commit HEAD^..HEAD (got: $OUT)"
+else
+  fail "SPEC-053 AC3: dispatch range is the single-commit HEAD^..HEAD" "got: '$OUT'"
+fi
+case "$ERR" in
+  *'::notice::'*) pass "SPEC-053 AC3: dispatch explains the fallback with ::notice::" ;;
+  *) fail "SPEC-053 AC3: dispatch explains the fallback with ::notice::" "stderr: $ERR" ;;
+esac
+# The resolved range must run clean through the checker — never exit 64.
+run_in "$REPO" --range "$OUT"
+expect_rc 0 "SPEC-053 AC3: check-bump-class.sh accepts the dispatch range (no exit 64)"
+
+# dispatch on a repo whose HEAD has no parent: skip, announce, no range
+SINGLE=$(make_repo)
+R_EVENT=workflow_dispatch R_PR_BASE="" R_PR_HEAD="" R_PUSH_BEFORE="" R_PUSH_AFTER=""
+run_resolve_in "$SINGLE"
+expect_rc 0 "SPEC-053 AC3: dispatch on a parentless HEAD resolves with no usage error"
+expect_empty "SPEC-053 AC3: dispatch on a parentless HEAD prints no range (the step skips)"
+case "$ERR" in
+  *'::notice::'*) pass "SPEC-053 AC3: the skip is announced with ::notice::" ;;
+  *) fail "SPEC-053 AC3: the skip is announced with ::notice::" "stderr: $ERR" ;;
+esac
+rm -rf "$SINGLE"
+
+# push and pull_request shapes are unchanged
+R_EVENT=push R_PUSH_BEFORE="0000000000000000000000000000000000000000" R_PUSH_AFTER="$R_TIP"
+run_resolve_in "$REPO"
+if [ "$OUT" = "origin/master..$R_TIP" ]; then
+  pass "SPEC-053 AC3: push-create range unchanged (origin/master..<after>)"
+else
+  fail "SPEC-053 AC3: push-create range unchanged (origin/master..<after>)" "got: '$OUT'"
+fi
+R_EVENT=push R_PUSH_BEFORE="$R_BASE" R_PUSH_AFTER="$R_TIP"
+run_resolve_in "$REPO"
+if [ "$OUT" = "$R_BASE..$R_TIP" ]; then
+  pass "SPEC-053 AC3: push range unchanged (<before>..<after>)"
+else
+  fail "SPEC-053 AC3: push range unchanged (<before>..<after>)" "got: '$OUT'"
+fi
+R_EVENT=push R_PUSH_BEFORE="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" R_PUSH_AFTER="$R_TIP"
+run_resolve_in "$REPO"
+if [ "$OUT" = "$R_TIP^..$R_TIP" ]; then
+  pass "SPEC-053 AC3: force-push range unchanged (<after>^..<after>)"
+else
+  fail "SPEC-053 AC3: force-push range unchanged (<after>^..<after>)" "got: '$OUT'"
+fi
+case "$ERR" in
+  *'::warning::'*) pass "SPEC-053 AC3: force-push keeps its ::warning::" ;;
+  *) fail "SPEC-053 AC3: force-push keeps its ::warning::" "stderr: $ERR" ;;
+esac
+R_EVENT=pull_request R_PUSH_BEFORE="" R_PUSH_AFTER="" R_PR_BASE="$R_BASE" R_PR_HEAD="$R_TIP"
+run_resolve_in "$REPO"
+if [ "$OUT" = "$R_BASE..$R_TIP" ]; then
+  pass "SPEC-053 AC3: pull_request range unchanged (base..head)"
+else
+  fail "SPEC-053 AC3: pull_request range unchanged (base..head)" "got: '$OUT'"
+fi
+rm -rf "$REPO"
+
+# The checker's usage contract is untouched: an empty range is still refused.
+DEG_REPO=$(make_repo)
+run_in "$DEG_REPO" --range '^..'
+expect_rc 64 "SPEC-053 AC3: the degenerate '^..' range is still a checker usage error"
+rm -rf "$DEG_REPO"
+
+RC=0
+OUT=$(bash "$RESOLVE" -h 2>&1) && RC=0 || RC=$?
+expect_rc 64 "SPEC-053 AC3: resolver -h is a usage exit"
+RC=0
+OUT=$(bash "$RESOLVE" --nope 2>&1) && RC=0 || RC=$?
+expect_rc 64 "SPEC-053 AC3: resolver rejects an unknown argument"
+rm -f "$R_ERR"
+
+# Wiring: the workflow step drives the resolver and configures no runner state
+# (SPEC-053 AC5 — the fix is in the fixtures and the range, never in git config).
+W_STEP=$(grep -n 'bash skills/release/resolve-event-range.sh' "$HERE/../../.github/workflows/smoke.yml" | head -1)
+W_CHK=$(grep -n 'bash skills/release/check-bump-class.sh --range "$RANGE"' "$HERE/../../.github/workflows/smoke.yml" | head -1)
+W_CFG=$(grep -c 'git config' "$HERE/../../.github/workflows/smoke.yml" || true)
+if [ -n "$W_STEP" ] && [ -n "$W_CHK" ] && [ "$W_CFG" = "0" ]; then
+  pass "SPEC-053 AC3/AC5 wiring: smoke.yml resolves the range ($W_STEP) then checks it ($W_CHK), with no git config step"
+else
+  fail "SPEC-053 AC3/AC5 wiring: smoke.yml resolves the range then checks it, with no git config step" \
+    "step='$W_STEP' check='$W_CHK' gitconfig='$W_CFG'"
+fi
+
 # 20. AC8 B4 (advisory) — wiring: /release Step 4.11 runs the checker and
 # hard-stops on non-zero; githooks/pre-commit runs --cached on master/main only.
 B4_REL=$(grep -n 'skills/release/check-bump-class.sh' "$HERE/SKILL.md" | head -1)

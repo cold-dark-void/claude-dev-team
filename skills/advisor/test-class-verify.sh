@@ -45,7 +45,7 @@ mkdir -p "$ST" "$FX" "$STUB"
 
 # Fixture MROOT: append-card.sh (invoked by finalize) resolves the ledger from
 # git-common-dir, so finalize runs with cwd inside the fixture repo.
-git init -q "$FX"
+git init -b master -q "$FX"
 
 # PDH stub: `file <rel>` maps to $STUB/<rel>. Real scripts are copied below so
 # the extracted 6c fences exercise the shipped code, hermetically.

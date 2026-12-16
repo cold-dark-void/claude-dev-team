@@ -22,7 +22,7 @@ WT="${TMP}-wt"
 trap cleanup EXIT
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-git init -q "$TMP"
+git init -b master -q "$TMP"
 git -C "$TMP" config user.email t@t.invalid
 git -C "$TMP" config user.name t
 git -C "$TMP" commit -q --allow-empty -m root

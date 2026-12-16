@@ -32,7 +32,7 @@ FARM="$HERMETIC_ROOT/farm"
 path_farm "$FARM" git mkdir mktemp cat rm dirname basename chmod sed sort grep
 REPO="$HERMETIC_ROOT/repo"
 mkdir -p "$REPO"
-git -C "$REPO" init -q .
+git -C "$REPO" init -b master -q .
 cd "$REPO" || exit 1
 
 # scan <args...> — sets OUT, RC
@@ -110,7 +110,7 @@ EOF
 chmod +x "$FARM/semgrep"
 mkdir -p "$REPO/sub"
 printf 'keep\n' >"$REPO/staged-file.txt"
-env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" init -q
+env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" init -b master -q
 env -u GIT_DIR -u GIT_WORK_TREE git -C "$REPO" add staged-file.txt
 printf 'new\n' >"$REPO/untracked-file.txt"
 RC=0

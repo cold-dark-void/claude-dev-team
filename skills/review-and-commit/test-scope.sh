@@ -14,7 +14,7 @@ bad() { echo "FAIL: $1"; fail=$((fail + 1)); }
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/rc-scope.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
-git init -q "$TMP/repo"
+git init -b master -q "$TMP/repo"
 git -C "$TMP/repo" -c user.email=t@t -c user.name=t commit -qm init --allow-empty
 printf 'tracked\n' >"$TMP/repo/tracked.txt"
 git -C "$TMP/repo" add tracked.txt

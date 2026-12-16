@@ -98,7 +98,7 @@ MOCKUPS_GUARD_EXTRA_EXEMPT="$SCOPE/ChatFirst.dc.html" run_guard
 # 7. pinned baseline commit missing
 FIX="$ROOT/no-pin"
 mkdir -p "$FIX"
-git -C "$FIX" init --quiet >/dev/null 2>&1
+git -C "$FIX" init -b master --quiet >/dev/null 2>&1
 git -C "$FIX" -c user.email=t@example.com -c user.name=t commit --quiet --allow-empty -m init >/dev/null 2>&1
 OUT=$(bash "$GUARD" --root "$FIX" 2>&1)
 RC=$?

@@ -38,7 +38,7 @@ fail() {
 new_project() {
   local name="$1" root
   root=$(mktemp -d "$TMPDIR/surfaces-$name.XXXXXX")
-  git init -q "$root"
+  git init -b master -q "$root"
   mkdir -p "$root/.claude"
   git -C "$root" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m seed
   printf '%s\n' "$root"

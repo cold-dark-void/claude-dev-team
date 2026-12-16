@@ -772,7 +772,7 @@ c2_cleanup() { rm -rf "$C2_TMP"; }
 # chain with prior cleanup if any — TMPROOT also cleaned by trap; stack handlers
 trap 'rm -rf "$C2_TMP"; cleanup' EXIT
 
-git init -q "$C2_TMP" || { fail "c2 git init"; C2_TMP=""; }
+git init -b master -q "$C2_TMP" || { fail "c2 git init"; C2_TMP=""; }
 if [ -n "$C2_TMP" ] && [ -d "$C2_TMP/.git" ]; then
   git -C "$C2_TMP" config user.email "test@example.com"
   git -C "$C2_TMP" config user.name "Test"
@@ -1260,7 +1260,7 @@ fi
 {
   C5_TMP=$(mktemp -d "${TMPDIR:-/tmp}/epic-c5.XXXXXX")
   keep_tmp "$C5_TMP"
-  git init -q "$C5_TMP" || { fail "c5 git init"; C5_TMP=""; }
+  git init -b master -q "$C5_TMP" || { fail "c5 git init"; C5_TMP=""; }
   if [ -n "$C5_TMP" ] && [ -d "$C5_TMP/.git" ]; then
     git -C "$C5_TMP" config user.email "test@example.com"
     git -C "$C5_TMP" config user.name "Test"

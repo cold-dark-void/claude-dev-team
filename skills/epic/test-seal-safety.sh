@@ -49,7 +49,7 @@ hook_seal_run() {
 # Sets: REPO
 mk_repo() {
   REPO=$(mktemp -d "${TMPDIR:-/tmp}/seal-safety-repo.XXXXXX")
-  git init -q "$REPO" || { fail "mk_repo git init"; return 1; }
+  git init -b master -q "$REPO" || { fail "mk_repo git init"; return 1; }
   git -C "$REPO" symbolic-ref HEAD refs/heads/master
   printf 'line1\n' >"$REPO/README.md"
   git -C "$REPO" add README.md

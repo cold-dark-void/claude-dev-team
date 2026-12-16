@@ -48,7 +48,7 @@ seed_plugin_triplet() {
 make_bare_project() {
   local dir="$1"
   mkdir -p "$dir"
-  git init -q "$dir"
+  git init -b master -q "$dir"
   # no .claude at all
 }
 

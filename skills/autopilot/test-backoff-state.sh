@@ -43,7 +43,7 @@ fi
 # ---- Fake MROOT -------------------------------------------------------------
 REPO="$TMP/repo"
 mkdir -p "$REPO/.claude/autopilot"
-( cd "$REPO" && git init -q ) || { echo "FAIL: git init"; exit 1; }
+( cd "$REPO" && git init -b master -q ) || { echo "FAIL: git init"; exit 1; }
 cd "$REPO" || { echo "FAIL: cd"; exit 1; }
 
 TICKET="T1"

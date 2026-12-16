@@ -77,7 +77,7 @@ make_push_repo() { # make_push_repo — hook + checker clone with a bare origin
   local d origin
   d=$(mktemp -d "${TMPDIR:-/tmp}/master-tagged-push-XXXXXX")
   origin="$d-origin.git"
-  git init -q --bare "$origin"
+  git init -b master -q --bare "$origin"
   git -C "$d" init -q -b master
   git -C "$d" config user.email "test@example.com"
   git -C "$d" config user.name "Test"
@@ -259,7 +259,7 @@ else
   fail "install-git-hooks.sh does not name both hooks"
 fi
 IH=$(mktemp -d "${TMPDIR:-/tmp}/master-tagged-install-XXXXXX")
-git -C "$IH" init -q
+git -C "$IH" init -b master -q
 git -C "$IH" config user.email "test@example.com"
 git -C "$IH" config user.name "Test"
 mkdir -p "$IH/githooks"

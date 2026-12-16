@@ -59,7 +59,7 @@ awk -v out="$HOOK" '
 [ -s "$HOOK" ] || die "could not extract escalation-gate.sh template from SKILL.md"
 chmod +x "$HOOK"
 
-git init -q "$REPO" || die "git init failed"
+git init -b master -q "$REPO" || die "git init failed"
 git -C "$REPO" config user.email "test@example.com"
 git -C "$REPO" config user.name "Test"
 git -C "$REPO" commit --allow-empty -q -m init || die "empty commit failed"

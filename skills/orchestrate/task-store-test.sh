@@ -66,7 +66,7 @@ new_repo() {
   local name="$1"
   local repo="$BASE/$name"
   mkdir -p "$repo"
-  git init -q "$repo" || die "git init $name"
+  git init -b master -q "$repo" || die "git init $name"
   git -C "$repo" config user.email "test@example.com"
   git -C "$repo" config user.name "Test"
   git -C "$repo" commit --allow-empty -q -m init || die "empty commit $name"

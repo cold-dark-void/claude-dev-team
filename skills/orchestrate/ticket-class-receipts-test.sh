@@ -660,7 +660,7 @@ if want_ac; then
      && [ -f "$WORK/base/tools/spec-lint.sh" ]; then
     # The linter's file discovery is git-backed; give the archive the same
     # tracked context, or the scan sets differ for a non-semantic reason.
-    git -C "$WORK/base" init -q . >/dev/null 2>&1
+    git -C "$WORK/base" init -b master -q . >/dev/null 2>&1
     git -C "$WORK/base" add -A >/dev/null 2>&1
     # Tool-constant compare (as with the mirror pair below): lint the base
     # tree with HEAD's spec-lint + m14-ac-split — faa0249's own copies carry
@@ -753,7 +753,7 @@ if want_ac; then
     git -C "$ROOT" archive HEAD    | tar -x -C "$WORK/mirror/head" || PRC=$?
     git -C "$ROOT" archive faa0249 | tar -x -C "$WORK/mirror/base" || PRC=$?
     for side in head base; do
-      git -C "$WORK/mirror/$side" init -q . >/dev/null 2>&1 || PRC=$?
+      git -C "$WORK/mirror/$side" init -b master -q . >/dev/null 2>&1 || PRC=$?
       git -C "$WORK/mirror/$side" add -A    >/dev/null 2>&1 || PRC=$?
     done
     # Tool-constant pair: lint BOTH trees with HEAD's tooling. The base

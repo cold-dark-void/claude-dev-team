@@ -240,7 +240,7 @@ fi
 # The adjust-agent dashboard prints one count for an empty directives file.
 DASH_REPO="$WORK/dash"
 mkdir -p "$DASH_REPO/.claude/memory/pm"
-git -C "$DASH_REPO" init -q .
+git -C "$DASH_REPO" init -b master -q .
 : > "$DASH_REPO/.claude/memory/pm/directives.md"
 DASH=$(fence_nth "$SKD/adjust-agent/SKILL.md" "## Step 4: Dashboard mode" 1)
 run_fence "$DASH" "$DASH_REPO"

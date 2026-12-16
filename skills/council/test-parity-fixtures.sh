@@ -67,7 +67,7 @@ fi
 # three parallel() sites.
 PREPO="$TMPDIR/parity-repo"
 mkdir -p "$PREPO"
-git init -q "$PREPO"
+git init -b master -q "$PREPO"
 OBS="$TMPDIR/observed.tsv"
 
 SPEC='specs/core/SPEC-013-adversarial-council-tribunal.md'

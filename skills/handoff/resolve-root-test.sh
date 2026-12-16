@@ -28,7 +28,7 @@ if [ -x "$RESOLVE" ]; then ok; else bad "T0 resolve-root.sh missing/not executab
 # Fake target git repo (simulates claude-dev-team)
 TARGET="$WORK/target-repo"
 mkdir -p "$TARGET"
-git -C "$TARGET" init -q
+git -C "$TARGET" init -b master -q
 git -C "$TARGET" config user.email "t@example.com"
 git -C "$TARGET" config user.name "t"
 echo x >"$TARGET/README"
@@ -253,7 +253,7 @@ else bad "T8 project=worktree rc=$RC mroot=$MROOT err=$(cat "$WORK/t8.err")"; fi
 # ---- T9: MROOT equal to $HOME/.claude is refused ----
 FAKE_HOME="$WORK/home"
 mkdir -p "$FAKE_HOME/.claude"
-git -C "$FAKE_HOME/.claude" init -q
+git -C "$FAKE_HOME/.claude" init -b master -q
 git -C "$FAKE_HOME/.claude" config user.email "t@example.com"
 git -C "$FAKE_HOME/.claude" config user.name "t"
 echo y >"$FAKE_HOME/.claude/README"
@@ -269,13 +269,13 @@ else bad "T9 nested claude root rc=$RC err=$(cat "$WORK/t9.err")"; fi
 # ---- T10: submodule cwd maps MROOT to the super checkout ----
 SUPER="$WORK/super"
 mkdir -p "$SUPER/.git/modules"
-git -C "$SUPER" init -q
+git -C "$SUPER" init -b master -q
 git -C "$SUPER" config user.email "t@example.com"
 git -C "$SUPER" config user.name "t"
 echo s >"$SUPER/README"
 git -C "$SUPER" add README
 git -C "$SUPER" commit -q -m "init"
-git init -q --bare "$SUPER/.git/modules/child"
+git init -b master -q --bare "$SUPER/.git/modules/child"
 mkdir -p "$SUPER/child"
 printf 'gitdir: %s\n' "$SUPER/.git/modules/child" >"$SUPER/child/.git"
 set +e

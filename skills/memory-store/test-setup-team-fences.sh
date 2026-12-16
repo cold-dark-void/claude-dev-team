@@ -59,7 +59,7 @@ done
 
 # make_proj <dir> — an empty git repo (no .claude/ yet)
 make_proj() {
-  mkdir -p "$1" && ( cd "$1" && git init -q . && git commit -q --allow-empty -m init )
+  mkdir -p "$1" && ( cd "$1" && git init -b master -q . && git commit -q --allow-empty -m init )
 }
 
 # run_fence <fence-text> <prefix> [VAR=value ...] — fresh bash, cwd = $PROJ.

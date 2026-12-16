@@ -96,7 +96,7 @@ trap 'rm -rf "$TMP"; hermetic_cleanup' EXIT
 
 REPO="$TMP/repo"
 mkdir -p "$REPO"
-git init -q "$REPO"
+git init -b master -q "$REPO"
 
 # DEFERRED_SHIP_GATE_CHECK is engine-finalize.sh's constant; §4c is its target.
 SHIP_GATE_REF='skills/autopilot/ship-gate-council.md §4c'
@@ -391,7 +391,7 @@ esac
 # =============================================================================
 DREPO="$TMP/diff-repo"
 mkdir -p "$DREPO"
-git init -q "$DREPO"
+git init -b master -q "$DREPO"
 git -C "$DREPO" config user.email fixture@example.invalid
 git -C "$DREPO" config user.name "fixture"
 printf '%s\n' 'package board' '' 'type State struct {' '  Turn int' '}' > "$DREPO/board.go"

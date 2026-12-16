@@ -118,7 +118,7 @@ build_fixture() {
   dir="$(mktemp -d "$TMPDIR/fixture.XXXXXX")"
   (
     cd "$dir" || exit 1
-    git init -q .
+    git init -b master -q .
     git symbolic-ref HEAD refs/heads/master
     printf 'base\n' >base.txt
     git add base.txt
@@ -139,7 +139,7 @@ build_conflict_fixture() {
   dir="$(mktemp -d "$TMPDIR/fixture-conflict.XXXXXX")"
   (
     cd "$dir" || exit 1
-    git init -q .
+    git init -b master -q .
     git symbolic-ref HEAD refs/heads/master
     printf 'line-one\n' >shared.txt
     git add shared.txt
@@ -164,7 +164,7 @@ build_untracked_collision_fixture() {
   dir="$(mktemp -d "$TMPDIR/fixture-collide.XXXXXX")"
   (
     cd "$dir" || exit 1
-    git init -q .
+    git init -b master -q .
     git symbolic-ref HEAD refs/heads/master
     printf 'base\n' >base.txt
     git add base.txt
@@ -186,11 +186,11 @@ build_untracked_collision_fixture() {
 build_bc3_fixture() {
   local origin main
   origin="$(mktemp -d "$TMPDIR/bc3-origin.XXXXXX")" || return 1
-  git init -q --bare "$origin" || return 1
+  git init -b master -q --bare "$origin" || return 1
   main="$(mktemp -d "$TMPDIR/bc3-main.XXXXXX")" || return 1
   (
     cd "$main" || exit 1
-    git init -q .
+    git init -b master -q .
     git symbolic-ref HEAD refs/heads/master
     printf 'base\n' >base.txt
     git add base.txt
