@@ -63,6 +63,23 @@ type Capture struct {
 	// turn belongs to the current turn: a later frame moves the reading, so the
 	// stamp is never the sticky latch that closed CDT-816 mid-release.
 	turnEndTS time.Time
+	// toolTS is the moment of the LAST tool-boundary frame the capture decoded
+	// (SPEC-044 CDT-828 AC1): the mid-turn boundary a queued correction rides.
+	// A host whose spec names no tool-boundary source never stamps it — the
+	// reading reports no boundary, never a guess.
+	toolTS time.Time
+	// answered stamps the response that answered one request id this client
+	// wrote (SPEC-044 CDT-828 AC2): the host's answer to a `session/prompt`
+	// frame is the witness that the session consumed that frame, so the steer
+	// leg journals a correction as injected on this stamp and never on the
+	// write. nil is a capture that has read no answer.
+	answered map[int]string
+	// armed names the request ids whose answer the writer is watching
+	// (SPEC-044 CDT-828 AC2): the steer leg arms a frame's id as it writes the
+	// frame, and only an answer that lands after the arm is a witness. Request
+	// ids are reused on this transport — the session frame of the route answers
+	// under id 1, and so can a prompt — so an un-armed id records nothing.
+	armed map[int]bool
 
 	// knownIDs are the request ids of the frames this client sent: the session
 	// frame of the route it rides, the in-flight id the run's shim reported
@@ -256,6 +273,7 @@ func (c *Capture) consumeLine() {
 func (c *Capture) readFrame(line string) {
 	sp, known := specs[c.host]
 	c.noteUnknownResponse(line)
+	c.noteResponseAnswer(line)
 	if known {
 		src := c.idSource
 		if src == nil {
@@ -271,6 +289,9 @@ func (c *Capture) readFrame(line string) {
 		if sp.TurnEndFromLine != nil && sp.TurnEndFromLine(line) {
 			c.turnEnd = true
 			c.turnEndTS = time.Now().UTC()
+		}
+		if sp.ToolBoundaryFromLine != nil && sp.ToolBoundaryFromLine(line) {
+			c.toolTS = time.Now().UTC()
 		}
 		if sp.SessionTextFromLine != nil {
 			c.appendText(sp.SessionTextFromLine(line))
@@ -390,6 +411,90 @@ func (c *Capture) TurnEndTS() string {
 		return ""
 	}
 	return journal.FormatTS(c.turnEndTS)
+}
+
+// noteResponseAnswer records the moment a response answered one of the request
+// ids this client wrote (SPEC-044 CDT-828 AC2). The answer to a `session/prompt`
+// frame — a frame with that id, a result, and no method — is the host's own
+// witness that the session took that prompt, so the steer leg closes a
+// correction on this stamp and never on the stdin write. A frame that is not a
+// response, and a response to an id this client never sent, record nothing.
+//
+// It runs under the capture's mutex, the way every readFrame reading does.
+func (c *Capture) noteResponseAnswer(line string) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return
+	}
+	var frame struct {
+		Method string          `json:"method"`
+		ID     *int            `json:"id"`
+		Result json.RawMessage `json:"result"`
+		Error  json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return
+	}
+	if frame.Method != "" || frame.ID == nil ||
+		len(frame.Result) == 0 || len(frame.Error) != 0 {
+		// A JSON-RPC error answer names a refused request: it is no witness
+		// that the session took the frame, so it records nothing and the
+		// correction stays queued.
+		return
+	}
+	id := *frame.ID
+	if !c.knownIDs[id] || !c.armed[id] {
+		// Only a frame the writer armed answers: an id reused by the route's
+		// own handshake cannot witness a correction written later.
+		return
+	}
+	if c.answered == nil {
+		c.answered = map[int]string{}
+	}
+	c.answered[id] = journal.FormatTS(time.Now().UTC())
+}
+
+// ToolBoundary reports the tool-boundary reading (SPEC-044 CDT-828 AC1): the
+// journal stamp of the last tool frame this capture decoded, and false from a
+// host whose spec names no tool-boundary frame at all — the boundary gate's
+// fail-open answer, so a transport that streams no tool frame is never made to
+// queue a correction. ("", true) is a host that names the frame and has streamed
+// none yet: the boundary has not landed.
+func (c *Capture) ToolBoundary() (string, bool) {
+	sp, known := specs[c.host]
+	if !known || sp.ToolBoundaryFromLine == nil {
+		return "", false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.toolTS.IsZero() {
+		return "", true
+	}
+	return journal.FormatTS(c.toolTS), true
+}
+
+// SteerAnswer returns the stamp of the response that answered one request id
+// this client wrote (SPEC-044 CDT-828 AC2), and "" when the host has answered
+// nothing for it. It is the whole of the steer leg's consumption proof for the
+// host whose steer frame names a request id.
+func (c *Capture) SteerAnswer(requestID int) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.answered[requestID]
+}
+
+// ArmSteerAnswer starts the watch on one request id (SPEC-044 CDT-828 AC2): the
+// steer leg calls it as it writes the frame, and any answer recorded for the id
+// before the arm is dropped. An id the route's own handshake answered is
+// thereby no witness for a correction written later.
+func (c *Capture) ArmSteerAnswer(requestID int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.armed == nil {
+		c.armed = map[int]bool{}
+	}
+	c.armed[requestID] = true
+	delete(c.answered, requestID)
 }
 
 // HandshakeError reports why the host refused to open the session: the

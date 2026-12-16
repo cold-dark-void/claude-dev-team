@@ -187,6 +187,49 @@ func (n Native) CapturedTurnEndTS() string {
 	return src.TurnEndTS()
 }
 
+// CapturedToolBoundary reports the tool boundary the runner's stdout sink
+// decoded (SPEC-044 CDT-828 AC1): the reading through ToolBoundarySource, the
+// same capture the banner tail rides. A nil sink, io.Discard, any plain writer,
+// and a sink whose host names no tool frame report named=false — the boundary
+// gate's fail-open answer, so the correction is delivered on the tick.
+func (n Native) CapturedToolBoundary() (string, bool) {
+	src, ok := n.Stdout.(ToolBoundarySource)
+	if !ok {
+		return "", false
+	}
+	return src.ToolBoundary()
+}
+
+// CapturedSteerAnswer reports the stamp of the answer the runner's stdout sink
+// read for one request id this client wrote (SPEC-044 CDT-828 AC2): the reading
+// through SteerAnswerSource. A sink that reads no answers reports "" — the
+// frame's consumption is not observable on that transport.
+func (n Native) CapturedSteerAnswer(requestID int) string {
+	src, ok := n.Stdout.(SteerAnswerSource)
+	if !ok {
+		return ""
+	}
+	return src.SteerAnswer(requestID)
+}
+
+// SteerAnswerArmer is the capture contract for starting the watch on one
+// request id (SPEC-044 CDT-828 AC2): the writer arms the id as it writes the
+// frame, so only an answer that lands after the write is a witness.
+type SteerAnswerArmer interface {
+	ArmSteerAnswer(int)
+}
+
+// ArmSteerAnswer arms one request id the supervision loop is about to write a
+// frame for (SPEC-044 CDT-828 AC2). A sink that reads no answers takes it and
+// remembers nothing.
+func (n Native) ArmSteerAnswer(requestID int) {
+	src, ok := n.Stdout.(SteerAnswerArmer)
+	if !ok {
+		return
+	}
+	src.ArmSteerAnswer(requestID)
+}
+
 // capEnvKeys are the two budget-cap names the run-scoped environment channel
 // owns. hostadapter's proven-name table (hostadapter.EnvCapWallclock and
 // EnvCapIteration) is the source of truth; these literals mirror it because

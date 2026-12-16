@@ -3,6 +3,7 @@ package chief
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -1448,10 +1449,12 @@ type CorrectRequest struct {
 	SessionID string `json:"session_id,omitempty"`
 }
 
-// Correct sends one correction to a running session at its next step
-// boundary, without interrupting a turn (AC4): the C6 steer path — the host
-// adapter encodes the host's control-message frame and hands it to the node
-// agent's steer verb — unchanged.
+// Correct queues one correction (AC4 of CDT-648, SPEC-044 ### CDT-828 AC1): the
+// C6 steer path — the host adapter encodes the host's control-message frame and
+// hands it to the node agent's steer verb, which records the intent row and
+// injects the frame at the next boundary the client can observe. The verb
+// returns once the correction is queued; the state it reaches reads on
+// RunStatus.corrections.
 //
 // The session id the frame addresses resolves in this order (SPEC-044
 // CDT-695 AC1/AC4): the request's session_id verbatim, then the in-memory
@@ -1504,6 +1507,110 @@ func (c *Chief) Correct(ctx context.Context, req CorrectRequest) error {
 	return c.Adapter.Steer(ctx, c.eng, hostadapter.SteerRequest{
 		RunID: req.RunID, Host: host, SessionID: session, Message: req.Message,
 	})
+}
+
+// The correction states one agent.steer pair reads (SPEC-044 ### CDT-828 AC2).
+// The set is closed: a pair is queued (its outcome row has not landed),
+// injected (the host session took the frame at a boundary), or failed (the
+// write errored).
+const (
+	CorrectionQueued   = "queued"
+	CorrectionInjected = "injected"
+	CorrectionFailed   = "failed"
+)
+
+// CorrectionReport is one correction's queue reading: the message the driver
+// posted and the state the pair reached.
+type CorrectionReport struct {
+	// Seq is the journal seq of the intent row — the pair's identity.
+	Seq int64 `json:"seq"`
+	// Number is the correction's position in the run's steer queue: the #n of
+	// the pair's idempotency key. 0 when the key names none.
+	Number int `json:"n,omitempty"`
+	// Message is the correction as the intent row recorded it.
+	Message string `json:"message,omitempty"`
+	// State is one of CorrectionQueued, CorrectionInjected, CorrectionFailed.
+	State string `json:"state"`
+	// At is the landing stamp: the boundary at which an injected frame reached
+	// the session, and the failure stamp of a failed write. Empty while the
+	// correction is queued.
+	At string `json:"at,omitempty"`
+	// QueuedTS is the intent row's stamp — when the correction entered the
+	// queue.
+	QueuedTS string `json:"queued_ts,omitempty"`
+	// Error names the write failure of a failed correction.
+	Error string `json:"error,omitempty"`
+}
+
+// correctionReports folds a run's correction queue off its replayed state
+// (SPEC-044 ### CDT-828 AC2), oldest first. The state is the journal's own
+// projection, so the reading costs no second read and a chiefd restart changes
+// nothing: an intent row with no outcome row is queued, and the takeover still
+// owns it — a queued correction is never a dropped one.
+//
+// The outcome payload decides the rest. `delivered: true` reads injected: the
+// agent journals it only where the frame's consumption is observable — on the
+// ACP transport at the host's answer to the frame's own request id, and on a
+// transport that carries no per-frame answer at the write, which the host's
+// probe proved (P-CC-C, P-OMP-C-C). A bare stdin write on a transport that has
+// an answer channel never closes a pair. `delivered: false` reads failed and
+// names the cause.
+func correctionReports(st *journal.State) []CorrectionReport {
+	var out []CorrectionReport
+	for _, e := range st.Effects {
+		if e.Effect != agent.EffectSteer {
+			continue
+		}
+		c := CorrectionReport{Seq: e.Seq, Number: correctionNumber(e.Key),
+			State: CorrectionQueued, QueuedTS: e.TS}
+		var intent struct {
+			Message string `json:"message"`
+		}
+		if len(e.Intent) > 0 && json.Unmarshal(e.Intent, &intent) == nil {
+			c.Message = intent.Message
+		}
+		if !e.Pending() {
+			var outcome struct {
+				Delivered *bool  `json:"delivered"`
+				At        string `json:"at"`
+				Boundary  string `json:"boundary"`
+				Error     string `json:"error"`
+			}
+			if len(e.Outcome) > 0 {
+				// A payload that does not decode answers failed with no cause:
+				// the pair closed and said nothing the reader can trust.
+				json.Unmarshal(e.Outcome, &outcome)
+			}
+			c.At = e.OutcomeTS
+			if outcome.Delivered != nil && *outcome.Delivered {
+				c.State = CorrectionInjected
+				if at := outcome.At; at != "" {
+					c.At = at
+				} else if outcome.Boundary != "" {
+					c.At = outcome.Boundary
+				}
+			} else {
+				c.State = CorrectionFailed
+				c.Error = outcome.Error
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// correctionNumber reads the #n of one steer pair's idempotency key
+// (`agent:steer:<run>#<n>`). A key that names no number answers 0.
+func correctionNumber(key string) int {
+	i := strings.LastIndex(key, "#")
+	if i < 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(key[i+1:])
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 // hostFromJournal derives the host of a run from its recorded start argv —
@@ -1616,6 +1723,13 @@ type RunStatus struct {
 	// keeps naming it: this is a serve-time reading, and it never rewrites the
 	// record.
 	Shipped bool `json:"shipped,omitempty"`
+	// Corrections is the correction queue (SPEC-044 ### CDT-828 AC2): one entry
+	// per agent.steer pair the journal carries, oldest first, each naming the
+	// state that correction reached — queued, injected (with the landing
+	// timestamp), or failed. This is the reading surface the corrections POST
+	// points at: GET /v1/runs and GET /v1/runs/{run} both serve it. Empty when
+	// the run carries no correction.
+	Corrections []CorrectionReport `json:"corrections,omitempty"`
 
 	// The journal readings the live-work fold rides, carried from the replay
 	// so the fold needs no second read. They are unexported: the payload is

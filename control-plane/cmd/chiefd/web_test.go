@@ -9017,13 +9017,13 @@ func TestTheChatNoticeIsTheBoardsThreePartCard(t *testing.T) {
 	}
 }
 
-// AC2: a message sent to a run rides POST /v1/runs/{run}/corrections, and
-// the thread quotes the Chief's own answer — the delivery the verb queued,
-// or the verbatim typed refusal. The composer posts the page's own body (a
-// message, no host): the Chief derives the host itself, so a run whose
-// start record names none is refused — the CDT-695 surface, shown and not
-// fixed here.
-func TestAChatCorrectionShowsDeliveredOrRefusedInTheThread(t *testing.T) {
+// AC2: a message sent to a run rides POST /v1/runs/{run}/corrections, and the
+// thread quotes the Chief's own answer — the state the verb reached (queued:
+// SPEC-044 ### CDT-828 AC2), or the verbatim typed refusal. The composer posts
+// the page's own body (a message, no host): the Chief derives the host itself,
+// so a run whose start record names none is refused — the CDT-695 surface,
+// shown and not fixed here.
+func TestAChatCorrectionShowsQueuedOrRefusedInTheThread(t *testing.T) {
 	js := webAsset(t, "app.js")
 
 	handler := regexp.MustCompile(
@@ -9038,9 +9038,9 @@ func TestAChatCorrectionShowsDeliveredOrRefusedInTheThread(t *testing.T) {
 	if strings.Contains(handler[1], "host") {
 		t.Error("the composer posts a host: the Chief derives the host itself")
 	}
-	// The thread's delivered line quotes the API's own answer field.
+	// The thread's queue line quotes the API's own state field.
 	mustMatch(t, "app.js", handler[1], regexp.MustCompile(
-		`Delivered for \$\{runID\} — \$\{res\.data\.delivered\}\.`))
+		`Recorded for \$\{runID\} — \$\{res\.data\.state\}\.`))
 	// The thread's refusal line is C4's verbatim pattern, read through
 	// apiRefusal (CDT-763-F3 ruling T6's null-body-safe reader).
 	mustMatch(t, "app.js", handler[1], regexp.MustCompile(`apiRefusal\(res\)`))
@@ -9073,18 +9073,19 @@ func TestAChatCorrectionShowsDeliveredOrRefusedInTheThread(t *testing.T) {
 	status, raw := postBody(t, srv, "/v1/runs/cdt-704-live-run/corrections",
 		`{"message":"the tail says the suite failed — retry from the green step","host":"claude-code"}`)
 	if status != http.StatusAccepted {
-		t.Fatalf("POST corrections = %d %s, want 202 delivered", status, raw)
+		t.Fatalf("POST corrections = %d %s, want 202 queued", status, raw)
 	}
 	var reply struct {
-		RunID     string `json:"run_id"`
-		Delivered string `json:"delivered"`
+		RunID string `json:"run_id"`
+		State string `json:"state"`
 	}
 	if err := json.Unmarshal([]byte(raw), &reply); err != nil {
 		t.Fatal(err)
 	}
-	if reply.RunID != "cdt-704-live-run" || reply.Delivered == "" {
-		t.Fatalf("the delivery answer carries run_id=%q delivered=%q, want both: the thread quotes them",
-			reply.RunID, reply.Delivered)
+	if reply.RunID != "cdt-704-live-run" || reply.State != "queued" {
+		t.Fatalf("the queue answer carries run_id=%q state=%q, want the run and %q: "+
+			"the thread quotes them (SPEC-044 ### CDT-828 AC2)",
+			reply.RunID, reply.State, "queued")
 	}
 	steer, err := os.ReadFile(filepath.Join(pidDir, "cdt-704-live-run.steer"))
 	if err != nil {

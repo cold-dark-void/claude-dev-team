@@ -1715,6 +1715,18 @@ type acpCapture struct {
 	// zero values are the start's: `session/new`, answered under id 1.
 	sessionFrame string
 	refusedID    int
+
+	// The CDT-828 readings (SPEC-044 ### CDT-828 AC1/AC2), decoded from the
+	// recorded fixture frames the same way hostadapter.Capture decodes them:
+	// toolTS is the stamp of the last tool frame, turnEndTS the stamp of the
+	// last ended-turn frame, and answered the stamp of the answer to each
+	// request id this client wrote through NoteRequestID.
+	toolTS    string
+	turnEnded bool
+	turnEndTS string
+	noted     map[int]bool
+	armed     map[int]bool
+	answered  map[int]string
 }
 
 // The request ids of the two session frames: the start's session/new (probe
@@ -1756,14 +1768,21 @@ func (c *acpCapture) consumeLine() {
 		return
 	}
 	var frame struct {
-		ID     *int `json:"id"`
+		Method string `json:"method"`
+		ID     *int   `json:"id"`
 		Result struct {
-			SessionID string `json:"sessionId"`
+			SessionID  string `json:"sessionId"`
+			StopReason string `json:"stopReason"`
 		} `json:"result"`
 		Error *struct {
 			Code    int    `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
+		Params struct {
+			Update struct {
+				SessionUpdate string `json:"sessionUpdate"`
+			} `json:"update"`
+		} `json:"params"`
 	}
 	if json.Unmarshal([]byte(line), &frame) != nil {
 		return
@@ -1773,6 +1792,36 @@ func (c *acpCapture) consumeLine() {
 		c.id = frame.Result.SessionID
 	case c.id == "" && frame.ID != nil && *frame.ID == c.refuseID() && frame.Error != nil:
 		c.handErr = fmt.Sprintf("code %d: %s", frame.Error.Code, frame.Error.Message)
+	}
+	// The CDT-828 readings (SPEC-044 ### CDT-828 AC1/AC2), mirroring the real
+	// capture's decodes: the tool boundary, the ended turn, and the answer to
+	// one request id this client wrote.
+	ts := journal.FormatTS(time.Now().UTC())
+	if frame.Method == "session/update" &&
+		(frame.Params.Update.SessionUpdate == "tool_call" ||
+			frame.Params.Update.SessionUpdate == "tool_call_update") {
+		c.toolTS = ts
+	}
+	if (frame.Method == "_x.ai/session/update" &&
+		frame.Params.Update.SessionUpdate == "turn_completed") ||
+		(frame.Method == "" && frame.ID != nil && frame.Result.StopReason != "") {
+		c.turnEnded = true
+		c.turnEndTS = ts
+	}
+	if frame.Method == "" && frame.ID != nil && c.noted[*frame.ID] && c.armed[*frame.ID] {
+		// The witness decode, the way the real capture runs it as its own
+		// pass: a response that carries a result and no error answered the id.
+		var answer struct {
+			Result json.RawMessage `json:"result"`
+			Error  json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal([]byte(line), &answer) == nil &&
+			len(answer.Result) > 0 && len(answer.Error) == 0 {
+			if c.answered == nil {
+				c.answered = map[int]string{}
+			}
+			c.answered[*frame.ID] = ts
+		}
 	}
 }
 
@@ -1798,6 +1847,99 @@ func (c *acpCapture) HandshakeSessionFrame() string {
 		return sessionNewFrameName
 	}
 	return c.sessionFrame
+}
+
+// NoteRequestID records one request id this client wrote (SPEC-044 CDT-829
+// AC2), so the capture recognises the response that answers it.
+func (c *acpCapture) NoteRequestID(id int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.noted == nil {
+		c.noted = map[int]bool{}
+	}
+	c.noted[id] = true
+}
+
+// ToolBoundary answers the CDT-828 AC1 boundary reading the way
+// hostadapter.Capture does: the stamp of the last tool frame the stream
+// decoded, and true — the host names tool frames. ACP is such a host, so the
+// second answer is never false here.
+func (c *acpCapture) ToolBoundary() (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.toolTS, true
+}
+
+// ArmSteerAnswer starts the watch on one request id, dropping any answer the
+// id drew before the arm (SPEC-044 CDT-828 AC2), the way hostadapter.Capture
+// does.
+func (c *acpCapture) ArmSteerAnswer(requestID int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.armed == nil {
+		c.armed = map[int]bool{}
+	}
+	c.armed[requestID] = true
+	delete(c.answered, requestID)
+}
+
+// SteerAnswer answers the CDT-828 AC2 witness: the stamp of the answer to one
+// request id this client wrote, "" when nothing answered it.
+func (c *acpCapture) SteerAnswer(requestID int) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.answered[requestID]
+}
+
+// TurnEnded reports the session's own end signal (CDT-690 AC2).
+func (c *acpCapture) TurnEnded() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.turnEnded
+}
+
+// TurnEndTS reports the stamp of the last ended-turn frame (SPEC-044 CDT-826
+// AC2), "" when the stream has named none.
+func (c *acpCapture) TurnEndTS() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.turnEndTS
+}
+
+// feed writes recorded fixture lines through the capture's own byte path, so
+// the mirror decodes the fixture's bytes and nothing synthesised for the test.
+func (c *acpCapture) feed(t *testing.T, lines ...string) {
+	t.Helper()
+	for _, l := range lines {
+		if _, err := c.Write([]byte(l + "\n")); err != nil {
+			t.Fatalf("feed %q: %v", l, err)
+		}
+	}
+}
+
+// fixtureLines reads one recorded ACP frame fixture out of
+// control-plane/hostadapter/testdata — the file's home — as its frame lines,
+// in recording order.
+func fixtureLines(t *testing.T, name string) []string {
+	t.Helper()
+	p, err := filepath.Abs(filepath.Join("..", "hostadapter", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, l := range strings.Split(string(raw), "\n") {
+		if strings.TrimSpace(l) != "" {
+			out = append(out, l)
+		}
+	}
+	if len(out) == 0 {
+		t.Fatalf("%s carries no frames", name)
+	}
+	return out
 }
 
 // The probe transcript's layout: the frames the agent answered with, then the
@@ -7280,4 +7422,250 @@ func TestRunnerExitCloseFoldsOnAHaltThatLandsAfterTheGuardRead(t *testing.T) {
 	if _, err := os.Stat(pidPath(runID)); !os.IsNotExist(err) {
 		t.Errorf("pidfile stat err = %v, want not exist — the close takes the run files", err)
 	}
+}
+
+// --- CDT-828: the correction queue injects at a boundary ------------------
+
+// steerPair reads one run's nth steer pair off the replayed state, failing the
+// test when the journal carries none.
+func steerPair(t *testing.T, eng *journal.Engine, runID string, n int) journal.RecordedEffect {
+	t.Helper()
+	e, ok := state(t, eng, runID).EffectByKey(fmt.Sprintf("agent:steer:%s#%d", runID, n))
+	if !ok {
+		t.Fatalf("run %s carries no agent.steer pair #%d", runID, n)
+	}
+	return e
+}
+
+// queuedWindow is the proof window for "queued, not written": it spans several
+// supervision ticks (pollInterval is 100 ms), so a loop that writes on the tick
+// is caught inside it.
+const queuedWindow = 700 * time.Millisecond
+
+// assertSteerQueued asserts the pair is still open and the child's stdin has
+// taken nothing for the window: the correction is queued on its journal row —
+// never dropped, and never written on a boundary the session has not reached
+// (SPEC-044 ### CDT-828 AC1).
+func assertSteerQueued(t *testing.T, eng *journal.Engine, runID, childIn string) {
+	t.Helper()
+	for deadline := time.Now().Add(queuedWindow); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+		if e := steerPair(t, eng, runID, 1); !e.Pending() {
+			t.Fatalf("the pair closed on %s with outcome %s — a stdin write is no witness "+
+				"that the session took the frame (SPEC-044 ### CDT-828 AC2)", e.OutcomeTS, e.Outcome)
+		}
+		if _, err := os.Stat(childIn); err == nil {
+			t.Fatalf("the frame reached the child's stdin with no boundary after the queue row " +
+				"(SPEC-044 ### CDT-828 AC1)")
+		}
+	}
+}
+
+// steerOutcome is one closed pair's outcome payload.
+type steerOutcome struct {
+	Delivered *bool  `json:"delivered"`
+	Injected  bool   `json:"injected"`
+	At        string `json:"at"`
+	Boundary  string `json:"boundary"`
+	RequestID int    `json:"request_id"`
+	Error     string `json:"error"`
+}
+
+// decodeSteerOutcome decodes one pair's outcome payload.
+func decodeSteerOutcome(t *testing.T, e journal.RecordedEffect) steerOutcome {
+	t.Helper()
+	var out steerOutcome
+	if err := json.Unmarshal(e.Outcome, &out); err != nil {
+		t.Fatalf("steer outcome %s: %v", e.Outcome, err)
+	}
+	return out
+}
+
+// waitForSteerInjected waits for one pair to close as injected and checks the
+// payload: delivered on the host's answer, the landing stamp, and the request
+// id of the frame the answer answered (SPEC-044 ### CDT-828 AC2).
+func waitForSteerInjected(t *testing.T, eng *journal.Engine, runID string, wantRequestID int) {
+	t.Helper()
+	st := waitFor(t, eng, runID, func(st *journal.State) bool {
+		eff, ok := st.EffectByKey("agent:steer:" + runID + "#1")
+		return ok && !eff.Pending()
+	}, "the injected steer outcome")
+	e, _ := st.EffectByKey("agent:steer:" + runID + "#1")
+	out := decodeSteerOutcome(t, e)
+	if out.Delivered == nil || !*out.Delivered {
+		t.Fatalf("steer outcome = %+v, want delivered:true", out)
+	}
+	if !out.Injected {
+		t.Errorf("steer outcome = %+v, want injected:true — the answer to the frame's "+
+			"request id is the witness that the session took it", out)
+	}
+	if out.At == "" {
+		t.Errorf("steer outcome = %+v, want a landing timestamp", out)
+	}
+	if out.RequestID != wantRequestID {
+		t.Errorf("steer outcome request_id = %d, want %d — the answer that closes the pair "+
+			"is the answer to the frame this client wrote", out.RequestID, wantRequestID)
+	}
+}
+
+// acpPromptFrame is the host adapter's Grok steer frame: the `session/prompt`
+// request that opens a turn, naming the session and carrying the correction as
+// data. The agent receives it from the adapter already encoded, so the test
+// hands over the same shape.
+// COPY-ACCEPTED: divergence-expected — hostadapter imports this package, so the
+// encoder cannot be shared. The same waiver covers the near-mirror fixture
+// builders chief.acpToolFrameLine and hostadapter.toolUpdateFrameLine: each
+// package's test encodes the same tool frame locally.
+func acpPromptFrame(requestID int, session, text string) string {
+	return fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/prompt",`+
+		`"params":{"sessionId":%q,"prompt":[{"type":"text","text":%q}]}}`, requestID, session, text)
+}
+
+// AC4 shape (a) (SPEC-044 ### CDT-828): the long single turn. The fixture is the
+// recorded S29 shape — one turn, the handshake, the premise as the session's one
+// user message, and tool frames streaming with no turn end. A correction posted
+// while that turn is open queues on its intent row, is written at the next tool
+// boundary, and closes injected on the host's answer to the frame's own request
+// id.
+//
+// Pre-fix this proof fails: the shipped loop wrote the frame on the next 100 ms
+// tick and closed the pair `delivered: true` on the bare stdin write — the S21
+// record and the S29 note that never reached the session.
+func TestMidTurnCorrectionIsQueuedThenInjectedAtAToolBoundary(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-828"
+	childIn := filepath.Join(t.TempDir(), "injected.txt")
+	t.Setenv("CDT828_TEST_STEER_OUT", childIn)
+	t.Setenv("DEVTEAM_STALL_LIMIT", "270")
+
+	const session = "01a2702e-89f2-72a0-aac8-76e9fe74c6f3"
+	frames := fixtureLines(t, "grok-acp-long-turn-frames.jsonl")
+	cap := &acpCapture{}
+	// The turn is open: the session is id-bearing, the premise landed as the
+	// user message, and no tool frame has been named since.
+	cap.feed(t, frames[:7]...)
+
+	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- a.Supervise(ctx, eng, startReq(runID,
+			`read l; printf '%s' "$l" > "$CDT828_TEST_STEER_OUT"; sleep 30`))
+	}()
+	waitRunner(t, eng, runID)
+
+	if err := a.Steer(ctx, eng, runID,
+		acpPromptFrame(7, session, "stop the sweep and ship the fix")); err != nil {
+		t.Fatalf("steer: %v", err)
+	}
+	assertSteerQueued(t, eng, runID, childIn)
+
+	// The session takes its next tool: the boundary the client can read.
+	cap.feed(t, frames[7:]...)
+	waitsFor(t, "the frame to reach the child at the tool boundary", func() bool {
+		_, err := os.Stat(childIn)
+		return err == nil
+	})
+	if e := steerPair(t, eng, runID, 1); !e.Pending() {
+		t.Fatalf("the pair closed on the write with outcome %s (SPEC-044 ### CDT-828 AC2)", e.Outcome)
+	}
+
+	// The host answers the frame's own request id: the session took the prompt.
+	cap.feed(t, `{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}`)
+	waitForSteerInjected(t, eng, runID, 7)
+
+	raw, err := os.ReadFile(childIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "stop the sweep and ship the fix") {
+		t.Errorf("the frame the child read = %q, want the correction", raw)
+	}
+	shutdownSupervise(t, cancel, done)
+}
+
+// shutdownSupervise is the M8 quiet shutdown a test ends with: the cancelled
+// context stops the loop, the child goes with it, and no row is written.
+func shutdownSupervise(t *testing.T, cancel context.CancelFunc, done <-chan error) {
+	t.Helper()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("supervise err = %v, want context.Canceled or nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the supervision loop did not exit on the shutdown")
+	}
+}
+
+// AC4 shape (b) with AC3 (SPEC-044 ### CDT-828): the run parked on a halt whose
+// session self-started a drain turn. The fixture is the recorded S30 shape — the
+// premise's turn answered, then the host's own `task_backgrounded` /
+// `task_completed` (will_wake) frames, its tool frames, and the drain turn's
+// `turn_completed`. A ruling posted while that turn is open is injected when
+// the turn ends: the park's live session and the supervision loop that keeps
+// ticking beside the halt (CDT-731) are the delivery path, so the driver never
+// polls the session's event log and resends by hand.
+//
+// Pre-fix this proof fails: the shipped loop wrote the ruling on the tick after
+// the resume and closed the pair on the write, so the frame landed on a session
+// mid-turn and the pair read delivered:true.
+func TestRulingOnASelfStartedDrainTurnIsInjectedWhenTheTurnEnds(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-690"
+	ticket := bannerTicket
+	writeCards(t, ticket, cardLine(t, ticket, "proceed", "null", 92),
+		cardLineTS(t, ticket, "halt", "7", 70, currentAttemptTS()))
+	childIn := filepath.Join(t.TempDir(), "ruling.txt")
+	t.Setenv("CDT828_TEST_RULING_OUT", childIn)
+	t.Setenv("DEVTEAM_STALL_LIMIT", "270")
+
+	const session = "01a2702e-89f2-72a0-aac8-76e9fe74c6f3"
+	frames := fixtureLines(t, "grok-acp-drain-turn-frames.jsonl")
+	cap := &acpCapture{}
+	// The drain turn is open: its backgrounded task, its wake, its tool frames.
+	// Its end frame (line 12) and the ruling's answer (line 13) stay unfed.
+	cap.feed(t, frames[:11]...)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
+	req := startReq(runID, `read l; printf '%s' "$l" > "$CDT828_TEST_RULING_OUT"; sleep 30`)
+	req.Ticket = ticket
+	done := make(chan error, 1)
+	go func() { done <- a.Supervise(ctx, eng, req) }()
+
+	waitsFor(t, "the halt card to park the run", func() bool {
+		return state(t, eng, runID).Name() == "halted:workflow_halt"
+	})
+	// The stamps are second precision: the queue row must land in a later
+	// second than the boundary it has to wait past.
+	time.Sleep(1100 * time.Millisecond)
+
+	if err := a.Steer(ctx, eng, runID,
+		acpPromptFrame(3, session, "ship it, the gate ruling is merge")); err != nil {
+		t.Fatalf("steer on the parked run: %v", err)
+	}
+	if st := state(t, eng, runID); st.Name() != "running" {
+		t.Fatalf("state after the ruling = %s, want running — the correction resumes the park (CDT-731 AC3)", st.Name())
+	}
+	assertSteerQueued(t, eng, runID, childIn)
+
+	// The drain turn ends: that is the boundary this ruling waits for.
+	cap.feed(t, frames[11])
+	waitsFor(t, "the ruling to reach the child at the turn end", func() bool {
+		_, err := os.Stat(childIn)
+		return err == nil
+	})
+	cap.feed(t, frames[12])
+	waitForSteerInjected(t, eng, runID, 3)
+	raw, err := os.ReadFile(childIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "ship it, the gate ruling is merge") {
+		t.Errorf("the frame the child read = %q, want the ruling", raw)
+	}
+	shutdownSupervise(t, cancel, done)
 }

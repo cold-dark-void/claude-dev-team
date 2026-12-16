@@ -2211,9 +2211,16 @@ const acpNewSession = "01a20e68-d7e1-7bc0-9eb8-915deef0e64b"
 // the steer — and writes it out. No test execs a host CLI.
 type acpResumeShAgent struct{ A *agent.Agent }
 
+// acpResumeShChild is the load seam's child. Its emitter is the resumed
+// session taking tools: SPEC-044 ### CDT-828 AC1 injects a correction at the
+// next tool boundary, so a child that streams no tool frame is never handed
+// one. The frames ride the ACP session/update shape the real stream carries.
 const acpResumeShChild = `read a; read b; read c; ` +
 	`printf '%s\n%s\n%s\n' "$a" "$b" "$c" > "$CDT760_TEST_HANDSHAKE_OUT"; ` +
 	`sed -n '1,3p' "$CDT760_TEST_TRANSCRIPT"; ` +
+	`( while :; do printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{` +
+	`"sessionId":"` + acpLoadedSession + `","update":{"sessionUpdate":"tool_call"}}}'; ` +
+	`sleep 0.2; done ) & ` +
 	`read s; printf '%s\n' "$s" > "$CDT760_TEST_STEER_OUT"`
 
 func (s *acpResumeShAgent) Supervise(ctx context.Context, eng *journal.Engine,

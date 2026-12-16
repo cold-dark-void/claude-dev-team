@@ -1,0 +1,22 @@
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/home/malcolm/vibes/claude-dev-team/.worktrees/CDT-818","mcpServers":[]}}
+{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"embeddedContext":true}}}}
+{"jsonrpc":"2.0","id":1,"result":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","models":{"currentModelId":"opus"}}}
+{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","prompt":[{"type":"text","text":"You are the implementation agent (IC4) for CDT-818."}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"You are the implementation agent (IC4) for CDT-818."}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call","toolCallId":"call_eafe3d3f8efeb708f1c8dfb2"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_eafe3d3f8efeb708f1c8dfb2"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call","toolCallId":"call_397d7e7a9024b2fa7c9131bf"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_397d7e7a9024b2fa7c9131bf"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_397d7e7a9024b2fa7c9131bf","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_eafe3d3f8efeb708f1c8dfb2","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call","toolCallId":"call_9742e28eb47f63761e963a26"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_9742e28eb47f63761e963a26"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call","toolCallId":"call_4d09c11bb3dbe4cb9b39d6d2"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_4d09c11bb3dbe4cb9b39d6d2"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_9742e28eb47f63761e963a26","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_4d09c11bb3dbe4cb9b39d6d2","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call","toolCallId":"call_38d5b733e7e6019173679539"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_38d5b733e7e6019173679539"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"the turn runs on"}}}}

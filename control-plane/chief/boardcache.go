@@ -266,6 +266,10 @@ func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 // backfill, the host fallbacks, and the halt report.
 func (c *Chief) finishStatus(ctx context.Context, rs *RunStatus, st *journal.State,
 	slot, slotHost string) {
+	// The correction queue (SPEC-044 ### CDT-828 AC2) rides the same replayed
+	// state the row is built off, so every reader — the board, one run, the
+	// detail, and the full-read fallback — answers the same states.
+	rs.Corrections = correctionReports(st)
 	if rs.Title == "" && st.Ticket != "" {
 		// The backfill (SPEC-045 ### CDT-789 AC1): a run the journal leaves
 		// untitled whose ticket resolves to a titled item gains its one

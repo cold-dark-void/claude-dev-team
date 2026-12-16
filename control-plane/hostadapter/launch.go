@@ -77,6 +77,14 @@ type spec struct {
 	// the capture reports none — the shipped close leg stays silent for that
 	// host, the CDT-671 capture-less fail-closed shape.
 	TurnEndFromLine func(line string) bool
+
+	// ToolBoundaryFromLine extracts the tool boundary out of one output line
+	// (SPEC-044 CDT-828 AC1): true for the frame that names a tool the session
+	// is taking, the one mid-turn boundary the client can read off the stream.
+	// nil means the host names no tool frame: the correction queue has no
+	// boundary to wait for on that transport, and the write stays the delivery
+	// the host's probe proved (P-CC-C, P-OMP-C-C).
+	ToolBoundaryFromLine func(line string) bool
 }
 
 // The ACP request ids of the client handshake, pinned to the recorded probe
@@ -503,6 +511,16 @@ const (
 	acpTurnEndUpdate  = "turn_completed"
 )
 
+// acpToolCallOpen and acpToolCallUpdate name the tool frames of the ACP
+// transport's `session/update` stream (SPEC-044 CDT-828 AC1): the frame that
+// opens one tool call and the frames that carry its progress and its close. They
+// are the mid-turn boundary the client reads — 219 tool_call frames and 437
+// tool_call_update frames ride the single turn of the recorded S29 session.
+const (
+	acpToolCallOpen   = "tool_call"
+	acpToolCallUpdate = "tool_call_update"
+)
+
 // acpTurnEndFrame is Grok's turn-end source, and it reads the ended turn off the
 // frame of the stream the run's capture actually rides:
 //
@@ -551,6 +569,38 @@ func acpTurnEndFrame(line string) bool {
 	}
 	return frame.Method == acpTurnEndChannel &&
 		frame.Params.Update.SessionUpdate == acpTurnEndUpdate
+}
+
+// acpToolUpdateFrame is Grok's tool boundary on the ACP transport (SPEC-044
+// CDT-828 AC1): the `session/update` notification that names a tool the session
+// is taking — `tool_call` opens one, `tool_call_update` carries its progress and
+// its close. The live S29 recording of the run that ran one turn from 16:13:48Z
+// to 16:59:10Z carries 219 tool_call frames and 437 tool_call_update frames
+// inside that single turn, so the tool boundary is the boundary the client can
+// read mid-turn; the prompt-response stopReason (acpTurnEndFrame) is the only
+// turn-scoped one.
+//
+// Every other frame — a message chunk, a thought chunk, the user message, an
+// extension-channel frame, a response — names no tool boundary.
+func acpToolUpdateFrame(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return false
+	}
+	var frame struct {
+		Method string `json:"method"`
+		Params struct {
+			Update struct {
+				SessionUpdate string `json:"sessionUpdate"`
+			} `json:"update"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return false
+	}
+	return frame.Method == "session/update" &&
+		(frame.Params.Update.SessionUpdate == acpToolCallUpdate ||
+			frame.Params.Update.SessionUpdate == acpToolCallOpen)
 }
 
 // ompTextDelta is omp's session-text source: the delta of one streamed
@@ -703,6 +753,10 @@ var specs = map[Host]spec{
 		// The extension channel's turn_completed frame is the session's ended
 		// turn, the signal the shipped close leg reads (CDT-812 AC1c).
 		TurnEndFromLine: acpTurnEndFrame,
+		// The tool frames of the session/update stream are the session's tool
+		// boundary, the mid-turn boundary a queued correction rides
+		// (SPEC-044 CDT-828 AC1).
+		ToolBoundaryFromLine: acpToolUpdateFrame,
 	},
 
 	// omp — RPC mode is the steerable route (P-OMP-C-C: the

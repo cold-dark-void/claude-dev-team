@@ -1,0 +1,13 @@
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/home/malcolm/vibes/claude-dev-team/.worktrees/CDT-818","mcpServers":[]}}
+{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"embeddedContext":true}}}}
+{"jsonrpc":"2.0","id":1,"result":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","models":{"currentModelId":"opus"}}}
+{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","prompt":[{"type":"text","text":"Ship the release."}]}}
+{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","method":"_x.ai/session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"task_backgrounded","description":"full repo suite completion","tool_call_id":"call_61e7"}}}
+{"jsonrpc":"2.0","method":"_x.ai/session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"task_completed","will_wake":true}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call","toolCallId":"call_9a01"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_9a01","status":"completed"}}}
+{"jsonrpc":"2.0","method":"_x.ai/session/update","params":{"sessionId":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3","update":{"sessionUpdate":"turn_completed","prompt_id":"01a2702e-89f2-72a0-aac8-76e9fe74c6f3-8b45","stop_reason":"end_turn","elapsed_ms":4120}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}

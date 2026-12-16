@@ -5900,7 +5900,7 @@ $("chat-composer").addEventListener("submit", async (ev) => {
   // The refusal is the API's verbatim message, read null-body safe (the T6
   // class): an answer with no body must not throw here.
   const reply = say("chief", res.ok
-    ? `Delivered for ${runID} — ${res.data.delivered}.`
+    ? `Recorded for ${runID} — ${res.data.state}.`
     : apiRefusal(res));
   const card = chatRunCard(runID);
   if (card) reply.querySelector(".chat-copy").appendChild(card);
@@ -5931,13 +5931,13 @@ $("steer-form").addEventListener("submit", async (ev) => {
     say("chief", `Refused (${res.status}): ${res.data.error || "unknown error"}`);
     return;
   }
-  say("chief", `Recorded for ${selectedRun} — ${res.data.delivered}.`);
+  say("chief", `Recorded for ${selectedRun} — ${res.data.state}.`);
   $("steer-text").value = "";
 });
 
 // The acts row is the decision pane's one post (CDT-763-F3 ruling T5), and a
 // typed note rides the C9 corrections verb FIRST: chiefd answers that read
-// 202 {"delivered": "at the next step boundary"} when the run resolves a host
+// 202 {"state": "queued"} when the run resolves a host
 // session, and 409 {"error": …} when it cannot address one
 // (chief/chief.go Correct, chief/api.go statusOf — the run halted with no
 // session id answers ErrNoSessionForSteer). A refusal surfaces verbatim and
@@ -5966,7 +5966,7 @@ $("decision-steer-form").addEventListener("submit", async (ev) => {
       showDecisionRefusal(apiRefusal(res));
       return;
     }
-    say("chief", `Recorded for ${runID} — ${res.data.delivered}.`);
+    say("chief", `Recorded for ${runID} — ${res.data.state}.`);
     $("decision-steer-text").value = "";
     return;
   }
@@ -5978,7 +5978,7 @@ $("decision-steer-form").addEventListener("submit", async (ev) => {
       showDecisionRefusal(apiRefusal(res));
       return;
     }
-    say("chief", `Recorded for ${runID} — ${res.data.delivered}.`);
+    say("chief", `Recorded for ${runID} — ${res.data.state}.`);
     $("decision-steer-text").value = "";
   }
   const action = allowedActionsFor(r)
@@ -6005,7 +6005,7 @@ $("board-drawer-steer").addEventListener("submit", async (ev) => {
     showBoardRefusal(apiRefusal(res));
     return;
   }
-  say("chief", `Recorded for ${boardPick} — ${res.data.delivered}.`);
+  say("chief", `Recorded for ${boardPick} — ${res.data.state}.`);
   $("board-drawer-steer-text").value = "";
 });
 

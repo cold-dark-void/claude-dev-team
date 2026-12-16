@@ -311,6 +311,29 @@ type premiseDelivery struct {
 	undelivered string
 }
 
+// steerDelivery is one supervision's memory of the corrections it has written
+// into the child (SPEC-044 CDT-828 AC1/AC2).
+//
+// written maps one steer intent row's seq to the request id of the frame
+// written for it. The id is 0 when the frame names none — a plain-text
+// correction, an RPC line — and that is also the reading that says the
+// transport carries no per-frame answer to watch.
+//
+// The map keeps the 100 ms poll from writing one queued correction twice. A
+// chiefd restart drops it and the takeover re-performs the open pair the way it
+// re-performs an open premise pair: at-least-once, never dropped.
+type steerDelivery struct {
+	written map[int64]int
+}
+
+// noteSteerWrite records the frame this supervision wrote for one intent row.
+func (d *steerDelivery) noteSteerWrite(seq int64, requestID int) {
+	if d.written == nil {
+		d.written = map[int64]int{}
+	}
+	d.written[seq] = requestID
+}
+
 // Admitter is the run-queue admission seam (SPEC-044 CDT-721-C4): the
 // queue verbs one supervision drives. control-plane/queue.Queue satisfies
 // it; the seam is the Agent.Tripwire shape — injected through
@@ -892,6 +915,11 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 	// park and the correction's resume, so the resumed attempt never reads the
 	// card the park answered as its own verdict.
 	var consumed parkConsumed
+	// sd is this supervision's memory of the corrections it has written into
+	// the child (SPEC-044 CDT-828 AC1). It rides the loop, which stays resident
+	// across a park and a resume, so a queued ruling is written once and its
+	// answer is watched from the tick it landed on.
+	var sd steerDelivery
 
 	// A transport the client opens gets its handshake before the loop turns:
 	// the host answers nothing until the frames land, so the capture, the
@@ -988,7 +1016,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 					return a.haltPremise(ctx, m, token, runID, proc, pd.undelivered, ad)
 				}
 			}
-			if done, err := a.deliverSteers(ctx, m, token, runID, proc); done {
+			if done, err := a.deliverSteers(ctx, m, token, runID, proc, &sd); done {
 				// A stop intent without an outcome means the stop verb owns
 				// the close: it kills the child and journals the halt.
 				return nil
@@ -1228,6 +1256,77 @@ func (a *Agent) capturedTurnEndTS(runID string) string {
 		return ""
 	}
 	return src.CapturedTurnEndTS()
+}
+
+// ToolBoundarySource is the capture contract for the session's tool boundary
+// (SPEC-044 CDT-828 AC1): the stamp of the last tool frame the stream decoded,
+// which is the mid-turn boundary the client can read off the ACP stream. The
+// second answer is false for a host whose spec names no tool frame at all —
+// that transport has no boundary to wait for, so the queue fails open and
+// delivers on the tick.
+type ToolBoundarySource interface {
+	ToolBoundary() (string, bool)
+}
+
+// SteerAnswerSource is the capture contract for a written correction's answer
+// (SPEC-044 CDT-828 AC2): the stamp of the response frame that answered one
+// request id this client wrote, and "" when the host has answered nothing for
+// it. A transport that carries no per-request answer reports "" for every id.
+type SteerAnswerSource interface {
+	SteerAnswer(int) string
+}
+
+// capturedToolBoundary is the runner shape that carries the tool boundary: the
+// native runner over a ToolBoundarySource stdout sink. The container runner and
+// a capture-less start carry neither reading.
+type capturedToolBoundary interface {
+	CapturedToolBoundary() (string, bool)
+}
+
+// capturedSteerAnswer is the runner shape that carries written-frame answers.
+type capturedSteerAnswer interface {
+	CapturedSteerAnswer(int) string
+}
+
+// armSteerAnswer is the runner shape that starts the watch on one request id.
+type armSteerAnswer interface {
+	ArmSteerAnswer(int)
+}
+
+// capturedToolBoundary reports the tool boundary one run's runner capture
+// holds. The first answer is the boundary stamp ("" when the stream has named
+// no tool frame yet); the second is false when the host names no tool-boundary
+// frame at all, which the delivery gate reads as "no boundary exists here".
+func (a *Agent) capturedToolBoundary(runID string) (string, bool) {
+	src, ok := a.runRunner(runID).(capturedToolBoundary)
+	if !ok {
+		return "", false
+	}
+	return src.CapturedToolBoundary()
+}
+
+// capturedSteerAnswer reports the stamp of the answer the host sent for one
+// request id this client wrote, "" when nothing answered it. This is the
+// witness that a correction frame reached the host session; a bare stdin write
+// is never one (SPEC-044 CDT-828 AC2).
+func (a *Agent) capturedSteerAnswer(runID string, requestID int) string {
+	src, ok := a.runRunner(runID).(capturedSteerAnswer)
+	if !ok {
+		return ""
+	}
+	return src.CapturedSteerAnswer(requestID)
+}
+
+// armSteerAnswer starts the capture's watch on the request id of a frame this
+// loop is about to write (SPEC-044 CDT-828 AC2). Request ids are reused on the
+// ACP transport, so an answer the route's own handshake drew under the same id
+// is never the witness that a later correction was consumed. The arm runs
+// before the write: this supervision is the pipe's only writer, so the frame
+// that id names after the arm is this one.
+func (a *Agent) armSteerAnswer(runID string, requestID int) {
+	if w, ok := a.runRunner(runID).(armSteerAnswer); ok {
+		w.ArmSteerAnswer(requestID)
+	}
 }
 
 // journalProgress journals the capture's last output time when it has advanced
@@ -2598,8 +2697,33 @@ func premiseRowParts(raw []byte) (text string, attempt int) {
 // deliverSteers delivers every steer intent whose outcome has not landed. It
 // returns done=true when it finds an unanswered stop intent: the stop verb is
 // killing the child and owns the close.
+//
+// The queue is journal-first and injects at a boundary (SPEC-044 CDT-828 AC1).
+// The named cause of the S21/S29 failures is in the frame shape: on the ACP
+// transport a correction is a JSON-RPC request whose answer is the prompt
+// response carrying `stopReason` — the end of the turn that request opens. The
+// live S29 recording of the run that ran one turn from 16:13:48Z to 16:59:10Z
+// carries exactly one `user_message_chunk`: the premise. The mid-turn note the
+// driver sent at 18:5xZ entered the child's stdin, was journaled
+// `delivered: true`, and never reached the session — P-GK-CTR-3c's premise that
+// the host merges a mid-turn prompt into the running turn is contradicted by the
+// capture. The shipped code made that invisible: it wrote on the 100 ms tick and
+// closed the pair on the write, whose only failure mode is EPIPE.
+//
+// So the write waits for a boundary the client can actually observe on the
+// stream, and the pair closes on the host's own answer, never on the write:
+//   - write: at the next tool boundary inside the turn, or the next turn end,
+//     whichever comes first (steerBoundaryOpen). Nothing is dropped: an open
+//     pair is this loop's job on a later tick, and a chiefd restart leaves the
+//     intent row for the takeover.
+//   - close delivered: when the host answers the frame's own request id
+//     (capturedSteerAnswer), which is the only witness that the session took
+//     the frame. A transport whose frame names no request id has no answer
+//     channel; there the write stays the delivery its host probe proved
+//     (P-CC-C, P-OMP-C-C) and closes the pair, as shipped.
+//   - close failed: a write error lands `delivered: false` with the cause.
 func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
-	runID string, proc Process) (bool, error) {
+	runID string, proc Process, sd *steerDelivery) (bool, error) {
 	st, err := m.State(ctx)
 	if err != nil {
 		return false, err
@@ -2627,18 +2751,120 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 		if !ok {
 			continue
 		}
+		requestID := frameRequestID(msg)
+		if written, ok := sd.written[e.Seq]; ok {
+			// Written by this supervision: the answer is what remains. A frame
+			// that names no request id has no answer to watch — the write above
+			// already closed its pair.
+			if written <= 0 {
+				continue
+			}
+			at := a.capturedSteerAnswer(runID, written)
+			if at == "" {
+				continue
+			}
+			if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
+				steerInjectedPayload(written, at)); err != nil {
+				return false, err
+			}
+			continue
+		}
+		boundary, open := a.steerBoundaryOpen(runID, e.TS)
+		if !open {
+			// No boundary yet: the correction stays queued on the intent row.
+			continue
+		}
 		// The supervising process holds the stdin pipe: it is the only
 		// writer of a control message to the runner process.
-		a.noteFrameID(runID, msg)
+		if requestID > 0 {
+			a.noteFrameID(runID, msg)
+			a.armSteerAnswer(runID, requestID)
+		}
 		if err := proc.Steer(msg); err != nil {
+			// The pipe is gone: the child is dying and the run's own exit
+			// path owns the close. The pair closes as failed first, so the
+			// record names the correction that never reached the session
+			// (SPEC-044 CDT-828 AC2).
+			if err2 := a.closeSteerFailed(ctx, m, token, e.Seq, err); err2 != nil {
+				return false, err2
+			}
 			return false, err
 		}
-		if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
-			map[string]any{"delivered": true}); err != nil {
-			return false, err
+		sd.noteSteerWrite(e.Seq, requestID)
+		if requestID <= 0 {
+			// No answer channel: the write is the delivery the host probe
+			// proved, closed at the boundary it was written at.
+			if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
+				steerWritePayload(boundary)); err != nil {
+				return false, err
+			}
 		}
 	}
 	return false, nil
+}
+
+// steerBoundaryOpen reports whether a correction queued at queuedTS may be
+// written to the child now, and the boundary stamp it is written at
+// (SPEC-044 CDT-828 AC1).
+//
+// The boundary is the next tool frame on the stream, or the next turn end,
+// whichever comes first. Both readings are stamps the capture decoded off the
+// child's own output, so the agent never parses host output to answer this. The
+// S29 recording names the tool frame as the only mid-turn boundary a client can
+// see: that single 45-minute turn carried 219 `tool_call` frames and 437
+// `tool_call_update` frames, and no other client-visible event between them.
+//
+// A host whose spec names no tool-boundary frame, and a runner that carries no
+// capture at all, answer named=false: that transport has no boundary to wait
+// for, so the gate fails open and the write stays the delivery on this tick
+// (P-CC-C, P-OMP-C-C). A stamp at or after the intent row's stamp is the
+// boundary: both stamps are canonical UTC RFC3339 seconds, so the comparison is
+// a string compare.
+func (a *Agent) steerBoundaryOpen(runID, queuedTS string) (string, bool) {
+	toolTS, named := a.capturedToolBoundary(runID)
+	if !named {
+		return "", true
+	}
+	if toolTS != "" && toolTS >= queuedTS {
+		return toolTS, true
+	}
+	if turnTS := a.capturedTurnEndTS(runID); turnTS != "" && turnTS >= queuedTS {
+		return turnTS, true
+	}
+	return "", false
+}
+
+// steerInjectedPayload is the outcome of a correction the host session took:
+// the frame's request id, the landing stamp, and the answer stamp — the
+// transport's own witness that the session consumed the frame
+// (SPEC-044 CDT-828 AC2).
+func steerInjectedPayload(requestID int, at string) map[string]any {
+	return map[string]any{
+		"delivered":  true,
+		"injected":   true,
+		"at":         at,
+		"request_id": requestID,
+	}
+}
+
+// steerWritePayload is the outcome of a correction written on a transport with
+// no per-frame answer. The payload stays the shipped shape, so the
+// probe-proven hosts record exactly what they recorded before; boundary is the
+// CDT-828 AC2 landing stamp and rides only when the stream named one.
+func steerWritePayload(boundary string) map[string]any {
+	if boundary == "" {
+		return map[string]any{"delivered": true}
+	}
+	return map[string]any{"delivered": true, "boundary": boundary}
+}
+
+// closeSteerFailed closes one steer pair as not delivered, naming the write
+// failure (SPEC-044 CDT-828 AC2: an errored write reads failed).
+func (a *Agent) closeSteerFailed(ctx context.Context, m *run.Machine, token, seq int64,
+	cause error) error {
+	_, err := m.Outcome(ctx, a.owner(), token, seq, EffectSteer,
+		map[string]any{"delivered": false, "error": cause.Error()})
+	return err
 }
 
 // stopAdmission rebuilds the release contract for the stop verb (SPEC-044

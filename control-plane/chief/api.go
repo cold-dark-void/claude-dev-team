@@ -22,7 +22,7 @@ import (
 // no second interface. The routes:
 //
 //	POST /v1/route                       route work to a Surface (AC1)
-//	POST /v1/runs/{run}/corrections      a correction at the next step boundary (AC4)
+//	POST /v1/runs/{run}/corrections      queue one correction (AC4, SPEC-044 ### CDT-828)
 //	POST /v1/runs/{run}/stop             the operator halt (SPEC-045 AC2)
 //	POST /v1/runs/{run}/resume           the same-run continuation (AC2)
 //	POST /v1/runs/{run}/retry            a new attempt of the ticket (AC2)
@@ -173,7 +173,13 @@ func (c *Chief) apiModel(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// apiCorrect serves POST /v1/runs/{runID}/corrections.
+// apiCorrect serves POST /v1/runs/{runID}/corrections. The 202 answers
+// state:"queued" — the state the verb actually reached: the correction is on
+// the journal's agent.steer intent row, and the injection into the host session
+// happens later, at the next tool boundary inside the turn or the next turn end
+// (SPEC-044 ### CDT-828 AC1). The running state of every correction reads on
+// the detail surface: RunStatus.corrections on GET /v1/runs and
+// GET /v1/runs/{runID} (chief.correctionReports).
 func (c *Chief) apiCorrect(w http.ResponseWriter, r *http.Request) {
 	var req CorrectRequest
 	if err := decodeBody(r, &req); err != nil {
@@ -186,7 +192,7 @@ func (c *Chief) apiCorrect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"run_id": req.RunID,
-		"delivered": "at the next step boundary"})
+		"state": CorrectionQueued})
 }
 
 // apiStop serves POST /v1/runs/{runID}/stop: the operator halt (SPEC-045 AC2).

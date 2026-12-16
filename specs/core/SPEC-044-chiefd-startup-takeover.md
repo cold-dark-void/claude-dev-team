@@ -3167,6 +3167,150 @@ the agent writes frames, never builds them.
   on each one. The delivery commit carries no `.db` file, no render,
   and no `.claude/runs/` entry.
 
+
+### CDT-828
+
+  On 2026-12-13 three live cases showed that a driver correction cannot
+  reach a Grok run that never ends its turn. S21: a note sent mid-turn
+  was journaled `delivered: true` and never reached the session. S29:
+  CDT-818 ran one turn from 15:44Z to 21:14Z (~180 tool calls, no
+  `turn_ended` in the whole window); an urgent driver note sent at
+  18:5xZ never arrived. S30: after CDT-818 halted at 21:12Z, the Grok
+  host self-started a `notification_drain` turn on its own (a background
+  workflow finished), so the session was not idle for the ruling, and
+  the driver had to poll `events.jsonl` for `turn_ended` and resend by
+  hand — watching host session files, waiting for the turn end, sending,
+  then grepping `chat_history.jsonl` for a unique phrase. Today the path
+  is: `POST /v1/runs/{runID}/corrections` → `Chief.Correct`
+  (`control-plane/chief/chief.go`) → `Agent.Steer` journals one
+  `agent.steer` intent and appends the steer control line
+  (`control-plane/agent/agent.go`) → the supervisor's `deliverSteers`
+  writes the host's `session/prompt` frame to the runner's stdin at the
+  next 100 ms poll tick and journals the outcome `delivered: true`. The
+  API answers `delivered: at the next step boundary` before anything is
+  injected, and the outcome's `delivered` means "bytes written to the
+  runner's stdin", never "reached the session at a boundary" — the gap
+  S21 journaled. The launch premise P-GK-CTR-3c says the second
+  `session/prompt` merges into the running turn; the live cases
+  contradict it, and no read surface exists for what a correction's
+  state actually is. The scope questions below are open and the fix run
+  answers them from evidence, not hypothesis.
+
+- **AC1.** A correction reaches a run inside an open turn — queued, then
+  injected at the next tool boundary inside the turn, or at the next
+  turn end, whichever comes first — and a note is never dropped. The
+  fix run names the cause first, by evidence: what the Grok host does
+  with a mid-turn `session/prompt` frame that P-GK-CTR-3c's merge
+  premise does not predict (the S21 `delivered: true` write the session
+  never consumed, the S29 note that sat out five and a half hours), and
+  what boundary the client can actually observe from the frames the
+  capture reads — a tool update on the ACP stream, or only the turn end
+  the CDT-812 AC1c reading already names. The cure sits in the queueing
+  and injection path (`Chief.Correct`, `Agent.Steer`,
+  `deliverSteers`): the correction queues journal-first (an
+  `agent.steer` intent row, the fold the restart and the takeover
+  already read), so a chiefd restart never loses one, and the inject
+  leg fires at the boundary the evidence named. The steer verb's
+  existing refusals for a session that is gone keep their meaning.
+  Proofs: a long single-turn fixture receives a correction mid-turn
+  (AC4's first proof fails on the pre-fix tree).
+  Verify: bash control-plane/test.sh
+- **AC2.** Each correction's state is readable: `queued`, `injected`
+  (with the timestamp it landed), or `failed` — through
+  `GET /v1/runs/{id}` or the corrections endpoint, one surface, the
+  fix run names which and documents it in the endpoint comment. The
+  endpoint stops answering `delivered: at the next step boundary` as a
+  promise: the POST response names the state it actually reached
+  (queued), and `delivered`/`injected` is journaled only when the frame
+  reached the host session at a boundary — never on a stdin write the
+  session did not consume (the S21 false `delivered: true` shape must
+  be impossible). A write that errors keeps today's `delivered: false`
+  outcome and reads `failed` on the surface.
+  Verify: bash control-plane/test.sh
+- **AC3.** A correction to a halted run whose session self-started a
+  turn — the `notification_drain` shape of S30 — is injected when that
+  turn ends, without the driver polling `events.jsonl` for
+  `turn_ended` and resending by hand. The park's live session and the
+  supervision loop that keeps ticking beside a halt (CDT-731) are the
+  delivery path; the CDT-838 ticket owns the halted run's slot
+  handling and this AC must not move it. Proofs: AC4's second proof
+  fails on the pre-fix tree with the correction refused or never
+  injected across the drain turn.
+  Verify: bash control-plane/test.sh
+- **AC4.** The two live shapes are pinned as regression proofs, each
+  failing on the pre-fix tree: (a) a long single-turn fixture — one
+  turn, many tool updates, no `turn_ended` — receives a correction
+  sent mid-turn and the session consumes it at a boundary inside the
+  turn or at the turn end; (b) a halted run whose session self-starts
+  a drain turn receives a ruling sent while the drain turn is open,
+  injected when the turn ends. The proofs ride the recorded ACP frame
+  fixtures (`hostadapter/testdata/grok-acp-session-frames.jsonl` and
+  its kin), never a live host, so the suite stays hermetic — the same
+  discipline the CDT-807 and CDT-812 AC proofs hold.
+  Verify: bash control-plane/test.sh
+- **AC5.** [process] Ship as a patch through `/release`:
+  `control-plane/VERSION` bumps (the CDT-692 gate), and the plugin's
+  version triple (`CHANGELOG.md`, `.claude-plugin/plugin.json`, the
+  root `package.json`) rides the same patch — all three surfaces match
+  (the CDT-827 rule). The release commit subject ends `(CDT-828)`. The
+  `rework` ship-choice card lands before the release commit; the
+  `merge` card lands only after the push succeeds. Gate decision cards
+  record an answer the driver sent as a correction with actor
+  `claude-opus-driver`, decided_by `operator`; never decided_by
+  `user`; never decision `halt`. A plan-council target-state claim is
+  approved at plan-approve with decision `approve`, decided_by
+  `operator`, and must stand VERIFIED at the ship gate — any other
+  verdict, PARTIALLY_VERIFIED included, halts. After the deploy the
+  driver verifies AC1–AC3 on the installed chiefd and records the
+  readings in the fix notes. Never force-push, never amend a pushed
+  commit, never move or delete a pushed tag; the delivery commit
+  carries no `.db` file, no render, and no `.claude/runs/` entry.
+
+  **The named cause and the boundary (AC1, the fix run's reading).** The
+  recording of the S29 session (`01a2702e-89f2-72a0-aac8-76e9fe74c6f3`)
+  answers the scope question. Its `events.jsonl` carries exactly one
+  `turn_started` (2026-12-13T16:13:48Z) and one `turn_ended`
+  (16:59:10Z) with 219 `tool_started` frames between them, and its
+  session stream carries 219 `tool_call` frames, 437
+  `tool_call_update` frames, and exactly **one** `user_message_chunk` —
+  the premise. The driver's mid-turn note never entered the session: the
+  host does not merge a mid-turn `session/prompt` into the running turn,
+  so P-GK-CTR-3c's merge premise does not hold on this transport. The
+  client also cannot see a frame it wrote being consumed: on the
+  transport a `session/prompt` is a JSON-RPC request whose answer is the
+  prompt response that carries `stopReason` — the end of the turn that
+  request opened. The two boundaries the client can read are therefore
+  (a) a tool frame on the stream — `session/update` with `sessionUpdate`
+  `tool_call` or `tool_call_update`, the only mid-turn boundary the
+  recording names — and (b) the turn end, the CDT-812 AC1c reading
+  (`TurnEndTS`). The shipped code used neither: `deliverSteers` wrote on
+  the 100 ms tick and closed the pair on the write, whose only failure
+  mode is EPIPE, so the queue drained and nothing re-injected. That is
+  the S21 false `delivered: true` and the S29 note that sat out five and
+  a half hours.
+
+  **The cure (AC1–AC3, shipped).** `deliverSteers` is a queue that
+  injects at a boundary. The intent row is the queue (the restart and
+  the takeover read it, so a chiefd restart loses nothing). The write
+  waits for the tool boundary at or after the intent row's stamp, or the
+  turn end at or after it, whichever lands first; a host whose spec
+  names no tool frame, and a runner with no capture, fail open to the
+  tick, which is the delivery the Claude Code and omp probes proved
+  (P-CC-C, P-OMP-C-C). A frame that names a request id closes its pair
+  only on the host's answer to that id (`Capture.SteerAnswer`, armed at
+  the write so an id the route's handshake answered cannot witness a
+  later correction); an errored write closes it `delivered: false` and
+  reads `failed`. The state surface is `RunStatus.corrections` on
+  `GET /v1/runs` and `GET /v1/runs/{runID}`, and `POST …/corrections`
+  answers `state: "queued"`. AC3 needs no new machinery: a park keeps
+  the loop resident (CDT-731) and the drain turn's `turn_completed`
+  frame is the boundary, so the ruling lands when that turn ends.
+  Recorded fixtures: `grok-acp-long-turn-frames.jsonl` (the S29 shape,
+  no turn end) and `grok-acp-drain-turn-frames.jsonl` (the S30 shape,
+  the self-started turn and its end). The answer frame for the
+  correction's request id is the recording's arm-c2 shape (`acpTurnEndFrame`)
+  replayed under that id; the frames around it are the recorded bytes.
+
 ## Behavior changes — the release rides the state row (CDT-838)
 
 Named for the operator, and for the fold:
@@ -3198,7 +3342,6 @@ Named for the operator, and for the fold:
   other event kind keeps AC7's refusal of a row after a terminal state, every
   other side-effect keeps the running-only rule, and a release row on a `new` or
   `claimed` run stays refused — the run never held a slot it has not started.
-
 ## Alternatives considered — CDT-829
 
 - **A separate systemd scope for the runner, chiefd unchanged.**

@@ -458,9 +458,14 @@ const acpHandshakeDrain = `read a; read b; read c; `
 // grokSteerSeamScript is the Grok twin of steerSeamScript: handshake, the
 // session/new response that names the session, the premise frame into
 // $CDT650_TEST_PREMISE_OUT, then the steer frame into
-// $CDT650_TEST_STEER_OUT.
+// $CDT650_TEST_STEER_OUT. The emitter is the running session taking tools —
+// SPEC-044 ### CDT-828 AC1 injects a correction at the next tool boundary, so
+// a Grok session that streams no tool frame is never handed one.
 const grokSteerSeamScript = acpHandshakeDrain +
 	`printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"` + grokSeamSessionID + `"}}'; ` +
+	`( while :; do printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{` +
+	`"sessionId":"` + grokSeamSessionID + `","update":{"sessionUpdate":"tool_call"}}}'; ` +
+	`sleep 0.2; done ) & ` +
 	`read p; printf '%s\n' "$p" >> "$CDT650_TEST_PREMISE_OUT"; ` +
 	`read s; printf '%s' "$s" > "$CDT650_TEST_STEER_OUT"`
 
