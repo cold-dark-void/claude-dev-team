@@ -87,6 +87,12 @@ type Reply struct {
 	RequestID int `json:"request_id,omitempty"`
 	// Replayed counts the gap-buffer bytes the stream reply hands over.
 	Replayed int `json:"replayed,omitempty"`
+	// Owner is the absolute path of the journal that spawned this shim — its
+	// ownership record (SPEC-052 CDT-841 AC2). The sweep and the takeover read
+	// it before they act, so a chiefd never stops or reattaches a shim of
+	// another journal. Empty is the pre-CDT-841 shape: an ownerless shim
+	// (AC3), answered by a shim this build never spawned with a record.
+	Owner string `json:"owner,omitempty"`
 }
 
 // ExitEvent is the one line OpExit streams when the runner exits.
@@ -110,6 +116,12 @@ type Spec struct {
 	// ScopeUnit names the transient systemd scope the shim was launched in,
 	// for the status surface. Empty means no scope (the AC1 fallback shape).
 	ScopeUnit string `json:"scope_unit,omitempty"`
+	// Owner is the absolute path of the journal that spawns this shim — the
+	// ownership record the spawner stamps and the shim echoes in Status
+	// (SPEC-052 CDT-841 AC2). The spec rides the launch pipe, so the record
+	// adds no channel. Empty means the shim records no owner: the pre-CDT-841
+	// shape the sweep leaves alone (AC3).
+	Owner string `json:"owner,omitempty"`
 }
 
 // storeRelPath is the shim root under a record root: the run store's per-run

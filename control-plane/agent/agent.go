@@ -608,7 +608,7 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 		}
 	}
 
-	proc, dir, err := a.spawn(ctx, m, token, req.RunID, command, args, req.Env)
+	proc, dir, err := a.spawn(ctx, m, token, req.RunID, command, args, req.Env, eng.Path())
 	if err != nil {
 		return err
 	}
@@ -807,8 +807,12 @@ func (a *Agent) claim(ctx context.Context, m *run.Machine, req StartRequest) (in
 // directory a client-opened transport names in its session/new frame
 // (SPEC-044 CDT-679 AC1) — the one read here, at the spawn, never a per-run
 // setting the agent invents.
+//
+// journalPath is the open journal's own path: the shim-backed runner stamps it
+// as the run's ownership record (SPEC-052 CDT-841 AC2).
 func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
-	runID, command string, args, extraEnv []string) (Process, string, error) {
+	runID, command string, args, extraEnv []string,
+	journalPath string) (Process, string, error) {
 	st, err := m.State(ctx)
 	if err != nil {
 		return nil, "", err
@@ -836,7 +840,7 @@ func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
 	// run's and no later start re-points it.
 	runner := a.runRunner(runID)
 	proc, err := runner.Start(Spec{Command: command, Args: args, Env: extraEnv,
-		Name: containerName(runID), RunID: runID})
+		Name: containerName(runID), RunID: runID, JournalPath: journalPath})
 	if err != nil {
 		return nil, "", err
 	}

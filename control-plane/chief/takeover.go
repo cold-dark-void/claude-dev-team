@@ -405,6 +405,11 @@ func (c *Chief) takeoverOne(ctx context.Context, cand takeoverCandidate) Takeove
 // must answer with the version this chiefd speaks. A socket that answers
 // nothing, a socket of another version, and a host with no stream cell all
 // answer false: the run takes the CDT-660 road.
+//
+// The ownership record gates it too (SPEC-052 CDT-841 AC5): a shim that names
+// another journal belongs to a run that chiefd supervises, so this chiefd never
+// reattaches to it and the run takes the CDT-660 road. An ownerless shim is
+// not foreign — the pre-CDT-841 reattach stands (AC3).
 func (c *Chief) shimAdoptable(runID string, host hostadapter.Host) (ShimReport, bool) {
 	if c.Shims == nil || !hostadapter.StreamRoute(host) {
 		return ShimReport{}, false
@@ -413,12 +418,16 @@ func (c *Chief) shimAdoptable(runID string, host hostadapter.Host) (ShimReport, 
 	if !ok || rep.Version != ShimProtocolVersion {
 		return ShimReport{}, false
 	}
+	if shimForeignOwner(rep.Owner, c.journalPath()) {
+		return ShimReport{}, false
+	}
 	return rep, true
 }
 
 // shimRefusal is the one report line a shim that cannot be reattached earns
 // (SPEC-044 CDT-829 AC7): a socket that answers a version this chiefd does
-// not speak is named, then the run takes the fallback below. Every other
+// not speak is named, then the run takes the fallback below. The line names a
+// shim of another journal the same way (SPEC-052 CDT-841 AC5). Every other
 // answer is silence — a run with no shim is the pre-CDT-829 shape, and the
 // takeover has always re-spawned it without comment.
 func (c *Chief) shimRefusal(runID string, host hostadapter.Host) string {
@@ -426,11 +435,18 @@ func (c *Chief) shimRefusal(runID string, host hostadapter.Host) string {
 		return ""
 	}
 	rep, ok := c.Shims.Probe(runID)
-	if !ok || rep.Version == ShimProtocolVersion {
+	if !ok {
 		return ""
 	}
-	return fmt.Sprintf("its shim speaks socket version %d and this chiefd speaks %d: "+
-		"the reattach is refused (SPEC-044 CDT-829 AC7)", rep.Version, ShimProtocolVersion)
+	if rep.Version != ShimProtocolVersion {
+		return fmt.Sprintf("its shim speaks socket version %d and this chiefd speaks %d: "+
+			"the reattach is refused (SPEC-044 CDT-829 AC7)", rep.Version, ShimProtocolVersion)
+	}
+	if shimForeignOwner(rep.Owner, c.journalPath()) {
+		return fmt.Sprintf("its shim belongs to journal %s and this chiefd reads %s: "+
+			"the reattach is refused (SPEC-052 CDT-841 AC5)", rep.Owner, c.journalPath())
+	}
+	return ""
 }
 
 // takeoverRoad names the road the run took when a shim was there to

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -254,7 +255,8 @@ func TestShimRunnerStartSupervisesThroughTheSocket(t *testing.T) {
 		},
 	}
 	p, err := r.Start(Spec{RunID: "CDT-829", Command: "grok",
-		Args: []string{"agent", "--stdio"}, Dir: t.TempDir()})
+		Args: []string{"agent", "--stdio"}, Dir: t.TempDir(),
+		JournalPath: "/store/.claude/runs/run.db"})
 	if err != nil {
 		t.Fatalf("start through the shim: %v", err)
 	}
@@ -263,6 +265,10 @@ func TestShimRunnerStartSupervisesThroughTheSocket(t *testing.T) {
 	}
 	if spec.RunID != "CDT-829" || spec.Command != "grok" || spec.Dir == "" {
 		t.Errorf("the launch spec is %+v, want the run's argv and directory", spec)
+	}
+	if spec.Owner != "/store/.claude/runs/run.db" {
+		t.Errorf("the launch spec owner = %q, want the spawning journal (CDT-841 AC2)",
+			spec.Owner)
 	}
 	if p.PID() != 4242 {
 		t.Errorf("pid = %d, want the shim's runner pid 4242", p.PID())
@@ -283,6 +289,50 @@ func TestShimRunnerStartSupervisesThroughTheSocket(t *testing.T) {
 	}
 	if len(fs.signals) != 0 {
 		t.Errorf("signals past the shim = %v, want none (AC5)", fs.signals)
+	}
+}
+
+// AC2: the spawn site stamps the run's shim spec with the journal the run rides,
+// so the shim carries the ownership record a foreign chiefd's sweep reads before
+// it stops anything. The record is the open engine's own path.
+func TestSpawnStampsTheShimSpecWithTheJournalOwner(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-841"
+	fs := newFakeShim(t, runningStatus(4242))
+	var (
+		mu       sync.Mutex
+		launched shim.Spec
+	)
+	r := &ShimRunner{
+		Native: Native{Stdout: io.Discard, Stderr: io.Discard},
+		Launch: func(s shim.Spec) (ShimConn, error) {
+			mu.Lock()
+			launched = s
+			mu.Unlock()
+			return fs, nil
+		},
+	}
+	a := &Agent{Runner: r}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.SuperviseWithRunner(ctx, eng, startReq(runID, "sleep 30"), r) }()
+	waitRunner(t, eng, runID)
+
+	mu.Lock()
+	spec := launched
+	mu.Unlock()
+	if spec.RunID != runID {
+		t.Fatalf("the shim launched %+v, want the run's launch spec", spec)
+	}
+	if spec.Owner != eng.Path() {
+		t.Errorf("the launch spec owner = %q, want the spawning journal %q (AC2)",
+			spec.Owner, eng.Path())
+	}
+
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("supervisor exit = %v, want context.Canceled", err)
 	}
 }
 

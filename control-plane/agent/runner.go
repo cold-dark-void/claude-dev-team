@@ -37,6 +37,11 @@ type Spec struct {
 	// run store's per-run directory); the native and container runners
 	// ignore it.
 	RunID string
+	// JournalPath is the absolute path of the journal the run rides: the
+	// ownership record the shim-backed runner stamps on its spawn spec so the
+	// shim can answer which journal owns it (SPEC-052 CDT-841 AC2). The native
+	// and container runners ignore it.
+	JournalPath string
 }
 
 // Process is one runner process the agent supervises. The native runner

@@ -184,6 +184,10 @@ func (r *ShimRunner) Start(spec Spec) (Process, error) {
 		// the channel (SPEC-046 AC3).
 		Env: childEnv(os.Environ(), spec.Env),
 		Dir: spec.Dir,
+		// The journal the run rides is the shim's owner: the sweep and the
+		// takeover of every other chiefd read the record and stand down
+		// (SPEC-052 CDT-841 AC2).
+		Owner: spec.JournalPath,
 	})
 	if errors.Is(err, shim.ErrNoScope) {
 		// The per-run reading of AC1: this run cannot get a scope or a bindable

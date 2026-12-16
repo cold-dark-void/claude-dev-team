@@ -20,6 +20,8 @@ Status (CDT-652, added 2026-11-18): C10 lands the web UI — one screen over the
 
 Status (CDT-651, added 2026-11-18): C11 closes phase 1. § "CDT-651 — Phase-1 close-out" below pins the phase-1 close-out path and § "CDT-651" (under § Acceptance criteria) carries its canonical AC list. The phase-0 and phase-1 sections above are unchanged: the close-out records the ten children as built and amends no decision — [close-out.md](close-out.md) stays at its `v2.0.0-pre.2` state.
 
+Status (CDT-841, added 2026-12-15): the shim sweep is journal-scoped (SPEC-052). The operator guidance for a read-only chiefd over a copied state root — point `DEVTEAM_MROOT` at the copied root, or run with `DEVTEAM_CHIEF_SHIM=off` — is [copied-state-chiefd.md](copied-state-chiefd.md). Every earlier section of this file is unchanged.
+
 ## Scope
 
 This ticket is Phase 0 discovery of the control plane Option C+ (CDT-626). It is docs-only. It probes hosts and Runner types. It records evidence in this directory. It ships no product code.

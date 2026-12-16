@@ -21,11 +21,14 @@ const ShimProtocolVersion = shim.ProtocolVersion
 const shimStopGrace = 10 * time.Second
 
 // ShimReport is one live shim's reading: the version it speaks, the pid of the
-// runner it owns, and the newest in-flight request id it was told about.
+// runner it owns, the newest in-flight request id it was told about, and the
+// journal that spawned it (SPEC-052 CDT-841 AC2). An empty Owner is a shim this
+// build's spawner never stamped — the pre-CDT-841 shape (AC3).
 type ShimReport struct {
 	Version   int
 	PID       int
 	RequestID int
+	Owner     string
 }
 
 // Shims is the takeover scan's view of the live shim supervisors
@@ -89,7 +92,8 @@ func (s *shimSockets) Probe(runID string) (ShimReport, bool) {
 	if err != nil {
 		return ShimReport{}, false
 	}
-	return ShimReport{Version: rep.Version, PID: rep.PID, RequestID: rep.RequestID}, true
+	return ShimReport{Version: rep.Version, PID: rep.PID, RequestID: rep.RequestID,
+		Owner: rep.Owner}, true
 }
 
 // Live lists the runs a shim socket answers for. An unreadable root is no
@@ -145,6 +149,14 @@ func (s *shimSockets) Stop(runID string) error {
 // meets no stale shim twice. A shim whose run the scan has not ruled out is left
 // standing: the takeover pass owns that decision, and this sweep never pages a
 // live run.
+//
+// The ownership gate comes first (SPEC-052 CDT-841 AC1/AC2): a shim is swept
+// only when its record names this chiefd's own journal. Two chiefds that share
+// one shim root over different journals never stop each other's runs — the
+// 2026-12-15 CDT-834 incident, where a render chiefd with a copied journal
+// killed the production run it could not name. A foreign-owned shim is skipped
+// and named once; an ownerless (pre-CDT-841) shim is skipped in silence, because
+// only the takeover pass of its own journal decides about it (AC3).
 func (c *Chief) sweepShims() {
 	if c.Shims == nil {
 		return
@@ -153,8 +165,23 @@ func (c *Chief) sweepShims() {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	own := c.journalPath()
 	var lines []string
 	for _, runID := range c.Shims.Live() {
+		rep, ok := c.Shims.Probe(runID)
+		if !ok {
+			// The shim went away between the listing and the read: the runner
+			// is gone with it, which is the finished shape.
+			continue
+		}
+		if rep.Owner != own {
+			if rep.Owner != "" {
+				lines = append(lines, fmt.Sprintf(
+					"shim sweep: skipped the shim of run %s (owned by journal %s)",
+					runID, rep.Owner))
+			}
+			continue
+		}
 		st, err := c.eng.RunState(ctx, runID)
 		stop, why := shimSweepVerdict(st, err)
 		if !stop {
@@ -168,6 +195,26 @@ func (c *Chief) sweepShims() {
 			"shim sweep: stopped the orphan shim of run %s (%s)", runID, why))
 	}
 	c.logShimSweep(lines)
+}
+
+// journalPath is the journal this chiefd reads: the ownership record every
+// sweep stop and every takeover reattach is matched against (SPEC-052 CDT-841
+// AC2). The open engine answers it once at its own open, so the value never
+// moves. An engine-less chief — no production shape, a bare test value — answers
+// the empty path, which owns no shim.
+func (c *Chief) journalPath() string {
+	if c.eng == nil {
+		return ""
+	}
+	return c.eng.Path()
+}
+
+// shimForeignOwner reports whether a shim's ownership record names a journal
+// other than the one this chiefd reads (SPEC-052 CDT-841). An empty record
+// names no journal, so it names no foreign one: the ownerless shim is the AC3
+// shape, never a refusal.
+func shimForeignOwner(owner, own string) bool {
+	return owner != "" && owner != own
 }
 
 // shimSweepVerdict is the sweep's decision for one live shim over its run's

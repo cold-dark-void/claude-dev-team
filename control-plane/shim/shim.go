@@ -388,9 +388,12 @@ func (s *server) handle(conn net.Conn) {
 	}
 }
 
-// status is the one-frame reading of the run.
+// status is the one-frame reading of the run. The owner is the spec's, fixed at
+// launch: the shim answers the journal that spawned it on every frame
+// (SPEC-052 CDT-841 AC2).
 func (s *server) status() Reply {
-	r := Reply{OK: true, Version: ProtocolVersion, RunID: s.cfg.Spec.RunID}
+	r := Reply{OK: true, Version: ProtocolVersion, RunID: s.cfg.Spec.RunID,
+		Owner: s.cfg.Spec.Owner}
 	s.exitMu.Lock()
 	r.RequestID = s.requestID
 	s.exitMu.Unlock()

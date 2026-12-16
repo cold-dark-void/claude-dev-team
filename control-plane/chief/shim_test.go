@@ -173,17 +173,20 @@ func TestShimSweepVerdict(t *testing.T) {
 }
 
 // AC5: at startup the shims of runs the journal closed are stopped through
-// their own sockets, and the scan says so on chiefd's stdout once.
+// their own sockets, and the scan says so on chiefd's stdout once. Every shim
+// here carries this chief's journal as its owner (SPEC-052 CDT-841 AC2) — the
+// owner gate is what makes the stop legal.
 func TestSweepShimsStopsTheOrphans(t *testing.T) {
 	log := captureTakeoverLog(t)
 	eng := newEngine(t)
 	seedCompleted(t, eng, "r-done")
 	seedTakeoverRunning(t, eng, "r-live", takeoverOwner, "grok")
+	own := eng.Path()
 	shims := newFakeShims(map[string]ShimReport{
-		"r-done":  {Version: ShimProtocolVersion, PID: 11},
-		"r-live":  {Version: ShimProtocolVersion, PID: 22},
-		"r-ghost": {Version: ShimProtocolVersion, PID: 33},
-		"r-stuck": {Version: ShimProtocolVersion, PID: 44},
+		"r-done":  {Version: ShimProtocolVersion, PID: 11, Owner: own},
+		"r-live":  {Version: ShimProtocolVersion, PID: 22, Owner: own},
+		"r-ghost": {Version: ShimProtocolVersion, PID: 33, Owner: own},
+		"r-stuck": {Version: ShimProtocolVersion, PID: 44, Owner: own},
 	})
 	shims.stopErr["r-stuck"] = os.ErrPermission
 	c := newTakeoverChief(t, eng, &takeoverAgent{}, &fakePhone{})
@@ -224,6 +227,114 @@ func TestSweepShimsWithNoShimReading(t *testing.T) {
 	c := newTakeoverChief(t, eng, &takeoverAgent{}, &fakePhone{})
 	c.Shims = nil
 	c.sweepShims()
+}
+
+// AC1/AC2: two chiefds share one shim root over two journals. The second chief's
+// sweep reads each shim's ownership record and stops nothing the first chief
+// owns: the foreign shim stands and stays attached, and the log names the skip,
+// never a stop. This is the CDT-834 incident at the sweep seam.
+func TestSweepShimsSkipsAShimOfAnotherJournal(t *testing.T) {
+	log := captureTakeoverLog(t)
+	engA := newEngine(t)
+	seedTakeoverRunning(t, engA, "r-a", takeoverOwner, "grok")
+	// The second chiefd reads a different journal and knows no run r-a: the
+	// journal reading alone rules it "unknown" and stops it.
+	engB := newEngine(t)
+	shims := newFakeShims(map[string]ShimReport{
+		"r-a": {Version: ShimProtocolVersion, PID: 11, Owner: engA.Path()},
+	})
+	cA := newTakeoverChief(t, engA, &takeoverAgent{}, &fakePhone{})
+	cA.Shims = shims
+	cB := newTakeoverChief(t, engB, &takeoverAgent{}, &fakePhone{})
+	cB.Shims = shims
+
+	cB.sweepShims()
+
+	if got := shims.stops(); len(got) != 0 {
+		t.Errorf("the second chief stopped %v, want nothing: run r-a belongs to journal %s (AC1)",
+			got, engA.Path())
+	}
+	want := fmt.Sprintf("shim sweep: skipped the shim of run r-a (owned by journal %s)",
+		engA.Path())
+	if lines := log.String(); !strings.Contains(lines, want) {
+		t.Errorf("the sweep named no skip: %q, want %q", lines, want)
+	}
+	if strings.Contains(log.String(), "stopped") {
+		t.Errorf("the sweep claims a stop of a foreign shim: %q", log.String())
+	}
+
+	// The first chief's sweep reads the record as its own and leaves its live
+	// run standing: the shim is never stopped and the run keeps its attachment.
+	cA.sweepShims()
+	if _, ok := shims.Probe("r-a"); !ok {
+		t.Error("the first chief's shim stopped answering")
+	}
+	if got := shims.stops(); len(got) != 0 {
+		t.Errorf("the first chief stopped its own live run's shim: %v", got)
+	}
+
+	// The scan repeats every tick: the skip line lands once per process.
+	log.Reset()
+	cB.sweepShims()
+	if strings.Contains(log.String(), "r-a") {
+		t.Errorf("the sweep repeated its skip line: %q", log.String())
+	}
+}
+
+// AC3: an ownerless shim — a shim a pre-CDT-841 chief spawned — is never
+// stopped by the sweep, not even for a run this journal closed. Only the
+// takeover pass of its own journal decides about it, so the sweep says nothing.
+func TestSweepShimsNeverStopsAnOwnerlessShim(t *testing.T) {
+	log := captureTakeoverLog(t)
+	eng := newEngine(t)
+	seedCompleted(t, eng, "r-old")
+	shims := newFakeShims(map[string]ShimReport{
+		"r-old": {Version: ShimProtocolVersion, PID: 11},
+	})
+	c := newTakeoverChief(t, eng, &takeoverAgent{}, &fakePhone{})
+	c.Shims = shims
+
+	c.sweepShims()
+
+	if got := shims.stops(); len(got) != 0 {
+		t.Errorf("the sweep stopped %v, want nothing: an ownerless shim stands (AC3)", got)
+	}
+	if lines := log.String(); lines != "" {
+		t.Errorf("the sweep logged %q, want silence for an ownerless shim (AC3)", lines)
+	}
+}
+
+// AC5: a shim another journal owns is never reattached. The run takes the
+// CDT-660 road and the report names the foreign journal as the reason.
+func TestTakeoverRefusesAShimOfAnotherJournal(t *testing.T) {
+	_ = captureTakeoverLog(t)
+	eng := newEngine(t)
+	runID := "r-grok"
+	seedTakeoverRunning(t, eng, runID, takeoverOwner, "grok")
+	ag := &adoptAgent{takeoverAgent: &takeoverAgent{now: takeoverClock(30 * time.Second)}}
+	c := newAdoptChief(t, eng, ag)
+	foreign := filepath.Join(t.TempDir(), "run.db")
+	c.Shims = newFakeShims(map[string]ShimReport{
+		runID: {Version: ShimProtocolVersion, PID: 4242, Owner: foreign}})
+	c.Now = takeoverClock(30 * time.Second)
+
+	rep, err := c.TakeoverScan(context.Background())
+	if err != nil {
+		t.Fatalf("TakeoverScan: %v", err)
+	}
+	if got := runIDsOf(rep.Taken); strings.Join(got, ",") != runID {
+		t.Errorf("taken = %v, want the re-spawn of the refused run (%s)", got, joinReport(rep))
+	}
+	if reason := rep.Taken[0].Reason; !strings.Contains(reason, foreign) ||
+		!strings.Contains(reason, "CDT-841 AC5") {
+		t.Errorf("the report line names no ownership refusal: %q", reason)
+	}
+	if got := len(ag.adopted()); got != 0 {
+		t.Errorf("adopts = %d, want none: the shim belongs to another journal (AC5)", got)
+	}
+	if got := len(ag.recorded()); got != 1 {
+		t.Errorf("re-spawns = %d, want the CDT-660 road", got)
+	}
 }
 
 // AC2: a live shim answers for a selected run, so the scan reattaches. No
@@ -377,10 +488,12 @@ func TestShimSocketsReadTheRunStore(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	owner := filepath.Join(dir, ".claude", "runs", "run.db")
 	done := make(chan error, 1)
 	go func() {
 		done <- shim.Serve(ctx, shim.Config{Spec: shim.Spec{
 			RunID: "r-live", Command: "sh", Args: []string{"-c", "sleep 30"},
+			Owner: owner,
 		}, SocketPath: sock, Logf: func(string, ...any) {}})
 	}()
 
@@ -400,6 +513,10 @@ func TestShimSocketsReadTheRunStore(t *testing.T) {
 	}
 	if rep.Version != ShimProtocolVersion {
 		t.Errorf("the shim speaks version %d, want %d", rep.Version, ShimProtocolVersion)
+	}
+	if rep.Owner != owner {
+		t.Errorf("the shim names owner %q, want the spawning journal %q (CDT-841 AC2)",
+			rep.Owner, owner)
 	}
 	if got := s.Live(); strings.Join(got, ",") != "r-live" {
 		t.Errorf("Live() = %v, want the one live shim", got)

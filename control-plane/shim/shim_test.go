@@ -257,6 +257,39 @@ func TestWriteCarriesTheInflightRequestID(t *testing.T) {
 	}
 }
 
+// CDT-841 AC2/AC6: the shim carries the ownership record — the absolute path of
+// the journal that spawned it — from its spec into every status frame. The
+// record is additive: the version stays 1, and a spec that carries no owner
+// answers none (the AC3 ownerless shape).
+func TestStatusReportsTheOwnerJournal(t *testing.T) {
+	owner := filepath.Join(t.TempDir(), ".claude", "runs", "run.db")
+	path := startShim(t, Spec{RunID: "run-owner", Owner: owner,
+		Command: "/bin/sh", Args: []string{"-c", "sleep 30"}})
+	rep, err := dialPath(t, path).Status()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if rep.Owner != owner {
+		t.Errorf("status owner = %q, want the spawning journal %q (AC2)", rep.Owner, owner)
+	}
+	if rep.Version != ProtocolVersion {
+		t.Errorf("status version = %d, want %d (AC6: the record is additive)",
+			rep.Version, ProtocolVersion)
+	}
+
+	// A pre-CDT-841 shim carries no owner: its status frame names none, which is
+	// the shape the chief's sweep reads as AC3's ownerless shim.
+	pathless := startShim(t, Spec{RunID: "run-no-owner",
+		Command: "/bin/sh", Args: []string{"-c", "sleep 30"}})
+	rep2, err := dialPath(t, pathless).Status()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if rep2.Owner != "" {
+		t.Errorf("status owner = %q, want the empty ownerless shape (AC3/AC6)", rep2.Owner)
+	}
+}
+
 // CDT-829 AC7: a socket version this build does not speak is refused in full.
 func TestUnknownProtocolVersionIsRefused(t *testing.T) {
 	path := startShim(t, Spec{RunID: "run-ver",
