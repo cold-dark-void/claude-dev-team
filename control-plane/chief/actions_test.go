@@ -367,10 +367,26 @@ func seedResumableStall(t *testing.T, eng *journal.Engine, runID, command, sessi
 func seedResumableStallCaps(t *testing.T, eng *journal.Engine, runID, command, sessionID string,
 	wallclockCapS, iterationCapS int64) {
 	t.Helper()
+	seedResumableStallReasonCaps(t, eng, runID, command, sessionID, run.ReasonStalled,
+		wallclockCapS, iterationCapS)
+}
+
+// seedResumableStallReason is seedResumableStallCaps halted by a named reason: a
+// running run with a journaled host session and a halt the resume verb answers.
+// SPEC-044 CDT-840 AC5 seeds halted:operator_halt with it.
+func seedResumableStallReason(t *testing.T, eng *journal.Engine, runID, command, sessionID,
+	reason string) {
+	t.Helper()
+	seedResumableStallReasonCaps(t, eng, runID, command, sessionID, reason, 0, 0)
+}
+
+func seedResumableStallReasonCaps(t *testing.T, eng *journal.Engine, runID, command, sessionID,
+	reason string, wallclockCapS, iterationCapS int64) {
+	t.Helper()
 	seedTakeoverRunningCaps(t, eng, runID, takeoverOwner, command, wallclockCapS, iterationCapS)
 	seedSessionRow(t, eng, runID, sessionID, true)
 	m := run.New(eng, runID)
-	if err := m.Halt(context.Background(), takeoverOwner, 1, run.ReasonStalled, "watchdog"); err != nil {
+	if err := m.Halt(context.Background(), takeoverOwner, 1, reason, "watchdog"); err != nil {
 		t.Fatalf("halt %s: %v", runID, err)
 	}
 }
@@ -428,6 +444,83 @@ func TestResumeContinuesTheSameRunThroughTheResumeSeam(t *testing.T) {
 	}
 	if st.Ticket != takeoverTicket {
 		t.Errorf("the resumed run carries ticket %q, want %q", st.Ticket, takeoverTicket)
+	}
+}
+
+// SPEC-044 CDT-840 AC5: resume on halted:operator_halt leaves the halt and
+// continues the journaled host session, and spends nothing — the reason carries
+// budget 0 (run.RetryBudgets), so the spent-budget refusal has no budget to
+// read. The halt row keeps its zero budget, and the resume rides the same
+// by-id seam the stalled resume rides.
+func TestResumeOperatorHaltSpendsNoBudget(t *testing.T) {
+	eng := newEngine(t)
+	ag := &actionsAgent{}
+	c := newActionsChief(t, eng, ag)
+	seedResumableStallReason(t, eng, "CDT-840", "claude", "sess-40", run.ReasonOperatorHalt)
+
+	res, err := c.Resume(context.Background(), "CDT-840")
+	if err != nil {
+		t.Fatalf("resume an operator halt: %v", err)
+	}
+	if res.RunID != "CDT-840" || !res.Resumed {
+		t.Fatalf("resume = %+v, want the same run id resumed", res)
+	}
+	calls := ag.recorded()
+	if len(calls) != 1 {
+		t.Fatalf("spawns = %d, want the one resume", len(calls))
+	}
+	if got := strings.Join(calls[0].Request.Args, " "); got != "-p --resume sess-40" {
+		t.Errorf("resume argv = %q, want the by-id invocation of the journaled session", got)
+	}
+	if !calls[0].Request.OperatorResume {
+		t.Errorf("the operator resume carried no operator switch")
+	}
+	st, err := eng.RunState(context.Background(), "CDT-840")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Name() != string(journal.StatusRunning) {
+		t.Errorf("state after the resume = %s, want running", st.Name())
+	}
+	if n := countRows(t, eng, "CDT-840", journal.KindRunResumed, ""); n != 1 {
+		t.Errorf("run_resumed rows = %d, want exactly one", n)
+	}
+	// Nothing was spent: the halt row is the stop's own, budget 0 and
+	// remaining 0, and the resume names its reason.
+	rows, err := eng.Events(context.Background(), "CDT-840")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var halted journal.HaltPayload
+	var resumed journal.ResumePayload
+	for _, ev := range rows {
+		switch ev.Kind {
+		case journal.KindRunHalted:
+			if err := jsonUnmarshal(ev.Payload, &halted); err != nil {
+				t.Fatal(err)
+			}
+		case journal.KindRunResumed:
+			if err := jsonUnmarshal(ev.Payload, &resumed); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if halted.RetryBudget != 0 || halted.RetryRemaining != 0 {
+		t.Errorf("halt row = %+v, want budget 0 remaining 0 (the stop's own row, unspent)", halted)
+	}
+	if resumed.Reason != run.ReasonOperatorHalt {
+		t.Errorf("run_resumed reason = %q, want %s", resumed.Reason, run.ReasonOperatorHalt)
+	}
+	// The takeover keeps refusing the reason: the scan re-spawns no operator's
+	// stop (SPEC-044 M6).
+	cands, err := c.takeoverSet(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cand := range cands {
+		if cand.RunID == "CDT-840" {
+			t.Errorf("the takeover selection set carries the operator halt %s", cand.RunID)
+		}
 	}
 }
 
@@ -551,6 +644,11 @@ func TestActionRefusalsAreDistinctAndTyped(t *testing.T) {
 	seedCompleted(t, eng, "r-done")
 	seedFailed(t, eng, "r-failed")
 	seedStall(run.ReasonOperatorHalt)(t, eng, "r-op")
+	// The spent-budget refusal keeps every reason that owns a budget
+	// (SPEC-044 CDT-840 AC5): budget_exhausted carries budget 0 as its own
+	// meaning, so its resume stays refused. halted:operator_halt is the
+	// exemption and has its own test.
+	seedStall(run.ReasonBudgetExhausted)(t, eng, "r-spent")
 	seedTakeoverStalled(t, eng, "r-nosess", takeoverOwner, "claude")
 	seedStall(run.ReasonStalled)(t, eng, "r-nohost")
 
@@ -565,7 +663,7 @@ func TestActionRefusalsAreDistinctAndTyped(t *testing.T) {
 		{"stop a failed run", "stop", "r-failed", "", ErrNotStoppable},
 		{"resume a running run", "resume", "r-run", "", ErrNotResumable},
 		{"resume a completed run", "resume", "r-done", "", ErrNotResumable},
-		{"resume a spent budget", "resume", "r-op", "", ErrResumeSpent},
+		{"resume a spent budget", "resume", "r-spent", "", ErrResumeSpent},
 		{"resume with no journaled session", "resume", "r-nosess", "", ErrNoJournaledSession},
 		{"resume with no recorded host", "resume", "r-nohost", "", ErrNotResumable},
 		{"retry a running run", "retry", "r-run", "", ErrNotRetryable},
@@ -608,10 +706,15 @@ func TestActionRefusalsAreDistinctAndTyped(t *testing.T) {
 		seen[err.Error()] = tc.name
 	}
 	// The spent budget answers the replay's budget exhaustion, so the budget
-	// rule stays the one the journal enforces.
-	_, err := c.Resume(context.Background(), "r-op")
+	// rule stays the one the journal enforces. halted:operator_halt is the
+	// exemption (SPEC-044 CDT-840 AC5) and reaches the host derivation.
+	_, err := c.Resume(context.Background(), "r-spent")
 	if !errors.Is(err, journal.ErrBudgetExhausted) {
 		t.Errorf("the spent budget = %v, want journal.ErrBudgetExhausted", err)
+	}
+	_, err = c.Resume(context.Background(), "r-op")
+	if !errors.Is(err, ErrNotResumable) {
+		t.Errorf("the operator halt = %v, want the host derivation, not a budget refusal", err)
 	}
 
 	srv := httptest.NewServer(c.Handler())

@@ -1226,13 +1226,29 @@ func TestReplayResumesTheSpentParkedHalt(t *testing.T) {
 		t.Errorf("parked halt reporting remaining 1: err = %v, want %v", err, ErrReplayInconsistent)
 	}
 
-	// Every other spent halt keeps the refusal: operator_halt is budget 0,
-	// and its resume is the budget refusal it always was.
+	// halted:operator_halt joins the no-budget exception (SPEC-044 CDT-840 AC5):
+	// the reason carries budget 0, so a resume of it spends nothing and lands.
 	opHalt := mustSeq(t, mustEvent(t, "A", KindRunHalted,
 		HaltPayload{Reason: "operator_halt", RetryBudget: 0, RetryRemaining: 0}), 3)
 	opResume := mustSeq(t, mustEvent(t, "A", KindRunResumed,
 		ResumePayload{Reason: "operator_halt"}), 4)
-	if _, err := Replay([]Event{claim, start, opHalt, opResume}); !errors.Is(err, ErrBudgetExhausted) {
-		t.Errorf("resume from halted:operator_halt: err = %v, want %v", err, ErrBudgetExhausted)
+	opState, err := Replay([]Event{claim, start, opHalt, opResume})
+	if err != nil {
+		t.Fatalf("resume from halted:operator_halt: %v", err)
+	}
+	if opState.Name() != "running" {
+		t.Errorf("state after the operator resume = %s, want running", opState.Name())
+	}
+
+	// Every halt whose budget is spent keeps the refusal: budget_exhausted
+	// names the exhausted budget itself, and no operator verb lifts it.
+	spentHalt := mustSeq(t, mustEvent(t, "A", KindRunHalted,
+		HaltPayload{Reason: "budget_exhausted", RetryBudget: 0, RetryRemaining: 0}), 3)
+	spentResume := mustSeq(t, mustEvent(t, "A", KindRunResumed,
+		ResumePayload{Reason: "budget_exhausted"}), 4)
+	if _, err := Replay([]Event{claim, start, spentHalt, spentResume}); !errors.Is(err,
+		ErrBudgetExhausted) {
+		t.Errorf("resume from a spent halted:budget_exhausted: err = %v, want %v",
+			err, ErrBudgetExhausted)
 	}
 }

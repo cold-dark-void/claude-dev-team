@@ -327,9 +327,54 @@ shift 1 2>/dev/null || true
 verb="${1:-}"
 unit=''
 for a in "$@"; do
-  case "$a" in *.service) unit="$a" ;; esac
+  case "$a" in
+    *.service | *.scope) unit="$a" ;;
+  esac
 done
 state="${CP_FAKE_SYSTEM_STATE:-running}"
+# CP_FAKE_SHIM_SCOPES_GONE support: systemd frees a transient scope it has
+# stopped, so the unit disappears from the unit file after the restart that
+# stopped it.
+_scope_freed() { # _scope_freed <unit> — rc 0 when systemd has freed this unit
+  local _g _n _after
+  [ -n "${CP_FAKE_SHIM_SCOPES_GONE:-}" ] || return 1
+  _after="${CP_FAKE_SHIM_SCOPES_GONE_AFTER:-1}"
+  for _g in $CP_FAKE_SHIM_SCOPES_GONE; do
+    [ "$_g" = "$1" ] || continue
+    _n=$(cat "${CP_FAKE_RESTART_COUNT_FILE:-/nonexistent}" 2>/dev/null || printf '0')
+    case "$_n" in
+      '' | *[!0-9]*) _n=0 ;;
+    esac
+    [ "$_n" -ge "$_after" ] && return 0
+    return 1
+  done
+  return 1
+}
+# The SPEC-044 CDT-840 AC4 fixture hook:
+#   CP_FAKE_SHIM_SCOPES='<unit>=<active state> …' — the shim scopes this node's
+#     shims created for a run, with the state systemd answers for each.
+#     `list-units dev-team-shim-<run>-*` answers the matching unit names and
+#     `is-active <unit>` answers its state, which is how the ride row proves it
+#     names the scope unit it found ended (an inactive/failed scope is ended).
+#   CP_FAKE_SHIM_SCOPES_GONE='<unit> …' — the transient scopes systemd FREES from
+#     restart number $CP_FAKE_SHIM_SCOPES_GONE_AFTER (default 1): `list-units`
+#     answers them until that restart lands (the pre-restart snapshot sees them)
+#     and answers nothing for them after it, with `is-active` answering
+#     `inactive`. systemd frees a stopped transient scope, so a ride check can
+#     only name one from its own snapshot (SPEC-044 CDT-840 AC4). An upgrade case
+#     starts the unit on its first install, so the upgrade restart is number 2:
+#     the snapshot runs before it, the ride row after it.
+# The SPEC-044 CDT-840 AC2 fixture counts restarts, so the fake curl can answer
+# as the binary that is running: the replay refusal starts at restart number
+# $CP_FAKE_REPLAY_AFTER_RESTARTS (the restore's restart is the second one, after
+# the upgrade restart — the row is one the restored binary predates).
+if [ "$verb" = "restart" ] && [ -n "${CP_FAKE_RESTART_COUNT_FILE:-}" ]; then
+  _n=$(cat "$CP_FAKE_RESTART_COUNT_FILE" 2>/dev/null || printf '0')
+  case "$_n" in
+    '' | *[!0-9]*) _n=0 ;;
+  esac
+  printf '%s\n' "$((_n + 1))" >"$CP_FAKE_RESTART_COUNT_FILE" || exit 1
+fi
 # The SPEC-044 CDT-831 fixture hooks, both fired by a chiefd restart:
 #   CP_FAKE_DB_SCHEMA_MIGRATE=1 — the new chiefd rewrites the run journal into
 #     its new schema (the 2026-12-14 incident shape: the journal the previous
@@ -439,7 +484,34 @@ case "$verb" in
     printf '%s\n' "$state"
     if [ "$state" = "degraded" ]; then exit 1; fi
     exit 0 ;;
+  list-units)
+    _pat=''
+    for _a in "$@"; do
+      case "$_a" in dev-team-shim-*) _pat="$_a" ;; esac
+    done
+    for _s in ${CP_FAKE_SHIM_SCOPES:-}; do
+      _u=${_s%%=*}
+      _scope_freed "$_u" && continue
+      case "$_u" in
+        $_pat) printf '%s\n' "$_u" ;;
+      esac
+    done
+    exit 0 ;;
   is-active)
+    if _scope_freed "$unit"; then
+      printf 'inactive\n'
+      exit 3
+    fi
+    for _s in ${CP_FAKE_SHIM_SCOPES:-}; do
+      case "$unit" in
+        "${_s%%=*}")
+          printf '%s\n' "${_s#*=}"
+          case "${_s#*=}" in
+            active | activating) exit 0 ;;
+          esac
+          exit 3 ;;
+      esac
+    done
     printf '%s\n' "${CP_FAKE_UNIT_ACTIVE:-active}"
     if [ "${CP_FAKE_UNIT_ACTIVE:-active}" = "active" ]; then exit 0; fi
     exit 3 ;;
@@ -601,6 +673,44 @@ $(sed -n 's/^journal row: \([^ ]*\) run_started$/\1/p' "$db" | sort -u)
 EOS
   body="{\"runs\":[${runs}]}"
 fi
+# The SPEC-044 CDT-840 AC2 fixture hook — the restored (older) chiefd's replay
+# refusal:
+#   CP_FAKE_REPLAY_REFUSES=<effect>[,<effect>…] — the run journal is a real sqlite
+#     database and this build cannot replay a `side_effect` row whose effect is in
+#     the list. Every run read answers HTTP 500 carrying chiefd's own replay
+#     message and the row's seq (`journal: replay seq N (side_effect): …`), which
+#     is how the 2026-12-15 rollback lost the run list with the unit active. The
+#     answer is read from the journal, so it clears when the row leaves it.
+http_rc=0
+if [ "$is_version" = 0 ] && [ -n "${CP_FAKE_REPLAY_REFUSES:-}" ] &&
+  command -v sqlite3 >/dev/null 2>&1; then
+  _rdb="${DEVTEAM_RUN_DB:-$db}"
+  _rn=$(cat "${CP_FAKE_RESTART_COUNT_FILE:-/nonexistent}" 2>/dev/null || printf '0')
+  case "$_rn" in
+    '' | *[!0-9]*) _rn=0 ;;
+  esac
+  if [ "$_rn" -lt "${CP_FAKE_REPLAY_AFTER_RESTARTS:-1}" ]; then
+    _rdb=''
+  fi
+  _pat=''
+  _savedifs=$IFS
+  IFS=','
+  for _e in $CP_FAKE_REPLAY_REFUSES; do
+    [ -n "$_e" ] || continue
+    case "$_e" in *\'*) continue ;; esac
+    [ -z "$_pat" ] || _pat="$_pat or "
+    _pat="${_pat}payload_json like '%\"effect\":\"$_e\"%'"
+  done
+  IFS=$_savedifs
+  if [ -n "$_pat" ] && [ -f "$_rdb" ]; then
+    _seq=$(sqlite3 "$_rdb" "select seq from events where kind = 'side_effect' and
+      ($_pat) order by seq limit 1" 2>/dev/null)
+    if [ -n "$_seq" ]; then
+      body="{\"error\":\"journal: replay seq ${_seq} (side_effect): journal: invalid transition: side_effect from halted:operator_halt\"}"
+      http_rc=22
+    fi
+  fi
+fi
 if [ -n "$out" ] && [ "$out" != '/dev/null' ]; then
   printf '%s\n' "$body" >"$out"
 fi
@@ -608,7 +718,11 @@ if [ "$out" != '/dev/null' ]; then
   printf '%s\n' "$body"
 fi
 if [ "$wfmt" = 1 ]; then
-  printf '200\n'
+  if [ "$http_rc" = 0 ]; then printf '200\n'; else printf '500\n'; fi
+fi
+if [ "$http_rc" != 0 ]; then
+  printf 'curl: (22) The requested URL returned error: 500\n' >&2
+  exit "$http_rc"
 fi
 exit 0
 FAKE
@@ -666,6 +780,8 @@ reset_state() { # fresh install targets, fresh logs, WSL2-with-systemd node
   : >"$DB_CREATE_LOG"
   rm -f -- "$JOURNAL_STATE".*
   rm -f -- "$RIDE_EVENTS" "$RIDE_EVENTS".*
+  # The CDT-840 AC2 sidecar lives beside the sqlite fixture journal.
+  rm -f -- "${SJOURNAL:-$SCRATCH/sqlite-run.db}.replay-refused.ndjson"
   rm -rf -- "$CHECKOUT/.claude/runs/shim"
   printf 'norows\n' >"$JOURNAL_STATE"
   printf '[boot]\nsystemd=true\n' >"$WSLCONF"
@@ -701,10 +817,22 @@ reset_state() { # fresh install targets, fresh logs, WSL2-with-systemd node
   # served-version read (all off by default).
   export CP_FAKE_DB_ROWS_ON_RESTART='' CP_FAKE_DB_SCHEMA_BUMP='' CP_FAKE_DB_STOP_BREAK=0
   export CP_FAKE_DB_SCHEMA_ONLY='' CP_FAKE_DB_DUP_KEY_ON_RESTART=''
+  # The SPEC-044 CDT-840 fixture hooks: the shim scopes systemd answers for the
+  # ride row's scope evidence (AC4), the scopes systemd frees on the restart
+  # (AC4's transient-scope shape), and the effects the restored build refuses to
+  # replay (AC2). All off by default.
+  export CP_FAKE_SHIM_SCOPES='' CP_FAKE_SHIM_SCOPES_GONE='' CP_FAKE_REPLAY_REFUSES=''
+  export CP_FAKE_SHIM_SCOPES_GONE_AFTER=1
+  export CP_FAKE_RESTART_COUNT_FILE="$STATE/restarts"
+  export CP_FAKE_REPLAY_AFTER_RESTARTS=1
+  : >"$CP_FAKE_RESTART_COUNT_FILE"
   export CP_FAKE_VERSION_REFUSE='' CP_FAKE_VERSION_REFUSE_FILE="$STATE/version-refusals"
   # The served-version bound follows CP_RIDE_WAIT (the driver's default), so
   # unset it and let each case's CP_RIDE_WAIT set it.
   unset CP_VERSION_WAIT
+  # SPEC-044 CDT-840 AC2: the replay-pass bounds follow the ride window (the
+  # driver's default), so unset them and let each case set them.
+  unset CP_REPLAY_MAX CP_REPLAY_WAIT
   rm -f -- "$CP_FAKE_JOURNAL_BREAK_FILE" "$MIGRATE_LOG.migrated" "$MIGRATE_LOG.rows"
   rm -f -- "$MIGRATE_LOG.restamped" "$MIGRATE_LOG.dupkey"
   : >"$MIGRATE_LOG"; : >"$CP_FAKE_VERSION_REFUSE_FILE"
@@ -2232,10 +2360,16 @@ ride_events
 export CP_FAKE_EXECUTABLE=1
 run_setup
 if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
-  row_of controlplane.chiefd.ride | grep -qF -e 'are not riding 2 s after it'; then
-  ok "CDT-829 AC3: a run left unadopted past the bound is a FAIL row and exit 2"
+  row_of controlplane.chiefd.ride | grep -qF -e 'are not riding 2 s after it' &&
+  row_with_fixit controlplane.chiefd.ride | grep -qF -e \
+    "$CHECKOUT/control-plane/dist/journalctl read --run-id" &&
+  row_with_fixit controlplane.chiefd.ride | grep -qF -e \
+    'the road is the `adopted attempt N` stint label' &&
+  row_with_fixit controlplane.chiefd.ride | grep -qF -e \
+    'systemctl --user restart $(cp_unit_name chiefd)'; then
+  ok "CDT-829 AC3: a run left unadopted past the bound is a FAIL row and exit 2, and the fix-it names this build's CLI, the road, and the restart"
 else
-  bad "CDT-829 AC3 timeout: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+  bad "CDT-829 AC3 timeout: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_with_fixit controlplane.chiefd.ride)"
 fi
 reset_state
 
@@ -2484,16 +2618,22 @@ reset_state
 
 SJOURNAL="$SCRATCH/sqlite-run.db"
 
-seed_journal() { # seed_journal <schema-version> [no-events] [keyed] — the journal
-  # shape journal.Open writes: journal_meta with schema_version, and the events
-  # table with the shipped column set (two rows) plus the shipped unique index
-  # idx_events_idem. `no-events` seeds a journal with no events table, the shape
-  # no row move can read. `keyed` gives the second row an idempotency_key, the
-  # key a discarded chiefd can collide with when its row moves.
-  local key='null'
-  if [ "${2:-}" = 'keyed' ] || [ "${3:-}" = 'keyed' ]; then
-    key="'agent:start:CDT-832#1'"
-  fi
+seed_journal() { # seed_journal <schema-version> [no-events] [keyed] [release] —
+  # the journal shape journal.Open writes: journal_meta with schema_version, and
+  # the events table with the shipped column set (two rows) plus the shipped
+  # unique index idx_events_idem and the shipped append-only triggers
+  # (journal/schema.sql). `no-events` seeds a journal with no events table, the
+  # shape no row move can read. `keyed` gives the second row an idempotency_key,
+  # the key a discarded chiefd can collide with when its row moves. `release`
+  # adds the CDT-838 slot.release row a halted run leaves — the row a restored
+  # build predates (SPEC-044 CDT-840 AC2).
+  local key='null' release=0 _a
+  for _a in "$@"; do
+    case "$_a" in
+      keyed) key="'agent:start:CDT-832#1'" ;;
+      release) release=1 ;;
+    esac
+  done
   rm -f -- "$SJOURNAL" "$SJOURNAL-wal" "$SJOURNAL-shm"
   sqlite3 "$SJOURNAL" \
     "create table journal_meta (key text primary key, value text not null);
@@ -2507,9 +2647,20 @@ seed_journal() { # seed_journal <schema-version> [no-events] [keyed] — the jou
        idempotency_key text, card_path text, card_ts text, card_run_id text);
      create unique index idx_events_idem on events (idempotency_key)
        where idempotency_key is not null;
+     create trigger events_no_update before update on events
+       begin select raise(abort, 'events is append-only: UPDATE is not a legal write'); end;
+     create trigger events_no_delete before delete on events
+       begin select raise(abort, 'events is append-only: DELETE is not a legal write'); end;
      insert into events (ts, run_id, kind, idempotency_key) values
        ('2026-12-14T09:00:00Z', 'CDT-832-run', 'run_claimed', null),
        ('2026-12-14T09:00:01Z', 'CDT-832-run', 'run_started', $key);" || return 1
+  if [ "$release" = 1 ]; then
+    sqlite3 "$SJOURNAL" \
+      "insert into events (ts, run_id, kind, payload_json) values
+        ('2026-12-15T14:16:04Z', 'CDT-832-run', 'side_effect',
+         '{\"effect\":\"slot.release\",\"intent\":{\"reason\":\"halted:operator_halt\"}}');" ||
+      return 1
+  fi
 }
 
 journal_count() { # journal_count <db> [<kind>] — the events row count
@@ -2644,6 +2795,228 @@ else
   bad "CDT-832 AC3 refusal: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) restored=$(cmp -s "$BC" "$SCRATCH/chiefd-previous" && echo yes || echo no) row=$(row_of controlplane.chiefd.rollback)"
 fi
 unset DEVTEAM_RUN_DB
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# ---- 11g. SPEC-044 CDT-840: the restore at replay strength, the scope evidence --
+#
+# AC2 is the 2026-12-15 rollback's second defect. The restored 0.9.32 binary
+# OPENED the journal the 0.9.33 chiefd wrote — schema strength, which is what
+# CDT-832 AC3 proves — and refused to REPLAY the slot.release row CDT-838's sweep
+# wrote for a halted run: every run read answered `journal: replay seq N
+# (side_effect)` and the UI lost its run list while the unit sat active. The
+# restore now relocates a refused row into a named file beside the journal,
+# verbatim: out of the journal, so the restored binary replays clean, and into
+# the sidecar, so the record keeps it. The fixture journal is the shipped shape —
+# the append-only triggers and the slot.release row included.
+SIDECAR="$SJOURNAL.replay-refused.ndjson"
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1 CP_REPLAY_MAX=4 CP_REPLAY_WAIT=20
+run_setup
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+seed_journal 2 keyed release
+cp -- "$BC" "$SCRATCH/chiefd-previous"
+export DEVTEAM_RUN_DB="$SJOURNAL"
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 CP_FAKE_REPLAY_REFUSES='slot.release'
+export CP_FAKE_REPLAY_AFTER_RESTARTS=2
+run_setup
+if [ "$(status_of controlplane.chiefd.api)" = 'FAIL' ] &&
+  [ "$(status_of controlplane.chiefd.ride)" = 'PASS' ]; then
+  ok "CDT-840 AC2: the incident, reproduced — the rider rode before the restore and the restored build refuses to replay the row the newer build wrote"
+else
+  bad "CDT-840 AC2 pre-restore reads: api=$(status_of controlplane.chiefd.api) ride=$(status_of controlplane.chiefd.ride)"
+fi
+if [ "$(status_of controlplane.chiefd.rollback)" = 'PASS' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'refuses to replay' &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'replay-refused.ndjson' &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'no row is dropped'; then
+  ok "CDT-840 AC2: the rollback relocated the refused row and names the sidecar in its PASS"
+else
+  bad "CDT-840 AC2 rollback row: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) row=$(row_of controlplane.chiefd.rollback)"
+fi
+if [ -f "$SIDECAR" ] && grep -qF -e '"seq":3' "$SIDECAR" &&
+  grep -qF -e '"kind":"side_effect"' "$SIDECAR" &&
+  grep -qF -e 'slot.release' "$SIDECAR" && grep -qF -e 'halted:operator_halt' "$SIDECAR"; then
+  ok "CDT-840 AC2: the sidecar beside the restored journal carries the row — seq, kind, and payload intact"
+else
+  bad "CDT-840 AC2 sidecar: $(cat "$SIDECAR" 2>/dev/null || echo '(no sidecar file)')"
+fi
+if [ "$(wc -l <"$SIDECAR" 2>/dev/null)" = '1' ]; then
+  ok "CDT-840 AC2: the sidecar carries the one relocated row, no more"
+else
+  bad "CDT-840 AC2 sidecar lines: $(tr '\n' '|' <"$SIDECAR" 2>/dev/null)"
+fi
+if [ "$(journal_count "$SJOURNAL")" = '2' ] &&
+  [ "$(journal_count "$SJOURNAL" 'side_effect')" = '0' ]; then
+  ok "CDT-840 AC2: the refused row is out of the restored journal, so the restored binary replays it clean"
+else
+  bad "CDT-840 AC2 journal rows: rows=$(journal_count "$SJOURNAL") side_effects=$(journal_count "$SJOURNAL" 'side_effect')"
+fi
+if [ "$(sqlite3 "$SJOURNAL" "select count(*) from sqlite_master
+      where type = 'trigger' and name = 'events_no_delete'" 2>/dev/null)" = '1' ] &&
+  ! sqlite3 "$SJOURNAL" 'delete from events where seq = 1' >/dev/null 2>&1; then
+  ok "CDT-840 AC2: the move hands the journal back its append-only trigger (a DELETE is refused again)"
+else
+  bad "CDT-840 AC2 append-only guard: triggers=$(sqlite3 "$SJOURNAL" "select count(*) from sqlite_master where type = 'trigger'" 2>/dev/null)"
+fi
+run_setup --status
+if [ "$(status_of controlplane.chiefd.api)" = 'PASS' ]; then
+  ok "CDT-840 AC2: read again after the restore, the run read answers HTTP 200 — the run list is back"
+else
+  bad "CDT-840 AC2 api after the restore: api=$(status_of controlplane.chiefd.api) row=$(row_of controlplane.chiefd.api)"
+fi
+unset DEVTEAM_RUN_DB
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# AC2, the bound: a replay pass that spends its move bound FAILs, names the seq
+# and the file it is relocating into, and leaves the row IN the journal. A row is
+# never dropped to make a row pass.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1 CP_REPLAY_MAX=0 CP_REPLAY_WAIT=20
+run_setup
+seed_journal 2 keyed release
+cp -- "$BC" "$SCRATCH/chiefd-previous"
+export DEVTEAM_RUN_DB="$SJOURNAL"
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 CP_FAKE_REPLAY_REFUSES='slot.release'
+export CP_FAKE_REPLAY_AFTER_RESTARTS=2
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.rollback)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'still refuses to replay seq 3' &&
+  row_of controlplane.chiefd.rollback | grep -qF -e 'replay-refused.ndjson' &&
+  [ "$(journal_count "$SJOURNAL")" = '3' ] && [ ! -f "$SIDECAR" ]; then
+  ok "CDT-840 AC2: a replay pass that spends its bound FAILs, names seq and file, and drops no row (exit 2)"
+else
+  bad "CDT-840 AC2 bound: rc=$RC rolled=$(status_of controlplane.chiefd.rollback) rows=$(journal_count "$SJOURNAL") row=$(row_of controlplane.chiefd.rollback)"
+fi
+unset DEVTEAM_RUN_DB
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# AC4: the ride row names the damage. A rider that names no road inside the ride
+# window whose shim scope systemd reports as inactive is a run the takeover ended
+# with its scope — the detail carries the scope unit name beside the run id
+# (`CDT-829-ride: not riding` alone is not the detail SPEC-044 AC4 accepts).
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_socket
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 \
+  CP_FAKE_SHIM_SCOPES="dev-team-shim-$RIDE_ID-4242.scope=inactive dev-team-shim-other-9.scope=active"
+run_setup
+if [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e \
+    "$RIDE_ID: not riding — its shim scope ended (dev-team-shim-$RIDE_ID-4242.scope)" &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e 'dev-team-shim-other-9.scope'; then
+  ok "CDT-840 AC4: the ride FAIL names the ended scope unit beside the run id, and names only the ended one"
+else
+  bad "CDT-840 AC4 ride detail: ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# AC4's other side: a rider whose shim scope stands is the plain not-riding FAIL.
+# The scope note is evidence systemd gave, never a formula the row appends.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_socket
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 \
+  CP_FAKE_SHIM_SCOPES="dev-team-shim-$RIDE_ID-4242.scope=active"
+run_setup
+if [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID: not riding;" &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e 'shim scope ended'; then
+  ok "CDT-840 AC4: a standing shim scope adds no scope note — the detail names only what systemd reported"
+else
+  bad "CDT-840 AC4 standing scope: ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# AC4, the live incident's shape: systemd FREES a stopped transient scope, so
+# `list-units` answers nothing for the ended unit after the restart. The ride row
+# still FAILs and still names the unit, read from the pre-restart snapshot —
+# `CDT-742-r3: not riding` with no unit named is the detail AC4 refuses.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_socket
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 \
+  CP_FAKE_SHIM_SCOPES="dev-team-shim-$RIDE_ID-4242.scope=active" \
+  CP_FAKE_SHIM_SCOPES_GONE="dev-team-shim-$RIDE_ID-4242.scope" \
+  CP_FAKE_SHIM_SCOPES_GONE_AFTER=2
+run_setup
+if [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e \
+    "$RIDE_ID: not riding — its shim scope ended (dev-team-shim-$RIDE_ID-4242.scope)" &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'the ride window spent its 6 s bound' &&
+  row_with_fixit controlplane.chiefd.ride | grep -qF -e \
+    "$CHECKOUT/control-plane/dist/journalctl read --run-id" &&
+  row_with_fixit controlplane.chiefd.ride | grep -qF -e \
+    'the road is the `adopted attempt N` stint label' &&
+  row_with_fixit controlplane.chiefd.ride | grep -qF -e \
+    'systemctl --user restart $(cp_unit_name chiefd)'; then
+  ok "CDT-840 AC4: a freed transient scope is named from the pre-restart snapshot, names the spent bound, and the fix-it names this build's CLI, the road, and the restart"
+else
+  bad "CDT-840 AC4 freed scope: ride=$(status_of controlplane.chiefd.ride) row=$(row_with_fixit controlplane.chiefd.ride)"
+fi
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# AC4, the CDT-836 shape: the takeover re-spawned the run, so its journal road
+# reads `fallback`, and its shim scope is gone. A road row does not excuse the
+# ended scope — the FAIL rides off the scope end, not off the not-riding verdict.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road fallback
+ride_socket
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 \
+  CP_FAKE_SHIM_SCOPES="dev-team-shim-$RIDE_ID-4242.scope=active" \
+  CP_FAKE_SHIM_SCOPES_GONE="dev-team-shim-$RIDE_ID-4242.scope" \
+  CP_FAKE_SHIM_SCOPES_GONE_AFTER=2
+run_setup
+if [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID: fallback: re-spawn (no shim)" &&
+  row_of controlplane.chiefd.ride | grep -qF -e \
+    "its shim scope ended (dev-team-shim-$RIDE_ID-4242.scope)"; then
+  ok "CDT-840 AC4: a fallback rider whose scope was freed FAILs the row and names the unit (no rollback)"
+else
+  bad "CDT-840 AC4 fallback scope: ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# AC4, the unreadable rider with freed evidence: the journal cannot be read at
+# all, so the unreadable verdict still wins the row, and the scope reading —
+# taken from systemd, not the journal — names the unit the takeover freed
+# (SPEC-044 CDT-840 AC4).
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_socket
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_START_TS=-86400 \
+  CP_FAKE_JOURNAL_BREAK_ON_RESTART=1 \
+  CP_FAKE_SHIM_SCOPES="dev-team-shim-$RIDE_ID-4242.scope=active" \
+  CP_FAKE_SHIM_SCOPES_GONE="dev-team-shim-$RIDE_ID-4242.scope" \
+  CP_FAKE_SHIM_SCOPES_GONE_AFTER=2
+run_setup
+if [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'an unreadable verdict is never a PASS' &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID: state unreadable" &&
+  row_of controlplane.chiefd.ride | grep -qF -e \
+    "its shim scope ended (dev-team-shim-$RIDE_ID-4242.scope)"; then
+  ok "CDT-840 AC4: an unreadable rider whose scope was freed keeps the unreadable verdict and names the unit in its detail"
+else
+  bad "CDT-840 AC4 unreadable scope: ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
 rm -f -- "$SCRATCH/chiefd-previous"
 reset_state
 

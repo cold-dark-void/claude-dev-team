@@ -121,7 +121,13 @@ func (l *Launcher) Launch(spec Spec) (*Client, error) {
 	}
 	cmd := exec.Command(sr, "--user", "--scope", "--unit="+spec.ScopeUnit, "--", bin, "serve")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	// The shim logs to its stderr (cmd/chief-shim's serve), and Config.Logf
+	// documents that writer as the shim's sink. Inheriting this process's
+	// stderr is what makes it one: under a unit the lines land in journald, so
+	// the shim's own exit line — "runner pid N exited (<cause>)" — is readable
+	// after a run loses its runner. Discarding it leaves a lost runner with no
+	// account of why (SPEC-044 CDT-840 AC1).
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		l.fail(spec.RunID)

@@ -76,9 +76,9 @@ func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
 // not in a named halt state, when its start record names no host the adapter
 // can launch, and when the matrix denies that host's resume cell;
 // ErrResumeSpent (the replay's journal.ErrBudgetExhausted) when the reason's
-// budget is spent — always true for halted:operator_halt, whose recovery path
-// is Retry; and ErrNoJournaledSession when the journal names no session id to
-// resume by.
+// budget is spent — halted:operator_halt is exempt, its budget is 0 by design
+// and this verb is the reason's recovery path (SPEC-044 CDT-840 AC5); and
+// ErrNoJournaledSession when the journal names no session id to resume by.
 func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) {
 	st, err := c.actionState(ctx, runID)
 	if err != nil {
@@ -89,7 +89,11 @@ func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) 
 			"%w: run %s is %s; resume is valid from a named halt state",
 			ErrNotResumable, runID, st.Name())
 	}
-	if st.Halt.Remaining < 1 {
+	// halted:operator_halt carries budget 0 (run.RetryBudgets), so there is no
+	// budget to spend and no budget that is spent: the operator's resume
+	// continues the journaled host session and lands its run_resumed row
+	// (SPEC-044 CDT-840 AC5). Every other spent budget keeps the refusal.
+	if st.Halt.Remaining < 1 && st.Halt.Reason != run.ReasonOperatorHalt {
 		return ResumeResult{}, fmt.Errorf(
 			"%w: run %s is halted:%s with budget %d spent; retry it",
 			ErrResumeSpent, runID, st.Halt.Reason, st.Halt.Budget)

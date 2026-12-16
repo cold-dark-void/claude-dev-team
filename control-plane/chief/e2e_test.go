@@ -396,27 +396,9 @@ func TestAOperatorRunsAnExistingTicketAndDrivesStopResumeRetryFromTheUI(t *testi
 		t.Errorf("agent.stop rows = %d intents, %d outcomes, want the closed signal pair", i, o)
 	}
 
-	// Resume (AC2/AC7): a stopped run is not resumable — operator_halt carries
-	// budget 0 — and the refusal is the typed conflict the UI renders verbatim.
-	// The answer is the same on a second attempt, and nothing is journaled.
-	for attempt := 1; attempt <= 2; attempt++ {
-		status, out = postStatus(t, srv, "/v1/runs/CDT-672/resume", "{}")
-		if status != http.StatusConflict {
-			t.Fatalf("resume %d = %d %s, want 409", attempt, status, out)
-		}
-		if !strings.Contains(string(out), "budget") ||
-			!strings.Contains(string(out), run.ReasonOperatorHalt) {
-			t.Errorf("resume %d refusal = %s, want the spent-budget refusal the UI renders",
-				attempt, out)
-		}
-	}
-	rows = apiClosedKinds(t, srv, "CDT-672")
-	if n := apiKindCount(rows, journal.KindRunResumed); n != 0 {
-		t.Errorf("run_resumed rows = %d, want none: the refusal wrote no row", n)
-	}
-	if got := apiState(t, srv, "CDT-672"); got != stoppedState {
-		t.Errorf("state after the refused resumes = %q, want %q", got, stoppedState)
-	}
+	// Resume of a stopped run is the operator's verb, not this road's: it runs
+	// at the end of the journey (SPEC-044 CDT-840 AC5), after the retry, so the
+	// halted run is here for Retry to read.
 
 	// Retry (AC2/AC6/M6): a NEW run at the ticket's next attempt, derived from
 	// the old run's journal — the host from its start record, the premise from
@@ -473,6 +455,33 @@ func TestAOperatorRunsAnExistingTicketAndDrivesStopResumeRetryFromTheUI(t *testi
 		if !strings.Contains(line, command) {
 			t.Errorf("session frame = %q, want the journaled premise %q", line, command)
 		}
+	}
+
+	// Resume (SPEC-044 CDT-840 AC5): the operator's stop leaves its halt. The
+	// reason carries budget 0, so the verb spends nothing and continues the
+	// journaled host session.
+	status, out = postStatus(t, srv, "/v1/runs/CDT-672/resume", "{}")
+	if status != http.StatusAccepted {
+		t.Fatalf("resume of the operator halt = %d %s, want 202 — budget 0 is not a spent budget",
+			status, out)
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		if apiState(t, srv, "CDT-672") == string(journal.StatusRunning) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the resumed run stayed %s, want running", apiState(t, srv, "CDT-672"))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	rows = apiClosedKinds(t, srv, "CDT-672")
+	if n := apiKindCount(rows, journal.KindRunResumed); n != 1 {
+		t.Errorf("run_resumed rows = %d, want the one resume row", n)
+	}
+	// From running, the same verb is the state refusal.
+	if status, out = postStatus(t, srv, "/v1/runs/CDT-672/resume", "{}"); status != http.StatusConflict {
+		t.Fatalf("resume from running = %d %s, want 409", status, out)
 	}
 
 	// The whole journey stayed on the closed event set, and the store still

@@ -28,9 +28,11 @@ import (
 // Everything here is a test unit and a fixture: this test binary is chiefd (the
 // CDT660_CHIEFD_ARGS sentinel), the journal and the run store are temp roots,
 // and the live dev-team-chiefd unit is never touched. The shim launch rides the
-// production launcher, so the real chief-shim binary and the real scope are in
-// the proof. A host that scopes no process answers AC1's fallback, which the
-// launcher names, and this fixture has nothing to prove on it.
+// production launcher and the real chief-shim binary; the systemd manager is
+// the one part the fixture stands in for (fixtureSystemdRun), so the proof is
+// hermetic on every host — a host that scopes no process runs it unchanged,
+// and the AC1 cgroup independence itself is proven in control-plane/shim's
+// real-scope suite.
 func TestShimRunRidesTheChiefdUnitRestart(t *testing.T) {
 	dir := rideRoot(t)
 	db := filepath.Join(dir, "run.db")
@@ -47,11 +49,7 @@ func TestShimRunRidesTheChiefdUnitRestart(t *testing.T) {
 	// restarted unit adopts inside the fixture's turn.
 	t.Setenv("DEVTEAM_STALL_LIMIT", "2")
 
-	launcher := &shim.Launcher{Bin: shimBinary(t)}
-	if ok, why := launcher.Available(); !ok {
-		t.Skipf("SPEC-044 CDT-829 AC1: this host scopes no shim process, so the run rides "+
-			"chiefd's cgroup and takes the takeover re-spawn: %s", why)
-	}
+	launcher := &shim.Launcher{Bin: shimBinary(t), SystemdRun: fixtureSystemdRun(t)}
 
 	hostCLI := writeRideHost(t, dir)
 	logPath := filepath.Join(dir, "turn.log")
@@ -194,6 +192,28 @@ func rideRoot(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
+}
+
+// fixtureSystemdRun writes the stand-in for systemd-run the ride fixture
+// launches through: it records the argv it was given and execs the command
+// after the `--` separator, so the launcher's launch path — the probe, the
+// unit argv, the spec on the pipe — runs without a systemd manager. The scope
+// itself is the shim: the runner's independence from a chiefd restart rides
+// the shim's own socket and gap buffer, which the proof reads directly.
+func fixtureSystemdRun(t *testing.T) string {
+	t.Helper()
+	script := filepath.Join(rideRoot(t), "systemd-run")
+	const body = `#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--" ]; then shift; break; fi
+  shift
+done
+exec "$@"
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write the fixture systemd-run: %v", err)
+	}
+	return script
 }
 
 // shimBinary is the chief-shim binary the launcher execs, built once per suite

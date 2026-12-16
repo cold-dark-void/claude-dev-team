@@ -679,14 +679,60 @@ func (c *Chief) takeoverSeq(ctx context.Context, runID string) (int64, error) {
 	return st.LastSeq, nil
 }
 
-// takeoverConfirmed reports whether the journal carries the takeover: a row
-// past the snapshot, on a run the machine moved to running.
+// takeoverConfirmed reports whether the journal carries the takeover: the row
+// that names the road the run took, past the snapshot, on a run the machine
+// moved to running.
+//
+// The claim row is not the proof. `lease_acquired reason=takeover` is the
+// takeover's own first write on every road, so a pass that only reads LastSeq
+// calls a run taken at the moment it claims it. The 2026-12-15 upgrade lost
+// CDT-828 and CDT-742-r3 exactly there: the pass reported "taken" — a bucket
+// that writes no report line — the adoption then failed after its claim, and the
+// runs rode on with no road row, no report line, and no log line (SPEC-044 S1
+// "never a swallowed run", CDT-840 AC1). The proof is the row the road itself
+// writes.
 func (c *Chief) takeoverConfirmed(ctx context.Context, runID string, since int64) (bool, error) {
 	st, err := c.eng.RunState(ctx, runID)
 	if err != nil {
 		return false, err
 	}
-	return st.LastSeq > since && st.Name() == string(journal.StatusRunning), nil
+	// The CDT-840 AC3 red seam: the pre-fix build confirmed the takeover from
+	// its claim row alone, so a pass called a run taken at the moment it claimed
+	// it — the 2026-12-15 upgrade reported CDT-828 and CDT-742-r3 taken exactly
+	// there, while the adoption that followed had already lost their runners.
+	if agent.TakeoverReverted() {
+		return st.LastSeq > since && st.Name() == string(journal.StatusRunning), nil
+	}
+	if st.LastSeq <= since || st.Name() != string(journal.StatusRunning) {
+		return false, nil
+	}
+	events, err := c.eng.Events(ctx, runID)
+	if err != nil {
+		return false, err
+	}
+	return takeoverRoadRow(events, since), nil
+}
+
+// takeoverRoadRow reports whether a run's rows past seq since name the road a
+// takeover took: the adoption's `adopted attempt N` stint, a spawn intent, a
+// resume, or a fresh start. Every one is a road's own write — the takeover adds
+// no event kind of its own (SPEC-044 M3).
+func takeoverRoadRow(events []journal.Event, since int64) bool {
+	for _, ev := range events {
+		if ev.Seq <= since {
+			continue
+		}
+		switch ev.Kind {
+		case journal.KindStintStarted, journal.KindRunStarted, journal.KindRunResumed:
+			return true
+		case journal.KindSideEffect:
+			var ef journal.Effect
+			if err := jsonUnmarshal(ev.Payload, &ef); err == nil && ef.Effect == agent.EffectStart {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // localOwnerRE is the lease-owner shape this node's own agent writes

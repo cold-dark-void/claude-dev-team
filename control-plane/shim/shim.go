@@ -77,12 +77,16 @@ func Serve(ctx context.Context, cfg Config) error {
 		return err
 	}
 	s.ln = ln
-	go s.acceptLoop()
-
+	// Accept starts with the runner. The listener is bound before the spawn, so a
+	// client that attaches in that window rides the kernel backlog and is served
+	// after it; accepting first would hand a client a server whose runner stdin,
+	// done channel, and command are not assigned yet — the write verb's nil
+	// pointer, and `running` reads the nil done channel as running.
 	if err := s.spawn(); err != nil {
 		s.closeAll()
 		return err
 	}
+	go s.acceptLoop()
 	s.log("shim %s: runner pid %d owns %s on %s (scope %s)", s.cfg.Spec.RunID,
 		s.pid(), s.cfg.Spec.Command, path, s.cfg.Spec.ScopeUnit)
 	go s.reap()

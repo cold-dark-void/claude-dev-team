@@ -1611,8 +1611,9 @@ func haltForResume(t *testing.T, eng *journal.Engine, runID, reason string) {
 // SPEC-045 M5: the supervision gate widens in place for the operator resume.
 // Under the switch the run's current halt reason resumes through the one
 // machine call; a start without it keeps refusing every halt but the watchdog's;
-// and a spent budget (operator_halt, budget 0) stays fenced by the machine —
-// the gate names no budget of its own.
+// and a spent budget stays fenced by the machine — the gate names no budget of
+// its own. halted:operator_halt is the reason that owns no budget (0), so the
+// operator resume answers it and spends nothing (SPEC-044 CDT-840 AC5).
 func TestSuperviseOperatorResumeWidensTheGate(t *testing.T) {
 	t.Run("the switch resumes the run's current halt", func(t *testing.T) {
 		eng := newEngine(t)
@@ -1644,17 +1645,34 @@ func TestSuperviseOperatorResumeWidensTheGate(t *testing.T) {
 		}
 	})
 
-	t.Run("a spent budget stays fenced by the machine", func(t *testing.T) {
+	t.Run("an operator halt carries no budget to spend", func(t *testing.T) {
 		eng := newEngine(t)
 		runID := "CDT-644"
 		haltForResume(t, eng, runID, run.ReasonOperatorHalt)
+		req := startReq(runID, "exit 0")
+		req.OperatorResume = true
+		if err := nativeAgent().Supervise(context.Background(), eng, req); err != nil {
+			t.Fatalf("supervise: %v", err)
+		}
+		if got := state(t, eng, runID).Name(); got != "completed" {
+			t.Fatalf("state = %s, want completed through the operator resume", got)
+		}
+		if n := rowsByKind(t, eng, runID, journal.KindRunResumed); n != 1 {
+			t.Errorf("run_resumed rows = %d, want 1", n)
+		}
+	})
+
+	t.Run("a spent budget stays fenced by the machine", func(t *testing.T) {
+		eng := newEngine(t)
+		runID := "CDT-644"
+		haltForResume(t, eng, runID, run.ReasonBudgetExhausted)
 		req := startReq(runID, "exit 0")
 		req.OperatorResume = true
 		err := nativeAgent().Supervise(context.Background(), eng, req)
 		if !errors.Is(err, journal.ErrBudgetExhausted) {
 			t.Fatalf("supervise err = %v, want journal.ErrBudgetExhausted", err)
 		}
-		if got := state(t, eng, runID).Name(); got != "halted:operator_halt" {
+		if got := state(t, eng, runID).Name(); got != "halted:"+run.ReasonBudgetExhausted {
 			t.Errorf("state = %s, want the halt a spent budget leaves", got)
 		}
 	})

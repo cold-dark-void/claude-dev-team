@@ -33,10 +33,13 @@ const upgradeRideWindow = 90 * time.Second
 // restart — past this window. The restarted chiefd takes the lease of an owner
 // process that is gone (run.Lease.Takeable), which is the CDT-832 fix.
 //
-// This test drives real chiefd processes and real chief-shim scopes, so it keeps
+// This test drives real chiefd processes and real chief-shim processes, so it
+// keeps
 // SPEC-051's rule for the live-process lane: it is serial by construction — one
 // test binary, one fixture walk at a time, and the runs it starts are the
-// fixture's own in a temp MROOT.
+// fixture's own in a temp MROOT. The systemd manager is the fixture's
+// stand-in (fixtureSystemdRun), so the walk needs no scoped host and skips
+// nowhere.
 func TestTwoShimRunsRideTheUpgrade(t *testing.T) {
 	dir := rideRoot(t)
 	db := filepath.Join(dir, "run.db")
@@ -47,11 +50,7 @@ func TestTwoShimRunsRideTheUpgrade(t *testing.T) {
 	// child chiefds read: one root for the sockets, the pidfiles, and the leases.
 	t.Setenv(journal.EnvMROOT, dir)
 
-	launcher := &shim.Launcher{Bin: shimBinary(t)}
-	if ok, why := launcher.Available(); !ok {
-		t.Skipf("SPEC-044 CDT-829 AC1: this host scopes no shim process, so the run rides "+
-			"chiefd's cgroup and takes the takeover re-spawn: %s", why)
-	}
+	launcher := &shim.Launcher{Bin: shimBinary(t), SystemdRun: fixtureSystemdRun(t)}
 
 	eng := openStreamJournal(t, db)
 

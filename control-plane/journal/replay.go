@@ -494,8 +494,13 @@ func (s *State) applyResumed(ev Event) error {
 	// The parked halt spends no budget (SPEC-044 CDT-731 AC3): the budget
 	// governs the automatic resume, never the operator's correction, so the
 	// correction's resume is legal from halted:workflow_halt at zero
-	// remaining. Every other halt keeps the spent check.
-	if s.Halt.Remaining < 1 && s.Halt.Reason != ReasonWorkflowHalt {
+	// remaining. halted:operator_halt joins it (SPEC-044 CDT-840 AC5): the
+	// reason carries budget 0 (run.RetryBudgets), so a spent check on it
+	// refuses a resume that spends nothing — the operator's own verb is the
+	// reason's only recovery path, and the takeover scan keeps refusing it.
+	// Every other halt keeps the spent check.
+	if s.Halt.Remaining < 1 && s.Halt.Reason != ReasonWorkflowHalt &&
+		s.Halt.Reason != ReasonOperatorHalt {
 		return fmt.Errorf("%w: %s budget %d is spent", ErrBudgetExhausted, s.Halt.Reason, s.Halt.Budget)
 	}
 	// The mark is the window's boundary: the reason's next halt derives its

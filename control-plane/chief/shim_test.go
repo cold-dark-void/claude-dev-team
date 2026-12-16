@@ -477,7 +477,7 @@ func TestStreamRoutePredicate(t *testing.T) {
 // the version, pid, and in-flight id it answers, the refusal of a version this
 // chiefd does not speak, and the stale socket no shim serves.
 func TestShimSocketsReadTheRunStore(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortStoreRoot(t)
 	t.Setenv("DEVTEAM_MROOT", dir)
 	sock, err := shim.SocketPath("r-live")
 	if err != nil {
@@ -550,7 +550,7 @@ func TestShimSocketsReadTheRunStore(t *testing.T) {
 // answers nothing this chiefd can use — the scan reads it as no shim and the
 // run takes the AC5 road.
 func TestShimSocketOfAnotherVersionIsSilent(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortStoreRoot(t)
 	t.Setenv("DEVTEAM_MROOT", dir)
 	if _, err := shim.MakeRunDir("r-old"); err != nil {
 		t.Fatal(err)
@@ -597,5 +597,82 @@ func TestShimSocketPathIsUnderTheRunStore(t *testing.T) {
 	}
 	if _, err := s.socketPath("../escape"); err != nil {
 		t.Errorf("a path-shaped run id resolved: %v", err)
+	}
+}
+
+// shortStoreRoot is a record root shallow enough to bind a shim socket: the
+// socket path carries the whole root, and a deep $TMPDIR (a macos lane, a
+// nested checkout) passes the unix socket limit. The top of the temp tree is
+// where a real node's shallow $MROOT lives — the ride tests' rideRoot shape.
+func shortStoreRoot(t *testing.T) string {
+	t.Helper()
+	root := os.TempDir()
+	if i := strings.Index(root[1:], "/"); i >= 0 {
+		root = root[:1+i]
+	}
+	dir, err := os.MkdirTemp(root, "dt")
+	if err != nil {
+		t.Fatalf("temp root %s: %v", root, err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// claimOnlyAgent is the swallow shape SPEC-044 CDT-840 AC1 names: the reattach
+// claims the lease — the takeover's own first write — and the row that names the
+// road never lands. This is the shape the 2026-12-15 upgrade left CDT-828 and
+// CDT-742-r3 in: a claim row, and nothing after it.
+type claimOnlyAgent struct{ *adoptAgent }
+
+func (f *claimOnlyAgent) AdoptSupervise(ctx context.Context, eng *journal.Engine,
+	req agent.StartRequest, sessionOut io.Writer) error {
+	m := run.New(eng, req.RunID)
+	if clock := f.clock(); clock != nil {
+		m.Now = clock
+	}
+	if _, err := m.Claim(ctx, takeoverOwnerOf(), req.Ticket, req.Workflow, req.Model); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// AC1 (SPEC-044 CDT-840): a pass reports a run taken on the row its road writes,
+// never on its own claim row. "Taken" is the bucket that writes no report line,
+// so a claim counted as proof swallows the run (SPEC-044 S1).
+func TestTakeoverNeverReportsTakenFromTheClaimRow(t *testing.T) {
+	log := captureTakeoverLog(t)
+	eng := newEngine(t)
+	const runID = "r-grok"
+	seedTakeoverRunning(t, eng, runID, takeoverOwner, "grok")
+	ag := &claimOnlyAgent{adoptAgent: &adoptAgent{
+		takeoverAgent: &takeoverAgent{now: takeoverClock(30 * time.Second)}}}
+	base, cancelBase := context.WithCancel(context.Background())
+	t.Cleanup(cancelBase)
+	c := NewWithAdapter(eng, &hostadapter.Adapter{Agent: ag},
+		WithTickets(&fakeTickets{}), WithModelMap(&fakeModels{}), WithPhone(&fakePhone{}))
+	c.StartWait = 200 * time.Millisecond
+	c.baseCtx = context.WithValue(base, takeoverBaseKey, true)
+	c.Shims = newFakeShims(map[string]ShimReport{
+		runID: {Version: ShimProtocolVersion, PID: 4242}})
+	c.Now = takeoverClock(30 * time.Second)
+
+	rep, err := c.TakeoverScan(context.Background())
+	if err != nil {
+		t.Fatalf("TakeoverScan: %v", err)
+	}
+	if got := runIDsOf(rep.Taken); len(got) != 0 {
+		t.Errorf("taken = %v, want none: the takeover's own claim row is not the proof (%s)",
+			got, joinReport(rep))
+	}
+	if got := runIDsOf(rep.Unconfirmed); strings.Join(got, ",") != runID {
+		t.Errorf("unconfirmed = %v, want the run whose road row never landed (%s)",
+			got, joinReport(rep))
+	}
+	if n := countRows(t, eng, runID, journal.KindLeaseAcquire, ""); n == 0 {
+		t.Errorf("the pass wrote no claim row, so it never reached the run")
+	}
+	if line := log.String(); !strings.Contains(line, "takeover unconfirmed: run "+runID) {
+		t.Errorf("the pass wrote no report line for the run: %q", line)
 	}
 }

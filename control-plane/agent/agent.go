@@ -614,7 +614,7 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 	}
 	return a.supervise(ctx, m, token, req.RunID, proc,
 		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame},
-		&handshake{frames: req.Handshake, dir: dir}, ad)
+		&handshake{frames: req.Handshake, dir: dir}, ad, false)
 }
 
 // admit holds the spawn until the queue grants the run's slot (SPEC-044
@@ -890,17 +890,21 @@ func inheritedDir() string {
 // session, the work premise delivered as that session's first turn,
 // heartbeats, steers, and the terminal exit. It returns when the run ends, the
 // lease is lost, the handshake is proven dead (SPEC-044 CDT-679 AC3), or the
-// caller cancels the supervision context for a quiet shutdown.
+// caller cancels the supervision context for a quiet shutdown. The adopted flag
+// marks a runner this agent reattached rather than spawned: an entry leg that
+// fails stops the child this agent spawned and releases an adopted runner, which
+// this agent never owns (SPEC-044 CDT-840 AC1).
 func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
-	runID string, proc Process, pd *premiseDelivery, hs *handshake, ad *admission) error {
+	runID string, proc Process, pd *premiseDelivery, hs *handshake, ad *admission,
+	adopted bool) error {
 	st, err := m.State(ctx)
 	if err != nil {
-		_ = proc.Stop(0)
+		a.releaseEntryLeg(runID, proc, adopted, "read the run state", err)
 		return err
 	}
 	limit, _, err := run.ResolveStallLimit(st.Model, m.Getenv)
 	if err != nil {
-		_ = proc.Stop(0)
+		a.releaseEntryLeg(runID, proc, adopted, "resolve the stall limit", err)
 		return err
 	}
 	beat := time.NewTicker(clamp(limit/2, heartbeatFloor, 30*time.Second))
@@ -2386,6 +2390,21 @@ func (a *Agent) haltOwnedClose(ctx context.Context, m *run.Machine, ad *admissio
 	}
 	removeRunFiles(runID)
 	return nil
+}
+
+// releaseEntryLeg is the supervision loop's entry-leg release: the leg runs
+// before the loop turns, so a failure there is this agent's own setup, not the
+// runner's. A child this agent spawned stops, as it always has. An adopted
+// runner is released and named instead — an adoption that cannot finish its
+// setup must leave the runner, its shim scope, and its socket standing
+// (SPEC-044 CDT-840 AC1).
+func (a *Agent) releaseEntryLeg(runID string, proc Process, adopted bool,
+	leg string, err error) {
+	if adopted {
+		a.releaseAdopted(runID, proc, leg, err)
+		return
+	}
+	_ = proc.Stop(0)
 }
 
 // releaseQuiet is the quiet shutdown's release of the supervised process

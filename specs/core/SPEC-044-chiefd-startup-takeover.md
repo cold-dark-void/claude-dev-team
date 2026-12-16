@@ -2797,6 +2797,12 @@ the agent writes frames, never builds them.
   spawned has its row. The AC2 fixture proves the count: every row
   the new chiefd wrote before the rollback is present after the
   restore, none lost.
+  *Amended by CDT-840 AC2 (2026-12-15): "in the restored journal"
+  means the restored record — the main journal plus the named file
+  beside it (`<run.db>.replay-refused.ndjson`) that carries, verbatim,
+  any row the restored binary refuses to replay. A relocated row is
+  auditable there with its seq, kind, and payload intact. The count
+  rule is unchanged: journal plus sidecar, no row lost.*
   Verify: bash skills/control-plane/test.sh
 - **AC5.** The verify rows that read the served version —
   `controlplane.chiefd.currency` and `controlplane.chiefd.rollback`
@@ -3310,6 +3316,120 @@ the agent writes frames, never builds them.
   the self-started turn and its end). The answer frame for the
   correction's request id is the recording's arm-c2 shape (`acpTurnEndFrame`)
   replayed under that id; the frames around it are the recorded bytes.
+### CDT-840
+
+  Live incident 2026-12-15 at 14:16Z: the driver ran the release's own
+  `setup.sh` upgrade with three active runs — CDT-836, CDT-828, and
+  CDT-742-r3 — moving chiefd from 0.9.32 (`5b91deb0`, v2.9.46) to 0.9.33
+  (`57ac130b`, v2.9.47), and three defects chained. The takeover took each
+  run's lease (`lease_acquired reason=takeover`: CDT-828 seq 139685 token
+  3, CDT-742-r3 seq 139690 token 2) but no runner followed: in the same
+  second systemd ended `dev-team-shim-CDT-828-161312.scope` and
+  `dev-team-shim-CDT-742-r3-2854633.scope`, no `agent.start` and no
+  adopted stint appeared, and CDT-836 fell back to re-spawn with no shim
+  (attempt 2, pid 4070318, seqs 139683/139684) — the CDT-832 AC2 guarantee
+  ("build B adopts the shims build A spawned, no new attempt, no new
+  session") broke one release after it landed. chiefd logged
+  `hostadapter: the grok host answered request id 0, which this client
+  never sent` and `ERROR failed to decode None: Invalid params` at
+  14:16:05Z. The ride check FAILed and `setup.sh` rolled back to 0.9.32 at
+  14:17:47Z (the new chiefd, pid 4067198, had served from 14:16:03Z), and
+  the rollback broke the API: the restored 0.9.32 binary cannot replay the
+  `side_effect slot.release` row the CDT-838 sweep wrote at startup (seq
+  139681, CDT-715's `halted:operator_halt`), so `GET /v1/runs` and
+  `GET /v1/checks` answered `journal: replay seq 139681 (side_effect):
+  journal: invalid transition: side_effect from halted:operator_halt` and
+  the UI lost its run list. The stopped runs could not come back either:
+  `POST /v1/runs/{id}/resume` on an `operator_halt` run answers `retry
+  budget exhausted ... budget 0 spent; retry it`, and the only way back —
+  `retry` — starts a new session and loses the conversation. The driver
+  recovered by hand: stop the three runs, re-run `setup.sh` with no live
+  runs (12 pass / 0 fail), then retry into CDT-836-r2, CDT-828-r2,
+  CDT-742-r4 — all three lost their host session. Three defects, one
+  incident: the adoption CDT-832 fixed regressed on this build, the
+  rollback's restore guarantees the restored binary can open the journal
+  at schema strength but not at replay strength, and a halted run has no
+  same-session way back.
+
+- **AC1.** The cause of the failed adoption is named by evidence and
+  fixed; the fixed build adopts every run that rides a shim across the
+  upgrade restart: the same shim scope (the scope the previous build
+  spawned survives), the same host session, and the same attempt — no
+  scope end, no `fallback: re-spawn (no shim)`, no new attempt, no new
+  session. The evidence cites the code path the adoption took and an
+  observable — the journal rows (a `lease_acquired takeover` with no
+  `agent.start` or adopted stint following), the systemd scope ends, the
+  chiefd log, or the AC3 reproduction — never hypothesis alone. The
+  suspect set the incident names, in the order this build differs from
+  the adopting v2.9.45/v2.9.46 builds: the CDT-838 slot sweep now running
+  inside `TakeoverScan` before the adoption loop (the only takeover-path
+  delta in this build), the orphan-shim sweep's judgment of shims the
+  previous build spawned, and the host adapter's adopt/resume handling of
+  a host session that already runs (the id-0 answer and the decode
+  failure). The fix stays in the adoption path: no new journal event
+  kind, no new socket verb.  
+  Verify: bash control-plane/test.sh
+- **AC2.** A rollback after the fixed build has written rows leaves the
+  API up: `GET /v1/runs` and `GET /v1/checks` answer HTTP 200 and the run
+  list renders, even when the restored build predates a row the fixed
+  build wrote. This is CDT-832 AC3's "the restored chiefd can open it"
+  proven at replay strength, not schema strength: the restore must leave
+  the restored binary a journal it replays clean, and every row stays in
+  the record — a row the restored binary refuses is relocated by the
+  restore into a named file beside the restored journal (seq, kind, and
+  payload intact), never dropped, never edited. This amends CDT-832 AC4
+  on exactly that point: the discarded chiefd's rows are readable in the
+  restored record — the main journal plus the sidecar file — where CDT-832
+  AC4 said "in the restored journal"; CDT-832 AC3's refusal rule (a
+  restore that cannot run refuses the rollback and names why) stands. The
+  write side is not the fix: the CDT-838 AC1 fold and AC2 sweep must keep
+  writing the release rows when a run halts or leaks a slot, so deferring
+  them until the ride check passes is not an admissible mechanism.  
+  Verify: bash skills/control-plane/test.sh
+- **AC3.** The red/green proof: reverting only the AC1 fix on the fixed
+  build shows the takeover ending a shim scope (the AC1 incident shape);
+  restoring it shows the adoption — same shim, same session, same
+  attempt. Hermetic, on a test unit and fixture runs — never the live
+  `dev-team-chiefd` unit, never the live `run.db` — with two builds'
+  shims in both directions (upgrade and rollback), per CDT-832 AC2's
+  rules and SPEC-051's concurrency rules.  
+  Verify: bash control-plane/test.sh
+- **AC4.** The ride check fails closed and names the damage:
+  `controlplane.chiefd.ride` FAILs before the rollback when the takeover
+  ends a rider's shim scope during the ride window, and its detail names
+  the ended scope unit (`dev-team-shim-<run>-<pid>.scope`) beside the run
+  id — `CDT-742-r3: not riding` alone is not the detail this AC accepts.  
+  Verify: bash skills/control-plane/test.sh
+- **AC5.** An operator-halted run has a same-session way back:
+  `POST /v1/runs/{id}/resume` on a `halted:operator_halt` run leaves the
+  halt and resumes the journaled host session — the CDT-661 resume route
+  — with no new session and no conversation loss. The resume spends
+  nothing from the retry budget (`operator_halt` carries none —
+  `run/budget.go`: "only an operator resumes that run", the intent the
+  budget table already states), and it is the explicit operator verb
+  only: the takeover keeps refusing `operator_halt` runs, `retry` keeps
+  starting a new session, and every other spent-budget resume stays
+  refused (`journal.ErrBudgetExhausted`). No new halt reason, no new
+  event kind.  
+  Verify: bash control-plane/test.sh
+- **AC6.** [process] The driver repeats the live upgrade with two or
+  more active runs after release, using the release's own `setup.sh`, and
+  every run riding a shim is adopted — same shim, same host session, same
+  attempt — and a rollback in that live upgrade, if one runs, leaves
+  `/v1/runs` at HTTP 200. The live `dev-team-chiefd` unit is restarted
+  only by that operator-run upgrade; this ticket's evidence never
+  restarts it and never writes the live `run.db` — the live journal and
+  logs are read-only.
+- **AC7.** [process] Ship as a patch through `/release`:
+  `control-plane/VERSION` bumps (the CDT-692 gate fails closed on any
+  `control-plane/` change without one), and the plugin's version triple
+  (`CHANGELOG.md`, `.claude-plugin/plugin.json`, the root `package.json`)
+  rides the same patch — all three surfaces must match (the CDT-827
+  rule). The release commit subject ends `(CDT-840)`. The `rework`
+  ship-choice card lands before the release commit; the `merge` card
+  lands only after the push succeeds; never `decided_by: user`, never
+  `halt`. The delivery commit carries no `.db` file, no run journal, no
+  `.claude/runs/` entry, and no render.
 
 ## Behavior changes — the release rides the state row (CDT-838)
 
@@ -3486,6 +3606,75 @@ No new state, path, or lifecycle-graph vertex closes it, so it stays a named
 gap, not a guarantee.
 
 ## Resolution notes
+
+CDT-840 AC1 names the 14:16Z adoption cause from the code and the surviving
+evidence, and reproduces it on a test unit. The takeover's proof of its own act
+was a position, not a road: `takeoverConfirmed` answered taken when the run's
+`LastSeq` had moved past the scan's snapshot and its state was `running`, and a
+run's first move past that snapshot is the takeover's own claim row
+(`lease_acquired reason=takeover`). A failed adoption reported as taken — the one
+bucket `logTakeover` never prints (SPEC-044 S1, "A taken run reports nothing").
+That is why the live pass left no report line for CDT-828 (claim seq 139685) or
+CDT-742-r3 (claim seq 139690): each moved to its claim row and nothing after it
+landed. The legs that can fail after that claim are `agent/adopt.go`
+`attachShim` (record the adopted runner, read the run state, journal the
+adoption) and `agent/agent.go` `supervise`'s two entry legs, and each one ended
+the adopted runner with `_ = proc.Stop(0)` — for a shim process, the stop verb
+through the socket, which ends the runner, the shim, and its transient scope and
+writes no journal row and no log line. That is the incident's observable set:
+lease taken, both scope units deactivated inside the chiefd stop window, no
+`agent.start`, no adopted stint. Suspects (a) and (b) of the AC1 set are excluded
+by evidence: the CDT-838 slot sweep releases no `running` run and writes a cause
+row per release (only CDT-715's release landed, seq 139681), and the orphan-shim
+sweep stops a shim only for a run the journal closed and announces every stop on
+stdout (`shim sweep: …`), of which the window carries none. The host adapter's
+adopt/resume (c) writes no handshake frames, so the host's `Invalid params` on
+request id 0 belongs to CDT-836's fresh-spawn `initialize` — the handshake is the
+only frame that uses id 0 and the only one this build never registers with
+`NoteRequestID`, a pre-existing CDT-829 AC2 observability defect. The exact live
+leg is unrecoverable from the surviving record because the shim's own log had no
+sink: `shim.Launcher.Launch` discarded its child's output.
+
+The fix stays in the adoption path. `takeoverConfirmed` now proves the road: a
+`stint_started`, `run_started`, `run_resumed`, or `agent.start` outcome row past
+the snapshot — the same road `setup.sh`'s `cp_ride_road` reads. An adoption leg
+that cannot record the adoption detaches the shim and names the leg on the
+diagnostics channel (`agent.releaseAdopted`), leaving the runner, its scope, and
+its socket exactly as the previous build left them for the next pass to judge.
+`shim.Launcher.Launch` connects the shim's stdout and stderr to chiefd's own
+stderr so the shim's "runner pid N exited (<cause>)" line is recoverable.
+
+CDT-840 AC2 gives the restore its replay-strength half. Schema strength proves
+the restored binary opens the journal; the restored 0.9.32 opened the 0.9.33
+journal and refused to replay CDT-838's `slot.release` row (seq 139681,
+`halted:operator_halt`), and chiefd folds a run's rows on every read, so
+`GET /v1/runs` and `GET /v1/checks` answered the refusal while the unit sat
+active. `cp_journal_replay_refusal` reads that refusal off the API the restore
+just proved; `cp_journal_relocate_row` moves the row verbatim into
+`<run.db>.replay-refused.ndjson` beside the journal and out of the journal,
+dropping the `events_no_delete` trigger for the delete and re-applying its own
+stored DDL after it, because `journal.Open` re-creates that trigger only on the
+rebuild path. The pass is bounded (`$CP_REPLAY_MAX` moves inside
+`$CP_REPLAY_WAIT`); a refusal that outlives the bound FAILs the rollback row and
+names the seq and the file, and the row stays in the journal. CDT-838's write
+side is untouched: the fold and the sweep keep writing their release rows.
+
+CDT-840 AC4 names the damage on the ride row. `cp_ride_snapshot` records each
+rider's `dev-team-shim-<run>-<pid>.scope` units before the restart, because
+systemd frees a stopped transient scope and a post-restart `list-units` answers
+nothing for it; `cp_ride_ended_scopes` judges those recorded units (plus the
+post-restart listing as the fallback) and keeps the ones that are not active. The
+FAIL rides off the scope end itself, so a rider whose road reads `fallback` fails
+the row as its ended scope ends it, and the detail carries the unit beside the run
+id. A standing scope adds nothing.
+
+CDT-840 AC5 gives an operator-halted run a same-session way back.
+`operator_halt` carries budget 0 (`run/budget.go`), so `journal.applyResumed` and
+`chief.Resume` exempt it the way CDT-731 AC3 exempts the parked-workflow halt:
+the resume spends nothing from a budget that does not exist. The takeover keeps
+refusing `operator_halt` (`takeoverSelect`), `retry` keeps its new-session
+semantics, and every other spent-budget resume still answers
+`journal.ErrBudgetExhausted`.
 
 CDT-832 AC1 names the 21:26Z adoption cause from the live journal. The takeover
 selection gate read one rule: a `running`/`claimed` run enters the set when its
@@ -3872,6 +4061,9 @@ starts the unit and keeps the CDT-831 AC5 single read.
 
 | Date | Change |
 |------|--------|
+| 2026-12-15 | CDT-840 rework (Tech Lead round 1, AC4): the ride row's scope evidence stopped being a decoration on one verdict. `cp_row_rides` attached the ended-scope note only on the not-riding branch, so a rider whose road read `fallback` landed on the CDT-660 WARN — the CDT-836 incident shape reporting as an expected re-spawn. The scope reading now runs for every rider in the ride window except a `done` one (a run that ended the ride ends its own scope) and an ended scope FAILs the row on its own. Discovery also moved: `cp_ride_ended_scopes` listed units with `systemctl --user list-units --all` after the restart, which cannot see a transient scope systemd has freed — the live incident's unit was undiscoverable and the detail degraded to `CDT-742-r3: not riding`. `cp_ride_snapshot` now records each rider's scope units before the restart and `cp_ride_ended_scopes` judges that record first, the post-restart listing staying as the fallback. Proofs: the driver's freed-scope cases (`CP_FAKE_SHIM_SCOPES_GONE` — the unit is listed for the snapshot and gone after the restart) for a not-riding rider and for a `fallback` rider, both asserting the unit name in the FAIL. |
+| 2026-12-15 | CDT-840 implemented (light): AC1 — the takeover proved its own act from the run's journal position (`takeoverConfirmed`: `LastSeq > since` and `running`), which the takeover's own claim row satisfies, so a failed adoption reported `taken` (the bucket `logTakeover` never prints) while `agent/adopt.go` `attachShim` and `supervise`'s entry legs ended the adopted runner with `_ = proc.Stop(0)` — the shim stop verb, ending runner + shim + transient scope with no row and no log line (the 14:16Z live signature: lease taken, scope ended, no `agent.start`, no adopted stint). `takeoverConfirmed` now proves the road row (`stint_started`/`run_started`/`run_resumed`/`agent.start` past the snapshot — the shape `cp_ride_road` reads); an adoption leg detaches the shim and names the leg on the diagnostics channel (`agent.releaseAdopted`), leaving the runner, scope, and socket for the next pass; `shim.Launcher.Launch` gives the shim chiefd's stderr so its exit line is recoverable. AC2 — the rollback restore gains its replay-strength half: `cp_journal_replay_refusal` reads `journal: replay seq N` off the run read and `cp_journal_relocate_row` moves that row verbatim into `<run.db>.replay-refused.ndjson` beside the journal and out of it (dropping `events_no_delete` for the delete, re-applying its stored DDL after), bounded by `$CP_REPLAY_MAX` inside `$CP_REPLAY_WAIT` with a spent bound FAILing the row and naming seq and file; CDT-832 AC4 is amended to the restored record. AC3/AC4 — `TestTakeoverNeverReportsTakenFromTheClaimRow` and `cmd/chiefd`'s `TestAdoptionFailureLeavesTheShimRiderRunning` (red: `runner pid 663092 exited (signal: killed)` plus per-pass re-spawn churn; green: the rider survives on its own pid), the driver's scope cases (`cp_ride_ended_scopes` names `dev-team-shim-<run>-<pid>.scope` in the ride FAIL; a standing scope adds no note), and the driver's replay cases (sidecar intact, row out of the journal, trigger restored, API back to 200). AC5 — `journal.applyResumed` and `chief.Resume` exempt `operator_halt` (budget 0) from the spent-budget refusal; the takeover still refuses it, `retry` keeps new-session semantics, and every other spent-budget resume still answers `journal.ErrBudgetExhausted`. |
+| 2026-12-15 | CDT-840 scoped (light): the 14:16Z live upgrade 0.9.32 (`5b91deb0`, v2.9.46) → 0.9.33 (`57ac130b`, v2.9.47) with three active runs killed two shim riders (lease taken, shim scope ended, no runner followed), re-spawned the third with no shim, rolled back, and left `GET /v1/runs` at 500 on the replay of CDT-838's own `slot.release` row (seq 139681, `halted:operator_halt`) — the restored 0.9.32 binary replays at schema strength but not at replay strength. New `### CDT-840` AC1–AC7: the adoption cause is named by evidence and fixed (AC1; suspect set — the CDT-838 slot sweep inside `TakeoverScan`, the orphan-shim sweep's judgment of the previous build's shims, the host adapter's adopt/resume against a live host session); the rollback restores at replay strength — a row the restored binary refuses is relocated beside the journal, never lost or edited, amending CDT-832 AC4's "in the restored journal" to the restored record (AC2; the CDT-838 write side is not the fix — the fold and sweep keep writing); the red/green adoption proof rides a test unit in both directions (AC3); the ride check FAILs before the rollback and names the ended scope unit (AC4); and `POST /v1/runs/{id}/resume` on `halted:operator_halt` resumes the journaled host session without spending a budget that does not exist — the takeover keeps refusing `operator_halt` and `retry` keeps its new-session semantics (AC5). AC6 is the `[process]` live-upgrade proof (the release's own setup.sh, 2+ live runs) and AC7 the `[process]` patch release; the live unit and the live `run.db` are read-only evidence. |
 | 2026-12-15 | CDT-838 implemented (light): the halt now carries its own release. `run.Machine` gained the `Slots` seam (`run.SlotReleaser`): the halt, complete, and fail verbs fold the queue's release intent + outcome ahead of the state row inside their own `BEGIN IMMEDIATE` fence, the parked `workflow_halt` writes none (CDT-731 AC7's D8), and the stalled halt releases with the halt — the CDT-721-C4 replay-grant note is amended: the stalled run's takeover re-admission re-enters the gate and re-grants through the queue. `queue.Queue.ReleaseHeld` closes the slot from the ledger's own held row (a grant that named no host still releases; the intent's `cause` names the state) and `queue.Queue.ReleaseSwept` is the sweep's lease-free path. The agent wires the seam from the admission it carries (`admission.releaser`, `superviseRun`, `adoptRun`, `Stop`) and reconcile wires it from the journal's queue, so the reconcile halt releases too. `chief.sweepSlots` runs on every takeover pass (startup and each halt-watch tick): it releases a held slot whose run reads a named halt other than the parked `halted:workflow_halt`, `completed`, or `failed`, names the state on the row, and skips the pass's own selection set, a parked run, and a run whose journal will not replay (AC2). `journal.apply` exempts `slot.release` from the terminal refusal and `applySideEffect` accepts it from every state at or past running — the row closes the node's slot ledger and moves no run state; `new` and `claimed` keep the refusal. Proofs: the per-reason table `queue/slot_release_test.go` (every `journal.HaltReasons` reason plus `completed`/`failed`, the release pair ahead of the state row, the cause, the hostless grant, the caps fold), the source-pinned closed set (`TestMachineHaltReasonsAreThePinnedSet`), the agent's lost-release seam and stalled re-grant (`agent/slot_release_test.go`), and the sweep plus the queue surface (`chief/slotsweep_test.go`). With the machine's fold disabled the AC1/AC4 pins fail at the lost-release seam with `slot = "held"`. |
 | 2026-12-15 | CDT-838 scoped (light): the live `GET /v1/queue` shows CDT-715's slot `held` on a run that reads `halted:operator_halt` — the leak counted against `host_run_limit.grok: 3` and starved CDT-828 and CDT-742-r2 until the driver raised the limit to 5 (S43) — and no verb releases it: `POST /v1/runs/CDT-715/stop` refuses a halt that is not parked. Scope-time audit: every release today is a separate, best-effort queue transaction ahead of the state row (the CDT-721-C4 order, fail-open per C1), recovered only by the takeover's replay-grant at a next supervision that a halted or completed run never has; `stopAdmission` skips a held row whose fold names no host, the reconcile halt writes no release, and the stalled halt holds its slot for the re-admission to re-derive — any of the windows leaks the slot permanently. New `### CDT-838` AC1–AC4: the halt, complete, and fail verbs carry the slot's release inside the state transaction (the fold's legality unchanged — the release rows fold while the state is still running; no event kind), the parked `halted:workflow_halt` keeps its D8 slot-until-the-close exception, and the stalled halt's release amends CDT-721-C4's replay-grant note (the takeover re-admission re-grants through the queue instead of re-deriving a held grant); the takeover scan sweeps held slots off halted (not parked) and terminal runs each pass and journals the cause (AC2); `GET /v1/queue` never shows `held` for a run that is not running, claimed, or parked — ledger truth, never a serve-time mask, because the caps fold the same rows (AC3); a per-reason pin drives the machine's whole named halt set plus both terminal states against the slot state, workflow_halt's park excepted (AC4). AC5 is the `[process]` post-deploy AC (the driver verifies the live CDT-715 slot reads `released`; live `run.db` and the live unit are read-only evidence) and AC6 the `[process]` release AC (patch; `control-plane/VERSION` bumps, the plugin triple rides; subject ends `(CDT-838)`; rework card before the release commit, merge card after the push, per the operator's binding answers). |
 | 2026-12-15 | CDT-830 fixed: the stall reading carries the stamp's arrival window, and the completion close folds the stop-owns-the-close doctrine inside the fence. **AC1** — the trigger is pinned, not hypothesized. On the pristine pre-fix tree (`git archive` of the pin commit) all four new proofs fail: `TestStallReadingIsBoundedByTheStampWindow` (`run`) and `TestStallReadingNeverManufacturesAStallFromTheStampWindow` (`agent`) — a beat journaled at 09:30:00.9 carries the stamp `09:30:00` (`tsLayout` has no fractional field), and a watchdog reading 600 ms later answers `watchdog on a run beaten inside the limit: halted=true` — `TestSteerReadingInsideTheStampWindowIsNotLost` (the steer-lost reading calls a run beaten 0.6 s ago lost), and `TestRunnerExitCloseFoldsOnAHaltThatLandsAfterTheGuardRead`, which fails with the CI 49298098525 attempt-2 signature verbatim: `runnerExit: journal: replay seq 0 (run_completed): journal: invalid transition: run_completed from halted:operator_halt`. 20 pre-fix runs of the two CI-named tests under a concurrent suite passed — the shipped flake needs the reading to cross a wall second inside the margin, which the pins force. The scope-time diagnosis stands, uncorrected. Cure: `journal.StampResolution` (the window `tsLayout` fixes, one second) is the bound, and `journal.LivenessPastLimit` / `journal.State.StallReading` are the one vocabulary every stall reader now shares — `run.stallReading` and the halt gate's lease re-check, `Lease.Expired` and `acquireLease`'s compare-and-set cutoff, `RecoveryPlan`, the chief board (`quietReading`) and check (`Checks`) readers, and the agent's steer-lost reading — so a liveness row that landed inside the limit's window by true elapsed time never reads stalled. Detection latency grows by at most that window. No timeout, deadline, stall limit, grace, or wait bound was raised. **AC2** — `Machine.Complete`'s transaction names a halt in the state it replays with the new `run.ErrHaltOwnsTheClose` and writes nothing; `agent.runnerExit` folds that fold in `haltOwnedClose` (nil exit, run files gone; a parked workflow halt keeps its files and returns the slot, CDT-731 AC7's shape). CDT-675's fail fence stands — `Fail` from a halt state still lands — and every refusal that names no halt still surfaces: `TestCompleteStepsAsideOnAHaltInsideTheFence` pins the fold, the no-write, `journal.ErrTerminalState` on the terminal run, and `journal.ErrStaleToken` on a lost lease. **AC3 sweep** — (1) the two park-clear "within one heartbeat interval" wall-clock checks (5 × `pollInterval`, in `TestSuperviseParkedRunClearsWhenTheOverrideLandsInAChildLedger` and `TestSuperviseParkedRunClearKeepsTheSessionAndSpendsNoBudget`) measured the scheduler, not the mechanism; the new `clearKeepsTheLeaseInsideTheWindow` cures them by row identity — it replays the rows up to the clear's own `run_resumed` row and reads them with the one stall reading, so the proof states AC8's property (the parked loop's lease never ages into the takeover's window) and a descheduled poll tick cannot outrun it. (2) The five heartbeat-cadence tests — the two CI-named plus `TestSuperviseParkedRunKeepsItsRows`, `TestSuperviseABannerCompletesOnlyItsOwnRunInReverseStartOrder`, `TestSuperviseSilentSessionHaltsPremiseUndelivered` — are cured by the AC1 mechanism (the manufactured stall was the only thing that could outrun their beats); no wait in them moved. (3) The sweep's new finding: one vocabulary moves the takeover door, so every seam that encodes "this lease is now legally expired" carries the same window — `agent_test.go` `takeoverWait` 1300 → 2300 ms, `killtest/phases.go` `StallSleep` 1300 → 2300 ms and `TakeoverWait` 1500 → 2500 ms, `chief/steer_test.go` 1200 → 2200 ms, `chief/snapshot_test.go` 109 s → 109 s + the window (fixture limit 108 s), `run_test.go` `TestLeaseFencing`'s advance + the window. Each moved by exactly `StampResolution`, the bound the mechanism gained under AC1's allowance, never by a tuned margin. (4) Inventoried and unchanged: the `parkWindow` (10 × 100 ms poll tick) never-parks windows (the CDT-808 AC1 / CDT-814 AC4 shape), the 25 ms `waitsFor`/`waitFor` poll deadlines, `killtest/restart_test.go`'s `waitLeaseExpired` (it polls `Lease.Expired` itself, so it rides the reading), and the reconcile clock advances (minutes). **AC4** — 50-run proof, host runner (go 1.27.2, `-race -count=1`): 50 invocations of the CI-named + swept `agent` set (9 tests) and 50 of the `run` set (3 tests) — 100 invocations, 100 PASS / 0 FAIL — with a second suite (`go test ./... -count=1 -race`) running concurrently as the CDT-810 load shape; the four fixed-name `*Live` container tests are skipped in the load instance so the two suites never collide on `devteam-run-live-*`. Two full load cycles completed under the proof. `bash control-plane/test.sh` (the CI shape) is green: 14 packages `ok`, the four live container tests included. **Foreign `-race` failures named, not fixed (AC5's rule)** — `bash control-plane/test.sh -race` is not green on this box: a shim-socket data-race family fails (`agent`: `TestStopOfAShimRunGoesThroughTheSocket`, `TestShimSteerReachesTheRunnersStdin`, `TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd`; `chief`: `TestShimSocketsReadTheRunStore`, and `TestTakeoverRefusesAShimVersionItDoesNotSpeak` under load; `shim`: `TestServeOwnsTheRunnerAndAnswersStatus`, `TestWriteCarriesTheInflightRequestID`, `TestStopEndsTheRunnerAndRemovesTheSocket`, `TestExitEventReachesTheWatcher`, `TestSignalReachesTheRunner`) plus `TestContainerSessionNeverSeesTheDockerSocketLive`, which fails on the same marker. Every one of them fails identically on the pristine pre-fix tree under the same command on this box (same assertion line, same `race detected` marker), the CI control-plane job runs `go test ./...` without `-race`, and no file in this diff touches `control-plane/shim/`. For the driver to rule on. **AC5** — patch: `control-plane/VERSION` bumps at `/release` (the CDT-692 gate) and the plugin triple rides. |

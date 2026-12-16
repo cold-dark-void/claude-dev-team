@@ -488,7 +488,10 @@ exec "$@"
 // versioned socket.
 func TestLaunchSpawnsTheRunnerInItsTransientScope(t *testing.T) {
 	sr, argvFile := fakeSystemdRun(t)
-	t.Setenv("DEVTEAM_MROOT", t.TempDir())
+	// A short root: the shim socket carries the whole record root, and a deep
+	// $TMPDIR (macos lanes) passes the unix socket limit — shortMROOT is the
+	// same shallow root a real node binds under.
+	t.Setenv("DEVTEAM_MROOT", shortMROOT(t))
 	l := &Launcher{Bin: shimBinPath, SystemdRun: sr, Warn: io.Discard}
 	c, err := l.Launch(Spec{RunID: "CDT-829.launch", Command: "/bin/sh",
 		Args: []string{"-c", "echo scoped; sleep 30"}})
@@ -528,7 +531,9 @@ func TestLaunchSpawnsTheRunnerInItsTransientScope(t *testing.T) {
 // never a file, because it carries the run's environment.
 func TestLaunchCarriesTheEnvironmentOnThePipe(t *testing.T) {
 	sr, _ := fakeSystemdRun(t)
-	t.Setenv("DEVTEAM_MROOT", t.TempDir())
+	// The run store rides a short root (see the scope test above); the env file
+	// itself stays in the test's own temp dir.
+	t.Setenv("DEVTEAM_MROOT", shortMROOT(t))
 	l := &Launcher{Bin: shimBinPath, SystemdRun: sr, Warn: io.Discard}
 	out := filepath.Join(t.TempDir(), "env.txt")
 	c, err := l.Launch(Spec{RunID: "CDT-829.env", Command: "/bin/sh",

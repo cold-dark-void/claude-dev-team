@@ -131,6 +131,11 @@ CP_RIDE_POLL="${CP_RIDE_POLL:-2}"
 # ($CP_RIDE_WAIT) and the same poll cadence — the wait is restructured into a
 # bounded retry, no bound is widened (the CDT-808 rule).
 CP_VERSION_WAIT="${CP_VERSION_WAIT:-$CP_RIDE_WAIT}"
+# SPEC-044 CDT-840 AC2: the bounds on the rollback's replay-strength pass — the
+# rows it may relocate out of the restored journal, and the seconds the whole
+# pass gets. A refused row that outlives both is a FAIL that names itself.
+CP_REPLAY_MAX="${CP_REPLAY_MAX:-20}"
+CP_REPLAY_WAIT="${CP_REPLAY_WAIT:-$CP_RIDE_WAIT}"
 
 CP_MODE='install'
 CP_VERIFY_MODE='install'
@@ -154,6 +159,7 @@ CP_PROBE_START_OUT=''
 # rollback rows share.
 CP_RIDE_IDS=''
 CP_RIDE_BASE=''
+CP_RIDE_SCOPES=''
 CP_RIDE_SAVED=''
 CP_RIDE_SAVED_DB=''
 CP_RIDE_DB_UNCOPYABLE=0
@@ -1278,11 +1284,15 @@ cp_ride_snapshot() {
   #         BEFORE the install replaces the binary and restarts the unit, so the
   #         rollback restores a journal the saved chiefd can open. A copy that
   #         fails is recorded and refuses the rollback.
+  # SPEC-044 CDT-840 AC4 adds the scope record: each rider's shim scope units are
+  # named here, because systemd frees a stopped transient scope and the ride
+  # check cannot discover one by listing units after the restart.
   # An unreadable board reads as "nothing riding" — the row then says so, and no
   # run is blamed for it.
-  local bin rc=0 body rid rows seq db val st
+  local bin rc=0 body rid rows seq db val st u
   CP_RIDE_IDS=''
   CP_RIDE_BASE=''
+  CP_RIDE_SCOPES=''
   CP_RIDE_SAVED=''
   CP_RIDE_SAVED_DB=''
   CP_RIDE_DB_UNCOPYABLE=0
@@ -1342,6 +1352,16 @@ cp_ride_snapshot() {
     fi
     CP_RIDE_BASE="$CP_RIDE_BASE$rid $seq
 "
+  done
+  for rid in $CP_RIDE_IDS; do
+    # SPEC-044 CDT-840 AC4: name each rider's shim scope units HERE, while they
+    # stand. systemd frees a stopped transient scope, so the ride check cannot
+    # discover a scope the takeover ended by listing units after the restart —
+    # the pre-restart record is the only place that unit name exists.
+    for u in $(cp_shim_scope_units "$rid"); do
+      CP_RIDE_SCOPES="$CP_RIDE_SCOPES$rid $u
+"
+    done
   done
   bin=$(cp_bin_path chiefd) || return 0
   if [ ! -f "$bin" ]; then
@@ -1524,13 +1544,25 @@ cp_ride_wait() {
   done
 }
 
+cp_ride_takeover_hint() {
+  # The operator hint the ride FAIL arms share: the CLI this run built, the road
+  # to read in its events, and the restart remediation (SPEC-044 CDT-840 AC1/AC4).
+  # One home for the string — the ended-scope arm and the not-riding arm call it
+  # so the two details cannot drift. stdout has no trailing newline: a caller
+  # splices it into the middle of a fix-it line.
+  printf 'read the takeover scan with %s read --run-id <run-id> --events — the road is the `adopted attempt N` stint label or a fresh agent.start row; then run: systemctl --user restart $(cp_unit_name chiefd)' \
+    "$(cp_dist_bin journalctl)"
+}
+
 cp_row_rides() {
   # controlplane.chiefd.ride — the AC3 row, one line per pre-restart run. The
   # set is the runs that were ACTIVE at the snapshot (SPEC-044 CDT-831 AC4), and
   # an `unreadable` verdict — a rider whose state or journal cannot be read at
-  # all — FAILs the row: it is never a PASS.
+  # all — FAILs the row: it is never a PASS. A rider whose shim scope ended in
+  # the ride window FAILs it too, whatever road its rows name, and the detail
+  # names the unit (SPEC-044 CDT-840 AC4).
   local id='controlplane.chiefd.ride' rid v detail='' npend=0 nfall=0 nadopt=0 nunread=0
-  local timed_out=0
+  local timed_out=0 scopes='' scope_note='' nscope=0 bound_note=''
   cp_row_guard "$id" || return 0
   if [ "$CP_VERIFY_MODE" = 'status' ]; then
     record_status "$id" 'controlplane' 'SKIP' \
@@ -1550,25 +1582,49 @@ cp_row_rides() {
   cp_ride_wait || timed_out=1
   while IFS=' ' read -r rid v || [ -n "$rid" ]; do
     [ -n "$rid" ] || continue
+    # SPEC-044 CDT-840 AC4: an ended shim scope is the damage, so the scope
+    # reading rides off every rider, not off the not-riding verdict alone — a
+    # rider whose road reads `fallback` was re-spawned by the takeover, and its
+    # ended scope is the same loss. A rider whose state cannot be read is one
+    # too: its verdict stays `unreadable` and owns the row, and the scope
+    # evidence — read from systemd, never from the journal — still names the
+    # unit. `done` is the exception: the run ended the ride itself, so its
+    # scope going is the run's own exit, not the takeover's.
+    scopes=''
+    case "$v" in
+      done) ;;
+      *)
+        scopes=$(cp_ride_ended_scopes "$rid") || scopes=''
+        ;;
+    esac
+    scope_note=''
+    if [ -n "$scopes" ]; then
+      nscope=$((nscope + 1))
+      # The unit name is the detail this AC accepts beside the run id —
+      # `CDT-742-r3: not riding` alone is not it, because it names no damage the
+      # operator can read.
+      scope_note=" — its shim scope ended ($(printf '%s' "$scopes" |
+        tr '\n' ' ' | sed -e 's/[[:space:]]*$//' -e 's/[[:space:]][[:space:]]*/ /g'))"
+    fi
     case "$v" in
       adopted)
         nadopt=$((nadopt + 1))
-        detail="$detail $rid: adopted through its shim, no new attempt;"
+        detail="$detail $rid: adopted through its shim, no new attempt$scope_note;"
         ;;
       fallback)
         nfall=$((nfall + 1))
-        detail="$detail $rid: fallback: re-spawn (no shim);"
+        detail="$detail $rid: fallback: re-spawn (no shim)$scope_note;"
         ;;
       done)
         detail="$detail $rid: finished before the restart landed;"
         ;;
       unreadable)
         nunread=$((nunread + 1))
-        detail="$detail $rid: state unreadable — no run journal to read;"
+        detail="$detail $rid: state unreadable — no run journal to read$scope_note;"
         ;;
       *)
         npend=$((npend + 1))
-        detail="$detail $rid: not riding;"
+        detail="$detail $rid: not riding$scope_note;"
         ;;
     esac
   done <<RID
@@ -1582,10 +1638,22 @@ RID
       "read the journal with the CLI this run built: $(cp_dist_bin journalctl) read --run-id <run-id> --state — a reader older than this build cannot read the journal the new chiefd wrote" || return 0
     return 0
   fi
+  if [ "$nscope" -gt 0 ]; then
+    bound_note=''
+    if [ "$timed_out" -eq 1 ]; then
+      # The ended scope wins the verdict, so the timeout is invisible here
+      # unless the detail names the bound the wait spent.
+      bound_note=" (the ride window spent its $CP_RIDE_WAIT s bound)"
+    fi
+    record_status "$id" 'controlplane' 'FAIL' \
+      "$nscope of the runs riding before the restart lost a shim scope inside the ride window$bound_note — the takeover ended a runner with its scope (SPEC-044 CDT-840 AC4): $detail" \
+      "a scope the ride check names as ended is a runner the takeover ended: the adoption path owns that (SPEC-044 CDT-840 AC1); $(cp_ride_takeover_hint)" || return 0
+    return 0
+  fi
   if [ "$npend" -gt 0 ] || [ "$timed_out" -eq 1 ]; then
     record_status "$id" 'controlplane' 'FAIL' \
       "$npend of the runs riding before the restart are not riding $CP_RIDE_WAIT s after it: $detail (SPEC-044 CDT-829 AC3)" \
-      "read the takeover scan: journalctl read --run-id <run-id> --events — the road is the \`adopted attempt N\` stint label or a fresh agent.start row; the shim socket is $(cp_shim_socket '<run-id>'); then run: systemctl --user restart \$(cp_unit_name chiefd)" || return 0
+      "the shim socket is $(cp_shim_socket '<run-id>'); a scope named as ended inside the ride window is a runner the takeover ended with its scope, and the adoption path owns that (SPEC-044 CDT-840 AC1); $(cp_ride_takeover_hint)" || return 0
     return 0
   fi
   if [ "$nfall" -gt 0 ]; then
@@ -1614,6 +1682,78 @@ cp_unit_active_state() {
     return 0
   fi
   return 1
+}
+
+cp_shim_scope_units() {
+  # cp_shim_scope_units <run-id> — the shim scope units this node's shims created
+  # for one run: `dev-team-shim-<run-id>-<pid>.scope` (control-plane/shim names
+  # the unit after the launcher's pid). One unit per line. rc 1 when systemd
+  # cannot be asked at all; an empty list is a real answer — the run rode no
+  # shim on this node (SPEC-044 CDT-840 AC4).
+  local out='' rc=0
+  if ! command -v systemctl >/dev/null 2>&1; then
+    return 1
+  fi
+  if out=$(cp_systemctl list-units --all --full --no-legend --plain -p UNIT --value \
+      "dev-team-shim-$1-*" 2>/dev/null); then rc=0; else rc=$?; fi
+  # A pattern that matches nothing is an empty list and exit 0; a manager that
+  # cannot be reached answers above 1, and only that is "no answer".
+  if [ "$rc" -gt 1 ]; then
+    return 1
+  fi
+  printf '%s\n' "$out" | sed '/^[[:space:]]*$/d'
+  return 0
+}
+
+cp_ride_recorded_scopes() {
+  # cp_ride_recorded_scopes <run-id> — the run's shim scope units as the
+  # pre-restart snapshot recorded them (SPEC-044 CDT-840 AC4). One unit per
+  # line; an empty answer means the snapshot named no scope for the run.
+  local rid u
+  while IFS=' ' read -r rid u || [ -n "$rid" ]; do
+    [ "$rid" = "$1" ] || continue
+    [ -n "$u" ] || continue
+    printf '%s\n' "$u"
+  done <<RECORDED
+$CP_RIDE_SCOPES
+RECORDED
+  return 0
+}
+
+cp_ride_ended_scopes() {
+  # cp_ride_ended_scopes <run-id> — the run's shim scope units that are NOT
+  # standing. A transient scope is the runner's home: an ended scope is a runner
+  # that is gone with it, which is the damage the ride row must name
+  # (SPEC-044 CDT-840 AC1/AC4). The unit set is the pre-restart snapshot first,
+  # because systemd FREES a stopped transient scope and a post-restart
+  # `list-units` answers nothing for it — the snapshot's name plus `is-active`
+  # (a freed unit reads inactive) is the only way that end can be named. The
+  # post-restart listing stays as the fallback for a ride check whose snapshot
+  # recorded nothing, and it also catches a scope the run gained inside the
+  # window. stdout one unit per line, empty when every scope stands; rc 1 when
+  # systemd cannot be asked, which the caller reads as no scope evidence.
+  local recorded='' listed='' u state='' ended='' seen=' '
+  if ! command -v systemctl >/dev/null 2>&1; then
+    return 1
+  fi
+  recorded=$(cp_ride_recorded_scopes "$1")
+  listed=$(cp_shim_scope_units "$1") || return 1
+  for u in $recorded $listed; do
+    case "$seen" in
+      *" $u "*) continue ;;
+    esac
+    seen="$seen$u "
+    state=$(cp_systemctl is-active "$u" 2>/dev/null) || :
+    state=$(cp_pf_trim "${state%%$'\n'*}")
+    case "$state" in
+      active | activating | running | reloading) ;;
+      *) ended="$ended$u
+" ;;
+    esac
+  done
+  [ -n "$ended" ] || return 0
+  printf '%s' "$ended"
+  return 0
 }
 
 cp_db_path_safe() {
@@ -1812,6 +1952,132 @@ cp_journal_restore_clause() {
   esac
 }
 
+cp_replay_sidecar() {
+  # cp_replay_sidecar <db> — the file beside a restored journal that carries the
+  # rows the restored binary refuses to replay (SPEC-044 CDT-840 AC2). It is the
+  # second half of the restored record: the main journal plus this file.
+  printf '%s.replay-refused.ndjson\n' "$1"
+}
+
+cp_journal_replay_refusal() {
+  # cp_journal_replay_refusal — the replay-strength read of the restore
+  # (SPEC-044 CDT-840 AC2). The restore proves the restored binary OPENS the
+  # journal (CDT-832 AC3's schema strength); a row its replay does not
+  # understand — a newer build's effect inside a state it does not know — is a
+  # row it refuses while serving: chiefd folds a run's rows on every read, so
+  # the read fails and names the row (`journal: replay seq 139681
+  # (side_effect): ...`) while the unit stays active. GET $CP_HTTP_URL and answer
+  # the first refused seq. stdout the seq; rc 1 when nothing is refused, no HTTP
+  # client exists, or the read cannot be made — an unreadable API is answered by
+  # the AC3 serving proof the caller already made, never by this read.
+  local body='' rc=0 seq=''
+  if command -v curl >/dev/null 2>&1; then
+    # -sS, never -f: a refusal body IS the answer this read is after, and curl
+    # exits 22 on the 5xx chiefd answers with one.
+    body=$(curl -sS -m "$CP_HTTP_TIMEOUT" "$CP_HTTP_URL" 2>&1) || rc=$?
+  elif command -v wget >/dev/null 2>&1; then
+    body=$(wget -q -T "$CP_HTTP_TIMEOUT" -t 1 -O - "$CP_HTTP_URL" 2>&1) || rc=$?
+  else
+    return 1
+  fi
+  seq=$(printf '%s' "$body" | grep -o 'journal: replay seq [0-9][0-9]*' |
+    sed -n '1s/.*seq //p')
+  [ -n "$seq" ] || {
+    # Only a read that failed is worth a line: a clean run read is the answer the
+    # caller's loop is after.
+    if [ "$rc" -ne 0 ]; then
+      printf 'the run read failed (exit %s): %s\n' "$rc" \
+        "$(printf '%s' "$body" | tr '\n' ' ' | cut -c1-200)" >&2
+    fi
+    return 1
+  }
+  printf '%s\n' "$seq"
+  return 0
+}
+
+cp_journal_relocate_row() {
+  # cp_journal_relocate_row <db> <seq> <sidecar> — SPEC-044 CDT-840 AC2's move.
+  # One events row the restored binary refuses travels VERBATIM from the journal
+  # into the sidecar beside it: the sidecar line carries its seq, ts, run_id,
+  # kind, payload, and idempotency key exactly as the journal held them. The row
+  # is never edited and never dropped, and the journal keeps its guard: the
+  # shipped journal enforces append-only with the events_no_delete trigger
+  # (journal/schema.sql), which the open path does NOT re-create, so the move
+  # reads that trigger's own stored DDL, drops it for the delete, and re-applies
+  # it in the same transaction. A trigger this driver does not recognise refuses
+  # the move (the row stays). stdout the relocated seq; rc 1 with the reason.
+  local db="$1" seq="$2" sidecar="$3" line='' trig='' out=''
+  case "$seq" in
+    '' | *[!0-9]*)
+      printf 'the refused seq %s is not a journal seq number\n' "$seq"
+      return 1
+      ;;
+  esac
+  cp_db_path_safe "$db" || return 1
+  case "$sidecar" in
+    *\'*)
+      printf 'the sidecar path %s carries a quote, so it cannot be named in SQL\n' "$sidecar" >&2
+      return 1
+      ;;
+  esac
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    printf 'no sqlite3 on PATH to relocate the refused row\n'
+    return 1
+  fi
+  # The row, verbatim, as one JSON line. payload_json travels as JSON when it is
+  # JSON and as its exact text when it is not, so the line is never a rewrite.
+  line=$(sqlite3 -cmd '.timeout 5000' "file:$db?mode=ro" \
+    "select json_object('seq', seq, 'ts', ts, 'run_id', run_id, 'kind', kind,
+       'payload', case when json_valid(payload_json) then json(payload_json)
+                       else payload_json end,
+       'idempotency_key', idempotency_key)
+     from events where seq = $seq" 2>/dev/null) || {
+    printf 'the refused row seq %s cannot be read from %s\n' "$seq" "$db"
+    return 1
+  }
+  case "$line" in
+    '' | 'null')
+      printf '%s carries no events row at seq %s\n' "$db" "$seq"
+      return 1
+      ;;
+  esac
+  # The sidecar write comes FIRST: a move that dies after it leaves the row in
+  # the journal and an extra copy in the sidecar. The reverse order is a dropped
+  # row, which this AC forbids.
+  if ! printf '%s\n' "$line" >>"$sidecar"; then
+    printf 'the sidecar %s is not writable, so the refused row stays in the journal\n' "$sidecar"
+    return 1
+  fi
+  trig=$(sqlite3 -cmd '.timeout 5000' "file:$db?mode=ro" \
+    "select coalesce(sql, '') from sqlite_master
+     where type = 'trigger' and name = 'events_no_delete'" 2>/dev/null) || trig=''
+  case "$(printf '%s' "$trig" | tr '[:lower:]' '[:upper:]' | tr -s '[:space:]' ' ')" in
+    'CREATE TRIGGER EVENTS_NO_DELETE BEFORE DELETE ON EVENTS'*) : ;;
+    '') trig='' ;;
+    *)
+      printf 'the events_no_delete trigger of %s carries DDL this driver does not recognise, so seq %s is not moved\n' "$db" "$seq"
+      return 1
+      ;;
+  esac
+  # One transaction: the drop, the delete, and the re-applied guard commit
+  # together, so a move that dies part-way never leaves the journal guardless.
+  out=$(sqlite3 -bail -cmd '.timeout 5000' "$db" \
+    "begin immediate;
+     drop trigger if exists events_no_delete;
+     delete from events where seq = $seq;
+     $trig;
+     select count(*) from events where seq = $seq;
+     commit;" 2>&1) || {
+    printf 'the row move failed: %s\n' "$(printf '%s' "$out" | tr '\n' ' ')"
+    return 1
+  }
+  if [ "$(printf '%s\n' "$out" | tail -n 1)" != '0' ]; then
+    printf 'seq %s is still in %s after the move\n' "$seq" "$db"
+    return 1
+  fi
+  printf '%s\n' "$seq"
+}
+
 cp_row_rollback() {
   # CDT-829 AC4: the verify table failed after the upgrade restart. Restore the
   # binary saved before the replace and, SPEC-044 CDT-831 AC2, the run journal
@@ -1825,6 +2091,8 @@ cp_row_rollback() {
   local active_state='' active_rc=0 served_ok=0 served=''
   local rid v npend=0 nunread=0
   local journal_src='' arm='' moved='' stop_schema='' move_out=''
+  local replay_sidecar='' replay_moves=0 replay_seqs='' replay_note=''
+  local replay_deadline=0 refusal='' rseq=''
   if [ "$CP_VERIFY_MODE" != 'install' ] || [ "$CP_RIDE_RESTARTED" -ne 1 ] || [ -z "$CP_RIDE_SAVED" ]; then
     return 0
   fi
@@ -1918,6 +2186,52 @@ cp_row_rollback() {
       "systemctl --user status $unit — then read: GET $CP_VERSION_URL" || return 0
     return 0
   fi
+  # SPEC-044 CDT-840 AC2: replay strength, the guarantee the schema-strength
+  # restore never made. The restored binary opens the journal and still refuses
+  # to REPLAY a row it does not understand — a newer build's effect inside a
+  # state it does not know — and every run read fails on it: the 2026-12-15
+  # rollback lost GET /v1/runs and GET /v1/checks to one slot.release row while
+  # the unit sat active. Relocate each refused row into the sidecar beside the
+  # journal, verbatim, and restart, until the run read is clean. The pass is
+  # bounded by $CP_REPLAY_MAX moves inside $CP_REPLAY_WAIT s; a refusal that
+  # outlives both is a FAIL that names the seq and the file.
+  if [ -n "$journal_src" ]; then
+    replay_sidecar=$(cp_replay_sidecar "$db")
+    replay_deadline=$(( $(date +%s) + CP_REPLAY_WAIT ))
+    while refusal=$(cp_journal_replay_refusal); do
+      rseq="$refusal"
+      if [ "$replay_moves" -ge "$CP_REPLAY_MAX" ] ||
+        [ "$(date +%s)" -ge "$replay_deadline" ]; then
+        record_status "$id" 'controlplane' 'FAIL' \
+          "the rollback restored $bin and the journal copy, and the restored chiefd still refuses to replay seq $rseq — the replay pass spent its bound of $CP_REPLAY_MAX move(s) in $CP_REPLAY_WAIT s, so the ${replay_moves} row(s) it moved are in $replay_sidecar and this one stays in $db, where it keeps failing every run read (SPEC-044 CDT-840 AC2)" \
+          "read it: sqlite3 $db \"select seq, kind, payload_json from events where seq = $rseq\" — append it to $replay_sidecar, delete it from $db, then run: systemctl --user restart $unit" || return 0
+        return 0
+      fi
+      if ! rseq=$(cp_journal_relocate_row "$db" "$rseq" "$replay_sidecar"); then
+        record_status "$id" 'controlplane' 'FAIL' \
+          "the rollback restored $bin and the journal copy, and the row the restored chiefd refuses to replay (seq $refusal) could not be relocated — $rseq; the row stays in $db and every run read keeps failing on it (SPEC-044 CDT-840 AC2)" \
+          "move it by hand: append seq $refusal to $replay_sidecar with its kind and payload intact, delete it from $db, then run: systemctl --user restart $unit" || return 0
+        return 0
+      fi
+      replay_moves=$((replay_moves + 1))
+      replay_seqs="$replay_seqs $rseq"
+      if ! cp_systemctl restart "$unit"; then
+        record_status "$id" 'controlplane' 'FAIL' \
+          "the rollback relocated the refused row seq $rseq into $replay_sidecar and $unit did not restart (SPEC-044 CDT-840 AC2)" \
+          "systemctl --user restart $unit" || return 0
+        return 0
+      fi
+      if ! cp_served_version_wait; then
+        record_status "$id" 'controlplane' 'FAIL' \
+          "the rollback relocated the refused row seq $rseq into $replay_sidecar and chiefd is not serving after the restart: $(cp_served_version_clause) (SPEC-044 CDT-831 AC3, CDT-840 AC2)" \
+          "systemctl --user status $unit — then read: GET $CP_VERSION_URL" || return 0
+        return 0
+      fi
+    done
+    if [ "$replay_moves" -gt 0 ]; then
+      replay_note=" and the $replay_moves row(s) the restored chiefd refuses to replay (seq${replay_seqs}) were relocated into $replay_sidecar with seq, kind, and payload intact — the restored record is the journal plus that file, no row is dropped (SPEC-044 CDT-840 AC2)"
+    fi
+  fi
   cp_ride_wait
   while IFS=' ' read -r rid v || [ -n "$rid" ]; do
     [ -n "$rid" ] || continue
@@ -1942,7 +2256,7 @@ RV
     return 0
   fi
   record_status "$id" 'controlplane' 'PASS' \
-    "the previous chiefd binary is restored$restore, $unit restarted, and the runs rode through the rollback too: ${CP_RIDE_VERDICT//$'\n'/ } (proof: $proof — SPEC-044 CDT-829 AC4, CDT-831 AC2/AC3)" '' || return 0
+    "the previous chiefd binary is restored$restore$replay_note, $unit restarted, and the runs rode through the rollback too: ${CP_RIDE_VERDICT//$'\n'/ } (proof: $proof — SPEC-044 CDT-829 AC4, CDT-831 AC2/AC3)" '' || return 0
   return 0
 }
 

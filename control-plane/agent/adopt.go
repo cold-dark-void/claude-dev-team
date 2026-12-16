@@ -11,6 +11,17 @@ import (
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
+// EnvTakeoverRevert is the CDT-840 AC3 red seam. Set to 1, the takeover runs
+// as the 2026-12-15 build did: it confirms a taken run from its own claim row
+// alone, and an adoption leg that cannot record the runner stops the runner it
+// reattached. The variable exists so the spec's red/green proof can reproduce
+// the pre-fix behavior in-binary on the fixed build — the fixture arms set it
+// and no product path ever does (SPEC-044 CDT-840 AC3).
+const EnvTakeoverRevert = "DEVTEAM_CDT840_REVERT"
+
+// TakeoverReverted reports whether the red seam is armed.
+func TakeoverReverted() bool { return os.Getenv(EnvTakeoverRevert) == "1" }
+
 // Adopter is the node agent's reattach verb (SPEC-044 CDT-829 AC2): the host
 // adapter asks for it through the optional seam, so a node agent that carries
 // no shim route is unchanged and every existing fake keeps its shape.
@@ -116,11 +127,20 @@ func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequ
 		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame},
 		// No handshake: the adopted session is already open, and the frames
 		// that open it belong to the client that ran before the restart.
-		&handshake{dir: inheritedDir()}, ad)
+		&handshake{dir: inheritedDir()}, ad, true)
 }
 
 // attachShim reconnects this agent to the run's live shim, records the process
 // it adopted, and journals the road the run took.
+//
+// Every failure leg releases the shim and returns the error: an adoption owns
+// nothing of the runner it reattached, so a leg that cannot record the adoption
+// leaves the runner, its transient scope, and its socket exactly as they were
+// (SPEC-044 CDT-840 AC1). Stopping the adopted runner is the takeover ending a
+// shim scope — the 2026-12-15 upgrade lost CDT-828's and CDT-742-r3's turns
+// that way, with no journal row and no log line left to name it. What happens to
+// a runner this agent could not adopt belongs to the caller's road: the
+// takeover's refusal line, then the next pass.
 func (a *Agent) attachShim(ctx context.Context, m *run.Machine, token int64,
 	runID string) (Process, error) {
 	ad, ok := a.runRunner(runID).(adopter)
@@ -139,21 +159,50 @@ func (a *Agent) attachShim(ctx context.Context, m *run.Machine, token int64,
 		rec.ShimSocket = socketed.ShimSocket()
 	}
 	if err := writePIDRecord(runID, rec); err != nil {
-		_ = proc.Stop(0)
-		return nil, err
+		return nil, a.adoptLegFailed(runID, proc, "record the adopted runner", err)
 	}
 	st, err := m.State(ctx)
 	if err != nil {
-		_ = proc.Stop(0)
-		return nil, err
+		return nil, a.adoptLegFailed(runID, proc, "read the run state", err)
 	}
 	// The road the journal names (SPEC-044 CDT-829 AC5): the adoption reattached
 	// to the attempt the run already had — the count of start intents is
 	// unchanged — while the fallback row names a fresh one.
 	label := fmt.Sprintf("adopted attempt %d", countEffects(st, EffectStart))
 	if err := m.Stint(ctx, a.owner(), token, label); err != nil {
-		_ = proc.Stop(0)
-		return nil, err
+		return nil, a.adoptLegFailed(runID, proc, "journal the adoption", err)
 	}
 	return proc, nil
+}
+
+// adoptLegFailed is one adoption leg's outcome. The fixed leg releases the
+// runner and names the leg on the diagnostics channel; the red seam arms the
+// pre-fix leg, which stopped the runner it had reattached — the scope end the
+// 2026-12-15 upgrade rode — and left no row and no line behind
+// (SPEC-044 CDT-840 AC1/AC3).
+func (a *Agent) adoptLegFailed(runID string, proc Process, leg string, err error) error {
+	if TakeoverReverted() {
+		_ = proc.Stop(0)
+		return err
+	}
+	a.releaseAdopted(runID, proc, leg, err)
+	return err
+}
+
+// releaseAdopted is an adoption failure leg's release (SPEC-044 CDT-840 AC1):
+// the runner belongs to its shim, never to this agent, so the leg detaches the
+// connection and names the leg that failed on the diagnostics channel. A silent
+// release is what made the 2026-12-15 incident unreadable: the runner was gone,
+// the journal carried only the claim row, and nothing named the leg that did it.
+func (a *Agent) releaseAdopted(runID string, proc Process, leg string, err error) {
+	if d, ok := proc.(shimDetacher); ok {
+		d.Detach()
+	}
+	out := a.Diagnostics
+	if out == nil {
+		out = os.Stderr
+	}
+	fmt.Fprintf(out, "agent: the adoption of run %s failed to %s: %v — the runner (pid %d), "+
+		"its shim scope, and its socket are left running (SPEC-044 CDT-840 AC1)\n",
+		runID, leg, err, proc.PID())
 }
