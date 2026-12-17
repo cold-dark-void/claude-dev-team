@@ -90,13 +90,10 @@ func TestAdoptionFailureLeavesTheShimRiderRunning(t *testing.T) {
 	// the adoption fails on its own pidfile write — after the claim row landed
 	// and after it reattached the live shim. This is the shape the 2026-12-15
 	// upgrade reached for CDT-828 and CDT-742-r3: claim, then a failed leg. The
-	// pid record lives in `.claude/runs/agent` (agent.agentRunsRelPath), and the
-	// adoption's read of the previous record stays readable through r-x.
-	runs := filepath.Join(dir, ".claude", "runs", "agent")
-	if err := os.Chmod(runs, 0o500); err != nil {
-		t.Fatalf("close %s to writes: %v", runs, err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(runs, 0o755) })
+	// pid record lives in `.claude/runs/agent` (agent.agentRunsRelPath); the
+	// injection closes that write for every uid, so it holds under the root of
+	// the G-02 CI container as well as a dev user (SPEC-044 CDT-850 AC5).
+	closeAdoptionRecordLeg(t, dir)
 
 	second := startChiefdWithEnv(t, dir, db, addr, "build-b", rideEnv...)
 	outPath := filepath.Join(dir, "chiefd-build-b.out")
@@ -172,6 +169,44 @@ func TestAdoptionFailureLeavesTheShimRiderRunning(t *testing.T) {
 	if !rep.Running || rep.PID != runnerPID {
 		t.Fatalf("build B's shutdown left run %s on pid %d (running %t), want its own pid %d",
 			runID, rep.PID, rep.Running, runnerPID)
+	}
+}
+
+// closeAdoptionRecordLeg closes the adoption's record leg — the pid record
+// agent.writePIDRecord lands in `.claude/runs/agent` — to every writer, root
+// included. Permission bits are not enough: the `control-plane` CI job runs
+// `go test ./...` as UID 0 in the pinned G-02 image and UID 0 writes straight
+// through 0o500, which is the CDT-850 CI failure (SPEC-044 CDT-850 AC5). The
+// path shape defeats it: the record directory is replaced by a symlink whose
+// target does not exist, so writePIDRecord's MkdirAll answers EEXIST and its
+// CreateTemp answers ENOENT for every uid. Nothing else moves: the shim
+// reattach leg dials `.claude/runs/shim/<run>/shim.sock`, and readPIDFile
+// answers ENOENT — a missing record, the adoption's "no live supervisor" case.
+//
+// The two probes are the fail-fast (SPEC-044 CDT-850 AC5): they prove from this
+// process that the leg cannot land, so a fixture whose injection did not hold
+// fails here in milliseconds instead of waiting out the takeover window.
+func closeAdoptionRecordLeg(t *testing.T, dir string) {
+	t.Helper()
+	runs := filepath.Join(dir, ".claude", "runs", "agent")
+	if err := os.RemoveAll(runs); err != nil {
+		t.Fatalf("remove the pid-record dir %s: %v", runs, err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "pid-record-store-gone"), runs); err != nil {
+		t.Fatalf("close %s to writes: %v", runs, err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(runs) })
+	if err := os.MkdirAll(runs, 0o755); err == nil {
+		t.Fatalf("the adoption record leg is still open: mkdir %s succeeded under uid %d — the "+
+			"fixture cannot inject the leg failure (SPEC-044 CDT-850 AC5)", runs, os.Getuid())
+	}
+	f, err := os.OpenFile(filepath.Join(runs, "probe.pid"),
+		os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	if err == nil {
+		_ = f.Close()
+		t.Fatalf("the adoption record leg is still open: a pid record write landed under %s "+
+			"under uid %d — the fixture cannot inject the leg failure (SPEC-044 CDT-850 AC5)",
+			runs, os.Getuid())
 	}
 }
 

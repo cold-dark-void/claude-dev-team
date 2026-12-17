@@ -421,7 +421,8 @@ fi
 # =============================================================================
 if command -v sqlite3 >/dev/null 2>&1 && [ -f "$HEALTHY/.claude/memory/memory.db" ]; then
   cd "$HEALTHY" || exit 1
-  sqlite3 .claude/memory/memory.db \
+  # `./` prefix: sqlite 3.55+ CLI parses a dot-prefixed first arg as a dot-command.
+  sqlite3 ./.claude/memory/memory.db \
     "UPDATE config SET value='distill-test-lock' WHERE key='distilling_lock';"
   SETTINGS_HASH=$(cksum .claude/settings.json | awk '{print $1}')
   RC=0
@@ -434,10 +435,10 @@ if command -v sqlite3 >/dev/null 2>&1 && [ -f "$HEALTHY/.claude/memory/memory.db
   fi
   # Non-TTY --fix leaves a fresh lock (W2-38). A stale token is cleared.
   now=$(date +%s)
-  sqlite3 .claude/memory/memory.db \
+  sqlite3 ./.claude/memory/memory.db \
     "UPDATE config SET value='distill-${now}-1' WHERE key='distilling_lock';"
   doctor --fix --only worktree.distill_lock >/dev/null 2>&1 || true
-  HOLDER=$(sqlite3 .claude/memory/memory.db "SELECT value FROM config WHERE key='distilling_lock';")
+  HOLDER=$(sqlite3 ./.claude/memory/memory.db "SELECT value FROM config WHERE key='distilling_lock';")
   SETTINGS_HASH2=$(cksum .claude/settings.json | awk '{print $1}')
   if [ "$HOLDER" = "distill-${now}-1" ] && [ "$SETTINGS_HASH" = "$SETTINGS_HASH2" ]; then
     pass "T7b non-TTY --fix leaves a fresh lock; settings untouched"
@@ -445,16 +446,16 @@ if command -v sqlite3 >/dev/null 2>&1 && [ -f "$HEALTHY/.claude/memory/memory.db
     fail "T7b holder='$HOLDER' settings_hash $SETTINGS_HASH vs $SETTINGS_HASH2"
   fi
   doctor --fix --force --only worktree.distill_lock >/dev/null 2>&1 || true
-  HOLDER=$(sqlite3 .claude/memory/memory.db "SELECT value FROM config WHERE key='distilling_lock';")
+  HOLDER=$(sqlite3 ./.claude/memory/memory.db "SELECT value FROM config WHERE key='distilling_lock';")
   if [ -z "$HOLDER" ]; then
     pass "T7b3 --fix --force clears the fresh lock"
   else
     fail "T7b3 --force left '$HOLDER'"
   fi
-  sqlite3 .claude/memory/memory.db \
+  sqlite3 ./.claude/memory/memory.db \
     "UPDATE config SET value='distill-1-1' WHERE key='distilling_lock';"
   doctor --fix --only worktree.distill_lock >/dev/null 2>&1 || true
-  HOLDER=$(sqlite3 .claude/memory/memory.db "SELECT value FROM config WHERE key='distilling_lock';")
+  HOLDER=$(sqlite3 ./.claude/memory/memory.db "SELECT value FROM config WHERE key='distilling_lock';")
   if [ -z "$HOLDER" ]; then
     pass "T7b2 --fix clears a stale distilling_lock"
   else
@@ -462,7 +463,7 @@ if command -v sqlite3 >/dev/null 2>&1 && [ -f "$HEALTHY/.claude/memory/memory.db
   fi
   # second --fix no-op
   doctor --fix >/dev/null 2>&1 || true
-  HOLDER2=$(sqlite3 .claude/memory/memory.db "SELECT value FROM config WHERE key='distilling_lock';")
+  HOLDER2=$(sqlite3 ./.claude/memory/memory.db "SELECT value FROM config WHERE key='distilling_lock';")
   if [ -z "$HOLDER2" ]; then
     pass "T7c second --fix no-op (still clear)"
   else
@@ -505,7 +506,7 @@ fi
 # =============================================================================
 if command -v sqlite3 >/dev/null 2>&1; then
   cd "$HEALTHY" || exit 1
-  sqlite3 .claude/memory/memory.db \
+  sqlite3 ./.claude/memory/memory.db \
     "UPDATE config SET value='999' WHERE key='schema_version';"
   RC=0
   OUT=$(doctor --json --only memory.schema 2>/dev/null) || RC=$?
@@ -517,7 +518,7 @@ if command -v sqlite3 >/dev/null 2>&1; then
   fi
   # restore
   EXP=$(grep -oE "\('schema_version', '[0-9]+'\)" "$SCHEMA_SQL" | head -1 | grep -oE "[0-9]+")
-  sqlite3 .claude/memory/memory.db \
+  sqlite3 ./.claude/memory/memory.db \
     "UPDATE config SET value='${EXP:-3}' WHERE key='schema_version';"
 else
   skip "T9a no sqlite3"
@@ -545,7 +546,7 @@ fi
 # =============================================================================
 if command -v sqlite3 >/dev/null 2>&1 && [ -f "$HEALTHY/.claude/memory/memory.db" ]; then
   cd "$HEALTHY" || exit 1
-  sqlite3 .claude/memory/memory.db \
+  sqlite3 ./.claude/memory/memory.db \
     "UPDATE config SET value='remote' WHERE key='embedding_mode';
      DELETE FROM config WHERE key='embedding_url';"
   # clear env
@@ -557,7 +558,7 @@ if command -v sqlite3 >/dev/null 2>&1 && [ -f "$HEALTHY/.claude/memory/memory.db
   else
     fail "T11a status=$STATUS out=$OUT"
   fi
-  sqlite3 .claude/memory/memory.db \
+  sqlite3 ./.claude/memory/memory.db \
     "UPDATE config SET value='fallback' WHERE key='embedding_mode';"
 else
   skip "T11a no sqlite3"

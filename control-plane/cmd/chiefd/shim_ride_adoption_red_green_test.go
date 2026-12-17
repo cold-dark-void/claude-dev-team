@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -94,12 +93,9 @@ func testAdoptionRedGreenRed(runID, nextTag, direction string) func(*testing.T) 
 		// The record leg of the adoption cannot land: the run store accepts no
 		// new record, so the reattached runner cannot be recorded after the
 		// claim. This is the mechanical stand-in for the leg failure the
-		// incident's build met after its own claim.
-		runs := filepath.Join(dir, ".claude", "runs", "agent")
-		if err := os.Chmod(runs, 0o500); err != nil {
-			t.Fatalf("close %s to writes: %v", runs, err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(runs, 0o755) })
+		// incident's build met after its own claim, and it holds under UID 0 —
+		// the uid of the G-02 CI container (SPEC-044 CDT-850 AC5).
+		closeAdoptionRecordLeg(t, dir)
 
 		// The direction's restart on the pre-fix seam: the takeover reattaches
 		// to the live shim, claims the lease, fails its own record leg — and
