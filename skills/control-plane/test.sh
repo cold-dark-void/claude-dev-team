@@ -2843,7 +2843,8 @@ if [ -f "$SIDECAR" ] && grep -qF -e '"seq":3' "$SIDECAR" &&
 else
   bad "CDT-840 AC2 sidecar: $(cat "$SIDECAR" 2>/dev/null || echo '(no sidecar file)')"
 fi
-if [ "$(wc -l <"$SIDECAR" 2>/dev/null)" = '1' ]; then
+# `tr -d ' '` is the BSD wc shim: macOS pads the count with leading spaces.
+if [ "$(wc -l <"$SIDECAR" 2>/dev/null | tr -d ' ')" = '1' ]; then
   ok "CDT-840 AC2: the sidecar carries the one relocated row, no more"
 else
   bad "CDT-840 AC2 sidecar lines: $(tr '\n' '|' <"$SIDECAR" 2>/dev/null)"
