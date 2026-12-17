@@ -22,6 +22,7 @@ const (
 	KindSideEffect   Kind = "side_effect"    // intent row, then outcome row (AC3)
 	KindRunHalted    Kind = "run_halted"     // running -> halted:<reason> (AC6)
 	KindRunResumed   Kind = "run_resumed"    // halted:<reason> -> running (spends retry budget)
+	KindRunSuspended Kind = "run_suspended"  // running -> suspended: the runner unloaded (SPEC-054 AC1)
 	KindRepair       Kind = "repair"         // reconciler journal of one repair (AC5)
 	KindRunCompleted Kind = "run_completed"  // terminal success
 	KindRunFailed    Kind = "run_failed"     // terminal failure
@@ -31,7 +32,7 @@ const (
 var AllKinds = []Kind{
 	KindRunClaimed, KindLeaseAcquire, KindRunStarted, KindStintStarted,
 	KindHeartbeat, KindRunProgress, KindSideEffect, KindRunHalted, KindRunResumed,
-	KindRepair, KindRunCompleted, KindRunFailed,
+	KindRunSuspended, KindRepair, KindRunCompleted, KindRunFailed,
 }
 
 func (k Kind) valid() bool {

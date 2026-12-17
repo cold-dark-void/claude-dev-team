@@ -1495,6 +1495,10 @@ body[data-view="triage"][data-screen="desktop"] #board {
 /* A run queued for a spawn slot: its own amber, distinct from the stalled
    orange, the queued gray, and the running blue (CDT-721-C5 AC2). */
 [data-state="waiting"] { --st: var(--st-waiting); }
+/* A run the operator parked (SPEC-054 AC7): no failure, so no halt colour.
+   The row's text stays grey like every state's; the pause mark carries the
+   queued colour. */
+[data-state="suspended"] { --st: var(--st-claimed); }
 [data-state="new"], [data-state="unknown"] { --st: var(--st-new); }
 
 /* --- Route form, chat, graph (Console view) ------------------------- */

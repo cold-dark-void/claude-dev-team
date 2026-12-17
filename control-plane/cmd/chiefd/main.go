@@ -164,6 +164,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	ch := chief.New(eng, a, chief.WithBaseContext(ctx),
 		chief.WithVersion(version, commit))
+	// The suspend verb's boundary report (SPEC-054 AC4): the run's shim answers
+	// what its session carries that the resume cannot restore. A run with no
+	// shim, and a host whose shim exposes no such reading, answer the vacuous
+	// check, which is the capability matrix's per-host limitation (D4).
+	ch.SuspendReport = func(_ context.Context, runID string) ([]journal.Blocker, error) {
+		items, _, err := a.SuspendBlockers(runID)
+		return items, err
+	}
 	go ch.Watch(ctx, chief.DefaultWatchInterval)
 
 	srv := &http.Server{Addr: *addr, Handler: withUI(ch.Handler())}

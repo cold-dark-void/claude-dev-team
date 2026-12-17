@@ -275,6 +275,12 @@ func TestTakeoverSetSelectionPredicate(t *testing.T) {
 		st.Status, st.Terminal = journal.StatusFailed, true
 		return st
 	}
+	suspended := func() *journal.State {
+		st := running()
+		st.Status = journal.StatusSuspended
+		st.Suspend = &journal.Suspension{TS: journal.FormatTS(now), Seq: 4}
+		return st
+	}
 
 	rows := []struct {
 		name       string
@@ -300,6 +306,9 @@ func TestTakeoverSetSelectionPredicate(t *testing.T) {
 		{"halted:workflow_halt", halted(run.ReasonWorkflowHalt), staleLease, true, false},
 		{"completed", completed(), staleLease, true, false},
 		{"failed", failed(), staleLease, true, false},
+		// SPEC-054 D6: the operator's park spawns nothing, lease row or not.
+		{"suspended with no lease row", suspended(), run.Lease{}, false, false},
+		{"suspended with an expired lease", suspended(), staleLease, true, false},
 		{"new", &journal.State{}, run.Lease{}, false, false},
 		{"no replay at all", nil, run.Lease{}, false, false},
 	}
@@ -1253,6 +1262,39 @@ func TestTakeoverScanResumesTheJournaledSession(t *testing.T) {
 	}
 	if st.Name() != "running" {
 		t.Errorf("state after the resumed takeover = %s, want running", st.Name())
+	}
+}
+
+// AC8 (SPEC-054): the takeover's resume of a journaled session is a
+// session/load resume off an unload, so it carries the parent's continue
+// prompt — the class prompt, a crash records no suspension list. The upgrade
+// fallback's re-supervise rides this same startup takeover path.
+func TestTheTakeoverResumeCarriesTheContinuePrompt(t *testing.T) {
+	_ = captureTakeoverLog(t)
+	eng := newEngine(t)
+	seedTakeoverRunning(t, eng, "r-run", takeoverOwner, "grok")
+	seedSessionRow(t, eng, "r-run", "sess-1", true)
+
+	ag := &takeoverAgent{now: takeoverClock(30 * time.Second)}
+	c := newTakeoverChief(t, eng, ag, &fakePhone{})
+	c.Now = takeoverClock(30 * time.Second)
+
+	rep, err := c.TakeoverScan(context.Background())
+	if err != nil {
+		t.Fatalf("TakeoverScan: %v", err)
+	}
+	if got := runIDsOf(rep.Taken); strings.Join(got, ",") != "r-run" {
+		t.Fatalf("taken = %v, want r-run (%s)", got, joinReport(rep))
+	}
+	calls := ag.recorded()
+	if len(calls) != 1 {
+		t.Fatalf("starts = %d, want one", len(calls))
+	}
+	prompt := calls[0].Request.Continue
+	for _, want := range []string{"Chief unloaded and restarted your runner", "session/load"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the takeover resume's prompt %q names no %q (AC8)", prompt, want)
+		}
 	}
 }
 

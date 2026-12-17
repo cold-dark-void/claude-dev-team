@@ -297,4 +297,11 @@ func (c *Chief) finishStatus(ctx context.Context, rs *RunStatus, st *journal.Sta
 		h := haltReport(rs.RunID, *st.Halt)
 		rs.Halt = &h
 	}
+	if st.Suspend != nil {
+		// The parked row's own record (SPEC-054 AC1, AC4): the park's stamp,
+		// the force flag, and every item the unload ended. The value copy keeps
+		// the served row independent of the cached replay.
+		su := *st.Suspend
+		rs.Suspend = &su
+	}
 }

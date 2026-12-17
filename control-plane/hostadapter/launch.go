@@ -185,6 +185,13 @@ type resumeSpawn struct {
 	SessionFrame acpSessionFrame
 }
 
+// loadsSession reports whether this route loads a captured session back over the
+// transport. It is the route the continue prompt of SPEC-054 AC8 rides: the
+// session that comes back is the one whose in-flight work the unload ended.
+func (s resumeSpawn) loadsSession() bool {
+	return s.SessionFrame.method == acpLoadSessionFrame.method
+}
+
 // resumeSpawnOf resolves one resume request into one spawn, given the host's
 // recorded ACP load verdict. The matrix gates the route before this runs
 // (Adapter.Resume); every refusal it can name lands here, before the node

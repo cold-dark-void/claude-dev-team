@@ -49,6 +49,11 @@ type actionsAgent struct {
 	stops []actionsStopCall
 	// errs names the run ids the verb refuses, writing nothing.
 	errs map[string]error
+	// loadFails names the run ids whose ACP session/load the host refuses: the
+	// seam mirrors the node agent's load-failure close — the named
+	// halted:handshake_failed halt whose detail names the frame, and
+	// agent.ErrHandshakeFailed (SPEC-054 AC6).
+	loadFails map[string]string
 }
 
 func (f *actionsAgent) Supervise(ctx context.Context, eng *journal.Engine,
@@ -82,6 +87,15 @@ func (f *actionsAgent) Supervise(ctx context.Context, eng *journal.Engine,
 		if err := m.Resume(ctx, takeoverOwner, token); err != nil {
 			return err
 		}
+	case journal.StatusSuspended:
+		// A parked run moves only on the operator's resume, and on the
+		// no-budget edge (SPEC-054 AC2, D6).
+		if !req.OperatorResume {
+			return fmt.Errorf("%w: %s", agent.ErrSuspendedState, st.Name())
+		}
+		if err := m.ResumeSuspended(ctx, takeoverOwner, token); err != nil {
+			return err
+		}
 	}
 
 	prior, err := countStartIntents(eng, req.RunID)
@@ -89,6 +103,16 @@ func (f *actionsAgent) Supervise(ctx context.Context, eng *journal.Engine,
 		return err
 	}
 	attempt := prior + 1
+	// The refused load closes the run the way the node agent does: the named
+	// halt from running, its detail naming the frame the host refused
+	// (SPEC-054 AC6, CDT-807's detail).
+	if detail, refused := f.loadFails[req.RunID]; refused {
+		if err := m.Halt(ctx, takeoverOwner, token, run.ReasonHandshakeFailed,
+			"the session/load frame failed: "+detail); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: %s", agent.ErrHandshakeFailed, detail)
+	}
 	seq, _, err := m.Intent(ctx, takeoverOwner, token,
 		fmt.Sprintf("agent:start:%s#%d", req.RunID, attempt), agent.EffectStart,
 		map[string]any{"command": req.Command, "args": req.Args, "attempt": attempt})
@@ -127,6 +151,17 @@ func (f *actionsAgent) Stop(ctx context.Context, eng *journal.Engine,
 		st.Halt.Reason == run.ReasonWorkflowHalt {
 		return m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
 			"stopped by the operator while the run waited on its halt card")
+	}
+	if st.IsSuspended() {
+		// SPEC-054 AC7: the park kept no runner, so the close takes the lease
+		// (a re-claim of a non-new state writes nothing) and lands the named
+		// halt alone.
+		token, err := m.Claim(ctx, st.Owner, st.Ticket, st.Workflow, st.Model)
+		if err != nil {
+			return err
+		}
+		return m.Halt(ctx, st.Owner, token, run.ReasonOperatorHalt,
+			"stopped by the operator while suspended")
 	}
 	seq, _, err := m.Intent(ctx, st.Owner, st.Token, fmt.Sprintf("agent:stop:%s#1", runID),
 		agent.EffectStop, map[string]any{"grace_s": int64(grace / time.Second), "pid": 4321})
@@ -521,6 +556,45 @@ func TestResumeOperatorHaltSpendsNoBudget(t *testing.T) {
 		if cand.RunID == "CDT-840" {
 			t.Errorf("the takeover selection set carries the operator halt %s", cand.RunID)
 		}
+	}
+}
+
+// AC8 (SPEC-054): a resume off an unload carries the parent's continue prompt.
+// The halt ended the runner, so the operator resume of a halted run loads the
+// session back over the transport and owes the parent its turn: the class
+// prompt — a halt records no suspension list — rides the loaded-session route.
+// A headless argv resume replays the session inside the host CLI and carries
+// no prompt (the adapter's gate).
+func TestTheResumeOfAHaltedRunCarriesTheContinuePrompt(t *testing.T) {
+	eng := newEngine(t)
+	ag := &actionsAgent{}
+	c := newActionsChief(t, eng, ag)
+	seedResumableStall(t, eng, "CDT-834-G", "grok", "sess-9")
+	seedResumableStall(t, eng, "CDT-834-C", "claude", "sess-9")
+
+	if _, err := c.Resume(context.Background(), "CDT-834-G"); err != nil {
+		t.Fatalf("resume the grok run: %v", err)
+	}
+	if _, err := c.Resume(context.Background(), "CDT-834-C"); err != nil {
+		t.Fatalf("resume the claude run: %v", err)
+	}
+	var grokPrompt, claudePrompt string
+	for _, call := range ag.recorded() {
+		switch call.Request.Command {
+		case "grok":
+			grokPrompt = call.Request.Continue
+		case "claude":
+			claudePrompt = call.Request.Continue
+		}
+	}
+	for _, want := range []string{"Chief unloaded and restarted your runner", "session/load"} {
+		if !strings.Contains(grokPrompt, want) {
+			t.Errorf("the halted resume's prompt %q names no %q (AC8)", grokPrompt, want)
+		}
+	}
+	if claudePrompt != "" {
+		t.Errorf("the headless argv resume carried a prompt %q; the host CLI replays "+
+			"the session itself and the prompt rides the loaded-session route alone", claudePrompt)
 	}
 }
 

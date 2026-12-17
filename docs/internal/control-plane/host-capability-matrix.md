@@ -661,6 +661,35 @@ Resume mechanism — the Host adapter calls `-r, --resume=<value>` (by session-i
 
 Fallback — step re-run from the last lifecycle checkpoint (control plane Option C+ (CDT-626)). The docs name no resume mechanism: the full `mini` CLI source carries no resume/continue flag (<https://mini-swe-agent.com/latest/usage/mini/>), `DefaultAgent.run()` starts every run from an empty message list (<https://mini-swe-agent.com/latest/advanced/control_flow/>), and `mini-extra` offers only config / inspect / benchmark subcommands — no session reload (<https://mini-swe-agent.com/latest/reference/run/mini_extra/>). Date checked: 2026-11-15.
 
+### Blocker observability at the runner boundary — limitation (SPEC-054 D4, note 2026-12-15, CDT-834)
+
+Suspend asks the runner one question at the step boundary: what is the session carrying that
+`session/load` cannot restore — a subagent it started with no matching stop, and a background shell
+it spawned (SPEC-054 AC4). The seam exists and is live: the chief calls it
+(`agent.SuspendBlockers`), the runner answers over the shim (`shim.OpBlockers`), and a named blocker
+makes the park refuse, with `?force=true` recording the lost items on the `run_suspended` row.
+
+**No host row above carries a confirmed reading for that question, so the check is vacuous on every
+host today: the shim answers `observed: false` and the park proceeds.** The reader is the unwritten
+part, per host:
+
+- **Grok (ACP stdio).** The transport carries the conversation and its `session/update` frames. It
+  names no subagent ledger and no shell ledger, and `~/.grok/sessions/` stores the conversation
+  record only. A future reader parses the frames it sees on the runner's own pipe; nothing probes
+  that reading today, so this cell carries no probe id and no verdict.
+- **Claude Code (stream-json stdout).** The runner reads that stream for the session id
+  (P-CC-A). A subagent's spawn and stop are tool events inside the same stream, so a reader is
+  plausible; no probe records one.
+- **omp / mini-swe.** No session-item surface is recorded for either host.
+
+The bound of what the check can promise is the S41 evidence (driver log, 2026-12-15): a subagent
+that runs inside the host process does not survive a runner unload, and `session/load` restores the
+conversation around it, not the child. A reading the runner cannot make, the park cannot name —
+which is why SPEC-054 pairs the check with the AC8 continue prompt: after every `session/load`
+resume off an unload, chiefd sends the parent one turn that names the items the journal records as
+lost, and names both kinds when the reading is vacuous, so the loaded session starts a turn instead
+of idling (the S41 shape: a loaded parent idle for ~10 hours).
+
 ## AC-5 — Workflow-compatibility checklist
 
 Score capability (e) against this checklist. Each item gets pass/fail/partial per host per Runner type, with AC-2 evidence. Memory and Intercom are excluded from the required set.

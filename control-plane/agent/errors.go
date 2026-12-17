@@ -27,6 +27,13 @@ var (
 	// reconciler.
 	ErrHaltState = errors.New("agent: run is in a halt state the agent does not resume")
 
+	// ErrSuspendedState refuses a start of a parked run that names no operator
+	// resume (SPEC-054 D6): a suspended run moves only when an operator resumes
+	// it, so a stray start, a takeover, and a reconciler repair all leave it
+	// parked. The operator's resume carries the switch the halted resume already
+	// rides (SPEC-045 M5), and it moves the run on the no-budget edge.
+	ErrSuspendedState = errors.New("agent: run is suspended and only an operator resume moves it")
+
 	// ErrRunID refuses a run id outside the safe shape. It names a file under
 	// .claude/runs/agent/, so a path separator or a .. segment never reaches
 	// it.

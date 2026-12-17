@@ -17,7 +17,8 @@
 // The socket contract (AC7): one socket under the run store's per-run
 // directory, mode 0600 in a 0700 directory, no network listener, one pinned
 // protocol version (ProtocolVersion), and only the run's stdio stream plus the
-// stop/steer verbs. No credential crosses it — the spawn spec, which is the
-// only thing that carries the run's environment, travels on the shim's stdin
-// pipe at launch and is never written to disk.
+// stop/steer verbs and the boundary report of SPEC-054 AC4. No credential
+// crosses it — the spawn spec, which is the only thing that carries the run's
+// environment, travels on the shim's stdin pipe at launch and is never written
+// to disk.
 package shim

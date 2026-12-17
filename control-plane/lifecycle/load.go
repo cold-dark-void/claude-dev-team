@@ -257,6 +257,7 @@ func machineStates() []string {
 	set := map[string]bool{
 		string(journal.StatusClaimed):   true,
 		string(journal.StatusRunning):   true,
+		string(journal.StatusSuspended): true,
 		string(journal.StatusCompleted): true,
 		string(journal.StatusFailed):    true,
 	}

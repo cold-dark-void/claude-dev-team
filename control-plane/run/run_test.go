@@ -1423,3 +1423,177 @@ func TestCompleteStepsAsideOnAHaltInsideTheFence(t *testing.T) {
 	}
 	_ = clk
 }
+
+// suspendSlots records the slot releases the machine folds inside its own
+// transaction (SPEC-054 AC1, the CDT-838 shape).
+type suspendSlots struct {
+	causes []string
+	calls  int
+}
+
+func (s *suspendSlots) ReleaseHeld(_ context.Context, _ *journal.Tx, _, cause string) (bool, error) {
+	s.calls++
+	s.causes = append(s.causes, cause)
+	return true, nil
+}
+
+// SPEC-054 AC1/D2: the suspend fold lands the intent outcome, the
+// run_suspended row, and the slot release in one transaction, and the lease
+// goes with the runner — a parked run has no owner.
+func TestSuspendCloseFoldsTheRowTheIntentAndTheSlot(t *testing.T) {
+	m, eng, clk := newTestMachine(t, "CDT-834", "sonnet")
+	ctx := context.Background()
+	token, err := m.Claim(ctx, "runner-a", "CDT-834", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "runner-a", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	slots := &suspendSlots{}
+	m.Slots = slots
+
+	seq, _, err := m.Intent(ctx, "runner-a", token, "agent:suspend:CDT-834#1", "agent.suspend",
+		map[string]any{"force": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.advance(2 * time.Second)
+	err = m.SuspendClose(ctx, "runner-a", token, seq, "agent.suspend",
+		map[string]any{"delivered": true},
+		journal.SuspendPayload{Detail: "suspended by the operator at the step boundary"})
+	if err != nil {
+		t.Fatalf("SuspendClose: %v", err)
+	}
+
+	st, err := m.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Name() != string(journal.StatusSuspended) {
+		t.Fatalf("state after the fold = %s, want suspended", st.Name())
+	}
+	if slots.calls != 1 || slots.causes[0] != string(journal.StatusSuspended) {
+		t.Errorf("slot releases = %v, want one closed with cause %q (AC1)",
+			slots.causes, journal.StatusSuspended)
+	}
+	if pend := st.PendingEffects(); len(pend) != 0 {
+		t.Errorf("pending effects after the fold = %+v, want the pair closed", pend)
+	}
+	if st.Suspend == nil || st.Suspend.Detail == "" {
+		t.Errorf("the row's record = %+v, want the detail the caller carried", st.Suspend)
+	}
+	// The lease is gone: nothing owns a parked run, so the takeover scan and
+	// the reconciler have nothing to select (D6).
+	if _, err := m.ReadLease(ctx); !errors.Is(err, journal.ErrNoLease) {
+		t.Errorf("lease after the suspend: err = %v, want %v", err, journal.ErrNoLease)
+	}
+
+	// The fold replays from the journal alone: a restarted process picks the
+	// run up parked (AC3).
+	m2, eng2 := reopen(t, eng.Path(), "CDT-834", "sonnet")
+	st2, err := m2.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st2.Name() != string(journal.StatusSuspended) {
+		t.Errorf("state after reopen = %s, want suspended", st2.Name())
+	}
+	if n := countKind(t, eng2, "CDT-834", journal.KindRunSuspended); n != 1 {
+		t.Errorf("run_suspended rows = %d, want 1", n)
+	}
+}
+
+// The fold fences: a caller that presents a stale token writes nothing, and a
+// run that never ran has no runner to unload.
+func TestSuspendCloseRefusesOutsideTheRunningState(t *testing.T) {
+	m, _, _ := newTestMachine(t, "CDT-834", "sonnet")
+	ctx := context.Background()
+	token, err := m.Claim(ctx, "runner-a", "CDT-834", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Claimed: no runner, no slot, nothing to fold.
+	if err := m.SuspendClose(ctx, "runner-a", token, 0, "agent.suspend", nil,
+		journal.SuspendPayload{}); !errors.Is(err, journal.ErrTransition) {
+		t.Errorf("suspend from claimed: err = %v, want %v", err, journal.ErrTransition)
+	}
+	st, err := m.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Name() != "claimed" || st.EventCount != 1 {
+		t.Errorf("the refused fold wrote rows: %s with %d events", st.Name(), st.EventCount)
+	}
+
+	// A stale token writes nothing on a running run.
+	if err := m.Start(ctx, "runner-a", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SuspendClose(ctx, "runner-a", token+1, 0, "agent.suspend", nil,
+		journal.SuspendPayload{}); !errors.Is(err, journal.ErrStaleToken) {
+		t.Errorf("suspend on a stale token: err = %v, want %v", err, journal.ErrStaleToken)
+	}
+	if st, err := m.State(ctx); err != nil || st.Name() != "running" {
+		t.Errorf("state after the refused fold = %s (%v), want running", st.Name(), err)
+	}
+}
+
+// SPEC-054 AC2/D3: the resume from suspended lands the no-budget row, spends no
+// budget, and moves the attempt boundary to itself.
+func TestResumeSuspendedSpendsNoBudget(t *testing.T) {
+	m, eng, clk := newTestMachine(t, "CDT-834", "sonnet")
+	ctx := context.Background()
+	token, err := m.Claim(ctx, "runner-a", "CDT-834", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "runner-a", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	started, err := m.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.advance(90 * time.Second)
+	if err := m.SuspendClose(ctx, "runner-a", token, 0, "agent.suspend", nil,
+		journal.SuspendPayload{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The resume re-claims the lease the suspend released: the same owner, the
+	// same attempt, and no new run_claimed row.
+	tok2, err := m.Claim(ctx, "runner-a", "CDT-834", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatalf("re-claim a suspended run: %v", err)
+	}
+	clk.advance(time.Minute)
+	if err := m.ResumeSuspended(ctx, "runner-a", tok2); err != nil {
+		t.Fatalf("ResumeSuspended: %v", err)
+	}
+	st, err := m.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Name() != "running" {
+		t.Fatalf("state after the resume = %s, want running", st.Name())
+	}
+	if st.ClaimCount != 1 {
+		t.Errorf("claims = %d, want 1 (AC2)", st.ClaimCount)
+	}
+	if len(st.Halts) != 0 {
+		t.Errorf("halts = %+v, want none: suspend spends no budget (D3)", st.Halts)
+	}
+	if st.AttemptTS == "" || st.AttemptTS <= started.AttemptTS {
+		t.Errorf("attempt boundary = %q, want it moved past the start %q (D3)",
+			st.AttemptTS, started.AttemptTS)
+	}
+	if n := countKind(t, eng, "CDT-834", journal.KindRunSuspended); n != 1 {
+		t.Errorf("run_suspended rows = %d, want 1", n)
+	}
+
+	// The verb refuses every state it is not the edge of.
+	if err := m.ResumeSuspended(ctx, "runner-a", tok2); !errors.Is(err, journal.ErrTransition) {
+		t.Errorf("resume from running: err = %v, want %v", err, journal.ErrTransition)
+	}
+}

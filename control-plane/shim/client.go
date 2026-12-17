@@ -120,6 +120,15 @@ func (c *Client) Signal(sig syscall.Signal) (Reply, error) {
 	return c.call(Request{Op: OpSignal, Signal: int(sig)})
 }
 
+// Blockers is the boundary report of SPEC-054 AC4: what the runner's session
+// carries that the resume cannot restore, and whether this host exposes such a
+// reading (Reply.Observed). A shim that speaks no blockers verb — an older
+// build — answers the refusal this verb returns, and the caller takes the
+// vacuous answer: the check is skipped, never guessed.
+func (c *Client) Blockers() (Reply, error) {
+	return c.call(Request{Op: OpBlockers})
+}
+
 // Stream is one open output stream: the gap buffer, then live bytes, then EOF
 // when the runner exits and the shim drains the queue.
 type Stream struct {

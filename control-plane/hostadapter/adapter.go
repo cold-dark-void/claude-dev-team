@@ -234,6 +234,12 @@ type ResumeRequest struct {
 	// node agent (SPEC-045 M5): the supervision gate then resumes the run's
 	// current halt reason. It adds no verb, no capability, and no event kind.
 	OperatorResume bool
+	// ContinuePrompt is the continue prompt of SPEC-054 AC8: the one turn the
+	// parent gets after a resume that loaded its session back, naming every
+	// subagent and background shell the unload ended. It rides the loaded-session
+	// route alone: a headless argv resume replays the session inside the host
+	// CLI, and a route that opens a fresh session has nothing that ended.
+	ContinuePrompt string
 
 	// Credentials is C8 wiring scope (review N5): a resumed session whose
 	// host CLI reads an env-var credential needs the proven-name injection
@@ -285,7 +291,7 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 	if err != nil {
 		return nil, err
 	}
-	err = a.supervise(ctx, eng, req.RunID, req.Host, cap, agent.StartRequest{
+	start := agent.StartRequest{
 		RunID: req.RunID, Ticket: req.Ticket, Workflow: req.Workflow,
 		Model: req.Model, Command: spawn.Command, Args: spawn.Args,
 		PremiseFrame: premiseFrame, OperatorResume: req.OperatorResume,
@@ -298,7 +304,17 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 		// is one runner, and the run id is stable across the re-spawn, so
 		// the replay-grant re-derives the held slot (SPEC-044 CDT-721-C4).
 		Host: string(req.Host),
-	})
+	}
+	// The continue prompt rides the loaded-session route alone (SPEC-054 AC8):
+	// the session that comes back over session/load is the one whose subagents
+	// and background shells the unload ended. A headless argv resume replays the
+	// session inside the host CLI, and CDT-760 AC1's fallback opens a session
+	// that never had them, so neither carries a prompt.
+	if spawn.loadsSession() {
+		start.Continue = req.ContinuePrompt
+		start.ContinueFrame = premiseFrame
+	}
+	err = a.supervise(ctx, eng, req.RunID, req.Host, cap, start)
 	return cap, err
 }
 

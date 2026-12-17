@@ -6,7 +6,8 @@ import (
 )
 
 // Status is the run position that replay derives. Named states, per CDT-643
-// AC6: claimed, running, halted:<reason>, completed, failed.
+// AC6: claimed, running, halted:<reason>, completed, failed. SPEC-054 AC1 adds
+// the parked state `suspended` — a deliberate unload, never a halt (D1).
 type Status string
 
 const (
@@ -14,6 +15,7 @@ const (
 	StatusClaimed   Status = "claimed"   // an owner holds the lease
 	StatusRunning   Status = "running"   // work is in flight
 	StatusHalted    Status = "halted"    // a named halt state; see HaltReasons
+	StatusSuspended Status = "suspended" // the runner is unloaded; only a resume moves it
 	StatusCompleted Status = "completed" // terminal success
 	StatusFailed    Status = "failed"    // terminal failure
 )
@@ -73,6 +75,38 @@ type Failure struct {
 	Reason string `json:"reason"`
 	TS     string `json:"ts"`
 	Seq    int64  `json:"seq"`
+}
+
+// Blocker kinds: what the runner can observe at the step boundary and
+// `session/load` cannot restore (SPEC-054 AC4, D4). The set is closed.
+const (
+	BlockerSubagent = "subagent" // a subagent the session started, with no matching stop
+	BlockerShell    = "shell"    // a background shell the session spawned
+)
+
+// ValidBlockerKind reports whether k is one of the two kinds the boundary
+// report can name.
+func ValidBlockerKind(k string) bool {
+	return k == BlockerSubagent || k == BlockerShell
+}
+
+// Blocker is one session item the unload ends: SPEC-054 AC4 names every one of
+// them, each by its own name, in the refusal and (under force) in the
+// run_suspended row.
+type Blocker struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+// Suspension is the parked state's record: the row that put the run there,
+// whether the operator forced past a blocker refusal, and what the unload ended
+// (SPEC-054 AC4). It carries no failure and spends no budget (D1).
+type Suspension struct {
+	TS     string    `json:"ts"`
+	Seq    int64     `json:"seq"`
+	Forced bool      `json:"forced,omitempty"`
+	Detail string    `json:"detail,omitempty"`
+	Lost   []Blocker `json:"lost,omitempty"`
 }
 
 // Repair is one reconciler repair, journaled (AC5: every repair is a row).
@@ -161,6 +195,7 @@ type State struct {
 	Terminal bool            `json:"terminal"`
 	Halt     *Halt           `json:"halt,omitempty"`
 	Failure  *Failure        `json:"failure,omitempty"`
+	Suspend  *Suspension     `json:"suspension,omitempty"`
 	Result   json.RawMessage `json:"result,omitempty"`
 
 	Effects []RecordedEffect `json:"effects,omitempty"`
@@ -193,6 +228,14 @@ func (s *State) IsTerminal() bool { return s != nil && s.Terminal }
 func (s *State) IsParkedWorkflow() bool {
 	return s != nil && s.Status == StatusHalted && s.Halt != nil &&
 		s.Halt.Reason == ReasonWorkflowHalt
+}
+
+// IsSuspended reports the parked state SPEC-054 adds: the runner is unloaded,
+// the slot is released, and only an operator resume moves the run (D6). Every
+// liveness, watchdog, and takeover reading answers "nothing to read" from this
+// predicate — the state carries no live session to judge.
+func (s *State) IsSuspended() bool {
+	return s != nil && s.Status == StatusSuspended
 }
 
 // HaltPriorCount is the halt count a reason's remaining retry budget derives
@@ -349,6 +392,11 @@ func (s *State) clone() *State {
 	if s.Failure != nil {
 		f := *s.Failure
 		out.Failure = &f
+	}
+	if s.Suspend != nil {
+		su := *s.Suspend
+		su.Lost = cloneSlice(s.Suspend.Lost)
+		out.Suspend = &su
 	}
 	out.Effects = cloneSlice(s.Effects)
 	out.Repairs = cloneSlice(s.Repairs)

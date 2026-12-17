@@ -868,6 +868,12 @@ const STATE_FORMS = {
     console: "Queued", kanban: "Queued", bar: "queued", chat: "Queued" },
   waiting: { triage: "Queued", pill: "queued", header: "Queued",
     console: "Queued", kanban: "Queued", bar: "queued", chat: "Queued" },
+  // suspended is the park SPEC-054 adds: the runner is unloaded, the slot is
+  // free, and only an operator resume moves the run. It is no failure, so it
+  // wears no halt reading and no red mark.
+  suspended: { triage: "Suspended", pill: "suspended", header: "Suspended",
+    console: "Suspended", kanban: "Suspended", bar: "suspended",
+    chat: "Suspended" },
   completed: { triage: "Completed", pill: "completed", header: "Completed",
     console: "Completed", kanban: "Shipped", bar: "shipped",
     chat: "Shipped" },
@@ -934,6 +940,11 @@ const STATE_ICON = {
     '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stop)"/><path d="M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>',
   done:
     '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--done)"/><path d="M4.4 7.2l1.8 1.8 3.5-3.7" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  // The park's mark (SPEC-054 AC7): the queued language's dashed circle — the
+  // run is not running and waits to be started again — with the pause bars
+  // inside it. One state colour, like every other mark.
+  suspended:
+    '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--q)" stroke-width="1.5" stroke-dasharray="2.2 2"/><path d="M5.9 4.9v4.2M8.1 4.9v4.2" stroke="var(--q)" stroke-width="1.5" stroke-linecap="round"/></svg>',
 };
 
 // stateIconKey folds a run row onto the icon key: the run's own state key,
@@ -946,6 +957,7 @@ function stateIconKey(r) {
   const k = stateRenderKey(r);
   if (k === "completed" || k === "shipped") return "done";
   if (k === "stalled") return "stalled";
+  if (k === "suspended") return "suspended";
   if (k === "needs" || k === "halted") return "needs";
   if (k === "no_start") return "no_start";
   if (k === "stopped" || k === "failed") return "stopped";
@@ -1638,6 +1650,13 @@ const CHOICES = [
     effect: "Take over the same session and continue from its last step." },
   { verb: "retry", label: "Retry",
     effect: "Start a fresh attempt from the ticket. Uses one retry." },
+  // Suspend ranks between the constructive verbs and the destructive one
+  // (SPEC-054 AC7): Stop stays the gate's last verb on every surface
+  // (ruling L9/T13), and the park never takes a card's primary slot, so the
+  // surfaces draw Suspend bordered.
+  { verb: "suspend", label: "Suspend",
+    effect: "End the runner at its next step and free its slot. "
+      + "Resume continues the same session." },
   { verb: "stop", label: "Stop",
     effect: "Halt the run as stopped by you. Nothing is resumed later." },
 ];
@@ -2508,6 +2527,7 @@ function renderSummary(rows) {
 const STATE_WORDS = {
   running: "Running", claimed: "Claimed", new: "Queued",
   completed: "Completed", failed: "Failed", waiting: "Waiting",
+  suspended: "Suspended",
 };
 const BOARD_STATE_FALLBACK = "the journal names no state for this run";
 // The absence glyph for a host, a workflow, and a time is the em-dash — the
@@ -2541,7 +2561,8 @@ function isActiveRow(r) {
   if (r.needs_operator === true) return true;
   const key = runStateKey(r);
   return key === "running" || key === "claimed" || key === "new"
-    || key === "waiting" || key === "queued" || key === "stalled";
+    || key === "waiting" || key === "queued" || key === "stalled"
+    || key === "suspended";
 }
 
 // boardRows is the board's row set: one row per ticket (R1) in the page's one
@@ -2615,7 +2636,8 @@ const RUNS_GROUPS = [
   }],
   ["queued", "Queued", "queued", (r) => {
     const key = runStateKey(r);
-    return key === "new" || key === "waiting" || key === "queued";
+    return key === "new" || key === "waiting" || key === "queued"
+      || key === "suspended";
   }],
   ["done", "Done", "done", (r) => {
     // A halt that still pages the operator lives in "Needs you" (R5), so the
@@ -3012,7 +3034,7 @@ function hideBoardRefusal() {
 // state model (kanban.html's column order: Needs you, Running, Queued, Done).
 // It orders the columns; KANBAN_COLUMNS chooses which are open.
 const KANBAN_ORDER = ["halted", "needs", "no_start", "failed", "running",
-  "stalled", "new", "claimed", "waiting", "completed", "stopped"];
+  "stalled", "new", "claimed", "waiting", "suspended", "completed", "stopped"];
 
 // KANBAN_COLUMNS is the artboard's default board (kanban.html): the four
 // columns the R2 ruling shows every viewer, in KANBAN_ORDER's order.
@@ -3028,6 +3050,9 @@ const KANBAN_COLUMNS = ["halted", "running", "new", "completed"];
 // journal invents keeps its run on the board where the operator will see it.
 const KANBAN_FOLD = {
   new: "new", claimed: "new", waiting: "new",
+  // The parked run runs nowhere and waits to be started again, so it rides the
+  // Queued column with the runs that hold no slot (SPEC-054 AC5).
+  suspended: "new",
   running: "running", stalled: "running",
   halted: "halted", needs: "halted", no_start: "halted",
   failed: "halted",
@@ -3061,6 +3086,7 @@ const KANBAN_WORDS = {
   stalled: "Stalled", halted: "Needs you", failed: "Failed",
   stopped: "Stopped", completed: "Done",
   needs: "Needs a decision", no_start: "Could not start",
+  suspended: "Suspended",
 };
 
 // KANBAN_EMPTY words a column with no cards, so an empty column reads as a
@@ -3932,6 +3958,7 @@ const JOURNAL_EVENT_WORDS = {
   side_effect: "Side effect",
   run_halted: "Halted",
   run_resumed: "Resumed",
+  run_suspended: "Suspended",
   repair: "Repair",
   run_completed: "Completed",
   run_failed: "Failed",
@@ -3999,6 +4026,7 @@ function journalNote(ev, hb) {
   if (ev.kind === "run_completed") return "completed";
   if (ev.kind === "run_failed") return "failed";
   if (ev.kind === "run_resumed") return "resumed";
+  if (ev.kind === "run_suspended") return "suspended";
   if (ev.kind === "lease_acquired") return "lease acquired";
   if (ev.kind === "lease_expired") return "lease expired";
   if (ev.kind === "side_effect") {
@@ -5228,12 +5256,17 @@ const ACTIONS = [
   // too — the journaled stall and the checks-fold stall alike (CDT-697 AC5,
   // SPEC-045 M4, CDT-731 AC7). The run the operator stopped stays refused,
   // and the parked branch rides parkedHaltToo unchanged.
-  { id: "action-stop", verb: "stop", from: ["running", "claimed"], parkedHaltToo: true, stalledHaltToo: true, body: {} },
+  { id: "action-stop", verb: "stop", from: ["running", "claimed", "suspended"], parkedHaltToo: true, stalledHaltToo: true, body: {} },
+  // A parked run is an operator's own park, so the operator's verbs ride it:
+  // Suspend ends a live run (SPEC-054 AC1), and Resume is the park's only way
+  // out (AC2) — the same attempt, the same session, loaded back over the
+  // host's ACP session/load route, which the matrix gate keeps.
+  { id: "action-suspend", verb: "suspend", from: ["running"], body: {} },
   // Resume is not valid from the parked halt (SPEC-044 CDT-731 AC7): the
   // workflow_halt budget stays 0, so the Chief's resume gate always refuses
   // it there — the recovery path is the correction's resume (AC3), the
   // steer box beside the decision cards.
-  { id: "action-resume", verb: "resume", from: ["halted"], needsResumeRoute: true, exceptParkedHalt: true, body: {} },
+  { id: "action-resume", verb: "resume", from: ["halted", "suspended"], needsResumeRoute: true, exceptParkedHalt: true, body: {} },
   // CDT-763-F2 (driver item R4, ruling T5.6 — the wave's ONE sanctioned
   // ship-gate byte change, mutation-proven): the run the operator stopped
   // waits on them for its fresh attempt, so Retry admits the stopped state.
@@ -5400,7 +5433,9 @@ async function runAction(action) {
   }
   const done = action.verb === "stop"
     ? `Stopped ${runID}: the run is ${HALT_READINGS[res.data.halted] || HALT_FALLBACK_READING}.`
-    : `Resumed ${runID} in place.`;
+    : (action.verb === "suspend"
+      ? `Suspended ${runID}: the runner ends at its next step and its slot is free.`
+      : `Resumed ${runID} in place.`);
   say("chief", done);
   await refreshBoard();
   await refreshSelected();

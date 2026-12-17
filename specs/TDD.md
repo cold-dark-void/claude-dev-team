@@ -57,6 +57,7 @@
 | SPEC-051 | Live Container Tests — Unique Names, Guaranteed Cleanup, Concurrency-Proofed | DRAFT | `specs/core/SPEC-051-live-container-test-concurrency.md`; `control-plane/agent/container_test.go` (`liveName`, `liveRemove`); `control-plane/agent/container_state_test.go`; `control-plane/concurrency-test.sh` new (CDT-810) |
 | SPEC-052 | Chiefd Shim Sweep — Journal-Scoped Ownership | DRAFT | `specs/core/SPEC-052-chiefd-shim-journal-scoping.md`; `control-plane/chief/shim.go` (the sweep's owner gate), `control-plane/chief/takeover.go` (`shimAdoptable`), `control-plane/shim/` (`Spec.Owner`, `Reply.Owner`, the Status answer), `control-plane/agent/agent.go` (the spawn site), `control-plane/journal/engine.go` (`Path`); `docs/internal/control-plane/copied-state-chiefd.md` new (CDT-841) |
 | SPEC-053 | CI Fixtures Declare Their Branch — a defaultBranch-proof test pool | DRAFT | `specs/core/SPEC-053-ci-fixture-default-branch.md`; `skills/lib/fixture-default-branch-test.sh` new (the gate); `skills/lib/fixture-default-branch-mutation-test.sh` new (the mutation proof); `skills/council/test-deferred-claims.sh`; `skills/release/test-ship-steps.sh`; every `git init` fixture under `skills/` and `tools/`; `skills/release/resolve-event-range.sh` new, `.github/workflows/smoke.yml` (the bump-class range step) (CDT-848) |
+| SPEC-054 | Chief Run Suspend and Resume — Unload the Runner, Free the Slot, Continue the Same Session | DRAFT | `specs/core/SPEC-054-chief-run-suspend-resume.md`; `control-plane/journal/` (event.go, state.go, replay.go, schema.sql, migrate.go — `run_suspended` kind + `suspended` state); `control-plane/chief/` (suspend/resume verbs, slot release, board/detail); `control-plane/agent/agent.go` (boundary delivery, continue prompt); `control-plane/queue/` (resume slot wait); `control-plane/lifecycle/`; `control-plane/cmd/chiefd/web/`; `docs/adr/0001-journal-engine.md` amendment (CDT-834) |
 
 ## Version History
 
@@ -64,6 +65,7 @@
 |------|--------|
 | 2026-12-16 | CDT-848: SPEC-053 CI Fixtures Declare Their Branch registered — index row (Status DRAFT). |
 | 2026-12-15 | CDT-841: SPEC-052 Chiefd Shim Sweep — Journal-Scoped Ownership registered — index row (Status DRAFT). |
+| 2026-12-15 | CDT-834: SPEC-054 Chief Run Suspend and Resume registered — index row (Status DRAFT). Renumbered from SPEC-052 at the CDT-840/CDT-841 rebase: master owns SPEC-052 (Chiefd Shim Sweep). |
 | 2026-12-11 | CDT-717: SPEC-050 Chief UI Deep Links registered — index row (Status ACTIVE). |
 | 2026-12-03 | CDT-714: SPEC-048 Chief UI Conformance Checker registered — index row (Status DRAFT). |
 | 2026-12-02 | CDT-716: SPEC-047 Chief Live Streams registered — index row (Status ACTIVE). |

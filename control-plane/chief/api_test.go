@@ -118,6 +118,53 @@ func TestAPIQueueAnswersFromTheLedger(t *testing.T) {
 	}
 }
 
+// AC5 (SPEC-054): the resumed run that waits for a free slot shows in
+// /v1/queue while it waits — the waiting row rides the same status surface
+// a held slot does, so the operator sees the parked resume's wait.
+func TestAPIQueueShowsTheWaitingResume(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+
+	ctx := context.Background()
+	m := run.New(eng, "r-hold")
+	token, err := m.Claim(ctx, "node-agent-1", "T", "debug", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "node-agent-1", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	// One slot on the host: the other run holds it, so the resumed run's
+	// grant refuses into the queue's waiting row.
+	granted, err := c.Queue.Grant(ctx, "node-agent-1", token,
+		queue.Request{RunID: "r-hold", Runner: "node-agent-1", Model: "sonnet", Host: "grok"})
+	if err != nil || !granted {
+		t.Fatalf("the holder's grant: granted=%v err=%v", granted, err)
+	}
+	m2 := run.New(eng, "r-wait")
+	token2, err := m2.Claim(ctx, "node-agent-1", "T", "debug", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Start(ctx, "node-agent-1", token2, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	granted, err = c.Queue.Grant(ctx, "node-agent-1", token2,
+		queue.Request{RunID: "r-wait", Runner: "node-agent-1", Model: "sonnet", Host: "grok"})
+	if err != nil || granted {
+		t.Fatalf("the waiting run's grant: granted=%v err=%v, want refused into the wait", granted, err)
+	}
+	if got := get(t, srv, "/v1/queue"); !strings.Contains(string(got),
+		`"state":"waiting"`) {
+		t.Errorf("queue = %s, want the waiting resume (AC5)", got)
+	}
+	if got := get(t, srv, "/v1/queue"); !strings.Contains(string(got), `"r-wait"`) {
+		t.Errorf("queue = %s, want the waiting run by id (AC5)", got)
+	}
+}
+
 // AC1 (SPEC-043 CDT-678): GET /v1/version names the build that is serving.
 // The values are the binary's own — WithVersion carries what the build stamped
 // in — and a chief built with no stamp answers DefaultVersion with no commit,

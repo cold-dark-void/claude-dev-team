@@ -316,7 +316,7 @@ func TestMigrateStampsAStoreThatAlreadyAdmitsTheKind(t *testing.T) {
 // and an unreadable stamp refuses too. Nothing degrades silently, and the store
 // is left exactly as it was.
 func TestMigrateRefusesANewerStore(t *testing.T) {
-	for _, stamp := range []string{"3", "2027.1", ""} {
+	for _, stamp := range []string{"4", "2027.1", ""} {
 		t.Run("stamp "+stamp, func(t *testing.T) {
 			path, seeded := buildLegacyStore(t)
 			ctx := context.Background()

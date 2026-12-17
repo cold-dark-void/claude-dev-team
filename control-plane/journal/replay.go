@@ -77,6 +77,21 @@ type HaltPayload struct {
 // ResumePayload is run_resumed: leaving a named halt state spends one retry.
 type ResumePayload struct {
 	Reason string `json:"reason"`
+	// NoBudget is SPEC-054 D3's marker: the resume leaves `suspended`, a state
+	// with no halt and no budget, so it spends no retry budget. It is required
+	// from `suspended` and refused from a named halt — the marker cannot ride a
+	// resume that does spend, and a spent-budget resume cannot claim it.
+	NoBudget bool `json:"no_budget,omitempty"`
+}
+
+// SuspendPayload is run_suspended: the operator parked the run and its runner
+// unloaded (SPEC-054 AC1). It names no failure and no budget (D1). Lost is
+// AC4's record: every subagent and background shell the unload ended, each by
+// its own name, journaled when the operator forced past the blocker refusal.
+type SuspendPayload struct {
+	Forced bool      `json:"forced,omitempty"`
+	Detail string    `json:"detail,omitempty"`
+	Lost   []Blocker `json:"lost,omitempty"`
 }
 
 // RepairPayload is repair: one reconciler repair, journaled (AC5).
@@ -159,6 +174,8 @@ func (s *State) apply(ev Event) error {
 		return s.applyHalted(ev)
 	case KindRunResumed:
 		return s.applyResumed(ev)
+	case KindRunSuspended:
+		return s.applySuspended(ev)
 	case KindRepair:
 		return s.applyRepair(ev)
 	case KindRunCompleted:
@@ -445,15 +462,14 @@ func (s *State) applyHalted(ev Event) error {
 	if !ValidHaltReason(p.Reason) {
 		return fmt.Errorf("%w: halt reason %q is not in the closed set", ErrReplayInconsistent, p.Reason)
 	}
-	if s.Status != StatusClaimed && s.Status != StatusRunning {
-		// The operator's close rides on the parked halt (SPEC-044 CDT-731
-		// AC7): a stop of a run parked on its halt card lands
-		// halted:operator_halt on the parked state. It is the fold's only
-		// halt-to-halt edge; every other run_halted from a halt state keeps
-		// today's refusal.
-		if !s.IsParkedWorkflow() || p.Reason != ReasonOperatorHalt {
-			return fmt.Errorf("%w: run_halted from %s", ErrTransition, s.Name())
-		}
+	// The fold's halt edges, stated once: from claimed and running (AC6), from
+	// the parked workflow halt (SPEC-044 CDT-731 AC7), and from the suspended
+	// run (SPEC-054 D5). The two parked edges take the operator's close alone —
+	// the halt-to-halt edge and the abandoned park.
+	closable := s.IsParkedWorkflow() || s.IsSuspended()
+	if s.Status != StatusClaimed && s.Status != StatusRunning &&
+		!(closable && p.Reason == ReasonOperatorHalt) {
+		return fmt.Errorf("%w: run_halted from %s", ErrTransition, s.Name())
 	}
 	if p.RetryBudget < 0 {
 		return fmt.Errorf("%w: retry_budget %d", ErrReplayInconsistent, p.RetryBudget)
@@ -485,8 +501,34 @@ func (s *State) applyResumed(ev Event) error {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return fmt.Errorf("%w: run_resumed: %v", ErrReplayInconsistent, err)
 	}
+	// The suspended edge (SPEC-054 AC2, D3): the same attempt continues, so the
+	// row carries the no-budget marker, spends nothing, and moves the attempt
+	// boundary to itself — suspended time never counts against a cap. The
+	// marker is required: a resume that leaves `suspended` names no halt reason
+	// and spends no budget, and a writer that forgets the marker is a caller
+	// defect the replay refuses rather than a silent edge.
+	if s.IsSuspended() {
+		if !p.NoBudget {
+			return fmt.Errorf("%w: run_resumed from suspended needs the no_budget marker",
+				ErrReplayInconsistent)
+		}
+		if p.Reason != "" {
+			return fmt.Errorf("%w: run_resumed from suspended names halt reason %q",
+				ErrReplayInconsistent, p.Reason)
+		}
+		s.Status = StatusRunning
+		s.Suspend = nil
+		s.HeartbeatTS = ev.TS
+		s.AttemptTS = ev.TS
+		s.touch(ev)
+		return nil
+	}
 	if s.Status != StatusHalted || s.Halt == nil {
 		return fmt.Errorf("%w: run_resumed from %s", ErrTransition, s.Name())
+	}
+	if p.NoBudget {
+		return fmt.Errorf("%w: run_resumed from %s carries the no_budget marker; "+
+			"it belongs to the suspended edge alone", ErrReplayInconsistent, s.Name())
 	}
 	if p.Reason != s.Halt.Reason {
 		return fmt.Errorf("%w: resume %q, halted %q", ErrReplayInconsistent, p.Reason, s.Halt.Reason)
@@ -515,6 +557,43 @@ func (s *State) applyResumed(ev Event) error {
 	// card the earlier stint wrote cannot halt the continuation
 	// (SPEC-044 CDT-719 AC1).
 	s.AttemptTS = ev.TS
+	s.touch(ev)
+	return nil
+}
+
+// applySuspended folds one run_suspended row in (SPEC-054 AC1): the runner
+// ended at its step boundary, its slot closed, and the run parks in
+// `suspended`. The edge is running-only — a claimed run has no runner to
+// unload, a halt state is a failure reading this deliberate park is not (D1),
+// and the other states refuse by name at the verb. The `paused` source state
+// SPEC-054 pre-authorizes for CDT-833 does not exist in this build, so a
+// paused run refuses with the same named reason until it lands.
+func (s *State) applySuspended(ev Event) error {
+	var p SuspendPayload
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return fmt.Errorf("%w: run_suspended: %v", ErrReplayInconsistent, err)
+	}
+	for _, b := range p.Lost {
+		if !ValidBlockerKind(b.Kind) {
+			return fmt.Errorf("%w: run_suspended names blocker kind %q, want %q or %q",
+				ErrReplayInconsistent, b.Kind, BlockerSubagent, BlockerShell)
+		}
+		if b.Name == "" {
+			return fmt.Errorf("%w: run_suspended names a %s blocker with no name",
+				ErrReplayInconsistent, b.Kind)
+		}
+	}
+	if s.Status != StatusRunning {
+		return fmt.Errorf("%w: run_suspended from %s", ErrTransition, s.Name())
+	}
+	s.Status = StatusSuspended
+	s.Suspend = &Suspension{
+		TS:     ev.TS,
+		Seq:    ev.Seq,
+		Forced: p.Forced,
+		Detail: p.Detail,
+		Lost:   cloneSlice(p.Lost),
+	}
 	s.touch(ev)
 	return nil
 }

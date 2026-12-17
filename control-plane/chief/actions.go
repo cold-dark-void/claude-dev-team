@@ -44,10 +44,12 @@ type RetryRequest struct {
 // Stop halts a run to halted:operator_halt (SPEC-045 M4). It is valid from
 // running — the node agent's signal path: intent row, stop, outcome row, named
 // halt — from claimed, where the run holds no recorded runner and the agent's
-// stop verb journals the named halt alone, and from the parked halt
+// stop verb journals the named halt alone, from the parked halt
 // halted:workflow_halt (SPEC-044 CDT-731 AC7), where the close stops the live
 // session the park kept, releases the slot the card-halt leg held, and lands
-// the operator halt on the parked state. Every other state refuses with
+// the operator halt on the parked state, and from `suspended` (SPEC-054 AC7),
+// where the runner is already gone and the agent's close is the named halt
+// alone: no signal, no slot row, no session. Every other state refuses with
 // ErrNotStoppable.
 func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
 	st, err := c.actionState(ctx, runID)
@@ -55,9 +57,11 @@ func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
 		return StopResult{}, err
 	}
 	parked := st.IsParkedWorkflow()
-	if st.Status != journal.StatusRunning && st.Status != journal.StatusClaimed && !parked {
+	if st.Status != journal.StatusRunning && st.Status != journal.StatusClaimed &&
+		!parked && !st.IsSuspended() {
 		return StopResult{}, fmt.Errorf(
-			"%w: run %s is %s; stop is valid from running, claimed, and the parked halt",
+			"%w: run %s is %s; stop is valid from running, claimed, the parked halt, "+
+				"and a suspended run",
 			ErrNotStoppable, runID, st.Name())
 	}
 	if err := c.Adapter.Stop(ctx, c.eng, runID, agent.DefaultGrace); err != nil {
@@ -66,15 +70,20 @@ func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
 	return StopResult{RunID: runID, Halted: run.ReasonOperatorHalt}, nil
 }
 
-// Resume continues a halted run in place (SPEC-045 M5) through the chief's one
-// resume seam — startSupervisedResume over Adapter.Resume, the takeover's own
+// Resume continues a run in place (SPEC-045 M5, SPEC-054 AC2) through the chief's
+// one resume seam — startSupervisedResume over Adapter.Resume, the takeover's own
 // path. The Chief is the resume owner and derives both inputs from the journal:
 // the host from the run's recorded start argv and the session id from its
 // agent.session rows, never from the in-memory capture a restart loses.
 //
-// The refusals, in the order the checks fall: ErrNotResumable when the run is
-// not in a named halt state, when its start record names no host the adapter
-// can launch, and when the matrix denies that host's resume cell;
+// From a parked run (SPEC-054 AC2) it is the same attempt: the verb spends no
+// retry budget (the machine's no-budget edge, D3), writes no claim row, and sends
+// the AC8 continue prompt that names what the unload ended. From a named halt it
+// keeps SPEC-045 M5's semantics unchanged, budget included.
+//
+// The refusals, in the order the checks fall: ErrNotResumable when the run is in
+// neither a named halt nor the parked state, when its start record names no host
+// the adapter can launch, and when the matrix denies that host's resume cell;
 // ErrResumeSpent (the replay's journal.ErrBudgetExhausted) when the reason's
 // budget is spent — halted:operator_halt is exempt, its budget is 0 by design
 // and this verb is the reason's recovery path (SPEC-044 CDT-840 AC5); and
@@ -83,6 +92,9 @@ func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) 
 	st, err := c.actionState(ctx, runID)
 	if err != nil {
 		return ResumeResult{}, err
+	}
+	if st.IsSuspended() {
+		return c.resumeSuspended(ctx, st)
 	}
 	if st.Status != journal.StatusHalted || st.Halt == nil {
 		return ResumeResult{}, fmt.Errorf(
@@ -98,39 +110,132 @@ func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) 
 			"%w: run %s is halted:%s with budget %d spent; retry it",
 			ErrResumeSpent, runID, st.Halt.Reason, st.Halt.Budget)
 	}
-	host, _, err := c.resumeWork(ctx, runID)
+	host, sessionID, err := c.resumeRoute(ctx, runID, haltedResumeWording)
 	if err != nil {
 		return ResumeResult{}, err
+	}
+	return c.spawnResume(ctx, st, host, sessionID)
+}
+
+// resumeWording names the three refusals the resume preamble answers, in the
+// words of the route that answers them: a halted run continues its host session,
+// a parked run loads its session back.
+type resumeWording struct {
+	noHost  string // one %s: the run id
+	noRoute string // one %s: the host
+	noSess  string // one %s: the run id
+}
+
+var (
+	haltedResumeWording = resumeWording{
+		noHost: "run %s names no host the adapter can launch in its start record",
+		noRoute: "%s has no resume route in the capability matrix, so the host session " +
+			"cannot be continued; retry it",
+		noSess: "%s journals no agent.session row, so the host session to continue is unknown",
+	}
+	parkedResumeWording = resumeWording{
+		noHost: "run %s is suspended and names no host the adapter can launch in its start " +
+			"record; retry it",
+		noRoute: "%s has no resume route in the capability matrix, so the suspended session " +
+			"cannot be loaded back; retry it",
+		noSess: "%s journals no agent.session row, so the suspended session to load is unknown",
+	}
+)
+
+// resumeRoute resolves the two inputs one resume spawn needs, both read from
+// the journal and never from the in-memory capture a restart loses: the host the
+// run's start record names (resumeWork) and the session id its agent.session
+// rows name (takeoverSessionID). Every refusal is w's own, wrapped in the
+// sentinel the surface answers with.
+func (c *Chief) resumeRoute(ctx context.Context, runID string, w resumeWording) (
+	host hostadapter.Host, sessionID string, err error) {
+	host, _, err = c.resumeWork(ctx, runID)
+	if err != nil {
+		return "", "", err
 	}
 	if host == "" {
-		return ResumeResult{}, fmt.Errorf(
-			"%w: run %s names no host the adapter can launch in its start record",
-			ErrNotResumable, runID)
+		return "", "", fmt.Errorf("%w: %s", ErrNotResumable, fmt.Sprintf(w.noHost, runID))
 	}
 	if !hostadapter.ResumeRoute(host) {
-		return ResumeResult{}, fmt.Errorf(
-			"%w: %s has no resume route in the capability matrix, so the host session "+
-				"cannot be continued; retry it", ErrNotResumable, host)
+		return "", "", fmt.Errorf("%w: %s", ErrNotResumable, fmt.Sprintf(w.noRoute, host))
 	}
-	sessionID, err := c.takeoverSessionID(ctx, runID)
+	sessionID, err = c.takeoverSessionID(ctx, runID)
 	if err != nil {
-		return ResumeResult{}, err
+		return "", "", err
 	}
 	if sessionID == "" {
-		return ResumeResult{}, fmt.Errorf(
-			"%w: %s journals no agent.session row, so the host session to continue is unknown",
-			ErrNoJournaledSession, runID)
+		return "", "", fmt.Errorf("%w: %s", ErrNoJournaledSession, fmt.Sprintf(w.noSess, runID))
 	}
+	return host, sessionID, nil
+}
 
+// spawnResume is the resume's one spawn leg: the CDT-760 seam under
+// startSupervisedResume, the AC8 continue prompt, and the watch that proves the
+// spawn's road. The halted run's resume and the parked run's load share it
+// (SPEC-045 M5, SPEC-054 AC2), prompt included: the runner ended on both routes,
+// so the loaded session is owed the turn that names what the unload ended. A
+// park that recorded its blockers names every item; a halt records none, so the
+// prompt names the class, and the adapter gates the prompt on the
+// loaded-session route alone.
+func (c *Chief) spawnResume(ctx context.Context, st *journal.State,
+	host hostadapter.Host, sessionID string) (ResumeResult, error) {
+	runID := st.RunID
 	since := st.LastSeq
 	errc := c.startSupervisedResume(runID, hostadapter.ResumeRequest{
 		RunID: runID, Ticket: st.Ticket, Workflow: st.Workflow, Model: st.Model,
 		Host: host, SessionID: sessionID, OperatorResume: true,
+		ContinuePrompt: continuePrompt(st),
 	})
 	if err := c.resumeWatch(ctx, runID, since, errc); err != nil {
 		return ResumeResult{}, err
 	}
 	return ResumeResult{RunID: runID, Resumed: true}, nil
+}
+
+// resumeSuspended is the parked run's resume (SPEC-054 AC2): the same run, the
+// same attempt, and the same host session, re-spawned through the one CDT-760
+// seam with the ACP `session/load` route the matrix names for the host.
+//
+// It spends nothing: no retry budget (the machine's no-budget edge), no claim
+// row (the run is not new), and no new session. The parked run holds no slot, so
+// this spawn is a run at the admission gate again — it asks for a slot and waits
+// in the open, with the queue's slot.wait row on the board, and it starts when a
+// slot frees (AC5).
+//
+// A load the host refuses is the run's own failure: the supervision lands it in
+// halted:handshake_failed with the detail that names `session/load` (CDT-679,
+// CDT-807), and this verb never opens a fresh session to cover for it (AC6). The
+// ways forward after that halt are the resume of the same session and a retry.
+func (c *Chief) resumeSuspended(ctx context.Context, st *journal.State) (ResumeResult, error) {
+	runID := st.RunID
+	host, sessionID, err := c.resumeRoute(ctx, runID, parkedResumeWording)
+	if err != nil {
+		return ResumeResult{}, err
+	}
+	return c.spawnResume(ctx, st, host, sessionID)
+}
+
+// continuePrompt words the one prompt a loaded session is owed (SPEC-054 AC8):
+// the parent must learn that its runner was unloaded, because a session that
+// comes back with no turn is the S41 idle shape — a run that reported progress
+// for hours with nothing running behind it.
+//
+// A park that recorded what its unload ended names every item by its own name
+// (AC4's list). A park that recorded none, a resume whose record names none (the
+// takeover's re-spawn, the upgrade fallback), and a nil state all name the class:
+// `session/load` restores neither a subagent nor a background shell, so the
+// parent checks what was in flight either way.
+func continuePrompt(st *journal.State) string {
+	const frame = "Chief unloaded and restarted your runner, then loaded this session " +
+		"back with session/load. "
+	const tail = "Nothing of them is still running. Report what was in flight, restart " +
+		"what the work still needs, and continue the ticket now — your turn starts here."
+	if st != nil && st.Suspend != nil && len(st.Suspend.Lost) > 0 {
+		return frame + "The unload ended these session items, which session/load cannot " +
+			"restore: " + blockerList(st.Suspend.Lost) + ". " + tail
+	}
+	return frame + "Any subagent and any background shell the session was running ended " +
+		"with it, and session/load restores neither kind. " + tail
 }
 
 // Retry starts a NEW run for a finished ticket (SPEC-045 M6): the next attempt
@@ -263,11 +368,39 @@ func (c *Chief) resumeWatch(ctx context.Context, runID string, since int64,
 }
 
 // resumeConfirmed reports the journal's proof of a resume: a row past the
-// snapshot on a run the machine moved back to running.
+// snapshot that only the resumed spawn writes — its spawn intent, its session
+// record, its stint, or a fresh start. The resume's own state rows are no proof:
+// run_resumed, run_claimed, and lease_acquired land from this verb, so a proof
+// that reads them reports the verb's own act while the spawn is still loading
+// the session (SPEC-044 CDT-840 AC1's shape, read on the resume seam: a failed
+// `session/load` lands its named halt and the supervision answers its error, and
+// the verb must answer that, not the resume row it wrote itself).
 func (c *Chief) resumeConfirmed(ctx context.Context, runID string, since int64) (bool, error) {
-	st, err := c.eng.RunState(ctx, runID)
+	events, err := c.eng.Events(ctx, runID)
 	if err != nil {
 		return false, err
 	}
-	return st.LastSeq > since && st.Name() == string(journal.StatusRunning), nil
+	return resumeRoadRow(events, since), nil
+}
+
+// resumeRoadRow reports whether a run's rows past seq since name the road a
+// resumed spawn took. It is chief.takeoverRoadRow's set minus run_resumed, which
+// is the resume verb's own write on this seam.
+func resumeRoadRow(events []journal.Event, since int64) bool {
+	for _, ev := range events {
+		if ev.Seq <= since {
+			continue
+		}
+		switch ev.Kind {
+		case journal.KindStintStarted, journal.KindRunStarted:
+			return true
+		case journal.KindSideEffect:
+			var ef journal.Effect
+			if err := jsonUnmarshal(ev.Payload, &ef); err == nil &&
+				(ef.Effect == agent.EffectStart || ef.Effect == agent.EffectSession) {
+				return true
+			}
+		}
+	}
+	return false
 }

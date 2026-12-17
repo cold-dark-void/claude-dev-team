@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 )
 
 // shimBinPath is the chief-shim binary, built once per suite run: the launcher
@@ -94,27 +96,7 @@ func startShim(t *testing.T, spec Spec) string {
 // the shim says about a drop reads it here.
 func startShimLogged(t *testing.T, spec Spec, logf func(string, ...any)) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "shim.sock")
-	ready := make(chan error, 1)
-	go func() {
-		ready <- Serve(t.Context(), Config{Spec: spec, SocketPath: path, Logf: logf})
-	}()
-	t.Cleanup(func() {
-		_ = os.RemoveAll(filepath.Dir(path))
-		if err := <-ready; err != nil && !errors.Is(err, os.ErrProcessDone) {
-			t.Logf("shim serve: %v", err)
-		}
-	})
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if c, err := net.Dial("unix", path); err == nil {
-			_ = c.Close()
-			return path
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("no shim socket at %s", path)
-	return ""
+	return startShimConfig(t, Config{Spec: spec, Logf: logf})
 }
 
 func dialPath(t *testing.T, path string) *Client {
@@ -920,5 +902,86 @@ func TestDetachFoldsTheUndeliveredQueueIntoTheGap(t *testing.T) {
 					replayed, want)
 			}
 		})
+	}
+}
+
+// startShimConfig serves one shim from a full Config and answers its socket
+// path once it is bound: the verb tests that need a reader (SPEC-054 AC4's
+// boundary report) ride it.
+func startShimConfig(t *testing.T, cfg Config) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "shim.sock")
+	cfg.SocketPath = path
+	ready := make(chan error, 1)
+	go func() {
+		ready <- Serve(t.Context(), cfg)
+	}()
+	t.Cleanup(func() {
+		_ = os.RemoveAll(filepath.Dir(path))
+		if err := <-ready; err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Logf("shim serve: %v", err)
+		}
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if c, err := net.Dial("unix", path); err == nil {
+			_ = c.Close()
+			return path
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no shim socket at %s", path)
+	return ""
+}
+
+// AC4 (SPEC-054): the boundary report. Suspend asks the runner what its session
+// carries that `session/load` cannot restore, and the shim answers with every
+// item by its own name.
+func TestBlockersVerbReportsTheBoundaryItems(t *testing.T) {
+	path := startShimConfig(t, Config{Spec: Spec{
+		RunID: "CDT-834", Command: "sh", Args: []string{"-c", "sleep 30"},
+	}, Logf: func(string, ...any) {}, Blockers: func() ([]journal.Blocker, bool) {
+		return []journal.Blocker{
+			{Kind: journal.BlockerSubagent, Name: "ic5-impl"},
+			{Kind: journal.BlockerShell, Name: "npm test"},
+		}, true
+	}})
+	rep, err := dialPath(t, path).Blockers()
+	if err != nil {
+		t.Fatalf("blockers: %v", err)
+	}
+	if !rep.Observed {
+		t.Error("the report answers unobserved with a reader wired")
+	}
+	if len(rep.Blockers) != 2 {
+		t.Fatalf("the report names %d items, want 2: %+v", len(rep.Blockers), rep.Blockers)
+	}
+	want := []journal.Blocker{
+		{Kind: journal.BlockerSubagent, Name: "ic5-impl"},
+		{Kind: journal.BlockerShell, Name: "npm test"},
+	}
+	for i := range want {
+		if rep.Blockers[i] != want[i] {
+			t.Errorf("blocker %d = %+v, want %+v", i, rep.Blockers[i], want[i])
+		}
+	}
+}
+
+// AC4/D4 (SPEC-054): a host whose boundary exposes no reading gets the vacuous
+// answer — an observed report of nothing — never a refusal and never a guess.
+func TestBlockersVerbIsVacuousWithNoReader(t *testing.T) {
+	path := startShimConfig(t, Config{Spec: Spec{
+		RunID: "CDT-834", Command: "sh", Args: []string{"-c", "sleep 30"},
+	}, Logf: func(string, ...any) {}})
+	rep, err := dialPath(t, path).Blockers()
+	if err != nil {
+		t.Fatalf("blockers: %v", err)
+	}
+	if rep.Observed {
+		t.Error("a shim with no reader reports a boundary reading it cannot take (D4)")
+	}
+	if len(rep.Blockers) != 0 {
+		t.Errorf("a shim with no reader names %d items, want none: %+v",
+			len(rep.Blockers), rep.Blockers)
 	}
 }

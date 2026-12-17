@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 )
 
 // gapCap bounds the buffer of runner output the shim holds while no client is
@@ -43,6 +45,12 @@ type Config struct {
 	// detached in its own scope, so its writer is inherited from the launcher
 	// (journald for a chiefd launched under a unit).
 	Logf func(format string, args ...any)
+	// Blockers is the boundary reader SPEC-054 AC4 asks for: what the runner's
+	// session carries that a `session/load` cannot restore, and whether this
+	// host exposes such a reading at all. nil is the vacuous check (D4): the
+	// shim answers a report of nothing, so the host's limitation lands in the
+	// capability matrix instead of a probe promise.
+	Blockers func() (items []journal.Blocker, observed bool)
 }
 
 // Serve owns one runner process and serves its socket until the runner exits
@@ -383,6 +391,8 @@ func (s *server) handle(conn net.Conn) {
 		_ = writeFrame(enc, s.stop(time.Duration(req.GraceMS)*time.Millisecond))
 	case OpSignal:
 		_ = writeFrame(enc, s.signal(syscall.Signal(req.Signal)))
+	case OpBlockers:
+		_ = writeFrame(enc, s.blockers())
 	case OpStdout, OpStderr:
 		s.stream(conn, enc, req.Op)
 	case OpExit:
@@ -411,6 +421,20 @@ func (s *server) status() Reply {
 	default:
 		r.Running = true
 	}
+	return r
+}
+
+// blockers is the boundary report SPEC-054 AC4 asks for: the reader's items,
+// and the reader's own reading of whether this host exposes the boundary at
+// all. With no reader the answer is the vacuous check (D4) — an OK reply that
+// observed nothing — so the caller never mistakes a silent host for a clean one.
+func (s *server) blockers() Reply {
+	r := Reply{OK: true, Version: ProtocolVersion, RunID: s.cfg.Spec.RunID}
+	if s.cfg.Blockers == nil {
+		return r
+	}
+	items, observed := s.cfg.Blockers()
+	r.Observed, r.Blockers = observed, items
 	return r
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -154,5 +155,63 @@ func TestShimProcessDetachLeavesTheRunnerRunning(t *testing.T) {
 	p.Detach()
 	if got := atomic.LoadInt32(&fs.closes); got != 1 {
 		t.Errorf("shim closes after a second detach = %d, want 1", got)
+	}
+}
+
+// spyProcess is a Process that counts the verbs it is handed, for the release
+// legs that judge a child this agent spawned rather than adopted.
+type spyProcess struct {
+	stops   int
+	signals int
+	done    chan error
+}
+
+func (p *spyProcess) PID() int           { return 4242 }
+func (p *spyProcess) Done() <-chan error { return p.done }
+func (p *spyProcess) Steer(string) error { return nil }
+func (p *spyProcess) Signal(syscall.Signal) error {
+	p.signals++
+	return nil
+}
+func (p *spyProcess) Stop(time.Duration) error {
+	p.stops++
+	p.done <- nil
+	return nil
+}
+func (p *spyProcess) Wait() error { return <-p.done }
+
+// SPEC-044 CDT-840 AC1 read on the supervision loop's legs: a leg that cannot
+// read the journal names this agent's own reading, never the runner's, so it
+// releases an adopted runner to its shim and stops only a child it spawned. The
+// park's leg reads the state on every tick (SPEC-054 AC1), so a journal this
+// chiefd cannot answer must never end a run it only reattached.
+func TestALoopLegReleaseLeavesTheAdoptedRunnerRunning(t *testing.T) {
+	fs := newFakeShim(t, runningStatus(4242))
+	proc, err := newShimProcess(fs, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatalf("attach the shim: %v", err)
+	}
+	a := &Agent{Diagnostics: io.Discard}
+
+	a.releaseLoopLeg("CDT-840-leg", proc, true, "read the park", errors.New("journal is busy"))
+
+	if got := fs.nStops(); got != 0 {
+		t.Errorf("the loop-leg release spoke %d stop verbs to an adopted runner, want 0 "+
+			"(SPEC-044 CDT-840 AC1)", got)
+	}
+	if len(fs.signals) != 0 {
+		t.Errorf("the loop-leg release sent %v past the shim, want no signal", fs.signals)
+	}
+	if got := atomic.LoadInt32(&fs.closes); got != 1 {
+		t.Errorf("the release closed the shim connection %d times, want the detach's 1", got)
+	}
+	if rep, err := fs.Status(); err != nil || !rep.Running {
+		t.Errorf("the shim reports %+v (err %v) after the release, want a live runner", rep, err)
+	}
+
+	stopped := &spyProcess{done: make(chan error, 1)}
+	a.releaseLoopLeg("CDT-840-child", stopped, false, "read the park", errors.New("journal is busy"))
+	if stopped.stops != 1 {
+		t.Errorf("the loop-leg release stopped its own child %d times, want 1", stopped.stops)
 	}
 }

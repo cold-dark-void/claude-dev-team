@@ -421,18 +421,26 @@ func TestActionButtonsGateOnStateAndCapability(t *testing.T) {
 		`<button id="action-resume" type="button" class="b p" hidden
           data-conf="detail-resume">`,
 		`<button id="action-retry" type="button" class="b" hidden>`,
+		// SPEC-054 AC7: the park's verb mounts bordered, beside the pane's
+		// other verbs — never the fill, and never after Stop.
+		`<button id="action-suspend" type="button" class="b" hidden
+          data-conf="detail-suspend">`,
 	} {
 		if !strings.Contains(page, pattern) {
 			t.Errorf("index.html lacks the gated action button %q", pattern)
 		}
 	}
 
-	// Stop is valid from running and claimed; Resume from a named halt and
-	// only where the host has a resume route; Retry from failed and halted.
+	// Stop is valid from running, claimed, the park (SPEC-054 AC7), and the
+	// parked halt; Resume from a named halt and from the park, and only where
+	// the host has a resume route; Retry from failed and halted.
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`verb: "stop", from: \["running", "claimed"\]`))
+		regexp.MustCompile(`verb: "stop", from: \["running", "claimed", "suspended"\]`))
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`verb: "resume", from: \["halted"\], needsResumeRoute: true`))
+		regexp.MustCompile(`verb: "resume", from: \["halted", "suspended"\], needsResumeRoute: true`))
+	// SPEC-054 AC1/AC7: Suspend is the live run's verb alone.
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`verb: "suspend", from: \["running"\]`))
 	// CDT-763-F2 ruling T5.6 (driver item R4, the wave's one sanctioned
 	// ship-gate byte change): the run the operator stopped waits on them for
 	// its fresh attempt, so Retry admits the stopped state.
@@ -459,10 +467,199 @@ func TestActionButtonsGateOnStateAndCapability(t *testing.T) {
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile("postJSON\\(`/v1/runs/\\$\\{encodeURIComponent\\(runID\\)\\}/"+
 			"\\$\\{action\\.verb\\}`"))
-	for _, verb := range []string{"stop", "resume", "retry"} {
+	for _, verb := range []string{"stop", "resume", "retry", "suspend"} {
 		if !regexp.MustCompile(`verb: "` + verb + `"`).MatchString(js) {
 			t.Errorf("the action gate names no %q verb", verb)
 		}
+	}
+}
+
+// SPEC-054 CDT-834 AC7: the park rides the one gate. Suspend is the live run's
+// verb alone, Resume is the park's way out and keeps the matrix's capability
+// verdict there, Stop stays on the park, and Retry never touches it. Both verbs
+// post through the page's one action call site, so a refusal renders the API's
+// verbatim typed message (the SPEC-045 AC7 pattern).
+func TestSuspendAndResumeButtonsGateOnState(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+
+	// The mount: Suspend sits between Retry and Stop, so the header keeps the
+	// gate's order with the destructive verb last (ruling L9).
+	if !strings.Contains(page, `<button id="action-suspend" type="button" class="b" hidden`) {
+		t.Fatal("index.html mounts no Suspend action button (AC7)")
+	}
+	if at, stopAt := strings.Index(page, `id="action-suspend"`),
+		strings.Index(page, `id="action-stop"`); at > stopAt {
+		t.Error("the Suspend button sits after Stop: the gate's order puts the " +
+			"destructive verb last (AC7, L9)")
+	}
+
+	// The gate's verdict per state, read through the shipped table.
+	gate := jsGateActions(t, js)
+	verdict := func(verb, state string) bool {
+		t.Helper()
+		for _, a := range gate {
+			if a.verb == verb {
+				return containsString(a.from, state)
+			}
+		}
+		t.Fatalf("the gate names no %q verb", verb)
+		return false
+	}
+	for _, tc := range []struct {
+		verb, state string
+		want        bool
+	}{
+		{"suspend", "running", true},
+		{"suspend", "claimed", false},
+		{"suspend", "suspended", false},
+		{"suspend", "halted", false},
+		{"resume", "suspended", true},
+		{"resume", "halted", true},
+		{"resume", "running", false},
+		{"stop", "suspended", true},
+		{"retry", "suspended", false},
+	} {
+		if got := verdict(tc.verb, tc.state); got != tc.want {
+			t.Errorf("the gate's %s verdict for %s is %v, want %v (AC7)",
+				tc.verb, tc.state, got, tc.want)
+		}
+	}
+	// Resume keeps the capability gate on the park: the verb rides the matrix's
+	// CapResume cell, never a second copy in the page (SPEC-054 AC2).
+	for _, a := range gate {
+		if a.verb == "resume" && !a.needsResumeRout {
+			t.Error("the park's Resume drops the resume-route gate (AC7)")
+		}
+	}
+
+	// The served reading: a suspended run's detail header shows Resume and Stop,
+	// live, and no Suspend beside them.
+	park := chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "cdt-834-park", State: "suspended", Ticket: "CDT-834"},
+		ResumeSupported: true}
+	verbs := detailHeaderVerbs(t, js, park)
+	var shown []string
+	for _, v := range verbs {
+		if v.visible {
+			shown = append(shown, v.verb)
+		}
+		if v.visible && !v.live {
+			t.Errorf("the parked run's %s renders disabled: the park's verbs are "+
+				"live (AC7)", v.verb)
+		}
+	}
+	if strings.Join(shown, ",") != "stop,resume" {
+		t.Errorf("the suspended detail header shows %v, want Resume and Stop (AC7)", shown)
+	}
+	// A host with no resume route hides the park's Resume; Stop stays live.
+	off := detailHeaderVerbs(t, js, chief.RunDetail{RunStatus: chief.RunStatus{
+		RunID: "cdt-834-park", State: "suspended", Ticket: "CDT-834"}})
+	if r := headerVerbOf(off, "resume"); r.visible {
+		t.Errorf("the park's Resume renders %+v on a host with no resume route (AC7)", r)
+	}
+	if s := headerVerbOf(off, "stop"); !s.visible || !s.live {
+		t.Errorf("the park's Stop renders %+v on a host with no resume route: it stays "+
+			"pressable (AC7)", s)
+	}
+
+	// One call site carries both verbs, so a refusal renders the typed message.
+	if !strings.Contains(js,
+		"postJSON(`/v1/runs/${encodeURIComponent(runID)}/${action.verb}`") {
+		t.Error("app.js words the park's verbs on a second call site (AC7)")
+	}
+	for _, words := range []string{
+		"Suspended ${runID}: the runner ends at its next step and its slot is free.",
+		"Resumed ${runID} in place.",
+	} {
+		if !strings.Contains(js, words) {
+			t.Errorf("the park's success line ships no %q (AC7)", words)
+		}
+	}
+}
+
+// SPEC-054 CDT-834 AC7: the suspended state renders with its own icon and label,
+// one status colour per state (the SPEC-045 design pass). The park is no
+// failure: it wears no halt reading and no red mark, and every screen names it
+// with its own form of the one word.
+func TestTheSuspendedStateRendersWithIconAndLabel(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+
+	// The word: every screen's form of the park, from the page's one name set.
+	// The pill wears the lowercase word, like every state's pill.
+	for _, form := range []string{"triage", "header", "console", "kanban", "chat"} {
+		if got := jsFormWords(t, js, form)["suspended"]; got != "Suspended" {
+			t.Errorf("STATE_FORMS.%s names the park %q, want \"Suspended\" (AC7)", form, got)
+		}
+	}
+	for _, form := range []string{"pill", "bar"} {
+		if got := jsFormWords(t, js, form)["suspended"]; got != "suspended" {
+			t.Errorf(`STATE_FORMS.%s names the park %q, want the lowercase state word (AC7)`,
+				form, got)
+		}
+	}
+
+	// The mark: the system's 14×14 geometry, one state colour, and the queued
+	// language — the park waits to be started again and names no failure.
+	icons := regexp.MustCompile(`(?s)const STATE_ICON = \{(.*?)\n\};`).FindStringSubmatch(js)
+	if icons == nil {
+		t.Fatal("app.js ships no STATE_ICON table")
+	}
+	marks := map[string]string{}
+	for _, e := range regexp.MustCompile(`(?s)(\w+):\s*'(<svg[^']*)'`).
+		FindAllStringSubmatch(icons[1], -1) {
+		marks[e[1]] = e[2]
+	}
+	src, ok := marks["suspended"]
+	if !ok {
+		t.Fatal("STATE_ICON ships no suspended mark (AC7)")
+	}
+	if !strings.Contains(src, `width="14" height="14" viewBox="0 0 14 14"`) {
+		t.Error("the park's mark is not the system's 14×14 geometry (AC7)")
+	}
+	for _, other := range []string{"var(--run)", "var(--stall)", "var(--stop)", "var(--done)"} {
+		if strings.Contains(src, other) {
+			t.Errorf("the park's mark carries %s: one state colour per mark (AC7)", other)
+		}
+	}
+	if !strings.Contains(src, "var(--q)") {
+		t.Error("the park's mark carries no queued colour (AC7)")
+	}
+	// The row's glyph cell and every icon reader key the park to its own mark.
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`if \(k === "suspended"\) return "suspended";`))
+	// One status colour per state: the park rides its own selector, and no
+	// halt colour.
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`\[data-state="suspended"\] \{ --st: var\(--st-claimed\); \}`))
+
+	// The buckets: the Kanban column is named and the runs list gives the park
+	// one band — the queued side, since it holds no slot and asks nothing.
+	if got := jsStringArray(t, js, `const KANBAN_ORDER = \[([^\]]*)\];`); !containsString(got, "suspended") {
+		t.Errorf("KANBAN_ORDER is %v: the board ships no column for the park (AC7)", got)
+	}
+	for _, table := range []string{"KANBAN_WORDS", "STATE_WORDS"} {
+		block := regexp.MustCompile(`(?s)const ` + table + ` = \{(.*?)\n\};`).FindStringSubmatch(js)
+		if block == nil {
+			t.Fatalf("app.js ships no %s table", table)
+		}
+		if !regexp.MustCompile(`suspended: "Suspended"`).MatchString(block[1]) {
+			t.Errorf("%s ships no word for the park (AC7)", table)
+		}
+	}
+	groups := regexp.MustCompile(`(?s)const RUNS_GROUPS = \[(.*?)\n\];`).FindStringSubmatch(js)
+	if groups == nil {
+		t.Fatal("app.js ships no RUNS_GROUPS table")
+	}
+	if !strings.Contains(groups[1], `key === "suspended"`) {
+		t.Error("no runs band takes the park: the list would drop the row (AC7)")
+	}
+	// The Kanban's default columns fold the park onto the Queued column, the
+	// band's own reading (SPEC-054 AC5).
+	fold := regexp.MustCompile(`(?s)const KANBAN_FOLD = \{(.*?)\n\};`).FindStringSubmatch(js)
+	if fold == nil || !strings.Contains(fold[1], `suspended: "new"`) {
+		t.Error("KANBAN_FOLD names no column for the park: the board drops the row (AC7)")
 	}
 }
 
@@ -5391,9 +5588,11 @@ func TestTheBoardDrawerVerbsRideTheRunPageGate(t *testing.T) {
 	// re-pins the row's words to the pane's own reading: the G6 verb order
 	// (gateOrder, CDT-763-F4 ruling T13) and the pane's stop word ("Stop run").
 	want := map[string][]string{
-		"cdt-672-web-ui-v2": {"Stop run"},
-		// A parked run can be closed now (SPEC-044 CDT-731 AC7): the drawer
-		// offers Answer and Stop. Answer leads (SPEC-045 ### CDT-809 AC3): the
+		// SPEC-054 AC7: a live run carries Suspend ahead of the pane's stop
+		// word — the gate's order, destructive verb last.
+		"cdt-672-web-ui-v2": {"Suspend", "Stop run"},
+		// offers Answer and Stop (SPEC-044 CDT-731 AC7). Answer leads
+		// (SPEC-045 ### CDT-809 AC3): the
 		// gate decision is what the operator answers, and the note field is the
 		// one path the parked budget leaves open. Resume stays hidden there —
 		// the workflow_halt budget stays 0, so the Chief's resume gate always
@@ -13182,7 +13381,9 @@ func TestTheDetPaneActsRowIsTheArtboards(t *testing.T) {
 	// The served reading: the fixture's verbs, in the pane's order, wearing
 	// the pane's words.
 	want := map[string][]string{
-		"cdt-672-web-ui-v2": {"Stop run"},
+		// SPEC-054 AC7: the live run's pane carries Suspend ahead of its stop
+		// word, in the gate's order.
+		"cdt-672-web-ui-v2": {"Suspend", "Stop run"},
 		"cdt-671-progress-row": {
 			// SPEC-045 ### CDT-809 AC3: the gate halt's pane leads with Answer.
 			// SPEC-045 ### CDT-811 AC1 drops Retry: the halt's 0-of-0 budget
@@ -16268,11 +16469,16 @@ func TestARunningRunsDetailNeverOffersResume(t *testing.T) {
 		`(?s)function renderDetailResume\(detail\) \{.*`+
 			`if \(RESUME_READING_STATES\.includes\(state\) && btn\.hidden\) \{`))
 
-	// A live run's header is the gate's answer alone: Stop, visible and live,
-	// and no Resume beside it.
-	for _, state := range []string{"running", "claimed"} {
+	// A live run's header is the gate's answer alone: its verbs visible and
+	// live, and no Resume beside it. SPEC-054 AC7 adds the park to a running
+	// run's answer; a claimed run records no runner to park, so it keeps Stop
+	// alone.
+	for _, tc := range []struct{ state, want string }{
+		{"running", "stop,suspend"},
+		{"claimed", "stop"},
+	} {
 		verbs := detailHeaderVerbs(t, js, chief.RunDetail{
-			RunStatus:       chief.RunStatus{RunID: "cdt-815-live", State: state, Ticket: "CDT-815"},
+			RunStatus:       chief.RunStatus{RunID: "cdt-815-live", State: tc.state, Ticket: "CDT-815"},
 			ResumeSupported: true})
 		var shown []string
 		for _, v := range verbs {
@@ -16280,13 +16486,13 @@ func TestARunningRunsDetailNeverOffersResume(t *testing.T) {
 				shown = append(shown, v.verb)
 			}
 		}
-		if strings.Join(shown, ",") != "stop" {
-			t.Errorf("the %s detail header shows %v, want the live run's Stop alone (AC2)",
-				state, shown)
+		if strings.Join(shown, ",") != tc.want {
+			t.Errorf("the %s detail header shows %v, want the live run's %q alone (AC2)",
+				tc.state, shown, tc.want)
 		}
 		if stop := headerVerbOf(verbs, "stop"); !stop.live {
 			t.Errorf("the %s detail header's Stop is %+v: the live run's primary stays "+
-				"pressable (AC2)", state, stop)
+				"pressable (AC2)", tc.state, stop)
 		}
 	}
 
@@ -17251,7 +17457,9 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 	page := webAsset(t, "index.html")
 
 	// The header mounts the verb, leading the group in the fill, folded by
-	// default (the gate's order: answer, resume, retry, stop).
+	// default (the gate's order: answer, resume, retry, suspend, stop —
+	// SPEC-054 AC7 adds the park ahead of the destructive verb, which stays
+	// last).
 	group := regexp.MustCompile(`(?s)<div class="actions"[^>]*>(.*?)</div>`).
 		FindStringSubmatch(page)
 	if group == nil {
@@ -17261,7 +17469,7 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 	for _, m := range regexp.MustCompile(`id="(action-[a-z]+)"`).FindAllStringSubmatch(group[1], -1) {
 		order = append(order, strings.TrimPrefix(m[1], "action-"))
 	}
-	if strings.Join(order, ",") != "answer,resume,retry,stop" {
+	if strings.Join(order, ",") != "answer,resume,retry,suspend,stop" {
 		t.Errorf("the detail header's verbs are %v, want Answer to lead the gate's "+
 			"order (AC3)", order)
 	}
@@ -17325,10 +17533,14 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 	}
 
 	// A running run's header paints neither verb (the CDT-811 AC2 law, widened to
-	// Answer): Stop alone.
-	for _, state := range []string{"running", "claimed"} {
+	// Answer): its own gate answer, the park beside Stop. A claimed run records
+	// no runner to park.
+	for _, tc := range []struct{ state, want string }{
+		{"running", "stop,suspend"},
+		{"claimed", "stop"},
+	} {
 		live := detailHeaderVerbs(t, js, chief.RunDetail{RunStatus: chief.RunStatus{
-			RunID: "cdt-813-live", State: state, Ticket: "CDT-813"},
+			RunID: "cdt-813-live", State: tc.state, Ticket: "CDT-813"},
 			ResumeSupported: true})
 		var shown []string
 		for _, v := range live {
@@ -17336,9 +17548,9 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 				shown = append(shown, v.verb)
 			}
 		}
-		if strings.Join(shown, ",") != "stop" {
-			t.Errorf("the %s detail header shows %v, want the live run's Stop alone (AC3)",
-				state, shown)
+		if strings.Join(shown, ",") != tc.want {
+			t.Errorf("the %s detail header shows %v, want the live run's %q (AC3)",
+				tc.state, shown, tc.want)
 		}
 	}
 

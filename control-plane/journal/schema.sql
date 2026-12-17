@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS events (
                     'side_effect',
                     'run_halted',
                     'run_resumed',
+                    'run_suspended',
                     'repair',
                     'run_completed',
                     'run_failed'
@@ -130,8 +131,12 @@ CREATE TABLE IF NOT EXISTS journal_meta (
 -- kind. A store created before CDT-671 carries the version-1 CHECK without it,
 -- and CREATE TABLE IF NOT EXISTS never reaches it — journal/migrate.go rebuilds
 -- it at open and restamps this row.
+-- schema_version 3 (CDT-834, SPEC-054): the events CHECK carries the SPEC-054
+-- run_suspended kind, the one amendment ADR 0001's closed set records for the
+-- suspend verb. A store stamped 2 carries the version-2 CHECK without it, so
+-- journal/migrate.go rebuilds it at open and restamps this row.
 INSERT OR IGNORE INTO journal_meta(key, value) VALUES
-  ('schema_version', '2'),
+  ('schema_version', '3'),
   ('engine', 'sqlite-behind-narrow-interface'),
   ('adr', 'docs/adr/0001-journal-engine.md'),
   ('owner', 'control-plane-only');

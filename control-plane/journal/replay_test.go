@@ -1252,3 +1252,203 @@ func TestReplayResumesTheSpentParkedHalt(t *testing.T) {
 			err, ErrBudgetExhausted)
 	}
 }
+
+// SPEC-054 AC1: the suspend edge. run_suspended folds running -> suspended and
+// records what the unload ended; every other source state refuses the row, so
+// the verb's named refusals have a fold to stand on.
+func TestReplayFoldsTheSuspendedRun(t *testing.T) {
+	claim := mustSeq(t, mustEvent(t, "A", KindRunClaimed,
+		ClaimPayload{Owner: "w", Token: 1, Ticket: "A", Workflow: "orchestrate"}), 1)
+	start := mustSeq(t, mustEvent(t, "A", KindRunStarted, StartPayload{StallLimitS: 60}), 2)
+	suspend := mustSeq(t, mustEvent(t, "A", KindRunSuspended, SuspendPayload{
+		Forced: true,
+		Detail: "suspended by the operator with force",
+		Lost:   []Blocker{{Kind: BlockerSubagent, Name: "ic4-impl"}, {Kind: BlockerShell, Name: "go test"}},
+	}), 3)
+
+	st, err := Replay([]Event{claim, start, suspend})
+	if err != nil {
+		t.Fatalf("suspend a running run: %v", err)
+	}
+	if st.Name() != string(StatusSuspended) {
+		t.Fatalf("state after the suspend = %s, want suspended", st.Name())
+	}
+	if st.IsTerminal() {
+		t.Error("a suspended run is not terminal: it is the operator's park")
+	}
+	if st.Suspend == nil {
+		t.Fatal("the suspended state carries no suspension record")
+	}
+	if !st.Suspend.Forced || st.Suspend.Seq != suspend.Seq || st.Suspend.TS != suspend.TS {
+		t.Errorf("the suspension record = %+v, want forced on the row's own seq/ts", st.Suspend)
+	}
+	want := []Blocker{{Kind: BlockerSubagent, Name: "ic4-impl"}, {Kind: BlockerShell, Name: "go test"}}
+	if !reflect.DeepEqual(st.Suspend.Lost, want) {
+		t.Errorf("the record's lost items = %+v, want %+v (AC4)", st.Suspend.Lost, want)
+	}
+
+	// The fold is stable: a mid-replay snapshot yields the same state, which is
+	// what makes the parked state survive a chiefd restart (AC3).
+	base, err := Replay([]Event{claim, start})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := ReplayFrom(base, []Event{suspend})
+	if err != nil {
+		t.Fatalf("replay from the snapshot: %v", err)
+	}
+	if !reflect.DeepEqual(again, st) {
+		t.Errorf("mid-replay snapshot = %+v, want %+v", again, st)
+	}
+	// The snapshot's record is a copy: ReplayFrom never mutates the caller's
+	// state, so the lost items a surface holds cannot change under it.
+	snapshot, err := ReplayFrom(st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Suspend.Lost[0].Name = "mutated"
+	if st.Suspend.Lost[0].Name != "ic4-impl" {
+		t.Error("the snapshot shares the caller's lost-item slice")
+	}
+
+	// Every other source state refuses the row.
+	claimed := mustSeq(t, mustEvent(t, "B", KindRunSuspended, SuspendPayload{}), 2)
+	if _, err := Replay([]Event{
+		mustSeq(t, mustEvent(t, "B", KindRunClaimed, ClaimPayload{Owner: "w", Token: 1}), 1),
+		claimed,
+	}); !errors.Is(err, ErrTransition) {
+		t.Errorf("suspend from claimed: err = %v, want %v", err, ErrTransition)
+	}
+	halted := mustSeq(t, mustEvent(t, "A", KindRunSuspended, SuspendPayload{}), 4)
+	park := mustSeq(t, mustEvent(t, "A", KindRunHalted,
+		HaltPayload{Reason: ReasonOperatorHalt, RetryBudget: 0, RetryRemaining: 0}), 3)
+	if _, err := Replay([]Event{claim, start, park, halted}); !errors.Is(err, ErrTransition) {
+		t.Errorf("suspend from a halt: err = %v, want %v", err, ErrTransition)
+	}
+	twice := mustSeq(t, mustEvent(t, "A", KindRunSuspended, SuspendPayload{}), 4)
+	if _, err := Replay([]Event{claim, start, suspend, twice}); !errors.Is(err, ErrTransition) {
+		t.Errorf("suspend an already-suspended run: err = %v, want %v", err, ErrTransition)
+	}
+	done := mustSeq(t, mustEvent(t, "A", KindRunCompleted, CompletePayload{}), 4)
+	after := mustSeq(t, mustEvent(t, "A", KindRunSuspended, SuspendPayload{}), 5)
+	if _, err := Replay([]Event{claim, start, done, after}); !errors.Is(err, ErrTerminalState) {
+		t.Errorf("suspend after the close: err = %v, want %v", err, ErrTerminalState)
+	}
+
+	// A blocker row with no name cannot land: AC4 names every item of the loss.
+	nameless := mustSeq(t, mustEvent(t, "A", KindRunSuspended,
+		SuspendPayload{Forced: true, Lost: []Blocker{{Kind: BlockerSubagent}}}), 4)
+	if _, err := Replay([]Event{claim, start, suspend, nameless}); !errors.Is(err, ErrReplayInconsistent) {
+		t.Errorf("a lost item with no name: err = %v, want %v", err, ErrReplayInconsistent)
+	}
+	unknownKind := mustSeq(t, mustEvent(t, "A", KindRunSuspended,
+		SuspendPayload{Lost: []Blocker{{Kind: "cron", Name: "nightly"}}}), 4)
+	if _, err := Replay([]Event{claim, start, suspend, unknownKind}); !errors.Is(err, ErrReplayInconsistent) {
+		t.Errorf("a lost item of an unknown kind: err = %v, want %v", err, ErrReplayInconsistent)
+	}
+}
+
+// SPEC-054 AC2 and D3: the resume from suspended continues the same attempt. It
+// carries the no-budget marker, spends nothing, writes no claim, and moves the
+// attempt boundary so the parked time never counts against a cap.
+func TestReplayResumeFromSuspendedSpendsNoBudget(t *testing.T) {
+	claim := mustSeq(t, mustEvent(t, "A", KindRunClaimed,
+		ClaimPayload{Owner: "w", Token: 1, Ticket: "A", Workflow: "orchestrate"}), 1)
+	start := mustSeq(t, mustEvent(t, "A", KindRunStarted, StartPayload{StallLimitS: 60}), 2)
+	suspend := mustSeq(t, mustEvent(t, "A", KindRunSuspended,
+		SuspendPayload{Lost: []Blocker{{Kind: BlockerSubagent, Name: "ic4"}}}), 3)
+	resume := mustSeq(t, mustEvent(t, "A", KindRunResumed, ResumePayload{NoBudget: true}), 4)
+
+	st, err := Replay([]Event{claim, start, suspend, resume})
+	if err != nil {
+		t.Fatalf("resume from suspended: %v", err)
+	}
+	if st.Name() != "running" {
+		t.Fatalf("state after the resume = %s, want running", st.Name())
+	}
+	if st.Suspend != nil {
+		t.Errorf("the resume left the suspension record: %+v", st.Suspend)
+	}
+	if st.AttemptTS != resume.TS {
+		t.Errorf("attempt boundary = %q, want the resume row's stamp %q (D3)", st.AttemptTS, resume.TS)
+	}
+	if st.ClaimCount != 1 {
+		t.Errorf("claims = %d, want 1: the resume is the same attempt (AC2)", st.ClaimCount)
+	}
+	if len(st.Halts) != 0 {
+		t.Errorf("the resume wrote halts: %+v, want none (D1)", st.Halts)
+	}
+
+	// The marker is required, and a halt reason cannot ride it.
+	bare := mustSeq(t, mustEvent(t, "A", KindRunResumed, ResumePayload{}), 4)
+	if _, err := Replay([]Event{claim, start, suspend, bare}); !errors.Is(err, ErrReplayInconsistent) {
+		t.Errorf("resume from suspended with no marker: err = %v, want %v", err, ErrReplayInconsistent)
+	}
+	reasoned := mustSeq(t, mustEvent(t, "A", KindRunResumed,
+		ResumePayload{Reason: "stalled", NoBudget: true}), 4)
+	if _, err := Replay([]Event{claim, start, suspend, reasoned}); !errors.Is(err, ErrReplayInconsistent) {
+		t.Errorf("resume from suspended naming a halt reason: err = %v, want %v",
+			err, ErrReplayInconsistent)
+	}
+
+	// The marker belongs to this edge alone: a resume that leaves a named halt
+	// spends that reason's budget and cannot claim the marker.
+	park := mustSeq(t, mustEvent(t, "B", KindRunHalted,
+		HaltPayload{Reason: "stalled", RetryBudget: 2, RetryRemaining: 2}), 3)
+	marker := mustSeq(t, mustEvent(t, "B", KindRunResumed,
+		ResumePayload{Reason: "stalled", NoBudget: true}), 4)
+	if _, err := Replay([]Event{
+		mustSeq(t, mustEvent(t, "B", KindRunClaimed, ClaimPayload{Owner: "w", Token: 1}), 1),
+		mustSeq(t, mustEvent(t, "B", KindRunStarted, StartPayload{StallLimitS: 60}), 2),
+		park, marker,
+	}); !errors.Is(err, ErrReplayInconsistent) {
+		t.Errorf("the marker on a halt resume: err = %v, want %v", err, ErrReplayInconsistent)
+	}
+}
+
+// SPEC-054 D5 and D6: a suspended run has no live session. Only the operator's
+// close leaves it (besides the resume), and the liveness rows are refused.
+func TestReplaySuspendedRunTakesOnlyTheOperatorClose(t *testing.T) {
+	claim := mustSeq(t, mustEvent(t, "A", KindRunClaimed,
+		ClaimPayload{Owner: "w", Token: 1, Ticket: "A", Workflow: "orchestrate"}), 1)
+	start := mustSeq(t, mustEvent(t, "A", KindRunStarted, StartPayload{StallLimitS: 60}), 2)
+	suspend := mustSeq(t, mustEvent(t, "A", KindRunSuspended, SuspendPayload{}), 3)
+	base := []Event{claim, start, suspend}
+
+	stop := mustSeq(t, mustEvent(t, "A", KindRunHalted,
+		HaltPayload{Reason: ReasonOperatorHalt, RetryBudget: 0, RetryRemaining: 0}), 4)
+	st, err := Replay(append(append([]Event(nil), base...), stop))
+	if err != nil {
+		t.Fatalf("stop a suspended run: %v", err)
+	}
+	if st.Name() != "halted:operator_halt" {
+		t.Fatalf("state after the close = %s, want halted:operator_halt (D5)", st.Name())
+	}
+	other := mustSeq(t, mustEvent(t, "A", KindRunHalted,
+		HaltPayload{Reason: "stalled", RetryBudget: 2, RetryRemaining: 2}), 4)
+	if _, err := Replay(append(append([]Event(nil), base...), other)); !errors.Is(err, ErrTransition) {
+		t.Errorf("a watchdog halt from suspended: err = %v, want %v", err, ErrTransition)
+	}
+
+	// Nothing is alive to read: the liveness rows are transition refusals, so
+	// the watchdog and the takeover have nothing to select (D6).
+	for _, ev := range []Event{
+		mustSeq(t, mustEvent(t, "A", KindHeartbeat, HeartbeatPayload{Owner: "w", Token: 1}), 4),
+		mustSeq(t, mustEvent(t, "A", KindStintStarted, StintPayload{Stint: 1}), 4),
+		mustSeq(t, mustEvent(t, "A", KindRunProgress,
+			ProgressPayload{LastOutputTS: "2026-12-15T12:00:00Z"}), 4),
+		mustSeq(t, mustEvent(t, "A", KindRunStarted, StartPayload{StallLimitS: 60}), 4),
+	} {
+		if _, err := Replay(append(append([]Event(nil), base...), ev)); !errors.Is(err, ErrTransition) {
+			t.Errorf("%s from suspended: err = %v, want %v", ev.Kind, err, ErrTransition)
+		}
+	}
+
+	// The queue's release row is the one side effect a parked run still
+	// accepts — the sweep's shape (SPEC-044 CDT-838 AC2) on a suspended run.
+	release := mustSeq(t, mustEvent(t, "A", KindSideEffect, Effect{
+		Effect: EffectSlotRelease, Outcome: json.RawMessage(`{"released":true}`), IntentSeq: 1}), 4)
+	if _, err := Replay(append(append([]Event(nil), base...), release)); errors.Is(err, ErrTransition) {
+		t.Errorf("slot.release from suspended: %v, want the row accepted", err)
+	}
+}

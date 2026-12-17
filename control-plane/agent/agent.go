@@ -69,6 +69,22 @@ const (
 	// whose encoding the host's spec owns — the agent writes frames, it never
 	// builds one.
 	EffectHandshake = "agent.handshake"
+	// EffectSuspend is the operator's park of a running run (SPEC-054 AC1):
+	// the intent row is the request the supervision loop delivers to the
+	// runner at its next step boundary — the same boundary a correction
+	// rides — and its outcome closes with the unload. Keyed
+	// "agent:suspend:<run>#<n>", one pair per park. The row that parks the
+	// run is run_suspended, journaled in the same transaction as the slot
+	// release that frees the run (SPEC-044 CDT-838 AC1's shape).
+	EffectSuspend = "agent.suspend"
+	// EffectContinue is the resume's continue prompt (SPEC-054 AC8): the one
+	// turn the parent gets after a `session/load` resume off an unload, naming
+	// every subagent and background shell the restart ended — the S41 idle
+	// shape (a loaded session with no turn for hours) is what it closes. Keyed
+	// "agent:continue:<run>#<attempt>", one pair per spawn: the pair a spawn
+	// opened is the pair its own supervision closes, and a closed pair means the
+	// parent already has its turn.
+	EffectContinue = "agent.continue"
 )
 
 // agentRunsRelPath is where the agent records its live processes, under the
@@ -232,6 +248,18 @@ type StartRequest struct {
 	// parses or builds host frames); nil means this start names no
 	// first-turn route, and the loop journals nothing.
 	PremiseFrame PremiseFrame
+	// Continue is the resume's continue prompt (SPEC-054 AC8): the one turn the
+	// parent gets after a `session/load` resume off an unload, naming every
+	// subagent and background shell the restart ended and telling it to carry
+	// on. Empty means this spawn has no prompt to send — every plain start, and
+	// any resume whose route opens no loaded session.
+	Continue string
+	// ContinueFrame renders Continue into the host's prompt frame. It is the
+	// renderer of one prompt frame, the shape the premise row already rides;
+	// the agent assembles no host frame of its own. nil with a non-empty
+	// Continue is a start that names a prompt it cannot render: the pair closes
+	// undelivered and the run rides on.
+	ContinueFrame PremiseFrame
 	// Handshake renders the client frames the host's transport needs before it
 	// answers anything (SPEC-044 CDT-679 AC1). The host adapter resolves it
 	// from the host's spec, so a takeover re-spawn — a fresh start whose child
@@ -552,6 +580,11 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 		return err
 	} else if st0.Status == journal.StatusHalted && !resumesHalt(st0, req.OperatorResume) {
 		return fmt.Errorf("%w: %s", ErrHaltState, st0.Name())
+	} else if st0.IsSuspended() && !req.OperatorResume {
+		// A parked run moves only on an operator resume (SPEC-054 D6): the
+		// refusal lands before any lease write, so a stray start leaves the run
+		// parked with its record untouched.
+		return fmt.Errorf("%w: %s", ErrSuspendedState, st0.Name())
 	}
 
 	// The admission config is pre-flighted before any journal row (SPEC-044
@@ -569,6 +602,22 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 	token, err := a.claim(ctx, m, req)
 	if err != nil {
 		return err
+	}
+
+	// The operator's resume of a parked run moves it back to running on the
+	// no-budget edge (SPEC-054 AC2, D3): the same attempt, no retry budget, and
+	// no claim row — Machine.Claim writes none for a run that is not new. It
+	// rides ahead of the orphan kill and of admission for the same reason the
+	// halt's resume leg does: the kill's rows and the queue's rows are
+	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4), and a
+	// park leaves a stale pidfile behind when its unit restarted before the
+	// boundary ran — the resume that kills that orphan is the resumed attempt,
+	// not a row on the parked state. The admission below is the park's slot
+	// request afresh: it waits in the open when the host is full (AC5).
+	if st, err := m.State(ctx); err == nil && st.IsSuspended() && req.OperatorResume {
+		if err := m.ResumeSuspended(ctx, a.owner(), token); err != nil {
+			return err
+		}
 	}
 
 	if orphanPID > 0 || orphanContainer != "" || pidRec.ShimSocket != "" {
@@ -614,6 +663,7 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 	}
 	return a.supervise(ctx, m, token, req.RunID, proc,
 		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame},
+		&continueDelivery{text: req.Continue, frame: req.ContinueFrame},
 		&handshake{frames: req.Handshake, dir: dir}, ad, false)
 }
 
@@ -889,14 +939,15 @@ func inheritedDir() string {
 // supervise is the supervision loop: the client handshake that opens the
 // session, the work premise delivered as that session's first turn,
 // heartbeats, steers, and the terminal exit. It returns when the run ends, the
-// lease is lost, the handshake is proven dead (SPEC-044 CDT-679 AC3), or the
-// caller cancels the supervision context for a quiet shutdown. The adopted flag
+// lease is lost, the handshake is proven dead (SPEC-044 CDT-679 AC3), the
+// operator's park moves the run to suspended (SPEC-054 AC1), or the caller
+// cancels the supervision context for a quiet shutdown. The adopted flag
 // marks a runner this agent reattached rather than spawned: an entry leg that
 // fails stops the child this agent spawned and releases an adopted runner, which
 // this agent never owns (SPEC-044 CDT-840 AC1).
 func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
-	runID string, proc Process, pd *premiseDelivery, hs *handshake, ad *admission,
-	adopted bool) error {
+	runID string, proc Process, pd *premiseDelivery, cd *continueDelivery,
+	hs *handshake, ad *admission, adopted bool) error {
 	st, err := m.State(ctx)
 	if err != nil {
 		a.releaseEntryLeg(runID, proc, adopted, "read the run state", err)
@@ -928,6 +979,12 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 	// across a park and a resume, so a queued ruling is written once and its
 	// answer is watched from the tick it landed on.
 	var sd steerDelivery
+	// spawnSeq is this spawn's journal position: the park that ends this
+	// supervision is the one whose row lands after it (SPEC-054 AC1). A resume
+	// spawns with the parked state in its replay, and the park that produced
+	// that state sits below this position — it is the reason for the spawn,
+	// never a command to unload it.
+	spawnSeq := st.LastSeq
 
 	// A transport the client opens gets its handshake before the loop turns:
 	// the host answers nothing until the frames land, so the capture, the
@@ -961,8 +1018,12 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				// The lease moved or the state moved: this supervisor is no
 				// longer the fenced owner. When an operator stop closed the
 				// run, the stop verb owns the close and this exit is quiet.
-				// A replay failure is not falsified into a read: the
-				// supervisor exits with the named cause.
+				// A suspended run is the same quiet case: the park's fold
+				// released the lease with its row (SPEC-054 AC1), so a
+				// supervision that missed the park on its poll leg lands here,
+				// unloads the runner, and writes nothing. A replay failure is
+				// not falsified into a read: the supervisor exits with the
+				// named cause.
 				st, stateErr := m.State(ctx)
 				if stateErr != nil {
 					a.stopQuiet(runID, proc, 0)
@@ -970,6 +1031,10 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				}
 				if pendingEffect(st, EffectStop) || st.IsTerminal() || closedByOperator(st) {
 					removeRunFiles(runID)
+					return nil
+				}
+				if st.IsSuspended() && parkedAfter(st, spawnSeq) {
+					a.unloadParkedRunner(runID, proc)
 					return nil
 				}
 				a.stopQuiet(runID, proc, 0)
@@ -1006,6 +1071,20 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 					return a.haltHandshake(ctx, m, token, runID, proc, cause, ad)
 				}
 			}
+			// The operator's park ends this supervision at the same boundary a
+			// correction rides (SPEC-054 AC1). The park's rows are the verb's
+			// own — the intent, its outcome, run_suspended, and the slot
+			// release in one transaction — so this leg unloads the runner and
+			// writes nothing: a park names no failure. A leg that cannot read
+			// the state is this agent's own reading, so it releases the way an
+			// entry leg does: a child it spawned stops, an adopted runner goes
+			// back to its shim (SPEC-044 CDT-840 AC1).
+			if parked, err := a.deliverSuspend(ctx, m, runID, proc, spawnSeq); parked {
+				return err
+			} else if err != nil {
+				a.releaseLoopLeg(runID, proc, adopted, "read the park", err)
+				return err
+			}
 			// The premise is the session's first turn, so it rides ahead of
 			// the steers on the same tick (SPEC-044 CDT-665).
 			if !pd.done {
@@ -1023,6 +1102,20 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				if pd.undelivered != "" {
 					return a.haltPremise(ctx, m, token, runID, proc, pd.undelivered, ad)
 				}
+			}
+			// The resume's continue prompt rides the tick the session id lands
+			// on (SPEC-054 AC8): a loaded session that no one speaks to is the
+			// S41 idle shape this prompt closes. A spawn that names no prompt
+			// settles on its first tick and writes nothing. The leg releases the
+			// way an entry leg does — a child it spawned stops, an adopted
+			// runner goes back to its shim (SPEC-044 CDT-840 AC1).
+			if !cd.done {
+				settled, err := a.deliverContinue(ctx, m, token, runID, proc, cd, sessionID)
+				if err != nil {
+					a.releaseLoopLeg(runID, proc, adopted, "deliver the continue prompt", err)
+					return err
+				}
+				cd.done = settled
 			}
 			if done, err := a.deliverSteers(ctx, m, token, runID, proc, &sd); done {
 				// A stop intent without an outcome means the stop verb owns
@@ -2407,6 +2500,21 @@ func (a *Agent) releaseEntryLeg(runID string, proc Process, adopted bool,
 	_ = proc.Stop(0)
 }
 
+// releaseLoopLeg is a supervision-loop leg's release: the leg could not read the
+// journal, so nothing it reports about the runner is trustworthy. The child this
+// agent spawned stops, as every in-loop leg has. An adopted runner is released
+// to its shim and named instead: a leg of this agent's own reading must never
+// signal a runner it does not own, which is CDT-840 AC1's rule for an adoption
+// that cannot finish, read on the loop's legs (SPEC-044 CDT-840 AC1).
+func (a *Agent) releaseLoopLeg(runID string, proc Process, adopted bool,
+	leg string, err error) {
+	if adopted {
+		a.releaseAdopted(runID, proc, leg, err)
+		return
+	}
+	a.stopQuiet(runID, proc, 0)
+}
+
 // releaseQuiet is the quiet shutdown's release of the supervised process
 // (SPEC-044 M8). A plain child belongs to this process's cgroup and this agent
 // holds its stdio pipes, so it cannot outlive a restart: it stops and the next
@@ -2516,11 +2624,9 @@ func tripwireHookFile(path string) (string, error) {
 }
 
 // deliverPremise delivers the work premise as the session's first turn
-// (SPEC-044 CDT-665). It is deliverSteers' journal-first pattern applied to
-// the frame that opens the session: render, journal the intent, write the
-// frame to the child's stdin, close the outcome. The render comes first
-// because it is a pure computation — the pending row must span only the frame
-// write, the microsecond window the takeover performs.
+// (SPEC-044 CDT-665) through the one journal-first prompt pipeline
+// (Agent.deliverPrompt): render, journal the intent, write the frame to the
+// child's stdin, close the outcome.
 //
 // The re-delivery rule is the AC: a premise pair that CLOSED for this run
 // means the session already got its turn, so a takeover re-adoption writes
@@ -2529,134 +2635,46 @@ func tripwireHookFile(path string) (string, error) {
 // performs it exactly once, from the text the row itself carries — a
 // re-spawn needs no ticket store.
 //
-// settled=true means this attempt has nothing left to deliver. A frame the
-// host cannot render yet retries on the next tick until
-// Agent.premiseSessionWait expires, and the pair then closes undelivered with
-// the cause: an unrenderable premise is a record, never a hang and never the
-// reconciler's pending intent. Past that bound the record also ends the ride-on
-// — pd.undelivered names the cause and the supervision halts the run
-// (SPEC-044 CDT-671 AC1).
+// An unrenderable premise is a record, never a hang and never the
+// reconciler's pending intent. Past the bounded session wait
+// (Agent.premiseSessionWait) the record also ends the ride-on — pd.undelivered
+// names the cause and the supervision halts the run (SPEC-044 CDT-671 AC1). A
+// start that names no first-turn route keeps CDT-665 AC6's ride-on.
 func (a *Agent) deliverPremise(ctx context.Context, m *run.Machine, token int64,
 	runID string, proc Process, pd *premiseDelivery, sessionID string) (bool, error) {
-	st, err := m.State(ctx)
-	if err != nil {
-		return false, err
-	}
-	if premiseClosed(st) {
-		return true, nil
-	}
-	pending := premisePending(st)
-	if pending == nil && pd.text == "" {
-		return true, nil
-	}
-	attempt := countEffects(st, EffectStart)
-	if attempt < 1 {
-		attempt = 1
-	}
-	text := pd.text
-	if pending != nil {
-		// The row names the attempt it opened. A re-adoption closes that
-		// pair, so both rows under "…#<attempt>" carry the dead attempt's
-		// number — the re-spawn's count would say attempt 2 in the outcome
-		// of a pair the intent opened at attempt 1.
-		rowText, rowAttempt := premiseRowParts(pending.Intent)
-		if rowText != "" {
-			text = rowText
-		}
-		if rowAttempt > 0 {
-			attempt = rowAttempt
-		}
-	}
-	if text == "" {
-		return true, nil
-	}
-
-	frame, ok := "", false
-	if pd.frame != nil {
-		frame, ok = pd.frame(sessionID, text, attempt)
-	}
-	if !ok {
-		cause := "the start carries no premise frame renderer"
-		bounded := false
-		if pd.frame != nil {
-			if pd.since.IsZero() {
-				pd.since = nowOr(a.Now)
+	p := &promptDelivery{
+		effect:     EffectPremise,
+		keyKind:    "premise",
+		text:       pd.text,
+		frame:      pd.frame,
+		since:      &pd.since,
+		noRenderer: "the start carries no premise frame renderer",
+		noSession: "no captured session id within %s: the host's " +
+			"first-turn frame names the session",
+		pending: func(st *journal.State, _ string) *journal.RecordedEffect {
+			return premisePending(st)
+		},
+		closed: func(st *journal.State, _ string) bool {
+			return premiseClosed(st)
+		},
+		rowParts: func(row *journal.RecordedEffect, text string, attempt int) (string, int) {
+			rowText, rowAttempt := premiseRowParts(row.Intent)
+			if rowText != "" {
+				text = rowText
 			}
-			wait := a.premiseSessionWait()
-			if nowOr(a.Now).Sub(pd.since) < wait {
-				return false, nil
+			if rowAttempt > 0 {
+				attempt = rowAttempt
 			}
-			cause = fmt.Sprintf("no captured session id within %s: the host's "+
-				"first-turn frame names the session", wait)
-			bounded = true
-		}
-		if err := a.settlePremise(ctx, m, token, runID, attempt, pending, text,
-			sessionID, cause); err != nil {
-			return true, err
-		}
-		// The bounded wait is the AC1 trigger: this session opened no turn the
-		// premise could ride, and it will not. A start that names no
-		// first-turn route keeps CDT-665 AC6's ride-on.
-		if bounded {
-			pd.undelivered = cause
-		}
-		return true, nil
+			return text, attempt
+		},
+		payload: premisePayload,
+		undelivered: func(_ string, _ int64, cause string, bounded bool) {
+			if bounded {
+				pd.undelivered = cause
+			}
+		},
 	}
-
-	seq := int64(0)
-	if pending != nil {
-		seq = pending.Seq
-	} else {
-		key := fmt.Sprintf("agent:premise:%s#%d", runID, attempt)
-		s, _, err := m.Intent(ctx, a.owner(), token, key, EffectPremise,
-			premisePayload(text, attempt, sessionID))
-		if err != nil {
-			return false, err
-		}
-		seq = s
-	}
-	// proc.Steer is the runner's frame writer: one JSON frame line on the
-	// child's stdin. The steer verb hands over an already-encoded frame, so
-	// the first turn and a correction ride the same pipe.
-	a.noteFrameID(runID, frame)
-	writeErr := proc.Steer(frame)
-	outcome := map[string]any{"delivered": writeErr == nil, "attempt": attempt}
-	if sessionID != "" {
-		outcome["session_id"] = sessionID
-	}
-	if writeErr != nil {
-		outcome["error"] = writeErr.Error()
-	}
-	if _, err := m.Outcome(ctx, a.owner(), token, seq, EffectPremise, outcome); err != nil {
-		return false, err
-	}
-	// A frame the child never received is the closed row above, not a failed
-	// run: the child is gone, and the exit path names the real cause.
-	return true, nil
-}
-
-// settlePremise closes a premise that will never reach the child: the pair
-// lands intent-then-outcome with delivered false and the named cause, so an
-// undelivered premise is visible on the journal and never the pending intent
-// the reconciler halts a run for.
-func (a *Agent) settlePremise(ctx context.Context, m *run.Machine, token int64,
-	runID string, attempt int, pending *journal.RecordedEffect,
-	text, sessionID, cause string) error {
-	seq := int64(0)
-	if pending == nil {
-		key := fmt.Sprintf("agent:premise:%s#%d", runID, attempt)
-		s, _, err := m.Intent(ctx, a.owner(), token, key, EffectPremise,
-			premisePayload(text, attempt, sessionID))
-		if err != nil {
-			return err
-		}
-		seq = s
-	} else {
-		seq = pending.Seq
-	}
-	_, err := m.Outcome(ctx, a.owner(), token, seq, EffectPremise,
-		map[string]any{"delivered": false, "attempt": attempt, "error": cause})
-	return err
+	return a.deliverPrompt(ctx, m, token, runID, proc, p, sessionID)
 }
 
 // premiseSessionWait is this agent's bound on the session-id poll.
@@ -2967,6 +2985,23 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		return nil
 	}
 	parked := st.IsParkedWorkflow()
+	if st.IsSuspended() {
+		// SPEC-054 AC7: a suspended run keeps Stop. The park's own fold ended
+		// the runner, released the slot, and dropped the lease, so this verb
+		// signals nothing and journals no slot row: it takes the lease, lands
+		// the named halt — the journal's one close out of `suspended` — and
+		// clears the run's files, which the unload already removed.
+		token, err := m.Claim(ctx, a.owner(), st.Ticket, st.Workflow, st.Model)
+		if err != nil {
+			return err
+		}
+		if err := m.Halt(ctx, a.owner(), token, run.ReasonOperatorHalt,
+			"stopped by the operator while suspended"); err != nil {
+			return err
+		}
+		removeRunFiles(runID)
+		return nil
+	}
 	if st.Status != journal.StatusRunning && !parked {
 		return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
 	}

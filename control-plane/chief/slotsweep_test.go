@@ -87,6 +87,43 @@ func releaseCauseOf(t *testing.T, eng *journal.Engine, runID string) string {
 	return cause
 }
 
+// AC5 (SPEC-054): a suspended run is free. The suspend fold closes the slot in
+// its own transaction; the sweep is the backstop for a slot an older chiefd
+// left held on a run the journal parks — the leak shape below, where the park
+// writes no release. The scan releases it, names the park as the cause, and
+// spawns nothing for the parked run (D6).
+func TestTheSweepReleasesASuspendedRunsSlot(t *testing.T) {
+	eng := newEngine(t)
+	seam := &fakeAgent{}
+	c := newTestChief(t, eng, seam, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	ctx := context.Background()
+
+	m, token := grantSlot(t, eng, "sweep-suspended")
+	if err := m.SuspendClose(ctx, takeoverOwner, token, 0, "", nil,
+		journal.SuspendPayload{Detail: "the leak"}); err != nil {
+		t.Fatalf("suspend: %v", err)
+	}
+	if got := slotOf(t, eng, "sweep-suspended"); got != queue.SlotHeld {
+		t.Fatalf("slot after the park = %q, want the leaked held row", got)
+	}
+
+	var log bytes.Buffer
+	takeoverLog = &log
+	t.Cleanup(func() { takeoverLog = os.Stdout })
+	if _, err := c.TakeoverScan(ctx); err != nil {
+		t.Fatalf("TakeoverScan: %v", err)
+	}
+	if got := slotOf(t, eng, "sweep-suspended"); got != queue.SlotReleased {
+		t.Errorf("the sweep left the parked run's slot %q, want released", got)
+	}
+	if got := releaseCauseOf(t, eng, "sweep-suspended"); got != string(journal.StatusSuspended) {
+		t.Errorf("the sweep's release cause = %q, want %q", got, journal.StatusSuspended)
+	}
+	if got := seam.requests(); len(got) != 0 {
+		t.Errorf("the scan spawned %+v for the parked run, want nothing (D6)", got)
+	}
+}
+
 // AC2: the scan releases the held slot of a halted, a failed, and a completed
 // run, names each cause on the release row, and leaves the parked run's slot
 // standing.

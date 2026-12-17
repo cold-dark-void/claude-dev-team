@@ -84,12 +84,17 @@ func (c *Chief) sweepSlots(ctx context.Context, resupervised map[string]bool) []
 
 // sweepReleasesState is AC2's rule as one decision over the replayed state: the
 // release rides a state that has ended the run's work — a named halt the
-// operator did not park, or a terminal state.
+// operator did not park, a terminal state, or SPEC-054's park (AC5: a suspended
+// run holds no slot). The suspend fold closes the slot in its own transaction,
+// so this leg only sweeps a slot an older chiefd left held on a parked run.
 func sweepReleasesState(st *journal.State) bool {
 	if st == nil {
 		return false
 	}
 	if st.IsTerminal() {
+		return true
+	}
+	if st.IsSuspended() {
 		return true
 	}
 	return st.Status == journal.StatusHalted && !st.IsParkedWorkflow()

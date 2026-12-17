@@ -43,6 +43,11 @@ const (
 	OpStop = "stop"
 	// OpSignal sends one numbered signal, no stop sequence.
 	OpSignal = "signal"
+	// OpBlockers is the boundary report SPEC-054 AC4 asks for: what the runner's
+	// session carries that a `session/load` cannot restore. The shim answers
+	// with what its reader observes, and names the host that observes nothing
+	// (Reply.Observed false, D4's vacuous check).
+	OpBlockers = "blockers"
 )
 
 // ReasonVersion is the machine-readable reason of the AC7 refusal: a client
@@ -93,6 +98,14 @@ type Reply struct {
 	// another journal. Empty is the pre-CDT-841 shape: an ownerless shim
 	// (AC3), answered by a shim this build never spawned with a record.
 	Owner string `json:"owner,omitempty"`
+	// Blockers is the answer of OpBlockers: every session item the runner
+	// carries that the resume cannot restore, each with its own name
+	// (SPEC-054 AC4).
+	Blockers []journal.Blocker `json:"blockers,omitempty"`
+	// Observed reports that the shim's reader can read the runner's boundary at
+	// all. False is the vacuous check SPEC-054 D4 records per host in the
+	// capability matrix: nothing is observed, so nothing is named.
+	Observed bool `json:"observed"`
 }
 
 // ExitEvent is the one line OpExit streams when the runner exits.

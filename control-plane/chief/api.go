@@ -24,6 +24,7 @@ import (
 //	POST /v1/route                       route work to a Surface (AC1)
 //	POST /v1/runs/{run}/corrections      queue one correction (AC4, SPEC-044 ### CDT-828)
 //	POST /v1/runs/{run}/stop             the operator halt (SPEC-045 AC2)
+//	POST /v1/runs/{run}/suspend          the operator park (SPEC-054 AC1)
 //	POST /v1/runs/{run}/resume           the same-run continuation (AC2)
 //	POST /v1/runs/{run}/retry            a new attempt of the ticket (AC2)
 //	GET  /v1/runs                        run status, from the journal (AC2)
@@ -52,6 +53,7 @@ func (c *Chief) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/runs/{runID}/subagents", c.apiRunSubagents)
 	mux.HandleFunc("POST /v1/runs/{runID}/corrections", c.apiCorrect)
 	mux.HandleFunc("POST /v1/runs/{runID}/stop", c.apiStop)
+	mux.HandleFunc("POST /v1/runs/{runID}/suspend", c.apiSuspend)
 	mux.HandleFunc("POST /v1/runs/{runID}/resume", c.apiResume)
 	mux.HandleFunc("POST /v1/runs/{runID}/retry", c.apiRetry)
 	mux.HandleFunc("GET /v1/model", c.apiModel)
@@ -200,6 +202,26 @@ func (c *Chief) apiCorrect(w http.ResponseWriter, r *http.Request) {
 // action answers its typed refusal (AC7).
 func (c *Chief) apiStop(w http.ResponseWriter, r *http.Request) {
 	res, err := c.Stop(r.Context(), r.PathValue("runID"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, res)
+}
+
+// apiSuspend serves POST /v1/runs/{runID}/suspend: the operator park
+// (SPEC-054 AC1). 202 carries the park the journal now names. `?force=true`
+// answers the boundary report by recording the items the unload ends (AC4);
+// the blocker refusal, the state refusals, and the terminal refusal each
+// answer their own typed conflict (AC1, AC7).
+func (c *Chief) apiSuspend(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	force := q.Get("force")
+	if force != "" && force != "true" && force != "false" {
+		writeError(w, fmt.Errorf("%w: force=%q is not true or false", ErrInvalid, force))
+		return
+	}
+	res, err := c.Suspend(r.Context(), r.PathValue("runID"), force == "true")
 	if err != nil {
 		writeError(w, err)
 		return
@@ -386,6 +408,8 @@ func statusOf(err error) int {
 	case errors.Is(err, ErrRunExists), errors.Is(err, agent.ErrRunning),
 		errors.Is(err, journal.ErrLeaseHeld), errors.Is(err, journal.ErrTerminalState),
 		errors.Is(err, journal.ErrStaleToken), errors.Is(err, journal.ErrNotOwner),
+		errors.Is(err, ErrNotSuspendable), errors.Is(err, ErrAlreadySuspended),
+		errors.Is(err, ErrSuspendBlocked),
 		errors.Is(err, ErrNotStoppable), errors.Is(err, ErrNotResumable),
 		errors.Is(err, ErrNotRetryable), errors.Is(err, ErrNoJournaledSession),
 		errors.Is(err, ErrNoSessionForSteer),

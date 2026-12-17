@@ -25,6 +25,22 @@
 single anti-relitigation record for the journal engine: phase 1 (CDT-628) reads it and never
 re-argues it (§ Anti-relitigation clause).
 
+## Closed event set, and its amendments
+
+The event-kind set is closed, and this record owns it. The list lives in two places that move
+together: the `kind` CHECK list in `control-plane/journal/schema.sql` and `journal.AllKinds` in
+`control-plane/journal/event.go`. `control-plane/journal/migrate.go` rebuilds the events table at
+open when a stored database carries an older CHECK, and `journal_meta('schema_version')` is the
+audit trail of every move.
+
+A ticket adds a kind only by amending this record first, in the CDT-672 amendment style
+(SPEC-045 M9): a dated row naming the kind, the spec that owns it, and the store version it forces.
+A silent widening of the CHECK in code is a violation of this ADR.
+
+| Date | Ticket | Amendment |
+|---|---|---|
+| 2026-12-15 | CDT-834 | `run_suspended` (SPEC-054 D2, AC1): one kind, one state. The suspend verb's fold journals it in the same `BEGIN IMMEDIATE` transaction as the run's slot release, and `run_resumed` admits `suspended` as a source state carrying the `no_budget` marker in its payload (SPEC-054 D3) — the same attempt, and no retry budget spent. No new halt reason and no `RetryBudgets` row: the load failure of a resume reuses `halted:handshake_failed`. The events CHECK and the store version move with it: `schema_version` `2` → `3`, so `migrate.go` rebuilds the table on an older store. No card column, no card field, no second event taxonomy. |
+
 ## Context
 
 CDT-626 gives the control plane one job: survive the failure that host CLIs cannot. Today a host

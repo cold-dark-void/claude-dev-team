@@ -505,6 +505,82 @@ func (m *Machine) Resume(ctx context.Context, owner string, token int64) error {
 	return err
 }
 
+// ResumeSuspended leaves `suspended` (SPEC-054 AC2, D3): the same attempt
+// continues, so the row carries the no-budget marker, spends no retry budget,
+// and writes no run_claimed row. The attempt boundary moves to this row, so the
+// time the run spent parked never counts against a cap.
+func (m *Machine) ResumeSuspended(ctx context.Context, owner string, token int64) error {
+	_, _, err := m.mutate(ctx, owner, token,
+		func(_ context.Context, _ *journal.Tx, st *journal.State) (transition, error) {
+			if !st.IsSuspended() {
+				return transition{}, fmt.Errorf("%w: resume from %s", journal.ErrTransition, st.Name())
+			}
+			ev, err := m.event(journal.KindRunResumed,
+				journal.ResumePayload{NoBudget: true})
+			if err != nil {
+				return transition{}, err
+			}
+			return then(ev), nil
+		})
+	return err
+}
+
+// SuspendClose is the suspend fold (SPEC-054 AC1, D2): in one BEGIN IMMEDIATE
+// transaction it closes the run's `agent.suspend` intent with its outcome,
+// journals run_suspended, and releases the run's slot — the CDT-838 shape, so a
+// suspended run can never hold a slot, and no crash lands between the row and
+// the release. The lease goes with the runner: a parked run has no owner, which
+// is what keeps the takeover scan and the reconciler off it (D6).
+//
+// intentSeq is the suspend intent the close closes; 0 means the caller carries
+// no intent row and only the state row lands. effect names the intent's effect
+// (the caller's own vocabulary — control-plane/agent's EffectSuspend) and must
+// match the intent row. p is the row's record — the force flag and the items
+// the unload ended (AC4).
+func (m *Machine) SuspendClose(ctx context.Context, owner string, token int64,
+	intentSeq int64, effect string, outcome any, p journal.SuspendPayload) error {
+	raw, err := marshal(outcome)
+	if err != nil {
+		return err
+	}
+	return m.eng.Transact(ctx, func(tx *journal.Tx) error {
+		st, err := m.replay(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if st.IsTerminal() {
+			return fmt.Errorf("%w: run %s is %s", journal.ErrTerminalState, m.runID, st.Name())
+		}
+		if _, err := verifyLease(ctx, tx, m.runID, owner, token); err != nil {
+			return err
+		}
+		// The slot closes ahead of the state row, while the replayed state is
+		// still running — the queue's rows are side-effect rows (SPEC-044
+		// CDT-721-C4, CDT-838 AC1).
+		if err := m.releaseSlot(ctx, tx, st, string(journal.StatusSuspended)); err != nil {
+			return err
+		}
+		if intentSeq != 0 {
+			ev, err := m.event(journal.KindSideEffect, journal.Effect{
+				Effect: effect, Outcome: raw, IntentSeq: intentSeq})
+			if err != nil {
+				return err
+			}
+			if _, _, err := tx.AppendChecked(ctx, ev); err != nil {
+				return err
+			}
+		}
+		ev, err := m.event(journal.KindRunSuspended, p)
+		if err != nil {
+			return err
+		}
+		if _, _, err := tx.AppendChecked(ctx, ev); err != nil {
+			return err
+		}
+		return releaseLease(ctx, tx, m.runID)
+	})
+}
+
 // Intent records a side effect before performing it (AC3; the SPEC-040 AC11
 // intent-then-outcome pattern). key is the idempotency key: a second call with
 // the same key finds the recorded row and returns created=false, so a replay of

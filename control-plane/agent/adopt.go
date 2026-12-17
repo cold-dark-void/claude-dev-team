@@ -125,6 +125,10 @@ func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequ
 	}
 	return a.supervise(ctx, m, token, req.RunID, proc,
 		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame},
+		// No continue prompt: the adopted session was never unloaded, so
+		// nothing the parent is waiting on ended (SPEC-054 AC8 names the
+		// resumes that load a session back).
+		&continueDelivery{},
 		// No handshake: the adopted session is already open, and the frames
 		// that open it belong to the client that ran before the restart.
 		&handshake{dir: inheritedDir()}, ad, true)

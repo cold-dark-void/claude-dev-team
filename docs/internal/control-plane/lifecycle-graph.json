@@ -95,6 +95,16 @@
       "notes": "Work is in flight: stints, heartbeats, side effects, repairs."
     },
     {
+      "id": "suspended",
+      "kind": "run-state",
+      "label": "Suspended",
+      "order": 23,
+      "terminal": false,
+      "defined_at": "control-plane/journal/state.go:18",
+      "source": "specs/core/SPEC-054-chief-run-suspend-resume.md:110",
+      "notes": "The operator parked the run: its runner and shim exited at the step boundary and its slot is released (SPEC-054 AC1). Not a halt — no failure, no retry budget (D1). It replays from the journal, so it survives a chiefd restart and a reboot, and the startup takeover spawns nothing for it (D6). Only an operator resume moves it, and that resume continues the same attempt over ACP session/load (AC2)."
+    },
+    {
       "id": "halted:stalled",
       "kind": "run-state",
       "label": "Halted: stalled",
@@ -468,6 +478,45 @@
       "defined_at": "control-plane/journal/replay.go:268",
       "source": "specs/core/SPEC-040-backlog-sweep.md:269",
       "notes": "One idempotency key per external effect, so a replay does not repeat it."
+    },
+    {
+      "id": "running-suspended",
+      "from": "running",
+      "to": "suspended",
+      "event": "run_suspended",
+      "kind": "transition",
+      "gate": "",
+      "label": "The operator unloads the runner",
+      "guards": [],
+      "defined_at": "control-plane/journal/replay.go:572",
+      "source": "specs/core/SPEC-054-chief-run-suspend-resume.md:110",
+      "notes": "The suspend intent rides the steer machinery to the step boundary; the runner and its shim exit, and the run_suspended row, the intent outcome, and the slot release commit in one transaction (SPEC-054 AC1/D2, the CDT-838 shape). The lease goes with the runner."
+    },
+    {
+      "id": "suspended-running",
+      "from": "suspended",
+      "to": "running",
+      "event": "run_resumed",
+      "kind": "transition",
+      "gate": "",
+      "label": "Resume continues the same attempt, spending no budget",
+      "guards": [],
+      "defined_at": "control-plane/journal/replay.go:505",
+      "source": "specs/core/SPEC-054-chief-run-suspend-resume.md:124",
+      "notes": "The row carries the no-budget marker (D3): the run id, the attempt number, and the session id do not change, and the attempt boundary moves here so suspended time never counts against a cap. The spawn rides the CDT-760 session/load resume seam (AC2)."
+    },
+    {
+      "id": "suspended-halted-operator_halt",
+      "from": "suspended",
+      "to": "halted:operator_halt",
+      "event": "run_halted",
+      "kind": "transition",
+      "gate": "",
+      "label": "A human abandons the parked run",
+      "guards": [],
+      "defined_at": "control-plane/journal/replay.go:457",
+      "source": "specs/core/SPEC-054-chief-run-suspend-resume.md:99",
+      "notes": "Stop is valid from suspended (SPEC-054 D5): the halt folds from the suspended state without a session. Every other halt reason refuses from suspended."
     },
     {
       "id": "running-repair",

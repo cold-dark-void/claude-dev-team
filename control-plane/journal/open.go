@@ -183,7 +183,7 @@ func (e *Engine) init(ctx context.Context) error {
 // journal never reads, writes, or bumps one. Version 2 (CDT-824) is the events
 // CHECK that carries the CDT-671 run_progress kind: a store stamped 1 with the
 // pre-CDT-671 CHECK is raised to it at open (journal/migrate.go).
-const SchemaVersion = "2"
+const SchemaVersion = "3"
 
 // Path returns the journal file this engine writes.
 func (e *Engine) Path() string { return e.path }

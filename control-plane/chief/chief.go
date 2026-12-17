@@ -192,6 +192,14 @@ type Chief struct {
 	// shims at all — the pre-CDT-829 scan, which only re-spawns.
 	Shims Shims
 
+	// SuspendReport is SPEC-054 AC4's boundary-report seam: what the run's
+	// live runner says the unload ends — the subagents and background shells
+	// `session/load` cannot restore. The real reader is the runner's own
+	// boundary reading, reached through its shim (control-plane/agent). nil is
+	// D4's vacuous check: a host whose boundary exposes no such reading names
+	// nothing to lose, and the host-capability matrix records that limitation.
+	SuspendReport func(ctx context.Context, runID string) ([]journal.Blocker, error)
+
 	// titleMemo memoizes the store reading for one record root: the H1 the
 	// backlog item carries, and the empty string for a ticket the store names
 	// no titled item for. The fold reads it on every serve (CDT-789 AC1) and
@@ -1730,6 +1738,11 @@ type RunStatus struct {
 	// points at: GET /v1/runs and GET /v1/runs/{run} both serve it. Empty when
 	// the run carries no correction.
 	Corrections []CorrectionReport `json:"corrections,omitempty"`
+	// Suspend is the parked run's record (SPEC-054 AC1, AC4): the row that put
+	// the run in `suspended`, whether the operator forced past the boundary
+	// report, and every subagent and background shell the unload ended. nil on
+	// every row the journal does not park.
+	Suspend *journal.Suspension `json:"suspension,omitempty"`
 
 	// The journal readings the live-work fold rides, carried from the replay
 	// so the fold needs no second read. They are unexported: the payload is

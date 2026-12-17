@@ -84,4 +84,20 @@ var (
 	// delivered while the host ignored it. The refusal is named, maps to 409,
 	// and lands before the steer verb, so no agent.steer intent row exists.
 	ErrNoSessionForSteer = errors.New("chief: the run names no host session id to steer")
+	// ErrNotSuspendable refuses a suspend of a run the machine cannot park
+	// (SPEC-054 AC1): a claimed run records no runner to unload, and a named
+	// halt names a failure a deliberate park is not (D1). The `paused` source
+	// state SPEC-054 pre-authorizes for CDT-833 lands with that ticket; today
+	// it answers this refusal with its state named.
+	ErrNotSuspendable = errors.New("chief: the run is not suspendable")
+	// ErrAlreadySuspended refuses a second suspend of a run the journal
+	// already parks in `suspended` (SPEC-054 AC1): its runner is unloaded, its
+	// slot is free, and only a resume moves it.
+	ErrAlreadySuspended = errors.New("chief: the run is already suspended")
+	// ErrSuspendBlocked refuses a suspend whose boundary report names a
+	// subagent or a background shell that `session/load` cannot restore
+	// (SPEC-054 AC4). The refusal names every blocker by its own name;
+	// `?force=true` parks the run and records the lost items in the
+	// run_suspended row.
+	ErrSuspendBlocked = errors.New("chief: the run's session carries items the unload ends")
 )
