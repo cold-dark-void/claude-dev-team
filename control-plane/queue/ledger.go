@@ -66,7 +66,13 @@ type hold struct {
 // never grant a slot twice (AC6). An intent row carries IntentSeq 0; an
 // outcome row points at its intent and carries no intent payload of its own.
 func fold(events []journal.Event) map[string]*hold {
-	out := map[string]*hold{}
+	return foldOnto(map[string]*hold{}, events)
+}
+
+// foldOnto rolls events onto an existing ledger with the same per-event rules
+// the full scan applies (SPEC-055 AC4), so folding the journal's tail onto a
+// cached ledger reproduces the full scan exactly. Rows arrive in seq order.
+func foldOnto(out map[string]*hold, events []journal.Event) map[string]*hold {
 	for _, ev := range events {
 		if ev.Kind != journal.KindSideEffect {
 			continue

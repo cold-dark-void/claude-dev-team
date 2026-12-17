@@ -74,20 +74,11 @@ func (bc *boardCache) resetLocked() {
 	bc.entries = nil
 }
 
-// boardMaxSeq reads the journal's current seq high-water mark. The seq is
-// the events table's rowid (schema.sql: AUTOINCREMENT), so the aggregate is
-// O(1) and a fresh journal that regressed it is visible before any row of
-// the wrong journal folds onto a cached state.
+// boardMaxSeq reads the journal's current seq high-water mark through the
+// journal's own helper — the cheap check that an unchanged journal costs
+// (journal.MaxSeq).
 func (c *Chief) boardMaxSeq(ctx context.Context) (int64, error) {
-	var max int64
-	row, err := c.eng.QueryRow(ctx, "SELECT COALESCE(MAX(seq), 0) FROM events")
-	if err != nil {
-		return 0, err
-	}
-	if err := row.Scan(&max); err != nil {
-		return 0, err
-	}
-	return max, nil
+	return journal.MaxSeq(ctx, c.eng)
 }
 
 // refreshBoard rolls the board cache forward to the journal's tail. The rows
@@ -275,7 +266,7 @@ func (c *Chief) finishStatus(ctx context.Context, rs *RunStatus, st *journal.Sta
 		// untitled whose ticket resolves to a titled item gains its one
 		// ticket.title row here, once, and the served row reads the store's
 		// H1 from this serve onward.
-		rs.Title = c.backfillTitle(ctx, rs.RunID, st.Ticket)
+		rs.Title = c.backfillTitle(ctx, st, rs.RunID)
 	}
 	// A run that waits for a spawn slot has no start row yet, so the
 	// refused grant's host stands in.

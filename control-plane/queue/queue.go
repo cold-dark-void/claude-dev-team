@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
@@ -70,6 +71,27 @@ type Queue struct {
 	home func() string
 	// getenv resolves COUNCIL_CONCURRENCY. Defaults to os.Getenv.
 	getenv func(string) string
+	// slots is the derived slot-ledger fold state (SPEC-055 AC4): the folded
+	// ledger with the seq it was folded to, so a status read decodes only the
+	// rows appended since the last fold. Guarded by slots.mu.
+	slots slotFold
+}
+
+// slotFold is the queue's derived ledger: the folded holds plus the seq high-
+// water they were folded to. mu serialises the roll-forward with the serving
+// read, so a reader never walks a map another read is folding onto.
+type slotFold struct {
+	mu     sync.Mutex
+	cursor int64
+	holds  map[string]*hold
+}
+
+// resetLocked drops the derived ledger. A failed roll-forward and a regressed
+// seq both take it, so the next fold rebuilds from the journal — the
+// fail-closed path the full read answers.
+func (sf *slotFold) resetLocked() {
+	sf.cursor = 0
+	sf.holds = nil
 }
 
 // New returns a queue over eng.
@@ -559,12 +581,22 @@ func (q *Queue) Preflight(req Request) error {
 // (run_id, runner) order, with its state. The waiting state is a queue-level
 // status on a live runner, not a run state — no lifecycle-graph vertex is
 // needed (CDT-642).
+//
+// The fold is derived state (SPEC-055 AC4): the ledger rolls forward through
+// the journal's read-side cursor, so a warm read decodes only the slot rows
+// appended since the last fold. A roll-forward that fails resets the cache
+// and answers from the full read, and a seq that has regressed (a fresh
+// journal under the same engine) is dropped before any row folds onto a
+// cached hold — the cache never widens or delays an answer, and the served
+// rows are the rows the full fold of the same journal answers.
 func (q *Queue) Slots(ctx context.Context) ([]Slot, error) {
-	events, err := q.eng.AllEvents(ctx)
+	sf := &q.slots
+	sf.mu.Lock()
+	defer sf.mu.Unlock()
+	l, err := q.ledgerLocked(ctx)
 	if err != nil {
 		return nil, err
 	}
-	l := fold(events)
 	out := make([]Slot, 0, len(l))
 	for _, id := range sortedHolds(l) {
 		h := l[id]
@@ -576,4 +608,57 @@ func (q *Queue) Slots(ctx context.Context) ([]Slot, error) {
 		})
 	}
 	return out, nil
+}
+
+// ledgerLocked is the queue's slot ledger, rolled forward to the journal's
+// tail. The seq high-water check (the events rowid is AUTOINCREMENT, so the
+// aggregate is O(1)) answers for an unchanged journal; a journal that grew
+// reads its tail once and folds it onto the cached holds. Callers hold
+// slots.mu.
+func (q *Queue) ledgerLocked(ctx context.Context) (map[string]*hold, error) {
+	sf := &q.slots
+	max, err := journal.MaxSeq(ctx, q.eng)
+	if err != nil {
+		sf.resetLocked()
+		return q.foldAllLocked(ctx)
+	}
+	if sf.cursor > max {
+		// A fresh journal under the same engine: the cached holds describe the
+		// journal that is gone.
+		sf.resetLocked()
+	}
+	if sf.cursor == max && sf.holds != nil {
+		return sf.holds, nil
+	}
+	if sf.holds == nil {
+		sf.holds = map[string]*hold{}
+	}
+	evs, err := q.eng.EventsAfter(ctx, sf.cursor)
+	if err != nil {
+		sf.resetLocked()
+		return q.foldAllLocked(ctx)
+	}
+	foldOnto(sf.holds, evs)
+	// The cursor is the last folded row's seq: rows appended between the max
+	// read and the tail read fold on the next read, never twice.
+	if len(evs) > 0 {
+		sf.cursor = evs[len(evs)-1].Seq
+	}
+	return sf.holds, nil
+}
+
+// foldAllLocked is the full ledger read the derived cache replaced — the
+// fail-closed path. It re-seeds the cache so the next read rides the cursor.
+func (q *Queue) foldAllLocked(ctx context.Context) (map[string]*hold, error) {
+	events, err := q.eng.AllEvents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sf := &q.slots
+	sf.holds = fold(events)
+	sf.cursor = 0
+	if len(events) > 0 {
+		sf.cursor = events[len(events)-1].Seq
+	}
+	return sf.holds, nil
 }

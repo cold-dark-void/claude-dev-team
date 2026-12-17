@@ -1311,20 +1311,28 @@ func (c *Chief) journalTicketTitle(ctx context.Context, runID, title string) {
 // attempt — the store's H1 (the CDT-806 AC3 read stays the fallback). The
 // append is keyed, so a serve that finds the row already there writes nothing
 // and the first title recorded stands — the journal stays append-only and no
-// row is rewritten (ADR 0001). A run the journal will not take a row for (a
-// terminal state admits no side effect) is served with that title all the
-// same: the fold names the work, it does not invent it.
-func (c *Chief) backfillTitle(ctx context.Context, runID, ticket string) string {
-	title := c.newestAttemptTitle(ctx, ticket, runID)
+// row is rewritten (ADR 0001).
+//
+// The append rides the running state alone. A ticket.title row is a
+// running-only side effect (journal.applySideEffect), so on a run the journal
+// has claimed, halted, parked, or closed the row is refused — and the checked
+// append decodes that run's whole history to learn it, every serve, for a row
+// that can never land. The served row keeps the title reading either way: the
+// fold names the work, it does not invent it (SPEC-055 AC4).
+func (c *Chief) backfillTitle(ctx context.Context, st *journal.State, runID string) string {
+	title := c.newestAttemptTitle(ctx, st.Ticket, runID)
 	if title == "" {
-		title = c.storeTitle(ticket)
+		title = c.storeTitle(st.Ticket)
 	}
 	if title == "" {
 		return ""
 	}
-	// The refusal is not the reader's business: the served row names the title
-	// either way, and a journal that will not take the row keeps its rows.
-	_ = c.appendTicketTitle(ctx, runID, title)
+	if st.Status == journal.StatusRunning {
+		// The refusal is not the reader's business: the served row names the
+		// title either way, and a journal that will not take the row keeps its
+		// rows.
+		_ = c.appendTicketTitle(ctx, runID, title)
+	}
 	return title
 }
 
@@ -1350,15 +1358,33 @@ func (c *Chief) newestAttemptTitle(ctx context.Context, ticket, runID string) st
 		if !ok || id == runID || at <= best {
 			continue
 		}
-		events, err := c.eng.Events(ctx, id)
-		if err != nil {
-			continue
+		// The board cache carries the title each attempt's rows fold, so the
+		// scan decodes nothing on a warm serve (SPEC-055 AC4); an attempt the
+		// cache does not carry reads its own rows, the read it replaced.
+		t, ok := c.cachedTitle(id)
+		if !ok {
+			events, err := c.eng.Events(ctx, id)
+			if err != nil {
+				continue
+			}
+			_, _, t = detailFold(events)
 		}
-		if _, _, t := detailFold(events); t != "" {
+		if t != "" {
 			best, title = at, t
 		}
 	}
 	return title
+}
+
+// cachedTitle is one run's journaled title as the board cache folds it — the
+// same detail fold the detail view reads. A false is a run the cache does not
+// carry.
+func (c *Chief) cachedTitle(runID string) (string, bool) {
+	e, ok := c.boardSnapshot(runID)
+	if !ok {
+		return "", false
+	}
+	return e.detail.title, true
 }
 
 // storeRecord is one ticket's memoized store reading: the H1 the fold serves
@@ -2115,7 +2141,12 @@ func (c *Chief) Halts(ctx context.Context) ([]HaltReport, error) {
 	return out, nil
 }
 
-// haltRows folds every halt row of the journal, in (run id, seq) order.
+// haltRows folds every halt row of the journal, in (run id, seq) order. The
+// halts ride each run's replayed state, so the board cache answers the list
+// (SPEC-055 AC1/AC2): runIDs refreshes the cache, and a journal that has not
+// moved since the last serve decodes no row at all. A run the cache does not
+// carry — a serve on the fail-closed path — takes the per-run replay the
+// cache replaced, so the served set is the set the full fold answers.
 func (c *Chief) haltRows(ctx context.Context) ([]HaltReport, error) {
 	ids, err := c.runIDs(ctx)
 	if err != nil {
@@ -2123,11 +2154,15 @@ func (c *Chief) haltRows(ctx context.Context) ([]HaltReport, error) {
 	}
 	var out []HaltReport
 	for _, id := range ids {
-		st, err := c.eng.RunState(ctx, id)
-		if err != nil {
-			return nil, err
+		halts, ok := c.cachedHalts(id)
+		if !ok {
+			st, err := c.eng.RunState(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			halts = st.Halts
 		}
-		for _, h := range st.Halts {
+		for _, h := range halts {
 			out = append(out, haltReport(id, h))
 		}
 	}
@@ -2138,6 +2173,16 @@ func (c *Chief) haltRows(ctx context.Context) ([]HaltReport, error) {
 		return out[i].Seq < out[j].Seq
 	})
 	return out, nil
+}
+
+// cachedHalts is one run's halt list as the board cache replays it — the same
+// state Engine.RunState projects. A false is a run the cache does not carry.
+func (c *Chief) cachedHalts(runID string) ([]journal.Halt, bool) {
+	e, ok := c.boardSnapshot(runID)
+	if !ok {
+		return nil, false
+	}
+	return e.st.Halts, true
 }
 
 // runIDs lists the run ids the journal carries, in first-appearance order.

@@ -7,12 +7,96 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Engine is an open journal: one file, one writer at a time.
 type Engine struct {
 	db   *sql.DB
 	path string
+
+	// readMu guards readHook, the read-count seam (SPEC-055 AC4). A hook is
+	// installed by a test that counts decoded rows; production reads take the
+	// nil path and pay nothing.
+	readMu   sync.Mutex
+	readHook ReadHook
+}
+
+// ReadStat is one counted journal read (SPEC-055 AC4): the rows a decode
+// pulled off the events table, tallied per run.
+type ReadStat struct {
+	// RunID names the run whose rows a per-run read decoded. It is empty on
+	// a read that spans runs, whose rows are counted in PerRun.
+	RunID string
+	// Rows is the number of rows the read decoded.
+	Rows int
+	// PerRun tallies the decoded rows by run id on a read that spans runs
+	// (AllEvents, EventsAfter). It is nil on a per-run read.
+	PerRun map[string]int
+}
+
+// ReadHook observes every journal decode through the Engine. It is a test seam
+// for the read-count gate (SPEC-055 AC4): the rows a request decoded, not the
+// time it took. A read inside a transaction counts too — a serve that appends
+// inside a transaction pays for that decode, and the gate must see it.
+type ReadHook func(ReadStat)
+
+// SetReadHook installs the read-count seam; a nil hook clears it. The hook
+// runs on the reading goroutine and must not call back into the Engine.
+func (e *Engine) SetReadHook(h ReadHook) {
+	e.readMu.Lock()
+	defer e.readMu.Unlock()
+	e.readHook = h
+}
+
+// readCounter is the counted-decode callback for a read of one run, nil when
+// no hook is installed so the read path allocates nothing.
+func (e *Engine) readCounter(runID string) func([]Event) {
+	e.readMu.Lock()
+	h := e.readHook
+	e.readMu.Unlock()
+	if h == nil {
+		return nil
+	}
+	return func(evs []Event) { h(ReadStat{RunID: runID, Rows: len(evs)}) }
+}
+
+// allRunCounter is readCounter for a read that spans runs: every decoded row
+// is tallied against its own run.
+func (e *Engine) allRunCounter() func([]Event) {
+	e.readMu.Lock()
+	h := e.readHook
+	e.readMu.Unlock()
+	if h == nil {
+		return nil
+	}
+	return func(evs []Event) {
+		if len(evs) == 0 {
+			h(ReadStat{})
+			return
+		}
+		per := make(map[string]int, 8)
+		for _, ev := range evs {
+			per[ev.RunID]++
+		}
+		h(ReadStat{Rows: len(evs), PerRun: per})
+	}
+}
+
+// MaxSeq is the journal's current seq high-water mark. The seq is the events
+// table's rowid (schema.sql: AUTOINCREMENT), so the aggregate is O(1) — the
+// cheap check every derived fold takes before it reads, and the signal that a
+// fresh journal has regressed the seq a cache was folded to.
+func MaxSeq(ctx context.Context, d Doer) (int64, error) {
+	var max int64
+	row, err := d.QueryRow(ctx, "SELECT COALESCE(MAX(seq), 0) FROM events")
+	if err != nil {
+		return 0, err
+	}
+	if err := row.Scan(&max); err != nil {
+		return 0, err
+	}
+	return max, nil
 }
 
 // Doer is the narrow write/read surface. *Engine (autocommit) and *Tx (inside
@@ -69,19 +153,19 @@ func (e *Engine) AppendIdempotent(ctx context.Context, ev Event) (int64, bool, e
 
 // Events returns every row of one run in seq order.
 func (e *Engine) Events(ctx context.Context, runID string) ([]Event, error) {
-	return eventsQuery{e.db}.get(ctx, runID)
+	return eventsQuery{e.db, e.readCounter(runID)}.get(ctx, runID)
 }
 
 // AllEvents returns every row in the journal in seq order, across runs.
 func (e *Engine) AllEvents(ctx context.Context) ([]Event, error) {
-	return eventsQuery{e.db}.all(ctx)
+	return eventsQuery{e.db, e.allRunCounter()}.all(ctx)
 }
 
 // EventsAfter returns every row with seq > after, in seq order — the
 // read-side cursor the live streams resume from (SPEC-047 M5). A method
 // on *Engine only: a stream never runs inside a transaction.
 func (e *Engine) EventsAfter(ctx context.Context, after int64) ([]Event, error) {
-	return eventsQuery{e.db}.after(ctx, after)
+	return eventsQuery{e.db, e.allRunCounter()}.after(ctx, after)
 }
 
 // RunState replays one run's journal into its current state.
@@ -146,7 +230,7 @@ func (e *Engine) Transact(ctx context.Context, fn func(tx *Tx) error) error {
 		}
 	}()
 
-	if err := fn(&Tx{conn: conn}); err != nil {
+	if err := fn(&Tx{conn: conn, eng: e}); err != nil {
 		return err
 	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
@@ -160,6 +244,10 @@ func (e *Engine) Transact(ctx context.Context, fn func(tx *Tx) error) error {
 // commit together, or not at all.
 type Tx struct {
 	conn *sql.Conn
+	// eng is the engine the transaction runs on — the read-count seam's owner
+	// (Engine.SetReadHook), so a transaction's own decode is counted like any
+	// other. The zero value has none and takes the nil path.
+	eng *Engine
 }
 
 // Append adds one event inside the transaction.
@@ -236,8 +324,20 @@ const eventBindCount = 5 + cardArgCount
 const keyIndex = 4
 
 // Events returns one run's rows inside the transaction (read-your-writes).
+// The read-count seam counts it: a serve that appends inside a transaction
+// decodes the run's rows to check the append, and SPEC-055 AC4 counts that
+// decode as the read it is.
 func (t *Tx) Events(ctx context.Context, runID string) ([]Event, error) {
-	return eventsQuery{t.conn}.get(ctx, runID)
+	return eventsQuery{q: t.conn, count: t.readCounter(runID)}.get(ctx, runID)
+}
+
+// readCounter is Engine.readCounter for a transaction read. A Tx built with no
+// engine — the zero value a surface test reflects over — counts nothing.
+func (t *Tx) readCounter(runID string) func([]Event) {
+	if t.eng == nil {
+		return nil
+	}
+	return t.eng.readCounter(runID)
 }
 
 // AppendChecked appends only if the event is legal for the state its
@@ -316,7 +416,14 @@ const selectEventsSQL = `SELECT seq, ts, run_id, kind, payload_json,
     FROM events`
 
 // eventsQuery reads rows over any queryer (pool or transaction connection).
-type eventsQuery struct{ q queryer }
+// count is the read-count seam of Engine.SetReadHook: every read site passes
+// one, Tx.Events included, so a transaction's own decode is counted like any
+// other. It is nil only where no hook is installed — no hook on the Engine, or
+// a Tx built with no engine.
+type eventsQuery struct {
+	q     queryer
+	count func([]Event)
+}
 
 type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
@@ -346,7 +453,13 @@ func (eq eventsQuery) scan(rows *sql.Rows) ([]Event, error) {
 		}
 		out = append(out, ev)
 	}
-	return out, wrapBusy(rows.Err())
+	if err := rows.Err(); err != nil {
+		return nil, wrapBusy(err)
+	}
+	if eq.count != nil {
+		eq.count(out)
+	}
+	return out, nil
 }
 
 func (eq eventsQuery) get(ctx context.Context, runID string) ([]Event, error) {

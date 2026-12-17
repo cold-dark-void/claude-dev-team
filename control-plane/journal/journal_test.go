@@ -273,12 +273,13 @@ func TestAppendOnlyEnforcement(t *testing.T) {
 	// Layer 1: the package surface has no mutation call. The engine exposes
 	// Append, AppendIdempotent, and AppendChecked, and nothing that updates a
 	// row. This assertion fails the build if that set changes shape.
-	// SPEC-047 M5 adds exactly one read-side method, EventsAfter. Every other
+	// SPEC-047 M5 adds exactly one read-side method, EventsAfter. SPEC-055 AC4
+	// adds SetReadHook, a read-count observer that mutates no row. Every other
 	// name here is unchanged.
 	want := []string{
 		"AllEvents", "Append", "AppendChecked", "AppendIdempotent", "Close", "Events",
 		"EventsAfter", "ExecContext", "Path", "QueryContext", "QueryRow", "RunState",
-		"Transact",
+		"SetReadHook", "Transact",
 	}
 	if got := exportedMethods(&Engine{}); !reflect.DeepEqual(got, want) {
 		t.Errorf("Engine methods = %v, want %v", got, want)

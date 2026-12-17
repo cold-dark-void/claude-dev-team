@@ -224,6 +224,51 @@ func TestACompletionAppendedAfterOneBoardReadResolvesTheHalt(t *testing.T) {
 	}
 }
 
+// AC7 (SPEC-054 CDT-838's shape, v2.9.56): a run_suspended row appended after
+// one board read stands in the next — the tail fold replays the park onto the
+// cached state, so a parked run reads suspended with its own record, and the
+// served rows stay the full fold's rows.
+func TestASuspendedRunStandsInTheNextBoardRead(t *testing.T) {
+	eng := newEngine(t)
+	seedBoardRow(t, eng, "CDT-834", "CDT-834")
+	c := NewWithAdapter(eng, &hostadapter.Adapter{Agent: &fakeAgent{}})
+
+	ctx := context.Background()
+	if _, err := c.Runs(ctx); err != nil {
+		t.Fatalf("first read: %v", err)
+	}
+	seedBoardEvent(t, eng, "CDT-834", journal.KindRunSuspended,
+		journal.SuspendPayload{Detail: "suspended by the operator",
+			Lost: []journal.Blocker{{Kind: journal.BlockerSubagent, Name: "ic5"}}})
+
+	served, err := c.Runs(ctx)
+	if err != nil {
+		t.Fatalf("second read: %v", err)
+	}
+	var row RunStatus
+	for _, rs := range served {
+		if rs.RunID == "CDT-834" {
+			row = rs
+		}
+	}
+	if row.State != "suspended" {
+		t.Fatalf("CDT-834 = %q, want the parked state the tail fold replays", row.State)
+	}
+	if row.Suspend == nil || row.Suspend.Detail == "" || len(row.Suspend.Lost) != 1 {
+		t.Errorf("CDT-834 suspension = %+v, want the park's record (its detail, the item the unload ended)",
+			row.Suspend)
+	}
+	want := fullBoardRows(t, c)
+	if len(served) != len(want) {
+		t.Fatalf("served %d rows, want %d", len(served), len(want))
+	}
+	for i := range want {
+		if !reflect.DeepEqual(served[i], want[i]) {
+			t.Errorf("row %d = %+v, want the full fold's %+v", i, served[i], want[i])
+		}
+	}
+}
+
 // AC7: a regressed journal seq is a fresh journal under the same engine —
 // the cache resets and the full read answers the journal that exists.
 func TestARegressedJournalSeqResetsTheBoardCache(t *testing.T) {
