@@ -45,6 +45,12 @@ IMAGE=chief-conformance:cdt-714
 DOCKER_BIN=${DOCKER_BIN:-/home/devteam/bin/docker}
 export DOCKER_HOST=${DOCKER_HOST:-unix:///run/user/2000/docker.sock}
 CROP="$CONF/crop-shot.sh"
+# The CSS declaration dump, the three byte readings, and the pinned capture run
+# are shared with the shell and run-ticket lanes: one helper, three lanes
+# (Copy-extract, SPEC-003).
+SHOTS="$WEB/test-shots-lib.sh"
+# shellcheck source=./test-shots-lib.sh
+. "$SHOTS"
 UI_CSS="$ROOT/docs/mockups/chief-linear/ui.css"
 INDEX="$WEB/index.html"
 APP="$WEB/app.js"
@@ -365,45 +371,7 @@ hasnt AC8 "no renderer marks the pick itself" "$APP" 'classList.add("sel")'
 # --- AC9: chief-linear tokens, light and dark -------------------------------
 section "AC9 — the chief-linear palette only, light and dark both defined"
 
-# css_decls <sheet> — one "selector<TAB>declaration" line per declaration. The
-# witness reads declarations, not whole blocks: a block scan on the greedy side
-# reads the last var() of a line and calls the line checked.
-css_decls() {
-  awk '
-    BEGIN { inc = 0; sel = ""; at = "" }
-    {
-      line = $0
-      while (1) {
-        if (inc) {
-          e = index(line, "*/")
-          if (e == 0) { line = ""; break }
-          line = substr(line, e + 2); inc = 0
-        }
-        c = index(line, "/*")
-        if (c == 0) break
-        line = substr(line, 1, c - 1); inc = 1
-      }
-      gsub(/^[ \t]+|[ \t]+$/, "", line)
-      if (line == "") next
-      if (substr(line, length(line), 1) == "{") {
-        head = substr(line, 1, length(line) - 1)
-        gsub(/^[ \t]+|[ \t]+$/, "", head)
-        if (substr(head, 1, 1) == "@") { at = head; next }
-        sel = (sel == "" ? head : sel " " head); next
-      }
-      if (substr(line, length(line), 1) == "}") {
-        if (sel != "") { sel = ""; next }
-        at = ""; next
-      }
-      n = split(line, parts, ";")
-      for (i = 1; i <= n; i++) {
-        d = parts[i]
-        gsub(/^[ \t]+|[ \t]+$/, "", d)
-        if (d == "") continue
-        print sel "\t" d
-      }
-    }' "$1"
-}
+# css_decls comes from test-shots-lib.sh (sourced at the head).
 
 # AC9 constrains COLOUR, so the witness reads the colour declarations of every
 # rule the Runs page owns — the runs, board, kanban, and timeline families the
@@ -513,29 +481,7 @@ equals AC9 "light and dark are both defined" "1 :root and 1 body.dark" "$LIGHT :
 # --- AC10: the render set ---------------------------------------------------
 section "AC10 — three modes, light and dark, 1440x900, bytes only"
 
-ihdr() { # ihdr <png> -> "WxH" from the IHDR chunk; bytes only, never pixels
-  local f=$1
-  [ -f "$f" ] || { printf 'missing\n'; return 0; }
-  od -An -tu1 -N24 "$f" | tr -s ' \n' ' ' \
-    | awk '{w=$17*16777216+$18*65536+$19*256+$20; h=$21*16777216+$22*65536+$23*256+$24; print w"x"h}'
-}
-
-md5() { md5sum "$1" | awk '{print $1}'; }
-
-# run_shot <staging-dir> <screen> <theme> <container-user> — 0 when chromium
-# left a capture. One attempt; the caller owns the single documented retry.
-run_shot() {
-  local sd=$1 scr=$2 th=$3 us=$4
-  "$DOCKER_BIN" run --rm --network=none --user "$us" --read-only --tmpfs /tmp \
-    -e HOME=/tmp -v "$sd:/work" "$IMAGE" \
-    chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-    --allow-file-access-from-files --user-data-dir=/tmp/p \
-    --window-size=1440,1043 --virtual-time-budget=3000 \
-    --screenshot="/work/$scr-$th-cap.png" \
-    "file:///work/index.html?theme=$th" >"$IO/$scr-$th.log" 2>&1
-  [ -s "$sd/$scr-$th-cap.png" ]
-}
-
+# ihdr, md5, and run_shot come from test-shots-lib.sh (sourced at the head).
 if [ "$RENDERS" != "1" ]; then
   row AC10 "the render set" "6 PNGs at 1440x900" "skipped (CHIEF_RUNS_RENDERS=0)" SKIP
 elif [ ! -x "$DOCKER_BIN" ]; then
@@ -573,12 +519,12 @@ else
         for TH in light dark; do
           CAP="$SD/$SCR-$TH-cap.png"
           PNG="$RENDER_DIR/runs-$SCR-$TH.png"
-          if ! run_shot "$SD" "$SCR" "$TH" "${CHIEF_RENDER_USER:-$(id -u):$(id -g)}" \
+          if ! run_shot "$SD" "$SCR" "$TH" "" "${CHIEF_RENDER_USER:-$(id -u):$(id -g)}" \
             && grep -q "Permission denied" "$IO/$SCR-$TH.log" 2>/dev/null; then
             # A rootless daemon maps the host uid to a subuid, which the capture
             # mount denies. Inside such a container, root is the daemon's owner.
             # One retry, only for that cause.
-            run_shot "$SD" "$SCR" "$TH" "0:0"
+            run_shot "$SD" "$SCR" "$TH" "" "0:0"
           fi
           if [ -s "$CAP" ]; then
             if bash "$CROP" "$CAP" "$PNG" 1440 900 >"$IO/crop.log" 2>&1; then

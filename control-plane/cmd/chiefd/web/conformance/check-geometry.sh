@@ -14,7 +14,7 @@
 # inside the viewport, and the phone's true 390 px frame (frame390.html) for
 # the phone and for the desktop-mapped views (CDT-763-F3 N3: Needs Detail
 # Timeline), where the page's only law is that it never scrolls
-# sideways. Palette stays out: its backdrop overlay covers the viewport by
+# sideways. RunTicket stays out: its backdrop overlay covers the viewport by
 # design. NO reference comparison — the retargeted lane (T10)
 # measures the live rail's own pinned rows, re-derived from a measured run
 # of the chief-linear rail.

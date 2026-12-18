@@ -1009,6 +1009,35 @@ func plantTicket(t *testing.T, slug, frontmatter string) string {
 	return slug
 }
 
+// plantSeamScript writes one seam recorder at rel under root: the script
+// appends its argv to CHIEF_SEAM_LOG and exits code. The seams read the
+// scripts' exit codes, never a Go copy of the vocabulary, so every planter of
+// a seam fixture shares this writer.
+func plantSeamScript(t *testing.T, root, rel string, code int) {
+	t.Helper()
+	path := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("#!/usr/bin/env bash\nprintf '%%s\\n' \"$*\" >> \"$CHIEF_SEAM_LOG\"\nexit %d\n", code)
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// plantSeamScripts plants one recorder per rel path at a fresh fixture plugin
+// root, each with its own exit code, and records every call's argv.
+func plantSeamScripts(t *testing.T, codes map[string]int) (root, log string) {
+	t.Helper()
+	root = t.TempDir()
+	log = filepath.Join(t.TempDir(), "argv.log")
+	t.Setenv("CHIEF_SEAM_LOG", log)
+	for rel, code := range codes {
+		plantSeamScript(t, root, rel, code)
+	}
+	return root, log
+}
+
 // plantAutopilotParser plants the parser files the ticket route's seams exec —
 // skills/autopilot/parse-flags.sh (the autopilot token and the tier,
 // council-tier, and max-loc tokens) and skills/advisor/parse-flags.sh (the
@@ -1018,21 +1047,10 @@ func plantTicket(t *testing.T, slug, frontmatter string) string {
 // copy of the vocabulary.
 func plantAutopilotParser(t *testing.T, code int) (root, log string) {
 	t.Helper()
-	root = t.TempDir()
-	log = filepath.Join(t.TempDir(), "argv.log")
-	t.Setenv("CHIEF_SEAM_LOG", log)
-	for _, rel := range []string{"skills/autopilot/parse-flags.sh",
-		"skills/advisor/parse-flags.sh"} {
-		path := filepath.Join(root, rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		script := fmt.Sprintf("#!/usr/bin/env bash\nprintf '%%s\\n' \"$*\" >> \"$CHIEF_SEAM_LOG\"\nexit %d\n", code)
-		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return root, log
+	return plantSeamScripts(t, map[string]int{
+		"skills/autopilot/parse-flags.sh": code,
+		"skills/advisor/parse-flags.sh":   code,
+	})
 }
 
 // newTicketChief is the chief of the ticket-route tests: the fakes of

@@ -64,13 +64,16 @@ if ! mkdir -p "$STAGED/bin" "$STAGED/web" "$STAGED/out"; then
 fi
 
 # The static binaries (the container ships no toolchain): chiefd is the
-# product; seed, ssecat, and dlproxy are this lane's helpers. The Go build
-# runs on the host, as the live walk's does (SPEC-049: the build argv).
+# product; seed, ssecat, dlproxy, and rtmouse are this lane's helpers. rtmouse
+# is the CDT-869 real-input driver: it drives Chromium over the DevTools
+# protocol, so the lane's mouse and keyboard events are the browser's own. The
+# Go build runs on the host, as the live walk's does (SPEC-049: the build argv).
 build() { ( cd "$PLANE" && CGO_ENABLED=0 GOOS=linux go build -o "$STAGED/bin/$1" "./$2" ); }
 build chiefd ./cmd/chiefd || { echo "FAIL: chiefd build" >&2; exit 1; }
 build seed ./cmd/chiefd/web/conformance/stream/live/seed || { echo "FAIL: seed build" >&2; exit 1; }
 build ssecat ./cmd/chiefd/web/conformance/stream/live/ssecat || { echo "FAIL: ssecat build" >&2; exit 1; }
 build dlproxy ./cmd/chiefd/web/conformance/deep-links/proxy || { echo "FAIL: dlproxy build" >&2; exit 1; }
+build rtmouse ./cmd/chiefd/web/conformance/deep-links/rtmouse || { echo "FAIL: rtmouse build" >&2; exit 1; }
 
 # The staged page: the shipped files, with the lane's witness snippet loaded
 # before app.js (app.js opens the journal stream at parse time). The checkout
@@ -376,6 +379,40 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
     return;
   }
 
+  if (MODE === "rtcold") {
+    // CDT-869 AC2: the cold load of /runs?run=1 opens the dialog and keeps the
+    // parameter the URL asked for; the operator's close is what clears it, with
+    // replaceState, so the bar lands on /runs and the history grows by nothing.
+    // The window covers the page's own boot: the board read, the first paint,
+    // and the URL open that follows the read — the boot's second open is the
+    // one that used to clear the bar out from under the open dialog.
+    var rtSay = function (name) {
+      post(name, "run=" + (document.body.dataset.runTicket || "-") +
+        " path=" + location.pathname + " q=" + location.search +
+        " hist=" + history.length);
+    };
+    setTimeout(function () {
+      rtSay("rt-open");
+      var verb = document.getElementById("rt-close");
+      if (verb) { verb.click(); }
+      setTimeout(function () {
+        rtSay("rt-closed");
+        post("done", "rtcold-complete");
+      }, 600);
+    }, settle + 500);
+    return;
+  }
+
+  if (MODE === "rtmouse") {
+    // CDT-869 AC3: this page is driven from outside it. rtmouse dispatches the
+    // browser's own mouse and Tab events over the DevTools protocol and records
+    // every reading as its own witness, the done that closes the wave included.
+    // A click the page synthesises fires the row's listener on a node the
+    // field's blur has already removed — the very defect — so nothing here
+    // touches the dialog. The snippet keeps the page-fault witnesses running.
+    return;
+  }
+
   setTimeout(function () { post("done", "idle"); }, settle + 1000);
 })();
 SNIP
@@ -390,8 +427,25 @@ DB=/tmp/dl/run.db
 LOG=/tmp/dl/proxy.log
 RUN=qa-819
 SESS=s-qa-819
-export HOME=/tmp/dlhome DEVTEAM_MROOT=/tmp/dl DEVTEAM_STALL_LIMIT=270
+export HOME=/tmp/dlhome DEVTEAM_MROOT=/tmp/dl/store DEVTEAM_STALL_LIMIT=270
 mkdir -p /tmp/dl /tmp/dlhome /tmp/dl/work
+# CDT-869 AC3: the dialog's suggestions are served data — GET /v1/tickets reads
+# the plugin-owned backlog store through skills/backlog/sweep.sh merge-open, and
+# the lane ships no store. So the lane stages the store's shape in the tmpfs:
+# the dev-team manifest (the seam resolves its plugin root from the same MROOT)
+# and the verb's own JSONL answer. The wave reads the list and never routes, so
+# no other seam is reached.
+mkdir -p /tmp/dl/store/.claude-plugin /tmp/dl/store/skills/backlog
+printf '%s\n' '{"name":"dev-team","version":"0.0.0-lane"}' \
+  > /tmp/dl/store/.claude-plugin/plugin.json
+cat > /tmp/dl/store/skills/backlog/sweep.sh <<'SWEEP'
+#!/usr/bin/env bash
+# The lane's stand-in for `sweep.sh merge-open`: two open items in the verb's
+# own JSONL shape. The seam reads it and writes nothing.
+printf '%s\n' '{"linear_id":"CDT-869","slug":"run-ticket-dialog","title":"Chief Run a ticket dialog","status":"ready"}'
+printf '%s\n' '{"linear_id":"CDT-870","slug":"route-page-retired","title":"The route page is retired","status":"open"}'
+SWEEP
+chmod +x /tmp/dl/store/skills/backlog/sweep.sh
 # The transcript tree is keyed by the chiefd working directory (chief/output.go).
 cd /tmp/dl/work || exit 1
 PROJ=$(printf '%s' /tmp/dl/work | sed 's/[^A-Za-z0-9]/-/g')
@@ -400,6 +454,10 @@ mkdir -p "$TDIR"
 : > "$LOG"
 FAILED=0
 CHIEFD=0; PROXY=0; PROXY_SLOW=0; PIDS=""
+# The real-input wave (CDT-869 AC3) opens Chromium's DevTools socket on a port
+# of its own; no other wave needs one, so the flag stays empty for them.
+CDP_FLAG=""
+CDP_PORT=9223
 
 now() { date +%s%3N; }
 ok()  { echo "ok   ($1) $2"; }
@@ -448,8 +506,9 @@ wait_for() {
 open_page() {
   local tag=$1 path=$2 mode=$3 port=${4:-8111} join="?"
   case "$path" in *\?*) join="&" ;; esac
+  # shellcheck disable=SC2086
   timeout 150 chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-    --user-data-dir=/tmp/prof-"$tag" --window-size=1280,820 \
+    --user-data-dir=/tmp/prof-"$tag" --window-size=1280,820 $CDP_FLAG \
     "http://127.0.0.1:$port$path${join}page=$tag&mode=$mode&run=$RUN" \
     >"/tmp/dl/chromium-$tag.log" 2>&1 &
   PIDS="$PIDS $!"
@@ -474,6 +533,27 @@ run_wave() {
       bad "$ac" "page $tag never reported $wait_name"
     fi
   done
+  for p in $PIDS; do kill "$p" 2>/dev/null; done
+  PIDS=""
+}
+
+# mouse_wave TAG PATH MODE — one live page whose DevTools socket the rtmouse
+# driver drives: the mouse and Tab events are Chromium's own, so the blur race
+# a page-synthesised click hides is in play. The wave waits on the driver's own
+# done witness — in this mode the page's snippet reports faults only.
+mouse_wave() {
+  local tag=$1 path=$2 mode=$3 ac="${WAVE_AC:-AC3}"
+  PIDS=""
+  CDP_FLAG="--remote-debugging-port=$CDP_PORT"
+  open_page "$tag" "$path" "$mode"
+  CDP_FLAG=""
+  "$BIN/rtmouse" --debug "127.0.0.1:$CDP_PORT" \
+    --witness "http://127.0.0.1:8111/witness" --page "$tag" --match "page=$tag" \
+    >"/tmp/dl/rtmouse-$tag.log" 2>&1 &
+  PIDS="$PIDS $!"
+  if ! wait_for "[ -n \"\$(wlast done $tag)\" ]" 120000; then
+    bad "$ac" "the real-input driver never reported done on $tag"
+  fi
   for p in $PIDS; do kill "$p" 2>/dev/null; done
   PIDS=""
 }
@@ -752,6 +832,95 @@ else
   bad AC4 "Back did not re-derive the seam from the URL (${BACK:-no after-back witness})"
 fi
 
+# --- CDT-869 AC2: the cold load keeps its parameter; the close clears it ----
+# The deep link's open verb is the URL's, so the paint that opens the dialog
+# writes no history: the bar keeps ?run=1 while the dialog is up, and the
+# operator's close is the write that clears it — a replace, never a push.
+WAVE_AC=AC2 run_wave "rtcold:/runs?run=1:rtcold"
+RTO=$(wlast rt-open rtcold)
+RTC=$(wlast rt-closed rtcold)
+if [ -z "$RTO" ] || [ -z "$RTC" ]; then
+  bad AC2 "the cold-load page never reported the dialog (${RTO:-no rt-open} / ${RTC:-no rt-closed})"
+else
+  OQ=$(field "$RTO" q); CQ=$(field "$RTC" q)
+  case "$OQ" in *run=1*) OKEEP=1 ;; *) OKEEP=0 ;; esac
+  case "$CQ" in *run=1*) CCLEAR=0 ;; *) CCLEAR=1 ;; esac
+  if [ "$(field "$RTO" run)" = open ] && [ "$OKEEP" = 1 ]; then
+    ok AC2 "a cold load of /runs?run=1 opens the dialog and keeps the parameter (run=open q=$OQ)"
+  else
+    bad AC2 "the cold load lost the dialog or its parameter ($RTO)"
+  fi
+  if [ "$(field "$RTC" run)" = "-" ] && [ "$CCLEAR" = 1 ] \
+    && [ "$(field "$RTC" path)" = "/runs" ] \
+    && [ "$(field "$RTC" hist)" = "$(field "$RTO" hist)" ]; then
+    ok AC2 "closing a ?run=1 dialog clears run with replaceState (q=${CQ:-none} hist=$(field "$RTC" hist), path=/runs)"
+  else
+    bad AC2 "the close did not clear the parameter in place ($RTC)"
+  fi
+fi
+
+# --- CDT-869 AC3: a real mouse and a real Tab reach the rows ----------------
+# The rows are the operator's path to a served ticket, and the race lives
+# between the browser's mousedown and mouseup: the press focuses the row, the
+# field blurs, and a blur handler that hides the list pulls the rows out from
+# under the pointer, so the click lands on nothing and the accept never runs.
+# A click the page synthesises fires the row's own listener on a detached node
+# and cannot see that, so this wave is driven from OUTSIDE the page with
+# Chromium's own events (rtmouse, over the DevTools protocol) and read between
+# the press and the release. Focus moving out of the field/list pair closes the
+# list: the same readings prove both halves coexist.
+WAVE_AC=AC3 mouse_wave "rtm" "/runs?run=1" "rtmouse"
+RTT=$(wlast rt-typed rtm)
+RTP=$(wlast rt-press rtm)
+RTR=$(wlast rt-release rtm)
+RTI=$(wlast rt-tab-in rtm)
+RTO=$(wlast rt-tab-out rtm)
+RTL=$(wlast rt-leave rtm)
+if [ -z "$RTT" ] || [ -z "$RTP" ] || [ -z "$RTR" ]; then
+  bad AC3 "the real-input wave never read the list, the press, and the release (${RTT:-no rt-typed} / ${RTP:-no rt-press} / ${RTR:-no rt-release})"
+else
+  if [ "$(field "$RTT" rows)" -ge 1 ] 2>/dev/null && [ "$(field "$RTT" hidden)" = false ]; then
+    ok AC3 "the typed query paints the served rows ($(field "$RTT" rows) rows, list open)"
+  else
+    bad AC3 "the typed query painted no rows to click ($RTT)"
+  fi
+  if [ "$(field "$RTP" hidden)" = false ] && [ "$(field "$RTP" focus)" = rt-ticket ]; then
+    ok AC3 "a real press on a row leaves the field focused and the list standing (focus=rt-ticket hidden=false rows=$(field "$RTP" rows))"
+  else
+    bad AC3 "the press on a row blurred the field and took the list away ($RTP)"
+  fi
+  if [ "$(field "$RTR" value)" = "CDT-869" ] && [ "$(field "$RTR" hidden)" = true ]; then
+    ok AC3 "a real click on a row accepts its id into the field and closes the list (value=CDT-869 hidden=true)"
+  else
+    bad AC3 "the real click on a row never accepted the ticket ($RTR)"
+  fi
+fi
+if [ -z "$RTI" ] || [ -z "$RTO" ]; then
+  bad AC3 "the real-input wave never read the Tab branch (${RTI:-no rt-tab-in} / ${RTO:-no rt-tab-out})"
+else
+  if [ "$(field "$RTI" hidden)" = false ] && [ "$(field "$RTI" focus)" = rt-opt-0 ]; then
+    ok AC3 "Tab from the field lands on a row with the list standing (focus=rt-opt-0 hidden=false)"
+  else
+    bad AC3 "Tab from the field fell out of the list ($RTI)"
+  fi
+  case "$(field "$RTO" focus)" in
+    rt-opt-*) LEFT=0 ;;
+    *) LEFT=1 ;;
+  esac
+  if [ "$LEFT" = 1 ] && [ "$(field "$RTO" hidden)" = true ]; then
+    ok AC3 "Tab on out of the rows closes the list (hidden=true focus=$(field "$RTO" focus))"
+  else
+    bad AC3 "Tab out of the rows left it standing ($RTO)"
+  fi
+fi
+if [ -z "$RTL" ]; then
+  bad AC3 "the real-input wave never read a focus leaving the pair"
+elif [ "$(field "$RTL" hidden)" = true ]; then
+  ok AC3 "a real click that leaves the field and the list closes the list (hidden=true focus=$(field "$RTL" focus))"
+else
+  bad AC3 "focus left the field and the list and it stayed standing ($RTL)"
+fi
+
 # --- observations (recorded, never asserted) ---------------------------
 echo "obs  (lane) witness lines: $(grep -c '/witness?' "$LOG")"
 echo "obs  (lane) page faults: jserror=$(grep -c '/witness?name=jserror' "$LOG") jsreject=$(grep -c '/witness?name=jsreject' "$LOG")"
@@ -763,7 +932,7 @@ kill "$PROXY_SLOW" 2>/dev/null
 kill "$CHIEFD" 2>/dev/null
 cp "$LOG" /out/proxy.log 2>/dev/null || true
 cp /tmp/dl/table.txt /out/table.txt 2>/dev/null || true
-for f in /tmp/dl/chromium-*.log /tmp/dl/chiefd.log; do cp "$f" /out/ 2>/dev/null || true; done
+for f in /tmp/dl/chromium-*.log /tmp/dl/chiefd.log /tmp/dl/rtmouse-*.log; do cp "$f" /out/ 2>/dev/null || true; done
 if [ "$FAILED" -ne 0 ]; then
   echo "deep-links: FAIL (see the FAIL lines and the table above)"
   exit 1

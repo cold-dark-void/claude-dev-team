@@ -306,6 +306,144 @@ func (v *bashAdvisorFlags) pluginFile(rel string) (string, error) {
 	return pluginFile(v.root, rel)
 }
 
+// ModelSlugValidator is the model-override seam of the ticket route
+// (SPEC-056 ### CDT-869 AC4): the model-slug grammar is the plugin's own —
+// skills/model-map/slug-grammar.sh (SPEC-037 M37) — never a Go copy of the
+// charset.
+type ModelSlugValidator interface {
+	// ValidateSlug refuses a slug the grammar's reject class refuses, with
+	// ErrIllegalModelSlug.
+	ValidateSlug(ctx context.Context, slug string) error
+}
+
+// slugGrammarWarn is the seam script's warn exit class: a well-formed slug
+// whose prefix the roster does not know. The script names the caller as the
+// decider, and the Chief rides it — a new model family is not a malformed
+// request.
+const slugGrammarWarn = 2
+
+// bashModelSlug is the seam over skills/model-map/slug-grammar.sh `--check`.
+// The script is exec'd as argv with the token as one value, and its exit class
+// is the grammar's verdict — the bashAdvisorFlags shape.
+type bashModelSlug struct {
+	root func() (string, error)
+}
+
+// ValidateSlug execs the grammar with the model the request names.
+func (v *bashModelSlug) ValidateSlug(ctx context.Context, slug string) error {
+	script, err := v.pluginFile("skills/model-map/slug-grammar.sh")
+	if err != nil {
+		return err
+	}
+	_, err = bash(ctx, []string{script, "--check", slug})
+	if err == nil {
+		return nil
+	}
+	if exitCodeOf(err) == slugGrammarWarn {
+		return nil
+	}
+	return fmt.Errorf("%w: %q is refused by the plugin's model-slug grammar (%v)",
+		ErrIllegalModelSlug, slug, err)
+}
+
+func (v *bashModelSlug) pluginFile(rel string) (string, error) {
+	return pluginFile(v.root, rel)
+}
+
+// TicketReader is the read-only ticket-store seam (SPEC-056 ### CDT-869 AC3):
+// the open items of the plugin-owned backlog store, for the Run a ticket
+// dialog's suggestions. The control plane owns no ticket record — this seam
+// reads, and there is no write verb.
+type TicketReader interface {
+	// Open answers the store's open items. A store the seam cannot read is
+	// the empty set, never a failure the page has to answer.
+	Open(ctx context.Context) ([]TicketSummary, error)
+}
+
+// TicketSummary is one open store item as the dialog lists it: the id a
+// ticket route runs, the item's title, and its state in the store's own words.
+type TicketSummary struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	State string `json:"state"`
+}
+
+// openTicketsCap bounds one store read: a project's backlog is a list a page
+// can render, and a read that answers more than this is truncated, never sent
+// whole.
+const openTicketsCap = 300
+
+// sweepOpenTickets is the seam over skills/backlog/sweep.sh `merge-open` — the
+// store's own open-item read, exec'd as argv, stdin unused. An empty
+// --linear-json names no tracker file (the verb's documented /dev/null path),
+// so the answer is the local store alone and chiefd gains no Linear
+// dependency. Every failure — no script, no store directory, a store the
+// process cannot read, output the verb did not write — is the empty set with a
+// nil error: the dialog opens with no suggestions and its form still submits
+// (AC3). The read writes nothing.
+type sweepOpenTickets struct {
+	// root is the plugin root the verb is resolved from.
+	root func() (string, error)
+	// store is the backlog root ($MROOT — SPEC-009 § Backlog root rule).
+	store func() (string, error)
+}
+
+// sweepTicketRow is one JSONL row of the merge-open verb. Only the four fields
+// the dialog reads are decoded; the verb's rest is data the seam ignores.
+type sweepTicketRow struct {
+	LinearID string `json:"linear_id"`
+	Slug     string `json:"slug"`
+	Title    string `json:"title"`
+	Status   string `json:"status"`
+}
+
+// Open runs `sweep.sh merge-open` for the store's open items.
+func (s *sweepOpenTickets) Open(ctx context.Context) ([]TicketSummary, error) {
+	script, err := s.pluginFile("skills/backlog/sweep.sh")
+	if err != nil {
+		return nil, nil
+	}
+	store, err := s.store()
+	if err != nil {
+		return nil, nil
+	}
+	out, err := bash(ctx, []string{script, "merge-open",
+		"--linear-json", "", "--local-root", store})
+	if err != nil {
+		return nil, nil
+	}
+	var tickets []TicketSummary
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var row sweepTicketRow
+		if jsonUnmarshal([]byte(line), &row) != nil {
+			continue
+		}
+		// A store item's run id is its tracker id when it has one; the slug is
+		// the id an item added without a tracker carries (SPEC-046 M8).
+		id := strings.TrimSpace(row.LinearID)
+		if id == "" {
+			id = strings.TrimSpace(row.Slug)
+		}
+		if id == "" {
+			continue
+		}
+		tickets = append(tickets, TicketSummary{ID: id,
+			Title: strings.TrimSpace(row.Title), State: strings.TrimSpace(row.Status)})
+		if len(tickets) >= openTicketsCap {
+			break
+		}
+	}
+	return tickets, nil
+}
+
+func (s *sweepOpenTickets) pluginFile(rel string) (string, error) {
+	return pluginFile(s.root, rel)
+}
+
 func (p *intercomPhone) pluginFile(rel string) (string, error) {
 	return pluginFile(p.root, rel)
 }

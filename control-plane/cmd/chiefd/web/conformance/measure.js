@@ -1,7 +1,7 @@
 // CDT-714 T3 measurement driver (SPEC-048 M2/M3): one file appended to BOTH
 // sides. The live side's state is set through the page's own pathways — the
 // body[data-view] assignment, the board's drawer, the run page, the
-// palette's Ctrl+K — never by patching page code; the reference side is
+// Run a ticket dialog's Ctrl+K — never by patching page code; the reference side is
 // already its one screen. Every [data-conf] element the active view shows is
 // measured (CDT-753-C2): a folded or zero-box element is outside the screen
 // the state names. Each measured element carries its
@@ -42,7 +42,8 @@
 
   // The screen's live state — the spec's screen↔view table, keyed by the
   // reference page's name. `open` names the overlay the screen carries on
-  // top of the view: the board's drawer, the run page, or the palette.
+  // top of the view: the board's drawer, the run page, or the Run a ticket
+  // dialog (SPEC-056 ### CDT-869 AC1 — the overlay the palette's slot took).
   // CDT-868 AC1/AC5: the three runs surfaces are modes of the ONE Runs page, so
   // a screen names a view plus a mode, and the Console screen is gone with its
   // page. The mode is set through the page's own setRunsMode.
@@ -54,7 +55,14 @@
     Kanban: { view: "runs", mode: "board" },
     Timeline: { view: "runs", mode: "timeline" },
     Chat: { view: "chat" },
-    Palette: { view: "runs", mode: "list", open: "palette" },
+    RunTicket: { view: "runs", mode: "list", open: "run-ticket" },
+    // CDT-869 AC7/AC8: the dialog's own shots. The overlay rides each view it
+    // opens over, and the two answer states seed through the page's own status
+    // verb — the same rtSay the route handler calls, so no page code is patched.
+    RunTicketChat: { view: "chat", open: "run-ticket" },
+    RunTicketRuns: { view: "runs", mode: "list", open: "run-ticket" },
+    RunTicketResult: { view: "runs", mode: "list", open: "run-ticket", seed: "routed" },
+    RunTicketError: { view: "runs", mode: "list", open: "run-ticket", seed: "refused" },
     Phone: { view: "summary" }
   };
 
@@ -79,10 +87,26 @@
     if (st.open === "run-page" && need("openDetail", window.openDetail)) {
       await window.openDetail(conf.pick || "");
     }
-    if (st.open === "palette") {
+    if (st.open === "run-ticket") {
       // The page's own shortcut: one keydown its document listener answers.
       document.dispatchEvent(new KeyboardEvent("keydown",
         { key: "k", ctrlKey: true, bubbles: true }));
+      const field = document.getElementById("rt-ticket");
+      if (field) {
+        // The field answers by its own input verb, so the premise line and the
+        // suggestion list ride the served store read (CDT-869 AC3, AC4).
+        field.value = "CDT-847";
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      // The answer states ride the page's own status verb (CDT-869 AC7).
+      if (st.seed === "refused" && typeof window.rtSay === "function") {
+        window.rtSay("refused", 'Refused (400): chief: invalid input: "ship" '
+          + "is not one of orchestrate, kickoff, epic, debug");
+      } else if (st.seed === "routed" && typeof window.rtSay === "function") {
+        window.rtSay("routed", "Run CDT-847-r1 started. "
+          + "Model sonnet (map). The Chief runs /orchestrate CDT-847 "
+          + "--tier=standard --autopilot=patch.");
+      }
     }
     await drain(24);
     const got = document.body.dataset.view;
@@ -95,8 +119,8 @@
     if (st.open === "run-page" && document.getElementById("detail").hidden) {
       fail("state: the run page never opened for " + conf.pick);
     }
-    if (st.open === "palette" && document.getElementById("palette-backdrop").hidden) {
-      fail("state: the palette never opened on Ctrl+K");
+    if (st.open === "run-ticket" && document.getElementById("run-ticket-backdrop").hidden) {
+      fail("state: the Run a ticket dialog never opened on Ctrl+K");
     }
   }
 
@@ -120,8 +144,8 @@
   // shared DOM, so a fold hides a whole screen's markers. A zero-box element
   // carries a meaningless rect (every rect value 0) and a folded one is hidden;
   // neither belongs in the measured set. `position: fixed` is the exception —
-  // a fixed container is visible with a null offsetParent (the palette
-  // backdrop, style.css:1521, and the fixed board header, style.css:2295).
+  // a fixed container is visible with a null offsetParent (the dialog's scrim
+  // .rt-backdrop, and the fixed board header).
   function isActive(node, r) {
     if (r.width <= 0 || r.height <= 0) return false;
     if (node.offsetParent !== null) return true;

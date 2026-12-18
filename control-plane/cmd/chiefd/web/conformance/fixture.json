@@ -1,5 +1,7 @@
 {
   "provenance": {
+    "ticket_query": "cdt-67",
+    "ticket_query_note": "CDT-869 AC3 (carrying CDT-753-C6 wave 5b ruling Q1): the string the Run a ticket dialog's field carries. The seam (fixture-view.js) types it into the staged page's field, so the suggestion list answers the same cdt-67 tickets the board draws. app.js rtMatches filters on the served id and title, so the string is a substring of those words, never a command line.",
     "journal": "docs/mockups/chief-ui-canvas/reference (the ratified artboards) — CDT-753-C6 operator ruling option 1 re-records the fixture to the dataset the artboards depict",
     "recorded_at": "2026-12-04T20:10:00Z",
     "recorded_with": "read off the reference pages with the conformance text dump (stage.sh ref + the pinned container), one run per row: the run ids, tickets, premises, hosts, workflows, stints, halt reasons and retry budgets, slot states, and the ages the artboards print; every events[] row is a journal-schema row (control-plane/journal/schema.sql) for that dataset, with the payload the closed kind set carries. CDT-763-C4 re-records the dataset with the six runs' titles as closed ticket.title pairs (the CDT-763-C3 write point: an intent naming the title, the outcome closing it), the probe's agent.start intent naming its runner type, and the hosts the artboards print; the seqs renumber over the inserted rows. CDT-763-C12 F1 appends devteam-setup-probe-r2 (seqs 66-73): the dataset's premise-only attempt-2 run — no ticket.title pair, the premise on an agent.premise outcome, the attempt on the -r2 id and the agent.start intent — so the conformance lane exercises the title-over-premise precedence and the `· attempt N` suffix the titled runs never render. CDT-763-F3 ruling T1 drops the ticket from the two probe runs' run_claimed payloads (seqs 56 and 66): the probe runs are genuinely ticket-less, so every key cell reads the artboard's own \"probe\" word (runs.html:9, kanban.html, today.html) and the journaled title \"Setup probe\" reaches the row once.",
@@ -17,8 +19,6 @@
     ],
     "pick": "cdt-671-progress-signal",
     "pick_note": "the run the staged drawer, run page, and Console pane answer (chief-linear's detail.html and console.html answer cdt-671-progress-signal); a pointer to a recorded run, not a row. It is the parked halt (provenance.halt_ruling), so its pane is the decision pane the needs screen draws. The runs screen keeps the default: runs.html selects the CDT-671 row and its detail pane answers the same run.",
-    "palette_query": "cdt-67",
-    "palette_query_note": "CDT-753-C6 wave 5b ruling Q1 (CDT-759 defdcc8b): the string the Palette artboard's input carries. The seam (fixture-view.js) types it into the staged page's field, so the ticket group answers the same four cdt-67 tickets the board draws. app.js paletteMatches filters an entry on its own label and hint, so the string is a substring of those words, never a command line.",
     "artboards": {
       "Main.html": {
         "runs": "all six",
@@ -62,7 +62,7 @@
         "thread": "provenance.chat: the operator's own words, the Chief's answer with its run card, the urgency head's notice card, the shipped reading"
       },
       "Palette.html": {
-        "runs": "the ticket group lists the tickets the journal serves whose words carry the typed string; the artboard types \"cdt-67\" (provenance.palette_query, typed by the seam) and draws the four cdt-67 tickets in the board's own urgency order — CDT-671, CDT-670, CDT-672, CDT-673",
+        "runs": "the ticket group listed the tickets the journal serves whose words carry the typed string; the artboard types \"cdt-67\" and draws the four cdt-67 tickets in the board's own urgency order — CDT-671, CDT-670, CDT-672, CDT-673. CDT-869 AC9 retires the palette surface: the typed string rides the Run a ticket dialog's field now (provenance.ticket_query).",
         "actions": "the selected run's gate verbs (S, R, /, O)"
       },
       "Mobile.html": {

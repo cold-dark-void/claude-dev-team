@@ -49,6 +49,27 @@ var surfaces = map[string]Surface{
 // RouteKinds is the closed route-kind set, in AC order.
 var RouteKinds = []string{"defect", "idea", "epic", "ticket"}
 
+// RunWorkflows is the closed workflow set of a ticket route, in the order the
+// Run a ticket dialog lists it (SPEC-056 ### CDT-869 AC4). Each name is a real
+// plugin Surface the Chief invokes; the field is the operator's choice of
+// which one a ticket rides.
+var RunWorkflows = []string{"orchestrate", "kickoff", "epic", "debug"}
+
+// defaultRunWorkflow is the workflow a ticket route rides when the request
+// names none — today's answer, byte for byte: SPEC-045 M1's /orchestrate.
+const defaultRunWorkflow = "orchestrate"
+
+// workflowSurfaces maps each workflow name of RunWorkflows to the Surface it
+// runs. Three are the Surfaces the route kinds already ride; /kickoff is the
+// one the dialog's choice adds. The Kind stays the route kind of the request
+// that names the workflow.
+var workflowSurfaces = map[string]Surface{
+	"orchestrate": surfaces["ticket"],
+	"kickoff":     {"ticket", "kickoff", "skills/kickoff/SKILL.md"},
+	"epic":        surfaces["epic"],
+	"debug":       surfaces["defect"],
+}
+
 // ticketIDRE is the run-id grammar SPEC-045 M2 pins for a ticket id: the id
 // becomes both a run id and the backlog item's file name, so a path
 // separator or a `..` segment never reaches either.
@@ -57,6 +78,18 @@ var ticketIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // defaultAutopilot is the token a ticket route composes when the request
 // names none (SPEC-045 M3).
 const defaultAutopilot = "auto"
+
+// autopilotOff is the Run a ticket dialog's attended choice
+// (SPEC-056 ### CDT-869 AC4): the run rides its Surface with the gates
+// answering to the operator, so the command composes no --autopilot flag at
+// all. Every other token is the plugin parser's vocabulary (SPEC-045 M3);
+// "off" is the Chief's word for the absent flag, so the seam is skipped for it.
+const autopilotOff = "off"
+
+// modelSourceRequest is the model_source of a run whose model the request
+// named (SPEC-056 ### CDT-869 AC4). The Model map's own sources are "map" and
+// "tier-default"; a third name keeps the override answerable to its origin.
+const modelSourceRequest = "request"
 
 // advisorOn is the with_advisor value that composes the valueless
 // --with-advisor flag; any other non-empty value is the model token
@@ -145,6 +178,15 @@ type Chief struct {
 	tickets TicketCreator
 	models  ModelResolver
 	phone   Phone
+
+	// openTickets is the read-only seam of the ticket store that
+	// GET /v1/tickets serves (SPEC-056 ### CDT-869 AC3). It reads the store
+	// and writes nothing: the control plane owns no ticket record.
+	openTickets TicketReader
+
+	// slug is the model-slug grammar seam of the ticket route's model
+	// override (SPEC-056 ### CDT-869 AC4).
+	slug ModelSlugValidator
 
 	// autopilot is the autopilot-token seam of the ticket route
 	// (SPEC-045 M3): the vocabulary is the plugin's flag parser, never a
@@ -359,6 +401,18 @@ func WithAdvisorValidator(v AdvisorValidator) Option {
 	return func(c *Chief) { c.advisor = v }
 }
 
+// WithTicketReader replaces the read-only ticket-store seam of
+// GET /v1/tickets (SPEC-056 ### CDT-869 AC3).
+func WithTicketReader(r TicketReader) Option {
+	return func(c *Chief) { c.openTickets = r }
+}
+
+// WithModelSlugValidator replaces the model-slug grammar seam of the ticket
+// route's model override (SPEC-056 ### CDT-869 AC4).
+func WithModelSlugValidator(v ModelSlugValidator) Option {
+	return func(c *Chief) { c.slug = v }
+}
+
 // WithSID pins the Intercom session id of the operator channel.
 func WithSID(sid string) Option { return func(c *Chief) { c.SID = sid } }
 
@@ -418,6 +472,12 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 	if c.advisor == nil {
 		c.advisor = &bashAdvisorFlags{root: c.pluginRoot}
 	}
+	if c.slug == nil {
+		c.slug = &bashModelSlug{root: c.pluginRoot}
+	}
+	if c.openTickets == nil {
+		c.openTickets = &sweepOpenTickets{root: c.pluginRoot, store: c.mroot}
+	}
 	if c.Shims == nil {
 		c.Shims = newShimSockets(c.mroot)
 	}
@@ -453,6 +513,17 @@ type RouteRequest struct {
 	// patch, minor, major, or master — validated by the plugin's own flag
 	// parser. Empty is auto.
 	Autopilot string `json:"autopilot,omitempty"`
+	// Workflow is the Surface a ticket route rides: one of RunWorkflows.
+	// Empty is the route's own answer — /orchestrate, and /epic for an epic
+	// id (SPEC-056 ### CDT-869 AC4). The field is the Run a ticket dialog's
+	// single-choice control.
+	Workflow string `json:"workflow,omitempty"`
+	// Model is the optional model override of a ticket route
+	// (SPEC-056 ### CDT-869 AC4). Empty is the Model map resolution; a value
+	// the plugin's own model-slug grammar admits wins the run's model, with
+	// model_source "request". It is a ticket-route field: every other kind
+	// refuses it by name.
+	Model string `json:"model,omitempty"`
 	// The run options of a ticket route (SPEC-046 M1). Every field is a
 	// string so "empty composes nothing" is one rule and the numeric fields
 	// keep the text form the validation seams pass to the plugin's parsers.
@@ -552,6 +623,38 @@ func (r RouteRequest) presentOptionFields(epicOnly bool) []string {
 	return present
 }
 
+// dialogFields names the present fields the Run a ticket dialog adds
+// (SPEC-056 ### CDT-869 AC4). They are a ticket route's alone, so the refusal
+// text names them the way the run options' does.
+func (r RouteRequest) dialogFields() []string {
+	var present []string
+	if strings.TrimSpace(r.Workflow) != "" {
+		present = append(present, "workflow")
+	}
+	if strings.TrimSpace(r.Model) != "" {
+		present = append(present, "model")
+	}
+	return present
+}
+
+// ticketWorkflow answers the workflow a ticket route rides: the request's
+// named value from RunWorkflows, or the default with named false when the
+// field is empty. A value outside the closed set is the named refusal, and it
+// lands in the syntax layer — before any seam execs.
+func ticketWorkflow(raw string) (string, bool, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return defaultRunWorkflow, false, nil
+	}
+	for _, wf := range RunWorkflows {
+		if wf == name {
+			return wf, true, nil
+		}
+	}
+	return "", false, fmt.Errorf("%w: %q is not one of %s", ErrIllegalWorkflow,
+		strings.TrimSpace(raw), strings.Join(RunWorkflows, ", "))
+}
+
 // ChildRequest is one child ticket of an epic route.
 type ChildRequest struct {
 	Title string `json:"title"`
@@ -609,6 +712,13 @@ func (c *Chief) Route(ctx context.Context, req RouteRequest) (*RouteResult, erro
 	// The run options are the ticket route's alone (SPEC-046 M1): every
 	// other kind refuses them before it writes a record.
 	if req.Kind != "ticket" {
+		// The dialog's two fields ride a ticket route alone
+		// (SPEC-056 ### CDT-869 AC4): the workflow is a ticket's Surface
+		// choice and the model override names a run of an existing ticket.
+		if fields := req.dialogFields(); len(fields) > 0 {
+			return nil, fmt.Errorf("%w: the %s route carries no run dialog fields (%s)",
+				ErrInvalid, req.Kind, strings.Join(fields, ", "))
+		}
 		if fields := req.optionFields(); len(fields) > 0 {
 			return nil, fmt.Errorf("%w: the %s route carries no run options (%s)",
 				ErrInvalid, req.Kind, strings.Join(fields, ", "))
@@ -654,6 +764,13 @@ func (c *Chief) Route(ctx context.Context, req RouteRequest) (*RouteResult, erro
 		if err != nil {
 			return nil, err
 		}
+		// The dialog's workflow field joins the syntax layer, beside the id
+		// and the numeric options: a name outside the closed set is refused
+		// before any seam execs (SPEC-056 ### CDT-869 AC4).
+		workflow, named, err := ticketWorkflow(req.Workflow)
+		if err != nil {
+			return nil, err
+		}
 		opts := req.runOptions()
 		// The SPEC-046 M3 refusal order: syntax, then the parser seams, then
 		// the item read, then the M4 epic refusal — every refusal lands
@@ -668,8 +785,12 @@ func (c *Chief) Route(ctx context.Context, req RouteRequest) (*RouteResult, erro
 		if token == "" {
 			token = defaultAutopilot
 		}
-		if err := c.autopilot.Validate(ctx, token); err != nil {
-			return nil, err
+		// "off" names the absent flag, so the plugin parser has no token of it
+		// to read (SPEC-056 ### CDT-869 AC4).
+		if token != autopilotOff {
+			if err := c.autopilot.Validate(ctx, token); err != nil {
+				return nil, err
+			}
 		}
 		if err := c.options.Validate(ctx, opts); err != nil {
 			return nil, err
@@ -678,6 +799,17 @@ func (c *Chief) Route(ctx context.Context, req RouteRequest) (*RouteResult, erro
 			if err := c.advisor.Validate(ctx, opts.WithAdvisor); err != nil {
 				return nil, err
 			}
+		}
+		// The dialog's model override joins the seam layer: the grammar is the
+		// plugin's own (skills/model-map/slug-grammar.sh, SPEC-037 M37). A model
+		// the request names wins the map resolution, and the source names where
+		// it came from — the dialog's result region renders both
+		// (SPEC-056 ### CDT-869 AC4/AC7). An empty field composes nothing.
+		if override := strings.TrimSpace(req.Model); override != "" {
+			if err := c.slug.ValidateSlug(ctx, override); err != nil {
+				return nil, err
+			}
+			res.Model, res.ModelSource = override, modelSourceRequest
 		}
 		opts.Autopilot = token
 		if !hostadapter.ValidHost(req.Host) {
@@ -691,16 +823,25 @@ func (c *Chief) Route(ctx context.Context, req RouteRequest) (*RouteResult, erro
 		if err != nil {
 			return nil, err
 		}
-		if item.Kind == "epic" {
-			if fields := req.orchestrateOnlyFields(); len(fields) > 0 {
-				return nil, fmt.Errorf("%w: the epic route carries no orchestrate options (%s)",
-					ErrOrchestrateOnlyOption, strings.Join(fields, ", "))
-			}
-			// The run rides the epic surface: /epic, not /orchestrate.
-			surface = surfaces["epic"]
-			res.Surface = surface
+		// An unnamed workflow follows the item, today's rule: an epic id rides
+		// /epic, every other id /orchestrate. A named one is the operator's
+		// choice and it stands (SPEC-056 ### CDT-869 AC4).
+		if !named && item.Kind == "epic" {
+			workflow = surfaces["epic"].Name
 		}
-		res.Command = composeRunCommand(surface.Name, id, opts)
+		surface = workflowSurfaces[workflow]
+		res.Surface = surface
+		// The SPEC-046 M4 refusal, extended from the epic id to every workflow
+		// that rides another Surface: the tier, council-tier, max-loc,
+		// concurrency, and advisor options are /orchestrate's vocabulary, so a
+		// route that names another Surface refuses them by name.
+		if workflow != defaultRunWorkflow {
+			if fields := req.orchestrateOnlyFields(); len(fields) > 0 {
+				return nil, fmt.Errorf("%w: the %s route carries no orchestrate options (%s)",
+					ErrOrchestrateOnlyOption, workflow, strings.Join(fields, ", "))
+			}
+		}
+		res.Command = composeRunCommand(workflow, id, opts)
 		// The operator's free text rides after the pinned option order
 		// (SPEC-045 ### CDT-742 AC1): one space and the trimmed text, so the
 		// premise the run is sent is the command plus the text. Absent or
@@ -1042,9 +1183,14 @@ func composeRunCommand(workflow, id string, opts routeOptions) string {
 		}
 		args = append(args, flag)
 	}
-	if opts.Autopilot == autopilotBare {
+	switch opts.Autopilot {
+	case autopilotBare:
 		args = append(args, "--autopilot")
-	} else {
+	case autopilotOff:
+		// The attended run composes no flag at all — the Surface's gates
+		// answer to the operator (SPEC-056 ### CDT-869 AC4).
+	case "":
+	default:
 		args = append(args, "--autopilot="+opts.Autopilot)
 	}
 	return strings.Join(args, " ")

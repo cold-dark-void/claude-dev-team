@@ -62,7 +62,7 @@ fi
 case "$MODE" in
   live|ref|render)
     [ -n "$SCREEN" ] || { echo "usage: stage.sh live|ref|render <Screen> <dest-dir>" >&2; exit 2; }
-    case " Runs Needs Detail Today Kanban Timeline Chat Palette Phone " in
+    case " Runs Needs Detail Today Kanban Timeline Chat RunTicket RunTicketChat RunTicketRuns RunTicketResult RunTicketError Phone " in
       *" $SCREEN "*) ;;
       *) echo "stage: unknown screen: $SCREEN" >&2; exit 2 ;;
     esac

@@ -51,11 +51,21 @@ var (
 	// (SPEC-033 N14).
 	ErrIllegalOptionNumber = fmt.Errorf("%w: run option is not a positive integer",
 		ErrInvalid)
-	// ErrOrchestrateOnlyOption is a run option an epic id carries (SPEC-046
-	// M4): /epic takes --worktree and --release alone, so the option does not
-	// apply and the route refuses it by name.
-	ErrOrchestrateOnlyOption = fmt.Errorf("%w: option does not apply to an epic id",
+	// ErrOrchestrateOnlyOption is a run option a route that rides another
+	// Surface carries (SPEC-046 M4, extended by SPEC-056 ### CDT-869 AC4):
+	// /epic, /kickoff, and /debug take --worktree and --release alone, so the
+	// option does not apply and the route refuses it by name.
+	ErrOrchestrateOnlyOption = fmt.Errorf("%w: option does not apply to this workflow",
 		ErrInvalid)
+	// ErrIllegalWorkflow is a run workflow outside the closed set a ticket
+	// route can ride (SPEC-056 ### CDT-869 AC4): the dialog's single-choice
+	// field names the Surface the run rides, so anything outside RunWorkflows
+	// is a malformed request. It chains to ErrInvalid for the same 400 answer.
+	ErrIllegalWorkflow = fmt.Errorf("%w: illegal run workflow", ErrInvalid)
+	// ErrIllegalModelSlug is a model override the plugin's own model-slug
+	// grammar refuses (SPEC-056 ### CDT-869 AC4):
+	// skills/model-map/slug-grammar.sh exits 1 on it.
+	ErrIllegalModelSlug = fmt.Errorf("%w: illegal model override", ErrInvalid)
 	// ErrNotStoppable refuses a stop of a run outside running and claimed
 	// (SPEC-045 M4/AC7). The state is the reason, so it is a conflict.
 	ErrNotStoppable = errors.New("chief: the run is not stoppable")

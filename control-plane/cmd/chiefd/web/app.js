@@ -1,8 +1,8 @@
 // chiefd web UI — everything on this page rides the Chief's /v1 endpoints.
 // No other endpoint exists for the UI alone, and no terminal tab is needed.
 // The home view is the two-pane triage (CDT-697 AC1): the Needs-you inbox
-// left, the decision pane right. The route form and the console (run board,
-// panels, chat, graph) ride the nav; the run detail is its own view.
+// left, the decision pane right. The four rail views ride the nav; the run
+// detail is its own view, and the Run a ticket dialog opens over any of them.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -119,7 +119,7 @@ const VIEWS = [
 // RAIL_ROW maps a view onto the rail row that is current for it (CDT-867 AC1).
 // The rail carries four rows — Needs you, Runs, Chat, Today — so the Runs row
 // answers the list, the board mode, the timeline mode, and an open run detail,
-// and a view with no row of its own (the console, the route form, the palette)
+// and a view with no row of its own (the console, the run detail's own page)
 // lights nothing.
 const RAIL_ROW = { runs: "runs", detail: "runs" };
 
@@ -212,7 +212,6 @@ renderPageHeads();
 
 function showView(view) {
   document.body.dataset.view = view;
-  $("route-view").hidden = view !== "route";
   const railRow = RAIL_ROW_ID[view] || "";
   for (const [name, id, section] of VIEWS) {
     if (section) $(section).hidden = view !== name;
@@ -439,17 +438,21 @@ let historyDepth = 0;
 // the step already walking, and popstate clears it.
 let backInFlight = false;
 
-// --- The Run a ticket seam (CDT-867 AC2) -----------------------------
-// openRunTicket records the open state and builds NOTHING: the dialog is
-// CDT-869's, and this ticket's contract is the seam. The body attribute is the
-// one record of it; the header verb, ⌘K / Ctrl+K, and a ?run=1 URL all invoke
-// this pair, and nothing else writes the attribute.
+// --- The Run a ticket seam (CDT-867 AC2, filled by CDT-869) ----------
+// The pair is the dialog's one opener and its one record of the open state:
+// the header verbs, the phone verb, the chat pills, ⌘K / Ctrl+K, and a
+// ?run=1 URL all invoke it, and nothing else writes the attribute. The dialog
+// is static markup, so opening builds no node, loads no page, and changes no
+// URL (SPEC-056 ### CDT-869 AC1); closing clears the ?run=1 parameter a deep
+// link wrote, and nothing else (AC2).
 function openRunTicket() {
   document.body.dataset.runTicket = "open";
+  rtOpen();
 }
 
 function closeRunTicket() {
   delete document.body.dataset.runTicket;
+  rtClose();
 }
 
 function isRunTicketOpen() {
@@ -791,8 +794,8 @@ function updateMobileNav(n) {
 }
 
 // The theme is the body class alone (CDT-763-F1, driver item S3): the rail's
-// "Dark" control is gone, so the command palette's theme verb is the page's
-// only switch and there is no button label to stamp.
+// "Dark" control is gone, so the Run a ticket dialog's theme verb is the page's
+// only switch (CDT-869: the verb moved with the overlay that owned it).
 function applyTheme(dark) {
   document.body.classList.toggle("dark", dark);
 }
@@ -801,9 +804,9 @@ const THEME_KEY = "chief.theme";
 
 // The theme key is the page's own (CDT-698-C1), and CDT-763-F2 (ruling
 // point 3, T15) sets the switch: follow the OS setting
-// (prefers-color-scheme), plus a toggle that persists — the command
-// palette's theme verb (ruling E2) is the toggle's surface. A stored choice
-// wins; with none, the OS setting answers.
+// (prefers-color-scheme), plus a toggle that persists — the dialog's theme
+// verb (ruling E2) is the toggle's surface. A stored choice wins; with none,
+// the OS setting answers.
 
 function storedTheme() {
   try {
@@ -1509,9 +1512,6 @@ async function refreshBoard() {
     // the det pane's Last output fact, and the queue's slots still feed the
     // after-reading (queueSlots above) — the panels that printed them raw are
     // gone.
-    // The palette's entries read the board's rows: an open palette follows
-    // the same cadence, so its list never outlives the journal (CDT-698-C8).
-    if (!$("palette-backdrop").hidden) renderPalette();
     refreshSelected();
     refreshDecisionOutput();
     // The timeline's journal rows land on the board's cadence too, while the
@@ -5519,214 +5519,417 @@ $("action-answer").addEventListener("click", () => {
   $("steer-text").focus();
 });
 
-// --- The route form ---------------------------------------------------
-// The route is one of the C9 verbs, not a new integration: a route is POST
-// /v1/route, and the Chief's answers are the API's own responses. The route
-// form rides its own view; a run a correction reaches reports into the chat
-// thread (CDT-698-C7).
+// --- The Run a ticket dialog (SPEC-056 ### CDT-869) ------------------
+// The page's one start-work overlay. The header verbs, the phone verb,
+// ⌘K / Ctrl+K, and /runs?run=1 open it over whatever page is up, and it carries
+// the fields the Console's command line had — workflow, tier, host, model,
+// autopilot — as a form (AC1, AC4). It is the seam's body: openRunTicket and
+// closeRunTicket (CDT-867 AC2) are its only openers, the body attribute is the
+// one record of the open state, and the markup is static in index.html, so
+// opening builds no node, loads no page, and changes no URL.
 
-const TICKET_KIND = "ticket";
-const EPIC_KIND = "epic";
-
-// The autopilot vocabulary is the plugin's own (skills/autopilot/parse-flags.sh);
-// the Chief validates the token through that parser, so the form's select is a
-// picker over the same six tokens, never a second parser. The Advanced
-// section's fields are free text for the same reason: the Chief's seams are
-// the gate, so the page carries the vocabularies as hints only.
-
-// ADVANCED_INPUTS names the Advanced section's controls in the SPEC-046 M1
-// order: the input id, the JSON name it posts, and whether its value composes
-// into the command line. The two caps do not (SPEC-046 M5) — they ride the
-// run's runner environment, so the preview never shows them.
-const ADVANCED_INPUTS = [
-  ["route-tier", "tier", true],
-  ["route-council-tier", "council_tier", true],
-  ["route-max-loc", "max_loc", true],
-  ["route-concurrency", "concurrency", true],
-  ["route-advisor", "with_advisor", true],
-  ["route-wallclock-cap", "wallclock_cap", false],
-  ["route-iteration-cap", "iteration_cap", false],
+// RT_FIELDS is the form's field table, in the mockup's order (AC4): the field
+// the route body carries and its chips, each a [value, label] pair. The values
+// are the API's own vocabularies — workflow is chief.RunWorkflows, tier is the
+// plugin parser's, host is the matrix's, model is the model-slug grammar's with
+// the empty value the map default, autopilot is the plugin's token set plus the
+// Chief's "off" for the absent flag. The Chief's seams are the gate: a chip is
+// a picker over a closed set, never a second parser.
+const RT_FIELDS = [
+  { field: "workflow", pick: "orchestrate", words: [
+    ["orchestrate", "orchestrate"], ["kickoff", "kickoff"],
+    ["epic", "epic"], ["debug", "debug"]] },
+  { field: "tier", pick: "standard", words: [
+    ["light", "light"], ["standard", "standard"], ["full", "full"]] },
+  { field: "host", pick: "grok", words: [
+    ["grok", "grok"], ["claude-code", "claude"], ["omp", "omp"]] },
+  { field: "model", pick: "", words: [
+    ["", "tier-default"], ["opus", "opus"], ["sonnet", "sonnet"]] },
+  { field: "autopilot", pick: "patch", words: [
+    ["patch", "patch"], ["minor", "minor"], ["off", "off"], ["auto", "auto"],
+    ["bare", "bare"], ["major", "major"], ["master", "master"]] },
 ];
 
-// advancedValue reads one control's text. Empty is empty: the Chief composes
-// nothing for it and refuses only an illegal value (SPEC-046 AC2).
-function advancedValue(id) {
-  return $(id).value.trim();
+// The dialog's copy, in one place: the empty list, the refusal, the success.
+const RT_NO_MATCH = "No ticket matches what you typed.";
+const RT_NO_TICKET = "Name a ticket to run it.";
+const RT_NO_STORE = "The ticket store answers nothing — type the id to run it.";
+const RT_CHILDREN = "Child tickets written; route each child when it is ready.";
+// RT_FROM words the page the dialog opened over, in the mockup's own shape
+// ("from Chat — the thread stays behind").
+const RT_FROM = {
+  triage: "from Needs you — the list stays behind",
+  runs: "from Runs — the list stays behind",
+  chat: "from Chat — the thread stays behind",
+  summary: "from Today — the digest stays behind",
+  detail: "from the run — it stays behind",
+};
+// RT_SUGGEST_CAP bounds the list the query answers: the dialog is a picker, and
+// a hundred rows is a page, not a suggestion list.
+const RT_SUGGEST_CAP = 12;
+
+// The dialog's own state. The suggestions are one read per page load, the
+// highlight and the matched rows ride the current query, and the opener is the
+// control focus returns to when the dialog closes (AC6).
+let rtTickets = [];
+let rtTicketsRead = false;
+let rtShown = [];
+let rtIndex = 0;
+let rtOpener = null;
+let rtFromQuery = false;
+let rtToastRun = "";
+
+// rtGroup is a field's chip group; rtChips its chips in the table's order.
+function rtGroup(field) {
+  return document.querySelector(`.rt-ch[data-field="${field}"]`);
 }
 
-// advancedOptions are the seven SPEC-046 M1 fields the route body carries. An
-// empty field posts an empty string; the Chief treats it as absent.
-function advancedOptions() {
-  const opts = {};
-  for (const [id, name] of ADVANCED_INPUTS) opts[name] = advancedValue(id);
-  return opts;
+function rtChips(field) {
+  return Array.from(rtGroup(field).querySelectorAll("[role='radio']"));
 }
 
-// advancedFlags previews the command-line options in the SPEC-046 M2 pinned
-// order: --tier, --council-tier, --max-loc, --concurrency N (the plugin's
-// two-token form), then --with-advisor[=<model>]. Only a filled field
-// composes. The autopilot token is appended last by composedCommands.
-function advancedFlags() {
-  const parts = [];
-  const tier = advancedValue("route-tier");
+// rtPick reads a field's chosen value from its aria state — the DOM is the one
+// record of the form, so a chip's mark and the value the route posts can never
+// disagree.
+function rtPick(field) {
+  const on = rtChips(field).find((c) => c.getAttribute("aria-checked") === "true");
+  return on ? on.dataset.value : "";
+}
+
+// rtChoose marks one chip and its aria state, and refreshes the preview.
+function rtChoose(field, value) {
+  for (const chip of rtChips(field)) {
+    const on = chip.dataset.value === value;
+    chip.setAttribute("aria-checked", String(on));
+    chip.tabIndex = on ? 0 : -1;
+    chip.classList.toggle("p", on);
+  }
+  rtSync();
+}
+
+// rtCompose previews the premise the picks compose, in the Chief's own pinned
+// order (SPEC-046 M2): the Surface, the id, --tier, --autopilot. The dialog
+// names the workflow, so the Chief composes exactly this line; the model and
+// the host ride the run, never the command.
+function rtCompose() {
+  const id = $("rt-ticket").value.trim();
+  if (!id) return "Pick a ticket to compose the premise.";
+  const parts = [`/${rtPick("workflow")}`, id];
+  const tier = rtPick("tier");
   if (tier) parts.push(`--tier=${tier}`);
-  const councilTier = advancedValue("route-council-tier");
-  if (councilTier) parts.push(`--council-tier=${councilTier}`);
-  const maxLoc = advancedValue("route-max-loc");
-  if (maxLoc) parts.push(`--max-loc=${maxLoc}`);
-  const concurrency = advancedValue("route-concurrency");
-  if (concurrency) parts.push(`--concurrency ${concurrency}`);
-  const advisor = advancedValue("route-advisor");
-  if (advisor) parts.push(advisor === "true" ? "--with-advisor" : `--with-advisor=${advisor}`);
-  return parts;
+  const token = rtPick("autopilot");
+  if (token === "bare") parts.push("--autopilot");
+  else if (token && token !== "off") parts.push(`--autopilot=${token}`);
+  return parts.join(" ");
 }
 
-// composedCommands previews the command a ticket route composes. The
-// authoritative command is the route response's `command` field, which the
-// route result prints. The page cannot read a ticket record's kind, so the
-// preview names both surfaces the ticket route can ride: the Chief runs
-// /epic when the routed id names an epic.
-// COPY-ACCEPTED: divergence-expected (this preview only).
-function composedCommands() {
-  const id = $("route-ticket").value.trim();
-  if (!id) return null;
-  const token = $("route-autopilot").value;
-  const flag = token === "bare" ? "--autopilot" : `--autopilot=${token}`;
-  // CDT-742 AC3: the operator text rides after the composed command — one
-  // space and the trimmed words, exactly what the Chief composes.
-  const text = $("route-operator-text").value.trim();
-  const tail = text ? ` ${text}` : "";
-  const advanced = advancedFlags();
-  if (advanced.length) {
-    // SPEC-046 M4: an epic id applies none of these options, so the preview
-    // names no /epic command — the Chief refuses that route by name.
-    return { ticket: `/orchestrate ${id} ${advanced.join(" ")} ${flag}${tail}`, epic: "" };
+function rtSync() {
+  $("rt-preview").textContent = rtCompose();
+}
+
+// rtBuildChips fills the five groups from the table, in the page's boot.
+function rtBuildChips() {
+  for (const row of RT_FIELDS) {
+    const group = rtGroup(row.field);
+    group.replaceChildren();
+    row.words.forEach(([value, label]) => {
+      const chip = el("button", "b rt-chip");
+      chip.type = "button";
+      chip.setAttribute("role", "radio");
+      chip.dataset.value = value;
+      chip.textContent = label;
+      chip.addEventListener("click", () => rtChoose(row.field, value));
+      group.appendChild(chip);
+    });
+    rtChoose(row.field, row.pick);
   }
-  return {
-    ticket: `/orchestrate ${id} ${flag}${tail}`,
-    epic: `/epic ${id} ${flag}${tail}`,
-  };
 }
 
-function syncRouteForm() {
-  const kind = $("route-kind").value;
-  const ticket = kind === TICKET_KIND;
-  $("ticket-box").hidden = !ticket;
-  $("route-advanced").hidden = !ticket;
-  // CDT-806 AC1: the ticket route shows the title field as optional. The Chief
-  // keeps a titled store item's H1; the title the form posts fills the gap
-  // only where the store read names none.
-  $("route-title-optional").hidden = !ticket;
-  // CDT-742 AC3: the operator-text field is the ticket route's alone — a
-  // new-work kind sends its premise through the ticket record, not the line.
-  $("operator-box").hidden = !ticket;
-  $("work-box").hidden = ticket;
-  $("children-box").hidden = kind !== EPIC_KIND;
-  $("route-ticket").required = ticket;
-  $("route-title").required = !ticket;
-  $("route-text").required = !ticket;
-  const preview = $("command-preview");
-  const composed = ticket ? composedCommands() : null;
-  preview.hidden = !composed;
-  preview.textContent = composedPreview(composed);
+// rtSay renders one line in the dialog's status region (AC7): the route's
+// answer, refused or routed, with its state on the element for the style.
+function rtSay(state, text) {
+  const box = $("rt-status");
+  box.dataset.state = state;
+  box.textContent = text;
+  box.hidden = !text;
 }
 
-// composedPreview words the two cases: a run-options-free route can ride
-// either surface, and a route that carries them rides /orchestrate alone.
-function composedPreview(composed) {
-  if (!composed) return "";
-  const capsNote = " The caps are not in it: they ride the run's environment.";
-  if (!composed.epic) {
-    return `Preview (approximate): ${composed.ticket}.` + capsNote +
-      " The route reply names the command the run runs." +
-      " An epic id applies none of these options: the Chief refuses the route.";
-  }
-  return `Preview (approximate): ${composed.ticket} — ${composed.epic} when the ` +
-    "id names an epic. The route reply names the command the run runs.";
-}
+// --- The suggestions (AC3) --------------------------------------------
+// The list is served data: GET /v1/tickets, read once per page load, and the
+// page holds no ticket list of its own. A read that fails is the empty store,
+// and the field stays typeable — the form submits whatever id the operator
+// names.
 
-$("route-kind").addEventListener("change", syncRouteForm);
-$("route-ticket").addEventListener("input", syncRouteForm);
-$("route-autopilot").addEventListener("change", syncRouteForm);
-$("route-operator-text").addEventListener("input", syncRouteForm);
-for (const [id, , previews] of ADVANCED_INPUTS) {
-  if (previews) $(id).addEventListener("input", syncRouteForm);
-}
-
-// showModelDefault reads the Model map's default for the agent the form
-// names, so the operator sees the model before routing (SPEC-045 AC4).
-async function showModelDefault() {
-  const agent = $("route-agent").value.trim();
+async function rtReadTickets() {
+  if (rtTicketsRead) return;
+  rtTicketsRead = true;
   try {
-    const m = await getJSON(`/v1/model?agent=${encodeURIComponent(agent)}`);
-    $("model-preview").textContent =
-      `Model map default for ${agent || "the Tier default"}: ${m.model || "tier default"} (${m.source}).`;
+    const d = await getJSON("/v1/tickets");
+    rtTickets = Array.isArray(d.tickets) ? d.tickets : [];
   } catch (err) {
-    $("model-preview").textContent = `The Model map is unreadable: ${err.message}`;
+    rtTickets = [];
   }
+  rtSuggest();
 }
 
-$("route-agent").addEventListener("change", showModelDefault);
+// rtMatches filters the served items on the query, case-insensitively on the
+// id and the title (AC3). An empty query lists nothing: the field is the
+// operator's own until they name something.
+function rtMatches(query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const out = [];
+  for (const t of rtTickets) {
+    const id = String(t.id || "");
+    const title = String(t.title || "");
+    if (`${id} ${title}`.toLowerCase().includes(q)) out.push({ id, title, state: String(t.state || "") });
+    if (out.length >= RT_SUGGEST_CAP) break;
+  }
+  return out;
+}
 
-$("route-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const kind = $("route-kind").value;
-  const body = { kind, host: $("route-host").value };
-  if (kind === TICKET_KIND) {
-    body.ticket_id = $("route-ticket").value.trim();
-    body.autopilot = $("route-autopilot").value;
-    // The six run options ride the same request (SPEC-046 M1). Every field is
-    // posted, empty included: the Chief composes nothing for an empty one.
-    Object.assign(body, advancedOptions());
-    // CDT-806 AC1: the optional title rides the ticket route. An empty field
-    // posts no title at all — the Chief journals nothing for a route that
-    // carries neither a store H1 nor a title.
-    const ticketTitle = $("route-title").value.trim();
-    if (ticketTitle) body.title = ticketTitle;
-    // CDT-742 AC3: the operator text rides the same request as `text`. An
-    // empty field posts no text at all — the Chief composes the bare command.
-    const operatorText = $("route-operator-text").value.trim();
-    if (operatorText) body.text = operatorText;
-  } else {
-    body.title = $("route-title").value;
-    body.text = $("route-text").value;
-  }
-  if ($("route-agent").value.trim()) body.agent = $("route-agent").value.trim();
-  if (kind === EPIC_KIND) {
-    body.children = $("route-children").value.split("\n")
-      .map((line) => line.trim()).filter(Boolean)
-      .map((line) => {
-        const [title, ...rest] = line.split("|");
-        const child = { title: title.trim() };
-        if (rest.length) child.text = rest.join("|").trim();
-        return child;
-      });
-  }
-  const said = kind === TICKET_KIND ? `Route ${body.ticket_id} (${body.autopilot})`
-    : `Route a ${kind}: ${body.title}`;
-  say("you", said);
-  const res = await postJSON("/v1/route", body);
-  const result = $("route-result");
-  result.hidden = false;
-  if (!res.ok) {
-    const message = `Refused (${res.status}): ${res.data.error || "unknown error"}`;
-    result.dataset.state = "refused";
-    result.textContent = message;
-    say("chief", message);
+// rtSuggestRow is one option: the state icon (the page's one colour, AC10),
+// the id, the title, and the store's own state word.
+function rtSuggestRow(t, index) {
+  const row = el("button", "rt-opt");
+  row.type = "button";
+  row.id = `rt-opt-${index}`;
+  row.dataset.conf = "rt-item";
+  row.setAttribute("role", "option");
+  row.setAttribute("aria-selected", String(index === rtIndex));
+  row.classList.toggle("rt-active", index === rtIndex);
+  const icon = iconNode(STATE_ICON[runStateIconKey(t.state)]);
+  if (icon) row.appendChild(icon);
+  row.appendChild(el("span", "rt-opt-id mono", t.id));
+  row.appendChild(el("span", "rt-opt-title", t.title));
+  row.appendChild(el("span", "rt-opt-state", t.state));
+  // A row is pressed, never focused: a real mousedown moves the focus to the
+  // button, the field blurs, and the list is gone before mouseup — so the click
+  // lands on nothing and the accept never runs. The field keeps the focus and
+  // the click lands (AC3).
+  row.addEventListener("mousedown", (ev) => ev.preventDefault());
+  row.addEventListener("click", () => rtAcceptRow(t));
+  return row;
+}
+
+// runStateIconKey maps the store's own state word onto the page's icon set, so
+// a suggestion wears the same mark a run row wears. An unknown word is the
+// queued mark: the store's states are its own vocabulary, not the journal's.
+function runStateIconKey(state) {
+  const word = state.trim().toLowerCase();
+  if (word.includes("progress") || word.includes("started")) return "running";
+  if (word.includes("review")) return "running";
+  if (word.includes("halt")) return "halted";
+  if (word.includes("block") || word.includes("stall")) return "stalled";
+  if (word.includes("done") || word.includes("closed") || word.includes("ship")) return "done";
+  return "queued";
+}
+
+function rtHideSuggest() {
+  const box = $("rt-suggest");
+  box.hidden = true;
+  box.replaceChildren();
+  rtShown = [];
+  $("rt-ticket").setAttribute("aria-expanded", "false");
+  $("rt-ticket").setAttribute("aria-activedescendant", "");
+}
+
+function rtSuggest() {
+  const box = $("rt-suggest");
+  const query = $("rt-ticket").value;
+  rtShown = rtMatches(query);
+  if (!query.trim()) {
+    rtHideSuggest();
     return;
   }
-  const r = res.data;
-  result.dataset.state = "routed";
+  box.hidden = false;
+  box.replaceChildren();
+  if (!rtShown.length) {
+    // One plain-language line, and no row to accept (AC3).
+    box.appendChild(el("p", "rt-none",
+      rtTickets.length ? RT_NO_MATCH : RT_NO_STORE));
+    $("rt-ticket").setAttribute("aria-expanded", "true");
+    $("rt-ticket").setAttribute("aria-activedescendant", "");
+    return;
+  }
+  if (rtIndex >= rtShown.length) rtIndex = 0;
+  rtShown.forEach((t, i) => box.appendChild(rtSuggestRow(t, i)));
+  $("rt-ticket").setAttribute("aria-expanded", "true");
+  $("rt-ticket").setAttribute("aria-activedescendant", `rt-opt-${rtIndex}`);
+}
+
+function rtMoveSuggestion(delta) {
+  if (!rtShown.length) return;
+  rtIndex = (rtIndex + delta + rtShown.length) % rtShown.length;
+  rtSuggest();
+  const active = document.getElementById(`rt-opt-${rtIndex}`);
+  if (active) active.scrollIntoView({ block: "nearest" });
+}
+
+// rtAcceptRow writes the accepted ticket into the field and puts the list away
+// (AC3: ↵ accepts). The list leaves because its work is done — a list that
+// stayed open would take the next ↵ for itself and the form would never submit.
+// The preview follows the field.
+function rtAcceptRow(t) {
+  if (!t) return;
+  $("rt-ticket").value = t.id;
+  rtIndex = 0;
+  rtHideSuggest();
+  rtSync();
+  $("rt-ticket").focus();
+}
+
+// --- Open and close ---------------------------------------------------
+
+// rtOpen shows the dialog over the page that is up. Focus moves to the ticket
+// field (AC1); the page behind keeps its scroll, its filter, and its DOM.
+function rtOpen() {
+  const backdrop = $("run-ticket-backdrop");
+  if (!backdrop.hidden) return;
+  rtOpener = document.activeElement;
+  rtFromQuery = runTicketWanted(splitURL(currentURL()).params);
+  $("rt-from").textContent = RT_FROM[document.body.dataset.view]
+    || "from this page — it stays behind";
+  rtSay("", "");
+  rtSuggest();
+  backdrop.hidden = false;
+  rtReadTickets();
+  $("rt-ticket").focus();
+}
+
+// rtClose hides the dialog. It writes no history entry and navigates nothing:
+// a dialog opened through ?run=1 clears that one parameter with replaceState
+// (AC2), and every other open leaves the page's URL exactly as it was. Focus
+// returns to the control that opened the dialog (AC6).
+function rtClose() {
+  const backdrop = $("run-ticket-backdrop");
+  if (backdrop.hidden) return;
+  backdrop.hidden = true;
+  rtHideSuggest();
+  rtClearRunParam();
+  if (rtOpener && rtOpener.focus) rtOpener.focus();
+  rtOpener = null;
+  rtFromQuery = false;
+}
+
+function rtClearRunParam() {
+  if (!rtFromQuery) return;
+  // The URL's own paint writes no history (SPEC-050 D3), and the open state it
+  // lands on is the URL's: a boot or a Back step that opens the dialog leaves
+  // ?run=1 in the bar, and the operator's close is what clears it (AC2).
+  if (routingFromURL) return;
+  const at = splitURL(currentURL());
+  if (!at.params.has("run")) return;
+  at.params.delete("run");
+  const url = at.path + (at.params.toString() ? `?${at.params}` : "");
+  // replaceState, never pushState: the open state is not a place in history,
+  // and the write replaces the entry the redirect wrote (AC2). A file://
+  // origin refuses it, as writePath's does; the page keeps its URL there.
+  try {
+    history.replaceState(history.state || {}, "", url);
+  } catch (err) {
+    return;
+  }
+}
+
+// rtToggleTheme is the page's theme verb, carried over from the retired
+// overlay that owned it (CDT-763-C5 ruling E2): the rail keeps no theme
+// control, so the dialog's footer does, on the same guarded pair. The verb
+// flips the theme; rtThemeLabel is the one writer of the verb's own words.
+function rtToggleTheme() {
+  const dark = !document.body.classList.contains("dark");
+  applyTheme(dark);
+  rememberTheme(dark);
+  rtThemeLabel();
+}
+
+function rtThemeLabel() {
+  $("rt-theme").textContent = document.body.classList.contains("dark")
+    ? "Switch to the light theme" : "Switch to the dark theme";
+}
+
+// --- The toast (AC5) --------------------------------------------------
+
+function rtShowToast(text, runID) {
+  rtToastRun = runID || "";
+  $("rt-toast-text").textContent = text;
+  $("rt-toast-open").hidden = !rtToastRun;
+  $("rt-toast").hidden = false;
+}
+
+function rtHideToast() {
+  $("rt-toast").hidden = true;
+  rtToastRun = "";
+}
+
+// --- The route (AC4, AC5, AC7) ----------------------------------------
+// The dialog posts the page's one route verb: POST /v1/route with kind and
+// ticket_id, the picked fields, and nothing else. A refusal renders the API's
+// own words with its status and keeps the form (AC7); a success composes the
+// toast and refreshes the lists the run belongs to (AC5).
+
+// rtResultText is the route's answer in the Chief's own words: the run the
+// route started (or the child tickets it wrote), the model that carries it with
+// its source, and the composed command (AC7). One writer: the status region and
+// the toast both read this sentence, so the page never says it twice.
+function rtResultText(r) {
+  const model = r.model ? ` Model ${r.model} (${r.model_source}).` : "";
   const ran = r.command ? ` The Chief runs ${r.command}.` : "";
-  result.textContent = (r.run_id
-    ? `Run ${r.run_id} started (${r.model}, ${r.model_source}).`
-    : "Child tickets written; route each child when it is ready.") + ran;
-  say("chief", `Routed to ${r.surface ? r.surface.name : r.kind}.${ran}` +
-    (r.run_id ? ` Run ${r.run_id} started (${r.model}, ${r.model_source}).` :
-      " Child tickets written."));
-  syncRouteForm();
+  const outcome = r.run_id ? `Run ${r.run_id} started.` : RT_CHILDREN;
+  return `${outcome}${model}${ran}`;
+}
+
+$("rt-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const id = $("rt-ticket").value.trim();
+  // An empty ticket submits nothing (AC3).
+  if (!id) {
+    rtSay("empty", RT_NO_TICKET);
+    $("rt-ticket").focus();
+    return;
+  }
+  const body = {
+    kind: "ticket",
+    ticket_id: id,
+    workflow: rtPick("workflow"),
+    tier: rtPick("tier"),
+    host: rtPick("host"),
+    autopilot: rtPick("autopilot"),
+  };
+  // The tier default posts no model: the Model map's answer stands.
+  const model = rtPick("model");
+  if (model) body.model = model;
+  $("rt-run").disabled = true;
+  let res = null;
+  try {
+    res = await postJSON("/v1/route", body);
+  } catch (err) {
+    // A POST that never answers is the page's own refusal, in the same region
+    // as the Chief's: the form stays, Run wakes up, and the line names the
+    // failure (AC7).
+    rtSay("refused", `Refused (0): the Chief answered nothing (${err.message})`);
+    $("rt-run").disabled = false;
+    return;
+  }
+  $("rt-run").disabled = false;
+  if (!res.ok) {
+    // The refusal is the API's own text, verbatim, with its status (AC7). The
+    // dialog stays open, the form stays as it was, and no toast appears.
+    rtSay("refused", `Refused (${res.status}): ${res.data && res.data.error
+      ? res.data.error : "the Chief answered no reason"}`);
+    return;
+  }
+  const r = res.data || {};
+  // One sentence, two readers: the status region answers inside the dialog and
+  // the toast carries the same words out of it (AC5, AC7).
+  const words = rtResultText(r);
+  rtSay("routed", words);
+  rtClose();
+  rtHideToast();
+  rtShowToast(words, r.run_id);
+  // The new run belongs in the lists the page shows: one board read, no view
+  // change, no scroll write (AC5).
   await refreshBoard();
-  if (r.run_id) await openDetail(r.run_id);
 });
 
 // --- The Chat view (CDT-763-F2, chief-linear chat.html) --------------
@@ -6009,14 +6212,13 @@ $("chat-composer").addEventListener("submit", async (ev) => {
 });
 
 // The composer's pills are the artboard's four starts. They open the Run a
-// ticket seam (CDT-867 AC2) with the kind they name — the route form's own
-// field, which CDT-869's dialog fills.
+// ticket dialog (CDT-869 AC1) with the workflow they name: an existing ticket
+// rides /orchestrate, an epic plan rides /epic (SPEC-056 ### CDT-869 AC4).
 $("chat-pills").addEventListener("click", (ev) => {
   const pill = ev.target.closest("button.chat-pill");
   if (!pill) return;
-  $("route-kind").value = pill.dataset.kind;
-  syncRouteForm();
   openRunTicket();
+  rtChoose("workflow", pill.dataset.kind === "epic" ? "epic" : "orchestrate");
 });
 
 // The steer note is the detail page's copy of the same C9 verb: a
@@ -6110,41 +6312,7 @@ $("board-drawer-steer").addEventListener("submit", async (ev) => {
   $("board-drawer-steer-text").value = "";
 });
 
-// --- The command palette (CDT-698-C8) --------------------------------
-// The page's one overlay, per artboard 07 (Palette.dc.html): Ctrl+K opens
-// it over whatever view is up and Esc closes it. Its entries are the
-// tickets the journal serves — one per ticket, the board's own words — and
-// the selected run's actions: the board drawer's gate (allowedActionsFor),
-// then the run page's two handoffs, Steer and the session output. The
-// palette adds no gate and invents no verb; Enter on a ticket composes the
-// route form's own POST /v1/route body, autopilot auto, and the host the
-// form's select carries.
-
-const PALETTE_TICKETS_HEAD = "Run a ticket";
-const PALETTE_ACTIONS_HEAD = "Actions";
-const PALETTE_STEER = "Steer the session";
-const PALETTE_OUTPUT = "Open session output";
-// The theme verb's two labels (CDT-763-C5 ruling E2): Main's rail keeps no
-// theme control, so the palette owns the switch.
-const PALETTE_THEME_DARK = "Switch to the dark theme";
-const PALETTE_THEME_LIGHT = "Switch to the light theme";
-const PALETTE_NO_RUN =
-  "No run is picked yet. The actions ride the run you pick on the page.";
-const PALETTE_NO_MATCH = "Nothing matches what you typed.";
-
-// paletteRun is the run the palette's actions ride: the page's own pick —
-// the run page's, the inbox's, or the board drawer's, in that order. No
-// fourth selection: one run, three views that already pick it.
-function paletteRun() {
-  for (const id of [selectedRun, selectedDecision, boardPick]) {
-    if (!id) continue;
-    const r = runs.find((x) => x.run_id === id);
-    if (r) return r;
-  }
-  return null;
-}
-
-// ticketGroupKey is the palette's freshest-attempt group key (CDT-789 AC5):
+// ticketGroupKey is the runs list's freshest-attempt group key (CDT-789 AC5):
 // the ticket the journal carries, and the run id alone where it carries none.
 // "probe" and "ad hoc" word a kind of run, not one run, so the key cell's word
 // cannot group a ticket's attempts.
@@ -6152,240 +6320,6 @@ function ticketGroupKey(r) {
   return r.ticket || r.run_id;
 }
 
-// paletteTickets is the "Run a ticket" group: one entry per ticket the
-// journal serves — the freshest attempt's facts — and the run with no
-// ticket rides its own run id.
-function paletteTickets(rows) {
-  const latest = new Map();
-  for (const r of rows) {
-    const key = ticketGroupKey(r);
-    const cur = latest.get(key);
-    if (!cur || (r.attempt || 1) > (cur.attempt || 1)) latest.set(key, r);
-  }
-  // The artboard's ticket row (palette.html): the 58 px id cell carries the
-  // key and the flexible cell the subject (CDT-763-F3 ruling T1).
-  return boardRows(rows)
-    .filter((r) => latest.get(ticketGroupKey(r)) === r)
-    .map((r) => ({ kind: "ticket", ticket: runKey(r), run: r.run_id,
-      label: boardTitle(r), hint: boardStateText(r),
-      state: stateIconKey(r) }));
-}
-
-// paletteActions is the selected run's group: the run's own surface verbs first
-// — surfaceVerbs, wearing the decision cards' labels, so a gate halt carries the
-// Answer entry the pane answers with (SPEC-045 ### CDT-809 AC3) — then the two
-// handoffs the run page owns, then the page's theme switch (CDT-763-C5
-// ruling E2: the board's rail keeps no theme control, so the palette carries
-// it). A run with no allowed verb still carries the handoffs; the gate's
-// verdict reaches the page only through this call.
-function paletteActions(r) {
-  if (!r) return [];
-  const out = [];
-  // CDT-763-F3 (ruling G1, QA P2): the action rows carry no run slug. The
-  // artboard's action row (palette.html) ends in the verb's own key cap, and
-  // the page ships no cap for these verbs, so the row's hint slot stays empty
-  // — the slug is a Run-id prop and a Console reading, nowhere else.
-  for (const a of surfaceVerbs(r)) {
-    const c = CHOICES.find((x) => x.verb === a.verb);
-    out.push({ kind: a.verb, label: c ? c.label : a.verb, hint: "" });
-  }
-  out.push({ kind: "steer", label: PALETTE_STEER, hint: "" });
-  out.push({ kind: "output", label: PALETTE_OUTPUT, hint: "" });
-  out.push({
-    kind: "theme",
-    label: document.body.classList.contains("dark")
-      ? PALETTE_THEME_LIGHT : PALETTE_THEME_DARK,
-    hint: "the page theme",
-  });
-  return out;
-}
-
-// paletteMatches filters both groups on the typed text — the entry's own
-// words, case-insensitively: its ticket key first, then its label and its
-// hint. The key rides the filter (CDT-763-F3 QA P1, ruling T1): the artboard
-// types "cdt-67" into the search line (palette.html) and the ticket rows
-// answer, so a query that names the ticket hits the row.
-function paletteMatches(entries, q) {
-  if (!q) return entries;
-  return entries.filter((e) =>
-    `${e.ticket || ""} ${e.label} ${e.hint || ""}`.toLowerCase().includes(q));
-}
-
-let paletteIndex = 0;
-let paletteShown = [];
-let paletteReturnFocus = null;
-
-function paletteOption(entry, index) {
-  // A ticket row is a run, so it is a real link (SPEC-050 AC4): its href
-  // names the run's page and the browser's open-in-a-new-tab works on it. An
-  // action row is a verb, not a run, so it stays a button. Both keep the
-  // listbox's option role and its selection mark.
-  const btn = entry.run
-    ? runLink("palette-option", entry.run)
-    : el("button", "palette-option");
-  if (!entry.run) btn.type = "button";
-  btn.id = `palette-opt-${index}`;
-  btn.setAttribute("role", "option");
-  btn.setAttribute("aria-selected", String(index === paletteIndex));
-  if (index === paletteIndex) btn.classList.add("palette-active");
-  // The artboard's option row (palette.html): the ticket rows lead with the
-  // run's state icon over the 58px id; the action rows carry the 14px
-  // spacer the artboard's verb rows draw.
-  if (entry.kind === "ticket") {
-    const icon = iconNode(STATE_ICON[entry.state || "queued"]);
-    if (icon) btn.appendChild(icon);
-    const id = el("span", "palette-id", entry.ticket || entry.label);
-    conf(id, 'data-conf="palette-item"');
-    btn.appendChild(id);
-    btn.appendChild(el("span", "palette-label", entry.label));
-    btn.appendChild(el("span", "palette-hint", entry.hint || ""));
-  } else {
-    btn.appendChild(el("span", "palette-spacer"));
-    btn.appendChild(el("span", "palette-label", entry.label));
-    btn.appendChild(el("span", "palette-hint mono", entry.hint || ""));
-  }
-  btn.addEventListener("click", (ev) => {
-    // D4: the plain click runs the entry in place; a Ctrl/Cmd click, a middle
-    // click, or a right click is the browser's own, and opens the run.
-    if (!plainClick(ev)) return;
-    ev.preventDefault();
-    runPaletteEntry(entry, false);
-  });
-  return btn;
-}
-
-function renderPalette() {
-  const q = $("palette-input").value.trim().toLowerCase();
-  const tickets = paletteMatches(paletteTickets(runs), q);
-  const actions = paletteMatches(paletteActions(paletteRun()), q);
-  paletteShown = [...tickets, ...actions];
-  if (paletteIndex >= paletteShown.length) paletteIndex = 0;
-
-  const list = $("palette-list");
-  list.replaceChildren();
-  if (!paletteShown.length) {
-    // The two empties speak plainly: nothing typed and nothing in the
-    // journal is the board's own empty line; a filter that matches nothing
-    // says so (the C2 rule).
-    list.appendChild(el("p", "palette-none", q ? PALETTE_NO_MATCH : BOARD_EMPTY));
-    $("palette-input").setAttribute("aria-activedescendant", "");
-    return;
-  }
-  const groups = [[PALETTE_TICKETS_HEAD, tickets, 0],
-    [PALETTE_ACTIONS_HEAD, actions, tickets.length]];
-  for (const [head, entries, offset] of groups) {
-    const group = el("div", "palette-group");
-    group.appendChild(el("p", "palette-group-head", head));
-    if (!entries.length) {
-      // A filter that empties one group says nothing matches (QA P3, CDT-763-F3):
-      // the run-picked note is the unfiltered reading's, never a filter's.
-      group.appendChild(el("p", "palette-none", q ? PALETTE_NO_MATCH : PALETTE_NO_RUN));
-    }
-    entries.forEach((e, i) => group.appendChild(paletteOption(e, offset + i)));
-    list.appendChild(group);
-  }
-  $("palette-input").setAttribute("aria-activedescendant",
-    `palette-opt-${paletteIndex}`);
-}
-
-function movePaletteSelection(delta) {
-  if (!paletteShown.length) return;
-  paletteIndex = (paletteIndex + delta + paletteShown.length) % paletteShown.length;
-  renderPalette();
-  const active = $("palette-list").querySelector(".palette-active");
-  if (active) active.scrollIntoView({ block: "nearest" });
-}
-
-function openPalette() {
-  if (!$("palette-backdrop").hidden) return;
-  paletteReturnFocus = document.activeElement;
-  $("palette-backdrop").hidden = false;
-  document.body.dataset.palette = "open";
-  $("palette-input").value = "";
-  $("palette-input").setAttribute("aria-expanded", "true");
-  paletteIndex = 0;
-  renderPalette();
-  $("palette-input").focus();
-}
-
-function closePalette() {
-  $("palette-backdrop").hidden = true;
-  delete document.body.dataset.palette;
-  $("palette-input").setAttribute("aria-expanded", "false");
-  if (paletteReturnFocus && paletteReturnFocus.focus) paletteReturnFocus.focus();
-  paletteReturnFocus = null;
-}
-
-// routeFromPalette posts the route form's own verb: the same endpoint and
-// field names, the autopilot token auto (AC3), and the host the form's
-// select carries. The Chief's answer reports into the thread, the page's
-// one conversation — the refusal verbatim (SPEC-045 AC7).
-async function routeFromPalette(ticket) {
-  const body = { kind: TICKET_KIND, ticket_id: ticket,
-    autopilot: "auto", host: $("route-host").value };
-  say("you", `Route ${ticket} (${body.autopilot})`);
-  const res = await postJSON("/v1/route", body);
-  if (!res.ok) {
-    say("chief", `Refused (${res.status}): ${res.data.error || "unknown error"}`);
-    return;
-  }
-  const r = res.data;
-  say("chief", r.run_id
-    ? `Run ${r.run_id} started (${r.model}, ${r.model_source}).`
-    : "Child tickets written; route each child when it is ready.");
-  await refreshBoard();
-  if (r.run_id) await openDetail(r.run_id);
-}
-
-async function runPaletteEntry(entry, shift) {
-  if (!entry) return;
-  if (entry.kind === "ticket") {
-    closePalette();
-    if (shift) {
-      // The host is the route form's own choice: Shift+Enter fills the form
-      // with the ticket id and opens the Run a ticket seam (CDT-867 AC2) —
-      // the router never paints the route form itself.
-      $("route-kind").value = TICKET_KIND;
-      $("route-ticket").value = entry.ticket;
-      syncRouteForm();
-      openRunTicket();
-      $("route-host").focus();
-      return;
-    }
-    await routeFromPalette(entry.ticket);
-    return;
-  }
-  const r = paletteRun();
-  if (!r) return;
-  closePalette();
-  if (entry.kind === "output") {
-    // The focus path: the palette's output verb opens the detail page on its
-    // session-output panel, the same place /runs/{run_id}/output lands (D2).
-    await openDetail(r.run_id, "output");
-    return;
-  }
-  if (entry.kind === "steer") {
-    await openDetail(r.run_id);
-    $("steer-text").focus();
-    return;
-  }
-  if (entry.kind === "theme") {
-    // The rail's theme verb, moved into the palette (ruling E2): the same
-    // apply/remember pair the rail's button drives.
-    const dark = !document.body.classList.contains("dark");
-    applyTheme(dark);
-    rememberTheme(dark);
-    return;
-  }
-  const action = ACTIONS.find((a) => a.verb === entry.kind);
-  if (action) {
-    await postChoiceAction(r, action);
-    return;
-  }
-  // Answer is the gate halt's entry (SPEC-045 ### CDT-809 AC3): it opens the
-  // pane's note flow, it posts no verb.
-  if (entry.kind === ANSWER) openAnswerPane(r.run_id);
-}
 
 // The lifecycle graph (GET /v1/graph) retired with CDT-763-F3 ruling T9: it
 // rode the console's "Details" fold, and the driver named that trigger a stray
@@ -6442,9 +6376,9 @@ for (const tab of document.querySelectorAll("[data-runs-modes] [data-runs-mode]"
   });
 }
 
-// The Run a ticket verbs (CDT-867 AC2): every page header's verb — and the
-// phone's full-width verb — invokes the one placeholder hook. No header verb
-// routes to the route form: the router never paints it.
+// The Run a ticket verbs (CDT-867 AC2, filled by CDT-869): every page header's
+// verb — and the phone's full-width verb — opens the dialog over the page that
+// is up. No verb navigates: the page behind stays as it was (AC1).
 for (const verb of document.querySelectorAll("[data-run-ticket-open]")) {
   verb.addEventListener("click", () => openRunTicket());
 }
@@ -6455,7 +6389,6 @@ for (const verb of document.querySelectorAll("[data-run-ticket-open]")) {
 function applyListFilter() {
   renderSummary(runs);
   paintRunsMode();
-  if (!$("palette-backdrop").hidden) renderPalette();
 }
 
 // The Console's tab row retires with the page (CDT-868 AC5): the Runs head
@@ -6486,22 +6419,17 @@ document.addEventListener("keydown", (ev) => {
     closeRunTicket();
     return;
   }
-  // The palette is an overlay: its Esc closes only the palette, so the run
-  // page and the drawer beneath it stay as they were (CDT-698-C8 AC1).
-  if (!$("palette-backdrop").hidden) {
-    closePalette();
-    return;
-  }
+  // The dialog is an overlay above the run detail (CDT-869 AC6): the branch
+  // above closes it and stops, so a detail beneath it stays exactly as it was.
   // Escape is the detail's own back verb: with page history under the open run
   // it follows that history, so browser-Back keeps the place the operator
   // escaped from. With no page history it keeps the shipped close (D3).
   if (!$("detail").hidden && !backThroughHistory()) closeDetail();
 });
 
-// ⌘K / Ctrl+K opens the Run a ticket seam from every page (CDT-867 AC2) — the
-// page's one verb for starting work, so the shortcut carries no view guard.
-// The command palette keeps its markup and its JS in the page, unreached:
-// CDT-869 owns the dialog the seam fills.
+// ⌘K / Ctrl+K opens the Run a ticket dialog from every page (CDT-867 AC2,
+// CDT-869 AC1) — the page's one verb for starting work, so the shortcut carries
+// no view guard, and the retired command palette intercepts nothing.
 document.addEventListener("keydown", (ev) => {
   if (!(ev.ctrlKey || ev.metaKey) || ev.key !== "k") return;
   ev.preventDefault();
@@ -6519,41 +6447,125 @@ document.addEventListener("keydown", (ev) => {
   link.click();
 });
 
-// The palette owns the keyboard while it is open: Tab stays on its one tab
-// stop, the arrows move the selection through both groups, and Enter and
-// Shift+Enter run the highlighted entry (CDT-698-C8 AC4).
+// The dialog owns the keyboard while it is open (CDT-869 AC3, AC6): Tab stays
+// inside the dialog, the arrows move the ticket suggestion, ↵ accepts it, and
+// the arrows on a chip move the choice inside its own group.
 document.addEventListener("keydown", (ev) => {
-  if ($("palette-backdrop").hidden) return;
+  if ($("run-ticket-backdrop").hidden) return;
   if (ev.key === "Tab") {
-    ev.preventDefault();
+    rtTrapTab(ev);
     return;
   }
-  if (ev.key === "ArrowDown") {
-    ev.preventDefault();
-    movePaletteSelection(1);
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    const delta = ev.key === "ArrowDown" ? 1 : -1;
+    if (ev.target === $("rt-ticket")) {
+      ev.preventDefault();
+      rtMoveSuggestion(delta);
+      return;
+    }
+    const chip = ev.target.closest ? ev.target.closest(".rt-chip") : null;
+    if (chip) {
+      ev.preventDefault();
+      rtMoveChip(chip, delta);
+    }
     return;
   }
-  if (ev.key === "ArrowUp") {
+  if (ev.key === "Enter" && !$("rt-suggest").hidden && rtShown.length
+      && ev.target === $("rt-ticket")) {
+    // ↵ accepts the highlighted ticket; with no list up, Enter submits.
     ev.preventDefault();
-    movePaletteSelection(-1);
-    return;
-  }
-  if (ev.key === "Enter") {
-    ev.preventDefault();
-    runPaletteEntry(paletteShown[paletteIndex], ev.shiftKey);
+    rtAcceptRow(rtShown[rtIndex]);
   }
 });
 
-$("palette-input").addEventListener("input", () => {
-  paletteIndex = 0;
-  renderPalette();
+// rtStops are the dialog's focusable controls, in DOM order.
+function rtStops() {
+  return Array.from($("run-ticket").querySelectorAll(
+    "button, input, select, textarea, [href], [tabindex]:not([tabindex='-1'])"))
+    .filter((n) => !n.disabled && n.offsetParent !== null);
+}
+
+// rtTrapTab keeps Tab inside the modal dialog: aria-modal true with the page
+// behind still focusable would strand a keyboard user behind the scrim.
+function rtTrapTab(ev) {
+  const stops = rtStops();
+  if (!stops.length) return;
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  const at = document.activeElement;
+  if (ev.shiftKey && (at === first || !$("run-ticket").contains(at))) {
+    ev.preventDefault();
+    last.focus();
+  } else if (!ev.shiftKey && at === last) {
+    ev.preventDefault();
+    first.focus();
+  }
+}
+
+// rtMoveChip moves a field's choice with the arrows, the radiogroup's own
+// keyboard, and keeps the group's tab stop on the chosen chip.
+function rtMoveChip(chip, delta) {
+  const group = chip.closest(".rt-ch");
+  const chips = Array.from(group.querySelectorAll(".rt-chip"));
+  const at = (chips.indexOf(chip) + delta + chips.length) % chips.length;
+  const next = chips[at];
+  rtChoose(group.dataset.field, next.dataset.value);
+  next.focus();
+}
+
+$("rt-ticket").addEventListener("input", () => {
+  rtIndex = 0;
+  rtSuggest();
+  rtSync();
 });
 
-// The scrim is the backdrop's own click target: a click that lands on it
-// closes the palette, the dialog's convention beside Esc.
-$("palette-backdrop").addEventListener("click", (ev) => {
-  if (ev.target === $("palette-backdrop")) closePalette();
+// rtListKeepsFocus answers a focus move: the ticket field and its list are one
+// pair, so a focus that stays inside the pair keeps the list standing — a Tab
+// onto a row, a Shift-Tab back to the field — and a focus that leaves the pair
+// closes it (AC3).
+function rtListKeepsFocus(target) {
+  if (!target) return false;
+  return target === $("rt-ticket") || $("rt-suggest").contains(target);
+}
+
+// rtCloseListOnLeave is that answer for one blur: a relatedTarget inside the
+// pair keeps the list, anything else puts it away. The deferred read is the
+// browser's own answer for the moves that carry no relatedTarget.
+function rtCloseListOnLeave(ev) {
+  if (rtListKeepsFocus(ev.relatedTarget)) return;
+  window.setTimeout(() => {
+    if (rtListKeepsFocus(document.activeElement)) return;
+    rtHideSuggest();
+  }, 0);
+}
+
+// The list closes when the pair loses the focus (AC3): the field's blur and the
+// list's own focusout answer with that one verb, so a Tab through the list
+// lands on its rows and a focus that goes past them leaves no list standing
+// behind the field.
+$("rt-ticket").addEventListener("blur", rtCloseListOnLeave);
+$("rt-suggest").addEventListener("focusout", rtCloseListOnLeave);
+
+// The scrim is the backdrop's own click target: a click that lands on the
+// dimmed page behind closes the dialog (CDT-869 AC6), the convention beside Esc.
+$("run-ticket-backdrop").addEventListener("click", (ev) => {
+  if (ev.target === $("run-ticket-backdrop")) closeRunTicket();
 });
+
+// The dialog's own verbs: the head's ✕ and the footer's Cancel are the same
+// close, and the theme verb is the page's switch (CDT-763-C5 ruling E2).
+$("rt-close").addEventListener("click", () => closeRunTicket());
+$("rt-cancel").addEventListener("click", () => closeRunTicket());
+$("rt-theme").addEventListener("click", () => rtToggleTheme());
+
+// The toast's two verbs: Open run lands on the run detail overlay over Runs on
+// its output tab (CDT-869 AC5); Dismiss leaves the page as it was.
+$("rt-toast-open").addEventListener("click", async () => {
+  const runID = rtToastRun;
+  rtHideToast();
+  if (runID) await openDetail(runID, "output");
+});
+$("rt-toast-close").addEventListener("click", () => rtHideToast());
 
 // The inbox: a row that waits on you picks the run the decision pane answers
 // (CDT-697 AC1). A row that does not — the run you stopped, a live run, a
@@ -6701,7 +6713,7 @@ for (const item of document.querySelectorAll(".mobile-nav-item")) {
 
 // The board (CDT-698-C4 AC2/AC3): a row picks the run the drawer answers, a
 // drawer verb posts through the shared action call site, the drawer's link
-// opens the run page, and its verb opens the route form.
+// opens the run page, and its verb opens the Run a ticket dialog.
 $("board-rows").addEventListener("click", (ev) => {
   const pick = ev.target.closest("a.board-row");
   if (!pick || !plainClick(ev)) return;
@@ -6776,7 +6788,7 @@ for (const [name] of RUNS_VALUE_FILTERS) {
 
 // The kanban (CDT-763-F2 T13/T14): a card opens the run page — the artboard's
 // kanban has no det pane, so the dock re-derives there — and the view's verb
-// opens the route form.
+// opens the Run a ticket dialog.
 // The board's card (CDT-868 AC8): a plain click marks the page's one shared
 // pick and opens the run page. Every other click keeps the browser's own
 // run-page semantics (D4).
@@ -6820,9 +6832,9 @@ $("output-raw").addEventListener("click", () => {
   if (lastTail) renderOutput(lastTail);
 });
 
-// CDT-763-F1 (driver item S3): the rail's theme control is gone. The command
-// palette's theme verb (renderPalette's "theme" entry) is the page's only
-// switch, and it runs the same two helpers below.
+// CDT-763-F1 (driver item S3): the rail's theme control is gone. The Run a
+// ticket dialog's theme verb (rtToggleTheme) is the page's only switch, and it
+// runs the same two helpers below.
 
 // --- The journal stream (SPEC-047 M9/M10) ----------------------------
 // One EventSource serves the whole page: a frame says the journal moved, and
@@ -6906,9 +6918,9 @@ function openJournalStream() {
 
 // Light-first (CDT-698-C1): the page opens light on every first load, even
 // on a system that prefers dark; a stored dark choice reopens dark.
-syncRouteForm();
-showModelDefault();
+rtBuildChips();
 applyTheme(storedTheme());
+rtThemeLabel();
 applyRail(storedRail());
 syncScreen();
 window.addEventListener("resize", syncScreen);

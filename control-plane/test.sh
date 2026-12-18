@@ -5,8 +5,8 @@
 # script covered the Go lane, and names `control-plane/test.sh` as the
 # follow-up that restores the binding.
 #
-# The Chief UI's shell lanes (CDT-867, CDT-868) join the suite here, so one
-# command runs the Go pins and the acceptance lanes that read the shipped
+# The Chief UI's shell lanes (CDT-867, CDT-868, CDT-869) join the suite here, so
+# one command runs the Go pins and the acceptance lanes that read the shipped
 # markup, CSS, and app.js, stage the page in the sanctioned container, and
 # measure the renders.
 #
@@ -14,14 +14,15 @@
 # Extra flags go to go test, so `-race` and `-count=N` proofs reach the lane
 # (CDT-808 AC2).
 #
-# Env: CHIEF_GO=0 skips the Go lane; CHIEF_SHELL_* / CHIEF_RUNS_* reach the
-# lanes unchanged (see each lane's header for its flags).
+# Env: CHIEF_GO=0 skips the Go lane; CHIEF_SHELL_* / CHIEF_RUNS_* / CHIEF_RT_*
+# reach the lanes unchanged (see each lane's header for its flags).
 # Exit: 0 only when every lane that ran reported no failure.
 set -uo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WEB="$HERE/cmd/chiefd/web"
-LANES=("$WEB/test-chief-shell.sh" "$WEB/test-chief-runs.sh")
+LANES=("$WEB/test-chief-shell.sh" "$WEB/test-chief-runs.sh"
+       "$WEB/test-chief-run-ticket.sh")
 
 STATUS=0
 

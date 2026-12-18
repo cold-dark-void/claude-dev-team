@@ -37,6 +37,8 @@ import (
 //	GET  /v1/runs/{run}/subagents        the run's helper agents, from the host
 //	                                     session tree (SPEC-045 ### CDT-836 AC1)
 //	GET  /v1/model?agent=<agent>         the Model map preflight (AC4)
+//	GET  /v1/tickets                     the open backlog store items, read-only
+//	                                     (SPEC-056 ### CDT-869 AC3)
 //	GET  /v1/queue                       the C5 slot ledger (AC2)
 //	GET  /v1/checks                      the per-run integrity reading (AC2)
 //	GET  /v1/standup                     the stand-up report (AC2)
@@ -60,6 +62,7 @@ func (c *Chief) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/runs/{runID}/resume", c.apiResume)
 	mux.HandleFunc("POST /v1/runs/{runID}/retry", c.apiRetry)
 	mux.HandleFunc("GET /v1/model", c.apiModel)
+	mux.HandleFunc("GET /v1/tickets", c.apiTickets)
 	mux.HandleFunc("GET /v1/queue", c.apiQueue)
 	mux.HandleFunc("GET /v1/checks", c.apiChecks)
 	mux.HandleFunc("GET /v1/standup", c.apiStandup)
@@ -83,6 +86,26 @@ func (c *Chief) apiRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// apiTickets serves GET /v1/tickets: the open items of the plugin-owned
+// backlog store — id, title, state — that the Run a ticket dialog suggests
+// (SPEC-056 ### CDT-869 AC3). The verb is read-only: the control plane owns no
+// ticket record, and POST /v1/route stays the only write. A store the seam
+// cannot read answers the empty set with a 200, never a 500, so the dialog
+// opens with no suggestions and its form stays submittable.
+func (c *Chief) apiTickets(w http.ResponseWriter, r *http.Request) {
+	ts, err := c.openTickets.Open(r.Context())
+	if err != nil {
+		// The read is a suggestion source: the page has no answer for a
+		// failure, so the degradation is the empty set.
+		ts = nil
+	}
+	if ts == nil {
+		// The list surface is an empty set, never a null.
+		ts = []TicketSummary{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tickets": ts})
 }
 
 // apiRuns serves GET /v1/runs: the board rows — the replayed status plus the

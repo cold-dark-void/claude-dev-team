@@ -17,8 +17,9 @@
        "Summary" section with Today. Board and Timeline are view modes of Runs
        and Console is gone (JOURNEY.md § 5), so no rail row names them; the
        Runs row is current in all three modes and on a run's own path. The
-       Route form leaves the nav: it is the product's route form, opened by
-       the screens' Run-ticket verbs (T13), not an acceptance screen. The
+       Route page leaves the nav and the view list: CDT-869 makes it the Run a
+       ticket dialog, opened by the screens' Run-ticket verbs (T13), not an
+       acceptance screen. The
        tally chips and the scope line retire with the canvas. -->
   <div class="brand">
     <span class="brand-glyph" aria-hidden="true">C</span>
@@ -142,134 +143,83 @@
     </section>
   </section>
 
-  <!-- The route form leaves the home (AC1): it rides the "Run a ticket"
-       nav, the same form the CDT-672/CDT-674 pins guard. -->
-  <section id="route-view" class="route-view" aria-label="Route work" hidden>
-    <div class="section-head">
-      <h2>Route work</h2>
-    </div>
-    <form id="route-form">
-      <div class="row">
-        <label>Kind
-          <select id="route-kind">
-            <option value="defect">defect — /debug</option>
-            <option value="idea">idea — /brainstorm</option>
-            <option value="epic">epic — child tickets</option>
-            <option value="ticket" selected>ticket — run an existing id</option>
-          </select>
-        </label>
-        <label>Host
-          <select id="route-host">
-            <option value="claude-code">claude-code</option>
-            <option value="grok">grok</option>
-            <option value="omp">omp</option>
-          </select>
-        </label>
-        <label>Agent <span class="muted">(optional)</span>
-          <input id="route-agent" type="text" placeholder="ic5">
-        </label>
+  <!-- CDT-869 (SPEC-056): the Run a ticket dialog. One overlay, opened from
+       any page by the header verb, the phone verb, ⌘K / Ctrl+K, and
+       /runs?run=1. It replaces the Console command line and the /route page
+       (AC1, AC9): the page's one start-work form, built to
+       docs/mockups/chief-journey/run-ticket-dialog.html. The markup is static
+       and lives in the page once; the open state is app.js's seam, so opening
+       never builds a node and never navigates. -->
+  <div id="run-ticket-backdrop" class="rt-backdrop" hidden data-conf="view-root">
+    <section id="run-ticket" class="rt-dlg" role="dialog" aria-modal="true"
+      aria-label="Run a ticket" data-conf="run-ticket-dialog">
+      <div class="rt-head">
+        <h2 class="rt-title">Run a ticket</h2>
+        <span id="rt-from" class="rt-from">from this page — it stays behind</span>
+        <span class="rt-sp"></span>
+        <button id="rt-close" type="button" class="b g rt-cancel-top"
+          title="Cancel and return to the page, scroll kept (Esc)"
+          data-conf="run-ticket-cancel">✕ Cancel</button>
       </div>
-      <p id="model-preview" class="model-preview" aria-live="polite">Model map: not read yet.</p>
+      <!-- The status region is the route's answer (AC7): a refusal renders the
+           API's own words with its status and keeps the form; a success names
+           the run, the model and where it came from, and the command. -->
+      <p id="rt-status" class="rt-status" role="status" aria-live="polite"
+        hidden data-conf="run-ticket-status"></p>
+      <form id="rt-form" class="rt-form">
+        <label for="rt-ticket">Ticket</label>
+        <div class="rt-cell">
+          <input id="rt-ticket" class="in mono" type="text" autocomplete="off"
+            spellcheck="false" placeholder="CDT-847" required
+            role="combobox" aria-expanded="false" aria-controls="rt-suggest"
+            aria-autocomplete="list" data-conf="run-ticket-input">
+          <div id="rt-suggest" class="rt-suggest" role="listbox"
+            aria-label="Matching tickets" hidden data-conf="run-ticket-list"></div>
+        </div>
+        <label id="rt-workflow-name">Workflow</label>
+        <div class="rt-ch" role="radiogroup" aria-labelledby="rt-workflow-name"
+          data-field="workflow" data-conf="run-ticket-field-workflow"></div>
+        <label id="rt-tier-name">Tier</label>
+        <div class="rt-ch" role="radiogroup" aria-labelledby="rt-tier-name"
+          data-field="tier" data-conf="run-ticket-field-tier"></div>
+        <label id="rt-host-name">Host</label>
+        <div class="rt-ch" role="radiogroup" aria-labelledby="rt-host-name"
+          data-field="host" data-conf="run-ticket-field-host"></div>
+        <label id="rt-model-name">Model</label>
+        <div class="rt-ch" role="radiogroup" aria-labelledby="rt-model-name"
+          data-field="model" data-conf="run-ticket-field-model"></div>
+        <label id="rt-autopilot-name">Autopilot</label>
+        <div class="rt-ch" role="radiogroup" aria-labelledby="rt-autopilot-name"
+          data-field="autopilot" data-conf="run-ticket-field-autopilot"></div>
+        <label id="rt-premise-name">Premise</label>
+        <p id="rt-preview" class="rt-pv" aria-labelledby="rt-premise-name"
+          data-conf="run-ticket-preview">Pick a ticket to compose the premise.</p>
+        <p class="rt-note">A free Slot takes the run at once; otherwise it waits and the
+          queue shows the wait as waiting.</p>
+        <div class="rt-acts">
+          <button id="rt-theme" type="button" class="b g rt-theme"
+            data-conf="run-ticket-theme">Switch to the dark theme</button>
+          <span class="rt-sp"></span>
+          <button id="rt-cancel" type="button" class="b"
+            data-conf="run-ticket-cancel-verb">Cancel</button>
+          <button id="rt-run" type="submit" class="b p"
+            data-conf="run-ticket-run">Run</button>
+        </div>
+      </form>
+    </section>
+  </div>
 
-      <div id="ticket-box" class="row">
-        <label>Ticket id
-          <input id="route-ticket" type="text" placeholder="CDT-672" required>
-        </label>
-        <label>Autopilot
-          <select id="route-autopilot">
-            <option value="bare">bare — gates self-answer at the default</option>
-            <option value="auto" selected>auto — the run picks the bump</option>
-            <option value="patch">patch</option>
-            <option value="minor">minor</option>
-            <option value="major">major</option>
-            <option value="master">master — land, no release</option>
-          </select>
-        </label>
-      </div>
-      <!-- The operator text is the ticket route's alone (CDT-742 AC3): it rides
-           after the composed command, so the run starts with the words the
-           operator would type in a terminal. -->
-      <div id="operator-box" hidden>
-        <label>Operator text <span class="muted">(optional — rides after the command)</span>
-          <textarea id="route-operator-text" rows="2" placeholder="ignore wall clock"></textarea>
-        </label>
-      </div>
-      <details id="route-advanced">
-        <summary>Advanced <span class="muted">(run options — an empty field composes nothing)</span></summary>
-        <p class="hint">The Chief validates every value with the plugin's own parsers and
-          answers a refusal. The words below are hints, not a gate.</p>
-        <div class="row">
-          <label>Tier
-            <input id="route-tier" type="text" list="tier-words" placeholder="standard" autocomplete="off">
-            <span class="muted field-hint">light · standard · full</span>
-            <datalist id="tier-words">
-              <option value="light"></option>
-              <option value="standard"></option>
-              <option value="full"></option>
-            </datalist>
-          </label>
-          <label>Council tier
-            <input id="route-council-tier" type="text" list="council-tier-words" placeholder="full" autocomplete="off">
-            <span class="muted field-hint">skip · light · full</span>
-            <datalist id="council-tier-words">
-              <option value="skip"></option>
-              <option value="light"></option>
-              <option value="full"></option>
-            </datalist>
-          </label>
-        </div>
-        <div class="row">
-          <label>Max LOC
-            <input id="route-max-loc" type="text" list="max-loc-words" placeholder="unbound" autocomplete="off">
-            <span class="muted field-hint">a positive integer, or unbound</span>
-            <datalist id="max-loc-words">
-              <option value="unbound"></option>
-            </datalist>
-          </label>
-          <label>Concurrency
-            <input id="route-concurrency" type="number" placeholder="1">
-            <span class="muted field-hint">parallel spawns, at least 1</span>
-          </label>
-        </div>
-        <div class="row">
-          <label>With advisor
-            <input id="route-advisor" type="text" list="advisor-words" placeholder="true" autocomplete="off">
-            <span class="muted field-hint">true for the bare flag, or a model token</span>
-            <datalist id="advisor-words">
-              <option value="true"></option>
-            </datalist>
-          </label>
-        </div>
-        <div class="row">
-          <label>Wallclock cap <span class="muted">(seconds)</span>
-            <input id="route-wallclock-cap" type="number" placeholder="seconds">
-            <span class="muted field-hint">sets AUTOPILOT_WALLCLOCK_CAP for this run only</span>
-          </label>
-          <label>Iteration cap <span class="muted">(stints)</span>
-            <input id="route-iteration-cap" type="number" placeholder="stints">
-            <span class="muted field-hint">sets AUTOPILOT_ITERATION_CAP for this run only</span>
-          </label>
-        </div>
-      </details>
-      <p id="command-preview" class="model-preview" hidden></p>
-
-      <div id="title-box">
-        <label>Title <span id="route-title-optional" class="muted" hidden>(optional — the ticket's own title wins)</span>
-          <input id="route-title" type="text" required>
-        </label>
-      </div>
-      <div id="work-box">
-        <label>Premise <textarea id="route-text" rows="3" required></textarea></label>
-      </div>
-      <div id="children-box" hidden>
-        <label>Children <span class="muted">(one per line: Title | premise)</span>
-          <textarea id="route-children" rows="3"></textarea>
-        </label>
-      </div>
-      <button type="submit">Route</button>
-      <p id="route-result" class="result" role="status" hidden></p>
-    </form>
-  </section>
+  <!-- CDT-869 AC5: the run's toast. A routed run closes the dialog and leaves
+       the page behind untouched; the toast is the way to its detail, and it
+       offers the link only when the route returned a run id. -->
+  <div id="rt-toast" class="rt-toast" role="status" aria-live="polite" hidden
+    data-conf="run-ticket-toast">
+    <span id="rt-toast-text" class="rt-toast-text"></span>
+    <button id="rt-toast-open" type="button" class="b p" hidden
+      data-conf="run-ticket-toast-open">Open run</button>
+    <button id="rt-toast-close" type="button" class="b g"
+      aria-label="Dismiss this notice">✕</button>
+  </div>
 
   <!-- The Console view (CDT-715-C3) is gone (SPEC-056 CDT-868 AC5): its run
        list duplicated the Runs page, and /console now redirects there. The
@@ -636,32 +586,6 @@
     </div>
   </aside>
 
-  <!-- CDT-698-C8: the command palette, per artboard 07 (Palette.dc.html) —
-       an overlay, not a view: Ctrl+K opens it over whatever view is up and
-       Esc closes it. The list filters the tickets the journal serves and
-       the selected run's actions; the run verbs ride the board drawer's
-       gate. -->
-  <div id="palette-backdrop" class="palette-backdrop" hidden data-conf="view-root">
-    <section id="palette" class="palette" role="dialog" aria-modal="true"
-      aria-label="Command palette" data-conf="palette-dialog">
-      <label class="palette-search">
-        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none"
-          stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg>
-        <span class="sr-only">Command</span>
-        <input id="palette-input" type="text" role="combobox" aria-expanded="false"
-          aria-controls="palette-list" autocomplete="off" spellcheck="false"
-          placeholder="Type to run a ticket or act on the selected run…" data-conf="palette-input">
-        <kbd>esc</kbd>
-      </label>
-      <div id="palette-list" class="palette-list" role="listbox"
-        aria-label="Commands"></div>
-      <footer class="palette-foot">
-        <span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
-        <span><kbd>↵</kbd> run with autopilot auto</span>
-        <span><kbd>⇧↵</kbd> choose host</span>
-      </footer>
-    </section>
-  </div>
 </main>
 <footer>
   <span class="muted">One surface over the Chief's API — no terminal tab, no second interface.</span>

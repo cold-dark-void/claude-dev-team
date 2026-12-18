@@ -49,6 +49,12 @@ GO_WEB="$CHIEFD/web.go"
 GEOMETRY="$CONF/geometry.js"
 DLTEST="$CONF/deep-links/test.sh"
 WALK="$CONF/stream/live/walk.sh"
+# The CSS declaration dump and the three byte readings, plus the pinned capture
+# run, belong to test-shots-lib.sh: the Chief UI's three lanes read the same
+# page, so they read it through one helper (Copy-extract, SPEC-003).
+SHOTS="$WEB/test-shots-lib.sh"
+# shellcheck source=./test-shots-lib.sh
+. "$SHOTS"
 
 LIVE=${CHIEF_SHELL_LIVE:-1}
 RUNGO=${CHIEF_SHELL_GO:-1}
@@ -182,13 +188,18 @@ else
 fi
 has AC2 "openRunTicket records the state" "$APP" 'document.body.dataset.runTicket = "open";'
 has AC2 "closeRunTicket clears it" "$APP" "delete document.body.dataset.runTicket;"
-has AC2 "the seam builds no dialog" "$APP" "openRunTicket records the open state and builds NOTHING"
-count_is AC2 "the page ships no dialog element" "$INDEX" 'id="run-ticket"' 0
+has AC2 "the seam builds no node" "$APP" "opening builds no node, loads no page, and changes no"
+# CDT-869 AC1/AC9: the seam's body is the dialog the shell ships — one static
+# element, closed in the markup, the page's only start-work form.
+count_is AC2 "the page ships the dialog once" "$INDEX" 'id="run-ticket"' 1
+count_is AC2 "the dialog ships closed" "$INDEX" '<div id="run-ticket-backdrop" class="rt-backdrop" hidden' 1
+count_is AC2 "the dialog is the page's one modal" "$INDEX" 'role="dialog" aria-modal="true"' 1
+count_is AC2 "no command palette survives in the markup" "$INDEX" 'id="palette-backdrop"' 0
 has AC2 "the sheet styles the open state" "$CSS" 'body[data-run-ticket="open"] [data-run-ticket-open]'
 KEY=$(awk '/ev.key !== "k"/{f=1} f{print} f&&/^}\);/{exit}' "$APP")
 if printf '%s\n' "$KEY" | grep -Fq 'toggleRunTicket();' \
-  && ! printf '%s\n' "$KEY" | grep -Fq 'openPalette('; then
-  row AC2 "the shortcut opens the seam" "⌘K/Ctrl+K -> toggleRunTicket" "toggleRunTicket, palette unreached" PASS
+  && ! grep -Fq 'openPalette(' "$APP"; then
+  row AC2 "the shortcut opens the seam" "⌘K/Ctrl+K -> toggleRunTicket" "toggleRunTicket, no palette verb on the page" PASS
 else
   row AC2 "the shortcut opens the seam" "⌘K/Ctrl+K -> toggleRunTicket" "$(printf '%s' "$KEY" | tr '\n' ' ')" FAIL
 fi
@@ -514,29 +525,7 @@ fi
 # --- AC8: the render set ----------------------------------------------------
 section "AC8 — renders: every changed view, light and dark, 1440x900"
 
-ihdr() { # ihdr <png> -> "WxH" from the IHDR chunk; bytes only, never pixels
-  local f=$1
-  [ -f "$f" ] || { printf 'missing\n'; return 0; }
-  od -An -tu1 -N24 "$f" | tr -s ' \n' ' ' \
-    | awk '{w=$17*16777216+$18*65536+$19*256+$20; h=$21*16777216+$22*65536+$23*256+$24; print w"x"h}'
-}
-
-md5() { md5sum "$1" | awk '{print $1}'; }
-
-# run_shot <staging-dir> <screen> <theme> <container-user> — 0 when chromium
-# left a capture. One attempt; the caller owns the single documented retry.
-run_shot() {
-  local sd=$1 scr=$2 th=$3 us=$4
-  "$DOCKER_BIN" run --rm --network=none --user "$us" --read-only --tmpfs /tmp \
-    -e HOME=/tmp -v "$sd:/work" "$IMAGE" \
-    chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-    --allow-file-access-from-files --user-data-dir=/tmp/p \
-    --window-size=1440,1043 --virtual-time-budget=3000 \
-    --screenshot="/work/$scr-$th-cap.png" \
-    "file:///work/index.html?theme=$th" >"$IO/$scr-$th.log" 2>&1
-  [ -s "$sd/$scr-$th-cap.png" ]
-}
-
+# ihdr, md5, and run_shot come from test-shots-lib.sh (sourced at the head).
 if [ "$RENDERS" != "1" ]; then
   row AC8 "the render set" "12 PNGs at 1440x900" "skipped (CHIEF_SHELL_RENDERS=0)" SKIP
 elif [ ! -x "$DOCKER_BIN" ]; then
@@ -574,13 +563,13 @@ else
         for TH in light dark; do
           CAP="$SD/$SCR-$TH-cap.png"
           PNG="$RENDER_DIR/$SCR-$TH.png"
-          if ! run_shot "$SD" "$SCR" "$TH" "${CHIEF_RENDER_USER:-$(id -u):$(id -g)}" \
+          if ! run_shot "$SD" "$SCR" "$TH" "" "${CHIEF_RENDER_USER:-$(id -u):$(id -g)}" \
             && grep -q "Permission denied" "$IO/$SCR-$TH.log" 2>/dev/null; then
             # A rootless daemon maps the host uid to a subuid, which the capture
             # mount denies (docs/mockups/chief-journey/render.sh). Inside such a
             # container, root is the daemon's owner — this host user, the owner
             # of the staging dir. One retry, only for that cause.
-            run_shot "$SD" "$SCR" "$TH" "0:0"
+            run_shot "$SD" "$SCR" "$TH" "" "0:0"
           fi
           if [ -s "$CAP" ]; then
             if bash "$CROP" "$CAP" "$PNG" 1440 900 >"$IO/crop.log" 2>&1; then

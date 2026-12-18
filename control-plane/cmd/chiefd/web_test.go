@@ -817,39 +817,61 @@ func TestTheSuspendedStateRendersWithIconAndLabel(t *testing.T) {
 	}
 }
 
+// --- CDT-869: the Run a ticket dialog's shipped bytes -----------------
+// The dialog replaces the Console command line and the /route page, so the
+// form's vocabulary rides app.js's field table: the page ships the chips it
+// builds from that table, and the lane reads the table itself.
 var (
-	// The route form's autopilot picker: a picker over the closed six-token
-	// vocabulary of the plugin's flag parser (SPEC-045 AC4/M3).
-	autopilotSelect = regexp.MustCompile(`(?s)<select id="route-autopilot">.*?</select>`)
-	autopilotOption = regexp.MustCompile(`<option value="([a-z]+)"( selected)?>`)
-	// The route form's model preview and the verb that fills it.
-	modelPreview = regexp.MustCompile(`<p id="model-preview"[^>]*aria-live="polite"`)
-	modelFetch   = regexp.MustCompile("getJSON\\(`/v1/model\\?agent=\\$\\{encodeURIComponent\\(agent\\)\\}`\\)")
-	modelWiring  = regexp.MustCompile(`addEventListener\("change", showModelDefault\)`)
-	modelFilled  = regexp.MustCompile(`\$\("model-preview"\)\.textContent`)
+	// RT_FIELDS is the form's field table: one row per route field, in the
+	// mockup's order, each naming its default pick and its [value, label] chips.
+	rtFields = regexp.MustCompile(`(?s)const RT_FIELDS = \[(.*?)\n\];`)
+	rtRow    = regexp.MustCompile(`(?s)\{ field: "(\w+)", pick: "([\w-]*)", words: \[(.*?)\]\s*\},`)
+	rtWord   = regexp.MustCompile(`\[\s*"([\w-]*)",\s*"([\w -]*)"`)
+	// rtSubmit is the dialog's one route call site: the form's submit handler.
+	rtSubmit = regexp.MustCompile(`(?s)\$\("rt-form"\)\.addEventListener\("submit", async \(ev\) => \{.*?\n\}\);`)
+	// rtPreviewBody is the premise line the picks compose (AC4).
+	rtPreviewBody = regexp.MustCompile(`(?s)function rtCompose\(\) \{(.*?)\n\}`)
 )
 
-// AC4: the autopilot picker offers the plugin's closed six-token vocabulary,
-// in the parser's order, and defaults to auto. The picker names the tokens
-// the Chief's parser accepts — it adds no token of its own.
-func TestTheRouteFormOffersTheAutopilotVocabulary(t *testing.T) {
-	page := webAsset(t, "index.html")
-	block := autopilotSelect.FindString(page)
-	if block == "" {
-		t.Fatal(`index.html ships no <select id="route-autopilot"> picker`)
+// rtChips returns one field's chip values and the pick the dialog marks.
+func rtChips(t *testing.T, js, field string) ([]string, string) {
+	t.Helper()
+	table := rtFields.FindStringSubmatch(js)
+	if table == nil {
+		t.Fatal("app.js names no RT_FIELDS field table")
 	}
-	want := []string{"bare", "auto", "patch", "minor", "major", "master"}
-	var values []string
-	selected := ""
-	for _, m := range autopilotOption.FindAllStringSubmatch(block, -1) {
-		values = append(values, m[1])
-		if m[2] != "" {
-			if selected != "" {
-				t.Errorf("the autopilot picker marks both %q and %q selected", selected, m[1])
-			}
-			selected = m[1]
+	for _, row := range rtRow.FindAllStringSubmatch(table[1], -1) {
+		if row[1] != field {
+			continue
+		}
+		var values []string
+		for _, w := range rtWord.FindAllStringSubmatch(row[3], -1) {
+			values = append(values, w[1])
+		}
+		return values, row[2]
+	}
+	t.Fatalf("RT_FIELDS names no %q field", field)
+	return nil, ""
+}
+
+func rtHas(values []string, want string) bool {
+	for _, v := range values {
+		if v == want {
+			return true
 		}
 	}
+	return false
+}
+
+// AC4: the dialog's autopilot picker offers the plugin's closed six-token
+// vocabulary (SPEC-045 AC4/M3) plus the Chief's own "off", and defaults to
+// patch, the mockup's pick. The picker names the tokens the Chief's parser
+// accepts and adds one of its own: "off" is the absent flag.
+func TestTheDialogOffersTheAutopilotVocabulary(t *testing.T) {
+	js := webAsset(t, "app.js")
+
+	values, pick := rtChips(t, js, "autopilot")
+	want := []string{"patch", "minor", "off", "auto", "bare", "major", "master"}
 	if len(values) != len(want) {
 		t.Fatalf("the autopilot picker offers %v, want %v", values, want)
 	}
@@ -858,297 +880,193 @@ func TestTheRouteFormOffersTheAutopilotVocabulary(t *testing.T) {
 			t.Fatalf("the autopilot picker offers %v, want %v", values, want)
 		}
 	}
-	if selected != "auto" {
-		t.Errorf("the autopilot picker defaults to %q, want auto", selected)
+	if pick != "patch" {
+		t.Errorf("the autopilot picker defaults to %q, want the mockup's patch", pick)
 	}
-}
-
-// CDT-806 AC1: the route form shows its title input on the ticket route as
-// optional and posts it with the request. The premise stays the new-work
-// kinds' field: the ticket route composes none.
-func TestTheRouteFormOffersAnOptionalTitleOnTheTicketRoute(t *testing.T) {
-	page := webAsset(t, "index.html")
-	js := webAsset(t, "app.js")
-
-	// The title field ships in a box of its own, outside the new-work box, so
-	// the ticket route can show it.
-	titleBox := regexp.MustCompile(`(?s)<div id="title-box">.*?</div>`).FindString(page)
-	if titleBox == "" {
-		t.Fatal(`index.html ships no <div id="title-box"> — the title field is inside the new-work box`)
-	}
-	if !strings.Contains(titleBox, `id="route-title"`) {
-		t.Error(`the title box ships no id="route-title" input`)
-	}
-	if strings.Contains(titleBox, `id="route-text"`) {
-		t.Error(`the title box carries the premise field: the ticket route would show the premise`)
-	}
-	workBox := regexp.MustCompile(`(?s)<div id="work-box"[^>]*>.*?</div>`).FindString(page)
-	if workBox == "" || !strings.Contains(workBox, `id="route-text"`) {
-		t.Fatal(`index.html ships no premise-only #work-box`)
-	}
-	// The optional reading is the form's own words, shown on the ticket route.
-	hint := regexp.MustCompile(`id="route-title-optional"[^>]*>([^<]+)<`).FindStringSubmatch(page)
-	if hint == nil || !strings.Contains(hint[1], "optional") {
-		t.Error(`the title field ships no "(optional …)" reading for the ticket route`)
-	}
-
-	sync := regexp.MustCompile(`(?s)function syncRouteForm\(\) \{(.*?)\n\}`).FindStringSubmatch(js)
-	if sync == nil {
-		t.Fatal("app.js ships no syncRouteForm rule")
-	}
-	if !strings.Contains(sync[1], `$("route-title").required = !ticket;`) {
-		t.Error("the title field is not optional on the ticket route")
-	}
-	if !strings.Contains(sync[1], `$("route-title-optional").hidden = !ticket;`) {
-		t.Error("the optional reading never shows on the ticket route")
-	}
-	if strings.Contains(sync[1], `$("title-box").hidden`) {
-		t.Error("the form hides the title box: the ticket route shows no title field")
-	}
-
-	// The ticket branch posts a title only where the field carries one: an
-	// empty field posts no title at all, and the Chief journals nothing.
-	branch := regexp.MustCompile(`(?s)if \(kind === TICKET_KIND\) \{(.*?)\n  \} else \{`).
-		FindStringSubmatch(js)
-	if branch == nil {
-		t.Fatal("app.js ships no ticket branch in the route submit")
-	}
-	if !strings.Contains(branch[1], `const ticketTitle = $("route-title").value.trim();`) {
-		t.Error("the ticket route reads no trimmed title from the field")
-	}
-	if !strings.Contains(branch[1], "if (ticketTitle) body.title = ticketTitle;") {
-		t.Error("the ticket route posts no title with the request")
-	}
-}
-
-// CDT-742 AC3/AC4: the route form carries the optional operator text on the
-// ticket route, the command preview composes it after the command, and the run
-// detail shows the text as the run's premise — the journal-derived read the
-// page already rides, so the text adds no UI state source (SPEC-045 AC9).
-func TestTheTicketRouteFormCarriesOperatorText(t *testing.T) {
-	page := webAsset(t, "index.html")
-	js := webAsset(t, "app.js")
-
-	// The field ships in a box of its own, hidden by default: the ticket route
-	// shows it, every other kind hides it.
-	box := regexp.MustCompile(`(?s)<div id="operator-box" hidden>.*?</div>`).FindString(page)
-	if box == "" {
-		t.Fatal(`index.html ships no hidden <div id="operator-box"> for the operator text`)
-	}
-	if !strings.Contains(box, `id="route-operator-text"`) {
-		t.Error(`the operator box ships no id="route-operator-text" field`)
-	}
-	hint := regexp.MustCompile(`id="operator-box"[^>]*>[\s\S]{0,200}?<span class="muted">([^<]+)<`).
-		FindStringSubmatch(page)
-	if hint == nil || !strings.Contains(hint[1], "optional") {
-		t.Error(`the operator-text field ships no "(optional …)" reading`)
-	}
-	// The new-work premise keeps its own box: the ticket route composes no
-	// premise, so the two fields never share one.
-	workBox := regexp.MustCompile(`(?s)<div id="work-box"[^>]*>.*?</div>`).FindString(page)
-	if strings.Contains(workBox, `id="route-operator-text"`) {
-		t.Error(`the new-work premise box carries the operator field`)
-	}
-
-	sync := regexp.MustCompile(`(?s)function syncRouteForm\(\) \{(.*?)\n\}`).FindStringSubmatch(js)
-	if sync == nil {
-		t.Fatal("app.js ships no syncRouteForm rule")
-	}
-	if !strings.Contains(sync[1], `$("operator-box").hidden = !ticket;`) {
-		t.Error("the operator-text field never shows on the ticket route")
-	}
-
-	// The preview composes the trimmed text after the command, on every surface
-	// the ticket route can ride.
-	body := composedBody.FindString(js)
-	if body == "" {
-		t.Fatal("app.js has no composedCommands() preview function")
-	}
-	if !strings.Contains(body, `const text = $("route-operator-text").value.trim();`) {
-		t.Error("the preview reads no trimmed operator text")
-	}
-	if !strings.Contains(body, "const tail = text ?") {
-		t.Error("the preview composes no tail for the operator text")
-	}
-	for _, form := range []string{
-		"ticket: `/orchestrate ${id} ${flag}${tail}`",
-		"epic: `/epic ${id} ${flag}${tail}`",
-		`${advanced.join(" ")} ${flag}${tail}`,
-	} {
-		if !strings.Contains(body, form) {
-			t.Errorf("the preview composes no command with the operator text: %s", form)
+	for _, token := range []string{"bare", "auto", "patch", "minor", "major", "master"} {
+		if !rtHas(values, token) {
+			t.Errorf("the autopilot picker offers no %q token: the parser's set is closed", token)
 		}
 	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\$\("route-operator-text"\)\.addEventListener\("input", syncRouteForm\)`))
+	// "off" is the Chief's own word for the absent flag: it composes no
+	// --autopilot token in the premise line.
+	if !strings.Contains(js, `token && token !== "off"`) {
+		t.Error(`the "off" chip composes a flag: the absent flag is its own choice`)
+	}
+}
 
-	// The ticket branch posts a text only where the field carries one: an empty
-	// field posts none and the Chief composes today's exact command.
-	branch := regexp.MustCompile(`(?s)if \(kind === TICKET_KIND\) \{(.*?)\n  \} else \{`).
-		FindStringSubmatch(js)
-	if branch == nil {
-		t.Fatal("app.js ships no ticket branch in the route submit")
+// CDT-806 AC1 and CDT-742 AC3/AC4, carried onto the dialog by CDT-869 AC9: the
+// ticket route's two free-text fields — the optional title and the optional
+// operator text — leave the page with the Console command line. Their contract
+// stays the API's (RouteRequest.title / RouteRequest.text, composed into the
+// run's premise by the Chief), the dialog composes its premise line from the
+// picks it ships, and the run detail keeps showing the premise the journal
+// carries (SPEC-045 AC9: a derived read, no UI state source).
+func TestTheTicketRoutesFreeTextLeavesThePageAndStaysTheApi(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	// The retired form's fields leave the page entirely: a second text box on
+	// the page would be a second start-work surface (AC9).
+	for _, gone := range []string{`id="title-box"`, `id="work-box"`, `id="operator-box"`,
+		`id="route-title"`, `id="route-title-optional"`, `id="route-text"`,
+		`id="route-operator-text"`} {
+		if strings.Contains(page, gone) {
+			t.Errorf("index.html still ships %s: the retired form's field is a second start-work surface (AC9)", gone)
+		}
 	}
-	if !strings.Contains(branch[1], `const operatorText = $("route-operator-text").value.trim();`) {
-		t.Error("the ticket route reads no trimmed operator text from the field")
-	}
-	if !strings.Contains(branch[1], "if (operatorText) body.text = operatorText;") {
-		t.Error("the ticket route posts no text with the request")
+	for _, gone := range []string{"syncRouteForm", "composedCommands", "routeFromPalette",
+		"showModelDefault"} {
+		if strings.Contains(js, gone) {
+			t.Errorf("app.js still names %s: the retired form's rule reads no field (AC9)", gone)
+		}
 	}
 
-	// Run detail shows the text as the run's premise — the journal-derived read
-	// the composed command already rides.
+	// The dialog's body carries the fields its own form shows: kind, the id,
+	// and the five picks — no text the dialog has no field for.
+	body := rtSubmit.FindString(js)
+	if body == "" {
+		t.Fatal(`app.js ships no $("rt-form") submit handler`)
+	}
+	for _, field := range []string{`kind: "ticket"`, "ticket_id: id",
+		`workflow: rtPick("workflow")`, `tier: rtPick("tier")`, `host: rtPick("host")`,
+		`autopilot: rtPick("autopilot")`} {
+		if !strings.Contains(body, field) {
+			t.Errorf("the dialog's route body carries no %s (AC4)", field)
+		}
+	}
+	for _, gone := range []string{"body.title", "body.text"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the dialog posts %s: the page ships no field for it (AC9)", gone)
+		}
+	}
+
+	// The run detail shows the run's premise — the journal-derived read the
+	// composed command rides.
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`\$\("detail-premise"\)\.textContent = d\.premise`))
 	mustMatch(t, "index.html", page, regexp.MustCompile(`<p id="detail-premise"`))
 }
 
-// AC4: the route form previews the Model map's default for the agent the form
-// names. The preview element ships in the page and the script fills it from
-// the /v1/model verb — never from a page-side copy of the Model map.
-func TestTheRouteFormPreviewsTheModelMapDefault(t *testing.T) {
-	page := webAsset(t, "index.html")
+// AC4: the dialog's Model picker offers the map default plus the two overrides
+// the mockup names, and the page resolves nothing of its own. The model the
+// operator reads after a run is the route response's own pair — model and
+// model_source (AC7) — never a page-side copy of the Model map, so the retired
+// form's /v1/model preview leaves the page with it.
+func TestTheDialogCarriesTheModelChoicesAndReportsTheRoutesModel(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	mustMatch(t, "index.html", page, modelPreview)
-	mustMatch(t, "app.js", js, modelFetch)
-	mustMatch(t, "app.js", js, modelWiring)
-	mustMatch(t, "app.js", js, modelFilled)
-	for _, name := range []string{"sonnet", "opus", "haiku"} {
-		if strings.Contains(js, name) {
-			t.Errorf("app.js names the %q model: the Model map is the API's, not the page's", name)
+	values, pick := rtChips(t, js, "model")
+	want := []string{"", "opus", "sonnet"}
+	if len(values) != len(want) {
+		t.Fatalf("the model picker offers %v, want the map default, opus, sonnet", values)
+	}
+	for i, v := range want {
+		if values[i] != v {
+			t.Fatalf("the model picker offers %v, want the map default, opus, sonnet", values)
 		}
+	}
+	if pick != "" {
+		t.Errorf("the model picker defaults to %q, want the map default", pick)
+	}
+	// The map default posts no model: the Model map's answer stands.
+	body := rtSubmit.FindString(js)
+	if body == "" {
+		t.Fatal(`app.js ships no $("rt-form") submit handler`)
+	}
+	if !strings.Contains(body, `const model = rtPick("model");`) ||
+		!strings.Contains(body, "if (model) body.model = model;") {
+		t.Error("the model picker posts a value for the map default: the map's answer must stand")
+	}
+	// The model the page reports is the response's, model with its source, and
+	// it reads once — the answer states the model in one clause, never two.
+	mustMatch(t, "app.js", js, regexp.MustCompile(`\$\{r\.model\} \(\$\{r\.model_source\}\)`))
+	if strings.Contains(js, `"/v1/model`) {
+		t.Error(`app.js reads "/v1/model": the preview rode the retired form (AC9)`)
 	}
 }
 
-// SPEC-045 M1: the command preview is a labeled approximation. The page cannot
-// read a ticket record's kind, so the preview names both surfaces the ticket
-// route can compose — /orchestrate and /epic — and the authoritative command
-// is the route response's, shown in the route result.
-// COPY-ACCEPTED: divergence-expected (the preview only).
-func TestTheCommandPreviewIsALabeledApproximation(t *testing.T) {
+// AC4/AC7: the premise preview composes the picks the dialog ships, in
+// SPEC-046 M2's pinned order — the Surface, the id, --tier, --autopilot. The
+// dialog names the workflow, so the Chief composes exactly this head, and the
+// authoritative line stays the route response's, printed in the result region.
+func TestThePremisePreviewComposesThePicks(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	mustMatch(t, "app.js", js, regexp.MustCompile(`Preview \(approximate\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`/orchestrate \$\{id\} \$\{flag\}`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`/epic \$\{id\} \$\{flag\}`))
+	head := rtPreviewBody.FindStringSubmatch(js)
+	if head == nil {
+		t.Fatal("app.js composes no premise preview")
+	}
+	for _, want := range []string{"`/${rtPick(\"workflow\")}`, id", "`--tier=${tier}`",
+		"`--autopilot=${token}`", `token === "bare"`, "--autopilot"} {
+		if !strings.Contains(head[1], want) {
+			t.Errorf("the premise preview composes no %s", want)
+		}
+	}
+	// The order is SPEC-046 M2's: the tier before the autopilot token.
+	if strings.Index(head[1], "--tier") > strings.Index(head[1], "--autopilot") {
+		t.Error("the premise preview composes the autopilot token before the tier")
+	}
+	// An empty field composes nothing: the line says so in plain words.
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`if \(!id\) return "Pick a ticket to compose the premise\."`))
+	// The preview never claims the Chief's authority; the route response's
+	// command is the prominent reading (AC7).
 	if strings.Contains(js, "The Chief composes") {
 		t.Error("the preview claims the Chief's authority: the route response names the command")
 	}
-	// The authoritative command is the prominent one: the route result prints
-	// the command the route response names.
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile("r\\.command \\? ` The Chief runs \\$\\{r\\.command\\}"))
+		regexp.MustCompile("r\\.command \\? ` The Chief runs \\$\\{r\\.command\\}\\.`"))
 }
 
-// SPEC-046 AC4/AC6: the Advanced section of the ticket-route form, the
-// composed-command preview it feeds, and the detail read that shows the
-// options a run ran. The proofs are the shipped bytes again — the page has no
-// build step and the lane has no JS runtime.
-var (
-	// The Advanced section: the run options of SPEC-046 M1, mounted on the
-	// ticket route alone.
-	advancedSection = regexp.MustCompile(`(?s)<details id="route-advanced".*?</details>`)
-	inputTag        = regexp.MustCompile(`<input[^>]*id="([^"]+)"[^>]*>`)
-)
-
-// advancedFields maps every SPEC-046 M1 JSON name to the form control that
-// carries it. The seven fields are six options: the two caps are one option
-// (the run budget) carried by two inputs.
-var advancedFields = map[string]string{
-	"with_advisor":  "route-advisor",
-	"tier":          "route-tier",
-	"council_tier":  "route-council-tier",
-	"max_loc":       "route-max-loc",
-	"concurrency":   "route-concurrency",
-	"wallclock_cap": "route-wallclock-cap",
-	"iteration_cap": "route-iteration-cap",
-}
-
-// AC4: the ticket-route form gains an Advanced section that carries the six
-// run options, every one empty by default, the caps numeric, the plugin
-// vocabularies as client hints only, and the autopilot token outside it. The
-// section rides the ticket route alone, and a retry still carries no options.
-func TestTheAdvancedSectionCarriesTheSixOptions(t *testing.T) {
+// SPEC-046 AC4/AC6, carried onto the dialog by CDT-869 AC9: the Advanced
+// section leaves the page with the Console command line. The dialog ships the
+// run option its form names — tier, as a chip group — and the option fields
+// stay the API's contract, gated by the Chief's own validation. The retry
+// still takes no option inputs at all.
+func TestTheRunOptionsLeaveThePageAndStayTheApi(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	section := advancedSection.FindString(page)
-	if section == "" {
-		t.Fatal(`index.html ships no <details id="route-advanced"> section`)
-	}
-
-	inputs := map[string]string{}
-	for _, m := range inputTag.FindAllStringSubmatch(section, -1) {
-		inputs[m[1]] = m[0]
-	}
-	for name, id := range advancedFields {
-		tag, ok := inputs[id]
-		if !ok {
-			t.Errorf("the Advanced section ships no input %q for the %s field", id, name)
-			continue
+	for _, gone := range []string{`id="route-advanced"`, `id="route-tier"`,
+		`id="route-council-tier"`, `id="route-max-loc"`, `id="route-concurrency"`,
+		`id="route-advisor"`, `id="route-wallclock-cap"`, `id="route-iteration-cap"`} {
+		if strings.Contains(page, gone) {
+			t.Errorf("index.html still ships %s: the retired form's option field is a second start-work surface (AC9)", gone)
 		}
-		// Empty by default: an empty field composes nothing, so the shipped
-		// control carries no value and asks for none.
-		if strings.Contains(tag, "value=") {
-			t.Errorf("%s ships a value: every Advanced field starts empty", id)
-		}
-		if strings.Contains(tag, "required") {
-			t.Errorf("%s ships required: an empty option composes nothing", id)
+	}
+	for _, gone := range []string{"ADVANCED_INPUTS", "advancedFlags", "advancedOptions",
+		"advancedValue"} {
+		if strings.Contains(js, gone) {
+			t.Errorf("app.js still names %s: the retired form's option rule reads no field (AC9)", gone)
 		}
 	}
 
-	// The caps and the concurrency cap are numeric inputs.
-	for _, id := range []string{"route-concurrency", "route-wallclock-cap", "route-iteration-cap"} {
-		if !strings.Contains(inputs[id], `type="number"`) {
-			t.Errorf("%s is not a numeric input", id)
+	// The dialog ships the option the mockup names: tier, the closed plugin
+	// vocabulary, defaulting to the mockup's pick.
+	values, pick := rtChips(t, js, "tier")
+	want := []string{"light", "standard", "full"}
+	if len(values) != len(want) {
+		t.Fatalf("the tier picker offers %v, want %v", values, want)
+	}
+	for i, v := range want {
+		if values[i] != v {
+			t.Fatalf("the tier picker offers %v, want %v", values, want)
 		}
 	}
-
-	// The plugin vocabularies ride the section as hints: the words are there
-	// for the operator to read, and the section validates nothing of its own —
-	// SPEC-046 AC2 makes the Chief's seams the gate.
-	for _, hint := range []string{"light", "standard", "full", "skip", "unbound"} {
-		if !strings.Contains(section, hint) {
-			t.Errorf("the Advanced section names no %q client hint", hint)
-		}
-	}
-	for _, banned := range []string{`pattern="`, `min="`, `max="`, `step="`,
-		`maxlength="`, "validity"} {
-		if strings.Contains(section, banned) {
-			t.Errorf("the Advanced section carries %q: the Chief's validation is the gate", banned)
-		}
-	}
-	if strings.Contains(section, "required") {
-		t.Error("the Advanced section marks a field required: an empty option composes nothing")
+	if pick != "standard" {
+		t.Errorf("the tier picker defaults to %q, want standard", pick)
 	}
 
-	// The autopilot token stays a first-class field: its picker ships outside
-	// the section, ahead of it.
-	if strings.Contains(section, "route-autopilot") {
-		t.Error("the autopilot picker moved inside the Advanced section")
-	}
-	if strings.Index(page, `id="route-autopilot"`) > strings.Index(page, `id="route-advanced"`) {
-		t.Error("the autopilot picker no longer precedes the Advanced section")
-	}
-
-	// The section is mounted on the ticket route alone, and the route body
-	// carries the seven M1 field names through the Advanced inputs.
-	mustMatch(t, "app.js", js, regexp.MustCompile(`\$\("route-advanced"\)\.hidden = !ticket`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`function advancedOptions\(\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`opts\[name\] = advancedValue\(id\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`Object\.assign\(body, advancedOptions\(\)\)`))
-
-	// AC5: the retry keeps taking no option inputs — chiefd recomposes the
-	// original run's options from the journaled trail. CDT-763-F2 T5.6: the
-	// from-list gains "stopped" (driver item R4, the sanctioned byte change).
-	// CDT-811 AC1: the row carries the budget verdict the one gate reads.
+	// AC5 (SPEC-046): the retry keeps taking no option inputs — chiefd
+	// recomposes the original run's options from the journaled trail
+	// (CDT-763-F2 T5.6 driver item R4; CDT-811 AC1 budget verdict).
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`verb: "retry", from: \["failed", "halted", "stopped"\],`+
 			` refusesSpentBudget: true, body: \{\} \}`))
 
-	// A folded box stays folded: a component display rule outranks the user
+	// A folded control stays folded: a component display rule outranks the user
 	// agent's [hidden] rule, so style.css states the fold at body weight — above
 	// every single-class rule, including the .row and .b boxes below it.
 	// TestAFoldedControlNeverPaints reads the whole cascade.
@@ -1158,101 +1076,21 @@ func TestTheAdvancedSectionCarriesTheSixOptions(t *testing.T) {
 	}
 }
 
-var (
-	advancedTable = regexp.MustCompile(`(?s)const ADVANCED_INPUTS = \[.*?\];`)
-	advancedFlags = regexp.MustCompile(`(?s)function advancedFlags\(\) \{.*?\n\}`)
-	composedBody  = regexp.MustCompile(`(?s)function composedCommands\(\) \{.*?\n\}`)
-)
-
-// AC4: the command preview covers the Advanced options in the SPEC-046 M2
-// pinned order — --tier, --council-tier, --max-loc, --concurrency N,
-// --with-advisor[=<model>] — with --autopilot[=<token>] last. An empty field
-// composes nothing, and the caps never enter the command line (M5).
-func TestComposedCommandsPreviewCoversTheAdvancedOptions(t *testing.T) {
+// SPEC-046 M5: the caps ride the run's environment, never the command line, so
+// the dialog's premise preview names none of the retired section's options.
+func TestTheCapsStayOffTheCommandLine(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	// One table names the Advanced controls: the input id, the JSON name it
-	// posts, and whether the value composes into the command.
-	table := advancedTable.FindString(js)
-	if table == "" {
-		t.Fatal("app.js names no ADVANCED_INPUTS table")
+	head := rtPreviewBody.FindStringSubmatch(js)
+	if head == nil {
+		t.Fatal("app.js composes no premise preview")
 	}
-	rows := [][3]string{
-		{"route-tier", "tier", "true"}, {"route-council-tier", "council_tier", "true"},
-		{"route-max-loc", "max_loc", "true"}, {"route-concurrency", "concurrency", "true"},
-		{"route-advisor", "with_advisor", "true"},
-		{"route-wallclock-cap", "wallclock_cap", "false"},
-		{"route-iteration-cap", "iteration_cap", "false"},
-	}
-	last := -1
-	for _, row := range rows {
-		i := strings.Index(table, row[0])
-		if i < 0 {
-			t.Fatalf("ADVANCED_INPUTS names no %q row", row[0])
-		}
-		pattern := `\[\s*"` + row[0] + `",\s*"` + row[1] + `",\s*` + row[2] + `\s*\]`
-		if !regexp.MustCompile(pattern).MatchString(table) {
-			t.Errorf("ADVANCED_INPUTS lacks the row [%q, %q, %s]", row[0], row[1], row[2])
-		}
-		if i < last {
-			t.Errorf("ADVANCED_INPUTS lists %q out of the M1 order", row[0])
-		}
-		last = i
-	}
-
-	flags := advancedFlags.FindString(js)
-	if flags == "" {
-		t.Fatal("app.js composes no advancedFlags() preview helper")
-	}
-	// The M2 pinned order, read off the order the flags are composed in.
-	last = -1
-	for _, token := range []string{`--tier=`, `--council-tier=`, `--max-loc=`,
-		"--concurrency ", `--with-advisor`} {
-		i := strings.Index(flags, token)
-		if i < 0 {
-			t.Fatalf("the preview composes no %q token", token)
-		}
-		if i < last {
-			t.Fatalf("the preview composes %q out of the SPEC-046 M2 order", token)
-		}
-		last = i
-	}
-	// --concurrency is the plugin's two-token space form, never --concurrency=.
-	if strings.Contains(flags, "--concurrency=") {
-		t.Error("the preview composes --concurrency=N: the plugin's grammar is the space form")
-	}
-	// Every flag is guarded: an empty field composes nothing.
-	if n := strings.Count(flags, "if ("); n < len(rows)-2 {
-		t.Errorf("advancedFlags() guards %d fields, want one guard per command option", n)
-	}
-	// SPEC-046 M5: the caps ride the run's environment, never the command.
-	for _, banned := range []string{"wallclock", "iteration", "AUTOPILOT_"} {
-		if strings.Contains(flags, banned) {
-			t.Errorf("the preview composes %q into the command line: the caps ride the environment", banned)
+	for _, banned := range []string{"wallclock", "iteration", "max-loc", "concurrency",
+		"with-advisor", "council-tier", "AUTOPILOT_"} {
+		if strings.Contains(head[1], banned) {
+			t.Errorf("the premise preview composes %q into the command line: the caps ride the environment (SPEC-046 M5)", banned)
 		}
 	}
-
-	body := composedBody.FindString(js)
-	if body == "" {
-		t.Fatal("app.js has no composedCommands() preview function")
-	}
-	// The Advanced flags compose after the id and before the autopilot token,
-	// which stays last. The no-options form keeps today's exact preview.
-	mustMatch(t, "app.js", body, regexp.MustCompile(`const flag = token === "bare"`))
-	mustMatch(t, "app.js", body,
-		regexp.MustCompile(`/orchestrate \$\{id\} \$\{advanced\.join\(" "\)\} \$\{flag\}`))
-	mustMatch(t, "app.js", body, regexp.MustCompile(`/orchestrate \$\{id\} \$\{flag\}`))
-	mustMatch(t, "app.js", body, regexp.MustCompile(`/epic \$\{id\} \$\{flag\}`))
-	if strings.Index(body, `advanced.join(" ")`) > strings.Index(body, `/orchestrate ${id} ${flag}`) {
-		t.Error("the preview composes the autopilot token before the Advanced options")
-	}
-	// SPEC-046 M4: an epic id applies none of the Advanced options, so the
-	// preview names the refusal for it rather than an /epic command.
-	mustMatch(t, "app.js", body, regexp.MustCompile(`epic: ""`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`Preview \(approximate\)`))
-	// The preview follows the Advanced inputs as the operator types.
-	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`if \(previews\) \$\(id\)\.addEventListener\("input", syncRouteForm\)`))
 }
 
 // AC6: the run detail shows the options the run used — the composed command
@@ -1448,9 +1286,11 @@ func TestTheHomeIsTheTwoPaneTriage(t *testing.T) {
 	// read the page as the browser's DOM holds it.
 	page = shellPageHTML(t, page, webAsset(t, "app.js"))
 
-	homeEnd := strings.Index(page, `<section id="route-view"`)
+	// CDT-869 AC9: the Run a ticket dialog took the /route page's place in the
+	// page order, so the overlay marks the end of the home section.
+	homeEnd := strings.Index(page, `<div id="run-ticket-backdrop"`)
 	if homeEnd < 0 {
-		t.Fatal(`index.html ships no <section id="route-view"> — the home boundary is unpinned`)
+		t.Fatal(`index.html ships no <div id="run-ticket-backdrop"> — the home boundary is unpinned`)
 	}
 	home := page[:homeEnd]
 
@@ -1479,12 +1319,11 @@ func TestTheHomeIsTheTwoPaneTriage(t *testing.T) {
 	}
 
 	// The home sections AC1 lifts out: absent from the home, shipped in
-	// the page (the route form and the console carry them, and the chat
-	// rides its own view since CDT-698-C7). CDT-763-F3 ruling T9 retires the
-	// Halts/Queue/Checks panels and the lifecycle graph, so the set is the
-	// route form, the chat, and the one Runs page (CDT-868 AC1/AC5: the
-	// console's grouped board is gone; the runs live on the one Runs page).
-	for _, id := range []string{`id="route-form"`, `id="view-chat"`,
+	// the page. CDT-763-F3 ruling T9 retires the Halts/Queue/Checks panels
+	// and the lifecycle graph, CDT-868 AC1/AC5 the console's grouped board,
+	// and CDT-869 AC9 the route form's page — the start-work overlay ships
+	// once, outside the home, and the runs live on the one Runs page.
+	for _, id := range []string{`id="run-ticket-backdrop"`, `id="view-chat"`,
 		`id="view-runs"`} {
 		if strings.Contains(home, id) {
 			t.Errorf("the home view ships %s: AC1 moved it behind the nav", id)
@@ -2033,8 +1872,9 @@ func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 		mustMatch(t, "app.js", js,
 			regexp.MustCompile(`(?m)^window\.`+tbl+` = `+tbl+`;$`))
 	}
-	// A view hides the home behind it, like detail and the route form.
-	for _, view := range []string{"summary", "runs", "chat", "detail", "route"} {
+	// A view hides the home behind it, like the run detail. The route view is
+	// gone (CDT-869 AC9): the dialog is an overlay and rides no view switch.
+	for _, view := range []string{"summary", "runs", "chat", "detail"} {
 		mustMatch(t, "style.css", css,
 			regexp.MustCompile(`body\[data-view="`+view+`"\] #board[ ,]`))
 	}
@@ -3303,7 +3143,7 @@ func TestTheKeyCellTruncatesBesideTheTitle(t *testing.T) {
 		{"the chat run picker", `body[data-view="chat"] .chat-run-key`},
 		{"the kanban card", ".kanban-ticket"},
 		{"the timeline row", ".timeline-ticket"},
-		{"the palette's ticket row", ".palette-id"},
+		{"the dialog's ticket row", ".rt-opt-id"},
 	}
 	// The subject cells that share the key's line. The kanban card's title
 	// needs no pin: it is the card's own line under the ticket, bounded by
@@ -3316,7 +3156,7 @@ func TestTheKeyCellTruncatesBesideTheTitle(t *testing.T) {
 		{"the chat notice head", `body[data-view="chat"] .notice-subject`},
 		{"the chat run picker", `body[data-view="chat"] .chat-run-subject`},
 		{"the timeline row", ".timeline-subject"},
-		{"the palette's ticket row", ".palette-label"},
+		{"the dialog's ticket row", ".rt-opt-title"},
 	}
 	for _, c := range append(keys, subjects...) {
 		block := cssBlock(t, css, c.cell)
@@ -3335,13 +3175,14 @@ func TestTheKeyCellTruncatesBesideTheTitle(t *testing.T) {
 			t.Errorf("the triage inbox row's subject cell carries no %s", want)
 		}
 	}
-	// The palette groups a ticket's attempts on the ticket, and on the run id
+	// The page groups a ticket's attempts on the ticket, and on the run id
 	// where the journal gives none: the two ticket-less words name a kind of
-	// run, so they cannot be the group key.
+	// run, so they cannot be the group key. The palette's list rode the same
+	// key; the runs surfaces and the dialog's rows keep the law (CDT-869 AC9).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function ticketGroupKey\(r\) \{.*?r\.ticket \|\| r\.run_id`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function paletteTickets\(rows\) \{.*?ticketGroupKey\(r\)`))
+		`(?s)function summaryFinishedRows\(rows\) \{.*?ticketGroupKey\(r\)`))
 }
 
 // AC1 styling: the stopped row is the artboard's plain row in both themes —
@@ -5089,8 +4930,12 @@ func TestThePageHeaderRunTicketVerbsOpenTheSeam(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`\$\(id\)\.addEventListener\("click", \(\) => gotoView\(view\)\);`))
 
-	// The form itself, and the verb it posts, are the C1 surface: unchanged.
-	mustMatch(t, "index.html", page, regexp.MustCompile(`<section id="route-view"`))
+	// The form itself, and the verb it posts, are the C1 surface: the dialog
+	// (CDT-869 AC1/AC9) posting the route verb's own endpoint.
+	mustMatch(t, "index.html", page, regexp.MustCompile(
+		`(?s)<section id="run-ticket" class="rt-dlg" role="dialog"[^>]*aria-modal="true"`))
+	mustMatch(t, "index.html", page,
+		regexp.MustCompile(`<button id="rt-run" type="submit"`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(`postJSON\("/v1/route", body\)`))
 }
 
@@ -6998,8 +6843,13 @@ func TestTheRenderBootSeedsTheScreensOwnView(t *testing.T) {
 	for _, want := range []string{
 		"Runs: \"runs\"", "Needs: \"triage\"", "Detail: \"detail\"",
 		"Today: \"summary\"", "Kanban: \"runs\"", "Timeline: \"runs\"",
-		"Chat: \"chat\"", "Palette: \"runs\"", "Phone: \"summary\"",
+		"Chat: \"chat\"", "RunTicket: \"runs\"", "Phone: \"summary\"",
+		// CDT-869 AC1/AC8: the dialog is shot over the pages it opens on, and
+		// its two answer states ride the same screen map.
+		"RunTicketChat: \"chat\"", "RunTicketRuns: \"runs\"",
+		"RunTicketResult: \"runs\"", "RunTicketError: \"runs\"",
 		`const MODES = { Runs: "list", Kanban: "board", Timeline: "timeline",`,
+		`RunTicket: "list", RunTicketRuns: "list", RunTicketResult: "list",`,
 		"window.showView(view)",
 		"window.setRunsMode(mode)",
 		`(window.__conf && window.__conf.screen)`,
@@ -9183,24 +9033,6 @@ func TestTheCalmChipRowRidesTheArtboardsRhythm(t *testing.T) {
 	}
 }
 
-// Ruling 1335dbf0 E6: the palette's foot is the artboard's last record — it
-// follows the list's own 8 px pad with no margin of its own, on its own line
-// box (Palette.dc.html's footer sits at margin 0, and the list's last row ends
-// at the same y on both sides).
-func TestThePaletteFootRidesTheArtboardsEdge(t *testing.T) {
-	css := webAsset(t, "style.css")
-
-	foot := cssBlock(t, css, `.palette-foot`)
-	// The artboard's .pf (palette.html): the 8px margin over the rows, the
-	// line hairline, the 10/16 pad.
-	if !strings.Contains(foot, "margin-top: 8px") {
-		t.Error(`the palette foot loses the artboard's 8px margin over the rows`)
-	}
-	if !strings.Contains(foot, "line-height: normal") {
-		t.Error(`the palette foot keeps the page's 1.45 leading: the artboard's 12 px hint line measures 15 px`)
-	}
-}
-
 // CDT-763-F2 (T13/T14): the det pane rides chief-linear's runs.html stack —
 // the 368 px pane, the id over the 15 px/600 title, the 96 px props grid, the
 // why prose, the sunk log box, the composer, and the verb row.
@@ -9882,36 +9714,73 @@ func TestAChatRunCardOpensTheRunPage(t *testing.T) {
 	}
 }
 
-// --- CDT-698-C8: the command palette (artboard 07, Palette) ----------
-// The palette is the page's one overlay, not a view: Ctrl+K (Cmd+K on a Mac
-// keyboard) opens it over whatever view is up and Esc closes it (AC1).
-// Typing filters its two groups — the tickets the journal serves (run a
-// ticket) and the selected run's actions (AC2) — and the run verbs ride the
-// board drawer's gate, never a second one. Enter on a ticket composes the
-// route form's own POST /v1/route body with autopilot auto, and Shift+Enter
-// opens the form with the ticket id filled in, so the operator chooses the
-// host (AC3). Arrows move the selection and Tab stays trapped, so the
-// palette is usable with the keyboard alone (AC4). The verb's full live
-// cycle — route, start, stop, resume, retry — is the chief package's own
-// e2e journey proof; this lane pins the body the page composes and the
-// Chief's typed refusals over the loopback handler, with the parser seams
-// planted at a fixture root so no run spawns.
+// --- CDT-698-C8 → CDT-869: the Run a ticket dialog -------------------
+// The command palette's overlay role passes to the Run a ticket dialog
+// (SPEC-056 ### CDT-869 AC1): ⌘K / Ctrl+K opens it over whatever page is up,
+// Esc closes it before the run detail beneath it answers, and it is the page's
+// one start-work overlay — the palette markup and JS are gone (AC9). Typing
+// filters the tickets the served read answers (AC3); the form's picks post the
+// route verb's own body (AC4); a routed run closes the dialog and answers with
+// a toast (AC5); Cancel, Esc, and the scrim return to the page with focus and
+// scroll (AC6); the route's answer renders in the dialog's status region
+// (AC7). The lane ships no JS runtime, so these proofs pin the shipped bytes,
+// and the Chief's typed refusals ride the loopback handler with the parser
+// seams planted at a fixture root, so no run spawns.
 
-// paletteParsers plants the two parser seams the ticket route execs —
-// skills/autopilot/parse-flags.sh and skills/advisor/parse-flags.sh — at a
-// fixture plugin root, both exiting code. The chief package's
-// plantAutopilotParser is the pattern; the web lane plants its own because
-// that helper is test-scoped to the chief package.
-func paletteParsers(t *testing.T, code int) string {
+// dialogParsers plants the seam files the ticket route execs at one fixture
+// plugin root — the autopilot and advisor flag parsers and the model-slug
+// grammar — each exiting its own code, so a test pins one verdict at a time.
+// The chief package's plantDialogSeams is the pattern; the web lane plants its
+// own because that helper is test-scoped to the chief package.
+// fixtureTickets is the ticket-store read the dialog lists: canned rows, so
+// the lane proves the page reads served data and holds no list of its own.
+type fixtureTickets struct{}
+
+func (fixtureTickets) Open(_ context.Context) ([]chief.TicketSummary, error) {
+	return []chief.TicketSummary{
+		{ID: "CDT-869", Title: "Run a ticket dialog", State: "In Progress"},
+		{ID: "CDT-866", Title: "Backlog read for the dialog", State: "Ready In Sprint"},
+	}, nil
+}
+
+// countRuns reads the board the fixture serves: a refused route spawns
+// nothing and journals nothing.
+func countRuns(t *testing.T, srv *httptest.Server) int {
+	t.Helper()
+	res, err := http.Get(srv.URL + "/v1/runs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var served struct {
+		Runs []json.RawMessage `json:"runs"`
+	}
+	if err := json.Unmarshal(raw, &served); err != nil {
+		t.Fatalf("GET /v1/runs answers %s: %v", raw, err)
+	}
+	return len(served.Runs)
+}
+
+func dialogParsers(t *testing.T, parserCode, advisorCode, slugCode int) string {
 	t.Helper()
 	root := t.TempDir()
-	for _, rel := range []string{"skills/autopilot/parse-flags.sh",
-		"skills/advisor/parse-flags.sh"} {
-		path := filepath.Join(root, rel)
+	for _, s := range []struct {
+		rel  string
+		code int
+	}{
+		{"skills/autopilot/parse-flags.sh", parserCode},
+		{"skills/advisor/parse-flags.sh", advisorCode},
+		{"skills/model-map/slug-grammar.sh", slugCode},
+	} {
+		path := filepath.Join(root, s.rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		script := fmt.Sprintf("#!/usr/bin/env bash\nexit %d\n", code)
+		script := fmt.Sprintf("#!/usr/bin/env bash\nexit %d\n", s.code)
 		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -9919,46 +9788,81 @@ func paletteParsers(t *testing.T, code int) string {
 	return root
 }
 
-// AC1: the palette is an overlay over every view — shipped closed, opened
-// by the shortcut with no view guard, closed by Esc before the run page or
-// the drawer beneath it answer — and the nav gains no view for it.
-func TestTheCommandPaletteIsAnOverlayNotAView(t *testing.T) {
+// AC1: the dialog is an overlay over every page — shipped closed, opened by
+// the shortcut with no view guard, closed by Esc before the run detail
+// beneath it answers, and the page gains no view for it. The Console command
+// line and its palette leave the page entirely (AC9).
+func TestTheRunTicketDialogIsAnOverlayNotAView(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	// The overlay ships closed and carries the artboard's dialog: the
-	// search line with its esc key, the list, and the key footer.
+	// The overlay ships closed over the page, and carries the mockup's dialog:
+	// the modal role, the status region, the ticket combobox with its listbox,
+	// the five chip groups, the premise line, and the Run/Cancel row.
 	mustMatch(t, "index.html", page,
-		regexp.MustCompile(`<div id="palette-backdrop"[^>]*hidden[^>]*>`))
+		regexp.MustCompile(`<div id="run-ticket-backdrop" class="rt-backdrop" hidden[^>]*>`))
 	mustMatch(t, "index.html", page, regexp.MustCompile(
-		`(?s)<section id="palette"[^>]*role="dialog"[^>]*aria-modal="true"[^>]*aria-label="Command palette"`))
+		`(?s)<section id="run-ticket" class="rt-dlg" role="dialog"[^>]*aria-modal="true"[\s\S]*?aria-label="Run a ticket"`))
 	mustMatch(t, "index.html", page, regexp.MustCompile(
-		`(?s)<input id="palette-input".*?</label>\s*<div id="palette-list"`))
+		`(?s)<p id="rt-status" class="rt-status" role="status" aria-live="polite"`))
 	mustMatch(t, "index.html", page, regexp.MustCompile(
-		`(?s)<footer class="palette-foot">.*?<kbd>↵</kbd> run with autopilot auto.*?<kbd>⇧↵</kbd> choose host`))
+		`(?s)<form id="rt-form" class="rt-form">.*?<input id="rt-ticket".*?role="combobox".*?aria-controls="rt-suggest"[\s\S]*?<div id="rt-suggest" class="rt-suggest" role="listbox"`))
+	for _, field := range []string{"workflow", "tier", "host", "model", "autopilot"} {
+		mustMatch(t, "index.html", page, regexp.MustCompile(
+			`<div class="rt-ch" role="radiogroup" aria-labelledby="rt-`+field+`-name"[\s\S]{0,120}?data-field="`+field+`"`))
+	}
 	mustMatch(t, "index.html", page, regexp.MustCompile(
-		`(?s)<kbd>esc</kbd>.*?palette-foot.*?<kbd>↑</kbd> <kbd>↓</kbd> move`))
+		`(?s)<p id="rt-preview" class="rt-pv" aria-labelledby="rt-premise-name"`))
+	mustMatch(t, "index.html", page, regexp.MustCompile(
+		`(?s)<button id="rt-cancel"[\s\S]*?<button id="rt-run" type="submit"`))
+	// The toast ships closed, with its Open run verb hidden until a run id
+	// arrives (AC5).
+	mustMatch(t, "index.html", page, regexp.MustCompile(
+		`(?s)<div id="rt-toast" class="rt-toast" role="status" aria-live="polite" hidden[\s\S]*?<button id="rt-toast-open"[^>]*hidden[\s\S]*?Open run`))
 
-	// Not a view: no nav button, no VIEWS row, no showView touch. The
-	// palette is C7's leftover surface — an overlay — and nothing more.
-	if strings.Contains(page, `id="nav-palette"`) {
-		t.Error("the nav ships a palette button: the palette is an overlay, not a view")
+	// The Console command line retires with the palette (AC9): no markup, no
+	// rule, and no stylesheet hook of it stays on the page.
+	for _, gone := range []string{`id="palette-backdrop"`, `id="palette-input"`,
+		`id="palette-list"`, `id="route-view"`, `id="route-form"`} {
+		if strings.Contains(page, gone) {
+			t.Errorf("index.html still ships %s: the retired surface is a second start-work overlay (AC9)", gone)
+		}
+	}
+	for _, gone := range []string{"openPalette", "closePalette", "renderPalette",
+		"paletteTickets", "paletteActions", "routeFromPalette", "toggleRunTicketPalette"} {
+		if strings.Contains(js, gone) {
+			t.Errorf("app.js still names %s: the retired palette's rule is unreachable (AC9)", gone)
+		}
+	}
+	for _, sel := range []string{".palette", ".palette-backdrop", ".palette-option",
+		".palette-foot"} {
+		if regexp.MustCompile(`(?m)^\Q` + sel + `\E[ {,]`).MatchString(css) {
+			t.Errorf("style.css ships a %s rule for a surface that left the page (AC9)", sel)
+		}
+	}
+
+	// Not a view: no nav button, no VIEWS row, no showView touch. The dialog is
+	// an overlay, and the seam's body attribute is the one open record.
+	if strings.Contains(page, `id="nav-run-ticket"`) {
+		t.Error("the nav ships a Run a ticket row: the dialog is an overlay, not a view")
 	}
 	for _, name := range jsStringArray(t, js, `(?s)const VIEWS = \[(.*?)\];`) {
-		if strings.Contains(name, "palette") {
-			t.Errorf("the VIEWS table carries %q: the palette is an overlay, not a view", name)
+		if strings.Contains(name, "run-ticket") || strings.Contains(name, "route") {
+			t.Errorf("the VIEWS table carries %q: the dialog is an overlay, not a view (AC9)", name)
 		}
 	}
 	if show := regexp.MustCompile(`(?s)function showView\(view\) \{(.*?)\n\}`).
-		FindStringSubmatch(js); show == nil || strings.Contains(show[1], "palette") {
-		t.Error("showView touches the palette: the overlay must not ride the view switch")
+		FindStringSubmatch(js); show == nil || strings.Contains(show[1], "rt-") {
+		t.Error("showView touches the dialog: the overlay must not ride the view switch")
 	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)openRunTicket\(\) \{.*?dataset\.runTicket = "open";.*?rtOpen\(\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)closeRunTicket\(\) \{.*?delete document\.body\.dataset\.runTicket;.*?rtClose\(\);`))
 
-	// ⌘K / Ctrl+K is the Run a ticket seam's shortcut from every page
-	// (CDT-867 AC2): the keydown carries the Ctrl and Cmd fold and no view
-	// guard. The palette keeps its markup and its JS, unreached — CDT-869
-	// owns the dialog the seam fills.
+	// ⌘K / Ctrl+K opens the dialog from every page (AC1): the keydown carries
+	// the Ctrl and Cmd fold and no view guard, and it names the seam's verb.
 	open := regexp.MustCompile(`(?s)document\.addEventListener\("keydown", \(ev\) => \{(.*?)\}\);`).
 		FindAllStringSubmatch(js, -1)
 	var shortcut string
@@ -9977,225 +9881,293 @@ func TestTheCommandPaletteIsAnOverlayNotAView(t *testing.T) {
 	if strings.Contains(shortcut, "dataset.view") {
 		t.Error("the shortcut carries a view guard: it must open from every page")
 	}
-	if strings.Contains(shortcut, "openPalette()") {
-		t.Error("⌘K opens the command palette: the shortcut is the seam's (CDT-867 AC2)")
-	}
-	// Esc closes the seam first, then the palette, so the run page and the
-	// drawer beneath it stay as they were.
+
+	// Esc closes the dialog and stops, so a run detail beneath it stays as it
+	// was (AC6).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)if \(ev\.key !== "Escape"\) return;.*?if \(isRunTicketOpen\(\)\) \{\s*closeRunTicket\(\);.*?if \(!\$\("palette-backdrop"\)\.hidden\) \{\s*closePalette\(\);.*?closeDetail\(\)`))
+		`(?s)if \(ev\.key !== "Escape"\) return;.*?if \(isRunTicketOpen\(\)\) \{\s*closeRunTicket\(\);\s*return;\s*\}.*?closeDetail\(\)`))
 
 	// The stylesheet ships the overlay for both themes: the tokens own the
-	// panel, the border, the ink, and the active entry.
-	for _, sel := range []string{".palette-backdrop", ".palette-backdrop[hidden]",
-		".palette", ".palette-search", ".palette-list", ".palette-group",
-		".palette-group-head", ".palette-option", ".palette-active",
-		".palette-hint", ".palette-foot", ".palette kbd"} {
-		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E[ {]`).MatchString(css) {
-			t.Errorf("style.css ships no %s rule for the palette", sel)
+	// panel, the border, the ink, the active row, and the toast.
+	for _, sel := range []string{".rt-backdrop", ".rt-backdrop[hidden]", ".rt-dlg",
+		".rt-head", ".rt-title", ".rt-from", ".rt-status", ".rt-status[hidden]",
+		".rt-form", ".rt-cell .in", ".rt-suggest", ".rt-suggest[hidden]", ".rt-opt",
+		".rt-opt-id", ".rt-opt-title", ".rt-opt-state", ".rt-none", ".rt-ch",
+		".rt-chip", ".rt-pv", ".rt-note", ".rt-acts", ".rt-toast", ".rt-toast[hidden]"} {
+		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E[ {,]`).MatchString(css) {
+			t.Errorf("style.css ships no %s rule for the dialog", sel)
 		}
 	}
-	if block := cssBlock(t, css, ".palette"); !strings.Contains(block, "background: var(--app)") ||
+	if block := cssBlock(t, css, ".rt-dlg"); !strings.Contains(block, "background: var(--app)") ||
 		!strings.Contains(block, "border: 1px solid var(--line2)") {
-		t.Error(".palette names no app surface and line2 border: the overlay is unreadable in the dark theme")
+		t.Error(".rt-dlg names no app surface and line2 border: the overlay is unreadable in the dark theme")
 	}
-	if block := cssBlock(t, css, ".palette-option"); !strings.Contains(block, "var(--t1)") {
-		t.Error(".palette-option names no ink token")
+	if block := cssBlock(t, css, ".rt-opt-title"); !strings.Contains(block, "var(--t2)") {
+		t.Error(".rt-opt-title names no ink token: the ticket rows cannot follow the themes")
 	}
-	if block := cssBlock(t, css, ".palette-active"); !strings.Contains(block, "var(--") {
-		t.Error(".palette-active names no token: the selection cannot follow the themes")
+	if block := cssBlock(t, css, ".rt-active"); !strings.Contains(block, "var(--") {
+		t.Error(".rt-active names no token: the selection cannot follow the themes")
 	}
-	if block := cssBlock(t, css, ".palette kbd"); !strings.Contains(block, "font-family: Inter, sans-serif") {
-		t.Error(".palette kbd names no page face: the artboard's key chips ride the page's faces")
+	// The dark theme defines its own pair for every surface the dialog paints.
+	for _, sel := range []string{".rt-backdrop", ".rt-dlg", ".rt-status", ".rt-pv", ".rt-toast"} {
+		if !regexp.MustCompile(`(?m)^body\.dark \Q` + sel + `\E[ {,]`).MatchString(css) {
+			t.Errorf("style.css ships no dark rule for %s: the dialog is half-themed (AC10)", sel)
+		}
 	}
-
 	// One token set serves every screen (CDT-763-F2 T15): the overlay
-	// re-declares no palette — the dialog rides the theme's own surfaces
-	// (chief-linear .pal on --app, its rows on --hover).
-	paletteScope := cssBlock(t, css, `.palette-backdrop`)
-	if strings.Contains(paletteScope, "--bg:") || strings.Contains(paletteScope, "--panel:") {
-		t.Error("the palette backdrop re-declares the palette: the per-view scopes died (T15)")
+	// re-declares no palette — the dialog rides the theme's own surfaces.
+	if scope := cssBlock(t, css, ".rt-backdrop"); strings.Contains(scope, "--bg:") ||
+		strings.Contains(scope, "--panel:") {
+		t.Error("the dialog backdrop re-declares the palette: the per-view scopes died (T15)")
 	}
 	if !strings.Contains(css, "rgba(10, 10, 12, .28)") {
-		t.Error("the palette scrim lost its translucent background: the overlay is opaque")
+		t.Error("the dialog scrim lost its translucent background: the overlay is opaque")
 	}
-	// CDT-715-C6 QA P3: the four action colours are out of this list — the
-	// shipped --act-* tokens carry them in rgb() form, so a hex ban guarded
-	// nothing. #8B8B96 returns: the artboard's group-head grey reads 4.06:1 on
-	// the highlighted option row and no shipped token names it.
+	// CDT-715-C6 QA P3: the action colours are out of this list — the shipped
+	// --act-* tokens carry them, and no shipped token names these mockup values.
 	for _, banned := range []string{"#2C2C34", "#2A2A31", "#202027", "#8B8B96"} {
 		if strings.Contains(css, banned) {
-			t.Errorf("style.css carries the Palette mockup value %s: no shipped token names it", banned)
+			t.Errorf("style.css carries the mockup value %s: no shipped token names it", banned)
 		}
 	}
 }
 
-// AC2: typing filters the two groups, and both speak the page's own words —
-// the tickets carry the board's plain-language state, the actions are the
-// board drawer's gate plus the run page's two handoffs. The palette adds no
-// gate and invents no verb.
-func TestThePaletteFiltersTicketsAndTheGatedActions(t *testing.T) {
+// AC3: the suggestion list is served data. GET /v1/tickets answers the ticket
+// id, the title, and the state; the page holds no ticket list of its own,
+// reads it once, and degrades to the empty store on a failed read. The dialog
+// adds no run verbs: the gate's verbs stay on the run page (AC9).
+func TestTheDialogListsTheServedTickets(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	// The tickets: one entry per ticket the journal serves — the freshest
-	// attempt's facts — wearing the inbox's title and the board's
-	// plain-language state. A run with no ticket rides its own run id.
+	// One read per page load, through the page's own JSON verb, and the served
+	// array is the list.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function paletteTickets\(rows\) \{.*?runKey\(r\).*?label: boardTitle\(r\).*?boardStateText\(r\)`))
-	// The actions: the gate's verbs first — allowedActionsFor, wearing the
-	// decision cards' labels, the board drawer's own fold — then Steer and
-	// the session output.
+		`(?s)async function rtReadTickets\(\) \{.*?if \(rtTicketsRead\) return;.*?getJSON\("/v1/tickets"\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function paletteActions\(r\) \{.*?surfaceVerbs\(r\).*?CHOICES\.find\(\(x\) => x\.verb === a\.verb\)`))
-	if steer := jsStringConst(t, js, `const PALETTE_STEER = "([^"]+)"`); steer != "Steer the session" {
-		t.Errorf("the palette's steer entry reads %q, want the run page's own words", steer)
+		`rtTickets = Array\.isArray\(d\.tickets\) \? d\.tickets : \[\];`))
+	// A read that fails is the empty store: the field stays typeable and the
+	// form still submits the id the operator names.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)async function rtReadTickets\(\) \{.*?catch \(err\) \{\s*rtTickets = \[\];`))
+
+	// The served read answers on the loopback handler, and it answers read-only.
+	_, c := fixtureChief(t, chief.WithTicketReader(fixtureTickets{}))
+	srv := httptest.NewServer(withUI(c.Handler()))
+	t.Cleanup(srv.Close)
+	res, err := http.Get(srv.URL + "/v1/tickets")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if out := jsStringConst(t, js, `const PALETTE_OUTPUT = "([^"]+)"`); out != "Open session output" {
-		t.Errorf("the palette's output entry reads %q, want the output panel's own words", out)
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/tickets = %d, want 200 (AC3)", res.StatusCode)
 	}
-	// The actions' target is the page's own pick — the run page's, the
-	// inbox's, the board drawer's — never a fourth selection.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function paletteRun\(\) \{.*?\[selectedRun, selectedDecision, boardPick\]`))
-	// The filter reads the entry's own words, case-insensitively.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function paletteMatches\(entries, q\) \{.*?toLowerCase\(\)\.includes\(q\)`))
-	// A highlighted entry runs through the shipped call sites: the gate's
-	// verbs through postChoiceAction, the handoffs through the run page.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function runPaletteEntry\(entry, shift\) \{.*?ACTIONS\.find\(\(a\) => a\.verb === entry\.kind\).*?postChoiceAction\(r, action\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function runPaletteEntry\(entry, shift\) \{.*?openDetail\(r\.run_id\)`))
-	// The gate's verbs wear the decision cards' labels — the same table the
-	// C4 drawer reads, so no raw verb token reaches the list.
-	gate := jsGateActions(t, js)
-	labels := jsChoiceLabels(t, js)
-	for _, a := range gate {
-		if _, ok := labels[a.verb]; !ok {
-			t.Errorf("the gate's %q verb carries no plain-language label", a.verb)
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var served struct {
+		Tickets []struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+			State string `json:"state"`
+		} `json:"tickets"`
+	}
+	if err := json.Unmarshal(raw, &served); err != nil {
+		t.Fatalf("GET /v1/tickets answers %s: %v", raw, err)
+	}
+	if len(served.Tickets) == 0 {
+		t.Errorf("GET /v1/tickets serves no tickets: the dialog's list is served data (AC3): %s", raw)
+	}
+	for _, tk := range served.Tickets {
+		if tk.ID == "" || tk.State == "" {
+			t.Errorf("a served ticket carries no id or state: %q (AC3)", tk)
 		}
+	}
+	// The verb is a read: POST to it is no part of the page's contract.
+	if strings.Contains(js, `postJSON("/v1/tickets"`) {
+		t.Error(`app.js posts to "/v1/tickets": the ticket store is read-only (AC3)`)
+	}
+
+	// No run verb rides the dialog: the gate's verbs keep their one call site
+	// on the run page, so the dialog adds no second gate.
+	if rt := regexp.MustCompile(`(?s)\$\("rt-form"\)\.addEventListener\("submit", async \(ev\) => \{.*?\n\}\);`).
+		FindString(js); rt == "" || strings.Contains(rt, "postChoiceAction") {
+		t.Error("the dialog posts a gate action: the run verbs stay on the run page (AC9)")
 	}
 }
 
-// CDT-763-F3 QA P1 + P3: the search line rides the key. chief-linear's
-// palette.html types "cdt-67" into the input and the ticket rows answer, so a
-// query that names the ticket must hit the row — ruling T1 moved the key to
-// entry.ticket, and a needle that reads only the label and the hint answers
-// nothing (the served page returned 0 rows for "cdt-671"). The needle reads
-// the key, the label, and the hint, case-folded; a query nothing answers keeps
-// its own line in both the empty list and a group the filter empties. The
-// palette is no slug carrier (G1): the run id reaches the page as the Run-id
-// prop and in the Console alone.
-func TestThePaletteSearchRidesTheTicketKey(t *testing.T) {
+// AC3: the query rides the ticket key. The needle is the id first, then the
+// title, case-folded; an empty query lists nothing; a bounded list answers,
+// and a query nothing answers speaks one plain-language line and offers no row
+// to accept. G1's slug law stands: no row is worded from a run id.
+func TestTheDialogSearchRidesTheTicketKey(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	// The needle: key first, then the entry's own words.
-	filter := regexp.MustCompile(`(?s)function paletteMatches\(entries, q\) \{(.*?)\n\}`).
+	filter := regexp.MustCompile(`(?s)function rtMatches\(query\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if filter == nil {
-		t.Fatal("app.js ships no paletteMatches(entries, q) filter")
+		t.Fatal("app.js ships no rtMatches(query) filter")
 	}
-	needle := regexp.MustCompile("(?s)`([^`]*)`\\.toLowerCase\\(\\)\\.includes\\(q\\)").
+	needle := regexp.MustCompile("(?s)`\\$\\{id\\} \\$\\{title\\}`\\.toLowerCase\\(\\)\\.includes\\(q\\)").
 		FindStringSubmatch(filter[1])
 	if needle == nil {
-		t.Fatalf("paletteMatches filters no template string, so the key is not in the needle: %s",
-			strings.TrimSpace(filter[1]))
+		t.Fatalf("rtMatches filters no id-and-title needle: %s", strings.TrimSpace(filter[1]))
 	}
-	for _, want := range []string{`${e.ticket || ""}`, `${e.label}`, `${e.hint || ""}`} {
-		if !strings.Contains(needle[1], want) {
-			t.Errorf("the palette needle is %s, want %s in it", needle[1], want)
+	if !strings.Contains(filter[1], "query.trim().toLowerCase()") {
+		t.Error("the query is not trimmed and case-folded: the search is case-sensitive")
+	}
+	if !strings.Contains(filter[1], `if (!q) return [];`) {
+		t.Error("an empty query lists rows: the field is the operator's own until they name a ticket")
+	}
+	if !strings.Contains(filter[1], "out.length >= RT_SUGGEST_CAP") {
+		t.Error("the answer is unbounded: a suggestion list is a picker, not a page")
+	}
+	// The row's words: the id, the title, and the store's own state word.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`out\.push\(\{ id, title, state: String\(t\.state \|\| ""\) \}\)`))
+
+	// The no-match reading: one plain line, and the empty store names itself.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`box\.appendChild\(el\("p", "rt-none",\s*rtTickets\.length \? RT_NO_MATCH : RT_NO_STORE\)\)`))
+
+	// The row's parts: the state icon, the key cell, the title, the state word.
+	row := regexp.MustCompile(`(?s)function rtSuggestRow\(t, index\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if row == nil {
+		t.Fatal("app.js ships no rtSuggestRow(t, index)")
+	}
+	for _, want := range []string{`el("span", "rt-opt-id mono", t.id)`,
+		`el("span", "rt-opt-title", t.title)`, `el("span", "rt-opt-state", t.state)`} {
+		if !strings.Contains(row[1], want) {
+			t.Errorf("the suggestion row ships no %s", want)
 		}
 	}
-	if !strings.HasPrefix(needle[1], `${e.ticket`) {
-		t.Errorf("the palette needle is %s: the key leads, so a key query answers first", needle[1])
-	}
-	// The ticket entry carries the key the row prints — the same runKey the
-	// board's id cell wears — and the run it links to (SPEC-050 AC4).
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`kind: "ticket", ticket: runKey\(r\), run: r\.run_id,\s*label: boardTitle\(r\)`))
-
-	// The no-match reading: the empty list and a group the filter empties
-	// both speak the filter's words; the no-run note is the unfiltered
-	// reading's alone (a typed filter that empties the actions group never
-	// claims no run is picked).
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`list\.appendChild\(el\("p", "palette-none", q \? PALETTE_NO_MATCH : BOARD_EMPTY\)\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`group\.appendChild\(el\("p", "palette-none", q \? PALETTE_NO_MATCH : PALETTE_NO_RUN\)\)`))
-
-	// G1's slug law: no palette entry is worded from the run id, so a slug
-	// query answers nothing and no row prints one. The entry carries the run id
-	// in one field only — run, the link's target (SPEC-050 AC4) — and the
-	// words the row prints (ticket, label, hint) read the key, the subject,
-	// and the state word.
-	palette := regexp.MustCompile(`(?s)function paletteTickets\(rows\) \{.*?function paletteOption`).
-		FindString(js)
-	if palette == "" {
-		t.Fatal("app.js ships no paletteTickets/paletteOption pair")
-	}
-	for _, worded := range []string{`ticket: r.run_id`, `label: r.run_id`,
-		`hint: r.run_id`, `runKey(r.run_id)`} {
-		if strings.Contains(palette, worded) {
-			t.Errorf("a palette entry is worded from %s: the slug leaves the palette (G1)",
-				worded)
+	// G1's slug law: the row prints no run id, and the row's words are the
+	// ticket's own three fields.
+	for _, banned := range []string{"run_id", "runKey(", "boardTitle("} {
+		if strings.Contains(row[1], banned) {
+			t.Errorf("the suggestion row reads %s: the row is a ticket, not a run (G1)", banned)
 		}
-	}
-	if !strings.Contains(palette, "run: r.run_id") {
-		t.Error("the palette's ticket entry carries no run: the option has no link target")
 	}
 }
 
-// AC3: Enter on a ticket composes the route form's own POST /v1/route body —
-// kind ticket, autopilot auto, the host the form's select carries — and
-// Shift+Enter opens the form with the ticket id filled in, so the operator
-// chooses the host. Live: the Chief answers the composed body over the
-// loopback handler, and every refusal it types (the flag parser's, the host
-// matrix's, the id grammar's) lands before any run spawns, so the page can
-// quote it verbatim.
-func TestThePaletteEnterRunsTheTicketWithAutopilotAuto(t *testing.T) {
+// AC4/AC7: the dialog's Run verb posts the route verb's own body — kind, the
+// id, and the five picks, the model only where the picker names one. A refusal
+// renders the API's own words with its status in the status region and keeps
+// the dialog; a routed run answers in the status region, closes the dialog,
+// raises the toast, and refreshes the lists — no navigation, no detail open.
+// Every refusal the Chief types lands before any run spawns.
+func TestTheDialogRunPostsTheChosenFields(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	// The body is the route form's own: the same endpoint and field names,
-	// the autopilot token auto, and the host the form's select carries.
+	body := rtSubmit.FindString(js)
+	if body == "" {
+		t.Fatal(`app.js ships no $("rt-form") submit handler`)
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(`postJSON\("/v1/route", body\)`))
+	// An empty ticket submits nothing (AC3).
+	if !strings.Contains(body, `if (!id) {`) || !strings.Contains(body, "rtSay(\"empty\", RT_NO_TICKET)") {
+		t.Error("an empty ticket field submits a route: the dialog composes a premise from nothing")
+	}
+	// The refusal is the API's own text, verbatim, with its status (AC7): the
+	// dialog stays open, the form stays, and no toast appears.
+	if !strings.Contains(body, "rtSay(\"refused\", `Refused (${res.status}): ${res.data && res.data.error") {
+		t.Error("the refusal loses the API's own words and its status (AC7)")
+	}
+	refused := strings.Index(body, `rtSay("refused"`)
+	if refused < 0 || strings.Index(body, "rtClose()") < refused {
+		t.Error("the dialog closes on a refusal: the operator loses the form (AC7)")
+	}
+	if !strings.Contains(body[refused:strings.Index(body, "rtClose()")], "return;") {
+		t.Error("the refusal branch falls through to the success path (AC7)")
+	}
+	// The success path: the status region, the close, the toast, one board
+	// read — and no detail open (AC5). The status region and the toast read ONE
+	// composed answer, so the page states the run, the model, and the command
+	// once and the answer outlives the close it follows.
+	for _, want := range []string{"const words = rtResultText(r);",
+		`rtSay("routed", words);`, "rtClose();",
+		"rtHideToast();", "rtShowToast(words, r.run_id);",
+		"await refreshBoard();"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the success path ships no %s (AC5)", want)
+		}
+	}
+	if strings.Contains(body, "openDetail(") {
+		t.Error("the success path opens a run detail: the page behind stays as it was (AC5)")
+	}
+	// A POST that never answers is the page's own refusal, not a hung Run verb
+	// (AC7): the catch renders the line, wakes Run, and keeps the form.
+	catch := regexp.MustCompile(`(?s)try \{\s*res = await postJSON\("/v1/route", body\);\s*\} catch \(err\) \{(.*?)\n  \}`).
+		FindStringSubmatch(body)
+	if catch == nil {
+		t.Fatal("the route POST has no rejection branch: a network failure leaves Run disabled and silent (AC7)")
+	}
+	for _, want := range []string{`rtSay("refused"`, `$("rt-run").disabled = false;`, "return;"} {
+		if !strings.Contains(catch[1], want) {
+			t.Errorf("the route's rejection branch ships no %s (AC7)", want)
+		}
+	}
+	if strings.Contains(catch[1], "rtClose()") || strings.Contains(catch[1], "rtShowToast(") {
+		t.Error("a refusal the page names itself closes the dialog or raises a toast (AC7)")
+	}
+	// The result names the run, the model with its source, and the command;
+	// the child-ticket outcome answers without a run (AC7). The model reads
+	// once — the run line and the model line never both name it.
+	result := regexp.MustCompile(`(?s)function rtResultText\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if result == nil {
+		t.Fatal("app.js composes no route result line")
+	}
+	for _, want := range []string{`Run ${r.run_id} started.`,
+		`Model ${r.model} (${r.model_source})`,
+		"RT_CHILDREN", "The Chief runs"} {
+		if !strings.Contains(result[1], want) {
+			t.Errorf("the route result names no %s (AC7)", want)
+		}
+	}
+	if n := strings.Count(result[1], "r.model_source"); n != 1 {
+		t.Errorf("the route result names the model source %d times: the answer states it once", n)
+	}
+	// The toast's Open run verb opens the run detail on its output tab (AC5).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function routeFromPalette\(ticket\) \{.*?kind: TICKET_KIND, ticket_id: ticket,\s*autopilot: "auto", host: \$\("route-host"\)\.value`))
+		`(?s)\$\("rt-toast-open"\)\.addEventListener\("click", async \(\) => \{.*?openDetail\(runID, "output"\)`))
+	// The submit verb never rides the browser's own navigation.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function routeFromPalette\(ticket\) \{.*?postJSON\("/v1/route", body\)`))
-	// The answer reports into the thread — the page's one conversation —
-	// with the refusal verbatim, the C4 pattern.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function routeFromPalette\(ticket\) \{.*?Refused \(\$\{res\.status\}\): \$\{res\.data\.error \|\|`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function routeFromPalette\(ticket\) \{.*?refreshBoard\(\).*?openDetail\(r\.run_id\)`))
-	// Shift+Enter hands the ticket to the route form: the id filled in, the
-	// kind pinned to ticket, the host picker focused.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function runPaletteEntry\(entry, shift\) \{.*?\$\("route-ticket"\)\.value = entry\.ticket.*?syncRouteForm\(\).*?openRunTicket\(\).*?\$\("route-host"\)\.focus\(\)`))
+		`(?s)\$\("rt-form"\)\.addEventListener\("submit", async \(ev\) => \{.*?ev\.preventDefault\(\);`))
 
-	// Live: the composed body reaches POST /v1/route and every refusal the
-	// Chief types on it lands before any run spawns — no process, no store
-	// write. The success path's full cycle (route, start, stop, resume,
-	// retry) is the chief package's e2e journey proof.
+	// Live: the body the dialog composes reaches POST /v1/route, and every
+	// refusal the Chief types on it lands before any run spawns — no process,
+	// no store write. The success path's full cycle is the chief package's own
+	// e2e journey proof.
 	for _, tc := range []struct {
 		name    string
 		parsers int
+		slug    int
 		body    string
 		wantIn  string
 	}{
-		{"the autopilot token rides the plugin's flag parser", 64,
-			`{"kind":"ticket","ticket_id":"cdt-9999","autopilot":"nope","host":"claude-code"}`,
+		{"the autopilot token rides the plugin's flag parser", 64, 0,
+			`{"kind":"ticket","ticket_id":"cdt-9999","workflow":"orchestrate","autopilot":"nope","host":"grok"}`,
 			"is not one of bare, auto, patch, minor, major, master"},
-		{"the host rides the matrix", 0,
-			`{"kind":"ticket","ticket_id":"cdt-9999","autopilot":"auto","host":"not-a-host"}`,
+		{"the workflow rides the closed set", 0, 0,
+			`{"kind":"ticket","ticket_id":"cdt-9999","workflow":"ship","autopilot":"patch","host":"grok"}`,
+			"is not one of orchestrate, kickoff, epic, debug"},
+		{"the host rides the matrix", 0, 0,
+			`{"kind":"ticket","ticket_id":"cdt-9999","workflow":"orchestrate","autopilot":"patch","host":"not-a-host"}`,
 			"not-a-host"},
-		{"the ticket id rides the grammar", 0,
-			`{"kind":"ticket","ticket_id":"../escape","autopilot":"auto","host":"claude-code"}`,
+		{"the model rides the plugin's slug grammar", 0, 65,
+			`{"kind":"ticket","ticket_id":"cdt-9999","workflow":"orchestrate","autopilot":"patch","host":"grok","model":"not a slug"}`,
+			"is refused by the plugin's model-slug grammar"},
+		{"the ticket id rides the grammar", 0, 0,
+			`{"kind":"ticket","ticket_id":"../escape","workflow":"orchestrate","autopilot":"patch","host":"grok"}`,
 			"must match"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, c := fixtureChief(t, chief.WithPluginRoot(paletteParsers(t, tc.parsers)))
+			_, c := fixtureChief(t, chief.WithPluginRoot(dialogParsers(t, tc.parsers, 0, tc.slug)))
 			srv := httptest.NewServer(c.Handler())
 			t.Cleanup(srv.Close)
+			before := countRuns(t, srv)
 			status, raw := postBody(t, srv, "/v1/route", tc.body)
 			if status != http.StatusBadRequest {
 				t.Fatalf("POST /v1/route = %d %s, want the typed 400 refusal", status, raw)
@@ -10203,50 +10175,152 @@ func TestThePaletteEnterRunsTheTicketWithAutopilotAuto(t *testing.T) {
 			if !strings.Contains(raw, tc.wantIn) {
 				t.Errorf("the refusal lost its typed reason: %s", raw)
 			}
+			if after := countRuns(t, srv); after != before {
+				t.Errorf("the refused route added %d runs: the refusal lands before any run spawns",
+					after-before)
+			}
 		})
 	}
 }
 
-// AC4: the palette is usable with the keyboard alone — the arrows move the
-// selection through both groups, Enter and Shift+Enter run it, Tab stays
-// trapped on the palette's one tab stop, and focus returns where it came
-// from when the palette closes.
-func TestThePaletteIsKeyboardOnly(t *testing.T) {
+// AC3/AC6: the dialog is usable with the keyboard alone — the arrows move the
+// highlighted ticket through the list and the chips through their own group,
+// ↵ accepts the highlighted ticket, Tab stays trapped on the dialog, and focus
+// moves to the ticket field on open and back to the opener on close.
+func TestTheDialogIsKeyboardUsable(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	// The listbox wiring: the input owns the focus and names the active
-	// option; the entries are options, not tab stops.
+	// The listbox wiring: the input owns the focus and names the active option;
+	// the rows are options, not tab stops.
 	mustMatch(t, "index.html", page, regexp.MustCompile(
-		`(?s)<input id="palette-input"[^>]*role="combobox".*?aria-controls="palette-list"`))
+		`(?s)<input id="rt-ticket"[^>]*role="combobox".*?aria-expanded="false".*?aria-controls="rt-suggest"`))
 	mustMatch(t, "index.html", page, regexp.MustCompile(
-		`<div id="palette-list"[^>]*role="listbox"`))
+		`<div id="rt-suggest"[^>]*role="listbox"`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderPalette\(\) \{.*?aria-activedescendant`))
+		`(?s)function rtSuggestRow\(t, index\) \{.*?"role", "option".*?"aria-selected"`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function paletteOption\(entry, index\) \{.*?"role", "option".*?"aria-selected"`))
-	// The arrows move the selection and wrap; Enter and Shift+Enter run it.
+		`\$\("rt-ticket"\)\.setAttribute\("aria-activedescendant", `+"`rt-opt-\\$\\{rtIndex\\}`"+`\)`))
+	// The arrows move the highlight and wrap; the list scrolls it into view.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)ArrowDown.*?movePaletteSelection\(1\).*?ArrowUp.*?movePaletteSelection\(-1\)`))
+		`(?s)if \(ev\.key === "ArrowDown" \|\| ev\.key === "ArrowUp"\) \{.*?rtMoveSuggestion\(delta\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function movePaletteSelection\(delta\) \{.*?\(paletteIndex \+ delta \+ paletteShown\.length\) % paletteShown\.length`))
+		`(?s)function rtMoveSuggestion\(delta\) \{.*?rtIndex = \(rtIndex \+ delta \+ rtShown\.length\) % rtShown\.length.*?scrollIntoView`))
+	// The chips answer the arrows inside their own radiogroup.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`runPaletteEntry\(paletteShown\[paletteIndex\], ev\.shiftKey\)`))
-	// The trap: the palette's one tab stop is its input, so Tab stays put.
+		`(?s)ev\.target\.closest\("\.rt-chip"\).*?rtMoveChip\(chip, delta\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)if \(\$\("palette-backdrop"\)\.hidden\) return;\s*if \(ev\.key === "Tab"\) \{\s*ev\.preventDefault\(\);`))
-	// Focus: opening records where it came from and moves to the input;
-	// closing hands it back.
+		`(?s)function rtMoveChip\(chip, delta\) \{.*?\(chips\.indexOf\(chip\) \+ delta \+ chips\.length\) % chips\.length`))
+	// ↵ accepts the highlighted ticket; with no list up, Enter submits the form.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function openPalette\(\) \{.*?paletteReturnFocus = document\.activeElement.*?\$\("palette-input"\)\.focus\(\)`))
+		`(?s)if \(ev\.key === "Enter" && !\$\("rt-suggest"\)\.hidden && rtShown\.length.*?rtAcceptRow\(rtShown\[rtIndex\]\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function closePalette\(\) \{.*?paletteReturnFocus\.focus\(\)`))
+		`(?s)function rtAcceptRow\(t\) \{.*?\$\("rt-ticket"\)\.value = t\.id`))
+	// The list is the query's, not the field's: one verb puts it away, and an
+	// accept is the last thing the list answers (AC3). A list that survived its
+	// own accept would take every ↵ for itself, so the form could never submit.
+	hide := regexp.MustCompile(`(?s)function rtHideSuggest\(\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if hide == nil {
+		t.Fatal("app.js ships no rtHideSuggest(): nothing closes the suggestion list")
+	}
+	for _, want := range []string{`box.hidden = true;`, "box.replaceChildren();",
+		`$("rt-ticket").setAttribute("aria-expanded", "false")`,
+		`$("rt-ticket").setAttribute("aria-activedescendant", "")`} {
+		if !strings.Contains(hide[1], want) {
+			t.Errorf("rtHideSuggest ships no %s: the list leaves half-open", want)
+		}
+	}
+	accept := regexp.MustCompile(`(?s)function rtAcceptRow\(t\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if accept == nil || !strings.Contains(accept[1], "rtHideSuggest();") {
+		t.Error("accepting a row leaves the list standing: ↵ re-accepts and never submits (AC3)")
+	}
+	// Focus (CDT-869 AC3, the browser-level proof is deep-links/test.sh's real-
+	// input wave): a row is pressed, never focused. A real mousedown moves the
+	// focus to the button, the field blurs, the list is destroyed, and mouseup
+	// lands on nothing — so the row cancels its own press and the field keeps
+	// the focus. The field and the list are one pair: a focus that stays in it
+	// (Tab onto a row) keeps the list standing, a focus that leaves it closes it.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function rtSuggestRow\(t, index\) \{.*?row\.addEventListener\("mousedown", \(ev\) => ev\.preventDefault\(\)\);.*?row\.addEventListener\("click", \(\) => rtAcceptRow\(t\)\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function rtListKeepsFocus\(target\) \{.*?target === \$\("rt-ticket"\).*?\$\("rt-suggest"\)\.contains\(target\)`))
+	leave := regexp.MustCompile(`(?s)function rtCloseListOnLeave\(ev\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if leave == nil {
+		t.Fatal("app.js ships no rtCloseListOnLeave(ev): nothing answers a focus that leaves the pair")
+	}
+	for _, want := range []string{"rtListKeepsFocus(ev.relatedTarget)",
+		"rtListKeepsFocus(document.activeElement)", "rtHideSuggest();"} {
+		if !strings.Contains(leave[1], want) {
+			t.Errorf("the focus-leave verb ships no %s: the list answers half the blur (AC3)", want)
+		}
+	}
+	if strings.Contains(leave[1], "rtSuggest();") {
+		t.Error("the focus-leave verb rebuilds the list it was closing (AC3)")
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("rt-ticket"\)\.addEventListener\("blur", rtCloseListOnLeave\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("rt-suggest"\)\.addEventListener\("focusout", rtCloseListOnLeave\)`))
+	// The trap: Tab stays inside the modal dialog.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)if \(\$\("run-ticket-backdrop"\)\.hidden\) return;\s*if \(ev\.key === "Tab"\) \{\s*rtTrapTab\(ev\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function rtTrapTab\(ev\) \{.*?ev\.preventDefault\(\);\s*last\.focus\(\)`))
+	// Focus: opening records where it came from and moves to the ticket field;
+	// closing hands it back (AC6).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function rtOpen\(\) \{.*?rtOpener = document\.activeElement;.*?\$\("rt-ticket"\)\.focus\(\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function rtClose\(\) \{.*?if \(rtOpener && rtOpener\.focus\) rtOpener\.focus\(\)`))
 
 	// 375 px: the overlay follows the narrow page.
 	narrow := regexp.MustCompile(`(?s)@media \(max-width: 620px\) \{(.*?)\n\}`).FindStringSubmatch(css)
-	if narrow == nil || !strings.Contains(narrow[1], ".palette") {
-		t.Error("the narrow page leaves the palette unstyled: 375 px overflows")
+	if narrow == nil || !strings.Contains(narrow[1], ".rt-dlg") {
+		t.Error("the narrow page leaves the dialog unstyled: 375 px overflows")
+	}
+}
+
+// AC4/AC10: the dialog is the mockup's box. The form grid, the premise
+// surface, the slot note, and the panel's own padding and radius read off
+// docs/mockups/chief-journey/run-ticket-dialog.html, on shipped tokens.
+func TestTheDialogRowsRideTheMockupsEdge(t *testing.T) {
+	css := webAsset(t, "style.css")
+
+	dlg := cssBlock(t, css, ".rt-dlg")
+	for _, want := range []string{"width: min(620px, 100%)", "border-radius: 12px",
+		"padding: 18px 22px", "box-shadow: 0 24px 60px rgba(0, 0, 0, .22)"} {
+		if !strings.Contains(dlg, want) {
+			t.Errorf("the dialog box lacks %q: the mockup's panel is 620 px, radius 12, pad 18/22", want)
+		}
+	}
+	form := cssBlock(t, css, ".rt-form")
+	for _, want := range []string{"grid-template-columns: 104px 1fr", "gap: 10px 12px",
+		"align-items: center", "margin: 14px 0 4px"} {
+		if !strings.Contains(form, want) {
+			t.Errorf("the dialog form lacks %q: the mockup's .form grid did not land", want)
+		}
+	}
+	label := cssBlock(t, css, ".rt-form > label")
+	for _, want := range []string{"var(--t2)", "font-size: 12px"} {
+		if !strings.Contains(label, want) {
+			t.Errorf("the dialog's field labels lack %q: the mockup's labels are 12 px t2", want)
+		}
+	}
+	pv := cssBlock(t, css, ".rt-pv")
+	for _, want := range []string{"background: var(--sunk)", "border: 1px solid var(--line)",
+		"border-radius: 6px", "padding: 8px 10px"} {
+		if !strings.Contains(pv, want) {
+			t.Errorf("the premise line lacks %q: the mockup's .pv is the sunk 6 px surface", want)
+		}
+	}
+	// The slot note rides the mockup's own margins and the column it sits in.
+	note := cssBlock(t, css, ".rt-note")
+	for _, want := range []string{"margin: 10px 0 2px", "grid-column: 2"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the slot note lacks %q: the mockup's note is the field column's 10/2 line", want)
+		}
 	}
 }
 
@@ -10344,16 +10418,41 @@ func cssRulesNoComments(css string) [][2]string {
 // declaration of the LAST rule whose selector list names it. A sheet that
 // re-states a selector carries its own history, so a pin on a rule the cascade
 // never reaches proves nothing.
-func cssRulesLastState(rules [][2]string, selector, decl string) bool {
-	last := ""
+// cssRulesForState walks the cascade for one exact selector, in source order:
+// the loop every "what does the cascade state here" reader shares.
+func cssRulesForState(rules [][2]string, selector string, visit func(body string)) {
 	for _, r := range rules {
 		for _, sel := range strings.Split(r[0], ",") {
 			if strings.TrimSpace(sel) == selector {
-				last = r[1]
+				visit(r[1])
+				break
 			}
 		}
 	}
+}
+
+func cssRulesLastState(rules [][2]string, selector, decl string) bool {
+	last := ""
+	cssRulesForState(rules, selector, func(body string) { last = body })
 	return strings.Contains(last, decl)
+}
+
+// cssRulesLastPropState reports the cascade for one property: the value the LAST
+// rule naming this exact selector states for it. A rule that names the selector
+// to move another property — the phone's 44 px tap-target list — leaves a
+// rule's ink where it was, the way the cascade does.
+func cssRulesLastPropState(rules [][2]string, selector, prop string) (string, bool) {
+	val, found := "", false
+	cssRulesForState(rules, selector, func(body string) {
+		for _, d := range strings.Split(body, ";") {
+			d = strings.TrimSpace(d)
+			if strings.HasPrefix(d, prop+":") {
+				val = strings.TrimSpace(strings.TrimPrefix(d, prop+":"))
+				found = true
+			}
+		}
+	})
+	return val, found
 }
 
 // AC1: at 390 px the home is the artboard — the badge, the top run the
@@ -10368,9 +10467,11 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 
 	// The artboard's order in the home, in this order: the badge in the
 	// header, the dark card above the list, the list, the run verb.
-	homeEnd := strings.Index(page, `<section id="route-view"`)
+	// CDT-869 AC9: the Run a ticket dialog took the /route page's place in the
+	// page order, so the overlay marks the end of the home section.
+	homeEnd := strings.Index(page, `<div id="run-ticket-backdrop"`)
 	if homeEnd < 0 {
-		t.Fatal(`index.html ships no <section id="route-view"> — the home boundary is unpinned`)
+		t.Fatal(`index.html ships no <div id="run-ticket-backdrop"> — the home boundary is unpinned`)
 	}
 	home := page[:homeEnd]
 	for _, want := range []string{
@@ -10555,7 +10656,7 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 	// decision cards, the drawer verbs, and the console's run picker.
 	rules := cssRules(phone)
 	for _, sel := range []string{"button", ".inbox-row", ".board-row", ".kanban-card",
-		".timeline-lane", ".summary-chip", ".palette-option", ".chat-pill",
+		".timeline-lane", ".summary-chip", ".rt-opt", ".rt-chip", ".chat-pill",
 		".chat-entry .b", ".choice-card", ".board-act", ".run-pick",
 		"input[type=\"text\"]", "input[type=\"number\"]", "select", "textarea"} {
 		if !cssRulesState(rules, sel, "min-height: 44px") {
@@ -10637,10 +10738,13 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 			t.Errorf("the narrow block lacks %s: the view has no single column at phone width", want)
 		}
 	}
-	for _, want := range []string{".summary-chip { min-width: 0; }", ".palette { margin-top: 24px; }"} {
-		if !strings.Contains(phone, want) {
-			t.Errorf("the 390 px block lacks %s", want)
-		}
+	if !strings.Contains(phone, ".summary-chip { min-width: 0; }") {
+		t.Error("the 390 px block lacks .summary-chip { min-width: 0; }")
+	}
+	// CDT-869 AC1: the dialog's scrim keeps the panel off the header at phone
+	// width — the retired overlay's 24 px band, stated as the scrim's padding.
+	if !strings.Contains(narrow, ".rt-backdrop { padding: 24px 12px 32px; }") {
+		t.Error("the narrow block gives the dialog no scrim pad: the panel lands under the header")
 	}
 }
 
@@ -10826,7 +10930,9 @@ func TestThePageOpensOneJournalStream(t *testing.T) {
 
 	// Poll-first, then the stream takes over: the unconditional first board
 	// read, then the arming poll, then the stream.
-	tail := js[strings.LastIndex(js, "syncRouteForm();"):]
+	// The dialog's chip build opens the boot tail (CDT-869 AC4): the retired
+	// form's sync call left the page with it.
+	tail := js[strings.LastIndex(js, "rtBuildChips();"):]
 	// The boot's board read is the line the URL open waits on (SPEC-050 AC2).
 	bootRead := "const bootRead = refreshBoard();"
 	for _, line := range []string{bootRead, "armBoardPoll();", "openJournalStream();"} {
@@ -13094,11 +13200,14 @@ func TestTheRailCarriesNoThemeControl(t *testing.T) {
 			}
 		}
 	}
-	// The theme itself stays, driven by the palette alone: the verb, the two
-	// guarded helpers, and the boot read.
-	mustMatch(t, "app.js", js, regexp.MustCompile(`kind: "theme"`))
+	// The theme itself stays, driven by one persisted verb and the boot read.
+	// CDT-869 AC9: the verb's surface is the Run a ticket dialog's footer — the
+	// overlay that owns the switch is the one the shell's verbs open.
+	mustMatch(t, "app.js", js, regexp.MustCompile(`(?s)function rtToggleTheme\(\) \{`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)kind: "theme",.*?applyTheme\(dark\);.*?rememberTheme\(dark\);`))
+		`(?s)function rtToggleTheme\(\) \{.*?applyTheme\(dark\);\s*rememberTheme\(dark\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("rt-theme"\)\.addEventListener\("click", \(\) => rtToggleTheme\(\)\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(`applyTheme\(storedTheme\(\)\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function applyTheme\(dark\) \{[^}]*document\.body\.classList\.toggle\("dark", dark\)[^}]*\}`))
@@ -13145,8 +13254,11 @@ func TestASubjectThatIsItsKeyPrintsTheIdOnce(t *testing.T) {
 		mustMatch(t, "app.js", js, regexp.MustCompile(
 			`(?s)function `+name+`\(r\) \{.*?runSubject\(r\)`))
 	}
+	// The dialog's suggestion rows carry the store's own title, verbatim: the
+	// subject dedup is a run-surface law, and a store item is no run
+	// (CDT-869 AC3).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function paletteTickets\(rows\) \{.*?label: boardTitle\(r\)`))
+		`(?s)function rtSuggestRow\(t, index\) \{.*?el\("span", "rt-opt-title", t\.title\)`))
 	// The prefix-eat is gone from every surface: no reader leaves the app.js
 	// a leading id to chew on.
 	if strings.Contains(js, "stripIdPrefix") {
@@ -13775,22 +13887,30 @@ func TestTheBoardPrimaryVerbIsTheNeutralPrimary(t *testing.T) {
 	}
 }
 
-// Driver item Palette, as amended by CDT-763-F2 (T15): the selected row is
-// the theme's own hover wash under its own ink (chief-linear .pr.on).
-func TestThePaletteSelectedRowIsDark(t *testing.T) {
+// Driver item Palette, as amended by CDT-763-F2 (T15) and carried onto the
+// dialog (CDT-869 AC10): the selected row is the theme's own hover wash under
+// the row's own ink, in both themes (chief-linear .pr.on).
+func TestTheDialogSelectedRowIsDark(t *testing.T) {
 	css := webAsset(t, "style.css")
 	rules := cssRulesNoComments(css)
-	if !cssRulesLastState(rules, ".palette-active", "background: var(--hover)") {
-		t.Error("the selected palette row keeps the canvas panel: the row is the hover wash (chief-linear palette.html)")
+	if !cssRulesLastState(rules, ".rt-active", "background: var(--hover)") {
+		t.Error("the selected dialog row keeps the canvas panel: the row is the hover wash (chief-linear palette.html)")
 	}
-	if !cssRulesLastState(rules, ".palette-active", "color: var(--t1)") {
-		t.Error("the selected palette row carries no ink of its scope")
+	if !cssRulesLastState(rules, "body.dark .rt-active", "background: var(--hover)") {
+		t.Error("the selected dialog row carries no dark wash: the selection is half-themed (AC10)")
+	}
+	// The row's ink rides the row's own rule; the phone's 44 px tap-target list
+	// names the row for its height alone, so the ink is read as the cascade
+	// reads a property (the shipped .palette-option rule carried both).
+	if ink, ok := cssRulesLastPropState(rules, ".rt-opt", "color"); !ok || ink != "var(--t1)" {
+		t.Errorf("the dialog's rows carry no ink of their scope: the last color is %q", ink)
 	}
 }
 
-// Driver item Palette: the scrim out-ranks every shipped stacking site, so it
-// paints over the rail. The rail rides 6 (the desktop rail rule) and the
-// phone's glass menu 8; the scrim rides 60.
+// Driver item Palette, carried to the dialog (CDT-869 AC1): the scrim
+// out-ranks every shipped stacking site, so it paints over the rail. The rail
+// rides 6 (the desktop rail rule) and the phone's glass menu 8; the scrim
+// rides 60.
 func TestTheScrimOutRanksTheShippedStacks(t *testing.T) {
 	css := webAsset(t, "style.css")
 	rules := cssRulesNoComments(css)
@@ -13801,7 +13921,7 @@ func TestTheScrimOutRanksTheShippedStacks(t *testing.T) {
 	scrim := ""
 	for _, r := range rules {
 		for _, sel := range strings.Split(r[0], ",") {
-			if strings.TrimSpace(sel) == ".palette-backdrop" {
+			if strings.TrimSpace(sel) == ".rt-backdrop" {
 				m := regexp.MustCompile(`z-index: (\d+)`).FindStringSubmatch(r[1])
 				if m != nil {
 					scrim = m[1]
@@ -13810,7 +13930,7 @@ func TestTheScrimOutRanksTheShippedStacks(t *testing.T) {
 		}
 	}
 	if scrim == "" {
-		t.Fatal("style.css states no z-index for .palette-backdrop")
+		t.Fatal("style.css states no z-index for .rt-backdrop")
 	}
 	scrimN, err := strconv.Atoi(scrim)
 	if err != nil {
@@ -14010,18 +14130,18 @@ func TestTheGateVerbsRideOneOrderOnEverySurface(t *testing.T) {
 		`(?s)function noticeCard\(r\) \{.*surfaceVerbs\(r\)`,
 		`(?s)function mobileTopActions\(r\) \{.*surfaceVerbs\(r\)`,
 		`(?s)function mobileRunActions\(r\) \{.*surfaceVerbs\(r\)`,
-		`(?s)function paletteActions\(r\) \{.*surfaceVerbs\(r\)`,
 		`(?s)function surfaceVerbs\(r\) \{.*gateOrder\(allowedActionsFor\(r\)\).*` +
 			`isGateHalt\(r\) \? \[\{ verb: ANSWER \}, \.\.\.allowed\] : allowed`,
 	} {
 		mustMatch(t, "app.js", js, regexp.MustCompile(want))
 	}
-	// The Console row retired with its page (CDT-868 AC5): six surfaces draw
-	// gate verbs and every one of them reads the page's one verb row — the
-	// count is the ban on a seventh surface with its own verb order.
-	if n := strings.Count(js, "surfaceVerbs(r)"); n != 7 {
+	// The Console row retired with its page (CDT-868 AC5) and the palette's
+	// action group with the overlay (CDT-869 AC9): five surfaces draw gate
+	// verbs and every one reads the page's one verb row — the count is the ban
+	// on a sixth surface with its own verb order.
+	if n := strings.Count(js, "surfaceVerbs(r)"); n != 6 {
 		t.Errorf("the page reads the gate's verbs in %d places, want the one row read by "+
-			"its six surfaces (SPEC-045 ### CDT-809 AC3, CDT-868 AC5)", n)
+			"its five surfaces (SPEC-045 ### CDT-809 AC3, CDT-868 AC5, CDT-869 AC9)", n)
 	}
 	// The card's primary slot is constructive: Stop never takes it (L9, G5).
 	prim := regexp.MustCompile(`(?s)function summaryPrimary\(r\) \{(.*?)\n\}\n`).
@@ -14885,24 +15005,25 @@ func TestTheTodayHeadlineCarriesNoSubLine(t *testing.T) {
 		`<h2 id="summary-headline" class="lead" aria-live="polite">`))
 }
 
-// CDT-763-F3 (ruling T9, driver item Palette): the selected option's wash
-// spans the whole row — the row carries no side margin and no radius, so the
-// highlight reaches the palette box's own edges.
-func TestThePaletteHighlightSpansTheRow(t *testing.T) {
+// CDT-763-F3 (ruling T9, driver item Palette), carried onto the dialog
+// (CDT-869 AC3): the highlighted row's wash spans the whole row — the row
+// carries no side margin and no radius, so the highlight reaches the list
+// box's own edges, on the artboard's 10 px inset.
+func TestTheDialogHighlightSpansTheRow(t *testing.T) {
 	css := webAsset(t, "style.css")
 
-	block := cssBlock(t, css, ".palette-option")
+	block := cssBlock(t, css, ".rt-opt")
 	if !strings.Contains(block, "margin: 0;") {
-		t.Error("the palette row keeps its side margin: the highlight stops short of the row (T9)")
+		t.Error("the dialog's ticket row keeps its side margin: the highlight stops short of the row (T9)")
 	}
 	if strings.Contains(block, "border-radius: 6px") {
-		t.Error("the palette row keeps its radius: a full-row wash carries none (T9)")
+		t.Error("the dialog's ticket row keeps its radius: a full-row wash carries none (T9)")
 	}
-	if !strings.Contains(block, "padding: 0 10px") {
-		t.Error("the palette row lost its 10 px inset (T9, ui.css:94)")
+	if !strings.Contains(block, "padding: 6px 10px") {
+		t.Error("the dialog's ticket row lost its 10 px inset (T9, ui.css:94)")
 	}
-	if !strings.Contains(cssBlock(t, css, ".palette-active"), "background: var(--hover)") {
-		t.Error("the selected row's wash is no longer the theme's own hover")
+	if !strings.Contains(cssBlock(t, css, ".rt-active"), "background: var(--hover)") {
+		t.Error("the highlighted row's wash is no longer the theme's own hover")
 	}
 }
 
@@ -16269,7 +16390,7 @@ func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 			`writePath\(view === "runs" \? runsModePath\(runsMode\) : VIEW_PATHS\[view\]\)`},
 		{"the run pick", `(?s)async function openDetail\(runID, focus = ""\) \{.*writePath\(pathForRun\(runID, focus\)\)`},
 		{"the detail close", `(?s)function closeDetail\(writeHistory = true\) \{.*writePath\(VIEW_PATHS\[DEFAULT_VIEW\]\)`},
-		{"the palette's output verb", `(?s)if \(entry\.kind === "output"\) \{.*openDetail\(r\.run_id, "output"\)`},
+		{"the dialog's toast verb", `(?s)\$\("rt-toast-open"\)\.addEventListener\("click", async \(\) => \{.*openDetail\(runID, "output"\)`},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(js) {
 			t.Errorf("%s writes no path: a navigation leaves the URL where it was", want.what)
@@ -16453,29 +16574,23 @@ func TestRunLinksAreRealAnchors(t *testing.T) {
 		t.Error("app.js keeps runCard: the Console's row renderer is gone (CDT-868 AC5)")
 	}
 
-	// The palette's run options keep the listbox's aria semantics on the
-	// anchor: role="option" and the aria-selected mark ride the link.
-	option := regexp.MustCompile(`(?s)function paletteOption\(entry, index\) \{(.*?)\n\}`).
+	// The palette's run options retired with the overlay (CDT-869 AC9). The
+	// dialog's listbox rows keep the same aria semantics on their own control:
+	// role="option" and the aria-selected mark ride the row. A suggestion
+	// picks a ticket into the field, so it is a button and links no run.
+	rowFn := regexp.MustCompile(`(?s)function rtSuggestRow\(t, index\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
-	if option == nil {
-		t.Fatal("app.js ships no paletteOption renderer")
+	if rowFn == nil {
+		t.Fatal("app.js ships no rtSuggestRow renderer")
 	}
-	for _, want := range []string{`runLink("palette-option", entry.run)`,
+	for _, want := range []string{`el("button", "rt-opt")`,
 		`setAttribute("role", "option")`, `setAttribute("aria-selected"`} {
-		if !strings.Contains(option[1], want) {
-			t.Errorf("the palette option ships no %s: the run option is no real link, "+
-				"or the listbox lost its role", want)
+		if !strings.Contains(rowFn[1], want) {
+			t.Errorf("the dialog's ticket row ships no %s: the listbox lost its role", want)
 		}
 	}
-	// The action rows are the run's verbs, not run links: they stay buttons.
-	if !strings.Contains(option[1], `el("button", "palette-option")`) {
-		t.Error(`the palette's action rows left el("button", "palette-option"): ` +
-			`a verb is not a run link (D4)`)
-	}
-	tickets := regexp.MustCompile(`(?s)function paletteTickets\(rows\) \{(.*?)\n\}`).
-		FindStringSubmatch(js)
-	if tickets == nil || !strings.Contains(tickets[1], "run: r.run_id") {
-		t.Error("the palette's ticket entries name no run: the option has no href to carry")
+	if strings.Contains(rowFn[1], "runLink(") {
+		t.Error("the dialog's ticket row renders a run link: a suggestion opens no run (AC3)")
 	}
 
 	// D4: the page paints the plain click; a click the browser owns — a
@@ -16550,7 +16665,7 @@ func TestRunLinksAreRealAnchors(t *testing.T) {
 		t.Fatal("style.css ships no 44 px tap-target rule")
 	}
 	for _, sel := range []string{".board-row", ".timeline-lane", ".summary-chip",
-		".palette-option", ".run-pick", ".chat-run-list-item", ".attempt-link"} {
+		".rt-opt", ".rt-chip", ".run-pick", ".chat-run-list-item", ".attempt-link"} {
 		if !strings.Contains(tap[1], sel) {
 			t.Errorf("the 44 px tap-target rule sheds %s: the row loses its phone tap target", sel)
 		}

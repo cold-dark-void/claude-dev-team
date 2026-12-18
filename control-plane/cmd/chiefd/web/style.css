@@ -218,10 +218,8 @@ header {
 
 /* --- View routing (AC1) --------------------------------------------- */
 main { display: block; }
-body[data-view="triage"] #route-view,
 body[data-view="detail"] #board,
 body[data-view="runs"] #board,
-body[data-view="route"] #board,
 body[data-view="summary"] #board,
 body[data-view="chat"] #board { display: none; }
 body:not([data-view="detail"]) #detail { display: none; }
@@ -1498,7 +1496,6 @@ summary::before {
 details[open] > summary::before { transform: rotate(45deg); }
 summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 form { padding: .2rem .8rem .8rem; }
-.route-view form { padding: 0; }
 label { display: block; margin: .35rem 0; font-size: .88rem; }
 input[type="text"], input[type="number"], textarea, select {
   width: 100%;
@@ -1521,13 +1518,6 @@ input[type="text"], input[type="number"], textarea, select {
    reads the cascade for every box that can carry the attribute. */
 body [hidden] { display: none; }
 
-/* --- The Advanced section: the ticket route's run options ------------ */
-#route-advanced { margin-top: .6rem; border-color: var(--border2); }
-#route-advanced > summary { padding: .35rem .6rem; }
-#route-advanced .hint { margin: 0 .6rem; font-size: .78rem; color: var(--muted); }
-#route-advanced .row { padding: 0 .6rem .5rem; }
-.field-hint { display: block; font-size: .74rem; }
-.model-preview { margin: .5rem 0; font: .78rem/1.4 var(--mono); color: var(--muted); }
 button {
   margin-top: .5rem;
   padding: .3rem .65rem;
@@ -1667,144 +1657,171 @@ button.danger { background: transparent; border-color: transparent; color: var(-
    disclosure: the page draws no graph, so it styles none. */
 footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6rem; }
 
-/* --- The command palette (CDT-763-F2, chief-linear palette.html) ------
-   An overlay dialog over the view that is up — the scrim, the search line
-   with its esc key, the two groups, and the key footer. The artboard's own
-   boxes: the 620px panel at top 96, the 50px search line, the 36px rows on
-   the hover wash, and the footer's key caps. The page states the [hidden]
-   fold itself: the overlay's display rule would otherwise win the agent's
-   [hidden] rule. */
-.palette-backdrop {
+/* --- CDT-869: the Run a ticket dialog (chief-journey run-ticket-dialog.html)
+   The page's one start-work overlay, opened over every page. The scrim is
+   ui.css's .ov, the panel its .pal, the field grid and the chip row the
+   journey artboard's .form and .ch, the premise preview its .pv. Tokens only:
+   the literals below are the values chief-linear/ui.css states, and the only
+   colour on the surface is a status icon's (AC10). Every surface carries its
+   dark pair: the scrim and the three shadows. */
+.rt-backdrop {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(10, 10, 12, .28);
   display: flex;
-  justify-content: center;
   align-items: flex-start;
+  justify-content: center;
+  padding: 96px 16px 40px;
+  overflow: auto;
+  background: rgba(10, 10, 12, .28);
 }
-body.dark .palette-backdrop { background: rgba(0, 0, 0, .55); }
-.palette-backdrop[hidden] { display: none; }
-.palette {
-  margin-top: 96px;
-  width: min(620px, 92%);
+body.dark .rt-backdrop { background: rgba(0, 0, 0, .55); }
+.rt-backdrop[hidden] { display: none; }
+.rt-dlg {
+  width: min(620px, 100%);
   background: var(--app);
   border: 1px solid var(--line2);
   border-radius: 12px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, .22);
-  overflow: hidden;
+  padding: 18px 22px;
 }
-.palette-search {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 50px;
-  padding: 0 16px;
-  /* The label base rule's .35rem block margin (style.css:1285) is the field's
-     own — the artboard's label carries none. */
+body.dark .rt-dlg { box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
+.rt-head { display: flex; align-items: center; gap: 8px; }
+.rt-title {
   margin: 0;
-  border-bottom: 1px solid var(--line);
   font-size: 15px;
+  font-weight: 600;
   color: var(--t1);
 }
-.palette-search svg { flex: none; color: var(--t2); }
-.palette-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
+.rt-from { font-size: 12px; color: var(--t3); }
+.rt-sp { flex: 1; }
+/* The status region is the route's answer (AC7): a sunk mono box, the page's
+   own preview surface. The state rides the region's data-state attribute; the
+   answer itself is one line of text, so the region ships no icon of its own. */
+.rt-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  background: var(--sunk);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: 12px/1.45 var(--mono);
   color: var(--t1);
-  font-size: 15px;
-  line-height: normal;
-  font-family: Inter, sans-serif;
+  overflow-wrap: anywhere;
 }
-.palette-search input::placeholder { color: var(--t3); }
-.palette kbd {
-  font-family: Inter, sans-serif;
-  font-size: 11px;
-  font-weight: 400;
-  line-height: normal;
+body.dark .rt-status { background: var(--sunk); border-color: var(--line2); }
+.rt-status[hidden] { display: none; }
+.rt-form {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  gap: 10px 12px;
+  align-items: center;
+  margin: 14px 0 4px;
+  padding: 0;
+}
+.rt-form > label {
+  margin: 0;
+  font-size: 12px;
+  color: var(--t2);
+}
+body.dark .rt-form > label { color: var(--t2); }
+.rt-cell { position: relative; }
+.rt-cell .in {
+  width: 100%;
+  padding: 8px 10px;
   background: var(--app);
   border: 1px solid var(--line2);
-  border-radius: 4px;
-  padding: 1px 5px;
-  color: var(--t2);
+  border-radius: 6px;
+  font: 13px var(--sans);
+  color: var(--t1);
 }
-.palette-list {
-  padding: 0 0 8px;
-  max-height: min(26rem, 60vh);
+body.dark .rt-cell .in { background: var(--app); border-color: var(--line2); }
+.rt-suggest {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 2;
+  max-height: 216px;
   overflow-y: auto;
+  background: var(--app);
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .22);
+  padding: 4px;
 }
-.palette-group + .palette-group { margin-top: 0; }
-.palette-group-head {
+body.dark .rt-suggest { box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
+.rt-suggest[hidden] { display: none; }
+.rt-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
   margin: 0;
-  font-size: 12px;
-  line-height: normal;
-  color: var(--t3);
-  padding: 10px 16px 4px;
+  padding: 6px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  font: 400 12px/1.3 var(--sans);
+  color: var(--t1);
+  cursor: pointer;
 }
-/* CDT-763-F3 ruling T9 (driver item Palette): the row spans the box, so the
-   selected row's wash reaches the palette's own edges — ui.css:94's 6 px side
-   margin and radius retire, its 10 px inset stays. */
-.palette-option {
+.rt-opt:hover, .rt-active { background: var(--hover); }
+body.dark .rt-opt:hover, body.dark .rt-active { background: var(--hover); }
+.rt-opt svg { width: 13px; height: 13px; flex: none; }
+.rt-opt-id { flex: none; width: 88px; min-width: 0; color: var(--t1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rt-opt-title { flex: 1; min-width: 0; color: var(--t2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rt-opt-state { flex: none; font-size: 11px; color: var(--t3); }
+.rt-none { margin: 0; padding: 8px 10px; font-size: 12px; color: var(--t3); }
+.rt-ch { display: flex; gap: 6px; flex-wrap: wrap; }
+.rt-chip { margin: 0; }
+.rt-pv {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--sunk);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: 12px/1.4 var(--mono);
+  color: var(--t1);
+  overflow-wrap: anywhere;
+}
+body.dark .rt-pv { background: var(--sunk); border-color: var(--line2); }
+.rt-note { grid-column: 2; margin: 10px 0 2px; font-size: 11.5px; color: var(--t3); }
+.rt-acts {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.rt-acts .b { margin: 0; }
+/* The toast (AC5): one line, the run's Open verb, and a dismiss. It rides the
+   artboard's panel surface and clears the rail at every width. */
+.rt-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  z-index: 70;
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
-  height: 36px;
-  margin: 0;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--t1);
-  font-size: 13px;
-  line-height: normal;
-  font-weight: 400;
-  font-family: Inter, sans-serif;
-  text-align: left;
-  cursor: pointer;
-}
-.palette-option:hover { background: var(--hover); }
-.palette-active { background: var(--hover); }
-.palette-id {
-  width: 58px;
-  min-width: 0;
-  flex: none;
-  color: var(--t2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.palette-spacer { width: 14px; flex: none; }
-.palette-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.palette-hint {
-  flex: none;
-  font-size: 13px;
-  color: var(--t3);
-}
-.palette-none { margin: 0; padding: 8px 16px; color: var(--t3); }
-.palette-foot {
-  display: flex;
-  gap: 16px;
-  margin-top: 8px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--line);
+  max-width: min(620px, calc(100% - 32px));
+  padding: 10px 14px;
+  background: var(--app);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .22);
   font-size: 12px;
-  color: var(--t3);
-  flex-wrap: wrap;
-  line-height: normal;
+  color: var(--t1);
 }
-/* The footer's hints are the artboard's plain flex items: the block box keeps
-   the gap between the key caps as written. */
-.palette-foot span { display: block; }
+body.dark .rt-toast { box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
+.rt-toast[hidden] { display: none; }
+.rt-toast-text { color: var(--t1); }
+.rt-toast .b { margin: 0; flex: none; }
 /* --- CDT-698-C9: the phone layout (artboard 08, Mobile) ---------------
    At 390 px the home follows Mobile.dc.html: the "N need you" badge, the top
    run the operator owes a decision as a dark card carrying its two main
@@ -2345,8 +2362,8 @@ body[data-screen="desktop"] { --rail: 224px; }
    fold (it stays in the DOM, read below the fill). --view-fill is 100vh, and
    100dvh where the engine supports it (@supports below), so a browser UI that
    shrinks and grows never leaves a band. The product views pay no body
-   padding (each view's own body[data-view] rule zeroes it; the route form,
-   which is not a product view, keeps the shipped padding). */
+   padding (each view's own body[data-view] rule zeroes it; the Run a ticket
+   dialog is an overlay, so it pays no body padding at all). */
 body { --view-fill: 100vh; }
 @supports (height: 100dvh) {
   body { --view-fill: 100dvh; }
@@ -2460,7 +2477,7 @@ body[data-screen="mobile"] .node-status { display: none; }
 
 /* The rail's foot is chief-linear's .foot row (T14): the node line and the
    collapse icon share one row pinned to the rail's bottom. The theme verb
-   stays retired — the command palette owns it (ruling E2). */
+   stays retired — the Run a ticket dialog owns it (ruling E2, CDT-869). */
 .rail-foot {
   margin-top: auto;
   display: flex;
@@ -3314,30 +3331,8 @@ body[data-view="chat"] .chat-run-state {
   color: var(--t2);
   white-space: nowrap;
 }
-/* --- CDT-763-F2: the palette's backdrop scope --------------------------
-   The verb-chip colours of the F1 round died with the canvas — the F2
-   greys-only ruling leaves the colour in the rows' state icons. The
-   backdrop scope re-states the artboard's own surfaces for the rows the
-   base block sizes: the id at 12px t2, the input at 15px on the page's
-   ink. */
-.palette-backdrop [data-conf="palette-item"] {
-  font-size: 12px;
-  font-weight: 400;
-  font-family: var(--mono);
-  color: var(--t2);
-  padding: 0;
-}
-.palette-backdrop [data-conf="palette-input"] {
-  font-size: 15px;
-  font-family: Inter, sans-serif;
-  color: var(--t1);
-  padding: 1px 2px;
-  border-radius: 0;
-}
-
 /* --- Wide: detail keeps its two columns ------------------------------ */
 @media (min-width: 980px) {
-  #route-view { max-width: 72rem; }
 }
 
 /* --- Narrow: 390 px, single column, no horizontal scroll ------------- */
@@ -3371,9 +3366,18 @@ body[data-view="chat"] .chat-run-state {
   }
   .steer { flex-wrap: wrap; }
   .steer button { width: 100%; }
-  .palette { margin-top: 48px; width: min(680px, 96%); }
-  .palette-search input { font-size: 15px; }
-  .palette-foot { gap: 10px; }
+  .rt-from { display: none; }
+  .rt-cell .in { font-size: 15px; }
+  .rt-acts { gap: 10px; }
+  /* CDT-869: the dialog at phone width — one column, labels above their
+     fields, and a panel that fits the screen with its scrim's padding. */
+  .rt-backdrop { padding: 24px 12px 32px; }
+  .rt-dlg { padding: 14px 16px; }
+  .rt-form { grid-template-columns: 1fr; gap: 6px; }
+  .rt-form > label { margin-top: 8px; }
+  .rt-note { grid-column: 1; }
+  .rt-toast { bottom: 16px; }
+
 }
 
 /* --- Phone: 390 px, the artboard's home (CDT-698-C9) ------------------
@@ -3400,7 +3404,7 @@ body[data-view="chat"] .chat-run-state {
   .inbox { width: auto; }
   #mobile-run-ticket { width: 100%; min-height: 48px; margin: 0; }
   #mobile-run-ticket { justify-content: center; }
-  button, .inbox-row, .board-row, .kanban-card, .timeline-lane, .summary-chip, .palette-option, .chat-pill, .chat-entry .b, .choice-card, .board-act, .run-pick, .chat-run-list-item, .attempt-link { min-height: 44px; }
+  button, .inbox-row, .board-row, .kanban-card, .timeline-lane, .summary-chip, .rt-opt, .rt-chip, .chat-pill, .chat-entry .b, .choice-card, .board-act, .run-pick, .chat-run-list-item, .attempt-link { min-height: 44px; }
   .chat-entry input { height: 44px; }
   input[type="text"], input[type="number"], select, textarea {
     /* CDT-763-F3 (QA P2, N2): the det keeps the artboard's full-bleed column at
@@ -3409,9 +3413,7 @@ body[data-view="chat"] .chat-run-state {
        the column keys every pane to the page's own width. */
     min-height: 44px;
   }
-  .model-preview { overflow-wrap: anywhere; }
   .summary-chip { min-width: 0; }
-  .palette { margin-top: 24px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3559,15 +3561,6 @@ body[data-view="chat"] .chat-pill { font-weight: 400; }
 /* RunDetail (driver item RunDetail): the journal dot names its milestone on
    the row (data-kind); the per-milestone colours died in the tokens commit
    (CDT-763-F2 greys only — the state icons carry the colour). */
-
-/* Palette (driver item Palette): the selected row is the theme's own hover
-   wash under its own ink (chief-linear .pr.on). The scrim's z-index 60
-   already out-ranks the rail's 6 and the phone menu's 8, so the scrim paints
-   over the rail; the ordering pin is in web_test.go. */
-.palette-active {
-  background: var(--hover);
-  color: var(--t1);
-}
 
 /* Mobile (driver item Mobile; ruling K13 reaffirmed): the phone's only nav is
    the glass menu button, so the nav row leaves the phone bar at every view.

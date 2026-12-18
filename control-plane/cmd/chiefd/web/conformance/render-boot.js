@@ -4,9 +4,10 @@
 // operator's browser lays it out.
 //
 // The query carries the shot's state: ?theme=light|dark seeds chief.theme
-// before app.js boots, and ?open=palette|run-page|menu applies the screen's
-// open action after the boot (the palette's Ctrl+K, the run page's
-// openDetail on the staged pick, the phone menu's FAB).
+// before app.js boots, and ?open=run-ticket|run-result|run-error|run-page|menu
+// applies the screen's open action after the boot (the Run a ticket dialog's
+// Ctrl+K, its route answer seeded through the page's own status verb, the run
+// page's openDetail on the staged pick, the phone menu's FAB).
 //
 // The view is the screen's own (CDT-763-F2 QA): the live lane takes it from
 // measure.js's state map, and the render mode ships no measurement driver, so
@@ -23,9 +24,11 @@
   // mode marks, and the paint all follow the shipped rule.
   const VIEWS = { Runs: "runs", Needs: "triage", Detail: "detail",
     Today: "summary", Kanban: "runs", Timeline: "runs", Chat: "chat",
-    Palette: "runs", Phone: "summary" };
+    RunTicket: "runs", RunTicketChat: "chat", RunTicketRuns: "runs",
+    RunTicketResult: "runs", RunTicketError: "runs", Phone: "summary" };
   const MODES = { Runs: "list", Kanban: "board", Timeline: "timeline",
-    Palette: "list" };
+    RunTicket: "list", RunTicketRuns: "list", RunTicketResult: "list",
+    RunTicketError: "list" };
   const open = q.get("open") || "";
   window.addEventListener("load", () => {
     const screen = (window.__conf && window.__conf.screen) || "";
@@ -33,10 +36,30 @@
     if (view && window.showView) window.showView(view);
     const mode = MODES[screen];
     if (mode && window.setRunsMode) window.setRunsMode(mode);
-    if (open === "palette") {
-      // The page's own shortcut: one keydown its document listener answers.
+    if (open === "run-ticket" || open === "run-result" || open === "run-error") {
+      // The dialog opens by the page's own shortcut: one keydown its document
+      // listener answers (CDT-869 AC1). The ticket field answers by its own
+      // input verb, so the premise line composes the picks the mockup draws
+      // and the suggestion list rides the served store read (AC3, AC4).
       document.dispatchEvent(new KeyboardEvent("keydown",
         { key: "k", ctrlKey: true, bubbles: true }));
+      const field = document.getElementById("rt-ticket");
+      if (field) {
+        field.value = "CDT-847";
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      // The result and error states render through the page's own status verb
+      // — the same rtSay the route handler calls (AC7). No page code is
+      // patched: the words are the route answer's own shape.
+      if (open === "run-result" && window.rtSay) {
+        window.rtSay("routed", "Run CDT-847-r1 started. "
+          + "Model sonnet (map). The Chief runs /orchestrate CDT-847 "
+          + "--tier=standard --autopilot=patch.");
+      }
+      if (open === "run-error" && window.rtSay) {
+        window.rtSay("refused", 'Refused (400): chief: invalid input: "ship" '
+          + "is not one of orchestrate, kickoff, epic, debug");
+      }
     } else if (open === "run-page" && window.openDetail) {
       window.openDetail((window.__conf && window.__conf.pick) || "");
     } else if (open === "menu") {

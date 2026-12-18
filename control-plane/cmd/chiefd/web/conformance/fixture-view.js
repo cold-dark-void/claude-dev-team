@@ -296,8 +296,25 @@
     return r;
   }
 
+  // The store's open items the Run a ticket dialog lists (SPEC-056
+  // ### CDT-869 AC3): the tickets the fixture's runs name, with the row's own
+  // title and a store state word. chiefd serves the same shape off the
+  // ticket-store seam; the page ships no list of its own.
+  function ticketDocs() {
+    const seen = new Set();
+    const tickets = [];
+    for (const d of folded) {
+      if (!d.ticket || seen.has(d.ticket)) continue;
+      seen.add(d.ticket);
+      tickets.push({ id: d.ticket, title: d.title || d.ticket,
+        state: d.storeState || "Ready In Sprint" });
+    }
+    return { tickets };
+  }
+
   const docs = {
     "/v1/runs": { runs: folded.map(boardRow) },
+    "/v1/tickets": ticketDocs(),
     "/v1/halts": { halts: folded.filter((d) => d.halt).map((d) => d.halt) },
     "/v1/queue": { slots: folded.filter((d) => d.slotState).map((d) => ({
       run_id: d.run_id, runner: d.run_id, state: d.slotState,
@@ -368,32 +385,33 @@
   };
 
   // seam:typed-string begin
-  // The typed string the Palette artboard's input carries (CDT-753-C6 wave 5b
-  // ruling Q1, CDT-759 defdcc8b): the seam types provenance.palette_query, so
-  // the staged ticket group answers the same rows the board draws.
+  // The typed string the Run a ticket dialog's field carries (CDT-753-C6 wave
+  // 5b ruling Q1, CDT-759 defdcc8b, retargeted to the dialog by CDT-869 AC3):
+  // the seam types provenance.ticket_query, so the staged suggestion list
+  // answers the same tickets the board draws.
   //
-  // Ordering (CDT-753-C6-17): the page's own openPalette() clears the field on
-  // open and refreshBoard() repaints an open palette on its cadence, so writing
-  // the string once after one open is a claim about who writes last. The seam is
-  // a standing guarantee instead: it re-asserts the string on every mutation of
-  // the overlay, and a write is confirmed only by the page's own filter — the
-  // field carries the string and every ticket chip the overlay lists answers it.
-  // A confirmed overlay sets body[data-palette-seam]="typed"; the driver's
-  // settle flag (body[data-conf-done], which measure.js sets with the
-  // measurement) is the read time, and an unfiltered palette at that moment is
-  // a fault on the page's own fault channel, never a silent row delta.
-  const paletteQuery = (fx.provenance && fx.provenance.palette_query) || "";
-  if (conf.screen === "Palette" && paletteQuery) {
-    const backdrop = document.getElementById("palette-backdrop");
-    const input = document.getElementById("palette-input");
+  // Ordering (CDT-753-C6-17): the page's own rtOpen() repaints the list on open
+  // and the store read lands once per load, so writing the string once after one
+  // open is a claim about who writes last. The seam is a standing guarantee
+  // instead: it re-asserts the string on every mutation of the overlay, and a
+  // write is confirmed only by the page's own filter — the field carries the
+  // string and every row the list shows answers it. A confirmed overlay sets
+  // body[data-run-ticket-seam]="typed"; the driver's settle flag
+  // (body[data-conf-done], which measure.js sets with the measurement) is the
+  // read time, and an unfiltered list at that moment is a fault on the page's
+  // own fault channel, never a silent row delta.
+  const ticketQuery = (fx.provenance && fx.provenance.ticket_query) || "";
+  if (conf.screen === "RunTicket" && ticketQuery) {
+    const backdrop = document.getElementById("run-ticket-backdrop");
+    const input = document.getElementById("rt-ticket");
     if (!backdrop || !input) {
       // A seam with no target is a harness fault, never a silent skip.
       const pre = document.createElement("pre");
       pre.id = "conformance-error";
-      pre.textContent = "seam: the staged page carries no palette backdrop or field";
+      pre.textContent = "seam: the staged page carries no dialog backdrop or ticket field";
       document.body.appendChild(pre);
     } else {
-      const q = paletteQuery.trim().toLowerCase();
+      const q = ticketQuery.trim().toLowerCase();
       const fault = (text) => {
         const seen = document.getElementById("conformance-error");
         const pre = seen || document.createElement("pre");
@@ -401,16 +419,16 @@
         pre.textContent = seen && seen.textContent ? seen.textContent + "; " + text : text;
         if (!seen) document.body.appendChild(pre);
       };
-      // The filter, restated from paletteMatches (app.js): every ticket chip's
+      // The filter, restated from rtMatches (app.js): every suggestion row's
       // own words carry the string, and the field carries it.
-      const chips = () => Array.from(backdrop.querySelectorAll('[data-conf="palette-item"]'));
+      const chips = () => Array.from(backdrop.querySelectorAll('[data-conf="rt-item"]'));
       const filtered = () => !backdrop.hidden
         && input.value.trim().toLowerCase() === q
         && chips().length > 0
         && chips().every((c) => c.textContent.trim().toLowerCase().includes(q));
       const confirm = () => {
-        if (filtered()) document.body.dataset.paletteSeam = "typed";
-        else delete document.body.dataset.paletteSeam;
+        if (filtered()) document.body.dataset.runTicketSeam = "typed";
+        else delete document.body.dataset.runTicketSeam;
       };
       // A standing observer needs a ceiling: a field the page keeps clearing
       // past the budget is a fault the read-time assertion names, never a
@@ -418,11 +436,12 @@
       const WRITE_BUDGET = 24;
       let writes = 0;
       new MutationObserver(() => {
-        if (!backdrop.hidden && input.value !== paletteQuery
+        if (!backdrop.hidden && input.value !== ticketQuery
             && writes < WRITE_BUDGET) {
           writes += 1;
-          input.value = paletteQuery;
-          if (typeof window.renderPalette === "function") window.renderPalette();
+          input.value = ticketQuery;
+          // The page's own input verb: its listener refilters the served list.
+          input.dispatchEvent(new Event("input", { bubbles: true }));
         }
         confirm();
       }).observe(backdrop, { attributes: true, attributeFilter: ["hidden"],
@@ -430,7 +449,7 @@
       new MutationObserver(() => {
         if (!document.body.dataset.confDone) return;
         if (filtered()) return;
-        fault('seam: the measured palette is not the typed filter "' + paletteQuery
+        fault('seam: the measured list is not the typed filter "' + ticketQuery
           + '" (field="' + input.value + '", chips=' + chips().length
           + ', open=' + (backdrop.hidden ? "no" : "yes") + ")");
       }).observe(document.body, { attributes: true, attributeFilter: ["data-conf-done"] });
