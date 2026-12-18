@@ -545,7 +545,7 @@ func TestSteerEncodesTheHostFrame(t *testing.T) {
 		contains []string
 	}{
 		{HostClaudeCode, []string{`"type":"user"`, `"text":"Steer: include the exact token STEER-RECEIVED-47 in your final reply."`}},
-		{HostGrok, []string{`"method":"session/prompt"`, `"sessionId":"sess-123"`, `"id":1`}},
+		{HostGrok, []string{`"method":"session/prompt"`, `"sessionId":"sess-123"`, `"id":3`}},
 		{HostOmp, []string{`"type":"steer"`, `"message":"Steer: include the exact token STEER-RECEIVED-47 in your final reply."`}},
 	}
 	for _, tc := range cases {
@@ -580,7 +580,9 @@ func TestSteerRequestIDsIncrement(t *testing.T) {
 	if len(f.frames) != 2 {
 		t.Fatalf("steers = %d, want 2", len(f.frames))
 	}
-	for i, want := range []string{`"id":1`, `"id":2`} {
+	// The steer id space starts above the handshake ids 0/1/2: the first
+	// steer is id 3 and each later steer increments (SPEC-057 CDT-855-C1 AC2).
+	for i, want := range []string{`"id":3`, `"id":4`} {
 		if !strings.Contains(f.frames[i], want) {
 			t.Errorf("frame %d = %q, want %q", i, f.frames[i], want)
 		}

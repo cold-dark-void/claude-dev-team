@@ -119,6 +119,11 @@ func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequ
 		}
 	}
 
+	st, err := m.State(ctx)
+	if err != nil {
+		return err
+	}
+	spawnSeq := st.LastSeq
 	proc, err := a.attachShim(ctx, m, token, req.RunID)
 	if err != nil {
 		return err
@@ -131,7 +136,7 @@ func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequ
 		&continueDelivery{},
 		// No handshake: the adopted session is already open, and the frames
 		// that open it belong to the client that ran before the restart.
-		&handshake{dir: inheritedDir()}, ad, true)
+		&handshake{dir: inheritedDir()}, ad, true, spawnSeq)
 }
 
 // attachShim reconnects this agent to the run's live shim, records the process

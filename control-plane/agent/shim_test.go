@@ -420,8 +420,8 @@ func TestFrameRequestID(t *testing.T) {
 		{"broken json", `{"id":`, 0},
 	}
 	for _, tc := range tests {
-		if got := frameRequestID(tc.line); got != tc.want {
-			t.Errorf("%s: frameRequestID = %d, want %d", tc.name, got, tc.want)
+		if got := FrameRequestID(tc.line); got != tc.want {
+			t.Errorf("%s: FrameRequestID = %d, want %d", tc.name, got, tc.want)
 		}
 	}
 }

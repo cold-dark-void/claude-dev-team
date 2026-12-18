@@ -23,6 +23,8 @@ import (
 //
 //	POST /v1/route                       route work to a Surface (AC1)
 //	POST /v1/runs/{run}/corrections      queue one correction (AC4, SPEC-044 ### CDT-828)
+//	GET  /v1/runs/{run}/corrections      the correction queue, read-only
+//	                                     (SPEC-057 CDT-855-C2 AC5)
 //	POST /v1/runs/{run}/stop             the operator halt (SPEC-045 AC2)
 //	POST /v1/runs/{run}/suspend          the operator park (SPEC-054 AC1)
 //	POST /v1/runs/{run}/resume           the same-run continuation (AC2)
@@ -51,6 +53,7 @@ func (c *Chief) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/runs/{runID}/output", c.apiRunOutput)
 	mux.HandleFunc("GET /v1/runs/{runID}/output/stream", c.apiRunOutputStream)
 	mux.HandleFunc("GET /v1/runs/{runID}/subagents", c.apiRunSubagents)
+	mux.HandleFunc("GET /v1/runs/{runID}/corrections", c.apiRunCorrections)
 	mux.HandleFunc("POST /v1/runs/{runID}/corrections", c.apiCorrect)
 	mux.HandleFunc("POST /v1/runs/{runID}/stop", c.apiStop)
 	mux.HandleFunc("POST /v1/runs/{runID}/suspend", c.apiSuspend)
@@ -175,13 +178,37 @@ func (c *Chief) apiModel(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// apiRunCorrections serves GET /v1/runs/{runID}/corrections: the run's
+// correction queue, read-only (SPEC-057 CDT-855-C2 AC5). The projection is the
+// one GET /v1/runs/{runID} serves in its corrections array — Chief.Corrections
+// and the board row both fold off chief.correctionReports — so the route and
+// the array agree by construction, entry for entry. The read writes no journal
+// row and moves no correction state: POST /v1/runs/{runID}/corrections stays the
+// only write, and a terminal run answers the closed reading (failed, run ended),
+// never queued.
+func (c *Chief) apiRunCorrections(w http.ResponseWriter, r *http.Request) {
+	runID := r.PathValue("runID")
+	cs, err := c.Corrections(r.Context(), runID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if cs == nil {
+		// The list surface is an empty set, never a null: the run exists and
+		// carries no correction.
+		cs = []CorrectionReport{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"run_id": runID, "corrections": cs})
+}
+
 // apiCorrect serves POST /v1/runs/{runID}/corrections. The 202 answers
 // state:"queued" — the state the verb actually reached: the correction is on
 // the journal's agent.steer intent row, and the injection into the host session
 // happens later, at the next tool boundary inside the turn or the next turn end
 // (SPEC-044 ### CDT-828 AC1). The running state of every correction reads on
 // the detail surface: RunStatus.corrections on GET /v1/runs and
-// GET /v1/runs/{runID} (chief.correctionReports).
+// GET /v1/runs/{runID}, and on GET /v1/runs/{runID}/corrections
+// (chief.correctionReports).
 func (c *Chief) apiCorrect(w http.ResponseWriter, r *http.Request) {
 	var req CorrectRequest
 	if err := decodeBody(r, &req); err != nil {

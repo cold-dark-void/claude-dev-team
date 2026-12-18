@@ -318,10 +318,25 @@ func liveWorkNeeds(rs RunStatus) bool {
 		return rs.Halt != nil && rs.Halt.Reason != run.ReasonOperatorHalt &&
 			!rs.shippedNow
 	case journal.StatusRunning:
-		return rs.quietNow
+		// A failed correction on a live run pages the operator (SPEC-057
+		// CDT-855-C1 AC7): the closed agent.steer outcome is the reading,
+		// no new halt reason or event kind.
+		return rs.quietNow || hasFailedCorrection(rs.Corrections)
 	default:
 		return false
 	}
+}
+
+// hasFailedCorrection reports whether a run's correction queue carries a
+// failed agent.steer pair (SPEC-057 CDT-855-C1 AC7). Terminal rows never
+// reach the reading: liveWorkNeeds asks it for running runs alone.
+func hasFailedCorrection(cs []CorrectionReport) bool {
+	for _, c := range cs {
+		if c.State == CorrectionFailed {
+			return true
+		}
+	}
+	return false
 }
 
 // journalOlderThan reports whether one journal timestamp falls before now by

@@ -81,7 +81,7 @@ func TestCaptureReadsTheToolBoundaryAndTheSteerAnswerOffTheRecordedLongTurn(t *t
 	if got := cap.TurnEndTS(); got != "" {
 		t.Errorf("turn end before any end frame = %q, want \"\"", got)
 	}
-	if got := cap.SteerAnswer(7); got != "" {
+	if got, _ := cap.SteerAnswer(7); got != "" {
 		t.Errorf("answer for a frame nothing answered = %q, want \"\"", got)
 	}
 
@@ -99,33 +99,34 @@ func TestCaptureReadsTheToolBoundaryAndTheSteerAnswerOffTheRecordedLongTurn(t *t
 	// The host answers the correction's own request id: the witness that the
 	// session took the prompt.
 	writeLines(t, cap, `{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}`)
-	if got := cap.SteerAnswer(7); got == "" {
+	if got, _ := cap.SteerAnswer(7); got == "" {
 		t.Error("the prompt response answered nothing for the frame's request id")
 	}
 
-	// An id this client never wrote answers nothing, and an error answer names
-	// no consumption.
+	// An id this client never wrote answers nothing; a JSON-RPC error answer
+	// to an armed id records the host's refusal so the pair closes failed with
+	// it (SPEC-057 CDT-855-C1 AC3).
 	cap.NoteRequestID(8)
 	cap.ArmSteerAnswer(8)
 	writeLines(t, cap, `{"jsonrpc":"2.0","id":99,"result":{"stopReason":"end_turn"}}`,
 		`{"jsonrpc":"2.0","id":8,"error":{"code":-32603,"message":"session busy"}}`)
-	if got := cap.SteerAnswer(99); got != "" {
+	if got, _ := cap.SteerAnswer(99); got != "" {
 		t.Errorf("answer for an un-written id = %q, want \"\"", got)
 	}
-	if got := cap.SteerAnswer(8); got != "" {
-		t.Errorf("answer from an error response = %q, want \"\"", got)
+	if stamp, errText := cap.SteerAnswer(8); stamp == "" || !strings.Contains(errText, "session busy") {
+		t.Errorf("error answer = (%q, %q), want the stamp and the host's message", stamp, errText)
 	}
 	// The route's own session frame answers under id 1, and a prompt frame can
 	// reuse that id: an answer the writer never armed is no witness.
-	if got := cap.SteerAnswer(1); got != "" {
+	if got, _ := cap.SteerAnswer(1); got != "" {
 		t.Errorf("answer for the un-armed session frame's id = %q, want \"\"", got)
 	}
 	cap.ArmSteerAnswer(1)
-	if got := cap.SteerAnswer(1); got != "" {
+	if got, _ := cap.SteerAnswer(1); got != "" {
 		t.Errorf("answer cleared at the arm = %q, want \"\"", got)
 	}
 	writeLines(t, cap, `{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`)
-	if got := cap.SteerAnswer(1); got == "" {
+	if got, _ := cap.SteerAnswer(1); got == "" {
 		t.Error("the armed id's answer recorded nothing")
 	}
 }
@@ -180,7 +181,7 @@ func TestCaptureReadsTheDrainTurnEndOffTheRecordedStream(t *testing.T) {
 	cap.NoteRequestID(3)
 	cap.ArmSteerAnswer(3)
 	writeLines(t, cap, lines[12])
-	if got := cap.SteerAnswer(3); got == "" {
+	if got, _ := cap.SteerAnswer(3); got == "" {
 		t.Error("the ruling's prompt response answered nothing for its request id")
 	}
 }

@@ -363,15 +363,16 @@ func (p *shimProcess) Wait() error { return <-p.done }
 // outbound JSON-RPC envelope — never host output — and the reading is
 // best-effort: a frame with no id answers 0, which names nothing.
 func (p *shimProcess) Steer(message string) error {
-	if _, err := p.conn.Write(message+"\n", frameRequestID(message)); err != nil {
+	if _, err := p.conn.Write(message+"\n", FrameRequestID(message)); err != nil {
 		return fmt.Errorf("agent: steer through the shim of pid %d: %w", p.pid, err)
 	}
 	return nil
 }
 
-// frameRequestID is the top-level "id" of one JSON-RPC frame, 0 when the line
-// carries none.
-func frameRequestID(line string) int {
+// FrameRequestID is the top-level "id" of one JSON-RPC frame, 0 when the line
+// carries none. It is the canonical reader for both the agent package and the
+// hostadapter (SPEC-057 CDT-855-C1 AC2).
+func FrameRequestID(line string) int {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || trimmed[0] != '{' {
 		return 0

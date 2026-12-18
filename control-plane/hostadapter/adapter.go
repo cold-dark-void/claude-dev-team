@@ -2,6 +2,7 @@ package hostadapter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -485,8 +486,12 @@ type SteerRequest struct {
 // mid-stream injection consumed at the next step boundary, never a separate
 // turn — so the adapter encodes the correction into the host's
 // control-message frame and hands it to the node agent's steer verb, whose
-// delivery is the step-boundary mechanic. The matrix gates the route first:
-// an unsupported steer cell returns the verdict as a refusal (AC6).
+// delivery is the step-boundary mechanic. The frame's request id is allocated
+// from a per-run space disjoint from the handshake ids (0/1/2), the premise
+// and continue frame ids (the attempt), every prior steer id, and any
+// reattach-owed in-flight id (SPEC-057 CDT-855-C1 AC2). The matrix gates the
+// route first: an unsupported steer cell returns the verdict as a refusal
+// (AC6).
 func (a *Adapter) Steer(ctx context.Context, eng *journal.Engine,
 	req SteerRequest) error {
 	if err := route(req.Host, CapSteer); err != nil {
@@ -496,7 +501,7 @@ func (a *Adapter) Steer(ctx context.Context, eng *journal.Engine,
 	if err != nil {
 		return err
 	}
-	seq := a.nextSeq(req.RunID)
+	seq := a.nextSeq(ctx, eng, req.RunID)
 	frame := sp.SteerFrame(req.SessionID, req.Message, seq)
 	// The id this frame carries is one the run's capture must recognise — the
 	// response that ends the turn answers it (SPEC-044 CDT-829 AC2).
@@ -705,22 +710,78 @@ func (a *Adapter) sessionID(runID string) string {
 	return ""
 }
 
-// nextSeq is the per-run steer request-id counter. Only the ACP transport
-// carries one; the counter keeps request ids unique within one session.
-func (a *Adapter) nextSeq(runID string) int {
+// steerHandshakeFloor is the highest request id the ACP client handshake sends
+// (initialize 0, session/new 1, session/load 2 — the constants above): the
+// steer id space starts above it (SPEC-057 CDT-855-C1 AC2).
+const steerHandshakeFloor = acpSessionLoadRequestID
+
+// nextSeq reserves the next per-run steer request id (SPEC-057 CDT-855-C1
+// AC2). It is recomputed against the run's replayed state on every allocation
+// — above the handshake floor, the current attempt (the premise/continue
+// frame id), every prior steer frame id and outcome request_id, and any
+// in-flight id the run's capture was handed across a reattach — so the space
+// survives a chiefd restart and a counter seeded in an earlier process.
+func (a *Adapter) nextSeq(ctx context.Context, eng *journal.Engine, runID string) int {
+	floor := steerHandshakeFloor
+	if eng != nil {
+		if st, err := eng.RunState(ctx, runID); err == nil && st != nil {
+			starts := 0
+			for _, e := range st.Effects {
+				if e.Effect == agent.EffectStart {
+					starts++
+					continue
+				}
+				if e.Effect != agent.EffectSteer {
+					continue
+				}
+				if len(e.Outcome) > 0 {
+					var out struct {
+						RequestID int `json:"request_id"`
+					}
+					if json.Unmarshal(e.Outcome, &out) == nil && out.RequestID > floor {
+						floor = out.RequestID
+					}
+				}
+				if len(e.Intent) > 0 {
+					var intent struct {
+						Message string `json:"message"`
+					}
+					if json.Unmarshal(e.Intent, &intent) == nil {
+						if id := agent.FrameRequestID(intent.Message); id > floor {
+							floor = id
+						}
+					}
+				}
+			}
+			if starts > floor {
+				floor = starts
+			}
+		}
+	}
+	a.mu.Lock()
+	if rec, ok := a.runs[runID]; ok && rec.Cap != nil {
+		if id := rec.Cap.InflightRequestID(); id > floor {
+			floor = id
+		}
+	}
+	a.mu.Unlock()
 	a.seqMu.Lock()
 	defer a.seqMu.Unlock()
 	if a.seqs == nil {
 		a.seqs = map[string]int{}
 	}
-	a.seqs[runID]++
+	if cur := a.seqs[runID]; cur > floor {
+		floor = cur
+	}
+	a.seqs[runID] = floor + 1
 	return a.seqs[runID]
 }
 
 // seedSeq raises one run's request-id counter to the id the run's shim reported
-// as in flight (SPEC-044 CDT-829 AC2). A restarted chiefd continues the id space
-// of the client that ran before it, so a correction after the reattach never
-// reuses an id the host still owes an answer for.
+// as in flight (SPEC-044 CDT-829 AC2, SPEC-057 CDT-855-C1 AC2). A restarted
+// chiefd continues the id space of the client that ran before it, so a
+// correction after the reattach never reuses an id the host still owes an
+// answer for.
 func (a *Adapter) seedSeq(runID string, id int) {
 	if id <= 0 {
 		return

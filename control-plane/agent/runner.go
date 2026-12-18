@@ -206,15 +206,35 @@ func (n Native) CapturedToolBoundary() (string, bool) {
 }
 
 // CapturedSteerAnswer reports the stamp of the answer the runner's stdout sink
-// read for one request id this client wrote (SPEC-044 CDT-828 AC2): the reading
-// through SteerAnswerSource. A sink that reads no answers reports "" — the
-// frame's consumption is not observable on that transport.
-func (n Native) CapturedSteerAnswer(requestID int) string {
+// read for one request id this client wrote, and the host's JSON-RPC error
+// message when that answer was a refusal (SPEC-044 CDT-828 AC2, SPEC-057
+// CDT-855-C1 AC3): the reading through SteerAnswerSource. A sink that reads no
+// answers reports "" — the frame's consumption is not observable on that
+// transport.
+func (n Native) CapturedSteerAnswer(requestID int) (string, string) {
 	src, ok := n.Stdout.(SteerAnswerSource)
 	if !ok {
-		return ""
+		return "", ""
 	}
 	return src.SteerAnswer(requestID)
+}
+
+// DisarmSteerAnswer ends the capture's watch on one request id after its pair
+// closed without a usable answer (SPEC-057 CDT-855-C1 AC5). A sink that reads
+// no answers takes it and remembers nothing.
+func (n Native) DisarmSteerAnswer(requestID int) {
+	src, ok := n.Stdout.(SteerAnswerDisarmer)
+	if !ok {
+		return
+	}
+	src.DisarmSteerAnswer(requestID)
+}
+
+// SteerAnswerDisarmer is the capture contract for ending the watch on one
+// request id after its pair closed (SPEC-057 CDT-855-C1 AC5): a late answer
+// records nothing.
+type SteerAnswerDisarmer interface {
+	DisarmSteerAnswer(int)
 }
 
 // SteerAnswerArmer is the capture contract for starting the watch on one

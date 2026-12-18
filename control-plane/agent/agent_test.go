@@ -1902,11 +1902,22 @@ func (c *acpCapture) ArmSteerAnswer(requestID int) {
 }
 
 // SteerAnswer answers the CDT-828 AC2 witness: the stamp of the answer to one
-// request id this client wrote, "" when nothing answered it.
-func (c *acpCapture) SteerAnswer(requestID int) string {
+// request id this client wrote, "" when nothing answered it (SPEC-057
+// CDT-855-C1 AC3 carries the error message beside the stamp; this fixture
+// records successful answers alone).
+func (c *acpCapture) SteerAnswer(requestID int) (string, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.answered[requestID]
+	return c.answered[requestID], ""
+}
+
+// DisarmSteerAnswer ends the watch on one request id after its pair closed
+// (SPEC-057 CDT-855-C1 AC5).
+func (c *acpCapture) DisarmSteerAnswer(requestID int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.armed, requestID)
+	delete(c.answered, requestID)
 }
 
 // TurnEnded reports the session's own end signal (CDT-690 AC2).
@@ -6791,6 +6802,20 @@ func TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd(t *testing.T) {
 	// predates the ship card and the release commit (CDT-826 AC2).
 	cap.stampTurnEndAt(attempt.Add(-time.Hour))
 	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
+	// The tick counter rides the supervisor from its first tick; installing it
+	// after the run starts races the poll loop's read of the seam.
+	var tickMu sync.Mutex
+	tickCount := 0
+	tickCh := make(chan struct{}, 1)
+	a.PollTick = func() {
+		tickMu.Lock()
+		tickCount++
+		tickMu.Unlock()
+		select {
+		case tickCh <- struct{}{}:
+		default:
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -6825,21 +6850,25 @@ func TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd(t *testing.T) {
 
 	// 3. The turn that did the release ends, after the card and the commit.
 	// The close rides the poll loop's next evaluation: the seam counts every
-	// poll tick's evaluation, and the ticks that run after the ended turn is
-	// readable are the close's own budget — the AC's one-poll-tick bound made
-	// observable (SPEC-044 CDT-826 AC3). The capture's decode is synchronous,
-	// so the instant writeCaptureFrames returns is the instant the leg can
-	// read the fresh stamp.
-	var tickMu sync.Mutex
-	var tickStamps []time.Time
-	a.PollTick = func() {
-		tickMu.Lock()
-		tickStamps = append(tickStamps, time.Now())
-		tickMu.Unlock()
+	// poll tick, and the ticks after the fresh turn end lands are the close's
+	// own budget — the AC's one-poll-tick bound made observable (SPEC-044
+	// CDT-826 AC3). The frame is readable from the moment the capture decodes
+	// it inside Write, so align to a just-finished tick: the write lands a
+	// full poll interval before the evaluation that rides it, and no clock
+	// read races the close's own tick.
+	for len(tickCh) > 0 {
+		<-tickCh
 	}
+	select {
+	case <-tickCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the poll loop stopped ticking before the ended turn landed")
+	}
+	tickMu.Lock()
+	baseTicks := tickCount
+	tickMu.Unlock()
 	cap.stampTurnEndAt(attempt.Add(2 * time.Hour))
 	writeCaptureFrames(t, cap, recordedDriverTurnEndFrame)
-	turnedAt := time.Now()
 
 	deadline := time.Now().Add(2 * time.Second)
 	for state(t, eng, runID).Name() != "completed" {
@@ -6854,16 +6883,27 @@ func TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 
+	// The seam call follows the tick's evaluation — completeRun lands inside
+	// workflowEnd and the seam call comes after it — so the completed row can
+	// land before the closing tick is counted. Wait for that tick's seam call.
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		tickMu.Lock()
+		now := tickCount
+		tickMu.Unlock()
+		if now > baseTicks {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the poll seam never ran the tick that closed the run")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	if n := rowsByKind(t, eng, runID, journal.KindRunCompleted); n != 1 {
 		t.Errorf("run_completed rows = %d, want exactly one", n)
 	}
 	tickMu.Lock()
-	ticksAfter := 0
-	for _, ts := range tickStamps {
-		if !ts.Before(turnedAt) {
-			ticksAfter++
-		}
-	}
+	ticksAfter := tickCount - baseTicks
 	tickMu.Unlock()
 	// The run output exhibits the bound itself: the log line prints the tick
 	// count the close consumed, so the passing run names the number and the
@@ -7686,4 +7726,173 @@ func TestRulingOnASelfStartedDrainTurnIsInjectedWhenTheTurnEnds(t *testing.T) {
 		t.Errorf("the frame the child read = %q, want the ruling", raw)
 	}
 	shutdownSupervise(t, cancel, done)
+}
+
+// --- CDT-855-C1 AC6: the terminal close ------------------------------------
+
+// steerAnswerStub is the minimal answer capture the terminal-close proof hands
+// the native runner: the per-id success stamp or host error text of
+// SteerAnswerSource (SPEC-057 CDT-855-C1 AC3/AC6).
+type steerAnswerStub map[int][2]string
+
+func (s steerAnswerStub) SteerAnswer(id int) (string, string) {
+	a, ok := s[id]
+	if !ok {
+		return "", ""
+	}
+	return a[0], a[1]
+}
+
+// Write discards the child's output: the stub is a capture for the close, not
+// a stream parser.
+func (s steerAnswerStub) Write(p []byte) (int, error) { return len(p), nil }
+
+// TestCloseOpenSteersAlwaysClosesRunEnded proves AC6 at the close itself:
+// every open agent.steer closes before the terminal row — injected with the
+// host's answer stamp when the capture holds a successful answer, else failed
+// with the literal error "run ended" even when the capture holds the host's
+// refusal text (the errText override is gone). Each failure keeps the frame's
+// own request id.
+func TestCloseOpenSteersAlwaysClosesRunEnded(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-855-END"
+	ctx := context.Background()
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	a := nativeAgent()
+	token, err := m.Claim(ctx, a.owner(), "CDT-855", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, a.owner(), token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	// Three open steers: #1 carries a host error answer, #2 a host success
+	// answer, #3 no answer at all.
+	for _, s := range []struct {
+		n   int
+		msg string
+	}{
+		{1, acpPromptFrame(7, "sess-cdt855", "refused by the host")},
+		{2, acpPromptFrame(8, "sess-cdt855", "answered by the host")},
+		{3, acpPromptFrame(9, "sess-cdt855", "never answered")},
+	} {
+		key := fmt.Sprintf("agent:steer:%s#%d", runID, s.n)
+		if _, _, err := m.Intent(ctx, a.owner(), token, key, EffectSteer,
+			map[string]any{"message": s.msg}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const answerAt = "2026-12-17T00:00:00Z"
+	a.registerRunner(runID, Native{Stdout: steerAnswerStub{
+		7: {"", "host refused: session busy"},
+		8: {answerAt, ""},
+	}})
+	if err := a.closeOpenSteers(ctx, m, token, runID); err != nil {
+		t.Fatalf("closeOpenSteers: %v", err)
+	}
+	st := state(t, eng, runID)
+	for _, w := range []struct {
+		n         int
+		delivered bool
+		injected  bool
+		at        string
+		errText   string
+		requestID int
+	}{
+		{1, false, false, "", "run ended", 7},
+		{2, true, true, answerAt, "", 8},
+		{3, false, false, "", "run ended", 9},
+	} {
+		e, ok := st.EffectByKey(fmt.Sprintf("agent:steer:%s#%d", runID, w.n))
+		if !ok || e.Pending() {
+			t.Fatalf("steer #%d = %+v (present %v), want closed", w.n, e, ok)
+		}
+		got := decodeSteerOutcome(t, e)
+		if got.Delivered == nil || *got.Delivered != w.delivered || got.Injected != w.injected ||
+			got.At != w.at || got.Error != w.errText || got.RequestID != w.requestID {
+			t.Errorf("steer #%d outcome = %+v, want delivered=%v injected=%v at=%q error=%q request_id=%d",
+				w.n, got, w.delivered, w.injected, w.at, w.errText, w.requestID)
+		}
+	}
+}
+
+// TestFailingRunnerExitClosesOpenSteersWithRunEnded proves AC6 on the failing
+// runnerExit path: a child that exits non-zero with an open steer (queued, no
+// boundary) closes the pair failed with the literal error "run ended" before
+// run_failed lands, carrying the frame's request id.
+func TestFailingRunnerExitClosesOpenSteersWithRunEnded(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-855-EXIT"
+	ctx := context.Background()
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	a := nativeAgent()
+	token, err := m.Claim(ctx, a.owner(), "CDT-855", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, a.owner(), token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	key := "agent:steer:" + runID + "#1"
+	if _, _, err := m.Intent(ctx, a.owner(), token, key, EffectSteer,
+		map[string]any{"message": acpPromptFrame(7, "sess-cdt855", "the failing exit must close this")}); err != nil {
+		t.Fatal(err)
+	}
+	// A real child exits nonzero, the wait result a failing runner carries
+	// into runnerExit.
+	proc, err := a.Runner.Start(Spec{Command: "sh", Args: []string{"-c", "exit 3"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exitErr := proc.Wait()
+	if err := a.runnerExit(ctx, m, token, runID, proc, exitErr, &handshake{}, nil); err != nil {
+		t.Fatalf("runnerExit: %v", err)
+	}
+	st := state(t, eng, runID)
+	if st.Status != journal.StatusFailed {
+		t.Fatalf("state = %s, want failed", st.Name())
+	}
+	rows, err := eng.Events(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outcomeSeq, failedSeq int64
+	var out steerOutcome
+	for _, ev := range rows {
+		switch ev.Kind {
+		case journal.KindRunFailed:
+			failedSeq = ev.Seq
+			var fp journal.FailPayload
+			if err := json.Unmarshal(ev.Payload, &fp); err != nil {
+				t.Fatalf("run_failed payload: %v", err)
+			}
+			if fp.Reason != "runner-exited:3" {
+				t.Errorf("run_failed reason = %q, want runner-exited:3", fp.Reason)
+			}
+		case journal.KindSideEffect:
+			var ef struct {
+				Effect    string          `json:"effect"`
+				IntentSeq int64           `json:"intent_seq"`
+				Outcome   json.RawMessage `json:"outcome"`
+			}
+			if json.Unmarshal(ev.Payload, &ef) != nil || ef.Effect != EffectSteer || ef.IntentSeq == 0 {
+				continue
+			}
+			outcomeSeq = ev.Seq
+			if err := json.Unmarshal(ef.Outcome, &out); err != nil {
+				t.Fatalf("steer outcome %s: %v", ef.Outcome, err)
+			}
+		}
+	}
+	if failedSeq == 0 || outcomeSeq == 0 {
+		t.Fatalf("journal = failed seq %d, steer outcome seq %d, want both", failedSeq, outcomeSeq)
+	}
+	if outcomeSeq >= failedSeq {
+		t.Errorf("steer outcome seq %d >= run_failed seq %d (AC6)", outcomeSeq, failedSeq)
+	}
+	if out.Delivered == nil || *out.Delivered || out.Injected || out.Error != "run ended" || out.RequestID != 7 {
+		t.Errorf("terminal steer outcome = %+v, want delivered:false, error %q, request_id 7", out, "run ended")
+	}
 }

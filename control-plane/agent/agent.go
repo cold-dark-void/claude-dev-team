@@ -101,6 +101,11 @@ const DefaultGrace = 10 * time.Second
 // pair closes undelivered — the run is never halted for it.
 const DefaultPremiseSessionWait = 30 * time.Second
 
+// DefaultSteerAnswerWait bounds how long a written steer frame waits for the
+// host's answer before its pair closes failed with a cause naming this bound
+// (SPEC-057 CDT-855-C1 AC5). The clock starts at the frame-write stamp.
+const DefaultSteerAnswerWait = 5 * time.Minute
+
 // killConfirmWait is how long an orphan stop polls after SIGKILL before it
 // declares the process un-killable (only a D-state process survives it).
 const killConfirmWait = 5 * time.Second
@@ -142,6 +147,10 @@ type Agent struct {
 	// the default.
 	PremiseSessionWait time.Duration
 
+	// SteerAnswerWait overrides DefaultSteerAnswerWait for a written steer
+	// frame's host answer (SPEC-057 CDT-855-C1 AC5). Zero is the default.
+	SteerAnswerWait time.Duration
+
 	// Tripwire releases a stopped session's in-flight subagent rows on the
 	// host's spawn-tripwire ledger (SPEC-044 CDT-721). nil means no release:
 	// a host with no hook runs unchanged.
@@ -172,6 +181,13 @@ type Agent struct {
 	runRunners map[string]registeredRunner
 	// runEpoch counts registrations, so only the newest one removes an entry.
 	runEpoch int64
+
+	// steerLiveMu guards steerLive, the per-run steer delivery memory of the
+	// live supervision loop (SPEC-057 CDT-855-C1 AC5/AC6): the completion
+	// guard and the bounded-wait close read the frames this supervision
+	// wrote from it.
+	steerLiveMu sync.Mutex
+	steerLive   map[string]*steerDelivery
 }
 
 // registeredRunner is one entry of the per-run runner registry: the runner that
@@ -351,15 +367,23 @@ type premiseDelivery struct {
 // chiefd restart drops it and the takeover re-performs the open pair the way it
 // re-performs an open premise pair: at-least-once, never dropped.
 type steerDelivery struct {
-	written map[int64]int
+	written map[int64]steerWrite
+}
+
+// steerWrite is one frame this supervision wrote: the request id it carried
+// and the frame-write stamp the bounded answer wait runs from
+// (SPEC-057 CDT-855-C1 AC5).
+type steerWrite struct {
+	requestID int
+	at        time.Time
 }
 
 // noteSteerWrite records the frame this supervision wrote for one intent row.
-func (d *steerDelivery) noteSteerWrite(seq int64, requestID int) {
+func (d *steerDelivery) noteSteerWrite(seq int64, requestID int, at time.Time) {
 	if d.written == nil {
-		d.written = map[int64]int{}
+		d.written = map[int64]steerWrite{}
 	}
-	d.written[seq] = requestID
+	d.written[seq] = steerWrite{requestID: requestID, at: at}
 }
 
 // Admitter is the run-queue admission seam (SPEC-044 CDT-721-C4): the
@@ -657,14 +681,14 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 		}
 	}
 
-	proc, dir, err := a.spawn(ctx, m, token, req.RunID, command, args, req.Env, eng.Path())
+	proc, dir, spawnSeq, err := a.spawn(ctx, m, token, req.RunID, command, args, req.Env, eng.Path())
 	if err != nil {
 		return err
 	}
 	return a.supervise(ctx, m, token, req.RunID, proc,
 		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame},
 		&continueDelivery{text: req.Continue, frame: req.ContinueFrame},
-		&handshake{frames: req.Handshake, dir: dir}, ad, false)
+		&handshake{frames: req.Handshake, dir: dir}, ad, false, spawnSeq)
 }
 
 // admit holds the spawn until the queue grants the run's slot (SPEC-044
@@ -862,11 +886,15 @@ func (a *Agent) claim(ctx context.Context, m *run.Machine, req StartRequest) (in
 // as the run's ownership record (SPEC-052 CDT-841 AC2).
 func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
 	runID, command string, args, extraEnv []string,
-	journalPath string) (Process, string, error) {
+	journalPath string) (Process, string, int64, error) {
 	st, err := m.State(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
+	// The spawn's journal position is the state before its own rows: a park
+	// that lands after the spawn begins is after this seq, and a resume's
+	// replayed park sits at or below it (SPEC-054 AC1).
+	spawnSeq := st.LastSeq
 	var (
 		seq     int64
 		attempt int
@@ -880,7 +908,7 @@ func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
 		var err error
 		seq, _, err = m.Intent(ctx, a.owner(), token, key, EffectStart, intent)
 		if err != nil {
-			return nil, "", err
+			return nil, "", 0, err
 		}
 	}
 
@@ -892,7 +920,7 @@ func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
 	proc, err := runner.Start(Spec{Command: command, Args: args, Env: extraEnv,
 		Name: containerName(runID), RunID: runID, JournalPath: journalPath})
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	rec := pidRecord{RunnerPID: proc.PID(), SupervisorPID: os.Getpid(),
 		StartedTS: time.Now().Unix()}
@@ -908,19 +936,19 @@ func (a *Agent) spawn(ctx context.Context, m *run.Machine, token int64,
 	}
 	if err := writePIDRecord(runID, rec); err != nil {
 		_ = proc.Stop(0)
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	outcome := map[string]any{"pid": proc.PID(), "attempt": attempt}
 	if _, err := m.Outcome(ctx, a.owner(), token, seq, EffectStart, outcome); err != nil {
 		_ = proc.Stop(0)
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	// Progress is liveness: a stint journals the attempt that just began.
 	if err := m.Stint(ctx, a.owner(), token, fmt.Sprintf("attempt %d", attempt)); err != nil {
 		_ = proc.Stop(0)
-		return nil, "", err
+		return nil, "", 0, err
 	}
-	return proc, dir, nil
+	return proc, dir, spawnSeq, nil
 }
 
 // inheritedDir is the working directory a runner child inherits from this
@@ -947,7 +975,7 @@ func inheritedDir() string {
 // this agent never owns (SPEC-044 CDT-840 AC1).
 func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 	runID string, proc Process, pd *premiseDelivery, cd *continueDelivery,
-	hs *handshake, ad *admission, adopted bool) error {
+	hs *handshake, ad *admission, adopted bool, spawnSeq int64) error {
 	st, err := m.State(ctx)
 	if err != nil {
 		a.releaseEntryLeg(runID, proc, adopted, "read the run state", err)
@@ -979,13 +1007,8 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 	// across a park and a resume, so a queued ruling is written once and its
 	// answer is watched from the tick it landed on.
 	var sd steerDelivery
-	// spawnSeq is this spawn's journal position: the park that ends this
-	// supervision is the one whose row lands after it (SPEC-054 AC1). A resume
-	// spawns with the parked state in its replay, and the park that produced
-	// that state sits below this position — it is the reason for the spawn,
-	// never a command to unload it.
-	spawnSeq := st.LastSeq
-
+	a.setSteerDelivery(runID, &sd)
+	defer a.setSteerDelivery(runID, nil)
 	// A transport the client opens gets its handshake before the loop turns:
 	// the host answers nothing until the frames land, so the capture, the
 	// premise, and the steers all speak to the session these frames open
@@ -1245,7 +1268,7 @@ type capturedRequestID interface {
 // process wrote; host output never reaches here. A frame with no id (a plain
 // text correction, a notification) names nothing.
 func (a *Agent) noteFrameID(runID, frame string) {
-	id := frameRequestID(frame)
+	id := FrameRequestID(frame)
 	if id <= 0 {
 		return
 	}
@@ -1370,11 +1393,13 @@ type ToolBoundarySource interface {
 }
 
 // SteerAnswerSource is the capture contract for a written correction's answer
-// (SPEC-044 CDT-828 AC2): the stamp of the response frame that answered one
-// request id this client wrote, and "" when the host has answered nothing for
-// it. A transport that carries no per-request answer reports "" for every id.
+// (SPEC-044 CDT-828 AC2, SPEC-057 CDT-855-C1 AC3): the stamp of the response
+// frame that answered one request id this client wrote, and the host's JSON-RPC
+// error message when that answer was a refusal ("" for a successful answer or
+// no answer). A transport that carries no per-request answer reports "" for
+// every id.
 type SteerAnswerSource interface {
-	SteerAnswer(int) string
+	SteerAnswer(int) (stamp, errText string)
 }
 
 // capturedToolBoundary is the runner shape that carries the tool boundary: the
@@ -1386,7 +1411,13 @@ type capturedToolBoundary interface {
 
 // capturedSteerAnswer is the runner shape that carries written-frame answers.
 type capturedSteerAnswer interface {
-	CapturedSteerAnswer(int) string
+	CapturedSteerAnswer(int) (string, string)
+}
+
+// steerAnswerDisarmer is the runner shape that ends the watch on one request
+// id after its pair closed (SPEC-057 CDT-855-C1 AC5).
+type steerAnswerDisarmer interface {
+	DisarmSteerAnswer(int)
 }
 
 // armSteerAnswer is the runner shape that starts the watch on one request id.
@@ -1410,12 +1441,21 @@ func (a *Agent) capturedToolBoundary(runID string) (string, bool) {
 // request id this client wrote, "" when nothing answered it. This is the
 // witness that a correction frame reached the host session; a bare stdin write
 // is never one (SPEC-044 CDT-828 AC2).
-func (a *Agent) capturedSteerAnswer(runID string, requestID int) string {
+func (a *Agent) capturedSteerAnswer(runID string, requestID int) (string, string) {
 	src, ok := a.runRunner(runID).(capturedSteerAnswer)
 	if !ok {
-		return ""
+		return "", ""
 	}
 	return src.CapturedSteerAnswer(requestID)
+}
+
+// disarmSteerAnswer ends the capture's watch on one request id after its pair
+// closed without a usable answer (SPEC-057 CDT-855-C1 AC5): a late answer is
+// inert.
+func (a *Agent) disarmSteerAnswer(runID string, requestID int) {
+	if w, ok := a.runRunner(runID).(steerAnswerDisarmer); ok {
+		w.DisarmSteerAnswer(requestID)
+	}
 }
 
 // armSteerAnswer starts the capture's watch on the request id of a frame this
@@ -1903,6 +1943,11 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	line, ok := completionBanner(a.capturedTail(runID), st.Ticket)
 	if ok {
 		result := map[string]any{"exit_code": 0, "signal": "banner", "matched": line}
+		// No correction stays open across a terminal row (SPEC-057 CDT-855-C1
+		// AC6): its outcome lands before the banner's run_completed.
+		if err := a.closeOpenSteers(ctx, m, token, runID); err != nil {
+			return false, nil
+		}
 		if !a.completeRun(ctx, m, token, runID, proc, ad, result) {
 			return false, nil
 		}
@@ -1941,6 +1986,9 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	a.noteLegStop(runID, legStopAll)
 	result := map[string]any{"exit_code": 0, "signal": "shipped",
 		"matched": shippedEvidence(st.Ticket, card), "commit": sha}
+	if err := a.closeOpenSteers(ctx, m, token, runID); err != nil {
+		return false, nil
+	}
 	if !a.completeRun(ctx, m, token, runID, proc, ad, result) {
 		return false, nil
 	}
@@ -2447,6 +2495,13 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 			"response named a session id", a.runRunner(runID).Name(), code)
 		return a.haltHandshake(ctx, m, token, runID, proc, cause, ad)
 	}
+	// Every open correction closes before the terminal row (SPEC-057
+	// CDT-855-C1 AC6): injected when the capture holds the answer, else failed
+	// with "run ended". A halt that landed inside the guard leaves the close
+	// to Complete's ErrHaltOwnsTheClose fold (SPEC-044 CDT-830 AC2).
+	if err := a.closeOpenSteers(ctx, m, token, runID); err != nil {
+		return err
+	}
 	// The slot goes back before the terminal write: Complete and Fail
 	// release the lease in their transactions, and a Release after them
 	// would fail the fencing check (SPEC-044 CDT-721-C4).
@@ -2780,6 +2835,7 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 	for _, l := range lines {
 		byN[l.N] = l.Message
 	}
+	now := nowOr(a.Now)
 	for _, e := range st.Effects {
 		if e.Effect != EffectSteer || !e.Pending() {
 			continue
@@ -2792,21 +2848,44 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 		if !ok {
 			continue
 		}
-		requestID := frameRequestID(msg)
-		if written, ok := sd.written[e.Seq]; ok {
-			// Written by this supervision: the answer is what remains. A frame
-			// that names no request id has no answer to watch — the write above
-			// already closed its pair.
-			if written <= 0 {
+		if w, ok := sd.written[e.Seq]; ok {
+			// Written by this supervision: the answer — or the bound — is what
+			// remains. A frame that names no request id has no answer to
+			// watch; the write already closed its pair.
+			if w.requestID <= 0 {
 				continue
 			}
-			at := a.capturedSteerAnswer(runID, written)
-			if at == "" {
+			at, errText := a.capturedSteerAnswer(runID, w.requestID)
+			if errText != "" {
+				// The host refused the frame (SPEC-057 CDT-855-C1 AC3): close
+				// failed with its message.
+				a.disarmSteerAnswer(runID, w.requestID)
+				if err := a.closeSteerFailedReason(ctx, m, token, e.Seq, w.requestID, errText); err != nil {
+					return false, err
+				}
+				delete(sd.written, e.Seq)
 				continue
 			}
-			if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
-				steerInjectedPayload(written, at)); err != nil {
-				return false, err
+			if at != "" {
+				if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
+					steerInjectedPayload(w.requestID, at)); err != nil {
+					return false, err
+				}
+				delete(sd.written, e.Seq)
+				continue
+			}
+			// The bounded wait runs from the frame-write stamp
+			// (SPEC-057 CDT-855-C1 AC5): no answer past the bound closes the
+			// pair failed with a reason naming the bound.
+			wait := a.steerAnswerWait()
+			if now.Sub(w.at) >= wait {
+				a.disarmSteerAnswer(runID, w.requestID)
+				reason := fmt.Sprintf("no host answer within %s: the steer frame's request id %d was never answered",
+					wait, w.requestID)
+				if err := a.closeSteerFailedReason(ctx, m, token, e.Seq, w.requestID, reason); err != nil {
+					return false, err
+				}
+				delete(sd.written, e.Seq)
 			}
 			continue
 		}
@@ -2817,21 +2896,26 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 		}
 		// The supervising process holds the stdin pipe: it is the only
 		// writer of a control message to the runner process.
+		frame := msg
+		requestID := FrameRequestID(msg)
 		if requestID > 0 {
-			a.noteFrameID(runID, msg)
+			a.noteFrameID(runID, frame)
 			a.armSteerAnswer(runID, requestID)
 		}
-		if err := proc.Steer(msg); err != nil {
+		if err := proc.Steer(frame); err != nil {
 			// The pipe is gone: the child is dying and the run's own exit
 			// path owns the close. The pair closes as failed first, so the
 			// record names the correction that never reached the session
-			// (SPEC-044 CDT-828 AC2).
+			// (SPEC-044 CDT-828 AC2, SPEC-057 CDT-855-C1 AC4).
+			if requestID > 0 {
+				a.disarmSteerAnswer(runID, requestID)
+			}
 			if err2 := a.closeSteerFailed(ctx, m, token, e.Seq, err); err2 != nil {
 				return false, err2
 			}
 			return false, err
 		}
-		sd.noteSteerWrite(e.Seq, requestID)
+		sd.noteSteerWrite(e.Seq, requestID, now)
 		if requestID <= 0 {
 			// No answer channel: the write is the delivery the host probe
 			// proved, closed at the boundary it was written at.
@@ -2842,6 +2926,141 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 		}
 	}
 	return false, nil
+}
+
+// setSteerDelivery registers the live supervision's steer memory for one run
+// (SPEC-057 CDT-855-C1 AC5/AC6). nil clears it when the supervision returns.
+func (a *Agent) setSteerDelivery(runID string, sd *steerDelivery) {
+	a.steerLiveMu.Lock()
+	defer a.steerLiveMu.Unlock()
+	if sd == nil {
+		delete(a.steerLive, runID)
+		return
+	}
+	if a.steerLive == nil {
+		a.steerLive = map[string]*steerDelivery{}
+	}
+	a.steerLive[runID] = sd
+}
+
+// steerDeliveryOf is one run's live supervision steer memory, nil when this
+// agent supervises no run of that id.
+func (a *Agent) steerDeliveryOf(runID string) *steerDelivery {
+	a.steerLiveMu.Lock()
+	defer a.steerLiveMu.Unlock()
+	return a.steerLive[runID]
+}
+
+// steerAnswerWait is the bound a written frame waits for the host's answer
+// (SPEC-057 CDT-855-C1 AC5): Agent.SteerAnswerWait when set, else the five
+// minute production default.
+func (a *Agent) steerAnswerWait() time.Duration {
+	if a.SteerAnswerWait > 0 {
+		return a.SteerAnswerWait
+	}
+	return DefaultSteerAnswerWait
+}
+
+// SteerRunEndedReason is the closed reading of a steer pair the run ended on:
+// the literal the terminal close journals (SPEC-057 CDT-855-C1 AC6) and the
+// reading the chief's corrections surface serves for a pair a terminal run left
+// open (SPEC-057 CDT-855-C2 AC5). One copy, so the write and the reading never
+// drift apart.
+const SteerRunEndedReason = "run ended"
+
+// steerFailedPayload is the outcome of a correction closed without delivery:
+// delivered false, the reason, and the request id when the frame carried one
+// (SPEC-057 CDT-855-C1 AC3–AC6).
+func steerFailedPayload(requestID int, reason string) map[string]any {
+	p := map[string]any{"delivered": false, "error": reason}
+	if requestID > 0 {
+		p["request_id"] = requestID
+	}
+	return p
+}
+
+// closeSteerFailedReason closes one steer pair as not delivered, carrying the
+// host's refusal message, the unnamed bound, or the run-end reason.
+func (a *Agent) closeSteerFailedReason(ctx context.Context, m *run.Machine, token, seq int64,
+	requestID int, reason string) error {
+	_, err := m.Outcome(ctx, a.owner(), token, seq, EffectSteer,
+		steerFailedPayload(requestID, reason))
+	return err
+}
+
+// closeOpenSteers closes every open agent.steer intent before a terminal row
+// lands (SPEC-057 CDT-855-C1 AC6): injected with the host's answer stamp when
+// the capture already holds a successful answer, else delivered false with
+// the literal error "run ended" — a host refusal text never overrides it at
+// the terminal close. A halt that lands inside the close leaves the close to
+// Complete's own ErrHaltOwnsTheClose fold.
+func (a *Agent) closeOpenSteers(ctx context.Context, m *run.Machine, token int64,
+	runID string) error {
+	st, err := m.State(ctx)
+	if err != nil {
+		return err
+	}
+	sd := a.steerDeliveryOf(runID)
+	for _, e := range st.Effects {
+		if e.Effect != EffectSteer || !e.Pending() {
+			continue
+		}
+		requestID := 0
+		if sd != nil {
+			if w, ok := sd.written[e.Seq]; ok {
+				requestID = w.requestID
+			}
+		}
+		if requestID <= 0 && len(e.Intent) > 0 {
+			var intent struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(e.Intent, &intent) == nil {
+				requestID = FrameRequestID(intent.Message)
+			}
+		}
+		at, errText := "", ""
+		if requestID > 0 {
+			at, errText = a.capturedSteerAnswer(runID, requestID)
+		}
+		if at != "" && errText == "" {
+			if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
+				steerInjectedPayload(requestID, at)); err != nil {
+				if a.steerCloseRace(err) {
+					return nil
+				}
+				return err
+			}
+			if sd != nil {
+				delete(sd.written, e.Seq)
+			}
+			continue
+		}
+		if requestID > 0 {
+			a.disarmSteerAnswer(runID, requestID)
+		}
+		if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
+			steerFailedPayload(requestID, SteerRunEndedReason)); err != nil {
+			if a.steerCloseRace(err) {
+				return nil
+			}
+			return err
+		}
+		if sd != nil {
+			delete(sd.written, e.Seq)
+		}
+	}
+	return nil
+}
+
+// steerCloseRace reports whether a steer outcome refusal means the run moved
+// under the completion guard (a halt owns the close, or the run closed), so
+// the completion path's own fence surfaces the real answer — never a second
+// error over the halt's fold.
+func (a *Agent) steerCloseRace(err error) bool {
+	return errors.Is(err, journal.ErrTransition) ||
+		errors.Is(err, journal.ErrTerminalState) ||
+		errors.Is(err, journal.ErrStaleToken)
 }
 
 // steerBoundaryOpen reports whether a correction queued at queuedTS may be

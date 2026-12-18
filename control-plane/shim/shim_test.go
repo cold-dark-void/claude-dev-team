@@ -426,10 +426,25 @@ func TestExitEventReachesTheWatcher(t *testing.T) {
 // CDT-829 AC5: a live run's numbered signal reaches the runner through the
 // shim, never a direct signal past it.
 func TestSignalReachesTheRunner(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "term")
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "term")
+	ready := filepath.Join(dir, "ready")
 	path := startShim(t, Spec{RunID: "run-sig", Command: "/bin/sh",
-		Args: []string{"-c", `trap 'touch ` + marker + `; exit 0' TERM; sleep 30 & wait`}})
+		Args: []string{"-c", `trap 'touch ` + marker + `; exit 0' TERM; touch ` + ready + `; sleep 30 & wait`}})
 	c := dialPath(t, path)
+	// The shim answers before the shell has installed its trap; a signal in
+	// that window kills the shell by default and proves nothing. Wait for the
+	// trap before signalling.
+	readyDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(readyDeadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		t.Fatal("the runner never installed its SIGTERM trap")
+	}
 	if _, err := c.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("signal: %v", err)
 	}

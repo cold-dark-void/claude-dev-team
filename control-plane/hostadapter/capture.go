@@ -72,8 +72,10 @@ type Capture struct {
 	// wrote (SPEC-044 CDT-828 AC2): the host's answer to a `session/prompt`
 	// frame is the witness that the session consumed that frame, so the steer
 	// leg journals a correction as injected on this stamp and never on the
-	// write. nil is a capture that has read no answer.
-	answered map[int]string
+	// write. A JSON-RPC error answer records its host message beside the stamp
+	// so the pair closes failed with that cause (SPEC-057 CDT-855-C1 AC3).
+	// nil is a capture that has read no answer.
+	answered map[int]steerAnswer
 	// armed names the request ids whose answer the writer is watching
 	// (SPEC-044 CDT-828 AC2): the steer leg arms a frame's id as it writes the
 	// frame, and only an answer that lands after the arm is a witness. Request
@@ -413,12 +415,23 @@ func (c *Capture) TurnEndTS() string {
 	return journal.FormatTS(c.turnEndTS)
 }
 
+// steerAnswer is one recorded host answer to a request id this client wrote:
+// the stamp the response landed and, for a JSON-RPC error answer, the host's
+// message ("" for a successful answer).
+type steerAnswer struct {
+	stamp   string
+	errText string
+}
+
 // noteResponseAnswer records the moment a response answered one of the request
 // ids this client wrote (SPEC-044 CDT-828 AC2). The answer to a `session/prompt`
-// frame — a frame with that id, a result, and no method — is the host's own
-// witness that the session took that prompt, so the steer leg closes a
-// correction on this stamp and never on the stdin write. A frame that is not a
-// response, and a response to an id this client never sent, record nothing.
+// frame — a frame with that id and no method — is the host's own witness that
+// the session took that prompt, so the steer leg closes a correction on this
+// stamp and never on the stdin write. A JSON-RPC error answer names a refused
+// request: it records the host's message so the steer leg closes the pair
+// failed with that cause (SPEC-057 CDT-855-C1 AC3). A frame that is not a
+// response, and a response to an id this client never sent or never armed,
+// record nothing.
 //
 // It runs under the capture's mutex, the way every readFrame reading does.
 func (c *Capture) noteResponseAnswer(line string) {
@@ -436,10 +449,7 @@ func (c *Capture) noteResponseAnswer(line string) {
 		return
 	}
 	if frame.Method != "" || frame.ID == nil ||
-		len(frame.Result) == 0 || len(frame.Error) != 0 {
-		// A JSON-RPC error answer names a refused request: it is no witness
-		// that the session took the frame, so it records nothing and the
-		// correction stays queued.
+		(len(frame.Result) == 0 && len(frame.Error) == 0) {
 		return
 	}
 	id := *frame.ID
@@ -448,10 +458,44 @@ func (c *Capture) noteResponseAnswer(line string) {
 		// own handshake cannot witness a correction written later.
 		return
 	}
-	if c.answered == nil {
-		c.answered = map[int]string{}
+	ans := steerAnswer{stamp: journal.FormatTS(time.Now().UTC())}
+	if len(frame.Error) != 0 {
+		ans.errText = steerAnswerError(frame.Error)
+		if ans.errText == "" {
+			ans.errText = "host refused the steer frame"
+		}
 	}
-	c.answered[id] = journal.FormatTS(time.Now().UTC())
+	if c.answered == nil {
+		c.answered = map[int]steerAnswer{}
+	}
+	c.answered[id] = ans
+	// One answer per armed id: a late second answer changes nothing.
+	delete(c.armed, id)
+}
+
+// steerAnswerError reads a JSON-RPC error member: a string as-is, or the
+// object's "code" and "message" (SPEC-057 CDT-855-C1 AC3). An absent or
+// unreadable error answers the raw member text.
+func steerAnswerError(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var obj struct {
+		Code    *int   `json:"code"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		switch {
+		case obj.Code != nil && obj.Message != "":
+			return fmt.Sprintf("code %d: %s", *obj.Code, obj.Message)
+		case obj.Message != "":
+			return obj.Message
+		case obj.Code != nil:
+			return fmt.Sprintf("code %d", *obj.Code)
+		}
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 // ToolBoundary reports the tool-boundary reading (SPEC-044 CDT-828 AC1): the
@@ -474,13 +518,27 @@ func (c *Capture) ToolBoundary() (string, bool) {
 }
 
 // SteerAnswer returns the stamp of the response that answered one request id
-// this client wrote (SPEC-044 CDT-828 AC2), and "" when the host has answered
-// nothing for it. It is the whole of the steer leg's consumption proof for the
-// host whose steer frame names a request id.
-func (c *Capture) SteerAnswer(requestID int) string {
+// this client wrote (SPEC-044 CDT-828 AC2) and, for a JSON-RPC error answer,
+// the host's error message (SPEC-057 CDT-855-C1 AC3). Both are "" when the
+// host has answered nothing for the id. It is the whole of the steer leg's
+// consumption proof for the host whose steer frame names a request id: a
+// successful answer returns its stamp and "", a refusal returns its stamp and
+// the host message.
+func (c *Capture) SteerAnswer(requestID int) (string, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.answered[requestID]
+	a := c.answered[requestID]
+	return a.stamp, a.errText
+}
+
+// DisarmSteerAnswer ends the watch on one request id after its pair closed
+// without a usable answer (SPEC-057 CDT-855-C1 AC5): a late answer after the
+// close is inert — it records nothing.
+func (c *Capture) DisarmSteerAnswer(requestID int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.armed, requestID)
+	delete(c.answered, requestID)
 }
 
 // ArmSteerAnswer starts the watch on one request id (SPEC-044 CDT-828 AC2): the

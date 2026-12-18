@@ -1588,7 +1588,9 @@ type CorrectionReport struct {
 // transport that carries no per-frame answer at the write, which the host's
 // probe proved (P-CC-C, P-OMP-C-C). A bare stdin write on a transport that has
 // an answer channel never closes a pair. `delivered: false` reads failed and
-// names the cause.
+// names the cause. A pair the journal leaves open under a terminal row reads
+// failed with the run-end reason too (SPEC-057 CDT-855-C2 AC5), so a terminal
+// run never serves queued — a reading of the replayed rows, never a write.
 func correctionReports(st *journal.State) []CorrectionReport {
 	var out []CorrectionReport
 	for _, e := range st.Effects {
@@ -1603,30 +1605,41 @@ func correctionReports(st *journal.State) []CorrectionReport {
 		if len(e.Intent) > 0 && json.Unmarshal(e.Intent, &intent) == nil {
 			c.Message = intent.Message
 		}
-		if !e.Pending() {
-			var outcome struct {
-				Delivered *bool  `json:"delivered"`
-				At        string `json:"at"`
-				Boundary  string `json:"boundary"`
-				Error     string `json:"error"`
-			}
-			if len(e.Outcome) > 0 {
-				// A payload that does not decode answers failed with no cause:
-				// the pair closed and said nothing the reader can trust.
-				json.Unmarshal(e.Outcome, &outcome)
-			}
-			c.At = e.OutcomeTS
-			if outcome.Delivered != nil && *outcome.Delivered {
-				c.State = CorrectionInjected
-				if at := outcome.At; at != "" {
-					c.At = at
-				} else if outcome.Boundary != "" {
-					c.At = outcome.Boundary
-				}
-			} else {
+		if e.Pending() {
+			// A terminal run never serves queued (SPEC-057 CDT-855-C2 AC5): a
+			// pair the journal left open under a terminal row reads closed with
+			// the run-end reason — the same closed reading the completion path
+			// journals (SPEC-057 CDT-855-C1 AC6). The fold is a reading of the
+			// terminal row the replay already carries: it writes nothing.
+			if st.IsTerminal() {
 				c.State = CorrectionFailed
-				c.Error = outcome.Error
+				c.Error = agent.SteerRunEndedReason
 			}
+			out = append(out, c)
+			continue
+		}
+		var outcome struct {
+			Delivered *bool  `json:"delivered"`
+			At        string `json:"at"`
+			Boundary  string `json:"boundary"`
+			Error     string `json:"error"`
+		}
+		if len(e.Outcome) > 0 {
+			// A payload that does not decode answers failed with no cause:
+			// the pair closed and said nothing the reader can trust.
+			json.Unmarshal(e.Outcome, &outcome)
+		}
+		c.At = e.OutcomeTS
+		if outcome.Delivered != nil && *outcome.Delivered {
+			c.State = CorrectionInjected
+			if at := outcome.At; at != "" {
+				c.At = at
+			} else if outcome.Boundary != "" {
+				c.At = outcome.Boundary
+			}
+		} else {
+			c.State = CorrectionFailed
+			c.Error = outcome.Error
 		}
 		out = append(out, c)
 	}
@@ -1645,6 +1658,27 @@ func correctionNumber(key string) int {
 		return 0
 	}
 	return n
+}
+
+// Corrections reports one run's correction queue (SPEC-057 CDT-855-C2 AC5): the
+// projection GET /v1/runs/{run} serves in its corrections array, folded off the
+// run's replayed state by the one source, correctionReports. The read writes
+// nothing — no title backfill, no slot ledger, no close — so POST
+// /v1/runs/{run}/corrections stays the only correction write, and a terminal run
+// answers the closed reading, never queued.
+func (c *Chief) Corrections(ctx context.Context, runID string) ([]CorrectionReport, error) {
+	events, err := c.eng.Events(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if len(events) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrUnknownRun, runID)
+	}
+	st, err := journal.Replay(events)
+	if err != nil {
+		return nil, err
+	}
+	return correctionReports(st), nil
 }
 
 // hostFromJournal derives the host of a run from its recorded start argv —
@@ -1761,8 +1795,9 @@ type RunStatus struct {
 	// per agent.steer pair the journal carries, oldest first, each naming the
 	// state that correction reached — queued, injected (with the landing
 	// timestamp), or failed. This is the reading surface the corrections POST
-	// points at: GET /v1/runs and GET /v1/runs/{run} both serve it. Empty when
-	// the run carries no correction.
+	// points at: GET /v1/runs and GET /v1/runs/{run} both serve it, and
+	// GET /v1/runs/{run}/corrections answers the same projection on its own
+	// (SPEC-057 CDT-855-C2 AC5). Empty when the run carries no correction.
 	Corrections []CorrectionReport `json:"corrections,omitempty"`
 	// Suspend is the parked run's record (SPEC-054 AC1, AC4): the row that put
 	// the run in `suspended`, whether the operator forced past the boundary
