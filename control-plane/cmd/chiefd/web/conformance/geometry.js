@@ -1417,8 +1417,10 @@
     }
     // CDT-763-F3 (ruling T6, driver item RUN DETAIL "timestamps never wrap"):
     // the activity row's clock cell is the artboard's 64 px column, one line
-    // tall (RunDetail.dc.html:47 names the width in its own grid).
-    if (document.body.dataset.view === "detail") {
+    // tall (RunDetail.dc.html:47 names the width in its own grid). CDT-870 AC1:
+    // the run detail is the overlay over the Runs page, so the gate rides the
+    // overlay's open state, not a view of its own.
+    if (document.body.dataset.runDetail === "open") {
       const ts = document.querySelector("#detail-events .ts");
       const tr = ts && visible(ts);
       const lead = ts ? parseFloat(getComputedStyle(ts).lineHeight) : NaN;

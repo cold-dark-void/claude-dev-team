@@ -7,7 +7,10 @@
 // before app.js boots, and ?open=run-ticket|run-result|run-error|run-page|menu
 // applies the screen's open action after the boot (the Run a ticket dialog's
 // Ctrl+K, its route answer seeded through the page's own status verb, the run
-// page's openDetail on the staged pick, the phone menu's FAB).
+// page's openDetail on the staged pick, the phone menu's FAB). CDT-870 AC4 adds
+// ?tab=overview|output|stages|journal|decisions: the tab the overlay opens on,
+// applied through the page's own showRunTab, so a tab shot is the page's own
+// tab switch and writes no URL.
 //
 // The view is the screen's own (CDT-763-F2 QA): the live lane takes it from
 // measure.js's state map, and the render mode ships no measurement driver, so
@@ -22,14 +25,19 @@
   // shot's screen names a view and a mode; the Console screen is gone with the
   // page. The mode lands through the page's own setRunsMode, so the URL, the
   // mode marks, and the paint all follow the shipped rule.
-  const VIEWS = { Runs: "runs", Needs: "triage", Detail: "detail",
+  // CDT-870 AC1: the run detail is an overlay over the Runs list, so the Detail
+  // screen's shot is the Runs page in its list mode with the overlay raised —
+  // the retired `detail` view has no place left to paint.
+  const VIEWS = { Runs: "runs", Needs: "triage", Detail: "runs",
     Today: "summary", Kanban: "runs", Timeline: "runs", Chat: "chat",
     RunTicket: "runs", RunTicketChat: "chat", RunTicketRuns: "runs",
     RunTicketResult: "runs", RunTicketError: "runs", Phone: "summary" };
   const MODES = { Runs: "list", Kanban: "board", Timeline: "timeline",
+    Detail: "list",
     RunTicket: "list", RunTicketRuns: "list", RunTicketResult: "list",
     RunTicketError: "list" };
   const open = q.get("open") || "";
+  const tab = q.get("tab") || "";
   window.addEventListener("load", () => {
     const screen = (window.__conf && window.__conf.screen) || "";
     const view = VIEWS[screen];
@@ -61,7 +69,15 @@
           + "is not one of orchestrate, kickoff, epic, debug");
       }
     } else if (open === "run-page" && window.openDetail) {
-      window.openDetail((window.__conf && window.__conf.pick) || "");
+      // ?run=<id> names another recorded row, so a shot can show a run whose
+      // gate refuses a verb (the disabled-verb state CDT-870 AC7 draws).
+      const opened = window.openDetail(q.get("run")
+        || (window.__conf && window.__conf.pick) || "");
+      // The tab is the overlay's own switch (AC4): the page's verb, so the shot
+      // shows the tab the query names on the run path the open wrote.
+      if (tab && opened && typeof opened.then === "function") {
+        opened.then(() => { if (window.showRunTab) window.showRunTab(tab); });
+      }
     } else if (open === "menu") {
       const btn = document.getElementById("mobile-nav");
       if (btn) btn.click();

@@ -61,10 +61,20 @@ const (
 // card asked at, the verdict it carries, and the stamp the phase fold orders
 // the ledger set on (chief.ledgerPhase). SPEC-033 M13's frozen key order
 // carries all three; every other key is data this package never reads.
+//
+// The CDT-870 decisions reading adds the run key it filters on and the five
+// fields the tab serves. BlockingCondition stays `any`: the writer emits a
+// literal null, a bare digit, or a string (skills/autopilot/append-card.sh's
+// json_str_or_null), and the reading serves the ledger's own shape verbatim.
 type decisionCard struct {
-	TS       string `json:"ts"`
-	Decision string `json:"decision"`
-	Gate     string `json:"gate"`
+	TS                string `json:"ts"`
+	Decision          string `json:"decision"`
+	Gate              string `json:"gate"`
+	RunID             string `json:"run_id"`
+	DecidedBy         string `json:"decided_by"`
+	BlockingCondition any    `json:"blocking_condition"`
+	Rationale         string `json:"rationale"`
+	Actor             string `json:"actor"`
 }
 
 // cardLedgerPaths is the ticket's ledger set: its own ledger plus every nested
@@ -141,6 +151,57 @@ func (c *Chief) foldLedgerCards(ticket string, each func(decisionCard) bool) boo
 		}
 	}
 	return false
+}
+
+// DecisionCard is one decision card as the run detail's decisions tab reads it
+// (SPEC-056 ### CDT-870 AC6). The fields are SPEC-033 M13's card keys, the ones
+// the tab names; skills/autopilot/append-card.sh is the writer and chiefd only
+// reads it.
+type DecisionCard struct {
+	TS                string `json:"ts"`
+	Gate              string `json:"gate"`
+	Decision          string `json:"decision"`
+	DecidedBy         string `json:"decided_by"`
+	BlockingCondition any    `json:"blocking_condition"`
+	Rationale         string `json:"rationale"`
+	Actor             string `json:"actor"`
+}
+
+// RunDecisions is the run's decision cards, read-only (SPEC-056 ### CDT-870
+// AC6). The cards are the ticket's ledger set — its own ledger plus every
+// nested child ledger — filtered to the run that wrote them, in ledger order.
+// The walk, the skip rules, and the cost law are foldLedgerCards': no ledger,
+// an unreadable ledger, and a corrupt line all answer a smaller list, so an
+// absent history is an empty list at 200, never an error. Two refusals stay
+// typed: an unknown run answers ErrUnknownRun, and a ticket outside the safe
+// shape answers ErrInvalid — foldLedgerCards swallows that one to fail closed,
+// so this reading asks cardLedgerPaths itself before it walks. A run with no
+// ticket has no ledger, so it answers the empty list. The read writes no
+// journal row and no ledger line.
+func (c *Chief) RunDecisions(ctx context.Context, runID string) ([]DecisionCard, error) {
+	rs, err := c.Run(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if rs.Ticket == "" {
+		return nil, nil
+	}
+	if _, err := c.cardLedgerPaths(rs.Ticket); err != nil {
+		return nil, err
+	}
+	var out []DecisionCard
+	c.foldLedgerCards(rs.Ticket, func(card decisionCard) bool {
+		if card.RunID != runID {
+			return false
+		}
+		out = append(out, DecisionCard{
+			TS: card.TS, Gate: card.Gate, Decision: card.Decision,
+			DecidedBy: card.DecidedBy, BlockingCondition: card.BlockingCondition,
+			Rationale: card.Rationale, Actor: card.Actor,
+		})
+		return false
+	})
+	return out, nil
 }
 
 // shipCardForTicket reports whether the ticket's ledger set carries a

@@ -56,6 +56,7 @@ func (c *Chief) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/runs/{runID}/output/stream", c.apiRunOutputStream)
 	mux.HandleFunc("GET /v1/runs/{runID}/subagents", c.apiRunSubagents)
 	mux.HandleFunc("GET /v1/runs/{runID}/corrections", c.apiRunCorrections)
+	mux.HandleFunc("GET /v1/runs/{runID}/decisions", c.apiRunDecisions)
 	mux.HandleFunc("POST /v1/runs/{runID}/corrections", c.apiCorrect)
 	mux.HandleFunc("POST /v1/runs/{runID}/stop", c.apiStop)
 	mux.HandleFunc("POST /v1/runs/{runID}/suspend", c.apiSuspend)
@@ -222,6 +223,27 @@ func (c *Chief) apiRunCorrections(w http.ResponseWriter, r *http.Request) {
 		cs = []CorrectionReport{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"run_id": runID, "corrections": cs})
+}
+
+// apiRunDecisions serves GET /v1/runs/{runID}/decisions: the run's decision
+// cards, read-only (SPEC-056 ### CDT-870 AC6). The projection is
+// Chief.RunDecisions — the ticket's ledger set filtered to the run — so the
+// decisions tab and the ledger agree entry for entry. An absent ledger answers
+// 200 with an empty list, never a null; an unknown run answers 404 and an
+// unsafe ticket id 400 through the API's typed errors. The read writes no
+// journal row and no ledger line: skills/autopilot/append-card.sh stays the
+// only writer.
+func (c *Chief) apiRunDecisions(w http.ResponseWriter, r *http.Request) {
+	runID := r.PathValue("runID")
+	cs, err := c.RunDecisions(r.Context(), runID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if cs == nil {
+		cs = []DecisionCard{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"run_id": runID, "decisions": cs})
 }
 
 // apiCorrect serves POST /v1/runs/{runID}/corrections. The 202 answers

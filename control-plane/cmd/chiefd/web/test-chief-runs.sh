@@ -151,7 +151,11 @@ fi
 has AC1 "the panel fold and marks land together" "$APP" \
   'for (const [key, panel] of RUNS_MODES) $(panel).hidden = key !== runsMode;'
 has AC1 "the chosen tab is marked aria-current" "$APP" 'tab.setAttribute("aria-current", "true");'
-has AC1 "the rail stays on Runs in every mode" "$APP" 'const RAIL_ROW = { runs: "runs", detail: "runs" };'
+# CDT-870 AC1 retires the run detail's own view: the overlay sits over the Runs
+# page, so the map names the Runs row alone and no detail view lights a row.
+has AC1 "the runs modes mark the Runs row" "$APP" 'const RAIL_ROW = {'
+has AC1 "the Runs row is the map's only row" "$APP" '  runs: "runs",'
+hasnt AC1 "the rail map names no run-detail view" "$APP" 'detail: "runs"'
 has AC1 "an absent or unknown mode is list" "$APP" 'return RUNS_MODE_PATHS[mode] ? mode : "list";'
 has AC1 "the mode is read from the query" "$APP" 'const mode = params.get("view") || "";'
 has AC1 "one helper reads the mode off a URL" "$APP" 'function readRunsMode(at) {'

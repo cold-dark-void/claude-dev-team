@@ -15,7 +15,7 @@
 # the phone and for the desktop-mapped views (CDT-763-F3 N3: Needs Detail
 # Timeline), where the page's only law is that it never scrolls
 # sideways. RunTicket stays out: its backdrop overlay covers the viewport by
-# design. NO reference comparison — the retargeted lane (T10)
+# design, and Detail since CDT-870 AC1 made the run detail that same shape. NO reference comparison — the retargeted lane (T10)
 # measures the live rail's own pinned rows, re-derived from a measured run
 # of the chief-linear rail.
 #
@@ -44,7 +44,15 @@ if [ -z "$ROOT" ]; then
   exit 1
 fi
 IO="$ROOT/.cache/docker-io/check-geometry"
-GEOM_SCREENS=${GEOM_SCREENS:-"Runs Needs Detail Today Kanban Timeline Chat"}
+# CDT-870 AC1 retires the run detail's own view: it is the overlay over the Runs
+# page, and a full-width scrim covers the viewport by design — the shape that
+# already keeps RunTicket out. Detail's two page laws (the 64 px clock cell that
+# never wraps, the steer field's system 13px type) ride the overlay now and are
+# measured there, in web/test-chief-run-detail.sh's measured block; the rail laws
+# belong to the Runs page and stay in this lane on the Runs screen. The phone
+# frame keeps Detail below: its rows measure page-level overflow, which the
+# overlay answers inside 390 px.
+GEOM_SCREENS=${GEOM_SCREENS:-"Runs Needs Today Kanban Timeline Chat"}
 # The desktop-mapped views the 390 px frame measures for page-level overflow
 # (CDT-763-F3 N3): the views whose artboard draws a fixed side pane — the needs
 # inbox, the console det, the detail pane, the timeline's label column.

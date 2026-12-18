@@ -478,43 +478,48 @@
     </aside>
   </section>
 
-  <!-- AC3 (CDT-697): the run detail follows RunDetail.dc.html — header
-       actions, facts strip, timeline (Journal), output with its steer bar. -->
-  <aside id="detail" class="detail" aria-label="Run detail" hidden data-conf="view-root">
-    <!-- CDT-763-F2 (T14): the detail screen is chief-linear's detail.html —
-         the 44px head (the "Runs › <id>" crumb, the gate verbs right), the
-         content column (title, why prose, the sunk session log, the steer
-         input, the premise), and the 300px det pane (props grid, activity). -->
+  <!-- AC1 (CDT-870): the run detail is ONE overlay over the Runs page, never a
+       page of its own. The shipped renderer (CDT-697 AC3, CDT-763-F2 T14) rides
+       inside it: the 44px head (the "Runs ›" page crumb and the Close verb),
+       the five-tab strip, the tab's panel, and the action row with the steer
+       note. The scrim dims the Runs page, which stays rendered, scrolled, and
+       marked behind it. -->
+  <div id="detail-scrim" class="detail-scrim" hidden></div>
+  <aside id="detail" class="detail" role="dialog" aria-modal="true" aria-label="Run detail"
+    hidden data-conf="view-root" data-run-tab="overview">
     <header class="detail-head">
       <nav class="crumbs" aria-label="Breadcrumb">
-        <button id="detail-back" type="button">Runs</button>
+        <span id="detail-back" class="crumb-page">Runs</span>
         <span aria-hidden="true">›</span>
         <h2 id="detail-crumb" class="crumb-run">—</h2>
+        <span id="detail-crumb-title" class="crumb-title"></span>
       </nav>
       <span class="board-sp" aria-hidden="true"></span>
-      <div class="actions" role="group" aria-label="Operator actions">
-        <!-- CDT-813 AC3: a run parked at a gate answers where the Today card
-             asks (CDT-809 AC3), so Answer leads the header. It is the pane's
-             verb, never a gate verb, and it focuses this page's steer box. -->
-        <button id="action-answer" type="button" class="b p" hidden
-          data-conf="detail-answer">Answer</button>
-        <button id="action-resume" type="button" class="b p" hidden
-          data-conf="detail-resume">Resume</button>
-        <button id="action-retry" type="button" class="b" hidden>Retry</button>
-        <!-- SPEC-054 AC1: the park ends a live run's runner at its next step
-             and frees its slot. It is the bordered verb, never the fill. -->
-        <button id="action-suspend" type="button" class="b" hidden
-          data-conf="detail-suspend">Suspend</button>
-        <button id="action-stop" type="button" class="b g" hidden>Stop run</button>
-      </div>
+      <button id="detail-close" type="button" class="b g"
+        title="Close the overlay and return to the same list, view mode, filter, and scroll (Esc)">✕ Close</button>
     </header>
+    <!-- AC4: the overlay's one five-tab strip. A tab switches its panel in
+         place — no navigation, no URL write, no history entry. -->
+    <div class="run-tabs" data-region="run-detail-tabs" role="tablist" aria-label="Run detail sections">
+      <button id="run-tab-overview" type="button" role="tab" class="run-tab"
+        data-run-tab="overview" aria-selected="true" aria-controls="run-pane-overview">overview</button>
+      <button id="run-tab-output" type="button" role="tab" class="run-tab"
+        data-run-tab="output" aria-selected="false" aria-controls="run-pane-output" tabindex="-1">output</button>
+      <button id="run-tab-stages" type="button" role="tab" class="run-tab"
+        data-run-tab="stages" aria-selected="false" aria-controls="run-pane-stages" tabindex="-1">stages</button>
+      <button id="run-tab-journal" type="button" role="tab" class="run-tab"
+        data-run-tab="journal" aria-selected="false" aria-controls="run-pane-journal" tabindex="-1">journal</button>
+      <button id="run-tab-decisions" type="button" role="tab" class="run-tab"
+        data-run-tab="decisions" aria-selected="false" aria-controls="run-pane-decisions" tabindex="-1">decisions</button>
+    </div>
     <p id="detail-refusal" class="refusal" role="status" hidden></p>
     <!-- SPEC-050 AC5: a /runs/{run_id} route whose run the journal does not
-         hold is a real empty state, not a half-drawn detail: the crumb names
-         the id the operator followed, the heading names the absence, one
-         line says what is missing, and the page's own link returns to Runs.
-         No action buttons, no output, no steer, no premise, no options, no
-         activity — an absent run has none of them to show. -->
+         hold is a real empty state, not a half-drawn detail, and it renders
+         inside the overlay (CDT-870 AC5): the crumb names the id the operator
+         followed, the heading names the absence, one line says what is missing,
+         and the page's own link returns to Runs. No action buttons, no output,
+         no steer, no premise, no options, no activity — an absent run has none
+         of them to show. -->
     <section id="detail-notfound-pane" class="notfound" hidden>
       <p class="crumbs" aria-label="Breadcrumb">
         <a id="detail-notfound-back" class="b" href="/runs">Runs</a>
@@ -527,63 +532,115 @@
 
     <div class="detail-body" id="detail-body">
       <div class="detail-main">
-        <h2 id="detail-run" data-conf="detail-title">—</h2>
-        <p id="detail-why" class="detail-why"></p>
-        <section class="detail-block output-panel" aria-label="Session output" data-conf="session-output">
-          <div class="output-head">
-            <h3>Session output</h3>
-            <span id="output-meta" class="output-host"></span>
-            <span class="board-sp" aria-hidden="true"></span>
-            <span id="output-silent" class="silent"></span>
-            <button id="output-raw" type="button" aria-pressed="false" class="b"
-              title="Show the raw transcript bytes the host wrote">Raw</button>
-          </div>
-          <pre id="detail-output" class="output" tabindex="0"></pre>
-          <form id="steer-form" class="steer" data-conf="session-input">
-            <label class="steer-input">
-              <span class="sr-only">Steer note for the session</span>
-              <input id="steer-text" type="text"
-                placeholder="Steer the session at its next step">
-            </label>
-            <button type="submit" class="b">Send</button>
-          </form>
+        <!-- AC5: the run's own content, read from GET /v1/runs/{run}. -->
+        <section id="run-pane-overview" class="run-pane" role="tabpanel"
+          aria-labelledby="run-tab-overview">
+          <h2 id="detail-run" data-conf="detail-title">—</h2>
+          <p id="detail-why" class="detail-why"></p>
+          <section class="detail-block premise-block">
+            <h3>Premise</h3>
+            <p id="detail-premise" class="premise">—</p>
+          </section>
+          <!-- CDT-788 AC2: the ticket's older attempts read here and nowhere
+               else. Every list carries one row per ticket (R1), so the newest
+               attempt's detail is the one place the earlier attempts appear —
+               each with its final state and its own detail link. -->
+          <section id="detail-attempts" class="detail-block attempts-block" hidden
+            aria-label="Earlier attempts">
+            <h3>Earlier attempts</h3>
+            <ul id="detail-attempt-rows" class="attempts"></ul>
+          </section>
+          <!-- CDT-836 AC1/AC2: the session's helper agents read here — the rows
+               chiefd serves from the host session tree through
+               GET /v1/runs/{run}/subagents. The page never reads the session
+               directory. A helper the host cancelled or lost names itself, and
+               one the run never continued past says so in one line. -->
+          <section id="detail-helpers" class="detail-block helpers-block" hidden
+            aria-label="Helper agents">
+            <h3>Helper agents</h3>
+            <ul id="detail-helper-rows" class="helpers"></ul>
+          </section>
+          <!-- The run's journaled options follow the run's own rows (CDT-753-C6
+               wave 6a): the composition record is the panel's own block. -->
+          <details id="detail-options">
+            <summary>Run options</summary>
+            <dl id="detail-fields" class="fields"></dl>
+          </details>
         </section>
-        <section class="detail-block premise-block">
-          <h3>Premise</h3>
-          <p id="detail-premise" class="premise">—</p>
+        <!-- AC5: the bounded transcript tail and its live stream, read from
+             GET /v1/runs/{run}/output and /output/stream. -->
+        <section id="run-pane-output" class="run-pane" role="tabpanel"
+          aria-labelledby="run-tab-output" hidden>
+          <section class="detail-block output-panel" aria-label="Session output" data-conf="session-output">
+            <div class="output-head">
+              <h3>Session output</h3>
+              <span id="output-meta" class="output-host"></span>
+              <span class="board-sp" aria-hidden="true"></span>
+              <span id="output-silent" class="silent"></span>
+              <button id="output-raw" type="button" aria-pressed="false" class="b"
+                title="Show the raw transcript bytes the host wrote">Raw</button>
+            </div>
+            <pre id="detail-output" class="output" tabindex="0"></pre>
+          </section>
         </section>
-        <!-- CDT-788 AC2: the ticket's older attempts read here and nowhere
-             else. Every list carries one row per ticket (R1), so the newest
-             attempt's detail is the one place the earlier attempts appear —
-             each with its final state and its own detail link. -->
-        <section id="detail-attempts" class="detail-block attempts-block" hidden
-          aria-label="Earlier attempts">
-          <h3>Earlier attempts</h3>
-          <ul id="detail-attempt-rows" class="attempts"></ul>
+        <!-- AC5: the run's lifecycle phases, cut from its own journal phase
+             records — the Runs timeline's reading, no invented stage. -->
+        <section id="run-pane-stages" class="run-pane" role="tabpanel"
+          aria-labelledby="run-tab-stages" hidden>
+          <h3>Stages</h3>
+          <ol id="detail-stages" class="stages"></ol>
         </section>
-        <!-- CDT-836 AC1/AC2: the session's helper agents read here — the rows
-             chiefd serves from the host session tree through
-             GET /v1/runs/{run}/subagents. The page never reads the session
-             directory. A helper the host cancelled or lost names itself, and
-             one the run never continued past says so in one line. -->
-        <section id="detail-helpers" class="detail-block helpers-block" hidden
-          aria-label="Helper agents">
-          <h3>Helper agents</h3>
-          <ul id="detail-helper-rows" class="helpers"></ul>
+        <!-- AC5: the run's journal rows, read from GET /v1/runs/{run}/events. -->
+        <section id="run-pane-journal" class="run-pane" role="tabpanel"
+          aria-labelledby="run-tab-journal" hidden>
+          <h3>Activity</h3>
+          <ol id="detail-events" class="events"></ol>
         </section>
-        <!-- The run's journaled options follow the two columns (CDT-753-C6 wave
-             6a): the composition record is the page's own block under them. -->
-        <details id="detail-options">
-          <summary>Run options</summary>
-          <dl id="detail-fields" class="fields"></dl>
-        </details>
+        <!-- AC5/AC6: the run's decision-cards, read from the served decisions
+             read. Chiefd answers the empty list for a run with none. -->
+        <section id="run-pane-decisions" class="run-pane" role="tabpanel"
+          aria-labelledby="run-tab-decisions" hidden>
+          <h3>Decision cards</h3>
+          <ol id="detail-decisions" class="decisions"></ol>
+        </section>
       </div>
       <aside class="detail-det">
         <dl id="detail-facts" class="props" aria-label="The facts of the run"></dl>
-        <div class="h3">Activity</div>
-        <ol id="detail-events" class="events"></ol>
       </aside>
     </div>
+    <!-- AC7: the action row. Every verb is present and visible; a verb the
+         run's state, host, or budget cannot take renders disabled and names its
+         reason in the row's own status line as well as in its title. -->
+    <footer class="detail-foot" id="detail-foot">
+      <form id="steer-form" class="steer" data-conf="session-input">
+        <label class="steer-input">
+          <span class="sr-only">Steer note for the session</span>
+          <input id="steer-text" type="text"
+            placeholder="Steer the session at its next step">
+        </label>
+        <button type="submit" class="b">Send</button>
+      </form>
+      <div class="actions" role="group" aria-label="Operator actions">
+        <!-- CDT-813 AC3: a run parked at a gate answers where the Today card
+             asks (CDT-809 AC3), so Answer leads the row. It is the pane's verb,
+             never a gate verb, and it focuses the note above. -->
+        <button id="action-answer" type="button" class="b p"
+          data-conf="detail-answer">Answer</button>
+        <button id="action-stop" type="button" class="b g">Stop run</button>
+        <button id="action-resume" type="button" class="b p"
+          data-conf="detail-resume">Resume</button>
+        <!-- SPEC-054 AC1: the park ends a live run's runner at its next step
+             and frees its slot. It is the bordered verb, never the fill. -->
+        <button id="action-suspend" type="button" class="b"
+          data-conf="detail-suspend">Suspend</button>
+        <!-- CDT-870 SCOPE-Q-2 (AC7): Retry is the row's fifth verb under the
+             same always-visible rule; the detail is its only Retry control. -->
+        <button id="action-retry" type="button" class="b">Retry</button>
+      </div>
+      <p id="verb-reason" class="verb-reason" role="status"></p>
+      <p class="detail-return">Close · <kbd>Esc</kbd> · Back → the same list, view mode,
+        filter, and scroll position</p>
+    </footer>
   </aside>
 
 </main>

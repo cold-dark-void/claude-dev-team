@@ -557,25 +557,40 @@ func jsKindBranch(t *testing.T, js, kind string) string {
 // Why-it-stopped sentence ("… with no progress time", TestTheStalledRunExplainsTheSilence),
 // and the det pane's Last output fact prints the same field.
 
-// AC7: Stop, Resume, and Retry are gated on the run's state, the Resume
-// button is hidden entirely on a host with no resume route, and a refusal
-// renders the API's verbatim typed message.
+// AC7: Stop, Resume, and Retry are gated on the run's state, and a refusal
+// renders the API's verbatim typed message. CDT-870 AC7 amends the row's
+// visibility rule (it amends CDT-811 AC2 in the same stroke): every verb the
+// row ships is present and VISIBLE, and a verb the state, the host's route, or
+// the retry budget cannot take renders disabled with its reason as its title.
 func TestActionButtonsGateOnStateAndCapability(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 
 	for _, pattern := range []string{
-		`<button id="action-stop" type="button" class="b g" hidden>`,
-		`<button id="action-resume" type="button" class="b p" hidden
+		`<button id="action-stop" type="button" class="b g">`,
+		`<button id="action-resume" type="button" class="b p"
           data-conf="detail-resume">`,
-		`<button id="action-retry" type="button" class="b" hidden>`,
+		`<button id="action-retry" type="button" class="b">`,
 		// SPEC-054 AC7: the park's verb mounts bordered, beside the pane's
 		// other verbs — never the fill, and never after Stop.
-		`<button id="action-suspend" type="button" class="b" hidden
+		`<button id="action-suspend" type="button" class="b"
           data-conf="detail-suspend">`,
 	} {
 		if !strings.Contains(page, pattern) {
 			t.Errorf("index.html lacks the gated action button %q", pattern)
+		}
+	}
+	// CDT-870 AC7: the row hides no verb. A `hidden` attribute on any of them
+	// is the defect the AC closes.
+	for _, id := range []string{"action-stop", "action-resume", "action-retry",
+		"action-suspend", "action-answer"} {
+		btn := regexp.MustCompile(`<button id="` + id + `"[^>]*>`).FindString(page)
+		if btn == "" {
+			t.Errorf("index.html mounts no %s verb (AC7)", id)
+			continue
+		}
+		if strings.Contains(btn, "hidden") {
+			t.Errorf("the %s verb mounts hidden: an action-row verb is always visible (AC7)", id)
 		}
 	}
 
@@ -596,14 +611,24 @@ func TestActionButtonsGateOnStateAndCapability(t *testing.T) {
 		regexp.MustCompile(`verb: "retry", from: \["failed", "halted", "stopped"\]`))
 
 	// The capability verdict is the API's cell (the matrix's CapResume), never
-	// a second copy in the page, and the gate hides the button on a host that
-	// has no resume route.
+	// a second copy in the page, and the gate disables the verb on a host that
+	// has no resume route — the verb stays in the row (CDT-870 AC7).
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`action\.needsResumeRoute && detail\.resume_supported !== true`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(`btn\.hidden = !allowed`))
-	// An unsettled state disables (never hides) the buttons.
+	mustMatch(t, "app.js", js, regexp.MustCompile(`btn\.disabled = !allowed`))
+	// An unsettled state disables every verb and names the row's own reason.
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)if \(!state\) \{.*btn\.hidden = false;.*btn\.disabled = true`))
+		regexp.MustCompile(`(?s)if \(!state\) \{.*btn\.disabled = true;.*btn\.title = NOT_SETTLED`))
+	// AC7: the refusal is the verb's title AND visible text beside the row.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		"btn\\.title = allowed \\? \"\" : \\(noRoute \\? NO_RESUME_ROUTE : "+
+			"\\(spentBudget \\? NO_RETRIES_LEFT\\n\\s*: \\x60\\$\\{action\\.verb\\} "+
+			"is not valid from \\$\\{state\\}\\x60\\)\\);"))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`setVerbReason\(action\.verb, btn\.title\);`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function paintVerbReason\(\) \{.*\$\("verb-reason"\)\.textContent`))
+	mustMatch(t, "index.html", page,
+		regexp.MustCompile(`<p id="verb-reason" class="verb-reason" role="status">`))
 
 	// The refusal is rendered verbatim in the detail pane.
 	mustMatch(t, "app.js", js,
@@ -631,15 +656,24 @@ func TestSuspendAndResumeButtonsGateOnState(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
 
-	// The mount: Suspend sits between Retry and Stop, so the header keeps the
-	// gate's order with the destructive verb last (ruling L9).
-	if !strings.Contains(page, `<button id="action-suspend" type="button" class="b" hidden`) {
+	// The mount: the row ships the mockup's five verbs in CDT-870 AC7's order —
+	// Answer, Stop, Resume, Suspend, and the retained Retry fifth — and none of
+	// them is hidden.
+	if !strings.Contains(page, `<button id="action-suspend" type="button" class="b"
+          data-conf="detail-suspend">`) {
 		t.Fatal("index.html mounts no Suspend action button (AC7)")
 	}
-	if at, stopAt := strings.Index(page, `id="action-suspend"`),
-		strings.Index(page, `id="action-stop"`); at > stopAt {
-		t.Error("the Suspend button sits after Stop: the gate's order puts the " +
-			"destructive verb last (AC7, L9)")
+	at := -1
+	for _, id := range []string{"action-answer", "action-stop", "action-resume",
+		"action-suspend", "action-retry"} {
+		next := strings.Index(page, `id="`+id+`"`)
+		if next < 0 {
+			t.Fatalf("the action row mounts no %s verb (CDT-870 AC7)", id)
+		}
+		if next < at {
+			t.Errorf("the action row puts %s out of CDT-870 AC7's order", id)
+		}
+		at = next
 	}
 
 	// The gate's verdict per state, read through the shipped table.
@@ -681,29 +715,30 @@ func TestSuspendAndResumeButtonsGateOnState(t *testing.T) {
 		}
 	}
 
-	// The served reading: a suspended run's detail header shows Resume and Stop,
-	// live, and no Suspend beside them.
+	// The served reading: a suspended run's detail header shows Resume and Stop
+	// live, and no Suspend live beside them. CDT-870 AC7: every verb of the row
+	// is visible; the verdict is the live word.
 	park := chief.RunDetail{RunStatus: chief.RunStatus{
 		RunID: "cdt-834-park", State: "suspended", Ticket: "CDT-834"},
 		ResumeSupported: true}
 	verbs := detailHeaderVerbs(t, js, park)
 	var shown []string
 	for _, v := range verbs {
-		if v.visible {
-			shown = append(shown, v.verb)
+		if !v.visible {
+			t.Errorf("the parked run's %s is hidden: AC7 keeps every verb visible", v.verb)
 		}
-		if v.visible && !v.live {
-			t.Errorf("the parked run's %s renders disabled: the park's verbs are "+
-				"live (AC7)", v.verb)
+		if v.live {
+			shown = append(shown, v.verb)
 		}
 	}
 	if strings.Join(shown, ",") != "stop,resume" {
 		t.Errorf("the suspended detail header shows %v, want Resume and Stop (AC7)", shown)
 	}
-	// A host with no resume route hides the park's Resume; Stop stays live.
+	// A host with no resume route keeps the park's Resume visible and disabled,
+	// titled with the reason; Stop stays live.
 	off := detailHeaderVerbs(t, js, chief.RunDetail{RunStatus: chief.RunStatus{
 		RunID: "cdt-834-park", State: "suspended", Ticket: "CDT-834"}})
-	if r := headerVerbOf(off, "resume"); r.visible {
+	if r := headerVerbOf(off, "resume"); !r.visible || r.live || r.title != "no resume route" {
 		t.Errorf("the park's Resume renders %+v on a host with no resume route (AC7)", r)
 	}
 	if s := headerVerbOf(off, "stop"); !s.visible || !s.live {
@@ -1146,9 +1181,9 @@ func TestTheHomeLeadsWithTheNeedsYouInbox(t *testing.T) {
 		regexp.MustCompile(`\$\("inbox-list"\)\.addEventListener\("click"`))
 }
 
-// AC2: picking a run opens the run-detail page — a view swap with a
-// breadcrumb back, a strip of four facts, and a steer note that rides the
-// corrections verb.
+// AC2, re-cut by CDT-870 AC1/AC2: picking a run opens the run-detail OVERLAY
+// over the Runs page — a modal dialog with the `Runs ›` page crumb, the Close
+// verb, a strip of four facts, and a steer note that rides the corrections verb.
 func TestPickingARunOpensTheRunDetailPage(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
@@ -1156,12 +1191,30 @@ func TestPickingARunOpensTheRunDetailPage(t *testing.T) {
 
 	mustMatch(t, "app.js", js, regexp.MustCompile(`function showView\(view\) \{`))
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)async function openDetail\(runID, focus = ""\) \{.*showView\("detail"\)`))
+		regexp.MustCompile(`(?s)async function openDetail\(runID, focus = ""\) \{.*openDetailOverlay\(runTabFor\(focus\)\)`))
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)function closeDetail\(writeHistory = true\) \{.*showView\("triage"\)`))
+		regexp.MustCompile(`(?s)function closeDetail\(writeHistory = true\) \{.*closeDetailOverlay\(\)`))
+	// AC1: the overlay paints only while the page says one is open, and it is
+	// a modal dialog over the page behind it.
 	mustMatch(t, "style.css", css,
-		regexp.MustCompile(`body\[data-view="detail"\] #board[^{]*\{[^}]*display: none`))
-	mustMatch(t, "index.html", page, regexp.MustCompile(`<button id="detail-back" type="button">Runs</button>`))
+		regexp.MustCompile(`body:not\(\[data-run-detail="open"\]\) #detail[ ,\n][^{]*\{[^}]*display: none`))
+	for _, want := range []string{
+		`id="detail" class="detail" role="dialog" aria-modal="true" aria-label="Run detail"`,
+		`<span id="detail-back" class="crumb-page">Runs</span>`,
+		`<button id="detail-close" type="button"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the run-detail overlay ships no %s (AC1)", want)
+		}
+	}
+	// The crumb names the page it sits over and opens nothing: it is a word,
+	// not a link, and no handler rides it (AC1).
+	if strings.Contains(page, `<a id="detail-back"`) {
+		t.Error(`the Runs crumb is a link: the overlay's breadcrumb names its page (AC1)`)
+	}
+	if strings.Contains(js, `$("detail-back").addEventListener`) {
+		t.Error(`the Runs crumb carries a click handler: the Close verb is the way back (AC1)`)
+	}
 
 	// The page leads with the four facts; the last-output fact is the
 	// CDT-671 progress reading from /v1/checks, never a client-side guess.
@@ -1449,7 +1502,7 @@ func TestTheRunDetailMatchesTheArtboard(t *testing.T) {
 	css := webAsset(t, "style.css")
 
 	for _, want := range []string{
-		`<button id="detail-back" type="button">Runs</button>`,
+		`<span id="detail-back" class="crumb-page">Runs</span>`,
 		`id="detail-crumb"`,
 		`role="group" aria-label="Operator actions"`,
 		`<dl id="detail-facts" class="props"`,
@@ -1851,15 +1904,24 @@ func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 		t.Error(`the VIEWS table carries the console view: the shell has no console page (CDT-867 AC1)`)
 	}
 	// The Runs row is current for the Runs page and for an open run
-	// (CDT-868 AC1: the three modes are one view, so the map names one row).
+	// (CDT-868 AC1: the three modes are one view, so the map names one row;
+	// CDT-870 AC1 retires the detail's own view, so the map names no detail
+	// view and the overlay leaves the rail's mark where it was).
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)const RAIL_ROW = \{[^}]*runs: "runs", detail: "runs"[^}]*\};`))
+		regexp.MustCompile(`(?s)const RAIL_ROW = \{\s*runs: "runs",\s*\};`))
 	// The row's element id rides the same table the conformance lanes read
 	// (CDT-867 AC1, Copy-extract): one mark, one map.
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)const RAIL_ROW_ID = \{\s*`+
 			`summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",\s*`+
-			`runs: "nav-runs", detail: "nav-runs",\s*\};`))
+			`runs: "nav-runs",\s*\};`))
+	for _, retired := range []string{`detail: "runs"`, `detail: "nav-runs"`,
+		`"detail", "nav-detail"`} {
+		if strings.Contains(js, retired) {
+			t.Errorf("app.js ships the retired detail-view row %s: the run detail is an "+
+				"overlay (CDT-870 AC1)", retired)
+		}
+	}
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)function showView\(view\) \{.*?document\.body\.dataset\.view = view;`))
 	mustMatch(t, "app.js", js,
@@ -1872,12 +1934,19 @@ func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 		mustMatch(t, "app.js", js,
 			regexp.MustCompile(`(?m)^window\.`+tbl+` = `+tbl+`;$`))
 	}
-	// A view hides the home behind it, like the run detail. The route view is
-	// gone (CDT-869 AC9): the dialog is an overlay and rides no view switch.
-	for _, view := range []string{"summary", "runs", "chat", "detail"} {
+	// A view hides the home behind it. The route view is gone (CDT-869 AC9):
+	// the dialog is an overlay and rides no view switch. CDT-870 AC1 retires
+	// the run-detail view the same way — the overlay rides its own attribute.
+	for _, view := range []string{"summary", "runs", "chat"} {
 		mustMatch(t, "style.css", css,
 			regexp.MustCompile(`body\[data-view="`+view+`"\] #board[ ,]`))
 	}
+	if strings.Contains(css, `body[data-view="detail"]`) {
+		t.Error(`style.css keeps a body[data-view="detail"] page branch: the run detail ` +
+			"is an overlay over the Runs page, not a page of its own (CDT-870 AC1)")
+	}
+	mustMatch(t, "style.css", css,
+		regexp.MustCompile(`body:not\(\[data-run-detail="open"\]\) #detail[ ,\n]`))
 }
 
 // AC3: the dark theme is the Console artboard's — its colors read off
@@ -6841,7 +6910,11 @@ func TestTheRenderBootSeedsTheScreensOwnView(t *testing.T) {
 	}
 	boot := string(raw)
 	for _, want := range []string{
-		"Runs: \"runs\"", "Needs: \"triage\"", "Detail: \"detail\"",
+		"Runs: \"runs\"", "Needs: \"triage\"",
+		// CDT-870 AC1/AC8: the run detail is the overlay over the Runs list, so the
+		// Detail screen's shot is the Runs page in its list mode with the overlay
+		// raised — the retired `detail` view has no place left to paint.
+		"Detail: \"runs\"",
 		"Today: \"summary\"", "Kanban: \"runs\"", "Timeline: \"runs\"",
 		"Chat: \"chat\"", "RunTicket: \"runs\"", "Phone: \"summary\"",
 		// CDT-869 AC1/AC8: the dialog is shot over the pages it opens on, and
@@ -6849,10 +6922,17 @@ func TestTheRenderBootSeedsTheScreensOwnView(t *testing.T) {
 		"RunTicketChat: \"chat\"", "RunTicketRuns: \"runs\"",
 		"RunTicketResult: \"runs\"", "RunTicketError: \"runs\"",
 		`const MODES = { Runs: "list", Kanban: "board", Timeline: "timeline",`,
+		`Detail: "list",`,
 		`RunTicket: "list", RunTicketRuns: "list", RunTicketResult: "list",`,
 		"window.showView(view)",
 		"window.setRunsMode(mode)",
 		`(window.__conf && window.__conf.screen)`,
+		// CDT-870 AC4/AC7: the shot names the tab it opens on, and a disabled-verb
+		// shot names the run whose gate refuses the verb. Both ride the page's own
+		// verbs — showRunTab and openDetail — and a tab write is no navigation.
+		`const tab = q.get("tab") || "";`,
+		`window.openDetail(q.get("run")`,
+		"if (window.showRunTab) window.showRunTab(tab);",
 	} {
 		if strings.Contains(boot, "\"console\"") {
 			t.Error(`render-boot.js seeds a "console" screen: the Console page is gone (CDT-868 AC5)`)
@@ -7668,8 +7748,9 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 	// line ships once, in app.js, and appears in no lane file.
 	for _, line := range []string{
 		`summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",`,
-		`runs: "nav-runs", detail: "nav-runs",`,
-		`const RAIL_ROW = { runs: "runs", detail: "runs" };`,
+		`  runs: "nav-runs",`,
+		`const RAIL_ROW = {`,
+		`  runs: "runs",`,
 		`  ["list", "runs-mode-list", "/runs?view=list"],`,
 	} {
 		if n := strings.Count(js, line); n != 1 {
@@ -12215,16 +12296,19 @@ func TestTheDetailJournalQuotesTheFiveMilestones(t *testing.T) {
 
 // gateActionsLines are the shipped gate's verdict statements, pinned in order
 // byte for byte (CDT-763-C10 ruling J4): the gate's verdict is authoritative
-// (C9 I3, F6) and lands unchanged. The template literal is split around the
-// backtick because the pin is a Go string.
+// (C9 I3, F6) and lands unchanged. CDT-870 AC7 moves the row's visibility rule
+// — no verb is hidden, and every refused verb's reason lands as its title and
+// in the row's visible reason line — and the pinned statements carry that. The
+// template literal is split around the backtick because the pin is a Go string.
 var gateActionsLines = []string{
 	`  const state = detail ? gateState(detail) : "";`,
 	`  for (const action of ACTIONS) {`,
 	`    const btn = $(action.id);`,
+	// An unsettled state disables every verb and names the row's own reason.
 	`    if (!state) {`,
-	`      btn.hidden = false;`,
 	`      btn.disabled = true;`,
-	`      btn.title = "the run's state is not settled yet";`,
+	"      btn.title = NOT_SETTLED;",
+	`      setVerbReason(action.verb, NOT_SETTLED);`,
 	`      continue;`,
 	`    }`,
 	"    const parked = state === \"halted\" && !!detail.halt\n" +
@@ -12239,7 +12323,10 @@ var gateActionsLines = []string{
 	`    if (allowed && action.exceptParkedHalt && parked) {`,
 	`      allowed = false;`,
 	`    }`,
-	`    if (allowed && action.needsResumeRoute && detail.resume_supported !== true) {`,
+	// CDT-870 AC7: the host's missing resume route is its own named reason,
+	// and the verb stays in the row.
+	`    const noRoute = allowed && action.needsResumeRoute && detail.resume_supported !== true;`,
+	`    if (noRoute) {`,
 	`      allowed = false;`,
 	`    }`,
 	// CDT-811 AC1: the spent retry budget rides the same verdict and lands as a
@@ -12248,24 +12335,31 @@ var gateActionsLines = []string{
 	`    if (allowed && spentBudget) {`,
 	`      allowed = false;`,
 	`    }`,
-	`    btn.hidden = !allowed && !spentBudget;`,
 	`    btn.disabled = !allowed;`,
-	"    btn.title = allowed ? \"\" : (spentBudget ? NO_RETRIES_LEFT\n" +
-		"      : " + "`${action.verb} is not valid from ${state}`);",
+	"    btn.title = allowed ? \"\" : (noRoute ? NO_RESUME_ROUTE : (spentBudget ? NO_RETRIES_LEFT\n" +
+		"      : " + "`${action.verb} is not valid from ${state}`));",
+	`    setVerbReason(action.verb, btn.title);`,
+	`  }`,
+	// Answer is the pane's verb, never a gate verb, so the row's unsettled
+	// reading names it beside the gate's four (CDT-870 AC7, CDT-813 AC3).
+	`  if (!state) {`,
+	`    $("action-answer").disabled = true;`,
+	`    $("action-answer").title = NOT_SETTLED;`,
+	`    setVerbReason(ANSWER, NOT_SETTLED);`,
 	`  }`,
 }
 
-// CDT-763-C10 ruling J4: the detail pane shows a refused Resume as a visible,
-// disabled button carrying the gate's typed refusal as its title (the CDT-731
-// visible-only reading, the epic amendment scoped to this pane). The gate
-// table and gateActions are byte-for-byte unchanged; Resume stays performant
-// only where the gate admits it, through the shared runAction call site.
+// CDT-763-C10 ruling J4, re-cut by CDT-870 AC7: every action-row verb is present
+// and visible, and a verb the run cannot take is disabled with the gate's typed
+// refusal as its title and as visible text in the row's own reason line. The
+// gate table and gateActions are byte-for-byte pinned; each verb posts through
+// the shared runAction call site only where the gate admits it.
 func TestTheDetailPaneShowsTheRefusedResume(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 
 	if !strings.Contains(page,
-		"<button id=\"action-resume\" type=\"button\" class=\"b p\" hidden\n          data-conf=\"detail-resume\">") {
+		"<button id=\"action-resume\" type=\"button\" class=\"b p\"\n          data-conf=\"detail-resume\">") {
 		t.Error(`index.html mounts the Resume button with no data-conf="detail-resume" marker`)
 	}
 	// gateActions byte-for-byte: the pinned statements, in order, are the
@@ -12288,29 +12382,37 @@ func TestTheDetailPaneShowsTheRefusedResume(t *testing.T) {
 		t.Errorf("gateActions moved from the shipped verdict loop:\n got %q\nwant %q", got, want)
 	}
 
-	// The detail-pane reading reads the verdict: a settled gate that hid the
-	// button unmasks it visible-disabled with the typed refusal.
-	fn := regexp.MustCompile(`(?s)function renderDetailResume\(detail\) \{(.*?)\n\}`).
-		FindStringSubmatch(js)
-	if fn == nil {
-		t.Fatal("app.js ships no renderDetailResume pane reading (J4)")
-	}
+	// The detail-pane reading reads the verdict in the row itself: every verb
+	// sits visible, a verb the run cannot take is disabled, and the gate's
+	// typed refusal rides both the button's title and the row's reason line
+	// (CDT-870 AC7 amends J4 — the visible-disabled reading stays, the hiding
+	// retires).
 	for _, want := range []string{
-		"gateState(detail)", "btn.hidden",
-		"btn.hidden = false", "btn.disabled = true",
-		"`resume is not valid from ${state}`",
+		"gateState", "btn.disabled = !allowed;",
+		"`${action.verb} is not valid from ${state}`",
+		"setVerbReason(action.verb, btn.title);",
 	} {
-		if !strings.Contains(fn[1], want) {
-			t.Errorf("the refused-Resume reading carries no %s (J4)", want)
+		if !strings.Contains(gate[1], want) {
+			t.Errorf("the refused-verb reading carries no %s (J4)", want)
 		}
 	}
+	if strings.Contains(gate[1], "btn.hidden") {
+		t.Error("gateActions hides a verb: AC7 keeps every verb visible")
+	}
+	// The Answer pane reads the row's verdict through the same reason seam and
+	// never recomputes the gate's table.
+	answer := regexp.MustCompile(`(?s)function renderDetailAnswer\(detail\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if answer == nil {
+		t.Fatal("app.js ships no renderDetailAnswer pane reading (J4)")
+	}
 	for _, banned := range []string{"ACTIONS", "parked", "resume_supported"} {
-		if strings.Contains(fn[1], banned) {
-			t.Errorf("renderDetailResume recomputes %s: it reads the gate's verdict, never a second copy", banned)
+		if strings.Contains(answer[1], banned) {
+			t.Errorf("renderDetailAnswer recomputes %s: it reads the gate's verdict, never a second copy", banned)
 		}
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderDetail\(d\) \{.*gateActions\(d\);\s*\n\s*renderDetailResume\(d\);`))
+		`(?s)function renderDetail\(d\) \{.*gateActions\(d\);\s*\n\s*renderDetailAnswer\(d\);`))
 
 	// The gate's verdicts, in Go over the served rows: the parked pick's
 	// Resume is refused (the visible-disabled reading), a plain halt on a
@@ -14241,7 +14343,7 @@ func TestTheGateVerbsRideOneOrderOnEverySurface(t *testing.T) {
 		t.Error(`index.html ships "Retry from scratch": the detail head wears the one name set (T15)`)
 	}
 	mustMatch(t, "index.html", page,
-		regexp.MustCompile(`<button id="action-retry" type="button" class="b" hidden>Retry</button>`))
+		regexp.MustCompile(`<button id="action-retry" type="button" class="b">Retry</button>`))
 	// The gate's own words stay: the pane's stop word is per-surface, never a
 	// rename of the CHOICES label.
 	if got := rules.labels["stop"]; got == "Stop run" {
@@ -16318,13 +16420,14 @@ func TestThePageOpensTheViewAndRunTheURLNames(t *testing.T) {
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)refreshBoard\(\).*then\(\(\) => openFromURL\(\)\)`))
 
-	// D2: the focus paths land on the panel they name — the session output,
-	// the journal section. The page has no sub-tabs, so a focus is a focus.
+	// D2: the focus paths land on the tab they name — the session output, the
+	// journal tab. CDT-870 AC8: the overlay's own tabs are the panels, so a
+	// focus word maps onto a tab.
 	panels := regexp.MustCompile(`(?s)const RUN_PANELS = \{(.*?)\n\};`).FindStringSubmatch(js)
 	if panels == nil {
 		t.Fatal("app.js ships no RUN_PANELS focus table")
 	}
-	for _, want := range []string{`output: "detail-output"`, `events: "detail-events"`} {
+	for _, want := range []string{`output: "output"`, `events: "journal"`} {
 		if !strings.Contains(panels[1], want) {
 			t.Errorf("the focus table names no %s (SPEC-050 D2)", want)
 		}
@@ -16388,8 +16491,8 @@ func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 	for _, want := range []struct{ what, re string }{
 		{"the rail pick", `(?s)function gotoView\(view\) \{.*` +
 			`writePath\(view === "runs" \? runsModePath\(runsMode\) : VIEW_PATHS\[view\]\)`},
-		{"the run pick", `(?s)async function openDetail\(runID, focus = ""\) \{.*writePath\(pathForRun\(runID, focus\)\)`},
-		{"the detail close", `(?s)function closeDetail\(writeHistory = true\) \{.*writePath\(VIEW_PATHS\[DEFAULT_VIEW\]\)`},
+		{"the run pick", `(?s)async function openDetail\(runID, focus = ""\) \{.*writePath\(pathForRun\(runID, pathFocusForTab\(detailTab\)\)\)`},
+		{"the detail close", `(?s)function closeDetail\(writeHistory = true\) \{.*if \(writeHistory\) replaceRunPathWithList\(\);`},
 		{"the dialog's toast verb", `(?s)\$\("rt-toast-open"\)\.addEventListener\("click", async \(\) => \{.*openDetail\(runID, "output"\)`},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(js) {
@@ -16416,7 +16519,7 @@ func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 	if closer == nil {
 		t.Fatal("app.js ships no closeDetail rule")
 	}
-	if !strings.Contains(closer[1], "if (writeHistory) writePath(VIEW_PATHS[DEFAULT_VIEW]);") {
+	if !strings.Contains(closer[1], "if (writeHistory) replaceRunPathWithList();") {
 		t.Errorf("closeDetail writes the home path unconditionally: the nav's close pushes an "+
 			"entry the operator never visited (%s)", closer[1])
 	}
@@ -16472,16 +16575,22 @@ func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 			"later navigation writing no history entry")
 	}
 
-	// D3: the detail's back verb follows the operator's history, so it
-	// returns to where they came from — not always the triage home.
-	back := regexp.MustCompile(`(?s)\$\("detail-back"\)\.addEventListener\("click", \(\) => \{(.*?)\n\}\);`).
+	// D3 + CDT-870 AC2: the overlay's own Close verb follows the operator's
+	// history, so it returns to where they came from — not always the triage
+	// home. Esc answers the same way.
+	back := regexp.MustCompile(`\$\("detail-close"\)\.addEventListener\("click", \(\) => closeDetail\(\)\);`).
 		FindStringSubmatch(js)
 	if back == nil {
-		t.Fatal("app.js ships no detail-back handler")
+		t.Fatal("app.js ships no detail-close handler")
 	}
-	for _, want := range []string{"backThroughHistory()", "closeDetail();"} {
-		if !strings.Contains(back[1], want) {
-			t.Errorf("the detail's back verb carries no %s: back always lands on triage (D3)", want)
+	escKey := regexp.MustCompile(`(?s)document\.addEventListener\("keydown", \(ev\) => \{\s*if \(ev\.key !== "Escape"\) return;(.*?)\n\}\);`).
+		FindStringSubmatch(js)
+	if escKey == nil {
+		t.Fatal("app.js ships no Escape keydown handler")
+	}
+	for _, want := range []string{"isDetailOpen()", "backThroughHistory()", "closeDetail();"} {
+		if !strings.Contains(escKey[1], want) {
+			t.Errorf("the overlay's Esc verb carries no %s: back always lands on triage (D3)", want)
 		}
 	}
 	down := regexp.MustCompile(`(?s)function backThroughHistory\(\) \{(.*?)\n\}`).
@@ -16841,13 +16950,15 @@ func TestTheRouterAddsNoAPIRead(t *testing.T) {
 
 // --- SPEC-045 ### CDT-811: only the actions and text the run's state fits ---
 
-// headerVerb is one detail-header button as app.js's gateActions renders it,
-// with the pane's visible-only Resume reading applied (renderDetailResume,
-// ruling J4 as SPEC-045 ### CDT-811 AC2 narrows it), the gate halt's Answer
-// primary applied (renderDetailAnswer, SPEC-045 ### CDT-813 AC3), and the pane's
-// fill law applied (renderDetailVerbFill, SPEC-045 ### CDT-813 AC3's operator
-// ruling). The lane runs no JS runtime, so the proof reads the shipped verdict
-// through the lifted gate table (the CDT-763-C10 J4 pattern).
+// headerVerb is one detail-header button as app.js's gateActions renders it.
+// CDT-870 AC7 (amending CDT-811 AC2) fixes the row's shape: every verb the row
+// ships is PRESENT AND VISIBLE, and a verb the state, the host's route, or the
+// retry budget cannot take is `live: false` with its reason in `title` — the
+// same words the row prints beside it. The pane's Answer verb
+// (renderDetailAnswer, SPEC-045 ### CDT-813 AC3) and the fill law
+// (renderDetailVerbFill) ride it as before. The lane runs no JS runtime, so the
+// proof reads the shipped verdict through the lifted gate table (the
+// CDT-763-C10 J4 pattern).
 type headerVerb struct {
 	verb    string
 	visible bool
@@ -16859,7 +16970,7 @@ type headerVerb struct {
 func detailHeaderVerbs(t *testing.T, js string, r chief.RunDetail) []headerVerb {
 	t.Helper()
 	noRetries := jsStringConst(t, js, `const NO_RETRIES_LEFT = "([^"]+)"`)
-	states := jsStringArray(t, js, `const RESUME_READING_STATES = \[([^\]]*)\];`)
+	noRoute := jsStringConst(t, js, `const NO_RESUME_ROUTE = "([^"]+)"`)
 	key := jsStateKey(r.State)
 	if r.Halt != nil && r.Halt.Reason == "operator_halt" {
 		key = "stopped"
@@ -16867,10 +16978,11 @@ func detailHeaderVerbs(t *testing.T, js string, r chief.RunDetail) []headerVerb 
 	parked := key == "halted" && r.Halt != nil && r.Halt.Reason == "workflow_halt"
 	stalledHalt := stalledHaltFold(key, r.Halt)
 	gate := jsGateActions(t, js)
-	// renderDetailAnswer (CDT-813 AC3) gates on the page's one gate-halt reader,
-	// isGateHalt — a halt whose report names the workflow gate, the parked reading
-	// above — and leads the header with the pane's verb.
-	answer := headerVerb{verb: "answer", visible: parked, live: parked}
+	// renderDetailAnswer (CDT-813 AC3, kept visible by CDT-870 AC7) gates on
+	// the page's one gate-halt reader, isGateHalt — a halt whose report names
+	// the workflow gate — and leads the row with the pane's verb.
+	answer := headerVerb{verb: "answer", visible: true, live: parked,
+		title: fmt.Sprintf("answer is not valid from %s", key)}
 	if parked {
 		answer.title = jsStringConst(t, js, `const ANSWER_STEER_HINT = "([^"]+)"`)
 	}
@@ -16882,36 +16994,42 @@ func detailHeaderVerbs(t *testing.T, js string, r chief.RunDetail) []headerVerb 
 		if allowed && a.exceptParked && parked {
 			allowed = false
 		}
-		if allowed && a.needsResumeRout && !r.ResumeSupported {
+		noResumeRoute := allowed && a.needsResumeRout && !r.ResumeSupported
+		if noResumeRoute {
 			allowed = false
 		}
 		spent := a.refusesSpentBudget && retryBudgetSpentReading(r)
 		if allowed && spent {
 			allowed = false
 		}
-		visible, title := allowed || spent, ""
+		// AC7's reason ladder, in the shipped order: the route, the budget,
+		// then the state.
+		title := ""
 		if !allowed {
-			title = fmt.Sprintf("%s is not valid from %s", a.verb, key)
-			if spent {
+			switch {
+			case noResumeRoute:
+				title = noRoute
+			case spent:
 				title = noRetries
+			default:
+				title = fmt.Sprintf("%s is not valid from %s", a.verb, key)
 			}
 		}
-		if a.verb == "resume" && !visible && containsString(states, key) {
-			visible = true
-		}
-		out = append(out, headerVerb{verb: a.verb, visible: visible,
+		out = append(out, headerVerb{verb: a.verb, visible: true,
 			live: allowed, title: title})
 	}
 	// renderDetailVerbFill (SPEC-045 ### CDT-813 AC3, the operator's render-review
 	// ruling): the header's fill token rides detailFillVerb's one verb — Answer
 	// for a gate halt, Resume for every other run — and leaves the other fillable
-	// verb. The lane mirrors the shipped fold over the shipped markup.
+	// verb. CDT-870 AC7 widens it: the fill rides the verb only while the gate
+	// keeps it live, so a refused verb never wears the primary's fill. The lane
+	// mirrors the shipped fold over the shipped markup.
 	fill := "resume"
 	if parked {
 		fill = "answer"
 	}
 	for i := range out {
-		out[i].klass = detailVerbClass(t, out[i].verb, fill)
+		out[i].klass = detailVerbClass(t, out[i].verb, fill, out[i].live)
 	}
 	return out
 }
@@ -16920,7 +17038,7 @@ func detailHeaderVerbs(t *testing.T, js string, r chief.RunDetail) []headerVerb 
 // index.html ships for it, with the fill token "p" kept only when the verb is the
 // run's fill verb (renderDetailVerbFill toggles it on the pane's two fillable
 // verbs and touches nothing else).
-func detailVerbClass(t *testing.T, verb, fill string) string {
+func detailVerbClass(t *testing.T, verb, fill string, live bool) string {
 	t.Helper()
 	page := webAsset(t, "index.html")
 	shipped := regexp.MustCompile(`id="action-` + verb + `"[^>]*class="([^"]+)"`).
@@ -16934,7 +17052,8 @@ func detailVerbClass(t *testing.T, verb, fill string) string {
 			tokens = append(tokens, tok)
 		}
 	}
-	if verb == fill {
+	// CDT-870 AC7: the fill rides the verb only while the gate keeps it live.
+	if verb == fill && live {
 		tokens = append(tokens, "p")
 	}
 	return strings.Join(tokens, " ")
@@ -17066,12 +17185,13 @@ func TestARunWithNoRetriesLeftNeverOffersALiveRetry(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function gateActions\(detail\) \{.*`+
 			`const spentBudget = action\.refusesSpentBudget && retryBudgetSpent\(detail\);`))
-	// The refused verb stays visible, wears the disabled state, and names the
-	// budget as its reason — hiding it would rewrite CDT-809 AC3's pane.
+	// The refused verb stays visible and wears the disabled state and the budget
+	// as its reason (CDT-870 AC7 retires the hiding; CDT-809 AC3's pane stays).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function gateActions\(detail\) \{.*btn\.hidden = !allowed && !spentBudget;\s*\n\s*`+
-			`btn\.disabled = !allowed;\s*\n\s*btn\.title = allowed \? "" : `+
-			`\(spentBudget \? NO_RETRIES_LEFT`))
+		`(?s)function gateActions\(detail\) \{.*`+
+			`if \(allowed && spentBudget\) \{\s*\n\s*allowed = false;\s*\n\s*\}`+
+			`\s*\n\s*btn\.disabled = !allowed;\s*\n\s*btn\.title = allowed \? "" : `+
+			`\(noRoute \? NO_RESUME_ROUTE : \(spentBudget \? NO_RETRIES_LEFT`))
 	// The decision card's tag reads the same reader and the same words.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function choiceTag\(r, c, allowed, recommended\) \{.*`+
@@ -17163,20 +17283,21 @@ func TestARunWithNoRetriesLeftNeverOffersALiveRetry(t *testing.T) {
 func TestARunningRunsDetailNeverOffersResume(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	// The reading's state set is the halt's alone, named once, and the reading
-	// asks it before it unhides anything.
-	if got := strings.Join(jsStringArray(t, js,
-		`const RESUME_READING_STATES = \[([^\]]*)\];`), ","); got != "halted,stalled" {
-		t.Errorf(`RESUME_READING_STATES is %q, want the halt's own "halted,stalled" (AC2)`, got)
+	// CDT-870 AC7 amends the reading: the row names no state set of its own.
+	// Every verb ships visible and the row's verdict is the gate's verdict,
+	// read once from the shipped gate table.
+	if strings.Contains(js, "RESUME_READING_STATES") {
+		t.Error("the action row keeps a second state set beside the gate table (AC7)")
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderDetailResume\(detail\) \{.*`+
-			`if \(RESUME_READING_STATES\.includes\(state\) && btn\.hidden\) \{`))
+		`(?s)function gateActions\(detail\) \{.*`+
+			`const state = detail \? gateState\(detail\) : "";.*btn\.disabled = !allowed;`))
 
-	// A live run's header is the gate's answer alone: its verbs visible and
-	// live, and no Resume beside it. SPEC-054 AC7 adds the park to a running
+	// A live run's header is the gate's answer alone: the verbs it admits are
+	// live, and no Resume beside them. SPEC-054 AC7 adds the park to a running
 	// run's answer; a claimed run records no runner to park, so it keeps Stop
-	// alone.
+	// alone. AC7: every verb of the row is visible; only the admitted ones are
+	// live.
 	for _, tc := range []struct{ state, want string }{
 		{"running", "stop,suspend"},
 		{"claimed", "stop"},
@@ -17186,7 +17307,11 @@ func TestARunningRunsDetailNeverOffersResume(t *testing.T) {
 			ResumeSupported: true})
 		var shown []string
 		for _, v := range verbs {
-			if v.visible {
+			if !v.visible {
+				t.Errorf("the %s detail header hides %s: AC7 keeps every verb visible",
+					tc.state, v.verb)
+			}
+			if v.live {
 				shown = append(shown, v.verb)
 			}
 		}
@@ -17201,14 +17326,31 @@ func TestARunningRunsDetailNeverOffersResume(t *testing.T) {
 	}
 
 	// The halt keeps the J4 reading: the gate refused Resume, so the pane shows
-	// it visible, disabled, and titled with the gate's own refusal.
-	halt := chief.RunDetail{RunStatus: chief.RunStatus{
-		RunID: "cdt-816-lease", State: "halted:lease_lost", Ticket: "CDT-816",
-		Halt: &chief.HaltReport{Reason: "lease_lost", Budget: 1, Remaining: 1}}}
-	got := headerVerbOf(detailHeaderVerbs(t, js, halt), "resume")
-	if !got.visible || got.live || got.title != "resume is not valid from halted" {
-		t.Errorf("the halted run's Resume renders %+v: the pane keeps the visible-only "+
-			"reading with the gate's typed refusal (J4, AC2)", got)
+	// it visible, disabled, and titled with the gate's own refusal. AC7 names
+	// the refusal by its cause: the host's missing route, then the spent budget,
+	// then the state word.
+	for _, tc := range []struct {
+		name  string
+		route bool
+		live  bool
+		want  string
+	}{
+		// The gate refuses the host with no route, and AC7 names that refusal.
+		{"no resume route", false, false, "no resume route"},
+		// The gate admits the halt that has a route: the verb is live and
+		// carries no refusal.
+		{"a host with the route", true, true, ""},
+	} {
+		halt := chief.RunDetail{RunStatus: chief.RunStatus{
+			RunID: "cdt-816-lease", State: "halted:lease_lost", Ticket: "CDT-816",
+			Halt: &chief.HaltReport{Reason: "lease_lost", Budget: 1, Remaining: 1}},
+			ResumeSupported: tc.route}
+		got := headerVerbOf(detailHeaderVerbs(t, js, halt), "resume")
+		if !got.visible || got.live != tc.live || got.title != tc.want {
+			t.Errorf("the halted run's Resume renders %+v on %s: the pane keeps the "+
+				"visible reading with the gate's own verdict and typed refusal "+
+				"(J4, AC2, AC7)", got, tc.name)
+		}
 	}
 }
 
@@ -18123,10 +18265,9 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
 
-	// The header mounts the verb, leading the group in the fill, folded by
-	// default (the gate's order: answer, resume, retry, suspend, stop —
-	// SPEC-054 AC7 adds the park ahead of the destructive verb, which stays
-	// last).
+	// The header mounts the verb, leading the group (AC3), and CDT-870 AC7
+	// fixes the row's order: Answer leads, the destructive verb sits mid-row,
+	// and Retry closes it as the fifth verb.
 	group := regexp.MustCompile(`(?s)<div class="actions"[^>]*>(.*?)</div>`).
 		FindStringSubmatch(page)
 	if group == nil {
@@ -18136,12 +18277,12 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 	for _, m := range regexp.MustCompile(`id="(action-[a-z]+)"`).FindAllStringSubmatch(group[1], -1) {
 		order = append(order, strings.TrimPrefix(m[1], "action-"))
 	}
-	if strings.Join(order, ",") != "answer,resume,retry,suspend,stop" {
-		t.Errorf("the detail header's verbs are %v, want Answer to lead the gate's "+
-			"order (AC3)", order)
+	if strings.Join(order, ",") != "answer,stop,resume,suspend,retry" {
+		t.Errorf("the detail header's verbs are %v, want the AC7 row: Answer first, "+
+			"Retry fifth (AC3, AC7)", order)
 	}
 	for _, want := range []string{
-		`id="action-answer" type="button" class="b p" hidden`,
+		`id="action-answer" type="button" class="b p"`,
 		`>Answer</button>`,
 	} {
 		if !strings.Contains(group[1], want) {
@@ -18160,12 +18301,14 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 	}
 
 	// The pane renders it through the page's one gate-halt reader, after the gate
-	// table has computed Resume and Stop, and the press focuses the steer box.
+	// table has computed the gate's four verbs, and the press focuses the steer
+	// box. AC7: the verb is never hidden — a non-gate state disables it and
+	// names the refusal in the row's reason line.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderDetailAnswer\(detail\) \{.*isGateHalt\(detail\).*`+
-			`btn\.hidden = !gate;\s*\n\s*btn\.disabled = !gate;`))
+			`btn\.disabled = !gate;\s*\n\s*btn\.title = gate \? ANSWER_STEER_HINT : reason;\s*\n\s*setVerbReason\(ANSWER, reason\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)gateActions\(d\);\s*renderDetailResume\(d\);\s*renderDetailAnswer\(d\);`))
+		`(?s)gateActions\(d\);\s*renderDetailAnswer\(d\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`\$\("action-answer"\)\.addEventListener\("click", \(\) => \{\s*`+
 			`\$\("steer-text"\)\.focus\(\);`))
@@ -18199,9 +18342,9 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 		t.Errorf("the gate halt's Stop renders %+v: Stop stays live behind Answer (AC3)", stop)
 	}
 
-	// A running run's header paints neither verb (the CDT-811 AC2 law, widened to
-	// Answer): its own gate answer, the park beside Stop. A claimed run records
-	// no runner to park.
+	// A running run's header paints neither verb live (the CDT-811 AC2 law,
+	// widened to Answer): its own gate answer, the park beside Stop. A claimed
+	// run records no runner to park. AC7 keeps both verbs visible-disabled.
 	for _, tc := range []struct{ state, want string }{
 		{"running", "stop,suspend"},
 		{"claimed", "stop"},
@@ -18211,7 +18354,7 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 			ResumeSupported: true})
 		var shown []string
 		for _, v := range live {
-			if v.visible {
+			if v.live {
 				shown = append(shown, v.verb)
 			}
 		}
@@ -18221,7 +18364,7 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 		}
 	}
 
-	// Every other halt keeps its shipped header: no Answer beside it.
+	// Every other halt keeps its shipped header: no live Answer beside it.
 	for _, tc := range []struct{ state, reason string }{
 		{"halted:lease_lost", "lease_lost"},
 		{"halted:stalled", "stalled"},
@@ -18231,8 +18374,8 @@ func TestAGateHaltsDetailHeaderLeadsWithAnswer(t *testing.T) {
 			RunID: "cdt-813-halt", State: tc.state, Ticket: "CDT-813",
 			Halt: &chief.HaltReport{Reason: tc.reason, Budget: 1, Remaining: 1}},
 			ResumeSupported: true}
-		if got := headerVerbOf(detailHeaderVerbs(t, js, other), "answer"); got.visible {
-			t.Errorf("the %s detail header paints Answer: the verb belongs to the gate "+
+		if got := headerVerbOf(detailHeaderVerbs(t, js, other), "answer"); got.live {
+			t.Errorf("the %s detail header paints a live Answer: the verb belongs to the gate "+
 				"halt alone (AC3)", tc.state)
 		}
 	}
@@ -18258,9 +18401,9 @@ func TestAGateHaltsDetailHeaderFillsAnswerAlone(t *testing.T) {
 		`(?s)function renderDetailVerbFill\(detail\) \{.*`+
 			`const fill = detailFillVerb\(detail\);.*\n\s*\}`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\$\("action-" \+ verb\)\.classList\.toggle\("p", verb === fill\);`))
+		`btn\.classList\.toggle\("p", verb === fill && !btn\.disabled\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`gateActions\(d\);\s*renderDetailResume\(d\);\s*renderDetailAnswer\(d\);\s*renderDetailVerbFill\(d\);`))
+		`gateActions\(d\);\s*renderDetailAnswer\(d\);\s*renderDetailVerbFill\(d\);`))
 
 	// The reading: the gate halt's header paints exactly one filled verb, Answer,
 	// over a Resume the gate refused and a Stop that stays live behind it.

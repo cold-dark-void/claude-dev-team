@@ -50,7 +50,9 @@
   const STATES = {
     Runs: { view: "runs", mode: "list" },
     Needs: { view: "triage" },
-    Detail: { view: "detail", open: "run-page" },
+    // CDT-870 AC1: the run detail is an overlay over the Runs page, not a view
+    // of its own — the screen's state is the Runs list with the overlay open.
+    Detail: { view: "runs", mode: "list", open: "run-page", tab: "journal" },
     Today: { view: "summary" },
     Kanban: { view: "runs", mode: "board" },
     Timeline: { view: "runs", mode: "timeline" },
@@ -86,6 +88,11 @@
     }
     if (st.open === "run-page" && need("openDetail", window.openDetail)) {
       await window.openDetail(conf.pick || "");
+      // CDT-870 AC4: the overlay's tab is the page's own verb, so a screen that
+      // measures a tab's rows switches to it the way the operator's click does.
+      if (st.tab && need("showRunTab", window.showRunTab)) {
+        window.showRunTab(st.tab);
+      }
     }
     if (st.open === "run-ticket") {
       // The page's own shortcut: one keydown its document listener answers.

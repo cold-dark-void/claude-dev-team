@@ -9,8 +9,9 @@
 # on a live page.
 #
 # The page's own snippet (witness.js, staged only — never written into the
-# checkout) records body[data-view], location.pathname, the detail pane, the
-# focused panel, and the scroll offset through GET /witness on the lane proxy,
+# checkout) records body[data-view], location.pathname, the raised run-detail
+# overlay, the focused panel, and the scroll offset through GET /witness on the
+# lane proxy,
 # then reloads itself once. The proxy log is the record of what the page
 # painted before and after the refresh, on the page's own clock. A second proxy
 # holds every board read, which is the shape the defect lived in.
@@ -89,8 +90,9 @@ sed -e 's#"/static/fonts/#"/fonts/#g' "$WEB/style.css" > "$STAGED/web/style.css"
 
 cat > "$STAGED/web/witness.js" <<'SNIP'
 // The lane's staged-only witness snippet. It adds no behaviour the page has
-// to have: it reads body[data-view], location.pathname, the detail pane, the
-// focused panel, and the scroll offset, and posts them to the proxy log.
+// to have: it reads body[data-view], location.pathname, the raised run-detail
+// overlay, the focused panel, and the scroll offset, and posts them to the
+// proxy log.
 // mode=refresh  records the place, reloads once, records it again.
 // mode=rail     clicks every rail row and records the address bar.
 // mode=pick     picks a run on three surfaces and records the address bar.
@@ -139,7 +141,7 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
     var n = document.getElementById(id);
     return n ? n.textContent : "";
   };
-  // The panel's own place on the screen: the detail pane scrolls inside its
+  // The panel's own place on the screen: an overlay pane scrolls inside its
   // own box, so a focused panel shows as a moved panel, not as a scrolled
   // window.
   var top = function (id) {
@@ -154,12 +156,15 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
     // witness names a place as view/mode — "runs/board" is the page and mode
     // the old lane saw as two views.
     if (view === "runs") view += "/" + (document.body.dataset.runsMode || "?");
+    // CDT-870 AC1: the run detail is an overlay, so its raised state is its own
+    // witness, read from the attribute the page's CSS visibility rides.
+    var raised = det ? (document.body.dataset.runDetail === "open") : "?";
     return "load=" + loads +
       " view=" + view +
       " path=" + location.pathname +
       " q=" + location.search +
       " run=" + (document.body.dataset.runTicket || "-") +
-      " detail=" + (det ? String(!det.hidden) : "?") +
+      " detail=" + raised +
       " crumb=" + txt("detail-crumb").slice(0, 30) +
       " focus=" + (act && act.id ? act.id : "-") +
       " etop=" + top("detail-events") +
@@ -292,7 +297,7 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
           if (node) {
             node.click();
             post("pick", "surface=" + surface + " path=" + location.pathname +
-              " detail=" + String(!document.getElementById("detail").hidden));
+              " detail=" + String(document.body.dataset.runDetail === "open"));
             setTimeout(then, 700);
             return;
           }
@@ -600,13 +605,16 @@ ok lane "the seeded run $RUN answers /v1/runs"
 
 # --- AC2 / AC3: a refresh keeps the view and the run -------------------
 # Row shape: TAG PATH WANTVIEW CANONICAL KIND [want]
-#   kind=view  the pane is a view; kind=detail  the pane is the run page.
+#   kind=view  the pane is a view; kind=detail the run-detail overlay is raised.
 #   For /runs/{id}/output the want is the focused panel; for /events it is the
 #   scroll offset the focus path earns, compared with the plain run path.
 #   want=open (CDT-867 AC2) asks that the paint of this URL carries the open
 #   Run a ticket state.
 # CDT-867 AC3/AC4: an old path is replaced in place, so its canonical column is
 # its new home; a Runs view mode rides the query and its path is /runs.
+# CDT-870 AC1/AC8: a run path is no longer a view of its own — it is the Runs
+# list with the overlay over it — so the run rows' place is runs/list and the
+# overlay's raised state is the detail column's own witness.
 ROWS="
 today|/today|summary|/today|view|-
 needs|/needs|triage|/needs|view|-
@@ -622,10 +630,10 @@ redir-route|/route|runs/list|/runs|view|open
 alias-summary|/summary|summary|/today|view|-
 alias-triage|/triage|triage|/needs|view|-
 alias-kanban|/kanban|runs/board|/runs|view|-
-run|/runs/$RUN|detail|RUNPATH|detail|-
-run-seam|/runs/$RUN?run=1|detail|RUNPATH|detail|open
-run-out|/runs/$RUN/output|detail|RUNOUT|detail|detail-output
-run-ev|/runs/$RUN/events|detail|RUNEV|detail|-
+run|/runs/$RUN|runs/list|RUNPATH|detail|-
+run-seam|/runs/$RUN?run=1|runs/list|RUNPATH|detail|open
+run-out|/runs/$RUN/output|runs/list|RUNOUT|detail|detail-output
+run-ev|/runs/$RUN/events|runs/list|RUNEV|detail|-
 "
 
 echo "table: path | before refresh (view path) | after refresh (view path) | verdict"
@@ -708,14 +716,17 @@ fi
 echo "table: path with every board read held 12 s | paint at 900 ms | verdict"
 WAVE_AC=AC2 WAVE_WAIT=landed run_wave "slow-board:/board:slow:8112" "slow-run:/runs/$RUN:slow:8112"
 : > /tmp/dl/slow.txt
-for spec in "slow-board:/board:runs/board" "slow-run:/runs/$RUN:detail"; do
-  tag=${spec%%:*}; rest=${spec#*:}; wantp=${rest%%:*}; wantv=${rest##*:}
+# CDT-870 AC1: the run path's place is the Runs list with the overlay raised,
+# so a run row names its view and asks for the overlay in a fourth field.
+for spec in "slow-board:/board:runs/board" "slow-run:/runs/$RUN:runs/list:overlay"; do
+  tag=${spec%%:*}; rest=${spec#*:}; wantp=${rest%%:*}; rest2=${rest#*:}
+  wantv=${rest2%%:*}; ovl=${rest2#*:}
   early=$(wlast early "$tag")
   ev=$(field "$early" view); ep=$(field "$early" path); ed=$(field "$early" detail)
   verdict=PASS
   [ "$ev" = "$wantv" ] || verdict=FAIL
   [ "$ep" = "$wantp" ] || verdict=FAIL
-  if [ "$wantv" = detail ]; then [ "$ed" = true ] || verdict=FAIL; fi
+  if [ "$ovl" = overlay ]; then [ "$ed" = true ] || verdict=FAIL; fi
   printf 'table: %-26s | %-22s | %s\n' "$wantp" "${ev:-none} ${ep:-none}" "$verdict"
   echo "$tag $verdict" >> /tmp/dl/slow.txt
 done
@@ -737,14 +748,15 @@ echo "table: path with every board read held 12 s | paint at 14 s (after the rea
 : > /tmp/dl/slow-landed.txt
 # CDT-867 AC4: by the landed sample the redirect has landed — the bar carries the
 # old path's new home (/runs), the view it painted is the same one.
-for spec in "slow-board:/runs:runs/board" "slow-run:/runs/$RUN:detail"; do
-  tag=${spec%%:*}; rest=${spec#*:}; wantp=${rest%%:*}; wantv=${rest##*:}
+for spec in "slow-board:/runs:runs/board" "slow-run:/runs/$RUN:runs/list:overlay"; do
+  tag=${spec%%:*}; rest=${spec#*:}; wantp=${rest%%:*}; rest2=${rest#*:}
+  wantv=${rest2%%:*}; ovl=${rest2#*:}
   landed=$(wlast landed "$tag")
   lv=$(field "$landed" view); lp=$(field "$landed" path); ld=$(field "$landed" detail); lc=$(field "$landed" crumb)
   verdict=PASS
   [ "$lv" = "$wantv" ] || verdict=FAIL
   [ "$lp" = "$wantp" ] || verdict=FAIL
-  if [ "$wantv" = detail ]; then
+  if [ "$ovl" = overlay ]; then
     [ "$ld" = true ] || verdict=FAIL
     case "$lc" in probe|"") verdict=FAIL ;; esac
   fi

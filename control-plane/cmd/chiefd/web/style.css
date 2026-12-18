@@ -218,11 +218,14 @@ header {
 
 /* --- View routing (AC1) --------------------------------------------- */
 main { display: block; }
-body[data-view="detail"] #board,
 body[data-view="runs"] #board,
 body[data-view="summary"] #board,
 body[data-view="chat"] #board { display: none; }
-body:not([data-view="detail"]) #detail { display: none; }
+/* CDT-870 AC1: the run detail is an overlay, not a view. It paints only while
+   the page says one is open, and the page it sits over keeps its own paint —
+   no view retires behind it, so the Runs list stays rendered and scrolled. */
+body:not([data-run-detail="open"]) #detail,
+body:not([data-run-detail="open"]) .detail-scrim { display: none; }
 /* CDT-868 AC1/AC5: the Runs page is one section, and the mode it shows is the
    body's own. A mode container the page does not show leaves the paint. */
 #runs-body { display: flex; flex: 1; min-height: 0; }
@@ -1053,23 +1056,39 @@ body[data-view="triage"][data-screen="desktop"] #board {
 }
 .decision-foot { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 
-/* --- AC3: the detail screen (detail.html, CDT-763-F2 T14) ------------
-   The 44px head (the Runs › id crumb, the gate verbs right), the content
-   column (title, why prose, the sunk session log, the steer input, the
-   premise), and the 300px det pane (props grid, activity). */
+/* --- AC3: the run-detail overlay (detail.html, CDT-763-F2 T14; the overlay
+   shape is CDT-870 AC1) --------------------------------------------------
+   The scrim dims the page behind; the panel is chief-linear's card2 — 900px,
+   72px from the top, 760px tall — with the 44px head (the "Runs ›" page crumb
+   and the Close verb), the five-tab strip, the tab's panel (the content column
+   and the 300px det pane), and the action row with the steer note. */
+.detail-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(10,10,12,.28);
+}
 .detail {
-  border: 0;
+  position: fixed;
+  left: 50%;
+  top: 72px;
+  transform: translateX(-50%);
+  z-index: 51;
+  width: min(900px, calc(100vw - 32px));
+  max-height: min(760px, calc(100vh - 96px));
+  border: 1px solid var(--line2);
   background: var(--app);
+  border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(0,0,0,.22);
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: 0;
-  max-width: none;
   margin: 0;
-  border-radius: 0;
-  flex: 1;
-  min-height: 0;
+  overflow: hidden;
 }
+body.dark .detail-scrim { background: rgba(0,0,0,.55); }
+body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
 .detail-head {
   min-height: 44px;
   flex: none;
@@ -1087,14 +1106,49 @@ body[data-view="triage"][data-screen="desktop"] #board {
   font-size: 13px;
   color: var(--t2);
 }
-#detail-back {
-  margin: 0; padding: 0;
-  border: 0; background: none;
+/* The page crumb names the page the overlay sits over (CDT-870 AC1): a word,
+   never a link — the way back is the row's Close verb. */
+.crumb-page { color: var(--t2); }
+.crumb-title { color: var(--t2); font-weight: 400; overflow-wrap: anywhere; }
+#detail-close { margin: 0; flex: none; }
+/* AC4: the overlay's one tab strip. */
+.run-tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 8px 20px 0;
+  border-bottom: 1px solid var(--line);
+}
+.run-tab {
+  height: 26px;
+  display: flex;
+  align-items: center;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px 5px 0 0;
+  background: transparent;
   color: var(--t2);
-  font: 400 13px/1.4 var(--sans);
+  font: 400 12px/1 var(--sans);
   cursor: pointer;
 }
-#detail-back:hover { color: var(--t1); }
+.run-tab[aria-selected="true"] { color: var(--t1); background: var(--hover); }
+.run-pane { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.run-pane[hidden] { display: none; }
+/* The overlay's scroll regions: the tab's panel and the det pane. */
+.run-tabs + .refusal { flex: none; }
+.detail-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--line);
+}
+.verb-reason { margin: 0; color: var(--t2); font-size: 12px; min-height: 0; }
+.verb-reason:empty { display: none; }
+.detail-return { margin: 0; color: var(--t3); font-size: 11.5px; }
+.detail-return kbd { font: 11px/1 var(--mono); }
+/* The overlay's tabs paint no scrollbar of their own. */
 .crumb-run {
   color: var(--t1);
   font-size: 13px;
@@ -1131,6 +1185,11 @@ body[data-view="triage"][data-screen="desktop"] #board {
   overflow-y: auto;
   min-height: 0;
 }
+/* The det pane is the overview tab's column: the facts, the status, and the
+   activity rail belong to the run's reading, not to a transcript (CDT-870
+   AC5). It sits after the pane's own rule so the pane's shape stays the first
+   reading of `.detail-det`. */
+#detail:not([data-run-tab="overview"]) .detail-det { display: none; }
 .props { display: grid; grid-template-columns: 96px 1fr; row-gap: 10px; margin: 0 0 20px; }
 .props dt { color: var(--t2); font-weight: 400; }
 .props dd { margin: 0; display: flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
@@ -2159,7 +2218,8 @@ body[data-view="runs"][data-runs-mode="timeline"] .timeline-lanes::after {
 }
 
 /* --- CDT-715-C5: Main (01) and Run detail (06) wear their artboards -------
-   Every rule is scoped to body[data-view="runs"][data-runs-mode="list"] or body[data-view="detail"],
+   Every rule is scoped to body[data-view="runs"][data-runs-mode="list"] or to
+   the run-detail overlay (#detail, CDT-870 AC1),
    so no other view's computed values move. The geometry is the artboard's —
    its shell, its table and pills, its drawer log, its fact cards, its journal
    window, and its steer island — and every value inside them is the journal's.
@@ -2169,14 +2229,13 @@ body[data-view="runs"][data-runs-mode="timeline"] .timeline-lanes::after {
 /* The shell (Main.html:25, RunDetail.html:23): body carries margin:0 auto,
    max-width:80rem, and 1rem of side padding, which measures the root at 1233,
    not the artboard's 1265. */
-body[data-view="runs"][data-runs-mode="list"],
-body[data-view="detail"] { margin: 0; max-width: none; padding: 0; }
+body[data-view="runs"][data-runs-mode="list"] { margin: 0; max-width: none; padding: 0; }
 
 /* The artboard's face on the root (Main.html:25, RunDetail.html:23): the exact
    two-family list, never var(--sans) — Layer B compares the computed
    font-family string, and :root --sans expands to the five-family stack. */
 body[data-view="runs"][data-runs-mode="list"] [data-conf="view-root"],
-body[data-view="detail"] [data-conf="view-root"] {
+#detail[data-conf="view-root"] {
   font-family: Inter, sans-serif;
   color: var(--text);
 }
@@ -2204,16 +2263,9 @@ body[data-view="runs"][data-runs-mode="list"] #view-runs {
    row and the pane scrolls its own overflow. */
 body[data-view="runs"][data-runs-mode="list"] .board-layout { flex: 1; min-height: 0; }
 
-/* The detail screen fills the content column: the head row, then the body
-   (the content column and the det pane share the row). */
-body[data-view="detail"] main {
-  min-height: var(--view-fill);
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
+/* The detail overlay carries its own layout (CDT-870 AC1): the head row, the
+   tabs, the tab's body, and the action row, all inside the fixed panel. The
+   page it sits over keeps the Runs shell's own fill. */
 
 /* --- CDT-715-C6: Triage (10) wears its artboard (artboard 10, Triage) -------
    Every rule is scoped to body[data-view="triage"], so no other view's
@@ -2568,7 +2620,6 @@ body[data-screen="desktop"][data-rail="collapsed"] #nav-needs-dot {
 body[data-view="summary"][data-screen="mobile"] > header,
 body[data-view="triage"][data-screen="mobile"] > header,
 body[data-view="chat"][data-screen="mobile"] > header,
-body[data-view="detail"][data-screen="mobile"] > header,
 body[data-view="runs"][data-runs-mode="timeline"][data-screen="mobile"] > header,
 body[data-view="runs"][data-runs-mode="board"][data-screen="mobile"] > header {
   position: fixed;
@@ -3795,6 +3846,55 @@ body[data-run-ticket="open"] [data-run-ticket-open] {
 /* The shared pick (AC3): one run, marked wherever the page shows it. */
 .kanban-card.sel { border-color: var(--t1); background: var(--hover); }
 .timeline-lane.sel { background: var(--hover); }
+
+/* --- CDT-870: the run-detail overlay's action row, tabs, and scrollbars ---
+   AC7: a verb the run cannot take stays in the row, disabled, and its reason
+   reads as text in the row's own status line. AC9 (folds CDT-817): the output
+   tab's scrollable surfaces paint their scrollbar from the theme tokens, in
+   light and in dark. AC10: every colour is a chief-linear token. */
+.detail-foot .actions .b:disabled { color: var(--t3); border-color: var(--line); background: var(--sunk); }
+body.dark .detail-foot .actions .b:disabled { color: var(--t3); border-color: var(--line); background: var(--sunk); }
+.run-tab:disabled { color: var(--t3); }
+.output,
+.detail-main {
+  scrollbar-color: var(--line2) var(--sunk);
+  scrollbar-width: thin;
+}
+.output::-webkit-scrollbar,
+.detail-main::-webkit-scrollbar { width: 10px; height: 10px; }
+.output::-webkit-scrollbar-track,
+.detail-main::-webkit-scrollbar-track { background: var(--sunk); }
+.output::-webkit-scrollbar-thumb,
+.detail-main::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 5px; }
+.output::-webkit-scrollbar-corner,
+.detail-main::-webkit-scrollbar-corner { background: var(--sunk); }
+body.dark .output,
+body.dark .detail-main { scrollbar-color: var(--line2) var(--sunk); }
+body.dark .output::-webkit-scrollbar-track,
+body.dark .detail-main::-webkit-scrollbar-track { background: var(--sunk); }
+body.dark .output::-webkit-scrollbar-thumb,
+body.dark .detail-main::-webkit-scrollbar-thumb { background: var(--line2); }
+/* The stages tab's rows and the decisions tab's cards ride the journal's own
+   shape: a time cell, the row's words, and the grey ink between them. */
+.stages,
+.decisions { list-style: none; margin: 0; padding: 0; }
+.stages li,
+.decisions li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.stages .ts,
+.decisions .ts { font: 12px/1.6 var(--mono); color: var(--t3); width: 92px; flex: none; }
+.stages .word { color: var(--t1); }
+.stages .dur,
+.decisions .note { color: var(--t2); font-size: 12px; }
+.decisions .gate { color: var(--t1); }
+.decisions .verdict { color: var(--t2); }
 
 /* CDT-868 AC1: one Runs page shows one mode, and every other view-root folds.
    The mode rules above state display on their own container

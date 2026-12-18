@@ -152,7 +152,11 @@ has AC1 "the inbox paints both counts" "$APP" "updateRailCounts(rows, waiting)"
 # aria-current names the current item, and Runs stays current for its modes.
 has AC1 "the rail marks the current row" "$APP" '$(id).setAttribute("aria-current", "page")'
 has AC1 "the rail clears the others" "$APP" '$(id).removeAttribute("aria-current")'
-has AC1 "the runs modes mark the Runs row" "$APP" 'const RAIL_ROW = { runs: "runs", detail: "runs" };'
+# CDT-870 AC1 retires the run detail's own view: the overlay sits over the Runs
+# page, so the map names the Runs row alone and no detail view lights a row.
+has AC1 "the runs modes mark the Runs row" "$APP" 'const RAIL_ROW = {'
+has AC1 "the Runs row is the map's only row" "$APP" '  runs: "runs",'
+hasnt AC1 "the rail map names no run-detail view" "$APP" 'detail: "runs"'
 has AC1 "the row is read through the id table" "$APP" 'const railRow = RAIL_ROW_ID[view] || "";'
 has AC1 "the mark follows that table" "$APP" 'if (id === railRow) $(id).setAttribute("aria-current", "page");'
 count_is AC1 "the markup starts on Needs you" "$INDEX" 'id="nav-triage" type="button" aria-current="page"' 1
@@ -193,7 +197,11 @@ has AC2 "the seam builds no node" "$APP" "opening builds no node, loads no page,
 # element, closed in the markup, the page's only start-work form.
 count_is AC2 "the page ships the dialog once" "$INDEX" 'id="run-ticket"' 1
 count_is AC2 "the dialog ships closed" "$INDEX" '<div id="run-ticket-backdrop" class="rt-backdrop" hidden' 1
-count_is AC2 "the dialog is the page's one modal" "$INDEX" 'role="dialog" aria-modal="true"' 1
+# CDT-870 AC1 adds the page's second modal: the run-detail overlay, which the
+# seam layers above (CDT-869 AC1). The page ships exactly these two, each named.
+count_is AC2 "the page ships the seam and the overlay as its two modals"   "$INDEX" 'role="dialog" aria-modal="true"' 2
+has AC2 "the seam is the first modal" "$INDEX"   '<section id="run-ticket" class="rt-dlg" role="dialog" aria-modal="true"'
+has AC2 "the run-detail overlay is the second" "$INDEX"   '<aside id="detail" class="detail" role="dialog" aria-modal="true" aria-label="Run detail"'
 count_is AC2 "no command palette survives in the markup" "$INDEX" 'id="palette-backdrop"' 0
 has AC2 "the sheet styles the open state" "$CSS" 'body[data-run-ticket="open"] [data-run-ticket-open]'
 KEY=$(awk '/ev.key !== "k"/{f=1} f{print} f&&/^}\);/{exit}' "$APP")
@@ -275,7 +283,7 @@ has AC4 "the run page derives the seam from its URL" "$APP" \
 count_is AC4 "every URL paint derives it, close on the three painters" "$APP" "else closeRunTicket();" 3
 count_is AC4 "the two view painters open on the URL's ask" "$APP" "if (open) openRunTicket();" 2
 DET=$(awk '/^async function openDetail\(runID, focus = ""\)/{f=1} f{print} f&&/^}$/{exit}' "$APP")
-DW=$(printf '%s\n' "$DET" | grep -n 'writePath(pathForRun(runID, focus));' | cut -d: -f1 | head -1)
+DW=$(printf '%s\n' "$DET" | grep -n 'writePath(pathForRun(runID, pathFocusForTab(detailTab)));' | cut -d: -f1 | head -1)
 DS=$(printf '%s\n' "$DET" | grep -n 'runTicketWanted(splitURL(location.search)' | cut -d: -f1 | head -1)
 if [ -n "$DW" ] && [ -n "$DS" ] && [ "$DW" -lt "$DS" ]; then
   row AC4 "the detail re-derives it after its own path write" "path write < seam read" "$DW < $DS" PASS
@@ -331,8 +339,8 @@ hasnt CX "the live walk mirrors no mode table" "$WALK" "var MODE_TAB = {"
 # read a byte-identical string out of the app's own source, so no waiver line
 # is needed anywhere in this file.
 for LINE in 'summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",' \
-            'runs: "nav-runs", detail: "nav-runs",' \
-            'const RAIL_ROW = { runs: "runs", detail: "runs" };' \
+            'runs: "nav-runs",' \
+            'const RAIL_ROW = {' \
             '["list", "runs-mode-list", "/runs?view=list"],'; do
   count_is CX "the canonical line ships once in app.js" "$APP" "$LINE" 1
   hasnt CX "geometry.js holds no copy of that line" "$GEOMETRY" "$LINE"

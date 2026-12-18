@@ -152,7 +152,10 @@ count_is AC1 "the page ships the dialog once" "$INDEX" 'id="run-ticket"' 1
 count_is AC1 "the dialog ships its scrim once" "$INDEX" 'id="run-ticket-backdrop"' 1
 has AC1 "the dialog is a modal dialog" "$INDEX" 'role="dialog" aria-modal="true"'
 has AC1 "the dialog names itself" "$INDEX" 'aria-label="Run a ticket"'
-count_is AC1 "the page ships one modal role" "$INDEX" 'role="dialog"' 1
+# CDT-870 AC1: the page's second modal is the run-detail overlay the seam layers
+# above, so the shipped page carries exactly two — the seam and the overlay.
+count_is AC1 "the page ships the seam and the overlay as its two modals" \
+  "$INDEX" 'role="dialog"' 2
 # The retired surfaces paint nothing: the palette's markup and the old page are
 # gone from the shipped page (AC9 owns the route law).
 count_is AC1 "the command palette's markup is retired" "$INDEX" 'id="palette-backdrop"' 0
@@ -907,8 +910,10 @@ else
         row AC1 "$3" "exactly $2" "$got" FAIL
       fi
     }
-    pcount 'role="dialog"' 1 "$SCR paints one modal dialog"
-    pcount 'aria-modal="true"' 1 "$SCR paints the modal marker"
+    # CDT-870 AC1: the run-detail overlay is the page's second modal, painted
+    # closed under the seam, so the dump carries the pair on every shot.
+    pcount 'role="dialog"' 2 "$SCR paints the seam and the overlay"
+    pcount 'aria-modal="true"' 2 "$SCR paints both modal markers"
     pcount 'id="palette-backdrop"' 0 "$SCR paints no command palette"
     pcount 'id="route-view"' 0 "$SCR paints no route page"
     # The scrim's hidden attribute is gone: the overlay is up over the page.
@@ -1097,7 +1102,7 @@ SHOTS_LIB="$WEB/test-shots-lib.sh"
 for DEF in 'css_decls\(\) \{' 'ihdr\(\) \{' 'md5\(\) \{' 'run_shot\(\) \{'; do
   count_re CX "test-shots-lib.sh ships $DEF once" "$SHOTS_LIB" "^$DEF" 1
   for LANE in "$WEB/test-chief-shell.sh" "$WEB/test-chief-runs.sh" \
-              "$WEB/test-chief-run-ticket.sh"; do
+              "$WEB/test-chief-run-ticket.sh" "$WEB/test-chief-run-detail.sh"; do
     count_re CX "${LANE##*/} copies no $DEF" "$LANE" "^$DEF" 0
     has CX "${LANE##*/} sources the shared helper" "$LANE" '. "$SHOTS"'
   done

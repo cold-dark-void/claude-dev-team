@@ -17,6 +17,7 @@
   const chatRows = (fx.provenance && fx.provenance.chat) || [];
   const transcripts = (fx.provenance && fx.provenance.transcript) || {};
   const subagentSets = (fx.provenance && fx.provenance.subagents) || {};
+  const decisionSets = (fx.provenance && fx.provenance.decisions) || {};
   const HOST_BY_COMMAND = { claude: "claude-code", grok: "grok", omp: "omp" };
 
   // attemptFromRunID (chief/detail.go): 1 for a plain slug, N for "-r<N>".
@@ -344,12 +345,21 @@
   window.__fixtures = {
     runID: (fx.provenance && fx.provenance.pick) || "",
     lookup(url) {
-      const runDoc = /^\/v1\/runs\/([^/]+)(\/events|\/output|\/subagents)?$/.exec(url);
+      const runDoc = /^\/v1\/runs\/([^/]+)(\/events|\/output|\/subagents|\/decisions)?$/.exec(url);
       if (runDoc) {
         const rows = byRun.get(decodeURIComponent(runDoc[1]));
         if (!rows) return undefined;
         if (runDoc[2] === "/events") {
           return { run_id: runDoc[1], events: rows };
+        }
+        if (runDoc[2] === "/decisions") {
+          // The decision cards chiefd reads off the ticket's ledger set
+          // (chief.RunDecisions, SPEC-056 ### CDT-870 AC6). The window records
+          // the cards the artboard depicts in provenance.decisions, keyed by
+          // run; a run with none answers the empty list the service serves for
+          // a ticket with no ledger — the tab's explicit empty reading.
+          const d = decisionSets[runDoc[1]];
+          return { run_id: runDoc[1], decisions: (d && d.cards) || [] };
         }
         if (runDoc[2] === "/subagents") {
           // The helper agents chiefd reads off the host session tree

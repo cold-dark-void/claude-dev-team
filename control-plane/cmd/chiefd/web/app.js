@@ -118,10 +118,13 @@ const VIEWS = [
 
 // RAIL_ROW maps a view onto the rail row that is current for it (CDT-867 AC1).
 // The rail carries four rows — Needs you, Runs, Chat, Today — so the Runs row
-// answers the list, the board mode, the timeline mode, and an open run detail,
-// and a view with no row of its own (the console, the run detail's own page)
-// lights nothing.
-const RAIL_ROW = { runs: "runs", detail: "runs" };
+// answers the list, the board mode, and the timeline mode, and a view with no
+// row of its own (the console) lights nothing. CDT-870 AC1 retires the run
+// detail's own view: the detail is an overlay that sits over the Runs page, so
+// the Runs row stays current while it is open and the map names no detail view.
+const RAIL_ROW = {
+  runs: "runs",
+};
 
 // RAIL_ROW_ID is that row's element id, in one table (CDT-867 AC1): the row a
 // view's click reaches and the row showView marks are the same cell, and the
@@ -129,7 +132,7 @@ const RAIL_ROW = { runs: "runs", detail: "runs" };
 // lane ships its own copy of the shell's shape.
 const RAIL_ROW_ID = {
   summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",
-  runs: "nav-runs", detail: "nav-runs",
+  runs: "nav-runs",
 };
 
 // --- The page header, built (CDT-867 AC2, Copy-extract) ---------------------
@@ -416,13 +419,228 @@ const REDIRECTS = {
   "/kanban": "/runs?view=board",
 };
 
-// RUN_PATH is the detail page and its two focuses (D2): /runs/{run_id},
-// /runs/{run_id}/output, and /runs/{run_id}/events. The detail page shows the
-// session output and the journal together, so the focus words name a panel.
+// RUN_PATH is the detail overlay and its two focuses (D2, CDT-870 AC8):
+// /runs/{run_id}, /runs/{run_id}/output, and /runs/{run_id}/events.
 const RUN_PATH = /^\/runs\/([^/]+)(?:\/(output|events))?$/;
 
-// RUN_PANELS maps each focus word onto the panel it focuses.
-const RUN_PANELS = { output: "detail-output", events: "detail-events" };
+// RUN_TABS is the overlay's one tab strip (CDT-870 AC4): the tab word, its
+// control, and the panel it shows, in the order the strip reads. The table is
+// published (window, below) so the conformance lanes drive the tabs through the
+// page's own shape and ship no copy of it.
+const RUN_TABS = [
+  ["overview", "run-tab-overview", "run-pane-overview"],
+  ["output", "run-tab-output", "run-pane-output"],
+  ["stages", "run-tab-stages", "run-pane-stages"],
+  ["journal", "run-tab-journal", "run-pane-journal"],
+  ["decisions", "run-tab-decisions", "run-pane-decisions"],
+];
+
+// RUN_PANELS maps each focus word onto the tab its path opens (D2, CDT-870
+// AC8): /runs/{run}/output opens the output tab and /runs/{run}/events the
+// journal tab; every other path and opener opens the overview.
+const RUN_PANELS = {
+  overview: "overview", output: "output", stages: "stages",
+  journal: "journal", events: "journal", decisions: "decisions",
+};
+
+// The overlay's shape tables, published for the conformance lanes (CDT-867's
+// Copy-extract rule): the lanes drive the five tabs and their deep-link words
+// through the page's own tables and ship no copy of them.
+window.RUN_TABS = RUN_TABS;
+window.RUN_PANELS = RUN_PANELS;
+
+// runTabFor names the tab a focus word opens; an unknown word is the overview.
+function runTabFor(focus) {
+  return RUN_PANELS[focus] || "overview";
+}
+
+// pathFocusForTab is the inverse: the path word a tab's own deep link carries
+// (AC8). The tabs that ship no path of their own write the bare run path.
+function pathFocusForTab(tab) {
+  return tab === "output" ? "output" : (tab === "journal" ? "events" : "");
+}
+
+// --- The run-detail overlay (CDT-870 AC1–AC4) ---------------------------
+// The overlay is one element over the page that stays: the scrim dims it and
+// the panel holds the run. `detailReturn` is the place the click came from —
+// the view, the Runs view mode, that mode's reading position, the window's
+// scroll, and the control that opened the overlay — so Close, Esc, and Back
+// give it back (AC2, AC3). `detailTab` is the tab the panel shows; a tab switch
+// is page state, never a URL (AC4).
+let detailTab = "overview";
+let detailReturn = null;
+let detailOpener = null;
+
+function isDetailOpen() {
+  return document.body.dataset.runDetail === "open";
+}
+
+// captureDetailReturn reads the place the overlay will sit over, and saves the
+// reading position it must hand back: each Runs mode keeps its own scroll, and
+// every other page's rows ride the window's. A cold deep link names its own
+// view — the page the overlay sits over is the Runs list (AC8).
+function captureDetailReturn(fromView) {
+  saveRunsScroll();
+  const at = document.activeElement;
+  detailOpener = at && at !== document.body && !$("detail").contains(at)
+    ? at : null;
+  detailReturn = {
+    view: fromView || document.body.dataset.view || DEFAULT_VIEW,
+    mode: runsMode,
+    y: window.scrollY || 0,
+  };
+}
+
+// openDetailOverlay paints the place the overlay sits over and raises it. A
+// non-Runs opener lands Runs in list mode (AC3, JOURNEY §3); a Runs opener
+// keeps the mode, the filter, and the scroll the page is on.
+function openDetailOverlay(tab) {
+  const fromRuns = detailReturn ? detailReturn.view === "runs" : true;
+  if (!fromRuns) runsMode = "list";
+  showView("runs");
+  showRunTab(tab);
+  document.body.dataset.runDetail = "open";
+  $("detail-scrim").hidden = false;
+  $("detail").hidden = false;
+}
+
+// closeDetailOverlay folds the overlay and hands the page back the place the
+// click came from: the source view (the Runs page in the mode the operator left,
+// any other page with its window scroll), and the focus on the control that
+// opened it, while that control is still in the page.
+function closeDetailOverlay() {
+  const at = detailReturn;
+  document.body.dataset.runDetail = "";
+  $("detail-scrim").hidden = true;
+  $("detail").hidden = true;
+  if (at && at.view && at.view !== "runs") {
+    runsMode = at.mode;
+    showView(at.view);
+    window.scrollTo(0, at.y);
+  } else if (at) {
+    runsMode = at.mode;
+    showView("runs");
+    restoreRunsScroll();
+  }
+  detailReturn = null;
+  if (detailOpener && detailOpener.isConnected && detailOpener.focus) {
+    detailOpener.focus({ preventScroll: true });
+  }
+  detailOpener = null;
+}
+
+// showRunTab switches the panel in place (AC4): one tab shows, the head, tabs,
+// and action row stay put, and no history entry or URL moves — the writer is
+// never called from here.
+function showRunTab(tab) {
+  const row = RUN_TABS.find((r) => r[0] === tab) || RUN_TABS[0];
+  detailTab = row[0];
+  $("detail").dataset.runTab = detailTab;
+  for (const [name, tabId, panelId] of RUN_TABS) {
+    const on = name === detailTab;
+    const btn = $(tabId);
+    btn.setAttribute("aria-selected", String(on));
+    btn.tabIndex = on ? 0 : -1;
+    $(panelId).hidden = !on;
+  }
+  // The tabs own their activation hook: the stages tab cuts its rows from the
+  // journal rows the overlay already holds, and the decisions tab reads the
+  // served decisions read (AC5).
+  if (detailTab === "stages") renderStages();
+  if (detailTab === "decisions") loadDecisions();
+}
+
+// detailStops are the overlay's focusable controls, in DOM order, the same
+// reading the Run a ticket dialog's trap uses.
+function detailStops() {
+  return Array.from($("detail").querySelectorAll(
+    "button, input, select, textarea, [href], [tabindex]:not([tabindex='-1'])"))
+    .filter((n) => !n.disabled && n.offsetParent !== null);
+}
+
+// detailTrapTab keeps Tab inside the modal overlay (AC1): the page behind the
+// scrim stays rendered, and a trapless dialog would strand a keyboard user
+// behind it.
+function detailTrapTab(ev) {
+  const stops = detailStops();
+  if (!stops.length) return;
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  const at = document.activeElement;
+  if (ev.shiftKey && (at === first || !$("detail").contains(at))) {
+    ev.preventDefault();
+    last.focus();
+  } else if (!ev.shiftKey && at === last) {
+    ev.preventDefault();
+    first.focus();
+  }
+}
+
+// STAGES_EMPTY and DECISIONS_EMPTY are the two tabs' explicit empty readings
+// (AC5): the page says the journal names no phases, and that the run wrote no
+// decision cards. It never leaves an unlabelled blank, and never invents a row.
+const STAGES_EMPTY = "— the journal names no lifecycle phases for this run —";
+const DECISIONS_EMPTY = "— this run wrote no decision cards —";
+
+// renderStages cuts the stages tab from the journal rows the overlay already
+// holds, with the Runs timeline's own reading (AC5): timelinePhases over the
+// run's served row and its journal rows, the current phase open to now. Each
+// row is one phase — its start, its word, and how long it ran — and the
+// builder invents no stage the journal does not name.
+function renderStages() {
+  const list = $("detail-stages");
+  list.replaceChildren();
+  const r = runs.find((x) => x.run_id === selectedRun) || detailRun;
+  const now = Date.now();
+  const phases = r
+    ? timelinePhases(r, detailEvents, timelineStartEnd(r, detailEvents, now), now)
+    : [];
+  if (!phases.length) {
+    item(list, STAGES_EMPTY);
+    return;
+  }
+  for (const ph of phases) {
+    const li = el("li", "stage");
+    li.appendChild(el("span", "ts", timelineMoment(ph.start, true)));
+    li.appendChild(el("span", "word", ph.word));
+    li.appendChild(el("span", "dur", ph.open
+      ? "running now"
+      : `${stallDurationWords(Math.max(0, Math.round((ph.end - ph.start) / 1000)))} long`));
+    list.appendChild(li);
+  }
+}
+
+// loadDecisions reads the served decisions read (AC6) and paints one row per
+// card: its time, gate, decision, and the facts the card carries. A ledger the
+// store does not have answers 200 with an empty list, which is the tab's empty
+// reading; an unreadable read refuses in the overlay's status region (AC5).
+async function loadDecisions() {
+  const runID = selectedRun;
+  const list = $("detail-decisions");
+  list.replaceChildren();
+  try {
+    const doc = await getJSON(`/v1/runs/${encodeURIComponent(runID)}/decisions`);
+    if (runID !== selectedRun) return;
+    const cards = doc.decisions || [];
+    if (!cards.length) {
+      item(list, DECISIONS_EMPTY);
+      return;
+    }
+    for (const card of cards) {
+      const li = el("li", "decision");
+      li.appendChild(el("span", "ts", fmtAgeShort(card.ts)));
+      li.appendChild(el("span", "gate", card.gate || "gate"));
+      li.appendChild(el("span", "verdict", card.decision || "—"));
+      li.appendChild(el("span", "note", factLine([
+        card.decided_by, card.actor, card.blocking_condition, card.rationale,
+      ])));
+      list.appendChild(li);
+    }
+  } catch (err) {
+    if (runID !== selectedRun) return;
+    showRefusal(`The decision cards are unreadable: ${err.message}`);
+  }
+}
 
 // routingFromURL marks a render the URL drove: it paints, and it writes no
 // history entry of its own, so a back step never grows the history it walks.
@@ -621,14 +839,20 @@ function backThroughHistory() {
   return false;
 }
 
-// focusRunPanel opens the panel a focus path names (D2). The detail page ships
-// no sub-tabs, so the focus is a focus: the named panel takes the reading.
+// focusRunPanel opens the tab a focus path names (D2, CDT-870 AC8): the path's
+// word names the tab, the tab's panel takes the reading, and the URL the page
+// already carries is untouched — opening a tab is no navigation (AC4).
 function focusRunPanel(focus) {
-  const id = RUN_PANELS[focus];
-  if (!id) return;
-  const node = $(id);
+  const tab = RUN_PANELS[focus];
+  if (!tab) return;
+  showRunTab(tab);
+  const row = RUN_TABS.find((r) => r[0] === tab) || RUN_TABS[0];
+  const node = $(row[2]);
   node.scrollIntoView({ block: "center" });
-  if (node.focus) node.focus({ preventScroll: true });
+  // The panel's own scrollable surface takes the reading, so the browser's
+  // focus lands on the node the operator scrolls (AC8's focus path).
+  const target = node.querySelector("[tabindex]") || node;
+  if (target.focus) target.focus({ preventScroll: true });
 }
 
 // openPath paints the place a URL names: the run detail with that run
@@ -704,8 +928,12 @@ function paintBootPath() {
   routingFromURL = true;
   try {
     if (run) {
-      $("detail").hidden = false;
-      showView("detail");
+      // AC8: a cold run path paints the Runs page in list mode with the
+      // overlay's reading state up, so a refresh of a deep link never flashes
+      // the home view. The overlay's reads fill it when the rows land.
+      captureDetailReturn("runs");
+      selectedRun = run.runID;
+      openDetailOverlay(runTabFor(run.focus));
       return;
     }
     const open = runTicketWanted(at.params);
@@ -4260,13 +4488,19 @@ async function openDetail(runID, focus = "") {
     outputES = null;
   }
   streamedLines = 0;
+  // AC2/AC3: the place this click came from is saved before anything paints,
+  // so Close, Esc, and Back can hand it back with its mode, filter, scroll, and
+  // focus.
+  captureDetailReturn();
   selectedRun = runID;
   detailRun = null;
   lastTail = null;
-  $("detail").hidden = false;
+  // The opened row is the page's shared pick: the list behind the scrim shows
+  // it as the selected row, and it stays selected when the overlay closes.
+  markRunsPick(runID);
   showRunFound();
-  showView("detail");
-  writePath(pathForRun(runID, focus));
+  openDetailOverlay(runTabFor(focus));
+  writePath(pathForRun(runID, pathFocusForTab(detailTab)));
   // The URL owns the seam (AC4): a run page re-derives the Run a ticket open
   // state from the URL the page ends on — the path a click wrote carries no
   // run=1, and a deep link's own query is honoured. No stale open state rides
@@ -4281,6 +4515,7 @@ async function openDetail(runID, focus = "") {
   const picked = runs.find((x) => x.run_id === runID);
   const pickedKey = picked ? runKey(picked) : PROBE_KEY;
   $("detail-crumb").textContent = pickedKey;
+  $("detail-crumb-title").textContent = picked ? runSubject(picked) : "";
   $("detail-run").textContent = picked ? runHeading(picked) : pickedKey;
   $("detail-why").textContent = "";
   hideRefusal();
@@ -4289,16 +4524,19 @@ async function openDetail(runID, focus = "") {
   $("detail-fields").replaceChildren();
   $("detail-facts").replaceChildren();
   $("detail-events").replaceChildren();
+  $("detail-stages").replaceChildren();
+  $("detail-decisions").replaceChildren();
   helperSet = { run_id: runID, subagents: [], reason: "" };
   $("detail-helper-rows").replaceChildren();
   $("detail-helpers").hidden = true;
   $("detail-output").textContent = "";
   $("output-meta").textContent = "";
   $("output-silent").textContent = "";
-  markSelected();
-  window.scrollTo(0, 0);
-  // A run the API does not serve answers 404: the page renders its named
-  // "run not found" state and reads no further (SPEC-050 D5).
+  // AC1: the overlay takes the reading, and the page behind it keeps its own
+  // scroll — the list is dimmed, never moved.
+  $("detail-close").focus({ preventScroll: true });
+  // A run the API does not serve answers 404: the overlay renders its named
+  // "run not found" state and reads no further (SPEC-050 D5, CDT-870 AC5).
   if (!(await readDetail())) return;
   await loadEvents(runID);
   await loadSubagents(runID);
@@ -4307,8 +4545,8 @@ async function openDetail(runID, focus = "") {
   // The pane's tail poll is the fallback: it runs while the journal stream is
   // down, and the stream's own frames feed the pane while it is up (M10).
   if (!journalStreamUp) armOutputPoll();
-  // D2: /runs/{run_id}/output and /runs/{run_id}/events open this page on the
-  // panel their path names.
+  // D2: /runs/{run_id}/output and /runs/{run_id}/events open the overlay on the
+  // tab their path names (AC8).
   focusRunPanel(focus);
 }
 
@@ -4328,20 +4566,25 @@ function showRunNotFound() {
   $("detail-notfound-pane").hidden = false;
   $("detail").querySelector(".actions").hidden = true;
   $("detail").querySelector(".detail-head .crumbs").hidden = true;
+  $("detail").querySelector(".run-tabs").hidden = true;
+  $("verb-reason").textContent = "";
   $("detail-notfound-crumb").textContent = id;
   $("detail-notfound-copy").textContent =
     `No run in the journal has the id ${id}.`;
   $("detail-body").hidden = true;
+  $("detail-foot").hidden = true;
 }
 
-// showRunFound re-reveals the detail page's own chrome after a not-found
-// paint: the state swap must leave the page exactly as a run's own opening
-// drew it, so the next detail opens from a whole shell.
+// showRunFound re-reveals the overlay's own chrome after a not-found paint: the
+// state swap must leave the overlay exactly as a run's own opening drew it, so
+// the next detail opens from a whole shell.
 function showRunFound() {
   $("detail-notfound-pane").hidden = true;
   $("detail").querySelector(".actions").hidden = false;
   $("detail").querySelector(".detail-head .crumbs").hidden = false;
+  $("detail").querySelector(".run-tabs").hidden = false;
   $("detail-body").hidden = false;
+  $("detail-foot").hidden = false;
 }
 
 // readDetail reads the detail document once and renders it. An absent run
@@ -4361,11 +4604,14 @@ async function readDetail() {
   }
 }
 
-// closeDetail hides the pane and lands the page on its home view. The nav
-// closes the pane on its way to a target view and passes writeHistory false:
-// the target's own path is the entry that nav writes, so one rail click from a
-// run costs one history entry (SPEC-050 D3).
+// closeDetail folds the overlay and returns the operator to the place the
+// overlay opened over (CDT-870 AC2): the browser's own back step when the page
+// has a prior in-page entry, and the Runs list in place when it has none. The
+// nav closes the overlay on its way to a target view and passes writeHistory
+// false: the target's own path is the entry that nav writes, so one rail click
+// from a run costs one history entry (SPEC-050 D3).
 function closeDetail(writeHistory = true) {
+  const opened = selectedRun;
   selectedRun = "";
   detailRun = null;
   lastTail = null;
@@ -4375,10 +4621,30 @@ function closeDetail(writeHistory = true) {
     outputES = null;
   }
   streamedLines = 0;
-  $("detail").hidden = true;
-  showView("triage");
-  if (writeHistory) writePath(VIEW_PATHS[DEFAULT_VIEW]);
+  closeDetailOverlay();
+  // AC2: Close, Esc, and Back are one path. The page's own history step returns
+  // to the entry the click came from — the same Runs mode, filter, and scroll,
+  // or the source page — and popstate paints it.
+  if (writeHistory && backThroughHistory()) return;
+  // The cold deep link has no entry to return to: the run path is replaced in
+  // place by the Runs list (no new entry, no reload), in list mode, with the
+  // row the operator opened still selected.
+  if (writeHistory) replaceRunPathWithList();
+  if (opened) markRunsPick(opened);
   markSelected();
+}
+
+// replaceRunPathWithList is the cold deep link's close (AC2): the run path in
+// the address bar becomes the Runs list's own path with
+// history.replaceState, so no entry is written and Back keeps the page the
+// operator came in from. A file:// origin refuses the write; the paint below
+// runs either way.
+function replaceRunPathWithList() {
+  try {
+    history.replaceState(history.state, "", RUNS_MODE_PATHS.list);
+  } catch (err) { /* file:// keeps the in-place paint */ }
+  runsMode = "list";
+  showView("runs");
 }
 
 // refreshSelected re-reads the selected run on the board's cadence so the
@@ -4399,6 +4665,10 @@ function renderDetail(d) {
   // key reads as no subject (CDT-806 AC3), so the head falls back to the key.
   $("detail-run").textContent = runHeading(d);
   $("detail-crumb").textContent = runKey(d);
+  // The head carries the key and the subject the overlay sits over, the
+  // mockup's "Runs › CDT-854 — subject" line (CDT-870 AC1).
+  $("detail-crumb-title").textContent = runSubject(d)
+    ? `— ${runSubject(d)}` : "";
   // The why prose is the page's one plain-sentence reader — the same reading
   // the decision pane and the det pane print (T14).
   $("detail-why").textContent = decisionWhy(d);
@@ -4440,7 +4710,6 @@ function renderDetail(d) {
   renderEarlierAttempts(d);
   renderHelpers(d);
   gateActions(d);
-  renderDetailResume(d);
   renderDetailAnswer(d);
   renderDetailVerbFill(d);
 }
@@ -5304,12 +5573,12 @@ function stopOutputPoll() {
 }
 
 // --- The operator actions ------------------------------------------
-// Stop, Resume, Retry ride POST /v1/runs/{run}/<verb>. A button is hidden
-// for a state that cannot take the action and disabled only while the
-// state is unsettled (no detail read yet). A host with no resume route in
-// the capability matrix shows no Resume button at all — Retry only. The
-// detail header's buttons and the decision pane's cards ride this one
-// table; a stalled run is gated as halted (CDT-697 AC5).
+// Stop, Resume, Retry ride POST /v1/runs/{run}/<verb>. CDT-870 AC7 (amending
+// CDT-811 AC2): the action row is the operator's verb row, so every verb it
+// ships is present and visible — a verb the run's state, host, or budget
+// cannot take renders DISABLED and names its reason, as its title and as visible
+// text beside the row. The detail header's buttons and the decision pane's cards
+// ride this one table; a stalled run is gated as halted (CDT-697 AC5).
 const ACTIONS = [
   // Stop is valid from the parked halt too (SPEC-044 CDT-731 AC7): a run in
   // halted on a workflow halt waits on the operator, so the operator may close it.
@@ -5341,14 +5610,51 @@ const ACTIONS = [
   { id: "action-retry", verb: "retry", from: ["failed", "halted", "stopped"], refusesSpentBudget: true, body: {} },
 ];
 
+// NOT_SETTLED words the row's verbs before the detail read lands: the verdict
+// is the run's, and the run is not read yet (CDT-870 AC7). NO_RESUME_ROUTE is
+// the row's word for the host the capability matrix carries no resume route
+// for — the same reading the decision card's tag and the props grid word it.
+const NOT_SETTLED = "the run's state is not settled yet";
+const NO_RESUME_ROUTE = "no resume route";
+
+// verbReasons is the action row's visible reason line (CDT-870 AC7): the gate's
+// fold writes the gate verbs, the pane's Answer fold writes its own verb, and
+// the row paints the pair in the order the operator reads it.
+const VERB_WORDS = {
+  answer: "Answer", stop: "Stop", resume: "Resume",
+  suspend: "Suspend", retry: "Retry",
+};
+const VERB_REASON_ORDER = ["answer", "stop", "resume", "suspend", "retry"];
+const verbReasons = new Map();
+
+function setVerbReason(verb, reason) {
+  if (reason) verbReasons.set(verb, `${VERB_WORDS[verb]}: ${reason}`);
+  else verbReasons.delete(verb);
+  paintVerbReason();
+}
+
+function paintVerbReason() {
+  $("verb-reason").textContent = VERB_REASON_ORDER
+    .filter((verb) => verbReasons.has(verb))
+    .map((verb) => verbReasons.get(verb))
+    .join(" · ");
+}
+
+// gateActions lands the row's verdict. Every verb stays in the row, visible
+// (AC7): the row's state is the run's, and an absent verb would leave the
+// operator asking where it went. A verb the state, the host's route, or the
+// retry budget refuses is disabled and names the refusal — as its title and as
+// text in the row's own reason line.
 function gateActions(detail) {
   const state = detail ? gateState(detail) : "";
   for (const action of ACTIONS) {
     const btn = $(action.id);
+    // The row is the page's own before the run is read: every verb up, every
+    // verb disabled, and one line says why (AC7).
     if (!state) {
-      btn.hidden = false;
       btn.disabled = true;
-      btn.title = "the run's state is not settled yet";
+      btn.title = NOT_SETTLED;
+      setVerbReason(action.verb, NOT_SETTLED);
       continue;
     }
     const parked = state === "halted" && !!detail.halt
@@ -5365,71 +5671,58 @@ function gateActions(detail) {
     if (allowed && action.exceptParkedHalt && parked) {
       allowed = false;
     }
-    if (allowed && action.needsResumeRoute && detail.resume_supported !== true) {
+    // The host's capability matrix is the resume route's own gate: a run whose
+    // state admits Resume, on a host with no route, is refused by the route,
+    // and the row names the route (AC7).
+    const noRoute = allowed && action.needsResumeRoute && detail.resume_supported !== true;
+    if (noRoute) {
       allowed = false;
     }
-    // CDT-811 AC1: the budget rides this same verdict. A spent budget is not an
-    // invisible verb — the header keeps the button, disabled, and names the
-    // budget as its reason, the way the decision card's tag already words it.
+    // CDT-811 AC1: the budget rides this same verdict, and the row names it.
     const spentBudget = action.refusesSpentBudget && retryBudgetSpent(detail);
     if (allowed && spentBudget) {
       allowed = false;
     }
-    btn.hidden = !allowed && !spentBudget;
     btn.disabled = !allowed;
-    btn.title = allowed ? "" : (spentBudget ? NO_RETRIES_LEFT
-      : `${action.verb} is not valid from ${state}`);
+    btn.title = allowed ? "" : (noRoute ? NO_RESUME_ROUTE : (spentBudget ? NO_RETRIES_LEFT
+      : `${action.verb} is not valid from ${state}`));
+    setVerbReason(action.verb, btn.title);
+  }
+  if (!state) {
+    // Answer is the pane's verb, never a gate verb, so it rides the row's own
+    // unsettled reading beside the gate's four (AC7, CDT-813 AC3).
+    $("action-answer").disabled = true;
+    $("action-answer").title = NOT_SETTLED;
+    setVerbReason(ANSWER, NOT_SETTLED);
   }
 }
 
-// renderDetailResume reads the gate's verdict for the detail pane only
-// (CDT-763-C10 ruling J4, the epic amendment scoped to this pane): where the
-// settled gate refused Resume, the pane shows the button visible and disabled
-// and carries the gate's own typed refusal as its title — the CDT-731
-// visible-only reading, which gives the run the pane answers a button the
-// operator can read. gateActions computes the verdict unchanged; a button the
-// gate admits stays visible and enabled, and the click posts through the
-// shared runAction call site. The decision cards, the drawer, and the Console
-// keep their shipped readings: this reading runs at the end of renderDetail.
-//
-// CDT-811 AC2 narrows the reading to the states it was written for. The pane
-// answers a run that waits on its operator, so only a halt paints it — the
-// journal's halt, the stall (gateState's fold), and the halt the operator chose
-// — and a live run's header keeps the gate's own answer: Stop, and no Resume
-// beside it. The CDT-809 driver's render review found Resume as the primary on
-// a Running run's detail; the fill the button wears made the refused verb read
-// as the run's action.
-const RESUME_READING_STATES = ["halted", "stalled"];
-
-function renderDetailResume(detail) {
-  const state = gateState(detail);
-  const btn = $("action-resume");
-  if (RESUME_READING_STATES.includes(state) && btn.hidden) {
-    btn.hidden = false;
-    btn.disabled = true;
-    btn.title = `resume is not valid from ${state}`;
-  }
-}
+// CDT-870 AC7 retires the pane's refused-Resume reading (CDT-763-C10 ruling J4,
+// as CDT-811 AC2 narrowed it): the reading un-hid one verb the settled gate
+// refused on a halt. The overlay's action row states that reading for every
+// verb, in every state — gateActions renders each one visible, disabled, and
+// titled with its reason, and the row's own reason line prints it. The
+// decision cards, the drawer, and the Console keep their shipped readings.
 
 // ANSWER_STEER_HINT words the detail header's Answer verb: the note the page's
 // steer box carries IS the gate's answer, so the button moves the caret there
 // and posts nothing itself.
 const ANSWER_STEER_HINT = "Write the answer in the steer note below, then send it.";
 
-// renderDetailAnswer leads a gate halt's detail header with Answer (SPEC-045
+// renderDetailAnswer leads a gate halt's action row with Answer (SPEC-045
 // ### CDT-813 AC3): the Today card already recommends Answer for this state
 // (CDT-809 AC3), so the two screens read the operator the same way. Answer is
 // the pane's verb, never a gate verb (CDT-809 AC3), so it rides no ACTIONS row
-// and gates on the pane's own reading, isGateHalt. Resume keeps the visible-
-// disabled J4 reading and Stop stays live behind it — gateActions computes both
-// untouched — and every other state keeps its shipped header: a running run
-// paints neither Answer (this reader) nor Resume (CDT-811 AC2).
+// and gates on the pane's own reading, isGateHalt. CDT-870 AC7 keeps it in the
+// row in every state, disabled with its reason where the run waits on no gate
+// answer — the row shows the operator the verb and says why it is dark.
 function renderDetailAnswer(detail) {
   const btn = $("action-answer");
   const gate = isGateHalt(detail);
-  btn.hidden = !gate;
+  const reason = gate ? "" : `answer is not valid from ${gateState(detail)}`;
   btn.disabled = !gate;
-  btn.title = gate ? ANSWER_STEER_HINT : "";
+  btn.title = gate ? ANSWER_STEER_HINT : reason;
+  setVerbReason(ANSWER, reason);
 }
 
 // detailFillVerb is the detail header's one fill reading: the verb that wears the
@@ -5451,7 +5744,10 @@ function detailFillVerb(r) {
 function renderDetailVerbFill(detail) {
   const fill = detailFillVerb(detail);
   for (const verb of [ANSWER, "resume"]) {
-    $("action-" + verb).classList.toggle("p", verb === fill);
+    // CDT-870 AC7 keeps every verb visible, so the fill rides the live verb
+    // alone: a refused verb never wears the primary's fill.
+    const btn = $("action-" + verb);
+    btn.classList.toggle("p", verb === fill && !btn.disabled);
   }
 }
 
@@ -6394,12 +6690,17 @@ function applyListFilter() {
 // The Console's tab row retires with the page (CDT-868 AC5): the Runs head
 // carries the page's one filter row.
 
-$("detail-back").addEventListener("click", () => {
-  // D3: the detail's back verb returns to where the operator came from — the
-  // browser's own history. With no page history under the open detail, the
-  // button keeps its shipped behavior and closes to the triage home.
-  if (!backThroughHistory()) closeDetail();
-});
+// The overlay's own verbs (CDT-870 AC1, AC2, AC4): `Close` is the named return,
+// clicking the dimmed scrim is the same close, and the tab strip switches its
+// panel in place. The `Runs ›` crumb names the page the overlay sits over — it
+// is not a link, so it carries no handler and opens nothing.
+$("detail-close").addEventListener("click", () => closeDetail());
+$("detail-scrim").addEventListener("click", () => closeDetail());
+document.querySelector("[data-region=\"run-detail-tabs\"]")
+  .addEventListener("click", (ev) => {
+    const tab = ev.target.closest ? ev.target.closest(".run-tab") : null;
+    if (tab) showRunTab(tab.dataset.runTab);
+  });
 
 // An earlier attempt's link opens that attempt's own detail (CDT-788 AC2): the
 // lists carry one row per ticket, so this is the reader's way back to the
@@ -6419,12 +6720,41 @@ document.addEventListener("keydown", (ev) => {
     closeRunTicket();
     return;
   }
-  // The dialog is an overlay above the run detail (CDT-869 AC6): the branch
-  // above closes it and stops, so a detail beneath it stays exactly as it was.
-  // Escape is the detail's own back verb: with page history under the open run
-  // it follows that history, so browser-Back keeps the place the operator
-  // escaped from. With no page history it keeps the shipped close (D3).
-  if (!$("detail").hidden && !backThroughHistory()) closeDetail();
+  // The overlay is an overlay under the dialog (CDT-869 AC6, CDT-870 AC2): the
+  // branch above closes the dialog and stops, so a detail beneath it stays
+  // exactly as it was. Escape is the overlay's own back verb: with page history
+  // under the open run it follows that history, so browser-Back keeps the place
+  // the operator escaped from. With no page history it closes in place (AC2).
+  if (isDetailOpen() && !backThroughHistory()) closeDetail();
+});
+
+// The overlay owns the keyboard while it is open (CDT-870 AC1): Tab stays
+// inside it. The Run a ticket dialog sits above the overlay and keeps its own
+// trap (CDT-869 AC6), so this handler stands down whenever the dialog is up.
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Tab" || isRunTicketOpen() || !isDetailOpen()) return;
+  detailTrapTab(ev);
+});
+
+// The tab strip is the tabs pattern's arrow-key row (CDT-870 AC4): ← and → move
+// the choice, Home and End jump to the ends, and every move is an in-place
+// switch — no navigation, no URL, no history entry.
+document.addEventListener("keydown", (ev) => {
+  if (!isDetailOpen()) return;
+  const strip = ev.target.closest
+    ? ev.target.closest("[data-region=\"run-detail-tabs\"]") : null;
+  if (!strip) return;
+  const names = RUN_TABS.map((r) => r[0]);
+  const at = names.indexOf(detailTab);
+  let to = -1;
+  if (ev.key === "ArrowRight") to = (at + 1) % names.length;
+  else if (ev.key === "ArrowLeft") to = (at + names.length - 1) % names.length;
+  else if (ev.key === "Home") to = 0;
+  else if (ev.key === "End") to = names.length - 1;
+  if (to < 0) return;
+  ev.preventDefault();
+  showRunTab(names[to]);
+  $(RUN_TABS[to][1]).focus();
 });
 
 // ⌘K / Ctrl+K opens the Run a ticket dialog from every page (CDT-867 AC2,
@@ -6641,7 +6971,9 @@ $("summary-needs").addEventListener("click", async (ev) => {
   const r = runs.find((x) => x.run_id === act.dataset.run);
   if (!r) return;
   if (!act.dataset.verb) {
-    openDetail(r.run_id);
+    // AC3 (JOURNEY §3): Today's decision row opens the overlay on its `journal`
+    // tab — the digest's reading is the run's own journal rows.
+    openDetail(r.run_id, "events");
     return;
   }
   // The gate halt's card answers (SPEC-045 ### CDT-809 AC3): the verb opens the
@@ -6689,7 +7021,8 @@ $("summary-earlier").addEventListener("click", (ev) => {
   const chip = ev.target.closest("a.summary-chip");
   if (!chip || !plainClick(ev)) return;
   ev.preventDefault();
-  openDetail(chip.dataset.run);
+  // AC3 (JOURNEY §3): Today's ship row opens the overlay on its `journal` tab.
+  openDetail(chip.dataset.run, "events");
 });
 
 // AC4: the Today header's verb is the Run a ticket seam, wired with the
