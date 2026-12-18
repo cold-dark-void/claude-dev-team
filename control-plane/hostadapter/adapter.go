@@ -334,6 +334,11 @@ type AdoptRequest struct {
 	// after the reattach never reuses an id the host still owes an answer for
 	// (SPEC-044 CDT-829 AC2).
 	InflightRequestID int
+	// Idle is the sticky idle reading the run's shim reported at the takeover
+	// (SPEC-058 AC2): nil when the shim named none (the pre-C3 shim shape),
+	// true when the session was idle, false when it was not. It seeds the
+	// reattached capture before the first tick — nil seeds nothing.
+	Idle *bool
 }
 
 // Adopter is the node agent's optional reattach verb. The adapter asks for it
@@ -362,6 +367,12 @@ func (a *Adapter) Adopt(ctx context.Context, eng *journal.Engine,
 	}
 	cap := NewCapture(req.Host)
 	cap.NoteInflight(req.InflightRequestID)
+	// The shim-reported idle reading seeds the capture before the streams
+	// attach and the first tick reads it (SPEC-058 AC2). nil is unknown: the
+	// capture stays frame-derived (the pre-C3 shim behavior).
+	if req.Idle != nil {
+		cap.NoteIdle(*req.Idle)
+	}
 	a.seedSeq(req.RunID, req.InflightRequestID)
 	// The re-adoption carries no premise text of its own: the run's PENDING
 	// premise row carries it, and the renderer is the host's (CDT-665 M16) —
@@ -503,9 +514,11 @@ func (a *Adapter) Steer(ctx context.Context, eng *journal.Engine,
 	}
 	seq := a.nextSeq(ctx, eng, req.RunID)
 	frame := sp.SteerFrame(req.SessionID, req.Message, seq)
-	// The id this frame carries is one the run's capture must recognise — the
-	// response that ends the turn answers it (SPEC-044 CDT-829 AC2).
-	a.withCapture(req.RunID, func(c *Capture) { c.NoteRequestID(seq) })
+	// The capture registers this frame's request id on the write path
+	// (noteFrameID → Native.CaptureRequestID → Capture.NoteRequestID, before
+	// proc.Steer); registering it here at queue time cleared the run's idle
+	// reading, stranding a correction queued to an idle session (SPEC-058 AC1
+	// Q1, the CDT-867 stall).
 	return a.Agent.Steer(ctx, eng, req.RunID, frame)
 }
 

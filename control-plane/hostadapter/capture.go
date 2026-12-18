@@ -68,6 +68,15 @@ type Capture struct {
 	// A host whose spec names no tool-boundary source never stamps it — the
 	// reading reports no boundary, never a guess.
 	toolTS time.Time
+	// idle is the session's current idle reading (SPEC-058 AC1): true when the
+	// newest event this capture decoded is its turn-end frame — the turn ended
+	// and no tool call is open — and nothing has cleared the reading since. A
+	// decoded tool frame clears it (an open tool call, the subagent wait, is
+	// never idle), a later decoded turn-end re-arms it, and a request id this
+	// client wrote clears it because the session is being worked. It is also
+	// the reading a reattached capture is seeded with (AC2: the state survives
+	// takeover), so it is a reading, never a sticky latch.
+	idle bool
 	// answered stamps the response that answered one request id this client
 	// wrote (SPEC-044 CDT-828 AC2): the host's answer to a `session/prompt`
 	// frame is the witness that the session consumed that frame, so the steer
@@ -171,6 +180,9 @@ func (c *Capture) NoteRequestID(id int) {
 		c.knownIDs = map[int]bool{}
 	}
 	c.knownIDs[id] = true
+	// A frame this client wrote — the handshake, the first turn, a correction —
+	// ends the idle reading: the session has work in flight (SPEC-058 AC1 Q4).
+	c.idle = false
 }
 
 // noteUnknownResponse names a response frame whose id this client never sent:
@@ -291,9 +303,16 @@ func (c *Capture) readFrame(line string) {
 		if sp.TurnEndFromLine != nil && sp.TurnEndFromLine(line) {
 			c.turnEnd = true
 			c.turnEndTS = time.Now().UTC()
+			// The conservative last-event rule (SPEC-058 AC1): the session is
+			// idle when the newest event it decoded is this turn end, so the
+			// reading is the turn-end stamp against the last tool boundary.
+			c.idle = !c.turnEndTS.Before(c.toolTS)
 		}
 		if sp.ToolBoundaryFromLine != nil && sp.ToolBoundaryFromLine(line) {
 			c.toolTS = time.Now().UTC()
+			// An open tool call is not an idle session (SPEC-058 Q6): the
+			// boundary stamp moves past the turn end and clears the reading.
+			c.idle = false
 		}
 		if sp.SessionTextFromLine != nil {
 			c.appendText(sp.SessionTextFromLine(line))
@@ -515,6 +534,57 @@ func (c *Capture) ToolBoundary() (string, bool) {
 		return "", true
 	}
 	return journal.FormatTS(c.toolTS), true
+}
+
+// idleNamed reports the spec of a host the idle reading can name: one whose
+// spec carries BOTH the turn-end decoder and the tool-boundary decoder, the two
+// frames the reading is made of (SPEC-058 AC1 Q5). A host that names neither,
+// one that names only one, mini-swe, the documentation-only host, and any host
+// outside the closed host set answer false — the reading reports no idle
+// session, never a guess, the same fail shape ToolBoundary has.
+func (c *Capture) idleNamed() bool {
+	sp, known := specs[c.host]
+	return known && sp.TurnEndFromLine != nil && sp.ToolBoundaryFromLine != nil
+}
+
+// Idle reports the session's idle reading (SPEC-058 AC1) and whether the host
+// names the reading at all. The second answer is false for a host whose spec
+// carries no turn-end decoder or no tool-boundary decoder, and for such a host
+// the first is always false: an idle session is a reading of the two frames,
+// not a guess about the transport.
+//
+// For a named host the reading is the newest event the capture decoded: true
+// once a turn-end frame landed and nothing has cleared it since — a decoded
+// tool frame (an open tool call, the subagent wait) clears it, a later decoded
+// turn-end re-arms it, a request id this client wrote clears it, and
+// NoteIdle seeds it across a reattach. It satisfies the agent package's
+// IdleSource seam shape: a current-state reading, never a sticky latch.
+func (c *Capture) Idle() (bool, bool) {
+	if !c.idleNamed() {
+		return false, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.idle, true
+}
+
+// NoteIdle seeds the idle reading (SPEC-058 AC2): the reattached capture of an
+// adopted run decodes only the shim's gap buffer, which is empty for a session
+// that streamed nothing while idle, so the reading the previous client held is
+// handed to this one. On a host the reading cannot name it records nothing —
+// the seed never makes an unnamed host named.
+//
+// The seed touches the idle reading alone: TurnEnded, TurnEndTS, and
+// ToolBoundary stay frame-derived, so a seeded idle fabricates no stamp. It
+// persists until a decoded tool frame, a decoded turn-end frame, or
+// NoteRequestID moves the stream past it, or a later NoteIdle replaces it.
+func (c *Capture) NoteIdle(idle bool) {
+	if !c.idleNamed() {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.idle = idle
 }
 
 // SteerAnswer returns the stamp of the response that answered one request id

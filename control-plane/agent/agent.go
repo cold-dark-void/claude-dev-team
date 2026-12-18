@@ -106,6 +106,13 @@ const DefaultPremiseSessionWait = 30 * time.Second
 // (SPEC-057 CDT-855-C1 AC5). The clock starts at the frame-write stamp.
 const DefaultSteerAnswerWait = 5 * time.Minute
 
+// DefaultSteerQueueWait bounds how long a queued correction this supervision
+// has not written waits for a delivery boundary before its pair closes failed
+// with a cause naming this bound (SPEC-058 CDT-874-C4 AC3). The clock starts
+// at the intent row's queue stamp; a written frame stays governed by
+// DefaultSteerAnswerWait.
+const DefaultSteerQueueWait = 5 * time.Minute
+
 // killConfirmWait is how long an orphan stop polls after SIGKILL before it
 // declares the process un-killable (only a D-state process survives it).
 const killConfirmWait = 5 * time.Second
@@ -150,6 +157,11 @@ type Agent struct {
 	// SteerAnswerWait overrides DefaultSteerAnswerWait for a written steer
 	// frame's host answer (SPEC-057 CDT-855-C1 AC5). Zero is the default.
 	SteerAnswerWait time.Duration
+
+	// SteerQueueWait overrides DefaultSteerQueueWait for a queued correction
+	// this supervision has not written (SPEC-058 CDT-874-C4 AC3). Zero is the
+	// default.
+	SteerQueueWait time.Duration
 
 	// Tripwire releases a stopped session's in-flight subagent rows on the
 	// host's spawn-tripwire ledger (SPEC-044 CDT-721). nil means no release:
@@ -1380,6 +1392,38 @@ func (a *Agent) capturedTurnEndTS(runID string) string {
 		return ""
 	}
 	return src.CapturedTurnEndTS()
+}
+
+// IdleSource is the capture contract for the session's idle reading
+// (SPEC-058 AC1): whether the newest event the capture decoded is the host's
+// turn-end frame with no tool call open, and whether the host names the
+// reading at all. The capture decodes the host's frames and maintains the
+// reading — the agent asks for it and never parses host output itself, the
+// same seam the session id, the progress time, and the banner tail ride. A
+// host whose spec names no turn-end or tool-boundary frame answers
+// (false,false), so the idle leg stays silent for it — the CDT-671
+// capture-less fail-closed shape. It is a current-state reading, never a
+// sticky latch.
+type IdleSource interface {
+	Idle() (bool, bool)
+}
+
+// capturedIdle is the runner shape that carries the idle reading: the native
+// runner over an IdleSource stdout sink. The container runner and a
+// capture-less start carry none and report (false,false).
+type capturedIdle interface {
+	CapturedIdle() (bool, bool)
+}
+
+// capturedIdle reports the idle reading one run's runner capture holds, and
+// whether its host names it: (false,false) when that runner carries no output
+// capture, the host names no idle frame, or the session is not idle.
+func (a *Agent) capturedIdle(runID string) (bool, bool) {
+	src, ok := a.runRunner(runID).(capturedIdle)
+	if !ok {
+		return false, false
+	}
+	return src.CapturedIdle()
 }
 
 // ToolBoundarySource is the capture contract for the session's tool boundary
@@ -2836,6 +2880,13 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 		byN[l.N] = l.Message
 	}
 	now := nowOr(a.Now)
+	// The idle reading is snapshotted once per tick (SPEC-058 AC1 Q3): this
+	// leg runs after the tick's premise/continue legs, and a frame written
+	// this tick clears the reading as it lands, so per-correction reads would
+	// strand every correction behind the first. One reading covers the whole
+	// tick's queue.
+	idle, named := a.capturedIdle(runID)
+	idleOpen := idle && named
 	for _, e := range st.Effects {
 		if e.Effect != EffectSteer || !e.Pending() {
 			continue
@@ -2844,10 +2895,7 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 		if !ok {
 			continue
 		}
-		msg, ok := byN[n]
-		if !ok {
-			continue
-		}
+		msg, haveLine := byN[n]
 		if w, ok := sd.written[e.Seq]; ok {
 			// Written by this supervision: the answer — or the bound — is what
 			// remains. A frame that names no request id has no answer to
@@ -2889,9 +2937,22 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			}
 			continue
 		}
-		boundary, open := a.steerBoundaryOpen(runID, e.TS)
-		if !open {
-			// No boundary yet: the correction stays queued on the intent row.
+		boundary, open := a.steerBoundaryOpen(runID, e.TS, idleOpen)
+		if !open || !haveLine {
+			// No boundary yet (SPEC-058 CDT-874-C4 AC3): an unwritten
+			// correction past the queue bound closes failed with a reason
+			// naming the bound; inside it, the row stays queued on the
+			// intent row. A row with no control line to write is bound-
+			// governed the same way — this supervision can never write it.
+			// Rows this supervision wrote (sd.written) keep the answer-wait
+			// branch above: the queue bound never overrides it.
+			if steerQueueExpired(e.TS, now, a.steerQueueWait()) {
+				if err := a.closeSteerFailedReason(ctx, m, token, e.Seq,
+					steerIntentRequestID(e.Intent),
+					steerQueueBoundReason(a.steerQueueWait())); err != nil {
+					return false, err
+				}
+			}
 			continue
 		}
 		// The supervising process holds the stdin pipe: it is the only
@@ -2961,6 +3022,45 @@ func (a *Agent) steerAnswerWait() time.Duration {
 	return DefaultSteerAnswerWait
 }
 
+// steerQueueWait is the bound a queued correction this supervision has not
+// written waits for a delivery boundary (SPEC-058 CDT-874-C4 AC3):
+// Agent.SteerQueueWait when set, else the five minute production default.
+func (a *Agent) steerQueueWait() time.Duration {
+	if a.SteerQueueWait > 0 {
+		return a.SteerQueueWait
+	}
+	return DefaultSteerQueueWait
+}
+
+// SteerQueueBoundPrefix opens the closed reading of a queued correction the
+// supervision never wrote: the literal the queue-bound close journals
+// (SPEC-058 CDT-874-C4 AC3), parallel to SteerRunEndedReason. The close is
+// outcome text only — the vocabulary of halt reasons and event kinds is
+// unchanged.
+const SteerQueueBoundPrefix = "no delivery within "
+
+// steerQueueBoundReason names the queue-bound close: the bound and the fact
+// that the frame never reached the session.
+func steerQueueBoundReason(wait time.Duration) string {
+	return SteerQueueBoundPrefix + wait.String() +
+		": the queued correction was never written to the session"
+}
+
+// steerQueueExpired reports whether an unwritten queued correction has passed
+// its delivery bound. The clock is the intent row's own queue stamp, due when
+// now is at least wait past it. A missing or unparsable stamp is never due —
+// the close never guesses a queue time — and a non-positive wait never closes.
+func steerQueueExpired(queuedTS string, now time.Time, wait time.Duration) bool {
+	if wait <= 0 {
+		return false
+	}
+	queuedAt, err := journal.ParseTS(queuedTS)
+	if err != nil {
+		return false
+	}
+	return now.Sub(queuedAt) >= wait
+}
+
 // SteerRunEndedReason is the closed reading of a steer pair the run ended on:
 // the literal the terminal close journals (SPEC-057 CDT-855-C1 AC6) and the
 // reading the chief's corrections surface serves for a pair a terminal run left
@@ -2988,6 +3088,22 @@ func (a *Agent) closeSteerFailedReason(ctx context.Context, m *run.Machine, toke
 	return err
 }
 
+// steerIntentRequestID is the request id of the frame an agent.steer intent
+// row carries: the top-level "id" of the row's message, 0 when the row names
+// none (a plain-text correction, an undecodable row).
+func steerIntentRequestID(intent json.RawMessage) int {
+	if len(intent) == 0 {
+		return 0
+	}
+	var in struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(intent, &in) != nil {
+		return 0
+	}
+	return FrameRequestID(in.Message)
+}
+
 // closeOpenSteers closes every open agent.steer intent before a terminal row
 // lands (SPEC-057 CDT-855-C1 AC6): injected with the host's answer stamp when
 // the capture already holds a successful answer, else delivered false with
@@ -3011,13 +3127,8 @@ func (a *Agent) closeOpenSteers(ctx context.Context, m *run.Machine, token int64
 				requestID = w.requestID
 			}
 		}
-		if requestID <= 0 && len(e.Intent) > 0 {
-			var intent struct {
-				Message string `json:"message"`
-			}
-			if json.Unmarshal(e.Intent, &intent) == nil {
-				requestID = FrameRequestID(intent.Message)
-			}
+		if requestID <= 0 {
+			requestID = steerIntentRequestID(e.Intent)
 		}
 		at, errText := "", ""
 		if requestID > 0 {
@@ -3080,7 +3191,14 @@ func (a *Agent) steerCloseRace(err error) bool {
 // (P-CC-C, P-OMP-C-C). A stamp at or after the intent row's stamp is the
 // boundary: both stamps are canonical UTC RFC3339 seconds, so the comparison is
 // a string compare.
-func (a *Agent) steerBoundaryOpen(runID, queuedTS string) (string, bool) {
+//
+// The idle leg (SPEC-058 AC1) rides after both stamp checks: an idle session
+// emits no boundary frame, so a correction queued inside the idle window has
+// no stamp to wait for and the gate opens with no stamp — the write payload
+// stays the stampless {"delivered": true} shape (Q6). idle is the tick's
+// snapshot of Capture.Idle() (idle && named), so an unnamed host always
+// carries idle=false and its path is unchanged (Q5).
+func (a *Agent) steerBoundaryOpen(runID, queuedTS string, idle bool) (string, bool) {
 	toolTS, named := a.capturedToolBoundary(runID)
 	if !named {
 		return "", true
@@ -3090,6 +3208,9 @@ func (a *Agent) steerBoundaryOpen(runID, queuedTS string) (string, bool) {
 	}
 	if turnTS := a.capturedTurnEndTS(runID); turnTS != "" && turnTS >= queuedTS {
 		return turnTS, true
+	}
+	if idle {
+		return "", true
 	}
 	return "", false
 }

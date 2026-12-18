@@ -106,6 +106,13 @@ type Reply struct {
 	// all. False is the vacuous check SPEC-054 D4 records per host in the
 	// capability matrix: nothing is observed, so nothing is named.
 	Observed bool `json:"observed"`
+	// Idle is the shim's sticky idle reading of the runner's session
+	// (SPEC-058 AC1/AC2): nil when the shim has decoded no boundary frame yet
+	// (the absent key a pre-C3 shim sends), true after a decoded turn-end
+	// frame, false after a decoded tool frame or a successful stdin write. It
+	// is additive on protocol version 1: an older client ignores the key and
+	// an older shim sends none.
+	Idle *bool `json:"idle,omitempty"`
 }
 
 // ExitEvent is the one line OpExit streams when the runner exits.

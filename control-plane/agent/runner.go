@@ -205,6 +205,19 @@ func (n Native) CapturedToolBoundary() (string, bool) {
 	return src.ToolBoundary()
 }
 
+// CapturedIdle reports the session's idle reading the runner's stdout sink
+// holds (SPEC-058 AC1): the reading through IdleSource, the same capture the
+// banner tail rides. A nil sink, io.Discard, any plain writer, and a sink
+// whose host names no idle frame report named=false — the gate's idle leg
+// stays silent, so the boundary gate is unchanged for that transport.
+func (n Native) CapturedIdle() (bool, bool) {
+	src, ok := n.Stdout.(IdleSource)
+	if !ok {
+		return false, false
+	}
+	return src.Idle()
+}
+
 // CapturedSteerAnswer reports the stamp of the answer the runner's stdout sink
 // read for one request id this client wrote, and the host's JSON-RPC error
 // message when that answer was a refusal (SPEC-044 CDT-828 AC2, SPEC-057

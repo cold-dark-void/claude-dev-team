@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
 )
 
 // fixtureFrames reads one recorded ACP frame fixture as its frame lines, in
@@ -45,8 +47,8 @@ func TestACPToolUpdateFrameNamesTheToolBoundary(t *testing.T) {
 		{"prompt response", `{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`, false},
 		{"plain text", "not a frame", false},
 	} {
-		if got := acpToolUpdateFrame(tc.line); got != tc.want {
-			t.Errorf("%s: acpToolUpdateFrame = %v, want %v", tc.name, got, tc.want)
+		if got := acpwire.ToolBoundaryFrame(tc.line); got != tc.want {
+			t.Errorf("%s: acpwire.ToolBoundaryFrame = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

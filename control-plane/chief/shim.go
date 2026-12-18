@@ -29,6 +29,11 @@ type ShimReport struct {
 	PID       int
 	RequestID int
 	Owner     string
+	// Idle is the shim's sticky idle reading of the run's session (SPEC-058
+	// AC2): nil when the shim named none (a pre-C3 shim), true when the session
+	// was idle, false when it was not. It rides the takeover reattach as the
+	// AdoptRequest's seed.
+	Idle *bool
 }
 
 // Shims is the takeover scan's view of the live shim supervisors
@@ -93,7 +98,7 @@ func (s *shimSockets) Probe(runID string) (ShimReport, bool) {
 		return ShimReport{}, false
 	}
 	return ShimReport{Version: rep.Version, PID: rep.PID, RequestID: rep.RequestID,
-		Owner: rep.Owner}, true
+		Owner: rep.Owner, Idle: rep.Idle}, true
 }
 
 // Live lists the runs a shim socket answers for. An unreadable root is no

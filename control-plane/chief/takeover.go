@@ -481,6 +481,9 @@ func (c *Chief) takeoverAdopt(ctx context.Context, cand takeoverCandidate,
 	errc := c.startSupervisedAdopt(cand.RunID, hostadapter.AdoptRequest{
 		RunID: cand.RunID, Ticket: cand.Ticket, Workflow: cand.Workflow,
 		Model: cand.Model, Host: host, InflightRequestID: rep.RequestID,
+		// The shim's sticky idle reading seeds the reattached capture
+		// (SPEC-058 AC2): nil stays nil, and the capture stays frame-derived.
+		Idle: rep.Idle,
 	})
 	return c.takeoverWatch(ctx, cand, since, errc, line)
 }

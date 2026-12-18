@@ -1517,14 +1517,22 @@ func effectRow(t *testing.T, eng *journal.Engine, runID, key string) journal.Rec
 // (skills/orchestrate/steps/12-wrap.md § Print).
 const sessionBanner = "Orchestration complete for CDT-690"
 
-// writeLines feeds a capture a stream the way a runner drain does: every line
-// carries its own newline.
-func writeLines(t *testing.T, cap *Capture, lines ...string) {
-	t.Helper()
+// writeLinesErr feeds a capture a stream the way a runner drain does: every
+// line carries its own newline. It returns the write error instead of failing
+// the test, so a worker goroutine can report through t.Errorf.
+func writeLinesErr(cap *Capture, lines ...string) error {
 	for _, l := range lines {
 		if _, err := io.WriteString(cap, l+"\n"); err != nil {
-			t.Fatal(err)
+			return err
 		}
+	}
+	return nil
+}
+
+func writeLines(t *testing.T, cap *Capture, lines ...string) {
+	t.Helper()
+	if err := writeLinesErr(cap, lines...); err != nil {
+		t.Fatal(err)
 	}
 }
 

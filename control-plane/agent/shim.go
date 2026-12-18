@@ -93,6 +93,10 @@ type ShimLaunch func(spec shim.Spec) (ShimConn, error)
 // (SPEC-044 CDT-829 AC2's adoption).
 type ShimAttach func(runID string) (ShimConn, error)
 
+// idleSeeder is the capture's idle-seed seam (SPEC-058 AC2): the reattached
+// capture is handed the shim's fresh reading before the streams attach.
+type idleSeeder interface{ NoteIdle(bool) }
+
 // ShimAvailability is the AC1 host condition: can a runner leave this process's
 // cgroup at all, and why not.
 type ShimAvailability func() (ok bool, why string)
@@ -221,6 +225,15 @@ func (r *ShimRunner) Adopt(runID string) (Process, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("%w: the shim of run %s reports an exited runner (code %d)",
 			ErrNotRunning, runID, rep.Code)
+	}
+	// The fresh reattach reading supersedes the probe's (SPEC-058 AC2): a shim
+	// that decoded a turn-end while chiefd was down answers idle true, and the
+	// capture is seeded before the streams attach, so the gap replay's frames
+	// decode after the seed and win. nil is unknown (an old shim): no seed.
+	if rep.Idle != nil {
+		if seeder, ok := r.Native.Stdout.(idleSeeder); ok {
+			seeder.NoteIdle(*rep.Idle)
+		}
 	}
 	p, err := newShimProcess(conn, sink(r.Native.Stdout, os.Stdout),
 		sink(r.Native.Stderr, os.Stderr))

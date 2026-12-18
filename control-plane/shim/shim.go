@@ -137,6 +137,11 @@ type server struct {
 	waitErr error
 	done    chan struct{}
 
+	// idle is the runner session's sticky idle reading, decoded off stdout
+	// and cleared on a successful stdin write (SPEC-058 AC2). It rides the
+	// server, not a connection, so it survives a chiefd detach and reattach.
+	idle idleReading
+
 	// requestID is the newest in-flight ACP request id the client reported
 	// (AC2). The shim stores it and never parses the frame it rode.
 	requestID int
@@ -228,7 +233,13 @@ func (s *server) spawn() error {
 	_ = errW.Close()
 	s.cmd, s.stdin = cmd, stdin
 	s.done = make(chan struct{})
-	go pump(outR, s.publish(streamStdout))
+	// The stdout pump feeds the idle reading before it publishes: a client
+	// that has received a boundary frame reads the shim's status of it.
+	outSink := s.publish(streamStdout)
+	go pump(outR, func(b []byte) {
+		s.idle.feed(b)
+		outSink(b)
+	})
 	go pump(errR, s.publish(streamStderr))
 	return nil
 }
@@ -411,6 +422,7 @@ func (s *server) status() Reply {
 	s.exitMu.Lock()
 	r.RequestID = s.requestID
 	s.exitMu.Unlock()
+	r.Idle = s.idle.snapshot()
 	if s.cmd != nil && s.cmd.Process != nil {
 		r.PID = s.cmd.Process.Pid
 	}
@@ -468,6 +480,10 @@ func (s *server) write(data string, requestID int) Reply {
 	if _, err := io.WriteString(s.stdin, data); err != nil {
 		return Reply{Error: fmt.Sprintf("shim: write: %v", err)}
 	}
+	// The session is being worked: a successful stdin write ends the idle
+	// reading (SPEC-058 AC1), the same clear Capture.NoteRequestID applies on
+	// the chiefd side. It covers OpWrite and OpSteer alike.
+	s.idle.clear()
 	if requestID != 0 {
 		s.exitMu.Lock()
 		if requestID > s.requestID {
