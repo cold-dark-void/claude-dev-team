@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Run detail overlay (option B) — Chief journey mockup</title><link rel="stylesheet" href="../chief-linear/ui.css"><style>
+header .acts{margin-top:0}
+.modes{display:flex;gap:2px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px}
+.tabs span{height:26px;display:flex;align-items:center;padding:0 9px;border-radius:5px 5px 0 0;color:var(--t2);font-size:12px}
+.tabs span.on{color:var(--t1);background:var(--hover)}
+.card2{position:fixed;left:50%;top:72px;width:900px;transform:translateX(-50%);background:var(--app);border:1px solid var(--line2);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.22);padding:18px 22px;max-height:760px;overflow:hidden}
+.dark .card2{box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.cols{display:grid;grid-template-columns:1fr 320px;gap:22px}
+.grid2{display:grid;grid-template-columns:92px 1fr;row-gap:8px}
+.grid2 div:nth-child(odd){color:var(--t2)}
+.grid2 div{display:flex;align-items:center;gap:7px}
+</style></head><body data-mockup="run-detail-overlay" data-k="runs"><aside><div class="ws"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>
+<a href="/needs" data-k="needs"><svg viewBox="0 0 16 16"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z"/></svg>Needs you<em>2</em></a>
+<a href="/runs" data-k="runs" class="on" aria-current="page"><svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg>Runs<em>8</em></a>
+<a href="/chat" data-k="chat"><svg viewBox="0 0 16 16"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg>Chat</a>
+<div class="sec">Summary</div>
+<a href="/today" data-k="today"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Today</a></nav>
+<div class="foot"><span class="d"></span>wsl-node<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M6.5 2.5v11"/></svg></div></aside>
+<main><header><a class="b g" data-back href="/needs">‹ Needs you</a><h1>Runs</h1><div class="modes"><span class="tab on">List</span><a class="tab" href="/runs?view=board">Board</a><a class="tab" href="/runs?view=timeline">Timeline</a></div><span class="t3">All · host grok</span><span class="sp"></span><div class="acts" data-actions="runs"><span class="b g"><svg viewBox="0 0 16 16"><path d="M2.5 4h11M4.5 8h7M6.5 12h3"/></svg> Filter</span><span class="b p"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg> Run a ticket</span></div></header>
+<div class="body"><div class="list" data-region="runs-list" data-view="list">
+<div class="grp"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stall)"/><path d="M7 3.8v3.7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="9.9" r=".95" fill="#fff"/></svg>Needs you<span class="n">2</span></div>
+<div class="row sel"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stall)"/><path d="M7 3.8v3.7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="9.9" r=".95" fill="#fff"/></svg><span class="id">CDT-854</span><span class="ti">A halted run writes its own operator ruling and ships</span><span class="m">Halted at plan-approve, BC1</span><span class="chip">grok</span><span class="age">2h</span></div>
+<div class="row"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stop)"/><path d="M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg><span class="id">CDT-855</span><span class="ti">A queued driver correction never reaches the run</span><span class="m">Stopped by you · superseded by CDT-855-r2</span><span class="chip">grok</span><span class="age">2h</span></div>
+<div class="grp"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--run)" stroke-width="1.5"/><path d="M7 3.5a3.5 3.5 0 010 7z" fill="var(--run)"/></svg>Running<span class="n">2</span></div>
+<div class="row"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--run)" stroke-width="1.5"/><path d="M7 3.5a3.5 3.5 0 010 7z" fill="var(--run)"/></svg><span class="id">CDT-865</span><span class="ti">Chief journey: operator journeys, navigation model, and mockups</span><span class="m">Stint 1 · last output 3 s ago</span><span class="chip">grok</span><span class="age">28m</span></div>
+<div class="row"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--run)" stroke-width="1.5"/><path d="M7 3.5a3.5 3.5 0 010 7z" fill="var(--run)"/></svg><span class="id">CDT-855-r2</span><span class="ti">Corrections reach the run (recovery: resume at the ship gate)</span><span class="m">Stint 1 · ship gate open</span><span class="chip">grok</span><span class="age">4m</span></div>
+<div class="grp"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--done)"/><path d="M4.4 7.2l1.8 1.8 3.5-3.7" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Done<span class="n">4</span></div>
+<div class="row"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--done)"/><path d="M4.4 7.2l1.8 1.8 3.5-3.7" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="id">CDT-850</span><span class="ti">CI is red since v2.9.53: CDT-840 tests fail in control-plane job</span><span class="m">Shipped v2.9.54</span><span class="chip">grok</span><span class="age">12h</span></div>
+<div class="row"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--done)"/><path d="M4.4 7.2l1.8 1.8 3.5-3.7" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="id">CDT-846</span><span class="ti">GET /v1/runs takes 10-21 s and chiefd burns 1.5 cores</span><span class="m">Shipped v2.9.55</span><span class="chip">grok</span><span class="age">8h</span></div>
+</div>
+<div class="ov"></div>
+<div class="card2"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="t2">Runs</span><span class="t3">›</span><span style="font-size:15px;font-weight:600">CDT-854</span><span class="t2">— A halted run writes its own operator ruling and ships</span><span class="sp"></span><span class="b g" data-back data-action="close" title="Close the overlay and return to the same list, filter, and scroll (Esc)">✕ Close</span></div>
+<div class="tabs" data-region="run-detail-tabs"><span class="on" data-tab="overview">overview</span><span data-tab="output">output</span><span data-tab="stages">stages</span><span data-tab="journal">journal</span><span data-tab="decisions">decisions</span></div>
+<div class="cols"><div>
+<div class="h3">Why it stopped</div><p class="t2" style="margin-bottom:14px;line-height:1.5">TL-IC consensus not reached after the light-tier single rework (2 review rounds). AC2 unproven: the recorded stop fixture shows the boundary <span class="mono">tool_call_update</span> in progress before the cancelled turn end.</p>
+<div class="h3">Session output (last 6 rows)</div>
+<div class="log" style="min-height:120px;margin-bottom:14px"><span class="t3">21:31</span> tool_execution_end edit<br><span class="t3">21:34</span> message: AC2 needs a bounded cancel assertion<br><span class="t3">21:41</span> turn_end<br><span class="t3">21:42</span> run_halted · workflow_halt · gate plan-approve<br><span class="t3">21:42</span> decision-card · plan-approve · halt · decided_by auto<br><span class="t3">21:48</span> run_suspended · suspended by the operator</div>
+<div class="h3">Answer the gate</div><textarea rows="2" placeholder="Record the ruling, then resume the same session"></textarea>
+<div class="acts" data-actions="run detail"><span class="b p" data-action="answer">Answer</span><span class="b" data-action="stop">Stop</span><span class="b" data-action="resume">Resume</span><span class="b" data-action="suspend">Suspend</span></div>
+<div class="t3" style="margin-top:10px;font-size:11.5px">Close · <kbd>Esc</kbd> · Back → the same list, view mode, filter, and scroll position</div>
+</div><div class="grid2">
+<div>State</div><div><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="none" stroke="var(--q)" stroke-width="1.5" stroke-dasharray="2.2 2"/><path d="M5.6 4.8v4.4M8.4 4.8v4.4" stroke="var(--q)" stroke-width="1.4" stroke-linecap="round"/></svg> suspended · <span class="mono">slot: released</span></div>
+<div>Halt</div><div><span class="mono">workflow_halt</span> · plan-approve · seq 53292</div>
+<div>Blocking</div><div><span class="mono">bc=BC1</span> · retry 0 of 0</div>
+<div>Host</div><div>grok · native · resume route available</div>
+<div>Model</div><div>tier-default</div>
+<div>Workflow</div><div>orchestrate · stint 2</div>
+<div>Phase</div><div>plan</div>
+<div>Owner</div><div class="mono">node-agent-1315636</div>
+<div>Heartbeat</div><div class="mono">21:48:38Z</div>
+<div>Cap</div><div>86400 s wall-clock</div></div></div></div>
+</div></main><script>const t=location.hash.slice(1)||"light";document.body.classList.add(t)</script></body></html>

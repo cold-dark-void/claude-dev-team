@@ -1,0 +1,51 @@
+<!doctype html><meta charset="utf-8"><title>Chief journey — mockups (CDT-865)</title>
+<style>
+body{background:#6b6b74;margin:16px;font:13px Inter,sans-serif;color:#fff}
+h2{font-weight:500;margin:18px 0 8px}
+h2 a{color:#fff;font-weight:600}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid.p{grid-template-columns:repeat(2,1fr);max-width:820px}
+img{width:100%;border-radius:4px;background:#5f5f67}
+.note{margin:0 0 14px;max-width:900px;line-height:1.5}
+a{color:#fff}
+</style>
+<h1 style="font-size:17px;font-weight:600;margin:6px 0 8px">Chief journey — mockups (CDT-865)</h1>
+<p class="note">The model: <a href="JOURNEY.md">JOURNEY.md</a>. Four rail pages — Needs you (home), Runs (list / board / timeline), Chat, Today — plus the two operator-approved overlays: the run detail as a full-width overlay over the dimmed Runs list, and Run a ticket as a dialog opened by the header button and <code>⌘K</code> / <code>Ctrl+K</code> from any page (DRIVER-RULING-865-REVIEW-1). The option A shapes — the right-side panel and the command bar — are the alternatives the operator did not pick; their mockups stay. Desktop shots are 1440 × 900, phone shots 390 × 844, light and dark, rendered from these HTML sources by <a href="render.sh">render.sh</a> through the pinned <code>chief-conformance:cdt-714</code> Chromium. Open any HTML with <code>#light</code> or <code>#dark</code>.</p>
+
+<h2>1 · Needs you (home) — <a href="needs.html">needs.html</a></h2>
+<div class="grid"><img src="needs-light.png" alt="Needs you, light"><img src="needs-dark.png" alt="Needs you, dark"></div>
+
+<h2>2 · Runs — list mode — <a href="runs-list.html">runs-list.html</a></h2>
+<div class="grid"><img src="runs-list-light.png" alt="Runs list mode, light"><img src="runs-list-dark.png" alt="Runs list mode, dark"></div>
+
+<h2>3 · Runs — board mode — <a href="runs-board.html">runs-board.html</a></h2>
+<div class="grid"><img src="runs-board-light.png" alt="Runs board mode, light"><img src="runs-board-dark.png" alt="Runs board mode, dark"></div>
+
+<h2>4 · Runs — timeline mode — <a href="runs-timeline.html">runs-timeline.html</a></h2>
+<div class="grid"><img src="runs-timeline-light.png" alt="Runs timeline mode, light"><img src="runs-timeline-dark.png" alt="Runs timeline mode, dark"></div>
+
+<h2>5 · Run detail — panel over the list (option A — the operator did not pick this) — <a href="run-detail-panel.html">run-detail-panel.html</a></h2>
+<div class="grid"><img src="run-detail-panel-light.png" alt="Run detail panel, light"><img src="run-detail-panel-dark.png" alt="Run detail panel, dark"></div>
+
+<h2>6 · Run detail — full-width overlay over the dimmed list (THE PICK) — <a href="run-detail-overlay.html">run-detail-overlay.html</a></h2>
+<div class="grid"><img src="run-detail-overlay-light.png" alt="Run detail overlay, light"><img src="run-detail-overlay-dark.png" alt="Run detail overlay, dark"></div>
+
+<h2>7 · Run a ticket — command bar (option A — the operator did not pick this) — <a href="run-ticket-bar.html">run-ticket-bar.html</a></h2>
+<div class="grid"><img src="run-ticket-bar-light.png" alt="Run a ticket command bar, light"><img src="run-ticket-bar-dark.png" alt="Run a ticket command bar, dark"></div>
+
+<h2>8 · Run a ticket — dialog, header button + ⌘K (THE PICK) — <a href="run-ticket-dialog.html">run-ticket-dialog.html</a></h2>
+<div class="grid"><img src="run-ticket-dialog-light.png" alt="Run a ticket dialog, light"><img src="run-ticket-dialog-dark.png" alt="Run a ticket dialog, dark"></div>
+
+<h2>9 · Chat — <a href="chat.html">chat.html</a></h2>
+<div class="grid"><img src="chat-light.png" alt="Chat, light"><img src="chat-dark.png" alt="Chat, dark"></div>
+
+<h2>10 · Today — <a href="today.html">today.html</a></h2>
+<div class="grid"><img src="today-light.png" alt="Today, light"><img src="today-dark.png" alt="Today, dark"></div>
+
+<h2>11 · Phone 390 × 844 — Needs you — <a href="phone-needs.html">phone-needs.html</a></h2>
+<div class="grid p"><img src="phone-needs-light.png" alt="Phone Needs you, light"><img src="phone-needs-dark.png" alt="Phone Needs you, dark"></div>
+
+<h2>12 · Phone 390 × 844 — run detail — <a href="phone-run-detail.html">phone-run-detail.html</a></h2>
+<div class="grid p"><img src="phone-run-detail-light.png" alt="Phone run detail, light"><img src="phone-run-detail-dark.png" alt="Phone run detail, dark"></div>
+
+<p class="note" style="margin-top:18px">Check the set: <code>bash docs/mockups/chief-journey/test-journey-mockups.sh</code>. Design system: <a href="../chief-linear/ui.css">../chief-linear/ui.css</a> — tokens only, no new colours.</p>

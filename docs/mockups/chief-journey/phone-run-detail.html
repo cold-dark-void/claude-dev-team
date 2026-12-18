@@ -1,0 +1,41 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Phone — run detail — Chief journey mockup</title><link rel="stylesheet" href="../chief-linear/ui.css"><style>
+html,body{height:844px;width:390px;overflow:hidden}
+body{display:block;position:relative}
+.ph-h{display:flex;align-items:center;gap:8px;padding:14px 16px 8px}
+.ph-h h1{font-size:17px;font-weight:600}
+.sheet{position:fixed;left:0;right:0;top:104px;bottom:74px;background:var(--app);border-top:1px solid var(--line2);box-shadow:0 -12px 40px rgba(10,10,12,.28);padding:12px 16px;overflow:hidden;z-index:2}
+.dark .sheet{box-shadow:0 -12px 40px rgba(0,0,0,.55)}
+.sh-h{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.tabs{display:flex;gap:2px;overflow:hidden;border-bottom:1px solid var(--line);margin-bottom:12px}
+.tabs span{height:26px;display:flex;align-items:center;padding:0 8px;border-radius:5px 5px 0 0;color:var(--t2);font-size:12px;white-space:nowrap}
+.tabs span.on{color:var(--t1);background:var(--hover)}
+.kv{display:grid;grid-template-columns:84px 1fr;row-gap:8px;font-size:12px;margin-bottom:12px}
+.kv div:nth-child(odd){color:var(--t2)}
+.kv div{display:flex;align-items:center;gap:6px}
+.rail{position:fixed;left:0;right:0;bottom:0;display:flex;border-top:1px solid var(--line);background:var(--side);padding:8px 0 10px;z-index:3}
+.rail a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--t2);font-size:11px;text-decoration:none}
+.rail a svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.5}
+.rail a.on{color:var(--t1)}
+.dim{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(10,10,12,.28)}
+.dark .dim{background:rgba(0,0,0,.55)}
+</style></head><body data-mockup="phone-run-detail" data-k="runs">
+<div class="ph-h"><b style="width:20px;height:20px;border-radius:5px;background:var(--t1);color:var(--app);display:grid;place-items:center;font-size:11px">C</b><h1>Runs</h1><span class="t3">list</span><span class="sp"></span><span class="chip">2 need you</span></div>
+<div class="grp" style="padding:0 16px"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stall)"/><path d="M7 3.8v3.7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="9.9" r=".95" fill="#fff"/></svg>Needs you<span class="n">2</span></div>
+<div class="row sel" data-region="runs-list" data-view="list" style="height:48px;padding:0 16px"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stall)"/><path d="M7 3.8v3.7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="9.9" r=".95" fill="#fff"/></svg><div style="flex:1;min-width:0"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><span class="t2">CDT-854</span>&nbsp; A halted run writes its own operator ruling</div><div class="t2" style="font-size:12px">plan-approve · BC1 · 2h</div></div></div>
+<div class="dim"></div>
+<div class="sheet"><div class="sh-h"><a class="b g" data-back href="/runs">‹ Runs</a><span class="sp"></span><span class="b g" data-back data-action="close" title="Close the panel and return to the same list, filter, and scroll">✕ Close</span></div>
+<div style="font-size:15px;font-weight:600;margin-bottom:2px">CDT-854</div>
+<div class="t2" style="font-size:12px;margin-bottom:10px">A halted run writes its own operator ruling and ships</div>
+<div class="tabs" data-region="run-detail-tabs"><span class="on" data-tab="overview">overview</span><span data-tab="output">output</span><span data-tab="stages">stages</span><span data-tab="journal">journal</span><span data-tab="decisions">decisions</span></div>
+<div class="kv"><div>State</div><div><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="none" stroke="var(--q)" stroke-width="1.5" stroke-dasharray="2.2 2"/><path d="M5.6 4.8v4.4M8.4 4.8v4.4" stroke="var(--q)" stroke-width="1.4" stroke-linecap="round"/></svg> suspended · slot released</div>
+<div>Halt</div><div><span class="mono">workflow_halt</span> · plan-approve · seq 53292</div>
+<div>Blocking</div><div><span class="mono">bc=BC1</span> · retry 0 of 0</div>
+<div>Host</div><div>grok · native · resume route available</div>
+<div>Workflow</div><div>orchestrate · tier-default · stint 2</div>
+<div>Phase</div><div>plan · node-agent-1315636</div></div>
+<div class="h3">Why it stopped</div><p class="t2" style="font-size:12px;line-height:1.5;margin-bottom:10px">TL-IC consensus not reached after the light-tier single rework (2 review rounds); AC2 unproven at 50e6250d.</p>
+<textarea rows="2" placeholder="Record the ruling"></textarea>
+<div class="acts" data-actions="phone run detail"><span class="b p" data-action="answer">Answer</span><span class="b" data-action="resume">Resume</span><span class="b" data-action="suspend">Suspend</span><span class="b g" data-action="stop">Stop</span></div>
+<div class="t3" style="margin-top:10px;font-size:11px">Close · Back → the same list, filter, and scroll</div></div>
+<div class="rail"><a href="/needs"><svg viewBox="0 0 16 16"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z"/></svg>Needs you</a><a class="on" aria-current="page" href="/runs"><svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg>Runs</a><a href="/chat"><svg viewBox="0 0 16 16"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg>Chat</a><a href="/today"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Today</a></div>
+<script>const t=location.hash.slice(1)||"light";document.body.classList.add(t)</script></body></html>

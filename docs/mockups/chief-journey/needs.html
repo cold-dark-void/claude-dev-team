@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Needs you — Chief journey mockup</title><link rel="stylesheet" href="../chief-linear/ui.css"><style>
+header .acts{margin-top:0}
+.now{display:flex;align-items:center;gap:8px;height:34px;padding:0 20px;background:var(--sunk);border-bottom:1px solid var(--line);color:var(--t2);font-size:12px}
+.now a{color:var(--t1);text-decoration:none;border-bottom:1px solid var(--line2)}
+.kv{display:grid;grid-template-columns:104px 1fr;row-gap:9px;margin:0 0 18px;font-size:12.5px}
+.kv div:nth-child(odd){color:var(--t2)}
+.kv div{display:flex;align-items:center;gap:7px}
+</style></head><body data-mockup="needs" data-k="needs"><aside><div class="ws"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>
+<a href="/needs" data-k="needs" class="on" aria-current="page"><svg viewBox="0 0 16 16"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z"/></svg>Needs you<em>2</em></a>
+<a href="/runs" data-k="runs"><svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg>Runs<em>2</em></a>
+<a href="/chat" data-k="chat"><svg viewBox="0 0 16 16"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg>Chat</a>
+<div class="sec">Summary</div>
+<a href="/today" data-k="today"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Today</a></nav>
+<div class="foot"><span class="d"></span>wsl-node<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M6.5 2.5v11"/></svg></div></aside>
+<main><header><h1>Needs you</h1><span class="t3">2 open halts</span><span class="sp"></span><div class="acts" data-actions="needs you"><span class="b">Filter</span><span class="b p"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg> Run a ticket<kbd style="margin-left:4px">⌘K</kbd></span></div></header>
+<div class="now"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--run)" stroke-width="1.5"/><path d="M7 3.5a3.5 3.5 0 010 7z" fill="var(--run)"/></svg> Now: 2 running · 1 suspended · 4 done today<a href="/runs?view=list">Open Runs</a></div>
+<div class="body"><div class="inbox">
+<div class="it sel"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stall)"/><path d="M7 3.8v3.7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="9.9" r=".95" fill="#fff"/></svg><div class="tx"><div class="a"><span>CDT-854</span><span>2h 12m</span></div><div class="b1">A halted run writes its own operator ruling and ships</div><div class="c">Halted at plan-approve · BC1</div></div></div>
+<div class="it"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stop)"/><path d="M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg><div class="tx"><div class="a"><span>CDT-855</span><span>2h 01m</span></div><div class="b1">A queued driver correction never reaches the run</div><div class="c">Stopped by you · superseded by CDT-855-r2</div></div></div>
+</div><div style="flex:1;padding:24px 32px;overflow:hidden"><div class="t2" style="font-size:12px">CDT-854 · grok · tier-default · orchestrate · stint 2 · phase plan</div>
+<div style="font-size:18px;font-weight:600;margin:6px 0 16px">The plan gate has no consensus. Answer it, resume it, or stop it?</div>
+<div class="kv"><div>State</div><div><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="none" stroke="var(--q)" stroke-width="1.5" stroke-dasharray="2.2 2"/><path d="M5.6 4.8v4.4M8.4 4.8v4.4" stroke="var(--q)" stroke-width="1.4" stroke-linecap="round"/></svg> suspended · slot released</div>
+<div>Halt reason</div><div><span class="mono">workflow_halt</span> · gate plan-approve · seq 53292</div>
+<div>Blocking</div><div><span class="mono">bc=BC1</span> · retry 0 of 0</div></div>
+<div style="display:flex;gap:10px;margin-bottom:20px"><div class="opt on"><b>Answer the gate</b><p>Record your ruling as a decision-card, then resume the same session from its last step.</p><i>Recommended</i></div><div class="opt"><b>Resume</b><p>Take over the same session with no ruling recorded.</p><i>The host has a resume route</i></div><div class="opt"><b>Stop</b><p>Stop the run. Nothing resumes later.</p><i>Final</i></div></div>
+<div class="h3">Why it stopped</div><p class="t2" style="margin-bottom:12px;line-height:1.5">The last autopilot card of ticket CDT-854 is a halt: <span class="mono">bc=BC1 gate=plan-approve</span>. Rationale: TL-IC consensus not reached after the light-tier single rework (2 review rounds); AC2 unproven at 50e6250d.</p>
+<div class="log" style="margin-bottom:16px"><span class="t3">21:42</span> run_halted · workflow_halt · gate plan-approve<br><span class="t3">21:42</span> decision-card · plan-approve · halt · decided_by auto<br><span class="t3">21:48</span> run_suspended · suspended by the operator · seq 53597<br><span class="t3">21:48</span> side_effect · slot.release · runner CDT-854</div>
+<textarea rows="2" placeholder="Write the ruling the run records on its next stint"></textarea><div class="acts" data-actions="halt card"><span class="b p">Answer</span><span class="b">Resume</span><span class="b">Suspend</span><span class="b g">Stop run</span><a class="b g" href="/runs/CDT-854">Open run</a></div>
+</div></div></main><script>const t=location.hash.slice(1)||"light";document.body.classList.add(t)</script></body></html>

@@ -1,0 +1,239 @@
+# SPEC-056: Chief Journey — Operator Journeys, Navigation Model, and Page Mockups
+
+**Status**: DRAFT
+**Category**: core
+**Created**: 2026-12-17
+
+**Covers**: `specs/core/SPEC-045-web-ui-v2-operator-actions.md` (operator actions, run detail, design pass), `specs/core/SPEC-050-chief-ui-deep-links.md` (route paths, in-place back behaviour), `docs/mockups/chief-linear/` (design system, tokens, page precedent), `docs/mockups/chief-linear/ui.css`, `docs/mockups/chief-linear/index.html`, `docs/mockups/chief-ui-canvas/` (historical artboards, unchanged), `docs/mockups/chief-nav-options/` (prior art, unchanged)
+
+---
+
+## Overview
+
+This is the design step of CDT-864. Chief's seven rail pages came from the
+canvas artboards, not from the operator's journeys: Runs and Console show the
+same runs, a run click opens a full page with no way back, and the Console's
+right panel adds nothing. Nothing is built until the operator approves this
+design.
+
+Deliverables (design only — no change under `control-plane/`):
+
+1. `docs/mockups/chief-journey/JOURNEY.md` — the four operator journeys step
+   by step (answer a question a run cannot settle; start new work; check on a
+   running run; review the day), the navigation model (page list, start page
+   per journey, every click destination, how to get back), a fate table for
+   every current route (`/today`, `/needs`, `/runs`, `/board`, `/timeline`,
+   `/chat`, `/console`, `/route`, `/runs/<id>`), and where each open CDT-787
+   child lands (CDT-847, CDT-842, CDT-839, CDT-817): folded into a page, or
+   dropped.
+2. Mockups in `docs/mockups/chief-journey/` — HTML plus rendered PNG, light
+   and dark, 1440 × 900 desktop (390 × 844 phone): Needs you (home); Runs in
+   list, board, and timeline modes; the run detail panel open over the list
+   with tabs overview, output, stages, journal, decisions and actions Answer,
+   Stop, Resume, Suspend; Run a ticket (global command bar or dialog); Chat;
+   Today; phone-width Needs you and run detail.
+3. `docs/mockups/chief-journey/index.html` — links every mockup.
+
+## Design decision
+
+Start from the CDT-864 proposal — Needs you home; one Runs page with list,
+board, and timeline modes; Console merged; run detail as an in-place panel;
+Chat; Today. Change it only where a journey shows a better path, and state the
+reason in JOURNEY.md. Where a choice is real (for example, the run detail as a
+right-side panel or a full-width overlay), mock up at most two options and name
+the pick; do not ask before mocking up.
+
+Mockup content uses realistic data shaped like the live API, read-only from
+`GET http://127.0.0.1:8090/v1/runs`, `/v1/halts`, and one run's `/events`; no
+lorem ipsum and no write to chiefd. PNGs are rendered from the committed HTML
+through the project's headless Chromium path (the `chief-conformance:cdt-714`
+image, or the renderer the chief-linear mockups used) with a committed render
+script.
+
+Considered and rejected:
+
+- **Reuse the canvas artboards as the mockups** — the artboards are the problem
+  this design replaces; they stay at their pin and are not edited.
+- **One PNG per theme from separate HTML files** — duplicates the markup and
+  lets the two themes drift; one HTML source per screen, theme chosen by the
+  render query, as chief-linear does.
+- **A full-page run detail with a back button** — loses the list, filter, view
+  mode, and scroll position; the in-place panel over Runs keeps them.
+
+## Acceptance criteria
+
+### CDT-865
+
+- **AC1.** JOURNEY.md documents the four operator journeys step by step —
+  answer a question a run cannot settle; start new work; check on a running
+  run; review the day — and the navigation model: the page list, which page
+  each journey starts on, where every click goes, and how the operator gets
+  back. Every departure from the CDT-864 proposal carries its reason.  
+  Verify: bash docs/mockups/chief-journey/test-journey-mockups.sh
+- **AC2.** JOURNEY.md carries a fate table with one row for every current route
+  — `/today`, `/needs`, `/runs`, `/board`, `/timeline`, `/chat`, `/console`,
+  `/route`, `/runs/<id>` — and each row's fate is exactly one of: stays, merges
+  into another page (naming it), becomes a view mode (naming the page), or
+  becomes a panel (naming the page). It also maps each open CDT-787 child
+  (CDT-847, CDT-842, CDT-839, CDT-817) to folded into a page (naming it) or
+  dropped (with the reason).  
+  Verify: bash docs/mockups/chief-journey/test-journey-mockups.sh
+- **AC3.** Every page and panel in the model has an HTML source and light and
+  dark PNGs at 1440 × 900: Needs you (home); Runs in list, board, and timeline
+  modes; the run detail panel open over the list with its five tabs (overview,
+  output, stages, journal, decisions) and its actions (Answer, Stop, Resume,
+  Suspend); Run a ticket (the global command bar or dialog); Chat; and Today.
+  Where a design choice is real, at most two options are mocked up and the
+  named pick is stated.  
+  Verify: bash docs/mockups/chief-journey/test-journey-mockups.sh
+- **AC4.** Phone-width mockups (390 × 844, the chief-linear phone frame) exist
+  in light and dark for Needs you and for the run detail, each at 390 px wide.  
+  Verify: bash docs/mockups/chief-journey/test-journey-mockups.sh
+- **AC5.** A run click opens the run detail in place. JOURNEY.md states that
+  the detail opens over the Runs page and that Close, Esc, and the browser's
+  Back return to the same list, view mode, filter, and scroll position; the
+  run-detail mockup shows the panel open over the Runs list with the list still
+  visible, a Close control, and a way back to Runs. No mockup shows a full-page
+  run detail that loses the list.  
+  Verify: bash docs/mockups/chief-journey/test-journey-mockups.sh
+- **AC6.** No two pages show the same runs list. In the route table, `/runs` is
+  the only route whose fate is stays as the runs list; `/board` and `/timeline`
+  are view modes of Runs; `/console` is merged and no page repeats the list. In
+  the mockups, the runs-list region marker appears only on Runs states (list,
+  board, timeline, and the run detail open over Runs), never on Needs you,
+  Today, Chat, or Run a ticket.  
+  Verify: bash docs/mockups/chief-journey/test-journey-mockups.sh
+- **AC7.** Every mockup shows where you are — the active rail item and the page
+  title — how to get back (where the page is not home), and the actions
+  available on that page or panel.  
+  Verify: bash docs/mockups/chief-journey/test-journey-mockups.sh
+- **AC8.** Every mockup uses the chief-linear design system: it links
+  `docs/mockups/chief-linear/ui.css` and every colour literal in the new mockup
+  HTML or local CSS is one of the chief-linear token values — no new colours —
+  with colour only in the status icons, as in chief-linear. The chief-linear
+  and chief-ui-canvas files are unchanged.  
+  Verify: bash docs/mockups/chief-journey/test-journey-mockups.sh
+- **AC9.** `docs/mockups/chief-journey/index.html` links every mockup HTML page
+  and every PNG under the mockup directory (light and dark, desktop and phone),
+  and every link resolves to a present file.  
+  Verify: bash docs/mockups/chief-journey/test-journey-mockups.sh
+- **AC10.** The PNGs are rendered from the committed HTML by a committed render
+  script under `docs/mockups/chief-journey/` through the project's headless
+  Chromium path — the `chief-conformance:cdt-714` image or the renderer the
+  chief-linear mockups used — and by no other renderer; the script honors
+  `$TMPDIR` and leaves no render artefact outside the mockup directory.  
+  Verify: bash docs/mockups/chief-journey/test-journey-mockups.sh
+- **AC11.** Mockup and JOURNEY.md content is realistic and API-shaped: no lorem
+  ipsum or placeholder filler, and the data uses the live API's vocabulary
+  (ticket id, state, phase, halt reason, host, model, workflow, stage, journal
+  row).  
+  Verify: bash docs/mockups/chief-journey/test-journey-mockups.sh
+- **AC12.** Design only: no file under `control-plane/` is changed and no
+  product behavior changes. The diff is limited to
+  `docs/mockups/chief-journey/` (mockups, JOURNEY.md, index.html, render and
+  verification scripts) and the spec files; no process tracker is staged.
+- **AC13.** [process] Render review gate: once the mockups and JOURNEY.md are
+  committed on the branch, the run halts with the PNG paths and the JOURNEY.md
+  path for driver review and does not release before the driver relays the
+  operator's approval or rework as a correction; on rework it changes what the
+  correction names, re-renders, and halts again. The run never writes a
+  decision-card with `decided_by: operator` or actor `claude-opus-driver`
+  itself, and a gate halt ends the turn awaiting a driver correction.
+- **AC14.** [process] Release fold: released as one patch with `/release` after
+  approval; the mockup PNGs under `docs/mockups/chief-journey/` are allowed in
+  the release; the live data behind the mockups was read only through
+  `GET /v1/runs`, `GET /v1/halts`, and one run's `/events` on
+  http://127.0.0.1:8090 with no write to chiefd, and no run journal, `.db`
+  file, or render from anywhere else is committed; no `/epic`, no Linear
+  project, ticket, or build child is created (the driver files them after
+  approval).
+
+## Scope notes
+
+- Filed ACs 1–8 map as: AC1 → AC1, AC2; AC2 → AC3, AC4; AC3 → AC5; AC4 → AC6;
+  AC5 → AC7; AC6 → AC8; AC7 → AC14 ([process]); AC8 → AC13 ([process]).
+- Added ACs close gaps the deliverables imply: AC9 (index.html linkage), AC10
+  (render path), AC11 (content fidelity), AC12 (design-only diff scope).
+- AC14 carries the read-only provenance of the live data and the commit
+  hygiene (no journal, `.db`, or foreign render committed) with the release
+  fold.
+- Operator answers 1–12 resolve intake; AC1 and AC3–AC5 bind them. Phone frame
+  size is pinned to 390 × 844, matching the chief-linear phone mockups.
+- The verification suite `docs/mockups/chief-journey/test-journey-mockups.sh`
+  is committed with the mockups (ACs carry its Verify line); it reads the
+  committed files only, writes nothing outside `$TMPDIR`, and starts no
+  container or network call.
+
+## MUST
+
+- The deliverables MUST be exactly: `docs/mockups/chief-journey/JOURNEY.md`,
+  the mockup HTML and PNG files under `docs/mockups/chief-journey/`, a render
+  script under `docs/mockups/chief-journey/` (`render.sh`), and
+  `docs/mockups/chief-journey/index.html`.
+- JOURNEY.md MUST hold the four journeys step by step, the navigation model,
+  the nine-route fate table with the fate vocabulary `stays` / `merges into
+  <page>` / `view mode of <page>` / `panel on <page>`, and the CDT-787 child
+  mapping; every departure from the CDT-864 proposal MUST carry its reason.
+- Every mockup HTML MUST carry `data-mockup="<name>"`, mark the active rail item
+  with `aria-current="page"`, show the page title, show a visible way back when
+  the page is not home, and show its available actions. The run-detail mockup
+  MUST be the panel open over the Runs list (the list still visible) with tabs
+  overview, output, stages, journal, decisions and actions Answer, Stop, Resume,
+  Suspend, and a Close control.
+- The runs list region MUST carry `data-region="runs-list"` on Runs mockups
+  only (the three Runs view modes and the run detail open over Runs); Needs
+  you, Today, Chat, and Run a ticket MUST NOT carry it. No mockup may show the
+  runs list on a second page.
+- Every mockup HTML MUST link `../chief-linear/ui.css`; additional local CSS
+  MUST use `var(--...)` chief-linear tokens only. Every colour literal in the
+  new HTML/CSS MUST be a value present in `docs/mockups/chief-linear/ui.css`,
+  and colour appears in status icons only. The chief-linear and chief-ui-canvas
+  files MUST NOT be edited.
+- Mockup data MUST be realistic and shaped like the live API (ticket id, state,
+  phase, halt reason, host, model, workflow, stage, journal row); no lorem
+  ipsum. Live reads MUST be GET-only on `/v1/runs`, `/v1/halts`, and one run's
+  `/events`; never write to chiefd.
+- PNGs MUST be rendered from the committed HTML through the project's headless
+  Chromium path (`chief-conformance:cdt-714` or the chief-linear renderer) by
+  the committed render script; desktop PNGs MUST be exactly 1440 × 900 and
+  phone PNGs exactly 390 × 844; each screen MUST have a light and a dark PNG.
+  Temp files MUST use `"${TMPDIR:-/tmp}"` or `mktemp`.
+- `index.html` MUST link every mockup HTML and PNG in the directory.
+- No file under `control-plane/` may change, and no process tracker may be
+  staged.
+
+## Test
+
+- bash docs/mockups/chief-journey/test-journey-mockups.sh — the deterministic
+  check for AC1–AC11: JOURNEY.md carries the four journeys, the navigation
+  model, all nine route rows with legal fates, and the four CDT-787 child ids;
+  every required mockup HTML and light/dark PNG exists; desktop PNGs are
+  1440 × 900 and phone PNGs are 390 × 844 (PNG IHDR read without an image
+  tool); each HTML links ../chief-linear/ui.css, carries
+  `data-mockup`, an active rail marker, a title, a back affordance, and its
+  actions; only Runs mockups carry `data-region="runs-list"`; every colour
+  literal is in the token set parsed from ui.css; index.html links every mockup
+  file; the render script names the sanctioned renderer; and no lorem ipsum or
+  filler token appears.
+- `bash tools/spec-lint.sh` — spec format, TDD index, Covers paths, and the
+  M14(g) AC grammar for `### CDT-865`.
+- `bash tools/run-all-tests.sh` — the new suite is discovered and the repo
+  suite pool stays green.
+
+## Validation
+
+- The PNG dimension check reads the IHDR chunk directly (od + awk), so an
+  off-size or missing PNG fails without an image tool or a container.
+- The colour check parses the token values from `docs/mockups/chief-linear/ui.css`
+  at run time; a colour literal the design system does not own fails.
+- The route-table check names every current route itself and fails on any
+  missing row or fate outside the four accepted forms; the runs-list marker
+  check fails when a non-Runs mockup carries `data-region="runs-list"`.
+- The visual review and operator approval are human gates (AC13), not machine
+  evidence; the suite proves structure and tokens only.
+
+## Version History
+
+| Date | Change |
+|------|--------|
+| 2026-12-17 | CDT-865: SPEC-056 Chief Journey — Operator Journeys, Navigation Model, and Page Mockups registered — index row (Status DRAFT). Scoped from CDT-864 (CDT-865): confirmed filed ACs 1–8, added AC9–AC12 (index linkage, render path, content fidelity, design-only scope), with read-only provenance and commit hygiene carried on AC14; phone frame pinned 390 × 844. Created as SPEC-056 on master baseline; renumber at the rebase if a concurrent branch owns SPEC-056. |

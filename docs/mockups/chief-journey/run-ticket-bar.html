@@ -1,0 +1,35 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Run a ticket — command bar — Chief journey mockup</title><link rel="stylesheet" href="../chief-linear/ui.css"><style>
+header .acts{margin-top:0}
+.bar{position:fixed;left:50%;top:80px;width:760px;transform:translateX(-50%);background:var(--app);border:1px solid var(--line2);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.22);overflow:hidden;z-index:2}
+.dark .bar{box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.bar .q{display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;border-bottom:1px solid var(--line);font-size:15px}
+.fields{display:flex;gap:6px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.f{display:flex;align-items:center;gap:6px;height:26px;padding:0 9px;border:1px solid var(--line2);border-radius:6px;color:var(--t2);font-size:12px}
+.f b{color:var(--t1);font-weight:500}
+</style></head><body data-mockup="run-ticket-bar" data-k="needs"><aside><div class="ws"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>
+<a href="/needs" data-k="needs" class="on" aria-current="page"><svg viewBox="0 0 16 16"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z"/></svg>Needs you<em>2</em></a>
+<a href="/runs" data-k="runs"><svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg>Runs<em>8</em></a>
+<a href="/chat" data-k="chat"><svg viewBox="0 0 16 16"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg>Chat</a>
+<div class="sec">Summary</div>
+<a href="/today" data-k="today"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Today</a></nav>
+<div class="foot"><span class="d"></span>wsl-node<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M6.5 2.5v11"/></svg></div></aside>
+<main><header><h1>Needs you</h1><span class="t3">2 open halts</span><span class="sp"></span><div class="acts" data-actions="needs you"><span class="b">Filter</span><span class="b p"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg> Run a ticket<kbd style="margin-left:4px">⌘K</kbd></span></div></header>
+<div class="body"><div class="inbox">
+<div class="it sel"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stall)"/><path d="M7 3.8v3.7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="9.9" r=".95" fill="#fff"/></svg><div class="tx"><div class="a"><span>CDT-854</span><span>2h 12m</span></div><div class="b1">A halted run writes its own operator ruling and ships</div><div class="c">Halted at plan-approve · BC1</div></div></div>
+<div class="it"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stop)"/><path d="M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg><div class="tx"><div class="a"><span>CDT-855</span><span>2h 01m</span></div><div class="b1">A queued driver correction never reaches the run</div><div class="c">Stopped by you · superseded by CDT-855-r2</div></div></div>
+</div><div style="flex:1;padding:24px 32px;overflow:hidden"><div class="t2" style="font-size:12px">CDT-854 · grok · tier-default · orchestrate · stint 2 · phase plan</div>
+<div style="font-size:18px;font-weight:600;margin:6px 0 16px">The plan gate has no consensus. Answer it, resume it, or stop it?</div>
+<div class="log"><span class="t3">21:42</span> run_halted · workflow_halt · gate plan-approve<br><span class="t3">21:48</span> run_suspended · suspended by the operator</div>
+</div>
+<div class="ov"></div>
+<div class="bar"><div class="q"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="var(--t2)" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg><span>run cdt-84</span><span class="sp"></span><span class="b g" data-back data-action="close" title="Cancel and return to the page behind, scroll kept (Esc)">✕ Cancel</span></div>
+<div class="fields" data-region="run-ticket-fields"><span class="f">workflow <b>orchestrate</b></span><span class="f">tier <b>light</b></span><span class="f">host <b>grok</b></span><span class="f">model <b>tier-default</b></span><span class="f">autopilot <b>patch</b></span><span class="f">council <b>skip</b></span></div>
+<div class="pg">Tickets</div>
+<div class="pr on"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--q)" stroke-width="1.5" stroke-dasharray="2.2 2"/></svg><span class="t2" style="width:64px">CDT-847</span><span style="flex:1">Chief Timeline shows each run's stages over time, not one "running" bar</span><span class="t3">Backlog · High</span></div>
+<div class="pr"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--q)" stroke-width="1.5" stroke-dasharray="2.2 2"/></svg><span class="t2" style="width:64px">CDT-842</span><span style="flex:1">Board det pane: "Why it stopped" shows raw tool lines for a stalled run</span><span class="t3">Backlog · Medium</span></div>
+<div class="pg">Route</div>
+<div class="pr"><span style="width:14px"></span><span style="flex:1">Run CDT-847 with the fields above</span><kbd>↵</kbd></div>
+<div class="pr"><span style="width:14px"></span><span style="flex:1">Choose host and model, then run</span><kbd>⇧↵</kbd></div>
+<div class="pr"><span style="width:14px"></span><span style="flex:1">Open the ticket in the tracker</span><kbd>⌘↵</kbd></div>
+<div class="pf" data-actions="run a ticket"><kbd>↑</kbd><kbd>↓</kbd> move<span style="display:inline-block;width:14px"></span><kbd>↵</kbd> Run<span style="display:inline-block;width:14px"></span><kbd>Esc</kbd> Cancel — back to the page behind, scroll kept</div>
+</div></div></main><script>const t=location.hash.slice(1)||"light";document.body.classList.add(t)</script></body></html>

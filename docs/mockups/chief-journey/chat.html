@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Chat — Chief journey mockup</title><link rel="stylesheet" href="../chief-linear/ui.css"><style>
+header .acts{margin-top:0}
+.thread{flex:1;padding:22px 32px 0;overflow:hidden;display:flex;flex-direction:column}
+.msg{display:flex;gap:10px;margin-bottom:16px}
+.msg.me{justify-content:flex-end}
+.bub{max-width:66%;border:1px solid var(--line2);border-radius:10px;padding:9px 13px;line-height:1.5}
+.bub.me{background:var(--btn);color:var(--btn-t);border-color:var(--btn)}
+.bub .meta{color:var(--t3);font-size:11.5px;margin-top:6px}
+.bub.me .meta{color:var(--btn-t);opacity:.7}
+.run{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:10px;padding:1px 8px;font-size:12px;color:var(--t2);text-decoration:none}
+.bub.me .run{border-color:var(--btn-t);color:var(--btn-t)}
+.composer{border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:8px;align-items:center}
+.ctx{width:300px;flex:none;border-left:1px solid var(--line);padding:16px 18px;overflow:hidden}
+.kv{display:grid;grid-template-columns:88px 1fr;row-gap:8px;font-size:12px}
+.kv div:nth-child(odd){color:var(--t2)}
+</style></head><body data-mockup="chat" data-k="chat"><aside><div class="ws"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>
+<a href="/needs" data-k="needs"><svg viewBox="0 0 16 16"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z"/></svg>Needs you<em>2</em></a>
+<a href="/runs" data-k="runs"><svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg>Runs<em>8</em></a>
+<a href="/chat" data-k="chat" class="on" aria-current="page"><svg viewBox="0 0 16 16"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg>Chat</a>
+<div class="sec">Summary</div>
+<a href="/today" data-k="today"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Today</a></nav>
+<div class="foot"><span class="d"></span>wsl-node<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M6.5 2.5v11"/></svg></div></aside>
+<main><header><a class="b g" data-back href="/needs">‹ Needs you</a><h1>Chat</h1><span class="t3">one thread with Chief · wsl-node</span><span class="sp"></span><div class="acts" data-actions="chat"><span class="b">Steer a run</span><span class="b p"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg> Run a ticket<kbd style="margin-left:4px">⌘K</kbd></span></div></header>
+<div class="body"><div class="thread">
+<div class="msg"><span class="av">C</span><div class="bub"><a class="run" href="/runs/CDT-854"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stall)"/><path d="M7 3.8v3.7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="9.9" r=".95" fill="#fff"/></svg> CDT-854</a> halted at 21:42 — <span class="mono">workflow_halt</span>, gate plan-approve, <span class="mono">bc=BC1</span>. The gate has no consensus after 2 review rounds. It is suspended, so the Slot is free.<div class="meta">21:48 · from the run journal</div></div></div>
+<div class="msg me"><div class="bub">Leave 854 to me. Why did CDT-855 stop?<div class="meta">21:51</div></div></div>
+<div class="msg"><span class="av">C</span><div class="bub"><a class="run" href="/runs/CDT-855"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stop)"/><path d="M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg> CDT-855</a> — <span class="mono">operator_halt</span> at 23:53: stopped by the operator (pid 2022310), <span class="mono">seq 60206</span>. Its recovery run <a class="run" href="/runs/CDT-855-r2"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--run)" stroke-width="1.5"/><path d="M7 3.5a3.5 3.5 0 010 7z" fill="var(--run)"/></svg> CDT-855-r2</a> is running in phase <span class="mono">ship</span> with the ship gate open (AC2=UNVERIFIED).<div class="meta">23:54 · from /v1/halts</div></div></div>
+<div class="msg me"><div class="bub">Start CDT-847 — the Timeline stages work. Light tier, autopilot patch.<div class="meta">23:56</div></div></div>
+<div class="msg"><span class="av">C</span><div class="bub">Say <kbd>⌘K</kbd> and I will open the route form with those fields filled in.<div class="meta">23:56</div></div></div>
+<div class="composer"><input class="in" placeholder="Tell Chief what to do — Steer lands at a run's next step boundary"><span class="b p" data-action="send">Send</span></div>
+</div><div class="ctx"><div class="t2" style="font-size:12px;margin-bottom:10px">This thread mentions</div>
+<div style="display:flex;flex-direction:column;gap:8px;align-items:flex-start">
+<a class="run" href="/runs/CDT-854"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stall)"/><path d="M7 3.8v3.7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="9.9" r=".95" fill="#fff"/></svg> CDT-854 · plan-approve</a>
+<a class="run" href="/runs/CDT-855"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stop)"/><path d="M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg> CDT-855 · stopped</a>
+<a class="run" href="/runs/CDT-855-r2"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--run)" stroke-width="1.5"/><path d="M7 3.5a3.5 3.5 0 010 7z" fill="var(--run)"/></svg> CDT-855-r2 · ship</a></div>
+<div class="t2" style="font-size:12px;margin:20px 0 10px">Node</div>
+<div class="kv"><div>Node</div><div>wsl-node</div><div>Hosts</div><div>grok · native</div><div>Slots</div><div>2 granted · 3 released</div><div>Model</div><div>tier-default</div></div>
+<div class="t3" style="margin-top:18px;font-size:11.5px">No runs list here — the rail's Runs page is the only list (CDT-864 AC4).</div>
+</div></div></main><script>const t=location.hash.slice(1)||"light";document.body.classList.add(t)</script></body></html>

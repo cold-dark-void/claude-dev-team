@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Phone — Needs you — Chief journey mockup</title><link rel="stylesheet" href="../chief-linear/ui.css"><style>
+html,body{height:844px;width:390px;overflow:hidden}
+body{display:block;position:relative}
+.ph-h{display:flex;align-items:center;gap:8px;padding:18px 16px 12px}
+.ph-h h1{font-size:20px;font-weight:600}
+.card{background:var(--chip);border:1px solid var(--line2);border-radius:10px;padding:12px 14px;margin:0 16px 10px}
+.card .top{display:flex;align-items:center;gap:8px;color:var(--t2);font-size:12px;margin-bottom:6px}
+.card .ti{line-height:1.4;margin-bottom:8px}
+.card .why{color:var(--t2);font-size:12px;line-height:1.45;border-top:1px solid var(--line);padding-top:8px}
+.bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;padding:10px 16px 22px;background:var(--app);border-top:1px solid var(--line)}
+.fab{flex:1;height:40px;border-radius:10px;background:var(--btn);color:var(--btn-t);display:grid;place-items:center;font-weight:600;font-size:13px}
+.rail{position:fixed;left:0;right:0;bottom:74px;display:flex;border-top:1px solid var(--line);background:var(--side);padding:8px 0 6px}
+.rail a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--t2);font-size:11px;text-decoration:none}
+.rail a svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.5}
+.rail a.on{color:var(--t1)}
+.gap{height:120px}
+</style></head><body data-mockup="phone-needs" data-k="needs">
+<div class="ph-h"><b style="width:20px;height:20px;border-radius:5px;background:var(--t1);color:var(--app);display:grid;place-items:center;font-size:11px">C</b><h1>Needs you</h1><span class="t3">2</span><span class="sp"></span><span class="chip">wsl-node</span></div>
+<div class="card"><div class="top"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stall)"/><path d="M7 3.8v3.7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="9.9" r=".95" fill="#fff"/></svg><span>CDT-854</span><span>·</span><span>2h 12m</span><span class="sp"></span><span>suspended</span></div><div class="ti">A halted run writes its own operator ruling and ships</div><div class="t2" style="font-size:12px;margin-bottom:8px">plan-approve · <span class="mono">bc=BC1</span> · no TL-IC consensus after 2 review rounds</div>
+<div style="display:flex;gap:6px"><span class="b p" data-action="answer">Answer</span><span class="b" data-action="resume">Resume</span><span class="b" data-action="stop">Stop</span></div></div>
+<div class="card"><div class="top"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--stop)"/><path d="M4.9 4.9l4.2 4.2M9.1 4.9l-4.2 4.2" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg><span>CDT-855</span><span>·</span><span>2h 01m</span><span class="sp"></span><span>halted</span></div><div class="ti">A queued driver correction never reaches the run</div><div class="t2" style="font-size:12px;margin-bottom:8px"><span class="mono">operator_halt</span> · stopped by you · superseded by CDT-855-r2</div>
+<div style="display:flex;gap:6px"><span class="b p" data-action="answer">Answer</span><span class="b" data-action="stop">Stop</span></div></div>
+<div class="card" style="display:flex;align-items:center;gap:8px"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--run)" stroke-width="1.5"/><path d="M7 3.5a3.5 3.5 0 010 7z" fill="var(--run)"/></svg><div style="flex:1;font-size:12.5px">2 running · 1 suspended · 3 ships landed</div><span class="t2" style="font-size:12px">Runs ›</span></div>
+<div class="gap"></div>
+<div data-actions="phone needs you" style="position:fixed;left:16px;bottom:120px;font-size:11px;color:var(--t3)">Actions: Answer · Resume · Stop · Run a ticket</div>
+<div class="rail"><a class="on" aria-current="page" href="/needs"><svg viewBox="0 0 16 16"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z"/></svg>Needs you</a><a href="/runs"><svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg>Runs</a><a href="/chat"><svg viewBox="0 0 16 16"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg>Chat</a><a href="/today"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Today</a></div>
+<div class="bar"><div class="fab">Run a ticket</div></div>
+<script>const t=location.hash.slice(1)||"light";document.body.classList.add(t)</script></body></html>

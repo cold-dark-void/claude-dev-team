@@ -1,0 +1,35 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Run a ticket — dialog (option B) — Chief journey mockup</title><link rel="stylesheet" href="../chief-linear/ui.css"><style>
+header .acts{margin-top:0}
+.dlg{position:fixed;left:50%;top:96px;width:620px;transform:translateX(-50%);background:var(--app);border:1px solid var(--line2);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.22);padding:18px 22px;z-index:2}
+.dark .dlg{box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.form{display:grid;grid-template-columns:104px 1fr;gap:10px 12px;align-items:center;margin:14px 0 4px}
+.form label{color:var(--t2);font-size:12px}
+.ch{display:flex;gap:6px;flex-wrap:wrap}
+.pv{background:var(--sunk);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-family:Mono,monospace;font-size:12px;color:var(--t1)}
+.msg{display:flex;gap:10px;margin-bottom:14px}
+.bub{max-width:70%;border:1px solid var(--line2);border-radius:10px;padding:8px 12px;line-height:1.5}
+.bub.me{background:var(--btn);color:var(--btn-t);border-color:var(--btn)}
+</style></head><body data-mockup="run-ticket-dialog" data-k="chat"><aside><div class="ws"><b>C</b><span>Chief</span><i>v2.9.57</i></div><nav>
+<a href="/needs" data-k="needs"><svg viewBox="0 0 16 16"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z"/></svg>Needs you<em>2</em></a>
+<a href="/runs" data-k="runs"><svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg>Runs<em>8</em></a>
+<a href="/chat" data-k="chat" class="on" aria-current="page"><svg viewBox="0 0 16 16"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg>Chat</a>
+<div class="sec">Summary</div>
+<a href="/today" data-k="today"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Today</a></nav>
+<div class="foot"><span class="d"></span>wsl-node<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M6.5 2.5v11"/></svg></div></aside>
+<main><header><a class="b g" data-back href="/needs">‹ Needs you</a><h1>Chat</h1><span class="t3">with Chief · wsl-node</span><span class="sp"></span><div class="acts" data-actions="chat"><span class="b p">Run a ticket<kbd style="margin-left:4px">⌘K</kbd></span></div></header>
+<div class="body"><div style="flex:1;padding:22px 32px;overflow:hidden">
+<div class="msg"><span class="av">C</span><div class="bub">CDT-854 is halted at its plan gate and CDT-855 was stopped by you. Two open halts, <span class="mono">bc=BC1</span> and <span class="mono">operator_halt</span>. <a href="/needs" style="color:inherit">Answer them</a>.</div></div>
+<div class="msg" style="justify-content:flex-end"><div class="bub me">Also start the Timeline stages work.</div></div>
+<div class="ov"></div>
+<div class="dlg"><div style="display:flex;align-items:center;gap:8px"><span style="font-size:15px;font-weight:600">Run a ticket</span><span class="t3">from Chat — the thread stays behind</span><span class="sp"></span><span class="b g" data-back data-action="close" title="Cancel and return to Chat, scroll kept (Esc)">✕ Cancel</span></div>
+<div class="form"><label>Ticket</label><input class="in mono" value="CDT-847">
+<label>Workflow</label><div class="ch"><span class="b">orchestrate</span><span class="b">kickoff</span><span class="b">epic</span><span class="b">debug</span></div>
+<label>Tier</label><div class="ch"><span class="b">light</span><span class="b p">standard</span><span class="b">full</span></div>
+<label>Host</label><div class="ch"><span class="b p">grok</span><span class="b">claude</span><span class="b">omp</span></div>
+<label>Model</label><div class="ch"><span class="b p">tier-default</span><span class="b">opus</span><span class="b">sonnet</span></div>
+<label>Autopilot</label><div class="ch"><span class="b p">patch</span><span class="b">minor</span><span class="b">off</span></div>
+<label>Premise</label><div class="pv">/orchestrate CDT-847 --tier=standard --autopilot=patch</div></div>
+<div class="t3" style="font-size:11.5px;margin:10px 0 2px">A free Slot takes the run at once; otherwise it waits and the queue shows the wait as waiting.</div>
+<div class="acts" data-actions="run a ticket"><span class="b p" data-action="run">Run</span><span class="b" data-action="cancel">Cancel</span></div>
+</div>
+</div></div></main><script>const t=location.hash.slice(1)||"light";document.body.classList.add(t)</script></body></html>
