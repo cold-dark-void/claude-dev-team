@@ -8,11 +8,12 @@
 # #sidebar-toggle, and measures the collapsed rail. Rows land in one
 # <pre id="conf-geometry">; every row must PASS and the lane exits 1 on any
 # FAIL. Screens: the eight desktop stage screens (Runs Needs Detail Today
-# Kanban Timeline Chat Console) at 1280x820 and 1024x768 in both
+# Kanban Timeline Chat — the last three as modes of the one Runs page) at
+# 1280x820 and 1024x768 in both
 # rail states, plus the phone at 390x844 — the rail absent, the run verbs
 # inside the viewport, and the phone's true 390 px frame (frame390.html) for
-# the phone and for the desktop-mapped views (CDT-763-F3 N3: Needs Console
-# Detail Timeline), where the page's only law is that it never scrolls
+# the phone and for the desktop-mapped views (CDT-763-F3 N3: Needs Detail
+# Timeline), where the page's only law is that it never scrolls
 # sideways. Palette stays out: its backdrop overlay covers the viewport by
 # design. NO reference comparison — the retargeted lane (T10)
 # measures the live rail's own pinned rows, re-derived from a measured run
@@ -43,11 +44,11 @@ if [ -z "$ROOT" ]; then
   exit 1
 fi
 IO="$ROOT/.cache/docker-io/check-geometry"
-GEOM_SCREENS=${GEOM_SCREENS:-"Runs Needs Detail Today Kanban Timeline Chat Console"}
+GEOM_SCREENS=${GEOM_SCREENS:-"Runs Needs Detail Today Kanban Timeline Chat"}
 # The desktop-mapped views the 390 px frame measures for page-level overflow
 # (CDT-763-F3 N3): the views whose artboard draws a fixed side pane — the needs
 # inbox, the console det, the detail pane, the timeline's label column.
-GEOM_390_SCREENS=${GEOM_390_SCREENS:-"Needs Console Detail Timeline"}
+GEOM_390_SCREENS=${GEOM_390_SCREENS:-"Needs Detail Timeline"}
 
 # The row format (QA r3 F7): every row names its screen, so a FAIL is
 # attributable — screen state token expected actual verdict.

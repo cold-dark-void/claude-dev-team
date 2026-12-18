@@ -341,15 +341,20 @@
       const tk = l.querySelector(".timeline-track").getBoundingClientRect();
       const word = l.querySelector(".timeline-word") ||
         strip.querySelector(".timeline-bar");
-      if (!word) { wordOff += 1; return; }
-      const wr = word.getBoundingClientRect();
-      const wcs = getComputedStyle(word);
-      const whole = word.scrollWidth <= word.clientWidth + 1;
-      if (wr.left < tk.left - 0.5 || wr.right > tk.right + 0.5) wordOff += 1;
-      if (!whole && wcs.textOverflow !== "ellipsis") wordOff += 1;
-      wordBits.push((l.querySelector(".timeline-word") ? "out" : "in") + ":" +
-        word.textContent + "/" + wr.width.toFixed(1) +
-        (whole ? "" : "(ell)"));
+      // CDT-868 AC6: the lane's words are its phase boxes' words when the
+      // journal cut the lane, and its one state word when it did not.
+      const words = word ? [word]
+        : Array.from(strip.querySelectorAll(".timeline-seg:not([data-mark])"));
+      if (!words.length) { wordOff += 1; return; }
+      words.forEach((w) => {
+        const wr = w.getBoundingClientRect();
+        const wcs = getComputedStyle(w);
+        const whole = w.scrollWidth <= w.clientWidth + 1;
+        if (wr.left < tk.left - 0.5 || wr.right > tk.right + 0.5) wordOff += 1;
+        if (!whole && wcs.textOverflow !== "ellipsis") wordOff += 1;
+        wordBits.push((l.querySelector(".timeline-word") ? "out" : "in") + ":" +
+          w.textContent + "/" + wr.width.toFixed(1) + (whole ? "" : "(ell)"));
+      });
     });
     row(screen, state, "timeline-state-words-are-never-cut",
       "every state word inside the painted plot, clipped only by its own ellipsis",
@@ -368,6 +373,9 @@
       const tk = l.querySelector(".timeline-track").getBoundingClientRect();
       const out = l.querySelector(".timeline-word");
       const inStrip = strip.querySelector(".timeline-bar");
+      // CDT-868 AC6: a phase-cut lane paints no single state word, so the
+      // narrow-bar law is read on the lanes that paint one.
+      if (!inStrip && !out) return;
       const wordW = (inStrip || out).scrollWidth - (inStrip ? 16 : 0);
       if (strip.clientWidth >= wordW) return;
       narrow += 1;
@@ -473,6 +481,14 @@
         tk0.right - latest <= 2);
   }
 
+  // CDT-868 AC1: the Runs page is ONE view and its mode is page state, so a
+  // witness names a place as view/mode — "runs/board" is the place the lane
+  // saw as the "kanban" view. The mode rides body[data-runs-mode].
+  function place() {
+    const view = document.body.dataset.view || "?";
+    return view === "runs" ? view + "/" + (document.body.dataset.runsMode || "?") : view;
+  }
+
   function measureState(screen, state) {
     // QA r3 F9: the scroll floor is the layout viewport itself —
     // documentElement.clientWidth excludes the scrollbar innerWidth carries,
@@ -519,7 +535,7 @@
       // CDT-763-F4 (ruling T16): the plot's pixel clamp is the phone frame's
       // law as much as the desktop's — a view that maps into 390 px owes the
       // same containment there.
-      if (document.body.dataset.view === "timeline") {
+      if (place() === "runs/timeline") {
         timelinePlotRows(screen, state);
       }
       return;
@@ -983,7 +999,7 @@
         // rail, so every Runs mode and an open run mark the Runs row. The map
         // is the page's own RAIL_ROW (published on window by app.js), so the
         // lane mirrors no copy of the shell's shape (Copy-extract).
-        const marked = view === "summary" ? "board"
+        const marked = view === "summary" ? "runs"
           : ((window.RAIL_ROW || {})[view] || view);
         const litNodes = [];
         document.querySelectorAll(".mobile-nav-item").forEach((n) => {
@@ -1101,21 +1117,10 @@
         nv.length >= 2 && nvg.faults.length === 0 &&
           nv[nv.length - 1].textContent.trim() === "Stop run");
     }
-    // CDT-763-F4 (ruling T13, driver item CONSOLE): the picked run's acts row
-    // reads the same order, wearing the artboard's own "Stop"
-    // (chief-linear console.html: Resume, Retry, Stop).
-    if (document.body.dataset.view === "console") {
-      const verbs = Array.from(
-        document.querySelectorAll(".console-picked-verbs > button"));
-      const g = g6Verbs(verbs, []);
-      row(screen, state, "console-verbs-are-the-g6-order",
-        "Resume, Retry, then the artboard's \"Stop\" last in the ghost",
-        verbs.length + " verbs " + g.words + " faults=" +
-          (g.faults.length ? g.faults.join("; ") : "0"),
-        verbs.length >= 1 && g.faults.length === 0 &&
-          verbs[verbs.length - 1].textContent.trim() === "Stop");
-    }
-    if (document.body.dataset.view === "kanban") {
+    // CDT-868 AC5: the Console page is gone, and with it the picked pane's own
+    // acts row. The g6 verb order the runs surfaces obey is witnessed on the run
+    // detail's acts row above, and on the drawer's verbs inside the list mode.
+    if (place() === "runs/board") {
       // The board shrinks with the remaining width and stays off the fold's
       // top edge; its columns grow downward and the page scrolls vertically
       // by the board's own design (CDT-715-C4 r3), so the columns assert
@@ -1126,25 +1131,21 @@
       document.querySelectorAll(".kanban-column").forEach((col) => {
         const r = visible(col);
         if (!r) return;
-        shown.push(col.dataset.state);
+        shown.push(col.dataset.band);
         worstRight = Math.max(worstRight, r.right);
         if (firstTop === null) firstTop = r.top;
       });
-      // CDT-809 AC4: the pressed tab decides the column set. Active is live
-      // work only (CDT-788 R5) and ships no Done column; All keeps it. The lane
-      // stages the page's default tab, so the count re-pins to that tab's law.
-      const pressed = Array.from(document.querySelectorAll(".kanban-tab"))
-        .filter((b) => b.getAttribute("aria-pressed") === "true");
-      const tab = pressed.length === 1 ? pressed[0].dataset.tab : "none";
-      const wantDone = tab !== "active";
-      const hasDone = shown.includes("completed");
+      // CDT-868 AC8 (which supersedes CDT-809 AC4): the board draws the page's
+      // four shared bands as its columns — Needs you, Running, Suspended, Done —
+      // on every shared filter, the empty band included. The band table is the
+      // page's own (window.BOARD_BANDS), so the lane mirrors no shape of its own.
+      const BANDS = (window.BOARD_BANDS || []).map((row) => row[0]);
+      const inOrder = BANDS.length === 4 && shown.length === BANDS.length &&
+        BANDS.every((b, i) => shown[i] === b);
       row(screen, state, "kanban-columns-shrink",
-        (wantDone ? "4 columns, Done present, right <= "
-          : "3 columns, no Done column, right <= ") + innerW,
-        tab + ": " + shown.length + " cols (" + shown.join(",") +
-          "), right=" + worstRight.toFixed(2),
-        shown.length === (wantDone ? 4 : 3) && hasDone === wantDone &&
-          worstRight <= innerW + 0.5);
+        "4 band columns in the shared order, right <= " + innerW,
+        shown.length + " cols (" + shown.join(",") + "), right=" + worstRight.toFixed(2),
+        inOrder && worstRight <= innerW + 0.5);
       row(screen, state, "kanban-columns-start-inside",
         "the first column starts inside the viewport",
         firstTop === null ? "absent" : firstTop.toFixed(2),
@@ -1172,15 +1173,25 @@
       // CDT-763-F3 (QA P3, ruling T3 / driver item G5 "same sizes"): the
       // board's filter chips, state toggles, and head verbs all wear the one
       // .b box, so every control on the board matches every other screen's.
-      const controls = Array.from(document.querySelectorAll(
-        '.kanban-head .b, .kanban-filter, .kanban-toggle'));
+      const controls = Array.from(document.querySelectorAll('.runs-head .b'));
       const box = controls.map((n) => n.getBoundingClientRect().height);
       const offBox = box.filter((h) => Math.abs(h - 26) > 0.5).length;
       row(screen, state, "kanban-controls-ride-the-b-height",
-        "every board control: 26 px, the .b box",
+        "every head verb: 26 px, the .b box",
         controls.length + " controls h=" +
           (box.length ? box[0].toFixed(2) : "-") + " off=" + offBox,
-        controls.length >= 4 && offBox === 0);
+        controls.length >= 2 && offBox === 0);
+      // CDT-868 AC3/AC8: the shared filter's value chips and the mode tabs ride
+      // one box — the head's 24 px tab box — on every mode of the page.
+      const chips = Array.from(document.querySelectorAll(
+        '.runs-head .runs-chip, .runs-head .page-modes .tab'));
+      const cbox = chips.map((n) => n.getBoundingClientRect().height);
+      const cOff = cbox.filter((h) => Math.abs(h - 24) > 0.5).length;
+      row(screen, state, "runs-chips-ride-the-tab-height",
+        "every head chip and mode tab: 24 px, the tab box",
+        chips.length + " chips h=" +
+          (cbox.length ? cbox[0].toFixed(2) : "-") + " off=" + cOff,
+        chips.length >= 5 && cOff === 0);
     }
     if (document.body.dataset.view === "summary") {
       const verb = document.getElementById("summary-run-ticket");
@@ -1289,7 +1300,7 @@
     // one label cell and one value cell per fact (runs.html:25) — its note box
     // sits on the pane's own text column, and the head's Filter ghost sits
     // left of the Run-ticket verb (runs.html:12).
-    if (document.body.dataset.view === "board") {
+    if (place() === "runs/list") {
       const facts = document.getElementById("board-drawer-facts");
       const labels = facts ? Array.from(facts.querySelectorAll("dt")) : [];
       const values = facts ? Array.from(facts.querySelectorAll("dd")) : [];
@@ -1333,8 +1344,8 @@
           Math.abs(dbr.right - clientW) <= 1 &&
           Math.abs(nr.left - (dbr.left + 20)) <= 1 &&
           Math.abs(nr.width - (dbr.width - 41)) <= 1);
-      const filter = document.getElementById("board-filter-toggle");
-      const verb = document.getElementById("board-run-ticket");
+      const filter = document.getElementById("runs-filter-toggle");
+      const verb = document.getElementById("runs-run-ticket");
       const fr = filter && visible(filter);
       const vr2 = verb && visible(verb);
       row(screen, state, "runs-filter-left-of-run-ticket",
@@ -1447,11 +1458,15 @@
     // (ui.css:27), the label column is the artboard's fixed 260 px with the
     // track filling the rest, the bar's box never leaves its track, and the id
     // cell is the 64 px column on the row's own 400 (timeline.html:20-25).
-    if (document.body.dataset.view === "timeline") {
-      const head = document.querySelector(".timeline-head");
+    if (place() === "runs/timeline") {
+      const head = document.querySelector(".runs-head");
       const hr = head && visible(head);
       const hcs = head ? getComputedStyle(head) : null;
-      const title = document.querySelector('[data-conf="timeline-title"]');
+      // CDT-868 AC1/AC6: the timeline mode rides the page's ONE head, and the
+      // head's title is the shared page title (the view's own
+      // [data-conf="timeline-title"] retired with the separate page). The law
+      // is unchanged — the title sits on the bar's centre line.
+      const title = head.querySelector(".page-title");
       const tr2 = title && visible(title);
       const meta = document.getElementById("timeline-count");
       const mr = meta && visible(meta);

@@ -97,8 +97,7 @@ func mustMatch(t *testing.T, name, text string, re *regexp.Regexp) {
 // ` data-conf="value"`, and a row that names none fills it empty. A mount no
 // row asks for, or one left unpainted, fails the fill.
 var shellHeadClasses = []string{
-	"inbox-head", "summary-head", "board-head", "kanban-head",
-	"timeline-head", "chat-head",
+	"inbox-head", "summary-head", "runs-head", "chat-head",
 }
 
 func shellFragment(t *testing.T, js, name string) string {
@@ -783,12 +782,13 @@ func TestTheSuspendedStateRendersWithIconAndLabel(t *testing.T) {
 	mustMatch(t, "style.css", css, regexp.MustCompile(
 		`\[data-state="suspended"\] \{ --st: var\(--st-claimed\); \}`))
 
-	// The buckets: the Kanban column is named and the runs list gives the park
-	// one band — the queued side, since it holds no slot and asks nothing.
-	if got := jsStringArray(t, js, `const KANBAN_ORDER = \[([^\]]*)\];`); !containsString(got, "suspended") {
-		t.Errorf("KANBAN_ORDER is %v: the board ships no column for the park (AC7)", got)
+	// The buckets: the page's band table gives the park one band — the Suspended
+	// side, since it holds no slot and asks nothing (CDT-868 AC4) — and the
+	// board's columns are that same table (CDT-868 AC8).
+	if got := bandKeys(t, js); !containsString(got, "suspended") {
+		t.Errorf("the page's bands are %v: the board ships no column for the park (AC7)", got)
 	}
-	for _, table := range []string{"KANBAN_WORDS", "STATE_WORDS"} {
+	for _, table := range []string{"STATE_WORDS"} {
 		block := regexp.MustCompile(`(?s)const ` + table + ` = \{(.*?)\n\};`).FindStringSubmatch(js)
 		if block == nil {
 			t.Fatalf("app.js ships no %s table", table)
@@ -797,6 +797,11 @@ func TestTheSuspendedStateRendersWithIconAndLabel(t *testing.T) {
 			t.Errorf("%s ships no word for the park (AC7)", table)
 		}
 	}
+	// The band table words the park, and the board's columns read that table
+	// (CDT-868 AC4/AC8): one word, one membership rule, every surface.
+	if !strings.Contains(js, `["suspended", "Suspended", "suspended",`) {
+		t.Error("the band table ships no Suspended band with its own word (CDT-868 AC4)")
+	}
 	groups := regexp.MustCompile(`(?s)const RUNS_GROUPS = \[(.*?)\n\];`).FindStringSubmatch(js)
 	if groups == nil {
 		t.Fatal("app.js ships no RUNS_GROUPS table")
@@ -804,11 +809,11 @@ func TestTheSuspendedStateRendersWithIconAndLabel(t *testing.T) {
 	if !strings.Contains(groups[1], `key === "suspended"`) {
 		t.Error("no runs band takes the park: the list would drop the row (AC7)")
 	}
-	// The Kanban's default columns fold the park onto the Queued column, the
-	// band's own reading (SPEC-054 AC5).
-	fold := regexp.MustCompile(`(?s)const KANBAN_FOLD = \{(.*?)\n\};`).FindStringSubmatch(js)
-	if fold == nil || !strings.Contains(fold[1], `suspended: "new"`) {
-		t.Error("KANBAN_FOLD names no column for the park: the board drops the row (AC7)")
+	// CDT-868 AC8 retires the board's fold table (SPEC-054 AC5's KANBAN_FOLD):
+	// the board's columns ARE the shared bands, so the park rides its own column
+	// and no state is folded onto another.
+	if !regexp.MustCompile(`(?s)function boardColumnFor\(r\) \{.*return runGroupKey\(r\);`).MatchString(js) {
+		t.Error("the board names a column of its own: the park leaves the shared band order (CDT-868 AC8)")
 	}
 }
 
@@ -1284,8 +1289,8 @@ func TestTheHomeLeadsWithTheNeedsYouInbox(t *testing.T) {
 
 	mustMatch(t, "index.html", page,
 		regexp.MustCompile(`(?s)<section id="inbox".*?id="inbox-list"`))
-	if strings.Index(page, `id="inbox"`) > strings.Index(page, `id="ticket-groups"`) {
-		t.Error("the Needs-you inbox renders after the run board, not ahead of it")
+	if strings.Index(page, `id="inbox"`) > strings.Index(page, `id="view-runs"`) {
+		t.Error("the Needs-you inbox renders after the Runs page, not ahead of it")
 	}
 
 	// Halted and stalled runs lead (CDT-697 AC5): the inbox is the runs the
@@ -1477,9 +1482,10 @@ func TestTheHomeIsTheTwoPaneTriage(t *testing.T) {
 	// the page (the route form and the console carry them, and the chat
 	// rides its own view since CDT-698-C7). CDT-763-F3 ruling T9 retires the
 	// Halts/Queue/Checks panels and the lifecycle graph, so the set is the
-	// route form, the chat, and the console's grouped board.
+	// route form, the chat, and the one Runs page (CDT-868 AC1/AC5: the
+	// console's grouped board is gone; the runs live on the one Runs page).
 	for _, id := range []string{`id="route-form"`, `id="view-chat"`,
-		`id="ticket-groups"`} {
+		`id="view-runs"`} {
 		if strings.Contains(home, id) {
 			t.Errorf("the home view ships %s: AC1 moved it behind the nav", id)
 		}
@@ -1495,7 +1501,7 @@ func TestTheHomeIsTheTwoPaneTriage(t *testing.T) {
 	// hook, not a view).
 	for _, want := range []string{
 		`id="needs-run-ticket"`, `id="summary-run-ticket"`,
-		`id="board-run-ticket"`, `id="kanban-run-ticket"`,
+		`id="runs-run-ticket"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page ships no route exit %s", want)
@@ -1974,8 +1980,7 @@ func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 	}
 	// Every view section ships closed (built since C7; the epic has no
 	// placeholder left).
-	for _, id := range []string{"view-summary", "view-board", "view-kanban",
-		"view-timeline", "view-chat"} {
+	for _, id := range []string{"view-summary", "view-runs", "view-chat"} {
 		mustMatch(t, "index.html", page,
 			regexp.MustCompile(`<section id="`+id+`"[^>]*hidden[^>]*>`))
 	}
@@ -1988,9 +1993,7 @@ func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 	rows := []string{
 		`["summary", "nav-summary", "view-summary"],`,
 		`["triage", "nav-triage", ""],`,
-		`["board", "nav-runs", "view-board"],`,
-		`["kanban", "", "view-kanban"],`,
-		`["timeline", "", "view-timeline"],`,
+		`["runs", "nav-runs", "view-runs"],`,
 		`["chat", "nav-chat", "view-chat"],`,
 	}
 	prev := -1
@@ -2008,16 +2011,16 @@ func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 	if strings.Contains(table[1], "nav-console") || strings.Contains(table[1], `"console",`) {
 		t.Error(`the VIEWS table carries the console view: the shell has no console page (CDT-867 AC1)`)
 	}
-	// The Runs row is current for every Runs mode and for an open run.
+	// The Runs row is current for the Runs page and for an open run
+	// (CDT-868 AC1: the three modes are one view, so the map names one row).
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)const RAIL_ROW = \{[^}]*board: "board", kanban: "board", `+
-			`timeline: "board", detail: "board",[^}]*\};`))
+		regexp.MustCompile(`(?s)const RAIL_ROW = \{[^}]*runs: "runs", detail: "runs"[^}]*\};`))
 	// The row's element id rides the same table the conformance lanes read
 	// (CDT-867 AC1, Copy-extract): one mark, one map.
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)const RAIL_ROW_ID = \{\s*`+
 			`summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",\s*`+
-			`board: "nav-runs", kanban: "nav-runs", timeline: "nav-runs", detail: "nav-runs",\s*\};`))
+			`runs: "nav-runs", detail: "nav-runs",\s*\};`))
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)function showView\(view\) \{.*?document\.body\.dataset\.view = view;`))
 	mustMatch(t, "app.js", js,
@@ -2025,14 +2028,15 @@ func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)function showView\(view\) \{.*?if \(id === railRow\) \$\(id\)\.setAttribute\("aria-current", "page"\);`))
 	// The lanes read the tables off the page, so no lane mirrors the shell.
-	for _, tbl := range []string{"PAGE_HEADS", "RAIL_ROW", "RAIL_ROW_ID", "RUNS_MODE_KEYS"} {
+	for _, tbl := range []string{"PAGE_HEADS", "RAIL_ROW", "RAIL_ROW_ID",
+		"RUNS_MODE_PATHS", "RUNS_MODES"} {
 		mustMatch(t, "app.js", js,
 			regexp.MustCompile(`(?m)^window\.`+tbl+` = `+tbl+`;$`))
 	}
-	// A view hides the home behind it, like detail and the console.
-	for _, view := range []string{"summary", "board", "kanban", "timeline", "chat"} {
+	// A view hides the home behind it, like detail and the route form.
+	for _, view := range []string{"summary", "runs", "chat", "detail", "route"} {
 		mustMatch(t, "style.css", css,
-			regexp.MustCompile(`body\[data-view="`+view+`"\] #board,`))
+			regexp.MustCompile(`body\[data-view="`+view+`"\] #board[ ,]`))
 	}
 }
 
@@ -2057,8 +2061,8 @@ func TestTheDarkThemeIsTheChiefLinearSet(t *testing.T) {
 	// The per-view scopes are gone: one token set — no body[data-view]
 	// block re-declares the palette (T15 — every screen switches together;
 	// the board scope died with the shared rail, T13).
-	for _, scope := range []string{`body[data-view="console"]`, `body[data-view="board"]`,
-		`body[data-view="kanban"]`, `body[data-view="timeline"]`, `body[data-view="chat"]`,
+	for _, scope := range []string{`body[data-view="runs"]`, `body[data-view="runs"][data-runs-mode="list"]`,
+		`body[data-view="runs"][data-runs-mode="board"]`, `body[data-view="runs"][data-runs-mode="timeline"]`, `body[data-view="chat"]`,
 		`body[data-view="detail"]`, `body[data-view="summary"]`} {
 		if regexp.MustCompile(regexp.QuoteMeta(scope) + `\s*\{[^}]*--(bg|text)\s*:`).MatchString(css) {
 			t.Errorf("%s re-declares the palette: the per-view scope died (T15)", scope)
@@ -2077,10 +2081,20 @@ func TestTheDarkThemeIsTheChiefLinearSet(t *testing.T) {
 	// another view is up, and every activation path calls it, so the shared
 	// DOM never ships two run-row owners.
 	js := webAsset(t, "app.js")
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function markConsoleRunRows\(\) \{.*document\.body\.dataset\.view === "console".*card\.removeAttribute\("data-conf"\)`))
-	if n := strings.Count(js, "markConsoleRunRows("); n != 3 {
-		t.Errorf("app.js names markConsoleRunRows %d times, want 3: the declaration and its two call sites", n)
+	page := webAsset(t, "index.html")
+	// CDT-868 AC5 retires the Console's run cards, so the artboard's run-row
+	// marker has one owner in the shipped DOM: the Runs list's row, painted by
+	// one writer. The dynamic shed (markConsoleRunRows) retired with the
+	// second owner, and nothing ships a static copy of the marker.
+	if n := strings.Count(js, `data-conf="run-row"`); n != 1 {
+		t.Errorf("app.js paints the run-row marker %d times, want the Runs list's one: "+
+			"the shared DOM must have one run-row owner", n)
+	}
+	if strings.Contains(js, "markConsoleRunRows") {
+		t.Error("app.js still ships markConsoleRunRows: the console's run cards are gone (CDT-868 AC5)")
+	}
+	if strings.Contains(page, `data-conf="run-row"`) {
+		t.Error(`index.html ships a static data-conf="run-row": the marker is painted on the row`)
 	}
 }
 
@@ -2958,7 +2972,7 @@ func TestARunYouStoppedIsAPlainStoppedRowBelowTheOnesThatNeedYou(t *testing.T) {
 		return -1
 	}
 	stoppedBand := bandKeyOf(bands, inboxReading{key: "stopped"})
-	for _, ahead := range []string{"needs-you", "running", "queued"} {
+	for _, ahead := range []string{"needs-you", "running", "suspended"} {
 		if bandRank(stoppedBand) <= bandRank(ahead) {
 			t.Errorf("the run you stopped rides the %s band at or above %s: the run you stopped "+
 				"leads the bands that need you (CDT-788 AC4, CDT-790 AC1)", stoppedBand, ahead)
@@ -3375,8 +3389,11 @@ var (
 // rail's collapsed state (CDT-763-C2), and the Timeline's window (CDT-790 AC4).
 // Nothing else stores — the Console's grouping and disclosure keys retired with
 // their folds (the R4 ruling, CDT-763-F3 T9).
-var pageStorageKeys = []string{"THEME_KEY", "KANBAN_TOGGLE_KEY",
-	"SIDEBAR_KEY", "TIMELINE_WINDOW_KEY"}
+// pageStorageKeys is every key the page may keep (CDT-868 AC3): the theme and
+// the rail's width. The board's column toggles and the timeline's window stored
+// per-viewer choices over a list the page now filters in one place, so both keys
+// left app.js and the census refuses their return.
+var pageStorageKeys = []string{"THEME_KEY", "SIDEBAR_KEY"}
 
 // localStorageCensus is every localStorage touch in the shipped script: the
 // touches that name none of the page's keys, and the count of unkeyed touches.
@@ -4086,7 +4103,7 @@ func readSummary(t *testing.T, rules summaryRules, rows []chief.RunDetail, now t
 		switch bandKeyOf(bands, b) {
 		case "needs-you":
 			out.needs = append(out.needs, b.row)
-		case "running", "queued":
+		case "running", "suspended":
 			out.working = append(out.working, b.row)
 		case "done":
 			out.earlier = append(out.earlier, b.row)
@@ -4422,7 +4439,7 @@ func TestADestructiveVerbNeverWearsTheFill(t *testing.T) {
 	for _, s := range []struct{ name, fn, ghost string }{
 		{"the runs pane", `boardDrawerActions`, `if (a.verb === "stop") btn.classList.add("g")`},
 		{"the chat card", `noticeCard`, `"notice-verb b g"`},
-		{"the Console row", `consolePickedHead`, `"console-key b g"`},
+		{"the Today card", `summaryNeedCard`, `verbClass(primary ? primary.verb : "")`},
 	} {
 		body := regexp.MustCompile(`(?s)function ` + s.fn + `\(r\) \{(.*?)\n\}\n`).
 			FindStringSubmatch(js)
@@ -4863,7 +4880,7 @@ func TestTheSummaryFinishedBandFoldsToOneRowPerTicket(t *testing.T) {
 	// the newest row per ticket in the band's own order.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function summaryFinishedRows\(rows\) \{.*`+
-			`summaryGroupRows\(rows, \["needs-you", "running", "queued"\]\).*`+
+			`summaryGroupRows\(rows, \["needs-you", "running", "suspended"\]\).*`+
 			`ticketGroupKey\(r\)\).*`+
 			`return summaryGroupRows\(rows, \["done"\]\)\.filter`))
 }
@@ -4877,15 +4894,29 @@ func TestTheTodayAndBoardDrawerHaltReasonsStayOneLine(t *testing.T) {
 	// The Today card's why line: one line, ellipsis.
 	mustMatch(t, "style.css", css, regexp.MustCompile(
 		`\.summary-card-why \{[^}]*white-space: nowrap;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*\}`))
-	// The board drawer's why line: the same clamp.
-	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`\.board-det-why-body \{[^}]*white-space: nowrap;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*\}`))
-	// The wiring is unchanged: Today reads summaryWhy, the drawer reads
-	// decisionWhy, and Run detail keeps its own unclamped reader.
+	// The board drawer's why line is one readable line that never clips
+	// (SPEC-056 ### CDT-868 AC7, superseding the clamp the driver review ruled
+	// for CDT-790): the sheet wraps it, and the whole sentence rides its
+	// tooltip, so the pane width leaves the reading whole.
+	why := cssBlock(t, css, ".board-det-why-body")
+	if !strings.Contains(why, "white-space: normal") || !strings.Contains(why, "overflow-wrap: anywhere") {
+		t.Error("the drawer's why line clips: the pane leaves the reading cut at the pane width (CDT-868 AC7)")
+	}
+	for _, clip := range []string{"nowrap", "text-overflow: ellipsis"} {
+		if strings.Contains(why, clip) {
+			t.Errorf("the drawer's why line carries %s: the one readable line is never clipped (CDT-868 AC7)", clip)
+		}
+	}
+	// The wiring is unchanged in kind: Today reads summaryWhy, the drawer reads
+	// the page's one plain-sentence reader, and Run detail keeps its own reader.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)words\.appendChild\(el\("p", "summary-card-why", summaryWhy\(r\)\)\)`))
+	// CDT-868 AC7: the drawer reads the page's one plain-sentence reader, which
+	// is decisionWhy — the drawer invents no second why.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("board-drawer-why"\)\.textContent = decisionWhy\(r\);`))
+		`(?s)function runsWhy\(r\) \{.*return decisionWhy\(r\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)const why = runsWhy\(r\);.*whyNode\.textContent = why;.*whyNode\.title = why;`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)\$\("detail-why"\)\.textContent = decisionWhy\(d\);`))
 	clean := regexp.MustCompile(`\.detail-why \{[^}]*\}`).FindString(css)
@@ -4956,7 +4987,8 @@ func TestTheSummarySectionsOpenTheRunsViewOnTheirGroup(t *testing.T) {
 	}
 	// The live band is uncapped: every running and queued row is live work.
 	if len(reading.working) != 4 {
-		t.Errorf("the live band draws %d rows, want the payload's four live runs", len(reading.working))
+		t.Errorf("the live band draws %d rows, want the payload's four live runs "+
+			"(running and the parked work, CDT-868 AC4)", len(reading.working))
 	}
 
 	// AC2's verb rule is one rule for all three sections: a verb rides a cut.
@@ -4974,10 +5006,10 @@ func TestTheSummarySectionsOpenTheRunsViewOnTheirGroup(t *testing.T) {
 	// runs list and the phone's list share (SPEC-003 copy-extract), the tabs lift
 	// it, and leaving the view lifts it.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function showRunsGroup\(group\) \{.*runsGroupFilter = group;.*boardFilter = "all";.*gotoView\("board"\).*applyListFilter\(\)`))
+		`(?s)function showRunsGroup\(group\) \{.*runsGroupFilter = group;.*boardFilter = "all";.*runsMode = "list";.*gotoView\("runs"\).*applyListFilter\(\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`const inGroupNarrow = \(r\) => !runsGroupFilter \|\| runGroupKey\(r\) === runsGroupFilter;`))
-	for _, seam := range []string{"function renderBoard(rows) {",
+	for _, seam := range []string{"function runsRows(rows) {",
 		"function mobileRunGroups(host, rows) {"} {
 		body := regexp.MustCompile(`(?s)` + regexp.QuoteMeta(seam) + `(.*?)\n\}`).
 			FindStringSubmatch(js)
@@ -4995,13 +5027,13 @@ func TestTheSummarySectionsOpenTheRunsViewOnTheirGroup(t *testing.T) {
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)for \(const \[id, group\] of SUMMARY_SHOW_ALL\) \{\s*\$\(id\)\.addEventListener\("click", \(\) => showRunsGroup\(group\)\);`))
-	boardTabs := regexp.MustCompile(`(?s)for \(const \[name\] of BOARD_FILTERS\) \{\s*\$\(` + "`board-filter-\\$\\{name\\}`" + `\)\.addEventListener\("click", \(\) => \{(.*?)\n\s*\}\);`).
+	boardTabs := regexp.MustCompile(`(?s)for \(const \[name\] of BOARD_FILTERS\) \{\s*\$\(` + "`runs-filter-\\$\\{name\\}`" + `\)\.addEventListener\("click", \(\) => \{(.*?)\n\s*\}\);`).
 		FindStringSubmatch(js)
 	if boardTabs == nil || !strings.Contains(boardTabs[1], `runsGroupFilter = "";`) {
 		t.Error("the runs tabs leave Today's narrow in place: a band stays hidden (AC2)")
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function gotoView\(view\) \{.*if \(view !== "board"\) runsGroupFilter = "";`))
+		`(?s)function gotoView\(view\) \{.*if \(view !== "runs"\) runsGroupFilter = "";`))
 }
 
 // AC4 (CDT-790) re-keyed by SPEC-056 ### CDT-867 AC2: every page header's
@@ -5022,16 +5054,16 @@ func TestThePageHeaderRunTicketVerbsOpenTheSeam(t *testing.T) {
 	if n := strings.Count(page, "data-run-ticket-open"); n != 0 {
 		t.Errorf("index.html carries %d Run a ticket verb copies: the fragment is the shell's one", n)
 	}
-	for _, id := range []string{"needs-run-ticket", "board-run-ticket",
-		"kanban-run-ticket", "timeline-run-ticket", "chat-run-ticket",
-		"summary-run-ticket"} {
+	for _, id := range []string{"needs-run-ticket", "runs-run-ticket",
+		"chat-run-ticket", "summary-run-ticket"} {
 		want := `<button id="` + id + `" type="button" class="b p" data-run-ticket-open`
 		if !strings.Contains(built, want) {
 			t.Errorf("the shell builds no seam verb %s", want)
 		}
 	}
-	if n := strings.Count(built, "data-run-ticket-open"); n != 6 {
-		t.Errorf("the painted page carries %d seam verbs, want the shell's six", n)
+	if n := strings.Count(built, "data-run-ticket-open"); n != 4 {
+		t.Errorf("the painted page carries %d seam verbs, want the shell's four "+
+			"(CDT-868 AC1: one Runs page, so one Runs verb)", n)
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`for \(const verb of document\.querySelectorAll\("\[data-run-ticket-open\]"\)\) \{\s*`+
@@ -5575,20 +5607,25 @@ func TestTheBoardListsEveryRunByStateHostTicketAndAge(t *testing.T) {
 	// The runs head is the artboard's: the three tabs (All, Active, Done) and
 	// the Run-ticket verb (runs.html:4).
 	mustMatch(t, "index.html", page, regexp.MustCompile(
-		`(?s)<div id="board-filters"[^>]*>.*id="board-filter-all".*id="board-filter-active".*`+
-			`id="board-filter-done"`))
+		`(?s)<div id="runs-filters"[^>]*>.*id="runs-filter-all".*id="runs-filter-active".*`+
+			`id="runs-filter-done"`))
 
 	// The mount points and the refresh: the rows land in the board view and
 	// follow the board's cadence, and an empty journal says so in words.
-	for _, id := range []string{"board-rows", "board-none", "board-run-ticket"} {
+	for _, id := range []string{"board-rows", "board-none", "runs-run-ticket"} {
 		if !strings.Contains(page, `id="`+id+`"`) {
-			t.Errorf("index.html mounts no %s in the board view", id)
+			t.Errorf("index.html mounts no %s on the Runs page", id)
 		}
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderBoard\(rows\) \{.*boardRows\(rows\).*boardRow\(r\)`))
+		`(?s)function renderBoard\(rows\) \{.*runsRows\(rows\).*boardRow\(r\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function refreshBoard\(\) \{.*renderBoard\(runs\);`))
+		`(?s)function refreshBoard\(\) \{.*paintRunsModes\(runs\);`))
+	// CDT-868 AC3: one refresh repaints every mode, so a mode the operator is not
+	// looking at stays current for the switch back.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function paintRunsModes\(rows\) \{.*renderBoard\(rows\);.*renderKanban\(rows\);.*`+
+			`renderTimeline\(rows\);`))
 	if !strings.Contains(js, `"Nothing has run yet. Route work to start one."`) {
 		t.Error("the board names no empty journal in words")
 	}
@@ -5607,18 +5644,23 @@ func TestTheConsolePaneDefaultsToTheBoardsUrgencyHead(t *testing.T) {
 	rules := boardRulesFor(t, js)
 	rows := summaryFixtureRows(t)
 
+	// CDT-868 AC3/AC5: the Console's picked pane is gone; the Runs page's det
+	// pane answers the list's head, picked from the page's one narrowed row set
+	// by the page's one order.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function consolePickRun\(rows\) \{.*boardRows\(rows\).*ordered\[0\]\.run_id`))
-	body := regexp.MustCompile(`(?s)function consolePickRun\(rows\) \{(.*?)\n\}`).
+		`(?s)function renderBoard\(rows\) \{.*runsRows\(rows\).*`+
+			`if \(!boardPick && visible\.length\) boardPick = visible\[0\]\.run_id;`))
+	body := regexp.MustCompile(`(?s)function renderBoard\(rows\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if body == nil {
-		t.Fatal("app.js ships no consolePickRun rule")
+		t.Fatal("the Runs page ships no list renderer to pick from")
 	}
 	// The pane has one order. A state filter or a heartbeat sort here re-opens
 	// the divergence between the highlight and the pane.
-	for _, banned := range []string{".filter(", "TERMINAL_STATES", "last_heartbeat_ts", "sort("} {
+	for _, banned := range []string{"TERMINAL_STATES", "last_heartbeat_ts", "sort(", "boardRows("} {
 		if strings.Contains(body[1], banned) {
-			t.Errorf("consolePickRun picks through %s: the pane answers the board's head, which is the whole order", banned)
+			t.Errorf("the drawer's default pick reads through %s: the pane answers the list's head, "+
+				"which is the whole order narrowed by the shared filter (CDT-868 AC3)", banned)
 		}
 	}
 
@@ -5648,7 +5690,7 @@ func TestTheConsolePaneDefaultsToTheBoardsUrgencyHead(t *testing.T) {
 		t.Fatal("the board's urgency head is empty: the fixture answers no run")
 	}
 	if pick != "cdt-671-progress-row" {
-		t.Errorf("the Console pane answers %q, want the halted run the board prints first", pick)
+		t.Errorf("the det pane answers %q, want the halted run the list prints first", pick)
 	}
 }
 
@@ -5661,13 +5703,13 @@ func TestPickingABoardRowOpensTheDrawerWithoutLeavingTheBoard(t *testing.T) {
 
 	// The det pane ships in the board view (T13/T14, runs.html:24): the pane
 	// answers the picked run, folded only while the journal serves no pick.
-	board := regexp.MustCompile(`(?s)<section id="view-board".*?\n  </section>`).
+	board := regexp.MustCompile(`(?s)<div id="runs-mode-list".*?\n      </div>`).
 		FindStringSubmatch(page)
 	if board == nil {
-		t.Fatal("index.html ships no board view section")
+		t.Fatal("index.html ships no Runs list mode container")
 	}
 	if strings.Contains(board[0], "Not built yet") {
-		t.Error("the board view is still the C1 placeholder panel")
+		t.Error("the Runs list mode is still the C1 placeholder panel")
 	}
 	for _, want := range []string{
 		`<aside id="board-drawer" class="board-det" aria-label="Selected run" hidden data-conf="selected-run">`,
@@ -5688,7 +5730,7 @@ func TestPickingABoardRowOpensTheDrawerWithoutLeavingTheBoard(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`row\.setAttribute\("aria-controls", "board-drawer"\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("board-rows"\)\.addEventListener\("click".*closest\("a\.board-row"\).*openBoardDrawer`))
+		`(?s)\$\("board-rows"\)\.addEventListener\("click".*closest\("a\.board-row"\).*pickRunsRun`))
 
 	// The pane opens in place: it unhides, and it calls no view change —
 	// the operator stays on the board (AC2).
@@ -5718,7 +5760,9 @@ func TestPickingABoardRowOpensTheDrawerWithoutLeavingTheBoard(t *testing.T) {
 		// budget (J3's served reading).
 		`pairIf(facts, "Retries"`,
 		`pair(facts, "Last output", fmtAge(progressTS.get(`,
-		`$("board-drawer-why").textContent = decisionWhy(r)`,
+		`const why = runsWhy(r);`,
+		`whyNode.textContent = why;`,
+		`whyNode.title = why;`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the drawer draws no %s", want)
@@ -5734,7 +5778,7 @@ func TestPickingABoardRowOpensTheDrawerWithoutLeavingTheBoard(t *testing.T) {
 		}
 	}
 	if strings.Contains(board[0], "Open the full run page") {
-		t.Error("the board section ships the page link: the row click answers in the pane (T6)")
+		t.Error("the Runs list mode ships the page link: the row click answers in the pane (T6)")
 	}
 	// The pane always answers a run (T13): no close verb, and the nav leaves
 	// the pick alone — the pane hides with its own view section.
@@ -5757,10 +5801,10 @@ func TestTheBoardDrawerShipsTheSteerComposer(t *testing.T) {
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	board := regexp.MustCompile(`(?s)<section id="view-board".*?\n  </section>`).
+	board := regexp.MustCompile(`(?s)<div id="runs-mode-list".*?\n      </div>`).
 		FindStringSubmatch(page)
 	if board == nil {
-		t.Fatal("index.html ships no board view section")
+		t.Fatal("index.html ships no Runs list mode container")
 	}
 	for _, want := range []string{
 		`<form id="board-drawer-steer" class="board-steer">`,
@@ -5920,25 +5964,26 @@ func TestTheBoardViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 	page := webAsset(t, "index.html")
 	css := webAsset(t, "style.css")
 
-	board := regexp.MustCompile(`(?s)<section id="view-board".*?\n  </section>`).
+	board := regexp.MustCompile(`(?s)<div id="runs-mode-list".*?\n      </div>`).
 		FindStringSubmatch(page)
 	if board == nil {
-		t.Fatal("index.html ships no board view section")
+		t.Fatal("index.html ships no Runs list mode container")
 	}
 	if strings.Contains(board[0], "Not built yet") {
-		t.Error("the board view is still the C1 placeholder panel")
+		t.Error("the Runs list mode is still the C1 placeholder panel")
 	}
-	// The nav's contract is C1's: the section the nav's aria-controls names,
-	// shipped closed.
+	// The nav's contract is C1's: the page section the nav's aria-controls names
+	// ships closed, and so does every Runs mode panel — the page opens one
+	// mode (CDT-868 AC1).
 	mustMatch(t, "index.html", page,
-		regexp.MustCompile(`<section id="view-board"[^>]*hidden[^>]*>`))
+		regexp.MustCompile(`<div id="runs-mode-list"[^>]*hidden[^>]*>`))
 
-	for _, sel := range []string{".board-view", ".board-head", ".board-tab",
-		".board-list", ".board-rows", ".board-row", ".board-grp", ".board-title",
+	for _, sel := range []string{".runs-view", ".runs-head", ".board-tab",
+		".runs-scroll-list", ".board-rows", ".board-row", ".board-grp", ".board-title",
 		".board-id", ".board-state", ".board-det", ".board-props",
 		".board-acts", ".board-act", ".board-drawer-none", ".board-log", ".chip"} {
 		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E[ {]`).MatchString(css) {
-			t.Errorf("style.css ships no %s rule for the board view", sel)
+			t.Errorf("style.css ships no %s rule for the Runs list mode", sel)
 		}
 	}
 	// The runs layout (T13): the list and the 368 px det pane share one row,
@@ -5947,7 +5992,7 @@ func TestTheBoardViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 	if !strings.Contains(cssBlock(t, css, ".board-layout"), "display: flex") {
 		t.Error(".board-layout ships no flex rule: the pane is not beside the list")
 	}
-	if !strings.Contains(cssBlock(t, css, "body[data-view=\"board\"] .board-det"), "width: 368px") {
+	if !strings.Contains(cssBlock(t, css, "body[data-view=\"runs\"][data-runs-mode=\"list\"] .board-det"), "width: 368px") {
 		t.Error(".board-det carries not the artboard's 368 px pane (runs.html)")
 	}
 	if strings.Contains(cssBlock(t, css, ".board-state"), "var(--st") {
@@ -5999,68 +6044,71 @@ func TestTheBoardViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 // adds the four default columns, the fold table, and the per-viewer toggle set
 // to the shipped shape. It supersedes CDT-698-C5 AC1 (one column per run
 // state), which is why the order alone no longer pins the board.
+// kanbanRules is the shipped board model (SPEC-056 ### CDT-868 AC7/AC8): the
+// Runs page's four shared bands, their words and state icons, the note an empty
+// band carries, and the state words a card reads. The board owns no column
+// vocabulary of its own — a column IS a band — so the list, the rail, Today, and
+// the board all read the one membership table (CDT-788 R5, SPEC-045
+// ### CDT-809, CDT-868 AC8).
 type kanbanRules struct {
-	js           string
-	order        []string
-	defaults     []string
-	fold         map[string]string
-	foldFallback string
-	// groups is KANBAN_GROUPS: the shared band (RUNS_GROUPS' key) mapped onto
-	// the artboard's column, and bands is that table's rules — the CDT-788 R5
-	// membership every screen reads (SPEC-045 ### CDT-809).
-	groups        map[string]string
-	bands         []bandRule
-	toggles       []string
-	toggleKey     string
-	headers       map[string]string
+	js            string
+	keys          []string
+	words         map[string]string
+	icons         map[string]string
 	notes         map[string]string
 	noteFallback  string
+	bands         []bandRule
 	boardWords    map[string]string
 	stateFallback string
 	inbox         inboxRules
 }
 
-// jsBandColumns lifts KANBAN_GROUPS: the shared band (a RUNS_GROUPS key, quoted
-// where it carries a hyphen) mapped onto the artboard's column. SPEC-045
-// ### CDT-809 puts the board's membership on the bands, so the lane reads the
-// map with the band keys the runs list ships.
-func jsBandColumns(t *testing.T, js string) map[string]string {
+// jsBandHeads lifts RUNS_GROUPS into the band keys, header words, and state
+// icons the page ships, in the page's own order (CDT-868 AC4/AC8). The lane
+// mirrors no copy of the table: it reads the shipped bytes.
+func jsBandHeads(t *testing.T, js string) ([]string, map[string]string, map[string]string) {
 	t.Helper()
-	m := regexp.MustCompile(`(?s)const KANBAN_GROUPS = \{(.*?)\};`).FindStringSubmatch(js)
-	if m == nil {
-		t.Fatal("app.js ships no KANBAN_GROUPS table")
+	block := regexp.MustCompile(`(?s)const RUNS_GROUPS = \[(.*?)\n\];`).FindStringSubmatch(js)
+	if block == nil {
+		t.Fatal("app.js ships no RUNS_GROUPS table")
 	}
-	out := map[string]string{}
-	for _, kv := range regexp.MustCompile(`(?:"([-\w]+)"|(\w+)):\s*"([-\w]+)"`).
-		FindAllStringSubmatch(m[1], -1) {
-		key := kv[1]
-		if key == "" {
-			key = kv[2]
+	var keys []string
+	words := map[string]string{}
+	icons := map[string]string{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*\["([a-z-]+)", "([^"]+)", "([a-z-]+)",`).
+		FindAllStringSubmatch(block[1], -1) {
+		keys = append(keys, m[1])
+		words[m[1]] = m[2]
+		icons[m[1]] = m[3]
+	}
+	if len(keys) == 0 {
+		t.Fatal("RUNS_GROUPS carries no band entry")
+	}
+	return keys, words, icons
+}
+
+// jsBandStateKeys is the state vocabulary the bands claim: every key a row can
+// wear that a band names. The closed cover is proved over this set.
+func jsBandStateKeys(t *testing.T, js string) []string {
+	t.Helper()
+	var out []string
+	for _, band := range jsRunBands(t, js) {
+		for _, k := range band.keys {
+			if !containsString(out, k) {
+				out = append(out, k)
+			}
 		}
-		out[key] = kv[3]
-	}
-	if len(out) == 0 {
-		t.Fatal("KANBAN_GROUPS carries no band-to-column entry")
 	}
 	return out
 }
 
 func kanbanRulesFor(t *testing.T, js string) kanbanRules {
 	t.Helper()
+	keys, words, icons := jsBandHeads(t, js)
 	return kanbanRules{
-		js:      js,
-		order:   jsStringArray(t, js, `(?s)const KANBAN_ORDER = \[(.*?)\];`),
-		headers: jsStringMap(t, js, `(?s)const KANBAN_WORDS = \{(.*?)\};`),
-		notes:   jsStringMap(t, js, `(?s)const KANBAN_EMPTY = \{(.*?)\};`),
-		noteFallback: jsStringConst(t, js,
-			`const KANBAN_EMPTY_FALLBACK = "([^"]+)"`),
-		defaults: jsStringArray(t, js, `(?s)const KANBAN_COLUMNS = \[(.*?)\];`),
-		fold:     jsStringMap(t, js, `(?s)const KANBAN_FOLD = \{(.*?)\};`),
-		foldFallback: jsStringConst(t, js,
-			`const KANBAN_FOLD_FALLBACK = "([^"]+)"`),
-		toggles:       jsStringArray(t, js, `(?s)const KANBAN_TOGGLES = \[(.*?)\];`),
-		toggleKey:     jsStringConst(t, js, `const KANBAN_TOGGLE_KEY = "([^"]+)"`),
-		groups:        jsBandColumns(t, js),
+		js: js, keys: keys, words: words, icons: icons,
+		notes:         jsStringMap(t, js, `(?s)const BOARD_BAND_EMPTY = \{(.*?)\n\};`),
+		noteFallback:  jsStringConst(t, js, `const BOARD_BAND_EMPTY_FALLBACK = "([^"]+)"`),
 		bands:         jsRunBands(t, js),
 		boardWords:    jsStringMap(t, js, `(?s)const STATE_WORDS = \{(.*?)\};`),
 		stateFallback: jsStringConst(t, js, `const BOARD_STATE_FALLBACK = "([^"]+)"`),
@@ -6068,28 +6116,16 @@ func kanbanRulesFor(t *testing.T, js string) kanbanRules {
 	}
 }
 
-// kanbanColumnKeyOf is the shipped column for one row and one viewer (SPEC-045
-// ### CDT-809, the driver's render review): a state the viewer opened keeps its
-// own column, every other row rides the column of the shared band RUNS_GROUPS
-// claims it for — the one CDT-788 R5 membership Today, the rail, and the runs
-// list all read, so the stalled run the rail counts under Needs you rides Needs
-// you here — and a row the bands leave alone takes the column its state folds
-// into, the fallback being the runs that need you.
-func kanbanColumnKeyOf(rules kanbanRules, toggles []string, c inboxReading) string {
-	if containsString(toggles, c.key) {
-		return c.key
-	}
-	if col, ok := rules.groups[bandKeyOf(rules.bands, c)]; ok {
-		return col
-	}
-	if col, ok := rules.fold[c.key]; ok {
-		return col
-	}
-	return rules.foldFallback
+// kanbanColumnKeyOf is the shipped column for one row: its shared band, the one
+// membership rule every screen reads (CDT-788 R5, SPEC-045 ### CDT-809,
+// CDT-868 AC8). A row the bands leave unplaced has no column, which is the
+// defect the closed-cover test below refuses.
+func kanbanColumnKeyOf(rules kanbanRules, c inboxReading) string {
+	return bandKeyOf(rules.bands, c)
 }
 
-// kanbanColumnReading is one shipped column: its state key, its header word,
-// its cards in the board's own order, and the note an empty column carries.
+// kanbanColumnReading is one shipped column: its band key, its head word, its
+// cards in the page's one order, and the note an empty band carries.
 type kanbanColumnReading struct {
 	key    string
 	header string
@@ -6097,45 +6133,24 @@ type kanbanColumnReading struct {
 	note   string
 }
 
-// readKanban applies the shipped column set to the fixture with every toggle
-// off — the board a first-time viewer sees.
+// readKanban applies the shipped band set to the fixture: the four columns in
+// the page's own order, each holding the page's one order narrowed to that band
+// (CDT-790 AC1), and the note an empty band carries (CDT-868 AC8: an empty band
+// keeps its column and says so).
 func readKanban(t *testing.T, rules kanbanRules, rows []chief.RunDetail) []kanbanColumnReading {
-	return readKanbanToggled(t, rules, rows, nil)
-}
-
-// readKanbanToggled applies the shipped column set to the fixture for one
-// viewer's toggle set: the artboard's four columns (R2), every other state
-// folded into one of them, and each toggled state opened into a column of its
-// own, in KANBAN_ORDER's order. A state the fold table does not name lands in
-// the needs-you column, so no run ever leaves the board. The cards ride the
-// page's one order (CDT-790 AC1): sortRuns' rule over the shipped tables.
-func readKanbanToggled(t *testing.T, rules kanbanRules, rows []chief.RunDetail,
-	toggles []string) []kanbanColumnReading {
+	t.Helper()
 	cards := sortReadings(t, rules.js, readInbox(rules.inbox, rows))
-	columns := make([]string, 0, len(rules.order))
-	for _, key := range rules.order {
-		if containsString(rules.defaults, key) || containsString(toggles, key) {
-			columns = append(columns, key)
+	out := make([]kanbanColumnReading, 0, len(rules.keys))
+	for _, key := range rules.keys {
+		col := kanbanColumnReading{key: key, header: rules.words[key]}
+		if col.header == "" {
+			col.header = rules.boardWords[key]
 		}
-	}
-	for _, c := range cards {
-		col := kanbanColumnKeyOf(rules, toggles, c)
-		if !containsString(columns, col) {
-			columns = append(columns, col)
-		}
-	}
-	out := make([]kanbanColumnReading, 0, len(columns))
-	for _, key := range columns {
-		col := kanbanColumnReading{key: key}
-		if w, ok := rules.headers[key]; ok {
-			col.header = w
-		} else if w, ok := rules.boardWords[key]; ok {
-			col.header = w
-		} else {
+		if col.header == "" {
 			col.header = rules.stateFallback
 		}
 		for _, c := range cards {
-			if kanbanColumnKeyOf(rules, toggles, c) == key {
+			if kanbanColumnKeyOf(rules, c) == key {
 				col.rows = append(col.rows, c)
 			}
 		}
@@ -6160,11 +6175,10 @@ func kanbanColumnOf(cols []kanbanColumnReading, key string) (kanbanColumnReading
 	return kanbanColumnReading{}, false
 }
 
-// R2 (CDT-753-C6, operator ruling, 2026-12-05): the board shows the artboard's
-// four columns by default — Queued, Running, Needs you, Done — in the artboard's
-// order. This replaces CDT-698-C5 AC1, which gave every run state its own
-// column; the folding, the toggles, and the saved toggle set are proved in the
-// tests that follow this one.
+// CDT-868 AC8 (the ticket's AC3): the board is the Runs list in columns — the
+// page's four shared bands, one column each, in the page's own order, over the
+// page's one row set. This replaces R2's board-owned column set
+// (KANBAN_ORDER/KANBAN_COLUMNS) and CDT-809 AC4's per-viewer break-out.
 func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
@@ -6175,38 +6189,24 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 	rules := kanbanRulesFor(t, js)
 	rows := summaryFixtureRows(t)
 
-	// The default column set is the artboard's four (kanban.html), named by
-	// the shipped state keys, in the artboard's order.
-	if got := strings.Join(rules.defaults, ","); got != "halted,running,new,completed" {
-		t.Errorf("the board's default columns are %q, want the artboard's four: halted,running,new,completed", got)
+	// The column set is the page's four bands, in the page's own order.
+	if got := strings.Join(rules.keys, ","); got != "needs-you,running,suspended,done" {
+		t.Fatalf("the board's columns are %q, want the page's four bands: "+
+			"needs-you,running,suspended,done (CDT-868 AC8)", got)
 	}
-
-	// The columns are the shipped state model's keys, in the artboard's
-	// order: the runs that need you, Running, Queued, then Done.
-	order := map[string]int{}
-	for i, k := range rules.order {
-		order[k] = i
-	}
-	for _, want := range []string{"halted", "running", "new", "completed"} {
-		if _, ok := order[want]; !ok {
-			t.Errorf("the kanban draws no column for the %s state", want)
-		}
-	}
-	for _, pair := range [][2]string{{"halted", "running"}, {"running", "new"},
-		{"new", "completed"}} {
-		if order[pair[0]] >= order[pair[1]] {
-			t.Errorf("the kanban puts the %s column after %s: the artboard's order is Needs you, Running, Queued, Done",
-				pair[0], pair[1])
-		}
-	}
-	// The header is a plain word the page owns, in the artboard's naming.
-	for _, want := range []struct{ key, word string }{
-		{"new", "Queued"}, {"running", "Running"},
-		{"halted", "Needs you"}, {"completed", "Done"},
+	// Each band wears its own word and its own state icon: the head is a plain
+	// word the page owns, never a journal code.
+	for _, want := range []struct{ key, word, icon string }{
+		{"needs-you", "Needs you", "stalled"}, {"running", "Running", "running"},
+		{"suspended", "Suspended", "suspended"}, {"done", "Done", "done"},
 	} {
-		if rules.headers[want.key] != want.word {
-			t.Errorf("the %s column is headed %q, want the artboard's word %q",
-				want.key, rules.headers[want.key], want.word)
+		if rules.words[want.key] != want.word {
+			t.Errorf("the %s column is headed %q, want the page's word %q",
+				want.key, rules.words[want.key], want.word)
+		}
+		if rules.icons[want.key] != want.icon {
+			t.Errorf("the %s column's head wears no %s icon: the band's own state glyph left the head",
+				want.key, want.icon)
 		}
 	}
 
@@ -6214,18 +6214,18 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 	seen := map[string]int{}
 	for _, c := range cols {
 		if n := seen[c.key]; n > 0 {
-			t.Errorf("the kanban draws the %s state in %d columns, want one", c.key, n+1)
+			t.Errorf("the board draws the %s band in %d columns, want one", c.key, n+1)
 		}
 		seen[c.key]++
 	}
 	// Every run lands in exactly one column, and every column is the page's one
-	// order narrowed to that column's fold (CDT-790 AC1): no column re-sorts.
+	// order narrowed to that band (CDT-790 AC1): no column re-sorts.
 	cards := 0
 	for _, c := range cols {
 		cards += len(c.rows)
 	}
 	if cards != len(rows) {
-		t.Errorf("the kanban draws %d cards for the fixture's %d runs", cards, len(rows))
+		t.Errorf("the board draws %d cards for the fixture's %d runs", cards, len(rows))
 	}
 	shared := runIDsOf(sortRowsFor(t, js, rows))
 	for _, c := range cols {
@@ -6234,52 +6234,51 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 			ids = append(ids, r.row.RunID)
 		}
 		if !isSubsequence(shared, ids) {
-			t.Errorf("the %s column is not the shared order narrowed to the column's fold (AC1): %v",
+			t.Errorf("the %s column is not the shared order narrowed to the band (AC1): %v",
 				c.header, ids)
 		}
 	}
 	// The columns over the fixture's seven runs, read through the shared
-	// membership (SPEC-045 ### CDT-809, the driver's render review): Needs you
-	// carries the run the served reading pages, Running the live run, Queued
-	// nothing, and Done the terminal history — the finished runs, the failed run
-	// (Step-5 ruling Q2), and the run the operator stopped (CDT-788 R3/AC4).
+	// membership: Needs you carries the run the served reading pages, Running
+	// the live run, Suspended nothing, and Done the terminal history — the
+	// finished runs, the failed run (Step-5 ruling Q2), and the run the operator
+	// stopped (CDT-788 R3/AC4, CDT-868 AC4).
 	for _, want := range []struct {
 		key  string
 		want int
 	}{
-		{"completed", 5}, {"halted", 1}, {"running", 1}, {"new", 0},
+		{"needs-you", 1}, {"running", 1}, {"suspended", 0}, {"done", 5},
 	} {
 		col, ok := kanbanColumnOf(cols, want.key)
 		if !ok {
-			t.Errorf("the kanban draws no %s column", want.key)
+			t.Errorf("the board draws no %s column", want.key)
 			continue
 		}
 		if len(col.rows) != want.want {
 			t.Errorf("the %s column holds %d cards, want %d", col.header, len(col.rows), want.want)
 		}
 	}
-	// With every toggle off, a folded state draws no column of its own — the
-	// board is the artboard's four.
-	for _, folded := range []string{"claimed", "waiting", "stalled", "failed", "stopped"} {
-		if _, ok := kanbanColumnOf(cols, folded); ok {
-			t.Errorf("the kanban draws a %q column with every toggle off: the board shows the artboard's four",
-				folded)
+	// The band set is closed: no state key of its own escapes into a column the
+	// page did not name.
+	for _, key := range jsBandStateKeys(t, js) {
+		if containsString(rules.keys, key) {
+			continue
+		}
+		if key == "running" {
+			continue
+		}
+		if _, ok := kanbanColumnOf(cols, key); ok {
+			t.Errorf("the board draws a %q column of its own: the columns are the page's four bands", key)
 		}
 	}
 
-	// The shared membership (SPEC-045 ### CDT-809, the driver's render review):
-	// the board's columns read the bands RUNS_GROUPS decides, the same rule
-	// Today, the rail, and the runs list read — so the Needs-you column carries
-	// the rows the served reading pages and nothing else, and the terminal
-	// history rides Done. The fold table stays the per-viewer break-out's reading
-	// (R2's toggle clause) and the fallback for a state the bands never claim.
-	if rules.fold["stopped"] != "halted" {
-		t.Errorf("the fold sends a run you stopped to %q, want the needs-you column "+
-			"(T5.6: the board folds stopped into Needs you)", rules.fold["stopped"])
-	}
-	needs, ok := kanbanColumnOf(cols, "halted")
+	// The shared membership: the columns read the bands RUNS_GROUPS decides, the
+	// same rule Today, the rail, and the runs list read — so the Needs-you column
+	// carries the rows the served reading pages and nothing else, and the
+	// terminal history rides Done.
+	needs, ok := kanbanColumnOf(cols, "needs-you")
 	if !ok {
-		t.Fatal("the kanban draws no column for the runs that need you")
+		t.Fatal("the board draws no column for the runs that need you")
 	}
 	for _, c := range needs.rows {
 		if !c.needsYou {
@@ -6287,17 +6286,10 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 				"nothing (CDT-788 R5, SPEC-045 ### CDT-809)", needs.header, c.row.RunID)
 		}
 	}
-	if needsRows := len(needs.rows); needsRows != 1 {
-		t.Errorf("the %q column carries %d runs, want the fixture's one paged run",
-			needs.header, needsRows)
-	}
-	done, ok := kanbanColumnOf(cols, "completed")
+	done, ok := kanbanColumnOf(cols, "done")
 	if !ok {
-		t.Fatal("the kanban draws no Done column")
+		t.Fatal("the board draws no Done column")
 	}
-	// The run the operator stopped and the failed run are terminal history
-	// (CDT-788 R3/AC4, Step-5 ruling Q2): Today and the rail count them under
-	// Done, so the board counts them there too.
 	for _, key := range []string{"cdt-690-web-ui-v2", "cdt-674-readable-output"} {
 		at := -1
 		for i, c := range done.rows {
@@ -6307,7 +6299,7 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 		}
 		if at < 0 {
 			t.Errorf("%s is off the %q column: the board disagrees with the shared "+
-				"band the runs list's bands read (SPEC-045 ### CDT-809)", key, done.header)
+				"band the runs list reads (SPEC-045 ### CDT-809)", key, done.header)
 		}
 	}
 
@@ -6323,322 +6315,217 @@ func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 		}
 	}
 
-	// The columns derive from the shipped fold, over the board's row order,
-	// and the view follows the board's cadence.
+	// The columns derive from the shipped bands, over the page's one narrowed row
+	// set, and the view follows the page's cadence (CDT-868 AC3/AC8).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function kanbanColumns\(rows, toggles\) \{.*kanbanOpen\(toggles\).*kanbanColumnFor\(r, toggles\)`))
-	// A state the fold table does not name still lands in a column that is on
-	// the board, so no run is ever off it.
-	colsBody := regexp.MustCompile(`(?s)function kanbanColumns\(rows, toggles\) \{(.*?)\n\}`).
-		FindStringSubmatch(js)
-	if colsBody == nil {
-		t.Fatal("app.js ships no kanbanColumns rule")
-	}
-	if !strings.Contains(colsBody[1], "keys.push(key)") {
-		t.Error("kanbanColumns drops a column the artboard order does not name: the run leaves the board")
-	}
-	// The open set keeps KANBAN_ORDER's column order (R2's layout clause).
-	open := regexp.MustCompile(`(?s)function kanbanOpen\(toggles\) \{(.*?)\n\}`).
-		FindStringSubmatch(js)
-	if open == nil {
-		t.Fatal("app.js ships no kanbanOpen rule")
-	}
-	if !strings.Contains(open[1], "KANBAN_ORDER.filter") {
-		t.Error("kanbanOpen leaves KANBAN_ORDER's column order: the opened columns must keep it")
-	}
+		`(?s)function renderKanban\(rows\) \{.*renderRunsFilters\(rows\);.*`+
+			`for \(const \[key, word, iconKey\] of BOARD_BANDS\) \{.*kanbanColumn\(key, word, iconKey, boardBandRows\(rows, key\)\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function kanbanColumnRows\(rows, key, toggles\) \{.*boardRows\(rows\).*kanbanColumnFor\(r, toggles\) === key`))
+		`(?s)function boardBandRows\(rows, key\) \{.*runsRows\(rows\)\.filter\(\(r\) => boardColumnFor\(r\) === key\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function kanbanHeader\(key\) \{.*KANBAN_WORDS\[key\] \|\| STATE_WORDS\[key\] \|\| BOARD_STATE_FALLBACK`))
-	// One column per open column, in the shipped code: a column's card set is
-	// that column and nothing else, and the fold lives in the one rule
-	// kanbanColumnFor, so a card is counted once.
-	membership := regexp.MustCompile(`(?s)function kanbanColumnRows\(rows, key, toggles\) \{(.*?)\n\}`).
-		FindStringSubmatch(js)
-	if membership == nil {
-		t.Fatal("app.js ships no kanbanColumnRows rule")
-	}
-	if !strings.Contains(membership[1], "filter((r) => kanbanColumnFor(r, toggles) === key)") {
-		t.Error("a column's card set is not the column the shipped fold names")
-	}
+		`(?s)function boardColumnFor\(r\) \{.*return runGroupKey\(r\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function kanbanColumn\(key, list\) \{.*kanban-column-count.*String\(list\.length\)`))
+		`const BOARD_BANDS = RUNS_GROUPS\.map\(\(\[key, word, iconKey\]\) => \[key, word, iconKey\]\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function refreshBoard\(\) \{.*renderKanban\(runs\);`))
-	for _, id := range []string{"kanban-columns", "kanban-run-ticket",
-		"kanban-toggles", "kanban-tab-all", "kanban-tab-active"} {
+		`(?s)function boardBandHead\(key, word, iconKey, count\) \{.*kanban-column-n.*String\(count\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function refreshBoard\(\) \{.*paintRunsModes\(runs\);`))
+	for _, id := range []string{"kanban-columns", "runs-filter-all", "runs-filter-active",
+		"runs-filter-done", "runs-filter-toggle", "runs-run-ticket"} {
 		if !strings.Contains(page, `id="`+id+`"`) {
-			t.Errorf("index.html mounts no %s in the kanban view", id)
+			t.Errorf("index.html mounts no %s on the Runs page", id)
 		}
 	}
-	// The artboard's kanban has no det pane, so the drawer's kanban slot is
-	// gone — the card opens the run page (T14).
-	if strings.Contains(page, `id="kanban-drawer-slot"`) {
-		t.Error("index.html mounts the kanban drawer slot: the artboard's kanban has no det pane (T14)")
-	}
-	// K1 (ruling 3e92aabf): the head draws no run-count line. The artboard's
-	// head is the eyebrow over the heading (Kanban.dc.html:19-23), and the
-	// count the board does draw rides the column heads (Kanban.dc.html:40).
-	if strings.Contains(page, `id="kanban-count"`) {
-		t.Error("the kanban head draws the #kanban-count line ruling 3e92aabf K1 removes")
+	// The board mode owns no head, no verb, no tab row, and no count line of its
+	// own (CDT-868 AC1): the page's one head carries them.
+	for _, banned := range []string{`id="kanban-head"`, `id="kanban-run-ticket"`,
+		`id="kanban-toggles"`, `id="kanban-tab-all"`, `id="kanban-tab-active"`,
+		`id="kanban-count"`, `id="kanban-drawer-slot"`, `data-page-head="kanban"`} {
+		if strings.Contains(page, banned) {
+			t.Errorf("index.html mounts %s: the board mode rides the page's one head (CDT-868 AC1)", banned)
+		}
 	}
 }
 
-// R2's folding clause: every non-default state names the column it folds into,
-// every fold lands on one of the artboard's four, and a state the table does
-// not name goes to the runs that need you. CDT-698-C5 AC1 (one column per run
-// state) is superseded by the operator's ruling of 2026-12-05.
+// The band cover is closed: every state key a row can wear is named by exactly
+// one band, so a card never falls off the board and is never drawn twice. This
+// replaces R2's fold table (KANBAN_FOLD), which mapped a state onto a column the
+// board owned; CDT-868 AC4 folds the queue, the waiter, and the park into
+// Suspended and the terminal states into Done.
 func TestTheKanbanFoldsEveryOtherStateIntoADefaultColumn(t *testing.T) {
 	js := webAsset(t, "app.js")
 	rules := kanbanRulesFor(t, js)
 
 	for _, want := range [][2]string{
-		{"claimed", "new"}, {"waiting", "new"},
-		{"stalled", "running"},
-		{"failed", "halted"},
-		// T5.6 (CDT-763-F2, driver item R4) replaces R2's stopped→Done.
-		{"stopped", "halted"},
+		{"claimed", "running"}, {"stalled", "running"},
+		{"new", "suspended"}, {"waiting", "suspended"},
+		{"queued", "suspended"}, {"suspended", "suspended"},
+		{"completed", "done"}, {"failed", "done"},
+		{"stopped", "done"}, {"halted", "done"},
 	} {
-		if rules.fold[want[0]] != want[1] {
-			t.Errorf("the kanban folds the %s state into %q, want %q (T5.6/R4)",
-				want[0], rules.fold[want[0]], want[1])
+		got := ""
+		for _, band := range rules.bands {
+			if containsString(band.keys, want[0]) {
+				got = band.key
+			}
+		}
+		if got != want[1] {
+			t.Errorf("the board puts the %s state in %q, want %q (CDT-868 AC4)",
+				want[0], got, want[1])
 		}
 	}
-	// The four defaults fold to themselves, and nothing folds off the board.
-	for _, key := range rules.defaults {
-		if rules.fold[key] != key {
-			t.Errorf("the %s column folds into %q: a default column is its own", key, rules.fold[key])
+	// A state every band claims is a run the list draws twice, so the cover must
+	// be disjoint.
+	claims := map[string][]string{}
+	for _, band := range rules.bands {
+		for _, k := range band.keys {
+			claims[k] = append(claims[k], band.key)
 		}
 	}
-	if !containsString(rules.defaults, rules.foldFallback) {
-		t.Errorf("a state the table does not name goes to %q: an unknown state goes to Needs you",
-			rules.foldFallback)
-	}
-	// The table covers the shipped state vocabulary, so a fold never depends on
-	// a fallback the page did not name. KANBAN_ORDER is that vocabulary (it
-	// carries the set CDT-763-C2 AC1's retired STATE_ORDER named), so every key
-	// a row can wear is a key the fold must answer.
-	for _, key := range rules.order {
-		if rules.fold[key] == "" {
-			t.Errorf("the kanban ships no fold for the %s state: the run rides the fallback", key)
+	for _, key := range jsBandStateKeys(t, js) {
+		if len(claims[key]) != 1 {
+			t.Errorf("the %s state is claimed by %v: a run the bands claim twice rides two columns",
+				key, claims[key])
 		}
 	}
-	fold := regexp.MustCompile(`(?s)function kanbanFoldOf\(key\) \{(.*?)\n\}`).
+	// The band test is the renderer's only membership rule: boardColumnFor
+	// answers runGroupKey, so a card's column is the band and nothing else.
+	membership := regexp.MustCompile(`(?s)function boardColumnFor\(r\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
-	if fold == nil {
-		t.Fatal("app.js ships no kanbanFoldOf rule")
+	if membership == nil {
+		t.Fatal("app.js ships no boardColumnFor rule")
 	}
-	if !strings.Contains(fold[1], "KANBAN_FOLD[key] || KANBAN_FOLD_FALLBACK") {
-		t.Error("kanbanFoldOf leaves the shipped fallback: an unknown state must go to Needs you")
+	for _, banned := range []string{"KANBAN_FOLD", "kanbanToggles", "kanbanFoldOf", "switch ("} {
+		if strings.Contains(membership[1], banned) {
+			t.Errorf("boardColumnFor reads %s: the board owns a column vocabulary the page retired (AC8)", banned)
+		}
 	}
-	// Every folded state keeps a word of its own, so the card can wear its own
-	// pill inside a column headed by another state.
-	for _, key := range rules.toggles {
-		if rules.headers[key] == "" {
-			t.Errorf("the folded %s state ships no column word: the pill has nothing to read", key)
+	// Every band carries a word and an icon, so a column head always reads.
+	for _, key := range rules.keys {
+		if rules.words[key] == "" || rules.icons[key] == "" {
+			t.Errorf("the %s band ships no word or icon: the column head reads blank", key)
 		}
 	}
 }
 
-// R2's toggle clause: each extra state has a toggle, and a toggle on gives that
-// state its own column — the column it folded out of.
+// CDT-809 AC4's per-viewer break-out retires with the board's own column set
+// (SPEC-056 ### CDT-868 AC8): every band draws its column, so a state is never
+// hidden behind a toggle the operator must find. The state that used to need one
+// keeps its own reading on the card.
 func TestAKanbanStateToggleGivesThatStateItsOwnColumn(t *testing.T) {
 	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
 	rules := kanbanRulesFor(t, js)
 	rows := summaryFixtureRows(t)
 
-	// The five states the ruling names, in the board's own order, each with its
-	// column word.
-	if got := strings.Join(rules.toggles, ","); got != "claimed,waiting,stalled,failed,stopped" {
-		t.Errorf("the toggle row names %q, want the ruling's five: claimed,waiting,stalled,failed,stopped", got)
-	}
-
-	// The fixture's two folded runs: the run you stopped and the failed run.
-	// The shared band rule (SPEC-045 ### CDT-809) puts both under Done, the way
-	// Today and the rail count them, so the toggle splits each out of the Done
-	// column. Turning a state on opens its own column.
-	for _, want := range []struct {
-		key    string
-		from   string // the column it rides with the toggle off
-		split  int    // cards that leave that column
-		moveTo int    // cards the new column carries
-	}{
-		{"stopped", "completed", 1, 1},
-		{"failed", "completed", 1, 1},
-	} {
-		off, ok := kanbanColumnOf(readKanban(t, rules, rows), want.from)
-		if !ok {
-			t.Fatalf("the board draws no %s column", want.from)
-		}
-		all := readKanban(t, rules, rows)
-		on := readKanbanToggled(t, rules, rows, []string{want.key})
-		col, ok := kanbanColumnOf(on, want.key)
-		if !ok {
-			t.Fatalf("the %s toggle opens no column", want.key)
-		}
-		if len(col.rows) != want.moveTo {
-			t.Errorf("the %s column carries %d cards, want %d", rules.headers[want.key], len(col.rows), want.moveTo)
-		}
-		base, ok := kanbanColumnOf(on, want.from)
-		if !ok {
-			t.Fatalf("the board draws no %s column with the toggle on", want.from)
-		}
-		if len(off.rows)-len(base.rows) != want.split {
-			t.Errorf("the %s toggle moved %d cards out of %q, want %d", rules.headers[want.key],
-				len(off.rows)-len(base.rows), rules.headers[want.from], want.split)
-		}
-		// The opened column keeps KANBAN_ORDER's place, not the click order.
-		for i := 1; i < len(on); i++ {
-			if indexOfString(rules.order, on[i-1].key) > indexOfString(rules.order, on[i].key) {
-				t.Errorf("the columns leave KANBAN_ORDER's order: %s before %s",
-					on[i-1].header, on[i].header)
-			}
-		}
-		// The other columns keep their cards: the toggle splits one, it moves none.
-		if len(on) != len(all)+1 {
-			t.Errorf("the %s toggle draws %d columns, want the four plus one",
-				rules.headers[want.key], len(on))
+	// No toggle row, no toggle table, no saved toggle set reaches the page.
+	for _, banned := range []string{"KANBAN_TOGGLES", "KANBAN_ORDER", "KANBAN_COLUMNS",
+		"kanbanToggles", "renderKanbanToggles", "kanbanOpen", "kanbanVisibleColumns",
+		"kanbanFiltered", "rememberKanbanToggles", "storedKanbanToggles",
+		`"kanban-toggles"`, `data-conf="kanban-toggle"`} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js keeps %s: the board's per-viewer column toggle is retired (CDT-868 AC8)", banned)
 		}
 	}
-
-	// Every state on the toggle row can open: the shipped renderer draws one
-	// chip per state, each answering with aria-pressed.
-	toggles := regexp.MustCompile(`(?s)function renderKanbanToggles\(\) \{(.*?)\n\}`).
+	for _, banned := range []string{`id="kanban-toggles"`, `data-conf="kanban-toggle"`} {
+		if strings.Contains(page, banned) {
+			t.Errorf("index.html mounts %s: the board ships no toggle row (CDT-868 AC8)", banned)
+		}
+	}
+	// Every band draws its column over the fixture, including the band the
+	// fixture leaves empty: the park that used to need a toggle is on the board.
+	cols := readKanban(t, rules, rows)
+	if len(cols) != len(rules.keys) {
+		t.Errorf("the board draws %d columns for the page's %d bands", len(cols), len(rules.keys))
+	}
+	for _, key := range []string{"suspended", "needs-you", "running", "done"} {
+		if _, ok := kanbanColumnOf(cols, key); !ok {
+			t.Errorf("the board draws no %s column: every band keeps its column", key)
+		}
+	}
+	// The renderer's loop is unconditional: no filter of the band set, no
+	// viewer choice.
+	render := regexp.MustCompile(`(?s)function renderKanban\(rows\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
-	if toggles == nil {
-		t.Fatal("app.js ships no renderKanbanToggles renderer")
+	if render == nil {
+		t.Fatal("app.js ships no renderKanban renderer")
 	}
-	for _, want := range []string{`for (const key of KANBAN_TOGGLES)`,
-		`el("button", "kanban-toggle", kanbanHeader(key))`,
-		`conf(chip, 'data-conf="kanban-toggle"')`,
-		`chip.dataset.state = key`, `chip.setAttribute("aria-pressed"`} {
-		if !strings.Contains(toggles[1], want) {
-			t.Errorf("the toggle row draws no %s", want)
+	for _, banned := range []string{".filter(", "kanbanToggles", "tab[0]", "boardFilter ==="} {
+		if strings.Contains(render[1], banned) {
+			t.Errorf("renderKanban narrows the band set through %s: the four bands always draw (AC8)", banned)
 		}
 	}
-	// The click path re-renders the board from the same rows and stores the
-	// set: it reads no endpoint and changes no view.
-	handler := regexp.MustCompile(`(?s)\$\("kanban-toggles"\)\.addEventListener\("click", \(ev\) => \{(.*?)\n\}\);`).
-		FindStringSubmatch(js)
-	if handler == nil {
-		t.Fatal("app.js ships no kanban-toggles click handler")
+	// The state keeps its reading on the card: the icon line words the run, so
+	// a card in a band of another state still names its own state.
+	card := regexp.MustCompile(`(?s)function kanbanCard\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if card == nil {
+		t.Fatal("app.js ships no kanbanCard(r) renderer")
 	}
-	for _, want := range []string{"rememberKanbanToggles(kanbanToggles)", "renderKanban(runs)"} {
-		if !strings.Contains(handler[1], want) {
-			t.Errorf("the toggle click path does no %s", want)
-		}
-	}
-	for _, banned := range []string{"getJSON(", "fetch(", "showView(", "gotoView("} {
-		if strings.Contains(handler[1], banned) {
-			t.Errorf("the toggle click path calls %s: a toggle re-draws the board only", banned)
+	for _, want := range []string{"meta.appendChild(stateIconNode(r));",
+		`el("span", "kanban-meta-word", kanbanMeta(r))`} {
+		if !strings.Contains(card[1], want) {
+			t.Errorf("the card draws no %s: a card in a band of another state names no state of its own", want)
 		}
 	}
 }
 
-// R2's storage clause: the toggle set is per viewer, saved in localStorage
-// under the page's own key, off by default, and a storage refusal is survived.
+// The board stores no choice of its own (SPEC-056 ### CDT-868 AC3): the filter,
+// the pick, and the mode are the page's one state, and the page keeps only the
+// keys it names. R2's saved toggle set retired with the toggle.
 func TestTheKanbanToggleSetIsSavedAndOffByDefault(t *testing.T) {
 	js := webAsset(t, "app.js")
-	rules := kanbanRulesFor(t, js)
 
-	if rules.toggleKey != "chief.kanbanToggles" {
-		t.Errorf("the toggle set is stored under %q, want the page's own namespaced key", rules.toggleKey)
-	}
-	// The read and the write ride the page's one storage pair, whose bodies
-	// carry the try/catch (SPEC-003 copy-extract): storage refused is a page
-	// that still answers, the shipped theme key's rule (CDT-698-C1).
-	for _, pair := range []struct{ fn, want string }{
-		{`storedKanbanToggles\(\)`, "storedChoice(KANBAN_TOGGLE_KEY"},
-		{`rememberKanbanToggles\(toggles\)`, "rememberChoice(KANBAN_TOGGLE_KEY"},
-	} {
-		body := regexp.MustCompile(`(?s)function ` + pair.fn + ` \{(.*?)\n\}`).FindStringSubmatch(js)
-		if body == nil {
-			t.Fatalf("app.js ships no %s rule", pair.fn)
-		}
-		if !strings.Contains(body[1], pair.want) {
-			t.Errorf("%s stores outside the page's one storage pair: it names no %s", pair.fn, pair.want)
+	for _, banned := range []string{"KANBAN_TOGGLE_KEY", "TIMELINE_WINDOW_KEY",
+		"KANBAN_EMPTY_KEY", "chief.kanbanToggles", "chief.timelineWindow"} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js names the storage key %s: the board and the timeline store no choice (CDT-868 AC3)", banned)
 		}
 	}
-	// The pair itself: a read that refuses, holds nothing, or holds a value
-	// isKnown rejects answers with the fallback; a write that refuses is
-	// swallowed.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function storedChoice\(key, isKnown, fallback\) \{.*try \{.*const v = localStorage\.getItem\(key\);.*return isKnown\(v\) \? v : fallback;.*\} catch \(err\) \{.*return fallback;`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function rememberChoice\(key, value\) \{.*try \{.*localStorage\.setItem\(key, value\);.*\} catch \(err\) \{`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`storedChoice\(KANBAN_TOGGLE_KEY, isToggleSetJSON, "\[\]"\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`rememberChoice\(KANBAN_TOGGLE_KEY, JSON\.stringify\(toggles\)\)`))
-	// The set's shape: JSON the page can read back as an array; anything else
-	// is a read of nothing.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function isToggleSetJSON\(v\) \{.*try \{.*Array\.isArray\(JSON\.parse\(v\)\).*\} catch \(err\) \{.*return false;`))
-	// Off by default: a read that throws, and a read of nothing, both give the
-	// empty set, and the set is filtered to the states the row can open.
-	read := regexp.MustCompile(`(?s)function storedKanbanToggles\(\) \{(.*?)\n\}`).
-		FindStringSubmatch(js)
-	if read == nil {
-		t.Fatal("app.js ships no storedKanbanToggles rule")
-	}
-	for _, want := range []string{`isToggleSetJSON`, `"[]"`, "KANBAN_TOGGLES.filter"} {
-		if !strings.Contains(read[1], want) {
-			t.Errorf("the saved toggle set reads no %s: the toggles must be off by default", want)
+	// The page's state is one shared triple, opened at the page's own default.
+	for _, want := range []string{`let boardFilter = "active";`,
+		`let runsValues = { host: "", workflow: "" };`,
+		`let boardPick = "";`, `let runsMode = "list";`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js ships no %s: the Runs page's shared state is incomplete (AC3)", want)
 		}
 	}
-	// The page's state starts from the saved set, so a reload keeps the view.
-	if !strings.Contains(js, "let kanbanToggles = storedKanbanToggles();") {
-		t.Error("the board does not open on the saved toggle set")
-	}
-	// No viewer's state reaches the device beyond the four keys the page owns —
-	// the CDT-698-C1 set, the sidebar rail's collapsed state (CDT-763-C2), and
-	// the Timeline's window (CDT-790 AC4). The Console grouping and disclosure
-	// keys left with their folds (the R4 ruling, T9). The pair's (key) read and
-	// (key, value) write are its own, counted at TestTheUIReadsOnlyTheAPI.
-	offenders, _ := localStorageCensus(js)
-	for _, m := range offenders {
-		t.Errorf("the UI touches localStorage outside the page's keys: %q", m)
+	// The one storage pair stays the page's only writer, and the keys it may
+	// write are the set the census reads.
+	for _, key := range pageStorageKeys {
+		if !strings.Contains(js, `const `+key+` = "`) {
+			t.Errorf("the page's key set names %s, which app.js never declares", key)
+		}
 	}
 }
 
-// R2's "no run disappears" clause: over every toggle set, the fixture's runs are
-// on the board exactly once, each in one column.
+// Every run rides the board exactly once: the band cover is closed and
+// disjoint, so no run leaves the board and none is drawn twice.
 func TestNoRunEverLeavesTheKanbanBoard(t *testing.T) {
 	js := webAsset(t, "app.js")
 	rules := kanbanRulesFor(t, js)
 	rows := summaryFixtureRows(t)
 
-	for mask := 0; mask < 1<<len(rules.toggles); mask++ {
-		set := []string{}
-		for i, key := range rules.toggles {
-			if mask&(1<<i) != 0 {
-				set = append(set, key)
-			}
+	cols := readKanban(t, rules, rows)
+	seen := map[string]int{}
+	for _, c := range cols {
+		for _, r := range c.rows {
+			seen[r.row.RunID]++
 		}
-		cols := readKanbanToggled(t, rules, rows, set)
-		seen := map[string]int{}
-		for _, c := range cols {
-			for _, r := range c.rows {
-				seen[r.row.RunID]++
-			}
+	}
+	for _, r := range rows {
+		if seen[r.RunID] != 1 {
+			t.Errorf("the board draws run %s %d times: every run rides the board once",
+				r.RunID, seen[r.RunID])
 		}
-		for _, r := range rows {
-			if seen[r.RunID] != 1 {
-				t.Errorf("toggle set %v draws run %s %d times: every run rides the board once",
-					set, r.RunID, seen[r.RunID])
-			}
-		}
-		if len(seen) != len(rows) {
-			t.Errorf("toggle set %v draws %d of the fixture's %d runs", set, len(seen), len(rows))
-		}
-		// A state with a column of its own is never folded, and a folded state
-		// is never drawn twice.
-		for _, c := range cols {
-			for _, r := range c.rows {
-				if want := kanbanColumnKeyOf(rules, set, r); want != c.key {
-					t.Errorf("toggle set %v lands run %s in the %q column, want %q",
-						set, r.row.RunID, c.header, want)
-				}
+	}
+	if len(seen) != len(rows) {
+		t.Errorf("the board draws %d of the fixture's %d runs", len(seen), len(rows))
+	}
+	for _, c := range cols {
+		for _, r := range c.rows {
+			if want := kanbanColumnKeyOf(rules, r); want != c.key {
+				t.Errorf("run %s lands in the %q column, want %q",
+					r.row.RunID, c.header, want)
 			}
 		}
 	}
@@ -6675,7 +6562,7 @@ func TestNoRunEverLeavesTheKanbanBoard(t *testing.T) {
 	// K4's size clause survives for the host chip: the artboard's host box
 	// (Kanban.dc.html:43 — 11 px, normal leading, no border) fits the board's
 	// 18 px card top line.
-	hostBox := cssBlock(t, css, `body[data-view="kanban"] .kanban-host`)
+	hostBox := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="board"] .kanban-host`)
 	for _, want := range []string{"font-size: 11px", "line-height: normal", "border: 0"} {
 		if !strings.Contains(hostBox, want) {
 			t.Errorf("the kanban host chip ships no %s: the chip must fit the board's "+
@@ -6696,42 +6583,53 @@ func TestTheConsoleListIsFlatRowsByDefault(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 
-	list := regexp.MustCompile(`(?s)function renderGroups\(rows\) \{(.*?)\n\}`).
+	// CDT-868 AC5: the Console's duplicate list is gone, so this law reads the
+	// page's ONE runs list — flat rows in the board's own order, narrowed by the
+	// shared filter, the per-ticket group heads still absent.
+	list := regexp.MustCompile(`(?s)function renderBoard\(rows\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if list == nil {
-		t.Fatal("app.js ships no renderGroups rule")
+		t.Fatal("the Runs page ships no list renderer")
 	}
-	if !strings.Contains(list[1], "filterRows(boardRows(rows))") {
-		t.Error("the Console list draws no filterRows(boardRows(rows)): the rows leave " +
-			"the board's order and the list's own tab (CDT-788 AC6)")
+	if !strings.Contains(js, "const list = runsRows(rows);") ||
+		!strings.Contains(js, "function runsRows(rows) {") {
+		t.Error("the Runs list draws no runsRows(rows): the rows leave the board's order " +
+			"and the page's one shared filter (CDT-788 AC6, CDT-868 AC3)")
 	}
-	if !strings.Contains(list[1], "runCard(r)") {
-		t.Error("the flat list draws no runCard(r): the artboard's rows did not land")
+	if !strings.Contains(list[1], "boardRow(r)") {
+		t.Error("the flat list draws no boardRow(r): the artboard's rows did not land")
 	}
-	for _, banned := range []string{"groupBlock(", "group-head", "runsByTicket(", "consoleGroup"} {
-		if strings.Contains(list[1], banned) {
-			t.Errorf("the Console list renders %s: the per-ticket grouping is unconditional "+
-				"and its toggle retired (CDT-788 AC2)", banned)
+	// The literal `"group-head"` is the Console list's own class; the command
+	// palette's group caption ("palette-group-head") is a different surface and
+	// is not the Console's second runs list.
+	for _, banned := range []string{"groupBlock(", `"group-head"`, "runsByTicket(", "consoleGroup",
+		"renderGroups(", "runCard("} {
+		if strings.Contains(js, banned) {
+			t.Errorf("the page still ships %s: the Console's second list is gone (CDT-868 AC5)", banned)
 		}
 	}
 
-	// CDT-763-F2 (chief-linear console.html): the toggle row rides the board
-	// head — the artboard carries its control on the head's right edge — so
-	// the head's order is toggles < columns < groups < command. From CDT-788
-	// the row carries the list's tabs.
-	columns := strings.Index(page, `class="console-columns"`)
-	groups := strings.Index(page, `id="ticket-groups"`)
-	toggles := strings.Index(page, `id="console-toggles"`)
-	command := strings.Index(page, `id="console-command"`)
-	if toggles < 0 {
-		t.Fatal(`index.html ships no #console-toggles row`)
+	// The list's controls ride the page head, and the rows follow them inside
+	// the one runs region (CDT-868 AC1/AC5): filters < rows, behind the nav.
+	head := strings.Index(page, `data-page-head="runs"`)
+	filters := strings.Index(page, `id="runs-filters"`)
+	region := strings.Index(page, `data-region="runs-list"`)
+	rows := strings.Index(page, `id="board-rows"`)
+	if head < 0 || filters < 0 || region < 0 || rows < 0 {
+		t.Fatalf("the Runs page ships no head/filter/region/rows part: head=%d filters=%d region=%d rows=%d",
+			head, filters, region, rows)
 	}
-	if columns < 0 || groups < 0 || command < 0 ||
-		!(toggles < columns && columns < groups && groups < command) {
-		t.Error("the Console toggle row is not on the board head, before the run rows")
+	if !(head < filters && filters < region && region < rows) {
+		t.Error("the Runs filters are not on the page head above the one runs region")
 	}
-	if !strings.Contains(page, `data-conf="console-toggles"`) {
-		t.Error("the Console toggle row carries no conformance marker")
+	if n := strings.Count(page, `data-region="runs-list"`); n != 1 {
+		t.Errorf("the page ships %d runs-list regions, want the Runs page's one (CDT-868 AC5)", n)
+	}
+	for _, gone := range []string{`id="console-toggles"`, `id="ticket-groups"`,
+		`id="console-command"`, `class="console-columns"`, `id="view-console"`} {
+		if strings.Contains(page, gone) {
+			t.Errorf("index.html still ships %s: the Console page and its list are removed (CDT-868 AC5)", gone)
+		}
 	}
 }
 
@@ -6743,17 +6641,17 @@ func TestTheConsoleListIsFlatRowsByDefault(t *testing.T) {
 func TestAFlatConsoleRowKeepsItsRunIDAndAttempt(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	card := regexp.MustCompile(`(?s)function runCard\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	// CDT-868 AC4/AC5: the flat row is the Runs list's row — the Console's card
+	// is gone, and the row keeps the run id, the icon, and the age.
+	card := regexp.MustCompile(`(?s)function boardRow\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
 	if card == nil {
-		t.Fatal("app.js ships no runCard renderer")
+		t.Fatal("the Runs list ships no row renderer")
 	}
 	for _, want := range []string{
-		`runGlyphCell(r)`,
-		`runLink("run-pick", r.run_id)`,
-		`card.dataset.run = r.run_id`,
-		// CDT-763-F2 QA F4: a beat-less row keeps the Beat column's own glyph
-		// (console.html draws "—" — the T20 allowance), never an empty cell.
-		`el("span", "run-age", beat || CONSOLE_BEAT_NONE)`,
+		`stateIconNode(r)`,
+		`runLink("board-row", r.run_id)`,
+		`row.dataset.runPick = r.run_id`,
+		`el("span", "board-age", fmtAgeShort(r.last_heartbeat_ts))`,
 	} {
 		if !strings.Contains(card[1], want) {
 			t.Errorf("the flat run row draws no %s: a retry row must read as a retry", want)
@@ -6762,11 +6660,10 @@ func TestAFlatConsoleRowKeepsItsRunIDAndAttempt(t *testing.T) {
 	// The artboard's row carries no stint cell (chief-linear console.html:
 	// Run, State, Host, Beat) — the stint retired with the canvas; H4's
 	// attempt reading lives in the group head's wording.
-	if strings.Contains(card[1], `run-stint`) {
-		t.Error("the flat run row still prints the stint cell the artboard does not draw")
-	}
-	if strings.Contains(card[1], `r.attempt`) {
-		t.Error("the flat run row still prints the attempt the ruling moved to the glyph cell")
+	for _, banned := range []string{"run-stint", "r.attempt", "board-grp"} {
+		if strings.Contains(card[1], banned) {
+			t.Errorf("the flat run row prints %s: the row names the run, not its attempt or band", banned)
+		}
 	}
 	// The attempt reading's carrier moves with the grouping (CDT-788 AC2): the
 	// newest attempt's detail lists the earlier attempts, each naming its own
@@ -6778,20 +6675,25 @@ func TestAFlatConsoleRowKeepsItsRunIDAndAttempt(t *testing.T) {
 		t.Error(`the detail lists no earlier-attempt row: the attempt left the page ` +
 			`with the row cell and the group head (CDT-788 AC2)`)
 	}
-	picked := regexp.MustCompile(`(?s)function consolePickedHead\(r\) \{(.*?)\n\}`).
+	// The det pane's Status row leads with the state icon (the system's one
+	// coloured element) and names the picked run.
+	drawer := regexp.MustCompile(`(?s)function renderBoardDrawer\(\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
-	if picked == nil || !strings.Contains(picked[1], "stateIconNode(r)") {
-		t.Error("the picked pane's head leads with no state icon: the artboard's det head did not land")
+	if drawer == nil {
+		t.Fatal("the Runs page ships no det pane renderer")
 	}
-	if picked != nil && strings.Contains(picked[1], "console-picked-facts") {
-		t.Error("the picked pane keeps the facts line the artboard's det does not draw")
+	if !strings.Contains(drawer[1], `facts.appendChild(el("dt", "", "Status"));`) ||
+		!strings.Contains(drawer[1], "stateIconNode(r)") ||
+		!strings.Contains(drawer[1], `'data-conf="status-pill"'`) {
+		t.Error("the det pane draws no status row: the picked run's state left the pane")
 	}
-	// The flat path is one card per row: the list maps the rows themselves, so
-	// two attempts of one ticket never fold into one row.
-	list := regexp.MustCompile(`(?s)function renderGroups\(rows\) \{(.*?)\n\}`).
+	// The flat path is one row per run: the list maps the rows themselves, so
+	// two attempts of one ticket never fold into one row (the superseded
+	// attempt is folded away by ticketRows, and the newest one is a row).
+	list := regexp.MustCompile(`(?s)function renderBoard\(rows\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
-	if list == nil || !strings.Contains(list[1], "for (const r of ordered)") {
-		t.Error("the flat default draws no card per board row: the rows are merged")
+	if list == nil || !strings.Contains(list[1], "for (const r of group)") {
+		t.Error("the flat list draws no row per board row: the rows are merged")
 	}
 }
 
@@ -6843,9 +6745,11 @@ func TestTheConsoleRowLeadsWithTheBoardsStatusGlyph(t *testing.T) {
 	// The icon's colours ride its own SVG tokens; the cell paints no per-state
 	// colour (the icon is the coloured element).
 	for _, sel := range []string{
-		`body[data-view="console"] .run-card .run-glyph[data-state="running"]`,
-		`body[data-view="console"] .run-card .run-glyph[data-state="halted:stalled"]`,
-		`body[data-view="console"] .run-card .run-glyph[data-state="completed"]`,
+		`.board-row .run-glyph[data-state="running"]`,
+		`.board-row .run-glyph[data-state="halted:stalled"]`,
+		`.board-row .run-glyph[data-state="completed"]`,
+		`.kanban-card[data-state="running"]`,
+		`.timeline-strip[data-state="running"]`,
 	} {
 		if regexp.MustCompile(`(?s)` + regexp.QuoteMeta(sel) + ` \{([^}]*)\}`).MatchString(css) {
 			t.Errorf("%s still paints the glyph cell: the per-state colour died (T17)", sel)
@@ -6875,7 +6779,7 @@ func TestTheRunsGroupsGiveEveryStateOneBucket(t *testing.T) {
 	if len(heads) != 4 {
 		t.Fatalf("the runs table carries %d groups, want the artboard's four", len(heads))
 	}
-	want := []string{"needs-you", "running", "queued", "done"}
+	want := []string{"needs-you", "running", "suspended", "done"}
 	claims := map[string][]string{}
 	needsBody := ""
 	for i, h := range heads {
@@ -6913,8 +6817,9 @@ func TestTheRunsGroupsGiveEveryStateOneBucket(t *testing.T) {
 	// halt split — lands in exactly one group. A key with no bucket leaves the
 	// list; a key with two lands twice.
 	for key, group := range map[string]string{
-		"new": "queued", "waiting": "queued", "queued": "queued",
-		"claimed": "running", "running": "running", "stalled": "running",
+		"new": "suspended", "waiting": "suspended", "queued": "suspended",
+		"suspended": "suspended",
+		"claimed":   "running", "running": "running", "stalled": "running",
 		"completed": "done", "failed": "done",
 		// CDT-788 AC4: the halt you chose, and every halt the reading leaves
 		// standing, are Done-side history.
@@ -7047,13 +6952,14 @@ func TestTheMetaLinesHideAnAbsentFact(t *testing.T) {
 		t.Error(`the runs row appends the host chip unconditionally: a hostless run wears an empty "—" chip (QA F4)`)
 	}
 
-	// The Console's Beat is the sanctioned allowance: it keeps the artboard's
-	// own glyph, named as its own literal, never the shared absence word.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`el\("span", "run-age", beat \|\| CONSOLE_BEAT_NONE\)`))
-	if got := jsStringConst(t, js, `const CONSOLE_BEAT_NONE = "([^"]+)"`); got != "—" {
-		t.Errorf("the Console's Beat prints %q for a beat-less row, want the artboard's %q (T20)",
-			got, "—")
+	// The Console's Beat column retired with the page (CDT-868 AC5), and the
+	// sanctioned em-dash allowance retires with it: no runs surface prints a
+	// placeholder for a fact the run does not carry.
+	for _, retired := range []string{"CONSOLE_BEAT_NONE", `"run-age"`} {
+		if strings.Contains(js, retired) {
+			t.Errorf("app.js keeps %s: the Console's absence allowance retired with its "+
+				"page, so the em-dash is sanctioned nowhere (CDT-868 AC5)", retired)
+		}
 	}
 }
 
@@ -7090,13 +6996,17 @@ func TestTheRenderBootSeedsTheScreensOwnView(t *testing.T) {
 	}
 	boot := string(raw)
 	for _, want := range []string{
-		"Runs: \"board\"", "Needs: \"triage\"", "Detail: \"detail\"",
-		"Today: \"summary\"", "Kanban: \"kanban\"", "Timeline: \"timeline\"",
-		"Chat: \"chat\"", "Console: \"console\"", "Palette: \"board\"",
-		"Phone: \"summary\"",
+		"Runs: \"runs\"", "Needs: \"triage\"", "Detail: \"detail\"",
+		"Today: \"summary\"", "Kanban: \"runs\"", "Timeline: \"runs\"",
+		"Chat: \"chat\"", "Palette: \"runs\"", "Phone: \"summary\"",
+		`const MODES = { Runs: "list", Kanban: "board", Timeline: "timeline",`,
 		"window.showView(view)",
+		"window.setRunsMode(mode)",
 		`(window.__conf && window.__conf.screen)`,
 	} {
+		if strings.Contains(boot, "\"console\"") {
+			t.Error(`render-boot.js seeds a "console" screen: the Console page is gone (CDT-868 AC5)`)
+		}
 		if !strings.Contains(boot, want) {
 			t.Errorf("render-boot.js ships no %s: the staged shot renders the default "+
 				"view, not the screen it names (T23)", want)
@@ -7163,30 +7073,37 @@ func TestTheImportedIconsCarryTheSVGNamespace(t *testing.T) {
 // chiefd uptime read from the served started_unix_ms beside its ok dot. The
 // node word lives on the rail's foot (T5.7); the halted count lives on the
 // needs screen; build identity stays on the footer line loadVersion writes.
-func TestTheConsoleBarIsTheArtboardsUptime(t *testing.T) {
+func TestTheNodeLineIsTheArtboardsUptime(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
 
-	if !strings.Contains(page, `id="console-status" data-conf="console-status"`) {
-		t.Error(`the Console's status word carries no console-status marker`)
+	// CDT-868 AC5 retires the Console bar; the uptime reading lives on the rail
+	// foot's one node line (the page's single #conn, CDT-763-F2 T5.7).
+	if !strings.Contains(page, `id="conn" class="conn node-status"`) {
+		t.Error(`the page's node line carries no node-status marker`)
 	}
-	bar := regexp.MustCompile(`(?s)function renderConsoleBar\(rows\) \{(.*?)\n\}`).
+	if strings.Contains(page, `id="console-status"`) {
+		t.Error("index.html mounts #console-status: the Console bar is removed (CDT-868 AC5)")
+	}
+	bar := regexp.MustCompile(`(?s)function nodeLineText\(\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if bar == nil {
-		t.Fatal("app.js ships no renderConsoleBar renderer")
+		t.Fatal("app.js ships no nodeLineText reader")
 	}
 	for _, want := range []string{
-		"chiefd up ${up}",
-		`"chiefd uptime unknown"`,
+		`"chiefd up " + ageWords(Math.max(0, Math.round((Date.now() - chiefdStartedMs) / 1000)))`,
+		`factLine([chiefdHostname, up])`,
 	} {
 		if !strings.Contains(bar[1], want) {
-			t.Errorf("the status bar prints no %s: the artboard's uptime is the bar", want)
+			t.Errorf("the node line prints no %s: the artboard's uptime is the node line", want)
 		}
 	}
-	for _, retired := range []string{`node ${$("conn-text").textContent}`,
-		"${waiting} halted", `$("build-version")`, "runs`", "chiefd identity unread"} {
+	// An unserved uptime leaves the word out: the page hides an absent fact
+	// rather than inventing one (the hide-when-empty law, T5.2).
+	for _, retired := range []string{"chiefd uptime unknown", `${$("conn-text").textContent}`,
+		"${waiting} halted", `$("build-version")`, "chiefd identity unread"} {
 		if strings.Contains(bar[1], retired) {
-			t.Errorf("the status bar still prints %s: the artboard's head carries the uptime alone", retired)
+			t.Errorf("the node line still prints %s: the line carries the uptime alone", retired)
 		}
 	}
 
@@ -7217,20 +7134,32 @@ func TestTheConsoleTailPrintsNoRawJournalLines(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
 
-	if !strings.Contains(page, `id="console-tail" class="console-tail" data-conf="session-tail"`) {
-		t.Error(`the Console's session tail carries no session-tail marker`)
+	// CDT-868 AC5/AC8: the Console's tail is gone; the Runs page's det pane
+	// answers the pick with its "Last output" excerpt, and the same decoder law
+	// holds — prose only, newest assistant text line.
+	if !strings.Contains(page, `id="board-drawer-log-label">Last output</div>`) {
+		t.Error(`the det pane's excerpt carries no "Last output" label (CDT-868 AC8)`)
 	}
-	tail := regexp.MustCompile(`(?s)async function loadConsoleTail\(runID\) \{(.*?)\n\}`).
+	if !strings.Contains(page, `id="board-drawer-log" class="board-log" data-conf="run-log"`) {
+		t.Error(`the det pane's excerpt carries no run-log marker`)
+	}
+	if strings.Contains(page, `id="console-tail"`) {
+		t.Error("index.html mounts #console-tail: the Console page is removed (CDT-868 AC5)")
+	}
+	tail := regexp.MustCompile(`(?s)async function loadBoardDrawerLog\(runID\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if tail == nil {
-		t.Fatal("app.js ships no loadConsoleTail reader")
+		t.Fatal("app.js ships no loadBoardDrawerLog reader")
 	}
 	if !strings.Contains(tail[1], "for (const part of decodeTranscript(line, tail.host))") {
-		t.Error("the session tail prints a line it did not decode: ruling D6/H7 keeps prose only")
+		t.Error("the session excerpt prints a line it did not decode: ruling D6/H7 keeps prose only")
+	}
+	if !strings.Contains(tail[1], `assistant[assistant.length - 1]`) {
+		t.Error("the excerpt prints no newest assistant text line: the label promises the last output (AC8)")
 	}
 	for _, banned := range []string{"node.textContent = line", "node.appendChild(el(\"div\", \"\", line))"} {
 		if strings.Contains(tail[1], banned) {
-			t.Errorf("the session tail writes raw bytes through %s", banned)
+			t.Errorf("the session excerpt writes raw bytes through %s", banned)
 		}
 	}
 	// The raw record tokens of the hosts the page decodes are never printed.
@@ -7250,7 +7179,7 @@ func TestTheConsoleTailPrintsNoRawJournalLines(t *testing.T) {
 // the row it owned carries the list's tabs, so the Console opens on Active —
 // live work — with All as the newest-first history. The choice is the run list's
 // one shared choice, so no per-viewer key is saved.
-func TestTheConsoleListOpensOnTheActiveTab(t *testing.T) {
+func TestTheRunsListOpensOnTheActiveTab(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
 
@@ -7258,8 +7187,17 @@ func TestTheConsoleListOpensOnTheActiveTab(t *testing.T) {
 	if !strings.Contains(js, `let boardFilter = "active";`) {
 		t.Error("the run list does not open on Active: the operator lands on the history (CDT-788 AC6)")
 	}
+	if n := strings.Count(page, `data-conf="filter-pill"`); n != 3 {
+		t.Errorf("index.html ships %d filter pills, want the page's one row of three (CDT-868 AC3)", n)
+	}
 	if !strings.Contains(page, `data-conf="filter-pill" aria-pressed="true"`) {
 		t.Error("index.html ships no pressed tab: the page opens with no filter marked")
+	}
+	for _, banned := range []string{`id="console-toggles"`, `id="kanban-tabs"`,
+		`id="timeline-windows"`, `id="board-filters"`} {
+		if strings.Contains(page, banned) {
+			t.Errorf("index.html mounts %s: the page ships one filter row (CDT-868 AC3)", banned)
+		}
 	}
 	// Active is R5's closed set: the served needs_operator reading, plus the
 	// running run and the queue. A halt you chose, a resolved halt, an archived
@@ -7293,42 +7231,43 @@ func TestTheConsoleListOpensOnTheActiveTab(t *testing.T) {
 
 	// The row draws the tabs, pressed on the shared choice, and the click path
 	// re-draws every list from the rows the page already holds.
-	row := regexp.MustCompile(`(?s)function renderConsoleToggles\(\) \{(.*?)\n\}`).
+	// CDT-868 AC3: the head's filter row is the page's ONE filter — every mode
+	// reads the same choice, and the row is pressed from that choice.
+	row := regexp.MustCompile(`(?s)function renderRunsFilters\(rows\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if row == nil {
-		t.Fatal("app.js ships no renderConsoleToggles renderer")
+		t.Fatal("app.js ships no renderRunsFilters renderer")
 	}
 	for _, want := range []string{
 		"for (const [name, word] of BOARD_FILTERS)",
-		"chip.dataset.filter = name",
-		`conf(chip, 'data-conf="console-toggle"')`,
-		`chip.setAttribute("aria-pressed", String(boardFilter === name))`} {
+		"const btn = $(`runs-filter-${name}`);",
+		`btn.setAttribute("aria-pressed", String(boardFilter === name))`,
+		"for (const [name, word, , show] of RUNS_VALUE_FILTERS)",
+		`btn.setAttribute("aria-pressed", String(chosen !== ""))`} {
 		if !strings.Contains(row[1], want) {
-			t.Errorf("the Console tab row draws no %s", want)
+			t.Errorf("the page's filter row draws no %s", want)
 		}
 	}
-	handler := regexp.MustCompile(`(?s)\$\("console-toggles"\)\.addEventListener\("click", \(ev\) => \{(.*?)\n\}\);`).
+	for _, banned := range []string{"renderConsoleToggles", "console-toggles",
+		"renderKanbanTabs", "renderKanbanFilters", "renderTimelineWindows"} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js keeps %s: the page ships one filter row (CDT-868 AC3)", banned)
+		}
+	}
+	handler := regexp.MustCompile(`(?s)for \(const \[name\] of BOARD_FILTERS\) \{.*?\$\(` + "`" + `runs-filter-\$\{name\}` + "`" + `\)\.addEventListener\("click", \(\) => \{(.*?)\n  \}\);`).
 		FindStringSubmatch(js)
 	if handler == nil {
-		t.Fatal("app.js ships no console-toggles click handler")
+		t.Fatal("app.js ships no shared filter-tab click handler")
 	}
-	for _, want := range []string{"boardFilter = chip.dataset.filter",
-		"renderConsoleToggles()", "applyListFilter()"} {
+	for _, want := range []string{"boardFilter = name;", "applyListFilter();", "saveRunsScroll();"} {
 		if !strings.Contains(handler[1], want) {
-			t.Errorf("the Console tab click path does no %s", want)
+			t.Errorf("the filter tab click path does no %s (CDT-868 AC3)", want)
 		}
 	}
-	for _, banned := range []string{"getJSON(", "fetch(", "showView(", "gotoView("} {
+	for _, banned := range []string{"getJSON(", "fetch(", "showView(", "gotoView(", "setRunsMode("} {
 		if strings.Contains(handler[1], banned) {
-			t.Errorf("the Console tab click path calls %s: a tab re-draws the lists only", banned)
+			t.Errorf("the filter tab click path calls %s: a tab re-draws the modes in place", banned)
 		}
-	}
-	// The runs screen's tabs answer the same choice (AC6: one reading of
-	// "live work" across the views that list runs).
-	runsTabs := regexp.MustCompile(`(?s)for \(const \[name\] of BOARD_FILTERS\) \{(.*?)\n\}\);`).
-		FindStringSubmatch(js)
-	if runsTabs == nil || !strings.Contains(runsTabs[1], "applyListFilter()") {
-		t.Error("the runs screen's tabs narrow one view only: the list's choice is shared (AC6)")
 	}
 }
 
@@ -7354,11 +7293,16 @@ func TestTheConsoleShipsNoDetailsFold(t *testing.T) {
 			t.Errorf("index.html mounts %s: the console ships no Details fold (T9)", banned)
 		}
 	}
-	// The console's head keeps its ONE toggle group: the grouping chip.
-	mustMatch(t, "index.html", page, regexp.MustCompile(
-		`<div id="console-toggles" class="console-toggles" role="group"`))
-	if n := strings.Count(page, `class="console-toggles"`); n != 1 {
-		t.Errorf("the console mounts %d toggle rows, want the grouping row alone (T9)", n)
+	// CDT-868 AC5: the Console page is gone, so its toggle row leaves the page
+	// with it; the Runs head carries the page's ONE filter row.
+	for _, banned := range []string{`id="console-toggles"`, `class="console-toggles"`,
+		`id="view-console"`, `id="console-command"`} {
+		if strings.Contains(page, banned) {
+			t.Errorf("index.html mounts %s: the Console page and its controls are removed (CDT-868 AC5)", banned)
+		}
+	}
+	if n := strings.Count(page, `id="runs-filters"`); n != 1 {
+		t.Errorf("the page mounts %d filter rows, want the Runs head's one (CDT-868 AC3)", n)
 	}
 	for _, banned := range []string{
 		"CONSOLE_DETAILS_LABEL", "CONSOLE_DETAILS_KEY", "storedConsoleDetails",
@@ -7397,37 +7341,43 @@ func TestTheConsoleShipsNoDetailsFold(t *testing.T) {
 // R4's geometry clause: the flat list's row line box, the journal's pitch, the
 // command row's label, and the toggle chip are the artboard's, so no waiver
 // covers them.
-func TestTheConsoleFlatListKeepsTheArtboardPitch(t *testing.T) {
+func TestTheRunsListKeepsTheArtboardPitch(t *testing.T) {
 	css := webAsset(t, "style.css")
 
-	for _, sel := range []string{
-		`body[data-view="console"] .run-card .run-glyph`,
-		`body[data-view="console"] .run-pick`,
-		`body[data-view="console"] .run-card .badge`,
-	} {
-		if !strings.Contains(cssBlock(t, css, sel), "line-height: normal") {
-			t.Errorf("%s leaves the cell's own leading: the flat row leaves the artboard's 36 px pitch", sel)
+	// CDT-868 AC4: the flat row is the Runs list's row. Its cells keep the
+	// artboard's own leading inside the 38 px row, so no cell grows the line.
+	// The leading is the row's own 13px/1.4, stated as a number: the geometry
+	// lane measures each cell's own line box, and the keyword "normal" carries
+	// no number to read (CDT-868 AC4, geometry.js board-id-cell-fixed-one-line).
+	for _, sel := range []string{".board-title", ".board-id", ".board-state", ".board-age"} {
+		if !strings.Contains(cssBlock(t, css, sel), "line-height: 1.4") {
+			t.Errorf("%s leaves the cell's own leading: the flat row leaves the artboard's 38 px pitch", sel)
 		}
 	}
-	journal := cssBlock(t, css, `body[data-view="console"] .console-journal`)
-	for _, want := range []string{"display: flex", "flex-direction: column", "gap: 2px"} {
+	if !strings.Contains(cssBlock(t, css, ".board-row"), "height: 38px") {
+		t.Error(".board-row keeps no fixed 38 px line: the list's pitch is unowned")
+	}
+	// The det pane's excerpt block keeps the pane's own rhythm: the label, the
+	// log box, and the theme's face.
+	journal := cssBlock(t, css, `.board-log`)
+	for _, want := range []string{"margin: 0", "background: var(--sunk)", "white-space: pre-wrap"} {
 		if !strings.Contains(journal, want) {
-			t.Errorf("the journal window lacks %q: the rows leave the artboard's 23.25 px pitch", want)
+			t.Errorf("the det pane's excerpt lacks %q: the pane leaves the theme's face", want)
 		}
 	}
-	// The command row's label states the artboard's box: the page's global
-	// label margin would push the measured input off the artboard's line.
-	field := cssBlock(t, css, `body[data-view="console"] .console-command-field`)
-	for _, want := range []string{"margin: 0", "font-size: 12px"} {
+	// The head's filter chips state the artboard's box: the page's global margin
+	// would push the row off the 44 px head.
+	field := cssBlock(t, css, `.runs-chip`)
+	for _, want := range []string{"height: 24px", "font: 400 13px var(--sans)"} {
 		if !strings.Contains(field, want) {
-			t.Errorf("the command row's label lacks %q: the measured input moves off the artboard's row", want)
+			t.Errorf("the filter chip lacks %q: the chip moves off the head's line", want)
 		}
 	}
-	// The grouping toggle is the artboard's .b.g chip: the page's own verb box
-	// (26 px, 500 12px) with the pressed state the page's primary.
-	toggle := cssBlock(t, css, `body[data-view="console"] [data-conf="console-toggle"]`)
+	// The mode tabs are the artboard's .b.g chips: the page's own verb box
+	// (26 px, 400 12px) with the pressed state the page's primary.
+	toggle := cssBlock(t, css, `.runs-head-actions`)
 	if !strings.Contains(toggle, "margin: 0") {
-		t.Error("the Console toggle chip keeps a margin: the .b verb box did not land")
+		t.Error("the head's verb row keeps a margin: the .b verb box did not land")
 	}
 	if !regexp.MustCompile(`(?m)^\.b \{[^}]*height: 26px`).MatchString(css) {
 		t.Error("the Console toggle's .b base lacks the 26px verb (chief-linear .b)")
@@ -7454,7 +7404,8 @@ func TestAKanbanCardNamesTheTicketHostAndAgeAndOpensTheBoardDrawer(t *testing.T)
 		`el("article", "kanban-card")`, `runLink("kanban-card-pick", r.run_id)`,
 		`el("span", "kanban-ticket", runKey(r))`, `hostWord(r.host, "title")`,
 		`el("span", "kanban-meta-word", kanbanMeta(r))`,
-		`card.setAttribute("aria-controls", "detail")`,
+		`el("p", "kanban-why", kanbanWhy(r))`,
+		`card.setAttribute("aria-controls", "board-drawer")`,
 		"runStateKey(r)",
 	} {
 		if !strings.Contains(card[1], want) {
@@ -7484,7 +7435,8 @@ func TestAKanbanCardNamesTheTicketHostAndAgeAndOpensTheBoardDrawer(t *testing.T)
 	if strings.Contains(subject[1], "attempt") {
 		t.Error("the card's title line still falls back to attempt text")
 	}
-	if !strings.Contains(card[1], "if (title) card.appendChild(el(\"p\", \"kanban-title\", title))") {
+	if !strings.Contains(card[1], "if (title) {") ||
+		!strings.Contains(card[1], "card.appendChild(titleNode);") {
 		t.Error("the kanban card draws the title line unconditionally: a run titled as its ticket is named twice")
 	}
 	aria := regexp.MustCompile(`(?s)function kanbanSubject\(r\) \{(.*?)\n\}`).
@@ -7496,21 +7448,81 @@ func TestAKanbanCardNamesTheTicketHostAndAgeAndOpensTheBoardDrawer(t *testing.T)
 		t.Error("the card's one-line name no longer reads the subject over the key it stands for")
 	}
 
-	// The card is the run page's pick: the click path names the shipped opener
-	// and posts no verb (the dock re-derives — the artboard's kanban has no
-	// det pane, so the pick leaves the board for the run page).
+	// The card is the run page's pick: the click path marks the page's one
+	// shared pick and opens the run page, posting no verb (the dock re-derives
+	// there — the artboard's kanban has no det pane, so the pick leaves the
+	// board for the run page, SPEC-050 D4).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("kanban-columns"\)\.addEventListener\("click".*closest\("a\.kanban-card-pick"\).*openDetail`))
+		`(?s)\$\("kanban-columns"\)\.addEventListener\("click".*closest\("\.kanban-card"\).*pickRunsRun`))
 	handler := regexp.MustCompile(
 		`(?s)\$\("kanban-columns"\)\.addEventListener\("click", \(ev\) => \{(.*?)\n\}\);`).
 		FindStringSubmatch(js)
 	if handler == nil {
 		t.Fatal("app.js ships no kanban-columns click handler")
 	}
-	for _, banned := range []string{"showView(", "gotoView(", "openBoardDrawer(", "postJSON("} {
+	for _, banned := range []string{"showView(", "gotoView(", "postJSON("} {
 		if strings.Contains(handler[1], banned) {
-			t.Errorf("the kanban card click path calls %s: the pick opens the run page only (T14)", banned)
+			t.Errorf("the kanban card click path calls %s: the card marks the shared pick and "+
+				"opens the run page, posting no verb (CDT-868 AC8)", banned)
 		}
+	}
+
+	// The shared pick is ONE seam (CDT-868 AC3; the CDT-870 overlay consumer
+	// rides this call): every surface's click path runs through pickRunsRun,
+	// which marks the page's one run and then opens the answer the surface owns
+	// — the drawer for a list row, the run page for a card or a lane. No
+	// renderer marks the pick itself: the mark is the seam's and the render
+	// pass's, never a per-row copy.
+	pick := regexp.MustCompile(`(?s)async function pickRunsRun\(runID, answer\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if pick == nil {
+		t.Fatal("app.js ships no pickRunsRun pick seam")
+	}
+	for _, want := range []string{"markRunsPick(runID)",
+		"answer === RUNS_PICK_PAGE", "openDetail(runID)", "openBoardDrawer(runID)"} {
+		if !strings.Contains(pick[1], want) {
+			t.Errorf("the pick seam ships no %s: a pick is half-taken (CDT-868 AC3)", want)
+		}
+	}
+	if n := strings.Count(js, "function pickRunsRun"); n != 1 {
+		t.Errorf("app.js ships %d pick seams, want the one shared pick", n)
+	}
+	// The mark the seam hands off is one pair, in one setter, and the drawer's
+	// own opener runs it — a page that opens the drawer directly answers the run
+	// it names, and no second copy of the pair rides the seam.
+	mark := regexp.MustCompile(`(?s)function markRunsPick\(runID\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if mark == nil {
+		t.Fatal("app.js ships no markRunsPick pick mark: the shared pick is marked ad hoc (CDT-868 AC3)")
+	}
+	for _, want := range []string{"boardPick = runID", "markRunsSelection()"} {
+		if !strings.Contains(mark[1], want) {
+			t.Errorf("markRunsPick ships no %s: the mark of the shared pick is incomplete (CDT-868 AC3)", want)
+		}
+	}
+	if n := strings.Count(js, "boardPick = runID"); n != 1 {
+		t.Errorf("app.js writes the picked run in %d places, want the one mark setter (CDT-868 AC3)", n)
+	}
+	drawer := regexp.MustCompile(`(?s)function openBoardDrawer\(runID\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if drawer == nil {
+		t.Fatal("app.js ships no openBoardDrawer drawer opener")
+	}
+	if !strings.Contains(drawer[1], "markRunsPick(runID)") {
+		t.Error("openBoardDrawer answers a run it never marks: the drawer pane reads the pick, so a direct open shows the previous run (CDT-868 AC3)")
+	}
+	for _, surface := range []string{"board-rows", "kanban-columns", "timeline-lanes"} {
+		re := regexp.MustCompile(`(?s)\$\("` + surface + `"\)\.addEventListener\("click", \(ev\) => \{(.*?)\n\}\);`)
+		h := re.FindStringSubmatch(js)
+		if h == nil {
+			t.Fatalf("app.js ships no %s click handler", surface)
+		}
+		if !strings.Contains(h[1], "pickRunsRun(") {
+			t.Errorf("%s opens a pick on its own: the page has one pick seam (CDT-868 AC3)", surface)
+		}
+	}
+	if n := strings.Count(js, `classList.add("sel")`); n != 0 {
+		t.Errorf("app.js marks the pick in %d renderers, want 0: markRunsSelection marks every [data-run-pick] after each render (CDT-868 AC3)", n)
 	}
 
 	// The drawer is C4's, docked into the runs view the pick came from: no
@@ -7752,9 +7764,9 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 				n, banned)
 		}
 	}
-	if n := strings.Count(page, "<i data-head="); n != 20 {
-		t.Errorf("index.html mounts %d header parts, want the shell's twenty "+
-			"(6 titles, 5 crumbs, 3 mode groups, 6 verbs)", n)
+	if n := strings.Count(page, "<i data-head="); n != 12 {
+		t.Errorf("index.html mounts %d header parts, want the shell's twelve "+
+			"(CDT-868 AC1: 4 titles, 3 crumbs, 1 mode group, 4 verbs)", n)
 	}
 
 	// The one table: the head, its page, its title, and its verb.
@@ -7762,9 +7774,7 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 	for _, w := range []row{
 		{"inbox-head", "needs", "Needs you", "needs-run-ticket"},
 		{"summary-head", "today", "Today", "summary-run-ticket"},
-		{"board-head", "runs", "Runs", "board-run-ticket"},
-		{"kanban-head", "runs", "Runs", "kanban-run-ticket"},
-		{"timeline-head", "runs", "Runs", "timeline-run-ticket"},
+		{"runs-head", "runs", "Runs", "runs-run-ticket"},
 		{"chat-head", "chat", "Chat", "chat-run-ticket"},
 	} {
 		r := shellHeadRow(t, js, w.head)
@@ -7778,8 +7788,9 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 			t.Errorf("the %s row names verb %q, want %q (AC2)", w.head, got, w.verb)
 		}
 	}
-	if n := strings.Count(js, `{ head: "`); n != 6 {
-		t.Errorf("PAGE_HEADS carries %d rows, want the shell's six", n)
+	if n := strings.Count(js, `{ head: "`); n != 4 {
+		t.Errorf("PAGE_HEADS carries %d rows, want the shell's four "+
+			"(CDT-868 AC1: the three runs heads are one Runs page)", n)
 	}
 
 	// The painted page holds each part at the count the AC names, and no mount.
@@ -7788,8 +7799,8 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 		needle string
 		n      int
 	}{
-		{"data-run-ticket-open", 6}, {"data-page-crumb", 5},
-		{"data-runs-modes", 3}, {`data-runs-mode="list"`, 3},
+		{"data-run-ticket-open", 4}, {"data-page-crumb", 3},
+		{"data-runs-modes", 1}, {`data-runs-mode="list"`, 1},
 		{`<i data-head=`, 0},
 	} {
 		if n := strings.Count(built, pair.needle); n != pair.n {
@@ -7798,7 +7809,8 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 	}
 
 	// The shape tables reach the lanes as the page's own.
-	for _, tbl := range []string{"PAGE_HEADS", "RAIL_ROW", "RAIL_ROW_ID", "RUNS_MODE_KEYS"} {
+	for _, tbl := range []string{"PAGE_HEADS", "RAIL_ROW", "RAIL_ROW_ID",
+		"RUNS_MODE_PATHS", "RUNS_MODES"} {
 		mustMatch(t, "app.js", js,
 			regexp.MustCompile(`(?m)^window\.`+tbl+` = `+tbl+`;$`))
 	}
@@ -7806,9 +7818,9 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 	// line ships once, in app.js, and appears in no lane file.
 	for _, line := range []string{
 		`summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",`,
-		`board: "nav-runs", kanban: "nav-runs", timeline: "nav-runs", detail: "nav-runs",`,
-		`board: "board", kanban: "board", timeline: "board", detail: "board",`,
-		`const RUNS_MODE_KEYS = { board: "list", kanban: "board", timeline: "timeline" };`,
+		`runs: "nav-runs", detail: "nav-runs",`,
+		`const RAIL_ROW = { runs: "runs", detail: "runs" };`,
+		`  ["list", "runs-mode-list", "/runs?view=list"],`,
 	} {
 		if n := strings.Count(js, line); n != 1 {
 			t.Errorf("the canonical line %s ships %d times in app.js, want once", line, n)
@@ -7822,7 +7834,7 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 		for _, banned := range []string{
 			`const RAIL_ROW = {`, `var NAV_ROW = {`, `var MODE_TAB = {`,
 			`summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",`,
-			`board: "board", kanban: "board", timeline: "board", detail: "board",`,
+			`runs: "runs", detail: "runs"`,
 		} {
 			if strings.Contains(lane, banned) {
 				t.Errorf("%s ships a copy of the shell's shape (%s): the lane reads the page's own table",
@@ -7835,7 +7847,7 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 	}
 	for _, lane := range []string{dl, walk} {
 		if !strings.Contains(lane, "window.RAIL_ROW_ID") ||
-			!strings.Contains(lane, "window.RUNS_MODE_KEYS") {
+			!strings.Contains(lane, "window.RUNS_MODE_PATHS") {
 			t.Error("a lane drives the shell without the page's own tables")
 		}
 	}
@@ -7854,6 +7866,8 @@ func TestTheKanbanHeadCarriesTheRunsTitleItsFiltersAndItsVerb(t *testing.T) {
 	css := webAsset(t, "style.css")
 
 	// The page header, on the 44 px bar, titled for the page and not the mode.
+	// CDT-868 AC1: board mode has no head of its own — the page's one head
+	// carries the title, the switch, the filter, and the verb in every mode.
 	head := kanbanHeadHTML(t, page)
 	for _, want := range []string{
 		`data-page-head="runs"`,
@@ -7872,37 +7886,38 @@ func TestTheKanbanHeadCarriesTheRunsTitleItsFiltersAndItsVerb(t *testing.T) {
 	// The verb wears the shell's text, marked as the seam's opener. It is
 	// the shell's one fragment, mounted by this head's row (Copy-extract).
 	if !strings.Contains(head,
-		`id="kanban-run-ticket" type="button" class="b p" data-run-ticket-open`) {
-		t.Error("the board mode's head builds no Run a ticket verb (CDT-867 AC2)")
+		`id="runs-run-ticket" type="button" class="b p" data-run-ticket-open`) {
+		t.Error("the Runs head builds no Run a ticket verb (CDT-867 AC2)")
 	}
 	if !strings.Contains(head, "Run a ticket") {
 		t.Error(`the board's verb does not read "Run a ticket" (CDT-867 AC2)`)
 	}
 
-	// The artboard's tabs: All and Active, marked with the runs screen's
-	// filter-pill role, each starting unpinned until renderKanbanTabs words
-	// them.
-	for _, want := range []string{`id="kanban-tab-all"`, `id="kanban-tab-active"`} {
+	// The page's one filter: the three state tabs, marked with the runs
+	// screen's filter-pill role, each starting unpinned until the page's one
+	// filter row words them (CDT-868 AC3).
+	for _, want := range []string{`id="runs-filter-all"`, `id="runs-filter-active"`,
+		`id="runs-filter-done"`} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the board head ships no %s tab", want)
+			t.Errorf("the Runs head ships no %s tab", want)
 		}
 	}
-	if got := strings.Count(page, `class="kanban-tab"`); got != 2 {
-		t.Errorf("the board head marks %d tabs, want the artboard's two", got)
+	if got := strings.Count(page, `class="board-tab"`); got != 3 {
+		t.Errorf("the Runs head marks %d state tabs, want the artboard's three", got)
 	}
 
-	// Two filter chips, marked with the role, each starting on the board's
+	// Two filter chips, marked with the role, each starting on the page's
 	// unfiltered word.
 	for _, want := range []string{"Host: any", "Workflow: any"} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the board head ships no filter chip reading %q", want)
+			t.Errorf("the Runs head ships no filter chip reading %q", want)
 		}
 	}
-	if got := strings.Count(page, `data-conf="kanban-filter"`); got != 2 {
-		t.Errorf("the board head marks %d filter chips, want the artboard's two", got)
+	if got := strings.Count(page, `data-conf="runs-filter"`); got != 2 {
+		t.Errorf("the Runs head marks %d filter chips, want the artboard's two", got)
 	}
-	// The R2 toggle row stays: the filters join it, they do not replace it.
-	mustMatch(t, "index.html", page, regexp.MustCompile(`id="kanban-toggles" class="kanban-toggles"`))
+	// The page's one filter row, disclosed by the head's ghost (CDT-868 AC3).
+	mustMatch(t, "index.html", page, regexp.MustCompile(`id="runs-filters" class="runs-filters"`))
 
 	// The title wears the page's own face at the artboard's 13 px (T14/T16 —
 	// the canvas 32 px face died; the head is the 44 px bar's 13 px/600), on
@@ -7918,7 +7933,7 @@ func TestTheKanbanHeadCarriesTheRunsTitleItsFiltersAndItsVerb(t *testing.T) {
 	// CDT-763-F3 (QA P3, ruling T3 "one .b metrics block"): the 30 px the chip
 	// and the state toggle invented retire — the height rides the .b block with
 	// every other screen's verb, and these rules keep shape, colour, and width.
-	chip := cssBlock(t, css, `body[data-view="kanban"] [data-conf="kanban-filter"]`)
+	chip := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="board"] [data-conf="kanban-filter"]`)
 	for _, want := range []string{"border-radius: 999px",
 		"border: 1px solid var(--border)", "font-family: Inter, sans-serif",
 		"font-size: 12px", "font-weight: 400"} {
@@ -7944,10 +7959,10 @@ func TestTheKanbanHeadCarriesTheRunsTitleItsFiltersAndItsVerb(t *testing.T) {
 	if heights != 1 {
 		t.Errorf("%d rules set the board chips' height, want the one .b block (T3)", heights)
 	}
-	metrics := regexp.MustCompile(`(?s)\.b,\s*body\[data-view="kanban"\] \.kanban-toggle,` +
-		`\s*body\[data-view="kanban"\] \[data-conf="kanban-toggle"\],` +
-		`\s*body\[data-view="kanban"\] \.kanban-filter,` +
-		`\s*body\[data-view="kanban"\] \[data-conf="kanban-filter"\] \{([^}]*)\}`).
+	metrics := regexp.MustCompile(`(?s)\.b,\s*body\[data-view="runs"\]\[data-runs-mode="board"\] \.kanban-toggle,` +
+		`\s*body\[data-view="runs"\]\[data-runs-mode="board"\] \[data-conf="kanban-toggle"\],` +
+		`\s*body\[data-view="runs"\]\[data-runs-mode="board"\] \.kanban-filter,` +
+		`\s*body\[data-view="runs"\]\[data-runs-mode="board"\] \[data-conf="kanban-filter"\] \{([^}]*)\}`).
 		FindStringSubmatch(css)
 	if metrics == nil {
 		t.Fatal(`style.css ships no .b metrics block that carries the board's chips (T3)`)
@@ -7962,10 +7977,11 @@ func TestTheKanbanHeadCarriesTheRunsTitleItsFiltersAndItsVerb(t *testing.T) {
 	}
 }
 
-// kanbanHeadHTML is the board's head block, the ban's scope.
+// kanbanHeadHTML is the Runs page's head block — the one head board mode
+// rides (CDT-868 AC1) — and the ban's scope.
 func kanbanHeadHTML(t *testing.T, page string) string {
 	t.Helper()
-	return shellHeadHTML(t, page, webAsset(t, "app.js"), "kanban-head")
+	return shellHeadHTML(t, page, webAsset(t, "app.js"), "runs-head")
 }
 
 // AC2 (CDT-763-C6 ruling F2): the filters narrow the board, and their values
@@ -7979,25 +7995,26 @@ func TestTheKanbanFilterChipsCycleTheValuesTheRunSetCarries(t *testing.T) {
 	// field's reader, and the word it prints. Host reads through hostWord's
 	// title form; Workflow prints the journal's own word.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)const KANBAN_FILTERS = \[.*\["host", "Host", \(r\) => r\.host, \(v\) => hostWord\(v, "title"\)\].*`+
+		`(?s)const RUNS_VALUE_FILTERS = \[.*\["host", "Host", \(r\) => r\.host, \(v\) => hostWord\(v, "title"\)\].*`+
 			`\["workflow", "Workflow", \(r\) => r\.workflow, \(v\) => v\],?\s*\];`))
-	// The unfiltered word, and the filter's place: the columns read the tab's
-	// and the filters' narrowed set, so a pick narrows every column (AC2).
-	mustMatch(t, "app.js", js, regexp.MustCompile(`const KANBAN_FILTER_ANY = "any";`))
+	// The unfiltered word, and the filter's place: the rows every mode draws
+	// are the one narrowed set, so a pick narrows all three modes (CDT-868 AC3).
+	mustMatch(t, "app.js", js, regexp.MustCompile(`const RUNS_FILTER_ANY = "any";`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderKanban\(rows\) \{.*renderKanbanToggles\(\);.*renderKanbanTabs\(\);.*renderKanbanFilters\(rows\);.*const list = kanbanFiltered\(boardRows\(rows\)\).*kanbanVisibleColumns\(list, kanbanToggles, tab\[0\]\)`))
-	// The press cycles the chip and redraws the board in place: the chip
-	// reads nothing, opens nothing, and leaves no view.
+		`(?s)function renderKanban\(rows\) \{.*renderRunsFilters\(rows\);.*`+
+			`kanbanColumn\(key, word, iconKey, boardBandRows\(rows, key\)\)`))
+	// The press cycles the chip and repaints every mode in place: the chip
+	// reads nothing, opens nothing, and leaves no view (CDT-868 AC3).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		"(?s)for \\(const \\[name\\] of KANBAN_FILTERS\\) \\{.*kanban-filter-\\$\\{name\\}`\\)\\.addEventListener"+
-			"\\(\"click\", \\(\\) => \\{\\s*kanbanFilterCycle\\(name, runs\\);\\s*renderKanban\\(runs\\);"))
+		"(?s)for \\(const \\[name\\] of RUNS_VALUE_FILTERS\\) \\{.*runs-filter-\\$\\{name\\}`\\)\\.addEventListener"+
+			"\\(\"click\", \\(\\) => \\{\\s*runsValueCycle\\(name, runs\\);\\s*saveRunsScroll\\(\\);\\s*applyListFilter\\(\\);"))
 	// The pressed state is carried by aria-pressed, not by colour alone.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderKanbanFilters\(rows\) \{.*btn\.setAttribute\("aria-pressed", String\(chosen !== ""\)\);`))
-	// The head's tab narrows the columns' input before the filters do, and the
-	// tab's press redraws the board in place.
+		`(?s)function renderRunsFilters\(rows\) \{.*btn\.setAttribute\("aria-pressed", String\(chosen !== ""\)\);`))
+	// The head's state tabs narrow the row set before the chips do, and a
+	// tab's press repaints the modes in place (CDT-868 AC3).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)for \(const \[key\] of KANBAN_TABS\) \{.*kanbanTab = key;.*renderKanban\(runs\);`))
+		`(?s)for \(const \[name\] of BOARD_FILTERS\) \{.*boardFilter = name;.*applyListFilter\(\);`))
 
 	// The model, over the run set the fixture serves.
 	rows := summaryFixtureRows(t)
@@ -8083,23 +8100,16 @@ func kanbanFilteredModel(rows []chief.RunDetail, hostPick, chosen string) []chie
 	return out
 }
 
-// AC3: a column the journal leaves empty stays on the board and says so in
-// plain words.
+// AC3 (SPEC-056 ### CDT-868 AC8): a band the journal leaves empty keeps its
+// column on the board and says so in plain words.
 func TestEveryKanbanColumnStaysVisibleWithAnEmptyNote(t *testing.T) {
 	js := webAsset(t, "app.js")
 	rules := kanbanRulesFor(t, js)
 	cols := readKanban(t, rules, summaryFixtureRows(t))
 
-	for _, want := range rules.defaults {
+	for _, want := range rules.keys {
 		if _, ok := kanbanColumnOf(cols, want); !ok {
-			t.Errorf("the kanban drops the %s column: every column stays visible", want)
-		}
-	}
-	// A toggled state's column stays visible too: the split column keeps its
-	// note when the journal leaves it empty.
-	for _, want := range rules.toggles {
-		if _, ok := kanbanColumnOf(readKanbanToggled(t, rules, summaryFixtureRows(t), []string{want}), want); !ok {
-			t.Errorf("the %s toggle draws no column: an empty column stays visible", want)
+			t.Errorf("the board drops the %s column: every band keeps its column", want)
 		}
 	}
 	empties := 0
@@ -8121,53 +8131,47 @@ func TestEveryKanbanColumnStaysVisibleWithAnEmptyNote(t *testing.T) {
 	if empties == 0 {
 		t.Error("the fixture leaves no column empty: the empty note is unproved")
 	}
-	for _, want := range []struct {
-		key     string
-		toggles []string
-	}{
-		{"new", nil}, {"stalled", []string{"stalled"}}, {"claimed", []string{"claimed"}},
-	} {
-		col, ok := kanbanColumnOf(readKanbanToggled(t, rules, summaryFixtureRows(t), want.toggles), want.key)
-		if !ok {
-			t.Fatalf("the kanban draws no %s column", want.key)
-		}
-		if len(col.rows) != 0 {
-			t.Errorf("the %q column holds %d cards, want the fixture's none", col.header, len(col.rows))
-		}
-		if rules.notes[want.key] == "" {
-			t.Errorf("the %q column ships no note of its own", col.header)
-		}
+	// The park band is the one the fixture leaves empty, and it carries a note
+	// of its own (the run that waits on a spawn slot rides it, CDT-868 AC4).
+	park, ok := kanbanColumnOf(cols, "suspended")
+	if !ok {
+		t.Fatal("the board draws no Suspended column")
+	}
+	if len(park.rows) != 0 {
+		t.Errorf("the %q column holds %d cards, want the fixture's none", park.header, len(park.rows))
+	}
+	if rules.notes["suspended"] == "" {
+		t.Errorf("the %q column ships no note of its own", park.header)
 	}
 
-	// The renderer draws one column per key the tab's column set names, and
+	// The renderer draws one column per band over the page's one row set, and
 	// the note is a paragraph in the column, taken from the shipped table.
-	// CDT-809 AC4 amends the set, not the drawing: Active drops the Done column
-	// through kanbanVisibleColumns and the renderer still hides no column of
-	// the set it is handed.
+	// CDT-868 AC3 amends the row set, not the drawing: the shared filter narrows
+	// the cards, and the renderer still hides no band.
 	render := regexp.MustCompile(`(?s)function renderKanban\(rows\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if render == nil {
 		t.Fatal("app.js ships no renderKanban renderer")
 	}
 	for _, want := range []string{"replaceChildren()",
-		"kanbanVisibleColumns(list, kanbanToggles, tab[0])",
-		"kanbanColumn(key", "renderKanbanToggles()"} {
+		"for (const [key, word, iconKey] of BOARD_BANDS)",
+		"kanbanColumn(key, word, iconKey, boardBandRows(rows, key))",
+		"renderRunsFilters(rows);", "markRunsSelection();"} {
 		if !strings.Contains(render[1], want) {
 			t.Errorf("renderKanban does no %s", want)
 		}
 	}
 	// K1 (ruling 3e92aabf): the head carries no count line, so the renderer
-	// writes none. The count the board draws is the column head's (AC:
-	// kanbanColumn prints String(list.length) into .kanban-column-count).
+	// writes none. The count the board draws is the column head's.
 	if strings.Contains(render[1], `$("kanban-count")`) {
 		t.Error("renderKanban still writes the #kanban-count line ruling 3e92aabf K1 removes")
 	}
-	col := regexp.MustCompile(`(?s)function kanbanColumn\(key, list\) \{(.*?)\n\}`).
+	col := regexp.MustCompile(`(?s)function kanbanColumn\(key, word, iconKey, list\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if col == nil {
 		t.Fatal("app.js ships no kanbanColumn renderer")
 	}
-	for _, want := range []string{"if (!list.length)", "kanbanEmptyNote(key)",
+	for _, want := range []string{"if (!list.length)", "boardBandEmpty(key)",
 		`el("p", "kanban-empty"`} {
 		if !strings.Contains(col[1], want) {
 			t.Errorf("kanbanColumn draws no %s", want)
@@ -8176,11 +8180,11 @@ func TestEveryKanbanColumnStaysVisibleWithAnEmptyNote(t *testing.T) {
 	if strings.Contains(col[1], ".hidden") {
 		t.Error("kanbanColumn hides a column: an empty column stays visible")
 	}
-	if !strings.Contains(js, `const KANBAN_EMPTY = {`) {
-		t.Error("app.js ships no KANBAN_EMPTY table of empty-column notes")
+	if !strings.Contains(js, `const BOARD_BAND_EMPTY = {`) {
+		t.Error("app.js ships no BOARD_BAND_EMPTY table of empty-band notes")
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function kanbanEmptyNote\(key\) \{.*KANBAN_EMPTY\[key\] \|\| KANBAN_EMPTY_FALLBACK`))
+		`(?s)function boardBandEmpty\(key\) \{.*BOARD_BAND_EMPTY\[key\] \|\| BOARD_BAND_EMPTY_FALLBACK`))
 }
 
 // The kanban view is built, not a placeholder: the artboard's layout rides the
@@ -8190,18 +8194,19 @@ func TestTheKanbanViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 	page := webAsset(t, "index.html")
 	css := webAsset(t, "style.css")
 
-	kanban := regexp.MustCompile(`(?s)<section id="view-kanban".*?\n  </section>`).
+	kanban := regexp.MustCompile(`(?s)<div id="runs-mode-board".*?\n      </div>`).
 		FindStringSubmatch(page)
 	if kanban == nil {
-		t.Fatal("index.html ships no kanban view section")
+		t.Fatal("index.html ships no Runs board mode container")
 	}
 	if strings.Contains(kanban[0], "Not built yet") {
-		t.Error("the kanban view is still the C1 placeholder panel")
+		t.Error("the Runs board mode is still the C1 placeholder panel")
 	}
-	// The nav's contract is C1's: the section the nav's aria-controls names,
-	// shipped closed.
+	// The nav's contract is C1's: the page section the nav's aria-controls names
+	// ships closed, and so does every Runs mode panel — the page opens one
+	// mode (CDT-868 AC1).
 	mustMatch(t, "index.html", page,
-		regexp.MustCompile(`<section id="view-kanban"[^>]*hidden[^>]*>`))
+		regexp.MustCompile(`<div id="runs-mode-board"[^>]*hidden[^>]*>`))
 	// No placeholder remains anywhere: Chat (C7) was the last, and the
 	// kanban view itself rides none.
 	if strings.Contains(kanban[0], "placeholder-view") {
@@ -8212,13 +8217,13 @@ func TestTheKanbanViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 		t.Errorf("the page ships %d placeholder views, want none", n)
 	}
 
-	for _, sel := range []string{".kanban-view", ".kanban-head", ".kanban-tab",
-		".kanban-toggles", ".kanban-layout", ".kanban-columns", ".kanban-column",
+	for _, sel := range []string{".runs-view", ".runs-head", ".runs-mode",
+		".kanban-why", ".kanban-layout", ".kanban-columns", ".kanban-column",
 		".kanban-column-head", ".kanban-column-count", ".kanban-cards",
 		".kanban-card", ".kanban-card-top", ".kanban-ticket", ".kanban-host",
 		".kanban-title", ".kanban-meta", ".kanban-empty", ".drawer-slot"} {
 		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E[ {]`).MatchString(css) {
-			t.Errorf("style.css ships no %s rule for the kanban view", sel)
+			t.Errorf("style.css ships no %s rule for the Runs board mode", sel)
 		}
 	}
 	// The artboard's kanban has no det pane, so the view mounts no drawer slot
@@ -8267,7 +8272,7 @@ func TestTheKanbanViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 
 	// One token set serves every screen (CDT-763-F2 T15): the kanban scope
 	// re-declares no palette.
-	kanbanScope := cssBlock(t, css, `body[data-view="kanban"]`)
+	kanbanScope := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="board"]`)
 	if strings.Contains(kanbanScope, "--bg:") || strings.Contains(kanbanScope, "--accent:") {
 		t.Error("the kanban scope re-declares the palette: the per-view scopes died (T15)")
 	}
@@ -8328,25 +8333,25 @@ func TestTheServedPageMountsEveryIdTheScriptReachesFor(t *testing.T) {
 // detail reads.
 
 // timelineRules are the timeline view's shipped tables, lifted from app.js:
-// the journal rows a bar ends on, the rows that carry a mark, the decision
-// word a resume wears, the board's live set, and the inbox's own halt
+// the journal rows a bar ends on, the rows that carry a mark, and the
+// page's word for each mark (CDT-868 AC6), the board's live set, and the inbox's own halt
 // readings the marks speak.
 type timelineRules struct {
-	endKinds   []string
-	markKinds  []string
-	resumeWord string
-	working    []string
-	inbox      inboxRules
+	endKinds  []string
+	markKinds []string
+	markWords map[string]string
+	working   []string
+	inbox     inboxRules
 }
 
 func timelineRulesFor(t *testing.T, js string) timelineRules {
 	t.Helper()
 	return timelineRules{
-		endKinds:   jsStringArray(t, js, `(?s)const TIMELINE_END_KINDS = \[(.*?)\];`),
-		markKinds:  jsStringArray(t, js, `(?s)const TIMELINE_MARK_KINDS = \[(.*?)\];`),
-		resumeWord: jsStringConst(t, js, `const TIMELINE_RESUME_WORD = "([^"]+)"`),
-		working:    jsStringArray(t, js, `(?s)const WORKING_STATES = \[(.*?)\];`),
-		inbox:      inboxRulesFor(t, js),
+		endKinds:  jsStringArray(t, js, `(?s)const TIMELINE_END_KINDS = \[(.*?)\];`),
+		markKinds: jsStringArray(t, js, `(?s)const TIMELINE_MARK_KINDS = \[(.*?)\];`),
+		markWords: jsStringMap(t, js, `(?s)const TIMELINE_MARK_WORDS = \{(.*?)\};`),
+		working:   jsStringArray(t, js, `(?s)const WORKING_STATES = \[(.*?)\];`),
+		inbox:     inboxRulesFor(t, js),
 	}
 }
 
@@ -8498,24 +8503,24 @@ func readTimeline(t *testing.T, rules timelineRules, c *chief.Chief, now time.Ti
 			}
 			rd.markTS = append(rd.markTS, ts)
 			if ev.Kind == journal.KindRunResumed {
-				rd.markWords = append(rd.markWords, rules.resumeWord)
+				rd.markWords = append(rd.markWords, markWordOf(rules, ev.Kind))
 				continue
 			}
-			var payload struct {
-				Reason string `json:"reason"`
-			}
-			if err := json.Unmarshal(ev.Payload, &payload); err != nil {
-				t.Fatalf("the %s row of %s carries no halt reason: %v", ev.Kind, r.RunID, err)
-			}
-			word, ok := rules.inbox.readings[payload.Reason]
-			if !ok {
-				word = "Halted · it needs your decision"
-			}
-			rd.markWords = append(rd.markWords, word)
+			rd.markWords = append(rd.markWords, markWordOf(rules, ev.Kind))
 		}
 		out = append(out, rd)
 	}
 	return out
+}
+
+// markWordOf is the page's word for one mark kind (CDT-868 AC6): the word is
+// read off the shipped TIMELINE_MARK_WORDS table, the same one the lane paints,
+// and a kind the table does not name is the lane's own "Mark".
+func markWordOf(rules timelineRules, kind journal.Kind) string {
+	if w, ok := rules.markWords[string(kind)]; ok {
+		return w
+	}
+	return "Mark"
 }
 
 func lastEventTS(t *testing.T, evs []journal.Event) time.Time {
@@ -8603,11 +8608,11 @@ func TestTheTimelineDrawsBarsFromTheJournalEvents(t *testing.T) {
 			gate.markTS[0].Format(time.RFC3339), gate.markTS[1].Format(time.RFC3339),
 			haltTS.Format(time.RFC3339), resumeTS.Format(time.RFC3339))
 	}
-	if gate.markWords[0] != rules.inbox.readings[runmachine.ReasonStalled] {
-		t.Errorf("the halt mark reads %q, want the page's own stall reading",
+	if gate.markWords[0] != markWordOf(rules, journal.KindRunHalted) {
+		t.Errorf("the halt mark reads %q, want the page's own halt word (CDT-868 AC6)",
 			gate.markWords[0])
 	}
-	if gate.markWords[1] != rules.resumeWord {
+	if gate.markWords[1] != markWordOf(rules, journal.KindRunResumed) {
 		t.Errorf("the decision mark reads %q, want the page's own resume word",
 			gate.markWords[1])
 	}
@@ -8617,8 +8622,8 @@ func TestTheTimelineDrawsBarsFromTheJournalEvents(t *testing.T) {
 	if len(stopped.markTS) != 1 || !stopped.markTS[0].Equal(lastEventTS(t, stopped.evs)) {
 		t.Errorf("the stopped run carries %d marks, want its halt row's one", len(stopped.markTS))
 	}
-	if stopped.markWords[0] != rules.inbox.readings[runmachine.ReasonOperatorHalt] {
-		t.Errorf("the stopped mark reads %q, want the page's own stopped reading",
+	if stopped.markWords[0] != markWordOf(rules, journal.KindRunHalted) {
+		t.Errorf("the stopped mark reads %q, want the page's own halt word (CDT-868 AC6)",
 			stopped.markWords[0])
 	}
 	if len(byID["cdt-704-live-run"].markTS) != 0 {
@@ -8643,13 +8648,13 @@ func TestTheTimelineDrawsBarsFromTheJournalEvents(t *testing.T) {
 		`(?s)function timelineLane\(r, evs, win, now\) \{.*stateForm\(r, "triage"\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function timelineStartEnd\(r, evs, now\) \{.*WORKING_STATES\.includes\(runStateKey\(r\)`))
-	// CDT-763-F2 (T14): the mark vocabulary stands as data — the kinds the
-	// model reads off the journal, the resume word, and the lane that draws
-	// the bar only. The pane's record list retired with the canvas.
+	// CDT-868 AC6 (superseding ruling G4): the mark vocabulary is data the model
+	// reads off the journal — the halt, the park, and the resume rows — and the
+	// lane paints each as a dashed segment wearing the page's own word.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`const TIMELINE_MARK_KINDS = \["run_halted", "run_resumed"\];`))
-	if strings.Contains(js, "timeline-mark") {
-		t.Error("app.js still paints a lane mark: the board's lane draws the bar only (ruling G4)")
+		`const TIMELINE_MARK_KINDS = \["run_halted", "run_suspended", "run_resumed"\];`))
+	if !strings.Contains(js, "timeline-seg timeline-mark") {
+		t.Error("app.js paints no lane mark: a halt leaves the lane unreadable (CDT-868 AC6)")
 	}
 	// The marks and the bar ends are the journal's own instants: the timeline
 	// reads the run's own events verb, the one the run detail reads.
@@ -8687,18 +8692,19 @@ func TestTheTimelineIsBuiltOnTheArtboardLayout(t *testing.T) {
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	timeline := regexp.MustCompile(`(?s)<section id="view-timeline".*?\n  </section>`).
+	timeline := regexp.MustCompile(`(?s)<div id="runs-mode-timeline".*?\n      </div>`).
 		FindStringSubmatch(page)
 	if timeline == nil {
-		t.Fatal("index.html ships no timeline view section")
+		t.Fatal("index.html ships no Runs timeline mode container")
 	}
 	if strings.Contains(timeline[0], "Not built yet") {
-		t.Error("the timeline view is still the C1 placeholder panel")
+		t.Error("the Runs timeline mode is still the C1 placeholder panel")
 	}
-	// The nav's contract is C1's: the section the nav's aria-controls names,
-	// shipped closed.
+	// The nav's contract is C1's: the page section the nav's aria-controls names
+	// ships closed, and so does every Runs mode panel — the page opens one
+	// mode (CDT-868 AC1).
 	mustMatch(t, "index.html", page,
-		regexp.MustCompile(`<section id="view-timeline"[^>]*hidden[^>]*>`))
+		regexp.MustCompile(`<div id="runs-mode-timeline"[^>]*hidden[^>]*>`))
 	if strings.Contains(timeline[0], "placeholder-view") {
 		t.Error("the timeline view still rides the placeholder class")
 	}
@@ -8708,17 +8714,60 @@ func TestTheTimelineIsBuiltOnTheArtboardLayout(t *testing.T) {
 		t.Errorf("the page ships %d placeholder views, want none", n)
 	}
 
-	for _, sel := range []string{".timeline-view", ".timeline-head", "#timeline-count",
+	for _, sel := range []string{".runs-view", ".runs-head", ".timeline-count",
 		".timeline-layout", ".timeline-frame", ".timeline-grid", ".timeline-axis",
 		".timeline-lane", ".timeline-run", ".timeline-track", ".timeline-strip",
 		".timeline-bar", ".timeline-quiet", ".timeline-subject"} {
 		if !regexp.MustCompile(`(?m)^\Q` + sel + `\E[ {]`).MatchString(css) {
-			t.Errorf("style.css ships no %s rule for the timeline view", sel)
+			t.Errorf("style.css ships no %s rule for the Runs timeline mode", sel)
 		}
 	}
-	// Ruling G4: the lane's marks retired, so their rule retired with them.
-	if strings.Contains(css, ".timeline-mark") {
-		t.Error("style.css still ships the .timeline-mark rule: the board's lane draws the bar only")
+	// CDT-868 AC6: a halt or a park is a dashed segment at its journal instant,
+	// so the mark rule is the lane's own.
+	mark := cssBlock(t, css, ".timeline-mark")
+	if !strings.Contains(mark, "dashed") {
+		t.Error("the lane's mark rule is no dashed rule: a halt reads as a phase (CDT-868 AC6)")
+	}
+	// CDT-868 AC6: a phase box sits on its own anchors. The open phase runs to
+	// now, so it is anchored on its right edge; a phase too narrow for its word
+	// keeps neither the word nor its padding, because a box's used width never
+	// falls under its own padding and would paint past the plot's edge.
+	seg := cssBlock(t, css, ".timeline-seg")
+	for _, want := range []string{"position: absolute", "text-overflow: ellipsis"} {
+		if !strings.Contains(seg, want) {
+			t.Errorf("the .timeline-seg rule lost %s: a phase box is no longer an anchored, ellipsized box (CDT-868 AC6)", want)
+		}
+	}
+	clip := cssBlock(t, css, ".timeline-seg.clip")
+	if !strings.Contains(clip, "padding-left: 0") || !strings.Contains(clip, "padding-right: 0") {
+		t.Error("a clipped phase keeps its padding: the box paints past its anchor and past the plot (CDT-868 AC6)")
+	}
+	for _, want := range []string{`if (seg.open) node.style.right = "0";`, `seg.classList.add("clip");`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js ships no %s: a phase box leaves its anchors (CDT-868 AC6)", want)
+		}
+	}
+	// CDT-868 AC6 read with CDT-763-C12 R3: a phase box is the phase's own span.
+	// The floor a short phase would want is room bought from a neighbour, and the
+	// geometry law is that no painted box crosses a sibling — so the placer
+	// clamps the box to the plot, and a phase the plot has no room for paints no
+	// box at all (its word rides the strip's tooltip with its neighbour's).
+	segpct := regexp.MustCompile(`(?s)function timelineSegPct\(seg, span\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if segpct == nil {
+		t.Fatal("app.js ships no timelineSegPct phase placer")
+	}
+	if strings.Contains(segpct[1], "Math.min(100 - TIMELINE_SEG_MIN, start)") {
+		t.Error("timelineSegPct shoves a short phase left of its own start: the box crosses the phase before it (CDT-763-C12 R3)")
+	}
+	for _, want := range []string{"const start = at(seg.start);",
+		"Math.min(100 - start, at(seg.end) - start)"} {
+		if !strings.Contains(segpct[1], want) {
+			t.Errorf("timelineSegPct ships no %s: a phase box is no longer the phase's own span (CDT-868 AC6)", want)
+		}
+	}
+	if !strings.Contains(js, "if (at.width <= 0) continue;") {
+		t.Error("timelineLane paints a phase the plot has no room for: the box crosses its neighbour (CDT-868 AC6)")
 	}
 	// The artboard's layout: the axis and the lanes share one label column,
 	// and the bar and its marks are positioned on the track.
@@ -8765,7 +8814,7 @@ func TestTheTimelineIsBuiltOnTheArtboardLayout(t *testing.T) {
 	// CDT-763-F2 (T14, timeline.html): the bar's type is the artboard's 12 px
 	// t2 reading, pinned on the rule the checker reads (the data-conf
 	// selector).
-	barType := cssBlock(t, css, `body[data-view="timeline"] [data-conf="timeline-bar"]`)
+	barType := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"] [data-conf="timeline-bar"]`)
 	if !strings.Contains(barType, "font-size: 12px") || !strings.Contains(barType, "font-weight: 400") {
 		t.Error("the timeline bar lost the artboard's 12px/400 type")
 	}
@@ -8773,13 +8822,70 @@ func TestTheTimelineIsBuiltOnTheArtboardLayout(t *testing.T) {
 	// One token set serves every screen (CDT-763-F2 T15): the timeline scope
 	// re-declares no palette, and the per-state bar tokens read the theme's
 	// own grey (T26 — the canvas tints died in the tokens commit).
-	timelineScope := cssBlock(t, css, `body[data-view="timeline"]`)
+	timelineScope := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"]`)
 	if strings.Contains(timelineScope, "--bg:") || strings.Contains(timelineScope, "--accent:") {
 		t.Error("the timeline scope re-declares the palette: the per-view scopes died (T15)")
 	}
 	for _, banned := range []string{"#F1EFF6", "#7C5CF0", "#5B3FD6"} {
 		if strings.Contains(css, banned) {
 			t.Errorf("style.css carries the Timeline mockup value %s: no shipped token names it", banned)
+		}
+	}
+}
+
+// TestTheTimelineReadsTheServedPhaseShape pins the AC6 phase reader to the
+// shape live chiefd serves: the run ROW carries its current phase at the top
+// level (chief.RunStatus.Phase, board.go currentPhase) while a journal record
+// carries its own in the payload, and a live run_progress payload carries no
+// phase at all. A reader that opens only the payload never sees a served row,
+// and a live lane falls to the neutral bar.
+func TestTheTimelineReadsTheServedPhaseShape(t *testing.T) {
+	js := webSourceFile(t, "app.js")
+	read := regexp.MustCompile(`(?s)function timelinePhaseWord\(record\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if read == nil {
+		t.Fatal("app.js ships no timelinePhaseWord reader")
+	}
+	for _, want := range []string{
+		"record.phase",
+		"record.payload && record.payload.phase",
+		"record.stage",
+		"record.payload && record.payload.stage",
+	} {
+		if !strings.Contains(read[1], want) {
+			t.Errorf("timelinePhaseWord reads no %s: a served row's top-level phase is invisible, and the lane falls to the neutral bar (CDT-868 AC6)", want)
+		}
+	}
+	if strings.Contains(read[1], "if (!payload) return") {
+		t.Error("timelinePhaseWord refuses a record with no payload: a served RunStatus row carries no payload (CDT-868 AC6)")
+	}
+	cut := regexp.MustCompile(`(?s)function timelinePhases\(r, evs, span, now\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if cut == nil {
+		t.Fatal("app.js ships no timelinePhases cutter")
+	}
+	for _, want := range []string{
+		"timelinePhaseWord(r)",
+		"last.open = WORKING_STATES.includes(runStateKey(r))",
+	} {
+		if !strings.Contains(cut[1], want) {
+			t.Errorf("timelinePhases ships no %s: the row's own phase never opens to now (CDT-868 AC6)", want)
+		}
+	}
+	// The staged window must serve the same shape the live page gets, so the
+	// conformance lane paints an open current-phase segment off a top-level
+	// field with an empty-payload row.
+	fx := webSourceFile(t, filepath.Join("conformance", "fixture.json"))
+	view := webSourceFile(t, filepath.Join("conformance", "fixture-view.js"))
+	for _, want := range []string{
+		`"cdt-672-web-ui-v2": { "phase": "QA", "stage": 4 }`,
+		`"cdt-671-progress-signal": { "phase": "Build", "stage": 2 }`,
+	} {
+		if !strings.Contains(fx, want) {
+			t.Errorf("fixture.json records no served phase %s: the staged window serves no top-level phase (CDT-868 AC6)", want)
+		}
+	}
+	for _, want := range []string{"SERVED_PHASE", "d.phase = served.phase"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("fixture-view.js ships no %s: the staged row never carries the served phase (CDT-868 AC6)", want)
 		}
 	}
 }
@@ -8796,36 +8902,39 @@ func TestTheTimelineHeadCarriesTheRunsTitleItsDataLineAndItsToggle(t *testing.T)
 	css := webAsset(t, "style.css")
 
 	// The head is built from the shell's table (CDT-867 Copy-extract): read
-	// it as the page paints it.
-	head := shellHeadHTML(t, page, js, "timeline-head")
+	// it as the page paints it. CDT-868 AC1: timeline mode has no head of its
+	// own — it rides the page's one head.
+	head := shellHeadHTML(t, page, js, "runs-head")
 	// The title is the page's, not the mode's, on the 44 px bar; the data line
 	// rides the head's right.
-	if !strings.Contains(head, `<h1 class="page-title" data-conf="timeline-title">Runs</h1>`) {
-		t.Error(`the timeline head ships no "Runs" title marked timeline-title`)
+	if !strings.Contains(head, `<h1 class="page-title">Runs</h1>`) {
+		t.Error(`the Runs head ships no "Runs" title (CDT-868 AC1)`)
 	}
 	for _, want := range []string{
 		`<a class="b g page-crumb" href="/needs" data-page-crumb>‹ Needs you</a>`,
 		`<a class="tab" href="/runs?view=timeline" data-runs-mode="timeline">Timeline</a>`,
+		`<a class="tab" href="/runs?view=list" data-runs-mode="list">List</a>`,
+		`<a class="tab" href="/runs?view=board" data-runs-mode="board">Board</a>`,
 	} {
 		if !strings.Contains(head, want) {
-			t.Errorf("the timeline head ships no %s", want)
+			t.Errorf("the Runs head ships no %s", want)
 		}
 	}
 	if !strings.Contains(head, `id="timeline-count" class="timeline-count" data-conf="timeline-head"`) {
 		t.Error("the timeline head's data line carries no timeline-head marker")
 	}
-	// The display group is the artboard's tabs (timeline.html:10: the lit tab
-	// beside the title, the Table tab after it), and the page implements no
-	// Table view (ruling G7). CDT-763-F3 ruling T7 words the lit tab "Bars" —
-	// the mode tab says Timeline.
-	for _, want := range []string{`data-conf="timeline-toggle"`, ">Bars</span>", ">Table</span>"} {
-		if !strings.Contains(head, want) {
-			t.Errorf("the timeline head's display group ships no %s", want)
+	// The head's one group is the mode switch (CDT-868 AC1). Ruling G7's
+	// Bars/Table display group retires with it: the switch is the head's only
+	// group, and a second display group would name a view the page does not
+	// implement.
+	for _, banned := range []string{`data-conf="timeline-toggle"`, ">Bars</span>", ">Table</span>"} {
+		if strings.Contains(head, banned) {
+			t.Errorf("the Runs head ships %s: the mode switch is the head's one group (CDT-868 AC1)", banned)
 		}
 	}
 	// CDT-867 AC2: the page header carries the Run a ticket verb in every mode.
-	if !strings.Contains(head, `id="timeline-run-ticket" type="button" class="b p" data-run-ticket-open`) {
-		t.Error(`the timeline head ships no "Run a ticket" verb (CDT-867 AC2)`)
+	if !strings.Contains(head, `id="runs-run-ticket" type="button" class="b p" data-run-ticket-open`) {
+		t.Error(`the Runs head ships no "Run a ticket" verb (CDT-867 AC2)`)
 	}
 
 	// The data line's words: the day, the runs the view draws, and the page's
@@ -8838,33 +8947,33 @@ func TestTheTimelineHeadCarriesTheRunsTitleItsDataLineAndItsToggle(t *testing.T)
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderTimeline\(rows\) \{.*\$\("timeline-count"\)\.textContent =\s*`+
 			`factLine\(\[timelineDateWords\(now\),\s*`+
-			"`\\$\\{rows\\.length\\} runs`, \\$\\(\\\"conn-text\\\"\\)\\.textContent\\]\\)"))
+			"`\\$\\{list\\.length\\} runs`, \\$\\(\\\"conn-text\\\"\\)\\.textContent\\]\\)"))
 	if strings.Contains(js, "runs over time") {
 		t.Error(`app.js still words the head line "runs over time": the board words the day, the runs, and the node`)
 	}
 
-	// The group rides the artboard's tab shape (timeline.html's .tab): the 24 px
+	// The switch rides the artboard's tab shape (timeline.html's .tab): the 24 px
 	// row, the 9 px pad, the transparent border, the lit tab on the hover wash.
-	group := cssBlock(t, css, `body[data-view="timeline"] .timeline-modes`)
+	group := cssBlock(t, css, `.page-modes`)
 	for _, want := range []string{"display: flex", "gap: 2px"} {
 		if !strings.Contains(group, want) {
-			t.Errorf("the timeline display group omits %s: the head is not the artboard's", want)
+			t.Errorf("the Runs head's mode group omits %s: the head is not the artboard's", want)
 		}
 	}
-	pill := cssBlock(t, css, `body[data-view="timeline"] .timeline-pill`)
+	pill := cssBlock(t, css, `.page-modes .tab`)
 	for _, want := range []string{"height: 24px", "padding: 0 9px", "border-radius: 5px"} {
 		if !strings.Contains(pill, want) {
-			t.Errorf("the timeline pill lost the artboard's tab box (timeline.html .tab)")
+			t.Errorf("the Runs head's mode tab lost the artboard's tab box (timeline.html .tab)")
 		}
 	}
 
 	// The head's type is the artboard's, pinned on the rules the checker reads
-	// (the data-conf selectors, the C4 pattern).
-	title := cssBlock(t, css, `body[data-view="timeline"] [data-conf="timeline-title"]`)
+	// (the head's own title rule, the C4 pattern).
+	title := cssBlock(t, css, `.page-title`)
 	if !strings.Contains(title, "font-size: 13px") || !strings.Contains(title, "font-weight: 600") {
-		t.Error("the timeline title lost the artboard's 13px/600 type")
+		t.Error("the Runs title lost the artboard's 13px/600 type")
 	}
-	if !strings.Contains(cssBlock(t, css, `body[data-view="timeline"] [data-conf="timeline-head"]`),
+	if !strings.Contains(cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"] [data-conf="timeline-head"]`),
 		"font-size: 12px") {
 		t.Error("the timeline data line lost the artboard's 12px t3 type")
 	}
@@ -8873,8 +8982,8 @@ func TestTheTimelineHeadCarriesTheRunsTitleItsDataLineAndItsToggle(t *testing.T)
 	// page, and the page header carries the Run a ticket verb in every mode.
 	// The verb is wired through the shell's one seam marker, not by id.
 	if !strings.Contains(head,
-		`id="timeline-run-ticket" type="button" class="b p" data-run-ticket-open`) {
-		t.Error(`the timeline head builds no Run a ticket verb (CDT-867 AC2)`)
+		`id="runs-run-ticket" type="button" class="b p" data-run-ticket-open`) {
+		t.Error(`the Runs head builds no Run a ticket verb (CDT-867 AC2)`)
 	}
 	if !strings.Contains(js, `querySelectorAll("[data-run-ticket-open]")`) {
 		t.Error(`app.js wires no [data-run-ticket-open] verbs: the page headers' verbs are inert`)
@@ -8938,18 +9047,22 @@ func TestTheTimelinePaneCarriesTheBoardsSixStagesAndTheHaltRecords(t *testing.T)
 		}
 	}
 
-	// The mark vocabulary stands as data: the kinds the model reads off the
-	// journal, the resume word, and the lane that draws the bar only.
+	// CDT-868 AC6 (superseding ruling G4): the mark vocabulary is data the model
+	// reads off the journal — the halt, the park, and the resume rows — and the
+	// lane paints each as a dashed segment wearing the page's own word.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`const TIMELINE_MARK_KINDS = \["run_halted", "run_resumed"\];`))
+		`const TIMELINE_MARK_KINDS = \["run_halted", "run_suspended", "run_resumed"\];`))
+	for _, want := range []string{`run_halted: "Halted"`, `run_suspended: "Suspended"`,
+		`run_resumed: "Resumed"`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js ships no %s mark word (CDT-868 AC6)", want)
+		}
+	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`const TIMELINE_RESUME_WORD = "Resumed";`))
-	if strings.Contains(js, "timeline-mark") {
-		t.Error("app.js still paints a lane mark: the board's lane draws the bar only (ruling G4)")
-	}
-	if strings.Contains(css, ".timeline-mark") {
-		t.Error("style.css still ships the .timeline-mark rule: the board's lane draws the bar only")
-	}
+		`(?s)function timelineLane\(r, evs, win, now\) \{.*for \(const mark of timelineMarks\(evs, span\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`el\("span", "timeline-seg timeline-mark", mark\.word\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(`node\.dataset\.mark = mark\.kind;`))
 
 	// Ruling G4: the lane-mark overlap exemption is gone from the geometry
 	// lane, and its check keeps its teeth on synthetic input.
@@ -9095,7 +9208,7 @@ func TestTheBoardDrawerRidesTheArtboardsColumn(t *testing.T) {
 	css := webAsset(t, "style.css")
 	page := webAsset(t, "index.html")
 
-	drawer := cssBlock(t, css, "body[data-view=\"board\"] .board-det")
+	drawer := cssBlock(t, css, "body[data-view=\"runs\"][data-runs-mode=\"list\"] .board-det")
 	for _, want := range []string{"width: 368px", "border-left: 1px solid var(--line)"} {
 		if !strings.Contains(drawer, want) {
 			t.Errorf(`the det pane lacks %q: the pane is runs.html's 368 px column`, want)
@@ -9174,18 +9287,19 @@ func TestAClickOnTheTimelineOpensTheBoardDrawer(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function timelineLane\(r, evs, win, now\) \{.*runLink\("timeline-lane", r\.run_id\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function timelineLane\(r, evs, win, now\) \{.*lane\.setAttribute\("aria-controls", "detail"\)`))
+		`(?s)function timelineLane\(r, evs, win, now\) \{.*lane\.setAttribute\("aria-controls", "board-drawer"\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("timeline-lanes"\)\.addEventListener\("click".*closest\("a\.timeline-lane"\).*openDetail`))
+		`(?s)\$\("timeline-lanes"\)\.addEventListener\("click".*closest\("a\.timeline-lane"\).*pickRunsRun`))
 	handler := regexp.MustCompile(
 		`(?s)\$\("timeline-lanes"\)\.addEventListener\("click", \(ev\) => \{(.*?)\n\}\);`).
 		FindStringSubmatch(js)
 	if handler == nil {
 		t.Fatal("app.js ships no timeline-lanes click handler")
 	}
-	for _, banned := range []string{"showView(", "gotoView(", "openBoardDrawer(", "postJSON("} {
+	for _, banned := range []string{"showView(", "gotoView(", "postJSON("} {
 		if strings.Contains(handler[1], banned) {
-			t.Errorf("the timeline lane click path calls %s: the lane opens the run page only (T14)", banned)
+			t.Errorf("the timeline lane click path calls %s: the lane marks the shared pick and "+
+				"opens the run page, posting no verb (CDT-868 AC6)", banned)
 		}
 	}
 
@@ -9214,11 +9328,11 @@ func TestAClickOnTheTimelineOpensTheBoardDrawer(t *testing.T) {
 	// CDT-867 AC2 retires ruling G6's ban: the timeline is a mode of the Runs
 	// page and its page header carries the Run a ticket verb, wired through
 	// the shell's one seam marker.
-	if !strings.Contains(page, `id="timeline-run-ticket"`) {
-		t.Error("index.html ships no Run a ticket verb on the timeline mode (CDT-867 AC2)")
+	if !strings.Contains(page, `id="runs-run-ticket"`) {
+		t.Error("index.html ships no Run a ticket verb on the Runs page (CDT-867 AC2, CDT-868 AC1)")
 	}
-	if strings.Contains(js, `$("timeline-run-ticket")`) {
-		t.Error("app.js wires the timeline verb by id: every header verb rides the one seam marker")
+	if strings.Contains(js, `$("timeline-run-ticket")`) || strings.Contains(js, `$("runs-run-ticket")`) {
+		t.Error("app.js wires the Runs verb by id: every header verb rides the one seam marker")
 	}
 
 	// The empty journal says so in words, on the board's own line.
@@ -10461,13 +10575,15 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 			wide = append(wide, w)
 		}
 	}
-	if len(wide) != 3 {
+	// CDT-868 AC5 retires the Console det, so the sheet states two widths at
+	// or above the phone's: the scroll-contained grid and the phone's frame.
+	if len(wide) != 2 {
 		var got []string
 		for _, w := range wide {
 			got = append(got, fmt.Sprintf("%s %s %.0fpx", w.selector, w.property, w.px))
 		}
 		sort.Strings(got)
-		t.Fatalf("the sheet states these fixed widths at or above the phone width: %v, want the scroll-contained grid, the console det, and the phone frame", got)
+		t.Fatalf("the sheet states these fixed widths at or above the phone width: %v, want the scroll-contained grid and the phone frame", got)
 	}
 	for _, w := range wide {
 		switch w.selector {
@@ -10491,13 +10607,10 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 				t.Error(".timeline-frame does not scroll: the 900 px timeline grid pushes the page sideways")
 			}
 		case `body[data-view="console"] .console-picked`:
-			// The artboard's 420px det (console.html): desktop chrome. The
-			// phone block re-keys it to the full width, so the pane cannot
-			// push the page sideways.
-			phone := cssMediaBlock(t, css, "(max-width: 390px)")
-			if !strings.Contains(phone, `body[data-view="console"] .console-picked { width: auto;`) {
-				t.Error("the 390 px block leaves the console det at 420 px: the pane pushes the page sideways")
-			}
+			// CDT-868 AC5 retires the Console det, so the console scope leaves
+			// the sheet entirely: no console rule may state a fixed width.
+			t.Error(`style.css states body[data-view="console"] .console-picked: ` +
+				`the Console page is removed and its det with it (CDT-868 AC5)`)
 		case "svg#lifecycle":
 			// CDT-763-F3 ruling T9 retires the lifecycle graph with the
 			// Console Details fold, so the selector leaves the sheet.
@@ -10918,42 +11031,22 @@ func TestTheBoardShowsTheWaitingForASpawnSlotState(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function runStateKey\(r\) \{.*isStoppedByYou\(r\).*isStalled\(r\).*r\.slot === "waiting".*return "waiting";.*key === "halted" \? haltStateKey\(r\) : key;`))
 
-	// The inbox order (CDT-790 AC1): the spawn-slot wait rides the Queued band —
-	// below the bands that wait on the operator, above the Done band — and the
-	// board folds it into the Queued column (R2).
+	// The inbox order (CDT-790 AC1, amended by SPEC-056 ### CDT-868 AC4): the
+	// spawn-slot wait rides the Suspended band — below the bands that wait on the
+	// operator, above the Done band — and that band's column is the board's.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\["queued", "Queued", "queued", \(r\) => \{.*key === "new" \|\| key === "waiting" \|\| key === "queued"`))
-	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`KANBAN_FOLD = \{[^}]*waiting: "new"`))
+		`(?s)\["suspended", "Suspended", "suspended", \(r\) => \{.*key === "new" \|\| key === "waiting" \|\| key === "queued"`))
 
-	// The kanban: its place in the column order, its own word, and its own calm
-	// note. Under the R2 ruling (CDT-753-C6) it folds into Queued by default and
-	// opens a column of its own under its toggle; CDT-698-C5 AC1's standing
-	// column is superseded.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)const KANBAN_ORDER = \["halted", "needs", "no_start", "failed", "running",\s+"stalled",`))
+	// The band is the board's column: no fold table and no per-state toggle
+	// stands between the waiter and its column (CDT-868 AC8). The state keeps its
+	// own word on the card, and the band keeps its calm note.
 	rules := kanbanRulesFor(t, js)
-	if rules.fold["waiting"] != "new" {
-		t.Errorf("the kanban folds a waiting run into %q, want the Queued column (R2)",
-			rules.fold["waiting"])
+	if rules.words["suspended"] != "Suspended" {
+		t.Errorf("the park band is headed %q, want the page's word %q",
+			rules.words["suspended"], "Suspended")
 	}
-	if !containsString(rules.toggles, "waiting") {
-		t.Error("the toggle row names no waiting toggle: the state cannot open its own column")
-	}
-	waiting, ok := kanbanColumnOf(readKanbanToggled(t, rules, summaryFixtureRows(t),
-		[]string{"waiting"}), "waiting")
-	if !ok {
-		t.Fatal("the waiting toggle draws no column")
-	}
-	if waiting.header != "Waiting" {
-		t.Errorf("the opened waiting column is headed %q, want %q", waiting.header, "Waiting")
-	}
-	if rules.headers["waiting"] != "Waiting" {
-		t.Errorf("the waiting column is headed %q, want the board's own word %q",
-			rules.headers["waiting"], "Waiting")
-	}
-	if rules.notes["waiting"] == "" {
-		t.Error("the empty waiting column ships no note of its own")
+	if rules.notes["suspended"] == "" {
+		t.Error("the empty Suspended column ships no note of its own")
 	}
 	if rules.boardWords["waiting"] != "Waiting" {
 		t.Errorf("STATE_WORDS spells the waiting state %q, want %q",
@@ -11701,7 +11794,7 @@ func TestTheDisplayWordsAreTheArtboardsOwn(t *testing.T) {
 		}
 	}
 	for _, pin := range [][2]string{
-		{`function loadConsoleTail`, `decodeTranscript\(line, tail\.host\)`},
+		{`function refreshDecisionOutput`, `decodeTranscript\(line, tail\.host\)`},
 		{`function loadBoardDrawerLog`, `decodeTranscript\(line, tail\.host\)`},
 	} {
 		start := strings.Index(js, pin[0])
@@ -11716,6 +11809,10 @@ func TestTheDisplayWordsAreTheArtboardsOwn(t *testing.T) {
 		if !regexp.MustCompile(pin[1]).MatchString(js[start:end]) {
 			t.Errorf("%s does not decode transcript lines", pin[0])
 		}
+	}
+	// The Console's own tail reader retired with the page (CDT-868 AC5).
+	if strings.Contains(js, "loadConsoleTail") {
+		t.Error("app.js keeps loadConsoleTail: the Console page is gone (CDT-868 AC5)")
 	}
 }
 
@@ -11766,8 +11863,8 @@ func TestTheTypeScaleCarriesTheRulingsTwoWeights(t *testing.T) {
 		{`body[data-view="summary"][data-screen="mobile"] [data-conf="mobile-head"]`, "600"},
 		{".b.p", "600"},
 		// 700 → 400: the mono carriers and the phone title (phone.html:18).
-		{".group-ticket", "400"},
-		{".attempt", "400"},
+		{".kanban-column-head", "400"},
+		{".kanban-column-count", "400"},
 		{"body[data-view=\"summary\"] .mobile-run-title", "400"},
 		// 500 → 400: the artboard's final overrides and the chips.
 		{".board-grp", "400"},
@@ -11778,8 +11875,9 @@ func TestTheTypeScaleCarriesTheRulingsTwoWeights(t *testing.T) {
 		{".b", "400"},
 		{".mobile-top-state", "400"},
 		{".mobile-top-age", "400"},
-		{`body[data-view="kanban"] [data-conf="kanban-toggle"]`, "400"},
-		{`body[data-view="kanban"] [data-conf="kanban-filter"]`, "400"},
+		{".runs-chip", "400"},
+		{".board-tab", "400"},
+		{".kanban-why", "400"},
 		// The chat pills are chat.html:15's `.b g` chips row, not the bubble's
 		// `<b style="font-weight:600">` message title — the 400 bucket.
 		{`body[data-view="chat"] .chat-pill`, "400"},
@@ -11901,25 +11999,26 @@ func TestTheDetailMetaWordsTheBoardComposition(t *testing.T) {
 }
 
 // detailCdt671Events are the depicted run's journal rows, copied from the
-// conformance fixture (web/conformance/fixture.json, seqs 14-26): the
+// conformance fixture (web/conformance/fixture.json, seqs 17-29; the CDT-868
+// fixture ladder shifts every seq at and above the insertion point by three): the
 // milestone pairs, the three heartbeats, and the stalled halt the CDT-763-F2
 // driver ruling R3 reclassified (the parked ship-gate halt depiction is
 // superseded for this dataset — the fixture's halt_ruling provenance block
 // records it).
 const detailCdt671Events = `[
-  {"seq":14,"ts":"2026-11-25T19:39:43Z","kind":"run_claimed","payload":{"owner":"node-agent-858212","token":1,"ticket":"CDT-671","workflow":"orchestrate","model":"tier-default"}},
-  {"seq":15,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"ticket.title","intent":{"title":"Progress signal for silent runs"}}},
-  {"seq":16,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"ticket.title","outcome":{"named":true},"intent_seq":15}},
-  {"seq":17,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"agent.start","intent":{"command":"omp","args":["--mode","rpc"],"attempt":1}}},
-  {"seq":18,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"pid":2665430}}},
-  {"seq":19,"ts":"2026-11-25T19:39:44Z","kind":"run_started","payload":{"stall_limit_s":108,"wallclock_cap_s":7200,"iteration_cap_s":24}},
-  {"seq":20,"ts":"2026-11-25T19:39:44Z","kind":"stint_started","payload":{"stint":2}},
-  {"seq":21,"ts":"2026-11-25T19:39:45Z","kind":"side_effect","payload":{"effect":"agent.premise","outcome":{"premise":"Progress signal","delivered":true}}},
-  {"seq":22,"ts":"2026-11-25T19:40:00Z","kind":"heartbeat","payload":{}},
-  {"seq":23,"ts":"2026-11-25T20:12:02Z","kind":"heartbeat","payload":{}},
-  {"seq":24,"ts":"2026-11-25T20:44:18Z","kind":"run_progress","payload":{"out_time":"2026-11-25T20:44:18Z","chars":2048}},
-  {"seq":25,"ts":"2026-11-25T20:44:30Z","kind":"heartbeat","payload":{}},
-  {"seq":26,"ts":"2026-11-25T20:44:30Z","kind":"run_halted","payload":{"reason":"stalled","detail":"No session output for 108 seconds after go test ./chief/... finished. The stall limit is 108 s.","retry_budget":2,"retry_remaining":1}}
+  {"seq":17,"ts":"2026-11-25T19:39:43Z","kind":"run_claimed","payload":{"owner":"node-agent-858212","token":1,"ticket":"CDT-671","workflow":"orchestrate","model":"tier-default"}},
+  {"seq":18,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"ticket.title","intent":{"title":"Progress signal for silent runs"}}},
+  {"seq":19,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"ticket.title","outcome":{"named":true},"intent_seq":15}},
+  {"seq":20,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"agent.start","intent":{"command":"omp","args":["--mode","rpc"],"attempt":1}}},
+  {"seq":21,"ts":"2026-11-25T19:39:43Z","kind":"side_effect","payload":{"effect":"agent.start","outcome":{"pid":2665430}}},
+  {"seq":22,"ts":"2026-11-25T19:39:44Z","kind":"run_started","payload":{"stall_limit_s":108,"wallclock_cap_s":7200,"iteration_cap_s":24}},
+  {"seq":23,"ts":"2026-11-25T19:39:44Z","kind":"stint_started","payload":{"stint":2}},
+  {"seq":24,"ts":"2026-11-25T19:39:45Z","kind":"side_effect","payload":{"effect":"agent.premise","outcome":{"premise":"Progress signal","delivered":true}}},
+  {"seq":25,"ts":"2026-11-25T19:40:00Z","kind":"heartbeat","payload":{}},
+  {"seq":26,"ts":"2026-11-25T20:12:02Z","kind":"heartbeat","payload":{}},
+  {"seq":27,"ts":"2026-11-25T20:44:18Z","kind":"run_progress","payload":{"out_time":"2026-11-25T20:44:18Z","chars":2048}},
+  {"seq":28,"ts":"2026-11-25T20:44:30Z","kind":"heartbeat","payload":{}},
+  {"seq":29,"ts":"2026-11-25T20:44:30Z","kind":"run_halted","payload":{"reason":"stalled","detail":"No session output for 108 seconds after go test ./chief/... finished. The stall limit is 108 s.","retry_budget":2,"retry_remaining":1}}
 ]`
 
 // CDT-763-C10 ruling J5: the pane quotes the FIVE named milestones — claim,
@@ -11976,8 +12075,8 @@ func TestTheDetailJournalQuotesTheFiveMilestones(t *testing.T) {
 	}
 	gotSeq := fmt.Sprint([]int64{newest["run_claimed"], newest["agent.start"],
 		newest["agent.premise"], newest["run_progress"], newest["run_halted"]})
-	if gotSeq != "[14 18 21 24 26]" {
-		t.Errorf("the milestone window is %s, want [14 18 21 24 26]: the claim, the "+
+	if gotSeq != "[17 21 24 27 29]" {
+		t.Errorf("the milestone window is %s, want [17 21 24 27 29]: the claim, the "+
 			"start's outcome, the premise, the output, and the halt, newest-wins per effect", gotSeq)
 	}
 
@@ -12659,7 +12758,7 @@ func TestThePhoneNavMenuIsTheRulingsGlassStack(t *testing.T) {
 	for _, m := range regexp.MustCompile(`data-nav-view="([a-z]+)"`).FindAllStringSubmatch(menu, -1) {
 		order = append(order, m[1])
 	}
-	want := []string{"triage", "board", "chat", "summary"}
+	want := []string{"triage", "runs", "chat", "summary"}
 	if !containsString(order, "summary") || len(order) != len(want) {
 		t.Fatalf("the nav menu carries the items %v, want the rail's four targets %v", order, want)
 	}
@@ -12848,7 +12947,7 @@ func TestThePhoneNavOpensClosesAndRoutesThroughTheRail(t *testing.T) {
 	// (a view never opens behind an open overlay).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`function gotoView\(view\) \{[^}]*setMobileNav\(false\);[^}]*showView\(view\);\s*`+
-			`writePath\(VIEW_PATHS\[view\]\);\s*\}`))
+			`writePath\(view === "runs" \? runsModePath\(runsMode\) : VIEW_PATHS\[view\]\);\s*\}`))
 	// The desktop rail is the phone's nothing: no nav control of the ruling's
 	// shows on the desktop scope, and the rail keeps its own wiring.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
@@ -13158,7 +13257,7 @@ func TestThePhoneMenuMarksTheViewItOpens(t *testing.T) {
 	// cannot see the mark.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function markMobileNavCurrent\(\) \{.*document\.body\.dataset\.view.*`+
-			`view === "summary" \? "board" : \(RAIL_ROW\[view\] \|\| view\).*`+
+			`view === "summary" \? "runs" : \(RAIL_ROW\[view\] \|\| view\).*`+
 			`item\.dataset\.navView === marked.*`+
 			`setAttribute\("aria-current", "page"\)`))
 	// CDT-763-F3 (ruling T10): the phone's home is the run list, so the summary
@@ -13169,7 +13268,7 @@ func TestThePhoneMenuMarksTheViewItOpens(t *testing.T) {
 	if !strings.Contains(geo, `"phone-menu-marks-runs-item"`) {
 		t.Error(`geometry.js pins no "phone-menu-marks-runs-item" row: the served page's mark is unpinned (T10)`)
 	}
-	if !strings.Contains(geo, `view === "summary" ? "board"`) ||
+	if !strings.Contains(geo, `view === "summary" ? "runs"`) ||
 		!strings.Contains(geo, `(window.RAIL_ROW || {})[view] || view`) {
 		t.Error(`geometry.js does not read the page's own RAIL_ROW for the phone's mark: the phone home ` +
 			`marks Runs (T10), the Runs modes and an open run mark it too (CDT-867 AC1), and the lane ` +
@@ -13413,35 +13512,44 @@ func conformanceFixtureEvents(t *testing.T) []conformanceFixtureEvent {
 // cells read as seq, clock, kind, and note.
 // CDT-763-F2 (chief-linear console.html): the journal row is the artboard's
 // three columns — clock, kind, note — the seq cell retired with the canvas.
-func TestTheConsoleJournalRowIsThreeColumns(t *testing.T) {
+func TestTheRunJournalRowKeepsItsColumns(t *testing.T) {
 	css := webAsset(t, "style.css")
 	rules := cssRulesNoComments(css)
-	selector := `body[data-view="console"] .console-journal li`
-	if !cssRulesState(rules, selector, "display: grid") {
-		t.Errorf("the cascade names no grid rule for %s", selector)
+	// CDT-868 AC5 retires the Console's journal window; the run page's journal
+	// row keeps the same law: the clock, the event word, and the note are three
+	// gapped cells, never a run-together line.
+	selector := ".events li"
+	if !cssRulesState(rules, selector, "display: flex") {
+		t.Errorf("the cascade names no row rule for %s", selector)
 	}
-	if !cssRulesState(rules, selector,
-		"grid-template-columns: max-content max-content minmax(0, 1fr)") {
-		t.Error("the console journal row carries no three-column grid (clock, event, detail)")
+	if !cssRulesState(rules, selector, "gap: 8px") {
+		t.Error("the journal row carries no gap: the cells run together")
 	}
-	if !cssRulesState(rules, selector, "gap: 0 12px") {
-		t.Error("the console journal columns carry no gap: the cells run together")
+	if !strings.Contains(cssBlock(t, css, ".events .ts"), "width: 64px") {
+		t.Error("the journal clock keeps no fixed column: the event word shifts row to row")
+	}
+	if strings.Contains(css, `body[data-view="console"]`) {
+		t.Error(`style.css still scopes body[data-view="console"]: the Console page is removed (CDT-868 AC5)`)
 	}
 }
 
 // Driver item Console, as amended by CDT-763-F2 (T15 — the console follows
 // the theme): the "ok" status dot is the system's own green (--ok, ui.css's
 // theme-stable state colour) in both themes.
-func TestTheConsoleStatusDotIsGreenForUp(t *testing.T) {
+func TestTheNodeStatusDotIsGreenForUp(t *testing.T) {
 	css := webAsset(t, "style.css")
 	root := cssBlock(t, css, ":root")
 	if !strings.Contains(root, "--ok:#30a46c") {
 		t.Error("the token set carries no --ok: the up dot's green is the chief-linear state colour")
 	}
 	rules := cssRulesNoComments(css)
-	if !cssRulesState(rules, `body[data-view="console"] .console-dot[data-state="ok"]`,
-		"background: var(--ok)") {
-		t.Error(`the "ok" status dot no longer wears the system's green`)
+	// CDT-868 AC5: the console's bar dot retires with the bar; the rail foot's
+	// node dot wears the same token.
+	if !cssRulesState(rules, `.conn[data-state="live"] .dot`, "background: var(--ok)") {
+		t.Error(`the node line's "up" dot no longer wears the system's green`)
+	}
+	if strings.Contains(css, ".console-dot") {
+		t.Error("style.css styles .console-dot: the bar's dot retired with the bar (CDT-868 AC5)")
 	}
 }
 
@@ -13449,20 +13557,25 @@ func TestTheConsoleStatusDotIsGreenForUp(t *testing.T) {
 // the grouping row rides the board head — the artboard carries "Group by
 // ticket" on the head's right edge — and the disclosure row rides the picked
 // pane's head, inside the fold.
-func TestTheConsoleToggleRowsRideTheirHeaders(t *testing.T) {
+func TestTheRunsHeadCarriesItsFilterRowAndVerbs(t *testing.T) {
 	css := webAsset(t, "style.css")
 	rules := cssRulesNoComments(css)
-	bar := cssBlock(t, css, `body[data-view="console"] .console-bar`)
+	// CDT-868 AC1: the Runs page's ONE head carries the filter row and the
+	// verbs on the artboard's 44 px board head.
+	bar := cssBlock(t, css, `.runs-head`)
 	for _, want := range []string{"display: flex", "min-height: 44px",
 		"border-bottom: 1px solid var(--line)"} {
 		if !strings.Contains(bar, want) {
-			t.Errorf("the console head lacks %s: the artboard's board head did not land", want)
+			t.Errorf("the Runs head lacks %s: the artboard's board head did not land", want)
 		}
 	}
-	if cssRulesState(rules, `body[data-view="console"] .console-details-row`,
-		"padding: 0 20px 10px") {
-		t.Error("the sheet styles the retired disclosure row: the console head carries the view's one toggle group (T9)")
+	for _, banned := range []string{".console-details-row", ".console-bar",
+		".console-toggles", ".console-journal", ".console-picked", ".console-tail"} {
+		if strings.Contains(css, banned) {
+			t.Errorf("the sheet styles %s: the Console page's rules are removed (CDT-868 AC5)", banned)
+		}
 	}
+	_ = rules
 }
 
 // Driver item Kanban: the card's top line stays one line, and a run with no
@@ -13470,7 +13583,7 @@ func TestTheConsoleToggleRowsRideTheirHeaders(t *testing.T) {
 func TestTheKanbanCardTopStaysOneLine(t *testing.T) {
 	css := webAsset(t, "style.css")
 	rules := cssRulesNoComments(css)
-	if !cssRulesState(rules, `body[data-view="kanban"] .kanban-card-top`, "flex-wrap: nowrap") {
+	if !cssRulesState(rules, `body[data-view="runs"][data-runs-mode="board"] .kanban-card-top`, "flex-wrap: nowrap") {
 		t.Error("the card's top line may wrap: the driver saw an id split across two lines")
 	}
 	if !strings.Contains(cssBlock(t, css, ".kanban-ticket"), "text-overflow: ellipsis") {
@@ -13508,13 +13621,13 @@ func TestTheHaltedBarWearsTheBoardsAmber(t *testing.T) {
 	if strings.Contains(css, "timeline-pane-state") {
 		t.Error("style.css styles the pane's badge: the picked pane retired with the canvas (T14)")
 	}
-	if !cssRulesState(rules, `body[data-view="timeline"] .timeline-frame`, "overflow-x: visible") {
+	if !cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-frame`, "overflow-x: visible") {
 		t.Error("the timeline frame scrolls sideways: the chart leaves its frame")
 	}
-	if !cssRulesState(rules, `body[data-view="timeline"] .timeline-grid`, "min-width: 0") {
+	if !cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-grid`, "min-width: 0") {
 		t.Error("the timeline grid keeps a 900 px floor: the frame clips a bar at its right edge")
 	}
-	if !cssRulesState(rules, `body[data-view="timeline"] .timeline-track`,
+	if !cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-track`,
 		"background-image: var(--timeline-grid, none)") {
 		t.Error("the lane tracks carry no tick rules: the grid lines stop inside the axis")
 	}
@@ -13525,8 +13638,8 @@ func TestTheHaltedBarWearsTheBoardsAmber(t *testing.T) {
 	if strings.Contains(css, "text-overflow: clip") {
 		t.Error("style.css keeps the hard-cut clip: a narrow bar's word is cut by the plot's edge (T16)")
 	}
-	for _, sel := range []string{`body[data-view="timeline"] .timeline-strip`,
-		`body[data-view="timeline"] .timeline-bar`} {
+	for _, sel := range []string{`body[data-view="runs"][data-runs-mode="timeline"] .timeline-strip`,
+		`body[data-view="runs"][data-runs-mode="timeline"] .timeline-bar`} {
 		if strings.Contains(css, sel+" {") || strings.Contains(css, sel+",") {
 			t.Errorf("style.css still scopes %s: the plot clips its own words (T16)", sel)
 		}
@@ -13573,7 +13686,7 @@ func TestTheTimelinePlotContainsItsOwnPaint(t *testing.T) {
 	// wraps the columns in overflow:hidden) — a crowded phone plot never
 	// widens the page.
 	if !cssRulesState(cssRulesNoComments(css),
-		`body[data-view="timeline"] .timeline-ticks`, "overflow: hidden") {
+		`body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticks`, "overflow: hidden") {
 		t.Error("the axis cells carry no clip: a crowded plot scrolls the page sideways (T16)")
 	}
 	// The word a bar cannot hold rides beside the bar, on the bar's own type.
@@ -13654,7 +13767,7 @@ func TestTheBoardPrimaryVerbIsTheNeutralPrimary(t *testing.T) {
 		}
 	}
 	// The per-view primary overrides are gone: no scope re-paints the verb.
-	for _, scope := range []string{`body[data-view="board"] button.primary`,
+	for _, scope := range []string{`body[data-view="runs"][data-runs-mode="board"] button.primary`,
 		`body[data-view="chat"] button.primary`} {
 		if cssRulesState(rules, scope, "background: var(--accent)") {
 			t.Errorf("%s still paints the accent: the per-view blue died (T18)", scope)
@@ -13894,7 +14007,6 @@ func TestTheGateVerbsRideOneOrderOnEverySurface(t *testing.T) {
 	for _, want := range []string{
 		`(?s)function summaryPrimary\(r\) \{.*surfaceVerbs\(r\)`,
 		`(?s)function boardDrawerActions\(r\) \{.*surfaceVerbs\(r\)`,
-		`(?s)function consolePickedHead\(r\) \{.*surfaceVerbs\(r\)`,
 		`(?s)function noticeCard\(r\) \{.*surfaceVerbs\(r\)`,
 		`(?s)function mobileTopActions\(r\) \{.*surfaceVerbs\(r\)`,
 		`(?s)function mobileRunActions\(r\) \{.*surfaceVerbs\(r\)`,
@@ -13903,6 +14015,13 @@ func TestTheGateVerbsRideOneOrderOnEverySurface(t *testing.T) {
 			`isGateHalt\(r\) \? \[\{ verb: ANSWER \}, \.\.\.allowed\] : allowed`,
 	} {
 		mustMatch(t, "app.js", js, regexp.MustCompile(want))
+	}
+	// The Console row retired with its page (CDT-868 AC5): six surfaces draw
+	// gate verbs and every one of them reads the page's one verb row — the
+	// count is the ban on a seventh surface with its own verb order.
+	if n := strings.Count(js, "surfaceVerbs(r)"); n != 7 {
+		t.Errorf("the page reads the gate's verbs in %d places, want the one row read by "+
+			"its six surfaces (SPEC-045 ### CDT-809 AC3, CDT-868 AC5)", n)
 	}
 	// The card's primary slot is constructive: Stop never takes it (L9, G5).
 	prim := regexp.MustCompile(`(?s)function summaryPrimary\(r\) \{(.*?)\n\}\n`).
@@ -14065,17 +14184,17 @@ func TestTheDetPaneShipsNoLinkToTheFullRunPage(t *testing.T) {
 	}
 	// The board's own section draws no link out; the phone's top action keeps
 	// its words (K13 is a kept behaviour).
-	board := regexp.MustCompile(`(?s)<section id="view-board".*?\n  </section>`).
+	board := regexp.MustCompile(`(?s)<div id="runs-mode-list".*?\n      </div>`).
 		FindStringSubmatch(page)
 	if board == nil {
-		t.Fatal("index.html ships no board view section")
+		t.Fatal("index.html ships no Runs list mode container")
 	}
 	if strings.Contains(board[0], "Open the full run page") {
-		t.Error("the board section ships the page link: the row click answers in the pane (T6)")
+		t.Error("the Runs list mode ships the page link: the row click answers in the pane (T6)")
 	}
 	// A row click still opens the pane — the pick is the pane's only opener.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("board-rows"\)\.addEventListener\("click".*closest\("a\.board-row"\).*openBoardDrawer`))
+		`(?s)\$\("board-rows"\)\.addEventListener\("click".*closest\("a\.board-row"\).*pickRunsRun`))
 }
 
 // T6 (driver item RUNS "note box aligns pane left edge", runs.html:28): the
@@ -14136,13 +14255,13 @@ func TestTheRunsHeadShipsTheFilterToggleLeftOfRunTicket(t *testing.T) {
 	js := webAsset(t, "app.js")
 
 	// The head is built from the shell's table (CDT-867 Copy-extract).
-	head := shellHeadHTML(t, page, js, "board-head")
-	toggle := regexp.MustCompile(`<button id="board-filter-toggle"[^>]*>`).
+	head := shellHeadHTML(t, page, js, "runs-head")
+	toggle := regexp.MustCompile(`<button id="runs-filter-toggle"[^>]*>`).
 		FindStringSubmatch(head)
 	if toggle == nil {
-		t.Fatal(`index.html's head ships no #board-filter-toggle`)
+		t.Fatal(`index.html's head ships no #runs-filter-toggle (CDT-868 AC3)`)
 	}
-	for _, want := range []string{`class="b g"`, `aria-expanded="true"`, `aria-controls="board-filters"`} {
+	for _, want := range []string{`class="b g"`, `aria-expanded="true"`, `aria-controls="runs-filters"`} {
 		if !strings.Contains(toggle[0], want) {
 			t.Errorf("the Filter ghost carries no %s (T6)", want)
 		}
@@ -14150,19 +14269,19 @@ func TestTheRunsHeadShipsTheFilterToggleLeftOfRunTicket(t *testing.T) {
 	if !strings.Contains(head, "<svg") {
 		t.Error("the Filter ghost draws no glyph: the artboard's Filter carries the funnel (T6)")
 	}
-	if strings.Index(head, `id="board-filter-toggle"`) > strings.Index(head, `id="board-run-ticket"`) {
+	if strings.Index(head, `id="runs-filter-toggle"`) > strings.Index(head, `id="runs-run-ticket"`) {
 		t.Error("the Filter ghost sits right of Run ticket: the artboard draws it left (T6)")
 	}
 	// The disclosure flips the row and names its own state; it reads no run.
-	handler := regexp.MustCompile(`(?s)\$\("board-filter-toggle"\)\.addEventListener\("click", \(\) => \{(.*?)\n\}\);`).
+	handler := regexp.MustCompile(`(?s)\$\("runs-filter-toggle"\)\.addEventListener\("click", \(\) => \{(.*?)\n\}\);`).
 		FindStringSubmatch(js)
 	if handler == nil {
-		t.Fatal("app.js ships no #board-filter-toggle handler")
+		t.Fatal("app.js ships no #runs-filter-toggle handler")
 	}
 	for _, want := range []string{
 		`getAttribute("aria-expanded")`,
 		`setAttribute("aria-expanded", open ? "false" : "true")`,
-		`$("board-filters").hidden = open`,
+		`$("runs-filters").hidden = open`,
 	} {
 		if !strings.Contains(handler[1], want) {
 			t.Errorf("the Filter ghost toggles no %s (T6)", want)
@@ -14353,39 +14472,42 @@ func TestTheTimelineHeadIsTheSharedHead(t *testing.T) {
 	css := webAsset(t, "style.css")
 
 	// The head is built from the shell's table (CDT-867 Copy-extract): read
-	// it as the page paints it.
-	head := shellHeadHTML(t, page, js, "timeline-head")
+	// it as the page paints it. CDT-868 AC1: timeline mode rides the page's one
+	// head, so the parts in order are the title, the mode switch, the data line.
+	head := shellHeadHTML(t, page, js, "runs-head")
 	title := strings.Index(head, `>Runs</h1>`)
-	bars := strings.Index(head, `>Bars</span>`)
-	table := strings.Index(head, `>Table</span>`)
+	listTab := strings.Index(head, `data-runs-mode="list"`)
+	boardTab := strings.Index(head, `data-runs-mode="board"`)
+	timeTab := strings.Index(head, `data-runs-mode="timeline"`)
 	meta := strings.Index(head, `id="timeline-count"`)
-	if title < 0 || bars < 0 || table < 0 || meta < 0 {
-		t.Fatalf("the head is missing a part: title=%d Bars=%d Table=%d meta=%d",
-			title, bars, table, meta)
+	if title < 0 || listTab < 0 || boardTab < 0 || timeTab < 0 || meta < 0 {
+		t.Fatalf("the head is missing a part: title=%d list=%d board=%d timeline=%d meta=%d",
+			title, listTab, boardTab, timeTab, meta)
 	}
-	if !(title < bars && bars < table && table < meta) {
-		t.Errorf("the head's order is title %d, pills %d/%d, meta %d: title, pills, meta (T7)",
-			title, bars, table, meta)
+	if !(title < listTab && listTab < boardTab && boardTab < timeTab && timeTab < meta) {
+		t.Errorf("the head's order is title %d, tabs %d/%d/%d, meta %d: title, tabs, meta (T7)",
+			title, listTab, boardTab, timeTab, meta)
 	}
 	if strings.Contains(head, `>Timeline</span>`) {
-		t.Error(`the pill reads "Timeline": the pill is "Bars", the title is "Timeline" (T7)`)
+		t.Error(`the switch words its tab in a span: the mode tabs are the head's tabs (T7, AC1)`)
 	}
-	// The Table tab is presentational this round: the page wires no pill.
+	// The retired display group stays unwired: CDT-868 AC1's switch is the head's
+	// one group, so no pill row rides beside it.
 	if strings.Contains(js, "timeline-pill") || strings.Contains(js, `"timeline-toggle"`) {
-		t.Error("app.js wires a timeline pill: the Table tab is presentational this round (T7)")
+		t.Error("app.js wires a timeline pill: the mode switch is the head's one group (T7, AC1)")
 	}
 
 	// The head bar is ui.css:27 verbatim: the 44 px bar, the 20 px left inset,
 	// the 6 px gap, the bottom rule.
-	base := cssBlock(t, css, ".timeline-head")
+	base := cssBlock(t, css, ".page-head")
 	for _, want := range []string{"min-height: 44px", "gap: 6px"} {
 		if !strings.Contains(base, want) {
-			t.Errorf("the timeline head base rule lost %s (T7, ui.css:27)", want)
+			t.Errorf("the shared head base rule lost %s (T7, ui.css:27)", want)
 		}
 	}
-	scope := cssBlock(t, css, `body[data-view="timeline"] .timeline-head`)
+	scope := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"] .runs-head`)
 	if !strings.Contains(scope, "padding: 0 16px 0 20px") {
-		t.Error("the timeline head ships no 20 px inset: the title leaves the shared head's edge (T7)")
+		t.Error("the Runs head ships no 20 px inset: the title leaves the shared head's edge (T7)")
 	}
 	if !strings.Contains(scope, "border-bottom: 1px solid var(--line)") {
 		t.Error("the timeline head carries no bottom rule: the head is not the shared bar (T7)")
@@ -14396,14 +14518,14 @@ func TestTheTimelineHeadIsTheSharedHead(t *testing.T) {
 	// The chart is full-bleed (timeline.html:10-11: the label column starts at
 	// the rail, the grid lines run to the window's edge), so the view root pays
 	// no page pad.
-	root := cssBlock(t, css, `body[data-view="timeline"] [data-conf="view-root"]`)
+	root := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"] [data-conf="view-root"]`)
 	if strings.Contains(root, "padding: 28px 32px") {
 		t.Error("the timeline root keeps the shipped 28/32 page pad: the chart is inset (T7)")
 	}
 	// The full-bleed chart keeps its own 1 px rules inside: the now line rides
 	// the plot's right edge, which is the window's end less the inset, so an
 	// unclamped reading would widen the page sideways.
-	now := cssBlock(t, css, `body[data-view="timeline"] .timeline-lanes::after`)
+	now := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-lanes::after`)
 	if !strings.Contains(now, "calc(100% - var(--timeline-inset, 24px) - 1px)") {
 		t.Error("the now line is unclamped inside the plot: the page scrolls sideways (T7)")
 	}
@@ -14417,18 +14539,18 @@ func TestTheTimelinePlotKeepsItsRightInset(t *testing.T) {
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	root := cssBlock(t, css, `.timeline-view`)
+	root := cssBlock(t, css, `.runs-view`)
 	if !strings.Contains(root, "--timeline-inset: 24px;") {
-		t.Error("the timeline view carries no 24 px plot inset (F5)")
+		t.Error("the Runs view carries no 24 px plot inset (F5, CDT-868 AC1: the plot is a mode)")
 	}
 	rules := cssRulesNoComments(css)
-	if !cssRulesState(rules, `body[data-view="timeline"] .timeline-axis`, "padding-right: var(--timeline-inset, 24px)") {
+	if !cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-axis`, "padding-right: var(--timeline-inset, 24px)") {
 		t.Error("the axis's tick row runs to the viewport edge (F5)")
 	}
-	if !cssRulesState(rules, `body[data-view="timeline"] .timeline-lane`, "padding-right: var(--timeline-inset, 24px)") {
+	if !cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-lane`, "padding-right: var(--timeline-inset, 24px)") {
 		t.Error("the lane's track runs to the viewport edge (F5)")
 	}
-	now := cssBlock(t, css, `body[data-view="timeline"] .timeline-lanes::after`)
+	now := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-lanes::after`)
 	if !strings.Contains(now, "calc(260px + (100% - 284px) * var(--timeline-now-frac, 1))") {
 		t.Error("the now line is not a fraction of the inset plot (F5)")
 	}
@@ -14491,10 +14613,10 @@ func TestTheTimelineKeyCellIsTheArtboards(t *testing.T) {
 		}
 	}
 	rules := cssRulesNoComments(css)
-	if cssRulesState(rules, `body[data-view="timeline"] .timeline-ticket`, "font-weight: 600") {
+	if cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket`, "font-weight: 600") {
 		t.Error("the key cell rides 600: the artboard's id cell is the row's 400 (T7)")
 	}
-	if !cssRulesLastState(rules, `body[data-view="timeline"] .timeline-ticket`, "font-weight: 400") {
+	if !cssRulesLastState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket`, "font-weight: 400") {
 		t.Error("the key cell names no 400 weight (T7)")
 	}
 }
@@ -15234,7 +15356,7 @@ func TestTheAgeLadderWordsEveryRunAge(t *testing.T) {
 	css := webAsset(t, "style.css")
 	for _, sel := range []string{
 		".inbox-age", ".board-age", ".summary-card-age", ".summary-chip-age",
-		".attempt-age", ".mobile-top-age", `body[data-view="console"] .run-age`,
+		".attempt-age", ".mobile-top-age", ".helper-age",
 		`body[data-view="summary"] .mobile-run-age`, `body[data-view="chat"] .notice-age`,
 	} {
 		if !strings.Contains(cssBlock(t, css, sel), "white-space: nowrap") {
@@ -15377,14 +15499,14 @@ func runIDList(rows []chief.RunDetail) string {
 }
 
 // AC1: one sort rule, one shared function. The group order is Needs you,
-// Running, Queued, Done; inside a group the newest journal event leads, the run
+// Running, Suspended, Done (SPEC-056 ### CDT-868 AC4); inside a group the newest journal event leads, the run
 // id breaks equal stamps, and a row with no stamp is ordered by its id.
 func TestTheSharedSortGroupsThenOrdersByNewestEvent(t *testing.T) {
 	js := webAsset(t, "app.js")
 	rows := sortFixtureRows(t)
 
 	groups := bandKeys(t, js)
-	if got := strings.Join(groups, ","); got != "needs-you,running,queued,done" {
+	if got := strings.Join(groups, ","); got != "needs-you,running,suspended,done" {
 		t.Errorf("the shared group order is %s, want the AC1 order", got)
 	}
 	if fields := jsEventFields(t, js); len(fields) == 0 {
@@ -15427,7 +15549,6 @@ func TestEveryScreenDrawsRunsInTheOneSharedOrder(t *testing.T) {
 	rows := sortFixtureRows(t)
 	order := strings.Split(runIDList(sortRowsFor(t, js, rows)), ",")
 	readings := sortReadings(t, js, readInbox(inboxRulesFor(t, js), rows))
-	fields := jsEventFields(t, js)
 	rules := summaryRulesFor(t, js)
 	ref, _ := time.Parse(time.RFC3339, summaryRefTS)
 	today := readSummary(t, rules, rows, ref)
@@ -15455,21 +15576,12 @@ func TestEveryScreenDrawsRunsInTheOneSharedOrder(t *testing.T) {
 		}
 		return out
 	}
-	// The Timeline's default window is the shipped table's first row (AC4); the
-	// fixture's stamps are all inside it, so the window narrows no fixture row.
-	bound := timelineWindows(t, js)["24h"]
-
+	// CDT-868 AC3/AC6: the Timeline draws the page's one narrowed row set, so it
+	// narrows exactly as the list's Active tab does — no window of its own.
 	screens := map[string][]string{
-		"Runs":    strings.Split(runIDList(sortRowsFor(t, js, folded)), ","),
-		"Console": idsOf(isLive),
-		"Timeline": idsOf(func(b inboxReading) bool {
-			if !isLive(b) {
-				return false
-			}
-			stamp, ok := runEventStampMs(t, b.row, fields)
-			return !ok || ref.UnixMilli()-stamp <= bound
-		}),
-		"Needs you": idsOf(func(b inboxReading) bool { return b.needsYou }),
+		"Runs":          strings.Split(runIDList(sortRowsFor(t, js, folded)), ","),
+		"Runs timeline": idsOf(isLive),
+		"Needs you":     idsOf(func(b inboxReading) bool { return b.needsYou }),
 		// The Today sections are readSummary's capped bands.
 		"Today needs":    runIDsOf(today.needs),
 		"Today live":     runIDsOf(today.working),
@@ -15520,8 +15632,8 @@ func TestEveryScreenDrawsRunsInTheOneSharedOrder(t *testing.T) {
 			t.Errorf("%s draws runs through no sortRuns: the screen keeps its own sort (AC1)", name)
 		}
 	}
-	for _, fn := range []string{"inboxRows", "boardRows", "kanbanColumnRows",
-		"mobileRunGroups", "renderGroups", "renderTimeline", "summaryGroupRows"} {
+	for _, fn := range []string{"inboxRows", "boardRows", "boardBandRows",
+		"mobileRunGroups", "renderTimeline", "summaryGroupRows"} {
 		body := regexp.MustCompile(`(?s)function ` + fn + `\((.*?)\) \{(.*?)\n\}`).
 			FindStringSubmatch(js)
 		if body == nil {
@@ -15531,20 +15643,19 @@ func TestEveryScreenDrawsRunsInTheOneSharedOrder(t *testing.T) {
 			t.Errorf("%s calls .sort( itself: a second sort implementation survives (AC1)", fn)
 		}
 	}
-	// The Console and the Board's columns read the runs list's row set, so they
-	// inherit its order. The Timeline reads the same set and narrows it by its
-	// window alone (SPEC-045 ### CDT-813 AC2).
-	for _, seam := range []string{`filterRows(boardRows(rows))`,
-		`boardRows(rows).filter((r) => kanbanColumnFor(r, toggles) === key)`} {
+	// CDT-868 AC3: every mode reads the page's one narrowed row set, so the
+	// board's columns and the timeline's lanes inherit its order.
+	for _, seam := range []string{`const list = runsRows(rows);`,
+		`runsRows(rows).filter((r) => boardColumnFor(r) === key)`} {
 		if !strings.Contains(js, seam) {
 			t.Errorf("app.js draws no %s: a screen lists runs outside the shared row set (AC1)", seam)
 		}
 	}
-	// The Board's column builder is that filtered set and nothing more: the
+	// The Board's column builder is that narrowed set and nothing more: the
 	// statement ends on the filter, so no column re-orders what it inherits.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function kanbanColumnRows\(rows, key, toggles\) \{.*return boardRows\(rows\)`+
-			`\.filter\(\(r\) => kanbanColumnFor\(r, toggles\) === key\);\s*\}`))
+		`(?s)function boardBandRows\(rows, key\) \{.*return runsRows\(rows\)`+
+			`\.filter\(\(r\) => boardColumnFor\(r\) === key\);\s*\}`))
 }
 
 // filterIDs keeps the ids one predicate claims.
@@ -15635,7 +15746,9 @@ func TestAHaltCardCarriesOneShortReasonLine(t *testing.T) {
 	for _, pane := range []string{
 		`$("detail-why").textContent = decisionWhy(d);`,
 		`$("decision-why-body").textContent = decisionWhy(r);`,
-		`$("board-drawer-why").textContent = decisionWhy(r);`} {
+		`return decisionWhy(r);`,
+		`const why = runsWhy(r);`,
+		`whyNode.textContent = why;`} {
 		if !strings.Contains(js, pane) {
 			t.Errorf("app.js drops the prose reading %s: Run detail keeps it (AC3)", pane)
 		}
@@ -15679,150 +15792,63 @@ func windowFixtureRows(t *testing.T) []chief.RunDetail {
 	}
 }
 
-// AC4: the timeline defaults to the last 24 hours, the "7 days" and "All"
-// toggles widen it, and a run whose newest event sits outside the window draws
-// no lane.
-func TestTheTimelineDefaultsToTheLastTwentyFourHours(t *testing.T) {
+// CDT-868 AC3 retires the timeline's window picker — SPEC-045 ### CDT-813
+// AC4's 24 h / 7 days / All toggles and their saved choice — because the lane
+// set is now the page's one filter: the lanes, the list's rows, and the board's
+// cards answer to one choice. The axis spans the lanes the view draws.
+func TestTheTimelineLanesRideThePagesSharedRowSet(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
 
-	// The page opens on the table's first row, which is the 24 h window, and the
-	// choice it opens on is the one the viewer saved (AC4: it stays).
+	// One row set: the ticket's newest attempt, narrowed by the page's filter.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)const TIMELINE_WINDOWS = \[\s*\["24h", "24 h", 24 \* 3600000\],`))
+		`(?s)function renderTimeline\(rows\) \{.*const list = runsRows\(rows\);`))
+	// The head counts the lanes it draws, through the page's one joiner.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`let timelineWindowKey = storedTimelineWindow\(\);`))
-	windows := timelineWindows(t, js)
-	for _, key := range []string{"24h", "7d", "all"} {
-		if _, ok := windows[key]; !ok {
-			t.Errorf("the window table names no %q window (AC4)", key)
-		}
-	}
-	if words := regexp.MustCompile(`"7 days"`).FindString(js); words == "" {
-		t.Error(`the toggles ship no "7 days" word (AC4)`)
-	}
+		`(?s)function renderTimeline\(rows\) \{.*\$\("timeline-count"\)\.textContent =\s*`+
+			`factLine\(\[timelineDateWords\(now\),\s*`+
+			"`\\$\\{list\\.length\\} runs`, \\$\\(\\\"conn-text\\\"\\)\\.textContent\\]\\)"))
+	// The journal read follows the same set: no lane fetches outside it.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)async function refreshTimeline\(\) \{.*runsRows\(runs\)\.map\(\(r\) => r\.run_id\)`))
 
-	// The window's law over the synthetic journal.
-	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
-	fields := jsEventFields(t, js)
-	inWindow := func(ms int64, r chief.RunDetail) bool {
-		if ms == 0 {
-			return true
-		}
-		stamp, ok := runEventStampMs(t, r, fields)
-		if !ok {
-			return true
-		}
-		return now.UnixMilli()-stamp <= ms
-	}
-	for _, tc := range []struct {
-		key  string
-		want []string
-	}{
-		{"24h", []string{"cdt-790-w2h", "cdt-790-wnew"}},
-		{"7d", []string{"cdt-790-w2h", "cdt-790-w3d", "cdt-790-wnew"}},
-		{"all", []string{"cdt-790-w2h", "cdt-790-w3d", "cdt-790-w30d", "cdt-790-wnew"}},
-	} {
-		var got []string
-		for _, r := range windowFixtureRows(t) {
-			if inWindow(windows[tc.key], r) {
-				got = append(got, r.RunID)
-			}
-		}
-		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
-			t.Errorf("the %s window draws %v, want %v (AC4)", tc.key, got, tc.want)
+	// The picker retires with AC3: no table, no saved choice, no toggle row, and
+	// no window predicate beside the shared filter.
+	for _, retired := range []string{"TIMELINE_WINDOWS", "timelineWindowKey",
+		"renderTimelineWindows", "storedTimelineWindow", "rememberTimelineWindow",
+		"timelineInWindow", "timelineWindowBound", "chief.timelineWindow",
+		`id="timeline-windows"`} {
+		if strings.Contains(js, retired) || strings.Contains(page, retired) {
+			t.Errorf("the page keeps the window picker's %s: the lane set is the page's "+
+				"one filter (CDT-868 AC3)", retired)
 		}
 	}
 
-	// The view applies the law to the rows it draws, and the toggles answer.
+	// The axis is the lanes' own span: the shared window is built from the spans
+	// the lane set draws, so the axis names the time the lanes live in.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function timelineInWindow\(r, now\) \{.*const bound = timelineWindowBound\(\).*if \(!at\) return true;.*return now - at <= bound`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderTimeline\(rows\) \{.*rows = rows\.filter\(\(r\) => timelineInWindow\(r, now\)\).*renderTimelineWindows\(\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderTimelineWindows\(\) \{.*of TIMELINE_WINDOWS.*chip\.dataset\.window = key.*aria-pressed", String\(timelineWindowKey === key\)`))
-	// Widening the window draws runs whose journal rows the page has not read
-	// yet, so the toggle refreshes the fetch after it saves — a redraw off the
-	// rows it holds would paint the new lanes bar-less (AC4).
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("timeline-windows"\)\.addEventListener\("click", \(ev\) => \{.*timelineWindowKey = chip\.dataset\.window.*`+
-			`rememberTimelineWindow\(timelineWindowKey\);\s*refreshTimeline\(\);`))
-	if !strings.Contains(page, `id="timeline-windows"`) {
-		t.Error(`index.html mounts no #timeline-windows: the toggles have no row (AC4)`)
-	}
-	// AC4's "stays for the session": the choice is saved the way the board's
-	// toggle set is, so a reload opens on the window the viewer chose. Storage
-	// that refuses, holds nothing, or names a window the set does not carry
-	// answers with the default.
-	if !strings.Contains(js, `const TIMELINE_WINDOW_KEY = "chief.timelineWindow";`) {
-		t.Error("the timeline saves its window under no page key (AC4)")
-	}
-	// The window rides the page's one storage pair (SPEC-003 copy-extract,
-	// pinned in TestTheKanbanToggleSetIsSavedAndOffByDefault): a stored value
-	// the window table does not name, and a storage refusal, both answer with
-	// the table's first row.
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function storedTimelineWindow\(\) \{.*storedChoice\(TIMELINE_WINDOW_KEY,\s*`+
-			`\(v\) => TIMELINE_WINDOWS\.some\(\(\[key\]\) => key === v\),\s*TIMELINE_WINDOWS\[0\]\[0]\)`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function rememberTimelineWindow\(key\) \{.*rememberChoice\(TIMELINE_WINDOW_KEY, key\);`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)timelineWindowKey = chip\.dataset\.window;\s*rememberTimelineWindow\(timelineWindowKey\);`))
-	// One writer: the declaration and the toggle, and no refresh resets it.
-	if n := len(regexp.MustCompile(`timelineWindowKey =[^=]`).FindAllString(js, -1)); n != 2 {
-		t.Errorf("timelineWindowKey has %d writers, want the declaration and the toggle (AC4)", n)
-	}
-	// The window decides the fetch, too: the page reads journal rows only for the
-	// runs the window draws (AC4's lighter read).
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)async function refreshTimeline\(\) \{.*runs\.filter\(\(r\) => timelineInWindow\(r, at\)\)\.map\(\(r\) => r\.run_id\)`))
-}
-
-// timelineWindows lifts the shipped TIMELINE_WINDOWS table: each window's bound
-// in milliseconds, where 0 bounds nothing.
-func timelineWindows(t *testing.T, js string) map[string]int64 {
-	t.Helper()
-	table := regexp.MustCompile(`(?s)const TIMELINE_WINDOWS = \[(.*?)\n\];`).
-		FindStringSubmatch(js)
-	if table == nil {
-		t.Fatal("app.js ships no TIMELINE_WINDOWS table")
-	}
-	out := map[string]int64{}
-	for _, line := range strings.Split(table[1], "\n") {
-		m := regexp.MustCompile(`\["([a-z0-9]+)", "([^"]+)", ([\d* ]+)\]`).
-			FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		if m[2] == "" {
-			t.Errorf("the %s window names no word for its toggle", m[1])
-		}
-		var ms int64 = 1
-		for _, part := range strings.Split(strings.ReplaceAll(m[3], " ", ""), "*") {
-			n, err := strconv.ParseInt(part, 10, 64)
-			if err != nil {
-				t.Fatalf("the window table carries the bound %q, which the lane cannot read", m[3])
-			}
-			ms *= n
-		}
-		out[m[1]] = ms
-	}
-	return out
+		`(?s)function timelineWindow\(spans, now\) \{.*if \(s && s < start\) start = s;`+
+			`.*return \{ start, end \};`))
 }
 
 // AC5: the Console shows running, queued, and needs-you runs by default — the
 // list's Active set is the live work — and terminal history stays off it. The
 // bar's "chiefd up" reading derives from the served started_unix_ms.
-func TestTheConsoleOpensOnLiveWorkOnly(t *testing.T) {
+func TestTheRunsListOpensOnLiveWorkOnly(t *testing.T) {
 	js := webAsset(t, "app.js")
 	rows := sortFixtureRows(t)
 
 	// The Console's list is the shared row set narrowed by the list's tab, and
 	// the tab it opens on is Active.
+	// CDT-868 AC3/AC5: the page's ONE row set is the ticket fold narrowed by the
+	// page's one filter, and the filter it opens on is Active.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderGroups\(rows\) \{.*const ordered = filterRows\(boardRows\(rows\)\)`))
+		`(?s)function runsRows\(rows\) \{.*boardRows\(rows\).*inGroupNarrow\(r\).*`+
+			`runsValues\.host.*runsValues\.workflow`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\["active", "Active", \(r\) => isActiveRow\(r\)\],`))
 	if !strings.Contains(js, `let boardFilter = "active";`) {
-		t.Error("the Console does not open on the live-work set (AC5)")
+		t.Error("the Runs page does not open on the live-work set (AC5)")
 	}
 	// The Active set is exactly AC5's live work: needs-you, running, queued.
 	active := jsActiveRowBody(t, js)
@@ -15840,7 +15866,7 @@ func TestTheConsoleOpensOnLiveWorkOnly(t *testing.T) {
 	live, history := 0, 0
 	for _, b := range readings {
 		switch bandKeyOf(bands, b) {
-		case "needs-you", "running", "queued":
+		case "needs-you", "running", "suspended":
 			live++
 		case "done":
 			history++
@@ -15859,9 +15885,12 @@ func TestTheConsoleOpensOnLiveWorkOnly(t *testing.T) {
 	// The uptime law is untouched: served started_unix_ms, the real duration,
 	// and the honest unknown when none is served.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderConsoleBar\(rows\) \{.*chiefdStartedMs\s*\n?\s*\? ageWords\(Math\.max\(0, Math\.round\(\(Date\.now\(\) - chiefdStartedMs\) / 1000\)\)\)`))
+		`(?s)function nodeLineText\(\) \{.*chiefdStartedMs\s*\n?\s*\? "chiefd up " \+ ageWords\(Math\.max\(0, Math\.round\(\(Date\.now\(\) - chiefdStartedMs\) / 1000\)\)\)`))
+	// CDT-811 AC4: an uptime the service never served leaves the line — the
+	// joiner drops an absent fact, so no head claims "unknown".
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`chiefd up \$\{up\}`+"` : \"chiefd uptime unknown\""))
+		`(?s)function nodeLineText\(\) \{.*const up = chiefdStartedMs.*: "";\s*`+
+			`return factLine\(\[chiefdHostname, up\]\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function loadVersion\(\) \{.*chiefdStartedMs = .*started_unix_ms`))
 }
@@ -15989,32 +16018,47 @@ func TestThePageOpensTheViewAndRunTheURLNames(t *testing.T) {
 		t.Fatal("app.js ships no VIEW_PATHS route table")
 	}
 	for _, want := range []string{
-		`summary: "/today"`, `triage: "/needs"`, `board: "/runs"`,
-		`kanban: "/runs?view=board"`, `timeline: "/runs?view=timeline"`,
-		`chat: "/chat"`,
+		`summary: "/today"`, `triage: "/needs"`, `runs: "/runs"`, `chat: "/chat"`,
 	} {
 		if !strings.Contains(table[1], want) {
 			t.Errorf("the route table names no %s: the view has no URL (SPEC-050 D1)", want)
 		}
 	}
-	for _, gone := range []string{`"/board"`, `"/timeline"`, `"/console"`, `"/route"`} {
-		if strings.Contains(table[1], ": "+gone) {
-			t.Errorf("the view table maps a view to the retired path %s: the shell has four pages", gone)
+	for _, gone := range []string{`kanban:`, `timeline:`, `board:`, `console:`} {
+		if strings.Contains(table[1], gone) {
+			t.Errorf("the view table names %s: the shell has four pages and one Runs page "+
+				"(SPEC-056 ### CDT-867 AC3, CDT-868 AC1)", gone)
 		}
 	}
 
-	// The Runs view modes, and the rule that an unknown ?view= is the list.
-	modes := regexp.MustCompile(`(?s)const RUNS_MODE_VIEW = \{(.*?)\};`).FindStringSubmatch(js)
+	// The Runs modes' addresses: three queries, ONE path (CDT-868 AC1). Each mode
+	// names its own query, List included, so the history entry a mode switch
+	// writes is the URL that names the mode the operator is looking at.
+	modes := regexp.MustCompile(`(?s)const RUNS_MODES = \[(.*?)\n\];`).FindStringSubmatch(js)
 	if modes == nil {
-		t.Fatal("app.js ships no RUNS_MODE_VIEW table")
+		t.Fatal("app.js ships no RUNS_MODES mode table")
 	}
-	for _, want := range []string{`list: "board"`, `board: "kanban"`, `timeline: "timeline"`} {
+	for _, want := range []string{`["list", "runs-mode-list", "/runs?view=list"]`,
+		`["board", "runs-mode-board", "/runs?view=board"]`,
+		`["timeline", "runs-mode-timeline", "/runs?view=timeline"]`} {
 		if !strings.Contains(modes[1], want) {
-			t.Errorf("the Runs mode table names no %s: a mode has no view", want)
+			t.Errorf("the Runs mode table names no %s: a mode has no address (CDT-868 AC1)", want)
 		}
 	}
+	// The URL table is the mode table read by mode word: one spelling, no
+	// second copy of the three addresses (Copy-extract, SPEC-003).
+	paths := regexp.MustCompile(`(?s)const RUNS_MODE_PATHS = (.*?);`).FindStringSubmatch(js)
+	if paths == nil {
+		t.Fatal("app.js ships no RUNS_MODE_PATHS table")
+	}
+	if !strings.Contains(paths[1], "RUNS_MODES.map(") {
+		t.Errorf("RUNS_MODE_PATHS spells its own addresses (%s): the mode table is the one spelling", paths[1])
+	}
+	if strings.Contains(js, "RUNS_MODE_VIEW") {
+		t.Error("app.js keeps RUNS_MODE_VIEW: a mode is a mode, not a view (CDT-868 AC1)")
+	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function runsModeOf\(params\) \{.*return RUNS_MODE_VIEW\[mode\] \? mode : "list";`))
+		`(?s)function runsModeOf\(params\) \{.*return RUNS_MODE_PATHS\[mode\] \? mode : "list";`))
 
 	// REDIRECTS is the shell's route map (AC3): the seven-item rail's paths and
 	// the pre-CDT-717 aliases all land on a new home.
@@ -16080,11 +16124,34 @@ func TestThePageOpensTheViewAndRunTheURLNames(t *testing.T) {
 		t.Fatal("app.js ships no viewForURL rule")
 	}
 	for _, want := range []string{"VIEW_PATHS", "return DEFAULT_VIEW;",
-		`if (at.path === "/runs") return RUNS_MODE_VIEW[runsModeOf(at.params)];`,
 		`if (splitURL(name).path === at.path) return view;`} {
 		if !strings.Contains(view[1], want) {
 			t.Errorf("viewForURL carries no %s: an unmapped URL has no default view", want)
 		}
+	}
+	// /runs is the table's own Runs row, so the rule spells no clause for it
+	// (Copy-extract: the lookup is the one place a path names a view).
+	if strings.Contains(view[1], `at.path === "/runs"`) {
+		t.Error(`viewForURL spells its own /runs clause: VIEW_PATHS already names the Runs path (Copy-extract, SPEC-003)`)
+	}
+
+	// The mode rides the query on every URL paint, and the read ships once:
+	// openPath and the boot paint call the same helper, so a deep link, a Back,
+	// and a reload cannot drift apart (CDT-868 AC1, Copy-extract SPEC-003).
+	helper := regexp.MustCompile(`(?s)function readRunsMode\(at\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if helper == nil {
+		t.Fatal("app.js ships no readRunsMode URL→mode reader")
+	}
+	for _, want := range []string{"at.path === VIEW_PATHS.runs", "runsMode = runsModeOf(at.params)"} {
+		if !strings.Contains(helper[1], want) {
+			t.Errorf("readRunsMode ships no %s: the mode read is not the table's (CDT-868 AC1)", want)
+		}
+	}
+	if got := strings.Count(js, "readRunsMode(at);"); got != 2 {
+		t.Errorf("app.js reads the mode from the URL in %d paints, want 2 (CDT-868 AC1)", got)
+	}
+	if n := strings.Count(js, `runsMode = runsModeOf(`); n != 1 {
+		t.Errorf("app.js reads the mode out of a URL in %d places, want the one helper (Copy-extract)", n)
 	}
 
 	// The run path names the detail page and its two focuses (D2).
@@ -16198,7 +16265,8 @@ func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 	// Every navigation writes: the rail pick, the run pick, and the detail's
 	// close all name the path they open.
 	for _, want := range []struct{ what, re string }{
-		{"the rail pick", `(?s)function gotoView\(view\) \{.*writePath\(VIEW_PATHS\[view\]\)`},
+		{"the rail pick", `(?s)function gotoView\(view\) \{.*` +
+			`writePath\(view === "runs" \? runsModePath\(runsMode\) : VIEW_PATHS\[view\]\)`},
 		{"the run pick", `(?s)async function openDetail\(runID, focus = ""\) \{.*writePath\(pathForRun\(runID, focus\)\)`},
 		{"the detail close", `(?s)function closeDetail\(writeHistory = true\) \{.*writePath\(VIEW_PATHS\[DEFAULT_VIEW\]\)`},
 		{"the palette's output verb", `(?s)if \(entry\.kind === "output"\) \{.*openDetail\(r\.run_id, "output"\)`},
@@ -16217,7 +16285,7 @@ func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 		t.Fatal("app.js ships no gotoView rule")
 	}
 	closeAt := strings.Index(nav[1], "closeDetail(false);")
-	writeAt := strings.Index(nav[1], "writePath(VIEW_PATHS[view]);")
+	writeAt := strings.Index(nav[1], "writePath(view === \"runs\" ? runsModePath(runsMode) : VIEW_PATHS[view]);")
 	if closeAt < 0 || writeAt < 0 || closeAt > writeAt {
 		t.Errorf("the rail pick carries no closeDetail(false) before its own write: one rail "+
 			"click from a run pushes two history entries and back lands on triage (%s)", nav[1])
@@ -16361,7 +16429,6 @@ func TestRunLinksAreRealAnchors(t *testing.T) {
 
 	// Every view's run row is a real link, and no row keeps the button form.
 	for _, row := range []struct{ what, header string }{
-		{"the Console row", `runCard\(r\)`},
 		{"the triage inbox row", `inboxRow\(r\)`},
 		{"the runs row", `boardRow\(r\)`},
 		{"the kanban card", `kanbanCard\(r\)`},
@@ -16378,6 +16445,12 @@ func TestRunLinksAreRealAnchors(t *testing.T) {
 		if strings.Contains(body, `el("button"`) {
 			t.Errorf("%s still renders a button: the row is no <a href> (AC4)", row.what)
 		}
+	}
+
+	// The Console's row renderer retired with the page (CDT-868 AC5), so no
+	// second run-row builder is left to lose the anchor form.
+	if strings.Contains(js, "function runCard(") {
+		t.Error("app.js keeps runCard: the Console's row renderer is gone (CDT-868 AC5)")
 	}
 
 	// The palette's run options keep the listbox's aria semantics on the
@@ -16432,7 +16505,7 @@ func TestRunLinksAreRealAnchors(t *testing.T) {
 		}
 	}
 	for _, list := range []string{"inbox-list", "board-rows", "kanban-columns",
-		"timeline-lanes", "ticket-groups", "chat-run-list", "summary-earlier",
+		"timeline-lanes", "chat-run-list", "summary-earlier",
 		"summary-runlist", "detail-attempt-rows"} {
 		handler := regexp.MustCompile(`(?s)\$\("` + list +
 			`"\)\.addEventListener\("click", (?:async )?\(ev\) => \{(.*?)\n\}\);`).
@@ -16444,6 +16517,14 @@ func TestRunLinksAreRealAnchors(t *testing.T) {
 		if !strings.Contains(handler[1], "plainClick(ev)") {
 			t.Errorf("the %s click path guards no plainClick(ev): it preventDefault-ed "+
 				"every click, so Ctrl/Cmd and the middle click open no new tab (AC4)", list)
+		}
+	}
+
+	// The Console's second list is gone (CDT-868 AC5): the page ships no mount
+	// for it and app.js ships no handler for it.
+	for _, retired := range []string{`id="ticket-groups"`, `$("ticket-groups")`} {
+		if strings.Contains(js, retired) || strings.Contains(webAsset(t, "index.html"), retired) {
+			t.Errorf("the page keeps the Console list's %s: the second runs list is gone (CDT-868 AC5)", retired)
 		}
 	}
 
@@ -17866,91 +17947,54 @@ func cdt813TimelineRows(t *testing.T) []chief.RunDetail {
 	}
 }
 
-// AC2: the window is the Timeline's only run picker. The lanes stop applying the
-// board's row filter on top of the window, so Timeline at "24 h" draws every run
-// that was active in the last 24 hours — finished runs included — and the header
-// count names every lane it draws. The "7 days" and "All" windows keep the same
-// law. The live evidence: the CDT-811 render review found five runs finished 2 to
-// 11 hours earlier missing at "24 h" while Today's "Recently finished" named them.
-func TestTheTimelineWindowIsTheOnlyRunPicker(t *testing.T) {
+// CDT-868 AC3 supersedes SPEC-045 ### CDT-813 AC2: the page's one filter is the
+// Timeline's only run picker, so the lanes ARE the list's rows and the head
+// counts them. The Active default governs every mode at once — a run the tab
+// leaves out leaves the list, the columns, and the lanes together, which is the
+// reading the operator chose.
+func TestTheRunsFilterIsTheTimelinesOnlyRunPicker(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	// The view draws the board's row set and narrows it by the window alone.
 	body := regexp.MustCompile(`(?s)function renderTimeline\(rows\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if body == nil {
 		t.Fatal("app.js ships no renderTimeline rule")
 	}
-	if strings.Contains(body[1], "filterRows(") {
-		t.Error("the Timeline applies the list's tab on top of its window: the Active " +
-			"default drops the finished runs the window names (AC2)")
+	if !strings.Contains(body[1], "const list = runsRows(rows);") {
+		t.Error("the lanes draw a row set of their own: the page's one filter governs " +
+			"every mode (CDT-868 AC3)")
 	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderTimeline\(rows\) \{.*rows = boardRows\(rows\);.*`+
-			`rows = rows\.filter\(\(r\) => timelineInWindow\(r, now\)\)`))
-	// The head's count is the lanes the view draws (the CDT-811 AC4 joiner).
-	if !strings.Contains(body[1], "${rows.length} runs") {
+	// The head's count is the lane set's length, so the header names what it draws.
+	if !strings.Contains(body[1], "${list.length} runs") {
 		t.Error("the Timeline head counts no lane set: the header leaves the runs the " +
-			"view draws unnamed (AC2)")
-	}
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderTimeline\(rows\) \{.*\$\("timeline-count"\)\.textContent =\s*`+
-			`factLine\(\[timelineDateWords\(now\),`))
-
-	// The window's law over AC2's journal, with the list's tab left out of it.
-	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
-	windows := timelineWindows(t, js)
-	fields := jsEventFields(t, js)
-	lanes := func(key string) []string {
-		var out []string
-		for _, r := range cdt813TimelineRows(t) {
-			ms := windows[key]
-			stamp, ok := runEventStampMs(t, r, fields)
-			if ms != 0 && ok && now.UnixMilli()-stamp > ms {
-				continue
-			}
-			out = append(out, r.RunID)
-		}
-		return out
-	}
-	for _, tc := range []struct{ key, want string }{
-		{"24h", "cdt-813-live,cdt-813-done-2h,cdt-813-done-5h,cdt-813-halt-11h,cdt-813-new"},
-		{"7d", "cdt-813-live,cdt-813-done-2h,cdt-813-done-5h,cdt-813-halt-11h," +
-			"cdt-813-done-3d,cdt-813-new"},
-		{"all", "cdt-813-live,cdt-813-done-2h,cdt-813-done-5h,cdt-813-halt-11h," +
-			"cdt-813-done-3d,cdt-813-new"},
-	} {
-		if got := strings.Join(lanes(tc.key), ","); got != tc.want {
-			t.Errorf("the %s window draws %v, want %v (AC2)", tc.key, got, tc.want)
-		}
+			"view draws unnamed (CDT-868 AC3)")
 	}
 
-	// The lanes the Active default leaves out are exactly the finished runs the
-	// window names: the set the view now draws. The parked halt stays Active
-	// through the served needs_operator flag, the flag the board's own fold sets
-	// on a halt that still pages its operator.
+	// The model over the journal: the lanes are exactly the Active set, and the
+	// parked halt stays in it through the served needs_operator flag — the flag
+	// the page's own fold sets on a halt that still pages its operator.
 	keys := jsActiveRowKeys(t, js)
 	rows := cdt813TimelineRows(t)
+	var lanes []string
 	var dropped []string
-	for _, r := range lanes("24h") {
-		for _, row := range rows {
-			if row.RunID != r {
-				continue
-			}
-			if !row.NeedsOperator && !containsString(keys, jsStateKey(row.State)) {
-				dropped = append(dropped, r)
-			}
+	for _, r := range rows {
+		if r.NeedsOperator || containsString(keys, jsStateKey(r.State)) {
+			lanes = append(lanes, r.RunID)
+			continue
 		}
+		dropped = append(dropped, r.RunID)
 	}
-	if strings.Join(dropped, ",") != "cdt-813-done-2h,cdt-813-done-5h" {
-		t.Errorf("the runs the Active tab drops inside the 24 h window are %v, want the "+
-			"two finished runs the lanes now carry (AC2)", dropped)
+	if got := strings.Join(lanes, ","); got != "cdt-813-live,cdt-813-halt-11h,cdt-813-new" {
+		t.Errorf("the lanes draw %v, want the Active set the page's filter names "+
+			"(CDT-868 AC3)", got)
 	}
-	// The header names every lane it draws: the count is the lane set's length,
-	// so the five rows above read "5 runs" at "24 h".
-	if n := len(lanes("24h")); n != 5 {
-		t.Errorf("the 24 h window draws %d lanes, want the five runs the header "+
-			"counts (AC2)", n)
+	if got := strings.Join(dropped, ","); got != "cdt-813-done-2h,cdt-813-done-5h,cdt-813-done-3d" {
+		t.Errorf("the runs the shared Active filter leaves out are %v, want the three "+
+			"finished runs every mode leaves together (CDT-868 AC3)", got)
+	}
+	// Three lanes, and the head says three.
+	if n := len(lanes); n != 3 {
+		t.Errorf("the lane set is %d rows, want the three the head counts (CDT-868 AC3)", n)
 	}
 }
 
@@ -19247,8 +19291,13 @@ func TestTheStalledBadgeNamesItsReasonAndDuration(t *testing.T) {
 			t.Errorf("the detail status badge draws no %s (CDT-836 AC4)", want)
 		}
 	}
-	if !strings.Contains(js, "const stall = stalledBadgeLine(r);\n  if (stall) badge.title = stall;") {
-		t.Error("the Console's badge cell carries no stalled reading (CDT-836 AC4)")
+	// CDT-868 AC5/AC7: the Console's badge cell is gone; the board card's meta
+	// line carries the same reading on its tooltip.
+	if !strings.Contains(js, "const stall = stalledBadgeLine(r);\n  if (stall) words.title = stall;") {
+		t.Error("the board card's meta line carries no stalled reading (CDT-836 AC4, CDT-868 AC7)")
+	}
+	if strings.Contains(js, "if (stall) badge.title = stall;") {
+		t.Error("app.js keeps the Console's badge cell: the Console page is removed (CDT-868 AC5)")
 	}
 	if !strings.Contains(cssBlock(t, css, ".stall-reason"), "color: var(--t2)") {
 		t.Error(".stall-reason is not the page's grey: the reason line is not an alarm")

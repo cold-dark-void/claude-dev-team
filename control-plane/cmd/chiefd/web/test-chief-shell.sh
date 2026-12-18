@@ -146,7 +146,7 @@ has AC1 "the inbox paints both counts" "$APP" "updateRailCounts(rows, waiting)"
 # aria-current names the current item, and Runs stays current for its modes.
 has AC1 "the rail marks the current row" "$APP" '$(id).setAttribute("aria-current", "page")'
 has AC1 "the rail clears the others" "$APP" '$(id).removeAttribute("aria-current")'
-has AC1 "the runs modes mark the Runs row" "$APP" 'board: "board", kanban: "board", timeline: "board", detail: "board",'
+has AC1 "the runs modes mark the Runs row" "$APP" 'const RAIL_ROW = { runs: "runs", detail: "runs" };'
 has AC1 "the row is read through the id table" "$APP" 'const railRow = RAIL_ROW_ID[view] || "";'
 has AC1 "the mark follows that table" "$APP" 'if (id === railRow) $(id).setAttribute("aria-current", "page");'
 count_is AC1 "the markup starts on Needs you" "$INDEX" 'id="nav-triage" type="button" aria-current="page"' 1
@@ -155,16 +155,16 @@ count_is AC1 "the markup starts on Needs you" "$INDEX" 'id="nav-triage" type="bu
 section "AC2 — the page header, the breadcrumb, the Run a ticket seam"
 
 count_is AC2 "one Needs-you head" "$INDEX" 'data-page-head="needs"' 1
-count_is AC2 "one Runs head per view mode" "$INDEX" 'data-page-head="runs"' 3
+count_is AC2 "one Runs head for all three modes" "$INDEX" 'data-page-head="runs"' 1
 count_is AC2 "one Chat head" "$INDEX" 'data-page-head="chat"' 1
 count_is AC2 "one Today head" "$INDEX" 'data-page-head="today"' 1
 # The parts are built (CDT-867 Copy-extract): index.html mounts one per part,
 # app.js ships one canonical fragment for each, and the head's row decides
 # which parts it gets.
-count_is AC2 "the six heads mount a title" "$INDEX" '<i data-head="title"></i>' 6
-count_is AC2 "the five non-home heads mount the breadcrumb" "$INDEX" '<i data-head="crumb"></i>' 5
-count_is AC2 "the three Runs heads mount the view modes" "$INDEX" '<i data-head="modes"></i>' 3
-count_is AC2 "the six heads mount the Run a ticket verb" "$INDEX" '<i data-head="verb"></i>' 6
+count_is AC2 "the four heads mount a title" "$INDEX" '<i data-head="title"></i>' 4
+count_is AC2 "the three non-home heads mount the breadcrumb" "$INDEX" '<i data-head="crumb"></i>' 3
+count_is AC2 "the Runs head mounts the view modes" "$INDEX" '<i data-head="modes"></i>' 1
+count_is AC2 "the four heads mount the Run a ticket verb" "$INDEX" '<i data-head="verb"></i>' 4
 has AC2 "the title fragment is the shell's one" "$APP" "const PAGE_TITLE_HTML = '<h1 class=\"@CLASS@\"@CONF@>@TITLE@</h1>';"
 has AC2 "the breadcrumb fragment is the shell's one" "$APP" "'<a class=\"b g page-crumb\" href=\"/needs\" data-page-crumb>‹ Needs you</a>'"
 has AC2 "the modes fragment is the shell's one" "$APP" '<div class="page-modes" role="group" aria-label="Runs view mode" data-runs-modes>'
@@ -223,17 +223,18 @@ has AC3 "the map is the router's one read" "$APP" 'return REDIRECTS[path] || "";
 has AC3 "chiefd aliases the three old homes" "$GO_WEB" '"/summary": "/today",'
 has AC3 "chiefd aliases triage" "$GO_WEB" '"/triage": "/needs",'
 has AC3 "chiefd aliases kanban" "$GO_WEB" '"/kanban": "/runs?view=board",'
-has AC3 "the modes are one table" "$APP" 'const RUNS_MODE_VIEW = { list: "board", board: "kanban", timeline: "timeline" };'
-has AC3 "an unknown mode is list" "$APP" 'return RUNS_MODE_VIEW[mode] ? mode : "list";'
+has AC3 "the modes are one table" "$APP" 'const RUNS_MODE_PATHS = Object.fromEntries('
+has AC3 "an unknown mode is list" "$APP" 'return RUNS_MODE_PATHS[mode] ? mode : "list";'
 has AC3 "the mode rides the query, not a path" "$APP" 'const mode = params.get("view") || "";'
-has AC3 "/runs answers its mode" "$APP" 'if (at.path === "/runs") return RUNS_MODE_VIEW[runsModeOf(at.params)];'
+has AC3 "the view is the path table's one Runs row" "$APP" \
+  'summary: "/today", triage: "/needs", runs: "/runs", chat: "/chat",'
 count_is AC3 "the modes fragment offers List once" "$APP" 'href="/runs?view=list" data-runs-mode="list"' 1
 count_is AC3 "the modes fragment offers Board once" "$APP" 'href="/runs?view=board" data-runs-mode="board"' 1
 count_is AC3 "the modes fragment offers Timeline once" "$APP" 'href="/runs?view=timeline" data-runs-mode="timeline"' 1
 count_is AC3 "the mode tabs name their group once" "$APP" 'aria-label="Runs view mode"' 1
 has AC3 "the current mode wears aria-current" "$APP" 'tab.setAttribute("aria-current", "true");'
 equals AC3 "the views' canonical URLs" \
-  'summary: "/today", triage: "/needs", board: "/runs",' \
+  'summary: "/today", triage: "/needs", runs: "/runs", chat: "/chat",' \
   "$(grep -A1 '^const VIEW_PATHS = {' "$APP" | tail -1 | sed 's/^ *//')"
 
 # --- AC4: replaceState, no loop, and Back keeps the place -------------------
@@ -283,12 +284,12 @@ count_is CX "no title copy in the markup" "$INDEX" 'class="page-title"' 0
 count_is CX "no breadcrumb copy in the markup" "$INDEX" 'data-page-crumb' 0
 count_is CX "no modes copy in the markup" "$INDEX" 'class="page-modes"' 0
 count_is CX "no verb copy in the markup" "$INDEX" 'data-run-ticket-open' 0
-count_is CX "the markup carries twenty mounts" "$INDEX" '<i data-head=' 20
+count_is CX "the markup carries twelve mounts" "$INDEX" '<i data-head=' 12
 
 # The header table, read out of app.js, is the shell's shape in one place.
 ROWS=$(tr '\n' ' ' < "$APP" | sed -n 's/.*const PAGE_HEADS = \[//; s/\];.*//p')
 TABLE=""
-for H in inbox-head summary-head board-head kanban-head timeline-head chat-head; do
+for H in inbox-head summary-head runs-head chat-head; do
   R=$(printf '%s' "$ROWS" | sed -n 's/.*{ head: "'"$H"'"//p' | sed 's/},.*//')
   f() { printf '%s' "$1" | sed -n 's/.*'"$2"': "\([^"]*\)".*/\1/p'; }
   C=no; M=no
@@ -297,12 +298,12 @@ for H in inbox-head summary-head board-head kanban-head timeline-head chat-head;
   TABLE="$TABLE$H:$(f "$R" page):$(f "$R" title):$C:$M:$(f "$R" verb):$(f "$R" verbConf):$(f "$R" titleClass):$(f "$R" titleConf);"
 done
 equals CX "the shell's header table" \
-  "inbox-head:needs:Needs you:no:no:needs-run-ticket::inbox-title-h page-title:;summary-head:today:Today:yes:no:summary-run-ticket:primary-action::;board-head:runs:Runs:yes:yes:board-run-ticket:primary-action::;kanban-head:runs:Runs:yes:yes:kanban-run-ticket:primary-action::;timeline-head:runs:Runs:yes:yes:timeline-run-ticket:primary-action::timeline-title;chat-head:chat:Chat:yes:no:chat-run-ticket:primary-action::" \
+  "inbox-head:needs:Needs you:no:no:needs-run-ticket::inbox-title-h page-title:;summary-head:today:Today:yes:no:summary-run-ticket:primary-action::;runs-head:runs:Runs:yes:yes:runs-run-ticket:primary-action::;chat-head:chat:Chat:yes:no:chat-run-ticket:primary-action::" \
   "${TABLE%;}"
 
 # The shape tables the lanes drive the page through are published on the page,
 # so a lane reads the shell's shape instead of restating it.
-for T in PAGE_HEADS RAIL_ROW RAIL_ROW_ID RUNS_MODE_KEYS; do
+for T in PAGE_HEADS RAIL_ROW RAIL_ROW_ID RUNS_MODE_PATHS RUNS_MODES; do
   has CX "app.js publishes $T on the page" "$APP" "window.$T = $T;"
 done
 has CX "geometry.js reads the page's own rail map" "$GEOMETRY" '(window.RAIL_ROW || {})[view] || view'
@@ -319,9 +320,9 @@ hasnt CX "the live walk mirrors no mode table" "$WALK" "var MODE_TAB = {"
 # read a byte-identical string out of the app's own source, so no waiver line
 # is needed anywhere in this file.
 for LINE in 'summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",' \
-            'board: "nav-runs", kanban: "nav-runs", timeline: "nav-runs", detail: "nav-runs",' \
-            'board: "board", kanban: "board", timeline: "board", detail: "board",' \
-            'const RUNS_MODE_KEYS = { board: "list", kanban: "board", timeline: "timeline" };'; do
+            'runs: "nav-runs", detail: "nav-runs",' \
+            'const RAIL_ROW = { runs: "runs", detail: "runs" };' \
+            '["list", "runs-mode-list", "/runs?view=list"],'; do
   count_is CX "the canonical line ships once in app.js" "$APP" "$LINE" 1
   hasnt CX "geometry.js holds no copy of that line" "$GEOMETRY" "$LINE"
   hasnt CX "the deep-link lane holds no copy of that line" "$DLTEST" "$LINE"
@@ -428,18 +429,18 @@ else
             row AC2 "$3" "exactly $2" "$GOT" FAIL
           fi
         }
-        domcount 'data-run-ticket-open' 6 "the painted page has six seam verbs"
-        domcount 'data-page-crumb' 5 "the painted page has five breadcrumbs"
-        domcount 'data-runs-modes' 3 "the painted page has three Runs mode groups"
-        domcount 'data-runs-mode="list"' 3 "each group offers its List tab"
+        domcount 'data-run-ticket-open' 4 "the painted page has four seam verbs"
+        domcount 'data-page-crumb' 3 "the painted page has three breadcrumbs"
+        domcount 'data-runs-modes' 1 "the painted page has one Runs mode group"
+        domcount 'data-runs-mode="list"' 1 "the group offers its List tab"
         domcount '<i data-head=' 0 "no mount is left in the painted DOM"
         domcount '<h1 class="inbox-title-h page-title">Needs you</h1>' 1 "the home paints its title"
-        domcount '<h1 class="page-title">Runs</h1>' 2 "Runs paints its title in two modes"
-        domcount '<h1 class="page-title" data-conf="timeline-title">Runs</h1>' 1 "the timeline title keeps its marker"
+        domcount '<h1 class="page-title">Runs</h1>' 1 "Runs paints its title once for all modes"
+        domcount 'data-conf="timeline-title"' 0 "no mode marks the title as its own"
         domcount '<h1 class="page-title">Chat</h1>' 1 "Chat paints its title"
         domcount '<h1 class="page-title">Today</h1>' 1 "Today paints its title"
-        domcount 'Run a ticket<kbd class="verb-key" aria-hidden="true">⌘K</kbd>' 6 "each verb reads Run a ticket"
-        for V in needs summary board kanban timeline chat; do
+        domcount 'Run a ticket<kbd class="verb-key" aria-hidden="true">⌘K</kbd>' 4 "each verb reads Run a ticket"
+        for V in needs summary runs chat; do
           domcount "id=\"$V-run-ticket\"" 1 "the $V verb is painted"
         done
       fi

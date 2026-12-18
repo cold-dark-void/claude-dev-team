@@ -218,24 +218,25 @@ header {
 
 /* --- View routing (AC1) --------------------------------------------- */
 main { display: block; }
-body[data-view="triage"] #console,
 body[data-view="triage"] #route-view,
 body[data-view="detail"] #board,
+body[data-view="runs"] #board,
 body[data-view="route"] #board,
-body[data-view="route"] #console,
-body[data-view="console"] #board,
-body[data-view="console"] #route-view,
 body[data-view="summary"] #board,
-body[data-view="board"] #board,
-body[data-view="kanban"] #board,
-body[data-view="timeline"] #board,
-body[data-view="chat"] #board,
-body[data-view="summary"] #console,
-body[data-view="board"] #console,
-body[data-view="kanban"] #console,
-body[data-view="timeline"] #console,
-body[data-view="chat"] #console { display: none; }
+body[data-view="chat"] #board { display: none; }
 body:not([data-view="detail"]) #detail { display: none; }
+/* CDT-868 AC1/AC5: the Runs page is one section, and the mode it shows is the
+   body's own. A mode container the page does not show leaves the paint. */
+#runs-body { display: flex; flex: 1; min-height: 0; }
+.runs-mode { display: none; }
+body[data-view="runs"][data-runs-mode="list"] .runs-mode-list,
+body[data-view="runs"][data-runs-mode="board"] .runs-mode-board,
+body[data-view="runs"][data-runs-mode="timeline"] .runs-mode-timeline {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
 
 /* --- CDT-763-F2 (T14): the Today view (chief-linear today.html) --------
    The artboard's layout: the 44 px head — Today, the day line, the Run
@@ -391,13 +392,18 @@ body:not([data-view="detail"]) #detail { display: none; }
    det pane. The det pane docks into the kanban, timeline, and chat views, so
    the base carries the pane's own geometry; the board scope pins the runs
    layout below. */
-.board-view {
-  margin: 0;
+.runs-view {
+  margin: 1.6rem 0 0;
   display: flex;
   flex-direction: column;
   gap: 0;
+  /* CDT-763-F5 (driver item Timeline), carried on the one Runs view by
+     CDT-868 AC1: the plot's right margin. The painted plot — the lane's track,
+     its tick rules, its bars, and the now line — ends 24 px short of the
+     window's edge, so an open-ended bar that ends at now paints its cap. */
+  --timeline-inset: 24px;
 }
-.board-head {
+.runs-head {
   display: flex;
   gap: 6px;
   align-items: center;
@@ -406,10 +412,10 @@ body:not([data-view="detail"]) #detail { display: none; }
   padding: 0 16px 0 20px;
   border-bottom: 1px solid var(--line);
 }
-.board-head h2 { margin: 0 10px 0 0; font-size: 13px; font-weight: 600; }
-.board-filters { display: flex; gap: 6px; }
+.runs-head h2 { margin: 0 10px 0 0; font-size: 13px; font-weight: 600; }
+.runs-filters { display: flex; gap: 6px; }
 .board-sp { flex: 1; }
-.board-head-actions { display: flex; align-items: center; gap: 6px; }
+.runs-head-actions { display: flex; align-items: center; gap: 6px; margin: 0; }
 /* The tabs (runs.html:4): 24 px on a 5 px radius, the muted ink; the chosen
    tab rides the hover wash under the page's ink with the line2 edge. */
 .board-tab {
@@ -429,8 +435,15 @@ body:not([data-view="detail"]) #detail { display: none; }
   background: var(--hover);
   border-color: var(--line2);
 }
-.board-layout { display: flex; align-items: stretch; flex-wrap: nowrap; flex: 1; min-height: 0; }
-.board-list { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
+.board-layout {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.runs-scroll-list { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
 .board-rows { display: flex; flex-direction: column; }
 /* The group row (runs.html:6): 34 px of the sunk face with the group's icon,
    word, and live count. */
@@ -483,22 +496,32 @@ body:not([data-view="detail"]) #detail { display: none; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  /* The flat row's leading, stated as a number: the geometry lane measures the
+     cell's own line box, and the keyword "normal" has no number to read. */
+  line-height: 1.4;
 }
 .board-title {
   flex: 1;
   min-width: 0;
   font-weight: 400;
-  line-height: normal;
+  line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   overflow-wrap: normal;
   text-align: left;
 }
-.board-state { color: var(--t2); white-space: nowrap; }
+.board-state { color: var(--t2); white-space: nowrap; line-height: 1.4; }
 /* CDT-789 AC2: an age cell never wraps — the ladder's one word ("42m", "5h",
    "8d", "Nov 25") is the cell's whole content. */
-.board-age { width: 44px; flex: none; text-align: right; color: var(--t3); white-space: nowrap; }
+.board-age {
+  width: 44px;
+  flex: none;
+  text-align: right;
+  color: var(--t3);
+  white-space: nowrap;
+  line-height: 1.4;
+}
 /* The host chip (runs.html:8): 20 px on a 10 px radius, the muted ink on the
    chip token. */
 .chip {
@@ -532,7 +555,7 @@ body:not([data-view="detail"]) #detail { display: none; }
   overflow-y: auto;
   min-height: 0;
 }
-body[data-view="board"] .board-det {
+body[data-view="runs"][data-runs-mode="list"] .board-det {
   width: 368px;
   flex: none;
   max-width: none;
@@ -563,7 +586,10 @@ body[data-view="board"] .board-det {
 .board-det-status { display: flex; align-items: center; gap: 7px; }
 .h3 { font-weight: 400; margin: 0 0 8px; }
 .board-det-why { margin: 0 0 14px; }
-.board-det-why-body { margin: 0; color: var(--t2); line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-det-why-body { margin: 0; color: var(--t2); line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+/* CDT-868 AC9: the label sits above the single readable line; the log box below
+   carries the newest assistant text under the shared "Last output" heading. */
+.board-det-out { margin: 0 0 14px; }
 /* The log box (runs.html:27): the sunk face, the line edge, the mono tail. */
 .board-log {
   margin: 0;
@@ -576,7 +602,7 @@ body[data-view="board"] .board-det {
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.75;
-  white-space: pre-line;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 /* The steer composer (runs.html:28): the artboard's field — full width, the
@@ -613,47 +639,10 @@ body[data-view="board"] .board-det {
    columns of equal flex width over the board's own padding. The type and
    colors stay the epic's — every rule reads the shipped tokens, so the dark
    theme follows with no rule of its own. */
-.kanban-view {
-  margin: 1.6rem 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-.kanban-head {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: nowrap;
-  min-height: 44px;
-  padding: 0 16px 0 20px;
-  border-bottom: 1px solid var(--line);
-}
-.kanban-head h2 { margin: 0 10px 0 0; font-size: 13px; font-weight: 600; }
-.kanban-tabs { display: flex; gap: 2px; align-items: center; }
-.kanban-tab {
-  height: 24px;
-  display: flex;
-  align-items: center;
-  margin: 0;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--t2);
-  font: 400 13px var(--sans);
-  cursor: pointer;
-}
-.kanban-tab[aria-pressed="true"] {
-  color: var(--t1);
-  background: var(--hover);
-  border-color: var(--line2);
-}
-.kanban-head-actions { display: flex; gap: 6px; align-items: center; }
-.kanban-head-actions .b, .kanban-head-actions .kanban-filter { margin: 0; }
-#kanban-run-ticket { margin: 0; }
-/* R2 (CDT-753-C6): the toggle row — one chip per state that can open a column
-   of its own. The row wraps with the board; it never scrolls on its own. */
-.kanban-toggles { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px 20px 0; }
+.runs-head-actions .b, .runs-head-actions button { margin: 0; }
+#runs-run-ticket { margin: 0; }
+/* CDT-868 AC3: the board's per-state toggle row and the columns' own filter
+   chips retire with the page's ONE filter row, so no rule reaches them. */
 .kanban-layout { flex: 1; display: flex; gap: 12px; padding: 14px 16px; min-height: 0; }
 .drawer-slot { display: contents; }
 .kanban-columns {
@@ -750,32 +739,7 @@ body[data-view="board"] .board-det {
    lanes share, the bars drawn on the one shared window as pure CSS
    percentages, the dashed now line over them. Every rule reads the shipped
    tokens, so the dark theme follows with no rule of its own. */
-.timeline-view {
-  margin: 1.6rem 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  /* CDT-763-F5 (driver item Timeline): the plot's right margin. The painted
-     plot — the lane's track, its tick rules, its bars, and the now line —
-     ends this far inside the viewport's right edge, so a bar that reaches the
-     window's end paints its end cap instead of running off the page. One
-     literal, read by the axis, the lanes, and the now line. */
-  --timeline-inset: 24px;
-}
-.timeline-head {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: nowrap;
-  min-height: 44px;
-  padding: 0 16px 0 20px;
-  border-bottom: 1px solid var(--line);
-}
-.timeline-head h2 { margin: 0 10px 0 0; font-size: 13px; font-weight: 600; }
-/* The window toggles (CDT-790 AC4) ride the head's bar on the runs tabs' 24 px
-   box (.board-tab), so the 44 px head keeps its height. */
-.timeline-windows { display: flex; align-items: center; gap: 2px; }
-#timeline-count { margin: 0; font-size: 12px; color: var(--t3); }
+.timeline-count { margin: 0; font-size: 12px; color: var(--t3); }
 .timeline-layout { flex: 1; display: flex; min-height: 0; }
 .timeline-frame {
   flex: 1;
@@ -1615,91 +1579,10 @@ button.danger { background: transparent; border-color: transparent; color: var(-
 #action-stop { color: var(--danger); border-color: var(--danger-border); }
 :focus-visible { outline: 2px solid var(--accent-bar); outline-offset: 2px; }
 
-/* --- The console board ------------------------------------------------ */
-.groups { display: grid; gap: .8rem; }
-.group {
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--panel);
-}
-.group-head {
-  display: flex;
-  gap: .6rem .8rem;
-  align-items: center;
-  flex-wrap: wrap;
-  padding: .4rem .6rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel2);
-  border-radius: 12px 12px 0 0;
-}
-.group-ticket { margin: 0; font: 400 .98rem/1.2 var(--mono); }
-.group-count { font: .74rem/1 var(--mono); color: var(--muted); }
-.spread { display: flex; gap: 2px; flex: 1 1 4rem; min-width: 3rem; max-width: 12rem; height: .5rem; }
-.spread-seg { flex: 1; border-radius: 1px; background: var(--st, var(--st-new)); }
-.group-cards { display: grid; gap: 1px; background: var(--border); }
-.run-card {
-  border-left: 3px solid var(--st, var(--st-new));
-  background: var(--panel);
-  padding: .5rem .6rem .55rem;
-}
-.run-card[data-selected="true"] { background: var(--accent-soft); }
-.run-top { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
-.attempt {
-  font: 400 .74rem/1.6 var(--mono);
-  color: var(--bg);
-  background: var(--text);
-  border: 0;
-  border-radius: 3px;
-  padding: 0 .4rem;
-  margin: 0;
-}
-.run-pick {
-  font: 600 .9rem/1.4 var(--mono);
-  border: 0;
-  border-bottom: 1px dashed var(--muted);
-  background: none;
-  color: var(--text);
-  padding: 0 0 1px;
-  margin: 0;
-  cursor: pointer;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.run-pick:hover { color: var(--accent); border-bottom-color: var(--accent); }
-.badge {
-  margin: 0;
-  padding: 3px 10px;
-  border: 1px solid var(--border2);
-  border-radius: 999px;
-  font: 600 12px/1.5 var(--sans);
-  color: var(--t2);
-  background: var(--panel);
-  overflow-wrap: anywhere;
-}
-.meta {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
-  gap: .1rem .8rem;
-  margin: .45rem 0 0;
-}
-.meta div { min-width: 0; }
-.meta dt { font-size: .68rem; color: var(--muted); }
-.meta dd {
-  margin: 0;
-  font: .8rem/1.35 var(--mono);
-  overflow-wrap: anywhere;
-}
-.empty {
-  border: 1px dashed var(--border2);
-  border-radius: 8px;
-  padding: 1rem;
-  color: var(--muted);
-  text-align: center;
-}
-.muted { color: var(--muted); }
+/* --- CDT-868 AC5: the console board is gone ----------------------------
+   .groups/.group/.group-head/.group-cards/.run-card and the console command
+   row are the removed page's own classes; no shipped surface carries them. */
 
-/* CDT-763-F3 ruling T9 retires the v1 Halts/Queue/Checks panel set with the
-   "Details" disclosure that opened them. */
 /* --- CDT-698-C7: the Chat view (artboard 05, ChatFirst) --------------
    The artboard's column: the Chief's head over the page's one thread, the
    thread's bubbles aligned by speaker with the artboard's asymmetric
@@ -1996,363 +1879,15 @@ body.dark .palette-backdrop { background: rgba(0, 0, 0, .55); }
   text-decoration: underline;
 }
 
-/* --- CDT-763-F2: the Console view is chief-linear's console.html ---------
-   Every rule is scoped to body[data-view="console"], so no other view's
-   computed values move. The geometry is the artboard's — its board head, its
-   flat run rows, its command footer, and its 420px det — and every value
-   inside them is the journal's. The measured roles (view-root,
-   console-header, run-row, command-input, selected-run, journal-row) each
-   state the artboard's own box; the conformance checker reads those boxes
-   against the reference page. */
-
-/* Full-bleed: body carries margin:0 auto, max-width:80rem, and 1rem of
-   side padding, which measures the bar at 1152, not the artboard's 1265.
-   The wide block's #console max-width follows the body, so it goes too. */
-body[data-view="console"] { margin: 0; max-width: none; padding: 0; }
-body[data-view="console"] #console { max-width: none; }
-
-/* The artboard's face on the full-bleed root: the exact "Inter, sans-serif"
-   list, never var(--sans) — Layer B compares the computed font-family
-   string — with the artboard's 13px/400 on its ink and surface. Every
-   console element inherits the computed value from here; the mono surfaces
-   (the address, the run ids, the journal, the command) state their own
-   face. */
-body[data-view="console"] [data-conf="view-root"] {
-  font-family: Inter, sans-serif;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: normal;
-  color: var(--text);
-  background: var(--app);
-}
-/* C1 (ruling 3e92aabf): the artboard's root is a flex column with the 820 px
-   min-height and the panes are its flexing row, so the view measures the
-   artboard's 820 px with the disclosure row under them. */
-body[data-view="console"] .console-view {
-  margin: 0;
-  min-height: var(--view-fill);
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-}
-
-/* The board head (console.html): the view's name, the loopback address, the
-   uptime, and the grouping toggle at the right edge. */
-body[data-view="console"] .console-bar {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 16px 0 20px;
-  margin: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-}
-body[data-view="console"] .console-bar h2 {
-  margin: 0 10px 0 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-body[data-view="console"] .console-addr {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--t3);
-}
-body[data-view="console"] .console-status {
-  display: flex;
-  gap: 14px;
-  margin-right: 8px;
-  flex-wrap: nowrap;
-}
-body[data-view="console"] .console-status-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--t2);
-  font-size: 12px;
-}
-/* The artboard's 6px ok dot (console.html, the head): the up state's green
-   is the system's own --ok; the down state is grey. */
-body[data-view="console"] .console-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--t3);
-  flex: none;
-}
-body[data-view="console"] .console-dot[data-state="ok"] { background: var(--ok); }
-
-/* The two panes (console.html): the list flexes, the det is the artboard's
-   fixed 420px column. */
-body[data-view="console"] .console-panes { display: flex; flex-wrap: wrap; flex: 1; }
-body[data-view="console"] .console-runs {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-x: auto;
-}
-body[data-view="console"] .console-picked {
-  flex: none;
-  width: 420px;
-  margin: 0;
-  border-left: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-}
-
-/* The column head and the run row share the artboard's grid: the 14px icon
-   column, the run id, the 90px state, the 60px host, and the 44px beat. */
-body[data-view="console"] .console-columns,
-body[data-view="console"] .run-card {
-  display: grid;
-  grid-template-columns: 14px minmax(0, 1fr) 90px 60px 44px;
-  gap: 10px;
-  align-items: center;
-}
-body[data-view="console"] .console-columns {
-  min-height: 32px;
-  padding: 0 20px;
-  color: var(--t3);
-  font-size: 12px;
-  border-bottom: 1px solid var(--line);
-}
-body[data-view="console"] .console-columns span { min-width: 0; }
-
-/* The run list is flat by default (ruling R4): the cards land in
-   #ticket-groups on the view's own block flow, one under the other, so the
-   list's pitch is the row's own box. The per-ticket grouping the retired
-   toggle used to open rides inside the runs pane unmeasured: its wrappers
-   carry no inset, so a row's width is the pane's width. */
-body[data-view="console"] .groups { display: block; }
-body[data-view="console"] .group {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-body[data-view="console"] .group-cards { display: block; }
-body[data-view="console"] .group-head {
-  gap: .5rem .8rem;
-  padding: 6px 20px;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-}
-body[data-view="console"] .group-ticket { font-size: 12.5px; }
-body[data-view="console"] .group-count { font-size: 11px; }
-body[data-view="console"] .spread { height: 6px; max-width: 8rem; }
-
-/* The toggles: the artboard's .b.g chips (console.html carries the grouping
-   toggle on the head; the disclosure rides the det's head). The pressed chip
-   wears the page's primary. */
-body[data-view="console"] .console-toggles {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 0;
-}
-body[data-view="console"] [data-conf="console-toggle"] { margin: 0; }
-body[data-view="console"] .console-toggle[aria-pressed="true"] {
-  border-color: var(--btn);
-  background: var(--btn);
-  color: var(--btn-t);
-}
-
-/* The run row (console.html): the artboard's 34px row on its transparent
-   surface, the picked row on its var(--hover) surface. */
-body[data-view="console"] .run-card {
-  min-height: 34px;
-  padding: 0 20px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-}
-body[data-view="console"] .run-card[data-selected="true"] { background: var(--hover); }
-/* The state icon leads the row (the system's one coloured element); the cell
-   paints no per-state colour (CDT-763-F2 T17). */
-body[data-view="console"] .run-card .run-glyph {
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 400;
-  line-height: normal;
-  color: var(--t3);
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-}
-body[data-view="console"] .run-pick {
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 400;
-  line-height: normal;
-  color: var(--t1);
-  border: 0;
-  padding: 0;
-  margin: 0;
-  background: none;
-  text-align: left;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-body[data-view="console"] .run-card .badge {
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: normal;
-  color: var(--t2);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  min-width: 0;
-  white-space: nowrap;
-}
-body[data-view="console"] .run-host {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--t2);
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-body[data-view="console"] .run-age {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--t3);
-  text-align: right;
-  min-width: 0;
-  white-space: nowrap;
-}
-
-/* The command footer (console.html): the mono input and the primary Run verb
-   at the list's foot. */
-body[data-view="console"] .console-command {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: auto;
-  padding: 12px 16px;
-  border-top: 1px solid var(--line);
-}
-body[data-view="console"] .console-command-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 300px;
-  margin: 0;
-  font-size: 12px;
-}
-body[data-view="console"] [data-conf="command-input"] {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 400;
-  height: 32px;
-  padding: 0 10px;
-  margin: 0;
-  border: 1px solid var(--line2);
-  border-radius: 6px;
-  background: var(--app);
-  color: var(--t1);
-}
-body[data-view="console"] .console-command .b { margin: 0; }
-body[data-view="console"] .console-key { margin: 0; }
-
-/* The det (console.html): the icon head over the mono id, the acts row, the
-   journal, and the session tail. */
-body[data-view="console"] .console-picked-head {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 18px 20px 0;
-}
-body[data-view="console"] .console-picked-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-body[data-view="console"] [data-conf="selected-run"] {
-  font-family: var(--mono);
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--t1);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-body[data-view="console"] .console-picked-verbs {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin: 0 0 18px;
-}
-body[data-view="console"] .console-picked-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 0 20px 18px;
-  line-height: 1.7;
-}
-/* The row prints its payload on its own line. The journal's payload is the
-   row's raw JSON, so the tail folds behind the ellipsis and the note carries
-   the full bytes as its title — the run page's journal fold, the same
-   shape. */
-body[data-view="console"] [data-conf="journal-row"] {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-body[data-view="console"] .console-note {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--t1);
-}
-/* The journal window: the artboard's mono column (console.html, the Journal
-   head) — every row one line of clock, kind, and note on the 2 leading. */
-body[data-view="console"] .console-journal {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0 0 16px;
-  padding: 0;
-  list-style: none;
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 2;
-}
-body[data-view="console"] .journal-ts { color: var(--t3); }
-body[data-view="console"] .journal-kind { color: var(--t1); }
-body[data-view="console"] .journal-note { color: var(--t2); overflow-wrap: anywhere; }
-body[data-view="console"] .console-tail {
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.75;
-  color: var(--t1);
-  background: var(--sunk);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 10px 12px;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
+/* --- CDT-868 AC5: the Console view is gone ------------------------------
+   The Console page, its bar, its run list, and its picked pane leave the sheet
+   with the page: /console redirects to /runs, the shell carries no #console
+   view and no #ticket-groups list, so no rule reaches them. The console's
+   journal-row prose stays below the shared-scope rules, because the run page's
+   own activity list reads the same classes. */
 
 /* --- CDT-715-C4: Kanban (03) and Timeline (04) wear their artboards -----
-   Every rule is scoped to body[data-view="kanban"] or body[data-view=
+   Every rule is scoped to body[data-view="runs"][data-runs-mode="board"] or body[data-view=
    "timeline"], so no other view's computed values move. The geometry is
    the artboard's — Kanban.html's grid, cards, and tracks; Timeline.html's
    frame, bars, and bottom pane — and every value inside them is the
@@ -2363,15 +1898,15 @@ body[data-view="console"] .console-tail {
    of side padding, which measures the root at 1233, not the artboard's
    1265. Main's content width becomes 1201 — the number every measured
    width cell on these two views derives from. */
-body[data-view="kanban"] { margin: 0; max-width: none; padding: 0; }
-body[data-view="timeline"] { margin: 0; max-width: none; padding: 0; }
+body[data-view="runs"][data-runs-mode="board"] { margin: 0; max-width: none; padding: 0; }
+body[data-view="runs"][data-runs-mode="timeline"] { margin: 0; max-width: none; padding: 0; }
 
 /* The artboards' face on the full-bleed root (kanban.html, Timeline.html:23):
    the exact "Inter, sans-serif" list, never var(--sans) — Layer B compares
    the computed font-family string. The live view-root[0] is <main> (C3 r2);
    the board's head and layout draw their own frame, so the root carries no
    padding of its own. */
-body[data-view="kanban"] [data-conf="view-root"] {
+body[data-view="runs"][data-runs-mode="board"] [data-conf="view-root"] {
   font-family: Inter, sans-serif;
   color: var(--text);
   padding: 0;
@@ -2381,8 +1916,8 @@ body[data-view="kanban"] [data-conf="view-root"] {
   min-height: var(--view-fill);
   box-sizing: border-box;
 }
-body[data-view="kanban"] .kanban-view[data-conf="view-root"] { padding: 0; gap: 0; min-height: var(--view-fill); }
-body[data-view="timeline"] [data-conf="view-root"] {
+body[data-view="runs"][data-runs-mode="board"] .runs-view[data-conf="view-root"] { padding: 0; gap: 0; min-height: var(--view-fill); }
+body[data-view="runs"][data-runs-mode="timeline"] [data-conf="view-root"] {
   font-family: Inter, sans-serif;
   color: var(--text);
   /* The chart is full-bleed (timeline.html:10-11): the label column starts at
@@ -2399,7 +1934,7 @@ body[data-view="timeline"] [data-conf="view-root"] {
    the page top, so the shipped 1.6rem top margin goes, and the root's own 20 px
    rhythm replaces the shipped 16 px. The head then lands at y 28 and the table
    at y 90 under a 42 px head. */
-body[data-view="timeline"] .timeline-view[data-conf="view-root"] {
+body[data-view="runs"][data-runs-mode="timeline"] .runs-view[data-conf="view-root"] {
   margin: 0;
   padding: 0;
   gap: 20px;
@@ -2408,7 +1943,7 @@ body[data-view="timeline"] .timeline-view[data-conf="view-root"] {
 
 /* The board's rhythm (T14): the section starts at the page top, the head
    draws its own 44 px bar, and the layout carries the artboard's board pad. */
-body[data-view="kanban"] .kanban-view[data-conf="view-root"] {
+body[data-view="runs"][data-runs-mode="board"] .runs-view[data-conf="view-root"] {
   margin: 0;
   padding: 0;
   gap: 0;
@@ -2417,23 +1952,23 @@ body[data-view="kanban"] .kanban-view[data-conf="view-root"] {
 }
 /* The columns stretch: the board is the root's flexing row, so the grid fills
    the layout and each column fills the grid row. */
-body[data-view="kanban"] .kanban-layout { flex: 1; align-items: stretch; }
-body[data-view="kanban"] .kanban-columns { align-items: stretch; }
+body[data-view="runs"][data-runs-mode="board"] .kanban-layout { flex: 1; align-items: stretch; }
+body[data-view="runs"][data-runs-mode="board"] .kanban-columns { align-items: stretch; }
 /* K2 (ruling 3e92aabf): the column box is the artboard's section — no 1.6rem
    section margin, and no border: the state icon carries the colour. */
-body[data-view="kanban"] .kanban-column { margin: 0; border: 0; }
+body[data-view="runs"][data-runs-mode="board"] .kanban-column { margin: 0; border: 0; }
 /* K2: the column head rides the artboard's own line box (kanban.html's h4 —
    13 px at normal leading). */
-body[data-view="kanban"] .kanban-column-head { line-height: normal; }
+body[data-view="runs"][data-runs-mode="board"] .kanban-column-head { line-height: normal; }
 /* The card stack rides the artboard's own 8 px pitch (the card's margin). */
-body[data-view="kanban"] .kanban-cards { gap: 0; }
+body[data-view="runs"][data-runs-mode="board"] .kanban-cards { gap: 0; }
 /* K4 (ruling 3e92aabf): the card's top line is the artboard's ticket-and-host
    row (Kanban.dc.html:43): the host chip is 11 px at normal leading with no
    border, which measures 17.53 px. The shipped 11.5 px chip with its 1 px
    border at the page's 1.45 leading measured 22.67 px and pushed the whole card
    4.67 px taller. CDT-763-F3 (QA P3): the folded card's pill wore this box
    too; the pill retired with it (the driver's round-3 word on BOARD). */
-body[data-view="kanban"] .kanban-host {
+body[data-view="runs"][data-runs-mode="board"] .kanban-host {
   font-size: 11px;
   line-height: normal;
   border: 0;
@@ -2447,8 +1982,8 @@ body[data-view="kanban"] .kanban-host {
    state, so it rides the accent; the board measures the row in its default,
    all-off state. The [data-conf] selector is the role Layer A reads its type
    rows from, so the size and weight ride longhands. */
-body[data-view="kanban"] .kanban-toggle,
-body[data-view="kanban"] [data-conf="kanban-toggle"] {
+body[data-view="runs"][data-runs-mode="board"] .kanban-toggle,
+body[data-view="runs"][data-runs-mode="board"] [data-conf="kanban-toggle"] {
   display: inline-flex;
   align-items: center;
   margin: 0;
@@ -2462,7 +1997,7 @@ body[data-view="kanban"] [data-conf="kanban-toggle"] {
   font-weight: 400;
   cursor: pointer;
 }
-body[data-view="kanban"] .kanban-toggle[aria-pressed="true"] {
+body[data-view="runs"][data-runs-mode="board"] .kanban-toggle[aria-pressed="true"] {
   background: var(--text);
   color: var(--panel);
   border-color: var(--text);
@@ -2473,8 +2008,8 @@ body[data-view="kanban"] .kanban-toggle[aria-pressed="true"] {
    this scope's tokens. The shared `.chip` is untouched. The [data-conf]
    selector is the role Layer A reads its type rows from, so the size and
    weight ride longhands. */
-body[data-view="kanban"] .kanban-filter,
-body[data-view="kanban"] [data-conf="kanban-filter"] {
+body[data-view="runs"][data-runs-mode="board"] .kanban-filter,
+body[data-view="runs"][data-runs-mode="board"] [data-conf="kanban-filter"] {
   display: inline-flex;
   align-items: center;
   margin: 0;
@@ -2488,7 +2023,7 @@ body[data-view="kanban"] [data-conf="kanban-filter"] {
   font-weight: 400;
   cursor: pointer;
 }
-body[data-view="kanban"] .kanban-filter[aria-pressed="true"] {
+body[data-view="runs"][data-runs-mode="board"] .kanban-filter[aria-pressed="true"] {
   background: var(--text);
   color: var(--panel);
   border-color: var(--text);
@@ -2500,10 +2035,10 @@ body[data-view="kanban"] .kanban-filter[aria-pressed="true"] {
    source for the box these controls share with every other screen's verb row.
    The head's .tab row keeps chief-linear/ui.css:29's own 24 px. */
 .b,
-body[data-view="kanban"] .kanban-toggle,
-body[data-view="kanban"] [data-conf="kanban-toggle"],
-body[data-view="kanban"] .kanban-filter,
-body[data-view="kanban"] [data-conf="kanban-filter"] {
+body[data-view="runs"][data-runs-mode="board"] .kanban-toggle,
+body[data-view="runs"][data-runs-mode="board"] [data-conf="kanban-toggle"],
+body[data-view="runs"][data-runs-mode="board"] .kanban-filter,
+body[data-view="runs"][data-runs-mode="board"] [data-conf="kanban-filter"] {
   height: 26px;
 }
 
@@ -2512,7 +2047,7 @@ body[data-view="kanban"] [data-conf="kanban-filter"] {
 
 /* The card's pick cover (r3): the whole card is the pick; the cover sits
    under the card's words so their own clicks land on them. */
-body[data-view="kanban"] .kanban-card-pick {
+body[data-view="runs"][data-runs-mode="board"] .kanban-card-pick {
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -2537,7 +2072,7 @@ body[data-view="kanban"] .kanban-card-pick {
 /* CDT-763-F3 (ruling T7): the head is the shared chief-linear bar verbatim
    (ui.css:27) — the 44 px row, the 6 px gap, the 20 px inset that lands the
    title on 244 like every other screen, and the bottom rule. */
-body[data-view="timeline"] .timeline-head {
+body[data-view="runs"][data-runs-mode="timeline"] .runs-head {
   align-items: center;
   gap: 6px;
   padding: 0 16px 0 20px;
@@ -2547,41 +2082,21 @@ body[data-view="timeline"] .timeline-head {
    Next-up card wear the artboard's type, read by the checker's exact-selector
    rule (layerA.awk liveRoleDecl). The title rides the heading chrome, the way
    the C5 Main title does: it is a heading label, so the word is static. */
-body[data-view="timeline"] [data-conf="timeline-title"] {
+body[data-view="runs"][data-runs-mode="timeline"] [data-conf="timeline-title"] {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
   line-height: normal;
   letter-spacing: 0;
 }
-body[data-view="timeline"] [data-conf="timeline-head"] {
+body[data-view="runs"][data-runs-mode="timeline"] [data-conf="timeline-head"] {
   margin: 0;
   font-size: 12px;
   line-height: normal;
   color: var(--t3);
 }
-body[data-view="timeline"] .timeline-modes {
-  display: flex;
-  gap: 2px;
-}
-body[data-view="timeline"] .timeline-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  font: 400 13px Inter, sans-serif;
-  color: var(--t2);
-}
-body[data-view="timeline"] .timeline-pill[aria-current="true"] {
-  color: var(--t1);
-  background: var(--hover);
-  border-color: var(--line2);
-}
-
 /* The bar's type (T14, timeline.html): the artboard's 12 px t2 reading. */
-body[data-view="timeline"] [data-conf="timeline-bar"] {
+body[data-view="runs"][data-runs-mode="timeline"] [data-conf="timeline-bar"] {
   font-size: 12px;
   font-weight: 400;
 }
@@ -2589,9 +2104,9 @@ body[data-view="timeline"] [data-conf="timeline-bar"] {
 /* The axis and the lane's two lines ride the artboard's normal leading
    (timeline.html): the tick row is 34 px and a lane is the artboard's 44 px
    row, which is what puts every bar 12 px into its track. */
-body[data-view="timeline"] .timeline-axis { line-height: normal; }
-body[data-view="timeline"] .timeline-tick { line-height: normal; }
-body[data-view="timeline"] .timeline-ticket { line-height: normal; }
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-axis { line-height: normal; }
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-tick { line-height: normal; }
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket { line-height: normal; }
 
 /* The bar's surface is the theme's own grey (T26 — the canvas palettes died
    in the tokens commit; the state icon carries the colour). */
@@ -2602,8 +2117,8 @@ body[data-view="timeline"] .timeline-ticket { line-height: normal; }
    the now line — ends 24 px inside the viewport's right edge and every bar's
    end cap paints inside it. The lane's own bottom rule keeps the full width:
    it is the row's rule, not the plot's (timeline.html:17-21). */
-body[data-view="timeline"] .timeline-axis,
-body[data-view="timeline"] .timeline-lane {
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-axis,
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-lane {
   padding-right: var(--timeline-inset, 24px);
 }
 
@@ -2612,8 +2127,8 @@ body[data-view="timeline"] .timeline-lane {
    the PAINTED PLOT (app.js `--timeline-now-frac`), so the rule rides the
    track's own span — 260 px of label column, then the plot, stopping on its
    24 px inset. The clamp keeps the rule's own 1 px inside the plot. */
-body[data-view="timeline"] .timeline-lanes { position: relative; }
-body[data-view="timeline"] .timeline-lanes::after {
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-lanes { position: relative; }
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-lanes::after {
   content: "";
   position: absolute;
   /* The window ends at now, so the reading lands on the plot's right edge.
@@ -2627,7 +2142,7 @@ body[data-view="timeline"] .timeline-lanes::after {
 }
 
 /* --- CDT-715-C5: Main (01) and Run detail (06) wear their artboards -------
-   Every rule is scoped to body[data-view="board"] or body[data-view="detail"],
+   Every rule is scoped to body[data-view="runs"][data-runs-mode="list"] or body[data-view="detail"],
    so no other view's computed values move. The geometry is the artboard's —
    its shell, its table and pills, its drawer log, its fact cards, its journal
    window, and its steer island — and every value inside them is the journal's.
@@ -2637,13 +2152,13 @@ body[data-view="timeline"] .timeline-lanes::after {
 /* The shell (Main.html:25, RunDetail.html:23): body carries margin:0 auto,
    max-width:80rem, and 1rem of side padding, which measures the root at 1233,
    not the artboard's 1265. */
-body[data-view="board"],
+body[data-view="runs"][data-runs-mode="list"],
 body[data-view="detail"] { margin: 0; max-width: none; padding: 0; }
 
 /* The artboard's face on the root (Main.html:25, RunDetail.html:23): the exact
    two-family list, never var(--sans) — Layer B compares the computed
    font-family string, and :root --sans expands to the five-family stack. */
-body[data-view="board"] [data-conf="view-root"],
+body[data-view="runs"][data-runs-mode="list"] [data-conf="view-root"],
 body[data-view="detail"] [data-conf="view-root"] {
   font-family: Inter, sans-serif;
   color: var(--text);
@@ -2651,7 +2166,7 @@ body[data-view="detail"] [data-conf="view-root"] {
 
 /* Main is a wrapping flex row so the content column keeps its flex sizing;
    the rail lives in the shared header, outside main. */
-body[data-view="board"] main {
+body[data-view="runs"][data-runs-mode="list"] main {
   display: flex;
   flex-wrap: wrap;
   min-height: var(--view-fill);
@@ -2659,7 +2174,7 @@ body[data-view="board"] main {
 /* The content column (Main.html:42): the header, the table, and the drawer.
    The shared rail's width is paid by the generic main margin, so the column
    carries no margin of its own. */
-body[data-view="board"] #view-board {
+body[data-view="runs"][data-runs-mode="list"] #view-runs {
   flex: 999 1 560px;
   min-width: 0;
   margin: 0;
@@ -2670,7 +2185,7 @@ body[data-view="board"] #view-board {
 }
 /* The runs body fills the content column: the list and the det pane share the
    row and the pane scrolls its own overflow. */
-body[data-view="board"] .board-layout { flex: 1; min-height: 0; }
+body[data-view="runs"][data-runs-mode="list"] .board-layout { flex: 1; min-height: 0; }
 
 /* The detail screen fills the content column: the head row, then the body
    (the content column and the det pane share the row). */
@@ -3037,9 +2552,8 @@ body[data-view="summary"][data-screen="mobile"] > header,
 body[data-view="triage"][data-screen="mobile"] > header,
 body[data-view="chat"][data-screen="mobile"] > header,
 body[data-view="detail"][data-screen="mobile"] > header,
-body[data-view="timeline"][data-screen="mobile"] > header,
-body[data-view="console"][data-screen="mobile"] > header,
-body[data-view="kanban"][data-screen="mobile"] > header {
+body[data-view="runs"][data-runs-mode="timeline"][data-screen="mobile"] > header,
+body[data-view="runs"][data-runs-mode="board"][data-screen="mobile"] > header {
   position: fixed;
   left: 0;
   right: 0;
@@ -3823,7 +3337,7 @@ body[data-view="chat"] .chat-run-state {
 
 /* --- Wide: detail keeps its two columns ------------------------------ */
 @media (min-width: 980px) {
-  #console, #route-view { max-width: 72rem; }
+  #route-view { max-width: 72rem; }
 }
 
 /* --- Narrow: 390 px, single column, no horizontal scroll ------------- */
@@ -3846,9 +3360,9 @@ body[data-view="chat"] .chat-run-state {
   .summary-wrap { padding: 0 16px; }
   .board-layout { flex-wrap: wrap; }
   .board-det { width: 100%; border-left: 0; border-top: 1px solid var(--line); }
-  #board-run-ticket { margin-left: 0; }
+  #runs-run-ticket { margin-left: 0; }
   .kanban-columns { grid-template-columns: minmax(0, 1fr); }
-  #kanban-run-ticket { margin-left: 0; }
+  #runs-run-ticket { margin-left: 0; }
   .timeline-frame { flex-basis: 100%; }
   .chat-thread li { max-width: none; }
   body[data-view="chat"] #view-chat { flex-direction: column; }
@@ -3888,13 +3402,13 @@ body[data-view="chat"] .chat-run-state {
   #mobile-run-ticket { justify-content: center; }
   button, .inbox-row, .board-row, .kanban-card, .timeline-lane, .summary-chip, .palette-option, .chat-pill, .chat-entry .b, .choice-card, .board-act, .run-pick, .chat-run-list-item, .attempt-link { min-height: 44px; }
   .chat-entry input { height: 44px; }
-  /* CDT-763-F3 (QA P2, N2): the det keeps the artboard's full-bleed column at
-     the phone's width. flex-wrap put it on its own row and width:auto let it
-     size to its content (426.02 px measured), which pushed the page sideways;
-     the column keys every pane to the page's own width. */
-  body[data-view="console"] .console-panes { flex-direction: column; }
-  body[data-view="console"] .console-picked { width: auto; border-left: 0; border-top: 1px solid var(--line); }
-  input[type="text"], input[type="number"], select, textarea { min-height: 44px; }
+  input[type="text"], input[type="number"], select, textarea {
+    /* CDT-763-F3 (QA P2, N2): the det keeps the artboard's full-bleed column at
+       the phone's width. flex-wrap put it on its own row and width:auto let it
+       size to its content (426.02 px measured), which pushed the page sideways;
+       the column keys every pane to the page's own width. */
+    min-height: 44px;
+  }
   .model-preview { overflow-wrap: anywhere; }
   .summary-chip { min-width: 0; }
   .palette { margin-top: 24px; }
@@ -3958,43 +3472,29 @@ body [data-conf][hidden] { display: none; }
    died in the tokens commit — CDT-763-F2's operator ruling replaces them
    with the chief-linear greys. The layout rules stand. */
 
-/* Console (CDT-763-F2, chief-linear console.html): the journal row is the
-   artboard's three columns — clock, kind, note — with a gap between them, so
-   the cells read as columns. The note takes the row's remaining width and
-   clips to it. */
-body[data-view="console"] .console-journal li {
-  display: grid;
-  grid-template-columns: max-content max-content minmax(0, 1fr);
-  gap: 0 12px;
-  align-items: baseline;
-}
-body[data-view="console"] .console-journal .journal-note {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  overflow-wrap: normal;
-}
+/* CDT-868 AC5: the Console pane's three-column journal grid leaves with the
+   page; the run page's activity list keeps its own rows. */
 /* CDT-763-F3 ruling T9 retires the console's disclosure row (the driver's
    stray "Details" link), so the pane carries no toggle pad. */
 
 /* Kanban (driver item Kanban): the card's top line stays one line. The ticket
    and the host chip keep their width; a long state chip takes the remaining
    space and truncates, so no card wraps its id. */
-body[data-view="kanban"] .kanban-card-top { flex-wrap: nowrap; }
-body[data-view="kanban"] .kanban-ticket,
-body[data-view="kanban"] .kanban-host { flex: none; }
+body[data-view="runs"][data-runs-mode="board"] .kanban-card-top { flex-wrap: nowrap; }
+body[data-view="runs"][data-runs-mode="board"] .kanban-ticket,
+body[data-view="runs"][data-runs-mode="board"] .kanban-host { flex: none; }
 
 /* Timeline (driver item Timeline, as amended by T14): the bar's surface is
    the theme's own grey (the amber trio died in the tokens commit — CDT-763-F2
    greys only), and the picked pane's badge retired with the canvas pane. */
 /* The chart fits its frame: the frame carries no inner scrollbar and the grid
    takes the frame's width, so a bar that ends at 100% lands inside the frame. */
-body[data-view="timeline"] .timeline-frame { overflow-x: visible; }
-body[data-view="timeline"] .timeline-grid { min-width: 0; }
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-frame { overflow-x: visible; }
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-grid { min-width: 0; }
 /* The axis rules stop at the axis's own foot (the lane rules below carry them
    down); the 320 px stub hung past the axis and under the lanes, where the
    lane's own panel paint hid it. */
-body[data-view="timeline"] .timeline-tick::before {
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-tick::before {
   top: -2px;
   height: 38px;
 }
@@ -4002,11 +3502,11 @@ body[data-view="timeline"] .timeline-tick::before {
    them — the artboard's own wrapper carries overflow:hidden
    (timeline.html:10-16). A column narrower than its label (the 390 px frame)
    clips the label at the plot's edge and the page never scrolls sideways. */
-body[data-view="timeline"] .timeline-ticks { overflow: hidden; }
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticks { overflow: hidden; }
 /* One painted rule per tick, in every lane track, at the percentages the axis
    labels (app.js sets the two custom properties from its own tick loop). The
    rules run the chart's whole height for as many lanes as the board draws. */
-body[data-view="timeline"] .timeline-track {
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-track {
   background-image: var(--timeline-grid, none);
   background-position: var(--timeline-grid-at, 0 0);
   background-size: 1px 100%;
@@ -4015,14 +3515,14 @@ body[data-view="timeline"] .timeline-track {
 /* CDT-763-F3 (ruling T7): the key cell is the artboard's id cell
    (timeline.html:20) — the t2 id on the row's own 400, 64 px, one line, the
    subject beside it on the same line. */
-body[data-view="timeline"] .timeline-ticket {
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket {
   font-weight: 400;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   overflow-wrap: normal;
 }
-body[data-view="timeline"] .timeline-host {
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-host {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4031,7 +3531,7 @@ body[data-view="timeline"] .timeline-host {
    13 px, the page's ink (chief-linear/timeline.html:20 measures 13 px, 400,
    #1c1c1f). The clipped 12 px reading it wore made the title read under its
    key. The clip stays the artboard's ellipsis, never a hard cut. */
-body[data-view="timeline"] .timeline-subject {
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-subject {
   font-size: 13px;
   color: var(--t1);
   white-space: nowrap;
@@ -4045,7 +3545,7 @@ body[data-view="timeline"] .timeline-subject {
    words that move; it stays the last resort — with the strip's tooltip — for a
    plot too narrow for the word at all, because an ellipsis reads as clipped and
    a word cut by the plot's edge reads as a broken page. */
-body[data-view="timeline"] .timeline-track { overflow: hidden; }
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-track { overflow: hidden; }
 
 /* ChatFirst (driver item ChatFirst): the composer is the artboard's one line —
    the run chip, the field, and Send inside one box. The run picker is a
@@ -4207,4 +3707,107 @@ body[data-run-ticket="open"] [data-run-ticket-open] {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.page-head .timeline-modes, .page-head .timeline-windows { flex: none; }
+
+/* --- CDT-868: the one Runs page ----------------------------------------
+   One page head, one List · Board · Timeline switch, one runs region with
+   three mode panels. The shape lives here; every value is a chief-linear
+   token, so the light (:root) and dark (body.dark) sets both carry it and the
+   only colour on the page stays in the status icons. */
+.runs-filters[hidden] { display: none; }
+.runs-chip {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  background: var(--app);
+  color: var(--t2);
+  font: 400 13px var(--sans);
+  white-space: nowrap;
+}
+.runs-chip[aria-pressed="true"] {
+  color: var(--t1);
+  background: var(--hover);
+}
+/* The head is one 44 px bar in every mode, so its filter group is the flexible
+   part: the group and each control inside it take min-width 0 and ellipsize on
+   their own line. The verb, the mode switch, and the breadcrumb never shrink —
+   the filter reads shorter at 1024 and the bar never scrolls sideways. */
+.runs-filters { min-width: 0; overflow: hidden; }
+.runs-filters .board-tab {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.runs-chip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The scrolling body of one mode. The mode switch keeps each panel's own
+   position, so the offset is paid here and saved by app.js. */
+.runs-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* The board's bands (AC8): the column's word, its live count, and the note an
+   empty column leaves in place of cards. */
+.kanban-column-word { min-width: 0; overflow-wrap: anywhere; }
+.kanban-column-n {
+  margin-left: auto;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+.kanban-empty[data-band] { margin: 0; padding: 0 4px; }
+/* The card's why line (AC7): one plain sentence, wrapped, whole in its title. */
+.kanban-why {
+  margin: 8px 0 0;
+  font-weight: 400;
+  color: var(--t2);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The lane's phase segments (AC6): one box per lifecycle phase on the lane's
+  own span, cut apart by the app's face; the current phase rides the hover wash
+  and a halt, suspend, or resume is one dashed rule. */
+.timeline-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: block;
+  padding: 0 6px;
+  line-height: 18px;
+  border-left: 1px solid var(--app);
+  color: var(--t2);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.timeline-seg.cur { background: var(--hover); }
+/* A phase too narrow for its word keeps no word and no padding, so the box
+   sits on its own anchors and never crosses the plot's edge. */
+.timeline-seg.clip { padding-left: 0; padding-right: 0; }
+.timeline-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  padding: 0;
+  border-left: 1px dashed var(--t3);
+}
+/* The shared pick (AC3): one run, marked wherever the page shows it. */
+.kanban-card.sel { border-color: var(--t1); background: var(--hover); }
+.timeline-lane.sel { background: var(--hover); }
+
+/* CDT-868 AC1: one Runs page shows one mode, and every other view-root folds.
+   The mode rules above state display on their own container
+   (body[data-view="runs"][data-runs-mode=…] .runs-mode-…, weight 0,3,1) and the
+   full-bleed board and timeline state display on [data-conf="view-root"]
+   (weight 0,3,1), which outranks the page's own fold at style.css:3508. These
+   guards carry weight 0,4,1 and sit last, so a folded box stays folded. */
+body[data-view][data-runs-mode] [data-conf="view-root"][hidden],
+body[data-view="runs"][data-runs-mode] .runs-mode[hidden] { display: none; }

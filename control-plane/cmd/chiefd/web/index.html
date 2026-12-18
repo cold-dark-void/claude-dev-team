@@ -33,7 +33,7 @@
       <span class="nav-label">Needs you</span>
       <span id="nav-needs-dot" class="nav-needs-dot" aria-label="Runs that need your decision" hidden></span>
     </button>
-    <button id="nav-runs" type="button" aria-controls="view-board" data-conf="sidebar-link" title="Runs">
+    <button id="nav-runs" type="button" aria-controls="view-runs" data-conf="sidebar-link" title="Runs">
       <span class="nav-glyph" aria-hidden="true"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10M3 8h10M3 12h10"/></svg></span>
       <span class="nav-label">Runs</span>
       <span id="nav-runs-dot" class="nav-needs-dot" aria-label="Runs in flight" hidden></span>
@@ -271,65 +271,13 @@
     </form>
   </section>
 
-  <!-- The Console view carries everything AC1 lifts out of the home: the run
-       board and the command row. The chat is its own view now (CDT-698-C7).
-       CDT-715-C3: the bar, the two panes, the column head, and the command
-       row are Console.html's own structure (artboard 02); every value in
-       them is the journal's — the runs, the picked run, its events, and its
-       transcript tail. -->
-  <section id="console" class="console-view" aria-label="Console" hidden data-conf="view-root">
-    <!-- CDT-763-F2 (chief-linear console.html): the head is the board head —
-         the view's name, the loopback address, the uptime, and the grouping
-         toggle; the list is the board's flat rows; the det carries the picked
-         run's verbs, journal, and session tail. -->
-    <header class="console-bar" data-conf="console-header">
-      <h2>Console</h2>
-      <span class="console-addr mono">127.0.0.1:8090</span>
-      <span class="board-sp" aria-hidden="true"></span>
-      <span class="console-status" id="console-status" data-conf="console-status"></span>
-      <div id="console-toggles" class="console-toggles" role="group"
-           aria-label="Run list filter" data-conf="console-toggles"></div>
-    </header>
-    <div class="console-panes">
-      <section class="console-runs" aria-labelledby="console-runs-head">
-        <h2 id="console-runs-head" class="sr-only">Run board</h2>
-        <div class="console-columns" aria-hidden="true">
-          <span></span><span>Run</span><span>State</span><span>Host</span><span>Beat</span>
-        </div>
-        <div id="ticket-groups" class="groups"></div>
-        <p id="board-empty" class="empty" hidden>The journal holds no runs. Route work to start one.</p>
-        <form id="console-command" class="console-command">
-          <label class="console-command-field">
-            <span class="sr-only">Command</span>
-            <input id="console-input" type="text" placeholder="run CDT-670 --autopilot=auto"
-              data-conf="command-input">
-          </label>
-          <button class="b p" type="submit">Run</button>
-        </form>
-      </section>
-      <section class="console-picked" aria-label="Selected run">
-        <div class="console-picked-head" id="console-picked-head"></div>
-        <div class="console-picked-body">
-          <h3 class="console-note">Journal</h3>
-          <ul id="console-journal" class="console-journal"></ul>
-          <h3 class="console-note" id="console-tail-head">Session tail</h3>
-          <div id="console-tail" class="console-tail" data-conf="session-tail"></div>
-        </div>
-      </section>
-    </div>
+  <!-- The Console view (CDT-715-C3) is gone (SPEC-056 CDT-868 AC5): its run
+       list duplicated the Runs page, and /console now redirects there. The
+       command row it carried retires with it — every Run a ticket verb on the
+       shell opens the one seam (CDT-867 AC2). The facts it printed stay served:
+       the halts ride the needs-you pane, the queue's slots the after-reading,
+       and the checks reading the det pane's Status value. -->
 
-    <!-- CDT-753-C6 (ruling 3e92aabf, class C1) moved the v1 Halts/Queue/Checks
-         panels and the lifecycle graph behind ONE disclosure toggle.
-         CDT-763-F3 (ruling T9, L7.3) supersedes that ruling: the "Details"
-         trigger retires with the driver's stray-link finding, and the panels
-         and the graph follow it out of the page — with no trigger they are
-         unreachable, so nothing shipped stays. The console is the artboard's
-         console.html: the bar, the run list, the command row, and the picked
-         pane's journal and session tail. The facts those panels printed stay
-         served: the halts ride the needs-you pane and the timeline's marks,
-         the queue's slots ride the runs row's after-reading, and the checks
-         reading rides the det pane's Status value. -->
-  </section>
 
   <!-- CDT-763-F2 (T14): the Today view is chief-linear's today.html — the
        44 px head (Today, the day line, the Run ticket verb), the lead line,
@@ -406,7 +354,7 @@
       <button type="button" class="mobile-nav-item" data-nav-view="triage" data-conf="mobile-nav-item">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z"/></svg>Needs you<span id="mobile-nav-count" class="mobile-nav-count" hidden></span>
       </button>
-      <button type="button" class="mobile-nav-item" data-nav-view="board" data-conf="mobile-nav-item">
+      <button type="button" class="mobile-nav-item" data-nav-view="runs" data-conf="mobile-nav-item">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10M3 8h10M3 12h10"/></svg>Runs
       </button>
       <button type="button" class="mobile-nav-item" data-nav-view="chat" data-conf="mobile-nav-item">
@@ -423,170 +371,114 @@
       <span id="mobile-nav-dot" class="mobile-nav-dot" data-conf="mobile-nav-dot" aria-label="Runs that need your decision" hidden></span>
     </button>
   </section>
-  <!-- CDT-698-C4: the Runs board, per artboard 01 (Main.dc.html) — every run
-       the journal holds, in the artboard's five columns, with the picked run
-       answered in the drawer beside the table. The layout is the artboard's;
-       the type and colors are the epic's shipped tokens. -->
-  <section id="view-board" class="board-view" aria-label="Runs" hidden data-conf="view-root">
-    <!-- CDT-867 AC2: the Runs page's one header, in every view mode — the
-         breadcrumb back to Needs you, the page title (Runs stays the title
-         in list, board, and timeline), the three view-mode tabs, the list's
-         own filter tabs, and the Run a ticket verb. -->
-    <header class="board-head page-head" data-page-head="runs">
+  <!-- CDT-868 AC1/AC5: the Runs page is ONE page. The list (the runs the
+       journal holds, in the four bands, with the picked run answered in the
+       drawer beside it), the board (the same four bands as columns of cards),
+       and the timeline (one lane per run, one segment per lifecycle phase) are
+       three view modes of this page, told apart by ?view=, not three pages.
+       CDT-698-C4/C5/C6's three sections merge here; the Console page and its
+       duplicate runs list are gone (AC5) — /console redirects here. -->
+  <section id="view-runs" class="runs-view" aria-label="Runs" hidden data-conf="view-root">
+    <!-- CDT-868 AC1: the page's ONE header in every mode — the breadcrumb back
+         to Needs you, the page title, the List · Board · Timeline switch, the
+         page's one shared filter, and the Run a ticket verb. -->
+    <header class="runs-head page-head" data-page-head="runs">
       <i data-head="crumb"></i>
       <i data-head="title"></i>
       <i data-head="modes"></i>
-      <!-- CDT-763-F2 (T13/T14): the runs screen is chief-linear's runs.html —
-           the tabs filter, the verbs sit right, and the list groups by the
-           needs-you/running/queued/done reading with the compact det pane
-           beside it. The ticket-id box retires: the Run-ticket verbs open the
-           route form (T13). CDT-788 AC6 moves the default tab to Active: the
-           list opens on live work, and All is the newest-first history. -->
-      <div id="board-filters" class="board-filters" role="group" aria-label="Filter runs">
-        <button id="board-filter-all" type="button" class="board-tab" data-filter="all"
+      <!-- CDT-868 AC3: one filter, read by all three modes. The three state
+           tabs and the two cycling chips are the page's one choice; a mode
+           switch keeps it, and no mode carries a filter of its own. -->
+      <div id="runs-filters" class="runs-filters" role="group" aria-label="Filter runs"
+        data-conf="runs-filters">
+        <button id="runs-filter-all" type="button" class="board-tab" data-filter="all"
           data-conf="filter-pill" aria-pressed="false"></button>
-        <button id="board-filter-active" type="button" class="board-tab" data-filter="active"
+        <button id="runs-filter-active" type="button" class="board-tab" data-filter="active"
           data-conf="filter-pill" aria-pressed="true"></button>
-        <button id="board-filter-done" type="button" class="board-tab" data-filter="done"
+        <button id="runs-filter-done" type="button" class="board-tab" data-filter="done"
           data-conf="filter-pill" aria-pressed="false"></button>
+        <button id="runs-filter-host" type="button" class="runs-chip"
+          data-conf="runs-filter" aria-pressed="false">Host: any</button>
+        <button id="runs-filter-workflow" type="button" class="runs-chip"
+          data-conf="runs-filter" aria-pressed="false">Workflow: any</button>
       </div>
       <span class="board-sp" aria-hidden="true"></span>
-      <div class="board-head-actions">
-        <!-- CDT-763-F3 (ruling T6, runs.html:12): the artboard's Filter ghost
-             sits left of Run ticket and discloses the filter row above it. -->
-        <button id="board-filter-toggle" type="button" class="b g"
-          aria-expanded="true" aria-controls="board-filters">
+      <!-- The lane count rides the head (CDT-763-C7 ruling G5) and names the
+           lanes timeline mode draws. -->
+      <p id="timeline-count" class="timeline-count" data-conf="timeline-head" aria-live="polite"></p>
+      <div class="runs-head-actions">
+        <!-- CDT-763-F3 (ruling T6, runs.html:12): the Filter ghost sits left of
+             Run ticket and discloses the filter row above it. -->
+        <button id="runs-filter-toggle" type="button" class="b g"
+          aria-expanded="true" aria-controls="runs-filters">
           <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"
             stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4h11M4.5 8h7M6.5 12h3"/></svg>Filter</button>
         <i data-head="verb"></i>
       </div>
     </header>
-    <div class="board-layout">
-      <div class="board-list" data-conf="board-table">
-        <div id="board-rows" class="board-rows"></div>
-        <p id="board-none" class="empty" hidden></p>
-      </div>
-      <div id="board-drawer-slot" class="board-det-slot">
-        <aside id="board-drawer" class="board-det" aria-label="Selected run" hidden data-conf="selected-run">
-          <p id="board-drawer-slug" class="board-det-k mono"></p>
-          <h3 id="board-drawer-title">—</h3>
-          <dl id="board-drawer-facts" class="board-props"></dl>
-          <div class="board-det-why">
-            <div class="h3">Why it stopped</div>
-            <p id="board-drawer-why" class="board-det-why-body"></p>
+    <!-- CDT-868 AC5: the page's ONE runs-list region. It is the one container
+         the three modes share, and it appears on no other page. -->
+    <div id="runs-body" class="runs-body" data-region="runs-list" data-conf="runs-body">
+      <!-- List mode: the four bands, each row the ticket's newest attempt. -->
+      <div id="runs-mode-list" class="runs-mode runs-mode-list"
+        data-runs-mode-panel="list" hidden>
+        <div class="board-layout">
+          <div id="runs-scroll-list" class="board-list runs-scroll" data-conf="board-table">
+            <div id="board-rows" class="board-rows"></div>
+            <p id="board-none" class="empty" hidden></p>
           </div>
-          <!-- CDT-715-C5 r5: the log box rides the pane, filled from
-               GET /v1/runs/{run}/output — the same bounded tail read the
-               Console's session tail uses. An empty tail names the absence in
-               the page's own words. -->
-          <pre id="board-drawer-log" class="board-log" data-conf="run-log"></pre>
-          <p id="board-drawer-refusal" class="refusal" role="status" hidden></p>
-          <!-- CDT-753-C6 wave 6f (ruling 3e92aabf, class E5): the steer
-               composer. The note posts the corrections verb at the next step
-               boundary; the field carries the steer-field role. -->
-          <form id="board-drawer-steer" class="board-steer">
-            <label class="sr-only" for="board-drawer-steer-text">Steer at the next step boundary</label>
-            <textarea id="board-drawer-steer-text" rows="2" data-conf="steer-field"
-              placeholder="Add a note for the session…"></textarea>
-          </form>
-          <div id="board-drawer-actions" class="board-acts"
-            role="group" aria-label="Run actions" data-conf="run-action-row"></div>
-        </aside>
-      </div>
-    </div>
-  </section>
-  <!-- CDT-698-C5: the Runs kanban, per artboard 03 (Kanban.dc.html) — the
-       artboard's four state columns with every other state folded into one of
-       them, the run you stopped in Done, and the picked card answered in the
-       board drawer. CDT-715-C4: the view wears the artboard's header, grid, and
-       card box; the words and the data stay the page's own shipped tokens.
-       CDT-753-C6 (R2 ruling): the toggle row under the header opens a folded
-       state into a column of its own; each viewer's set is saved, all off.
-       CDT-753-C6 (K1, ruling 3e92aabf): the head draws no run-count line — the
-       artboard's head is the eyebrow over the heading, and the count rides the
-       column heads: Kanban.dc.html:22 draws no count line, Kanban.dc.html:40
-       draws one per column.
-       CDT-763-C6 (rulings F2 and F5): the head is the board's — the "Run board"
-       title on the board's face, the Host and Workflow filter chips beside the
-       "+ Run ticket" verb, each chip cycling the values the live run set
-       carries. The toggle row stays: the filters join it, they do not replace
-       it. -->
-  <section id="view-kanban" class="kanban-view" aria-label="Runs kanban" hidden data-conf="view-root">
-    <!-- CDT-867 AC2: the Runs page's header, board mode. The title stays
-         "Runs" — the columns are one mode of the Runs page, not a page named
-         Board (JOURNEY.md § 5) — and the mode tabs mark Board. -->
-    <header class="kanban-head page-head" data-page-head="runs">
-      <i data-head="crumb"></i>
-      <i data-head="title"></i>
-      <i data-head="modes"></i>
-      <!-- CDT-763-F2 (T14, kanban.html): the head is the artboard's — the
-           All/Active tabs, the filter chips, and the Run a ticket verb. The
-           ticket-id box retires: the verb opens the route form (T13). -->
-      <div id="kanban-tabs" class="kanban-tabs" role="group" aria-label="Filter the board">
-        <button id="kanban-tab-all" type="button" class="kanban-tab" data-tab="all"
-          data-conf="filter-pill" aria-pressed="true"></button>
-        <button id="kanban-tab-active" type="button" class="kanban-tab" data-tab="active"
-          data-conf="filter-pill" aria-pressed="false"></button>
-      </div>
-      <span class="board-sp" aria-hidden="true"></span>
-      <div class="kanban-head-actions">
-        <button id="kanban-filter-host" type="button" class="kanban-filter"
-                data-conf="kanban-filter" aria-pressed="false">Host: any</button>
-        <button id="kanban-filter-workflow" type="button" class="kanban-filter"
-                data-conf="kanban-filter" aria-pressed="false">Workflow: any</button>
-        <i data-head="verb"></i>
-      </div>
-    </header>
-    <div id="kanban-toggles" class="kanban-toggles" role="group"
-         aria-label="States with a column of their own" data-conf="kanban-toggles"></div>
-    <div class="kanban-layout">
-      <div id="kanban-columns" class="kanban-columns"></div>
-    </div>
-  </section>
-  <!-- CDT-698-C6: the Runs timeline, per artboard 04 (Timeline.dc.html) —
-       one lane per run beside a shared time axis, each bar drawn from the
-       run's own journal rows, with its halts and the decisions that lifted
-       them as marks. CDT-715-C4: the view wears the artboard's header,
-       frame, bar box, and bottom pane (the picked run, its halt and
-       decision steps, and the board's next up); the words and the data
-       stay the page's own shipped tokens. The drawer slot sits after the
-       pane so the pane keeps the artboard's selected-run position.
-       CDT-763-C7 (rulings G5, G6, G7): the head is the board's — the "Today"
-       title on the heading chrome, the day · runs · node line beside it, and
-       the Timeline/Table group at the head's right edge. The group is static
-       chrome: the page ships no Table view. The view's "Run a ticket" verb is
-       gone — run entry lives on Main and the board, and the board's head has
-       none. -->
-  <section id="view-timeline" class="timeline-view" aria-label="Runs timeline" hidden data-conf="view-root">
-    <!-- CDT-867 AC2: the Runs page's header, timeline mode — the title stays
-         "Runs", the mode tabs mark Timeline, and the verb the old head lacked
-         is the page header's Run a ticket. -->
-    <header class="timeline-head page-head" data-page-head="runs">
-      <i data-head="crumb"></i>
-      <i data-head="title"></i>
-      <i data-head="modes"></i>
-      <span class="timeline-modes" role="group" aria-label="Timeline display" data-conf="timeline-toggle">
-        <span class="timeline-pill" aria-current="true">Bars</span>
-        <span class="timeline-pill">Table</span>
-      </span>
-      <!-- CDT-790 AC4: the view's window. The default is the last 24 hours;
-           the lanes draw from the runs whose newest journal event is inside it. -->
-      <div id="timeline-windows" class="timeline-windows" role="group"
-        aria-label="Timeline window"></div>
-      <span class="board-sp" aria-hidden="true"></span>
-      <p id="timeline-count" class="timeline-count" data-conf="timeline-head" aria-live="polite"></p>
-      <i data-head="verb"></i>
-    </header>
-    <div class="timeline-layout">
-      <div class="timeline-frame" data-conf="timeline-table">
-        <div class="timeline-grid">
-          <div id="timeline-axis" class="timeline-axis" aria-hidden="true"></div>
-          <div id="timeline-lanes" class="timeline-lanes"></div>
+          <div id="board-drawer-slot" class="board-det-slot">
+            <aside id="board-drawer" class="board-det" aria-label="Selected run" hidden data-conf="selected-run">
+              <p id="board-drawer-slug" class="board-det-k mono"></p>
+              <h3 id="board-drawer-title">—</h3>
+              <dl id="board-drawer-facts" class="board-props"></dl>
+              <!-- CDT-868 AC7: the why block is ONE readable plain line — no
+                   raw transcript, no tool lines — never clipped at the pane
+                   width (it wraps, and carries the whole text as its tooltip),
+                   with the session excerpt under its own "Last output" label. -->
+              <div class="board-det-why">
+                <div class="h3">Why it stopped</div>
+                <p id="board-drawer-why" class="board-det-why-body"></p>
+              </div>
+              <div class="board-det-out">
+                <div class="h3" id="board-drawer-log-label">Last output</div>
+                <pre id="board-drawer-log" class="board-log" data-conf="run-log"></pre>
+              </div>
+              <p id="board-drawer-refusal" class="refusal" role="status" hidden></p>
+              <form id="board-drawer-steer" class="board-steer">
+                <label class="sr-only" for="board-drawer-steer-text">Steer at the next step boundary</label>
+                <textarea id="board-drawer-steer-text" rows="2" data-conf="steer-field"
+                  placeholder="Add a note for the session…"></textarea>
+              </form>
+              <div id="board-drawer-actions" class="board-acts"
+                role="group" aria-label="Run actions" data-conf="run-action-row"></div>
+            </aside>
+          </div>
         </div>
       </div>
+      <!-- Board mode: the same four bands as columns, one card per ticket. -->
+      <div id="runs-mode-board" class="runs-mode runs-mode-board"
+        data-runs-mode-panel="board" hidden>
+        <div id="runs-scroll-board" class="kanban-layout runs-scroll">
+          <div id="kanban-columns" class="kanban-columns" data-conf="kanban-columns"></div>
+        </div>
+      </div>
+      <!-- Timeline mode: one lane per run, one segment per lifecycle phase. -->
+      <div id="runs-mode-timeline" class="runs-mode runs-mode-timeline"
+        data-runs-mode-panel="timeline" hidden>
+        <div class="timeline-layout">
+          <div id="runs-scroll-timeline" class="timeline-frame runs-scroll" data-conf="timeline-table">
+            <div class="timeline-grid">
+              <div id="timeline-axis" class="timeline-axis" aria-hidden="true"></div>
+              <div id="timeline-lanes" class="timeline-lanes"></div>
+            </div>
+          </div>
+        </div>
+        <p id="timeline-none" class="empty" hidden></p>
+      </div>
     </div>
-    <p id="timeline-none" class="empty" hidden></p>
   </section>
+
   <!-- CDT-698-C7: the chat view (artboard 05, ChatFirst) — the Chief's
        head over the page's one conversation thread, and a composer whose
        message reaches a run through the corrections verb. -->

@@ -146,8 +146,13 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   var facts = function () {
     var det = document.getElementById("detail");
     var act = document.activeElement;
+    var view = document.body.dataset.view || "?";
+    // CDT-868 AC1: the Runs page is ONE view and the mode is its state, so the
+    // witness names a place as view/mode — "runs/board" is the page and mode
+    // the old lane saw as two views.
+    if (view === "runs") view += "/" + (document.body.dataset.runsMode || "?");
     return "load=" + loads +
-      " view=" + (document.body.dataset.view || "?") +
+      " view=" + view +
       " path=" + location.pathname +
       " q=" + location.search +
       " run=" + (document.body.dataset.runTicket || "-") +
@@ -174,9 +179,15 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   // before app.js, so it reads them at click time and ships no copy of the
   // shell's shape. The one deadline covers both waits: 60 turns at 100 ms.
   var shellMaps = function () {
-    return (window.RAIL_ROW_ID && window.RUNS_MODE_KEYS)
-      ? { nav: window.RAIL_ROW_ID, tab: window.RUNS_MODE_KEYS }
+    return (window.RAIL_ROW_ID && window.RUNS_MODE_PATHS)
+      ? { nav: window.RAIL_ROW_ID, tab: window.RUNS_MODE_PATHS }
       : null;
+  };
+  // A place is "runs/board" (the one Runs page, named mode) or a rail view.
+  var placeOf = function () {
+    var view = document.body.dataset.view || "?";
+    if (view === "runs") view += "/" + (document.body.dataset.runsMode || "?");
+    return view;
   };
   var navTo = function (view, then) {
     var tries = 0;
@@ -188,16 +199,20 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
         setTimeout(then, 300);
         return;
       }
-      if (document.body.dataset.view === view) {
+      if (placeOf() === view) {
         post("nav", "view=" + view + " path=" + location.pathname +
           " q=" + location.search +
           " run=" + (document.body.dataset.runTicket || "-"));
         setTimeout(then, 500);
         return;
       }
-      var nav = document.getElementById(maps.nav[view] || ("nav-" + view));
-      var tab = maps.tab[view]
-        ? document.querySelector('[data-runs-modes] [data-runs-mode="' + maps.tab[view] + '"]')
+      // CDT-868 AC1: a Runs mode is the Runs rail row plus that mode's own tab,
+      // both read out of the page's tables.
+      var base = view.split("/")[0];
+      var mode = view.indexOf("/") > 0 ? view.split("/")[1] : "";
+      var nav = document.getElementById(maps.nav[base] || ("nav-" + base));
+      var tab = (mode && Object.prototype.hasOwnProperty.call(maps.tab, mode))
+        ? document.querySelector('[data-runs-modes] [data-runs-mode="' + mode + '"]')
         : null;
       if (nav) { nav.click(); }
       if (tab) { tab.click(); }
@@ -240,11 +255,11 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
     // header verb, which opens the seam and writes no route of its own
     // (CDT-867 AC1, AC3).
     var RAIL = [["summary", "today"], ["triage", "needs"],
-      ["board", "runs"], ["chat", "chat"]];
+      ["runs/list", "runs"], ["chat", "chat"]];
     var stepRail = function (i) {
       if (i >= RAIL.length) {
-        navTo("kanban", function () {
-          navTo("timeline", function () {
+        navTo("runs/board", function () {
+          navTo("runs/timeline", function () {
             navTo("summary", function () {
               var verb = document.getElementById("summary-run-ticket");
               if (verb) { verb.click(); }
@@ -304,8 +319,8 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
       // Three surfaces whose pick is the run page: the timeline's lane, the
       // kanban card, and the chat row. (The board's row answers the drawer, so
       // its click writes no run path — CDT-698-C4.)
-      pickFrom("timeline", rowSel("timeline-lanes", "timeline-lane"), "timeline", function () {
-        pickFrom("kanban", rowSel("kanban-columns", "kanban-card-pick"), "kanban", function () {
+      pickFrom("runs/timeline", rowSel("timeline-lanes", "timeline-lane"), "timeline", function () {
+        pickFrom("runs/board", rowSel("kanban-columns", "kanban-card-pick"), "kanban", function () {
           pickFrom("chat", rowSel("chat-run-list", "chat-run-list-item"), "chat", function () {
             seamByShortcut(function () { post("done", "pick-complete"); });
           });
@@ -515,18 +530,18 @@ ok lane "the seeded run $RUN answers /v1/runs"
 ROWS="
 today|/today|summary|/today|view|-
 needs|/needs|triage|/needs|view|-
-runs|/runs|board|/runs|view|-
-mode-board|/runs?view=board|kanban|/runs|view|-
-mode-timeline|/runs?view=timeline|timeline|/runs|view|-
-mode-junk|/runs?view=zx|board|/runs|view|-
-seam|/runs?run=1|board|/runs|view|open
-redir-board|/board|kanban|/runs|view|-
-redir-timeline|/timeline|timeline|/runs|view|-
-redir-console|/console|board|/runs|view|-
-redir-route|/route|board|/runs|view|open
+runs|/runs|runs/list|/runs|view|-
+mode-board|/runs?view=board|runs/board|/runs|view|-
+mode-timeline|/runs?view=timeline|runs/timeline|/runs|view|-
+mode-junk|/runs?view=zx|runs/list|/runs|view|-
+seam|/runs?run=1|runs/list|/runs|view|open
+redir-board|/board|runs/board|/runs|view|-
+redir-timeline|/timeline|runs/timeline|/runs|view|-
+redir-console|/console|runs/list|/runs|view|-
+redir-route|/route|runs/list|/runs|view|open
 alias-summary|/summary|summary|/today|view|-
 alias-triage|/triage|triage|/needs|view|-
-alias-kanban|/kanban|kanban|/runs|view|-
+alias-kanban|/kanban|runs/board|/runs|view|-
 run|/runs/$RUN|detail|RUNPATH|detail|-
 run-seam|/runs/$RUN?run=1|detail|RUNPATH|detail|open
 run-out|/runs/$RUN/output|detail|RUNOUT|detail|detail-output
@@ -613,7 +628,7 @@ fi
 echo "table: path with every board read held 12 s | paint at 900 ms | verdict"
 WAVE_AC=AC2 WAVE_WAIT=landed run_wave "slow-board:/board:slow:8112" "slow-run:/runs/$RUN:slow:8112"
 : > /tmp/dl/slow.txt
-for spec in "slow-board:/board:kanban" "slow-run:/runs/$RUN:detail"; do
+for spec in "slow-board:/board:runs/board" "slow-run:/runs/$RUN:detail"; do
   tag=${spec%%:*}; rest=${spec#*:}; wantp=${rest%%:*}; wantv=${rest##*:}
   early=$(wlast early "$tag")
   ev=$(field "$early" view); ep=$(field "$early" path); ed=$(field "$early" detail)
@@ -642,7 +657,7 @@ echo "table: path with every board read held 12 s | paint at 14 s (after the rea
 : > /tmp/dl/slow-landed.txt
 # CDT-867 AC4: by the landed sample the redirect has landed — the bar carries the
 # old path's new home (/runs), the view it painted is the same one.
-for spec in "slow-board:/runs:kanban" "slow-run:/runs/$RUN:detail"; do
+for spec in "slow-board:/runs:runs/board" "slow-run:/runs/$RUN:detail"; do
   tag=${spec%%:*}; rest=${spec#*:}; wantp=${rest%%:*}; wantv=${rest##*:}
   landed=$(wlast landed "$tag")
   lv=$(field "$landed" view); lp=$(field "$landed" path); ld=$(field "$landed" detail); lc=$(field "$landed" crumb)
@@ -669,8 +684,8 @@ echo "table: rail click | address bar | verdict"
 : > /tmp/dl/nav.txt
 # CDT-867 AC1/AC3: the rail's four rows, the Runs modes on their one path, and
 # the header verb, which opens the seam and writes no route of its own.
-for pair in summary:/today triage:/needs board:/runs chat:/chat \
-            kanban:/runs timeline:/runs verb:/today; do
+for pair in summary:/today triage:/needs runs/list:/runs chat:/chat \
+            runs/board:/runs runs/timeline:/runs verb:/today; do
   v=${pair%%:*}; wantp=${pair#*:}
   line=$(wlines nav rail | grep -F "view=$v " | tail -1)
   got=$(field "$line" path)

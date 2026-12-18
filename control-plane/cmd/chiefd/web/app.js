@@ -112,9 +112,7 @@ function say(who, text) {
 const VIEWS = [
   ["summary", "nav-summary", "view-summary"],
   ["triage", "nav-triage", ""],
-  ["board", "nav-runs", "view-board"],
-  ["kanban", "", "view-kanban"],
-  ["timeline", "", "view-timeline"],
+  ["runs", "nav-runs", "view-runs"],
   ["chat", "nav-chat", "view-chat"],
 ];
 
@@ -123,9 +121,7 @@ const VIEWS = [
 // answers the list, the board mode, the timeline mode, and an open run detail,
 // and a view with no row of its own (the console, the route form, the palette)
 // lights nothing.
-const RAIL_ROW = {
-  board: "board", kanban: "board", timeline: "board", detail: "board",
-};
+const RAIL_ROW = { runs: "runs", detail: "runs" };
 
 // RAIL_ROW_ID is that row's element id, in one table (CDT-867 AC1): the row a
 // view's click reaches and the row showView marks are the same cell, and the
@@ -133,7 +129,7 @@ const RAIL_ROW = {
 // lane ships its own copy of the shell's shape.
 const RAIL_ROW_ID = {
   summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",
-  board: "nav-runs", kanban: "nav-runs", timeline: "nav-runs", detail: "nav-runs",
+  runs: "nav-runs", detail: "nav-runs",
 };
 
 // --- The page header, built (CDT-867 AC2, Copy-extract) ---------------------
@@ -151,12 +147,8 @@ const PAGE_HEADS = [
     titleClass: "inbox-title-h page-title", verb: "needs-run-ticket" },
   { head: "summary-head", page: "today", title: "Today", crumb: true,
     verb: "summary-run-ticket", verbConf: "primary-action" },
-  { head: "board-head", page: "runs", title: "Runs", crumb: true, modes: true,
-    verb: "board-run-ticket", verbConf: "primary-action" },
-  { head: "kanban-head", page: "runs", title: "Runs", crumb: true, modes: true,
-    verb: "kanban-run-ticket", verbConf: "primary-action" },
-  { head: "timeline-head", page: "runs", title: "Runs", titleConf: "timeline-title",
-    crumb: true, modes: true, verb: "timeline-run-ticket", verbConf: "primary-action" },
+  { head: "runs-head", page: "runs", title: "Runs", crumb: true, modes: true,
+    verb: "runs-run-ticket", verbConf: "primary-action" },
   { head: "chat-head", page: "chat", title: "Chat", crumb: true,
     verb: "chat-run-ticket", verbConf: "primary-action" },
 ];
@@ -221,7 +213,6 @@ renderPageHeads();
 function showView(view) {
   document.body.dataset.view = view;
   $("route-view").hidden = view !== "route";
-  $("console").hidden = view !== "console";
   const railRow = RAIL_ROW_ID[view] || "";
   for (const [name, id, section] of VIEWS) {
     if (section) $(section).hidden = view !== name;
@@ -229,26 +220,114 @@ function showView(view) {
     if (id === railRow) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
   }
-  markRunsModes(view);
+  markRunsModes();
   dockBoardDrawer();
   // CDT-763-F1 (driver item Mobile): the phone menu marks the view it opens.
   // The rail's aria-current above is the desktop's own; the menu's items ride
   // their data-nav-view, so the highlight follows every view change — with the
   // menu open, and with it closed.
   markMobileNavCurrent();
-  // The timeline's bars and marks are the runs' own journal rows: they land
-  // while the timeline is the view, so no other view does the fetching
-  // (CDT-698-C6 AC2).
-  if (view === "timeline") refreshTimeline();
-  // The Console's picked pane and its journal rows exist only while the
-  // console is the view (CDT-715-C3 r6), so the view switch is their one
-  // activation hook.
-  if (view === "console") renderConsole();
-  else markConsoleRunRows();
+  // CDT-868 AC1: the Runs page is one view; the mode it paints is runsMode,
+  // and the mode's own paint is its activation hook (the timeline's bars and
+  // marks are the runs' journal rows, so no other mode fetches them).
+  if (view === "runs") showRunsMode();
   // The chat's seeded thread and its runs aside are the journal's own rows:
   // the view switch is their one activation hook (CDT-715-C6c, the C3
   // pattern).
   if (view === "chat") seedChatView();
+}
+
+// --- The Runs view modes (CDT-868 AC1) ---------------------------------
+// RUNS_MODES is the page's one mode table: the mode word the URL carries, the
+// container it paints, and the URL that names it. List, board, and timeline
+// are three modes of ONE page — one path (/runs), the mode in the query, and
+// never a page of their own.
+const RUNS_MODES = [
+  ["list", "runs-mode-list", "/runs?view=list"],
+  ["board", "runs-mode-board", "/runs?view=board"],
+  ["timeline", "runs-mode-timeline", "/runs?view=timeline"],
+];
+
+// runsMode is the mode the page paints. It is page state, not URL state: a
+// mode switch writes it and the URL together, and a rail round trip keeps it.
+let runsMode = "list";
+
+// runsScroll keeps each mode's own reading position (AC3). A mode container
+// that is hidden keeps no scroll of its own, so the position is saved on the
+// way out and handed back on the way in — across a mode switch, and across a
+// trip through the rail that hides the whole page.
+const runsScroll = { list: 0, board: 0, timeline: 0 };
+
+function runsModeRow(mode) {
+  return RUNS_MODES.find((row) => row[0] === mode) || RUNS_MODES[0];
+}
+
+function runsModePath(mode) {
+  return RUNS_MODES.some((row) => row[0] === mode)
+    ? runsModeRow(mode)[2] : RUNS_MODES[0][2];
+}
+
+function runsScrollNode(mode) {
+  return $(`runs-scroll-${runsModeRow(mode)[1].replace("runs-mode-", "")}`);
+}
+
+function saveRunsScroll() {
+  const node = runsScrollNode(runsMode);
+  if (node) runsScroll[runsMode] = node.scrollTop;
+}
+
+function restoreRunsScroll() {
+  const node = runsScrollNode(runsMode);
+  if (node) node.scrollTop = runsScroll[runsMode];
+}
+
+// showRunsMode paints the chosen mode and folds the other two. The order is
+// the law: the mode marks and the paint land on the shown container, and the
+// saved reading position is restored last, when the container has a layout to
+// scroll in.
+function showRunsMode() {
+  document.body.dataset.runsMode = runsMode;
+  for (const [key, panel] of RUNS_MODES) $(panel).hidden = key !== runsMode;
+  markRunsModes();
+  paintRunsMode();
+  restoreRunsScroll();
+  if (runsMode === "timeline") refreshTimeline();
+}
+
+// paintRunsMode draws the mode that is up. The other two keep their last paint
+// — the shared filter, selection, and rows are repainted on the board's
+// cadence (refreshBoard), so a mode switch costs no read.
+function paintRunsMode() {
+  renderRunsFilters(runs);
+  if (runsMode === "list") renderBoard(runs);
+  else if (runsMode === "board") renderKanban(runs);
+  else renderTimeline(runs);
+}
+
+// paintRunsModes redraws all three modes from the rows the board just read, so
+// a mode switch paints fresh rows with no read of its own. The hidden modes
+// cost a repaint and nothing else; the timeline's journal rows are fetched only
+// while the mode is up.
+function paintRunsModes(rows) {
+  renderRunsFilters(rows);
+  renderBoard(rows);
+  renderKanban(rows);
+  renderTimeline(rows);
+}
+
+// setRunsMode is AC1's in-place switch: the mode changes, the URL names it,
+// and no document load happens. One history entry is written for the mode, so
+// Back returns to the mode the operator left.
+function setRunsMode(mode) {
+  const next = runsModeRow(mode)[0];
+  if (document.body.dataset.view === "runs") saveRunsScroll();
+  runsMode = next;
+  if (document.body.dataset.view !== "runs") {
+    gotoView("runs");
+    return;
+  }
+  showView("runs");
+  writePath(runsModePath(runsMode));
 }
 
 // The phone screen (CDT-715-C2): the Mobile artboard is the Summary view at
@@ -276,9 +355,12 @@ function gotoView(view) {
   closeRunTicket();
   // CDT-790 AC2: Today's "Show all" narrow belongs to the runs list only — a
   // verb that opens any other view leaves the list whole for the next visit.
-  if (view !== "board") runsGroupFilter = "";
+  if (view !== "runs") runsGroupFilter = "";
+  // CDT-868 AC3: leaving Runs through the rail saves the mode's reading
+  // position, and returning restores it — the mode itself is untouched.
+  if (view !== "runs") saveRunsScroll();
   showView(view);
-  writePath(VIEW_PATHS[view]);
+  writePath(view === "runs" ? runsModePath(runsMode) : VIEW_PATHS[view]);
 }
 
 // --- The URL router (SPEC-050, the CDT-867 shell) --------------------
@@ -299,16 +381,15 @@ const DEFAULT_VIEW = "triage";
 // AC3 gives the Runs page's three view modes ONE path — /runs — told apart by
 // ?view=, so the URL carries the mode in its query and never as a second path.
 const VIEW_PATHS = {
-  summary: "/today", triage: "/needs", board: "/runs",
-  kanban: "/runs?view=board", timeline: "/runs?view=timeline", chat: "/chat",
+  summary: "/today", triage: "/needs", runs: "/runs", chat: "/chat",
 };
 
-// RUNS_MODE_VIEW names the view each Runs view mode opens (CDT-867 AC3):
-// list, board, and timeline are the modes the page ships.
-const RUNS_MODE_VIEW = { list: "board", board: "kanban", timeline: "timeline" };
-
-// RUNS_MODE_KEYS is that table read backwards: the mode word a view answers.
-const RUNS_MODE_KEYS = { board: "list", kanban: "board", timeline: "timeline" };
+// RUNS_MODE_PATHS is the mode table read as words: the URL each Runs view mode
+// names (CDT-868 AC1). It is RUNS_MODES read by mode word — the same table, the
+// same URLs, spelled once. An absent or unknown ?view= is the list.
+const RUNS_MODE_PATHS = Object.fromEntries(
+  RUNS_MODES.map(([mode, , path]) => [mode, path]),
+);
 
 // The shell's shape tables, published on the page (CDT-867 Copy-extract): the
 // conformance lanes drive and check the shell through these tables, so the
@@ -318,7 +399,8 @@ const RUNS_MODE_KEYS = { board: "list", kanban: "board", timeline: "timeline" };
 window.PAGE_HEADS = PAGE_HEADS;
 window.RAIL_ROW = RAIL_ROW;
 window.RAIL_ROW_ID = RAIL_ROW_ID;
-window.RUNS_MODE_KEYS = RUNS_MODE_KEYS;
+window.RUNS_MODE_PATHS = RUNS_MODE_PATHS;
+window.RUNS_MODES = RUNS_MODES;
 
 // REDIRECTS is the shell's route map (CDT-867 AC3): every path the seven-item
 // rail carried lands on its new home, chiefd still serves the page on the old
@@ -394,7 +476,14 @@ function splitURL(url) {
 // ?view= value is the list (AC3).
 function runsModeOf(params) {
   const mode = params.get("view") || "";
-  return RUNS_MODE_VIEW[mode] ? mode : "list";
+  return RUNS_MODE_PATHS[mode] ? mode : "list";
+}
+
+// readRunsMode is the URL's one read of the Runs mode: a URL that names the
+// Runs path says which mode to paint, and every paint route — a deep link, a
+// Back, the boot paint — reads it here (AC1, AC3).
+function readRunsMode(at) {
+  if (at.path === VIEW_PATHS.runs) runsMode = runsModeOf(at.params);
 }
 
 // runTicketWanted reads the Run a ticket open state out of a query: ?run=1
@@ -418,10 +507,11 @@ function redirectTarget(path) {
 // page's default view — the URL never answers a blank page (AC2).
 function viewForURL(url) {
   const at = splitURL(url);
-  if (at.path === "/runs") return RUNS_MODE_VIEW[runsModeOf(at.params)];
-  // The view is the path's. A query the page did not write (a shared link's
-  // tracking pair, the conformance lane's identity) rides along and never
-  // moves the view: only the words the router owns — view and run — read it.
+  // The view is the path's, read off the one table (VIEW_PATHS): /runs is the
+  // Runs page's row there, so no path needs a clause of its own. A query the
+  // page did not write (a shared link's tracking pair, the conformance lane's
+  // identity) rides along and never moves the view: only the words the router
+  // owns — view and run — read it.
   for (const [view, name] of Object.entries(VIEW_PATHS)) {
     if (splitURL(name).path === at.path) return view;
   }
@@ -431,8 +521,8 @@ function viewForURL(url) {
 // markRunsModes puts the on-mark on the view-mode tab the view paints and
 // keeps aria-current on it, so a Runs page names its own mode in every mode
 // (AC2). A view that is not a Runs mode marks no tab.
-function markRunsModes(view) {
-  const mode = RUNS_MODE_KEYS[view] || "";
+function markRunsModes() {
+  const mode = document.body.dataset.view === "runs" ? runsMode : "";
   for (const tab of document.querySelectorAll("[data-runs-modes] [data-runs-mode]")) {
     const on = tab.dataset.runsMode === mode;
     tab.classList.toggle("on", on);
@@ -554,6 +644,7 @@ function openPath(url) {
     // link onto /runs/<id> leaves no stale open state riding in.
     if (run) return openDetail(run.runID, run.focus);
     const open = runTicketWanted(at.params);
+    readRunsMode(at);
     gotoView(viewForURL(url));
     if (open) openRunTicket();
     else closeRunTicket();
@@ -615,6 +706,7 @@ function paintBootPath() {
       return;
     }
     const open = runTicketWanted(at.params);
+    readRunsMode(at);
     gotoView(viewForURL(bootURL));
     if (open) openRunTicket();
     else closeRunTicket();
@@ -660,7 +752,7 @@ function markMobileNavCurrent() {
   // CDT-867 AC1: the menu is the phone's rail, so it carries the rail's four
   // rows and the same current-mark rule — the Runs row answers the list, the
   // board mode, the timeline mode, and an open run.
-  const marked = view === "summary" ? "board" : (RAIL_ROW[view] || view);
+  const marked = view === "summary" ? "runs" : (RAIL_ROW[view] || view);
   for (const item of document.querySelectorAll(".mobile-nav-item")) {
     const on = item.dataset.navView === marked;
     item.classList.toggle("on", on);
@@ -850,12 +942,6 @@ function ageWords(seconds) {
 function fmtAgeShort(ts) {
   return fmtAge(ts);
 }
-
-// CONSOLE_BEAT_NONE is the Console's own absence glyph for a beat-less row
-// (chief-linear console.html draws "—" in the Beat column). It is the one
-// sanctioned allowance (T20): the Beat column is the Console's grid cell, not
-// a fact line that claims a fact the run does not carry.
-const CONSOLE_BEAT_NONE = "—";
 
 // HOST_WORDS spells each host token the way the screens print it
 // (CDT-763-C4 ruling D2): the full name, the title-case chip word, and the
@@ -1412,15 +1498,12 @@ async function refreshBoard() {
     progressTS = new Map(checks.map((c) => [c.run_id, c.last_progress_ts || ""]));
     checksById = new Map(checks.map((c) => [c.run_id, c]));
     renderSummary(runs);
-    renderBoard(runs);
-    renderKanban(runs);
-    renderTimeline(runs);
     renderInbox(runs);
     renderDecision(runs);
-    // The Console's panes read the same rows: the bar, the picked run, and
-    // its journal window repaint on this cadence while the console is the
-    // view (CDT-715-C3).
-    if (document.body.dataset.view === "console") renderConsole();
+    // CDT-868 AC3: the three modes read one row set and one filter, so the
+    // mode that is up repaints on this cadence and the other two keep their
+    // last paint for the next switch.
+    paintRunsModes(runs);
     // The Halts/Queue/Checks lists and the graph picker retired with
     // CDT-763-F3 ruling T9: the checks rows still feed the stalled fold and
     // the det pane's Last output fact, and the queue's slots still feed the
@@ -1433,7 +1516,9 @@ async function refreshBoard() {
     refreshDecisionOutput();
     // The timeline's journal rows land on the board's cadence too, while the
     // timeline is the view (CDT-698-C6 AC2).
-    if (document.body.dataset.view === "timeline") refreshTimeline();
+    if (document.body.dataset.view === "runs" && runsMode === "timeline") {
+      refreshTimeline();
+    }
     $("conn").dataset.state = "live";
     // CDT-763-F2 (driver item R2): the foot words the node — the served
     // hostname over the runner word — never the bare connection word. The
@@ -1443,66 +1528,6 @@ async function refreshBoard() {
     $("conn").dataset.state = "down";
     $("conn-text").textContent = "the Chief is unreachable: " + err.message;
   }
-}
-
-// renderGroups paints the Console's run list: the artboard's flat rows in the
-// board's own order — the same order consolePickRun answers, so the list's head
-// and the pane always name one run — narrowed by the list's tab (AC6).
-// CDT-788 AC2 retires the per-ticket grouping toggle: one row per ticket is
-// unconditional (R1), so the per-ticket group heads leave the page and a
-// ticket's older attempts live on its newest attempt's Run detail.
-function renderGroups(rows) {
-  const host = $("ticket-groups");
-  host.replaceChildren();
-  const ordered = filterRows(boardRows(rows));
-  $("board-empty").hidden = ordered.length > 0;
-  for (const r of ordered) host.appendChild(runCard(r));
-  markConsoleRunRows();
-}
-
-// markConsoleRunRows sheds the artboard's run-row marker from the Console's
-// rows once the Console is no longer the view: the page ships the same role on
-// the board's rows, so the console's cards wear the marker on this view only
-// (the C3 r6 dynamic-on-activation rule, read across the shared DOM by
-// CDT-715-C5).
-function markConsoleRunRows() {
-  if (document.body.dataset.view === "console") return;
-  for (const card of $("ticket-groups").querySelectorAll(".run-card")) {
-    card.removeAttribute("data-conf");
-  }
-}
-
-// runCard is the Console's run row: Console.html:35-57's six columns — the
-// status glyph, the run id, the state reading, the host, the stint, and the
-// heartbeat age — from the fields GET /v1/runs serves. The picked pane beside
-// it carries the artboard's fact column: host, model, phase, and the age
-// (factLine), so no fact is read twice. The glyph took the attempt span's
-// cell (CDT-763-C8 ruling H4): the attempt reading stays on the pane facts and
-// on the group head's "attempt N" wording, so the row loses no fact the board
-// does not print.
-function runCard(r) {
-  const card = el("article", "run-card");
-  conf(card, 'data-conf="run-row"');
-  card.dataset.state = runStateKey(r);
-  card.dataset.run = r.run_id;
-  if (r.run_id === selectedRun || r.run_id === consolePick) card.dataset.selected = "true";
-
-  card.appendChild(runGlyphCell(r));
-  const pick = runLink("run-pick", r.run_id);
-  pick.textContent = r.run_id;
-  pick.setAttribute("aria-controls", "detail");
-  card.appendChild(pick);
-  const badge = el("p", "badge", badgeText(r, "console"));
-  badge.dataset.state = runStateKey(r);
-  // AC4: the row's badge carries the stalled reading its cell cannot print —
-  // the quiet, the bound, and the last output's time.
-  const stall = stalledBadgeLine(r);
-  if (stall) badge.title = stall;
-  card.appendChild(badge);
-  card.appendChild(el("span", "run-host", hostWord(r.host, "mono")));
-  const beat = fmtAgeShort(r.last_heartbeat_ts);
-  card.appendChild(el("span", "run-age", beat || CONSOLE_BEAT_NONE));
-  return card;
 }
 
 // badgeText is the STATE column's reading: the run's state in the named
@@ -2411,7 +2436,7 @@ function summaryNeedsRows(rows) {
 // run — the Running and Queued groups, uncapped. A finished run is history and
 // a run that needs you has its own section, so neither lands here.
 function summaryWorkingRows(rows) {
-  return summaryGroupRows(rows, ["running", "queued"]);
+  return summaryGroupRows(rows, ["running", "suspended"]);
 }
 
 // summaryFinishedRows is the finished band (AC2): the Done group — the terminal
@@ -2422,7 +2447,7 @@ function summaryWorkingRows(rows) {
 // TODAY_FINISHED_ROWS of them.
 function summaryFinishedRows(rows) {
   const liveTickets = new Set(
-    summaryGroupRows(rows, ["needs-you", "running", "queued"])
+    summaryGroupRows(rows, ["needs-you", "running", "suspended"])
       .map((r) => ticketGroupKey(r)));
   const seen = new Set();
   return summaryGroupRows(rows, ["done"]).filter((r) => {
@@ -2770,6 +2795,17 @@ const BOARD_DRAWER_NONE = "The gate allows no verb for this run."
 // session tail names its empty tail (CDT-715-C5 r5).
 const BOARD_LOG_LINES = 3;
 const BOARD_LOG_NONE = "— the session tail holds no lines —";
+// BOARD_LOG_LABEL names the session excerpt beside the why line (CDT-868 AC7):
+// it is the run's last printed output, and the label says so.
+const BOARD_LOG_LABEL = "Last output";
+
+// runsWhy is the one readable "Why it stopped" line (CDT-868 AC7): the page's
+// plain-sentence reader over the run's own row. It is prose built from the
+// halt's reading, never a transcript, so no "tool:" line and no arrow line
+// reaches the block.
+function runsWhy(r) {
+  return decisionWhy(r);
+}
 
 // ticketRows is R1's fold (CDT-788 AC2): the ticket's newest attempt carries
 // the ticket on every list, and its older attempts leave every list — they
@@ -2813,6 +2849,16 @@ const BOARD_FILTERS = [
   ["done", "Done", (r) => TERMINAL_STATES.includes(stateKey(r.state))],
 ];
 
+// RUNS_VALUE_FILTERS are the two cycling chips the page's head carries
+// (CDT-763-C6 ruling F2, Kanban.html:29-30, lifted onto the whole page by
+// CDT-868 AC3): each chip's values come from the runs the journal serves,
+// never a fixed list, and "any" is the page's own unfiltered word.
+const RUNS_VALUE_FILTERS = [
+  ["host", "Host", (r) => r.host, (v) => hostWord(v, "title")],
+  ["workflow", "Workflow", (r) => r.workflow, (v) => v],
+];
+const RUNS_FILTER_ANY = "any";
+
 // boardFilter is the run list's one choice, shared by the views that list
 // runs — Runs (and the phone's list with it), Console, and Today's
 // hand-off (AC6) — so the operator's read of "live work" is one reading.
@@ -2823,6 +2869,11 @@ const BOARD_FILTERS = [
 // list's, and its membership (isActiveRow) is exactly the live work the
 // Console shows: the rows that need you, the running runs, and the queue.
 let boardFilter = "active";
+
+// runsValues is the shared filter's value half (CDT-868 AC3): the host and the
+// workflow the page's chips cycle. One choice, read by list, board, and
+// timeline alike.
+let runsValues = { host: "", workflow: "" };
 
 // runsGroupFilter is the Today view's hand-off (CDT-790 AC2): "" draws every
 // band, and a group key draws that band alone. A band is the Runs view's own
@@ -2841,7 +2892,8 @@ const inGroupNarrow = (r) => !runsGroupFilter || runGroupKey(r) === runsGroupFil
 function showRunsGroup(group) {
   runsGroupFilter = group;
   boardFilter = "all";
-  gotoView("board");
+  runsMode = "list";
+  gotoView("runs");
   applyListFilter();
 }
 
@@ -2863,7 +2915,7 @@ const RUNS_GROUPS = [
     const key = runStateKey(r);
     return key === "running" || key === "claimed" || key === "stalled";
   }],
-  ["queued", "Queued", "queued", (r) => {
+  ["suspended", "Suspended", "suspended", (r) => {
     const key = runStateKey(r);
     return key === "new" || key === "waiting" || key === "queued"
       || key === "suspended";
@@ -2880,9 +2932,12 @@ const RUNS_GROUPS = [
 ];
 
 // RUN_SORT_GROUPS is the one group order every screen that draws runs uses
-// (SPEC-045 ### CDT-790 AC1): the runs list's bands, in the runs list's own
-// order — Needs you, Running, Queued, Done. One table decides the bands and the
-// order between them. The state-word rank inside a group retires with
+// (SPEC-045 ### CDT-790 AC1, amended by SPEC-056 ### CDT-868 AC4): the runs
+// page's four bands, in the page's own order — Needs you, Running, Suspended,
+// Done. One table decides the bands and the order between them, and the band
+// set is closed: the parked run (suspended), the queue, the waiter, and the
+// unclaimed run all ride Suspended, so every row the payload carries lands in
+// exactly one band. The state-word rank inside a group retires with
 // RUNS_ROW_ORDER: the CDT-763-C4 ruling D1 ordering it encoded is superseded
 // here (CDT-789 AC3 words the states; this orders them).
 const RUN_SORT_GROUPS = RUNS_GROUPS.map(([key]) => key);
@@ -2948,12 +3003,63 @@ function filterRows(rows) {
   return rows.filter((r) => test(r));
 }
 
-// renderBoardFilters words the tabs (runs.html:4) and marks the chosen one.
-function renderBoardFilters() {
+// runsRows is the page's ONE filtered row set (CDT-868 AC3): one row per
+// ticket, in the page's one order, narrowed by the shared filter — the state
+// tab, the two chips, and Today's band hand-off. List, board, and timeline all
+// draw from here, so the same filter narrows all three modes and no mode
+// carries a filter of its own.
+function runsRows(rows) {
+  const test = boardFilterTest();
+  return boardRows(rows).filter((r) => test(r) && inGroupNarrow(r)
+    && (!runsValues.host || r.host === runsValues.host)
+    && (!runsValues.workflow || r.workflow === runsValues.workflow));
+}
+
+// runsValueValues lists one chip's live values, in the page's row order.
+function runsValueValues(rows, name) {
+  const entry = RUNS_VALUE_FILTERS.find((f) => f[0] === name);
+  const out = [];
+  for (const r of boardRows(rows)) {
+    const value = entry ? entry[2](r) : "";
+    if (value && !out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
+// runsValueCycle moves one chip to the next value the run set carries and wraps
+// back to the unfiltered word.
+function runsValueCycle(name, rows) {
+  const values = runsValueValues(rows, name);
+  const at = values.indexOf(runsValues[name]);
+  runsValues[name] = at + 1 < values.length ? values[at + 1] : "";
+}
+
+// renderRunsFilters words the state tabs and the two chips and marks the chosen
+// ones, so no choice is carried by colour alone.
+function renderRunsFilters(rows) {
   for (const [name, word] of BOARD_FILTERS) {
-    const btn = $(`board-filter-${name}`);
+    const btn = $(`runs-filter-${name}`);
     btn.textContent = word;
     btn.setAttribute("aria-pressed", String(boardFilter === name));
+  }
+  for (const [name, word, , show] of RUNS_VALUE_FILTERS) {
+    const btn = $(`runs-filter-${name}`);
+    const chosen = runsValues[name];
+    btn.textContent = `${word}: ${chosen ? show(chosen) : RUNS_FILTER_ANY}`;
+    btn.setAttribute("aria-pressed", String(chosen !== ""));
+  }
+}
+
+// markRunsSelection marks the shared pick in every mode (CDT-868 AC3): the
+// list's row, the board's card, and the timeline's lane all name one run, and
+// each mode shows it as the selected one.
+function markRunsSelection() {
+  const scope = document.querySelectorAll("#view-runs [data-run-pick]");
+  for (const node of scope) {
+    const on = node.dataset.runPick === boardPick && boardPick !== "";
+    node.classList.toggle("sel", on);
+    node.toggleAttribute("aria-current", on);
+    if (on) node.setAttribute("aria-current", "true");
   }
 }
 
@@ -3026,8 +3132,8 @@ function boardRow(r) {
   const row = runLink("board-row", r.run_id);
   conf(row, 'data-conf="run-row"');
   row.dataset.state = runStateKey(r);
+  row.dataset.runPick = r.run_id;
   row.setAttribute("aria-controls", "board-drawer");
-  if (r.run_id === boardPick) row.classList.add("sel");
 
   row.appendChild(stateIconNode(r));
   row.appendChild(el("span", "board-id mono", runKey(r)));
@@ -3073,18 +3179,18 @@ let boardPick = "";
 function renderBoard(rows) {
   const host = $("board-rows");
   host.replaceChildren();
-  const list = boardRows(rows);
-  renderBoardFilters();
-  const test = boardFilterTest();
-  // The list groups by the needs-you/running/queued/done reading (T13) in the
-  // page's one order (CDT-790 AC1); a tab narrows the groups, and Today's
-  // "Show all" verb narrows the list to one band (AC2).
+  const list = runsRows(rows);
+  renderRunsFilters(rows);
+  // CDT-868 AC4: exactly four headings, in this order — Needs you, Running,
+  // Suspended, Done — and a row the bands claim lands in one of them. The four
+  // heads are the page's closed band set, so a band the shared filter empties
+  // keeps its head and prints its zero; only a page with no rows at all draws
+  // no head.
   let shown = 0;
   const visible = [];
   for (const [key, word, iconKey, groupTest] of RUNS_GROUPS) {
-    const group = list.filter((r) => groupTest(r) && test(r) && inGroupNarrow(r));
-    if (!group.length) continue;
-    host.appendChild(boardGroup(word, iconKey, group.length));
+    const group = list.length ? list.filter(groupTest) : [];
+    if (list.length) host.appendChild(boardGroup(word, iconKey, group.length));
     for (const r of group) {
       host.appendChild(boardRow(r));
       visible.push(r);
@@ -3098,22 +3204,54 @@ function renderBoard(rows) {
   const empty = $("board-none");
   empty.textContent = BOARD_EMPTY;
   empty.hidden = shown > 0;
+  markRunsSelection();
   renderBoardDrawer();
 }
 
 // openBoardDrawer answers the picked run in the det pane beside the list. The
 // board stays on screen (AC2): the pane unhides, no view changes. It docks
 // into the view the pick came from first, so a kanban card answers in the
-// kanban (CDT-698-C5 AC2).
+// kanban (CDT-698-C5 AC2). Every surface's click path reaches it through the
+// page's one pick seam, pickRunsRun; a page that opens it directly (a
+// conformance driver) answers the run it names.
 function openBoardDrawer(runID) {
-  boardPick = runID;
+  // The pane answers the run it was opened for, and that run is the page's
+  // shared pick (AC3): the mark rides the page's one mark setter.
+  markRunsPick(runID);
   // The composer belongs to the picked run: a note typed for another run never
   // rides the new pick (ruling 3e92aabf, class E5).
   $("board-drawer-steer-text").value = "";
   dockBoardDrawer();
   hideBoardRefusal();
   $("board-drawer").hidden = false;
-  renderBoard(runs);
+  paintRunsMode();
+}
+
+// The two answers a Runs pick gets (CDT-868 AC3): the drawer beside the list,
+// and the run page.
+const RUNS_PICK_DRAWER = "drawer";
+const RUNS_PICK_PAGE = "run-page";
+
+// markRunsPick is the page's one mark of the shared pick: the picked id, and
+// every mode's rows told about it (AC3).
+function markRunsPick(runID) {
+  boardPick = runID;
+  markRunsSelection();
+}
+
+// pickRunsRun is the Runs page's ONE pick seam (CDT-868 AC3; the overlay
+// consumer of CDT-870 rides this call): the run becomes the page's one shared
+// pick, then the answer the surface owns opens — the drawer for a list row, the
+// run page for a board card or a timeline lane (SPEC-050 D4: a card and a lane
+// are run-page links). The drawer's own opener marks the pick it answers, so a
+// page that opens the drawer directly answers the run it names.
+async function pickRunsRun(runID, answer) {
+  if (answer === RUNS_PICK_PAGE) {
+    markRunsPick(runID);
+    await openDetail(runID);
+    return;
+  }
+  openBoardDrawer(runID);
 }
 
 // renderBoardDrawer fills the det pane (runs.html:24-28, T14's compact
@@ -3167,9 +3305,17 @@ function renderBoardDrawer() {
   pairIf(facts, "Retries", r.halt
     ? `${r.halt.retry_remaining} of ${r.halt.retry_budget} left` : "");
   pair(facts, "Last output", fmtAge(progressTS.get(r.run_id) || ""));
-  // The why prose is the page's one plain-sentence reader — the same reading
-  // the decision pane and the phone card print (T14).
-  $("board-drawer-why").textContent = decisionWhy(r);
+  // CDT-868 AC7: "Why it stopped" is ONE readable plain line — the page's one
+  // plain-sentence reader, the same reading the decision pane and the phone
+  // card print. No raw transcript and no tool line reaches it (the reader
+  // builds prose from the halt's own reading); the whole sentence rides the
+  // line's tooltip, and the sheet wraps it, so nothing is clipped at the pane
+  // width.
+  const why = runsWhy(r);
+  const whyNode = $("board-drawer-why");
+  whyNode.textContent = why;
+  whyNode.title = why;
+  $("board-drawer-log-label").textContent = BOARD_LOG_LABEL;
   boardDrawerActions(r);
   loadBoardDrawerLog(r.run_id);
 }
@@ -3179,6 +3325,12 @@ function renderBoardDrawer() {
 // answers with its reason, never an invented line (CDT-715-C5 r5), and the
 // lines arrive through the page's one transcript decoder so the drawer shows
 // prose, never the host's raw records (CDT-763-C4 ruling D6).
+// loadBoardDrawerLog fills the drawer's "Last output" box (CDT-868 AC7): the
+// newest assistant TEXT line of the session tail — the newest line the session
+// printed for the operator, never a tool result. The API bounds the read
+// (lines and bytes), an absent tail names its own absence, and the lines arrive
+// through the page's one transcript decoder, so the box shows prose and the
+// host's raw records stay out of the page (CDT-763-C4 ruling D6).
 async function loadBoardDrawerLog(runID) {
   const node = $("board-drawer-log");
   try {
@@ -3186,14 +3338,16 @@ async function loadBoardDrawerLog(runID) {
       `/v1/runs/${encodeURIComponent(runID)}/output?lines=${BOARD_LOG_LINES}`);
     const lines = tail.lines || [];
     node.replaceChildren();
-    if (!lines.length) {
+    const assistant = [];
+    for (const line of lines) {
+      for (const part of decodeTranscript(line, tail.host)) {
+        if (part.cls === "out-msg") assistant.push(part.text);
+      }
+    }
+    if (!assistant.length) {
       node.textContent = tail.reason || BOARD_LOG_NONE;
     } else {
-      for (const line of lines.slice(-BOARD_LOG_LINES)) {
-        for (const part of decodeTranscript(line, tail.host)) {
-          node.appendChild(el("div", part.cls, part.text));
-        }
-      }
+      node.appendChild(el("div", "out-msg", assistant[assistant.length - 1]));
     }
   } catch (err) {
     node.textContent = `the output tail is unreadable: ${err.message}`;
@@ -3247,274 +3401,61 @@ function hideBoardRefusal() {
   node.hidden = true;
 }
 
-// --- The Runs kanban view (CDT-698-C5, R2 ruling CDT-753-C6) ----------
-// The kanban view, per artboard 03 (Kanban.dc.html): the artboard's four
-// columns by default, each card carrying the ticket, the host, the state pill,
-// and the age. The R2 ruling (operator, 2026-12-05) supersedes CDT-698-C5 AC1's
-// one-column-per-state rule: every other state folds into a default column and
-// keeps its own pill, so no run disappears, and each folded state has a toggle
-// that opens a column of its own. The columns come from the board's own reading
-// of a run (runStateKey), the header words are the page's own, so no journal
-// token reaches a column, and a column the journal leaves empty stays on the
-// board with a note (the C4 rule set, re-read).
+// --- The Runs board mode (CDT-698-C5 as CDT-868 AC8) -------------------
+// Board mode is the runs list read sideways: the SAME deduped row set, the
+// SAME shared filter, and the SAME four bands — Needs you, Running, Suspended,
+// Done — drawn as four columns of cards, one card per ticket. The card carries
+// the ticket id, the host, the title, the state reading, and the one readable
+// why line; a column the journal leaves empty stays on the board with its note,
+// so no run disappears and no column is invented. Selecting a card is the
+// page's one shared selection, the same one list and timeline mark.
 
-// KANBAN_ORDER is the column order — the runs that need you, Running, Queued,
-// Done — with the states the four columns group opened out into the shipped
-// state model (kanban.html's column order: Needs you, Running, Queued, Done).
-// It orders the columns; KANBAN_COLUMNS chooses which are open.
-const KANBAN_ORDER = ["halted", "needs", "no_start", "failed", "running",
-  "stalled", "new", "claimed", "waiting", "suspended", "completed", "stopped"];
+// BOARD_BANDS is the runs page's four bands read as columns: the band's key,
+// its word, and the state icon its head wears. The order is RUNS_GROUPS' own.
+const BOARD_BANDS = RUNS_GROUPS.map(([key, word, iconKey]) => [key, word, iconKey]);
 
-// KANBAN_COLUMNS is the artboard's default board (kanban.html): the four
-// columns the R2 ruling shows every viewer, in KANBAN_ORDER's order.
-const KANBAN_COLUMNS = ["halted", "running", "new", "completed"];
+// The board's columns are a shape the staged lanes check, so the table is
+// published where it is declared — an earlier read of the bare name is a
+// temporal-dead-zone error that takes the whole page down with it.
+window.BOARD_BANDS = BOARD_BANDS;
 
-// KANBAN_FOLD folds the states into the four columns the artboard draws:
-// claimed and waiting go to Queued, stalled goes to Running, failed goes to
-// Needs you, and a run the operator stopped goes to Needs you — T5.6 (the
-// driver's item R4), which replaces R2's stopped→Done. The two CDT-789 AC3
-// readings (the run that asks a decision, the session that never opened) are
-// halts that ask their operator, so they fold to Needs you with the rest of
-// them. A state the table does not name goes to Needs you too, so a state the
-// journal invents keeps its run on the board where the operator will see it.
-const KANBAN_FOLD = {
-  new: "new", claimed: "new", waiting: "new",
-  // The parked run runs nowhere and waits to be started again, so it rides the
-  // Queued column with the runs that hold no slot (SPEC-054 AC5).
-  suspended: "new",
-  running: "running", stalled: "running",
-  halted: "halted", needs: "halted", no_start: "halted",
-  failed: "halted",
-  stopped: "halted", completed: "completed",
-};
-const KANBAN_FOLD_FALLBACK = "halted";
-
-// KANBAN_GROUPS maps the shared group a run rides (RUNS_GROUPS' four bands, the
-// CDT-788 R5 membership the runs list's bands and CDT-790 AC1's one sort both
-// read) onto the artboard's column. SPEC-045 ### CDT-809 (the driver's render
-// review) puts the board on that one rule: the run Today and the rail count under
-// Needs you — the stalled run included, where the state fold above gave its
-// state the Running column — rides Needs you on the board too, and the terminal
-// history rides Done. A state the shared bands never claim falls through to the
-// fold, so a state the journal invents keeps its run on the board.
-const KANBAN_GROUPS = {
-  "needs-you": "halted", running: "running", queued: "new", done: "completed",
-};
-
-// KANBAN_TOGGLES names the states a viewer can open into a column of their own;
-// KANBAN_TOGGLE_KEY is where that set is saved, per viewer, off by default.
-const KANBAN_TOGGLES = ["claimed", "waiting", "stalled", "failed", "stopped"];
-const KANBAN_TOGGLE_KEY = "chief.kanbanToggles";
-
-// KANBAN_WORDS heads each column in plain words: the artboard's word where it
-// names the column ("Queued", "Needs you", "Done") and the board's word
-// (STATE_WORDS) for the states it leaves out. A folded card wears the same word
-// as its pill, so the run's own state stays on the card.
-const KANBAN_WORDS = {
-  new: "Queued", claimed: "Claimed", waiting: "Waiting", running: "Running",
-  stalled: "Stalled", halted: "Needs you", failed: "Failed",
-  stopped: "Stopped", completed: "Done",
-  needs: "Needs a decision", no_start: "Could not start",
-  suspended: "Suspended",
-};
-
-// KANBAN_EMPTY words a column with no cards, so an empty column reads as a
+// BOARD_BAND_EMPTY words a column with no cards, so an empty band reads as a
 // calm statement and never as a broken panel.
-const KANBAN_EMPTY = {
-  new: "No run waits in the queue.",
-  claimed: "No runner has taken a run.",
-  waiting: "No run waits for a spawn slot.",
+const BOARD_BAND_EMPTY = {
+  "needs-you": "Nothing needs a decision from you.",
   running: "No session is live.",
-  stalled: "No session has gone quiet.",
-  halted: "Nothing needs a decision from you.",
-  needs: "No run asks for your decision.",
-  no_start: "No session failed to open.",
-  failed: "No run has failed.",
-  stopped: "You have stopped no run.",
-  completed: "No run has finished.",
+  suspended: "No run is parked or waiting.",
+  done: "No run has finished.",
 };
-const KANBAN_EMPTY_FALLBACK = "No run is in this state.";
+const BOARD_BAND_EMPTY_FALLBACK = "No run is in this band.";
 
-// kanbanFoldOf is one state's default column: the R2 fold, with the needs-you
-// column carrying any state the table does not name.
-function kanbanFoldOf(key) {
-  return KANBAN_FOLD[key] || KANBAN_FOLD_FALLBACK;
+// boardColumnFor is the column one run rides: its shared band, the one
+// membership rule every screen reads (CDT-788 R5, CDT-790 AC1, CDT-868 AC8).
+// Every row the bands claim answers exactly one column.
+function boardColumnFor(r) {
+  return runGroupKey(r);
 }
 
-// kanbanColumnFor is the column one run rides: its own state when the viewer
-// opened it, the column of the shared group it rides otherwise, and the state's
-// default column for a group the bands never claim. Every run answers exactly
-// one column, so no run disappears when a state folds.
-function kanbanColumnFor(r, toggles) {
-  const key = runStateKey(r);
-  if (toggles.includes(key)) return key;
-  // CDT-788 AC4 and SPEC-045 ### CDT-809: one membership rule for every screen.
-  // The bands read the served needs_operator reading, so a halt that asks
-  // nothing — the one you stopped, the one the ticket's shipped attempt
-  // resolved, the one that archived — is Done-side history, and the stalled run
-  // the rail counts under Needs you rides Needs you here, not Running.
-  const col = KANBAN_GROUPS[runGroupKey(r)];
-  if (col) return col;
-  return kanbanFoldOf(key);
+// boardBandRows is one column's card set: the page's one filtered row set kept
+// to the runs whose band is this key.
+function boardBandRows(rows, key) {
+  return runsRows(rows).filter((r) => boardColumnFor(r) === key);
 }
 
-// isToggleSetJSON is the toggle set's shape: JSON the page can read back as
-// an array. Anything else is a read of nothing.
-function isToggleSetJSON(v) {
-  try {
-    return Array.isArray(JSON.parse(v));
-  } catch (err) {
-    return false;
-  }
+function boardBandEmpty(key) {
+  return BOARD_BAND_EMPTY[key] || BOARD_BAND_EMPTY_FALLBACK;
 }
 
-// storedKanbanToggles reads this viewer's toggle set. It is off by default:
-// storage that refuses, holds nothing, or holds anything the row cannot open
-// answers with the empty set, through the page's one storage pair (CDT-698-C1).
-function storedKanbanToggles() {
-  const saved = storedChoice(KANBAN_TOGGLE_KEY, isToggleSetJSON, "[]");
-  return KANBAN_TOGGLES.filter((key) => JSON.parse(saved).includes(key));
-}
-
-function rememberKanbanToggles(toggles) {
-  rememberChoice(KANBAN_TOGGLE_KEY, JSON.stringify(toggles));
-}
-
-let kanbanToggles = storedKanbanToggles();
-
-// kanbanOpen is the open column set: the artboard's four, plus a column for
-// every state the viewer toggled on, in KANBAN_ORDER's column order.
-function kanbanOpen(toggles) {
-  const open = KANBAN_COLUMNS.slice();
-  for (const key of KANBAN_TOGGLES) {
-    if (toggles.includes(key) && !open.includes(key)) open.push(key);
-  }
-  return KANBAN_ORDER.filter((key) => open.includes(key));
-}
-
-// kanbanColumns is the column set the viewer sees, with any column the fold
-// names added last, so a state the shipped tables never saw is still on the
-// board rather than invisible.
-function kanbanColumns(rows, toggles) {
-  const keys = kanbanOpen(toggles);
-  for (const r of rows) {
-    const key = kanbanColumnFor(r, toggles);
-    if (!keys.includes(key)) keys.push(key);
-  }
-  return keys;
-}
-
-// kanbanVisibleColumns is the column set one tab draws (SPEC-045 ### CDT-809
-// AC4): Active is live work only (CDT-788 R5), so it hides the Done column —
-// the board on Active prints no "No run has finished" while Today lists
-// finished runs. All keeps the column and every finished card on it. The other
-// columns and their fold rules are untouched.
-function kanbanVisibleColumns(rows, toggles, tabKey) {
-  const keys = kanbanColumns(rows, toggles);
-  return tabKey === "active" ? keys.filter((key) => key !== "completed") : keys;
-}
-
-// kanbanColumnRows is one column's card set: the board's row set in the page's
-// one order (CDT-790 AC1), kept to the runs whose column the shipped fold
-// lands on this key. The input is the filtered row set, so a header filter
-// narrows every column (AC2).
-function kanbanColumnRows(rows, key, toggles) {
-  return boardRows(rows).filter((r) => kanbanColumnFor(r, toggles) === key);
-}
-
-// The board's filters (CDT-763-C6 ruling F2, Kanban.html:29-30): the two chips
-// the board names beside its verb. Each chip's values come from the runs the
-// journal serves, never a fixed list, and "any" is the board's own unfiltered
-// word. The filters join the R2 toggle row; they do not replace it.
-const KANBAN_FILTERS = [
-  ["host", "Host", (r) => r.host, (v) => hostWord(v, "title")],
-  ["workflow", "Workflow", (r) => r.workflow, (v) => v],
-];
-const KANBAN_FILTER_ANY = "any";
-
-// The board's tabs (kanban.html's head): All shows every ticket's newest
-// attempt, Active the live work (CDT-788 AC6: running, the queue, and the
-// rows that still need the operator). A tab narrows the columns' input, the
-// way the runs screen's tabs narrow its groups.
-const KANBAN_TABS = [
-  ["all", "All", () => true],
-  ["active", "Active", (r) => isActiveRow(r)],
-];
-
-// The board's picked tab, in the tabs' own key. A page load starts on Active
-// (CDT-788 AC6): the board shows live work, and All is the history.
-let kanbanTab = "active";
-
-// kanbanFilters is the board's own choice, never the inbox's: the chips live on
-// this view alone, and a page load starts unfiltered.
-let kanbanFilters = { host: "", workflow: "" };
-
-// kanbanFilterValues lists one chip's live values, in the board's row order.
-function kanbanFilterValues(rows, name) {
-  const entry = KANBAN_FILTERS.find((f) => f[0] === name);
-  const out = [];
-  for (const r of boardRows(rows)) {
-    const value = entry ? entry[2](r) : "";
-    if (value && !out.includes(value)) out.push(value);
-  }
-  return out;
-}
-
-// kanbanFiltered narrows the board's rows to the picked values. An empty pick
-// keeps every run, so an unfiltered board never hides a column (AC1).
-function kanbanFiltered(rows) {
-  return rows.filter((r) => (!kanbanFilters.host || r.host === kanbanFilters.host)
-    && (!kanbanFilters.workflow || r.workflow === kanbanFilters.workflow));
-}
-
-// kanbanFilterCycle moves one chip to the next value the run set carries and
-// wraps back to the unfiltered word.
-function kanbanFilterCycle(name, rows) {
-  const values = kanbanFilterValues(rows, name);
-  const at = values.indexOf(kanbanFilters[name]);
-  kanbanFilters[name] = at + 1 < values.length ? values[at + 1] : "";
-}
-
-// renderKanbanFilters words the chips — the field's word over its chosen value
-// in the board's words, or the unfiltered word — and marks the pressed state,
-// so the choice is not carried by colour alone.
-function renderKanbanFilters(rows) {
-  for (const [name, word, , show] of KANBAN_FILTERS) {
-    const chosen = kanbanFilters[name];
-    const btn = $(`kanban-filter-${name}`);
-    btn.textContent = `${word}: ${chosen ? show(chosen) : KANBAN_FILTER_ANY}`;
-    btn.setAttribute("aria-pressed", String(chosen !== ""));
-  }
-}
-
-// renderKanbanTabs words the head's tabs (kanban.html: All, Active) and marks
-// the picked one, so the choice is not carried by colour alone.
-function renderKanbanTabs() {
-  for (const [key, word] of KANBAN_TABS) {
-    const btn = $(`kanban-tab-${key}`);
-    btn.textContent = word;
-    btn.setAttribute("aria-pressed", String(kanbanTab === key));
-  }
-}
-
-function kanbanHeader(key) {
-  return KANBAN_WORDS[key] || STATE_WORDS[key] || BOARD_STATE_FALLBACK;
-}
-
-// columnIcon is the column head's icon (kanban.html's h4): the state icon the
-// column's own reading wears — the needs-you column the stall mark, the
-// running column the half circle, the queued column the dashed circle, the
-// done column the check.
-function columnIcon(key) {
-  const iconKey = key === "halted" || key === "failed" ? "stalled"
-    : key === "running" || key === "stalled" ? "running"
-      : key === "completed" ? "done"
-        : key === "stopped" ? "stopped" : "queued";
-  return iconNode(STATE_ICON[iconKey]);
-}
-
-function kanbanEmptyNote(key) {
-  return KANBAN_EMPTY[key] || KANBAN_EMPTY_FALLBACK;
+// boardBandHead is the column's head (runs-board.html's h4): the band's icon,
+// its word, and its live count.
+function boardBandHead(key, word, iconKey, count) {
+  const head = el("h4", "kanban-column-head");
+  head.dataset.band = key;
+  const icon = iconNode(STATE_ICON[iconKey]);
+  if (icon) head.appendChild(icon);
+  head.appendChild(el("span", "kanban-column-word", word));
+  head.appendChild(el("span", "kanban-column-n", String(count)));
+  return head;
 }
 
 // kanbanTitle is the card's subject line, empty where the subject would
@@ -3550,28 +3491,25 @@ function kanbanMeta(r) {
   return factLine(facts);
 }
 
-// kanbanCard is the artboard's card (kanban.html): the id and the host on the
-// top line, the subject below, and the state icon over the meta line. The
-// artboard's card carries no verbs and no progress stripe — the run's own
-// reading is the bot line, and the card opens the run page (the dock
-// re-derives: the artboard's kanban has no det pane).
-//
-// CDT-763-F3 (QA P3, the driver's round-3 word on BOARD): the card carries no
-// state word beside the id — the icon line already says it, and the artboard's
-// top line is the id and the host alone. This supersedes K4 (ruling 3e92aabf),
-// which gave a card folded out of its own column a state pill on the top line;
-// the bot line's icon and the run's own reading carry that law now, in every
-// column.
+// kanbanWhy is the card's one readable why line (CDT-868 AC7/AC8): the page's
+// plain-sentence reader, on one line. No transcript line and no tool line
+// reaches it; the whole sentence rides the line's tooltip, and the sheet wraps
+// the line, so the pane width never clips it.
+function kanbanWhy(r) {
+  return `Why it stopped: ${runsWhy(r)}`;
+}
+
+// kanbanCard is the artboard's card (runs-board.html): the ticket and the host
+// on the top line, the subject below, the state icon over the run's own
+// reading, and the why line under them. The card carries no verbs and no
+// progress stripe; it is the page's shared pick, and its verbs live in the
+// drawer the pick answers.
 function kanbanCard(r) {
   const card = el("article", "kanban-card");
   conf(card, 'data-conf="kanban-card"');
   card.dataset.state = runStateKey(r);
-  card.setAttribute("aria-controls", "detail");
-  if (r.run_id === boardPick) card.dataset.selected = "true";
-
-  const pick = runLink("kanban-card-pick", r.run_id);
-  pick.setAttribute("aria-label", inboxTitle(r));
-  card.appendChild(pick);
+  card.dataset.runPick = r.run_id;
+  card.setAttribute("aria-controls", "board-drawer");
 
   const top = el("div", "kanban-card-top");
   top.appendChild(el("span", "kanban-ticket", runKey(r)));
@@ -3583,164 +3521,180 @@ function kanbanCard(r) {
   // F7: the title line rides only where it names something the ticket line
   // does not — a run titled as its ticket is named once.
   const title = kanbanTitle(r);
-  if (title) card.appendChild(el("p", "kanban-title", title));
+  const titleNode = el("p", "kanban-title", title);
+  if (title) {
+    titleNode.title = clip(boardSubjectFull(r), 240);
+    card.appendChild(titleNode);
+  }
   // The bot line (kanban.html): the state icon over the run's own reading.
-  const bot = el("p", "kanban-meta");
-  bot.appendChild(stateIconNode(r));
-  bot.appendChild(el("span", "kanban-meta-word", kanbanMeta(r)));
-  card.appendChild(bot);
+  const meta = el("div", "kanban-meta");
+  meta.appendChild(stateIconNode(r));
+  const words = el("span", "kanban-meta-word", kanbanMeta(r));
+  const stall = stalledBadgeLine(r);
+  if (stall) words.title = stall;
+  meta.appendChild(words);
+  card.appendChild(meta);
+  // The why line (CDT-868 AC7): one plain sentence, wrapped, whole in title.
+  const why = el("p", "kanban-why", kanbanWhy(r));
+  why.title = kanbanWhy(r);
+  card.appendChild(why);
+  // The card is the pick (runs-board.html): a plain click answers it in the
+  // drawer; every other click keeps the browser's own run-page semantics.
+  const pick = runLink("kanban-card-pick", r.run_id);
+  pick.setAttribute("aria-label", inboxTitle(r));
+  card.appendChild(pick);
   return card;
 }
 
-// kanbanColumn is the artboard's column (kanban.html): the h4 head — the
-// state icon, the word, and the count — the cards, and — when the journal
-// leaves the column empty — its note. An empty column is never hidden (AC3).
-function kanbanColumn(key, list) {
-  const header = kanbanHeader(key);
+// kanbanColumn is one band: its head, its cards in the page's one order, and
+// its note when the band is empty (the C4 rule: an empty column stays on the
+// board and says so).
+function kanbanColumn(key, word, iconKey, list) {
   const col = el("section", "kanban-column");
-  conf(col, 'data-conf="kanban-col"');
-  col.dataset.state = key;
-  col.setAttribute("aria-label", header);
-
-  const head = el("h2", "kanban-column-head", header);
-  const icon = columnIcon(key);
-  if (icon) head.insertBefore(icon, head.firstChild);
-  head.appendChild(el("span", "kanban-column-count", String(list.length)));
-  col.appendChild(head);
-
-  const cards = el("div", "kanban-cards");
-  for (const r of list) cards.appendChild(kanbanCard(r));
-  col.appendChild(cards);
-  if (!list.length) col.appendChild(el("p", "kanban-empty", kanbanEmptyNote(key)));
+  col.dataset.band = key;
+  conf(col, 'data-conf="kanban-column"');
+  col.appendChild(boardBandHead(key, word, iconKey, list.length));
+  if (!list.length) {
+    col.appendChild(el("p", "kanban-empty", boardBandEmpty(key)));
+    return col;
+  }
+  for (const r of list) col.appendChild(kanbanCard(r));
   return col;
 }
 
-// renderKanbanToggles draws the R2 toggle row: one chip per state that can open
-// a column of its own, worded with the state's own column word, pressed when the
-// viewer has it open. The row is the board's own chrome: it reads no endpoint.
-function renderKanbanToggles() {
-  const row = $("kanban-toggles");
-  row.replaceChildren();
-  for (const key of KANBAN_TOGGLES) {
-    const on = kanbanToggles.includes(key);
-    const chip = el("button", "kanban-toggle", kanbanHeader(key));
-    chip.type = "button";
-    conf(chip, 'data-conf="kanban-toggle"');
-    chip.dataset.state = key;
-    chip.setAttribute("aria-pressed", on ? "true" : "false");
-    row.appendChild(chip);
-  }
-}
-
+// renderKanban draws the four shared bands as columns over the page's one
+// filtered row set (CDT-868 AC8): every band draws its column, empty included,
+// so the board never invents a column and never drops a run.
 function renderKanban(rows) {
   const host = $("kanban-columns");
   host.replaceChildren();
-  renderKanbanToggles();
-  renderKanbanTabs();
-  renderKanbanFilters(rows);
-  // The head's tab and filters narrow the columns' input; the column set
-  // stays the shipped one, so a filter that empties a column leaves its note
-  // (AC3). Active hides the Done column outright (CDT-809 AC4).
-  const tab = KANBAN_TABS.find(([key]) => key === kanbanTab) || KANBAN_TABS[0];
-  const list = kanbanFiltered(boardRows(rows))
-    .filter((r) => tab[2](r));
-  const columns = kanbanVisibleColumns(list, kanbanToggles, tab[0]);
-  for (const key of columns) {
-    host.appendChild(kanbanColumn(key, kanbanColumnRows(list, key, kanbanToggles)));
+  renderRunsFilters(rows);
+  for (const [key, word, iconKey] of BOARD_BANDS) {
+    host.appendChild(kanbanColumn(key, word, iconKey, boardBandRows(rows, key)));
   }
+  markRunsSelection();
 }
 
-// --- The Runs timeline view (CDT-698-C6) -----------------------------
-// The timeline view, per artboard 04 (Timeline.dc.html): one lane per run on
-// one shared time axis. Each bar is drawn from the run's own journal rows —
-// it spans the first row the run carries to the row that ended it, and a
-// live run's bar reaches now — and the halts and the decisions that lifted
-// them sit on the bar as marks. The geometry is pure CSS on percentages of
-// the one shared window: no canvas, no library. The axis labels are the
-// page's own clock words, never a raw ISO row (the C2 rule).
+// --- The Runs timeline mode (CDT-698-C6 as CDT-868 AC6) ---------------
+// One lane per ticket on one shared time axis, and each lane is CUT INTO ITS
+// LIFECYCLE PHASES: one segment per phase the run's own records name, placed
+// on the same axis, the current phase's segment open to now, and a halt or a
+// park drawn as a dashed segment at its journal instant. The geometry is pure
+// CSS on percentages of the one shared window: no canvas, no library. The axis
+// labels are the page's own clock words, never a raw ISO row (the C2 rule).
+//
+// The lane set is the runs page's ONE row set — one row per ticket, the shared
+// filter, the shared order, the shared pick (CDT-868 AC6). The view owns no
+// window of its own: a time window would draw lanes the list does not show.
 
-// The journal rows a bar ends on: the run's state stopped advancing at one
-// of these — a halt, a finish, a failure. A live run's bar ends at now
+// The journal rows a lane ends on: the run's state stopped advancing at one
+// of these — a halt, a finish, a failure. A live run's lane reaches now
 // instead (the board's own working set).
 const TIMELINE_END_KINDS = ["run_halted", "run_completed", "run_failed"];
 
-// The mark set (AC2): a halt and the decision that lifted it, read off the
-// run's own journal rows. The words are the page's own readings — a halt
-// wears its HALT_READINGS word, never its reason code (the C2 rule).
-const TIMELINE_MARK_KINDS = ["run_halted", "run_resumed"];
-const TIMELINE_RESUME_WORD = "Resumed";
+// The dashed marks (AC6): the run's own halt and park rows. Their words are
+// the page's readings, never a reason code (the C2 rule).
+const TIMELINE_MARK_KINDS = ["run_halted", "run_suspended", "run_resumed"];
+const TIMELINE_MARK_WORDS = {
+  run_halted: "Halted", run_suspended: "Suspended", run_resumed: "Resumed",
+};
 
-// The quiet notes a lane carries while it has no bar: rows still on their
-// way, rows the API could not serve, and a run the journal has not started.
+// The quiet notes a lane carries while it has no bar: rows still on their way,
+// rows the API could not serve, and a run the journal has not started.
 const TIMELINE_READING = "reading the journal…";
 const TIMELINE_UNREADABLE = "The journal rows are unreadable.";
 const TIMELINE_NOT_STARTED = "The run has not started yet.";
 
-// TIMELINE_WINDOWS is the view's window set (SPEC-045 ### CDT-790 AC4): the
-// last 24 hours by default, then "7 days", then "All". A run whose newest
-// journal event sits outside the window is not drawn. The table's first row is
-// the window a page opens on.
-const TIMELINE_WINDOWS = [
-  ["24h", "24 h", 24 * 3600000],
-  ["7d", "7 days", 7 * 24 * 3600000],
-  ["all", "All", 0],
-];
+// TIMELINE_LADDER_WORDS spells the phase ladder chiefd serves in `phase`
+// (chief/board.go's currentPhase, SPEC-044 ### CDT-816) in the words the
+// operator's phase bar reads (STAGE_WORDS). A word outside the ladder is the
+// record's own word and is printed as it stands.
+const TIMELINE_LADDER_WORDS = {
+  claim: STAGE_WORDS[0], plan: STAGE_WORDS[1], implement: STAGE_WORDS[2],
+  review: STAGE_WORDS[3], qa: STAGE_WORDS[4], ship: STAGE_WORDS[5],
+  wrap: "Wrap",
+};
 
-// TIMELINE_WINDOW_KEY is where the viewer's choice is saved, off by default,
-// the way the board's toggle set is (CDT-698-C1): AC4's "stays for the session"
-// survives every view switch, every refresh, and every reload.
-const TIMELINE_WINDOW_KEY = "chief.timelineWindow";
-
-// storedTimelineWindow reads the saved window. Storage that refuses, holds
-// nothing, or holds a window the set does not name answers with the default,
-// through the page's one storage pair.
-function storedTimelineWindow() {
-  return storedChoice(TIMELINE_WINDOW_KEY,
-    (v) => TIMELINE_WINDOWS.some(([key]) => key === v),
-    TIMELINE_WINDOWS[0][0]);
-}
-
-function rememberTimelineWindow(key) {
-  rememberChoice(TIMELINE_WINDOW_KEY, key);
-}
-
-// timelineWindowKey is the chosen window, in the set's own key.
-let timelineWindowKey = storedTimelineWindow();
-
-// timelineWindowBound is the chosen window's length in milliseconds; 0 is the
-// window that bounds nothing.
-function timelineWindowBound() {
-  const chosen = TIMELINE_WINDOWS.find(([key]) => key === timelineWindowKey)
-    || TIMELINE_WINDOWS[0];
-  return chosen[2];
-}
-
-// timelineInWindow is the window's law (AC4): the run whose newest journal
-// event is older than the window is history the view leaves out. A run the
-// journal gives no time to has no age to be outside — a queued run has not
-// started, and live work stays in every window. The unbounded window keeps
-// them all.
-function timelineInWindow(r, now) {
-  const bound = timelineWindowBound();
-  if (!bound) return true;
-  const at = runEventStamp(r);
-  if (!at) return true;
-  return now - at <= bound;
-}
-
-// renderTimelineWindows draws the toggles beside the head, pressed on the
-// chosen window. The row is the view's own chrome: it reads no endpoint, opens
-// nothing, and leaves no run off the list its window names.
-function renderTimelineWindows() {
-  const row = $("timeline-windows");
-  row.replaceChildren();
-  for (const [key, word] of TIMELINE_WINDOWS) {
-    const chip = el("button", "board-tab", word);
-    chip.type = "button";
-    chip.dataset.window = key;
-    chip.setAttribute("aria-pressed", String(timelineWindowKey === key));
-    row.appendChild(chip);
+// timelinePhaseWord names the phase one record carries: the record's own phase
+// word (the ladder word spelled out, or the stage word the fixture records),
+// and the numeric stage's word where a row names only the number. A served run
+// row carries its current phase at the TOP level (chief.RunStatus.Phase,
+// SPEC-044 ### CDT-816 — a live run_progress payload carries no phase at all),
+// a journal record carries it in its payload; both shapes are read, and a row
+// that names neither carries no phase, so the lane invents none (AC6).
+function timelinePhaseWord(record) {
+  if (!record) return "";
+  for (const raw of [record.phase, record.payload && record.payload.phase]) {
+    const word = typeof raw === "string" ? raw.trim() : "";
+    if (word) return TIMELINE_LADDER_WORDS[word] || word;
   }
+  for (const stage of [record.stage, record.payload && record.payload.stage]) {
+    if (Number.isInteger(stage) && stage >= 0 && stage < STAGE_WORDS.length) {
+      return STAGE_WORDS[stage];
+    }
+  }
+  return "";
+}
+
+// timelinePhases cuts one lane into its phase segments (AC6). The records are
+// the run's own: the journal rows that name a phase, and the phase the board
+// serves on the run row (the live currentPhase word), which is the run's
+// CURRENT phase and so opens to the lane's end. A run with no phase record
+// keeps one neutral bar and guesses no stages; a retried attempt shows only
+// its own records, because its lane reads only its own journal.
+function timelinePhases(r, evs, span, now) {
+  const records = [];
+  for (const ev of evs) {
+    const word = timelinePhaseWord(ev);
+    const at = Date.parse(ev.ts);
+    if (word && !Number.isNaN(at)) records.push({ at, word });
+  }
+  records.sort((a, b) => a.at - b.at);
+  const served = timelinePhaseWord(r);
+  if (served) {
+    const at = records.length ? records[records.length - 1].at : span.start;
+    if (!records.length || records[records.length - 1].word !== served) {
+      records.push({ at, word: served, current: true });
+    } else {
+      records[records.length - 1].current = true;
+    }
+  }
+  if (!records.length) return [];
+  const out = [];
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
+    if (out.length && out[out.length - 1].word === rec.word) {
+      out[out.length - 1].end = i + 1 < records.length
+        ? records[i + 1].at : span.end;
+      out[out.length - 1].current = out[out.length - 1].current || !!rec.current;
+      continue;
+    }
+    out.push({
+      word: rec.word,
+      start: Math.max(rec.at, span.start),
+      end: i + 1 < records.length ? records[i + 1].at : span.end,
+      current: !!rec.current,
+    });
+  }
+  // The lane's last segment is the run's open end: a live run's current phase
+  // reaches now, and a finished run's reaches the row that ended it.
+  const last = out[out.length - 1];
+  last.end = Math.max(last.end, last.start);
+  last.open = WORKING_STATES.includes(runStateKey(r));
+  return out;
+}
+
+// timelineMarks reads a lane's dashed marks off its own rows: the halts and
+// the parks, at their instants.
+function timelineMarks(evs, span) {
+  const out = [];
+  for (const ev of evs) {
+    if (!TIMELINE_MARK_KINDS.includes(ev.kind)) continue;
+    const at = Date.parse(ev.ts);
+    if (Number.isNaN(at) || at < span.start || at > span.end) continue;
+    out.push({ at, word: TIMELINE_MARK_WORDS[ev.kind] || "Mark", kind: ev.kind });
+  }
+  return out;
 }
 
 // The axis is the artboard's: six hour lines between the window's ends.
@@ -3749,9 +3703,10 @@ const MONTH_WORDS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAY_WORDS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-// timelineMoment words one instant for the axis: a clock time, with the day
-// beside it when the window spans more than one day. It composes the words
-// from the date's own parts, so no cell prints the journal's raw ISO row.
+// timelineMoment words one instant for the axis, a segment's start, and a
+// mark's instant: a clock time, with the day beside it when the window spans
+// more than one day. It composes the words from the date's own parts, so no
+// cell prints the journal's raw ISO row.
 function timelineMoment(ms, withDay) {
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return "";
@@ -3776,7 +3731,7 @@ function timelineDateWords(ms) {
 let timelineEvts = new Map();
 
 // timelineStartEnd reads one run's span off its journal rows: the first row
-// is the bar's start; the end is the run's last end-kind row — or now while
+// is the lane's start; the end is the run's last end-kind row — or now while
 // the run is live (AC1).
 function timelineStartEnd(r, evs, now) {
   let start = 0;
@@ -3794,9 +3749,9 @@ function timelineStartEnd(r, evs, now) {
   return { start, end };
 }
 
-// timelineWindow is the one shared span every bar and mark rides: the
-// earliest journal row the board serves to the latest end any run names,
-// with now inside it so a live bar can reach now (AC1).
+// timelineWindow is the one shared span every lane, segment, and mark rides:
+// the earliest journal row the board serves to the latest end any run names,
+// with now inside it so a live lane can reach now (AC1).
 function timelineWindow(spans, now) {
   let start = now;
   let end = now;
@@ -3814,16 +3769,21 @@ function timelinePct(ms, win) {
   return Math.min(100, Math.max(0, ((ms - win.start) / span) * 100));
 }
 
-// TIMELINE_BAR_MIN is the narrowest bar the view draws, in track percents.
+// TIMELINE_BAR_MIN is the narrowest lane the view draws, in track percents: a
+// lane keeps its floor, because a lane that leaves the track is a broken plot.
+// A phase has no floor (TIMELINE_SEG_MIN is the width of one degenerate lane
+// whose window spans no time at all): a phase box is its own span, and a phase
+// the plot has no room for paints no box rather than crossing its neighbour.
 const TIMELINE_BAR_MIN = 1.5;
+const TIMELINE_SEG_MIN = 2;
 
-// timelineBar is one run's bar geometry (AC1): percentages of the shared
+// timelineBar is one run's lane geometry (AC1): percentages of the shared
 // window, from the run's own journal rows. A run whose rows name no span
-// yet draws no bar.
+// yet draws no lane.
 //
-// Ruling T7: the bar never leaves the track. The left clamps into 0..100 and
-// the width into the room the left leaves; the floor keeps a bar a bar, so the
-// left is the clamped one when a run starts inside the last bar's width.
+// Ruling T7: the lane never leaves the track. The left clamps into 0..100 and
+// the width into the room the left leaves; the floor keeps a lane a lane, so
+// the left is the clamped one when a run starts inside the last lane's width.
 function timelineBar(r, evs, win, now) {
   const { start, end } = timelineStartEnd(r, evs, now);
   if (!start) return null;
@@ -3833,15 +3793,44 @@ function timelineBar(r, evs, win, now) {
   return { left, width };
 }
 
-// timelineLane is the artboard's lane (timeline.html): the 44 px row — the
-// state icon, the id, and the title on the label column, the bar on the
-// track — the bar wearing the run's own plain-language state reading. The
-// board's lane draws the bar and nothing on it (ruling G4). The whole lane
-// is the pick: it opens the run page (the artboard's timeline has no det
-// pane, so the dock re-derives there).
+// timelineSegPct places one phase inside its lane: percentages of the lane's
+// own span. A box is the phase's own span, clamped into the lane; width 0 says
+// the plot has no room for the phase and it paints nothing.
+function timelineSegPct(seg, span) {
+  const total = span.end - span.start;
+  if (total <= 0) return { left: 0, width: TIMELINE_SEG_MIN };
+  const at = (ms) => ((Math.min(span.end, Math.max(span.start, ms))
+    - span.start) / total) * 100;
+  // A box is its own phase: it starts on the phase's start and ends on the
+  // phase's end, clipped to the plot. The floor a short phase would want is
+  // room bought from a neighbour, and a box that buys it crosses the phase
+  // beside it — the geometry law (CDT-763-C12 R3) is that no painted box
+  // crosses a sibling, so a phase with no room paints no box and its word
+  // rides the strip's tooltip (the clip pass retires the word the same way).
+  // The open phase runs to the plot's edge, so it needs no floor at all.
+  const start = at(seg.start);
+  if (seg.open) return { left: Math.min(100, start), width: Math.max(0, 100 - Math.min(100, start)) };
+  return { left: start, width: Math.max(0, Math.min(100 - start, at(seg.end) - start)) };
+}
+
+// timelinePhaseWords is a segment's tooltip (AC6): the phase, its start, and
+// its duration — the three facts the segment carries.
+function timelineSegTitle(seg) {
+  const parts = [seg.word, `from ${timelineMoment(seg.start, true)}`];
+  if (seg.open) parts.push("running now");
+  else parts.push(`${stallDurationWords(Math.max(0, Math.round((seg.end - seg.start) / 1000)))} long`);
+  return parts.join(" · ");
+}
+
+// timelineLane is the artboard's lane (runs-timeline.html): the 46 px row —
+// the state icon, the id, and the title on the label column, and the lane on
+// the track. The lane is the run's span; inside it sits one segment per
+// lifecycle phase (AC6), the dashed marks, and the run's own reading as the
+// lane's word. The whole lane is the page's shared pick.
 function timelineLane(r, evs, win, now) {
   const lane = runLink("timeline-lane", r.run_id);
-  lane.setAttribute("aria-controls", "detail");
+  lane.setAttribute("aria-controls", "board-drawer");
+  lane.dataset.runPick = r.run_id;
 
   const run = el("span", "timeline-run");
   run.appendChild(stateIconNode(r));
@@ -3858,87 +3847,138 @@ function timelineLane(r, evs, win, now) {
     track.appendChild(el("span", "timeline-quiet",
       known === undefined ? TIMELINE_READING
         : known === null ? TIMELINE_UNREADABLE : TIMELINE_NOT_STARTED));
-  } else {
-    const strip = el("span", "timeline-strip");
-    conf(strip, 'data-conf="timeline-bar"');
-    strip.dataset.state = runStateKey(r);
-    strip.style.left = bar.left + "%";
-    strip.style.width = bar.width + "%";
-    const barSpan = el("span", "timeline-bar", stateForm(r, "triage"));
-    strip.appendChild(barSpan);
-    track.appendChild(strip);
+    lane.appendChild(track);
+    return lane;
   }
+  const strip = el("span", "timeline-strip");
+  conf(strip, 'data-conf="timeline-bar"');
+  strip.dataset.state = runStateKey(r);
+  strip.style.left = bar.left + "%";
+  strip.style.width = bar.width + "%";
+  const span = timelineStartEnd(r, evs, now);
+  const segs = timelinePhases(r, evs, span, now);
+  // AC6: with phase records the lane is cut into its phases, and it is never
+  // one state-only bar — the state word rides the lane's bar only where the
+  // journal has no phases to cut. Each phase is one box on the strip, cut
+  // apart by the app's face, and a box never crosses its neighbour.
+  const laid = [];
+  for (const seg of segs) {
+    const at = timelineSegPct(seg, span);
+    // A phase the plot has no room for paints no box: its boundary is the
+    // neighbour's edge, and its word is the strip's tooltip.
+    if (at.width <= 0) continue;
+    const node = el("span", "timeline-seg", seg.word);
+    node.dataset.phase = seg.word;
+    if (seg.current) node.classList.add("cur");
+    if (seg.open) node.classList.add("open");
+    node.style.left = at.left + "%";
+    // The open phase runs to now, so it is anchored on the box's own right
+    // edge: rounding a 100 % width off the percentage can paint past the
+    // plot's edge, and a right anchor lands it on the track exactly.
+    if (seg.open) node.style.right = "0";
+    else node.style.width = at.width + "%";
+    node.title = timelineSegTitle(seg);
+    strip.appendChild(node);
+    laid.push({ seg, node });
+  }
+  // A halt, park, or resume is one dashed rule INSIDE the phase it ends: a mark
+  // is a boundary of its own phase, so it rides inside that phase's box — the
+  // geometry lane's law is that no painted box crosses a sibling's, and CDT-868
+  // AC6 keeps the marker. Anchoring on the near edge keeps the 1 px rule of the
+  // box inside the phase at every phase width.
+  for (const mark of timelineMarks(evs, span)) {
+    const home = laid.find((h) => mark.at >= h.seg.start && mark.at <= h.seg.end)
+      || laid[laid.length - 1];
+    if (!home) continue;
+    const spanMs = home.seg.end - home.seg.start;
+    const frac = spanMs > 0 ? (mark.at - home.seg.start) / spanMs : 0;
+    const node = el("span", "timeline-seg timeline-mark", mark.word);
+    node.dataset.mark = mark.kind;
+    if (frac <= 0.5) node.style.left = (frac * 100) + "%";
+    else node.style.right = ((1 - frac) * 100) + "%";
+    node.title = `${mark.word} · ${timelineMoment(mark.at, true)}`;
+    home.node.appendChild(node);
+  }
+  if (!laid.length) strip.appendChild(el("span", "timeline-bar", stateForm(r, "triage")));
+  track.appendChild(strip);
   lane.appendChild(track);
   return lane;
 }
 
 // timelinePlaceWords is ruling T16's label pass, run once the lanes are in the
-// page: a bar narrower than its state word never cuts it. The word rides
-// OUTSIDE the bar — the artboard's 8 px inset belongs to the plot, not to a
-// 12 px box — on the side of the bar the painted plot has room for, and the bar
-// carries the whole word as its tooltip. The bar's own ellipsis is the last
-// resort for a plot too narrow for the word on either side: an ellipsis beside
-// a tooltip reads as clipped, a word cut by the plot's edge reads as a broken
-// page.
+// page: a lane narrower than its state word never cuts it. The word rides
+// OUTSIDE the lane — the artboard's 8 px inset belongs to the plot, not to a
+// 12 px box — on the side of the lane the painted plot has room for, and the
+// lane carries the whole word as its tooltip. The lane's own ellipsis is the
+// last resort for a plot too narrow for the word on either side: an ellipsis
+// beside a tooltip reads as clipped, a word cut by the plot's edge reads as a
+// broken page. A phase segment narrower than its word says nothing: the word
+// is the segment's tooltip.
 function timelinePlaceWords(lanesEl) {
   for (const lane of Array.from(lanesEl.children)) {
+    for (const seg of Array.from(lane.querySelectorAll(".timeline-seg"))) {
+      // A segment narrower than its word says nothing (the word is the
+      // segment's tooltip). Its padding goes with the word: a box's used width
+      // never falls under its own padding, so a 3 % phase that kept 12 px of
+      // padding would paint past its right anchor and past the plot.
+      if (seg.scrollWidth > seg.clientWidth) {
+        seg.textContent = "";
+        seg.classList.add("clip");
+      }
+    }
     const track = lane.querySelector(".timeline-track");
     const strip = track && track.querySelector(".timeline-strip");
     const label = strip && strip.querySelector(".timeline-bar");
     if (!label) continue;
-    // The word fits its bar: the artboard's inset holds it, nothing moves.
+    // The word fits its lane: the artboard's inset holds it, nothing moves.
     if (label.scrollWidth <= strip.clientWidth) continue;
     const word = label.textContent;
-    // Wherever the word lands, the bar carries the whole word (T16).
+    // Wherever the word lands, the lane carries the whole word (T16).
     strip.title = word;
-    const bar = strip.getBoundingClientRect();
+    const barBox = strip.getBoundingClientRect();
     const plot = track.getBoundingClientRect();
     const out = el("span", "timeline-word", word);
     track.appendChild(out);
     const width = out.getBoundingClientRect().width;
-    const roomRight = plot.right - bar.right;
-    const roomLeft = bar.left - plot.left;
+    const roomRight = plot.right - barBox.right;
+    const roomLeft = barBox.left - plot.left;
     if (roomRight < width + 6 && roomLeft < width + 6) {
-      // The bar's own ellipsis is the last resort.
+      // The lane's own ellipsis is the last resort.
       out.remove();
       continue;
     }
     label.remove();
     out.style.left = (roomRight >= width + 6
-      ? bar.right - plot.left + 6 : bar.left - plot.left - width - 6) + "px";
+      ? barBox.right - plot.left + 6 : barBox.left - plot.left - width - 6) + "px";
   }
 }
 
-// renderTimeline draws the artboard's lanes under the axis (AC1): one shared
-// window computed once over every run the board serves, so all the bars and
-// their marks sit on the same axis.
+// renderTimeline draws the artboard's lanes under the axis (AC1, AC6): one
+// shared window computed once over every run the page's one row set shows, so
+// all the lanes, segments, and marks sit on the same axis.
 function renderTimeline(rows) {
-  // One lane per ticket, in the page's one order (CDT-790 AC1). CDT-813 AC2:
-  // the window is this view's only run picker — the list's tab (CDT-788 AC6)
-  // narrows the lists, not the chart — so a run that finished inside the window
-  // draws its lane whatever its state, and the head counts the lanes it draws.
-  rows = boardRows(rows);
-  const now = Date.now();
-  // CDT-790 AC4: the window picks the runs. The default is the last 24 hours,
-  // and a run whose newest journal event sits outside it draws no lane.
-  rows = rows.filter((r) => timelineInWindow(r, now));
-  renderTimelineWindows();
+  // CDT-868 AC6: the lane set is the runs page's one row set — one row per
+  // ticket, the shared filter, the page's one order — and the head counts the
+  // lanes it draws.
+  const list = runsRows(rows);
+  renderRunsFilters(rows);
   const lanes = $("timeline-lanes");
   lanes.replaceChildren();
   const none = $("timeline-none");
   none.textContent = BOARD_EMPTY;
-  none.hidden = rows.length > 0;
+  none.hidden = list.length > 0;
   // CDT-763-C7 ruling G5: the head is the board's data line — the day, the
   // runs the view draws, and the node reading. The board prints "1 node"
   // (Timeline.html:25); the fixture lane serves no /v1/nodes document, so the
   // page prints its own live connection line and never invents the count.
   // CDT-811 AC4: the line composes through the page's one joiner, so a fact the
   // page has no value for leaves the line — no header ends on a bare separator.
+  const now = Date.now();
   $("timeline-count").textContent = factLine([timelineDateWords(now),
-    `${rows.length} runs`, $("conn-text").textContent]);
-  if (!rows.length) return;
+    `${list.length} runs`, $("conn-text").textContent]);
+  if (!list.length) return;
 
-  const reading = rows.map((r) => ({ r, evs: timelineEvts.get(r.run_id) || [] }));
+  const reading = list.map((r) => ({ r, evs: timelineEvts.get(r.run_id) || [] }));
   const win = timelineWindow(reading.map((x) => timelineStartEnd(x.r, x.evs, now)), now);
   const axis = $("timeline-axis");
   axis.replaceChildren();
@@ -3977,27 +4017,26 @@ function renderTimeline(rows) {
   // own now reading, over every lane's rules. CDT-763-F5 (driver item
   // Timeline): the reading is the fraction of the PAINTED PLOT, not of the
   // lanes box — the plot starts on the label column and stops on its 24 px
-  // right inset, and the rule rides that same span, so an open-ended bar that
+  // right inset, and the rule rides that same span, so an open-ended lane that
   // ends at now ends on the line, inside the plot.
   lanes.style.setProperty("--timeline-now-frac",
     String(timelinePct(now, win) / 100));
   for (const lane of reading) {
     lanes.appendChild(timelineLane(lane.r, lane.evs, win, now));
   }
-  // The bars are painted; now the words that do not fit in them move outside.
+  markRunsSelection();
+  // The lanes are painted; now the words that do not fit in them move outside.
   timelinePlaceWords(lanes);
 }
 
 // refreshTimeline fetches the journal rows the timeline draws: one fetch per
-// run, the same /v1 verb the run detail reads — the bars and the marks come
-// from the journal's own instants, never a page-side copy (AC2). The rows
-// land while the timeline is the view, so no other view does this work.
-// AC4 scopes the fetch to the runs the window draws: a run outside the window
-// draws no lane, so the page reads no journal rows for it.
+// run, the same /v1 verb the run detail reads — the lanes, the phase segments,
+// and the marks come from the journal's own instants, never a page-side copy
+// (AC2). The rows land while timeline mode is up, so no other mode does this
+// work, and the fetch covers exactly the rows the page's one row set shows.
 async function refreshTimeline() {
-  if (document.body.dataset.view !== "timeline") return;
-  const at = new Date();
-  const ids = runs.filter((r) => timelineInWindow(r, at)).map((r) => r.run_id);
+  if (document.body.dataset.view !== "runs" || runsMode !== "timeline") return;
+  const ids = runsRows(runs).map((r) => r.run_id);
   const docs = await Promise.all(ids.map((id) =>
     getJSON(`/v1/runs/${encodeURIComponent(id)}/events`).catch(() => null)));
   const fetched = new Map();
@@ -4027,126 +4066,17 @@ function dockBoardDrawer() {
 // fold (checksById) and the det pane's Last output fact, GET /v1/queue drives
 // the after-reading (queueSlots), and the halts ride the needs-you pane.
 
-// --- The Console view (CDT-715-C3) -----------------------------------
-// The Console is Console.html's two panes (artboard 02): the run rows in the
-// artboard's six columns on the left, and the picked run's head, its journal
-// window, and its session tail on the right. Every value is the journal's
-// own — GET /v1/runs, GET /v1/runs/{run}/events, and
-// GET /v1/runs/{run}/output — and none of the artboard's static copy lands
-// on the page. The pane renders only while the console is the view.
-
-// CONSOLE_JOURNAL_ROWS is the artboard's journal window (Console.html shows
-// six rows); CONSOLE_TAIL_LINES bounds the session tail the pane quotes.
-const CONSOLE_JOURNAL_ROWS = 6;
-const CONSOLE_TAIL_LINES = 6;
-const CONSOLE_NO_RUN = "no run in the journal";
-const CONSOLE_NO_JOURNAL = "— the journal holds no rows —";
-const CONSOLE_TAIL_HEAD = "Session tail";
-
-// consolePick is the run the Console's right pane answers. It is the view's
-// own choice, beside the run page's selectedRun and the board's boardPick.
-let consolePick = "";
-
-// CDT-788 AC2 retires the Console's "group by ticket" toggle (and the viewer
-// key it saved) with the grouping it switched on: one row per ticket
-// is unconditional now (R1), so the choice names no state of the list, and a
-// viewer's saved choice would be a choice about nothing. The row the toggle
-// owned carries the list's tabs instead (renderConsoleToggles).
-
-// CDT-763-F3 (ruling T9, L7.3) retires the console's "Details" disclosure and
-// the v1 Halts/Queue/Checks panels plus the lifecycle graph behind it. The
-// driver's Console item names the trigger a stray link; with it gone the fold
-// is unreachable, so the panels leave the page with it (the C1 ruling of
-// 3e92aabf is superseded, recorded in index.html). The disclosure's localStorage
-// key retires with it — a viewer's saved choice names no element now.
-
-// chiefdStartedMs is the served start time behind the bar's uptime word
-// (CDT-763-C8 ruling H2): started_unix_ms from GET /v1/version, read once with
-// the build identity. Zero means the field was never served, and the bar says
-// so instead of printing an age.
-let chiefdStartedMs = 0;
-
-// chiefdHostname is the node name GET /v1/version serves (CDT-763-F2 ruling
-// T5.7): the rail's foot words it. Empty means the field was never served,
-// and the foot prints no name.
-let chiefdHostname = "";
-
-// nodeLineText words the rail foot's node line (driver item R2, as amended by
-// CDT-763-F3 ruling L7.2 / driver item G3): the served hostname alone, which
-// is what _side.html's .foot draws ("wsl-node"). The runner suffix T5.7 added
-// leaves — the artboard's foot carries no runner word, and the probe run's
-// host reading is a fact the Runs list already prints. A node the page has no
-// served name for prints nothing (D3 — no placeholder).
-function nodeLineText() {
-  return chiefdHostname;
-}
-
-// consolePickRun is the view's default: the head of the page's one order
-// (CDT-790 AC1) — the needs-you group first, newest journal event first inside
-// it (the CDT-753-C6 H2 rule, re-read on the shared sort). The pane
-// answers the run the row list puts first, so the highlight and the pane always
-// name the same run: a finished run sits at the tail of the board and a run that
-// needs you sits at its head. An empty journal answers "" and the pane prints
-// CONSOLE_NO_RUN.
-function consolePickRun(rows) {
-  const ordered = filterRows(boardRows(rows));
-  return ordered.length ? ordered[0].run_id : "";
-}
-
-// renderConsoleBar fills the artboard's status word (the chief-linear
-// console.html head): the chiefd uptime beside its ok dot — the artboard's
-// one status item. The uptime is the served started_unix_ms (CDT-763-C8
-// ruling H2) read against the page's own clock: a chief that serves no start
-// time gets the honest unknown, never a guess. The node word lives on the
-// rail's foot (T5.7), and the halted count lives on the needs screen.
-function renderConsoleBar(rows) {
-  const up = chiefdStartedMs
-    ? ageWords(Math.max(0, Math.round((Date.now() - chiefdStartedMs) / 1000)))
-    : "";
-  const status = $("console-status");
-  status.replaceChildren();
-  const entry = el("span", "console-status-item");
-  const dot = el("span", "console-dot");
-  dot.dataset.state = up ? "ok" : "down";
-  dot.setAttribute("aria-hidden", "true");
-  entry.appendChild(dot);
-  entry.appendChild(document.createTextNode(
-    up ? `chiefd up ${up}` : "chiefd uptime unknown"));
-  status.appendChild(entry);
-}
-
-// consolePickedHead is the artboard's det head (the chief-linear
-// console.html det): the run's state icon over its mono id, and the verbs
-// the run's own gate allows on the acts row under it. The title span is
-// created here — it exists only while the console is the view, so no other
-// screen's selected run pairing moves.
-function consolePickedHead(r) {
-  const head = $("console-picked-head");
-  const row = el("div", "console-picked-row");
-  const title = el("span", "console-picked-title", r ? r.run_id : CONSOLE_NO_RUN);
-  conf(title, 'data-conf="selected-run"');
-  if (r) row.appendChild(stateIconNode(r));
-  row.appendChild(title);
-  head.replaceChildren(row);
-  if (!r) return;
-  const verbs = el("div", "console-picked-verbs");
-  for (const a of surfaceVerbs(r)) {
-    const c = CHOICES.find((x) => x.verb === a.verb);
-    // The artboard's acts row (console.html: Resume, Retry, Stop): the order
-    // is the page's one G6 order (ruling T13, driver item CONSOLE), the
-    // constructive word is the primary, the stop word the ghost (T18), the rest
-    // bordered. The Console keeps the artboard's own "Stop" (ruling L9), and a
-    // gate halt leads with Answer (SPEC-045 ### CDT-809 AC3).
-    const look = a.verb === "stop" ? "console-key b g"
-      : isFillVerb(a.verb) ? "console-key b p" : "console-key b";
-    const btn = el("button", look, c ? c.label : a.verb);
-    btn.type = "button";
-    btn.dataset.verb = a.verb;
-    btn.dataset.run = r.run_id;
-    verbs.appendChild(btn);
-  }
-  head.appendChild(verbs);
-}
+// --- The journal prose (CDT-868 AC5: the Console view is gone) ----------
+// The Console page and its duplicate runs list are removed: /console redirects
+// to the Runs page, the shell carries no #console view, no #ticket-groups list,
+// and no console list renderer. What stays here is the journal prose the run
+// page's own activity list reads — the clock word, the halt word, the event
+// word, and the row's note — because that pane reads the same rows, in the same
+// words, and the C2 rule that owns them is unchanged.
+//
+// chiefdStartedMs and chiefdHostname are the two facts GET /v1/version serves
+// that the shell reads (CDT-763-C8 ruling H2, CDT-763-F2 ruling R2): the
+// served start time, and the node name the rail's foot prints.
 
 // journalClock is a journal row's clock time — the artboard's HH:MM:SS — in
 // the page's own clock words, composed from the row's own ts. Both journals
@@ -4285,112 +4215,19 @@ function journalNote(ev, hb) {
   return "";
 }
 
-function consoleJournalRow(ev, events) {
-  const li = el("li");
-  conf(li, 'data-conf="journal-row"');
-  li.appendChild(el("span", "journal-ts", journalClock(ev.ts)));
-  li.appendChild(el("span", "journal-kind", journalKind(ev)));
-  const note = el("span", "journal-note", journalNote(ev, heartbeatNo(events, ev)));
-  // The row prints one line, so the payload it folds away stays readable:
-  // the note carries the row's own bytes.
-  const raw = JSON.stringify(ev.payload);
-  if (raw && raw !== "null" && raw !== "{}") note.title = raw;
-  li.appendChild(note);
-  return li;
-}
+let chiefdStartedMs = 0;
+let chiefdHostname = "";
 
-function renderConsoleJournal(events) {
-  const list = $("console-journal");
-  list.replaceChildren();
-  const shown = events.slice(-CONSOLE_JOURNAL_ROWS);
-  if (!shown.length) {
-    item(list, CONSOLE_NO_JOURNAL);
-    return;
-  }
-  for (const ev of shown) list.appendChild(consoleJournalRow(ev, events));
-}
-
-async function loadConsoleJournal(runID) {
-  try {
-    const doc = await getJSON(`/v1/runs/${encodeURIComponent(runID)}/events`);
-    renderConsoleJournal(doc.events || []);
-  } catch (err) {
-    const list = $("console-journal");
-    list.replaceChildren();
-    item(list, `the journal rows are unreadable: ${err.message}`);
-  }
-}
-
-// loadConsoleTail quotes the transcript tail the API bounds (lines and
-// bytes); an absent transcript answers with the API's own reason. The lines
-// arrive through the page's one transcript decoder (CDT-763-C4 ruling D6):
-// the pane shows readable prose, never the host's raw JSON records.
-async function loadConsoleTail(runID) {
-  const node = $("console-tail");
-  try {
-    const tail = await getJSON(
-      `/v1/runs/${encodeURIComponent(runID)}/output?lines=${CONSOLE_TAIL_LINES}`);
-    const lines = tail.lines || [];
-    $("console-tail-head").textContent = tail.host
-      ? `${CONSOLE_TAIL_HEAD} · ${hostWord(tail.host, "mono")}` : CONSOLE_TAIL_HEAD;
-    node.replaceChildren();
-    if (!lines.length) {
-      node.textContent = tail.reason || "— the tail is empty —";
-    } else {
-      for (const line of lines.slice(-CONSOLE_TAIL_LINES)) {
-        for (const part of decodeTranscript(line, tail.host)) {
-          node.appendChild(el("div", part.cls, part.text));
-        }
-      }
-    }
-  } catch (err) {
-    node.textContent = `the output tail is unreadable: ${err.message}`;
-  }
-}
-
-// renderConsoleToggles draws the list's tabs in the row the retired grouping
-// toggle owned (CDT-788 AC2/AC6): All and Active, pressed on the list's one
-// shared choice. The row is the view's own chrome: it reads no endpoint, opens
-// nothing, and leaves no ticket off the list its tab names.
-function renderConsoleToggles() {
-  const row = $("console-toggles");
-  row.replaceChildren();
-  for (const [name, word] of BOARD_FILTERS) {
-    const chip = el("button", "console-toggle b g", word);
-    chip.type = "button";
-    chip.dataset.filter = name;
-    conf(chip, 'data-conf="console-toggle"');
-    chip.setAttribute("aria-pressed", String(boardFilter === name));
-    row.appendChild(chip);
-  }
-}
-
-// renderConsole paints the view: its run rows, the bar, the picked run, and
-// the pane's two journal reads. A pick the journal no longer serves falls back
-// to the view's own default.
-function renderConsole() {
-  // The artboard's six-column rows are this view's own pane: they land here
-  // and nowhere else, so no other view carries them (CDT-715-C3 r6, C5).
-  renderConsoleToggles();
-  renderGroups(runs);
-  renderConsoleBar(runs);
-  // The pane answers a row the list draws: a pick the tab leaves out falls
-  // back to the list's own head, so the highlight and the pane name one run.
-  const visible = filterRows(boardRows(runs));
-  if (!visible.some((r) => r.run_id === consolePick)) consolePick = consolePickRun(runs);
-  // The picked run wears the artboard's row surface: the cards render on the
-  // board's pass, so the view marks them when it settles its own pick.
-  markSelected();
-  const r = visible.find((x) => x.run_id === consolePick) || null;
-  consolePickedHead(r);
-  if (!r) {
-    renderConsoleJournal([]);
-    $("console-tail-head").textContent = CONSOLE_TAIL_HEAD;
-    $("console-tail").textContent = "";
-    return;
-  }
-  loadConsoleJournal(r.run_id);
-  loadConsoleTail(r.run_id);
+// nodeLineText is the rail foot's one node reading (CDT-763-F2 driver item R2):
+// the served hostname, with the served uptime beside it when GET /v1/version
+// carried started_unix_ms. CDT-868 AC5 retires the Console bar, and the uptime
+// reading moves onto this line: both halves stay served, and a fact the page
+// has no value for leaves the line (factLine).
+function nodeLineText() {
+  const up = chiefdStartedMs
+    ? "chiefd up " + ageWords(Math.max(0, Math.round((Date.now() - chiefdStartedMs) / 1000)))
+    : "";
+  return factLine([chiefdHostname, up]);
 }
 
 // --- The run detail view (CDT-697 AC3) -------------------------------
@@ -4411,13 +4248,7 @@ let outputES = null;
 let streamedLines = 0;
 
 function markSelected() {
-  for (const card of $("ticket-groups").querySelectorAll(".run-card")) {
-    if (card.dataset.run === selectedRun || card.dataset.run === consolePick) {
-      card.dataset.selected = "true";
-    } else {
-      delete card.dataset.selected;
-    }
-  }
+  markRunsSelection();
 }
 
 async function openDetail(runID, focus = "") {
@@ -6598,15 +6429,16 @@ for (const [view, id] of VIEWS) {
   $(id).addEventListener("click", () => gotoView(view));
 }
 
-// The Runs page's view-mode tabs (CDT-867 AC2/AC3): a tab is a real link to
-// /runs?view=<mode>, so a modifier click opens its own tab; a plain click
-// paints the mode through the router's own path, writing one history entry so
-// Back returns to the mode the operator left.
+// The Runs page's view-mode tabs (CDT-867 AC3, CDT-868 AC1): a tab is a real
+// link to /runs?view=<mode>, so a modifier click opens its own browser tab; a
+// plain click switches the mode IN PLACE — no document load, no view change —
+// and writes one history entry for the mode, so Back returns to the mode the
+// operator left.
 for (const tab of document.querySelectorAll("[data-runs-modes] [data-runs-mode]")) {
   tab.addEventListener("click", (ev) => {
     if (!plainClick(ev)) return;
     ev.preventDefault();
-    gotoView(RUNS_MODE_VIEW[runsModeOf(splitURL(tab.getAttribute("href")).params)]);
+    setRunsMode(runsModeOf(splitURL(tab.getAttribute("href")).params));
   });
 }
 
@@ -6617,80 +6449,17 @@ for (const verb of document.querySelectorAll("[data-run-ticket-open]")) {
   verb.addEventListener("click", () => openRunTicket());
 }
 
-$("ticket-groups").addEventListener("click", (ev) => {
-  const pick = ev.target.closest("a.run-pick");
-  if (!pick || !plainClick(ev)) return;
-  ev.preventDefault();
-  openDetail(pick.dataset.run);
-});
-
-// The Console's picked verbs ride the run page's one gate table and the
-// page's one action call site (postAction); the answer reports into the
-// thread, the refusal verbatim (SPEC-045 AC7).
-$("console-picked-head").addEventListener("click", async (ev) => {
-  const btn = ev.target.closest("button[data-verb]");
-  if (!btn) return;
-  // Answer opens the pane's note flow and posts no gate verb (SPEC-045
-  // ### CDT-809 AC3).
-  if (btn.dataset.verb === ANSWER) {
-    openAnswerPane(btn.dataset.run);
-    return;
-  }
-  const action = ACTIONS.find((a) => a.verb === btn.dataset.verb);
-  if (!action) return;
-  const runID = btn.dataset.run;
-  say("you", `${action.verb[0].toUpperCase()}${action.verb.slice(1)} ${runID}`);
-  const res = await postAction(runID, action);
-  if (!res.ok) {
-    say("chief", `Refused (${res.status}): ${res.data.error || "the Chief gave no reason"}`);
-    return;
-  }
-  if (action.verb === "retry" && res.data.run_id) {
-    say("chief", `Retried ${runID}: run ${res.data.run_id} started.`);
-    await refreshBoard();
-    await openDetail(res.data.run_id);
-  }
-});
-
-// The Console's command row hands the ticket to the Run a ticket seam (CDT-867
-// AC2): the id fills the form's field, the seam opens, and the router never
-// paints the route form. The form's parsers are the gate, so the view adds no
-// parser of its own.
-$("console-command").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  const typed = $("console-input").value.trim();
-  if (!typed) return;
-  $("route-kind").value = TICKET_KIND;
-  $("route-ticket").value = typed;
-  syncRouteForm();
-  openRunTicket();
-});
-
-// applyListFilter repaints every view that lists runs (CDT-788 AC6): the runs
-// screen, its phone fold, the Timeline, and the Console. The list's tab is one
-// shared choice, so one press moves all of them to live work or to the history.
+// applyListFilter repaints every surface that lists runs (CDT-788 AC6): the
+// Runs page's mode that is up, its phone fold, and Today. The list's tab is one
+// shared choice (CDT-868 AC3), so one press narrows all three modes at once.
 function applyListFilter() {
-  renderBoard(runs);
   renderSummary(runs);
-  renderTimeline(runs);
-  if (document.body.dataset.view === "console") renderConsole();
+  paintRunsMode();
   if (!$("palette-backdrop").hidden) renderPalette();
 }
 
-// The list's tab row (CDT-788 AC2/AC6): a press moves the Console's list to
-// the Active set or back to the newest-first history, on the same choice the
-// runs screen owns. The list re-draws from the rows the page already holds —
-// the tab reads nothing, opens nothing, and changes no view.
-$("console-toggles").addEventListener("click", (ev) => {
-  const chip = ev.target.closest("button[data-filter]");
-  if (!chip) return;
-  boardFilter = chip.dataset.filter;
-  renderConsoleToggles();
-  applyListFilter();
-});
-
-// The disclosure row and its panels retire with CDT-763-F3 ruling T9: the
-// console's head carries the view's one toggle group (the list's tabs) alone.
+// The Console's tab row retires with the page (CDT-868 AC5): the Runs head
+// carries the page's one filter row.
 
 $("detail-back").addEventListener("click", () => {
   // D3: the detail's back verb returns to where the operator came from — the
@@ -6937,7 +6706,7 @@ $("board-rows").addEventListener("click", (ev) => {
   const pick = ev.target.closest("a.board-row");
   if (!pick || !plainClick(ev)) return;
   ev.preventDefault();
-  openBoardDrawer(pick.dataset.run);
+  pickRunsRun(pick.dataset.runPick, RUNS_PICK_DRAWER);
 });
 
 $("board-drawer-actions").addEventListener("click", async (ev) => {
@@ -6968,10 +6737,10 @@ $("board-drawer-steer-text").addEventListener("keydown", (ev) => {
 // The head's Filter ghost is the filter row's disclosure (runs.html:12,
 // ruling T6): the row ships open, one press folds it away, the next reveals
 // it. It reads no run, posts nothing, and leaves the chosen tab alone.
-$("board-filter-toggle").addEventListener("click", () => {
-  const open = $("board-filter-toggle").getAttribute("aria-expanded") !== "false";
-  $("board-filter-toggle").setAttribute("aria-expanded", open ? "false" : "true");
-  $("board-filters").hidden = open;
+$("runs-filter-toggle").addEventListener("click", () => {
+  const open = $("runs-filter-toggle").getAttribute("aria-expanded") !== "false";
+  $("runs-filter-toggle").setAttribute("aria-expanded", open ? "false" : "true");
+  $("runs-filters").hidden = open;
 });
 
 // The Runs list's header verb is the Run a ticket seam, wired with the page
@@ -6980,12 +6749,27 @@ $("board-filter-toggle").addEventListener("click", () => {
 // The list's tabs (T13): a tab narrows the groups under it, the chosen tab
 // carries aria-pressed, and every view that lists runs follows the choice
 // (CDT-788 AC6).
+// The shared filter's state tabs (CDT-788 AC2/AC6, CDT-868 AC3): one press
+// narrows all three modes to live work, the history, or everything. The choice
+// is one, so it survives a mode switch and a rail round trip.
 for (const [name] of BOARD_FILTERS) {
-  $(`board-filter-${name}`).addEventListener("click", () => {
+  $(`runs-filter-${name}`).addEventListener("click", () => {
     boardFilter = name;
     // CDT-790 AC2: a tab is the operator's own word for the list — it lifts the
     // narrow Today handed over, so no band stays hidden under a new tab.
     runsGroupFilter = "";
+    saveRunsScroll();
+    applyListFilter();
+  });
+}
+
+// The shared filter's chips (CDT-763-C6 ruling F2): a press moves that chip to
+// the next value the live run set carries. The chip reads nothing, opens
+// nothing, and changes no view; the narrowed set reaches all three modes.
+for (const [name] of RUNS_VALUE_FILTERS) {
+  $(`runs-filter-${name}`).addEventListener("click", () => {
+    runsValueCycle(name, runs);
+    saveRunsScroll();
     applyListFilter();
   });
 }
@@ -6993,76 +6777,38 @@ for (const [name] of BOARD_FILTERS) {
 // The kanban (CDT-763-F2 T13/T14): a card opens the run page — the artboard's
 // kanban has no det pane, so the dock re-derives there — and the view's verb
 // opens the route form.
+// The board's card (CDT-868 AC8): a plain click marks the page's one shared
+// pick and opens the run page. Every other click keeps the browser's own
+// run-page semantics (D4).
 $("kanban-columns").addEventListener("click", (ev) => {
-  const pick = ev.target.closest("a.kanban-card-pick");
-  if (!pick || !plainClick(ev)) return;
+  const card = ev.target.closest(".kanban-card");
+  if (!card || !plainClick(ev)) return;
   ev.preventDefault();
-  openDetail(pick.dataset.run);
+  pickRunsRun(card.dataset.runPick, RUNS_PICK_PAGE);
 });
 
 // The board mode's header verb is the Run a ticket seam, wired with the page
-// headers' verbs (CDT-867 AC2).
-
-// The board's tabs (kanban.html): a press narrows the columns to the tab's
-// row set and redraws in place. The tab reads nothing, opens nothing, and
-// leaves no view.
-for (const [key] of KANBAN_TABS) {
-  $(`kanban-tab-${key}`).addEventListener("click", () => {
-    kanbanTab = key;
-    renderKanban(runs);
-  });
-}
-
-// The board's filters (CDT-763-C6 ruling F2): a press moves that chip to the
-// next value the live run set carries and redraws the columns in place. The
-// chips read nothing, open nothing, and leave no view — the board's own choice,
-// like the toggle row beside them.
-for (const [name] of KANBAN_FILTERS) {
-  $(`kanban-filter-${name}`).addEventListener("click", () => {
-    kanbanFilterCycle(name, runs);
-    renderKanban(runs);
-  });
-}
-
-// The R2 toggle row (CDT-753-C6): a chip opens its state's own column, a second
-// press folds it back into the artboard's four, and the set is saved for this
-// viewer. The board redraws from the rows it already holds — a toggle reads
-// nothing, opens nothing, and leaves no view.
-$("kanban-toggles").addEventListener("click", (ev) => {
-  const chip = ev.target.closest("button.kanban-toggle");
-  if (!chip) return;
-  const key = chip.dataset.state;
-  if (!KANBAN_TOGGLES.includes(key)) return;
-  kanbanToggles = kanbanToggles.includes(key)
-    ? kanbanToggles.filter((k) => k !== key)
-    : kanbanToggles.concat(key);
-  rememberKanbanToggles(kanbanToggles);
-  renderKanban(runs);
-});
+// headers' verbs (CDT-867 AC2). The columns' own tabs, chips, and per-state
+// toggle row retire with CDT-868 AC3: the page carries ONE filter, and the
+// columns are the four shared bands.
 
 // The timeline (CDT-763-F2 T14): a lane opens the run page — the artboard's
 // timeline has no det pane, so the dock re-derives there. CDT-763-C7 ruling
 // G6: the view carries no verb — the board's Timeline header has none, and
 // run entry lives on the runs and board screens.
+// A lane is the page's shared pick (CDT-868 AC6): a plain click marks the run
+// in all three modes and opens the run page — the artboard's timeline has no
+// det pane. Modifier clicks keep the browser's run-page semantics.
 $("timeline-lanes").addEventListener("click", (ev) => {
   const pick = ev.target.closest("a.timeline-lane");
   if (!pick || !plainClick(ev)) return;
   ev.preventDefault();
-  openDetail(pick.dataset.run);
+  pickRunsRun(pick.dataset.runPick, RUNS_PICK_PAGE);
 });
 
-// CDT-790 AC4: the window toggles choose the span the lanes are drawn from.
-// The choice is saved, so it stays across a view switch, a refresh, and a
-// reload. Widening the window draws runs whose journal rows the page has not
-// read yet, so the toggle hands the view to refreshTimeline: it fetches the
-// window's runs and repaints the lanes (early-returning off-view).
-$("timeline-windows").addEventListener("click", (ev) => {
-  const chip = ev.target.closest("button[data-window]");
-  if (!chip) return;
-  timelineWindowKey = chip.dataset.window;
-  rememberTimelineWindow(timelineWindowKey);
-  refreshTimeline();
-});
+// The timeline's own window control retires with CDT-868 AC6: the lane set is
+// the runs page's ONE row set, so a window of its own would draw lanes the list
+// does not show. The shared filter narrows the lanes.
 
 // The Raw toggle flips the session-output panel between the decoded
 // reading and the transcript bytes (CDT-674 AC4).

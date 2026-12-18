@@ -43,16 +43,18 @@
   // The screen's live state — the spec's screen↔view table, keyed by the
   // reference page's name. `open` names the overlay the screen carries on
   // top of the view: the board's drawer, the run page, or the palette.
+  // CDT-868 AC1/AC5: the three runs surfaces are modes of the ONE Runs page, so
+  // a screen names a view plus a mode, and the Console screen is gone with its
+  // page. The mode is set through the page's own setRunsMode.
   const STATES = {
-    Runs: { view: "board" },
+    Runs: { view: "runs", mode: "list" },
     Needs: { view: "triage" },
     Detail: { view: "detail", open: "run-page" },
     Today: { view: "summary" },
-    Kanban: { view: "kanban" },
-    Timeline: { view: "timeline" },
+    Kanban: { view: "runs", mode: "board" },
+    Timeline: { view: "runs", mode: "timeline" },
     Chat: { view: "chat" },
-    Console: { view: "console" },
-    Palette: { view: "board", open: "palette" },
+    Palette: { view: "runs", mode: "list", open: "palette" },
     Phone: { view: "summary" }
   };
 
@@ -67,6 +69,10 @@
   async function setState(st) {
     if (!need("showView", window.showView)) return;
     window.showView(st.view);
+    if (st.mode) {
+      if (!need("setRunsMode", window.setRunsMode)) return;
+      window.setRunsMode(st.mode);
+    }
     if (st.open === "drawer" && need("openBoardDrawer", window.openBoardDrawer)) {
       window.openBoardDrawer(conf.pick || "");
     }

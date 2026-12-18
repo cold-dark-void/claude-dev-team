@@ -129,6 +129,22 @@
   const folded = [];
   for (const rows of byRun.values()) folded.push(foldRun(rows));
 
+  // SERVED_PHASE is this window's current-phase reading (fixture.json
+  // provenance.served_phase): the phase chiefd folds onto the run ROW at serve
+  // time from the journal state and the ticket's decision-card ledger set
+  // (chief/board.go currentPhase, SPEC-044 ### CDT-816) and serves at the TOP
+  // level (chief.RunStatus.Phase, omitempty). A live run_progress payload
+  // carries no phase at all, so a staged window that only restated the payload
+  // words would never exercise that shape: the recorded entries name the rung
+  // past the window's last payload row, and the stage index moves with it.
+  const SERVED_PHASE = (fx.provenance && fx.provenance.served_phase) || {};
+  for (const d of folded) {
+    const served = SERVED_PHASE[d.run_id];
+    if (!served || !served.phase) continue;
+    d.phase = served.phase;
+    if (served.stage !== undefined) d.stage = served.stage;
+  }
+
   // CDT-788: the live-work fold chief/board.go's foldLiveWork serves on
   // /v1/runs, restated on the recorded rows so the staged page reads the four
   // served fields (superseded_by, resolved_by, archived, needs_operator) and

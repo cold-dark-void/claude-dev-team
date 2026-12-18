@@ -17,14 +17,22 @@
   const q = new URLSearchParams(location.search);
   const theme = q.get("theme") === "dark" ? "dark" : "light";
   try { localStorage.setItem("chief.theme", theme); } catch (err) { /* private mode */ }
-  const VIEWS = { Runs: "board", Needs: "triage", Detail: "detail",
-    Today: "summary", Kanban: "kanban", Timeline: "timeline", Chat: "chat",
-    Console: "console", Palette: "board", Phone: "summary" };
+  // CDT-868 AC1/AC5: the Runs page is one view told apart by its mode, so the
+  // shot's screen names a view and a mode; the Console screen is gone with the
+  // page. The mode lands through the page's own setRunsMode, so the URL, the
+  // mode marks, and the paint all follow the shipped rule.
+  const VIEWS = { Runs: "runs", Needs: "triage", Detail: "detail",
+    Today: "summary", Kanban: "runs", Timeline: "runs", Chat: "chat",
+    Palette: "runs", Phone: "summary" };
+  const MODES = { Runs: "list", Kanban: "board", Timeline: "timeline",
+    Palette: "list" };
   const open = q.get("open") || "";
   window.addEventListener("load", () => {
     const screen = (window.__conf && window.__conf.screen) || "";
     const view = VIEWS[screen];
     if (view && window.showView) window.showView(view);
+    const mode = MODES[screen];
+    if (mode && window.setRunsMode) window.setRunsMode(mode);
     if (open === "palette") {
       // The page's own shortcut: one keydown its document listener answers.
       document.dispatchEvent(new KeyboardEvent("keydown",

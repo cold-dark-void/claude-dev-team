@@ -139,9 +139,12 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   };
   // The pane view's own root: #detail is the run page the row opens, and its
   // text carries the transcript and the output meta line.
+  // CDT-868 AC1/AC5: the three runs surfaces are modes of one page, and the
+  // Console's #ticket-groups list leaves the page, so the walk witnesses the
+  // three mode hosts, the Today page, the inbox, and the pane.
   var VIEWS = [["board", "board-rows"], ["kanban", "kanban-columns"],
     ["timeline", "timeline-lanes"], ["summary", "view-summary"],
-    ["triage", "triage"], ["console", "ticket-groups"],
+    ["triage", "triage"], ["runs", "runs-body"],
     ["pane", "detail"], ["pane-out", "detail-output"]];
   // The detail pane's own visibility, witnessed: a view change closes it.
   var det = document.getElementById("detail");
@@ -149,9 +152,18 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
     new MutationObserver(function () { post("detail-state", "hidden=" + det.hidden, true); })
       .observe(det, { attributes: true, attributeFilter: ["hidden"] });
   }
+  // CDT-868 AC1: a Runs mode is the page's own state, so the witness names a
+  // place as view/mode and watches both attributes.
+  var placeOf = function () {
+    var view = document.body.dataset.view || "?";
+    if (view === "runs") view += "/" + (document.body.dataset.runsMode || "?");
+    return view;
+  };
   new MutationObserver(function () {
-    post("body-view", document.body.dataset.view || "?", true);
-  }).observe(document.body, { attributes: true, attributeFilter: ["data-view"] });
+    post("body-view", placeOf(), true);
+  }).observe(document.body, {
+    attributes: true, attributeFilter: ["data-view", "data-runs-mode"],
+  });
   VIEWS.forEach(function (v) {
     var n = document.getElementById(v[1]);
     if (n) {
@@ -247,23 +259,27 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   // shell's shape. (CDT-792: a view renders only while it is shown, and a
   // single early click is lost, so the click retries.)
   var shellMaps = function () {
-    return (window.RAIL_ROW_ID && window.RUNS_MODE_KEYS)
-      ? { nav: window.RAIL_ROW_ID, tab: window.RUNS_MODE_KEYS }
+    return (window.RAIL_ROW_ID && window.RUNS_MODE_PATHS)
+      ? { nav: window.RAIL_ROW_ID, tab: window.RUNS_MODE_PATHS }
       : null;
   };
+  // "runs/board" is the one Runs page in its board mode; a plain word is a
+  // rail view. Both halves come from the page's own tables.
+  var viewBase = view.split("/")[0];
+  var viewMode = view.indexOf("/") > 0 ? view.split("/")[1] : "";
   var askView = function () {
     if (!view) return;
     var maps = shellMaps();
     if (!maps) return;
-    var nav = document.getElementById(maps.nav[view] || ("nav-" + view));
+    var nav = document.getElementById(maps.nav[viewBase] || ("nav-" + viewBase));
     if (nav) { nav.click(); }
-    var tab = maps.tab[view]
-      ? document.querySelector('[data-runs-modes] [data-runs-mode="' + maps.tab[view] + '"]')
+    var tab = (viewMode && Object.prototype.hasOwnProperty.call(maps.tab, viewMode))
+      ? document.querySelector('[data-runs-modes] [data-runs-mode="' + viewMode + '"]')
       : null;
     // A mode tab is an anchor: click it only once the page's own router is
-    // painting (the board view answers the rail click), so an early click can
+    // painting (the Runs page answers the rail click), so an early click can
     // never become a real navigation that rewrites the walk's own query.
-    if (tab && document.body.dataset.view === "board") { tab.click(); }
+    if (tab && document.body.dataset.view === "runs") { tab.click(); }
   };
   if (view) {
     var navTries = 0;
@@ -273,7 +289,7 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
       // (SPEC-045), so a pane page's retry stops on the pane, not on the
       // view — the view reads "detail" between the row click and the settle
       // (CDT-792).
-      if (document.body.dataset.view === view ||
+      if (placeOf() === view || view === "runs" && placeOf().indexOf("runs/") === 0 ||
           (q.get("pane") === "1" && !document.getElementById("detail").hidden)) {
         return;
       }
@@ -297,7 +313,7 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   // loads before app.js binds the chip's listener, so the click retries
   // until the chip's own aria-pressed answers.
   if (q.get("filter") === "all") {
-    var allBtn = document.getElementById("board-filter-all");
+    var allBtn = document.getElementById("runs-filter-all");
     var filterTries = 0;
     var filterClick = function () {
       if (!allBtn) return;
@@ -327,17 +343,15 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
       // the snippet loads before app.js binds its click listeners, and an
       // un-prevented anchor click is a real navigation that drops the walk's
       // page identity.
-      if (document.body.dataset.view !== (view || "board")) {
+      if (placeOf() !== (view || "runs/timeline")) {
         if (++tries < 150) { setTimeout(clickRow, 100); return; }
-        post("pane-miss", q.get("run") + " view=" + document.body.dataset.view, true);
+        post("pane-miss", q.get("run") + " view=" + placeOf(), true);
         return;
       }
+      // CDT-868 AC5: the console's run-pick list is gone with the page, so the
+      // timeline lane is the one plain anchor to the run page.
       var host = document.getElementById("timeline-lanes");
       var rows = host ? host.querySelectorAll("a.timeline-lane[data-run]") : [];
-      if (!rows.length) {
-        host = document.getElementById("ticket-groups");
-        rows = host ? host.querySelectorAll("a.run-pick[data-run]") : [];
-      }
       for (var i = 0; i < rows.length; i++) {
         if (rows[i].getAttribute("data-run") === q.get("run")) {
           rows[i].click();
@@ -537,10 +551,10 @@ open_page() { # $1 page tag, $2 view, $3 pane, $4 renav (1 = return to the view)
     >"/tmp/live/chromium-$tag.log" 2>&1 &
   PIDS="$PIDS $!"
 }
-open_page live timeline 1
-open_page board board 0
-open_page kanban kanban 0
-open_page timeline timeline 0
+open_page live runs/timeline 1
+open_page board runs/list 0
+open_page kanban runs/board 0
+open_page timeline runs/timeline 0
 open_page summary summary 0 1
 open_page triage triage 0
 if ! wait_for "[ -n \"\$(wts stream-open $LOAD)\" ]" 40000; then
@@ -566,7 +580,7 @@ else
   grep -o '/witness?name=\(jsreject\|jserror\|fetch-bad\|fetch-fail\|pane-miss\)[^ ]*' "$LOG" | head -6
   echo "--- page-ready sample: $(last_wtext page-ready 0)"
 fi
-dump_page "http://127.0.0.1:8101/?page=dump1&view=timeline&pane=1&run=$RUN" /tmp/live/dump1.html /tmp/p1
+dump_page "http://127.0.0.1:8101/?page=dump1&view=runs/timeline&pane=1&run=$RUN" /tmp/live/dump1.html /tmp/p1
 echo "obs  (AC1) one-shot --dump-dom: $(wc -c </tmp/live/dump1.html) bytes, $(grep -c -F "$RUN" /tmp/live/dump1.html || true) line(s) name $RUN (C6 r6 race, artifact at /tmp/live/dump1.html)"
 SEEN=""
 for v in board kanban timeline summary triage pane; do
@@ -790,7 +804,7 @@ else
   else
     bad AC3 "post-restart fresh page load is missing $LIVE"
   fi
-  dump_page "http://127.0.0.1:8101/?page=dump2&view=board&filter=all" /tmp/live/dump2.html /tmp/p2
+  dump_page "http://127.0.0.1:8101/?page=dump2&view=runs/list&filter=all" /tmp/live/dump2.html /tmp/p2
   echo "obs  (AC3) post-restart --dump-dom: $(wc -c </tmp/live/dump2.html) bytes, $(grep -c -F "$LIVE" /tmp/live/dump2.html || true) line(s) name $LIVE"
 fi
 
