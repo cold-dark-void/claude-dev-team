@@ -77,6 +77,11 @@ type Capture struct {
 	// the reading a reattached capture is seeded with (AC2: the state survives
 	// takeover), so it is a reading, never a sticky latch.
 	idle bool
+	// toolStopPending marks a tool boundary this client has not stopped
+	// (SPEC-044 ### CDT-854 AC2): the boundary the halted run's stop leg reads,
+	// cleared when the stop frame is written. It is what keeps the leg at one
+	// frame per tool call instead of one per tick.
+	toolStopPending bool
 	// answered stamps the response that answered one request id this client
 	// wrote (SPEC-044 CDT-828 AC2): the host's answer to a `session/prompt`
 	// frame is the witness that the session consumed that frame, so the steer
@@ -105,6 +110,19 @@ type Capture struct {
 	// a chiefd restart (SPEC-044 CDT-829 AC2). It is the reading a reattached
 	// client answers: the turn the previous client left open.
 	inflight int
+	// permOpen is the "this client has one unanswered permission ask" flag
+	// (SPEC-044 ### CDT-854 AC2). It is the sentinel — never the id: id 0 is a
+	// legal JSON-RPC id (this client sends `initialize` as id 0, launch.go's
+	// acpInitializeRequestID), so an ask answered with id 0 must refuse.
+	permOpen bool
+	// permID is the request id of that ask, valid only while permOpen is true:
+	// the newest open ask is the one the halted run's stop leg answers, and the
+	// refusal clears the flag.
+	permID int
+	// permTool is the tool the open permission request names, the human-readable
+	// title the host printed with its ask. "" alongside permOpen false is the
+	// no-request state.
+	permTool string
 }
 
 // captureLog is where a capture names a response it cannot match: chiefd's
@@ -308,11 +326,24 @@ func (c *Capture) readFrame(line string) {
 			// reading is the turn-end stamp against the last tool boundary.
 			c.idle = !c.turnEndTS.Before(c.toolTS)
 		}
+		// The tool boundary is also the halted run's stop point: the frame lands
+		// at the call the client has not stopped yet (SPEC-044 ### CDT-854 AC2).
 		if sp.ToolBoundaryFromLine != nil && sp.ToolBoundaryFromLine(line) {
 			c.toolTS = time.Now().UTC()
+			c.toolStopPending = true
 			// An open tool call is not an idle session (SPEC-058 Q6): the
 			// boundary stamp moves past the turn end and clears the reading.
 			c.idle = false
+		}
+		// The tool-call permission request the host asks its client (SPEC-044
+		// ### CDT-854 AC2): the newest open ask is the one the halted run's
+		// stop leg answers. An ask the client already refused is not re-opened
+		// by the same id.
+		if sp.PermissionRequestFromLine != nil {
+			if id, tool, ok := sp.PermissionRequestFromLine(line); ok &&
+				(!c.permOpen || id >= c.permID) {
+				c.permOpen, c.permID, c.permTool = true, id, tool
+			}
 		}
 		if sp.SessionTextFromLine != nil {
 			c.appendText(sp.SessionTextFromLine(line))
@@ -406,6 +437,46 @@ func (c *Capture) SessionID() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.id
+}
+
+// CapturedPermissionRequest reports the tool-call permission request the host
+// asked and this client has not answered (SPEC-044 ### CDT-854 AC2): its
+// request id and the tool it names. ok is false for a host that asks no
+// permission and for an ask this client already refused; the id it reports can
+// be 0, a legal JSON-RPC id, because the open flag is the sentinel (CDT-854
+// review 2). It satisfies the agent package's PermissionAskSource seam, the
+// same per-run capture the session id, the progress time, and the banner tail
+// ride.
+func (c *Capture) CapturedPermissionRequest() (int, string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.permOpen {
+		return 0, "", false
+	}
+	return c.permID, c.permTool, true
+}
+
+// PermissionRefusalFrame encodes this client's refusal of one permission
+// request — the cancelled outcome that leaves the tool call unrun (SPEC-044
+// ### CDT-854 AC2). ok is false for a host whose spec names no refusal frame:
+// on that transport there is nothing to answer, and the caller writes nothing.
+func (c *Capture) PermissionRefusalFrame(requestID int) (string, bool) {
+	sp, known := specs[c.host]
+	if !known || requestID < 0 || sp.PermissionRefusalFrame == nil {
+		return "", false
+	}
+	return sp.PermissionRefusalFrame(requestID), true
+}
+
+// NotePermissionRefused closes the open ask (SPEC-044 ### CDT-854 AC2): the
+// client has answered that request id, so the stop leg never writes the same
+// refusal twice. A lower id than the open ask closes nothing.
+func (c *Capture) NotePermissionRefused(requestID int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.permOpen && requestID >= c.permID {
+		c.permOpen, c.permID, c.permTool = false, 0, ""
+	}
 }
 
 // TurnEnded reports whether the stream named the host's turn-end frame
@@ -566,6 +637,41 @@ func (c *Capture) Idle() (bool, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.idle, true
+}
+
+// CapturedToolStop reports the frame that stops the session's open tool call
+// (SPEC-044 ### CDT-854 AC2): the transport's turn-cancel frame, for the tool
+// boundary the stream carried and this client has not stopped. ok is false for
+// a transport that names no cancel frame, for a stream with no unstopped
+// boundary, for a session the host has not named yet (the cancel addresses one
+// by id), and for a boundary that landed before haltTS — the halt stops the
+// work that follows it, never the turn its own card landed in. An unparsable
+// haltTS stops on the boundary: a run parked on a halt is stopped work.
+func (c *Capture) CapturedToolStop(haltTS string) (string, bool) {
+	sp, known := specs[c.host]
+	if !known || sp.TurnCancelFrame == nil {
+		return "", false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.toolStopPending || c.toolTS.IsZero() || c.id == "" {
+		return "", false
+	}
+	if haltTS != "" {
+		if haltAt, err := journal.ParseTS(haltTS); err == nil && c.toolTS.Before(haltAt) {
+			return "", false
+		}
+	}
+	return sp.TurnCancelFrame(c.id), true
+}
+
+// NoteToolStopSent closes the open tool boundary (SPEC-044 ### CDT-854 AC2) so
+// the stop leg answers one tool call once; the next boundary the stream carries
+// opens the next one.
+func (c *Capture) NoteToolStopSent() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.toolStopPending = false
 }
 
 // NoteIdle seeds the idle reading (SPEC-058 AC2): the reattached capture of an

@@ -1436,6 +1436,93 @@ type ToolBoundarySource interface {
 	ToolBoundary() (string, bool)
 }
 
+// capturedPermissionAsk is the runner shape that carries the session's open
+// tool-call permission request (SPEC-044 ### CDT-854 AC2): the refusal frame the
+// transport answers it with, and the close that stops a repeat refusal. The
+// native runner over a hostadapter capture is its only production shape; the
+// container runner, io.Discard, and a host that asks no permission carry none,
+// so the halted run's stop leg writes nothing there.
+type capturedPermissionAsk interface {
+	CapturedPermissionRefusal() (frame, tool string, ok bool)
+	NotePermissionRefused()
+}
+
+// capturedToolStop is the runner shape that carries the session's open tool
+// boundary on the transport that auto-approves every call and so asks nothing
+// (SPEC-044 ### CDT-854 AC2): the frame that stops the turn the call runs in,
+// and the close that stops a repeat. The native runner over a Grok capture is
+// its production shape (probe P-GK-ACP-5); the container runner, io.Discard, and
+// a host whose spec names no cancel frame carry none.
+type capturedToolStop interface {
+	CapturedToolStop(haltTS string) (string, bool)
+	NoteToolStopSent()
+}
+
+// stopParkedToolCall is the halt's enforcement point (SPEC-044 ### CDT-854 AC2):
+// a session that keeps working past its own halt card is stopped at the host
+// transport, by the seam that transport really answers.
+//
+// The permission ask is the seam of the host that asks before executing: the
+// ask is refused, and the tool call never runs. The production Grok argv is not
+// that host — `grok agent --always-approve stdio` answers its own tool
+// permissions and sends the client no ask at all, with the flag and without it
+// (probes P-GK-ACP-5, P-GK-ASK-1, recorded in
+// hostadapter/testdata/grok-acp-halt-stop-frames.jsonl) — so on that transport
+// the stop cancels the turn the call runs in, which the probe shows answering
+// `stopReason: "cancelled"` and issuing the session's next tool call never.
+// haltTS, the stamp of the halt the run is parked on, keeps the leg off the turn
+// the halt card itself landed in.
+//
+// Either way the runner is never killed — the stop is the tool call, never the
+// process — so the operator's correction resumes this same session. It returns
+// true when a stop frame landed.
+func (a *Agent) stopParkedToolCall(runID string, proc Process, haltTS string) bool {
+	runner := a.runRunner(runID)
+	if src, ok := runner.(capturedPermissionAsk); ok {
+		frame, _, asked := src.CapturedPermissionRefusal()
+		if asked && frame != "" {
+			if err := proc.Steer(frame); err != nil {
+				return false
+			}
+			src.NotePermissionRefused()
+			return true
+		}
+	}
+	src, ok := runner.(capturedToolStop)
+	if !ok {
+		return false
+	}
+	frame, asked := src.CapturedToolStop(haltTS)
+	if !asked || frame == "" {
+		return false
+	}
+	if err := proc.Steer(frame); err != nil {
+		return false
+	}
+	src.NoteToolStopSent()
+	return true
+}
+
+// parkedHaltTS is the stamp of the halt a parked run sits on — the newest halt
+// row no resume closed, falling back to the newest halt of any kind (SPEC-044
+// ### CDT-854 AC2: the stop leg acts on the work that follows this stamp). ""
+// for a state the journal carries no halt in: the leg then stops on any open
+// tool boundary, the fail-closed reading of a run with a halt card on disk.
+func parkedHaltTS(st *journal.State) string {
+	if st == nil {
+		return ""
+	}
+	for i := len(st.Halts) - 1; i >= 0; i-- {
+		if !st.Halts[i].Resumed {
+			return st.Halts[i].TS
+		}
+	}
+	if n := len(st.Halts); n > 0 {
+		return st.Halts[n-1].TS
+	}
+	return ""
+}
+
 // SteerAnswerSource is the capture contract for a written correction's answer
 // (SPEC-044 CDT-828 AC2, SPEC-057 CDT-855-C1 AC3): the stamp of the response
 // frame that answered one request id this client wrote, and the host's JSON-RPC
@@ -1947,7 +2034,15 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		// halt resumes the run (one run_resumed row, budget 0, reason
 		// workflow_halt — CDT-731 AC3's closed vocabulary), and the host
 		// session, its run files, and the held slot carry through.
-		if _, _, ok := terminalHaltCard(st.Ticket, st.AttemptTS, nil); ok {
+		link := NewCardLink(st)
+		if _, _, ok := terminalHaltCard(st.Ticket, st.AttemptTS, nil, link); ok {
+			// The halt's enforcement point (SPEC-044 ### CDT-854 AC2): a session
+			// that keeps working past its own halt card is stopped at the host
+			// transport — the permission ask refused where the host asks, the
+			// turn cancelled where it auto-approves. The runner stays alive: the
+			// stop is the tool call, so the operator's correction resumes this
+			// same session.
+			a.stopParkedToolCall(runID, proc, parkedHaltTS(st))
 			return false, nil
 		}
 		if err := m.Resume(ctx, a.owner(), token); err != nil {
@@ -1962,13 +2057,18 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	if st.Status != journal.StatusRunning {
 		return false, nil
 	}
+	// The provenance reading the two card legs share (SPEC-044 ### CDT-854 AC1):
+	// the run's own `agent.steer` intent rows and its `run_halted` rows, off the
+	// replayed state this tick already read. An operator/actor card the journal
+	// cannot link moves nothing on either leg.
+	link := NewCardLink(st)
 	// The halt card is read first, so a run whose session both halted and
 	// printed a banner on the same tick lands on the halt (AC3). The read is
 	// scoped to this attempt: a card the previous attempt wrote halts nothing
 	// (SPEC-044 CDT-719 AC1), and neither does the card this loop's own park
 	// consumed (SPEC-044 CDT-814 AC2 — the correction's resume reaches running
 	// inside that card's second).
-	if halt, at, ok := terminalHaltCard(st.Ticket, st.AttemptTS, consumed); ok {
+	if halt, at, ok := terminalHaltCard(st.Ticket, st.AttemptTS, consumed, link); ok {
 		if err := a.haltWorkflow(ctx, m, token, st.Ticket, halt); err != nil {
 			return true, err
 		}
@@ -2006,7 +2106,7 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 	// joins the set (the CDT-690 AC2 no-timeout rule). The banner leg above is
 	// unchanged and stays first in reading order after the halt leg, so a session
 	// that shipped and printed its banner journals the banner's signal.
-	card, ok := terminalShipCard(st.Ticket, st.AttemptTS)
+	card, ok := terminalShipCard(st.Ticket, st.AttemptTS, link)
 	if !ok {
 		a.noteLegStop(runID, legStopShipCard)
 		return false, nil
@@ -2234,6 +2334,14 @@ type autopilotCard struct {
 	BlockingCondition json.RawMessage `json:"blocking_condition"`
 	Gate              string          `json:"gate"`
 	Rationale         string          `json:"rationale"`
+	// DecidedBy, Actor, and CorrectionSeq are the SPEC-044 ### CDT-854 AC1
+	// provenance fields: the two stamps an operator ruling carries and the
+	// seq of the `agent.steer` intent row that links it to a correction the
+	// operator really posted. A card written before CDT-854 carries none, and
+	// an absent key answers the zero value — no stamp, no link.
+	DecidedBy     string `json:"decided_by"`
+	Actor         string `json:"actor"`
+	CorrectionSeq int64  `json:"correction_seq"`
 }
 
 // cardDecisionHalt is the card verdict that ends a run — SPEC-033 M6's guard
@@ -2287,8 +2395,15 @@ const (
 // prior-attempt cards. It is nil for a read that parks nothing — the parked
 // run's clear leg (the CDT-751 AC4 read of a halt still standing) keeps its
 // card.
+//
+// link is the SPEC-044 ### CDT-854 AC1 provenance reading of this run: an
+// operator/actor card the journal cannot link to an `agent.steer` intent row is
+// skipped here, on every leg that reads a card — the halt leg, the ship leg,
+// and the clear leg. A run that writes its own operator ruling is worth nothing
+// to this reading, and the card it forged does not become the terminal card:
+// the newest standing card is.
 func terminalCard(ticket, boundary string,
-	consumed *parkConsumed) (*autopilotCard, ledgerCard, bool) {
+	consumed *parkConsumed, link CardLink) (*autopilotCard, ledgerCard, bool) {
 	if ticket == "" || !ticketRE.MatchString(ticket) {
 		return nil, ledgerCard{}, false
 	}
@@ -2315,6 +2430,9 @@ func terminalCard(ticket, boundary string,
 			if fromPriorAttempt(card.TS, boundary) || consumed.holds(path, i) {
 				continue
 			}
+			if !link.CardStands(card.DecidedBy, card.Actor, card.TS, card.CorrectionSeq) {
+				continue
+			}
 			if next := newerCard(terminal, &card); next == &card {
 				terminal, at = &card, ledgerCard{path: path, index: i}
 			}
@@ -2327,10 +2445,12 @@ func terminalCard(ticket, boundary string,
 // named blocking condition, and carries the condition as BC<n> beside the gate
 // and rationale the card asked its question at (CDT-690 AC3). A terminal card
 // that names no readable blocking condition halts nothing — the CDT-690 guard
-// that keeps a malformed card from ending a run.
+// that keeps a malformed card from ending a run. link is the run's provenance
+// reading (SPEC-044 ### CDT-854 AC1): an unlinked operator/actor card is no
+// card here.
 func terminalHaltCard(ticket, boundary string,
-	consumed *parkConsumed) (terminalHalt, ledgerCard, bool) {
-	card, at, ok := terminalCard(ticket, boundary, consumed)
+	consumed *parkConsumed, link CardLink) (terminalHalt, ledgerCard, bool) {
+	card, at, ok := terminalCard(ticket, boundary, consumed, link)
 	if !ok || card.Decision != cardDecisionHalt {
 		return terminalHalt{}, ledgerCard{}, false
 	}
@@ -2356,9 +2476,12 @@ type shipCard struct {
 // the vocabulary skills/autopilot/append-card.sh writes for a ship ruling
 // (SPEC-044 CDT-812 AC1a). A ledger whose terminal card is a halt answers no
 // ship, so the CDT-690 AC3 halt keeps its win; a ship card the operator's BC7
-// ruling appended after a halt is exactly the ship this reading answers.
-func terminalShipCard(ticket, boundary string) (shipCard, bool) {
-	card, _, ok := terminalCard(ticket, boundary, nil)
+// ruling appended after a halt is exactly the ship this reading answers — when
+// the journal links it (SPEC-044 ### CDT-854 AC1: the ship that shipped past
+// the CDT-850 halt was an unlinked `decided_by: operator` card this reading
+// now refuses).
+func terminalShipCard(ticket, boundary string, link CardLink) (shipCard, bool) {
+	card, _, ok := terminalCard(ticket, boundary, nil, link)
 	if !ok || card.Gate != cardGateShipChoice {
 		return shipCard{}, false
 	}
@@ -3448,8 +3571,28 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 // past its stall limit the delivery cannot be guaranteed: the intent stays
 // recorded for the recovery agent, and ErrSteerLost is returned.
 func (a *Agent) Steer(ctx context.Context, eng *journal.Engine, runID, message string) error {
+	return a.SteerFrame(ctx, eng, runID, message, nil)
+}
+
+// SteerFrame is the steer verb with the journaled seq in hand
+// (SPEC-044 ### CDT-854 AC1): render turns the message into the host's wire
+// frame and receives the seq of the `agent.steer` intent row this verb journals
+// for the correction, so the injected frame can carry the seq the session needs
+// to link the card it writes from that correction. render is nil for a plain
+// control message, whose frame is the message itself.
+//
+// The seq is the journal's, never a counter this process keeps: the link law
+// reads the row, so the number the session writes into its card has to be the
+// row's own seq.
+func (a *Agent) SteerFrame(ctx context.Context, eng *journal.Engine, runID, message string,
+	render func(seq int64) string) error {
 	if message == "" {
 		return fmt.Errorf("%w: steer needs a message", journal.ErrInvalid)
+	}
+	if render != nil {
+		if render(1) == "" {
+			return fmt.Errorf("%w: steer frame renderer produced an empty frame", journal.ErrInvalid)
+		}
 	}
 	if err := validRunID(runID); err != nil {
 		return err
@@ -3509,7 +3652,23 @@ func (a *Agent) Steer(ctx context.Context, eng *journal.Engine, runID, message s
 	if err != nil {
 		return err
 	}
-	if err := appendSteerLine(runID, n, message); err != nil {
+	// The frame is rendered from the row's own seq: the seq the session reads
+	// out of the injected frame is the seq its card must name to stand
+	// (SPEC-044 ### CDT-854 AC1). The intent row keeps the plain message, so
+	// RunStatus.corrections reads the operator's ruling, not its wire frame.
+	frame := message
+	if render != nil {
+		frame = render(seq)
+		if frame == "" {
+			// The same close the steer-line failure below makes: a pair with no
+			// frame to write is a pair that will never be delivered.
+			_, _ = m.Outcome(ctx, st.Owner, st.Token, seq, EffectSteer,
+				map[string]any{"delivered": false, "error": "empty steer frame"})
+			return fmt.Errorf("%w: steer frame renderer produced an empty frame",
+				journal.ErrInvalid)
+		}
+	}
+	if err := appendSteerLine(runID, n, frame); err != nil {
 		// Close the intent: a steer whose line never reached the control
 		// file must not stay pending — the delivery loop would wait on it
 		// forever.

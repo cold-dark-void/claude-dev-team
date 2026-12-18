@@ -252,6 +252,11 @@ func (c *Chief) Watch(ctx context.Context, interval time.Duration) {
 		// the page at-least-once. The scan's per-run failures are report
 		// lines, never an error that ends the loop.
 		_, _ = c.TakeoverScan(ctx)
+		// The provenance pass runs beside the pages (SPEC-044 ### CDT-854 AC3):
+		// an operator card the journal cannot link is quarantined and named on
+		// the run, and a pass that fails on one ledger is a smaller pass, never
+		// a stopped watch.
+		_, _ = c.ScanCardProvenance(ctx)
 		_, _ = c.ScanHalts(ctx)
 		select {
 		case <-ctx.Done():

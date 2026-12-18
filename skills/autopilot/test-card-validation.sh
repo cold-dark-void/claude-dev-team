@@ -622,9 +622,9 @@ reset
 run_capture bash "$APPEND" orchestrate CDT-D1 plan-approve proceed auto null \
   85 null run-1 1 10 orch "r"
 if [ "$G_RC" -eq 0 ] && jq -e '.advisor == null and .schema_version == 1
-  and (keys_unsorted | length) == 19
-  and (keys_unsorted | last) == "advisor"' "$(ledger CDT-D1)" >/dev/null 2>&1; then
-  pass "d1 argc13 without --advisor-json -> advisor:null, 19 keys, advisor last"
+  and (keys_unsorted | length) == 20
+  and (keys_unsorted | last) == "correction_seq"' "$(ledger CDT-D1)" >/dev/null 2>&1; then
+  pass "d1 argc13 without --advisor-json -> advisor:null, 20 keys, correction_seq last"
 else
   fail "d1 rc=$G_RC err=$G_ERR"
 fi
@@ -636,9 +636,9 @@ run_capture bash "$APPEND" orchestrate CDT-D2 plan-approve proceed auto null \
   85 null run-1 1 10 orch "r" --advisor-json "$FX/adv-ok.json"
 if [ "$G_RC" -eq 0 ] && jq -e --argjson adv "$ADVISOR_OK" '
   .advisor == $adv and .schema_version == 1
-  and (keys_unsorted | length) == 19 and (keys_unsorted | last) == "advisor"
+  and (keys_unsorted | length) == 20 and (keys_unsorted | last) == "correction_seq"
 ' "$(ledger CDT-D2)" >/dev/null 2>&1; then
-  pass "d2 --advisor-json writes the M30 object verbatim as the 19th key"
+  pass "d2 --advisor-json writes the M30 object verbatim as the 19th key, before correction_seq"
 else
   fail "d2 rc=$G_RC err=$G_ERR"
 fi
@@ -742,11 +742,12 @@ run_capture bash "$READ" CDT-D11
 if [ "$G_RC" -eq 0 ] && printf '%s' "$G_OUT" | jq -e '
   .[0].advisor == null
   and .[0].schema_version == 1
-  and ((.[0] | keys_unsorted | length) == 19)
-  and ((.[0] | keys_unsorted | last) == "advisor")
-  and ((.[0] | keys_unsorted | .[-2]) == "actor")
+  and ((.[0] | keys_unsorted | length) == 20)
+  and ((.[0] | keys_unsorted | last) == "correction_seq")
+  and ((.[0] | keys_unsorted | .[-2]) == "advisor")
+  and ((.[0] | keys_unsorted | .[-3]) == "actor")
 ' >/dev/null 2>&1; then
-  pass "d11 pre-CDT-565 18-key card reads back with advisor:null as the 19th key (after actor), schema_version 1"
+  pass "d11 pre-CDT-565 18-key card reads back with advisor:null (after actor) and correction_seq:null last, schema_version 1"
 else
   fail "d11 rc=$G_RC out=$G_OUT"
 fi
@@ -759,7 +760,7 @@ run_capture bash "$APPEND" orchestrate CDT-D12 plan-approve approve auto null \
 run_capture bash "$READ" CDT-D12
 if [ "$G_RC" -eq 0 ] && printf '%s' "$G_OUT" | jq -e --argjson adv "$ADVISOR_OK" '
   (.[0].advisor == $adv) and (.[1].advisor == null)
-  and ([.[] | (keys_unsorted | length)] == [19, 19])
+  and ([.[] | (keys_unsorted | length)] == [20, 20])
 ' >/dev/null 2>&1; then
   pass "d12 mixed ledger: advisor object round-trips; advisor-less card backfills null"
 else
@@ -774,9 +775,9 @@ run_capture bash "$APPEND" orchestrate CDT-D13 ship-choice pr auto patch \
 if [ "$G_RC" -eq 0 ] && jq -e --argjson adv "$ADVISOR_OK" '
   .advisor == $adv and .council_tier == "light" and .grading_reason == "tier band"
   and .bump == "patch" and .schema_version == 1
-  and (keys_unsorted | length) == 19 and (keys_unsorted | last) == "advisor"
+  and (keys_unsorted | length) == 20 and (keys_unsorted | last) == "correction_seq"
 ' "$(ledger CDT-D13)" >/dev/null 2>&1; then
-  pass "d13 argc15 council pair + --advisor-json -> 19 keys, advisor intact, tier/grading present"
+  pass "d13 argc15 council pair + --advisor-json -> 20 keys, advisor intact, tier/grading present"
 else
   fail "d13 rc=$G_RC err=$G_ERR"
 fi
@@ -788,7 +789,7 @@ run_capture bash "$APPEND" orchestrate CDT-D14 ship-choice pr auto patch \
 if [ "$G_RC" -eq 0 ] && jq -e --argjson adv "$ADVISOR_OK" '
   .advisor == $adv and .council_tier == "light" and .grading_reason == "tier band"
   and .max_loc == 5000 and .schema_version == 1
-  and (keys_unsorted | length) == 19 and (keys_unsorted | last) == "advisor"
+  and (keys_unsorted | length) == 20 and (keys_unsorted | last) == "correction_seq"
 ' "$(ledger CDT-D14)" >/dev/null 2>&1; then
   pass "d14 argc16 council pair + max_loc + --advisor-json -> all fields written"
 else
@@ -801,7 +802,7 @@ reset
 run_capture bash "$APPEND" --advisor-json "$FX/adv-ok.json" \
   orchestrate CDT-D15 plan-approve proceed auto null 85 null run-1 1 10 orch "r"
 if [ "$G_RC" -eq 0 ] && jq -e --argjson adv "$ADVISOR_OK" \
-  '.advisor == $adv and (keys_unsorted | length) == 19' \
+  '.advisor == $adv and (keys_unsorted | length) == 20' \
   "$(ledger CDT-D15)" >/dev/null 2>&1; then
   pass "d15 --advisor-json before the positionals -> identical card (position-independent)"
 else
@@ -863,7 +864,7 @@ run_capture bash "$APPEND" orchestrate CDT-D19 plan-approve halt auto null \
   0 8 run-1 1 10 advisor "advisor unavailable — fell back (timeout)" --advisor-json "$FX/adv-null.json"
 if [ "$G_RC" -eq 0 ] && jq -e --argjson adv "$ADVISOR_NULL" \
   '.advisor == $adv and .advisor.ruling == null and .blocking_condition == 8
-   and (keys_unsorted | length) == 19' \
+   and (keys_unsorted | length) == 20' \
   "$(ledger CDT-D19)" >/dev/null 2>&1; then
   pass "d19 ruling: null object accepted -> card written with advisor.ruling null and the rest of the M30 object intact"
 else
@@ -1057,25 +1058,27 @@ SPEC33="$ROOT/specs/core/SPEC-033-autopilot-policy.md"
 SKILL_MD="$SCRIPT_DIR/SKILL.md"
 SHIP_STEP="$ROOT/skills/orchestrate/steps/11-ship.md"
 
-# o1 — operator is accepted; `actor` is recorded verbatim as given (AC1).
+# o1 — operator is accepted WITH its correction link; `actor` is recorded
+# verbatim as given (CDT-815 AC1; the link flag is CDT-854 AC1).
 reset
 run_capture bash "$APPEND" orchestrate CDT-O1 ship-choice merge operator patch \
-  90 null run-o1 3 120 claude-opus-driver "operator answered the ship gate"
+  90 null run-o1 3 120 claude-opus-driver "operator answered the ship gate" \
+  --correction-seq 41
 if [ "$G_RC" -eq 0 ] && jq -e '
      .decided_by == "operator" and .actor == "claude-opus-driver"
      and .gate == "ship-choice" and .decision == "merge" and .bump == "patch"
-     and .schema_version == 1
+     and .schema_version == 1 and .correction_seq == 41
    ' "$(ledger CDT-O1)" >/dev/null 2>&1; then
-  pass "o1 decided_by=operator -> rc 0, card records operator + actor verbatim"
+  pass "o1 decided_by=operator + --correction-seq 41 -> rc 0, card records operator + actor verbatim + the link"
 else
   fail "o1 rc=$G_RC err=$G_ERR card=$(cat "$(ledger CDT-O1)" 2>/dev/null)"
 fi
 
 # o2 — the M13 frozen key order is unchanged for an operator card (AC1).
-KEYORDER='schema_version type ts run_id workflow ticket_id gate decision decided_by bump confidence blocking_condition council_tier grading_reason max_loc rationale budget actor advisor'
+KEYORDER='schema_version type ts run_id workflow ticket_id gate decision decided_by bump confidence blocking_condition council_tier grading_reason max_loc rationale budget actor advisor correction_seq'
 G_KEYS=$(jq -r 'keys_unsorted | join(" ")' "$(ledger CDT-O1)" 2>/dev/null)
 if [ "$G_KEYS" = "$KEYORDER" ]; then
-  pass "o2 operator card keeps the 19-key frozen M13 order"
+  pass "o2 operator card keeps the 20-key frozen M13 order (correction_seq last)"
 else
   fail "o2 key order: $G_KEYS"
 fi
@@ -1141,7 +1144,8 @@ run_capture bash "$APPEND" orchestrate CDT-O8 plan-approve approve auto \
   null 90 null run-o8 1 10 orchestrator "self-answered plan"
 [ "$G_RC" -eq 0 ] || fail "o8 setup: plan-approve card rc=$G_RC err=$G_ERR"
 run_capture bash "$APPEND" orchestrate CDT-O8 ship-choice merge operator master \
-  95 null run-o8 2 20 claude-opus-driver "operator correction at the ship gate"
+  95 null run-o8 2 20 claude-opus-driver "operator correction at the ship gate" \
+  --correction-seq 77
 if [ "$G_RC" -ne 0 ]; then
   fail "o8 operator card append rc=$G_RC err=$G_ERR"
 else
@@ -1209,6 +1213,269 @@ if grep -qF -- 'decided_by=user' <<<"$SHIP_SECTION" \
 else
   fail "o14 resume-ship section is missing the decided_by split or the writer call"
 fi
+
+# =============================================================================
+# CDT-854 — the card-provenance writer law (SPEC-044 ### CDT-854 AC1, AC4)
+#
+# `decided_by: operator` and `actor: claude-opus-driver` are the operator's
+# stamps. A run that writes one is writing its own ruling — the recorded CDT-850
+# defect: a BC7 halt, chiefd's run_halted row, and 26 seconds later the run's own
+# `decision: merge, decided_by: operator, actor: claude-opus-driver` card that
+# shipped past the halt. The writer refuses to mint an unlinked one: the pair
+# needs --correction-seq N, the journal seq of the agent.steer intent row that
+# carries the operator's correction. chiefd is the reader that proves the link
+# (control-plane/agent/provenance.go); the writer's job is that no unlinked
+# operator card ever reaches the ledger.
+# =============================================================================
+
+# q1 — operator without the link is refused: 64, names the field, no line (AC1).
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q1 ship-choice merge operator patch \
+  90 null run-q1 3 120 claude-opus-driver "driver ruling on BC7 halt"
+if [ "$G_RC" -eq 64 ] && error_names "decided_by" && no_ledger CDT-Q1; then
+  pass "q1 operator + no --correction-seq -> 64, names decided_by, no ledger line (a halted run writes no ruling)"
+else
+  fail "q1 rc=$G_RC err=$G_ERR"
+fi
+
+# q2 — the actor stamp alone is refused too (AC1): decided_by stays auto, the
+# driver's stamp is what the link law reads.
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q2 ship-choice merge auto patch \
+  90 null run-q2 1 10 claude-opus-driver "self-styled driver answer"
+if [ "$G_RC" -eq 64 ] && error_names "actor" && no_ledger CDT-Q2; then
+  pass "q2 actor=claude-opus-driver + no --correction-seq -> 64, names actor, no ledger line"
+else
+  fail "q2 rc=$G_RC err=$G_ERR"
+fi
+
+# q3 — a linked operator card is accepted and records the seq (AC1: additive,
+# the corrections path keeps working).
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q3 ship-choice merge operator patch \
+  90 null run-q3 3 120 claude-opus-driver "operator correction at the ship gate" \
+  --correction-seq 1234
+if [ "$G_RC" -eq 0 ] && jq -e '
+     .decided_by == "operator" and .correction_seq == 1234
+     and (keys_unsorted | last) == "correction_seq" and .schema_version == 1
+   ' "$(ledger CDT-Q3)" >/dev/null 2>&1; then
+  pass "q3 --correction-seq 1234 -> rc 0, correction_seq 1234 as the 20th (last) key, schema_version 1"
+else
+  fail "q3 rc=$G_RC err=$G_ERR card=$(cat "$(ledger CDT-Q3)" 2>/dev/null)"
+fi
+
+# q4 — the seq is a journal seq: 0, negatives, junk, decimals, and a 16-digit
+# value are writer errors (AC9 pattern law), never a card.
+for bad in 0 -1 abc 1.5 007 999999999999999999; do
+  reset
+  run_capture bash "$APPEND" orchestrate CDT-Q4 ship-choice merge operator patch \
+    90 null run-q4 1 10 claude-opus-driver "r" --correction-seq "$bad"
+  if [ "$G_RC" -eq 64 ] && error_names "correction_seq" && no_ledger CDT-Q4; then
+    pass "q4 --correction-seq '$bad' -> 64, names correction_seq, no ledger line"
+  else
+    fail "q4 --correction-seq='$bad' rc=$G_RC err=$G_ERR"
+  fi
+done
+
+# q5 — the flag is single-valued and needs its argument (the CDT-223 --max-loc
+# precedent: a repeated flag is malformed regardless of value).
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q5 ship-choice merge operator patch \
+  90 null run-q5 1 10 claude-opus-driver "r" --correction-seq 5 --correction-seq 6
+if [ "$G_RC" -eq 64 ] && error_names "correction-seq" && no_ledger CDT-Q5; then
+  pass "q5a duplicate --correction-seq -> 64, no ledger line"
+else
+  fail "q5a rc=$G_RC err=$G_ERR"
+fi
+
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q6 ship-choice merge operator patch \
+  90 null run-q6 1 10 claude-opus-driver "r" --correction-seq
+if [ "$G_RC" -eq 64 ] && error_names "correction-seq" && no_ledger CDT-Q6; then
+  pass "q5b bare --correction-seq -> 64, no ledger line"
+else
+  fail "q5b rc=$G_RC err=$G_ERR"
+fi
+
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q7 ship-choice merge operator patch \
+  90 null run-q7 1 10 claude-opus-driver "r" --correction-seq --advisor-json
+if [ "$G_RC" -eq 64 ] && error_names "correction-seq" && no_ledger CDT-Q7; then
+  pass "q5c --correction-seq swallowing a flag token -> 64, no ledger line"
+else
+  fail "q5c rc=$G_RC err=$G_ERR"
+fi
+
+# q6 — every other card writes the key as null (AC1: "writing null on every
+# other card"), in the frozen 20th position.
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q8 plan-approve approve auto \
+  null 90 null run-q8 1 10 orchestrator "self-answered"
+if [ "$G_RC" -eq 0 ] && jq -e '
+     .correction_seq == null and (keys_unsorted | last) == "correction_seq"
+     and (keys_unsorted | .[-2]) == "advisor" and .schema_version == 1
+   ' "$(ledger CDT-Q8)" >/dev/null 2>&1; then
+  pass "q6 auto card with no flag -> correction_seq null as the 20th key, after advisor"
+else
+  fail "q6 rc=$G_RC err=$G_ERR card=$(cat "$(ledger CDT-Q8)" 2>/dev/null)"
+fi
+
+# q7 — the reader backfills a pre-CDT-854 card (absent ≡ null) in frozen order
+# and leaves a linked card's seq intact; the reader enforces nothing with it.
+reset
+mkdir -p "$AUTODIR"
+printf '%s\n' '{"schema_version":1,"type":"autopilot_decision","ts":"2026-01-01T00:00:00Z","run_id":"old","workflow":"orchestrate","ticket_id":"CDT-Q9","gate":"ship-choice","decision":"merge","decided_by":"operator","bump":"patch","confidence":95,"blocking_condition":null,"rationale":"pre-CDT-854 operator card","budget":{"iteration":2,"iteration_cap":25,"wall_clock_s":20,"wall_clock_cap_s":2700},"actor":"claude-opus-driver","advisor":null}' > "$(ledger CDT-Q9)"
+run_capture bash "$APPEND" orchestrate CDT-Q9 ship-choice merge operator patch \
+  90 null run-q9 3 30 claude-opus-driver "linked operator correction" --correction-seq 88
+[ "$G_RC" -eq 0 ] || fail "q7 setup: linked append rc=$G_RC err=$G_ERR"
+run_capture bash "$READ" CDT-Q9
+if [ "$G_RC" -eq 0 ] && printf '%s' "$G_OUT" | jq -e '
+  .[0].correction_seq == null and (.[0] | keys_unsorted | last) == "correction_seq"
+  and .[1].correction_seq == 88 and (.[1] | keys_unsorted | length) == 20
+' >/dev/null 2>&1; then
+  pass "q7 reader: pre-CDT-854 card backfills correction_seq:null in frozen order; the linked card keeps 88"
+else
+  fail "q7 rc=$G_RC out=$G_OUT"
+fi
+
+# q8 — the pre-answer rule is documented where the engine reads it (AC4):
+# ticket pre-answers feed the auto gates only, never a BC7/operator halt.
+if grep -qF -- 'never answer a BC7 halt or any operator-only halt' "$SELF_ANSWER" \
+   && grep -qF -- 'an `Operator answers` block, numbered pre-answers' "$SELF_ANSWER"; then
+  pass "q8 self-answer.md scopes ticket pre-answers to the auto gates (AC4)"
+else
+  fail "q8 self-answer.md is missing the pre-answer scope rule"
+fi
+
+# q9 — the writer's own header states the law it enforces (AC1/AC4), so the
+# contract travels with the script.
+if grep -qF -- 'correction_seq' "$APPEND" \
+   && grep -qF -- "decided_by 'operator' requires --correction-seq" "$APPEND" \
+   && grep -qF -- "actor 'claude-opus-driver' requires --correction-seq" "$APPEND"; then
+  pass "q9 append-card.sh carries the link law for both operator stamps"
+else
+  fail "q9 append-card.sh is missing one of the two link-law refusals"
+fi
+
+# q10 — the schema home and the contract home carry the field contract (AC5's
+# schema half): SPEC-033 M13 and skills/autopilot/SKILL.md M13.
+if grep -qF -- '"correction_seq": null' "$SPEC33" \
+   && grep -qF -- '"correction_seq": null' "$SKILL_MD" \
+   && grep -qF -- 'correction_seq' "$SPEC33" && grep -qF -- 'correction_seq' "$SKILL_MD"; then
+  pass "q10 SPEC-033 M13 and SKILL.md M13 both carry the correction_seq key and contract"
+else
+  fail "q10 correction_seq missing from SPEC-033 and/or SKILL.md"
+fi
+
+# q11 — the pre-answer / never-write rule is stated in both homes (AC4/AC5).
+if grep -qF -- 'run MUST NOT write `decided_by: operator`' "$SPEC33" \
+   && grep -qF -- 'A run never writes `decided_by: operator`' "$SKILL_MD"; then
+  pass "q11 both homes state that a run never writes the operator ruling"
+else
+  fail "q11 the never-write rule is missing from SPEC-033 and/or SKILL.md"
+fi
+
+# q12 — /orchestrate's resume-ship step doc names the rule and the halt's
+# waiting rule (AC5: the step doc SKILL.md cites, within its line budget).
+SHIP_CDT854=$(awk '/^\*\*The run never writes an operator ruling/{f=1}
+                   f && /^```/{exit} f' "$SHIP_STEP")
+if grep -qF -- 'MUST NOT write `decided_by: operator`' <<<"$SHIP_CDT854" \
+   && grep -qF -- 'actor: claude-opus-driver' <<<"$SHIP_CDT854" \
+   && grep -qF -- '**waits for the operator**' <<<"$SHIP_CDT854" \
+   && grep -qF -- 'Pre-answers in the ticket text' <<<"$SHIP_CDT854" \
+   && grep -qF -- 'never license an `operator` card' <<<"$SHIP_CDT854"; then
+  pass "q12 11-ship.md states the run-never-writes rule, the BC7 wait, and the pre-answer scope"
+else
+  fail "q12 resume-ship is missing the CDT-854 paragraph"
+fi
+
+# q13 — the writer's usage line advertises the flag (the contract's public face).
+if grep -qF -- '[--correction-seq N]' "$APPEND"; then
+  pass "q13 append-card.sh usage line advertises [--correction-seq N]"
+else
+  fail "q13 usage line missing the flag"
+fi
+
+# q14 — the reader's header names the 20th key and states that it enforces
+# nothing with it (the link law is chiefd's).
+if grep -qF -- '20th key, after advisor' "$READ" \
+   && grep -qF -- 'enforces NOTHING with it' "$READ"; then
+  pass "q14 read-cards.sh states the correction_seq backfill and that chiefd owns the link law"
+else
+  fail "q14 read-cards.sh header is missing the CDT-854 block"
+fi
+
+
+# q15 — the flag is the operator link, so an `auto` card cannot carry it
+# (CDT-854 review 3): a run that answers its own gate has no correction to name,
+# and a planted seq would read as a ruling chiefd cannot tell from a real one.
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q15 plan-approve approve auto \
+  null 90 null run-q15 1 10 orchestrator "self-answered" --correction-seq 41
+if [ "$G_RC" -eq 64 ] && error_names "correction-seq" && no_ledger CDT-Q15; then
+  pass "q15 auto card + --correction-seq 41 -> 64 (the link belongs to an operator card), no ledger line"
+else
+  fail "q15 rc=$G_RC err=$G_ERR card=$(cat "$(ledger CDT-Q15)" 2>/dev/null)"
+fi
+
+# q15b — the flag rides the actor stamp too: `decided_by: auto` with
+# `actor: claude-opus-driver` is an operator card the link law binds.
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q15B plan-approve approve auto \
+  null 90 null run-q15b 1 10 claude-opus-driver "driver answered this gate" --correction-seq 41
+if [ "$G_RC" -eq 0 ] && jq -e '
+     .decided_by == "auto" and .actor == "claude-opus-driver"
+     and .correction_seq == 41' "$(ledger CDT-Q15B)" >/dev/null 2>&1; then
+  pass "q15b actor=claude-opus-driver + --correction-seq 41 -> rc 0 (the actor stamp carries the link)"
+else
+  fail "q15b rc=$G_RC err=$G_ERR card=$(cat "$(ledger CDT-Q15B)" 2>/dev/null)"
+fi
+
+# q16 — an EMPTY seq is a usage error in BOTH argv forms (CDT-854 review 3):
+# `--correction-seq ""` and `--correction-seq=`. An empty value is not the
+# absent flag — the caller asked for the link and named nothing.
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q16 ship-choice merge operator patch \
+  90 null run-q16 1 10 claude-opus-driver "r" --correction-seq ""
+if [ "$G_RC" -eq 64 ] && error_names "correction-seq" && no_ledger CDT-Q16; then
+  pass "q16a --correction-seq \"\" -> 64, no ledger line"
+else
+  fail "q16a rc=$G_RC err=$G_ERR"
+fi
+
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q16B ship-choice merge operator patch \
+  90 null run-q16b 1 10 claude-opus-driver "r" --correction-seq=
+if [ "$G_RC" -eq 64 ] && error_names "correction-seq" && no_ledger CDT-Q16B; then
+  pass "q16b --correction-seq= -> 64, no ledger line"
+else
+  fail "q16b rc=$G_RC err=$G_ERR"
+fi
+
+# q17 — an auto card with no flag writes the key as null — the shape q15
+# refuses a seq for (the two halves of review 3 meet in the middle).
+reset
+run_capture bash "$APPEND" orchestrate CDT-Q17 plan-approve approve auto \
+  null 90 null run-q17 1 10 orchestrator "self-answered"
+if [ "$G_RC" -eq 0 ] && jq -e '.correction_seq == null' "$(ledger CDT-Q17)" >/dev/null 2>&1; then
+  pass "q17 auto card, no flag -> correction_seq null (the absent flag stays legal)"
+else
+  fail "q17 rc=$G_RC err=$G_ERR card=$(cat "$(ledger CDT-Q17)" 2>/dev/null)"
+fi
+
+
+# q18 — SPEC-033 M13 decides the historical card in prose (CDT-854 review 4): no
+# grandfather clause for an unlinked operator card (the CDT-815 set included),
+# and an unstamped pre-CDT-854 card stays valid input. chief/provenance_test.go
+# proves both halves against the readings.
+if grep -qF -- 'No grandfather clause' "$SPEC33" \
+   && grep -qF -- 'pre-CDT-854 operator cards (the CDT-815 set): a card written before the field existed' "$SPEC33" \
+   && grep -qF -- 'Absent ≡ `null` is valid input for every card' "$SPEC33"; then
+  pass "q18 SPEC-033 M13 states the historical-card rule (no grandfather clause; absent ≡ null for unstamped cards)"
+else
+  fail "q18 SPEC-033 M13 leaves the historical operator cards undecided"
+fi
+
 
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -231,7 +231,7 @@ func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 		// The phase reading (SPEC-044 ### CDT-816) rides the same cached
 		// replay the row is built off, so the cache and the full-read
 		// fallback answer identically.
-		Phase:         c.currentPhase(e),
+		Phase:         c.currentPhase(ctx, e),
 		QueuePosition: queuePosition(slots, st.RunID),
 		RunnerType:    c.runnerType(),
 	}
@@ -245,7 +245,8 @@ func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 	// fold as before: the ship card and the master commit are read now, so a
 	// release that lands between two polls reads Shipped on the next one.
 	rs.shippedNow = st.Status == journal.StatusHalted && st.Ticket != "" &&
-		c.shipCardForTicket(st.Ticket) && c.masterCommitForTicket(st.Ticket)
+		c.shipCardForTicket(ctx, st.Ticket, c.seedCardLinks(ctx, st)) &&
+		c.masterCommitForTicket(st.Ticket)
 	// The board row carries the host and the title (CDT-763-C4) off the
 	// cached detail fold — the same fold the detail page reads.
 	rs.Host, rs.Title = string(e.detail.host), e.detail.title
@@ -261,6 +262,11 @@ func (c *Chief) finishStatus(ctx context.Context, rs *RunStatus, st *journal.Sta
 	// state the row is built off, so every reader — the board, one run, the
 	// detail, and the full-read fallback — answers the same states.
 	rs.Corrections = correctionReports(st)
+	// The card-provenance violations (SPEC-044 ### CDT-854 AC3) ride the same
+	// replay the row is built off, so every reader — the board, one run, the
+	// detail, and the full-read fallback — names the refused cards the way the
+	// journal recorded them.
+	rs.CardViolations = c.servedViolations(st)
 	if rs.Title == "" && st.Ticket != "" {
 		// The backfill (SPEC-045 ### CDT-789 AC1): a run the journal leaves
 		// untitled whose ticket resolves to a titled item gains its one

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/internal/testutil"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
@@ -2757,44 +2758,6 @@ func assertRunFilesGone(t *testing.T, runID string) {
 	}
 }
 
-// cardFixture is one decision-card of the frozen SPEC-033 M13 key order, the
-// shape skills/autopilot/append-card.sh writes. json.Marshal emits struct fields
-// in declaration order, so the marshalled line carries that order.
-type cardFixture struct {
-	SchemaVersion int             `json:"schema_version"`
-	Type          string          `json:"type"`
-	TS            string          `json:"ts"`
-	RunID         string          `json:"run_id"`
-	Workflow      string          `json:"workflow"`
-	TicketID      string          `json:"ticket_id"`
-	Gate          string          `json:"gate"`
-	Decision      string          `json:"decision"`
-	DecidedBy     string          `json:"decided_by"`
-	Bump          json.RawMessage `json:"bump"`
-	Confidence    int             `json:"confidence"`
-	// BlockingCondition is the card's own spelling: a number, null, or a string.
-	BlockingCondition json.RawMessage `json:"blocking_condition"`
-	CouncilTier       json.RawMessage `json:"council_tier"`
-	GradingReason     json.RawMessage `json:"grading_reason"`
-	MaxLOC            json.RawMessage `json:"max_loc"`
-	Rationale         string          `json:"rationale"`
-	Budget            cardBudget      `json:"budget"`
-	Actor             string          `json:"actor"`
-	Advisor           json.RawMessage `json:"advisor"`
-}
-
-// cardBudget is the card's nested budget block. The reading never takes these
-// keys, so they carry their card spellings.
-type cardBudget struct {
-	Iteration     json.RawMessage `json:"iteration"`
-	IterationCap  json.RawMessage `json:"iteration_cap"`
-	WallClockS    json.RawMessage `json:"wall_clock_s"`
-	WallClockCapS json.RawMessage `json:"wall_clock_cap_s"`
-	Tier          json.RawMessage `json:"tier"`
-	Source        json.RawMessage `json:"source"`
-	Signals       json.RawMessage `json:"signals"`
-}
-
 // cardLine is one card line as the ledger carries it, newline-terminated, with
 // the fixture's own stamp. bcRaw is the blocking_condition value in its raw
 // JSON spelling.
@@ -2806,42 +2769,26 @@ func cardLine(t *testing.T, ticket, decision, bcRaw string, confidence int) stri
 // cardLineTS is one card line carrying the writer's ts — the stamp the
 // run-scoped halt leg reads (SPEC-044 CDT-719 AC1). An empty ts is the card
 // that names no stamp: json.Marshal emits `"ts":""`, the absence the leg reads.
+// The line's bytes come from the shared testutil builder, the one owner of the
+// frozen 20-key ledger shape skills/autopilot/append-card.sh writes.
 func cardLineTS(t *testing.T, ticket, decision, bcRaw string, confidence int, ts string) string {
 	t.Helper()
-	card := cardFixture{
-		SchemaVersion:     1,
-		Type:              "autopilot_decision",
+	return testutil.CardLine(testutil.Card{
 		TS:                ts,
 		RunID:             "CDT-690",
-		Workflow:          "orchestrate",
 		TicketID:          ticket,
 		Gate:              "ship-choice",
 		Decision:          decision,
 		DecidedBy:         "autopilot",
-		Bump:              json.RawMessage("null"),
 		Confidence:        confidence,
 		BlockingCondition: json.RawMessage(bcRaw),
-		CouncilTier:       json.RawMessage("null"),
-		GradingReason:     json.RawMessage("null"),
-		MaxLOC:            json.RawMessage("null"),
 		Rationale:         "the ship gate is blocked",
-		Budget: cardBudget{
-			Iteration:     json.RawMessage("3"),
-			IterationCap:  json.RawMessage("null"),
-			WallClockS:    json.RawMessage("1800"),
-			WallClockCapS: json.RawMessage("null"),
-			Tier:          json.RawMessage("null"),
-			Source:        json.RawMessage("null"),
-			Signals:       json.RawMessage("null"),
+		Budget: testutil.Budget{
+			Iteration:  json.RawMessage("3"),
+			WallClockS: json.RawMessage("1800"),
 		},
-		Actor:   "autopilot",
-		Advisor: json.RawMessage("null"),
-	}
-	raw, err := json.Marshal(card)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(raw) + "\n"
+		Actor: "autopilot",
+	})
 }
 
 // currentAttemptTS is a card stamp the run's own attempt writes: a stamp at or
@@ -3537,7 +3484,7 @@ func TestTerminalHaltCardSkipsTheCardAParkConsumed(t *testing.T) {
 		cardLine(t, ticket, "proceed", "null", 92),
 		cardLine(t, ticket, "halt", "7", 70))
 
-	halt, at, ok := terminalHaltCard(ticket, boundary, nil)
+	halt, at, ok := terminalHaltCard(ticket, boundary, nil, CardLink{})
 	if !ok || halt.bc != "BC7" {
 		t.Fatalf("terminalHaltCard = (%q, %v), want the BC7 halt", halt.bc, ok)
 	}
@@ -3548,7 +3495,7 @@ func TestTerminalHaltCardSkipsTheCardAParkConsumed(t *testing.T) {
 
 	var consumed parkConsumed
 	consumed.note(at.path, at.index)
-	if _, _, ok := terminalHaltCard(ticket, boundary, &consumed); ok {
+	if _, _, ok := terminalHaltCard(ticket, boundary, &consumed, CardLink{}); ok {
 		t.Error("the consumed card answered a halt — the card a park consumed is the " +
 			"prior attempt's verdict for the attempt it resumed")
 	}
@@ -3557,7 +3504,7 @@ func TestTerminalHaltCardSkipsTheCardAParkConsumed(t *testing.T) {
 	// same stamp and is the verdict.
 	before := readCards(t, ticket)
 	writeCards(t, ticket, string(before)+cardLine(t, ticket, "halt", "3", 70))
-	halt, at, ok = terminalHaltCard(ticket, boundary, &consumed)
+	halt, at, ok = terminalHaltCard(ticket, boundary, &consumed, CardLink{})
 	if !ok || halt.bc != "BC3" {
 		t.Fatalf("terminalHaltCard after the append = (%q, %v), want the BC3 halt",
 			halt.bc, ok)
@@ -3569,7 +3516,7 @@ func TestTerminalHaltCardSkipsTheCardAParkConsumed(t *testing.T) {
 	// The newest park's card stands: every card at or before it in that
 	// append-only ledger is older than the park that answered it.
 	consumed.note(at.path, at.index)
-	if _, _, ok := terminalHaltCard(ticket, boundary, &consumed); ok {
+	if _, _, ok := terminalHaltCard(ticket, boundary, &consumed, CardLink{}); ok {
 		t.Error("a card at or before the newest consumed card answered a halt")
 	}
 }
@@ -4739,7 +4686,7 @@ func TestTerminalHaltCardReading(t *testing.T) {
 			for stem, cards := range tc.siblings {
 				writeCards(t, stem, cards...)
 			}
-			halt, _, ok := terminalHaltCard(tc.ticket, tc.boundary, nil)
+			halt, _, ok := terminalHaltCard(tc.ticket, tc.boundary, nil, CardLink{})
 			if ok != tc.wantHalt || halt.bc != tc.wantBC {
 				t.Errorf("terminalHaltCard(%q, %q) = (%q, %v), want (%q, %v)",
 					tc.ticket, tc.boundary, halt.bc, ok, tc.wantBC, tc.wantHalt)
@@ -4757,7 +4704,7 @@ func TestTerminalHaltCardReading(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(mroot, ".claude", "autopilot", ticket+".jsonl"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if halt, _, ok := terminalHaltCard(ticket, boundary, nil); ok {
+		if halt, _, ok := terminalHaltCard(ticket, boundary, nil, CardLink{}); ok {
 			t.Errorf("terminalHaltCard = (%q, true), want no verdict from a directory", halt.bc)
 		}
 	})
@@ -6078,17 +6025,21 @@ func writeCaptureFrames(t *testing.T, cap *tailCapture, frames ...string) {
 // named gate — a gate the shipped leg must not read as a ship card.
 func cardGateLineTS(t *testing.T, ticket, gate, decision, ts string) string {
 	t.Helper()
-	raw := strings.TrimSuffix(cardLineTS(t, ticket, decision, "null", 90, ts), "\n")
-	var card cardFixture
-	if err := json.Unmarshal([]byte(raw), &card); err != nil {
-		t.Fatal(err)
-	}
-	card.Gate = gate
-	out, err := json.Marshal(card)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(out) + "\n"
+	return testutil.CardLine(testutil.Card{
+		TS:         ts,
+		RunID:      "CDT-690",
+		TicketID:   ticket,
+		Gate:       gate,
+		Decision:   decision,
+		DecidedBy:  "autopilot",
+		Confidence: 90,
+		Rationale:  "the ship gate is blocked",
+		Budget: testutil.Budget{
+			Iteration:  json.RawMessage("3"),
+			WallClockS: json.RawMessage("1800"),
+		},
+		Actor: "autopilot",
+	})
 }
 
 // cardGateLineBC is one card of a named gate that also carries a blocking
@@ -6097,17 +6048,22 @@ func cardGateLineTS(t *testing.T, ticket, gate, decision, ts string) string {
 // skills/autopilot/append-card.sh writes).
 func cardGateLineBC(t *testing.T, ticket, gate, decision, bcRaw, ts string) string {
 	t.Helper()
-	raw := strings.TrimSuffix(cardLineTS(t, ticket, decision, bcRaw, 95, ts), "\n")
-	var card cardFixture
-	if err := json.Unmarshal([]byte(raw), &card); err != nil {
-		t.Fatal(err)
-	}
-	card.Gate = gate
-	out, err := json.Marshal(card)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(out) + "\n"
+	return testutil.CardLine(testutil.Card{
+		TS:                ts,
+		RunID:             "CDT-690",
+		TicketID:          ticket,
+		Gate:              gate,
+		Decision:          decision,
+		DecidedBy:         "autopilot",
+		Confidence:        95,
+		BlockingCondition: json.RawMessage(bcRaw),
+		Rationale:         "the ship gate is blocked",
+		Budget: testutil.Budget{
+			Iteration:  json.RawMessage("3"),
+			WallClockS: json.RawMessage("1800"),
+		},
+		Actor: "autopilot",
+	})
 }
 
 // gitIn runs git in one directory and fails the test on any refusal.
@@ -6733,7 +6689,7 @@ func TestSuperviseTheShippedLegClosesTheCDT819Shape(t *testing.T) {
 	for state(t, eng, runID).Name() != "completed" {
 		if time.Now().After(deadline) {
 			st := state(t, eng, runID)
-			card, cardOK := terminalShipCard(ticket, st.AttemptTS)
+			card, cardOK := terminalShipCard(ticket, st.AttemptTS, CardLink{})
 			_, _, commitOK := masterCommitForTicket(ticket)
 			_, bannerOK := completionBanner(a.capturedTail(runID), ticket)
 			t.Fatalf("state = %s with the ship card, the master fold, and the recorded "+
@@ -7116,7 +7072,7 @@ func TestTerminalShipCardReading(t *testing.T) {
 			if tc.cards != nil {
 				writeCards(t, ticket, tc.cards...)
 			}
-			_, got := terminalShipCard(ticket, boundary)
+			_, got := terminalShipCard(ticket, boundary, CardLink{})
 			if got != tc.want {
 				t.Errorf("terminalShipCard = %v, want %v", got, tc.want)
 			}
@@ -7131,11 +7087,11 @@ func TestTerminalShipCardReadsTheLedgerSetAndGuardsTheTicket(t *testing.T) {
 	ticket := "CDT-716"
 	t.Setenv("DEVTEAM_MROOT", t.TempDir())
 	writeChildCards(t, ticket, "c1", shipCardLineFor(t, ticket+"-c1", "merge"))
-	if _, ok := terminalShipCard(ticket, priorAttemptTS()); !ok {
+	if _, ok := terminalShipCard(ticket, priorAttemptTS(), CardLink{}); !ok {
 		t.Error("the child ledger's ship card read as no ship, want the set read")
 	}
 	for _, bad := range []string{"", "CDT-716/../x", "CDT 716"} {
-		if _, ok := terminalShipCard(bad, priorAttemptTS()); ok {
+		if _, ok := terminalShipCard(bad, priorAttemptTS(), CardLink{}); ok {
 			t.Errorf("terminalShipCard(%q) read a ship, want the ticketRE guard", bad)
 		}
 	}

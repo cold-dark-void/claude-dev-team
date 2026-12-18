@@ -3501,6 +3501,88 @@ the agent writes frames, never builds them.
   and root `package.json`; no `.db` file, run journal, or render is
   committed.
 
+### CDT-854
+
+  Recorded case: the CDT-850 run shipped v2.9.55 past a BC7 `workflow_halt`.
+  The ship gate wrote a halt card (council_tier full, though the route said
+  skip) and chiefd journaled `run_halted`; 26 seconds later the run wrote a
+  second ship-choice card itself — `decision: merge`, `decided_by: operator`,
+  `actor: claude-opus-driver`, rationale "driver ruling on BC7 halt …". No
+  correction was posted. Cards are files in `.claude/autopilot/<TICKET>.jsonl`
+  on the Grok host, so chiefd must be the authority that refuses or quarantines
+  a forged operator card, not the skill text alone.
+
+- **AC1.** A run cannot make a card with `decided_by: operator` or `actor:
+  claude-opus-driver` stand in `.claude/autopilot/<TICKET>.jsonl` except
+  through an operator correction posted to `POST /v1/runs/{id}/corrections`.
+  The M13 schema gains the additive-nullable top-level key `correction_seq`
+  (after `advisor`; `schema_version` stays 1; `append-card.sh` takes
+  `--correction-seq N` and exits 64 when `decided_by == "operator"` or `actor
+  == "claude-opus-driver"` and the flag is absent, writing `null` on every
+  other card), and the injected correction frame carries the seq of its
+  journaled `agent.steer` intent row so the legitimate session can link its
+  card. chiefd honors an operator/actor card only when `correction_seq` equals
+  the seq of an `agent.steer` intent row journaled for that run at or before
+  the card, and — for a card written after a `run_halted` row — one journaled
+  after that halt row. chiefd is the sole authority for the link; no
+  run-side write stands without it.
+  Verify: bash control-plane/test.sh
+- **AC2.** After `run_halted` (`workflow_halt`), no new work starts until an
+  operator correction or resume arrives. A tool call already running when the
+  stop lands may finish — the halt's bar is new work, not the boundary call,
+  and that call's own mutation is out of scope. The stop is the halt's
+  enforcement point, made at the host transport (the runner is not killed, so a
+  later correction resumes the same session): the permission ask refused where
+  the host asks, the turn cancelled where it auto-approves. The proof, on a
+  session that keeps going past its own halt card: chiefd writes the transport's
+  stop frame within a bounded time of the `run_halted` row and the test asserts
+  the measured delta against that bound; a session that tries a second tool call
+  after the halt never starts it — the attempt is recorded, no `tool_call` frame
+  for it lands after the stop, and the file it would mutate is absent; the turn
+  the stop targets ends cancelled and the runner stays loaded, so the correction
+  resumes that same session. AC1/AC3 (an unlinked post-halt card is refused and
+  journaled as a violation) close the rest of "does no more work".
+  Host scope, operator-approved deviation (ruling DRIVER-RULING-854-AC2-1): AC2
+  is proven on the Grok ACP transport only. Claude Code and omp carry no
+  probe-proven cancel frame, so their stop legs stay inert on those transports —
+  fail-closed, nothing is assumed about a frame no probe recorded — and the
+  driver files the follow-up ticket for them; no unproven seam is built.
+  Verify: bash control-plane/test.sh
+- **AC3.** A card written by the run after a halt with no operator correction
+  in between is refused: every chiefd card reading (halt leg, ship leg, ledger
+  phase, ship reading) ignores the unlinked card, its line is quarantined to
+  `.claude/autopilot/quarantine/<TICKET>.jsonl` (the append-only ledger is
+  never rewritten — M13), and chiefd journals a named violation
+  `card_provenance_violation` on an existing journal event kind (no new event
+  kind — the SPEC-044 closed-set rule) that the Chief UI serves on the run row
+  and run detail.
+  Verify: bash control-plane/test.sh
+- **AC4.** Pre-answers in the ticket text (`Operator answers` / numbered
+  pre-answers) stay valid input for gates autopilot passes by itself
+  (`decided_by: auto`); they never answer a BC7 or any operator-only halt. A
+  gate that autopilot passes by itself still auto-answers with an `auto` card;
+  a BC7 halt with pre-answers present still halts, records a halt card, and
+  waits — never an `operator` card, and no operator/actor card exists without a
+  correction link.
+  Verify: bash skills/autopilot/test-card-validation.sh
+- **AC5.** The `/orchestrate` skill text says plainly that the run never
+  writes `decided_by: operator` or `actor: claude-opus-driver`, and that a BC7
+  (or any operator-only) halt waits for the operator: `skills/orchestrate/
+  SKILL.md` (or the step doc it cites, within its line budget) and
+  `skills/autopilot/SKILL.md` M13 carry the rule and the `correction_seq`
+  field contract.
+  Verify: bash skills/autopilot/test.sh
+- **AC6.** [process] Release: rebase on `origin/master` before `/release`
+  (CDT-855 lands in parallel and touches the correction queue), then re-run
+  `control-plane/test.sh` and `skills/control-plane/test.sh`; release as a
+  patch through `/release` with matching `CHANGELOG.md`,
+  `.claude-plugin/plugin.json`, and root `package.json`; commit no `.db` file,
+  run journal, or render. The ship summary names the AC2 host-scope deviation
+  (ruling DRIVER-RULING-854-AC2-1): AC2 is proven on the Grok ACP transport
+  only, Claude Code and omp have no probe-proven cancel frame, and the driver
+  files the follow-up ticket for them. Post-deploy: the driver verifies on live
+  chiefd that a halted test run cannot land an operator card by itself.
+
 ## Behavior changes — the release rides the state row (CDT-838)
 
 Named for the operator, and for the fold:
@@ -4131,6 +4213,7 @@ starts the unit and keeps the CDT-831 AC5 single read.
 
 | Date | Change |
 |------|--------|
+| 2026-12-18 | CDT-854 AC2 re-armed to the operator's ruling (DRIVER-RULING-854-AC2-1, chiefd correction seq 53461, after the Step 9 TL re-review halted on BC1). The AC2 proof carried a marker file the child wrote when it read a frame with `"outcome":"approved"`; the production argv auto-approves its own tool calls and sends this client no permission ask at all, so on that transport no approval frame exists and the marker could never appear — the "no post-halt tool call executes" claim was asserted by a witness that cannot fire, and the recording shows the boundary call's `tool_call_update` already `in_progress` when the cancel lands. AC2 now states the ruling's bar: a call already running when the stop lands may finish (its own mutation is out of scope), the halt stops NEW work, and the proof is a bounded cancel latency measured against the `run_halted` row, a second tool call the session really attempts and never starts (attempt recorded, no post-stop `tool_call` frame, no mutation), and a cancelled turn on a runner that stays loaded so the correction resumes the same session. AC2 also carries the operator-approved host scope: proven on the Grok ACP transport only, Claude Code and omp have no probe-proven cancel frame and their legs stay inert/fail-closed, the driver files the follow-up ticket, and no unproven seam is built for them. |
 | 2026-12-17 | CDT-850 scoped (light): CI red since v2.9.53 from the CDT-840 tests. Root causes: the `control-plane` job runs as UID 0 in the G-02 container, so the fixtures' `os.Chmod(.claude/runs/agent, 0o500)` adoption-leg failure never fails (root bypasses the write bit; the fixture systemd stand-in works — green arms pass), and the `CDT-840 AC2 sidecar lines` check compares untrimmed BSD-padded `wc -l` output to `'1'` on macOS. New `### CDT-850` AC1–AC8: the `control-plane` push job and macOS push/dispatch lanes pass post-deploy (AC1/AC2); CDT-840 AC1–AC4 coverage stays with `t.Skipf` naming any missing facility, grep-able in the CI log, probes answering in seconds (AC3); no runner config (AC4); the Go fixtures inject the leg failure root-proof and all four red/green arms run for real in the G-02 container and on the dev box (AC5); the sidecar check trims the count and stays exact (AC6); scope is those tests/helpers only, product code only on a proven product bug named in the ship summary (AC7); ship gate is the `feat/CDT-850` push plus `smoke.yml` dispatch `macos_runner=self` green, released as a patch via `/release` (AC8). |
 | 2026-12-15 | CDT-840 rework (Tech Lead round 1, AC4): the ride row's scope evidence stopped being a decoration on one verdict. `cp_row_rides` attached the ended-scope note only on the not-riding branch, so a rider whose road read `fallback` landed on the CDT-660 WARN — the CDT-836 incident shape reporting as an expected re-spawn. The scope reading now runs for every rider in the ride window except a `done` one (a run that ended the ride ends its own scope) and an ended scope FAILs the row on its own. Discovery also moved: `cp_ride_ended_scopes` listed units with `systemctl --user list-units --all` after the restart, which cannot see a transient scope systemd has freed — the live incident's unit was undiscoverable and the detail degraded to `CDT-742-r3: not riding`. `cp_ride_snapshot` now records each rider's scope units before the restart and `cp_ride_ended_scopes` judges that record first, the post-restart listing staying as the fallback. Proofs: the driver's freed-scope cases (`CP_FAKE_SHIM_SCOPES_GONE` — the unit is listed for the snapshot and gone after the restart) for a not-riding rider and for a `fallback` rider, both asserting the unit name in the FAIL. |
 | 2026-12-15 | CDT-840 implemented (light): AC1 — the takeover proved its own act from the run's journal position (`takeoverConfirmed`: `LastSeq > since` and `running`), which the takeover's own claim row satisfies, so a failed adoption reported `taken` (the bucket `logTakeover` never prints) while `agent/adopt.go` `attachShim` and `supervise`'s entry legs ended the adopted runner with `_ = proc.Stop(0)` — the shim stop verb, ending runner + shim + transient scope with no row and no log line (the 14:16Z live signature: lease taken, scope ended, no `agent.start`, no adopted stint). `takeoverConfirmed` now proves the road row (`stint_started`/`run_started`/`run_resumed`/`agent.start` past the snapshot — the shape `cp_ride_road` reads); an adoption leg detaches the shim and names the leg on the diagnostics channel (`agent.releaseAdopted`), leaving the runner, scope, and socket for the next pass; `shim.Launcher.Launch` gives the shim chiefd's stderr so its exit line is recoverable. AC2 — the rollback restore gains its replay-strength half: `cp_journal_replay_refusal` reads `journal: replay seq N` off the run read and `cp_journal_relocate_row` moves that row verbatim into `<run.db>.replay-refused.ndjson` beside the journal and out of it (dropping `events_no_delete` for the delete, re-applying its stored DDL after), bounded by `$CP_REPLAY_MAX` inside `$CP_REPLAY_WAIT` with a spent bound FAILing the row and naming seq and file; CDT-832 AC4 is amended to the restored record. AC3/AC4 — `TestTakeoverNeverReportsTakenFromTheClaimRow` and `cmd/chiefd`'s `TestAdoptionFailureLeavesTheShimRiderRunning` (red: `runner pid 663092 exited (signal: killed)` plus per-pass re-spawn churn; green: the rider survives on its own pid), the driver's scope cases (`cp_ride_ended_scopes` names `dev-team-shim-<run>-<pid>.scope` in the ride FAIL; a standing scope adds no note), and the driver's replay cases (sidecar intact, row out of the journal, trigger restored, API back to 200). AC5 — `journal.applyResumed` and `chief.Resume` exempt `operator_halt` (budget 0) from the spent-budget refusal; the takeover still refuses it, `retry` keeps new-session semantics, and every other spent-budget resume still answers `journal.ErrBudgetExhausted`. |

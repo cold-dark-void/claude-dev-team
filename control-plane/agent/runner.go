@@ -389,6 +389,87 @@ func (p *nativeProcess) Wait() error {
 	return p.waitErr
 }
 
+// PermissionAsk is the capture contract for the tool-call permission request
+// the host asked and its client has not answered (SPEC-044 ### CDT-854 AC2):
+// the id the refusal must echo, the tool it names, the refusal frame itself,
+// and the close that stops a second refusal of the same ask. The hostadapter
+// capture is its only production implementation; a host whose spec names no
+// permission ask — Claude Code, omp, mini-swe — answers no request and no
+// frame, so the halt's stop leg writes nothing on those transports.
+type PermissionAsk interface {
+	CapturedPermissionRequest() (int, string, bool)
+	PermissionRefusalFrame(int) (string, bool)
+	NotePermissionRefused(int)
+}
+
+// CapturedPermissionRefusal reports the frame that refuses the session's open
+// tool-call permission request (SPEC-044 ### CDT-854 AC2), read through the
+// runner's stdout sink. ok is false for a capture-less start, a host that asks
+// no permission, and a stream with no open ask.
+func (n Native) CapturedPermissionRefusal() (frame string, tool string, ok bool) {
+	src, ok := n.Stdout.(PermissionAsk)
+	if !ok {
+		return "", "", false
+	}
+	id, tool, asked := src.CapturedPermissionRequest()
+	if !asked {
+		return "", "", false
+	}
+	frame, encodable := src.PermissionRefusalFrame(id)
+	if !encodable {
+		return "", "", false
+	}
+	return frame, tool, true
+}
+
+// NotePermissionRefused closes the permission ask this runner's capture recorded
+// (SPEC-044 ### CDT-854 AC2), so the halted run's stop leg answers one tool call
+// once. A capture that reads no asks takes nothing.
+func (n Native) NotePermissionRefused() {
+	src, ok := n.Stdout.(PermissionAsk)
+	if !ok {
+		return
+	}
+	if id, _, asked := src.CapturedPermissionRequest(); asked {
+		src.NotePermissionRefused(id)
+	}
+}
+
+// ToolStop is the capture contract for the session's open tool call on the
+// transport that auto-approves and so asks nothing (SPEC-044 ### CDT-854 AC2):
+// the frame that stops it and the close that stops a repeat. The hostadapter
+// capture over the Grok spec is its production shape (probe P-GK-ACP-5); a host
+// whose spec names no cancel frame carries none, and the halt's stop leg writes
+// nothing there.
+type ToolStop interface {
+	CapturedToolStop(haltTS string) (frame string, ok bool)
+	NoteToolStopSent()
+}
+
+// CapturedToolStop reports the frame that stops the session's unstopped tool
+// boundary (SPEC-044 ### CDT-854 AC2), read through the runner's stdout sink:
+// the transport's turn-cancel frame for the boundary the stream carried after
+// haltTS. ok is false for a capture-less start, a transport with no cancel
+// frame, a stream with no unstopped boundary, and a session the host named no
+// id for.
+func (n Native) CapturedToolStop(haltTS string) (string, bool) {
+	src, ok := n.Stdout.(ToolStop)
+	if !ok {
+		return "", false
+	}
+	return src.CapturedToolStop(haltTS)
+}
+
+// NoteToolStopSent closes the tool boundary this runner's capture recorded
+// (SPEC-044 ### CDT-854 AC2) so the stop leg stops one call once.
+func (n Native) NoteToolStopSent() {
+	src, ok := n.Stdout.(ToolStop)
+	if !ok {
+		return
+	}
+	src.NoteToolStopSent()
+}
+
 // Steer writes one control message to the child's stdin. The message is
 // untrusted text: it travels as data through a pipe, never as a command line.
 // A child that has exited answers the write with EPIPE, which surfaces as the

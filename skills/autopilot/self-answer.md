@@ -698,6 +698,14 @@ deliberately does **not** reproduce M13's enum members, numeric bounds, or chars
   arrived as a chiefd correction from an operator, recorded through `append-card.sh` with
   `actor` verbatim as given — and `user` is only an answer the human typed in the session.
   This rule is unchanged by CDT-815: the engine never writes either of the other two.
+  **CDT-854 (SPEC-044 ### CDT-854 AC4) closes the last door.** Pre-answers carried in the
+  ticket text (an `Operator answers` block, numbered pre-answers) are valid input for the
+  gates this engine passes by itself, and every such card stays `decided_by: auto`. They
+  never answer a BC7 halt or any operator-only halt: with pre-answers present a BC7 still
+  halts, records its halt card, and waits for the operator. The engine has no path that
+  writes `decided_by: operator` — the writer refuses the stamp without
+  `--correction-seq N`, the journal seq of the operator's `agent.steer` intent row, which
+  only the corrections path holds.
 - **R3 — Contract-home / N4.** This engine cites the checklists, BC definitions, budget
   numbers, and schema fields by name/ordinal from `skills/autopilot/SKILL.md`; it never
   forks or restates them (§1).

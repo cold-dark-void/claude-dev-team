@@ -114,7 +114,7 @@ func TestTheShipCardReadingIsTheTicketsLedger(t *testing.T) {
 			if tc.cards != nil {
 				plantShipCards(t, "CDT-815", tc.cards...)
 			}
-			if got := c.shipCardForTicket("CDT-815"); got != tc.want {
+			if got := c.shipCardForTicket(context.Background(), "CDT-815", nil); got != tc.want {
 				t.Errorf("shipCardForTicket = %v, want %v", got, tc.want)
 			}
 		})
@@ -130,7 +130,7 @@ func TestTheShipCardReadingReadsTheLedgerSetAndGuardsTheTicket(t *testing.T) {
 		eng := newEngine(t)
 		c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
 		plantShipCards(t, "CDT-815-child", shipCardLine("ship-choice", "merge"))
-		if !c.shipCardForTicket("CDT-815") {
+		if !c.shipCardForTicket(context.Background(), "CDT-815", nil) {
 			t.Error("the child ledger's ship card read as no ship, want the set read")
 		}
 	})
@@ -138,7 +138,7 @@ func TestTheShipCardReadingReadsTheLedgerSetAndGuardsTheTicket(t *testing.T) {
 		eng := newEngine(t)
 		c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
 		plantShipCards(t, "CDT-8155", shipCardLine("ship-choice", "merge"))
-		if c.shipCardForTicket("CDT-815") {
+		if c.shipCardForTicket(context.Background(), "CDT-815", nil) {
 			t.Error("CDT-8155's ship card answered CDT-815: the set widened past the prefix")
 		}
 	})
@@ -147,7 +147,7 @@ func TestTheShipCardReadingReadsTheLedgerSetAndGuardsTheTicket(t *testing.T) {
 		c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
 		plantShipCards(t, "x", shipCardLine("ship-choice", "merge"))
 		for _, bad := range []string{"", "../x", "CDT 815", "CDT-815/x", "."} {
-			if c.shipCardForTicket(bad) {
+			if c.shipCardForTicket(context.Background(), bad, nil) {
 				t.Errorf("shipCardForTicket(%q) read a ship, want the ticket guard", bad)
 			}
 		}

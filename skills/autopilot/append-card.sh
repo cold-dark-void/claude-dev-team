@@ -9,13 +9,14 @@
 #                  <bump|null> <confidence> <blocking_condition|null> \
 #                  <run_id> <iteration> <wall_clock_s> <actor> <rationale> \
 #                  [<max_loc|null> | <council_tier|null> <grading_reason|null> \
-#                   [<max_loc|null>]] [--advisor-json PATH]
+#                   [<max_loc|null>]] [--advisor-json PATH] [--correction-seq N]
 #
 # Appends ONE JSONL decision card to $MROOT/.claude/autopilot/<ticket_id>.jsonl
 # with the M13-frozen key order:
 #   { schema_version, type, ts, run_id, workflow, ticket_id, gate, decision,
 #     decided_by, bump, confidence, blocking_condition, council_tier,
-#     grading_reason, max_loc, rationale, budget, actor, advisor }
+#     grading_reason, max_loc, rationale, budget, actor, advisor,
+#     correction_seq }
 #   budget = { iteration, iteration_cap, wall_clock_s, wall_clock_cap_s,
 #              tier, source, signals, waited_s }
 #
@@ -49,6 +50,18 @@
 # (auto|user|operator) — the answer arrived as a chiefd correction from an
 # operator. Key order, argc, every cross-field invariant, and schema_version 1
 # are unchanged; `actor` is recorded verbatim as given.
+# CDT-854: optional flag --correction-seq N (SPEC-044 ### CDT-854 AC1) appends
+# the additive nullable top-level key `correction_seq` as the 20th key, after
+# advisor. N is the journal seq of the `agent.steer` intent row that carries
+# the operator correction this card answers — the ONLY link that makes an
+# operator/actor card stand, and chiefd is the reader that checks it. A card
+# with `decided_by: operator` or `actor: claude-opus-driver` and no flag is a
+# hard 64 with no ledger line: a run cannot write its own operator ruling.
+# The flag on a card that carries neither stamp is a hard 64 too — it is the
+# operator link, and an auto/user card has none to name. An empty value is a
+# 64 in both argv forms (`--correction-seq ""` and `--correction-seq=`).
+# Every other card writes `correction_seq: null`. schema_version stays 1;
+# argc and the positional shape are unchanged.
 # Argc is 13 (all optionals null) | 14 (max_loc, council pair null) |
 # 15 (council pair, max_loc null) | 16 (council pair + max_loc).
 # Any other argc → 64. Council_tier without grading_reason is not a valid shape.
@@ -74,7 +87,7 @@
 set -euo pipefail
 # THIS SCRIPT IS A SUBPROCESS CLI — NEVER SOURCE IT.
 
-USAGE='Usage: append-card.sh <workflow> <ticket_id> <gate> <decision> <decided_by> <bump|null> <confidence> <blocking_condition|null> <run_id> <iteration> <wall_clock_s> <actor> <rationale> [<max_loc|null> | <council_tier|null> <grading_reason|null> [<max_loc|null>]] [--advisor-json PATH]'
+USAGE='Usage: append-card.sh <workflow> <ticket_id> <gate> <decision> <decided_by> <bump|null> <confidence> <blocking_condition|null> <run_id> <iteration> <wall_clock_s> <actor> <rationale> [<max_loc|null> | <council_tier|null> <grading_reason|null> [<max_loc|null>]] [--advisor-json PATH] [--correction-seq N]'
 
 die() {
   echo "error: $1" >&2
@@ -82,11 +95,13 @@ die() {
   exit 64
 }
 
-# ---- Optional flag: --advisor-json PATH (CDT-565 / SPEC-039 M30) ------------
+# ---- Optional flags: --advisor-json PATH / --correction-seq N ----------------
 # Pre-scanned out of argv so the frozen 13/14/15/16 positional shape is
-# unchanged. File-path only: the advisor object is read from disk, never
-# embedded in argv (untrusted-input rule).
+# unchanged. File-path only for the advisor object: it is read from disk, never
+# embedded in argv (untrusted-input rule). --correction-seq (CDT-854) is a
+# journal seq — a plain integer, validated by pattern below before any use.
 ADVISOR_JSON_PATH=""
+CORRECTION_SEQ=""
 _ADV_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -102,6 +117,20 @@ while [ $# -gt 0 ]; do
       [ -z "$ADVISOR_JSON_PATH" ] || die "--advisor-json specified more than once"
       ADVISOR_JSON_PATH="${1#*=}"
       [ -n "$ADVISOR_JSON_PATH" ] || die "--advisor-json requires a non-empty path"
+      shift ;;
+    --correction-seq)
+      [ $# -ge 2 ] || die "--correction-seq requires a seq argument"
+      case "${2:-}" in
+        --*) die "--correction-seq requires a seq argument (got flag-like token '$2')" ;;
+      esac
+      [ -n "${2:-}" ] || die "--correction-seq requires a non-empty seq"
+      [ -z "$CORRECTION_SEQ" ] || die "--correction-seq specified more than once"
+      CORRECTION_SEQ="$2"
+      shift 2 ;;
+    --correction-seq=*)
+      [ -z "$CORRECTION_SEQ" ] || die "--correction-seq specified more than once"
+      CORRECTION_SEQ="${1#*=}"
+      [ -n "$CORRECTION_SEQ" ] || die "--correction-seq requires a non-empty seq"
       shift ;;
     *) _ADV_ARGS+=("$1"); shift ;;
   esac
@@ -244,6 +273,16 @@ case "$MAX_LOC" in
   ''|*[!0-9]*|0*) die "invalid max_loc '$MAX_LOC' (expected null|unbound|^[1-9][0-9]*$)" ;;
 esac
 
+# correction_seq (CDT-854): a journal seq — positive integer, no leading zero,
+# at most 15 digits (AC9 pattern law: validated before it reaches jq --argjson).
+# Journal seqs start at 1, so 0 is not a seq.
+CORRECTION_SEQ_JSON=null
+if [ -n "$CORRECTION_SEQ" ]; then
+  require_nnint correction_seq "$CORRECTION_SEQ"
+  [ "$CORRECTION_SEQ" != "0" ] || die "correction_seq '$CORRECTION_SEQ' must be a journal seq (>= 1)"
+  CORRECTION_SEQ_JSON="$CORRECTION_SEQ"
+fi
+
 # ---- advisor object (CDT-565 / SPEC-039 M30) --------------------------------
 # Flag absent or an EMPTY file → JSON null (additive nullable: argc 13-16
 # callers keep writing advisor: null). A present, non-empty file must parse
@@ -309,6 +348,28 @@ fi
 if { [ "$COUNCIL_TIER" != "null" ] || [ "$GRADING_REASON" != "null" ]; } \
    && [ "$GATE" != "ship-choice" ]; then
   die "council_tier/grading_reason require gate=ship-choice (got '$GATE')"
+fi
+# (d) CDT-854 / SPEC-044 ### CDT-854 AC1: an operator ruling carries its link.
+# `decided_by: operator` and `actor: claude-opus-driver` are the operator's
+# stamps — a run that writes one is writing its own ruling — so the writer
+# refuses the pair without --correction-seq, the journal seq of the
+# agent.steer intent row that carries the operator's correction. chiefd is the
+# reader that proves the link; the writer only refuses to mint an unlinked one.
+if [ -z "$CORRECTION_SEQ" ]; then
+  if [ "$DECIDED_BY" = "operator" ]; then
+    die "decided_by 'operator' requires --correction-seq N (the agent.steer intent row that carries the operator correction)"
+  fi
+  if [ "$ACTOR" = "claude-opus-driver" ]; then
+    die "actor 'claude-opus-driver' requires --correction-seq N (the agent.steer intent row that carries the operator correction)"
+  fi
+fi
+# (e) CDT-854 review 3: the flag is the operator link, so it belongs to an
+# operator card and to nothing else. A card the run answers for itself has no
+# link to name — carrying one would plant a fake link the reader cannot tell
+# from a real ruling.
+if [ -n "$CORRECTION_SEQ" ] && [ "$DECIDED_BY" != "operator" ] \
+   && [ "$ACTOR" != "claude-opus-driver" ]; then
+  die "--correction-seq is the operator link: it requires decided_by 'operator' or actor 'claude-opus-driver' (got decided_by '$DECIDED_BY', actor '$ACTOR')"
 fi
 
 # ---- rationale control-char guard -------------------------------------------
@@ -468,6 +529,7 @@ if ! card_line=$(jq -cn \
   --argjson budget_waited_s "$BUDGET_WAITED_S_JSON" \
   --arg actor "$ACTOR" \
   --argjson advisor "$ADVISOR_JSON" \
+  --argjson correction_seq "$CORRECTION_SEQ_JSON" \
   '{
     schema_version: $schema_version,
     type: "autopilot_decision",
@@ -496,7 +558,8 @@ if ! card_line=$(jq -cn \
       waited_s: $budget_waited_s
     },
     actor: $actor,
-    advisor: $advisor
+    advisor: $advisor,
+    correction_seq: $correction_seq
   }' 2>/dev/null); then
   die "cannot write decision card to $card_file"
 fi

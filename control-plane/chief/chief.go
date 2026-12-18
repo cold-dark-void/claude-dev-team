@@ -168,6 +168,13 @@ type Chief struct {
 	// mroot resolves the record root. Defaults to journal.MROOT.
 	mroot func() (string, error)
 
+	// provMu guards provServed — the provenance pass's refusals that the journal
+	// cannot carry (a terminal run's card, a card naming no run of its ledger),
+	// kept for the run row and run detail until the next pass replaces them
+	// (SPEC-044 ### CDT-854 AC3 review 5).
+	provMu     sync.RWMutex
+	provServed map[string][]CardViolation
+
 	// pluginRoot resolves the plugin root the seams exec the plugin's own
 	// CLIs from. Defaults to $MROOT — the repository checkout the service
 	// runs against.
@@ -1945,6 +1952,12 @@ type RunStatus struct {
 	// GET /v1/runs/{run}/corrections answers the same projection on its own
 	// (SPEC-057 CDT-855-C2 AC5). Empty when the run carries no correction.
 	Corrections []CorrectionReport `json:"corrections,omitempty"`
+	// CardViolations is the card-provenance reading (SPEC-044 ### CDT-854 AC3):
+	// one entry per operator/actor card the journal cannot link, oldest first,
+	// each naming the ledger it came from, the file its line was quarantined to,
+	// and the `card_provenance_violation` row that records the refusal. Served on
+	// GET /v1/runs and GET /v1/runs/{run}; empty when the run carries none.
+	CardViolations []CardViolation `json:"card_violations,omitempty"`
 	// Suspend is the parked run's record (SPEC-054 AC1, AC4): the row that put
 	// the run in `suspended`, whether the operator forced past the boundary
 	// report, and every subagent and background shell the unload ended. nil on

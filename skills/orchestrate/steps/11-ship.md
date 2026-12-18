@@ -222,6 +222,21 @@ is `master` (or force land-no-release when token is a release bump).
    chiefd correction from an operator (the driver-relayed case), with `actor`
    verbatim as given.
 
+**The run never writes an operator ruling (CDT-854, SPEC-044 ### CDT-854).**
+A run that is doing the work MUST NOT write `decided_by: operator` or
+`actor: claude-opus-driver` on any card — a halted run writing its own operator
+ruling is the recorded CDT-850 failure. Those two stamps belong to the operator's
+correction, posted to `POST /v1/runs/{id}/corrections`; the card that records it
+carries `--correction-seq N`, the seq of the journaled `agent.steer` intent row,
+and chiefd honors the card only through that link. So: this Step writes
+`decided_by=user` (the human typed it in this session); an operator card is
+written on the corrections path, never from the run's own gate walk. A BC7 halt —
+and every other operator-only halt — **waits for the operator**: the run halts,
+records its halt card, and stops. Pre-answers in the ticket text
+(`Operator answers` / numbered pre-answers) are valid input only for the gates
+autopilot passes by itself (`decided_by: auto`); they never answer a BC7 or any
+operator-only halt, and never license an `operator` card.
+
 ```
 # Resolve the writer through plugin-dir.sh first (SPEC-002, install-aware):
 #   APPCARD=$(bash "$PDH/skills/plugin-dir.sh" file skills/autopilot/append-card.sh)
@@ -229,6 +244,9 @@ is `master` (or force land-no-release when token is a release bump).
 skills/autopilot/append-card.sh orchestrate <ISSUE-ID> ship-choice merge \
   <user|operator> <bump> 90 null <run_id> <iteration> <wall_clock_s> \
   <actor-as-given> "human override of BC7 via --resume-ship (<release|land-no-release>)"
+# `operator` (and actor `claude-opus-driver`) additionally requires the link flag,
+# which only the corrections path holds (CDT-854) — the writer exits 64 without it:
+#   ... --correction-seq <agent.steer intent seq>
 ```
 
 **Failure:** any land abort (`/release` pre-commit gate, land-no-release

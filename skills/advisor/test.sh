@@ -548,8 +548,8 @@ check_card "t23-agree-proceed-null" CDT-565 \
   '.[0] | .decision == "proceed" and .blocking_condition == null'
 check_card "t23b-agree-confidence-actor-decided-by" CDT-565 \
   '.[0] | .confidence == 85 and .actor == "advisor" and .decided_by == "auto"'
-check_card "t23c-agree-bump-null-19-keys" CDT-565 \
-  '.[0] | .bump == null and .schema_version == 1 and (keys_unsorted | length) == 19'
+check_card "t23c-agree-bump-null-20-keys" CDT-565 \
+  '.[0] | .bump == null and .schema_version == 1 and (keys_unsorted | length) == 20'
 check_card "t23d-agree-rationale-line" CDT-565 \
   '.[0] | .rationale == "trigger=b ruling=AGREE model=test-model-x"'
 check_card "t23e-agree-advisor-object-m30-shape" CDT-565 '

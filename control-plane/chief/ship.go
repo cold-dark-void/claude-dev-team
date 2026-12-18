@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 )
 
 // The shipped reading (SPEC-044 ### CDT-812 AC3) reads the two signals AC1's
@@ -66,6 +69,12 @@ const (
 // fields the tab serves. BlockingCondition stays `any`: the writer emits a
 // literal null, a bare digit, or a string (skills/autopilot/append-card.sh's
 // json_str_or_null), and the reading serves the ledger's own shape verbatim.
+//
+// The provenance reading (SPEC-044 ### CDT-854 AC1) takes four of these keys:
+// the two stamps that make a card an operator ruling (`decided_by`, `actor`),
+// the link it must name (`correction_seq`), and the run whose journal carries
+// that link (`run_id`). A card that carries neither stamp needs nothing from
+// the journal and reads exactly as it always did.
 type decisionCard struct {
 	TS                string `json:"ts"`
 	Decision          string `json:"decision"`
@@ -75,6 +84,7 @@ type decisionCard struct {
 	BlockingCondition any    `json:"blocking_condition"`
 	Rationale         string `json:"rationale"`
 	Actor             string `json:"actor"`
+	CorrectionSeq     int64  `json:"correction_seq"`
 }
 
 // cardLedgerPaths is the ticket's ledger set: its own ledger plus every nested
@@ -113,6 +123,81 @@ func (c *Chief) cardLedgerPaths(ticket string) ([]string, error) {
 	return append(paths, own), nil
 }
 
+// cardLinks is the provenance cache one ledger walk reads through
+// (SPEC-044 ### CDT-854 AC1): the operator card's link lives in the journal of
+// the run that wrote it, so the walk resolves that run's replay once and reuses
+// the reading for every card of the same ledger. A nil *cardLinks reads no
+// journal at all, which fails every operator card closed — the shape a walk
+// with no engine takes.
+//
+// The cache is keyed by the ledger and the card's `run_id` together
+// (SPEC-044 ### CDT-854 AC1, review 6): the card's `run_id` is the run's own
+// text, so a card in ticket T's ledger that names a run of another ticket has
+// no link here — the walk reads links only through resolveCardRun, the
+// ticket-bound resolver the provenance pass shares, mirroring the agent-side
+// legs, which read the link of the run that wrote the card.
+type cardLinks struct {
+	c     *Chief
+	ctx   context.Context
+	byRun map[string]agent.CardLink
+	pass  *provPass
+	// verbatim turns the link law off for one walk. It belongs to the run
+	// detail's decisions tab alone (SPEC-056 ### CDT-870 AC6): that reading
+	// serves the run's own ledger lines to the operator, quarantined ones
+	// included. The law governs the readings that grant a state — ship, phase,
+	// halt — never a read-only display of the ticket's history.
+	verbatim bool
+}
+
+// serveVerbatim reports whether one walk serves the ledger unfiltered. A nil
+// cache keeps the law on, the fail-closed shape foldLedgerCards documents.
+func (cl *cardLinks) serveVerbatim() bool { return cl != nil && cl.verbatim }
+
+// verbatimCardLinks is the decisions tab's walk cache: no journal is read, and
+// no card is skipped (SPEC-056 ### CDT-870 AC6).
+func verbatimCardLinks() *cardLinks { return &cardLinks{verbatim: true} }
+
+// linkForLedger is the link reading of one card, bound to the ledger that
+// carries it: the card's `run_id` resolves to a link source only when the
+// journal carries that run AND the run belongs to the ledger's ticket. An empty
+// id, an id outside the safe shape, a run with no rows, a replay failure, and a
+// run of another ticket all answer the empty link — the fail-closed arm: a link
+// the journal cannot prove is no link.
+func (cl *cardLinks) linkForLedger(ledgerTicket, cardRunID string) agent.CardLink {
+	if cl == nil {
+		return agent.CardLink{}
+	}
+	if cl.pass == nil {
+		cl.pass = newProvPass()
+	}
+	key := ledgerTicket + "\x00" + strings.TrimSpace(cardRunID)
+	if l, ok := cl.byRun[key]; ok {
+		return l
+	}
+	link := agent.CardLink{}
+	if cl.c != nil && cl.ctx != nil {
+		runID := cl.c.resolveCardRun(cl.ctx, ledgerTicket, cardRunID, cl.pass)
+		link = agent.NewCardLink(cl.pass.states[runID])
+	}
+	if cl.byRun == nil {
+		cl.byRun = map[string]agent.CardLink{}
+	}
+	cl.byRun[key] = link
+	return link
+}
+
+// seedCardLinks is a walk's link cache seeded with one replayed state
+// (SPEC-044 ### CDT-854 AC1): a reading that already has the run's replay in
+// hand passes it in, so that run's cards cost no extra decode — the ### CDT-822
+// AC2 cost law, applied to the provenance pass.
+func (c *Chief) seedCardLinks(ctx context.Context, st *journal.State) *cardLinks {
+	cl := &cardLinks{c: c, ctx: ctx, byRun: map[string]agent.CardLink{}, pass: newProvPass()}
+	if st != nil {
+		cl.pass.states[st.RunID] = st
+	}
+	return cl
+}
+
 // foldLedgerCards walks the ticket's decision-card ledger set and hands every
 // readable card to each, in set order — the ledger scaffold the package's two
 // ledger readings share (SPEC-044 ### CDT-812 AC3's ship card, ### CDT-816
@@ -126,12 +211,26 @@ func (c *Chief) cardLedgerPaths(ticket string) ([]string, error) {
 // the rule this walker now carries). The cost is file reads over
 // the record root and nothing else — the ### CDT-822 AC2 law: no subprocess per
 // row or per request.
-func (c *Chief) foldLedgerCards(ticket string, each func(decisionCard) bool) bool {
+//
+// The provenance pass is the CDT-854 arm: an operator/actor card the journal
+// cannot link is skipped here, so every reading built on this walk ignores it
+// (SPEC-044 ### CDT-854 AC3 — halt leg, ship leg, ledger phase, ship reading).
+// links is the walk's cache of link readings; nil fails every operator card
+// closed. Each card's link is read against the ledger that carries it
+// (review 6): a card in ticket T's ledger naming a run of another ticket has no
+// link, so it never stands. A cache built by verbatimCardLinks serves the ledger
+// unfiltered — the decisions tab's reading, which grants no state.
+func (c *Chief) foldLedgerCards(ctx context.Context, ticket string,
+	links *cardLinks, each func(decisionCard) bool) bool {
 	paths, err := c.cardLedgerPaths(ticket)
 	if err != nil {
 		return false
 	}
 	for _, path := range paths {
+		ledgerTicket := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+		if !ticketIDRE.MatchString(ledgerTicket) {
+			continue
+		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -143,6 +242,11 @@ func (c *Chief) foldLedgerCards(ticket string, each func(decisionCard) bool) boo
 			}
 			var card decisionCard
 			if jsonUnmarshal([]byte(line), &card) != nil {
+				continue
+			}
+			if !links.serveVerbatim() && agent.CardNeedsLink(card.DecidedBy, card.Actor) &&
+				!links.linkForLedger(ledgerTicket, card.RunID).
+					CardStands(card.DecidedBy, card.Actor, card.TS, card.CorrectionSeq) {
 				continue
 			}
 			if each(card) {
@@ -170,6 +274,10 @@ type DecisionCard struct {
 // RunDecisions is the run's decision cards, read-only (SPEC-056 ### CDT-870
 // AC6). The cards are the ticket's ledger set — its own ledger plus every
 // nested child ledger — filtered to the run that wrote them, in ledger order.
+// The walk runs through verbatimCardLinks: a card the CDT-854 link law
+// quarantines is still listed, because this tab shows the operator what the
+// ledger carries and grants no state — the law applies to the ship, phase, and
+// halt readings.
 // The walk, the skip rules, and the cost law are foldLedgerCards': no ledger,
 // an unreadable ledger, and a corrupt line all answer a smaller list, so an
 // absent history is an empty list at 200, never an error. Two refusals stay
@@ -190,7 +298,7 @@ func (c *Chief) RunDecisions(ctx context.Context, runID string) ([]DecisionCard,
 		return nil, err
 	}
 	var out []DecisionCard
-	c.foldLedgerCards(rs.Ticket, func(card decisionCard) bool {
+	c.foldLedgerCards(ctx, rs.Ticket, verbatimCardLinks(), func(card decisionCard) bool {
 		if card.RunID != runID {
 			return false
 		}
@@ -211,14 +319,17 @@ func (c *Chief) RunDecisions(ctx context.Context, runID string) ([]DecisionCard,
 // a later halt card does not undo the release that landed. No ledger, an
 // unreadable ledger, and a ticket outside the safe shape all answer no card —
 // the reading fails closed and the halt keeps the reading the journal gives it.
-// The walk, the skip rules, and the cost law are foldLedgerCards'.
-func (c *Chief) shipCardForTicket(ticket string) bool {
-	return c.foldLedgerCards(ticket, func(card decisionCard) bool {
-		if card.Gate != cardGateShipChoice {
-			return false
-		}
-		return card.Decision == cardDecisionProceed || card.Decision == cardDecisionMerge
-	})
+// The walk, the skip rules, and the cost law are foldLedgerCards', provenance
+// included: an unlinked operator ship card is no ship (SPEC-044 ### CDT-854
+// AC3 — the CDT-850 run's post-halt `decided_by: operator` merge card).
+func (c *Chief) shipCardForTicket(ctx context.Context, ticket string, links *cardLinks) bool {
+	return c.foldLedgerCards(ctx, ticket, links,
+		func(card decisionCard) bool {
+			if card.Gate != cardGateShipChoice {
+				return false
+			}
+			return card.Decision == cardDecisionProceed || card.Decision == cardDecisionMerge
+		})
 }
 
 // masterBranch is the branch the shipped reading reads: the default branch the

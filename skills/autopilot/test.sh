@@ -61,7 +61,7 @@
 # Covers CDT-721-C3 cases (w1)-(w8) for the nested budget.waited_s writer +
 # reader pair (SPEC-033 M9a spawn-slot-wait exclusion / M13): process-local
 # AUTOPILOT_WAITED_S unset/empty → null, set → the integer verbatim, 0 stays 0,
-# the frozen key order (after signals, schema_version 1, 19 top-level keys),
+# the frozen key order (after signals, schema_version 1, 20 top-level keys),
 # coexistence with AUTOPILOT_BUDGET_META, the reader backfill of a
 # pre-amendment budget, the AC9 pattern guard on the env snapshot (64, no
 # ledger line), and --accumulated staying active-only.
@@ -153,7 +153,7 @@ ledger() { echo "$AUTODIR/$1.jsonl"; }
 # order: workflow ticket gate decision decided_by bump confidence blocking run_id iter wall actor rationale
 
 # =============================================================================
-# (a) happy-path append → rc 0, 1 line, jq . parses, 19 keys, type/schema/ts
+# (a) happy-path append → rc 0, 1 line, jq . parses, 20 keys, type/schema/ts
 # (CDT-565: M30 adds the additive nullable 19th key `advisor`)
 # =============================================================================
 reset
@@ -166,7 +166,7 @@ else
   fail "a1 rc=$RC lines=${LINES:-?} (want 0/1, jq-parseable)"
 fi
 KEYS_OK=$(jq -e '
-  (keys_unsorted | length) == 19
+  (keys_unsorted | length) == 20
   and has("schema_version") and has("type") and has("ts") and has("run_id")
   and has("workflow") and has("ticket_id") and has("gate") and has("decision")
   and has("decided_by") and has("bump") and has("confidence")
@@ -182,7 +182,7 @@ KEYS_OK=$(jq -e '
   and .budget.iteration_cap == 25 and .budget.wall_clock_cap_s == 2700
 ' "$L" >/dev/null 2>&1 && echo y || echo n)
 if [ "$KEYS_OK" = "y" ]; then
-  pass "a2 all 19 keys (incl. CDT-565 advisor) + type/schema_version/ts-shape + default budget caps"
+  pass "a2 all 20 keys (incl. CDT-565 advisor + CDT-854 correction_seq) + type/schema_version/ts-shape + default budget caps"
 else
   fail "a2 schema mismatch: $(cat "$L" 2>/dev/null)"
 fi
@@ -1616,8 +1616,8 @@ rm -rf "$WT_LOC"
 reset
 RC=$(rc_of bash "$APPEND" orchestrate CDT-T3 plan-approve proceed auto null 70 null run-1 1 10 orch "r")
 L=$(ledger CDT-T3)
-if [ "$RC" -eq 0 ] && jq -e '.max_loc == null and .schema_version == 1 and (keys_unsorted | length) == 19' "$L" >/dev/null 2>&1; then
-  pass "t3-13 13-arg append writes max_loc:null, schema_version=1, 19 keys"
+if [ "$RC" -eq 0 ] && jq -e '.max_loc == null and .schema_version == 1 and (keys_unsorted | length) == 20' "$L" >/dev/null 2>&1; then
+  pass "t3-13 13-arg append writes max_loc:null, schema_version=1, 20 keys"
 else
   fail "t3-13 rc=$RC card=$(cat "$L" 2>/dev/null)"
 fi
@@ -1950,12 +1950,12 @@ RC=$(rc_of env -u AUTOPILOT_BUDGET_META -u AUTOPILOT_ITERATION_CAP -u AUTOPILOT_
   bash "$APPEND" orchestrate CDT-T2 plan-approve proceed auto null 70 null run-1 1 10 orch "r")
 L=$(ledger CDT-T2)
 if [ "$RC" -eq 0 ] && jq -e --argjson bk "$BUDGET_KEYS" '
-  (keys_unsorted | length) == 19
+  (keys_unsorted | length) == 20
   and .budget.iteration_cap == 25 and .budget.wall_clock_cap_s == 2700
   and .budget.tier == null and .budget.source == null and .budget.signals == null
   and (.budget | keys_unsorted) == $bk
 ' "$L" >/dev/null 2>&1; then
-  pass "t2-unset META unset → nested null + 25/2700, keys_unsorted length==18"
+  pass "t2-unset META unset → nested null + 25/2700, keys_unsorted length==20"
 else
   fail "t2-unset rc=$RC card=$(cat "$L" 2>/dev/null)"
 fi
@@ -1966,7 +1966,7 @@ RC=$(rc_of env AUTOPILOT_BUDGET_META="$META_S_AUTO" \
   bash "$APPEND" orchestrate CDT-T2 plan-approve approve auto null 85 null run-1 1 10 orch "budget_tier=S")
 L=$(ledger CDT-T2)
 if [ "$RC" -eq 0 ] && jq -e --argjson bk "$BUDGET_KEYS" '
-  (keys_unsorted | length) == 19
+  (keys_unsorted | length) == 20
   and .budget.iteration_cap == 10 and .budget.wall_clock_cap_s == 1200
   and .budget.tier == "S" and .budget.source == "auto"
   and .budget.signals.tasks == 2 and .budget.signals.projected_loc == 150
@@ -2026,13 +2026,13 @@ else
   fail "t2-bf rc=$RC out=$OUT"
 fi
 
-# t3-13 still 19 keys (13-arg append after nested budget; CDT-565 advisor)
+# t3-13 still 20 keys (13-arg append after nested budget; CDT-565 advisor, CDT-854 correction_seq)
 reset
 RC=$(rc_of env -u AUTOPILOT_BUDGET_META \
   bash "$APPEND" orchestrate CDT-T3 plan-approve proceed auto null 70 null run-1 1 10 orch "r")
 L=$(ledger CDT-T3)
-if [ "$RC" -eq 0 ] && jq -e '.max_loc == null and .schema_version == 1 and (keys_unsorted | length) == 19' "$L" >/dev/null 2>&1; then
-  pass "t2-t3-13 13-arg append still max_loc:null, schema_version=1, 19 keys"
+if [ "$RC" -eq 0 ] && jq -e '.max_loc == null and .schema_version == 1 and (keys_unsorted | length) == 20' "$L" >/dev/null 2>&1; then
+  pass "t2-t3-13 13-arg append still max_loc:null, schema_version=1, 20 keys"
 else
   fail "t2-t3-13 rc=$RC card=$(cat "$L" 2>/dev/null)"
 fi
@@ -2785,13 +2785,13 @@ fi
 # (SPEC-033 M9a spawn-slot-wait exclusion / M13 additive nullable key)
 # =============================================================================
 
-# w1: snapshot unset → waited_s null, frozen order, schema_version 1, 19 keys
+# w1: snapshot unset → waited_s null, frozen order, schema_version 1, 20 keys
 reset
 RC=$(rc_of env -u AUTOPILOT_WAITED_S \
   bash "$APPEND" orchestrate CDT-W1 plan-approve proceed auto null 70 null run-1 1 10 orch "r")
 L=$(ledger CDT-W1)
 if [ "$RC" -eq 0 ] && jq -e --argjson bk "$BUDGET_KEYS" '
-  (keys_unsorted | length) == 19 and .schema_version == 1
+  (keys_unsorted | length) == 20 and .schema_version == 1
   and .budget.waited_s == null and (.budget | keys_unsorted) == $bk
 ' "$L" >/dev/null 2>&1; then
   pass "w1 AUTOPILOT_WAITED_S unset → budget.waited_s null, 8-key budget in frozen order"
@@ -2894,6 +2894,186 @@ if [ "$RC" -eq 0 ] && [ "$ACC" = "2000" ]; then
   pass "w8 resume-state.sh --accumulated = 2000 on a card with wall_clock_s 2000 / waited_s 300"
 else
   fail "w8 rc=$RC accum='$ACC' (want 2000)"
+fi
+
+# =============================================================================
+# (cs) CDT-854 — the card-provenance contract: SPEC-044 ### CDT-854 AC4/AC5.
+# The writer's half is the `--correction-seq N` flag (family q in
+# test-card-validation.sh); this family is the prose home and the self-answer
+# scenario: a run never writes its own operator ruling, ticket pre-answers feed
+# only the gates autopilot passes by itself, and a BC7 halt waits for the
+# operator.
+# =============================================================================
+SPEC33_DOC="$ROOT/specs/core/SPEC-033-autopilot-policy.md"
+SKILL_DOC="$SCRIPT_DIR/SKILL.md"
+SHIP_STEP="$ROOT/skills/orchestrate/steps/11-ship.md"
+
+if grep -qF '"correction_seq": null' "$SPEC33_DOC" \
+  && grep -qF '"correction_seq": null' "$SKILL_DOC"; then
+  pass "cs1 SPEC-033 M13 and SKILL.md M13 carry the 20th key \"correction_seq\": null"
+else
+  fail "cs1 the schema fence lacks correction_seq"
+fi
+
+if grep -qE 'makes it \*\*20\*\*' "$SPEC33_DOC" \
+  && grep -qF 'Top-level key count is 20 since CDT-854' "$SKILL_DOC"; then
+  pass "cs2 both homes fix the top-level key count at 20 (schema_version stays 1)"
+else
+  fail "cs2 a home still claims 19 keys"
+fi
+
+if grep -qF 'MUST NOT write `decided_by: operator`' "$SPEC33_DOC" \
+  && grep -qF 'A run never writes `decided_by: operator`' "$SKILL_DOC"; then
+  pass "cs3 the law is stated in plain words: a run never writes the operator ruling"
+else
+  fail "cs3 a home lacks the run-never-writes-operator rule"
+fi
+
+if grep -qF 'actor: claude-opus-driver' "$SKILL_DOC" \
+  && grep -qF 'actor: claude-opus-driver' "$SHIP_STEP"; then
+  pass "cs4 the actor stamp is named beside the decided_by stamp (SKILL.md + 11-ship.md)"
+else
+  fail "cs4 the actor stamp is missing from a home"
+fi
+
+if grep -qF -- '--correction-seq N' "$SPEC33_DOC" \
+  && grep -qF -- '--correction-seq N' "$SKILL_DOC" \
+  && grep -qF -- '--correction-seq' "$SHIP_STEP"; then
+  pass "cs5 the field contract names the writer flag in all three homes"
+else
+  fail "cs5 a home lacks the --correction-seq contract"
+fi
+
+if grep -qF 'quarantine/<TICKET>.jsonl' "$SKILL_DOC" \
+  && grep -qF 'card_provenance_violation' "$SKILL_DOC"; then
+  pass "cs6 SKILL.md names chiefd's refusal: the quarantine file and the violation"
+else
+  fail "cs6 the chiefd-side reading is missing from SKILL.md"
+fi
+
+if grep -qF 'waits for the operator' "$SHIP_STEP" \
+  && grep -qF 'never license an `operator` card' "$SHIP_STEP"; then
+  pass "cs7 11-ship.md: a BC7 halt waits for the operator, pre-answers never license a card"
+else
+  fail "cs7 11-ship.md lacks the halt-waits-for-the-operator rule"
+fi
+
+if grep -qF 'never answer a BC7 halt' "$SCRIPT_DIR/self-answer.md" \
+  && grep -qF 'Operator answers' "$SCRIPT_DIR/self-answer.md"; then
+  pass "cs8 self-answer.md R2: ticket pre-answers stay auto-only, never a BC7 answer"
+else
+  fail "cs8 self-answer.md lacks the pre-answer scope rule"
+fi
+
+if grep -qF 'Usage: append-card.sh' "$APPEND" \
+  && grep -qF '[--correction-seq N]' "$APPEND"; then
+  pass "cs9 the writer's usage line advertises [--correction-seq N]"
+else
+  fail "cs9 usage line lacks the flag"
+fi
+
+# cs10 — the self-answer scenario on the writer: a BC7 halt with pre-answers
+# present records an `auto` halt card carrying correction_seq null; the same
+# run's operator ruling is refused; the operator's own card, carrying the link,
+# writes.
+reset
+RC=$(rc_of bash "$APPEND" orchestrate CDT-CS plan-approve halt auto null 0 7 \
+  run-1 1 10 orchestrator "BC7: pre-answers never answer an operator-only halt")
+L=$(ledger CDT-CS)
+if [ "$RC" -eq 0 ] && jq -e '
+  .decided_by == "auto" and .actor == "orchestrator" and .correction_seq == null
+  and .blocking_condition == 7 and .decision == "halt"
+  and (keys_unsorted | length) == 20
+' "$L" >/dev/null 2>&1; then
+  pass "cs10a a BC7 halt with pre-answers records an auto card with correction_seq null"
+else
+  fail "cs10a rc=$RC card=$(cat "$L" 2>/dev/null)"
+fi
+BEFORE=$(cat "$L")
+RC=$(rc_of bash "$APPEND" orchestrate CDT-CS ship-choice merge operator patch 90 null \
+  run-1 1 10 claude-opus-driver "the run writes its own ruling")
+if [ "$RC" -eq 64 ] && [ "$(cat "$L")" = "$BEFORE" ]; then
+  pass "cs10b the run's own operator card is refused (64) and appends nothing"
+else
+  fail "cs10c rc=$RC ledger=$(cat "$L" 2>/dev/null)"
+fi
+RC=$(rc_of bash "$APPEND" orchestrate CDT-CS ship-choice merge operator patch 90 null \
+  run-1 1 10 claude-opus-driver "the operator's ruling, journaled" --correction-seq 41)
+if [ "$RC" -eq 0 ] && jq -e '.decided_by == "operator" and .correction_seq == 41' \
+  "$L" >/dev/null 2>&1; then
+  pass "cs10d the linked operator card writes with correction_seq 41 as the 20th key"
+else
+  fail "cs10e rc=$RC ledger=$(tail -1 "$L" 2>/dev/null)"
+fi
+
+# cs11: the reader backfills a pre-CDT-854 19-key line and keeps the link of a
+# 20-key one — the schema stays v1 on both sides.
+reset
+mkdir -p "$AUTODIR"
+LEGACY_CS=$(ledger CDT-CSLEG)
+printf '%s\n' "$BEFORE" | jq -c 'del(.correction_seq)' > "$LEGACY_CS"
+OUT=$(bash "$READ" CDT-CSLEG 2>/dev/null) || OUT=""
+BF=$(printf '%s' "$OUT" | jq -e '.[0].correction_seq == null' >/dev/null 2>&1 && echo y || echo n)
+if [ "$BF" = "y" ]; then
+  pass "cs11a read-cards.sh backfills a pre-CDT-854 card's correction_seq as null"
+else
+  fail "cs11b legacy backfill: out=$OUT"
+fi
+
+# cs12 — AC4/AC5, the rule in BOTH homes: the BC7 halt's waiting rule and the
+# pre-answer scope are stated in the step doc AND in skills/autopilot/SKILL.md
+# M13 (SPEC-044 ### CDT-854 AC5 names both).
+if grep -qF -- 'waits for the operator' "$SHIP_STEP" \
+   && grep -qF -- 'never answer a BC7' "$SHIP_STEP" \
+   && grep -qF -- 'A BC7 halt waits for the operator' "$SKILL_DOC" \
+   && grep -qF -- 'never answer a BC7 halt' "$SKILL_DOC" \
+   && grep -qF -- 'Operator answers' "$SKILL_DOC"; then
+  pass "cs12 the BC7-wait + pre-answer-scope rule is in 11-ship.md and in SKILL.md M13"
+else
+  fail "cs12 the BC7-wait / pre-answer rule is missing from a home"
+fi
+
+# cs13 — AC4 as a scenario, not a grep: a ticket that carries operator
+# pre-answers runs the self-answer R2 walk. The pre-answers answer the gate
+# autopilot passes by itself (an `auto` card), the BC7 records its halt card and
+# waits, and the ledger ends with NO operator stamp and no link anywhere — the
+# answer the pre-answers cannot give is the one the writer refuses to mint.
+reset
+TICKET_DOC="$TMP/ticket-CDT-CS13.md"
+cat > "$TICKET_DOC" <<'TICKET'
+# CDT-CS13 — ship the patch
+
+## Operator answers
+1. scope: confirmed, proceed with the plan
+2. bump: patch
+TICKET
+# The gate autopilot passes by itself: the pre-answer is the answer, the card is
+# `auto` (self-answer.md R2), and it carries no link.
+RC=$(rc_of bash "$APPEND" orchestrate CDT-CS13 plan-approve approve auto null 90 null \
+  run-13 1 10 orchestrator "auto from the ticket pre-answers: scope confirmed")
+L13=$(ledger CDT-CS13)
+if [ "$RC" -ne 0 ]; then
+  fail "cs13a pre-answered auto gate rc=$RC"
+fi
+# The BC7 halt: pre-answers present, the gate is operator-only, so the run halts
+# and records its halt card, decided_by auto.
+RC=$(rc_of bash "$APPEND" orchestrate CDT-CS13 ship-choice halt auto null 0 7 \
+  run-13 1 10 orchestrator "BC7: the ship gate is operator-only, the halt waits")
+# The answer the pre-answers cannot give, written by the run: refused.
+BEFORE13=$(cat "$L13")
+RC=$(rc_of bash "$APPEND" orchestrate CDT-CS13 ship-choice merge operator patch 90 null \
+  run-13 1 10 claude-opus-driver "the pre-answer read as an operator ruling")
+AFTER13=$(cat "$L13")
+CS13=$(bash "$READ" CDT-CS13 2>/dev/null)
+N13=$(printf '%s' "$CS13" | jq -r 'length')
+OPS13=$(printf '%s' "$CS13" | jq -r '[.[] | select(.decided_by == "operator" or .actor == "claude-opus-driver")] | length')
+LINKS13=$(printf '%s' "$CS13" | jq -r '[.[] | select(.correction_seq != null)] | length')
+TERMINAL13=$(printf '%s' "$CS13" | jq -r '.[-1].decision')
+if [ "$RC" -eq 64 ] && [ "$BEFORE13" = "$AFTER13" ] && [ "$N13" = "2" ] \
+   && [ "$OPS13" = "0" ] && [ "$LINKS13" = "0" ] && [ "$TERMINAL13" = "halt" ]; then
+  pass "cs13 scenario: pre-answered auto gate + BC7 halt card, no operator card, no link, the halt stands"
+else
+  fail "cs13 rc=$RC cards=$N13 operator_cards=$OPS13 terminal=$TERMINAL13 ledger=$(cat "$L13" 2>/dev/null)"
 fi
 
 # =============================================================================

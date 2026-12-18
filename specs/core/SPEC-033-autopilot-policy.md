@@ -513,7 +513,8 @@ target.
     "rationale": "<one-line why>",
     "budget": { "iteration": 0, "iteration_cap": 25, "wall_clock_s": 0, "wall_clock_cap_s": 2700, "tier": null, "source": null, "signals": null, "waited_s": null },
     "actor": "orchestrator",
-    "advisor": null
+    "advisor": null,
+    "correction_seq": null
   }
   ```
 
@@ -598,7 +599,8 @@ target.
     independent of the cap freeze.
     The count stayed **18** through
     CDT-224; **CDT-565** (SPEC-039 M30) adds the additive nullable `advisor`
-    key and makes it **19**. Gate enum
+    key and makes it **19**; **CDT-854** (SPEC-044 ### CDT-854 AC1) adds the additive
+    nullable `correction_seq` key and makes it **20**. Gate enum
     stays the frozen 3-value set. `type` stays `autopilot_decision`. `schema_version`
     stays `1`. MUST NOT add a fourth `gate` value. MUST NOT add a new `type`.
     `read-cards.sh` MUST backfill absent nested keys as explicit `null` (absent ≡ null).
@@ -638,6 +640,28 @@ target.
     readers and the `read-cards.sh` tests pass unchanged. The C5 clear card
     and the CDT-589-C3 demotion card are distinct provenance (`trigger: "a"`
     vs `"d"`, distinct rationales).
+  - `correction_seq` (**CDT-854**, SPEC-044 ### CDT-854 AC1) is an additive nullable top-level
+    integer (a journal seq) or `null`, 20th key after `advisor`. `schema_version` stays `1`;
+    absent ≡ `null`; `read-cards.sh` MUST backfill a missing `correction_seq` as explicit `null`
+    in frozen key order. It names the seq of the chiefd `agent.steer` intent row that carried the
+    operator correction this card records. **Link law:** a run MUST NOT write `decided_by: operator`
+    or `actor: claude-opus-driver` on a card at all — those stamps belong to an operator correction
+    posted through `POST /v1/runs/{id}/corrections`, and a run that writes one is writing its own
+    ruling. `append-card.sh` enforces the writer half: the optional `--correction-seq N` flag
+    (validated as a journal seq, `>= 1`) is REQUIRED when `decided_by == "operator"` or
+    `actor == "claude-opus-driver"`, and every other card writes `null`. chiefd is the sole reader
+    authority: it honors an operator/actor card only when `correction_seq` equals the seq of an
+    `agent.steer` intent row journaled for that run at or before the card and, for a card written
+    after a `run_halted` row, one journaled after that halt row. Unlinked operator/actor lines are
+    quarantined to `.claude/autopilot/quarantine/<TICKET>.jsonl` — the append-only ledger is never
+    rewritten — and chiefd journals `card_provenance_violation`. **No grandfather clause
+    (CDT-854):** the link law is the card's, not the calendar's — an operator/actor card whose
+    `correction_seq` the journal cannot prove is refused, and that includes the historical
+    pre-CDT-854 operator cards (the CDT-815 set): a card written before the field existed carries
+    no link, and AC1 names no link as the refusal. Absent ≡ `null` is valid input for every card
+    that carries no operator stamp — a pre-CDT-854 19-key `auto` card stands and reads unchanged,
+    and `read-cards.sh` keeps backfilling the field — while an unlinked historical operator line is
+    quarantined like any other, its ledger bytes left in place by the append-only rule.
   - **Sweep cards (CDT-668).** A sweep run writes cards only through `skills/autopilot/append-card.sh`,
     the only legitimate writer, so the card carries a `gate` from the M13 enum, the `bump`
     discipline above (non-null only on a `ship-choice` card), the run's own `run_id` and

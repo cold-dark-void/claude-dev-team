@@ -1,6 +1,7 @@
 package chief
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -74,9 +75,9 @@ func phaseForCard(gate, decision string) (string, bool) {
 // The set merges by stamp: the newer stamp wins and an equal stamp advances,
 // because the ledger is append-only (SPEC-033 M13) so a card read later of a
 // set read in one pass is the later verdict.
-func (c *Chief) ledgerPhase(ticket string) string {
+func (c *Chief) ledgerPhase(ctx context.Context, ticket string, links *cardLinks) string {
 	phase, bestTS, have := "", "", false
-	c.foldLedgerCards(ticket, func(card decisionCard) bool {
+	c.foldLedgerCards(ctx, ticket, links, func(card decisionCard) bool {
 		p, ok := phaseForCard(card.Gate, card.Decision)
 		if ok && (!have || cardMovesOn(bestTS, card.TS)) {
 			phase, bestTS, have = p, card.TS, true
@@ -123,7 +124,7 @@ func cardMovesOn(bestTS, cardTS string) bool {
 //
 // The board cache entry is the only input, so the cached row and the full-read
 // fallback answer identically by construction (AC4, ### CDT-822 AC7).
-func (c *Chief) currentPhase(e boardEntry) string {
+func (c *Chief) currentPhase(ctx context.Context, e boardEntry) string {
 	st := e.st
 	if st == nil {
 		return ""
@@ -132,7 +133,11 @@ func (c *Chief) currentPhase(e boardEntry) string {
 	if st.Status != journal.StatusNew {
 		phase = phaseClaim
 	}
-	if p := c.ledgerPhase(st.Ticket); p != "" {
+	// The provenance cache is seeded with the run's own cached replay
+	// (SPEC-044 ### CDT-854 AC1/AC3): the cards this run wrote read the link the
+	// row's own replay already carries, so a phase fold costs no extra journal
+	// decode (the ### CDT-822 AC2 cost law).
+	if p := c.ledgerPhase(ctx, st.Ticket, c.seedCardLinks(ctx, st)); p != "" {
 		phase = p
 	}
 	if e.completedSeq > 0 {

@@ -31,6 +31,17 @@ type NodeAgent interface {
 	Status(ctx context.Context, eng *journal.Engine, runID string) (agent.StatusReport, error)
 }
 
+// FrameSteerer is the optional steer verb an agent implements when it can
+// render the injected frame from the journal seq of the intent row it just
+// journaled (SPEC-044 ### CDT-854 AC1). The adapter prefers it: the seq is only
+// knowable inside the agent, and the frame must carry it so a card the session
+// writes can name it. An agent that implements only Steer keeps working — the
+// frame is built from the message as given, and its card carries no link.
+type FrameSteerer interface {
+	SteerFrame(ctx context.Context, eng *journal.Engine, runID, message string,
+		render func(intentSeq int64) string) error
+}
+
 // Client binds the seam to the node agent's *agent.Agent. Every verb is the
 // agent's own; Supervise additionally names the agent's native runner for that
 // one run and points its output drain at sessionOut. One Client drives many
@@ -503,6 +514,13 @@ type SteerRequest struct {
 // reattach-owed in-flight id (SPEC-057 CDT-855-C1 AC2). The matrix gates the
 // route first: an unsupported steer cell returns the verdict as a refusal
 // (AC6).
+//
+// The frame carries the seq of its own journaled intent row
+// (SPEC-044 ### CDT-854 AC1): the agent journals the row, renders the frame
+// from that seq, and the session reads the number out of the frame it is
+// handed. That is the only link that makes an operator/actor card stand, and
+// the number travels as data inside the host's own frame, never as a second
+// channel.
 func (a *Adapter) Steer(ctx context.Context, eng *journal.Engine,
 	req SteerRequest) error {
 	if err := route(req.Host, CapSteer); err != nil {
@@ -513,13 +531,36 @@ func (a *Adapter) Steer(ctx context.Context, eng *journal.Engine,
 		return err
 	}
 	seq := a.nextSeq(ctx, eng, req.RunID)
-	frame := sp.SteerFrame(req.SessionID, req.Message, seq)
 	// The capture registers this frame's request id on the write path
 	// (noteFrameID → Native.CaptureRequestID → Capture.NoteRequestID, before
 	// proc.Steer); registering it here at queue time cleared the run's idle
 	// reading, stranding a correction queued to an idle session (SPEC-058 AC1
 	// Q1, the CDT-867 stall).
-	return a.Agent.Steer(ctx, eng, req.RunID, frame)
+	fs, ok := a.Agent.(FrameSteerer)
+	if !ok {
+		// An agent with no frame verb keeps the CDT-648 shape: the adapter
+		// builds the host frame itself and the session reads no link, so a
+		// card it writes from the correction carries no `correction_seq` and
+		// chiefd refuses it (SPEC-044 ### CDT-854 AC1).
+		return a.Agent.Steer(ctx, eng, req.RunID,
+			sp.SteerFrame(req.SessionID, req.Message, seq))
+	}
+	return fs.SteerFrame(ctx, eng, req.RunID, req.Message,
+		func(intentSeq int64) string {
+			return sp.SteerFrame(req.SessionID, req.Message+correctionTag(intentSeq), seq)
+		})
+}
+
+// correctionTag is the trailer a steer frame's message carries: the journal seq
+// of the intent row behind the correction, plus the one line that tells the
+// session what to do with it. A card the session writes from an operator
+// correction names that seq as its `correction_seq` (through
+// skills/autopilot/append-card.sh --correction-seq), and chiefd's link law is
+// what makes it stand (SPEC-044 ### CDT-854 AC1).
+func correctionTag(intentSeq int64) string {
+	return fmt.Sprintf("\n\n[correction_seq=%d] chiefd: the ruling above is journaled at "+
+		"seq %d; a decision card written from it names --correction-seq %d.",
+		intentSeq, intentSeq, intentSeq)
 }
 
 // Observation is one observe reading: the node agent's status report and the

@@ -379,10 +379,10 @@ rc_of env AUTOPILOT_WAITED_S=300 bash "$APPEND" \
   orchestrate SWE17 plan-approve approve auto null 90 null run-17 2 2000 orchestrator "after a slot wait" >/dev/null
 L=$(ledger SWE17)
 if jq -e --argjson bk "$BUDGET_KEYS" '
-  .schema_version == 1 and (keys_unsorted | length) == 19
+  .schema_version == 1 and (keys_unsorted | length) == 20
   and .budget.waited_s == 300 and (.budget | keys_unsorted) == $bk
 ' "$L" >/dev/null 2>&1; then
-  pass "sw17 AC2: AUTOPILOT_WAITED_S=300 -> budget.waited_s 300, frozen order after signals, 19 keys"
+  pass "sw17 AC2: AUTOPILOT_WAITED_S=300 -> budget.waited_s 300, frozen order after signals, 20 keys"
 else
   fail "sw17 card=$(cat "$L" 2>/dev/null)"
 fi
@@ -393,7 +393,7 @@ rc_of env -u AUTOPILOT_WAITED_S bash "$APPEND" \
   orchestrate SWE18 plan-approve approve auto null 90 null run-18 2 100 orchestrator "no wait" >/dev/null
 L=$(ledger SWE18)
 if jq -e --argjson bk "$BUDGET_KEYS" '
-  .schema_version == 1 and (keys_unsorted | length) == 19
+  .schema_version == 1 and (keys_unsorted | length) == 20
   and .budget.waited_s == null and (.budget | keys_unsorted) == $bk
 ' "$L" >/dev/null 2>&1; then
   pass "sw18 AUTOPILOT_WAITED_S unset -> budget.waited_s null (additive nullable, schema_version 1)"

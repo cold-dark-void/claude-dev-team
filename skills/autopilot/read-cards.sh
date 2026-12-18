@@ -46,6 +46,14 @@
 #     order). Pre-amendment 7-key budget objects remain valid (absent ≡ null).
 #     schema_version stays 1; the top-level key count stays 19.
 #
+# CDT-854 — correction_seq (M13/SPEC-044 ### CDT-854 AC1, additive + nullable):
+#   * Absent top-level `correction_seq` is backfilled as explicit null in its
+#     frozen position (20th key, after advisor). Pre-CDT-854 19-key cards
+#     remain valid (absent ≡ null). schema_version stays 1. Top-level key count
+#     is 20. This reader enforces NOTHING with it: the link law it carries is
+#     chiefd's to read (the journal holds the seqs), and a ledger written
+#     before the amendment carries unlinked operator cards by fact of history.
+#
 # Exit codes:
 #   0   success (including the empty/missing-ledger case)
 #  64   usage error (wrong argc), jq absent, unparseable ledger, or a card
@@ -129,6 +137,7 @@ if ! cards=$(jq -s '
          else .
          end)
       | ensure_null("advisor"; "actor")
+      | ensure_null("correction_seq"; "advisor")
     end
   )
 ' "$ledger_file" 2>/dev/null); then

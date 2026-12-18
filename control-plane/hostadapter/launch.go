@@ -87,6 +87,32 @@ type spec struct {
 	// boundary to wait for on that transport, and the write stays the delivery
 	// the host's probe proved (P-CC-C, P-OMP-C-C).
 	ToolBoundaryFromLine func(line string) bool
+
+	// PermissionRequestFromLine decodes one tool-call permission request out
+	// of an output line (SPEC-044 ### CDT-854 AC2): the request id, the tool
+	// the session asks to run, and ok. nil means the host asks its client no
+	// permission — Claude Code, omp, and mini-swe stream their tool frames as
+	// observations and gate nothing on an answer, so there is nothing to
+	// refuse on their transports.
+	PermissionRequestFromLine func(line string) (requestID int, tool string, ok bool)
+
+	// PermissionRefusalFrame encodes the client's refusal of one permission
+	// request — the cancelled outcome, the answer that stops the tool call
+	// (SPEC-044 ### CDT-854 AC2). It pairs with PermissionRequestFromLine: a
+	// host that asks nothing refuses nothing.
+	PermissionRefusalFrame func(requestID int) string
+
+	// TurnCancelFrame encodes the client's cancel of the session's running turn
+	// (SPEC-044 ### CDT-854 AC2): the stop leg for the host that asks nothing
+	// because it auto-approves every tool call, so the stream carries no ask to
+	// refuse. Grok honors it — probe P-GK-ACP-5 (grok 1.0.106, probed
+	// 2026-12-17, testdata/grok-acp-halt-stop-frames.jsonl): the frame lands
+	// mid-turn, the in-flight `session/prompt` answers `stopReason:
+	// "cancelled"`, and the session's NEXT tool call is never issued, where the
+	// control (the same prompt, no cancel) runs both calls and answers
+	// `stopReason: "end_turn"`. A nil frame means the transport names no
+	// cancel, and the halt's stop leg writes nothing there.
+	TurnCancelFrame func(sessionID string) string
 }
 
 // The ACP request ids of the client handshake, pinned to the recorded probe
@@ -510,6 +536,66 @@ func acpMessageText(line string) string {
 	return contentText(frame.Params.Update.Content)
 }
 
+// acpPermissionRequest is Grok's tool-call permission request on the ACP
+// transport (SPEC-044 ### CDT-854 AC2): the JSON-RPC request `session/request_
+// permission` that asks the client to allow one tool call. It is the one frame
+// on this transport whose answer decides whether a tool runs — the client caps
+// of this adapter (terminal:false, fs:false) close the other client requests,
+// so this is the halt's stop point. The frame's id is the request id the answer
+// must echo; the tool name is `params.toolCall.title`, the human-readable name
+// of the call.
+//
+// A notification (no id), a response, and every other method answer ok=false.
+// An id of 0 is a real ask: this client sends its own `initialize` as id 0
+// (acpInitializeRequestID), so JSON-RPC id 0 is legal and the capture keys the
+// unanswered state on a flag, never on the id (CDT-854 review 2).
+func acpPermissionRequest(line string) (int, string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return 0, "", false
+	}
+	var frame struct {
+		Method string `json:"method"`
+		ID     *int   `json:"id"`
+		Params struct {
+			ToolCall struct {
+				Title string `json:"title"`
+			} `json:"toolCall"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return 0, "", false
+	}
+	if frame.Method != "session/request_permission" || frame.ID == nil || *frame.ID < 0 {
+		return 0, "", false
+	}
+	return *frame.ID, frame.Params.ToolCall.Title, true
+}
+
+// acpPermissionRefusalFrame is the client's refusal of one ACP permission
+// request: the `cancelled` outcome, the answer that leaves the tool call
+// unrun (SPEC-044 ### CDT-854 AC2). It answers the request's own id, which is
+// how the agent binds one refusal to one tool call.
+func acpPermissionRefusalFrame(requestID int) string {
+	return omniJSON(
+		"jsonrpc", "2.0",
+		"id", requestID,
+		"result", json.RawMessage(omniJSON(
+			"outcome", json.RawMessage(omniJSON("outcome", "cancelled")))))
+}
+
+// acpTurnCancelFrame is the client's cancel of one ACP session's running turn
+// (SPEC-044 ### CDT-854 AC2, probe P-GK-ACP-5): a notification, so it carries
+// no id, and it names the session the turn belongs to. The agent answers the
+// in-flight `session/prompt` with `stopReason: "cancelled"` and issues no
+// further tool call, which is the halt's stop on the auto-approving transport.
+func acpTurnCancelFrame(sessionID string) string {
+	return omniJSON(
+		"jsonrpc", "2.0",
+		"method", "session/cancel",
+		"params", json.RawMessage(omniJSON("sessionId", sessionID)))
+}
+
 // ompTextDelta is omp's session-text source: the delta of one streamed
 // text_delta event (matrix (b) P-OMP-C-B: `--mode json` streamed
 // {"type":"message_update","assistantMessageEvent":{"type":"text_delta",
@@ -664,6 +750,17 @@ var specs = map[Host]spec{
 		// boundary, the mid-turn boundary a queued correction rides
 		// (SPEC-044 CDT-828 AC1).
 		ToolBoundaryFromLine: acpwire.ToolBoundaryFrame,
+		// `session/request_permission` is the one frame on this transport whose
+		// answer decides whether a tool runs — the halt's stop point
+		// (SPEC-044 ### CDT-854 AC2).
+		PermissionRequestFromLine: acpPermissionRequest,
+		PermissionRefusalFrame:    acpPermissionRefusalFrame,
+		// `grok agent --always-approve stdio` answers every tool call itself
+		// (probes P-GK-ACP-5 and P-GK-ASK-1: zero `session/request_permission`
+		// frames on the production argv and none without the flag either), so
+		// the halt's stop leg on this transport cancels the turn: the frame the
+		// probe proved the agent honors mid-turn.
+		TurnCancelFrame: acpTurnCancelFrame,
 	},
 
 	// omp — RPC mode is the steerable route (P-OMP-C-C: the

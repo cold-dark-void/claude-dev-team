@@ -548,9 +548,12 @@ printf '%s' "$M_OUT" | jq -r '.rationale' | grep -qF '; council_tier=full' \
 # 5. AC4 — the S22-pre-ruling carded claim joins the ship-gate audit
 # =============================================================================
 S22_TICKET="cdt818-s22-$RANDOM"
+# Link law: an operator card must cite its linked correction seq
+# (SPEC-044 ### CDT-854 AC1) — the S22 scenario now carries its seq.
 ( cd "$DREPO" && bash "$APPEND" orchestrate "$S22_TICKET" plan-approve approve operator \
     null 88 null run-1 0 12 claude-opus-driver \
-    "S22 pre-ruling in the ticket — target-state claim c1 audited on pre-fix bytes" ) \
+    "S22 pre-ruling in the ticket — target-state claim c1 audited on pre-fix bytes" \
+    --correction-seq 22 ) \
   >/dev/null 2>"$TMP/s22-stderr"
 ok_eq "AC4 the plan-approve S22 card is written (rc 0)" "$?" "0"
 S22_CARDS=$( cd "$DREPO" && bash "$READ_CARDS" "$S22_TICKET" 2>/dev/null )

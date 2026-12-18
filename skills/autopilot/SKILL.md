@@ -531,7 +531,8 @@ The schema is **frozen** here (this SKILL fixes the shape). The writer and reade
   "rationale": "<one-line why>",
   "budget": { "iteration": 0, "iteration_cap": 25, "wall_clock_s": 0, "wall_clock_cap_s": 2700, "tier": null, "source": null, "signals": null, "waited_s": null },
   "actor": "orchestrator",
-  "advisor": null
+  "advisor": null,
+  "correction_seq": null
 }
 ```
 
@@ -607,8 +608,9 @@ The schema is **frozen** here (this SKILL fixes the shape). The writer and reade
   the cumulative spawn-slot-wait seconds this run has excluded from BC6 — inserted after
   `signals` in frozen order, populated from the process-local `AUTOPILOT_WAITED_S`
   snapshot (unset ⇒ `null`). `schema_version` stays 1; absent ≡ `null`.
-  Top-level key count is 19 since CDT-565 (SPEC-039 M30 adds the nullable
-  `advisor` key; 18 before it). Gate enum stays the frozen 3-value set. `type` stays
+  Top-level key count is 20 since CDT-854 (SPEC-044 adds the nullable
+  `correction_seq` key; 19 since CDT-565, which added `advisor`; 18 before it).
+  Gate enum stays the frozen 3-value set. `type` stays
   `autopilot_decision`. `schema_version` stays 1. `read-cards.sh` MUST backfill absent
   nested keys as `null`. Pre-freeze / kickoff / epic Mode A write nested nulls.
   Plan-approve freeze and later `/orchestrate` cards copy the freeze. `rationale`
@@ -624,6 +626,29 @@ The schema is **frozen** here (this SKILL fixes the shape). The writer and reade
   `decision: halt`, `blocking_condition: 7`), and by the autopilot BC8 unavailable
   fallback (M27 — exact marker `advisor unavailable — fell back`,
   `blocking_condition: 8`; no ninth BC).
+- `correction_seq` (**CDT-854**, SPEC-044 ### CDT-854 AC1) is an additive nullable
+  integer (a chiefd journal seq) or null, 20th key after `advisor`. `schema_version`
+  stays 1; absent ≡ null; `read-cards.sh` backfills a missing `correction_seq` as
+  `null`. It names the `agent.steer` intent row whose operator correction this card
+  records. **A run never writes `decided_by: operator` or `actor: claude-opus-driver`**
+  — those stamps belong to an operator correction posted to
+  `POST /v1/runs/{id}/corrections`, and a run that writes one is writing its own ruling.
+  `append-card.sh` enforces the writer half: `--correction-seq N` (a journal seq, `>= 1`)
+  is required with either stamp, and every other card writes `null`. chiefd is the sole
+  reader authority — it honors an operator/actor card only when `correction_seq` matches
+  an `agent.steer` intent journaled for that run at or before the card and, after a
+  `run_halted` row, one journaled after that halt; an unlinked line is quarantined to
+  `.claude/autopilot/quarantine/<TICKET>.jsonl` (the ledger is never rewritten) and
+  chiefd journals `card_provenance_violation`.
+- **A BC7 halt waits for the operator (CDT-854**, SPEC-044 ### CDT-854 AC4/AC5).
+  Pre-answers carried in the ticket text (an `Operator answers` block, numbered
+  pre-answers) are valid input for the gates autopilot passes by itself, and every
+  card they answer stays `decided_by: auto`. They **never answer a BC7 halt** or any
+  operator-only halt: with pre-answers present, a BC7 still halts, records its halt
+  card, and **waits for the operator**. The run never writes an `operator` card at that
+  halt — the ruling arrives as a correction posted to
+  `POST /v1/runs/{id}/corrections`, and the card that records it carries the
+  `correction_seq` link above.
 
 ---
 

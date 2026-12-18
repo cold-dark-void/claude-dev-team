@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -910,8 +911,8 @@ func (s *shAgent) Supervise(ctx context.Context, eng *journal.Engine,
 	req agent.StartRequest, sessionOut io.Writer) error {
 	req.Command, req.Args = "sh", []string{"-c",
 		`printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
-			`read l; printf '%s\n' "$l" >> "$CDT648_TEST_PREMISE_OUT"; ` +
-			`read l; printf '%s' "$l" > "$CDT648_TEST_STEER_OUT"`}
+			`read -r l; printf '%s\n' "$l" >> "$CDT648_TEST_PREMISE_OUT"; ` +
+			`read -r l; printf '%s' "$l" > "$CDT648_TEST_STEER_OUT"`}
 	return s.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
 }
 
@@ -923,6 +924,14 @@ func (s *shAgent) Stop(ctx context.Context, eng *journal.Engine,
 func (s *shAgent) Steer(ctx context.Context, eng *journal.Engine,
 	runID, message string) error {
 	return s.A.Steer(ctx, eng, runID, message)
+}
+
+// SteerFrame makes the seam a FrameSteerer, the way the real *agent.Agent is:
+// the adapter hands the frame renderer down so the injected frame carries the
+// seq of the intent row (SPEC-044 ### CDT-854 AC1).
+func (s *shAgent) SteerFrame(ctx context.Context, eng *journal.Engine,
+	runID, message string, render func(intentSeq int64) string) error {
+	return s.A.SteerFrame(ctx, eng, runID, message, render)
 }
 
 func (s *shAgent) Status(ctx context.Context, eng *journal.Engine,
@@ -979,9 +988,16 @@ func TestSteerThroughTheAgentDeliversAtTheBoundary(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("delivered frame is not JSON: %v (%q)", err, raw)
 	}
-	if decoded.Type != "steer" ||
-		decoded.Message != steerReq(HostOmp, "").Message {
+	if decoded.Type != "steer" {
 		t.Errorf("delivered frame = %q, want the omp steer frame", raw)
+	}
+	// The frame carries the steer text and the link the session needs: the
+	// journal seq of this correction's own intent row, so a card the session
+	// writes from it can name that seq and stand (SPEC-044 ### CDT-854 AC1).
+	wantSeq := effectRow(t, eng, "run-steer", "agent:steer:run-steer#1").Seq
+	wantText := steerReq(HostOmp, "").Message + correctionTag(wantSeq)
+	if decoded.Message != wantText {
+		t.Errorf("delivered frame message = %q, want %q", decoded.Message, wantText)
 	}
 
 	// CDT-665: the steer rode the SECOND frame — the start's premise reached
@@ -2225,13 +2241,13 @@ type acpResumeShAgent struct{ A *agent.Agent }
 // session taking tools: SPEC-044 ### CDT-828 AC1 injects a correction at the
 // next tool boundary, so a child that streams no tool frame is never handed
 // one. The frames ride the ACP session/update shape the real stream carries.
-const acpResumeShChild = `read a; read b; read c; ` +
+const acpResumeShChild = `read -r a; read -r b; read -r c; ` +
 	`printf '%s\n%s\n%s\n' "$a" "$b" "$c" > "$CDT760_TEST_HANDSHAKE_OUT"; ` +
 	`sed -n '1,3p' "$CDT760_TEST_TRANSCRIPT"; ` +
 	`( while :; do printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{` +
 	`"sessionId":"` + acpLoadedSession + `","update":{"sessionUpdate":"tool_call"}}}'; ` +
 	`sleep 0.2; done ) & ` +
-	`read s; printf '%s\n' "$s" > "$CDT760_TEST_STEER_OUT"`
+	`read -r s; printf '%s\n' "$s" > "$CDT760_TEST_STEER_OUT"`
 
 func (s *acpResumeShAgent) Supervise(ctx context.Context, eng *journal.Engine,
 	req agent.StartRequest, sessionOut io.Writer) error {
@@ -2247,6 +2263,13 @@ func (s *acpResumeShAgent) Stop(ctx context.Context, eng *journal.Engine,
 func (s *acpResumeShAgent) Steer(ctx context.Context, eng *journal.Engine,
 	runID, message string) error {
 	return s.A.Steer(ctx, eng, runID, message)
+}
+
+// SteerFrame makes the seam a FrameSteerer, the way the real *agent.Agent is
+// (SPEC-044 ### CDT-854 AC1).
+func (s *acpResumeShAgent) SteerFrame(ctx context.Context, eng *journal.Engine,
+	runID, message string, render func(intentSeq int64) string) error {
+	return s.A.SteerFrame(ctx, eng, runID, message, render)
 }
 
 func (s *acpResumeShAgent) Status(ctx context.Context, eng *journal.Engine,
@@ -2346,8 +2369,11 @@ func TestGrokResumeThroughTheAgentLoadsTheSessionAndSteers(t *testing.T) {
 			sraw, acpLoadedSession)
 	}
 	if len(prompt.Params.Prompt) != 1 ||
-		prompt.Params.Prompt[0].Text != steerReq(HostGrok, acpLoadedSession).Message {
-		t.Errorf("delivered frame carries %v, want the steer text", prompt.Params.Prompt)
+		prompt.Params.Prompt[0].Text !=
+			steerReq(HostGrok, acpLoadedSession).Message+
+				correctionTag(effectRow(t, eng, runID, "agent:steer:"+runID+"#1").Seq) {
+		t.Errorf("delivered frame carries %v, want the steer text with its correction link",
+			prompt.Params.Prompt)
 	}
 
 	// The capture read the id off the load response, and the agent journaled
@@ -2440,16 +2466,21 @@ func TestCaptureReadsTheTurnEndOffThePromptResponseOnTheWire(t *testing.T) {
 
 // cardLedgerLine is one decision-card line in SPEC-033 M13's frozen key order —
 // the shape skills/autopilot/append-card.sh appends. bcRaw is the raw
-// blocking_condition value (null, or a digit).
-func cardLedgerLine(ts, ticket, gate, decision, bcRaw string) string {
+// blocking_condition value (null, or a digit). decidedBy, actor, and csRaw are
+// the SPEC-044 ### CDT-854 AC1 provenance fields: a plugin card carries
+// ("auto", "orchestrator", "null"); an operator ruling carries
+// ("operator", "claude-opus-driver", "<seq>") naming the journal seq of the
+// `agent.steer` intent row that links it, and an unlinked one carries "null" —
+// chiefd refuses that card.
+func cardLedgerLine(ts, ticket, gate, decision, bcRaw, decidedBy, actor, csRaw string) string {
 	return fmt.Sprintf(`{"schema_version":1,"type":"autopilot_decision","ts":%q,`+
 		`"run_id":"CDT-819","workflow":"orchestrate","ticket_id":%q,"gate":%q,`+
-		`"decision":%q,"decided_by":"operator","bump":"patch","confidence":100,`+
+		`"decision":%q,"decided_by":%q,"bump":"patch","confidence":100,`+
 		`"blocking_condition":%s,"council_tier":null,"grading_reason":null,"max_loc":null,`+
 		`"rationale":"the recorded CDT-819 card","budget":{"iteration":0,"iteration_cap":25,`+
 		`"wall_clock_s":0,"wall_clock_cap_s":86400,"tier":null,"source":null,`+
-		`"signals":null,"waited_s":null},"actor":"claude-opus-driver","advisor":null}`+"\n",
-		ts, ticket, gate, decision, bcRaw)
+		`"signals":null,"waited_s":null},"actor":%q,"advisor":null,"correction_seq":%s}`+"\n",
+		ts, ticket, gate, decision, decidedBy, bcRaw, actor, csRaw)
 }
 
 // writeCardLedger lays down one ticket's decision-card ledger under the test's
@@ -2574,9 +2605,9 @@ func TestShippedLegClosesTheCDT819ShapeOnTheProductionCapture(t *testing.T) {
 	// 1. The gate halt card parks the run.
 	ts := journal.FormatTS(time.Now().UTC())
 	ledger := writeCardLedger(t, ticket,
-		cardLedgerLine(ts, ticket, "scope-confirm", "proceed", "null"),
-		cardLedgerLine(ts, ticket, "plan-approve", "approve", "null"),
-		cardLedgerLine(ts, ticket, "plan-approve", "halt", "1"))
+		cardLedgerLine(ts, ticket, "scope-confirm", "proceed", "null", "auto", "orchestrator", "null"),
+		cardLedgerLine(ts, ticket, "plan-approve", "approve", "null", "auto", "orchestrator", "null"),
+		cardLedgerLine(ts, ticket, "plan-approve", "halt", "1", "auto", "orchestrator", "null"))
 	waitForState(t, eng, runID, "the halt card to park the run",
 		func(st *journal.State) bool { return st.Name() == "halted:workflow_halt" })
 
@@ -2584,10 +2615,15 @@ func TestShippedLegClosesTheCDT819ShapeOnTheProductionCapture(t *testing.T) {
 	if err := a.Steer(ctx, eng, runID, "driver review: ship as a patch"); err != nil {
 		t.Fatalf("the correction's steer: %v", err)
 	}
-	// 3. The ship-choice card, the terminal card of the append-only ledger.
+	// 3. The ship-choice card, the terminal card of the append-only ledger. It
+	// is the operator's ruling, so it names the journal seq of the intent row
+	// the steer verb journaled — that link is what makes it stand
+	// (SPEC-044 ### CDT-854 AC1).
+	correctionSeq := effectRow(t, eng, runID, "agent:steer:"+runID+"#1").Seq
 	writeCardLedger(t, ticket, ledger+
 		cardLedgerLine(journal.FormatTS(time.Now().UTC()), ticket,
-			"ship-choice", "merge", "null"))
+			"ship-choice", "merge", "null",
+			"operator", "claude-opus-driver", strconv.FormatInt(correctionSeq, 10)))
 	// 4. The turn that shipped the ticket ends. The capture's ended-turn stamp
 	// moves with this frame, at or after the card's stamp — the CDT-816 sticky
 	// latch of the turn that streamed above closes nothing (CDT-826 AC2).
