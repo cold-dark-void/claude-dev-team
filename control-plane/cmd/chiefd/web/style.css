@@ -4086,3 +4086,125 @@ body[data-screen="mobile"] .viewnav { display: none; }
 body[data-view="triage"] #decision-age { margin-left: auto; }
 
 /* --- end CDT-763-F1 per-screen block --- */
+
+/* --- CDT-867: the shell — four rail rows, one page header per page -------
+   The shell is chief-linear's own geometry (docs/mockups/chief-linear/ui.css:
+   the 44 px header row, the 24 px .tab, the 26 px .b, the kbd chip), stated
+   once for every page. Tokens only: the set at :root and body.dark switches
+   the shell light and dark together, and no colour literal joins it — colour
+   lives in the status icons alone (AC7). */
+.page-head {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: nowrap;
+  min-height: 44px;
+  padding: 0 16px 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+/* The page title is the header's own h1 (AC2); the per-view heads' h2 titles
+   retire with the second title, so one name leads each page. */
+.page-title {
+  margin: 0 10px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t1);
+}
+/* The breadcrumb is the way back: the ghost verb form, so it reads as chrome
+   beside the title and never as an action of the page. */
+.page-crumb {
+  flex: none;
+  color: var(--t2);
+  text-decoration: none;
+}
+.page-crumb:hover { color: var(--t1); background: var(--hover); }
+/* The Runs view-mode tabs (AC3): List, Board, Timeline over one /runs path. */
+.page-modes { display: flex; flex: none; gap: 2px; align-items: center; }
+.page-modes .tab {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  color: var(--t2);
+  font: 400 12px/1 var(--sans);
+  text-decoration: none;
+}
+.page-modes .tab:hover { color: var(--t1); }
+.page-modes .tab.on {
+  color: var(--t1);
+  background: var(--hover);
+  border-color: var(--line2);
+}
+/* The shortcut chip on the Run a ticket verb (ui.css kbd), so the seam names
+   its own key on every page. */
+.verb-key {
+  margin-left: 4px;
+  color: var(--t2);
+  border: 1px solid var(--line2);
+  border-radius: 4px;
+  padding: 1px 5px;
+  background: var(--app);
+  font: 11px var(--sans);
+}
+/* The rail's Runs row carries the live count in the Needs-you badge's shape
+   (AC1): the phone keeps its own count elements, and the collapsed 60 px rail
+   parks the chip on the glyph as a pip. */
+body[data-screen="mobile"] #nav-runs-dot { display: none; }
+body[data-screen="desktop"][data-rail="collapsed"] #nav-runs-dot {
+  position: absolute;
+  top: 6px;
+  left: 24px;
+  margin: 0;
+}
+/* The breadcrumb is the desktop rail's way back; the phone's head is the
+   artboard's own (ruling K1) and its nav is the glass menu. The phone's head
+   keeps the page name and its verb alone: the mode tabs and the key chip have
+   no place in a 390 px bar (phone.html:8), and the bar's words must stay the
+   artboard's words. */
+body[data-screen="mobile"] .page-crumb { display: none; }
+body[data-screen="mobile"] .page-modes { display: none; }
+body[data-screen="mobile"] .verb-key { display: none; }
+/* A desktop view opened on the phone (a deep link) keeps every control: the
+   head wraps onto its own rows instead of scrolling the page sideways. */
+body[data-screen="mobile"] .page-head { flex-wrap: wrap; row-gap: 6px; }
+body[data-view="summary"][data-screen="mobile"] .summary-head .page-title {
+  display: none;
+}
+/* Dark (AC7): the shell's own dark statement — the same tokens the dark set
+   defines at body.dark, named where the shell reads them. */
+body.dark .page-head { border-bottom-color: var(--line); }
+body.dark .page-title { color: var(--t1); }
+body.dark .page-crumb { color: var(--t2); }
+body.dark .page-crumb:hover { color: var(--t1); background: var(--hover); }
+body.dark .page-modes .tab { color: var(--t2); }
+body.dark .page-modes .tab.on {
+  color: var(--t1);
+  background-color: var(--hover);
+  border-color: var(--line2);
+}
+body.dark .verb-key {
+  color: var(--t2);
+  border-color: var(--line2);
+  background: var(--app);
+}
+/* The Run a ticket seam (AC2): the open state is the body's own record, and
+   this ticket's shell states nothing more — the dialog is CDT-869's. */
+body[data-run-ticket="open"] [data-run-ticket-open] {
+  border-color: var(--t1);
+}
+/* The head's verb keeps its own words on one line at every desktop width:
+   the spacer absorbs the squeeze, so the 44 px bar never grows. The view's
+   data line clips with an ellipsis under the same squeeze and the chip groups
+   keep their shape — a head never wraps, at 1024 or at 1440. */
+.page-head [data-run-ticket-open] { flex: none; white-space: nowrap; }
+.page-head .timeline-count {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.page-head .timeline-modes, .page-head .timeline-windows { flex: none; }

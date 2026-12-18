@@ -9,12 +9,17 @@
 <body data-view="triage">
 <header>
   <!-- CDT-763-F2 (T13/T14): the one shared rail is chief-linear's _side.html —
-       the ws row (C mark, Chief, the served version), the items Needs you
-       (live count) / Runs / Board / Timeline / Chat / Console, a "Summary"
+       the ws row (C mark, Chief, the served version), the items, a "Summary"
        section with Today, and a foot with the node line and the collapse
-       icon. The Route form leaves the nav: it is the product's route form,
-       opened by the screens' Run-ticket verbs (T13), not an acceptance
-       screen. The tally chips and the scope line retire with the canvas. -->
+       icon.
+       CDT-867 AC1 drops it from seven rows to four: Needs you (the live
+       open-halt count) / Runs (the live active-run count) / Chat, then the
+       "Summary" section with Today. Board and Timeline are view modes of Runs
+       and Console is gone (JOURNEY.md § 5), so no rail row names them; the
+       Runs row is current in all three modes and on a run's own path. The
+       Route form leaves the nav: it is the product's route form, opened by
+       the screens' Run-ticket verbs (T13), not an acceptance screen. The
+       tally chips and the scope line retire with the canvas. -->
   <div class="brand">
     <span class="brand-glyph" aria-hidden="true">C</span>
     <h1>Chief</h1>
@@ -28,25 +33,14 @@
       <span class="nav-label">Needs you</span>
       <span id="nav-needs-dot" class="nav-needs-dot" aria-label="Runs that need your decision" hidden></span>
     </button>
-    <button id="nav-board" type="button" aria-controls="view-board" data-conf="sidebar-link" title="Runs">
+    <button id="nav-runs" type="button" aria-controls="view-board" data-conf="sidebar-link" title="Runs">
       <span class="nav-glyph" aria-hidden="true"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10M3 8h10M3 12h10"/></svg></span>
       <span class="nav-label">Runs</span>
-    </button>
-    <button id="nav-kanban" type="button" aria-controls="view-kanban" data-conf="sidebar-link" title="Board">
-      <span class="nav-glyph" aria-hidden="true"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="4" height="11" rx="1"/><rect x="9.5" y="2.5" width="4" height="7" rx="1"/></svg></span>
-      <span class="nav-label">Board</span>
-    </button>
-    <button id="nav-timeline" type="button" aria-controls="view-timeline" data-conf="sidebar-link" title="Timeline">
-      <span class="nav-glyph" aria-hidden="true"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4.5h6M5.5 8h8M2.5 11.5h5"/></svg></span>
-      <span class="nav-label">Timeline</span>
+      <span id="nav-runs-dot" class="nav-needs-dot" aria-label="Runs in flight" hidden></span>
     </button>
     <button id="nav-chat" type="button" aria-controls="view-chat" data-conf="sidebar-link" title="Chat">
       <span class="nav-glyph" aria-hidden="true"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg></span>
       <span class="nav-label">Chat</span>
-    </button>
-    <button id="nav-console" type="button" aria-controls="console" data-conf="sidebar-link" title="Console">
-      <span class="nav-glyph" aria-hidden="true"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5l3 3.5-3 3.5M8 12h5"/></svg></span>
-      <span class="nav-label">Console</span>
     </button>
     <div class="nav-sec" aria-hidden="true">Summary</div>
     <button id="nav-summary" type="button" aria-controls="view-summary" data-conf="sidebar-link" title="Today">
@@ -73,11 +67,16 @@
     <!-- CDT-763-F2 (T13): the needs screen is chief-linear's needs.html —
          the 44 px head (Needs you + the live count) over the 340 px inbox
          and the decision pane. -->
-    <header class="inbox-head">
-      <h1 class="inbox-title-h">Needs you</h1>
+    <!-- CDT-867 AC2: the home's one page header — the page title, its live
+         count, and the Run a ticket verb. The home carries no breadcrumb:
+         there is no page above it. The title and the verb are the shell's
+         built parts (app.js PAGE_HEADS): one canonical fragment, mounted. -->
+    <header class="inbox-head page-head" data-page-head="needs">
+      <i data-head="title"></i>
       <span id="inbox-count" class="inbox-count" aria-label="Runs that need your decision">0</span>
       <span id="mobile-badge" class="mobile-only mobile-badge" aria-label="Runs that need your decision">Nothing needs you</span>
       <span class="board-sp" aria-hidden="true"></span>
+      <i data-head="verb"></i>
     </header>
     <section id="triage" class="triage">
       <section id="inbox" class="inbox" aria-label="Inbox">
@@ -337,17 +336,20 @@
        and the three boxed sections in one 760 px column. The view key
        stays summary: the rail's Today item and the geometry driver key on it. -->
   <section id="view-summary" class="summary-view" aria-label="Today" hidden data-conf="view-root">
-    <header class="summary-head">
-      <!-- CDT-763-C11 (ruling K1, Mobile.html:21-24): the phone head is the
-           artboard's own — the "Runs" label and the live needs badge. The
-           Today head's own words retire from the PHONE head only. -->
+    <!-- CDT-867 AC2: the Today page's one header — the breadcrumb back to
+         Needs you, the page title, the day line, and the Run a ticket verb.
+         CDT-763-C11 (ruling K1) keeps the PHONE head the artboard's own: the
+         "Runs" label and the live needs badge, with the desktop title and the
+         crumb folded away at phone width. -->
+    <header class="summary-head page-head" data-page-head="today">
       <h1 id="summary-mobile-head" class="summary-mobile-head" data-conf="mobile-head">Runs</h1>
       <span id="summary-mobile-badge" class="summary-mobile-badge" data-conf="need-badge"
         aria-label="Runs that need your decision"></span>
-      <h2>Today</h2>
+      <i data-head="crumb"></i>
+      <i data-head="title"></i>
       <span id="summary-when" class="summary-when"></span>
       <span class="board-sp" aria-hidden="true"></span>
-      <button id="summary-run-ticket" type="button" class="b p">Run ticket</button>
+      <i data-head="verb"></i>
     </header>
     <div class="summary-wrap">
       <h2 id="summary-headline" class="lead" aria-live="polite">Reading the journal…</h2>
@@ -407,17 +409,8 @@
       <button type="button" class="mobile-nav-item" data-nav-view="board" data-conf="mobile-nav-item">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10M3 8h10M3 12h10"/></svg>Runs
       </button>
-      <button type="button" class="mobile-nav-item" data-nav-view="kanban" data-conf="mobile-nav-item">
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="4" height="11" rx="1"/><rect x="9.5" y="2.5" width="4" height="7" rx="1"/></svg>Board
-      </button>
-      <button type="button" class="mobile-nav-item" data-nav-view="timeline" data-conf="mobile-nav-item">
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4.5h6M5.5 8h8M2.5 11.5h5"/></svg>Timeline
-      </button>
       <button type="button" class="mobile-nav-item" data-nav-view="chat" data-conf="mobile-nav-item">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg>Chat
-      </button>
-      <button type="button" class="mobile-nav-item" data-nav-view="console" data-conf="mobile-nav-item">
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5l3 3.5-3 3.5M8 12h5"/></svg>Console
       </button>
       <button type="button" class="mobile-nav-item" data-nav-view="summary" data-conf="mobile-nav-item">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Today
@@ -435,8 +428,14 @@
        answered in the drawer beside the table. The layout is the artboard's;
        the type and colors are the epic's shipped tokens. -->
   <section id="view-board" class="board-view" aria-label="Runs" hidden data-conf="view-root">
-    <header class="board-head">
-      <h2>Runs</h2>
+    <!-- CDT-867 AC2: the Runs page's one header, in every view mode — the
+         breadcrumb back to Needs you, the page title (Runs stays the title
+         in list, board, and timeline), the three view-mode tabs, the list's
+         own filter tabs, and the Run a ticket verb. -->
+    <header class="board-head page-head" data-page-head="runs">
+      <i data-head="crumb"></i>
+      <i data-head="title"></i>
+      <i data-head="modes"></i>
       <!-- CDT-763-F2 (T13/T14): the runs screen is chief-linear's runs.html —
            the tabs filter, the verbs sit right, and the list groups by the
            needs-you/running/queued/done reading with the compact det pane
@@ -459,7 +458,7 @@
           aria-expanded="true" aria-controls="board-filters">
           <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"
             stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4h11M4.5 8h7M6.5 12h3"/></svg>Filter</button>
-        <button id="board-run-ticket" type="button" class="b p" data-conf="primary-action">Run ticket</button>
+        <i data-head="verb"></i>
       </div>
     </header>
     <div class="board-layout">
@@ -513,12 +512,16 @@
        carries. The toggle row stays: the filters join it, they do not replace
        it. -->
   <section id="view-kanban" class="kanban-view" aria-label="Runs kanban" hidden data-conf="view-root">
-    <header class="kanban-head">
-      <h2>Board</h2>
+    <!-- CDT-867 AC2: the Runs page's header, board mode. The title stays
+         "Runs" — the columns are one mode of the Runs page, not a page named
+         Board (JOURNEY.md § 5) — and the mode tabs mark Board. -->
+    <header class="kanban-head page-head" data-page-head="runs">
+      <i data-head="crumb"></i>
+      <i data-head="title"></i>
+      <i data-head="modes"></i>
       <!-- CDT-763-F2 (T14, kanban.html): the head is the artboard's — the
-           Board title, the All/Active tabs, the filter chips, and the Run
-           ticket verb. The ticket-id box retires: the verb opens the route
-           form (T13). -->
+           All/Active tabs, the filter chips, and the Run a ticket verb. The
+           ticket-id box retires: the verb opens the route form (T13). -->
       <div id="kanban-tabs" class="kanban-tabs" role="group" aria-label="Filter the board">
         <button id="kanban-tab-all" type="button" class="kanban-tab" data-tab="all"
           data-conf="filter-pill" aria-pressed="true"></button>
@@ -531,7 +534,7 @@
                 data-conf="kanban-filter" aria-pressed="false">Host: any</button>
         <button id="kanban-filter-workflow" type="button" class="kanban-filter"
                 data-conf="kanban-filter" aria-pressed="false">Workflow: any</button>
-        <button id="kanban-run-ticket" type="button" class="b p" data-conf="primary-action">Run ticket</button>
+        <i data-head="verb"></i>
       </div>
     </header>
     <div id="kanban-toggles" class="kanban-toggles" role="group"
@@ -555,8 +558,13 @@
        gone — run entry lives on Main and the board, and the board's head has
        none. -->
   <section id="view-timeline" class="timeline-view" aria-label="Runs timeline" hidden data-conf="view-root">
-    <header class="timeline-head">
-      <h2 data-conf="timeline-title">Timeline</h2>
+    <!-- CDT-867 AC2: the Runs page's header, timeline mode — the title stays
+         "Runs", the mode tabs mark Timeline, and the verb the old head lacked
+         is the page header's Run a ticket. -->
+    <header class="timeline-head page-head" data-page-head="runs">
+      <i data-head="crumb"></i>
+      <i data-head="title"></i>
+      <i data-head="modes"></i>
       <span class="timeline-modes" role="group" aria-label="Timeline display" data-conf="timeline-toggle">
         <span class="timeline-pill" aria-current="true">Bars</span>
         <span class="timeline-pill">Table</span>
@@ -567,6 +575,7 @@
         aria-label="Timeline window"></div>
       <span class="board-sp" aria-hidden="true"></span>
       <p id="timeline-count" class="timeline-count" data-conf="timeline-head" aria-live="polite"></p>
+      <i data-head="verb"></i>
     </header>
     <div class="timeline-layout">
       <div class="timeline-frame" data-conf="timeline-table">
@@ -585,10 +594,14 @@
     <!-- CDT-763-F2 (chief-linear chat.html): the thread column over the
          300px runs det; the head is the board head. -->
     <div class="chat-pane">
-      <header class="chat-head">
-        <h2>Chat</h2>
+      <!-- CDT-867 AC2: the Chat page's one header — the breadcrumb back to
+           Needs you, the page title, and the Run a ticket verb. -->
+      <header class="chat-head page-head" data-page-head="chat">
+        <i data-head="crumb"></i>
+        <i data-head="title"></i>
         <p class="chat-sub" data-conf="chat-sub">Drives tickets to done, autopilot auto</p>
         <span class="board-sp" aria-hidden="true"></span>
+        <i data-head="verb"></i>
       </header>
       <ol id="thread" class="chat-thread" aria-label="Conversation with the Chief" data-conf="chat-thread"></ol>
       <form id="chat-composer" class="chat-composer" data-conf="chat-input">

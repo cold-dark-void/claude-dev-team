@@ -149,6 +149,8 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
     return "load=" + loads +
       " view=" + (document.body.dataset.view || "?") +
       " path=" + location.pathname +
+      " q=" + location.search +
+      " run=" + (document.body.dataset.runTicket || "-") +
       " detail=" + (det ? String(!det.hidden) : "?") +
       " crumb=" + txt("detail-crumb").slice(0, 30) +
       " focus=" + (act && act.id ? act.id : "-") +
@@ -164,19 +166,41 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   // is the page's own: the board read, the stream open, and the paint.
   var settle = 3000;
 
+  // CDT-867 AC1/AC3: the rail is four rows and a Runs view mode rides one path,
+  // so the page's path to a Runs mode is the Runs row plus that mode's own tab.
+  // The click goes first: AC4 asks what a click writes, including on the view
+  // already shown. Both maps are the page's own — app.js publishes RAIL_ROW_ID
+  // and RUNS_MODE_KEYS on window (Copy-extract) — and this snippet loads
+  // before app.js, so it reads them at click time and ships no copy of the
+  // shell's shape. The one deadline covers both waits: 60 turns at 100 ms.
+  var shellMaps = function () {
+    return (window.RAIL_ROW_ID && window.RUNS_MODE_KEYS)
+      ? { nav: window.RAIL_ROW_ID, tab: window.RUNS_MODE_KEYS }
+      : null;
+  };
   var navTo = function (view, then) {
-    // The rail row is the page's own path to a view. The click goes first:
-    // AC4 asks what a click writes, including on the view already shown.
-    var nav = document.getElementById("nav-" + view);
-    if (nav) { nav.click(); }
     var tries = 0;
     var step = function () {
+      var maps = shellMaps();
+      if (!maps) {
+        if (++tries < 60) { setTimeout(step, 100); return; }
+        post("nav-miss", "view=" + view + " shell tables unpublished");
+        setTimeout(then, 300);
+        return;
+      }
       if (document.body.dataset.view === view) {
-        post("nav", "view=" + view + " path=" + location.pathname);
+        post("nav", "view=" + view + " path=" + location.pathname +
+          " q=" + location.search +
+          " run=" + (document.body.dataset.runTicket || "-"));
         setTimeout(then, 500);
         return;
       }
+      var nav = document.getElementById(maps.nav[view] || ("nav-" + view));
+      var tab = maps.tab[view]
+        ? document.querySelector('[data-runs-modes] [data-runs-mode="' + maps.tab[view] + '"]')
+        : null;
       if (nav) { nav.click(); }
+      if (tab) { tab.click(); }
       if (++tries < 60) { setTimeout(step, 100); return; }
       post("nav-miss", "view=" + view + " path=" + location.pathname);
       setTimeout(then, 300);
@@ -212,20 +236,26 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   }
 
   if (MODE === "rail") {
-    var RAIL = [["summary", "today"], ["triage", "needs"], ["board", "runs"],
-      ["kanban", "board"], ["timeline", "timeline"], ["chat", "chat"],
-      ["console", "console"]];
+    // The four rail rows, then the Runs modes on their one path, then the
+    // header verb, which opens the seam and writes no route of its own
+    // (CDT-867 AC1, AC3).
+    var RAIL = [["summary", "today"], ["triage", "needs"],
+      ["board", "runs"], ["chat", "chat"]];
     var stepRail = function (i) {
       if (i >= RAIL.length) {
-        // /route has no rail row (CDT-763-F2 T13): the view's own verb opens
-        // it, so the lane clicks that verb on the page's path to /route.
-        navTo("summary", function () {
-          var verb = document.getElementById("summary-run-ticket");
-          if (verb) { verb.click(); }
-          setTimeout(function () {
-            post("nav", "view=route path=" + location.pathname);
-            post("done", "rail-complete");
-          }, 600);
+        navTo("kanban", function () {
+          navTo("timeline", function () {
+            navTo("summary", function () {
+              var verb = document.getElementById("summary-run-ticket");
+              if (verb) { verb.click(); }
+              setTimeout(function () {
+                post("nav", "view=verb path=" + location.pathname +
+                  " q=" + location.search +
+                  " run=" + (document.body.dataset.runTicket || "-"));
+                post("done", "rail-complete");
+              }, 600);
+            });
+          });
         });
         return;
       }
@@ -255,39 +285,79 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
         step();
       });
     };
-    var paletteVerb = function (label, then) {
+    // CDT-867 AC2: ⌘K / Ctrl+K belongs to the Run a ticket seam now, so the
+    // lane's seam witness is the shortcut itself: the key opens the state and
+    // the address bar keeps the page's own path.
+    var seamByShortcut = function (then) {
       document.dispatchEvent(new KeyboardEvent("keydown",
         { key: "k", ctrlKey: true, bubbles: true }));
-      var tries = 0;
-      var step = function () {
-        var opts = document.querySelectorAll("#palette-list a.palette-option, #palette-list button.palette-option");
-        for (var i = 0; i < opts.length; i += 1) {
-          if (opts[i].textContent.indexOf(label) >= 0) {
-            opts[i].click();
-            post("pick", "surface=palette path=" + location.pathname);
-            setTimeout(then, 700);
-            return;
-          }
-        }
-        if (++tries < 60) { setTimeout(step, 100); return; }
-        post("pick-miss", "surface=palette path=" + location.pathname);
+      setTimeout(function () {
+        post("seam", "run=" + (document.body.dataset.runTicket || "-") +
+          " path=" + location.pathname + " view=" + (document.body.dataset.view || "?"));
         setTimeout(then, 300);
-      };
-      setTimeout(step, 200);
+      }, 400);
     };
     var rowSel = function (host, cls) {
       return "#" + host + " a." + cls + "[data-run=\"" + RUN + "\"]";
     };
     var chain = function () {
-      pickFrom("console", rowSel("ticket-groups", "run-pick"), "console", function () {
+      // Three surfaces whose pick is the run page: the timeline's lane, the
+      // kanban card, and the chat row. (The board's row answers the drawer, so
+      // its click writes no run path — CDT-698-C4.)
+      pickFrom("timeline", rowSel("timeline-lanes", "timeline-lane"), "timeline", function () {
         pickFrom("kanban", rowSel("kanban-columns", "kanban-card-pick"), "kanban", function () {
-          paletteVerb("Open session output", function () {
-            post("done", "pick-complete");
+          pickFrom("chat", rowSel("chat-run-list", "chat-run-list-item"), "chat", function () {
+            seamByShortcut(function () { post("done", "pick-complete"); });
           });
         });
       });
     };
     setTimeout(chain, settle);
+    return;
+  }
+
+  if (MODE === "seamclick") {
+    // CDT-867 AC4: the Run a ticket open state is the URL's state on every
+    // branch, the run detail's included. The page opens on the timeline mode
+    // with run=1 (seam open), picks a run (the run path carries no run=1, so
+    // the detail closes it), and Back returns to the URL that asked for it
+    // (the seam opens again).
+    var seamSay = function (name) {
+      post(name, "run=" + (document.body.dataset.runTicket || "-") +
+        " path=" + location.pathname + " view=" + (document.body.dataset.view || "?"));
+    };
+    var pickLane = function (then) {
+      // The lane's own run identity rides the query as a second run=, so the
+      // pick names the lane the journal serves rather than a query word: the
+      // seeded journal holds one run, and its lane is the first one painted.
+      // The window covers the page's own boot: the board read, the URL open,
+      // and the timeline's lane read.
+      var sel = "#timeline-lanes a.timeline-lane[data-run]";
+      var tries = 0;
+      var step = function () {
+        var node = document.querySelector(sel);
+        if (node) {
+          node.click();
+          setTimeout(function () { seamSay("after-pick"); then(); }, 700);
+          return;
+        }
+        if (++tries < 150) { setTimeout(step, 100); return; }
+        post("pick-miss", "seamclick path=" + location.pathname +
+          " view=" + (document.body.dataset.view || "?"));
+        then();
+      };
+      step();
+    };
+    setTimeout(function () {
+      seamSay("at-open");
+      pickLane(function () {
+        history.back();
+        setTimeout(function () {
+          seamSay("after-back");
+          post("done", "seamclick-complete");
+        }, 1500);
+      });
+    }, settle);
     return;
   }
 
@@ -356,12 +426,16 @@ wait_for() {
   return 1
 }
 
-# open_page TAG PATH MODE [PORT] — one live Chromium on one path.
+# open_page TAG PATH MODE [PORT] — one live Chromium on one path. A path that
+# already carries a query (a Runs mode, ?run=1) joins the lane's identity with
+# "&", so the page's own view/run words and the lane's page/mode words share one
+# query (CDT-867 AC3).
 open_page() {
-  local tag=$1 path=$2 mode=$3 port=${4:-8111}
+  local tag=$1 path=$2 mode=$3 port=${4:-8111} join="?"
+  case "$path" in *\?*) join="&" ;; esac
   timeout 150 chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
     --user-data-dir=/tmp/prof-"$tag" --window-size=1280,820 \
-    "http://127.0.0.1:$port$path?page=$tag&mode=$mode&run=$RUN" \
+    "http://127.0.0.1:$port$path${join}page=$tag&mode=$mode&run=$RUN" \
     >"/tmp/dl/chromium-$tag.log" 2>&1 &
   PIDS="$PIDS $!"
 }
@@ -434,32 +508,45 @@ ok lane "the seeded run $RUN answers /v1/runs"
 #   kind=view  the pane is a view; kind=detail  the pane is the run page.
 #   For /runs/{id}/output the want is the focused panel; for /events it is the
 #   scroll offset the focus path earns, compared with the plain run path.
+#   want=open (CDT-867 AC2) asks that the paint of this URL carries the open
+#   Run a ticket state.
+# CDT-867 AC3/AC4: an old path is replaced in place, so its canonical column is
+# its new home; a Runs view mode rides the query and its path is /runs.
 ROWS="
 today|/today|summary|/today|view|-
 needs|/needs|triage|/needs|view|-
 runs|/runs|board|/runs|view|-
-board|/board|kanban|/board|view|-
-timeline|/timeline|timeline|/timeline|view|-
-chat|/chat|chat|/chat|view|-
-console|/console|console|/console|view|-
-route|/route|route|/route|view|-
+mode-board|/runs?view=board|kanban|/runs|view|-
+mode-timeline|/runs?view=timeline|timeline|/runs|view|-
+mode-junk|/runs?view=zx|board|/runs|view|-
+seam|/runs?run=1|board|/runs|view|open
+redir-board|/board|kanban|/runs|view|-
+redir-timeline|/timeline|timeline|/runs|view|-
+redir-console|/console|board|/runs|view|-
+redir-route|/route|board|/runs|view|open
 alias-summary|/summary|summary|/today|view|-
 alias-triage|/triage|triage|/needs|view|-
-alias-kanban|/kanban|kanban|/board|view|-
+alias-kanban|/kanban|kanban|/runs|view|-
 run|/runs/$RUN|detail|RUNPATH|detail|-
+run-seam|/runs/$RUN?run=1|detail|RUNPATH|detail|open
 run-out|/runs/$RUN/output|detail|RUNOUT|detail|detail-output
 run-ev|/runs/$RUN/events|detail|RUNEV|detail|-
 "
 
 echo "table: path | before refresh (view path) | after refresh (view path) | verdict"
 run_wave "today:/today:refresh" "needs:/needs:refresh" "runs:/runs:refresh"
-run_wave "board:/board:refresh" "timeline:/timeline:refresh" "chat:/chat:refresh"
-run_wave "console:/console:refresh" "route:/route:refresh" "alias-summary:/summary:refresh"
+run_wave "mode-board:/runs?view=board:refresh" "mode-timeline:/runs?view=timeline:refresh" \
+  "mode-junk:/runs?view=zx:refresh"
+run_wave "seam:/runs?run=1:refresh" "redir-board:/board:refresh" \
+  "redir-timeline:/timeline:refresh"
+run_wave "redir-console:/console:refresh" "redir-route:/route:refresh" \
+  "alias-summary:/summary:refresh"
 run_wave "alias-triage:/triage:refresh" "alias-kanban:/kanban:refresh"
-run_wave "run:/runs/$RUN:refresh" "run-out:/runs/$RUN/output:refresh" "run-ev:/runs/$RUN/events:refresh"
+run_wave "run:/runs/$RUN:refresh" "run-seam:/runs/$RUN?run=1:refresh" \
+  "run-out:/runs/$RUN/output:refresh" "run-ev:/runs/$RUN/events:refresh"
 
 SY_BASE=""
-printf '%s\n' "$ROWS" | while IFS='|' read -r tag path want canon kind _; do
+printf '%s\n' "$ROWS" | while IFS='|' read -r tag path want canon kind extra || [ -n "$tag" ]; do
   [ -n "$tag" ] || continue
   before=$(wlines paint "$tag" | grep 'load=1 ' | tail -1)
   after=$(wlines paint "$tag" | grep -E 'load=[2-9] ' | tail -1)
@@ -478,6 +565,12 @@ printf '%s\n' "$ROWS" | while IFS='|' read -r tag path want canon kind _; do
   [ "$ap" = "$wantpath" ] || verdict=FAIL
   if [ "$kind" = detail ]; then
     [ "$ad" = true ] || verdict=FAIL
+  fi
+  if [ "$extra" = open ]; then
+    # CDT-867 AC2: the URL's paint opens the seam. The canonical write keeps the
+    # page's path, so a refresh of that path paints the page closed — the seam
+    # is the URL's open verb, not a place in the history.
+    [ "$(field "$before" run)" = open ] || verdict=FAIL
   fi
   if [ "$tag" = run-out ]; then
     # /output focuses the session-output panel: the page's focus answers it.
@@ -499,16 +592,16 @@ done > /tmp/dl/table.txt
 cat /tmp/dl/table.txt
 grep -q 'FAIL$' /tmp/dl/table.txt && FAILED=1
 nrows=$(grep -c '^table: /' /tmp/dl/table.txt)
-if [ "$nrows" -eq 14 ]; then
-  ok AC2 "the refresh table holds all 14 rows (8 view paths, 3 aliases, 3 run paths)"
+if [ "$nrows" -eq 18 ]; then
+  ok AC2 "the refresh table holds all 18 rows (7 canonical paths, 4 redirects, 3 aliases, 4 run paths)"
 else
-  bad AC2 "the refresh table holds $nrows rows, want 14"
+  bad AC2 "the refresh table holds $nrows rows, want 18"
 fi
 nkeep=$(grep -c '| PASS$' /tmp/dl/table.txt)
-if [ "$nkeep" -eq 14 ]; then
-  ok AC2 "a refresh keeps the view on every view path and keeps the run on every run path ($nkeep/14 rows)"
+if [ "$nkeep" -eq 18 ]; then
+  ok AC2 "a refresh keeps the view on every view path and keeps the run on every run path ($nkeep/18 rows)"
 else
-  bad AC2 "a refresh lost the place on $((14 - nkeep)) of 14 rows (see the table)"
+  bad AC2 "a refresh lost the place on $((18 - nkeep)) of 18 rows (see the table)"
 fi
 
 # --- the paint never waits on the board read (the CDT-819 repro) --------
@@ -547,7 +640,9 @@ fi
 # 14 s names a run that never opened.
 echo "table: path with every board read held 12 s | paint at 14 s (after the read lands) | verdict"
 : > /tmp/dl/slow-landed.txt
-for spec in "slow-board:/board:kanban" "slow-run:/runs/$RUN:detail"; do
+# CDT-867 AC4: by the landed sample the redirect has landed — the bar carries the
+# old path's new home (/runs), the view it painted is the same one.
+for spec in "slow-board:/runs:kanban" "slow-run:/runs/$RUN:detail"; do
   tag=${spec%%:*}; rest=${spec#*:}; wantp=${rest%%:*}; wantv=${rest##*:}
   landed=$(wlast landed "$tag")
   lv=$(field "$landed" view); lp=$(field "$landed" path); ld=$(field "$landed" detail); lc=$(field "$landed" crumb)
@@ -572,25 +667,30 @@ WAVE_AC=AC4 run_wave "rail:/:rail" "pick:/:pick"
 
 echo "table: rail click | address bar | verdict"
 : > /tmp/dl/nav.txt
-for pair in summary:/today triage:/needs board:/runs kanban:/board \
-            timeline:/timeline chat:/chat console:/console route:/route; do
+# CDT-867 AC1/AC3: the rail's four rows, the Runs modes on their one path, and
+# the header verb, which opens the seam and writes no route of its own.
+for pair in summary:/today triage:/needs board:/runs chat:/chat \
+            kanban:/runs timeline:/runs verb:/today; do
   v=${pair%%:*}; wantp=${pair#*:}
   line=$(wlines nav rail | grep -F "view=$v " | tail -1)
   got=$(field "$line" path)
   verdict=PASS
   [ "$got" = "$wantp" ] || verdict=FAIL
+  if [ "$v" = verb ]; then
+    [ "$(field "$line" run)" = open ] || verdict=FAIL
+  fi
   printf 'table: %-10s | %-16s | %s\n' "$v" "${got:-none}" "$verdict"
   echo "$v $verdict" >> /tmp/dl/nav.txt
 done
-if [ "$(grep -c ' PASS$' /tmp/dl/nav.txt)" -eq 8 ]; then
-  ok AC4 "every rail click writes its view's canonical path (8 of 8: the 7 rail rows and the route verb)"
+if [ "$(grep -c ' PASS$' /tmp/dl/nav.txt)" -eq 7 ]; then
+  ok AC4 "every rail click writes its view's canonical path (7 of 7: the 4 rail rows, the 2 Runs modes, the header verb)"
 else
-  bad AC4 "a rail click wrote no path ($(grep -c ' PASS$' /tmp/dl/nav.txt) of 8 rows pass)"
+  bad AC4 "a rail click wrote no path ($(grep -c ' PASS$' /tmp/dl/nav.txt) of 7 rows pass)"
 fi
 
 echo "table: run pick | address bar | verdict"
 : > /tmp/dl/pick.txt
-for pair in console:/runs/$RUN kanban:/runs/$RUN palette:/runs/$RUN/output; do
+for pair in timeline:/runs/$RUN kanban:/runs/$RUN chat:/runs/$RUN; do
   s=${pair%%:*}; wantp=${pair#*:}
   line=$(wlines pick pick | grep -F "surface=$s " | tail -1)
   got=$(field "$line" path)
@@ -600,9 +700,41 @@ for pair in console:/runs/$RUN kanban:/runs/$RUN palette:/runs/$RUN/output; do
   echo "$s $verdict" >> /tmp/dl/pick.txt
 done
 if [ "$(grep -c ' PASS$' /tmp/dl/pick.txt)" -eq 3 ]; then
-  ok AC4 "every run pick writes the run's path (console row, kanban card, palette verb)"
+  ok AC4 "every run pick writes the run's path (timeline lane, kanban card, chat row)"
 else
   bad AC4 "a run pick wrote no run path ($(grep -c ' PASS$' /tmp/dl/pick.txt) of 3 rows pass)"
+fi
+
+# CDT-867 AC2: the shortcut is the seam's, from any page, and writes no route.
+SEAM=$(wlast seam pick)
+if [ "$(field "$SEAM" run)" = open ] && [ "$(field "$SEAM" path)" = "/runs/$RUN" ]; then
+  ok AC2 "⌘K opens the seam on the run page and writes no route (run=open path=$(field "$SEAM" path))"
+else
+  bad AC2 "the shortcut did not open the seam (${SEAM:-no seam witness})"
+fi
+
+# CDT-867 AC4: the open state is the URL's on the run detail's branch too. The
+# page opens on the timeline mode with run=1, picks a run, and comes Back.
+WAVE_AC=AC4 run_wave "seamclick:/runs?view=timeline&run=1:seamclick"
+ATOPEN=$(wlast at-open seamclick)
+AFTER=$(wlast after-pick seamclick)
+BACK=$(wlast after-back seamclick)
+if [ "$(field "$ATOPEN" run)" = open ] && [ "$(field "$ATOPEN" path)" = "/runs" ]; then
+  ok AC4 "the open URL paints the seam on the Runs page (run=open path=/runs)"
+else
+  bad AC4 "the open URL did not paint the seam (${ATOPEN:-no at-open witness})"
+fi
+if [ -z "$AFTER" ]; then
+  bad AC4 "the run pick never reported the seam state"
+elif [ "$(field "$AFTER" run)" = "-" ] && [ "$(field "$AFTER" path)" = "/runs/$RUN" ]; then
+  ok AC4 "a run pick off /runs?run=1 closes the seam on the run's own path (run=- path=$(field "$AFTER" path))"
+else
+  bad AC4 "the seam rode into the run detail (${AFTER})"
+fi
+if [ "$(field "$BACK" run)" = open ] && [ "$(field "$BACK" path)" = "/runs" ]; then
+  ok AC4 "Back onto the URL that carried run=1 opens the seam again (run=open path=/runs)"
+else
+  bad AC4 "Back did not re-derive the seam from the URL (${BACK:-no after-back witness})"
 fi
 
 # --- observations (recorded, never asserted) ---------------------------

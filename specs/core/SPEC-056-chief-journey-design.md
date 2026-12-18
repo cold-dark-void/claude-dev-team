@@ -148,6 +148,27 @@ Considered and rejected:
   project, ticket, or build child is created (the driver files them after
   approval).
 
+### CDT-867
+
+- **AC1.** The rail carries exactly four items in this order: Needs you (open-halt count), Runs (active-run count), Chat, then the Summary section label with Today; no Board, Timeline, or Console rail item exists. The current item alone carries `aria-current="page"`: Needs you on `/needs` and `/`; Runs on `/runs` in list, board, and timeline modes and on `/runs/<id>`; Chat on `/chat`; Today on `/today`. Counts derive from the page's live rows — Needs you is the `needs_operator` count (the same count the inbox prints), Runs is `ticketRows(runs).filter(isActiveRow).length` — and a zero count hides its badge.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-shell.sh
+- **AC2.** Every page at `/needs`, `/runs` (all three view modes), `/chat`, and `/today` renders one page header carrying its page title (`Needs you`, `Runs`, `Chat`, `Today`; Runs stays the title in every view mode), the breadcrumb link `‹ Needs you` to `/needs` on every page except Needs you (absent there), and a `Run a ticket` button. The button and `⌘K` / `Ctrl+K` from any page invoke one placeholder hook `openRunTicket()` (with `closeRunTicket()` for Esc/close) that records the open state `body[data-run-ticket="open"]` and builds no dialog — the seam CDT-869 fills; `/runs?run=1` invokes the same hook on load and on popstate.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-shell.sh
+- **AC3.** Old routes redirect to their new homes through the page router, with chiefd still serving the page on each old path (HTTP 200): `/` → `/needs`, `/board` → `/runs?view=board`, `/timeline` → `/runs?view=timeline`, `/console` → `/runs`, `/route` → `/runs?run=1`; the existing aliases map `/summary` → `/today`, `/triage` → `/needs`, `/kanban` → `/runs?view=board`. The router replaces the URL with `history.replaceState` and renders the target: `/runs?view=list` (the default), `?view=board`, and `?view=timeline` open the existing Runs list, board, and timeline modes; `/runs?run=1` opens the placeholder Run a ticket hook; an unknown or absent view value resolves to list.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-shell.sh
+- **AC4.** Browser Back works after every redirect: a redirect writes no history entry (replaceState, no pushState) and no redirect target redirects again (no loop); popstate re-renders view, Runs view mode, and the Run a ticket open state from `location.pathname` and `location.search`. Pressing Back from a redirect landing or from a page reached after a redirect returns to the preceding history entry — never to the old route — and does not re-run the redirect.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-shell.sh
+- **AC5.** Deep links keep working: `/needs`, `/runs`, `/runs?view=list|board|timeline`, `/runs?run=1`, `/chat`, `/today`, `/runs/<id>`, `/runs/<id>/output`, and `/runs/<id>/events` answer 200 with the page and land on that page, view mode, placeholder open state, or run detail. A path outside the route table still answers 404, `/v1/*` and `/static/*` keep their handlers and typed refusals, and the page adds no fetch target outside the existing `/v1` inventory.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-shell.sh
+- **AC6.** The Go suite passes with shipped-markup pins and conformance witnesses moved to the new shell markup, none loosened.  
+  Verify: bash control-plane/test.sh
+- **AC7.** The shell's rail, page headers, breadcrumb, Run a ticket control, redirect targets, and placeholder state use the chief-linear token palette only: no colour literal outside the values in `docs/mockups/chief-linear/ui.css`, colour appears only in status icons, and both light and dark styles are defined for the shell.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-shell.sh
+- **AC8.** Each view this ticket changes — `/needs`, `/runs` in list, board, and timeline modes, `/chat`, and `/today` — is rendered in light and dark at 1440 × 900 desktop with the pinned `chief-conformance:cdt-714` image through `/home/devteam/bin/docker` (`DOCKER_HOST=unix:///run/user/2000/docker.sock`), with the PNGs under `/tmp/CDT-867-renders/` and no render in the repo; each light/dark pair differs by `md5sum` and every PNG is checked only by `file`, size, and `md5sum`, never by opening or reading the image.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-shell.sh
+- **AC9.** [process] Render review gate: once the implementation and renders are on the branch, the run halts with the PNG paths and light/dark md5 pairs for driver review and does not release before the driver relays the operator's approval or rework as a correction; on correction it changes what the correction names, re-renders, and halts again. A gate halt ends the turn awaiting a driver correction; the run never writes a decision-card with `decided_by: operator` or actor `claude-opus-driver` itself.
+- **AC10.** [process] Release fold: after approval, released as one patch with `/release`; no run journal, `.db` file, or render is committed, and no `/epic` or Linear project, ticket, or build child is created.
+
 ## Scope notes
 
 - Filed ACs 1–8 map as: AC1 → AC1, AC2; AC2 → AC3, AC4; AC3 → AC5; AC4 → AC6;
@@ -237,3 +258,4 @@ Considered and rejected:
 | Date | Change |
 |------|--------|
 | 2026-12-17 | CDT-865: SPEC-056 Chief Journey — Operator Journeys, Navigation Model, and Page Mockups registered — index row (Status DRAFT). Scoped from CDT-864 (CDT-865): confirmed filed ACs 1–8, added AC9–AC12 (index linkage, render path, content fidelity, design-only scope), with read-only provenance and commit hygiene carried on AC14; phone frame pinned 390 × 844. Created as SPEC-056 on master baseline; renumber at the rebase if a concurrent branch owns SPEC-056. |
+| 2026-12-17 | CDT-867: Chief shell ACs added under ### CDT-867 (four-item rail, page header with breadcrumb and Run a ticket placeholder hook, old-route redirects and deep links, Back/no-loop, token-only light/dark renders, render review gate and patch release). |

@@ -844,7 +844,17 @@
       const barStyle = barVerb ? getComputedStyle(barVerb) : null;
       const barBox = barVerb ? barVerb.getBoundingClientRect() : null;
       let barText = null;
+      // CDT-867 AC2: the header verb carries the ⌘K key chip (the kbd) and the
+      // phone's bar hides it. The bar's law is about its words, so the words
+      // are the button's own text nodes and the box is the range they paint.
+      const barWords = barVerb
+        ? Array.from(barVerb.childNodes)
+          .filter((n) => n.nodeType === 3 && n.textContent.trim())
+          .map((n) => n.textContent).join(" ").replace(/\s+/g, " ").trim()
+        : "";
       if (barVerb) {
+        // The painted label (the icon plus the words) rides the bar's centre;
+        // a display:none key chip adds no box to the range's rects.
         const rng = document.createRange();
         rng.selectNodeContents(barVerb);
         barText = rng.getBoundingClientRect();
@@ -852,8 +862,8 @@
       }
       const barOff = [];
       if (!barVisible) barOff.push("hidden");
-      if (barVerb && barVerb.textContent.trim() !== "Run a ticket") {
-        barOff.push('words="' + barVerb.textContent.trim() + '"');
+      if (barVerb && barWords !== "Run a ticket") {
+        barOff.push('words="' + barWords + '"');
       }
       if (!barStyle || barStyle.fontSize !== "14px" || barStyle.fontWeight !== "600") {
         barOff.push("type=" + (barStyle ? barStyle.fontSize + "/" + barStyle.fontWeight : "-"));
@@ -880,7 +890,7 @@
       if (barContrast < 4.5) barOff.push("contrast=" + barContrast.toFixed(2));
       row(screen, state, "phone-bottom-bar-is-the-artboards-go",
         'the bar reads "Run a ticket" at 14 px/600, centred, in the theme\'s primary pair (phone.html:8)',
-        (barVerb ? barVerb.textContent.trim() : "-") + " " +
+        (barVerb ? barWords : "-") + " " +
           (barStyle ? barStyle.fontSize + " " + barStyle.fontWeight : "") + " " +
           (barStyle ? barStyle.backgroundColor + "/" + barStyle.color : "") +
           " contrast=" + barContrast.toFixed(2),
@@ -899,10 +909,10 @@
       row(screen, state, "phone-open-menu-keeps-the-bar-law",
         "with the menu open the bar keeps its words, the theme's primary pair, and the words' contrast",
         menuOpen
-          ? barVerb.textContent.trim() + " " + openStyle.backgroundColor + "/" +
+          ? barWords + " " + openStyle.backgroundColor + "/" +
             openStyle.color + " contrast=" + openContrast.toFixed(2)
           : "no menu seam",
-        !menuOpen || (barVerb.textContent.trim() === "Run a ticket" &&
+        !menuOpen || (barWords === "Run a ticket" &&
           openStyle.backgroundColor === btnFill && openStyle.color === btnInk &&
           openContrast >= 4.5));
       if (menuOpen) setMobileNav(false);
@@ -969,8 +979,12 @@
         const view = document.body.dataset.view;
         // CDT-763-F3 (ruling T10): the phone's home is the run list, so the
         // summary view's mark rides the menu's "Runs" item — the target the
-        // item opens stays its own (K13).
-        const marked = view === "summary" ? "board" : view;
+        // item opens stays its own (K13). CDT-867 AC1: the menu is the phone's
+        // rail, so every Runs mode and an open run mark the Runs row. The map
+        // is the page's own RAIL_ROW (published on window by app.js), so the
+        // lane mirrors no copy of the shell's shape (Copy-extract).
+        const marked = view === "summary" ? "board"
+          : ((window.RAIL_ROW || {})[view] || view);
         const litNodes = [];
         document.querySelectorAll(".mobile-nav-item").forEach((n) => {
           if (n.classList.contains("on")) litNodes.push(n);
@@ -1441,17 +1455,31 @@
       const tr2 = title && visible(title);
       const meta = document.getElementById("timeline-count");
       const mr = meta && visible(meta);
-      const icon = document.querySelector(".timeline-lane .timeline-run svg");
-      const ir = icon && visible(icon);
+      // CDT-867 AC2: the runs head opens with the breadcrumb, so the 20 px
+      // inset belongs to the head's first painted item and the page title
+      // rides the bar's centre line beside it (runs-timeline.html:20).
+      const lead = head && head.querySelector(".page-crumb, .page-title");
+      const lr = lead && visible(lead);
+      const centreOff = (tr2 && hr)
+        ? (tr2.top + tr2.height / 2) - (hr.top + hr.height / 2) : NaN;
+      // CDT-867 AC2: the head's acts row ends the bar, so the right inset
+      // belongs to the Run a ticket verb and the view's data line sits clear
+      // of it (runs-timeline.html:20 — .sp, then .acts).
+      const act = head && head.querySelector("[data-run-ticket-open]");
+      const ar = act && visible(act);
       row(screen, state, "timeline-head-is-the-shared-head",
-        "44 px bar, title on the 20 px inset over the lane's icon, 1 px rule, meta at the right",
-        hr ? "h=" + hr.height.toFixed(2) + " title=" + (tr2 ? tr2.left.toFixed(2) : "-") +
-          " icon=" + (ir ? ir.left.toFixed(2) : "-") + " rule=" + hcs.borderBottomWidth +
-          " meta.right=" + (mr ? mr.right.toFixed(2) : "-") +
-          "/" + (hr ? (hr.right - 16).toFixed(2) : "-") : "absent",
-        !!hr && !!tr2 && !!mr && !!ir && Math.abs(hr.height - 44) <= 0.5 &&
-          Math.abs(tr2.left - hr.left - 20) <= 1 && Math.abs(tr2.left - ir.left) <= 1 &&
-          hcs.borderBottomWidth === "1px" && Math.abs(mr.right - (hr.right - 16)) <= 1);
+        "44 px bar, the head's first item on the 20 px inset, the title on the bar's centre line, 1 px rule, the verb on the 16 px right inset, the data line clear of it",
+        hr ? "h=" + hr.height.toFixed(2) +
+          " lead=" + (lr ? (lr.left - hr.left).toFixed(2) : "-") +
+          " title.mid=" + (Number.isNaN(centreOff) ? "-" : centreOff.toFixed(2)) +
+          " rule=" + hcs.borderBottomWidth +
+          " verb.right=" + (ar ? ar.right.toFixed(2) : "-") +
+          "/" + (hr ? (hr.right - 16).toFixed(2) : "-") +
+          " meta=" + (mr && ar ? (mr.right <= ar.left ? "clear" : "over") : "-") : "absent",
+        !!hr && !!lr && !!tr2 && !!mr && !!ar && Math.abs(hr.height - 44) <= 0.5 &&
+          Math.abs(lr.left - hr.left - 20) <= 1 && Math.abs(centreOff) <= 1 &&
+          hcs.borderBottomWidth === "1px" && Math.abs(ar.right - (hr.right - 16)) <= 1 &&
+          mr.right <= ar.left);
 
       const lanes = Array.from(document.querySelectorAll(".timeline-lane"));
       const frame = document.querySelector(".timeline-frame");

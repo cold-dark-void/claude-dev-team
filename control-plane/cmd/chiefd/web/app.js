@@ -112,12 +112,107 @@ function say(who, text) {
 const VIEWS = [
   ["summary", "nav-summary", "view-summary"],
   ["triage", "nav-triage", ""],
-  ["board", "nav-board", "view-board"],
-  ["kanban", "nav-kanban", "view-kanban"],
-  ["timeline", "nav-timeline", "view-timeline"],
+  ["board", "nav-runs", "view-board"],
+  ["kanban", "", "view-kanban"],
+  ["timeline", "", "view-timeline"],
   ["chat", "nav-chat", "view-chat"],
-  ["console", "nav-console", ""],
 ];
+
+// RAIL_ROW maps a view onto the rail row that is current for it (CDT-867 AC1).
+// The rail carries four rows — Needs you, Runs, Chat, Today — so the Runs row
+// answers the list, the board mode, the timeline mode, and an open run detail,
+// and a view with no row of its own (the console, the route form, the palette)
+// lights nothing.
+const RAIL_ROW = {
+  board: "board", kanban: "board", timeline: "board", detail: "board",
+};
+
+// RAIL_ROW_ID is that row's element id, in one table (CDT-867 AC1): the row a
+// view's click reaches and the row showView marks are the same cell, and the
+// conformance lanes drive the page through this table (window, below) so no
+// lane ships its own copy of the shell's shape.
+const RAIL_ROW_ID = {
+  summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",
+  board: "nav-runs", kanban: "nav-runs", timeline: "nav-runs", detail: "nav-runs",
+};
+
+// --- The page header, built (CDT-867 AC2, Copy-extract) ---------------------
+// PAGE_HEADS is the shell's one header table. Every page header is the same
+// four parts — the page title, the breadcrumb to Needs you, the Runs view
+// modes, and the Run a ticket verb — and each part ships as ONE canonical
+// fragment below, mounted into the head that asks for it. index.html carries
+// the head, its layout class, its page-owned controls (counts, filters, sub
+// lines), and one <i data-head="…"> mount per built part; the mount is
+// replaced, so the painted DOM is the shipped shape with no mount left.
+// The parts are built from this file's own literals only — no operator or
+// journal text reaches them.
+const PAGE_HEADS = [
+  { head: "inbox-head", page: "needs", title: "Needs you",
+    titleClass: "inbox-title-h page-title", verb: "needs-run-ticket" },
+  { head: "summary-head", page: "today", title: "Today", crumb: true,
+    verb: "summary-run-ticket", verbConf: "primary-action" },
+  { head: "board-head", page: "runs", title: "Runs", crumb: true, modes: true,
+    verb: "board-run-ticket", verbConf: "primary-action" },
+  { head: "kanban-head", page: "runs", title: "Runs", crumb: true, modes: true,
+    verb: "kanban-run-ticket", verbConf: "primary-action" },
+  { head: "timeline-head", page: "runs", title: "Runs", titleConf: "timeline-title",
+    crumb: true, modes: true, verb: "timeline-run-ticket", verbConf: "primary-action" },
+  { head: "chat-head", page: "chat", title: "Chat", crumb: true,
+    verb: "chat-run-ticket", verbConf: "primary-action" },
+];
+
+// The four canonical fragments, one line each, with the row's values in
+// @TOKEN@ cells: the breadcrumb back from every non-home page, the Runs view
+// modes (CDT-867 AC3 — one path, three words), the page title, and the Run a
+// ticket verb with its shortcut chip (the seam CDT-869 fills). A @CONF@ cell
+// fills as ` data-conf="value"`, and an empty cell leaves the tag as written.
+// web_test.go's shellPageHTML fills the same cells from the same literals, so
+// a pin that names a built part names the shipped text (Copy-extract).
+const PAGE_TITLE_HTML = '<h1 class="@CLASS@"@CONF@>@TITLE@</h1>';
+const PAGE_CRUMB_HTML =
+  '<a class="b g page-crumb" href="/needs" data-page-crumb>‹ Needs you</a>';
+const PAGE_MODES_HTML = '<div class="page-modes" role="group" aria-label="Runs view mode" data-runs-modes><a class="tab" href="/runs?view=list" data-runs-mode="list">List</a><a class="tab" href="/runs?view=board" data-runs-mode="board">Board</a><a class="tab" href="/runs?view=timeline" data-runs-mode="timeline">Timeline</a></div>';
+const PAGE_VERB_HTML = '<button id="@ID@" type="button" class="b p" data-run-ticket-open@CONF@><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>Run a ticket<kbd class="verb-key" aria-hidden="true">⌘K</kbd></button>';
+const PAGE_TITLE_CLASS = "page-title";
+
+function pageHeadConf(value) {
+  return value ? ` data-conf="${value}"` : "";
+}
+
+function pageHeadHTML(part, row) {
+  if (part === "title") {
+    return PAGE_TITLE_HTML.replace("@CLASS@", row.titleClass || PAGE_TITLE_CLASS)
+      .replace("@CONF@", pageHeadConf(row.titleConf)).replace("@TITLE@", row.title);
+  }
+  if (part === "crumb") return PAGE_CRUMB_HTML;
+  if (part === "modes") return PAGE_MODES_HTML;
+  if (part === "verb") {
+    return PAGE_VERB_HTML.replace("@ID@", row.verb).replace("@CONF@", pageHeadConf(row.verbConf));
+  }
+  return "";
+}
+
+// pageHeadNode turns one built fragment into nodes. The sheet ships no
+// innerHTML assignment (the iconNode rule, CDT-763-F2 QA F1), so a fragment
+// lands through a parse and an import, never as markup; the parse is
+// "text/html", which gives the verb's inline <svg> its namespace.
+function pageHeadNode(html) {
+  return document.importNode(new DOMParser().parseFromString(html, "text/html").body, true);
+}
+
+function renderPageHeads() {
+  for (const row of PAGE_HEADS) {
+    const head = document.querySelector(`header.${row.head}[data-page-head="${row.page}"]`);
+    if (!head) continue;
+    for (const mount of Array.from(head.querySelectorAll("[data-head]"))) {
+      const html = pageHeadHTML(mount.dataset.head, row);
+      if (!html) continue;
+      mount.replaceWith(...Array.from(pageHeadNode(html).childNodes));
+    }
+  }
+}
+
+renderPageHeads();
 
 // The route view has no nav row (CDT-763-F2 T13: the rail is chief-linear's
 // _side.html — no Run-a-ticket item). The screens' Run-ticket verbs open it
@@ -127,11 +222,14 @@ function showView(view) {
   document.body.dataset.view = view;
   $("route-view").hidden = view !== "route";
   $("console").hidden = view !== "console";
+  const railRow = RAIL_ROW_ID[view] || "";
   for (const [name, id, section] of VIEWS) {
     if (section) $(section).hidden = view !== name;
-    if (name === view) $(id).setAttribute("aria-current", "page");
+    if (!id) continue;
+    if (id === railRow) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
   }
+  markRunsModes(view);
   dockBoardDrawer();
   // CDT-763-F1 (driver item Mobile): the phone menu marks the view it opens.
   // The rail's aria-current above is the desktop's own; the menu's items ride
@@ -173,6 +271,9 @@ function syncScreen() {
 function gotoView(view) {
   if (!$("detail").hidden) closeDetail(false);
   setMobileNav(false);
+  // CDT-867 AC2: a navigation leaves the Run a ticket open state behind — the
+  // URL the nav writes carries no ?run=1, so the placeholder closes with it.
+  closeRunTicket();
   // CDT-790 AC2: Today's "Show all" narrow belongs to the runs list only — a
   // verb that opens any other view leaves the list whole for the next visit.
   if (view !== "board") runsGroupFilter = "";
@@ -180,32 +281,58 @@ function gotoView(view) {
   writePath(VIEW_PATHS[view]);
 }
 
-// --- The URL router (SPEC-050) ---------------------------------------
-// Every view and every run has a path (the server's table: web.go), and this
-// is the page's half of it: the page reads location.pathname on load and on
-// popstate, and every navigation writes the path with history.pushState, so a
-// refresh, a back step, and a forward step keep the view and the run the
-// operator was reading (D3). The router composes paths only — it names no
-// host, so the page never leaves the origin that served it.
+// --- The URL router (SPEC-050, the CDT-867 shell) --------------------
+// Every view and every run has a URL (the server's table: web.go), and this
+// is the page's half of it: the page reads location.pathname plus
+// location.search on load and on popstate, every navigation writes the URL
+// with history.pushState, and an old path is replaced in place with
+// history.replaceState, so a refresh, a back step, and a forward step keep the
+// view, the Runs view mode, the Run a ticket open state, and the run the
+// operator was reading (D3, SPEC-056 CDT-867 AC2–AC4). The router composes
+// URLs only — it names no host, so the page never leaves the origin that
+// served it.
 const DEFAULT_VIEW = "triage";
 
-// VIEW_PATHS is the page's view table: the path chiefd serves for each view.
-// The paths are the rail labels the user reads (D1): the Today screen's path
-// is /today, the Needs-you inbox's is /needs, the Runs list's is /runs, the
-// Board's columns' is /board.
+// VIEW_PATHS is the page's view table: the URL chiefd serves for each view.
+// The paths are the rail labels the user reads (D1): the Today screen's URL is
+// /today, the Needs-you inbox's is /needs, the Chat page's is /chat. CDT-867
+// AC3 gives the Runs page's three view modes ONE path — /runs — told apart by
+// ?view=, so the URL carries the mode in its query and never as a second path.
 const VIEW_PATHS = {
-  summary: "/today", triage: "/needs", board: "/runs", kanban: "/board",
-  timeline: "/timeline", chat: "/chat", console: "/console", route: "/route",
+  summary: "/today", triage: "/needs", board: "/runs",
+  kanban: "/runs?view=board", timeline: "/runs?view=timeline", chat: "/chat",
 };
 
-// PATH_ALIASES maps the pre-CDT-717 internal view paths onto the canonical
-// ones (D1): an old bookmark lands, and the address bar reads the name the
-// rail prints. The router replaces an aliased path with the canonical one —
-// history.replaceState, so the alias leaves no entry to walk back into. The
-// old /board is kept nowhere: /board is the Board's own path now, and the
-// old /board-means-Runs reading lives at /runs.
-const PATH_ALIASES = {
-  "/summary": "/today", "/triage": "/needs", "/kanban": "/board",
+// RUNS_MODE_VIEW names the view each Runs view mode opens (CDT-867 AC3):
+// list, board, and timeline are the modes the page ships.
+const RUNS_MODE_VIEW = { list: "board", board: "kanban", timeline: "timeline" };
+
+// RUNS_MODE_KEYS is that table read backwards: the mode word a view answers.
+const RUNS_MODE_KEYS = { board: "list", kanban: "board", timeline: "timeline" };
+
+// The shell's shape tables, published on the page (CDT-867 Copy-extract): the
+// conformance lanes drive and check the shell through these tables, so the
+// shell's shape ships once, here. A staged lane loads its witness before
+// app.js and reads the tables once they exist (window, not a bare name, so an
+// early read is an absent table and a retry, never a ReferenceError).
+window.PAGE_HEADS = PAGE_HEADS;
+window.RAIL_ROW = RAIL_ROW;
+window.RAIL_ROW_ID = RAIL_ROW_ID;
+window.RUNS_MODE_KEYS = RUNS_MODE_KEYS;
+
+// REDIRECTS is the shell's route map (CDT-867 AC3): every path the seven-item
+// rail carried lands on its new home, chiefd still serves the page on the old
+// path (AC5), and the router writes the target with history.replaceState (AC4).
+// No target below is itself a key, so a redirect can never run twice.
+const REDIRECTS = {
+  "/": "/needs",
+  "/board": "/runs?view=board",
+  "/timeline": "/runs?view=timeline",
+  "/console": "/runs",
+  "/route": "/runs?run=1",
+  "/summary": "/today",
+  "/triage": "/needs",
+  "/kanban": "/runs?view=board",
 };
 
 // RUN_PATH is the detail page and its two focuses (D2): /runs/{run_id},
@@ -230,13 +357,88 @@ let historyDepth = 0;
 // the step already walking, and popstate clears it.
 let backInFlight = false;
 
-// viewForPath names the view a path opens. A path with no route mapping opens
-// the page's default view — the URL never answers a blank page (AC2).
-function viewForPath(path) {
+// --- The Run a ticket seam (CDT-867 AC2) -----------------------------
+// openRunTicket records the open state and builds NOTHING: the dialog is
+// CDT-869's, and this ticket's contract is the seam. The body attribute is the
+// one record of it; the header verb, ⌘K / Ctrl+K, and a ?run=1 URL all invoke
+// this pair, and nothing else writes the attribute.
+function openRunTicket() {
+  document.body.dataset.runTicket = "open";
+}
+
+function closeRunTicket() {
+  delete document.body.dataset.runTicket;
+}
+
+function isRunTicketOpen() {
+  return document.body.dataset.runTicket === "open";
+}
+
+// toggleRunTicket is the shortcut's verb: the same key opens the seam and
+// closes it again, from any page.
+function toggleRunTicket() {
+  if (isRunTicketOpen()) closeRunTicket();
+  else openRunTicket();
+}
+
+// splitURL splits one URL into its path and its query parameters (AC2): the
+// router reads location.pathname + location.search and composes URLs of the
+// same shape, so a mode rides a query and never a second path.
+function splitURL(url) {
+  const at = url.indexOf("?");
+  if (at < 0) return { path: url, params: new URLSearchParams("") };
+  return { path: url.slice(0, at), params: new URLSearchParams(url.slice(at + 1)) };
+}
+
+// runsModeOf names the Runs view mode a query asks for; an unknown or absent
+// ?view= value is the list (AC3).
+function runsModeOf(params) {
+  const mode = params.get("view") || "";
+  return RUNS_MODE_VIEW[mode] ? mode : "list";
+}
+
+// runTicketWanted reads the Run a ticket open state out of a query: ?run=1
+// opens the placeholder, every other value leaves it closed (AC2).
+function runTicketWanted(params) {
+  return params.get("run") === "1";
+}
+
+// currentURL is the address bar as the router reads it: path plus query (AC2).
+function currentURL() {
+  return location.pathname + location.search;
+}
+
+// redirectTarget names the URL an old path redirects to, and "" for a path
+// that is already a canonical home (AC3).
+function redirectTarget(path) {
+  return REDIRECTS[path] || "";
+}
+
+// viewForURL names the view a URL opens. A URL with no route mapping opens the
+// page's default view — the URL never answers a blank page (AC2).
+function viewForURL(url) {
+  const at = splitURL(url);
+  if (at.path === "/runs") return RUNS_MODE_VIEW[runsModeOf(at.params)];
+  // The view is the path's. A query the page did not write (a shared link's
+  // tracking pair, the conformance lane's identity) rides along and never
+  // moves the view: only the words the router owns — view and run — read it.
   for (const [view, name] of Object.entries(VIEW_PATHS)) {
-    if (name === path) return view;
+    if (splitURL(name).path === at.path) return view;
   }
   return DEFAULT_VIEW;
+}
+
+// markRunsModes puts the on-mark on the view-mode tab the view paints and
+// keeps aria-current on it, so a Runs page names its own mode in every mode
+// (AC2). A view that is not a Runs mode marks no tab.
+function markRunsModes(view) {
+  const mode = RUNS_MODE_KEYS[view] || "";
+  for (const tab of document.querySelectorAll("[data-runs-modes] [data-runs-mode]")) {
+    const on = tab.dataset.runsMode === mode;
+    tab.classList.toggle("on", on);
+    if (on) tab.setAttribute("aria-current", "true");
+    else tab.removeAttribute("aria-current");
+  }
 }
 
 // runForPath names the run a path opens and the focus the path carries; a path
@@ -291,17 +493,18 @@ function plainClick(ev) {
 }
 
 // writePath is the router's one history write: a navigation lands in the
-// operator's history, the path the page already carries writes nothing, and a
-// router-driven render writes nothing at all (AC3).
-function writePath(path) {
+// operator's history, the URL the page already carries writes nothing, and a
+// router-driven render writes nothing at all (AC3). The URL it writes carries
+// the query, so a Runs view mode lands in the history as the mode it is.
+function writePath(url) {
   if (routingFromURL) return;
-  if (location.pathname === path) return;
+  if (currentURL() === url) return;
   const depth = historyDepth + 1;
   // A file:// origin refuses the write: SPEC-048's conformance lane renders
   // this page from disk, where pushState throws SecurityError. The view keeps
   // its in-place navigation there, and the depth counts only real entries.
   try {
-    history.pushState({ path: path, depth: depth }, "", path);
+    history.pushState({ path: url, depth: depth }, "", url);
   } catch (err) {
     return;
   }
@@ -335,52 +538,61 @@ function focusRunPanel(focus) {
   if (node.focus) node.focus({ preventScroll: true });
 }
 
-// openPath paints the place a path names: the run detail with that run
-// selected and the focus the path carries, or the view the path names. The
-// URL-driven window covers the paint only — the destination is decided and
-// painted synchronously, and the flag drops before the detail's reads begin,
-// so a click the operator makes while a deep link loads is a navigation of its
-// own and writes its path (D3).
-function openPath(path) {
+// openPath paints the place a URL names: the run detail with that run
+// selected and the focus the path carries, the Run a ticket open state the
+// query asks for, or the view the URL names. The URL-driven window covers the
+// paint only — the destination is decided and painted synchronously, and the
+// flag drops before the detail's reads begin, so a click the operator makes
+// while a deep link loads is a navigation of its own and writes its URL (D3).
+function openPath(url) {
   routingFromURL = true;
   try {
-    const run = runForPath(path);
+    const at = splitURL(url);
+    const run = runForPath(at.path);
+    // The run detail's branch re-derives the Run a ticket open state from the
+    // URL it lands on before it returns (AC4): a Back, a Forward, or a deep
+    // link onto /runs/<id> leaves no stale open state riding in.
     if (run) return openDetail(run.runID, run.focus);
-    gotoView(viewForPath(path));
+    const open = runTicketWanted(at.params);
+    gotoView(viewForURL(url));
+    if (open) openRunTicket();
+    else closeRunTicket();
     return Promise.resolve();
   } finally {
     routingFromURL = false;
   }
 }
 
-// openFromURL paints the page from location.pathname — the load entry point
-// and the popstate handler's (AC2, AC3). A paint that throws is the pane's own
-// refusal line, never an unhandled rejection at the page's root.
-// canonicalPath resolves an aliased path onto its canonical one (D1): the
-// address bar reads the name the rail prints, so an old bookmark's URL
-// becomes the canonical path the moment the page paints it.
-function canonicalPath(path) {
-  return PATH_ALIASES[path] || path;
-}
-
+// openFromURL paints the page from location.pathname + location.search — the
+// load entry point and the popstate handler's (AC2, AC3, AC4). A paint that
+// throws is the pane's own refusal line, never an unhandled rejection at the
+// page's root.
 async function openFromURL() {
   try {
-    const path = canonicalPath(location.pathname);
-    if (path !== location.pathname) {
-      // An aliased bookmark: the canonical path replaces it in place, so
-      // the operator's address bar carries the name the rail prints and a
-      // back step never walks back into the alias.
-      history.replaceState(history.state, "", path);
+    const target = redirectTarget(location.pathname);
+    if (target) {
+      // An old path: its new home replaces it in place (replaceState, so no
+      // entry is written and Back keeps the page the operator came from).
+      // A file:// origin refuses the write; the paint below reads the target
+      // either way.
+      try {
+        history.replaceState(history.state, "", target);
+      } catch (err) { /* file:// keeps the in-place paint */ }
     }
-    await openPath(path);
+    await openPath(target || currentURL());
   } catch (err) { /* the pane names the failed read */ }
 }
 
-// bootPath is the address bar as the boot reads it, held until the view and
-// the run are painted (CDT-819).
-const bootPath = canonicalPath(location.pathname);
+// bootURL is the address bar as the boot reads it, held until the view, the
+// Runs view mode, the Run a ticket open state, and the run are painted
+// (CDT-819, CDT-867 AC3): an old path resolves to its new home, and a
+// canonical path is read with its query.
+const bootURL = (function bootURLOf() {
+  const target = redirectTarget(location.pathname);
+  return target || currentURL();
+})();
 
-// paintBootPath paints the place the boot path names before any read lands.
+// paintBootURL paints the place the boot URL names before any read lands.
 // The shipped markup paints the default view, and the boot's board read can
 // be slow — chiefd answers GET /v1/runs behind the journal's writes, and
 // getJSON sets no timeout — so a refresh of a deep link read the home view,
@@ -391,8 +603,10 @@ const bootPath = canonicalPath(location.pathname);
 // writes no history entry of its own, and the view the markup already carries
 // is painted no further.
 function paintBootPath() {
-  const run = runForPath(bootPath);
-  if (!run && viewForPath(bootPath) === document.body.dataset.view) return;
+  const at = splitURL(bootURL);
+  const run = runForPath(at.path);
+  if (!run && viewForURL(bootURL) === document.body.dataset.view
+      && !runTicketWanted(at.params)) return;
   routingFromURL = true;
   try {
     if (run) {
@@ -400,7 +614,10 @@ function paintBootPath() {
       showView("detail");
       return;
     }
-    gotoView(viewForPath(bootPath));
+    const open = runTicketWanted(at.params);
+    gotoView(viewForURL(bootURL));
+    if (open) openRunTicket();
+    else closeRunTicket();
   } finally {
     routingFromURL = false;
   }
@@ -440,7 +657,10 @@ function setMobileNav(open) {
 // and gotoView opens the view each item names.
 function markMobileNavCurrent() {
   const view = document.body.dataset.view;
-  const marked = view === "summary" ? "board" : view;
+  // CDT-867 AC1: the menu is the phone's rail, so it carries the rail's four
+  // rows and the same current-mark rule — the Runs row answers the list, the
+  // board mode, the timeline mode, and an open run.
+  const marked = view === "summary" ? "board" : (RAIL_ROW[view] || view);
   for (const item of document.querySelectorAll(".mobile-nav-item")) {
     const on = item.dataset.navView === marked;
     item.classList.toggle("on", on);
@@ -560,6 +780,19 @@ function updateNavNeeds(n) {
   const dot = $("nav-needs-dot");
   dot.textContent = String(n);
   dot.hidden = n === 0;
+}
+
+// updateRailCounts paints the two live counts CDT-867 AC1 pins on the rail:
+// Needs you is the open-halt count the inbox prints (the served needs_operator
+// reading, passed in so the rail and the inbox can never disagree), and Runs is
+// the active-run count — ticketRows filtered by isActiveRow, the same membership
+// the list's Active tab answers. A zero count hides its badge.
+function updateRailCounts(rows, needs) {
+  updateNavNeeds(needs);
+  const live = ticketRows(rows).filter(isActiveRow).length;
+  const badge = $("nav-runs-dot");
+  badge.textContent = String(live);
+  badge.hidden = live === 0;
 }
 
 // AGE_MONTHS is the ladder's date rung: the three-letter month word the page
@@ -1487,8 +1720,9 @@ function renderInbox(rows) {
   const list = inboxRows(rows).filter(waitsOnOperator);
   const waiting = list.length;
   $("inbox-count").textContent = String(waiting);
-  // The rail's triage row speaks the same count (CDT-763-C2).
-  updateNavNeeds(waiting);
+  // The rail's Needs-you row speaks the same count (CDT-763-C2), and its Runs
+  // row answers the live work the list shows (CDT-867 AC1).
+  updateRailCounts(rows, waiting);
   // The phone header speaks the same count in the artboard's form.
   $("mobile-badge").textContent = mobileBadgeText(waiting);
   if (!list.length) {
@@ -1535,11 +1769,10 @@ function mobileTopRun(rows) {
 // nowhere is a plain bordered verb.
 const MOBILE_ACT_CLASS = { resume: "b p", answer: "b p", stop: "b g" };
 
-// The bottom bar's words. CDT-763-F6 (driver item P5): the phone's bar is the
-// artboard's .go, whose words name the ticket (phone.html:26). The desktop
-// Today head keeps the words it ships with (today.html:12).
-const PHONE_RUN_VERB = "Run a ticket";
-const SUMMARY_RUN_VERB = "Run ticket";
+// The Run a ticket verb's words are the shell's one pair (CDT-867 AC2):
+// "Run a ticket" on the phone bar and on every page header, carried by the
+// markup alone (the CDT-763-F6 per-screen restamp retired — it wiped the
+// verb's glyph).
 
 // mobileTopActions are the run's two main verbs, read through the gate the run
 // page, the decision pane, and the board drawer all read, in the one G6 order
@@ -2481,13 +2714,9 @@ function renderSummary(rows) {
   listHost.hidden = !isPhone;
   listHost.replaceChildren();
   if (isPhone) mobileRunGroups(listHost, rows);
-  // CDT-763-F6 (driver item P5): the phone's bar is the artboard's .go, whose
-  // words name the ticket (phone.html:26). The markup keeps the Today head's
-  // words, so the paint sets them per screen.
-  const verb = $("summary-run-ticket");
-  verb.textContent = isPhone ? PHONE_RUN_VERB : SUMMARY_RUN_VERB;
-  if (isPhone) conf(verb, 'data-conf="primary-action"');
-  else verb.removeAttribute("data-conf");
+  // CDT-867 AC2: the Run a ticket verb's words are the shell's, one pair for
+  // every screen, so the paint restamps nothing — the markup's glyph and key
+  // chip survive, and the phone's bar keeps the same words as the header.
 
   const workHost = $("summary-working");
   workHost.replaceChildren();
@@ -4207,6 +4436,12 @@ async function openDetail(runID, focus = "") {
   showRunFound();
   showView("detail");
   writePath(pathForRun(runID, focus));
+  // The URL owns the seam (AC4): a run page re-derives the Run a ticket open
+  // state from the URL the page ends on — the path a click wrote carries no
+  // run=1, and a deep link's own query is honoured. No stale open state rides
+  // into the detail or out of it.
+  if (runTicketWanted(splitURL(location.search).params)) openRunTicket();
+  else closeRunTicket();
   // CDT-763-F3 ruling T1: the detail head is the key (detail.html's
   // "Runs › CDT-671") and the content column's title is the subject. The
   // served row names both; a run the board no longer serves wears the key
@@ -5942,15 +6177,15 @@ $("chat-composer").addEventListener("submit", async (ev) => {
   $("chat-message").value = "";
 });
 
-// The composer's pills are the artboard's four starts. They open the route
-// form — the page's one route surface — and set the kind where the route
-// form carries one.
+// The composer's pills are the artboard's four starts. They open the Run a
+// ticket seam (CDT-867 AC2) with the kind they name — the route form's own
+// field, which CDT-869's dialog fills.
 $("chat-pills").addEventListener("click", (ev) => {
   const pill = ev.target.closest("button.chat-pill");
   if (!pill) return;
   $("route-kind").value = pill.dataset.kind;
-  gotoView("route");
   syncRouteForm();
+  openRunTicket();
 });
 
 // The steer note is the detail page's copy of the same C9 verb: a
@@ -6276,12 +6511,13 @@ async function runPaletteEntry(entry, shift) {
   if (entry.kind === "ticket") {
     closePalette();
     if (shift) {
-      // The host is the route form's own choice: Shift+Enter opens the
-      // form with the ticket id filled in (AC3).
+      // The host is the route form's own choice: Shift+Enter fills the form
+      // with the ticket id and opens the Run a ticket seam (CDT-867 AC2) —
+      // the router never paints the route form itself.
       $("route-kind").value = TICKET_KIND;
       $("route-ticket").value = entry.ticket;
-      gotoView("route");
       syncRouteForm();
+      openRunTicket();
       $("route-host").focus();
       return;
     }
@@ -6354,8 +6590,31 @@ async function loadVersion() {
 }
 
 // --- Wiring ---------------------------------------------------------
+// The rail's four rows (CDT-867 AC1): a row opens its view. The Runs page's
+// board and timeline modes ride the same row, so their table entries name no
+// row of their own and are skipped here.
 for (const [view, id] of VIEWS) {
+  if (!id) continue;
   $(id).addEventListener("click", () => gotoView(view));
+}
+
+// The Runs page's view-mode tabs (CDT-867 AC2/AC3): a tab is a real link to
+// /runs?view=<mode>, so a modifier click opens its own tab; a plain click
+// paints the mode through the router's own path, writing one history entry so
+// Back returns to the mode the operator left.
+for (const tab of document.querySelectorAll("[data-runs-modes] [data-runs-mode]")) {
+  tab.addEventListener("click", (ev) => {
+    if (!plainClick(ev)) return;
+    ev.preventDefault();
+    gotoView(RUNS_MODE_VIEW[runsModeOf(splitURL(tab.getAttribute("href")).params)]);
+  });
+}
+
+// The Run a ticket verbs (CDT-867 AC2): every page header's verb — and the
+// phone's full-width verb — invokes the one placeholder hook. No header verb
+// routes to the route form: the router never paints it.
+for (const verb of document.querySelectorAll("[data-run-ticket-open]")) {
+  verb.addEventListener("click", () => openRunTicket());
 }
 
 $("ticket-groups").addEventListener("click", (ev) => {
@@ -6393,18 +6652,18 @@ $("console-picked-head").addEventListener("click", async (ev) => {
   }
 });
 
-// The Console's command row hands the ticket to the route form: the palette's
-// Shift+Enter pathway (fill the id, open the form, focus the host picker).
-// The form's parsers are the gate, so the view adds no parser of its own.
+// The Console's command row hands the ticket to the Run a ticket seam (CDT-867
+// AC2): the id fills the form's field, the seam opens, and the router never
+// paints the route form. The form's parsers are the gate, so the view adds no
+// parser of its own.
 $("console-command").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const typed = $("console-input").value.trim();
   if (!typed) return;
   $("route-kind").value = TICKET_KIND;
   $("route-ticket").value = typed;
-  gotoView("route");
   syncRouteForm();
-  $("route-host").focus();
+  openRunTicket();
 });
 
 // applyListFilter repaints every view that lists runs (CDT-788 AC6): the runs
@@ -6451,6 +6710,13 @@ $("detail-attempt-rows").addEventListener("click", (ev) => {
 });
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
+  // CDT-867 AC2: Esc is the Run a ticket seam's close verb — it clears the
+  // open state the header verb, the shortcut, and ?run=1 all set. CDT-869's
+  // dialog rides the same state.
+  if (isRunTicketOpen()) {
+    closeRunTicket();
+    return;
+  }
   // The palette is an overlay: its Esc closes only the palette, so the run
   // page and the drawer beneath it stay as they were (CDT-698-C8 AC1).
   if (!$("palette-backdrop").hidden) {
@@ -6463,14 +6729,14 @@ document.addEventListener("keydown", (ev) => {
   if (!$("detail").hidden && !backThroughHistory()) closeDetail();
 });
 
-// Ctrl+K (Cmd+K on a Mac keyboard) opens the palette from every view — the
-// page's one overlay, so the shortcut carries no view guard (CDT-698-C8
-// AC1).
+// ⌘K / Ctrl+K opens the Run a ticket seam from every page (CDT-867 AC2) — the
+// page's one verb for starting work, so the shortcut carries no view guard.
+// The command palette keeps its markup and its JS in the page, unreached:
+// CDT-869 owns the dialog the seam fills.
 document.addEventListener("keydown", (ev) => {
   if (!(ev.ctrlKey || ev.metaKey) || ev.key !== "k") return;
   ev.preventDefault();
-  if ($("palette-backdrop").hidden) openPalette();
-  else closePalette();
+  toggleRunTicket();
 });
 
 // A run link answers Enter the web's own way; Space activated the row when the
@@ -6561,8 +6827,9 @@ $("mobile-top-more").addEventListener("click", () => {
   if (r) openDetail(r.run_id);
 });
 
-// The phone's route verb opens the route form on the nav's own path.
-$("mobile-run-ticket").addEventListener("click", () => gotoView("route"));
+// The phone's Run-a-ticket verb opens the Run a ticket seam (CDT-867 AC2), the
+// same hook the page headers and the shortcut drive.
+$("mobile-run-ticket").addEventListener("click", () => openRunTicket());
 
 // The decision pane (CDT-763-F3 ruling T5): a card picks the verb and wears
 // the artboard's on-box; the acts row is the pane's one post.
@@ -6644,8 +6911,8 @@ $("summary-earlier").addEventListener("click", (ev) => {
   openDetail(chip.dataset.run);
 });
 
-// AC4: the Summary's verb opens the route form, on the nav's own path.
-$("summary-run-ticket").addEventListener("click", () => gotoView("route"));
+// AC4: the Today header's verb is the Run a ticket seam, wired with the
+// page headers' verbs above (CDT-867 AC2).
 
 // CDT-790 AC2: a Today section's "Show all" verb opens the Runs view on that
 // group's filter. A verb that opens a view rides the nav's own path.
@@ -6707,7 +6974,8 @@ $("board-filter-toggle").addEventListener("click", () => {
   $("board-filters").hidden = open;
 });
 
-$("board-run-ticket").addEventListener("click", () => gotoView("route"));
+// The Runs list's header verb is the Run a ticket seam, wired with the page
+// headers' verbs (CDT-867 AC2).
 
 // The list's tabs (T13): a tab narrows the groups under it, the chosen tab
 // carries aria-pressed, and every view that lists runs follows the choice
@@ -6732,7 +7000,8 @@ $("kanban-columns").addEventListener("click", (ev) => {
   openDetail(pick.dataset.run);
 });
 
-$("kanban-run-ticket").addEventListener("click", () => gotoView("route"));
+// The board mode's header verb is the Run a ticket seam, wired with the page
+// headers' verbs (CDT-867 AC2).
 
 // The board's tabs (kanban.html): a press narrows the columns to the tab's
 // row set and redraws in place. The tab reads nothing, opens nothing, and

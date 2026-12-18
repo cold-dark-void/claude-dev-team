@@ -22,22 +22,25 @@ import (
 var webFS embed.FS
 
 // uiViews is SPEC-050 D1's route table: the view paths that serve the embedded
-// page. The paths are the rail labels the user reads (D1): /today, /needs,
-// /runs, /board, /timeline, /chat, /console, /route. The table is exact —
-// there is no client-side catch-all — so a typo, a broken link, and an
-// unknown API path keep answering 404. The run paths are isUIRoute's clause
-// beside it.
+// page. The rail is four rows (CDT-867 AC1) — /needs, /runs, /chat, /today —
+// and the four paths the seven-row rail carried (/board, /timeline, /console,
+// /route) stay in the table: chiefd answers the page on each of them with 200,
+// and the page's own router replaces the URL with the new home
+// (SPEC-056 AC3/AC5). The table is exact — there is no client-side catch-all —
+// so a typo, a broken link, and an unknown API path keep answering 404. The
+// run paths are isUIRoute's clause beside it.
 var uiViews = []string{"/today", "/needs", "/runs", "/board",
 	"/timeline", "/chat", "/console", "/route"}
 
-// uiAliases maps the pre-CDT-717 internal view paths onto the canonical ones
-// (D1). They serve the page — a bookmark or an old link must still land — and
-// the page's own router replaces the URL with the canonical path, so the
-// operator's address bar reads the name the rail prints. The old /board is
-// kept nowhere: /board is the Board's own path now, and the old /board-means-
-// Runs reading has a new home at /runs.
+// uiAliases maps the pre-CDT-717 internal view paths onto their homes in the
+// CDT-867 shell (D1, SPEC-056 AC3): /summary is Today, /triage is the Needs-you
+// home, and /kanban is the Runs page's board mode. They serve the page — a
+// bookmark or an old link must still land — and the page's own router replaces
+// the URL with the target, so the operator's address bar reads the name the
+// rail prints. The old /board is no alias: /board is a redirect source in
+// uiViews, and the runs list's home is /runs.
 var uiAliases = map[string]string{
-	"/summary": "/today", "/triage": "/needs", "/kanban": "/board",
+	"/summary": "/today", "/triage": "/needs", "/kanban": "/runs?view=board",
 }
 
 // isUIRoute reports whether path names one of the page's routes: a view path

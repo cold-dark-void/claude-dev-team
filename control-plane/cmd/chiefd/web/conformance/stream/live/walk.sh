@@ -238,8 +238,34 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   // landing view is the Active board and the Console's run list renders only
   // while its view is shown — a single early click is lost).
   var view = q.get("view");
-  var nav = view ? document.getElementById("nav-" + view) : null;
-  if (nav) {
+  // CDT-867 AC1/AC3: the rail is four rows and a Runs view mode rides one path,
+  // so the walk asks for a Runs mode the way an operator does — the Runs row,
+  // then that mode's own tab. Both maps and the mode tabs are the page's own
+  // (app.js publishes RAIL_ROW_ID and RUNS_MODE_KEYS on window and builds the
+  // head's parts — Copy-extract), and this snippet loads before app.js, so
+  // every lookup happens at click time and the walk ships no copy of the
+  // shell's shape. (CDT-792: a view renders only while it is shown, and a
+  // single early click is lost, so the click retries.)
+  var shellMaps = function () {
+    return (window.RAIL_ROW_ID && window.RUNS_MODE_KEYS)
+      ? { nav: window.RAIL_ROW_ID, tab: window.RUNS_MODE_KEYS }
+      : null;
+  };
+  var askView = function () {
+    if (!view) return;
+    var maps = shellMaps();
+    if (!maps) return;
+    var nav = document.getElementById(maps.nav[view] || ("nav-" + view));
+    if (nav) { nav.click(); }
+    var tab = maps.tab[view]
+      ? document.querySelector('[data-runs-modes] [data-runs-mode="' + maps.tab[view] + '"]')
+      : null;
+    // A mode tab is an anchor: click it only once the page's own router is
+    // painting (the board view answers the rail click), so an early click can
+    // never become a real navigation that rewrites the walk's own query.
+    if (tab && document.body.dataset.view === "board") { tab.click(); }
+  };
+  if (view) {
     var navTries = 0;
     var navClick = function () {
       // The pane page's own flow takes over the moment the pane shows: a
@@ -251,16 +277,17 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
           (q.get("pane") === "1" && !document.getElementById("detail").hidden)) {
         return;
       }
-      nav.click();
+      askView();
       post("nav", view, true);
       if (++navTries < 150) { setTimeout(navClick, 100); }
     };
-    navClick();
+    askView();
+    setTimeout(navClick, 100);
     // A view renders when it is shown. renav=1 asks for the view on a 400 ms
     // cadence (the operator coming back). The pane page never re-navigates:
     // navigating away is how a page closes its own detail pane.
     if (q.get("renav") === "1" && q.get("pane") !== "1") {
-      setInterval(function () { nav.click(); }, 400);
+      setInterval(askView, 400);
     }
   }
   // filter=all asks the page's own All tab. The fresh-page check after the
@@ -289,8 +316,28 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
       // path to the run page; a board row opens the drawer instead. CDT-717
       // moved the row pick from a button to a real anchor (SPEC-050 D4) — the
       // driver follows it (CDT-811 AC5's recorded re-pin).
-      var host = document.getElementById("ticket-groups");
-      var rows = host ? host.querySelectorAll("a.run-pick[data-run]") : [];
+      // CDT-867 AC1: the pane page lands on a Runs mode, and the timeline's
+      // lane is the shell's plain anchor to the run page — the pane these
+      // witnesses read. (The board's own row answers the drawer, CDT-698-C4,
+      // and the console view left with the seven-item rail; its run-pick list
+      // stays read as the fallback it was before the shell — CDT-717 moved the
+      // row pick to a real anchor, SPEC-050 D4, CDT-811 AC5's re-pin.)
+      // Rows render on every paint of their view, hidden ones included, so the
+      // walk waits for the page's own router to show the view it asked for:
+      // the snippet loads before app.js binds its click listeners, and an
+      // un-prevented anchor click is a real navigation that drops the walk's
+      // page identity.
+      if (document.body.dataset.view !== (view || "board")) {
+        if (++tries < 150) { setTimeout(clickRow, 100); return; }
+        post("pane-miss", q.get("run") + " view=" + document.body.dataset.view, true);
+        return;
+      }
+      var host = document.getElementById("timeline-lanes");
+      var rows = host ? host.querySelectorAll("a.timeline-lane[data-run]") : [];
+      if (!rows.length) {
+        host = document.getElementById("ticket-groups");
+        rows = host ? host.querySelectorAll("a.run-pick[data-run]") : [];
+      }
       for (var i = 0; i < rows.length; i++) {
         if (rows[i].getAttribute("data-run") === q.get("run")) {
           rows[i].click();
@@ -472,11 +519,11 @@ printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"
 LOAD=$(now)
 # Six live pages, one per view: each is a real Chromium on the staged page over
 # http, each navigates through its own nav button, each stamps its own clocks.
-# The pane page (tag "live") is the walk's anchor: it lands on the console
-# view — where the run list renders — and opens the run's detail. Since
-# CDT-788 the page's landing view is the Active board and the Console's run
-# list renders only when its view is shown, so the pane page asks for the
-# console the way an operator does before its row click (CDT-792).
+# The pane page (tag "live") is the walk's anchor: it lands on the Runs list
+# — where the run rows render — and opens the run's detail. CDT-867 AC1 makes
+# that list the rail's Runs row (the console view left the shell with the
+# seven-item rail), so the pane page asks for Runs the way an operator does
+# before its row click (CDT-792's shape, kept).
 open_page() { # $1 page tag, $2 view, $3 pane, $4 renav (1 = return to the view), $5 filter (all)
   local tag=$1 view=$2 pane=$3
   local renav="${4:-}"
@@ -490,7 +537,7 @@ open_page() { # $1 page tag, $2 view, $3 pane, $4 renav (1 = return to the view)
     >"/tmp/live/chromium-$tag.log" 2>&1 &
   PIDS="$PIDS $!"
 }
-open_page live console 1
+open_page live timeline 1
 open_page board board 0
 open_page kanban kanban 0
 open_page timeline timeline 0
@@ -510,16 +557,16 @@ echo "obs  (AC3) page stream anchor: journal head at seq $BASE when the page ope
 # The content record is the live page's own witness sample: the one-shot
 # --dump-dom races the async render (C6 ruling r6), so the serialized DOM is
 # kept as an artifact and recorded as an observation.
-BS=$(view_carries console 0 "$RUN" live || true)
+BS=$(view_carries board 0 "$RUN" live || true)
 if [ -n "$BS" ]; then
-  ok AC1 "the live page renders the journal's run: the console sample $((BS - OPEN_TS)) ms after stream-open names $RUN"
+  ok AC1 "the live page renders the journal's run: the Runs-list sample $((BS - OPEN_TS)) ms after stream-open names $RUN"
 else
-  bad AC1 "no live console sample names the journal's run $RUN"
+  bad AC1 "no live Runs-list sample names the journal's run $RUN"
   echo "--- render faults:"
   grep -o '/witness?name=\(jsreject\|jserror\|fetch-bad\|fetch-fail\|pane-miss\)[^ ]*' "$LOG" | head -6
   echo "--- page-ready sample: $(last_wtext page-ready 0)"
 fi
-dump_page "http://127.0.0.1:8101/?page=dump1&view=console&pane=1&run=$RUN" /tmp/live/dump1.html /tmp/p1
+dump_page "http://127.0.0.1:8101/?page=dump1&view=timeline&pane=1&run=$RUN" /tmp/live/dump1.html /tmp/p1
 echo "obs  (AC1) one-shot --dump-dom: $(wc -c </tmp/live/dump1.html) bytes, $(grep -c -F "$RUN" /tmp/live/dump1.html || true) line(s) name $RUN (C6 r6 race, artifact at /tmp/live/dump1.html)"
 SEEN=""
 for v in board kanban timeline summary triage pane; do

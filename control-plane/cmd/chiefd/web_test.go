@@ -83,6 +83,155 @@ func mustMatch(t *testing.T, name, text string, re *regexp.Regexp) {
 	}
 }
 
+// --- The shell's built page header (CDT-867 AC2, Copy-extract) --------------
+//
+// index.html ships each page header's four parts as mounts —
+// <i data-head="title|crumb|modes|verb"> — and app.js paints them from its
+// PAGE_HEADS table and its canonical fragment literals, one copy of each.
+// shellPageHTML applies the same fill in Go, so a pin reads a header as the
+// page paints it while the markup it names stays shipped text with one owner.
+//
+// The fill rule is the shipped rule and it is deliberately tiny: a mount in a
+// head whose class and data-page-head both name a PAGE_HEADS row is replaced
+// by that row's fragment with every @TOKEN@ cell filled — @CONF@ fills as
+// ` data-conf="value"`, and a row that names none fills it empty. A mount no
+// row asks for, or one left unpainted, fails the fill.
+var shellHeadClasses = []string{
+	"inbox-head", "summary-head", "board-head", "kanban-head",
+	"timeline-head", "chat-head",
+}
+
+func shellFragment(t *testing.T, js, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^const ` + name + ` =\s*'([^']*)';`).FindStringSubmatch(js)
+	if m == nil {
+		t.Fatalf("app.js ships no %s fragment literal", name)
+	}
+	return m[1]
+}
+
+func shellHeadRow(t *testing.T, js, head string) string {
+	t.Helper()
+	start := strings.Index(js, `{ head: "`+head+`",`)
+	if start < 0 {
+		t.Fatalf("app.js's PAGE_HEADS names no %s head", head)
+	}
+	end := strings.Index(js[start:], "},")
+	if end < 0 {
+		t.Fatalf("the %s row never closes", head)
+	}
+	return js[start : start+end]
+}
+
+func shellField(row, key string) string {
+	m := regexp.MustCompile(`(?s)\b` + key + `: "([^"]*)"`).FindStringSubmatch(row)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+func shellConf(value string) string {
+	if value == "" {
+		return ""
+	}
+	return ` data-conf="` + value + `"`
+}
+
+// shellPartHTML is app.js pageHeadHTML: the row's fragment for one mount.
+func shellPartHTML(t *testing.T, js, part, row string) string {
+	t.Helper()
+	switch part {
+	case "title":
+		class := shellField(row, "titleClass")
+		if class == "" {
+			class = "page-title"
+		}
+		return strings.NewReplacer("@CLASS@", class,
+			"@CONF@", shellConf(shellField(row, "titleConf")),
+			"@TITLE@", shellField(row, "title")).
+			Replace(shellFragment(t, js, "PAGE_TITLE_HTML"))
+	case "crumb":
+		return shellFragment(t, js, "PAGE_CRUMB_HTML")
+	case "modes":
+		return shellFragment(t, js, "PAGE_MODES_HTML")
+	case "verb":
+		return strings.NewReplacer("@ID@", shellField(row, "verb"),
+			"@CONF@", shellConf(shellField(row, "verbConf"))).
+			Replace(shellFragment(t, js, "PAGE_VERB_HTML"))
+	}
+	t.Fatalf("the shell builds no %s part", part)
+	return ""
+}
+
+func shellWants(row, part string) bool {
+	switch part {
+	case "crumb":
+		return strings.Contains(row, "crumb: true")
+	case "modes":
+		return strings.Contains(row, "modes: true")
+	}
+	return true
+}
+
+// shellPageHTML returns index.html with every page-header mount filled by the
+// fragment app.js paints for it — the document as the browser's DOM holds it.
+func shellPageHTML(t *testing.T, page, js string) string {
+	t.Helper()
+	out := page
+	for _, head := range shellHeadClasses {
+		row := shellHeadRow(t, js, head)
+		at := strings.Index(out, `<header class="`+head+` page-head" data-page-head="`)
+		if at < 0 {
+			t.Fatalf("index.html ships no %s page head", head)
+		}
+		end := strings.Index(out[at:], "</header>")
+		if end < 0 {
+			t.Fatalf("the %s head never closes", head)
+		}
+		block := out[at : at+end]
+		want := `<header class="` + head + ` page-head" data-page-head="` +
+			shellField(row, "page") + `">`
+		if !strings.HasPrefix(block, want) {
+			t.Errorf("the %s head's page key is not the one its PAGE_HEADS row names: %s",
+				head, block[:strings.Index(block, ">")+1])
+		}
+		filled := block
+		for _, part := range []string{"title", "crumb", "modes", "verb"} {
+			tag := `<i data-head="` + part + `"></i>`
+			if !strings.Contains(filled, tag) {
+				continue
+			}
+			if !shellWants(row, part) {
+				t.Errorf("the %s head mounts %s, which its PAGE_HEADS row does not ask for",
+					head, part)
+			}
+			filled = strings.ReplaceAll(filled, tag, shellPartHTML(t, js, part, row))
+		}
+		out = out[:at] + filled + out[at+end:]
+	}
+	if n := strings.Count(out, `<i data-head=`); n != 0 {
+		t.Errorf("%d page-header mounts are left unpainted: a part ships no fragment", n)
+	}
+	return out
+}
+
+// shellHeadHTML is one page header as the page paints it: the shipped head,
+// with its built parts filled.
+func shellHeadHTML(t *testing.T, page, js, head string) string {
+	t.Helper()
+	doc := shellPageHTML(t, page, js)
+	start := strings.Index(doc, `<header class="`+head+` page-head" data-page-head="`)
+	if start < 0 {
+		t.Fatalf("index.html ships no %s page head", head)
+	}
+	end := strings.Index(doc[start:], "</header>")
+	if end < 0 {
+		t.Fatalf("the %s head never closes", head)
+	}
+	return doc[start : start+end]
+}
+
 var (
 	// The home view (CDT-697 AC1): the two-pane triage is the main view, and
 	// the console carries the ticket-group container.
@@ -1290,6 +1439,10 @@ func TestTheHomeIsTheTwoPaneTriage(t *testing.T) {
 	page := webAsset(t, "index.html")
 	css := webAsset(t, "style.css")
 
+	// The head's parts are built from the shell's table (CDT-867 Copy-extract):
+	// read the page as the browser's DOM holds it.
+	page = shellPageHTML(t, page, webAsset(t, "app.js"))
+
 	homeEnd := strings.Index(page, `<section id="route-view"`)
 	if homeEnd < 0 {
 		t.Fatal(`index.html ships no <section id="route-view"> — the home boundary is unpinned`)
@@ -1335,14 +1488,21 @@ func TestTheHomeIsTheTwoPaneTriage(t *testing.T) {
 		}
 	}
 
-	// The exits: the console rides the nav; the route form opens from the
-	// screens' own Run-ticket verbs (CDT-763-F2 T13 — the rail is
-	// chief-linear's _side.html and carries no route row).
-	for _, want := range []string{`id="summary-run-ticket"`,
-		`id="board-run-ticket"`, `id="nav-console"`} {
+	// The exits: the console rides no nav (CDT-867 AC1 retires its rail row,
+	// and the router never paints it); the route form opens from the page
+	// headers' Run a ticket verbs, which are the seam CDT-869 fills (T13's
+	// rule, re-keyed: the rail carries no route row and the verbs name the
+	// hook, not a view).
+	for _, want := range []string{
+		`id="needs-run-ticket"`, `id="summary-run-ticket"`,
+		`id="board-run-ticket"`, `id="kanban-run-ticket"`,
+	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page ships no route exit %s", want)
 		}
+	}
+	if strings.Contains(page, `id="nav-console"`) {
+		t.Error(`the rail carries a nav-console row: the shell is four rows (CDT-867 AC1)`)
 	}
 }
 
@@ -1601,7 +1761,7 @@ func TestANeedsYouRunNeverShowsPlainRunning(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function updateNavNeeds\(n\) \{.*dot\.textContent = String\(n\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderInbox\(rows\).*updateNavNeeds\(waiting\)`))
+		`(?s)function renderInbox\(rows\).*updateRailCounts\(rows, waiting\)`))
 
 	// The state word (CDT-763-C4 re-pin of the CDT-697 AC5 pin): every
 	// screen's state text is the screen's word from STATE_FORMS — a stalled
@@ -1766,11 +1926,12 @@ func TestTheStateTableWordsAndIconsEveryState(t *testing.T) {
 
 // --- CDT-698-C1: the shell — one header, every view one click away -----
 
-// AC1: the header navigates to every view in one click — the home (Needs
-// you), and the Runs, Board, Kanban, Timeline, Chat, and Console sections,
-// each built by its epic child. The rail is chief-linear's _side.html
-// (CDT-763-F2 T13): seven rows — the six items plus Today under the
-// Summary section — and no route row (the Run-ticket verbs open the form).
+// AC1: the rail navigates to every page in one click. CDT-867 AC1 drops it
+// from seven rows to four — Needs you (the live open-halt count), Runs (the
+// live active-run count), Chat, then the "Summary" section with Today — and
+// Board, Timeline, and Console leave the rail: the first two are view modes of
+// Runs and the third is gone (SPEC-056 ### CDT-867 AC1, JOURNEY.md § 5). There
+// is no route row (the Run-ticket verbs open the seam, T13).
 func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
@@ -1780,14 +1941,36 @@ func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 	if nav == nil {
 		t.Fatal("index.html ships no header view nav")
 	}
-	for _, id := range []string{"nav-summary", "nav-triage", "nav-board",
-		"nav-kanban", "nav-timeline", "nav-chat", "nav-console"} {
-		if !strings.Contains(nav[1], `id="`+id+`"`) {
+	// The four rows, in order, with the Summary section leading Today.
+	var at = -1
+	for _, id := range []string{"nav-triage", "nav-runs", "nav-chat", "nav-summary"} {
+		where := strings.Index(nav[1], `id="`+id+`"`)
+		if where < 0 {
 			t.Errorf("the header nav lacks the %s button", id)
+			continue
+		}
+		if where < at {
+			t.Errorf("the header nav puts %s out of order: the rail is Needs you, Runs, Chat, Today", id)
+		}
+		at = where
+	}
+	if n := strings.Count(nav[1], "<button"); n != 4 {
+		t.Errorf("the header nav carries %d rows, want the shell's four (CDT-867 AC1)", n)
+	}
+	for _, gone := range []string{"nav-board", "nav-kanban", "nav-timeline",
+		"nav-console", "nav-route"} {
+		if strings.Contains(nav[1], `id="`+gone+`"`) {
+			t.Errorf("the header nav carries the %s row: the rail is four rows (CDT-867 AC1)", gone)
 		}
 	}
-	if strings.Contains(nav[1], `id="nav-route"`) {
-		t.Error("the header nav carries a route row: the rail is _side.html's seven rows (T13)")
+	// The two live counts ride their rows (AC1).
+	for _, want := range []string{`id="nav-needs-dot"`, `id="nav-runs-dot"`} {
+		if !strings.Contains(nav[1], want) {
+			t.Errorf("the header nav carries no %s: the row prints no live count", want)
+		}
+	}
+	if !strings.Contains(nav[1], `<div class="nav-sec" aria-hidden="true">Summary</div>`) {
+		t.Error(`the header nav ships no "Summary" section: Today rides it (AC1)`)
 	}
 	// Every view section ships closed (built since C7; the epic has no
 	// placeholder left).
@@ -1796,12 +1979,56 @@ func TestTheHeaderNavigatesEveryViewInOneClick(t *testing.T) {
 		mustMatch(t, "index.html", page,
 			regexp.MustCompile(`<section id="`+id+`"[^>]*hidden[^>]*>`))
 	}
-	// One table drives the nav: every view names its button.
+	// One table drives the nav: the views that own a row name it, and the
+	// Runs page's two secondary modes name none (they ride the Runs row).
+	table := regexp.MustCompile(`(?s)const VIEWS = \[(.*?)\];`).FindStringSubmatch(js)
+	if table == nil {
+		t.Fatal("app.js ships no VIEWS table")
+	}
+	rows := []string{
+		`["summary", "nav-summary", "view-summary"],`,
+		`["triage", "nav-triage", ""],`,
+		`["board", "nav-runs", "view-board"],`,
+		`["kanban", "", "view-kanban"],`,
+		`["timeline", "", "view-timeline"],`,
+		`["chat", "nav-chat", "view-chat"],`,
+	}
+	prev := -1
+	for _, want := range rows {
+		at := strings.Index(table[1], want)
+		if at < 0 {
+			t.Errorf("the VIEWS table ships no %s: the view has no row or section", want)
+			continue
+		}
+		if at < prev {
+			t.Errorf("the VIEWS table puts %s out of order", want)
+		}
+		prev = at
+	}
+	if strings.Contains(table[1], "nav-console") || strings.Contains(table[1], `"console",`) {
+		t.Error(`the VIEWS table carries the console view: the shell has no console page (CDT-867 AC1)`)
+	}
+	// The Runs row is current for every Runs mode and for an open run.
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)const VIEWS = \[.*?"nav-summary".*"nav-triage".*`+
-			`"nav-board".*"nav-kanban".*"nav-timeline".*"nav-chat".*\];`))
+		regexp.MustCompile(`(?s)const RAIL_ROW = \{[^}]*board: "board", kanban: "board", `+
+			`timeline: "board", detail: "board",[^}]*\};`))
+	// The row's element id rides the same table the conformance lanes read
+	// (CDT-867 AC1, Copy-extract): one mark, one map.
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)const RAIL_ROW_ID = \{\s*`+
+			`summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",\s*`+
+			`board: "nav-runs", kanban: "nav-runs", timeline: "nav-runs", detail: "nav-runs",\s*\};`))
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`(?s)function showView\(view\) \{.*?document\.body\.dataset\.view = view;`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function showView\(view\) \{.*?const railRow = RAIL_ROW_ID\[view\] \|\| "";`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function showView\(view\) \{.*?if \(id === railRow\) \$\(id\)\.setAttribute\("aria-current", "page"\);`))
+	// The lanes read the tables off the page, so no lane mirrors the shell.
+	for _, tbl := range []string{"PAGE_HEADS", "RAIL_ROW", "RAIL_ROW_ID", "RUNS_MODE_KEYS"} {
+		mustMatch(t, "app.js", js,
+			regexp.MustCompile(`(?m)^window\.`+tbl+` = `+tbl+`;$`))
+	}
 	// A view hides the home behind it, like detail and the console.
 	for _, view := range []string{"summary", "board", "kanban", "timeline", "chat"} {
 		mustMatch(t, "style.css", css,
@@ -4035,6 +4262,10 @@ func TestTheSummaryHeadlineStatesTheLiveSituation(t *testing.T) {
 func TestTheSummaryNeedsCardsCarryOneActionAndDetails(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
+	// The head's parts are built from the shell's table (CDT-867 Copy-extract):
+	// read the page as the browser's DOM holds it.
+	page = shellPageHTML(t, page, webAsset(t, "app.js"))
+
 	rules := summaryRulesFor(t, js)
 	ref, _ := time.Parse(time.RFC3339, summaryRefTS)
 	reading := readSummary(t, rules, summaryFixtureRows(t), ref)
@@ -4773,24 +5004,56 @@ func TestTheSummarySectionsOpenTheRunsViewOnTheirGroup(t *testing.T) {
 		`(?s)function gotoView\(view\) \{.*if \(view !== "board"\) runsGroupFilter = "";`))
 }
 
-// AC4: the Summary's "Run a ticket" button opens the route form, riding the
-// nav's own path to it. The Console's route flow is unchanged: the form posts
-// POST /v1/route.
-func TestTheSummaryRunTicketButtonOpensTheRouteForm(t *testing.T) {
+// AC4 (CDT-790) re-keyed by SPEC-056 ### CDT-867 AC2: every page header's
+// "Run a ticket" verb invokes the one placeholder seam — it opens no view, and
+// the router never paints the route form. The seam records
+// body[data-run-ticket="open"] and builds no dialog: CDT-869 fills it. The
+// route form and the verb it posts stay in the page, unreached.
+func TestThePageHeaderRunTicketVerbsOpenTheSeam(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
+	built := shellPageHTML(t, page, js)
 
-	if !strings.Contains(page,
-		`<button id="summary-run-ticket" type="button" class="b p">Run ticket</button>`) {
-		t.Error(`index.html ships no "Run ticket" verb in the Today head`)
+	// Copy-extract (CDT-867 AC2): the verb is the shell's one fragment. The
+	// markup ships once, in app.js, and every head gets it from its row.
+	if n := strings.Count(js, "data-run-ticket-open@CONF@"); n != 1 {
+		t.Errorf("app.js ships %d Run a ticket verb fragments, want the shell's one", n)
+	}
+	if n := strings.Count(page, "data-run-ticket-open"); n != 0 {
+		t.Errorf("index.html carries %d Run a ticket verb copies: the fragment is the shell's one", n)
+	}
+	for _, id := range []string{"needs-run-ticket", "board-run-ticket",
+		"kanban-run-ticket", "timeline-run-ticket", "chat-run-ticket",
+		"summary-run-ticket"} {
+		want := `<button id="` + id + `" type="button" class="b p" data-run-ticket-open`
+		if !strings.Contains(built, want) {
+			t.Errorf("the shell builds no seam verb %s", want)
+		}
+	}
+	if n := strings.Count(built, "data-run-ticket-open"); n != 6 {
+		t.Errorf("the painted page carries %d seam verbs, want the shell's six", n)
 	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`\$\("summary-run-ticket"\)\.addEventListener\("click", \(\) => gotoView\("route"\)\);`))
-
-	// One path to a view for the nav and the button alike, so the route form
-	// opens the way it always has, with an open run detail closed first.
+		`for \(const verb of document\.querySelectorAll\("\[data-run-ticket-open\]"\)\) \{\s*`+
+			`verb\.addEventListener\("click", \(\) => openRunTicket\(\)\);`))
+	// The hook: the body attribute is the one open record, and the pair is the
+	// only writer.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function gotoView\(view\) \{.*closeDetail\(false\).*showView\(view\);`))
+		`(?s)function openRunTicket\(\) \{.*document\.body\.dataset\.runTicket = "open";`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function closeRunTicket\(\) \{.*delete document\.body\.dataset\.runTicket;`))
+	// The phone keeps its full-width verb, and it rides the same hook.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("mobile-run-ticket"\)\.addEventListener\("click", \(\) => openRunTicket\(\)\);`))
+	// No verb routes to the route form: the router never paints it (AC3).
+	if strings.Contains(js, `gotoView("route")`) {
+		t.Error(`app.js navigates to the route view: the route form is a seam, not a page (CDT-867 AC3)`)
+	}
+
+	// One path to a view for the nav, so a nav click opens with an open run
+	// detail closed first, and the seam closes with the navigation.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function gotoView\(view\) \{.*closeDetail\(false\).*closeRunTicket\(\).*showView\(view\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`\$\(id\)\.addEventListener\("click", \(\) => gotoView\(view\)\);`))
 
@@ -5198,6 +5461,10 @@ func surfaceVerbOrder(rules boardRules, b inboxReading) []string {
 func TestTheBoardListsEveryRunByStateHostTicketAndAge(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
+	// The head's parts are built from the shell's table (CDT-867 Copy-extract):
+	// read the page as the browser's DOM holds it.
+	page = shellPageHTML(t, page, webAsset(t, "app.js"))
+
 	rules := boardRulesFor(t, js)
 	rows := summaryFixtureRows(t)
 
@@ -5901,6 +6168,10 @@ func kanbanColumnOf(cols []kanbanColumnReading, key string) (kanbanColumnReading
 func TestTheKanbanShowsTheArtboardsFourColumnsByDefault(t *testing.T) {
 	js := webAsset(t, "app.js")
 	page := webAsset(t, "index.html")
+	// The head's parts are built from the shell's table (CDT-867 Copy-extract):
+	// read the page as the browser's DOM holds it.
+	page = shellPageHTML(t, page, webAsset(t, "app.js"))
+
 	rules := kanbanRulesFor(t, js)
 	rows := summaryFixtureRows(t)
 
@@ -7459,29 +7730,153 @@ func TestTheKanbanCardNamesARunTitledAsItsTicketOnce(t *testing.T) {
 	}
 }
 
-// AC1 and AC4 (CDT-763-C6, rulings F2 and F5): the board's head is the
-// artboard's — the "Run board" title on the board's face, the Host and
-// Workflow filter chips, and the "+ Run ticket" verb (Kanban.html:22-31). The
-// R2 toggle row stays beside them (CDT-753-C6). Headlessly verifiable here:
-// the shipped markup, the artboard's chip box in CSS, and the cycle the chips
-// run. NOT verifiable without a browser: the pixels.
-func TestTheKanbanHeadCarriesTheBoardsTitleItsFiltersAndItsVerb(t *testing.T) {
+// AC2 (CDT-867, Copy-extract under SPEC-003): the page header's parts are the
+// shell's, not six copies of markup. index.html mounts one part per head,
+// app.js ships one canonical fragment per part and one table that says which
+// head gets which, and the conformance lanes read those tables off the page
+// instead of restating them.
+func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	for _, frag := range []string{"PAGE_TITLE_HTML", "PAGE_CRUMB_HTML",
+		"PAGE_MODES_HTML", "PAGE_VERB_HTML"} {
+		if n := strings.Count(js, "const "+frag+" ="); n != 1 {
+			t.Errorf("app.js ships %d %s fragment literals, want the shell's one", n, frag)
+		}
+	}
+	for _, banned := range []string{`class="page-title"`, `data-page-crumb`,
+		`class="page-modes"`, `data-run-ticket-open`} {
+		if n := strings.Count(page, banned); n != 0 {
+			t.Errorf("index.html carries %d copies of %s: the shell's parts ship once, as fragments",
+				n, banned)
+		}
+	}
+	if n := strings.Count(page, "<i data-head="); n != 20 {
+		t.Errorf("index.html mounts %d header parts, want the shell's twenty "+
+			"(6 titles, 5 crumbs, 3 mode groups, 6 verbs)", n)
+	}
+
+	// The one table: the head, its page, its title, and its verb.
+	type row struct{ head, page, title, verb string }
+	for _, w := range []row{
+		{"inbox-head", "needs", "Needs you", "needs-run-ticket"},
+		{"summary-head", "today", "Today", "summary-run-ticket"},
+		{"board-head", "runs", "Runs", "board-run-ticket"},
+		{"kanban-head", "runs", "Runs", "kanban-run-ticket"},
+		{"timeline-head", "runs", "Runs", "timeline-run-ticket"},
+		{"chat-head", "chat", "Chat", "chat-run-ticket"},
+	} {
+		r := shellHeadRow(t, js, w.head)
+		if got := shellField(r, "page"); got != w.page {
+			t.Errorf("the %s row names page %q, want %q", w.head, got, w.page)
+		}
+		if got := shellField(r, "title"); got != w.title {
+			t.Errorf("the %s row titles itself %q, want %q (AC2)", w.head, got, w.title)
+		}
+		if got := shellField(r, "verb"); got != w.verb {
+			t.Errorf("the %s row names verb %q, want %q (AC2)", w.head, got, w.verb)
+		}
+	}
+	if n := strings.Count(js, `{ head: "`); n != 6 {
+		t.Errorf("PAGE_HEADS carries %d rows, want the shell's six", n)
+	}
+
+	// The painted page holds each part at the count the AC names, and no mount.
+	built := shellPageHTML(t, page, js)
+	for _, pair := range []struct {
+		needle string
+		n      int
+	}{
+		{"data-run-ticket-open", 6}, {"data-page-crumb", 5},
+		{"data-runs-modes", 3}, {`data-runs-mode="list"`, 3},
+		{`<i data-head=`, 0},
+	} {
+		if n := strings.Count(built, pair.needle); n != pair.n {
+			t.Errorf("the built page carries %d %s, want %d", n, pair.needle, pair.n)
+		}
+	}
+
+	// The shape tables reach the lanes as the page's own.
+	for _, tbl := range []string{"PAGE_HEADS", "RAIL_ROW", "RAIL_ROW_ID", "RUNS_MODE_KEYS"} {
+		mustMatch(t, "app.js", js,
+			regexp.MustCompile(`(?m)^window\.`+tbl+` = `+tbl+`;$`))
+	}
+	// Byte-identity (SPEC-002's canonical-text pattern): each canonical table
+	// line ships once, in app.js, and appears in no lane file.
+	for _, line := range []string{
+		`summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",`,
+		`board: "nav-runs", kanban: "nav-runs", timeline: "nav-runs", detail: "nav-runs",`,
+		`board: "board", kanban: "board", timeline: "board", detail: "board",`,
+		`const RUNS_MODE_KEYS = { board: "list", kanban: "board", timeline: "timeline" };`,
+	} {
+		if n := strings.Count(js, line); n != 1 {
+			t.Errorf("the canonical line %s ships %d times in app.js, want once", line, n)
+		}
+	}
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+	dl := webSourceFile(t, filepath.Join("conformance", "deep-links", "test.sh"))
+	walk := webSourceFile(t, filepath.Join("conformance", "stream", "live", "walk.sh"))
+	for name, lane := range map[string]string{"geometry.js": geo, "deep-links/test.sh": dl,
+		"stream/live/walk.sh": walk} {
+		for _, banned := range []string{
+			`const RAIL_ROW = {`, `var NAV_ROW = {`, `var MODE_TAB = {`,
+			`summary: "nav-summary", triage: "nav-triage", chat: "nav-chat",`,
+			`board: "board", kanban: "board", timeline: "board", detail: "board",`,
+		} {
+			if strings.Contains(lane, banned) {
+				t.Errorf("%s ships a copy of the shell's shape (%s): the lane reads the page's own table",
+					name, banned)
+			}
+		}
+	}
+	if !strings.Contains(geo, `(window.RAIL_ROW || {})[view] || view`) {
+		t.Error("geometry.js does not read the page's own RAIL_ROW")
+	}
+	for _, lane := range []string{dl, walk} {
+		if !strings.Contains(lane, "window.RAIL_ROW_ID") ||
+			!strings.Contains(lane, "window.RUNS_MODE_KEYS") {
+			t.Error("a lane drives the shell without the page's own tables")
+		}
+	}
+}
+
+// AC1 and AC4 (CDT-763-C6, rulings F2 and F5), re-keyed by SPEC-056
+// ### CDT-867 AC2: the columns are a view MODE of the Runs page, so the head
+// carries the page title "Runs" (never "Board"), the breadcrumb back to Needs
+// you, the three view-mode tabs with Board marked, the Host and Workflow
+// filter chips, and the "Run a ticket" verb. The R2 toggle row stays beside
+// them (CDT-753-C6). Headlessly verifiable here: the shipped markup, the
+// artboard's chip box in CSS, and the cycle the chips run. NOT verifiable
+// without a browser: the pixels.
+func TestTheKanbanHeadCarriesTheRunsTitleItsFiltersAndItsVerb(t *testing.T) {
 	page := webAsset(t, "index.html")
 	css := webAsset(t, "style.css")
 
-	// The artboard's title, in the head (T14, kanban.html: the Board title on
-	// the 44 px bar). The board never words it "Run board" or "Runs by state".
-	mustMatch(t, "index.html", page, regexp.MustCompile(`(?s)<header class="kanban-head">.*<h2>Board</h2>`))
-	if strings.Contains(page, "Runs by state") {
-		t.Error(`the board head still carries the title "Runs by state"`)
+	// The page header, on the 44 px bar, titled for the page and not the mode.
+	head := kanbanHeadHTML(t, page)
+	for _, want := range []string{
+		`data-page-head="runs"`,
+		`<a class="b g page-crumb" href="/needs" data-page-crumb>‹ Needs you</a>`,
+		`<h1 class="page-title">Runs</h1>`,
+		`<a class="tab" href="/runs?view=board" data-runs-mode="board">Board</a>`,
+	} {
+		if !strings.Contains(head, want) {
+			t.Errorf("the board mode's head ships no %s", want)
+		}
+	}
+	if strings.Contains(head, "<h2>Board</h2>") || strings.Contains(page, "Runs by state") {
+		t.Error(`the board mode's head titles itself "Board": the title is Runs in every mode (AC2)`)
 	}
 
-	// The verb wears the artboard's text, and the head carries none of the
-	// board's old "Run a ticket" wording. Every other screen keeps that rail
-	// label; the ban is the head's.
-	mustMatch(t, "index.html", page, regexp.MustCompile(`id="kanban-run-ticket"[^>]*>Run ticket</button>`))
-	if strings.Contains(kanbanHeadHTML(t, page), "Run a ticket") {
-		t.Error(`the board's verb still reads "Run a ticket"`)
+	// The verb wears the shell's text, marked as the seam's opener. It is
+	// the shell's one fragment, mounted by this head's row (Copy-extract).
+	if !strings.Contains(head,
+		`id="kanban-run-ticket" type="button" class="b p" data-run-ticket-open`) {
+		t.Error("the board mode's head builds no Run a ticket verb (CDT-867 AC2)")
+	}
+	if !strings.Contains(head, "Run a ticket") {
+		t.Error(`the board's verb does not read "Run a ticket" (CDT-867 AC2)`)
 	}
 
 	// The artboard's tabs: All and Active, marked with the runs screen's
@@ -7510,11 +7905,12 @@ func TestTheKanbanHeadCarriesTheBoardsTitleItsFiltersAndItsVerb(t *testing.T) {
 	mustMatch(t, "index.html", page, regexp.MustCompile(`id="kanban-toggles" class="kanban-toggles"`))
 
 	// The title wears the page's own face at the artboard's 13 px (T14/T16 —
-	// the canvas 32 px face died; the head is the 44 px bar's 13 px/600).
-	head := cssBlock(t, css, ".kanban-head h2")
+	// the canvas 32 px face died; the head is the 44 px bar's 13 px/600), on
+	// the shell's own title rule (CDT-867 AC2).
+	titleRules := cssBlock(t, css, ".page-title")
 	for _, want := range []string{"font-size: 13px", "font-weight: 600"} {
-		if !strings.Contains(head, want) {
-			t.Errorf("the board's h2 rule omits %s", want)
+		if !strings.Contains(titleRules, want) {
+			t.Errorf("the shell's .page-title rule omits %s", want)
 		}
 	}
 	// The chip rides the board's own template — the R2 toggle row's box, in
@@ -7569,15 +7965,7 @@ func TestTheKanbanHeadCarriesTheBoardsTitleItsFiltersAndItsVerb(t *testing.T) {
 // kanbanHeadHTML is the board's head block, the ban's scope.
 func kanbanHeadHTML(t *testing.T, page string) string {
 	t.Helper()
-	start := strings.Index(page, `<header class="kanban-head">`)
-	if start < 0 {
-		t.Fatal("index.html ships no kanban head")
-	}
-	end := strings.Index(page[start:], "</header>")
-	if end < 0 {
-		t.Fatal("the kanban head never closes")
-	}
-	return page[start : start+end]
+	return shellHeadHTML(t, page, webAsset(t, "app.js"), "kanban-head")
 }
 
 // AC2 (CDT-763-C6 ruling F2): the filters narrow the board, and their values
@@ -8396,39 +8784,48 @@ func TestTheTimelineIsBuiltOnTheArtboardLayout(t *testing.T) {
 	}
 }
 
-// CDT-763-C7 (rulings G5, G6, G7): the Timeline head is the board's — the
-// "Today" title on the heading chrome, the live day · runs · node line beside
-// it, and the Timeline/Table group at the head's right edge as static chrome.
-// The view ships no verb: run entry lives on Main and on the board.
-func TestTheTimelineHeadCarriesTheBoardsTitleItsDataLineAndItsToggle(t *testing.T) {
+// CDT-763-C7 (rulings G5, G6, G7) as re-keyed by SPEC-056 ### CDT-867 AC2:
+// the timeline is a view MODE of the Runs page, so its head is the page
+// header — the breadcrumb, the page title "Runs", the mode tabs with Timeline
+// marked, the live day · runs · node line beside them, and the "Run a ticket"
+// verb ruling G6 withheld from a page that has since become a mode. The
+// Bars/Table group stays as static chrome (G7).
+func TestTheTimelineHeadCarriesTheRunsTitleItsDataLineAndItsToggle(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	head := regexp.MustCompile(`(?s)<header class="timeline-head">(.*?)</header>`).
-		FindStringSubmatch(page)
-	if head == nil {
-		t.Fatal("index.html ships no timeline head")
+	// The head is built from the shell's table (CDT-867 Copy-extract): read
+	// it as the page paints it.
+	head := shellHeadHTML(t, page, js, "timeline-head")
+	// The title is the page's, not the mode's, on the 44 px bar; the data line
+	// rides the head's right.
+	if !strings.Contains(head, `<h1 class="page-title" data-conf="timeline-title">Runs</h1>`) {
+		t.Error(`the timeline head ships no "Runs" title marked timeline-title`)
 	}
-	// The title is the board's static heading chrome (T14, timeline.html: the
-	// Timeline title on the 44 px bar); the data line rides the head's right.
-	if !strings.Contains(head[0], `<h2 data-conf="timeline-title">Timeline</h2>`) {
-		t.Error(`the timeline head ships no "Timeline" title marked timeline-title`)
+	for _, want := range []string{
+		`<a class="b g page-crumb" href="/needs" data-page-crumb>‹ Needs you</a>`,
+		`<a class="tab" href="/runs?view=timeline" data-runs-mode="timeline">Timeline</a>`,
+	} {
+		if !strings.Contains(head, want) {
+			t.Errorf("the timeline head ships no %s", want)
+		}
 	}
-	if !strings.Contains(head[0], `id="timeline-count" class="timeline-count" data-conf="timeline-head"`) {
+	if !strings.Contains(head, `id="timeline-count" class="timeline-count" data-conf="timeline-head"`) {
 		t.Error("the timeline head's data line carries no timeline-head marker")
 	}
 	// The display group is the artboard's tabs (timeline.html:10: the lit tab
 	// beside the title, the Table tab after it), and the page implements no
 	// Table view (ruling G7). CDT-763-F3 ruling T7 words the lit tab "Bars" —
-	// the title already says Timeline.
+	// the mode tab says Timeline.
 	for _, want := range []string{`data-conf="timeline-toggle"`, ">Bars</span>", ">Table</span>"} {
-		if !strings.Contains(head[0], want) {
+		if !strings.Contains(head, want) {
 			t.Errorf("the timeline head's display group ships no %s", want)
 		}
 	}
-	if strings.Contains(head[0], "Run a ticket") {
-		t.Error(`the timeline head carries a "Run a ticket" verb (ruling G6)`)
+	// CDT-867 AC2: the page header carries the Run a ticket verb in every mode.
+	if !strings.Contains(head, `id="timeline-run-ticket" type="button" class="b p" data-run-ticket-open`) {
+		t.Error(`the timeline head ships no "Run a ticket" verb (CDT-867 AC2)`)
 	}
 
 	// The data line's words: the day, the runs the view draws, and the page's
@@ -8472,13 +8869,15 @@ func TestTheTimelineHeadCarriesTheBoardsTitleItsDataLineAndItsToggle(t *testing.
 		t.Error("the timeline data line lost the artboard's 12px t3 type")
 	}
 
-	// Ruling G6: the verb is gone from every shipped surface — markup, wiring,
-	// and the stylesheet's wide and narrow rules.
-	for _, name := range []string{"index.html", "app.js", "style.css"} {
-		body := map[string]string{"index.html": page, "app.js": js, "style.css": css}[name]
-		if strings.Contains(body, "timeline-run-ticket") {
-			t.Errorf("%s still names timeline-run-ticket (ruling G6)", name)
-		}
+	// Ruling G6 retired with CDT-867 AC2: the timeline is a mode of the Runs
+	// page, and the page header carries the Run a ticket verb in every mode.
+	// The verb is wired through the shell's one seam marker, not by id.
+	if !strings.Contains(head,
+		`id="timeline-run-ticket" type="button" class="b p" data-run-ticket-open`) {
+		t.Error(`the timeline head builds no Run a ticket verb (CDT-867 AC2)`)
+	}
+	if !strings.Contains(js, `querySelectorAll("[data-run-ticket-open]")`) {
+		t.Error(`app.js wires no [data-run-ticket-open] verbs: the page headers' verbs are inert`)
 	}
 }
 
@@ -8790,6 +9189,10 @@ func TestAClickOnTheTimelineOpensTheBoardDrawer(t *testing.T) {
 		}
 	}
 
+	// The head's parts are built from the shell's table (CDT-867 Copy-extract):
+	// read the page as the browser's DOM holds it.
+	page = shellPageHTML(t, page, js)
+
 	// The drawer is C4's, docked into the runs view the pick came from: no
 	// second drawer, no second gate. The timeline's slot is gone (T14), so the
 	// dock names no timeline branch.
@@ -8808,14 +9211,14 @@ func TestAClickOnTheTimelineOpensTheBoardDrawer(t *testing.T) {
 		t.Error("dockBoardDrawer docks into the timeline slot: the artboard's timeline has no det pane (T14)")
 	}
 
-	// CDT-763-C7 ruling G6: the view carries no verb. Run entry lives on the
-	// runs and board screens, the board's Timeline header draws none, and the
-	// deleted #timeline-run-ticket must stay deleted.
-	if strings.Contains(page, `id="timeline-run-ticket"`) {
-		t.Error("index.html mounts a Run a ticket verb on the timeline view (ruling G6)")
+	// CDT-867 AC2 retires ruling G6's ban: the timeline is a mode of the Runs
+	// page and its page header carries the Run a ticket verb, wired through
+	// the shell's one seam marker.
+	if !strings.Contains(page, `id="timeline-run-ticket"`) {
+		t.Error("index.html ships no Run a ticket verb on the timeline mode (CDT-867 AC2)")
 	}
-	if strings.Contains(js, `"timeline-run-ticket"`) {
-		t.Error("app.js wires a Run a ticket verb on the timeline view (ruling G6)")
+	if strings.Contains(js, `$("timeline-run-ticket")`) {
+		t.Error("app.js wires the timeline verb by id: every header verb rides the one seam marker")
 	}
 
 	// The empty journal says so in words, on the board's own line.
@@ -8845,6 +9248,10 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
+	// The head's parts are built from the shell's table (CDT-867 Copy-extract):
+	// read the page as the browser's DOM holds it.
+	page = shellPageHTML(t, page, webAsset(t, "app.js"))
+
 	chat := regexp.MustCompile(`(?s)<section id="view-chat".*?\n  </section>`).
 		FindStringSubmatch(page)
 	if chat == nil {
@@ -8861,10 +9268,13 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 	mustMatch(t, "index.html", page,
 		regexp.MustCompile(`<section id="view-chat"[^>]*hidden[^>]*>`))
 
-	// The artboard's head is the board head: the view's name over the
-	// one-line brief (chief-linear chat.html).
+	// The page header (CDT-867 AC2): the breadcrumb back to Needs you, the
+	// view's name over the one-line brief, and the Run a ticket verb.
 	for _, want := range []string{
-		`<h2>Chat</h2>`, `class="chat-sub"`, `data-conf="chat-sub"`,
+		`<a class="b g page-crumb" href="/needs" data-page-crumb>‹ Needs you</a>`,
+		`<h1 class="page-title">Chat</h1>`, `class="chat-sub"`,
+		`data-conf="chat-sub"`,
+		`id="chat-run-ticket" type="button" class="b p" data-run-ticket-open`,
 		`<ol id="thread" class="chat-thread"`,
 	} {
 		if !strings.Contains(chat[0], want) {
@@ -8889,12 +9299,13 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 		}
 	}
 
-	// The composer posts the page's one corrections verb, and its pills
-	// open the route form on the nav's own path.
+	// The composer posts the page's one corrections verb, and its pills open
+	// the Run a ticket seam with the kind they name (CDT-867 AC2) — the router
+	// never paints the route form.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)\$\("chat-composer"\)\.addEventListener\("submit", async \(ev\) => \{(.*?)\n\}\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)\$\("chat-pills"\)\.addEventListener\("click".*gotoView\("route"\)`))
+		`(?s)\$\("chat-pills"\)\.addEventListener\("click".*openRunTicket\(\)`))
 
 	// CDT-763-F3 ruling T8 retires the composer's run picker: no page surface
 	// carries a #chat-run control any more (TestTheChatComposerSendsToTheImplicitRun
@@ -9430,30 +9841,35 @@ func TestTheCommandPaletteIsAnOverlayNotAView(t *testing.T) {
 		t.Error("showView touches the palette: the overlay must not ride the view switch")
 	}
 
-	// The shortcut opens it from every view: the keydown carries the Ctrl
-	// and Cmd fold and no view guard.
+	// ⌘K / Ctrl+K is the Run a ticket seam's shortcut from every page
+	// (CDT-867 AC2): the keydown carries the Ctrl and Cmd fold and no view
+	// guard. The palette keeps its markup and its JS, unreached — CDT-869
+	// owns the dialog the seam fills.
 	open := regexp.MustCompile(`(?s)document\.addEventListener\("keydown", \(ev\) => \{(.*?)\}\);`).
 		FindAllStringSubmatch(js, -1)
 	var shortcut string
 	for _, h := range open {
-		if strings.Contains(h[1], "openPalette()") {
+		if strings.Contains(h[1], "toggleRunTicket()") {
 			shortcut = h[1]
 		}
 	}
 	if shortcut == "" {
-		t.Fatal("app.js ships no keydown handler that opens the palette")
+		t.Fatal("app.js ships no keydown handler that opens the Run a ticket seam")
 	}
 	if !strings.Contains(shortcut, "ev.ctrlKey || ev.metaKey") ||
 		!strings.Contains(shortcut, `ev.key !== "k"`) {
-		t.Error("the palette shortcut does not fold Ctrl and Cmd (the Mac keyboard)")
+		t.Error("the Run a ticket shortcut does not fold Ctrl and Cmd (the Mac keyboard)")
 	}
 	if strings.Contains(shortcut, "dataset.view") {
-		t.Error("the palette shortcut carries a view guard: it must open from every view")
+		t.Error("the shortcut carries a view guard: it must open from every page")
 	}
-	// Esc closes the palette first, so the run page and the drawer beneath
-	// it stay as they were.
+	if strings.Contains(shortcut, "openPalette()") {
+		t.Error("⌘K opens the command palette: the shortcut is the seam's (CDT-867 AC2)")
+	}
+	// Esc closes the seam first, then the palette, so the run page and the
+	// drawer beneath it stay as they were.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)if \(ev\.key !== "Escape"\) return;.*?if \(!\$\("palette-backdrop"\)\.hidden\) \{\s*closePalette\(\);.*?closeDetail\(\)`))
+		`(?s)if \(ev\.key !== "Escape"\) return;.*?if \(isRunTicketOpen\(\)\) \{\s*closeRunTicket\(\);.*?if \(!\$\("palette-backdrop"\)\.hidden\) \{\s*closePalette\(\);.*?closeDetail\(\)`))
 
 	// The stylesheet ships the overlay for both themes: the tokens own the
 	// panel, the border, the ink, and the active entry.
@@ -9640,7 +10056,7 @@ func TestThePaletteEnterRunsTheTicketWithAutopilotAuto(t *testing.T) {
 	// Shift+Enter hands the ticket to the route form: the id filled in, the
 	// kind pinned to ticket, the host picker focused.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function runPaletteEntry\(entry, shift\) \{.*?\$\("route-ticket"\)\.value = entry\.ticket.*?gotoView\("route"\).*?syncRouteForm\(\).*?\$\("route-host"\)\.focus\(\)`))
+		`(?s)function runPaletteEntry\(entry, shift\) \{.*?\$\("route-ticket"\)\.value = entry\.ticket.*?syncRouteForm\(\).*?openRunTicket\(\).*?\$\("route-host"\)\.focus\(\)`))
 
 	// Live: the composed body reaches POST /v1/route and every refusal the
 	// Chief types on it lands before any run spawns — no process, no store
@@ -9861,7 +10277,7 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 		}
 	}
 	mustMatch(t, "index.html", home, regexp.MustCompile(
-		`(?s)<header class="inbox-head">.*?id="mobile-badge".*?id="mobile-top"`))
+		`(?s)<header class="inbox-head page-head" data-page-head="needs">.*?id="mobile-badge".*?id="mobile-top"`))
 	mustMatch(t, "index.html", home, regexp.MustCompile(
 		`(?s)<div id="mobile-top"[^>]*hidden[^>]*>.*id="mobile-top-state".*id="mobile-top-title".*id="mobile-top-why".*id="mobile-top-actions".*id="mobile-top-more".*</div>\s*<p id="mobile-refusal"[^>]*role="status"[^>]*hidden[^>]*></p>\s*<div id="inbox-list"`))
 	mustMatch(t, "index.html", home, regexp.MustCompile(
@@ -9916,9 +10332,9 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 		}
 	}
 
-	// The view's verb opens the route form on the nav's own path.
+	// The phone's verb opens the Run a ticket seam (CDT-867 AC2).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?m)^\$\("mobile-run-ticket"\)\.addEventListener\("click", \(\) => gotoView\("route"\)\);$`))
+		`(?m)^\$\("mobile-run-ticket"\)\.addEventListener\("click", \(\) => openRunTicket\(\)\);$`))
 
 	// The phone parts ride the page's own fold: hidden on every wider page,
 	// shown only at the artboard's width, and a closed box stays closed.
@@ -10973,11 +11389,12 @@ func TestTheNeedsYouListCarriesOnlyTheRunsThatWaitOnYou(t *testing.T) {
 			t.Errorf("the home still mounts %s: the note element retires with its builder (T5)", banned)
 		}
 	}
-	// The count, the rail, and the phone badge all speak the same number.
+	// The count, the rail's two live counts, and the phone badge all speak the
+	// same number (CDT-867 AC1: the rail's Needs-you count is the inbox's).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderInbox\(rows\) \{.*const waiting = list\.length;.*`+
 			`\$\("inbox-count"\)\.textContent = String\(waiting\);.*`+
-			`updateNavNeeds\(waiting\);.*mobileBadgeText\(waiting\)`))
+			`updateRailCounts\(rows, waiting\);.*mobileBadgeText\(waiting\)`))
 }
 
 // CDT-763-F3 ruling T5: the pane's footer. The cards pick, the acts row
@@ -11754,7 +12171,11 @@ func TestThePhoneHeadCarriesTheRunsLabelAndTheLiveBadge(t *testing.T) {
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	head := regexp.MustCompile(`(?s)<header class="summary-head">(.*?)<h2>Today</h2>`).
+	// The head's parts are built from the shell's table (CDT-867 Copy-extract):
+	// read the page as the browser's DOM holds it.
+	page = shellPageHTML(t, page, webAsset(t, "app.js"))
+
+	head := regexp.MustCompile(`(?s)<header class="summary-head page-head" data-page-head="today">(.*?)<h1 class="page-title">Today</h1>`).
 		FindStringSubmatch(page)
 	if head == nil {
 		t.Fatal(`index.html mounts no phone head inside the Summary head (K1)`)
@@ -12109,6 +12530,10 @@ func TestThePhoneHeadSwapLeavesCalmAsShipped(t *testing.T) {
 
 	// The Calm head keeps its own rule set: the day line and the headline stay
 	// styled outside the phone scope.
+	// The head's parts are built from the shell's table (CDT-867 Copy-extract):
+	// read the page as the browser's DOM holds it.
+	page = shellPageHTML(t, page, webAsset(t, "app.js"))
+
 	mustMatch(t, "style.css", css, regexp.MustCompile(
 		`body\[data-view="summary"\] \.summary-when \{[^}]*font-size: 13px`))
 	if regexp.MustCompile(`(?m)^\.summary-lead \{[^}]*display: none`).MatchString(css) {
@@ -12117,10 +12542,12 @@ func TestThePhoneHeadSwapLeavesCalmAsShipped(t *testing.T) {
 	if regexp.MustCompile(`(?m)^\.summary-mobile-head[^,]*\{[^}]*display: block`).MatchString(css) {
 		t.Error(`the phone head label shows outside the phone scope (K1)`)
 	}
-	// The Calm head keeps the view's verb in the head's flow (the artboard's
-	// Run ticket verb, T14).
-	if !strings.Contains(page, `<button id="summary-run-ticket" type="button" class="b p">Run ticket</button>`) {
-		t.Error(`index.html no longer mounts the head's Run ticket verb (K1: the Today head keeps it)`)
+	// The Today header keeps the page header's verb in the head's flow, on the
+	// shell's one words pair (CDT-867 AC2): "Run a ticket", shipped in the
+	// markup and restamped by no paint.
+	if !strings.Contains(page,
+		`<button id="summary-run-ticket" type="button" class="b p" data-run-ticket-open`) {
+		t.Error(`index.html no longer mounts the head's Run a ticket verb (K1, CDT-867 AC2)`)
 	}
 	phone := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] #summary-run-ticket`)
 	for _, want := range []string{"position: absolute", "bottom: 30px"} {
@@ -12219,7 +12646,8 @@ func TestThePhoneNavMenuIsTheRulingsGlassStack(t *testing.T) {
 	js := webAsset(t, "app.js")
 
 	// The markup ships present in the DOM and closed: the menu carries hidden,
-	// and the seven items carry the rail's targets.
+	// and the items carry the rail's targets — the rail's four rows, since the
+	// menu is the phone's rail (CDT-867 AC1).
 	menu := regexp.MustCompile(`(?s)<nav id="mobile-nav-menu".*?</nav>`).FindString(page)
 	if menu == "" {
 		t.Fatal(`index.html mounts no #mobile-nav-menu (T26)`)
@@ -12231,18 +12659,23 @@ func TestThePhoneNavMenuIsTheRulingsGlassStack(t *testing.T) {
 	for _, m := range regexp.MustCompile(`data-nav-view="([a-z]+)"`).FindAllStringSubmatch(menu, -1) {
 		order = append(order, m[1])
 	}
-	want := []string{"triage", "board", "kanban", "timeline", "chat", "console", "summary"}
+	want := []string{"triage", "board", "chat", "summary"}
 	if !containsString(order, "summary") || len(order) != len(want) {
-		t.Fatalf("the nav menu carries the items %v, want the artboard's seven targets %v", order, want)
+		t.Fatalf("the nav menu carries the items %v, want the rail's four targets %v", order, want)
 	}
 	for i := range want {
 		if order[i] != want[i] {
-			t.Errorf("the nav item %d is %q, want %q (the artboard's item order)", i, order[i], want[i])
+			t.Errorf("the nav item %d is %q, want %q (the rail's item order)", i, order[i], want[i])
 		}
 	}
-	for _, label := range []string{"Needs you", ">Runs", ">Board", "Timeline", ">Chat", "Console", ">Today"} {
+	for _, label := range []string{"Needs you", ">Runs", ">Chat", ">Today"} {
 		if !strings.Contains(menu, label) {
 			t.Errorf("the nav menu prints no %q item (T26)", label)
+		}
+	}
+	for _, gone := range []string{"Board", "Timeline", "Console"} {
+		if strings.Contains(menu, ">"+gone) {
+			t.Errorf("the nav menu carries the %q item: the rail is four rows (CDT-867 AC1)", gone)
 		}
 	}
 	// The view's verb is no item: the artboard puts it on the row, not in the menu.
@@ -12419,7 +12852,8 @@ func TestThePhoneNavOpensClosesAndRoutesThroughTheRail(t *testing.T) {
 	// The desktop rail is the phone's nothing: no nav control of the ruling's
 	// shows on the desktop scope, and the rail keeps its own wiring.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`for \(const \[view, id\] of VIEWS\) \{\s*\$\(id\)\.addEventListener\("click", \(\) => gotoView\(view\)\);`))
+		`for \(const \[view, id\] of VIEWS\) \{\s*if \(!id\) continue;\s*`+
+			`\$\(id\)\.addEventListener\("click", \(\) => gotoView\(view\)\);`))
 }
 
 // --- CDT-763-F1: the driver fix wave (the C13 verdict, round 1) ---------
@@ -12719,11 +13153,13 @@ func TestThePhoneMenuMarksTheViewItOpens(t *testing.T) {
 	if !strings.Contains(show[1], "markMobileNavCurrent()") {
 		t.Error("showView leaves the phone menu's highlight alone: the highlight must follow every view change")
 	}
-	// The highlight rides data-nav-view against the body's view, and the item
-	// carries aria-current for the reader that cannot see the mark.
+	// The highlight rides data-nav-view against the rail row the view answers
+	// (CDT-867 AC1), and the item carries aria-current for the reader that
+	// cannot see the mark.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function markMobileNavCurrent\(\) \{.*document\.body\.dataset\.view.*`+
-			`view === "summary" \? "board" : view.*item\.dataset\.navView === marked.*`+
+			`view === "summary" \? "board" : \(RAIL_ROW\[view\] \|\| view\).*`+
+			`item\.dataset\.navView === marked.*`+
 			`setAttribute\("aria-current", "page"\)`))
 	// CDT-763-F3 (ruling T10): the phone's home is the run list, so the summary
 	// view's mark is the menu's "Runs" item — phone.html:24 lights that row.
@@ -12733,8 +13169,14 @@ func TestThePhoneMenuMarksTheViewItOpens(t *testing.T) {
 	if !strings.Contains(geo, `"phone-menu-marks-runs-item"`) {
 		t.Error(`geometry.js pins no "phone-menu-marks-runs-item" row: the served page's mark is unpinned (T10)`)
 	}
-	if !strings.Contains(geo, `view === "summary" ? "board" : view`) {
-		t.Error(`geometry.js still expects the phone's mark to equal the view: the phone home marks Runs (T10)`)
+	if !strings.Contains(geo, `view === "summary" ? "board"`) ||
+		!strings.Contains(geo, `(window.RAIL_ROW || {})[view] || view`) {
+		t.Error(`geometry.js does not read the page's own RAIL_ROW for the phone's mark: the phone home ` +
+			`marks Runs (T10), the Runs modes and an open run mark it too (CDT-867 AC1), and the lane ` +
+			`mirrors no copy of the table (Copy-extract)`)
+	}
+	if strings.Contains(geo, "const RAIL_ROW = {") {
+		t.Error("geometry.js ships its own RAIL_ROW copy: the shell's shape ships once, in app.js")
 	}
 	for _, banned := range []string{`item.dataset.navView === view;`} {
 		if strings.Contains(js, banned) {
@@ -13693,13 +14135,10 @@ func TestTheRunsHeadShipsTheFilterToggleLeftOfRunTicket(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 
-	head := regexp.MustCompile(`(?s)<header class="board-head">.*?</header>`).
-		FindStringSubmatch(page)
-	if head == nil {
-		t.Fatal("index.html ships no board head")
-	}
+	// The head is built from the shell's table (CDT-867 Copy-extract).
+	head := shellHeadHTML(t, page, js, "board-head")
 	toggle := regexp.MustCompile(`<button id="board-filter-toggle"[^>]*>`).
-		FindStringSubmatch(head[0])
+		FindStringSubmatch(head)
 	if toggle == nil {
 		t.Fatal(`index.html's head ships no #board-filter-toggle`)
 	}
@@ -13708,10 +14147,10 @@ func TestTheRunsHeadShipsTheFilterToggleLeftOfRunTicket(t *testing.T) {
 			t.Errorf("the Filter ghost carries no %s (T6)", want)
 		}
 	}
-	if !strings.Contains(head[0], "<svg") {
+	if !strings.Contains(head, "<svg") {
 		t.Error("the Filter ghost draws no glyph: the artboard's Filter carries the funnel (T6)")
 	}
-	if strings.Index(head[0], `id="board-filter-toggle"`) > strings.Index(head[0], `id="board-run-ticket"`) {
+	if strings.Index(head, `id="board-filter-toggle"`) > strings.Index(head, `id="board-run-ticket"`) {
 		t.Error("the Filter ghost sits right of Run ticket: the artboard draws it left (T6)")
 	}
 	// The disclosure flips the row and names its own state; it reads no run.
@@ -13902,24 +14341,24 @@ func TestTheDetailPropsCarryTheRunIdProp(t *testing.T) {
 	}
 }
 
-// CDT-763-F3 (ruling T7): the timeline head is the shared chief-linear head —
-// the 44 px bar with the title on its 20 px inset, the Bars/Table pills after
-// it, the data line at its right edge, and the chart full-bleed under it.
-// ui.css:27-28 is the artboard authority; timeline.html:10 the page.
+// CDT-763-F3 (ruling T7) as re-keyed by SPEC-056 ### CDT-867 AC2: the
+// timeline head is the shared chief-linear page header — the 44 px bar with
+// the breadcrumb and the page title on its 20 px inset, the view-mode tabs and
+// the Bars/Table pills after it, the data line at its right edge, and the
+// chart full-bleed under it. ui.css:27-28 is the artboard authority;
+// runs-timeline.html the page.
 func TestTheTimelineHeadIsTheSharedHead(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	head := regexp.MustCompile(`(?s)<header class="timeline-head">(.*?)</header>`).
-		FindStringSubmatch(page)
-	if head == nil {
-		t.Fatal("index.html ships no timeline head")
-	}
-	title := strings.Index(head[0], `>Timeline</h2>`)
-	bars := strings.Index(head[0], `>Bars</span>`)
-	table := strings.Index(head[0], `>Table</span>`)
-	meta := strings.Index(head[0], `id="timeline-count"`)
+	// The head is built from the shell's table (CDT-867 Copy-extract): read
+	// it as the page paints it.
+	head := shellHeadHTML(t, page, js, "timeline-head")
+	title := strings.Index(head, `>Runs</h1>`)
+	bars := strings.Index(head, `>Bars</span>`)
+	table := strings.Index(head, `>Table</span>`)
+	meta := strings.Index(head, `id="timeline-count"`)
 	if title < 0 || bars < 0 || table < 0 || meta < 0 {
 		t.Fatalf("the head is missing a part: title=%d Bars=%d Table=%d meta=%d",
 			title, bars, table, meta)
@@ -13928,7 +14367,7 @@ func TestTheTimelineHeadIsTheSharedHead(t *testing.T) {
 		t.Errorf("the head's order is title %d, pills %d/%d, meta %d: title, pills, meta (T7)",
 			title, bars, table, meta)
 	}
-	if strings.Contains(head[0], `>Timeline</span>`) {
+	if strings.Contains(head, `>Timeline</span>`) {
 		t.Error(`the pill reads "Timeline": the pill is "Bars", the title is "Timeline" (T7)`)
 	}
 	// The Table tab is presentational this round: the page wires no pill.
@@ -14641,19 +15080,29 @@ func TestThePhoneBottomBarIsTheArtboardsGo(t *testing.T) {
 	page := webAsset(t, "index.html")
 	css := webAsset(t, "style.css")
 
-	for _, want := range []string{
-		`const PHONE_RUN_VERB = "Run a ticket";`,
-		`const SUMMARY_RUN_VERB = "Run ticket";`,
-		`verb.textContent = isPhone ? PHONE_RUN_VERB : SUMMARY_RUN_VERB;`} {
-		if !strings.Contains(js, want) {
-			t.Errorf("app.js lost %s: the phone's bar names the ticket and the "+
-				"Today head keeps its own words (F6 P5)", want)
+	// CDT-867 AC2 retires the per-screen words pair: the Run a ticket verb
+	// reads the same on the phone's bar and on every page header, and the
+	// markup carries it once — no paint restamps the verb (a restamp wiped
+	// the verb's glyph and key chip).
+	for _, banned := range []string{
+		`const PHONE_RUN_VERB = `, `const SUMMARY_RUN_VERB = `,
+		`$("summary-run-ticket").textContent = `} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js carries %s: the Run a ticket verb's words are the shell's one pair",
+				banned)
 		}
 	}
-	// The markup keeps the Today head's verb: the words are the paint's, so the
-	// desktop page keeps the pair the K1 pin ships.
-	if !strings.Contains(page, `<button id="summary-run-ticket" type="button" class="b p">Run ticket</button>`) {
-		t.Error(`index.html no longer mounts the head's Run ticket verb (F6 P5: the paint sets the phone's words)`)
+	// The built head keeps the Today header's verb and its action role,
+	// which is what styles the phone's bar. The verb ships as the shell's
+	// one fragment and the Today row mounts it (CDT-867 Copy-extract).
+	built := shellPageHTML(t, page, js)
+	if !strings.Contains(built,
+		`<button id="summary-run-ticket" type="button" class="b p" data-run-ticket-open`) {
+		t.Error(`the shell mounts no Run a ticket verb on the Today head (CDT-867 AC2)`)
+	}
+	if !strings.Contains(built,
+		`id="summary-run-ticket" type="button" class="b p" data-run-ticket-open data-conf="primary-action"`) {
+		t.Error(`the Today verb carries no primary-action role: the phone's bar loses its fill (F6 P5)`)
 	}
 	bar := cssBlock(t, css,
 		`body[data-view="summary"][data-screen="mobile"] [data-conf="primary-action"]`)
@@ -15524,69 +15973,117 @@ func TestTheServerServesThePageOnEveryRoute(t *testing.T) {
 	}
 }
 
-// AC2: on load the page reads location.pathname, opens the view it names, and
-// for /runs/{run_id} opens the run detail with that run selected. A path with
-// no route mapping opens the page's default view.
+// AC2/AC3/AC4 (SPEC-050, as CDT-867 re-keys them): on load the page reads
+// location.pathname + location.search, opens the view, the Runs view mode, and
+// the Run a ticket open state the URL names, redirects an old path in place,
+// and for /runs/{run_id} opens the run detail with that run selected. A URL
+// with no route mapping opens the page's default view.
 func TestThePageOpensTheViewAndRunTheURLNames(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	// The router's route table names the path of every view chiefd serves,
-	// and the paths are the rail labels the user reads (D1): the Today
-	// screen's path is /today, the Runs list's is /runs, the Board's is
-	// /board.
+	// The router's view table names the URL of every page the rail carries,
+	// and the Runs page's three view modes share ONE path with the mode in the
+	// query (SPEC-056 ### CDT-867 AC3).
 	table := regexp.MustCompile(`(?s)const VIEW_PATHS = \{(.*?)\n\};`).FindStringSubmatch(js)
 	if table == nil {
 		t.Fatal("app.js ships no VIEW_PATHS route table")
 	}
 	for _, want := range []string{
 		`summary: "/today"`, `triage: "/needs"`, `board: "/runs"`,
-		`kanban: "/board"`, `timeline: "/timeline"`, `chat: "/chat"`,
-		`console: "/console"`, `route: "/route"`,
+		`kanban: "/runs?view=board"`, `timeline: "/runs?view=timeline"`,
+		`chat: "/chat"`,
 	} {
 		if !strings.Contains(table[1], want) {
-			t.Errorf("the route table names no %s: the view has no path (SPEC-050 D1)", want)
+			t.Errorf("the route table names no %s: the view has no URL (SPEC-050 D1)", want)
+		}
+	}
+	for _, gone := range []string{`"/board"`, `"/timeline"`, `"/console"`, `"/route"`} {
+		if strings.Contains(table[1], ": "+gone) {
+			t.Errorf("the view table maps a view to the retired path %s: the shell has four pages", gone)
 		}
 	}
 
-	// The pre-CDT-717 internal paths are aliases (D1): an old bookmark lands,
-	// and the router replaces the URL with the canonical path in place, so
-	// the address bar reads the name the rail prints.
-	aliases := regexp.MustCompile(`(?s)const PATH_ALIASES = \{(.*?)\n\};`).FindStringSubmatch(js)
-	if aliases == nil {
-		t.Fatal("app.js ships no PATH_ALIASES alias table")
+	// The Runs view modes, and the rule that an unknown ?view= is the list.
+	modes := regexp.MustCompile(`(?s)const RUNS_MODE_VIEW = \{(.*?)\};`).FindStringSubmatch(js)
+	if modes == nil {
+		t.Fatal("app.js ships no RUNS_MODE_VIEW table")
+	}
+	for _, want := range []string{`list: "board"`, `board: "kanban"`, `timeline: "timeline"`} {
+		if !strings.Contains(modes[1], want) {
+			t.Errorf("the Runs mode table names no %s: a mode has no view", want)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function runsModeOf\(params\) \{.*return RUNS_MODE_VIEW\[mode\] \? mode : "list";`))
+
+	// REDIRECTS is the shell's route map (AC3): the seven-item rail's paths and
+	// the pre-CDT-717 aliases all land on a new home.
+	redirects := regexp.MustCompile(`(?s)const REDIRECTS = \{(.*?)\n\};`).FindStringSubmatch(js)
+	if redirects == nil {
+		t.Fatal("app.js ships no REDIRECTS route map")
 	}
 	for _, want := range []string{
-		`"/summary": "/today"`, `"/triage": "/needs"`,
-		`"/kanban": "/board"`,
+		`"/": "/needs"`, `"/board": "/runs?view=board"`,
+		`"/timeline": "/runs?view=timeline"`, `"/console": "/runs"`,
+		`"/route": "/runs?run=1"`, `"/summary": "/today"`,
+		`"/triage": "/needs"`, `"/kanban": "/runs?view=board"`,
 	} {
-		if !strings.Contains(aliases[1], want) {
-			t.Errorf("the alias table maps no %s: an old path has no canonical home", want)
+		if !strings.Contains(redirects[1], want) {
+			t.Errorf("the redirect map carries no %s: an old path has no home (AC3)", want)
 		}
 	}
-	// The old /board is kept nowhere: /board is the Board's own path now, and
-	// the old /board-means-Runs reading lives at /runs.
-	if strings.Contains(aliases[1], `"/board":`) {
-		t.Error("the alias table maps /board: the Board's own path is no alias")
+	// No target is itself a key, so a redirect can never run twice (AC4).
+	keys := map[string]bool{}
+	targets := map[string]string{}
+	for _, pair := range regexp.MustCompile(`"(/[^"]*)": "(/[^"]*)"`).
+		FindAllStringSubmatch(redirects[1], -1) {
+		keys[pair[1]] = true
+		targets[pair[1]] = pair[2]
+	}
+	if len(keys) != 8 {
+		t.Errorf("the redirect map carries %d keys, want the shell's eight (AC3)", len(keys))
+	}
+	for from, to := range targets {
+		if keys[to] {
+			t.Errorf("the redirect map sends %s to %s, which redirects again: a loop (AC4)", from, to)
+		}
 	}
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)function canonicalPath\(path\) \{.*PATH_ALIASES\[path\] \|\| path`))
+		regexp.MustCompile(`(?s)function redirectTarget\(path\) \{.*REDIRECTS\[path\] \|\| ""`))
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)async function openFromURL\(\) \{.*const path = canonicalPath\(location\.pathname\);`))
+		regexp.MustCompile(`(?s)async function openFromURL\(\) \{.*const target = redirectTarget\(location\.pathname\);`))
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)async function openFromURL\(\) \{.*history\.replaceState\(history\.state, "", path\);`))
+		regexp.MustCompile(`(?s)async function openFromURL\(\) \{.*history\.replaceState\(history\.state, "", target\);`))
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`(?s)async function openFromURL\(\) \{.*await openPath\(path\);`))
+		regexp.MustCompile(`(?s)async function openFromURL\(\) \{.*await openPath\(target \|\| currentURL\(\)\);`))
+	// The router reads the query too (AC2), and it never pushes a redirect.
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function currentURL\(\) \{.*location\.pathname \+ location\.search`))
+	if strings.Contains(js, `history.pushState({ path: target`) {
+		t.Error("the router pushes a redirect target: a redirect writes no entry (AC4)")
+	}
 	mustMatch(t, "app.js", js, regexp.MustCompile(`(?m)^const DEFAULT_VIEW = "triage";$`))
 
-	// A path with no mapping is the default view, never a blank page.
-	view := regexp.MustCompile(`(?s)function viewForPath\(path\) \{(.*?)\n\}`).
+	// The Run a ticket open state is a URL state (AC2): ?run=1 opens the seam,
+	// and the router applies it on load and on popstate.
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function runTicketWanted\(params\) \{.*params\.get\("run"\) === "1"`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function openPath\(url\) \{.*const open = runTicketWanted\(at\.params\);`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function openPath\(url\) \{.*if \(open\) openRunTicket\(\);\s*else closeRunTicket\(\);`))
+
+	// A URL with no mapping is the default view, never a blank page.
+	view := regexp.MustCompile(`(?s)function viewForURL\(url\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if view == nil {
-		t.Fatal("app.js ships no viewForPath rule")
+		t.Fatal("app.js ships no viewForURL rule")
 	}
-	for _, want := range []string{"VIEW_PATHS", "return DEFAULT_VIEW;"} {
+	for _, want := range []string{"VIEW_PATHS", "return DEFAULT_VIEW;",
+		`if (at.path === "/runs") return RUNS_MODE_VIEW[runsModeOf(at.params)];`,
+		`if (splitURL(name).path === at.path) return view;`} {
 		if !strings.Contains(view[1], want) {
-			t.Errorf("viewForPath carries no %s: an unmapped path has no default view", want)
+			t.Errorf("viewForURL carries no %s: an unmapped URL has no default view", want)
 		}
 	}
 
@@ -15613,14 +16110,15 @@ func TestThePageOpensTheViewAndRunTheURLNames(t *testing.T) {
 	}
 
 	// The router opens the detail for the run the path names, with the focus
-	// it names, and opens the named view for a view path.
-	open := regexp.MustCompile(`(?s)function openPath\(path\) \{(.*?)\n\}`).
+	// it names, and opens the named view (and the named Runs view mode) for a
+	// view URL.
+	open := regexp.MustCompile(`(?s)function openPath\(url\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if open == nil {
 		t.Fatal("app.js ships no openPath renderer")
 	}
-	for _, want := range []string{"runForPath(path)", "openDetail(run.runID, run.focus)",
-		"gotoView(viewForPath(path))"} {
+	for _, want := range []string{"runForPath(at.path)", "openDetail(run.runID, run.focus)",
+		"gotoView(viewForURL(url))"} {
 		if !strings.Contains(open[1], want) {
 			t.Errorf("openPath carries no %s: the URL names a place the page does not open", want)
 		}
@@ -15657,19 +16155,23 @@ func TestThePageOpensTheViewAndRunTheURLNames(t *testing.T) {
 		regexp.MustCompile(`(?s)async function openDetail\(runID, focus = ""\) \{.*focusRunPanel\(focus\)`))
 }
 
-// AC3: navigation writes the path with history.pushState and popstate
-// re-renders the view and the selected run the URL names, so a refresh, a
-// back step, and a forward step land where the operator was.
+// AC3/AC4 (SPEC-050, CDT-867): navigation writes the URL with
+// history.pushState and popstate re-renders the view, the Runs view mode, the
+// Run a ticket open state, and the selected run the URL names, so a refresh, a
+// back step, and a forward step land where the operator was. A redirect writes
+// no entry at all (replaceState), so Back returns to the page the operator came
+// from and never to the old route.
 func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 	js := webAsset(t, "app.js")
 
-	// One writer, one push: every navigation lands in the browser's history.
-	write := regexp.MustCompile(`(?s)function writePath\(path\) \{(.*?)\n\}`).
+	// One writer, one push: every navigation lands in the browser's history,
+	// query and all.
+	write := regexp.MustCompile(`(?s)function writePath\(url\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if write == nil {
 		t.Fatal("app.js ships no writePath writer")
 	}
-	for _, want := range []string{"history.pushState(", "location.pathname === path",
+	for _, want := range []string{"history.pushState(", "currentURL() === url",
 		"if (routingFromURL) return;"} {
 		if !strings.Contains(write[1], want) {
 			t.Errorf("writePath carries no %s: a navigation writes no history entry, or a "+
@@ -15680,8 +16182,8 @@ func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 	// The push is the exact entry, and the depth counts only a write that
 	// landed: SPEC-048's conformance lane renders the page from a file://
 	// origin, where pushState throws, and the page keeps navigating in place.
-	if !strings.Contains(write[1], `history.pushState({ path: path, depth: depth }, "", path);`) {
-		t.Errorf("writePath pushes no path+depth entry: %s", write[1])
+	if !strings.Contains(write[1], `history.pushState({ path: url, depth: depth }, "", url);`) {
+		t.Errorf("writePath pushes no URL+depth entry: %s", write[1])
 	}
 	pushAt := strings.Index(write[1], "history.pushState(")
 	guardAt := strings.Index(write[1], "} catch (err) {")
@@ -15730,8 +16232,8 @@ func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 			"entry the operator never visited (%s)", closer[1])
 	}
 
-	// popstate re-renders from the URL the browser moved to, and the render
-	// writes no history entry of its own.
+	// popstate re-renders from the URL the browser moved to — path and query —
+	// and the render writes no history entry of its own.
 	pop := regexp.MustCompile(`(?s)window\.addEventListener\("popstate", \(\) => \{(.*?)\n\}\);`).
 		FindStringSubmatch(js)
 	if pop == nil {
@@ -15746,6 +16248,12 @@ func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 			t.Errorf("the popstate handler carries no %s: back and forward keep no place", want)
 		}
 	}
+	// The URL open it calls reads the query, so a back step restores the Runs
+	// view mode and the Run a ticket open state with the view (AC4).
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)async function openFromURL\(\) \{.*await openPath\(target \|\| currentURL\(\)\);`))
+	mustMatch(t, "app.js", js,
+		regexp.MustCompile(`(?s)function openPath\(url\) \{.*const open = runTicketWanted\(at\.params\);`))
 	if !strings.Contains(pop[1], "backInFlight = false;") {
 		t.Error("popstate leaves the page's back step in flight: every later back verb answers " +
 			"from a step that already walked and never steps again")
@@ -15755,7 +16263,7 @@ func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 	// destination and paints synchronously, and clears the flag in a finally, so
 	// a click the operator makes while a deep link's reads are in flight is a
 	// navigation of its own and writes its path (D3).
-	open := regexp.MustCompile(`(?s)function openPath\(path\) \{(.*?)\n\}`).
+	open := regexp.MustCompile(`(?s)function openPath\(url\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if open == nil {
 		t.Fatal("app.js ships no openPath renderer")
