@@ -3501,6 +3501,62 @@ the agent writes frames, never builds them.
   and root `package.json`; no `.db` file, run journal, or render is
   committed.
 
+### CDT-881
+
+  Recorded case (2026-12-18): a suspended CDT-874 was resumed and the resume
+  wrote a fresh `lease` row at token 1 for the new owner (`node-agent-1396801`)
+  while the journal's last `lease_acquired` still named token 7
+  (`node-agent-1364802`). `run.Machine.SuspendClose` drops the lease row
+  (`releaseLease`, `DELETE FROM lease`), and the resume's `run.Machine.Claim` →
+  `acquireLease` met `journal.ErrNoLease` and inserted token 1 for the resumed
+  owner without journaling `lease_acquired` (`leaseNew` writes `run_claimed`
+  only for a `new` run). `POST /v1/runs/CDT-874/stop` then presented the
+  replayed token 7 against the row's token 1 (`journal.ErrStaleToken`: "stale
+  fencing token: presents token 7, current is 1"), and a restart takeover
+  journaled token 2 over a replayed token 7 and failed replay (`lease_acquired`:
+  token 2, current 7).
+
+- **AC1.** Token continuity on a missing `lease` row: `run.acquireLease` and
+  `run.Machine.Claim` allocate from the replayed `journal.State` token when
+  `readLease` answers `journal.ErrNoLease` — token 1 with `run_claimed` for a
+  `new` run (replayed token 0); token `N` with no new event for an existing run
+  whose replayed owner is the caller; and token `N+1` with a `lease_acquired`
+  row `{owner, token: N+1}` in the same transaction for an existing run whose
+  replayed token is `N >= 1` and whose replayed owner is another owner. No path
+  inserts a `lease` row at token 1 for a run whose replayed token is `N >= 1`.
+  Whenever a `lease` row exists, its `(owner, token)` equals the replayed
+  `(owner, token)`; a `suspended` run carries no row and keeps the last
+  replayed owner/token until an acquisition restores it.
+  Verify: bash control-plane/test.sh
+- **AC2.** After suspend → resume of a run that had at least one takeover
+  (replayed token `N >= 2`), `POST /v1/runs/{id}/stop` and `Chief.Stop`
+  succeed with 202 / a `StopResult` and land `halted:operator_halt`; they do not
+  return `journal.ErrStaleToken`. Stopping a still-suspended run that had at
+  least one takeover through the suspended close (`agent.Stop`'s suspended
+  branch) succeeds the same way.
+  Verify: bash control-plane/test.sh
+- **AC3.** After suspend → resume of a run that had at least one takeover, a
+  chiefd restart over the same journal (fresh `journal.Engine` and
+  `run.Machine`) replays without `journal.ErrStaleToken` on `lease_acquired`,
+  takes the run over at a token greater than the replayed token with its own
+  `lease_acquired` row, and stops it without a fencing refusal.
+  Verify: bash control-plane/test.sh
+- **AC4.** A hermetic test in `control-plane/` drives claim (token 1) →
+  takeover (token 2+) → suspend (`SuspendClose`) → resume (operator re-claim
+  plus `ResumeSuspended`) → stop and asserts at every step that the `lease` row
+  `(owner, token)` equals the replayed state `(owner, token)`, every
+  `lease_acquired` token is strictly greater than the replayed token, the final
+  state is `halted:operator_halt`, and a restart takeover after the sequence
+  replays cleanly; no live run journal, `run.db`, or render is committed.
+  Verify: bash control-plane/test.sh
+- **AC5.** [process] Ship this fix as a patch through `/release`: the Go and
+  shell suites (`bash control-plane/test.sh`) pass, `control-plane/VERSION`
+  moves `0.9.48` → `0.9.49`, the plugin triple (`CHANGELOG.md`,
+  `.claude-plugin/plugin.json`, root `package.json`) matches, and the commit
+  carries no `.db` file, run journal, or render; post-deploy, the driver
+  verifies on live chiefd that suspend → resume → stop succeeds on a run with
+  prior takeovers.
+
 ### CDT-854
 
   Recorded case: the CDT-850 run shipped v2.9.55 past a BC7 `workflow_halt`.
@@ -4213,6 +4269,7 @@ starts the unit and keeps the CDT-831 AC5 single read.
 
 | Date | Change |
 |------|--------|
+| 2026-12-18 | CDT-881 scoped (light): a suspended run's resume re-created the lease at token 1 for a run whose journal token was N (CDT-874: lease row token 1 vs replayed token 7), so Stop and later takeover failed fencing. `SuspendClose` drops the row and `acquireLease` met `ErrNoLease` and inserted token 1 without journaling `lease_acquired`. AC1–AC5 fix missing-row acquisition to continue from the replayed token (`N+1` + `lease_acquired` for a new owner), prove stop and restart takeover after suspend→resume, and pin the claim→takeover→suspend→resume→stop hermetic test. |
 | 2026-12-18 | CDT-854 AC2 re-armed to the operator's ruling (DRIVER-RULING-854-AC2-1, chiefd correction seq 53461, after the Step 9 TL re-review halted on BC1). The AC2 proof carried a marker file the child wrote when it read a frame with `"outcome":"approved"`; the production argv auto-approves its own tool calls and sends this client no permission ask at all, so on that transport no approval frame exists and the marker could never appear — the "no post-halt tool call executes" claim was asserted by a witness that cannot fire, and the recording shows the boundary call's `tool_call_update` already `in_progress` when the cancel lands. AC2 now states the ruling's bar: a call already running when the stop lands may finish (its own mutation is out of scope), the halt stops NEW work, and the proof is a bounded cancel latency measured against the `run_halted` row, a second tool call the session really attempts and never starts (attempt recorded, no post-stop `tool_call` frame, no mutation), and a cancelled turn on a runner that stays loaded so the correction resumes the same session. AC2 also carries the operator-approved host scope: proven on the Grok ACP transport only, Claude Code and omp have no probe-proven cancel frame and their legs stay inert/fail-closed, the driver files the follow-up ticket, and no unproven seam is built for them. |
 | 2026-12-17 | CDT-850 scoped (light): CI red since v2.9.53 from the CDT-840 tests. Root causes: the `control-plane` job runs as UID 0 in the G-02 container, so the fixtures' `os.Chmod(.claude/runs/agent, 0o500)` adoption-leg failure never fails (root bypasses the write bit; the fixture systemd stand-in works — green arms pass), and the `CDT-840 AC2 sidecar lines` check compares untrimmed BSD-padded `wc -l` output to `'1'` on macOS. New `### CDT-850` AC1–AC8: the `control-plane` push job and macOS push/dispatch lanes pass post-deploy (AC1/AC2); CDT-840 AC1–AC4 coverage stays with `t.Skipf` naming any missing facility, grep-able in the CI log, probes answering in seconds (AC3); no runner config (AC4); the Go fixtures inject the leg failure root-proof and all four red/green arms run for real in the G-02 container and on the dev box (AC5); the sidecar check trims the count and stays exact (AC6); scope is those tests/helpers only, product code only on a proven product bug named in the ship summary (AC7); ship gate is the `feat/CDT-850` push plus `smoke.yml` dispatch `macos_runner=self` green, released as a patch via `/release` (AC8). |
 | 2026-12-15 | CDT-840 rework (Tech Lead round 1, AC4): the ride row's scope evidence stopped being a decoration on one verdict. `cp_row_rides` attached the ended-scope note only on the not-riding branch, so a rider whose road read `fallback` landed on the CDT-660 WARN — the CDT-836 incident shape reporting as an expected re-spawn. The scope reading now runs for every rider in the ride window except a `done` one (a run that ended the ride ends its own scope) and an ended scope FAILs the row on its own. Discovery also moved: `cp_ride_ended_scopes` listed units with `systemctl --user list-units --all` after the restart, which cannot see a transient scope systemd has freed — the live incident's unit was undiscoverable and the detail degraded to `CDT-742-r3: not riding`. `cp_ride_snapshot` now records each rider's scope units before the restart and `cp_ride_ended_scopes` judges that record first, the post-restart listing staying as the fallback. Proofs: the driver's freed-scope cases (`CP_FAKE_SHIM_SCOPES_GONE` — the unit is listed for the snapshot and gone after the restart) for a not-riding rider and for a `fallback` rider, both asserting the unit name in the FAIL. |

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -406,5 +407,210 @@ func TestStartWithNoContinuePromptWritesNoContinueRow(t *testing.T) {
 	}
 	if _, delivered := readFirstFrame(t, out); delivered != "the plain premise" {
 		t.Errorf("the child read %q, want the premise and nothing else", delivered)
+	}
+}
+
+// leaseMatchesReplay pins SPEC-044 CDT-881 AC1's invariant at the node: the lease
+// row's (owner, token) equals the replayed (owner, token). A row that names a
+// token the journal never carried fences every write its own owner makes next.
+func leaseMatchesReplay(t *testing.T, eng *journal.Engine, runID, owner string, token int64) {
+	t.Helper()
+	st := state(t, eng, runID)
+	if st.Owner != owner || st.Token != token {
+		t.Fatalf("replayed owner/token = %q/%d, want %q/%d", st.Owner, st.Token, owner, token)
+	}
+	l, err := run.New(eng, runID).ReadLease(context.Background())
+	if err != nil {
+		t.Fatalf("read the lease of %s: %v", runID, err)
+	}
+	if l.Owner != st.Owner || l.Token != st.Token {
+		t.Fatalf("lease row = %q/%d over replayed %q/%d: the row and the journal diverge",
+			l.Owner, l.Token, st.Owner, st.Token)
+	}
+}
+
+// leaseTokenPath is one run's lease_acquired token path in journal order; the test
+// fails on a row that does not rise above the last.
+func leaseTokenPath(t *testing.T, eng *journal.Engine, runID string) []int64 {
+	t.Helper()
+	events, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var path []int64
+	for _, ev := range events {
+		if ev.Kind != journal.KindLeaseAcquire {
+			continue
+		}
+		var p journal.LeasePayload
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			t.Fatalf("decode the lease row: %v", err)
+		}
+		if len(path) > 0 && p.Token <= path[len(path)-1] {
+			t.Fatalf("lease_acquired token %d follows %d: the token path does not rise",
+				p.Token, path[len(path)-1])
+		}
+		path = append(path, p.Token)
+	}
+	return path
+}
+
+// cdt881TakeoverOwner is the lease identity of the node agent that took the run
+// over before its park: a pid no process carries, so the row it leaves is stale
+// the way a real dead agent's is.
+const cdt881TakeoverOwner = "node-agent-999998"
+
+// SPEC-044 CDT-881 AC2/AC4: suspend → resume of a run that had a takeover. The
+// park frees the lease row (SPEC-054 D6) and the resuming node agent is a new
+// owner, so its claim continues the journal at the next token and journals the
+// acquisition; Agent.Stop then presents that token and lands the named halt.
+// Before the fix the resume inserted a row at token 1 over a replayed token 2 and
+// the stop answered journal.ErrStaleToken (the recorded CDT-874 case).
+func TestCdt881SuspendResumeAfterTakeoverStops(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-881-AC4"
+	ctx := context.Background()
+
+	// The run's record before the park: one owner, its start, and its takeover.
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	token, err := m.Claim(ctx, deadOwner, "CDT-881", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if token != 1 {
+		t.Fatalf("first token = %d, want 1", token)
+	}
+	if err := m.Start(ctx, deadOwner, token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	leaseMatchesReplay(t, eng, runID, deadOwner, 1)
+
+	time.Sleep(takeoverWait) // the dead owner's lease ages past its stall limit
+	tok2, err := m.Claim(ctx, cdt881TakeoverOwner, "CDT-881", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatalf("takeover claim: %v", err)
+	}
+	if tok2 != 2 {
+		t.Fatalf("takeover token = %d, want 2", tok2)
+	}
+	leaseMatchesReplay(t, eng, runID, cdt881TakeoverOwner, 2)
+
+	if err := m.SuspendClose(ctx, cdt881TakeoverOwner, tok2, 0, "", nil,
+		journal.SuspendPayload{Detail: "suspended by the operator"}); err != nil {
+		t.Fatalf("suspend fold: %v", err)
+	}
+	if _, err := run.New(eng, runID).ReadLease(ctx); !errors.Is(err, journal.ErrNoLease) {
+		t.Fatalf("lease after the park: err = %v, want %v", err, journal.ErrNoLease)
+	}
+	if st := state(t, eng, runID); st.Owner != cdt881TakeoverOwner || st.Token != 2 {
+		t.Fatalf("parked state = %q token %d, want the run parked on (%s, 2)",
+			st.Owner, st.Token, cdt881TakeoverOwner)
+	}
+
+	// The operator's resume is a fresh node agent: a new owner, so the claim
+	// continues the journal at token 3 and journals lease_acquired for it.
+	a := nativeAgent()
+	req := startReq(runID, `printf 'sess-2\n'; sleep 30`)
+	req.OperatorResume = true
+	resume := supervise(t, a, eng, req)
+	st := waitRunner(t, eng, runID)
+	if st.Name() != "running" {
+		t.Fatalf("state after the resume = %s, want running", st.Name())
+	}
+	leaseMatchesReplay(t, eng, runID, a.owner(), 3)
+	if n := rowsByKind(t, eng, runID, journal.KindRunClaimed); n != 1 {
+		t.Errorf("run_claimed rows = %d, want the run's one original claim (AC2)", n)
+	}
+	if path := leaseTokenPath(t, eng, runID); len(path) != 2 ||
+		path[0] != 2 || path[1] != 3 {
+		t.Errorf("lease_acquired token path = %v, want [2 3]", path)
+	}
+
+	if err := a.Stop(ctx, eng, runID, DefaultGrace); err != nil {
+		t.Fatalf("stop the resumed run: %v (AC2)", err)
+	}
+	select {
+	case <-resume:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the resumed supervision never ended")
+	}
+	after := state(t, eng, runID)
+	if after.Name() != "halted:operator_halt" {
+		t.Fatalf("state after the stop = %s, want halted:operator_halt", after.Name())
+	}
+	// The close lands on the token the resume took, and the journal's path rose
+	// the whole way.
+	leaseMatchesReplay(t, eng, runID, a.owner(), 3)
+	if path := leaseTokenPath(t, eng, runID); len(path) != 2 || path[1] != 3 {
+		t.Errorf("lease_acquired token path = %v, want [2 3]", path)
+	}
+}
+
+// SPEC-044 CDT-881 AC2's second sentence: the operator's Stop of a run that is
+// still parked after a prior takeover (Agent.Stop's suspended branch). The park
+// freed the lease row and the journal names the taking-over owner at token 2, so
+// the verb's claim continues the journal at token 3 and journals that acquisition
+// before it lands the named halt — the recorded case answered journal.ErrStaleToken.
+func TestCdt881StopOfASuspendedRunAfterTakeoverStops(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-881-AC2"
+	ctx := context.Background()
+
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	token, err := m.Claim(ctx, deadOwner, "CDT-881", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if err := m.Start(ctx, deadOwner, token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	leaseMatchesReplay(t, eng, runID, deadOwner, 1)
+
+	time.Sleep(takeoverWait) // the dead owner's lease ages past its stall limit
+	tok2, err := m.Claim(ctx, cdt881TakeoverOwner, "CDT-881", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatalf("takeover claim: %v", err)
+	}
+	if tok2 != 2 {
+		t.Fatalf("takeover token = %d, want 2", tok2)
+	}
+	if err := m.SuspendClose(ctx, cdt881TakeoverOwner, tok2, 0, "", nil,
+		journal.SuspendPayload{Detail: "suspended by the operator"}); err != nil {
+		t.Fatalf("suspend fold: %v", err)
+	}
+	if _, err := run.New(eng, runID).ReadLease(ctx); !errors.Is(err, journal.ErrNoLease) {
+		t.Fatalf("lease after the park: err = %v, want %v", err, journal.ErrNoLease)
+	}
+	if st := state(t, eng, runID); st.Name() != "suspended" {
+		t.Fatalf("state before the stop = %s, want suspended", st.Name())
+	}
+
+	a := nativeAgent()
+	if err := a.Stop(ctx, eng, runID, DefaultGrace); err != nil {
+		t.Fatalf("stop a parked run after a takeover: %v (AC2)", err)
+	}
+
+	// The verb took the lease the park released at the next token, journaled it,
+	// and closed the run with it.
+	leaseMatchesReplay(t, eng, runID, a.owner(), 3)
+	if path := leaseTokenPath(t, eng, runID); len(path) != 2 ||
+		path[0] != 2 || path[1] != 3 {
+		t.Errorf("lease_acquired token path = %v, want [2 3]", path)
+	}
+	after := state(t, eng, runID)
+	if after.Name() != "halted:operator_halt" {
+		t.Fatalf("state after the stop = %s, want halted:operator_halt", after.Name())
+	}
+	if after.Halt == nil || !strings.Contains(after.Halt.Detail, "suspended") {
+		t.Errorf("the halt %+v carries no detail naming the park", after.Halt)
+	}
+	if n := rowsByKind(t, eng, runID, journal.KindRunClaimed); n != 1 {
+		t.Errorf("run_claimed rows = %d, want the run's one original claim", n)
+	}
+	if n := countEffectRows(t, eng, runID, EffectStop); n != 0 {
+		t.Errorf("the stop of a parked run wrote %d agent.stop rows, want none: "+
+			"the park left no runner to signal", n)
 	}
 }

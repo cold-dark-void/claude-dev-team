@@ -367,7 +367,7 @@ has AC6 "the walk is the shipped ledger walk" "$GO_SHIP" 'if _, err := c.cardLed
 has AC6 "the fold is the shipped card fold" "$GO_SHIP" \
   'c.foldLedgerCards(ctx, rs.Ticket, verbatimCardLinks(), func(card decisionCard) bool {'
 has AC6 "the cards are filtered to the run" "$GO_SHIP" 'if card.RunID != runID {'
-RD_BODY=$(awk '/^func \(c \*Chief\) RunDecisions\(/{f=1} f{print} f&&/^}\/{exit}' "$GO_SHIP")
+RD_BODY=$(awk '/^func \(c \*Chief\) RunDecisions\(/{f=1} f{print} f&&/^\}/{exit}' "$GO_SHIP")
 if printf '%s\n' "$RD_BODY" | grep -qE 'os\.(WriteFile|Create|OpenFile)|INSERT|Append|Exec\('; then
   row AC6 "the read writes nothing" "no write call in the reader" \
     "$(printf '%s\n' "$RD_BODY" | grep -E 'os\.(WriteFile|Create|OpenFile)|INSERT|Append|Exec\(' | head -1)" FAIL

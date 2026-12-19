@@ -166,7 +166,7 @@ func (m *Machine) Claim(ctx context.Context, owner, ticket, workflow, model stri
 		if err != nil {
 			return err
 		}
-		tok, how, err := acquireLease(ctx, tx, m.runID, owner, limit, m.now())
+		tok, how, err := acquireLease(ctx, tx, m.runID, owner, st, limit, m.now())
 		if err != nil {
 			return err
 		}

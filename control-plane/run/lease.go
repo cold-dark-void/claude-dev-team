@@ -138,8 +138,12 @@ const (
 // acquireLease takes the lease for owner and returns its token and how it was
 // obtained. It must run inside a journal transaction: the append that records
 // the acquisition commits with it.
+//
+// st is the run's replayed state: the row and the journal must say the same
+// thing, so a missing row is allocated from the replay, never from a fresh
+// count (SPEC-044 CDT-881 AC1).
 func acquireLease(ctx context.Context, d journal.Doer, runID, owner string,
-	stall time.Duration, now time.Time) (int64, string, error) {
+	st *journal.State, stall time.Duration, now time.Time) (int64, string, error) {
 	if owner == "" {
 		return 0, "", fmt.Errorf("%w: owner is required", journal.ErrInvalid)
 	}
@@ -150,19 +154,7 @@ func acquireLease(ctx context.Context, d journal.Doer, runID, owner string,
 
 	cur, err := readLease(ctx, d, runID)
 	if errors.Is(err, journal.ErrNoLease) {
-		res, err := d.ExecContext(ctx, insertLeaseSQL, runID, owner, int64(1), ts, ts,
-			int64(stall/time.Second))
-		if err != nil {
-			return 0, "", err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return 0, "", fmt.Errorf("run: lease insert: %w", err)
-		}
-		if n != 1 {
-			return 0, "", fmt.Errorf("%w: %s", journal.ErrLeaseHeld, runID)
-		}
-		return 1, leaseNew, nil
+		return acquireMissingLease(ctx, d, runID, owner, st, ts, stall)
 	}
 	if err != nil {
 		return 0, "", err
@@ -202,6 +194,39 @@ func acquireLease(ctx context.Context, d journal.Doer, runID, owner string,
 			journal.ErrLeaseHeld, runID, cur.Token)
 	}
 	return cur.Token + 1, leaseTakeover, nil
+}
+
+// acquireMissingLease lands the lease row of a run that carries none: a new run,
+// a run the suspend fold released (SPEC-054 D6), or one the reconciler's
+// release-stale-lease repair dropped. The token continues the journal, it never
+// restarts (SPEC-044 CDT-881 AC1): the replay is the only record of the token a
+// run reached, so a fresh row at token 1 fences every write the replayed owner
+// makes afterwards. A run that was never claimed (replayed token 0) starts at
+// token 1 as a claim; the replayed owner resumes at its own token, silently;
+// every other owner takes the next token, and the caller journals that
+// acquisition as lease_acquired in the same transaction.
+func acquireMissingLease(ctx context.Context, d journal.Doer, runID, owner string,
+	st *journal.State, ts string, stall time.Duration) (int64, string, error) {
+	token, reason := int64(1), leaseNew
+	if st != nil && st.Token >= 1 {
+		token, reason = st.Token+1, leaseTakeover
+		if st.Owner == owner {
+			token, reason = st.Token, leaseSelf
+		}
+	}
+	res, err := d.ExecContext(ctx, insertLeaseSQL, runID, owner, token, ts, ts,
+		int64(stall/time.Second))
+	if err != nil {
+		return 0, "", err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, "", fmt.Errorf("run: lease insert: %w", err)
+	}
+	if n != 1 {
+		return 0, "", fmt.Errorf("%w: %s", journal.ErrLeaseHeld, runID)
+	}
+	return token, reason, nil
 }
 
 // readLease returns the live lease for a run.

@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -1595,5 +1596,167 @@ func TestResumeSuspendedSpendsNoBudget(t *testing.T) {
 	// The verb refuses every state it is not the edge of.
 	if err := m.ResumeSuspended(ctx, "runner-a", tok2); !errors.Is(err, journal.ErrTransition) {
 		t.Errorf("resume from running: err = %v, want %v", err, journal.ErrTransition)
+	}
+}
+
+// assertLeaseMatchesReplay pins SPEC-044 CDT-881 AC1's invariant: the lease row's
+// (owner, token) equals the replayed (owner, token). A row that names a token the
+// journal never carried fences every write the row's own owner makes afterwards.
+func assertLeaseMatchesReplay(t *testing.T, ctx context.Context, m *Machine,
+	owner string, token int64) {
+	t.Helper()
+	st, err := m.State(ctx)
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if st.Owner != owner || st.Token != token {
+		t.Fatalf("replayed owner/token = %q/%d, want %q/%d", st.Owner, st.Token, owner, token)
+	}
+	l, err := m.ReadLease(ctx)
+	if err != nil {
+		t.Fatalf("read the lease: %v", err)
+	}
+	if l.Owner != st.Owner || l.Token != st.Token {
+		t.Fatalf("lease row = %q/%d over replayed %q/%d: the row and the journal diverge",
+			l.Owner, l.Token, st.Owner, st.Token)
+	}
+}
+
+// leaseTokenPath is the lease_acquired token path in journal order, and the test
+// fails when one row does not rise above the last (AC1: strictly-increasing
+// fencing tokens are what make a takeover's writes win over the owner it replaced).
+func leaseTokenPath(t *testing.T, eng *journal.Engine, runID string) []int64 {
+	t.Helper()
+	events, err := eng.Events(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var path []int64
+	for _, ev := range events {
+		if ev.Kind != journal.KindLeaseAcquire {
+			continue
+		}
+		var p journal.LeasePayload
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			t.Fatalf("decode the lease row: %v", err)
+		}
+		if len(path) > 0 && p.Token <= path[len(path)-1] {
+			t.Fatalf("lease_acquired token %d follows %d: the token path does not rise",
+				p.Token, path[len(path)-1])
+		}
+		path = append(path, p.Token)
+	}
+	return path
+}
+
+// SPEC-044 CDT-881 AC1/AC3/AC4: the lease row a resume lands continues the
+// journal. SuspendClose frees the row (SPEC-054 D6), and the run the journal left
+// at token 2 with another owner resumes at token 3 with its own lease_acquired
+// row — a row at token 1 fences every write the resumed owner makes, which is the
+// recorded CDT-874 failure: the stop answered ErrStaleToken and a restart
+// takeover journaled a token below the replayed one.
+func TestSuspendResumeContinuesTheLeaseToken(t *testing.T) {
+	m, eng, clk := newTestMachine(t, "CDT-881", "sonnet")
+	ctx := context.Background()
+
+	token, err := m.Claim(ctx, "runner-a", "CDT-881", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	if token != 1 {
+		t.Fatalf("first token = %d, want 1", token)
+	}
+	if err := m.Start(ctx, "runner-a", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A takeover moves the run to token 2 with a second owner.
+	limit, _, err := ResolveStallLimit("sonnet", m.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.advance(limit + journal.StampResolution + time.Second)
+	tok2, err := m.Claim(ctx, "runner-b", "CDT-881", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatalf("takeover Claim: %v", err)
+	}
+	if tok2 != 2 {
+		t.Fatalf("takeover token = %d, want 2", tok2)
+	}
+	assertLeaseMatchesReplay(t, ctx, m, "runner-b", 2)
+
+	// The park frees the row; the journal keeps naming (runner-b, 2).
+	if err := m.SuspendClose(ctx, "runner-b", tok2, 0, "", nil,
+		journal.SuspendPayload{Detail: "suspended by the operator"}); err != nil {
+		t.Fatalf("SuspendClose: %v", err)
+	}
+	if _, err := m.ReadLease(ctx); !errors.Is(err, journal.ErrNoLease) {
+		t.Fatalf("lease after the park: err = %v, want %v", err, journal.ErrNoLease)
+	}
+	if st, err := m.State(ctx); err != nil || st.Owner != "runner-b" || st.Token != 2 {
+		t.Fatalf("parked state = %+v (%v), want the run parked on (runner-b, 2)", st, err)
+	}
+
+	// The resume's owner is a third one: the row lands at the next token and the
+	// takeover is journaled in the same transaction — no run_claimed row.
+	tok3, err := m.Claim(ctx, "runner-c", "CDT-881", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatalf("resume Claim: %v", err)
+	}
+	if tok3 != 3 {
+		t.Fatalf("resume token = %d, want 3: the resume continues the journal", tok3)
+	}
+	assertLeaseMatchesReplay(t, ctx, m, "runner-c", 3)
+	if n := countKind(t, eng, "CDT-881", journal.KindRunClaimed); n != 1 {
+		t.Errorf("run_claimed rows = %d, want the run's one original claim", n)
+	}
+	if path := leaseTokenPath(t, eng, "CDT-881"); len(path) != 2 ||
+		path[0] != 2 || path[1] != 3 {
+		t.Errorf("lease_acquired token path = %v, want [2 3]", path)
+	}
+
+	clk.advance(time.Minute)
+	if err := m.ResumeSuspended(ctx, "runner-c", tok3); err != nil {
+		t.Fatalf("ResumeSuspended: %v", err)
+	}
+	assertLeaseMatchesReplay(t, ctx, m, "runner-c", 3)
+
+	// The restart over the same journal: the replay is clean, and the startup
+	// takeover continues the path at token 4 with its own journaled row.
+	m2, eng2 := reopen(t, eng.Path(), "CDT-881", "sonnet")
+	m2.Now = func() time.Time { return time.Date(2026, 11, 16, 18, 0, 0, 0, time.UTC) }
+	if _, err := m2.State(ctx); err != nil {
+		t.Fatalf("the restart's replay: %v, want the journal to replay clean", err)
+	}
+	tok4, err := m2.Claim(ctx, "runner-d", "CDT-881", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatalf("restart takeover Claim: %v", err)
+	}
+	if tok4 != 4 {
+		t.Fatalf("restart takeover token = %d, want 4", tok4)
+	}
+	assertLeaseMatchesReplay(t, ctx, m2, "runner-d", 4)
+	if path := leaseTokenPath(t, eng2, "CDT-881"); len(path) != 3 || path[2] != 4 {
+		t.Errorf("lease_acquired token path = %v, want [2 3 4]", path)
+	}
+
+	// AC3's stop leg: the restarted owner closes the run with the token its own
+	// takeover took — no fencing refusal — and the row it leaves names that pair.
+	if err := m2.Halt(ctx, "runner-d", tok4, ReasonOperatorHalt,
+		"stopped by the operator after the restart"); err != nil {
+		t.Fatalf("the restart's Halt: %v, want no fencing refusal", err)
+	}
+	st, err := m2.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Name() != "halted:operator_halt" {
+		t.Fatalf("state after the restart's stop = %s, want halted:operator_halt", st.Name())
+	}
+	assertLeaseMatchesReplay(t, ctx, m2, "runner-d", 4)
+
+	// The owner the resume replaced is fenced out of the run for good.
+	if err := m2.Heartbeat(ctx, "runner-c", 3); !errors.Is(err, journal.ErrStaleToken) {
+		t.Errorf("the fenced owner: err = %v, want %v", err, journal.ErrStaleToken)
 	}
 }
