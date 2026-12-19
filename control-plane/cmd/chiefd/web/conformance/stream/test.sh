@@ -39,7 +39,7 @@ STAGED="$ROOT/.cache/docker-io/stream-test"
 mkdir -p "$STAGED" || { echo "FAIL: cannot create the staged folder $STAGED" >&2; exit 1; }
 find "$STAGED" -mindepth 1 -maxdepth 1 -exec rm -rf {} + \
   || { echo "FAIL: cannot clear the staged folder $STAGED" >&2; exit 1; }
-cp "$WEB/app.js" "$WEB/style.css" "$STAGED/"
+cp "$WEB/app.js" "$WEB/style.css" "$WEB/halt-question.js" "$STAGED/"
 cp "$HERE/stub.js" "$HERE/fixtures.js" "$HERE/driver.js" "$STAGED/"
 mkdir -p "$STAGED/pages"
 cp "$HERE/pages/probe.html" "$STAGED/pages/probe.html"
@@ -47,10 +47,31 @@ cp "$HERE/pages/probe.html" "$STAGED/pages/probe.html"
 # The page's own paths are the server's; the harness serves it from a file
 # root. Fixtures and stubs load before app.js, the driver last (ruling r1).
 sed -e 's#src="/static/app.js"#src="app.js"#' \
+    -e 's#src="/static/halt-question.js"#src="halt-question.js"#' \
     -e 's#href="/static/style.css"#href="style.css"#' \
     -e 's#<script src="app.js"></script>#<script src="fixtures.js"></script><script src="stub.js"></script><script src="app.js"></script>#' \
     -e 's#</body>#<script src="driver.js"></script></body>#' \
     "$WEB/index.html" > "$STAGED/index.html"
+
+# CDT-871 AC2: the staged page must reach the page's ONE halt-question reader
+# (web/halt-question.js) from the file root, the same rewrite every staging
+# harness applies (conformance/stage.sh, stream/live/walk.sh). The guard fails
+# closed before this lane's first container run: a staged page whose reader tag
+# the rewrite missed loads /static/halt-question.js, which is unreachable under
+# file://, and the lane must not be able to pass on such a page.
+if [ ! -f "$STAGED/halt-question.js" ]; then
+  echo "FAIL (CDT-871): no staged halt-question.js in $STAGED — the staged page has no reader of the halt card's question sentence" >&2
+  exit 1
+fi
+if grep -qF -- 'src="/static/halt-question.js"' "$STAGED/index.html"; then
+  echo "FAIL (CDT-871): the staged page still loads /static/halt-question.js — the page's one halt-question reader is unreachable under file:// (the sed rewrite is missing)" >&2
+  exit 1
+fi
+if ! grep -qF -- 'src="halt-question.js"' "$STAGED/index.html"; then
+  echo "FAIL (CDT-871): the staged page carries no halt-question.js tag — the page's one halt-question reader is unreachable (CDT-871 AC2)" >&2
+  exit 1
+fi
+echo "ok   (CDT-871) the staged page loads its one halt-question reader from the file root"
 
 # The pinned invocation of SPEC-047 AC12, verbatim. The staged tree is bound
 # read-only; chromium writes only under the tmpfs at /tmp.

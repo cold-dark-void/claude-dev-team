@@ -186,6 +186,11 @@ type Chief struct {
 	models  ModelResolver
 	phone   Phone
 
+	// cards is the decision-card writer seam (SPEC-056 ### CDT-871 AC4): the
+	// Chief records an operator's ruling on a halt through the plugin's own
+	// writer and never appends a ledger line itself.
+	cards CardWriter
+
 	// openTickets is the read-only seam of the ticket store that
 	// GET /v1/tickets serves (SPEC-056 ### CDT-869 AC3). It reads the store
 	// and writes nothing: the control plane owns no ticket record.
@@ -481,6 +486,9 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 	}
 	if c.slug == nil {
 		c.slug = &bashModelSlug{root: c.pluginRoot}
+	}
+	if c.cards == nil {
+		c.cards = &appendCardCLI{root: c.pluginRoot}
 	}
 	if c.openTickets == nil {
 		c.openTickets = &sweepOpenTickets{root: c.pluginRoot, store: c.mroot}
@@ -1472,7 +1480,12 @@ func (c *Chief) journalTicketTitle(ctx context.Context, runID, title string) {
 // append decodes that run's whole history to learn it, every serve, for a row
 // that can never land. The served row keeps the title reading either way: the
 // fold names the work, it does not invent it (SPEC-055 AC4).
-func (c *Chief) backfillTitle(ctx context.Context, st *journal.State, runID string) string {
+//
+// The fill flag is the write permission (titleBackfill): the reading is the
+// same with and without it, so a read that stands in front of a refusal answers
+// the identical row and appends nothing (SPEC-056 ### CDT-871 AC4).
+func (c *Chief) backfillTitle(ctx context.Context, st *journal.State, runID string,
+	fill titleBackfill) string {
 	title := c.newestAttemptTitle(ctx, st.Ticket, runID)
 	if title == "" {
 		title = c.storeTitle(st.Ticket)
@@ -1480,7 +1493,7 @@ func (c *Chief) backfillTitle(ctx context.Context, st *journal.State, runID stri
 	if title == "" {
 		return ""
 	}
-	if st.Status == journal.StatusRunning {
+	if fill == backfillOn && st.Status == journal.StatusRunning {
 		// The refusal is not the reader's business: the served row names the
 		// title either way, and a journal that will not take the row keeps its
 		// rows.
@@ -1998,6 +2011,15 @@ type HaltReport struct {
 	// detail. Empty on every halt no card wrote.
 	Gate      string `json:"gate,omitempty"`
 	Rationale string `json:"rationale,omitempty"`
+	// BlockingCondition is the card's own BC token (SPEC-056 ### CDT-871 AC2):
+	// the `bc=` the terminal halt card wrote into the same sentence, parsed by
+	// the one detail reader beside the gate and the rationale. Empty on every
+	// halt no card wrote — the explicit absence reading the card renders.
+	// The field rides GET /v1/halts with the run reads, as gate and rationale
+	// have since CDT-731 AC4: AC7 is additive, so a reader of the shipped
+	// shape keeps every key it reads and sees one more on a card halt only.
+	// TestHaltsSurfaceKeepsItsShapeWithTheAdditiveField pins both key sets.
+	BlockingCondition string `json:"blocking_condition,omitempty"`
 }
 
 // workflowHaltQuestion parses the card question out of a workflow halt's
@@ -2005,34 +2027,33 @@ type HaltReport struct {
 // gate, and its bounded rationale. A detail that is not that sentence — any
 // other halt's row — parses to no question.
 //
-// COPY-ACCEPTED: divergence-expected — the sentence is one writer-pinned
-// format (SPEC-044 CDT-731 AC4) that two runtimes read: this RE2 literal and
-// the board's JavaScript (WORKFLOW_HALT_DETAIL_RE). Two runtimes cannot share
-// one regex literal, and the lane runs no JS runtime that could execute a
-// shared fixture on the board's side, so each reader pins the sentence in its
-// own suite — the chief tests parse it here; web_test.go pins the shipped
-// bytes there.
+// COPY-ACCEPTED: divergence-expected — one pair, across runtimes: this RE2
+// literal and the board's JavaScript reader (web/halt-question.js
+// HALT_QUESTION_RE, the one sentence reader every script on the page uses).
+// Two runtimes share no regex literal, so the pair is pinned in the suites:
+// the chief tests parse the sentence here, and web_test.go pins the shipped
+// bytes there and proves the page carries no second copy.
 var workflowHaltQuestionRE = regexp.MustCompile(
-	`^the last autopilot card of ticket \S+ is a halt: bc=\S+ ` +
+	`^the last autopilot card of ticket \S+ is a halt: bc=(\S+) ` +
 		`\(terminal autopilot card\) gate=(.*) rationale=(.*)$`)
 
 // haltQuestion splits the card question out of a run_halted detail. The
 // greedy gate group meets the last ` rationale=` in the sentence, so a
 // rationale that repeats the key stays whole.
-func haltQuestion(detail string) (gate, rationale string) {
+func haltQuestion(detail string) (blocking, gate, rationale string) {
 	m := workflowHaltQuestionRE.FindStringSubmatch(detail)
 	if m == nil {
-		return "", ""
+		return "", "", ""
 	}
-	return m[1], m[2]
+	return m[1], m[2], m[3]
 }
 
 // haltReport builds one HaltReport from a replayed halt row.
 func haltReport(runID string, h journal.Halt) HaltReport {
-	gate, rationale := haltQuestion(h.Detail)
+	blocking, gate, rationale := haltQuestion(h.Detail)
 	return HaltReport{
 		RunID: runID, Seq: h.Seq, Reason: h.Reason, Detail: h.Detail,
-		Gate: gate, Rationale: rationale,
+		Gate: gate, Rationale: rationale, BlockingCondition: blocking,
 		Budget: h.Budget, Remaining: h.Remaining, TS: h.TS,
 	}
 }
@@ -2060,7 +2081,7 @@ func (c *Chief) runsFull(ctx context.Context) ([]RunStatus, error) {
 	}
 	out := make([]RunStatus, 0, len(ids))
 	for _, id := range ids {
-		rs, err := c.statusFull(ctx, id, slots)
+		rs, err := c.statusFull(ctx, id, slots, backfillOn)
 		if err != nil {
 			return nil, err
 		}
@@ -2070,15 +2091,45 @@ func (c *Chief) runsFull(ctx context.Context) ([]RunStatus, error) {
 	return out, nil
 }
 
+// titleBackfill is one status read's permission to write the title row the fold
+// backfills (SPEC-045 ### CDT-789 AC1: a run the journal leaves untitled whose
+// ticket resolves to a titled item gains its one ticket.title row on the serve
+// that reads it). The board and every page read take backfillOn; the one read
+// that stands in front of a refusal takes backfillOff and answers the identical
+// row, because the title reading itself never depends on the write (the fold
+// names the work, it does not invent it — SPEC-055 AC4).
+type titleBackfill bool
+
+const (
+	backfillOn  titleBackfill = true
+	backfillOff titleBackfill = false
+)
+
 // Run reports one run (AC2). The live-work flags ride it too: they are a
 // ticket's reading, so the row folds with the attempts of its own ticket —
 // the same answer the board gives for it.
 func (c *Chief) Run(ctx context.Context, runID string) (RunStatus, error) {
+	return c.runRead(ctx, runID, backfillOn)
+}
+
+// runReadOnly is the Chief's non-writing read of one run. The board's serve
+// backfills the title row a run's ticket resolves to (SPEC-045 ### CDT-789 AC1);
+// a read that stands in front of a refusal takes this path, so the answer verb's
+// refusals leave the journal exactly as they found it (SPEC-056 ### CDT-871 AC4:
+// a refusal writes no card and no journal row). Every other reading of one run
+// is Chief.Run.
+func (c *Chief) runReadOnly(ctx context.Context, runID string) (RunStatus, error) {
+	return c.runRead(ctx, runID, backfillOff)
+}
+
+// runRead is one run's read: the replayed row, the family's live-work fold, and
+// the title backfill's write permission (titleBackfill).
+func (c *Chief) runRead(ctx context.Context, runID string, fill titleBackfill) (RunStatus, error) {
 	slots, err := c.Queue.Slots(ctx)
 	if err != nil {
 		return RunStatus{}, err
 	}
-	rs, err := c.status(ctx, runID, slots)
+	rs, err := c.status(ctx, runID, slots, fill)
 	if err != nil {
 		return RunStatus{}, err
 	}
@@ -2099,7 +2150,7 @@ func (c *Chief) Run(ctx context.Context, runID string) (RunStatus, error) {
 		if _, ok := attemptOf(key, id); !ok {
 			continue
 		}
-		other, err := c.status(ctx, id, slots)
+		other, err := c.status(ctx, id, slots, fill)
 		if err != nil {
 			return RunStatus{}, err
 		}
@@ -2124,15 +2175,18 @@ func (c *Chief) Run(ctx context.Context, runID string) (RunStatus, error) {
 // status builds one run's status from its replay and the slot ledger. The
 // board cache serves the replay when the serve refreshed it (SPEC-044
 // ### CDT-822 AC7); an unknown run or a failed refresh takes the full read.
-func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot) (RunStatus, error) {
+// The fill flag is the title backfill's write permission, threaded to the one
+// fold that writes (finishStatus).
+func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot,
+	fill titleBackfill) (RunStatus, error) {
 	if err := c.refreshBoard(ctx); err != nil {
-		return c.statusFull(ctx, runID, slots)
+		return c.statusFull(ctx, runID, slots, fill)
 	}
 	e, ok := c.boardSnapshot(runID)
 	if !ok {
-		return c.statusFull(ctx, runID, slots)
+		return c.statusFull(ctx, runID, slots, fill)
 	}
-	return c.boardRow(ctx, e, slots, c.now()), nil
+	return c.boardRow(ctx, e, slots, c.now(), fill), nil
 }
 
 // statusFull builds one run's status from its replay and the slot ledger —
@@ -2141,8 +2195,10 @@ func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot) (R
 // row builds off the same fold the cache carries — the replayed state, the
 // last-wins readings, and the detail — so the two reads answer identically
 // by construction, and the serve-time readings (the shipped reading among
-// them, SPEC-044 ### CDT-812 AC3) still read at serve time.
-func (c *Chief) statusFull(ctx context.Context, runID string, slots []queue.Slot) (RunStatus, error) {
+// them, SPEC-044 ### CDT-812 AC3) still read at serve time. The fill flag is the
+// title backfill's write permission (titleBackfill).
+func (c *Chief) statusFull(ctx context.Context, runID string, slots []queue.Slot,
+	fill titleBackfill) (RunStatus, error) {
 	events, err := c.eng.Events(ctx, runID)
 	if err != nil {
 		return RunStatus{}, err
@@ -2156,7 +2212,7 @@ func (c *Chief) statusFull(ctx context.Context, runID string, slots []queue.Slot
 	}
 	e := &boardEntry{st: st}
 	e.fold(events)
-	return c.boardRow(ctx, *e, slots, c.now()), nil
+	return c.boardRow(ctx, *e, slots, c.now(), fill), nil
 }
 
 // slotState picks the strongest queue state a run's runners carry: a runner

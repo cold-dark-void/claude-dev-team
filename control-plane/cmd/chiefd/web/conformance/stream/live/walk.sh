@@ -69,11 +69,12 @@ build proxy ./cmd/chiefd/web/conformance/stream/live/proxy || { echo "FAIL: prox
 
 # The staged page: C6's rewrite (the server's /static/ paths become the
 # proxy's roots) plus the walk's witness script. The checkout is untouched.
-cp "$WEB/index.html" "$WEB/app.js" "$WEB/style.css" "$STAGED/web/"
+cp "$WEB/index.html" "$WEB/app.js" "$WEB/style.css" "$WEB/halt-question.js" "$STAGED/web/"
 cp -r "$WEB/fonts" "$STAGED/web/fonts"
 # witness.js is injected BEFORE app.js: app.js opens the journal stream at
 # parse time, so the wrap has to exist first.
 sed -e 's#src="/static/app.js"#src="witness.js"></script><script src="app.js"#' \
+    -e 's#src="/static/halt-question.js"#src="halt-question.js"#' \
     -e 's#href="/static/style.css"#href="style.css"#' \
     -e 's#"/static/fonts/#"/fonts/#g' \
     "$WEB/index.html" > "$STAGED/web/index.html"

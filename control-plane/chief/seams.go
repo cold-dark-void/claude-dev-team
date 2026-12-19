@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
@@ -446,6 +447,64 @@ func (s *sweepOpenTickets) pluginFile(rel string) (string, error) {
 
 func (p *intercomPhone) pluginFile(rel string) (string, error) {
 	return pluginFile(p.root, rel)
+}
+
+// CardWriter is the card seam: the writer of the one decision card an operator
+// ruling records (SPEC-056 ### CDT-871 AC4). The real implementation is the
+// plugin's own writer, skills/autopilot/append-card.sh — the only writer of the
+// ledger (SPEC-033 AC6/M13), which chiefd never writes directly.
+type CardWriter interface {
+	AppendCard(ctx context.Context, card CardRecord) error
+}
+
+// CardRecord is one decision card chiefd asks the plugin to append. The card's
+// optionals stay the writer's defaults: the answer carries no bump, no council
+// pair, and no blocking condition (SPEC-056 ### CDT-871 AC4).
+type CardRecord struct {
+	Workflow      string
+	TicketID      string
+	Gate          string
+	Decision      string
+	DecidedBy     string
+	RunID         string
+	Actor         string
+	Rationale     string
+	CorrectionSeq int64
+}
+
+// appendCardCLI is the seam over skills/autopilot/append-card.sh. The script is
+// exec'd as argv — never sourced, never a shell string — and the ruling's text
+// travels as one argument, so it never becomes code (AGENTS.md § Code
+// Conventions). The writer hard-fails (64) on every refusal, so a nil error is
+// the proof one card landed.
+type appendCardCLI struct {
+	root func() (string, error)
+}
+
+// AppendCard appends one card with the writer's frozen 13 positional fields and
+// the correction link.
+func (w *appendCardCLI) AppendCard(ctx context.Context, card CardRecord) error {
+	script, err := w.pluginFile("skills/autopilot/append-card.sh")
+	if err != nil {
+		return err
+	}
+	args := []string{
+		script,
+		card.Workflow, card.TicketID, card.Gate, card.Decision, card.DecidedBy,
+		"null",               // bump: no release rides an answer card
+		cardAnswerConfidence, // confidence: the ruling is stated
+		"null",               // blocking_condition: the answer clears one
+		card.RunID,           // run_id
+		"0", "0",             // iteration, wall_clock_s: the Chief keeps neither
+		card.Actor, card.Rationale, // actor, rationale
+		"--correction-seq", strconv.FormatInt(card.CorrectionSeq, 10),
+	}
+	_, err = bash(ctx, args)
+	return err
+}
+
+func (w *appendCardCLI) pluginFile(rel string) (string, error) {
+	return pluginFile(w.root, rel)
 }
 
 // Phone is the operator channel for halts (AC5): the Intercom as the phone

@@ -20,6 +20,11 @@
   const decisionSets = (fx.provenance && fx.provenance.decisions) || {};
   const HOST_BY_COMMAND = { claude: "claude-code", grok: "grok", omp: "omp" };
 
+  // The card question sentence is read by the page's one reader,
+  // readHaltQuestion (web/halt-question.js), which the harness loads before
+  // this file — the staged page and the shipped page carry no second copy of
+  // the format.
+
   // attemptFromRunID (chief/detail.go): 1 for a plain slug, N for "-r<N>".
   function attemptOf(runID) {
     const i = runID.lastIndexOf("-r");
@@ -66,9 +71,23 @@
         if (p.stage !== undefined) d.stage = p.stage;
       } else if (ev.kind === "run_halted") {
         d.state = "halted:" + p.reason;
+        // haltReport (chief/chief.go): the terminal card writes its question
+        // into the workflow halt's detail — its BC, its gate, its rationale —
+        // and chiefd parses all three with the one detail reader and serves
+        // them on the halt report (SPEC-056 ### CDT-871 AC2). The staged fold
+        // reads the same sentence with the page's one JavaScript reader, so the
+        // staged page reads the fields live chiefd serves; a halt no card wrote
+        // carries none of them, which is the explicit absence reading the card
+        // prints.
+        const q = readHaltQuestion(p.detail);
         d.halt = { run_id: d.run_id, seq: ev.seq, reason: p.reason,
           detail: p.detail || "", retry_budget: p.retry_budget || 0,
           retry_remaining: p.retry_remaining || 0, ts: ev.ts, notified: false };
+        if (q) {
+          d.halt.blocking_condition = q.bc;
+          d.halt.gate = q.gate;
+          d.halt.rationale = q.rationale;
+        }
       } else if (ev.kind === "run_completed") {
         d.state = "completed";
         d.completedSeq = ev.seq;

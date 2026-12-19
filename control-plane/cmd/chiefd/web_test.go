@@ -10893,7 +10893,7 @@ func TestTheEmbeddedWebUIIsExactlyTheServedAssetList(t *testing.T) {
 		"fonts/inter-bold.woff2", "fonts/inter-regular.woff2",
 		"fonts/jetbrains-mono-bold.woff2", "fonts/jetbrains-mono-regular.woff2",
 		"fonts/space-grotesk-latin.woff2",
-		"index.html", "style.css"}
+		"halt-question.js", "index.html", "style.css"}
 	var got []string
 	err := fs.WalkDir(webFS, "web", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -10928,16 +10928,23 @@ func TestEveryAssetThePageReferencesServes(t *testing.T) {
 	for _, m := range regexp.MustCompile(`url\("(/static/[^"]+)"\)`).FindAllStringSubmatch(css, -1) {
 		refs[strings.TrimPrefix(m[1], "/static/")] = true
 	}
-	if len(refs) != 5 {
-		t.Fatalf("the page references %d assets, want the sheet, the script and the "+
-			"three faces the chief-linear system names (T16): %v", len(refs), refs)
+	if len(refs) != 6 {
+		t.Fatalf("the page references %d assets, want the sheet, the sentence reader, "+
+			"the script and the three faces the chief-linear system names (T16): %v",
+			len(refs), refs)
 	}
-	for _, want := range []string{"style.css", "app.js", "fonts/inter-regular.woff2",
+	for _, want := range []string{"style.css", "halt-question.js", "app.js",
+		"fonts/inter-regular.woff2",
 		"fonts/inter-bold.woff2", "fonts/ibm-plex-mono-regular.woff2"} {
 		if !refs[want] {
 			t.Errorf("the shipped page references no %s: the asset list and the page "+
 				"have parted", want)
 		}
+	}
+	if strings.Index(page, `src="/static/halt-question.js"`) >
+		strings.Index(page, `src="/static/app.js"`) {
+		t.Error("the page loads app.js before halt-question.js: the board reads the " +
+			"halt sentence through that file, so it must load first")
 	}
 
 	_, c := fixtureChief(t)
@@ -11303,10 +11310,16 @@ func TestTheBoardAsksTheWorkflowHaltsQuestion(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function workflowHaltCard\(r\) \{`+
 			`.*r\.halt\.reason !== WORKFLOW_HALT.*r\.halt\.gate.*r\.halt\.rationale`+
-			`.*WORKFLOW_HALT_DETAIL_RE\.exec\(r\.halt\.detail`+
+			`.*readHaltQuestion\(r\.halt\.detail\)`+
 			`.*return \{ gate: gate, rationale: rationale \};`))
-	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)const WORKFLOW_HALT_DETAIL_RE =\s*\n\s*/\^the last autopilot card of ticket`))
+	// The sentence has one JavaScript reader (halt-question.js): the board calls
+	// it and ships no copy of the format of its own.
+	mustMatch(t, "halt-question.js", webAsset(t, "halt-question.js"),
+		regexp.MustCompile(`function readHaltQuestion\(detail\) \{`))
+	if strings.Contains(js, "the last autopilot card of ticket") {
+		t.Error("app.js carries its own copy of the halt question's format: the page's " +
+			"one reader is halt-question.js (Copy-extract, SPEC-003)")
+	}
 
 	// The parked run's reading words itself from the card; every other halt
 	// keeps its static reading, and a card-less row falls closed to it.
@@ -11692,10 +11705,12 @@ func TestTheDecisionPaneActsRowIsThePanesOnePost(t *testing.T) {
 			t.Errorf("the pane ships no %s: the artboard's acts row (needs.html:30)", want)
 		}
 	}
-	// The note box paints: an sr-only label around the textarea clips it off
-	// the page, so the name rides aria-label (needs.html:30).
-	if !strings.Contains(page, `aria-label="Add a note for the session (optional)"`) {
-		t.Error("the note box carries no accessible name of its own (T5)")
+	// The box paints: an sr-only label around the textarea clips it off the
+	// page, so the name rides aria-label (needs.html:30). CDT-871 AC4 re-keys
+	// the witness to the answer box's own name: the box takes the ruling the
+	// halt answers with, and the name says so in the endpoint's words.
+	if !strings.Contains(page, `aria-label="Write the ruling the run records on its next stint"`) {
+		t.Error("the answer box carries no accessible name of its own (CDT-871 AC4)")
 	}
 	if strings.Contains(page, `sr-only" for="decision-steer-text"`) {
 		t.Error("the note box sits inside a visually-hidden label: the artboard draws a visible textarea (T5)")
@@ -11776,6 +11791,179 @@ func TestTheDecisionPaneActsRowIsThePanesOnePost(t *testing.T) {
 		if !strings.Contains(cancel[1], want) {
 			t.Errorf("Cancel carries no %s: it clears the note, the pick, and the refusal (T5)", want)
 		}
+	}
+}
+
+// CDT-871 (SPEC-056 ### CDT-871 AC2–AC6): the Needs-you card is the halt's own
+// facts, one verb picker, and one Answer post; the home gains one "What is
+// running" line and no second runs list. The lane
+// (control-plane/cmd/chiefd/web/test-chief-needs.sh) proves the served and
+// painted behaviour; this pin keeps the shipped bytes the lane reads honest.
+func TestTheNeedsYouCardCarriesTheHaltFactsTheVerbPickerAndTheOneSummaryLine(t *testing.T) {
+	page := webAsset(t, "index.html")
+	js := webAsset(t, "app.js")
+
+	for _, want := range []string{
+		`id="needs-now" class="needs-now" role="status" data-conf="needs-now"`,
+		`href="/runs?view=list">Open Runs</a>`,
+		`id="decision-facts" class="halt-facts" aria-label="The halt's facts"`,
+		`role="radiogroup"`,
+		`<button id="decision-answer" type="submit" class="b p">Answer</button>`,
+		`<button id="decision-open-run" type="button" class="b g">Open run</button>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the home ships no %s (CDT-871 AC2–AC6)", want)
+		}
+	}
+	// AC3: the summary line is the page's only runs reading — the marker the
+	// Runs page owns stays out of the home view's own markup. (index.html is
+	// one document for every view, so the witness reads the home's section,
+	// from its root to the dialog that follows it.)
+	homeAt := strings.Index(page, `<section id="board"`)
+	dialogAt := strings.Index(page, "<!-- CDT-869 (SPEC-056): the Run a ticket dialog")
+	if homeAt < 0 || dialogAt < 0 || dialogAt < homeAt {
+		t.Fatal("the home view's markup is unbounded: the AC3 witness needs the section's own slice")
+	}
+	if strings.Contains(page[homeAt:dialogAt], `data-region="runs-list"`) {
+		t.Error("the home view carries a runs-list region: \"What is running\" is one line (CDT-871 AC3)")
+	}
+
+	// The line paints with the inbox, off the same served rows, through the
+	// page's one group reading (no second count rule).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderInbox\(rows\) \{.*renderNeedsNow\(rows\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function needsNowLine\(rows\) \{.*runGroupKey\(r\).*runGroupKey\(r\) === "done"`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderNeedsNow\(rows\) \{.*\$\("needs-now-counts"\)\.textContent = needsNowLine\(rows\)`))
+
+	// AC2: the card prints the served halt facts, and names an absence in
+	// words the halt carries none of — it invents no value.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderDecisionFacts\(r\) \{.*factRow\(list, "State", haltFactState\(r\)\);`))
+	for _, want := range []string{`"Halt reason", h ? h.reason : FACT_NONE`,
+		`"Gate", h && h.gate ? h.gate : FACT_NONE`,
+		`"Blocking", h && h.blocking_condition`,
+		`"Halt seq", h && h.seq ? String(h.seq) : FACT_NONE`} {
+		if !regexp.MustCompile(`(?s)function renderDecisionFacts\(r\) \{.*` +
+			regexp.QuoteMeta(want)).MatchString(js) {
+			t.Errorf("the card prints no %s (CDT-871 AC2)", want)
+		}
+	}
+	if !strings.Contains(js, `const FACT_NONE = "the halt names none";`) {
+		t.Error("the card names no absence reading for a fact the halt carries not (CDT-871 AC2)")
+	}
+	if !regexp.MustCompile("r\\.slot === \"released\" \\? `\\$\\{word\\} · slot released").MatchString(js) {
+		t.Error("the state fact carries no slot-released reading (CDT-871 AC2)")
+	}
+
+	// AC4: the picker is the endpoint's closed set, in the card's order.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)const ANSWER_VERBS = \[\s*\["resume",.*\["rework",.*\["stop",`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderAnswerVerbs\(\) \{.*input\.name = "answer-verb";.*input\.value = verb;`))
+
+	// AC4/AC5: Answer posts the ruling and the picked verb to the one new
+	// write; a refusal surfaces verbatim and stops there; the success re-reads
+	// the rows, keeps the inbox scroll and the page scroll, and reloads
+	// nothing.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)async function postAnswer\(r, text, verb\) \{.*`+
+			"postJSON\\(`/v1/runs/\\$\\{encodeURIComponent\\(r\\.run_id\\)\\}/answer`"+
+			",\\s*\\{ text, verb \\}\\);"))
+	post := regexp.MustCompile(`(?s)async function postAnswer\(r, text, verb\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if post == nil {
+		t.Fatal(`app.js ships no postAnswer function (CDT-871 AC4)`)
+	}
+	body := post[1]
+	for _, want := range []string{"showDecisionRefusal(apiRefusal(res));",
+		"await refreshBoard();", `$("inbox").scrollTop = boxTop`,
+		"window.scrollTo(0, pageTop);"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("postAnswer carries no %s: the refusal is verbatim and the scrolls stay (CDT-871 AC5)", want)
+		}
+	}
+	for _, banned := range []string{"location.reload(", "history.pushState", "writePath("} {
+		if strings.Contains(body, banned) {
+			t.Errorf("postAnswer calls %s: an answer reloads no page and writes no history (CDT-871 AC5)", banned)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)if \(ev\.submitter === \$\("decision-answer"\)\) \{.*await postAnswer\(r, message, chosenAnswerVerb\(\)\);`))
+
+	// AC6: Open run rides the one opener; Esc on the home clears the selection
+	// in place, on the same page. The Esc that closes an overlay stops with the
+	// overlay — it closes and returns above the card's clear verb, so closing
+	// the reading state never empties the halt the card had selected (AC2).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("decision-open-run"\)\.addEventListener\("click", \(\) => \{\s*if \(selectedDecision\) openDetail\(selectedDecision, "overview"\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)if \(isDetailOpen\(\) && !backThroughHistory\(\)\) \{\s*closeDetail\(\);\s*return;\s*\}`+
+			`.*if \(!isRunTicketOpen\(\) && !isDetailOpen\(\) && selectedDecision\) \{`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)if \(!isRunTicketOpen\(\) && !isDetailOpen\(\) && selectedDecision\) \{.*selectedDecision = "";.*markInboxSelected\(\);.*clearDecision\(\);`))
+}
+
+// CDT-871 AC2: the card question's sentence has one format and two readers —
+// chief/chief.go's workflowHaltQuestionRE, which parses the bc=/gate=/rationale=
+// trio the terminal autopilot card writes into a workflow halt's detail and
+// serves it as halt.blocking_condition, and the page's ONE JavaScript reader,
+// web/halt-question.js, which every script calls: app.js's workflowHaltCard and
+// the staged conformance fold (conformance/fixture-view.js). The pair is the
+// one cross-runtime site — a regex literal cannot cross RE2 and JavaScript — so
+// this test pins the two literals byte for byte and refuses a second copy on
+// either side (Copy-extract, SPEC-003): a format change in the writer fails the
+// build before a page reads a stale sentence.
+func TestTheCardQuestionSentenceHasOneFormatReadByTwoRuntimes(t *testing.T) {
+	goRaw, err := os.ReadFile(filepath.Join("..", "..", "chief", "chief.go"))
+	if err != nil {
+		t.Fatalf("chief/chief.go is unreadable: %v", err)
+	}
+	goDecl := regexp.MustCompile(
+		"(?s)var workflowHaltQuestionRE = regexp\\.MustCompile\\((.*?)\\)\n").
+		FindStringSubmatch(string(goRaw))
+	if goDecl == nil {
+		t.Fatal("chief/chief.go ships no workflowHaltQuestionRE (CDT-871 AC2)")
+	}
+	var goPat strings.Builder
+	for _, lit := range regexp.MustCompile("`([^`]*)`").FindAllStringSubmatch(goDecl[1], -1) {
+		goPat.WriteString(lit[1])
+	}
+	jsDecl := regexp.MustCompile(`(?s)const HALT_QUESTION_RE =\s*/(.*?)/;`).
+		FindStringSubmatch(webAsset(t, "halt-question.js"))
+	if jsDecl == nil {
+		t.Fatal("halt-question.js ships no HALT_QUESTION_RE reader (CDT-871 AC2)")
+	}
+	if goPat.String() != jsDecl[1] {
+		t.Errorf("the two readers diverged: chief parses %q, the page parses %q (CDT-871 AC2)",
+			goPat.String(), jsDecl[1])
+	}
+	for _, want := range []string{`bc=(\S+)`, `gate=(.*)`, `rationale=(.*)`} {
+		if !strings.Contains(goPat.String(), want) {
+			t.Errorf("the card question format lost %s (CDT-871 AC2)", want)
+		}
+	}
+	// One reader per runtime: the board and the staged fold call it, and neither
+	// ships a copy of the sentence.
+	page := []struct {
+		name, text, call string
+	}{
+		{"app.js", webAsset(t, "app.js"), `readHaltQuestion\(r\.halt\.detail\)`},
+		{"conformance/fixture-view.js",
+			webSourceFile(t, filepath.Join("conformance", "fixture-view.js")),
+			`readHaltQuestion\(p\.detail\)`},
+	}
+	for _, src := range page {
+		mustMatch(t, src.name, src.text, regexp.MustCompile(src.call))
+		if strings.Contains(src.text, "the last autopilot card of ticket") {
+			t.Errorf("%s carries its own copy of the halt question's format: the page's "+
+				"one reader is halt-question.js (CDT-871 AC2)", src.name)
+		}
+	}
+	// The page reads the served field, never the sentence.
+	if !strings.Contains(webAsset(t, "app.js"), "h.blocking_condition") {
+		t.Error("the card reads no halt.blocking_condition (CDT-871 AC2)")
 	}
 }
 
@@ -16196,8 +16384,9 @@ func TestTheServerServesThePageOnEveryRoute(t *testing.T) {
 
 	// /static keeps its table.
 	for path, want := range map[string]string{
-		"/static/style.css": "text/css",
-		"/static/app.js":    "text/javascript",
+		"/static/style.css":        "text/css",
+		"/static/app.js":           "text/javascript",
+		"/static/halt-question.js": "text/javascript",
 	} {
 		res, err := http.Get(srv.URL + path)
 		if err != nil {
@@ -16608,15 +16797,19 @@ func TestNavigationWritesTheURLAndHistoryKeepsThePlace(t *testing.T) {
 
 	// D3: Escape is the detail's own back verb. With page history under the open
 	// run it follows that history, so browser-Back keeps the place the operator
-	// escaped from; with no page history it keeps the shipped close.
+	// escaped from; with no page history it closes in place and stops there, so
+	// the Esc that shut the overlay never reaches the card's clear verb
+	// (SPEC-056 ### CDT-871 AC6).
 	esc := regexp.MustCompile(`(?s)if \(ev\.key !== "Escape"\) return;(.*?)\n\}\);`).
 		FindStringSubmatch(js)
 	if esc == nil {
 		t.Fatal("app.js ships no Escape handler")
 	}
-	if !strings.Contains(esc[1], "!backThroughHistory()) closeDetail();") {
+	if !regexp.MustCompile(`if \(isDetailOpen\(\) && !backThroughHistory\(\)\) \{\s*closeDetail\(\);\s*return;\s*\}`).
+		MatchString(esc[1]) {
 		t.Error("Escape closes the run with a fresh home entry: browser-Back re-opens the run " +
-			"the operator just escaped (D3)")
+			"the operator just escaped, and the Esc that shuts the overlay must stop with it " +
+			"(D3, SPEC-056 ### CDT-871 AC6)")
 	}
 
 	// The router composes paths only: it names no host, so the page never

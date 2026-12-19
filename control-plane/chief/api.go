@@ -25,6 +25,7 @@ import (
 //	POST /v1/runs/{run}/corrections      queue one correction (AC4, SPEC-044 ### CDT-828)
 //	GET  /v1/runs/{run}/corrections      the correction queue, read-only
 //	                                     (SPEC-057 CDT-855-C2 AC5)
+//	POST /v1/runs/{run}/answer           rule one open halt (SPEC-056 ### CDT-871 AC4)
 //	POST /v1/runs/{run}/stop             the operator halt (SPEC-045 AC2)
 //	POST /v1/runs/{run}/suspend          the operator park (SPEC-054 AC1)
 //	POST /v1/runs/{run}/resume           the same-run continuation (AC2)
@@ -58,6 +59,7 @@ func (c *Chief) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/runs/{runID}/corrections", c.apiRunCorrections)
 	mux.HandleFunc("GET /v1/runs/{runID}/decisions", c.apiRunDecisions)
 	mux.HandleFunc("POST /v1/runs/{runID}/corrections", c.apiCorrect)
+	mux.HandleFunc("POST /v1/runs/{runID}/answer", c.apiAnswer)
 	mux.HandleFunc("POST /v1/runs/{runID}/stop", c.apiStop)
 	mux.HandleFunc("POST /v1/runs/{runID}/suspend", c.apiSuspend)
 	mux.HandleFunc("POST /v1/runs/{runID}/resume", c.apiResume)
@@ -267,6 +269,26 @@ func (c *Chief) apiCorrect(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"run_id": req.RunID,
 		"state": CorrectionQueued})
+}
+
+// apiAnswer serves POST /v1/runs/{runID}/answer (SPEC-056 ### CDT-871 AC4): the
+// card's ruling on an open halt. 202 names the answer's journal seq, the card's
+// verdict, and the run's new state. A malformed ruling is a typed 400, an
+// unknown run the typed 404 the other run verbs answer, and a run that is not
+// an open halt a typed 409; every refusal writes no card and no journal row.
+func (c *Chief) apiAnswer(w http.ResponseWriter, r *http.Request) {
+	var req AnswerRequest
+	if err := decodeBody(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	req.RunID = r.PathValue("runID")
+	res, err := c.Answer(r.Context(), req)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, res)
 }
 
 // apiStop serves POST /v1/runs/{runID}/stop: the operator halt (SPEC-045 AC2).
@@ -483,6 +505,7 @@ func statusOf(err error) int {
 		errors.Is(err, ErrNotSuspendable), errors.Is(err, ErrAlreadySuspended),
 		errors.Is(err, ErrSuspendBlocked),
 		errors.Is(err, ErrNotStoppable), errors.Is(err, ErrNotResumable),
+		errors.Is(err, ErrNotAnswerable),
 		errors.Is(err, ErrNotRetryable), errors.Is(err, ErrNoJournaledSession),
 		errors.Is(err, ErrNoSessionForSteer),
 		errors.Is(err, journal.ErrBudgetExhausted):

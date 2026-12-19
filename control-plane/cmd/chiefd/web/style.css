@@ -3904,3 +3904,85 @@ body.dark .detail-main::-webkit-scrollbar-thumb { background: var(--line2); }
    guards carry weight 0,4,1 and sit last, so a folded box stays folded. */
 body[data-view][data-runs-mode] [data-conf="view-root"][hidden],
 body[data-view="runs"][data-runs-mode] .runs-mode[hidden] { display: none; }
+
+/* --- CDT-871: the Needs-you card — the summary line, the halt facts, the
+   answer box, and the open-run verb --------------------------------------
+   The three new surfaces paint from the chief-linear token set only: the sunk
+   band and the line edge for the "What is running" line (needs.html:7 .now),
+   the 104 px fact grid for the halt's facts (.kv), and the bordered card row
+   for the verb picker (.opt). Colour stays in the status icon the line leads
+   with; every ink here is a token, so light and dark are the same rules and
+   the theme block below restates what the dark theme owns. */
+.needs-now {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  margin: 0;
+  padding: 0 20px;
+  background: var(--sunk);
+  border-bottom: 1px solid var(--line);
+  color: var(--t2);
+  font-size: 12px;
+}
+.needs-now-icon { display: inline-flex; align-items: center; }
+.needs-now-icon svg { width: 14px; height: 14px; }
+.needs-now-link {
+  color: var(--t1);
+  text-decoration: none;
+  border-bottom: 1px solid var(--line2);
+}
+.halt-facts {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  row-gap: 9px;
+  column-gap: 8px;
+  margin: 12px 0 18px;
+  font-size: 12.5px;
+}
+.halt-fact-term { color: var(--t2); display: flex; align-items: center; }
+.halt-fact-value { color: var(--t1); display: flex; align-items: center; overflow-wrap: anywhere; }
+.answer-verbs {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+}
+.answer-verb {
+  flex: 1;
+  min-width: 168px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--chip);
+  color: var(--t1);
+  cursor: pointer;
+}
+.answer-verb:has(input:checked) {
+  border-color: var(--t1);
+  box-shadow: 0 0 0 1px var(--t1) inset;
+}
+.answer-verb input { accent-color: var(--accent); margin: 0; }
+.answer-verb-label { font-size: 13px; font-weight: 600; }
+.answer-verb-effect { font-size: 12px; color: var(--t2); }
+/* CDT-871 AC4: a halt that names no gate has no card verdict to record, so the
+   whole box stands down and says why in its own line. The resting state wears
+   the sheet's own resting ink; no colour is invented for it. */
+.answer-verbs-note { margin: 0 0 12px; font-size: 12px; color: var(--t2); }
+.answer-verbs[aria-disabled="true"] .answer-verb { color: var(--t3); cursor: not-allowed; }
+#decision-steer-text:disabled { color: var(--t3); }
+#decision-answer:disabled { opacity: .55; cursor: not-allowed; }
+body.dark .needs-now { border-bottom-color: var(--line); background: var(--sunk); }
+body.dark .needs-now-link { color: var(--t1); border-bottom-color: var(--line2); }
+body.dark .halt-fact-term { color: var(--t2); }
+body.dark .halt-fact-value { color: var(--t1); }
+body.dark .answer-verb { border-color: var(--line2); background: var(--chip); }
+body.dark .answer-verbs-note { color: var(--t2); }
+body.dark .answer-verb:has(input:checked) {
+  border-color: var(--t1);
+  box-shadow: 0 0 0 1px var(--t1) inset;
+}

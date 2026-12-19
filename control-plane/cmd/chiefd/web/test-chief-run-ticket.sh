@@ -387,7 +387,16 @@ fi
 # --- AC4: the form carries the Console's fields and posts them -------------
 section "AC4 — workflow, tier, host, model, autopilot, and the premise preview"
 
-count_is AC4 "the form carries five single-choice groups" "$INDEX" 'role="radiogroup"' 5
+# The count reads the form's own slice: the AC's subject is the form's five
+# groups, and the home page carries a radiogroup of its own (the CDT-871 answer
+# verb picker), which is no part of this form.
+RTFORM=$(awk '/<form id="rt-form"/,/<\/form>/' "$INDEX")
+NRTG=$(printf '%s\n' "$RTFORM" | grep -c 'role="radiogroup"')
+if [ "$NRTG" = 5 ]; then
+  row AC4 "the form carries five single-choice groups" "exactly 5" "$NRTG" PASS
+else
+  row AC4 "the form carries five single-choice groups" "exactly 5" "$NRTG" FAIL
+fi
 for F in workflow tier host model autopilot; do
   has AC4 "the form carries a $F group" "$INDEX" "data-field=\"$F\""
   has AC4 "the field table names $F" "$APP" "{ field: \"$F\", pick:"

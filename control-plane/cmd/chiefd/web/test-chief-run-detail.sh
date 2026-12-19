@@ -247,8 +247,17 @@ else
   row AC2 "Esc closes the dialog above first, then the overlay" \
     "closeRunTicket before closeDetail" "${ESC:-no Escape block}" FAIL
 fi
-has AC2 "Esc takes the same history-back path" "$APP" \
-  'if (isDetailOpen() && !backThroughHistory()) closeDetail();'
+# The in-place close returns from its own arm: the Esc that shut the overlay
+# stops there and reaches no verb below it (SPEC-056 ### CDT-871 AC6).
+ESCCLOSE=$(esc_close_arm "$APP")
+if printf '%s\n' "$ESCCLOSE" | grep -qF 'closeDetail();' \
+  && printf '%s\n' "$ESCCLOSE" | grep -qE '^[[:space:]]*return;[[:space:]]*$'; then
+  row AC2 "Esc takes the same history-back path" \
+    "the arm closes in place and returns" "found" PASS
+else
+  row AC2 "Esc takes the same history-back path" \
+    "the arm closes in place and returns" "absent" FAIL
+fi
 # A tab switch is page state: the switcher calls no writer.
 TAB=$(body_of "$APP" showRunTab)
 if printf '%s\n' "$TAB" | grep -qE 'writePath|pushState|replaceState|history\.'; then
@@ -355,7 +364,8 @@ has AC6 "the card carries the blocking condition" "$GO_SHIP" 'BlockingCondition 
 has AC6 "the card carries the rationale" "$GO_SHIP" 'Rationale         string `json:"rationale"`'
 has AC6 "the card carries the actor" "$GO_SHIP" 'Actor             string `json:"actor"`'
 has AC6 "the walk is the shipped ledger walk" "$GO_SHIP" 'if _, err := c.cardLedgerPaths(rs.Ticket); err != nil {'
-has AC6 "the fold is the shipped card fold" "$GO_SHIP" 'c.foldLedgerCards(rs.Ticket, func(card decisionCard) bool {'
+has AC6 "the fold is the shipped card fold" "$GO_SHIP" \
+  'c.foldLedgerCards(ctx, rs.Ticket, verbatimCardLinks(), func(card decisionCard) bool {'
 has AC6 "the cards are filtered to the run" "$GO_SHIP" 'if card.RunID != runID {'
 RD_BODY=$(awk '/^func \(c \*Chief\) RunDecisions\(/{f=1} f{print} f&&/^}\/{exit}' "$GO_SHIP")
 if printf '%s\n' "$RD_BODY" | grep -qE 'os\.(WriteFile|Create|OpenFile)|INSERT|Append|Exec\('; then

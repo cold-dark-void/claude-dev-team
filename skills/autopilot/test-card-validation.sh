@@ -1477,5 +1477,78 @@ else
 fi
 
 
+# =============================================================================
+# CDT-871 (SPEC-056 ### CDT-871 AC4) — the Chief's Answer box records a rework
+# ruling at the gate the halt asked at, so `rework` is legal at every gate.
+# CDT-812 added the decision for the ship gate's render review with a
+# ship-choice-only guard; the answer writer is the second caller and the
+# verdict means the same thing at scope-confirm and plan-approve — order
+# another pass, end nothing. halt stays the terminal verdict.
+# =============================================================================
+
+# r1 — rework at scope-confirm: accepted, one card, the verdict verbatim.
+reset
+run_capture bash "$APPEND" orchestrate CDT-R1 scope-confirm rework operator \
+  null 100 null run-r1 0 0 chief-ui "the scope needs another pass" --correction-seq 12
+if [ "$G_RC" -eq 0 ] && jq -e '
+     .gate == "scope-confirm" and .decision == "rework"
+     and .decided_by == "operator" and .blocking_condition == null
+     and .rationale == "the scope needs another pass"
+     and .correction_seq == 12' "$(ledger CDT-R1)" >/dev/null 2>&1; then
+  pass "r1 rework at scope-confirm -> rc 0, one card with the verdict verbatim"
+else
+  fail "r1 rc=$G_RC err=$G_ERR card=$(cat "$(ledger CDT-R1)" 2>/dev/null)"
+fi
+
+# r2 — rework at plan-approve: accepted, and the card stays non-terminal
+# (nothing about the halt's terminal keys rides it).
+reset
+run_capture bash "$APPEND" orchestrate CDT-R2 plan-approve rework operator \
+  null 100 null run-r2 0 0 chief-ui "the plan needs another pass" --correction-seq 7
+if [ "$G_RC" -eq 0 ] && jq -e '
+     .gate == "plan-approve" and .decision == "rework"
+     and .bump == null and .correction_seq == 7' "$(ledger CDT-R2)" >/dev/null 2>&1; then
+  pass "r2 rework at plan-approve -> rc 0, the card carries no bump"
+else
+  fail "r2 rc=$G_RC err=$G_ERR card=$(cat "$(ledger CDT-R2)" 2>/dev/null)"
+fi
+
+# r3 — the ship gate keeps CDT-812's ruling exactly: rework is accepted there.
+reset
+run_capture bash "$APPEND" orchestrate CDT-R3 ship-choice rework operator patch \
+  90 null run-r3 1 10 claude-opus-driver "render review orders another pass" \
+  --correction-seq 3
+if [ "$G_RC" -eq 0 ] && jq -e '
+     .gate == "ship-choice" and .decision == "rework" and .bump == "patch"' \
+     "$(ledger CDT-R3)" >/dev/null 2>&1; then
+  pass "r3 rework at ship-choice is unchanged (CDT-812, with its bump)"
+else
+  fail "r3 rc=$G_RC err=$G_ERR card=$(cat "$(ledger CDT-R3)" 2>/dev/null)"
+fi
+
+# r4 — the gate enum is closed: an unknown gate is refused with rework too,
+# so widening the decision rule opened no gate.
+reset
+run_capture bash "$APPEND" orchestrate CDT-R4 gate-unknown rework operator \
+  null 100 null run-r4 0 0 chief-ui "r" --correction-seq 1
+if [ "$G_RC" -eq 64 ] && error_names "invalid gate" && no_ledger CDT-R4; then
+  pass "r4 rework at an unknown gate -> 64, names the gate, no ledger line"
+else
+  fail "r4 rc=$G_RC err=$G_ERR"
+fi
+
+# r5 — the link law is untouched by the widened gate rule: an operator-stamped
+# rework card with no link is still a 64 (the answer writer carries
+# decided_by operator and --correction-seq by contract).
+reset
+run_capture bash "$APPEND" orchestrate CDT-R5 plan-approve rework auto \
+  null 100 null run-r5 0 0 claude-opus-driver "the run ruled its own rework"
+if [ "$G_RC" -eq 64 ] && error_names "correction-seq" && no_ledger CDT-R5; then
+  pass "r5 rework on the actor stamp with no link -> 64 (CDT-854 AC1 is untouched)"
+else
+  fail "r5 rc=$G_RC err=$G_ERR"
+fi
+
+
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

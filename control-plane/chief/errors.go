@@ -94,6 +94,12 @@ var (
 	// delivered while the host ignored it. The refusal is named, maps to 409,
 	// and lands before the steer verb, so no agent.steer intent row exists.
 	ErrNoSessionForSteer = errors.New("chief: the run names no host session id to steer")
+	// ErrNotAnswerable refuses an answer to a run that is not an open halt
+	// (SPEC-056 ### CDT-871 AC4): the inbox opens a run the board serves
+	// needs_operator with a served halt, and a ruling addressed to anything
+	// else — a running run, finished history, the halt the operator chose —
+	// conflicts with the run's state. The refusal writes no card and no row.
+	ErrNotAnswerable = errors.New("chief: the run is not an open halt")
 	// ErrNotSuspendable refuses a suspend of a run the machine cannot park
 	// (SPEC-054 AC1): a claimed run records no runner to unload, and a named
 	// halt names a failure a deliberate park is not (D1). The `paused` source

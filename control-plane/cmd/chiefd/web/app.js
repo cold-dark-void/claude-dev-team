@@ -488,6 +488,9 @@ function captureDetailReturn(fromView) {
     view: fromView || document.body.dataset.view || DEFAULT_VIEW,
     mode: runsMode,
     y: window.scrollY || 0,
+    // CDT-871 AC6: the inbox's own reading position is part of the place the
+    // overlay opened from — Needs you returns with the halt the operator left.
+    inbox: $("inbox") ? $("inbox").scrollTop : 0,
   };
 }
 
@@ -517,6 +520,8 @@ function closeDetailOverlay() {
     runsMode = at.mode;
     showView(at.view);
     window.scrollTo(0, at.y);
+    // CDT-871 AC6: the inbox comes back at the scroll the operator left it at.
+    if ($("inbox") && at.inbox) $("inbox").scrollTop = at.inbox;
   } else if (at) {
     runsMode = at.mode;
     showView("runs");
@@ -1296,33 +1301,21 @@ const WORKFLOW_HALT = "workflow_halt";
 const STALLED_HALT = "stalled";
 const APPROVAL_WAIT_PREFIX = "approval-wait:";
 
-// WORKFLOW_HALT_DETAIL_RE reads the run_halted detail the halt leg journals
-// (SPEC-044 CDT-731 AC4): the BC, the gate the card asked at, and the card's
-// bounded rationale. The keys are the leg's pinned format, so the board words
-// the reading from the row and never guesses.
-//
-// COPY-ACCEPTED: divergence-expected — the sentence is one writer-pinned
-// format that two runtimes read: this JavaScript literal and the chief's RE2
-// (workflowHaltQuestionRE). Two runtimes cannot share one regex literal, and
-// the lane runs no JS runtime that could execute a shared fixture on this
-// side, so each reader pins the sentence in its own suite — web_test.go pins
-// these shipped bytes; the chief tests parse the same sentence.
-const WORKFLOW_HALT_DETAIL_RE =
-  /^the last autopilot card of ticket (.+) is a halt: bc=(\S+) \(terminal autopilot card\) gate=(\S+) rationale=(.*)$/;
-
 // workflowHaltCard picks the card question out of the halt report: the
 // payload's gate and rationale fields when the served row carries them, the
-// pinned detail format otherwise. Neither present answers null — the board
-// keeps its static reading and never invents a question.
+// pinned detail format otherwise — read by the page's one sentence reader,
+// readHaltQuestion (halt-question.js, loaded before this file), never by a copy
+// of the format. Neither present answers null — the board keeps its static
+// reading and never invents a question.
 function workflowHaltCard(r) {
   if (!r.halt || r.halt.reason !== WORKFLOW_HALT) return null;
   let gate = r.halt.gate || "";
   let rationale = r.halt.rationale || "";
   if (!gate || !rationale) {
-    const m = WORKFLOW_HALT_DETAIL_RE.exec(r.halt.detail || "");
-    if (m) {
-      gate = gate || m[3];
-      rationale = rationale || m[4];
+    const q = readHaltQuestion(r.halt.detail);
+    if (q) {
+      gate = gate || q.gate;
+      rationale = rationale || q.rationale;
     }
   }
   if (!gate || !rationale) return null;
@@ -1978,11 +1971,185 @@ function renderInbox(rows) {
   updateRailCounts(rows, waiting);
   // The phone header speaks the same count in the artboard's form.
   $("mobile-badge").textContent = mobileBadgeText(waiting);
+  // CDT-871 AC3: the home's one "What is running" line paints with the inbox,
+  // from the same served rows — the counts are the page's one group reading.
+  renderNeedsNow(rows);
   if (!list.length) {
     host.appendChild(el("p", "empty", "Nothing needs you. No run is live."));
     return;
   }
   for (const r of list) host.appendChild(inboxRow(r));
+}
+
+// --- The Needs-you card (CDT-871) ------------------------------------
+// The card answers the halt the inbox row names. Three readers land here: the
+// home's one "What is running" line (AC3), the halt's served facts (AC2), and
+// the answer box's verb picker (AC4). Every fact is a served field — the card
+// invents no reading and copies no rule.
+
+// NEEDS_NOW words the summary line's three counts (needs.html:7 "Now: 2
+// running · 1 suspended · 4 done today"). The words are the page's, the numbers
+// are the served rows' (RUNS_GROUPS' own bands, the same membership the Runs
+// page's columns answer).
+const NEEDS_NOW = {
+  lead: "Now:",
+  running: "running",
+  suspended: "suspended",
+  done: "done today",
+};
+
+// needsNowLine words the one line from the served rows. A count of 0 prints its
+// own zero: the line names the absence, it never hides a band.
+function needsNowLine(rows) {
+  const band = (key) => rows.filter((r) => runGroupKey(r) === key).length;
+  const doneToday = rows.filter((r) => runGroupKey(r) === "done"
+    && isTodayEvent(r)).length;
+  return `${NEEDS_NOW.lead} ${band("running")} ${NEEDS_NOW.running} · `
+    + `${band("suspended")} ${NEEDS_NOW.suspended} · `
+    + `${doneToday} ${NEEDS_NOW.done}`;
+}
+
+// isTodayEvent is the "done today" test: the run's newest journal event (the
+// page's one stamp reader, runEventStamp) falls on the browser's calendar day.
+// A run with no stamp is not today's.
+function isTodayEvent(r) {
+  const at = runEventStamp(r);
+  if (!at) return false;
+  const now = new Date();
+  const then = new Date(at);
+  return then.getFullYear() === now.getFullYear()
+    && then.getMonth() === now.getMonth()
+    && then.getDate() === now.getDate();
+}
+
+// renderNeedsNow paints the home's one summary line: the counts, the state
+// glyph, and the one link to the Runs list (the link is the markup's own).
+function renderNeedsNow(rows) {
+  $("needs-now-counts").textContent = needsNowLine(rows);
+  const icon = $("needs-now-icon");
+  icon.replaceChildren();
+  const glyph = iconNode(STATE_ICON.running);
+  if (glyph) icon.appendChild(glyph);
+}
+
+// FACT_NONE words a fact the halt carries not (AC2's explicit absence reading):
+// the card names the absence, it prints no dash and invents no value.
+const FACT_NONE = "the halt names none";
+
+// haltFactState words the run's state in the header's words, with the reading
+// the park carries where present: the suspended run's released slot.
+function haltFactState(r) {
+  const word = stateForm(r, "header");
+  return r.slot === "released" ? `${word} · slot released` : word;
+}
+
+// renderDecisionFacts fills the card's fact list from the served halt report:
+// the reason, the gate, the blocking condition chiefd parsed off the halt's
+// detail, and the row's seq — the four facts AC2 names, plus the run's state.
+// A run with no served halt names that absence in every halt row.
+function renderDecisionFacts(r) {
+  const list = $("decision-facts");
+  list.replaceChildren();
+  const h = r.halt;
+  factRow(list, "State", haltFactState(r));
+  factRow(list, "Halt reason", h ? h.reason : FACT_NONE);
+  factRow(list, "Gate", h && h.gate ? h.gate : FACT_NONE);
+  factRow(list, "Blocking", h && h.blocking_condition
+    ? h.blocking_condition : FACT_NONE);
+  factRow(list, "Halt seq", h && h.seq ? String(h.seq) : FACT_NONE);
+}
+
+// factRow is the card's fact row: a term and its value, printed even when the
+// value names an absence (pair's hide-when-empty law is the detail page's, and
+// AC2 asks this card to print the absence).
+function factRow(list, term, value) {
+  list.appendChild(el("div", "halt-fact-term", term));
+  list.appendChild(el("div", "halt-fact-value mono", String(value)));
+}
+
+// ANSWER_VERBS is the answer box's closed verb set (AC4): the three rulings the
+// endpoint admits, in the card's order. The words are the card's; the closed
+// set is the endpoint's (chief.Answer refuses any verb outside it).
+const ANSWER_VERBS = [
+  ["resume", "Resume", "Record your ruling, then continue the same session."],
+  ["rework", "Rework", "Record the ruling as a rework and send the run back."],
+  ["stop", "Stop", "Record the ruling and stop the run. Nothing resumes later."],
+];
+
+// renderAnswerVerbs fills the picker once per card paint: three radio stops, the
+// first chosen. The pick is the form's own state — the page reads it on post.
+function renderAnswerVerbs() {
+  const host = $("answer-verbs");
+  const chosen = chosenAnswerVerb();
+  host.replaceChildren();
+  for (const [verb, label, effect] of ANSWER_VERBS) {
+    const card = el("label", "answer-verb");
+    const input = el("input");
+    input.type = "radio";
+    input.name = "answer-verb";
+    input.value = verb;
+    input.checked = verb === chosen;
+    card.appendChild(input);
+    card.appendChild(el("span", "answer-verb-label", label));
+    card.appendChild(el("span", "answer-verb-effect", effect));
+    host.appendChild(card);
+  }
+}
+
+// chosenAnswerVerb is the picker's reading: the checked stop, and the closed
+// set's first verb when nothing is checked (a card that has never been picked).
+function chosenAnswerVerb() {
+  const host = $("answer-verbs");
+  const picked = host.querySelector("input[name=\"answer-verb\"]:checked");
+  return picked ? picked.value : ANSWER_VERBS[0][0];
+}
+
+// ANSWER_NO_GATE words the box's resting state, in the card's own voice: the
+// endpoint refuses a ruling on a halt that names no gate with a typed 409
+// (chief.Answer — there is no gate verdict for the card to record), so the card
+// never offers a verb it knows chiefd will refuse (SPEC-056 ### CDT-871 AC4).
+const ANSWER_NO_GATE = "This halt names no gate, so there is nothing to answer.";
+
+// renderAnswerGate opens the answer box for a halt that names its gate and stands
+// it down for one that names none: the picker, the note field, and Answer are
+// disabled together and the reason prints in the box. It runs after
+// renderAnswerVerbs, which builds the picker it disables.
+function renderAnswerGate(r) {
+  const off = !(r.halt && r.halt.gate);
+  const note = $("answer-gate-note");
+  note.textContent = off ? ANSWER_NO_GATE : "";
+  note.hidden = !off;
+  $("answer-verbs").setAttribute("aria-disabled", off ? "true" : "false");
+  for (const input of $("answer-verbs").querySelectorAll("input")) {
+    input.disabled = off;
+  }
+  $("decision-steer-text").disabled = off;
+  $("decision-answer").disabled = off;
+}
+
+// postAnswer posts the card's answer (AC4): the ruling text and the picked verb
+// to chiefd's one halt answer write. A refusal prints the API's typed words
+// verbatim in the card's status region and changes nothing else (AC5). On
+// success the note box empties, the rows re-read, the answered halt leaves the
+// inbox, the counts drop, and the next halt takes the selection — with the
+// inbox and the page exactly where the operator left them and no history entry.
+async function postAnswer(r, text, verb) {
+  hideDecisionRefusal();
+  say("you", `Answer ${r.run_id}: ${text}`);
+  const boxTop = $("inbox").scrollTop;
+  const pageTop = window.scrollY;
+  const res = await postJSON(`/v1/runs/${encodeURIComponent(r.run_id)}/answer`,
+    { text, verb });
+  if (!res.ok) {
+    showDecisionRefusal(apiRefusal(res));
+    return;
+  }
+  $("decision-steer-text").value = "";
+  say("chief", `Answered ${r.run_id} — ${res.data.decision} at ${res.data.gate}, `
+    + `card ${res.data.correction_seq}. The run is ${res.data.state}.`);
+  await refreshBoard();
+  $("inbox").scrollTop = boxTop;
+  window.scrollTo(0, pageTop);
 }
 
 // --- The phone home (CDT-698-C9) -------------------------------------
@@ -2432,9 +2599,11 @@ function shortHaltReason(r) {
 }
 
 // markInboxSelected highlights the inbox row the decision pane answers.
+// The row's pick is the run link (runLink builds an anchor), so the mark reads
+// the class, not a tag — a tag-named selector never matched the shipped row.
 function markInboxSelected() {
   for (const row of $("inbox-list").children) {
-    const pick = row.querySelector && row.querySelector("button.inbox-pick");
+    const pick = row.querySelector && row.querySelector(".inbox-pick");
     if (pick && pick.dataset.run === selectedDecision) row.dataset.selected = "true";
     else if (row.dataset) delete row.dataset.selected;
   }
@@ -2443,6 +2612,15 @@ function markInboxSelected() {
 function clearDecision() {
   $("decision-slug").textContent = "";
   $("decision-question").textContent = DECISION_EMPTY;
+  $("decision-facts").replaceChildren();
+  $("answer-verbs").replaceChildren();
+  // An empty pane carries no box state: the gate note clears and the box is
+  // live again for the next card the operator picks.
+  $("answer-gate-note").hidden = true;
+  $("answer-gate-note").textContent = "";
+  $("answer-verbs").setAttribute("aria-disabled", "false");
+  $("decision-steer-text").disabled = false;
+  $("decision-answer").disabled = false;
   $("decision-choices").replaceChildren();
   $("decision-why-body").textContent = "—";
   $("decision-output").replaceChildren();
@@ -2479,6 +2657,9 @@ function renderDecision(rows) {
   $("decision-slug").textContent = factLine(
     [runKey(r), hostWord(r.host, "title"), `stint ${r.stint || r.attempt || 1}`]);
   $("decision-question").textContent = decisionQuestion(r);
+  renderDecisionFacts(r);
+  renderAnswerVerbs();
+  renderAnswerGate(r);
   $("decision-choices").replaceChildren(
     ...decisionChoices(r).map((c) => choiceCard(r, c)));
   renderDecisionActs(r);
@@ -6548,6 +6729,14 @@ $("decision-steer-form").addEventListener("submit", async (ev) => {
   const r = runs.find((x) => x.run_id === runID);
   if (!r) return;
   const message = $("decision-steer-text").value.trim();
+  // CDT-871 AC4: Answer is the halt card's own verb — it posts the ruling and
+  // the picked verb to the Chief's one answer write and no gate verb behind it.
+  // chiefd journals the ruling as the run's correction on that write, so the
+  // note is the answer and is never dropped.
+  if (ev.submitter === $("decision-answer")) {
+    await postAnswer(r, message, chosenAnswerVerb());
+    return;
+  }
   const chosen = $("decision-act").dataset.verb;
   // Answer is the gate halt's recommendation (SPEC-045 ### CDT-809 AC3): the
   // note IS the post, and no gate verb rides behind it — the correction is the
@@ -6724,8 +6913,22 @@ document.addEventListener("keydown", (ev) => {
   // branch above closes the dialog and stops, so a detail beneath it stays
   // exactly as it was. Escape is the overlay's own back verb: with page history
   // under the open run it follows that history, so browser-Back keeps the place
-  // the operator escaped from. With no page history it closes in place (AC2).
-  if (isDetailOpen() && !backThroughHistory()) closeDetail();
+  // the operator escaped from. With no page history it closes in place (AC2) —
+  // and stops there: the halt the card had selected stays selected, so the
+  // clear verb below answers an Esc on the home, never the Esc that just closed
+  // an overlay (SPEC-056 ### CDT-871 AC2, AC6).
+  if (isDetailOpen() && !backThroughHistory()) {
+    closeDetail();
+    return;
+  }
+  // CDT-871 AC2: with no dialog and no overlay up, Esc is the card's clear
+  // verb — the selection leaves the pane and the inbox row, the page stays on
+  // Needs you and writes no history entry.
+  if (!isRunTicketOpen() && !isDetailOpen() && selectedDecision) {
+    selectedDecision = "";
+    markInboxSelected();
+    clearDecision();
+  }
 });
 
 // The overlay owns the keyboard while it is open (CDT-870 AC1): Tab stays
@@ -6950,6 +7153,13 @@ $("decision-choices").addEventListener("click", (ev) => {
   decisionChoice = card.dataset.verb;
   decisionChoiceRun = selectedDecision;
   renderDecision(runs);
+});
+
+// Open run on the card (CDT-871 AC6): the shipped CDT-870 overlay through the
+// page's one opener, on the overview tab. Needs you stays the page underneath,
+// so Close, Esc, and Back return to the same selected halt.
+$("decision-open-run").addEventListener("click", () => {
+  if (selectedDecision) openDetail(selectedDecision, "overview");
 });
 
 // Cancel asks for nothing: the note goes back, the pick returns to the

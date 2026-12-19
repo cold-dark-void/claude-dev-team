@@ -111,6 +111,10 @@ PICK=$(jq -r --arg s "$SCREEN" \
 if [ "$MODE" = live ] || [ "$MODE" = render ]; then
   cp "$HERE/fixture-view.js" "$DEST/"
   cp "$HERE/stream/stub.js" "$DEST/"
+  # The page's one halt-question reader rides the staged page's own tag, which
+  # the sed below moves off /static/. It loads before fixture-view.js (whose
+  # fold reads the sentence), so the staged fold and the shipped board share it.
+  cp "$WEB/halt-question.js" "$DEST/"
   cp "$WEB/app.js" "$DEST/"
   # The page's own paths are the server's; the harness serves it from a file
   # root. Fixtures and stubs load before app.js, the driver last (ruling r1).
@@ -137,6 +141,7 @@ if [ "$MODE" = live ] || [ "$MODE" = render ]; then
     TAIL=''
   fi
   sed -e 's#src="/static/app.js"#src="app.js"#' \
+      -e 's#src="/static/halt-question.js"#src="halt-question.js"#' \
       -e 's#href="/static/style.css"#href="style.css"#' \
       -e "s#<script src=\"app.js\"></script>#$PRE<script src=\"app.js\"></script>#" \
       -e "s#</body>#$TAIL</body>#" \

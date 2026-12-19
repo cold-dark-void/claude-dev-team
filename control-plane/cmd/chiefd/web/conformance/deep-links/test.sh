@@ -80,9 +80,10 @@ build rtmouse ./cmd/chiefd/web/conformance/deep-links/rtmouse || { echo "FAIL: r
 # before app.js (app.js opens the journal stream at parse time). The checkout
 # is untouched. The staged paths are root-absolute: a run path is two segments
 # deep, and a relative "app.js" there resolves to /runs/{id}/app.js.
-cp "$WEB/index.html" "$WEB/app.js" "$WEB/style.css" "$STAGED/web/"
+cp "$WEB/index.html" "$WEB/app.js" "$WEB/style.css" "$WEB/halt-question.js" "$STAGED/web/"
 cp -r "$WEB/fonts" "$STAGED/web/fonts"
 sed -e 's#src="/static/app.js"#src="/witness.js"></script><script src="/app.js"#' \
+    -e 's#src="/static/halt-question.js"#src="/halt-question.js"#' \
     -e 's#href="/static/style.css"#href="/style.css"#' \
     -e 's#"/static/fonts/#"/fonts/#g' \
     "$WEB/index.html" > "$STAGED/web/index.html"

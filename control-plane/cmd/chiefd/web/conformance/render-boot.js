@@ -4,13 +4,14 @@
 // operator's browser lays it out.
 //
 // The query carries the shot's state: ?theme=light|dark seeds chief.theme
-// before app.js boots, and ?open=run-ticket|run-result|run-error|run-page|menu
-// applies the screen's open action after the boot (the Run a ticket dialog's
-// Ctrl+K, its route answer seeded through the page's own status verb, the run
-// page's openDetail on the staged pick, the phone menu's FAB). CDT-870 AC4 adds
-// ?tab=overview|output|stages|journal|decisions: the tab the overlay opens on,
-// applied through the page's own showRunTab, so a tab shot is the page's own
-// tab switch and writes no URL.
+// before app.js boots, and ?open=run-ticket|run-result|run-error|run-page|
+// needs-halt|menu applies the screen's open action after the boot (the Run a
+// ticket dialog's Ctrl+K, its route answer seeded through the page's own status
+// verb, the run page's openDetail on the staged pick, the Needs-you inbox row's
+// pick click that opens the halt card (CDT-871 AC2), the phone menu's FAB).
+// CDT-870 AC4 adds ?tab=overview|output|stages|journal|decisions: the tab the
+// overlay opens on, applied through the page's own showRunTab, so a tab shot is
+// the page's own tab switch and writes no URL.
 //
 // The view is the screen's own (CDT-763-F2 QA): the live lane takes it from
 // measure.js's state map, and the render mode ships no measurement driver, so
@@ -77,6 +78,17 @@
       // shows the tab the query names on the run path the open wrote.
       if (tab && opened && typeof opened.then === "function") {
         opened.then(() => { if (window.showRunTab) window.showRunTab(tab); });
+      }
+    } else if (open === "needs-halt" && window.__conf) {
+      // CDT-871 AC2/AC9: the halt card opens by the inbox's own pick verb —
+      // one click on the row, so the shot shows the shipped selection path
+      // (the row's selected mark, the card's facts) and no invented state.
+      // ?run=<id> names another recorded row; the default is the staged pick.
+      const pick = document.querySelector("#inbox-list a.inbox-pick[data-run=\""
+        + (q.get("run") || (window.__conf && window.__conf.pick) || "") + "\"]");
+      if (pick) {
+        pick.dispatchEvent(new MouseEvent("click",
+          { bubbles: true, cancelable: true, view: window }));
       }
     } else if (open === "menu") {
       const btn = document.getElementById("mobile-nav");

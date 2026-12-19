@@ -79,6 +79,15 @@
       <span class="board-sp" aria-hidden="true"></span>
       <i data-head="verb"></i>
     </header>
+    <!-- CDT-871 AC3: "What is running" is ONE summary line, not a second runs
+         list. The counts are the served rows' own group readings and the one
+         link opens the Runs page's list mode. The home carries no runs-list
+         region marker and no run list besides the inbox's halt rows. -->
+    <p id="needs-now" class="needs-now" role="status" data-conf="needs-now">
+      <span id="needs-now-icon" class="needs-now-icon" aria-hidden="true"></span>
+      <span id="needs-now-counts" class="needs-now-counts"></span>
+      <a id="needs-now-link" class="needs-now-link" href="/runs?view=list">Open Runs</a>
+    </p>
     <section id="triage" class="triage">
       <section id="inbox" class="inbox" aria-label="Inbox">
         <!-- CDT-698-C9 (Mobile.dc.html): at 390 px the home is the artboard —
@@ -111,6 +120,13 @@
           <span id="decision-slug"></span>
         </div>
         <h2 id="decision-question" data-conf="triage-question">Nothing needs you. No run waits on a decision.</h2>
+        <!-- CDT-871 AC2: the halt's own facts, served by chiefd and printed as
+             they are served — reason, gate, blocking condition (an explicit
+             absence reading when the halt carries none), seq, and the run's
+             state. app.js fills the list from the run row; an absent fact
+             prints its named absence, never a dash. -->
+        <dl id="decision-facts" class="halt-facts" aria-label="The halt's facts"
+          data-conf="halt-facts"></dl>
         <div id="decision-choices" class="choices" role="group" aria-label="Choices"></div>
         <div class="decision-support">
           <div id="decision-why" class="why">
@@ -126,15 +142,32 @@
              note" and "Open full detail" retire with it: the row click opens
              the pane, and a typed note rides the corrections verb first. -->
         <form id="decision-steer-form" class="decision-steer">
-          <!-- The artboard's note box is a visible textarea (needs.html:30): the
-               name rides aria-label, so the box is never clipped by a
-               visually-hidden label. -->
+          <!-- CDT-871 AC4: the answer box. The box takes the ruling and the
+               verb picker names which one the answer applies (Resume, Rework,
+               Stop — the endpoint's closed set), and Answer posts both to
+               POST /v1/runs/{run}/answer. The name rides aria-label, so the box
+               is never clipped by a visually-hidden label. -->
           <textarea id="decision-steer-text" rows="2"
-            aria-label="Add a note for the session (optional)"
-            placeholder="Add a note for the session (optional)"></textarea>
+            aria-label="Write the ruling the run records on its next stint"
+            placeholder="Write the ruling the run records on its next stint"></textarea>
+          <div id="answer-verbs" class="answer-verbs" role="radiogroup"
+            aria-label="The verb the answer applies" data-conf="answer-verbs"></div>
+          <!-- CDT-871 AC4: a halt that names no gate has no card verdict to
+               record, so chiefd refuses every ruling on it with a typed 409. The
+               box says so in its own words and stands down — the picker, the
+               note field, and Answer are all disabled. -->
+          <p id="answer-gate-note" class="answer-verbs-note" role="status" hidden></p>
           <div class="decision-foot">
+            <!-- CDT-871 AC4: Answer is the halt card's verb — it posts the
+                 ruling and the picked verb to POST /v1/runs/{run}/answer.
+                 The gate verb the choice cards pick posts beside it. -->
+            <button id="decision-answer" type="submit" class="b p">Answer</button>
             <button id="decision-act" type="submit" class="b p">Resume</button>
             <button id="decision-cancel" type="button" class="b g">Cancel</button>
+            <!-- CDT-871 AC6: Open run opens the shipped CDT-870 run-detail
+                 overlay through the one openDetail seam — never a page of its
+                 own, so Needs you stays the page the operator is on. -->
+            <button id="decision-open-run" type="button" class="b g">Open run</button>
           </div>
         </form>
       </section>
@@ -648,6 +681,10 @@
   <span class="muted">One surface over the Chief's API — no terminal tab, no second interface.</span>
   <span id="build-version" class="muted"></span>
 </footer>
+<!-- The halt card's question sentence has one JavaScript reader, and it loads
+     first so every script that reads the sentence reads it through this file
+     (CDT-871 AC2, Copy-extract under SPEC-003). -->
+<script src="/static/halt-question.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

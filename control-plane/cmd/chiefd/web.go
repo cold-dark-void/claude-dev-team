@@ -18,7 +18,7 @@ import (
 // web/conformance/, and the fonts directory's README is provenance — neither
 // rides the binary, and neither reaches a route.
 //
-//go:embed web/index.html web/style.css web/app.js web/fonts/*.woff2
+//go:embed web/index.html web/style.css web/app.js web/halt-question.js web/fonts/*.woff2
 var webFS embed.FS
 
 // uiViews is SPEC-050 D1's route table: the view paths that serve the embedded
@@ -99,6 +99,8 @@ func uiHandler() http.Handler {
 			serveAsset(w, sub, "style.css", "text/css; charset=utf-8")
 		case "app.js":
 			serveAsset(w, sub, "app.js", "text/javascript; charset=utf-8")
+		case "halt-question.js":
+			serveAsset(w, sub, "halt-question.js", "text/javascript; charset=utf-8")
 		default:
 			http.NotFound(w, r)
 		}

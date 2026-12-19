@@ -208,7 +208,7 @@ func (c *Chief) boardRuns(ctx context.Context) ([]RunStatus, error) {
 		if !ok {
 			return c.runsFull(ctx)
 		}
-		out = append(out, c.boardRow(ctx, e, slots, now))
+		out = append(out, c.boardRow(ctx, e, slots, now, backfillOn))
 	}
 	c.foldLiveWork(out, now)
 	return out, nil
@@ -217,9 +217,10 @@ func (c *Chief) boardRuns(ctx context.Context) ([]RunStatus, error) {
 // boardRow builds one board row from a cache entry and the serve-time
 // readings: the quiet reading, the shipped reading, the phase (the entry's
 // replay plus the ticket's ledger set, SPEC-044 ### CDT-816), and the queue
-// state all still read at serve time over the served set (AC7).
+// state all still read at serve time over the served set (AC7). The fill flag
+// is the title backfill's write permission (titleBackfill).
 func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
-	now time.Time) RunStatus {
+	now time.Time, fill titleBackfill) RunStatus {
 	st := e.st
 	slot, slotHost := slotState(slots, st.RunID)
 	rs := RunStatus{
@@ -250,14 +251,16 @@ func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 	// The board row carries the host and the title (CDT-763-C4) off the
 	// cached detail fold — the same fold the detail page reads.
 	rs.Host, rs.Title = string(e.detail.host), e.detail.title
-	c.finishStatus(ctx, &rs, st, slot, slotHost)
+	c.finishStatus(ctx, &rs, st, slot, slotHost, fill)
 	return rs
 }
 
 // finishStatus fills the serve-time tail every status row shares: the title
-// backfill, the host fallbacks, and the halt report.
+// backfill, the host fallbacks, and the halt report. The fill flag is the title
+// backfill's write permission (titleBackfill): the row reads the title either
+// way, and a read that stands in front of a refusal writes no row.
 func (c *Chief) finishStatus(ctx context.Context, rs *RunStatus, st *journal.State,
-	slot, slotHost string) {
+	slot, slotHost string, fill titleBackfill) {
 	// The correction queue (SPEC-044 ### CDT-828 AC2) rides the same replayed
 	// state the row is built off, so every reader — the board, one run, the
 	// detail, and the full-read fallback — answers the same states.
@@ -272,7 +275,7 @@ func (c *Chief) finishStatus(ctx context.Context, rs *RunStatus, st *journal.Sta
 		// untitled whose ticket resolves to a titled item gains its one
 		// ticket.title row here, once, and the served row reads the store's
 		// H1 from this serve onward.
-		rs.Title = c.backfillTitle(ctx, st, rs.RunID)
+		rs.Title = c.backfillTitle(ctx, st, rs.RunID, fill)
 	}
 	// A run that waits for a spawn slot has no start row yet, so the
 	// refused grant's host stands in.

@@ -46,6 +46,12 @@
 # boolean, question_hash string, trigger a|b|c|d, cache_hit boolean, timeout
 # boolean, marker string|null) —
 # any other shape is a hard 64 with no ledger line.
+# CDT-871: `decision: rework` is legal on EVERY gate (SPEC-056 ### CDT-871 AC4).
+# CDT-812 added the verdict for the ship gate's render review behind a
+# ship-choice-only guard; the Chief's Answer box is the second caller and rules
+# a rework at the gate the halt asked at. Key order, argc, schema_version 1, and
+# every other invariant — the gate enum, the link law, the numeric patterns —
+# are unchanged.
 # CDT-815: decided_by gains the additive third value `operator`
 # (auto|user|operator) — the answer arrived as a chiefd correction from an
 # operator. Key order, argc, every cross-field invariant, and schema_version 1
@@ -201,7 +207,11 @@ case "$DECISION" in
   # review (or any operator review at the ship gate) that orders another pass
   # without the run ending: the loop returns to the IC, and a later card
   # supersedes it. Not terminal; halt stays terminal.
-  rework) [ "$GATE" = "ship-choice" ] || die "decision 'rework' requires gate=ship-choice" ;;
+  # CDT-871: the verdict is legal on every gate. The Chief's Answer box records
+  # a rework ruling at the gate the halt asked at (SPEC-056 ### CDT-871 AC4),
+  # and the order means the same thing at scope-confirm and plan-approve:
+  # another pass, nothing ended. The gate enum above stays closed.
+  rework) ;;
   *) die "invalid decision '$DECISION' (expected proceed|approve|pr|merge|reroute-epic|halt|rework)" ;;
 esac
 
