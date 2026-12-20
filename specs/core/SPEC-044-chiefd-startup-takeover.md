@@ -3598,11 +3598,20 @@ the agent writes frames, never builds them.
   the stop targets ends cancelled and the runner stays loaded, so the correction
   resumes that same session. AC1/AC3 (an unlinked post-halt card is refused and
   journaled as a violation) close the rest of "does no more work".
-  Host scope, operator-approved deviation (ruling DRIVER-RULING-854-AC2-1): AC2
-  is proven on the Grok ACP transport only. Claude Code and omp carry no
+  Host scope, operator-approved deviation (ruling DRIVER-RULING-854-AC2-1),
+  amended by CDT-882: the stop is proven on the Grok ACP transport
+  (`testdata/grok-acp-halt-stop-frames.jsonl`, probe P-GK-ACP-5) and on the two
+  transports CDT-882 probed on 2026-12-20 — Claude Code's stream-json
+  `control_request` interrupt (probe P-CC-HALT-1, claude 2.1.352,
+  `testdata/claude-code-halt-stop-frames.jsonl` with its control recording) and
+  omp's RPC `abort` command (probe P-OMP-HALT-1, omp/19.8.3,
+  `testdata/omp-halt-stop-frames.jsonl` with its control recording). Each of
+  the three frames is proven to interrupt the in-flight turn and suppress the
+  session's next tool call. The proven set is closed: mini-swe — the
+  documentation-only host — and any host outside the closed host set carry no
   probe-proven cancel frame, so their stop legs stay inert on those transports —
-  fail-closed, nothing is assumed about a frame no probe recorded — and the
-  driver files the follow-up ticket for them; no unproven seam is built.
+  fail-closed, nothing is assumed about a frame no probe recorded; no unproven
+  seam is built.
   Verify: bash control-plane/test.sh
 - **AC3.** A card written by the run after a halt with no operator correction
   in between is refused: every chiefd card reading (halt leg, ship leg, ledger
@@ -3633,10 +3642,11 @@ the agent writes frames, never builds them.
   `control-plane/test.sh` and `skills/control-plane/test.sh`; release as a
   patch through `/release` with matching `CHANGELOG.md`,
   `.claude-plugin/plugin.json`, and root `package.json`; commit no `.db` file,
-  run journal, or render. The ship summary names the AC2 host-scope deviation
-  (ruling DRIVER-RULING-854-AC2-1): AC2 is proven on the Grok ACP transport
-  only, Claude Code and omp have no probe-proven cancel frame, and the driver
-  files the follow-up ticket for them. Post-deploy: the driver verifies on live
+  run journal, or render. The ship summary names the AC2 host scope as amended
+  by CDT-882: the stop is proven on the Grok ACP transport, on Claude Code's
+  stream-json route, and on omp's RPC route (the CDT-854 AC2 note cites each
+  fixture), and every host outside that proven set keeps an inert, fail-closed
+  stop leg with no unproven seam built. Post-deploy: the driver verifies on live
   chiefd that a halted test run cannot land an operator card by itself.
 
 ### CDT-880
@@ -3702,6 +3712,91 @@ the agent writes frames, never builds them.
   CDT-692 gate fails closed without it), and the plugin triple (`CHANGELOG.md`,
   `.claude-plugin/plugin.json`, root `package.json`) matches; the commit
   carries no `.db` file, run journal, or render.
+
+### CDT-882
+
+  Follow-up to CDT-854 AC2 (DRIVER-RULING-854-AC2-1 item 2: "The driver files
+  a follow-up ticket for the other hosts"). CDT-854's halt stop is probe-proven
+  on the Grok ACP transport only; Claude Code and omp carry no probe-proven
+  cancel frame, so their stop legs stay inert / fail-closed (no frame is
+  assumed). This ticket probes each
+  host for a cancel frame that demonstrably interrupts an in-flight turn,
+  records the probe as a fixture, and wires chiefd's halt path to it with the
+  same three-part proof CDT-854 AC2 uses. No event kind, halt, or state vertex
+  is added.
+
+- **AC1.** Claude Code probe and fixture: a live probe of the production
+  Claude Code launch argv (`claude -p --verbose --input-format stream-json
+  --output-format stream-json --include-hook-events --replay-user-messages`,
+  `HostClaudeCode`) records the client frame that interrupts an in-flight turn
+  and the host's answer: sent mid-turn, the turn ends cancelled and the
+  session's next tool call is never issued, where the control run (same
+  prompt, no cancel) runs both tool calls and ends its turn on its own. Both
+  recordings land verbatim as fixtures
+  `control-plane/hostadapter/testdata/claude-code-halt-stop-frames.jsonl` and
+  `control-plane/hostadapter/testdata/claude-code-halt-run-control-frames.jsonl`,
+  and the host version, probe id, and date are recorded in the host spec
+  comment.
+  Verify: bash control-plane/test.sh
+- **AC2.** Claude Code halt-stop wiring and three-part proof: the Claude Code
+  spec gains the probe-proven cancel frame and the decoders its recording
+  proves (tool boundary, cancelled-turn end), and the halt stop leg writes
+  that frame. A hermetic test over the recorded fixtures proves on the
+  production launch path: (a) the cancel reaches the session within
+  `cancelLatencyBound` (10 s) of the `run_halted` row, the measured delta
+  asserted by name, exactly one cancel frame per tool boundary; (b) a fixture
+  session that attempts a second tool call after the halt card never starts
+  it — the attempt is recorded, no `tool_call` frame for it lands at or after
+  the cancel, and the file it would mutate is absent; (c) the turn ends
+  cancelled and the runner stays loaded (same host process and session), so
+  an operator correction resumes that same session. The fixture is
+  non-vacuous: without a cancel the control session runs its second call.
+  Verify: bash control-plane/test.sh
+- **AC3.** omp probe and fixture: a live probe of the production omp launch
+  argv (`omp --mode rpc`, `HostOmp`) records the client frame that interrupts
+  an in-flight turn and the host's answer: sent mid-turn, the turn ends
+  cancelled and the session's next tool call is never issued, where the
+  control run (same prompt, no cancel) runs both tool calls and ends its turn
+  on its own. Both recordings land verbatim as fixtures
+  `control-plane/hostadapter/testdata/omp-halt-stop-frames.jsonl` and
+  `control-plane/hostadapter/testdata/omp-halt-run-control-frames.jsonl`, and
+  the host version, probe id, and date are recorded in the host spec comment.
+  Verify: bash control-plane/test.sh
+- **AC4.** omp halt-stop wiring and three-part proof: the omp spec gains the
+  probe-proven cancel frame and the decoders its recording proves (tool
+  boundary, cancelled-turn end), and the halt stop leg writes that frame. A
+  hermetic test over the recorded fixtures proves on the production launch
+  path: (a) the cancel reaches the session within `cancelLatencyBound` (10 s)
+  of the `run_halted` row, the measured delta asserted by name, exactly one
+  cancel frame per tool boundary; (b) a fixture session that attempts a
+  second tool call after the halt card never starts it — the attempt is
+  recorded, no `tool_call` frame for it lands at or after the cancel, and the
+  file it would mutate is absent; (c) the turn ends cancelled and the runner
+  stays loaded (same host process and session), so an operator correction
+  resumes that same session. The fixture is non-vacuous: without a cancel the
+  control session runs its second call.
+  Verify: bash control-plane/test.sh
+- **AC5.** Proven-set gate and inert fallback (hard rule): a host joins the
+  proven set only with a passing recorded fixture and end-to-end test. For any
+  host whose probe does not demonstrate a frame that interrupts the in-flight
+  turn and suppresses the next tool call (Claude Code or omp — including when
+  only one of them passes), that host's spec keeps `TurnCancelFrame` nil, the
+  halt stop leg writes no frame on that transport, and a test asserts the
+  inert / fail-closed reading (no frame encoded, no assumed seam). No unproven
+  cancel frame is built for any host.
+  Verify: bash control-plane/test.sh
+- **AC6.** SPEC-044 § CDT-854 AC2 host-scope deviation note: on the first host
+  whose probe fixture and end-to-end proof pass, the deviation note names the
+  newly proven host (both hosts if both pass) and cites its fixture, keeps
+  every unproven host named inert / fail-closed, and no longer claims the Grok
+  ACP transport is the only proven host.
+- **AC7.** [process] Ship as a patch through `/release`: `bash
+  control-plane/test.sh` passes, `control-plane/VERSION` bumps where the diff
+  touches `control-plane/`, the plugin triple (`CHANGELOG.md`,
+  `.claude-plugin/plugin.json`, root `package.json`) matches, the commit
+  carries no `.db` file, run journal, or render, and the ship summary states
+  per host (Claude Code, omp) whether the cancel frame was probe-proven and
+  wired or stays inert / fail-closed.
 
 ## Behavior changes — the release rides the state row (CDT-838)
 
@@ -4333,6 +4428,7 @@ starts the unit and keeps the CDT-831 AC5 single read.
 
 | Date | Change |
 |------|--------|
+| 2026-12-20 | CDT-882 implemented (light): both follow-up hosts proved their cancel seam and are wired. Probe P-CC-HALT-1 (claude 2.1.352, the production stream-json argv) records the client's `control_request` with `request.subtype: "interrupt"` answering the in-flight call as stopped, the host echoing the request id, and the turn closing `terminal_reason: "aborted_tools"` with the second call never issued — its control recording ran both calls and closed `"completed"` (fixtures `claude-code-halt-stop-frames.jsonl`, `claude-code-halt-run-control-frames.jsonl`). Probe P-OMP-HALT-1 (omp/19.8.3, `omp --mode rpc`) records the RPC `abort` command closing the in-flight call, answered `{"command":"abort","success":true}`, the turn closing `prompt_result` `status: "aborted"` with `session_settled` and no second call — its control recording ran both and closed `"completed"` (fixtures `omp-halt-stop-frames.jsonl`, `omp-halt-run-control-frames.jsonl`). Both specs gain the decoders their recording proves (`tool_use`/`result` on stream-json, `tool_execution_start`/`prompt_result` on RPC) plus `TurnCancelFrame`, and `spec.TurnCancelFrameNeedsSession` records the addressing rule the probes settled: Grok's `session/cancel` names `params.sessionId` and the stop leg waits on the captured id, while the two probed frames are addressed by the stream they ride (the omp RPC route answers no session frame at all, so its stop leg cannot wait on an id). Proofs: the recorded-fixture captures in `hostadapter/cdt882_test.go` (byte-shape of the encoded frame, one stop per boundary, the halt-clock rule, the non-vacuous control, the named idle reading, and the proven-set gate over the closed host set) and the three-part end-to-end legs in `agent/cdt882_test.go` for each host, with the inert transport writing nothing at the halt. The CDT-854 AC2 note and AC6 ship summary are amended to the proven set; mini-swe and any host outside the closed set keep the inert, fail-closed leg. |
 | 2026-12-18 | CDT-881 scoped (light): a suspended run's resume re-created the lease at token 1 for a run whose journal token was N (CDT-874: lease row token 1 vs replayed token 7), so Stop and later takeover failed fencing. `SuspendClose` drops the row and `acquireLease` met `ErrNoLease` and inserted token 1 without journaling `lease_acquired`. AC1–AC5 fix missing-row acquisition to continue from the replayed token (`N+1` + `lease_acquired` for a new owner), prove stop and restart takeover after suspend→resume, and pin the claim→takeover→suspend→resume→stop hermetic test. |
 | 2026-12-18 | CDT-854 AC2 re-armed to the operator's ruling (DRIVER-RULING-854-AC2-1, chiefd correction seq 53461, after the Step 9 TL re-review halted on BC1). The AC2 proof carried a marker file the child wrote when it read a frame with `"outcome":"approved"`; the production argv auto-approves its own tool calls and sends this client no permission ask at all, so on that transport no approval frame exists and the marker could never appear — the "no post-halt tool call executes" claim was asserted by a witness that cannot fire, and the recording shows the boundary call's `tool_call_update` already `in_progress` when the cancel lands. AC2 now states the ruling's bar: a call already running when the stop lands may finish (its own mutation is out of scope), the halt stops NEW work, and the proof is a bounded cancel latency measured against the `run_halted` row, a second tool call the session really attempts and never starts (attempt recorded, no post-stop `tool_call` frame, no mutation), and a cancelled turn on a runner that stays loaded so the correction resumes the same session. AC2 also carries the operator-approved host scope: proven on the Grok ACP transport only, Claude Code and omp have no probe-proven cancel frame and their legs stay inert/fail-closed, the driver files the follow-up ticket, and no unproven seam is built for them. |
 | 2026-12-17 | CDT-850 scoped (light): CI red since v2.9.53 from the CDT-840 tests. Root causes: the `control-plane` job runs as UID 0 in the G-02 container, so the fixtures' `os.Chmod(.claude/runs/agent, 0o500)` adoption-leg failure never fails (root bypasses the write bit; the fixture systemd stand-in works — green arms pass), and the `CDT-840 AC2 sidecar lines` check compares untrimmed BSD-padded `wc -l` output to `'1'` on macOS. New `### CDT-850` AC1–AC8: the `control-plane` push job and macOS push/dispatch lanes pass post-deploy (AC1/AC2); CDT-840 AC1–AC4 coverage stays with `t.Skipf` naming any missing facility, grep-able in the CI log, probes answering in seconds (AC3); no runner config (AC4); the Go fixtures inject the leg failure root-proof and all four red/green arms run for real in the G-02 container and on the dev box (AC5); the sidecar check trims the count and stays exact (AC6); scope is those tests/helpers only, product code only on a proven product bug named in the ship summary (AC7); ship gate is the `feat/CDT-850` push plus `smoke.yml` dispatch `macos_runner=self` green, released as a patch via `/release` (AC8). |

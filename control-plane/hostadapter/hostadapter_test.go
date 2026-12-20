@@ -909,9 +909,16 @@ type shAgent struct {
 
 func (s *shAgent) Supervise(ctx context.Context, eng *journal.Engine,
 	req agent.StartRequest, sessionOut io.Writer) error {
+	// The child streams the omp boundary frame (SPEC-044 ### CDT-882 AC3, probe
+	// P-OMP-HALT-1: `tool_execution_start` is this route's tool frame). With the
+	// decoder wired, the CDT-828 AC1 queue gate is live on this transport — the
+	// correction waits for the boundary instead of the fail-open write — so the
+	// stream has to carry one, and it lands after the intent row's stamp.
 	req.Command, req.Args = "sh", []string{"-c",
 		`printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
 			`read -r l; printf '%s\n' "$l" >> "$CDT648_TEST_PREMISE_OUT"; ` +
+			`sleep 1; ` +
+			`printf '%s\n' '{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash"}'; ` +
 			`read -r l; printf '%s' "$l" > "$CDT648_TEST_STEER_OUT"`}
 	return s.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
 }

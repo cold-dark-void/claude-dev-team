@@ -706,8 +706,10 @@ func (c *Capture) Idle() (bool, bool) {
 // (SPEC-044 ### CDT-854 AC2): the transport's turn-cancel frame, for the tool
 // boundary the stream carried and this client has not stopped. ok is false for
 // a transport that names no cancel frame, for a stream with no unstopped
-// boundary, for a session the host has not named yet (the cancel addresses one
-// by id), for a boundary that landed before haltTS — the halt stops the
+// boundary, for a session the host has not named yet when the frame addresses
+// one by id (spec.TurnCancelFrameNeedsSession — the route whose stream carries
+// no session frame at all, omp's RPC, has no id to wait on, probe P-OMP-HALT-1),
+// for a boundary that landed before haltTS — the halt stops the
 // work that follows it, never the turn its own card landed in — and for a
 // session with an open question ask (SPEC-059 ### CDT-883 AC1/AC4): the cancel
 // answers the tool call the operator's answer belongs to, and that is the
@@ -720,7 +722,10 @@ func (c *Capture) CapturedToolStop(haltTS string) (string, bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.toolStopPending || c.toolTS.IsZero() || c.id == "" || c.askOpen {
+	if !c.toolStopPending || c.toolTS.IsZero() || c.askOpen {
+		return "", false
+	}
+	if sp.TurnCancelFrameNeedsSession && c.id == "" {
 		return "", false
 	}
 	if haltTS != "" {

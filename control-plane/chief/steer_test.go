@@ -47,12 +47,42 @@ func (s *shAgent) Supervise(ctx context.Context, eng *journal.Engine,
 	return s.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
 }
 
+// ompToolFrameLine is omp's tool boundary on the RPC route (SPEC-044
+// ### CDT-882 AC3, probe P-OMP-HALT-1: `tool_execution_start`).
+const ompToolFrameLine = `{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash"}`
+
+// ompBoundaryStream is the seam child's work loop: it streams its tool frame
+// every 0.2 s, the way a session taking calls does, and closes when the child
+// exits. With the CDT-882 decoder wired, the CDT-828 AC1 queue gate is live on
+// this route — the correction waits for the boundary instead of the fail-open
+// write — so a stream that names no tool frame would never deliver. The trap is
+// the child's own cleanup: on exit the loop dies and stdout closes, so the
+// runner's drain ends with the child.
+const ompBoundaryStream = `( while :; do printf '%s\n' '` + ompToolFrameLine + `'; ` +
+	`sleep 0.2; done ) & omp_loop=$!; ` +
+	`trap 'kill $omp_loop 2>/dev/null' EXIT INT TERM; `
+
+// ompAbortAnswer is the child's answer to the halt's stop frame: the frames
+// probe P-OMP-HALT-1 recorded for the RPC `abort` command — the closed tool
+// call, the answered command, the aborted prompt, and the settle. A parked
+// omp run now receives that frame (SPEC-044 ### CDT-882 AC4), so the seam that
+// asserts the operator's frames has to record it somewhere of its own.
+const ompAbortAnswer = `: "${CDT650_TEST_STOP_OUT:=/dev/null}"; ` +
+	`printf '%s\n' "$l" >> "$CDT650_TEST_STOP_OUT"; ` +
+	`printf '%s\n' '{"type":"tool_execution_end","toolCallId":"c1","isError":true}'; ` +
+	`printf '%s\n' '{"id":"chiefd-halt-abort","type":"response","command":"abort","success":true}'; ` +
+	`printf '%s\n' '{"type":"prompt_result","id":"p1","status":"aborted","sessionSettled":true}'`
+
 // steerSeamScript is the two-frame child of the steer seam: session frame,
 // premise frame into $CDT650_TEST_PREMISE_OUT, steer frame into
-// $CDT650_TEST_STEER_OUT.
+// $CDT650_TEST_STEER_OUT. The halt's stop frame is not a correction, so the
+// read loop answers it and keeps waiting for the steer.
 const steerSeamScript = `printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
+	ompBoundaryStream +
 	`read l; printf '%s\n' "$l" >> "$CDT650_TEST_PREMISE_OUT"; ` +
-	`read l; printf '%s' "$l" > "$CDT650_TEST_STEER_OUT"`
+	`while IFS= read -r l || [ -n "$l" ]; do ` +
+	`case "$l" in *'"type":"abort"'*) ` + ompAbortAnswer + `;; ` +
+	`*) printf '%s' "$l" > "$CDT650_TEST_STEER_OUT"; break;; esac; done`
 
 func (s *shAgent) Stop(ctx context.Context, eng *journal.Engine,
 	runID string, grace time.Duration) error {
@@ -841,12 +871,17 @@ func TestCorrectionRefusesInThePreCaptureWindow(t *testing.T) {
 }
 
 // parkSeamScript is the steer seam's parked child: session frame, premise
-// frame, then it blocks on the steer frame, writes it out, and lingers two
+// frame, then it waits on the steer frame, writes it out, and lingers two
 // seconds before its exit — long enough for the test to read the resumed
-// run's state between the delivery and the close.
+// run's state between the delivery and the close. The parked run streams its
+// tool boundary, so the halt's stop leg reaches it (SPEC-044 ### CDT-882 AC4):
+// the loop answers that frame and keeps waiting for the correction.
 const parkSeamScript = `printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
+	ompBoundaryStream +
 	`read l; printf '%s\n' "$l" >> "$CDT650_TEST_PREMISE_OUT"; ` +
-	`read l; printf '%s' "$l" > "$CDT650_TEST_STEER_OUT"; sleep 2`
+	`while IFS= read -r l || [ -n "$l" ]; do ` +
+	`case "$l" in *'"type":"abort"'*) ` + ompAbortAnswer + `;; ` +
+	`*) printf '%s' "$l" > "$CDT650_TEST_STEER_OUT"; break;; esac; done; sleep 2`
 
 // SPEC-044 CDT-731 AC3/AC4: a correction on a run parked at
 // halted:workflow_halt resumes before it steers — through the chief's route

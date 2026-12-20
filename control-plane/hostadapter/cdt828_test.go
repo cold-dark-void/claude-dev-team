@@ -191,9 +191,17 @@ func TestCaptureReadsTheDrainTurnEndOffTheRecordedStream(t *testing.T) {
 // A host whose spec names no tool frame reports no boundary source at all: the
 // queue's gate fails open on that transport and the write stays the delivery
 // the host's probe proved (P-CC-C, P-OMP-C-C).
+//
+// SPEC-044 ### CDT-882 AC1/AC3 moved Claude Code and omp out of this set: the
+// halt probes recorded their tool frames (`tool_use` on stream-json,
+// `tool_execution_start` on RPC), so both now name a boundary
+// (TestCaptureStopsTheClaudeCodeRunOnTheRecordedCancelFrame,
+// TestCaptureStopsTheOmpRunOnTheRecordedCancelFrame). mini-swe — the
+// documentation-only host — and any host outside the closed set stay the
+// silent shape this test pins.
 func TestToolBoundaryIsSilentForAHostWithNoToolFrame(t *testing.T) {
 	captureLogTo(t)
-	for _, host := range []Host{HostClaudeCode, HostOmp} {
+	for _, host := range []Host{HostMiniSwe, Host("stranger")} {
 		cap := NewCapture(host)
 		writeLines(t, cap, `{"type":"tool_use","name":"Bash"}`, "plain text")
 		if _, named := cap.ToolBoundary(); named {

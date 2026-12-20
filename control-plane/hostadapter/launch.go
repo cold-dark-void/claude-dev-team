@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/hostwire"
 )
 
 // spec is one host's session contract, sourced from the capability matrix.
@@ -113,6 +114,17 @@ type spec struct {
 	// `stopReason: "end_turn"`. A nil frame means the transport names no
 	// cancel, and the halt's stop leg writes nothing there.
 	TurnCancelFrame func(sessionID string) string
+
+	// TurnCancelFrameNeedsSession is the frameNeedsSession rule applied to the
+	// halt's stop frame (SPEC-044 ### CDT-854 AC2, ### CDT-882 AC2): true when
+	// the cancel frame names the session it addresses, so a frame built with no
+	// captured session id is unaddressable and the stop leg writes nothing.
+	// Grok's `session/cancel` carries params.sessionId — true. Claude Code's
+	// stream-json `control_request` and omp's RPC `abort` address the session
+	// the transport already carries and name no id — false, and the stop leg
+	// does not wait on a session id those streams never answer (probe
+	// P-OMP-HALT-1: the omp RPC stream answers no session frame at all).
+	TurnCancelFrameNeedsSession bool
 
 	// AskRequestFromLine decodes one `ask_user_question` request the host asks
 	// its client (SPEC-059 ### CDT-883 AC1): the question the session posed, the
@@ -764,6 +776,21 @@ var specs = map[Host]spec{
 		// The stream-json assistant message is the session's printed text —
 		// the route the plugin's banner lands in (CDT-690 AC2).
 		SessionTextFromLine: streamJSONAssistantText,
+		// The `result` event is the session's ended turn, and the assistant
+		// message carrying a `tool_use` block is the mid-turn tool boundary
+		// (SPEC-044 ### CDT-882 AC1, probe P-CC-HALT-1).
+		TurnEndFromLine:      hostwire.StreamJSONTurnEnd,
+		ToolBoundaryFromLine: hostwire.StreamJSONToolBoundary,
+		// The stream-json `control_request` interrupt is the frame the halt's
+		// stop leg writes: probe P-CC-HALT-1 (claude 2.1.352, 2026-12-20) sent
+		// it 2 s into the first tool call and the in-flight call returned as
+		// stopped, the turn closed `terminal_reason: "aborted_tools"`, and the
+		// session's second tool call never ran — where the control recording,
+		// same prompt, ran both calls and closed `"completed"`.
+		TurnCancelFrame: hostwire.StreamJSONInterruptFrame,
+		// The frame addresses the session the stream already is, so the stop
+		// leg waits on no id (AC2).
+		TurnCancelFrameNeedsSession: false,
 	},
 
 	// Grok 1.0.92 / 1.0.106 — ACP transport (`grok agent --always-approve
@@ -827,6 +854,10 @@ var specs = map[Host]spec{
 		// the halt's stop leg on this transport cancels the turn: the frame the
 		// probe proved the agent honors mid-turn.
 		TurnCancelFrame: acpTurnCancelFrame,
+		// `session/cancel` carries params.sessionId, so it addresses one
+		// session and the stop leg needs the captured id (SPEC-044 ### CDT-882
+		// AC2, mirroring SteerFrameNeedsSession above).
+		TurnCancelFrameNeedsSession: true,
 		// `ask_user_question` is the one frame on this transport whose answer is
 		// a question, not a permission (SPEC-059 ### CDT-883, probe P-GK-ASK-2):
 		// the agent asks `_x.ai/ask_user_question` and leaves the tool call open
@@ -859,6 +890,23 @@ var specs = map[Host]spec{
 		// The streamed text_delta events are the session's printed text on the
 		// RPC route the launch rides (CDT-690 AC2).
 		SessionTextFromLine: ompTextDelta,
+		// The `prompt_result` event is the session's ended turn, and the
+		// `tool_execution_start` event is the mid-turn tool boundary
+		// (SPEC-044 ### CDT-882 AC3, probe P-OMP-HALT-1).
+		TurnEndFromLine:      hostwire.OmpTurnEnd,
+		ToolBoundaryFromLine: hostwire.OmpToolBoundary,
+		// The RPC `abort` command is the frame the halt's stop leg writes:
+		// probe P-OMP-HALT-1 (omp/19.8.3, 2026-12-20) sent it 2 s into the
+		// first tool call and the in-flight call closed, the host answered
+		// `{"command":"abort","success":true}`, the turn closed on
+		// `prompt_result` with `status: "aborted"` plus `session_settled`, and
+		// the session's second tool call never ran — where the control
+		// recording, same prompt, ran both calls and closed `"completed"`.
+		TurnCancelFrame: hostwire.OmpAbortFrame,
+		// The RPC route answers no session frame at all (probe P-OMP-HALT-1:
+		// zero `{"type":"session"}` lines in both recordings), so the stop leg
+		// cannot wait on a captured id.
+		TurnCancelFrameNeedsSession: false,
 	},
 
 	// mini-swe — documentation-only host: no streaming route, no resume

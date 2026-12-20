@@ -99,9 +99,16 @@ func TestCdt874NoteIdleSeedsTheIdleReadingOnANamedHost(t *testing.T) {
 // no tool-boundary decoder names no idle reading at all — the reading stays
 // (false,false) through every frame and every seed, the same fail shape
 // ToolBoundary reports on those transports.
+//
+// SPEC-044 ### CDT-882 AC1/AC3 moved Claude Code and omp out of this set: the
+// halt probes recorded both frames on each route (`result` + `tool_use` on
+// stream-json, `prompt_result` + `tool_execution_start` on RPC), so the reading
+// is named there too (TestCdt882IdleIsNamedOnTheProbedTransports). mini-swe —
+// the documentation-only host — and any host outside the closed set keep the
+// shape this test pins.
 func TestCdt874IdleIsSilentForAHostThatNamesNoFrames(t *testing.T) {
 	captureLogTo(t)
-	for _, host := range []Host{HostClaudeCode, HostOmp, HostMiniSwe, Host("stranger")} {
+	for _, host := range []Host{HostMiniSwe, Host("stranger")} {
 		cap := NewCapture(host)
 		cap.NoteIdle(true)
 		writeLines(t, cap, cdt874TurnEndFrame(), toolUpdateFrameLine("tool_call"), "plain text")

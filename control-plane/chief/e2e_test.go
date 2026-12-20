@@ -194,15 +194,32 @@ func apiState(t *testing.T, srv *httptest.Server, runID string) string {
 }
 
 // cdt672SeamCLI is the planted host CLI of the operator-action e2e. It prints
-// the session frame, then appends every stdin frame it reads and blocks on the
-// next read — the step boundary — so the run stays running until the operator
-// stops it. The final `|| [ -n "$frame" ]` closes the loop on a last frame
+// the session frame, streams its tool boundary (SPEC-044 ### CDT-882 AC3: the
+// RPC route's `tool_execution_start` — the frame the correction's queue gate
+// and the halt's stop leg now read), then appends every stdin frame it reads
+// and blocks on the next read — the step boundary — so the run stays running
+// until the operator stops it. The halt's stop frame is the halt's, not an
+// operator frame: the loop answers it the way probe P-OMP-HALT-1 recorded and
+// files it beside the operator frames, so the frames file stays the operator's
+// frame order. The final `|| [ -n "$frame" ]` closes the loop on a last frame
 // with no newline, and on EOF (the supervisor's pipe closing at shutdown) it
 // ends the loop instead of spinning.
 const cdt672SeamCLI = `#!/bin/sh
 printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'
+( while :; do printf '%s\n' '` + ompToolFrameLine + `'; sleep 0.2; done ) & omp_loop=$!
+trap 'kill $omp_loop 2>/dev/null' EXIT INT TERM
 while read frame || [ -n "$frame" ]; do
-	printf '%s\n' "$frame" >> "$CDT672_TEST_FRAMES"
+	case "$frame" in *'"type":"abort"'*)
+		: "${CDT672_TEST_STOP_FRAMES:=/dev/null}"
+		printf '%s\n' "$frame" >> "$CDT672_TEST_STOP_FRAMES"
+		printf '%s\n' '{"type":"tool_execution_end","toolCallId":"c1","isError":true}'
+		printf '%s\n' '{"id":"chiefd-halt-abort","type":"response","command":"abort","success":true}'
+		printf '%s\n' '{"type":"prompt_result","id":"p1","status":"aborted","sessionSettled":true}'
+		;;
+	*)
+		printf '%s\n' "$frame" >> "$CDT672_TEST_FRAMES"
+		;;
+	esac
 done
 `
 
@@ -818,7 +835,9 @@ func TestABoardRunParksOnAGenuineHaltCardAndTheCorrectionAnswersIt(t *testing.T)
 	// limit into a stall answer on the correction.
 	eng := newEngineWideStall(t)
 	frames := filepath.Join(t.TempDir(), "frames.txt")
+	stopFrames := filepath.Join(t.TempDir(), "stop-frames.txt")
 	t.Setenv("CDT672_TEST_FRAMES", frames)
+	t.Setenv("CDT672_TEST_STOP_FRAMES", stopFrames)
 	plantTicket(t, "CDT-731", "")
 	root, _ := plantAutopilotParser(t, 0)
 	writer := plantCardWriter(t, root)
@@ -857,6 +876,14 @@ func TestABoardRunParksOnAGenuineHaltCardAndTheCorrectionAnswersIt(t *testing.T)
 	pid := parkedSessionPID(t, "CDT-731")
 	if !pidAlive(pid) {
 		t.Error("the parked run's host session reads dead, want alive")
+	}
+	// SPEC-044 ### CDT-882 AC4: the park's stop leg reaches this transport. The
+	// halt's RPC `abort` frame lands at the parked session (probe
+	// P-OMP-HALT-1's frame) and the session stays open — the stop is the turn,
+	// never the process.
+	stopLines := waitForFrames(t, stopFrames, 1)
+	if !strings.Contains(stopLines[0], `"type":"abort"`) {
+		t.Errorf("the park wrote %q, want the omp RPC abort frame", stopLines[0])
 	}
 
 	// AC4: the halt report carries the card question — the gate and the
