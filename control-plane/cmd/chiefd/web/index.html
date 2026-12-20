@@ -76,6 +76,11 @@
       <i data-head="title"></i>
       <span id="inbox-count" class="inbox-count" aria-label="Runs that need your decision">0</span>
       <span id="mobile-badge" class="mobile-only mobile-badge" aria-label="Runs that need your decision">Nothing needs you</span>
+      <!-- CDT-872 AC5 (docs/mockups/chief-journey/phone-needs.html): the phone's
+           head ends in the node chip — the served hostname the rail's foot words.
+           The desktop head draws it away (style.css). -->
+      <span id="inbox-node-chip" class="node-chip" aria-label="The node this page reads"
+        hidden data-conf="node-chip"></span>
       <span class="board-sp" aria-hidden="true"></span>
       <i data-head="verb"></i>
     </header>
@@ -90,27 +95,6 @@
     </p>
     <section id="triage" class="triage">
       <section id="inbox" class="inbox" aria-label="Inbox">
-        <!-- CDT-698-C9 (Mobile.dc.html): at 390 px the home is the artboard —
-             the "N need you" badge, the one run the operator owes a decision
-             as a dark card carrying its two main actions, the run list, and
-             the full-width Run-a-ticket verb. Every wider page keeps the
-             two-pane triage and hides these; the card's verbs ride the
-             decision pane's gate, so the phone adds no gate of its own. -->
-        <div id="mobile-top" class="mobile-only mobile-top" aria-label="The run that needs you" hidden>
-          <div class="mobile-top-meta">
-            <!-- CDT-763-F3 (the driver's Phone item: status icons, not grey
-                 dots): the slot the run's state icon rides — the artboard's
-                 own leading glyph (needs.html:11, phone.html:14). -->
-            <span id="mobile-top-icon" class="mobile-top-icon" aria-hidden="true"></span>
-            <span id="mobile-top-state" class="mobile-top-state"></span>
-            <span id="mobile-top-age" class="mobile-top-age"></span>
-          </div>
-          <p id="mobile-top-title" class="mobile-top-title"></p>
-          <p id="mobile-top-why" class="mobile-top-why"></p>
-          <div id="mobile-top-actions" class="mobile-top-actions" role="group"
-            aria-label="The run's two main actions"></div>
-          <button id="mobile-top-more" type="button" class="mobile-top-more">Open the full run page</button>
-        </div>
         <p id="mobile-refusal" class="refusal mobile-only" role="status" hidden></p>
         <div id="inbox-list" class="inbox-list"></div>
       </section>
@@ -262,97 +246,64 @@
        and the checks reading the det pane's Status value. -->
 
 
-  <!-- CDT-763-F2 (T14): the Today view is chief-linear's today.html — the
-       44 px head (Today, the day line, the Run ticket verb), the lead line,
-       and the three boxed sections in one 760 px column. The view key
-       stays summary: the rail's Today item and the geometry driver key on it. -->
+  <!-- CDT-872 AC2 (SPEC-056 § "### CDT-872"): the Today view is the day's
+       digest, built to docs/mockups/chief-journey/today.html — the day's four
+       counts, the halts that still need an answer, the decisions answered today
+       with the verb each carried, the ships that landed with their version, and
+       one `Working now` stanza. The page carries NO runs list: the runs list
+       lives only on the Runs page (CDT-864 AC4) and every Today row links into
+       it. The view key stays summary: the rail's Today item and the geometry
+       driver key on it. -->
   <section id="view-summary" class="summary-view" aria-label="Today" hidden data-conf="view-root">
     <!-- CDT-867 AC2: the Today page's one header — the breadcrumb back to
-         Needs you, the page title, the day line, and the Run a ticket verb.
-         CDT-763-C11 (ruling K1) keeps the PHONE head the artboard's own: the
-         "Runs" label and the live needs badge, with the desktop title and the
-         crumb folded away at phone width. -->
+         Needs you, the page title, the day line, the way to the halts, and the
+         Run a ticket verb. CDT-872 AC3 adds the header's `Open the halts` link
+         to /needs; CDT-763-C11 (ruling K1) keeps the phone head's own label and
+         live badge, with the desktop title and crumb folded at phone width. -->
     <header class="summary-head page-head" data-page-head="today">
-      <h1 id="summary-mobile-head" class="summary-mobile-head" data-conf="mobile-head">Runs</h1>
+      <h1 id="summary-mobile-head" class="summary-mobile-head" data-conf="mobile-head">Today</h1>
       <span id="summary-mobile-badge" class="summary-mobile-badge" data-conf="need-badge"
         aria-label="Runs that need your decision"></span>
       <i data-head="crumb"></i>
       <i data-head="title"></i>
       <span id="summary-when" class="summary-when"></span>
       <span class="board-sp" aria-hidden="true"></span>
+      <a id="summary-halts-link" class="b g summary-halts-link" href="/needs"
+        data-conf="open-halts">Open the halts<em id="summary-halts-count"
+        class="summary-halts-count"></em></a>
       <i data-head="verb"></i>
     </header>
     <div class="summary-wrap">
       <h2 id="summary-headline" class="lead" aria-live="polite">Reading the journal…</h2>
-      <!-- CDT-763-F3 (ruling T9): the sub line under the headline retires —
-           today.html's head is the lead alone. -->
-      <!-- CDT-790 AC2: each section caps its rows (five Needs-you items, every
-           live run, the last five finished) and carries a "Show all" verb that
-           opens the Runs view on that group's filter. The verb rides the head's
-           own line, so the head keeps its 12 px label. It sits beside the
-           heading, never inside it: a button in the heading would make the
-           heading's own name read "Needs you Show all". -->
-      <section class="summary-needs" aria-label="Needs you">
-        <div class="sh-row">
-          <h2 class="sh">Needs you</h2>
-          <button id="summary-show-needs" type="button" class="summary-show-all" hidden
-            >Show all</button>
-        </div>
-        <div id="summary-needs" class="box summary-cards"></div>
+      <!-- AC2: the day's four counts, folded from the served journal rows —
+           halted, resumed, shipped, suspended. renderSummary paints them; no
+           figure is authored in the page. -->
+      <div id="summary-counts" class="today-counts" role="group"
+        aria-label="Today's counts" data-conf="today-counts"></div>
+      <!-- AC2/AC3: the four digest sections, in the artboard's order. A halt row
+           opens Needs you with that halt selected; a decision row and a ship row
+           open that run's overlay on its journal tab. No section paints a runs
+           list, and none carries a "Show all" verb — the Runs page is the list. -->
+      <section class="summary-halts" aria-label="Needs an answer">
+        <h2 class="sh">Needs an answer</h2>
+        <div id="summary-needs" class="box today-lines" data-conf="today-halts"></div>
       </section>
-      <section class="summary-working" aria-label="Live work" data-conf="working-panel">
-        <div class="sh-row">
-          <h2 class="sh">Live work</h2>
-          <button id="summary-show-live" type="button" class="summary-show-all" hidden
-            >Show all</button>
-        </div>
-        <div id="summary-working" class="box"></div>
+      <section class="summary-decisions" aria-label="Decisions answered today">
+        <h2 class="sh">Decisions answered today</h2>
+        <div id="summary-decisions" class="box today-lines"
+          data-conf="today-decisions"></div>
       </section>
-      <section class="summary-earlier" aria-label="Recently finished">
-        <div class="sh-row">
-          <h2 class="sh">Recently finished</h2>
-          <button id="summary-show-finished" type="button" class="summary-show-all" hidden
-            >Show all</button>
-        </div>
-        <div id="summary-earlier" class="box summary-chips"></div>
+      <section class="summary-ships" aria-label="Ships that landed">
+        <h2 class="sh">Ships that landed</h2>
+        <div id="summary-ships" class="box today-lines" data-conf="today-ships"></div>
       </section>
+      <section class="summary-now" aria-label="Working now" data-conf="working-panel">
+        <h2 class="sh">Working now</h2>
+        <p id="summary-working" class="box today-now" data-conf="today-working"></p>
+      </section>
+      <p class="today-note">Today is a digest: it names ships, decisions, and open
+        halts — the runs list lives only on the Runs page (CDT-864 AC4).</p>
     </div>
-    <!-- CDT-715-C6 (artboard 08, Mobile): the phone's run list, every run the
-         journal holds except the hero's. renderSummary fills it and lifts the
-         hidden attribute only on the phone; the page's own fold hides it on
-         every wider screen. -->
-    <div id="summary-runlist" class="summary-runlist" hidden></div>
-
-    <!-- CDT-763-F2 (T26, chief-linear phone.html): the phone's navigation.
-         At phone width there is no rail and no head-logo opener: a 48px glass
-         button at the foot's left shares the bottom row with "Run a ticket",
-         and a 236px grey-glass menu rises from it. The markup ships present in
-         the DOM and closed — app.js opens it. Every node is display: none
-         outside the phone summary scope, so the desktop rail is unchanged. The
-         items carry the rail's own glyphs and open the rail's own targets
-         through gotoView; the view's verb is no item here (the ruling). The
-         artboard draws no scrim: the FAB's close glyph and the item picks
-         close the menu. -->
-    <nav id="mobile-nav-menu" class="mobile-nav-menu" aria-label="Views" hidden data-conf="mobile-nav-menu">
-      <button type="button" class="mobile-nav-item" data-nav-view="triage" data-conf="mobile-nav-item">
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5l1.5-6h8l1.5 6v3.5h-11z"/></svg>Needs you<span id="mobile-nav-count" class="mobile-nav-count" hidden></span>
-      </button>
-      <button type="button" class="mobile-nav-item" data-nav-view="runs" data-conf="mobile-nav-item">
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10M3 8h10M3 12h10"/></svg>Runs
-      </button>
-      <button type="button" class="mobile-nav-item" data-nav-view="chat" data-conf="mobile-nav-item">
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg>Chat
-      </button>
-      <button type="button" class="mobile-nav-item" data-nav-view="summary" data-conf="mobile-nav-item">
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Today
-      </button>
-    </nav>
-    <button id="mobile-nav" type="button" class="mobile-nav" aria-expanded="false"
-      aria-controls="mobile-nav-menu" aria-label="Open the menu" data-conf="mobile-nav-button">
-      <svg class="mobile-nav-glyph-open" aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="var(--t1)" stroke-width="1.6" stroke-linecap="round"><path d="M3 5h10M3 8h10M3 11h10"/></svg>
-      <svg class="mobile-nav-glyph-close" aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="var(--t1)" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
-      <span id="mobile-nav-dot" class="mobile-nav-dot" data-conf="mobile-nav-dot" aria-label="Runs that need your decision" hidden></span>
-    </button>
   </section>
   <!-- CDT-868 AC1/AC5: the Runs page is ONE page. The list (the runs the
        journal holds, in the four bands, with the picked run answered in the
@@ -502,12 +453,21 @@
         </div>
       </form>
     </div>
-    <aside id="chat-runs" class="chat-runs" aria-label="Runs">
-      <!-- The artboard's det opens with its own label (chat.html, det): the
-           "Runs" word above the rows. renderChatRuns fills the list, never
-           the head. -->
-      <h2 class="chat-runs-head">Runs</h2>
-      <div id="chat-run-list" class="chat-run-list"></div>
+    <aside id="chat-ctx" class="chat-ctx" aria-label="The thread's context"
+      data-conf="chat-context">
+      <!-- CDT-872 AC1 (docs/mockups/chief-journey/chat.html): the column beside
+           the thread is the thread's own context — the runs it mentions and the
+           node's facts — and never a second runs list. Each mention is a run
+           chip: a real link to the run's path that the page opens as the shipped
+           CDT-870 overlay, so Chat stays the page underneath. renderChatContext
+           fills both blocks from the served rows, never the head. -->
+      <h2 class="chat-ctx-head">This thread mentions</h2>
+      <div id="chat-mentions" class="chat-mentions" data-conf="chat-mentions"></div>
+      <h2 class="chat-ctx-head">Node</h2>
+      <dl id="chat-node-facts" class="chat-ctx-kv" aria-label="The node's facts"
+        data-conf="chat-node-facts"></dl>
+      <p class="chat-ctx-note">No runs list here — the rail's Runs page is the
+        only list (CDT-864 AC4).</p>
     </aside>
   </section>
 
@@ -521,6 +481,15 @@
   <aside id="detail" class="detail" role="dialog" aria-modal="true" aria-label="Run detail"
     hidden data-conf="view-root" data-run-tab="overview">
     <header class="detail-head">
+      <!-- CDT-872 AC4 (docs/mockups/chief-journey/phone-run-detail.html): at
+           phone width the overlay is a bottom sheet over the dimmed Runs list and
+           this anchor is its head's visible way back — the phone twin of Close.
+           It is an anchor to /runs, so the nav's own path closes the sheet and
+           hands back the same list, view mode, filter, scroll, and selected row.
+           The desktop sheet draws it away (style.css). -->
+      <a id="detail-phone-back" class="b g detail-phone-back" href="/runs"
+        title="Back to the Runs list — the same list, view mode, filter, and scroll"
+        data-conf="detail-phone-back">‹ Runs</a>
       <nav class="crumbs" aria-label="Breadcrumb">
         <span id="detail-back" class="crumb-page">Runs</span>
         <span aria-hidden="true">›</span>

@@ -278,100 +278,8 @@ body[data-view="runs"][data-runs-mode="timeline"] .runs-mode-timeline {
 }
 .sub { margin: 0 0 28px; font-size: 13px; color: var(--t2); }
 .sh { margin: 24px 0 8px; font-size: 12px; font-weight: 400; color: var(--t2); }
-/* The section head's line (CDT-790 AC2): the label and its "Show all" verb are
-   siblings on one row, so the verb is never part of the heading's accessible
-   name. The row carries the gap; the head keeps its own margins. */
-.sh-row { display: flex; align-items: baseline; gap: 8px; }
-/* The Today sections' "Show all" verb (CDT-790 AC2) rides the head's own line:
-   a text verb, no box, so the 12 px section label keeps its height. */
-.summary-show-all {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font-family: var(--sans);
-  font-size: 11px;
-  font-weight: 400;
-  line-height: 1;
-  text-decoration: underline;
-  cursor: pointer;
-}
 .box { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .box .empty { margin: 0; padding: 12px 16px; }
-.summary-cards { display: flex; flex-direction: column; }
-.summary-card { display: flex; flex-direction: column; }
-.summary-card-body {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px 16px;
-}
-.summary-card-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px 0;
-}
-.summary-card-text { flex: 1; min-width: 0; }
-/* CDT-789 AC5: the headline is two cells — the key and the subject, each
-   clipped in its own box so a long key never reaches into the title. */
-.summary-card-headline {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  min-width: 0;
-  margin: 0;
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.summary-card-id {
-  flex: none;
-  min-width: 0;
-  color: var(--t2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.summary-card-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.summary-card-why { margin: 2px 0 0; font-size: 13px; line-height: 1.4; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.summary-card-age { font-size: 12px; color: var(--t3); white-space: nowrap; }
-.summary-card-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.summary-working .summary-card + .summary-card { border-top: 1px solid var(--line); }
-.summary-card-steps { display: flex; gap: 4px; margin: 10px 16px 0; }
-.summary-card-step { flex: 1; height: 4px; border-radius: 2px; background: var(--line2); }
-.summary-card-step.on { background: var(--t1); }
-.summary-card-step.cur { background: var(--t2); }
-.summary-card-steplbl { display: flex; gap: 4px; margin: 6px 16px 14px; font-size: 11.5px; color: var(--t3); }
-.summary-card-step-word { flex: 1; }
-.summary-card-step-word.on { color: var(--t1); }
-.summary-card-step-word.cur { color: var(--t2); }
-.summary-chips { display: flex; flex-direction: column; }
-.summary-chip {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-width: 0;
-  height: 38px;
-  margin: 0;
-  padding: 0 20px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-  color: var(--t1);
-  font: 400 13px var(--sans);
-  text-align: left;
-  cursor: pointer;
-}
-.summary-chip:last-child { border-bottom: 0; }
-.summary-chip-id { width: 62px; min-width: 0; flex: none; color: var(--t2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.summary-chip-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.summary-chip-meta { color: var(--t2); white-space: nowrap; }
-.summary-chip-age { width: 44px; flex: none; text-align: right; color: var(--t3); white-space: nowrap; }
 .section-head {
   display: flex;
   gap: 1rem;
@@ -1902,58 +1810,6 @@ body.dark .rt-toast { box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
   color: var(--badge-ink);
   font: 600 12px/1.3 var(--sans);
 }
-.mobile-top {
-  flex-direction: column;
-  gap: 12px;
-  margin: 16px 16px 4px;
-  padding: 18px;
-  border-radius: 20px;
-  background: var(--out-bg);
-  color: var(--out-ink);
-}
-.mobile-top-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
-/* CDT-763-F3 (the driver's Phone item: status icons, not grey dots): the hero's
-   meta line leads with the system's state icon — the artboard draws the 14 px
-   glyph in that slot (needs.html:11, phone.html:14) — so the 8 px disc, its
-   --st paint, and its --dot-* fallback retire here. The glyph paints itself. */
-.mobile-top [data-conf="run-status-dot"] {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-.mobile-top-state { font: 400 12px/1.4 var(--sans); overflow-wrap: anywhere; }
-.mobile-top-age {
-  margin-left: auto;
-  font: 400 12px/1.4 var(--mono);
-  color: var(--faint);
-  white-space: nowrap;
-}
-.mobile-top-title {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: #FFFFFF;
-  overflow-wrap: anywhere;
-}
-.mobile-top-why { margin: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
-.mobile-top-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-/* CDT-763-F3 (ruling T10, G5): the pair rides the shipped button system — the
-   gate's first verb wears ".b p" (the filled one) and the second wears ".b".
-   This rule is the per-surface colour only: the second verb sits on the card's
-   own surface, so the pair reads as one cluster on the card. The invented
-   ".primary"/".danger" states died with the invented primaries. */
-.mobile-top-act { margin: 0; background: var(--out-panel); border-color: var(--border2); color: var(--out-ink); }
-.mobile-top-more {
-  margin: 0;
-  align-self: flex-start;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--out-ink);
-  font: 600 .8rem/1.4 var(--sans);
-  text-decoration: underline;
-}
 
 /* --- CDT-868 AC5: the Console view is gone ------------------------------
    The Console page, its bar, its run list, and its picked pane leave the sheet
@@ -2614,14 +2470,11 @@ body[data-screen="desktop"][data-rail="collapsed"] #nav-needs-dot {
   margin: 0;
 }
 
-/* The phone keeps the bottom bar exactly as CDT-698-C9 shipped it: the seven
-   fixed-bottom scopes re-keyed to the phone screen, every declaration as it
-   was when the bar was the desktop's own. */
-body[data-view="summary"][data-screen="mobile"] > header,
-body[data-view="triage"][data-screen="mobile"] > header,
-body[data-view="chat"][data-screen="mobile"] > header,
-body[data-view="runs"][data-runs-mode="timeline"][data-screen="mobile"] > header,
-body[data-view="runs"][data-runs-mode="board"][data-screen="mobile"] > header {
+/* CDT-872 AC4: the phone's rail is ONE fixed bottom bar on every phone page —
+   the shell's own header, keyed to the phone screen alone, so the four rail
+   rows (Needs you, Runs, Chat, Today) and their aria-current marker are the
+   rail's own, on Needs you, Runs (all three modes), Chat, and Today alike. */
+body[data-screen="mobile"] > header {
   position: fixed;
   left: 0;
   right: 0;
@@ -2629,8 +2482,8 @@ body[data-view="runs"][data-runs-mode="board"][data-screen="mobile"] > header {
   bottom: 0;
   z-index: 6;
   margin: 0;
-  padding: 10px 16px;
-  gap: .5rem .9rem;
+  padding: 6px 10px;
+  gap: 0;
   border: 0;
   border-top: 1px solid var(--border2);
   background: var(--panel);
@@ -2774,31 +2627,6 @@ body[data-view="summary"][data-screen="mobile"] .summary-wrap {
   max-width: none;
   padding: 0;
 }
-/* CDT-763-F6 (driver item P3): the phone's needs rows are the grouped list's
-   own "Needs you" band, so the Today page's needs panel leaves the phone: the
-   page carries one list, not a panel and a list. */
-body[data-view="summary"][data-screen="mobile"] .summary-needs {
-  display: none;
-}
-body[data-view="summary"][data-screen="mobile"] .summary-needs h2 { display: none; }
-/* The hero card carries its own 18 px pad; the row inside stays bare. */
-body[data-view="summary"][data-screen="mobile"] .summary-card-body {
-  padding: 0;
-}
-body[data-view="summary"][data-screen="mobile"] .summary-working,
-body[data-view="summary"][data-screen="mobile"] .summary-earlier { display: none; }
-#summary-runlist[hidden] { display: none; }
-body:not([data-screen="mobile"]) #summary-runlist { display: none; }
-/* CDT-763-F6 (driver item P3): the phone's list is the runs list at phone
-   width, so it pays no side pad and no gap — the group band and the row pay
-   their own 16 px (phone.html:13-15), and the bands and rows sit flush as one
-   surface. The 88 px foot keeps the fixed bottom bar off the last row. */
-#summary-runlist {
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
 
 /* The hero is the artboard's dark card (Mobile.html:26). Its dot and the
    list's dots consume the per-state --dot mapping over the artboard's own
@@ -2813,87 +2641,6 @@ body:not([data-screen="mobile"]) #summary-runlist { display: none; }
    icon and paints no disc behind it. The grey 8/10 px dot and its --dot-*
    palette died here. */
 body[data-view="summary"][data-screen="mobile"] [data-conf="run-status-dot"] {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-
-/* The phone's list row (CDT-763-F6, driver item P3, phone.html:15): the
-   artboard's 56 px row — the state icon, the key over the clipped subject, the
-   run's reading under it, and the age at the right — divided from the next row
-   by the artboard's own rule. It pays no card: no panel, no radius, no chevron,
-   no host word. border-box, so the box is the artboard's 56. */
-body[data-view="summary"] .mobile-run-card {
-  height: 56px;
-  padding: 0 16px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: transparent;
-  border-bottom: 1px solid var(--line);
-  color: var(--t1);
-}
-/* The row's words are one column — the title over the reading — and the column
-   flexes, so the age never rides the words. */
-body[data-view="summary"] .mobile-run-text {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0;
-  gap: 2px;
-}
-/* CDT-763-F2 (T5.3 R6, QA F6 + F7): phone.html:18 draws the row's subject as
-   one line that clips with an ellipsis, in the sheet's own 13px/400 body type. */
-/* CDT-789 AC5: the row is two cells — the key and the subject, each clipped in
-   its own box, so a long key never reaches into the subject. */
-body[data-view="summary"] .mobile-run-title {
-  display: flex;
-  align-items: baseline;
-  margin: 0;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 400;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.mobile-run-subject {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-body[data-view="summary"] .mobile-run-meta {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-/* CDT-763-F3 (ruling T10, G1): the key keeps the artboard's id colour
-   (phone.html:18, the .t2 span) over the subject in the body's own ink. */
-body[data-view="summary"] .mobile-run-id {
-  flex: none;
-  min-width: 0;
-  color: var(--t2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* CDT-763-F6 (driver item P3): the age is the row's right cell — phone.html:15
-   draws it as the .t3 span at the row's foot, right-aligned. */
-body[data-view="summary"] .mobile-run-age {
-  margin-left: auto;
-  flex: none;
-  text-align: right;
-  font-size: 12px;
-  color: var(--t3);
-  white-space: nowrap;
-}
-/* CDT-763-F6 (driver item P3): the group band is the runs list's band, at the
-   phone's own measure (phone.html:13 — 34 px of the sunk face, 16 px beside). */
-body[data-view="summary"][data-screen="mobile"] .board-grp {
-  padding: 0 16px;
-}
-body[data-view="summary"][data-screen="mobile"] .board-grp svg {
   width: 14px;
   height: 14px;
   flex: none;
@@ -2934,36 +2681,13 @@ body[data-view="summary"][data-screen="mobile"] [data-conf="primary-action"] {
    — and the nav scrolls on one line. The 485 px content floor stays: the wide
    headline's own measure sets it, and the width cells it moves are ratified
    property rows (ac2.props is pinned at 57 until T11 re-pins it). */
-body[data-view="summary"][data-screen="mobile"] > header {
-  padding: 0 16px;
-  gap: 0;
-}
-body[data-view="summary"][data-screen="mobile"] .brand {
+body[data-screen="mobile"] .brand {
   display: none;
-}
-body[data-view="summary"][data-screen="mobile"] .viewnav {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-}
-body[data-view="summary"][data-screen="mobile"] .viewnav button {
-  flex: none;
 }
 body[data-view="summary"][data-screen="mobile"] #view-summary {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
-}
-body[data-view="summary"][data-screen="mobile"] #summary-run-ticket {
-  position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: 30px;
-  margin: 0;
-  /* The verb shares the bottom row with the 48px glass nav button (T26), so
-     it pays a 60 px left margin, and the artboard's .go radius lands here. */
-  margin-left: 60px;
-  width: auto;
-  border-radius: 12px;
 }
 
 /* --- CDT-753-C6 wave 6a: the phone's head foot, hero line, and list gap ---
@@ -2987,180 +2711,8 @@ body[data-view="summary"][data-screen="mobile"] #summary-run-ticket {
 body[data-view="summary"][data-screen="mobile"] #summary-headline {
   line-height: 25.5px;
 }
-/* CDT-763-F6 (driver item P4, phone.html:16): the selected needs row's verbs
-   ride their own row under it — the artboard's foot row: 12 px below, 16 px
-   beside, 42 px in on the text column, and the row's own 1 px foot rule.
-   CDT-763-F5's card-foot pair is retired with the card it styled. */
-body[data-view="summary"] .mobile-run-actions {
-  display: flex;
-  gap: 8px;
-  padding: 0 16px 12px 42px;
-  border-bottom: 1px solid var(--line);
-}
-/* The verb row's buttons are the sheet's .b at the phone's compact measure
-   (the driver's 28 px), in the page's one verb law: the fill rides the verb
-   (.b.p), the bordered verb is the chip under the line2 edge (.b), and the
-   ghost is transparent (.b.g). */
-body[data-view="summary"][data-screen="mobile"] .summary-act {
-  height: 28px;
-  min-height: 28px;
-}
-body[data-view="summary"][data-screen="mobile"] #summary-runlist {
-  margin-top: 10px;
-  /* The verb owns the fold's bottom band (bottom 30 + its own 48 + the list's
-     10 px rhythm): the list flexes into the space above it and scrolls there,
-     so a run card never paints under the button. No scrollbar: the phone list
-     scrolls bare, as the artboard draws it. */
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  margin-bottom: 88px;
-  /* Ruling K13 (voids K6's clip): the same band is paid INSIDE the scroll box
-     as well, so the list scrolls to its end with the last card clear of the
-     bottom row. The card boxes keep their positions; only the scroll extent
-     grows. */
-  padding-bottom: 88px;
-  scrollbar-width: none;
-}
-body[data-view="summary"][data-screen="mobile"] #summary-runlist::-webkit-scrollbar {
-  display: none;
-}
-body[data-view="summary"][data-screen="mobile"] .summary-card-title {
-  /* The Calm panel's title margin separates a title from a kind line the
-     phone's hero already spaces with its column gap; the why keeps its own
-     6 px, which is what lands the hero on the artboard's 216.88. */
-  margin-top: 0;
-  line-height: 1.3;
-}
-body[data-view="summary"][data-screen="mobile"] .summary-card [data-conf="run-action-row"] {
-  padding-top: 0;
-  border-top: 0;
-}
 
 
-/* --- CDT-763-F2 (T26): the phone's grey-glass nav (chief-linear phone.html)
-   At phone width there is no rail and no head-logo opener: a 48px glass
-   button at the foot's left shares the bottom row with the view's verb, and
-   a 236px grey-glass menu rises from it. The glass values are the artboard's
-   own literals — phone.html's .fab, .menu, and .dark rules. They name no
-   shipped token, and web_test.go carries the bounded exemption for them. Ink
-   and the solid fallback ride the phone scope's own tokens. The artboard
-   draws no scrim: the FAB's close glyph and the item picks close the menu.
-
-   Every node ships in the DOM and closed: the base rules hide the menu, and
-   each open rule is gated on :not([hidden]) so the page's own [hidden] rule
-   can never be out-specificed. */
-.mobile-nav,
-.mobile-nav-menu {
-  display: none;
-}
-body[data-view="summary"][data-screen="mobile"] .mobile-nav {
-  display: grid;
-  place-items: center;
-  position: absolute;
-  left: 16px;
-  bottom: 30px;
-  z-index: 8;
-  width: 48px;
-  height: 48px;
-  padding: 0;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, .72);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  backdrop-filter: blur(20px) saturate(160%);
-  border: 1px solid var(--line2);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, .08);
-}
-body.dark[data-view="summary"][data-screen="mobile"] .mobile-nav {
-  background: rgba(30, 30, 34, .72);
-}
-body[data-view="summary"][data-screen="mobile"] .mobile-nav svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: var(--t1);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-}
-/* The button is the opener and the closer: the X rides the open state. */
-body[data-view="summary"][data-screen="mobile"] .mobile-nav .mobile-nav-glyph-close {
-  display: none;
-}
-body[data-view="summary"][data-screen="mobile"] .mobile-nav.open .mobile-nav-glyph-open {
-  display: none;
-}
-body[data-view="summary"][data-screen="mobile"] .mobile-nav.open .mobile-nav-glyph-close {
-  display: block;
-}
-/* The stall badge rides the live needs count (K2's source): it is stamped,
-   never printed, so it carries no words of its own — the artboard's 7px dot
-   with the app ring. */
-body[data-view="summary"][data-screen="mobile"] .mobile-nav-dot {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--stall);
-  border: 1.5px solid var(--app);
-}
-body[data-view="summary"][data-screen="mobile"] .mobile-nav-menu:not([hidden]) {
-  display: flex;
-  position: absolute;
-  left: 16px;
-  bottom: 86px;
-  z-index: 7;
-  flex-direction: column;
-  width: 236px;
-  padding: 6px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, .72);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
-  backdrop-filter: blur(22px) saturate(160%);
-  border: 1px solid var(--line2);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, .14);
-  font-family: Inter, sans-serif;
-  font-size: 15px;
-  color: var(--t1);
-}
-body.dark[data-view="summary"][data-screen="mobile"] .mobile-nav-menu:not([hidden]) {
-  background: rgba(30, 30, 34, .72);
-}
-body[data-view="summary"][data-screen="mobile"] .mobile-nav-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 40px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--t1);
-  text-align: left;
-}
-body[data-view="summary"][data-screen="mobile"] .mobile-nav-item svg { flex: none; }
-/* The item for the view you are on carries the artboard's on-mark. */
-body[data-view="summary"][data-screen="mobile"] .mobile-nav-item.on {
-  background: rgba(127, 127, 135, .16);
-  font-weight: 600;
-}
-/* The Needs you count: the artboard's plain t2 word at the row's end. */
-body[data-view="summary"][data-screen="mobile"] .mobile-nav-count {
-  margin-left: auto;
-  color: var(--t2);
-  font-size: 12px;
-  font-weight: 400;
-}
-body[data-view="summary"][data-screen="mobile"] .mobile-nav-count[hidden] {
-  display: none;
-}
-/* The fallback: where backdrop-filter is unsupported the glass is the app
-   surface — the artboard's own panel. */
-@supports not (backdrop-filter: blur(1px)) {
-  body[data-view="summary"][data-screen="mobile"] .mobile-nav { background: var(--app); }
-  body[data-view="summary"][data-screen="mobile"] .mobile-nav-menu { background: var(--app); }
-}
 
 /* --- CDT-763-F2: Chat wears chief-linear's chat.html ---------------------
    Every rule is scoped to body[data-view="chat"], so no other view's
@@ -3212,13 +2764,6 @@ body[data-view="chat"] .chat-pane {
 body[data-view="chat"] .chat-thread {
   min-height: 0;
   overflow-y: auto;
-}
-body[data-view="chat"] .chat-runs {
-  flex: none;
-  width: 300px;
-  border-left: 1px solid var(--line);
-  padding: 14px 0;
-  overflow: hidden;
 }
 body[data-view="chat"] .chat-thread {
   flex: 1 1 auto;
@@ -3289,99 +2834,6 @@ body[data-view="chat"] .notice-verb { margin: 0; }
 /* The composer's chips are the artboard's .b.g starts with the line2
    hairline the artboard paints on them (chat.html, the chips row). */
 body[data-view="chat"] .chat-pill { border-color: var(--line2); }
-/* The det's label and rows (chat.html, det): the 12px "Runs" word over bare
-   rows — the state icon leads, the title ellipsises, the state word ends the
-   row. */
-body[data-view="chat"] .chat-runs-head {
-  margin: 0;
-  padding: 0 16px 8px;
-  font-size: 12px;
-  font-weight: 400;
-  line-height: normal;
-  color: var(--t2);
-}
-body[data-view="chat"] .chat-run-list {
-  display: flex;
-  flex-direction: column;
-}
-/* The rail row is a pick (CDT-763-F3 ruling T8): the artboard's bare row, so
-   the button base retires under it — no chip box, no radius, the row's own
-   hairline, the pane's 16 px inset, and the row's 13 px type. */
-body[data-view="chat"] [data-conf="run-list-item"] {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  width: 100%;
-  margin: 0;
-  padding: 0 16px;
-  min-height: 34px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-  color: var(--t1);
-  font-family: Inter, sans-serif;
-  font-size: 13px;
-  font-weight: 400;
-  text-align: left;
-  cursor: pointer;
-}
-body[data-view="chat"] [data-conf="run-list-item"]:hover { background: var(--hover); }
-body[data-view="chat"] [data-conf="run-list-item"] > svg { flex: none; }
-body[data-view="chat"] .chat-run-copy {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-/* The row's head is two cells (CDT-763-F3 QA P2, ruling G2/L1): the key in a
-   cell of its own — the rail's grey id, the runs row's tabular figure — and
-   the subject alone beside it, the cell that clips. chat.html:18 draws the
-   pair on one line ("CDT-671 Progress signal"); the composite that repeated
-   the key left with the repeat. */
-body[data-view="chat"] .chat-run-title {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  margin: 0;
-  min-width: 0;
-  font-size: 13px;
-  line-height: normal;
-  white-space: nowrap;
-}
-body[data-view="chat"] .chat-run-key {
-  /* CDT-789 AC5: the fixed key cell clips inside itself — min-width: 0 lets a
-     key longer than the cell ellipsis, so the subject keeps its own cell. */
-  flex: none;
-  min-width: 0;
-  max-width: 100%;
-  color: var(--t2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
-}
-body[data-view="chat"] .chat-run-subject {
-  flex: 1 1 auto;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-body[data-view="chat"] .chat-run-meta {
-  margin: 0;
-  font-size: 12px;
-  line-height: normal;
-  color: var(--t3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-body[data-view="chat"] .chat-run-state {
-  margin: 0;
-  font-size: 12px;
-  line-height: normal;
-  color: var(--t2);
-  white-space: nowrap;
-}
 /* --- Wide: detail keeps its two columns ------------------------------ */
 @media (min-width: 980px) {
 }
@@ -3412,9 +2864,7 @@ body[data-view="chat"] .chat-run-state {
   .timeline-frame { flex-basis: 100%; }
   .chat-thread li { max-width: none; }
   body[data-view="chat"] #view-chat { flex-direction: column; }
-  body[data-view="chat"] .chat-runs {
-    width: auto; border-left: 0; border-top: 1px solid var(--line);
-  }
+  body[data-view="chat"] .chat-ctx { width: auto; border-left: 0; border-top: 1px solid var(--line); }
   .steer { flex-wrap: wrap; }
   .steer button { width: 100%; }
   .rt-from { display: none; }
@@ -3455,7 +2905,10 @@ body[data-view="chat"] .chat-run-state {
   .inbox { width: auto; }
   #mobile-run-ticket { width: 100%; min-height: 48px; margin: 0; }
   #mobile-run-ticket { justify-content: center; }
-  button, .inbox-row, .board-row, .kanban-card, .timeline-lane, .summary-chip, .rt-opt, .rt-chip, .chat-pill, .chat-entry .b, .choice-card, .board-act, .run-pick, .chat-run-list-item, .attempt-link { min-height: 44px; }
+  button, .inbox-row, .board-row, .kanban-card, .timeline-lane, .rt-opt, .rt-chip, .chat-pill, .chat-entry .b, .choice-card, .board-act, .run-pick, .attempt-link, .phone-halt-card, .phone-halt-act, a.line { /* CDT-872 AC5: the tap floor re-keys to the phone surfaces this ticket ships — the halt card, its verbs, and the digest rows — and drops the retired chat rail row and the Today chip with the markup that left. */ min-height: 44px; }
+  /* AC2: at the phone's own width the digest row drops its state pill — the
+     icon at the row's head already names the state, and the words need the room. */
+  .line-tag { display: none; }
   .chat-entry input { height: 44px; }
   input[type="text"], input[type="number"], select, textarea {
     /* CDT-763-F3 (QA P2, N2): the det keeps the artboard's full-bleed column at
@@ -3464,7 +2917,6 @@ body[data-view="chat"] .chat-run-state {
        the column keys every pane to the page's own width. */
     min-height: 44px;
   }
-  .summary-chip { min-width: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3613,10 +3065,40 @@ body[data-view="chat"] .chat-pill { font-weight: 400; }
    the row (data-kind); the per-milestone colours died in the tokens commit
    (CDT-763-F2 greys only — the state icons carry the colour). */
 
-/* Mobile (driver item Mobile; ruling K13 reaffirmed): the phone's only nav is
-   the glass menu button, so the nav row leaves the phone bar at every view.
-   The desktop rail is untouched — the rule is keyed to the phone screen. */
-body[data-screen="mobile"] .viewnav { display: none; }
+/* Mobile (CDT-872 AC4, chief-journey phone-needs.html .rail): the phone's nav
+   IS the fixed bottom rail — the four rail rows in order, each an icon over
+   its word, the current one lit. The glass menu (CDT-763-F2 T26) is gone; no
+   phone page hides the nav any more. */
+body[data-screen="mobile"] .viewnav {
+  display: flex;
+  flex-direction: row;
+  gap: 0;
+}
+body[data-screen="mobile"] .viewnav button {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 44px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 0;
+  border-radius: 0;
+  color: var(--t2);
+  font-size: 11px;
+  line-height: 1.2;
+}
+body[data-screen="mobile"] .viewnav button[aria-current="page"] {
+  background: transparent;
+  color: var(--t1);
+}
+body[data-screen="mobile"] .viewnav .nav-glyph svg {
+  width: 17px;
+  height: 17px;
+}
+/* The rail's counts ride the page heads on the phone (the badge, the inbox
+   count), so the rail's own pip leaves the bar. */
+body[data-screen="mobile"] #nav-needs-dot { display: none; }
 
 /* Today (CDT-763-F2 T14): the C9 Calm stripe retired with the canvas — the
    artboard's stage bar is six static segments, so no summary fill rule and
@@ -3986,3 +3468,364 @@ body.dark .answer-verb:has(input:checked) {
   border-color: var(--t1);
   box-shadow: 0 0 0 1px var(--t1) inset;
 }
+
+/* --- CDT-872: the Chat context column, the Today digest, and the phone ----
+   The three surfaces of docs/mockups/chief-journey (chat.html, today.html,
+   phone-needs.html, phone-run-detail.html) on the chief-linear token set: the
+   values are the set at :root and body.dark, so light and dark switch together
+   and colour stays where the sheet puts it — in the status icons alone (AC7). */
+
+/* The column beside the thread (chat.html .ctx): 300 px, the hairline at its
+   left, the artboard's 12 px section labels over the thread's own chips and the
+   node's facts. It names no runs list: the chips are the runs the thread
+   mentions, and the note says so (AC1). */
+.chat-ctx {
+  flex: none;
+  width: 300px;
+  border-left: 1px solid var(--line);
+  padding: 16px 18px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.chat-ctx-head {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: normal;
+  color: var(--t2);
+}
+.chat-ctx-kv + .chat-ctx-head,
+.chat-mentions + .chat-ctx-head { margin-top: 20px; }
+.chat-mentions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.chat-mentions .empty { margin: 0; font-size: 12px; color: var(--t2); }
+/* The node's facts are the artboard's .kv grid (chat.html: 88 px of label over
+   the value). */
+.chat-ctx-kv {
+  display: grid;
+  grid-template-columns: 88px 1fr;
+  row-gap: 8px;
+  margin: 0;
+  font-size: 12px;
+}
+.chat-ctx-kv dt { color: var(--t2); }
+.chat-ctx-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.chat-ctx-note { margin: 18px 0 0; font-size: 11.5px; color: var(--t3); }
+
+/* The run chip (chat.html .run): a bordered pill — the state icon, the key, and
+   the one word the run is named by. Inside the operator's bubble it wears the
+   bubble's own ink, as the artboard draws it. */
+.chat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  padding: 1px 8px;
+  color: var(--t2);
+  font-size: 12px;
+  line-height: 1.5;
+  text-decoration: none;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.chat-chip:hover { color: var(--t1); border-color: var(--t3); }
+.chat-chip svg { flex: none; width: 14px; height: 14px; }
+.chat-chip-key {
+  color: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-chip-why {
+  color: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body[data-view="chat"] .chat-thread li.you .chat-chip {
+  border-color: var(--btn-t);
+  color: var(--btn-t);
+}
+body[data-view="chat"] .chat-thread li.you .chat-chip:hover { color: var(--btn-t); }
+/* The context column lives inside the chat composition, so it rides the view
+   scope the thread already pays (the artboard's fixed 300 px pane). */
+body[data-view="chat"] .chat-ctx {
+  flex: none;
+  width: 300px;
+  border-left: 1px solid var(--line);
+  padding: 16px 18px;
+  overflow-y: auto;
+  max-height: 100%;
+}
+
+/* --- The Today digest (today.html) --------------------------------------
+   Four counts over four sections; every row is a link into the run it names,
+   and the page paints no runs list (AC2, AC3). */
+.today-counts {
+  display: flex;
+  gap: 10px;
+  margin: 12px 0 6px;
+}
+.today-count {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.today-count-n {
+  display: block;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--t1);
+}
+.today-count-w { color: var(--t2); font-size: 12px; font-weight: 400; }
+/* A digest row is today.html's .line: the state icon, the key cell, the one
+   clipped line, the tag chip, and the time. The box's own rule divides rows. */
+.today-lines {
+  display: flex;
+  flex-direction: column;
+}
+
+a.line {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+  font-size: 13px;
+  text-decoration: none;
+}
+a.line:last-child { border-bottom: 0; }
+a.line:hover { background: var(--hover); }
+a.line [data-conf="run-status-dot"] { flex: none; width: 14px; height: 14px; }
+.line-id {
+  width: 78px;
+  flex: none;
+  min-width: 0;
+  color: var(--t2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.line-ti {
+  color: var(--t1);
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.line-tag {
+  flex: none;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  padding: 0 7px;
+  color: var(--t2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.line-when { flex: none; color: var(--t3); font-size: 12px; white-space: nowrap; }
+.today-lines .empty { margin: 0; padding: 12px 14px; font-size: 12px; color: var(--t2); }
+/* The `Working now` stanza is the box's one sentence plus the day's one link. */
+.today-now {
+  padding: 12px 14px;
+  color: var(--t2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.today-now-link { color: var(--t1); }
+.today-note { margin: 16px 0 0; font-size: 11.5px; color: var(--t3); }
+/* The head's `Open the halts` verb carries the live open-halt count. */
+.summary-halts-link { flex: none; text-decoration: none; }
+.summary-halts-count {
+  margin-left: 4px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+/* Dark (AC7): the digest states nothing the token set does not already say —
+   the pair's one statement is the hover wash the rows read. */
+body.dark a.line:hover { background: var(--hover); }
+body.dark .today-now-link { color: var(--t1); }
+
+/* The phone head's node chip (phone-needs.html .chip): the head's own grey
+   chip. The desktop head draws it away — its node line is the rail's foot. */
+.node-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  padding: 0 7px;
+  color: var(--t2);
+  font-size: 12px;
+}
+.node-chip[hidden] { display: none; }
+body:not([data-screen="mobile"]) .node-chip { display: none; }
+
+/* --- The phone (AC4, AC5) ------------------------------------------------
+   One fixed bottom rail on every page, the Needs-you page as the artboard's
+   stack of halt cards, and the run detail as a sheet over the dimmed list. */
+
+/* The page foots clear the rail; the Needs-you page foots clear the rail and
+   the full-width Run a ticket bar that rides under it. */
+body[data-screen="mobile"] main { padding-bottom: 64px; }
+body[data-view="triage"][data-screen="mobile"] main { padding-bottom: 122px; }
+/* The rail rides above the phone's Run a ticket bar (phone-needs.html: the
+   .rail at bottom 74 over the .bar at bottom 0). */
+body[data-view="triage"][data-screen="mobile"] > header { bottom: 64px; }
+#mobile-run-ticket[hidden] { display: none; }
+body[data-screen="mobile"] #mobile-run-ticket {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: 12px;
+  z-index: 6;
+  width: auto;
+  min-height: 40px;
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--btn);
+  color: var(--btn-t);
+  font-size: 13px;
+  font-weight: 600;
+  justify-content: center;
+}
+/* The phone head (phone-needs.html .ph-h): the page name, the count, and the
+   node chip on one row; the desktop's crumb, modes, and key chip stay folded. */
+body[data-view="triage"][data-screen="mobile"] .inbox-head {
+  padding: 18px 16px 12px;
+  align-items: center;
+  gap: 8px;
+}
+body[data-view="triage"][data-screen="mobile"] .page-title {
+  font-size: 20px;
+  font-weight: 600;
+}
+body[data-view="triage"][data-screen="mobile"] #mobile-badge {
+  color: var(--t3);
+  font-size: 12px;
+  font-weight: 400;
+}
+/* The "what is running" line is the artboard's strip: one card, the counts, and
+   the one way to Runs (AC5). */
+body[data-screen="mobile"] .phone-running-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: var(--chip);
+  font-size: 12.5px;
+  color: var(--t1);
+}
+body[data-screen="mobile"] .phone-running-strip .needs-now-link {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  color: var(--t2);
+  font-size: 12px;
+}
+body[data-screen="mobile"] .phone-running-strip .needs-now-counts {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* One card per open halt (phone-needs.html .card): the icon, the key, the age,
+   and the state on the top line; the subject; the halt's facts under the rule;
+   the verbs the halt allows. */
+body[data-screen="mobile"] .inbox-list { padding: 0 16px; gap: 10px; }
+.phone-halt-card {
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--chip);
+}
+.phone-halt-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: var(--t2);
+  font-size: 12px;
+}
+.phone-halt-top [data-conf="run-status-dot"] { flex: none; width: 14px; height: 14px; }
+.phone-halt-key {
+  color: var(--t2);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone-halt-age {
+  color: var(--t2);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.phone-halt-state {
+  color: var(--t2);
+  font-size: 12px;
+  font-weight: 400;
+}
+.phone-halt-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.phone-halt-why {
+  margin: 0 0 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--t2);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.phone-halt-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.phone-halt-act { margin: 0; }
+body.dark .phone-halt-card { border-color: var(--line2); background: var(--chip); }
+
+/* The run detail at phone width is the artboard's bottom sheet: the Runs page
+   stays behind it, dimmed, with the rail current, and the sheet carries the
+   same five tabs, the action row, and the head's `‹ Runs` way back. */
+.detail-phone-back { display: none; text-decoration: none; }
+body[data-screen="mobile"] .detail-phone-back { display: inline-flex; flex: none; }
+/* The rail and the Run a ticket bar ride above the scrim, as the artboard draws
+   them (phone-run-detail.html .rail is over .dim). */
+body[data-screen="mobile"][data-run-detail="open"] > header { z-index: 60; }
+body[data-screen="mobile"][data-run-detail="open"][data-view="triage"] #mobile-run-ticket {
+  z-index: 60;
+}
+body[data-screen="mobile"] .detail {
+  left: 0;
+  right: 0;
+  top: 104px;
+  bottom: 74px;
+  transform: none;
+  width: auto;
+  max-height: none;
+  border: 0;
+  border-top: 1px solid var(--line2);
+  border-radius: 0;
+  box-shadow: 0 -12px 40px rgba(10,10,12,.28);
+}
+body.dark[data-screen="mobile"] .detail {
+  box-shadow: 0 -12px 40px rgba(0,0,0,.55);
+}
+body[data-screen="mobile"] .detail-head { padding: 0 16px; }
+body[data-screen="mobile"] .run-tabs { padding: 8px 16px 0; overflow-x: auto; }
+body[data-screen="mobile"] .detail-main { padding: 16px; }
+body[data-screen="mobile"] .detail-foot { padding: 12px 16px 14px; }
+body[data-screen="mobile"] .detail-det { display: none; }

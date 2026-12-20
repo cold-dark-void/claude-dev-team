@@ -79,12 +79,16 @@ function factLine(facts) {
 // say draws one bubble. The artboard's bubbles are label-less boxes: the
 // author is the box's alignment, and the page states it again for the reader
 // that cannot see the alignment (CDT-753-C6 ruling 1335dbf0, E1).
+//
+// CDT-872 AC1: a run the words name is a chip, not a word — the bubble's
+// inline reference is the same bordered chip the right-hand column carries, and
+// it opens the shipped CDT-870 overlay over Runs.
 function say(who, text) {
   const li = el("li", who === "you" ? "you" : "chief");
   conf(li, 'data-conf="chat-message"');
   li.setAttribute("aria-label", who === "you" ? "You" : "Chief");
   if (who === "you") {
-    li.appendChild(document.createTextNode(text));
+    li.append(...chatInlineChips(text));
   } else {
     // The artboard's Chief row: the avatar, then the words in a copy column
     // a run card can join (chat.html, the reply rows).
@@ -92,12 +96,52 @@ function say(who, text) {
     av.setAttribute("aria-hidden", "true");
     li.appendChild(av);
     const copy = el("div", "chat-copy");
-    copy.appendChild(document.createTextNode(text));
+    copy.append(...chatInlineChips(text));
     li.appendChild(copy);
   }
   $("thread").appendChild(li);
   $("thread").scrollTop = $("thread").scrollHeight;
   return li;
+}
+
+// chatInlineChips words one bubble's nodes: the text between a run reference
+// stays text, the reference becomes a chip, and the run joins the column's
+// mention list. The references are the runs the journal serves — the page
+// chips a run it has a row for, and a word that looks like a key with no row
+// behind it stays a word.
+function chatInlineChips(text) {
+  const nodes = [];
+  let rest = String(text);
+  for (;;) {
+    const hit = firstRunMention(rest);
+    if (!hit) {
+      nodes.push(document.createTextNode(rest));
+      return nodes;
+    }
+    if (hit.at > 0) nodes.push(document.createTextNode(rest.slice(0, hit.at)));
+    chatMention(hit.row.run_id);
+    nodes.push(chatRunChip(hit.row));
+    rest = rest.slice(hit.at + hit.needle.length);
+  }
+}
+
+// firstRunMention finds the earliest run reference in one line and the id that
+// carries it. The longest needle wins a tie, so a row's full id ("CDT-855-r2")
+// beats the ticket key ("CDT-855") it starts with.
+function firstRunMention(text) {
+  let best = null;
+  for (const r of runs) {
+    for (const needle of [r.run_id, runKey(r)]) {
+      if (!needle) continue;
+      const at = text.indexOf(needle);
+      if (at < 0) continue;
+      if (!best || at < best.at
+        || (at === best.at && needle.length > best.needle.length)) {
+        best = { at, needle, row: r };
+      }
+    }
+  }
+  return best;
 }
 
 // --- Views and theme -------------------------------------------------
@@ -224,11 +268,10 @@ function showView(view) {
   }
   markRunsModes();
   dockBoardDrawer();
-  // CDT-763-F1 (driver item Mobile): the phone menu marks the view it opens.
-  // The rail's aria-current above is the desktop's own; the menu's items ride
-  // their data-nav-view, so the highlight follows every view change — with the
-  // menu open, and with it closed.
-  markMobileNavCurrent();
+  // CDT-872 AC4: the rail IS the phone's navigation — one fixed bottom rail on
+  // every phone page — so the aria-current mark above is the whole current-row
+  // rule on both screens. The phone's floating glass menu is gone; no second
+  // current-mark system rides showView.
   // CDT-868 AC1: the Runs page is one view; the mode it paints is runsMode,
   // and the mode's own paint is its activation hook (the timeline's bars and
   // marks are the runs' journal rows, so no other mode fetches them).
@@ -345,19 +388,16 @@ function syncScreen() {
 // gotoView is the nav's one path to a view: an open run detail closes first —
 // a view never opens behind a stale selection (CDT-698-C3 AC4). The det pane
 // hides with its own view section, so no close rides the nav (T13: the pane
-// always answers a run). The phone's glass menu closes on the same rule
-// (ruling K13). The nav writes the target's path alone: the close that
-// precedes it writes no entry of its own, so one rail click from a run costs
-// one history entry (SPEC-050 D3).
+// always answers a run). CDT-872 AC4 retires the phone's glass menu — at phone
+// width the shared rail is the page's navigation, and the rail's rows open
+// views through this same path. The nav writes the target's path alone: the
+// close that precedes it writes no entry of its own, so one rail click from a
+// run costs one history entry (SPEC-050 D3).
 function gotoView(view) {
   if (!$("detail").hidden) closeDetail(false);
-  setMobileNav(false);
   // CDT-867 AC2: a navigation leaves the Run a ticket open state behind — the
   // URL the nav writes carries no ?run=1, so the placeholder closes with it.
   closeRunTicket();
-  // CDT-790 AC2: Today's "Show all" narrow belongs to the runs list only — a
-  // verb that opens any other view leaves the list whole for the next visit.
-  if (view !== "runs") runsGroupFilter = "";
   // CDT-868 AC3: leaving Runs through the rail saves the mode's reading
   // position, and returning restores it — the mode itself is untouched.
   if (view !== "runs") saveRunsScroll();
@@ -959,42 +999,19 @@ window.addEventListener("popstate", () => {
   openFromURL();
 });
 
-// --- The phone's glass nav (CDT-763-F2, chief-linear phone.html) --------
-// At phone width the rail stays absent and the page's navigation rises from
-// the 48px glass button on the verb's row. The menu ships in the DOM closed;
-// the open state is this function. The items open the rail's own targets
-// through gotoView, so the phone invents no route of its own. The artboard
-// draws no scrim: the FAB's close glyph and the item picks close the menu.
-function setMobileNav(open) {
-  const btn = $("mobile-nav");
-  $("mobile-nav-menu").hidden = !open;
-  // The button is the opener and the closer: the X rides the open state.
-  btn.classList.toggle("open", open);
-  btn.setAttribute("aria-expanded", String(open));
-  btn.setAttribute("aria-label", open ? "Close the menu" : "Open the menu");
-  if (open) markMobileNavCurrent();
-}
+// --- The phone's head parts (CDT-872 AC4, AC5) ------------------------
+// CDT-872 AC4 retires the phone's glass menu and its FAB: at phone width the
+// shared rail is one fixed bottom bar on every page (style.css,
+// `body[data-screen="mobile"] > header`), and the rail's own rows carry the
+// navigation and the current mark through showView. What the phone head keeps
+// is the two parts the artboard draws in it: the needs pill's glyph and the
+// node chip.
 
-// markMobileNavCurrent puts the on-mark on the item for the view the operator
-// is reading, the way the rail marks its row with aria-current.
-//
-// CDT-763-F3 (ruling T10): the phone's home is the run list, so the summary
-// view at phone width is the page the menu's "Runs" item opens — the artboard
-// lights that row (phone.html:24, the menu's item 2 carries the fill). The
-// menu keeps its own targets (K13): only the mark maps, "Today" stays an item
-// and gotoView opens the view each item names.
-function markMobileNavCurrent() {
-  const view = document.body.dataset.view;
-  // CDT-867 AC1: the menu is the phone's rail, so it carries the rail's four
-  // rows and the same current-mark rule — the Runs row answers the list, the
-  // board mode, the timeline mode, and an open run.
-  const marked = view === "summary" ? "runs" : (RAIL_ROW[view] || view);
-  for (const item of document.querySelectorAll(".mobile-nav-item")) {
-    const on = item.dataset.navView === marked;
-    item.classList.toggle("on", on);
-    if (on) item.setAttribute("aria-current", "page");
-    else item.removeAttribute("aria-current");
-  }
+// mobileBadgeText words the header badge in the artboard's form.
+function mobileBadgeText(n) {
+  if (n === 0) return "Nothing needs you";
+  if (n === 1) return "1 run needs you";
+  return `${n} need you`;
 }
 
 // mobileNeedsIcon is the phone head's pill glyph (CDT-763-F6, driver item P2):
@@ -1006,24 +1023,26 @@ function mobileNeedsIcon() {
   return iconNode(STATE_ICON.stalled);
 }
 
-// updateMobileNav paints the ruling's red dot on the button and the count on
-// the menu's "Needs you" item, both from the live needs count — the same
-// source the head's badge prints (ruling K2). Zero folds both away.
-//
-// CDT-763-F6 (driver item P2) adds the head's pill: the live words print in the
-// Summary render, and the glyph rides their head here, so the pill answers with
-// the artboard's own needs icon. The stamp is idempotent: a restamp replaces
-// the glyph it drew, never stacks a second one.
-function updateMobileNav(n) {
-  $("mobile-nav-dot").hidden = n === 0;
-  const count = $("mobile-nav-count");
-  count.textContent = String(n);
-  count.hidden = n === 0;
+// mobileNeedsPill stamps the Today head's phone pill: the words print in
+// renderSummary from the live needs count, and the glyph rides their head here
+// (CDT-763-F6, driver item P2). The stamp is idempotent: a restamp replaces the
+// glyph it drew, never stacks a second one.
+function mobileNeedsPill() {
   const pill = $("summary-mobile-badge");
   const drawn = pill.querySelector("svg");
   if (drawn) drawn.remove();
   const icon = mobileNeedsIcon();
   if (icon) pill.insertBefore(icon, pill.firstChild);
+}
+
+// renderNodeChip fills the phone Needs-you head's node chip (AC5,
+// phone-needs.html: the head ends in `wsl-node`). The word is the rail foot's
+// served hostname — the same reading nodeLineText prints — and a node the page
+// has no name for leaves the chip folded (the D3 absence rule).
+function renderNodeChip() {
+  const chip = $("inbox-node-chip");
+  chip.textContent = chiefdHostname;
+  chip.hidden = chiefdHostname === "";
 }
 
 // The theme is the body class alone (CDT-763-F1, driver item S3): the rail's
@@ -1611,33 +1630,12 @@ function runGlyphCell(r) {
   return cell;
 }
 
-// STAGE_WORDS is the picked pane's stage bar (CDT-763-C7 ruling G2): the
-// workflow's fixed shape, the six stages the artboard names
-// (Timeline.html:78-90). They are static chrome, and PHASE_STAGES fills them.
+// STAGE_WORDS is the workflow's fixed shape, the six stages the artboard names
+// (Timeline.html:78-90). CDT-872 retires the Today working card's static stage
+// bar, so the table's one carrier is the Timeline lane: TIMELINE_LADDER_WORDS
+// spells the served phase ladder in these words, and a numeric stage reads them
+// by index.
 const STAGE_WORDS = ["Scope", "Plan", "Build", "Tech Lead review", "QA", "Ship"];
-
-// PHASE_STAGES is the bar's one reading of the run's phase (SPEC-045 ###
-// CDT-813 AC1): the phase ladder — the vertices the lifecycle graph names and
-// chief/board.go's currentPhase derives into the served `phase` word
-// (SPEC-044 ### CDT-816) — mapped onto STAGE_WORDS in order, one fixed pair per
-// rung. `wrap` is past the bar's last segment, so a run that reached it reads
-// the whole trail lit and the bar gains no seventh segment. A phase word this
-// table does not name fills nothing: the bar fails closed to its neutral trail
-// (ruling G2), which is what the fixture lane's runs read, since its phase words
-// come from its run_progress row and never from the served ladder.
-const PHASE_STAGES = {
-  claim: 0, plan: 1, implement: 2, review: 3, qa: 4, ship: 5, wrap: STAGE_WORDS.length,
-};
-
-// stageIndex is the bar's fill index for one run: the phase rung first, and the
-// conformance-only numeric stage for a row the served phase names nothing for —
-// the fixture lane records the artboard's stage on its run_progress row (ruling
-// T5.10). A row that names neither reads -1, the neutral trail.
-function stageIndex(r) {
-  const rung = PHASE_STAGES[r.phase];
-  if (typeof rung === "number") return rung;
-  return typeof r.stage === "number" ? r.stage : -1;
-}
 
 // stateForm is the table's one read: the word the named screen prints. A
 // run with no state is the artboard's "queued" — a run the journal has not
@@ -1775,6 +1773,13 @@ async function refreshBoard() {
     renderSummary(runs);
     renderInbox(runs);
     renderDecision(runs);
+    // CDT-872 AC5: the phone Needs-you head ends in the node chip, and AC1's
+    // Chat column reads the node's facts — both repaint on this cadence, from
+    // the served hostname the foot words.
+    renderNodeChip();
+    if (document.body.dataset.view === "chat") {
+      renderChatContext(boardRows(runs));
+    }
     // CDT-868 AC3: the three modes read one row set and one filter, so the
     // mode that is up repaints on this cadence and the other two keep their
     // last paint for the next switch.
@@ -2024,12 +2029,40 @@ function renderInbox(rows) {
   $("mobile-badge").textContent = mobileBadgeText(waiting);
   // CDT-871 AC3: the home's one "What is running" line paints with the inbox,
   // from the same served rows — the counts are the page's one group reading.
+  // AC5 (CDT-872): the phone's artboard words that strip "Runs ›" — the same
+  // served line, the same link, the phone's own label.
   renderNeedsNow(rows);
+  if (isPhoneScreen()) renderPhoneNeeds(list, rows);
   if (!list.length) {
     host.appendChild(el("p", "empty", "Nothing needs you. No run is live."));
     return;
   }
+  // CDT-872 AC5: at 390 px the home is the artboard's stack of halt cards —
+  // one card per open halt, each carrying its Answer / Resume / Stop verbs. The
+  // desktop keeps its inbox row + decision pane, and the phone's single hero
+  // card folds: the cards answer every halt, not one.
+  if (isPhoneScreen()) {
+    for (const r of list) host.appendChild(phoneHaltCard(r));
+    return;
+  }
   for (const r of list) host.appendChild(inboxRow(r));
+}
+
+// isPhoneScreen is the page's own reading of the phone fold (syncScreen sets
+// data-screen from the shipped 620 px boundary; the artboard frames are 390).
+function isPhoneScreen() {
+  return document.body.dataset.screen === "mobile";
+}
+
+// renderPhoneNeeds paints the phone Needs-you page's parts that the desktop
+// home has no place for: the node chip in the head, the "what is running" strip
+// the artboard draws under the cards, and the phone's own strip label.
+function renderPhoneNeeds(list, rows) {
+  const strip = $("needs-now-link");
+  strip.textContent = "Runs ›";
+  $("needs-now").classList.add("phone-running-strip");
+  $("mobile-badge").textContent = mobileBadgeText(list.length);
+  renderNodeChip();
 }
 
 // --- The Needs-you card (CDT-871) ------------------------------------
@@ -2080,6 +2113,7 @@ function renderNeedsNow(rows) {
   const icon = $("needs-now-icon");
   icon.replaceChildren();
   const glyph = iconNode(STATE_ICON.running);
+  if (glyph) conf(glyph, 'data-conf="run-status-dot"');
   if (glyph) icon.appendChild(glyph);
 }
 
@@ -2295,102 +2329,6 @@ async function postAnswer(r, text, verb) {
 // run page's own gate — so the phone layout adds no state, no gate, and no
 // verb of its own.
 
-// MOBILE_TOP_ACTIONS is the artboard's pair: the card carries the run's two
-// main actions, in the gate's own priority order.
-const MOBILE_TOP_ACTIONS = 2;
-
-// mobileBadgeText words the header badge in the artboard's form.
-function mobileBadgeText(n) {
-  if (n === 0) return "Nothing needs you";
-  if (n === 1) return "1 run needs you";
-  return `${n} need you`;
-}
-
-// mobileTopRun names the run the card answers: the operator's pick when it
-// still waits on them, else the run the inbox leads with.
-function mobileTopRun(rows) {
-  const list = inboxRows(rows).filter(waitsOnOperator);
-  return list.find((x) => x.run_id === selectedDecision) || list[0] || null;
-}
-
-// MOBILE_ACT_CLASS is the phone card's verb look (CDT-763-F4 rulings L10/T13/
-// T19, driver item PHONE: "Retry bordered like desktop, today a grey filled
-// box"). The class follows the verb, never the slot (ruling N4 folded): the
-// resume word wears the fill the artboard's card foot draws (phone.html:14,
-// today.html:13), every other verb is bordered like the desktop pane's, and the
-// destructive verb keeps the ghost (ruling L2). Answer wears the fill too
-// (SPEC-045 ### CDT-809 AC3): a gate halt's card answers, so the phone's primary
-// is the Answer word, never the bordered Retry it shipped. A verb the map names
-// nowhere is a plain bordered verb.
-const MOBILE_ACT_CLASS = { resume: "b p", answer: "b p", stop: "b g" };
-
-// The Run a ticket verb's words are the shell's one pair (CDT-867 AC2):
-// "Run a ticket" on the phone bar and on every page header, carried by the
-// markup alone (the CDT-763-F6 per-screen restamp retired — it wiped the
-// verb's glyph).
-
-// mobileTopActions are the run's two main verbs, read through the gate the run
-// page, the decision pane, and the board drawer all read, in the one G6 order
-// (ruling T13). CDT-763-F3 ruling T10 puts the pair on the artboard's own button
-// system (phone.html's card foot is ".b p" over ".b"); the class comes from the
-// verb, so a hero whose gate admits only Stop ships a ghost, never a fill. For
-// a stalled run the pair is Resume (filled) over Retry (bordered); a run the
-// operator stopped carries one bordered Retry; a gate halt leads with Answer
-// (SPEC-045 ### CDT-809 AC3).
-function mobileTopActions(r) {
-  const ordered = surfaceVerbs(r);
-  return ordered.slice(0, MOBILE_TOP_ACTIONS).map((a) => {
-    const c = CHOICES.find((x) => x.verb === a.verb);
-    const btn = el("button", "mobile-top-act " + (MOBILE_ACT_CLASS[a.verb] || "b"),
-      c ? c.label : a.verb);
-    btn.type = "button";
-    btn.dataset.verb = a.verb;
-    btn.dataset.run = r.run_id;
-    return btn;
-  });
-}
-
-// mobileTopCard fills the card with the run's own words: its state icon, the
-// inbox row's reading and subject, the pane's own question, and the journal's
-// time.
-function mobileTopCard(r) {
-  const card = $("mobile-top");
-  card.dataset.state = runStateKey(r);
-  // CDT-763-F3 (the driver's Phone item: status icons, not grey dots): the
-  // meta line leads with the system's state icon, the way every phone row
-  // does — the artboard draws the 14 px glyph in that slot (needs.html:11,
-  // phone.html:14), and the grey disc and its --st paint retire with it.
-  const icon = stateIconNode(r);
-  conf(icon, 'data-conf="run-status-dot"');
-  $("mobile-top-icon").replaceChildren(icon);
-  $("mobile-top-state").textContent = factLine([inboxKind(r),
-    r.host ? hostWord(r.host, "title") : ""]);
-  $("mobile-top-title").textContent = inboxTitle(r);
-  // CDT-763-F1 (driver item Mobile) gave the card the pane's prose sentence;
-  // CDT-790 AC3 makes it the one-line reason — the state word and its named
-  // cause — and a run with nothing to say leaves the line out, so the card
-  // carries no empty gap.
-  const why = shortHaltReason(r);
-  $("mobile-top-why").hidden = why === "";
-  $("mobile-top-why").textContent = why;
-  $("mobile-top-age").textContent = fmtAgeShort(r.last_heartbeat_ts);
-  $("mobile-top-actions").replaceChildren(...mobileTopActions(r));
-}
-
-// renderMobileTop draws the card, and closes it when nothing waits on the
-// operator: the badge, the list, and the route verb stay, the card asks for
-// nothing (CDT-698-C2 AC2).
-function renderMobileTop(rows) {
-  const r = mobileTopRun(rows);
-  if (!r) {
-    $("mobile-top").hidden = true;
-    $("mobile-top-icon").replaceChildren();
-    $("mobile-top-actions").replaceChildren();
-    return;
-  }
-  $("mobile-top").hidden = false;
-  mobileTopCard(r);
-}
 
 function showMobileRefusal(message) {
   const node = $("mobile-refusal");
@@ -2787,9 +2725,6 @@ function renderDecision(rows) {
     decisionChoice = "";
     decisionChoiceRun = "";
   }
-  // The phone layout answers the run the pane answers, so one pick drives
-  // both (CDT-698-C9 AC1).
-  renderMobileTop(rows);
   const r = list.find((x) => x.run_id === selectedDecision);
   if (!r) {
     clearDecision();
@@ -2935,19 +2870,34 @@ const HEADLINE_LINES = {
   needsNone: "Nothing needs a word from you.",
 };
 
+// SUMMARY_EMPTY words the digest's absences (SPEC-056 ### CDT-872 AC2): a
+// section with nothing in it names the absence in words; it draws no empty box.
 const SUMMARY_EMPTY = {
-  needs: "Nothing needs a word from you.",
+  halts: "Nothing needs a word from you.",
+  decisions: "No decision-card was answered today.",
+  ships: "No ship has landed today.",
   working: "No run is working.",
-  earlier: "Nothing has finished.",
 };
 
-// TODAY_NEEDS_ROWS and TODAY_FINISHED_ROWS are the Today view's caps
+// TODAY_COUNTS is the digest's count row (SPEC-056 ### CDT-872 AC2,
+// chief-journey today.html): the day's four counts over four words, in the
+// artboard's order. Every figure is a count of the day's served lifecycle rows
+// of one kind (the `lifecycle` set chiefd folds from the journal's
+// run_halted / run_resumed / run_completed / run_suspended rows), so no figure
+// is authored in the page and a day that carried no row prints 0.
+const TODAY_COUNTS = [
+  ["Halted", "run_halted"],
+  ["Resumed", "run_resumed"],
+  ["Shipped", "run_completed"],
+  ["Suspended", "run_suspended"],
+];
+
+// TODAY_NEEDS_ROWS and TODAY_FINISHED_ROWS cap the digest's two longest sections
 // (SPEC-045 ### CDT-790 AC2): the five newest runs that need a word, and the
-// last five finished ones. The live band is uncapped — every running and
-// queued run is work the operator would otherwise miss. Each capped section
-// carries a "Show all" verb into the Runs view when its cap cuts rows; the
-// live band carries the verb whenever it draws rows. The two-row earlier
-// window retires with the day filter it stood in for.
+// last five ships. The "Working now" stanza is uncapped — every live run is
+// work the operator would otherwise miss. The capped sections' "Show all" verbs
+// retired with the runs list (CDT-872 AC2): Today is a digest, and the Runs page
+// is the list it links into.
 const TODAY_NEEDS_ROWS = 5;
 const TODAY_FINISHED_ROWS = 5;
 
@@ -3033,20 +2983,6 @@ function summaryWhy(r) {
   return decisionWhy(r);
 }
 
-// summaryPrimary is a card's one action: the first constructive verb the run's
-// surface row offers, wearing the decision card's own label (CDT-763-F4 ruling
-// L9, driver item TODAY). The gate table's own order led with Stop, so a stalled
-// card whose resume route was refused took a Stop ghost as its one verb and the
-// card lost its Resume; the slot is constructive, so a card never leads with the
-// destructive verb. A gate halt takes the pane's Answer card (SPEC-045
-// ### CDT-809 AC3): the Today card answers a gate decision, it does not offer a
-// Retry the parked budget refuses.
-function summaryPrimary(r) {
-  const first = surfaceVerbs(r).find((a) => a.verb !== "stop");
-  if (!first) return null;
-  return CHOICES.find((c) => c.verb === first.verb) || null;
-}
-
 // verbClass is the artboard's verb colour law (CDT-763-F3 ruling L2/T3, driver
 // item G5: "one primary (filled) per surface; others bordered; Stop is a ghost
 // button"). The class follows the verb, never the surface: the constructive
@@ -3057,156 +2993,62 @@ function verbClass(verb) {
   return verb === "stop" ? "b g" : "b p";
 }
 
-function summaryDetails(r, className) {
-  const btn = el("button", className, "Details");
-  btn.type = "button";
-  btn.dataset.run = r.run_id;
-  return btn;
-}
+// MOBILE_ACT_CLASS is the phone card's verb look (ruling T13/T19): the
+// constructive verbs wear the fill the artboard's card foot draws, the
+// destructive verb keeps the ghost (ruling L2), and Answer wears the fill too
+// (SPEC-045 ### CDT-809 AC3) — a gate halt's card answers, so the phone's primary
+// is the Answer word, never the bordered Retry. A verb the map names nowhere is
+// a plain bordered verb.
+const MOBILE_ACT_CLASS = { resume: "b p", answer: "b p", stop: "b g" };
 
-function summaryNeedCard(r) {
-  const card = el("div", "summary-card");
-  conf(card, 'data-conf="card"');
+// phoneHaltCard is the phone's Needs-you card (SPEC-056 ### CDT-872 AC5,
+// chief-journey phone-needs.html): the state icon over the run key, the age,
+// and the state word on the top line; the subject; the halt's one reason line —
+// reason, gate, blocking condition, and the halt's own detail, all served
+// readings — and the verbs the halt allows. The desktop's inbox row and decision
+// pane stay the home on every wider screen; the phone's artboard is a stack of
+// these cards, and every word on one is a reading the page already prints.
+function phoneHaltCard(r) {
+  const card = el("div", "phone-halt-card");
+  conf(card, 'data-conf="phone-halt-card"');
   card.dataset.state = runStateKey(r);
   card.dataset.run = r.run_id;
-  // The artboard's needs row (today.html): the state icon over the text —
-  // the id and the title on one line, the why line under it — and the verbs
-  // at the row's right.
+  const top = el("div", "phone-halt-top");
   const icon = stateIconNode(r);
   conf(icon, 'data-conf="run-status-dot"');
-  const row = el("div", "summary-card-body");
-  conf(row, 'data-conf="run-action-row"');
-  row.appendChild(icon);
-  const words = el("div", "summary-card-text");
-  const head = el("p", "summary-card-headline");
-  // The headline clips to one line (style.css); the full subject rides the
-  // cell's title so the clipped tail is readable (the board row's pattern).
-  head.title = inboxTitle(r);
-  head.appendChild(el("span", "summary-card-id", runKey(r)));
-  head.appendChild(document.createTextNode(" "));
-  head.appendChild(el("span", "summary-card-title", runSubjectLine(r)));
-  words.appendChild(head);
-  words.appendChild(el("p", "summary-card-why", summaryWhy(r)));
-  row.appendChild(words);
-  const acts = el("div", "summary-card-actions");
-  const primary = summaryPrimary(r);
-  // The verb's own class (ruling L2, CDT-763-F3 QA P2): the card that answers
-  // a stall with Stop wears the ghost, never the fill.
-  const verb = el("button", `summary-act ${verbClass(primary ? primary.verb : "")}`,
-    primary ? primary.label : "Open the run");
-  verb.type = "button";
-  verb.dataset.run = r.run_id;
-  verb.dataset.verb = primary ? primary.verb : "";
-  verb.disabled = !primary;
-  acts.appendChild(verb);
-  acts.appendChild(summaryDetails(r, "summary-act b"));
-  row.appendChild(acts);
-  card.appendChild(row);
-  return card;
-}
-
-// summaryWorkingCard is the Working now panel's card (today.html): the run's
-// subject, the age, and the stage bar. The artboard's working row prints no
-// prose and no verb — the needs rows carry the journal's sentences, and the
-// stage bar is the row's own reading (G2's fixed shape). The bar fills from the
-// run's phase trail (stageIndex, SPEC-045 ### CDT-813 AC1); the trail stays
-// neutral for a run that names no phase.
-function summaryWorkingCard(r) {
-  const card = el("div", "summary-card");
-  card.dataset.state = runStateKey(r);
-  card.dataset.run = r.run_id;
-  // The artboard's working row (today.html): the icon, the id, the title,
-  // and the age on one line; the stage bar under it.
-  const row = el("div", "summary-card-row");
-  row.appendChild(stateIconNode(r));
-  row.appendChild(el("span", "summary-card-id", runKey(r)));
-  row.appendChild(el("span", "summary-card-title", runSubjectLine(r)));
-  row.appendChild(el("span", "summary-card-age", fmtAgeShort(r.last_heartbeat_ts)));
-  card.appendChild(row);
-  // The stage bar (G2's fixed shape): the six segments and their words, filled
-  // from the run's own phase trail — the segments it passed wear their lit
-  // state, the phase it occupies wears the current mark, and a run that serves
-  // no phase keeps the neutral trail (SPEC-045 ### CDT-813 AC1).
-  const steps = el("div", "summary-card-steps");
-  conf(steps, 'data-conf="calm-progress"');
-  const labels = el("div", "summary-card-steplbl");
-  const stage = stageIndex(r);
-  STAGE_WORDS.forEach((word, i) => {
-    const seg = el("span", "summary-card-step");
-    if (stage >= 0 && i < stage) seg.classList.add("on");
-    if (stage >= 0 && i === stage) seg.classList.add("cur");
-    steps.appendChild(seg);
-    const lbl = el("span", "summary-card-step-word", word);
-    if (stage >= 0 && i <= stage) lbl.classList.add(i === stage ? "cur" : "on");
-    labels.appendChild(lbl);
-  });
-  card.appendChild(steps);
-  card.appendChild(labels);
-  return card;
-}
-
-// summaryChip is the Earlier today row (today.html): the state icon, the id,
-// the title, the state word, and the age — one row in the day's box. The row
-// opens the run it names.
-function summaryChip(r) {
-  const chip = runLink("summary-chip", r.run_id);
-  conf(chip, 'data-conf="done-chip"');
-  chip.appendChild(stateIconNode(r));
-  chip.appendChild(el("span", "summary-chip-id", runKey(r)));
-  const ti = el("span", "summary-chip-title", runSubjectLine(r));
-  // The cell clips to one line (style.css); the full subject rides the
-  // cell's title so the clipped tail is readable (the board row's pattern).
-  ti.title = inboxTitle(r);
-  chip.appendChild(ti);
-  chip.appendChild(el("span", "summary-chip-meta", stateForm(r, "triage")));
-  chip.appendChild(el("span", "summary-chip-age", fmtAgeShort(r.last_heartbeat_ts)));
-  return chip;
-}
-
-// mobileRunCard is the phone's list row (CDT-763-F6, driver item P3,
-// phone.html:15): one row of the phone's one grouped list. The artboard's row
-// is 56 px and carries the state icon, the key in the id colour over the
-// journaled subject on one clipped line, the run's own reading under it, and
-// the age at the row's right. It is a row, not a card: the bordered card, the
-// chevron, the halt prose, and the host word leave the phone with the P-law —
-// the phone's list is desktop Runs at phone width, and every word is the
-// board's own reading (runsMeta), never a literal this screen invents.
-function mobileRunCard(r) {
-  const card = runLink("mobile-run-card", r.run_id);
-  conf(card, 'data-conf="card"');
-  card.dataset.state = runStateKey(r);
-  const icon = stateIconNode(r);
-  conf(icon, 'data-conf="run-status-dot"');
-  card.appendChild(icon);
-  const words = el("div", "mobile-run-text");
-  const title = el("p", "mobile-run-title");
+  top.appendChild(icon);
+  // The key is the card's run link: on the phone it opens the run-detail sheet
+  // over Runs, the same deep link every other run opener writes (AC5).
+  top.appendChild(runLink("phone-halt-key mono", r.run_id))
+    .textContent = runKey(r);
+  top.appendChild(el("span", "phone-halt-dot", "·"));
+  top.appendChild(el("span", "phone-halt-age", fmtAgeShort(r.last_heartbeat_ts)));
+  top.appendChild(el("span", "board-sp"));
+  top.appendChild(el("span", "phone-halt-state", stateForm(r, "triage")));
+  card.appendChild(top);
+  const title = el("p", "phone-halt-title", inboxTitle(r));
   title.title = inboxTitle(r);
-  title.appendChild(el("span", "mobile-run-id", runKey(r)));
-  const subject = runSubjectLine(r);
-  if (subject) {
-    title.appendChild(document.createTextNode("\u00a0"));
-    title.appendChild(el("span", "mobile-run-subject", subject));
-  }
-  words.appendChild(title);
-  // The status line is the runs list's own grey reading (runs.html:7 .m): the
-  // phase, the queue's after-reading, "Stopped by you", the halt's retries.
-  words.appendChild(el("p", "mobile-run-meta", runsMeta(r)));
-  card.appendChild(words);
-  card.appendChild(el("span", "mobile-run-age", fmtAgeShort(r.last_heartbeat_ts)));
+  card.appendChild(title);
+  const why = factLine([r.halt ? r.halt.reason : "",
+    r.halt && r.halt.gate ? r.halt.gate : "",
+    r.halt && r.halt.blocking_condition ? r.halt.blocking_condition : "",
+    r.halt ? r.halt.detail : ""]);
+  if (why) card.appendChild(el("p", "phone-halt-why", why));
+  card.appendChild(phoneHaltActions(r));
   return card;
 }
 
-// mobileRunActions is the selected needs row's verb row (CDT-763-F6, driver
-// item P4, phone.html:16): the run's own surface verbs in the page's one G6
-// order (surfaceVerbs), the runs pane's word for the destructive verb
-// (BOARD_ACT_LABELS), and the phone's verb look (MOBILE_ACT_CLASS): the resume
-// word fills, every other verb borders, the stop verb ghosts.
-function mobileRunActions(r) {
-  const acts = el("div", "mobile-run-actions");
-  acts.dataset.run = r.run_id;
+// phoneHaltActions is the card's verb row: the run's own surface verbs in the
+// page's one G6 order (surfaceVerbs), the runs pane's words (BOARD_ACT_LABELS),
+// and the phone's verb look (MOBILE_ACT_CLASS) — Answer and Resume fill, Stop
+// ghosts. Each button carries the run and the verb, so a tap rides the shipped
+// Needs-you answer path and the shipped verb path (postChoiceAction): the phone
+// posts nothing of its own.
+function phoneHaltActions(r) {
+  const acts = el("div", "phone-halt-actions");
   for (const a of surfaceVerbs(r)) {
     const c = CHOICES.find((x) => x.verb === a.verb);
-    const btn = el("button", `summary-act ${MOBILE_ACT_CLASS[a.verb] || "b"}`,
+    const btn = el("button", `phone-halt-act ${MOBILE_ACT_CLASS[a.verb] || "b"}`,
       BOARD_ACT_LABELS[a.verb] || (c ? c.label : a.verb));
     btn.type = "button";
     btn.dataset.run = r.run_id;
@@ -3216,110 +3058,213 @@ function mobileRunActions(r) {
   return acts;
 }
 
-// mobileRunGroups fills the phone's list (CDT-763-F6, driver item P3): the
-// journal in the runs list's own four groups, in the page's one order
-// (RUNS_GROUPS + sortRuns), each band over its own rows. Needs you leads the
-// list, so the phone draws no separate needs panel beside it.
-//
-// Driver item P4: one row answers — the phone's selected needs row
-// (mobileTopRun, the inbox pick) carries the verb row under it, and every other
-// row carries none.
-function mobileRunGroups(host, rows) {
-  const test = boardFilterTest();
-  const list = boardRows(rows).filter((r) => test(r) && inGroupNarrow(r));
-  const pick = mobileTopRun(rows);
-  for (const [, word, iconKey, groupTest] of RUNS_GROUPS) {
-    const group = list.filter((r) => groupTest(r));
-    if (!group.length) continue;
-    host.appendChild(boardGroup(word, iconKey, group.length));
-    for (const r of group) {
-      host.appendChild(mobileRunCard(r));
-      if (pick && r.run_id === pick.run_id) host.appendChild(mobileRunActions(r));
+// digestDayStamp is the day the digest reads, in the record's own date form
+// ("2026-12-19"): the browser's local calendar day, zero-padded. A served stamp
+// names the day by its leading date, which is how the ledger writer and the
+// journal write it (UTC) — the same reading chiefd's digest gate applies.
+function digestDayStamp(now) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+// stampDay is the day one served stamp names. An unparseable stamp names none.
+function stampDay(ts) {
+  return typeof ts === "string" && /^\d{4}-\d{2}-\d{2}/.test(ts)
+    ? ts.slice(0, 10) : "";
+}
+
+// dayCounts folds the day's four figures from the served lifecycle rows
+// (AC2): every row of the kind the day carries counts once, and a row that
+// carries no lifecycle set counts nothing. The fold reads the served set alone
+// — it authors no figure.
+function dayCounts(rows, day) {
+  const counts = {};
+  for (const [word, kind] of TODAY_COUNTS) counts[kind] = 0;
+  for (const r of rows) {
+    for (const row of (r.lifecycle || [])) {
+      if (stampDay(row.ts) !== day) continue;
+      if (counts[row.kind] === undefined) continue;
+      counts[row.kind] += 1;
     }
   }
+  return counts;
 }
 
-// SUMMARY_SHOW_ALL names each Today section's "Show all" verb and the group it
-// opens in the Runs view (CDT-790 AC2). The live band opens the Running group;
-// the queued runs it also draws ride the Runs list's Queued band.
-const SUMMARY_SHOW_ALL = [
-  ["summary-show-needs", "needs-you"],
-  ["summary-show-live", "running"],
-  ["summary-show-finished", "done"],
-];
-
-// summaryShowAll stamps one section's verb: AC2 shows it only when that section
-// cut rows. A section that draws everything it has says nothing.
-function summaryShowAll(cuts) {
-  for (const [id, group] of SUMMARY_SHOW_ALL) {
-    $(id).hidden = !cuts[group];
+// renderTodayCounts paints the count row: one box per figure, the figure over
+// the word, in TODAY_COUNTS' order.
+function renderTodayCounts(rows, day) {
+  const host = $("summary-counts");
+  host.replaceChildren();
+  const counts = dayCounts(rows, day);
+  for (const [word, kind] of TODAY_COUNTS) {
+    const box = el("div", "today-count");
+    box.dataset.kind = kind;
+    box.appendChild(el("b", "today-count-n", String(counts[kind])));
+    box.appendChild(el("span", "today-count-w", word));
+    host.appendChild(box);
   }
 }
 
+// todayLine is one digest row (today.html's .line): the state icon, the id
+// cell, the words, an optional tag, and the time. The row is a real anchor to
+// the place it opens, so the browser's own affordances work and the page's
+// delegated click answers a plain click through the shipped seam.
+function todayLine(className, href, r, words, tag, at) {
+  const line = el("a", `line ${className}`);
+  line.href = href;
+  if (r) {
+    line.dataset.run = r.run_id;
+    const icon = stateIconNode(r);
+    conf(icon, 'data-conf="run-status-dot"');
+    line.appendChild(icon);
+  }
+  line.appendChild(el("span", "line-id", words.id));
+  const ti = el("span", "line-ti", words.ti);
+  ti.title = words.ti;
+  line.appendChild(ti);
+  if (tag) line.appendChild(el("span", "line-tag", tag));
+  line.appendChild(el("span", "line-when", at || ""));
+  return line;
+}
+
+// todayStamp words a row's time: the local clock reading the artboard prints
+// ("21:42"). A stamp the page cannot read names no time.
+function todayStamp(ts) {
+  const at = Date.parse(ts);
+  if (Number.isNaN(at)) return "";
+  const d = new Date(at);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// renderTodayHalts fills "Needs an answer" from the served needs_operator rows
+// (AC2): the run key, the halt's reason and gate, the state reading, and the
+// time. Each row opens Needs you with that halt selected (AC3).
+function renderTodayHalts(needs) {
+  const host = $("summary-needs");
+  host.replaceChildren();
+  const shown = needs.slice(0, TODAY_NEEDS_ROWS);
+  if (!shown.length) {
+    host.appendChild(el("p", "empty", SUMMARY_EMPTY.halts));
+    return;
+  }
+  for (const r of shown) {
+    const why = factLine([r.halt ? r.halt.reason : "",
+      r.halt && r.halt.gate ? r.halt.gate : "",
+      r.halt && r.halt.blocking_condition ? r.halt.blocking_condition : ""]);
+    const line = todayLine("today-halt", "/needs", r,
+      { id: runKey(r), ti: why || summaryWhy(r) },
+      stateForm(r, "triage"), todayStamp(r.last_heartbeat_ts));
+    line.dataset.halt = r.run_id;
+    conf(line, 'data-conf="today-halt"');
+    host.appendChild(line);
+  }
+}
+
+// renderTodayDecisions fills "Decisions answered today" from the served
+// decision-card ledger read (AC2): the run key, the card's gate, its decision
+// verb, `decided_by`, and the time. Each row opens that run's overlay on its
+// journal tab (AC3).
+function renderTodayDecisions(rows, day) {
+  const host = $("summary-decisions");
+  host.replaceChildren();
+  const seen = [];
+  for (const r of sortRuns(rows)) {
+    for (const card of (r.today_cards || [])) {
+      if (stampDay(card.ts) !== day) continue;
+      seen.push([r, card]);
+    }
+  }
+  const shown = seen.slice(0, TODAY_FINISHED_ROWS);
+  if (!shown.length) {
+    host.appendChild(el("p", "empty", SUMMARY_EMPTY.decisions));
+    return;
+  }
+  for (const [r, card] of shown) {
+    const line = todayLine("today-decision", pathForRun(r.run_id, "events"), r,
+      { id: runKey(r), ti: factLine([card.gate, card.decision]) },
+      `decided_by ${card.decided_by}`, todayStamp(card.ts));
+    line.dataset.tab = "events";
+    conf(line, 'data-conf="today-decision"');
+    host.appendChild(line);
+  }
+}
+
+// renderTodayShips fills "Ships that landed" from the served ship reading
+// (AC2): the version the release commit subject names (`shipped_version`,
+// absent when no commit names the ticket), the ticket and its title, and the
+// time. Each row opens that run's overlay on its journal tab (AC3).
+function renderTodayShips(rows) {
+  const host = $("summary-ships");
+  host.replaceChildren();
+  const shipped = summaryFinishedRows(rows).filter((r) => r.shipped_version);
+  const shown = shipped.slice(0, TODAY_FINISHED_ROWS);
+  if (!shown.length) {
+    host.appendChild(el("p", "empty", SUMMARY_EMPTY.ships));
+    return;
+  }
+  for (const r of shown) {
+    const line = todayLine("today-ship", pathForRun(r.run_id, "events"), r,
+      { id: r.shipped_version, ti: factLine([runKey(r), runSubjectLine(r)]) },
+      "", todayStamp(r.last_heartbeat_ts));
+    line.dataset.tab = "events";
+    conf(line, 'data-conf="today-ship"');
+    host.appendChild(line);
+  }
+}
+
+// renderTodayNow writes the "Working now" stanza (AC2): the live runs in the
+// Slots, each named with its phase, over the one link into the Timeline. The
+// stanza names runs; it draws no runs list.
+function renderTodayNow(working) {
+  const host = $("summary-working");
+  host.replaceChildren();
+  if (!working.length) {
+    host.appendChild(el("span", "today-now-words", SUMMARY_EMPTY.working));
+    return;
+  }
+  const names = working.map((r) => runKey(r)
+    + (r.phase ? ` in phase ${r.phase}` : "")).join(", ");
+  host.appendChild(el("span", "today-now-words",
+    `${working.length} ${working.length === 1 ? "run is" : "runs are"} in a Slot: ${names}.`));
+  const link = el("a", "today-now-link", "See the day in Timeline");
+  link.href = "/runs?view=timeline";
+  conf(link, 'data-conf="today-timeline-link"');
+  host.appendChild(document.createTextNode(" "));
+  host.appendChild(link);
+}
+
+// renderSummary paints the Today digest (SPEC-056 ### CDT-872 AC2/AC3): the
+// headline, the day's four counts, the halts that still need an answer, the
+// decisions answered today with the verb each carried, the ships that landed
+// with the version the release commit names, and the one "Working now" stanza.
+// The page carries no runs list: the Runs page is the list, and every row here
+// links into the surface that owns it.
 function renderSummary(rows) {
   const now = new Date();
+  const day = digestDayStamp(now);
   const needs = summaryNeedsRows(rows);
   const working = summaryWorkingRows(rows);
-  const finished = summaryFinishedRows(rows);
-  // AC2's caps: the five newest Needs-you items and the last five finished
-  // runs. The live band is uncapped — every running and queued run is live
-  // work — so it cuts nothing and its verb stays hidden.
-  const needsShown = needs.slice(0, TODAY_NEEDS_ROWS);
-  const finishedShown = finished.slice(0, TODAY_FINISHED_ROWS);
   $("summary-when").textContent = dayLine(now);
   $("summary-headline").textContent = summaryHeadline(working.length, needs.length);
 
-  // The phone fold (artboard 08, Mobile; CDT-715-C6 r5): the head's label and
-  // badge, the run list under the hero, and the view's verb stamped as the
-  // artboard's primary action. syncScreen sets data-screen at boot, so the
-  // desktop page never stamps.
+  // The phone fold: the head's label and badge speak the live needs count in
+  // the artboard's form (ruling K2); syncScreen sets data-screen at boot, so
+  // the desktop page never stamps.
   const isPhone = document.body.dataset.screen === "mobile";
-  // Ruling K2: the head's badge prints the live needs count, worded by the
-  // shipped badge function; the board's figure is its own literal.
   $("summary-mobile-badge").textContent = mobileBadgeText(needs.length);
-  // Ruling K13: the same live count rides the menu button's red dot and the
-  // menu's "Needs you" badge.
-  updateMobileNav(needs.length);
+  if (isPhone) mobileNeedsPill();
 
-  const needsHost = $("summary-needs");
-  needsHost.replaceChildren();
-  // CDT-763-F6 (driver item P3): at phone width the needs rows are the grouped
-  // list's own "Needs you" band, so the phone draws no needs panel beside it.
-  // The desktop Today page keeps the cards, the empty line, and the order.
-  if (!isPhone) {
-    if (!needsShown.length) needsHost.appendChild(el("p", "empty", SUMMARY_EMPTY.needs));
-    for (const r of needsShown) needsHost.appendChild(summaryNeedCard(r));
-  }
+  // AC3: the head's `Open the halts` verb names the count it opens.
+  const haltsCount = $("summary-halts-count");
+  haltsCount.textContent = needs.length ? String(needs.length) : "";
+  $("summary-halts-link").hidden = needs.length === 0;
 
-  const listHost = $("summary-runlist");
-  listHost.hidden = !isPhone;
-  listHost.replaceChildren();
-  if (isPhone) mobileRunGroups(listHost, rows);
-  // CDT-867 AC2: the Run a ticket verb's words are the shell's, one pair for
-  // every screen, so the paint restamps nothing — the markup's glyph and key
-  // chip survive, and the phone's bar keeps the same words as the header.
-
-  const workHost = $("summary-working");
-  workHost.replaceChildren();
-  if (!working.length) workHost.appendChild(el("p", "empty", SUMMARY_EMPTY.working));
-  for (const r of working) workHost.appendChild(summaryWorkingCard(r));
-  // CDT-763-F3 ruling T9 retires the head's sub line (the queue's
-  // after-reading): the Today head is the artboard's headline alone. The
-  // after-reading keeps its carriers — the chat rail's meta line and the
-  // console's queued row read slotAfterReading.
-  const earlyHost = $("summary-earlier");
-  earlyHost.replaceChildren();
-  if (!finishedShown.length) earlyHost.appendChild(el("p", "empty", SUMMARY_EMPTY.earlier));
-  for (const r of finishedShown) earlyHost.appendChild(summaryChip(r));
-  // AC2: each section's "Show all" verb opens the Runs view on its group's
-  // filter, and it rides only a section that cut rows. The live band is
-  // uncapped — every running and queued run is live work — so it cuts no row
-  // and its verb stays hidden.
-  summaryShowAll({
-    "needs-you": needs.length > needsShown.length,
-    running: false,
-    done: finished.length > finishedShown.length,
-  });
+  renderTodayCounts(rows, day);
+  renderTodayHalts(needs);
+  renderTodayDecisions(rows, day);
+  renderTodayShips(rows);
+  renderTodayNow(working);
 }
 
 // --- The Runs board view (CDT-698-C4) --------------------------------
@@ -3431,28 +3376,6 @@ let boardFilter = "active";
 // timeline alike.
 let runsValues = { host: "", workflow: "" };
 
-// runsGroupFilter is the Today view's hand-off (CDT-790 AC2): "" draws every
-// band, and a group key draws that band alone. A band is the Runs view's own
-// heading, so the filtered list names itself; the runs screen's tabs clear the
-// narrow, and so does leaving the view.
-let runsGroupFilter = "";
-
-// inGroupNarrow is that hand-off as one predicate: a row is on the list when no
-// band is open, and only in its own band when one is. The runs list and the
-// phone's list read this and nothing else.
-const inGroupNarrow = (r) => !runsGroupFilter || runGroupKey(r) === runsGroupFilter;
-
-// showRunsGroup opens the Runs view on one group's filter (AC2). The list
-// reads its All tab under the narrow, so the band shows the whole history it
-// names rather than the Active set's slice of it.
-function showRunsGroup(group) {
-  runsGroupFilter = group;
-  boardFilter = "all";
-  runsMode = "list";
-  gotoView("runs");
-  applyListFilter();
-}
-
 // RUNS_GROUPS is the runs list's grouping (T13, runs.html:6-22): the runs
 // that need you lead, the working run follows, the queue follows it, and the
 // finished runs close. Each group wears its own state icon; the word and the
@@ -3560,13 +3483,14 @@ function filterRows(rows) {
 }
 
 // runsRows is the page's ONE filtered row set (CDT-868 AC3): one row per
-// ticket, in the page's one order, narrowed by the shared filter — the state
-// tab, the two chips, and Today's band hand-off. List, board, and timeline all
-// draw from here, so the same filter narrows all three modes and no mode
-// carries a filter of its own.
+// ticket, in the page's one order, narrowed by the shared filter — the state tab
+// and the two chips. List, board, and timeline all draw from here, so the same
+// filter narrows all three modes and no mode carries a filter of its own.
+// CDT-872 AC2 retires Today's band hand-off with the sections' "Show all" verbs:
+// the digest links to a run, a halt, and the Timeline, never to a filtered list.
 function runsRows(rows) {
   const test = boardFilterTest();
-  return boardRows(rows).filter((r) => test(r) && inGroupNarrow(r)
+  return boardRows(rows).filter((r) => test(r)
     && (!runsValues.host || r.host === runsValues.host)
     && (!runsValues.workflow || r.workflow === runsValues.workflow));
 }
@@ -6593,44 +6517,94 @@ function chatRunCard(runID) {
 // page authors only the urgency head's reading.
 let chatSeeded = false;
 
-// renderChatRuns fills the runs det's list (the chief-linear chat.html det):
-// one row per run the journal holds, the run's own state icon, its title
-// over the facts line, and its state word at the end of the row — the page's
-// records on the artboard's bare row chrome. Live-only rows beyond the
-// artboard's five are noise (r6). CDT-763-F3 ruling T8: the row is a pick —
-// the artboard draws no det pane in chat, so the row opens the run page.
-function renderChatRuns(rows) {
-  const host = $("chat-run-list");
+// renderChatContext fills the column beside the thread (CDT-872 AC1,
+// chief-journey chat.html): the runs the thread mentions, as chips, over the
+// node's facts. Chat ships no runs list at all — the column names no list: its
+// chips are the thread's own references and its rows are facts about the node.
+// Each chip is a run link: a plain click opens the shipped CDT-870 overlay over
+// Runs through `openDetail`, and Close, Esc, and Back hand the Chat page back
+// with its thread and its scroll (the overlay's own return law, `detailReturn`).
+function renderChatContext(rows) {
+  const byID = new Map(rows.map((r) => [r.run_id, r]));
+  const host = $("chat-mentions");
   host.replaceChildren();
-  for (const r of rows) {
-    const card = runLink("chat-run-list-item", r.run_id);
-    conf(card, 'data-conf="run-list-item"');
-    card.dataset.state = runStateKey(r);
-    card.appendChild(stateIconNode(r));
-    const copy = el("div", "chat-run-copy");
-    // G2/L1 (CDT-763-F3 QA P2): the rail row is the artboard's two cells —
-    // the key in a cell of its own and the subject alone beside it
-    // (chat.html:18: "CDT-671 Progress signal"). The "key · subject" composite
-    // died with the repeated key.
-    const head = el("p", "chat-run-title");
-    head.appendChild(el("span", "chat-run-key", runKey(r)));
-    const subject = runSubjectLine(r);
-    if (subject) head.appendChild(el("span", "chat-run-subject", subject));
-    copy.appendChild(head);
-    copy.appendChild(el("p", "chat-run-meta", chatRunMeta(r)));
-    card.appendChild(copy);
-    card.appendChild(el("p", "chat-run-state", chatStateWord(r)));
-    host.appendChild(card);
+  const mentioned = chatMentionOrder
+    .map((id) => byID.get(id))
+    .filter((r) => !!r);
+  if (!mentioned.length) {
+    host.appendChild(el("p", "empty", CHAT_MENTIONS_EMPTY));
   }
+  for (const r of mentioned) host.appendChild(chatRunChip(r));
+  renderChatNodeFacts(rows);
 }
 
-// The rail row is the pick (ruling T8): the chat view ships no det pane, so a
-// row opens the run page.
-$("chat-run-list").addEventListener("click", (ev) => {
-  const row = ev.target.closest('[data-conf="run-list-item"]');
-  if (!row || !plainClick(ev)) return;
+// CHAT_MENTIONS_EMPTY words the column's absence: a thread that names no run
+// shows the absence, never a placeholder row (the D3 rule).
+const CHAT_MENTIONS_EMPTY = "This thread names no run yet.";
+
+// chatMentionOrder is the thread's mention list in the order the thread speaks
+// the runs: the ids the thread's rows named, first mention first. The seed
+// fills it through chatMention() from the journal's own rows — authored
+// references are fabrication, so only a run the thread actually named is a
+// chip.
+let chatMentionOrder = [];
+
+function chatMention(runID) {
+  if (!runID || chatMentionOrder.includes(runID)) return;
+  chatMentionOrder.push(runID);
+}
+
+// chatRunChip is one mention: the artboard's bordered chip (chat.html's .run) —
+// the run's state icon, its key, and its gate or state word — over the run's
+// own path. It is a real link (`runLink`: /runs/<id>), so the browser's own
+// open-in-tab keeps working and a plain click rides the page's opener.
+function chatRunChip(r) {
+  const chip = runLink("chat-chip", r.run_id);
+  conf(chip, 'data-conf="chat-run-chip"');
+  chip.dataset.state = runStateKey(r);
+  const icon = stateIconNode(r);
+  conf(icon, 'data-conf="run-status-dot"');
+  chip.appendChild(icon);
+  chip.appendChild(el("span", "chat-chip-key", runKey(r)));
+  chip.appendChild(el("span", "chat-chip-why", chatChipWhy(r)));
+  return chip;
+}
+
+// chatChipWhy words the chip's tail: the gate a halted run stopped at, the
+// phase a live run is in, and the state word for everything else — the
+// artboard's three chips read "plan-approve", "stopped", "ship".
+function chatChipWhy(r) {
+  const k = runStateKey(r);
+  if (isHaltKey(k) && r.halt && r.halt.reason) return r.halt.reason;
+  if (r.phase) return r.phase;
+  return chatStateWord(r);
+}
+
+// renderChatNodeFacts fills the column's fact list from served reads only: the
+// node chiefd answers on, the hosts its runs ride, the slot ledger's grant
+// count, and the models in play. A fact the page has no value for leaves the
+// list (factLine's law, `pair`'s guard).
+function renderChatNodeFacts(rows) {
+  const dl = $("chat-node-facts");
+  dl.replaceChildren();
+  pair(dl, "Node", chiefdHostname);
+  const hosts = [...new Set(rows.map((r) => r.host).filter(Boolean))]
+    .map((h) => hostWord(h, "title"));
+  pair(dl, "Hosts", hosts.join(" · "));
+  const granted = queueSlots.filter((s) => s.granted).length;
+  pair(dl, "Slots", granted
+    ? `${granted} granted · ${queueSlots.length - granted} released` : "");
+  const models = [...new Set(rows.map((r) => r.model).filter(Boolean))];
+  pair(dl, "Model", models.join(" · "));
+}
+
+// The column's chips are the picks: a plain left click opens the run's overlay
+// over Runs; every other click is the browser's (D4).
+$("chat-mentions").addEventListener("click", (ev) => {
+  const chip = ev.target.closest("a.chat-chip");
+  if (!chip || !plainClick(ev)) return;
   ev.preventDefault();
-  openDetail(row.dataset.run);
+  openDetail(chip.dataset.run);
 });
 
 // chatRunMeta words the card's facts line the way the artboard does
@@ -6746,7 +6720,7 @@ function noticeCard(r) {
 // builds it from the board's own rows. chiefd proper serves no /v1/chat, so an
 // empty read keeps the seed the board rows give.
 async function seedChatView() {
-  renderChatRuns(boardRows(runs));
+  renderChatContext(boardRows(runs));
   if (chatSeeded || !runs.length) return;
   chatSeeded = true;
   const ordered = boardRows(runs);
@@ -6759,18 +6733,32 @@ async function seedChatView() {
     const done = ordered
       .filter((r) => TERMINAL_STATES.includes(stateKey(r.state))).pop();
     if (done) say("chief", factLine([done.run_id, boardStateText(done)]));
+    renderChatContext(boardRows(runs));
     return;
   }
   for (const m of rows) {
     if (m.kind === "notice") { sayNotice(); continue; }
     say(m.author === "operator" ? "you" : "chief", m.text);
   }
+  // The column is the thread's own reading: it paints after the rows that name
+  // the runs, so the chips are the references the thread actually carries.
+  renderChatContext(boardRows(runs));
 }
 
 // The notice card's verbs are the page's own verb path: an allowed action
 // posts through the shared action call site and reports into the thread, and
 // Open opens the run the card names (the phone card's path, CDT-698-C9 AC1).
 $("thread").addEventListener("click", async (ev) => {
+  // CDT-872 AC1: an inline chip in a bubble is a run reference — a plain click
+  // opens the shipped overlay over Runs, and the overlay's return hands Chat
+  // back with its thread and its scroll.
+  const chip = ev.target.closest("a.chat-chip");
+  if (chip) {
+    if (!plainClick(ev)) return;
+    ev.preventDefault();
+    openDetail(chip.dataset.run);
+    return;
+  }
   const open = ev.target.closest("button.notice-open");
   if (open) {
     openDetail(open.dataset.run);
@@ -7031,6 +7019,15 @@ function applyListFilter() {
 // is not a link, so it carries no handler and opens nothing.
 $("detail-close").addEventListener("click", () => closeDetail());
 $("detail-scrim").addEventListener("click", () => closeDetail());
+// CDT-872 AC4: the phone sheet's `‹ Runs` anchor is the twin of Close. It is a
+// real link to /runs, so a modifier click opens its own browser tab; a plain
+// click rides the close path — the same list, view mode, filter, scroll, and
+// selected row the operator left, with no extra history entry.
+$("detail-phone-back").addEventListener("click", (ev) => {
+  if (!plainClick(ev)) return;
+  ev.preventDefault();
+  closeDetail();
+});
 document.querySelector("[data-region=\"run-detail-tabs\"]")
   .addEventListener("click", (ev) => {
     const tab = ev.target.closest ? ev.target.closest(".run-tab") : null;
@@ -7250,7 +7247,30 @@ $("rt-toast-close").addEventListener("click", () => rtHideToast());
 // (CDT-697 AC1). A row that does not — the run you stopped, a live run, a
 // finished one — opens the run detail, where its verbs live, and leaves the
 // pane calm (CDT-698-C2 AC2).
-$("inbox-list").addEventListener("click", (ev) => {
+$("inbox-list").addEventListener("click", async (ev) => {
+  // CDT-872 AC5: on the phone the list is the stack of halt cards. A verb rides
+  // the same answer path and verb path the decision pane drives — the page adds
+  // no gate of its own — and the card's key opens the run-detail sheet over
+  // Runs through the one openDetail seam.
+  const act = ev.target.closest("button.phone-halt-act");
+  if (act && plainClick(ev) && !act.disabled) {
+    ev.preventDefault();
+    const r = runs.find((x) => x.run_id === act.dataset.run);
+    if (!r) return;
+    if (act.dataset.verb === ANSWER) {
+      openAnswerPane(r.run_id);
+      return;
+    }
+    const action = allowedActionsFor(r).find((a) => a.verb === act.dataset.verb);
+    if (action) await postChoiceAction(r, action);
+    return;
+  }
+  const key = ev.target.closest("a.phone-halt-key");
+  if (key && plainClick(ev)) {
+    ev.preventDefault();
+    openDetail(key.dataset.run);
+    return;
+  }
   const pick = ev.target.closest("a.inbox-pick");
   if (!pick || !plainClick(ev)) return;
   ev.preventDefault();
@@ -7264,28 +7284,6 @@ $("inbox-list").addEventListener("click", (ev) => {
   refreshDecisionOutput();
 });
 
-// The phone card (CDT-698-C9 AC1): a verb posts through the shared action call
-// site on the run page's own gate, and the card's link opens the run detail,
-// where the steer note, the output, and every other verb live.
-$("mobile-top").addEventListener("click", async (ev) => {
-  const act = ev.target.closest("button.mobile-top-act");
-  if (!act || act.disabled) return;
-  const r = runs.find((x) => x.run_id === act.dataset.run);
-  if (!r) return;
-  // Answer opens the pane's note flow and posts no gate verb (SPEC-045
-  // ### CDT-809 AC3).
-  if (act.dataset.verb === ANSWER) {
-    openAnswerPane(r.run_id);
-    return;
-  }
-  const action = allowedActionsFor(r).find((a) => a.verb === act.dataset.verb);
-  if (action) await postChoiceAction(r, action);
-});
-
-$("mobile-top-more").addEventListener("click", () => {
-  const r = mobileTopRun(runs);
-  if (r) openDetail(r.run_id);
-});
 
 // The phone's Run-a-ticket verb opens the Run a ticket seam (CDT-867 AC2), the
 // same hook the page headers and the shortcut drive.
@@ -7321,84 +7319,51 @@ $("decision-cancel").addEventListener("click", () => {
 // The Summary cards (CDT-698-C3 AC2): the primary verb posts through the
 // shared action call site, every Details button opens the run detail, and a
 // chip opens the run it names.
-$("summary-needs").addEventListener("click", async (ev) => {
-  const act = ev.target.closest("button.summary-act");
-  if (!act || act.disabled) return;
-  const r = runs.find((x) => x.run_id === act.dataset.run);
-  if (!r) return;
-  if (!act.dataset.verb) {
-    // AC3 (JOURNEY §3): Today's decision row opens the overlay on its `journal`
-    // tab — the digest's reading is the run's own journal rows.
-    openDetail(r.run_id, "events");
-    return;
-  }
-  // The gate halt's card answers (SPEC-045 ### CDT-809 AC3): the verb opens the
-  // pane's note flow, which posts the correction, and no gate verb rides it.
-  if (act.dataset.verb === ANSWER) {
-    openAnswerPane(r.run_id);
-    return;
-  }
-  const action = ACTIONS.find((a) => a.verb === act.dataset.verb);
-  if (action) await postChoiceAction(r, action);
-});
-
-// The phone's grouped list (CDT-763-F6, driver item P4): the selected row's
-// verb posts through the same shared action call site the Today cards use, and
-// a tap on a row opens the run it names.
-$("summary-runlist").addEventListener("click", async (ev) => {
-  const act = ev.target.closest("button.summary-act");
-  if (act) {
-    if (act.disabled) return;
-    const r = runs.find((x) => x.run_id === act.dataset.run);
-    if (!r) return;
-    // Answer opens the pane's note flow (SPEC-045 ### CDT-809 AC3).
-    if (act.dataset.verb === ANSWER) {
-      openAnswerPane(r.run_id);
-      return;
-    }
-    const action = ACTIONS.find((a) => a.verb === act.dataset.verb);
-    if (action) await postChoiceAction(r, action);
-    return;
-  }
-  const row = ev.target.closest("a.mobile-run-card");
-  if (row && row.dataset.run) {
-    if (!plainClick(ev)) return;
-    ev.preventDefault();
-    openDetail(row.dataset.run);
-  }
-});
-
-$("summary-working").addEventListener("click", (ev) => {
-  const pick = ev.target.closest("button.summary-act");
-  if (pick) openDetail(pick.dataset.run);
-});
-
-$("summary-earlier").addEventListener("click", (ev) => {
-  const chip = ev.target.closest("a.summary-chip");
-  if (!chip || !plainClick(ev)) return;
+// AC3 (SPEC-056 ### CDT-872): an open-halt row opens Needs you with that halt
+// selected — the inbox row marked and its card open. The row is a real link to
+// /needs, so a plain click answers through the nav's own path (the overlay
+// closes, the home opens, no second route) and every other click stays the
+// browser's.
+$("summary-needs").addEventListener("click", (ev) => {
+  const line = ev.target.closest("a[data-conf=\"today-halt\"]");
+  if (!line || !plainClick(ev)) return;
   ev.preventDefault();
-  // AC3 (JOURNEY §3): Today's ship row opens the overlay on its `journal` tab.
-  openDetail(chip.dataset.run, "events");
+  selectedDecision = line.dataset.halt;
+  gotoView("triage");
+  renderDecision(runs);
+  refreshDecisionOutput();
+});
+
+// AC3: a decision row and a ship row open that run's overlay on its `journal`
+// tab — the digest's reading is the run's own journal rows — and Close, Esc, and
+// Back hand the Today digest back with its scroll (the overlay's return law).
+for (const id of ["summary-decisions", "summary-ships"]) {
+  $(id).addEventListener("click", (ev) => {
+    const line = ev.target.closest("a[data-run]");
+    if (!line || !plainClick(ev)) return;
+    ev.preventDefault();
+    openDetail(line.dataset.run, line.dataset.tab || "events");
+  });
+}
+
+// AC3: the `Working now` stanza links to the day in the Runs page's timeline
+// mode. The link is a real href, so a plain click rides the page's own mode
+// switch — one history entry, the mode in the URL.
+$("summary-working").addEventListener("click", (ev) => {
+  const link = ev.target.closest("a[data-conf=\"today-timeline-link\"]");
+  if (!link || !plainClick(ev)) return;
+  ev.preventDefault();
+  runsMode = "timeline";
+  gotoView("runs");
 });
 
 // AC4: the Today header's verb is the Run a ticket seam, wired with the
 // page headers' verbs above (CDT-867 AC2).
 
-// CDT-790 AC2: a Today section's "Show all" verb opens the Runs view on that
-// group's filter. A verb that opens a view rides the nav's own path.
-for (const [id, group] of SUMMARY_SHOW_ALL) {
-  $(id).addEventListener("click", () => showRunsGroup(group));
-}
-
-// CDT-763-F2 (T26): the phone's nav button opens and closes the glass menu —
-// the button is the only opener (the artboard draws no scrim). Each item
-// opens its rail target through gotoView, which closes the menu.
-$("mobile-nav").addEventListener("click", () => {
-  setMobileNav($("mobile-nav").getAttribute("aria-expanded") !== "true");
-});
-for (const item of document.querySelectorAll(".mobile-nav-item")) {
-  item.addEventListener("click", () => gotoView(item.dataset.navView));
-}
+// AC4 (CDT-872): the phone's navigation is the shared rail, restyled as one
+// fixed bottom bar at phone width — the rail's rows are wired once, above, and
+// `gotoView` marks the current row. The glass menu's opener and item handlers
+// retired with its markup.
 
 // The board (CDT-698-C4 AC2/AC3): a row picks the run the drawer answers, a
 // drawer verb posts through the shared action call site, the drawer's link
@@ -7456,9 +7421,6 @@ $("runs-filter-toggle").addEventListener("click", () => {
 for (const [name] of BOARD_FILTERS) {
   $(`runs-filter-${name}`).addEventListener("click", () => {
     boardFilter = name;
-    // CDT-790 AC2: a tab is the operator's own word for the list — it lifts the
-    // narrow Today handed over, so no band stays hidden under a new tab.
-    runsGroupFilter = "";
     saveRunsScroll();
     applyListFilter();
   });
