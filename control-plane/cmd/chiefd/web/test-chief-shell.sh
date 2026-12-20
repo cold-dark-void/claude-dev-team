@@ -352,7 +352,7 @@ done
 section "AC6 — the shipped-markup pins are migrated (Go)"
 
 if [ "$RUNGO" = "1" ] && command -v go >/dev/null 2>&1; then
-  GOSEL='^(TestTheHeaderNavigatesEveryViewInOneClick|TestThePageHeaderRunTicketVerbsOpenTheSeam|TestTheShellPartsShipOnceAndBuildIntoEveryHead|TestThePageOpensTheViewAndRunTheURLNames|TestNavigationWritesTheURLAndHistoryKeepsThePlace|TestThePhoneMenuMarksTheViewItOpens|TestTheRunsHeadShipsTheFilterToggleLeftOfRunTicket|TestTheTimelineHeadIsTheSharedHead|TestTheDarkThemeIsTheChiefLinearSet)$'
+  GOSEL='^(TestTheHeaderNavigatesEveryViewInOneClick|TestThePageHeaderRunTicketVerbsOpenTheSeam|TestTheShellPartsShipOnceAndBuildIntoEveryHead|TestThePageOpensTheViewAndRunTheURLNames|TestNavigationWritesTheURLAndHistoryKeepsThePlace|TestThePhoneRailIsTheOneBottomRail|TestTheRunsHeadShipsTheFilterToggleLeftOfRunTicket|TestTheTimelineHeadIsTheSharedHead|TestTheDarkThemeIsTheChiefLinearSet)$'
   GOOUT=$(cd "$PLANE" && go test ./cmd/chiefd -count=1 -run "$GOSEL" 2>&1)
   GOT=$(printf '%s\n' "$GOOUT" | tail -1)
   if printf '%s\n' "$GOOUT" | grep -qE '^(ok|PASS)[[:space:]]'; then
