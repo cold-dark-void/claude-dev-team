@@ -150,6 +150,11 @@ func (r *streamReader) next(t *testing.T) string {
 	case f := <-r.frames:
 		return f
 	case err := <-r.ends:
+		// The last frame is queued before the end is sent, so an end that
+		// wins the select can still have a delivered frame behind it.
+		if f, ok := r.takeFrame(); ok {
+			return f
+		}
 		// The end error and the frames that arrived first name the shape: 0
 		// frames is a pre-frame end (SPEC-044 CDT-808 AC7).
 		t.Fatalf("the stream ended before the frame: %v (%d frame(s) had arrived)",
