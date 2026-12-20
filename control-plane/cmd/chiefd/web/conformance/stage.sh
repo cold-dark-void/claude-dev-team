@@ -15,7 +15,10 @@
 #                                       and the open action, no driver.
 #                                       Phone ships frame-phone.html too, the
 #                                       390 px frame the phone shots shoot
-#                                       (P2-1)
+#                                       (P2-1); CDT-872 AC4/AC5 gives the same
+#                                       frame to PhoneNeeds (the phone's
+#                                       Needs-you page) and PhoneDetail (its
+#                                       run-detail sheet)
 #                                       A desktop shot then runs through
 #                                       crop-shot.sh (CDT-763-F5): the shipped
 #                                       PNG is the page's own 1280x820 rows,
@@ -62,7 +65,7 @@ fi
 case "$MODE" in
   live|ref|render)
     [ -n "$SCREEN" ] || { echo "usage: stage.sh live|ref|render <Screen> <dest-dir>" >&2; exit 2; }
-    case " Runs Needs Detail Today Kanban Timeline Chat RunTicket RunTicketChat RunTicketRuns RunTicketResult RunTicketError Phone " in
+    case " Runs Needs Detail Today Kanban Timeline Chat RunTicket RunTicketChat RunTicketRuns RunTicketResult RunTicketError Phone PhoneNeeds PhoneDetail " in
       *" $SCREEN "*) ;;
       *) echo "stage: unknown screen: $SCREEN" >&2; exit 2 ;;
     esac
@@ -132,7 +135,8 @@ if [ "$MODE" = live ] || [ "$MODE" = render ]; then
     # --window-size=1280,820 measures innerHeight 677). Ship the frame the
     # screen shoots through: the 390 px frame for the phone, the 1280x820 frame
     # for the desktop screens.
-    if [ "$SCREEN" = Phone ]; then
+    if [ "$SCREEN" = Phone ] || [ "$SCREEN" = PhoneNeeds ] \
+      || [ "$SCREEN" = PhoneDetail ]; then
       cp "$HERE/frame-phone.html" "$DEST/"
     else
       cp "$HERE/frame-desktop.html" "$DEST/"

@@ -330,7 +330,7 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
       // its click writes no run path — CDT-698-C4.)
       pickFrom("runs/timeline", rowSel("timeline-lanes", "timeline-lane"), "timeline", function () {
         pickFrom("runs/board", rowSel("kanban-columns", "kanban-card-pick"), "kanban", function () {
-          pickFrom("chat", rowSel("chat-run-list", "chat-run-list-item"), "chat", function () {
+          pickFrom("chat", rowSel("chat-mentions", "chat-chip"), "chat", function () {
             seamByShortcut(function () { post("done", "pick-complete"); });
           });
         });
