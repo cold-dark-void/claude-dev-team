@@ -276,10 +276,12 @@ in_body AC3 "a non-Runs opener lands Runs in list mode" openDetailOverlay \
 in_body AC3 "the overlay records the view it opened from" captureDetailReturn \
   'detailReturn = {'
 in_body AC3 "the source page's selection is kept" openDetail 'markRunsPick(runID);'
-count_is AC3 "Today's decision row opens the journal tab" "$APP" \
-  'openDetail(r.run_id, "events");' 1
-count_is AC3 "Today's ship chip opens the journal tab" "$APP" \
-  'openDetail(chip.dataset.run, "events");' 1
+in_body AC3 "Today's decision row opens the journal tab" renderTodayDecisions \
+  'pathForRun(r.run_id, "events")'
+in_body AC3 "Today's ship row opens the journal tab" renderTodayShips \
+  'pathForRun(r.run_id, "events")'
+count_is AC3 "the digest rows share the one overlay seam" "$APP" \
+  'openDetail(line.dataset.run, line.dataset.tab || "events");' 1
 has AC3 "the toast's Open run opens the output tab" "$APP" 'openDetail(runID, "output");'
 has AC3 "a focus word names the tab it opens" "$APP" 'function runTabFor(focus) {'
 has AC3 "the journal's URL word is events" "$APP" 'events: "journal",'

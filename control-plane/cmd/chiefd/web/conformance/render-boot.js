@@ -5,10 +5,11 @@
 //
 // The query carries the shot's state: ?theme=light|dark seeds chief.theme
 // before app.js boots, and ?open=run-ticket|run-result|run-error|run-page|
-// needs-halt|menu applies the screen's open action after the boot (the Run a
+// needs-halt|sheet applies the screen's open action after the boot (the Run a
 // ticket dialog's Ctrl+K, its route answer seeded through the page's own status
 // verb, the run page's openDetail on the staged pick, the Needs-you inbox row's
-// pick click that opens the halt card (CDT-871 AC2), the phone menu's FAB).
+// pick click that opens the halt card (CDT-871 AC2), the phone's run-detail
+// sheet (CDT-872 AC5)).
 // CDT-870 AC4 adds ?tab=overview|output|stages|journal|decisions: the tab the
 // overlay opens on, applied through the page's own showRunTab, so a tab shot is
 // the page's own tab switch and writes no URL.
@@ -32,11 +33,14 @@
   const VIEWS = { Runs: "runs", Needs: "triage", Detail: "runs",
     Today: "summary", Kanban: "runs", Timeline: "runs", Chat: "chat",
     RunTicket: "runs", RunTicketChat: "chat", RunTicketRuns: "runs",
-    RunTicketResult: "runs", RunTicketError: "runs", Phone: "summary" };
+    RunTicketResult: "runs", RunTicketError: "runs", Phone: "summary",
+    // CDT-872 AC4/AC5: the phone's Needs-you page and its run-detail sheet,
+    // shot through the 390 px frame the Phone screen ships.
+    PhoneNeeds: "triage", PhoneDetail: "runs" };
   const MODES = { Runs: "list", Kanban: "board", Timeline: "timeline",
     Detail: "list",
     RunTicket: "list", RunTicketRuns: "list", RunTicketResult: "list",
-    RunTicketError: "list" };
+    RunTicketError: "list", PhoneDetail: "list" };
   const open = q.get("open") || "";
   const tab = q.get("tab") || "";
   window.addEventListener("load", () => {
@@ -90,9 +94,12 @@
         pick.dispatchEvent(new MouseEvent("click",
           { bubbles: true, cancelable: true, view: window }));
       }
-    } else if (open === "menu") {
-      const btn = document.getElementById("mobile-nav");
-      if (btn) btn.click();
+    } else if (open === "sheet" && window.openDetail) {
+      // CDT-872 AC5: the phone's run detail is the sheet the same openDetail
+      // verb raises — the phone's own layout paints it as the bottom sheet over
+      // the dimmed Runs list. No driver patches the sheet in.
+      window.openDetail(q.get("run")
+        || (window.__conf && window.__conf.pick) || "");
     }
   });
 })();

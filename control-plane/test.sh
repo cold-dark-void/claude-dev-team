@@ -5,10 +5,10 @@
 # script covered the Go lane, and names `control-plane/test.sh` as the
 # follow-up that restores the binding.
 #
-# The Chief UI's shell lanes (CDT-867, CDT-868, CDT-869, CDT-870, CDT-871) join
-# the suite here, so one command runs the Go pins and the acceptance lanes that
-# read the shipped markup, CSS, and app.js, stage the page in the sanctioned
-# container, and measure the renders.
+# The Chief UI's shell lanes (CDT-867, CDT-868, CDT-869, CDT-870, CDT-871,
+# CDT-872) join the suite here, so one command runs the Go pins and the
+# acceptance lanes that read the shipped markup, CSS, and app.js, stage the page
+# in the sanctioned container, and measure the renders.
 #
 # Usage: bash control-plane/test.sh [go test flags]   # from the repo root (or anywhere)
 # Extra flags go to go test, so `-race` and `-count=N` proofs reach the lane
@@ -24,7 +24,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WEB="$HERE/cmd/chiefd/web"
 LANES=("$WEB/test-chief-shell.sh" "$WEB/test-chief-runs.sh"
        "$WEB/test-chief-run-ticket.sh" "$WEB/test-chief-run-detail.sh"
-       "$WEB/test-chief-needs.sh")
+       "$WEB/test-chief-needs.sh" "$WEB/test-chief-chat-today.sh")
 
 STATUS=0
 
