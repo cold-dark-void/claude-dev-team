@@ -545,15 +545,9 @@
     overlapRows(screen, state);
 
     if (phone) {
-      // The rail is absent at phone width (CDT-763 AC phone; the drawer
-      // itself is C11): the header is the page's bottom bar — wide, at the
-      // foot, one row tall (the pre-C2 bar box, so a desktop-rail control
-      // leaking onto the phone bar regresses here) — and main pays no rail
-      // margin. The verbs ride the page's own flow; the page scrolls
-      // vertically by the phone's own design (CDT-698-C9), so the verbs are
-      // asserted inside the page's document, not the fold — the engine's
-      // phone frame is 500 x 701 (chromium's minimum window width), where the
-      // 844-tall artboard page scrolls by design.
+      // CDT-872 AC4: at phone width the shell's header IS the page's nav — one
+      // fixed bottom bar, wide, at the foot, one row tall — and the rail's four
+      // rows are the phone's only navigation. main pays no rail margin.
       row(screen, state, "rail-absent",
         "the header is the bottom bar: wide, at the foot, main unpadded",
         "left=" + rail.left.toFixed(0) + ", top=" + rail.top.toFixed(0) +
@@ -567,8 +561,50 @@
       const mainBox = document.querySelector("main").getBoundingClientRect();
       row(screen, state, "rail-margin-leak", "main.left <= 20",
         mainBox.left.toFixed(2), mainBox.left <= 20);
-      // The Phone screen's own verb: #summary-run-ticket is the triage
-      // home's phone verb and stays folded on the summary view.
+      // AC4: the rail row is the phone's nav, painted, across the foot, inside
+      // the fold. The retired glass menu's tab bar never returns. "Across the
+      // foot" reads the frame's own width: the bar spans it, less the padding
+      // the shell pays.
+      const nav = document.querySelector(".viewnav");
+      const navRows = nav
+        ? Array.from(nav.querySelectorAll("button[data-conf=\"sidebar-link\"]")) : [];
+      const navBoxes = navRows.map((n) => visible(n)).filter(Boolean);
+      const navStyle = nav ? getComputedStyle(nav) : null;
+      const navBox = nav ? nav.getBoundingClientRect() : null;
+      const navOff = [];
+      if (!navStyle || navStyle.display === "none") navOff.push("nav=" +
+        (navStyle ? navStyle.display : "absent"));
+      if (navRows.length !== 4) navOff.push("rows=" + navRows.length);
+      if (navBoxes.length !== 4) navOff.push("painted=" + navBoxes.length);
+      // The rail spans the shell's foot: the bar fills the header's box, less
+      // the padding the shell pays (the page gutter and the header's own 10 px).
+      // A bar sized to its content — 208 px measured before this rule — leaves
+      // the foot.
+      if (navBox && navBox.width < rail.width - 40) navOff.push("w=" + navBox.width.toFixed(0));
+      if (navBox && navBox.bottom > innerH + 0.5) navOff.push("bottom=" + navBox.bottom.toFixed(0));
+      row(screen, state, "phone-rail-is-the-bottom-bar",
+        "four painted rail rows, across the foot, inside the fold (CDT-872 AC4)",
+        navRows.length + " rows, " + navBoxes.length + " painted" +
+          (navBox ? ", w=" + navBox.width.toFixed(0) + ", bottom=" + navBox.bottom.toFixed(0) : "") +
+          (navOff.length ? " off=" + navOff.join(",") : ""),
+        navOff.length === 0);
+      // AC4: the rail's aria-current mark is the phone's current-page rule. The
+      // lane reads the page's own RAIL_ROW_ID table (Copy-extract) and ships no
+      // copy of the shell's shape.
+      // The mark is the page's own mapping: RAIL_ROW names the rail row a view
+      // answers, RAIL_ROW_ID names that row's element id (Copy-extract — the
+      // lane mirrors no copy of either table).
+      const view = document.body.dataset.view;
+      const railKey = (window.RAIL_ROW || {})[view] || view;
+      const wantId = (window.RAIL_ROW_ID || {})[railKey] || "";
+      const lit = navRows.filter((n) => n.getAttribute("aria-current") === "page");
+      row(screen, state, "phone-rail-marks-the-page",
+        "one rail row carries aria-current=\"page\", and it is the view's own row",
+        lit.length + " lit" + (lit.length ? ": " + lit[0].id : "") +
+          " want=" + (wantId || "none"),
+        lit.length === 1 && (!wantId || lit[0].id === wantId));
+      // CDT-763-F6 (driver item P1, kept by CDT-872): the phone's own verb stays
+      // inside the page's document — the phone page scrolls by design.
       const verb = document.getElementById("summary-run-ticket");
       const r = verb && visible(verb);
       row(screen, state, "run-verb-in-page",
@@ -576,362 +612,93 @@
         r ? r.bottom.toFixed(2) + "/" +
           document.documentElement.scrollHeight : "absent",
         !!r && r.bottom <= document.documentElement.scrollHeight + 0.5);
-      // CDT-763-F6 (driver item P3) retires the CDT-763-F5 needs-card rows
-      // (phone-card-verb-pair, phone-card-title-keeps-the-width,
-      // phone-card-group-is-one-surface, phone-card-ink-is-the-themes,
-      // phone-card-verbs-are-bordered): the phone draws no needs card. Its
-      // needs rows are the grouped list's own band, and the card's foot law
-      // returns as the selected row's action row (driver item P4).
-      // CDT-788 retarget (rules R1, R5): the phone's home list is the board's
-      // Active tab over one row per ticket, so every row-count expectation on
-      // this screen comes from the page's own seams — filterRows(boardRows(runs))
-      // is the list the render draws — never a hand-written count. The floor
-      // pins that the staged fixture carries live work at all.
-      const listSeams = typeof filterRows === "function" &&
-        typeof boardRows === "function" && Array.isArray(runs);
-      const wantRows = listSeams ? filterRows(boardRows(runs)).length : 0;
-      // Ruling T10: the run cards lead with the system's state icon (the
-      // artboard's 14 px glyph), not the grey disc — the marker paints nothing
-      // behind the glyph.
-      const icons = Array.from(document.querySelectorAll(
-        ".mobile-run-card [data-conf=\"run-status-dot\"]"));
-      const good = icons.filter((n) => {
+      // CDT-872 AC5: the phone's home is the Needs-you artboard — one halt card
+      // per run that waits on the operator, each leading with the 14 px state
+      // icon, the key cell over the title, and the run's own gate verbs. The
+      // card set is measured on the view that owns it, and the lane puts the
+      // screen's own view back.
+      const back = view;
+      window.showView("triage");
+      const cards = Array.from(document.querySelectorAll(".phone-halt-card"));
+      const wantCards = typeof inboxRows === "function" &&
+        typeof waitsOnOperator === "function" && Array.isArray(runs)
+        ? inboxRows(runs).filter(waitsOnOperator).length : -1;
+      const cardIcons = Array.from(document.querySelectorAll(
+        '.phone-halt-card [data-conf="run-status-dot"]'));
+      const goodIcons = cardIcons.filter((n) => {
         const b = n.getBoundingClientRect();
         return n.tagName.toLowerCase() === "svg" &&
           Math.abs(b.width - 14) <= 0.5 && Math.abs(b.height - 14) <= 0.5 &&
           getComputedStyle(n).backgroundColor === "rgba(0, 0, 0, 0)";
       });
-      row(screen, state, "phone-row-state-icon",
-        "one 14 px state icon per run card, no disc behind it",
-        icons.length + " icons/" + wantRows + " rows, " + good.length + " ok: " +
-          (icons[0] ? icons[0].tagName.toLowerCase() + " " +
-            getComputedStyle(icons[0]).backgroundColor : "-"),
-        listSeams && icons.length === wantRows && wantRows >= 3 &&
-          good.length === icons.length);
-      // Ruling T10 (G1): the card's first line is the key cell over the
-      // journaled subject, the artboard's two spans (phone.html:18).
-      const keys = Array.from(document.querySelectorAll(
-        ".mobile-run-card .mobile-run-id"));
-      const okKeys = keys.filter((n) => /^(CDT-\d+|probe)$/.test(n.textContent.trim()));
-      const subs = Array.from(document.querySelectorAll(
-        ".mobile-run-card .mobile-run-subject"));
-      row(screen, state, "phone-row-key-then-subject",
-        "the key cell (CDT-nnn/probe) leads every card, the subject follows",
-        keys.length + "/" + wantRows + " keys, " + okKeys.length + " ok, " + subs.length +
-          " subjects: " + (keys[0] ? keys[0].textContent.trim() : "-"),
-        listSeams && keys.length === wantRows && wantRows >= 3 &&
-          okKeys.length === keys.length &&
-          subs.length === keys.length);
-      // CDT-763-F6 (driver item P3): the phone's home is ONE grouped list — the
-      // runs page's own bands, order, and counts (runs.html:6-11) over the same
-      // rows the page drew. The expectation is re-derived in the page from
-      // app.js's own seams (RUNS_GROUPS, boardRows/sortRuns, runStateKey, and
-      // the runs the render read), so the lane pins the composition and never a
-      // hand-written group literal. The needs panel leaves the phone: its rows
-      // are the list's own "Needs you" band.
-      const list = document.getElementById("summary-runlist");
-      const kids = list ? Array.from(list.children) : [];
-      const bandNodes = kids.filter((n) => n.classList.contains("board-grp"));
-      const rowCount = kids.filter((n) =>
-        n.classList.contains("mobile-run-card")).length;
-      const seamsOk = typeof RUNS_GROUPS !== "undefined" &&
-        typeof boardRows === "function" && typeof sortRuns === "function" &&
-        typeof filterRows === "function" && typeof runStateKey === "function" &&
-        Array.isArray(runs);
-      const want = [];
-      if (seamsOk) {
-        // CDT-788: the bands are the Active list's rows (R5) and the group
-        // tests read the row, not a state key (R1 needs superseded_by).
-        // CDT-790 AC1: boardRows is the page's one order (sortRuns), so the
-        // lane re-derives the bands from it and names no second sort.
-        const ordered = filterRows(boardRows(runs));
-        RUNS_GROUPS.forEach(([, word, , test]) => {
-          const n = ordered.filter((r) => test(r)).length;
-          if (n) want.push(word + ":" + n + "/" + n);
+      row(screen, state, "phone-card-state-icon",
+        "one 14 px state icon per halt card, no disc behind it (T10, AC5)",
+        cards.length + " cards/" + wantCards + " rows, " + cardIcons.length +
+          " icons, " + goodIcons.length + " ok",
+        wantCards >= 1 && cards.length === wantCards &&
+          cardIcons.length === cards.length && goodIcons.length === cardIcons.length);
+      const cardKeys = Array.from(document.querySelectorAll(".phone-halt-key"));
+      const okKeys = cardKeys.filter((n) => /^(CDT-\d+|probe)$/.test(n.textContent.trim()));
+      const cardTitles = Array.from(document.querySelectorAll(".phone-halt-title"));
+      const keyOrder = cards.filter((c) => {
+        const k = c.querySelector(".phone-halt-key");
+        const t = c.querySelector(".phone-halt-title");
+        if (!k || !t) return false;
+        return k.getBoundingClientRect().top <= t.getBoundingClientRect().top;
+      }).length;
+      row(screen, state, "phone-card-key-then-title",
+        "the key cell (CDT-nnn/probe) leads every card over its title (phone-needs.html)",
+        cardKeys.length + "/" + cards.length + " keys, " + okKeys.length + " ok, " +
+          cardTitles.length + " titles, " + keyOrder + " ordered",
+        cards.length > 0 && cardKeys.length === cards.length &&
+          okKeys.length === cardKeys.length && cardTitles.length === cards.length &&
+          keyOrder === cards.length);
+      const verbRows = Array.from(document.querySelectorAll(".phone-halt-actions"));
+      const verbOff = [];
+      cards.forEach((c, i) => {
+        const row2 = verbRows[i];
+        if (!row2) { verbOff.push("row" + i + "=none"); return; }
+        const btns = Array.from(row2.querySelectorAll("button.phone-halt-act"));
+        const wantVerbs = typeof surfaceVerbs === "function" && Array.isArray(runs)
+          ? surfaceVerbs(runs.find((x) => x.run_id === c.dataset.run) || {}).length : -1;
+        if (wantVerbs >= 0 && btns.length !== wantVerbs) {
+          verbOff.push("row" + i + "=" + btns.length + "/" + wantVerbs);
+        }
+        btns.forEach((b) => {
+          if (b.getBoundingClientRect().height < 28) verbOff.push("h=" + b.textContent.trim());
+          if (!b.dataset.verb) verbOff.push("noverb");
         });
-      }
-      // The band signature the page drew: every band's word and count, plus the
-      // count of rows that follow it before the next band.
-      const got = [];
-      let band = null, bandRows2 = 0;
-      kids.forEach((n) => {
-        if (n.classList.contains("board-grp")) {
-          if (band) got.push(band + "/" + bandRows2);
-          band = n.querySelector(".board-grp-word").textContent.trim() + ":" +
-            n.querySelector(".board-grp-n").textContent.trim();
-          bandRows2 = 0;
-        } else if (n.classList.contains("mobile-run-card")) {
-          bandRows2++;
-        }
       });
-      if (band) got.push(band + "/" + bandRows2);
-      // The tokens as the browser resolves them: the band's face and rule are
-      // read off a throwaway probe (the driver item's shaded header band).
-      const faceRef = document.createElement("div");
-      faceRef.style.cssText =
-        "display:none;background:var(--sunk);border-bottom:1px solid var(--line)";
-      document.body.appendChild(faceRef);
-      const sunkFill = getComputedStyle(faceRef).backgroundColor;
-      const lineRule = getComputedStyle(faceRef).borderBottomColor;
-      faceRef.remove();
-      const bandOff = [];
-      bandNodes.forEach((n) => {
-        const s = getComputedStyle(n), b = n.getBoundingClientRect();
-        const off = [];
-        if (Math.abs(b.height - 34) > 0.5) off.push("h=" + b.height.toFixed(1));
-        if (s.backgroundColor !== sunkFill) off.push("face=" + s.backgroundColor);
-        if (s.borderBottomWidth !== "1px" || s.borderBottomColor !== lineRule) {
-          off.push("rule=" + s.borderBottomWidth + "/" + s.borderBottomColor);
+      row(screen, state, "phone-card-verb-row",
+        "every halt card carries its gate verbs, one 28 px row, in the page's order (AC5, F6 P4)",
+        verbRows.length + " rows off=" + (verbOff.length ? verbOff.slice(0, 3).join(",") : "none"),
+        cards.length > 0 && verbRows.length === cards.length && verbOff.length === 0);
+      // AC5: the Needs-you page's Run a ticket bar is the artboard's full-width
+      // foot bar — fixed, edge to edge with the page's own insets, above the
+      // rail. It is a .mobile-only box, so it paints at the phone's own 390 px
+      // alone (ruling T2): the clamped 500 px window has no 390 artboard to
+      // measure against, and check-geometry.sh names a frame that never measured
+      // one as its own FAIL row.
+      if (innerW === 390) {
+        const bar = document.getElementById("mobile-run-ticket");
+        const barBox = bar && visible(bar);
+        const barStyle = bar ? getComputedStyle(bar) : null;
+        const barOff = [];
+        if (!barBox) barOff.push("hidden");
+        if (barStyle && barStyle.position !== "fixed") barOff.push("pos=" + barStyle.position);
+        if (barBox && (barBox.width < 340 || barBox.width > 390)) {
+          barOff.push("w=" + barBox.width.toFixed(0));
         }
-        if (s.fontWeight !== "400") off.push("fw=" + s.fontWeight);
-        if (Math.abs(b.left) > 0.5 || Math.abs(b.width - mainBox.width) > 0.5) {
-          off.push("box=" + b.left.toFixed(0) + "/" + b.width.toFixed(0));
-        }
-        if (off.length) bandOff.push(desc(n) + ":" + off.join(","));
-      });
-      const needsPanel = document.querySelector(".summary-needs");
-      const panelState = needsPanel
-        ? getComputedStyle(needsPanel).display : "absent";
-      row(screen, state, "phone-list-is-one-grouped-list",
-        'one grouped list: the needs panel is off, the bands are the runs page\'s groups in order, each band\'s count is its own rows (runs.html:6)',
-        "bands=" + got.join(" ") + " want=" + want.join(" ") +
-          " needs=" + panelState + (bandOff.length
-            ? " off=" + bandOff.slice(0, 3).join(" | ") : ""),
-        seamsOk && want.length > 0 && got.join(" ") === want.join(" ") &&
-          bandOff.length === 0 && panelState === "none");
-      // CDT-763-F6 (driver item P3): the row is the artboard's 56 px row
-      // (runs.html:8, phone.html:15) — no card shape, one 14 px state icon, the
-      // grey key cell, one clipped title line, the runs list's own status
-      // reading under it, and the age right-aligned at the row's right inset.
-      const inkRef = document.createElement("div");
-      inkRef.style.cssText = "display:none;color:var(--t2)";
-      document.body.appendChild(inkRef);
-      const t2Ink = getComputedStyle(inkRef).color;
-      inkRef.remove();
-      const rowOff = [];
-      kids.forEach((n) => {
-        if (!n.classList.contains("mobile-run-card")) return;
-        const s = getComputedStyle(n), b = n.getBoundingClientRect();
-        const off = [];
-        if (Math.abs(b.height - 56) > 0.5) off.push("h=" + b.height.toFixed(1));
-        if (s.backgroundColor !== "rgba(0, 0, 0, 0)") off.push("bg=" + s.backgroundColor);
-        if (s.borderRadius !== "0px") off.push("radius=" + s.borderRadius);
-        if (s.borderBottomWidth !== "1px" || s.borderBottomColor !== lineRule) {
-          off.push("rule=" + s.borderBottomWidth + "/" + s.borderBottomColor);
-        }
-        const glyph = n.querySelector('[data-conf="run-status-dot"]');
-        const gb = glyph && glyph.getBoundingClientRect();
-        if (!gb || Math.abs(gb.width - 14) > 0.5 || Math.abs(gb.height - 14) > 0.5) {
-          off.push("icon=" + (gb ? gb.width.toFixed(1) + "x" + gb.height.toFixed(1) : "none"));
-        }
-        const key = n.querySelector(".mobile-run-id");
-        const kcs = key && getComputedStyle(key);
-        if (!kcs) off.push("key=none");
-        else if (kcs.color !== t2Ink) off.push("key=" + kcs.color);
-        const title = n.querySelector(".mobile-run-title");
-        const tcs = title && getComputedStyle(title);
-        if (!tcs || tcs.whiteSpace !== "nowrap" ||
-            tcs.textOverflow !== "ellipsis" || tcs.overflow !== "hidden") {
-          off.push("clip=" + (tcs ? tcs.whiteSpace + "/" + tcs.textOverflow +
-            "/" + tcs.overflow : "none"));
-        } else if (title.scrollHeight > Math.ceil(parseFloat(tcs.lineHeight) * 1.2)) {
-          off.push("lines=" + title.scrollHeight + "/" + tcs.lineHeight);
-        }
-        // The status line is the runs list's own reading: runsMeta of the very
-        // run the row carries (app.js's seam, the F3 vocabulary law).
-        const meta = n.querySelector(".mobile-run-meta");
-        const src = seamsOk && typeof runsMeta === "function"
-          ? runs.find((r) => String(r.run_id) === n.dataset.run) : null;
-        const wantMeta = src ? runsMeta(src) : "";
-        const gotMeta = meta ? meta.textContent.trim() : "";
-        if (!meta) off.push("meta=none");
-        else if (!wantMeta || gotMeta !== wantMeta) {
-          off.push('meta="' + gotMeta + '" want="' + wantMeta + '"');
-        }
-        // The age is the row's right cell: its right edge sits on the row's own
-        // 16 px inset and its text is the short age the runs page prints.
-        const age = n.querySelector(".mobile-run-age");
-        const ab = age && age.getBoundingClientRect();
-        if (!ab) off.push("age=none");
-        else {
-          if (Math.abs(ab.right - (b.right - 16)) > 1) {
-            off.push("age=" + ab.right.toFixed(1) + "/" + (b.right - 16).toFixed(1));
-          }
-          if (getComputedStyle(age).textAlign !== "right") off.push("age-align");
-          if (typeof fmtAgeShort === "function" && src &&
-              age.textContent.trim() !== fmtAgeShort(src.last_heartbeat_ts)) {
-            off.push("age-word");
-          }
-        }
-        if (off.length) rowOff.push(desc(n) + ":" + off.join(","));
-      });
-      row(screen, state, "phone-row-is-the-56px-row",
-        "every row: 56 px, no card, one 14 px icon, the grey key, one clipped title line, the runs list's own status reading, the age at the right inset (runs.html:8)",
-        rowCount + "/" + wantRows + " rows off=" + (rowOff.length ? rowOff.slice(0, 3).join(" | ") : "none"),
-        listSeams && rowCount === wantRows && wantRows >= 3 && rowOff.length === 0);
-      // CDT-763-F6 (driver item P3): what the row must NOT carry — the
-      // chevron, the host chip, and the halt prose. The status line stays the
-      // runs list's one-clause reading.
-      const chevrons = list ? list.querySelectorAll(".mobile-run-chevron").length : -1;
-      const chips = kids.reduce((n, c) => n + (
-        c.classList.contains("mobile-run-card") ? c.querySelectorAll(".chip").length : 0), 0);
-      const longestMeta = kids.reduce((n, c) => {
-        const m = c.querySelector(".mobile-run-meta");
-        return Math.max(n, m ? m.textContent.trim().length : 0);
-      }, 0);
-      row(screen, state, "phone-row-carries-no-chevron-host-or-prose",
-        "no chevron, no host chip, and the status line stays one short clause (<= 40 chars)",
-        "chevrons=" + chevrons + " chips=" + chips + " longest=" + longestMeta,
-        chevrons === 0 && chips === 0 && longestMeta <= 40);
-      // CDT-763-F6 (driver item P4, phone.html:16): one row answers. The phone's
-      // selected needs row (the app's own pick, mobileTopRun) carries the verb
-      // row under it — the run's gate verbs in the page's one G6 order, the
-      // runs pane's words, the phone's 28 px measure, the fill on the primary.
-      // No other row carries a verb.
-      const verbSeams = typeof mobileTopRun === "function" &&
-        typeof gateOrder === "function" &&
-        typeof allowedActionsFor === "function" && Array.isArray(runs);
-      const picked = verbSeams ? mobileTopRun(runs) : null;
-      const actRows = list
-        ? Array.from(list.querySelectorAll(".mobile-run-actions")) : [];
-      const wantVerbs = picked
-        ? gateOrder(allowedActionsFor(picked)).map((a) => a.verb) : [];
-      const actFill = document.createElement("div");
-      actFill.style.cssText =
-        "display:none;background:var(--btn);color:var(--btn-t)";
-      document.body.appendChild(actFill);
-      const btnFill = getComputedStyle(actFill).backgroundColor;
-      const btnInk = getComputedStyle(actFill).color;
-      actFill.remove();
-      const actOff = [];
-      actRows.forEach((n) => {
-        const owner = n.previousElementSibling;
-        if (!owner || !owner.classList.contains("mobile-run-card")) {
-          actOff.push("placement");
-          return;
-        }
-        if (picked && owner.dataset.run !== picked.run_id) {
-          actOff.push("row=" + owner.dataset.run + " want=" + picked.run_id);
-        }
-        const s = getComputedStyle(n);
-        if (s.paddingLeft !== "42px" || s.paddingBottom !== "12px") {
-          actOff.push("pad=" + s.paddingLeft + "/" + s.paddingBottom);
-        }
-        if (s.gap !== "8px") actOff.push("gap=" + s.gap);
-        if (s.borderBottomWidth !== "1px" || s.borderBottomColor !== lineRule) {
-          actOff.push("rule=" + s.borderBottomWidth + "/" + s.borderBottomColor);
-        }
-        const got = Array.from(n.querySelectorAll("button.summary-act"));
-        const gotVerbs = got.map((x) => x.dataset.verb);
-        if (gotVerbs.join(",") !== wantVerbs.join(",")) {
-          actOff.push("verbs=" + gotVerbs.join(",") + " want=" + wantVerbs.join(","));
-        }
-        got.forEach((x) => {
-          const xb = x.getBoundingClientRect();
-          if (Math.abs(xb.height - 28) > 0.5) actOff.push("h=" + xb.height.toFixed(1));
-          const c = typeof CHOICES !== "undefined"
-            ? CHOICES.find((y) => y.verb === x.dataset.verb) : null;
-          const wantWord = (typeof BOARD_ACT_LABELS !== "undefined" &&
-            BOARD_ACT_LABELS[x.dataset.verb]) || (c ? c.label : x.dataset.verb);
-          if (x.textContent.trim() !== wantWord) {
-            actOff.push('word="' + x.textContent.trim() + '" want="' + wantWord + '"');
-          }
-        });
-        const lead = got[0];
-        const ls = lead && getComputedStyle(lead);
-        if (!ls || ls.backgroundColor !== btnFill || ls.color !== btnInk) {
-          actOff.push("fill=" + (ls ? ls.backgroundColor + "/" + ls.color : "none"));
-        }
-      });
-      row(screen, state, "phone-selected-row-carries-the-verb-row",
-        'one verb row, under the phone\'s selected needs row, in the G6 order with the runs pane\'s words, 28 px, the primary filled (phone.html:16)',
-        actRows.length + " rows want=1 verbs=" +
-          (actRows.length ? Array.from(actRows[0].querySelectorAll("button.summary-act"))
-            .map((x) => x.textContent.trim() + "/" + Math.round(x.getBoundingClientRect().height)).join(" ") : "-") +
-          (actOff.length ? " off=" + actOff.slice(0, 3).join(" | ") : ""),
-        verbSeams && !!picked && actRows.length === 1 &&
-          wantVerbs.length > 0 && actOff.length === 0);
-      // CDT-763-F6 (driver items P5, P6): the bottom bar is the artboard's .go —
-      // its words name the ticket, the words ride the bar's centre, and its ink
-      // is the theme's own primary pair (phone.html:8). The bar keeps that law
-      // with the menu open (P6), which the 390 frame's probe measures.
-      const barVerb = document.getElementById("summary-run-ticket");
-      const barVisible = barVerb && visible(barVerb);
-      const barStyle = barVerb ? getComputedStyle(barVerb) : null;
-      const barBox = barVerb ? barVerb.getBoundingClientRect() : null;
-      let barText = null;
-      // CDT-867 AC2: the header verb carries the ⌘K key chip (the kbd) and the
-      // phone's bar hides it. The bar's law is about its words, so the words
-      // are the button's own text nodes and the box is the range they paint.
-      const barWords = barVerb
-        ? Array.from(barVerb.childNodes)
-          .filter((n) => n.nodeType === 3 && n.textContent.trim())
-          .map((n) => n.textContent).join(" ").replace(/\s+/g, " ").trim()
-        : "";
-      if (barVerb) {
-        // The painted label (the icon plus the words) rides the bar's centre;
-        // a display:none key chip adds no box to the range's rects.
-        const rng = document.createRange();
-        rng.selectNodeContents(barVerb);
-        barText = rng.getBoundingClientRect();
-        rng.detach && rng.detach();
+        if (barBox && barBox.bottom > innerH + 0.5) barOff.push("bottom=" + barBox.bottom.toFixed(0));
+        row(screen, state, "phone-needs-bar-is-the-artboards-go",
+          'the Needs-you bar is the fixed full-width "Run a ticket" foot (phone-needs.html, AC5)',
+          (bar ? bar.textContent.trim() : "-") + " " +
+            (barBox ? barBox.width.toFixed(0) + "w bottom=" + barBox.bottom.toFixed(0) : "-") +
+            (barStyle ? " " + barStyle.position : "") +
+            (barOff.length ? " off=" + barOff.join(",") : ""),
+          barOff.length === 0 && !!bar && /Run a ticket/.test(bar.textContent));
       }
-      const barOff = [];
-      if (!barVisible) barOff.push("hidden");
-      if (barVerb && barWords !== "Run a ticket") {
-        barOff.push('words="' + barWords + '"');
-      }
-      if (!barStyle || barStyle.fontSize !== "14px" || barStyle.fontWeight !== "600") {
-        barOff.push("type=" + (barStyle ? barStyle.fontSize + "/" + barStyle.fontWeight : "-"));
-      }
-      if (barBox && barText &&
-          Math.abs((barText.left + barText.right) / 2 - (barBox.left + barBox.width / 2)) > 1.5) {
-        barOff.push("centre=" + ((barText.left + barText.right) / 2).toFixed(1) +
-          "/" + (barBox.left + barBox.width / 2).toFixed(1));
-      }
-      if (!barStyle || barStyle.backgroundColor !== btnFill || barStyle.color !== btnInk) {
-        barOff.push("ink=" + (barStyle ? barStyle.backgroundColor + "/" + barStyle.color : "-"));
-      }
-      // The words must read on the bar in every theme: the pair's contrast.
-      const lum = (c) => {
-        const m = c.match(/\d+/g) || [0, 0, 0];
-        const f = (n) => (n / 255 <= 0.03928
-          ? n / 255 / 12.92 : Math.pow((n / 255 + 0.055) / 1.055, 2.4));
-        return 0.2126 * f(+m[0]) + 0.7152 * f(+m[1]) + 0.0722 * f(+m[2]);
-      };
-      const barContrast = barStyle
-        ? (Math.max(lum(barStyle.backgroundColor), lum(barStyle.color)) + 0.05) /
-          (Math.min(lum(barStyle.backgroundColor), lum(barStyle.color)) + 0.05)
-        : 0;
-      if (barContrast < 4.5) barOff.push("contrast=" + barContrast.toFixed(2));
-      row(screen, state, "phone-bottom-bar-is-the-artboards-go",
-        'the bar reads "Run a ticket" at 14 px/600, centred, in the theme\'s primary pair (phone.html:8)',
-        (barVerb ? barWords : "-") + " " +
-          (barStyle ? barStyle.fontSize + " " + barStyle.fontWeight : "") + " " +
-          (barStyle ? barStyle.backgroundColor + "/" + barStyle.color : "") +
-          " contrast=" + barContrast.toFixed(2),
-        barOff.length === 0);
-      // CDT-763-F6 (driver item P6): the menu keeps its shipped law, and the
-      // bar under the open menu keeps P5. The menu opens through the page's own
-      // seam and closes again, so the lane measures the open state and leaves
-      // the page as it found it.
-      const menuOpen = typeof setMobileNav === "function" && barVerb;
-      if (menuOpen) setMobileNav(true);
-      const openStyle = menuOpen ? getComputedStyle(barVerb) : null;
-      const openContrast = openStyle
-        ? (Math.max(lum(openStyle.backgroundColor), lum(openStyle.color)) + 0.05) /
-          (Math.min(lum(openStyle.backgroundColor), lum(openStyle.color)) + 0.05)
-        : 0;
-      row(screen, state, "phone-open-menu-keeps-the-bar-law",
-        "with the menu open the bar keeps its words, the theme's primary pair, and the words' contrast",
-        menuOpen
-          ? barWords + " " + openStyle.backgroundColor + "/" +
-            openStyle.color + " contrast=" + openContrast.toFixed(2)
-          : "no menu seam",
-        !menuOpen || (barWords === "Run a ticket" &&
-          openStyle.backgroundColor === btnFill && openStyle.color === btnInk &&
-          openContrast >= 4.5));
-      if (menuOpen) setMobileNav(false);
+      window.showView(back);
       // CDT-763-F1 (ruling T2): the phone's own 390 px measurement. chromium
       // clamps --window-size at 500 px (measured: innerWidth 500, innerHeight
       // 701, clientWidth 485), so these rows emit at innerWidth 390 alone —
@@ -943,12 +710,10 @@
         // CDT-763-F6 (driver item P1): the app fills the frame. The root pays
         // the artboard's own box from the frame's origin and the page's footer
         // line is off the phone — no outer frame, no side gutter, and nothing
-        // of the desktop page's foot under the fold. The list keeps its own
-        // scroll, so the document's height is the fixture's, never the frame's.
+        // of the desktop page's foot under the fold.
         const pageBox = document.querySelector("main").getBoundingClientRect();
         const pageFoot = document.querySelector("body > footer");
         const footState = pageFoot ? getComputedStyle(pageFoot).display : "absent";
-        const docH = document.documentElement.scrollHeight;
         const pageOff = [];
         if (Math.abs(pageBox.width - 390) > 0.5) pageOff.push("w=" + pageBox.width.toFixed(2));
         if (Math.abs(pageBox.left) > 0.5) pageOff.push("left=" + pageBox.left.toFixed(2));
@@ -958,18 +723,18 @@
           "the root fills the 390 px frame from its origin and the footer line is off the phone",
           "root=" + pageBox.left.toFixed(2) + "," + pageBox.top.toFixed(2) +
             " " + pageBox.width.toFixed(2) + "x" + pageBox.height.toFixed(2) +
-            " docH=" + docH + " footer=" + footState,
+            " footer=" + footState,
           pageOff.length === 0);
-        // CDT-763-F6 (driver item P2): the head is the artboard's. The label
-        // reads "Runs" at 22 px semibold (phone.html:2) and the pill leads with
-        // the 14 px needs glyph over the live count words (phone.html:13).
+        // CDT-763-F6 (driver item P2), re-cut by CDT-872 AC4: the head is the
+        // artboard's. The label reads the page's own name at 22 px semibold and
+        // the pill leads with the 14 px needs glyph over the live count words.
         const headLabel = document.getElementById("summary-mobile-head");
         const labelStyle = headLabel ? getComputedStyle(headLabel) : null;
-        row(screen, state, "phone-head-is-the-runs-label",
-          "the head's label reads \"Runs\" at 22 px weight 600 (phone.html:2)",
+        row(screen, state, "phone-head-is-the-page-label",
+          "the head's label reads \"Today\" at 22 px weight 600 (CDT-872 AC4)",
           (headLabel ? headLabel.textContent.trim() : "-") + " " +
             (labelStyle ? labelStyle.fontSize + " " + labelStyle.fontWeight : "-"),
-          !!labelStyle && headLabel.textContent.trim() === "Runs" &&
+          !!labelStyle && headLabel.textContent.trim() === "Today" &&
             labelStyle.fontSize === "22px" && labelStyle.fontWeight === "600");
         const needPill = document.getElementById("summary-mobile-badge");
         const pillGlyphs = needPill ? needPill.querySelectorAll("svg").length : 0;
@@ -987,34 +752,6 @@
             Math.abs(glyphBox.height - 14) <= 0.5 &&
             needPill.firstElementChild.tagName.toLowerCase() === "svg" &&
             pillWords.length > 0);
-        const bar = document.querySelector(".viewnav");
-        row(screen, state, "phone-tab-bar",
-          "the phone's nav row is off the page (display: none)",
-          bar ? getComputedStyle(bar).display : "absent",
-          !bar || getComputedStyle(bar).display === "none");
-        const view = document.body.dataset.view;
-        // CDT-763-F3 (ruling T10): the phone's home is the run list, so the
-        // summary view's mark rides the menu's "Runs" item — the target the
-        // item opens stays its own (K13). CDT-867 AC1: the menu is the phone's
-        // rail, so every Runs mode and an open run mark the Runs row. The map
-        // is the page's own RAIL_ROW (published on window by app.js), so the
-        // lane mirrors no copy of the shell's shape (Copy-extract).
-        const marked = view === "summary" ? "runs"
-          : ((window.RAIL_ROW || {})[view] || view);
-        const litNodes = [];
-        document.querySelectorAll(".mobile-nav-item").forEach((n) => {
-          if (n.classList.contains("on")) litNodes.push(n);
-        });
-        const lit = litNodes.map((n) => n.dataset.navView);
-        row(screen, state, "phone-menu-marks-view",
-          "one lit item, data-nav-view == " + marked,
-          lit.length + " lit" + (lit.length ? ": " + lit.join(",") : ""),
-          lit.length === 1 && lit[0] === marked);
-        const litWord = litNodes.length
-          ? litNodes[0].textContent.replace(/\s+/g, " ").trim() : "";
-        row(screen, state, "phone-menu-marks-runs-item",
-          "the lit item reads \"Runs\" (phone.html:24)",
-          litWord, litWord === "Runs");
       }
       return;
     }
@@ -1063,22 +800,24 @@
           entry.children.length === 2 && Math.abs(sr.top - fr2.top) <= 8 &&
           sr.right <= er.right - 5 && sr.left > fr2.left &&
           fr2.width >= er.width * 0.5);
-      // The rail rows are the picks (ruling T8): every row the SPEC-050 anchor
-      // that spans the pane, on the pane's own 34 px row.
-      const pane = document.getElementById("chat-run-list");
+      // CDT-872 AC1: the Chat page carries NO runs list — the right-hand column
+      // is the thread's mention chips, and each chip is the SPEC-050 anchor that
+      // opens the run-detail overlay. The lane pins that the column holds chips
+      // and no list: the retired #chat-run-list pane stays off the page.
+      const pane = document.getElementById("chat-mentions");
       const pr = pane && visible(pane);
-      const rows = Array.from(document.querySelectorAll('#chat-run-list [data-conf="run-list-item"]'));
+      const rows = Array.from(document.querySelectorAll('#chat-mentions [data-conf="chat-run-chip"]'));
       const bad = rows.filter((n) => {
         const rr = n.getBoundingClientRect();
-        return n.tagName !== "A" || Math.abs(rr.width - pr.width) > 1 ||
-          rr.height < 34 || rr.bottom > innerH + 0.5;
+        return n.tagName !== "A" || rr.height < 24 || rr.bottom > innerH + 0.5;
       }).length;
-      row(screen, state, "chat-rail-rows-are-picks",
-        "every rail row the run-page anchor, the pane's full width, its 34 px row, inside the fold",
-        rows.length + " rows off=" + bad + " pane=" +
-          (pr ? pr.width.toFixed(2) + "w" : "-") + " first=" +
+      const retiredList = document.getElementById("chat-run-list");
+      row(screen, state, "chat-mention-chips-are-picks",
+        "every mention chip the run-page anchor, its 24 px row, inside the fold; no runs list",
+        rows.length + " chips off=" + bad + " retired list=" +
+          (retiredList ? "PRESENT" : "absent") + " first=" +
           (rows.length ? rows[0].getBoundingClientRect().width.toFixed(2) : "-"),
-        !!pr && rows.length >= 2 && bad === 0);
+        !!pr && rows.length >= 2 && bad === 0 && !retiredList);
       // CDT-763-F4 (ruling T18, driver item CHAT): the halt card's head names
       // the key once — the key cell in t2 on the row's own 400 over the
       // subject, on one line. The bold "CDT-671 · Progress…" composite is the
@@ -1211,42 +950,58 @@
           (lr ? lr.height.toFixed(2) + " fs=" + (Number.isNaN(lfs) ? "-" : lfs.toFixed(2)) : "absent"),
         !!lr && subs === 0 && !Number.isNaN(lfs) && lr.height <= lfs * 3.2);
       // CDT-763-F4 (ruling L9, driver item TODAY: "the stalled CDT-671 card lost
-      // Resume — must show Resume primary + Details"): the card's one verb slot
-      // is a constructive verb in the fill, and the gate's verbs it does draw
-      // read the G6 order. The gate's array order led with Stop, and the stalled
-      // card shipped a lone Stop ghost — the fault this measures.
-      const cards = Array.from(document.querySelectorAll(
-        "#summary-needs .summary-card"));
-      const badCards = cards.filter((c) => {
-        const verbs = Array.from(c.querySelectorAll(
-          ".summary-card-actions > button[data-verb]"));
-        const g = g6Verbs(verbs, []);
-        return verbs.length === 0 || g.faults.length > 0 ||
-          verbs[0].dataset.verb === "stop" ||
-          !verbs[0].classList.contains("p") ||
-          !c.querySelector(".summary-card-actions > button:not([data-verb])");
+      // Resume — must show Resume primary + Details") retargets by CDT-872 AC2:
+      // the Today page paints no cards and no verbs — the open halts are the
+      // digest's rows, each leading with the run's own 14 px state icon and each
+      // one the anchor that opens the Needs-you page on that halt. The gate verbs
+      // the ruling measured live on the phone's halt cards (phone-card-verb-row).
+      const lines = Array.from(document.querySelectorAll(
+        '#summary-needs a.line[data-halt]'));
+      const badLines = lines.filter((n) => {
+        const box = visible(n);
+        const icon = n.querySelector('[data-conf="run-status-dot"]');
+        const ib = icon && visible(icon);
+        const key = n.querySelector(".line-id");
+        return !box || box.bottom > innerH + 0.5 ||
+          n.getAttribute("href") !== "/needs" || !key ||
+          !ib || Math.abs(ib.width - 14) > 0.5 || Math.abs(ib.height - 14) > 0.5;
       }).length;
-      // The served reading the driver named (round 4, TODAY): the stalled run's
-      // card answers with Resume. The card carries the state the page read, so
-      // the halted card's one verb is pinned to the resume word — the pre-fix
-      // bytes shipped a lone Stop ghost there, and a reversed order ships Retry.
-      const stalled = cards.filter((c) => c.dataset.state === "halted" ||
-        c.dataset.state === "stalled");
-      const stalledFirst = stalled.map((c) => {
-        const v = c.querySelector(".summary-card-actions > button[data-verb]");
-        return v ? v.dataset.verb : "none";
+      row(screen, state, "today-halt-row-opens-the-halt",
+        "every open-halt row: the run's 14 px state icon, the key cell, the /needs anchor naming its halt, inside the fold",
+        lines.length + " rows off=" + badLines + " first=" +
+          (lines.length ? lines[0].dataset.halt : "-"),
+        lines.length >= 1 && badLines === 0);
+      // CDT-872 AC2 (Tech Lead round 1, item 6): the count row is the day's own
+      // figures, folded from the served lifecycle rows — a staged day that
+      // carried rows prints a non-zero figure, so an all-zero count row is a
+      // measured fault, not a quiet render. The window records two halts and
+      // three completions on its clock's day.
+      const counts = Array.from(document.querySelectorAll("#summary-counts .today-count"));
+      const figures = counts.map((n) => {
+        const b = n.querySelector("b.today-count-n");
+        const w = n.querySelector("span.today-count-w");
+        return { kind: n.dataset.kind || "", n: b ? Number(b.textContent) : NaN,
+          word: w ? w.textContent : "" };
       });
-      const stalledOff = stalledFirst.filter((v) => v !== "resume").length;
-      row(screen, state, "today-card-primary-is-constructive",
-        "every needs card: a constructive verb in the fill leads, then Details, the gate verbs in order; the stalled card's verb is resume",
-        cards.length + " cards off=" + badCards + " stalled=" +
-          stalled.length + "/" + stalledFirst.join(",") + " first=" +
-          (cards.length ? Array.from(cards[0].querySelectorAll(
-            ".summary-card-actions > button")).map((b) =>
-              b.textContent + "[" + b.className.replace("summary-act ", "") +
-              "]").join(" ") : "-"),
-        cards.length >= 1 && badCards === 0 && stalled.length >= 1 &&
-          stalledOff === 0);
+      const sum = figures.reduce((a, f) => a + (Number.isNaN(f.n) ? 0 : f.n), 0);
+      row(screen, state, "today-counts-are-the-days-figures",
+        "four count boxes, each the day's figure over its word, at least one figure above zero",
+        counts.length + " boxes sum=" + sum + " " +
+          figures.map((f) => f.kind + "=" + f.n).join(" "),
+        counts.length === 4 && figures.every((f) => f.kind && f.word &&
+          Number.isFinite(f.n)) && sum > 0);
+      // The two bands this window records nothing for name the absence in words
+      // (SUMMARY_EMPTY): the digest draws no empty box, and an absent reading
+      // is a witnessed reading, not a silent one.
+      const absences = ["summary-decisions", "summary-ships"].map((id) => {
+        const host = document.getElementById(id);
+        const p = host && host.querySelector("p.empty");
+        return p ? p.textContent.trim() : "";
+      });
+      row(screen, state, "today-absence-bands-name-their-reading",
+        "the decisions band and the ships band each print their absence in words",
+        absences.map((s) => (s ? '"' + s.slice(0, 24) + '"' : "blank")).join(" / "),
+        absences.every((s) => s.length > 0));
     }
     // CDT-763-F3 (ruling T5): the needs home is the artboard's page — the h1
     // at the head's own padding (rail + 20 px, needs.html:20, so 244 at the
@@ -1610,19 +1365,19 @@
         Math.abs((tr.y + tr.height / 2) - (cr.y + cr.height / 2)) <= 2);
   }
 
-  // CDT-763-F3 (the driver's Phone item — status icons, not grey dots): the
-  // needs hero leads with the system's state icon, the same law the run rows
-  // carry (needs.html:11, phone.html:14 draw the 14 px glyph in that slot).
-  // The hero lives on the triage view, so the block rides the page's own
+  // CDT-763-F3 (the driver's Phone item — status icons, not grey dots) carried
+  // onto CDT-872 AC5: the phone's Needs-you page leads with the system's state
+  // icon in the running strip (phone-needs.html draws the 14 px glyph there).
+  // The strip lives on the triage view, so the block rides the page's own
   // showView pathway (the one measure.js uses), measures the glyph, and puts
   // the screen's own view back.
-  function phoneHeroRows(screen, state) {
+  function phoneNeedsStripRows(screen, state) {
     const back = document.body.dataset.view;
     window.showView("triage");
-    const card = document.getElementById("mobile-top");
-    const open = !!card && !!visible(card);
-    const icons = card
-      ? Array.from(card.querySelectorAll('[data-conf="run-status-dot"]')) : [];
+    const strip = document.getElementById("needs-now");
+    const open = !!strip && !!visible(strip);
+    const icons = strip
+      ? Array.from(strip.querySelectorAll('[data-conf="run-status-dot"]')) : [];
     const good = icons.filter((n) => {
       const b = n.getBoundingClientRect();
       return n.tagName.toLowerCase() === "svg" &&
@@ -1630,9 +1385,9 @@
         getComputedStyle(n).backgroundColor === "rgba(0, 0, 0, 0)";
     });
     const rect = icons[0] ? icons[0].getBoundingClientRect() : null;
-    const dots = document.querySelectorAll(".mobile-top-dot").length;
-    row(screen, state, "phone-hero-state-icon",
-      "the open hero leads with one 14 px state icon, no grey dot",
+    const dots = document.querySelectorAll(".mobile-top-dot, .phone-running-dot").length;
+    row(screen, state, "phone-needs-strip-state-icon",
+      "the running strip leads with one 14 px state icon, no grey dot (AC5)",
       (open ? "open" : "closed") + ", " + icons.length + " icons, " +
         good.length + " ok, " + dots + " grey dots: " +
         (icons[0] ? icons[0].tagName.toLowerCase() + " " +
@@ -1684,7 +1439,7 @@
       // phone's own 390 px alone: the clamped 500 px window folds every
       // .mobile-only box (the phone layout is the 390 media block), so the
       // hero has no box to measure there.
-      if (phone && window.innerWidth === 390) phoneHeroRows(screen, "phone");
+      if (phone && window.innerWidth === 390) phoneNeedsStripRows(screen, "phone");
       if (!railless) {
         railRows(screen);
         toggleRows(screen, "expanded");

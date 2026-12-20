@@ -34,13 +34,38 @@
     return n >= 2 && String(n) === tail ? n : 1;
   }
 
+  // LIFECYCLE_KINDS is the closed set chief/digest.go counts a day of, and
+  // LIFECYCLE_BOUND is chief's lifecycleBound: the newest rows survive. The
+  // staged fold mirrors the served fold (chief/boardcache.go's fold appends the
+  // lifecycle rows it decodes), so the Today digest's four counts read the
+  // window's own rows and the page never authors a figure
+  // (SPEC-056 ### CDT-872 AC2).
+  const LIFECYCLE_KINDS = new Set(["run_claimed", "run_started", "run_halted",
+    "run_resumed", "run_suspended", "run_completed", "run_failed"]);
+  const LIFECYCLE_BOUND = 64;
+
+  // TODAY_CARDS is this window's day-card reading: the decision cards the
+  // artboard depicts, recorded by the window in provenance.today_cards and
+  // keyed by ticket. chiefd reads them at serve time off the ticket's ledger
+  // set and narrows them to the day (chief/digest.go, SPEC-056 ### CDT-872
+  // AC2); a staged window carries no ledger file, so it reads the recorded
+  // cards and narrows them the same way — by the UTC date the stamp names, on
+  // the recorded clock's day.
+  const TODAY_CARDS = (fx.provenance && fx.provenance.today_cards) || {};
+  const DIGEST_DAY = ((fx.provenance && fx.provenance.clock) || "").slice(0, 10);
+
   // One fold per run: the replayed board row (journal.State for the kinds
   // the window carries) plus the detail fields detailOf folds onto it.
   function foldRun(rows) {
-    const d = { run_id: rows[0].run_id, state: "", stint: 0, halt: null };
+    const d = { run_id: rows[0].run_id, state: "", stint: 0, halt: null,
+      lifecycle: [] };
     const start = {}; // the newest run_started row's caps and limits
     for (const ev of rows) {
       const p = ev.payload || {};
+      if (LIFECYCLE_KINDS.has(ev.kind)) {
+        d.lifecycle.push({ kind: ev.kind, ts: ev.ts });
+        if (d.lifecycle.length > LIFECYCLE_BOUND) d.lifecycle.shift();
+      }
       if (ev.kind === "run_claimed") {
         d.state = "claimed";
         d.owner = p.owner; d.ticket = p.ticket;
@@ -205,6 +230,14 @@
   const SHIPPED_TICKETS = new Set(
     (fx.provenance && fx.provenance.shipped_tickets) || []);
 
+  // SHIPPED_RELEASES is the same window's release reading: the version token
+  // and the commit stamp of the master release commit that names the ticket
+  // (fixture.json provenance.shipped_releases). chiefd reads both off
+  // `git log master` at serve time (chief/ship.go's masterReleaseForTicket,
+  // SPEC-056 ### CDT-872 AC2); the staged lane reads the recorded answer, on
+  // the same ground SHIPPED_TICKETS stands on.
+  const SHIPPED_RELEASES = (fx.provenance && fx.provenance.shipped_releases) || {};
+
   // The fold: group by ticket, name the newest attempt, resolve the halts a
   // later completion follows, archive the halted rows 7 days idle, and set
   // needs_operator on what is left.
@@ -298,6 +331,28 @@
     if (d.resolvedBy) r.resolved_by = d.resolvedBy;
     if (d.archived) r.archived = true;
     if (d.shipped) r.shipped = true;
+    // The release the window recorded beside the shipped flag: the version token
+    // the master commit names and that commit's own stamp, the two fields the
+    // Today digest's ships band reads (chief/ship.go's masterReleaseForTicket,
+    // SPEC-056 ### CDT-872 AC2). A ship whose commit names no version serves the
+    // stamp alone — the row keeps its place and the version cell is absent.
+    if (d.shipped) {
+      const rel = SHIPPED_RELEASES[d.ticket || d.run_id] || {};
+      if (rel.version) r.shipped_version = rel.version;
+      if (rel.ts) r.shipped_ts = rel.ts;
+    }
+    // The lifecycle rows chiefd serves beside the board row (chief/boardcache.go,
+    // SPEC-056 ### CDT-872 AC2): the set is omitempty, so a run the window
+    // records no lifecycle row for carries none.
+    if (d.lifecycle.length) r.lifecycle = d.lifecycle;
+    // The day's decision cards, the digest read's own field (chief/digest.go's
+    // fillTodayDigest): the ticket's recorded cards, narrowed to the day the
+    // recorded clock names.
+    if (d.ticket && TODAY_CARDS[d.ticket]) {
+      const cards = TODAY_CARDS[d.ticket].cards || [];
+      const today = cards.filter((c) => String(c.ts).slice(0, 10) === DIGEST_DAY);
+      if (today.length) r.today_cards = today;
+    }
     r.needs_operator = !!d.needsOperator;
     return r;
   }

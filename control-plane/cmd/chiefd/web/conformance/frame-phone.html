@@ -3,11 +3,11 @@
 <!-- CDT-763-F2 P2-1 (TL re-review of the QA fix wave), amended by CDT-763-F6
      (driver item P1): the phone render's true 390 px viewport. chromium clamps
      --window-size (measured in chief-conformance:cdt-714: --window-size=390,844
-     lands innerWidth 500, data-screen=desktop, #summary-runlist hidden), so a
-     phone shot rides this page: an iframe of exactly 390 px, the same channel
+     lands innerWidth 500, data-screen=desktop, the phone surfaces off the page),
+     so a phone shot rides this page: an iframe of exactly 390 px, the same channel
      frame390.html gives the geometry lane. The frame's src carries this page's
      own query, so render-boot.js runs inside the frame and seeds the frame's
-     theme, view, and open state (?theme, ?open=menu).
+     theme, view, and open state (?theme, ?open=sheet).
 
      F6 (P1): the frame sits at the capture's ORIGIN — the body carries no
      centring box — so the phone shot is the frame's own 390x844 rows. The shot
@@ -40,18 +40,27 @@ function report() {
     var d = f.contentDocument;
     var b = d.body;
     var w = f.contentWindow;
-    var list = d.getElementById("summary-runlist");
-    var btn = d.getElementById("mobile-nav");
-    var menu = d.getElementById("mobile-nav-menu");
+    var rail = d.querySelector("header .viewnav");
+    var links = rail
+      ? rail.querySelectorAll('button[data-conf="sidebar-link"]').length : 0;
+    var cur = d.querySelector('header .viewnav button[aria-current="page"]');
+    // CDT-872 AC4/AC5: the phone's own surfaces — the halt cards, the running
+    // strip, the digest rows, the chat chips, the Runs rows. A phone shot is
+    // settled when the page has painted the view it names, so the proof reads
+    // the markup the shipped page builds.
+    var painted = d.querySelectorAll(
+      '#inbox-list .phone-halt-card, #inbox-list .inbox-row, '
+      + '#board-rows .board-row, #summary-needs .line, #summary-ships .line, '
+      + '#chat-mentions .chat-chip').length;
+    var strip = d.getElementById("needs-now");
     var r = f.getBoundingClientRect();
     out = "inner=" + w.innerWidth + "x" + w.innerHeight
       + " screen=" + (b.dataset.screen || "-")
       + " view=" + (b.dataset.view || "-")
-      + " runlist=" + (list && !list.hidden ? "shown" : "hidden")
-      + " rows=" + (list ? list.children.length : -1)
-      + " menu=" + (menu && !menu.hidden ? "open" : "closed")
-      + " expanded=" + (btn ? btn.getAttribute("aria-expanded") : "-")
-      + " open-class=" + (btn && btn.classList.contains("open") ? "on" : "off")
+      + " strip=" + (strip && !strip.hidden ? "shown" : "hidden")
+      + " painted=" + painted
+      + " rail=" + links
+      + " current=" + (cur ? cur.id : "-")
       + " dark=" + (b.classList.contains("dark") ? "on" : "off")
       // The crop proof: the frame box inside this page's viewport. The shot
       // keeps rows 0..843 of columns 0..389, so the frame must sit at 0,0.
@@ -59,8 +68,8 @@ function report() {
       + " host=" + innerWidth + "x" + innerHeight;
   } catch (err) { out = ""; }
   if (out) last = out;
-  var settled = /screen=mobile/.test(last) && /view=summary/.test(last)
-    && /runlist=shown/.test(last) && !/rows=0\b/.test(last);
+  var settled = /screen=mobile/.test(last) && /rail=4\b/.test(last)
+    && !/painted=0\b/.test(last);
   if (settled || tries >= 400) {
     document.getElementById("conf-render").textContent = last || "unreadable";
     return;

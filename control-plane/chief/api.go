@@ -121,6 +121,12 @@ func (c *Chief) apiRuns(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	// The digest gate (SPEC-056 ### CDT-872 AC2): the Today page asks for the
+	// day's decision cards with the rows; every other read stays the plain board
+	// read and pays no ledger walk.
+	if wantsTodayDigest(r.URL.Query()) {
+		c.fillTodayDigest(r.Context(), runs, c.now())
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 }
 
