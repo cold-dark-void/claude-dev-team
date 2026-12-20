@@ -386,17 +386,32 @@ func (p *shimProcess) Steer(message string) error {
 // carries none. It is the canonical reader for both the agent package and the
 // hostadapter (SPEC-057 CDT-855-C1 AC2).
 func FrameRequestID(line string) int {
+	id, ok := frameRequestID(line)
+	if !ok {
+		return 0
+	}
+	return id
+}
+
+// frameRequestID is FrameRequestID with the sentinel kept apart from the id:
+// JSON-RPC id 0 is a real id — the Grok host asks its `ask_user_question` with
+// id 0 (probe P-GK-ASK-2), and this client sends its `initialize` with the same
+// id — so a caller that must watch one answers on the flag, never on the number
+// (SPEC-044 CDT-854 review 2, SPEC-059 ### CDT-883 AC2). ok is false only for a
+// frame that carries no id at all: a notification, a plain-text line, and a line
+// that is not JSON.
+func frameRequestID(line string) (int, bool) {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || trimmed[0] != '{' {
-		return 0
+		return 0, false
 	}
 	var frame struct {
 		ID *int `json:"id"`
 	}
 	if json.Unmarshal([]byte(trimmed), &frame) != nil || frame.ID == nil {
-		return 0
+		return 0, false
 	}
-	return *frame.ID
+	return *frame.ID, true
 }
 
 // Stop signals the runner through its shim and waits for the exit: SIGTERM,

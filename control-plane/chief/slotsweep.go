@@ -30,10 +30,11 @@ func (s slotSweepRelease) Line() string {
 // CDT-838 AC2). It runs on the takeover scan, so the first pass lands at
 // startup and one follows every halt-watch tick.
 //
-// The rule is the run's replayed state: a named halt other than the parked
-// halted:workflow_halt, completed, or failed. A parked run holds its slot
-// until the operator's close (SPEC-044 CDT-731 AC7, D8), and every other state
-// is a live run that is entitled to its slot.
+// The rule is the run's replayed state: a named halt other than a parked one —
+// halted:workflow_halt (SPEC-044 CDT-731 AC7, D8) and halted:operator_ask
+// (SPEC-059 ### CDT-883 AC1) hold their slot for the operator — completed, or
+// failed. A parked run holds its slot until the operator's close, and every
+// other state is a live run that is entitled to its slot.
 //
 // The sweep's act on a run is the release and nothing else:
 //
@@ -97,7 +98,7 @@ func sweepReleasesState(st *journal.State) bool {
 	if st.IsSuspended() {
 		return true
 	}
-	return st.Status == journal.StatusHalted && !st.IsParkedWorkflow()
+	return st.Status == journal.StatusHalted && !st.IsParked()
 }
 
 // logSlotSweep writes one line per slot the sweep released. A released slot

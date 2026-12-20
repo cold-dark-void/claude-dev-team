@@ -245,6 +245,7 @@ func TestEdgeGuardRefusesAnAmbiguousEventPair(t *testing.T) {
 			"running-halted-reconcile_failed", "running-halted-budget_exhausted",
 			"running-halted-operator_halt", "running-halted-handshake_failed",
 			"running-halted-premise_undelivered", "running-halted-workflow_halt",
+			"running-halted-operator_ask",
 		}},
 		{"claimed", "run_halted", []string{"claimed-halted-stalled", "claimed-halted-operator_halt"}},
 	}
@@ -366,9 +367,10 @@ func TestLoadIsSilentOnSharedEventPairs(t *testing.T) {
 		}
 	}
 	// Every named halt is reachable from running: one edge per reason in
-	// journal.HaltReasons, workflow_halt (CDT-690) included.
-	if n := groups["running\x00run_halted"]; n != 8 {
-		t.Errorf("running + run_halted edges = %d, want 8", n)
+	// journal.HaltReasons, workflow_halt (CDT-690) and operator_ask (CDT-883)
+	// included.
+	if n := groups["running\x00run_halted"]; n != 9 {
+		t.Errorf("running + run_halted edges = %d, want 9", n)
 	}
 	if n := groups["claimed\x00run_halted"]; n != 2 {
 		t.Errorf("claimed + run_halted edges = %d, want 2", n)

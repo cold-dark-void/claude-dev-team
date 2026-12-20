@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 )
 
@@ -123,6 +124,16 @@ type Capture struct {
 	// title the host printed with its ask. "" alongside permOpen false is the
 	// no-request state.
 	permTool string
+	// askOpen is the "this client has one unanswered question ask" flag
+	// (SPEC-059 ### CDT-883 AC1). It is the sentinel — never the id: the agent's
+	// ask request ids start at 0 (probe P-GK-ASK-2 answered its ask with id 0),
+	// the id this client sends its `initialize` with, so an ask with id 0 must
+	// park.
+	askOpen bool
+	// ask is the open question, valid only while askOpen is true: the request id
+	// the answer must echo, the tool call and session it binds, and the questions
+	// to put to the operator.
+	ask acpwire.AskRequest
 }
 
 // captureLog is where a capture names a response it cannot match: chiefd's
@@ -345,6 +356,27 @@ func (c *Capture) readFrame(line string) {
 				c.permOpen, c.permID, c.permTool = true, id, tool
 			}
 		}
+		// The question ask the host asks its client (SPEC-059 ### CDT-883 AC1):
+		// the newest open ask is the one the run parks on, and the same
+		// ask-answered flag keeps the transport's turn-cancel leg shut while it
+		// stands. An ask the client answered is not re-opened by the same id.
+		if sp.AskRequestFromLine != nil {
+			if ask, ok := sp.AskRequestFromLine(line); ok &&
+				(!c.askOpen || ask.RequestID >= c.ask.RequestID) {
+				c.askOpen, c.ask = true, ask
+			}
+		}
+		// The host's witness that it took the answer to the open ask: the pair
+		// closes on this stamp and never on the write (SPEC-044 CDT-828 AC2's
+		// rule, reused). An un-armed id records nothing, and the ask closes only
+		// when the resolution names its own tool call.
+		if sp.AskResolvedFromLine != nil && c.askOpen {
+			if toolCallID, ok := sp.AskResolvedFromLine(line); ok &&
+				toolCallID == c.ask.ToolCallID && c.armed[c.ask.RequestID] {
+				c.recordAnswer(c.ask.RequestID, "")
+				c.askOpen, c.ask = false, acpwire.AskRequest{}
+			}
+		}
 		if sp.SessionTextFromLine != nil {
 			c.appendText(sp.SessionTextFromLine(line))
 			return
@@ -456,6 +488,27 @@ func (c *Capture) CapturedPermissionRequest() (int, string, bool) {
 	return c.permID, c.permTool, true
 }
 
+// CapturedAsk reports the question request the host asked and this client has
+// not answered (SPEC-059 ### CDT-883 AC1): the request id its answer must echo,
+// the tool call and session it binds to, and every question with each option's
+// label. ok is false for a host whose spec names no ask decoder, and for an ask
+// this client answered; the id it reports can be 0 — the agent's own request ids
+// start there — so the open state keys on a flag, never on the id. It satisfies
+// the agent package's AskSource seam, the same per-run capture the session id,
+// the progress time, and the banner tail ride.
+func (c *Capture) CapturedAsk() (acpwire.AskRequest, bool) {
+	sp, known := specs[c.host]
+	if !known || sp.AskRequestFromLine == nil {
+		return acpwire.AskRequest{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.askOpen {
+		return acpwire.AskRequest{}, false
+	}
+	return c.ask, true
+}
+
 // PermissionRefusalFrame encodes this client's refusal of one permission
 // request — the cancelled outcome that leaves the tool call unrun (SPEC-044
 // ### CDT-854 AC2). ok is false for a host whose spec names no refusal frame:
@@ -548,18 +601,28 @@ func (c *Capture) noteResponseAnswer(line string) {
 		// own handshake cannot witness a correction written later.
 		return
 	}
-	ans := steerAnswer{stamp: journal.FormatTS(time.Now().UTC())}
+	errText := ""
 	if len(frame.Error) != 0 {
-		ans.errText = steerAnswerError(frame.Error)
-		if ans.errText == "" {
-			ans.errText = "host refused the steer frame"
+		errText = steerAnswerError(frame.Error)
+		if errText == "" {
+			errText = "host refused the steer frame"
 		}
 	}
+	c.recordAnswer(id, errText)
+}
+
+// recordAnswer stamps the moment the capture witnessed one armed request id
+// answered, with the host's message when the answer was a refusal ("" for a
+// successful one). One answer per armed id: a late second answer changes
+// nothing, and the watch ends with the stamp.
+//
+// It runs under the capture's mutex, the way every readFrame reading does.
+func (c *Capture) recordAnswer(id int, errText string) {
+	ans := steerAnswer{stamp: journal.FormatTS(time.Now().UTC()), errText: errText}
 	if c.answered == nil {
 		c.answered = map[int]steerAnswer{}
 	}
 	c.answered[id] = ans
-	// One answer per armed id: a late second answer changes nothing.
 	delete(c.armed, id)
 }
 
@@ -644,8 +707,11 @@ func (c *Capture) Idle() (bool, bool) {
 // boundary the stream carried and this client has not stopped. ok is false for
 // a transport that names no cancel frame, for a stream with no unstopped
 // boundary, for a session the host has not named yet (the cancel addresses one
-// by id), and for a boundary that landed before haltTS — the halt stops the
-// work that follows it, never the turn its own card landed in. An unparsable
+// by id), for a boundary that landed before haltTS — the halt stops the
+// work that follows it, never the turn its own card landed in — and for a
+// session with an open question ask (SPEC-059 ### CDT-883 AC1/AC4): the cancel
+// answers the tool call the operator's answer belongs to, and that is the
+// `mid_turn_abort` a parked ask must never induce. An unparsable
 // haltTS stops on the boundary: a run parked on a halt is stopped work.
 func (c *Capture) CapturedToolStop(haltTS string) (string, bool) {
 	sp, known := specs[c.host]
@@ -654,7 +720,7 @@ func (c *Capture) CapturedToolStop(haltTS string) (string, bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.toolStopPending || c.toolTS.IsZero() || c.id == "" {
+	if !c.toolStopPending || c.toolTS.IsZero() || c.id == "" || c.askOpen {
 		return "", false
 	}
 	if haltTS != "" {

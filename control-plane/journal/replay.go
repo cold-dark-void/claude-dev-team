@@ -293,10 +293,10 @@ func (s *State) applyStint(ev Event) error {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return fmt.Errorf("%w: stint_started: %v", ErrReplayInconsistent, err)
 	}
-	// The stint is legal from running, and from the parked workflow halt
-	// whose session stays alive (SPEC-044 CDT-731 AC2): it moves its own
-	// count and never leaves the halt.
-	if s.Status != StatusRunning && !s.IsParkedWorkflow() {
+	// The stint is legal from running, and from a parked halt whose session
+	// stays alive (SPEC-044 CDT-731 AC2, SPEC-059 ### CDT-883 AC1): it moves its
+	// own count and never leaves the halt.
+	if s.Status != StatusRunning && !s.IsParked() {
 		return fmt.Errorf("%w: stint_started from %s", ErrTransition, s.Name())
 	}
 	if p.Stint != s.Stint+1 {
@@ -314,10 +314,10 @@ func (s *State) applyHeartbeat(ev Event) error {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return fmt.Errorf("%w: heartbeat: %v", ErrReplayInconsistent, err)
 	}
-	// The heartbeat is legal from running, and from the parked workflow halt
-	// whose session stays alive (SPEC-044 CDT-731 AC2): it refreshes the
-	// liveness reading and never leaves the halt.
-	if s.Status != StatusRunning && !s.IsParkedWorkflow() {
+	// The heartbeat is legal from running, and from a parked halt whose session
+	// stays alive (SPEC-044 CDT-731 AC2, SPEC-059 ### CDT-883 AC1): it refreshes
+	// the liveness reading and never leaves the halt.
+	if s.Status != StatusRunning && !s.IsParked() {
 		return fmt.Errorf("%w: heartbeat from %s", ErrTransition, s.Name())
 	}
 	if p.Token != s.Token || p.Owner != s.Owner {
@@ -331,15 +331,15 @@ func (s *State) applyHeartbeat(ev Event) error {
 
 // applyProgress folds one run_progress row in (SPEC-044 CDT-671 AC2). The row
 // is legal from running — a claimed run has no session to read output from —
-// and from the parked workflow halt whose session stays alive (SPEC-044
-// CDT-731 AC2). It moves the progress reading alone: HeartbeatTS is untouched,
-// so the watchdog keeps its own input.
+// and from a parked halt whose session stays alive (SPEC-044 CDT-731 AC2,
+// SPEC-059 ### CDT-883 AC1). It moves the progress reading alone: HeartbeatTS is
+// untouched, so the watchdog keeps its own input.
 func (s *State) applyProgress(ev Event) error {
 	var p ProgressPayload
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return fmt.Errorf("%w: run_progress: %v", ErrReplayInconsistent, err)
 	}
-	if s.Status != StatusRunning && !s.IsParkedWorkflow() {
+	if s.Status != StatusRunning && !s.IsParked() {
 		return fmt.Errorf("%w: run_progress from %s", ErrTransition, s.Name())
 	}
 	if _, err := ParseTS(p.LastOutputTS); err != nil {
@@ -465,10 +465,13 @@ func (s *State) applyHalted(ev Event) error {
 	// The fold's halt edges, stated once: from claimed and running (AC6), from
 	// the parked workflow halt (SPEC-044 CDT-731 AC7), and from the suspended
 	// run (SPEC-054 D5). The two parked edges take the operator's close alone —
-	// the halt-to-halt edge and the abandoned park.
+	// the halt-to-halt edge and the abandoned park. From the parked ask a halt
+	// lands on its own edge (SPEC-059 ### CDT-883 AC4): a workflow halt that
+	// arrives while the question is parked composes with it — the row lands, the
+	// park moves to the card, and the open ask is untouched at the transport.
 	closable := s.IsParkedWorkflow() || s.IsSuspended()
 	if s.Status != StatusClaimed && s.Status != StatusRunning &&
-		!(closable && p.Reason == ReasonOperatorHalt) {
+		!(closable && p.Reason == ReasonOperatorHalt) && !s.IsParkedAsk() {
 		return fmt.Errorf("%w: run_halted from %s", ErrTransition, s.Name())
 	}
 	if p.RetryBudget < 0 {
@@ -540,8 +543,10 @@ func (s *State) applyResumed(ev Event) error {
 	// reason carries budget 0 (run.RetryBudgets), so a spent check on it
 	// refuses a resume that spends nothing — the operator's own verb is the
 	// reason's only recovery path, and the takeover scan keeps refusing it.
-	// Every other halt keeps the spent check.
-	if s.Halt.Remaining < 1 && s.Halt.Reason != ReasonWorkflowHalt &&
+	// halted:operator_ask joins it too (SPEC-059 ### CDT-883 AC2): the answer is
+	// a steer, and a resume that spends nothing cannot be refused for want of a
+	// budget. Every other halt keeps the spent check.
+	if s.Halt.Remaining < 1 && !isParkedReason(s.Halt.Reason) &&
 		s.Halt.Reason != ReasonOperatorHalt {
 		return fmt.Errorf("%w: %s budget %d is spent", ErrBudgetExhausted, s.Halt.Reason, s.Halt.Budget)
 	}

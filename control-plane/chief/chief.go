@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
@@ -2020,6 +2021,15 @@ type HaltReport struct {
 	// shape keeps every key it reads and sees one more on a card halt only.
 	// TestHaltsSurfaceKeepsItsShapeWithTheAdditiveField pins both key sets.
 	BlockingCondition string `json:"blocking_condition,omitempty"`
+	// Ask is the question a parked ask names (SPEC-059 ### CDT-883 AC1): every
+	// question's text with each option's label and description, plus the
+	// tool-call/request binding and the session id the operator's answer must
+	// echo. Decoded off the halt row's own detail by the one ask codec, so the
+	// card words the question from the journal alone — across a chiefd restart
+	// included. nil on every halt no ask asked — the same additive law as gate,
+	// rationale, and blocking_condition, pinned by
+	// TestHaltsSurfaceKeepsItsShapeWithTheAdditiveField.
+	Ask *acpwire.AskRequest `json:"ask,omitempty"`
 }
 
 // workflowHaltQuestion parses the card question out of a workflow halt's
@@ -2048,14 +2058,21 @@ func haltQuestion(detail string) (blocking, gate, rationale string) {
 	return m[1], m[2], m[3]
 }
 
-// haltReport builds one HaltReport from a replayed halt row.
+// haltReport builds one HaltReport from a replayed halt row. The two detail
+// readers are the closed pair: the card-sentence reader for a workflow halt,
+// the ask codec for a parked ask (SPEC-059 ### CDT-883 AC1). A detail neither
+// reader claims serves its reason alone.
 func haltReport(runID string, h journal.Halt) HaltReport {
 	blocking, gate, rationale := haltQuestion(h.Detail)
-	return HaltReport{
+	rep := HaltReport{
 		RunID: runID, Seq: h.Seq, Reason: h.Reason, Detail: h.Detail,
 		Gate: gate, Rationale: rationale, BlockingCondition: blocking,
 		Budget: h.Budget, Remaining: h.Remaining, TS: h.TS,
 	}
+	if ask, asked := acpwire.DecodeAskHaltDetail(h.Detail); asked {
+		rep.Ask = &ask
+	}
+	return rep
 }
 
 // Runs reports every run in the journal (AC2): the replayed state of each,

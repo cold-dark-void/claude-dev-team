@@ -93,6 +93,12 @@ var (
 	// raises it.
 	ErrWorkflowHalt = errors.New("agent: the run workflow halted on its decision-card")
 
+	// ErrOperatorAsk ends a supervision whose session asked its operator a
+	// question the host left open (SPEC-059 ### CDT-883 AC1): the run lands in
+	// the named halt halted:operator_ask, its session and slot stay live, and the
+	// error names the question. A session that asks nothing never raises it.
+	ErrOperatorAsk = errors.New("agent: the run asked its operator a question")
+
 	// ErrTicketID refuses a ticket id that is not a safe file name. The id
 	// names the ticket's decision-card ledger under .claude/autopilot/
 	// (CDT-690 AC3), so a path separator or a ".." segment never reaches a path.

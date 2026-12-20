@@ -174,7 +174,7 @@ func (a *answerAgent) Steer(ctx context.Context, eng *journal.Engine,
 		return err
 	}
 	if st.Status != journal.StatusRunning {
-		if !st.IsParkedWorkflow() {
+		if !st.IsParked() {
 			return agent.ErrNotRunning
 		}
 		if err := m.Resume(ctx, st.Owner, st.Token); err != nil {
@@ -859,6 +859,7 @@ func TestHaltsSurfaceKeepsItsShapeWithTheAdditiveField(t *testing.T) {
 		"the gate needs your ruling")
 	seedHaltedRun(t, eng, "cdt-871-quiet", "CDT-871", run.ReasonStalled,
 		"no progress in 3600s")
+	seedAskRun(t, eng, "cdt-883", "CDT-883", probeAsk(t))
 	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{slug: "cdt-871"},
 		&fakeModels{}, &fakePhone{})
 	srv := httptest.NewServer(c.Handler())
@@ -892,9 +893,14 @@ func TestHaltsSurfaceKeepsItsShapeWithTheAdditiveField(t *testing.T) {
 	card := append(append([]string{}, shipped...),
 		"blocking_condition", "gate", "rationale")
 	sort.Strings(card)
+	// SPEC-059 ### CDT-883 AC1: a parked question adds exactly one key — the ask
+	// payload the Needs-you card prints — and keeps every shipped one.
+	askRow := append(append([]string{}, shipped...), "ask")
+	sort.Strings(askRow)
 	for name, want := range map[string][]string{
 		"cdt-871-quiet": shipped,
 		"cdt-871":       card,
+		"cdt-883":       askRow,
 	} {
 		got, ok := keys[name]
 		if !ok {

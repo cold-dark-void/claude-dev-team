@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
 // The Chief's answer verb (SPEC-056 ### CDT-871 AC4): the ruling the Needs-you
@@ -135,6 +137,8 @@ type AnswerResult struct {
 	// (SPEC-044 ### CDT-854 AC1's link law).
 	CorrectionSeq int64 `json:"correction_seq"`
 	// Gate is the halt's gate, and Decision the verdict the verb mapped to.
+	// An ask answer names no gate — there is no card for a question — and its
+	// decision is the ask's own reading (AnswerAskAnswered/AnswerAskStopped).
 	Gate     string `json:"gate"`
 	Decision string `json:"decision"`
 	// State is the run's state after the verb landed.
@@ -171,7 +175,9 @@ func answerDecision(gate, verb string) (string, error) {
 // read without writing, and only an open halt — a row the board serves
 // needs_operator with a served halt, carrying the fields the writer accepts —
 // reaches the writes. Every refusal writes nothing: no card, no journal row, and
-// the run is not resumed.
+// the run is not resumed. A halt parked on an ask answers by the same verb
+// through the ask path (SPEC-059 ### CDT-883 AC2, SCOPE-Q-3): a question names
+// no gate and has no card, so its ruling is the run's tool result.
 //
 // The accepted answer is the run's correction: it rides the shipped steer path
 // (Chief.Correct), which journals the agent.steer intent row and resumes a run
@@ -202,6 +208,9 @@ func (c *Chief) Answer(ctx context.Context, req AnswerRequest) (AnswerResult, er
 	if rs.Halt == nil || !rs.NeedsOperator {
 		return AnswerResult{}, fmt.Errorf("%w: %s is %s", ErrNotAnswerable,
 			req.RunID, rs.State)
+	}
+	if rs.Halt.Reason == run.ReasonOperatorAsk {
+		return c.answerAsk(ctx, rs, text, req.Verb)
 	}
 	if rs.Halt.Gate == "" {
 		// No gate asked, so there is no verdict to record: the card writer's
@@ -261,6 +270,63 @@ func isAnswerVerb(verb string) bool {
 		}
 	}
 	return false
+}
+
+// The ask answer's readings (SPEC-059 ### CDT-883 AC2, SCOPE-Q-3): what the
+// ruling did, named in the answer payload. These stand outside the card
+// writer's decision vocabulary on purpose — an ask has no card, so chiefd
+// invents no verdict for it, and the payload words the effect of the verb.
+const (
+	// AnswerAskAnswered is a resume on a parked ask: the ruling landed as the
+	// run's tool result on the same session.
+	AnswerAskAnswered = "answered"
+	// AnswerAskStopped is a stop on a parked ask: the run closed, its turn
+	// never cancelled (AC4).
+	AnswerAskStopped = "stopped"
+)
+
+// answerAsk rules a halt parked on an ask (SPEC-059 ### CDT-883 AC2,
+// SCOPE-Q-3). The ruling is the answer to the question, so it rides the shipped
+// correction path — Chief.Correct, which the adapter answers with the ask's
+// response frame on the same session id — and the run resumes from its park by
+// the shipped resume door. No gate is required and no decision card is written:
+// the journal's agent.steer row is the record of the ruling, and the host's own
+// tool result is the proof the answer landed. The verbs an ask takes are two —
+// resume answers the question and continues the same session, stop closes the
+// run through the shipped stop verb — and every other verb is the typed refusal
+// the card path gives a ruling it cannot record.
+func (c *Chief) answerAsk(ctx context.Context, rs RunStatus, text, verb string) (AnswerResult, error) {
+	if verb != AnswerResume && verb != AnswerStop {
+		return AnswerResult{}, fmt.Errorf("%w: an ask answer is %q (answer the "+
+			"question, on the same session) or %q (close the run) — an ask names "+
+			"no gate, so %q has nothing to rework", ErrInvalid, AnswerResume,
+			AnswerStop, verb)
+	}
+	decision := AnswerAskAnswered
+	seq := int64(0)
+	if verb == AnswerResume {
+		if err := c.Correct(ctx, CorrectRequest{RunID: rs.RunID, Message: text}); err != nil {
+			return AnswerResult{}, err
+		}
+		answerSeq, err := c.answerLink(ctx, rs.RunID, text)
+		if err != nil {
+			return AnswerResult{}, err
+		}
+		seq = answerSeq
+	} else {
+		decision = AnswerAskStopped
+		if _, err := c.Stop(ctx, rs.RunID); err != nil {
+			return AnswerResult{}, err
+		}
+	}
+	state := rs.State
+	if after, err := c.Run(ctx, rs.RunID); err == nil {
+		state = after.State
+	}
+	return AnswerResult{
+		RunID: rs.RunID, Seq: seq, CorrectionSeq: seq,
+		Decision: decision, State: state,
+	}, nil
 }
 
 // answerLink reads the journal seq of the correction the answer just landed as:

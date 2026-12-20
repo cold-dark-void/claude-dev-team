@@ -31,6 +31,15 @@ const ReasonWorkflowHalt = "workflow_halt"
 // state (SPEC-044 CDT-731 AC7) — the fold's one halt-to-halt edge.
 const ReasonOperatorHalt = "operator_halt"
 
+// ReasonOperatorAsk is the parked halt of a session that asked its operator a
+// question (SPEC-059 ### CDT-883 AC1): the `ask_user_question` call the host
+// left open, waiting on its client. Like workflow_halt it parks the run with the
+// session alive and the slot held; unlike it, the row's detail is the question
+// and its options, no decision-card stands behind it, and its close is the
+// operator's answer injected as that tool call's result on the same session. The
+// reason's retry budget lives in the run package and stays 0.
+const ReasonOperatorAsk = "operator_ask"
+
 // HaltReasons is the closed set of named halt states (AC6). Each one carries a
 // reason and a retry budget in State.Halt; the budgets live in the run package.
 var HaltReasons = []string{
@@ -42,6 +51,7 @@ var HaltReasons = []string{
 	"handshake_failed",    // the host never opened the session the client asked for (CDT-679)
 	"premise_undelivered", // the session never took the work premise it started with (CDT-671)
 	ReasonWorkflowHalt,    // the workflow's own last decision-card said halt (CDT-690)
+	ReasonOperatorAsk,     // the session asked its operator a question (SPEC-059 CDT-883)
 }
 
 func ValidHaltReason(s string) bool {
@@ -230,12 +240,38 @@ func (s *State) IsParkedWorkflow() bool {
 		s.Halt.Reason == ReasonWorkflowHalt
 }
 
+// IsParkedAsk reports whether the state is the parked halt of a session that
+// asked its operator a question (SPEC-059 ### CDT-883 AC1). Its session stays
+// alive beside the halt, so it shares every reading the workflow park tolerates;
+// what sets it apart is the close — the operator's answer, not a card.
+func (s *State) IsParkedAsk() bool {
+	return s != nil && s.Status == StatusHalted && s.Halt != nil &&
+		s.Halt.Reason == ReasonOperatorAsk
+}
+
+// IsParked reports the fold's parked states: the named halts whose session stays
+// alive beside the halted state (SPEC-044 CDT-731 AC2, SPEC-059 ### CDT-883
+// AC1). Liveness rows, reading rows, the slot hold, and the operator's close ride
+// this predicate; the card-specific reads name their own park (IsParkedWorkflow,
+// IsParkedAsk) because what closes each one differs.
+func (s *State) IsParked() bool {
+	return s.IsParkedWorkflow() || s.IsParkedAsk()
+}
+
 // IsSuspended reports the parked state SPEC-054 adds: the runner is unloaded,
 // the slot is released, and only an operator resume moves the run (D6). Every
 // liveness, watchdog, and takeover reading answers "nothing to read" from this
 // predicate — the state carries no live session to judge.
 func (s *State) IsSuspended() bool {
 	return s != nil && s.Status == StatusSuspended
+}
+
+// isParkedReason reports the closed-set reasons that park a run: the named halts
+// whose session stays alive and whose resume window re-opens at every
+// run_resumed, because the operator's answer is the reason's only recovery path
+// and it spends no retry budget (SPEC-044 CDT-731 AC3, SPEC-059 ### CDT-883 AC1).
+func isParkedReason(reason string) bool {
+	return reason == ReasonWorkflowHalt || reason == ReasonOperatorAsk
 }
 
 // HaltPriorCount is the halt count a reason's remaining retry budget derives
@@ -250,7 +286,7 @@ func (s *State) HaltPriorCount(reason string) int {
 		if h.Reason != reason {
 			continue
 		}
-		if reason == ReasonWorkflowHalt && h.Resumed {
+		if isParkedReason(reason) && h.Resumed {
 			continue
 		}
 		n++

@@ -56,7 +56,7 @@ func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
 	if err != nil {
 		return StopResult{}, err
 	}
-	parked := st.IsParkedWorkflow()
+	parked := st.IsParked()
 	if st.Status != journal.StatusRunning && st.Status != journal.StatusClaimed &&
 		!parked && !st.IsSuspended() {
 		return StopResult{}, fmt.Errorf(

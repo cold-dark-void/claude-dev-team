@@ -113,6 +113,27 @@ type spec struct {
 	// `stopReason: "end_turn"`. A nil frame means the transport names no
 	// cancel, and the halt's stop leg writes nothing there.
 	TurnCancelFrame func(sessionID string) string
+
+	// AskRequestFromLine decodes one `ask_user_question` request the host asks
+	// its client (SPEC-059 ### CDT-883 AC1): the question the session posed, the
+	// request id its answer must echo, and the tool call and session it binds
+	// to. nil means the host asks its client no question — Claude Code, omp, and
+	// mini-swe stream their tool frames as observations and wait on no answer,
+	// so there is nothing to park on their transports.
+	AskRequestFromLine func(line string) (acpwire.AskRequest, bool)
+
+	// AskResolvedFromLine decodes the host's witness that an interaction it
+	// asked for is resolved (SPEC-059 ### CDT-883 AC2): the tool call it names.
+	// It is the reading the answer's pair closes on — the host's own witness that
+	// it took the operator's answer, never the client's write.
+	AskResolvedFromLine func(line string) (toolCallID string, ok bool)
+
+	// AskAnswerFrame encodes the operator's answer to one parked ask — the
+	// accepted-answer response of the ask's own request id (SPEC-059 ### CDT-883
+	// AC2). It pairs with AskRequestFromLine and answers nothing without the
+	// operator: a blank answer writes no frame, because a run that picks its own
+	// option is the CDT-854 class of bug (AC3).
+	AskAnswerFrame func(ask acpwire.AskRequest, answer string) (string, bool)
 }
 
 // The ACP request ids of the client handshake, pinned to the recorded probe
@@ -596,6 +617,51 @@ func acpTurnCancelFrame(sessionID string) string {
 		"params", json.RawMessage(omniJSON("sessionId", sessionID)))
 }
 
+// acpAskAnswerFrame is the client's answer to one parked `ask_user_question`
+// (SPEC-059 ### CDT-883 AC2, probe P-GK-ASK-2, recorded in
+// testdata/grok-acp-ask-frames.jsonl): the JSON-RPC response to the ask's own
+// request id, carrying the `accepted` outcome and the operator's answer keyed by
+// each question's text. The frame answers the request the agent is blocked on,
+// so the answer is that tool call's result on the SAME session — the probe shows
+// the tool returning `User has answered your questions: "<question>"="<answer>"`
+// and the session continuing its turn (`stopReason: "end_turn"`). It is not a
+// `session/prompt`: a prompt is a new turn, never the result the blocked call
+// waits for.
+//
+// The operator's text answers every question of the parked ask — the tool's own
+// answer form is a map keyed by question, and the probe recorded one question per
+// ask. It is carried verbatim: an option label the host offered and free typed
+// text are both the value, so the host accepts either (the recording pins both).
+//
+// A blank answer writes nothing: the run never answers its own ask, and no
+// accepted frame lands without the operator's ruling (AC3).
+func acpAskAnswerFrame(ask acpwire.AskRequest, answer string) (string, bool) {
+	text := strings.TrimSpace(answer)
+	if text == "" || len(ask.Questions) == 0 {
+		return "", false
+	}
+	answers := make(map[string]string, len(ask.Questions))
+	for _, q := range ask.Questions {
+		answers[q.Question] = text
+	}
+	// The host's own bytes carry no HTML escapes, and json.Marshal adds them;
+	// the encoder is turned off so an operator's answer reaches the host as
+	// written.
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(answers); err != nil {
+		return "", false
+	}
+	raw := json.RawMessage(strings.TrimSuffix(b.String(), "\n"))
+	return omniJSON(
+		"jsonrpc", "2.0",
+		"id", ask.RequestID,
+		"result", json.RawMessage(omniJSON(
+			"outcome", acpwire.AskOutcomeAccepted,
+			"answers", raw))), true
+}
+
 // ompTextDelta is omp's session-text source: the delta of one streamed
 // text_delta event (matrix (b) P-OMP-C-B: `--mode json` streamed
 // {"type":"message_update","assistantMessageEvent":{"type":"text_delta",
@@ -761,6 +827,14 @@ var specs = map[Host]spec{
 		// the halt's stop leg on this transport cancels the turn: the frame the
 		// probe proved the agent honors mid-turn.
 		TurnCancelFrame: acpTurnCancelFrame,
+		// `ask_user_question` is the one frame on this transport whose answer is
+		// a question, not a permission (SPEC-059 ### CDT-883, probe P-GK-ASK-2):
+		// the agent asks `_x.ai/ask_user_question` and leaves the tool call open
+		// until its client answers, so the ask parks the run as a Needs-you halt
+		// and the operator's ruling answers it on the same session.
+		AskRequestFromLine:  acpwire.AskRequestFrame,
+		AskAnswerFrame:      acpAskAnswerFrame,
+		AskResolvedFromLine: acpwire.AskResolvedToolCallID,
 	},
 
 	// omp — RPC mode is the steerable route (P-OMP-C-C: the

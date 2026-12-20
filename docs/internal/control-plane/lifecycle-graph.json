@@ -185,6 +185,16 @@
       "notes": "The run's own workflow ended in a decision-card halt: the last card of the ticket ledger carries decision \"halt\" with a blocking condition (SPEC-033 M6/M13, CDT-690 AC3). The halt detail names the condition as bc=<n>. The verdict is the plugin's, so the takeover never re-spawns it and the budget is 0 — the ticket needs the operator's decision."
     },
     {
+      "id": "halted:operator_ask",
+      "kind": "run-state",
+      "label": "Halted: operator ask",
+      "order": 24,
+      "terminal": false,
+      "defined_at": "control-plane/journal/state.go:41",
+      "source": "control-plane/agent/agent.go:2384",
+      "notes": "The Grok ACP session called ask_user_question and the host left the tool call open waiting for its operator (SPEC-059 ### CDT-883 AC1). The halt detail carries the question itself — every question's text, each option's label, and the request binding the answer echoes. The run answers it never: budget 0, the session alive, the slot held, and the operator's answer on the same session is the only resume."
+    },
+    {
       "id": "completed",
       "kind": "run-state",
       "label": "Completed",
@@ -848,7 +858,59 @@
       "guards": [],
       "defined_at": "control-plane/journal/replay.go:409",
       "source": "specs/core/SPEC-044-chiefd-startup-takeover.md:1306",
-      "notes": "The stop verb takes the parked state (SPEC-044 CDT-731 AC7): the close stops the live session the park kept, releases the slot the card-halt leg held, and lands the operator halt on the parked state. The fold's only halt-to-halt edge; every other run_halted from a halt state stays refused."
+      "notes": "The stop verb takes the parked state (SPEC-044 CDT-731 AC7): the close stops the live session the park kept, releases the slot the card-halt leg held, and lands the operator halt on the parked state. The halt-to-halt edge the operator's close takes; every other run_halted from a halt state stays refused."
+    },
+    {
+      "id": "running-halted-operator_ask",
+      "from": "running",
+      "to": "halted:operator_ask",
+      "event": "run_halted",
+      "kind": "transition",
+      "gate": "",
+      "label": "The session asked its operator a question",
+      "guards": [],
+      "defined_at": "control-plane/journal/replay.go:457",
+      "source": "control-plane/agent/agent.go:2231",
+      "notes": "The node agent names the halt when its capture holds the host's ask_user_question request unanswered (SPEC-059 ### CDT-883 AC1, probe P-GK-ASK-2). The park writes no session/cancel frame: the turn the question blocked stays open so the operator's answer lands as that tool call's result."
+    },
+    {
+      "id": "halted-operator_ask-running",
+      "from": "halted:operator_ask",
+      "to": "running",
+      "event": "run_resumed",
+      "kind": "transition",
+      "gate": "",
+      "label": "The operator answered on the same session",
+      "guards": [],
+      "defined_at": "control-plane/journal/replay.go:502",
+      "source": "control-plane/agent/agent.go:3852",
+      "notes": "The operator's ruling rides the correction path (SPEC-059 ### CDT-883 AC2): the resume door takes the parked ask, the answer is written as the response to the ask's own request id on the same session id, and the pair closes injected on the host's interaction_resolved witness. The resume spends no budget: operator_ask is a budget-0 reason."
+    },
+    {
+      "id": "halted-operator_ask-halted-workflow_halt",
+      "from": "halted:operator_ask",
+      "to": "halted:workflow_halt",
+      "event": "run_halted",
+      "kind": "transition",
+      "gate": "",
+      "label": "A terminal halt card landed on the parked question",
+      "guards": [],
+      "defined_at": "control-plane/journal/replay.go:457",
+      "source": "specs/core/SPEC-059-grok-ask-user-question-park.md:135",
+      "notes": "The composition edge (SPEC-059 ### CDT-883 AC4): the card's halt row lands and the park moves to the card, while the open ask is untouched at the transport — no session/cancel frame, no mid_turn_abort — so the operator's answer still injects on the same session."
+    },
+    {
+      "id": "halted-operator_ask-halted-operator_halt",
+      "from": "halted:operator_ask",
+      "to": "halted:operator_halt",
+      "event": "run_halted",
+      "kind": "transition",
+      "gate": "",
+      "label": "The operator closed the run with its question open",
+      "guards": [],
+      "defined_at": "control-plane/journal/replay.go:457",
+      "source": "control-plane/chief/actions.go:59",
+      "notes": "The stop verb takes the parked ask as it takes the parked card (SPEC-059 ### CDT-883 AC4): the run closes, the slot releases, and the close induces no mid_turn_abort — the question simply goes unanswered with the session."
     }
   ],
   "kill_test_boundaries": [

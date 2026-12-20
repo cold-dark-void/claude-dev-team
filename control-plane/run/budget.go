@@ -175,6 +175,11 @@ func StallLimitSeconds(model string, getenv func(string) string) (int64, string,
 //
 //	decision-card halt at a blocking condition. The verdict is the plugin's, so
 //	no re-spawn answers it — the ticket needs the operator's decision.
+//
+// operator_ask no budget (SPEC-059 ### CDT-883 AC1): the session asked its
+//
+//	operator a question and waits on the answer. A re-spawn answers nothing — the
+//	open ask lives on the live session, and the operator's answer closes the park.
 var RetryBudgets = map[string]int{
 	"stalled":             2,
 	"lease_lost":          1,
@@ -184,6 +189,7 @@ var RetryBudgets = map[string]int{
 	"handshake_failed":    1,
 	"premise_undelivered": 1,
 	"workflow_halt":       0,
+	"operator_ask":        0,
 }
 
 // RetryBudget returns the budget for a named halt reason.

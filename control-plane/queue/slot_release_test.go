@@ -140,8 +140,9 @@ func pinReleaseRows(t *testing.T, eng *journal.Engine, runID, cause string) {
 // AC4: the machine's whole named halt set, driven halt by halt on a run that
 // holds a slot. The set is journal.HaltReasons — the closed vocabulary the fold
 // accepts — so a reason added to the machine runs here the moment it is legal
-// to journal, and ships only with its release pinned. workflow_halt is the one
-// exception: the park keeps its slot until the operator's close.
+// to journal, and ships only with its release pinned. The two parks are the one
+// exception: the workflow card's park and a session's own question keep their
+// slot until the operator's close.
 func TestEveryNamedHaltReleasesItsSlot(t *testing.T) {
 	for _, reason := range journal.HaltReasons {
 		t.Run(reason, func(t *testing.T) {
@@ -153,10 +154,11 @@ func TestEveryNamedHaltReleasesItsSlot(t *testing.T) {
 			if err := m.Halt(ctx, "runner-a", token, reason, "the pin"); err != nil {
 				t.Fatalf("Halt %s: %v", reason, err)
 			}
-			// The park is AC1's one exception (SPEC-044 CDT-731 AC7, D8): the
-			// card-halt leg keeps the session alive and the slot held, and the
+			// The parks are AC1's one exception (SPEC-044 CDT-731 AC7, D8;
+			// SPEC-059 ### CDT-883 AC1): a card-halt leg and a session's own
+			// question keep the session alive and the slot held, and the
 			// operator's close is what releases it.
-			if reason == run.ReasonWorkflowHalt {
+			if reason == run.ReasonWorkflowHalt || reason == run.ReasonOperatorAsk {
 				if got := stateOf(t, q, runID, runID); got != SlotHeld {
 					t.Fatalf("slot after the park = %q, want held — the park holds its slot", got)
 				}

@@ -11386,16 +11386,19 @@ func TestStopIsOfferedForAParkedRun(t *testing.T) {
 		`(?s)const ACTIONS = \[.*verb: "stop".*parkedHaltToo: true`))
 
 	// Both folds of the table — the board's allowedActionsFor and the detail
-	// header's gateActions — allow stop only when the halt reason names the
-	// parked halt.
+	// header's gateActions — allow stop only when the halt is a park: the
+	// workflow card's park and the parked question (SPEC-059 ### CDT-883 AC4),
+	// the pair parkedHaltRow names and chief.Stop's st.IsParked() reads.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function parkedHaltRow\(state, halt\) \{.*state === "halted" && !!halt\s*\n\s*`+
+			`&& \(halt\.reason === WORKFLOW_HALT \|\| halt\.reason === OPERATOR_ASK\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function allowedActionsFor\(r\) \{.*`+
-			`const parked = state === "halted" && !!r\.halt && r\.halt\.reason === WORKFLOW_HALT;`+
+			`const parked = parkedHaltRow\(state, r\.halt\);`+
 			`.*a\.parkedHaltToo && parked`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function gateActions\(detail\) \{.*`+
-			`const parked = state === "halted" && !!detail\.halt`+
-			`\s*\n\s*&& detail\.halt\.reason === WORKFLOW_HALT;`+
+			`const parked = parkedHaltRow\(state, detail\.halt\);`+
 			`.*action\.parkedHaltToo && parked`))
 }
 
@@ -11541,7 +11544,8 @@ func TestTheStopGateAgreesBetweenTheJSAndGoGates(t *testing.T) {
 	}
 	jsStop := func(r chief.RunDetail) bool {
 		key := jsStateKey(r.State)
-		parked := key == "halted" && r.Halt != nil && r.Halt.Reason == "workflow_halt"
+		parked := key == "halted" && r.Halt != nil &&
+			(r.Halt.Reason == "workflow_halt" || r.Halt.Reason == "operator_ask")
 		return containsString(stop.from, key) ||
 			(stop.parkedHaltToo && parked) ||
 			(stop.stalledHaltToo && stalledHaltFold(key, r.Halt))
@@ -11571,10 +11575,10 @@ func TestTheStopGateAgreesBetweenTheJSAndGoGates(t *testing.T) {
 		t.Fatal("chief.Stop's guard names no journal status it admits")
 	}
 	goParked := strings.Contains(body, "!parked") &&
-		strings.Contains(body, "st.IsParkedWorkflow()")
+		strings.Contains(body, "st.IsParked()")
 	goStop := func(r chief.RunDetail) bool {
-		parked := strings.HasPrefix(r.State, "halted") &&
-			r.Halt != nil && r.Halt.Reason == "workflow_halt"
+		parked := strings.HasPrefix(r.State, "halted") && r.Halt != nil &&
+			(r.Halt.Reason == "workflow_halt" || r.Halt.Reason == "operator_ask")
 		return goStatuses[strings.SplitN(r.State, ":", 2)[0]] || (goParked && parked)
 	}
 
@@ -11594,6 +11598,11 @@ func TestTheStopGateAgreesBetweenTheJSAndGoGates(t *testing.T) {
 		{"the parked halt", chief.RunDetail{RunStatus: chief.RunStatus{
 			State: "halted:workflow_halt",
 			Halt:  &chief.HaltReport{Reason: "workflow_halt"}}}, true, true, true},
+		// The parked question (SPEC-059 ### CDT-883 AC4): the session is alive
+		// with its question open, so the operator's Stop reaches it on both gates.
+		{"the parked ask", chief.RunDetail{RunStatus: chief.RunStatus{
+			State: "halted:operator_ask",
+			Halt:  &chief.HaltReport{Reason: "operator_ask"}}}, true, true, true},
 		{"the journaled stall", chief.RunDetail{RunStatus: chief.RunStatus{
 			State: "halted:stalled",
 			Halt:  &chief.HaltReport{Reason: "stalled", Budget: 2, Remaining: 1}}},
@@ -11861,7 +11870,49 @@ func TestTheNeedsYouCardCarriesTheHaltFactsTheVerbPickerAndTheOneSummaryLine(t *
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)const ANSWER_VERBS = \[\s*\["resume",.*\["rework",.*\["stop",`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderAnswerVerbs\(\) \{.*input\.name = "answer-verb";.*input\.value = verb;`))
+		`(?s)function renderAnswerVerbs\(r\) \{.*`+
+			`for \(const \[verb, label, effect\] of ANSWER_VERBS\) \{.*`+
+			`answerVerbStop\(verb, label, effect, chosen\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function answerVerbStop\(verb, label, effect, chosen\) \{.*`+
+			`input\.name = "answer-verb";.*input\.value = verb;`))
+
+	// SPEC-059 ### CDT-883 AC1/AC2: the card prints the question its session
+	// asked — every question's text with every option label the served payload
+	// carries — and the picker answers a parked question with the two verbs the
+	// endpoint admits for it. The card invents no option and drops none.
+	for _, want := range []string{
+		`const OPERATOR_ASK = "operator_ask";`,
+		`r.halt.reason === OPERATOR_ASK ? r.halt.ask : null`,
+		`factRow(list, "Question", q.text)`,
+		`q.options.length ? q.options.join(" · ") : FACT_NONE`,
+		`operator_ask: { word: "Halted", cause: "your session asks a question" }`,
+		`operator_ask: "needs",`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the card carries no %s (CDT-883 AC1)", want)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)const ANSWER_VERBS_ASK = \[\s*\["resume", "Answer",.*\["stop", "Stop",`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderAnswerVerbs\(r\) \{.*`+
+			`if \(servedAsk\(r\)\) \{[^}]*for \(const \[verb, label, effect\] of ANSWER_VERBS_ASK\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderAnswerGate\(r\) \{[^}]*if \(servedAsk\(r\)\) \{`+
+			`\s*renderAskAnswerGate\(\);\s*\n\s*return;\s*\n\s*\}`+
+			`[^}]*const off = !\(r\.halt && r\.halt\.gate\);`))
+	// The box's enable/disable fold is one function both doors call: the gate
+	// reading hands it `off`, the ask door hands it the ask's words with the box
+	// open (SPEC-044 ### CDT-871 AC4, SPEC-059 ### CDT-883 AC2).
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function setAnswerGate\(off, note, placeholder\) \{.*`+
+			`for \(const input of \$\("answer-verbs"\)\.querySelectorAll\("input"\)\) \{`+
+			`\s*input\.disabled = off;\s*\n\s*\}`+
+			`\s*\$\("decision-steer-text"\)\.disabled = off;`+
+			`\s*\$\("decision-answer"\)\.disabled = off;`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderAskAnswerGate\(\) \{`+
+			`\s*setAnswerGate\(false, ANSWER_ASK_NOTE, ANSWER_ASK_PLACEHOLDER\);`))
 
 	// AC4/AC5: Answer posts the ruling and the picked verb to the one new
 	// write; a refusal surfaces verbatim and stops there; the success re-reads
@@ -12499,8 +12550,9 @@ var gateActionsLines = []string{
 	`      setVerbReason(action.verb, NOT_SETTLED);`,
 	`      continue;`,
 	`    }`,
-	"    const parked = state === \"halted\" && !!detail.halt\n" +
-		"      && detail.halt.reason === WORKFLOW_HALT;",
+	// SPEC-059 ### CDT-883 AC4: the park's verbs ride the pair parkedHaltRow
+	// names — the workflow card's park and the parked question.
+	`    const parked = parkedHaltRow(state, detail.halt);`,
 	// CDT-763-F3 ruling T4: the stall reading rides next to the parked one,
 	// and the verdict line reads all three branches.
 	"    const stalledHalt = state === \"halted\"\n" +

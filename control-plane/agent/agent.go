@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/lifecycle"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
@@ -200,6 +201,84 @@ type Agent struct {
 	// wrote from it.
 	steerLiveMu sync.Mutex
 	steerLive   map[string]*steerDelivery
+
+	// askAnswerMu guards askAnswered, the per-run mark of the ask request id
+	// whose answer this agent has accepted (SPEC-059 ### CDT-883 AC2). The steer
+	// verb sets it whenever it resolves an open ask — before the resume row and
+	// before the intent row — so it covers the whole window from the verb to the
+	// frame write, and the supervision loop's ask park reads it on every tick:
+	// the frame leaves at a later tick's boundary, so a question whose answer
+	// this agent already took is not a question to park on again. The mark keys
+	// on the request id, so the next question of the same session parks on its
+	// own, and the journal's `agent.steer` intent row binds the same request id
+	// (`ask_request_id`), which carries the reading to a takeover whose loop
+	// owns no mark.
+	askAnswerMu sync.Mutex
+	askAnswered map[string]int
+
+	// steerResumeHook, when set, runs at the steer verb between the resume row
+	// and the intent row — the test seam for the supervision tick that lands in
+	// the verb's own window (SPEC-059 ### CDT-883 AC2). Production leaves it nil.
+	steerResumeHook func(runID string)
+}
+
+// noteAskAnswered marks one run's ask request id as answered, from the steer
+// verb, before the resume row lands (SPEC-059 ### CDT-883 AC2).
+func (a *Agent) noteAskAnswered(runID string, requestID int) {
+	a.askAnswerMu.Lock()
+	defer a.askAnswerMu.Unlock()
+	if a.askAnswered == nil {
+		a.askAnswered = map[string]int{}
+	}
+	a.askAnswered[runID] = requestID
+}
+
+// askAnswerQueued reports the supervision's reading: the mark the steer verb set
+// for this run's request id, a pending steer intent row bound to that id, or
+// both. Either half says the operator answered this question (SPEC-059
+// ### CDT-883 AC2): the verb's mark covers the ticks between the verb and the
+// frame write, and the journal's bound rows cover a takeover, whose new
+// supervision carries no mark of its own. The journal half is bound to this ask
+// and scans the whole pending set — the steer verb writes `ask_request_id` into
+// the intent payload when it answers an open ask, so an unrelated queued
+// correction never suppresses the park on a live question, and never hides the
+// answer that stands behind it.
+func (a *Agent) askAnswerQueued(runID string, requestID int, st *journal.State) bool {
+	a.askAnswerMu.Lock()
+	// The presence of the key is the mark: a Grok ask id starts at 0, so a
+	// missing entry must not read as the zero id.
+	marked, ok := a.askAnswered[runID]
+	a.askAnswerMu.Unlock()
+	if ok && marked == requestID {
+		return true
+	}
+	// Every pending row is scanned, not the oldest alone: the delivery leg
+	// writes several queued rulings at one boundary, so an older unbound row
+	// can stand beside the answer's bound row, and the takeover owns no mark.
+	for _, e := range st.Effects {
+		if e.Effect != EffectSteer || !e.Pending() {
+			continue
+		}
+		// The pointer distinguishes a bound row from a plain correction: the
+		// request id 0 is a live ask id, not a missing marker.
+		var bound struct {
+			AskRequestID *int `json:"ask_request_id"`
+		}
+		if json.Unmarshal(e.Intent, &bound) == nil &&
+			bound.AskRequestID != nil && *bound.AskRequestID == requestID {
+			return true
+		}
+	}
+	return false
+}
+
+// clearAskAnswered drops the mark — when the ask's pair closes and when the
+// supervision ends — so the next question of this run parks on its own answer
+// state.
+func (a *Agent) clearAskAnswered(runID string) {
+	a.askAnswerMu.Lock()
+	defer a.askAnswerMu.Unlock()
+	delete(a.askAnswered, runID)
 }
 
 // registeredRunner is one entry of the per-run runner registry: the runner that
@@ -370,10 +449,9 @@ type premiseDelivery struct {
 // steerDelivery is one supervision's memory of the corrections it has written
 // into the child (SPEC-044 CDT-828 AC1/AC2).
 //
-// written maps one steer intent row's seq to the request id of the frame
-// written for it. The id is 0 when the frame names none — a plain-text
-// correction, an RPC line — and that is also the reading that says the
-// transport carries no per-frame answer to watch.
+// written maps one steer intent row's seq to the frame written for it and the
+// request id that frame carried. A frame that names no id carries no answer to
+// watch — steerWrite's hasID flag is that reading, never the id's value.
 //
 // The map keeps the 100 ms poll from writing one queued correction twice. A
 // chiefd restart drops it and the takeover re-performs the open pair the way it
@@ -385,17 +463,24 @@ type steerDelivery struct {
 // steerWrite is one frame this supervision wrote: the request id it carried
 // and the frame-write stamp the bounded answer wait runs from
 // (SPEC-057 CDT-855-C1 AC5).
+//
+// hasID is the sentinel that keeps id 0 a real id (SPEC-044 CDT-854 review 2,
+// SPEC-059 ### CDT-883 AC2): the Grok host asks its `ask_user_question` with id 0
+// (probe P-GK-ASK-2), and the frame that answers it has that id's witness to
+// watch. hasID false is the frame that names no id at all — a plain-text
+// correction, an RPC line — the only frame with no answer channel.
 type steerWrite struct {
 	requestID int
+	hasID     bool
 	at        time.Time
 }
 
 // noteSteerWrite records the frame this supervision wrote for one intent row.
-func (d *steerDelivery) noteSteerWrite(seq int64, requestID int, at time.Time) {
+func (d *steerDelivery) noteSteerWrite(seq int64, requestID int, hasID bool, at time.Time) {
 	if d.written == nil {
 		d.written = map[int64]steerWrite{}
 	}
-	d.written[seq] = steerWrite{requestID: requestID, at: at}
+	d.written[seq] = steerWrite{requestID: requestID, hasID: hasID, at: at}
 }
 
 // Admitter is the run-queue admission seam (SPEC-044 CDT-721-C4): the
@@ -1021,6 +1106,10 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 	var sd steerDelivery
 	a.setSteerDelivery(runID, &sd)
 	defer a.setSteerDelivery(runID, nil)
+	// The ask-answer mark is this supervision's memory too
+	// (SPEC-059 ### CDT-883 AC2): a takeover's loop carries none of it and reads
+	// the journal's pending answer row instead.
+	defer a.clearAskAnswered(runID)
 	// A transport the client opens gets its handshake before the loop turns:
 	// the host answers nothing until the frames land, so the capture, the
 	// premise, and the steers all speak to the session these frames open
@@ -1278,10 +1367,12 @@ type capturedRequestID interface {
 // `session/prompt` answer that ends the turn — is then a frame this client
 // knows, across a chiefd restart included. The id is read from the frame this
 // process wrote; host output never reaches here. A frame with no id (a plain
-// text correction, a notification) names nothing.
+// text correction, a notification) names nothing; id 0 names the frame the Grok
+// host asked its question with (probe P-GK-ASK-2), so the flag decides, not the
+// number.
 func (a *Agent) noteFrameID(runID, frame string) {
-	id := FrameRequestID(frame)
-	if id <= 0 {
+	id, ok := frameRequestID(frame)
+	if !ok {
 		return
 	}
 	if w, ok := a.runRunner(runID).(capturedRequestID); ok {
@@ -1456,6 +1547,27 @@ type capturedPermissionAsk interface {
 type capturedToolStop interface {
 	CapturedToolStop(haltTS string) (string, bool)
 	NoteToolStopSent()
+}
+
+// capturedAsk is the runner shape that carries the question the host asked its
+// client and left open (SPEC-059 ### CDT-883 AC1): the ask request, its tool-call
+// binding, and every option the host offered. The native runner over a Grok
+// capture is its production shape (probe P-GK-ASK-2); the container runner,
+// io.Discard, and a host that asks no question carry none, so nothing parks
+// there.
+type capturedAsk interface {
+	CapturedAsk() (acpwire.AskRequest, bool)
+}
+
+// capturedAsk reports the question one run's runner capture holds open, and
+// whether it holds one: (acpwire.AskRequest{}, false) when that runner carries no
+// output capture, the host asks no question, or the client answered it.
+func (a *Agent) capturedAsk(runID string) (acpwire.AskRequest, bool) {
+	src, ok := a.runRunner(runID).(capturedAsk)
+	if !ok {
+		return acpwire.AskRequest{}, false
+	}
+	return src.CapturedAsk()
 }
 
 // stopParkedToolCall is the halt's enforcement point (SPEC-044 ### CDT-854 AC2):
@@ -2054,6 +2166,25 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		}
 		return false, nil
 	}
+	if st.IsParkedAsk() {
+		// The ask park (SPEC-059 ### CDT-883 AC1/AC4): the session's question is
+		// the run's own open door, and it stays open — nothing here cancels the
+		// turn, refuses a call, or closes a file. A terminal halt card that lands
+		// while the question is parked composes with it: the halt row lands, the
+		// park moves to the card, and the ask stays unanswered at the transport
+		// (the capture's turn-cancel leg is shut while an ask is open), so the
+		// operator's answer still injects on the same session. No card stands:
+		// the park keeps its question, and the answer is the run's only resume.
+		link := NewCardLink(st)
+		if halt, at, ok := terminalHaltCard(st.Ticket, st.AttemptTS, consumed, link); ok {
+			if err := a.haltWorkflow(ctx, m, token, st.Ticket, halt); err != nil {
+				return true, err
+			}
+			consumed.note(at.path, at.index)
+			return false, nil
+		}
+		return false, nil
+	}
 	if st.Status != journal.StatusRunning {
 		return false, nil
 	}
@@ -2082,6 +2213,34 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		// progress reading, and the fold the parked rows ride. The close
 		// belongs to the operator stop or the operator's correction, never
 		// to this leg.
+		return false, nil
+	}
+	// The ask park leg (SPEC-059 ### CDT-883 AC1): the session asked its operator
+	// a question and the host left the tool call open waiting for the answer, so
+	// the run parks on the question — the row carries the text, every option
+	// label, and the request binding the answer must echo. The session, the run
+	// files, and the host slot all stay (the park holds D8's slot the way the
+	// card park does), the supervision stays resident, and the turn is NOT
+	// cancelled: no `session/cancel` frame leaves this leg, so the operator's
+	// answer arrives as that tool call's result on the same session (AC2). The
+	// halt card is read first, so a session that both halted and asked on the
+	// same tick lands on the card, the order the halt leg already states.
+	ask, asked := a.capturedAsk(runID)
+	if !asked {
+		a.clearAskAnswered(runID)
+	} else if a.askAnswerQueued(runID, ask.RequestID, st) {
+		// The operator answered: the steer verb marked the request id before it
+		// resumed the run, and the pair's intent row stands until the host
+		// witnesses the frame. The turn is continuing with that answer as its
+		// tool result, so the run keeps running and no second ask halt lands
+		// (AC2 — the answered halt leaves the open set).
+		return false, nil
+	} else {
+		if err := a.haltAsk(ctx, m, token, st.Ticket, ask); err != nil {
+			return true, err
+		}
+		// The park landed: like the card park, the supervision stays resident
+		// beside the halted state and the turn stays open.
 		return false, nil
 	}
 	line, ok := completionBanner(a.capturedTail(runID), st.Ticket)
@@ -2213,6 +2372,39 @@ func (a *Agent) haltWorkflow(ctx context.Context, m *run.Machine, token int64,
 	}
 	// Parked: the session, the run files, and the host slot stay (D8). The
 	// supervision loop keeps ticking from the halted state.
+	return nil
+}
+
+// haltAsk lands the run in the named halt halted:operator_ask
+// (SPEC-059 ### CDT-883 AC1) and parks it there: the row carries the question the
+// session asked — every question's text, each option's label and description, and
+// the tool-call/request binding the answer must echo — so the Needs-you read
+// words the operator's card off the journal alone. The session stays alive beside
+// the halt with its turn open: this leg writes no frame of any kind, because the
+// tool call is waiting on the answer and a cancel would answer it with
+// `mid_turn_abort` (AC4). The slot stays held (D8, the same rule the card park
+// holds), and the close belongs to the operator's answer, which rides the
+// correction path onto the same session, or to the operator's stop.
+//
+// The row lands before anything else is touched, and the machine call presents
+// the live lease token: a refusal means this supervisor is not the fenced owner,
+// so it parks nothing.
+func (a *Agent) haltAsk(ctx context.Context, m *run.Machine, token int64,
+	ticket string, ask acpwire.AskRequest) error {
+	detail, err := acpwire.EncodeAskHaltDetail(ask)
+	if err != nil {
+		// A question the row cannot carry parks nothing: the run keeps running
+		// and asks again on the next tick, the way a halt row that will not land
+		// keeps the run live — never a park with no question recorded.
+		return fmt.Errorf("%w: ticket %s asked a question the halt row cannot carry: %w",
+			ErrOperatorAsk, ticket, err)
+	}
+	if err := m.Halt(ctx, a.owner(), token, run.ReasonOperatorAsk, detail); err != nil {
+		return fmt.Errorf("%w: ticket %s asked %q (halt refused: %w)",
+			ErrOperatorAsk, ticket, boundRunes(ask.Questions[0].Question, rationaleBound), err)
+	}
+	// Parked: the session, its open question, the run files, and the host slot
+	// stay. The supervision loop keeps ticking from the halted state.
 	return nil
 }
 
@@ -2648,7 +2840,7 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 	// door, and the halt row stands for the operator's reading. Every other
 	// halt keeps CDT-675's fence: the halt is the close, and a child that
 	// exits after it journals no run_failed over it.
-	if st.IsParkedWorkflow() {
+	if st.IsParked() {
 		a.freeSlot(ctx, ad)
 		return nil
 	}
@@ -2699,7 +2891,7 @@ func (a *Agent) haltOwnedClose(ctx context.Context, m *run.Machine, ad *admissio
 	if err != nil {
 		return err
 	}
-	if st.IsParkedWorkflow() {
+	if st.IsParked() {
 		a.freeSlot(ctx, ad)
 		return nil
 	}
@@ -3023,7 +3215,7 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			// Written by this supervision: the answer — or the bound — is what
 			// remains. A frame that names no request id has no answer to
 			// watch; the write already closed its pair.
-			if w.requestID <= 0 {
+			if !w.hasID {
 				continue
 			}
 			at, errText := a.capturedSteerAnswer(runID, w.requestID)
@@ -3081,8 +3273,8 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 		// The supervising process holds the stdin pipe: it is the only
 		// writer of a control message to the runner process.
 		frame := msg
-		requestID := FrameRequestID(msg)
-		if requestID > 0 {
+		requestID, hasID := frameRequestID(msg)
+		if hasID {
 			a.noteFrameID(runID, frame)
 			a.armSteerAnswer(runID, requestID)
 		}
@@ -3091,7 +3283,7 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			// path owns the close. The pair closes as failed first, so the
 			// record names the correction that never reached the session
 			// (SPEC-044 CDT-828 AC2, SPEC-057 CDT-855-C1 AC4).
-			if requestID > 0 {
+			if hasID {
 				a.disarmSteerAnswer(runID, requestID)
 			}
 			if err2 := a.closeSteerFailed(ctx, m, token, e.Seq, err); err2 != nil {
@@ -3099,8 +3291,8 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			}
 			return false, err
 		}
-		sd.noteSteerWrite(e.Seq, requestID, now)
-		if requestID <= 0 {
+		sd.noteSteerWrite(e.Seq, requestID, hasID, now)
+		if !hasID {
 			// No answer channel: the write is the delivery the host probe
 			// proved, closed at the boundary it was written at.
 			if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
@@ -3244,17 +3436,18 @@ func (a *Agent) closeOpenSteers(ctx context.Context, m *run.Machine, token int64
 		if e.Effect != EffectSteer || !e.Pending() {
 			continue
 		}
-		requestID := 0
+		requestID, hasID := 0, false
 		if sd != nil {
 			if w, ok := sd.written[e.Seq]; ok {
-				requestID = w.requestID
+				requestID, hasID = w.requestID, w.hasID
 			}
 		}
-		if requestID <= 0 {
+		if !hasID {
 			requestID = steerIntentRequestID(e.Intent)
+			hasID = requestID > 0
 		}
 		at, errText := "", ""
-		if requestID > 0 {
+		if hasID {
 			at, errText = a.capturedSteerAnswer(runID, requestID)
 		}
 		if at != "" && errText == "" {
@@ -3270,7 +3463,7 @@ func (a *Agent) closeOpenSteers(ctx context.Context, m *run.Machine, token int64
 			}
 			continue
 		}
-		if requestID > 0 {
+		if hasID {
 			a.disarmSteerAnswer(runID, requestID)
 		}
 		if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
@@ -3333,6 +3526,13 @@ func (a *Agent) steerBoundaryOpen(runID, queuedTS string, idle bool) (string, bo
 		return turnTS, true
 	}
 	if idle {
+		return "", true
+	}
+	if _, asked := a.capturedAsk(runID); asked {
+		// The open question is itself a boundary (SPEC-059 ### CDT-883 AC2): the
+		// host sits mid-turn waiting for the answer, so the answer frame is that
+		// tool call's result and rides now — a queued answer would sit past the
+		// queue bound on a host that streams nothing while it waits.
 		return "", true
 	}
 	return "", false
@@ -3447,7 +3647,8 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		removeRunFiles(runID)
 		return nil
 	}
-	parked := st.IsParkedWorkflow()
+	parked := st.IsParked()
+	askPark := st.IsParkedAsk()
 	if st.IsSuspended() {
 		// SPEC-054 AC7: a suspended run keeps Stop. The park's own fold ended
 		// the runner, released the slot, and dropped the lease, so this verb
@@ -3555,8 +3756,15 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 	a.freeSlot(ctx, ad)
 	detail := fmt.Sprintf("stopped by the operator (pid %d)", rec.RunnerPID)
 	if parked {
-		detail = fmt.Sprintf("stopped by the operator (pid %d) while the run waited on its halt card",
-			rec.RunnerPID)
+		// The park's own words: an ask park waits on the operator's answer to
+		// its question, a card park on the halt card's ruling
+		// (SPEC-059 ### CDT-883 AC2, SPEC-044 CDT-731 AC7).
+		waited := "halt card"
+		if askPark {
+			waited = "open question"
+		}
+		detail = fmt.Sprintf("stopped by the operator (pid %d) while the run waited on its %s",
+			rec.RunnerPID, waited)
 	}
 	if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt, detail); err != nil {
 		return err
@@ -3621,6 +3829,22 @@ func (a *Agent) SteerFrame(ctx context.Context, eng *journal.Engine, runID, mess
 		// The pre-pidfile window: no recorded process, nothing to deliver to.
 		return fmt.Errorf("%w: %s has no recorded runner pid yet", ErrNotRunning, runID)
 	}
+	// The answer mark (SPEC-059 ### CDT-883 AC2): a steer that arrives while the
+	// run's capture holds a question open IS that question's answer — from the
+	// ask park, from the card park AC4 leaves behind (the workflow halt moved
+	// the park, the question stayed open at the capture), and from a running
+	// read that shows the ask in needs_operator. The verb marks the request id
+	// here, before the resume row and before the intent row, and binds the same
+	// id into the intent payload, so no supervision tick between the verb and
+	// the frame write parks the run on the superseded ask. The mark rides the
+	// request id, so the session's next question parks on its own. A verb that
+	// dies between this mark and its intent row leaves the run running with the
+	// question open at the host, which is the stalled/no-progress reading's own
+	// close, never a second park of the answered halt.
+	ask, asked := a.capturedAsk(runID)
+	if asked {
+		a.noteAskAnswered(runID, ask.RequestID)
+	}
 	if st.Status != journal.StatusRunning {
 		// The resume door (SPEC-044 CDT-731 AC3): a correction on a run
 		// parked at halted:workflow_halt resumes before it steers — the run
@@ -3630,7 +3854,7 @@ func (a *Agent) SteerFrame(ctx context.Context, eng *journal.Engine, runID, mess
 		// journal-first order and the fold replays the resumed attempt. The
 		// resume spends no retry budget: workflow_halt stays a budget-0
 		// reason. Every other halt keeps today's refusal.
-		if !st.IsParkedWorkflow() {
+		if !st.IsParked() {
 			return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
 		}
 		if err := m.Resume(ctx, st.Owner, st.Token); err != nil {
@@ -3642,20 +3866,29 @@ func (a *Agent) SteerFrame(ctx context.Context, eng *journal.Engine, runID, mess
 		if st, err = m.State(ctx); err != nil {
 			return err
 		}
+		if a.steerResumeHook != nil {
+			a.steerResumeHook(runID)
+		}
 	}
 	_, _, lost := st.StallReading(nowOr(a.Now))
 
 	n := countEffects(st, EffectSteer) + 1
 	key := fmt.Sprintf("agent:steer:%s#%d", runID, n)
-	seq, _, err := m.Intent(ctx, st.Owner, st.Token, key, EffectSteer,
-		map[string]any{"message": message})
+	// The intent row keeps the plain message, so RunStatus.corrections reads the
+	// operator's ruling, not its wire frame. When the verb answers an open ask
+	// it also binds the request id, so a takeover's supervision reads this row
+	// as THIS ask's answer (askAnswerQueued), not any queued correction.
+	intent := map[string]any{"message": message}
+	if asked {
+		intent["ask_request_id"] = ask.RequestID
+	}
+	seq, _, err := m.Intent(ctx, st.Owner, st.Token, key, EffectSteer, intent)
 	if err != nil {
 		return err
 	}
 	// The frame is rendered from the row's own seq: the seq the session reads
 	// out of the injected frame is the seq its card must name to stand
-	// (SPEC-044 ### CDT-854 AC1). The intent row keeps the plain message, so
-	// RunStatus.corrections reads the operator's ruling, not its wire frame.
+	// (SPEC-044 ### CDT-854 AC1).
 	frame := message
 	if render != nil {
 		frame = render(seq)

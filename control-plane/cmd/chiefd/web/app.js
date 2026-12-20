@@ -1279,6 +1279,7 @@ const HALT_CAUSES = {
   handshake_failed: { word: "Could not start", cause: "the session never opened" },
   premise_undelivered: { word: "Halted", cause: "the premise never reached the session" },
   workflow_halt: { word: "Halted", cause: "the workflow asks for a decision" },
+  operator_ask: { word: "Halted", cause: "your session asks a question" },
   operator_halt: { word: "Stopped", cause: "by you" },
 };
 
@@ -1300,6 +1301,53 @@ const WORKFLOW_HALT = "workflow_halt";
 // record at all — both readings are one stall to the gate (CDT-763-F3 T4).
 const STALLED_HALT = "stalled";
 const APPROVAL_WAIT_PREFIX = "approval-wait:";
+
+// OPERATOR_ASK is the parked ask's halt-reason token (SPEC-059 ### CDT-883 AC1):
+// the session called `ask_user_question` and its turn stays open until the
+// operator answers, so the run holds its slot with its session alive. The
+// question rides the served halt's own ask payload — every question's text,
+// each option's label and description, and the session the answer goes back to —
+// so the card prints what the session asked, drops no option, and invents none.
+const OPERATOR_ASK = "operator_ask";
+
+// servedAsk picks the question a halt was parked on: the served ask payload of
+// an `operator_ask` halt, and null for every halt no ask asked. The page reads
+// the payload's shape and nothing else — it never parses the halt's detail.
+function servedAsk(r) {
+  const ask = r.halt && r.halt.reason === OPERATOR_ASK ? r.halt.ask : null;
+  if (!ask || !Array.isArray(ask.questions) || ask.questions.length === 0) {
+    return null;
+  }
+  return ask;
+}
+
+// askLines folds a served ask into the card's rows: one question's text with
+// every option label the session offered, in the order it offered them.
+function askLines(ask) {
+  return ask.questions.map((q) => ({
+    text: q.question || "",
+    options: (q.options || []).map((o) => (o && o.label) || "").filter((s) => !!s),
+  }));
+}
+
+// askReading words the parked ask's one-line reading: the first question the
+// session asked. HALT_CAUSES' clause words a payload that named none, so the
+// line never prints an empty question.
+function askReading(ask) {
+  const [first] = askLines(ask);
+  return first && first.text
+    ? `Halted · your session asks: ${first.text}`
+    : HALT_READINGS[OPERATOR_ASK];
+}
+
+// parkedHaltRow is the park the operator's verbs reach: the workflow card's park
+// (SPEC-044 CDT-731 AC3) and the parked question (SPEC-059 ### CDT-883 AC4) both
+// keep the session alive and hold the slot, so the gate's parked admit names
+// both — the same pair chief.Stop's `st.IsParked()` reads.
+function parkedHaltRow(state, halt) {
+  return state === "halted" && !!halt
+    && (halt.reason === WORKFLOW_HALT || halt.reason === OPERATOR_ASK);
+}
 
 // workflowHaltCard picks the card question out of the halt report: the
 // payload's gate and rationale fields when the served row carries them, the
@@ -1339,6 +1387,8 @@ function haltReading(r) {
     const card = workflowHaltCard(r);
     if (card) return workflowHaltReading(card);
   }
+  const ask = servedAsk(r);
+  if (ask) return askReading(ask);
   return HALT_READINGS[r.halt.reason] || HALT_FALLBACK_READING;
 }
 
@@ -1355,6 +1405,7 @@ function haltReading(r) {
 // all stand in HALT_READINGS' own words as a run that needs its operator.
 const HALT_STATE_KEYS = {
   workflow_halt: "needs",
+  operator_ask: "needs",
   stalled: "stalled",
   operator_halt: "stopped",
   handshake_failed: "no_start",
@@ -1826,7 +1877,7 @@ function retryBudgetSpent(r) {
 function allowedActionsFor(r) {
   const state = isStalled(r) ? "halted"
     : (isStoppedByYou(r) ? "stopped" : stateKey(r.state));
-  const parked = state === "halted" && !!r.halt && r.halt.reason === WORKFLOW_HALT;
+  const parked = parkedHaltRow(state, r.halt);
   // The same stall reading gateActions carries (CDT-763-F3 ruling T4): the
   // journal's halted/stalled row, and the checks-fold row whose fold names no
   // halt at all.
@@ -2057,6 +2108,18 @@ function renderDecisionFacts(r) {
   factRow(list, "Blocking", h && h.blocking_condition
     ? h.blocking_condition : FACT_NONE);
   factRow(list, "Halt seq", h && h.seq ? String(h.seq) : FACT_NONE);
+  // The parked ask prints the question its session asked, one pair of rows per
+  // question: the text and every option label the session offered (SPEC-059
+  // ### CDT-883 AC1). A question with no options — the operator answers in
+  // their own words — names that absence.
+  const ask = servedAsk(r);
+  if (ask) {
+    for (const q of askLines(ask)) {
+      factRow(list, "Question", q.text);
+      factRow(list, "Options",
+        q.options.length ? q.options.join(" · ") : FACT_NONE);
+    }
+  }
 }
 
 // factRow is the card's fact row: a term and its value, printed even when the
@@ -2076,23 +2139,49 @@ const ANSWER_VERBS = [
   ["stop", "Stop", "Record the ruling and stop the run. Nothing resumes later."],
 ];
 
-// renderAnswerVerbs fills the picker once per card paint: three radio stops, the
-// first chosen. The pick is the form's own state — the page reads it on post.
-function renderAnswerVerbs() {
+// ANSWER_VERBS_ASK is the picker's ask set (SPEC-059 ### CDT-883 AC2,
+// SCOPE-Q-3): a parked question names no gate and has no card to rule on, so
+// the endpoint admits the two verbs that answer it — the ruling goes to the
+// session as the tool result the question waits for, or the run closes. Rework
+// has nothing to send back.
+const ANSWER_VERBS_ASK = [
+  ["resume", "Answer", "Send your answer. The session reads it as the tool "
+    + "result and continues the same turn."],
+  ["stop", "Stop", "Close the run. Its open question goes with it."],
+];
+
+// answerVerbStop is one picker stop: the verb's radio, its label, and the effect
+// the card words beside it. The pick is the form's own state — the page reads it
+// on post.
+function answerVerbStop(verb, label, effect, chosen) {
+  const card = el("label", "answer-verb");
+  const input = el("input");
+  input.type = "radio";
+  input.name = "answer-verb";
+  input.value = verb;
+  input.checked = verb === chosen;
+  card.appendChild(input);
+  card.appendChild(el("span", "answer-verb-label", label));
+  card.appendChild(el("span", "answer-verb-effect", effect));
+  return card;
+}
+
+// renderAnswerVerbs fills the picker once per card paint: the halt's verbs as
+// radio stops, the first chosen. A parked question is painted from the ask set —
+// the endpoint's closed pair, Answer and Stop (SPEC-059 ### CDT-883 AC2) — every
+// other halt from the card set.
+function renderAnswerVerbs(r) {
   const host = $("answer-verbs");
   const chosen = chosenAnswerVerb();
   host.replaceChildren();
+  if (servedAsk(r)) {
+    for (const [verb, label, effect] of ANSWER_VERBS_ASK) {
+      host.appendChild(answerVerbStop(verb, label, effect, chosen));
+    }
+    return;
+  }
   for (const [verb, label, effect] of ANSWER_VERBS) {
-    const card = el("label", "answer-verb");
-    const input = el("input");
-    input.type = "radio";
-    input.name = "answer-verb";
-    input.value = verb;
-    input.checked = verb === chosen;
-    card.appendChild(input);
-    card.appendChild(el("span", "answer-verb-label", label));
-    card.appendChild(el("span", "answer-verb-effect", effect));
-    host.appendChild(card);
+    host.appendChild(answerVerbStop(verb, label, effect, chosen));
   }
 }
 
@@ -2110,21 +2199,60 @@ function chosenAnswerVerb() {
 // never offers a verb it knows chiefd will refuse (SPEC-056 ### CDT-871 AC4).
 const ANSWER_NO_GATE = "This halt names no gate, so there is nothing to answer.";
 
-// renderAnswerGate opens the answer box for a halt that names its gate and stands
-// it down for one that names none: the picker, the note field, and Answer are
-// disabled together and the reason prints in the box. It runs after
-// renderAnswerVerbs, which builds the picker it disables.
-function renderAnswerGate(r) {
-  const off = !(r.halt && r.halt.gate);
-  const note = $("answer-gate-note");
-  note.textContent = off ? ANSWER_NO_GATE : "";
-  note.hidden = !off;
+// ANSWER_ASK_NOTE words the box for a parked question: an ask names no gate and
+// writes no card, and its ruling is the answer the session is blocked on
+// (SPEC-059 ### CDT-883 AC2, SCOPE-Q-3).
+const ANSWER_ASK_NOTE = "Your session is waiting on this answer. Send it and "
+  + "the same session continues its turn — no gate card is written.";
+
+// ANSWER_ASK_PLACEHOLDER is the note field's label and placeholder for a parked
+// question: the box takes the answer the session reads as its tool result.
+const ANSWER_ASK_PLACEHOLDER = "Write the answer your session reads as its tool result";
+
+// ANSWER_RULING_PLACEHOLDER is the same field's shipped words for every other
+// halt — the label index.html carries — restated here so the paint that words
+// the ask field restores them when the pane moves on.
+const ANSWER_RULING_PLACEHOLDER = "Write the ruling the run records on its next stint";
+
+// setAnswerGate is the box's one enable/disable fold (SPEC-044 ### CDT-871 AC4,
+// SPEC-059 ### CDT-883 AC2): picker, note field, and Answer move together, and
+// the box's words are the caller's — `note` prints in the box (empty hides the
+// note) and `placeholder` labels the field.
+function setAnswerGate(off, note, placeholder) {
+  const el = $("answer-gate-note");
+  el.textContent = note;
+  el.hidden = note === "";
+  const field = $("decision-steer-text");
+  field.placeholder = placeholder;
+  field.setAttribute("aria-label", placeholder);
   $("answer-verbs").setAttribute("aria-disabled", off ? "true" : "false");
   for (const input of $("answer-verbs").querySelectorAll("input")) {
     input.disabled = off;
   }
   $("decision-steer-text").disabled = off;
   $("decision-answer").disabled = off;
+}
+
+// renderAskAnswerGate opens the box for a parked question: an ask names no gate
+// and writes no card, so the picker, the note field, and Answer stand open and
+// the note words the answer the session is blocked on (SPEC-059 ### CDT-883 AC2,
+// SCOPE-Q-3). It runs in place of the gate reading, never beside it.
+function renderAskAnswerGate() {
+  setAnswerGate(false, ANSWER_ASK_NOTE, ANSWER_ASK_PLACEHOLDER);
+}
+
+// renderAnswerGate opens the answer box for a halt that names its gate and
+// stands it down for every halt that names neither: the picker, the note field,
+// and Answer are disabled together and the reason prints in the box. A run
+// parked on a question takes the ask door above. It runs after
+// renderAnswerVerbs, which builds the picker it disables.
+function renderAnswerGate(r) {
+  if (servedAsk(r)) {
+    renderAskAnswerGate();
+    return;
+  }
+  const off = !(r.halt && r.halt.gate);
+  setAnswerGate(off, off ? ANSWER_NO_GATE : "", ANSWER_RULING_PLACEHOLDER);
 }
 
 // postAnswer posts the card's answer (AC4): the ruling text and the picked verb
@@ -2145,8 +2273,15 @@ async function postAnswer(r, text, verb) {
     return;
   }
   $("decision-steer-text").value = "";
-  say("chief", `Answered ${r.run_id} — ${res.data.decision} at ${res.data.gate}, `
-    + `card ${res.data.correction_seq}. The run is ${res.data.state}.`);
+  // The ask answer names no gate and writes no card (SPEC-059 ### CDT-883 AC2),
+  // so its receipt words the session it answered; a card ruling keeps the
+  // gate-and-card receipt CDT-871 AC5 serves.
+  const receipt = servedAsk(r)
+    ? `Answered ${r.run_id} — your answer went to the session, `
+      + `row ${res.data.correction_seq}. The run is ${res.data.state}.`
+    : `Answered ${r.run_id} — ${res.data.decision} at ${res.data.gate}, `
+      + `card ${res.data.correction_seq}. The run is ${res.data.state}.`;
+  say("chief", receipt);
   await refreshBoard();
   $("inbox").scrollTop = boxTop;
   window.scrollTo(0, pageTop);
@@ -2368,11 +2503,23 @@ function approvalWaitAnswer(r) {
   return card.rationale.slice(APPROVAL_WAIT_PREFIX.length);
 }
 
+// askHeading words the parked ask's pane heading (SPEC-059 ### CDT-883 AC1):
+// the run's own heading and the first question its session asked, on one short
+// readable line — the CDT-790 AC3 short-reason law, as the gate heading wears it.
+function askHeading(r, ask) {
+  const [first] = askLines(ask);
+  const clause = first && first.text
+    ? `your session asks: ${first.text}` : "your session asks a question";
+  return factLine([runHeading(r), clause]);
+}
+
 // decisionQuestion words the headline in plain language, per state.
 function decisionQuestion(r) {
   const k = runStateKey(r);
   if (k === "stalled") return "The session went quiet. Resume it, retry it, or stop it?";
   if (isHaltKey(k)) {
+    const ask = servedAsk(r);
+    if (ask) return askHeading(r, ask);
     const card = r.halt && r.halt.reason === WORKFLOW_HALT
       ? workflowHaltCard(r) : null;
     if (card) return workflowHaltQuestion(r, card);
@@ -2658,7 +2805,7 @@ function renderDecision(rows) {
     [runKey(r), hostWord(r.host, "title"), `stint ${r.stint || r.attempt || 1}`]);
   $("decision-question").textContent = decisionQuestion(r);
   renderDecisionFacts(r);
-  renderAnswerVerbs();
+  renderAnswerVerbs(r);
   renderAnswerGate(r);
   $("decision-choices").replaceChildren(
     ...decisionChoices(r).map((c) => choiceCard(r, c)));
@@ -5838,8 +5985,7 @@ function gateActions(detail) {
       setVerbReason(action.verb, NOT_SETTLED);
       continue;
     }
-    const parked = state === "halted" && !!detail.halt
-      && detail.halt.reason === WORKFLOW_HALT;
+    const parked = parkedHaltRow(state, detail.halt);
     // stalledHalt is the stall the operator owes an answer for: the run the
     // journal halted with reason "stalled", and the run the checks reading
     // stalls — gateState's fold, which carries no halt record (CDT-697 AC5,

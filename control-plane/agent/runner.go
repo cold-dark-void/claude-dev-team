@@ -10,6 +10,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
 )
 
 // Spec is one runner process to spawn: the host CLI command and its argv. The
@@ -468,6 +470,27 @@ func (n Native) NoteToolStopSent() {
 		return
 	}
 	src.NoteToolStopSent()
+}
+
+// AskSource is the capture contract for the question the host asked its client
+// and left open (SPEC-059 ### CDT-883 AC1): the ask request with its tool-call
+// and session binding, and every option the host offered. The hostadapter capture
+// over the Grok spec is its production implementation (probe P-GK-ASK-2); a host
+// that asks no question answers none, so nothing parks on its transport.
+type AskSource interface {
+	CapturedAsk() (acpwire.AskRequest, bool)
+}
+
+// CapturedAsk reports the question the runner's stdout sink holds open
+// (SPEC-059 ### CDT-883 AC1), read through the runner's sink. ok is false for a
+// capture-less start, a host that asks no question, and an ask this client
+// answered.
+func (n Native) CapturedAsk() (acpwire.AskRequest, bool) {
+	src, ok := n.Stdout.(AskSource)
+	if !ok {
+		return acpwire.AskRequest{}, false
+	}
+	return src.CapturedAsk()
 }
 
 // Steer writes one control message to the child's stdin. The message is

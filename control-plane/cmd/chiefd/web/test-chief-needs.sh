@@ -405,13 +405,15 @@ has AC4 "the card ships the gate note" "$INDEX" \
 in_body AC4 "the box names the resting reason" renderAnswerGate \
   'const off = !(r.halt && r.halt.gate);'
 in_body AC4 "the note states the endpoint's refusal" renderAnswerGate \
-  'note.textContent = off ? ANSWER_NO_GATE : "";'
-in_body AC4 "the picker disables with the gate" renderAnswerGate \
+  'setAnswerGate(off, off ? ANSWER_NO_GATE : "", ANSWER_RULING_PLACEHOLDER);'
+in_body AC4 "the picker disables with the gate" setAnswerGate \
   'input.disabled = off;'
-in_body AC4 "the note field disables with the gate" renderAnswerGate \
+in_body AC4 "the note field disables with the gate" setAnswerGate \
   '$("decision-steer-text").disabled = off;'
-in_body AC4 "Answer disables with the gate" renderAnswerGate \
+in_body AC4 "Answer disables with the gate" setAnswerGate \
   '$("decision-answer").disabled = off;'
+in_body AC4 "the box states the resting reason" setAnswerGate \
+  'el.textContent = note;'
 in_body AC4 "the card paints the box state" renderDecision 'renderAnswerGate(r);'
 in_body AC4 "an empty pane resets the box" clearDecision \
   '$("decision-answer").disabled = false;'

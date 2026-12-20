@@ -265,7 +265,7 @@ func TestSteerQueueBoundLeavesWrittenAndOpenGateRows(t *testing.T) {
 	}
 	proc := &cdt874C4Proc{done: make(chan error)}
 	var sd steerDelivery
-	sd.noteSteerWrite(seq1, 8, clock) // this supervision wrote the frame at `clock`
+	sd.noteSteerWrite(seq1, 8, true, clock) // this supervision wrote the frame at `clock`
 
 	if done, err := a.deliverSteers(ctx, m, *token, runID, proc, &sd); done || err != nil {
 		t.Fatalf("deliverSteers = (%v,%v), want (false,nil)", done, err)

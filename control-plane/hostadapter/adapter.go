@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 )
@@ -530,25 +531,74 @@ func (a *Adapter) Steer(ctx context.Context, eng *journal.Engine,
 	if err != nil {
 		return err
 	}
+	// A run parked on a question is answered, not steered (SPEC-059 ### CDT-883
+	// AC2): the open ask decides the frame, so the operator's ruling lands as the
+	// tool result of the call that asked, on the session that is still open.
+	if ask, asked := a.capturedAsk(req.RunID); asked && sp.AskAnswerFrame != nil {
+		return a.steerAskAnswer(ctx, eng, req, sp, ask)
+	}
 	seq := a.nextSeq(ctx, eng, req.RunID)
 	// The capture registers this frame's request id on the write path
 	// (noteFrameID → Native.CaptureRequestID → Capture.NoteRequestID, before
 	// proc.Steer); registering it here at queue time cleared the run's idle
 	// reading, stranding a correction queued to an idle session (SPEC-058 AC1
 	// Q1, the CDT-867 stall).
-	fs, ok := a.Agent.(FrameSteerer)
-	if !ok {
-		// An agent with no frame verb keeps the CDT-648 shape: the adapter
-		// builds the host frame itself and the session reads no link, so a
-		// card it writes from the correction carries no `correction_seq` and
-		// chiefd refuses it (SPEC-044 ### CDT-854 AC1).
-		return a.Agent.Steer(ctx, eng, req.RunID,
-			sp.SteerFrame(req.SessionID, req.Message, seq))
-	}
-	return fs.SteerFrame(ctx, eng, req.RunID, req.Message,
+	return a.dispatchSteer(ctx, eng, req.RunID, req.Message,
+		sp.SteerFrame(req.SessionID, req.Message, seq),
 		func(intentSeq int64) string {
 			return sp.SteerFrame(req.SessionID, req.Message+correctionTag(intentSeq), seq)
 		})
+}
+
+// dispatchSteer is the hand-off of one correction to the node agent
+// (SPEC-044 ### CDT-854 AC1, SPEC-059 ### CDT-883 AC2): the frame verb when the
+// agent has one, with `render` drawing the host frame from the intent row's own
+// seq, and the plain-message verb with `legacyFrame` — the frame the adapter
+// built itself, carrying no link — when it does not (the CDT-648 shape, where a
+// card the session writes from the correction names no `correction_seq` and
+// chiefd refuses it). Every frame shape the adapter knows rides this one
+// dispatch: the host's steer frame and the answer to an open ask.
+func (a *Adapter) dispatchSteer(ctx context.Context, eng *journal.Engine,
+	runID, message, legacyFrame string, render func(intentSeq int64) string) error {
+	fs, ok := a.Agent.(FrameSteerer)
+	if !ok {
+		return a.Agent.Steer(ctx, eng, runID, legacyFrame)
+	}
+	return fs.SteerFrame(ctx, eng, runID, message, render)
+}
+
+// steerAskAnswer delivers the operator's ruling to a run parked on a question
+// (SPEC-059 ### CDT-883 AC2): the frame is the answer to the ask's own request
+// id, so the ruling is that tool call's result on the SAME session and the turn
+// the question blocked continues. It is never the host's steer frame — a
+// `session/prompt` is a new turn, not the result the blocked call waits for — and
+// it carries no correction link: the ask request is the agent's own, and the
+// intent row keeps the operator's text, so the corrections surface reads the
+// ruling, never its wire frame (AC2).
+func (a *Adapter) steerAskAnswer(ctx context.Context, eng *journal.Engine,
+	req SteerRequest, sp spec, ask acpwire.AskRequest) error {
+	frame, ok := sp.AskAnswerFrame(ask, req.Message)
+	if !ok {
+		return fmt.Errorf("%w: run %s is parked on a question and the answer carries "+
+			"no text: the run never answers its own ask", journal.ErrInvalid, req.RunID)
+	}
+	// The answer rides the same dispatch as the steer frame, and the render
+	// ignores the intent seq: the ask request is the agent's own, so the frame
+	// is the pinned response to that id and nothing else.
+	return a.dispatchSteer(ctx, eng, req.RunID, req.Message, frame,
+		func(int64) string { return frame })
+}
+
+// capturedAsk returns the question ask one run's capture holds open, and whether
+// it holds one (SPEC-059 ### CDT-883 AC1). A run the adapter never started, a
+// host that asks no question, and an ask this client answered name none.
+func (a *Adapter) capturedAsk(runID string) (acpwire.AskRequest, bool) {
+	var ask acpwire.AskRequest
+	found := false
+	a.withCapture(runID, func(cap *Capture) {
+		ask, found = cap.CapturedAsk()
+	})
+	return ask, found
 }
 
 // correctionTag is the trailer a steer frame's message carries: the journal seq

@@ -336,6 +336,14 @@ const (
 	// not a transport fault, so the takeover never re-spawns it and its budget
 	// is 0 — the ticket needs a decision, not another attempt.
 	ReasonWorkflowHalt = "workflow_halt"
+	// ReasonOperatorAsk is the named halt of a session that asked its operator a
+	// question and is waiting on the answer: the Grok ACP transport's
+	// `_x.ai/ask_user_question` request, decoded by the host adapter from the
+	// pinned probe recording (SPEC-059 ### CDT-883). It parks the run with the
+	// session alive and the slot held, its budget is 0 — the ticket needs the
+	// operator's answer, not another attempt — and the answer closes it as a
+	// steer on the same session.
+	ReasonOperatorAsk = "operator_ask"
 )
 
 // haltStateName is the reading a halt transition lands: halted:<reason>.
@@ -423,9 +431,11 @@ type haltGate func(ctx context.Context, tx *journal.Tx, st *journal.State) error
 
 // releaseSlot closes the run's held slot inside the caller's state transaction
 // (SPEC-044 CDT-838 AC1). The queue's rows are side-effect rows, so the fold is
-// legal while the replayed state is running, and on the parked workflow halt
-// whose close releases the slot it held (SPEC-044 CDT-731 AC7). Any other state
-// carries no slot to close — a claimed run never reached the gate. cause names
+// legal while the replayed state is running, and on a parked halt whose close
+// releases the slot it held (SPEC-044 CDT-731 AC7, SPEC-059 ### CDT-883 AC1: the
+// ask park holds the same slot and frees it at its close). Any other state
+// carries no slot to close — a claimed run never reached the gate, and a halt
+// landing on a park that keeps its session alive keeps its hold too. cause names
 // the state the transition lands on, and the queue journals it on the release
 // row.
 func (m *Machine) releaseSlot(ctx context.Context, tx *journal.Tx,
@@ -433,7 +443,7 @@ func (m *Machine) releaseSlot(ctx context.Context, tx *journal.Tx,
 	if m.Slots == nil {
 		return nil
 	}
-	if st.Status != journal.StatusRunning && !st.IsParkedWorkflow() {
+	if st.Status != journal.StatusRunning && !st.IsParked() {
 		return nil
 	}
 	_, err := m.Slots.ReleaseHeld(ctx, tx, m.runID, cause)
@@ -469,11 +479,12 @@ func (m *Machine) halt(ctx context.Context, owner string, token int64, reason, d
 				return transition{}, fmt.Errorf("%w: %s budget %d is spent (halt %d)",
 					journal.ErrBudgetExhausted, reason, budget, prior+1)
 			}
-			// The slot closes with the halt (SPEC-044 CDT-838 AC1). The parked
-			// workflow halt is the one exception: the card-halt leg keeps the
-			// host session alive and its slot held until the operator's close
-			// (SPEC-044 CDT-731 AC7, D8).
-			if reason != ReasonWorkflowHalt {
+			// The slot closes with the halt (SPEC-044 CDT-838 AC1). A parked halt
+			// is the exception: its leg keeps the host session alive and its slot
+			// held until the operator's close (SPEC-044 CDT-731 AC7, D8;
+			// SPEC-059 ### CDT-883 AC1 for the ask park, whose session is the
+			// open question).
+			if reason != ReasonWorkflowHalt && reason != ReasonOperatorAsk {
 				if err := m.releaseSlot(ctx, tx, st, haltStateName(reason)); err != nil {
 					return transition{}, err
 				}
