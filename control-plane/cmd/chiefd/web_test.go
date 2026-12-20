@@ -4881,7 +4881,7 @@ func TestTheTodayDigestReadsOneZone(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?m)^const pad2 = \(n\) => String\(n\)\.padStart\(2, "0"\);$`))
 	if strings.Contains(js, "const pad =") {
-		t.Error("app.js pads a clock in a local copy: the day's stamp and the clock's "+
+		t.Error("app.js pads a clock in a local copy: the day's stamp and the clock's " +
 			"hours share the page's one pad seam (SPEC-003)")
 	}
 	for _, header := range []string{`digestDayStamp\(now\)`, `dayLine\(now\)`,
