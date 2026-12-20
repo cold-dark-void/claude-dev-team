@@ -1357,11 +1357,17 @@ cp_ride_snapshot() {
     # SPEC-044 CDT-840 AC4: name each rider's shim scope units HERE, while they
     # stand. systemd frees a stopped transient scope, so the ride check cannot
     # discover a scope the takeover ended by listing units after the restart —
-    # the pre-restart record is the only place that unit name exists.
-    for u in $(cp_shim_scope_units "$rid"); do
+    # the pre-restart record is the only place that unit name exists. The record
+    # is the UNIT NAME alone, read off each line (SPEC-044 CDT-880 AC1): a
+    # `list-units` row spliced into the record would later be asked about as if
+    # it were a unit, and an active scope would read as ended.
+    while IFS= read -r u || [ -n "$u" ]; do
+      [ -n "$u" ] || continue
       CP_RIDE_SCOPES="$CP_RIDE_SCOPES$rid $u
 "
-    done
+    done <<UNITS
+$(cp_shim_scope_units "$rid")
+UNITS
   done
   bin=$(cp_bin_path chiefd) || return 0
   if [ ! -f "$bin" ]; then
@@ -1687,21 +1693,30 @@ cp_unit_active_state() {
 cp_shim_scope_units() {
   # cp_shim_scope_units <run-id> — the shim scope units this node's shims created
   # for one run: `dev-team-shim-<run-id>-<pid>.scope` (control-plane/shim names
-  # the unit after the launcher's pid). One unit per line. rc 1 when systemd
-  # cannot be asked at all; an empty list is a real answer — the run rode no
-  # shim on this node (SPEC-044 CDT-840 AC4).
+  # the unit after the launcher's pid). One unit NAME per line. `list-units`
+  # ignores `-p UNIT --value` on systemd 262 and prints the whole row
+  # (`<unit> loaded active running [systemd-run] <path> serve`), so each row is
+  # read for its first field ALONE: a state or description token handed to
+  # `is-active` answers non-active, and an active scope gets reported as ended
+  # (SPEC-044 CDT-880 AC1). rc 1 when systemd cannot be asked at all; an empty
+  # list is a real answer — the run rode no shim on this node
+  # (SPEC-044 CDT-840 AC4).
   local out='' rc=0
   if ! command -v systemctl >/dev/null 2>&1; then
     return 1
   fi
-  if out=$(cp_systemctl list-units --all --full --no-legend --plain -p UNIT --value \
+  if out=$(cp_systemctl list-units --all --full --no-legend --plain \
       "dev-team-shim-$1-*" 2>/dev/null); then rc=0; else rc=$?; fi
   # A pattern that matches nothing is an empty list and exit 0; a manager that
   # cannot be reached answers above 1, and only that is "no answer".
   if [ "$rc" -gt 1 ]; then
     return 1
   fi
-  printf '%s\n' "$out" | sed '/^[[:space:]]*$/d'
+  # awk's default field split reads the first field of a row that starts with
+  # whitespace too; a `sed 's/[[:space:]].*//'` cut leaves that whitespace on the
+  # front and the unit name reaches `is-active` malformed. NF drops the blank
+  # rows a plain listing carries.
+  printf '%s\n' "$out" | awk 'NF {print $1}'
   return 0
 }
 
@@ -1730,7 +1745,12 @@ cp_ride_ended_scopes() {
   # (a freed unit reads inactive) is the only way that end can be named. The
   # post-restart listing stays as the fallback for a ride check whose snapshot
   # recorded nothing, and it also catches a scope the run gained inside the
-  # window. stdout one unit per line, empty when every scope stands; rc 1 when
+  # window. Both sets carry UNIT NAMES only (SPEC-044 CDT-880 AC1): the set is
+  # read line by line and `is-active` is asked about a name alone, so no state or
+  # description token of a `list-units` row is ever guessed at. `active`,
+  # `activating` and `reloading` stand; a unit is named ended only when
+  # `is-active` answers another state, which includes how a freed, absent unit
+  # reads. stdout one unit per line, empty when every scope stands; rc 1 when
   # systemd cannot be asked, which the caller reads as no scope evidence.
   local recorded='' listed='' u state='' ended='' seen=' '
   if ! command -v systemctl >/dev/null 2>&1; then
@@ -1738,7 +1758,8 @@ cp_ride_ended_scopes() {
   fi
   recorded=$(cp_ride_recorded_scopes "$1")
   listed=$(cp_shim_scope_units "$1") || return 1
-  for u in $recorded $listed; do
+  while IFS= read -r u || [ -n "$u" ]; do
+    [ -n "$u" ] || continue
     case "$seen" in
       *" $u "*) continue ;;
     esac
@@ -1750,7 +1771,10 @@ cp_ride_ended_scopes() {
       *) ended="$ended$u
 " ;;
     esac
-  done
+  done <<UNITS
+$recorded
+$listed
+UNITS
   [ -n "$ended" ] || return 0
   printf '%s' "$ended"
   return 0

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/internal/testutil"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 )
 
@@ -458,25 +459,14 @@ func TestSignalReachesTheRunner(t *testing.T) {
 	t.Fatalf("the runner never saw SIGTERM (no %s)", marker)
 }
 
-// fakeSystemdRun writes a stand-in for systemd-run: it records the argv it was
-// given and execs the command after the `--` separator, so a test drives the
-// whole launch path without a systemd manager.
+// fakeSystemdRun is the suite's view of the shared systemd-run stand-in
+// (testutil.SystemdRun): the argv-recording shape, so a test drives the whole
+// launch path and reads back the argv the launcher was given.
 func fakeSystemdRun(t *testing.T) (script, argvFile string) {
 	t.Helper()
 	dir := t.TempDir()
 	argvFile = filepath.Join(dir, "argv.txt")
-	script = filepath.Join(dir, "systemd-run")
-	body := `#!/bin/sh
-printf '%s\n' "$@" > "` + argvFile + `"
-while [ $# -gt 0 ]; do
-  if [ "$1" = "--" ]; then shift; break; fi
-  shift
-done
-exec "$@"
-`
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-		t.Fatalf("write the fake systemd-run: %v", err)
-	}
+	script = testutil.SystemdRun(t, dir, argvFile, testutil.SystemdRunRecordArgv)
 	return script, argvFile
 }
 

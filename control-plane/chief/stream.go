@@ -893,7 +893,7 @@ func (c *Chief) apiRunOutputStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		host, _, _ := detailFold(rows)
-		sessionID := sessionIDFromEvents(rows)
+		sessionID := SessionIDFromEvents(rows)
 		path, _ := transcriptLocate(host, sessionID)
 
 		frames := rd.follow(path, sessionID)

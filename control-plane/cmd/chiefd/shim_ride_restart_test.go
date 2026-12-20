@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/internal/testutil"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	runmachine "github.com/cold-dark-void/claude-dev-team/control-plane/run"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/shim"
@@ -194,26 +195,14 @@ func rideRoot(t *testing.T) string {
 	return dir
 }
 
-// fixtureSystemdRun writes the stand-in for systemd-run the ride fixture
-// launches through: it records the argv it was given and execs the command
-// after the `--` separator, so the launcher's launch path — the probe, the
-// unit argv, the spec on the pipe — runs without a systemd manager. The scope
-// itself is the shim: the runner's independence from a chiefd restart rides
-// the shim's own socket and gap buffer, which the proof reads directly.
+// fixtureSystemdRun is the ride fixture's view of the shared systemd-run
+// stand-in (testutil.SystemdRun): the quiet shape, under the fixture's own short
+// root. The scope is the shim itself — the runner's independence from a chiefd
+// restart rides the shim's own socket and gap buffer, which the proof reads
+// directly.
 func fixtureSystemdRun(t *testing.T) string {
 	t.Helper()
-	script := filepath.Join(rideRoot(t), "systemd-run")
-	const body = `#!/bin/sh
-while [ $# -gt 0 ]; do
-  if [ "$1" = "--" ]; then shift; break; fi
-  shift
-done
-exec "$@"
-`
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-		t.Fatalf("write the fixture systemd-run: %v", err)
-	}
-	return script
+	return testutil.SystemdRun(t, rideRoot(t), "", testutil.SystemdRunQuiet)
 }
 
 // shimBinary is the chief-shim binary the launcher execs, built once per suite

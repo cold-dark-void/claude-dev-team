@@ -3639,6 +3639,70 @@ the agent writes frames, never builds them.
   files the follow-up ticket for them. Post-deploy: the driver verifies on live
   chiefd that a halted test run cannot land an operator card by itself.
 
+### CDT-880
+
+  Recorded case (2026-12-18, `setup-210.log` row 72): the driver deployed
+  chiefd 0.9.43 (`3ac1dfb4`, v2.10.0) over 0.9.42 (`d4d82f17`) while one run,
+  CDT-874, was active. `setup.sh` FAILed `controlplane.chiefd.ride` on both
+  attempts and rolled back to 0.9.42. The row read `CDT-874: adopted through
+  its shim, no new attempt — its shim scope ended (loaded active running
+  [systemd-run] /home/devteam/.local/bin/chief-shim serve)` — it both called
+  the scope ended and printed systemd's active `list-units` row as the
+  evidence. The run survived: its grok process kept running through both
+  restarts, `GET /v1/runs/CDT-874` stayed running, and the run moved from
+  plan to implement. Its shim was started by chiefd's crash-recovery path:
+  the WSL distro restarted twice, chiefd reloaded the session over
+  `session/load` (`lease_acquired reason=takeover`, `agent.start attempt 2`,
+  `agent.continue`), and that spawn launched the shim through the same
+  launcher (`dev-team-shim-<run>-<pid>.scope`). Root cause: on the host's
+  systemd (262) `systemctl --user list-units --all --full --no-legend --plain
+  -p UNIT --value "dev-team-shim-<run>-*"` ignores `-p UNIT --value` and
+  prints the full row (`<unit> loaded active running [systemd-run]
+  /home/devteam/.local/bin/chief-shim serve`); `cp_ride_ended_scopes`
+  word-splits that row and runs `is-active` on every token, so the unit token
+  answers active and the state/description tokens (`loaded`, `active`,
+  `running`, `[systemd-run]`, the path, `serve`) answer non-active and are
+  reported as ended scopes. The same tokens enter the pre-restart snapshot
+  (`CP_RIDE_SCOPES`).
+
+- **AC1.** The ride check calls a scope ended only when systemd reports the
+  unit not active or gone, and extracts unit names only from the listing:
+  `cp_shim_scope_units` reads each `systemctl --user list-units --all --full
+  --no-legend --plain` row for its unit name alone (whatever columns the
+  listing carries — `-p UNIT --value` is not honored by `list-units` on
+  systemd 262), never word-splits a row, and passes only a unit name
+  (`dev-team-shim-<run>-<pid>.scope`) to `is-active`; the pre-restart snapshot
+  (`CP_RIDE_SCOPES`) records unit names only. A scope whose `is-active` answer
+  is `active` (`loaded active running`) passes: no ended-scope note and no
+  ride FAIL on it. A scope is named ended only when `is-active` answers a
+  non-active state (`inactive`, `failed`, …) or the unit is freed/absent, and
+  the FAIL detail names that exact unit beside the run id. The
+  `skills/control-plane/test.sh` fixture's `list-units` answers the real
+  full-row shape and cases prove an active full-row scope PASSes the ride row
+  with no scope note while a freed or inactive scope still FAILs naming the
+  unit.
+  Verify: bash skills/control-plane/test.sh
+- **AC2.** A hermetic test covers a run whose shim was started by chiefd's
+  crash-recovery path and then rides a live upgrade: the restarted chiefd's
+  takeover resumes the run over `session/load` (no live shim, journaled
+  session id) and spawns its shim (attempt 2+), and a second chiefd restart
+  (the upgrade) adopts that same recovery-started shim — the same scope unit
+  `dev-team-shim-<run>-<pid>.scope`, the same runner pid, the same journaled
+  session, and an `adopted attempt N` stint with no new `agent.start`. Never
+  the live `dev-team-chiefd` unit, never the live `run.db`.
+  Verify: bash control-plane/test.sh
+- **AC3.** [process] Post-deploy: after release the driver runs the live
+  upgrade with one run active and verifies `setup.sh` installs the new chiefd
+  with no rollback (exit 0, `controlplane.chiefd.ride` PASS with no
+  ended-scope detail) and the run keeps its grok pid. The run cannot prove
+  this before release; the driver verifies it after release.
+- **AC4.** [process] Ship as a patch through `/release`: `bash
+  control-plane/test.sh` and `bash skills/control-plane/test.sh` pass,
+  `control-plane/VERSION` bumps where the diff touches `control-plane/` (the
+  CDT-692 gate fails closed without it), and the plugin triple (`CHANGELOG.md`,
+  `.claude-plugin/plugin.json`, root `package.json`) matches; the commit
+  carries no `.db` file, run journal, or render.
+
 ## Behavior changes — the release rides the state row (CDT-838)
 
 Named for the operator, and for the fold:

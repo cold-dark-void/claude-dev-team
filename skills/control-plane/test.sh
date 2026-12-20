@@ -353,9 +353,13 @@ _scope_freed() { # _scope_freed <unit> — rc 0 when systemd has freed this unit
 # The SPEC-044 CDT-840 AC4 fixture hook:
 #   CP_FAKE_SHIM_SCOPES='<unit>=<active state> …' — the shim scopes this node's
 #     shims created for a run, with the state systemd answers for each.
-#     `list-units dev-team-shim-<run>-*` answers the matching unit names and
+#     `list-units dev-team-shim-<run>-*` answers the matching unit as systemd 262
+#     answers it — the FULL row (`<unit> loaded <state> <sub> [systemd-run]
+#     <path> serve`), since `list-units` ignores `-p UNIT --value` — and
 #     `is-active <unit>` answers its state, which is how the ride row proves it
-#     names the scope unit it found ended (an inactive/failed scope is ended).
+#     reads the unit NAME out of the row and names the scope unit it found ended
+#     (an inactive/failed scope is ended), never a state or description token of
+#     the row (SPEC-044 CDT-880 AC1).
 #   CP_FAKE_SHIM_SCOPES_GONE='<unit> …' — the transient scopes systemd FREES from
 #     restart number $CP_FAKE_SHIM_SCOPES_GONE_AFTER (default 1): `list-units`
 #     answers them until that restart lands (the pre-restart snapshot sees them)
@@ -485,6 +489,10 @@ case "$verb" in
     if [ "$state" = "degraded" ]; then exit 1; fi
     exit 0 ;;
   list-units)
+    # systemd 262 ignores `-p UNIT --value` on `list-units` and prints the whole
+    # row (`<unit> loaded active running [systemd-run] <path> serve`), so this is
+    # the answer shape the ride check must read a unit name out of — the first
+    # field, never a word-split row (SPEC-044 CDT-880 AC1).
     _pat=''
     for _a in "$@"; do
       case "$_a" in dev-team-shim-*) _pat="$_a" ;; esac
@@ -493,11 +501,33 @@ case "$verb" in
       _u=${_s%%=*}
       _scope_freed "$_u" && continue
       case "$_u" in
-        $_pat) printf '%s\n' "$_u" ;;
+        $_pat)
+          _st=${_s#*=}
+          _sub='dead'
+          case "$_st" in
+            active | reloading) _sub='running' ;;
+            activating) _sub='start' ;;
+            failed) _sub='failed' ;;
+          esac
+          printf '%s loaded %s %s [systemd-run] /usr/local/bin/chief-shim serve\n' \
+            "$_u" "$_st" "$_sub"
+          ;;
       esac
     done
     exit 0 ;;
   is-active)
+    # systemd answers about the NAME it was given: a name it has no unit for is
+    # `inactive`, exit 3 — a state, description, or path token of a `list-units`
+    # row is exactly such a name (SPEC-044 CDT-880 AC1). The name is the last
+    # non-flag argument, not the `.service`/`.scope` scan alone.
+    _asked=''
+    for _a in "$@"; do
+      case "$_a" in
+        -*) ;;
+        *) _asked="$_a" ;;
+      esac
+    done
+    [ -z "$_asked" ] || unit="$_asked"
     if _scope_freed "$unit"; then
       printf 'inactive\n'
       exit 3
@@ -512,6 +542,13 @@ case "$verb" in
           exit 3 ;;
       esac
     done
+    case "$unit" in
+      *.service | *.scope | *.socket | *.target | *.mount | *.swap | *.timer | \
+      *.path | *.slice | *.device) ;;
+      *)
+        printf 'inactive\n'
+        exit 3 ;;
+    esac
     printf '%s\n' "${CP_FAKE_UNIT_ACTIVE:-active}"
     if [ "${CP_FAKE_UNIT_ACTIVE:-active}" = "active" ]; then exit 0; fi
     exit 3 ;;
@@ -2898,7 +2935,10 @@ reset_state
 # AC4: the ride row names the damage. A rider that names no road inside the ride
 # window whose shim scope systemd reports as inactive is a run the takeover ended
 # with its scope — the detail carries the scope unit name beside the run id
-# (`CDT-829-ride: not riding` alone is not the detail SPEC-044 AC4 accepts).
+# (`CDT-829-ride: not riding` alone is not the detail SPEC-044 AC4 accepts). The
+# name is the UNIT alone: systemd 262 answers `list-units -p UNIT --value` with
+# the whole row, so a state or description token of that row in the detail is the
+# row read by words (SPEC-044 CDT-880 AC1).
 export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
 run_setup
 ride_run
@@ -2910,8 +2950,11 @@ run_setup
 if [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
   row_of controlplane.chiefd.ride | grep -qF -e \
     "$RIDE_ID: not riding — its shim scope ended (dev-team-shim-$RIDE_ID-4242.scope)" &&
-  ! row_of controlplane.chiefd.ride | grep -qF -e 'dev-team-shim-other-9.scope'; then
-  ok "CDT-840 AC4: the ride FAIL names the ended scope unit beside the run id, and names only the ended one"
+  ! row_of controlplane.chiefd.ride | grep -qF -e 'dev-team-shim-other-9.scope' &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e '[systemd-run]' &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e 'chief-shim serve' &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e 'loaded inactive'; then
+  ok "CDT-840 AC4 + CDT-880 AC1: the ride FAIL names the ended scope unit alone beside the run id — only the ended one, and no fragment of the listing row"
 else
   bad "CDT-840 AC4 ride detail: ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
 fi
@@ -2934,6 +2977,35 @@ if [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
   ok "CDT-840 AC4: a standing shim scope adds no scope note — the detail names only what systemd reported"
 else
   bad "CDT-840 AC4 standing scope: ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+rm -f -- "$SCRATCH/chiefd-previous"
+reset_state
+
+# SPEC-044 CDT-880 AC1, the 2026-12-18 incident (`setup-210.log` row 72): systemd
+# 262 answers `list-units -p UNIT --value` with the FULL row, and the ride check
+# read that row by words — the unit answered `active`, the state and description
+# tokens answered non-active, and an ACTIVE rider's row was reported as ended
+# scopes: the ride row FAILed, the upgrade rolled back, and the run kept running
+# the whole time. An active full-row scope is a standing scope: the ride row
+# PASSes and carries no ended-scope note.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+export CP_FAKE_EXECUTABLE=1 \
+  CP_FAKE_SHIM_SCOPES="dev-team-shim-$RIDE_ID-4242.scope=active"
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.ride)" = 'PASS' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e \
+    "$RIDE_ID: adopted through its shim, no new attempt" &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e 'shim scope ended' &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e '[systemd-run]' &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e 'chief-shim serve'; then
+  ok "CDT-880 AC1: an active full-row list-units scope stands — the ride row PASSes with no ended-scope note and no row token (rc 0, no rollback)"
+else
+  bad "CDT-880 AC1 active full row: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
 fi
 rm -f -- "$SCRATCH/chiefd-previous"
 reset_state
