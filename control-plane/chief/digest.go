@@ -35,25 +35,12 @@ var lifecycleKinds = map[journal.Kind]bool{
 	journal.KindRunFailed:    true,
 }
 
-// lifecycleRowsOf folds one run's rows into the served lifecycle set, oldest
-// first. The bound is the newest rows' room to grow: a run that outlives the
-// bound keeps its newest lifecycle rows, which are the rows a day's count can
-// read (the digest counts the served day, and the served day is the tail).
+// lifecycleBound bounds the lifecycle rows one run serves: a run that outlives
+// the bound keeps its newest rows, which are the rows a day's count can read (the
+// digest counts the served day, and the served day is the tail). boardEntry.fold
+// is the one writer — the fold that already decodes every row appends and trims,
+// so the served set costs no second decode.
 const lifecycleBound = 64
-
-func lifecycleRowsOf(evs []journal.Event) []LifecycleRow {
-	var out []LifecycleRow
-	for _, ev := range evs {
-		if !lifecycleKinds[ev.Kind] {
-			continue
-		}
-		out = append(out, LifecycleRow{Kind: string(ev.Kind), TS: ev.TS})
-	}
-	if len(out) > lifecycleBound {
-		out = out[len(out)-lifecycleBound:]
-	}
-	return out
-}
 
 // digestTodayParam is the runs read's digest gate: the plain board read stays
 // byte-for-byte the read it was, and the digest read names what it needs (the

@@ -113,6 +113,7 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
   var PAGE = store("page", "anon");
   var MODE = store("mode", "refresh");
   var RUN = store("run", "");
+  var CARD = store("card", "");
   var post = function (name, text) {
     var t = String(text).replace(/\s+/g, " ").trim().slice(0, 400);
     try {
@@ -321,8 +322,8 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
         setTimeout(then, 300);
       }, 400);
     };
-    var rowSel = function (host, cls) {
-      return "#" + host + " a." + cls + "[data-run=\"" + RUN + "\"]";
+    var rowSel = function (host, cls, id) {
+      return "#" + host + " a." + cls + "[data-run=\"" + (id || RUN) + "\"]";
     };
     var chain = function () {
       // Three surfaces whose pick is the run page: the timeline's lane, the
@@ -330,7 +331,7 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
       // its click writes no run path — CDT-698-C4.)
       pickFrom("runs/timeline", rowSel("timeline-lanes", "timeline-lane"), "timeline", function () {
         pickFrom("runs/board", rowSel("kanban-columns", "kanban-card-pick"), "kanban", function () {
-          pickFrom("chat", rowSel("chat-mentions", "chat-chip"), "chat", function () {
+          pickFrom("chat", rowSel("chat-mentions", "chat-chip", CARD), "chat", function () {
             seamByShortcut(function () { post("done", "pick-complete"); });
           });
         });
@@ -409,6 +410,34 @@ cat > "$STAGED/web/witness.js" <<'SNIP'
     return;
   }
 
+  if (MODE === "todaydigest") {
+    // CDT-872 AC2: the Today digest's decisions band is the served day-card
+    // read, painted live. The lane reads the painted rows out of the DOM, so the
+    // witness is the page's own render path, not a fixture.
+    var band = function () {
+      var host = document.getElementById("summary-decisions");
+      var rows = host ? host.querySelectorAll("a.line[data-run]") : [];
+      var out = [];
+      var cell = function (n, sel) {
+        var c = n.querySelector(sel);
+        return c ? c.textContent.replace(/\s+/g, " ").trim() : "-";
+      };
+      for (var i = 0; i < rows.length; i++) {
+        out.push(cell(rows[i], ".line-id") + "/" + cell(rows[i], ".line-ti") +
+          "/" + cell(rows[i], ".line-tag") + "/" + cell(rows[i], ".line-when"));
+      }
+      var empty = host ? host.querySelector("p.empty") : null;
+      post("band", "rows=" + rows.length +
+        " empty=" + (empty ? empty.textContent.replace(/\s+/g, " ").trim() : "-") +
+        " first=" + (out[0] || "-"));
+    };
+    setTimeout(function () {
+      band();
+      setTimeout(function () { post("done", "todaydigest-complete"); }, 300);
+    }, settle + 400);
+    return;
+  }
+
   if (MODE === "rtmouse") {
     // CDT-869 AC3: this page is driven from outside it. rtmouse dispatches the
     // browser's own mouse and Tab events over the DevTools protocol and records
@@ -432,6 +461,7 @@ BIN=/work/bin
 DB=/tmp/dl/run.db
 LOG=/tmp/dl/proxy.log
 RUN=qa-819
+CARDRUN=qa-872-card
 SESS=s-qa-819
 export HOME=/tmp/dlhome DEVTEAM_MROOT=/tmp/dl/store DEVTEAM_STALL_LIMIT=270
 mkdir -p /tmp/dl /tmp/dlhome /tmp/dl/work
@@ -515,7 +545,7 @@ open_page() {
   # shellcheck disable=SC2086
   timeout 150 chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
     --user-data-dir=/tmp/prof-"$tag" --window-size=1280,820 $CDP_FLAG \
-    "http://127.0.0.1:$port$path${join}page=$tag&mode=$mode&run=$RUN" \
+    "http://127.0.0.1:$port$path${join}page=$tag&mode=$mode&run=$RUN&card=$CARDRUN" \
     >"/tmp/dl/chromium-$tag.log" 2>&1 &
   PIDS="$PIDS $!"
 }
@@ -603,6 +633,32 @@ if ! timeout 60 chromium --headless --no-sandbox --disable-gpu --disable-dev-shm
   echo "FAIL (lane) /v1/runs through the proxy does not name the seeded run $RUN"; exit 1
 fi
 ok lane "the seeded run $RUN answers /v1/runs"
+
+# CDT-872 AC2: a second, finished run that carries a ticket, and the card the
+# operator answered on it today. The day's cards ride the digest read alone
+# (chief/api.go's gate), so the Today page is the only reader that paints them,
+# and the card file is the ledger chiefd reads (.claude/autopilot/<ticket>.jsonl).
+# The run is finished: the Chat seed names the finished run, so the mention chip
+# the pick lane drives beside the day's card is this run's.
+"$BIN/seed" --db "$DB" --run "$CARDRUN" --kind run_claimed \
+  --payload '{"owner":"node-a","token":1,"ticket":"CDT-872"}' >/dev/null
+"$BIN/seed" --db "$DB" --run "$CARDRUN" --kind run_started \
+  --payload '{"stall_limit_s":270}' >/dev/null
+"$BIN/seed" --db "$DB" --run "$CARDRUN" --kind run_completed --payload '{"outcome":"ok"}' >/dev/null
+mkdir -p /tmp/dl/store/.claude/autopilot
+CARD_TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+CARD_JSON="{\"ts\":\"$CARD_TS\",\"gate\":\"ship-choice\",\"decision\":\"merge\",\"decided_by\":\"operator\",\"actor\":\"claude-opus-driver\",\"run_id\":\"$CARDRUN\"}"
+printf '%s\n' "$CARD_JSON" > /tmp/dl/store/.claude/autopilot/CDT-872.jsonl
+timeout 60 chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
+    --user-data-dir=/tmp/prof-card --window-size=1280,820 --dump-dom \
+    "http://127.0.0.1:8111/v1/runs?digest=today" > /tmp/dl/digest.dom 2>/tmp/dl/digest.err
+if ! grep -q 'ship-choice' /tmp/dl/digest.dom; then
+  echo "FAIL (lane) the digest read serves no card for $CARDRUN"
+  echo "--- card file:"; cat /tmp/dl/store/.claude/autopilot/CDT-872.jsonl
+  echo "--- digest.dom:"; head -c 700 /tmp/dl/digest.dom
+  exit 1
+fi
+ok lane "the digest read serves the day's card for $CARDRUN"
 
 # --- AC2 / AC3: a refresh keeps the view and the run -------------------
 # Row shape: TAG PATH WANTVIEW CANONICAL KIND [want]
@@ -708,6 +764,34 @@ else
   bad AC2 "a refresh lost the place on $((18 - nkeep)) of 18 rows (see the table)"
 fi
 
+# CDT-872 AC2: the Today page asks for the day's cards. chief/api.go serves
+# `today_cards` only under the digest gate, so a Today page that reads the plain
+# /v1/runs prints "No decision-card was answered today" on every real day. The
+# proxy log is the record of the reads the page itself made, query included.
+NGATE=$(grep -c ' GET /v1/runs?digest=today' "$LOG")
+NPLAIN=$(grep -c ' GET /v1/runs$' "$LOG")
+if [ "$NGATE" -ge 1 ] && [ "$NPLAIN" -ge 1 ]; then
+  ok AC2 "the Today page's own read carries the digest gate ($NGATE gated reads beside $NPLAIN plain board reads)"
+else
+  bad AC2 "the page made $NGATE gated and $NPLAIN plain board reads: the Today view must read /v1/runs?digest=today"
+fi
+
+# CDT-872 AC2, painted live: the decisions band names the card the operator
+# answered today — the run key, the gate and verb, `decided_by`, and the time.
+WAVE_AC=AC2 run_wave "today-digest:/today:todaydigest"
+BD=$(wlast band today-digest)
+BROWS=$(field "$BD" rows)
+BFIRST=$(printf '%s' "$BD" | sed -n 's/.*first=//p')
+if [ "$BROWS" = 1 ] && printf '%s' "$BFIRST" | grep -q 'CDT-872' \
+  && printf '%s' "$BFIRST" | grep -q 'ship-choice' \
+  && printf '%s' "$BFIRST" | grep -q 'merge' \
+  && printf '%s' "$BFIRST" | grep -q 'decided_by operator' \
+  && printf '%s' "$BFIRST" | grep -qE '[0-9]{2}:[0-9]{2}Z'; then
+  ok AC2 "the live Today digest paints the day's card: $BFIRST"
+else
+  bad AC2 "the live Today digest's decisions band reads: ${BD:-none}"
+fi
+
 # --- the paint never waits on the board read (the CDT-819 repro) --------
 # The slow proxy holds GET /v1/runs, /v1/queue, and /v1/checks for 12 s — the
 # shape of a chiefd answering behind its journal writes. The shipped markup
@@ -798,7 +882,7 @@ fi
 
 echo "table: run pick | address bar | verdict"
 : > /tmp/dl/pick.txt
-for pair in timeline:/runs/$RUN kanban:/runs/$RUN chat:/runs/$RUN; do
+for pair in timeline:/runs/$RUN kanban:/runs/$RUN chat:/runs/$CARDRUN; do
   s=${pair%%:*}; wantp=${pair#*:}
   line=$(wlines pick pick | grep -F "surface=$s " | tail -1)
   got=$(field "$line" path)
@@ -815,7 +899,7 @@ fi
 
 # CDT-867 AC2: the shortcut is the seam's, from any page, and writes no route.
 SEAM=$(wlast seam pick)
-if [ "$(field "$SEAM" run)" = open ] && [ "$(field "$SEAM" path)" = "/runs/$RUN" ]; then
+if [ "$(field "$SEAM" run)" = open ] && [ "$(field "$SEAM" path)" = "/runs/$CARDRUN" ]; then
   ok AC2 "⌘K opens the seam on the run page and writes no route (run=open path=$(field "$SEAM" path))"
 else
   bad AC2 "the shortcut did not open the seam (${SEAM:-no seam witness})"

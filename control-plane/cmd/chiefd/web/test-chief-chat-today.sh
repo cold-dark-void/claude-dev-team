@@ -134,8 +134,16 @@ has AC1 "the thread's click seam is wired" "$APP" '$("thread").addEventListener(
 in_body AC1 "say: chatInlineChips" say 'chatInlineChips'
 has AC1 "the overlay captures the page and its scroll" "$APP" 'function captureDetailReturn(fromView) {'
 has AC1 "the capture keeps the scroll" "$APP" 'y: window.scrollY || 0,'
+has AC1 "the capture keeps the thread's reading position" "$APP" \
+  'thread: $("thread") ? $("thread").scrollTop : 0,'
 has AC1 "the close returns to the captured page" "$APP" 'showView(at.view);'
 has AC1 "the close restores the scroll" "$APP" 'window.scrollTo(0, at.y);'
+has AC1 "the close restores the chat thread" "$APP" \
+  'if (at.view === "chat" && $("thread")) $("thread").scrollTop = at.thread;'
+# A mention is a word, not a substring: the chip for CDT-872 never chips inside
+# CDT-8721 (the same boundary chief/ship.go's release read applies).
+in_body AC1 "mentionAt: the word boundary" mentionAt 'if (!MENTION_EDGE.test(before) && !MENTION_EDGE.test(after)) return at;'
+in_body AC1 "firstRunMention reads the bounded mention" firstRunMention 'const at = mentionAt(text, needle);'
 ESC_ARM=$(esc_close_arm "$APP")
 if printf '%s' "$ESC_ARM" | grep -qF 'closeDetail('; then
   row AC1 "Esc closes the overlay in place" "the shipped Esc arm" "found" PASS
@@ -176,32 +184,61 @@ has AC2 "the fold appends the lifecycle kinds it sees" "$GO_CHIEF/boardcache.go"
 has AC2 "the fold carries the lifecycle" "$GO_CHIEF/boardcache.go" 'rs.Lifecycle = e.lifecycle'
 has AC2 "the row serves the lifecycle" "$GO_CHIEF/chief.go" 'Lifecycle []LifecycleRow'
 
-# Decisions answered today ride the served decision-card ledger read.
+# Decisions answered today ride the served decision-card ledger read, and the
+# page asks for it: chief/api.go fills `today_cards` only under the digest gate,
+# so a Today view that reads the plain /v1/runs paints its absence every day.
 in_body AC2 "renderTodayDecisions: for (const card of (r.today_cards || []))" renderTodayDecisions 'for (const card of (r.today_cards || []))'
 in_body AC2 "renderTodayDecisions: if (stampDay(card.ts) !== day) continue;" renderTodayDecisions 'if (stampDay(card.ts) !== day) continue;'
 in_body AC2 "renderTodayDecisions: card.gate, card.decision" renderTodayDecisions 'card.gate, card.decision'
 in_body AC2 "renderTodayDecisions: `decided_by ${card.decided_by}`" renderTodayDecisions '`decided_by ${card.decided_by}`'
+has AC2 "the page reads the digest gate" "$APP" 'const TODAY_DIGEST_URL = "/v1/runs?digest=today";'
+in_body AC2 "the Today read takes the gated URL" refreshTodayDigest 'doc = await getJSON(TODAY_DIGEST_URL);'
+in_body AC2 "the view switch takes the Today read" showView 'if (view === "summary") refreshTodayDigest();'
+in_body AC2 "the board cadence takes the Today read" refreshBoard 'refreshTodayDigest();'
 has AC2 "the digest read is gated on the query" "$GO_CHIEF/digest.go" \
   'func wantsTodayDigest(q interface{ Get(string) string }) bool'
 has AC2 "the gate names its parameter" "$GO_CHIEF/digest.go" 'const digestTodayParam = "digest"'
 has AC2 "the digest read fills the served rows" "$GO_CHIEF/api.go" 'if wantsTodayDigest(r.URL.Query()) {'
 has AC2 "the cards ride the ledger walk" "$GO_CHIEF/digest.go" 'func (c *Chief) ledgerCardsOnDay('
 has AC2 "the row serves the day's cards" "$GO_CHIEF/chief.go" 'TodayCards []DecisionCard'
+# One zone: the record writes UTC, so the day the page buckets by is the UTC day
+# and the row's clock is the shipped UTC seam.
+in_body AC2 "digestDayStamp reads the UTC parts" digestDayStamp 'now.getUTCFullYear()'
+in_body AC2 "the day stamp pads on the page's one seam" digestDayStamp 'pad2(now.getUTCMonth() + 1)'
+in_body AC2 "dayLine reads the UTC parts" dayLine 'DAY_NAMES[now.getUTCDay()]'
+in_body AC2 "todayStamp rides the shipped UTC clock" todayStamp 'return stallClock(ts);'
 
-# Ships carry the version read out of the release commit subject on master.
-in_body AC2 "renderTodayShips: summaryFinishedRows(rows).filter((r) => r.shipped_version)" renderTodayShips 'summaryFinishedRows(rows).filter((r) => r.shipped_version)'
+# Ships carry the version read out of the release commit subject on master. The
+# filter is the served shipped mark, never the version token: a release subject
+# that names no version keeps its row and shows no version cell (AC2's honest
+# absence). The day the row lands is the release commit's own stamp.
+in_body AC2 "renderTodayShips: the filter is the shipped mark" renderTodayShips \
+  'summaryFinishedRows(rows).filter((r) => r.shipped'
+in_body AC2 "renderTodayShips: no ship the record dates elsewhere lands" renderTodayShips \
+  '(!r.shipped_ts || stampDay(r.shipped_ts) === day)'
 in_body AC2 "renderTodayShips: id: r.shipped_version" renderTodayShips 'id: r.shipped_version'
-in_body AC2 "renderTodayShips: runKey(r), runSubjectLine(r)" renderTodayShips 'runKey(r), runSubjectLine(r)'
+in_body AC2 "a ship with no version words the key, not the absence" renderTodayShips \
+  '{ id: runKey(r), ti: runSubjectLine(r) || runKey(r) }'
+in_body AC2 "renderTodayShips: the release stamp words the row's time" renderTodayShips \
+  'todayStamp(r.shipped_ts || r.last_heartbeat_ts)'
 has AC2 "the master-log reader returns the version" "$GO_CHIEF/ship.go" \
   'func (c *Chief) masterReleaseForTicket(ticket string) masterRelease {'
 in_go AC2 "the release read names the ticket" "$GO_CHIEF/ship.go" releaseNamedIn \
-  'named.MatchString(subject)'
+  'named.MatchString(cm.Subject)'
 in_go AC2 "the release read cuts the version token" "$GO_CHIEF/ship.go" releaseNamedIn \
-  'masterVersionRE.FindString(subject)'
+  'masterVersionRE.FindString(cm.Subject)'
 in_go AC2 "the naming test is word-bounded" "$GO_CHIEF/ship.go" releaseNamedIn \
   '`\b` + regexp.QuoteMeta(ticket) + `\b`'
+in_go AC2 "the release read cuts the commit stamp" "$GO_CHIEF/ship.go" readMasterLog \
+  '--format=%H%x09%cI%x09%s'
+in_go AC2 "the stamp lands in the record's UTC" "$GO_CHIEF/ship.go" releaseStamp \
+  'journal.FormatTS(t)'
 has AC2 "the row serves the version" "$GO_CHIEF/chief.go" 'ShippedVersion string'
-has AC2 "the version rides the shipped mark" "$GO_CHIEF/boardcache.go" 'rs.ShippedVersion = c.masterReleaseForTicket(st.Ticket).Version'
+has AC2 "the row serves the ship day" "$GO_CHIEF/chief.go" 'ShippedTS string'
+has AC2 "the version rides the shipped mark" "$GO_CHIEF/boardcache.go" \
+  'rel := c.masterReleaseForTicket(st.Ticket)'
+has AC2 "the day rides the same read" "$GO_CHIEF/boardcache.go" \
+  'rs.ShippedVersion, rs.ShippedTS = rel.Version, rel.TS'
 
 # The open halts ride the served needs_operator rows; Working now names the live runs.
 in_body AC2 "renderSummary: const needs = summaryNeedsRows(rows);" renderSummary 'const needs = summaryNeedsRows(rows);'
@@ -311,7 +348,7 @@ in_body AC5 "renderPhoneNeeds: strip.textContent = 'Runs ›';" renderPhoneNeeds
 in_body AC5 "renderPhoneNeeds: $('needs-now').classList.add('phone-running-strip')" renderPhoneNeeds '$("needs-now").classList.add("phone-running-strip")'
 in_body AC5 "renderNeedsNow: conf(glyph," renderNeedsNow 'conf(glyph, '\''data-conf="run-status-dot"'\'')'
 # One card per open halt, with the card's facts and the gate's verbs.
-in_body AC5 "renderInbox: if (isPhoneScreen()) renderPhoneNeeds(list, rows);" renderInbox 'if (isPhoneScreen()) renderPhoneNeeds(list, rows);'
+in_body AC5 "renderInbox: if (isPhoneScreen()) renderPhoneNeeds(list);" renderInbox 'if (isPhoneScreen()) renderPhoneNeeds(list);'
 in_body AC5 "renderInbox: for (const r of list) host.appendChild(phoneHaltCard(r));" renderInbox 'for (const r of list) host.appendChild(phoneHaltCard(r));'
 in_body AC5 "phoneHaltCard: card.dataset.state = runStateKey(r);" phoneHaltCard 'card.dataset.state = runStateKey(r);'
 in_body AC5 "phoneHaltCard: runLink('phone-halt-key mono', r.run_id)" phoneHaltCard 'runLink("phone-halt-key mono", r.run_id)'
@@ -678,21 +715,29 @@ if [ "$RUNGO" != "1" ]; then
 elif ! command -v go >/dev/null 2>&1; then
   row AC9 "the Go pin set" "ok" "no go toolchain" FAIL
 else
-  GOSEL='^(TestTheServedRowCarriesTheShippedVersion|TestTheServedRowCarriesTheLifecycleRows|TestTheDigestReadServesTheDaysDecisionCards|TestTheTodayDigestPaintsTheDayCounts|TestTheDigestLinksIntoTheSurfacesThatOwnThem|TestTheChatViewShipsNoDrawerPopover|TestThePhoneRailIsTheOneBottomRail|TestTheHomeAtPhoneWidthIsTheMobileArtboard)$'
-  GOOUT=$(cd "$PLANE" && go test ./chief ./cmd/chiefd -count=1 -run "$GOSEL" 2>&1)
+  GOSEL='^(TestTheServedRowCarriesTheShippedVersion|TestTheServedRowCarriesTheLifecycleRows|TestTheDigestReadServesTheDaysDecisionCards|TestTheTodayDigestPaintsTheDayCounts|TestTheTodayViewAsksForTheDigestRead|TestTheTodayDigestReadsOneZone|TestTheChatThreadReturnsToItsReadingPosition|TestTheRoundOneQualityLaws|TestTheStagedDigestFoldMirrorsTheServedDayReading|TestTheDigestLinksIntoTheSurfacesThatOwnThem|TestTheChatViewShipsNoDrawerPopover|TestThePhoneRailIsTheOneBottomRail|TestTheHomeAtPhoneWidthIsTheMobileArtboard)$'
+  GOOUT=$(cd "$PLANE" && go test ./chief ./cmd/chiefd -count=1 -run "$GOSEL" -v 2>&1)
   GOT=$(printf '%s\n' "$GOOUT" | tail -1)
+  # Every named pin must actually run: a selector that names no test passes the
+  # go tool and pins nothing.
+  NRUN=$(printf '%s\n' "$GOOUT" | grep -c '^=== RUN')
+  NWANT=$(printf '%s' "${GOSEL#^(}" | tr -d ')$' | tr '|' '\n' | grep -c .)
   if printf '%s\n' "$GOOUT" | grep -qE '^(ok|PASS)[[:space:]]' \
-    && ! printf '%s\n' "$GOOUT" | grep -q 'no tests to run'; then
-    row AC9 "go test -run the CDT-872 pins" "ok" "$GOT" PASS
+    && ! printf '%s\n' "$GOOUT" | grep -q 'no tests to run' \
+    && [ "$NRUN" -ge "$NWANT" ]; then
+    row AC9 "go test -run the CDT-872 pins" "$NWANT pins run, all ok" "$NRUN run, $GOT" PASS
   else
     printf '%s\n' "$GOOUT" | tail -25 >&2
-    row AC9 "go test -run the CDT-872 pins" "ok" "$GOT" FAIL
+    row AC9 "go test -run the CDT-872 pins" "$NWANT pins run, all ok" "$NRUN run, $GOT" FAIL
   fi
 fi
 has AC9 "the lane is wired into the plane's suite" "$PLANE/test.sh" "test-chief-chat-today.sh"
 has AC9 "the geometry witnesses moved to the chips" "$GEOMETRY" 'chat-mention-chips-are-picks'
 hasnt AC9 "the geometry lane names no retired chat list" "$GEOMETRY" 'chat-run-list-item'
-has AC9 "the deep-link lane drives the chip" "$DLTEST" 'rowSel("chat-mentions", "chat-chip")'
+has AC9 "the deep-link lane drives the chip" "$DLTEST" \
+  'rowSel("chat-mentions", "chat-chip", CARD)'
+has AC9 "the deep-link lane proves the page's digest read" "$DLTEST" \
+  'GET /v1/runs?digest=today'
 hasnt AC9 "the deep-link lane names no retired chat list" "$DLTEST" 'chat-run-list'
 has AC9 "the render boot seeds the phone screens" "$RENDERBOOT" 'PhoneNeeds: "triage", PhoneDetail: "runs"'
 has AC9 "the phone frame proves the rail" "$FRAMEPHONE" 'data-conf="sidebar-link"'

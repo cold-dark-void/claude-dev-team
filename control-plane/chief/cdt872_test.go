@@ -140,33 +140,70 @@ func seedHaltedShippedRun(t *testing.T, eng *journal.Engine, runID, ticket, vers
 }
 
 // AC2: the row of a shipped ticket serves the version its release commit
-// names, beside the served shipped reading.
+// names, beside the served shipped reading, and the commit's own stamp — the
+// day the ship landed, which the Today digest buckets by. A release commit
+// whose subject names no version is a ship with no version: the row keeps its
+// ship and its day and serves no version (the honest absence AC2 names).
 func TestTheServedRowCarriesTheShippedVersion(t *testing.T) {
-	eng := newEngine(t)
-	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
-	seedHaltedShippedRun(t, eng, "CDT-815", "CDT-815", "v2.9.54")
-	srv := httptest.NewServer(c.Handler())
-	t.Cleanup(srv.Close)
-	body := string(get(t, srv, "/v1/runs"))
-	var doc struct {
-		Runs []struct {
-			RunID          string `json:"run_id"`
-			Shipped        bool   `json:"shipped"`
-			ShippedVersion string `json:"shipped_version"`
-		} `json:"runs"`
+	cases := []struct {
+		name        string
+		subject     string
+		wantVersion string
+	}{
+		{"the subject names the version",
+			releaseSubject("v2.9.54", "CDT-815"), "v2.9.54"},
+		{"the subject names no version",
+			"fix: Chief serves the shipped stop (CDT-815).", ""},
 	}
-	if err := json.Unmarshal([]byte(body), &doc); err != nil {
-		t.Fatalf("runs payload: %v\n%s", err, body)
-	}
-	if len(doc.Runs) != 1 {
-		t.Fatalf("runs = %s, want one row", body)
-	}
-	row := doc.Runs[0]
-	if !row.Shipped {
-		t.Fatalf("row = %+v, want the shipped reading", row)
-	}
-	if row.ShippedVersion != "v2.9.54" {
-		t.Errorf("shipped_version = %q, want v2.9.54", row.ShippedVersion)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := newEngine(t)
+			c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+			m, token := claimTicket(t, eng, "CDT-815", "CDT-815")
+			if err := m.Start(context.Background(), takeoverOwner, token, takeoverModel); err != nil {
+				t.Fatalf("start: %v", err)
+			}
+			if err := m.Halt(context.Background(), takeoverOwner, token,
+				"operator_halt", "the operator stopped it"); err != nil {
+				t.Fatalf("halt: %v", err)
+			}
+			plantShipCard(t, "CDT-815", "ship-choice", "merge")
+			masterRepoWithFolds(t, tc.subject)
+			srv := httptest.NewServer(c.Handler())
+			t.Cleanup(srv.Close)
+			body := string(get(t, srv, "/v1/runs"))
+			var doc struct {
+				Runs []struct {
+					RunID          string `json:"run_id"`
+					Shipped        bool   `json:"shipped"`
+					ShippedVersion string `json:"shipped_version"`
+					ShippedTS      string `json:"shipped_ts"`
+				} `json:"runs"`
+			}
+			if err := json.Unmarshal([]byte(body), &doc); err != nil {
+				t.Fatalf("runs payload: %v\n%s", err, body)
+			}
+			if len(doc.Runs) != 1 {
+				t.Fatalf("runs = %s, want one row", body)
+			}
+			row := doc.Runs[0]
+			if !row.Shipped {
+				t.Fatalf("row = %+v, want the shipped reading", row)
+			}
+			if row.ShippedVersion != tc.wantVersion {
+				t.Errorf("shipped_version = %q, want %q", row.ShippedVersion, tc.wantVersion)
+			}
+			// The ship day is the release commit's own stamp in the record's UTC
+			// form, and the commit the test writes is today's — the day the
+			// digest reads.
+			if _, err := time.Parse("2006-01-02T15:04:05Z", row.ShippedTS); err != nil {
+				t.Fatalf("shipped_ts = %q, want the record's UTC form: %v", row.ShippedTS, err)
+			}
+			if day := row.ShippedTS[:10]; day != digestDay(time.Now()) {
+				t.Errorf("shipped_ts day = %s, want the digest's day %s",
+					day, digestDay(time.Now()))
+			}
+		})
 	}
 }
 

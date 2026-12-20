@@ -258,11 +258,12 @@ func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 	rs.shippedNow = st.Status == journal.StatusHalted && st.Ticket != "" &&
 		c.shipCardForTicket(ctx, st.Ticket, c.seedCardLinks(ctx, st)) &&
 		c.masterCommitForTicket(st.Ticket)
-	// The version the release commit names rides the same cached master log
-	// (SPEC-056 ### CDT-872 AC2): the Today digest's ship row prints it, and an
-	// unshipped row never asks for it.
+	// The version the release commit names, and the day it landed, ride the same
+	// cached master log (SPEC-056 ### CDT-872 AC2): the Today digest's ship row
+	// prints both, and an unshipped row never asks for them.
 	if rs.shippedNow {
-		rs.ShippedVersion = c.masterReleaseForTicket(st.Ticket).Version
+		rel := c.masterReleaseForTicket(st.Ticket)
+		rs.ShippedVersion, rs.ShippedTS = rel.Version, rel.TS
 	}
 	// The lifecycle rows the Today digest counts (SPEC-056 ### CDT-872 AC2) come
 	// off the cached fold, so both board reads serve the same set.

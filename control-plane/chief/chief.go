@@ -264,9 +264,9 @@ type Chief struct {
 
 	// masterLog memoizes the master log the shipped reading matches over: the
 	// record root and the master ref's on-disk state it was read under, plus
-	// the per-ticket verdicts resolved against it. The board reads it once per
-	// halted run (SPEC-044 ### CDT-822 AC2), so it is read once per ref change,
-	// never once per row. Guarded by masterMu.
+	// the per-ticket release answers resolved against it. The board reads it
+	// once per halted run (SPEC-044 ### CDT-822 AC2), so it is read once per ref
+	// change, never once per row. Guarded by masterMu.
 	masterLog *masterLogCache
 
 	// masterMu guards the master-log cache and serializes its refresh, so a
@@ -1965,6 +1965,11 @@ type RunStatus struct {
 	// beside the shipped reading and costs no second git process — the same
 	// cached master log (SPEC-044 ### CDT-822 AC2).
 	ShippedVersion string `json:"shipped_version,omitempty"`
+	// ShippedTS is that release commit's own stamp in the record's UTC form
+	// (SPEC-056 ### CDT-872 AC2): the day the ship landed is the day the release
+	// commit is dated, not the row's last heartbeat. Absent when the log carries
+	// no readable date; the ship row then prints no time and stays a ship row.
+	ShippedTS string `json:"shipped_ts,omitempty"`
 	// Lifecycle is the run's own lifecycle rows — the run_claimed, run_started,
 	// run_halted, run_resumed, run_suspended, run_completed, and run_failed rows
 	// the journal carries, oldest first, with the journal's timestamps (SPEC-056

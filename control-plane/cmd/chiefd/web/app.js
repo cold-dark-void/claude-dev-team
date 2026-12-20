@@ -125,6 +125,20 @@ function chatInlineChips(text) {
   }
 }
 
+// mentionAt is the first place one needle stands as its own reference in a line:
+// the characters on either side name no id character, so the chip for CDT-872
+// never chips inside CDT-8721. chief/ship.go's releaseNamedIn applies the same
+// word boundary to a ticket id in a commit subject.
+const MENTION_EDGE = /[\w-]/;
+function mentionAt(text, needle) {
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+    const before = at > 0 ? text[at - 1] : "";
+    const after = at + needle.length < text.length ? text[at + needle.length] : "";
+    if (!MENTION_EDGE.test(before) && !MENTION_EDGE.test(after)) return at;
+  }
+  return -1;
+}
+
 // firstRunMention finds the earliest run reference in one line and the id that
 // carries it. The longest needle wins a tie, so a row's full id ("CDT-855-r2")
 // beats the ticket key ("CDT-855") it starts with.
@@ -133,7 +147,7 @@ function firstRunMention(text) {
   for (const r of runs) {
     for (const needle of [r.run_id, runKey(r)]) {
       if (!needle) continue;
-      const at = text.indexOf(needle);
+      const at = mentionAt(text, needle);
       if (at < 0) continue;
       if (!best || at < best.at
         || (at === best.at && needle.length > best.needle.length)) {
@@ -276,6 +290,10 @@ function showView(view) {
   // and the mode's own paint is its activation hook (the timeline's bars and
   // marks are the runs' journal rows, so no other mode fetches them).
   if (view === "runs") showRunsMode();
+  // CDT-872 AC2: the day's decision cards ride the Today page's own read, so the
+  // view switch takes it — the page never paints "no card answered today" from a
+  // read that never asked for cards.
+  if (view === "summary") refreshTodayDigest();
   // The chat's seeded thread and its runs aside are the journal's own rows:
   // the view switch is their one activation hook (CDT-715-C6c, the C3
   // pattern).
@@ -531,6 +549,9 @@ function captureDetailReturn(fromView) {
     // CDT-871 AC6: the inbox's own reading position is part of the place the
     // overlay opened from — Needs you returns with the halt the operator left.
     inbox: $("inbox") ? $("inbox").scrollTop : 0,
+    // CDT-872 AC1: the chat thread is its own scroller, and the overlay hides
+    // the view that carries it — Chat returns at the reading position too.
+    thread: $("thread") ? $("thread").scrollTop : 0,
   };
 }
 
@@ -562,6 +583,9 @@ function closeDetailOverlay() {
     window.scrollTo(0, at.y);
     // CDT-871 AC6: the inbox comes back at the scroll the operator left it at.
     if ($("inbox") && at.inbox) $("inbox").scrollTop = at.inbox;
+    // CDT-872 AC1: so does the chat thread — Close, Esc, and Back return to Chat
+    // with the thread and its scroll position.
+    if (at.view === "chat" && $("thread")) $("thread").scrollTop = at.thread;
   } else if (at) {
     runsMode = at.mode;
     showView("runs");
@@ -1760,6 +1784,33 @@ let helperSet = { run_id: "", subagents: [], reason: "" };
 // RUN_SORT_GROUPS is the only rank the page ships. CDT-789 AC3 words the states
 // (STATE_FORMS) and HALT_CAUSES words each halt; nothing reads a state rank.
 
+// TODAY_DIGEST_URL is the Today page's own read: the board rows beside the
+// day's decision-card set, which the plain board read answers without
+// (chief/api.go's digest gate, SPEC-056 ### CDT-872 AC2). Only the page that
+// prints the cards asks for it, so no other view pays the ledger walk
+// (SPEC-044 ### CDT-822 AC2's cost law).
+const TODAY_DIGEST_URL = "/v1/runs?digest=today";
+
+// refreshTodayDigest paints the Today digest from the read that carries the
+// day's decision cards. It rides the board's cadence and the view switch — the
+// timeline's journal rows (refreshTimeline) are the shipped pattern for a
+// view-scoped read. It takes the board's cadence, not a new timer, and a read
+// that lands after the operator left the page paints nothing.
+async function refreshTodayDigest() {
+  if (document.body.dataset.view !== "summary") return;
+  let doc;
+  try {
+    doc = await getJSON(TODAY_DIGEST_URL);
+  } catch (err) {
+    // A digest read that fails leaves the plain paint standing: the foot words
+    // the board's own refusal, and Today invents no card.
+    return;
+  }
+  const rows = doc && Array.isArray(doc.runs) ? doc.runs : null;
+  if (!rows || document.body.dataset.view !== "summary") return;
+  renderSummary(rows);
+}
+
 async function refreshBoard() {
   try {
     const [runsDoc, queueDoc, checksDoc] = await Promise.all([
@@ -1771,6 +1822,11 @@ async function refreshBoard() {
     progressTS = new Map(checks.map((c) => [c.run_id, c.last_progress_ts || ""]));
     checksById = new Map(checks.map((c) => [c.run_id, c]));
     renderSummary(runs);
+    // CDT-872 AC2: the digest rows the page prints include the day's decision
+    // cards, and the plain board read answers without them — this is the page's
+    // own read, taken on the board's cadence (the timeline's journal rows are
+    // the shipped pattern for a view-scoped read).
+    refreshTodayDigest();
     renderInbox(runs);
     renderDecision(runs);
     // CDT-872 AC5: the phone Needs-you head ends in the node chip, and AC1's
@@ -2032,7 +2088,7 @@ function renderInbox(rows) {
   // AC5 (CDT-872): the phone's artboard words that strip "Runs ›" — the same
   // served line, the same link, the phone's own label.
   renderNeedsNow(rows);
-  if (isPhoneScreen()) renderPhoneNeeds(list, rows);
+  if (isPhoneScreen()) renderPhoneNeeds(list);
   if (!list.length) {
     host.appendChild(el("p", "empty", "Nothing needs you. No run is live."));
     return;
@@ -2056,8 +2112,10 @@ function isPhoneScreen() {
 
 // renderPhoneNeeds paints the phone Needs-you page's parts that the desktop
 // home has no place for: the node chip in the head, the "what is running" strip
-// the artboard draws under the cards, and the phone's own strip label.
-function renderPhoneNeeds(list, rows) {
+// the artboard draws under the cards, and the phone's own strip label. The card
+// set above them is the caller's list, already the runs that wait on the
+// operator.
+function renderPhoneNeeds(list) {
   const strip = $("needs-now-link");
   strip.textContent = "Runs ›";
   $("needs-now").classList.add("phone-running-strip");
@@ -2965,11 +3023,14 @@ function summaryFinishedRows(rows) {
 }
 
 // dayLine words the today head's day (today.html: "Wednesday 25 November"):
-// the long day name over the date.
+// the long day name over the date. The digest reads the record's UTC day
+// (digestDayStamp), so the head names that same day — one zone for the whole
+// page, never a headline that agrees with no row.
 const LONG_MONTHS = ["January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"];
 function dayLine(now) {
-  return `${DAY_NAMES[now.getDay()]} ${now.getDate()} ${LONG_MONTHS[now.getMonth()]}`;
+  return `${DAY_NAMES[now.getUTCDay()]} ${now.getUTCDate()} ` +
+    `${LONG_MONTHS[now.getUTCMonth()]}`;
 }
 
 // summaryWhy words a Today card's one line (SPEC-045 ### CDT-790 AC3): a halt
@@ -3058,13 +3119,19 @@ function phoneHaltActions(r) {
   return acts;
 }
 
+// pad2 is the clock's zero-pad seam: the day stamp and every HH:MM the page
+// words share this one copy (SPEC-003).
+const pad2 = (n) => String(n).padStart(2, "0");
+
 // digestDayStamp is the day the digest reads, in the record's own date form
-// ("2026-12-19"): the browser's local calendar day, zero-padded. A served stamp
-// names the day by its leading date, which is how the ledger writer and the
-// journal write it (UTC) — the same reading chiefd's digest gate applies.
+// ("2026-12-19"). The record writes UTC (the ledger writer and journal.FormatTS
+// both stamp UTC, and chief/digest.go narrows the day's cards by the UTC date),
+// so the page reads the same UTC day off its clock — the one zone SPEC-056
+// ### CDT-872 AC2 needs to agree with the served set. The UTC parts are the
+// record's parts; no local-time reader enters the day.
 function digestDayStamp(now) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return `${now.getUTCFullYear()}-${pad2(now.getUTCMonth() + 1)}-` +
+    `${pad2(now.getUTCDate())}`;
 }
 
 // stampDay is the day one served stamp names. An unparseable stamp names none.
@@ -3127,14 +3194,13 @@ function todayLine(className, href, r, words, tag, at) {
   return line;
 }
 
-// todayStamp words a row's time: the local clock reading the artboard prints
-// ("21:42"). A stamp the page cannot read names no time.
+// todayStamp words a row's time. The digest reads one zone — the record's UTC
+// (digestDayStamp, chief/digest.go's day, the journal's own stamps) — so the row
+// prints the shipped UTC clock seam (stallClock: "21:42Z", the Z the operator
+// reads beside a session time) rather than a local reading the day bucket cannot
+// agree with. A stamp the page cannot read names no time.
 function todayStamp(ts) {
-  const at = Date.parse(ts);
-  if (Number.isNaN(at)) return "";
-  const d = new Date(at);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return stallClock(ts);
 }
 
 // renderTodayHalts fills "Needs an answer" from the served needs_operator rows
@@ -3191,22 +3257,30 @@ function renderTodayDecisions(rows, day) {
 }
 
 // renderTodayShips fills "Ships that landed" from the served ship reading
-// (AC2): the version the release commit subject names (`shipped_version`,
-// absent when no commit names the ticket), the ticket and its title, and the
-// time. Each row opens that run's overlay on its journal tab (AC3).
-function renderTodayShips(rows) {
+// (AC2): the version the release commit subject names (`shipped_version`), the
+// ticket and its title, and the release commit's own time (`shipped_ts`). The
+// band is the served shipped reading — a ticket whose release subject names no
+// version keeps its row and shows no version cell, which is the honest absence
+// AC2 names. The row lands today when the record dates the release commit to
+// this day; a ship the record dates nowhere stays (the record names no day for
+// it, and the page invents none). Each row opens that run's overlay on its
+// journal tab (AC3).
+function renderTodayShips(rows, day) {
   const host = $("summary-ships");
   host.replaceChildren();
-  const shipped = summaryFinishedRows(rows).filter((r) => r.shipped_version);
+  const shipped = summaryFinishedRows(rows).filter((r) => r.shipped
+    && (!r.shipped_ts || stampDay(r.shipped_ts) === day));
   const shown = shipped.slice(0, TODAY_FINISHED_ROWS);
   if (!shown.length) {
     host.appendChild(el("p", "empty", SUMMARY_EMPTY.ships));
     return;
   }
   for (const r of shown) {
+    const words = r.shipped_version
+      ? { id: r.shipped_version, ti: factLine([runKey(r), runSubjectLine(r)]) }
+      : { id: runKey(r), ti: runSubjectLine(r) || runKey(r) };
     const line = todayLine("today-ship", pathForRun(r.run_id, "events"), r,
-      { id: r.shipped_version, ti: factLine([runKey(r), runSubjectLine(r)]) },
-      "", todayStamp(r.last_heartbeat_ts));
+      words, "", todayStamp(r.shipped_ts || r.last_heartbeat_ts));
     line.dataset.tab = "events";
     conf(line, 'data-conf="today-ship"');
     host.appendChild(line);
@@ -3251,7 +3325,7 @@ function renderSummary(rows) {
   // The phone fold: the head's label and badge speak the live needs count in
   // the artboard's form (ruling K2); syncScreen sets data-screen at boot, so
   // the desktop page never stamps.
-  const isPhone = document.body.dataset.screen === "mobile";
+  const isPhone = isPhoneScreen();
   $("summary-mobile-badge").textContent = mobileBadgeText(needs.length);
   if (isPhone) mobileNeedsPill();
 
@@ -3263,7 +3337,7 @@ function renderSummary(rows) {
   renderTodayCounts(rows, day);
   renderTodayHalts(needs);
   renderTodayDecisions(rows, day);
-  renderTodayShips(rows);
+  renderTodayShips(rows, day);
   renderTodayNow(working);
 }
 

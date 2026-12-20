@@ -971,6 +971,37 @@
         lines.length + " rows off=" + badLines + " first=" +
           (lines.length ? lines[0].dataset.halt : "-"),
         lines.length >= 1 && badLines === 0);
+      // CDT-872 AC2 (Tech Lead round 1, item 6): the count row is the day's own
+      // figures, folded from the served lifecycle rows — a staged day that
+      // carried rows prints a non-zero figure, so an all-zero count row is a
+      // measured fault, not a quiet render. The window records two halts and
+      // three completions on its clock's day.
+      const counts = Array.from(document.querySelectorAll("#summary-counts .today-count"));
+      const figures = counts.map((n) => {
+        const b = n.querySelector("b.today-count-n");
+        const w = n.querySelector("span.today-count-w");
+        return { kind: n.dataset.kind || "", n: b ? Number(b.textContent) : NaN,
+          word: w ? w.textContent : "" };
+      });
+      const sum = figures.reduce((a, f) => a + (Number.isNaN(f.n) ? 0 : f.n), 0);
+      row(screen, state, "today-counts-are-the-days-figures",
+        "four count boxes, each the day's figure over its word, at least one figure above zero",
+        counts.length + " boxes sum=" + sum + " " +
+          figures.map((f) => f.kind + "=" + f.n).join(" "),
+        counts.length === 4 && figures.every((f) => f.kind && f.word &&
+          Number.isFinite(f.n)) && sum > 0);
+      // The two bands this window records nothing for name the absence in words
+      // (SUMMARY_EMPTY): the digest draws no empty box, and an absent reading
+      // is a witnessed reading, not a silent one.
+      const absences = ["summary-decisions", "summary-ships"].map((id) => {
+        const host = document.getElementById(id);
+        const p = host && host.querySelector("p.empty");
+        return p ? p.textContent.trim() : "";
+      });
+      row(screen, state, "today-absence-bands-name-their-reading",
+        "the decisions band and the ships band each print their absence in words",
+        absences.map((s) => (s ? '"' + s.slice(0, 24) + '"' : "blank")).join(" / "),
+        absences.every((s) => s.length > 0));
     }
     // CDT-763-F3 (ruling T5): the needs home is the artboard's page — the h1
     // at the head's own padding (rail + 20 px, needs.html:20, so 244 at the

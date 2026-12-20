@@ -486,7 +486,7 @@ func TestTheStagedShippedReadingMirrorsTheGoShipReading(t *testing.T) {
 	// branch — the shape the staged lane mirrors as a recorded set.
 	for _, want := range []string{
 		`masterBranch = "master"`, `masterLogDepth`,
-		"regexp.QuoteMeta(ticket)", `--format=%H%x09%s`,
+		"regexp.QuoteMeta(ticket)", `--format=%H%x09%cI%x09%s`,
 	} {
 		if !strings.Contains(read, want) {
 			t.Errorf("chief/ship.go's master reading carries no %s: the staged set "+
@@ -3767,17 +3767,23 @@ const summaryFixtureJSON = `{
      "slot": "released", "phase": "implement", "runner_type": "container",
      "premise": "/orchestrate CDT-690 --autopilot=minor",
      "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
-    {"run_id": "cdt-688-docs-sync", "state": "completed", "lifecycle": [{"kind": "run_claimed", "ts": "2026-11-29T09:30:00Z"}, {"kind": "run_started", "ts": "2026-11-29T10:30:00Z"}, {"kind": "run_completed", "ts": "2026-11-29T11:30:00Z"}], "ticket": "CDT-688",
+    {"run_id": "cdt-688-docs-sync", "state": "completed", "lifecycle": [{"kind": "run_claimed", "ts": "2026-11-29T09:30:00Z"}, {"kind": "run_started", "ts": "2026-11-29T10:30:00Z"}, {"kind": "run_resumed", "ts": "2026-11-29T11:00:00Z"}, {"kind": "run_suspended", "ts": "2026-11-29T11:10:00Z"}, {"kind": "run_completed", "ts": "2026-11-29T11:30:00Z"}], "ticket": "CDT-688",
      "title": "The docs sync",
      "owner": "chiefd", "model": "sonnet", "stint": 1, "last_heartbeat_ts": "2026-11-29T11:30:00Z",
      "slot": "released", "phase": "seal", "runner_type": "container",
      "premise": "/orchestrate CDT-688 --autopilot=patch",
+     "today_cards": [{"ts": "2026-11-29T11:05:00Z", "gate": "ship-choice", "decision": "merge",
+                      "decided_by": "operator", "actor": "claude-opus-driver"}],
+     "shipped": true, "shipped_version": "v2.9.54", "shipped_ts": "2026-11-29T11:31:00Z",
      "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-687-lane-fix", "state": "completed", "lifecycle": [{"kind": "run_claimed", "ts": "2026-11-29T08:15:00Z"}, {"kind": "run_started", "ts": "2026-11-29T09:15:00Z"}, {"kind": "run_completed", "ts": "2026-11-29T10:15:00Z"}], "ticket": "CDT-687",
      "title": "The CI lane fix",
      "owner": "chiefd", "model": "sonnet", "stint": 2, "last_heartbeat_ts": "2026-11-29T10:15:00Z",
      "slot": "released", "phase": "seal", "runner_type": "container",
      "premise": "/orchestrate CDT-687 --autopilot=patch",
+     "today_cards": [{"ts": "2026-11-29T10:20:00Z", "gate": "scope-confirm", "decision": "approve",
+                      "decided_by": "autopilot", "actor": "claude-opus-driver"}],
+     "shipped": true, "shipped_ts": "2026-11-29T10:16:00Z",
      "host": "grok", "attempt": 1, "resume_supported": true, "needs_operator": false},
     {"run_id": "cdt-685-macos-lane", "state": "completed", "lifecycle": [{"kind": "run_claimed", "ts": "2026-11-28T09:15:00Z"}, {"kind": "run_started", "ts": "2026-11-28T10:15:00Z"}, {"kind": "run_completed", "ts": "2026-11-28T11:15:00Z"}], "ticket": "CDT-685",
      "title": "The macOS lane",
@@ -4750,12 +4756,17 @@ func TestTheShipsSectionListsTheLastFiveShipsWithTheirVersions(t *testing.T) {
 	// the shipped cap. No day filter and no two-row stand-in survive.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function summaryFinishedRows\(rows\) \{.*return summaryGroupRows\(rows, \["done"\]\)`))
-	// The section paints the ships only: a finished run the master log names no
-	// version for has no row (AC2 — the version is the row's id cell).
+	// The section paints the served shipped reading: a finished run the record
+	// marks shipped keeps its row, and a ticket whose release subject names no
+	// version keeps it too, with no version cell — the honest absence AC2 names.
+	// The day the row lands is the release commit's own stamp (shipped_ts); a ship
+	// the record dates nowhere stays, because the page invents no day.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderTodayShips\(rows\) \{.*summaryFinishedRows\(rows\)\.filter\(\(r\) => r\.shipped_version\).*slice\(0, TODAY_FINISHED_ROWS\)`))
+		`(?s)function renderTodayShips\(rows, day\) \{.*summaryFinishedRows\(rows\)\.filter\(\(r\) => r\.shipped\s*&& \(!r\.shipped_ts \|\| stampDay\(r\.shipped_ts\) === day\)\).*slice\(0, TODAY_FINISHED_ROWS\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderTodayShips\(rows\) \{.*id: r\.shipped_version`))
+		`(?s)function renderTodayShips\(rows, day\) \{.*r\.shipped_version\s*\?\s*\{ id: r\.shipped_version, ti: factLine\(\[runKey\(r\), runSubjectLine\(r\)\]\)\s*\}\s*: \{ id: runKey\(r\), ti: runSubjectLine\(r\) \|\| runKey\(r\) \}`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderTodayShips\(rows, day\) \{.*todayStamp\(r\.shipped_ts \|\| r\.last_heartbeat_ts\)`))
 	for _, retired := range []string{"SUMMARY_EARLIER_ROWS", "function summaryEarlier",
 		"function dayStamp", "SUMMARY_SHOW_ALL", "function summaryShowAll",
 		"summary-show-", "summary-earlier"} {
@@ -4779,6 +4790,390 @@ func TestTheShipsSectionListsTheLastFiveShipsWithTheirVersions(t *testing.T) {
 	// A ship row opens the run's journal in the overlay (AC3).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)\["summary-decisions", "summary-ships"\].*?openDetail\(line\.dataset\.run, line\.dataset\.tab \|\| "events"\)`))
+}
+
+// dayStampUTC is the day one served stamp names, in the record's own UTC form:
+// app.js's `stampDay`, chief's `dayStampOf`, and this fold read the same leading
+// date, so the day the page buckets by is the day the record wrote (AC2).
+func dayStampUTC(ts string) string {
+	if len(ts) < len("2006-01-02") {
+		return ""
+	}
+	return ts[:len("2006-01-02")]
+}
+
+// jsTodayCounts lifts the count row's [word, kind] table, in the artboard's
+// order: the digest's four figures and the lifecycle kind each one counts.
+func jsTodayCounts(t *testing.T, js string) [][2]string {
+	t.Helper()
+	block := regexp.MustCompile(`(?s)const TODAY_COUNTS = \[(.*?)\n\];`).FindStringSubmatch(js)
+	if block == nil {
+		t.Fatal("app.js ships no TODAY_COUNTS table")
+	}
+	var out [][2]string
+	for _, kv := range regexp.MustCompile(`\["([^"]+)", "([^"]+)"\]`).
+		FindAllStringSubmatch(block[1], -1) {
+		out = append(out, [2]string{kv[1], kv[2]})
+	}
+	if len(out) != 4 {
+		t.Fatalf("TODAY_COUNTS carries %d figures, want the digest's four", len(out))
+	}
+	return out
+}
+
+// AC1 (CDT-872, Tech Lead round 1): the chat thread is its own scroller and the
+// overlay hides the view that carries it, so the place the overlay opened from
+// names #thread's reading position, and Close, Esc, and Back hand Chat back with
+// the thread where the operator left it.
+func TestTheChatThreadReturnsToItsReadingPosition(t *testing.T) {
+	js := webAsset(t, "app.js")
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function captureDetailReturn\(fromView\) \{.*`+
+			`thread: \$\("thread"\) \? \$\("thread"\)\.scrollTop : 0,`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function closeDetailOverlay\(\) \{.*`+
+			`if \(at\.view === "chat" && \$\("thread"\)\) \$\("thread"\)\.scrollTop = at\.thread;`))
+}
+
+// AC2 (CDT-872, Tech Lead round 1): the Today view asks for the read that carries
+// the day's cards. chief/api.go serves `today_cards` only under the digest gate,
+// so a page that reads the plain /v1/runs and prints r.today_cards answers "No
+// decision-card was answered today" on every real day. The page's Today read is
+// the gated URL, taken on the board's cadence and on the view switch, and it is
+// view-scoped: a digest that lands after the operator left paints nothing.
+func TestTheTodayViewAsksForTheDigestRead(t *testing.T) {
+	js := webAsset(t, "app.js")
+	api := chiefGoSource(t, "api.go")
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?m)^const TODAY_DIGEST_URL = "/v1/runs\?digest=today";$`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)async function refreshTodayDigest\(\) \{.*`+
+			`if \(document\.body\.dataset\.view !== "summary"\) return;.*`+
+			`getJSON\(TODAY_DIGEST_URL\).*renderSummary\(rows\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function showView\(view\) \{.*if \(view === "summary"\) refreshTodayDigest\(\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)async function refreshBoard\(\) \{.*refreshTodayDigest\(\);`))
+	// The gated URL is the page's one digest read, and the plain board read stays
+	// the plain board read (the cost law, SPEC-044 ### CDT-822 AC2).
+	if n := strings.Count(js, "/v1/runs?digest=today"); n != 1 {
+		t.Errorf("app.js names the digest URL %d times, want the one constant (AC2)", n)
+	}
+	if !strings.Contains(api, "wantsTodayDigest(r.URL.Query())") {
+		t.Error("chief/api.go serves the runs read with no digest gate: the page's " +
+			"gated URL and the served field are one pair (AC2)")
+	}
+}
+
+// AC2 (CDT-872, Tech Lead round 1): the digest reads the record's day in one
+// zone. The ledger writer and journal.FormatTS stamp UTC and chief/digest.go
+// narrows the day's cards by the UTC date, so the page buckets by the UTC day
+// and words its clock in UTC — a browser set to any other zone paints the same
+// decisions, ships, and counts.
+func TestTheTodayDigestReadsOneZone(t *testing.T) {
+	js := webAsset(t, "app.js")
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function digestDayStamp\(now\) \{.*now\.getUTCFullYear\(\).*pad2\(now\.getUTCMonth\(\) \+ 1\).*pad2\(now\.getUTCDate\(\)\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function dayLine\(now\) \{.*DAY_NAMES\[now\.getUTCDay\(\)\]`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function todayStamp\(ts\) \{.*return stallClock\(ts\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?m)^const pad2 = \(n\) => String\(n\)\.padStart\(2, "0"\);$`))
+	if strings.Contains(js, "const pad =") {
+		t.Error("app.js pads a clock in a local copy: the day's stamp and the clock's "+
+			"hours share the page's one pad seam (SPEC-003)")
+	}
+	for _, header := range []string{`digestDayStamp\(now\)`, `dayLine\(now\)`,
+		`todayStamp\(ts\)`, `dayCounts\(rows, day\)`, `stampDay\(ts\)`} {
+		body := jsFuncBody(t, js, header)
+		for _, banned := range []string{".getDay()", ".getDate()", ".getMonth()",
+			".getHours()", ".getMinutes()", "toLocale"} {
+			if strings.Contains(body, banned) {
+				t.Errorf("app.js reads %s in %s: the digest has one zone, the record's UTC "+
+					"(AC2)", banned, header)
+			}
+		}
+	}
+	// SPEC-003 copy-extract: the day's clock seam is the shipped stallClock, so
+	// the digest path pads no clock of its own.
+	for _, header := range []string{`digestDayStamp\(now\)`, `todayStamp\(ts\)`} {
+		if body := jsFuncBody(t, js, header); strings.Contains(body, `padStart(2, "0")`) {
+			t.Errorf("%s pads a clock of its own: the digest path ships no second copy of "+
+				"the pad seam (SPEC-003)", header)
+		}
+	}
+}
+
+// Tech Lead round 1 (quality): the page reads the phone fold through the shipped
+// isPhoneScreen, the chat chip finds a run reference as its own word, and
+// chief/ship.go caches the one reading its reader uses.
+func TestTheRoundOneQualityLaws(t *testing.T) {
+	js := webAsset(t, "app.js")
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderSummary\(rows\) \{.*const isPhone = isPhoneScreen\(\);`))
+	if body := jsFuncBody(t, js, `renderSummary\(rows\)`); strings.Contains(body, "matchMedia(") {
+		t.Error("renderSummary reads the media query itself: the page has one phone-fold " +
+			"reading, isPhoneScreen (SPEC-003, CDT-872)")
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function mentionAt\(text, needle\) \{.*`+
+			`if \(!MENTION_EDGE\.test\(before\) && !MENTION_EDGE\.test\(after\)\) return at;`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function firstRunMention\(text\) \{.*mentionAt\(text, needle\)`))
+	if body := jsFuncBody(t, js, `firstRunMention\(text\)`); strings.Contains(body, ".indexOf(needle)") {
+		t.Error("firstRunMention matches a bare substring: the chip for CDT-872 opens " +
+			"inside CDT-8721 (AC1)")
+	}
+	ship := chiefGoSource(t, "ship.go")
+	if strings.Contains(ship, "verdicts map[") || strings.Contains(ship, ".verdicts") {
+		t.Error("chief/ship.go keeps the verdicts cache: masterReleaseForTicket reads the " +
+			"releases map, so the field grows unread (CDT-872)")
+	}
+	digest := chiefGoSource(t, "digest.go")
+	if strings.Contains(digest, "func lifecycleRowsOf") {
+		t.Error("chief/digest.go re-declares the lifecycle fold: boardEntry.fold is the " +
+			"one writer of the served set (SPEC-003, CDT-872 AC2)")
+	}
+	board := chiefGoSource(t, "boardcache.go")
+	if !strings.Contains(board, "lifecycleBound") || !strings.Contains(board, "rs.Lifecycle") {
+		t.Error("chief/boardcache.go's fold no longer writes the served lifecycle set: " +
+			"the digest's counts have no writer (AC2)")
+	}
+}
+
+// Tech Lead round 1 (item 6): the staged fold mirrors the served day reading —
+// the closed lifecycle kind set, the bound, the day rule, and the release
+// reading — and the staged window records the readings it serves, so the Today
+// digest's counts band counts the window's own rows.
+func TestTheStagedDigestFoldMirrorsTheServedDayReading(t *testing.T) {
+	js := webSourceFile(t, "conformance/fixture-view.js")
+	digest := chiefGoSource(t, "digest.go")
+	fx, err := os.ReadFile(filepath.Join("web", "conformance", "fixture.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Provenance struct {
+			TodayCards      *map[string]json.RawMessage `json:"today_cards"`
+			ShippedReleases *map[string]json.RawMessage `json:"shipped_releases"`
+			ShippedTickets  *[]string                   `json:"shipped_tickets"`
+		} `json:"provenance"`
+	}
+	if err := json.Unmarshal(fx, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]any{
+		"today_cards":      fixture.Provenance.TodayCards,
+		"shipped_releases": fixture.Provenance.ShippedReleases,
+		"shipped_tickets":  fixture.Provenance.ShippedTickets,
+	} {
+		if v == nil {
+			t.Errorf("fixture.json records no %s reading: the staged fold serves a "+
+				"reading chiefd computes from data the window never recorded (AC2)", name)
+		}
+	}
+	// The closed kind set is the Go set, kind for kind: the staged counts and the
+	// served counts read one vocabulary.
+	goKinds := map[string]bool{}
+	for _, k := range regexp.MustCompile(`journal\.(KindRun\w+):\s+true`).
+		FindAllStringSubmatch(digest, -1) {
+		goKinds[strings.ToLower(strings.TrimPrefix(k[1], "KindRun"))] = true
+	}
+	if len(goKinds) == 0 {
+		t.Fatal("chief/digest.go declares no lifecycle kind set: the staged mirror has " +
+			"nothing to mirror (AC2)")
+	}
+	kindsBlock := regexp.MustCompile(`(?s)const LIFECYCLE_KINDS = new Set\(\[(.*?)\]\);`).
+		FindStringSubmatch(js)
+	if kindsBlock == nil {
+		t.Fatal("fixture-view.js declares no LIFECYCLE_KINDS set (AC2)")
+	}
+	staged := map[string]bool{}
+	for _, k := range regexp.MustCompile(`"run_(\w+)"`).
+		FindAllStringSubmatch(kindsBlock[1], -1) {
+		staged[k[1]] = true
+	}
+	if len(staged) != len(goKinds) {
+		t.Errorf("the staged lifecycle set carries %d kinds, chief/digest.go names %d (AC2)",
+			len(staged), len(goKinds))
+	}
+	for k := range staged {
+		if !goKinds[k] {
+			t.Errorf("fixture-view.js counts a lifecycle kind chief/digest.go names "+
+				"none: run_%s (AC2)", k)
+		}
+	}
+	for _, want := range []string{
+		"const LIFECYCLE_BOUND = 64;",
+		"d.lifecycle.push({ kind: ev.kind, ts: ev.ts });",
+		"if (d.lifecycle.length > LIFECYCLE_BOUND) d.lifecycle.shift();",
+		"if (d.lifecycle.length) r.lifecycle = d.lifecycle;",
+		"const today = cards.filter((c) => String(c.ts).slice(0, 10) === DIGEST_DAY);",
+		"if (today.length) r.today_cards = today;",
+		"if (rel.version) r.shipped_version = rel.version;",
+		"if (rel.ts) r.shipped_ts = rel.ts;",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("fixture-view.js carries no %s: the staged lane serves a day the "+
+				"checker no longer reads the same way (AC2)", want)
+		}
+	}
+	// The bound is chief's own number, restated in the staged mirror.
+	if !strings.Contains(digest, "const lifecycleBound = 64") {
+		t.Error("chief/digest.go's lifecycleBound moved: the staged mirror names a " +
+			"bound the authority does not (AC2)")
+	}
+	// The geometry witnesses measure the digest's own figures, not a blank page.
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+	for _, token := range []string{"today-counts-are-the-days-figures",
+		"today-absence-bands-name-their-reading"} {
+		if !strings.Contains(geo, `"`+token+`"`) {
+			t.Errorf("geometry.js pins no %q row: the Today digest's own figures are "+
+				"unmeasured (AC2)", token)
+		}
+	}
+}
+
+// AC2 (CDT-872): the Today digest paints the day its read names, and every
+// figure, card, and ship it paints is a served reading. Over the fixture's rows
+// the count row's four figures are the day's served lifecycle rows, the
+// decisions section answers the served cards with their gate, verb, decider,
+// and time, and the ships section is the served shipped reading — a row whose
+// release subject names no version keeps its row and carries no version cell.
+// The read that carries the cards is the one the page asks for: the plain board
+// read answers without the ledger walk, the digest read carries the day's cards.
+func TestTheTodayDigestPaintsTheDayCounts(t *testing.T) {
+	js := webAsset(t, "app.js")
+	counts := jsTodayCounts(t, js)
+	rows := summaryFixtureRows(t)
+	day := dayStampUTC(summaryRefTS)
+
+	// The count row: app.js's dayCounts over the fixture's lifecycle rows — the
+	// rows of the day, one count per kind, no figure authored here.
+	fig := map[string]int{}
+	for _, kc := range counts {
+		fig[kc[1]] = 0
+	}
+	for _, r := range rows {
+		for _, row := range r.Lifecycle {
+			if dayStampUTC(row.TS) != day {
+				continue
+			}
+			if _, named := fig[row.Kind]; named {
+				fig[row.Kind]++
+			}
+		}
+	}
+	for _, kc := range counts {
+		if fig[kc[1]] == 0 {
+			t.Errorf("the digest paints %s 0 over the fixture: the count row carries no "+
+				"lifecycle row of kind %s to count, so the section is a hollow pin (AC2)",
+				kc[0], kc[1])
+		}
+	}
+
+	// The decisions section: the served cards of the day, each naming the gate
+	// it asked at, the verb it carried, and the decider the row words.
+	type cardRow struct{ runID, gate, verb, by, ts string }
+	var decisions []cardRow
+	for _, r := range rows {
+		for _, card := range r.TodayCards {
+			if dayStampUTC(card.TS) != day {
+				continue
+			}
+			decisions = append(decisions, cardRow{r.RunID, card.Gate, card.Decision,
+				card.DecidedBy, card.TS})
+		}
+	}
+	if len(decisions) != 2 {
+		t.Errorf("the decisions section paints %d rows over the fixture, want its two "+
+			"cards of %s (AC2)", len(decisions), day)
+	}
+	for _, d := range decisions {
+		if d.gate == "" || d.verb == "" || d.by == "" {
+			t.Errorf("the decision row %s carries no gate, verb, or decider: %+v (AC2)",
+				d.runID, d)
+		}
+	}
+
+	// The ships section: the served shipped reading of the finished band. The
+	// filter is the shipped mark, never the version token — the fixture carries
+	// one ship whose release subject names a version and one that names none,
+	// and both rows land.
+	ref, _ := time.Parse(time.RFC3339, summaryRefTS)
+	reading := readSummary(t, summaryRulesFor(t, js), rows, ref)
+	var ships []chief.RunDetail
+	for _, r := range reading.earlier {
+		if !r.Shipped {
+			continue
+		}
+		if r.ShippedTS != "" && dayStampUTC(r.ShippedTS) != day {
+			continue
+		}
+		ships = append(ships, r)
+	}
+	if len(ships) != 2 {
+		t.Errorf("the ships section paints %d rows over the fixture, want its two ships (AC2)",
+			len(ships))
+	}
+	named := 0
+	for _, r := range ships {
+		if r.ShippedVersion != "" {
+			named++
+		}
+	}
+	if named != 1 {
+		t.Errorf("the ships section names a version on %d of %d rows, want the one release "+
+			"subject that names a token: the version is an absent cell, not a filter (AC2)",
+			named, len(ships))
+	}
+
+	// The served read: the cards ride the digest gate and nothing else. The
+	// plain board read answers without them (the cost law), the digest read
+	// carries the day's card with the words the row prints.
+	c := seedSummaryChief(t, rows)
+	today := time.Now().UTC().Format("2006-01-02")
+	dir := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "autopilot")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	card := `{"ts":"` + today + `T09:15:00Z","gate":"plan-approve","decision":"approve",` +
+		`"decided_by":"operator","actor":"claude-opus-driver","run_id":"cdt-688-docs-sync"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "CDT-688.jsonl"), []byte(card), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+	_, plain := getStatus(t, srv, "/v1/runs")
+	if strings.Contains(plain, "today_cards") {
+		t.Errorf("the plain board read carries the ledger walk: %s", plain)
+	}
+	_, digest := getStatus(t, srv, "/v1/runs?digest=today")
+	var doc struct {
+		Runs []struct {
+			RunID      string               `json:"run_id"`
+			TodayCards []chief.DecisionCard `json:"today_cards"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(digest), &doc); err != nil {
+		t.Fatalf("digest read: %v\n%s", err, digest)
+	}
+	cards := 0
+	for _, r := range doc.Runs {
+		for _, card := range r.TodayCards {
+			cards++
+			if card.Gate != "plan-approve" || card.Decision != "approve" ||
+				card.DecidedBy != "operator" {
+				t.Errorf("the digest served %+v, want the plan-approve approve card "+
+					"the operator wrote (AC2)", card)
+			}
+		}
+	}
+	if cards != 1 {
+		t.Errorf("the digest read served %d cards, want the day's one card: %s",
+			cards, digest)
+	}
 }
 
 // Driver render review (CDT-790): the finished band folds under the CDT-788
@@ -10634,9 +11029,9 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderInbox\(rows\) \{.*const list = inboxRows\(rows\)\.filter\(waitsOnOperator\).*if \(isPhoneScreen\(\)\) \{\s*for \(const r of list\) host\.appendChild\(phoneHaltCard\(r\)\);`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderPhoneNeeds\(list, rows\) \{.*renderNodeChip\(\)`))
+		`(?s)function renderPhoneNeeds\(list\) \{.*renderNodeChip\(\)`))
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderPhoneNeeds\(list, rows\) \{.*strip\.textContent = "Runs ›"`))
+		`(?s)function renderPhoneNeeds\(list\) \{.*strip\.textContent = "Runs ›"`))
 	mustMatch(t, "index.html", home, regexp.MustCompile(
 		`<a id="needs-now-link" class="needs-now-link" href="/runs\?view=list">`))
 
@@ -15234,7 +15629,7 @@ func TestThePhoneDrawsNoGroupedRunsList(t *testing.T) {
 		t.Fatal("app.js ships no renderSummary")
 	}
 	for _, want := range []string{"renderTodayCounts(rows, day);", "renderTodayHalts(needs);",
-		"renderTodayDecisions(rows, day);", "renderTodayShips(rows);",
+		"renderTodayDecisions(rows, day);", "renderTodayShips(rows, day);",
 		"renderTodayNow(working);"} {
 		if !strings.Contains(summary[1], want) {
 			t.Errorf("renderSummary paints no %s: the Today page is the digest (AC2)", want)
