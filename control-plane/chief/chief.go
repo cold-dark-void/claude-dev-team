@@ -1958,6 +1958,26 @@ type RunStatus struct {
 	// keeps naming it: this is a serve-time reading, and it never rewrites the
 	// record.
 	Shipped bool `json:"shipped,omitempty"`
+	// ShippedVersion is the ticket's release version, read from the subject of
+	// the release commit on master that names it (SPEC-056 ### CDT-872 AC2): the
+	// Today digest's ship row names the version, and it is absent when no release
+	// commit names the ticket or its subject carries no version token. Served
+	// beside the shipped reading and costs no second git process — the same
+	// cached master log (SPEC-044 ### CDT-822 AC2).
+	ShippedVersion string `json:"shipped_version,omitempty"`
+	// Lifecycle is the run's own lifecycle rows — the run_claimed, run_started,
+	// run_halted, run_resumed, run_suspended, run_completed, and run_failed rows
+	// the journal carries, oldest first, with the journal's timestamps (SPEC-056
+	// ### CDT-872 AC2). The Today digest's day counts fold from these; the page
+	// counts the rows it is served and prints no figure of its own. The set rides
+	// the board cache's fold, so the read costs no second decode.
+	Lifecycle []LifecycleRow `json:"lifecycle,omitempty"`
+	// TodayCards are the ticket's decision cards whose stamp names the day the
+	// digest reads (SPEC-056 ### CDT-872 AC2): the card's gate, its decision
+	// verb, its decider, and its time. They ride the runs read only for a read
+	// that asks for the digest (GET /v1/runs?digest=today), so the plain board
+	// read pays no ledger walk.
+	TodayCards []DecisionCard `json:"today_cards,omitempty"`
 	// Corrections is the correction queue (SPEC-044 ### CDT-828 AC2): one entry
 	// per agent.steer pair the journal carries, oldest first, each naming the
 	// state that correction reached — queued, injected (with the landing

@@ -344,6 +344,14 @@ const (
 	masterCommitTimeout = 3 * time.Second
 )
 
+// masterRelease is one ticket's release on master: the commit exists (Named) and
+// the version token its subject names (Version, empty when the subject carries
+// none — the honest absence SPEC-056 ### CDT-872 AC2 names).
+type masterRelease struct {
+	Version string
+	Named   bool
+}
+
 // masterCommitForTicket reports whether master carries a commit whose subject
 // names the ticket — the release fold that shipped it (SPEC-044 CDT-812 AC1b,
 // AC3). The id is untrusted text: it passes the ticket guard first and is
@@ -359,19 +367,29 @@ const (
 // board. The cache moves no answer: a new release commit moves the ref state,
 // the next read refreshes, and that ticket reads Shipped within one board poll.
 func (c *Chief) masterCommitForTicket(ticket string) bool {
+	return c.masterReleaseForTicket(ticket).Named
+}
+
+// masterReleaseForTicket is the same fold beside the version token
+// (SPEC-056 ### CDT-872 AC2): Today's ship row names the version the release
+// commit subject carries, and a master that names no commit for the ticket
+// names no version. The guard, the cache, and every fail-closed arm are
+// masterCommitForTicket's — one log read per change of the ref state, the
+// per-ticket answer memoized beside the verdict, and no subprocess per row.
+func (c *Chief) masterReleaseForTicket(ticket string) masterRelease {
 	if !ticketIDRE.MatchString(ticket) {
-		return false
+		return masterRelease{}
 	}
 	root, err := c.mroot()
 	if err != nil {
-		return false
+		return masterRelease{}
 	}
 	state, hasState := masterRefStateOf(root)
 	if !hasState {
 		// No ref state to key on (no repository, no ref, an unreadable ref
 		// directory): the reading takes the uncached path, so it stays exactly
 		// the shipped fail-closed read — one read, and a refusal is no commit.
-		return subjectsNameTicket(c.readMasterLog(root), ticket)
+		return releaseNamedIn(c.readMasterLog(root), ticket)
 	}
 	// The lock is held across the refresh, so concurrent board reads start one
 	// git process for a ref change, never one each.
@@ -388,15 +406,17 @@ func (c *Chief) masterCommitForTicket(ticket string) bool {
 			state:    state,
 			subjects: c.readMasterLog(root),
 			verdicts: map[string]bool{},
+			releases: map[string]masterRelease{},
 		}
 		c.masterLog = cache
 	}
-	if verdict, seen := cache.verdicts[ticket]; seen {
-		return verdict
+	if rel, seen := cache.releases[ticket]; seen {
+		return rel
 	}
-	verdict := subjectsNameTicket(cache.subjects, ticket)
-	cache.verdicts[ticket] = verdict
-	return verdict
+	rel := releaseNamedIn(cache.subjects, ticket)
+	cache.releases[ticket] = rel
+	cache.verdicts[ticket] = rel.Named
+	return rel
 }
 
 // masterRefState is the master ref's on-disk state: the one cheap signal that
@@ -407,13 +427,15 @@ type masterRefState struct {
 }
 
 // masterLogCache is the cached master log: the record root and the ref state it
-// was read under, the parsed subjects, and the per-ticket verdicts resolved
-// against them. Guarded by Chief.masterMu.
+// was read under, the parsed subjects, the per-ticket verdicts resolved against
+// them, and the per-ticket releases (the version token, SPEC-056 ### CDT-872
+// AC2). Guarded by Chief.masterMu.
 type masterLogCache struct {
 	root     string
 	state    masterRefState
 	subjects []string
 	verdicts map[string]bool
+	releases map[string]masterRelease
 }
 
 // masterRefStateOf reads the master ref's state: the loose ref file's mtime and
@@ -484,16 +506,25 @@ func parseMasterLog(out string) []string {
 	return subjects
 }
 
-// subjectsNameTicket reports whether any master subject names the ticket on a
-// word boundary. The id is untrusted text, so QuoteMeta keeps it a literal.
-func subjectsNameTicket(subjects []string, ticket string) bool {
+// masterVersionRE is the version token a release-fold subject carries: the
+// semver the release cut stamps into the subject ("feat: v2.10.9 — …"), the
+// bare form beside it, and the arc's pre-release suffix (SPEC-010).
+var masterVersionRE = regexp.MustCompile(`\bv?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?`)
+
+// releaseNamedIn is the log's answer for one ticket: the newest subject that
+// names it on a word boundary, and the version token that subject names — empty
+// when the subject names none, the honest absence SPEC-056 ### CDT-872 AC2
+// names. The log is newest-first (git log's own order), so the first subject
+// that names the ticket is the newest release. The id is untrusted text, so
+// QuoteMeta keeps it a literal.
+func releaseNamedIn(subjects []string, ticket string) masterRelease {
 	named := regexp.MustCompile(`\b` + regexp.QuoteMeta(ticket) + `\b`)
 	for _, subject := range subjects {
 		if named.MatchString(subject) {
-			return true
+			return masterRelease{Version: masterVersionRE.FindString(subject), Named: true}
 		}
 	}
-	return false
+	return masterRelease{}
 }
 
 // gitOutput runs one git command over a record root and answers stdout. It is

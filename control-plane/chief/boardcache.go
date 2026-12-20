@@ -29,6 +29,10 @@ type boardEntry struct {
 	completedSeq int64
 	detail       detailState
 	caps         capsState
+	// lifecycle is the run's lifecycle rows in seq order — the rows the Today
+	// digest's day counts fold (SPEC-056 ### CDT-872 AC2). The fold that already
+	// decodes every row appends them, so the served set costs no second decode.
+	lifecycle []LifecycleRow
 }
 
 // fold rolls the entry's last-wins readings forward over rows in seq order —
@@ -38,9 +42,15 @@ func (e *boardEntry) fold(evs []journal.Event) {
 	for _, ev := range evs {
 		e.detail.applyDetail(ev)
 		e.caps.applyCaps(ev)
+		if lifecycleKinds[ev.Kind] {
+			e.lifecycle = append(e.lifecycle, LifecycleRow{Kind: string(ev.Kind), TS: ev.TS})
+		}
 		if ev.Kind == journal.KindRunCompleted {
 			e.completedSeq = ev.Seq
 		}
+	}
+	if len(e.lifecycle) > lifecycleBound {
+		e.lifecycle = e.lifecycle[len(e.lifecycle)-lifecycleBound:]
 	}
 }
 
@@ -248,6 +258,15 @@ func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 	rs.shippedNow = st.Status == journal.StatusHalted && st.Ticket != "" &&
 		c.shipCardForTicket(ctx, st.Ticket, c.seedCardLinks(ctx, st)) &&
 		c.masterCommitForTicket(st.Ticket)
+	// The version the release commit names rides the same cached master log
+	// (SPEC-056 ### CDT-872 AC2): the Today digest's ship row prints it, and an
+	// unshipped row never asks for it.
+	if rs.shippedNow {
+		rs.ShippedVersion = c.masterReleaseForTicket(st.Ticket).Version
+	}
+	// The lifecycle rows the Today digest counts (SPEC-056 ### CDT-872 AC2) come
+	// off the cached fold, so both board reads serve the same set.
+	rs.Lifecycle = e.lifecycle
 	// The board row carries the host and the title (CDT-763-C4) off the
 	// cached detail fold — the same fold the detail page reads.
 	rs.Host, rs.Title = string(e.detail.host), e.detail.title
