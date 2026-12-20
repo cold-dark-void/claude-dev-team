@@ -3536,13 +3536,13 @@ body.dark .answer-verb:has(input:checked) {
 .chat-chip:hover { color: var(--t1); border-color: var(--t3); }
 .chat-chip svg { flex: none; width: 14px; height: 14px; }
 .chat-chip-key {
-  color: inherit;
+  color: var(--t2);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .chat-chip-why {
-  color: inherit;
+  color: var(--t2);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3599,7 +3599,7 @@ a.line {
   align-items: center;
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);
-  color: inherit;
+  color: var(--t2);
   font-size: 13px;
   text-decoration: none;
 }
@@ -3819,10 +3819,10 @@ body[data-screen="mobile"] .detail {
   border: 0;
   border-top: 1px solid var(--line2);
   border-radius: 0;
-  box-shadow: 0 -12px 40px rgba(10,10,12,.28);
+  box-shadow: 0 -12px 40px var(--hover);
 }
 body.dark[data-screen="mobile"] .detail {
-  box-shadow: 0 -12px 40px rgba(0,0,0,.55);
+  box-shadow: 0 -12px 40px var(--sunk);
 }
 body[data-screen="mobile"] .detail-head { padding: 0 16px; }
 body[data-screen="mobile"] .run-tabs { padding: 8px 16px 0; overflow-x: auto; }
