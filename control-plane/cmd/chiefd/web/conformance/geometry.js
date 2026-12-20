@@ -562,7 +562,9 @@
       row(screen, state, "rail-margin-leak", "main.left <= 20",
         mainBox.left.toFixed(2), mainBox.left <= 20);
       // AC4: the rail row is the phone's nav, painted, across the foot, inside
-      // the fold. The retired glass menu's tab bar never returns.
+      // the fold. The retired glass menu's tab bar never returns. "Across the
+      // foot" reads the frame's own width: the bar spans it, less the padding
+      // the shell pays.
       const nav = document.querySelector(".viewnav");
       const navRows = nav
         ? Array.from(nav.querySelectorAll("button[data-conf=\"sidebar-link\"]")) : [];
@@ -574,7 +576,11 @@
         (navStyle ? navStyle.display : "absent"));
       if (navRows.length !== 4) navOff.push("rows=" + navRows.length);
       if (navBoxes.length !== 4) navOff.push("painted=" + navBoxes.length);
-      if (navBox && navBox.width < 300) navOff.push("w=" + navBox.width.toFixed(0));
+      // The rail spans the shell's foot: the bar fills the header's box, less
+      // the padding the shell pays (the page gutter and the header's own 10 px).
+      // A bar sized to its content — 208 px measured before this rule — leaves
+      // the foot.
+      if (navBox && navBox.width < rail.width - 40) navOff.push("w=" + navBox.width.toFixed(0));
       if (navBox && navBox.bottom > innerH + 0.5) navOff.push("bottom=" + navBox.bottom.toFixed(0));
       row(screen, state, "phone-rail-is-the-bottom-bar",
         "four painted rail rows, across the foot, inside the fold (CDT-872 AC4)",
@@ -668,24 +674,30 @@
         verbRows.length + " rows off=" + (verbOff.length ? verbOff.slice(0, 3).join(",") : "none"),
         cards.length > 0 && verbRows.length === cards.length && verbOff.length === 0);
       // AC5: the Needs-you page's Run a ticket bar is the artboard's full-width
-      // foot bar — fixed, edge to edge with the page's own insets, above the rail.
-      const bar = document.getElementById("mobile-run-ticket");
-      const barBox = bar && visible(bar);
-      const barStyle = bar ? getComputedStyle(bar) : null;
-      const barOff = [];
-      if (!barBox) barOff.push("hidden");
-      if (barStyle && barStyle.position !== "fixed") barOff.push("pos=" + barStyle.position);
-      if (barBox && (barBox.width < 340 || barBox.width > 390)) {
-        barOff.push("w=" + barBox.width.toFixed(0));
+      // foot bar — fixed, edge to edge with the page's own insets, above the
+      // rail. It is a .mobile-only box, so it paints at the phone's own 390 px
+      // alone (ruling T2): the clamped 500 px window has no 390 artboard to
+      // measure against, and check-geometry.sh names a frame that never measured
+      // one as its own FAIL row.
+      if (innerW === 390) {
+        const bar = document.getElementById("mobile-run-ticket");
+        const barBox = bar && visible(bar);
+        const barStyle = bar ? getComputedStyle(bar) : null;
+        const barOff = [];
+        if (!barBox) barOff.push("hidden");
+        if (barStyle && barStyle.position !== "fixed") barOff.push("pos=" + barStyle.position);
+        if (barBox && (barBox.width < 340 || barBox.width > 390)) {
+          barOff.push("w=" + barBox.width.toFixed(0));
+        }
+        if (barBox && barBox.bottom > innerH + 0.5) barOff.push("bottom=" + barBox.bottom.toFixed(0));
+        row(screen, state, "phone-needs-bar-is-the-artboards-go",
+          'the Needs-you bar is the fixed full-width "Run a ticket" foot (phone-needs.html, AC5)',
+          (bar ? bar.textContent.trim() : "-") + " " +
+            (barBox ? barBox.width.toFixed(0) + "w bottom=" + barBox.bottom.toFixed(0) : "-") +
+            (barStyle ? " " + barStyle.position : "") +
+            (barOff.length ? " off=" + barOff.join(",") : ""),
+          barOff.length === 0 && !!bar && /Run a ticket/.test(bar.textContent));
       }
-      if (barBox && barBox.bottom > innerH + 0.5) barOff.push("bottom=" + barBox.bottom.toFixed(0));
-      row(screen, state, "phone-needs-bar-is-the-artboards-go",
-        'the Needs-you bar is the fixed full-width "Run a ticket" foot (phone-needs.html, AC5)',
-        (bar ? bar.textContent.trim() : "-") + " " +
-          (barBox ? barBox.width.toFixed(0) + "w bottom=" + barBox.bottom.toFixed(0) : "-") +
-          (barStyle ? " " + barStyle.position : "") +
-          (barOff.length ? " off=" + barOff.join(",") : ""),
-        barOff.length === 0 && !!bar && /Run a ticket/.test(bar.textContent));
       window.showView(back);
       // CDT-763-F1 (ruling T2): the phone's own 390 px measurement. chromium
       // clamps --window-size at 500 px (measured: innerWidth 500, innerHeight
@@ -938,42 +950,27 @@
           (lr ? lr.height.toFixed(2) + " fs=" + (Number.isNaN(lfs) ? "-" : lfs.toFixed(2)) : "absent"),
         !!lr && subs === 0 && !Number.isNaN(lfs) && lr.height <= lfs * 3.2);
       // CDT-763-F4 (ruling L9, driver item TODAY: "the stalled CDT-671 card lost
-      // Resume — must show Resume primary + Details"): the card's one verb slot
-      // is a constructive verb in the fill, and the gate's verbs it does draw
-      // read the G6 order. The gate's array order led with Stop, and the stalled
-      // card shipped a lone Stop ghost — the fault this measures.
-      const cards = Array.from(document.querySelectorAll(
-        "#summary-needs .summary-card"));
-      const badCards = cards.filter((c) => {
-        const verbs = Array.from(c.querySelectorAll(
-          ".summary-card-actions > button[data-verb]"));
-        const g = g6Verbs(verbs, []);
-        return verbs.length === 0 || g.faults.length > 0 ||
-          verbs[0].dataset.verb === "stop" ||
-          !verbs[0].classList.contains("p") ||
-          !c.querySelector(".summary-card-actions > button:not([data-verb])");
+      // Resume — must show Resume primary + Details") retargets by CDT-872 AC2:
+      // the Today page paints no cards and no verbs — the open halts are the
+      // digest's rows, each leading with the run's own 14 px state icon and each
+      // one the anchor that opens the Needs-you page on that halt. The gate verbs
+      // the ruling measured live on the phone's halt cards (phone-card-verb-row).
+      const lines = Array.from(document.querySelectorAll(
+        '#summary-needs a.line[data-halt]'));
+      const badLines = lines.filter((n) => {
+        const box = visible(n);
+        const icon = n.querySelector('[data-conf="run-status-dot"]');
+        const ib = icon && visible(icon);
+        const key = n.querySelector(".line-id");
+        return !box || box.bottom > innerH + 0.5 ||
+          n.getAttribute("href") !== "/needs" || !key ||
+          !ib || Math.abs(ib.width - 14) > 0.5 || Math.abs(ib.height - 14) > 0.5;
       }).length;
-      // The served reading the driver named (round 4, TODAY): the stalled run's
-      // card answers with Resume. The card carries the state the page read, so
-      // the halted card's one verb is pinned to the resume word — the pre-fix
-      // bytes shipped a lone Stop ghost there, and a reversed order ships Retry.
-      const stalled = cards.filter((c) => c.dataset.state === "halted" ||
-        c.dataset.state === "stalled");
-      const stalledFirst = stalled.map((c) => {
-        const v = c.querySelector(".summary-card-actions > button[data-verb]");
-        return v ? v.dataset.verb : "none";
-      });
-      const stalledOff = stalledFirst.filter((v) => v !== "resume").length;
-      row(screen, state, "today-card-primary-is-constructive",
-        "every needs card: a constructive verb in the fill leads, then Details, the gate verbs in order; the stalled card's verb is resume",
-        cards.length + " cards off=" + badCards + " stalled=" +
-          stalled.length + "/" + stalledFirst.join(",") + " first=" +
-          (cards.length ? Array.from(cards[0].querySelectorAll(
-            ".summary-card-actions > button")).map((b) =>
-              b.textContent + "[" + b.className.replace("summary-act ", "") +
-              "]").join(" ") : "-"),
-        cards.length >= 1 && badCards === 0 && stalled.length >= 1 &&
-          stalledOff === 0);
+      row(screen, state, "today-halt-row-opens-the-halt",
+        "every open-halt row: the run's 14 px state icon, the key cell, the /needs anchor naming its halt, inside the fold",
+        lines.length + " rows off=" + badLines + " first=" +
+          (lines.length ? lines[0].dataset.halt : "-"),
+        lines.length >= 1 && badLines === 0);
     }
     // CDT-763-F3 (ruling T5): the needs home is the artboard's page — the h1
     // at the head's own padding (rail + 20 px, needs.html:20, so 244 at the

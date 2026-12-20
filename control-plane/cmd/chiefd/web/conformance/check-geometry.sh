@@ -201,15 +201,20 @@ run_screen_390() { # screen label
     row "$s" "$label" "phone-h-scroll-390" \
       "the row emits at innerWidth 390" "the frame measured no 390 px viewport" "FAIL"
   fi
-  # CDT-763-F3: the needs hero is the phone frame's row as well — the clamped
-  # 500 px window folds every .mobile-only box, so the hero has no box there.
-  # It is the phone screen's own box, so only that screen answers for it.
+  # CDT-763-F3, kept by CDT-872 AC5: the phone's own .mobile-only boxes — the
+  # Needs-you running strip and the full-width Run a ticket bar — are the phone
+  # frame's rows. The clamped 500 px window folds every one of them, so they have
+  # no box to measure there. They are the phone screen's own boxes, so only that
+  # screen answers for them.
   if [ "$s" = "Phone" ]; then
-    rows=$(jq -r '[.rows[] | select(.token == "phone-hero-state-icon")] | length' "$json")
-    if [ "$rows" = "0" ]; then
-      row "$s" "$label" "phone-hero-state-icon" \
-        "the row emits at innerWidth 390" "the frame measured no 390 px viewport" "FAIL"
-    fi
+    for token in phone-needs-strip-state-icon phone-needs-bar-is-the-artboards-go; do
+      rows=$(jq -r --arg t "$token" \
+        '[.rows[] | select(.token == $t)] | length' "$json")
+      if [ "$rows" = "0" ]; then
+        row "$s" "$label" "$token" \
+          "the row emits at innerWidth 390" "the frame measured no 390 px viewport" "FAIL"
+      fi
+    done
   fi
 }
 

@@ -4943,6 +4943,19 @@ func TestTheDigestLinksIntoTheSurfacesThatOwnThem(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)for \(const \[name\] of BOARD_FILTERS\) \{\s*\$\(`+"`runs-filter-\\$\\{name\\}`"+
 			`\)\.addEventListener\("click", \(\) => \{.*boardFilter = name;.*applyListFilter\(\);`))
+
+	// The geometry witness reads the shipped digest: every open-halt row is the
+	// anchor that opens its halt. The needs card it measured retired with AC2, so
+	// the lane names no card row.
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+	if !strings.Contains(geo, `"today-halt-row-opens-the-halt"`) {
+		t.Error(`geometry.js pins no "today-halt-row-opens-the-halt" row: ` +
+			"the served digest rows are unpinned (AC2/AC3)")
+	}
+	if strings.Contains(geo, `"today-card-primary-is-constructive"`) {
+		t.Error(`geometry.js pins the retired "today-card-primary-is-constructive" row: ` +
+			"Today paints no needs cards (AC2)")
+	}
 }
 
 // AC4 (CDT-790) re-keyed by SPEC-056 ### CDT-867 AC2: every page header's
@@ -10700,6 +10713,26 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 	if strings.Index(css, "body[data-screen=\"mobile\"] #mobile-run-ticket") <
 		strings.Index(css, "body[data-screen=\"mobile\"] > header") {
 		t.Error("the Run a ticket bar is styled before the rail: the rail's stack order is unpinned (AC5)")
+	}
+	// The phone's own .mobile-only boxes open on the phone screen, not on the
+	// 390 px media query alone: chromium clamps the 390 px window to a 500 px
+	// viewport, and the geometry lane measures the phone page there (ruling T2).
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`(?m)^body\[data-screen="mobile"\] \.mobile-only \{ display: flex; \}$`))
+	mustMatch(t, "style.css", css, regexp.MustCompile(
+		`(?m)^body\[data-screen="mobile"\] \.mobile-only\[hidden\] \{ display: none; \}$`))
+	// The lane measures the strip and the bar at the phone's own 390 px, and the
+	// retired hero's row left with the hero (AC5).
+	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
+	for _, token := range []string{"phone-needs-strip-state-icon",
+		"phone-needs-bar-is-the-artboards-go"} {
+		if !strings.Contains(geo, `"`+token+`"`) {
+			t.Errorf("geometry.js pins no %q row: the phone's own box is unpinned (AC5)", token)
+		}
+	}
+	if strings.Contains(geo, `"phone-hero-state-icon"`) {
+		t.Error(`geometry.js pins the retired "phone-hero-state-icon" row: ` +
+			"the phone draws no hero card (AC5)")
 	}
 	// The node chip is the head's chip, drawn only on the phone (AC5).
 	chip := cssBlock(t, css, ".node-chip")
