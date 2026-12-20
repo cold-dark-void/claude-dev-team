@@ -330,6 +330,39 @@ in_body AC4 "captureDetailReturn: saveRunsScroll();" captureDetailReturn 'saveRu
 count_is AC4 "the sheet carries the five tabs" "$INDEX" 'role="tab"' 5
 count_is AC4 "the sheet carries the action row once" "$INDEX" 'class="actions"' 1
 
+# The phone sheet's layout laws (driver ruling DRIVER-RULING-872-RENDER-1): the
+# sheet is full-bleed, the head crumb truncates the title on one line beside
+# ‹ Runs, Send shares the field's row, and the verbs stay in one row.
+phone_decl_has() { # <selector> <declaration>
+  printf '%s\n' "$(css_decls "$CSS")" | awk -F'\t' -v s="$1" '$1 == s { print $2 }' \
+    | grep -qxF -- "$2"
+}
+for D in "padding: 0" "left: 0" "right: 0" "top: 104px" "bottom: 74px"; do
+  if phone_decl_has 'body[data-screen="mobile"] .detail' "$D"; then
+    row AC4 "the phone sheet states $D" "the declaration" "found" PASS
+  else
+    row AC4 "the phone sheet states $D" "the declaration" "absent" FAIL
+  fi
+done
+for PAIR in 'body[data-screen="mobile"] .crumbs|min-width: 0' \
+            'body[data-screen="mobile"] .crumbs|white-space: nowrap' \
+            'body[data-screen="mobile"] .crumb-title|min-width: 0' \
+            'body[data-screen="mobile"] .crumb-title|white-space: nowrap' \
+            'body[data-screen="mobile"] .crumb-title|overflow: hidden' \
+            'body[data-screen="mobile"] .crumb-title|text-overflow: ellipsis' \
+            'body[data-screen="mobile"] .steer|flex-wrap: nowrap' \
+            'body[data-screen="mobile"] .steer button|width: auto' \
+            'body[data-screen="mobile"] .actions|flex-wrap: nowrap' \
+            'body[data-screen="mobile"] .actions .b|white-space: nowrap'; do
+  SEL=${PAIR%%|*}
+  DECL=${PAIR#*|}
+  if phone_decl_has "$SEL" "$DECL"; then
+    row AC4 "the phone sheet keeps $SEL at $DECL" "the declaration" "found" PASS
+  else
+    row AC4 "the phone sheet keeps $SEL at $DECL" "the declaration" "absent" FAIL
+  fi
+done
+
 # ---------------------------------------------------------------------------
 section "AC5 — at 390 px Needs you is the phone artboard"
 
