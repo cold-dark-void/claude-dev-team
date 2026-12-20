@@ -2365,6 +2365,10 @@ body[data-screen="mobile"] #nav-needs-dot { display: none; }
 /* The node-status foot is rail chrome; the phone keeps its own bottom bar and
    draws no rail foot. */
 body[data-screen="mobile"] .node-status { display: none; }
+/* The rail's foot (the node line and the collapse icon) has no place on the
+   phone: the node chip rides the Needs-you head, the rail has no rail to
+   collapse, and the artboard's .rail draws its four rows alone (AC4). */
+body[data-screen="mobile"] .rail-foot { display: none; }
 
 /* The Needs-you count (chief-linear _side.html: the em at the row's right;
    collapsed: the pip parked on the glyph). The count is grey text — the
@@ -3073,6 +3077,7 @@ body[data-screen="mobile"] .viewnav {
   display: flex;
   flex-direction: row;
   gap: 0;
+  width: 100%;
 }
 body[data-screen="mobile"] .viewnav button {
   flex: 1 1 0;
@@ -3534,6 +3539,10 @@ body.dark .answer-verb:has(input:checked) {
   max-width: 100%;
 }
 .chat-chip:hover { color: var(--t1); border-color: var(--t3); }
+/* In the context column every chip is a pick that opens the run's overlay, so
+   it takes the page's 24 px chip box; inside the operator's bubble the artboard's
+   inline shape (chat.html .run, padding 1px 8px) stays. */
+.chat-mentions .chat-chip { padding: 3px 8px; }
 .chat-chip svg { flex: none; width: 14px; height: 14px; }
 .chat-chip-key {
   color: var(--t2);
@@ -3642,7 +3651,10 @@ a.line [data-conf="run-status-dot"] { flex: none; width: 14px; height: 14px; }
   font-size: 13px;
   line-height: 1.5;
 }
-.today-now-link { color: var(--t1); }
+/* The stanza's words wrap; the verb that leaves for Timeline is one unwrapped
+   box, so it steps to its own line beside them rather than crossing the words'
+   painted box (the geometry lane reads two painted boxes crossing as the fault). */
+.today-now-link { color: var(--t1); display: inline-block; white-space: nowrap; }
 .today-note { margin: 16px 0 0; font-size: 11.5px; color: var(--t3); }
 /* The head's `Open the halts` verb carries the live open-halt count. */
 .summary-halts-link { flex: none; text-decoration: none; }
@@ -3673,6 +3685,15 @@ body:not([data-screen="mobile"]) .node-chip { display: none; }
 /* --- The phone (AC4, AC5) ------------------------------------------------
    One fixed bottom rail on every page, the Needs-you page as the artboard's
    stack of halt cards, and the run detail as a sheet over the dimmed list. */
+
+/* The phone's own boxes ride the phone screen, not the 390 px media block:
+   chromium clamps --window-size=390 to a 500 px viewport (measured), so the
+   staged phone page — the head's badge, the refusal note, the full-width Run a
+   ticket bar — has to open at every width the shell calls the phone. The fold
+   pair stays ordered after the page's [hidden] rule, so a closed box stays
+   closed at the phone's width too. */
+body[data-screen="mobile"] .mobile-only { display: flex; }
+body[data-screen="mobile"] .mobile-only[hidden] { display: none; }
 
 /* The page foots clear the rail; the Needs-you page foots clear the rail and
    the full-width Run a ticket bar that rides under it. */
@@ -3794,7 +3815,9 @@ body[data-screen="mobile"] .inbox-list { padding: 0 16px; gap: 10px; }
   overflow-wrap: anywhere;
 }
 .phone-halt-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.phone-halt-act { margin: 0; }
+/* The card's verbs are the phone's taps, so they reach the tap floor at every
+   width the shell calls the phone, not only at the artboard's 390 px. */
+.phone-halt-act { margin: 0; min-height: 44px; }
 body.dark .phone-halt-card { border-color: var(--line2); background: var(--chip); }
 
 /* The run detail at phone width is the artboard's bottom sheet: the Runs page
