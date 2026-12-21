@@ -1799,6 +1799,19 @@ type CorrectionReport struct {
 	QueuedTS string `json:"queued_ts,omitempty"`
 	// Error names the write failure of a failed correction.
 	Error string `json:"error,omitempty"`
+	// Acknowledged is the CDT-888 reading (SPEC-045 ### CDT-888 AC4): the
+	// operator read this correction in Chief, off the Chief's acknowledgment
+	// record. It is additive — State keeps its value, so an acknowledged
+	// correction stays failed — and it is the reading that stops a failed
+	// correction making a live run need the operator (AC2).
+	Acknowledged bool `json:"acknowledged,omitempty"`
+	// Open is the served cleared flag (SPEC-045 ### CDT-888 AC2/AC4): the
+	// correction still asks the operator. It is true exactly when the
+	// correction is failed, unacknowledged, and the run has made no durable
+	// progress strictly newer than its failure stamp. It is additive, like
+	// Acknowledged: State and Acknowledged keep their own meanings, and the page
+	// reads this one flag instead of re-deriving the rule.
+	Open bool `json:"open,omitempty"`
 }
 
 // correctionReports folds a run's correction queue off its replayed state
@@ -1816,14 +1829,27 @@ type CorrectionReport struct {
 // names the cause. A pair the journal leaves open under a terminal row reads
 // failed with the run-end reason too (SPEC-057 CDT-855-C2 AC5), so a terminal
 // run never serves queued — a reading of the replayed rows, never a write.
-func correctionReports(st *journal.State) []CorrectionReport {
+//
+// acked is the read's acknowledgment set (SPEC-045 ### CDT-888 AC4): a pair the
+// operator acknowledged serves `acknowledged: true` with its state kept. The set
+// is one file read the caller took once for the whole read, never a row of the
+// journal.
+//
+// The three stamp arguments are the run's durable progress readings — the last
+// session output time, the attempt boundary, and the newest mapped card stamp
+// the served phase accepts (SPEC-045 ### CDT-888 AC2). They drive the served
+// `open` flag: a caller that reads the queue for selection alone, where the flag
+// decides nothing, passes the stamps it has.
+func correctionReports(st *journal.State, acked ackSet,
+	progressTS, attemptTS, cardTS string) []CorrectionReport {
 	var out []CorrectionReport
 	for _, e := range st.Effects {
 		if e.Effect != agent.EffectSteer {
 			continue
 		}
 		c := CorrectionReport{Seq: e.Seq, Number: correctionNumber(e.Key),
-			State: CorrectionQueued, QueuedTS: e.TS}
+			State: CorrectionQueued, QueuedTS: e.TS,
+			Acknowledged: acked.has(st.RunID, e.Seq)}
 		var intent struct {
 			Message string `json:"message"`
 		}
@@ -1840,6 +1866,7 @@ func correctionReports(st *journal.State) []CorrectionReport {
 				c.State = CorrectionFailed
 				c.Error = agent.SteerRunEndedReason
 			}
+			c.Open = correctionOpen(c, progressTS, attemptTS, cardTS)
 			out = append(out, c)
 			continue
 		}
@@ -1866,9 +1893,20 @@ func correctionReports(st *journal.State) []CorrectionReport {
 			c.State = CorrectionFailed
 			c.Error = outcome.Error
 		}
+		c.Open = correctionOpen(c, progressTS, attemptTS, cardTS)
 		out = append(out, c)
 	}
 	return out
+}
+
+// correctionOpen is the served cleared flag (SPEC-045 ### CDT-888 AC2/AC4): a
+// failed correction stands open while it is unacknowledged and the run has made
+// no durable progress strictly newer than its failure stamp. A correction that
+// is not failed asks nothing, and an acknowledged or progress-followed one stops
+// asking with its state kept.
+func correctionOpen(c CorrectionReport, progressTS, attemptTS, cardTS string) bool {
+	return c.State == CorrectionFailed && !c.Acknowledged &&
+		!progressMovesOn(progressTS, attemptTS, cardTS, c.At)
 }
 
 // correctionNumber reads the #n of one steer pair's idempotency key
@@ -1890,7 +1928,9 @@ func correctionNumber(key string) int {
 // run's replayed state by the one source, correctionReports. The read writes
 // nothing — no title backfill, no slot ledger, no close — so POST
 // /v1/runs/{run}/corrections stays the only correction write, and a terminal run
-// answers the closed reading, never queued.
+// answers the closed reading, never queued. The acknowledgment flag rides the
+// record read (SPEC-045 ### CDT-888 AC4), so the route and the board array agree
+// on it too.
 func (c *Chief) Corrections(ctx context.Context, runID string) ([]CorrectionReport, error) {
 	events, err := c.eng.Events(ctx, runID)
 	if err != nil {
@@ -1903,7 +1943,11 @@ func (c *Chief) Corrections(ctx context.Context, runID string) ([]CorrectionRepo
 	if err != nil {
 		return nil, err
 	}
-	return correctionReports(st), nil
+	// The queue's `open` flag compares the run's durable progress readings, and
+	// the card stamp is the one the served phase fold accepts — the same fold the
+	// board row runs, so the route and the board serve the same flag.
+	_, cardTS := c.currentPhase(ctx, boardEntry{st: st})
+	return correctionReports(st, c.ackedKeys(), st.ProgressTS, st.AttemptTS, cardTS), nil
 }
 
 // hostFromJournal derives the host of a run from its recorded start argv —
@@ -2086,6 +2130,16 @@ type RunStatus struct {
 	// ticket carries the ship card and the master fold. The page reads the
 	// served needs_operator reading it folds, so it carries no field of its own.
 	shippedNow bool
+	// progressTS, attemptTS, and cardTS are the run's progress readings — the
+	// durable stamps a failed correction is compared against (SPEC-045
+	// ### CDT-888 AC2): the last session output time, the attempt boundary, and
+	// the newest mapped decision-card stamp the served phase fold accepts. They
+	// ride the same replay and the same ledger walk the row is built off, so the
+	// open-predicate reading costs no second read. Unexported: the page reads the
+	// needs_operator reading they fold, never the stamps.
+	progressTS string
+	attemptTS  string
+	cardTS     string
 }
 
 // HaltReport is one named halt: its reason and its remaining retry budget
@@ -2181,8 +2235,9 @@ func (c *Chief) Runs(ctx context.Context) ([]RunStatus, error) {
 
 // runsFull is the board read the cache replaced: the replayed state of every
 // run, decoded from the journal per read. The cache falls back to it — the
-// fail-closed path AC7 names.
-func (c *Chief) runsFull(ctx context.Context) ([]RunStatus, error) {
+// fail-closed path AC7 names. acked is the read's acknowledgment set, read once
+// by the caller (SPEC-045 ### CDT-888 AC4).
+func (c *Chief) runsFull(ctx context.Context, acked ackSet) ([]RunStatus, error) {
 	ids, err := c.runIDsFull(ctx)
 	if err != nil {
 		return nil, err
@@ -2193,7 +2248,7 @@ func (c *Chief) runsFull(ctx context.Context) ([]RunStatus, error) {
 	}
 	out := make([]RunStatus, 0, len(ids))
 	for _, id := range ids {
-		rs, err := c.statusFull(ctx, id, slots, backfillOn)
+		rs, err := c.statusFull(ctx, id, slots, backfillOn, acked)
 		if err != nil {
 			return nil, err
 		}
@@ -2235,13 +2290,15 @@ func (c *Chief) runReadOnly(ctx context.Context, runID string) (RunStatus, error
 }
 
 // runRead is one run's read: the replayed row, the family's live-work fold, and
-// the title backfill's write permission (titleBackfill).
+// the title backfill's write permission (titleBackfill). The acknowledgment
+// record is read once for the read (SPEC-045 ### CDT-888 AC4).
 func (c *Chief) runRead(ctx context.Context, runID string, fill titleBackfill) (RunStatus, error) {
 	slots, err := c.Queue.Slots(ctx)
 	if err != nil {
 		return RunStatus{}, err
 	}
-	rs, err := c.status(ctx, runID, slots, fill)
+	acked := c.ackedKeys()
+	rs, err := c.status(ctx, runID, slots, fill, acked)
 	if err != nil {
 		return RunStatus{}, err
 	}
@@ -2262,7 +2319,7 @@ func (c *Chief) runRead(ctx context.Context, runID string, fill titleBackfill) (
 		if _, ok := attemptOf(key, id); !ok {
 			continue
 		}
-		other, err := c.status(ctx, id, slots, fill)
+		other, err := c.status(ctx, id, slots, fill, acked)
 		if err != nil {
 			return RunStatus{}, err
 		}
@@ -2288,17 +2345,18 @@ func (c *Chief) runRead(ctx context.Context, runID string, fill titleBackfill) (
 // board cache serves the replay when the serve refreshed it (SPEC-044
 // ### CDT-822 AC7); an unknown run or a failed refresh takes the full read.
 // The fill flag is the title backfill's write permission, threaded to the one
-// fold that writes (finishStatus).
+// fold that writes (finishStatus), and acked is the read's acknowledgment set,
+// read once for the read (SPEC-045 ### CDT-888 AC4).
 func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot,
-	fill titleBackfill) (RunStatus, error) {
+	fill titleBackfill, acked ackSet) (RunStatus, error) {
 	if err := c.refreshBoard(ctx); err != nil {
-		return c.statusFull(ctx, runID, slots, fill)
+		return c.statusFull(ctx, runID, slots, fill, acked)
 	}
 	e, ok := c.boardSnapshot(runID)
 	if !ok {
-		return c.statusFull(ctx, runID, slots, fill)
+		return c.statusFull(ctx, runID, slots, fill, acked)
 	}
-	return c.boardRow(ctx, e, slots, c.now(), fill), nil
+	return c.boardRow(ctx, e, slots, c.now(), fill, acked), nil
 }
 
 // statusFull builds one run's status from its replay and the slot ledger —
@@ -2308,9 +2366,10 @@ func (c *Chief) status(ctx context.Context, runID string, slots []queue.Slot,
 // last-wins readings, and the detail — so the two reads answer identically
 // by construction, and the serve-time readings (the shipped reading among
 // them, SPEC-044 ### CDT-812 AC3) still read at serve time. The fill flag is the
-// title backfill's write permission (titleBackfill).
+// title backfill's write permission (titleBackfill), and acked is the read's
+// acknowledgment set, read once for the read (SPEC-045 ### CDT-888 AC4).
 func (c *Chief) statusFull(ctx context.Context, runID string, slots []queue.Slot,
-	fill titleBackfill) (RunStatus, error) {
+	fill titleBackfill, acked ackSet) (RunStatus, error) {
 	events, err := c.eng.Events(ctx, runID)
 	if err != nil {
 		return RunStatus{}, err
@@ -2324,7 +2383,7 @@ func (c *Chief) statusFull(ctx context.Context, runID string, slots []queue.Slot
 	}
 	e := &boardEntry{st: st}
 	e.fold(events)
-	return c.boardRow(ctx, *e, slots, c.now(), fill), nil
+	return c.boardRow(ctx, *e, slots, c.now(), fill, acked), nil
 }
 
 // slotState picks the strongest queue state a run's runners carry: a runner

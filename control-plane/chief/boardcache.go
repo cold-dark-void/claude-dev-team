@@ -202,13 +202,16 @@ func (c *Chief) boardIDs() []string {
 // rules over the served set at serve time — the same fold the full read
 // runs, so one row per ticket and one needs-operator reading reach every
 // reader (CDT-788 R1–R5). A refresh that failed answers with the full read.
+// The acknowledgment record is read once for the whole read (SPEC-045
+// ### CDT-888 AC4), so one board poll costs it one file read.
 func (c *Chief) boardRuns(ctx context.Context) ([]RunStatus, error) {
+	acked := c.ackedKeys()
 	if err := c.refreshBoard(ctx); err != nil {
-		return c.runsFull(ctx)
+		return c.runsFull(ctx, acked)
 	}
 	slots, err := c.Queue.Slots(ctx)
 	if err != nil {
-		return c.runsFull(ctx)
+		return c.runsFull(ctx, acked)
 	}
 	ids := c.boardIDs()
 	now := c.now()
@@ -216,9 +219,9 @@ func (c *Chief) boardRuns(ctx context.Context) ([]RunStatus, error) {
 	for _, id := range ids {
 		e, ok := c.boardSnapshot(id)
 		if !ok {
-			return c.runsFull(ctx)
+			return c.runsFull(ctx, acked)
 		}
-		out = append(out, c.boardRow(ctx, e, slots, now, backfillOn))
+		out = append(out, c.boardRow(ctx, e, slots, now, backfillOn, acked))
 	}
 	c.foldLiveWork(out, now)
 	return out, nil
@@ -228,30 +231,36 @@ func (c *Chief) boardRuns(ctx context.Context) ([]RunStatus, error) {
 // readings: the quiet reading, the shipped reading, the phase (the entry's
 // replay plus the ticket's ledger set, SPEC-044 ### CDT-816), and the queue
 // state all still read at serve time over the served set (AC7). The fill flag
-// is the title backfill's write permission (titleBackfill).
+// is the title backfill's write permission (titleBackfill), and acked is the
+// read's acknowledgment set, read once for the read (SPEC-045 ### CDT-888 AC4).
 func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
-	now time.Time, fill titleBackfill) RunStatus {
+	now time.Time, fill titleBackfill, acked ackSet) RunStatus {
 	st := e.st
 	slot, slotHost := slotState(slots, st.RunID)
+	// The phase reading (SPEC-044 ### CDT-816) rides the same cached
+	// replay the row is built off, so the cache and the full-read
+	// fallback answer identically. The stamp it names is the run's phase-change
+	// progress reading (SPEC-045 ### CDT-888 AC2) — the same walk, so the card
+	// that clears a reading is the card the phase reads.
+	phase, cardTS := c.currentPhase(ctx, e)
 	rs := RunStatus{
 		RunID: st.RunID, State: st.Name(), Ticket: st.Ticket, Workflow: st.Workflow,
 		Model: st.Model, Owner: st.Owner, Stint: st.Stint,
 		LastHeartbeatTS: st.HeartbeatTS,
 		Slot:            slot,
 		SlotHost:        slotHost,
-		// The phase reading (SPEC-044 ### CDT-816) rides the same cached
-		// replay the row is built off, so the cache and the full-read
-		// fallback answer identically.
-		Phase:         c.currentPhase(ctx, e),
-		QueuePosition: queuePosition(slots, st.RunID),
-		RunnerType:    c.runnerType(),
+		Phase:           phase,
+		QueuePosition:   queuePosition(slots, st.RunID),
+		RunnerType:      c.runnerType(),
 	}
 	// The live-work fold's readings (CDT-788 AC1), carried off the cached
 	// replay: the halt row's seq, the completed row's seq, and the
-	// watchdog's quiet reading at serve time.
+	// watchdog's quiet reading at serve time. The progress stamps the
+	// failed-correction predicate compares ride the same replay (CDT-888 AC2).
 	rs.status, rs.newestTS = st.Status, st.LastTS
 	rs.haltSeq, rs.completedSeq = haltSeqOf(st), e.completedSeq
 	rs.quietNow = quietReading(st, now)
+	rs.progressTS, rs.attemptTS, rs.cardTS = st.ProgressTS, st.AttemptTS, cardTS
 	// The shipped reading (SPEC-044 ### CDT-812 AC3) rides the serve-time
 	// fold as before: the ship card and the master commit are read now, so a
 	// release that lands between two polls reads Shipped on the next one.
@@ -271,20 +280,21 @@ func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 	// The board row carries the host and the title (CDT-763-C4) off the
 	// cached detail fold — the same fold the detail page reads.
 	rs.Host, rs.Title = string(e.detail.host), e.detail.title
-	c.finishStatus(ctx, &rs, st, slot, slotHost, fill)
+	c.finishStatus(ctx, &rs, st, slot, slotHost, fill, acked)
 	return rs
 }
 
 // finishStatus fills the serve-time tail every status row shares: the title
 // backfill, the host fallbacks, and the halt report. The fill flag is the title
 // backfill's write permission (titleBackfill): the row reads the title either
-// way, and a read that stands in front of a refusal writes no row.
+// way, and a read that stands in front of a refusal writes no row. acked is the
+// read's acknowledgment set, read once for the read (SPEC-045 ### CDT-888 AC4).
 func (c *Chief) finishStatus(ctx context.Context, rs *RunStatus, st *journal.State,
-	slot, slotHost string, fill titleBackfill) {
+	slot, slotHost string, fill titleBackfill, acked ackSet) {
 	// The correction queue (SPEC-044 ### CDT-828 AC2) rides the same replayed
 	// state the row is built off, so every reader — the board, one run, the
 	// detail, and the full-read fallback — answers the same states.
-	rs.Corrections = correctionReports(st)
+	rs.Corrections = correctionReports(st, acked, rs.progressTS, rs.attemptTS, rs.cardTS)
 	// The card-provenance violations (SPEC-044 ### CDT-854 AC3) ride the same
 	// replay the row is built off, so every reader — the board, one run, the
 	// detail, and the full-read fallback — names the refused cards the way the

@@ -1063,7 +1063,7 @@ func TestServedPhaseFoldsTheLedgerOntoThePhaseLadder(t *testing.T) {
 			if tc.cards != nil {
 				plantLedger(t, "CDT-816.jsonl", tc.cards...)
 			}
-			if got := c.currentPhase(context.Background(), phaseEntryOf(t, eng, "CDT-816")); got != tc.want {
+			if got, _ := c.currentPhase(context.Background(), phaseEntryOf(t, eng, "CDT-816")); got != tc.want {
 				t.Errorf("phase = %q, want %q", got, tc.want)
 			}
 		})
@@ -1120,7 +1120,7 @@ func TestServedPhaseReadsTheWholeLedgerSet(t *testing.T) {
 				&fakeModels{}, &fakePhone{})
 			phaseSeedRun(t, eng, "CDT-816", "CDT-816", "running")
 			tc.plant(t)
-			if got := c.currentPhase(context.Background(), phaseEntryOf(t, eng, "CDT-816")); got != tc.want {
+			if got, _ := c.currentPhase(context.Background(), phaseEntryOf(t, eng, "CDT-816")); got != tc.want {
 				t.Errorf("phase = %q, want %q", got, tc.want)
 			}
 		})
@@ -1162,7 +1162,7 @@ func TestServedPhaseFailsClosedOnBadAndAbsentData(t *testing.T) {
 				&fakeModels{}, &fakePhone{})
 			phaseSeedRun(t, eng, "CDT-816", "CDT-816", "running")
 			tc.plant(t)
-			if got := c.currentPhase(context.Background(), phaseEntryOf(t, eng, "CDT-816")); got != tc.want {
+			if got, _ := c.currentPhase(context.Background(), phaseEntryOf(t, eng, "CDT-816")); got != tc.want {
 				t.Errorf("phase = %q, want %q", got, tc.want)
 			}
 		})
@@ -1177,7 +1177,7 @@ func TestServedPhaseNeedsPhaseData(t *testing.T) {
 	eng := newEngine(t)
 	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{},
 		&fakeModels{}, &fakePhone{})
-	if got := c.currentPhase(context.Background(), boardEntry{}); got != "" {
+	if got, _ := c.currentPhase(context.Background(), boardEntry{}); got != "" {
 		t.Errorf("phase of no journal rows = %q, want absent", got)
 	}
 	// A state with no claim row (journal.StatusNew) and a ticket whose ledger
@@ -1185,12 +1185,12 @@ func TestServedPhaseNeedsPhaseData(t *testing.T) {
 	uncharted := boardEntry{st: &journal.State{RunID: "CDT-817", Ticket: "CDT-817"}}
 	plantLedger(t, "CDT-817.jsonl",
 		`{"ts":"2026-12-11T09:00:00Z","gate":"ship-choice","decisi`+"\n")
-	if got := c.currentPhase(context.Background(), uncharted); got != "" {
+	if got, _ := c.currentPhase(context.Background(), uncharted); got != "" {
 		t.Errorf("phase of no claim row and no card = %q, want absent", got)
 	}
 	plantLedger(t, "CDT-817.jsonl",
 		phaseCardLine("2026-12-11T10:00:00Z", "plan-approve", "proceed"))
-	if got := c.currentPhase(context.Background(), uncharted); got != "implement" {
+	if got, _ := c.currentPhase(context.Background(), uncharted); got != "implement" {
 		t.Errorf("phase of a mapped card with no claim row = %q, want implement", got)
 	}
 }

@@ -20073,3 +20073,415 @@ func TestTheIdleTurnFindingIsServedAndWornOnTheExistingCards(t *testing.T) {
 			"cannot stage the finding (SPEC-044 ### CDT-859 AC2)")
 	}
 }
+
+// --- CDT-888 AC4: the Acknowledge control -----------------------------
+
+// ackOpenRule is the shipped page reading of one served row: the corrections the
+// Chief serves as open. The open reading is the Chief's alone (SPEC-045
+// ### CDT-888 AC2/AC4 — state, acknowledgment, and the progress comparison), so
+// the page reads the one served field and carries no copy of the state test, the
+// acknowledgment, the progress stamps, the heartbeat, or needs_operator.
+func ackOpenRule(t *testing.T, js string) func(chief.RunDetail) bool {
+	t.Helper()
+	body := regexp.MustCompile(`(?s)function openFailures\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if body == nil {
+		t.Fatal("app.js ships no openFailures rule")
+	}
+	for _, want := range []string{`c.open === true`} {
+		if !strings.Contains(body[1], want) {
+			t.Errorf("the open rule carries no %s: the control would render for a "+
+				"pair the page invented (SPEC-045 ### CDT-888 AC4)", want)
+		}
+	}
+	for _, banned := range []string{"last_heartbeat", "progress", "needs_operator",
+		"queued_ts", "c.state", "acknowledged"} {
+		if strings.Contains(body[1], banned) {
+			t.Errorf("the open rule re-reads %s: the open reading is the server's "+
+				"(SPEC-045 ### CDT-888 AC2/AC3/AC4)", banned)
+		}
+	}
+	return func(r chief.RunDetail) bool {
+		for _, c := range r.Corrections {
+			if c.Open {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// cdt888AckFailure is the closed pair's cause: the answer-wait bound, the shape
+// the agent journals when the host never answers a steer frame's request id.
+const cdt888AckFailure = "no host answer within 5m0s: the steer frame's request id " +
+	"3 was never answered"
+
+// seedCorrectionChief seeds one live run whose journal carries a closed failed
+// agent.steer pair — the reading the Acknowledge control mounts on — and answers
+// the chief plus the pair's intent seq so the verb's own answer can be asserted.
+func seedCorrectionChief(t *testing.T, runID string) (*chief.Chief, int64) {
+	t.Helper()
+	t.Setenv(journal.EnvMROOT, t.TempDir())
+	ctx := context.Background()
+	eng, err := journal.OpenPath(ctx, filepath.Join(t.TempDir(), "runs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+
+	m := runmachine.New(eng, runID)
+	token, err := m.Claim(ctx, "ui-fixture", ticketOfRunID(runID), "", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "ui-fixture", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	seq, _, err := m.Intent(ctx, "ui-fixture", token, "agent:steer:"+runID+"#1",
+		agent.EffectSteer, map[string]any{"message": "the ruling the host never took"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Outcome(ctx, "ui-fixture", token, seq, agent.EffectSteer,
+		map[string]any{"delivered": false, "error": cdt888AckFailure}); err != nil {
+		t.Fatal(err)
+	}
+	return chief.NewWithAdapter(eng, hostadapter.New(&agent.Agent{}),
+		chief.WithModelMap(fixtureModels{}),
+		chief.WithVersion(fixtureVersion, fixtureCommit)), seq
+}
+
+// AC4: the run detail and the Needs-you row mount a small Acknowledge control
+// when the served run carries an unacknowledged failed correction, and mount
+// nothing when it carries none — an acknowledged pair, a queued or injected pair,
+// and a run with no correction at all all stand without the control.
+func TestARunWithAnUnacknowledgedFailedCorrectionCarriesAnAcknowledgeControl(t *testing.T) {
+	js := webAsset(t, "app.js")
+	css := webAsset(t, "style.css")
+	stands := ackOpenRule(t, js)
+
+	// The control is the page's one builder, mounted by both surfaces.
+	control := regexp.MustCompile(`(?s)function ackControl\(r, className\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if control == nil {
+		t.Fatal("app.js ships no ackControl builder")
+	}
+	for _, want := range []string{"openFailures(r)", `"Acknowledge"`, "postAcknowledge(r.run_id)"} {
+		if !strings.Contains(control[1], want) {
+			t.Errorf("the Acknowledge control carries no %s (SPEC-045 ### CDT-888 AC4)", want)
+		}
+	}
+	if !strings.Contains(control[1], "return null") {
+		t.Error("the Acknowledge control never answers null: a run with no open pair " +
+			"would wear it (SPEC-045 ### CDT-888 AC4)")
+	}
+	detail := regexp.MustCompile(`(?s)function renderDetailAcknowledge\(d\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if detail == nil {
+		t.Fatal("app.js ships no renderDetailAcknowledge mount")
+	}
+	for _, want := range []string{"ackControl(d", `.querySelector(".actions")`} {
+		if !strings.Contains(detail[1], want) {
+			t.Errorf("the run detail mounts no %s (SPEC-045 ### CDT-888 AC4)", want)
+		}
+	}
+	mustMatch(t, "app.js", js, regexp.MustCompile(`gateActions\(d\);[\s\S]*?renderDetailAcknowledge\(d\);`))
+	inbox := regexp.MustCompile(`(?s)function inboxRow\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if inbox == nil {
+		t.Fatal("app.js ships no inboxRow row builder")
+	}
+	if !strings.Contains(inbox[1], "ackControl(r,") {
+		t.Error("the Needs-you row mounts no Acknowledge control (SPEC-045 ### CDT-888 AC4)")
+	}
+
+	// The control wears the page's verb box at the row's own scale.
+	block := cssBlock(t, css, ".ack")
+	for _, want := range []string{"height: 20px", "font: 400 11px var(--sans)"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the Acknowledge control carries no %s: it is not the row's small "+
+				"verb (SPEC-045 ### CDT-888 AC4)", want)
+		}
+	}
+
+	// The reading over the rows the Chief serves: a live run with an
+	// unacknowledged failed correction stands the control, and nothing else does.
+	c, seq := seedCorrectionChief(t, "cdt-888-ack-run")
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+	row := func() chief.RunDetail {
+		t.Helper()
+		_, raw := getStatus(t, srv, "/v1/runs")
+		var doc struct {
+			Runs []chief.RunDetail `json:"runs"`
+		}
+		if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range doc.Runs {
+			if r.RunID == "cdt-888-ack-run" {
+				return r
+			}
+		}
+		t.Fatal("the board serves no cdt-888-ack-run")
+		return chief.RunDetail{}
+	}
+	served := row()
+	if len(served.Corrections) != 1 || served.Corrections[0].Seq != seq {
+		t.Fatalf("the row serves corrections %+v, want the failed pair at seq %d",
+			served.Corrections, seq)
+	}
+	if served.Corrections[0].State != chief.CorrectionFailed ||
+		served.Corrections[0].Acknowledged || !served.Corrections[0].Open {
+		t.Fatalf("the pair serves %+v, want failed, unacknowledged, open",
+			served.Corrections[0])
+	}
+	if !stands(served) {
+		t.Error("a live run with an unacknowledged failed correction mounts no control")
+	}
+	acked := served
+	acked.Corrections = []chief.CorrectionReport{
+		{Seq: seq, State: chief.CorrectionFailed, Acknowledged: true},
+	}
+	if stands(acked) {
+		t.Error("an acknowledged failed correction mounts the control: the reading never " +
+			"clears (SPEC-045 ### CDT-888 AC4)")
+	}
+	// The served cleared fixture: a failed pair the run's progress moved past.
+	// State stays failed and the pair stays unacknowledged; the served `open`
+	// flag is false, and the control is absent — the page re-derives nothing.
+	cleared := served
+	cleared.Corrections = []chief.CorrectionReport{
+		{Seq: seq, State: chief.CorrectionFailed, Acknowledged: false, Open: false},
+	}
+	if stands(cleared) {
+		t.Error("a failed correction the served row clears mounts the control: the page " +
+			"re-derived the open reading (SPEC-045 ### CDT-888 AC2/AC4)")
+	}
+	for _, state := range []string{chief.CorrectionQueued, chief.CorrectionInjected} {
+		other := served
+		other.Corrections = []chief.CorrectionReport{{Seq: seq, State: state}}
+		if stands(other) {
+			t.Errorf("a %s correction mounts the control", state)
+		}
+	}
+	none := served
+	none.Corrections = nil
+	if stands(none) {
+		t.Error("a run with no correction mounts the control")
+	}
+}
+
+// AC4: the control posts the run's acknowledge verb with the page's own empty
+// body, words the typed refusal, and refreshes the board — the refresh is what
+// takes the control away, because the served pair then reads acknowledged.
+func TestTheAcknowledgeControlPostsTheVerbAndClearsTheReading(t *testing.T) {
+	js := webAsset(t, "app.js")
+	stands := ackOpenRule(t, js)
+
+	post := regexp.MustCompile(`(?s)async function postAcknowledge\(runID\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if post == nil {
+		t.Fatal("app.js ships no postAcknowledge flow")
+	}
+	mustMatch(t, "app.js", post[1], regexp.MustCompile(
+		"postJSON\\(`/v1/runs/\\$\\{encodeURIComponent\\(runID\\)\\}/acknowledge`, \\{\\}\\)"))
+	for _, want := range []string{"apiRefusal(res)", "await refreshBoard()",
+		"await refreshSelected()"} {
+		if !strings.Contains(post[1], want) {
+			t.Errorf("the Acknowledge flow carries no %s (SPEC-045 ### CDT-888 AC4)", want)
+		}
+	}
+	if strings.Contains(post[1], "res.data.error") {
+		t.Error("the Acknowledge flow reads res.data.error: the refusal is apiRefusal's (T6)")
+	}
+
+	c, seq := seedCorrectionChief(t, "cdt-888-ack-live")
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+
+	// The board's row: the pair pages the operator and stands the control.
+	status, raw := postBody(t, srv, "/v1/runs/cdt-888-ack-live/acknowledge", `{}`)
+	if status != http.StatusAccepted {
+		t.Fatalf("POST acknowledge = %d %s, want 202", status, raw)
+	}
+	var reply struct {
+		RunID        string  `json:"run_id"`
+		Acknowledged []int64 `json:"acknowledged"`
+	}
+	if err := json.Unmarshal([]byte(raw), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.RunID != "cdt-888-ack-live" || len(reply.Acknowledged) != 1 ||
+		reply.Acknowledged[0] != seq {
+		t.Fatalf("the verb answers run_id=%q acknowledged=%v, want the run and [%d]",
+			reply.RunID, reply.Acknowledged, seq)
+	}
+
+	_, raw = getStatus(t, srv, "/v1/runs/cdt-888-ack-live")
+	var detail chief.RunDetail
+	if err := json.Unmarshal([]byte(raw), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Corrections) != 1 || !detail.Corrections[0].Acknowledged ||
+		detail.Corrections[0].State != chief.CorrectionFailed {
+		t.Fatalf("after the verb the pair serves %+v, want acknowledged with state failed",
+			detail.Corrections[0])
+	}
+	if detail.NeedsOperator {
+		t.Error("the acknowledged pair still needs the operator (SPEC-045 ### CDT-888 AC2)")
+	}
+	if stands(detail) {
+		t.Error("the acknowledged pair mounts the control: the refresh would leave it up")
+	}
+
+	// The same pair's record is the durable half of the reading: one line naming
+	// the run, the seq, and the stamp.
+	rec, err := os.ReadFile(filepath.Join(os.Getenv(journal.EnvMROOT),
+		".claude", "runs", "chief", "acknowledged.jsonl"))
+	if err != nil {
+		t.Fatalf("the verb wrote no acknowledgment record: %v", err)
+	}
+	line := strings.TrimSpace(string(rec))
+	if !strings.Contains(line, `"run_id":"cdt-888-ack-live"`) ||
+		!strings.Contains(line, fmt.Sprintf(`"correction_seq":%d`, seq)) {
+		t.Errorf("the record line is %q, want the run and the pair's seq", line)
+	}
+}
+
+// seedServedOpenChief seeds the AC3 pair on a pinned clock: two live runs, each
+// with one closed failed agent.steer pair at +10s. The first has made no progress
+// since, the second journals one run_progress output time 30 s later. The served
+// rows are the pair AC3 counts Needs you from — one open failed correction, one
+// the run's own progress cleared.
+func seedServedOpenChief(t *testing.T) *chief.Chief {
+	t.Helper()
+	t.Setenv(journal.EnvMROOT, t.TempDir())
+	t.Setenv("DEVTEAM_STALL_LIMIT", "600")
+	ctx := context.Background()
+	eng, err := journal.OpenPath(ctx, filepath.Join(t.TempDir(), "runs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+
+	at := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return at }
+	for i, runID := range []string{"cdt-888-open-pair", "cdt-889-cleared-pair"} {
+		m := runmachine.New(eng, runID)
+		m.Now = clock
+		token, err := m.Claim(ctx, "ui-fixture", ticketOfRunID(runID), "", "sonnet")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Start(ctx, "ui-fixture", token, "sonnet"); err != nil {
+			t.Fatal(err)
+		}
+		at = at.Add(10 * time.Second)
+		seq, _, err := m.Intent(ctx, "ui-fixture", token, "agent:steer:"+runID+"#1",
+			agent.EffectSteer, map[string]any{"message": "the ruling the host never took"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Outcome(ctx, "ui-fixture", token, seq, agent.EffectSteer,
+			map[string]any{"delivered": false, "error": cdt888AckFailure}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			at = at.Add(30 * time.Second)
+			if err := m.Progress(ctx, "ui-fixture", token,
+				journal.FormatTS(at)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	c := chief.NewWithAdapter(eng, hostadapter.New(&agent.Agent{}),
+		chief.WithModelMap(fixtureModels{}),
+		chief.WithVersion(fixtureVersion, fixtureCommit))
+	c.Now = clock
+	return c
+}
+
+// AC3: the served cleared flag is what every reading counts. Two live runs serve
+// the pair — one open failed correction, one progress-cleared with its state kept
+// failed — and the inbox's Needs-you set and the Today view's needs set take the
+// open row and drop the cleared one, with Today's needs count equal to the served
+// Needs-you set. The page reads the served `needs_operator` field and the
+// correction `open` field alone (inboxRulesFor and ackOpenRule refuse any copy of
+// the rules), so the Acknowledge control mounts on the open row alone too.
+func TestTheServedOpenFlagDrivesNeedsYouAndToday(t *testing.T) {
+	js := webAsset(t, "app.js")
+	rules := summaryRulesFor(t, js)
+	stands := ackOpenRule(t, js)
+	c := seedServedOpenChief(t)
+	srv := httptest.NewServer(c.Handler())
+	t.Cleanup(srv.Close)
+
+	rows := func(path string) []chief.RunDetail {
+		t.Helper()
+		_, raw := getStatus(t, srv, path)
+		var doc struct {
+			Runs []chief.RunDetail `json:"runs"`
+		}
+		if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+			t.Fatalf("%s is not the board document: %v (%s)", path, err, raw)
+		}
+		return doc.Runs
+	}
+
+	for _, path := range []string{"/v1/runs", "/v1/runs?digest=today"} {
+		served := rows(path)
+		byID := map[string]chief.RunDetail{}
+		for _, r := range served {
+			byID[r.RunID] = r
+		}
+		open, hasOpen := byID["cdt-888-open-pair"]
+		cleared, hasCleared := byID["cdt-889-cleared-pair"]
+		if !hasOpen || !hasCleared {
+			t.Fatalf("%s serves no pair: %+v", path, served)
+		}
+		if len(open.Corrections) != 1 || !open.Corrections[0].Open ||
+			!open.NeedsOperator {
+			t.Errorf("%s serves the open run %+v, want an open failed correction and "+
+				"needs_operator (SPEC-045 ### CDT-888 AC2/AC3)", path, open.Corrections)
+		}
+		if len(cleared.Corrections) != 1 ||
+			cleared.Corrections[0].State != chief.CorrectionFailed ||
+			cleared.Corrections[0].Open || cleared.NeedsOperator {
+			t.Errorf("%s serves the cleared run %+v needs_operator=%v, want the failed "+
+				"state kept with open:false and no needs_operator (SPEC-045 ### CDT-888 AC2/AC3)",
+				path, cleared.Corrections, cleared.NeedsOperator)
+		}
+		if !stands(open) || stands(cleared) {
+			t.Errorf("%s mounts the Acknowledge control on the wrong row: open=%v "+
+				"cleared=%v (SPEC-045 ### CDT-888 AC4)", path, stands(open), stands(cleared))
+		}
+
+		// The inbox's shipped rule: Needs you is the served needs_operator set.
+		var needs []string
+		for _, b := range readInbox(rules.inbox, served) {
+			if b.needsYou {
+				needs = append(needs, b.row.RunID)
+			}
+		}
+		if len(needs) != 1 || needs[0] != "cdt-888-open-pair" {
+			t.Errorf("%s: the Needs-you set is %v, want the open pair alone "+
+				"(SPEC-045 ### CDT-888 AC3)", path, needs)
+		}
+
+		// The Today view's shipped rules: the same set, counted.
+		sum := readSummary(t, rules, served, time.Now().UTC())
+		if len(sum.needs) != len(needs) {
+			t.Errorf("%s: Today counts %d rows, the served Needs-you set carries %d "+
+				"(SPEC-045 ### CDT-888 AC3)", path, len(sum.needs), len(needs))
+		}
+		if len(sum.needs) != 1 || sum.needs[0].RunID != "cdt-888-open-pair" {
+			var got []string
+			for _, r := range sum.needs {
+				got = append(got, r.RunID)
+			}
+			t.Errorf("%s: Today's needs set is %v, want the open pair alone "+
+				"(SPEC-045 ### CDT-888 AC3)", path, got)
+		}
+	}
+}

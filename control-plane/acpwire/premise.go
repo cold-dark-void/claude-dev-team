@@ -42,7 +42,105 @@ const (
 	// session's `session/update` stream.
 	TurnBeginMethod = "session/update"
 	TurnBeginUpdate = "session_info_update"
+
+	// UserMessageUpdate names the session's own echo of a prompt on the same
+	// `session/update` stream (SPEC-057 ### CDT-888 AC1(a), probe P-GK-ACP-4):
+	// the frame the agent streams with the text of the message it took.
+	UserMessageUpdate = "user_message_chunk"
 )
+
+// IsReplay reports the `session/load` replay marker on a notification frame:
+// `params._meta.isReplay: true` (probe P-GK-ACP-4, recorded in
+// `hostadapter/testdata/grok-acp-session-load-frames.jsonl`). A resumed session
+// streams its whole history under this marker, so a replayed frame names
+// nothing that is happening now — it names what already happened.
+func IsReplay(line string) bool {
+	var frame struct {
+		Params struct {
+			Meta struct {
+				IsReplay bool `json:"isReplay"`
+			} `json:"_meta"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(line)), &frame) != nil {
+		return false
+	}
+	return frame.Params.Meta.IsReplay
+}
+
+// UserMessageEcho decodes the user-message witness (SPEC-057 ### CDT-888
+// AC1(a)): the text of a LIVE, non-replayed `session/update`
+// `user_message_chunk` — the frame the agent streams with the text of the
+// prompt it took, which is the session's own proof that it received a written
+// steer frame.
+//
+// A replayed chunk (IsReplay) answers no echo: the recorded `session/load`
+// stream replays the session's premise that way, and the probe that pinned the
+// marker is the reason a replayed frame can never close a correction written
+// after the resume. An agent-message chunk, a tool frame, the turn-begin frame,
+// a prompt response, prose, and a chunk that carries no text answer no echo.
+func UserMessageEcho(line string) (string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return "", false
+	}
+	var frame struct {
+		Method string `json:"method"`
+		ID     *int   `json:"id"`
+		Params struct {
+			Update struct {
+				SessionUpdate string          `json:"sessionUpdate"`
+				Content       json.RawMessage `json:"content"`
+			} `json:"update"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return "", false
+	}
+	if frame.Method != TurnBeginMethod || frame.ID != nil ||
+		frame.Params.Update.SessionUpdate != UserMessageUpdate {
+		return "", false
+	}
+	text := ContentText(frame.Params.Update.Content)
+	if text == "" || IsReplay(trimmed) {
+		return "", false
+	}
+	return text, true
+}
+
+// ContentText reads the text of one ACP content member: a single
+// `{"type":"text","text":…}` block, or an array of them joined in order. Any
+// other member — an image, a resource, an unreadable block — contributes
+// nothing.
+func ContentText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var block struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &block) == nil {
+		if block.Type == "text" {
+			return block.Text
+		}
+		return ""
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, blk := range blocks {
+		if blk.Type == "text" {
+			b.WriteString(blk.Text)
+		}
+	}
+	return b.String()
+}
 
 // MCPInitFrame reports the MCP-init completion frame (probe P-GK-PREMISE): the
 // `_x.ai/mcp_initialized` notification, which names the session, the tool count
@@ -80,7 +178,10 @@ func MCPInitFrame(line string) bool {
 //
 // A message chunk (a local slash-command reply streams one), a tool frame, the
 // extension channel's `turn_completed`, a prompt response with a stopReason, and
-// every MCP progress frame name no turn begin.
+// every MCP progress frame name no turn begin. A REPLAYED `session_info_update`
+// names none either (SPEC-057 ### CDT-888 AC1, probe P-GK-ACP-4): a resumed
+// session streams its history under `_meta.isReplay: true`, and a replay
+// describes a turn that already ran.
 func TurnBeginFrame(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || trimmed[0] != '{' {
@@ -99,5 +200,5 @@ func TurnBeginFrame(line string) bool {
 		return false
 	}
 	return frame.Method == TurnBeginMethod && frame.ID == nil &&
-		frame.Params.Update.SessionUpdate == TurnBeginUpdate
+		frame.Params.Update.SessionUpdate == TurnBeginUpdate && !IsReplay(trimmed)
 }

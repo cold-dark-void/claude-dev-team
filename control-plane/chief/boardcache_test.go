@@ -62,7 +62,7 @@ func fullBoardRows(t *testing.T, c *Chief) []RunStatus {
 	}
 	out := make([]RunStatus, 0, len(ids))
 	for _, id := range ids {
-		rs, err := c.statusFull(ctx, id, slots, backfillOn)
+		rs, err := c.statusFull(ctx, id, slots, backfillOn, c.ackedKeys())
 		if err != nil {
 			t.Fatal(err)
 		}

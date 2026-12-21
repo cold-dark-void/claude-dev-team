@@ -144,7 +144,7 @@ func cdt857SteerSnapshot(t *testing.T, eng *journal.Engine, runID string) string
 	if err != nil {
 		t.Fatal(err)
 	}
-	fmt.Fprintf(&b, "effects=%+v", correctionReports(st))
+	fmt.Fprintf(&b, "effects=%+v", correctionReports(st, nil, "", "", ""))
 	return b.String()
 }
 

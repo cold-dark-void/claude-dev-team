@@ -25,6 +25,8 @@ import (
 //	POST /v1/runs/{run}/corrections      queue one correction (AC4, SPEC-044 ### CDT-828)
 //	GET  /v1/runs/{run}/corrections      the correction queue, read-only
 //	                                     (SPEC-057 CDT-855-C2 AC5)
+//	POST /v1/runs/{run}/acknowledge      acknowledge the run's failed corrections
+//	                                     (SPEC-045 ### CDT-888 AC4)
 //	POST /v1/runs/{run}/answer           rule one open halt (SPEC-056 ### CDT-871 AC4)
 //	POST /v1/runs/{run}/stop             the operator halt (SPEC-045 AC2)
 //	POST /v1/runs/{run}/suspend          the operator park (SPEC-054 AC1)
@@ -59,6 +61,7 @@ func (c *Chief) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/runs/{runID}/corrections", c.apiRunCorrections)
 	mux.HandleFunc("GET /v1/runs/{runID}/decisions", c.apiRunDecisions)
 	mux.HandleFunc("POST /v1/runs/{runID}/corrections", c.apiCorrect)
+	mux.HandleFunc("POST /v1/runs/{runID}/acknowledge", c.apiAcknowledge)
 	mux.HandleFunc("POST /v1/runs/{runID}/answer", c.apiAnswer)
 	mux.HandleFunc("POST /v1/runs/{runID}/stop", c.apiStop)
 	mux.HandleFunc("POST /v1/runs/{runID}/suspend", c.apiSuspend)
@@ -275,6 +278,29 @@ func (c *Chief) apiCorrect(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"run_id": req.RunID,
 		"state": CorrectionQueued})
+}
+
+// apiAcknowledge serves POST /v1/runs/{runID}/acknowledge (SPEC-045 ### CDT-888
+// AC4): the operator's acknowledgment of the run's failed corrections. The body
+// is not read — the verb is run-level and acknowledges every currently failed,
+// unacknowledged correction. 202 names the seqs it acknowledged, an empty list
+// when none stood, and the acknowledged flag then rides every read surface that
+// serves the queue. An unknown run answers the typed 404 the other run verbs
+// answer; a record the Chief cannot write answers its typed error and leaves the
+// corrections unacknowledged.
+func (c *Chief) apiAcknowledge(w http.ResponseWriter, r *http.Request) {
+	runID := r.PathValue("runID")
+	seqs, err := c.Acknowledge(r.Context(), runID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if seqs == nil {
+		// The list surface is an empty set, never a null.
+		seqs = []int64{}
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"run_id": runID, "acknowledged": seqs})
 }
 
 // apiAnswer serves POST /v1/runs/{runID}/answer (SPEC-056 ### CDT-871 AC4): the

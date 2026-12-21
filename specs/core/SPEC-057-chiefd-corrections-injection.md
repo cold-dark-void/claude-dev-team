@@ -41,9 +41,10 @@ banner leg completes the run without checking pending steers.
 ## Design decision
 
 **A correction is queued journal-first and reaches one of two closed ends before the
-run can complete: `injected` (the host answered the frame's own request id) or
-`failed` with a named reason (write error, host error answer, unanswered past the
-bound, or run ended).**
+run can complete: `injected` (the host answered the frame's own request id, or the
+session stream delivered the correction — `### CDT-888` AC1) or `failed` with a named
+reason (write error, host error answer before the witness, no witness and no answer
+past the bound, or run ended).**
 
 - The steer frame uses a request id unique across the run's outline — never the
   in-flight premise id (`Adapter.Steer`/`nextSeq` seeded from the premise, or the
@@ -56,8 +57,17 @@ bound, or run ended).**
 - `workflowEnd`/`runnerExit`/`completeRun` refuse to journal `run_completed` while an
   `agent.steer` intent has no outcome: they close it `failed` with reason
   `run ended` first. A terminal run never serves a correction `queued`.
+- On Grok ACP a correction the session stream witnesses closes `injected` on the
+  witness stamp: a live non-replayed `user_message_chunk` carrying the correction's
+  `[correction_seq=<seq>]` tag or text, or a non-replayed turn-begin
+  (`session_info_update`) frame stamped after the frame write while the pair is open
+  (`### CDT-888` AC1). The first terminal signal wins; a late answer or witness is
+  inert; replayed frames never witness.
 - A failed correction on a live run makes `needs_operator: true` on the read surface
-  (`liveWorkNeeds`); the closed halt-reason vocabulary is not extended.
+  (`liveWorkNeeds`) only while it is unacknowledged and no progress stamp is strictly
+  newer than its failure stamp; progress (output, a new attempt, or a phase change)
+  or the operator's acknowledgment in Chief clears that cause (`### CDT-888` AC2),
+  and the closed halt-reason vocabulary is not extended.
 - The corrections state is read-only on the read surface: the existing `corrections`
   array on `GET /v1/runs/{id}` and a `GET /v1/runs/{id}/corrections` list route (200,
   same projection, no write). No correction state write rides a GET.
@@ -96,15 +106,17 @@ Considered and rejected:
   with the host's error message (today it is ignored and the pair stays queued); (c)
   a written frame with no answer past a named bound (default 5 minutes, the test
   injects a short bound through a seam) closes failed with reason naming the bound;
-  (d) a correction still queued or unanswered when the run ends closes failed with
-  reason `run ended` before `run_completed` (AC3). A failed correction on a live run
-  makes the run read `needs_operator: true` on `GET /v1/runs/{id}`; the closed
-  halt-reason vocabulary is not extended.  
+  (d) a correction still queued or with neither answer nor delivery witness when the
+  run ends closes failed with reason `run ended` before `run_completed` (AC3). A
+  failed correction on a live run makes the run read `needs_operator: true` on
+  `GET /v1/runs/{id}` while it is unacknowledged and no progress follows the failure
+  (`### CDT-888` AC2); the closed halt-reason vocabulary is not extended.  
   Verify: bash control-plane/test.sh
 - **AC3.** A run cannot reach `run_completed` with a correction still open: every
   completion path (`workflowEnd` banner/shipped and `runnerExit`) closes any pending
-  or unanswered `agent.steer` intent first — injected if the host answered, otherwise
-  an `agent.steer` outcome `delivered: false` with error `run ended` — and only then
+  or unanswered `agent.steer` intent first — injected if the host answered or the
+  session stream witnessed the correction (`### CDT-888` AC1), otherwise an
+  `agent.steer` outcome `delivered: false` with error `run ended` — and only then
   journals `run_completed`. The run's read surface (`GET /v1/runs/{id}`) then reads
   `corrections[].state: "failed"` with `error: "run ended"`, and a terminal run never
   reports a correction `queued`.  
@@ -184,26 +196,29 @@ Considered and rejected:
   naming the bound (tests assert stable substrings: the duration and "no host
   answer"). Clock starts at the frame-write stamp. The close lands within bound +
   one poll interval; no busy loop. An unanswered frame must not delay a later
-  queued correction's own first-boundary delivery. A late answer after the pair is
-  closed (bound, error, write, or run end) changes nothing: no state flip, no
-  second outcome row.  
+  queued correction's own first-boundary delivery. A late answer or delivery
+  witness after the pair is closed (bound, error, write, witness, or run end)
+  changes nothing: no state flip, no second outcome row (`### CDT-888` AC1).  
   Verify: bash control-plane/test.sh
 - **AC6.** (epic AC2d, AC3) No terminal row lands while any `agent.steer` intent
   has no outcome. Before `run_completed` on every completion path (`workflowEnd`
   banner and shipped legs, `runnerExit` code-0) and before `run_failed` on failing
-  `runnerExit`, close each open steer: `injected` with the answer stamp when the
-  capture already holds the host's answer, else `delivered: false` with
-  `error: "run ended"`. The outcome row's seq precedes the terminal row's seq.
+  `runnerExit`, close each open steer: `injected` with the answer or delivery
+  witness stamp when the capture already holds the host's answer or witness
+  (`### CDT-888` AC1), else `delivered: false` with `error: "run ended"`. The
+  outcome row's seq precedes the terminal row's seq.
   After completion `GET /v1/runs/{id}` reads `corrections[].state: "failed"` with
   `error: "run ended"`; a terminal run never reads `queued`. The halt-owns-the-close
   rule (SPEC-044 `ErrHaltOwnsTheClose`) is preserved.  
   Verify: bash control-plane/test.sh
 - **AC7.** (epic AC2) A running (non-terminal) run with at least one correction in
-  state `failed` reads `needs_operator: true` on `GET /v1/runs/{id}` and
-  `GET /v1/runs`, derived from the existing `agent.steer` outcomes. The closed
-  halt-reason vocabulary and event kinds are unchanged: no new `run_halted` reason,
-  no new event kind. `workflow_halt` reads stay true, `operator_halt` stays false,
-  and terminal/superseded/archived rows are unaffected.  
+  state `failed` that is unacknowledged and has no progress stamp strictly after its
+  failure stamp reads `needs_operator: true` on `GET /v1/runs/{id}` and
+  `GET /v1/runs`, derived from the existing `agent.steer` outcomes. An acknowledged
+  or progress-followed failed correction clears that cause (`### CDT-888` AC2). The
+  closed halt-reason vocabulary and event kinds are unchanged: no new `run_halted`
+  reason, no new event kind. `workflow_halt` reads stay true, `operator_halt` stays
+  false, and terminal/superseded/archived rows are unaffected.  
   Verify: bash control-plane/test.sh
 - **AC8.** (epic AC4) A committed hermetic Go test under `control-plane/`, run by
   `bash control-plane/test.sh` (`go test ./...`, no new runner): fake Grok ACP
@@ -226,6 +241,61 @@ Considered and rejected:
   and `run_completed` journaled with an open steer intent. The ship summary names
   this evidence; the incident timeline is recorded read-only.
 
+### CDT-888
+
+- **AC1.** A correction the host session receives closes `injected`, never
+  `failed`, with no JSON-RPC answer to the steer frame's request id required.
+  On Grok ACP the witness is either (a) a live, non-replayed
+  `session/update` `user_message_chunk` in the session's own stream carrying
+  the correction's `[correction_seq=<seq>]` tag or its message text, or (b) a
+  non-replayed turn-begin witness (`session/update` `session_info_update`)
+  stamped after the steer frame's write while the pair is open. The first
+  witness journals `agent.steer` outcome `delivered: true, injected: true,
+  at: <witness stamp>, request_id: <steer frame id>` with no fabricated
+  answer. The request-answer close, the answer-wait bound and the run-end
+  close read the same witness: a witnessed frame closes `injected` at the
+  witness stamp, including at run end; the first terminal signal wins (a host
+  error answer landing before the witness closes `failed` with its message);
+  a late answer or witness after the close changes nothing; replayed frames
+  (`params._meta.isReplay: true`) never witness. A host whose transport names
+  no witness keeps its existing closure. A delivered correction with no ACP
+  answer to its request id closes `injected` before the bound; an unwitnessed
+  frame with no answer still closes `failed` at the bound.
+  Proof: `control-plane/hostadapter/cdt888_test.go` — the live
+  `user_message_chunk` tag match, replay exclusion for chunk and turn-begin
+  frames, turn-begin after arm, error-answer-before-witness failure, and late
+  witness/answer inertness; `control-plane/chief/cdt888_delivery_test.go` — a
+  hermetic fake Grok ACP session (temp root, ephemeral port, never live
+  chiefd/journal) whose correction text and turn-begin reach the session with
+  no response to the steer request id: `GET /v1/runs/{id}` and the
+  corrections read expose `injected` with the witness stamp and request id
+  preserved before the short test bound, a sibling no-witness session closes
+  `failed` at the bound, and a witnessed frame closes `injected` at run end.  
+  Verify: bash control-plane/test.sh
+- **AC2.** A failed correction stops making a live run read
+  `needs_operator: true` when the run makes progress after the failure or the
+  operator acknowledges the correction in Chief; the correction stays
+  `failed`. A failed correction is open only while it is unacknowledged and
+  no progress stamp is strictly newer than its failure stamp
+  (`CorrectionReport.at`): progress is a `run_progress` output time
+  (`last_progress_ts`), a new attempt boundary (`run_started`/`run_resumed`,
+  `attempt_ts`), or a phase change — the newest mapped decision-card stamp
+  the served `phase` fold accepts. A heartbeat alone never clears the
+  reading; a run with no progress reading keeps paging; equal-second stamps
+  keep paging; an absent or unparseable stamp never clears. Clearing the
+  failed-correction cause leaves independent readings standing: a quiet
+  running run still reads `needs_operator: true` on its watchdog reading, and
+  `GET /v1/runs`, `GET /v1/runs/{id}`, and `GET /v1/runs/{id}/corrections`
+  agree on the correction's state and acknowledgment.
+  Proof: `control-plane/chief/cdt888_clear_test.go` — an undelivered
+  correction followed by a `run_progress` row clears `needs_operator` on both
+  run surfaces while `corrections[].state` stays `failed`; a later attempt
+  boundary clears; a newer mapped phase card clears; heartbeat-only,
+  no-progress, and equal-stamp runs keep paging; a quiet run keeps its
+  reading; `control-plane/chief/cdt888_ack_test.go` — an acknowledged failed
+  correction clears the reading while the state stays `failed`.  
+  Verify: bash control-plane/test.sh
+
 ## Scope notes
 
 - Filed AC1–AC5 are kept as AC1–AC5 (restated testably). AC6 binds operator answers
@@ -237,6 +307,14 @@ Considered and rejected:
   instead of today's 405; the detail array stays the same source (`correctionReports`).
 - No new event kind and no new halt reason: the bounded failure and the `run ended`
   close ride the existing `agent.steer` outcome row (`delivered: false`, `error`).
+- CDT-888 (`### CDT-888` AC1–AC2) carries the delivery-witness closure and the
+  failed-correction clear rule; the ticket's full AC1–AC5 set lives in SPEC-045
+  `### CDT-888`, which is the ship-gate AC source. A failed correction's
+  failed-correction reading is cleared by progress strictly after its failure stamp
+  (output, a new attempt boundary, or a mapped phase-card stamp) or by the operator's
+  Acknowledge control (`POST /v1/runs/{run}/acknowledge`, record-ownership row 16);
+  the quiet running-run reading is preserved as an independent cause of
+  `needs_operator: true`.
 
 ## MUST
 
@@ -247,7 +325,7 @@ Considered and rejected:
   reuse it).
 - A JSON-RPC error answer to the frame's request id MUST close the pair `failed` with
   the host's error message; a bare write MUST NOT close it (`injected` only on the
-  host answer).
+  host answer or the Grok ACP delivery witness — `### CDT-888` AC1).
 - A written frame with no answer MUST close `failed` within the named bound (default
   5 minutes, test-overridable); the bound MUST NOT be a busy loop and MUST NOT extend
   the queue wait.
@@ -256,8 +334,10 @@ Considered and rejected:
   reason `run ended`).
 - `GET /v1/runs/{id}` and `GET /v1/runs/{id}/corrections` MUST be read-only and MUST
   report each correction's closed state; a terminal run MUST NOT serve `queued`.
-- A failed correction on a live run MUST make `needs_operator: true`; the closed halt
-  vocabulary MUST NOT grow.
+- A failed correction on a live run MUST make `needs_operator: true` while it is
+  unacknowledged and no progress stamp is strictly newer than its failure stamp, and
+  MUST clear that cause on progress or operator acknowledgment (`### CDT-888` AC2);
+  the closed halt vocabulary MUST NOT grow.
 - Every proof MUST be hermetic: a fake Grok ACP session, temp root, ephemeral port —
   never the live MROOT, never :8090 (S49). No journal, `.db`, or render is committed.
 - The live journal (CDT-834 seq 18976 onward) MUST be read-only evidence only.
@@ -274,6 +354,10 @@ Considered and rejected:
   - completion-close test (AC3) and read-surface test (`GET /v1/runs/{id}` and
     `GET /v1/runs/{id}/corrections` 200, no write, terminal never `queued`) (AC5);
   - unique request-id proof: the steer frame id differs from the premise frame id.
+  - CDT-888 proofs in the same `bash control-plane/test.sh` lane: delivered
+    correction with no ACP answer closing `injected` on the witness; undelivered
+    correction followed by progress clearing `needs_operator`; acknowledged failed
+    correction clearing; run-end close reading the witness (AC1, AC2).
 - `bash skills/control-plane/test.sh` — the skill-side suite, post-rebase.
 
 ## Validation
@@ -288,11 +372,18 @@ Considered and rejected:
 - Boundary-gate non-vacuity: during the block the open tool frame predates the queue
   stamp, so the gate is closed until the completion frame — the test exercises the
   wait, not an instant inject.
+- CDT-888 witness closure and clear proof: `control-plane/hostadapter/cdt888_test.go`
+  pins the live non-replay `user_message_chunk` tag match and the turn-begin witness;
+  `control-plane/chief/cdt888_delivery_test.go` closes a fake Grok session's
+  correction `injected` with no response to the steer request id; and
+  `control-plane/chief/cdt888_clear_test.go` / `cdt888_ack_test.go` prove the
+  progress, attempt, phase, and acknowledgment clears and the membership table.
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-20 | **`### CDT-888` ACs added; CDT-855 AC2–AC3, CDT-855-C1 AC5–AC7, Design decision, and MUST amended explicitly:** a correction the session receives closes `injected` on a Grok ACP delivery witness — live non-replayed `user_message_chunk` carrying `[correction_seq=<seq>]` or the correction text, or non-replayed turn-begin after the write — with no JSON-RPC answer required; replayed frames never witness, first terminal signal wins, late answer/witness inert, and the request-answer bound and run-end close read the witness (AC1). A failed correction pages only while unacknowledged and with no progress stamp strictly newer than its failure stamp; progress (output, a new attempt boundary, or a mapped phase-card stamp) or the operator's acknowledgment clears that cause while the correction stays `failed` (AC2). Open question and quiet-reading preserved; full ticket AC1–AC5 live in SPEC-045 `### CDT-888` (ship-gate AC source). |
 | 2026-12-18 | CDT-855: renumbered from SPEC-056 at the CDT-855 seal (master owns SPEC-056, Chief Journey Design, CDT-865). File name, title, TDD index row, and every code/test/doc citation moved to SPEC-057. |
 | 2026-12-17 | CDT-855 scoped (light): created SPEC-056 with AC1–AC7 from the 2026-12-17 chiefd 0.9.38 incident (CDT-834 steer queued 97 minutes, dropped at `run_completed`); root-cause hypothesis pinned to request-id reuse, ignored error answers, unbounded written wait, and the unguarded banner completion leg. |
 | 2026-12-17 | CDT-855-C1 kickoff (light, parent depth-0 PM+TL): confirmed write-path ACs into `### CDT-855-C1` — id uniqueness widened to handshake/continue/reattach ids and restart, late-answer inertness, non-starvation of later corrections, terminal close extended to `run_failed`, `needs_operator` scoped to running runs, root-cause-first `[process]` AC added. |

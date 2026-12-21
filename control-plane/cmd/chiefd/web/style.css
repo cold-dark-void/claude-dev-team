@@ -1531,6 +1531,17 @@ a.attempt-link { margin-top: .5rem; }
    .b.p{font-weight:600}, so the primary says 600 on the 400 base. */
 .b.p { background: var(--btn); color: var(--btn-t); border-color: var(--btn); font-weight: 600; }
 .b.g { background: transparent; border-color: transparent; color: var(--t2); }
+/* CDT-888 AC4: the Acknowledge control is the row's small verb — the .b box at
+   the row's own scale, the bordered (secondary) look every non-primary verb
+   wears. It rides the action row beside the gate verbs and the needs-you row's
+   text column, so it takes no fill and no height of its own line. */
+.ack {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font: 400 11px var(--sans);
+}
+.inbox-row .ack { margin-left: auto; flex: none; align-self: center; }
 button.primary { background: var(--btn); color: var(--btn-t); border-color: var(--btn); font-weight: 600; }
 button.danger { background: transparent; border-color: transparent; color: var(--t2); }
 #action-stop { color: var(--danger); border-color: var(--danger-border); }

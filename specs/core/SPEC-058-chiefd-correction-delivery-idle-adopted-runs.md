@@ -68,8 +68,9 @@ a bounded time.**
   before adoption and after adoption both deliver.
 - A queued correction with no delivery past a named bound closes `failed` with
   a named reason; a failed correction on a non-terminal run reads
-  `needs_operator: true` (CDT-855 AC2). No new event kind and no new halt
-  reason.
+  `needs_operator: true` while it is unacknowledged and no progress follows
+  its failure stamp (CDT-855 AC2; cleared by SPEC-057 `### CDT-888` AC2). No
+  new event kind and no new halt reason.
 - Mid-turn corrections keep the existing boundary gate: a correction queued
   while a tool call is open is not injected mid-block.
 
@@ -106,13 +107,15 @@ Considered and rejected:
   Verify: bash control-plane/test.sh
 - **AC3.** A queued correction that cannot be delivered reads `failed` with a
   named reason within a bounded time, and a live run with a failed correction
-  reads `needs_operator: true` on `GET /v1/runs/{id}` and `GET /v1/runs`: (a)
-  an unwritten queued correction left undelivered past a named bound (default
-  constant, test-overridable seam; production default unchanged) closes
-  `failed` with a reason naming the condition; (b) existing refusal, write
-  error, and `run ended` closes are preserved; (c) the closed halt-reason
-  vocabulary and event kinds are unchanged. A terminal run never reports a
-  correction `queued`.  
+  reads `needs_operator: true` on `GET /v1/runs/{id}` and `GET /v1/runs` while
+  it is unacknowledged and no progress stamp is strictly newer than its
+  failure stamp (cleared by SPEC-057 `### CDT-888` AC2): (a) an unwritten
+  queued correction left undelivered past a named bound (default constant,
+  test-overridable seam; production default unchanged) closes `failed` with a
+  reason naming the condition; (b) existing refusal, write error, and
+  `run ended` closes are preserved; (c) the closed halt-reason vocabulary and
+  event kinds are unchanged. A terminal run never reports a correction
+  `queued`.  
   Verify: bash control-plane/test.sh
 - **AC4.** A committed hermetic Go test under `control-plane/` (run by
   `bash control-plane/test.sh`, temp root, ephemeral port, never the live
@@ -160,7 +163,9 @@ Considered and rejected:
   after the adoption; the idle reading MUST survive reattach.
 - A queued correction that cannot be delivered MUST close `failed` with a named
   reason within a bounded time; a failed correction on a live run MUST make
-  `needs_operator: true`; the closed halt vocabulary MUST NOT grow.
+  `needs_operator: true` while it is unacknowledged and no progress follows
+  it, clearing on progress or acknowledgment (SPEC-057 `### CDT-888` AC2);
+  the closed halt vocabulary MUST NOT grow.
 - A correction queued mid-tool-call MUST still wait for the next tool-boundary
   frame or turn end (no mid-block injection).
 - Every proof MUST be hermetic (fake Grok ACP session, temp root, ephemeral
@@ -193,4 +198,5 @@ Considered and rejected:
 
 | Date | Change |
 |------|--------|
+| 2026-12-20 | Pointer amendment for CDT-888: the failed-correction `needs_operator: true` reading is open only while the correction is unacknowledged and no progress stamp is strictly newer than its failure stamp; progress or the operator's acknowledgment clears it (SPEC-057 `### CDT-888` AC2, full ticket AC set in SPEC-045 `### CDT-888`). |
 | 2026-12-18 | CDT-874 scoped (light): created SPEC-058 from the 2026-12-18 post-deploy check of CDT-855 (CDT-867 halted idle session, corrections seq 73164 and 73176 stayed queued across takeover); root-cause hypothesis pinned to the idle boundary gate, the empty post-adoption capture, and the missing bound on unwritten frames. |

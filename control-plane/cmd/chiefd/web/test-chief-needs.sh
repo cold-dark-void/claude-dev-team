@@ -539,14 +539,15 @@ for P in '/today' '/needs' '/runs' '/chat' '/triage' '/board' '/timeline' \
     row AC7 "the route $P stays in the table" "the table names it" "absent" FAIL
   fi
 done
-# The answer endpoint is the only added fetch target: the page's POST set is the
-# shipped set plus this one write. Every `${...}` placeholder normalizes to :x,
-# so the action row's one templated verb path reads as /v1/runs/:x/:x.
+# The answer and acknowledge endpoints are the added fetch targets: the page's
+# POST set is the shipped set plus those writes. Every `${...}` placeholder
+# normalizes to :x, so the action row's one templated verb path reads as
+# /v1/runs/:x/:x.
 POSTS=$(grep -oE 'postJSON\(("([^"]+)"|`([^`]+)`)' "$APP" \
   | sed -e 's/^postJSON(//' -e 's/^"//' -e 's/"$//' -e 's/^`//' -e 's/`$//' \
     -e 's/\${[^}]*}/:x/g' | sort -u | tr '\n' ' ')
-WANT=$(printf '%s\n' /v1/route /v1/runs/:x/:x /v1/runs/:x/answer \
-  /v1/runs/:x/corrections | sort -u | tr '\n' ' ')
+WANT=$(printf '%s\n' /v1/route /v1/runs/:x/:x /v1/runs/:x/acknowledge \
+  /v1/runs/:x/answer /v1/runs/:x/corrections | sort -u | tr '\n' ' ')
 equals AC7 "the page posts to the shipped set plus the answer write" "$WANT" "$POSTS"
 # The reads the page keeps.
 for R in /v1/runs /v1/queue /v1/checks /v1/version /v1/tickets; do

@@ -2088,6 +2088,11 @@ function inboxRow(r) {
   tx.appendChild(el("span", "inbox-meta", inboxMeta(r)));
   pick.appendChild(tx);
   row.appendChild(pick);
+  // The row's own Acknowledge verb (SPEC-045 ### CDT-888 AC4): the run the
+  // Chief pages for a failed correction answers that pair from the row, and a
+  // row whose pair is acknowledged or cleared carries no node.
+  const ack = ackControl(r, "b ack inbox-ack");
+  if (ack) row.appendChild(ack);
 
   return row;
 }
@@ -5074,6 +5079,21 @@ function renderDetail(d) {
   gateActions(d);
   renderDetailAnswer(d);
   renderDetailVerbFill(d);
+  renderDetailAcknowledge(d);
+}
+
+// renderDetailAcknowledge rebuilds the detail's Acknowledge control on every
+// paint (SPEC-045 ### CDT-888 AC4). The action row's five gate verbs are the
+// row's own; this verb is not a gate verb, so it lands beside them as the page's
+// node and is removed whole when the run serves no open pair — the read that
+// follows the verb retires the control with the acknowledged flag.
+function renderDetailAcknowledge(d) {
+  const row = $("detail-foot").querySelector(".actions");
+  if (!row) return;
+  const old = row.querySelector("button.ack");
+  if (old) old.remove();
+  const btn = ackControl(d, "b ack");
+  if (btn) row.appendChild(btn);
 }
 
 // renderEarlierAttempts draws the ticket's older attempts on the newest
@@ -6172,6 +6192,57 @@ async function runAction(action) {
 
 for (const action of ACTIONS) {
   $(action.id).addEventListener("click", () => runAction(action));
+}
+
+// --- The Acknowledge verb (SPEC-045 ### CDT-888 AC4) ------------------
+// openFailures is the served reading the Acknowledge control mounts on: the
+// run's corrections the Chief serves as open (`open: true`) — a failed pair the
+// operator has not acknowledged and that no progress has cleared. The open
+// reading is the Chief's alone (AC2/AC4): the page ships no copy of the state,
+// acknowledgment, and progress comparison, so a correction the served row marks
+// cleared mounts nothing even while its state stays failed.
+function openFailures(r) {
+  if (!r || !Array.isArray(r.corrections)) return [];
+  return r.corrections.filter((c) => c.open === true);
+}
+
+// ackControl is the page's one Acknowledge control: the row's small verb, absent
+// for a run that carries no open pair. The Run detail mounts it in the action
+// row and the Needs-you row appends it (AC4); a run whose pair the Chief serves
+// acknowledged gets no node at all.
+function ackControl(r, className) {
+  if (!openFailures(r).length) return null;
+  const btn = el("button", className, "Acknowledge");
+  btn.type = "button";
+  btn.dataset.run = r.run_id;
+  btn.title = "Acknowledge the failed correction — it stays failed, the page stops asking";
+  btn.addEventListener("click", () => postAcknowledge(r.run_id));
+  return btn;
+}
+
+// postAcknowledge posts the run-level verb with the page's own body — none: the
+// verb acknowledges every open pair of the run and answers their seqs (AC4). A
+// refusal is the API's verbatim typed message, shown wherever the operator
+// posted from; the board and the open detail refresh, and the refresh is what
+// retires the control — the served pair then reads acknowledged.
+async function postAcknowledge(runID) {
+  hideRefusal();
+  hideDecisionRefusal();
+  say("you", `Acknowledge ${runID}`);
+  const res = await postJSON(`/v1/runs/${encodeURIComponent(runID)}/acknowledge`, {});
+  if (!res.ok) {
+    const message = apiRefusal(res);
+    showRefusal(message);
+    showDecisionRefusal(message);
+    return;
+  }
+  const seqs = Array.isArray(res.data.acknowledged) ? res.data.acknowledged : [];
+  say("chief", seqs.length
+    ? `Acknowledged ${runID}: ${seqs.length} failed correction${seqs.length === 1 ? "" : "s"}, `
+      + "the run keeps its state."
+    : `Nothing stands to acknowledge for ${runID}.`);
+  await refreshBoard();
+  await refreshSelected();
 }
 
 // The header's Answer verb is the pane's note flow on the run page (SPEC-045

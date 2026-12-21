@@ -162,6 +162,14 @@ type spec struct {
 	// fail-open shape — for that host the frame write is the delivery its probe
 	// proved (CDT-665, CDT-828), and the premise names no witness to wait for.
 	TurnBeginFromLine func(line string) bool
+
+	// SteerWitnessFromLine decodes the session's echo of a prompt (SPEC-057
+	// ### CDT-888 AC1(a)): the text of a live, non-replayed
+	// `session/update`/`user_message_chunk`, the frame that witnesses a written
+	// steer frame the host's prompt answer never reached. nil is the fail-open
+	// shape — that host streams no echo of user input, so a written correction
+	// keeps the answer-channel closure CDT-828 shipped.
+	SteerWitnessFromLine func(line string) (string, bool)
 }
 
 // The ACP request ids of the client handshake, pinned to the recorded probe
@@ -1031,6 +1039,13 @@ var specs = map[Host]spec{
 		// probe ran no resume, so its re-emission on a resumed/titled session is
 		// UNVERIFIED; such a session closes `delivered: false` at the bound.
 		TurnBeginFromLine: acpwire.TurnBeginFrame,
+		// The same stream's `user_message_chunk` is the session's echo of a
+		// prompt: the live, non-replayed frame that witnesses a written
+		// correction the prompt response never answered (SPEC-057 ### CDT-888
+		// AC1(a)). The recorded `session/load` stream replays the premise under
+		// `_meta.isReplay: true`, and that replay names nothing the client
+		// wrote after it (probe P-GK-ACP-4).
+		SteerWitnessFromLine: acpwire.UserMessageEcho,
 	},
 
 	// omp — RPC mode is the steerable route (P-OMP-C-C: the

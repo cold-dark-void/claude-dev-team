@@ -75,8 +75,15 @@ func phaseForCard(gate, decision string) (string, bool) {
 // The set merges by stamp: the newer stamp wins and an equal stamp advances,
 // because the ledger is append-only (SPEC-033 M13) so a card read later of a
 // set read in one pass is the later verdict.
-func (c *Chief) ledgerPhase(ctx context.Context, ticket string, links *cardLinks) string {
-	phase, bestTS, have := "", "", false
+//
+// The second answer is the stamp of the card that won — the newest mapped stamp
+// the fold accepts. It is the phase-change progress reading the failed-
+// correction predicate rides (SPEC-045 ### CDT-888 AC2), and it comes from the
+// same walk on purpose: the card that clears a reading is the card the phase
+// reads, so the two never disagree.
+func (c *Chief) ledgerPhase(ctx context.Context, ticket string,
+	links *cardLinks) (phase, stamp string) {
+	bestTS, have := "", false
 	c.foldLedgerCards(ctx, ticket, links, func(card decisionCard) bool {
 		p, ok := phaseForCard(card.Gate, card.Decision)
 		if ok && (!have || cardMovesOn(bestTS, card.TS)) {
@@ -84,7 +91,7 @@ func (c *Chief) ledgerPhase(ctx context.Context, ticket string, links *cardLinks
 		}
 		return false
 	})
-	return phase
+	return phase, bestTS
 }
 
 // cardMovesOn reports whether a card read later of the ledger set wins over the
@@ -124,12 +131,17 @@ func cardMovesOn(bestTS, cardTS string) bool {
 //
 // The board cache entry is the only input, so the cached row and the full-read
 // fallback answer identically by construction (AC4, ### CDT-822 AC7).
-func (c *Chief) currentPhase(ctx context.Context, e boardEntry) string {
+//
+// The second answer is the newest mapped card stamp the fold accepted — the
+// phase-change progress reading (SPEC-045 ### CDT-888 AC2). It is the card's own
+// stamp even on the row whose rung the completed row sets last: the reading
+// names the newest mapped card the set carries, and the wrap rung is the journal
+// row's, not the ledger's.
+func (c *Chief) currentPhase(ctx context.Context, e boardEntry) (phase, cardTS string) {
 	st := e.st
 	if st == nil {
-		return ""
+		return "", ""
 	}
-	phase := ""
 	if st.Status != journal.StatusNew {
 		phase = phaseClaim
 	}
@@ -137,13 +149,13 @@ func (c *Chief) currentPhase(ctx context.Context, e boardEntry) string {
 	// (SPEC-044 ### CDT-854 AC1/AC3): the cards this run wrote read the link the
 	// row's own replay already carries, so a phase fold costs no extra journal
 	// decode (the ### CDT-822 AC2 cost law).
-	if p := c.ledgerPhase(ctx, st.Ticket, c.seedCardLinks(ctx, st)); p != "" {
-		phase = p
+	if p, ts := c.ledgerPhase(ctx, st.Ticket, c.seedCardLinks(ctx, st)); p != "" {
+		phase, cardTS = p, ts
 	}
 	if e.completedSeq > 0 {
 		phase = phaseWrap
 	}
-	return phase
+	return phase, cardTS
 }
 
 // runnerType resolves the node's runner selection through the C4 loader —
@@ -324,20 +336,52 @@ func liveWorkNeeds(rs RunStatus) bool {
 			!rs.shippedNow
 	case journal.StatusRunning:
 		// A failed correction on a live run pages the operator (SPEC-057
-		// CDT-855-C1 AC7): the closed agent.steer outcome is the reading,
-		// no new halt reason or event kind.
-		return rs.quietNow || hasFailedCorrection(rs.Corrections)
+		// CDT-855-C1 AC7) while it stands open (SPEC-045 ### CDT-888 AC2): the
+		// closed agent.steer outcome is the reading, no new halt reason or event
+		// kind.
+		return rs.quietNow || failedCorrectionOpen(rs)
 	default:
 		return false
 	}
 }
 
-// hasFailedCorrection reports whether a run's correction queue carries a
-// failed agent.steer pair (SPEC-057 CDT-855-C1 AC7). Terminal rows never
-// reach the reading: liveWorkNeeds asks it for running runs alone.
-func hasFailedCorrection(cs []CorrectionReport) bool {
-	for _, c := range cs {
-		if c.State == CorrectionFailed {
+// failedCorrectionOpen reports whether one of a run's failed corrections still
+// asks the operator (SPEC-045 ### CDT-888 AC2). The reading is the served
+// `open` flag the projection computes, so the served flag, `needs_operator`, and
+// the page agree by construction — the page re-derives nothing.
+//
+// Terminal rows never reach the reading: liveWorkNeeds asks it for running runs
+// alone.
+func failedCorrectionOpen(rs RunStatus) bool {
+	for _, c := range rs.Corrections {
+		if c.Open {
+			return true
+		}
+	}
+	return false
+}
+
+// progressMovesOn reports whether one of a run's durable progress readings places
+// it strictly after one correction's failure stamp (SPEC-045 ### CDT-888 AC2,
+// SCOPE-Q-3): the last session output time, the attempt boundary, and the newest
+// mapped decision-card stamp the served phase fold accepts. A heartbeat is no
+// progress reading and never reaches this comparison.
+//
+// The comparison is strictly after: a stamp in the failure's own second keeps
+// paging. A stamp the reading cannot parse — the failure's own, or a progress
+// record's — answers no movement, so an absent or unreadable stamp never clears
+// the reading: the fail-closed arm keeps the operator paged.
+func progressMovesOn(progressTS, attemptTS, cardTS, at string) bool {
+	failed, err := journal.ParseTS(at)
+	if err != nil {
+		return false
+	}
+	for _, ts := range [3]string{progressTS, attemptTS, cardTS} {
+		next, err := journal.ParseTS(ts)
+		if err != nil {
+			continue
+		}
+		if next.After(failed) {
 			return true
 		}
 	}

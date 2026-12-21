@@ -270,6 +270,65 @@ func (n Native) ArmSteerAnswer(requestID int) {
 	src.ArmSteerAnswer(requestID)
 }
 
+// SteerWitnessSource is the capture contract for a written steer frame's
+// delivery witness (SPEC-057 ### CDT-888 AC1): the stamp of the first live
+// stream frame that named the session taking the frame — its echoed user
+// message, or the model turn that began after the write — and the request id it
+// witnesses, 0 when the frame carries none. A transport that names no witness
+// reports ("", 0) for every id.
+type SteerWitnessSource interface {
+	SteerWitness(int) (stamp string, requestID int)
+}
+
+// SteerWitnessArmer is the capture contract for starting the delivery watch on
+// one steer frame as it is written (SPEC-057 ### CDT-888 AC1): the frame's
+// request id and the frame itself, whose text the echo is matched against.
+type SteerWitnessArmer interface {
+	ArmSteerWitness(requestID int, frame string)
+}
+
+// CapturedSteerWitness reports the delivery witness of one written steer frame
+// (SPEC-057 ### CDT-888 AC1) through SteerWitnessSource. A sink that names no
+// witness — the container runner, io.Discard, a host with no echo frame —
+// reports ("", 0), and the pair keeps the answer-channel closure.
+func (n Native) CapturedSteerWitness(requestID int) (string, int) {
+	src, ok := n.Stdout.(SteerWitnessSource)
+	if !ok {
+		return "", 0
+	}
+	return src.SteerWitness(requestID)
+}
+
+// ArmSteerWitness opens the delivery watch on the frame the supervision loop is
+// about to write (SPEC-057 ### CDT-888 AC1). A sink that names no witness takes
+// it and remembers nothing.
+func (n Native) ArmSteerWitness(requestID int, frame string) {
+	src, ok := n.Stdout.(SteerWitnessArmer)
+	if !ok {
+		return
+	}
+	src.ArmSteerWitness(requestID, frame)
+}
+
+// SteerWrittenMarker is the capture contract for stamping that one steer frame's
+// write completed (SPEC-057 ### CDT-888 AC1(b)): the writer calls it only when
+// the frame verb returned nil, so a turn-begin that lands between the arm and
+// the write names no delivery.
+type SteerWrittenMarker interface {
+	MarkSteerWritten(requestID int)
+}
+
+// MarkSteerWritten stamps one steer frame's completed write on the capture
+// (SPEC-057 ### CDT-888 AC1(b)). A sink that names no witness takes it and
+// remembers nothing.
+func (n Native) MarkSteerWritten(requestID int) {
+	src, ok := n.Stdout.(SteerWrittenMarker)
+	if !ok {
+		return
+	}
+	src.MarkSteerWritten(requestID)
+}
+
 // capEnvKeys are the two budget-cap names the run-scoped environment channel
 // owns. hostadapter's proven-name table (hostadapter.EnvCapWallclock and
 // EnvCapIteration) is the source of truth; these literals mirror it because

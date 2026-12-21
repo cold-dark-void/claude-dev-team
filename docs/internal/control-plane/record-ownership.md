@@ -27,6 +27,13 @@ the chiefd binary and served on the Chief's loopback port — delivery, not stat
 existing records through the Chief's API and writes nothing outside them: the chat is the C9
 corrections flow plus the route verbs, and the board folds journal, queue, spool, and graph state.
 
+CDT-888 (2026-12-21) adds row 16: the Chief's acknowledgment record
+(`.claude/runs/chief/acknowledged.jsonl`) — `control-plane-only`, `append-only-merge`. It is the
+durable half of the Acknowledge verb (`POST /v1/runs/{run}/acknowledge`, SPEC-045 ### CDT-888 AC4):
+the record is what makes an acknowledgment survive a chiefd restart, and the run journal stays the
+only record of the correction itself — the correction's `agent.steer` pair keeps serving `failed`,
+so acknowledging pages less and rewrites nothing.
+
 ## Decision register
 
 | Field | Value |
@@ -77,6 +84,7 @@ CDT-644. Row 15 is the Chief's phone-channel page record, added by CDT-650.
 | 13 | Project config (`linear_sync`) | `$MROOT/.claude/dev-team/config.json` (git-ignored, `.gitignore` — the `linear_sync` opt-in key, SPEC-009 § Linear sync is opt-in) | `skills/backlog/linear-gate.sh set` only (tmp + rename through `skills/lib/portable.sh atomic_write`; it refuses a file that is not valid JSON) | `skills/backlog/linear-gate.sh` — the single reader; every Surface (`/kickoff`, `/orchestrate`, `/status`, `/epic`) and `ticket.sh` read the key through that helper, never the file | plugin | plugin-only |
 | 14 | Node agent config (`runner`) | `$MROOT/.claude/dev-team/node.json` (git-ignored, `.gitignore` — the per-node runner selection, CDT-644) | The node operator's provisioning step today — an out-of-band write, like the systemd user unit file; no verb writes it yet. No plugin Surface may write it | `control-plane/agent` — the single reader: `agent.Load` resolves the `runner` key (closed set; the native runner is the first built and the default once selected), overridden by `$DEVTEAM_RUNNER`, and every unrecognised value resolves to no selection, so a node with no selection starts no run (fail-closed) | control-plane-only | control-plane-only |
 | 15 | Chief page record (halts → Intercom) | `$MROOT/.claude/runs/chief/notified.jsonl` (git-ignored, under the `.claude/runs/` block — the Chief's phone-channel record, CDT-650) | `control-plane/chief` — one append per page intent and outcome, keyed by the halt row's seq (`control-plane/chief/halts.go`) | `control-plane/chief` — the re-scan dedupe: a halt whose intent line exists is answered, so a restarted Chief never pages twice | control-plane-only | append-only-merge |
+| 16 | Chief acknowledgment record (failed corrections) | `$MROOT/.claude/runs/chief/acknowledged.jsonl` (git-ignored, under the `.claude/runs/` block — the Chief's record of the corrections the operator acknowledged, CDT-888) | `control-plane/chief` — one append per acknowledged correction, keyed by the `agent.steer` intent row's seq (`control-plane/chief/acknowledge.go`, `POST /v1/runs/{run}/acknowledge`) | `control-plane/chief` — the board's failed-correction reading and the corrections queue: a pair the record carries serves `acknowledged: true` and stops making a live run need the operator (SPEC-045 ### CDT-888 AC2/AC4) | control-plane-only | append-only-merge |
 
 ## Conflict-rule mechanics per row
 
@@ -140,6 +148,23 @@ CDT-644. Row 15 is the Chief's phone-channel page record, added by CDT-650.
   page). The record lives under the git-ignored `.claude/runs/` tree (`.gitignore:39`), next to the
   journal, and carries no halt prose: the reason and the retry budget are the C2 halt row's own
   fields, restated by the page, never re-derived.
+- **Row 16** — CDT-888 (2026-12-21). One writer: `control-plane/chief` (`acknowledge.go`), opened by
+  no plugin Surface. The verb appends one line per acknowledged correction with `O_APPEND`, the
+  batch built into one buffer and handed to one `write(2)`, so concurrent acknowledges never tear
+  each other's lines, a verb that fails to write leaves none of its batch appended, and no
+  read-modify-write window exists — the rule is `append-only-merge`. Nothing edits a line: a repeat
+  acknowledge reads the record first and writes nothing for a pair it already names, so a verb that
+  follows another is a no-op. Two verbs for one pair that race in front of each other's read can each
+  append the same key; the reading is a set, so the merge absorbs the duplicate line and the surface
+  is unchanged. The key is `(run_id, correction_seq)` — the `agent.steer`
+  intent row's seq, the pair's identity on the corrections surface — so a later failed correction on
+  the same run is a new key and pages again. A torn last line (the crash window between the append
+  and the sync) is skipped, and a record the Chief cannot read at all yields the empty set: both
+  answers acknowledge less, so the reading fails toward paging the operator (SPEC-045
+  ### CDT-888 AC4). A record-write failure answers the typed `ErrCantWriteAckRecord` and the pairs it
+  names stay unacknowledged — the verb never answers a success it cannot prove. The record is the
+  acknowledgment alone: the correction, its state, and its failure stamp stay the journal's rows
+  (row 12), and `state` keeps `failed` beside the additive `acknowledged: true`.
 
 ## Invariants this table states (AC13)
 

@@ -29,6 +29,12 @@ type apiCorrection struct {
 	At       string `json:"at"`
 	QueuedTS string `json:"queued_ts"`
 	Error    string `json:"error"`
+	// Acknowledged is the additive CDT-888 reading: the operator acknowledged
+	// this correction (SPEC-045 ### CDT-888 AC4) while state keeps its value.
+	Acknowledged bool `json:"acknowledged"`
+	// Open is the additive CDT-888 cleared flag: the correction still asks the
+	// operator (SPEC-045 ### CDT-888 AC2/AC4).
+	Open bool `json:"open"`
 }
 
 // answerSeam is the Grok seam of the CDT-828 AC2 proof: a child that speaks the

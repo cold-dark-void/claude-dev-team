@@ -7735,13 +7735,42 @@ func (s steerAnswerStub) SteerAnswer(id int) (string, string) {
 // a stream parser.
 func (s steerAnswerStub) Write(p []byte) (int, error) { return len(p), nil }
 
-// TestCloseOpenSteersAlwaysClosesRunEnded proves AC6 at the close itself:
-// every open agent.steer closes before the terminal row — injected with the
-// host's answer stamp when the capture holds a successful answer, else failed
-// with the literal error "run ended" even when the capture holds the host's
-// refusal text (the errText override is gone). Each failure keeps the frame's
-// own request id.
-func TestCloseOpenSteersAlwaysClosesRunEnded(t *testing.T) {
+// steerCloseCapture is the terminal-close capture with the delivery witness:
+// the per-id answer stamp and host error text, and the per-id witness stamp
+// (SPEC-057 CDT-855-C1 AC3/AC6, SPEC-057 ### CDT-888 AC1).
+type steerCloseCapture struct {
+	answers   map[int][2]string
+	witnesses map[int]string
+}
+
+func (s steerCloseCapture) SteerAnswer(id int) (string, string) {
+	a, ok := s.answers[id]
+	if !ok {
+		return "", ""
+	}
+	return a[0], a[1]
+}
+
+func (s steerCloseCapture) SteerWitness(id int) (string, int) {
+	at, ok := s.witnesses[id]
+	if !ok || at == "" {
+		return "", 0
+	}
+	return at, id
+}
+
+// Write discards the child's output: the stub is a capture for the close, not
+// a stream parser.
+func (s steerCloseCapture) Write(p []byte) (int, error) { return len(p), nil }
+
+// TestCloseOpenSteersClosesOnTheFirstTerminalSignal proves AC6 at the close
+// itself with AC1's ordering: every open agent.steer closes before the terminal
+// row on the FIRST terminal signal it carries — the delivery witness when it is
+// the earlier of the two, the host's refusal when the refusal landed first, the
+// host's answer stamp when it answered, and the literal error "run ended" only
+// for a pair that carries neither. Each outcome keeps the frame's own request
+// id.
+func TestCloseOpenSteersClosesOnTheFirstTerminalSignal(t *testing.T) {
 	eng := newEngine(t)
 	runID := "CDT-855-END"
 	ctx := context.Background()
@@ -7755,8 +7784,9 @@ func TestCloseOpenSteersAlwaysClosesRunEnded(t *testing.T) {
 	if err := m.Start(ctx, a.owner(), token, "sonnet"); err != nil {
 		t.Fatal(err)
 	}
-	// Three open steers: #1 carries a host error answer, #2 a host success
-	// answer, #3 no answer at all.
+	// Five open steers: #1 a host error answer and no witness, #2 a host
+	// success answer, #3 no answer at all, #4 a witness that landed before the
+	// refusal, #5 a refusal that landed before the witness.
 	for _, s := range []struct {
 		n   int
 		msg string
@@ -7764,6 +7794,8 @@ func TestCloseOpenSteersAlwaysClosesRunEnded(t *testing.T) {
 		{1, acpPromptFrame(7, "sess-cdt855", "refused by the host")},
 		{2, acpPromptFrame(8, "sess-cdt855", "answered by the host")},
 		{3, acpPromptFrame(9, "sess-cdt855", "never answered")},
+		{4, acpPromptFrame(10, "sess-cdt855", "witnessed, then refused")},
+		{5, acpPromptFrame(11, "sess-cdt855", "refused, then witnessed")},
 	} {
 		key := fmt.Sprintf("agent:steer:%s#%d", runID, s.n)
 		if _, _, err := m.Intent(ctx, a.owner(), token, key, EffectSteer,
@@ -7772,9 +7804,18 @@ func TestCloseOpenSteersAlwaysClosesRunEnded(t *testing.T) {
 		}
 	}
 	const answerAt = "2026-12-17T00:00:00Z"
-	a.registerRunner(runID, Native{Stdout: steerAnswerStub{
-		7: {"", "host refused: session busy"},
-		8: {answerAt, ""},
+	const witnessAt = "2026-12-16T23:59:59Z"
+	a.registerRunner(runID, Native{Stdout: steerCloseCapture{
+		answers: map[int][2]string{
+			7:  {"", "host refused: session busy"},
+			8:  {answerAt, ""},
+			10: {answerAt, "host refused: session busy"},
+			11: {witnessAt, "host refused: session busy"},
+		},
+		witnesses: map[int]string{
+			10: witnessAt,
+			11: answerAt,
+		},
 	}})
 	if err := a.closeOpenSteers(ctx, m, token, runID); err != nil {
 		t.Fatalf("closeOpenSteers: %v", err)
@@ -7788,9 +7829,15 @@ func TestCloseOpenSteersAlwaysClosesRunEnded(t *testing.T) {
 		errText   string
 		requestID int
 	}{
-		{1, false, false, "", "run ended", 7},
+		// The refusal is #1's only terminal signal, so the close names the host.
+		{1, false, false, "", "host refused: session busy", 7},
 		{2, true, true, answerAt, "", 8},
 		{3, false, false, "", "run ended", 9},
+		// The witness came first: the session took the frame, so #4 is injected
+		// at the witness stamp and the later refusal changes nothing.
+		{4, true, true, witnessAt, "", 10},
+		// The refusal came first: it is #5's terminal signal.
+		{5, false, false, "", "host refused: session busy", 11},
 	} {
 		e, ok := st.EffectByKey(fmt.Sprintf("agent:steer:%s#%d", runID, w.n))
 		if !ok || e.Pending() {
@@ -7803,6 +7850,51 @@ func TestCloseOpenSteersAlwaysClosesRunEnded(t *testing.T) {
 				w.n, got, w.delivered, w.injected, w.at, w.errText, w.requestID)
 		}
 	}
+}
+
+// TestSteerTerminalSignal is the ordering rule of AC1 in one table: the EARLIER
+// of the delivery witness and the host's answer is the pair's terminal signal,
+// and a pair with neither has nothing to close on.
+func TestSteerTerminalSignal(t *testing.T) {
+	const at = "2026-12-17T00:00:00Z"
+	const earlier = "2026-12-16T23:59:59Z"
+	for _, tc := range []struct {
+		name          string
+		answerAt      string
+		answerErr     string
+		witness       string
+		wantInjected  string
+		wantFailedErr string
+	}{
+		{"witness only", "", "", at, at, ""},
+		{"success answer only", at, "", "", at, ""},
+		{"error answer only", at, "host refused: session busy", "", "", "host refused: session busy"},
+		{"error before witness", at, "host refused: session busy", answerLater(at), "",
+			"host refused: session busy"},
+		{"witness before error", at, "host refused: session busy", earlier, earlier, ""},
+		// The tie rule: one second carries both readings, and the witness wins —
+		// a session that printed the correction took it, and AC1 refuses to close
+		// a received correction failed.
+		{"equal second", at, "host refused: session busy", at, at, ""},
+		{"all empty", "", "", "", "", ""},
+	} {
+		injected, failedErr := steerTerminalSignal(tc.answerAt, tc.answerErr, tc.witness)
+		if injected != tc.wantInjected || failedErr != tc.wantFailedErr {
+			t.Errorf("%s: steerTerminalSignal(%q, %q, %q) = (%q, %q), want (%q, %q)",
+				tc.name, tc.answerAt, tc.answerErr, tc.witness, injected, failedErr,
+				tc.wantInjected, tc.wantFailedErr)
+		}
+	}
+}
+
+// answerLater is the stamp one second after the answer's own — the shape of a
+// witness that lands after the host refused.
+func answerLater(at string) string {
+	tm, err := journal.ParseTS(at)
+	if err != nil {
+		panic(err)
+	}
+	return journal.FormatTS(tm.Add(time.Second))
 }
 
 // TestFailingRunnerExitClosesOpenSteersWithRunEnded proves AC6 on the failing

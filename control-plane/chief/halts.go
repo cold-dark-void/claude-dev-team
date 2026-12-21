@@ -2,9 +2,7 @@ package chief
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -69,24 +67,11 @@ func (c *Chief) deliveredKeys() (map[notifyKey]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(path)
+	recs, err := readJSONL[notifyRecord](path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return out, nil
-		}
 		return nil, fmt.Errorf("chief: read %s: %w", notifyRelPath, err)
 	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		var rec notifyRecord
-		if err := jsonUnmarshal([]byte(line), &rec); err != nil {
-			// A torn last line is the crash window the record's design
-			// tolerates: one unreadable line never widens into a refusal.
-			continue
-		}
+	for _, rec := range recs {
 		if rec.Kind == "outcome" && rec.Delivered {
 			out[notifyKey{RunID: rec.RunID, Seq: rec.HaltSeq}] = true
 		}
@@ -101,23 +86,11 @@ func (c *Chief) appendNotify(rec notifyRecord) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("chief: create %s: %w", filepath.Dir(path), err)
-	}
 	rec.TS = journal.FormatTS(c.now())
-	raw, err := json.Marshal(rec)
-	if err != nil {
-		return err
+	if err := appendJSONL(path, []notifyRecord{rec}); err != nil {
+		return recordWriteError("chief", err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return fmt.Errorf("chief: open %s: %w", path, err)
-	}
-	defer f.Close()
-	if _, err := f.Write(append(raw, '\n')); err != nil {
-		return fmt.Errorf("chief: notify append: %w", err)
-	}
-	return f.Sync()
+	return nil
 }
 
 // takeoverAnswered reports whether the takeover scan answered one halt row

@@ -143,6 +143,39 @@ type Capture struct {
 	// running, the reading `agent.premise` closes `delivered: true` on. Like
 	// turnEndTS it is a stamp of the newest frame, never a sticky latch.
 	turnBeginTS time.Time
+	// steerWitness is the delivery witness of one armed steer frame (SPEC-057
+	// ### CDT-888 AC1): the moment of the FIRST live frame that named the
+	// session taking the correction — its echoed user message carrying the
+	// correction's tag or text, or a model turn that began after the frame's
+	// write. The first witness wins; the watch ends with the pair, so a late
+	// frame after the close changes nothing.
+	steerWitness map[int]time.Time
+	// steerPairs is the open delivery watch of each armed request id: the
+	// frame's signature, the echo THIS pair has accumulated since its own arm,
+	// and the stamp of the frame's write. The echo is per pair on purpose — a
+	// rolling buffer that survives an arm lets an echo from before the arm
+	// witness a frame written later.
+	steerPairs map[int]*steerPair
+}
+
+// steerPair is the capture's open delivery watch on one armed steer frame
+// (SPEC-057 ### CDT-888 AC1). It travels with the arm and ends with the watch,
+// the way the armed id does.
+type steerPair struct {
+	// tag is the frame's `[correction_seq=<seq>]` marker, "" when the frame
+	// carries none.
+	tag string
+	// text is the correction's message text: the frame's text before the appended
+	// tag trailer, trimmed. Empty text witnesses nothing.
+	text string
+	// echo is the live user-message text this pair has accumulated since the arm,
+	// oldest dropped past steerEchoBytes. A session streams an echoed prompt as
+	// chunks, so the tag can land split across them.
+	echo []byte
+	// writtenAt is the moment the writer's steer call returned nil for this
+	// frame; the zero time is "the write has not completed". A turn-begin that
+	// lands between the arm and the write names a turn the write did not cause.
+	writtenAt time.Time
 }
 
 // captureLog is where a capture names a response it cannot match: chiefd's
@@ -156,6 +189,11 @@ var captureLog io.Writer = os.Stdout
 const (
 	sessionTailLines = 128
 	sessionTailBytes = 64 << 10
+	// steerEchoBytes bounds the live user-message text one open pair keeps for
+	// the delivery-witness match (SPEC-057 ### CDT-888 AC1(a)): an echoed prompt
+	// is one message, so text older than the bound can name no frame the writer
+	// armed.
+	steerEchoBytes = 64 << 10
 )
 
 // NewCapture returns the capture of one host session. Its transport is the
@@ -396,6 +434,21 @@ func (c *Capture) readFrame(line string) {
 		// frame's stamp is the reading, so a turn begun after a re-spawn moves it.
 		if sp.TurnBeginFromLine != nil && sp.TurnBeginFromLine(line) {
 			c.turnBeginTS = time.Now().UTC()
+			// The same frame is a steer frame's delivery witness when the pair
+			// was already open (SPEC-057 ### CDT-888 AC1(b)): a model turn that
+			// begins after the write consumed what the write carried.
+			if sp.SteerWitnessFromLine != nil {
+				c.noteTurnBeginWitness()
+			}
+		}
+		// The session's echo of a prompt (SPEC-057 ### CDT-888 AC1(a)): the live,
+		// non-replayed `user_message_chunk` that carries an armed frame's tag or
+		// text is that frame's delivery witness. A host that names no echo decoder
+		// streams no echo, and its written frames keep the answer-channel closure.
+		if sp.SteerWitnessFromLine != nil {
+			if text, ok := sp.SteerWitnessFromLine(line); ok {
+				c.noteUserEcho(text)
+			}
 		}
 		if sp.SessionTextFromLine != nil {
 			c.appendText(sp.SessionTextFromLine(line))
@@ -644,6 +697,11 @@ func (c *Capture) recordAnswer(id int, errText string) {
 	}
 	c.answered[id] = ans
 	delete(c.armed, id)
+	// The answer is a terminal signal, so the delivery-witness watch ends with
+	// it: a later echo names nothing (SPEC-057 ### CDT-888 AC1). A witness the
+	// capture recorded before the answer stays readable, because the earlier of
+	// the two is the frame's terminal signal.
+	delete(c.steerPairs, id)
 }
 
 // steerAnswerError reads a JSON-RPC error member: a string as-is, or the
@@ -828,12 +886,16 @@ func (c *Capture) SteerAnswer(requestID int) (string, string) {
 
 // DisarmSteerAnswer ends the watch on one request id after its pair closed
 // without a usable answer (SPEC-057 CDT-855-C1 AC5): a late answer after the
-// close is inert — it records nothing.
+// close is inert — it records nothing. It ends the delivery-witness watch too
+// (SPEC-057 ### CDT-888 AC1): a late echo or turn-begin after the close changes
+// nothing.
 func (c *Capture) DisarmSteerAnswer(requestID int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.armed, requestID)
 	delete(c.answered, requestID)
+	delete(c.steerPairs, requestID)
+	delete(c.steerWitness, requestID)
 }
 
 // ArmSteerAnswer starts the watch on one request id (SPEC-044 CDT-828 AC2): the
@@ -848,6 +910,185 @@ func (c *Capture) ArmSteerAnswer(requestID int) {
 	}
 	c.armed[requestID] = true
 	delete(c.answered, requestID)
+}
+
+// ArmSteerWitness starts the delivery watch on one steer frame the leg is about
+// to write (SPEC-057 ### CDT-888 AC1): the frame's request id and the frame
+// itself, whose signature the capture reads at the arm — the correction's
+// `[correction_seq=<seq>]` tag and its message text. The arm opens a fresh pair,
+// so the echo it matches is its own: text the session echoed before this arm
+// names nothing. The arm also drops the witness the same id carried before,
+// because request ids are reused on this transport.
+//
+// It pairs with ArmSteerAnswer: the answer channel and the delivery witness are
+// the two ways this transport proves a session took a prompt, and the leg arms
+// both as it writes.
+func (c *Capture) ArmSteerWitness(requestID int, frame string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.steerPairs == nil {
+		c.steerPairs = map[int]*steerPair{}
+	}
+	tag, text := steerFrameSignature(frame)
+	c.steerPairs[requestID] = &steerPair{tag: tag, text: text}
+	delete(c.steerWitness, requestID)
+}
+
+// MarkSteerWritten stamps that the writer's steer call returned nil for one
+// armed pair (SPEC-057 ### CDT-888 AC1(b)): the frame's write is complete, so a
+// model turn that begins from here is a turn the write caused. A turn-begin that
+// lands between the arm and this stamp names a turn the frame did not cause, and
+// witnesses nothing. An id with no open pair records nothing.
+func (c *Capture) MarkSteerWritten(requestID int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pair, ok := c.steerPairs[requestID]
+	if !ok || !pair.writtenAt.IsZero() {
+		return
+	}
+	pair.writtenAt = time.Now().UTC()
+}
+
+// SteerWitness returns the stamp of the first delivery witness of one armed
+// steer frame and the request id it witnesses (SPEC-057 ### CDT-888 AC1) —
+// ("", 0) when the frame carries none. It is the whole of the steer leg's
+// consumption proof for a host whose prompt answer never lands: the session
+// echoed the correction, or a model turn began after the write.
+//
+// named=false is not this reading's shape: a host whose spec names no echo
+// decoder answers ("", 0) for every id, which is the fail-open answer — its
+// written frames close on the answer channel exactly as CDT-828 shipped.
+func (c *Capture) SteerWitness(requestID int) (string, int) {
+	sp, known := specs[c.host]
+	if !known || sp.SteerWitnessFromLine == nil {
+		return "", 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at, ok := c.steerWitness[requestID]
+	if !ok || at.IsZero() {
+		return "", 0
+	}
+	return journal.FormatTS(at), requestID
+}
+
+// noteUserEcho accumulates the session's live echoed user input on every open
+// pair and witnesses each pair its own post-arm echo names
+// (SPEC-057 ### CDT-888 AC1(a)). Each pair carries its own buffer, bounded by
+// steerEchoBytes: an echoed prompt is one message, and text older than the bound
+// cannot witness a frame the writer armed.
+//
+// It runs under the capture's mutex, the way every readFrame reading does.
+func (c *Capture) noteUserEcho(text string) {
+	for id, pair := range c.steerPairs {
+		pair.echo = append(pair.echo, text...)
+		if len(pair.echo) > steerEchoBytes {
+			pair.echo = append(pair.echo[:0], pair.echo[len(pair.echo)-steerEchoBytes:]...)
+		}
+		if steerEchoWitnesses(string(pair.echo), pair.tag, pair.text) {
+			c.noteWitness(id)
+		}
+	}
+}
+
+// noteTurnBeginWitness witnesses every pair whose write has completed
+// (SPEC-057 ### CDT-888 AC1(b)): a model turn that begins after a written frame
+// consumed the prompt that frame carried. A pair armed but not yet written is
+// untouched — the turn that is beginning is not its write's turn — and a pair
+// armed after this frame is untouched for the same reason.
+//
+// It runs under the capture's mutex, the way every readFrame reading does.
+func (c *Capture) noteTurnBeginWitness() {
+	for id, pair := range c.steerPairs {
+		if pair.writtenAt.IsZero() {
+			continue
+		}
+		c.noteWitness(id)
+	}
+}
+
+// noteWitness stamps the delivery witness of one open pair, the first witness
+// winning: a pair that carries one keeps its stamp, so a later echo or
+// turn-begin moves nothing (SPEC-057 ### CDT-888 AC1). It runs under the
+// capture's mutex, the way every readFrame reading does.
+func (c *Capture) noteWitness(requestID int) {
+	if _, done := c.steerWitness[requestID]; done {
+		return
+	}
+	if c.steerWitness == nil {
+		c.steerWitness = map[int]time.Time{}
+	}
+	c.steerWitness[requestID] = time.Now().UTC()
+}
+
+// steerFrameSignature is the echo's signature of one written frame, read at the
+// arm (SPEC-057 ### CDT-888 AC1(a)): the frame's `[correction_seq=<seq>]` tag
+// marker, and the correction's message text — the text before the appended
+// `\n\n[correction_seq=…]` trailer, trimmed. A frame that carries no tag answers
+// an empty tag; a frame whose text is nothing but the tag answers empty text,
+// and empty text witnesses nothing.
+func steerFrameSignature(frame string) (tag, text string) {
+	msg := steerFrameMessage(frame)
+	tag = correctionTagMarker(msg)
+	if tag != "" {
+		msg = msg[:strings.Index(msg, tag)]
+	}
+	return tag, strings.TrimSpace(msg)
+}
+
+// steerFrameMessage is the message text one written frame carries: the text the
+// host streams back. An ACP frame carries it in `params.prompt` (the prompt
+// content blocks) or `params.message`; a frame that decodes as neither — a plain
+// text correction on a transport with no framing — is its own message.
+func steerFrameMessage(frame string) string {
+	trimmed := strings.TrimSpace(frame)
+	if trimmed == "" || trimmed[0] != '{' {
+		return trimmed
+	}
+	var f struct {
+		Params struct {
+			Message string          `json:"message"`
+			Prompt  json.RawMessage `json:"prompt"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(trimmed), &f) != nil {
+		return trimmed
+	}
+	if text := acpwire.ContentText(f.Params.Prompt); text != "" {
+		return text
+	}
+	if f.Params.Message != "" {
+		return f.Params.Message
+	}
+	return trimmed
+}
+
+// steerEchoWitnesses reports whether one pair's accumulated echo witnesses the
+// frame the pair armed (SPEC-057 ### CDT-888 AC1(a)). The tag names the frame
+// when the echo carries it — the marker survives a chunked echo and a re-wrapped
+// prompt — and the message text names it when the echo carries that. AC1(a) is
+// tag OR text: an echo that prints the correction and drops the tag witnesses a
+// tagged frame too. Empty text names nothing.
+func steerEchoWitnesses(echo, tag, text string) bool {
+	if tag != "" && strings.Contains(echo, tag) {
+		return true
+	}
+	return text != "" && strings.Contains(echo, text)
+}
+
+// correctionTagMarker is the bracketed `[correction_seq=<seq>]` marker inside a
+// correction's text: the trailer the steer frame carries (adapter.go's
+// correctionTag) and the session echoes. A text with no marker answers "".
+func correctionTagMarker(text string) string {
+	i := strings.Index(text, "[correction_seq=")
+	if i < 0 {
+		return ""
+	}
+	j := strings.Index(text[i:], "]")
+	if j < 0 {
+		return ""
+	}
+	return text[i : i+j+1]
 }
 
 // HandshakeError reports why the host refused to open the session: the

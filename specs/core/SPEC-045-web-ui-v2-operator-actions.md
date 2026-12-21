@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-11-25
 
-**Covers**: `control-plane/chief/chief.go`, `control-plane/chief/api.go`, `control-plane/chief/actions.go` (new), `control-plane/chief/output.go` (new), `control-plane/chief/errors.go`, `control-plane/chief/seams.go`, `control-plane/chief/board.go`, `control-plane/chief/chief_test.go`, `control-plane/chief/api_test.go`, `control-plane/chief/actions_test.go` (new), `control-plane/chief/e2e_test.go`, `control-plane/agent/agent.go`, `control-plane/hostadapter/adapter.go`, `control-plane/cmd/chiefd/web/{index.html,app.js,style.css}`, `control-plane/cmd/chiefd/main.go` (usage text), `docs/internal/control-plane/index.md` (CDT-650 AC1 and CDT-652 record amendments)
+**Covers**: `control-plane/chief/chief.go`, `control-plane/chief/api.go`, `control-plane/chief/actions.go` (new), `control-plane/chief/output.go` (new), `control-plane/chief/errors.go`, `control-plane/chief/seams.go`, `control-plane/chief/board.go`, `control-plane/chief/chief_test.go`, `control-plane/chief/api_test.go`, `control-plane/chief/actions_test.go` (new), `control-plane/chief/e2e_test.go`, `control-plane/agent/agent.go`, `control-plane/hostadapter/adapter.go`, `control-plane/hostadapter/capture.go`, `control-plane/hostadapter/launch.go`, `control-plane/acpwire/premise.go`, `control-plane/cmd/chiefd/web/{index.html,app.js,style.css}`, `control-plane/cmd/chiefd/main.go` (usage text), `docs/internal/control-plane/index.md` (CDT-650 AC1 and CDT-652 record amendments), `docs/internal/control-plane/record-ownership.md` (CDT-888 row 16)
 
 ---
 
@@ -483,7 +483,9 @@ proposal there.
   the run's state is halted and its newest journal event is older than
   7 days (R4); and `needs_operator` — whether the run still pages the
   operator after R1–R4 (R3, R5) — which a `failed` run never carries, a
-  failed run being terminal history (Step-5 ruling). The page folds these
+  failed run being terminal history (Step-5 ruling). `### CDT-888` AC3
+  extends the reading with an unacknowledged failed correction not
+  followed by progress and clears it on progress or acknowledgment. The page folds these
   fields; the
   `waitsOnOperator` rule in `control-plane/cmd/chiefd/web/app.js` stops
   being an independent client rule, and its CDT-763-F2 stopped-inclusion
@@ -531,7 +533,9 @@ proposal there.
 - **AC6.** Default views show live work (R5). Runs, Board, and Console
   default to the Active filter: running and queued runs, plus the runs
   that still need the operator after R1–R4 — stalled runs, and halted
-  runs that are not `operator_halt`, not resolved by R2, and not archived.
+  runs that are not `operator_halt`, not resolved by R2, and not archived —
+  and running runs carrying an unacknowledged failed correction with no
+  progress strictly after its failure (`### CDT-888` AC2–AC3).
   `failed` is terminal, not a halt: it is never Active and never pages the
   operator (Step-5 ruling on R5's closed membership). All shows every
   ticket's newest-attempt history, newest first, including resolved,
@@ -1213,6 +1217,134 @@ proposal there.
   writes `decided_by: user`; a `rework` ship-choice card lands before the
   release commit and a `merge` card only after the push; never a `halt`.
 
+### CDT-888
+
+- **AC1.** A correction the host session receives closes `injected`, never
+  `failed`, with no JSON-RPC answer to the steer frame's request id required.
+  On Grok ACP the witness is either (a) a live, non-replayed
+  `session/update` `user_message_chunk` in the session's own stream carrying
+  the correction's `[correction_seq=<seq>]` tag or its message text, or (b) a
+  non-replayed turn-begin witness (`session/update` `session_info_update`)
+  stamped after the steer frame's write while the pair is open. The first
+  witness journals `agent.steer` outcome `delivered: true, injected: true,
+  at: <witness stamp>, request_id: <steer frame id>` with no fabricated
+  answer. The request-answer close, the answer-wait bound and the run-end
+  close read the same witness: a witnessed frame closes `injected` at the
+  witness stamp, including at run end; the first terminal signal wins (a host
+  error answer landing before the witness closes `failed` with its message);
+  a late answer or witness after the close changes nothing; replayed frames
+  (`params._meta.isReplay: true`) never witness. A host whose transport names
+  no witness keeps its existing closure. A delivered correction with no ACP
+  answer to its request id closes `injected` before the bound; an unwitnessed
+  frame with no answer still closes `failed` at the bound.
+  Proof: `control-plane/hostadapter/cdt888_test.go` — the live
+  `user_message_chunk` tag match, replay exclusion for chunk and turn-begin
+  frames, turn-begin after arm, error-answer-before-witness failure, and late
+  witness/answer inertness; `control-plane/chief/cdt888_delivery_test.go` — a
+  hermetic fake Grok ACP session (temp root, ephemeral port, never live
+  chiefd/journal) whose correction text and turn-begin reach the session with
+  no response to the steer request id: `GET /v1/runs/{id}` and the
+  corrections read expose `injected` with the witness stamp and request id
+  preserved before the short test bound, a sibling no-witness session closes
+  `failed` at the bound, and a witnessed frame closes `injected` at run end.  
+  Verify: bash control-plane/test.sh
+- **AC2.** A failed correction stops making a live run read
+  `needs_operator: true` when the run makes progress after the failure or the
+  operator acknowledges the correction in Chief; the correction stays
+  `failed`. A failed correction is open only while it is unacknowledged and
+  no progress stamp is strictly newer than its failure stamp
+  (`CorrectionReport.at`): progress is a `run_progress` output time
+  (`last_progress_ts`), a new attempt boundary (`run_started`/`run_resumed`,
+  `attempt_ts`), or a phase change — the newest mapped decision-card stamp
+  the served `phase` fold accepts. A heartbeat alone never clears the
+  reading; a run with no progress reading keeps paging; equal-second stamps
+  keep paging; an absent or unparseable stamp never clears. Clearing the
+  failed-correction cause leaves independent readings standing: a quiet
+  running run still reads `needs_operator: true` on its watchdog reading, and
+  `GET /v1/runs`, `GET /v1/runs/{id}`, and `GET /v1/runs/{id}/corrections`
+  agree on the correction's state and acknowledgment.
+  Proof: `control-plane/chief/cdt888_clear_test.go` — an undelivered
+  correction followed by a `run_progress` row clears `needs_operator` on both
+  run surfaces while `corrections[].state` stays `failed`; a later attempt
+  boundary clears; a newer mapped phase card clears; heartbeat-only,
+  no-progress, and equal-stamp runs keep paging; a quiet run keeps its
+  reading; `control-plane/chief/cdt888_ack_test.go` — an acknowledged failed
+  correction clears the reading while the state stays `failed`.  
+  Verify: bash control-plane/test.sh
+- **AC3.** Chief's served `needs_operator` reading — the one flag the Needs
+  you page and the Today digest count from — is true for a non-terminal run
+  only when one of these stands: an open halt that is not `operator_halt` and
+  is not shipped, resolved, superseded, or archived; a quiet or stalled
+  running run (the existing watchdog/no-progress reading); or a failed
+  correction that is unacknowledged and has no progress stamp strictly after
+  its failure stamp (AC2). An open question (`operator_ask`) counts through
+  the open-halt arm. An acknowledged or progress-followed failed correction
+  never counts; terminal runs (`completed`, `failed`) never count; the
+  existing R1–R5 rules (supersession, completion resolution, seven-day halt
+  archive, `operator_halt` as history) are unchanged. `GET /v1/runs`,
+  `GET /v1/runs/{id}`, Needs you, and Today read the same served
+  `needs_operator` and no page-side rule re-derives the set; a run dropped by
+  a cleared failed correction leaves Needs you and Today, and a run with an
+  open failed correction counts once in both.
+  Proof: `control-plane/chief/cdt888_clear_test.go` — the membership table
+  (open halt pages; `operator_halt`, superseded, resolved, archived,
+  completed, and failed do not; quiet running pages; fresh unacknowledged
+  failed correction pages; acknowledged or progress-followed failed
+  correction does not; cleared failed correction on a quiet run pages;
+  `operator_ask` pages); `control-plane/cmd/chiefd/web_test.go` — Needs you
+  and Today render and count from `r.needs_operator === true`, dropping a
+  cleared failed correction and showing a fresh one, with the Today count
+  equal to the served Needs-you set.  
+  Verify: bash control-plane/test.sh
+- **AC4.** The operator can acknowledge a failed correction in Chief,
+  durably and idempotently. `POST /v1/runs/{run}/acknowledge` takes no
+  required body, acknowledges every currently failed unacknowledged
+  correction of the run, and answers 202 with the acknowledged `seq` list; an
+  unknown run answers the typed 404 (`ErrUnknownRun`); a run with no
+  unacknowledged failed correction answers 202 with an empty list and writes
+  nothing. Each acknowledged correction appends one JSON line
+  `{"run_id":"<id>","correction_seq":<seq>,"ts":"<UTC>"}` to the
+  control-plane-owned append-only record
+  `$MROOT/.claude/runs/chief/acknowledged.jsonl` (`O_APPEND`, one write per
+  line, torn last line tolerated; record-ownership row 16,
+  `control-plane-only` / `append-only-merge`). Acknowledgment is additive on
+  the read surface: `CorrectionReport` carries `acknowledged: true` while
+  `state` stays `failed`. A repeat acknowledge writes no duplicate line and
+  changes no state; a later failed correction on the same run reads
+  unacknowledged and pages again; a record-write failure answers an error
+  and leaves the correction unacknowledged; an unreadable or corrupt record
+  fails toward paging. Run detail and Needs you rows render a small
+  Acknowledge control in the current Chief style when the run carries an
+  unacknowledged failed correction; the control posts the verb and refreshes
+  the board, and stops rendering once the served correction reads
+  acknowledged or cleared.
+  Proof: `control-plane/chief/cdt888_ack_test.go` — the 202 payloads, 404,
+  empty no-op, the one-line append, repeat idempotence, the additive
+  `acknowledged` flag on `GET /v1/runs`, `GET /v1/runs/{id}`, and
+  `GET /v1/runs/{id}/corrections` with state `failed`, the cleared
+  `needs_operator` reading, re-paging for a later failed correction,
+  torn-line tolerance, and unreadable-record fail-toward-paging;
+  `control-plane/cmd/chiefd/web_test.go` — the served Run detail and
+  Needs-you-row Acknowledge control, its POST wiring and refresh, and its
+  absence when no unacknowledged failed correction stands.  
+  Verify: bash control-plane/test.sh
+- **AC5.** [process] Ship as a patch with `/release`; post-deploy the driver
+  verifies on live chiefd that a real Grok correction whose text reaches the
+  session closes `injected` with no `session/prompt` answer, and that the
+  Acknowledge control on Run detail and Needs you clears a stale
+  failed-correction reading in the live UI (no render review is required for
+  the control). `bash control-plane/test.sh` and
+  `bash skills/control-plane/test.sh` pass; `control-plane/VERSION` bumps
+  where the diff touches `control-plane/` (CDT-692 gate); the plugin version
+  triple (`CHANGELOG.md`, `.claude-plugin/plugin.json`, root `package.json`)
+  matches; the release commit subject ends `(CDT-888)`; no run journal,
+  `.db`, render, or file whose name is shell or SQL text is committed.
+  Decision cards: a card recording an answer the driver sent as a correction
+  uses actor `claude-opus-driver`, `decided_by: operator`; auto-passed gates
+  stay `decided_by: auto`; never `user`; the run writes no operator or
+  `claude-opus-driver` card itself; a gate halt ends the turn and waits for
+  the driver. Record the live checks as post-deploy evidence, not UNVERIFIED.
+
 ## Alternatives considered
 
 - **Print the lifecycle's vertex ids on the bar instead of mapping them.**
@@ -1350,11 +1482,29 @@ with landed proof as the work merges):
   word with the rationale whole on the Why block. AC5: `check-geometry.sh`
   passes on the committed tree with zero FAIL rows — the Timeline lane set
   re-pins from 3 lanes to the 6 the window draws
+- CDT-888 AC1: `control-plane/hostadapter/cdt888_test.go` and
+  `control-plane/chief/cdt888_delivery_test.go` — live `user_message_chunk`
+  tag witness, turn-begin witness after the write, replay exclusion,
+  error-before-witness failure, late witness/answer inertness, delivered
+  correction with no ACP answer closing `injected` before the bound, and the
+  run-end `injected` close
+- CDT-888 AC2–AC4: `control-plane/chief/cdt888_clear_test.go` — progress,
+  attempt-boundary, and mapped phase-card clear; heartbeat-only, no-progress,
+  and equal-stamp paging; quiet-reading preservation; the membership table.
+  `control-plane/chief/cdt888_ack_test.go` — the acknowledge verb, 404,
+  one-line record append, additive `acknowledged` flag, idempotence,
+  re-paging, torn-line tolerance, and fail-toward-paging.
+  `control-plane/cmd/chiefd/web_test.go` — Needs you/Today counting from the
+  served flag and the Acknowledge control on Run detail and Needs you rows
+- CDT-888 AC5: `bash control-plane/test.sh` and
+  `bash skills/control-plane/test.sh` green at the patch release; the live
+  Grok correction close and the live Acknowledge UI check are post-deploy
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-20 | **`### CDT-888` ACs added:** a correction the host session receives closes `injected` on a Grok ACP delivery witness (a live non-replayed `user_message_chunk` carrying `[correction_seq=<seq>]` or the correction text, or a non-replayed turn-begin frame after the write) with no JSON-RPC answer required (AC1); a failed correction stops making a live run read `needs_operator: true` once progress lands strictly after the failure stamp or the operator acknowledges it (AC2); served `needs_operator` — the one flag Needs you and Today count from — pages only for an open non-`operator_halt` halt (including `operator_ask`), a quiet running run, or an unacknowledged, progress-unfollowed failed correction (AC3); the operator's Acknowledge control posts `POST /v1/runs/{run}/acknowledge`, appends to the control-plane-owned `acknowledged.jsonl` (record-ownership row 16), and sets an additive `acknowledged: true` on the correction report while its state stays `failed` (AC4); and the patch ships with `/release` with the live Grok close and live Acknowledge UI check recorded post-deploy (AC5, [process]). `### CDT-788` AC1 and AC6 amended explicitly with the failed-correction reading and its clear rule. The correction-closure and clear-rule subset is also carried by SPEC-057 `### CDT-888` AC1–AC2; SPEC-057 `### CDT-855` AC2–AC3, `### CDT-855-C1` AC5–AC7, and SPEC-058 `### CDT-874` AC3 are amended explicitly to point at it. |
 | 2026-12-15 | **`### CDT-836` AC1 amended again (driver render review, DRIVER-RULING-836-RENDER-2, on the 16-PNG set):** the counted fold's head carries one chevron marker as an element — an `.helper-fold-marker` box centred on the head's own text line, right when closed and down when open — and no second glyph; the head sheds the page-wide `details` card chrome and the `+`/`-` pseudo-glyph that drew a chevron over a stray mark. A type with one finished helper draws a plain row, not a fold. Proved by the DOM metrics the ruling names (one marker per head, zero "×" text nodes, marker centre within 2 px of the row-text centre, the x1 plain row) in the stream lane and the render witness. No AC moved; the M14 split grammar is unchanged. |
 | 2026-12-15 | **`### CDT-836` AC1–AC4 amended (driver render review, DRIVER-RULING-836-RENDER, on the six-PNG set):** AC1's row shape is the operator's order — the cancelled and failed helpers lead, one row each, and the finished helpers fold into one counted row per type ("finder x27 completed") that opens on a click or the keyboard; a row's time pair is the start's clock time and the helper's length ("21:05Z · 7 min"). AC2's helper error text rides its row, muted, after the description, and the rendered not-continued line comes from a fixture whose run takes no turn after the cancel. AC3 gains the transcript's own marker row at the restart point, pins a road's cause to the journal's named words (the command line a start intent carries is never a cause; a road with no named cause keeps its kind word), and keeps a rail marker to one line with the whole reading on the row's tooltip. AC4 carries the stalled reading on the Board's card as well as the run-detail badge. No AC moved; the M14 split grammar is unchanged. |
 | 2026-12-15 | **`### CDT-836` ACs added:** the Chief explains a Stalled run — the run detail view lists the session's helper agents with their type, description, state, start and end times, and error text, read through a new `GET /v1/runs/{run}/subagents` and never from the session directory directly (AC1), a cancelled or failed helper wears an icon and a label with a one-line "the run has not continued since" reading while the run's last output sits before the helper's end (AC2), the transcript pane marks each runner re-spawn, takeover, and session reload with its time and the journal's cause (AC3), the Stalled badge carries its reason and duration from the checks reading plus the run's `progress_limit_s` on the `Check` row (AC4), the conformance byte-pins re-pin with zero FAIL rows (AC5), and the driver reviews the live CDT-830 render into `/tmp/CDT-836-renders/` before ship (AC6, [process]). |

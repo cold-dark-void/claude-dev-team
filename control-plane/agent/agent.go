@@ -1707,6 +1707,27 @@ type capturedSteerAnswer interface {
 	CapturedSteerAnswer(int) (string, string)
 }
 
+// capturedSteerWitness is the runner shape that carries a written frame's
+// delivery witness (SPEC-057 ### CDT-888 AC1): the stamp of the first live
+// stream frame that named the session taking the frame, and the request id it
+// witnesses.
+type capturedSteerWitness interface {
+	CapturedSteerWitness(int) (string, int)
+}
+
+// armSteerWitness is the runner shape that opens the delivery watch on the
+// frame this loop is about to write (SPEC-057 ### CDT-888 AC1).
+type armSteerWitness interface {
+	ArmSteerWitness(requestID int, frame string)
+}
+
+// markSteerWrittenMarker is the runner shape that stamps one steer frame's
+// completed write (SPEC-057 ### CDT-888 AC1(b)): the watch needs the stamp to
+// tell a turn-begin the write caused from one that was already beginning.
+type markSteerWrittenMarker interface {
+	MarkSteerWritten(requestID int)
+}
+
 // steerAnswerDisarmer is the runner shape that ends the watch on one request
 // id after its pair closed (SPEC-057 CDT-855-C1 AC5).
 type steerAnswerDisarmer interface {
@@ -1761,6 +1782,62 @@ func (a *Agent) armSteerAnswer(runID string, requestID int) {
 	if w, ok := a.runRunner(runID).(armSteerAnswer); ok {
 		w.ArmSteerAnswer(requestID)
 	}
+}
+
+// capturedSteerWitness reports the delivery witness of one written steer frame
+// (SPEC-057 ### CDT-888 AC1): the stamp of the first live frame that named the
+// session taking it — the echoed `user_message_chunk` carrying the correction,
+// or the model turn that began after the write — and the request id it
+// witnesses. A runner that carries no capture, and a host whose stream names no
+// witness, answer ("", 0): the pair keeps the answer-channel closure.
+func (a *Agent) capturedSteerWitness(runID string, requestID int) (string, int) {
+	src, ok := a.runRunner(runID).(capturedSteerWitness)
+	if !ok {
+		return "", 0
+	}
+	return src.CapturedSteerWitness(requestID)
+}
+
+// armSteerWitness opens the delivery watch on the frame this loop is about to
+// write (SPEC-057 ### CDT-888 AC1), naming the frame whose text the session's
+// echo carries. It pairs with armSteerAnswer and runs before the write, for the
+// same reason: this supervision is the pipe's only writer.
+func (a *Agent) armSteerWitness(runID string, requestID int, frame string) {
+	if w, ok := a.runRunner(runID).(armSteerWitness); ok {
+		w.ArmSteerWitness(requestID, frame)
+	}
+}
+
+// markSteerWritten stamps on the capture that one steer frame's write completed
+// (SPEC-057 ### CDT-888 AC1(b)). The loop calls it only after the frame verb
+// returned nil, so a model turn that began while the write was still in flight
+// is no witness for the frame.
+func (a *Agent) markSteerWritten(runID string, requestID int) {
+	if w, ok := a.runRunner(runID).(markSteerWrittenMarker); ok {
+		w.MarkSteerWritten(requestID)
+	}
+}
+
+// steerTerminalSignal picks the signal that closed one written steer frame
+// (SPEC-057 ### CDT-888 AC1): the delivery witness and the host's answer to the
+// frame's request id are the two ways this transport proves the session took a
+// prompt, and the EARLIER stamp is the terminal one. A successful answer and a
+// witness agree on the close, so the witness stamp rides it; a host error answer
+// that landed before the witness closes the pair failed with the host's message,
+// and one that landed after it changes nothing.
+//
+// Both stamps are the journal's canonical UTC RFC3339 shape, so the order is a
+// string compare. An equal second reads as the witness: a session that printed
+// the correction took it, and AC1's rule is that a received correction never
+// closes failed.
+func steerTerminalSignal(answerAt, answerErr, witness string) (injectedAt, failedErr string) {
+	if witness != "" && (answerAt == "" || witness <= answerAt) {
+		return witness, ""
+	}
+	if answerErr != "" {
+		return "", answerErr
+	}
+	return answerAt, ""
 }
 
 // journalProgress journals the capture's last output time when it has advanced
@@ -3266,10 +3343,12 @@ func premiseRowParts(raw []byte) (text string, attempt int) {
 //     pair is this loop's job on a later tick, and a chiefd restart leaves the
 //     intent row for the takeover.
 //   - close delivered: when the host answers the frame's own request id
-//     (capturedSteerAnswer), which is the only witness that the session took
-//     the frame. A transport whose frame names no request id has no answer
-//     channel; there the write stays the delivery its host probe proved
-//     (P-CC-C, P-OMP-C-C) and closes the pair, as shipped.
+//     (capturedSteerAnswer) or when the session itself witnesses the frame
+//     (capturedSteerWitness: its echoed `user_message_chunk`, or a model turn
+//     that began after the write — SPEC-057 ### CDT-888 AC1), each of which is a
+//     witness that the session took the frame. A transport whose frame names no
+//     request id has no answer channel; there the write stays the delivery its
+//     host probe proved (P-CC-C, P-OMP-C-C) and closes the pair, as shipped.
 //   - close failed: a write error lands `delivered: false` with the cause.
 func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 	runID string, proc Process, sd *steerDelivery) (bool, error) {
@@ -3313,19 +3392,31 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 				continue
 			}
 			at, errText := a.capturedSteerAnswer(runID, w.requestID)
-			if errText != "" {
-				// The host refused the frame (SPEC-057 CDT-855-C1 AC3): close
-				// failed with its message.
+			// The session's own witness of the frame — its echoed user message,
+			// or the model turn that began after the write (SPEC-057 ### CDT-888
+			// AC1). The earlier of the witness and the host's answer is the
+			// signal that closed the pair.
+			witness, _ := a.capturedSteerWitness(runID, w.requestID)
+			injectedAt, failedErr := steerTerminalSignal(at, errText, witness)
+			if failedErr != "" {
+				// The host refused the frame before any witness landed
+				// (SPEC-057 CDT-855-C1 AC3): close failed with its message.
 				a.disarmSteerAnswer(runID, w.requestID)
-				if err := a.closeSteerFailedReason(ctx, m, token, e.Seq, w.requestID, errText); err != nil {
+				if err := a.closeSteerFailedReason(ctx, m, token, e.Seq, w.requestID, failedErr); err != nil {
 					return false, err
 				}
 				delete(sd.written, e.Seq)
 				continue
 			}
-			if at != "" {
+			if injectedAt != "" {
+				if witness != "" {
+					// The witness closed the pair with no answer to the frame's
+					// request id, so the answer watch ends here: a late answer
+					// changes nothing (AC1).
+					a.disarmSteerAnswer(runID, w.requestID)
+				}
 				if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
-					steerInjectedPayload(w.requestID, at)); err != nil {
+					steerInjectedPayload(w.requestID, injectedAt)); err != nil {
 					return false, err
 				}
 				delete(sd.written, e.Seq)
@@ -3371,6 +3462,7 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 		if hasID {
 			a.noteFrameID(runID, frame)
 			a.armSteerAnswer(runID, requestID)
+			a.armSteerWitness(runID, requestID, frame)
 		}
 		if err := proc.Steer(frame); err != nil {
 			// The pipe is gone: the child is dying and the run's own exit
@@ -3384,6 +3476,12 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 				return false, err2
 			}
 			return false, err
+		}
+		if hasID {
+			// The frame is on the transport: from here a model turn that
+			// begins is a turn this write caused
+			// (SPEC-057 ### CDT-888 AC1(b)).
+			a.markSteerWritten(runID, requestID)
 		}
 		sd.noteSteerWrite(e.Seq, requestID, hasID, now)
 		if !hasID {
@@ -3515,10 +3613,14 @@ func steerIntentRequestID(intent json.RawMessage) int {
 
 // closeOpenSteers closes every open agent.steer intent before a terminal row
 // lands (SPEC-057 CDT-855-C1 AC6): injected with the host's answer stamp when
-// the capture already holds a successful answer, else delivered false with
-// the literal error "run ended" — a host refusal text never overrides it at
-// the terminal close. A halt that lands inside the close leaves the close to
-// Complete's own ErrHaltOwnsTheClose fold.
+// the capture already holds a successful answer, injected with the delivery
+// witness stamp when the capture holds a witness and the answer refused it later
+// or never came (SPEC-057 ### CDT-888 AC1), failed with the host's own refusal
+// text when the host refused the frame before any witness, and failed with the
+// literal error "run ended" only when the host answered nothing and the session
+// witnessed nothing. The FIRST terminal signal of the pair closes it, and a host
+// refusal is one that lands before the run ends. A halt that lands inside the
+// close leaves the close to Complete's own ErrHaltOwnsTheClose fold.
 func (a *Agent) closeOpenSteers(ctx context.Context, m *run.Machine, token int64,
 	runID string) error {
 	st, err := m.State(ctx)
@@ -3541,12 +3643,21 @@ func (a *Agent) closeOpenSteers(ctx context.Context, m *run.Machine, token int64
 			hasID = requestID > 0
 		}
 		at, errText := "", ""
+		witness := ""
 		if hasID {
 			at, errText = a.capturedSteerAnswer(runID, requestID)
+			witness, _ = a.capturedSteerWitness(runID, requestID)
 		}
-		if at != "" && errText == "" {
+		// A frame the session witnessed closes injected at the witness stamp
+		// even at the terminal close (SPEC-057 ### CDT-888 AC1): the earlier of
+		// the witness and the host's answer is the signal that closed the pair.
+		// A host refusal that landed first is that signal, and its own message
+		// is what the close names — the run ending later says nothing about
+		// whether the session took the frame.
+		injectedAt, failedErr := steerTerminalSignal(at, errText, witness)
+		if injectedAt != "" {
 			if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
-				steerInjectedPayload(requestID, at)); err != nil {
+				steerInjectedPayload(requestID, injectedAt)); err != nil {
 				if a.steerCloseRace(err) {
 					return nil
 				}
@@ -3560,8 +3671,12 @@ func (a *Agent) closeOpenSteers(ctx context.Context, m *run.Machine, token int64
 		if hasID {
 			a.disarmSteerAnswer(runID, requestID)
 		}
+		reason := SteerRunEndedReason
+		if failedErr != "" {
+			reason = failedErr
+		}
 		if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
-			steerFailedPayload(requestID, SteerRunEndedReason)); err != nil {
+			steerFailedPayload(requestID, reason)); err != nil {
 			if a.steerCloseRace(err) {
 				return nil
 			}

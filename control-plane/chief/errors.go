@@ -116,4 +116,11 @@ var (
 	// `?force=true` parks the run and records the lost items in the
 	// run_suspended row.
 	ErrSuspendBlocked = errors.New("chief: the run's session carries items the unload ends")
+	// ErrCantWriteAckRecord refuses an acknowledgment whose record line the
+	// Chief cannot append (SPEC-045 ### CDT-888 AC4). The corrections the verb
+	// named stay unacknowledged and keep paging — a failed write never reads as
+	// an acknowledgment. The record is the Chief's own
+	// (.claude/runs/chief/acknowledged.jsonl), so the refusal is the service's
+	// failure: 500, the API's one mapping for a write it could not do.
+	ErrCantWriteAckRecord = errors.New("chief: the acknowledgment record is unwritable")
 )

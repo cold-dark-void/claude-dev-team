@@ -178,7 +178,7 @@ func TestProvenancePassRefusesTheCardTheRunWroteForItself(t *testing.T) {
 	if c.shipCardForTicket(ctx, ticket, nil) {
 		t.Error("the ship reading shipped on the forged merge card")
 	}
-	if p := c.ledgerPhase(ctx, ticket, nil); p != phasePlan {
+	if p, _ := c.ledgerPhase(ctx, ticket, nil); p != phasePlan {
 		t.Errorf("ledgerPhase = %q, want the halt card's rung %q — the forged merge "+
 			"card moves the ladder nowhere", p, phasePlan)
 	}
@@ -270,7 +270,7 @@ func TestProvenancePassStandsTheLinkedOperatorCard(t *testing.T) {
 	// The linked ship card is the ship the readings read. The ship reading
 	// still demands the master fold, so it answers false here; the proof of
 	// this axis is the fold: the merge card is a card at all.
-	if p := c.ledgerPhase(ctx, ticket, c.seedCardLinks(ctx,
+	if p, _ := c.ledgerPhase(ctx, ticket, c.seedCardLinks(ctx,
 		mustState(t, eng, runID))); p != phaseWrap {
 		t.Errorf("ledgerPhase = %q, want the merge card's rung %q", p, phaseWrap)
 	}
@@ -472,7 +472,7 @@ func TestProvenanceLinkIsBoundToTheLedgersTicket(t *testing.T) {
 	if c.shipCardForTicket(ctx, ticket, c.seedCardLinks(ctx, mustState(t, eng, runID))) {
 		t.Error("a card naming another ticket's run stood in this ledger")
 	}
-	if p := c.ledgerPhase(ctx, ticket, c.seedCardLinks(ctx, mustState(t, eng, runID))); p == phaseWrap {
+	if p, _ := c.ledgerPhase(ctx, ticket, c.seedCardLinks(ctx, mustState(t, eng, runID))); p == phaseWrap {
 		t.Errorf("ledgerPhase = %q, want the cross-ticket merge card ignored", p)
 	}
 	vs, err := c.ScanCardProvenance(ctx)
