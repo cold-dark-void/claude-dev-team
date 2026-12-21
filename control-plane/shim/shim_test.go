@@ -2,6 +2,7 @@ package shim
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -42,6 +44,13 @@ func setupShimSuite(m *testing.M) int {
 		return 1
 	}
 	shimBinPath = filepath.Join(dir, "chief-shim")
+	// The scope-end kill (SPEC-061 AC3) is inert for the suite's direct
+	// serves: the shim binary built here runs as a child of the test binary,
+	// so a real self-cgroup reading names the test session's cgroup, never a
+	// run scope. The scope tests inject their own readings; the real launcher
+	// tests are gated on the spec's scope name matching the self cgroup,
+	// which it never does here.
+	scopeSelfCgroup = func() (string, bool) { return "", false }
 	cmd := exec.Command(goTool(), "build", "-o", shimBinPath,
 		filepath.Join("..", "cmd", "chief-shim"))
 	cmd.Dir = pkg
@@ -993,5 +1002,213 @@ func TestBlockersVerbIsVacuousWithNoReader(t *testing.T) {
 	if len(rep.Blockers) != 0 {
 		t.Errorf("a shim with no reader names %d items, want none: %+v",
 			len(rep.Blockers), rep.Blockers)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// SPEC-061 AC3 — the scope ends with the run, and a loaded same-name scope is
+// a named refusal. The pins ride injected scope readings (red/green on the
+// pre-fix tree: the seams, the kill, and the refusal do not exist there) and
+// need no systemd manager.
+
+// scopeSeams is the trio of scope-reading seams; swapScopeSeams installs a
+// replacement set for one test and restores the suite defaults on cleanup.
+type scopeSeams struct {
+	self  func() (string, bool)
+	procs func(string) ([]int, error)
+	kill  func(int, syscall.Signal) error
+}
+
+func swapScopeSeams(t *testing.T, replace func(*scopeSeams)) {
+	t.Helper()
+	saved := scopeSeams{scopeSelfCgroup, scopeProcsOf, scopeKillProcess}
+	current := saved
+	replace(&current)
+	scopeSelfCgroup, scopeProcsOf, scopeKillProcess = current.self, current.procs, current.kill
+	t.Cleanup(func() {
+		scopeSelfCgroup, scopeProcsOf, scopeKillProcess = saved.self, saved.procs, saved.kill
+	})
+}
+
+// injectScopeKill pins the three scope-end seams for one test: the self-cgroup
+// reading answers rel, the cgroup's cgroup.procs answer pids, and the kill
+// records the pids it receives. The suite default (an inert self reading) is
+// restored on cleanup.
+func injectScopeKill(t *testing.T, rel string, pids []int) *[]int {
+	t.Helper()
+	var killed []int
+	swapScopeSeams(t, func(s *scopeSeams) {
+		s.self = func() (string, bool) { return rel, rel != "" }
+		s.procs = func(string) ([]int, error) { return pids, nil }
+		s.kill = func(pid int, sig syscall.Signal) error {
+			if sig == syscall.SIGKILL {
+				killed = append(killed, pid)
+			}
+			return nil
+		}
+	})
+	return &killed
+}
+
+// AC3: the shim's exit kills every process still in its own scope cgroup —
+// including this process's own pid never (the shim exits by itself) — so the
+// transient scope unloads with the run.
+func TestShimExitKillsTheScopeLeftovers(t *testing.T) {
+	sock := filepath.Join(testutil.SocketRoot(t, "shim.sock"), "shim.sock")
+	const unit = "dev-team-shim-CDT-887.scopekill"
+	rel := "/user.slice/user-2000.slice/user@2000.service/user.slice/" + unit + ".scope"
+	killed := injectScopeKill(t, rel, []int{4242, os.Getpid(), 4343})
+	if err := Serve(context.Background(), Config{Spec: Spec{
+		RunID: "CDT-887.scopekill", ScopeUnit: unit,
+		Command: "/bin/sh", Args: []string{"-c", "true"},
+	}, SocketPath: sock, Logf: func(string, ...any) {}}); err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	got := map[int]bool{}
+	for _, p := range *killed {
+		got[p] = true
+	}
+	if !got[4242] || !got[4343] {
+		t.Fatalf("the scope exit killed %v, want the two leftovers 4242 and 4343 (AC3)",
+			*killed)
+	}
+	if got[os.Getpid()] {
+		t.Fatal("the scope-end kill signalled the shim's own pid")
+	}
+}
+
+// AC3's gate: the kill reaches ONLY the shim's own scope. When the process's
+// own cgroup is not the launch spec's scope — the direct-serve test shape, a
+// shim exec'd by a test binary inside a session scope — nothing is killed.
+func TestShimExitKillsNothingOutsideItsOwnScope(t *testing.T) {
+	sock := filepath.Join(testutil.SocketRoot(t, "shim.sock"), "shim.sock")
+	const unit = "dev-team-shim-CDT-887.foreign"
+	killed := injectScopeKill(t,
+		"/user.slice/user-2000.slice/user@2000.service/app.slice/app-org.kde.konsole.scope",
+		[]int{9999})
+	if err := Serve(context.Background(), Config{Spec: Spec{
+		RunID: "CDT-887.foreign", ScopeUnit: unit,
+		Command: "/bin/sh", Args: []string{"-c", "true"},
+	}, SocketPath: sock, Logf: func(string, ...any) {}}); err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	if len(*killed) != 0 {
+		t.Fatalf("a shim outside its spec's scope killed %v, want nothing killed", *killed)
+	}
+}
+
+// AC3's inert shapes: no scope unit (the AC1 child-spawn host) and no cgroup
+// v2 reading (this suite's default) kill nothing and read nothing.
+func TestScopeEndIsInertWithoutAScope(t *testing.T) {
+	reads, killed := 0, 0
+	swapScopeSeams(t, func(s *scopeSeams) {
+		s.self = func() (string, bool) { reads++; return "", false }
+		s.procs = func(string) ([]int, error) { reads++; return []int{9999}, nil }
+		s.kill = func(int, syscall.Signal) error { killed++; return nil }
+	})
+	killScopeLeftovers("", func(string, ...any) {})
+	if reads != 0 || killed != 0 {
+		t.Fatalf("no scope unit read %d killed %d, want a no-op", reads, killed)
+	}
+	killScopeLeftovers("dev-team-shim-CDT-887.nocg", func(string, ...any) {})
+	if reads != 1 || killed != 0 {
+		t.Fatalf("no v2 reading read %d killed %d, want the self read only", reads, killed)
+	}
+}
+
+// AC4 launcher half: a same-name scope still loaded before the launch is a
+// named refusal — the unit and every leftover process (pid and argv) — and
+// the launch is not re-attempted within the same call: one scope read, no
+// systemd-run, and the run dir is undone.
+func TestLaunchRefusesALoadedScopeNamingTheLeftovers(t *testing.T) {
+	sr, argvFile := fakeSystemdRun(t)
+	t.Setenv("DEVTEAM_MROOT", shortMROOT(t))
+	calls := 0
+	l := &Launcher{Bin: shimBinPath, SystemdRun: sr, Warn: io.Discard,
+		ScopeState: func(string) ([]ScopeProcess, bool) {
+			calls++
+			return []ScopeProcess{
+				{PID: 4242, Argv: []string{"/tmp/chief-needs.ABCD/chiefd",
+					"-addr", "127.0.0.1:23000", "-db", "/tmp/chief-needs.ABCD/journal.db"}},
+				{PID: 4343, Argv: []string{"sh", "-c", "read a; read b; sleep 30"}},
+			}, true
+		}}
+	_, err := l.Launch(Spec{RunID: "CDT-887.loaded", Command: "/bin/sh",
+		Args: []string{"-c", "sleep 30"}})
+	if !errors.Is(err, ErrScopeLoaded) {
+		t.Fatalf("launch err = %v, want ErrScopeLoaded (AC4)", err)
+	}
+	for _, want := range []string{"dev-team-shim-CDT-887.loaded-", "pid 4242",
+		"chief-needs.ABCD/chiefd", "pid 4343", "read a; read b; sleep 30"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal names neither %q:\n%v", want, err)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("the scope was read %d times, want the one refusal with no re-attempt", calls)
+	}
+	if raw, err := os.ReadFile(argvFile); err == nil &&
+		strings.Contains(string(raw), "dev-team-shim-CDT-887.loaded") {
+		t.Errorf("systemd-run ran for the refused launch:\n%s", raw)
+	}
+	if dir, err := RunDir("CDT-887.loaded"); err == nil {
+		if _, statErr := os.Stat(dir); statErr == nil {
+			t.Errorf("the refused launch left its run dir %s behind", dir)
+		}
+	}
+}
+
+// The refusal is not raised when the scope is not loaded: the launch runs
+// with the reading answering not-loaded (the shape every host without the
+// unit takes).
+func TestLaunchRunsWhenTheScopeIsNotLoaded(t *testing.T) {
+	sr, _ := fakeSystemdRun(t)
+	t.Setenv("DEVTEAM_MROOT", shortMROOT(t))
+	l := &Launcher{Bin: shimBinPath, SystemdRun: sr, Warn: io.Discard,
+		ScopeState: func(string) ([]ScopeProcess, bool) { return nil, false }}
+	c, err := l.Launch(Spec{RunID: "CDT-887.clean", Command: "/bin/sh",
+		Args: []string{"-c", "echo clean; sleep 30"}})
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	defer func() { _, _ = c.Stop(time.Second) }()
+}
+
+// The production reading (scopeStateFromCgroup, no injected ScopeState) finds
+// the loaded scope at the live layout on this box:
+// user.slice/user-<uid>.slice/user@<uid>.service/app.slice/<unit>.scope.
+// cgroupRoot is redirected at a temp tree; no systemd manager is needed. The
+// pre-fix tree has no scopeStateFromCgroup, so this is a red/green pin.
+func TestScopeStateFromCgroupReadsTheLiveAppSliceLayout(t *testing.T) {
+	root := t.TempDir()
+	restore := cgroupRoot
+	cgroupRoot = root
+	t.Cleanup(func() { cgroupRoot = restore })
+
+	unit := "dev-team-shim-CDT-887-live"
+	uid := strconv.Itoa(os.Getuid())
+	dir := filepath.Join(root, "user.slice", "user-"+uid+".slice",
+		"user@"+uid+".service", "app.slice", unit+".scope")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	self := strconv.Itoa(os.Getpid())
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"),
+		[]byte(self+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	procs, loaded := scopeStateFromCgroup(unit)
+	if !loaded {
+		t.Fatalf("the app.slice layout at %s read as not-loaded", dir)
+	}
+	if len(procs) != 1 || procs[0].PID != os.Getpid() {
+		t.Fatalf("the reading answered %+v, want this pid alone", procs)
+	}
+	if _, loaded := scopeStateFromCgroup(unit + "-absent"); loaded {
+		t.Fatal("a unit with no scope dir read as loaded")
+	}
+	if _, loaded := scopeStateFromCgroup("evil/../name"); loaded {
+		t.Fatal("a unit name carrying a path separator read as loaded")
 	}
 }

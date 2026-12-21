@@ -49,16 +49,18 @@ func (s *cdt883ChainSeam) Supervise(ctx context.Context, eng *journal.Engine,
 // recorded — then the host's own witness, tool result, and ended turn. Each
 // frame leaves through its own sed process, whose exit flushes it: the question
 // frame is 351 bytes and would sit in a shared buffer, and a question that never
-// reaches the capture parks nothing.
+// reaches the capture parks nothing. Every read ends the fake host on stdin EOF
+// (`|| exit 0`, SPEC-061 AC1), and the test's t.Cleanup stops the run's whole
+// process group on every exit path.
 const cdt883ChainScript = acpHandshakeDrain +
 	`sed -n '4p' "$CDT883_TEST_TRANSCRIPT"; sed -n '5p' "$CDT883_TEST_TRANSCRIPT"; ` +
 	acpMCPInitAnswer +
-	`read p; printf '%s\n' "$p" >> "$CDT883_TEST_PREMISE_OUT"; ` +
+	`read p || exit 0; printf '%s\n' "$p" >> "$CDT883_TEST_PREMISE_OUT"; ` +
 	acpTurnBeginAnswer +
 	`: > "$CDT883_TEST_READS"; ` +
 	`sed -n '7p' "$CDT883_TEST_TRANSCRIPT"; sed -n '8p' "$CDT883_TEST_TRANSCRIPT"; ` +
 	`sed -n '9p' "$CDT883_TEST_TRANSCRIPT"; sed -n '10p' "$CDT883_TEST_TRANSCRIPT"; ` +
-	`read ans; printf '%s\n' "$ans" >> "$CDT883_TEST_READS"; ` +
+	`read ans || exit 0; printf '%s\n' "$ans" >> "$CDT883_TEST_READS"; ` +
 	`sed -n '12p' "$CDT883_TEST_TRANSCRIPT"; sed -n '13p' "$CDT883_TEST_TRANSCRIPT"; ` +
 	`sed -n '14p' "$CDT883_TEST_TRANSCRIPT"; sleep 30`
 
@@ -133,6 +135,10 @@ func TestTheServedNeedsYouRowAnswersItsOwnAskOverHTTP(t *testing.T) {
 	c.StartWait = 10 * time.Second
 	srv := httptest.NewServer(c.Handler())
 	t.Cleanup(srv.Close)
+	// SPEC-061 AC1: every exit path stops the run — the fake session and its
+	// grandchildren leave with it, so a failure between the start and the
+	// in-test stop leaks no fake host.
+	t.Cleanup(func() { _, _ = c.Stop(context.Background(), runID) })
 
 	ctx := context.Background()
 	res, err := c.Route(ctx, RouteRequest{Kind: "defect", Title: "CDT-883 ask chain",

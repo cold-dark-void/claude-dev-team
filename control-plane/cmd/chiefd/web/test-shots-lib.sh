@@ -5,8 +5,11 @@
 # declaration dump, the two byte-only PNG readings, the pinned capture run, and
 # the row printer with the shell-proof shapes (has/hasnt/count_is/equals/
 # section/body_of/in_body/out_of_body/go_body/in_go), the Esc arm the two
-# overlay lanes pin (esc_close_arm), and the DOM-dump reading-box extractor
-# with its jq getter (pre_text/jq_r).
+# overlay lanes pin (esc_close_arm), the DOM-dump reading-box extractor
+# with its jq getter (pre_text/jq_r), and the served chiefd's lifecycle —
+# one cleanup trap that kills the process group and keeps $WORK until the
+# kill completes (chiefd_install_trap/chiefd_spawn_served/chiefd_stop,
+# CDT-887 SPEC-061 AC1).
 #
 # The caller defines, before the first call:
 #   IMAGE      the pinned conformance image (chief-conformance:cdt-714)
@@ -191,4 +194,121 @@ run_shot() {
     --screenshot="/work/$scr-$th-cap.png" \
     "$url" >"$IO/$scr-$th.log" 2>&1
   [ -s "$sd/$scr-$th-cap.png" ]
+}
+
+# ---------------------------------------------------------------------------
+# The served chiefd's lifecycle (CDT-887, SPEC-061 AC1). The lanes install ONE
+# cleanup trap (EXIT, INT, TERM, HUP) the moment $WORK exists: it stops the
+# lane's chiefd by its process group, waits for the exit, and only then removes
+# $WORK — a die, a FAIL, or a signal between the spawn and the in-block stop
+# leaves no chiefd and no directory torn out from under a live server.
+# chiefd_spawn_served starts chiefd through setsid, so the pid is its own
+# process-group leader: the group id is recorded as CHIEFD_PGID at spawn and
+# the group kill reaches every process chiefd leaves behind — including after
+# chiefd itself exits, the shape a kill-time `ps` lookup cannot see (CDT-887
+# TL round 2).
+
+# chiefd_kill_group <pgid> <sig> — signal a whole process group. The pgid is
+# the one recorded at spawn (the spawned pid: setsid makes it the group
+# leader), never re-derived at kill time — an exited leader answers no `ps`
+# reading while its group members live, and those members are the leak.
+# /bin/kill: the bash builtin resolves a pid that matches a job number as a
+# job spec.
+chiefd_kill_group() { /bin/kill "-$2" -- "-$1" 2>/dev/null; }
+
+# chiefd_group_alive <pgid> — true while any member of the group lives. The
+# `-pgid` probe answers both shapes at once: the leader alive, and the leader
+# exited with members left (a process group outlives its leader).
+chiefd_group_alive() { /bin/kill -0 -- "-$1" 2>/dev/null; }
+
+# chiefd_target_kill <pid> <pgid> <sig> — signal the stop's target. With a
+# recorded pgid (every chiefd_spawn_served spawn) the target is the group.
+# With none, the caller tracked a bare pid that leads no group of its own — a
+# spawn that skipped setsid — so the process is signalled alone: the `-pgid`
+# form would answer ESRCH for a group that is not ours, and a kill that
+# answers ESRCH leaves the child for chiefd_stop's `wait` to block on.
+chiefd_target_kill() {
+  if [ -n "$2" ]; then
+    chiefd_kill_group "$2" "$3"
+  else
+    /bin/kill "-$3" "$1" 2>/dev/null
+  fi
+}
+
+# chiefd_target_alive <pid> <pgid> — liveness of that same target: the group
+# (any member, leader or not) when one is recorded, the process otherwise.
+chiefd_target_alive() {
+  if [ -n "$2" ]; then
+    chiefd_group_alive "$2"
+  else
+    kill -0 "$1" 2>/dev/null
+  fi
+}
+
+# chiefd_spawn_served <work> <port> <db> <log> [env assignments...] — start
+# chiefd in its own process group, detached from the lane's, and record its pid
+# in CHIEFD_PID and that group id in CHIEFD_PGID. setsid makes the spawned pid
+# the group leader, so the pgid is the pid, and recording it at spawn is what
+# lets the stop reach the group after chiefd exits. The remaining argv
+# (DEVTEAM_MROOT=… form) lands as the command's own environment.
+# CHIEFD_SPAWN_DIR, when set, is the working directory chiefd runs in (the
+# record root the plugin seam resolves from).
+chiefd_spawn_served() {
+  local work=$1 port=$2 db=$3 log=$4
+  shift 4
+  # The pid must be the chiefd's: a `( cd … && setsid … ) &` subshell forks,
+  # so $! is the subshell and the chiefd escapes the stop (CDT-887 P1 caught
+  # exactly that leak). One backgrounded chain of execs keeps $! == chiefd.
+  if [ -n "${CHIEFD_SPAWN_DIR:-}" ]; then
+    setsid env "$@" sh -c 'cd "$1" && exec "$2/chiefd" -addr "127.0.0.1:$3" -db "$4"' \
+      chiefd-spawn "$CHIEFD_SPAWN_DIR" "$work" "$port" "$db" >"$log" 2>&1 &
+  else
+    setsid env "$@" "$work/chiefd" -addr "127.0.0.1:$port" -db "$db" \
+      >"$log" 2>&1 &
+  fi
+  CHIEFD_PID=$!
+  CHIEFD_PGID=$CHIEFD_PID
+}
+
+# chiefd_stop — stop the lane's chiefd: SIGTERM to its recorded group, SIGKILL
+# after a bounded wait, then reap the tracked pid. The group kill runs whether
+# or not the tracked pid lives: the spawn leads its own group (setsid) and an
+# exited chiefd can leave group members behind (CDT-887 TL). A caller that
+# tracked a bare pid with no CHIEFD_PGID is stopped as a single process
+# (chiefd_target_kill). Every wait carries its own deadline (SPEC-061).
+chiefd_stop() {
+  local pid=${CHIEFD_PID:-} pgid=${CHIEFD_PGID:-} deadline
+  [ -n "$pid" ] || return 0
+  chiefd_target_kill "$pid" "$pgid" TERM
+  deadline=$((SECONDS + 10))
+  while chiefd_target_alive "$pid" "$pgid" && [ "$SECONDS" -lt "$deadline" ]; do
+    sleep 0.1
+  done
+  if chiefd_target_alive "$pid" "$pgid"; then
+    chiefd_target_kill "$pid" "$pgid" KILL
+    deadline=$((SECONDS + 5))
+    while chiefd_target_alive "$pid" "$pgid" && [ "$SECONDS" -lt "$deadline" ]; do
+      sleep 0.1
+    done
+  fi
+  wait "$pid" 2>/dev/null
+  CHIEFD_PID=""
+  CHIEFD_PGID=""
+  return 0
+}
+
+# chiefd_cleanup — the trap's body: stop the server, then remove $WORK.
+chiefd_cleanup() {
+  chiefd_stop
+  [ -n "${WORK:-}" ] && rm -rf "$WORK"
+  return 0
+}
+
+# chiefd_install_trap — the lane's one cleanup trap, installed the moment
+# $WORK exists. A signal stops the server, removes $WORK, and ends the lane.
+chiefd_install_trap() {
+  trap 'chiefd_cleanup' EXIT
+  trap 'chiefd_cleanup; trap - EXIT; exit 129' HUP
+  trap 'chiefd_cleanup; trap - EXIT; exit 143' INT
+  trap 'chiefd_cleanup; trap - EXIT; exit 143' TERM
 }

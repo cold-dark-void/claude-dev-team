@@ -418,15 +418,14 @@ elif ! command -v go >/dev/null 2>&1; then
 else
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/chief-chat-today.XXXXXX") \
     || die "cannot create a temp dir under ${TMPDIR:-/tmp}"
-  trap 'rm -rf "$WORK"' EXIT INT TERM
+  chiefd_install_trap
   if ! ( cd "$PLANE" && CGO_ENABLED=0 go build -o "$WORK/chiefd" ./cmd/chiefd ) \
     >"$WORK/build.log" 2>&1; then
     sed -n '1,20p' "$WORK/build.log" >&2
     row AC6 "chiefd builds" "the binary builds" "the build failed" FAIL
   else
     PORT=$((22000 + (RANDOM % 900)))
-    "$WORK/chiefd" -addr "127.0.0.1:$PORT" -db "$WORK/journal.db" >"$WORK/chiefd.log" 2>&1 &
-    CHIEFD_PID=$!
+    chiefd_spawn_served "$WORK" "$PORT" "$WORK/journal.db" "$WORK/chiefd.log"
     # A bounded start with a deadline: every path out of this loop leaves it.
     DEADLINE=$((SECONDS + 20))
     READY=0
@@ -438,7 +437,7 @@ else
     if [ "$READY" != "1" ]; then
       sed -n '1,10p' "$WORK/chiefd.log" >&2
       row AC6 "chiefd serves on loopback" "the API answers" "no answer in 20 s" FAIL
-      kill "$CHIEFD_PID" 2>/dev/null
+      chiefd_stop
     else
       code() { curl -s -o "$WORK/body.out" -w '%{http_code}' "http://127.0.0.1:$PORT$1"; }
       for P in /chat /today /needs /triage /summary /runs "/runs?view=list" \
@@ -497,8 +496,7 @@ else
       else
         row AC6 "the plain board read serves no ledger walk" "no today_cards" "absent" PASS
       fi
-      kill "$CHIEFD_PID" 2>/dev/null
-      wait "$CHIEFD_PID" 2>/dev/null
+      chiefd_stop
     fi
   fi
 fi

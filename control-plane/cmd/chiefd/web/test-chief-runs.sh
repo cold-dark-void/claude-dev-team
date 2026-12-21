@@ -765,14 +765,13 @@ elif ! command -v go >/dev/null 2>&1; then
 else
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/chief-runs.XXXXXX") \
     || die "cannot create a temp dir under ${TMPDIR:-/tmp}"
-  trap 'rm -rf "$WORK"' EXIT INT TERM
+  chiefd_install_trap
   if ! ( cd "$PLANE" && CGO_ENABLED=0 go build -o "$WORK/chiefd" ./cmd/chiefd ) >"$WORK/build.log" 2>&1; then
     sed -n '1,20p' "$WORK/build.log" >&2
     row AC2 "chiefd builds" "the binary builds" "the build failed" FAIL
   else
     PORT=$((21000 + (RANDOM % 900)))
-    "$WORK/chiefd" -addr "127.0.0.1:$PORT" -db "$WORK/journal.db" >"$WORK/chiefd.log" 2>&1 &
-    CHIEFD_PID=$!
+    chiefd_spawn_served "$WORK" "$PORT" "$WORK/journal.db" "$WORK/chiefd.log"
     # A bounded start: every path out of this loop carries the same deadline.
     DEADLINE=$((SECONDS + 20))
     READY=0
@@ -784,7 +783,7 @@ else
     if [ "$READY" != "1" ]; then
       sed -n '1,10p' "$WORK/chiefd.log" >&2
       row AC2 "chiefd serves on loopback" "the API answers" "chiefd never answered in 20 s" FAIL
-      kill "$CHIEFD_PID" 2>/dev/null
+      chiefd_stop
     else
       code() { curl -s -o "$WORK/body.out" -w '%{http_code}' "http://127.0.0.1:$PORT$1"; }
       for P in /runs "/runs?view=list" "/runs?view=board" "/runs?view=timeline" "/runs?view=bogus" \
@@ -825,8 +824,7 @@ else
       else
         row AC2 "GET /static/app.js keeps its handler" "200 and the shipped app" "$C" FAIL
       fi
-      kill "$CHIEFD_PID" 2>/dev/null
-      wait "$CHIEFD_PID" 2>/dev/null
+      chiefd_stop
     fi
   fi
 fi

@@ -48,14 +48,19 @@ const (
 // Each frame goes out through its own sed process, whose exit flushes it: the
 // question frame is 351 bytes and would sit in a shared buffer, and a question
 // that never reaches the capture parks nothing.
+//
+// Every read ends the script on stdin EOF (`|| exit 0`, SPEC-061 AC1): a
+// session whose client closed its stdin must not block forever on a read that
+// will never arrive — the fake host ends on EOF, and the run's cleanup kills
+// the process group whatever remains of the script.
 func askChildScript() string {
 	return `T="$CDT883_TEST_TRANSCRIPT"; R="$CDT883_TEST_READS"; : > "$R"
-read a; printf '%s\n' "$a" >> "$R"
-read b; printf '%s\n' "$b" >> "$R"
-read c; printf '%s\n' "$c" >> "$R"
+read a || exit 0; printf '%s\n' "$a" >> "$R"
+read b || exit 0; printf '%s\n' "$b" >> "$R"
+read c || exit 0; printf '%s\n' "$c" >> "$R"
 sed -n '4p' "$T"; sed -n '5p' "$T"; sed -n '7p' "$T"; sed -n '8p' "$T"
 sed -n '9p' "$T"; sed -n '10p' "$T"
-read ans; printf '%s\n' "$ans" >> "$R"
+read ans || exit 0; printf '%s\n' "$ans" >> "$R"
 sed -n '12p' "$T"; sed -n '13p' "$T"; sed -n '14p' "$T"
 sleep 30`
 }

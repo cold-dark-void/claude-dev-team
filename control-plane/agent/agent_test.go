@@ -112,11 +112,16 @@ func startReq(runID, script string) StartRequest {
 	}
 }
 
-// supervise runs the supervisor and delivers its terminal error.
+// supervise runs the supervisor and delivers its terminal error. The
+// t.Cleanup (SPEC-061 AC1) stops the run on every exit path — a test that
+// fails on the way to its own stop leaves no fake host, no `sleep`
+// grandchild, and no unreaped child behind: the agent's stop kills the
+// runner's whole process group.
 func supervise(t *testing.T, a *Agent, eng *journal.Engine, req StartRequest) <-chan error {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- a.Supervise(context.Background(), eng, req) }()
+	t.Cleanup(func() { _ = a.Stop(context.Background(), eng, req.RunID, time.Second) })
 	return done
 }
 

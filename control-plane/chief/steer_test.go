@@ -483,7 +483,10 @@ const grokSeamSessionID = "01a20e68-d7e1-4cd0-9eb8-915deef00695"
 // acpHandshakeDrain is the client half of the ACP transport the node agent
 // writes before the session opens — initialize, notifications/initialized,
 // session/new (CDT-679 AC1). The Grok child reads these three frames first.
-const acpHandshakeDrain = `read a; read b; read c; `
+// Each read ends the fake host on stdin EOF (`|| exit 0`, SPEC-061 AC1): a
+// client that closed its stdin must not leave the session shell blocked
+// forever on a read that will never arrive.
+const acpHandshakeDrain = `read a || exit 0; read b || exit 0; read c || exit 0; `
 
 // The two frames probe P-GK-PREMISE pins on a live Grok session (SPEC-044
 // ### CDT-884 AC1/AC2): MCP init completed, then the `session_info_update` witness

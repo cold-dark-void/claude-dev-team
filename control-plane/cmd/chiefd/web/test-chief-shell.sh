@@ -477,14 +477,13 @@ elif ! command -v go >/dev/null 2>&1; then
 else
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/chief-shell.XXXXXX") \
     || die "cannot create a temp dir under ${TMPDIR:-/tmp}"
-  trap 'rm -rf "$WORK"' EXIT INT TERM
+  chiefd_install_trap
   if ! ( cd "$PLANE" && CGO_ENABLED=0 go build -o "$WORK/chiefd" ./cmd/chiefd ) >"$WORK/build.log" 2>&1; then
     sed -n '1,20p' "$WORK/build.log" >&2
     row AC5 "chiefd builds" "the binary builds" "the build failed" FAIL
   else
     PORT=$((21000 + (RANDOM % 900)))
-    "$WORK/chiefd" -addr "127.0.0.1:$PORT" -db "$WORK/journal.db" >"$WORK/chiefd.log" 2>&1 &
-    CHIEFD_PID=$!
+    chiefd_spawn_served "$WORK" "$PORT" "$WORK/journal.db" "$WORK/chiefd.log"
     # A bounded start: every path out of this loop carries the same deadline.
     DEADLINE=$((SECONDS + 20))
     READY=0
@@ -496,7 +495,7 @@ else
     if [ "$READY" != "1" ]; then
       sed -n '1,10p' "$WORK/chiefd.log" >&2
       row AC5 "chiefd serves on loopback" "the API answers" "chiefd never answered in 20 s" FAIL
-      kill "$CHIEFD_PID" 2>/dev/null
+      chiefd_stop
     else
       code() { curl -s -o "$WORK/body.out" -w '%{http_code}' "http://127.0.0.1:$PORT$1"; }
       for P in /needs /runs "/runs?view=board" "/runs?view=timeline" /chat /today \
@@ -524,8 +523,7 @@ else
       else
         row AC5 "GET /board serves the shell" "the rail and the Runs head" "the body names neither" FAIL
       fi
-      kill "$CHIEFD_PID" 2>/dev/null
-      wait "$CHIEFD_PID" 2>/dev/null
+      chiefd_stop
     fi
   fi
 fi

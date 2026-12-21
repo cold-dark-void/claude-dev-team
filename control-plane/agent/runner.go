@@ -317,6 +317,11 @@ func (n Native) Start(spec Spec) (Process, error) {
 	}
 	cmd := exec.Command(spec.Command, spec.Args...)
 	cmd.Dir = spec.Dir
+	// The child leads its own process group (SPEC-061 AC1): Stop and Signal
+	// signal the group, so the grandchildren a host CLI spawns (sleep, sh -c)
+	// die with it instead of surviving as orphans that hold a run's scope
+	// loaded.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// The base is the agent's own environment on every spawn, so an empty
 	// spec.Env still inherits it — minus the cap keys, which a run with no
 	// caps must not pick up from a parent that exported them.
@@ -544,14 +549,19 @@ func (p *nativeProcess) Stop(grace time.Duration) error {
 	}
 	if err := p.Signal(syscall.SIGTERM); err != nil {
 		// A child that already exited cannot be signalled; report its wait
-		// result instead of a signal error.
+		// result instead of a signal error. The group sweep below still runs:
+		// the child's exit leaves the group (its grandchildren) alive.
 		if !processGone(err) {
 			return fmt.Errorf("agent: stop pid %d: %w", p.PID(), err)
 		}
+		p.killGroupSweep()
 		return p.Wait()
 	}
 	select {
 	case <-p.done:
+		// The direct child exited within the grace; a grandchild it left in
+		// the group must not outlive the stop (SPEC-061 AC2).
+		p.killGroupSweep()
 		return p.waitErr
 	case <-time.After(grace):
 	}
@@ -561,8 +571,26 @@ func (p *nativeProcess) Stop(grace time.Duration) error {
 	return p.Wait()
 }
 
-// Signal sends one signal to the child.
+// killGroupSweep SIGKILLs the child's process group and ignores every error:
+// the direct child exiting does not end the group, so the sweep is the stop's
+// last word on any survivor (SPEC-061 AC2). An empty group answers ESRCH; a
+// daemon that re-setid'd leads a group this sweep does not own — the shim's
+// scope-end kill covers that shape.
+func (p *nativeProcess) killGroupSweep() {
+	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+}
+
+// Signal sends one signal to the child and its whole process group
+// (SPEC-061 AC1): the stop reaches the grandchildren the child spawned, not
+// the direct child alone. A child that exec'd setsid (a daemon) leads no
+// group this signal can deliver — ESRCH there falls back to the direct
+// process, whose exit Stop still proves with the wait.
 func (p *nativeProcess) Signal(sig syscall.Signal) error {
+	if err := syscall.Kill(-p.cmd.Process.Pid, sig); err == nil {
+		return nil
+	} else if !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
 	return p.cmd.Process.Signal(sig)
 }
 

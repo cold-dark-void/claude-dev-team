@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -64,6 +66,10 @@ func Serve(ctx context.Context, cfg Config) error {
 	if cfg.Spec.RunID == "" || cfg.Spec.Command == "" {
 		return fmt.Errorf("%w: a shim needs a run id and a runner command", ErrInvalid)
 	}
+	// SPEC-061 AC3: the run's scope ends with the run. On every exit path the
+	// shim kills every process still in its own scope cgroup, so the transient
+	// scope unloads instead of staying loaded on leftover processes.
+	defer killScopeLeftovers(cfg.Spec.ScopeUnit, cfg.Logf)
 	path := cfg.SocketPath
 	if path == "" {
 		var err error
@@ -198,6 +204,110 @@ func (s *server) log(format string, args ...any) {
 }
 
 func dirOf(path string) string { return filepath.Dir(path) }
+
+// ---------------------------------------------------------------------------
+// The scope's end (SPEC-061 AC3): when the run's shim exits, every process
+// still in its own scope cgroup is killed, so the transient scope unloads with
+// the run instead of staying loaded on leftovers. The kill reads ONLY the
+// shim's own scope — the cgroup this process sits in, named by the launch
+// spec — never a foreign cgroup, and it is inert on a host with no cgroup v2
+// reading (the shape every shim test runs in: an injected seam, or a scope
+// name that is not this process's own cgroup).
+
+// cgroupRoot is the cgroup v2 mount the scope's cgroup.procs are read from.
+// A var (not const) so the production-reading pin can point it at a temp tree.
+var cgroupRoot = "/sys/fs/cgroup"
+
+// The reading seams of the scope end, injected by the red/green pins so they
+// run with no systemd manager and no real scope.
+var (
+	scopeSelfCgroup  = readSelfCgroupPath
+	scopeProcsOf     = readScopeProcs
+	scopeKillProcess = syscall.Kill
+)
+
+// readSelfCgroupPath is this process's own cgroup path (the cgroup v2 "0::"
+// line of /proc/self/cgroup). ok=false is a host with no v2 reading.
+func readSelfCgroupPath() (string, bool) {
+	raw, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if rest, found := strings.CutPrefix(line, "0::"); found {
+			if p := strings.TrimSpace(rest); p != "" && p != "/" {
+				return p, true
+			}
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// readScopeProcs lists the pids holding the cgroup at the unit-relative path.
+func readScopeProcs(rel string) ([]int, error) {
+	raw, err := os.ReadFile(filepath.Join(cgroupRoot, rel, "cgroup.procs"))
+	if err != nil {
+		return nil, err
+	}
+	var out []int
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		pid, err := strconv.Atoi(line)
+		if err != nil {
+			return nil, fmt.Errorf("shim: cgroup.procs line %q: %w", line, err)
+		}
+		out = append(out, pid)
+	}
+	return out, nil
+}
+
+// killScopeLeftovers is the scope end: every pid still in the shim's own
+// scope cgroup is SIGKILLed, so the transient scope unloads with the run. The
+// kill is gated on the cgroup being the scope the launch spec named (the
+// basename of the self cgroup is `<scopeUnit>.scope`): a shim that never ran
+// in its own scope — the direct-serve test shape, the AC1 child-spawn host —
+// kills nothing. A kill that lands on an already-gone pid is the finished
+// shape, not a failure.
+func killScopeLeftovers(scopeUnit string, logf func(string, ...any)) {
+	if scopeUnit == "" {
+		return
+	}
+	rel, ok := scopeSelfCgroup()
+	if !ok || filepath.Base(rel) != scopeUnit+".scope" {
+		return
+	}
+	pids, err := scopeProcsOf(rel)
+	if err != nil {
+		if logf != nil {
+			logf("shim: the scope %s cannot be read at exit (%v) — its processes "+
+				"may hold the unit loaded (SPEC-061 AC3)", scopeUnit, err)
+		}
+		return
+	}
+	self := os.Getpid()
+	var killed []int
+	for _, pid := range pids {
+		if pid <= 0 || pid == self {
+			continue
+		}
+		if err := scopeKillProcess(pid, syscall.SIGKILL); err != nil &&
+			!errors.Is(err, syscall.ESRCH) && !errors.Is(err, os.ErrProcessDone) {
+			if logf != nil {
+				logf("shim: the scope %s leaves pid %d unkilled: %v", scopeUnit, pid, err)
+			}
+			continue
+		}
+		killed = append(killed, pid)
+	}
+	if len(killed) > 0 && logf != nil {
+		logf("shim: the scope %s ends with the run — killed %d leftover process(es) %v",
+			scopeUnit, len(killed), killed)
+	}
+}
 
 // spawn starts the runner as this shim's child. The environment is the spec's
 // verbatim: the launcher resolved it (the agent's own child-environment rule

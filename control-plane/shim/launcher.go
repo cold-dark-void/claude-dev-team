@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -26,6 +28,26 @@ const probeBound = 10 * time.Second
 // `systemd-run --user --scope`, so a run cannot leave chiefd's cgroup and the
 // caller spawns the runner as its own child instead.
 var ErrNoScope = errors.New("shim: systemd-run --user --scope is unavailable")
+
+// ErrScopeLoaded is the SPEC-061 AC3 refusal: the transient scope with the
+// same unit name this launch is about to request is already loaded — a
+// previous run's scope is still held by leftover processes — and systemd
+// refuses a second unit of the same active name. The error names the unit and
+// every leftover process (pid and argv), so the operator sees what holds the
+// scope; the launch is refused, never re-attempted within the same call.
+var ErrScopeLoaded = errors.New("shim: the run's scope unit is already loaded")
+
+// ScopeProcess is one leftover process inside a loaded scope.
+type ScopeProcess struct {
+	PID  int
+	Argv []string
+}
+
+// ScopeState is the pre-launch reading of a same-name scope: is the unit
+// (without its `.scope` suffix) loaded at all, and which processes it holds.
+// It is the seam the launcher checks before systemd-run; tests inject it,
+// production reads the scope's own cgroup (scopeStateFromCgroup).
+type ScopeState func(unit string) (procs []ScopeProcess, loaded bool)
 
 // Launcher starts one run's shim detached from this process, in its own
 // transient systemd scope (SPEC-044 CDT-829 AC1). It is the shape containerd
@@ -47,6 +69,9 @@ type Launcher struct {
 	LookPath func(string) (string, error)
 	// Dial is the handshake seam, injected by tests.
 	Dial func(runID string, bound time.Duration) (*Client, error)
+	// ScopeState is the pre-launch reading of the same-name scope (SPEC-061
+	// AC3), injected by tests. Nil is the production cgroup reading.
+	ScopeState ScopeState
 
 	probeOnce sync.Once
 	probeOK   bool
@@ -115,6 +140,20 @@ func (l *Launcher) Launch(spec Spec) (*Client, error) {
 		return nil, err
 	}
 	spec.ScopeUnit = l.scopeName(spec.RunID)
+	// SPEC-061 AC3: a same-name scope still loaded is a named refusal, not a
+	// silent loop. systemd refuses a second unit of the same active name; the
+	// launcher reads the scope's own cgroup first and names the unit and each
+	// leftover process, so the resume and the takeover report say what holds
+	// the scope. The launch is not re-attempted within this call.
+	if procs, loaded := l.scopeState(spec.ScopeUnit); loaded {
+		// The refusal removes only a run dir this attempt owns. A live shim
+		// of the same run answers on the socket — deleting its dir would
+		// disconnect a running shim, so the dir stays (CDT-887 TL).
+		if path, err := SocketPath(spec.RunID); err != nil || !socketLive(path) {
+			l.fail(spec.RunID)
+		}
+		return nil, ScopeLoadedError(spec.ScopeUnit, procs)
+	}
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		return nil, fmt.Errorf("shim: spec: %w", err)
@@ -202,6 +241,134 @@ func (l *Launcher) prefix() string {
 // same active name.
 func (l *Launcher) scopeName(runID string) string {
 	return fmt.Sprintf("%s-%s-%d", l.prefix(), runID, os.Getpid())
+}
+
+// scopeState answers the pre-launch reading of one unit: injected by the
+// red/green pins, production is the scope's own cgroup.
+func (l *Launcher) scopeState(unit string) ([]ScopeProcess, bool) {
+	if l.ScopeState != nil {
+		return l.ScopeState(unit)
+	}
+	return scopeStateFromCgroup(unit)
+}
+
+// ScopeLoadedError words the refusal: the unit and every leftover process
+// (pid and argv), so the resume error and the takeover report line name what
+// holds the scope (SPEC-061 AC3). Exported so the chief pins drive the real
+// wording — a copy of the sentence here and a copy there drift apart.
+// A scope torn down asynchronously (the AC3 scope-end kill, an orphan sweep)
+// can still read loaded when the next launch lands: that launch is refused
+// with this name, never re-attempted in the same call; systemd's teardown
+// retires the unit and the next call launches.
+func ScopeLoadedError(unit string, procs []ScopeProcess) error {
+	var b strings.Builder
+	for _, p := range procs {
+		fmt.Fprintf(&b, "pid %d [%s]; ", p.PID, strings.Join(p.Argv, " "))
+	}
+	leftovers := strings.TrimSuffix(b.String(), " ")
+	if leftovers == "" {
+		leftovers = "the cgroup names no process"
+	}
+	return fmt.Errorf("%w: %s.scope is loaded with %d leftover process(es): %s "+
+		"(SPEC-061 AC3) — the launch is refused, not re-attempted",
+		ErrScopeLoaded, unit, len(procs), leftovers)
+}
+
+// scopeStateFromCgroup is the production ScopeState: the unit is loaded when
+// its scope's cgroup exists on this host's cgroup v2 tree. A host with no v2
+// reading, an unreadable tree, and a unit name that is not a plain unit all
+// answer not-loaded — the pre-CDT-887 shape, never a false refusal.
+func scopeStateFromCgroup(unit string) ([]ScopeProcess, bool) {
+	if unit == "" || strings.ContainsAny(unit, `/\`) {
+		return nil, false
+	}
+	scope := unit + ".scope"
+	dir := ""
+	for _, cand := range scopeCgroupCandidates(scope) {
+		if _, err := os.Stat(filepath.Join(cand, "cgroup.procs")); err == nil {
+			dir = cand
+			break
+		}
+	}
+	if dir == "" {
+		return nil, false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "cgroup.procs"))
+	if err != nil {
+		// The unit unloaded between the stat and the read: not loaded.
+		return nil, false
+	}
+	var out []ScopeProcess
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		pid, err := strconv.Atoi(line)
+		if err != nil {
+			continue
+		}
+		out = append(out, ScopeProcess{PID: pid, Argv: procArgv(pid)})
+	}
+	return out, true
+}
+
+// scopeCgroupCandidates is where a `systemd-run --user --scope` unit's cgroup
+// sits under the v2 tree. On this box the live layout is
+// user.slice/user-<uid>.slice/user@<uid>.service/app.slice/<unit>.scope — the
+// user manager files transient scopes under app.slice. The manager's own
+// subdirs are globbed (the slice a scope lands in is the manager's business,
+// systemd 254+ uses app.slice), then the manager's root and the mount root
+// (a system-level launch) follow.
+func scopeCgroupCandidates(scope string) []string {
+	uid := strconv.Itoa(os.Getuid())
+	user := filepath.Join(cgroupRoot, "user.slice", "user-"+uid+".slice",
+		"user@"+uid+".service")
+	cands := []string{filepath.Join(user, "app.slice", scope)}
+	if subs, err := os.ReadDir(user); err == nil {
+		for _, e := range subs {
+			if e.IsDir() {
+				cands = append(cands, filepath.Join(user, e.Name(), scope))
+			}
+		}
+	}
+	return append(cands,
+		filepath.Join(user, "user.slice", scope),
+		filepath.Join(user, scope),
+		filepath.Join(cgroupRoot, scope))
+}
+
+// socketLive reports a listener answering on path: a shim of the same run is
+// running and owns the run dir.
+func socketLive(path string) bool {
+	c, err := net.DialTimeout("unix", path, 500*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+// procArgv is one process's argv from procfs; a kernel thread and an empty
+// cmdline answer the command name in place of argv.
+func procArgv(pid int) []string {
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		return nil
+	}
+	var argv []string
+	for _, part := range strings.Split(string(raw), "\x00") {
+		if part != "" {
+			argv = append(argv, part)
+		}
+	}
+	if len(argv) > 0 {
+		return argv
+	}
+	if comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil {
+		return []string{strings.TrimSpace(string(comm))}
+	}
+	return nil
 }
 
 func (l *Launcher) systemdRun() (string, error) {

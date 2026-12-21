@@ -2,11 +2,13 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -101,6 +103,96 @@ func exitSignal(err error) syscall.Signal {
 		return 0
 	}
 	return status.Signal()
+}
+
+// SPEC-061 AC1: a stop kills the runner's whole process group — the
+// grandchild the host CLI spawned dies with it, not the direct child alone.
+// Red on the pre-fix tree: Stop signalled only the direct child, so the
+// `sleep` grandchild survived (the incident's 61 leaked chiefd servers and
+// `sh -c read …` shells were exactly such survivors).
+func TestNativeRunnerStopKillsTheProcessGroup(t *testing.T) {
+	dir := t.TempDir()
+	gc := filepath.Join(dir, "grandchild.pid")
+	p, err := Native{Stdout: io.Discard, Stderr: io.Discard}.Start(Spec{
+		Command: "sh",
+		Args:    []string{"-c", "sleep 31 & printf '%s\\n' $! > " + gc + "; wait"},
+	})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	gpid := readRecordedPid(t, gc)
+	if err := p.Stop(0); err != nil {
+		// Stop's outcome is the child's wait result — the killed exit is the
+		// success shape (TestNativeRunnerStopIsTermThenKill's contract).
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("stop: %v", err)
+		}
+	}
+	assertPidDead(t, gpid, "the grandchild pid %d outlived Stop: the stop signalled the "+
+		"direct child alone (SPEC-061 AC1)")
+}
+
+// SPEC-061 AC2 (TL note): the direct child's exit does not end the group.
+// Stop of a child that exited by itself must still SIGKILL the surviving
+// group: here the child records a grandchild's pid and exits 0, and only the
+// group sweep reaches the orphaned grandchild. The grandchild ignores SIGTERM
+// (the ignore disposition rides through exec), so Stop's SIGTERM cannot be
+// what kills it — the test is red without the SIGKILL sweep.
+func TestNativeRunnerStopSweepsTheGroupOfAnExitedChild(t *testing.T) {
+	dir := t.TempDir()
+	gc := filepath.Join(dir, "grandchild.pid")
+	p, err := Native{Stdout: io.Discard, Stderr: io.Discard}.Start(Spec{
+		Command: "sh",
+		Args: []string{"-c", `sh -c 'trap "" TERM; printf "%s\n" $$ > "` + gc +
+			`"; exec sleep 31' & exit 0`},
+	})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	gpid := readRecordedPid(t, gc)
+	// The child exits on its own; Stop answers its wait result (the clean
+	// exit) — a signal-race variant answers the exit status. Both pass.
+	if err := p.Stop(time.Second); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("stop: %v", err)
+		}
+	}
+	assertPidDead(t, gpid, "the grandchild pid %d outlived Stop of its already-exited "+
+		"parent: Stop returned on the child's exit without sweeping the group (SPEC-061 AC2)")
+}
+
+// readRecordedPid reads the one pid the fake host wrote to path, bounded.
+func readRecordedPid(t *testing.T, path string) int {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if raw, err := os.ReadFile(path); err == nil {
+			var pid int
+			if _, err := fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &pid); err == nil && pid > 0 {
+				return pid
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the fake host never recorded its grandchild pid")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// assertPidDead waits (bounded) for pid to die, killing it and failing on
+// timeout. Every path out of the wait carries the deadline.
+func assertPidDead(t *testing.T, pid int, failFormat string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf(failFormat, pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // AC: a spawn of nothing is refused, fail-closed.

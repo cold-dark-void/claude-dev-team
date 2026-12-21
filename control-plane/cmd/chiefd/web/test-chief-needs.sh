@@ -670,8 +670,7 @@ elif [ -z "$ROOT" ]; then
 else
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/chief-needs.XXXXXX") \
     || die "cannot create a temp dir under ${TMPDIR:-/tmp}"
-  # shellcheck disable=SC2064
-  trap "rm -rf '$WORK'" EXIT INT TERM
+  chiefd_install_trap
   mkdir -p "$WORK/mroot/.claude/autopilot"
   if ! ( cd "$PLANE" && CGO_ENABLED=0 go build -o "$WORK/chiefd" ./cmd/chiefd \
     && CGO_ENABLED=0 go build -o "$WORK/seed" \
@@ -731,10 +730,9 @@ else
         > "$WORK/mroot/.claude-plugin/plugin.json" || die "cannot write the test manifest"
       ln -s "$ROOT/skills" "$WORK/mroot/skills/autopilot" \
         || die "cannot link the plugin skills"
-      ( cd "$WORK/mroot" && DEVTEAM_MROOT="$WORK/mroot" "$WORK/chiefd" \
-          -addr "127.0.0.1:$PORT" -db "$WORK/journal.db" \
-          >"$WORK/chiefd.log" 2>&1 ) &
-      CHIEFD_PID=$!
+      CHIEFD_SPAWN_DIR="$WORK/mroot" \
+        chiefd_spawn_served "$WORK" "$PORT" "$WORK/journal.db" "$WORK/chiefd.log" \
+        "DEVTEAM_MROOT=$WORK/mroot"
       # A bounded start; every wait below carries its own deadline.
       DEADLINE=$((SECONDS + 20))
       READY=0
@@ -749,7 +747,7 @@ else
         sed -n '1,10p' "$WORK/chiefd.log" >&2
         row AC4 "chiefd serves on loopback" "the API answers" \
           "chiefd never answered in 20 s" FAIL
-        kill "$CHIEFD_PID" 2>/dev/null
+        chiefd_stop
       else
         code() { curl -s -o "$WORK/body.out" -w '%{http_code}' "http://127.0.0.1:$PORT$1"; }
         post() { # path body -> the status; the body lands in body.out
@@ -954,8 +952,7 @@ else
         else
           row AC7 "GET /static/app.js" "200" "$C" FAIL
         fi
-        kill "$CHIEFD_PID" 2>/dev/null
-        wait "$CHIEFD_PID" 2>/dev/null
+        chiefd_stop
       fi
     fi
   fi

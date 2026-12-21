@@ -451,7 +451,7 @@ elif ! command -v go >/dev/null 2>&1; then
 else
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/chief-run-detail.XXXXXX") \
     || die "cannot create a temp dir under ${TMPDIR:-/tmp}"
-  trap 'rm -rf "$WORK"' EXIT INT TERM
+  chiefd_install_trap
   # The record root chiefd reads its decision cards from, and the journal the
   # run lives in. The lane seeds one run with a ticket, so the read answers a
   # real served row and the ledger walk is the shipped one.
@@ -476,9 +476,8 @@ else
       row AC6 "the lane seeds a served run" "the journal holds one run" "the seed failed" FAIL
     else
       PORT=$((22000 + (RANDOM % 900)))
-      DEVTEAM_MROOT="$WORK/mroot" "$WORK/chiefd" -addr "127.0.0.1:$PORT" \
-        -db "$WORK/journal.db" >"$WORK/chiefd.log" 2>&1 &
-      CHIEFD_PID=$!
+      chiefd_spawn_served "$WORK" "$PORT" "$WORK/journal.db" "$WORK/chiefd.log" \
+        "DEVTEAM_MROOT=$WORK/mroot"
       # A bounded start; every wait below carries its own deadline.
       DEADLINE=$((SECONDS + 20))
       READY=0
@@ -490,7 +489,7 @@ else
       if [ "$READY" != "1" ]; then
         sed -n '1,10p' "$WORK/chiefd.log" >&2
         row AC8 "chiefd serves on loopback" "the API answers" "chiefd never answered in 20 s" FAIL
-        kill "$CHIEFD_PID" 2>/dev/null
+        chiefd_stop
       else
         code() { curl -s -o "$WORK/body.out" -w '%{http_code}' "http://127.0.0.1:$PORT$1"; }
         # The seeded run is the board's own row.
@@ -634,8 +633,7 @@ JSON
             row AC8 "GET $P (outside the table)" "404" "$C" FAIL
           fi
         done
-        kill "$CHIEFD_PID" 2>/dev/null
-        wait "$CHIEFD_PID" 2>/dev/null
+        chiefd_stop
       fi
     fi
   fi
