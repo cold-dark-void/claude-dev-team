@@ -72,7 +72,9 @@ func cdt855TSetEnv(t *testing.T) cdt855TFiles {
 func cdt855TScript() string {
 	return acpHandshakeDrain +
 		`printf '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"` + grokSeamSessionID + `"}}\n'; ` +
+		acpMCPInitAnswer +
 		`read p; printf '%s\n' "$p" >> "$CDT855T_FRAMES"; ` +
+		acpTurnBeginAnswer +
 		`printf '%s\n' '` + cdt855ToolOpen + `'; ` +
 		`printf 'ready\n' >> "$CDT855T_PHASE"; ` +
 		`( while :; do printf '%s\n' '` + cdt855ToolDone + `'; sleep 0.2; done ) & ` +

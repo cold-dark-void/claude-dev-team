@@ -3,6 +3,8 @@ package hostadapter
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
@@ -146,6 +148,20 @@ type spec struct {
 	// operator: a blank answer writes no frame, because a run that picks its own
 	// option is the CDT-854 class of bug (AC3).
 	AskAnswerFrame func(ask acpwire.AskRequest, answer string) (string, bool)
+
+	// MCPInitFromLine decodes the frame that names the host's MCP init as
+	// completed (SPEC-044 ### CDT-884 AC2, probe P-GK-PREMISE) — the moment the
+	// first premise prompt waits for. nil means the host streams no such frame:
+	// Claude Code, omp, and mini-swe name none, so their premise write keeps the
+	// CDT-665 write-side closure (AC8's fail-open).
+	MCPInitFromLine func(line string) bool
+
+	// TurnBeginFromLine decodes the turn-begin witness (SPEC-044 ### CDT-884
+	// AC1/AC4): the frame the host streams once a real model turn is running, the
+	// reading an `agent.premise` outcome closes `delivered: true` on. nil is the
+	// fail-open shape — for that host the frame write is the delivery its probe
+	// proved (CDT-665, CDT-828), and the premise names no witness to wait for.
+	TurnBeginFromLine func(line string) bool
 }
 
 // The ACP request ids of the client handshake, pinned to the recorded probe
@@ -420,6 +436,124 @@ func grokPromptFrame(sessionID, message string, seq int) string {
 		"params", json.RawMessage(omniJSON(
 			"sessionId", sessionID,
 			"prompt", []any{json.RawMessage(omniJSON("type", "text", "text", message))})))
+}
+
+// EnvGrokSkillNamespace names the plugin namespace the premise's leading slash
+// command is qualified with (SPEC-044 ### CDT-884 AC7). "none" leaves the command
+// bare; any other value is the namespace, verbatim. Unset, the namespace is
+// resolved from what the host has installed (grokSkillNamespace).
+const EnvGrokSkillNamespace = "DEVTEAM_GROK_SKILL_NAMESPACE"
+
+// grokSkillNamespaces is the preference order of the plugin channels, and
+// grokSkillCommands the plugin slash commands the control plane routes as a
+// premise. Only these words are qualified: a host command (`/help`, `/compact`,
+// any word that names no dev-team skill) travels untouched, and qualifying it
+// would be a rewrite the CLI never asked for.
+var (
+	grokSkillNamespaces = []string{"dev-team-edge", "dev-team"}
+	grokSkillCommands   = map[string]bool{
+		"orchestrate": true, "kickoff": true, "epic": true, "debug": true,
+		"brainstorm": true,
+	}
+)
+
+// grokSkillNamespace resolves the namespace the premise's slash command is
+// qualified with (SPEC-044 ### CDT-884 AC7). The CLI resolves a bare slash word
+// across every installed plugin, and with the plugin installed on two channels
+// the word is ambiguous: the probe's bare `/orchestrate …` prompt was answered
+// locally, in 329 ms, by `/orchestrate names more than one skill; run
+// /dev-team-edge:orchestrate or /dev-team:orchestrate.` with no model turn at all
+// (recorded: testdata/grok-acp-premise-slash-hint-frames.jsonl), before
+// `mcp_init_completed` and after it alike. The namespaced word names one skill:
+// the probe's same prompt sent as `/dev-team-edge:orchestrate …` started turn 0
+// (recorded: testdata/grok-acp-premise-frames.jsonl, with `turn_started`
+// `turn_number: 0` 1.0 s after `mcp_init_completed` in the host's events.jsonl).
+//
+// $DEVTEAM_GROK_SKILL_NAMESPACE wins. Otherwise the first channel the host has
+// installed wins, edge first (the channel the control plane's runs ride — AGENTS.md
+// § Pre-release arc scheme). A host with neither installed gets "" and the bare
+// command: a namespace the CLI does not know is a prompt that resolves to nothing,
+// which is worse than the ambiguity it cures.
+func grokSkillNamespace() string {
+	if v := strings.TrimSpace(os.Getenv(EnvGrokSkillNamespace)); v != "" {
+		if v == "none" {
+			return ""
+		}
+		return v
+	}
+	installed := installedSkillNamespaces()
+	for _, name := range grokSkillNamespaces {
+		if installed[name] {
+			return name
+		}
+	}
+	return ""
+}
+
+// installedSkillNamespaces names the plugin namespaces this user's host has,
+// read from the two install registries: the Grok install registry's plugins keys
+// (~/.grok/installed-plugins/registry.json) and the Claude plugin-cache channel
+// directories (~/.claude/plugins/cache/cold-dark-void/<ns>). A missing file, an
+// unreadable home, and a body that is not the recorded shape all answer the
+// namespaces the readable sources named — the resolution never fails a prompt.
+func installedSkillNamespaces() map[string]bool {
+	out := map[string]bool{}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return out
+	}
+	var reg struct {
+		Repos map[string]struct {
+			Plugins map[string]json.RawMessage `json:"plugins"`
+		} `json:"repos"`
+	}
+	if raw, err := os.ReadFile(filepath.Join(home,
+		filepath.FromSlash(".grok/installed-plugins/registry.json"))); err == nil &&
+		json.Unmarshal(raw, &reg) == nil {
+		for _, repo := range reg.Repos {
+			for ns := range repo.Plugins {
+				out[ns] = true
+			}
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(home,
+		filepath.FromSlash(".claude/plugins/cache/cold-dark-void"))); err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				out[e.Name()] = true
+			}
+		}
+	}
+	return out
+}
+
+// grokPremisePrompt renders a run's premise onto the prompt form the probe pins
+// (SPEC-044 ### CDT-884 AC7): a premise that opens with a plugin slash command in
+// its bare form gets the resolved namespace, so the CLI resolves it to the one
+// skill and starts a model turn instead of answering it locally. The premise text
+// itself travels whole — only the command word is qualified. A premise opening
+// with any other text, one whose word is a host command (not a dev-team skill),
+// one already namespaced, and every premise on a host that resolves no namespace
+// travel untouched.
+func grokPremisePrompt(premise, namespace string) string {
+	if namespace == "" || !strings.HasPrefix(premise, "/") {
+		return premise
+	}
+	word := premise[1:]
+	if i := strings.IndexAny(word, " \t\r\n"); i >= 0 {
+		word = word[:i]
+	}
+	if !grokSkillCommands[word] {
+		return premise
+	}
+	return "/" + namespace + ":" + premise[1:]
+}
+
+// grokPremiseFrame is the premise's first-turn frame: the ACP prompt frame
+// carrying the probe-pinned prompt form (Agent.deliverPrompt writes frames the
+// host's spec renders, so the form lives here and not in the agent).
+func grokPremiseFrame(sessionID, premise string, seq int) string {
+	return grokPromptFrame(sessionID, grokPremisePrompt(premise, grokSkillNamespace()), seq)
 }
 
 // grokHandshakeFrames is the client half of Grok's ACP transport (SPEC-044
@@ -826,7 +960,7 @@ var specs = map[Host]spec{
 		// reads (CDT-661), so a live ACP session is capture-named and both
 		// frames can name it.
 		SteerFrame:   grokPromptFrame,
-		PremiseFrame: frameNeedsSession(grokPromptFrame),
+		PremiseFrame: frameNeedsSession(grokPremiseFrame),
 		// grokPromptFrame names params.sessionId, so the steer frame addresses
 		// one session (AC2).
 		SteerFrameNeedsSession: true,
@@ -866,6 +1000,21 @@ var specs = map[Host]spec{
 		AskRequestFromLine:  acpwire.AskRequestFrame,
 		AskAnswerFrame:      acpAskAnswerFrame,
 		AskResolvedFromLine: acpwire.AskResolvedToolCallID,
+		// `_x.ai/mcp_initialized` is the session's MCP init completed — the moment
+		// the premise's first prompt waits for (SPEC-044 ### CDT-884 AC2, probe
+		// P-GK-PREMISE arm (a)): the read-only sessions show the first prompt
+		// answered locally before/around it, and the probe's prompt written once
+		// after it started turn 0.
+		MCPInitFromLine: acpwire.MCPInitFrame,
+		// `session/update` / `session_info_update` is the turn-begin witness the
+		// capture can read: the frame the probe's two model turns streamed 2–3 s
+		// into the turn and its local slash-command replies streamed never
+		// (CDT-884 AC1/AC4/AC7). `turn_started` itself rides only the host's
+		// events.jsonl, so it is no witness for this client. It is a side-effect
+		// frame — the host streams it because a turn derived a title — and the
+		// probe ran no resume, so its re-emission on a resumed/titled session is
+		// UNVERIFIED; such a session closes `delivered: false` at the bound.
+		TurnBeginFromLine: acpwire.TurnBeginFrame,
 	},
 
 	// omp — RPC mode is the steerable route (P-OMP-C-C: the

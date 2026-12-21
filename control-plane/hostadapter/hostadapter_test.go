@@ -763,6 +763,9 @@ func TestPremiseFramePerHost(t *testing.T) {
 	})
 
 	t.Run("grok ACP session/prompt waits for the session id", func(t *testing.T) {
+		// The premise here is plain text, so the namespace rewrites nothing — and
+		// it stays pinned so an exported operator value cannot move the frame.
+		t.Setenv(EnvGrokSkillNamespace, "dev-team-edge")
 		render, err := PremiseRoute(HostGrok)
 		if err != nil {
 			t.Fatalf("route: %v", err)
@@ -1380,10 +1383,18 @@ func TestLoadRouteReadsItsOwnRequestID(t *testing.T) {
 // session/prompt — into $CDT679_TEST_PROMPT_OUT. No test execs a host CLI.
 type acpShAgent struct{ A *agent.Agent }
 
+// The child answers the handshake from the CDT-679 recording, streams the MCP-init
+// completion frame, reads the premise's session/prompt (which arm (a) writes on
+// that frame), then streams the P-GK-PREMISE recording's turn-begin witness
+// (SPEC-044 ### CDT-884 AC1/AC4): the frame write alone leaves the premise pair
+// open, so the witness is what closes it delivered.
 const acpShChild = `read a; read b; read c; ` +
 	`printf '%s\n%s\n%s\n' "$a" "$b" "$c" > "$CDT679_TEST_HANDSHAKE_OUT"; ` +
 	`sed -n '1p;4p' "$CDT679_TEST_TRANSCRIPT"; ` +
-	`read p; printf '%s\n' "$p" > "$CDT679_TEST_PROMPT_OUT"`
+	`sed -n "${CDT884_TEST_MCP_LINE}p" "$CDT884_TEST_TRANSCRIPT"; ` +
+	`read p; printf '%s\n' "$p" > "$CDT679_TEST_PROMPT_OUT"; ` +
+	`sed -n "${CDT884_TEST_WITNESS_LINE}p" "$CDT884_TEST_TRANSCRIPT"; ` +
+	`sleep 1`
 
 func (s *acpShAgent) Supervise(ctx context.Context, eng *journal.Engine,
 	req agent.StartRequest, sessionOut io.Writer) error {
@@ -1406,29 +1417,85 @@ func (s *acpShAgent) Status(ctx context.Context, eng *journal.Engine,
 	return s.A.Status(ctx, eng, runID)
 }
 
+// startGrokACP is the Grok ACP integration seam every ACP proof here rides: the
+// recorded session as the child, the transcripts and record paths it reads, the
+// premise it is handed, and the skill namespace its prompt form resolves to (pinned
+// per test — never resolved from the operator's own install). It answers the run's
+// journal engine and the two files the child recorded: the three client handshake
+// frames, and the session/prompt frame it consumed.
+func startGrokACP(t *testing.T, runID, ticket, premise, namespace string) (
+	eng *journal.Engine, handshakeOut, promptOut string) {
+	t.Helper()
+	eng = newEngine(t)
+	dir := t.TempDir()
+	handshakeOut = filepath.Join(dir, "handshake.txt")
+	promptOut = filepath.Join(dir, "prompt.txt")
+	t.Setenv("CDT679_TEST_HANDSHAKE_OUT", handshakeOut)
+	t.Setenv("CDT679_TEST_PROMPT_OUT", promptOut)
+	t.Setenv("CDT679_TEST_TRANSCRIPT", filepath.Join("testdata", "grok-acp-session-frames.jsonl"))
+	t.Setenv("CDT884_TEST_TRANSCRIPT", filepath.Join("testdata", "grok-acp-premise-frames.jsonl"))
+	t.Setenv("CDT884_TEST_MCP_LINE", premiseMCPInitLine(t))
+	t.Setenv("CDT884_TEST_WITNESS_LINE", premiseWitnessLine(t))
+	t.Setenv(EnvGrokSkillNamespace, namespace)
+	a := &Adapter{Agent: &acpShAgent{A: agentNative(io.Discard)}}
+	if _, err := a.Start(context.Background(), eng, StartRequest{
+		RunID: runID, Host: HostGrok,
+		Ticket: ticket, Workflow: "orchestrate", Model: "sonnet",
+		Premise: premise,
+	}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	return eng, handshakeOut, promptOut
+}
+
+// acpPromptFrame is the session/prompt frame an ACP child consumed.
+type acpPromptFrame struct {
+	JSONRPC string `json:"jsonrpc"`
+	ID      int    `json:"id"`
+	Method  string `json:"method"`
+	Params  struct {
+		SessionID string `json:"sessionId"`
+		Prompt    []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"prompt"`
+	} `json:"params"`
+}
+
+// text is the one prompt text the frame carries.
+func (f acpPromptFrame) text(t *testing.T) string {
+	t.Helper()
+	if f.Method != "session/prompt" || len(f.Params.Prompt) != 1 {
+		t.Fatalf("frame is not the one session/prompt: %+v", f)
+	}
+	return f.Params.Prompt[0].Text
+}
+
+// grokPromptFrameOf reads the session/prompt frame the child recorded in the file
+// it was told to write — the exact bytes the production frame renderer put on the
+// child's stdin (the premise frame, or a steer's).
+func grokPromptFrameOf(t *testing.T, promptOut string) acpPromptFrame {
+	t.Helper()
+	raw, err := os.ReadFile(promptOut)
+	if err != nil {
+		t.Fatalf("the session recorded no premise frame: %v", err)
+	}
+	var f acpPromptFrame
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatalf("premise frame is not JSON: %v (%q)", err, raw)
+	}
+	return f
+}
+
 // AC1/AC2/AC4 end to end on the real host spec: the node agent writes the
 // probe's three frames in order, the capture reads result.sessionId off the
 // session/new response of the recorded transcript, the premise renders as the
 // first session/prompt naming that id, and the pair closes delivered.
 func TestGrokACPSessionOpensThroughTheAgent(t *testing.T) {
-	eng := newEngine(t)
-	dir := t.TempDir()
-	handshakeOut := filepath.Join(dir, "handshake.txt")
-	promptOut := filepath.Join(dir, "prompt.txt")
-	t.Setenv("CDT679_TEST_HANDSHAKE_OUT", handshakeOut)
-	t.Setenv("CDT679_TEST_PROMPT_OUT", promptOut)
-	t.Setenv("CDT679_TEST_TRANSCRIPT", filepath.Join("testdata", "grok-acp-session-frames.jsonl"))
+	const runID = "run-acp"
 	const wantSession = "01a20e68-d7e1-7bc0-9eb8-915deef0e64b"
-
-	a := &Adapter{Agent: &acpShAgent{A: agentNative(io.Discard)}}
-	runID := "run-acp"
-	if _, err := a.Start(context.Background(), eng, StartRequest{
-		RunID: runID, Host: HostGrok,
-		Ticket: "CDT-679", Workflow: "orchestrate", Model: "sonnet",
-		Premise: testPremise,
-	}); err != nil {
-		t.Fatalf("start: %v", err)
-	}
+	eng, handshakeOut, promptOut := startGrokACP(t, runID, "CDT-679", testPremise,
+		"dev-team-edge")
 
 	raw, err := os.ReadFile(handshakeOut)
 	if err != nil {
@@ -1470,30 +1537,15 @@ func TestGrokACPSessionOpensThroughTheAgent(t *testing.T) {
 	}
 
 	// The premise is the frame after the handshake, and it names the session
-	// the transcript's session/new response opened.
-	praw, err := os.ReadFile(promptOut)
-	if err != nil {
-		t.Fatalf("premise output: %v", err)
+	// the transcript's session/new response opened. A plain-text premise carries
+	// no command word, so the namespace rewrites nothing of it.
+	prompt := grokPromptFrameOf(t, promptOut)
+	if prompt.Params.SessionID != wantSession {
+		t.Errorf("premise frame names session %q, want %s", prompt.Params.SessionID,
+			wantSession)
 	}
-	var prompt struct {
-		JSONRPC string `json:"jsonrpc"`
-		Method  string `json:"method"`
-		Params  struct {
-			SessionID string `json:"sessionId"`
-			Prompt    []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"prompt"`
-		} `json:"params"`
-	}
-	if err := json.Unmarshal(praw, &prompt); err != nil {
-		t.Fatalf("premise frame is not JSON: %v (%q)", err, praw)
-	}
-	if prompt.Method != "session/prompt" || prompt.Params.SessionID != wantSession {
-		t.Errorf("premise frame = %q, want the session/prompt naming %s", praw, wantSession)
-	}
-	if len(prompt.Params.Prompt) != 1 || prompt.Params.Prompt[0].Text != testPremise {
-		t.Errorf("premise frame carries %v, want the premise text", prompt.Params.Prompt)
+	if got := prompt.text(t); got != testPremise {
+		t.Errorf("premise frame carries %q, want the premise text", got)
 	}
 
 	st, err := eng.RunState(context.Background(), runID)
@@ -2290,6 +2342,9 @@ func (s *acpResumeShAgent) Status(ctx context.Context, eng *journal.Engine,
 // journaled as the run's host session id, and a steer into the resumed session
 // rides session/prompt at the step boundary.
 func TestGrokResumeThroughTheAgentLoadsTheSessionAndSteers(t *testing.T) {
+	// The resumed session's frames are pinned by the recording; the namespace is
+	// pinned too so the run never resolves from the operator's own install.
+	t.Setenv(EnvGrokSkillNamespace, "dev-team-edge")
 	eng := newEngine(t)
 	dir := t.TempDir()
 	handshakeOut := filepath.Join(dir, "handshake.txt")
@@ -2354,33 +2409,16 @@ func TestGrokResumeThroughTheAgentLoadsTheSessionAndSteers(t *testing.T) {
 
 	// The steer rode the ACP prompt frame naming the loaded session — the
 	// resumed session is steerable, never refused for want of a route.
-	sraw, err := os.ReadFile(steerOut)
-	if err != nil {
-		t.Fatalf("steer output: %v", err)
-	}
-	var prompt struct {
-		Method string `json:"method"`
-		Params struct {
-			SessionID string `json:"sessionId"`
-			Prompt    []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"prompt"`
-		} `json:"params"`
-	}
-	if err := json.Unmarshal(sraw, &prompt); err != nil {
-		t.Fatalf("delivered frame is not JSON: %v (%q)", err, sraw)
-	}
+	prompt := grokPromptFrameOf(t, steerOut)
 	if prompt.Method != "session/prompt" || prompt.Params.SessionID != acpLoadedSession {
-		t.Errorf("delivered frame = %q, want the session/prompt naming %s",
-			sraw, acpLoadedSession)
+		t.Errorf("delivered frame = %+v, want the session/prompt naming %s",
+			prompt, acpLoadedSession)
 	}
-	if len(prompt.Params.Prompt) != 1 ||
-		prompt.Params.Prompt[0].Text !=
-			steerReq(HostGrok, acpLoadedSession).Message+
-				correctionTag(effectRow(t, eng, runID, "agent:steer:"+runID+"#1").Seq) {
-		t.Errorf("delivered frame carries %v, want the steer text with its correction link",
-			prompt.Params.Prompt)
+	wantSteer := steerReq(HostGrok, acpLoadedSession).Message +
+		correctionTag(effectRow(t, eng, runID, "agent:steer:"+runID+"#1").Seq)
+	if got := prompt.text(t); got != wantSteer {
+		t.Errorf("delivered frame carries %q, want the steer text with its correction "+
+			"link %q", got, wantSteer)
 	}
 
 	// The capture read the id off the load response, and the agent journaled

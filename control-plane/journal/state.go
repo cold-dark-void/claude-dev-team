@@ -415,6 +415,42 @@ func (s *State) SinceProgress(now time.Time) time.Duration {
 	return d
 }
 
+// PremiseNoTurn is the run's no-turn premise reading (SPEC-044 ### CDT-884 AC9):
+// the named cause an `agent.premise` outcome carries for a premise frame the
+// session never took as a turn, and the witness bound in seconds that reading
+// passed. A premise that began its turn, one that never reached the child, and one
+// still open all answer ok=false — the reading names a missing turn-begin and
+// nothing else. The reading is scoped to the run's newest `agent.premise` effect:
+// the journal is append-only, so a no-turn row from an earlier attempt is history
+// once a later premise row lands, and the newest row is the live reading. Effects
+// are in journal order, so the scan runs backwards and the first premise row
+// decides. The effect name is the node agent's own (agent.EffectPremise);
+// journal is the imported side of that edge, so the literal is the shared name.
+func (s *State) PremiseNoTurn() (cause string, waitS int64, ok bool) {
+	if s == nil {
+		return "", 0, false
+	}
+	for i := len(s.Effects) - 1; i >= 0; i-- {
+		e := s.Effects[i]
+		if e.Effect != "agent.premise" {
+			continue
+		}
+		if e.Pending() || len(e.Outcome) == 0 {
+			return "", 0, false
+		}
+		var o struct {
+			NoTurnBegin bool   `json:"no_turn_begin"`
+			Error       string `json:"error"`
+			TurnBeginWS int64  `json:"turn_begin_wait_s"`
+		}
+		if json.Unmarshal(e.Outcome, &o) != nil || !o.NoTurnBegin {
+			return "", 0, false
+		}
+		return o.Error, o.TurnBeginWS, true
+	}
+	return "", 0, false
+}
+
 // clone deep-copies the state so ReplayFrom never mutates a caller's snapshot.
 func (s *State) clone() *State {
 	if s == nil {

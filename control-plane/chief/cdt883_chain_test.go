@@ -52,7 +52,9 @@ func (s *cdt883ChainSeam) Supervise(ctx context.Context, eng *journal.Engine,
 // reaches the capture parks nothing.
 const cdt883ChainScript = acpHandshakeDrain +
 	`sed -n '4p' "$CDT883_TEST_TRANSCRIPT"; sed -n '5p' "$CDT883_TEST_TRANSCRIPT"; ` +
+	acpMCPInitAnswer +
 	`read p; printf '%s\n' "$p" >> "$CDT883_TEST_PREMISE_OUT"; ` +
+	acpTurnBeginAnswer +
 	`: > "$CDT883_TEST_READS"; ` +
 	`sed -n '7p' "$CDT883_TEST_TRANSCRIPT"; sed -n '8p' "$CDT883_TEST_TRANSCRIPT"; ` +
 	`sed -n '9p' "$CDT883_TEST_TRANSCRIPT"; sed -n '10p' "$CDT883_TEST_TRANSCRIPT"; ` +

@@ -36,7 +36,9 @@ const cdt874C3TurnEnd = `{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_tur
 func cdt874C3Script() string {
 	return acpHandshakeDrain +
 		`printf '%s\n' '` + cdt855SessionResp + `'; ` +
+		acpMCPInitAnswer +
 		`read p; printf '%s\n' "$p" >> "$CDT874C3_PREMISE_OUT"; ` +
+		acpTurnBeginAnswer +
 		`printf '%s\n' '` + cdt874C3TurnEnd + `'; ` +
 		`: > "$CDT874C3_TURNEND_OUT"; ` +
 		`( while [ ! -f "$CDT874C3_CLEAR_OUT" ]; do sleep 0.05; done; ` +

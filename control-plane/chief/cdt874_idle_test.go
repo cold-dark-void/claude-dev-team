@@ -35,7 +35,9 @@ const cdt874IdleTurnEnd = `{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_t
 func cdt874IdlePrelude() string {
 	return acpHandshakeDrain +
 		`printf '%s\n' '` + cdt855SessionResp + `'; ` +
+		acpMCPInitAnswer +
 		`read p; printf '%s\n' "$p" >> "$CDT874_PREMISE_OUT"; ` +
+		acpTurnBeginAnswer +
 		`printf '%s\n' '` + cdt874IdleTurnEnd + `'; ` +
 		`: > "$CDT874_IDLE_OUT"; `
 }

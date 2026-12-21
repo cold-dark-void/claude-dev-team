@@ -81,7 +81,9 @@ func cdt874C5SetEnv(t *testing.T) cdt874C5Files {
 func cdt874C5Prelude() string {
 	return acpHandshakeDrain +
 		`printf '%s\n' '` + cdt855SessionResp + `'; ` +
+		acpMCPInitAnswer +
 		`read p; printf '%s\n' "$p" >> "$CDT874C5_FRAMES"; ` +
+		acpTurnBeginAnswer +
 		`printf '%s\n' '` + cdt874C5TurnEnd + `'; ` +
 		`: > "$CDT874C5_TURNEND"; `
 }

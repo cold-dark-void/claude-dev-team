@@ -1952,11 +1952,7 @@ func (c *acpCapture) feed(t *testing.T, lines ...string) {
 // in recording order.
 func fixtureLines(t *testing.T, name string) []string {
 	t.Helper()
-	p, err := filepath.Abs(filepath.Join("..", "hostadapter", "testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(p)
+	raw, err := os.ReadFile(fixturePath(t, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1980,6 +1976,20 @@ const (
 	acpClientFrameCount = 3
 	acpCWDToken         = "__CWD__"
 )
+
+// fixturePath is one recorded fixture's absolute path — the form a child script
+// takes in its environment, and the file fixtureLines reads.
+func fixturePath(t *testing.T, name string) string {
+	t.Helper()
+	p, err := filepath.Abs(filepath.Join("..", "hostadapter", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("the recorded fixture %s: %v", name, err)
+	}
+	return p
+}
 
 // acpFixturePath is the recorded probe transcript, read across the package
 // boundary: the fake child answers from it and the client frames come from it

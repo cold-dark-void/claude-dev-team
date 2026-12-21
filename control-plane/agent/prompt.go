@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
@@ -57,6 +58,35 @@ type promptDelivery struct {
 	// only), the continue prompt puts the cause on the diagnostics channel
 	// (SPEC-054 AC8). seq is the intent row the close landed.
 	undelivered func(runID string, seq int64, cause string, bounded bool)
+
+	// premise is the turn-witness contract of a premise delivery, nil for every
+	// other prompt (SPEC-044 ### CDT-884 AC1/AC2/AC4). A host that names a
+	// turn-begin witness closes its premise pair on that witness and never on the
+	// frame write; a nil witness — the continue prompt, and every premise on a
+	// host whose spec names no witness — keeps the write-side closure CDT-665
+	// shipped (AC8's fail-open).
+	premise *premiseDelivery
+
+	// witness reads this spawn's two premise-delivery readings in one pass: the
+	// MCP-init completion stamp the first prompt waits for, the newest turn-begin
+	// witness (the reading a premise pair closes `delivered: true` on), and
+	// whether this host names that pair at all. named=false is the host that names
+	// no witness — the capture-less start included — and the pair closes on the
+	// write.
+	witness func() (mcpInitTS, turnBeginTS string, named bool)
+
+	// witnessBound is the whole turn-witness window: the hold on the first prompt
+	// while the host's MCP init runs, and the wait for the witness past the frame
+	// write, measured on one clock from the tick the frame became renderable
+	// (AC9: a named constant with a test seam). One bound, one clock — a host
+	// that names MCP init and never completes it spends the bound once, never
+	// twice.
+	witnessBound time.Duration
+
+	// noTurnBegin is the cause template a premise pair closes with when the
+	// witness never lands: it names the bound the %s renders, so the row says
+	// what passed (AC4).
+	noTurnBegin string
 }
 
 // deliverPrompt is the one journal-first prompt pipeline the session's prompts
@@ -103,6 +133,17 @@ func (a *Agent) deliverPrompt(ctx context.Context, m *run.Machine, token int64,
 	if text == "" {
 		return true, nil
 	}
+	// CDT-884 AC4: a premise frame this supervision wrote is not a delivered
+	// premise. The pair stays open until the host's turn-begin witness lands, so
+	// re-entry reads the witness and writes nothing — the prompt the child took
+	// is the prompt it took, and the witness is the only thing that closes it.
+	if p.premise != nil && p.witness != nil && !p.premise.wroteAt.IsZero() {
+		if pending == nil {
+			return true, nil
+		}
+		return a.closePremiseOnWitness(ctx, m, token, runID, p,
+			p.premise, pending, attempt, sessionID)
+	}
 
 	frame, ok := "", false
 	if p.frame != nil {
@@ -144,8 +185,46 @@ func (a *Agent) deliverPrompt(ctx context.Context, m *run.Machine, token int64,
 	}
 	// proc.Steer is the runner's frame writer: one JSON frame line on the
 	// child's stdin, the pipe the first turn and a correction already ride.
+	//
+	// The turn-witness window opens here, on the tick the frame became renderable,
+	// and one bound covers the whole of it. Arm (a) of SPEC-044 ### CDT-884 AC2,
+	// pinned by probe P-GK-PREMISE: the premise's first prompt rides the tick the
+	// host's MCP init completes on — the recorded sessions answered a prompt
+	// written before that frame with a local slash hint and no model turn at all.
+	// The gate is a bounded hold, never a refusal: a host that names no MCP-init
+	// frame (named=false), and one past the bound, get the write on this tick.
+	mcpTS, beginTS, named := "", "", false
+	if p.witness != nil && p.premise != nil {
+		if p.premise.witnessClock.IsZero() {
+			p.premise.witnessClock = nowOr(a.Now)
+		}
+		mcpTS, beginTS, named = p.witness()
+		if named && mcpTS == "" &&
+			nowOr(a.Now).Sub(p.premise.witnessClock) < p.witnessBound {
+			return false, nil
+		}
+	}
 	a.noteFrameID(runID, frame)
+	wroteAt := nowOr(a.Now)
 	writeErr := proc.Steer(frame)
+	if p.witness != nil && p.premise != nil && writeErr == nil && named {
+		p.premise.wroteAt = wroteAt
+		// Write-to-wire ≠ delivered (AC4): this host names a turn-begin witness,
+		// so the frame the child's stdin accepted closes nothing. A witness this
+		// stream already carried closes the pair on this tick; none leaves the pair
+		// pending and the next tick reads it. A child that dies in that window
+		// leaves the pair pending on purpose — the write is never a close, and the
+		// pending row is the takeover's cue to perform the premise once (AC8,
+		// CDT-665's crash window).
+		if witnessIsFresh(beginTS, wroteAt) {
+			return true, a.premiseOutcome(ctx, m, token, seq, p, attempt,
+				sessionID, map[string]any{"delivered": true, "turn_begin_ts": beginTS})
+		}
+		return false, nil
+	}
+	// AC8's fail-open: the host spec names no turn-begin decoder (named=false),
+	// so there is no witness to wait for and the premise keeps the write-side
+	// closure CDT-665 shipped.
 	outcome := map[string]any{"delivered": writeErr == nil, "attempt": attempt}
 	if sessionID != "" {
 		outcome["session_id"] = sessionID
@@ -159,6 +238,75 @@ func (a *Agent) deliverPrompt(ctx context.Context, m *run.Machine, token int64,
 	// A frame the child never received is the closed row above, not a failed
 	// run: the child is gone, and the exit path names the real cause.
 	return true, nil
+}
+
+// closePremiseOnWitness closes a premise pair whose frame this supervision wrote
+// (SPEC-044 ### CDT-884 AC1/AC4/AC9). The host's turn-begin witness is the
+// delivery: its stamp lands beside `delivered: true`, and a witness that landed
+// before the frame write is no witness for it. Past the named bound with no
+// witness the pair closes `delivered: false` with the cause naming that bound —
+// the reading the run's checks row carries (journal.State.PremiseNoTurn) and the
+// cause the ride-on ends on — never `delivered: true` for the write alone.
+//
+// The wait runs on the window's own clock, the tick the frame became renderable,
+// so the MCP-init hold and this witness wait share one bound: a host that names
+// MCP init and never emits it spends the bound once.
+func (a *Agent) closePremiseOnWitness(ctx context.Context, m *run.Machine, token int64,
+	runID string, p *promptDelivery, pd *premiseDelivery, row *journal.RecordedEffect,
+	attempt int, sessionID string) (bool, error) {
+	if _, beginTS, named := p.witness(); named && witnessIsFresh(beginTS, pd.wroteAt) {
+		return true, a.premiseOutcome(ctx, m, token, row.Seq, p, attempt,
+			sessionID, map[string]any{"delivered": true, "turn_begin_ts": beginTS})
+	}
+	clock := pd.witnessClock
+	if clock.IsZero() {
+		clock = pd.wroteAt
+	}
+	if nowOr(a.Now).Sub(clock) < p.witnessBound {
+		return false, nil
+	}
+	cause := fmt.Sprintf(p.noTurnBegin, p.witnessBound)
+	if err := a.premiseOutcome(ctx, m, token, row.Seq, p, attempt, sessionID,
+		map[string]any{"delivered": false, "error": cause, "no_turn_begin": true,
+			"turn_begin_wait_s": boundSeconds(p.witnessBound)}); err != nil {
+		return true, err
+	}
+	pd.undelivered = cause
+	return true, nil
+}
+
+// boundSeconds is a bound in whole seconds, rounded up, never 0: the reading the
+// checks row carries names the bound that passed, and a sub-second bound that
+// reads 0 s names nothing (SPEC-044 ### CDT-884 AC9).
+func boundSeconds(bound time.Duration) int64 {
+	s := int64(math.Ceil(bound.Seconds()))
+	if s < 1 {
+		return 1
+	}
+	return s
+}
+
+// witnessIsFresh reports whether a captured turn-begin witness can be the
+// witness for the frame written at wroteAt. The capture stamps at the journal's
+// second precision (journal.FormatTS), so the witness of a write lands in the
+// write's own second as often as the next: the compare happens at that
+// granularity, and a witness stamped in an earlier second predates the frame.
+func witnessIsFresh(ts string, wroteAt time.Time) bool {
+	at, err := journal.ParseTS(ts)
+	return err == nil && !at.Before(wroteAt.Truncate(time.Second))
+}
+
+// premiseOutcome closes one premise pair with the fields the CDT-884 readings
+// need: the attempt and the session every premise row carries, plus what the
+// close landed on — the witness's stamp, or the bounded no-turn cause.
+func (a *Agent) premiseOutcome(ctx context.Context, m *run.Machine, token int64,
+	seq int64, p *promptDelivery, attempt int, sessionID string, outcome map[string]any) error {
+	outcome["attempt"] = attempt
+	if sessionID != "" {
+		outcome["session_id"] = sessionID
+	}
+	_, err := m.Outcome(ctx, a.owner(), token, seq, p.effect, outcome)
+	return err
 }
 
 // settlePrompt closes a prompt pair that will never reach the child: the pair

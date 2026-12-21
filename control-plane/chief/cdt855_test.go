@@ -46,7 +46,9 @@ const (
 func cdt855Prelude(blockSleep string) string {
 	return acpHandshakeDrain +
 		`printf '%s\n' '` + cdt855SessionResp + `'; ` +
+		acpMCPInitAnswer +
 		`read p; printf '%s\n' "$p" >> "$CDT855_PREMISE_OUT"; ` +
+		acpTurnBeginAnswer +
 		`printf '%s\n' '` + cdt855ToolOpen + `'; ` +
 		`: > "$CDT855_BLOCK_OUT"; ` +
 		`sleep ` + blockSleep + `; ` +
@@ -532,7 +534,9 @@ func TestSteerWriteFailureClosesFailed(t *testing.T) {
 	// the supervisor's frame write lands on a closed pipe.
 	script := acpHandshakeDrain +
 		`printf '%s\n' '` + cdt855SessionResp + `'; ` +
+		acpMCPInitAnswer +
 		`read p; printf '%s\n' "$p" >> "$CDT855_PREMISE_OUT"; ` +
+		acpTurnBeginAnswer +
 		`printf '%s\n' '` + cdt855ToolOpen + `'; ` +
 		`: > "$CDT855_BLOCK_OUT"; ` +
 		`sleep 2.0; ` +

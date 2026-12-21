@@ -56,8 +56,10 @@ const acpToolFrameLine = `{"jsonrpc":"2.0","method":"session/update","params":{`
 
 const acpAnswerSeamScript = acpHandshakeDrain +
 	`printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"` + grokSeamSessionID + `"}}'; ` +
+	acpMCPInitAnswer +
 	`( while :; do printf '%s\n' '` + acpToolFrameLine + `'; sleep 0.2; done ) & ` +
 	`read p; printf '%s\n' "$p" >> "$CDT650_TEST_PREMISE_OUT"; ` +
+	acpTurnBeginAnswer +
 	`read s; printf '%s' "$s" > "$CDT650_TEST_STEER_OUT"; ` +
 	`id=$(printf '%s' "$s" | sed 's/.*"id":\([0-9]*\).*/\1/'); ` +
 	`sleep 4; ` +

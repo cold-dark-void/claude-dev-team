@@ -112,7 +112,9 @@ func cdt855RScript() string {
 		// on the resume's.
 		`sid=1; if [ "$n" != 1 ]; then sid=2; fi; ` +
 		`printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"` + grokSeamSessionID + `"}}\n' "$sid"; ` +
+		acpMCPInitAnswer +
 		`read p; printf '%s\n' "$p" >> "$CDT855R_FRAMES"; ` +
+		acpTurnBeginAnswer +
 		`printf '%s\n' '` + cdt855ToolOpen + `'; ` +
 		`printf 'ready %s\n' "$n" >> "$CDT855R_PHASE"; ` +
 		`( while :; do printf '%s\n' '` + cdt855ToolDone + `'; sleep 0.2; done ) & ` +

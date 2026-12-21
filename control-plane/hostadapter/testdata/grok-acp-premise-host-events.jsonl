@@ -1,0 +1,8 @@
+{"ts":"2026-12-20T12:10:30.495Z","type":"mcp_config_resolved","servers":[{"name":"linear","transport":"http","source":"local"}],"disabled":[]}
+{"ts":"2026-12-20T12:10:30.837Z","type":"mcp_server_starting","server_name":"linear","transport":"http","target":"https://mcp.linear.app/mcp","timeout_sec":30}
+{"ts":"2026-12-20T12:10:31.367Z","type":"mcp_server_connected","server_name":"linear","transport":"http","tool_count":74,"duration_ms":529}
+{"ts":"2026-12-20T12:10:31.368Z","type":"mcp_init_completed","total_servers":1,"succeeded":1,"failed":0,"auth_required":0,"total_tools":74,"duration_ms":530,"is_reinit":false}
+{"ts":"2026-12-20T12:10:32.362Z","type":"turn_started","session_id":"01a2935c-49c4-7163-a49d-0997429c40be","turn_number":0,"model_id":"glm5.3-flash-320b-a18b-8x512k-exl3-kv8-dflash2-tp2","yolo_mode":true,"conversation_message_count":3,"session_relationship":"primary","schema_version":"1.0"}
+{"ts":"2026-12-20T12:10:32.434Z","type":"loop_started","loop_index":0}
+{"ts":"2026-12-20T12:10:32.458Z","type":"phase_changed","phase":"waiting_for_model"}
+{"ts":"2026-12-20T12:10:39.472Z","type":"turn_ended","outcome":"cancelled","cancellation_category":"mid_turn_abort","cancellation_context":{"trigger":"shutdown"}}

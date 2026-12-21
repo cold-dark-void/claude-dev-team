@@ -1,0 +1,27 @@
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"__CWD__","mcpServers":[]}}
+{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"auth","sessionId":null}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"resolve_workspace","sessionId":null}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"folder_trust","sessionId":null}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"plugin_registry","sessionId":null}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"mcp_merge","sessionId":null}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"persistence_init","sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7"}}
+{"jsonrpc":"2.0","method":"_x.ai/mcp/servers_updated","params":{"mcpServers":[{"name":"linear","source":"local","type":"http"}]}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"spawn_session_actor","sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7"}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"agent_build","sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7"}}
+{"jsonrpc":"2.0","method":"_x.ai/mcp/init_progress","params":{"total":1,"connected":0,"sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7"}}
+{"jsonrpc":"2.0","id":1,"result":{"sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7","models":{"currentModelId":"opus"}}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"git_discovery","sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7"}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"finalize_response","sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7"}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"tool_overrides","sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7"}}
+{"jsonrpc":"2.0","method":"_x.ai/session/setup","params":{"method":"session/new","phase":"response_ready","sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7"}}
+{"jsonrpc":"2.0","method":"_x.ai/mcp/server_status","params":{"sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7","name":"linear","source":"local","status":"ready","reason":"initialized","tools":null}}
+{"jsonrpc":"2.0","method":"_x.ai/mcp/init_progress","params":{"total":1,"connected":1,"sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7"}}
+{"jsonrpc":"2.0","method":"_x.ai/mcp_initialized","params":{"sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7","mcpToolCount":74,"elapsedMs":540}}
+{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7","prompt":[{"type":"text","text":"/orchestrate CDT-0000 --tier=light. Probe only: do not run any command, do not edit any file, do not create anything; reply with exactly the word PONG and nothing else."}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"/orchestrate names more than one skill; run /dev-team-edge:orchestrate or /dev-team:orchestrate."}}}}
+{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7","update":{"sessionUpdate":"turn_completed","prompt_id":"69785330-8203-4630-845e-72a1ab1c2672","stop_reason":"end_turn","elapsed_ms":329},"_meta":{"eventId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7-4","agentTimestampMs":1797768632381}}}
+{"jsonrpc":"2.0","method":"_x.ai/session/prompt_complete","params":{"sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7","promptId":"69785330-8203-4630-845e-72a1ab1c2672","stopReason":"end_turn","agentResult":null}}
+{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn","_meta":{"sessionId":"01a2935c-49bf-7461-a6ad-fef57f59e7f7","requestId":"69785330-8203-4630-845e-72a1ab1c2672","promptId":"69785330-8203-4630-845e-72a1ab1c2672","totalTokens":0,"modelId":"glm5.3-flash-320b-a18b-8x512k-exl3-kv8-dflash2-tp2"}}}

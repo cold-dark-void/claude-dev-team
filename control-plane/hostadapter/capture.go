@@ -134,6 +134,15 @@ type Capture struct {
 	// the answer must echo, the tool call and session it binds, and the questions
 	// to put to the operator.
 	ask acpwire.AskRequest
+	// mcpInitTS is the moment the capture decoded the frame naming the session's
+	// MCP init completed (SPEC-044 ### CDT-884 AC2, probe P-GK-PREMISE): the
+	// reading the premise's first prompt waits for. The zero time is "not yet".
+	mcpInitTS time.Time
+	// turnBeginTS is the moment of the LAST turn-begin witness the capture
+	// decoded (SPEC-044 ### CDT-884 AC1): the frame that proves a model turn is
+	// running, the reading `agent.premise` closes `delivered: true` on. Like
+	// turnEndTS it is a stamp of the newest frame, never a sticky latch.
+	turnBeginTS time.Time
 }
 
 // captureLog is where a capture names a response it cannot match: chiefd's
@@ -376,6 +385,17 @@ func (c *Capture) readFrame(line string) {
 				c.recordAnswer(c.ask.RequestID, "")
 				c.askOpen, c.ask = false, acpwire.AskRequest{}
 			}
+		}
+		// The MCP-init completion frame (SPEC-044 ### CDT-884 AC2): the first
+		// premise prompt rides the tick this stamp lands on. One stamp per session:
+		// a re-init stream changes nothing the premise waits for.
+		if sp.MCPInitFromLine != nil && sp.MCPInitFromLine(line) && c.mcpInitTS.IsZero() {
+			c.mcpInitTS = time.Now().UTC()
+		}
+		// The turn-begin witness (SPEC-044 ### CDT-884 AC1): the newest witness
+		// frame's stamp is the reading, so a turn begun after a re-spawn moves it.
+		if sp.TurnBeginFromLine != nil && sp.TurnBeginFromLine(line) {
+			c.turnBeginTS = time.Now().UTC()
 		}
 		if sp.SessionTextFromLine != nil {
 			c.appendText(sp.SessionTextFromLine(line))
@@ -668,6 +688,34 @@ func (c *Capture) ToolBoundary() (string, bool) {
 		return "", true
 	}
 	return journal.FormatTS(c.toolTS), true
+}
+
+// PremiseWitness reads the two SPEC-044 ### CDT-884 readings a premise's delivery
+// is measured against in one pass, from one lock: the stamp of the frame that
+// named the session's MCP init completed (AC2 — the moment the first premise
+// prompt waits for), and the stamp of the newest frame that named a running model
+// turn (AC1 — the witness `agent.premise` closes `delivered: true` on).
+//
+// named=false is the fail-open answer: this host's spec names no witness pair
+// (Claude Code, omp, mini-swe), so a premise on it keeps the write-side closure
+// CDT-665 shipped and is never made to hold a prompt. A spec names the pair of
+// frames together — the Grok row is the only one that names them — so one flag
+// answers both. ("", true) on either stamp is a host that names the frame and has
+// streamed none of it yet: the gate is open, no turn has begun.
+func (c *Capture) PremiseWitness() (mcpInitTS, turnBeginTS string, named bool) {
+	sp, known := specs[c.host]
+	if !known || sp.MCPInitFromLine == nil || sp.TurnBeginFromLine == nil {
+		return "", "", false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.mcpInitTS.IsZero() {
+		mcpInitTS = journal.FormatTS(c.mcpInitTS)
+	}
+	if !c.turnBeginTS.IsZero() {
+		turnBeginTS = journal.FormatTS(c.turnBeginTS)
+	}
+	return mcpInitTS, turnBeginTS, true
 }
 
 // idleNamed reports the spec of a host the idle reading can name: one whose

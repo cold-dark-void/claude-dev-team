@@ -485,6 +485,24 @@ const grokSeamSessionID = "01a20e68-d7e1-4cd0-9eb8-915deef00695"
 // session/new (CDT-679 AC1). The Grok child reads these three frames first.
 const acpHandshakeDrain = `read a; read b; read c; `
 
+// The two frames probe P-GK-PREMISE pins on a live Grok session (SPEC-044
+// ### CDT-884 AC1/AC2): MCP init completed, then the `session_info_update` witness
+// that begins a model turn. The premise's first prompt rides the first and its
+// pair closes delivered on the second, so every seam here that reads a premise
+// answers with both, in the recording's order.
+const (
+	cdt884MCPInitFrame = `{"jsonrpc":"2.0","method":"_x.ai/mcp_initialized","params":` +
+		`{"sessionId":"` + grokSeamSessionID + `","mcpToolCount":74,"elapsedMs":530}}`
+	cdt884TurnBeginFrame = `{"jsonrpc":"2.0","method":"session/update","params":` +
+		`{"sessionId":"` + grokSeamSessionID + `","update":{"sessionUpdate":"session_info_update"}}}`
+)
+
+// acpMCPInitAnswer / acpTurnBeginAnswer print those two frames, one printf each.
+const (
+	acpMCPInitAnswer   = `printf '%s\n' '` + cdt884MCPInitFrame + `'; `
+	acpTurnBeginAnswer = `printf '%s\n' '` + cdt884TurnBeginFrame + `'; `
+)
+
 // grokSteerSeamScript is the Grok twin of steerSeamScript: handshake, the
 // session/new response that names the session, the premise frame into
 // $CDT650_TEST_PREMISE_OUT, then the steer frame into
@@ -493,10 +511,12 @@ const acpHandshakeDrain = `read a; read b; read c; `
 // a Grok session that streams no tool frame is never handed one.
 const grokSteerSeamScript = acpHandshakeDrain +
 	`printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"` + grokSeamSessionID + `"}}'; ` +
+	acpMCPInitAnswer +
 	`( while :; do printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{` +
 	`"sessionId":"` + grokSeamSessionID + `","update":{"sessionUpdate":"tool_call"}}}'; ` +
 	`sleep 0.2; done ) & ` +
 	`read p; printf '%s\n' "$p" >> "$CDT650_TEST_PREMISE_OUT"; ` +
+	acpTurnBeginAnswer +
 	`read s; printf '%s' "$s" > "$CDT650_TEST_STEER_OUT"`
 
 // grokNoSessionSeamScript is the pre-capture window: the child answers no

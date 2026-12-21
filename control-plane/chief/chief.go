@@ -2311,7 +2311,19 @@ type Check struct {
 	// PendingEffects are the recorded effects with no outcome row — an
 	// effect whose outcome never landed is the reconciler's work list.
 	PendingEffects []string `json:"pending_effects,omitempty"`
-	Repairs        int      `json:"repairs"`
+	// NoTurnBegin is the premise's turn-begin reading (SPEC-044 ### CDT-884 AC9):
+	// the run's premise frame reached the child and the host streamed no
+	// turn-begin witness within the named bound, so the premise closed
+	// `delivered: false`. It is the reading the driver observes without waiting
+	// for the 45–50-minute stall watcher; the flag halts nothing — the closed
+	// premise row and its halt are the record.
+	NoTurnBegin bool `json:"no_turn_begin,omitempty"`
+	// NoTurnBeginCause is the named cause that reading carries (AC4), and
+	// NoTurnBeginWaitS the witness bound in seconds it passed (AC9). Both are
+	// empty/0 for a run that names no such reading.
+	NoTurnBeginCause string `json:"no_turn_begin_cause,omitempty"`
+	NoTurnBeginWaitS int64  `json:"no_turn_begin_wait_s,omitempty"`
+	Repairs          int    `json:"repairs"`
 	// Takeover is the last takeover scan's report line for this run — the
 	// run it skipped (SPEC-044 M5) or refused (M6), named on the reading so
 	// an operator sees why a selected run never came back (AC5). Empty for a
@@ -2344,6 +2356,13 @@ func (c *Chief) Checks(ctx context.Context) ([]Check, error) {
 		if st.Status == journal.StatusRunning && st.ProgressLimitS > 0 && st.ProgressTS != "" &&
 			st.SinceProgress(now) > time.Duration(st.ProgressLimitS)*time.Second {
 			chk.NoProgress = true
+		}
+		// The premise's no-turn reading (SPEC-044 ### CDT-884 AC9): the named cause
+		// its closed row carries, read off the journal like every other flag here —
+		// never a guess, never a second halt.
+		if cause, waitS, noTurn := st.PremiseNoTurn(); noTurn {
+			chk.NoTurnBegin = true
+			chk.NoTurnBeginCause, chk.NoTurnBeginWaitS = cause, waitS
 		}
 		for _, e := range st.PendingEffects() {
 			chk.PendingEffects = append(chk.PendingEffects, e.Effect+" "+e.Key)

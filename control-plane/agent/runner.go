@@ -493,6 +493,30 @@ func (n Native) CapturedAsk() (acpwire.AskRequest, bool) {
 	return src.CapturedAsk()
 }
 
+// PremiseWitnessSource is the capture contract for the two readings a premise's
+// delivery is measured against (SPEC-044 ### CDT-884 AC1/AC2): the moment the host
+// named its MCP init completed, and the stamp of the newest turn-begin witness the
+// stream carried. The hostadapter capture over the Grok spec is its production
+// shape (probe P-GK-PREMISE); a host whose spec names neither — Claude Code, omp,
+// mini-swe — answers named=false, and the premise keeps the write-side closure
+// CDT-665 shipped (AC8's fail-open).
+type PremiseWitnessSource interface {
+	PremiseWitness() (mcpInitTS, turnBeginTS string, named bool)
+}
+
+// CapturedPremiseWitness reads the two premise-delivery readings off the runner's
+// stdout sink: the MCP-init stamp the first premise prompt waits for (AC2), and
+// the turn-begin witness the pair closes delivered on (AC1). named=false is a
+// capture-less start and a host that names neither frame — the reading the
+// premise's write-side close fails open on.
+func (n Native) CapturedPremiseWitness() (mcpInitTS, turnBeginTS string, named bool) {
+	src, ok := n.Stdout.(PremiseWitnessSource)
+	if !ok {
+		return "", "", false
+	}
+	return src.PremiseWitness()
+}
+
 // Steer writes one control message to the child's stdin. The message is
 // untrusted text: it travels as data through a pipe, never as a command line.
 // A child that has exited answers the write with EPIPE, which surfaces as the

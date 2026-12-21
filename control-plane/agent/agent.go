@@ -102,6 +102,18 @@ const DefaultGrace = 10 * time.Second
 // pair closes undelivered — the run is never halted for it.
 const DefaultPremiseSessionWait = 30 * time.Second
 
+// DefaultPremiseTurnBeginWait bounds the premise delivery's turn-witness window
+// (SPEC-044 ### CDT-884 AC1/AC9): the whole of it, one bound on one clock — the
+// hold on the first prompt while the host's MCP init runs (arm (a), AC2) and the
+// wait for the host's turn-begin witness past the write (AC1/AC4) both count from
+// the tick the frame became renderable, so a host that names MCP init and never
+// emits it costs the run one bound. Probe P-GK-PREMISE pinned the live turn
+// beginning 2–3 s after the write, so the bound is short on purpose: past it the
+// premise closes `delivered: false` with a named cause and the run gets its halt,
+// instead of reading `running` on a session that never took its premise for the
+// 45–50 minutes the stall watcher needs.
+const DefaultPremiseTurnBeginWait = 10 * time.Second
+
 // DefaultSteerAnswerWait bounds how long a written steer frame waits for the
 // host's answer before its pair closes failed with a cause naming this bound
 // (SPEC-057 CDT-855-C1 AC5). The clock starts at the frame-write stamp.
@@ -154,6 +166,11 @@ type Agent struct {
 	// premise delivery's bounded poll for the captured session id. Zero is
 	// the default.
 	PremiseSessionWait time.Duration
+
+	// PremiseTurnBeginWait overrides DefaultPremiseTurnBeginWait for the
+	// premise's MCP-init hold and its turn-begin witness wait (SPEC-044
+	// ### CDT-884 AC9). Zero is the default.
+	PremiseTurnBeginWait time.Duration
 
 	// SteerAnswerWait overrides DefaultSteerAnswerWait for a written steer
 	// frame's host answer (SPEC-057 CDT-855-C1 AC5). Zero is the default.
@@ -439,6 +456,16 @@ type premiseDelivery struct {
 	// the rest of this supervision.
 	since time.Time
 	done  bool
+	// wroteAt stamps the premise frame this supervision wrote to the child's
+	// stdin (SPEC-044 ### CDT-884 AC4). A non-zero value is the write leg done:
+	// the pair now waits on the host's turn-begin witness and this supervision
+	// writes no second prompt.
+	wroteAt time.Time
+	// witnessClock starts the one turn-witness window this premise is measured on
+	// (SPEC-044 ### CDT-884 AC2/AC4/AC9): the tick the frame became renderable.
+	// The MCP-init hold and the witness wait share it, so the pair never waits
+	// the bound twice. The zero time is "the window never opened".
+	witnessClock time.Time
 	// undelivered names the bounded-wait cause once the pair has closed with
 	// the premise never reaching the child (SPEC-044 CDT-671 AC1). The empty
 	// string means nothing to halt for: a delivered turn, a frame with no
@@ -1568,6 +1595,29 @@ func (a *Agent) capturedAsk(runID string) (acpwire.AskRequest, bool) {
 		return acpwire.AskRequest{}, false
 	}
 	return src.CapturedAsk()
+}
+
+// capturedPremiseWitness is the runner shape that carries the two readings a
+// premise's delivery is measured against (SPEC-044 ### CDT-884 AC1/AC2): the
+// moment the host named its MCP init completed, and the stamp of the newest
+// turn-begin witness the stream carried. The native runner over a Grok capture is
+// its production shape (probe P-GK-PREMISE); the container runner, io.Discard, and
+// a host whose spec names neither frame carry none, and their premise keeps the
+// write-side closure CDT-665 shipped (AC8's fail-open).
+type capturedPremiseWitness interface {
+	CapturedPremiseWitness() (mcpInitTS, turnBeginTS string, named bool)
+}
+
+// capturedPremiseWitness reads one run's two premise-delivery readings off the
+// runner that run is supervised with (SPEC-044 ### CDT-884 AC1/AC2):
+// ("", "", false) when that runner carries no capture, or a capture whose host
+// names neither frame — the shape the write-side close fails open on.
+func (a *Agent) capturedPremiseWitness(runID string) (mcpInitTS, turnBeginTS string, named bool) {
+	src, ok := a.runRunner(runID).(capturedPremiseWitness)
+	if !ok {
+		return "", "", false
+	}
+	return src.CapturedPremiseWitness()
 }
 
 // stopParkedToolCall is the halt's enforcement point (SPEC-044 ### CDT-854 AC2):
@@ -3054,6 +3104,15 @@ func tripwireHookFile(path string) (string, error) {
 // (Agent.premiseSessionWait) the record also ends the ride-on — pd.undelivered
 // names the cause and the supervision halts the run (SPEC-044 CDT-671 AC1). A
 // start that names no first-turn route keeps CDT-665 AC6's ride-on.
+//
+// The close is the host's turn-begin witness, never the frame write (SPEC-044
+// ### CDT-884 AC1/AC4): the premise's first prompt rides the tick the host names
+// its MCP init completed on (arm (a), AC2, bounded by the same named wait), the
+// pair stays PENDING after the write until the witness lands, and a witness that
+// never lands closes it `delivered: false` with the cause naming that bound — the
+// halt this leg already halts for. A host whose spec names no witness, and a
+// runner with no capture to read one from, keep the shipped write-side close
+// (AC8's fail-open).
 func (a *Agent) deliverPremise(ctx context.Context, m *run.Machine, token int64,
 	runID string, proc Process, pd *premiseDelivery, sessionID string) (bool, error) {
 	p := &promptDelivery{
@@ -3087,8 +3146,38 @@ func (a *Agent) deliverPremise(ctx context.Context, m *run.Machine, token int64,
 				pd.undelivered = cause
 			}
 		},
+		// SPEC-044 ### CDT-884: this premise rides the host's turn-begin witness.
+		// Both readings come from the run's own capture (probe P-GK-PREMISE's two
+		// frames); a runner that carries no capture, and a host whose spec names
+		// neither frame, answer named=false, and the pair keeps CDT-665's
+		// write-side closure (AC8's fail-open).
+		premise: pd,
+		// The one reading of the run's capture, read once per tick: the MCP-init
+		// stamp the first prompt waits for, and the turn-begin witness the pair
+		// closes on.
+		witness:      a.premiseWitnessReader(runID),
+		witnessBound: a.premiseTurnBeginWait(),
+		noTurnBegin: "no model turn began within %s of the premise frame write: " +
+			"the host streamed no turn-begin witness",
 	}
 	return a.deliverPrompt(ctx, m, token, runID, proc, p, sessionID)
+}
+
+// premiseWitnessReader is the delivery's one-per-tick read of one run's capture
+// (SPEC-044 ### CDT-884 AC1/AC2): the closure the prompt pipeline calls, bound to
+// the run whose capture it reads.
+func (a *Agent) premiseWitnessReader(runID string) func() (string, string, bool) {
+	return func() (string, string, bool) { return a.capturedPremiseWitness(runID) }
+}
+
+// premiseTurnBeginWait is this agent's bound on the premise's turn-witness window
+// — the MCP-init hold on the first prompt and the witness wait past the write,
+// one clock and one bound for both (SPEC-044 ### CDT-884 AC9).
+func (a *Agent) premiseTurnBeginWait() time.Duration {
+	if a.PremiseTurnBeginWait > 0 {
+		return a.PremiseTurnBeginWait
+	}
+	return DefaultPremiseTurnBeginWait
 }
 
 // premiseSessionWait is this agent's bound on the session-id poll.

@@ -3797,6 +3797,140 @@ the agent writes frames, never builds them.
   carries no `.db` file, run journal, or render, and the ship summary states
   per host (Claude Code, omp) whether the cancel frame was probe-proven and
   wired or stays inert / fail-closed.
+### CDT-884
+
+  Recorded case (2026-12-20, read-only sessions): a new
+  `grok agent --always-approve stdio` run journals `agent.premise` outcome
+  `delivered: true` when the first `session/prompt` bytes go out, while the
+  session never starts a model turn. CDT-880
+  (`01a28f29-6ad9-7d72-a7c4-34099775ab9f`) emits `mcp_init_completed` at
+  16:36:27.721Z and no `turn_started` until 17:26:58Z (after the driver's
+  `DRIVER-NOTE-880-PREMISE`); CDT-872 (`01a29179-0905-70f1-a961-674da6e85fa2`)
+  emits `mcp_init_completed` at 03:22:42.366Z and `turn_started` at
+  03:23:54.466Z after `DRIVER-NOTE-872-PREMISE`; CDT-884
+  (`01a2928e-4936-7c00-8b16-850cade1590f`) repeats the shape (2m36s). The
+  session's ACP updates show why: the premise `/orchestrate <ID> --tier=light
+  …` is answered locally by the CLI's slash-command resolver
+  (`agent_message_chunk`: `/orchestrate names more than one skill; run
+  /dev-team-edge:orchestrate or /dev-team:orchestrate.`), immediately followed
+  by `turn_completed` (elapsed 34–180 ms) and no model turn; `chat_history`
+  holds no premise user turn. `turn_started` lives in the host's
+  `~/.grok/sessions/<escaped-cwd>/<sessionId>/events.jsonl`, not as an ACP
+  `session/update` frame (no `turn_started` sessionUpdate appears in the local
+  session corpus). The adapter closes on write-to-wire, and the run idles
+  until the driver's correction or the 45–50-minute stall watcher.
+
+- **AC1.** A hermetic fake Grok ACP session that accepts the first
+  `session/prompt` but starts no turn until a second prompt keeps
+  `agent.premise` open: the intent row lands, and its outcome does not close
+  `delivered: true` until the documented turn-begin witness lands (the witness
+  probe P-GK-PREMISE pins and records under
+  `control-plane/hostadapter/testdata/`). Once the second prompt starts turn 0
+  the outcome closes `delivered: true`; while no turn begins the run never
+  reads `running` with a silent session for tens of minutes — within the short
+  bound (≤10 s after `mcp_init_completed`, pinned by the probe) the premise
+  closes on the witness or closes `delivered: false` with a named cause.  
+  Verify: bash control-plane/test.sh
+- **AC2.** On the same fake, after `mcp_init_completed` with no turn-begin,
+  chiefd takes the arm the live probe P-GK-PREMISE picks and proves it
+  hermetically: either (a) it holds the first `session/prompt` until MCP init
+  completes and writes it once, and that prompt starts turn 0, or (b) it
+  writes a second `session/prompt` automatically within the short bound and
+  that second prompt starts turn 0. In both arms the turn carries the
+  orchestrate premise (the premise text is present, not dropped and not
+  replaced by an empty kick), and a frame write alone never closes
+  `agent.premise delivered: true` while no turn began.  
+  Verify: bash control-plane/test.sh
+- **AC3.** [process] Live Grok post-deploy check on
+  `grok agent --always-approve stdio` (throwaway ticket or probe run): after
+  the handshake, `chat_history` contains the premise (`/orchestrate …` or the
+  premise text) as a user turn and `events.jsonl` has `turn_started` with
+  `turn_number: 0` without a driver correction, within the short bound (well
+  under 30 s after `mcp_init_completed`, never 45–50 min). The `/release` gate
+  artifact records probe P-GK-PREMISE's pinned recording, the turn-begin
+  witness, and the arm it picked.
+- **AC4.** A test pins write-to-wire ≠ delivered: a `session/prompt` whose
+  bytes the child's stdin accepted (`proc.Steer` returns nil) but whose
+  turn-begin witness does not land within the bound journals no
+  `agent.premise` outcome `delivered: true`; the outcome closes `delivered:
+  false` with a cause naming the missing turn-begin past the bound, and closes
+  `delivered: true` only after the witness lands. No journal row records
+  `delivered: true` for the frame write alone.  
+  Verify: bash control-plane/test.sh
+- **AC5.** CDT-854's halt-stop seam and CDT-883's `operator_ask` park stay
+  unchanged: `--always-approve` stays on the Grok launch and resume argv, the
+  premise wait writes no `session/cancel` frame, a parked `operator_ask` run
+  is not closed, cancelled, or answered by the new bound, and the existing
+  CDT-854 and CDT-883 regression tests pass unchanged.  
+  Verify: bash control-plane/test.sh
+- **AC6.** [process] Ship as one patch through `/release`:
+  `control-plane/VERSION` bumps (the CDT-692 gate), the plugin version triple
+  (`CHANGELOG.md`, `.claude-plugin/plugin.json`, root `package.json`) matches,
+  the release commit subject ends `(CDT-884)`, and no run journal, `.db` file,
+  or render is committed. Decision cards record a driver-sent correction with
+  actor `claude-opus-driver` and `decided_by: operator`; autopilot gates stay
+  `decided_by: auto`; never `decided_by: user`.
+- **AC7.** A local slash-command reply is not a turn-begin: a fake session
+  that answers the first prompt locally (prompt echo + local
+  `agent_message_chunk` + `turn_completed` with no model turn — the
+  `/orchestrate names more than one skill` shape recorded on CDT-880 and
+  CDT-884) leaves `agent.premise` open and the shipped arm applies; the live
+  prompt form the probe pins starts a real model turn (AC3), not the local
+  hint again.  
+  Verify: bash control-plane/test.sh
+- **AC8.** Hosts whose spec names no turn-begin decoder (Claude Code
+  stream-json, omp) keep the shipped write-side closure (CDT-665/CDT-828
+  fail-open, no new wait); a host whose spec names one applies the witness
+  wait. CDT-665's re-delivery rule holds: an `agent.premise` pair left pending
+  between frame write and turn-begin is performed once by re-adoption, and a
+  pair closed on the witness writes no second premise prompt. No new event
+  kind and no new halt reason is added; `agent.premise` and
+  `premise_undelivered` remain the records.  
+  Verify: bash control-plane/test.sh
+- **AC9.** A fake Grok ACP session that emits `mcp_init_completed` and no
+  turn-begin within the short bound surfaces a named no-turn stall reading
+  the driver can observe on the existing run status/checks surface without
+  waiting for the 45–50-minute stall watcher, and the premise closes
+  `delivered: false` with that named cause. The bound is a named constant
+  with a test-overridable seam (production default ≤10 s).  
+  Verify: bash control-plane/test.sh
+
+## Notes — CDT-884
+
+- Filed AC map: filed AC1 → AC1; filed AC2 → AC2; filed AC3 → AC3; filed AC4
+  → AC4; filed AC5 → AC5; filed AC6 → AC6. Added ACs close gaps the ticket
+  implies: AC7 (a local slash-command hint reply is not a turn-begin), AC8
+  (non-ACP fail-open and takeover re-delivery), AC9 (the no-turn stall
+  reading and the named bound).
+- **SCOPE-Q-1 (must resolve before implementation).** The read-only sessions
+  show the first prompt `/orchestrate <ID> --tier=light …` was not a silent
+  MCP wait: the CLI answered it locally as an ambiguous slash command
+  (`/orchestrate names more than one skill`) with `turn_completed` in 34–180
+  ms and no model turn, before/around `mcp_init_completed`. Probe
+  P-GK-PREMISE must establish (a) the turn-begin witness the capture can read
+  (the recorder `turn_started` in the host's `events.jsonl` versus an ACP
+  frame that only a model turn emits — `turn_started` is not an ACP
+  `session/update` frame) and (b) the arm (delay the first prompt until MCP
+  init completes, or write a second `session/prompt` automatically) that
+  makes `grok agent --always-approve stdio` start a real model turn with the
+  premise in `chat_history`. A bare `/orchestrate …` resend may repeat the
+  local hint; if the probe confirms the slash-command interception, the
+  implementation must make the premise reach a model turn (AC2/AC3), not only
+  wait on MCP.
+- **SCOPE-Q-2 (resolved).** The short bound is ≤10 s after
+  `mcp_init_completed` (well under the ticket's 30 s ceiling), a named
+  constant with a test-overridable seam; the 45–50-minute stall watcher is
+  never the detection path.
+- **SCOPE-Q-3 (resolved).** Exactly one arm ships (probe-picked, recorded in
+  AC3's gate artifact); both arms must carry the premise into the turn.
+- **SCOPE-Q-4 (resolved).** No new event kind and no new halt reason: the
+  existing `agent.premise` pair carries `delivered: false` with a named cause
+  and the existing `premise_undelivered` / no-progress reading carries the
+  stall.
+- **AC5 note.** The only edits to the CDT-883 and other chief tests add the
+  fake host answer frames `acpMCPInitAnswer` and `acpTurnBeginAnswer` to the
+  fake-host scripts, which the new turn-begin witness wait requires; no
+  assertion changed, and no CDT-854 test is touched.
 
 ## Behavior changes — the release rides the state row (CDT-838)
 
@@ -4424,11 +4558,24 @@ starts the unit and keeps the CDT-831 AC5 single read.
   `run.Machine.releaseSlot` stubbed to the pre-fix no-op, every AC1 and AC4 pin
   fails at that seam (`slot = "held"`).
 
+- Premise turn-begin (CDT-884 AC1–AC9): the fake Grok ACP session accepts the
+  first `session/prompt` and starts no turn until a second prompt, while the
+  premise outcome stays open until the documented turn-begin witness lands;
+  write-to-wire is pinned as not delivered; the probe-picked arm after
+  `mcp_init_completed` carries the orchestrate premise into turn 0; the local
+  slash-command hint reply does not close the pair; non-ACP hosts keep
+  fail-open; the no-turn stall reading and the named ≤10 s bound are pinned;
+  the CDT-854/CDT-883 seams are unchanged. Read-only evidence: CDT-880
+  `01a28f29-6ad9-7d72-a7c4-34099775ab9f`, CDT-872
+  `01a29179-0905-70f1-a961-674da6e85fa2`, CDT-884
+  `01a2928e-4936-7c00-8b16-850cade1590f`.
+
 ## Version History
 
 | Date | Change |
 |------|--------|
 | 2026-12-20 | CDT-882 implemented (light): both follow-up hosts proved their cancel seam and are wired. Probe P-CC-HALT-1 (claude 2.1.352, the production stream-json argv) records the client's `control_request` with `request.subtype: "interrupt"` answering the in-flight call as stopped, the host echoing the request id, and the turn closing `terminal_reason: "aborted_tools"` with the second call never issued — its control recording ran both calls and closed `"completed"` (fixtures `claude-code-halt-stop-frames.jsonl`, `claude-code-halt-run-control-frames.jsonl`). Probe P-OMP-HALT-1 (omp/19.8.3, `omp --mode rpc`) records the RPC `abort` command closing the in-flight call, answered `{"command":"abort","success":true}`, the turn closing `prompt_result` `status: "aborted"` with `session_settled` and no second call — its control recording ran both and closed `"completed"` (fixtures `omp-halt-stop-frames.jsonl`, `omp-halt-run-control-frames.jsonl`). Both specs gain the decoders their recording proves (`tool_use`/`result` on stream-json, `tool_execution_start`/`prompt_result` on RPC) plus `TurnCancelFrame`, and `spec.TurnCancelFrameNeedsSession` records the addressing rule the probes settled: Grok's `session/cancel` names `params.sessionId` and the stop leg waits on the captured id, while the two probed frames are addressed by the stream they ride (the omp RPC route answers no session frame at all, so its stop leg cannot wait on an id). Proofs: the recorded-fixture captures in `hostadapter/cdt882_test.go` (byte-shape of the encoded frame, one stop per boundary, the halt-clock rule, the non-vacuous control, the named idle reading, and the proven-set gate over the closed host set) and the three-part end-to-end legs in `agent/cdt882_test.go` for each host, with the inert transport writing nothing at the halt. The CDT-854 AC2 note and AC6 ship summary are amended to the proven set; mini-swe and any host outside the closed set keep the inert, fail-closed leg. |
+| 2026-12-20 | CDT-884 scoped (light): Grok ACP premise closure moves from write-to-wire to a documented turn-begin witness with a short (≤10 s) bound and the probe-picked arm after `mcp_init_completed`; read-only CDT-880 / CDT-872 / CDT-884 sessions show the first `/orchestrate …` prompt answered locally as an ambiguous slash command (`/orchestrate names more than one skill`, `turn_completed` 34–180 ms, no model turn) before/around `mcp_init_completed`, with `turn_started` only in the host `events.jsonl`. New `### CDT-884` AC1–AC9 (AC3, AC6 `[process]`); SCOPE-Q-1 requires probe P-GK-PREMISE to pin the turn-begin witness and the live arm. |
 | 2026-12-18 | CDT-881 scoped (light): a suspended run's resume re-created the lease at token 1 for a run whose journal token was N (CDT-874: lease row token 1 vs replayed token 7), so Stop and later takeover failed fencing. `SuspendClose` drops the row and `acquireLease` met `ErrNoLease` and inserted token 1 without journaling `lease_acquired`. AC1–AC5 fix missing-row acquisition to continue from the replayed token (`N+1` + `lease_acquired` for a new owner), prove stop and restart takeover after suspend→resume, and pin the claim→takeover→suspend→resume→stop hermetic test. |
 | 2026-12-18 | CDT-854 AC2 re-armed to the operator's ruling (DRIVER-RULING-854-AC2-1, chiefd correction seq 53461, after the Step 9 TL re-review halted on BC1). The AC2 proof carried a marker file the child wrote when it read a frame with `"outcome":"approved"`; the production argv auto-approves its own tool calls and sends this client no permission ask at all, so on that transport no approval frame exists and the marker could never appear — the "no post-halt tool call executes" claim was asserted by a witness that cannot fire, and the recording shows the boundary call's `tool_call_update` already `in_progress` when the cancel lands. AC2 now states the ruling's bar: a call already running when the stop lands may finish (its own mutation is out of scope), the halt stops NEW work, and the proof is a bounded cancel latency measured against the `run_halted` row, a second tool call the session really attempts and never starts (attempt recorded, no post-stop `tool_call` frame, no mutation), and a cancelled turn on a runner that stays loaded so the correction resumes the same session. AC2 also carries the operator-approved host scope: proven on the Grok ACP transport only, Claude Code and omp have no probe-proven cancel frame and their legs stay inert/fail-closed, the driver files the follow-up ticket, and no unproven seam is built for them. |
 | 2026-12-17 | CDT-850 scoped (light): CI red since v2.9.53 from the CDT-840 tests. Root causes: the `control-plane` job runs as UID 0 in the G-02 container, so the fixtures' `os.Chmod(.claude/runs/agent, 0o500)` adoption-leg failure never fails (root bypasses the write bit; the fixture systemd stand-in works — green arms pass), and the `CDT-840 AC2 sidecar lines` check compares untrimmed BSD-padded `wc -l` output to `'1'` on macOS. New `### CDT-850` AC1–AC8: the `control-plane` push job and macOS push/dispatch lanes pass post-deploy (AC1/AC2); CDT-840 AC1–AC4 coverage stays with `t.Skipf` naming any missing facility, grep-able in the CI log, probes answering in seconds (AC3); no runner config (AC4); the Go fixtures inject the leg failure root-proof and all four red/green arms run for real in the G-02 container and on the dev box (AC5); the sidecar check trims the count and stays exact (AC6); scope is those tests/helpers only, product code only on a proven product bug named in the ship summary (AC7); ship gate is the `feat/CDT-850` push plus `smoke.yml` dispatch `macos_runner=self` green, released as a patch via `/release` (AC8). |
