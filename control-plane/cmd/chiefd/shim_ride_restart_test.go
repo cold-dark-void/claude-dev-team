@@ -180,19 +180,11 @@ func TestShimRunRidesTheChiefdUnitRestart(t *testing.T) {
 }
 
 // rideRoot is a temp MROOT shallow enough to bind a unix socket: the shim's
-// socket path carries the whole root, and sockaddr_un is 108 bytes.
+// socket path carries the whole root, and sockaddr_un is 108 bytes. The shared
+// fixture is testutil.ShimRecordRoot (SPEC-060 CDT-866 AC2).
 func rideRoot(t *testing.T) string {
 	t.Helper()
-	root := os.TempDir()
-	if i := strings.Index(root[1:], "/"); i >= 0 {
-		root = root[:1+i]
-	}
-	dir, err := os.MkdirTemp(root, "dt")
-	if err != nil {
-		t.Fatalf("temp root %s: %v", root, err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
+	return testutil.ShimRecordRoot(t)
 }
 
 // fixtureSystemdRun is the ride fixture's view of the shared systemd-run

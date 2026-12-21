@@ -584,20 +584,25 @@ func TestLaunchPutsTheRunnerOutsideTheLaunchersCgroup(t *testing.T) {
 }
 
 // shortMROOT is a record root whose shim socket path fits the unix socket
-// limit: the temp root's top directory, which is where a real node's shallow
-// $MROOT lives.
+// limit: the shortest writable temp root, which is where a real node's shallow
+// $MROOT lives. The shared fixture is testutil.ShimRecordRoot
+// (SPEC-060 CDT-866 AC2).
 func shortMROOT(t *testing.T) string {
 	t.Helper()
-	root := os.TempDir()
-	if i := strings.Index(root[1:], "/"); i >= 0 {
-		root = root[:1+i]
+	return testutil.ShimRecordRoot(t)
+}
+
+// SPEC-060 CDT-866 AC2: the shared short-root fixture reserves the width of the
+// path the shim really binds. testutil cannot import shim (the shim suite
+// imports testutil), so this pins its mirror of the store shape to the
+// production builder.
+func TestShimSocketSuffixMatchesTheShimBuilder(t *testing.T) {
+	for _, runID := range []string{"r", "CDT-829.launch"} {
+		got, want := testutil.ShimSocketSuffix(runID), SocketInStore(StoreDir(""), runID)
+		if got != want {
+			t.Errorf("testutil.ShimSocketSuffix(%q) = %q, want the shim's %q", runID, got, want)
+		}
 	}
-	dir, err := os.MkdirTemp(root, "dt")
-	if err != nil {
-		t.Fatalf("temp root %s: %v", root, err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
 }
 
 // cgroupOf is the cgroup path a process rides, read from /proc.
@@ -915,7 +920,7 @@ func TestDetachFoldsTheUndeliveredQueueIntoTheGap(t *testing.T) {
 // boundary report) ride it.
 func startShimConfig(t *testing.T, cfg Config) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "shim.sock")
+	path := filepath.Join(testutil.SocketRoot(t, "shim.sock"), "shim.sock")
 	cfg.SocketPath = path
 	ready := make(chan error, 1)
 	go func() {

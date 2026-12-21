@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/internal/testutil"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/shim"
@@ -124,37 +125,19 @@ func TestStopFromSuspendedClosesTheParkedRun(t *testing.T) {
 func TestSuspendBlockersReadsTheRunnersBoundary(t *testing.T) {
 	newEngine(t) // the record root the pidfile is read from
 	runID := "CDT-834-AC4"
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	dir := testutil.SocketRoot(t, "shim.sock")
 	sock := filepath.Join(dir, "shim.sock")
-	// Serve ignores its context: the shim ends when its runner does, so the
-	// test stops it on the way out (SPEC-044 CDT-829 AC5's stop verb).
-	t.Cleanup(func() { _, _ = shim.NewClient(sock).Stop(0) })
-	go func() {
-		_ = shim.Serve(t.Context(), shim.Config{Spec: shim.Spec{
-			RunID: runID, Command: "sh", Args: []string{"-c", "sleep 30"},
-		}, SocketPath: sock, Logf: func(string, ...any) {},
-			Blockers: func() ([]journal.Blocker, bool) {
-				return []journal.Blocker{
-					{Kind: journal.BlockerSubagent, Name: "ic5-impl"},
-					{Kind: journal.BlockerShell, Name: "npm test"},
-				}, true
-			}})
-	}()
-	client := shim.NewClient(sock)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		rep, err := client.Status()
-		if err == nil && rep.Running {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the shim never served %s", sock)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	// The shared shim-serve lifecycle: the Serve goroutine, the readiness poll,
+	// and the stop that ends the runner (SPEC-044 CDT-829 AC5) — a Serve that
+	// dies at the bind is named, never discarded (SPEC-060 CDT-866 AC2).
+	_, _ = startShimServe(t, sock, shim.Config{Spec: shim.Spec{
+		RunID: runID, Command: "sh", Args: []string{"-c", "sleep 30"},
+	}, Blockers: func() ([]journal.Blocker, bool) {
+		return []journal.Blocker{
+			{Kind: journal.BlockerSubagent, Name: "ic5-impl"},
+			{Kind: journal.BlockerShell, Name: "npm test"},
+		}, true
+	}})
 	if err := writePIDRecord(runID, pidRecord{RunnerPID: 1, SupervisorPID: os.Getpid(),
 		StartedTS: time.Now().Unix(), RunnerType: RunnerNative, ShimSocket: sock}); err != nil {
 		t.Fatal(err)
@@ -199,10 +182,7 @@ func TestSuspendBlockersIsVacuousWithoutAReading(t *testing.T) {
 
 	// A pidfile that names a shim socket the process cannot reach: a stale
 	// socket is no reading either.
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	dir := testutil.SocketRoot(t, "shim.sock", "live.sock")
 	sock := filepath.Join(dir, "shim.sock")
 	if err := writePIDRecord("CDT-834-STALE", pidRecord{RunnerPID: 1, SupervisorPID: os.Getpid(),
 		StartedTS: time.Now().Unix(), RunnerType: RunnerNative, ShimSocket: sock}); err != nil {
@@ -219,23 +199,8 @@ func TestSuspendBlockersIsVacuousWithoutAReading(t *testing.T) {
 	// A live shim whose host exposes no boundary reading: the vacuous answer
 	// (D4), not a clean reading.
 	live := filepath.Join(dir, "live.sock")
-	t.Cleanup(func() { _, _ = shim.NewClient(live).Stop(0) })
-	go func() {
-		_ = shim.Serve(t.Context(), shim.Config{Spec: shim.Spec{
-			RunID: "CDT-834-VAC", Command: "sh", Args: []string{"-c", "sleep 30"},
-		}, SocketPath: live, Logf: func(string, ...any) {}})
-	}()
-	c := shim.NewClient(live)
-	ready := time.Now().Add(10 * time.Second)
-	for {
-		if rep, err := c.Status(); err == nil && rep.Running {
-			break
-		}
-		if time.Now().After(ready) {
-			t.Fatalf("the shim never served %s", live)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	_, _ = startShimServe(t, live, shim.Config{Spec: shim.Spec{
+		RunID: "CDT-834-VAC", Command: "sh", Args: []string{"-c", "sleep 30"}}})
 	if err := writePIDRecord("CDT-834-VAC", pidRecord{RunnerPID: 1, SupervisorPID: os.Getpid(),
 		StartedTS: time.Now().Unix(), RunnerType: RunnerNative, ShimSocket: live}); err != nil {
 		t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/internal/testutil"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/shim"
@@ -602,20 +603,12 @@ func TestShimSocketPathIsUnderTheRunStore(t *testing.T) {
 
 // shortStoreRoot is a record root shallow enough to bind a shim socket: the
 // socket path carries the whole root, and a deep $TMPDIR (a macos lane, a
-// nested checkout) passes the unix socket limit. The top of the temp tree is
-// where a real node's shallow $MROOT lives — the ride tests' rideRoot shape.
+// nested checkout) passes the unix socket limit. The shared fixture is
+// testutil.ShimRecordRoot (SPEC-060 CDT-866 AC2) — the short root a real node's
+// shallow $MROOT rides.
 func shortStoreRoot(t *testing.T) string {
 	t.Helper()
-	root := os.TempDir()
-	if i := strings.Index(root[1:], "/"); i >= 0 {
-		root = root[:1+i]
-	}
-	dir, err := os.MkdirTemp(root, "dt")
-	if err != nil {
-		t.Fatalf("temp root %s: %v", root, err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
+	return testutil.ShimRecordRoot(t)
 }
 
 // claimOnlyAgent is the swallow shape SPEC-044 CDT-840 AC1 names: the reattach

@@ -17,6 +17,7 @@ import (
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/internal/testutil"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/shim"
@@ -40,11 +41,6 @@ import (
 // cdt874C5*-prefixed. Hermetic: a short temp root for the shim's socket,
 // ephemeral httptest servers, a /bin/sh fake Grok, one journal — never a live
 // chiefd, a live journal, or ~/.chiefd.
-
-// cdt874C5SocketRootPrefix is the temp root's prefix. The shim's socket path
-// carries the sockaddr_un limit (108 bytes), so the root stays short and every
-// run id stays short; cdt874C5Engine asserts the bound it binds.
-const cdt874C5SocketRootPrefix = "c5-"
 
 // cdt874C5TurnEnd is the prompt answer that ends the premise turn: a response
 // with a stopReason and no method is Grok's turn-end frame, and with no tool
@@ -145,15 +141,12 @@ func cdt874C5HostCLI(t *testing.T, script string) string {
 }
 
 // cdt874C5Engine is newEngine over a short record root: the shim's socket path
-// is <root>/.claude/runs/shim/<run id>/shim.sock and the unix-socket limit is
-// 108 bytes, which a t.TempDir() root can pass.
+// is <root>/.claude/runs/shim/<run id>/shim.sock and carries the sockaddr_un
+// limit (108 bytes), which a t.TempDir() root passes under a deep $TMPDIR.
+// testutil.ShimRecordRoot is the one short-root fixture (SPEC-060 CDT-866 AC2).
 func cdt874C5Engine(t *testing.T) *journal.Engine {
 	t.Helper()
-	root, err := os.MkdirTemp("", cdt874C5SocketRootPrefix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	root := testutil.ShimRecordRoot(t)
 	t.Setenv("DEVTEAM_MROOT", root)
 	t.Setenv("DEVTEAM_RUN_DB", filepath.Join(root, "run.db"))
 	t.Setenv("DEVTEAM_RUNNER", "native")

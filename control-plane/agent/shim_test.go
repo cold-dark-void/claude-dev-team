@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/internal/testutil"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/shim"
@@ -43,7 +45,7 @@ func newFakeShim(t *testing.T, status shim.Reply) *fakeShim {
 	t.Helper()
 	return &fakeShim{
 		status:  status,
-		path:    filepath.Join(t.TempDir(), "shim.sock"),
+		path:    filepath.Join(testutil.SocketRoot(t, "shim.sock"), "shim.sock"),
 		servers: map[string]net.Conn{},
 		gapText: map[string]string{},
 		gap:     map[string]chan struct{}{},
@@ -612,10 +614,7 @@ func TestStopOfAShimRunGoesThroughTheSocket(t *testing.T) {
 	eng := newEngine(t)
 	runID := "CDT-829"
 	ctx := context.Background()
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	dir := testutil.SocketRoot(t, "shim.sock")
 	sock := filepath.Join(dir, "shim.sock")
 	serveCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -705,7 +704,7 @@ func TestStopOfAShimRunGoesThroughTheSocket(t *testing.T) {
 // AC5: a stop of a run whose shim already exited is the outcome the stop asked
 // for — the runner went with it.
 func TestStopViaShimOfAnAbsentSocketIsDone(t *testing.T) {
-	absent := filepath.Join(t.TempDir(), "shim.sock")
+	absent := filepath.Join(testutil.SocketRoot(t, "shim.sock"), "shim.sock")
 	if err := stopViaShim(absent, time.Second); err != nil {
 		t.Fatalf("stop through an absent socket: %v", err)
 	}
@@ -714,11 +713,7 @@ func TestStopViaShimOfAnAbsentSocketIsDone(t *testing.T) {
 // AC5: a socket file that answers nothing is a stale file. The probe removes it
 // so a later scan meets no stale shim twice.
 func TestShimRunnerLiveRemovesAStaleSocket(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	stale := filepath.Join(dir, "shim.sock")
+	stale := filepath.Join(testutil.SocketRoot(t, "shim.sock"), "shim.sock")
 	l, err := net.Listen("unix", stale)
 	if err != nil {
 		t.Fatal(err)
@@ -737,38 +732,87 @@ func TestShimRunnerLiveRemovesAStaleSocket(t *testing.T) {
 	}
 }
 
-// serveShim starts one shim over a temp socket and answers its client and
-// status once the socket serves a live runner.
-func serveShim(t *testing.T, args ...string) (*shim.Client, shim.Reply) {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
+// serveResult carries one fixture shim's Serve result to the two readers it has:
+// the readiness loop, which must name a Serve that died at the bind, and the
+// cleanup, which must report how the shim ended. The write of err happens
+// before the close of done, so a reader that observed the close reads it under
+// the channel's own ordering — a drained channel can never hide the result from
+// the second reader.
+type serveResult struct {
+	done chan struct{}
+	err  error
+}
+
+// finished reports whether Serve has returned.
+func (r *serveResult) finished() bool {
+	select {
+	case <-r.done:
+		return true
+	default:
+		return false
 	}
-	sock := filepath.Join(dir, "shim.sock")
-	ctx, cancel := context.WithCancel(context.Background())
+}
+
+// startShimServe is the one shim-serve lifecycle of this package's socket
+// fixtures: the Serve goroutine over sock with cfg, the readiness poll that
+// answers once the socket serves a live runner, and the cleanup that ends the
+// runner through the shim's stop verb and reports how Serve ended. Serve
+// ignores its context — the shim ends when its runner does (SPEC-044 CDT-829
+// AC5) — so a Serve that dies at the bind is named, never discarded
+// (SPEC-060 CDT-866 AC2). The readiness bound and poll are the fixtures' own
+// 10 s at 20 ms: nothing is raised, nothing is retried.
+func startShimServe(t *testing.T, sock string, cfg shim.Config) (*shim.Client, shim.Reply) {
+	t.Helper()
+	cfg.SocketPath = sock
+	if cfg.Logf == nil {
+		cfg.Logf = func(string, ...any) {}
+	}
+	res := &serveResult{done: make(chan struct{})}
 	go func() {
-		_ = shim.Serve(ctx, shim.Config{Spec: shim.Spec{
-			RunID: "CDT-829", Command: "sh", Args: args},
-			SocketPath: sock, Logf: func(string, ...any) {}})
+		res.err = shim.Serve(t.Context(), cfg)
+		close(res.done)
 	}()
 	c := shim.NewClient(sock)
+	var rep shim.Reply
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		rep, err := c.Status()
+		var err error
+		rep, err = c.Status()
 		if err == nil && rep.Running {
-			t.Cleanup(func() {
-				_, _ = c.Stop(0)
-				cancel()
-			})
-			return c, rep
+			break
+		}
+		if res.finished() {
+			t.Fatalf("the shim's Serve ended before it served %s: %v", sock, res.err)
 		}
 		if time.Now().After(deadline) {
-			cancel()
 			t.Fatalf("the shim never served %s: %v", sock, err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	t.Cleanup(func() {
+		_, _ = shim.NewClient(sock).Stop(0)
+		select {
+		case <-res.done:
+			// The shim ends with its runner, so the stop verb's signal is the
+			// expected end; anything else Serve reports is a defect.
+			var exitErr *exec.ExitError
+			if res.err != nil && !errors.As(res.err, &exitErr) {
+				t.Errorf("the shim ended in an unexpected error: %v", res.err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("the shim never ended with its runner")
+		}
+	})
+	return c, rep
+}
+
+// serveShim starts one shim over a temp socket and answers its client and
+// status once the socket serves a live runner.
+func serveShim(t *testing.T, args ...string) (*shim.Client, shim.Reply) {
+	t.Helper()
+	sock := filepath.Join(testutil.SocketRoot(t, "shim.sock"), "shim.sock")
+	return startShimServe(t, sock, shim.Config{Spec: shim.Spec{
+		RunID: "CDT-829", Command: "sh", Args: args}})
 }
 
 // AC7: steering a run through the socket reaches the runner's stdin — the bytes

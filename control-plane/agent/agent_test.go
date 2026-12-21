@@ -6019,15 +6019,25 @@ func shipCardLineAt(t *testing.T, ticket, decision, ts string) string {
 	return cardLineTS(t, ticket, decision, "null", 90, ts)
 }
 
-// writeCaptureFrames streams frames into a test capture the way the host's
+// appendCaptureFrames streams frames into a test capture the way the host's
 // stdout stream does — the proof's way to land a frame in the middle of a run
-// (SPEC-044 CDT-826 AC3).
-func writeCaptureFrames(t *testing.T, cap *tailCapture, frames ...string) {
-	t.Helper()
+// (SPEC-044 CDT-826 AC3). It answers the write's error, so a proof can land a
+// frame from the supervision loop's own goroutine, where t.Fatal has no place.
+func appendCaptureFrames(cap *tailCapture, frames ...string) error {
 	for _, f := range frames {
 		if _, err := cap.Write([]byte(f + "\n")); err != nil {
-			t.Fatal(err)
+			return err
 		}
+	}
+	return nil
+}
+
+// writeCaptureFrames is appendCaptureFrames for a proof that writes from its own
+// goroutine.
+func writeCaptureFrames(t *testing.T, cap *tailCapture, frames ...string) {
+	t.Helper()
+	if err := appendCaptureFrames(cap, frames...); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -6769,18 +6779,31 @@ func TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd(t *testing.T) {
 	cap.stampTurnEndAt(attempt.Add(-time.Hour))
 	a := &Agent{Runner: Native{Stdout: cap, Stderr: io.Discard}}
 	// The tick counter rides the supervisor from its first tick; installing it
-	// after the run starts races the poll loop's read of the seam.
+	// after the run starts races the poll loop's read of the seam. The fresh
+	// ended turn lands INSIDE the seam: the seam fires at the end of a tick's
+	// evaluation, on the poll goroutine, so the frame lands between two
+	// evaluations and the count's base is taken in the same critical section as
+	// the write. A write from the test goroutine leaves a preemption window
+	// where a tick is evaluated before the write and its seam call is counted
+	// after the base reading — the 2-tick reading this proof refused
+	// (SPEC-044 CDT-826 AC3, SPEC-060 CDT-866 AC3).
 	var tickMu sync.Mutex
 	tickCount := 0
-	tickCh := make(chan struct{}, 1)
+	baseTicks := 0
+	armTurnEnd := false
+	var writeErr error
 	a.PollTick = func() {
 		tickMu.Lock()
 		tickCount++
-		tickMu.Unlock()
-		select {
-		case tickCh <- struct{}{}:
-		default:
+		if armTurnEnd {
+			// The base is this tick, the last one that cannot see the frame:
+			// the count rises once more on the tick that closes.
+			armTurnEnd = false
+			baseTicks = tickCount
+			cap.stampTurnEndAt(attempt.Add(2 * time.Hour))
+			writeErr = appendCaptureFrames(cap, recordedDriverTurnEndFrame)
 		}
+		tickMu.Unlock()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -6814,27 +6837,16 @@ func TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd(t *testing.T) {
 	}
 	assertKeepsRunning(t, eng, runID)
 
-	// 3. The turn that did the release ends, after the card and the commit.
-	// The close rides the poll loop's next evaluation: the seam counts every
-	// poll tick, and the ticks after the fresh turn end lands are the close's
-	// own budget — the AC's one-poll-tick bound made observable (SPEC-044
-	// CDT-826 AC3). The frame is readable from the moment the capture decodes
-	// it inside Write, so align to a just-finished tick: the write lands a
-	// full poll interval before the evaluation that rides it, and no clock
-	// read races the close's own tick.
-	for len(tickCh) > 0 {
-		<-tickCh
-	}
-	select {
-	case <-tickCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the poll loop stopped ticking before the ended turn landed")
-	}
+	// 3. The turn that did the release ends, after the card and the commit, on
+	// the tick the seam arms. The frame write and the count's base are one
+	// critical section inside the seam, on the poll goroutine, so the write
+	// lands between two evaluations and the tick that observes it is the next
+	// one: no clock read, no tick evaluated before the write counted, and no
+	// window for a tick to straddle the write (SPEC-044 CDT-826 AC3,
+	// SPEC-060 CDT-866 AC3).
 	tickMu.Lock()
-	baseTicks := tickCount
+	armTurnEnd = true
 	tickMu.Unlock()
-	cap.stampTurnEndAt(attempt.Add(2 * time.Hour))
-	writeCaptureFrames(t, cap, recordedDriverTurnEndFrame)
 
 	deadline := time.Now().Add(2 * time.Second)
 	for state(t, eng, runID).Name() != "completed" {
@@ -6851,13 +6863,14 @@ func TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd(t *testing.T) {
 
 	// The seam call follows the tick's evaluation — completeRun lands inside
 	// workflowEnd and the seam call comes after it — so the completed row can
-	// land before the closing tick is counted. Wait for that tick's seam call.
+	// land before the closing tick is counted. Wait for that tick's seam call:
+	// the count rising above the base the seam took at the write.
 	deadline = time.Now().Add(2 * time.Second)
 	for {
 		tickMu.Lock()
-		now := tickCount
+		now, base := tickCount, baseTicks
 		tickMu.Unlock()
-		if now > baseTicks {
+		if now > base {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -6870,16 +6883,20 @@ func TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd(t *testing.T) {
 	}
 	tickMu.Lock()
 	ticksAfter := tickCount - baseTicks
+	frameErr := writeErr
 	tickMu.Unlock()
+	if frameErr != nil {
+		t.Fatalf("the seam's ended-turn frame never landed: %v", frameErr)
+	}
 	// The run output exhibits the bound itself: the log line prints the tick
 	// count the close consumed, so the passing run names the number and the
 	// assertion behind it (SPEC-044 CDT-826 AC3's one-poll-tick bound).
 	t.Logf("the shipped close consumed %d poll tick(s) after the ended turn stood",
 		ticksAfter)
 	if ticksAfter != 1 {
-		t.Errorf("poll ticks between the readable ended turn and the close = %d, want "+
+		t.Errorf("poll ticks between the seam's ended-turn write and the close = %d, want "+
 			"exactly one — the close rides the poll loop's next evaluation "+
-			"(SPEC-044 CDT-826 AC3)", ticksAfter)
+			"(SPEC-044 CDT-826 AC3, SPEC-060 CDT-866 AC3)", ticksAfter)
 	}
 	var row struct {
 		Result struct {
