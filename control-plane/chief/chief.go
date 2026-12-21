@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -175,6 +176,43 @@ type Chief struct {
 	// (SPEC-044 ### CDT-854 AC3 review 5).
 	provMu     sync.RWMutex
 	provServed map[string][]CardViolation
+
+	// Liveness is the host-session liveness seam the idle-turn scan reads
+	// (SPEC-044 ### CDT-859 AC1). nil is the built-in reader: the Grok session
+	// tree, and the explicit no-reading result for every other host.
+	Liveness SessionLiveness
+
+	// FinishRun is the close of a run the idle scan proved finished
+	// (SPEC-044 ### CDT-859 AC3): the node agent's own close order, reached
+	// through the adapter. nil closes nothing — the finding is then all that
+	// lands, which is the shape of a Chief with no node agent.
+	FinishRun func(ctx context.Context, runID string, res agent.FinishedSignal) error
+
+	// Report is where the watch names what an operator must see and the journal
+	// records nothing: a finished-run close the run's own record refused is the
+	// one case (SPEC-044 ### CDT-859 AC3 — the finding is silent by design, a
+	// close that keeps failing is not). NewWithAdapter defaults it to the
+	// process's own stderr, which is chiefd's operator channel; a nil writer
+	// writes nothing, so WithReport(nil) and a Chief assembled by hand stay
+	// silent (the silence arm cdt859_idleturn_test.go pins).
+	Report io.Writer
+
+	// idleBound overrides DefaultIdleTurnBound for the idle-turn scan
+	// (SPEC-044 ### CDT-859 AC2's test seam). 0 is the named default.
+	idleBound time.Duration
+
+	// idleMu guards idleServed — the idle-turn findings of the last pass, the
+	// serve GET /v1/checks reads. An episode the last pass did not re-prove is
+	// gone from it, which is what clears the flag when the session resumes.
+	idleMu     sync.RWMutex
+	idleServed map[string]IdleTurn
+	// idleReported counts the close refusals already named on the operator
+	// writer, so a standing refusal is one line (reportIdleCloses).
+	idleReported map[string]bool
+	// reportNamed records that WithReport chose the operator writer, so its
+	// nil is the named silence arm and only an unnamed chief takes the
+	// process's stderr.
+	reportNamed bool
 
 	// pluginRoot resolves the plugin root the seams exec the plugin's own
 	// CLIs from. Defaults to $MROOT — the repository checkout the service
@@ -429,6 +467,17 @@ func WithModelSlugValidator(v ModelSlugValidator) Option {
 // WithSID pins the Intercom session id of the operator channel.
 func WithSID(sid string) Option { return func(c *Chief) { c.SID = sid } }
 
+// WithReport points the watch's operator line at one writer, so a finished close
+// that keeps being refused reaches the operator while the finding itself stays
+// silent (SPEC-044 ### CDT-859 AC3). nil is the explicit silence arm: the built
+// chief writes nothing, the way a chief assembled by hand writes nothing.
+func WithReport(w io.Writer) Option {
+	return func(c *Chief) {
+		c.Report = w
+		c.reportNamed = true
+	}
+}
+
 // New returns a chief over one journal, its C5 queue, and the C6 host
 // adapter built on one node agent.
 func New(eng *journal.Engine, a *agent.Agent, opts ...Option) *Chief {
@@ -457,6 +506,12 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 	}
 	for _, opt := range opts {
 		opt(c)
+	}
+	if c.Report == nil && !c.reportNamed {
+		// chiefd's own operator channel is its stderr. WithReport(nil) names the
+		// silence arm and a chief assembled by hand (no NewWithAdapter) stays
+		// quiet with its zero value.
+		c.Report = os.Stderr
 	}
 	if c.pluginRoot == nil {
 		c.pluginRoot = defaultPluginRoot
@@ -496,6 +551,9 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 	}
 	if c.Shims == nil {
 		c.Shims = newShimSockets(c.mroot)
+	}
+	if c.FinishRun == nil {
+		c.FinishRun = c.adapterFinishRun
 	}
 	return c
 }
@@ -1871,6 +1929,18 @@ func (c *Chief) hostFromJournal(ctx context.Context, runID string) (hostadapter.
 
 // hostByCommand maps the adapter's launch commands back to their hosts —
 // the same commands the adapter's per-host specs launch.
+// adapterFinishRun is FinishRun's default: the node agent's finished-run close,
+// reached through the adapter the Chief was built with (SPEC-044 ### CDT-859
+// AC3). An agent with no such verb is a Chief that closes nothing: the finding
+// stands and the next tick asks again.
+func (c *Chief) adapterFinishRun(ctx context.Context, runID string,
+	res agent.FinishedSignal) error {
+	if c.Adapter == nil {
+		return fmt.Errorf("chief: no node agent to close run %s", runID)
+	}
+	return c.Adapter.CompleteFinished(ctx, c.eng, runID, res)
+}
+
 func hostByCommand(command string) (hostadapter.Host, bool) {
 	switch command {
 	case "claude":
@@ -2302,6 +2372,13 @@ type Check struct {
 	// CDT-671 AC3). The flag halts nothing and spends no retry budget, and a run
 	// with no progress time is never flagged.
 	NoProgress bool `json:"no_progress"`
+	// IdleTurn is the host-session reading, not the journal's: the run is
+	// running, its session's newest event is a completed turn end, no helper
+	// agent is running, and the idle bound has passed since that stamp
+	// (SPEC-044 ### CDT-859 AC2). It is served from the last watch pass's
+	// findings, so it clears on the tick the session starts working again. The
+	// flag halts nothing and spends no budget.
+	IdleTurn bool `json:"idle_turn"`
 	// ProgressLimitS is the no-progress bound the run's own run_started row
 	// journaled, in seconds (SPEC-044 CDT-671 AC3). It rides the row so the
 	// Stalled badge can name the bound beside the quiet it passed
@@ -2366,6 +2443,13 @@ func (c *Chief) Checks(ctx context.Context) ([]Check, error) {
 		}
 		for _, e := range st.PendingEffects() {
 			chk.PendingEffects = append(chk.PendingEffects, e.Effect+" "+e.Key)
+		}
+		// The idle reading is a running-session reading: the scan's own snapshot
+		// is swapped every pass, and a run the finished-workflow close just
+		// completed is named by its terminal state, never by the flag it wore
+		// while it was running (SPEC-044 ### CDT-859 AC2).
+		if st.Status == journal.StatusRunning {
+			chk.IdleTurn = c.servedIdleTurn(id)
 		}
 		chk.Takeover = c.takeoverReading(id)
 		out = append(out, chk)

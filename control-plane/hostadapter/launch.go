@@ -624,13 +624,21 @@ func ompSteerFrame(_, message string, _ int) string {
 	return omniJSON("type", "steer", "message", message)
 }
 
-// contentText reads the text out of one content value of the stream-json and
-// ACP frame shapes: a single content block ({"type":"text","text":"…"}), an
-// array of such blocks, or nothing at all. A non-text block (a tool call, an
-// image) carries no session text and contributes nothing.
-func contentText(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
+// ContentTextBlocks is the plane's one content-block decoder: it reads the session
+// text out of one content value of the shapes the hosts write — a plain string, a
+// single content block ({"type":"text","text":"…"}), an array of such blocks, or
+// nothing at all. A non-text block (a tool call, an image, a thought) carries no
+// session text and contributes nothing, and a value in none of these shapes answers
+// nothing. The blocks answer separately so a reader that needs each block's own
+// line breaks — the chief's transcript read (SPEC-044 ### CDT-859 AC3b) — keeps
+// them; the capture's reading joins them (contentText).
+func ContentTextBlocks(raw json.RawMessage) []string {
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		return nil
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return []string{text}
 	}
 	var block struct {
 		Type string `json:"type"`
@@ -638,24 +646,32 @@ func contentText(raw json.RawMessage) string {
 	}
 	if json.Unmarshal(raw, &block) == nil {
 		if block.Type == "text" {
-			return block.Text
+			return []string{block.Text}
 		}
-		return ""
+		return nil
 	}
 	var blocks []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}
 	if json.Unmarshal(raw, &blocks) != nil {
-		return ""
+		return nil
 	}
-	var b strings.Builder
+	out := make([]string, 0, len(blocks))
 	for _, blk := range blocks {
 		if blk.Type == "text" {
-			b.WriteString(blk.Text)
+			out = append(out, blk.Text)
 		}
 	}
-	return b.String()
+	return out
+}
+
+// contentText is the capture's reading of one content value: the decoded text
+// blocks joined with nothing between them, because the frame's chunks are tokens
+// of one reply (CDT-690). The shapes are ContentTextBlocks' — the decoder the
+// chief's transcript read shares, so the plane decodes a content value once.
+func contentText(raw json.RawMessage) string {
+	return strings.Join(ContentTextBlocks(raw), "")
 }
 
 // acpMessageText is Grok's session-text source on the ACP transport (matrix (b):

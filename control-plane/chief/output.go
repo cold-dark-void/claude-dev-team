@@ -210,17 +210,19 @@ func emptySubagents(host hostadapter.Host, sessionID, reason string) SubagentSet
 		Subagents: []SubagentRow{}, Reason: reason}
 }
 
-// subagentsLocate resolves the helper-agent directory of one host session and
-// answers the reason there is none. The layout is the one the AC's status
-// census is drawn from — the Grok session tree:
+// grokSessionPath resolves one path under the Grok session tree this read pins:
 //
-//	grok  ~/.grok/sessions/<url-encoded cwd>/<id>/subagents/<subagent id>/meta.json
+//	~/.grok/sessions/<url-encoded cwd>/<session id>/<parts…>
 //
-// The other two hosts keep their own session trees; this read pins only the
-// Grok shape and names that fact as the reason, so an operator learns the
-// reading is bounded by the layout, not by the run. The seams are
-// transcriptLocate's, so a fixture home points both reads.
-func subagentsLocate(host hostadapter.Host, sessionID string) (string, string) {
+// It is the guard block every Grok session read shares — the sanitized id, the
+// readable roots, the Grok layout, and the `within` check on the session root —
+// so the transcript, the helper-agent tree, and the session directory never carry
+// three copies of it. `tree` names the tree in the host reason and `pathName`
+// names the resolved path in the escape reason, so each read answers in its own
+// words. An empty path is the reason answer: a missing, unreadable, or escaping
+// tree is a reason, never an error.
+func grokSessionPath(host hostadapter.Host, sessionID, tree, pathName string,
+	parts ...string) (path, reason string) {
 	id := sanitizeSessionID(sessionID)
 	if id == "" {
 		return "", fmt.Sprintf("the journaled session id %q is not a usable path segment", sessionID)
@@ -234,21 +236,57 @@ func subagentsLocate(host hostadapter.Host, sessionID string) (string, string) {
 		return "", fmt.Sprintf("the working directory is unreadable: %v", err)
 	}
 	if host != hostadapter.HostGrok {
-		return "", fmt.Sprintf("%s carries no subagents/<id>/meta.json tree in the layout this read pins", host)
+		return "", fmt.Sprintf("%s carries no %s in the layout this read pins", host, tree)
 	}
 	root := filepath.Join(home, ".grok", "sessions")
-	dir := filepath.Join(root, urlPathEscape(cwd), id, "subagents")
-	if !within(root, dir) {
-		return "", fmt.Sprintf("the resolved subagent directory %s escapes %s", dir, root)
+	path = filepath.Join(append([]string{root, urlPathEscape(cwd), id}, parts...)...)
+	if !within(root, path) {
+		return "", fmt.Sprintf("the resolved %s %s escapes %s", pathName, path, root)
 	}
+	return path, ""
+}
+
+// grokSessionDir is one Grok session's own directory, resolved through the shared
+// guards with the session tree's own reason words (SPEC-044 ### CDT-859 AC1).
+func grokSessionDir(host hostadapter.Host, sessionID string) (string, string) {
+	return grokSessionPath(host, sessionID, "session tree", "session directory")
+}
+
+// grokSessionTreeStat is the standing check every Grok session-tree read shares:
+// the resolved directory exists and is a directory. `tree` names the tree in the
+// missing answer and `pathName` names the path in the not-a-directory answer, so
+// the session directory and the helper-agent tree each answer in their own words
+// (SPEC-003 copy-extract, the CDT-859 re-review). An empty path is the reason
+// answer: a missing tree is a reason, never an error.
+func grokSessionTreeStat(dir, tree, pathName string) (string, string) {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return "", fmt.Sprintf("no subagent tree at %s: %v", dir, err)
+		return "", fmt.Sprintf("no %s at %s: %v", tree, dir, err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Sprintf("the subagent path %s is not a directory", dir)
+		return "", fmt.Sprintf("the %s %s is not a directory", pathName, dir)
 	}
 	return dir, ""
+}
+
+// subagentsLocate resolves the helper-agent directory of one host session and
+// answers the reason there is none. The layout is the one the AC's status
+// census is drawn from — the Grok session tree:
+//
+//	grok  ~/.grok/sessions/<url-encoded cwd>/<id>/subagents/<subagent id>/meta.json
+//
+// The guards are grokSessionPath's, so the tree, the transcript, and the session
+// directory resolve once. The other two hosts keep their own session trees; the
+// shared resolver names that fact as the reason, so an operator learns the
+// reading is bounded by the layout, not by the run. The seams are
+// transcriptLocate's, so a fixture home points both reads.
+func subagentsLocate(host hostadapter.Host, sessionID string) (string, string) {
+	dir, reason := grokSessionPath(host, sessionID,
+		"subagents/<id>/meta.json tree", "subagent directory", "subagents")
+	if dir == "" {
+		return "", reason
+	}
+	return grokSessionTreeStat(dir, "subagent tree", "subagent path")
 }
 
 // subagentMetaFile is one meta.json as the host writes it. Only the fields the
@@ -397,8 +435,15 @@ func transcriptLocate(host hostadapter.Host, sessionID string) (string, string) 
 		root = filepath.Join(home, ".claude", "projects")
 		path = filepath.Join(root, claudeProjectSlug(cwd), id+".jsonl")
 	case hostadapter.HostGrok:
+		// The shared Grok resolver: the same guards, the same layout, the same
+		// reason block the session directory and the helper tree read.
+		gPath, reason := grokSessionPath(host, id,
+			"chat_history.jsonl transcript", "transcript path", "chat_history.jsonl")
+		if gPath == "" {
+			return "", reason
+		}
 		root = filepath.Join(home, ".grok", "sessions")
-		path = filepath.Join(root, urlPathEscape(cwd), id, "chat_history.jsonl")
+		path = gPath
 	case hostadapter.HostOmp:
 		root = filepath.Join(home, ".omp", "agent", "sessions")
 		dir := filepath.Join(root, ompSessionSlug(home, cwd))

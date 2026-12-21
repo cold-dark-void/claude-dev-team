@@ -346,12 +346,14 @@ const (
 
 // masterRelease is one ticket's release on master: the commit exists (Named),
 // the version token its subject names (Version, empty when the subject carries
-// none — the honest absence SPEC-056 ### CDT-872 AC2 names), and the commit's own
+// none — the honest absence SPEC-056 ### CDT-872 AC2 names), the commit's own
 // stamp in the record's UTC form (TS, empty when the log carries no readable
-// date). The stamp is the day the ship landed — the day Today's ship row counts.
+// date), and the commit (SHA, the row the finished close names as the release it
+// matched). The stamp is the day the ship landed — the day Today's ship row counts.
 type masterRelease struct {
 	Version string
 	TS      string
+	SHA     string
 	Named   bool
 }
 
@@ -392,7 +394,7 @@ func (c *Chief) masterReleaseForTicket(ticket string) masterRelease {
 		// No ref state to key on (no repository, no ref, an unreadable ref
 		// directory): the reading takes the uncached path, so it stays exactly
 		// the shipped fail-closed read — one read, and a refusal is no commit.
-		return releaseNamedIn(c.readMasterLog(root), ticket)
+		return releaseNamedIn(c.readMasterLog(root, masterBranch), ticket)
 	}
 	// The lock is held across the refresh, so concurrent board reads start one
 	// git process for a ref change, never one each.
@@ -407,7 +409,7 @@ func (c *Chief) masterReleaseForTicket(ticket string) masterRelease {
 		cache = &masterLogCache{
 			root:     root,
 			state:    state,
-			subjects: c.readMasterLog(root),
+			subjects: c.readMasterLog(root, masterBranch),
 			releases: map[string]masterRelease{},
 		}
 		c.masterLog = cache
@@ -479,38 +481,45 @@ func masterRefPaths(root string) (refPath, packedPath string, ok bool) {
 		filepath.Join(gitDir, "packed-refs"), true
 }
 
-// readMasterLog takes the master log and answers its rows: every commit's
-// committer stamp (git's strict ISO form, %cI) beside its subject. Every failure
-// is the empty list — no repository, no master, an empty master, a git refusal, a
-// timeout — which is the shipped answer of no commit (SPEC-044 CDT-812 AC1b).
-// The stamp rides the same one git process the subject does, so the ship's day
-// costs no second read (SPEC-044 ### CDT-822 AC2).
-func (c *Chief) readMasterLog(root string) []masterCommit {
+// readMasterLog takes the log of one named master ref — the local branch the
+// board's ship fold reads, or the remote-tracking ref the finished close reads —
+// and answers its rows: every commit's SHA, its committer stamp (git's strict ISO
+// form, %cI) beside its subject. Every failure is the empty list — no repository,
+// no master, an empty master, a git refusal, a timeout — which is the shipped
+// answer of no commit (SPEC-044 CDT-812 AC1b). The stamp rides the same one git
+// process the subject does, so the ship's day costs no second read
+// (SPEC-044 ### CDT-822 AC2). The finished close reads the remote-tracking ref,
+// never the local branch: the plugin's fold lands on local master first, so a
+// local read closes a run mid-release (CDT-816, CDT-826) — which is why the ref
+// is the argument (SPEC-044 ### CDT-859 AC3a).
+func (c *Chief) readMasterLog(root, ref string) []masterCommit {
 	ctx, cancel := context.WithTimeout(context.Background(), masterCommitTimeout)
 	defer cancel()
 	out, err := c.gitRun(ctx, root, "log", "--format=%H%x09%cI%x09%s", "-n",
-		strconv.Itoa(masterLogDepth), masterBranch)
+		strconv.Itoa(masterLogDepth), ref)
 	if err != nil {
 		return nil
 	}
 	return parseMasterLog(out)
 }
 
-// masterCommit is one master log row: the commit's committer stamp as git
-// printed it and the subject.
+// masterCommit is one master log row: the commit, its committer stamp as git
+// printed it, and the subject.
 type masterCommit struct {
+	SHA     string
 	TS      string
 	Subject string
 }
 
-// parseMasterLog keeps the stamp and subject of every "<sha>\t<date>\t<subject>"
-// line; a line that carries fewer fields carries no subject and is dropped,
-// exactly as the un-cached reading dropped it. The subject keeps every tab it
-// carries: the split runs on the two leading fields only.
+// parseMasterLog keeps the commit, the stamp and the subject of every
+// "<sha>\t<date>\t<subject>" line; a line that carries fewer fields carries no
+// subject and is dropped, exactly as the un-cached reading dropped it. The
+// subject keeps every tab it carries: the split runs on the two leading fields
+// only.
 func parseMasterLog(out string) []masterCommit {
 	var commits []masterCommit
 	for _, line := range strings.Split(out, "\n") {
-		_, rest, ok := strings.Cut(line, "\t")
+		sha, rest, ok := strings.Cut(line, "\t")
 		if !ok {
 			continue
 		}
@@ -518,7 +527,8 @@ func parseMasterLog(out string) []masterCommit {
 		if !ok {
 			continue
 		}
-		commits = append(commits, masterCommit{TS: ts, Subject: subject})
+		commits = append(commits, masterCommit{
+			SHA: strings.TrimSpace(sha), TS: ts, Subject: subject})
 	}
 	return commits
 }
@@ -530,10 +540,12 @@ var masterVersionRE = regexp.MustCompile(`\bv?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?`
 
 // releaseNamedIn is the log's answer for one ticket: the newest row that names
 // it on a word boundary, the version token its subject names — empty when the
-// subject names none, the honest absence SPEC-056 ### CDT-872 AC2 names — and the
-// commit's stamp in the record's UTC form (releaseStamp). The log is newest-first
-// (git log's own order), so the first subject that names the ticket is the newest
-// release. The id is untrusted text, so QuoteMeta keeps it a literal.
+// subject names none, the honest absence SPEC-056 ### CDT-872 AC2 names — the
+// commit's stamp in the record's UTC form (releaseStamp), and the commit itself
+// (the finished close names it as the release it matched, SPEC-044 ### CDT-859
+// AC3a). The log is newest-first (git log's own order), so the first subject that
+// names the ticket is the newest release. The id is untrusted text, so QuoteMeta
+// keeps it a literal.
 func releaseNamedIn(commits []masterCommit, ticket string) masterRelease {
 	named := regexp.MustCompile(`\b` + regexp.QuoteMeta(ticket) + `\b`)
 	for _, cm := range commits {
@@ -541,6 +553,7 @@ func releaseNamedIn(commits []masterCommit, ticket string) masterRelease {
 			return masterRelease{
 				Version: masterVersionRE.FindString(cm.Subject),
 				TS:      releaseStamp(cm.TS),
+				SHA:     cm.SHA,
 				Named:   true,
 			}
 		}

@@ -19969,3 +19969,107 @@ func TestTheStalledBadgeNamesItsReasonAndDuration(t *testing.T) {
 		t.Error("the board row's status cell carries no stalled reading (CDT-836 AC4)")
 	}
 }
+
+// CDT-859 AC2: the idle_turn finding is served beside stalled/no_progress and read
+// off the same checksById fold, so it lands on the existing run card, its Board
+// drawer, the board row, and the run detail — the shell gains no new page.
+func TestTheIdleTurnFindingIsServedAndWornOnTheExistingCards(t *testing.T) {
+	js := webAsset(t, "app.js")
+	fx := webSourceFile(t, "conformance/fixture-view.js")
+	chief := chiefGoSource(t, "chief.go")
+	idleGo := chiefGoSource(t, "idleturn.go")
+
+	if !strings.Contains(chief, `IdleTurn bool `+"`json:\"idle_turn\"`") {
+		t.Error("chief.Check serves no idle_turn flag (SPEC-044 ### CDT-859 AC2)")
+	}
+	if !strings.Contains(chief, "chk.IdleTurn = c.servedIdleTurn(id)") {
+		t.Error("chief.Checks serves no idle_turn reading beside stalled/no_progress " +
+			"(SPEC-044 ### CDT-859 AC2)")
+	}
+	if !strings.Contains(idleGo, "DefaultIdleTurnBound") {
+		t.Error("idleturn.go names no idle bound (SPEC-044 ### CDT-859 AC2)")
+	}
+
+	// The fold: the checks reading is the trigger, and a run the journal no
+	// longer calls running never wears it.
+	fold := regexp.MustCompile(`(?s)function isIdleTurn\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if fold == nil {
+		t.Fatal("app.js ships no isIdleTurn fold")
+	}
+	for _, want := range []string{`stateKey\(r\.state\) !== "running"`, "checksById.get\\(r.run_id\\)",
+		"c\\.idle_turn"} {
+		if !regexp.MustCompile(want).MatchString(fold[1]) {
+			t.Errorf("the idle fold carries no %s: the served flag on a running run is the "+
+				"only trigger (SPEC-044 ### CDT-859 AC2)", want)
+		}
+	}
+
+	// The reading's line names the bound the quiet passed and the session's own
+	// last-output time, and says chiefd acts on nothing (CDT-860 owns the nudge).
+	line := regexp.MustCompile(`(?s)function idleTurnBadgeLine\(r\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if line == nil {
+		t.Fatal("app.js ships no idleTurnBadgeLine reader")
+	}
+	for _, want := range []string{"isIdleTurn(r)", "Idle session",
+		"ended a turn", "written nothing", "acts on nothing"} {
+		if !strings.Contains(line[1], want) {
+			t.Errorf("the idle reading carries no %s (SPEC-044 ### CDT-859 AC2)", want)
+		}
+	}
+	// The line names the session's own reading only. The checks row's progress
+	// stamp and no-progress limit are the journal's watchdog readings — a bound
+	// the operator can move, and a stamp the session never wrote — so the idle
+	// line names neither.
+	for _, notWant := range []string{"c.last_progress_ts", "c.progress_limit_s"} {
+		if strings.Contains(line[1], notWant) {
+			t.Errorf("the idle reading names %s: that is the watchdog's reading, not the "+
+				"session's (SPEC-044 ### CDT-859 AC2)", notWant)
+		}
+	}
+
+	// The four existing render sites wear it, each beside the stalled line, on
+	// the same grey token.
+	boardRow := regexp.MustCompile(`(?s)function boardRow\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if boardRow == nil || !strings.Contains(boardRow[1], "idleTurnBadgeLine(r)") ||
+		!strings.Contains(boardRow[1], "state.title = state.title ? `${state.title} ${idle}` : idle;") {
+		t.Error("the board row's status cell carries no idle reading (SPEC-044 ### CDT-859 AC2)")
+	}
+	card := regexp.MustCompile(`(?s)function kanbanCard\(r\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if card == nil || !strings.Contains(card[1], "idleTurnBadgeLine(r)") ||
+		!strings.Contains(card[1], "words.title = words.title ? `${words.title} ${idle}` : idle;") {
+		t.Error("the run card's meta line carries no idle reading (SPEC-044 ### CDT-859 AC2)")
+	}
+	drawer := regexp.MustCompile(`(?s)function renderBoardDrawer\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if drawer == nil {
+		t.Fatal("app.js ships no renderBoardDrawer card")
+	}
+	for _, want := range []string{"idleTurnBadgeLine(r)", `el("span", "stall-reason", idle)`,
+		"word.title = word.title ? `${word.title} ${idle}` : idle;"} {
+		if !strings.Contains(drawer[1], want) {
+			t.Errorf("the Board's card prints no %s (SPEC-044 ### CDT-859 AC2)", want)
+		}
+	}
+	facts := regexp.MustCompile(`(?s)function renderFacts\(d\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if facts == nil {
+		t.Fatal("app.js ships no renderFacts renderer")
+	}
+	for _, want := range []string{"idleTurnBadgeLine(d)", `el("span", "stall-reason", idle)`,
+		"statusWord.title = statusWord.title ? `${statusWord.title} ${idle}` : idle;"} {
+		if !strings.Contains(facts[1], want) {
+			t.Errorf("the run detail's status badge draws no %s (SPEC-044 ### CDT-859 AC2)", want)
+		}
+	}
+
+	// The reading wears the stalled reason's token: a quiet session is not an
+	// alarm, and the shell ships no new page for it.
+	if strings.Contains(js, "nav-idle") || strings.Contains(js, "view-idle") {
+		t.Error("app.js gives the idle finding a page of its own (SPEC-044 ### CDT-859 AC2)")
+	}
+	if !strings.Contains(fx, "idle_turn: CHECKS_FLAGS.idleTurn") {
+		t.Error("the conformance fixture fabricates no idle_turn checks row: the lane " +
+			"cannot stage the finding (SPEC-044 ### CDT-859 AC2)")
+	}
+}

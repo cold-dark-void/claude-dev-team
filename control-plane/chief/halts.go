@@ -257,6 +257,12 @@ func (c *Chief) Watch(ctx context.Context, interval time.Duration) {
 		// the run, and a pass that fails on one ledger is a smaller pass, never
 		// a stopped watch.
 		_, _ = c.ScanCardProvenance(ctx)
+		// The idle-turn pass runs beside the pages on the same cadence
+		// (SPEC-044 ### CDT-859 AC2): it reads the host session, journals one
+		// finding row per idle episode, closes a run whose workflow finished,
+		// and a pass that fails on one run never stops the watch.
+		idle, _ := c.ScanIdleTurns(ctx)
+		c.reportIdleCloses(idle)
 		_, _ = c.ScanHalts(ctx)
 		select {
 		case <-ctx.Done():

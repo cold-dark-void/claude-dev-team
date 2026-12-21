@@ -3932,6 +3932,110 @@ the agent writes frames, never builds them.
   fake-host scripts, which the new turn-begin witness wait requires; no
   assertion changed, and no CDT-854 test is touched.
 
+### CDT-859
+
+  A Chief-routed Grok run whose session stops working still heartbeats: the
+  heartbeat is the node-agent supervisor's, not the model session's, so the
+  watchdog and the checks reading never see an idle turn (`Checks` reads
+  `Stalled` and `NoProgress` only). The driver's `.claude/driver/stall-watch.sh`
+  finds these runs by hand (`TURN-IDLE` / `IDLE` / `LEFT-RUNNING`). This fold
+  gives chiefd the host-session reading behind one interface and raises the
+  `idle_turn` finding, with the finished-workflow check first. It acts on
+  nothing: nudge, retry, and question stay CDT-860.
+
+- **AC1.** Host-session liveness behind one interface. chiefd reads liveness
+  per run through a session-liveness reader behind one interface (a
+  `SessionLiveness` seam in `control-plane/chief`), not the supervisor
+  heartbeat alone, from four sources: (a) the run's Grok host-session event
+  log (`~/.grok/sessions/<urlPathEscape(cwd)>/<session id>/events.jsonl`) —
+  the newest `turn_started`, tool call (`tool_started` / `tool_completed`),
+  and `turn_ended` timestamp and kind; (b) running-subagent state under the
+  session's `subagents/*/meta.json` (`"status": "running"`); (c) output lines
+  — the run's transcript (`chat_history.jsonl`, the `transcriptLocate` file)
+  last line / mtime; (d) worktree commits — the newest commit time on a
+  worktree under `$MROOT/.worktrees/` whose branch or slug names the run's
+  ticket. The session id resolves the way chiefd already resolves it
+  (`SessionIDFromEvents` / `takeoverSessionID`); a candidate session whose
+  `system_prompt.txt` opens with `You are a Grok Build subagent` never stands
+  in for the run's parent session. The reader is selected by the run's host;
+  Claude Code and omp return the explicit no-reading result (unwired here),
+  never a guessed liveness. A missing, unreadable, or unsafe session tree
+  (the `sanitizeSessionID` / `within` guards) answers no reading, never an
+  error and never a false idle.
+  Verify: bash control-plane/test.sh
+- **AC2.** The `idle_turn` finding. On the chief's watch cadence
+  (`DefaultWatchInterval`, beside `TakeoverScan`, `ScanCardProvenance`, and
+  `ScanHalts`; no new cadence knob), a run whose host-session reading holds
+  all three — the last session event is `turn_ended` with `outcome:
+  "completed"`, no subagent is running, and the run is still `running` — ten
+  minutes after that turn-end stamp (a named default bound of 10 min, the
+  `DefaultNoProgressLimit` value, with a test-overridable seam; production
+  default 600 s) raises `idle_turn`. The finding is journaled once per idle
+  episode on the run as a `repair` row with `target: "idle_turn"` (the
+  CDT-854 `card_provenance_violation` pattern: SPEC-044's closed event-kind
+  set is unchanged, no new kind, no halt reason, no state transition, no
+  retry budget), idempotent per episode on the run id and the turn-end stamp
+  with the observation carrying that stamp; a newer session event ends the
+  episode. The checks reading carries `idle_turn: true` on `GET /v1/checks`
+  beside `stalled` and `no_progress`, and the Chief UI shows it on the run
+  (the existing checks fold / run card and detail, chief-linear tokens; no
+  new page). A finding raises no nudge, retry, or question (CDT-860).
+  Verify: bash control-plane/test.sh
+- **AC3.** On `idle_turn`, the finished-workflow check runs first and reuses
+  the CDT-812 close path. chiefd reads two finish signals: (a) shipped — the
+  run's ticket autopilot ledger (`$MROOT/.claude/autopilot/<ticket>.jsonl`)
+  holds a `ship-choice` card with `decision: "merge"` (the ledger-set read
+  CDT-812 AC3 uses) and a release tag for the run's ticket stands on origin,
+  read offline from `refs/remotes/origin/tags/v<X.Y.Z>` (the SPEC-010 D4(a)
+  remote-tracking tag namespace, no network) for the version token the
+  origin/master commit naming the ticket carries (the CDT-812/CDT-826 read);
+  or (b) banner — the run's final output carries
+  `Orchestration complete for <the run's own ticket>` (the CDT-805
+  ticket-matched banner grammar). When one stands, the run becomes
+  `completed` through the existing close path: its slot is released,
+  `run_completed` carries `result.signal` `"shipped"` or `"banner"` with the
+  matched evidence, the host process is stopped, the run files are removed,
+  and no halt row lands. A ledger ending in another verdict, a `merge` card
+  with no release tag on origin, a tag without the ticket, a banner for
+  another ticket, and every failed or absent read complete nothing and raise
+  the finding only.
+  Verify: bash control-plane/test.sh
+- **AC4.** No `idle_turn` on a run that is not an idle running session: a
+  halted run (`halted:*`), a `suspended` run, a `claimed` run, and a run
+  waiting for a slot (`queue.SlotWaiting` in the slot ledger) never raise it.
+  A run with a live subagent (`"status": "running"` in `subagents/*/meta.json`),
+  a run whose last session event is a turn start or a tool call, a run whose
+  turn ended less than ten minutes ago, and a run whose host has no wired
+  reader (Claude Code, omp) or no readable session tree raise no finding.
+  Verify: bash control-plane/test.sh
+- **AC5.** The suite covers the named cases and the guards with hermetic
+  fixtures under `control-plane/` (temp root, ephemeral port, fixture
+  `~/.grok/sessions` tree, never the live chiefd or journal): (a) an idle turn
+  raises one `idle_turn` row, serves `idle_turn: true` on `/v1/checks`, and
+  renders on the run; (b) a finished run closes — both the ship signal
+  (`ship-choice` `merge` plus an origin release tag) and the banner signal
+  each land `run_completed` (`signal` `"shipped"` / `"banner"`), state
+  `completed`, slot released, host stopped — and each negative guard leaves
+  the run running with the finding only; (c) a run with a live subagent raises
+  no finding; (d) a halted run, a suspended run, and a slot-waiting run raise
+  no finding; with the 10-minute bound pinned by an injected clock (9m59s no
+  finding, 10m finding), re-tick dedupe (one row per episode), and a subagent
+  session id never standing in for the parent session.
+  Verify: bash control-plane/test.sh
+- **AC6.** [process] Post-deploy, the driver verifies on the live chiefd
+  after the release that a real idle turn raises `idle_turn` within 11 minutes
+  (the 10-minute bound plus one watch tick of slack); the result is recorded
+  in this spec's Validation as post-deploy, not UNVERIFIED.
+- **AC7.** [process] Ship as a patch with `/release`; the release gate passes
+  with `bash control-plane/test.sh` green (a ship-gate failure only in a test
+  package the diff does not touch — CDT-866: `TestSuspendBlockers*`,
+  `TestCdt874ShimIdle*` — is named in the halt and not fixed here); the diff
+  commits no run journal, `.db` file, render, or shell/SQL-named file; decision
+  cards follow operator answers 5–6 (actor `claude-opus-driver` with
+  `decided_by: operator` records a driver-sent correction; autopilot's own
+  cards stay `decided_by: auto`; never `decided_by: user`; the run writes
+  neither an operator nor a `claude-opus-driver` card itself).
+
 ## Behavior changes — the release rides the state row (CDT-838)
 
 Named for the operator, and for the fold:
@@ -4574,6 +4678,7 @@ starts the unit and keeps the CDT-831 AC5 single read.
 
 | Date | Change |
 |------|--------|
+| 2026-12-20 | CDT-859 scoped (light): chiefd reads host-session liveness and raises an `idle_turn` finding. New `### CDT-859` AC1–AC7. AC1 — one session-liveness reader behind a `SessionLiveness` seam: Grok `events.jsonl` (`turn_started`, `tool_started`/`tool_completed`, `turn_ended`), `subagents/*/meta.json` `"status": "running"`, the transcript's output lines, and worktree commits on a `.worktrees/` branch/slug naming the run's ticket; the journaled session id resolves parent sessions, a `You are a Grok Build subagent` `system_prompt.txt` never stands in, and Claude Code and omp answer the explicit no-reading result. AC2 — `idle_turn` raises on the Watch cadence when the last session event is `turn_ended` `completed`, no subagent runs, and the run is still `running` 10 min later (named 600 s default, test seam); journaled once per episode as a `repair` row with `target: "idle_turn"` (closed event-kind set unchanged — the CDT-854 `card_provenance_violation` pattern), served as `idle_turn: true` on `/v1/checks`, rendered on the run in the Chief UI; no nudge (CDT-860). AC3 — on `idle_turn` the finished-workflow check runs first: a `ship-choice` `merge` ledger card plus an origin release tag (`refs/remotes/origin/tags/v<X.Y.Z>`, offline, SPEC-010 D4(a)) or the ticket-matched completion banner completes the run via the CDT-812 close path (slot released, `run_completed` `signal` `shipped`/`banner`, host stopped, run files removed). AC4 — halted, suspended, claimed, slot-waiting, live-subagent, and no-reader runs raise none. AC5 — hermetic fixtures cover idle turn, finished run, live subagent, halted run, the exclusions, the injected-clock bound, episode dedupe, and the subagent-session exclusion. AC6 [process] post-deploy driver check on live chiefd within 11 min, recorded in Validation as post-deploy. AC7 [process] patch via `/release`, no journal/`.db`/render committed, decision-card rules. |
 | 2026-12-20 | CDT-882 implemented (light): both follow-up hosts proved their cancel seam and are wired. Probe P-CC-HALT-1 (claude 2.1.352, the production stream-json argv) records the client's `control_request` with `request.subtype: "interrupt"` answering the in-flight call as stopped, the host echoing the request id, and the turn closing `terminal_reason: "aborted_tools"` with the second call never issued — its control recording ran both calls and closed `"completed"` (fixtures `claude-code-halt-stop-frames.jsonl`, `claude-code-halt-run-control-frames.jsonl`). Probe P-OMP-HALT-1 (omp/19.8.3, `omp --mode rpc`) records the RPC `abort` command closing the in-flight call, answered `{"command":"abort","success":true}`, the turn closing `prompt_result` `status: "aborted"` with `session_settled` and no second call — its control recording ran both and closed `"completed"` (fixtures `omp-halt-stop-frames.jsonl`, `omp-halt-run-control-frames.jsonl`). Both specs gain the decoders their recording proves (`tool_use`/`result` on stream-json, `tool_execution_start`/`prompt_result` on RPC) plus `TurnCancelFrame`, and `spec.TurnCancelFrameNeedsSession` records the addressing rule the probes settled: Grok's `session/cancel` names `params.sessionId` and the stop leg waits on the captured id, while the two probed frames are addressed by the stream they ride (the omp RPC route answers no session frame at all, so its stop leg cannot wait on an id). Proofs: the recorded-fixture captures in `hostadapter/cdt882_test.go` (byte-shape of the encoded frame, one stop per boundary, the halt-clock rule, the non-vacuous control, the named idle reading, and the proven-set gate over the closed host set) and the three-part end-to-end legs in `agent/cdt882_test.go` for each host, with the inert transport writing nothing at the halt. The CDT-854 AC2 note and AC6 ship summary are amended to the proven set; mini-swe and any host outside the closed set keep the inert, fail-closed leg. |
 | 2026-12-20 | CDT-884 scoped (light): Grok ACP premise closure moves from write-to-wire to a documented turn-begin witness with a short (≤10 s) bound and the probe-picked arm after `mcp_init_completed`; read-only CDT-880 / CDT-872 / CDT-884 sessions show the first `/orchestrate …` prompt answered locally as an ambiguous slash command (`/orchestrate names more than one skill`, `turn_completed` 34–180 ms, no model turn) before/around `mcp_init_completed`, with `turn_started` only in the host `events.jsonl`. New `### CDT-884` AC1–AC9 (AC3, AC6 `[process]`); SCOPE-Q-1 requires probe P-GK-PREMISE to pin the turn-begin witness and the live arm. |
 | 2026-12-18 | CDT-881 scoped (light): a suspended run's resume re-created the lease at token 1 for a run whose journal token was N (CDT-874: lease row token 1 vs replayed token 7), so Stop and later takeover failed fencing. `SuspendClose` drops the row and `acquireLease` met `ErrNoLease` and inserted token 1 without journaling `lease_acquired`. AC1–AC5 fix missing-row acquisition to continue from the replayed token (`N+1` + `lease_acquired` for a new owner), prove stop and restart takeover after suspend→resume, and pin the claim→takeover→suspend→resume→stop hermetic test. |

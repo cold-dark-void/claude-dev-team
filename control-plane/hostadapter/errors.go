@@ -27,4 +27,10 @@ var (
 	// env-var name is not a proven name for this provider, so the adapter
 	// does not inject it. There is no fallback chain and no guess.
 	ErrCredentialNameUnproven = errors.New("hostadapter: credential env-var name is not proven for this provider")
+
+	// ErrNoFinishedClose is the absence of the agent's finished-run close verb
+	// (SPEC-044 ### CDT-859 AC3): the adapter names it and closes nothing, so a
+	// Chief whose agent cannot close from outside the supervision loop leaves
+	// the run running.
+	ErrNoFinishedClose = errors.New("hostadapter: the node agent carries no finished-run close verb")
 )

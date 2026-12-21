@@ -1980,9 +1980,10 @@ func (a *Agent) haltPremise(ctx context.Context, m *run.Machine, token int64,
 // skills/orchestrate/steps/12-wrap.md § Print fixes: the line is exactly
 // "Orchestration complete for <ISSUE-ID>" — the fixed words, one space, the
 // issue id, and nothing else on the line. The capture group is that id.
+// It is the grammar CompletionBanner matches, the one copy in the plane.
 var completionBannerRE = regexp.MustCompile(`^Orchestration complete for (\S+)$`)
 
-// completionBanner answers the banner line of a captured session tail
+// CompletionBanner answers the banner line of a captured session tail
 // (CDT-690 AC2): the newest tail line that is the plugin's banner, and whose
 // issue id equals this run's ticket, and false when the tail carries none. The
 // scan is bounded by the tail the capture retains — the agent never reads a
@@ -1994,7 +1995,11 @@ var completionBannerRE = regexp.MustCompile(`^Orchestration complete for (\S+)$`
 // line is matched whole — a banner that names another ticket, quoted, echoed, or
 // summarised anywhere in this session's visible text, completes nothing. A run
 // with no ticket has no banner: the words alone are never the signal.
-func completionBanner(tail []string, ticket string) (string, bool) {
+//
+// It is exported as the plane's one banner grammar: the chief's finished-workflow
+// reading (SPEC-044 ### CDT-859 AC3b) matches the same grammar over the session's
+// transcript, so the two close legs never carry two regexes.
+func CompletionBanner(tail []string, ticket string) (string, bool) {
 	if ticket == "" {
 		return "", false
 	}
@@ -2293,7 +2298,7 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 		// beside the halted state and the turn stays open.
 		return false, nil
 	}
-	line, ok := completionBanner(a.capturedTail(runID), st.Ticket)
+	line, ok := CompletionBanner(a.capturedTail(runID), st.Ticket)
 	if ok {
 		result := map[string]any{"exit_code": 0, "signal": "banner", "matched": line}
 		// No correction stays open across a terminal row (SPEC-057 CDT-855-C1
@@ -3778,40 +3783,17 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		return nil
 	}
 	stopIntent := map[string]any{"grace_s": int64(grace / time.Second), "pid": rec.RunnerPID}
-	var stop func() error
-	switch {
-	case rec.ShimSocket != "":
-		// SPEC-044 CDT-829 AC5: a shim-owned run stops through its shim, which
-		// ends the runner and its transient scope and removes the socket. A
-		// signal past the shim would orphan both.
-		stopIntent["shim"] = rec.ShimSocket
-		stop = func() error { return stopViaShim(rec.ShimSocket, grace) }
-	case rec.Container != "":
-		// A container run is stopped by name: the container outlives its
-		// client process, so the recorded pid reaches only the client.
-		cs, ok := a.Runner.(containerStopper)
-		if !ok {
-			return fmt.Errorf("%w: run %s recorded container %q but this node does not select the container runner",
-				ErrNoRunnerSelected, runID, rec.Container)
-		}
-		stopIntent["container"] = rec.Container
-		stop = func() error { return cs.StopContainer(rec.Container, grace) }
-	default:
-		p, err := FindProcess(rec.RunnerPID)
-		// The parked close survives the session's own exit: the pidfile the
-		// park kept names a dead pid then, and there is nothing to signal —
-		// the close is the release and the halt alone. A running run keeps
-		// today's refusal; its dead runner is the takeover's case.
-		if err != nil && !(parked && errors.Is(err, ErrNotRunning)) {
-			return err
-		}
-		stop = func() error {
-			if p != nil {
-				_ = p.Stop(grace)
-			}
-			return nil
-		}
+	proc, err := a.stopHandle(rec, runID, parked)
+	if err != nil {
+		return err
 	}
+	if rec.ShimSocket != "" {
+		stopIntent["shim"] = rec.ShimSocket
+	}
+	if rec.Container != "" {
+		stopIntent["container"] = rec.Container
+	}
+	stop := func() error { return proc.Stop(grace) }
 
 	// Journal first: the stop is recorded before the process is signalled, so
 	// a crash between the row and the signal leaves the trail (and the
@@ -3860,6 +3842,48 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 	}
 	removeRunFiles(runID)
 	return nil
+}
+
+// stopHandle is the plane's one stop-handle selection: the seam a recorded run's
+// host is reached through, named by the run's own pidfile — the shim socket that
+// owns the runner and its transient scope, the container stopped by name, the
+// runner's own pid, or no runner at all. The operator stop and the finished-run
+// close select it here, so the two never carry two dispatches of the same three
+// arms (SPEC-044 CDT-829 AC5, ### CDT-859 AC3).
+//
+// tolerateDead is the arm a close that outlives its host needs: a pid the OS no
+// longer knows is nothing-to-stop, not a refusal — the parked close (CDT-731 AC7)
+// and the finished close (CDT-859 AC3, the ACP host that never exits) both land
+// on it. A stop of a live run keeps the refusal: a runner that vanished under it
+// is the takeover's case, never a silent no-op.
+func (a *Agent) stopHandle(rec pidRecord, runID string, tolerateDead bool) (Process, error) {
+	switch {
+	case rec.ShimSocket != "":
+		// SPEC-044 CDT-829 AC5: a shim-owned run stops through its shim, which
+		// ends the runner and its transient scope and removes the socket. A
+		// signal past the shim would orphan both.
+		return &shimHandle{socket: rec.ShimSocket, pid: rec.RunnerPID}, nil
+	case rec.Container != "":
+		// A container run is stopped by name: the container outlives its
+		// client process, so the recorded pid reaches only the client.
+		cs, ok := a.Runner.(containerStopper)
+		if !ok {
+			return nil, fmt.Errorf("%w: run %s recorded container %q but this node does not select the container runner",
+				ErrNoRunnerSelected, runID, rec.Container)
+		}
+		return &containerHandle{cs: cs, container: rec.Container, pid: rec.RunnerPID}, nil
+	case rec.RunnerPID > 0:
+		p, err := FindProcess(rec.RunnerPID)
+		if err != nil {
+			if tolerateDead && errors.Is(err, ErrNotRunning) {
+				return &noRunnerHandle{}, nil
+			}
+			return nil, err
+		}
+		return p, nil
+	default:
+		return &noRunnerHandle{}, nil
+	}
 }
 
 // Steer records a control message for a run and hands it to the supervising

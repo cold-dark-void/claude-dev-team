@@ -4871,9 +4871,9 @@ func TestCompletionBannerNamesOnlyALineThatOpensWithIt(t *testing.T) {
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := completionBanner(tc.tail, tc.ticket)
+			got, ok := CompletionBanner(tc.tail, tc.ticket)
 			if got != tc.want || ok != tc.found {
-				t.Errorf("completionBanner(%q, %q) = (%q, %v), want (%q, %v)",
+				t.Errorf("CompletionBanner(%q, %q) = (%q, %v), want (%q, %v)",
 					tc.tail, tc.ticket, got, ok, tc.want, tc.found)
 			}
 		})
@@ -6711,7 +6711,7 @@ func TestSuperviseTheShippedLegClosesTheCDT819Shape(t *testing.T) {
 			st := state(t, eng, runID)
 			card, cardOK := terminalShipCard(ticket, st.AttemptTS, CardLink{})
 			_, _, commitOK := masterCommitForTicket(ticket)
-			_, bannerOK := completionBanner(a.capturedTail(runID), ticket)
+			_, bannerOK := CompletionBanner(a.capturedTail(runID), ticket)
 			t.Fatalf("state = %s with the ship card, the master fold, and the recorded "+
 				"turn-end frame all standing (attempt boundary %q): the shipped close leg "+
 				"refused — terminal ship card ok=%v %+v, master commit ok=%v, capture "+

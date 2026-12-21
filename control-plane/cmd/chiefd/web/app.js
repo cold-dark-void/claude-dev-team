@@ -1301,6 +1301,31 @@ function stalledBadgeLine(r) {
     (clock ? ` Last output ${clock}.` : "");
 }
 
+// isIdleTurn is the CDT-859 AC2 fold: a run the journal still calls running whose
+// checks reading says the host session ended a completed turn, no helper agent is
+// running, and the idle bound has passed since that turn. It is the session's own
+// reading, beside the watchdog's stalled flag and the progress reading, and a run
+// wearing it never reads as plain "running".
+function isIdleTurn(r) {
+  if (!r || stateKey(r.state) !== "running") return false;
+  const c = checksById.get(r.run_id);
+  return !!(c && c.idle_turn);
+}
+
+// idleTurnBadgeLine is the idle reading's line (SPEC-044 ### CDT-859 AC2): what
+// chiefd read off the session, and what it does not do. isIdleTurn is the only
+// trigger. The reading is the session's own — a turn that ended with nothing
+// written after it — so the line names no clock and no bound: the checks row's
+// progress stamp and no-progress limit are the journal's watchdog readings, and
+// the operator can move the limit, so neither is this finding's measure. It acts
+// on nothing (CDT-860 owns the nudge) and wears the same grey token the stalled
+// reason wears, because a quiet session is not an alarm.
+function idleTurnBadgeLine(r) {
+  if (!isIdleTurn(r)) return "";
+  return "Idle session: the session ended a turn and has written nothing since." +
+    " Chiefd names the finding; it acts on nothing.";
+}
+
 // An operator halt asks nothing: the operator stopped the run on purpose,
 // and its recovery path is a fresh attempt, never a resume prompt
 // (SPEC-045 M4). Triage.dc.html shows it as a plain "Stopped" row — red
@@ -3705,6 +3730,8 @@ function boardRow(r) {
   const state = el("span", "board-state", runsMeta(r));
   const stall = stalledBadgeLine(r);
   if (stall) state.title = stall;
+  const idle = idleTurnBadgeLine(r);
+  if (idle) state.title = state.title ? `${state.title} ${idle}` : idle;
   row.appendChild(state);
   // A run with no host wears no chip (T5.2 hide-when-empty, CDT-763-F2 QA F4):
   // the bordered pill is the placeholder the artboard never draws.
@@ -3847,6 +3874,13 @@ function renderBoardDrawer() {
   if (stall) {
     word.title = stall;
     st.appendChild(el("span", "stall-reason", stall));
+  }
+  // The idle session's own reading rides the same Status row, the same token
+  // (SPEC-044 ### CDT-859 AC2).
+  const idle = idleTurnBadgeLine(r);
+  if (idle) {
+    word.title = word.title ? `${word.title} ${idle}` : idle;
+    st.appendChild(el("span", "stall-reason", idle));
   }
   conf(st, 'data-conf="status-pill"');
   facts.appendChild(el("dt", "", "Status"));
@@ -4086,6 +4120,8 @@ function kanbanCard(r) {
   const words = el("span", "kanban-meta-word", kanbanMeta(r));
   const stall = stalledBadgeLine(r);
   if (stall) words.title = stall;
+  const idle = idleTurnBadgeLine(r);
+  if (idle) words.title = words.title ? `${words.title} ${idle}` : idle;
   meta.appendChild(words);
   card.appendChild(meta);
   // The why line (CDT-868 AC7): one plain sentence, wrapped, whole in title.
@@ -5302,6 +5338,12 @@ function renderFacts(d) {
   if (stall) {
     statusWord.title = stall;
     st.appendChild(el("span", "stall-reason", stall));
+  }
+  // The idle session wears the same reading beside the badge (CDT-859 AC2).
+  const idle = idleTurnBadgeLine(d);
+  if (idle) {
+    statusWord.title = statusWord.title ? `${statusWord.title} ${idle}` : idle;
+    st.appendChild(el("span", "stall-reason", idle));
   }
   facts.appendChild(el("dt", "", "Status"));
   facts.appendChild(st);

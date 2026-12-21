@@ -32,6 +32,17 @@ type NodeAgent interface {
 	Status(ctx context.Context, eng *journal.Engine, runID string) (agent.StatusReport, error)
 }
 
+// FinishedCompleter is the optional close verb an agent implements when a run's
+// finished workflow can be closed by a reader outside its supervision loop
+// (SPEC-044 ### CDT-859 AC3): the Chief proves from the run's host session that
+// the workflow is over and hands the close to the agent, which owns the close
+// order. An agent that carries no such verb leaves the run running — the finding
+// is all that lands.
+type FinishedCompleter interface {
+	CompleteFinished(ctx context.Context, eng *journal.Engine, runID string,
+		res agent.FinishedSignal) error
+}
+
 // FrameSteerer is the optional steer verb an agent implements when it can
 // render the injected frame from the journal seq of the intent row it just
 // journaled (SPEC-044 ### CDT-854 AC1). The adapter prefers it: the seq is only
@@ -51,8 +62,32 @@ type FrameSteerer interface {
 // (SPEC-044 CDT-805 AC3).
 type Client struct{ A *agent.Agent }
 
+// CompleteFinished is the finished-run close, taken through the agent that
+// carries the verb — the FrameSteerer shape: the adapter prefers the agent's own
+// verb and names its absence. An agent with no verb is the fail-closed answer:
+// the caller records the refusal and closes nothing.
+func (a *Adapter) CompleteFinished(ctx context.Context, eng *journal.Engine,
+	runID string, res agent.FinishedSignal) error {
+	fc, ok := a.Agent.(FinishedCompleter)
+	if !ok {
+		return fmt.Errorf("%w: %T carries no finished-run close verb",
+			ErrNoFinishedClose, a.Agent)
+	}
+	return fc.CompleteFinished(ctx, eng, runID, res)
+}
+
 // NewClient returns the seam over one node agent.
 func NewClient(a *agent.Agent) *Client { return &Client{A: a} }
+
+// CompleteFinished is the node agent's finished-run close verb (SPEC-044
+// ### CDT-859 AC3), carried by the built client the same way AdoptSupervise is:
+// `New` binds the seam to this client, so the finished close a reader outside the
+// supervision loop proves reaches `*agent.Agent` and is never the seam's
+// "carries no verb" refusal.
+func (c *Client) CompleteFinished(ctx context.Context, eng *journal.Engine,
+	runID string, res agent.FinishedSignal) error {
+	return c.A.CompleteFinished(ctx, eng, runID, res)
+}
 
 // Supervise is the agent's start verb with the native runner selected for this
 // run: one host-CLI process on the node's own OS, spawned and supervised by the

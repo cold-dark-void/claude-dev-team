@@ -217,7 +217,7 @@
   // board's needs_operator from one reading (chief/checks.go, chief/board.go
   // quietReading), so the staged fold takes the running row's page-flag from
   // these same two flags — one rule, one answer, on both documents.
-  const CHECKS_FLAGS = { stalled: false, noProgress: false };
+  const CHECKS_FLAGS = { stalled: false, noProgress: false, idleTurn: false };
 
   // SHIPPED_TICKETS is this window's shipped reading: the tickets whose ship
   // card and master commit stood when the window was recorded
@@ -399,7 +399,7 @@
     // two documents never answer with two rules.
     "/v1/checks": { checks: folded.map((d) => {
       const c = { run_id: d.run_id, state: d.state, stalled: CHECKS_FLAGS.stalled,
-        no_progress: CHECKS_FLAGS.noProgress,
+        no_progress: CHECKS_FLAGS.noProgress, idle_turn: CHECKS_FLAGS.idleTurn,
         last_progress_ts: d.last_progress_ts || "", repairs: 0 };
       // progress_limit_s is omitempty on the served row (chief.Check): a run
       // that carries no bound serves no key (SPEC-045 ### CDT-836 AC4).
