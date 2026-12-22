@@ -1,0 +1,363 @@
+# SPEC-063: Chiefd Post-Release Watch — CI Watch, Cancelled-Job Rerun, Release Hygiene, Plugin Update, and Self-Deploy
+
+**Status**: DRAFT
+**Category**: core
+**Created**: 2026-12-22
+
+**Covers**: `control-plane/chief/releasewatch.go` (new), `control-plane/chief/cdt861_*_test.go` (new), `control-plane/chief/halts.go` (watch pass), `control-plane/chief/board.go`, `control-plane/chief/boardcache.go`, `control-plane/chief/recovery.go` (episode row and question projection), `control-plane/chief/chief.go`, `control-plane/chief/seams.go` (`gh`, plugin CLI, `setup.sh`, `installed_plugins.json`, checkout seams), `control-plane/chief/actions.go` (suspend/resume for the deploy leg), `control-plane/chief/api.go`; `control-plane/cmd/chiefd/main.go`; `control-plane/cmd/chiefd/web/app.js` + `control-plane/cmd/chiefd/web_test.go` (post-release words and closed-map pins); `control-plane/test.sh` (suite entry). Unchanged: `skills/control-plane/setup.sh`, `skills/control-plane/SKILL.md` (manual-install behavior), `.github/workflows/smoke.yml` (CI workflow). `docs/internal/control-plane/record-ownership.md` gains no new record path: the episode is journal row 12 and the page uses row 15.
+
+---
+
+## Overview
+
+After every release the driver checks hygiene and CI by hand, reruns cancelled
+jobs, updates the plugin (whose first try fails on a clone timeout every time:
+S64), and runs `setup.sh` once no run is active. A run also shipped while CI
+was red (S59). This is CDT-777 criterion 7.
+
+Scope-time readings (2026-12-22):
+
+- The release commit `0e805a21` (`fix: v2.10.19 — Root-proof ack-record failure
+  fixtures so the UID-0 CI control-plane job cannot write through them
+  (CDT-893)`, tag `v2.10.19`) is `origin/master` and `$MROOT` `master`. Its CI
+  run `51040176155` (attempt 2) is `completed` / `cancelled`: job `all-tests`
+  (databaseId `157613164859`) was cancelled at step 3 ("Run bash
+  tools/run-all-tests.sh --jobs 8"); the `control-plane` job is `success`. Job
+  URL `https://github.com/cold-dark-void/claude-dev-team/actions/runs/51040176155/job/157613164859`
+  answers HTTP 200.
+- `gh` 2.108.0: `gh run list --commit <sha> --json headSha,status,conclusion,databaseId,attempt,url`;
+  `gh run view <id> --json jobs` returns each job's `name`, `databaseId`,
+  `conclusion`, `status`, and `steps[]`; `gh run rerun <run-id> --failed`
+  reruns failed jobs; `gh run view <id>` / `--job <job-databaseId>` with
+  `--log-failed` prints failed-step logs.
+- `control-plane/chief/halts.go` `Watch` runs the scan passes on
+  `DefaultWatchInterval` (5 s). `control-plane/chief/recovery.go` journals step
+  rows as `repair` rows under target prefix `recovery:` through
+  `AppendChecked` with idempotency keys; no new event kind is used.
+- `control-plane/journal/replay.go` refuses any row after a run's terminal
+  state except `side_effect slot.release`; `repair` has no state guard, so a
+  dedicated episode run id accepts repair rows while a shipped ticket's
+  completed run does not.
+- `skills/control-plane/units.sh` `cp_build_stamp` stamps `main.version` from
+  `<checkout>/control-plane/VERSION` and `main.commit` from
+  `git -C <checkout> rev-parse --short HEAD`; `skills/control-plane/setup.sh`
+  restarts `dev-team-chiefd.service` and polls `GET /v1/version` for the served
+  commit.
+
+## Design decision
+
+- **Watch pass and episode identity.** `Chief.Watch` runs a post-release pass on
+  its own bounded interval (seam for tests). Each poll resolves the newest
+  release tag `vX.Y.Z` whose commit is on `origin/master` (remote-tracking
+  `refs/remotes/origin/master` and `refs/remotes/origin/tags/vX.Y.Z`), opens
+  exactly one episode keyed by the full release commit SHA, and journals the
+  episode. A newer release supersedes an older episode. Every step uses an
+  idempotency key over release SHA, step, and run/job id, so ticks and chiefd
+  restarts never repeat a journaled action or a page.
+- **Durable record without a new event kind.** Every step is a `repair` row
+  (closed kind set, `schema_version` unchanged) under a dedicated episode run
+  id (`postrelease:<version>`), with observation JSON carrying the release
+  version, full SHA, ticket names from the release subject, step, outcome, and
+  detail. A question row carries the question text. Nothing is process memory:
+  the restarted chiefd folds the episode from the journal. No new record file
+  is created; the phone record stays row 15 (`notified.jsonl`), keyed by the
+  episode run id and question row seq.
+- **CI watch.** The pass reads runs for the release commit with `gh run list
+  --commit <sha> --json headSha,status,conclusion,databaseId,attempt,url`, job
+  detail with `gh run view <id> --json jobs`, and failed logs with `gh run
+  view <id> --log-failed`. While any run is queued or in progress it waits. A
+  cancelled or timed-out job gets at most one `gh run rerun <run-database-id>
+  --failed` per run per release; a job cancelled again after that rerun is a
+  failure. A failed job's test is classified against the release commit's
+  changed paths (`git diff-tree --no-commit-id --name-only -r <sha>`): a test
+  the diff touches, or a failure whose test/cause cannot be derived, blocks
+  the deploy and opens a needs-operator question naming the failed job and its
+  log link (`<run url>/job/<job databaseId>`); a failed test the diff does not
+  touch is journaled on the episode for the release ticket and shown in the
+  Chief UI without blocking. A `gh` error or empty run list is never read as
+  green, and deploy requires positive all-success conclusions across every run
+  on the release commit.
+- **Hygiene.** The full changed-path list of the release commit is checked
+  against the hygiene predicate (`\.db`, `.claude/runs`, `\.png`,
+  case-insensitive); a match opens a needs-operator question naming the paths
+  and blocks the deploy. Reading the full path list avoids the abbreviation
+  `--stat` applies to long paths.
+- **Plugin update.** Only after CI green and hygiene clean: `claude plugin
+  marketplace update cold-dark-void`, then `CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=500000
+  claude plugin update dev-team-edge@cold-dark-void`, then verify the installed
+  version in `~/.claude/plugins/installed_plugins.json` equals the release
+  version. Clone errors retry, at most 3 attempts total, each journaled; a
+  non-clone error or a third failure opens a blocking question.
+- **Chiefd deploy (the proven suspend-and-resume procedure).** With the release
+  plugin version verified: wait for any active run in its own release step
+  (between the version bump and the tag push) to finish its push; ensure the
+  build checkout is at the release commit (a clean `master` that is an ancestor
+  fast-forwards; otherwise a question and no `setup.sh`); suspend every active
+  run; journal the deploy intent and spawn `setup.sh` detached (`timeout 900`)
+  so the restart of `dev-team-chiefd.service` does not kill the deploy child;
+  after the restart read `GET /v1/version` and require the release commit and
+  plugin version; resume each run the leg suspended; then check each resumed
+  run's `last_output_ts` moves within 3 minutes. One deploy attempt per
+  episode; any failure, version mismatch, or stalled `last_output_ts` opens a
+  needs-operator question, and every run the leg suspended is resumed before
+  the question is served.
+- **UI and cards.** The episode is served in the Chief UI (`/v1/runs` and the
+  run detail) with its release version, ticket names, each step, and any open
+  question (`needs_operator`, `operator_question`); the question pages once
+  through the existing phone channel and clears when its condition clears or a
+  newer release supersedes it. The UI word map covers every post-release step.
+  Decision cards that record a driver-sent answer use actor
+  `claude-opus-driver` and `decided_by: operator`; autopilot-passed gates stay
+  `decided_by: auto`; no card uses `decided_by: user`.
+
+Considered and rejected:
+
+- **Waiting for no active run before deploying** — operator answer 1 and the
+  proven procedure since 2026-12-21 (eight clean deploys): suspend every active
+  run, deploy, resume every suspended run, and check `last_output_ts` moves
+  within 3 minutes. A live upgrade with a run in mid-turn is unsafe (CDT-889).
+- **A new journal event kind or schema bump** — the closed kind set (ADR 0001)
+  already carries `repair` rows with observation/action and an idempotency key;
+  a dedicated episode run id plus `repair` rows needs no migration.
+- **Journals on the shipped ticket's run** — that run is terminal and replay
+  refuses any row after terminal except `slot.release`; the dedicated episode
+  run id leaves the ticket run's history untouched.
+- **A Linear client or Linear comment** — chiefd keeps no Linear client (AC8;
+  ADR 0001 narrow boundary); a foreign failed test is reported on the episode
+  for the ticket and shown in the Chief UI.
+- **A second automatic rerun of a cancelled job** — answer 3: one
+  `gh run rerun <id> --failed`; a job cancelled again raises the question.
+- **Blocking on a foreign failed test** — answer 3: reported on the ticket,
+  non-blocking.
+- **`git show --stat` for the hygiene read** — long paths are abbreviated; the
+  full changed-path list is checked with the same predicate.
+- **Changing `setup.sh` for automated use or editing the CI workflow** —
+  operator answer 5: chiefd code and its tests only.
+
+## MUST
+
+- **M1 — Episode trigger and identity (AC1).** The watch MUST resolve the newest
+  release tag on `origin/master`, open one episode per release commit SHA,
+  supersede an older episode on a newer release, and make every step idempotent
+  across ticks and restarts.
+- **M2 — Positive green CI (AC2).** CI MUST be read with `gh` for the release
+  commit; the pass MUST wait while any run is queued or in progress, MUST
+  require all-success conclusions, and MUST NOT read a `gh` error or an empty
+  run list as green.
+- **M3 — One cancelled-job rerun (AC3).** A cancelled or timed-out job MUST get
+  at most one `gh run rerun <run-database-id> --failed` per run per release; a
+  job cancelled again after that rerun MUST be treated as a failure under M4.
+- **M4 — Failure classification (AC4).** A failure whose test the release diff
+  touches, or whose test/cause cannot be derived, MUST block the deploy and
+  open a needs-operator question naming the job and its log link; a foreign
+  failed test MUST be journaled on the episode for the release ticket and
+  shown in the Chief UI without blocking.
+- **M5 — Hygiene block (AC5).** The full changed-path list of the release
+  commit MUST be checked for `.db`, `.claude/runs`, and `.png`; a match MUST
+  open a needs-operator question naming the paths and block the deploy.
+- **M6 — Plugin update and verification (AC6).** The plugin update MUST use the
+  marketplace update and `CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=500000` update
+  commands, MUST verify the installed version in
+  `~/.claude/plugins/installed_plugins.json`, MUST retry clone errors at most 3
+  attempts, and MUST open a blocking question on a non-clone error or third
+  failure.
+- **M7 — Self-deploy procedure (AC7).** After plugin verification, the deploy
+  leg MUST wait for any run in its own release step, require the build checkout
+  at the release commit, suspend every active run, run `setup.sh` detached with
+  a journaled intent and one attempt per episode, require `/v1/version` to show
+  the release commit and plugin version, resume every suspended run, and
+  require each resumed run's `last_output_ts` to move within 3 minutes; any
+  failure MUST raise a question and resume the runs it suspended.
+- **M8 — Journal, UI, and no Linear client (AC8).** Every step MUST be
+  journaled on the closed `repair` kind and served in the Chief UI with its
+  step list and open question; an open question MUST serve `needs_operator`
+  and its text, page once through the phone channel, and clear on condition
+  clear or a newer release; the UI MUST word every post-release step; chiefd
+  MUST keep no Linear client; no new event kind is added and `schema_version`
+  is unchanged.
+- **M9 — Post-deploy proof and ship scope (AC9, AC10).** The driver MUST verify
+  one real release end to end after release; the ticket ships as one patch with
+  `/release`; `skills/control-plane/setup.sh` manual-install behavior and
+  `.github/workflows/smoke.yml` stay unchanged; no journal, `.db`, render, or
+  shell-command-named file is committed; decision cards follow the actor and
+  `decided_by` rules; foreign ship-gate failures are named and not fixed here.
+
+## Acceptance criteria
+
+### CDT-861
+
+- **AC1.** When a release tag lands on `origin/master`, chiefd's watch
+  resolves the newest release tag `vX.Y.Z` whose commit is on `origin/master`,
+  opens exactly one post-release episode keyed by the release commit SHA, and
+  journals the episode start. A newer release supersedes an older episode;
+  ticks and chiefd restarts never repeat a journaled step or external action
+  for the same episode. No Linear client call is made.
+  Verify: bash control-plane/test.sh
+- **AC2.** The watch reads CI for the release commit with
+  `gh run list --commit <sha> --json headSha,status,conclusion,databaseId,attempt,url`
+  and job detail with `gh run view <id> --json jobs`, waits while any run is
+  queued or in progress, and proceeds only on positive all-success conclusions
+  across every run on the release commit; a `gh` error or an empty run list is
+  never read as green, and no deploy starts until CI is verified green.
+  Verify: bash control-plane/test.sh
+- **AC3.** When a job on the release commit is cancelled or timed out, chiefd
+  issues at most one `gh run rerun <run-database-id> --failed` for that run and
+  release, journaled once; the watch re-reads the run until the rerun
+  concludes. A job cancelled again after that one rerun is treated as a failure
+  under AC4.
+  Verify: bash control-plane/test.sh
+- **AC4.** A failed job on the release commit is classified against the
+  release commit's changed paths (`git diff-tree --no-commit-id --name-only -r
+  <sha>`): a failed test the diff touches, or a failure whose test or cause
+  cannot be derived, blocks the deploy and opens a needs-operator question
+  naming the failed job and its job log link (`<run url>/job/<job databaseId>`);
+  a failed test the diff does not touch is journaled on the episode for the
+  release ticket and shown in the Chief UI without blocking the deploy. A
+  blocking question on the episode blocks the deploy until the failure clears
+  or a newer release supersedes it.
+  Verify: bash control-plane/test.sh
+- **AC5.** The release hygiene check reads every path the release commit
+  changes and requires none to match the hygiene predicate (`\.db`,
+  `.claude/runs`, `\.png`, case-insensitive); any match opens a needs-operator
+  question naming the offending paths and blocks the deploy.
+  Verify: bash control-plane/test.sh
+- **AC6.** With CI green and hygiene clean, chiefd updates the plugin with
+  `claude plugin marketplace update cold-dark-void`, then
+  `CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=500000 claude plugin update dev-team-edge@cold-dark-void`,
+  and verifies the installed version in `~/.claude/plugins/installed_plugins.json`
+  equals the release version. Clone errors retry, at most 3 attempts total,
+  each journaled; a non-clone error or a third failure opens a needs-operator
+  question and blocks the deploy.
+  Verify: bash control-plane/test.sh
+- **AC7.** With the release plugin version verified, chiefd deploys itself
+  with the proven suspend-and-resume procedure: wait for any active run that is
+  in its own release step (between the version bump and the tag push) to finish
+  its push; require the build checkout at the release commit; suspend every
+  active run; run `setup.sh` detached (`timeout 900`) with a journaled intent
+  so the deploy survives chiefd's own restart; verify `/v1/version` reports the
+  release commit and plugin version; resume each run the leg suspended; and
+  check each resumed run's `last_output_ts` moves within 3 minutes. One deploy
+  attempt runs per episode; a version mismatch, failed `setup.sh`, or a run
+  whose `last_output_ts` does not move within 3 minutes opens a needs-operator
+  question, and every run the leg suspended is resumed before the question is
+  served.
+  Verify: bash control-plane/test.sh
+- **AC8.** Every post-release step and outcome is journaled on the episode
+  using the closed `repair` kind (no new event kind, no `schema_version` bump)
+  and served in the Chief UI with its release version, ticket names, each step,
+  and any open question; the episode row carries `needs_operator: true` and the
+  question text while a question is open, clears when the condition clears or a
+  newer release supersedes it, and pages once through the existing phone
+  channel; the UI words every post-release step and the closed-map test stays
+  green; chiefd keeps no Linear client.
+  Verify: bash control-plane/test.sh
+- **AC9.** [process] (post-deploy) After this release, the driver verifies one
+  real release end to end with no manual step: CI watched, a cancelled job
+  rerun once, hygiene and plugin update complete, chiefd self-deploy with
+  active runs suspended and resumed, `/v1/version` on the release commit, every
+  step visible in the Chief UI, and any question paged to the operator. The
+  driver verifies after release.
+- **AC10.** [process] Shipped as one patch with `/release`;
+  `.github/workflows/smoke.yml` and `skills/control-plane/setup.sh`
+  manual-install behavior stay unchanged; no run journal, `.db` file, render,
+  or shell-command-named file is committed; no new Linear projects or tickets
+  are created; any decision card that records an answer the driver sent uses
+  actor `claude-opus-driver` and `decided_by: operator`, autopilot-passed gates
+  stay `decided_by: auto`, and no card uses `decided_by: user`; a ship-gate
+  failure in tests this diff does not touch is named and not fixed here.
+
+## Scope notes
+
+- **Operator answers (binding, 2026-12-22):** (1) do not wait for idle —
+  suspend every active run, run `setup.sh`, check `/v1/version`, resume each
+  run, check each run's `last_output_ts` moves within 3 minutes; live upgrade
+  with a run mid-turn is unsafe (CDT-889); (2) do not suspend a run in its own
+  release step (version bump to tag push) — wait for its push first; (3) a
+  cancelled job gets one `gh run rerun <id> --failed`; a foreign failed test is
+  reported on the ticket and does not block; a touched failure blocks and
+  raises a needs-operator halt; (4) plugin update retries clone errors at most
+  3 tries; (5) scope is chiefd code and tests — no CI workflow change, no
+  `setup.sh` manual-install change; (6) patch release with `/release`; (7)
+  driver-correction cards actor `claude-opus-driver`, `decided_by: operator`,
+  autopilot gates `auto`, never `user`; (8) never call `ask_user_question` and
+  never Read a PNG — halt and state what is needed; (9) ship-gate failures in
+  tests this diff does not touch are foreign — name them, do not fix here;
+  (10) AC9 is post-deploy and verified by the driver after release; (11) never
+  commit journals, `.db` files, renders, or files named after shell commands.
+- **Episode run id and board fold.** A dedicated episode run id (for example
+  `postrelease:<version>`) accepts `repair` rows after its episode opens; the
+  shipped ticket's run is terminal and takes no `repair` row. The episode row
+  is served as a post-release row and MUST NOT be folded away by the release
+  ticket's attempt group (it is not an attempt of that ticket's run): the
+  served `needs_operator` and question stay true off the episode's own row.
+  Record ownership needs no new row: journal row 12 carries the state and row
+  15 (`notified.jsonl`) carries the page record, keyed by the episode run id
+  and the question row's seq.
+- **Classification mapping.** A Go `--- FAIL: TestX` maps to the package
+  directory parsed from the log's package path; a shell suite failure maps to
+  the `test-*.sh` path. The failure counts as touched when the release diff
+  changes that test file or any file in that package directory. A failure with
+  no derivable test or cause (build, vet, lint, workflow, unparseable log, or a
+  job cancelled again after its one rerun) fails closed and blocks.
+- **Fail-closed keys.** A `gh` error or empty run list is never green; an
+  underivable failure blocks; a cancelled job after its one rerun blocks; a
+  third plugin update failure blocks; a `/v1/version` mismatch, failed
+  `setup.sh`, or unmoved `last_output_ts` blocks with a question. The deploy
+  leg resumes every run it suspended before serving the question.
+- **`setup.sh` and checkout.** `setup.sh` keeps its manual-install behavior and
+  flags unchanged; chiefd invokes it as-is. Its build stamp reads
+  `<checkout>/control-plane/VERSION` and `git -C <checkout> rev-parse --short
+  HEAD`; the deploy leg therefore requires the checkout at the release commit
+  before spawning it. The deploy child MUST outlive chiefd's unit restart:
+  spawn it detached and fold the outcome from the journal and `/v1/version`
+  after restart, with journal intent written before spawn.
+- **SPEC number collision.** `specs/core/` on this branch tops out at SPEC-061,
+  so this ticket first took SPEC-062. The sibling worktree `feat/CDT-892` landed
+  first with SPEC-062 (`SPEC-062-chiefd-read-model-and-journal-coalescing.md`),
+  so this spec — the branch that lands second — renumbers to SPEC-063 at the
+  `origin/master` merge (TDD Version History precedent, e.g. SPEC-057 from
+  SPEC-056 at the CDT-855 seal).
+- **Out of scope.** No CI workflow change, no `setup.sh` manual-install change,
+  no Linear client, no new Linear projects or tickets, no new record path, no
+  journal event kind or schema bump, no automatic fix or retry of foreign test
+  failures.
+
+## Test
+
+- `bash control-plane/test.sh` — the full control-plane suite, including new
+  `control-plane/chief/cdt861_*_test.go` pins (injected seams: git refs, `gh`
+  run list/jobs/rerun, `claude` plugin CLI and `installed_plugins.json`,
+  `setup.sh` restart and `/v1/version`, suspend/resume and injected clock for
+  `last_output_ts`) and the `control-plane/cmd/chiefd/web_test.go` post-release
+  word-map pins with the closed-map check green.
+- Red/green: on the pre-fix tree the episode pass, rerun, classification,
+  hygiene, plugin update, deploy leg, and UI words are absent; the new pins
+  fail and pass on the branch.
+
+## Validation
+
+- Scope-time evidence (2026-12-22): `gh` 2.108.0 `--help` confirms `gh run list
+  --commit`, `gh run view --json jobs` / `--log-failed`, and `gh run rerun
+  --failed`; live run `51040176155` on release commit `0e805a21` (attempt 2)
+  shows `all-tests` cancelled at step 3 (databaseId `157613164859`); job URL
+  `https://github.com/cold-dark-void/claude-dev-team/actions/runs/51040176155/job/157613164859`
+  returned HTTP 200; `$MROOT` `master` = `origin/master` = `0e805a21` = tag
+  `v2.10.19`.
+- Scope-time code reading: `control-plane/chief/halts.go` `Watch` (5 s
+  `DefaultWatchInterval`); `control-plane/chief/recovery.go` repair-row family
+  and `AppendChecked` keys; `control-plane/journal/replay.go` `applyRepair` and
+  the terminal-state gate (`closesTheSlotLedger` admits only `slot.release`
+  past terminal); `control-plane/chief/board.go` `liveWorkNeeds` and
+  `foldLiveWork`; `skills/control-plane/units.sh` `cp_build_stamp`;
+  `skills/control-plane/setup.sh` restart and `/v1/version` poll;
+  `control-plane/cmd/chiefd/web/app.js` `TIMELINE_RECOVERY_WORDS` and
+  `JOURNAL_EVENT_WORDS`.
+- Implementation-time validation: pending on `feat/CDT-861` (record red/green
+  results and the full suite run when the branch lands).
+
+## Version History
+
+| Date | Change |
+|------|--------|
+| 2026-12-22 | CDT-861: renumbered SPEC-062 → SPEC-063 on the merge of `origin/master` (v2.10.22, `2eb2b592`) — master owns SPEC-062 (Chiefd Read Model and Journal Coalescing, CDT-892); the Scope note's collision entry records the resolution. |
+| 2026-12-22 | CDT-861: scoped — ACs confirmed and rewritten from the filed ticket plus the 11 binding operator answers; CI rerun and touched/foreign classification split into AC3/AC4; the suspend-and-resume self-deploy procedure (with the own-release-step wait and post-restart `/v1/version` check) is AC7; post-deploy driver proof is AC9 and ship scope/card rules are AC10; `repair` rows on a dedicated episode run id, full changed-path hygiene, and fail-closed readings recorded in Scope notes; SPEC-062 collision with `feat/CDT-892` noted. |

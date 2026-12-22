@@ -280,6 +280,25 @@ type Chief struct {
 	// (SPEC-039 M37), never a chief copy of the charset.
 	advisor AdvisorValidator
 
+	// The post-release watch seams (SPEC-063 ### CDT-861): the CI reader, the
+	// plugin updater, and the self-deployer. The built-ins are `gh`, the plugin
+	// CLI with the plugin install record, and setup.sh with the served
+	// /v1/version; tests inject the readings. A zero Chief keeps the built-ins.
+	ci              CIWatch
+	plugin          PluginUpdate
+	deploy          SelfDeploy
+	pluginTries     int
+	deployLiveness  time.Duration
+	deploySetup     time.Duration
+	releaseInterval time.Duration
+
+	// releaseMu guards lastReleaseAt — the release cadence's process memory.
+	// The cadence is a cost bound, never a record: every durable step of the
+	// episode is journaled, so a restart starts the cadence fresh and re-runs
+	// nothing the record already carries.
+	releaseMu     sync.Mutex
+	lastReleaseAt time.Time
+
 	// runnerOnce and runner resolve the node's runner selection once, so
 	// every board row names the same runner.
 	runnerOnce sync.Once
@@ -501,6 +520,35 @@ func WithModelSlugValidator(v ModelSlugValidator) Option {
 // WithSID pins the Intercom session id of the operator channel.
 func WithSID(sid string) Option { return func(c *Chief) { c.SID = sid } }
 
+// WithCIWatch replaces the CI seam of the post-release watch
+// (SPEC-063 ### CDT-861 AC2–AC4).
+func WithCIWatch(w CIWatch) Option { return func(c *Chief) { c.ci = w } }
+
+// WithPluginUpdate replaces the plugin-update seam (SPEC-063 ### CDT-861 AC6).
+func WithPluginUpdate(p PluginUpdate) Option { return func(c *Chief) { c.plugin = p } }
+
+// WithSelfDeploy replaces the self-deploy seam (SPEC-063 ### CDT-861 AC7).
+func WithSelfDeploy(d SelfDeploy) Option { return func(c *Chief) { c.deploy = d } }
+
+// WithPluginTries overrides AC6's plugin-update attempt ceiling for a test.
+// A non-positive value is no override.
+func WithPluginTries(n int) Option { return func(c *Chief) { c.pluginTries = n } }
+
+// WithDeployLiveness overrides AC7's liveness bound for a test. A non-positive
+// value is no override.
+func WithDeployLiveness(d time.Duration) Option { return func(c *Chief) { c.deployLiveness = d } }
+
+// WithDeploySetupBound overrides the window the post-restart /v1/version read
+// gets (SPEC-063 ### CDT-861 AC7): the setup child's own `timeout` bound by
+// default. A non-positive value is no override.
+func WithDeploySetupBound(d time.Duration) Option {
+	return func(c *Chief) { c.deploySetup = d }
+}
+
+// WithReleaseInterval overrides the post-release pass's cadence (SPEC-063
+// ### CDT-861 AC1). A non-positive value keeps DefaultReleaseWatchInterval.
+func WithReleaseInterval(d time.Duration) Option { return func(c *Chief) { c.releaseInterval = d } }
+
 // WithReport points the watch's operator line at one writer, so a finished close
 // that keeps being refused reaches the operator while the finding itself stays
 // silent (SPEC-044 ### CDT-859 AC3). nil is the explicit silence arm: the built
@@ -591,6 +639,16 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 	}
 	if c.Shims == nil {
 		c.Shims = newShimSockets(c.mroot)
+	}
+	if c.ci == nil {
+		c.ci = &ghCIWatch{gh: ghCLI}
+	}
+	if c.plugin == nil {
+		c.plugin = &pluginCLI{home: defaultHome, run: execEnv}
+	}
+	if c.deploy == nil {
+		c.deploy = &setupDeploy{root: c.pluginRoot, httpURL: versionURLOf(),
+			spawn: spawnDetached, serve: servedVersion}
 	}
 	if c.FinishRun == nil {
 		c.FinishRun = c.adapterFinishRun
@@ -2214,6 +2272,11 @@ type RunStatus struct {
 	// model server chiefd is polling read-only. The flag halts nothing and
 	// spends no retry budget.
 	WaitingModel bool `json:"waiting_model,omitempty"`
+	// Release is the post-release episode reading (SPEC-063 ### CDT-861 AC8):
+	// the release the episode watches, the tickets its subject names, every
+	// journaled step, and the operator question that stands open. nil on every
+	// row the journal carries no episode for.
+	Release *ReleaseEpisode `json:"release,omitempty"`
 
 	// The journal readings the live-work fold rides, carried from the replay
 	// so the fold needs no second read. They are unexported: the payload is
@@ -2243,6 +2306,12 @@ type RunStatus struct {
 	// clear the needs-operator reading. Unexported — the page reads the served
 	// needs_operator and operator_question fields.
 	questionTS string
+	// releaseOpen is the post-release episode's open-question reading
+	// (SPEC-063 ### CDT-861 AC8): the episode row's own needs-operator signal,
+	// served off the episode's row and not folded away by the release ticket's
+	// attempt group. Unexported — the page reads needs_operator and
+	// operator_question.
+	releaseOpen bool
 }
 
 // HaltReport is one named halt: its reason and its remaining retry budget

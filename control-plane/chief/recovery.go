@@ -234,24 +234,78 @@ func (c *Chief) handshakeRetriesPerBoot() int {
 	return DefaultHandshakeRetriesPerBoot
 }
 
+// repairRowOf is one `repair` step row's replayed reading: the decoded
+// observation beside the row's stamp and seq. The recovery ladders and the
+// post-release watch share it, each with its own observation shape.
+type repairRowOf[T any] struct {
+	Observation T
+	TS          string
+	Seq         int64
+}
+
+// repairRowsOf folds the step rows of one target prefix out of a replayed
+// state, oldest first, decoding each row's Observation into T. A row that does
+// not decode, a row whose target is the bare prefix, and a row the ok predicate
+// refuses are skipped — the fold fails closed and invents no step.
+func repairRowsOf[T any](st *journal.State, prefix string,
+	ok func(T) bool) []repairRowOf[T] {
+	if st == nil {
+		return nil
+	}
+	var out []repairRowOf[T]
+	for _, r := range st.Repairs {
+		if len(r.Target) <= len(prefix) || r.Target[:len(prefix)] != prefix {
+			continue
+		}
+		var obs T
+		if json.Unmarshal([]byte(r.Observation), &obs) != nil || !ok(obs) {
+			continue
+		}
+		out = append(out, repairRowOf[T]{Observation: obs, TS: r.TS, Seq: r.Seq})
+	}
+	return out
+}
+
+// journalStepRow writes one `repair` step row — the shared journaling of the
+// recovery ladders and the post-release watch (SPEC-044 ### CDT-860 AC1,
+// SPEC-063 ### CDT-861 AC8): the closed `repair` kind, the caller's target,
+// the decoded observation, the action sentence, and the caller's idempotency
+// key through AppendChecked — the legality gate and the idempotency gate, so
+// the same key answers the same seq on every later tick and every boot.
+func (c *Chief) journalStepRow(ctx context.Context, runID, target, action,
+	idempotencyKey string, observation any) (seq int64, created bool, err error) {
+	payload, err := json.Marshal(journal.RepairPayload{
+		Target:      target,
+		Observation: string(jsonMust(observation)),
+		Action:      action,
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	ev := journal.Event{
+		TS:             journal.FormatTS(c.now()),
+		RunID:          runID,
+		Kind:           journal.KindRepair,
+		Payload:        payload,
+		IdempotencyKey: idempotencyKey,
+	}
+	seq, created, err = c.eng.AppendChecked(ctx, ev)
+	if err != nil {
+		return 0, false, fmt.Errorf("chief: journal %s on %s: %w",
+			target, ev.RunID, err)
+	}
+	return seq, created, nil
+}
+
 // recoveryStepsOf folds one run's ladder step rows out of its replayed state,
 // oldest first. A repair row whose observation is not the recovery shape is not
 // a ladder step and is skipped — the fold fails closed and invents no step.
 func recoveryStepsOf(st *journal.State) []RecoveryStep {
-	if st == nil {
-		return nil
-	}
-	var out []RecoveryStep
-	for _, r := range st.Repairs {
-		if len(r.Target) <= len(recoveryTargetPrefix) ||
-			r.Target[:len(recoveryTargetPrefix)] != recoveryTargetPrefix {
-			continue
-		}
-		var obs recoveryObservation
-		if json.Unmarshal([]byte(r.Observation), &obs) != nil || obs.Ladder == "" ||
-			obs.Step == "" {
-			continue
-		}
+	rows := repairRowsOf(st, recoveryTargetPrefix,
+		func(o recoveryObservation) bool { return o.Ladder != "" && o.Step != "" })
+	out := make([]RecoveryStep, 0, len(rows))
+	for _, r := range rows {
+		obs := r.Observation
 		out = append(out, RecoveryStep{
 			Ladder:  obs.Ladder,
 			Step:    obs.Step,
@@ -336,30 +390,38 @@ func (c *Chief) recoveryStepDue(st *journal.State, req RecoveryStepRequest) (boo
 // the same key answers the same seq on every later tick.
 func (c *Chief) journalRecoveryStep(ctx context.Context, runID string,
 	req RecoveryStepRequest) (int64, error) {
-	payload, err := json.Marshal(journal.RepairPayload{
-		Target: recoveryTarget(req.Ladder),
-		Observation: string(jsonMust(recoveryObservation{
+	seq, _, err := c.journalStepRow(ctx, runID, recoveryTarget(req.Ladder),
+		"the "+req.Ladder+" ladder ran "+req.Step+
+			" (SPEC-044 ### CDT-860 AC1)",
+		recoveryKey(req.Ladder, runID, req.Episode, req.Step),
+		recoveryObservation{
 			Ladder: req.Ladder, Step: req.Step, Episode: req.Episode,
 			Outcome: req.Outcome, Detail: req.Detail,
-		})),
-		Action: "the " + req.Ladder + " ladder ran " + req.Step +
-			" (SPEC-044 ### CDT-860 AC1)",
-	})
+		})
 	if err != nil {
 		return 0, err
 	}
-	ev := journal.Event{
-		TS:             journal.FormatTS(c.now()),
-		RunID:          runID,
-		Kind:           journal.KindRepair,
-		Payload:        payload,
-		IdempotencyKey: recoveryKey(req.Ladder, runID, req.Episode, req.Step),
-	}
-	seq, _, err := c.eng.AppendChecked(ctx, ev)
-	if err != nil {
-		return 0, fmt.Errorf("chief: journal %s/%s on %s: %w", req.Ladder, req.Step, runID, err)
-	}
 	return seq, nil
+}
+
+// foldStepAnswer answers a step row's words from its request and its act's
+// answer: the act's outcome, and the act's detail when it carries one — a step
+// that ran answers what it ran, and a step whose act stayed quiet keeps the
+// request's own sentence. A request that names no outcome answers "ok". The
+// recovery ladders and the post-release watch share the fold.
+func foldStepAnswer(outcome, detail string, act func() (string, string)) (
+	string, string) {
+	if outcome == "" {
+		outcome = "ok"
+	}
+	if act == nil {
+		return outcome, detail
+	}
+	o, d := act()
+	if d == "" {
+		d = detail
+	}
+	return o, d
 }
 
 // advanceRecoveryStep is a pass's whole ladder leg: refuse the step the record
@@ -374,14 +436,7 @@ func (c *Chief) advanceRecoveryStep(ctx context.Context, st *journal.State,
 	}
 	// A pass with no action names its own outcome and detail — the question
 	// step carries its sentence that way, the record being the writing.
-	outcome, detail := req.Outcome, req.Detail
-	if outcome == "" {
-		outcome = "ok"
-	}
-	if act != nil {
-		outcome, detail = act()
-	}
-	req.Outcome, req.Detail = outcome, detail
+	req.Outcome, req.Detail = foldStepAnswer(req.Outcome, req.Detail, act)
 	seq, err = c.journalRecoveryStep(ctx, st.RunID, req)
 	if err != nil {
 		return 0, false, "", err

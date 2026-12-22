@@ -330,6 +330,14 @@ func liveWorkResolver(runs []RunStatus, idx []int, rs *RunStatus) string {
 // and the master commit — is shipped work, so it joins the R2/R4 Done-side fold
 // and asks nothing.
 func liveWorkNeeds(rs RunStatus) bool {
+	// The post-release episode's own question (SPEC-063 ### CDT-861 AC8): the
+	// episode row is no halt and no quiet run — its state is the pass's own
+	// record — so the open question is the reading that asks the operator, and
+	// it stands off the episode row alone, never folded into the release
+	// ticket's attempt group.
+	if rs.releaseOpen {
+		return true
+	}
 	switch rs.status {
 	case journal.StatusHalted:
 		return rs.Halt != nil && rs.Halt.Reason != run.ReasonOperatorHalt &&

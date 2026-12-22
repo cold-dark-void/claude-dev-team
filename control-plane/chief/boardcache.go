@@ -329,6 +329,18 @@ func (c *Chief) finishStatus(ctx context.Context, rs *RunStatus, st *journal.Sta
 	// fallback therefore answer one ladder reading.
 	rs.Recovery, rs.OperatorQuestion, rs.questionTS, rs.WaitingModel =
 		recoveryReadings(st, rs.progressTS, rs.attemptTS, rs.cardTS)
+	// The post-release episode readings (SPEC-063 ### CDT-861 AC8): the release
+	// the episode watches, the tickets its subject names, its journaled steps,
+	// and the open question. The episode row is its own row — the run id the
+	// journal gives it carries no ticket and no attempt suffix, so the
+	// live-work fold never folds it into the release ticket's attempt group —
+	// and its needs_operator signal is its own question, served here so the
+	// board, one run, the detail, and the full-read fallback answer one reading.
+	rs.Release = releaseEpisodeOf(st)
+	if rs.Release != nil && rs.Release.Question != "" && !rs.Release.Superseded {
+		rs.OperatorQuestion = rs.Release.Question
+		rs.releaseOpen = true
+	}
 	if rs.Title == "" && st.Ticket != "" {
 		// The backfill (SPEC-045 ### CDT-789 AC1): a run the journal leaves
 		// untitled whose ticket resolves to a titled item gains its one

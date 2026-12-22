@@ -2705,6 +2705,9 @@ function haltWhy(r) {
 // readable in the run's journal.
 function decisionWhy(r) {
   const k = runStateKey(r);
+  // The post-release episode's line is its release and its open question
+  // (SPEC-063 ### CDT-861 AC8) — the episode carries no halt.
+  if (isReleaseEpisode(r)) return releaseWhy(r.release);
   if (isHaltKey(k) && r.halt) {
     // CDT-811 AC3: the pane's heading is the short line, so the gate's whole
     // rationale lives here — an approval-wait card names the answer the session
@@ -3771,6 +3774,9 @@ function retryLeftReading(r) {
 // inbox and the phone's needs rows read the same line (inboxMeta).
 function runsMeta(r) {
   const k = runStateKey(r);
+  // The post-release episode row's grey word is its release and its newest word
+  // (SPEC-063 ### CDT-861 AC8) — the release version, never a journal code.
+  if (isReleaseEpisode(r)) return releaseEpisodeMeta(r.release);
   if (k === "waiting") return slotAfterReading(r) || spawnSlotReading(r);
   if (r.phase) return r.phase;
   if (k === "stopped") return "Stopped by you";
@@ -4291,6 +4297,120 @@ const TIMELINE_RECOVERY_WORDS = {
   "turn_error:resume_correction": "Resume sent",
 };
 
+// The post-release episode words (SPEC-063 ### CDT-861 AC8). A `repair` row whose
+// target opens with the episode prefix is one step of a release episode, and its
+// target names the step; the lane words each one in these operator words. The
+// closed step set is chief/releasewatch.go's ReleaseSteps, in the same order, and
+// the web_test pin pairs the two. A step the page has no word for keeps the
+// page's plain "Repair" word: the lane invents no reading.
+const TIMELINE_RELEASE_PREFIX = "postrelease:";
+const TIMELINE_RELEASE_WORDS = {
+  "postrelease:episode": "Release watched",
+  "postrelease:ci": "Release CI",
+  "postrelease:rerun": "CI run rerun",
+  "postrelease:classify": "CI failure read",
+  "postrelease:hygiene": "Release hygiene",
+  "postrelease:plugin": "Plugin updated",
+  "postrelease:deploy": "Chiefd deploy",
+  "postrelease:version_check": "Release version verified",
+  "postrelease:resume": "Suspended runs resumed",
+  "postrelease:liveness": "Resumed run checked",
+  "postrelease:question": TIMELINE_QUESTION_WORD,
+  "postrelease:clear": "Release episode clear",
+  "postrelease:supersede": "Superseded by a newer release",
+  "postrelease:waiting_release": "Waiting for the release push",
+};
+
+// The episode row's words (SPEC-063 ### CDT-861 AC8): the Chief prints the
+// release the episode watches, the tickets it shipped, every step it walked, and
+// the question that stands. The step words are the timeline table's readings —
+// one table, one word per step — and an episode the record carries nothing for
+// prints no fact row (pair's law, CDT-763-C10 R5).
+const RELEASE_FACT_RELEASE = "Release";
+const RELEASE_FACT_TICKETS = "Release tickets";
+const RELEASE_FACT_STEPS = "Release steps";
+const RELEASE_FACT_QUESTION = "Open question";
+
+// isReleaseEpisode is the episode row: a run row the record serves with a
+// release episode (chief/boardcache.go's fold of the `postrelease:` rows).
+function isReleaseEpisode(r) {
+  return !!r && !!r.release && typeof r.release.version === "string"
+    && r.release.version !== "";
+}
+
+// releaseStepWord words one episode step in the page's operator word: the
+// timeline table's entry for it, and the step token where the page has no word
+// (the timeline's fail-open rule — the page names the step, it guesses nothing).
+function releaseStepWord(step) {
+  return TIMELINE_RELEASE_WORDS[`${TIMELINE_RELEASE_PREFIX}${step}`] || step || "";
+}
+
+// releaseStepsReading words every step the episode walked, in journal order:
+// "Release watched · Release CI: green · Release hygiene". A step that answered
+// names its own outcome beside its word; a step with no answer words alone.
+function releaseStepsReading(steps) {
+  return (steps || []).map((s) => {
+    const word = releaseStepWord(s && s.step);
+    if (!word) return "";
+    return s.outcome ? `${word}: ${s.outcome}` : word;
+  }).filter(Boolean).join(" · ");
+}
+
+// releaseEpisodeMeta is the episode row's grey word: the release it watches and
+// its newest word — the standing question, the newer release that superseded it,
+// and otherwise the newest step it walked.
+function releaseEpisodeMeta(ep) {
+  if (!ep || !ep.version) return "";
+  if (ep.superseded) return `${ep.version} — ${releaseStepWord("supersede")}`;
+  if (ep.operator_question) {
+    return `${ep.version} — ${TIMELINE_QUESTION_WORD}`;
+  }
+  const steps = ep.steps || [];
+  const newest = steps.length ? steps[steps.length - 1] : null;
+  const word = newest ? releaseStepWord(newest.step) : "";
+  return word ? `${ep.version} — ${word}` : ep.version;
+}
+
+// releaseFacts draws the episode's facts on the run's fact strip: the release,
+// its tickets, its steps, and the open question.
+function releaseFacts(facts, d) {
+  const ep = d.release;
+  if (!isReleaseEpisode(d)) return;
+  pair(facts, RELEASE_FACT_RELEASE, ep.version);
+  pair(facts, RELEASE_FACT_TICKETS, (ep.tickets || []).join(", "));
+  pair(facts, RELEASE_FACT_STEPS, releaseStepsReading(ep.steps));
+  pair(facts, RELEASE_FACT_QUESTION, ep.operator_question || "");
+}
+
+// releaseWhy words the episode row's "Why it halted" line in one plain
+// sentence: the standing question's own sentence, the newer release that
+// superseded the episode, and otherwise the release the Chief is watching.
+function releaseWhy(ep) {
+  if (!ep || !ep.version) return "";
+  if (ep.operator_question) return `Release ${ep.version}: ${ep.operator_question}`;
+  if (ep.superseded) {
+    return `Release ${ep.version} is superseded by a newer release on origin/master.`;
+  }
+  return `Release ${ep.version}: the Chief watches its own release — `
+    + `${releaseEpisodeMeta(ep)}.`;
+}
+
+// timelineTargetUnder is the shared shape of both step-word tables: one repair
+// row's target, read only when it opens with the family's prefix. A target
+// outside the family is the empty string, so the lane words the row with the
+// journal's plain word and invents no reading.
+function timelineTargetUnder(payload, prefix) {
+  const target = payload && typeof payload.target === "string" ? payload.target : "";
+  return target.startsWith(prefix) ? target : "";
+}
+
+// timelineReleaseWord is the word of one post-release episode step row, and the
+// empty string for a row that names no episode step.
+function timelineReleaseWord(payload) {
+  const target = timelineTargetUnder(payload, TIMELINE_RELEASE_PREFIX);
+  return target ? (TIMELINE_RELEASE_WORDS[target] || "") : "";
+}
+
 // timelineRecoveryObservation decodes one repair row's observation, the record's
 // own JSON text. Unreadable text is no observation: the lane words the row
 // "Repair" and guesses no ladder.
@@ -4307,8 +4427,7 @@ function timelineRecoveryObservation(raw) {
 // timelineRecoveryWord is the ladder/step word of one ladder step row, and the
 // empty string for a row that names no ladder step.
 function timelineRecoveryWord(payload) {
-  const target = payload && typeof payload.target === "string" ? payload.target : "";
-  if (!target.startsWith(TIMELINE_RECOVERY_PREFIX)) return "";
+  if (!timelineTargetUnder(payload, TIMELINE_RECOVERY_PREFIX)) return "";
   const obs = timelineRecoveryObservation(payload.observation);
   if (!obs || typeof obs.ladder !== "string" || typeof obs.step !== "string") return "";
   if (obs.step === TIMELINE_QUESTION_STEP) return TIMELINE_QUESTION_WORD;
@@ -4316,11 +4435,13 @@ function timelineRecoveryWord(payload) {
 }
 
 // timelineMarkWord is one row's mark word: the kind's own word, and for a
-// ladder step row the ladder/step word the record names.
+// ladder step row the ladder/step word the record names, and for a post-release
+// episode step row the episode's word.
 function timelineMarkWord(ev) {
   const kind = ev && typeof ev.kind === "string" ? ev.kind : "";
   if (kind === "repair") {
-    return timelineRecoveryWord(ev.payload) || TIMELINE_MARK_WORDS.repair;
+    return timelineRecoveryWord(ev.payload) || timelineReleaseWord(ev.payload) ||
+      TIMELINE_MARK_WORDS.repair;
   }
   return TIMELINE_MARK_WORDS[kind] || "Mark";
 }
@@ -5518,6 +5639,9 @@ function renderFacts(d) {
   // The run's own slug reads here and on the Console, under its own label
   // (CDT-763-F3 ruling L1/T6): every list, card, and head carries the key.
   pair(facts, "Run id", d.run_id, "mono");
+  // The post-release episode's facts (SPEC-063 ### CDT-861 AC8): the release,
+  // its tickets, its steps, and the question that stands.
+  releaseFacts(facts, d);
 }
 
 // DETAIL_MILESTONES is the run page's journal window (CDT-763-C10 ruling J5,

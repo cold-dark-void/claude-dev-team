@@ -21005,3 +21005,222 @@ func TestTheServedOpenFlagDrivesNeedsYouAndToday(t *testing.T) {
 		}
 	}
 }
+
+// SPEC-063 ### CDT-861 AC8: the page words every post-release episode step, and
+// the word map pairs chiefd's closed step set exactly — every step chiefd
+// journals has a word, and the page words no step chiefd never journals. The
+// episode's rows ride the closed `repair` kind, so the journal map's plain
+// "Repair" word (TestTheJournalWordsAreAClosedMap) stays the fallback. The
+// question step shares the ladder's one operator word: the map names the shared
+// constant, it copies no string.
+func TestThePostReleaseStepWordsPairTheClosedStepSet(t *testing.T) {
+	js := webAsset(t, "app.js")
+	words := jsQuotedStringMap(t, js, `(?s)const TIMELINE_RELEASE_WORDS = \{(.*?)\};`)
+	questionWord := jsStringConst(t, js, `const TIMELINE_QUESTION_WORD = "([^"]*)";`)
+	questionStep := jsStringConst(t, js, `const TIMELINE_QUESTION_STEP = "([^"]*)";`)
+	questionTarget := chief.ReleaseTargetPrefix + questionStep
+	words[questionTarget] = questionWord
+
+	if len(words) != len(chief.ReleaseSteps) {
+		t.Errorf("app.js words %d post-release steps, want the closed set's %d",
+			len(words), len(chief.ReleaseSteps))
+	}
+	for _, step := range chief.ReleaseSteps {
+		target := chief.ReleaseTargetPrefix + step
+		word, ok := words[target]
+		if !ok || strings.TrimSpace(word) == "" {
+			t.Errorf("app.js words no post-release step %q (SPEC-063 ### CDT-861 AC8)",
+				target)
+		}
+	}
+	for target := range words {
+		if !strings.HasPrefix(target, chief.ReleaseTargetPrefix) {
+			t.Errorf("the post-release map carries the key %q, want the episode prefix",
+				target)
+		}
+	}
+	if !strings.Contains(js, `const TIMELINE_RELEASE_PREFIX = "postrelease:";`) {
+		t.Error(`app.js ships no TIMELINE_RELEASE_PREFIX = "postrelease:"`)
+	}
+	// The episode's question reads the ladder's one operator word, shared by
+	// constant — never a copy of the string and never a raw step token.
+	shared := regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(`"`+questionTarget+`"`) +
+		`:\s*TIMELINE_QUESTION_WORD,`).FindString(js)
+	if shared == "" {
+		t.Errorf("the episode question = %q, want it to name TIMELINE_QUESTION_WORD "+
+			"(SPEC-063 ### CDT-861 AC8)", words[questionTarget])
+	}
+	if questionWord != "Asked the operator" {
+		t.Errorf("the shared operator word = %q, want the page's word", questionWord)
+	}
+	// The lane's mark word consults the episode table for a repair row, and both
+	// step tables read one shared target lookup.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function timelineMarkWord\(ev\) \{.*timelineReleaseWord\(ev\.payload\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function timelineReleaseWord\(payload\) \{.*timelineTargetUnder\(\s*payload,\s*TIMELINE_RELEASE_PREFIX`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function timelineRecoveryWord\(payload\) \{.*timelineTargetUnder\(\s*payload,\s*TIMELINE_RECOVERY_PREFIX`))
+	markWords := jsStringMap(t, js, `(?s)const TIMELINE_MARK_WORDS = \{(.*?)\};`)
+	if markWords["repair"] == questionWord {
+		t.Error("the plain repair word copies the operator question word")
+	}
+}
+
+// releasePinRules are the shipped constants the episode renderers read: the fact
+// labels, the step word table, the episode prefix, and the shared operator word.
+type releasePinRules struct {
+	release, tickets, steps, question string
+	words                             map[string]string
+	prefix                            string
+	operator                          string
+}
+
+func releasePinRulesFor(t *testing.T, js string) releasePinRules {
+	t.Helper()
+	rules := releasePinRules{
+		release:  jsStringConst(t, js, `const RELEASE_FACT_RELEASE = "([^"]*)";`),
+		tickets:  jsStringConst(t, js, `const RELEASE_FACT_TICKETS = "([^"]*)";`),
+		steps:    jsStringConst(t, js, `const RELEASE_FACT_STEPS = "([^"]*)";`),
+		question: jsStringConst(t, js, `const RELEASE_FACT_QUESTION = "([^"]*)";`),
+		words:    jsQuotedStringMap(t, js, `(?s)const TIMELINE_RELEASE_WORDS = \{(.*?)\};`),
+		prefix:   jsStringConst(t, js, `const TIMELINE_RELEASE_PREFIX = "([^"]*)";`),
+		operator: jsStringConst(t, js, `const TIMELINE_QUESTION_WORD = "([^"]*)";`),
+	}
+	rules.words[rules.prefix+jsStringConst(t, js,
+		`const TIMELINE_QUESTION_STEP = "([^"]*)";`)] = rules.operator
+	return rules
+}
+
+// releaseStepWord mirrors app.js's releaseStepWord: the table's word for one
+// episode step, and the step token where the table names none.
+func releaseStepWord(rules releasePinRules, step string) string {
+	if word, ok := rules.words[rules.prefix+step]; ok && word != "" {
+		return word
+	}
+	return step
+}
+
+// readReleaseEpisodeFacts mirrors app.js's releaseFacts over one served episode
+// row: the fact rows the run page prints, label then value, in the shipped order
+// and under pair's law (a fact the record does not carry leaves the strip whole).
+func readReleaseEpisodeFacts(rules releasePinRules, d chief.RunDetail) [][2]string {
+	ep := d.Release
+	if ep == nil || ep.Version == "" {
+		return nil
+	}
+	var steps []string
+	for _, s := range ep.Steps {
+		word := releaseStepWord(rules, s.Step)
+		if word == "" {
+			continue
+		}
+		if s.Outcome != "" {
+			word += ": " + s.Outcome
+		}
+		steps = append(steps, word)
+	}
+	return [][2]string{
+		{rules.release, ep.Version},
+		{rules.tickets, strings.Join(ep.Tickets, ", ")},
+		{rules.steps, strings.Join(steps, " · ")},
+		{rules.question, ep.Question},
+	}
+}
+
+// readReleaseEpisodeMeta mirrors app.js's releaseEpisodeMeta: the episode row's
+// grey word — the release and its newest word.
+func readReleaseEpisodeMeta(rules releasePinRules, ep *chief.ReleaseEpisode) string {
+	if ep == nil || ep.Version == "" {
+		return ""
+	}
+	if ep.Superseded {
+		return ep.Version + " — " + releaseStepWord(rules, "supersede")
+	}
+	if ep.Question != "" {
+		return ep.Version + " — " + rules.operator
+	}
+	if n := len(ep.Steps); n > 0 {
+		return ep.Version + " — " + releaseStepWord(rules, ep.Steps[n-1].Step)
+	}
+	return ep.Version
+}
+
+// SPEC-063 ### CDT-861 AC8: the Chief page prints the episode's release version,
+// the tickets the release shipped, the step list it walked, and the open
+// question — in the pane's facts, the runs row's grey word, and the "Why it
+// halted" line, not only in the API's JSON.
+func TestTheChiefPageRendersTheReleaseEpisode(t *testing.T) {
+	js := webAsset(t, "app.js")
+	rules := releasePinRulesFor(t, js)
+
+	// The renderers are mounted where the operator reads them.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function renderFacts\(d\) \{.*releaseFacts\(facts, d\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function runsMeta\(r\) \{.*isReleaseEpisode\(r\)\)\s*return releaseEpisodeMeta\(r\.release\)`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function decisionWhy\(r\) \{.*isReleaseEpisode\(r\)\)\s*return releaseWhy\(r\.release\)`))
+	// The step words come from the one timeline table, not a second copy.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function releaseStepWord\(step\) \{.*TIMELINE_RELEASE_WORDS`))
+
+	ep := &chief.ReleaseEpisode{
+		Version: "v2.10.19", SHA: "abcdef0123456789",
+		Tickets: []string{"CDT-861", "CDT-893"},
+		Steps: []chief.ReleaseStep{
+			{Step: "episode", Outcome: "watching"},
+			{Step: "ci", Outcome: "green_foreign"},
+			{Step: "hygiene", Outcome: "blocked"},
+			{Step: "question"},
+		},
+		Question: "the release commit commits control-plane/runs.db — commit it or drop it (SPEC-063 AC5)",
+	}
+	rows := readReleaseEpisodeFacts(rules, chief.RunDetail{
+		RunStatus: chief.RunStatus{RunID: "postrelease:v2.10.19", Release: ep},
+	})
+	if len(rows) != 4 {
+		t.Fatalf("the episode prints %d fact rows, want four (SPEC-063 ### CDT-861 AC8)",
+			len(rows))
+	}
+	printed := map[string]string{}
+	for _, row := range rows {
+		if strings.TrimSpace(row[1]) == "" {
+			t.Errorf("the fact row %q prints an empty value", row[0])
+		}
+		printed[row[0]] = row[1]
+	}
+	if printed[rules.release] != "v2.10.19" {
+		t.Errorf("the release fact = %q, want the episode's version", printed[rules.release])
+	}
+	if printed[rules.tickets] != "CDT-861, CDT-893" {
+		t.Errorf("the tickets fact = %q, want both release tickets", printed[rules.tickets])
+	}
+	for _, want := range []string{"Release watched", "Release CI", "Release hygiene",
+		"Asked the operator"} {
+		if !strings.Contains(printed[rules.steps], want) {
+			t.Errorf("the steps fact = %q, want it to word the step %s (AC8)",
+				printed[rules.steps], want)
+		}
+	}
+	if !strings.Contains(printed[rules.question], "control-plane/runs.db") {
+		t.Errorf("the question fact = %q, want the standing question's sentence (AC8)",
+			printed[rules.question])
+	}
+
+	if got := readReleaseEpisodeMeta(rules, ep); !strings.Contains(got, "v2.10.19") ||
+		!strings.Contains(got, rules.operator) {
+		t.Errorf("the episode row's grey word = %q, want the release and its question (AC8)",
+			got)
+	}
+	ep.Question = ""
+	ep.Superseded = true
+	if got := readReleaseEpisodeMeta(rules, ep); !strings.Contains(got, "v2.10.19") ||
+		!strings.Contains(got, "Superseded") {
+		t.Errorf("the superseded episode's grey word = %q, want the release and the "+
+			"supersede word (AC8)", got)
+	}
+	if rows := readReleaseEpisodeFacts(rules, chief.RunDetail{}); rows != nil {
+		t.Errorf("a plain run prints %d episode facts, want none", len(rows))
+	}
+}

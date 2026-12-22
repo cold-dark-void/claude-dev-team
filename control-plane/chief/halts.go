@@ -228,6 +228,7 @@ func (c *Chief) Watch(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
+		now := c.now()
 		// A failed pass must not stop the watch: the next tick retries, the
 		// journal stays the record, and the record's delivered outcomes keep
 		// the page at-least-once. The scan's per-run failures are report
@@ -261,6 +262,14 @@ func (c *Chief) Watch(ctx context.Context, interval time.Duration) {
 		_, _ = c.ScanModelOutage(ctx)
 		_, _ = c.ScanTurnErrors(ctx)
 		_, _ = c.ScanHalts(ctx)
+		// The post-release pass runs beside the pages on the release cadence
+		// (SPEC-063 ### CDT-861 AC1): the CI watch, the cancelled-job rerun, the
+		// failure classification, the hygiene read, the plugin update, and the
+		// self-deploy, one journaled step at a time. A pass that fails on one
+		// release is a report line, never a stopped watch.
+		if c.releaseWatchDue(now) {
+			_, _ = c.ScanReleaseWatch(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return

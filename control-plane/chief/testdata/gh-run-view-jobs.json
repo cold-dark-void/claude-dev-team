@@ -1,0 +1,58 @@
+{
+  "jobs": [
+    {
+      "conclusion": "failure",
+      "completedAt": "2026-12-20T12:09:41Z",
+      "databaseId": 74120938211,
+      "displayName": "Go tests",
+      "id": 74120938211,
+      "name": "Go tests",
+      "startedAt": "2026-12-20T12:00:04Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "status": "completed"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "status": "completed"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-go@v5",
+          "number": 3,
+          "status": "completed"
+        },
+        {
+          "conclusion": "failure",
+          "name": "Run go test ./... -count=1",
+          "number": 6,
+          "status": "completed"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 9,
+          "status": "completed"
+        }
+      ],
+      "url": "https://github.com/cold-dark-void/dev-team/actions/runs/5001/job/74120938211"
+    },
+    {
+      "conclusion": "success",
+      "completedAt": "2026-12-20T12:07:02Z",
+      "databaseId": 74120938344,
+      "displayName": "Chief shell lanes",
+      "id": 74120938344,
+      "name": "Chief shell lanes",
+      "startedAt": "2026-12-20T12:00:04Z",
+      "status": "completed",
+      "url": "https://github.com/cold-dark-void/dev-team/actions/runs/5001/job/74120938344"
+    }
+  ]
+}

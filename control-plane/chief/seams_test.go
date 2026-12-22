@@ -360,3 +360,55 @@ func TestAdvisorSeamExecsThePluginAdvisorParser(t *testing.T) {
 		}
 	})
 }
+
+// The CI seam decodes the envelope `gh run view --json jobs` really writes: the
+// job rows under the `jobs` key, the fields the watch reads, and the step rows it
+// does not read. The bare array is `gh run list`'s shape alone — a jobs decode
+// that expects it fails every production read, and the CI leg then classifies
+// nothing and reads a conclusion it cannot see (SPEC-063 ### CDT-861 AC2, AC4).
+func TestTheCISeamDecodesTheGhJobsEnvelope(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "gh-run-view-jobs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var argv []string
+	w := &ghCIWatch{gh: func(_ context.Context, args ...string) (string, error) {
+		argv = args
+		return string(raw), nil
+	}}
+	jobs, err := w.Jobs(context.Background(), "5001")
+	if err != nil {
+		t.Fatalf("jobs: %v", err)
+	}
+	if strings.Join(argv, " ") != "run view 5001 --json jobs" {
+		t.Errorf("argv = %v, want the jobs read", argv)
+	}
+	if len(jobs) != 2 {
+		t.Fatalf("jobs = %+v, want the two rows gh named", jobs)
+	}
+	if jobs[0].DatabaseID != "74120938211" || jobs[0].Name != "Go tests" ||
+		jobs[0].Status != "completed" || jobs[0].Conclusion != "failure" {
+		t.Errorf("first job = %+v, want the failed Go suite", jobs[0])
+	}
+	if jobs[1].DatabaseID != "74120938344" || jobs[1].Conclusion != "success" {
+		t.Errorf("second job = %+v, want the succeeded lane", jobs[1])
+	}
+
+	// The array shape belongs to `gh run list`. This read refuses it under its
+	// own label, so the leg reports the unreadable detail it read.
+	arr := &ghCIWatch{gh: func(context.Context, ...string) (string, error) {
+		return `[{"databaseId":1,"name":"Go tests","status":"completed",` +
+			`"conclusion":"failure"}]`, nil
+	}}
+	if _, err := arr.Jobs(context.Background(), "5001"); err == nil ||
+		!strings.Contains(err.Error(), "gh run view") {
+		t.Errorf("array decode err = %v, want the labelled decode refusal", err)
+	}
+	// The envelope with no jobs is the empty set, not a refusal.
+	empty := &ghCIWatch{gh: func(context.Context, ...string) (string, error) {
+		return `{"jobs":[]}`, nil
+	}}
+	if jobs, err := empty.Jobs(context.Background(), "5001"); err != nil || len(jobs) != 0 {
+		t.Errorf("empty envelope = (%+v, %v), want no jobs and no error", jobs, err)
+	}
+}
