@@ -1,0 +1,189 @@
+{
+  "note": "CDT-896 light-tier autopilot extra-review-round fixtures (SPEC-033 M17 / ### CDT-896 ACs A, D, E). Every row runs against the real skills/autopilot/rework-budget.sh in skills/autopilot/test-light-rework.sh. Input contract (evaluator header is the authority): {autopilot_on: bool, tier: string, extra_round_granted: bool, round1|round2: {blocking: [{file, test, identity}], notes?: [...]}}. Field values are trim-normalized before validation and the repeat check; a repeat is same file AND same identity — round-2 rows therefore use genuinely NEW AC ids (a suffixed id like 'AC-A:target' is a distinct identity and must not be used to smuggle a same-file re-report past the check). 'raw' (string) replaces 'input' verbatim on stdin (malformed-data rows). expect: grant|halt; reason_contains: substring of the one-line reason (halt rows). Size-ish keys (size, counted_loc, projected_loc) are IGNORED by the evaluator — AC E pins that counted size alone never grants.",
+  "fixtures": [
+    {"id": "lr1", "cite": "AC C — CDT-892 replay: round 1 had 7 blocking findings, round 2 had 3 new qualifying ones, round 3 APPROVED",
+     "expect": "grant", "reason_contains": "3 < round-1 blocking 7",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": false,
+       "round1": {"blocking": [
+         {"file": "control-plane/ui/src/board.css", "test": "bash control-plane/ui/test-css-lint.sh", "identity": "AC-A"},
+         {"file": "control-plane/ui/src/board.css", "test": "bash control-plane/ui/test-css-lint.sh", "identity": "AC-B"},
+         {"file": "control-plane/ui/src/journal.js", "test": "bash control-plane/ui/test-journal-liveness.sh", "identity": "AC-C"},
+         {"file": "control-plane/ui/src/journal.js", "test": "bash control-plane/ui/test-journal-liveness.sh", "identity": "AC-D"},
+         {"file": "control-plane/ui/src/render.js", "test": "bash control-plane/ui/test-render-snapshot.sh", "identity": "AC-E"},
+         {"file": "control-plane/ui/src/rows.js", "test": "bash control-plane/ui/test-coalesced-progress.sh", "identity": "AC-F"},
+         {"file": "control-plane/ui/src/board.css", "test": "bash control-plane/ui/test-css-lint.sh", "identity": "AC-G"}
+       ], "notes": ["nit: consider renaming the coalesce helper"]},
+       "round2": {"blocking": [
+         {"file": "control-plane/ui/src/journal.js", "test": "bash control-plane/ui/test-journal-liveness.sh", "identity": "AC-H"},
+         {"file": "control-plane/ui/src/rows.js", "test": "bash control-plane/ui/test-coalesced-progress.sh", "identity": "AC-I"},
+         {"file": "control-plane/ui/src/render.js", "test": "bash control-plane/ui/test-render-snapshot.sh", "identity": "AC-J"}
+       ], "notes": ["nit: row padding"]}}},
+    {"id": "lr2", "cite": "AC D — round-2 blocker repeats a round-1 blocker (same file + same identity)",
+     "expect": "halt", "reason_contains": "repeats a round-1 finding",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": false,
+       "round1": {"blocking": [
+         {"file": "skills/x/a.sh", "test": "bash skills/x/test-a.sh", "identity": "AC-B"},
+         {"file": "skills/x/b.sh", "test": "bash skills/x/test-b.sh", "identity": "AC-C"},
+         {"file": "skills/x/c.sh", "test": "bash skills/x/test-c.sh", "identity": "AC-D"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "skills/x/a.sh", "test": "bash skills/x/test-a.sh", "identity": "AC-B"},
+         {"file": "skills/x/b.sh", "test": "bash skills/x/test-b.sh", "identity": "AC-C:fixed-shape"}
+       ]}}},
+    {"id": "lr3", "cite": "AC D — round-2 blocking count not smaller than round 1 (7 -> 7, all new)",
+     "expect": "halt", "reason_contains": "not below round-1 count",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": false,
+       "round1": {"blocking": [
+         {"file": "f1.sh", "test": "bash t1.sh", "identity": "i1"},
+         {"file": "f2.sh", "test": "bash t2.sh", "identity": "i2"},
+         {"file": "f3.sh", "test": "bash t3.sh", "identity": "i3"},
+         {"file": "f4.sh", "test": "bash t4.sh", "identity": "i4"},
+         {"file": "f5.sh", "test": "bash t5.sh", "identity": "i5"},
+         {"file": "f6.sh", "test": "bash t6.sh", "identity": "i6"},
+         {"file": "f7.sh", "test": "bash t7.sh", "identity": "i7"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "f1.sh", "test": "bash t1.sh", "identity": "j1"},
+         {"file": "f2.sh", "test": "bash t2.sh", "identity": "j2"},
+         {"file": "f3.sh", "test": "bash t3.sh", "identity": "j3"},
+         {"file": "f4.sh", "test": "bash t4.sh", "identity": "j4"},
+         {"file": "f5.sh", "test": "bash t5.sh", "identity": "j5"},
+         {"file": "f6.sh", "test": "bash t6.sh", "identity": "j6"},
+         {"file": "f7.sh", "test": "bash t7.sh", "identity": "j7"}
+       ]}}},
+    {"id": "lr4", "cite": "AC D — round-2 blocker names no concrete file path (empty file)",
+     "expect": "halt", "reason_contains": "names no concrete file path and test",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": false,
+       "round1": {"blocking": [
+         {"file": "skills/x/a.sh", "test": "bash skills/x/test-a.sh", "identity": "AC-B"},
+         {"file": "skills/x/b.sh", "test": "bash skills/x/test-b.sh", "identity": "AC-C"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "", "test": "bash skills/x/test-a.sh", "identity": "AC-B:repro"}
+       ]}}},
+    {"id": "lr5", "cite": "AC D — round-2 blocker names no concrete test (vague prose, no path/command)",
+     "expect": "halt", "reason_contains": "names no concrete file path and test",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": false,
+       "round1": {"blocking": [
+         {"file": "skills/x/a.sh", "test": "bash skills/x/test-a.sh", "identity": "AC-B"},
+         {"file": "skills/x/b.sh", "test": "bash skills/x/test-b.sh", "identity": "AC-C"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "skills/x/a.sh", "test": "see above", "identity": "AC-B:repro"}
+       ]}}},
+    {"id": "lr6", "cite": "AC D — round-3 REQUEST CHANGES after a granted extra round: no second extra round",
+     "expect": "halt", "reason_contains": "already granted",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": true,
+       "round1": {"blocking": [
+         {"file": "f1.sh", "test": "bash t1.sh", "identity": "i1"},
+         {"file": "f2.sh", "test": "bash t2.sh", "identity": "i2"},
+         {"file": "f3.sh", "test": "bash t3.sh", "identity": "i3"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "f1.sh", "test": "bash t1.sh", "identity": "j1"},
+         {"file": "f2.sh", "test": "bash t2.sh", "identity": "j2"}
+       ]}}},
+    {"id": "lr7", "cite": "AC A — malformed round data fails closed to the BC1 halt",
+     "expect": "halt", "reason_contains": "malformed",
+     "raw": "{not json"},
+    {"id": "lr8", "cite": "AC A — autopilot off: the rule is autopilot-only, qualifying data does not grant",
+     "expect": "halt", "reason_contains": "autopilot off",
+     "input": {
+       "autopilot_on": false, "tier": "light", "extra_round_granted": false,
+       "round1": {"blocking": [
+         {"file": "f1.sh", "test": "bash t1.sh", "identity": "i1"},
+         {"file": "f2.sh", "test": "bash t2.sh", "identity": "i2"},
+         {"file": "f3.sh", "test": "bash t3.sh", "identity": "i3"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "f1.sh", "test": "bash t1.sh", "identity": "j1"}
+       ]}}},
+    {"id": "lr9", "cite": "AC A — non-light tier: standard/full keep the 3-round deadloop, unchanged",
+     "expect": "halt", "reason_contains": "not light",
+     "input": {
+       "autopilot_on": true, "tier": "standard", "extra_round_granted": false,
+       "round1": {"blocking": [
+         {"file": "f1.sh", "test": "bash t1.sh", "identity": "i1"},
+         {"file": "f2.sh", "test": "bash t2.sh", "identity": "i2"},
+         {"file": "f3.sh", "test": "bash t3.sh", "identity": "i3"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "f1.sh", "test": "bash t1.sh", "identity": "j1"}
+       ]}}},
+    {"id": "lr10", "cite": "AC E — counted size alone (tier L, projected counted LOC 1800) does not grant; count did not shrink",
+     "expect": "halt", "reason_contains": "not below round-1 count",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": false,
+       "size": "L", "counted_loc": 1800, "projected_loc": 1800,
+       "round1": {"blocking": [
+         {"file": "f1.sh", "test": "bash t1.sh", "identity": "i1"},
+         {"file": "f2.sh", "test": "bash t2.sh", "identity": "i2"},
+         {"file": "f3.sh", "test": "bash t3.sh", "identity": "i3"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "f1.sh", "test": "bash t1.sh", "identity": "j1"},
+         {"file": "f2.sh", "test": "bash t2.sh", "identity": "j2"},
+         {"file": "f3.sh", "test": "bash t3.sh", "identity": "j3"}
+       ]}}},
+    {"id": "lr11", "cite": "AC D — round data shape invalid (blocking not an array) fails closed",
+     "expect": "halt", "reason_contains": "malformed",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": false,
+       "round1": {"blocking": []},
+       "round2": {"blocking": "three findings, see notes"}
+     }},
+    {"id": "lr12", "cite": "AC A (concreteness, both ways) — Makefile + `make test`/`npm test`/`pytest -q` are concrete, shrinking set grants",
+     "expect": "grant", "reason_contains": "2 < round-1 blocking 4",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": false,
+       "round1": {"blocking": [
+         {"file": "Makefile", "test": "make test", "identity": "AC-A"},
+         {"file": "package.json", "test": "npm test", "identity": "AC-B"},
+         {"file": "app/cli.py", "test": "pytest -q", "identity": "AC-C"},
+         {"file": "app/cli.py", "test": "pytest -q", "identity": "AC-D"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "Makefile", "test": "make test", "identity": "AC-E"},
+         {"file": "package.json", "test": "npm test", "identity": "AC-F"}
+       ]}}},
+    {"id": "lr13", "cite": "AC D — punctuated prose test ('see above.') is not concrete (trailing period is not path-shape)",
+     "expect": "halt", "reason_contains": "names no concrete file path and test",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": false,
+       "round1": {"blocking": [
+         {"file": "a.sh", "test": "bash t.sh", "identity": "i1"},
+         {"file": "b.sh", "test": "bash t.sh", "identity": "i2"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "a.sh", "test": "see above.", "identity": "j1"}
+       ]}}},
+    {"id": "lr14", "cite": "AC D — runner-prefixed English sentence ('go ahead and fix it') is not a test command",
+     "expect": "halt", "reason_contains": "names no concrete file path and test",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": false,
+       "round1": {"blocking": [
+         {"file": "a.sh", "test": "bash t.sh", "identity": "i1"},
+         {"file": "b.sh", "test": "bash t.sh", "identity": "i2"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "a.sh", "test": "go ahead and fix it", "identity": "j1"}
+       ]}}},
+    {"id": "lr15", "cite": "AC D — runner-prefixed English sentence ('make sure it works') is not a test command",
+     "expect": "halt", "reason_contains": "names no concrete file path and test",
+     "input": {
+       "autopilot_on": true, "tier": "light", "extra_round_granted": false,
+       "round1": {"blocking": [
+         {"file": "a.sh", "test": "bash t.sh", "identity": "i1"},
+         {"file": "b.sh", "test": "bash t.sh", "identity": "i2"}
+       ]},
+       "round2": {"blocking": [
+         {"file": "a.sh", "test": "make sure it works", "identity": "j1"}
+       ]}}}
+  ]
+}

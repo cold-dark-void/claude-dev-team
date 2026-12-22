@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-08-04
 
-**Covers**: `skills/autopilot/SKILL.md` (contract home), `skills/autopilot/parse-flags.sh`, `skills/autopilot/loc-exclude.sh`, `skills/autopilot/budget-check.sh`, `skills/autopilot/append-card.sh`, `skills/autopilot/read-cards.sh`, `skills/autopilot/self-answer.md`, `skills/autopilot/fixtures/self-answer-scenarios.json` (05 E5 machine-readable gate fixtures), `skills/autopilot/ship-gate-council.md`, `skills/autopilot/ship-gate-verdict.sh` (M14(i), WP 1-14). Citers: `skills/orchestrate/SKILL.md`, `skills/orchestrate/steps/00-resolve.md`, `skills/kickoff/SKILL.md`, `skills/epic/SKILL.md`, `skills/scaffold-project/SKILL.md` (`.gitattributes` seed, CDT-223). N3a clean-tree precondition (WP 1-05): `skills/autopilot/end-state.md` §4 and §6.5, `skills/autopilot/test-end-state-safety.sh`. WP 1-08: `skills/autopilot/resume-state.sh` and `skills/lib/plan-resolve.sh` (M9a plan lookup, ITER restore, approval wait), `skills/autopilot/end-state.md` §3, §3.5 and §5.5 (N3a fetch-first, tag snapshot).
+**Covers**: `skills/autopilot/SKILL.md` (contract home), `skills/autopilot/parse-flags.sh`, `skills/autopilot/loc-exclude.sh`, `skills/autopilot/budget-check.sh`, `skills/autopilot/append-card.sh`, `skills/autopilot/read-cards.sh`, `skills/autopilot/self-answer.md`, `skills/autopilot/fixtures/self-answer-scenarios.json` (05 E5 machine-readable gate fixtures), `skills/autopilot/ship-gate-council.md`, `skills/autopilot/ship-gate-verdict.sh` (M14(i), WP 1-14), `skills/autopilot/rework-budget.sh` and `skills/autopilot/test-light-rework.sh` (M17, CDT-896). Citers: `skills/orchestrate/SKILL.md`, `skills/orchestrate/steps/00-resolve.md`, `skills/kickoff/SKILL.md`, `skills/epic/SKILL.md`, `skills/scaffold-project/SKILL.md` (`.gitattributes` seed, CDT-223). N3a clean-tree precondition (WP 1-05): `skills/autopilot/end-state.md` §4 and §6.5, `skills/autopilot/test-end-state-safety.sh`. WP 1-08: `skills/autopilot/resume-state.sh` and `skills/lib/plan-resolve.sh` (M9a plan lookup, ITER restore, approval wait), `skills/autopilot/end-state.md` §3, §3.5 and §5.5 (N3a fetch-first, tag snapshot).
 
 ---
 
@@ -314,6 +314,12 @@ target.
   own first-class BC8.) This mapping preserves the additive contract with M6.2: the autopilot QA
   counter is a distinct third counter, not a merge of the Step-8/Step-9 triggers.
 - **M8.6c — Step 6c security-council halt (CDT-244, CDT-589-C4).** Under autopilot, a failing Step 6c council is a `plan-approve` BC1 halt. The halt list lives in `skills/orchestrate/steps/06-design.md` (C2 owns that file; this spec does not restate it). That list is evaluated on unstruck **post-finalize** verdicts. The plan-scope Forward claim rewrite (SPEC-013 Phase 5) runs inside `engine-finalize.sh` before the list is read. M14 ship-gate (AC7) is a different council and is unchanged.
+- **M17 — Light-tier automatic extra review round (CDT-896).** Recorded case: three light-tier chiefd tickets (CDT-890, CDT-892, CDT-861) reached the Step 9 light-path review limit (one rework, SPEC-009) with a round-2 REQUEST CHANGES on real defects, and each escalated at autopilot `plan-approve` as a BC1 halt until the driver granted one round by hand. This clause amends the M8 mapping for that one case only. Under `AUTOPILOT_ON` and `ORCH_TIER=light`, when the Tech Lead's round-2 re-review still returns REQUEST CHANGES, autopilot MUST grant exactly one extra Tech Lead round (round 3) by itself iff **all** of:
+  (a) the count of round-2 **blocking** findings is strictly less than the count of round-1 blocking findings;
+  (b) every round-2 blocking finding names a concrete file path and a concrete test file or test command;
+  (c) no round-2 blocking finding repeats a round-1 blocking finding (same file and same defect identity — AC id, symbol, or line);
+  (d) no automatic extra round has already been granted for this task.
+  Non-blocking notes are excluded from (a)–(c). Otherwise the existing BC1 `plan-approve` halt stands (`decision: halt`, `blocking_condition: 1`); a further REQUEST CHANGES after a granted extra round halts BC1 (no second extra round). A grant is recorded as exactly one `decided_by: auto` `plan-approve` card with `decision: rework` (already legal on every gate, CDT-871), `blocking_condition: null`, `actor: orchestrator`, the frozen `budget` snapshot copied from the plan-approve freeze (AC9 path 1), a fresh `wall_clock_s`, and a rationale naming the round-1 and round-2 blocking counts and that each remaining blocker names a file and a test; no `operator` or `user` card is written. The rule is autopilot-only and light-tier-only (autopilot off and standard/full tiers are unchanged; standard/full keep the 3-round deadloop), and only the blocker-shrink + file/test rule grants the round — counted size alone (tier L or projected counted LOC above 1500) neither grants nor widens the budget. No ninth BC, no new gate, no card-schema or decision-enum change. Evaluator/helper home: `skills/autopilot/rework-budget.sh` (deterministic, no LLM; malformed input fails closed to halt). Operational copy: `skills/autopilot/SKILL.md` (M12); wiring: `skills/orchestrate/steps/09-review.md` light branch.
 
 ### AC3 — Run-budget defaults
 
@@ -2017,6 +2023,62 @@ Format and rules: M14(g) and M14(h). Each ticket that ships through M14 has one
   forking it.
   Verify: bash skills/autopilot/test-bc6-approval-wait.sh
 
+### CDT-896
+
+  Recorded case: three light-tier chiefd tickets (CDT-890, CDT-892, CDT-861) halted at
+  `plan-approve` with BC1 after the round-2 Tech Lead re-review returned REQUEST CHANGES on
+  real defects (3, 3, 5 blockers); each time the driver granted one extra round by hand.
+  A light-tier run allows one rework at Step 9 (`SPEC-009` light path), so a second round
+  normally escalates. Scope: autopilot policy and its tests only; patch release; no ninth
+  BC, no new gate, no card-schema or decision-enum change.
+
+- **A.** Under `AUTOPILOT_ON` and `ORCH_TIER=light`, after the Tech Lead's round-2 re-review
+  returns REQUEST CHANGES, the policy grants exactly one automatic extra Tech Lead round
+  (round 3) iff all four hold: (1) the round-2 **blocking** finding count is strictly less
+  than the round-1 blocking finding count; (2) every round-2 blocking finding names a
+  concrete file path and a concrete test file or test command; (3) no round-2 blocking
+  finding repeats a round-1 blocking finding (same file and same defect identity — AC id,
+  symbol, or line); (4) no automatic extra round was already granted for this task.
+  Non-blocking notes are excluded. Autopilot off and non-light tiers are unchanged.
+  Malformed round data fails closed to the BC1 halt.
+  Verify: bash skills/autopilot/test-light-rework.sh
+- **B.** A granted extra round writes exactly one decision card through `append-card.sh`:
+  `gate: plan-approve`, `decision: rework`, `decided_by: auto`, `blocking_condition: null`,
+  `actor: orchestrator`, bump null, the frozen `budget` snapshot copied from the
+  plan-approve freeze (AC9 path 1), a fresh `wall_clock_s`, and a `rationale` naming the
+  round-1 and round-2 blocking counts and that each remaining blocker names a file and a
+  test. No `operator` or `user` card is written; key order, `schema_version` 1, the gate
+  enum, and BC1–BC8 are unchanged.
+  Verify: bash skills/autopilot/test-light-rework.sh
+- **C.** A hermetic fixture replay of the CDT-892 review rounds (round 1: 7 blocking
+  findings; round 2: 3 new blocking findings, each naming a concrete file and a test;
+  round 3: APPROVE) passes the light-tier autopilot policy with no halt and no operator
+  card: the evaluator grants the extra round, the auto `rework` card is written, and the
+  round-3 APPROVE proceeds. The replay writes only under `TMPDIR` and uses no live
+  journal, agent, or chiefd.
+  Verify: bash skills/autopilot/test-light-rework.sh
+- **D.** The policy halts with the existing BC1 `plan-approve` `halt` card
+  (`blocking_condition: 1`, `decided_by: auto`) when any grant criterion fails: a round-2
+  blocking finding repeats a round-1 finding; the round-2 blocking count is not smaller
+  than round 1; a round-2 blocking finding lacks a concrete file or test; a round-3 review
+  returns REQUEST CHANGES after a granted extra round (no second extra round); or the round
+  data is malformed. Each case is a fixture row.
+  Verify: bash skills/autopilot/test-light-rework.sh
+- **E.** Counted size alone does not grant or widen the light-tier rework budget: tier L or
+  projected counted LOC above 1500 with no shrink-and-file/test-qualified round-2 blocker
+  set does not grant round 3 (the size-derived alternative in the ticket is not implemented).
+  Verify: bash skills/autopilot/test-light-rework.sh
+- **F.** Docs in sync and single-homed: SPEC-033 gains M17 and a dated CDT-896 Version
+  History row; `skills/autopilot/SKILL.md` mirrors M17 once and cites it (M12); SPEC-009's
+  light-path bullet cites SPEC-033 M17 instead of restating a conflicting max-one-rework
+  rule; and `skills/orchestrate/steps/09-review.md`'s light branch invokes the evaluator
+  before the BC1 halt. Static needles in the new suite assert each site.
+  Verify: bash skills/autopilot/test-light-rework.sh
+- **G.** [process] Existing suites stay green and the patch release passes its gates:
+  `bash skills/autopilot/test.sh`, `bash skills/autopilot/test-contract-prose.sh`,
+  `bash skills/autopilot/test-card-validation.sh`, `bash skills/orchestrate/router-static-test.sh`,
+  `bash tools/run-all-tests.sh`, and every `/release` gate exit 0.
+
 ### CDT-815
 
   Recorded case: a chiefd-driven run received the operator's answer at a gate and could not
@@ -2074,6 +2136,7 @@ Format and rules: M14(g) and M14(h). Each ticket that ships through M14 has one
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | CDT-896: **the light-tier autopilot review budget grants one automatic extra Tech Lead round when the round-2 blockers shrink and stay actionable.** Recorded case: three light-tier chiefd tickets (CDT-890, CDT-892, CDT-861) hit the one-rework limit at Step 9 on real round-2 TL findings and halted at `plan-approve` with BC1; the driver granted one extra round by hand each time, and CDT-892 passed round 3. M17 amends the M8 mapping for this case only: under `AUTOPILOT_ON` + `ORCH_TIER=light`, a round-2 REQUEST CHANGES grants one extra round (round 3) iff the blocking count shrank, every remaining blocker names a concrete file and a test, no blocker repeats round 1, and no extra round was already granted; otherwise the BC1 halt stands, and round-3 REQUEST CHANGES always halts BC1. The grant writes one `decided_by: auto` `plan-approve` `decision: rework` card (existing decision value, CDT-871) with the frozen budget snapshot and a rationale naming both counts; no operator or user card. Counted size alone does not grant the round; autopilot-off and standard/full tiers are unchanged. No ninth BC, no new gate, no schema change. Docs: `skills/autopilot/SKILL.md` mirror, SPEC-009 light-path pointer, `skills/orchestrate/steps/09-review.md` light branch. New `skills/autopilot/rework-budget.sh` + `skills/autopilot/test-light-rework.sh`; new `### CDT-896` AC subsection. Status stays ACTIVE. |
 | 2026-12-12 | CDT-815: **the `decided_by` enum gains `operator` — a decision that arrived as a chiefd correction.** Recorded case: a chiefd-driven run received the operator's answer at a gate and could not record it — `skills/autopilot/append-card.sh` accepted only `auto | user`, so CDT-717 and CDT-807 wrote `decided_by: user` for an answer no human typed in the session (each closed by a superseding raw-JSON card, the bypass this row lands) and CDT-810 wrote ship cards as `decided_by: auto`. Now M13's `decided_by` is the three-value set `auto | user | operator` (AC1): `operator` records the driver-relayed answer with `actor` verbatim as given, `auto` (self-answer engine) and `user` (the human typed the answer in the session) keep their meanings, and the writer rejects every other value exactly as before — exit 64, the field named on stderr, no ledger line (AC2). Key order, every cross-field invariant, and `schema_version` 1 are unchanged and no old ledger line is rewritten. Docs carry the split (AC3): the M13 schema line + field contract and `skills/autopilot/SKILL.md`, `skills/autopilot/self-answer.md` (R2 unchanged — the engine still writes only `auto`; `operator` cards come from the operator-corrections path, `user` cards only from the halt-resume owner), and `skills/orchestrate/steps/11-ship.md` § resume-ship, which keeps `user` for the in-session human and carries the writer call with `operator` for a driver-relayed answer (AC5 — a raw-JSON ledger append stays forbidden). Readers keep their semantics (AC4): the M14(a) stamp still requires `decided_by == "auto"`, so an `operator` card never satisfies it, and `control-plane/agent` reads decision / gate / blocking condition / rationale only. No new key, gate value, `type`, BC, or writer argc. New `### CDT-815` AC subsection; families `o1`–`o14` in `skills/autopilot/test-card-validation.sh` and the `cdt815` stamp needles in `skills/autopilot/test-ship-gate-verdict.sh`. Status stays ACTIVE. |
 | 2026-12-02 | CDT-721-C3: **a spawn-slot wait no longer counts against the BC6 wall-clock budget; the card records it as `budget.waited_s`.** Recorded case: CDT-714 burned 1 h of a 2700 s cap waiting for a host spawn slot and halted on BC6 with no work done. Cause: M9a excluded a human approval wait only, so a machine pause queued behind another run's session charged the anti-runaway cap. Now M9a gains the **Spawn slot wait** paragraph (AC3): the orchestrator brackets each wait with the new `skills/autopilot/slot-wait.sh begin/end` CLI (state at `.claude/autopilot/<ticket_id>.wait.json` — local state like the back-off timer file, never a decision record) and re-mints `run_start_epoch += WAIT_DELTA` by the M9a synthetic-epoch rule, the same basis the approval-wait re-mint uses, so `budget-check.sh` is untouched (argv 2/4/derive, its arithmetic, and the 7-key check JSON unchanged). The bracket writes no decision card at begin or end and never feeds `backoff-state.sh`: a queued run is not an M8 halt and not an open blocker. M13 gains nested additive-nullable `budget.waited_s` (cumulative excluded seconds, inserted after `signals`, `schema_version` stays 1, absent ≡ null, `read-cards.sh` backfills) from the process-local `AUTOPILOT_WAITED_S` snapshot — the CDT-224 shape, writer argc unchanged. The approval-wait breach rule is mirrored: a breach measured before the wait writes the BC6 halt card and does not bracket. Every state-file failure degrades to "the wait counts" (`WAIT_DELTA=0`), never to silent exclusion, so a lost bracket over-charges toward a false halt and can never under-charge a runaway; a bracket left open by a dead run is discarded on the run-id mismatch. Docs synced: `skills/autopilot/SKILL.md` (new M9a.1, the M13 `budget` bullet, the schema example, the writer/reader notes), `skills/orchestrate/steps/cross-cutting.md` (§ "Spawn slot wait under autopilot" plus the "Re-mint after a spawn slot wait" fence), `skills/orchestrate/steps/00-resolve.md` (one pointer to that fence — cited, not forked). No new BC, no gate value, no card `type`, no cap flag. New `### CDT-721-C3` AC subsection; new suite `skills/autopilot/test-slot-wait.sh`, writer/reader family `w1`-`w8` in `skills/autopilot/test.sh`, drift needles in `skills/autopilot/test-bc6-approval-wait.sh`. Unbounded-queue risk is bounded host-side (the tripwire TTL and CDT-721-C1 release-on-halt); a cumulative `waited_s` cap would be a ninth BC and stays out of scope. Status stays ACTIVE. |
 | 2026-12-01 | CDT-708-followup: **the master-tag invariant gains its second clause — one commit per release.** Recorded case: the v2.9.0 fold landed as one commit, then CI went red on macOS/portability defects and FOUR post-ship fix commits stacked on master as separate commits (fold + 4 fixes + a docs amend = five since the previous tag), before the user corrected it into a single squashed release commit. Now (1) **M2 one-commit-per-release invariant**: when a pushed default-branch tip carries an exact-match tag, `skills/release/check-master-tagged.sh` also counts the commits between the highest `vX.Y.Z` tag below it and the tip — more than one refuses with the fold recipe as remediation (`git reset --soft <prev-tag>`; one commit carrying the CHANGELOG lead as its subject; re-tag; force-push), exactly one passes with the count in the ok line, and a first release (no previous tag) passes. Suite bites: 2-commit stack refuses, 1-commit release passes, first release passes (`skills/release/test-master-tagged.sh` m3b). The `### CDT-597` AC block gains **B2**. |

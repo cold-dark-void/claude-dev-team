@@ -293,6 +293,28 @@ autopilot MUST NOT invent additional auto-halt conditions.
   a **breaking-schema-change pause** → BC3 (irreversible-change class). (`/kickoff` Step 4b
   "GATE 1" is **not** an M8 mapping — it is its own first-class **BC8**.)
 
+### Light-tier automatic extra review round (SPEC-033 M17; CDT-896)
+
+Cite SPEC-033 M17; do not fork it. At Step 9 under `AUTOPILOT_ON` and
+`ORCH_TIER=light`, when the Tech Lead's round-2 re-review still returns REQUEST
+CHANGES, autopilot grants **one** extra Tech Lead round (round 3) by itself iff
+all of M17 (a)–(d) hold: the round-2 blocking count is strictly below round 1's,
+every remaining round-2 blocker names a concrete file path and a test file or
+command, no round-2 blocker repeats a round-1 blocker (same file + same defect
+identity), and no automatic extra round was already granted for this task.
+Non-blocking notes are excluded from every check. Otherwise the existing BC1
+`plan-approve` halt stands; a round-3 REQUEST CHANGES after a granted round
+always halts BC1 (no second extra round). The grant is recorded as exactly one
+`plan-approve` card with `decision: rework` (CDT-871), `decided_by: auto`,
+`blocking_condition: null`, `actor: orchestrator`, the frozen budget snapshot
+copied from the plan-approve freeze (AC9 path 1), a fresh `wall_clock_s`, and a
+rationale naming both rounds' blocking counts and the file+test fact; no
+operator or user card. Autopilot off and standard/full tiers are **unchanged**
+(the 3-round deadloop stays); counted size alone never grants (AC E).
+Deterministic evaluator (subprocess CLI, never sourced, no LLM, malformed input
+fails closed to halt): `skills/autopilot/rework-budget.sh`. Wiring:
+`skills/orchestrate/steps/09-review.md` light branch.
+
 ---
 
 ## Run-budget defaults (SPEC-033 M9)

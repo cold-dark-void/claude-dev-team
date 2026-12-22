@@ -173,7 +173,7 @@ When `[ "$ORCH_TIER" = "light" ]` (explicit `--tier=light` or auto-size S):
 - MUST still run Step 6c when `ticket_class: auth-secrets` (independent of `--council-tier=skip`)
 - MUST skip DAG/task-store at Step 7. MUST create one task. MUST spawn exactly one ic4 at low effort at Step 8. That task MUST NOT set `requires_council` (CDT-208)
   - **CDT-229:** `effort: low` is the omit-path default for that spawn. A non-empty Model map effort token for `ic4` wins (SPEC-037 M27).
-- MUST run a single-pass TL diff review at Step 9 with max one rework, then APPROVE or escalate. MUST NOT use the 3-round deadloop as the default (CDT-209)
+- MUST run a single-pass TL diff review at Step 9 with max one rework, then APPROVE or escalate. MUST NOT use the 3-round deadloop as the default (CDT-209). Under autopilot, a qualifying round-2 REQUEST CHANGES takes one automatic extra round (SPEC-033 M17 — cited, not restated)
 - MUST default to no council spawn on light. MUST skip simplify 9.5. MUST NOT spawn a separate `@qa` — the IC runs tests and pastes output (CDT-209)
 - `--council-tier=skip|light|full` MUST override the tier's council default when both flags are given: EFFECTIVE = `COUNCIL_TIER_OVERRIDE` when that value is not the string `"null"`; else if `[ "$ORCH_TIER" = "light" ]` then skip council; else today's behavior (CDT-209)
 - MUST skip Step 12b friction/retro on light. MUST still print orchestration complete and suggest `/wrap-ticket` (CDT-209)

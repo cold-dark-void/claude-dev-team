@@ -6,6 +6,40 @@ Start the Step 10b spec alignment at the same time as this first Tech Lead revie
 
 When `[ "$ORCH_TIER" = "light" ]`: single-pass TL diff review (same Check against / Evaluate as the spawn below). Run the standard resolve fences anyway (`tech-lead` review + IC `<agent>` rework). Max one rework (one REQUEST CHANGES → IC fix → re-review). Then APPROVE or escalate. Do not use the 3-round deadloop as the default. Skip Step 9.5 post-approve-polish. Council EFFECTIVE: a light task MUST NOT set `requires_council` (Step 7), so this pass does not spawn council. `--tier=light` does not run council, including when `--council-tier=full` is also set. `--council-tier=skip` also skips. There is no requires_council task for a light run to gate. After APPROVE: TaskUpdate completed. Skip `task-store.sh update-status` when no task-store file. Defensive CI-watch cleanup still applies if a ci-fixer task exists.
 
+**Autopilot — light-path round-2 REQUEST CHANGES (SPEC-033 M17, CDT-896):** if the round-2 re-review (after the one rework) still returns REQUEST CHANGES and `AUTOPILOT_ON` (Step 0), do NOT go straight to the BC1 halt. Build the evaluator input from both rounds' **blocking** findings (non-blocking notes excluded; one blocker = `{file, test, identity}`; `extra_round_granted: true` only if an auto extra round was already granted for this task), write it to a file under `"${TMPDIR:-/tmp}"`, and run the evaluator. Its grant/halt rule and the grant-card shape are single-homed in **SPEC-033 M17** (operational copy: `skills/autopilot/SKILL.md` § "Light-tier automatic extra review round") — cite, do not re-derive:
+
+```bash
+# carry PDH from the fence above (each bash fence is a fresh shell)
+PDH="${PDH:-$( { [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/skills/plugin-dir.sh" ] && printf '%s\n' "$CLAUDE_PLUGIN_ROOT"; } || { [ -f skills/plugin-dir.sh ] && [ -f agents/pm.md ] && grep -qF '"name": "dev-team"' .claude-plugin/plugin.json 2>/dev/null && pwd; } || { _pr='${CLAUDE_PLUGIN_ROOT}'; [ "${_pr#\$}" = "$_pr" ] && [ -f "$_pr/skills/plugin-dir.sh" ] && printf '%s\n' "$_pr"; } || { for _mp in "$HOME"/.claude/plugins/marketplaces/*/; do [ -f "${_mp}skills/plugin-dir.sh" ] && [ -f "${_mp}agents/pm.md" ] && grep -qF '"name": "dev-team"' "${_mp}.claude-plugin/plugin.json" 2>/dev/null && printf '%s\n' "${_mp%/}" && break; done; } || find ~/.claude/plugins/cache \( -path '*/dev-team/*/skills/plugin-dir.sh' -o -path '*/dev-team-edge/*/skills/plugin-dir.sh' \) 2>/dev/null | awk -F/ '{ver=""; for(i=1;i<=NF;i++) if(($i=="dev-team"||$i=="dev-team-edge")&&i<NF){ver=$(i+1);break}; if(ver=="") next; m=ver; gsub(/-pre\./,"~pre.",m); p=($0 ~ /\/cache\/cold-dark-void\/dev-team\//)?2:(($0 ~ /\/cache\/cold-dark-void\/dev-team-edge\//)?1:0); print m "\t" p "\t" $0}' | sort -t $'\t' -k1,1V -k2,2n -k3,3 | tail -1 | cut -f3 | xargs -r dirname | xargs -r dirname )}"
+REWORK_BUDGET=$(bash "$PDH/skills/plugin-dir.sh" file skills/autopilot/rework-budget.sh)
+IN_JSON=$(mktemp "${TMPDIR:-/tmp}/rework-budget-<ISSUE-ID>.XXXXXX.json")
+cat > "$IN_JSON" <<'EOF'
+<the evaluator-input JSON built above>
+EOF
+VERDICT=$(bash "$REWORK_BUDGET" "$IN_JSON") && LR_RC=0 || LR_RC=$?
+printf '%s\n' "$VERDICT"
+rm -f "$IN_JSON"
+```
+
+- Branch on `LR_RC` **alone** — never parse the stdout verdict when
+  `LR_RC != 0` (the emitted line is informational; the verdict is the exit
+  code: 0 grant, 1 halt, 64 usage → treat 64 as halt and surface stderr).
+- `LR_RC=0` (grant): append exactly ONE `plan-approve` `rework`
+  `decided_by: auto` card via `append-card.sh`, with the frozen budget
+  snapshot from the plan-approve freeze (AC9 path 1 — the process-local
+  `AUTOPILOT_BUDGET_META`, never exported) and a fresh `iteration` (count the
+  round-3 spawn as an M9 stint) and `wall_clock_s`; field-by-field shape per
+  SPEC-033 M17. Then spawn the round-3 Tech Lead re-review (same spawn fence
+  as above). A round-3 REQUEST CHANGES halts BC1 — no second extra round
+  (pass `extra_round_granted: true` on the next evaluator call). A round-3
+  APPROVE proceeds to Step 10 with no further card and no evaluator call.
+- `LR_RC=1` (halt; malformed findings data fails closed): keep the existing
+  BC1 `plan-approve` halt path (the deadloop autopilot block below)
+  unchanged.
+
+Autopilot off: the light path's escalate-to-user outcome is unchanged. Standard
+and full tiers never enter this block (the 3-round deadloop above is theirs).
+
 Otherwise (omit / `standard` / `full`):
 
 As each IC task completes, trigger a Tech Lead review:
