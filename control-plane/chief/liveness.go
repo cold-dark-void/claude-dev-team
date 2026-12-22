@@ -35,10 +35,48 @@ const (
 	// ended clean: a cancelled or failed turn is a session the host stopped,
 	// not one that finished its work.
 	sessionOutcomeCompleted = "completed"
+	// sessionOutcomeCancelled and sessionOutcomeError are the two turn ends the
+	// host stopped short (SPEC-044 ### CDT-860 AC3, AC7): the cancelled one
+	// carries the mid-turn abort's category and trigger, the error one names
+	// nothing, so its kind is read from the update stream beside it.
+	sessionOutcomeCancelled = "cancelled"
+	sessionOutcomeError     = "error"
+	// sessionCancellationMidTurnAbort and sessionCancellationTriggerShutdown are
+	// the host's own words on the S118 shape: a turn the host stopped mid-way
+	// because it was shutting down. The session that ends this way starts no new
+	// turn on its own (SPEC-044 ### CDT-860 AC3).
+	sessionCancellationMidTurnAbort    = "mid_turn_abort"
+	sessionCancellationTriggerShutdown = "shutdown"
+	// sessionUpdatesFile is the session's ACP update stream — the file beside
+	// events.jsonl that carries the frame the host completed a turn with, and
+	// with it the turn's stop reason and, for an errored turn, its error kind.
+	sessionUpdatesFile = "updates.jsonl"
+	// sessionUpdateTurnCompleted and sessionStopReasonError are the update
+	// stream's own words for a turn that ended in error.
+	sessionUpdateTurnCompleted = "turn_completed"
+	sessionStopReasonError     = "error"
 	// subagentStatusRunning is the meta.json status word of a helper agent the
 	// host session is still waiting on.
 	subagentStatusRunning = "running"
 )
+
+// The turn-error kinds of SPEC-044 ### CDT-860 AC7, pinned from host evidence.
+//
+// Pinned 2026-12-21 from this machine: the update stream's errored turn frame is
+// `{"sessionUpdate":"turn_completed","stop_reason":"error","agent_result":…,
+// "error_kind":…}`, and the max_tokens truncation is recorded in the tree's live
+// fixture (control-plane/agent/agent_test.go's recordedR717TurnEndFrame) as
+// `"stop_reason":"error","agent_result":"response truncated by max_tokens",
+// "error_kind":"max_tokens_truncation"`. Both spellings of that family qualify.
+//
+// `loop-guard` does NOT: no such token appears in any host update stream, event
+// log, or the host binary on this machine — the only occurrences are the driver's
+// own skill prose echoing it. It is therefore unqualified, and an unlisted kind
+// triggers nothing (AC7's fail-closed rule). The gap is reported as a follow-up.
+var turnErrorKinds = map[string]bool{
+	"max_tokens":            true,
+	"max_tokens_truncation": true,
+}
 
 // subagentPromptPrefix opens the system prompt of a Grok Build subagent session.
 // A session that opens with it is a helper session: it never stands in for the
@@ -79,9 +117,25 @@ type Liveness struct {
 	LastEventTS      string `json:"last_event_ts,omitempty"`
 	LastEventKind    string `json:"last_event_kind,omitempty"`
 	LastEventOutcome string `json:"last_event_outcome,omitempty"`
+
+	// MidTurnHalted is the S118 shape of SPEC-044 ### CDT-860 AC3: the newest
+	// event is a turn end the host cancelled mid-turn on a shutdown. Such a
+	// session starts no turn of its own, so the boundary frame a queued
+	// correction would wait for never lands.
+	MidTurnHalted bool `json:"mid_turn_halted"`
 	// TurnEnded is the scan's first answer: the newest event is a turn end with
 	// the completed outcome.
 	TurnEnded bool `json:"turn_ended"`
+
+	// TurnErrorTS, TurnErrorKind, TurnErrorDetail, and TurnErrorSource are the
+	// turn-error evidence of SPEC-044 ### CDT-860 AC7: the newest turn end the
+	// host ended in error, the error kind the update stream recorded for it, the
+	// frame's own result text, and the file that record came from. An errored
+	// turn with no readable kind names no kind, and no kind qualifies.
+	TurnErrorTS     string `json:"turn_error_ts,omitempty"`
+	TurnErrorKind   string `json:"turn_error_kind,omitempty"`
+	TurnErrorDetail string `json:"turn_error_detail,omitempty"`
+	TurnErrorSource string `json:"turn_error_source,omitempty"`
 
 	// SubagentRunning is the second answer: a helper agent's meta.json still
 	// says running, so the session waits on real work.
@@ -184,6 +238,16 @@ func (g grokLiveness) Liveness(ctx context.Context, st *journal.State) (Liveness
 	l.Readable = true
 	l.LastEventTS, l.LastEventKind, l.LastEventOutcome = last.TS, last.Type, last.Outcome
 	l.TurnEnded = last.Type == sessionEventTurnEnded && last.Outcome == sessionOutcomeCompleted
+	// The two readings CDT-860 adds ride the same newest event, so the ladder and
+	// the idle finding read one session tree once per tick, never twice.
+	l.MidTurnHalted = last.midTurnAbort()
+	if last.Outcome == sessionOutcomeError {
+		if ts, at, ok := last.turnEndAt(); ok {
+			l.TurnErrorTS = ts
+			kind, detail, source := turnErrorEvidence(dir, at)
+			l.TurnErrorKind, l.TurnErrorDetail, l.TurnErrorSource = kind, detail, source
+		}
+	}
 
 	// A session with no subagents directory is a session with no helper running
 	// — the reading's own ground, not a failure, so no reason is named.
@@ -213,11 +277,136 @@ func (g grokLiveness) Liveness(ctx context.Context, st *journal.State) (Liveness
 
 // sessionEventLine is one line of the session's events.jsonl: the host's own
 // keys for the stamp, the event kind, and the outcome a turn-end carries.
-// Every other key is data this reading never takes.
+// The two cancellation keys are the host's own words on a turn it stopped
+// (SPEC-044 ### CDT-860 AC3). Every other key is data this reading never takes.
 type sessionEventLine struct {
 	TS      string `json:"ts"`
 	Type    string `json:"type"`
 	Outcome string `json:"outcome"`
+	// CancellationCategory names the class of the host's stop, and Trigger the
+	// event that caused it — the pair the mid-turn abort carries and no other
+	// turn end writes.
+	CancellationCategory string `json:"cancellation_category"`
+	CancellationContext  struct {
+		Trigger string `json:"trigger"`
+	} `json:"cancellation_context"`
+}
+
+// turnEndAt is the reading of one event line as the end of a turn: the stamp in
+// the record's canonical form, so a turn-end stamp from the host's millisecond
+// log compares with the journaled stamps the ladders key their episodes on.
+func (e sessionEventLine) turnEndAt() (string, time.Time, bool) {
+	if e.Type != sessionEventTurnEnded {
+		return "", time.Time{}, false
+	}
+	return hostStamp(e.TS)
+}
+
+// hostStamp parses one host session stamp and answers it in the record's
+// canonical form. The host writes two shapes: the canonical second-precision
+// form and the millisecond form (`2026-12-20T12:10:38.634Z`) its event log
+// carries, so both are read and one canonical answer is given. A stamp in
+// neither form answers false — the reading names no episode for it.
+func hostStamp(s string) (string, time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", time.Time{}, false
+	}
+	// Go's RFC3339 parser accepts a fractional second the layout does not name,
+	// so the host's millisecond stamps parse here too. Both forms answer the
+	// record's own canonical stamp — an episode key is a stamp of record, and
+	// the record's stamps are second precision.
+	if canonical, err := journal.ParseTS(s); err == nil {
+		return journal.FormatTS(canonical), canonical, true
+	}
+	at, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return "", time.Time{}, false
+	}
+	return journal.FormatTS(at), at.UTC(), true
+}
+
+// midTurnAbort reports whether one event line is the S118 shape: a turn end the
+// host cancelled mid-turn because it was shutting down
+// (SPEC-044 ### CDT-860 AC3).
+func (e sessionEventLine) midTurnAbort() bool {
+	return e.Type == sessionEventTurnEnded && e.Outcome == sessionOutcomeCancelled &&
+		e.CancellationCategory == sessionCancellationMidTurnAbort &&
+		e.CancellationContext.Trigger == sessionCancellationTriggerShutdown
+}
+
+// turnErrorFrame is one line of the session's updates.jsonl: the update stream's
+// own keys for the stamp, the completed-turn frame, its stop reason, and the
+// error kind an errored turn carries. `timestamp` is unix seconds and
+// `timestamp_us` its microsecond form; both are data, never code.
+type turnErrorFrame struct {
+	TimestampUs int64 `json:"timestamp_us"`
+	Method      string
+	Params      struct {
+		Update struct {
+			SessionUpdate string `json:"sessionUpdate"`
+			StopReason    string `json:"stop_reason"`
+			AgentResult   string `json:"agent_result"`
+			ErrorKind     string `json:"error_kind"`
+		} `json:"update"`
+	} `json:"params"`
+}
+
+// turnErrorWindowS bounds the pairing of an events.jsonl turn end with the
+// update stream's frame that completed it: the two logs record the same turn
+// within one second on the host, and a frame that lands outside the window is
+// not this turn's kind. The pairing fails closed.
+const turnErrorWindowS = 5
+
+// turnErrorEvidence pairs the session's errored turn end with the kind the
+// update stream recorded for it. It answers the kind, the frame's text, and the
+// file it came from; an absent stream, a frame outside the pairing window, and a
+// frame that names no kind all answer the empty kind — which qualifies as
+// nothing (SPEC-044 ### CDT-860 AC7's fail-closed rule).
+func turnErrorEvidence(dir string, at time.Time) (kind, detail, source string) {
+	path := filepath.Join(dir, sessionUpdatesFile)
+	lines, _, err := tailFile(path, MaxOutputLines)
+	if err != nil {
+		return "", "", ""
+	}
+	bestKind, bestDetail, bestSec := "", "", int64(0)
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var f turnErrorFrame
+		if jsonUnmarshal([]byte(line), &f) != nil {
+			continue
+		}
+		u := f.Params.Update
+		if u.SessionUpdate != sessionUpdateTurnCompleted || u.StopReason != sessionStopReasonError {
+			continue
+		}
+		sec := f.TimestampUs / 1_000_000
+		if f.TimestampUs <= 0 || sec < at.Unix()-turnErrorWindowS || sec > at.Unix()+turnErrorWindowS {
+			continue
+		}
+		if strings.TrimSpace(u.ErrorKind) != "" {
+			bestKind, bestDetail = strings.TrimSpace(u.ErrorKind), u.AgentResult
+		}
+		if sec >= bestSec {
+			bestSec = sec
+		}
+	}
+	return bestKind, bestDetail, path
+}
+
+// turnErrorAt is the turn-error episode's identity (SPEC-044 ### CDT-860 AC7):
+// the errored turn-end stamp, and true only when the host's own kind qualifies.
+// An unreadable tree, an absent error, an absent kind, an unlisted kind, and a
+// session a helper is still running all answer false — the reading triggers
+// nothing on evidence it cannot prove.
+func (l Liveness) turnErrorAt() (string, bool) {
+	if !l.Readable || l.SubagentRunning || l.TurnErrorTS == "" {
+		return "", false
+	}
+	return l.TurnErrorTS, turnErrorKinds[l.TurnErrorKind]
 }
 
 // knownSessionEvent reports whether one event line names a kind the reading

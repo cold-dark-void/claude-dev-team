@@ -78,6 +78,14 @@ type Capture struct {
 	// the reading a reattached capture is seeded with (AC2: the state survives
 	// takeover), so it is a reading, never a sticky latch.
 	idle bool
+	// idleSeed is the idle reading a caller proved on a session outside this
+	// capture (SPEC-044 ### CDT-860 AC3): the resume of a session the host
+	// stopped mid-turn starts no turn, so this capture decodes no frame that
+	// names the reading, and the frames it writes are the very frames that
+	// session never answers. The seed survives a request id this client wrote —
+	// that rule is what left S118's corrections unwritten — and the first frame
+	// the session itself streams replaces it.
+	idleSeed bool
 	// toolStopPending marks a tool boundary this client has not stopped
 	// (SPEC-044 ### CDT-854 AC2): the boundary the halted run's stop leg reads,
 	// cleared when the stop frame is written. It is what keeps the leg at one
@@ -258,7 +266,12 @@ func (c *Capture) NoteRequestID(id int) {
 	c.knownIDs[id] = true
 	// A frame this client wrote — the handshake, the first turn, a correction —
 	// ends the idle reading: the session has work in flight (SPEC-058 AC1 Q4).
-	c.idle = false
+	// The seed a caller proved on the session this capture re-spawned is the
+	// exception: that session answers no frame at all, and its own turn-end
+	// frame is what replaces the seed (SPEC-044 ### CDT-860 AC3).
+	if !c.idleSeed {
+		c.idle = false
+	}
 }
 
 // noteUnknownResponse names a response frame whose id this client never sent:
@@ -383,6 +396,8 @@ func (c *Capture) readFrame(line string) {
 			// idle when the newest event it decoded is this turn end, so the
 			// reading is the turn-end stamp against the last tool boundary.
 			c.idle = !c.turnEndTS.Before(c.toolTS)
+			// The session has now spoken: its own frame is the reading.
+			c.idleSeed = false
 		}
 		// The tool boundary is also the halted run's stop point: the frame lands
 		// at the call the client has not stopped yet (SPEC-044 ### CDT-854 AC2).
@@ -390,8 +405,10 @@ func (c *Capture) readFrame(line string) {
 			c.toolTS = time.Now().UTC()
 			c.toolStopPending = true
 			// An open tool call is not an idle session (SPEC-058 Q6): the
-			// boundary stamp moves past the turn end and clears the reading.
+			// boundary stamp moves past the turn end and clears the reading,
+			// and the session has spoken, so a seed is gone with it.
 			c.idle = false
+			c.idleSeed = false
 		}
 		// The tool-call permission request the host asks its client (SPEC-044
 		// ### CDT-854 AC2): the newest open ask is the one the halted run's
@@ -868,6 +885,24 @@ func (c *Capture) NoteIdle(idle bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.idle = idle
+}
+
+// NoteIdleSeed carries a reading a caller proved on the session itself into a
+// capture that has decoded nothing yet (SPEC-044 ### CDT-860 AC3). The resume of
+// a session the host stopped mid-turn writes the frames that session never
+// answers, so NoteRequestID would clear an ordinary seed and the correction the
+// session is owed would sit unwritten to the queue bound. The seed therefore
+// outlives this client's own writes; the first frame the session streams — its
+// tool boundary or its turn end — replaces it, and so does a later seed. On a
+// host the reading cannot name it records nothing.
+func (c *Capture) NoteIdleSeed(idle bool) {
+	if !c.idleNamed() {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.idle = idle
+	c.idleSeed = idle
 }
 
 // SteerAnswer returns the stamp of the response that answered one request id

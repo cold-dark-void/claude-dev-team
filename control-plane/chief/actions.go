@@ -185,11 +185,29 @@ func (c *Chief) spawnResume(ctx context.Context, st *journal.State,
 		RunID: runID, Ticket: st.Ticket, Workflow: st.Workflow, Model: st.Model,
 		Host: host, SessionID: sessionID, OperatorResume: true,
 		ContinuePrompt: continuePrompt(st),
+		Idle:           c.resumeIdleSeed(ctx, st),
 	})
 	if err := c.resumeWatch(ctx, runID, since, errc); err != nil {
 		return ResumeResult{}, err
 	}
 	return ResumeResult{RunID: runID, Resumed: true}, nil
+}
+
+// resumeIdleSeed is the loaded session's idle reading at the moment of the
+// resume (SPEC-044 ### CDT-860 AC3). A session the host stopped mid-turn on a
+// shutdown — the S118 shape — starts no turn of its own, so the re-spawned
+// client decodes no boundary frame and a queued correction would sit unwritten
+// past the queue bound on a session that is loaded and reachable. The reading
+// comes from the host session tree through the same liveness seam the idle
+// finding rides (no second detector); a session that answers anything else, and
+// a tree that answers nothing, seed nothing — the capture stays frame-derived.
+func (c *Chief) resumeIdleSeed(ctx context.Context, st *journal.State) *bool {
+	live, err := c.sessionLiveness().Liveness(ctx, st)
+	if err != nil || !live.MidTurnHalted {
+		return nil
+	}
+	idle := true
+	return &idle
 }
 
 // resumeSuspended is the parked run's resume (SPEC-054 AC2): the same run, the

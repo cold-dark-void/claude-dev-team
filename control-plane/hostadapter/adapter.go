@@ -288,6 +288,14 @@ type ResumeRequest struct {
 	// route alone: a headless argv resume replays the session inside the host
 	// CLI, and a route that opens a fresh session has nothing that ended.
 	ContinuePrompt string
+	// Idle is the session's idle reading at the moment of the resume
+	// (SPEC-044 ### CDT-860 AC3): the loaded session whose turn the host ended
+	// mid-turn streams no boundary frame of its own, so a fresh capture would
+	// read no boundary and a queued correction would sit unwritten past the
+	// queue bound. nil seeds nothing (the reading is then frame-derived, exactly
+	// as shipped); true seeds the idle reading the reattach route seeds with the
+	// shim's own (SPEC-058 AC2), and the steer gate opens at the idle leg.
+	Idle *bool
 
 	// Credentials is C8 wiring scope (review N5): a resumed session whose
 	// host CLI reads an env-var credential needs the proven-name injection
@@ -330,6 +338,15 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 		return nil, err
 	}
 	cap := NewCaptureRoute(req.Host, spawn.SessionIDFromLine, spawn.SessionFrame)
+	if req.Idle != nil {
+		// The reading the caller proved on the loaded session seeds the fresh
+		// capture (SPEC-044 ### CDT-860 AC3). It rides the seed lane, not the
+		// reattach lane's NoteIdle: this route writes the prompt frames that
+		// session never answers, and a reading cleared by this client's own
+		// write is how S118's corrections stayed unwritten. A host whose spec
+		// names no boundary source ignores the seed.
+		cap.NoteIdleSeed(*req.Idle)
+	}
 	// CDT-665 M16: the resume carries no premise text — the resumed session
 	// continues a session that already opened — yet it carries the host's
 	// first-turn renderer, because this verb is also a takeover re-adoption

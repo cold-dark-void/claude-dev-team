@@ -4187,12 +4187,67 @@ function renderKanban(rows) {
 // instead (the board's own working set).
 const TIMELINE_END_KINDS = ["run_halted", "run_completed", "run_failed"];
 
-// The dashed marks (AC6): the run's own halt and park rows. Their words are
-// the page's readings, never a reason code (the C2 rule).
-const TIMELINE_MARK_KINDS = ["run_halted", "run_suspended", "run_resumed"];
+// The dashed marks (AC6): the run's own halt, park, resume, and recovery-ladder
+// rows. Their words are the page's readings, never a reason code (the C2 rule).
+const TIMELINE_MARK_KINDS = ["run_halted", "run_suspended", "run_resumed", "repair"];
 const TIMELINE_MARK_WORDS = {
   run_halted: "Halted", run_suspended: "Suspended", run_resumed: "Resumed",
+  repair: "Repair",
 };
+
+// The recovery-ladder words (SPEC-044 ### CDT-860 AC1). A `repair` row whose
+// target opens with the ladder prefix is one ladder step, and its observation
+// names the ladder and the step; the lane words each one in these operator words.
+// A repair row outside the table — a reconciler repair, the CDT-859 idle_turn
+// finding — keeps the page's plain "Repair" word, and a ladder step the page has
+// no word for is the plain word too: the lane invents no reading.
+const TIMELINE_RECOVERY_PREFIX = "recovery:";
+const TIMELINE_QUESTION_STEP = "question";
+const TIMELINE_QUESTION_WORD = "Asked the operator";
+const TIMELINE_RECOVERY_WORDS = {
+  "idle_turn:nudge": "Nudge",
+  "idle_turn:second_nudge": "Second nudge",
+  "lease_lost:halt": "Runner stopped",
+  "lease_lost:retry": "Runner restarted",
+  "handshake_failed:retry": "Handshake retried",
+  "model_outage:waiting_model": "Waiting for model",
+  "model_outage:resumed": "Model answered",
+  "turn_error:resume_correction": "Resume sent",
+};
+
+// timelineRecoveryObservation decodes one repair row's observation, the record's
+// own JSON text. Unreadable text is no observation: the lane words the row
+// "Repair" and guesses no ladder.
+function timelineRecoveryObservation(raw) {
+  if (typeof raw !== "string" || raw === "") return null;
+  try {
+    const obs = JSON.parse(raw);
+    return obs && typeof obs === "object" ? obs : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+// timelineRecoveryWord is the ladder/step word of one ladder step row, and the
+// empty string for a row that names no ladder step.
+function timelineRecoveryWord(payload) {
+  const target = payload && typeof payload.target === "string" ? payload.target : "";
+  if (!target.startsWith(TIMELINE_RECOVERY_PREFIX)) return "";
+  const obs = timelineRecoveryObservation(payload.observation);
+  if (!obs || typeof obs.ladder !== "string" || typeof obs.step !== "string") return "";
+  if (obs.step === TIMELINE_QUESTION_STEP) return TIMELINE_QUESTION_WORD;
+  return TIMELINE_RECOVERY_WORDS[`${obs.ladder}:${obs.step}`] || "";
+}
+
+// timelineMarkWord is one row's mark word: the kind's own word, and for a
+// ladder step row the ladder/step word the record names.
+function timelineMarkWord(ev) {
+  const kind = ev && typeof ev.kind === "string" ? ev.kind : "";
+  if (kind === "repair") {
+    return timelineRecoveryWord(ev.payload) || TIMELINE_MARK_WORDS.repair;
+  }
+  return TIMELINE_MARK_WORDS[kind] || "Mark";
+}
 
 // The quiet notes a lane carries while it has no bar: rows still on their way,
 // rows the API could not serve, and a run the journal has not started.
@@ -4279,15 +4334,15 @@ function timelinePhases(r, evs, span, now) {
   return out;
 }
 
-// timelineMarks reads a lane's dashed marks off its own rows: the halts and
-// the parks, at their instants.
+// timelineMarks reads a lane's dashed marks off its own rows: the halts, the
+// parks, and the recovery-ladder steps, at their instants.
 function timelineMarks(evs, span) {
   const out = [];
   for (const ev of evs) {
     if (!TIMELINE_MARK_KINDS.includes(ev.kind)) continue;
     const at = Date.parse(ev.ts);
     if (Number.isNaN(at) || at < span.start || at > span.end) continue;
-    out.push({ at, word: TIMELINE_MARK_WORDS[ev.kind] || "Mark", kind: ev.kind });
+    out.push({ at, word: timelineMarkWord(ev), kind: ev.kind });
   }
   return out;
 }

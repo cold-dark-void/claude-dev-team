@@ -301,8 +301,17 @@ has AC6 "the segment's tooltip carries phase, start, and duration" "$APP" \
   'function timelineSegTitle(seg) {'
 has AC6 "the live run's last phase stays open to now" "$APP" \
   'last.open = WORKING_STATES.includes(runStateKey(r));'
-has AC6 "a halt, park, or resume is a dashed mark" "$APP" \
-  'const TIMELINE_MARK_KINDS = ["run_halted", "run_suspended", "run_resumed"];'
+has AC6 "a halt, park, resume, or ladder step is a dashed mark" "$APP" \
+  'const TIMELINE_MARK_KINDS = ["run_halted", "run_suspended", "run_resumed", "repair"];'
+has CDT-860 "a ladder step row wears its ladder/step word" "$APP" \
+  'out.push({ at, word: timelineMarkWord(ev), kind: ev.kind });'
+has CDT-860 "the ladder-step words are the page's table" "$APP" \
+  'const TIMELINE_RECOVERY_WORDS = {'
+has CDT-860 "the nudge step reads Nudge" "$APP" '"idle_turn:nudge": "Nudge",'
+has CDT-860 "the question step asks the operator" "$APP" \
+  'const TIMELINE_QUESTION_WORD = "Asked the operator";'
+has CDT-860 "an unreadable observation words no ladder" "$APP" \
+  'function timelineRecoveryObservation(raw) {'
 has AC6 "the mark is its own segment" "$APP" 'el("span", "timeline-seg timeline-mark", mark.word)'
 has AC6 "the dashed rule is the mark's CSS" "$CSS" 'border-left: 1px dashed var(--t3);'
 has AC6 "a run with no phase history keeps one neutral bar" "$APP" \

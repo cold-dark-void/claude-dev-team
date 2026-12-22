@@ -209,6 +209,32 @@ type Chief struct {
 	// idleReported counts the close refusals already named on the operator
 	// writer, so a standing refusal is one line (reportIdleCloses).
 	idleReported map[string]bool
+
+	// The recovery-ladder seams (SPEC-044 ### CDT-860 AC1): the named defaults
+	// in recovery.go, each overridable by a test. A zero value is the default.
+	//
+	// ladderCeilings overrides one ladder's step ceiling; idleSecondNudge is
+	// AC2's gap between the two nudges; modelProbeEvery is AC6's probe cadence;
+	// modelOutageAsk is AC6's question bound; handshakeBootAllowance is AC5's
+	// per-boot retry allowance.
+	ladderCeilings         map[string]int
+	idleSecondNudge        time.Duration
+	modelProbeEvery        time.Duration
+	modelOutageAsk         time.Duration
+	handshakeBootAllowance int
+
+	// ModelProbe is the read-only model-server seam the outage ladder polls
+	// (SPEC-044 ### CDT-860 AC6). nil is the built-in health/models reader. It
+	// issues GET requests only: chiefd makes no model call, never unlocks, and
+	// never restarts a model server.
+	ModelProbe ModelProbe
+
+	// modelProbeOnce and modelProbeState carry the probe cadence's memory: the
+	// last time each model server was probed and what it answered. Guarded by
+	// modelMu. A chiefd restart re-probes at once, which is the fail-open-toward
+	// -reading arm: the outage's own identity is its journaled step row.
+	modelMu         sync.Mutex
+	modelProbeState map[string]modelProbeState
 	// reportNamed records that WithReport chose the operator writer, so its
 	// nil is the named silence arm and only an unnamed chief takes the
 	// process's stderr.
@@ -2116,6 +2142,21 @@ type RunStatus struct {
 	// report, and every subagent and background shell the unload ended. nil on
 	// every row the journal does not park.
 	Suspend *journal.Suspension `json:"suspension,omitempty"`
+	// Recovery is the recovery-ladder reading (SPEC-044 ### CDT-860 AC1): one
+	// entry per ladder step row the journal carries, oldest first, naming the
+	// ladder, the step, its episode, and what the step answered. The Chief UI's
+	// run timeline words these rows; the read costs no second decode.
+	Recovery []RecoveryStep `json:"recovery,omitempty"`
+	// OperatorQuestion is the sentence the ladder's open operator question asks
+	// (SPEC-044 ### CDT-860 AC2, SCOPE-Q-3): the question step's own words,
+	// served beside needs_operator. Empty when no ladder question stands —
+	// durable progress newer than the question's stamp clears it.
+	OperatorQuestion string `json:"operator_question,omitempty"`
+	// WaitingModel is the model-outage reading (SPEC-044 ### CDT-860 AC6): the
+	// run's newest model_outage ladder step is a wait, so the run sits on a
+	// model server chiefd is polling read-only. The flag halts nothing and
+	// spends no retry budget.
+	WaitingModel bool `json:"waiting_model,omitempty"`
 
 	// The journal readings the live-work fold rides, carried from the replay
 	// so the fold needs no second read. They are unexported: the payload is
@@ -2140,6 +2181,11 @@ type RunStatus struct {
 	progressTS string
 	attemptTS  string
 	cardTS     string
+	// questionTS is the stamp of the ladder's open operator question row
+	// (SPEC-044 ### CDT-860 SCOPE-Q-3): the stamp durable progress must pass to
+	// clear the needs-operator reading. Unexported — the page reads the served
+	// needs_operator and operator_question fields.
+	questionTS string
 }
 
 // HaltReport is one named halt: its reason and its remaining retry budget
@@ -2460,6 +2506,17 @@ type Check struct {
 	NoTurnBeginCause string `json:"no_turn_begin_cause,omitempty"`
 	NoTurnBeginWaitS int64  `json:"no_turn_begin_wait_s,omitempty"`
 	Repairs          int    `json:"repairs"`
+	// Recovery is the ladder-step reading (SPEC-044 ### CDT-860 AC1): the run's
+	// journaled ladder steps, oldest first. The count of repair rows a run carries
+	// no longer says what the ladder did; these rows do.
+	Recovery []RecoveryStep `json:"recovery,omitempty"`
+	// WaitingModel is AC6's model-outage reading: the run's newest model_outage
+	// step is a wait. It halts nothing and spends no budget.
+	WaitingModel bool `json:"waiting_model,omitempty"`
+	// OperatorQuestion is the open ladder question's own sentence
+	// (SPEC-044 ### CDT-860 SCOPE-Q-3), served beside the needs-operator reading
+	// the same row raises. Empty when no ladder question stands.
+	OperatorQuestion string `json:"operator_question,omitempty"`
 	// Takeover is the last takeover scan's report line for this run — the
 	// run it skipped (SPEC-044 M5) or refused (M6), named on the reading so
 	// an operator sees why a selected run never came back (AC5). Empty for a
@@ -2510,6 +2567,11 @@ func (c *Chief) Checks(ctx context.Context) ([]Check, error) {
 		if st.Status == journal.StatusRunning {
 			chk.IdleTurn = c.servedIdleTurn(id)
 		}
+		// The recovery-ladder readings (SPEC-044 ### CDT-860 AC1, AC6) fold off
+		// the same replayed state the other flags here read, so the checks
+		// reading, the board row, and the run detail name one ladder state.
+		chk.Recovery, chk.OperatorQuestion, _, chk.WaitingModel =
+			recoveryReadings(st, st.ProgressTS, st.AttemptTS, "")
 		chk.Takeover = c.takeoverReading(id)
 		out = append(out, chk)
 	}

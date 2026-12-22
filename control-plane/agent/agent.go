@@ -4334,6 +4334,14 @@ const (
 	processUnknown = "unknown"
 )
 
+// The exported form of the same vocabulary, for the readers that probe a
+// recorded process through this package (SPEC-044 ### CDT-860 AC4).
+const (
+	ProcessAlive   = processAlive
+	ProcessDead    = processDead
+	ProcessUnknown = processUnknown
+)
+
 // pidPath is the pidfile of one run.
 func pidPath(runID string) string {
 	mroot, err := journal.MROOT()
@@ -4422,6 +4430,44 @@ func readPIDFile(runID string) (pidRecord, error) {
 		return pidRecord{}, fmt.Errorf("agent: pidfile is not a record: %w", err)
 	}
 	return rec, nil
+}
+
+// RunnerRecord is the recorded host runner of one run, read from its pidfile
+// (SPEC-044 ### CDT-860 AC4). It is the runner process the run's own record
+// names: not the supervisor heartbeat (`live`) and not the lease owner's
+// `node-agent-<pid>`. State is the reconcile vocabulary — ProcessAlive,
+// ProcessDead, ProcessUnknown — and a record this read cannot read, a run with
+// no pidfile, and a record naming no runner PID all answer ProcessUnknown,
+// which is never a basis for halting a run.
+type RunnerRecord struct {
+	RunID     string
+	PID       int
+	State     string
+	Container string
+	// Reason names why the record answers nothing: no pidfile, no runner PID,
+	// an unreadable record. Empty when State is a reading of a real PID.
+	Reason string
+}
+
+// ProbeRunner reads one run's pidfile and probes the runner PID it records
+// (SPEC-044 ### CDT-860 AC4). The probe is the signal-0 read probePID gives —
+// the same liveness reading Stop and Status take — and nothing else: no /proc
+// walk, no supervisor probe, no signal.
+//
+// A container run answers State of the client process and names its Container:
+// a container outlives its client, so a dead client process is no proof the
+// runner is dead, and the caller must not halt on this reading alone.
+func ProbeRunner(runID string) RunnerRecord {
+	rec, err := readPIDFile(runID)
+	if err != nil {
+		return RunnerRecord{RunID: runID, State: processUnknown, Reason: err.Error()}
+	}
+	if rec.RunnerPID <= 0 {
+		return RunnerRecord{RunID: runID, State: processUnknown, Container: rec.Container,
+			Reason: "the run's pidfile names no runner process"}
+	}
+	return RunnerRecord{RunID: runID, PID: rec.RunnerPID,
+		State: probePID(rec.RunnerPID), Container: rec.Container}
 }
 
 // appendSteerLine appends one control message. O_APPEND and one write keep

@@ -8701,19 +8701,48 @@ type timelineRules struct {
 	endKinds  []string
 	markKinds []string
 	markWords map[string]string
-	working   []string
-	inbox     inboxRules
+	// recoveryWords is the ladder-step word table (SPEC-044 ### CDT-860 AC1),
+	// keyed by "<ladder>:<step>"; recoveryPrefix/questionStep/questionWord are
+	// the shipped constants the lane reads a ladder-step row with.
+	recoveryWords  map[string]string
+	recoveryPrefix string
+	questionStep   string
+	questionWord   string
+	working        []string
+	inbox          inboxRules
 }
 
 func timelineRulesFor(t *testing.T, js string) timelineRules {
 	t.Helper()
 	return timelineRules{
-		endKinds:  jsStringArray(t, js, `(?s)const TIMELINE_END_KINDS = \[(.*?)\];`),
-		markKinds: jsStringArray(t, js, `(?s)const TIMELINE_MARK_KINDS = \[(.*?)\];`),
-		markWords: jsStringMap(t, js, `(?s)const TIMELINE_MARK_WORDS = \{(.*?)\};`),
-		working:   jsStringArray(t, js, `(?s)const WORKING_STATES = \[(.*?)\];`),
-		inbox:     inboxRulesFor(t, js),
+		endKinds:       jsStringArray(t, js, `(?s)const TIMELINE_END_KINDS = \[(.*?)\];`),
+		markKinds:      jsStringArray(t, js, `(?s)const TIMELINE_MARK_KINDS = \[(.*?)\];`),
+		markWords:      jsStringMap(t, js, `(?s)const TIMELINE_MARK_WORDS = \{(.*?)\};`),
+		recoveryWords:  jsQuotedStringMap(t, js, `(?s)const TIMELINE_RECOVERY_WORDS = \{(.*?)\};`),
+		recoveryPrefix: jsStringConst(t, js, `const TIMELINE_RECOVERY_PREFIX = "([^"]*)";`),
+		questionStep:   jsStringConst(t, js, `const TIMELINE_QUESTION_STEP = "([^"]*)";`),
+		questionWord:   jsStringConst(t, js, `const TIMELINE_QUESTION_WORD = "([^"]*)";`),
+		working:        jsStringArray(t, js, `(?s)const WORKING_STATES = \[(.*?)\];`),
+		inbox:          inboxRulesFor(t, js),
 	}
+}
+
+// jsQuotedStringMap lifts a JS object literal whose keys are quoted strings —
+// the ladder-step table's flat "<ladder>:<step>" keys.
+func jsQuotedStringMap(t *testing.T, js, pattern string) map[string]string {
+	t.Helper()
+	m := regexp.MustCompile(pattern).FindStringSubmatch(js)
+	if m == nil {
+		t.Fatalf("app.js ships no object that matches %s", pattern)
+	}
+	out := map[string]string{}
+	for _, kv := range regexp.MustCompile(`"([^"]+)":\s*"([^"]*)"`).FindAllStringSubmatch(m[1], -1) {
+		out[kv[1]] = kv[2]
+	}
+	if len(out) == 0 {
+		t.Fatalf("the object app.js ships for %s carries no entries", pattern)
+	}
+	return out
 }
 
 // timelineStateKey is the page's own runStateKey over a fixture row: the
@@ -8863,15 +8892,38 @@ func readTimeline(t *testing.T, rules timelineRules, c *chief.Chief, now time.Ti
 					r.RunID, ev.Seq, ev.TS, err)
 			}
 			rd.markTS = append(rd.markTS, ts)
-			if ev.Kind == journal.KindRunResumed {
-				rd.markWords = append(rd.markWords, markWordOf(rules, ev.Kind))
-				continue
-			}
-			rd.markWords = append(rd.markWords, markWordOf(rules, ev.Kind))
+			rd.markWords = append(rd.markWords, markWordFor(rules, ev))
 		}
 		out = append(out, rd)
 	}
 	return out
+}
+
+// markWordFor is the page's word for one mark row: the kind's own word, and for
+// a recovery-ladder step row the ladder/step word the record names (SPEC-044
+// ### CDT-860 AC1). A repair row outside the ladder prefix keeps the plain word.
+func markWordFor(rules timelineRules, ev journal.Event) string {
+	if ev.Kind == journal.KindRepair {
+		var p struct {
+			Target      string `json:"target"`
+			Observation string `json:"observation"`
+		}
+		if json.Unmarshal(ev.Payload, &p) == nil &&
+			strings.HasPrefix(p.Target, rules.recoveryPrefix) {
+			var obs map[string]any
+			if json.Unmarshal([]byte(p.Observation), &obs) == nil {
+				step, _ := obs["step"].(string)
+				ladder, _ := obs["ladder"].(string)
+				if step == rules.questionStep {
+					return rules.questionWord
+				}
+				if w, ok := rules.recoveryWords[ladder+":"+step]; ok {
+					return w
+				}
+			}
+		}
+	}
+	return markWordOf(rules, ev.Kind)
 }
 
 // markWordOf is the page's word for one mark kind (CDT-868 AC6): the word is
@@ -9013,7 +9065,7 @@ func TestTheTimelineDrawsBarsFromTheJournalEvents(t *testing.T) {
 	// reads off the journal — the halt, the park, and the resume rows — and the
 	// lane paints each as a dashed segment wearing the page's own word.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`const TIMELINE_MARK_KINDS = \["run_halted", "run_suspended", "run_resumed"\];`))
+		`const TIMELINE_MARK_KINDS = \["run_halted", "run_suspended", "run_resumed", "repair"\];`))
 	if !strings.Contains(js, "timeline-seg timeline-mark") {
 		t.Error("app.js paints no lane mark: a halt leaves the lane unreadable (CDT-868 AC6)")
 	}
@@ -9041,6 +9093,98 @@ func TestTheTimelineDrawsBarsFromTheJournalEvents(t *testing.T) {
 			t.Errorf("the lane's label carries %s: the artboard's label is the icon, the id, and the title (T14)", banned)
 		}
 	}
+}
+
+// SPEC-044 ### CDT-860 AC1: the ladder's step rows are the record's own
+// `repair` rows, and the lane words each by its ladder and step — the nudge,
+// the second nudge, the question — while a repair row outside the ladder
+// family keeps the page's plain word.
+func TestTheTimelineWordsTheRecoveryLadderSteps(t *testing.T) {
+	js := webAsset(t, "app.js")
+	rules := timelineRulesFor(t, js)
+	ctx := context.Background()
+	eng, err := journal.OpenPath(ctx, filepath.Join(t.TempDir(), "runs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+
+	const runID = "cdt-860-ladder-run"
+	m := runmachine.New(eng, runID)
+	token, err := m.Claim(ctx, "ui-fixture", ticketOfRunID(runID), "", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "ui-fixture", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+
+	// appendRepair writes one ladder-step row in the shape chief journals
+	// (recovery.go journalRecoveryStep): the target names the ladder, the
+	// observation names the step, its episode, and its outcome.
+	appendRepair := func(target, observation string) {
+		t.Helper()
+		ev, err := journal.NewEvent(runID, journal.KindRepair, journal.RepairPayload{
+			Target:      target,
+			Observation: observation,
+			Action:      "the ladder ran the step (SPEC-044 ### CDT-860 AC1)",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := eng.Append(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	episode := "2026-12-20T12:00:00Z"
+	for _, step := range []string{"nudge", "second_nudge", "question"} {
+		appendRepair("recovery:idle_turn",
+			`{"ladder":"idle_turn","step":"`+step+`","episode":"`+episode+
+				`","outcome":"ok","detail":"the nudge text"}`)
+	}
+	// The CDT-859 idle_turn finding is a repair row outside the ladder family:
+	// the lane words it plainly, inventing no ladder.
+	appendRepair("idle_turn", `{"run":"`+runID+`"}`)
+
+	c := chief.NewWithAdapter(eng, hostadapter.New(&agent.Agent{}),
+		chief.WithModelMap(fixtureModels{}),
+		chief.WithVersion(fixtureVersion, fixtureCommit))
+	readings := readTimeline(t, rules, c, time.Now())
+	var rd *timelineReading
+	for i := range readings {
+		if readings[i].row.RunID == runID {
+			rd = &readings[i]
+		}
+	}
+	if rd == nil {
+		t.Fatalf("the board serves no %s lane", runID)
+	}
+	want := []string{"Nudge", "Second nudge", "Asked the operator", "Repair"}
+	if len(rd.markWords) != len(want) {
+		t.Fatalf("the lane carries %d marks (%v), want the ladder's 3 steps and the plain repair",
+			len(rd.markWords), rd.markWords)
+	}
+	for i, w := range want {
+		if rd.markWords[i] != w {
+			t.Errorf("mark %d reads %q, want the page's own %q word (SPEC-044 ### CDT-860 AC1)",
+				i, rd.markWords[i], w)
+		}
+	}
+	// A ladder step the page has no word for keeps the plain word: the lane
+	// never guesses a reading off an unknown step.
+	words := jsQuotedStringMap(t, js, `(?s)const TIMELINE_RECOVERY_WORDS = \{(.*?)\};`)
+	if _, ok := words["idle_turn:nudge"]; !ok {
+		t.Error("app.js ships no word for the idle_turn nudge step")
+	}
+	if !strings.Contains(js, `const TIMELINE_QUESTION_WORD = "Asked the operator";`) {
+		t.Error(`app.js ships no "Asked the operator" question word`)
+	}
+	// The lane's mark word comes from the ladder-aware reader, never the bare
+	// kind table.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`out\.push\(\{ at, word: timelineMarkWord\(ev\), kind: ev\.kind \}\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function timelineMarkWord\(ev\) \{.*timelineRecoveryWord\(ev\.payload\)`))
 }
 
 // The timeline view is built, not a placeholder: the artboard's layout — the
@@ -9417,7 +9561,7 @@ func TestTheTimelinePaneCarriesTheBoardsSixStagesAndTheHaltRecords(t *testing.T)
 	// reads off the journal — the halt, the park, and the resume rows — and the
 	// lane paints each as a dashed segment wearing the page's own word.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`const TIMELINE_MARK_KINDS = \["run_halted", "run_suspended", "run_resumed"\];`))
+		`const TIMELINE_MARK_KINDS = \["run_halted", "run_suspended", "run_resumed", "repair"\];`))
 	for _, want := range []string{`run_halted: "Halted"`, `run_suspended: "Suspended"`,
 		`run_resumed: "Resumed"`} {
 		if !strings.Contains(js, want) {

@@ -203,15 +203,17 @@ func (c *Chief) ScanHalts(ctx context.Context) ([]HaltReport, error) {
 	return out, nil
 }
 
-// Watch is the chief's background loop: the takeover scan, then the halt
-// pages, on one cadence, until ctx ends (SPEC-044 M2/AC2, AC5). It is the
-// loop the service runs; the API's Halts report stays a pure read.
+// Watch is the chief's background loop: the dead-runner reconciliation, the
+// takeover scan, the finding scans, the recovery ladders they feed, and the halt
+// pages, on one cadence, until ctx ends (SPEC-044 M2/AC2, AC5). It is the loop
+// the service runs; the API's Halts report stays a pure read.
 //
-// The takeover pass runs first on every turn — the first pass lands at
-// startup and one follows every interval for the service lifetime — so the
-// pages are read after the scan has had its say and a stall the scan answers
-// is suppressed by the pass that answered it. A stall whose re-spawn is
-// still unproven keeps its page: the page record is at-least-once and the
+// The reconciliation runs first on every turn (SPEC-044 ### CDT-860 AC4) so a
+// running run whose recorded runner died lands the lease_lost ladder before the
+// takeover scan can re-spawn it. The takeover pass follows, then the finding
+// scans, so the pages are read after the scans have had their say and a stall the
+// scan answers is suppressed by the pass that answered it. A stall whose re-spawn
+// is still unproven keeps its page: the page record is at-least-once and the
 // channel prefers a repeat over a lost page.
 func (c *Chief) Watch(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
@@ -224,6 +226,11 @@ func (c *Chief) Watch(ctx context.Context, interval time.Duration) {
 		// journal stays the record, and the record's delivered outcomes keep
 		// the page at-least-once. The scan's per-run failures are report
 		// lines, never an error that ends the loop.
+		//
+		// The dead-runner reconciliation runs ahead of the takeover scan
+		// (SPEC-044 ### CDT-860 AC4): the run whose recorded runner PID is
+		// dead halts lease_lost here, so takeover never silently re-spawns it.
+		_, _ = c.ScanRunners(ctx)
 		_, _ = c.TakeoverScan(ctx)
 		// The provenance pass runs beside the pages (SPEC-044 ### CDT-854 AC3):
 		// an operator card the journal cannot link is quarantined and named on
@@ -236,6 +243,17 @@ func (c *Chief) Watch(ctx context.Context, interval time.Duration) {
 		// and a pass that fails on one run never stops the watch.
 		idle, _ := c.ScanIdleTurns(ctx)
 		c.reportIdleCloses(idle)
+		// The recovery ladders act on the findings the passes above proved
+		// (SPEC-044 ### CDT-860 AC1–AC7): the idle-turn nudge ladder on this
+		// tick's idle findings, the handshake ladder's per-boot retry, the
+		// read-only model-outage poll, and the turn-error resume ladder. Each
+		// is bounded by its step ceiling, journals one row per step, and asks
+		// the operator as its last step; none of them halts a run, spends a
+		// retry budget, or calls a model.
+		_, _ = c.RunIdleTurnLadder(ctx)
+		_, _ = c.ScanHandshakes(ctx)
+		_, _ = c.ScanModelOutage(ctx)
+		_, _ = c.ScanTurnErrors(ctx)
 		_, _ = c.ScanHalts(ctx)
 		select {
 		case <-ctx.Done():

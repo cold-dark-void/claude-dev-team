@@ -300,6 +300,13 @@ func (c *Chief) finishStatus(ctx context.Context, rs *RunStatus, st *journal.Sta
 	// detail, and the full-read fallback — names the refused cards the way the
 	// journal recorded them.
 	rs.CardViolations = c.servedViolations(st)
+	// The recovery-ladder readings (SPEC-044 ### CDT-860 AC1, AC6) ride the same
+	// replayed state the row is built off: the journaled step rows, the open
+	// operator question with the durable-progress clearing rule, and the
+	// waiting_model reading. The board, one run, the detail, and the full-read
+	// fallback therefore answer one ladder reading.
+	rs.Recovery, rs.OperatorQuestion, rs.questionTS, rs.WaitingModel =
+		recoveryReadings(st, rs.progressTS, rs.attemptTS, rs.cardTS)
 	if rs.Title == "" && st.Ticket != "" {
 		// The backfill (SPEC-045 ### CDT-789 AC1): a run the journal leaves
 		// untitled whose ticket resolves to a titled item gains its one

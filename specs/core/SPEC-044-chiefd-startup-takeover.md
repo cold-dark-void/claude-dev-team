@@ -3895,43 +3895,6 @@ the agent writes frames, never builds them.
   with a test-overridable seam (production default ≤10 s).  
   Verify: bash control-plane/test.sh
 
-## Notes — CDT-884
-
-- Filed AC map: filed AC1 → AC1; filed AC2 → AC2; filed AC3 → AC3; filed AC4
-  → AC4; filed AC5 → AC5; filed AC6 → AC6. Added ACs close gaps the ticket
-  implies: AC7 (a local slash-command hint reply is not a turn-begin), AC8
-  (non-ACP fail-open and takeover re-delivery), AC9 (the no-turn stall
-  reading and the named bound).
-- **SCOPE-Q-1 (must resolve before implementation).** The read-only sessions
-  show the first prompt `/orchestrate <ID> --tier=light …` was not a silent
-  MCP wait: the CLI answered it locally as an ambiguous slash command
-  (`/orchestrate names more than one skill`) with `turn_completed` in 34–180
-  ms and no model turn, before/around `mcp_init_completed`. Probe
-  P-GK-PREMISE must establish (a) the turn-begin witness the capture can read
-  (the recorder `turn_started` in the host's `events.jsonl` versus an ACP
-  frame that only a model turn emits — `turn_started` is not an ACP
-  `session/update` frame) and (b) the arm (delay the first prompt until MCP
-  init completes, or write a second `session/prompt` automatically) that
-  makes `grok agent --always-approve stdio` start a real model turn with the
-  premise in `chat_history`. A bare `/orchestrate …` resend may repeat the
-  local hint; if the probe confirms the slash-command interception, the
-  implementation must make the premise reach a model turn (AC2/AC3), not only
-  wait on MCP.
-- **SCOPE-Q-2 (resolved).** The short bound is ≤10 s after
-  `mcp_init_completed` (well under the ticket's 30 s ceiling), a named
-  constant with a test-overridable seam; the 45–50-minute stall watcher is
-  never the detection path.
-- **SCOPE-Q-3 (resolved).** Exactly one arm ships (probe-picked, recorded in
-  AC3's gate artifact); both arms must carry the premise into the turn.
-- **SCOPE-Q-4 (resolved).** No new event kind and no new halt reason: the
-  existing `agent.premise` pair carries `delivered: false` with a named cause
-  and the existing `premise_undelivered` / no-progress reading carries the
-  stall.
-- **AC5 note.** The only edits to the CDT-883 and other chief tests add the
-  fake host answer frames `acpMCPInitAnswer` and `acpTurnBeginAnswer` to the
-  fake-host scripts, which the new turn-begin witness wait requires; no
-  assertion changed, and no CDT-854 test is touched.
-
 ### CDT-859
 
   A Chief-routed Grok run whose session stops working still heartbeats: the
@@ -4035,6 +3998,244 @@ the agent writes frames, never builds them.
   `decided_by: operator` records a driver-sent correction; autopilot's own
   cards stay `decided_by: auto`; never `decided_by: user`; the run writes
   neither an operator nor a `claude-opus-driver` card itself).
+
+### CDT-860
+
+  Built on what shipped: CDT-859 (`idle_turn` finding, finished-run close) and
+  CDT-888 (delivered corrections close `injected`, failed ones clear on
+  progress or acknowledgment). This fold gives every finding the ticket names
+  a bounded recovery ladder — nudge, retry, wait out a model outage, then ask
+  the operator — acting on the CDT-859 `idle_turn` finding and on runner,
+  handshake, model-server, and turn-error readings the journal and host
+  session already carry. No second idle detector; chiefd makes no model calls;
+  the model server is never unlocked or restarted. Each ladder step is one
+  `repair` journal row the Chief UI run timeline shows, and no ladder loops
+  without a limit.
+
+- **AC1.** Bounded ladder core, journal row per step, and UI timeline. One
+  recovery-ladder engine in `control-plane/chief` (`recovery.go`) carries a
+  closed set of ladder kinds — `idle_turn`, `lease_lost`, `handshake_failed`,
+  `model_outage`, `turn_error` — each a finite ordered step list with a named
+  step ceiling and named time bounds (named constants with test-overridable
+  seams; production defaults inside the ticket shape). Every step writes one
+  `repair` journal row (existing `repair` kind: the closed event-kind set is
+  unchanged, no new event kind, no new halt reason, no schema bump) whose
+  `target` names the ladder and whose `Observation` names the step and its
+  outcome, idempotent per run, episode, and step across watch ticks and
+  chiefd restarts (`AppendChecked` key). No ladder re-enters a step without
+  durable progress newer than that step's stamp or an operator action, and
+  every ladder ends at its operator question or resume step. The Chief UI run
+  timeline shows each ladder step row with its ladder/step words, reusing the
+  existing timeline/detail rendering and chief-linear tokens (no new page),
+  proven by a web lane test (updating the `TIMELINE_MARK_KINDS` pin in
+  `web/test-chief-runs.sh` where the rendering reads it). chiefd makes no
+  model calls in any ladder.
+  Verify: bash control-plane/test.sh
+- **AC2.** `idle_turn` ladder. It acts only on the CDT-859 `idle_turn` finding
+  for a `running`, non-finished run (no second idle detector; the CDT-859
+  finding, its 10-minute bound, and its finished-run close are unchanged).
+  Step 1 sends a nudge correction through the existing correction path with
+  the exact text `"Your last turn ended without a tool call. Continue your
+  plan, or raise a halt card if you have a question."`; step 2 sends a second
+  nudge 10 minutes after the first (named default with a test-overridable
+  seam); step 3 raises an operator question: one `repair` row naming the
+  question step, served `needs_operator: true` with the question text, and no
+  further nudge or automatic step for that episode. Durable progress newer
+  than the question stamp (a session turn/tool/output or worktree commit,
+  never a heartbeat) or an operator action ends the episode; a finished run
+  closes through CDT-859's close path and receives no nudge.
+  Verify: bash control-plane/test.sh
+- **AC3.** Nudge and resume-correction delivery to a session that halted
+  mid-turn. On the S118 shape — a loaded session whose turn ended `turn_ended`
+  `outcome: cancelled` with `cancellation_category: mid_turn_abort`,
+  `trigger: shutdown`, and which starts no new turn on its own — a ladder
+  correction is written to the session and closes delivered: the CDT-888
+  witness (echo or turn-begin) closes it `injected`, or the host answers, both
+  on the still-running session and after a resume of the same loaded session.
+  It does not sit unwritten or close `failed` (`no delivery within 5m0s`)
+  while the session is loaded and reachable; a session that genuinely never
+  answers still closes `failed`, named per CDT-888. The witness and `open`-flag
+  rules of CDT-888 are otherwise unchanged.
+  Verify: bash control-plane/test.sh
+- **AC4.** Dead runner on a `running` run (`lease_lost` ladder). chiefd
+  reconciles on the watch cadence (`DefaultWatchInterval`, not only at
+  startup); a `running` run whose recorded host runner process is dead (the
+  run's recorded runner PID probed dead, not the supervisor heartbeat) is
+  halted `lease_lost` through the state machine — the existing reason's
+  budget is 1 — which releases the run's slot in the same transaction, then
+  the ladder retries within that budget through the existing resume/re-spawn
+  route with the premise carried; when the budget is spent or the retry
+  fails, it raises the operator question (`repair` row plus served
+  `needs_operator: true`) and stops. Reconciliation runs ahead of takeover so
+  a dead-runner running run lands this ladder rather than a `stalled` halt or
+  a silent re-spawn, and a run with a live runner never halts.
+  Verify: bash control-plane/test.sh
+- **AC5.** `handshake_failed` off a boot gets one automatic retry per boot.
+  After a chiefd boot, a run halted `handshake_failed` receives one automatic
+  retry in that boot through the existing resume/re-spawn route (the retry
+  allowance is per boot, journaled or derived from the boot's start, never a
+  lifetime counter); a second `handshake_failed` in the same boot raises the
+  operator question and stops, with no second automatic retry. A new boot
+  grants a fresh allowance; the ladder never loops unbounded across boots.
+  Verify: bash control-plane/test.sh
+- **AC6.** Model-server outage ladder (`waiting_model`). When the model server
+  is down or refusing (for example HTTP 409 `locked`, or no answer), the
+  affected running runs go to `waiting_model` — a served reading on
+  `/v1/checks`, run status, and the Chief UI, plus a `repair` journal row
+  naming the ladder step — with no halt row, no state transition, and no retry
+  budget spent. chiefd probes the server read-only every 60 s (named default
+  with a test-overridable seam) and resumes affected runs when the server
+  answers (a `resumed` step row; runs return to normal watch/ladder handling).
+  After 30 minutes continuously down (named default with a seam) it raises the
+  operator question once, and when the server answers later it still resumes
+  the waiting runs. chiefd makes no model completion call and never unlocks or
+  restarts the model server: the probe is a read-only health/models request
+  only, never `POST /unlock` and never a restart; the probe endpoint is pinned
+  empirically from host evidence before it becomes the production default, and
+  an unknown or unreadable probe fails closed (no `waiting_model`).
+  Verify: bash control-plane/test.sh
+- **AC7.** Turn-error ladder (`max_tokens`, `loop-guard`). A model turn that
+  ended in error on a `running`, non-finished run — the pinned `max_tokens`
+  (`max_tokens_truncation`) and `loop-guard` error kinds read from the host
+  session evidence — gets one resume correction through the correction path
+  with the exact text `"Resume from your last step. Continue."`, per episode
+  and idempotent. A second qualifying turn error with no durable progress
+  between raises the operator question and stops: no second resume correction,
+  no halt, and no retry budget spent. The error-kind reading extends the
+  existing host-evidence reader (no second idle detector) and fails closed on
+  unknown or absent error kinds; an ordinary successful turn or a non-error
+  turn end triggers nothing. The `loop-guard` host token is pinned empirically
+  before it becomes a qualifying default.
+  Verify: bash control-plane/test.sh
+- **AC8.** Tests cover every ladder to its last step. Hermetic fixtures under
+  `control-plane/` (temp root, ephemeral httptest servers, fixture host
+  sessions, injected clock, never the live chiefd or journal) prove each
+  ladder through its final step and its stop: `idle_turn` nudge 1 → second
+  nudge at 10 minutes → question; `lease_lost` dead-runner halt with slot
+  release → retry → budget spent or retry failure → question; per-boot
+  `handshake_failed` retry → second failure same boot → question → fresh
+  allowance after a new boot; model outage `waiting_model` with no budget
+  spent → 60 s probe → resume → 30-minute question → late answer resumes;
+  turn error one resume correction → second error → question; S118-shape nudge
+  delivery on a loaded mid-turn-halted session before and after resume. The
+  tests also pin the step ceiling, re-tick and restart idempotency, negative
+  arms (live runner, ordinary turns, unknown error kinds, readable only when
+  evidence exists), the Chief UI timeline rendering through a web lane, and
+  that the model probe issues only read-only requests (no `POST /unlock`, no
+  restart, no completion call).
+  Verify: bash control-plane/test.sh
+- **AC9.** Shipped surfaces stay compatible. CDT-859's `idle_turn` finding
+  and finished-run close, CDT-884's premise closure, CDT-888's `injected`
+  closure and `open` flag, the parked `operator_ask` / `workflow_halt` resume
+  behavior, and the closed event-kind and halt-reason sets stay unchanged
+  (ladder steps ride existing `repair` rows; `lease_lost` and
+  `handshake_failed` already exist), and every other existing finding or halt
+  (`card_provenance_violation`, `premise_undelivered`, `reconcile_failed`,
+  `budget_exhausted`, `stalled`, `operator_halt`, `workflow_halt`,
+  `operator_ask`) keeps its shipped path — no new ladder is added for it in
+  this ticket.
+  Verify: bash control-plane/test.sh
+- **AC10.** [process] Post-deploy, the driver verifies on the installed chiefd
+  the ladders only it can prove (at minimum an `idle_turn` episode walking
+  nudge → nudge → `needs_operator`, and a model-outage `waiting_model` pause
+  and resume); the results are recorded in this spec's Validation as
+  post-deploy, not UNVERIFIED, as part of the `/release` fold.
+- **AC11.** [process] Ship as a patch with `/release`;
+  `bash control-plane/test.sh` is green (a ship-gate failure only in
+  `TestSuspendBlockers*` or `TestCdt874ShimIdle*` (CDT-891) is foreign: named
+  in the halt, not fixed here); the diff commits no run journal, `.db` file,
+  render, or shell/SQL-named file; decision cards follow operator answers 3–4
+  (a card recording an answer the driver sent as a correction uses actor
+  `claude-opus-driver`, `decided_by: operator`; autopilot's own cards stay
+  `decided_by: auto`; never `decided_by: user`; the run writes neither an
+  operator nor a `claude-opus-driver` card itself).
+
+## Notes — CDT-884
+
+- Filed AC map: filed AC1 → AC1; filed AC2 → AC2; filed AC3 → AC3; filed AC4
+  → AC4; filed AC5 → AC5; filed AC6 → AC6. Added ACs close gaps the ticket
+  implies: AC7 (a local slash-command hint reply is not a turn-begin), AC8
+  (non-ACP fail-open and takeover re-delivery), AC9 (the no-turn stall
+  reading and the named bound).
+- **SCOPE-Q-1 (must resolve before implementation).** The read-only sessions
+  show the first prompt `/orchestrate <ID> --tier=light …` was not a silent
+  MCP wait: the CLI answered it locally as an ambiguous slash command
+  (`/orchestrate names more than one skill`) with `turn_completed` in 34–180
+  ms and no model turn, before/around `mcp_init_completed`. Probe
+  P-GK-PREMISE must establish (a) the turn-begin witness the capture can read
+  (the recorder `turn_started` in the host's `events.jsonl` versus an ACP
+  frame that only a model turn emits — `turn_started` is not an ACP
+  `session/update` frame) and (b) the arm (delay the first prompt until MCP
+  init completes, or write a second `session/prompt` automatically) that
+  makes `grok agent --always-approve stdio` start a real model turn with the
+  premise in `chat_history`. A bare `/orchestrate …` resend may repeat the
+  local hint; if the probe confirms the slash-command interception, the
+  implementation must make the premise reach a model turn (AC2/AC3), not only
+  wait on MCP.
+- **SCOPE-Q-2 (resolved).** The short bound is ≤10 s after
+  `mcp_init_completed` (well under the ticket's 30 s ceiling), a named
+  constant with a test-overridable seam; the 45–50-minute stall watcher is
+  never the detection path.
+- **SCOPE-Q-3 (resolved).** Exactly one arm ships (probe-picked, recorded in
+  AC3's gate artifact); both arms must carry the premise into the turn.
+- **SCOPE-Q-4 (resolved).** No new event kind and no new halt reason: the
+  existing `agent.premise` pair carries `delivered: false` with a named cause
+  and the existing `premise_undelivered` / no-progress reading carries the
+  stall.
+- **AC5 note.** The only edits to the CDT-883 and other chief tests add the
+  fake host answer frames `acpMCPInitAnswer` and `acpTurnBeginAnswer` to the
+  fake-host scripts, which the new turn-begin witness wait requires; no
+  assertion changed, and no CDT-854 test is touched.
+
+## Notes — CDT-860
+
+- Filed AC map: filed AC1 → AC1; filed AC2 → AC2; filed AC3 → AC4; filed AC4 →
+  AC5; filed AC5 → AC6; filed AC6 → AC7; filed AC7 → AC8. Added ACs close gaps
+  the ticket and operator answers imply: AC3 (nudge delivery to a
+  mid-turn-halted loaded session — operator answer 7, S118), AC9
+  (shipped-surface compatibility and no second ladder), AC10 (post-deploy
+  verification — operator answer 10), AC11 (release and decision-card rules —
+  operator answers 1–4, 9, 11).
+- **SCOPE-Q-1 (must resolve before implementation).** The model probe endpoint
+  and outage trigger: the ticket names 409 `locked` and "no answer", but the
+  read-only endpoint chiefd probes every 60 s is unverified in-tree (driver
+  evidence names spark `/v1/models` and `/health`; `POST /unlock` is
+  forbidden). The builder must pin the endpoint from recorded host evidence or
+  a read-only probe before it becomes the production default, and fail closed
+  when unknown/unreadable; never unlock, restart, or issue a completion call.
+  The run's model-server address is read from the run's existing model/config
+  surface; no new config knob is added for the probe.
+- **SCOPE-Q-2 (resolved in this scope).** Dead-runner identity and watch
+  ordering: `reconcile.Run` has no production caller today, and its existing
+  `leaseAndState` arm probes the lease owner (`node-agent-<pid>`) and fails
+  the run; `TakeoverScan` also selects running runs with takeable leases. The
+  ladder probes the run's recorded host runner process (`pidRecord.RunnerPID`
+  in the run's pidfile) dead on the watch cadence; reconciliation runs ahead
+  of takeover; a dead-runner `running` run halts `lease_lost` (not `stalled`
+  and not `Fail`), so the slot is released at halt and the bounded retry
+  ladder runs.
+- **SCOPE-Q-3 (resolved).** Operator question representation: no new event
+  kind or halt reason. A question is one `repair` row naming the question step
+  plus served `needs_operator: true` (the existing fold widened to a
+  ladder-question reading), cleared only by durable progress newer than the
+  question stamp or an operator action, never a heartbeat; the ladder stops
+  re-entering automatic steps.
+- **SCOPE-Q-4 (resolved).** `handshake_failed` per-boot allowance: a per-boot
+  retry allowance (journaled with the boot start or derived from it) governs
+  automatic retry; `RetryBudgets["handshake_failed"] = 1` stays the
+  operator-resume lifetime budget; the two are not conflated, and a new boot
+  resets the automatic allowance.
+- **SCOPE-Q-5 (must pin before default).** Turn-error tokens:
+  `max_tokens`/`max_tokens_truncation` is recorded in fixtures; a `loop-guard`
+  token is not found in the tree (driver memory only). The builder pins the
+  actual host outcome/error-kind token from host evidence before it qualifies;
+  unknown tokens fail closed and trigger nothing.
+- **SCOPE-Q-6 (resolved).** UI timeline: ladder step rows reuse the existing
+  timeline/detail rendering and chief-linear tokens (`repair` rows are already
+  rendered in the detail words); the timeline mark lane (`TIMELINE_MARK_KINDS`
+  and its `web/test-chief-runs.sh` pin) is extended only if the step rows ride
+  that lane; no new page. The driver reviews any visual change in the render
+  review; the builder never opens a PNG.
 
 ## Behavior changes — the release rides the state row (CDT-838)
 
@@ -4678,6 +4879,8 @@ starts the unit and keeps the CDT-831 AC5 single read.
 
 | Date | Change |
 |------|--------|
+| 2026-12-21 | Spec structure (CDT-860 rework, Tech Lead round 1): the `## Notes — CDT-884` block moved out of the `## Acceptance criteria` section — it sat between `### CDT-884` and `### CDT-859` and closed the section, so `m14-ac-split.sh` case 3 found no `### CDT-859` / `### CDT-860` subsection — to its place after the `### CDT-860` ACs and before `## Notes — CDT-860`, heading undemoted; AC10's wording now ends on the `/release` fold, the release word its `[process]` guard 1 needs. No AC text changed. |
+| 2026-12-21 | CDT-860 scoped (light): every finding the ticket names gets a bounded recovery ladder — nudge, retry, wait out a model outage, then ask the operator — built on CDT-859's `idle_turn` finding and finished-run close and CDT-888's `injected` closure. New `### CDT-860` AC1–AC11 (AC10, AC11 `[process]`). AC1 — one ladder engine (`control-plane/chief/recovery.go`) with a closed ladder set, finite step lists and named bounds, one idempotent `repair` row per step, and the Chief UI run timeline rendering each step row. AC2 — `idle_turn` ladder: exact nudge correction, second nudge at 10 min, then operator question; acts only on the CDT-859 finding (no second idle detector). AC3 — nudge/correction delivery to a loaded mid-turn-halted session (S118 shape), closed `injected` before and after resume. AC4 — watch-cadence dead-runner reconciliation halts `lease_lost`, releases the slot, retries within budget, then asks; runs ahead of takeover. AC5 — `handshake_failed` gets one automatic retry per boot, then asks; new boot resets the allowance. AC6 — model outage: `waiting_model` served reading and repair row, no halt/budget, 60 s read-only probe, resume on answer, question after 30 min, never unlocks/restarts the server. AC7 — turn-error ladder: one exact resume correction, then question when a second unproductive error lands. AC8 — hermetic proofs each ladder to its last step plus S118 delivery, bounds, idempotency, UI, and read-only probe. AC9 — shipped surfaces unchanged. AC10 [process] post-deploy driver verification on installed chiefd. AC11 [process] patch via `/release`, green `control-plane/test.sh` (CDT-891 foreign failures named, not fixed), no committed journals/`.db`/renders, decision-card rules. |
 | 2026-12-20 | CDT-859 scoped (light): chiefd reads host-session liveness and raises an `idle_turn` finding. New `### CDT-859` AC1–AC7. AC1 — one session-liveness reader behind a `SessionLiveness` seam: Grok `events.jsonl` (`turn_started`, `tool_started`/`tool_completed`, `turn_ended`), `subagents/*/meta.json` `"status": "running"`, the transcript's output lines, and worktree commits on a `.worktrees/` branch/slug naming the run's ticket; the journaled session id resolves parent sessions, a `You are a Grok Build subagent` `system_prompt.txt` never stands in, and Claude Code and omp answer the explicit no-reading result. AC2 — `idle_turn` raises on the Watch cadence when the last session event is `turn_ended` `completed`, no subagent runs, and the run is still `running` 10 min later (named 600 s default, test seam); journaled once per episode as a `repair` row with `target: "idle_turn"` (closed event-kind set unchanged — the CDT-854 `card_provenance_violation` pattern), served as `idle_turn: true` on `/v1/checks`, rendered on the run in the Chief UI; no nudge (CDT-860). AC3 — on `idle_turn` the finished-workflow check runs first: a `ship-choice` `merge` ledger card plus an origin release tag (`refs/remotes/origin/tags/v<X.Y.Z>`, offline, SPEC-010 D4(a)) or the ticket-matched completion banner completes the run via the CDT-812 close path (slot released, `run_completed` `signal` `shipped`/`banner`, host stopped, run files removed). AC4 — halted, suspended, claimed, slot-waiting, live-subagent, and no-reader runs raise none. AC5 — hermetic fixtures cover idle turn, finished run, live subagent, halted run, the exclusions, the injected-clock bound, episode dedupe, and the subagent-session exclusion. AC6 [process] post-deploy driver check on live chiefd within 11 min, recorded in Validation as post-deploy. AC7 [process] patch via `/release`, no journal/`.db`/render committed, decision-card rules. |
 | 2026-12-20 | CDT-882 implemented (light): both follow-up hosts proved their cancel seam and are wired. Probe P-CC-HALT-1 (claude 2.1.352, the production stream-json argv) records the client's `control_request` with `request.subtype: "interrupt"` answering the in-flight call as stopped, the host echoing the request id, and the turn closing `terminal_reason: "aborted_tools"` with the second call never issued — its control recording ran both calls and closed `"completed"` (fixtures `claude-code-halt-stop-frames.jsonl`, `claude-code-halt-run-control-frames.jsonl`). Probe P-OMP-HALT-1 (omp/19.8.3, `omp --mode rpc`) records the RPC `abort` command closing the in-flight call, answered `{"command":"abort","success":true}`, the turn closing `prompt_result` `status: "aborted"` with `session_settled` and no second call — its control recording ran both and closed `"completed"` (fixtures `omp-halt-stop-frames.jsonl`, `omp-halt-run-control-frames.jsonl`). Both specs gain the decoders their recording proves (`tool_use`/`result` on stream-json, `tool_execution_start`/`prompt_result` on RPC) plus `TurnCancelFrame`, and `spec.TurnCancelFrameNeedsSession` records the addressing rule the probes settled: Grok's `session/cancel` names `params.sessionId` and the stop leg waits on the captured id, while the two probed frames are addressed by the stream they ride (the omp RPC route answers no session frame at all, so its stop leg cannot wait on an id). Proofs: the recorded-fixture captures in `hostadapter/cdt882_test.go` (byte-shape of the encoded frame, one stop per boundary, the halt-clock rule, the non-vacuous control, the named idle reading, and the proven-set gate over the closed host set) and the three-part end-to-end legs in `agent/cdt882_test.go` for each host, with the inert transport writing nothing at the halt. The CDT-854 AC2 note and AC6 ship summary are amended to the proven set; mini-swe and any host outside the closed set keep the inert, fail-closed leg. |
 | 2026-12-20 | CDT-884 scoped (light): Grok ACP premise closure moves from write-to-wire to a documented turn-begin witness with a short (≤10 s) bound and the probe-picked arm after `mcp_init_completed`; read-only CDT-880 / CDT-872 / CDT-884 sessions show the first `/orchestrate …` prompt answered locally as an ambiguous slash command (`/orchestrate names more than one skill`, `turn_completed` 34–180 ms, no model turn) before/around `mcp_init_completed`, with `turn_started` only in the host `events.jsonl`. New `### CDT-884` AC1–AC9 (AC3, AC6 `[process]`); SCOPE-Q-1 requires probe P-GK-PREMISE to pin the turn-begin witness and the live arm. |

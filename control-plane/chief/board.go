@@ -338,8 +338,11 @@ func liveWorkNeeds(rs RunStatus) bool {
 		// A failed correction on a live run pages the operator (SPEC-057
 		// CDT-855-C1 AC7) while it stands open (SPEC-045 ### CDT-888 AC2): the
 		// closed agent.steer outcome is the reading, no new halt reason or event
-		// kind.
-		return rs.quietNow || failedCorrectionOpen(rs)
+		// kind. A ladder question on a live run pages them the same way
+		// (SPEC-044 ### CDT-860 AC2, SCOPE-Q-3): the served reading is the fold
+		// of the question row, cleared only by durable progress newer than that
+		// row's stamp — a heartbeat never feeds it.
+		return rs.quietNow || failedCorrectionOpen(rs) || rs.questionTS != ""
 	default:
 		return false
 	}
