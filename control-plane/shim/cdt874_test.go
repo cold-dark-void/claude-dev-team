@@ -2,9 +2,10 @@ package shim
 
 import (
 	"encoding/json"
+	"io"
 	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
 )
@@ -59,39 +60,58 @@ func cdt874IdleEq(got, want *bool) bool {
 	return *got == *want
 }
 
-// cdt874AwaitIdle polls the shim's status reading until it answers want.
-func cdt874AwaitIdle(t *testing.T, c *Client, want *bool) {
+// cdt874IdleIs reads the shim's reading once, after the event that sets it: a
+// frame the test has just observed on a stream (the stdout pump feeds the
+// reading before it publishes) or a write reply that returned after the clear.
+// One read, no poll, no deadline (SPEC-060 CDT-891 AC3).
+func cdt874IdleIs(t *testing.T, c *Client, want *bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		rep, err := c.Status()
-		if err != nil {
-			t.Fatalf("status: %v", err)
-		}
-		if cdt874IdleEq(rep.Idle, want) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("status idle = %s, want %s", cdt874IdleText(rep.Idle), cdt874IdleText(want))
-		}
-		time.Sleep(10 * time.Millisecond)
+	rep, err := c.Status()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !cdt874IdleEq(rep.Idle, want) {
+		t.Fatalf("status idle = %s, want %s", cdt874IdleText(rep.Idle), cdt874IdleText(want))
 	}
 }
 
-// cdt874AttachRetry attaches the stdout stream, retrying while the shim still
-// holds the slot of a client that just left.
-func cdt874AttachRetry(t *testing.T, c *Client) *Stream {
+// cdt874StreamText reads a stream until it carries want, or until the stream
+// ends: the frame is the event, so the read carries no wall-clock bound
+// (SPEC-060 CDT-891 AC3).
+func cdt874StreamText(t *testing.T, r io.Reader, want string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	buf := make([]byte, 0, 4096)
+	one := make([]byte, 1)
 	for {
+		n, err := r.Read(one)
+		if n > 0 {
+			buf = append(buf, one[0])
+			if strings.Contains(string(buf), want) {
+				return string(buf)
+			}
+		}
+		if err != nil {
+			t.Fatalf("stream carried %q, want %q (err %v)", buf, want, err)
+		}
+	}
+}
+
+// cdt874AttachStdout attaches the stdout stream. While the shim still holds the
+// slot of a client that just left, the test waits on that slot's release event
+// — the channel is closed when the client departs and when the runner's exit
+// closes the stream, so every path ends (SPEC-060 CDT-891 AC3).
+func cdt874AttachStdout(t *testing.T, c *Client, st *stream) *Stream {
+	t.Helper()
+	for {
+		released := st.slotReleased()
 		s, err := c.Attach(streamStdout)
 		if err == nil {
 			return s
 		}
-		if time.Now().After(deadline) {
+		if released == nil {
 			t.Fatalf("attach: %v", err)
 		}
-		time.Sleep(20 * time.Millisecond)
+		<-released
 	}
 }
 
@@ -119,87 +139,96 @@ func TestCdt874ShimIdleStatusTriStateAndWriteClear(t *testing.T) {
 		t.Fatalf("attach: %v", err)
 	}
 	defer s.Close()
-	readAllWithin(t, s.Conn, "ready", 5*time.Second)
+	cdt874StreamText(t, s.Conn, "ready")
 
-	// A decoded turn-end frame arms the reading.
+	// A decoded turn-end frame arms the reading: the frame observed on the
+	// stream is the event, and the pump feeds the reading before it publishes.
 	if _, err := c.Write("CDT874TURNEND\n", 0); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	readAllWithin(t, s.Conn, acpwire.TurnEndUpdate, 5*time.Second)
-	cdt874AwaitIdle(t, c, cdt874Bool(true))
+	cdt874StreamText(t, s.Conn, acpwire.TurnEndUpdate)
+	cdt874IdleIs(t, c, cdt874Bool(true))
 
 	// A successful write clears it: the session is being worked, and the fake
-	// session prints nothing for the plain line.
+	// session prints nothing for the plain line. The write reply returns after
+	// the clear, so it is the event this reading is read behind.
 	if _, err := c.Write("CDT874PLAIN\n", 0); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	cdt874AwaitIdle(t, c, cdt874Bool(false))
+	cdt874IdleIs(t, c, cdt874Bool(false))
 
 	// A later decoded turn-end re-arms it.
 	if _, err := c.Write("CDT874TURNEND\n", 0); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	readAllWithin(t, s.Conn, acpwire.TurnEndUpdate, 5*time.Second)
-	cdt874AwaitIdle(t, c, cdt874Bool(true))
+	cdt874StreamText(t, s.Conn, acpwire.TurnEndUpdate)
+	cdt874IdleIs(t, c, cdt874Bool(true))
 
 	// A decoded tool frame clears it.
 	if _, err := c.Write("CDT874TOOL\n", 0); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	readAllWithin(t, s.Conn, acpwire.ToolCallOpen, 5*time.Second)
-	cdt874AwaitIdle(t, c, cdt874Bool(false))
+	cdt874StreamText(t, s.Conn, acpwire.ToolCallOpen)
+	cdt874IdleIs(t, c, cdt874Bool(false))
 
 	// The prompt-response turn-end arm arms it too.
 	if _, err := c.Write("CDT874PROMPTEND\n", 0); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	readAllWithin(t, s.Conn, "stopReason", 5*time.Second)
-	cdt874AwaitIdle(t, c, cdt874Bool(true))
+	cdt874StreamText(t, s.Conn, "stopReason")
+	cdt874IdleIs(t, c, cdt874Bool(true))
 }
 
 // SPEC-058 AC2 (CDT-874-C3 Q5): the idle reading lives on the shim's own
-// server, not on a connection — it survives a detach, keeps decoding frames
-// buffered in the gap, and still answers after a reattach.
+// server, not on a connection — it survives a detach, keeps decoding the frames
+// that land in the gap, and still answers after a reattach. Each gap frame is
+// observed on the reattached stream, which hands over the gap's replay ahead of
+// any live byte.
 func TestCdt874ShimIdleSurvivesDetachGapAndReattach(t *testing.T) {
-	path := startShim(t, Spec{RunID: "run-cdt874-sticky",
-		Command: "/bin/sh", Args: []string{"-c", cdt874ShimScript()}})
+	streams := map[string]*stream{}
+	path := startShimConfig(t, Config{Spec: Spec{RunID: "run-cdt874-sticky",
+		Command: "/bin/sh", Args: []string{"-c", cdt874ShimScript()}}, streams: streams})
+	out := streams[streamStdout]
 	c := dialPath(t, path)
 	defer func() { _, _ = c.Stop(0) }()
 
-	// Arm the reading, attach a stream, then detach it.
+	// Arm the reading through a live frame on an attached stream, then detach it.
+	s := cdt874AttachStdout(t, c, out)
+	cdt874StreamText(t, s.Conn, "ready")
 	if _, err := c.Write("CDT874TURNEND\n", 0); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	cdt874AwaitIdle(t, c, cdt874Bool(true))
-	s, err := c.Attach(streamStdout)
-	if err != nil {
-		t.Fatalf("attach: %v", err)
-	}
-	readAllWithin(t, s.Conn, "ready", 5*time.Second)
+	cdt874StreamText(t, s.Conn, acpwire.TurnEndUpdate)
+	cdt874IdleIs(t, c, cdt874Bool(true))
 	_ = s.Close()
 
-	// A different connection still reads the same sticky reading.
-	cdt874AwaitIdle(t, c, cdt874Bool(true))
+	// A different connection reads the same sticky reading: the reading lives on
+	// the server, not on the connection that armed it.
+	cdt874IdleIs(t, c, cdt874Bool(true))
 
-	// While no client is attached, a tool frame lands in the gap and still
-	// clears the reading; a turn-end while unattached re-arms it.
+	// A tool frame written while no client is attached clears the reading, and
+	// the reattach's stream — the gap's replay ahead of any live byte — carries
+	// it. The frame on that stream is the event; the replay count is not, since
+	// a frame published after the attach arrives live (the counts are pinned by
+	// the gap tests in shim_test.go).
 	if _, err := c.Write("CDT874TOOL\n", 0); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	cdt874AwaitIdle(t, c, cdt874Bool(false))
+	s2 := cdt874AttachStdout(t, c, out)
+	defer s2.Close()
+	cdt874StreamText(t, s2.Conn, acpwire.ToolCallOpen)
+	cdt874IdleIs(t, c, cdt874Bool(false))
+
+	// A turn-end written into the second gap re-arms the reading, observed the
+	// same way through the third attach.
+	_ = s2.Close()
 	if _, err := c.Write("CDT874TURNEND\n", 0); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	cdt874AwaitIdle(t, c, cdt874Bool(true))
-
-	// Reattach: the gap replays both frames and the reading stands.
-	s2 := cdt874AttachRetry(t, c)
-	defer s2.Close()
-	if s2.Replayed == 0 {
-		t.Fatalf("reattach replayed %d bytes, want the gap frames", s2.Replayed)
-	}
-	readAllWithin(t, s2.Conn, acpwire.TurnEndUpdate, 5*time.Second)
-	cdt874AwaitIdle(t, c, cdt874Bool(true))
+	s3 := cdt874AttachStdout(t, c, out)
+	defer s3.Close()
+	cdt874StreamText(t, s3.Conn, acpwire.TurnEndUpdate)
+	cdt874IdleIs(t, c, cdt874Bool(true))
 }
 
 // SPEC-058 AC2 (CDT-874-C3 Q1/Q2/Q9): the wire shape is additive on protocol
@@ -305,5 +334,46 @@ func TestCdt874IdleReadingChunkBoundariesAndBound(t *testing.T) {
 	bounded.feed([]byte("\n" + turn + "\n"))
 	if got := bounded.snapshot(); got == nil || !*got {
 		t.Fatalf("frame after an oversized line = %s, want true", cdt874IdleText(got))
+	}
+}
+
+// gatedStdin is a runner stdin the test releases: Write blocks inside the write,
+// which is the window a reply frame lands in under CPU load.
+type gatedStdin struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *gatedStdin) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.entered) })
+	<-w.release
+	return len(p), nil
+}
+
+func (w *gatedStdin) Close() error { return nil }
+
+// SPEC-060 AC2 (CDT-891): the clear of a successful stdin write is ordered
+// before any frame the runner prints in response to those bytes. The pin blocks
+// the write, feeds the reply frame that write provokes through the window, and
+// releases the write: the clear-after-write ordering wipes that frame's arm.
+func TestCdt874IdleWriteClearIsOrderedBeforeTheReplyFrame(t *testing.T) {
+	s := &server{}
+	gate := &gatedStdin{entered: make(chan struct{}), release: make(chan struct{})}
+	s.stdin = gate
+
+	done := make(chan Reply, 1)
+	go func() { done <- s.write("CDT874TURNEND\n", 0) }()
+
+	<-gate.entered
+	s.idle.feed([]byte(cdt874TurnEndFrameLine() + "\n"))
+	close(gate.release)
+
+	if rep := <-done; !rep.OK {
+		t.Fatalf("the write reply = %+v, want OK", rep)
+	}
+	if got := s.idle.snapshot(); got == nil || !*got {
+		t.Fatalf("idle after the reply frame and the write's clear = %s, want true: "+
+			"the write's clear wiped the runner's answer (SPEC-060 AC2)", cdt874IdleText(got))
 	}
 }

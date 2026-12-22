@@ -732,75 +732,43 @@ func TestShimRunnerLiveRemovesAStaleSocket(t *testing.T) {
 	}
 }
 
-// serveResult carries one fixture shim's Serve result to the two readers it has:
-// the readiness loop, which must name a Serve that died at the bind, and the
-// cleanup, which must report how the shim ended. The write of err happens
-// before the close of done, so a reader that observed the close reads it under
-// the channel's own ordering — a drained channel can never hide the result from
-// the second reader.
-type serveResult struct {
-	done chan struct{}
-	err  error
-}
-
-// finished reports whether Serve has returned.
-func (r *serveResult) finished() bool {
-	select {
-	case <-r.done:
-		return true
-	default:
-		return false
-	}
-}
-
 // startShimServe is the one shim-serve lifecycle of this package's socket
-// fixtures: the Serve goroutine over sock with cfg, the readiness poll that
-// answers once the socket serves a live runner, and the cleanup that ends the
-// runner through the shim's stop verb and reports how Serve ended. Serve
-// ignores its context — the shim ends when its runner does (SPEC-044 CDT-829
-// AC5) — so a Serve that dies at the bind is named, never discarded
-// (SPEC-060 CDT-866 AC2). The readiness bound and poll are the fixtures' own
-// 10 s at 20 ms: nothing is raised, nothing is retried.
+// fixtures: the Serve goroutine over sock with cfg, the readiness on the shim's
+// own ready event, and the cleanup that ends the runner through the shim's stop
+// verb and reports how Serve ended. Serve ignores its context — the shim ends
+// when its runner does (SPEC-044 CDT-829 AC5) — so a Serve that dies at the
+// bind is named, never discarded (SPEC-060 CDT-866 AC2). The lifecycle itself is
+// testutil.StartShimServe, shared with the shim suite's fixture
+// (startShimConfig); the ready event is Serve's started line, written once the
+// socket is bound, the runner is spawned, and the accept loop runs, and the
+// fixture waits on it and on Serve's end, with no poll and no deadline
+// (SPEC-060 CDT-891 AC3).
 func startShimServe(t *testing.T, sock string, cfg shim.Config) (*shim.Client, shim.Reply) {
 	t.Helper()
 	cfg.SocketPath = sock
-	if cfg.Logf == nil {
-		cfg.Logf = func(string, ...any) {}
-	}
-	res := &serveResult{done: make(chan struct{})}
-	go func() {
-		res.err = shim.Serve(t.Context(), cfg)
-		close(res.done)
-	}()
+	res := testutil.StartShimServe(t, sock, shim.StartedLog, cfg.Logf,
+		func(ctx context.Context, logf func(string, ...any)) error {
+			cfg.Logf = logf
+			return shim.Serve(ctx, cfg)
+		})
 	c := shim.NewClient(sock)
-	var rep shim.Reply
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var err error
-		rep, err = c.Status()
-		if err == nil && rep.Running {
-			break
-		}
-		if res.finished() {
-			t.Fatalf("the shim's Serve ended before it served %s: %v", sock, res.err)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the shim never served %s: %v", sock, err)
-		}
-		time.Sleep(20 * time.Millisecond)
+	rep, err := c.Status()
+	if err != nil {
+		t.Fatalf("the shim's status on %s: %v", sock, err)
+	}
+	if !rep.Running {
+		t.Fatalf("the shim on %s serves no runner: %+v", sock, rep)
 	}
 	t.Cleanup(func() {
 		_, _ = shim.NewClient(sock).Stop(0)
-		select {
-		case <-res.done:
-			// The shim ends with its runner, so the stop verb's signal is the
-			// expected end; anything else Serve reports is a defect.
-			var exitErr *exec.ExitError
-			if res.err != nil && !errors.As(res.err, &exitErr) {
-				t.Errorf("the shim ended in an unexpected error: %v", res.err)
-			}
-		case <-time.After(10 * time.Second):
-			t.Error("the shim never ended with its runner")
+		// The shim ends with its runner, so the stop verb's signal is the
+		// expected end; anything else Serve reports is a defect. The end is the
+		// event — Serve returns when its runner exits, so there is nothing to
+		// bound.
+		<-res.Done
+		var exitErr *exec.ExitError
+		if res.Err != nil && !errors.As(res.Err, &exitErr) {
+			t.Errorf("the shim ended in an unexpected error: %v", res.Err)
 		}
 	})
 	return c, rep

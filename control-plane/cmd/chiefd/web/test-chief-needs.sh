@@ -714,7 +714,7 @@ else
       row AC4 "the lane seeds its three runs" "the journal holds three runs" \
         "the seed failed" FAIL
     else
-      PORT=$((23000 + (RANDOM % 900)))
+      PORT=$(chiefd_free_port 23000 23899)
       # cwd is the record root the plugin seam execs append-card.sh from, so the
       # writer resolves $MROOT to this temp home (skills/autopilot is the
       # checkout's own script, reached through the plugin manifest).
@@ -734,20 +734,14 @@ else
       CHIEFD_SPAWN_DIR="$WORK/mroot" \
         chiefd_spawn_served "$WORK" "$PORT" "$WORK/journal.db" "$WORK/chiefd.log" \
         "DEVTEAM_MROOT=$WORK/mroot"
-      # A bounded start; every wait below carries its own deadline.
-      DEADLINE=$((SECONDS + 20))
-      READY=0
-      while [ "$SECONDS" -lt "$DEADLINE" ]; do
-        if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/v1/runs" 2>/dev/null; then
-          READY=1; break
-        fi
-        if ! kill -0 "$CHIEFD_PID" 2>/dev/null; then break; fi
-        sleep 0.2
-      done
+      # A bounded start; every wait below carries its own deadline. The one
+      # law on top: a URL that answers while this lane's chiefd is already
+      # gone is a foreign server on the port, and the served rows never read it.
+      chiefd_wait_ready "$PORT"
       if [ "$READY" != "1" ]; then
         sed -n '1,10p' "$WORK/chiefd.log" >&2
         row AC4 "chiefd serves on loopback" "the API answers" \
-          "chiefd never answered in 20 s" FAIL
+          "$CHIEFD_READY_NOTE" FAIL
         chiefd_stop
       else
         code() { curl -s -o "$WORK/body.out" -w '%{http_code}' "http://127.0.0.1:$PORT$1"; }

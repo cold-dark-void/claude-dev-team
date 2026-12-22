@@ -270,6 +270,58 @@ chiefd_spawn_served() {
   CHIEFD_PGID=$CHIEFD_PID
 }
 
+# chiefd_free_port <lo> <hi> — a port the lane can own before it spawns. The
+# served lanes pick a port at random; a port another chiefd still listens on —
+# one an earlier lane run's stop leaked, hours ago — answers the readiness
+# probe with its own journal, and the lane's served rows then read a
+# stranger's serve while the lane's own journal gains nothing (the CDT-891 QA
+# bounce-2 flake: the title row read `200 / 0` because the row was written
+# into a deleted journal). The walk starts at a random port and answers the
+# first whose TCP connect is refused — a live listener's connect succeeds —
+# through bash's /dev/tcp, no tool beyond the shell the lanes run under.
+chiefd_free_port() {
+  local lo=$1 hi=$2 span p i=0
+  # Two statements: the span's arithmetic must read lo and hi after the local
+  # assignments land — one `local lo=… span=$((hi-lo+1))` line expands the
+  # arithmetic before the assignments are made, and under the lanes' set -u
+  # the function dies unbound.
+  span=$((hi - lo + 1))
+  p=$((lo + RANDOM % span))
+  while [ "$i" -lt "$span" ]; do
+    if ! (echo > "/dev/tcp/127.0.0.1/$p") 2>/dev/null; then
+      printf '%s\n' "$p" || return 1
+      return 0
+    fi
+    p=$((lo + (p - lo + 1) % span))
+    i=$((i + 1))
+  done
+  return 1
+}
+
+# chiefd_wait_ready <port> — the served lanes' bounded start wait, with the
+# one law that keeps the served rows the lane's own: a URL that answers while
+# the spawned chiefd is already gone is a foreign server that holds the port,
+# so READY stays 0 and the note names it instead of a serve the lane never
+# made. The deadline is the lanes' own 20 s — no bound moves.
+chiefd_wait_ready() {
+  local port=$1 deadline
+  deadline=$((SECONDS + 20))
+  READY=0
+  CHIEFD_READY_NOTE="chiefd never answered in 20 s"
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    if curl -fsS -o /dev/null "http://127.0.0.1:$port/v1/runs" 2>/dev/null; then
+      if chiefd_target_alive "$CHIEFD_PID" "$CHIEFD_PGID"; then
+        READY=1
+      else
+        CHIEFD_READY_NOTE="a foreign chiefd holds port $port — the answers are not the lane's serve"
+      fi
+      return 0
+    fi
+    chiefd_target_alive "$CHIEFD_PID" "$CHIEFD_PGID" || return 0
+    sleep 0.2
+  done
+}
+
 # chiefd_stop — stop the lane's chiefd: SIGTERM to its recorded group, SIGKILL
 # after a bounded wait, then reap the tracked pid. The group kill runs whether
 # or not the tracked pid lives: the spawn leads its own group (setsid) and an

@@ -1144,6 +1144,9 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 	// M8 — it writes no row, so the write is skipped and the loop exits below.
 	if hs.active() && ctx.Err() == nil {
 		if err := a.deliverHandshake(ctx, m, token, runID, proc, hs); err != nil {
+			if a.releaseLoopCancel(ctx, runID, proc, err) {
+				return ctx.Err()
+			}
 			a.stopQuiet(runID, proc, 0)
 			return err
 		}
@@ -1177,6 +1180,9 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				// named cause.
 				st, stateErr := m.State(ctx)
 				if stateErr != nil {
+					if a.releaseLoopCancel(ctx, runID, proc, stateErr) {
+						return ctx.Err()
+					}
 					a.stopQuiet(runID, proc, 0)
 					return fmt.Errorf("agent: state after heartbeat failure: %w", stateErr)
 				}
@@ -1188,10 +1194,16 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 					a.unloadParkedRunner(runID, proc)
 					return nil
 				}
+				if a.releaseLoopCancel(ctx, runID, proc, err) {
+					return ctx.Err()
+				}
 				a.stopQuiet(runID, proc, 0)
 				return fmt.Errorf("agent: heartbeat: %w", err)
 			}
 			if halted, err := m.Watchdog(ctx, a.owner(), token); err != nil {
+				if a.releaseLoopCancel(ctx, runID, proc, err) {
+					return ctx.Err()
+				}
 				a.stopQuiet(runID, proc, 0)
 				return fmt.Errorf("agent: watchdog: %w", err)
 			} else if halted {
@@ -1233,6 +1245,9 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			if parked, err := a.deliverSuspend(ctx, m, runID, proc, spawnSeq); parked {
 				return err
 			} else if err != nil {
+				if a.releaseLoopCancel(ctx, runID, proc, err) {
+					return ctx.Err()
+				}
 				a.releaseLoopLeg(runID, proc, adopted, "read the park", err)
 				return err
 			}
@@ -1241,6 +1256,9 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			if !pd.done {
 				settled, err := a.deliverPremise(ctx, m, token, runID, proc, pd, sessionID)
 				if err != nil {
+					if a.releaseLoopCancel(ctx, runID, proc, err) {
+						return ctx.Err()
+					}
 					a.stopQuiet(runID, proc, 0)
 					return err
 				}
@@ -1263,6 +1281,9 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			if !cd.done {
 				settled, err := a.deliverContinue(ctx, m, token, runID, proc, cd, sessionID)
 				if err != nil {
+					if a.releaseLoopCancel(ctx, runID, proc, err) {
+						return ctx.Err()
+					}
 					a.releaseLoopLeg(runID, proc, adopted, "deliver the continue prompt", err)
 					return err
 				}
@@ -1273,6 +1294,9 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				// the close: it kills the child and journals the halt.
 				return nil
 			} else if err != nil {
+				if a.releaseLoopCancel(ctx, runID, proc, err) {
+					return ctx.Err()
+				}
 				a.stopQuiet(runID, proc, 0)
 				return err
 			}
@@ -3077,6 +3101,27 @@ func (a *Agent) releaseQuiet(runID string, proc Process, grace time.Duration) {
 		return
 	}
 	a.stopQuiet(runID, proc, grace)
+}
+
+// releaseLoopCancel is a supervision leg's cancellation reading: the leg's
+// write failed because the caller closed the supervision context — chiefd's
+// quiet shutdown (SPEC-044 M8), which the loop's own ctx.Done case answers with
+// the restart's release. A SIGTERM and the loop's tick land on the same instant
+// and the select splits the two, so a leg can wake to find its first write
+// answering context.Canceled: that cause is the restart, not a lost lease, not
+// the runner's, and never a reason to signal a runner this agent only
+// reattached. The release is the quiet shutdown's own: a shim-supervised run
+// rides the restart with its turn (SPEC-044 CDT-829 AC6), a plain child stops
+// (M8), and the adopted runner is in no leg's hands at all (SPEC-044 CDT-840
+// AC1). ok is true when the cause is the cancellation, and the caller returns
+// the context's error.
+func (a *Agent) releaseLoopCancel(ctx context.Context, runID string, proc Process,
+	err error) bool {
+	if ctx.Err() == nil || !errors.Is(err, context.Canceled) {
+		return false
+	}
+	a.releaseQuiet(runID, proc, DefaultGrace)
+	return true
 }
 
 // stopQuiet stops a child and reports nothing: the exit that follows carries

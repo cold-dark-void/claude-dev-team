@@ -786,6 +786,13 @@ func TestCachedListReadsMatchTheFullFold(t *testing.T) {
 	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{slug: "read-cost"},
 		&fakeModels{model: "sonnet", source: "map"}, &fakePhone{})
 	ctx := context.Background()
+	// The parity is between two reads of one journal, and the quiet reading is a
+	// clock reading: the cached serve folds at its own instant, the full fold at
+	// the next, so on the 1 s stall limit this fixture pins, a fold that outlasts
+	// the bound answers needs_operator on one side only. One pinned clock is the
+	// one instant both reads read.
+	boardClock := time.Now().UTC()
+	c.Now = func() time.Time { return boardClock }
 
 	served, err := c.Details(ctx)
 	if err != nil {

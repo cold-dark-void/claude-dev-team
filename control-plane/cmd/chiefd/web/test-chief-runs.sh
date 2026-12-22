@@ -779,19 +779,15 @@ else
     sed -n '1,20p' "$WORK/build.log" >&2
     row AC2 "chiefd builds" "the binary builds" "the build failed" FAIL
   else
-    PORT=$((21000 + (RANDOM % 900)))
+    PORT=$(chiefd_free_port 21000 21899)
     chiefd_spawn_served "$WORK" "$PORT" "$WORK/journal.db" "$WORK/chiefd.log"
     # A bounded start: every path out of this loop carries the same deadline.
-    DEADLINE=$((SECONDS + 20))
-    READY=0
-    while [ "$SECONDS" -lt "$DEADLINE" ]; do
-      if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/v1/runs" 2>/dev/null; then READY=1; break; fi
-      if ! kill -0 "$CHIEFD_PID" 2>/dev/null; then break; fi
-      sleep 0.2
-    done
+    # A URL that answers while this lane's chiefd is already gone is a foreign
+    # server on the port, and the served rows never read it.
+    chiefd_wait_ready "$PORT"
     if [ "$READY" != "1" ]; then
       sed -n '1,10p' "$WORK/chiefd.log" >&2
-      row AC2 "chiefd serves on loopback" "the API answers" "chiefd never answered in 20 s" FAIL
+      row AC2 "chiefd serves on loopback" "the API answers" "$CHIEFD_READY_NOTE" FAIL
       chiefd_stop
     else
       code() { curl -s -o "$WORK/body.out" -w '%{http_code}' "http://127.0.0.1:$PORT$1"; }

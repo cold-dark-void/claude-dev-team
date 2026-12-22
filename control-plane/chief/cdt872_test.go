@@ -280,9 +280,18 @@ func cardLineAt(ts, gate, decision string) string {
 		`","decided_by":"operator","actor":"claude-opus-driver","run_id":"CDT-818"}` + "\n"
 }
 
-// dayStamp is a ledger stamp on the UTC day the Chief's clock reads.
-func dayStamp(offset time.Duration) string {
-	return time.Now().UTC().Add(offset).Format("2006-01-02T15:04:05Z")
+// digestClock is the digest fixture's clock: 12:00Z on the UTC day the Chief's
+// clock reads. The day the digest serves is a clock reading, so the fixture's
+// clock and its card stamps are the one pinned instant — a card stamped "two
+// hours ago" off the wall clock lands on the day before when the suite runs in
+// a UTC day's first two hours, and the digest serves no card.
+func digestClock() time.Time {
+	return time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
+}
+
+// dayStamp is a ledger stamp at an offset from the clock the Chief reads.
+func dayStamp(now time.Time, offset time.Duration) string {
+	return now.Add(offset).Format("2006-01-02T15:04:05Z")
 }
 
 // seedRunningAt leaves one running run on the ticket the test names.
@@ -301,10 +310,12 @@ func TestTheDigestReadServesTheDaysDecisionCards(t *testing.T) {
 	eng := newEngine(t)
 	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{slug: "CDT-818"},
 		&fakeModels{}, &fakePhone{})
+	noon := digestClock()
+	c.Now = func() time.Time { return noon }
 	seedRunningAt(t, eng, "CDT-818", "CDT-818")
 	plantShipCards(t, "CDT-818",
-		cardLineAt(dayStamp(-2*time.Hour), "plan-approve", "approve"),
-		cardLineAt(dayStamp(-48*time.Hour), "ship-choice", "merge"))
+		cardLineAt(dayStamp(noon, -2*time.Hour), "plan-approve", "approve"),
+		cardLineAt(dayStamp(noon, -48*time.Hour), "ship-choice", "merge"))
 	srv := httptest.NewServer(c.Handler())
 	t.Cleanup(srv.Close)
 

@@ -53,7 +53,21 @@ type Config struct {
 	// shim answers a report of nothing, so the host's limitation lands in the
 	// capability matrix instead of a probe promise.
 	Blockers func() (items []journal.Blocker, observed bool)
+	// streams is the registry Serve fills with its live streams, keyed by stream
+	// name ("stdout", "stderr"): the map the caller supplies, so a test of this
+	// package can read the slots out of the Config it handed over and wait on a
+	// slot's release instead of retrying the attach to a deadline
+	// (SPEC-060 CDT-891 AC3). Unexported with its element type: a supervisor
+	// outside this package reaches a stream through the socket's verbs, not
+	// through the Config. A nil map installs nothing. Filled before the socket
+	// serves, read-only afterwards.
+	streams map[string]*stream
 }
+
+// StartedLog is the line Serve writes once the socket is bound, the runner is
+// spawned, and the accept loop runs — the shim's ready event, which a supervisor
+// of a shim it spawned waits on (SPEC-060 CDT-891 AC3).
+const StartedLog = "shim %s: runner pid %d owns %s on %s (scope %s)"
 
 // Serve owns one runner process and serves its socket until the runner exits
 // and every attached stream has drained (SPEC-044 CDT-829 AC1/AC2). It removes
@@ -85,6 +99,9 @@ func Serve(ctx context.Context, cfg Config) error {
 		streams: map[string]*stream{streamStdout: {}, streamStderr: {}}}
 	for name, st := range s.streams {
 		st.name, st.logf = name, s.log
+		if cfg.streams != nil {
+			cfg.streams[name] = st
+		}
 	}
 	ln, err := listen(path)
 	if err != nil {
@@ -101,8 +118,8 @@ func Serve(ctx context.Context, cfg Config) error {
 		return err
 	}
 	go s.acceptLoop()
-	s.log("shim %s: runner pid %d owns %s on %s (scope %s)", s.cfg.Spec.RunID,
-		s.pid(), s.cfg.Spec.Command, path, s.cfg.Spec.ScopeUnit)
+	s.log(StartedLog, s.cfg.Spec.RunID, s.pid(), s.cfg.Spec.Command, path,
+		s.cfg.Spec.ScopeUnit)
 	go s.reap()
 
 	<-s.doneCh()
@@ -178,6 +195,12 @@ type stream struct {
 	// client that fell behind are named on the shim's log, never silent (AC1).
 	name string
 	logf func(string, ...any)
+
+	// released is closed the moment the live slot frees — the client left, or
+	// the runner's exit closed the stream. A supervisor that wants to reattach
+	// waits on it instead of retrying the attach to a deadline
+	// (SPEC-060 CDT-891 AC3).
+	released chan struct{}
 }
 
 // trimGap enforces AC1's bound on the gap buffer: the newest gapCap bytes are
@@ -587,13 +610,17 @@ func (s *server) write(data string, requestID int) Reply {
 	if !s.running() {
 		return Reply{Error: "shim: the runner has exited"}
 	}
+	// The epoch is taken before the bytes go in: the clear that follows the
+	// write is ordered ahead of any frame the runner prints in response to them,
+	// so that frame's reading stands (SPEC-060 CDT-891 AC2).
+	epoch := s.idle.mark()
 	if _, err := io.WriteString(s.stdin, data); err != nil {
 		return Reply{Error: fmt.Sprintf("shim: write: %v", err)}
 	}
 	// The session is being worked: a successful stdin write ends the idle
 	// reading (SPEC-058 AC1), the same clear Capture.NoteRequestID applies on
 	// the chiefd side. It covers OpWrite and OpSteer alike.
-	s.idle.clear()
+	s.idle.clearAfter(epoch)
 	if requestID != 0 {
 		s.exitMu.Lock()
 		if requestID > s.requestID {
@@ -662,6 +689,7 @@ func (s *server) stream(conn net.Conn, enc *json.Encoder, name string) {
 	ch := make(chan []byte, liveQueue)
 	st.ch = ch
 	st.conn = conn
+	st.released = make(chan struct{})
 	st.mu.Unlock()
 
 	// The shim learns that its client left by reading the stream connection: a
@@ -711,6 +739,7 @@ func (st *stream) detach(conn net.Conn) {
 		return
 	}
 	st.conn = nil
+	st.releaseLocked()
 	if q := st.ch; q != nil {
 		st.ch = nil
 		close(q)
@@ -731,6 +760,7 @@ func (st *stream) detachIntoGap(conn net.Conn, b []byte) {
 	defer st.mu.Unlock()
 	if st.conn == conn {
 		st.conn = nil
+		st.releaseLocked()
 		if q := st.ch; q != nil {
 			st.ch = nil
 			st.gap = append(st.gap, b...)
@@ -756,8 +786,27 @@ func (s *server) closeStreams() {
 			close(st.ch)
 			st.ch = nil
 		}
+		st.releaseLocked()
 		st.mu.Unlock()
 	}
+}
+
+// releaseLocked names the moment the live slot is free for the attach that
+// armed it. The caller holds st.mu.
+func (st *stream) releaseLocked() {
+	if ch := st.released; ch != nil {
+		st.released = nil
+		close(ch)
+	}
+}
+
+// slotReleased answers the release channel of the stream's current attach: the
+// channel closes when that client's slot frees, and is nil while no client
+// holds the slot.
+func (st *stream) slotReleased() <-chan struct{} {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.released
 }
 
 // watchExit streams the runner's one exit event, then closes.

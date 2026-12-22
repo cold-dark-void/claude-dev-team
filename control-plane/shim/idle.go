@@ -22,6 +22,11 @@ type idleReading struct {
 	line  []byte
 	idle  bool
 	known bool
+	// epoch counts the boundary frames applied to the reading. A stdin write
+	// takes it before the write and clears only while it stands unchanged, so
+	// the write's clear is ordered before any frame the runner prints in
+	// response to those bytes (SPEC-060 CDT-891 AC2).
+	epoch int64
 }
 
 // feed decodes one stdout chunk: bytes accumulate into the current line, and a
@@ -50,10 +55,10 @@ func (r *idleReading) apply(line []byte) {
 	}
 	s := string(line)
 	if acpwire.TurnEndFrame(s) {
-		r.idle, r.known = true, true
+		r.idle, r.known, r.epoch = true, true, r.epoch+1
 	}
 	if acpwire.ToolBoundaryFrame(s) {
-		r.idle, r.known = false, true
+		r.idle, r.known, r.epoch = false, true, r.epoch+1
 	}
 }
 
@@ -64,6 +69,27 @@ func (r *idleReading) clear() {
 	r.mu.Lock()
 	r.idle = false
 	r.mu.Unlock()
+}
+
+// mark takes the reading's epoch — the count of decoded boundary frames — for a
+// write that is about to deliver bytes to the runner's stdin.
+func (r *idleReading) mark() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.epoch
+}
+
+// clearAfter ends the idle reading for a successful stdin write that marked
+// epoch, and only while no boundary frame has decoded since (SPEC-060 CDT-891
+// AC2): a frame decoded inside that window is the runner's answer to the write,
+// so the write's clear is ordered ahead of it and must not wipe it.
+func (r *idleReading) clearAfter(epoch int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.epoch != epoch {
+		return
+	}
+	r.idle = false
 }
 
 // snapshot answers the current reading, nil while no boundary frame has been

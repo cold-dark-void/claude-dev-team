@@ -475,20 +475,16 @@ else
       sed -n '1,6p' "$WORK/seed.log" >&2
       row AC6 "the lane seeds a served run" "the journal holds one run" "the seed failed" FAIL
     else
-      PORT=$((22000 + (RANDOM % 900)))
+      PORT=$(chiefd_free_port 22000 22899)
       chiefd_spawn_served "$WORK" "$PORT" "$WORK/journal.db" "$WORK/chiefd.log" \
         "DEVTEAM_MROOT=$WORK/mroot"
-      # A bounded start; every wait below carries its own deadline.
-      DEADLINE=$((SECONDS + 20))
-      READY=0
-      while [ "$SECONDS" -lt "$DEADLINE" ]; do
-        if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/v1/runs" 2>/dev/null; then READY=1; break; fi
-        if ! kill -0 "$CHIEFD_PID" 2>/dev/null; then break; fi
-        sleep 0.2
-      done
+      # A bounded start; every wait below carries its own deadline. A URL that
+      # answers while this lane's chiefd is already gone is a foreign server
+      # on the port, and the served rows never read it.
+      chiefd_wait_ready "$PORT"
       if [ "$READY" != "1" ]; then
         sed -n '1,10p' "$WORK/chiefd.log" >&2
-        row AC8 "chiefd serves on loopback" "the API answers" "chiefd never answered in 20 s" FAIL
+        row AC8 "chiefd serves on loopback" "the API answers" "$CHIEFD_READY_NOTE" FAIL
         chiefd_stop
       else
         code() { curl -s -o "$WORK/body.out" -w '%{http_code}' "http://127.0.0.1:$PORT$1"; }

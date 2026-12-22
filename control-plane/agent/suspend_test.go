@@ -127,7 +127,7 @@ func TestSuspendBlockersReadsTheRunnersBoundary(t *testing.T) {
 	runID := "CDT-834-AC4"
 	dir := testutil.SocketRoot(t, "shim.sock")
 	sock := filepath.Join(dir, "shim.sock")
-	// The shared shim-serve lifecycle: the Serve goroutine, the readiness poll,
+	// The shared shim-serve lifecycle: the Serve goroutine, the ready event,
 	// and the stop that ends the runner (SPEC-044 CDT-829 AC5) — a Serve that
 	// dies at the bind is named, never discarded (SPEC-060 CDT-866 AC2).
 	_, _ = startShimServe(t, sock, shim.Config{Spec: shim.Spec{

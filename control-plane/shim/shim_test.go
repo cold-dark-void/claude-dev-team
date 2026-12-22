@@ -925,32 +925,29 @@ func TestDetachFoldsTheUndeliveredQueueIntoTheGap(t *testing.T) {
 }
 
 // startShimConfig serves one shim from a full Config and answers its socket
-// path once it is bound: the verb tests that need a reader (SPEC-054 AC4's
+// path once the shim is ready: testutil.StartShimServe is the one shim-serve
+// lifecycle of the socket fixtures, so the ready event is Serve's started line
+// (the socket is bound, the runner is spawned, and the accept loop runs) and a
+// Serve that dies on the way there is named, never polled to a deadline
+// (SPEC-060 CDT-891 AC3). The verb tests that need a reader (SPEC-054 AC4's
 // boundary report) ride it.
 func startShimConfig(t *testing.T, cfg Config) string {
 	t.Helper()
 	path := filepath.Join(testutil.SocketRoot(t, "shim.sock"), "shim.sock")
 	cfg.SocketPath = path
-	ready := make(chan error, 1)
-	go func() {
-		ready <- Serve(t.Context(), cfg)
-	}()
+	res := testutil.StartShimServe(t, path, StartedLog, cfg.Logf,
+		func(ctx context.Context, logf func(string, ...any)) error {
+			cfg.Logf = logf
+			return Serve(ctx, cfg)
+		})
 	t.Cleanup(func() {
 		_ = os.RemoveAll(filepath.Dir(path))
-		if err := <-ready; err != nil && !errors.Is(err, os.ErrProcessDone) {
+		<-res.Done
+		if err := res.Err; err != nil && !errors.Is(err, os.ErrProcessDone) {
 			t.Logf("shim serve: %v", err)
 		}
 	})
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if c, err := net.Dial("unix", path); err == nil {
-			_ = c.Close()
-			return path
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("no shim socket at %s", path)
-	return ""
+	return path
 }
 
 // AC4 (SPEC-054): the boundary report. Suspend asks the runner what its session

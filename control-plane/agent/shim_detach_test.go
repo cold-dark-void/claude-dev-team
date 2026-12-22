@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -213,5 +214,89 @@ func TestALoopLegReleaseLeavesTheAdoptedRunnerRunning(t *testing.T) {
 	a.releaseLoopLeg("CDT-840-child", stopped, false, "read the park", errors.New("journal is busy"))
 	if stopped.stops != 1 {
 		t.Errorf("the loop-leg release stopped its own child %d times, want 1", stopped.stops)
+	}
+}
+
+// SPEC-060 CDT-891 (the QA-bounce proof): the quiet shutdown IS the cancellation,
+// not a leg's own failure. chiefd's SIGTERM closes the supervision context and the
+// loop's tick is ready in the same instant, so the select splits the two and a leg
+// wakes to find its first write answering context.Canceled. That cause is chiefd's
+// restart (SPEC-044 M8), so the release is the restart release: the shim-supervised
+// runner rides with its turn (SPEC-044 CDT-829 AC6) and a runner this agent only
+// reattached is never signalled (SPEC-044 CDT-840 AC1). Pre-fix the leg's road
+// spoke Stop(0) — the upgrade's quiet shutdown SIGKILLed the runner it had just
+// adopted, which is how control-plane/cmd/chiefd's
+// TestRecoveryStartedShimRidesTheUpgrade failed 3/150 runs (2/100 on master, the
+// same assertion, no CDT-891 change involved).
+func TestACancelledLegReleaseLeavesTheAdoptedRunnerRiding(t *testing.T) {
+	a := &Agent{Diagnostics: io.Discard}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// A leg that failed for its own cause on a live context keeps its own road:
+	// this reading releases nothing.
+	live := newFakeShim(t, runningStatus(4242))
+	liveProc, err := newShimProcess(live, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatalf("attach the live-context shim: %v", err)
+	}
+	if a.releaseLoopCancel(context.Background(), "CDT-891-live", liveProc,
+		errors.New("journal is busy")) {
+		t.Error("a leg failure on a live context read as the quiet shutdown")
+	}
+	if got := atomic.LoadInt32(&live.closes); got != 0 {
+		t.Errorf("the live-context reading closed the shim connection %d times, want 0", got)
+	}
+
+	// A cancelled context whose leg failed for another cause is that cause: the
+	// cancellation reading answers only to the cancellation.
+	cause := newFakeShim(t, runningStatus(4242))
+	causeProc, err := newShimProcess(cause, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatalf("attach the other-cause shim: %v", err)
+	}
+	if a.releaseLoopCancel(ctx, "CDT-891-cause", causeProc, errors.New("journal is busy")) {
+		t.Error("a leg that failed for its own cause on a closed context read as the shutdown")
+	}
+	if got := atomic.LoadInt32(&cause.closes); got != 0 {
+		t.Errorf("the other-cause reading closed the shim connection %d times, want 0", got)
+	}
+
+	// The cancellation is the shutdown: the shim-supervised runner rides, with no
+	// verb past the shim.
+	fs := newFakeShim(t, runningStatus(4242))
+	proc, err := newShimProcess(fs, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatalf("attach the shim: %v", err)
+	}
+	if !a.releaseLoopCancel(ctx, "CDT-891", proc,
+		fmt.Errorf("agent: heartbeat: append the row: %w", context.Canceled)) {
+		t.Fatal("the leg the cancellation failed read as the leg's own failure, whose road " +
+			"stops the runner the restart is meant to hand over")
+	}
+	if got := fs.nStops(); got != 0 {
+		t.Errorf("the cancelled leg spoke %d stop verbs past the shim, want 0 "+
+			"(SPEC-044 CDT-829 AC6)", got)
+	}
+	if len(fs.signals) != 0 {
+		t.Errorf("the cancelled leg sent %v past the shim, want no signal", fs.signals)
+	}
+	if got := atomic.LoadInt32(&fs.closes); got != 1 {
+		t.Errorf("the cancelled-leg release closed the shim connection %d times, want the "+
+			"detach's 1", got)
+	}
+	if rep, err := fs.Status(); err != nil || !rep.Running {
+		t.Errorf("the shim reports %+v (err %v) after the cancelled-leg release, want a live "+
+			"runner", rep, err)
+	}
+
+	// A plain child is the quiet shutdown's other shape: M8 stops it, the restart
+	// re-spawns a fresh attempt.
+	child := &spyProcess{done: make(chan error, 1)}
+	if !a.releaseLoopCancel(ctx, "CDT-891-child", child, context.Canceled) {
+		t.Fatal("the cancelled leg read as the leg's own failure for a plain child")
+	}
+	if child.stops != 1 {
+		t.Errorf("the cancelled-leg release left its own child at %d stops, want 1", child.stops)
 	}
 }
