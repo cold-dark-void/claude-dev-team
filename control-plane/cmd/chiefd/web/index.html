@@ -24,9 +24,6 @@
   <div class="brand">
     <span class="brand-glyph" aria-hidden="true">C</span>
     <h1>Chief</h1>
-    <!-- CDT-763-F3 (driver item G3): the version is the artboard's .ws <i> —
-         Inter, 12px, t3. Mono is for logs, console run ids, and commands. -->
-    <p id="brand-version" class="brand-version"></p>
   </div>
   <nav class="viewnav" aria-label="Views" data-conf="sidebar">
     <button id="nav-triage" type="button" aria-current="page" aria-controls="board" data-conf="sidebar-link" title="Needs you">
@@ -49,15 +46,35 @@
       <span class="nav-label">Today</span>
     </button>
   </nav>
-  <!-- The rail's foot is chief-linear's .foot row: the node line (the one
-       shared #conn, the C5 E12 hostname · runner reading) and the collapse
-       icon at its right. -->
+  <!-- CDT-890 AC4: the rail's foot is the app's status block — the status
+       line (the day · the runs the page lists · the node reading), the
+       Needs-you `Now:` strip, and the version line, all left-aligned with the
+       brand text and muted. The node line (the one shared #conn, the C5 E12
+       hostname · runner reading) and the collapse icon keep their own row. -->
   <div class="rail-foot">
+    <p id="rail-status" class="rail-status" data-conf="rail-status" aria-live="polite">
+      <span id="timeline-count" class="rail-status-line" data-conf="timeline-head"
+        aria-live="polite"></span><span id="summary-when" class="summary-when"></span>
+    </p>
+    <!-- CDT-871 AC3 / CDT-890 AC4: "What is running" is ONE summary line, not a
+         second runs list. The counts are the served rows' own group readings
+         and the one link opens the Runs page's list mode. It lives in the
+         rail's foot; the phone keeps it as its own running strip (CDT-872 AC5). -->
+    <p id="needs-now" class="needs-now" role="status" data-conf="needs-now">
+      <span id="needs-now-icon" class="needs-now-icon" aria-hidden="true"></span>
+      <span id="needs-now-counts" class="needs-now-counts"></span>
+      <a id="needs-now-link" class="needs-now-link" href="/runs?view=list">Open Runs</a>
+    </p>
+    <!-- CDT-763-F3 (driver item G3): the served version, Inter in t3 — the
+         rail's footer line, no longer the brand row's (.ws <i>). -->
+    <p id="brand-version" class="brand-version"></p>
+    <div class="rail-foot-row">
     <p id="conn" class="conn node-status" data-state="down">
       <span class="dot" aria-hidden="true"></span><span id="conn-text">connecting…</span>
     </p>
     <button id="sidebar-toggle" type="button" aria-expanded="true"
       title="Collapse the sidebar"><span class="nav-glyph" aria-hidden="true"><svg class="glyph-collapse" aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M6.5 2.5v11"/></svg><svg class="glyph-expand" aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M9.5 2.5v11"/></svg></span><span class="nav-label">Collapse</span></button>
+    </div>
   </div>
 </header>
 
@@ -74,7 +91,8 @@
          built parts (app.js PAGE_HEADS): one canonical fragment, mounted. -->
     <header class="inbox-head page-head" data-page-head="needs">
       <i data-head="title"></i>
-      <span id="inbox-count" class="inbox-count" aria-label="Runs that need your decision">0</span>
+      <span id="inbox-count" class="inbox-count page-count"
+        aria-label="Runs that need your decision">0</span>
       <span id="mobile-badge" class="mobile-only mobile-badge" aria-label="Runs that need your decision">Nothing needs you</span>
       <!-- CDT-872 AC5 (docs/mockups/chief-journey/phone-needs.html): the phone's
            head ends in the node chip — the served hostname the rail's foot words.
@@ -84,15 +102,6 @@
       <span class="board-sp" aria-hidden="true"></span>
       <i data-head="verb"></i>
     </header>
-    <!-- CDT-871 AC3: "What is running" is ONE summary line, not a second runs
-         list. The counts are the served rows' own group readings and the one
-         link opens the Runs page's list mode. The home carries no runs-list
-         region marker and no run list besides the inbox's halt rows. -->
-    <p id="needs-now" class="needs-now" role="status" data-conf="needs-now">
-      <span id="needs-now-icon" class="needs-now-icon" aria-hidden="true"></span>
-      <span id="needs-now-counts" class="needs-now-counts"></span>
-      <a id="needs-now-link" class="needs-now-link" href="/runs?view=list">Open Runs</a>
-    </p>
     <section id="triage" class="triage">
       <section id="inbox" class="inbox" aria-label="Inbox">
         <p id="mobile-refusal" class="refusal mobile-only" role="status" hidden></p>
@@ -264,9 +273,11 @@
       <h1 id="summary-mobile-head" class="summary-mobile-head" data-conf="mobile-head">Today</h1>
       <span id="summary-mobile-badge" class="summary-mobile-badge" data-conf="need-badge"
         aria-label="Runs that need your decision"></span>
-      <i data-head="crumb"></i>
       <i data-head="title"></i>
-      <span id="summary-when" class="summary-when"></span>
+      <!-- CDT-890 render review (driver item B6): Today's header carries no
+           count. A bare number beside the page name answers no question — the
+           halts count speaks on the `Open the halts` verb, and the day's
+           counts ride the digest's own band. -->
       <span class="board-sp" aria-hidden="true"></span>
       <a id="summary-halts-link" class="b g summary-halts-link" href="/needs"
         data-conf="open-halts">Open the halts<em id="summary-halts-count"
@@ -302,7 +313,7 @@
         <p id="summary-working" class="box today-now" data-conf="today-working"></p>
       </section>
       <p class="today-note">Today is a digest: it names ships, decisions, and open
-        halts — the runs list lives only on the Runs page (CDT-864 AC4).</p>
+        halts — the runs list lives only on the Runs page.</p>
     </div>
   </section>
   <!-- CDT-868 AC1/AC5: the Runs page is ONE page. The list (the runs the
@@ -317,39 +328,47 @@
          to Needs you, the page title, the List · Board · Timeline switch, the
          page's one shared filter, and the Run a ticket verb. -->
     <header class="runs-head page-head" data-page-head="runs">
-      <i data-head="crumb"></i>
       <i data-head="title"></i>
+      <!-- CDT-890 AC4 / SCOPE-Q-2: the count is the visible row count of the
+           current state switch and Filter-menu filters — runsRows' own set. -->
+      <span id="runs-count" class="page-count" data-conf="runs-count"
+        aria-label="Runs listed">0</span>
+      <span class="board-sp" aria-hidden="true"></span>
+      <i data-head="verb"></i>
+    </header>
+    <!-- CDT-890 AC4 (SCOPE-Q-4): Runs alone carries row 2, the 40 px toolbar —
+         the view switch and the state switch in one 24 px segmented style, the
+         active filters as 24 px removable chips, and one 28 px Filter menu that
+         holds host and workflow. No select box sits in the header or toolbar,
+         and the page has no breadcrumb (it is a top-level page). -->
+    <div class="runs-toolbar page-toolbar" data-page-head="runs"
+        data-page-toolbar="runs" data-conf="runs-toolbar">
       <i data-head="modes"></i>
-      <!-- CDT-868 AC3: one filter, read by all three modes. The three state
-           tabs and the two cycling chips are the page's one choice; a mode
-           switch keeps it, and no mode carries a filter of its own. -->
-      <div id="runs-filters" class="runs-filters" role="group" aria-label="Filter runs"
-        data-conf="runs-filters">
+      <div id="runs-state" class="runs-state page-seg" role="group"
+        aria-label="Filter runs by state" data-conf="runs-filters">
         <button id="runs-filter-all" type="button" class="board-tab" data-filter="all"
           data-conf="filter-pill" aria-pressed="false"></button>
         <button id="runs-filter-active" type="button" class="board-tab" data-filter="active"
           data-conf="filter-pill" aria-pressed="true"></button>
         <button id="runs-filter-done" type="button" class="board-tab" data-filter="done"
           data-conf="filter-pill" aria-pressed="false"></button>
-        <button id="runs-filter-host" type="button" class="runs-chip"
-          data-conf="runs-filter" aria-pressed="false">Host: any</button>
-        <button id="runs-filter-workflow" type="button" class="runs-chip"
-          data-conf="runs-filter" aria-pressed="false">Workflow: any</button>
       </div>
       <span class="board-sp" aria-hidden="true"></span>
-      <!-- The lane count rides the head (CDT-763-C7 ruling G5) and names the
-           lanes timeline mode draws. -->
-      <p id="timeline-count" class="timeline-count" data-conf="timeline-head" aria-live="polite"></p>
-      <div class="runs-head-actions">
-        <!-- CDT-763-F3 (ruling T6, runs.html:12): the Filter ghost sits left of
-             Run ticket and discloses the filter row above it. -->
-        <button id="runs-filter-toggle" type="button" class="b g"
-          aria-expanded="true" aria-controls="runs-filters">
+      <div class="runs-filter-menu">
+        <button id="runs-filter-toggle" type="button" class="b g runs-filter-trigger"
+          aria-expanded="false" aria-controls="runs-filter-panel"
+          data-conf="filter-trigger">
           <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"
             stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4h11M4.5 8h7M6.5 12h3"/></svg>Filter</button>
-        <i data-head="verb"></i>
+        <!-- The menu's groups are built by app.js from the served rows
+             (host, workflow): one group per filter, one 24 px option per
+             value the run set carries. -->
+        <div id="runs-filter-panel" class="filter-panel" role="group"
+          aria-label="Filter runs" data-conf="filter-panel" hidden></div>
       </div>
-    </header>
+      <div id="runs-chips" class="runs-chips" role="group"
+        aria-label="Active filters" data-conf="runs-chips" hidden></div>
+    </div>
     <!-- CDT-868 AC5: the page's ONE runs-list region. It is the one container
          the three modes share, and it appears on no other page. -->
     <div id="runs-body" class="runs-body" data-region="runs-list" data-conf="runs-body">
@@ -423,7 +442,6 @@
       <!-- CDT-867 AC2: the Chat page's one header — the breadcrumb back to
            Needs you, the page title, and the Run a ticket verb. -->
       <header class="chat-head page-head" data-page-head="chat">
-        <i data-head="crumb"></i>
         <i data-head="title"></i>
         <p class="chat-sub" data-conf="chat-sub">Drives tickets to done, autopilot auto</p>
         <span class="board-sp" aria-hidden="true"></span>
@@ -467,7 +485,7 @@
       <dl id="chat-node-facts" class="chat-ctx-kv" aria-label="The node's facts"
         data-conf="chat-node-facts"></dl>
       <p class="chat-ctx-note">No runs list here — the rail's Runs page is the
-        only list (CDT-864 AC4).</p>
+        only list.</p>
     </aside>
   </section>
 

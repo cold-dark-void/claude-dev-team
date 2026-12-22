@@ -563,7 +563,10 @@ if [ ! -f "$UI_CSS" ]; then
 else
   row AC8 "the chief-linear sheet is read" "the checkout's design sheet" \
     "${UI_CSS#"$ROOT"/}" PASS
-  norm() { tr -d ' \t' | tr 'A-F' 'a-f'; }
+  # The census readings — norm, the sheet's sets, the theme blocks, the token
+  # chain, and the walk — ship once in test-shots-lib.sh (Copy-extract under
+  # SPEC-003); this lane owns its scope (the rules this ticket ships) and its
+  # rows, and copies none of them.
   # The rules this ticket ships: the summary line, the card's fact list, and the
   # verb picker, in light and in their dark pairs.
   NN_TSV=$(css_decls "$CSS" | awk -F'\t' \
@@ -572,10 +575,7 @@ else
   DECL_N=$(printf '%s\n' "$NN_TSV" | grep -c '' | tr -d ' ')
   COLOUR_TSV=$(printf '%s\n' "$NN_TSV" | awk -F'\t' \
     'tolower($2) ~ /^[ \t]*(color|background|background-color|border(-top|-right|-bottom|-left)?-color|border-color|outline-color|fill|stroke|box-shadow|text-shadow|caret-color|scrollbar-color)[ \t]*:/')
-  SHEET_TOKENS=$(tr '{};' '\n\n\n' < "$UI_CSS" \
-    | grep -oE '^[ \t]*--[a-z0-9-]+' | tr -d ' \t' | sort -u)
-  SHEET_LITS=$(tr '{};' '\n\n\n' < "$UI_CSS" \
-    | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' | norm | sort -u)
+  sheet_sets "$UI_CSS"
   if [ "$RULE_N" -gt 0 ] && [ "$DECL_N" -gt 0 ]; then
     row AC8 "the new surfaces' rules are in scope" "the lane's own rules" \
       "$RULE_N rules, $DECL_N declarations" PASS
@@ -596,44 +596,8 @@ else
   equals AC8 "every colour ink is a token, a sheet literal, or a keyword" "" "${NOINK% }"
   USED=$(printf '%s\n' "$COLOUR_TSV" | grep -oE 'var\(--[a-z0-9-]+\)' \
     | sed -e 's/^var(//' -e 's/)$//' | sort -u)
-  DECL_TSV=$(css_decls "$CSS")
-  LIGHT_DECL=$(printf '%s\n' "$DECL_TSV" | awk -F'\t' '$1 == ":root"')
-  DARK_DECL=$(printf '%s\n' "$DECL_TSV" | awk -F'\t' '$1 == "body.dark"')
-  tok_value() { # <theme decls> <token> -> the declared value, "" when absent
-    printf '%s\n' "$1" | awk -F'\t' -v tk="$2" '
-      index($2, tk ":") == 1 { v = $2; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t;]+$/, "", v); print v; exit }'
-  }
-  tok_final() { # <theme decls> <token> -> the value the token paints
-    local tsv=$1 tk=$2 d=0 v
-    while :; do
-      v=$(tok_value "$tsv" "$tk")
-      [ -n "$v" ] || { printf ''; return; }
-      case "$v" in
-        var\(--[a-z0-9-]*\))
-          tk=$(printf '%s' "$v" | sed -e 's/^var(--//' -e 's/)$//')
-          d=$((d + 1)); [ "$d" -lt 6 ] && continue
-          ;;
-      esac
-      printf '%s' "$v" | tr 'A-F' 'a-f'
-      return
-    done
-  }
-  SHEET_VALUES=$(tr '{};' '\n\n\n' < "$UI_CSS" \
-    | grep -oE -- '--[a-z0-9-]+:[ \t]*[^;}]+' \
-    | sed -e 's/^--[^:]*:[ \t]*//' -e 's/[ \t]*$//' | tr 'A-F' 'a-f' | sort -u)
-  Foreign=""
-  Both=""
-  for TK in $USED; do
-    for THEME in light dark; do
-      TSV="$LIGHT_DECL"
-      [ "$THEME" = dark ] && TSV="$DARK_DECL"
-      VAL=$(tok_final "$TSV" "$TK")
-      if [ -z "$VAL" ]; then Both="$Both $THEME:$TK"; continue; fi
-      printf '%s\n' "$SHEET_TOKENS" | grep -qx -- "$TK" && continue
-      printf '%s\n' "$SHEET_VALUES" | grep -qxF -- "$VAL" \
-        || Foreign="$Foreign $THEME:$TK($VAL)"
-    done
-  done
+  theme_decls "$CSS"
+  colour_census $USED
   equals AC8 "every colour token is a chief-linear colour" "" "${Foreign# }"
   equals AC8 "light and dark both define the tokens the new rules wear" "" "${Both# }"
 fi
@@ -1703,7 +1667,9 @@ SHOTS_LIB="$WEB/test-shots-lib.sh"
 for DEF in 'row\(\) \{' 'has\(\) \{' 'hasnt\(\) \{' 'count_is\(\) \{' 'equals\(\) \{' \
            'section\(\) \{' 'body_of\(\) \{' 'in_body\(\) \{' 'out_of_body\(\) \{' \
            'go_body\(\) \{' 'in_go\(\) \{' 'esc_close_arm\(\) \{' \
-           'pre_text\(\) \{' 'jq_r\(\) \{'; do
+           'pre_text\(\) \{' 'jq_r\(\) \{' 'norm\(\) \{' 'sheet_sets\(\) \{' \
+           'theme_decls\(\) \{' 'tok_value\(\) \{' 'tok_final\(\) \{' \
+           'colour_census\(\) \{'; do
   equals CX "test-shots-lib.sh ships $DEF once" "1" \
     "$(grep -cE "^$DEF" "$SHOTS_LIB")"
   equals CX "this lane copies no $DEF" "0" \

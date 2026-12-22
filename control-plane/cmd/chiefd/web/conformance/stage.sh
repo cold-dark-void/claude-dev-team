@@ -98,17 +98,42 @@ mkdir -p "$DEST"
 # screen keeps provenance.pick until a screen's artboard says otherwise).
 PICK=$(jq -r --arg s "$SCREEN" \
   '.provenance.picks[$s] // .provenance.pick // ""' "$HERE/fixture.json")
+# CDT-890 AC3: the geometry lane measures the same DOM in light and dark, so the
+# stage seeds the page's own theme key before app.js boots. Empty (the default)
+# seeds nothing and the page keeps its stored theme. CHIEF_STAGE_DS marks the
+# CDT-890 design-system matrix runs, whose extra rows geometry.js emits only
+# there.
+STAGE_THEME=${CHIEF_STAGE_THEME:-}
+case "$STAGE_THEME" in
+  light|dark) ;;
+  "") ;;
+  *) echo "stage: CHIEF_STAGE_THEME must be light or dark (got: $STAGE_THEME)" >&2; exit 2 ;;
+esac
+STAGE_DS=${CHIEF_STAGE_DS:+true}
+# CDT-890 AC5: the computed-DOM token audit's own flag — the AC5 screen set
+# (Detail, RunTicket, the board, the timeline, the phone) audits the shipped
+# DOM's token values without the AC3 matrix's head/toolbar geometry rows.
+STAGE_AUDIT=${CHIEF_STAGE_AUDIT:+true}
 {
   printf 'window.__conf='
   if [ "$MODE" = ref ]; then
     jq -nc --arg side "$MODE" --arg screen "$SCREEN" --arg pick "$PICK" \
-      '{side: $side, screen: $screen, pick: $pick, fixture: null, graph: null}'
+      --arg theme "$STAGE_THEME" --argjson ds "${STAGE_DS:-false}" \
+      --argjson audit "${STAGE_AUDIT:-false}" \
+      '{side: $side, screen: $screen, pick: $pick, fixture: null, graph: null,
+        theme: $theme, ds: $ds, audit: $audit}'
   else
     jq -nc --arg side "$MODE" --arg screen "$SCREEN" --arg pick "$PICK" \
+      --arg theme "$STAGE_THEME" --argjson ds "${STAGE_DS:-false}" \
+      --argjson audit "${STAGE_AUDIT:-false}" \
       --slurpfile fx "$HERE/fixture.json" --slurpfile gr "$GRAPH" \
-      '{side: $side, screen: $screen, pick: $pick, fixture: $fx[0], graph: $gr[0]}'
+      '{side: $side, screen: $screen, pick: $pick, fixture: $fx[0], graph: $gr[0],
+        theme: $theme, ds: $ds, audit: $audit}'
   fi
   printf ';\n'
+  if [ -n "$STAGE_THEME" ]; then
+    printf 'try{localStorage.setItem("chief.theme","%s");}catch(err){}\n' "$STAGE_THEME"
+  fi
 } > "$DEST/conf-boot.js"
 
 if [ "$MODE" = live ] || [ "$MODE" = render ]; then

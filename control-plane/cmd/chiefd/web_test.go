@@ -210,9 +210,59 @@ func shellPageHTML(t *testing.T, page, js string) string {
 		out = out[:at] + filled + out[at+end:]
 	}
 	if n := strings.Count(out, `<i data-head=`); n != 0 {
+		// CDT-890 AC4: the Runs toolbar is the header's row 2 and mounts the
+		// mode group itself. app.js's renderPageHeads fills every element that
+		// carries the page's own data-page-head mark, so the fill walks the
+		// remaining mounts the same way — the nearest data-page-head ahead of
+		// the mount names the page, and the page's PAGE_HEADS row names the
+		// fragment.
+		for strings.Contains(out, `<i data-head=`) {
+			at := strings.Index(out, `<i data-head=`)
+			end := strings.Index(out[at:], "</i>")
+			if at < 0 || end < 0 {
+				t.Errorf("%d page-header mounts are left unpainted: a part ships no fragment", n)
+				break
+			}
+			tag := out[at : at+end+len("</i>")]
+			part := regexp.MustCompile(`data-head="([^"]+)"`).FindStringSubmatch(tag)
+			page := lastDataPageHead(out[:at])
+			if part == nil || page == "" {
+				t.Errorf("%d page-header mounts are left unpainted: a part ships no fragment", n)
+				break
+			}
+			out = out[:at] + shellPartHTML(t, js, part[1], shellHeadRowByPage(t, js, page)) + out[at+end+len("</i>"):]
+		}
+	}
+	if n := strings.Count(out, `<i data-head=`); n != 0 {
 		t.Errorf("%d page-header mounts are left unpainted: a part ships no fragment", n)
 	}
 	return out
+}
+
+// lastDataPageHead is the data-page-head value nearest before at — the page key
+// app.js's `[data-page-head="<page>"]` selector gives a mounted part.
+func lastDataPageHead(before string) string {
+	i := strings.LastIndex(before, `data-page-head="`)
+	if i < 0 {
+		return ""
+	}
+	rest := before[i+len(`data-page-head="`):]
+	j := strings.Index(rest, `"`)
+	if j < 0 {
+		return ""
+	}
+	return rest[:j]
+}
+
+// shellHeadRowByPage is the PAGE_HEADS row whose page key is page.
+func shellHeadRowByPage(t *testing.T, js, page string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)\{ head: "[^"]*", page: "` + regexp.QuoteMeta(page) + `",`).
+		FindStringIndex(js)
+	if m == nil {
+		t.Fatalf("app.js's PAGE_HEADS names no page %q", page)
+	}
+	return shellHeadRow(t, js, regexp.MustCompile(`head: "([^"]*)"`).FindStringSubmatch(js[m[0]:])[1])
 }
 
 // shellHeadHTML is one page header as the page paints it: the shipped head,
@@ -228,7 +278,36 @@ func shellHeadHTML(t *testing.T, page, js, head string) string {
 	if end < 0 {
 		t.Fatalf("the %s head never closes", head)
 	}
-	return doc[start : start+end]
+	block := doc[start : start+end]
+	// CDT-890 AC4: a page's header is its rows — the 48 px head plus the 40 px
+	// toolbar that follows it. The page's header reads as both, so a pin that
+	// names the view switch, the state switch, or the Filter menu reads the
+	// header the operator sees.
+	if at := strings.Index(doc[start+end:], `<div class="runs-toolbar page-toolbar"`); at >= 0 {
+		block += shellDivBlock(doc, start+end+at)
+	}
+	return block
+}
+
+// shellDivBlock is the div that opens at open, through its own close.
+func shellDivBlock(doc string, open int) string {
+	depth := 0
+	for i := open; i < len(doc); {
+		switch {
+		case strings.HasPrefix(doc[i:], "</div>"):
+			depth--
+			if depth == 0 {
+				return doc[open : i+len("</div>")]
+			}
+			i += len("</div>")
+		case strings.HasPrefix(doc[i:], "<div"):
+			depth++
+			i += len("<div")
+		default:
+			i++
+		}
+	}
+	return doc[open:]
 }
 
 var (
@@ -1304,7 +1383,7 @@ func TestTheThemeSwitchIsTheOsSettingPlusThePersistedToggle(t *testing.T) {
 	// The narrow rules keep the single column at phone width: the facts
 	// strip and the meta grid collapse, the inbox row wraps.
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`(?s)@media \(max-width: 620px\) \{.*\.facts \{ grid-template-columns: repeat\(auto-fit, minmax\(8rem, 1fr\)\); \}`))
+		`(?s)@media \(max-width: 620px\) \{.*\.facts \{ grid-template-columns: repeat\(auto-fit, minmax\(var\(--l-128\), 1fr\)\); \}`))
 	mustMatch(t, "style.css", css, regexp.MustCompile(
 		`(?s)@media \(max-width: 620px\) \{.*\.inbox-pick \{ flex-basis: 100%; \}`))
 }
@@ -1314,16 +1393,116 @@ func TestTheThemeSwitchIsTheOsSettingPlusThePersistedToggle(t *testing.T) {
 // the lane has no JS runtime — and each one names the structure the
 // operator's acceptance lines pin.
 
-// cssBlock returns the body of one selector rule from the shipped
-// stylesheet, so a token pin reads the rule it belongs to.
+// cssBlock reads the rules the cascade answers with: every TOP-LEVEL rule whose
+// selector list names this selector exactly, merged with the later declaration
+// winning per property. The sheet states one selector in a base rule and a later
+// amendment, and a reading of the first block alone pins the shadowed rule — a
+// deleted rule and a live one are the same witness only when the reader reads
+// the winner (CDT-890 rework 9). Scoped rules (`body[data-view="runs"] .x`) name
+// other selectors, and rules nested in an at-rule (`@media`, `@font-face`) are
+// the narrow page's own truth, so both stay out of this reading.
 func cssBlock(t *testing.T, css, selector string) string {
 	t.Helper()
-	re := regexp.MustCompile(`(?s)` + regexp.QuoteMeta(selector) + ` \{([^}]*)\}`)
-	m := re.FindStringSubmatch(css)
-	if m == nil {
+	merged := []string{}
+	seen := map[string]int{} // property -> slot, so the winner replaces in place
+	found := 0
+	for _, r := range cssTopRules(css) {
+		if r.atDepth > 0 || !cssSelectorNames(r.selector, selector) {
+			continue
+		}
+		found++
+		for _, decl := range strings.Split(r.body, ";") {
+			name, _, ok := strings.Cut(decl, ":")
+			if !ok {
+				continue
+			}
+			if name = strings.TrimSpace(name); name == "" {
+				continue
+			}
+			text := strings.TrimSpace(decl)
+			if at, ok := seen[name]; ok {
+				merged[at] = text // the later rule wins; the declaration stays verbatim
+				continue
+			}
+			seen[name] = len(merged)
+			merged = append(merged, text)
+		}
+	}
+	if found == 0 {
 		t.Fatalf("style.css ships no %s rule", selector)
 	}
-	return m[1]
+	return "\n  " + strings.Join(merged, ";\n  ") + ";"
+}
+
+// cssSelectorNames reports whether a rule's selector list names one selector
+// exactly: ".a, .b { … }" names both, "body .b { … }" names neither.
+func cssSelectorNames(list, selector string) bool {
+	want := strings.Join(strings.Fields(selector), " ")
+	if strings.Join(strings.Fields(list), " ") == want {
+		return true // the pin names the whole list, commas and all
+	}
+	for _, one := range strings.Split(list, ",") {
+		if strings.Join(strings.Fields(one), " ") == want {
+			return true
+		}
+	}
+	return false
+}
+
+// cssTopRule is one rule block: its selector list, its declaration body, and the
+// number of at-rule blocks enclosing it (0 = a top-level rule).
+type cssTopRule struct {
+	selector string
+	body     string
+	atDepth  int
+}
+
+// cssTopRules scans the sheet in order, brace-framed, comments stripped. A block
+// whose selector begins with `@` is an at-rule; the rules it wraps carry its
+// depth, so the desktop reading stays out of the media queries.
+func cssTopRules(css string) []cssTopRule {
+	text := cssComments.ReplaceAllString(css, " ")
+	out := []cssTopRule{}
+	sels := []string{}
+	at := []bool{}
+	var frame strings.Builder
+	bodyStart := -1
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '{':
+			sel := strings.Join(strings.Fields(frame.String()), " ")
+			sels = append(sels, sel)
+			at = append(at, strings.HasPrefix(sel, "@"))
+			frame.Reset()
+			bodyStart = i + 1
+		case '}':
+			if len(sels) > 0 && bodyStart >= 0 && bodyStart <= i {
+				sel := sels[len(sels)-1]
+				outer := 0
+				for _, a := range at[:len(at)-1] {
+					if a {
+						outer++
+					}
+				}
+				if !strings.HasPrefix(sel, "@") {
+					out = append(out, cssTopRule{
+						selector: sel,
+						body:     text[bodyStart:i],
+						atDepth:  outer,
+					})
+				}
+			}
+			if len(sels) > 0 {
+				sels = sels[:len(sels)-1]
+				at = at[:len(at)-1]
+			}
+			frame.Reset()
+			bodyStart = -1
+		default:
+			frame.WriteByte(text[i])
+		}
+	}
+	return out
 }
 
 // AC1: the home is the two-pane triage and nothing else. The inbox list
@@ -1365,7 +1544,7 @@ func TestTheHomeIsTheTwoPaneTriage(t *testing.T) {
 	// The inbox column is the artboard's (needs.html:7): the 340 px pane with
 	// its line edge.
 	inbox := cssBlock(t, css, ".inbox")
-	for _, want := range []string{"width: 340px", "border-right: 1px solid var(--line)"} {
+	for _, want := range []string{"width: var(--l-340)", "border-right: 1px solid var(--line)"} {
 		if !strings.Contains(inbox, want) {
 			t.Errorf("style.css inbox pane lacks %q: the needs artboard column did not land", want)
 		}
@@ -1433,14 +1612,18 @@ func TestTheDecisionPaneIsChoiceCards(t *testing.T) {
 		t.Error("style.css ships no flex choice row: the cards are the artboard's .opt row")
 	}
 	card := cssBlock(t, css, ".choice-card")
-	for _, want := range []string{"border-radius: 8px", "padding: 12px 14px", "flex: 1"} {
+	for _, want := range []string{"border-radius: var(--r-card)", "padding: var(--s-3) var(--s-3)", "flex: 1"} {
 		if !strings.Contains(card, want) {
 			t.Errorf("the choice card CSS lacks %q: the cards are shrinking to buttons", want)
 		}
 	}
 	if !strings.Contains(cssBlock(t, css, ".choice-card.on"),
-		"box-shadow: 0 0 0 1px var(--t1) inset") {
+		"box-shadow: var(--ring)") {
 		t.Error("the chosen card carries no t1 ring: the artboard's .opt.on")
+	}
+	if !strings.Contains(cssBlock(t, css, ":root"),
+		"--ring: 0 0 0 1px var(--t1) inset") {
+		t.Error(":root declares no --ring wash: the chosen card's ring has no token to ride (AC2)")
 	}
 
 	// The three cards, each with its label, effect line, and the
@@ -1520,10 +1703,10 @@ func TestTheRunDetailMatchesTheArtboard(t *testing.T) {
 	// The det pane is the artboard's 300 px column with the 96 px props grid;
 	// the output box is the theme's own sunk log (T15 — the console follows
 	// the theme, so the output island is --sunk on --line in both themes).
-	if !strings.Contains(cssBlock(t, css, ".detail-det"), "width: 300px") {
+	if !strings.Contains(cssBlock(t, css, ".detail-det"), "width: var(--l-300)") {
 		t.Error("style.css ships not the artboard's 300px det pane (detail.html)")
 	}
-	if !strings.Contains(cssBlock(t, css, ".props"), "grid-template-columns: 96px 1fr") {
+	if !strings.Contains(cssBlock(t, css, ".props"), "grid-template-columns: var(--l-96) 1fr") {
 		t.Error("style.css ships no 96px props grid")
 	}
 	mustMatch(t, "style.css", css, regexp.MustCompile(
@@ -1563,8 +1746,8 @@ func TestTheVisualLanguageIsTheChiefLinearSet(t *testing.T) {
 	root := cssBlock(t, css, ":root")
 	for _, want := range []string{
 		"--app:#fff", "--side:#f8f8f9", "--sunk:#f6f6f7", "--hover:#f1f1f3",
-		"--line:#ebebee", "--line2:#e2e2e6", "--t1:#1c1c1f", "--t2:#6b6b74",
-		"--t3:#a1a1a9", "--btn:#1c1c1f", "--btn-t:#fff", "--chip:#fff",
+		"--line: #ebebee", "--line-subtle: #e2e2e6", "--t1:#1c1c1f", "--t2:#6b6b74",
+		"--t3:#a1a1a9", "--btn: var(--accent)", "--accent: #1c1c1f", "--btn-t:#fff", "--chip:#fff",
 		"--q:#9a9aa3", "--run:#d9a520", "--stall:#e07a2e", "--stop:#e5484d",
 		"--done:#5e6ad2", "--ok:#30a46c",
 	} {
@@ -1576,8 +1759,8 @@ func TestTheVisualLanguageIsTheChiefLinearSet(t *testing.T) {
 	dark := cssBlock(t, css, "body.dark")
 	for _, want := range []string{
 		"--app:#111113", "--side:#0c0c0e", "--sunk:#161618", "--hover:#1c1c1f",
-		"--line:#222226", "--line2:#2c2c31", "--t1:#ececef", "--t2:#8e8e97",
-		"--t3:#5f5f67", "--btn:#ececef", "--btn-t:#111113", "--chip:#19191c",
+		"--line: #222226", "--line-subtle: #2c2c31", "--t1:#ececef", "--t2:#8e8e97",
+		"--t3:#5f5f67", "--btn: var(--accent)", "--accent: #ececef", "--btn-t:#111113", "--chip:#19191c",
 	} {
 		if !strings.Contains(dark, want) {
 			t.Errorf("body.dark lacks %q: the chief-linear dark set did not land", want)
@@ -1790,7 +1973,7 @@ func TestTheStateTableWordsAndIconsEveryState(t *testing.T) {
 		regexp.MustCompile(`\[data-state="needs"\] \{ --st: var\(--st-halted\); \}`))
 	mustMatch(t, "style.css", css,
 		regexp.MustCompile(`\[data-state="no_start"\] \{ --st: var\(--st-failed\); \}`))
-	for _, block := range []string{"root", "body.dark"} {
+	for _, block := range []string{":root", "body.dark"} {
 		body := cssBlock(t, css, block)
 		for _, tok := range []string{"--st-halted:", "--st-failed:"} {
 			if !strings.Contains(body, tok) {
@@ -1960,8 +2143,8 @@ func TestTheDarkThemeIsTheChiefLinearSet(t *testing.T) {
 	dark := cssBlock(t, css, "body.dark")
 	for _, token := range []string{
 		"--app:#111113", "--side:#0c0c0e", "--sunk:#161618", "--hover:#1c1c1f",
-		"--line:#222226", "--line2:#2c2c31", "--t1:#ececef", "--t2:#8e8e97",
-		"--t3:#5f5f67", "--btn:#ececef", "--btn-t:#111113", "--chip:#19191c",
+		"--line: #222226", "--line-subtle: #2c2c31", "--t1:#ececef", "--t2:#8e8e97",
+		"--t3:#5f5f67", "--btn: var(--accent)", "--accent: #ececef", "--btn-t:#111113", "--chip:#19191c",
 	} {
 		if !strings.Contains(dark, token) {
 			t.Errorf("body.dark lacks the chief-linear token %q", token)
@@ -3260,7 +3443,7 @@ func TestTheStoppedRowCarriesTheArtboardPlainStyleInBothThemes(t *testing.T) {
 
 	mustMatch(t, "style.css", css,
 		regexp.MustCompile(`\[data-state="stopped"\] \{ --st: var\(--st-stopped\); \}`))
-	for _, block := range []string{"root", "body.dark"} {
+	for _, block := range []string{":root", "body.dark"} {
 		body := cssBlock(t, css, block)
 		if !strings.Contains(body, "--st-stopped:") {
 			t.Errorf("%s defines no --st-stopped token: the stopped label is unreadable in that theme", block)
@@ -3270,7 +3453,7 @@ func TestTheStoppedRowCarriesTheArtboardPlainStyleInBothThemes(t *testing.T) {
 	// carries the colour, the label never does. The needs row's meta (the
 	// artboard's .c line) is that grey text; the icon node replaced the kind
 	// word (T13).
-	if !strings.Contains(cssBlock(t, css, "root"), "--st-stopped: #6b6b74") {
+	if !strings.Contains(cssBlock(t, css, ":root"), "--st-stopped: #6b6b74") {
 		t.Error("the light --st-stopped token is not the state text grey (T17)")
 	}
 	kind := cssBlock(t, css, ".inbox-meta")
@@ -5458,7 +5641,7 @@ func TestTheSummaryViewIsBuiltNotPlaceholder(t *testing.T) {
 	// artboard's needs row leads with the five status icons.
 	mustMatch(t, "app.js", webAsset(t, "app.js"), regexp.MustCompile(
 		`(?s)function todayLine\(className, href, r, words, tag, at\) \{.*stateIconNode\(r\)`))
-	if !strings.Contains(cssBlock(t, css, ".summary-wrap"), "max-width: 760px") {
+	if !strings.Contains(cssBlock(t, css, ".summary-wrap"), "max-width: var(--l-760)") {
 		t.Error(".summary-wrap ships no 760 px cap: the artboard's column is centred at 760")
 	}
 	narrow := regexp.MustCompile(`(?s)@media \(max-width: 620px\) \{(.*?)\n\}`).FindStringSubmatch(css)
@@ -5475,7 +5658,7 @@ func TestTheSummaryViewIsBuiltNotPlaceholder(t *testing.T) {
 		t.Error("the Summary scope re-declares the palette: the per-view scopes died (T15)")
 	}
 	mustMatch(t, "style.css", css,
-		regexp.MustCompile(`(?s)#summary-headline \{[^}]*font-size: 20px[^}]*font-weight: 600[^}]*\}`))
+		regexp.MustCompile(`(?s)#summary-headline \{[^}]*font-size: var\(--t-display\)[^}]*font-weight: var\(--w-600\)[^}]*\}`))
 	// The artboard's greys are the tokens: the boxes draw var(--line) frames,
 	// the rows read the t2/t3 ink, and no rule re-declares a surface.
 	for _, sel := range []string{".box", ".line-ti", ".today-count-w", ".today-now"} {
@@ -5928,8 +6111,8 @@ func TestTheBoardListsEveryRunByStateHostTicketAndAge(t *testing.T) {
 	// The runs head is the artboard's: the three tabs (All, Active, Done) and
 	// the Run-ticket verb (runs.html:4).
 	mustMatch(t, "index.html", page, regexp.MustCompile(
-		`(?s)<div id="runs-filters"[^>]*>.*id="runs-filter-all".*id="runs-filter-active".*`+
-			`id="runs-filter-done"`))
+		`(?s)<div id="runs-state"[^>]*data-conf="runs-filters"[^>]*>.*id="runs-filter-all".*`+
+			`id="runs-filter-active".*id="runs-filter-done"`))
 
 	// The mount points and the refresh: the rows land in the board view and
 	// follow the board's cadence, and an empty journal says so in words.
@@ -6189,9 +6372,9 @@ func TestTheBoardDrawerShipsTheSteerComposer(t *testing.T) {
 	// The composer is the artboard's field (runs.html:28): full width, the
 	// secondary edge, the app face, 13 px.
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`(?s)\.board-steer \{[^}]*display: flex;[^}]*margin: 14px 0 0;`))
+		`(?s)\.board-steer \{[^}]*display: flex;[^}]*margin: var\(--s-3\) 0 0;`))
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`(?s)\.board-steer textarea \{[^}]*width: 100%;[^}]*border: 1px solid var\(--line2\);[^}]*background: var\(--app\);`))
+		`(?s)\.board-steer textarea \{[^}]*width: 100%;[^}]*border: 1px solid var\(--line-subtle\);[^}]*background: var\(--app\);`))
 }
 
 // AC3: the drawer's verbs are the SAME gate the run page reads — the shipped
@@ -6313,7 +6496,7 @@ func TestTheBoardViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 	if !strings.Contains(cssBlock(t, css, ".board-layout"), "display: flex") {
 		t.Error(".board-layout ships no flex rule: the pane is not beside the list")
 	}
-	if !strings.Contains(cssBlock(t, css, "body[data-view=\"runs\"][data-runs-mode=\"list\"] .board-det"), "width: 368px") {
+	if !strings.Contains(cssBlock(t, css, "body[data-view=\"runs\"][data-runs-mode=\"list\"] .board-det"), "width: var(--l-368)") {
 		t.Error(".board-det carries not the artboard's 368 px pane (runs.html)")
 	}
 	if strings.Contains(cssBlock(t, css, ".board-state"), "var(--st") {
@@ -6336,9 +6519,9 @@ func TestTheBoardViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 	// header's width and the desktop main's margin. The board's own fluid
 	// formula and rail overrides died with the shared rail.
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`body\[data-screen="desktop"\] \{ --rail: 224px; \}`))
+		`body\[data-screen="desktop"\] \{ --rail: var\(--l-224\); \}`))
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`body\[data-screen="desktop"\]\[data-rail="collapsed"\] \{ --rail: 60px; \}`))
+		`body\[data-screen="desktop"\]\[data-rail="collapsed"\] \{ --rail: var\(--l-60\); \}`))
 	if n := strings.Count(css, "var(--rail)"); n != 2 {
 		t.Errorf("style.css pays the rail back in %d rules, want 2 (the header's width, the desktop main's margin)", n)
 	}
@@ -6884,7 +7067,7 @@ func TestNoRunEverLeavesTheKanbanBoard(t *testing.T) {
 	// (Kanban.dc.html:43 — 11 px, normal leading, no border) fits the board's
 	// 18 px card top line.
 	hostBox := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="board"] .kanban-host`)
-	for _, want := range []string{"font-size: 11px", "line-height: normal", "border: 0"} {
+	for _, want := range []string{"font-size: var(--t-meta)", "line-height: var(--lh-meta)", "border: 0"} {
 		if !strings.Contains(hostBox, want) {
 			t.Errorf("the kanban host chip ships no %s: the chip must fit the board's "+
 				"18 px card top line", want)
@@ -6933,7 +7116,7 @@ func TestTheConsoleListIsFlatRowsByDefault(t *testing.T) {
 	// The list's controls ride the page head, and the rows follow them inside
 	// the one runs region (CDT-868 AC1/AC5): filters < rows, behind the nav.
 	head := strings.Index(page, `data-page-head="runs"`)
-	filters := strings.Index(page, `id="runs-filters"`)
+	filters := strings.Index(page, `data-conf="runs-filters"`)
 	region := strings.Index(page, `data-region="runs-list"`)
 	rows := strings.Index(page, `id="board-rows"`)
 	if head < 0 || filters < 0 || region < 0 || rows < 0 {
@@ -7300,7 +7483,7 @@ func TestThePhoneRowTitlesTruncateToTheirOneLine(t *testing.T) {
 			}
 		}
 	}
-	if !cssRulesLastState(rules, "a.line", "font-size: 13px") {
+	if !cssRulesLastState(rules, "a.line", "font-size: var(--t-body)") {
 		t.Error(`a.line ships no font-size: 13px: the digest row wears the canvas type (QA F7)`)
 	}
 	for _, sel := range []string{".line-ti", ".line-id", "a.line"} {
@@ -7313,8 +7496,8 @@ func TestThePhoneRowTitlesTruncateToTheirOneLine(t *testing.T) {
 	// 13px line and the why line the artboard's smaller 12px reading
 	// (phone-needs.html `.ti` / `.why`).
 	for _, want := range []struct{ sel, size string }{
-		{".phone-halt-title", "font-size: 13px"},
-		{".phone-halt-why", "font-size: 12px"},
+		{".phone-halt-title", "font-size: var(--t-body)"},
+		{".phone-halt-why", "font-size: var(--t-small)"},
 	} {
 		if !cssRulesLastState(rules, want.sel, "overflow-wrap: anywhere") {
 			t.Errorf("%s ships no overflow-wrap: anywhere: the card's prose has no "+
@@ -7602,10 +7785,39 @@ func TestTheRunsListOpensOnTheActiveTab(t *testing.T) {
 		"for (const [name, word] of BOARD_FILTERS)",
 		"const btn = $(`runs-filter-${name}`);",
 		`btn.setAttribute("aria-pressed", String(boardFilter === name))`,
-		"for (const [name, word, , show] of RUNS_VALUE_FILTERS)",
-		`btn.setAttribute("aria-pressed", String(chosen !== ""))`} {
+		`$("runs-count").textContent = String(runsRows(rows).length)`,
+		"renderRunsFilterMenu(rows);",
+		"renderRunsChips();"} {
 		if !strings.Contains(row[1], want) {
 			t.Errorf("the page's filter row draws no %s", want)
+		}
+	}
+	// CDT-890 AC4: the Filter menu's options and the active filters' chips are
+	// their own renderers, each pressed from the one chosen value.
+	menu := regexp.MustCompile(`(?s)function renderRunsFilterMenu\(rows\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if menu == nil {
+		t.Fatal("app.js ships no renderRunsFilterMenu renderer (CDT-890 AC4)")
+	}
+	for _, want := range []string{
+		"for (const [name, word, , show] of RUNS_VALUE_FILTERS)",
+		"group.setAttribute(\"aria-label\", `${word} filter`);",
+		`opt.setAttribute("aria-pressed", String(runsValues[name] === value))`} {
+		if !strings.Contains(menu[1], want) {
+			t.Errorf("the Filter menu draws no %s (CDT-890 AC4)", want)
+		}
+	}
+	chipRow := regexp.MustCompile(`(?s)function renderRunsChips\(\) \{(.*?)\n\}`).
+		FindStringSubmatch(js)
+	if chipRow == nil {
+		t.Fatal("app.js ships no renderRunsChips renderer (CDT-890 AC4)")
+	}
+	for _, want := range []string{
+		"chip.appendChild(el(\"span\", \"runs-chip-word\", `${word}: ${show(chosen)}`));",
+		"off.dataset.filterClear = name;",
+		"host.hidden = host.children.length === 0;"} {
+		if !strings.Contains(chipRow[1], want) {
+			t.Errorf("the filter chip row draws no %s (CDT-890 AC4)", want)
 		}
 	}
 	for _, banned := range []string{"renderConsoleToggles", "console-toggles",
@@ -7661,7 +7873,7 @@ func TestTheConsoleShipsNoDetailsFold(t *testing.T) {
 			t.Errorf("index.html mounts %s: the Console page and its controls are removed (CDT-868 AC5)", banned)
 		}
 	}
-	if n := strings.Count(page, `id="runs-filters"`); n != 1 {
+	if n := strings.Count(page, `data-conf="runs-filters"`); n != 1 {
 		t.Errorf("the page mounts %d filter rows, want the Runs head's one (CDT-868 AC3)", n)
 	}
 	for _, banned := range []string{
@@ -7710,12 +7922,12 @@ func TestTheRunsListKeepsTheArtboardPitch(t *testing.T) {
 	// lane measures each cell's own line box, and the keyword "normal" carries
 	// no number to read (CDT-868 AC4, geometry.js board-id-cell-fixed-one-line).
 	for _, sel := range []string{".board-title", ".board-id", ".board-state", ".board-age"} {
-		if !strings.Contains(cssBlock(t, css, sel), "line-height: 1.4") {
-			t.Errorf("%s leaves the cell's own leading: the flat row leaves the artboard's 38 px pitch", sel)
+		if !strings.Contains(cssBlock(t, css, sel), "line-height: var(--lh-body)") {
+			t.Errorf("%s leaves the cell's own leading: the flat row leaves the design system's 36 px pitch", sel)
 		}
 	}
-	if !strings.Contains(cssBlock(t, css, ".board-row"), "height: 38px") {
-		t.Error(".board-row keeps no fixed 38 px line: the list's pitch is unowned")
+	if !strings.Contains(cssBlock(t, css, ".board-row"), "height: var(--row-h)") {
+		t.Error(".board-row keeps no fixed 36 px line: the list's pitch is unowned")
 	}
 	// The det pane's excerpt block keeps the pane's own rhythm: the label, the
 	// log box, and the theme's face.
@@ -7728,7 +7940,8 @@ func TestTheRunsListKeepsTheArtboardPitch(t *testing.T) {
 	// The head's filter chips state the artboard's box: the page's global margin
 	// would push the row off the 44 px head.
 	field := cssBlock(t, css, `.runs-chip`)
-	for _, want := range []string{"height: 24px", "font: 400 13px var(--sans)"} {
+	for _, want := range []string{"height: var(--ctl-sm)",
+		"font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans)"} {
 		if !strings.Contains(field, want) {
 			t.Errorf("the filter chip lacks %q: the chip moves off the head's line", want)
 		}
@@ -7739,11 +7952,11 @@ func TestTheRunsListKeepsTheArtboardPitch(t *testing.T) {
 	if !strings.Contains(toggle, "margin: 0") {
 		t.Error("the head's verb row keeps a margin: the .b verb box did not land")
 	}
-	if !regexp.MustCompile(`(?m)^\.b \{[^}]*height: 26px`).MatchString(css) {
-		t.Error("the Console toggle's .b base lacks the 26px verb (chief-linear .b)")
+	if !regexp.MustCompile(`(?m)^\.b \{[^}]*height: var\(--ctl\)`).MatchString(css) {
+		t.Error("the Console toggle's .b base lacks the design system's 28 px verb (CDT-890 AC5)")
 	}
-	if !regexp.MustCompile(`(?m)^\.b \{[^}]*font: 400 12px`).MatchString(css) {
-		t.Error("the Console toggle's .b base lacks the 400 12px verb type (ui.css:70, F7)")
+	if !regexp.MustCompile(`(?m)^\.b \{[^}]*font: var\(--w-400\) var\(--t-small\)`).MatchString(css) {
+		t.Error("the Console toggle's .b base lacks the 400 --t-small verb type (F7)")
 	}
 }
 
@@ -8111,11 +8324,17 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 
-	for _, frag := range []string{"PAGE_TITLE_HTML", "PAGE_CRUMB_HTML",
+	for _, frag := range []string{"PAGE_TITLE_HTML",
 		"PAGE_MODES_HTML", "PAGE_VERB_HTML"} {
 		if n := strings.Count(js, "const "+frag+" ="); n != 1 {
 			t.Errorf("app.js ships %d %s fragment literals, want the shell's one", n, frag)
 		}
+	}
+	// CDT-890 AC4: the top-level breadcrumb is gone, and its fragment with it —
+	// a crumb renders only in a drill-down, where it is that view's own markup.
+	if n := strings.Count(js, "PAGE_CRUMB_HTML"); n != 0 {
+		t.Errorf("app.js carries %d PAGE_CRUMB_HTML uses, want 0 "+
+			"(CDT-890 AC4: no breadcrumb on a top-level page)", n)
 	}
 	for _, banned := range []string{`class="page-title"`, `data-page-crumb`,
 		`class="page-modes"`, `data-run-ticket-open`} {
@@ -8124,9 +8343,9 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 				n, banned)
 		}
 	}
-	if n := strings.Count(page, "<i data-head="); n != 12 {
-		t.Errorf("index.html mounts %d header parts, want the shell's twelve "+
-			"(CDT-868 AC1: 4 titles, 3 crumbs, 1 mode group, 4 verbs)", n)
+	if n := strings.Count(page, "<i data-head="); n != 9 {
+		t.Errorf("index.html mounts %d header parts, want the shell's nine "+
+			"(CDT-890 AC4: 4 titles, 4 verbs, and the Runs toolbar's 1 mode group)", n)
 	}
 
 	// The one table: the head, its page, its title, and its verb.
@@ -8159,7 +8378,9 @@ func TestTheShellPartsShipOnceAndBuildIntoEveryHead(t *testing.T) {
 		needle string
 		n      int
 	}{
-		{"data-run-ticket-open", 4}, {"data-page-crumb", 3},
+		// CDT-890 AC4: no top-level crumb paints; the Runs toolbar carries the
+		// one mode group, and every head carries its verb.
+		{"data-run-ticket-open", 4}, {"data-page-crumb", 0},
 		{"data-runs-modes", 1}, {`data-runs-mode="list"`, 1},
 		{`<i data-head=`, 0},
 	} {
@@ -8226,19 +8447,23 @@ func TestTheKanbanHeadCarriesTheRunsTitleItsFiltersAndItsVerb(t *testing.T) {
 	page := webAsset(t, "index.html")
 	css := webAsset(t, "style.css")
 
-	// The page header, on the 44 px bar, titled for the page and not the mode.
 	// CDT-868 AC1: board mode has no head of its own — the page's one head
-	// carries the title, the switch, the filter, and the verb in every mode.
+	// carries the title, the count, and the verb, and the 40 px toolbar under it
+	// carries the switch. CDT-890 AC4: Runs is a top-level page, so the head
+	// ships no breadcrumb, and the count is the header's own --t-meta line.
 	head := kanbanHeadHTML(t, page)
 	for _, want := range []string{
 		`data-page-head="runs"`,
-		`<a class="b g page-crumb" href="/needs" data-page-crumb>‹ Needs you</a>`,
 		`<h1 class="page-title">Runs</h1>`,
+		`id="runs-count" class="page-count" data-conf="runs-count"`,
 		`<a class="tab" href="/runs?view=board" data-runs-mode="board">Board</a>`,
 	} {
 		if !strings.Contains(head, want) {
 			t.Errorf("the board mode's head ships no %s", want)
 		}
+	}
+	if strings.Contains(head, "page-crumb") {
+		t.Error("the board mode's head ships a breadcrumb: a top-level page has none (CDT-890 AC4)")
 	}
 	if strings.Contains(head, "<h2>Board</h2>") || strings.Contains(page, "Runs by state") {
 		t.Error(`the board mode's head titles itself "Board": the title is Runs in every mode (AC2)`)
@@ -8267,24 +8492,39 @@ func TestTheKanbanHeadCarriesTheRunsTitleItsFiltersAndItsVerb(t *testing.T) {
 		t.Errorf("the Runs head marks %d state tabs, want the artboard's three", got)
 	}
 
-	// Two filter chips, marked with the role, each starting on the page's
-	// unfiltered word.
-	for _, want := range []string{"Host: any", "Workflow: any"} {
+	// CDT-890 AC4 (SCOPE-Q-4): the value filters leave the head's cycling chips
+	// and ride the toolbar's ONE Filter menu — a 28 px trigger, a panel app.js
+	// fills with one 24 px option per served value, and the active filters as
+	// 24 px removable chips. The toolbar is the 40 px row under the header.
+	toolbar := strings.Index(page, `data-page-toolbar="runs"`)
+	trigger := strings.Index(page, `id="runs-filter-toggle"`)
+	panel := strings.Index(page, `id="runs-filter-panel"`)
+	chips := strings.Index(page, `id="runs-chips"`)
+	if toolbar < 0 || trigger < 0 || panel < 0 || chips < 0 {
+		t.Fatalf("the Runs toolbar ships no part: toolbar=%d trigger=%d panel=%d chips=%d",
+			toolbar, trigger, panel, chips)
+	}
+	if !(toolbar < trigger && trigger < panel && panel < chips) {
+		t.Error("the Runs toolbar's order is not the Filter menu, then its chips: the row is not the design's")
+	}
+	for _, want := range []string{`class="b g runs-filter-trigger"`,
+		`aria-controls="runs-filter-panel"`, `class="runs-chip`, `class="filter-panel`} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the Runs head ships no filter chip reading %q", want)
+			t.Errorf("the Runs toolbar ships no %s (CDT-890 AC4)", want)
 		}
 	}
-	if got := strings.Count(page, `data-conf="runs-filter"`); got != 2 {
-		t.Errorf("the Runs head marks %d filter chips, want the artboard's two", got)
+	if strings.Contains(page, "<select") {
+		t.Error("the Runs page mounts a select box: the header and toolbar ship none (CDT-890 AC4)")
 	}
-	// The page's one filter row, disclosed by the head's ghost (CDT-868 AC3).
-	mustMatch(t, "index.html", page, regexp.MustCompile(`id="runs-filters" class="runs-filters"`))
+	if strings.Contains(page, `Host: any`) || strings.Contains(page, `Workflow: any`) {
+		t.Error("the Runs head ships a cycling filter chip: the Filter menu names the value (AC4)")
+	}
 
 	// The title wears the page's own face at the artboard's 13 px (T14/T16 —
 	// the canvas 32 px face died; the head is the 44 px bar's 13 px/600), on
 	// the shell's own title rule (CDT-867 AC2).
 	titleRules := cssBlock(t, css, ".page-title")
-	for _, want := range []string{"font-size: 13px", "font-weight: 600"} {
+	for _, want := range []string{"font-size: var(--t-title)", "font-weight: var(--w-title)"} {
 		if !strings.Contains(titleRules, want) {
 			t.Errorf("the shell's .page-title rule omits %s", want)
 		}
@@ -8294,47 +8534,31 @@ func TestTheKanbanHeadCarriesTheRunsTitleItsFiltersAndItsVerb(t *testing.T) {
 	// CDT-763-F3 (QA P3, ruling T3 "one .b metrics block"): the 30 px the chip
 	// and the state toggle invented retire — the height rides the .b block with
 	// every other screen's verb, and these rules keep shape, colour, and width.
-	chip := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="board"] [data-conf="kanban-filter"]`)
-	for _, want := range []string{"border-radius: 999px",
-		"border: 1px solid var(--border)", "font-family: Inter, sans-serif",
-		"font-size: 12px", "font-weight: 400"} {
+	// CDT-890 AC4/AC5: the board's own filter chip retires with the cycling
+	// chips — the toolbar's chip is the design system's 24 px compact control
+	// on the 4 px chip radius and the subtle hairline.
+	chip := cssBlock(t, css, `.runs-chip`)
+	for _, want := range []string{"border-radius: var(--r-chip)",
+		"border: 1px solid var(--line)", "height: var(--ctl-sm)",
+		"font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans)"} {
 		if !strings.Contains(chip, want) {
-			t.Errorf("the board's filter chip rule omits %s", want)
+			t.Errorf("the toolbar's filter chip rule omits %s", want)
 		}
 	}
-	heights := 0
-	for _, rule := range cssRulesNoComments(css) {
-		if !strings.Contains(rule[0], "kanban-filter") &&
-			!strings.Contains(rule[0], "kanban-toggle") {
-			continue
-		}
-		if !strings.Contains(rule[1], "height:") {
-			continue
-		}
-		heights++
-		if !strings.Contains(rule[1], "height: 26px") || !strings.Contains(rule[0], ".b,") {
-			t.Error("a rule outside the .b metrics block sets the board chips' height: " +
-				"ruling T3 keeps the height in the one .b block")
+	// Ruling T3's one-metrics-block rule survives the redesign as the design
+	// system's one control height: the .b block states --ctl (28 px) and no
+	// per-surface rule names a verb height. The compact segments state --ctl-sm.
+	if !regexp.MustCompile(`(?m)^\.b \{[^}]*height: var\(--ctl\)`).MatchString(css) {
+		t.Error(`style.css's .b metrics block states no --ctl control height (T3, AC1)`)
+	}
+	for _, sel := range []string{".page-seg > *", ".filter-opt", ".runs-chip"} {
+		block := cssBlock(t, css, sel)
+		if !strings.Contains(block, "height: var(--ctl-sm)") {
+			t.Errorf("%s ships no --ctl-sm height: the compact control is unpinned (AC1)", sel)
 		}
 	}
-	if heights != 1 {
-		t.Errorf("%d rules set the board chips' height, want the one .b block (T3)", heights)
-	}
-	metrics := regexp.MustCompile(`(?s)\.b,\s*body\[data-view="runs"\]\[data-runs-mode="board"\] \.kanban-toggle,` +
-		`\s*body\[data-view="runs"\]\[data-runs-mode="board"\] \[data-conf="kanban-toggle"\],` +
-		`\s*body\[data-view="runs"\]\[data-runs-mode="board"\] \.kanban-filter,` +
-		`\s*body\[data-view="runs"\]\[data-runs-mode="board"\] \[data-conf="kanban-filter"\] \{([^}]*)\}`).
-		FindStringSubmatch(css)
-	if metrics == nil {
-		t.Fatal(`style.css ships no .b metrics block that carries the board's chips (T3)`)
-	}
-	if !strings.Contains(metrics[1], "height: 26px") {
-		t.Error("the board's chips do not ride the .b block's 26 px height (T3, G5)")
-	}
-	for _, line := range strings.Split(css, "\n") {
-		if strings.Contains(line, "kanban-filter") && strings.Contains(line, ".chip") {
-			t.Errorf("a CSS selector pairs kanban-filter with the shared .chip class: %s", line)
-		}
+	if strings.Contains(css, "kanban-filter") || strings.Contains(css, "kanban-toggle") {
+		t.Error("style.css still styles the retired board toggle/filter row: the toolbar owns them (AC4)")
 	}
 }
 
@@ -8349,7 +8573,7 @@ func kanbanHeadHTML(t *testing.T, page string) string {
 // come from the runs the journal serves — never a fixed list. The pins bind
 // the shipped table and wiring; the model below states the cycle the shipped
 // functions run over the fixture's run set.
-func TestTheKanbanFilterChipsCycleTheValuesTheRunSetCarries(t *testing.T) {
+func TestTheRunsFilterMenuCarriesTheValuesTheRunSetCarries(t *testing.T) {
 	js := webAsset(t, "app.js")
 
 	// The shipped table: two chips, each naming its field, its word, the
@@ -8364,14 +8588,23 @@ func TestTheKanbanFilterChipsCycleTheValuesTheRunSetCarries(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function renderKanban\(rows\) \{.*renderRunsFilters\(rows\);.*`+
 			`kanbanColumn\(key, word, iconKey, boardBandRows\(rows, key\)\)`))
-	// The press cycles the chip and repaints every mode in place: the chip
-	// reads nothing, opens nothing, and leaves no view (CDT-868 AC3).
+	// CDT-890 AC4: the cycling chips retire. A menu option names the value, and the
+	// chip's clear glyph clears it; each press repaints every mode in place and
+	// leaves no view (CDT-868 AC3).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		"(?s)for \\(const \\[name\\] of RUNS_VALUE_FILTERS\\) \\{.*runs-filter-\\$\\{name\\}`\\)\\.addEventListener"+
-			"\\(\"click\", \\(\\) => \\{\\s*runsValueCycle\\(name, runs\\);\\s*saveRunsScroll\\(\\);\\s*applyListFilter\\(\\);"))
+		`(?s)\$\("runs-filter-panel"\)\.addEventListener\("click", \(ev\) => \{.*closest\("\.filter-opt"\).*`+
+			`setRunsFilter\(opt\.dataset\.filterName, opt\.dataset\.filterValue \|\| ""\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)\$\("runs-chips"\)\.addEventListener\("click", \(ev\) => \{.*closest\("\[data-filter-clear\]"\).*`+
+			`setRunsFilter\(off\.dataset\.filterClear, ""\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function setRunsFilter\(name, value\) \{.*runsValues\[name\] = value;\s*saveRunsScroll\(\);\s*applyListFilter\(\);`))
+	if strings.Contains(js, "runsValueCycle") {
+		t.Error("app.js ships runsValueCycle: the Filter menu names the value the operator picks (CDT-890 AC4)")
+	}
 	// The pressed state is carried by aria-pressed, not by colour alone.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
-		`(?s)function renderRunsFilters\(rows\) \{.*btn\.setAttribute\("aria-pressed", String\(chosen !== ""\)\);`))
+		`(?s)function renderRunsFilterMenu\(rows\) \{.*opt\.setAttribute\("aria-pressed", String\(runsValues\[name\] === value\)\);`))
 	// The head's state tabs narrow the row set before the chips do, and a
 	// tab's press repaints the modes in place (CDT-868 AC3).
 	mustMatch(t, "app.js", js, regexp.MustCompile(
@@ -8603,8 +8836,8 @@ func TestTheKanbanViewIsBuiltNotPlaceholderInBothThemes(t *testing.T) {
 	}
 	// The artboard's face is the page's own 13 px (T16 — the canvas 16px face
 	// died with the tokens).
-	if !strings.Contains(cssBlock(t, css, ".kanban-card"), "font-size: 13px") {
-		t.Error(".kanban-card lost the artboard's 13px face")
+	if !strings.Contains(cssBlock(t, css, ".kanban-card"), "font-size: var(--t-body)") {
+		t.Error(".kanban-card lost the page's --t-body face")
 	}
 	if !strings.Contains(cssBlock(t, css, ".kanban-layout"), "display: flex") {
 		t.Error(".kanban-layout ships no flex rule: the board is not the root's flexing row")
@@ -9320,8 +9553,8 @@ func TestTheTimelineIsBuiltOnTheArtboardLayout(t *testing.T) {
 	// t2 reading, pinned on the rule the checker reads (the data-conf
 	// selector).
 	barType := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"] [data-conf="timeline-bar"]`)
-	if !strings.Contains(barType, "font-size: 12px") || !strings.Contains(barType, "font-weight: 400") {
-		t.Error("the timeline bar lost the artboard's 12px/400 type")
+	if !strings.Contains(barType, "font-size: var(--t-small)") || !strings.Contains(barType, "font-weight: var(--w-400)") {
+		t.Error("the timeline bar lost the artboard's --t-small/400 type")
 	}
 
 	// One token set serves every screen (CDT-763-F2 T15): the timeline scope
@@ -9397,10 +9630,10 @@ func TestTheTimelineReadsTheServedPhaseShape(t *testing.T) {
 
 // CDT-763-C7 (rulings G5, G6, G7) as re-keyed by SPEC-056 ### CDT-867 AC2:
 // the timeline is a view MODE of the Runs page, so its head is the page
-// header — the breadcrumb, the page title "Runs", the mode tabs with Timeline
-// marked, the live day · runs · node line beside them, and the "Run a ticket"
-// verb ruling G6 withheld from a page that has since become a mode. The
-// Bars/Table group stays as static chrome (G7).
+// header — the 48 px row 1 with the page title "Runs", its count and the
+// "Run a ticket" verb, and the 40 px row 2 toolbar with the mode tabs.
+// CDT-890 AC4 drops the top-level breadcrumb and moves the live day · runs ·
+// node line to the rail's footer; the Bars/Table group stays retired (G7).
 func TestTheTimelineHeadCarriesTheRunsTitleItsDataLineAndItsToggle(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
@@ -9416,7 +9649,6 @@ func TestTheTimelineHeadCarriesTheRunsTitleItsDataLineAndItsToggle(t *testing.T)
 		t.Error(`the Runs head ships no "Runs" title (CDT-868 AC1)`)
 	}
 	for _, want := range []string{
-		`<a class="b g page-crumb" href="/needs" data-page-crumb>‹ Needs you</a>`,
 		`<a class="tab" href="/runs?view=timeline" data-runs-mode="timeline">Timeline</a>`,
 		`<a class="tab" href="/runs?view=list" data-runs-mode="list">List</a>`,
 		`<a class="tab" href="/runs?view=board" data-runs-mode="board">Board</a>`,
@@ -9425,8 +9657,14 @@ func TestTheTimelineHeadCarriesTheRunsTitleItsDataLineAndItsToggle(t *testing.T)
 			t.Errorf("the Runs head ships no %s", want)
 		}
 	}
-	if !strings.Contains(head, `id="timeline-count" class="timeline-count" data-conf="timeline-head"`) {
-		t.Error("the timeline head's data line carries no timeline-head marker")
+	// CDT-890 AC4: the data line leaves the head with the status line — the
+	// rail's footer carries it, and a head row prints nothing under the title.
+	if !strings.Contains(page, `id="timeline-count" class="rail-status-line" data-conf="timeline-head"`) {
+		t.Error("the rail's footer carries no timeline-head marker (CDT-890 AC4)")
+	}
+	if strings.Contains(head, `id="timeline-count"`) {
+		t.Error("the Runs head prints the day · runs · node line: the status line is the " +
+			"rail's footer row (CDT-890 AC4)")
 	}
 	// The head's one group is the mode switch (CDT-868 AC1). Ruling G7's
 	// Bars/Table display group retires with it: the switch is the head's only
@@ -9457,30 +9695,36 @@ func TestTheTimelineHeadCarriesTheRunsTitleItsDataLineAndItsToggle(t *testing.T)
 		t.Error(`app.js still words the head line "runs over time": the board words the day, the runs, and the node`)
 	}
 
-	// The switch rides the artboard's tab shape (timeline.html's .tab): the 24 px
-	// row, the 9 px pad, the transparent border, the lit tab on the hover wash.
-	group := cssBlock(t, css, `.page-modes`)
-	for _, want := range []string{"display: flex", "gap: 2px"} {
+	// The switch is the design system's one segmented style (AC4): the 24 px
+	// segment box on the control radius, one hairline between the segments.
+	group := cssBlock(t, css, `.page-seg`)
+	for _, want := range []string{"display: flex", "border: 1px solid var(--line)",
+		"border-radius: var(--r-ctl)"} {
 		if !strings.Contains(group, want) {
-			t.Errorf("the Runs head's mode group omits %s: the head is not the artboard's", want)
+			t.Errorf("the Runs head's mode group omits %s: the switch is not the segmented style", want)
 		}
 	}
-	pill := cssBlock(t, css, `.page-modes .tab`)
-	for _, want := range []string{"height: 24px", "padding: 0 9px", "border-radius: 5px"} {
+	pill := cssBlock(t, css, `.page-seg > *`)
+	for _, want := range []string{"height: var(--ctl-sm)", "padding: 0 var(--s-2)", "border: 0"} {
 		if !strings.Contains(pill, want) {
-			t.Errorf("the Runs head's mode tab lost the artboard's tab box (timeline.html .tab)")
+			t.Errorf("the Runs head's mode segment omits %s: the switch is not the 24 px segmented style", want)
+		}
+	}
+	for _, dead := range []string{".page-modes .tab {", ".tab:hover", ".tab.on {"} {
+		if strings.Contains(css, dead) {
+			t.Errorf("style.css keeps the legacy %s rule: the view switch would ride two cascades (AC4)", dead)
 		}
 	}
 
 	// The head's type is the artboard's, pinned on the rules the checker reads
 	// (the head's own title rule, the C4 pattern).
 	title := cssBlock(t, css, `.page-title`)
-	if !strings.Contains(title, "font-size: 13px") || !strings.Contains(title, "font-weight: 600") {
-		t.Error("the Runs title lost the artboard's 13px/600 type")
+	if !strings.Contains(title, "font-size: var(--t-title)") || !strings.Contains(title, "font-weight: var(--w-title)") {
+		t.Error("the Runs title lost the head's --t-title/--w-title type (CDT-890 AC4)")
 	}
 	if !strings.Contains(cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"] [data-conf="timeline-head"]`),
-		"font-size: 12px") {
-		t.Error("the timeline data line lost the artboard's 12px t3 type")
+		"font-size: var(--t-small)") {
+		t.Error("the timeline data line lost the rail's --t-small t3 type")
 	}
 
 	// Ruling G6 retired with CDT-867 AC2: the timeline is a mode of the Runs
@@ -9591,10 +9835,10 @@ func TestTheTimelineLaneStartsWhereTheArtboardDrawsIt(t *testing.T) {
 	css := webAsset(t, "style.css")
 
 	lane := cssBlock(t, css, ".timeline-lane")
-	for _, want := range []string{"grid-template-columns: 260px minmax(0, 1fr)",
-		"height: 44px", "border-left: 1px solid var(--line)"} {
+	for _, want := range []string{"grid-template-columns: var(--l-260) minmax(0, 1fr)",
+		"height: var(--row-h)", "border-left: 1px solid var(--line)"} {
 		if !strings.Contains(lane, want) && want != "border-left: 1px solid var(--line)" {
-			t.Errorf("the timeline lane lacks %q: the lane is not the artboard's 44 px row", want)
+			t.Errorf("the timeline lane lacks %q: the lane is not the design system's 36 px row", want)
 		}
 	}
 	if strings.Contains(lane, "border-left:") {
@@ -9609,7 +9853,7 @@ func TestTheTimelineLaneStartsWhereTheArtboardDrawsIt(t *testing.T) {
 		}
 	}
 	ticket := cssBlock(t, css, ".timeline-ticket")
-	for _, want := range []string{"width: 64px", "color: var(--t2)"} {
+	for _, want := range []string{"width: var(--l-64)", "color: var(--t2)"} {
 		if !strings.Contains(ticket, want) {
 			t.Errorf("the lane's id cell lacks %q: the artboard's label is the t2 64 px cell", want)
 		}
@@ -9628,14 +9872,14 @@ func TestTheTriageColumnRidesTheArtboardsLineBoxes(t *testing.T) {
 	// A fact the run does not carry stays absent, and the line's box stays:
 	// the row measures the artboard's 84 px either way (Triage.html:35).
 	meta := cssBlock(t, css, `body[data-view="triage"] .inbox-meta`)
-	if !strings.Contains(meta, "min-height: 15px") {
-		t.Error(`style.css "body[data-view=\"triage\"] .inbox-meta" lacks "min-height: 15px": an empty fact line drops the row's box`)
+	if !strings.Contains(meta, "min-height: var(--l-15)") {
+		t.Error(`style.css "body[data-view=\"triage\"] .inbox-meta" lacks "min-height: var(--l-15)": an empty fact line drops the row's box`)
 	}
 
 	// The meta row is the artboard's 12 px pair (Triage.html:65-67).
 	age := cssBlock(t, css, `body[data-view="triage"] .decision-meta .muted`)
-	if !strings.Contains(age, "font-size: 12px") {
-		t.Error(`the decision meta row's age lacks "font-size: 12px": the row measures 17 px against the artboard's 16`)
+	if !strings.Contains(age, "font-size: var(--t-small)") {
+		t.Error(`the decision meta row's age lacks "font-size: var(--t-small)": the row leaves the --t-small meta line`)
 	}
 
 	// The choice card's label and tag take their own normal line box
@@ -9646,8 +9890,8 @@ func TestTheTriageColumnRidesTheArtboardsLineBoxes(t *testing.T) {
 		`body[data-view="triage"] .why-label`,
 	} {
 		block := cssBlock(t, css, sel)
-		if !strings.Contains(block, "line-height: normal") {
-			t.Errorf("%s lacks \"line-height: normal\": the page's 1.3 leading stretches the artboard's line box", sel)
+		if !strings.Contains(block, "line-height: var(--lh-body)") {
+			t.Errorf("%s lacks \"line-height: var(--lh-body)\": the leading rides no token and the line box drifts (AC2)", sel)
 		}
 	}
 }
@@ -9663,9 +9907,9 @@ func TestTheCalmChipRowRidesTheArtboardsRhythm(t *testing.T) {
 	// CDT-763-F2 (T14, today.html): the section head is the artboard's .sh —
 	// 12 px t2, its own margins.
 	head := cssBlock(t, css, `.sh`)
-	for _, want := range []string{"font-size: 12px", "color: var(--t2)", "margin: 24px 0 8px"} {
+	for _, want := range []string{"font-size: var(--t-small)", "color: var(--t2)", "margin: var(--s-6) 0 var(--s-2)"} {
 		if !strings.Contains(head, want) {
-			t.Errorf(`the "Earlier today" head lacks %q: the artboard's .sh is 12 px t2`, want)
+			t.Errorf(`the "Earlier today" head lacks %q: the artboard's .sh is the --t-small t2 label`, want)
 		}
 	}
 	// CDT-872 AC2: the digest's sections stack in the artboard's box, one row per
@@ -9681,8 +9925,8 @@ func TestTheCalmChipRowRidesTheArtboardsRhythm(t *testing.T) {
 	if row == nil {
 		t.Fatal("style.css ships no base a.line rule for the digest row")
 	}
-	for _, want := range []string{"display: flex", "gap: 10px", "padding: 10px 14px",
-		"border-bottom: 1px solid var(--line)"} {
+	for _, want := range []string{"display: flex", "gap: var(--s-2)", "height: var(--row-h)",
+		"padding: 0 var(--s-3)", "border-bottom: 1px solid var(--line)"} {
 		if !strings.Contains(row[1], want) {
 			t.Errorf("the digest row lacks %s: the artboard's .line is a flex row on the box's rhythm", want)
 		}
@@ -9701,7 +9945,7 @@ func TestTheBoardDrawerRidesTheArtboardsColumn(t *testing.T) {
 	page := webAsset(t, "index.html")
 
 	drawer := cssBlock(t, css, "body[data-view=\"runs\"][data-runs-mode=\"list\"] .board-det")
-	for _, want := range []string{"width: 368px", "border-left: 1px solid var(--line)"} {
+	for _, want := range []string{"width: var(--l-368)", "border-left: 1px solid var(--line)"} {
 		if !strings.Contains(drawer, want) {
 			t.Errorf(`the det pane lacks %q: the pane is runs.html's 368 px column`, want)
 		}
@@ -9710,20 +9954,20 @@ func TestTheBoardDrawerRidesTheArtboardsColumn(t *testing.T) {
 	// The id and the title lead the pane: the id at 12 px t2, the title at
 	// 15 px/600 with the artboard's 4/18 lead.
 	slug := cssBlock(t, css, ".board-det-k")
-	if !strings.Contains(slug, "font-size: 12px") {
-		t.Error(`the pane's id keeps the page's mono size: the artboard's .k is 12 px t2`)
+	if !strings.Contains(slug, "font-size: var(--t-small)") {
+		t.Error(`the pane's id keeps the page's mono size: the artboard's .k is the --t-small t2 line`)
 	}
 	title := cssBlock(t, css, "#board-drawer-title")
-	for _, want := range []string{"font-size: 15px", "font-weight: 600", "margin: 4px 0 18px"} {
+	for _, want := range []string{"font-size: var(--t-title)", "font-weight: var(--w-600)", "margin: var(--s-1) 0 var(--s-4)"} {
 		if !strings.Contains(title, want) {
-			t.Errorf(`the pane title lacks %q: the artboard's h2 is 15 px/600 (runs.html:25)`, want)
+			t.Errorf(`the pane title lacks %q: the pane's h2 is the --t-title face at 600 (runs.html:25)`, want)
 		}
 	}
 
 	// The props grid is the artboard's 96 px pair with 10 px of row gap; the
 	// labels are the muted ink and the values flex their icon beside them.
 	props := cssBlock(t, css, ".board-props")
-	for _, want := range []string{"grid-template-columns: 96px 1fr", "row-gap: 10px"} {
+	for _, want := range []string{"grid-template-columns: var(--l-96) 1fr", "row-gap: var(--s-2)"} {
 		if !strings.Contains(props, want) {
 			t.Errorf(`the props grid lacks %q: the artboard's grid is 96 px/1fr (runs.html:25)`, want)
 		}
@@ -9745,7 +9989,7 @@ func TestTheBoardDrawerRidesTheArtboardsColumn(t *testing.T) {
 	}
 	log := cssBlock(t, css, ".board-log")
 	for _, want := range []string{"background: var(--sunk)", "border: 1px solid var(--line)",
-		"font-family: var(--mono)", "font-size: 12px"} {
+		"font-family: var(--mono)", "font-size: var(--t-small)"} {
 		if !strings.Contains(log, want) {
 			t.Errorf(`the log box lacks %q: the artboard's .log is the sunk mono box`, want)
 		}
@@ -9877,7 +10121,6 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 	// The page header (CDT-867 AC2): the breadcrumb back to Needs you, the
 	// view's name over the one-line brief, and the Run a ticket verb.
 	for _, want := range []string{
-		`<a class="b g page-crumb" href="/needs" data-page-crumb>‹ Needs you</a>`,
 		`<h1 class="page-title">Chat</h1>`, `class="chat-sub"`,
 		`data-conf="chat-sub"`,
 		`id="chat-run-ticket" type="button" class="b p" data-run-ticket-open`,
@@ -9948,8 +10191,8 @@ func TestTheChatThreadAndComposerFollowTheArtboard(t *testing.T) {
 	if !strings.Contains(cssBlock(t, css, ".chat-thread li.you"), "var(--hover)") {
 		t.Error(".chat-thread li.you takes no hover wash: the artboard's bubble fill is absent")
 	}
-	if !strings.Contains(cssBlock(t, css, ".chat-thread li.you"), "border-radius: 10px") {
-		t.Error("the you bubble lacks the artboard's radius")
+	if !strings.Contains(cssBlock(t, css, ".chat-thread li.you"), "border-radius: var(--r-card)") {
+		t.Error("the you bubble lacks the design system's 8 px card radius")
 	}
 	if !strings.Contains(cssBlock(t, css, ".chat-thread li.you"), "border: 1px solid var(--line)") {
 		t.Error("the you bubble lacks the artboard's hairline")
@@ -10073,7 +10316,7 @@ func TestTheChatBubbleCarriesItsAuthorByAlignmentAndLabel(t *testing.T) {
 	}
 	for _, want := range []string{
 		"color: var(--bubble-you-ink, var(--t1))",
-		"line-height: normal",
+		"line-height: var(--lh-body)",
 	} {
 		if !strings.Contains(scope[1], want) {
 			t.Errorf("the chat view's operator bubble lacks %q", want)
@@ -10194,7 +10437,7 @@ func TestTheChatNoticeIsTheBoardsThreePartCard(t *testing.T) {
 		t.Error("the notice card keeps the bubble's fill: the artboard's card is an unfilled box")
 	}
 	head := cssBlock(t, css, `body[data-view="chat"] .notice-head`)
-	for _, want := range []string{"display: flex", "gap: 8px", "align-items: center"} {
+	for _, want := range []string{"display: flex", "gap: var(--s-2)", "align-items: center"} {
 		if !strings.Contains(head, want) {
 			t.Errorf("the notice head lacks %s", want)
 		}
@@ -10203,20 +10446,20 @@ func TestTheChatNoticeIsTheBoardsThreePartCard(t *testing.T) {
 	// the row's own 400, the subject rides it on one line, and the bold
 	// composite rule retires with the composite.
 	key := cssBlock(t, css, `body[data-view="chat"] .notice-key`)
-	for _, want := range []string{"color: var(--t2)", "font-weight: 400"} {
+	for _, want := range []string{"color: var(--t2)", "font-weight: var(--w-400)"} {
 		if !strings.Contains(key, want) {
 			t.Errorf("the notice key cell lacks %s: the head is the t2 key cell (T18)", want)
 		}
 	}
 	sub := cssBlock(t, css, `body[data-view="chat"] .notice-subject`)
-	if !strings.Contains(sub, "font-weight: 400") {
+	if !strings.Contains(sub, "font-weight: var(--w-400)") {
 		t.Error("the notice subject keeps a bold head: the head row is one line, not a composite (T18)")
 	}
 	if strings.Contains(css, ".notice-title") {
 		t.Error("style.css styles the retired .notice-title composite (T18)")
 	}
 	why := cssBlock(t, css, `body[data-view="chat"] .notice-why`)
-	for _, want := range []string{"font-size: 13px", "line-height: 1.5", "margin: 0 0 10px"} {
+	for _, want := range []string{"font-size: var(--t-body)", "line-height: var(--lh-body)", "margin: 0 0 var(--s-2)"} {
 		if !strings.Contains(why, want) {
 			t.Errorf("the notice narrative lacks %s: the card's second part leaves the artboard's line", want)
 		}
@@ -10225,11 +10468,11 @@ func TestTheChatNoticeIsTheBoardsThreePartCard(t *testing.T) {
 	if !strings.Contains(verb, "margin: 0") {
 		t.Error("the notice verb keeps a margin: the artboard's verb row is the acts row")
 	}
-	if !regexp.MustCompile(`(?m)^\.b \{[^}]*height: 26px`).MatchString(css) {
-		t.Error("the notice verb's .b base lacks the 26px verb (chief-linear .b)")
+	if !regexp.MustCompile(`(?m)^\.b \{[^}]*height: var\(--ctl\)`).MatchString(css) {
+		t.Error("the notice verb's .b base lacks the design system's 28 px verb (CDT-890 AC5)")
 	}
-	if !regexp.MustCompile(`(?m)^\.b \{[^}]*border-radius: 5px`).MatchString(css) {
-		t.Error("the notice verb's .b base lacks the artboard's radius")
+	if !regexp.MustCompile(`(?m)^\.b \{[^}]*border-radius: var\(--r-chip\)`).MatchString(css) {
+		t.Error("the notice verb's .b base lacks the design system's 4 px chip radius")
 	}
 }
 
@@ -10559,8 +10802,8 @@ func TestTheRunTicketDialogIsAnOverlayNotAView(t *testing.T) {
 		}
 	}
 	if block := cssBlock(t, css, ".rt-dlg"); !strings.Contains(block, "background: var(--app)") ||
-		!strings.Contains(block, "border: 1px solid var(--line2)") {
-		t.Error(".rt-dlg names no app surface and line2 border: the overlay is unreadable in the dark theme")
+		!strings.Contains(block, "border: 1px solid var(--line-subtle)") {
+		t.Error(".rt-dlg names no app surface and the subtle hairline: the overlay is unreadable in the dark theme")
 	}
 	if block := cssBlock(t, css, ".rt-opt-title"); !strings.Contains(block, "var(--t2)") {
 		t.Error(".rt-opt-title names no ink token: the ticket rows cannot follow the themes")
@@ -10568,10 +10811,25 @@ func TestTheRunTicketDialogIsAnOverlayNotAView(t *testing.T) {
 	if block := cssBlock(t, css, ".rt-active"); !strings.Contains(block, "var(--") {
 		t.Error(".rt-active names no token: the selection cannot follow the themes")
 	}
-	// The dark theme defines its own pair for every surface the dialog paints.
-	for _, sel := range []string{".rt-backdrop", ".rt-dlg", ".rt-status", ".rt-pv", ".rt-toast"} {
+	// The dark theme themes the dialog through the tokens it paints with: the
+	// scrim, the elevation, the surfaces. CDT-890 AC2 moved the wash literals
+	// into the token blocks, so a per-surface `body.dark .rt-*` rule is now a
+	// second source of truth — the law is that both theme blocks define the
+	// washes and that the surfaces the dialog paints name tokens.
+	for _, sel := range []string{".rt-status", ".rt-pv"} {
 		if !regexp.MustCompile(`(?m)^body\.dark \Q` + sel + `\E[ {,]`).MatchString(css) {
 			t.Errorf("style.css ships no dark rule for %s: the dialog is half-themed (AC10)", sel)
+		}
+	}
+	for _, pair := range []struct{ block, decl string }{
+		{":root", "--scrim: rgba(10,10,12,.28)"},
+		{":root", "--elev: 0 24px 60px rgba(0,0,0,.22)"},
+		{"body.dark", "--scrim: rgba(0,0,0,.55)"},
+		{"body.dark", "--elev: 0 24px 60px rgba(0,0,0,.55)"},
+	} {
+		if !strings.Contains(cssBlock(t, css, pair.block), pair.decl) {
+			t.Errorf("style.css %s declares no %s: the dialog wash lost its theme value",
+				pair.block, pair.decl)
 		}
 	}
 	// One token set serves every screen (CDT-763-F2 T15): the overlay
@@ -10580,7 +10838,7 @@ func TestTheRunTicketDialogIsAnOverlayNotAView(t *testing.T) {
 		strings.Contains(scope, "--panel:") {
 		t.Error("the dialog backdrop re-declares the palette: the per-view scopes died (T15)")
 	}
-	if !strings.Contains(css, "rgba(10, 10, 12, .28)") {
+	if block := cssBlock(t, css, ".rt-backdrop"); !strings.Contains(block, "background: var(--scrim)") {
 		t.Error("the dialog scrim lost its translucent background: the overlay is opaque")
 	}
 	// CDT-715-C6 QA P3: the action colours are out of this list — the shipped
@@ -10949,37 +11207,37 @@ func TestTheDialogRowsRideTheMockupsEdge(t *testing.T) {
 	css := webAsset(t, "style.css")
 
 	dlg := cssBlock(t, css, ".rt-dlg")
-	for _, want := range []string{"width: min(620px, 100%)", "border-radius: 12px",
-		"padding: 18px 22px", "box-shadow: 0 24px 60px rgba(0, 0, 0, .22)"} {
+	for _, want := range []string{"width: min(var(--l-620), 100%)", "border-radius: var(--r-dlg)",
+		"padding: var(--s-4) var(--s-5)", "box-shadow: var(--elev)"} {
 		if !strings.Contains(dlg, want) {
-			t.Errorf("the dialog box lacks %q: the mockup's panel is 620 px, radius 12, pad 18/22", want)
+			t.Errorf("the dialog box lacks %q: the panel is the 620 px dialog at radius 12 on the token padding", want)
 		}
 	}
 	form := cssBlock(t, css, ".rt-form")
-	for _, want := range []string{"grid-template-columns: 104px 1fr", "gap: 10px 12px",
-		"align-items: center", "margin: 14px 0 4px"} {
+	for _, want := range []string{"grid-template-columns: var(--l-104) 1fr", "gap: var(--s-2) var(--s-3)",
+		"align-items: center", "margin: var(--s-3) 0 var(--s-1)"} {
 		if !strings.Contains(form, want) {
 			t.Errorf("the dialog form lacks %q: the mockup's .form grid did not land", want)
 		}
 	}
 	label := cssBlock(t, css, ".rt-form > label")
-	for _, want := range []string{"var(--t2)", "font-size: 12px"} {
+	for _, want := range []string{"var(--t2)", "font-size: var(--t-small)"} {
 		if !strings.Contains(label, want) {
-			t.Errorf("the dialog's field labels lack %q: the mockup's labels are 12 px t2", want)
+			t.Errorf("the dialog's field labels lack %q: the labels are the --t-small t2 line", want)
 		}
 	}
 	pv := cssBlock(t, css, ".rt-pv")
 	for _, want := range []string{"background: var(--sunk)", "border: 1px solid var(--line)",
-		"border-radius: 6px", "padding: 8px 10px"} {
+		"border-radius: var(--r-ctl)", "padding: var(--s-2) var(--s-2)"} {
 		if !strings.Contains(pv, want) {
-			t.Errorf("the premise line lacks %q: the mockup's .pv is the sunk 6 px surface", want)
+			t.Errorf("the premise line lacks %q: the mockup's .pv is the sunk --r-ctl surface", want)
 		}
 	}
 	// The slot note rides the mockup's own margins and the column it sits in.
 	note := cssBlock(t, css, ".rt-note")
-	for _, want := range []string{"margin: 10px 0 2px", "grid-column: 2"} {
+	for _, want := range []string{"margin: var(--s-2) 0 var(--s-1)", "grid-column: 2"} {
 		if !strings.Contains(note, want) {
-			t.Errorf("the slot note lacks %q: the mockup's note is the field column's 10/2 line", want)
+			t.Errorf("the slot note lacks %q: the mockup's note is the field column's note line", want)
 		}
 	}
 }
@@ -11024,9 +11282,14 @@ type fixedWidth struct {
 func cssFixedWidths(css string) []fixedWidth {
 	var out []fixedWidth
 	rule := regexp.MustCompile(`(?m)^([^\n{}]+) \{([^}]*)\}`)
-	decl := regexp.MustCompile(`(^|[\s;])((?:min-)?width): *([0-9.]+)(px|rem)`)
+	literal := regexp.MustCompile(`(^|[\s;])((?:min-)?width): *([0-9.]+)(px|rem)`)
+	named := regexp.MustCompile(`(^|[\s;])((?:min-)?width): *var\((--[a-z0-9-]+)\)`)
+	// CDT-890 AC1 states a sheet length as a token, so the census resolves the
+	// token through the sheet's own token blocks before it rules.
+	tokens := cssLengthTokens(css)
 	for _, r := range rule.FindAllStringSubmatch(css, -1) {
-		for _, d := range decl.FindAllStringSubmatch(r[2], -1) {
+		selector := strings.TrimSpace(r[1])
+		for _, d := range literal.FindAllStringSubmatch(r[2], -1) {
 			px, err := strconv.ParseFloat(d[3], 64)
 			if err != nil {
 				continue
@@ -11034,11 +11297,72 @@ func cssFixedWidths(css string) []fixedWidth {
 			if d[4] == "rem" {
 				px *= 16
 			}
-			out = append(out, fixedWidth{
-				selector: strings.TrimSpace(r[1]),
-				property: d[2],
-				px:       px,
-			})
+			out = append(out, fixedWidth{selector: selector, property: d[2], px: px})
+		}
+		for _, d := range named.FindAllStringSubmatch(r[2], -1) {
+			px, ok := tokens[d[3]]
+			if !ok {
+				continue
+			}
+			out = append(out, fixedWidth{selector: selector, property: d[2], px: px})
+		}
+	}
+	return out
+}
+
+// cssLengthTokens maps every `--name: <number>px` the sheet declares to its px
+// value, so a pin can rule on a tokenised length (CDT-890 AC1).
+func cssLengthTokens(css string) map[string]float64 {
+	out := map[string]float64{}
+	for _, t := range regexp.MustCompile(`(--[a-z0-9-]+): *([0-9.]+)px`).FindAllStringSubmatch(css, -1) {
+		if px, err := strconv.ParseFloat(t[2], 64); err == nil {
+			out[t[1]] = px
+		}
+	}
+	return out
+}
+
+// cssWeightTokens maps the sheet's weight tokens (--w-400, --w-meta, …) to the
+// number each declares, so a pin can rule on a tokenised weight (CDT-890 AC1).
+func cssWeightTokens(css string) map[string]string {
+	out := map[string]string{}
+	for _, m := range regexp.MustCompile(`--(w-[a-z0-9-]+): *(400|500|600)`).FindAllStringSubmatch(css, -1) {
+		out["var(--"+m[1]+")"] = m[2]
+	}
+	return out
+}
+
+// cssDeclaredWeights returns every weight the sheet declares, in a longhand or a
+// font: shorthand, resolved through the token map. A weight the tokens do not
+// name is returned as "bare:<value>", and @font-face is skipped — its
+// descriptors are the sheet's one literal weight surface.
+func cssDeclaredWeights(css string) []string {
+	weights := cssWeightTokens(css)
+	decl := regexp.MustCompile(`(?:font-weight|font): *([^;}]*)`)
+	var out []string
+	for _, r := range cssRulesNoComments(css) {
+		if strings.TrimSpace(r[0]) == "@font-face" {
+			continue
+		}
+		for _, d := range decl.FindAllStringSubmatch(r[1], -1) {
+			v := strings.Join(strings.Fields(d[1]), " ")
+			if v == "" {
+				continue
+			}
+			first := strings.Fields(v)[0]
+			if n, ok := weights[first]; ok {
+				out = append(out, n)
+				continue
+			}
+			if m := regexp.MustCompile(`^([0-9]{3})( |$)`).FindStringSubmatch(v); m != nil {
+				out = append(out, "bare:"+m[1])
+				continue
+			}
+			if strings.HasPrefix(first, "var(") || first == "inherit" {
+				continue // a size-first font: shorthand and a field that takes its parent's
+				// face name no weight of their own
+			}
+			out = append(out, "bare:"+first)
 		}
 	}
 	return out
@@ -11141,9 +11465,11 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 			t.Errorf("the home view ships no %s: the phone layout did not land", want)
 		}
 	}
-	// The artboard's order in the home: head (badge, node chip), the running
-	// strip, the cards, the run verb.
-	order := []string{`id="mobile-badge"`, `id="inbox-node-chip"`, `id="needs-now"`,
+	// The artboard's order in the home: head (badge, node chip), the cards,
+	// the run verb. CDT-890 AC4 moves the running strip to the rail's footer,
+	// so the strip's place in the phone's stack is the fixed bar's rule, not
+	// its DOM index.
+	order := []string{`id="mobile-badge"`, `id="inbox-node-chip"`,
 		`id="inbox-list"`, `id="mobile-run-ticket"`}
 	for i := 1; i < len(order); i++ {
 		if strings.Index(home, order[i-1]) > strings.Index(home, order[i]) {
@@ -11236,15 +11562,21 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 	// The artboard's card, strip, and bar (phone-needs.html: card, running strip,
 	// full-width bar over the rail).
 	cardCSS := cssBlock(t, css, ".phone-halt-card")
-	for _, want := range []string{"border: 1px solid var(--line2)", "border-radius: 10px",
+	for _, want := range []string{"border: 1px solid var(--line-subtle)", "border-radius: var(--r-card)",
 		"background: var(--chip)"} {
 		if !strings.Contains(cardCSS, want) {
 			t.Errorf(".phone-halt-card lacks %s: the card is not the artboard's chip box", want)
 		}
 	}
+	// The running strip keeps the artboard's place from CSS, not the DOM.
+	strip := cssBlock(t, css, `body[data-screen="mobile"] #needs-now`)
+	if !strings.Contains(strip, "position: fixed") {
+		t.Error("the phone's running strip is not the fixed strip: the rail's foot leaves " +
+			"it unplaced (CDT-872 AC5, CDT-890 AC4)")
+	}
 	bar := cssBlock(t, css, `body[data-screen="mobile"] #mobile-run-ticket`)
 	for _, want := range []string{"position: fixed", "background: var(--btn)",
-		"color: var(--btn-t)", "min-height: 40px"} {
+		"color: var(--btn-t)", "min-height: var(--toolbar-h)"} {
 		if !strings.Contains(bar, want) {
 			t.Errorf("the phone's Run a ticket bar lacks %s: the artboard's full-width bar did not land", want)
 		}
@@ -11275,9 +11607,9 @@ func TestTheHomeAtPhoneWidthIsTheMobileArtboard(t *testing.T) {
 	}
 	// The node chip is the head's chip, drawn only on the phone (AC5).
 	chip := cssBlock(t, css, ".node-chip")
-	for _, want := range []string{"border: 1px solid var(--line2)", "color: var(--t2)"} {
+	for _, want := range []string{"border: 1px solid var(--line-subtle)", "color: var(--t2)"} {
 		if !strings.Contains(chip, want) {
-			t.Errorf(".node-chip lacks %s: the head's node chip is not the artboard's chip", want)
+			t.Errorf(".node-chip lacks %s: the head's node chip is not the token chip", want)
 		}
 	}
 	mustMatch(t, "style.css", css, regexp.MustCompile(
@@ -11330,11 +11662,11 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 		".rt-opt", ".rt-chip", ".chat-pill",
 		".chat-entry .b", ".choice-card", ".board-act", ".run-pick",
 		"input[type=\"text\"]", "input[type=\"number\"]", "select", "textarea"} {
-		if !cssRulesState(rules, sel, "min-height: 44px") {
+		if !cssRulesState(rules, sel, "min-height: var(--l-44)") {
 			t.Errorf("the 390 px block gives %s no 44 px tap target", sel)
 		}
 	}
-	if !strings.Contains(phone, ".chat-entry input { height: 44px; }") {
+	if !strings.Contains(phone, ".chat-entry input { height: var(--l-44); }") {
 		t.Error("the 390 px block leaves the chat entry under the tap-target bound")
 	}
 
@@ -11400,7 +11732,7 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 	narrow := cssMediaBlock(t, css, "(max-width: 620px)")
 	for _, want := range []string{".inbox { max-width: none; border-right: 0; }",
 		".row label, .row label.grow { min-width: 0; flex-basis: 100%; }",
-		".summary-wrap { padding: 0 16px; }",
+		".summary-wrap { padding: 0 var(--s-4); }",
 		".board-layout { flex-wrap: wrap; }",
 		".kanban-columns { grid-template-columns: minmax(0, 1fr); }",
 		`body[data-view="chat"] #view-chat { flex-direction: column; }`,
@@ -11415,7 +11747,7 @@ func TestEveryViewFitsThePhoneWidth(t *testing.T) {
 	}
 	// CDT-869 AC1: the dialog's scrim keeps the panel off the header at phone
 	// width — the retired overlay's 24 px band, stated as the scrim's padding.
-	if !strings.Contains(narrow, ".rt-backdrop { padding: 24px 12px 32px; }") {
+	if !strings.Contains(narrow, ".rt-backdrop { padding: var(--s-6) var(--s-3) var(--s-8); }") {
 		t.Error("the narrow block gives the dialog no scrim pad: the panel lands under the header")
 	}
 }
@@ -12651,6 +12983,26 @@ func cssPalette(t *testing.T, css, selector string) map[string]string {
 			out[name] = strings.TrimSpace(value)
 		}
 	}
+	// A token may name another token (`--btn: var(--accent)`, CDT-890 AC1's
+	// one accent token). Resolve the chain so the census reads the colour the
+	// browser paints; the bound keeps a self-reference from spinning.
+	for name := range out {
+		for hop := 0; hop < 6; hop++ {
+			v := out[name]
+			ref, ok := strings.CutPrefix(v, "var(")
+			if !ok {
+				break
+			}
+			if ref = strings.TrimSuffix(strings.TrimSpace(ref), ")"); !strings.HasPrefix(ref, "--") {
+				break
+			}
+			next, ok := out[ref]
+			if !ok {
+				break
+			}
+			out[name] = next
+		}
+	}
 	return out
 }
 
@@ -12842,35 +13194,33 @@ func TestTheDisplayWordsAreTheArtboardsOwn(t *testing.T) {
 func TestTheTypeScaleCarriesTheRulingsTwoWeights(t *testing.T) {
 	css := webAsset(t, "style.css")
 
-	// The census: every declared weight, in a longhand or a font: shorthand.
-	// Nothing outside the two survives, the @font-face range included.
-	for _, m := range regexp.MustCompile(`font-weight: *([0-9]+(?: +[0-9]+)?)`).
-		FindAllStringSubmatch(css, -1) {
-		if m[1] != "400" && m[1] != "600" {
-			t.Errorf("style.css declares font-weight %q: the ruling ships 400 and 600 only (F7)", m[1])
+	// CDT-890 AC1 re-keys the census to the token surface: every longhand and
+	// every font: shorthand names a --w-* token, and the ramp resolves to the
+	// three weights the type scale ships — 400, 500 (the meta line), 600. A
+	// weight declared as a bare number outside the token blocks fails.
+	for _, m := range cssDeclaredWeights(css) {
+		if m != "400" && m != "500" && m != "600" {
+			t.Errorf("style.css declares weight %q: AC1 states every weight through a --w-* token "+
+				"and the ramp ships 400, 500, 600 (F7)", m)
 		}
 	}
-	for _, m := range regexp.MustCompile(`font: *(?:italic |normal )?([0-9]{3}) +[0-9.]`).
-		FindAllStringSubmatch(css, -1) {
-		if m[1] != "400" && m[1] != "600" {
-			t.Errorf("style.css declares the %s weight in a font: shorthand: the ruling ships "+
-				"400 and 600 only (F7)", m[1])
-		}
-	}
-	// The bold face declares one weight, so nothing synthesizes between faces.
+	// Each face names one literal weight: an @font-face descriptor leaves var()
+	// unresolved, so the faces stay literal and nothing synthesizes between them.
 	face := regexp.MustCompile(`(?s)@font-face \{[^}]*font-family: "Inter";[^}]*font-weight: *([^;]+);`).
 		FindAllStringSubmatch(css, -1)
 	if len(face) != 2 {
 		t.Fatalf("style.css ships %d Inter faces, want the two the ruling leaves", len(face))
 	}
-	if face[1][1] != "600" {
-		t.Errorf("the Inter bold face declares %q, want the single 600 (F7)", face[1][1])
+	if face[0][1] != "400" || face[1][1] != "600" {
+		t.Errorf("the Inter faces declare %q and %q, want the literal 400 and 600: a descriptor "+
+			"takes no custom property and the bold face synthesizes (F7, AC1)", face[0][1], face[1][1])
 	}
 
 	// The migration, selector by selector. Every rule that names the selector
 	// states the ruling's weight and carries no other.
 	rules := cssRulesNoComments(css)
-	weight := regexp.MustCompile(`(?:font-weight: *|font: *(?:italic |normal )?)([0-9]{3})`)
+	weights := cssWeightTokens(css)
+	weight := regexp.MustCompile(`(?:font-weight: *|font: *(?:italic |normal )?)([0-9]{3}|var\(--w-[a-z0-9]+\))`)
 	for _, want := range []struct{ selector, weight string }{
 		// 700 → 600: the artboard's 600 words (header h1, .det h2, .lead,
 		// .ph-h h1, needs question).
@@ -12909,11 +13259,15 @@ func TestTheTypeScaleCarriesTheRulingsTwoWeights(t *testing.T) {
 				}
 				hits++
 				for _, w := range weight.FindAllStringSubmatch(r[1], -1) {
-					if w[1] == want.weight {
+					n := w[1]
+					if tok, ok := weights[n]; ok {
+						n = tok
+					}
+					if n == want.weight {
 						stated = true
 					} else {
 						t.Errorf("%s states the %s weight: the ruling gives it %s (F7)",
-							want.selector, w[1], want.weight)
+							want.selector, n, want.weight)
 					}
 				}
 			}
@@ -13337,7 +13691,7 @@ func TestThePhoneHeadCarriesThePageLabelAndTheLiveBadge(t *testing.T) {
 	}
 	// The swap rides the phone scope: the label and the badge are hidden by
 	// default, and the Calm lead retires only under data-screen="mobile".
-	base := cssBlock(t, css, ".summary-mobile-head,\n.summary-mobile-badge")
+	base := cssBlock(t, css, ".summary-mobile-head, .summary-mobile-badge")
 	if !strings.Contains(base, "display: none") {
 		t.Error(`the phone head chrome is visible outside the phone scope (K1: desktop Calm moves)`)
 	}
@@ -13347,14 +13701,14 @@ func TestThePhoneHeadCarriesThePageLabelAndTheLiveBadge(t *testing.T) {
 	// (phone.html:2 .ph-h h1{font-size:22px;font-weight:600}), not the Calm-era
 	// 30 px it shipped at.
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`body\[data-view="summary"\]\[data-screen="mobile"\] \[data-conf="mobile-head"\] \{[^}]*font-size: 22px[^}]*font-weight: 600`))
+		`body\[data-view="summary"\]\[data-screen="mobile"\] \[data-conf="mobile-head"\] \{[^}]*font-size: var\(--t-display\)[^}]*font-weight: var\(--w-600\)`))
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`body\[data-view="summary"\]\[data-screen="mobile"\] \[data-conf="need-badge"\] \{[^}]*font-size: 12px[^}]*font-weight: 600`))
+		`body\[data-view="summary"\]\[data-screen="mobile"\] \[data-conf="need-badge"\] \{[^}]*font-size: var\(--t-small\)[^}]*font-weight: var\(--w-600\)`))
 	// The pill keeps the shipped badge surface: the board's red ink names no
 	// shipped token (CDT-715-C2 r8), so it re-pins (K1) and lands nowhere.
 	badge := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] .summary-mobile-badge`)
 	for _, want := range []string{"var(--badge-bg)", "var(--badge-ink)",
-		"border-radius: 999px", "padding: 4px 10px"} {
+		"border-radius: var(--r-pill)", "padding: var(--s-1) var(--s-2)"} {
 		if !strings.Contains(badge, want) {
 			t.Errorf("the phone head badge lacks %s: the pill keeps the shipped badge surface (CDT-715-C2 r8)", want)
 		}
@@ -13369,14 +13723,14 @@ func TestThePhoneHeadCarriesThePageLabelAndTheLiveBadge(t *testing.T) {
 	// The glyph rides the artboard's chip: the 14 px glyph on the pill's 5 px
 	// gap (phone.html:13, ui.css:47 .chip).
 	pill := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] .summary-mobile-badge`)
-	if !strings.Contains(pill, "gap: 5px") {
-		t.Error("the phone head pill carries no 5 px gap: the artboard's chip spaces its glyph (F6 P2)")
+	if !strings.Contains(pill, "gap: var(--s-1)") {
+		t.Error("the phone head pill carries no --s-1 gap: the chip spaces its glyph (F6 P2, AC1)")
 	}
 	glyph := cssBlock(t, css,
 		`body[data-view="summary"][data-screen="mobile"] .summary-mobile-badge svg`)
-	for _, want := range []string{"width: 14px", "height: 14px", "flex: none"} {
+	for _, want := range []string{"width: var(--l-14)", "height: var(--l-14)", "flex: none"} {
 		if !strings.Contains(glyph, want) {
-			t.Errorf("the phone head pill's glyph lacks %s: the artboard's glyph is the 14 px state icon (F6 P2)", want)
+			t.Errorf("the phone head pill's glyph lacks %s: the glyph is the 14 px state icon (F6 P2)", want)
 		}
 	}
 	// The served page carries the proof.
@@ -13402,7 +13756,7 @@ func TestThePhonePageFillsTheFrame(t *testing.T) {
 	geo := webSourceFile(t, filepath.Join("conformance", "geometry.js"))
 
 	root := cssBlock(t, css, `body[data-view="summary"][data-screen="mobile"] main`)
-	for _, want := range []string{"width: 390px", "height: 844px", "margin: 0", "padding: 0"} {
+	for _, want := range []string{"width: var(--l-390)", "height: var(--l-844)", "margin: 0", "padding: 0"} {
 		if !strings.Contains(root, want) {
 			t.Errorf("the phone root lacks %s: the app must fill the frame edge to edge (F6 P1)", want)
 		}
@@ -13576,7 +13930,7 @@ func TestThePhoneHaltCardWearsTheStateIconAndTheKey(t *testing.T) {
 		}
 	}
 	sel := `.phone-halt-top [data-conf="run-status-dot"]`
-	for _, decl := range []string{"width: 14px", "height: 14px", "flex: none"} {
+	for _, decl := range []string{"width: var(--l-14)", "height: var(--l-14)", "flex: none"} {
 		if !cssRulesLastState(rules, sel, decl) {
 			t.Errorf("%s ships no %s: the phone's icon is the artboard's 14 px glyph "+
 				"(phone-needs.html, T10)", sel, decl)
@@ -13643,7 +13997,7 @@ func TestThePhoneHeadSwapLeavesCalmAsShipped(t *testing.T) {
 	page = shellPageHTML(t, page, webAsset(t, "app.js"))
 
 	mustMatch(t, "style.css", css, regexp.MustCompile(
-		`body\[data-view="summary"\] \.summary-when \{[^}]*font-size: 13px`))
+		`body\[data-view="summary"\] \.summary-when \{[^}]*font-size: var\(--t-body\)`))
 	if regexp.MustCompile(`(?m)^\.summary-lead \{[^}]*display: none`).MatchString(css) {
 		t.Error(`style.css hides .summary-lead in every scope: the Calm head moves (K1)`)
 	}
@@ -13664,7 +14018,7 @@ func TestThePhoneHeadSwapLeavesCalmAsShipped(t *testing.T) {
 		t.Error("style.css keeps the retired phone verb band")
 	}
 	bar := cssBlock(t, css, `body[data-screen="mobile"] #mobile-run-ticket`)
-	for _, want := range []string{"position: fixed", "left: 16px", "right: 16px", "bottom: 12px"} {
+	for _, want := range []string{"position: fixed", "left: var(--icon)", "right: var(--icon)", "bottom: var(--s-3)"} {
 		if !strings.Contains(bar, want) {
 			t.Errorf("the phone's Run a ticket bar lacks %s: the artboard's bar is the "+
 				"page's full-width foot (phone-needs.html, AC5)", want)
@@ -13756,7 +14110,7 @@ func TestThePhoneRailIsTheOneBottomRail(t *testing.T) {
 		t.Error("the desktop rail's nav rule hides the rail: the phone rule is keyed to the phone screen")
 	}
 	// The rail's rows pay the phone's tap floor and the mark is ink, not fill.
-	if !cssRulesState(rules, `body[data-screen="mobile"] .viewnav button`, "min-height: 44px") {
+	if !cssRulesState(rules, `body[data-screen="mobile"] .viewnav button`, "min-height: var(--l-44)") {
 		t.Error("the phone rail's rows pay no 44 px tap floor (AC4)")
 	}
 	mark := cssBlock(t, css, `body[data-screen="mobile"] .viewnav button[aria-current="page"]`)
@@ -13768,13 +14122,13 @@ func TestThePhoneRailIsTheOneBottomRail(t *testing.T) {
 	// The Needs-you page foots clear the rail AND its full-width Run a ticket
 	// bar, so the rail rides above the bar (phone-needs.html) and the bar above
 	// the page.
-	if !cssRulesState(rules, `body[data-screen="mobile"] main`, "padding-bottom: 64px") {
+	if !cssRulesState(rules, `body[data-screen="mobile"] main`, "padding-bottom: var(--l-64)") {
 		t.Error("the phone page pays no rail reserve: the last card lands under the rail (AC4)")
 	}
-	if !cssRulesState(rules, `body[data-view="triage"][data-screen="mobile"] main`, "padding-bottom: 122px") {
+	if !cssRulesState(rules, `body[data-view="triage"][data-screen="mobile"] main`, "padding-bottom: var(--l-122)") {
 		t.Error("the Needs-you page pays no bar reserve: the last card lands under the Run a ticket bar (AC5)")
 	}
-	if !cssRulesState(rules, `body[data-view="triage"][data-screen="mobile"] > header`, "bottom: 64px") {
+	if !cssRulesState(rules, `body[data-view="triage"][data-screen="mobile"] > header`, "bottom: var(--l-64)") {
 		t.Error("the rail does not ride above the phone's Run a ticket bar (phone-needs.html, AC5)")
 	}
 
@@ -13904,14 +14258,14 @@ func TestTheBrandRowIsTheA2RowOnEveryDesktopScreen(t *testing.T) {
 	// The rail is one shared header, so the row's rules are the unscoped base
 	// — the desktop scope adds nothing (the F1 S2 size block retired with the
 	// a2 artboard, T13).
-	if !cssRulesState(rules, ".brand h1", "font-size: 13px") {
-		t.Error("the brand row declares no 13px wordmark: the logo size is per-scope, not shared (F1 S2)")
+	if !cssRulesState(rules, ".brand h1", "font-size: var(--t-body)") {
+		t.Error("the brand row declares no --t-body wordmark: the logo size is per-scope, not shared (F1 S2)")
 	}
-	if !cssRulesState(rules, ".brand h1", "font-weight: 600") {
+	if !cssRulesState(rules, ".brand h1", "font-weight: var(--w-600)") {
 		t.Error("the brand row declares no 600 wordmark (F1 S2, _side.html .ws span)")
 	}
-	if !cssRulesState(rules, ".brand-version", "font-size: 12px") {
-		t.Error("the brand row declares no 12px served version (F1 S2, _side.html .ws i)")
+	if !cssRulesState(rules, ".brand-version", "font-size: var(--t-small)") {
+		t.Error("the brand row declares no --t-small served version (F1 S2, _side.html .ws i)")
 	}
 	// Every rule that sizes the wordmark states the .ws size.
 	for _, r := range rules {
@@ -13924,8 +14278,8 @@ func TestTheBrandRowIsTheA2RowOnEveryDesktopScreen(t *testing.T) {
 			if m == nil {
 				continue
 			}
-			if m[1] != "13px" {
-				t.Errorf("%s sizes the wordmark at %s: the _side.html rail sizes it 13px on every scope (F1 S2)", sel, m[1])
+			if m[1] != "var(--t-body)" {
+				t.Errorf("%s sizes the wordmark at %s: the rail sizes it --t-body on every scope (F1 S2)", sel, m[1])
 			}
 		}
 	}
@@ -14319,10 +14673,10 @@ func TestTheRunJournalRowKeepsItsColumns(t *testing.T) {
 	if !cssRulesState(rules, selector, "display: flex") {
 		t.Errorf("the cascade names no row rule for %s", selector)
 	}
-	if !cssRulesState(rules, selector, "gap: 8px") {
+	if !cssRulesState(rules, selector, "gap: var(--s-2)") {
 		t.Error("the journal row carries no gap: the cells run together")
 	}
-	if !strings.Contains(cssBlock(t, css, ".events .ts"), "width: 64px") {
+	if !strings.Contains(cssBlock(t, css, ".events .ts"), "width: var(--l-64)") {
 		t.Error("the journal clock keeps no fixed column: the event word shifts row to row")
 	}
 	if strings.Contains(css, `body[data-view="console"]`) {
@@ -14360,10 +14714,10 @@ func TestTheRunsHeadCarriesItsFilterRowAndVerbs(t *testing.T) {
 	// CDT-868 AC1: the Runs page's ONE head carries the filter row and the
 	// verbs on the artboard's 44 px board head.
 	bar := cssBlock(t, css, `.runs-head`)
-	for _, want := range []string{"display: flex", "min-height: 44px",
+	for _, want := range []string{"display: flex", "height: var(--head-h)",
 		"border-bottom: 1px solid var(--line)"} {
 		if !strings.Contains(bar, want) {
-			t.Errorf("the Runs head lacks %s: the artboard's board head did not land", want)
+			t.Errorf("the Runs head lacks %s: the header is the design system's 48 px row", want)
 		}
 	}
 	for _, banned := range []string{".console-details-row", ".console-bar",
@@ -14488,8 +14842,8 @@ func TestTheTimelinePlotContainsItsOwnPaint(t *testing.T) {
 	}
 	// The word a bar cannot hold rides beside the bar, on the bar's own type.
 	word := cssBlock(t, css, ".timeline-word")
-	for _, want := range []string{"position: absolute", "font-size: 12px",
-		"font-weight: 400", "white-space: nowrap", "var(--t2)"} {
+	for _, want := range []string{"position: absolute", "font-size: var(--t-small)",
+		"font-weight: var(--w-400)", "white-space: nowrap", "var(--t2)"} {
 		if !strings.Contains(word, want) {
 			t.Errorf("the .timeline-word rule lost %s: the outside word is not the bar's own type (T16)", want)
 		}
@@ -14543,11 +14897,11 @@ func TestTheChatComposerIsOneLineWithItsSend(t *testing.T) {
 	// The pills are the artboard's .b.g chips: the page's own verb word —
 	// 400 12px (ui.css:70 overrides the draft 500; F7) — with the line2
 	// hairline the artboard paints on the ghosts.
-	if !cssRulesState(rules, ".b", "font: 400 12px") {
-		t.Error("the quick actions lose the .b verb type: the artboard's pills are .b.g chips")
+	if !cssRulesState(rules, ".b", "font: var(--w-400) var(--t-small)") {
+		t.Error("the quick actions lose the .b verb type: the pills are the design system's .b.g chips")
 	}
-	if !cssRulesState(rules, `body[data-view="chat"] .chat-pill`, "border-color: var(--line2)") {
-		t.Error("the quick actions lose the artboard's line2 hairline")
+	if !cssRulesState(rules, `body[data-view="chat"] .chat-pill`, "border-color: var(--line-subtle)") {
+		t.Error("the quick actions lose the design system's subtle hairline")
 	}
 }
 
@@ -14658,14 +15012,14 @@ func TestTheDetPropsGridPrintsOneLabelAndOneValuePerFact(t *testing.T) {
 	js := webAsset(t, "app.js")
 	css := webAsset(t, "style.css")
 
-	pair := regexp.MustCompile(`(?s)function pair\(list, label, value\) \{(.*?)\n\}`).
+	pair := regexp.MustCompile(`(?s)function pair\(list, label, value, cls\) \{(.*?)\n\}`).
 		FindStringSubmatch(js)
 	if pair == nil {
 		t.Fatal("app.js ships no pair() fact row")
 	}
 	for _, want := range []string{
 		`list.appendChild(el("dt", "", label))`,
-		`list.appendChild(el("dd", "", String(value)))`,
+		`list.appendChild(el("dd", cls || "", String(value)))`,
 	} {
 		if !strings.Contains(pair[1], want) {
 			t.Errorf("pair() appends no %s: the props grid reads one label and one "+
@@ -14691,7 +15045,7 @@ func TestTheDetPropsGridPrintsOneLabelAndOneValuePerFact(t *testing.T) {
 	if strings.Contains(css, `.fields div {`) {
 		t.Error("style.css keeps the .fields wrapper rule: the list has no wrapper (T6)")
 	}
-	if !strings.Contains(cssBlock(t, css, ".fields"), "grid-template-columns: 96px minmax(0, 1fr)") {
+	if !strings.Contains(cssBlock(t, css, ".fields"), "grid-template-columns: var(--l-96) minmax(0, 1fr)") {
 		t.Error(".fields ships no label/value grid (T6)")
 	}
 	// The shared muted-label rule must not out-rank the in-system label size.
@@ -15049,10 +15403,12 @@ func TestTheDetPaneNoteBoxStaysAndEnterSubmits(t *testing.T) {
 	}
 }
 
-// T6 (driver item RUNS "Filter button left of Run ticket", runs.html:12): the
-// head ships the artboard's ghost Filter, and it is the filter row's
-// disclosure — the row ships open and the press folds it away.
-func TestTheRunsHeadShipsTheFilterToggleLeftOfRunTicket(t *testing.T) {
+// T6 (driver item RUNS "Filter button left of Run ticket", runs.html:12),
+// re-keyed by SPEC-056 ### CDT-890 AC4: the Runs toolbar ships the artboard's
+// ghost Filter, and it is the Filter menu's disclosure — the menu ships closed
+// and the press opens it. Row 1 keeps the verb, so the Filter control rides
+// row 2 and leads the chip group it fills.
+func TestTheRunsToolbarShipsTheFilterMenuLeftOfTheChips(t *testing.T) {
 	page := webAsset(t, "index.html")
 	js := webAsset(t, "app.js")
 
@@ -15063,16 +15419,31 @@ func TestTheRunsHeadShipsTheFilterToggleLeftOfRunTicket(t *testing.T) {
 	if toggle == nil {
 		t.Fatal(`index.html's head ships no #runs-filter-toggle (CDT-868 AC3)`)
 	}
-	for _, want := range []string{`class="b g"`, `aria-expanded="true"`, `aria-controls="runs-filters"`} {
+	for _, want := range []string{`class="b g runs-filter-trigger"`, `aria-expanded="false"`,
+		`aria-controls="runs-filter-panel"`, `data-conf="filter-trigger"`} {
 		if !strings.Contains(toggle[0], want) {
-			t.Errorf("the Filter ghost carries no %s (T6)", want)
+			t.Errorf("the Filter ghost carries no %s (T6, CDT-890 AC4)", want)
 		}
 	}
 	if !strings.Contains(head, "<svg") {
 		t.Error("the Filter ghost draws no glyph: the artboard's Filter carries the funnel (T6)")
 	}
-	if strings.Index(head, `id="runs-filter-toggle"`) > strings.Index(head, `id="runs-run-ticket"`) {
-		t.Error("the Filter ghost sits right of Run ticket: the artboard draws it left (T6)")
+	// CDT-890 AC4: row 1 is title, count, verb; row 2 is the toolbar. The verb
+	// stays on row 1, the menu rides row 2, and the menu leads the chips it
+	// fills — the artboard draws the control left of what it discloses (T6).
+	toolbar := strings.Index(head, `data-page-toolbar="runs"`)
+	if toolbar < 0 {
+		t.Fatal("the Runs head ships no row-2 toolbar (CDT-890 AC4)")
+	}
+	if strings.Index(head, `id="runs-run-ticket"`) > toolbar {
+		t.Error("the Run a ticket verb leaves row 1: row 1 is title, count, verb (CDT-890 AC4)")
+	}
+	if strings.Index(head, `id="runs-filter-toggle"`) < toolbar {
+		t.Error("the Filter ghost leaves the toolbar: the menu is a row-2 control (CDT-890 AC4)")
+	}
+	if strings.Index(head, `id="runs-chips"`) < 0 ||
+		strings.Index(head, `id="runs-filter-toggle"`) > strings.Index(head, `id="runs-chips"`) {
+		t.Error("the Filter ghost sits right of the chips: the menu leads the group it fills (T6)")
 	}
 	// The disclosure flips the row and names its own state; it reads no run.
 	handler := regexp.MustCompile(`(?s)\$\("runs-filter-toggle"\)\.addEventListener\("click", \(\) => \{(.*?)\n\}\);`).
@@ -15083,7 +15454,7 @@ func TestTheRunsHeadShipsTheFilterToggleLeftOfRunTicket(t *testing.T) {
 	for _, want := range []string{
 		`getAttribute("aria-expanded")`,
 		`setAttribute("aria-expanded", open ? "false" : "true")`,
-		`$("runs-filters").hidden = open`,
+		`$("runs-filter-panel").hidden = open`,
 	} {
 		if !strings.Contains(handler[1], want) {
 			t.Errorf("the Filter ghost toggles no %s (T6)", want)
@@ -15215,7 +15586,7 @@ func TestTheJournalWordsAreAClosedMap(t *testing.T) {
 func TestTheActivityClockCellIsSixtyFourAndNeverWraps(t *testing.T) {
 	css := webAsset(t, "style.css")
 	block := cssBlock(t, css, ".events .ts")
-	for _, want := range []string{"width: 64px", "white-space: nowrap"} {
+	for _, want := range []string{"width: var(--l-64)", "white-space: nowrap"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("the activity clock cell carries no %s: the clock wraps (T6)", want)
 		}
@@ -15228,12 +15599,12 @@ func TestTheActivityClockCellIsSixtyFourAndNeverWraps(t *testing.T) {
 func TestTheDisclosureHeadIsInTheTypeSystem(t *testing.T) {
 	css := webAsset(t, "style.css")
 	block := cssBlock(t, css, "summary")
-	for _, want := range []string{"font-size: 13px", "font-weight: 400"} {
+	for _, want := range []string{"font-size: var(--t-body)", "font-weight: var(--w-400)"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("the disclosure head carries no %s (T6)", want)
 		}
 	}
-	for _, banned := range []string{"font-weight: 600", "font-size: .9rem"} {
+	for _, banned := range []string{"font-weight: var(--w-600)", "font-size: .9rem"} {
 		if strings.Contains(block, banned) {
 			t.Errorf("the disclosure head keeps %s: the head is in-system (T6)", banned)
 		}
@@ -15257,8 +15628,8 @@ func TestTheDetailPropsCarryTheRunIdProp(t *testing.T) {
 	if facts == nil {
 		t.Fatal("app.js ships no renderFacts")
 	}
-	if !strings.Contains(facts[1], `pair(facts, "Run id", d.run_id)`) {
-		t.Error(`the det props carry no Run id row (T6, L1)`)
+	if !strings.Contains(facts[1], `pair(facts, "Run id", d.run_id, "mono")`) {
+		t.Error(`the det props carry no mono Run id row (T6, L1, CDT-890 AC5)`)
 	}
 }
 
@@ -15275,20 +15646,25 @@ func TestTheTimelineHeadIsTheSharedHead(t *testing.T) {
 
 	// The head is built from the shell's table (CDT-867 Copy-extract): read
 	// it as the page paints it. CDT-868 AC1: timeline mode rides the page's one
-	// head, so the parts in order are the title, the mode switch, the data line.
+	// head, so the parts in order are the title, the count, the verb, then the
+	// toolbar's mode switch (CDT-890 AC4: the data line lives in the rail's foot).
 	head := shellHeadHTML(t, page, js, "runs-head")
 	title := strings.Index(head, `>Runs</h1>`)
+	count := strings.Index(head, `id="runs-count"`)
+	verb := strings.Index(head, `id="runs-run-ticket"`)
+	toolbar := strings.Index(head, `data-page-toolbar="runs"`)
 	listTab := strings.Index(head, `data-runs-mode="list"`)
 	boardTab := strings.Index(head, `data-runs-mode="board"`)
 	timeTab := strings.Index(head, `data-runs-mode="timeline"`)
-	meta := strings.Index(head, `id="timeline-count"`)
-	if title < 0 || listTab < 0 || boardTab < 0 || timeTab < 0 || meta < 0 {
-		t.Fatalf("the head is missing a part: title=%d list=%d board=%d timeline=%d meta=%d",
-			title, listTab, boardTab, timeTab, meta)
+	if title < 0 || count < 0 || verb < 0 || toolbar < 0 || listTab < 0 || boardTab < 0 || timeTab < 0 {
+		t.Fatalf("the head is missing a part: title=%d count=%d verb=%d toolbar=%d list=%d board=%d timeline=%d",
+			title, count, verb, toolbar, listTab, boardTab, timeTab)
 	}
-	if !(title < listTab && listTab < boardTab && boardTab < timeTab && timeTab < meta) {
-		t.Errorf("the head's order is title %d, tabs %d/%d/%d, meta %d: title, tabs, meta (T7)",
-			title, listTab, boardTab, timeTab, meta)
+	if !(title < count && count < verb && verb < toolbar && toolbar < listTab &&
+		listTab < boardTab && boardTab < timeTab) {
+		t.Errorf("the head's order is title %d, count %d, verb %d, toolbar %d, tabs %d/%d/%d: "+
+			"row 1 is title, count, verb; row 2 is the switch (CDT-890 AC4, T7)",
+			title, count, verb, toolbar, listTab, boardTab, timeTab)
 	}
 	if strings.Contains(head, `>Timeline</span>`) {
 		t.Error(`the switch words its tab in a span: the mode tabs are the head's tabs (T7, AC1)`)
@@ -15302,14 +15678,14 @@ func TestTheTimelineHeadIsTheSharedHead(t *testing.T) {
 	// The head bar is ui.css:27 verbatim: the 44 px bar, the 20 px left inset,
 	// the 6 px gap, the bottom rule.
 	base := cssBlock(t, css, ".page-head")
-	for _, want := range []string{"min-height: 44px", "gap: 6px"} {
+	for _, want := range []string{"height: var(--head-h)", "gap: var(--s-2)"} {
 		if !strings.Contains(base, want) {
-			t.Errorf("the shared head base rule lost %s (T7, ui.css:27)", want)
+			t.Errorf("the shared head base rule lost %s (T7, CDT-890 AC3: the 48 px header)", want)
 		}
 	}
 	scope := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"] .runs-head`)
-	if !strings.Contains(scope, "padding: 0 16px 0 20px") {
-		t.Error("the Runs head ships no 20 px inset: the title leaves the shared head's edge (T7)")
+	if !strings.Contains(scope, "padding: 0 var(--s-6)") {
+		t.Error("the Runs head ships no 24 px gutter: the title leaves the shared head's edge (T7, AC5)")
 	}
 	if !strings.Contains(scope, "border-bottom: 1px solid var(--line)") {
 		t.Error("the timeline head carries no bottom rule: the head is not the shared bar (T7)")
@@ -15328,7 +15704,7 @@ func TestTheTimelineHeadIsTheSharedHead(t *testing.T) {
 	// the plot's right edge, which is the window's end less the inset, so an
 	// unclamped reading would widen the page sideways.
 	now := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-lanes::after`)
-	if !strings.Contains(now, "calc(100% - var(--timeline-inset, 24px) - 1px)") {
+	if !strings.Contains(now, "calc(100% - var(--timeline-inset, var(--s-6)) - var(--l-1))") {
 		t.Error("the now line is unclamped inside the plot: the page scrolls sideways (T7)")
 	}
 }
@@ -15342,18 +15718,18 @@ func TestTheTimelinePlotKeepsItsRightInset(t *testing.T) {
 	css := webAsset(t, "style.css")
 
 	root := cssBlock(t, css, `.runs-view`)
-	if !strings.Contains(root, "--timeline-inset: 24px;") {
-		t.Error("the Runs view carries no 24 px plot inset (F5, CDT-868 AC1: the plot is a mode)")
+	if !strings.Contains(root, "--timeline-inset: var(--s-6);") {
+		t.Error("the Runs view carries no --s-6 plot inset (F5, CDT-890 AC1)")
 	}
 	rules := cssRulesNoComments(css)
-	if !cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-axis`, "padding-right: var(--timeline-inset, 24px)") {
+	if !cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-axis`, "padding-right: var(--timeline-inset, var(--s-6))") {
 		t.Error("the axis's tick row runs to the viewport edge (F5)")
 	}
-	if !cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-lane`, "padding-right: var(--timeline-inset, 24px)") {
+	if !cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-lane`, "padding-right: var(--timeline-inset, var(--s-6))") {
 		t.Error("the lane's track runs to the viewport edge (F5)")
 	}
 	now := cssBlock(t, css, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-lanes::after`)
-	if !strings.Contains(now, "calc(260px + (100% - 284px) * var(--timeline-now-frac, 1))") {
+	if !strings.Contains(now, "calc(var(--l-260) + (100% - var(--l-284)) * var(--timeline-now-frac, 1))") {
 		t.Error("the now line is not a fraction of the inset plot (F5)")
 	}
 	// The lanes box publishes the fraction, so the rule and the bars read the
@@ -15398,7 +15774,7 @@ func TestTheTimelineBarNeverLeavesTheTrack(t *testing.T) {
 		t.Error(".timeline-strip keeps its own 8 px pad: the box's floor eats the last pixels (T7)")
 	}
 	label := cssBlock(t, css, ".timeline-bar")
-	if !strings.Contains(label, "padding: 0 8px") {
+	if !strings.Contains(label, "padding: 0 var(--s-2)") {
 		t.Error("the bar label lost the artboard's 8 px inset (T7, timeline.html)")
 	}
 }
@@ -15409,16 +15785,16 @@ func TestTheTimelineKeyCellIsTheArtboards(t *testing.T) {
 	css := webAsset(t, "style.css")
 
 	base := cssBlock(t, css, ".timeline-ticket")
-	for _, want := range []string{"width: 64px", "white-space: nowrap"} {
+	for _, want := range []string{"width: var(--l-64)", "white-space: nowrap"} {
 		if !strings.Contains(base, want) {
 			t.Errorf("the key cell lost %s (T7, timeline.html:20)", want)
 		}
 	}
 	rules := cssRulesNoComments(css)
-	if cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket`, "font-weight: 600") {
+	if cssRulesState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket`, "font-weight: var(--w-600)") {
 		t.Error("the key cell rides 600: the artboard's id cell is the row's 400 (T7)")
 	}
-	if !cssRulesLastState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket`, "font-weight: 400") {
+	if !cssRulesLastState(rules, `body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket`, "font-weight: var(--w-400)") {
 		t.Error("the key cell names no 400 weight (T7)")
 	}
 }
@@ -15610,9 +15986,9 @@ func TestTheBoardRowCarriesTheRunsStatusCell(t *testing.T) {
 	// The row is the artboard's fixed 38 px row (ui.css:41) — the collapsed
 	// row that reads ~21 px is the fault this pins out.
 	block := cssBlock(t, css, ".board-row")
-	if !strings.Contains(block, "height: 38px") {
-		t.Errorf(".board-row names no 38 px height: the row is the artboard's row "+
-			"(ui.css:41, T14). The block reads: %s", block)
+	if !strings.Contains(block, "height: var(--row-h)") {
+		t.Errorf(".board-row names no 36 px --row-h height: the row is the design system's list row "+
+			"(CDT-890 AC1/AC5). The block reads: %s", block)
 	}
 	// The word lives where the artboard prints it: the group head's fold row,
 	// the det pane's Status value, and the run page's Status value.
@@ -15648,8 +16024,8 @@ func TestTheDetailSteerFieldWearsTheSystemType(t *testing.T) {
 		t.Fatal(`style.css ships no .steer input[type="text"] rule: the generic input ` +
 			`rule out-ranks the field's own type (T15)`)
 	}
-	for _, want := range []string{"font: 13px/1.4 var(--sans)",
-		"border: 1px solid var(--line2)", "border-radius: 6px",
+	for _, want := range []string{"font: var(--t-body)/var(--lh-body) var(--sans)",
+		"border: 1px solid var(--line-subtle)", "border-radius: var(--r-ctl)",
 		"background: var(--app)"} {
 		if !strings.Contains(specific[1], want) {
 			t.Errorf("the steer field's rule lacks %s: the field leaves the system (T15)", want)
@@ -15706,11 +16082,11 @@ func TestTheDialogHighlightSpansTheRow(t *testing.T) {
 	if !strings.Contains(block, "margin: 0;") {
 		t.Error("the dialog's ticket row keeps its side margin: the highlight stops short of the row (T9)")
 	}
-	if strings.Contains(block, "border-radius: 6px") {
+	if strings.Contains(block, "border-radius: var(--r-ctl)") {
 		t.Error("the dialog's ticket row keeps its radius: a full-row wash carries none (T9)")
 	}
-	if !strings.Contains(block, "padding: 6px 10px") {
-		t.Error("the dialog's ticket row lost its 10 px inset (T9, ui.css:94)")
+	if !strings.Contains(block, "padding: var(--s-1) var(--s-2)") {
+		t.Error("the dialog's ticket row lost its token inset (T9, ui.css:94)")
 	}
 	if !strings.Contains(cssBlock(t, css, ".rt-active"), "background: var(--hover)") {
 		t.Error("the highlighted row's wash is no longer the theme's own hover")
@@ -15975,8 +16351,8 @@ func TestThePhoneBottomBarIsTheArtboardsGo(t *testing.T) {
 	bar := cssBlock(t, css,
 		`body[data-view="summary"][data-screen="mobile"] [data-conf="primary-action"]`)
 	for _, want := range []string{"background: var(--btn)", "color: var(--btn-t)",
-		"justify-content: center", "font-size: 14px", "font-weight: 600",
-		"min-height: 48px"} {
+		"justify-content: center", "font-size: var(--t-body)", "font-weight: var(--w-600)",
+		"min-height: var(--head-h)"} {
 		if !strings.Contains(bar, want) {
 			t.Errorf("the phone's bar lost %s: the artboard's .go fills with --btn "+
 				"under --btn-t (F6 P5)", want)
@@ -15994,9 +16370,9 @@ func TestThePhoneBottomBarIsTheArtboardsGo(t *testing.T) {
 		t.Error(`index.html mounts no full-width Run a ticket bar on the Needs-you page (AC5)`)
 	}
 	phone := cssBlock(t, css, `body[data-screen="mobile"] #mobile-run-ticket`)
-	for _, want := range []string{"position: fixed", "left: 16px", "right: 16px",
-		"bottom: 12px", "background: var(--btn)", "color: var(--btn-t)",
-		"justify-content: center", "font-weight: 600"} {
+	for _, want := range []string{"position: fixed", "left: var(--icon)", "right: var(--icon)",
+		"bottom: var(--s-3)", "background: var(--btn)", "color: var(--btn-t)",
+		"justify-content: center", "font-weight: var(--w-600)"} {
 		if !strings.Contains(phone, want) {
 			t.Errorf("the Needs-you bar lost %s: the artboard's bar is the fixed, "+
 				"full-width foot (phone-needs.html, AC5)", want)
@@ -17310,11 +17686,11 @@ func TestRunLinksAreRealAnchors(t *testing.T) {
 	}
 	// The earlier-attempt link keeps the row spacing the button base rule gave
 	// it on the detail's list.
-	if !strings.Contains(cssBlock(t, css, "a.attempt-link"), "margin-top: .5rem") {
+	if !strings.Contains(cssBlock(t, css, "a.attempt-link"), "margin-top: var(--s-2)") {
 		t.Error("a.attempt-link loses the detail list's top margin the button base rule carried")
 	}
 	// The phone's 44 px tap target keeps every converted row (CDT-788).
-	tap := regexp.MustCompile(`(?m)^\s*(button[^\n]*min-height: 44px; \})$`).
+	tap := regexp.MustCompile(`(?m)^\s*(button[^\n]*min-height: var\(--l-44\); \})$`).
 		FindStringSubmatch(css)
 	if tap == nil {
 		t.Fatal("style.css ships no 44 px tap-target rule")
@@ -19416,7 +19792,7 @@ func TestTheRunDetailListsTheSessionsHelperAgents(t *testing.T) {
 	if !strings.Contains(css, ".helper-error { color: var(--t3); }") {
 		t.Error("the helper's error text is not muted: it reads as a row heading (CDT-836 AC2)")
 	}
-	if !strings.Contains(css, ".helper-note {") || !strings.Contains(css, "padding-left: 30px;") {
+	if !strings.Contains(css, ".helper-note {") || !strings.Contains(css, "padding-left: var(--s-8);") {
 		t.Error("the not-continued line is not indented under its row (CDT-836 AC2)")
 	}
 	if !strings.Contains(css, ".helper-fold > summary") {
@@ -20341,7 +20717,7 @@ func TestARunWithAnUnacknowledgedFailedCorrectionCarriesAnAcknowledgeControl(t *
 
 	// The control wears the page's verb box at the row's own scale.
 	block := cssBlock(t, css, ".ack")
-	for _, want := range []string{"height: 20px", "font: 400 11px var(--sans)"} {
+	for _, want := range []string{"height: var(--s-5)", "font: var(--w-400) var(--t-meta) var(--sans)"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("the Acknowledge control carries no %s: it is not the row's small "+
 				"verb (SPEC-045 ### CDT-888 AC4)", want)

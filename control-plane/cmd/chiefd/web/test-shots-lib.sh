@@ -130,43 +130,123 @@ in_go() { # ac check file func needle
 }
 
 # css_decls <sheet> — one "selector<TAB>declaration" line per declaration.
-# Comments are stripped, and a nested block reads as "parent child" so a media
-# or theme rule is tellable from the plain one.
+# The reading is the design-system lint's parser (web/css-lint.awk, dump mode):
+# one CSS parser for the Chief lanes, so a one-line rule, a multi-line selector
+# list, and a nested theme block all read the same way in every lane
+# (Copy-extract, SPEC-003; CDT-890 rework 8). Comments are stripped, and a
+# nested block reads as "parent child", so a media or theme rule is tellable
+# from the plain one; @font-face descriptors and a media prelude carry no rule.
 css_decls() {
-  awk '
-    BEGIN { inc = 0; sel = ""; at = "" }
-    {
-      line = $0
-      while (1) {
-        if (inc) {
-          e = index(line, "*/")
-          if (e == 0) { line = ""; break }
-          line = substr(line, e + 2); inc = 0
-        }
-        c = index(line, "/*")
-        if (c == 0) break
-        line = substr(line, 1, c - 1); inc = 1
-      }
-      gsub(/^[ \t]+|[ \t]+$/, "", line)
-      if (line == "") next
-      if (substr(line, length(line), 1) == "{") {
-        head = substr(line, 1, length(line) - 1)
-        gsub(/^[ \t]+|[ \t]+$/, "", head)
-        if (substr(head, 1, 1) == "@") { at = head; next }
-        sel = (sel == "" ? head : sel " " head); next
-      }
-      if (substr(line, length(line), 1) == "}") {
-        if (sel != "") { sel = ""; next }
-        at = ""; next
-      }
-      n = split(line, parts, ";")
-      for (i = 1; i <= n; i++) {
-        d = parts[i]
-        gsub(/^[ \t]+|[ \t]+$/, "", d)
-        if (d == "") continue
-        print sel "\t" d
-      }
-    }' "$1"
+  awk -v dump=1 -f "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/css-lint.awk" "$1" \
+    | awk -F'\t' '$1 == "DECL" { print $2 "\t" $3 }'
+}
+
+# ---------------------------------------------------------------------------
+# The chief-linear colour census (CDT-890 rework, Copy-extract under SPEC-003).
+# Five UI lanes answer the same question about the surfaces they own: does every
+# colour token a rule wears paint a colour the chief-linear sheet paints with, in
+# light and in dark? The readings ship here once — the literal normalizer, the
+# sheet's three sets, the theme blocks, the token reader with its var() chain,
+# and the census walk — and each lane keeps only its own scope (the declarations
+# it reads) and its own rows.
+#
+# The caller defines, before the first call:
+#   UI_CSS   the checked-out chief-linear sheet (docs/mockups/chief-linear/ui.css)
+
+# norm — the colour-literal normalizer: no space, lower-case hex.
+norm() { tr -d ' \t' | tr 'A-F' 'a-f'; }
+
+# sheet_sets <ui.css> — the sheet's token names, its declared values, and its
+# colour literals, each normalized and sorted, into SHEET_TOKENS, SHEET_VALUES,
+# and SHEET_LITS.
+sheet_sets() {
+  SHEET_TOKENS=$(tr '{};' '\n\n\n' < "$1" \
+    | grep -oE '^[ \t]*--[a-z0-9-]+' | tr -d ' \t' | sort -u)
+  SHEET_VALUES=$(tr '{};' '\n\n\n' < "$1" \
+    | grep -oE -- '--[a-z0-9-]+:[ \t]*[^;}]+' \
+    | sed -e 's/^--[^:]*:[ \t]*//' -e 's/[ \t]*$//' | tr 'A-F' 'a-f' | sort -u)
+  SHEET_LITS=$(tr '{};' '\n\n\n' < "$1" \
+    | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' | norm | sort -u)
+}
+
+# theme_decls <sheet.css> — the two theme blocks' declarations, into CENSUS_LIGHT
+# and CENSUS_DARK (the css_decls parser's `:root` and `body.dark` rows).
+theme_decls() {
+  local tsv
+  tsv=$(css_decls "$1")
+  CENSUS_LIGHT=$(printf '%s\n' "$tsv" | awk -F'\t' '$1 == ":root"')
+  CENSUS_DARK=$(printf '%s\n' "$tsv" | awk -F'\t' '$1 == "body.dark"')
+}
+
+# tok_value <theme decls> <token> — the value the theme declares, "" when absent.
+tok_value() { # <theme decls> <token>
+  printf '%s\n' "$1" | awk -F'\t' -v tk="$2" '
+    index($2, tk ":") == 1 { v = $2; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t;]+$/, "", v); print v; exit }'
+}
+
+# tok_final <theme decls> <token> — the value the token paints: var() chains are
+# followed (bounded) to the painted value.
+tok_final() { # <theme decls> <token>
+  local tsv=$1 tk=$2 d=0 v
+  while :; do
+    v=$(tok_value "$tsv" "$tk")
+    [ -n "$v" ] || { printf ''; return; }
+    case "$v" in
+      var\(--[a-z0-9-]*\))
+        tk=$(printf '%s' "$v" | sed -e 's/^var(//' -e 's/)$//')
+        d=$((d + 1)); [ "$d" -lt 6 ] && continue
+        ;;
+    esac
+    printf '%s' "$v" | tr 'A-F' 'a-f'
+    return
+  done
+}
+
+# colour_census <tokens...> — walks each token in both themes and answers two
+# lists: Foreign (a theme paints a colour the sheet paints with neither) and
+# Both (a theme declares no value for the token). A name the sheet declares, or
+# a value the sheet declares, passes. A composite value — a scrim, a shadow — is
+# the sheet's own when every colour literal inside it (inner var() resolved
+# against the theme block) is a literal the sheet paints with; an unresolved
+# value stays a foreign colour. Reads SHEET_TOKENS, SHEET_VALUES, SHEET_LITS,
+# CENSUS_LIGHT, and CENSUS_DARK (sheet_sets/theme_decls fill them).
+colour_census() { # <tokens...>
+  Foreign=""
+  Both=""
+  local TK THEME TSV VAL RVAL d2 inner iv CLITS STRAY L
+  for TK in "$@"; do
+    for THEME in light dark; do
+      TSV="$CENSUS_LIGHT"
+      [ "$THEME" = dark ] && TSV="$CENSUS_DARK"
+      VAL=$(tok_final "$TSV" "$TK")
+      if [ -z "$VAL" ]; then
+        Both="$Both $THEME:$TK"
+        continue
+      fi
+      printf '%s\n' "$SHEET_TOKENS" | grep -qx -- "$TK" && continue
+      printf '%s\n' "$SHEET_VALUES" | grep -qxF -- "$VAL" && continue
+      RVAL=$VAL
+      d2=0
+      while [ "$d2" -lt 6 ]; do
+        inner=$(printf '%s' "$RVAL" | sed -n 's/.*var(--\([a-z0-9-]*\)).*/--\1/p')
+        [ -n "$inner" ] || break
+        iv=$(tok_value "$TSV" "$inner")
+        [ -n "$iv" ] || break
+        RVAL=${RVAL//var($inner)/$iv}
+        d2=$((d2 + 1))
+      done
+      CLITS=$(printf '%s' "$RVAL" | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' \
+        | tr -d ' \t' | tr 'A-F' 'a-f' | sort -u)
+      if [ -z "$CLITS" ]; then
+        Foreign="$Foreign $THEME:$TK($VAL)"
+        continue
+      fi
+      STRAY=$(printf '%s\n' "$CLITS" | while IFS= read -r L; do
+        printf '%s\n' "$SHEET_LITS" | grep -qxF -- "$L" || printf ' %s' "$L"
+      done)
+      [ -n "$STRAY" ] && Foreign="$Foreign $THEME:$TK($VAL)"
+    done
+  done
 }
 
 ihdr() { # ihdr <png> -> "WxH" from the IHDR chunk; bytes only, never pixels
@@ -178,19 +258,28 @@ ihdr() { # ihdr <png> -> "WxH" from the IHDR chunk; bytes only, never pixels
 
 md5() { md5sum "$1" | awk '{print $1}'; }
 
-# run_shot <staging-dir> <screen> <theme> <open> <container-user> — 0 when
-# chromium left a capture. <open> is the page's own ?open= verb and may be empty
-# for a screen the boot opens by itself. One attempt; the caller owns the single
-# documented retry.
+# run_shot <staging-dir> <screen> <theme> <open> <container-user>
+#          [page] [window] [budget] — 0 when chromium left a capture. <open> is
+# the page's own ?open= verb and may be empty for a screen the boot opens by
+# itself. One attempt; the caller owns the single documented retry.
+#
+# The three optional tail arguments are the frame the shot rides and the time it
+# gets: <page> is the staged page (index.html, frame-phone.html, a frame of the
+# lane's own), <window> chromium's --window-size (default the 1440x900 frame:
+# the pinned chromium carries 143 px of window chrome inside --window-size), and
+# <budget> the --virtual-time-budget. The shell lane's render path paints both
+# the desktop pages and the 390 px phone frames through here, so the container
+# invocation ships once (Copy-extract, SPEC-003; CDT-890 rework 6).
 run_shot() {
   local sd=$1 scr=$2 th=$3 op=$4 us=$5
-  local url="file:///work/index.html?theme=$th"
+  local pg=${6:-index.html} win=${7:-1440,1043} budget=${8:-3000}
+  local url="file:///work/$pg?theme=$th"
   [ -n "$op" ] && url="$url&open=$op"
   "$DOCKER_BIN" run --rm --network=none --user "$us" --read-only --tmpfs /tmp \
     -e HOME=/tmp -v "$sd:/work" "$IMAGE" \
     chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
     --allow-file-access-from-files --user-data-dir=/tmp/p \
-    --window-size=1440,1043 --virtual-time-budget=3000 \
+    --window-size="$win" --virtual-time-budget="$budget" \
     --screenshot="/work/$scr-$th-cap.png" \
     "$url" >"$IO/$scr-$th.log" 2>&1
   [ -s "$sd/$scr-$th-cap.png" ]

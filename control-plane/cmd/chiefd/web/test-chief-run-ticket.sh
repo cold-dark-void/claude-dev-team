@@ -210,7 +210,7 @@ equals AC1 "every page has its own from-line" 5 "$FROM_N"
 # The page behind keeps painting: the scrim is an overlay layer, dimmed, and the
 # open state is one attribute the sheet reads.
 has AC1 "the scrim is a fixed layer over the page" "$CSS" '.rt-backdrop {'
-has AC1 "the scrim dims the page behind" "$CSS" 'background: rgba(10, 10, 12, .28);'
+has AC1 "the scrim dims the page behind" "$CSS" 'background: var(--scrim);'
 has AC1 "the sheet reads the seam's open state" "$CSS" \
   'body[data-run-ticket="open"] [data-run-ticket-open]'
 has AC1 "the dialog sits above the rail" "$CSS" '  z-index: 60;'
@@ -630,8 +630,9 @@ else
   row AC10 "the dialog's rules are in scope" "the dialog's own rules" "no rule names the dialog" FAIL
 fi
 # Every colour literal the dialog wears is a value chief-linear/ui.css states.
-# Spacing inside rgba() is not a colour, so both sides are space-normalized.
-norm() { tr -d ' \t' | tr 'A-F' 'a-f'; }
+# Spacing inside rgba() is not a colour, so both sides are space-normalized
+# (norm, the sheet's sets, the theme blocks, the token chain, and the census walk
+# all ship in test-shots-lib.sh — Copy-extract under SPEC-003).
 RT_LITS=$(printf '%s\n' "$COLOUR_TSV" \
   | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' | norm | sort -u)
 if [ ! -f "$UI_CSS" ]; then
@@ -639,11 +640,7 @@ if [ ! -f "$UI_CSS" ]; then
     "absent: $UI_CSS" FAIL
 else
   row AC10 "the chief-linear sheet is read" "the checkout's design sheet" "$UI_CSS" PASS
-  SHEET_TOKENS=$(tr '{};' '\n\n\n' < "$UI_CSS" | grep -oE '^[ \t]*--[a-z0-9-]+' | tr -d ' \t' | sort -u)
-  SHEET_VALUES=$(tr '{};' '\n\n\n' < "$UI_CSS" | grep -oE -- '--[a-z0-9-]+:[ \t]*[^;}]+' \
-    | sed -e 's/^--[^:]*:[ \t]*//' -e 's/[ \t]*$//' | tr 'A-F' 'a-f' | sort -u)
-  SHEET_LITS=$(tr '{};' '\n\n\n' < "$UI_CSS" | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' \
-    | norm | sort -u)
+  sheet_sets "$UI_CSS"
   LITS_N=$(printf '%s\n' "$RT_LITS" | grep -c '' | tr -d ' ')
   equals AC10 "the sheet states the literals the dialog wears" "" \
     "$(printf '%s\n' "$RT_LITS" | while IFS= read -r L; do
@@ -672,43 +669,10 @@ else
   # The dialog's own themes declare its token set; a bridge token (the product
   # names the shell rides) is chief-linear when the value it carries is a value
   # the sheet declares. var() chains are followed to the painted value.
-  LIGHT_DECL=$(css_decls "$CSS" | awk -F'\t' '$1 == ":root"')
-  DARK_DECL=$(css_decls "$CSS" | awk -F'\t' '$1 == "body.dark"')
-  tok_value() { # <theme decls> <token> -> the declared value, "" when absent
-    printf '%s\n' "$1" | awk -F'\t' -v tk="$2" '
-      index($2, tk ":") == 1 { v = $2; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t;]+$/, "", v); print v; exit }'
-  }
-  tok_final() { # <theme decls> <token> -> the value the token paints
-    local tsv=$1 tk=$2 d=0 v
-    while :; do
-      v=$(tok_value "$tsv" "$tk")
-      [ -n "$v" ] || { printf ''; return; }
-      case "$v" in
-        var\(--[a-z0-9-]*\))
-          tk=$(printf '%s' "$v" | sed -e 's/^var(--//' -e 's/)$//')
-          d=$((d + 1)); [ "$d" -lt 6 ] && continue
-          ;;
-      esac
-      printf '%s' "$v" | tr 'A-F' 'a-f'
-      return
-    done
-  }
-  Foreign=""
-  Both=""
-  for TK in $USED; do
-    for THEME in light dark; do
-      TSV="$LIGHT_DECL"
-      [ "$THEME" = dark ] && TSV="$DARK_DECL"
-      VAL=$(tok_final "$TSV" "$TK")
-      if [ -z "$VAL" ]; then
-        Both="$Both $THEME:$TK"
-        continue
-      fi
-      printf '%s\n' "$SHEET_TOKENS" | grep -qx -- "$TK" && continue
-      printf '%s\n' "$SHEET_VALUES" | grep -qxF -- "$VAL" \
-        || Foreign="$Foreign $THEME:$TK($VAL)"
-    done
-  done
+  theme_decls "$CSS"
+  # The census walk — both themes, the sheet's names and values, the composite
+  # scrim/shadow path — ships in the shared helper and answers Foreign/Both.
+  colour_census $USED
   equals AC10 "every colour token is a chief-linear colour" "" "${Foreign# }"
   equals AC10 "light and dark both define the tokens the dialog wears" "" "${Both# }"
 fi
@@ -716,9 +680,18 @@ for D in ".rt-backdrop" ".rt-dlg" ".rt-form" ".rt-status" ".rt-pv" ".rt-toast" \
          ".rt-suggest" ".rt-opt" ".rt-ch"; do
   has AC10 "the dialog defines $D" "$CSS" "$D {"
 done
-for D in ".rt-backdrop" ".rt-dlg" ".rt-status" ".rt-form > label" ".rt-cell .in" \
-         ".rt-suggest" ".rt-pv" ".rt-toast"; do
+for D in ".rt-status" ".rt-form > label" ".rt-cell .in" ".rt-pv"; do
   has AC10 "the dark theme defines body.dark $D" "$CSS" "body.dark $D {"
+done
+# CDT-890 AC1/AC2: the scrim and the elevation are tokens, so the surfaces that
+# wore them (.rt-backdrop, .rt-dlg, .rt-suggest, .rt-toast) carry their dark pair
+# in the dark token block rather than in a per-surface dark rule. The pair is
+# pinned here, on the tokens.
+for T in "--scrim: rgba(10,10,12,.28)" "--elev: 0 24px 60px rgba(0,0,0,.22)"; do
+  has AC10 "the light token block carries ${T%%:*}" "$CSS" "${T};"
+done
+for T in "--scrim: rgba(0,0,0,.55)" "--elev: 0 24px 60px rgba(0,0,0,.55)"; do
+  has AC10 "the dark token block carries ${T%%:*}" "$CSS" "${T};"
 done
 # Colour belongs to the status icons alone: the dialog's rules wear none of the
 # state palette, and its icons inherit the ink they are drawn in.
@@ -1102,10 +1075,13 @@ section "Copy-extract — the CSS dump, the PNG readings, and the capture run sh
 
 SHOTS_LIB="$WEB/test-shots-lib.sh"
 [ -f "$SHOTS_LIB" ] || die "no shared lane helper: $SHOTS_LIB"
-for DEF in 'css_decls\(\) \{' 'ihdr\(\) \{' 'md5\(\) \{' 'run_shot\(\) \{'; do
+for DEF in 'css_decls\(\) \{' 'ihdr\(\) \{' 'md5\(\) \{' 'run_shot\(\) \{' \
+           'norm\(\) \{' 'sheet_sets\(\) \{' 'theme_decls\(\) \{' \
+           'tok_value\(\) \{' 'tok_final\(\) \{' 'colour_census\(\) \{'; do
   count_re CX "test-shots-lib.sh ships $DEF once" "$SHOTS_LIB" "^$DEF" 1
   for LANE in "$WEB/test-chief-shell.sh" "$WEB/test-chief-runs.sh" \
-              "$WEB/test-chief-run-ticket.sh" "$WEB/test-chief-run-detail.sh"; do
+              "$WEB/test-chief-run-ticket.sh" "$WEB/test-chief-run-detail.sh" \
+              "$WEB/test-chief-chat-today.sh" "$WEB/test-chief-needs.sh"; do
     count_re CX "${LANE##*/} copies no $DEF" "$LANE" "^$DEF" 0
     has CX "${LANE##*/} sources the shared helper" "$LANE" '. "$SHOTS"'
   done

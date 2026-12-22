@@ -30,9 +30,46 @@
 /* The chief-linear token set, ui.css verbatim: the light block on :root, the
    dark block on body.dark. The five state colours are theme-stable — the
    status icons carry the only colour in the system. */
+/* --- CDT-890 design tokens (SPEC-056 ### CDT-890 AC1) ----------------------
+   One type scale (5 sizes, 4 line-heights, 3 weights), a 4 px space grid,
+   one control height, the radii, and the two hairlines. The lint in
+   web/test-chief-design-system.sh refuses a raw px/rem/em, an off-token
+   size, space, radius, or a colour literal outside these blocks. */
 :root {
-  --app:#fff; --side:#f8f8f9; --sunk:#f6f6f7; --hover:#f1f1f3; --line:#ebebee;
-  --line2:#e2e2e6; --t1:#1c1c1f; --t2:#6b6b74; --t3:#a1a1a9; --btn:#1c1c1f;
+  --t-meta: 11px; --lh-meta: 16px; --w-meta: 500;
+  --t-small: 12px; --lh-small: 16px; --w-small: 400;
+  --t-body: 13px; --lh-body: 20px; --w-body: 400;
+  --t-title: 15px; --lh-title: 22px; --w-title: 600;
+  --t-display: 20px; --lh-display: 28px; --w-display: 600;
+  --w-400: 400; --w-500: 500; --w-600: 600;
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px;
+  --s-6: 24px; --s-8: 32px;
+  --ctl: 28px; --ctl-sm: 24px; --icon: 16px;
+  --head-h: 48px; --toolbar-h: 40px; --row-h: 36px;
+  --r-chip: 4px; --r-ctl: 6px; --r-card: 8px; --r-dlg: 12px;
+  --r-pill: 999px; --r-round: 50%;
+  --line: #ebebee; --line-subtle: #e2e2e6;
+  --scrim: rgba(10,10,12,.28); --elev: 0 24px 60px rgba(0,0,0,.22);
+  --ring: 0 0 0 1px var(--t1) inset;
+  --elev-up: 0 -12px 40px var(--hover); --elev-panel: 0 12px 32px var(--hover);
+  --ls-tight: -0.01em; --ls-tighter: -0.02em;
+  --sr-off: -9999px;
+  /* Long-tail lengths the grid carries no name for (the lint's */
+  /* token blocks are the only place a raw px lives).           */
+  --l-1: 1px; --l-2: 2px; --l-3: 3px; --l-6: 6px; --l-10: 10px; --l-13: 13px;
+  --l-14: 14px; --l-15: 15px; --l-17: 17px; --l-22: 22px; --l-26: 26px; --l-30: 30px;
+  --l-34: 34px; --l-38: 38px; --l-44: 44px; --l-60: 60px; --l-62: 62px; --l-64: 64px;
+  --l-72: 72px; --l-74: 74px; --l-78: 78px; --l-88: 88px; --l-92: 92px; --l-96: 96px;
+  --l-104: 104px; --l-112: 112px; --l-122: 122px; --l-128: 128px; --l-144: 144px;
+  --l-168: 168px; --l-176: 176px;
+  --l-192: 192px; --l-216: 216px; --l-224: 224px; --l-230: 230px; --l-240: 240px; --l-256: 256px;
+  --l-260: 260px; --l-284: 284px; --l-300: 300px; --l-320: 320px; --l-340: 340px; --l-368: 368px;
+  --l-380: 380px; --l-384: 384px; --l-390: 390px; --l-560: 560px; --l-620: 620px; --l-680: 680px;
+  --l-760: 760px; --l-844: 844px; --l-900: 900px; --l-1280: 1280px;
+  --n2: -2px;
+
+  --app:#fff; --side:#f8f8f9; --sunk:#f6f6f7; --hover:#f1f1f3;
+  --line2: var(--line-subtle); --t1:#1c1c1f; --t2:#6b6b74; --t3:#a1a1a9; --btn: var(--accent);
   --btn-t:#fff; --chip:#fff;
   --q:#9a9aa3; --run:#d9a520; --stall:#e07a2e; --stop:#e5484d; --done:#5e6ad2;
   --ok:#30a46c;
@@ -45,9 +82,9 @@
   --bg: #fff;
   --panel: #fff;
   --panel2: #f6f6f7;
-  --border: #ebebee;
-  --border2: #e2e2e6;
-  --border3: #ebebee;
+  --border: var(--line);
+  --border2: var(--line-subtle);
+  --border3: var(--line);
   --text: #1c1c1f;
   --muted: #6b6b74;
   --sub: #6b6b74;
@@ -70,7 +107,7 @@
   --st-new: #6b6b74;
   --st-waiting: #6b6b74;
   --danger: #1c1c1f;
-  --danger-border: #e2e2e6;
+  --danger-border: var(--line-subtle);
   --out-bg: #f6f6f7;
   --out-panel: #f6f6f7;
   --out-ink: #1c1c1f;
@@ -79,17 +116,24 @@
   --sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
+/* CDT-890: the dark hairlines, scrim, and elevation (the light values ride
+   :root); every token above that is a length keeps one value for both. */
 body.dark {
-  --app:#111113; --side:#0c0c0e; --sunk:#161618; --hover:#1c1c1f; --line:#222226;
-  --line2:#2c2c31; --t1:#ececef; --t2:#8e8e97; --t3:#5f5f67; --btn:#ececef;
+  --line: #222226; --line-subtle: #2c2c31;
+  --scrim: rgba(0,0,0,.55); --elev: 0 24px 60px rgba(0,0,0,.55);
+  --ring: 0 0 0 1px var(--t1) inset;
+  --elev-up: 0 -12px 40px var(--sunk); --elev-panel: 0 12px 32px var(--sunk);
+
+  --app:#111113; --side:#0c0c0e; --sunk:#161618; --hover:#1c1c1f;
+  --line2: var(--line-subtle); --t1:#ececef; --t2:#8e8e97; --t3:#5f5f67; --btn: var(--accent);
   --btn-t:#111113; --chip:#19191c;
 
   --bg: #111113;
   --panel: #111113;
   --panel2: #161618;
-  --border: #222226;
-  --border2: #2c2c31;
-  --border3: #222226;
+  --border: var(--line);
+  --border2: var(--line-subtle);
+  --border3: var(--line);
   --text: #ececef;
   --muted: #8e8e97;
   --sub: #8e8e97;
@@ -112,55 +156,61 @@ body.dark {
   --st-new: #8e8e97;
   --st-waiting: #8e8e97;
   --danger: #ececef;
-  --danger-border: #2c2c31;
+  --danger-border: var(--line-subtle);
   --out-bg: #161618;
   --out-panel: #161618;
   --out-ink: #ececef;
   --log-bg: #161618;
+  /* The five state colours and the quiet grey are theme-stable — ui.css
+     declares them once, in its own :root, because the status icon is the only
+     coloured element in the system. They restate in the dark block so every
+     colour token carries a light and a dark value (CDT-890 AC1). */
+  --q:#9a9aa3; --run:#d9a520; --stall:#e07a2e; --stop:#e5484d; --done:#5e6ad2;
+  --ok:#30a46c;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0 auto;
-  max-width: 80rem;
-  padding: 0 1rem 2rem;
-  font: 13px/1.4 var(--sans);
+  max-width: var(--l-1280);
+  padding: 0 var(--s-4) var(--s-8);
+  font: var(--t-body)/var(--lh-body) var(--sans);
   color: var(--t1);
   background: var(--bg);
 }
-h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
-h2 { font-size: 1.1rem; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
-h3 { font-size: .9rem; font-weight: 600; margin: 0 0 .3rem; }
-.muted { color: var(--t2); font-size: 12px; }
-.mono { font-family: var(--mono); font-size: 12px; }
-section { margin: 1.6rem 0; }
+h1 { font-size: var(--t-display); font-weight: var(--w-600); letter-spacing: var(--ls-tight); margin: 0; }
+h2 { font-size: var(--t-display); font-weight: var(--w-600); letter-spacing: var(--ls-tight); margin: 0; }
+h3 { font-size: var(--t-title); font-weight: var(--w-600); margin: 0 0 var(--s-1); }
+.muted { color: var(--t2); font-size: var(--t-small); }
+.mono { font-family: var(--mono); font-size: var(--t-small); }
+section { margin: var(--s-6) 0; }
 .sr-only {
-  position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden;
+  position: absolute; left: var(--sr-off); width: var(--l-1); height: var(--l-1); overflow: hidden;
 }
 a { color: var(--accent); }
 a:hover { color: var(--accent-hover); }
 .card {
   background: var(--panel);
-  border: 1px solid var(--border2);
-  border-radius: 16px;
-  padding: 20px 24px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-dlg);
+  padding: var(--s-5) var(--s-6);
 }
 
 /* --- Header: the live state strip and the view nav ------------------ */
 header {
   display: flex;
-  gap: 1rem 1.5rem;
+  gap: var(--s-4) var(--s-6);
   align-items: center;
   flex-wrap: wrap;
-  padding: .9rem 0 .7rem;
-  border-bottom: 1px solid var(--border);
+  padding: var(--s-4) 0 var(--s-3);
+  border-bottom: 1px solid var(--line);
 }
 /* --- CDT-763-F2 (T13/T14): the one shared rail is chief-linear's _side.html
    (ui.css verbatim geometry): the ws row (mark, Chief, version), the items,
    the "Summary" section, and the foot (node line + collapse icon). 224 px
    expanded; the 60 px glyph rail collapsed (the C2 mechanism). The tally
    chips and the scope line retire with the canvas. */
-.brand { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 8px 14px; }
+.brand { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; padding: var(--s-1) var(--s-2) var(--s-3); }
 /* CDT-785 ship gate (driver ruling on the CDT-789 regression): the version
    the rail serves is the AC4 pair ("plugin v… · chiefd v…"), longer than the
    artboard's short .ws <i>, so it must never grow the brand row and push
@@ -168,46 +218,46 @@ header {
    row it wraps whole to its own line under the wordmark — the logo row
    keeps its height and the pair stays visible; when a short version fits,
    margin-left:auto parks it on the row as _side.html drew. */
-.brand h1 { color: var(--t1); font-size: 13px; font-weight: 600; margin: 0; }
+.brand h1 { color: var(--t1); font-size: var(--t-body); font-weight: var(--w-600); margin: 0; }
 /* CDT-763-F3 (driver item G3): the version is _side.html's .ws <i> — Inter at
    12px in t3, never the mono family (mono is logs, console ids, commands). */
 .brand-version {
   margin: 0 0 0 auto;
   color: var(--t3);
-  font-size: 12px;
+  font-size: var(--t-small);
   font-family: var(--sans);
-  font-weight: 400;
+  font-weight: var(--w-400);
 }
 .conn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-2);
   margin: 0;
-  font: 400 12px/1.4 var(--sans);
+  font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans);
   color: var(--t2);
   min-width: 0;
 }
-.conn .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--t3); flex: none; }
+.conn .dot { width: var(--l-6); height: var(--l-6); border-radius: var(--r-pill); background: var(--t3); flex: none; }
 .conn[data-state="live"] { color: var(--t2); }
 .conn[data-state="live"] .dot { background: var(--ok); animation: beat 2.4s ease-in-out infinite; }
 .conn[data-state="down"] { color: var(--t2); }
 .conn[data-state="down"] .dot { background: var(--stop); }
 @keyframes beat { 50% { opacity: .35; } }
 
-.nav-sec { color: var(--t3); font-size: 12px; padding: 16px 8px 6px; }
-.viewnav { display: flex; flex-direction: column; gap: 1px; }
+.nav-sec { color: var(--t3); font-size: var(--t-small); padding: var(--s-4) var(--s-2) var(--s-1); }
+.viewnav { display: flex; flex-direction: column; gap: var(--s-1); }
 .viewnav button {
   margin: 0;
   display: flex;
   align-items: center;
-  gap: 9px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 5px;
+  gap: var(--s-2);
+  height: var(--ctl);
+  padding: 0 var(--s-2);
+  border-radius: var(--r-chip);
   border: 0;
   background: transparent;
   color: var(--t2);
-  font: 400 13px/1.4 var(--sans);
+  font: var(--w-400) var(--t-body)/var(--lh-body) var(--sans);
   text-align: left;
 }
 .viewnav button[aria-current="page"] {
@@ -245,51 +295,53 @@ body[data-view="runs"][data-runs-mode="timeline"] .runs-mode-timeline {
    760 px column. Every rule reads the shipped tokens, so both themes
    follow. */
 .summary-view {
-  margin: 1.6rem 0 0;
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 0;
 }
 .summary-head {
   display: flex;
-  gap: 6px;
+  gap: var(--s-2);
   align-items: center;
   flex-wrap: nowrap;
-  min-height: 44px;
-  padding: 0 16px 0 20px;
+  height: var(--head-h);
+  padding: 0 var(--s-6);
   border-bottom: 1px solid var(--line);
 }
-.summary-head h2 { margin: 0 10px 0 0; font-size: 13px; font-weight: 600; }
+.summary-head h2 { margin: 0 var(--s-2) 0 0; font-size: var(--t-body); font-weight: var(--w-600); }
 .summary-head .b, .summary-card-actions .b { margin: 0; }
 .summary-wrap {
   width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 32px 24px;
+  max-width: var(--l-760);
+  /* CDT-890 SCOPE-Q-5: the digest is left-aligned on the page's 24 px gutter,
+     so the head title and the digest's first column share one x. */
+  margin: 0;
+  padding: var(--s-8) var(--s-6);
   box-sizing: border-box;
 }
 #summary-headline {
-  margin: 0 0 4px;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
+  margin: 0 0 var(--s-1);
+  font-size: var(--t-display);
+  font-weight: var(--w-600);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-tight);
   overflow-wrap: anywhere;
 }
-.sub { margin: 0 0 28px; font-size: 13px; color: var(--t2); }
-.sh { margin: 24px 0 8px; font-size: 12px; font-weight: 400; color: var(--t2); }
-.box { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.box .empty { margin: 0; padding: 12px 16px; }
+.sub { margin: 0 0 var(--s-6); font-size: var(--t-body); color: var(--t2); }
+.sh { margin: var(--s-6) 0 var(--s-2); font-size: var(--t-small); font-weight: var(--w-400); color: var(--t2); }
+.box { border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; }
+.box .empty { margin: 0; padding: var(--s-3) var(--s-4); }
 .section-head {
   display: flex;
-  gap: 1rem;
+  gap: var(--s-4);
   align-items: baseline;
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: .35rem;
-  margin-bottom: .8rem;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--s-1);
+  margin-bottom: var(--s-3);
 }
-.section-head h2 { margin-right: .2rem; }
+.section-head h2 { margin-right: var(--s-1); }
 
 /* --- CDT-698-C4: the Runs board and its drawer (artboard 01, Main) ----
    The artboard's layout: the run table in its five columns and the picked
@@ -302,7 +354,7 @@ body[data-view="runs"][data-runs-mode="timeline"] .runs-mode-timeline {
    the base carries the pane's own geometry; the board scope pins the runs
    layout below. */
 .runs-view {
-  margin: 1.6rem 0 0;
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -310,39 +362,39 @@ body[data-view="runs"][data-runs-mode="timeline"] .runs-mode-timeline {
      CDT-868 AC1: the plot's right margin. The painted plot — the lane's track,
      its tick rules, its bars, and the now line — ends 24 px short of the
      window's edge, so an open-ended bar that ends at now paints its cap. */
-  --timeline-inset: 24px;
+  --timeline-inset: var(--s-6);
 }
 .runs-head {
   display: flex;
-  gap: 6px;
+  gap: var(--s-2);
   align-items: center;
   flex-wrap: nowrap;
-  min-height: 44px;
-  padding: 0 16px 0 20px;
+  height: var(--head-h);
+  padding: 0 var(--s-6);
   border-bottom: 1px solid var(--line);
 }
-.runs-head h2 { margin: 0 10px 0 0; font-size: 13px; font-weight: 600; }
-.runs-filters { display: flex; gap: 6px; }
+.runs-head h2 { margin: 0 var(--s-2) 0 0; font-size: var(--t-body); font-weight: var(--w-600); }
+.runs-filters { display: flex; gap: var(--s-1); }
 .board-sp { flex: 1; }
-.runs-head-actions { display: flex; align-items: center; gap: 6px; margin: 0; }
+.runs-head-actions { display: flex; align-items: center; gap: var(--s-1); margin: 0; }
 /* The tabs (runs.html:4): 24 px on a 5 px radius, the muted ink; the chosen
    tab rides the hover wash under the page's ink with the line2 edge. */
 .board-tab {
   margin: 0;
-  height: 24px;
-  padding: 0 9px;
+  height: var(--ctl-sm);
+  padding: 0 var(--s-2);
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--r-chip);
   background: transparent;
   color: var(--t2);
   font-family: var(--sans);
-  font-size: 13px;
-  font-weight: 400;
+  font-size: var(--t-body);
+  font-weight: var(--w-400);
 }
 .board-tab[aria-pressed="true"] {
   color: var(--t1);
   background: var(--hover);
-  border-color: var(--line2);
+  border-color: var(--line-subtle);
 }
 .board-layout {
   display: flex;
@@ -357,45 +409,45 @@ body[data-view="runs"][data-runs-mode="timeline"] .runs-mode-timeline {
 /* The group row (runs.html:6): 34 px of the sunk face with the group's icon,
    word, and live count. */
 .board-grp {
-  height: 34px;
+  height: var(--row-h);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 20px;
+  gap: var(--s-2);
+  padding: 0 var(--s-6);
   background: var(--sunk);
   border-bottom: 1px solid var(--line);
-  font-weight: 400;
+  font-weight: var(--w-400);
 }
-.board-grp-n { color: var(--t3); font-weight: 400; }
+.board-grp-n { color: var(--t3); font-weight: var(--w-400); }
 /* The run row (runs.html:7): 38 px — the state icon, the id, the title, the
    state's grey word, the host chip, the age. CDT-763-F4 (ruling T14, driver
-   item RUNS): the row keeps the artboard's fixed height (chief-linear
-   ui.css:41's literal) — the F2 re-skin left it unbounded and the row collapsed
-   to its text height. border-box, so the rect is the artboard's 38 px; the
-   phone's tap floor (44 px min-height below) still wins at 390. */
+   item RUNS): the row keeps a fixed height, now the system's 36 px list row
+   (CDT-890 AC1) — the F2 re-skin left it unbounded and the row collapsed to its
+   text height. border-box, so the rect is the token; the phone's tap floor
+   (44 px min-height below) still wins at 390. */
 .board-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  height: 38px;
+  gap: var(--s-3);
+  height: var(--row-h);
   margin: 0;
-  padding: 0 20px;
+  padding: 0 var(--s-6);
   border: 0;
   border-bottom: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
   color: var(--t1);
-  font: 400 13px/1.4 var(--sans);
+  font: var(--w-400) var(--t-body)/var(--lh-body) var(--sans);
   text-align: left;
   cursor: pointer;
 }
 .board-row:hover { background: var(--hover); }
 .board-row.sel { background: var(--hover); }
 .board-id {
-  width: 62px;
+  width: var(--l-62);
   flex: none;
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
   font-variant-numeric: tabular-nums;
   /* CDT-763-F3 (QA P3, driver item G1): the key cell is a fixed column, so a
      long key never breaks onto a second line inside it. CDT-789 AC5: the key
@@ -407,42 +459,42 @@ body[data-view="runs"][data-runs-mode="timeline"] .runs-mode-timeline {
   text-overflow: ellipsis;
   /* The flat row's leading, stated as a number: the geometry lane measures the
      cell's own line box, and the keyword "normal" has no number to read. */
-  line-height: 1.4;
+  line-height: var(--lh-body);
 }
 .board-title {
   flex: 1;
   min-width: 0;
-  font-weight: 400;
-  line-height: 1.4;
+  font-weight: var(--w-400);
+  line-height: var(--lh-body);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   overflow-wrap: normal;
   text-align: left;
 }
-.board-state { color: var(--t2); white-space: nowrap; line-height: 1.4; }
+.board-state { color: var(--t2); white-space: nowrap; line-height: var(--lh-body); }
 /* CDT-789 AC2: an age cell never wraps — the ladder's one word ("42m", "5h",
    "8d", "Nov 25") is the cell's whole content. */
 .board-age {
-  width: 44px;
+  width: var(--l-44);
   flex: none;
   text-align: right;
   color: var(--t3);
   white-space: nowrap;
-  line-height: 1.4;
+  line-height: var(--lh-body);
 }
 /* The host chip (runs.html:8): 20 px on a 10 px radius, the muted ink on the
    chip token. */
 .chip {
-  height: 20px;
+  height: var(--s-5);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 7px;
-  border: 1px solid var(--line2);
-  border-radius: 10px;
+  gap: var(--s-1);
+  padding: 0 var(--s-2);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-card);
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
   background: var(--chip);
   flex: none;
 }
@@ -451,21 +503,21 @@ body[data-view="runs"][data-runs-mode="timeline"] .runs-mode-timeline {
    kanban, timeline, and chat docks it keeps the docked drawer's flex box
    until each screen's own commit re-derives it. */
 .board-det {
-  flex: 1 1 320px;
-  max-width: 380px;
+  flex: 1 1 var(--l-320);
+  max-width: var(--l-380);
   margin: 0;
-  padding: 18px 20px;
+  padding: var(--s-4) var(--s-5);
   display: flex;
   flex-direction: column;
   gap: 0;
-  border: 1px solid var(--line2);
-  border-radius: 12px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-dlg);
   background: var(--app);
   overflow-y: auto;
   min-height: 0;
 }
 body[data-view="runs"][data-runs-mode="list"] .board-det {
-  width: 368px;
+  width: var(--l-368);
   flex: none;
   max-width: none;
   border: 0;
@@ -473,12 +525,12 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
   border-radius: 0;
 }
 .board-det-slot { display: contents; }
-.board-det-k { margin: 0; color: var(--t2); font-size: 12px; }
+.board-det-k { margin: 0; color: var(--t2); font-size: var(--t-small); }
 #board-drawer-title {
-  margin: 4px 0 18px;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.35;
+  margin: var(--s-1) 0 var(--s-4);
+  font-size: var(--t-title);
+  font-weight: var(--w-600);
+  line-height: var(--lh-body);
   overflow-wrap: anywhere;
 }
 /* The props grid (runs.html:25): 96 px labels, the values beside them, 10 px
@@ -486,31 +538,31 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
    row's icon and word sit together. */
 .board-props {
   display: grid;
-  grid-template-columns: 96px 1fr;
-  row-gap: 10px;
-  margin: 0 0 20px;
+  grid-template-columns: var(--l-96) 1fr;
+  row-gap: var(--s-2);
+  margin: 0 0 var(--s-5);
 }
-.board-props dt { color: var(--t2); font-weight: 400; }
-.board-props dd { margin: 0; display: flex; align-items: center; gap: 7px; min-width: 0; }
-.board-det-status { display: flex; align-items: center; gap: 7px; }
-.h3 { font-weight: 400; margin: 0 0 8px; }
-.board-det-why { margin: 0 0 14px; }
-.board-det-why-body { margin: 0; color: var(--t2); line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+.board-props dt { color: var(--t2); font-weight: var(--w-400); }
+.board-props dd { margin: 0; display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.board-det-status { display: flex; align-items: center; gap: var(--s-2); }
+.h3 { font-weight: var(--w-400); margin: 0 0 var(--s-2); }
+.board-det-why { margin: 0 0 var(--s-3); }
+.board-det-why-body { margin: 0; color: var(--t2); line-height: var(--lh-body); white-space: normal; overflow-wrap: anywhere; }
 /* CDT-868 AC9: the label sits above the single readable line; the log box below
    carries the newest assistant text under the shared "Last output" heading. */
-.board-det-out { margin: 0 0 14px; }
+.board-det-out { margin: 0 0 var(--s-3); }
 /* The log box (runs.html:27): the sunk face, the line edge, the mono tail. */
 .board-log {
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--s-2) var(--s-3);
   overflow-y: auto;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: var(--sunk);
   color: var(--t1);
   font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.75;
+  font-size: var(--t-small);
+  line-height: var(--lh-body);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -518,24 +570,24 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
    secondary edge, the app face, 13 px. The form pays no page padding: the box
    starts on the pane's own text column (CDT-763-F3 ruling T6, driver item
    "note box aligns pane left edge"). */
-.board-steer { display: flex; margin: 14px 0 0; padding: 0; }
+.board-steer { display: flex; margin: var(--s-3) 0 0; padding: 0; }
 .board-steer textarea {
   width: 100%;
   margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--line2);
-  border-radius: 6px;
+  padding: var(--s-2) var(--s-2);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-ctl);
   background: var(--app);
   color: var(--t1);
-  font: 13px/1.4 var(--sans);
+  font: var(--t-body)/var(--lh-body) var(--sans);
   resize: none;
 }
-.board-acts { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.board-acts { display: flex; gap: var(--s-1); margin-top: var(--s-2); flex-wrap: wrap; }
 .board-act { margin: 0; }
 .board-drawer-none {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: var(--t-body);
+  line-height: var(--lh-body);
   color: var(--t2);
   overflow-wrap: anywhere;
 }
@@ -552,7 +604,7 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
 #runs-run-ticket { margin: 0; }
 /* CDT-868 AC3: the board's per-state toggle row and the columns' own filter
    chips retire with the page's ONE filter row, so no rule reaches them. */
-.kanban-layout { flex: 1; display: flex; gap: 12px; padding: 14px 16px; min-height: 0; }
+.kanban-layout { flex: 1; display: flex; gap: var(--s-3); padding: var(--s-3) var(--s-4); min-height: 0; }
 .drawer-slot { display: contents; }
 .kanban-columns {
   flex: 1;
@@ -564,7 +616,7 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
      vertically (no horizontal scroll: the tracks fit the page at every width
      the view ships). */
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--s-3);
   align-items: start;
 }
 .kanban-column {
@@ -574,70 +626,70 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
   color: var(--t1);
 }
 .kanban-column-head {
-  height: 30px;
+  height: var(--l-30);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-2);
   margin: 0;
-  padding: 0 4px;
+  padding: 0 var(--s-1);
   color: var(--t1);
-  font: 400 13px/1.35 var(--sans);
+  font: var(--w-400) var(--t-body)/var(--lh-small) var(--sans);
   overflow-wrap: anywhere;
 }
 .kanban-column-head svg { flex: none; }
 .kanban-column-count {
   margin-left: auto;
   color: var(--t3);
-  font: 400 13px/1 var(--sans);
+  font: var(--w-400) var(--t-body)/var(--lh-small) var(--sans);
   font-variant-numeric: tabular-nums;
 }
 .kanban-cards { display: flex; flex-direction: column; }
 .kanban-card {
   position: relative;
-  margin: 0 0 8px;
-  padding: 10px 12px;
+  margin: 0 0 var(--s-2);
+  padding: var(--s-2) var(--s-3);
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line2);
-  border-radius: 7px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-ctl);
   background: var(--chip);
   color: var(--t1);
-  font-size: 13px;
+  font-size: var(--t-body);
   text-align: left;
 }
 .kanban-card:hover { border-color: var(--t2); }
 .kanban-card-top {
   display: flex;
-  gap: 8px;
+  gap: var(--s-2);
   align-items: center;
   justify-content: space-between;
   flex-wrap: nowrap;
   min-width: 0;
-  margin-bottom: 5px;
+  margin-bottom: var(--s-1);
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
 }
 .kanban-ticket { color: var(--t2); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* CDT-763-F3 (QA P3): the card's state pill retired — the driver's round-3 word
    on BOARD ("no state word beside the id; the icon line already says it")
    supersedes K4. The top line is the artboard's id-and-host row. */
 .kanban-host { margin-left: auto; white-space: nowrap; }
-.kanban-title { margin: 0 0 9px; font-size: 13px; line-height: 1.4; }
+.kanban-title { margin: 0 0 var(--s-2); font-size: var(--t-body); line-height: var(--lh-body); }
 /* The bot line (kanban.html): the state icon over the run's own reading. */
 .kanban-meta {
   margin: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-1);
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
 }
 .kanban-meta svg { flex: none; }
 .kanban-meta-word { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kanban-empty {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: var(--t-small);
+  line-height: var(--lh-body);
   color: var(--t3);
   overflow-wrap: anywhere;
 }
@@ -648,7 +700,7 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
    lanes share, the bars drawn on the one shared window as pure CSS
    percentages, the dashed now line over them. Every rule reads the shipped
    tokens, so the dark theme follows with no rule of its own. */
-.timeline-count { margin: 0; font-size: 12px; color: var(--t3); }
+.timeline-count { margin: 0; font-size: var(--t-small); color: var(--t3); }
 .timeline-layout { flex: 1; display: flex; min-height: 0; }
 .timeline-frame {
   flex: 1;
@@ -659,16 +711,16 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
   border-radius: 0;
   overflow-x: auto;
 }
-.timeline-grid { min-width: 900px; }
+.timeline-grid { min-width: var(--l-900); }
 .timeline-axis {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-columns: var(--l-260) minmax(0, 1fr);
   border-bottom: 1px solid var(--line);
   color: var(--t3);
-  font: 400 12px/1.4 var(--sans);
+  font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans);
 }
-.timeline-axis-run { padding: 9px 20px; }
-.timeline-ticks { position: relative; height: 34px; min-width: 0; }
+.timeline-axis-run { padding: var(--s-2) var(--s-5); }
+.timeline-ticks { position: relative; height: var(--l-34); min-width: 0; }
 .timeline-tick {
   position: absolute;
   top: 50%;
@@ -676,7 +728,7 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
      their own column, left-aligned on the column's rule, so the first label
      starts at the plot's left rule (CDT-763-F4 ruling T16). */
   transform: translateY(-50%);
-  padding-left: 8px;
+  padding-left: var(--s-2);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -685,21 +737,21 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
    it in pixels on the side of the bar that has the room. */
 .timeline-word {
   position: absolute;
-  top: 12px;
-  height: 20px;
+  top: var(--s-3);
+  height: var(--s-5);
   display: flex;
   align-items: center;
   color: var(--t2);
-  font-size: 12px;
-  font-weight: 400;
+  font-size: var(--t-small);
+  font-weight: var(--w-400);
   white-space: nowrap;
 }
 .timeline-lane {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-columns: var(--l-260) minmax(0, 1fr);
   width: 100%;
   align-items: center;
-  height: 44px;
+  height: var(--row-h);
   margin: 0;
   padding: 0;
   border: 0;
@@ -711,9 +763,9 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
      which the button base rule would otherwise carry to the measured bar):
      every lane element inherits it down (CDT-715-C4 r2). */
   font-family: Inter, sans-serif;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 1.4;
+  font-size: var(--t-body);
+  font-weight: var(--w-400);
+  line-height: var(--lh-body);
   text-align: left;
   cursor: pointer;
 }
@@ -721,13 +773,13 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
 .timeline-run {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 20px;
+  gap: var(--s-2);
+  padding: 0 var(--s-6);
   min-width: 0;
 }
 .timeline-run svg { flex: none; }
 .timeline-ticket {
-  width: 64px;
+  width: var(--l-64);
   min-width: 0;
   flex: none;
   color: var(--t2);
@@ -737,7 +789,7 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
   font-variant-numeric: tabular-nums;
 }
 .timeline-subject { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.timeline-track { position: relative; height: 44px; min-width: 0; }
+.timeline-track { position: relative; height: var(--l-44); min-width: 0; }
 /* The strip IS the artboard's bar (timeline.html): the measured timeline-bar
    marker rides it. The bar's surface is the theme's own grey — the state
    icon carries the colour (T17/T26). */
@@ -747,21 +799,21 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
    label carries the artboard's 8 px inset (timeline.html:20). */
 .timeline-strip {
   position: absolute;
-  top: 12px;
-  height: 20px;
+  top: var(--s-3);
+  height: var(--s-5);
   display: flex;
   align-items: center;
   padding: 0;
-  border: 1px solid var(--line2);
-  border-radius: 5px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-chip);
   background: var(--hover);
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
   overflow: hidden;
   white-space: nowrap;
 }
 .timeline-bar {
-  padding: 0 8px;
+  padding: 0 var(--s-2);
   color: inherit;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -769,9 +821,9 @@ body[data-view="runs"][data-runs-mode="list"] .board-det {
 .timeline-quiet {
   position: absolute;
   top: 50%;
-  left: 12px;
+  left: var(--s-3);
   transform: translateY(-50%);
-  font-size: 12px;
+  font-size: var(--t-small);
   color: var(--t3);
   overflow-wrap: anywhere;
 }
@@ -790,18 +842,18 @@ body[data-view="triage"][data-screen="desktop"] #board {
   min-height: var(--view-fill);
 }
 .inbox-head {
-  min-height: 44px;
+  height: var(--head-h);
   flex: none;
-  padding: 0 16px 0 20px;
+  padding: 0 var(--s-6);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-2);
   border-bottom: 1px solid var(--line);
 }
 /* The artboard's h1 sits at the head's own padding: rail 224 + 20 px = 244
    (needs.html:20, CDT-763-F3 ruling T5). The 10 px lead is retired. */
-.inbox-title-h { margin: 0; font-size: 13px; font-weight: 600; }
-.inbox-count { color: var(--t3); font-size: 12px; }
+.inbox-title-h { margin: 0; font-size: var(--t-body); font-weight: var(--w-600); }
+.inbox-count { color: var(--t3); font-size: var(--t-small); }
 .triage {
   display: flex;
   flex-wrap: nowrap;
@@ -811,7 +863,7 @@ body[data-view="triage"][data-screen="desktop"] #board {
   min-height: 0;
 }
 .inbox {
-  width: 340px;
+  width: var(--l-340);
   flex: none;
   margin: 0;
   border-right: 1px solid var(--line);
@@ -823,16 +875,17 @@ body[data-view="triage"][data-screen="desktop"] #board {
 .inbox-list { display: flex; flex-direction: column; }
 .inbox-row {
   display: flex;
-  gap: 10px;
-  align-items: flex-start;
+  gap: var(--s-2);
+  align-items: center;
   border: 0;
   border-bottom: 1px solid var(--line);
-  padding: 12px 16px;
+  min-height: var(--row-h);
+  padding: var(--s-2) var(--s-6);
   background: transparent;
 }
 .inbox-pick {
   display: flex;
-  gap: 10px;
+  gap: var(--s-2);
   align-items: flex-start;
   flex: 1 1 auto;
   min-width: 0;
@@ -841,7 +894,7 @@ body[data-view="triage"][data-screen="desktop"] #board {
   border: 0;
   background: none;
   color: inherit;
-  font: 400 13px/1.4 var(--sans);
+  font: var(--w-400) var(--t-body)/var(--lh-body) var(--sans);
   text-align: left;
   cursor: pointer;
 }
@@ -852,9 +905,9 @@ body[data-view="triage"][data-screen="desktop"] #board {
 .inbox-a {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--s-2);
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
 }
 /* CDT-789 AC5: the key is the age line's own cell — it shrinks and clips with
    an ellipsis, so a long key never reaches the row's other cells. */
@@ -866,13 +919,13 @@ body[data-view="triage"][data-screen="desktop"] #board {
 }
 .inbox-title {
   display: block;
-  margin: 2px 0;
+  margin: var(--s-1) 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
 }
-.inbox-meta { display: block; font-size: 12px; color: var(--t2); overflow-wrap: anywhere; }
+.inbox-meta { display: block; font-size: var(--t-small); color: var(--t2); overflow-wrap: anywhere; }
 /* CDT-789 AC2: the row's age is one ladder word and it never wraps. */
 .inbox-age { white-space: nowrap; }
 
@@ -881,7 +934,7 @@ body[data-view="triage"][data-screen="desktop"] #board {
   flex: 1;
   margin: 0;
   min-width: 0;
-  padding: 24px 32px;
+  padding: var(--s-6) var(--s-8);
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -893,23 +946,33 @@ body[data-view="triage"][data-screen="desktop"] #board {
   gap: 0;
   align-items: center;
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
 }
-#decision-question { font-size: 18px; font-weight: 600; line-height: 1.3; margin: 6px 0 18px; }
+#decision-question { font-size: var(--t-display); font-weight: var(--w-600); line-height: var(--lh-body); margin: var(--s-1) 0 var(--s-4); }
 .choices {
   display: flex;
-  gap: 10px;
-  margin-bottom: 22px;
+  /* CDT-890 render review (driver items B1, B7): the row stretches its cards to
+     the tallest, so one row of cards is one box, and each card pins its footer
+     line to the shared bottom (`.choice-tag { margin-top: auto }`). The card's
+     own content still starts at its top, so every title sits on one baseline. */
+  align-items: stretch;
+  gap: var(--s-2);
+  margin-bottom: var(--s-5);
 }
 .choice-card {
   text-align: left;
-  border: 1px solid var(--line2);
+  border: 1px solid var(--line-subtle);
   background: transparent;
-  border-radius: 8px;
-  padding: 12px 14px;
+  border-radius: var(--r-card);
+  padding: var(--s-3) var(--s-3);
   margin: 0;
   flex: 1;
-  display: block;
+  /* A button's box centres its content by default; the card is a column that
+     starts at its own top (driver item B1). */
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
   cursor: pointer;
   font-family: var(--sans);
   color: var(--t1);
@@ -918,12 +981,15 @@ body[data-view="triage"][data-screen="desktop"] #board {
    is a card state, and the acts row is the pane's one post (T5). */
 .choice-card.on {
   border-color: var(--t1);
-  box-shadow: 0 0 0 1px var(--t1) inset;
+  box-shadow: var(--ring);
 }
 .choice-card:disabled { cursor: default; opacity: .55; }
-.choice-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 3px; }
-.choice-effect { display: block; font-size: 12.5px; color: var(--t2); line-height: 1.45; overflow-wrap: anywhere; }
-.choice-tag { display: block; font-style: normal; font-size: 12px; color: var(--t3); margin-top: 8px; }
+.choice-label { display: block; font-size: var(--t-body); font-weight: var(--w-600); margin-bottom: var(--s-1); }
+.choice-effect { display: block; font-size: var(--t-small); color: var(--t2); line-height: var(--lh-body); overflow-wrap: anywhere; }
+/* The footer line rides the card's bottom (driver item B7): the auto margin
+   pushes it down, the pad keeps the 8 px gap it had as a margin, so the tags of
+   a stretched row share one baseline. */
+.choice-tag { display: block; font-style: normal; font-size: var(--t-small); color: var(--t3); margin-top: auto; padding-top: var(--s-2); }
 .decision-support { display: flex; flex-direction: column; gap: 0; }
 .why {
   flex: none;
@@ -934,35 +1000,35 @@ body[data-view="triage"][data-screen="desktop"] #board {
   display: block;
   background: transparent;
 }
-.why-label { font-size: 13px; color: var(--t1); font-weight: 400; margin-bottom: 8px; }
-.why-body { font-size: 13px; color: var(--t2); line-height: 1.5; overflow-wrap: anywhere; margin-bottom: 12px; }
+.why-label { font-size: var(--t-body); color: var(--t1); font-weight: var(--w-400); margin-bottom: var(--s-2); }
+.why-body { font-size: var(--t-body); color: var(--t2); line-height: var(--lh-body); overflow-wrap: anywhere; margin-bottom: var(--s-3); }
 .why-output {
   flex: none;
   min-width: 0;
-  margin: 0 0 18px;
-  max-height: 16rem;
+  margin: 0 0 var(--s-4);
+  max-height: var(--l-256);
   overflow: auto;
   background: var(--sunk);
   color: var(--t1);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 10px 12px;
-  font: 12px/1.75 var(--mono);
+  border-radius: var(--r-ctl);
+  padding: var(--s-2) var(--s-3);
+  font: var(--t-small)/var(--lh-title) var(--mono);
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
-.decision-steer { display: flex; flex-direction: column; gap: 10px; padding: 0; }
+.decision-steer { display: flex; flex-direction: column; gap: var(--s-2); padding: 0; }
 .decision-steer textarea {
   width: 100%;
   resize: none;
-  font: 13px/1.4 var(--sans);
-  padding: 8px 10px;
-  border: 1px solid var(--line2);
-  border-radius: 6px;
+  font: var(--t-body)/var(--lh-body) var(--sans);
+  padding: var(--s-2) var(--s-2);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-ctl);
   background: var(--app);
   color: var(--t1);
 }
-.decision-foot { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.decision-foot { display: flex; gap: var(--s-1); flex-wrap: wrap; margin-top: var(--s-2); }
 
 /* --- AC3: the run-detail overlay (detail.html, CDT-763-F2 T14; the overlay
    shape is CDT-870 AC1) --------------------------------------------------
@@ -974,20 +1040,20 @@ body[data-view="triage"][data-screen="desktop"] #board {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: rgba(10,10,12,.28);
+  background: var(--scrim);
 }
 .detail {
   position: fixed;
   left: 50%;
-  top: 72px;
+  top: var(--l-72);
   transform: translateX(-50%);
   z-index: 51;
-  width: min(900px, calc(100vw - 32px));
-  max-height: min(760px, calc(100vh - 96px));
-  border: 1px solid var(--line2);
+  width: min(var(--l-900), calc(100vw - var(--s-8)));
+  max-height: min(var(--l-760), calc(100vh - var(--l-96)));
+  border: 1px solid var(--line-subtle);
   background: var(--app);
-  border-radius: 12px;
-  box-shadow: 0 24px 60px rgba(0,0,0,.22);
+  border-radius: var(--r-dlg);
+  box-shadow: var(--elev);
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -995,48 +1061,46 @@ body[data-view="triage"][data-screen="desktop"] #board {
   margin: 0;
   overflow: hidden;
 }
-body.dark .detail-scrim { background: rgba(0,0,0,.55); }
-body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
 .detail-head {
-  min-height: 44px;
+  height: var(--head-h);
   flex: none;
   display: flex;
-  gap: 6px;
+  gap: var(--s-2);
   align-items: center;
   flex-wrap: nowrap;
-  padding: 0 16px 0 20px;
+  padding: 0 var(--s-6);
   border-bottom: 1px solid var(--line);
 }
 .crumbs {
   display: flex;
-  gap: 4px;
+  gap: var(--s-1);
   align-items: center;
-  font-size: 13px;
+  font-size: var(--t-body);
   color: var(--t2);
 }
 /* The page crumb names the page the overlay sits over (CDT-870 AC1): a word,
    never a link — the way back is the row's Close verb. */
 .crumb-page { color: var(--t2); }
-.crumb-title { color: var(--t2); font-weight: 400; overflow-wrap: anywhere; }
+.crumb-title { color: var(--t2); font-weight: var(--w-400); overflow-wrap: anywhere; }
 #detail-close { margin: 0; flex: none; }
 /* AC4: the overlay's one tab strip. */
 .run-tabs {
   flex: none;
   display: flex;
-  gap: 2px;
-  padding: 8px 20px 0;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-5) 0;
   border-bottom: 1px solid var(--line);
 }
 .run-tab {
-  height: 26px;
+  height: var(--ctl);
   display: flex;
   align-items: center;
-  padding: 0 9px;
+  padding: 0 var(--s-2);
   border: 0;
-  border-radius: 5px 5px 0 0;
+  border-radius: var(--r-chip) var(--r-chip) 0 0;
   background: transparent;
   color: var(--t2);
-  font: 400 12px/1 var(--sans);
+  font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans);
   cursor: pointer;
 }
 .run-tab[aria-selected="true"] { color: var(--t1); background: var(--hover); }
@@ -1048,23 +1112,23 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 20px 14px;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-5) var(--s-3);
   border-top: 1px solid var(--line);
 }
-.verb-reason { margin: 0; color: var(--t2); font-size: 12px; min-height: 0; }
+.verb-reason { margin: 0; color: var(--t2); font-size: var(--t-small); min-height: 0; }
 .verb-reason:empty { display: none; }
-.detail-return { margin: 0; color: var(--t3); font-size: 11.5px; }
-.detail-return kbd { font: 11px/1 var(--mono); }
+.detail-return { margin: 0; color: var(--t3); font-size: var(--t-meta); }
+.detail-return kbd { font: var(--t-meta)/var(--lh-small) var(--mono); }
 /* The overlay's tabs paint no scrollbar of their own. */
 .crumb-run {
   color: var(--t1);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--t-body);
+  font-weight: var(--w-600);
   margin: 0;
   overflow-wrap: anywhere;
 }
-.actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 0; }
+.actions { display: flex; gap: var(--s-1); flex-wrap: wrap; margin: 0; }
 .detail-body {
   display: flex;
   flex-wrap: nowrap;
@@ -1075,21 +1139,21 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
 .detail-main {
   flex: 1;
   min-width: 0;
-  padding: 24px 32px;
+  padding: var(--s-6) var(--s-8);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 0;
 }
-#detail-run { font-size: 20px; font-weight: 600; line-height: 1.3; margin: 0 0 6px; overflow-wrap: anywhere; }
-.detail-why { margin: 0 0 22px; color: var(--t2); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+#detail-run { font-size: var(--t-display); font-weight: var(--w-600); line-height: var(--lh-body); margin: 0 0 var(--s-1); overflow-wrap: anywhere; }
+.detail-why { margin: 0 0 var(--s-5); color: var(--t2); font-size: var(--t-body); line-height: var(--lh-body); overflow-wrap: anywhere; }
 /* The det pane (detail.html: the artboard's .det at its own 300 px): the
    props grid, the activity list. */
 .detail-det {
-  width: 300px;
+  width: var(--l-300);
   flex: none;
   border-left: 1px solid var(--line);
-  padding: 18px 20px;
+  padding: var(--s-4) var(--s-5);
   overflow-y: auto;
   min-height: 0;
 }
@@ -1098,84 +1162,88 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
    AC5). It sits after the pane's own rule so the pane's shape stays the first
    reading of `.detail-det`. */
 #detail:not([data-run-tab="overview"]) .detail-det { display: none; }
-.props { display: grid; grid-template-columns: 96px 1fr; row-gap: 10px; margin: 0 0 20px; }
-.props dt { color: var(--t2); font-weight: 400; }
-.props dd { margin: 0; display: flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
-.detail-status { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.props { display: grid; grid-template-columns: var(--l-96) 1fr; row-gap: var(--s-2); margin: 0 0 var(--s-5); }
+.props dt { color: var(--t2); font-weight: var(--w-400); }
+.props dd { margin: 0; display: flex; align-items: center; gap: var(--s-2); min-width: 0; overflow-wrap: anywhere; }
+.detail-status { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 /* CDT-836 AC4: the Stalled badge's own reading — the quiet, the bound, and the
    last output's time — on the line under the state word. Grey text: the colour
    stays in the state icon. */
 .stall-reason {
   flex-basis: 100%;
   color: var(--t2);
-  font: 12px/1.5 var(--sans);
+  font: var(--t-small)/var(--lh-body) var(--sans);
   overflow-wrap: anywhere;
 }
 .refusal {
-  margin: 0 16px;
-  padding: .45rem .6rem;
-  border: 1px solid var(--line2);
-  border-radius: 6px;
+  margin: 0 var(--s-4);
+  padding: var(--s-2) var(--s-2);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-ctl);
   color: var(--t2);
   background: var(--sunk);
-  font-size: 12px;
+  font-size: var(--t-small);
   overflow-wrap: anywhere;
 }
 /* SPEC-050 AC5: the run-not-found pane is a real empty state — its own crumb
    (Runs › <id>), the heading, one line of copy, and a link back to Runs. No
    action buttons, no output, no steer, no premise, no options, no activity. */
-.notfound { padding: 24px 32px; }
-.notfound h2 { font-size: 20px; font-weight: 600; line-height: 1.3; margin: 0 0 6px; }
-.notfound-copy { margin: 0; color: var(--t2); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.notfound { padding: var(--s-6) var(--s-8); }
+.notfound h2 { font-size: var(--t-display); font-weight: var(--w-600); line-height: var(--lh-body); margin: 0 0 var(--s-1); }
+.notfound-copy { margin: 0; color: var(--t2); font-size: var(--t-body); line-height: var(--lh-body); overflow-wrap: anywhere; }
 #detail-notfound-back { text-decoration: none; }
 /* The run's journaled options (CDT-763-F3 ruling T6): the same label/value
    grid the props rows wear — one label cell and one value cell per fact. */
 .fields {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
-  gap: 6px 12px;
-  margin: .8rem 0 0;
+  grid-template-columns: var(--l-96) minmax(0, 1fr);
+  gap: var(--s-1) var(--s-3);
+  margin: var(--s-3) 0 0;
 }
-.fields dt { font-size: 13px; color: var(--t2); }
-.fields dd { margin: 0; font: 12px/1.45 var(--mono); overflow-wrap: anywhere; }
+.fields dt { font-size: var(--t-body); color: var(--t2); }
+/* CDT-890 render review (driver item B3): a fact's value is prose the operator
+   reads, so it wears the UI face; monospace stays with ids, commands, and code
+   (the `mono` class app.js puts on an id-valued value). */
+.fields dd { margin: 0; font: var(--t-small)/var(--lh-small) var(--sans); overflow-wrap: anywhere; }
+.fields dd.mono { font: var(--t-small)/var(--lh-small) var(--mono); }
 .detail-block { margin: 0; min-width: 0; }
-.premise-block { margin-top: 22px; }
-.premise-block h3 { font-size: 13px; font-weight: 400; margin: 0 0 8px; }
+.premise-block { margin-top: var(--s-5); }
+.premise-block h3 { font-size: var(--t-body); font-weight: var(--w-400); margin: 0 0 var(--s-2); }
 .premise {
   margin: 0;
-  font: 12px/1.75 var(--mono);
+  font: var(--t-small)/var(--lh-title) var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: var(--sunk);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 10px 12px;
+  border-radius: var(--r-ctl);
+  padding: var(--s-2) var(--s-3);
   color: var(--t1);
 }
-#detail-options { margin-top: 22px; border-color: var(--line2); }
+#detail-options { margin-top: var(--s-5); border-color: var(--line-subtle); }
 
 /* CDT-788 AC2 (R1): every list carries one row per ticket, so the ticket's
    earlier attempts read only on the newest attempt's detail. The row is the
    page's own fact line: the run id as its link, then the final state and the
    age, on the activity list's leading. */
-.attempts-block { margin-top: 22px; }
-.attempts-block h3 { font-size: 13px; font-weight: 400; margin: 0 0 8px; }
+.attempts-block { margin-top: var(--s-5); }
+.attempts-block h3 { font-size: var(--t-body); font-weight: var(--w-400); margin: 0 0 var(--s-2); }
 .attempts {
   margin: 0;
   padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
-  font: 13px/2.05 var(--sans);
+  font: var(--t-body)/var(--lh-display) var(--sans);
 }
 .attempts li {
   display: flex;
-  gap: 8px;
+  gap: var(--s-2);
   align-items: baseline;
   overflow-wrap: anywhere;
 }
 .attempt-link {
-  font: 12px/2.05 var(--mono);
+  font: var(--t-small)/var(--lh-title) var(--mono);
   color: var(--t1);
   background: none;
   border: 0;
@@ -1189,24 +1257,24 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
 /* CDT-836 AC1/AC2: the session's helper agents. The row is the page's own
    fact line on the activity list's leading — grey text, colour only in the
    state icon — and the not-continued sentence rides the line under it. */
-.helpers-block { margin-top: 22px; }
-.helpers-block h3 { font-size: 13px; font-weight: 400; margin: 0 0 8px; }
+.helpers-block { margin-top: var(--s-5); }
+.helpers-block h3 { font-size: var(--t-body); font-weight: var(--w-400); margin: 0 0 var(--s-2); }
 .helpers {
   margin: 0;
   padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
-  font: 13px/2.05 var(--sans);
+  font: var(--t-body)/var(--lh-display) var(--sans);
 }
 .helpers li {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--s-2);
   align-items: baseline;
   overflow-wrap: anywhere;
 }
-.helpers svg { vertical-align: -2px; }
+.helpers svg { vertical-align: var(--n2); }
 .helper-icon { display: inline-flex; align-items: center; }
 .helper-type { color: var(--t1); }
 .helper-state { color: var(--t2); }
@@ -1235,14 +1303,14 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
 .helper-fold > summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--s-2);
   align-items: center;
   padding: 0;
   list-style: none;
   cursor: pointer;
   /* The disclosure head is the system's own row: 13 px / 400 (T6). */
-  font-size: 13px;
-  font-weight: 400;
+  font-size: var(--t-body);
+  font-weight: var(--w-400);
 }
 .helper-fold > summary::-webkit-details-marker { display: none; }
 /* The head carries exactly one marker and it is the element app.js appends:
@@ -1252,11 +1320,11 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
    and a second small glyph under it. */
 .helper-fold > summary::before { content: none; }
 .helper-fold-marker {
-  width: 6px;
-  height: 6px;
+  width: var(--l-6);
+  height: var(--l-6);
   flex: none;
-  border-right: 1.5px solid var(--t3);
-  border-bottom: 1.5px solid var(--t3);
+  border-right: var(--l-2) solid var(--t3);
+  border-bottom: var(--l-2) solid var(--t3);
   transform: rotate(-45deg);
 }
 .helper-fold[open] > .helper-fold-head .helper-fold-marker { transform: rotate(45deg); }
@@ -1268,7 +1336,7 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
   margin: 0;
   /* 36 px = the head's marker (6) + gap (8) + state icon (14) + gap (8): the
      folded rows start under the head's type word. */
-  padding: 0 0 0 36px;
+  padding: 0 0 0 var(--s-8);
   list-style: none;
 }
 /* The closed fold's rows carry no painted box: the page states the hiding, so
@@ -1276,9 +1344,9 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
 .helper-fold:not([open]) > .helper-fold-rows { display: none; }
 .helper-note {
   flex-basis: 100%;
-  padding-left: 30px;
+  padding-left: var(--s-8);
   color: var(--t2);
-  font: 12px/1.5 var(--sans);
+  font: var(--t-small)/var(--lh-body) var(--sans);
 }
 
 /* The session-output panel: the artboard's sunk log box under its own head
@@ -1295,25 +1363,25 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
 }
 .output-head {
   display: flex;
-  gap: 8px;
+  gap: var(--s-2);
   align-items: center;
-  margin-bottom: 8px;
+  margin-bottom: var(--s-2);
 }
-.output-head h3 { margin: 0; font-size: 13px; font-weight: 400; color: var(--t1); }
-.output-host { color: var(--t3); font-size: 12px; }
-.silent { font-size: 12px; color: var(--t2); display: inline-flex; gap: 6px; align-items: center; }
+.output-head h3 { margin: 0; font-size: var(--t-body); font-weight: var(--w-400); color: var(--t1); }
+.output-host { color: var(--t3); font-size: var(--t-small); }
+.silent { font-size: var(--t-small); color: var(--t2); display: inline-flex; gap: var(--s-1); align-items: center; }
 #output-raw { margin: 0; }
 .output {
-  margin: 0 0 12px;
-  min-height: 230px;
-  max-height: 24rem;
+  margin: 0 0 var(--s-3);
+  min-height: var(--l-230);
+  max-height: var(--l-384);
   overflow: auto;
   background: var(--sunk);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 10px 12px;
+  border-radius: var(--r-ctl);
+  padding: var(--s-2) var(--s-3);
   color: var(--t1);
-  font: 12px/1.75 var(--mono);
+  font: var(--t-small)/var(--lh-title) var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   flex: none;
@@ -1332,17 +1400,17 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
 .output .out-road {
   background: var(--sunk);
   color: var(--t2);
-  padding: 0 6px;
-  margin: 2px -6px;
+  padding: 0 var(--s-1);
+  margin: var(--s-1) var(--s-1);
 }
-.output .out-road-ts { font: 12px var(--mono); color: var(--t3); margin-right: 8px; }
-.output .out-road-word { color: var(--t1); font-weight: 400; }
+.output .out-road-ts { font: var(--t-small) var(--mono); color: var(--t3); margin-right: var(--s-2); }
+.output .out-road-word { color: var(--t1); font-weight: var(--w-400); }
 .output .out-road-cause { color: var(--t2); }
 .steer {
   display: flex;
-  gap: 8px;
+  gap: var(--s-2);
   align-items: center;
-  margin: 12px 0 0;
+  margin: var(--s-3) 0 0;
   background: transparent;
   border: 0;
   border-radius: 0;
@@ -1356,10 +1424,10 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
    and the system's type wins in both themes. */
 .steer input[type="text"] {
   width: 100%;
-  padding: 8px 10px;
-  font: 13px/1.4 var(--sans);
-  border: 1px solid var(--line2);
-  border-radius: 6px;
+  padding: var(--s-2) var(--s-2);
+  font: var(--t-body)/var(--lh-body) var(--sans);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-ctl);
   background: var(--app);
   color: var(--t1);
 }
@@ -1374,13 +1442,13 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
   list-style: none;
   display: flex;
   flex-direction: column;
-  font: 13px/2.05 var(--sans);
-  max-height: 16rem;
+  font: var(--t-body)/var(--lh-display) var(--sans);
+  max-height: var(--l-256);
   overflow: auto;
 }
 .events li {
   display: flex;
-  gap: 8px;
+  gap: var(--s-2);
   align-items: baseline;
   padding: 0;
   white-space: nowrap;
@@ -1395,12 +1463,12 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
   text-overflow: ellipsis;
 }
 .events .dot { display: none; }
-.events .ts { font: 12px/2.05 var(--mono); color: var(--t3); width: 64px; white-space: nowrap; flex: none; }
-.events .kind { font-weight: 400; }
+.events .ts { font: var(--t-small)/var(--lh-title) var(--mono); color: var(--t3); width: var(--l-64); white-space: nowrap; flex: none; }
+.events .kind { font-weight: var(--w-400); }
 .events .note { color: var(--t2); }
 .result {
-  margin: .6rem 0 0;
-  font: .82rem/1.4 var(--mono);
+  margin: var(--s-2) 0 0;
+  font: var(--t-body)/var(--lh-body) var(--mono);
   overflow-wrap: anywhere;
 }
 .result[data-state="refused"] { color: var(--st-failed); }
@@ -1432,9 +1500,9 @@ body.dark .detail { box-shadow: 0 24px 60px rgba(0,0,0,.55); }
 
 /* --- Route form, chat, graph (Console view) ------------------------- */
 details {
-  margin-top: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  margin-top: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
   background: var(--panel);
 }
 /* The disclosure head (CDT-763-F3 ruling T6): the system's own 13 px/400 row
@@ -1443,39 +1511,39 @@ details {
 summary {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 8px 12px;
-  font-size: 13px;
-  font-weight: 400;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--t-body);
+  font-weight: var(--w-400);
   cursor: pointer;
   list-style: none;
 }
 summary::-webkit-details-marker { display: none; }
 summary::before {
   content: "";
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid var(--t3);
-  border-bottom: 1.5px solid var(--t3);
+  width: var(--l-6);
+  height: var(--l-6);
+  border-right: var(--l-2) solid var(--t3);
+  border-bottom: var(--l-2) solid var(--t3);
   transform: rotate(-45deg);
   flex: none;
 }
 details[open] > summary::before { transform: rotate(45deg); }
-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-form { padding: .2rem .8rem .8rem; }
-label { display: block; margin: .35rem 0; font-size: .88rem; }
+summary:focus-visible { outline: var(--l-2) solid var(--accent); outline-offset: var(--n2); }
+form { padding: var(--s-1) var(--s-3) var(--s-3); }
+label { display: block; margin: var(--s-1) 0; font-size: var(--t-title); }
 input[type="text"], input[type="number"], textarea, select {
   width: 100%;
-  padding: .35rem .5rem;
-  font: .88rem/1.4 var(--sans);
-  border: 1px solid var(--border2);
-  border-radius: 10px;
+  padding: var(--s-1) var(--s-2);
+  font: var(--t-title)/var(--lh-body) var(--sans);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-card);
   background: var(--field);
   color: var(--text);
 }
-.row { display: flex; gap: .8rem; flex-wrap: wrap; }
-.row label { flex: 1; min-width: 9rem; }
-.row label.grow { flex: 3; min-width: 12rem; }
+.row { display: flex; gap: var(--s-3); flex-wrap: wrap; }
+.row label { flex: 1; min-width: var(--l-144); }
+.row label.grow { flex: 3; min-width: var(--l-192); }
 /* A folded box stays folded. The fold carries a body-level weight, so it
    outranks every single-class display rule the page states, above this line
    and below it — a component rule that sat after the fold at 0,1,0 used to
@@ -1486,11 +1554,11 @@ input[type="text"], input[type="number"], textarea, select {
 body [hidden] { display: none; }
 
 button {
-  margin-top: .5rem;
-  padding: .3rem .65rem;
-  font: 400 12px/1.3 var(--sans);
-  border: 1px solid var(--line2);
-  border-radius: 5px;
+  margin-top: var(--s-2);
+  padding: var(--s-1) var(--s-3);
+  font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-chip);
   background: var(--chip);
   color: var(--t1);
   cursor: pointer;
@@ -1509,43 +1577,44 @@ a.run-link {
   cursor: pointer;
   text-decoration: none;
 }
-a.attempt-link { margin-top: .5rem; }
+a.attempt-link { margin-top: var(--s-2); }
 /* T18 (chief-linear buttons): .b.p primary neutral, .b secondary bordered,
    .b.g ghost destructive — Stop run carries no red fill. The row-shaped
    buttons (the board rows, the kanban picks, the choice cards) keep their own
    boxes: the bare rule names the look, never a height. */
 .b {
-  height: 26px;
+  height: var(--ctl);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  border: 1px solid var(--line2);
-  border-radius: 5px;
+  gap: var(--s-1);
+  padding: 0 var(--s-2);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-chip);
   background: var(--chip);
   color: var(--t1);
-  font: 400 12px var(--sans);
+  font: var(--w-400) var(--t-small) var(--sans);
 }
-.b svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.6; flex: none; }
+.b svg { width: var(--icon); height: var(--icon); stroke: currentColor; fill: none; stroke-width: 1.6; flex: none; }
 /* The primary rides the artboard's own weight: ui.css:70 states
    .b.p{font-weight:600}, so the primary says 600 on the 400 base. */
-.b.p { background: var(--btn); color: var(--btn-t); border-color: var(--btn); font-weight: 600; }
+.b.p { background: var(--btn); color: var(--btn-t); border-color: var(--btn); font-weight: var(--w-600); }
 .b.g { background: transparent; border-color: transparent; color: var(--t2); }
 /* CDT-888 AC4: the Acknowledge control is the row's small verb — the .b box at
-   the row's own scale, the bordered (secondary) look every non-primary verb
-   wears. It rides the action row beside the gate verbs and the needs-you row's
-   text column, so it takes no fill and no height of its own line. */
+   the row's own scale (20 px, 11 px meta face), the bordered (secondary) look
+   every non-primary verb wears. It rides the action row beside the gate verbs
+   and the needs-you row's text column, so it takes no fill and no height of
+   its own line. CDT-890: the same geometry written in the design tokens. */
 .ack {
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 4px;
-  font: 400 11px var(--sans);
+  height: var(--s-5);
+  padding: 0 var(--s-2);
+  border-radius: var(--r-chip);
+  font: var(--w-400) var(--t-meta) var(--sans);
 }
 .inbox-row .ack { margin-left: auto; flex: none; align-self: center; }
-button.primary { background: var(--btn); color: var(--btn-t); border-color: var(--btn); font-weight: 600; }
+button.primary { background: var(--btn); color: var(--btn-t); border-color: var(--btn); font-weight: var(--w-600); }
 button.danger { background: transparent; border-color: transparent; color: var(--t2); }
-#action-stop { color: var(--danger); border-color: var(--danger-border); }
-:focus-visible { outline: 2px solid var(--accent-bar); outline-offset: 2px; }
+#action-stop { color: var(--danger); border-color: var(--line-subtle); }
+:focus-visible { outline: var(--l-2) solid var(--accent); outline-offset: var(--l-2); }
 
 /* --- CDT-868 AC5: the console board is gone ----------------------------
    .groups/.group/.group-head/.group-cards/.run-card and the console command
@@ -1558,32 +1627,34 @@ button.danger { background: transparent; border-color: transparent; color: var(-
    The type and colors stay the epic's — the artboard's palette lives only
    in the mockup, so every rule here reads the shipped tokens and both
    themes follow. */
-.chat-view { margin: 1.6rem 0; display: flex; flex-direction: column; }
+.chat-view { margin: var(--s-6) 0; display: flex; flex-direction: column; }
 /* CDT-763-F2 (chief-linear chat.html): the head is the board head; the
    thread is the artboard's 680px column; the bubbles are the artboard's
    hover-wash box (you) and avatar rows (chief). */
 .chat-head {
-  display: flex; gap: 6px; align-items: center; flex-wrap: nowrap;
-  min-height: 44px; padding: 0 16px 0 20px;
+  display: flex; gap: var(--s-2); align-items: center; flex-wrap: nowrap;
+  height: var(--head-h); padding: 0 var(--s-6);
   border-bottom: 1px solid var(--line);
 }
-.chat-head h2 { margin: 0 10px 0 0; font-size: 13px; font-weight: 600; }
-.chat-sub { margin: 0; font-size: 12px; color: var(--t3); }
+.chat-head h2 { margin: 0 var(--s-2) 0 0; font-size: var(--t-body); font-weight: var(--w-600); }
+.chat-sub { margin: 0; font-size: var(--t-small); color: var(--t3); }
 .chat-thread {
   list-style: none;
-  margin: 0 auto;
-  padding: 24px;
+  /* CDT-890 SCOPE-Q-5: the thread is left-aligned on the page's 24 px gutter,
+     so the head title and the thread's first column share one x. */
+  margin: 0;
+  padding: var(--s-6);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--s-4);
   width: 100%;
-  max-width: 680px;
-  min-height: 4rem;
+  max-width: var(--l-680);
+  min-height: var(--l-64);
   overflow-y: auto;
 }
 .chat-thread li {
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: var(--t-body);
+  line-height: var(--lh-body);
   overflow-wrap: anywhere;
 }
 .chat-thread li.you {
@@ -1591,49 +1662,49 @@ button.danger { background: transparent; border-color: transparent; color: var(-
   background: var(--bubble-you, var(--hover));
   color: var(--bubble-you-ink, var(--t1));
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 8px 12px;
+  border-radius: var(--r-card);
+  padding: var(--s-2) var(--s-3);
   max-width: 80%;
 }
 .chat-thread li.chief {
   align-self: stretch;
   display: flex;
-  gap: 10px;
+  gap: var(--s-2);
 }
 .chat-av {
-  width: 22px; height: 22px; border-radius: 6px;
+  width: var(--l-22); height: var(--l-22); border-radius: var(--r-ctl);
   background: var(--t1); color: var(--app);
   display: grid; place-items: center;
-  font-size: 11px; font-weight: 600; flex: none;
+  font-size: var(--t-meta); font-weight: var(--w-600); flex: none;
 }
-.chat-copy { flex: 1; min-width: 0; padding-top: 2px; }
-.chat-run-card { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
-.chat-card-open { display: flex; gap: 8px; align-items: center; margin: 0; }
-.chat-card-state { font-size: 12px; color: var(--t2); }
+.chat-copy { flex: 1; min-width: 0; padding-top: var(--s-1); }
+.chat-run-card { margin-top: var(--s-2); display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.chat-card-open { display: flex; gap: var(--s-2); align-items: center; margin: 0; }
+.chat-card-state { font-size: var(--t-small); color: var(--t2); }
 .chat-card-page { margin: 0; }
 .chat-composer {
   margin: auto auto 0;
-  display: flex; flex-direction: column; gap: 10px;
-  width: 100%; max-width: 680px; padding: 0 24px 20px;
+  display: flex; flex-direction: column; gap: var(--s-2);
+  width: 100%; max-width: var(--l-680); padding: 0 var(--s-6) var(--s-5);
 }
-.chat-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-.chat-pill { margin: 0; border-color: var(--line2); }
+.chat-pills { display: flex; gap: var(--s-1); flex-wrap: wrap; margin-bottom: var(--s-2); }
+.chat-pill { margin: 0; border-color: var(--line-subtle); }
 .chat-entry {
-  display: flex; gap: 6px; align-items: center; flex-wrap: nowrap;
-  border: 1px solid var(--line2); border-radius: 10px;
-  padding: 6px 6px 6px 12px; background: transparent;
+  display: flex; gap: var(--s-1); align-items: center; flex-wrap: nowrap;
+  border: 1px solid var(--line-subtle); border-radius: var(--r-card);
+  padding: var(--s-1) var(--s-1) var(--s-1) var(--s-3); background: transparent;
 }
-.chat-entry label { margin: 0; display: flex; gap: 8px; align-items: center; }
-.chat-entry label.grow { flex: 1; min-width: 8rem; }
+.chat-entry label { margin: 0; display: flex; gap: var(--s-2); align-items: center; }
+.chat-entry label.grow { flex: 1; min-width: var(--l-128); }
 /* CDT-763-F3 ruling T8 retires the composer's run picker, so the entry is the
    field and Send only. */
 .chat-entry input {
-  flex: 1; min-width: 8rem; border: 0; outline: 0; background: transparent;
-  font: inherit; height: 26px;
+  flex: 1; min-width: var(--l-128); border: 0; outline: 0; background: transparent;
+  font: inherit; height: var(--ctl);
 }
 /* CDT-763-F3 ruling T9 retires the console's lifecycle graph section with its
    disclosure: the page draws no graph, so it styles none. */
-footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6rem; }
+footer { margin-top: var(--s-8); border-top: 1px solid var(--line); padding-top: var(--s-2); }
 
 /* --- CDT-869: the Run a ticket dialog (chief-journey run-ticket-dialog.html)
    The page's one start-work overlay, opened over every page. The scrim is
@@ -1649,29 +1720,27 @@ footer { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: .6r
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 96px 16px 40px;
+  padding: var(--s-8) var(--s-4) var(--s-8);
   overflow: auto;
-  background: rgba(10, 10, 12, .28);
+  background: var(--scrim);
 }
-body.dark .rt-backdrop { background: rgba(0, 0, 0, .55); }
 .rt-backdrop[hidden] { display: none; }
 .rt-dlg {
-  width: min(620px, 100%);
+  width: min(var(--l-620), 100%);
   background: var(--app);
-  border: 1px solid var(--line2);
-  border-radius: 12px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .22);
-  padding: 18px 22px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-dlg);
+  box-shadow: var(--elev);
+  padding: var(--s-4) var(--s-5);
 }
-body.dark .rt-dlg { box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
-.rt-head { display: flex; align-items: center; gap: 8px; }
+.rt-head { display: flex; align-items: center; gap: var(--s-2); }
 .rt-title {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--t-title);
+  font-weight: var(--w-600);
   color: var(--t1);
 }
-.rt-from { font-size: 12px; color: var(--t3); }
+.rt-from { font-size: var(--t-small); color: var(--t3); }
 .rt-sp { flex: 1; }
 /* The status region is the route's answer (AC7): a sunk mono box, the page's
    own preview surface. The state rides the region's data-state attribute; the
@@ -1679,101 +1748,100 @@ body.dark .rt-dlg { box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
 .rt-status {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  margin: 12px 0 0;
-  padding: 8px 10px;
+  gap: var(--s-2);
+  margin: var(--s-3) 0 0;
+  padding: var(--s-2) var(--s-2);
   background: var(--sunk);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  font: 12px/1.45 var(--mono);
+  border-radius: var(--r-ctl);
+  font: var(--t-small)/var(--lh-small) var(--mono);
   color: var(--t1);
   overflow-wrap: anywhere;
 }
-body.dark .rt-status { background: var(--sunk); border-color: var(--line2); }
+body.dark .rt-status { background: var(--sunk); border-color: var(--line-subtle); }
 .rt-status[hidden] { display: none; }
 .rt-form {
   display: grid;
-  grid-template-columns: 104px 1fr;
-  gap: 10px 12px;
+  grid-template-columns: var(--l-104) 1fr;
+  gap: var(--s-2) var(--s-3);
   align-items: center;
-  margin: 14px 0 4px;
+  margin: var(--s-3) 0 var(--s-1);
   padding: 0;
 }
 .rt-form > label {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--t-small);
   color: var(--t2);
 }
 body.dark .rt-form > label { color: var(--t2); }
 .rt-cell { position: relative; }
 .rt-cell .in {
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--s-2) var(--s-2);
   background: var(--app);
-  border: 1px solid var(--line2);
-  border-radius: 6px;
-  font: 13px var(--sans);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-ctl);
+  font: var(--t-body) var(--sans);
   color: var(--t1);
 }
-body.dark .rt-cell .in { background: var(--app); border-color: var(--line2); }
+body.dark .rt-cell .in { background: var(--app); border-color: var(--line-subtle); }
 .rt-suggest {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + var(--s-1));
   left: 0;
   right: 0;
   z-index: 2;
-  max-height: 216px;
+  max-height: var(--l-216);
   overflow-y: auto;
   background: var(--app);
-  border: 1px solid var(--line2);
-  border-radius: 8px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .22);
-  padding: 4px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-card);
+  box-shadow: var(--elev);
+  padding: var(--s-1);
 }
-body.dark .rt-suggest { box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
 .rt-suggest[hidden] { display: none; }
 .rt-opt {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-2);
   width: 100%;
   margin: 0;
-  padding: 6px 10px;
+  padding: var(--s-1) var(--s-2);
   background: transparent;
   border: 0;
   border-radius: 0;
   text-align: left;
-  font: 400 12px/1.3 var(--sans);
+  font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans);
   color: var(--t1);
   cursor: pointer;
 }
 .rt-opt:hover, .rt-active { background: var(--hover); }
 body.dark .rt-opt:hover, body.dark .rt-active { background: var(--hover); }
-.rt-opt svg { width: 13px; height: 13px; flex: none; }
-.rt-opt-id { flex: none; width: 88px; min-width: 0; color: var(--t1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rt-opt svg { width: var(--l-13); height: var(--l-13); flex: none; }
+.rt-opt-id { flex: none; width: var(--l-88); min-width: 0; color: var(--t1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .rt-opt-title { flex: 1; min-width: 0; color: var(--t2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.rt-opt-state { flex: none; font-size: 11px; color: var(--t3); }
-.rt-none { margin: 0; padding: 8px 10px; font-size: 12px; color: var(--t3); }
-.rt-ch { display: flex; gap: 6px; flex-wrap: wrap; }
+.rt-opt-state { flex: none; font-size: var(--t-meta); color: var(--t3); }
+.rt-none { margin: 0; padding: var(--s-2) var(--s-2); font-size: var(--t-small); color: var(--t3); }
+.rt-ch { display: flex; gap: var(--s-1); flex-wrap: wrap; }
 .rt-chip { margin: 0; }
 .rt-pv {
   margin: 0;
-  padding: 8px 10px;
+  padding: var(--s-2) var(--s-2);
   background: var(--sunk);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  font: 12px/1.4 var(--mono);
+  border-radius: var(--r-ctl);
+  font: var(--t-small)/var(--lh-small) var(--mono);
   color: var(--t1);
   overflow-wrap: anywhere;
 }
-body.dark .rt-pv { background: var(--sunk); border-color: var(--line2); }
-.rt-note { grid-column: 2; margin: 10px 0 2px; font-size: 11.5px; color: var(--t3); }
+body.dark .rt-pv { background: var(--sunk); border-color: var(--line-subtle); }
+.rt-note { grid-column: 2; margin: var(--s-2) 0 var(--s-1); font-size: var(--t-meta); color: var(--t3); }
 .rt-acts {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 14px;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
 }
 .rt-acts .b { margin: 0; }
 /* The toast (AC5): one line, the run's Open verb, and a dismiss. It rides the
@@ -1781,22 +1849,21 @@ body.dark .rt-pv { background: var(--sunk); border-color: var(--line2); }
 .rt-toast {
   position: fixed;
   left: 50%;
-  bottom: 32px;
+  bottom: var(--s-8);
   transform: translateX(-50%);
   z-index: 70;
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: min(620px, calc(100% - 32px));
-  padding: 10px 14px;
+  gap: var(--s-2);
+  max-width: min(var(--l-620), calc(100% - var(--s-8)));
+  padding: var(--s-2) var(--s-3);
   background: var(--app);
-  border: 1px solid var(--line2);
-  border-radius: 10px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .22);
-  font-size: 12px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-card);
+  box-shadow: var(--elev);
+  font-size: var(--t-small);
   color: var(--t1);
 }
-body.dark .rt-toast { box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
 .rt-toast[hidden] { display: none; }
 .rt-toast-text { color: var(--t1); }
 .rt-toast .b { margin: 0; flex: none; }
@@ -1814,12 +1881,12 @@ body.dark .rt-toast { box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
 .mobile-badge {
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 999px;
+  gap: var(--s-1);
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-pill);
   background: var(--badge-bg);
   color: var(--badge-ink);
-  font: 600 12px/1.3 var(--sans);
+  font: var(--w-600) var(--t-small)/var(--lh-small) var(--sans);
 }
 
 /* --- CDT-868 AC5: the Console view is gone ------------------------------
@@ -1869,7 +1936,7 @@ body[data-view="runs"][data-runs-mode="timeline"] [data-conf="view-root"] {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--s-5);
   min-height: var(--view-fill);
   box-sizing: border-box;
 }
@@ -1880,7 +1947,7 @@ body[data-view="runs"][data-runs-mode="timeline"] [data-conf="view-root"] {
 body[data-view="runs"][data-runs-mode="timeline"] .runs-view[data-conf="view-root"] {
   margin: 0;
   padding: 0;
-  gap: 20px;
+  gap: var(--s-5);
   min-height: var(--view-fill);
 }
 
@@ -1902,7 +1969,7 @@ body[data-view="runs"][data-runs-mode="board"] .kanban-columns { align-items: st
 body[data-view="runs"][data-runs-mode="board"] .kanban-column { margin: 0; border: 0; }
 /* K2: the column head rides the artboard's own line box (kanban.html's h4 —
    13 px at normal leading). */
-body[data-view="runs"][data-runs-mode="board"] .kanban-column-head { line-height: normal; }
+body[data-view="runs"][data-runs-mode="board"] .kanban-column-head { line-height: var(--lh-body); }
 /* The card stack rides the artboard's own 8 px pitch (the card's margin). */
 body[data-view="runs"][data-runs-mode="board"] .kanban-cards { gap: 0; }
 /* K4 (ruling 3e92aabf): the card's top line is the artboard's ticket-and-host
@@ -1912,78 +1979,13 @@ body[data-view="runs"][data-runs-mode="board"] .kanban-cards { gap: 0; }
    4.67 px taller. CDT-763-F3 (QA P3): the folded card's pill wore this box
    too; the pill retired with it (the driver's round-3 word on BOARD). */
 body[data-view="runs"][data-runs-mode="board"] .kanban-host {
-  font-size: 11px;
-  line-height: normal;
+  font-size: var(--t-meta);
+  line-height: var(--lh-meta);
   border: 0;
 }
 /* K4: the card's fact line rides the artboard's 12 px normal box
    (kanban.html's .bot — 12 px t2). */
 
-/* The R2 toggle row (CDT-753-C6, class R2-toggle): the artboard's own chip
-   (Kanban.dc.html:7) in this scope's tokens, which are the artboard's values —
-   var(--line2) border, white panel, var(--t1) ink. The pressed chip is the view's own
-   state, so it rides the accent; the board measures the row in its default,
-   all-off state. The [data-conf] selector is the role Layer A reads its type
-   rows from, so the size and weight ride longhands. */
-body[data-view="runs"][data-runs-mode="board"] .kanban-toggle,
-body[data-view="runs"][data-runs-mode="board"] [data-conf="kanban-toggle"] {
-  display: inline-flex;
-  align-items: center;
-  margin: 0;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel);
-  color: var(--text);
-  font-family: Inter, sans-serif;
-  font-size: 12px;
-  font-weight: 400;
-  cursor: pointer;
-}
-body[data-view="runs"][data-runs-mode="board"] .kanban-toggle[aria-pressed="true"] {
-  background: var(--text);
-  color: var(--panel);
-  border-color: var(--text);
-}
-
-/* The header's filter chips (CDT-763-C6, ruling F2): the artboard's chip
-   (Kanban.html:7) on the board's own template — the R2 toggle row's box, in
-   this scope's tokens. The shared `.chip` is untouched. The [data-conf]
-   selector is the role Layer A reads its type rows from, so the size and
-   weight ride longhands. */
-body[data-view="runs"][data-runs-mode="board"] .kanban-filter,
-body[data-view="runs"][data-runs-mode="board"] [data-conf="kanban-filter"] {
-  display: inline-flex;
-  align-items: center;
-  margin: 0;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel);
-  color: var(--text);
-  font-family: Inter, sans-serif;
-  font-size: 12px;
-  font-weight: 400;
-  cursor: pointer;
-}
-body[data-view="runs"][data-runs-mode="board"] .kanban-filter[aria-pressed="true"] {
-  background: var(--text);
-  color: var(--panel);
-  border-color: var(--text);
-}
-
-/* CDT-763-F3 (QA P3, ruling T3 "one .b metrics block"): the board's filter
-   chips and state toggles ride .b's height. The 30 px box they carried was
-   invented; no per-surface rule names a height now, so this block is the only
-   source for the box these controls share with every other screen's verb row.
-   The head's .tab row keeps chief-linear/ui.css:29's own 24 px. */
-.b,
-body[data-view="runs"][data-runs-mode="board"] .kanban-toggle,
-body[data-view="runs"][data-runs-mode="board"] [data-conf="kanban-toggle"],
-body[data-view="runs"][data-runs-mode="board"] .kanban-filter,
-body[data-view="runs"][data-runs-mode="board"] [data-conf="kanban-filter"] {
-  height: 26px;
-}
 
 /* The column tints retired with the canvas (T14): the artboard's columns are
    transparent — the state icon carries the colour. */
@@ -1997,7 +1999,7 @@ body[data-view="runs"][data-runs-mode="board"] .kanban-card-pick {
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-ctl);
   background: transparent;
   cursor: pointer;
 }
@@ -2017,8 +2019,8 @@ body[data-view="runs"][data-runs-mode="board"] .kanban-card-pick {
    title on 244 like every other screen, and the bottom rule. */
 body[data-view="runs"][data-runs-mode="timeline"] .runs-head {
   align-items: center;
-  gap: 6px;
-  padding: 0 16px 0 20px;
+  gap: var(--s-1);
+  padding: 0 var(--s-6);
   border-bottom: 1px solid var(--line);
 }
 /* CDT-763-C7 (rulings G5, G7, G8): the head's title and data line and the
@@ -2027,29 +2029,29 @@ body[data-view="runs"][data-runs-mode="timeline"] .runs-head {
    the C5 Main title does: it is a heading label, so the word is static. */
 body[data-view="runs"][data-runs-mode="timeline"] [data-conf="timeline-title"] {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: normal;
+  font-size: var(--t-body);
+  font-weight: var(--w-600);
+  line-height: var(--lh-body);
   letter-spacing: 0;
 }
 body[data-view="runs"][data-runs-mode="timeline"] [data-conf="timeline-head"] {
   margin: 0;
-  font-size: 12px;
-  line-height: normal;
+  font-size: var(--t-small);
+  line-height: var(--lh-small);
   color: var(--t3);
 }
 /* The bar's type (T14, timeline.html): the artboard's 12 px t2 reading. */
 body[data-view="runs"][data-runs-mode="timeline"] [data-conf="timeline-bar"] {
-  font-size: 12px;
-  font-weight: 400;
+  font-size: var(--t-small);
+  font-weight: var(--w-400);
 }
 
 /* The axis and the lane's two lines ride the artboard's normal leading
    (timeline.html): the tick row is 34 px and a lane is the artboard's 44 px
    row, which is what puts every bar 12 px into its track. */
-body[data-view="runs"][data-runs-mode="timeline"] .timeline-axis { line-height: normal; }
-body[data-view="runs"][data-runs-mode="timeline"] .timeline-tick { line-height: normal; }
-body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket { line-height: normal; }
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-axis { line-height: var(--lh-body); }
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-tick { line-height: var(--lh-body); }
+body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket { line-height: var(--lh-body); }
 
 /* The bar's surface is the theme's own grey (T26 — the canvas palettes died
    in the tokens commit; the state icon carries the colour). */
@@ -2062,7 +2064,7 @@ body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket { line-height
    it is the row's rule, not the plot's (timeline.html:17-21). */
 body[data-view="runs"][data-runs-mode="timeline"] .timeline-axis,
 body[data-view="runs"][data-runs-mode="timeline"] .timeline-lane {
-  padding-right: var(--timeline-inset, 24px);
+  padding-right: var(--timeline-inset, var(--s-6));
 }
 
 /* The now line (timeline.html): the dashed rule at the window's own now
@@ -2077,8 +2079,8 @@ body[data-view="runs"][data-runs-mode="timeline"] .timeline-lanes::after {
   /* The window ends at now, so the reading lands on the plot's right edge.
      The chart is full-bleed (ruling T7), so the rule's own 1 px stays inside
      the inset plot — the page never scrolls sideways. */
-  left: min(calc(260px + (100% - 284px) * var(--timeline-now-frac, 1)),
-            calc(100% - var(--timeline-inset, 24px) - 1px));
+  left: min(calc(var(--l-260) + (100% - var(--l-284)) * var(--timeline-now-frac, 1)),
+            calc(100% - var(--timeline-inset, var(--s-6)) - var(--l-1)));
   top: 0;
   bottom: 0;
   border-left: 1px dashed var(--t3);
@@ -2118,7 +2120,7 @@ body[data-view="runs"][data-runs-mode="list"] main {
    The shared rail's width is paid by the generic main margin, so the column
    carries no margin of its own. */
 body[data-view="runs"][data-runs-mode="list"] #view-runs {
-  flex: 999 1 560px;
+  flex: 999 1 var(--l-560);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -2162,7 +2164,7 @@ body[data-view="triage"] main {
    artboard's exact mono list — var(--mono) leaks the five-family stack
    into the measured cell. */
 body[data-view="triage"] [data-conf="haltpanel-log"] {
-  font-size: 12px;
+  font-size: var(--t-small);
   font-family: var(--mono);
 }
 
@@ -2172,35 +2174,33 @@ body[data-view="triage"] [data-conf="haltpanel-log"] {
    children, unmeasured). The base .choice-card box stays the pin's. */
 body[data-view="triage"] .choice-card {
   font-family: Inter, sans-serif;
-  font-weight: 400;
+  font-weight: var(--w-400);
 }
 
 /* The artboard's line boxes (CDT-753-C6): the head's 18 px title, and the
    row's kind/title/meta stack, all ride their own normal line box
    (Triage.html:26, :33-35). The page's 1.45 body leading is what stretches
    the 53 px head to 58 and the 84 px row to 87. */
-body[data-view="triage"] .inbox-title-h { line-height: normal; }
-body[data-view="triage"] .inbox-kind { line-height: normal; }
-body[data-view="triage"] .inbox-title { line-height: normal; }
+body[data-view="triage"] .inbox-title-h { line-height: var(--lh-body); }
+body[data-view="triage"] .inbox-kind { line-height: var(--lh-body); }
+body[data-view="triage"] .inbox-title { line-height: var(--lh-body); }
 /* Ruling 1335dbf0 (E3): the fact line stays a line the row can measure. A run
    that carries no host, phase, or retry prints no fact — never a placeholder —
    and the artboard's row is still 84 px (Triage.html:31-36), so the line keeps
    its 15 px box. */
-body[data-view="triage"] .inbox-meta { line-height: normal; min-height: 15px; }
+body[data-view="triage"] .inbox-meta { line-height: var(--lh-body); min-height: var(--l-15); }
 /* Ruling 1335dbf0 (E3): the column's label lines take the artboard's own normal
    line box (Triage.html:65, :70, :72, :88). The page's 1.3 leading put 0.5 px
    on the card's title, 0.59 px on its tag, 1 px on the meta row's age, and
    2.39 px on the halt panel's label, and the halt log rides all of them. */
-body[data-view="triage"] .decision-meta .muted { font-size: 12px; }
-body[data-view="triage"] .choice-label { line-height: normal; }
-body[data-view="triage"] .choice-tag { line-height: normal; }
-body[data-view="triage"] .why-label { line-height: normal; }
-/* The head carries no rule of its own (Triage.html:25) — the first row's own
-   1 px top border is the seam, and the shipped border-bottom drew it twice.
-   The count badge takes the artboard's 2 px pad (Triage.html:27) so the head
-   measures its 53 px on the title's line box alone. */
-body[data-view="triage"] .inbox-head { border-bottom: 0; }
-body[data-view="triage"] .inbox-count { padding: 2px 9px; }
+body[data-view="triage"] .decision-meta .muted { font-size: var(--t-small); }
+body[data-view="triage"] .choice-label { line-height: var(--lh-body); }
+body[data-view="triage"] .choice-tag { line-height: var(--lh-body); }
+body[data-view="triage"] .why-label { line-height: var(--lh-body); }
+/* CDT-890 render review (driver item B4): the head's bottom rule is the shared
+   bar's own — every page header draws the same 1 px divider at the same y, the
+   Needs-you head included. The inbox rows carry their own lane lines below it. */
+body[data-view="triage"] .inbox-count { padding: var(--s-1) var(--s-2); }
 
 /* --- CDT-763-F2 (T14): the Today view wears its artboard -----------------
    Every rule is scoped to body[data-view="summary"], so no other view's
@@ -2226,7 +2226,7 @@ body[data-view="summary"] main {
   color: var(--text);
 }
 body[data-view="summary"] .summary-view { margin: 0; gap: 0; }
-body[data-view="summary"] .summary-when { font-size: 13px; line-height: normal; }
+body[data-view="summary"] .summary-when { font-size: var(--t-body); line-height: var(--lh-body); }
 
 /* The measured roles' shapes (the exact compound selectors the checker's
    role reader matches): the needs row is the artboard's auto-height row and
@@ -2234,22 +2234,22 @@ body[data-view="summary"] .summary-when { font-size: 13px; line-height: normal; 
 body[data-view="summary"] [data-conf="run-action-row"] {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 12px 16px;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
 }
 body[data-view="summary"] [data-conf="done-chip"] {
-  font-size: 13px;
+  font-size: var(--t-body);
   font-family: Inter, sans-serif;
-  font-weight: 400;
-  gap: 12px;
-  height: 38px;
+  font-weight: var(--w-400);
+  gap: var(--s-3);
+  height: var(--row-h);
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--line);
   border-radius: 0;
   margin: 0;
-  padding: 0 20px;
-  line-height: normal;
+  padding: 0 var(--s-5);
+  line-height: var(--lh-body);
 }
 
 /* --- CDT-753-C6: the view roots start at the page top --------------------
@@ -2273,7 +2273,7 @@ body[data-view="summary"] [data-conf="done-chip"] {
    separate rail block and its fluid formula died with the canvas; the rail
    is chief-linear's 224 px _side.html on every screen. The phone keeps the
    bottom bar (CDT-698-C9). */
-body[data-screen="desktop"] { --rail: 224px; }
+body[data-screen="desktop"] { --rail: var(--l-224); }
 
 /* --- CDT-763-F3 (ruling T2, driver item G4): the app fills the viewport ---
    The view roots floor at the viewport, never at a hand-measured 820 px, so
@@ -2296,7 +2296,7 @@ body[data-screen="desktop"] > header {
   z-index: 6;
   width: var(--rail);
   margin: 0;
-  padding: 10px 8px;
+  padding: var(--s-2) var(--s-2);
   gap: 0;
   flex-direction: column;
   align-items: stretch;
@@ -2311,36 +2311,48 @@ body[data-screen="desktop"] > header {
 /* The content pays the rail once: main carries the margin on every view. */
 body[data-screen="desktop"] main { margin-left: var(--rail); }
 
+/* CDT-890 AC4: the rail's foot is the status block — the status line, the
+   Needs-you strip, and the version line — pinned inside the fold. The nav
+   takes the scroll and the foot never leaves the viewport, so the collapse
+   control answers a pointer at every window height. */
+body[data-screen="desktop"] > header { overflow: hidden; }
+body[data-screen="desktop"] .viewnav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+body[data-screen="desktop"] .rail-foot { flex: none; }
+
 /* The rail's nav is the _side.html column: full-width 28 px rows, the glyph
    leading the label, the active row on the theme's own hover wash. */
 body[data-screen="desktop"] .viewnav {
   flex-direction: column;
   align-items: stretch;
-  gap: 1px;
+  gap: var(--s-1);
   margin: 0;
 }
 body[data-screen="desktop"] .viewnav button {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--s-2);
   width: auto;
-  height: 28px;
+  height: var(--ctl);
   margin: 0;
-  padding: 0 8px;
+  padding: 0 var(--s-2);
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-chip);
   background: transparent;
   color: var(--t2);
   font-family: var(--sans);
-  font-size: 13px;
-  font-weight: 400;
+  font-size: var(--t-body);
+  font-weight: var(--w-400);
   text-align: left;
 }
 body[data-screen="desktop"] .viewnav button[aria-current="page"] {
   color: var(--t1);
   background-color: var(--hover);
-  border-radius: 5px;
+  border-radius: var(--r-chip);
 }
 
 /* The rail's icons are chief-linear's: inline flow in the row's 9 px gap, the
@@ -2360,12 +2372,12 @@ body[data-screen="mobile"] .nav-glyph { display: none; }
   display: grid;
   place-items: center;
   flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
+  width: var(--s-5);
+  height: var(--s-5);
+  border-radius: var(--r-chip);
   background: var(--t1);
   color: var(--app);
-  font: 600 11px/1 var(--sans);
+  font: var(--w-600) var(--t-meta)/var(--lh-small) var(--sans);
 }
 
 /* The two desktop-rail controls never ride the phone's bottom bar: the phone
@@ -2388,12 +2400,12 @@ body[data-screen="mobile"] .rail-foot { display: none; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
+  min-width: var(--icon);
+  height: var(--icon);
   margin-left: auto;
-  border-radius: 999px;
+  border-radius: var(--r-dlg);
   color: var(--t2);
-  font: 400 12px/1 var(--sans);
+  font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans);
   font-variant-numeric: tabular-nums;
 }
 .nav-needs-dot[hidden] { display: none; }
@@ -2405,10 +2417,10 @@ body[data-screen="mobile"] .rail-foot { display: none; }
   margin-top: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px;
+  gap: var(--s-2);
+  padding: var(--s-2);
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
 }
 .rail-foot .conn { flex: 1 1 auto; }
 .rail-foot #sidebar-toggle {
@@ -2417,10 +2429,10 @@ body[data-screen="mobile"] .rail-foot { display: none; }
   justify-content: center;
   margin: 0;
   padding: 0;
-  width: 28px;
-  height: 28px;
+  width: var(--ctl);
+  height: var(--ctl);
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-chip);
   background: transparent;
   color: var(--t3);
   flex: none;
@@ -2436,9 +2448,9 @@ body[data-rail="collapsed"] .glyph-expand { display: block; }
 /* The collapsed rail: 60 px of glyphs — the labels, the version, the node
    line, and the Summary section fold away; the glyph rows centre; the
    Needs-you pip parks on its glyph. --rail flips only under data-rail. */
-body[data-screen="desktop"][data-rail="collapsed"] { --rail: 60px; }
+body[data-screen="desktop"][data-rail="collapsed"] { --rail: var(--l-60); }
 body[data-screen="desktop"][data-rail="collapsed"] > header {
-  padding: 10px 6px;
+  padding: 0 var(--s-1);
 }
 body[data-screen="desktop"][data-rail="collapsed"] .viewnav {
   align-items: center;
@@ -2447,15 +2459,15 @@ body[data-screen="desktop"][data-rail="collapsed"] .viewnav button {
   position: relative;
   justify-content: center;
   gap: 0;
-  width: 40px;
-  height: 40px;
+  width: var(--toolbar-h);
+  height: var(--toolbar-h);
   padding: 0;
   text-align: center;
 }
 body[data-screen="desktop"][data-rail="collapsed"] #sidebar-toggle {
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: var(--toolbar-h);
+  height: var(--toolbar-h);
   margin-left: auto;
   margin-right: auto;
   padding: 0;
@@ -2475,13 +2487,15 @@ body[data-screen="desktop"][data-rail="collapsed"] .brand {
    collapsed form; the pair's wrapped lines have no room on the glyph rail). */
 body[data-screen="desktop"][data-rail="collapsed"] .brand h1,
 body[data-screen="desktop"][data-rail="collapsed"] .brand-version,
+body[data-screen="desktop"][data-rail="collapsed"] .rail-status,
+body[data-screen="desktop"][data-rail="collapsed"] .needs-now,
 body[data-screen="desktop"][data-rail="collapsed"] .conn {
   display: none;
 }
 body[data-screen="desktop"][data-rail="collapsed"] #nav-needs-dot {
   position: absolute;
-  top: 6px;
-  left: 24px;
+  top: var(--l-6);
+  left: var(--ctl-sm);
   margin: 0;
 }
 
@@ -2497,10 +2511,10 @@ body[data-screen="mobile"] > header {
   bottom: 0;
   z-index: 6;
   margin: 0;
-  padding: 6px 10px;
+  padding: var(--s-1) var(--s-2);
   gap: 0;
   border: 0;
-  border-top: 1px solid var(--border2);
+  border-top: 1px solid var(--line-subtle);
   background: var(--panel);
 }
 body[data-view="summary"] main,
@@ -2516,7 +2530,7 @@ body[data-view="triage"] #view-chat {
   margin: 0;
 }
 body[data-view="summary"] .summary-view { margin: 0; gap: 0; }
-body[data-view="summary"] .summary-when { font-size: 13px; line-height: normal; }
+body[data-view="summary"] .summary-when { font-size: var(--t-body); line-height: var(--lh-body); }
 /* CDT-763-F2 (T14): the Calm-era typography retired with the canvas — the
    artboard's own .sh heads, 13 px rows, and t2/t3 ink are the base rules. */
 
@@ -2545,15 +2559,15 @@ body[data-view="summary"][data-screen="mobile"] {
    otherwise stretch the root and every card in it, and the Calm centring
    margin would move the frame off the artboard's x = 0. */
 body[data-view="summary"][data-screen="mobile"] main {
-  width: 390px;
+  width: var(--l-390);
   margin: 0;
   padding: 0;
-  gap: normal;
+  gap: 0;
   /* The artboard's root is a fixed 844 (Mobile.html:20): the page's run list
      scrolls inside the fold instead of growing past it, so the verb keeps
      the artboard's own row and the list never slides under it (C12 F1: the
      seventh fixture run was the first to reach the band). */
-  height: 844px;
+  height: var(--l-844);
   background: var(--bg);
 }
 /* CDT-763-F6 (driver item P1): the page's footer line is the desktop page's
@@ -2576,9 +2590,9 @@ body[data-view="summary"][data-screen="mobile"] > footer { display: none; }
   display: none;
 }
 body[data-view="summary"][data-screen="mobile"] .summary-head {
-  padding: 28px 20px 12px;
+  padding: var(--s-6) var(--s-5) var(--s-3);
   align-items: flex-end;
-  gap: 10px;
+  gap: var(--s-2);
   border-bottom: 0;
   min-height: 0;
 }
@@ -2597,15 +2611,15 @@ body[data-view="summary"][data-screen="mobile"] .summary-mobile-head {
   margin: 0;
   /* The artboard's h1 rides the font's own line (Mobile.html:22), not the
      page's 1.45 body leading, so the head lands on the board's 76 px foot. */
-  line-height: normal;
-  letter-spacing: -0.02em;
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-tighter);
 }
 /* CDT-763-F6 (driver item P2): the label is the artboard's 22 px semibold
    (phone.html:2 .ph-h h1{font-size:22px;font-weight:600}). The Calm-era 30 px
    it shipped at is the Today head's size, not the phone's. */
 body[data-view="summary"][data-screen="mobile"] [data-conf="mobile-head"] {
-  font-size: 22px;
-  font-weight: 600;
+  font-size: var(--t-display);
+  font-weight: var(--w-600);
 }
 body[data-view="summary"][data-screen="mobile"] .summary-mobile-badge {
   display: inline-flex;
@@ -2613,26 +2627,26 @@ body[data-view="summary"][data-screen="mobile"] .summary-mobile-badge {
   /* The artboard's pill rides the font's own line (Mobile.html:24). Its red
      surface names no shipped token (CDT-715-C2 r8), so the pill keeps the
      shipped badge surface and the board's ink re-pins (C11 K1). */
-  line-height: normal;
+  line-height: var(--lh-body);
   background: var(--badge-bg);
   color: var(--badge-ink);
-  border-radius: 999px;
-  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  padding: var(--s-1) var(--s-2);
   /* CDT-763-F6 (driver item P2): the pill's glyph rides the artboard chip's
      own 5 px gap (ui.css:47 .chip). */
-  gap: 5px;
+  gap: var(--s-1);
   align-items: center;
 }
 /* The needs glyph is the state icon the artboard draws in the chip
    (phone.html:13) — the page's 14 px glyph, never a painted disc. */
 body[data-view="summary"][data-screen="mobile"] .summary-mobile-badge svg {
-  width: 14px;
-  height: 14px;
+  width: var(--l-14);
+  height: var(--l-14);
   flex: none;
 }
 body[data-view="summary"][data-screen="mobile"] [data-conf="need-badge"] {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--t-small);
+  font-weight: var(--w-600);
 }
 /* The artboard's head is flush with the list: Mobile.html's header ends at 76
    and the hero card starts at 76, so the phone pays no rhythm between the
@@ -2656,8 +2670,8 @@ body[data-view="summary"][data-screen="mobile"] .summary-wrap {
    icon and paints no disc behind it. The grey 8/10 px dot and its --dot-*
    palette died here. */
 body[data-view="summary"][data-screen="mobile"] [data-conf="run-status-dot"] {
-  width: 14px;
-  height: 14px;
+  width: var(--l-14);
+  height: var(--l-14);
   flex: none;
 }
 
@@ -2671,17 +2685,17 @@ body[data-view="summary"][data-screen="mobile"] [data-conf="run-status-dot"] {
    button with dark words and the light theme draws the dark button with white
    words. The words ride the bar's centre. */
 body[data-view="summary"][data-screen="mobile"] [data-conf="primary-action"] {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--t-body);
+  font-weight: var(--w-600);
   font-family: Inter, sans-serif;
   width: 100%;
-  min-height: 48px;
+  min-height: var(--head-h);
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--r-dlg);
   background: var(--btn);
   color: var(--btn-t);
   justify-content: center;
-  padding: 1px 6px;
+  padding: var(--s-1) var(--s-1);
 }
 
 /* --- CDT-753-C6: Mobile's placement (artboard 08, Mobile) -----------------
@@ -2724,7 +2738,7 @@ body[data-view="summary"][data-screen="mobile"] #view-summary {
    pay the artboard's 48 px verb height — the same literal the view's verb
    above pays. */
 body[data-view="summary"][data-screen="mobile"] #summary-headline {
-  line-height: 25.5px;
+  line-height: var(--lh-display);
 }
 
 
@@ -2752,7 +2766,7 @@ body[data-view="chat"] {
    normal-leading line on the hover wash, the Chief's is a borderless avatar
    row. */
 body[data-view="chat"] .chat-thread li.you {
-  line-height: normal;
+  line-height: var(--lh-body);
   color: var(--bubble-you-ink, var(--t1));
 }
 body[data-view="chat"] .chat-thread li.chief[data-conf="chat-message"] { border: 0; }
@@ -2784,13 +2798,13 @@ body[data-view="chat"] .chat-thread {
   flex: 1 1 auto;
   max-height: none;
 }
-body[data-view="chat"] [data-conf="chat-message"] { font-size: 13px; }
+body[data-view="chat"] [data-conf="chat-message"] { font-size: var(--t-body); }
 body[data-view="chat"] [data-conf="notice-card"] {
   flex: 1;
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 12px 14px;
+  border-radius: var(--r-card);
+  padding: var(--s-3) var(--s-3);
   /* E1 (ruling 3e92aabf): the artboard's card is a bordered article with no
      fill of its own (chat.html, the needs-you box) — the bubble's fill is a
      chat message's, not the card's. */
@@ -2801,9 +2815,9 @@ body[data-view="chat"] [data-conf="notice-card"] {
    page's 13px/1.5 line, and the verb row of the page's own verbs. */
 body[data-view="chat"] .notice-head {
   display: flex;
-  gap: 8px;
+  gap: var(--s-2);
   align-items: center;
-  margin-bottom: 6px;
+  margin-bottom: var(--s-1);
 }
 body[data-view="chat"] .notice-head svg { flex: none; }
 /* CDT-763-F4 (ruling T18, driver item CHAT): the head names the key once — the
@@ -2812,65 +2826,65 @@ body[data-view="chat"] .notice-head svg { flex: none; }
 body[data-view="chat"] .notice-who {
   display: flex;
   align-items: baseline;
-  gap: 4px;
+  gap: var(--s-1);
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: normal;
+  font-size: var(--t-body);
+  font-weight: var(--w-400);
+  line-height: var(--lh-body);
 }
 body[data-view="chat"] .notice-key {
   flex: none;
   min-width: 0;
   color: var(--t2);
-  font-weight: 400;
+  font-weight: var(--w-400);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 body[data-view="chat"] .notice-subject {
   min-width: 0;
-  font-weight: 400;
+  font-weight: var(--w-400);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-body[data-view="chat"] .notice-age { font-size: 12px; line-height: normal; color: var(--t3); white-space: nowrap; }
+body[data-view="chat"] .notice-age { font-size: var(--t-small); line-height: var(--lh-body); color: var(--t3); white-space: nowrap; }
 body[data-view="chat"] .notice-why {
-  margin: 0 0 10px;
-  font-size: 13px;
-  line-height: 1.5;
+  margin: 0 0 var(--s-2);
+  font-size: var(--t-body);
+  line-height: var(--lh-body);
   color: var(--t2);
 }
-body[data-view="chat"] .notice-verbs { display: flex; gap: 6px; flex-wrap: wrap; }
+body[data-view="chat"] .notice-verbs { display: flex; gap: var(--s-1); flex-wrap: wrap; }
 body[data-view="chat"] .notice-verb { margin: 0; }
 /* The composer's chips are the artboard's .b.g starts with the line2
    hairline the artboard paints on them (chat.html, the chips row). */
-body[data-view="chat"] .chat-pill { border-color: var(--line2); }
+body[data-view="chat"] .chat-pill { border-color: var(--line-subtle); }
 /* --- Wide: detail keeps its two columns ------------------------------ */
 @media (min-width: 980px) {
 }
 
 /* --- Narrow: 390 px, single column, no horizontal scroll ------------- */
 @media (max-width: 620px) {
-  body { padding: 0 .75rem 1.5rem; }
-  header { padding: .7rem 0 .6rem; }
-  .run-card { padding: .5rem .5rem .6rem; }
-  .meta { grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); }
-  .facts { grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+  body { padding: 0 var(--s-3) var(--s-6); }
+  header { padding: var(--s-3) 0 var(--s-2); }
+  .run-card { padding: var(--s-2) var(--s-2) var(--s-2); }
+  .meta { grid-template-columns: repeat(auto-fit, minmax(var(--l-112), 1fr)); }
+  .facts { grid-template-columns: repeat(auto-fit, minmax(var(--l-128), 1fr)); }
   .row label, .row label.grow { min-width: 0; flex-basis: 100%; }
-  .detail { padding: .8rem .75rem 1.2rem; }
-  .output { max-height: 15rem; }
-  .events { max-height: 11rem; }
+  .detail { padding: var(--s-3) var(--s-3) var(--s-5); }
+  .output { max-height: var(--l-240); }
+  .events { max-height: var(--l-176); }
   .triage { min-height: 0; }
   .inbox { max-width: none; border-right: 0; }
-  .inbox-row { padding: .5rem .6rem; }
+  .inbox-row { padding: var(--s-2) var(--s-2); }
   .inbox-pick { flex-basis: 100%; }
-  .decision { padding: 18px 14px; }
+  .decision { padding: var(--s-4) var(--s-3); }
   .choices { grid-template-columns: minmax(0, 1fr); }
-  .summary-wrap { padding: 0 16px; }
+  .summary-wrap { padding: 0 var(--s-4); }
   .board-layout { flex-wrap: wrap; }
   .board-det { width: 100%; border-left: 0; border-top: 1px solid var(--line); }
   #runs-run-ticket { margin-left: 0; }
@@ -2883,16 +2897,16 @@ body[data-view="chat"] .chat-pill { border-color: var(--line2); }
   .steer { flex-wrap: wrap; }
   .steer button { width: 100%; }
   .rt-from { display: none; }
-  .rt-cell .in { font-size: 15px; }
-  .rt-acts { gap: 10px; }
+  .rt-cell .in { font-size: var(--t-title); }
+  .rt-acts { gap: var(--s-2); }
   /* CDT-869: the dialog at phone width — one column, labels above their
      fields, and a panel that fits the screen with its scrim's padding. */
-  .rt-backdrop { padding: 24px 12px 32px; }
-  .rt-dlg { padding: 14px 16px; }
-  .rt-form { grid-template-columns: 1fr; gap: 6px; }
-  .rt-form > label { margin-top: 8px; }
+  .rt-backdrop { padding: var(--s-6) var(--s-3) var(--s-8); }
+  .rt-dlg { padding: var(--s-3) var(--s-4); }
+  .rt-form { grid-template-columns: 1fr; gap: var(--s-1); }
+  .rt-form > label { margin-top: var(--s-2); }
   .rt-note { grid-column: 1; }
-  .rt-toast { bottom: 16px; }
+  .rt-toast { bottom: var(--icon); }
 
 }
 
@@ -2907,9 +2921,9 @@ body[data-view="chat"] .chat-pill { border-color: var(--line2); }
   .mobile-only { display: flex; }
   #inbox-count { display: none; }
   .decision { display: none; }
-  .inbox-head { padding: 20px 16px 12px; }
-  .inbox-list { padding: 0 16px 8px; gap: 10px; }
-  .inbox-row { min-height: 44px; display: flex; align-items: center; gap: 10px; border: 1px solid var(--border2); border-left: 3px solid var(--st, var(--border2)); border-radius: 16px; padding: 12px 14px; }
+  .inbox-head { padding: var(--s-5) var(--s-4) var(--s-3); }
+  .inbox-list { padding: 0 var(--s-4) var(--s-2); gap: var(--s-2); }
+  .inbox-row { min-height: var(--l-44); display: flex; align-items: center; gap: var(--s-2); border: 1px solid var(--line-subtle); border-left: var(--l-3) solid var(--st, var(--line-subtle)); border-radius: var(--r-dlg); padding: var(--s-3) var(--s-3); }
   /* CDT-763-F3 (QA P2, N1): the artboard's phone home is one column — the
      list, then the full-width verb under it (phone.html:19, Mobile.dc.html:21).
      The desktop triage row is nowrap, so the 340 px inbox (needs.html:12) sat
@@ -2918,19 +2932,19 @@ body[data-view="chat"] .chat-pill { border-color: var(--line2); }
      width, which is what the phone rules above already pad. */
   .triage { flex-direction: column; }
   .inbox { width: auto; }
-  #mobile-run-ticket { width: 100%; min-height: 48px; margin: 0; }
+  #mobile-run-ticket { width: 100%; min-height: var(--head-h); margin: 0; }
   #mobile-run-ticket { justify-content: center; }
-  button, .inbox-row, .board-row, .kanban-card, .timeline-lane, .rt-opt, .rt-chip, .chat-pill, .chat-entry .b, .choice-card, .board-act, .run-pick, .attempt-link, .phone-halt-card, .phone-halt-act, a.line { /* CDT-872 AC5: the tap floor re-keys to the phone surfaces this ticket ships — the halt card, its verbs, and the digest rows — and drops the retired chat rail row and the Today chip with the markup that left. */ min-height: 44px; }
+  button, .inbox-row, .board-row, .kanban-card, .timeline-lane, .rt-opt, .rt-chip, .chat-pill, .chat-entry .b, .choice-card, .board-act, .run-pick, .attempt-link, .phone-halt-card, .phone-halt-act, a.line { /* CDT-872 AC5: the tap floor re-keys to the phone surfaces this ticket ships — the halt card, its verbs, and the digest rows — and drops the retired chat rail row and the Today chip with the markup that left. */ min-height: var(--l-44); }
   /* AC2: at the phone's own width the digest row drops its state pill — the
      icon at the row's head already names the state, and the words need the room. */
   .line-tag { display: none; }
-  .chat-entry input { height: 44px; }
+  .chat-entry input { height: var(--l-44); }
   input[type="text"], input[type="number"], select, textarea {
     /* CDT-763-F3 (QA P2, N2): the det keeps the artboard's full-bleed column at
        the phone's width. flex-wrap put it on its own row and width:auto let it
        size to its content (426.02 px measured), which pushed the page sideways;
        the column keys every pane to the page's own width. */
-    min-height: 44px;
+    min-height: var(--l-44);
   }
 }
 
@@ -3015,8 +3029,8 @@ body[data-view="runs"][data-runs-mode="timeline"] .timeline-grid { min-width: 0;
    down); the 320 px stub hung past the axis and under the lanes, where the
    lane's own panel paint hid it. */
 body[data-view="runs"][data-runs-mode="timeline"] .timeline-tick::before {
-  top: -2px;
-  height: 38px;
+  top: var(--n2);
+  height: var(--l-38);
 }
 /* CDT-763-F4 (ruling T16): the labels live inside the plot, so the plot clips
    them — the artboard's own wrapper carries overflow:hidden
@@ -3029,14 +3043,14 @@ body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticks { overflow: hi
 body[data-view="runs"][data-runs-mode="timeline"] .timeline-track {
   background-image: var(--timeline-grid, none);
   background-position: var(--timeline-grid-at, 0 0);
-  background-size: 1px 100%;
+  background-size: var(--l-1) 100%;
   background-repeat: no-repeat;
 }
 /* CDT-763-F3 (ruling T7): the key cell is the artboard's id cell
    (timeline.html:20) — the t2 id on the row's own 400, 64 px, one line, the
    subject beside it on the same line. */
 body[data-view="runs"][data-runs-mode="timeline"] .timeline-ticket {
-  font-weight: 400;
+  font-weight: var(--w-400);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3052,7 +3066,7 @@ body[data-view="runs"][data-runs-mode="timeline"] .timeline-host {
    #1c1c1f). The clipped 12 px reading it wore made the title read under its
    key. The clip stays the artboard's ellipsis, never a hard cut. */
 body[data-view="runs"][data-runs-mode="timeline"] .timeline-subject {
-  font-size: 13px;
+  font-size: var(--t-body);
   color: var(--t1);
   white-space: nowrap;
   overflow: hidden;
@@ -3074,7 +3088,7 @@ body[data-view="runs"][data-runs-mode="timeline"] .timeline-track { overflow: hi
 body[data-view="chat"] .chat-entry { flex-wrap: nowrap; }
 body[data-view="chat"] .chat-entry label.grow { min-width: 0; }
 
-body[data-view="chat"] .chat-pill { font-weight: 400; }
+body[data-view="chat"] .chat-pill { font-weight: var(--w-400); }
 
 /* RunDetail (driver item RunDetail): the journal dot names its milestone on
    the row (data-kind); the per-milestone colours died in the tokens commit
@@ -3093,24 +3107,24 @@ body[data-screen="mobile"] .viewnav {
 body[data-screen="mobile"] .viewnav button {
   flex: 1 1 0;
   height: auto;
-  min-height: 44px;
+  min-height: var(--l-44);
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  padding: 4px 0;
+  gap: var(--s-1);
+  padding: var(--s-1) 0;
   border-radius: 0;
   color: var(--t2);
-  font-size: 11px;
-  line-height: 1.2;
+  font-size: var(--t-meta);
+  line-height: var(--lh-body);
 }
 body[data-screen="mobile"] .viewnav button[aria-current="page"] {
   background: transparent;
   color: var(--t1);
 }
 body[data-screen="mobile"] .viewnav .nav-glyph svg {
-  width: 17px;
-  height: 17px;
+  width: var(--l-17);
+  height: var(--l-17);
 }
 /* The rail's counts ride the page heads on the phone (the badge, the inbox
    count), so the rail's own pip leaves the bar. */
@@ -3138,58 +3152,28 @@ body[data-view="triage"] #decision-age { margin-left: auto; }
 .page-head {
   display: flex;
   flex: none;
-  gap: 6px;
+  gap: var(--s-2);
   align-items: center;
   flex-wrap: nowrap;
-  min-height: 44px;
-  padding: 0 16px 0 20px;
+  height: var(--head-h);
+  padding: 0 var(--s-6);
   border-bottom: 1px solid var(--line);
 }
 /* The page title is the header's own h1 (AC2); the per-view heads' h2 titles
    retire with the second title, so one name leads each page. */
-.page-title {
-  margin: 0 10px 0 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--t1);
-}
-/* The breadcrumb is the way back: the ghost verb form, so it reads as chrome
-   beside the title and never as an action of the page. */
-.page-crumb {
-  flex: none;
-  color: var(--t2);
-  text-decoration: none;
-}
-.page-crumb:hover { color: var(--t1); background: var(--hover); }
-/* The Runs view-mode tabs (AC3): List, Board, Timeline over one /runs path. */
-.page-modes { display: flex; flex: none; gap: 2px; align-items: center; }
-.page-modes .tab {
-  height: 24px;
-  display: flex;
-  align-items: center;
-  padding: 0 9px;
-  border-radius: 5px;
-  border: 1px solid transparent;
-  color: var(--t2);
-  font: 400 12px/1 var(--sans);
-  text-decoration: none;
-}
-.page-modes .tab:hover { color: var(--t1); }
-.page-modes .tab.on {
-  color: var(--t1);
-  background: var(--hover);
-  border-color: var(--line2);
-}
+/* The Runs view switch is a segment group (CDT-890 AC4): its tabs wear the one
+   24 px segmented style (.page-seg > *), stated with the toolbar's switches in
+   the CDT-890 block below. */
 /* The shortcut chip on the Run a ticket verb (ui.css kbd), so the seam names
    its own key on every page. */
 .verb-key {
-  margin-left: 4px;
+  margin-left: var(--s-1);
   color: var(--t2);
-  border: 1px solid var(--line2);
-  border-radius: 4px;
-  padding: 1px 5px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-chip);
+  padding: var(--s-1) var(--s-1);
   background: var(--app);
-  font: 11px var(--sans);
+  font: var(--t-meta) var(--sans);
 }
 /* The rail's Runs row carries the live count in the Needs-you badge's shape
    (AC1): the phone keeps its own count elements, and the collapsed 60 px rail
@@ -3197,8 +3181,8 @@ body[data-view="triage"] #decision-age { margin-left: auto; }
 body[data-screen="mobile"] #nav-runs-dot { display: none; }
 body[data-screen="desktop"][data-rail="collapsed"] #nav-runs-dot {
   position: absolute;
-  top: 6px;
-  left: 24px;
+  top: var(--l-6);
+  left: var(--ctl-sm);
   margin: 0;
 }
 /* The breadcrumb is the desktop rail's way back; the phone's head is the
@@ -3206,30 +3190,27 @@ body[data-screen="desktop"][data-rail="collapsed"] #nav-runs-dot {
    keeps the page name and its verb alone: the mode tabs and the key chip have
    no place in a 390 px bar (phone.html:8), and the bar's words must stay the
    artboard's words. */
-body[data-screen="mobile"] .page-crumb { display: none; }
 body[data-screen="mobile"] .page-modes { display: none; }
 body[data-screen="mobile"] .verb-key { display: none; }
 /* A desktop view opened on the phone (a deep link) keeps every control: the
    head wraps onto its own rows instead of scrolling the page sideways. */
-body[data-screen="mobile"] .page-head { flex-wrap: wrap; row-gap: 6px; }
+body[data-screen="mobile"] .page-head {
+  flex-wrap: wrap;
+  row-gap: var(--s-1);
+  /* CDT-890 AC5: the phone head grows with its wrapped rows — a fixed 48 px
+     bar would paint the verb over the page's first band. */
+  height: auto;
+  min-height: var(--head-h);
+}
 body[data-view="summary"][data-screen="mobile"] .summary-head .page-title {
   display: none;
 }
 /* Dark (AC7): the shell's own dark statement — the same tokens the dark set
    defines at body.dark, named where the shell reads them. */
 body.dark .page-head { border-bottom-color: var(--line); }
-body.dark .page-title { color: var(--t1); }
-body.dark .page-crumb { color: var(--t2); }
-body.dark .page-crumb:hover { color: var(--t1); background: var(--hover); }
-body.dark .page-modes .tab { color: var(--t2); }
-body.dark .page-modes .tab.on {
-  color: var(--t1);
-  background-color: var(--hover);
-  border-color: var(--line2);
-}
 body.dark .verb-key {
   color: var(--t2);
-  border-color: var(--line2);
+  border-color: var(--line-subtle);
   background: var(--app);
 }
 /* The Run a ticket seam (AC2): the open state is the body's own record, and
@@ -3242,6 +3223,12 @@ body[data-run-ticket="open"] [data-run-ticket-open] {
    data line clips with an ellipsis under the same squeeze and the chip groups
    keep their shape — a head never wraps, at 1024 or at 1440. */
 .page-head [data-run-ticket-open] { flex: none; white-space: nowrap; }
+/* The header and the toolbar centre their own row: the global button's
+   8 px top margin would drop the verbs 4 px under the row's centre. */
+.page-head button,
+.page-toolbar button {
+  margin-top: 0;
+}
 .page-head .timeline-count {
   flex: 0 1 auto;
   min-width: 0;
@@ -3256,31 +3243,12 @@ body[data-run-ticket="open"] [data-run-ticket-open] {
    token, so the light (:root) and dark (body.dark) sets both carry it and the
    only colour on the page stays in the status icons. */
 .runs-filters[hidden] { display: none; }
-.runs-chip {
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--line2);
-  border-radius: 5px;
-  background: var(--app);
-  color: var(--t2);
-  font: 400 13px var(--sans);
-  white-space: nowrap;
-}
-.runs-chip[aria-pressed="true"] {
-  color: var(--t1);
-  background: var(--hover);
-}
 /* The head is one 44 px bar in every mode, so its filter group is the flexible
    part: the group and each control inside it take min-width 0 and ellipsize on
    their own line. The verb, the mode switch, and the breadcrumb never shrink —
    the filter reads shorter at 1024 and the bar never scrolls sideways. */
 .runs-filters { min-width: 0; overflow: hidden; }
 .runs-filters .board-tab {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.runs-chip {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3301,14 +3269,14 @@ body[data-run-ticket="open"] [data-run-ticket-open] {
   color: var(--t3);
   font-variant-numeric: tabular-nums;
 }
-.kanban-empty[data-band] { margin: 0; padding: 0 4px; }
+.kanban-empty[data-band] { margin: 0; padding: 0 var(--s-1); }
 /* The card's why line (AC7): one plain sentence, wrapped, whole in its title. */
 .kanban-why {
-  margin: 8px 0 0;
-  font-weight: 400;
+  margin: var(--s-2) 0 0;
+  font-weight: var(--w-400);
   color: var(--t2);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: var(--t-small);
+  line-height: var(--lh-body);
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -3320,11 +3288,11 @@ body[data-run-ticket="open"] [data-run-ticket-open] {
   top: 0;
   bottom: 0;
   display: block;
-  padding: 0 6px;
-  line-height: 18px;
+  padding: 0 var(--s-1);
+  line-height: var(--lh-body);
   border-left: 1px solid var(--app);
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3355,23 +3323,23 @@ body.dark .detail-foot .actions .b:disabled { color: var(--t3); border-color: va
 .run-tab:disabled { color: var(--t3); }
 .output,
 .detail-main {
-  scrollbar-color: var(--line2) var(--sunk);
+  scrollbar-color: var(--line-subtle) var(--sunk);
   scrollbar-width: thin;
 }
 .output::-webkit-scrollbar,
-.detail-main::-webkit-scrollbar { width: 10px; height: 10px; }
+.detail-main::-webkit-scrollbar { width: var(--l-10); height: var(--l-10); }
 .output::-webkit-scrollbar-track,
 .detail-main::-webkit-scrollbar-track { background: var(--sunk); }
 .output::-webkit-scrollbar-thumb,
-.detail-main::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 5px; }
+.detail-main::-webkit-scrollbar-thumb { background: var(--line-subtle); border-radius: var(--r-chip); }
 .output::-webkit-scrollbar-corner,
 .detail-main::-webkit-scrollbar-corner { background: var(--sunk); }
 body.dark .output,
-body.dark .detail-main { scrollbar-color: var(--line2) var(--sunk); }
+body.dark .detail-main { scrollbar-color: var(--line-subtle) var(--sunk); }
 body.dark .output::-webkit-scrollbar-track,
 body.dark .detail-main::-webkit-scrollbar-track { background: var(--sunk); }
 body.dark .output::-webkit-scrollbar-thumb,
-body.dark .detail-main::-webkit-scrollbar-thumb { background: var(--line2); }
+body.dark .detail-main::-webkit-scrollbar-thumb { background: var(--line-subtle); }
 /* The stages tab's rows and the decisions tab's cards ride the journal's own
    shape: a time cell, the row's words, and the grey ink between them. */
 .stages,
@@ -3379,18 +3347,18 @@ body.dark .detail-main::-webkit-scrollbar-thumb { background: var(--line2); }
 .stages li,
 .decisions li {
   display: flex;
-  gap: 10px;
+  gap: var(--s-2);
   align-items: baseline;
-  padding: 6px 0;
+  padding: var(--s-1) 0;
   border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  font-size: var(--t-body);
   overflow-wrap: anywhere;
 }
 .stages .ts,
-.decisions .ts { font: 12px/1.6 var(--mono); color: var(--t3); width: 92px; flex: none; }
+.decisions .ts { font: var(--t-small)/var(--lh-body) var(--mono); color: var(--t3); width: var(--l-92); flex: none; }
 .stages .word { color: var(--t1); }
 .stages .dur,
-.decisions .note { color: var(--t2); font-size: 12px; }
+.decisions .note { color: var(--t2); font-size: var(--t-small); }
 .decisions .gate { color: var(--t1); }
 .decisions .verdict { color: var(--t2); }
 
@@ -3415,74 +3383,85 @@ body[data-view="runs"][data-runs-mode] .runs-mode[hidden] { display: none; }
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 34px;
+  gap: var(--s-2);
+  min-height: var(--l-34);
   margin: 0;
-  padding: 0 20px;
+  padding: 0 var(--s-5);
   background: var(--sunk);
   border-bottom: 1px solid var(--line);
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
 }
 .needs-now-icon { display: inline-flex; align-items: center; }
-.needs-now-icon svg { width: 14px; height: 14px; }
+.needs-now-icon svg { width: var(--l-14); height: var(--l-14); }
 .needs-now-link {
   color: var(--t1);
   text-decoration: none;
-  border-bottom: 1px solid var(--line2);
+  border-bottom: 1px solid var(--line-subtle);
 }
 .halt-facts {
   display: grid;
-  grid-template-columns: 104px 1fr;
-  row-gap: 9px;
-  column-gap: 8px;
-  margin: 12px 0 18px;
-  font-size: 12.5px;
+  grid-template-columns: var(--l-104) 1fr;
+  row-gap: var(--s-2);
+  column-gap: var(--s-2);
+  margin: var(--s-3) 0 var(--s-4);
+  font-size: var(--t-small);
 }
 .halt-fact-term { color: var(--t2); display: flex; align-items: center; }
 .halt-fact-value { color: var(--t1); display: flex; align-items: center; overflow-wrap: anywhere; }
 .answer-verbs {
   display: flex;
-  gap: 10px;
+  gap: var(--s-2);
   flex-wrap: wrap;
-  margin: 0 0 14px;
+  margin: 0 0 var(--s-3);
 }
 .answer-verb {
   flex: 1;
-  min-width: 168px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border: 1px solid var(--line2);
-  border-radius: 8px;
+  min-width: var(--l-168);
+  /* CDT-890 render review (driver item B2): the radio rides the title's own
+     line, to its left, centred on it — a column put the glyph on its own row
+     above left-aligned words. The effect line stays under the title. */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "key title" ". effect";
+  align-items: center;
+  column-gap: var(--s-2);
+  row-gap: var(--s-1);
+  padding: var(--s-3) var(--s-3);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-card);
   background: var(--chip);
   color: var(--t1);
   cursor: pointer;
 }
 .answer-verb:has(input:checked) {
   border-color: var(--t1);
-  box-shadow: 0 0 0 1px var(--t1) inset;
+  box-shadow: var(--ring);
 }
-.answer-verb input { accent-color: var(--accent); margin: 0; }
-.answer-verb-label { font-size: 13px; font-weight: 600; }
-.answer-verb-effect { font-size: 12px; color: var(--t2); }
+.answer-verb input { accent-color: var(--accent); margin: 0; grid-area: key; }
+.answer-verb-label { grid-area: title; font-size: var(--t-body); font-weight: var(--w-600); }
+.answer-verb-effect { grid-area: effect; font-size: var(--t-small); color: var(--t2); }
+/* The chosen card's title wears the page's primary ink — a pick is never the
+   resting card's grey (driver item B2). Only aria-disabled greys a card. */
+.answer-verb:has(input:checked) .answer-verb-label { color: var(--t1); }
 /* CDT-871 AC4: a halt that names no gate has no card verdict to record, so the
    whole box stands down and says why in its own line. The resting state wears
    the sheet's own resting ink; no colour is invented for it. */
-.answer-verbs-note { margin: 0 0 12px; font-size: 12px; color: var(--t2); }
+.answer-verbs-note { margin: 0 0 var(--s-3); font-size: var(--t-small); color: var(--t2); }
 .answer-verbs[aria-disabled="true"] .answer-verb { color: var(--t3); cursor: not-allowed; }
 #decision-steer-text:disabled { color: var(--t3); }
 #decision-answer:disabled { opacity: .55; cursor: not-allowed; }
-body.dark .needs-now { border-bottom-color: var(--line); background: var(--sunk); }
-body.dark .needs-now-link { color: var(--t1); border-bottom-color: var(--line2); }
+/* CDT-890: the strip is the rail's footer line in both themes — the band's own
+   face retired with the header row it used to sit under. */
+body.dark .needs-now { background: transparent; }
+body.dark .needs-now-link { color: var(--t1); border-bottom-color: var(--line-subtle); }
 body.dark .halt-fact-term { color: var(--t2); }
 body.dark .halt-fact-value { color: var(--t1); }
-body.dark .answer-verb { border-color: var(--line2); background: var(--chip); }
+body.dark .answer-verb { border-color: var(--line-subtle); background: var(--chip); }
 body.dark .answer-verbs-note { color: var(--t2); }
 body.dark .answer-verb:has(input:checked) {
   border-color: var(--t1);
-  box-shadow: 0 0 0 1px var(--t1) inset;
+  box-shadow: var(--ring);
 }
 
 /* --- CDT-872: the Chat context column, the Today digest, and the phone ----
@@ -3497,40 +3476,40 @@ body.dark .answer-verb:has(input:checked) {
    mentions, and the note says so (AC1). */
 .chat-ctx {
   flex: none;
-  width: 300px;
+  width: var(--l-300);
   border-left: 1px solid var(--line);
-  padding: 16px 18px;
+  padding: var(--s-4) var(--s-4);
   overflow-y: auto;
   min-height: 0;
 }
 .chat-ctx-head {
-  margin: 0 0 10px;
-  font-size: 12px;
-  font-weight: 400;
-  line-height: normal;
+  margin: 0 0 var(--s-2);
+  font-size: var(--t-small);
+  font-weight: var(--w-400);
+  line-height: var(--lh-small);
   color: var(--t2);
 }
 .chat-ctx-kv + .chat-ctx-head,
-.chat-mentions + .chat-ctx-head { margin-top: 20px; }
+.chat-mentions + .chat-ctx-head { margin-top: var(--s-5); }
 .chat-mentions {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--s-2);
   align-items: flex-start;
 }
-.chat-mentions .empty { margin: 0; font-size: 12px; color: var(--t2); }
+.chat-mentions .empty { margin: 0; font-size: var(--t-small); color: var(--t2); }
 /* The node's facts are the artboard's .kv grid (chat.html: 88 px of label over
    the value). */
 .chat-ctx-kv {
   display: grid;
-  grid-template-columns: 88px 1fr;
-  row-gap: 8px;
+  grid-template-columns: var(--l-88) 1fr;
+  row-gap: var(--s-2);
   margin: 0;
-  font-size: 12px;
+  font-size: var(--t-small);
 }
 .chat-ctx-kv dt { color: var(--t2); }
 .chat-ctx-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.chat-ctx-note { margin: 18px 0 0; font-size: 11.5px; color: var(--t3); }
+.chat-ctx-note { margin: var(--s-4) 0 0; font-size: var(--t-meta); color: var(--t3); }
 
 /* The run chip (chat.html .run): a bordered pill — the state icon, the key, and
    the one word the run is named by. Inside the operator's bubble it wears the
@@ -3538,13 +3517,13 @@ body.dark .answer-verb:has(input:checked) {
 .chat-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  border: 1px solid var(--line2);
-  border-radius: 10px;
-  padding: 1px 8px;
+  gap: var(--s-1);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-card);
+  padding: var(--s-1) var(--s-2);
   color: var(--t2);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: var(--t-small);
+  line-height: var(--lh-body);
   text-decoration: none;
   white-space: nowrap;
   max-width: 100%;
@@ -3553,8 +3532,8 @@ body.dark .answer-verb:has(input:checked) {
 /* In the context column every chip is a pick that opens the run's overlay, so
    it takes the page's 24 px chip box; inside the operator's bubble the artboard's
    inline shape (chat.html .run, padding 1px 8px) stays. */
-.chat-mentions .chat-chip { padding: 3px 8px; }
-.chat-chip svg { flex: none; width: 14px; height: 14px; }
+.chat-mentions .chat-chip { padding: var(--s-1) var(--s-2); }
+.chat-chip svg { flex: none; width: var(--l-14); height: var(--l-14); }
 .chat-chip-key {
   color: var(--t2);
   min-width: 0;
@@ -3576,9 +3555,9 @@ body[data-view="chat"] .chat-thread li.you .chat-chip:hover { color: var(--btn-t
    scope the thread already pays (the artboard's fixed 300 px pane). */
 body[data-view="chat"] .chat-ctx {
   flex: none;
-  width: 300px;
+  width: var(--l-300);
   border-left: 1px solid var(--line);
-  padding: 16px 18px;
+  padding: var(--s-4) var(--s-4);
   overflow-y: auto;
   max-height: 100%;
 }
@@ -3588,24 +3567,24 @@ body[data-view="chat"] .chat-ctx {
    and the page paints no runs list (AC2, AC3). */
 .today-counts {
   display: flex;
-  gap: 10px;
-  margin: 12px 0 6px;
+  gap: var(--s-2);
+  margin: var(--s-3) 0 var(--s-1);
 }
 .today-count {
   flex: 1 1 0;
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 10px 12px;
+  border-radius: var(--r-card);
+  padding: var(--s-2) var(--s-3);
 }
 .today-count-n {
   display: block;
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.2;
+  font-size: var(--t-display);
+  font-weight: var(--w-600);
+  line-height: var(--lh-body);
   color: var(--t1);
 }
-.today-count-w { color: var(--t2); font-size: 12px; font-weight: 400; }
+.today-count-w { color: var(--t2); font-size: var(--t-small); font-weight: var(--w-400); }
 /* A digest row is today.html's .line: the state icon, the key cell, the one
    clipped line, the tag chip, and the time. The box's own rule divides rows. */
 .today-lines {
@@ -3615,22 +3594,27 @@ body[data-view="chat"] .chat-ctx {
 
 a.line {
   display: flex;
-  gap: 10px;
+  gap: var(--s-2);
   align-items: center;
-  padding: 10px 14px;
+  height: var(--row-h);
+  padding: 0 var(--s-3);
   border-bottom: 1px solid var(--line);
   color: var(--t2);
-  font-size: 13px;
+  font-size: var(--t-body);
   text-decoration: none;
 }
 a.line:last-child { border-bottom: 0; }
 a.line:hover { background: var(--hover); }
-a.line [data-conf="run-status-dot"] { flex: none; width: 14px; height: 14px; }
+a.line [data-conf="run-status-dot"] { flex: none; width: var(--l-14); height: var(--l-14); }
 .line-id {
-  width: 78px;
+  width: var(--l-78);
   flex: none;
   min-width: 0;
   color: var(--t2);
+  /* CDT-890 render review (driver item B5): the run key is one treatment on
+     every list — monospace, as the Runs board and the Needs-you inbox already
+     wear it. The digest row keeps its own 13 px line. */
+  font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
@@ -3646,31 +3630,31 @@ a.line [data-conf="run-status-dot"] { flex: none; width: 14px; height: 14px; }
 }
 .line-tag {
   flex: none;
-  border: 1px solid var(--line2);
-  border-radius: 10px;
-  padding: 0 7px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-card);
+  padding: 0 var(--s-2);
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
   white-space: nowrap;
 }
-.line-when { flex: none; color: var(--t3); font-size: 12px; white-space: nowrap; }
-.today-lines .empty { margin: 0; padding: 12px 14px; font-size: 12px; color: var(--t2); }
+.line-when { flex: none; color: var(--t3); font-size: var(--t-small); white-space: nowrap; }
+.today-lines .empty { margin: 0; padding: var(--s-3) var(--s-3); font-size: var(--t-small); color: var(--t2); }
 /* The `Working now` stanza is the box's one sentence plus the day's one link. */
 .today-now {
-  padding: 12px 14px;
+  padding: var(--s-3) var(--s-3);
   color: var(--t2);
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: var(--t-body);
+  line-height: var(--lh-body);
 }
 /* The stanza's words wrap; the verb that leaves for Timeline is one unwrapped
    box, so it steps to its own line beside them rather than crossing the words'
    painted box (the geometry lane reads two painted boxes crossing as the fault). */
 .today-now-link { color: var(--t1); display: inline-block; white-space: nowrap; }
-.today-note { margin: 16px 0 0; font-size: 11.5px; color: var(--t3); }
+.today-note { margin: var(--s-4) 0 0; font-size: var(--t-meta); color: var(--t3); }
 /* The head's `Open the halts` verb carries the live open-halt count. */
 .summary-halts-link { flex: none; text-decoration: none; }
 .summary-halts-count {
-  margin-left: 4px;
+  margin-left: var(--s-1);
   font-style: normal;
   font-variant-numeric: tabular-nums;
 }
@@ -3684,11 +3668,11 @@ body.dark .today-now-link { color: var(--t1); }
 .node-chip {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--line2);
-  border-radius: 10px;
-  padding: 0 7px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-card);
+  padding: 0 var(--s-2);
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
 }
 .node-chip[hidden] { display: none; }
 body:not([data-screen="mobile"]) .node-chip { display: none; }
@@ -3708,57 +3692,57 @@ body[data-screen="mobile"] .mobile-only[hidden] { display: none; }
 
 /* The page foots clear the rail; the Needs-you page foots clear the rail and
    the full-width Run a ticket bar that rides under it. */
-body[data-screen="mobile"] main { padding-bottom: 64px; }
-body[data-view="triage"][data-screen="mobile"] main { padding-bottom: 122px; }
+body[data-screen="mobile"] main { padding-bottom: var(--l-64); }
+body[data-view="triage"][data-screen="mobile"] main { padding-bottom: var(--l-122); }
 /* The rail rides above the phone's Run a ticket bar (phone-needs.html: the
    .rail at bottom 74 over the .bar at bottom 0). */
-body[data-view="triage"][data-screen="mobile"] > header { bottom: 64px; }
+body[data-view="triage"][data-screen="mobile"] > header { bottom: var(--l-64); }
 #mobile-run-ticket[hidden] { display: none; }
 body[data-screen="mobile"] #mobile-run-ticket {
   position: fixed;
-  left: 16px;
-  right: 16px;
-  bottom: 12px;
+  left: var(--icon);
+  right: var(--icon);
+  bottom: var(--s-3);
   z-index: 6;
   width: auto;
-  min-height: 40px;
+  min-height: var(--toolbar-h);
   margin: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--r-card);
   background: var(--btn);
   color: var(--btn-t);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--t-body);
+  font-weight: var(--w-600);
   justify-content: center;
 }
 /* The phone head (phone-needs.html .ph-h): the page name, the count, and the
    node chip on one row; the desktop's crumb, modes, and key chip stay folded. */
 body[data-view="triage"][data-screen="mobile"] .inbox-head {
-  padding: 18px 16px 12px;
+  padding: var(--s-4) var(--s-4) var(--s-3);
   align-items: center;
-  gap: 8px;
+  gap: var(--s-2);
 }
 body[data-view="triage"][data-screen="mobile"] .page-title {
-  font-size: 20px;
-  font-weight: 600;
+  font-size: var(--t-display);
+  font-weight: var(--w-600);
 }
 body[data-view="triage"][data-screen="mobile"] #mobile-badge {
   color: var(--t3);
-  font-size: 12px;
-  font-weight: 400;
+  font-size: var(--t-small);
+  font-weight: var(--w-400);
 }
 /* The "what is running" line is the artboard's strip: one card, the counts, and
    the one way to Runs (AC5). */
 body[data-screen="mobile"] .phone-running-strip {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 0 16px 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--line2);
-  border-radius: 10px;
+  gap: var(--s-2);
+  margin: 0 var(--s-4) var(--s-2);
+  padding: var(--s-3) var(--s-3);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-card);
   background: var(--chip);
-  font-size: 12.5px;
+  font-size: var(--t-small);
   color: var(--t1);
 }
 body[data-screen="mobile"] .phone-running-strip .needs-now-link {
@@ -3766,7 +3750,7 @@ body[data-screen="mobile"] .phone-running-strip .needs-now-link {
   padding: 0;
   border: 0;
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
 }
 body[data-screen="mobile"] .phone-running-strip .needs-now-counts {
   min-width: 0;
@@ -3775,22 +3759,22 @@ body[data-screen="mobile"] .phone-running-strip .needs-now-counts {
 /* One card per open halt (phone-needs.html .card): the icon, the key, the age,
    and the state on the top line; the subject; the halt's facts under the rule;
    the verbs the halt allows. */
-body[data-screen="mobile"] .inbox-list { padding: 0 16px; gap: 10px; }
+body[data-screen="mobile"] .inbox-list { padding: 0 var(--s-4); gap: var(--s-2); }
 .phone-halt-card {
-  border: 1px solid var(--line2);
-  border-radius: 10px;
-  padding: 12px 14px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-card);
+  padding: var(--s-3) var(--s-3);
   background: var(--chip);
 }
 .phone-halt-top {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
+  gap: var(--s-2);
+  margin-bottom: var(--s-1);
   color: var(--t2);
-  font-size: 12px;
+  font-size: var(--t-small);
 }
-.phone-halt-top [data-conf="run-status-dot"] { flex: none; width: 14px; height: 14px; }
+.phone-halt-top [data-conf="run-status-dot"] { flex: none; width: var(--l-14); height: var(--l-14); }
 .phone-halt-key {
   color: var(--t2);
   min-width: 0;
@@ -3800,36 +3784,36 @@ body[data-screen="mobile"] .inbox-list { padding: 0 16px; gap: 10px; }
 }
 .phone-halt-age {
   color: var(--t2);
-  font-size: 12px;
-  font-weight: 400;
+  font-size: var(--t-small);
+  font-weight: var(--w-400);
   white-space: nowrap;
 }
 .phone-halt-state {
   color: var(--t2);
-  font-size: 12px;
-  font-weight: 400;
+  font-size: var(--t-small);
+  font-weight: var(--w-400);
 }
 .phone-halt-title {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 1.4;
+  margin: 0 0 var(--s-2);
+  font-size: var(--t-body);
+  font-weight: var(--w-400);
+  line-height: var(--lh-body);
   overflow-wrap: anywhere;
 }
 .phone-halt-why {
-  margin: 0 0 8px;
-  padding-top: 8px;
+  margin: 0 0 var(--s-2);
+  padding-top: var(--s-2);
   border-top: 1px solid var(--line);
   color: var(--t2);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: var(--t-small);
+  line-height: var(--lh-body);
   overflow-wrap: anywhere;
 }
-.phone-halt-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.phone-halt-actions { display: flex; flex-wrap: wrap; gap: var(--s-1); }
 /* The card's verbs are the phone's taps, so they reach the tap floor at every
    width the shell calls the phone, not only at the artboard's 390 px. */
-.phone-halt-act { margin: 0; min-height: 44px; }
-body.dark .phone-halt-card { border-color: var(--line2); background: var(--chip); }
+.phone-halt-act { margin: 0; min-height: var(--l-44); }
+body.dark .phone-halt-card { border-color: var(--line-subtle); background: var(--chip); }
 
 /* The run detail at phone width is the artboard's bottom sheet: the Runs page
    stays behind it, dimmed, with the rail current, and the sheet carries the
@@ -3845,23 +3829,23 @@ body[data-screen="mobile"][data-run-detail="open"][data-view="triage"] #mobile-r
 body[data-screen="mobile"] .detail {
   left: 0;
   right: 0;
-  top: 104px;
-  bottom: 74px;
+  top: var(--l-104);
+  bottom: var(--l-74);
   transform: none;
   width: auto;
   max-height: none;
   border: 0;
-  border-top: 1px solid var(--line2);
+  border-top: 1px solid var(--line-subtle);
   border-radius: 0;
   /* The phone sheet is full-bleed: the 620 px page rule pays the old detail
      page's side padding, which inset the sheet's own head, tabs, and foot. */
   padding: 0;
-  box-shadow: 0 -12px 40px var(--hover);
+  box-shadow: var(--elev-up);
 }
 body.dark[data-screen="mobile"] .detail {
-  box-shadow: 0 -12px 40px var(--sunk);
+  box-shadow: var(--elev-up);
 }
-body[data-screen="mobile"] .detail-head { padding: 0 16px; gap: 4px; }
+body[data-screen="mobile"] .detail-head { padding: 0 var(--s-4); gap: var(--s-1); }
 /* The head keeps the run key whole and truncates the subject on one line;
    ‹ Runs stays visible beside it. */
 body[data-screen="mobile"] .crumbs {
@@ -3884,9 +3868,9 @@ body[data-screen="mobile"] .crumb-title {
   overflow-wrap: normal;
 }
 body[data-screen="mobile"] .detail-head .board-sp { flex: 0 0 auto; }
-body[data-screen="mobile"] .run-tabs { padding: 8px 16px 0; overflow-x: auto; }
-body[data-screen="mobile"] .detail-main { padding: 16px; }
-body[data-screen="mobile"] .detail-foot { padding: 12px 16px 14px; }
+body[data-screen="mobile"] .run-tabs { padding: var(--s-2) var(--s-4) 0; overflow-x: auto; }
+body[data-screen="mobile"] .detail-main { padding: var(--s-4); }
+body[data-screen="mobile"] .detail-foot { padding: var(--s-3) var(--s-4) var(--s-3); }
 /* The steer note and Send share one row, and the five verbs stay in one row
    on the phone sheet. */
 body[data-screen="mobile"] .steer {
@@ -3898,10 +3882,303 @@ body[data-screen="mobile"] .steer button {
 }
 body[data-screen="mobile"] .actions {
   flex-wrap: nowrap;
-  gap: 4px;
+  gap: var(--s-1);
 }
 body[data-screen="mobile"] .actions .b {
   flex: none;
   white-space: nowrap;
 }
 body[data-screen="mobile"] .detail-det { display: none; }
+
+/* --- CDT-890: the design system's shell ------------------------------------
+   Row 1 is every top-level page's 48 px header: the page title, its count
+   immediately after in muted --t-meta, and the 28 px Run a ticket verb at the
+   right. Runs alone adds row 2, the 40 px toolbar: the 24 px segmented view
+   and state switches on the left, the 28 px Filter menu and the active
+   filters' 24 px removable chips on the right. No top-level page carries a
+   breadcrumb — the crumb is the run detail's drill-down. The status line, the
+   Needs-you `Now:` strip, and the version line live in the rail's foot,
+   left-aligned with the brand text and muted. Every value is a token:
+   --head-h / --toolbar-h / --ctl / --ctl-sm / --row-h for the boxes, --s-* for
+   space, --t-* for type, --line / --line-subtle for the hairlines. */
+
+/* Row 1, on every page: 48 px, the 24 px gutter, one baseline. The title is
+   --t-title; the count that follows it is the muted --t-meta reading. */
+.page-head {
+  height: var(--head-h);
+  padding: 0 var(--s-6);
+  gap: var(--s-2);
+}
+.page-title {
+  margin: 0;
+  font-size: var(--t-title);
+  line-height: var(--lh-title);
+  font-weight: var(--w-title);
+  color: var(--t1);
+}
+.page-count {
+  margin: 0;
+  color: var(--t2);
+  font: var(--w-meta) var(--t-meta)/var(--lh-meta) var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.inbox-count {
+  margin: 0;
+  color: var(--t2);
+  font: var(--w-meta) var(--t-meta)/var(--lh-meta) var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.inbox-title-h {
+  margin: 0;
+  font-size: var(--t-title);
+  line-height: var(--lh-title);
+  font-weight: var(--w-title);
+}
+/* Chat's sub line is the page's muted --t-meta subline, never a control. */
+.chat-sub {
+  margin: 0;
+  min-width: 0;
+  color: var(--t2);
+  font: var(--w-meta) var(--t-meta)/var(--lh-meta) var(--sans);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* Today keeps its secondary verb beside the primary, both 28 px. */
+.summary-halts-link { height: var(--ctl); flex: none; }
+
+/* Row 2 (Runs only): the 40 px toolbar. Its first control shares the head
+   title's x and the list's first column, so the three read one edge. */
+.page-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s-2);
+  height: var(--toolbar-h);
+  padding: 0 var(--s-6);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: nowrap;
+}
+/* One 24 px segmented style carries both switches: the view and the state. */
+.page-seg {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--app);
+  overflow: hidden;
+}
+.page-seg > * {
+  height: var(--ctl-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: 0 var(--s-2);
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--t2);
+  font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.page-seg > *:last-child { border-right: 0; }
+.page-seg > *:hover { color: var(--t1); background: var(--hover); }
+.page-seg > .on,
+.page-seg > [aria-pressed="true"] {
+  color: var(--t1);
+  background: var(--hover);
+  font-weight: var(--w-500);
+}
+/* The Runs view switch and the state switch are two of those segments. */
+.page-modes { display: flex; flex: none; }
+.runs-state { display: flex; flex: none; }
+/* The Filter menu: one 28 px trigger, one disclosure that holds the run
+   filters. No select box sits in the header or the toolbar. */
+.runs-filter-menu { position: relative; display: flex; flex: none; }
+.runs-filter-trigger { height: var(--ctl); flex: none; }
+.filter-panel {
+  position: absolute;
+  top: var(--ctl);
+  right: 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: var(--l-240);
+  max-height: var(--l-320);
+  margin: var(--s-1) 0 0;
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-dlg);
+  background: var(--chip);
+  /* The shell block states its elevation with the theme's own grey, the way
+     the phone sheet does — no colour literal joins the shell (CDT-867 AC7). */
+  box-shadow: var(--elev-panel);
+  overflow-y: auto;
+}
+.filter-panel[hidden] { display: none; }
+body.dark .filter-panel { box-shadow: var(--elev-panel); }
+.filter-group { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+.filter-label {
+  margin: 0;
+  color: var(--t3);
+  font: var(--w-meta) var(--t-meta)/var(--lh-meta) var(--sans);
+}
+.filter-opts { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.filter-opt {
+  height: var(--ctl-sm);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-chip);
+  background: transparent;
+  color: var(--t2);
+  font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.filter-opt:hover { color: var(--t1); background: var(--hover); }
+.filter-opt[aria-pressed="true"] {
+  color: var(--t1);
+  background: var(--hover);
+  border-color: var(--line-subtle);
+}
+/* An active filter is a 24 px chip with its own way off. */
+.runs-chips { display: flex; align-items: center; gap: var(--s-1); min-width: 0; }
+.runs-chips[hidden] { display: none; }
+.runs-chip {
+  min-width: 0;
+  height: var(--ctl-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: 0 var(--s-1) 0 var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-chip);
+  background: var(--app);
+  color: var(--t1);
+  font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.runs-chip-remove {
+  height: var(--ctl-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--s-1);
+  border: 0;
+  background: transparent;
+  color: var(--t2);
+  font: inherit;
+  cursor: pointer;
+}
+.runs-chip-remove:hover { color: var(--t1); }
+/* The toolbar's labels never cut: the switches and the trigger keep their
+   words, and the chips group is the flexible, scrollable part. */
+.page-toolbar .board-sp { flex: 1 1 auto; }
+
+/* The rail: the 48 px brand row (no version line) and the footer block the
+   status line, the Needs-you strip, and the version line moved into. The foot
+   is left-aligned with the brand text and muted. */
+body[data-screen="desktop"] > header { padding: 0 0 var(--s-2); }
+.brand {
+  height: var(--head-h);
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 var(--s-4);
+}
+body[data-screen="desktop"][data-rail="collapsed"] .brand { padding: 0; }
+.rail-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-1);
+  margin-top: auto;
+  padding: var(--s-3) var(--s-4) 0;
+  border-top: 1px solid var(--line-subtle);
+  color: var(--t2);
+}
+.rail-foot-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  min-width: 0;
+}
+.rail-status,
+.brand-version {
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  color: var(--t2);
+  text-align: left;
+  font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.brand-version { color: var(--t3); margin-bottom: var(--s-2); }
+/* The Needs-you `Now:` strip is a footer line: the counts, then the one link.
+   The CDT-871 band (its sunk face, its 20 px padding, its edge) retires with
+   the header row it lived under — the reading is the same, the row is not. */
+.needs-now {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-1);
+  flex-wrap: nowrap;
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--t2);
+  text-align: left;
+  font: var(--w-400) var(--t-small)/var(--lh-small) var(--sans);
+}
+/* One line, as CDT-871 AC3 rules it: the counts carry the reading and clip, so
+   the link keeps its own word in the footer's narrow column. */
+.needs-now-counts { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.needs-now-link { flex: none; color: var(--t1); text-decoration: none; }
+.needs-now-icon { display: inline-flex; align-items: center; }
+.needs-now-icon svg { width: var(--l-14); height: var(--l-14); }
+/* Today's day line joins the footer status block; it paints on Today alone. */
+.summary-when { display: none; }
+body[data-view="summary"] .summary-when { display: inline; }
+/* The head's data line left with it: nothing in a header row prints it. */
+.page-head .timeline-count,
+.page-head .summary-when { display: none; }
+body[data-screen="mobile"] .rail-foot { display: contents; }
+body[data-screen="mobile"] .rail-foot > :not(#needs-now) { display: none; }
+/* The phone keeps its own running strip (CDT-872 AC5): the same served element
+   the rail's foot carries, parked above the bottom rail as the artboard draws
+   it. */
+body[data-screen="mobile"] #needs-now {
+  position: fixed;
+  left: var(--s-4);
+  right: var(--s-4);
+  bottom: var(--l-74);
+  z-index: 5;
+  width: auto;
+  margin: 0;
+}
+/* A desktop view opened on the phone folds the toolbar onto its own rows
+   rather than cutting a label (AC4). */
+body[data-screen="mobile"] .page-toolbar {
+  height: auto;
+  min-height: var(--toolbar-h);
+  flex-wrap: wrap;
+  row-gap: var(--s-1);
+  padding: var(--s-1) var(--s-4);
+}
+body[data-screen="mobile"] .filter-panel { right: auto; left: 0; }

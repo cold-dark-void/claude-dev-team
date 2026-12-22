@@ -116,7 +116,11 @@ section() { printf '\n== %s\n' "$*"; printf "$ROWFMT" ac check expected actual r
 # --- AC1: one page, one head, one region, a switch in place ------------------
 section "AC1 — /runs?view=list|board|timeline is one page with one switch"
 
-count_is AC1 "one Runs page header" "$INDEX" 'data-page-head="runs"' 1
+# CDT-890 AC4: row 1 is the head (title, count, verb) and row 2 is the
+# toolbar; both carry the page key, and the head is the one page header.
+count_is AC1 "one Runs page header" "$INDEX" 'class="runs-head page-head" data-page-head="runs"' 1
+count_is AC1 "the head is the page's one row 1" "$INDEX" '<header class="runs-head page-head"' 1
+count_is AC1 "Runs carries its toolbar row" "$INDEX" 'data-page-toolbar="runs"' 1
 count_is AC1 "one runs-list region" "$INDEX" 'data-region="runs-list"' 1
 count_is AC1 "three mode panels in that region" "$INDEX" 'data-runs-mode-panel=' 3
 count_is AC1 "the list panel" "$INDEX" 'data-runs-mode-panel="list"' 1
@@ -124,7 +128,7 @@ count_is AC1 "the board panel" "$INDEX" 'data-runs-mode-panel="board"' 1
 count_is AC1 "the timeline panel" "$INDEX" 'data-runs-mode-panel="timeline"' 1
 count_is AC1 "the head mounts the switch once" "$INDEX" '<i data-head="modes"></i>' 1
 RUNS_HEAD=$(awk '/<header class="runs-head page-head"/,/<\/header>/' "$INDEX")
-equals AC1 "the Runs head mounts one verb and one breadcrumb" "1 1" \
+equals AC1 "the Runs head mounts one verb and no breadcrumb" "1 0" \
   "$(printf '%s\n' "$RUNS_HEAD" | grep -cF '<i data-head="verb"></i>') $(printf '%s\n' "$RUNS_HEAD" | grep -cF '<i data-head="crumb"></i>')"
 has AC1 "the switch fragment names one path per mode" "$APP" \
   '<a class="tab" href="/runs?view=list" data-runs-mode="list">List</a>'
@@ -134,7 +138,7 @@ has AC1 "the modes are one table" "$APP" 'const RUNS_MODE_PATHS = Object.fromEnt
 has AC1 "the URL table is the mode table, spelled once" "$APP" \
   'RUNS_MODES.map(([mode, , path]) => [mode, path]),'
 has AC1 "the table is the shell's page table's one Runs row" "$APP" \
-  '{ head: "runs-head", page: "runs", title: "Runs", crumb: true, modes: true,'
+  '{ head: "runs-head", page: "runs", title: "Runs", modes: true,'
 has AC1 "the title is Runs" "$APP" 'verb: "runs-run-ticket"'
 # The switch is in place: the mode lands on the shown view, never on a new view.
 has AC1 "the mode switch shows the Runs view" "$APP" 'function setRunsMode(mode) {'
@@ -421,10 +425,11 @@ if [ ! -f "$UI_CSS" ]; then
 else
   row AC9 "the chief-linear sheet is read" "the checkout's design sheet" "$UI_CSS" PASS
   # The sheet's colour set, in both themes and the state family: every value it
-  # declares, and every name it declares.
-  SHEET_TOKENS=$(tr '{};' '\n\n\n' < "$UI_CSS" | grep -oE '^[ \t]*--[a-z0-9-]+' | tr -d ' \t' | sort -u)
-  SHEET_VALUES=$(tr '{};' '\n\n\n' < "$UI_CSS" | grep -oE -- '--[a-z0-9-]+:[ \t]*[^;}]+' \
-    | sed -e 's/^--[^:]*:[ \t]*//' -e 's/[ \t]*$//' | tr 'A-F' 'a-f' | sort -u)
+  # declares, and every name it declares. The reading is the shared census
+  # helper (test-shots-lib.sh, Copy-extract under SPEC-003) — this lane owns its
+  # scope (the colour declarations of the rules the Runs page owns) and its rows,
+  # and copies none of the readings.
+  sheet_sets "$UI_CSS"
   # Every var() occurrence is read (grep -o, not a greedy match on the last one
   # of the line), over the colour declarations of every rule the page owns.
   USED=$(printf '%s\n' "$COLOUR_TSV" | grep -oE 'var\(--[a-z0-9-]+\)' \
@@ -440,43 +445,10 @@ else
   # The page's own themes declare its token set; a bridge token (the product
   # names the shell rides) is chief-linear when the value it carries is a value
   # the sheet declares. var() chains are followed to the painted value.
-  LIGHT_DECL=$(css_decls "$CSS" | awk -F'\t' '$1 == ":root"')
-  DARK_DECL=$(css_decls "$CSS" | awk -F'\t' '$1 == "body.dark"')
-  tok_value() { # <theme decls> <token> -> the declared value, "" when absent
-    printf '%s\n' "$1" | awk -F'\t' -v tk="$2" '
-      index($2, tk ":") == 1 { v = $2; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t;]+$/, "", v); print v; exit }'
-  }
-  tok_final() { # <theme decls> <token> -> the value the token paints
-    local tsv=$1 tk=$2 d=0 v
-    while :; do
-      v=$(tok_value "$tsv" "$tk")
-      [ -n "$v" ] || { printf ''; return; }
-      case "$v" in
-        var\(--[a-z0-9-]*\))
-          tk=$(printf '%s' "$v" | sed -e 's/^var(--//' -e 's/)$//')
-          d=$((d + 1)); [ "$d" -lt 6 ] && continue
-          ;;
-      esac
-      printf '%s' "$v" | tr 'A-F' 'a-f'
-      return
-    done
-  }
-  Foreign=""
-  Both=""
-  for TK in $USED; do
-    for THEME in light dark; do
-      TSV="$LIGHT_DECL"
-      [ "$THEME" = dark ] && TSV="$DARK_DECL"
-      VAL=$(tok_final "$TSV" "$TK")
-      if [ -z "$VAL" ]; then
-        Both="$Both $THEME:$TK"
-        continue
-      fi
-      printf '%s\n' "$SHEET_TOKENS" | grep -qx -- "$TK" && continue
-      printf '%s\n' "$SHEET_VALUES" | grep -qxF -- "$VAL" \
-        || Foreign="$Foreign $THEME:$TK($VAL)"
-    done
-  done
+  theme_decls "$CSS"
+  # The census walk — both themes, the sheet's names and values, the composite
+  # scrim/shadow path — ships in the shared helper and answers Foreign/Both.
+  colour_census $USED
   equals AC9 "every colour token is a chief-linear colour" "" "${Foreign# }"
   equals AC9 "light and dark both define the tokens the page wears" "" "${Both# }"
 fi
@@ -624,7 +596,7 @@ else
           row AC1 "$3" "exactly $2" "$got" FAIL
         fi
       }
-      pcount 'data-page-head="runs"' 1 "the page paints one Runs head"
+      pcount '<header class="runs-head page-head"' 1 "the page paints one Runs head"
       pcount 'data-region="runs-list"' 1 "the page paints one runs-list region"
       pcount 'data-runs-modes' 1 "the head paints one mode switch"
       pcount 'data-runs-mode-panel=' 3 "the region holds three mode panels"

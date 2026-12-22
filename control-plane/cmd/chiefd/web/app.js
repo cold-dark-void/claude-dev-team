@@ -53,10 +53,10 @@ function conf(node, attr) {
 // The two cells land as the list's own children (CDT-763-F3 ruling T6, driver
 // item RUNS): the props grid is the row, so a wrapper box would drop the label
 // and the value into the grid's 96 px label column together.
-function pair(list, label, value) {
+function pair(list, label, value, cls) {
   if (value === "" || value === undefined || value === null) return null;
   list.appendChild(el("dt", "", label));
-  list.appendChild(el("dd", "", String(value)));
+  list.appendChild(el("dd", cls || "", String(value)));
   return list;
 }
 
@@ -194,37 +194,39 @@ const RAIL_ROW_ID = {
 };
 
 // --- The page header, built (CDT-867 AC2, Copy-extract) ---------------------
-// PAGE_HEADS is the shell's one header table. Every page header is the same
-// four parts — the page title, the breadcrumb to Needs you, the Runs view
-// modes, and the Run a ticket verb — and each part ships as ONE canonical
-// fragment below, mounted into the head that asks for it. index.html carries
-// the head, its layout class, its page-owned controls (counts, filters, sub
-// lines), and one <i data-head="…"> mount per built part; the mount is
-// replaced, so the painted DOM is the shipped shape with no mount left.
+// PAGE_HEADS is the shell's one header table. Every page header is built from
+// the same parts — the page title, the Runs view modes, and the Run a ticket
+// verb — and each part ships as ONE canonical fragment below, mounted into the
+// head that asks for it. CDT-890 AC4 drops the top-level breadcrumb: a crumb
+// renders only in a drill-down, and the run detail's `Runs ›` crumb is that
+// drill-down's own markup. index.html carries the head (and, on Runs, the 40 px
+// toolbar that carries the modes mount), its layout class, its page-owned
+// controls (counts, filters, sub lines), and one <i data-head="…"> mount per
+// built part; the mount is replaced, so the painted DOM is the shipped shape
+// with no mount left.
 // The parts are built from this file's own literals only — no operator or
 // journal text reaches them.
 const PAGE_HEADS = [
   { head: "inbox-head", page: "needs", title: "Needs you",
     titleClass: "inbox-title-h page-title", verb: "needs-run-ticket" },
-  { head: "summary-head", page: "today", title: "Today", crumb: true,
+  { head: "summary-head", page: "today", title: "Today",
     verb: "summary-run-ticket", verbConf: "primary-action" },
-  { head: "runs-head", page: "runs", title: "Runs", crumb: true, modes: true,
+  { head: "runs-head", page: "runs", title: "Runs", modes: true,
     verb: "runs-run-ticket", verbConf: "primary-action" },
-  { head: "chat-head", page: "chat", title: "Chat", crumb: true,
+  { head: "chat-head", page: "chat", title: "Chat",
     verb: "chat-run-ticket", verbConf: "primary-action" },
 ];
 
 // The four canonical fragments, one line each, with the row's values in
-// @TOKEN@ cells: the breadcrumb back from every non-home page, the Runs view
-// modes (CDT-867 AC3 — one path, three words), the page title, and the Run a
-// ticket verb with its shortcut chip (the seam CDT-869 fills). A @CONF@ cell
-// fills as ` data-conf="value"`, and an empty cell leaves the tag as written.
-// web_test.go's shellPageHTML fills the same cells from the same literals, so
-// a pin that names a built part names the shipped text (Copy-extract).
+// @TOKEN@ cells: the Runs view modes (CDT-867 AC3 — one path, three words,
+// CDT-890 AC4: the 24 px segmented switch in the 40 px toolbar), the page
+// title, and the Run a ticket verb with its shortcut chip (the seam CDT-869
+// fills). A @CONF@ cell fills as ` data-conf="value"`, and an empty cell leaves
+// the tag as written. web_test.go's shellPageHTML fills the same cells from the
+// same literals, so a pin that names a built part names the shipped text
+// (Copy-extract).
 const PAGE_TITLE_HTML = '<h1 class="@CLASS@"@CONF@>@TITLE@</h1>';
-const PAGE_CRUMB_HTML =
-  '<a class="b g page-crumb" href="/needs" data-page-crumb>‹ Needs you</a>';
-const PAGE_MODES_HTML = '<div class="page-modes" role="group" aria-label="Runs view mode" data-runs-modes><a class="tab" href="/runs?view=list" data-runs-mode="list">List</a><a class="tab" href="/runs?view=board" data-runs-mode="board">Board</a><a class="tab" href="/runs?view=timeline" data-runs-mode="timeline">Timeline</a></div>';
+const PAGE_MODES_HTML = '<div class="page-modes page-seg" role="group" aria-label="Runs view mode" data-runs-modes><a class="tab" href="/runs?view=list" data-runs-mode="list">List</a><a class="tab" href="/runs?view=board" data-runs-mode="board">Board</a><a class="tab" href="/runs?view=timeline" data-runs-mode="timeline">Timeline</a></div>';
 const PAGE_VERB_HTML = '<button id="@ID@" type="button" class="b p" data-run-ticket-open@CONF@><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>Run a ticket<kbd class="verb-key" aria-hidden="true">⌘K</kbd></button>';
 const PAGE_TITLE_CLASS = "page-title";
 
@@ -237,7 +239,6 @@ function pageHeadHTML(part, row) {
     return PAGE_TITLE_HTML.replace("@CLASS@", row.titleClass || PAGE_TITLE_CLASS)
       .replace("@CONF@", pageHeadConf(row.titleConf)).replace("@TITLE@", row.title);
   }
-  if (part === "crumb") return PAGE_CRUMB_HTML;
   if (part === "modes") return PAGE_MODES_HTML;
   if (part === "verb") {
     return PAGE_VERB_HTML.replace("@ID@", row.verb).replace("@CONF@", pageHeadConf(row.verbConf));
@@ -255,12 +256,16 @@ function pageHeadNode(html) {
 
 function renderPageHeads() {
   for (const row of PAGE_HEADS) {
-    const head = document.querySelector(`header.${row.head}[data-page-head="${row.page}"]`);
-    if (!head) continue;
-    for (const mount of Array.from(head.querySelectorAll("[data-head]"))) {
-      const html = pageHeadHTML(mount.dataset.head, row);
-      if (!html) continue;
-      mount.replaceWith(...Array.from(pageHeadNode(html).childNodes));
+    // CDT-890 AC4: a page's built parts land in every row that carries the
+    // page's mark — the 48 px header and, on Runs, the 40 px toolbar.
+    const rows = document.querySelectorAll(`[data-page-head="${row.page}"]`);
+    if (!rows.length) continue;
+    for (const head of rows) {
+      for (const mount of Array.from(head.querySelectorAll("[data-head]"))) {
+        const html = pageHeadHTML(mount.dataset.head, row);
+        if (!html) continue;
+        mount.replaceWith(...Array.from(pageHeadNode(html).childNodes));
+      }
     }
   }
 }
@@ -1858,6 +1863,9 @@ async function refreshBoard() {
     // Chat column reads the node's facts — both repaint on this cadence, from
     // the served hostname the foot words.
     renderNodeChip();
+    // CDT-890 AC4: the status line is the rail's footer block, painted on every
+    // page from the same served rows the Runs modes draw.
+    renderRailStatus(runs);
     if (document.body.dataset.view === "chat") {
       renderChatContext(boardRows(runs));
     }
@@ -2246,10 +2254,12 @@ function renderDecisionFacts(r) {
 
 // factRow is the card's fact row: a term and its value, printed even when the
 // value names an absence (pair's hide-when-empty law is the detail page's, and
-// AC2 asks this card to print the absence).
+// AC2 asks this card to print the absence). The value wears the page's UI face
+// at the labels' size — monospace is reserved for run ids, commands, and the
+// output block (driver item B3).
 function factRow(list, term, value) {
   list.appendChild(el("div", "halt-fact-term", term));
-  list.appendChild(el("div", "halt-fact-value mono", String(value)));
+  list.appendChild(el("div", "halt-fact-value", String(value)));
 }
 
 // ANSWER_VERBS is the answer box's closed verb set (AC4): the three rulings the
@@ -2711,7 +2721,7 @@ function decisionWhy(r) {
     const since = c.last_progress_ts ? `since ${fmtAge(c.last_progress_ts)}` : "with no progress time";
     const flag = c.stalled ? "the watchdog's stall limit passed"
       : "the no-progress bound passed";
-    return `No session progress ${since} — ${flag}. The journal still calls the run running; the Chief lists it here because it waits on you (CDT-697 AC5).`;
+    return `No session progress ${since} — ${flag}. The journal still calls the run running; the Chief lists it here because it waits on you.`;
   }
   if (k === "failed") return "The run failed. The journal rows carry the failure.";
   if (k === "stopped") {
@@ -3350,6 +3360,10 @@ function renderSummary(rows) {
   const needs = summaryNeedsRows(rows);
   const working = summaryWorkingRows(rows);
   $("summary-when").textContent = dayLine(now);
+  // CDT-890 render review (driver item B6): Today's header wears no count — a
+  // bare number beside the page name answers no question. The open-halt count
+  // speaks where it acts (the `Open the halts` verb) and in the digest's own
+  // headline; the day line joins the footer's status block above.
   $("summary-headline").textContent = summaryHeadline(working.length, needs.length);
 
   // The phone fold: the head's label and badge speak the live needs count in
@@ -3610,28 +3624,90 @@ function runsValueValues(rows, name) {
   return out;
 }
 
-// runsValueCycle moves one chip to the next value the run set carries and wraps
-// back to the unfiltered word.
-function runsValueCycle(name, rows) {
-  const values = runsValueValues(rows, name);
-  const at = values.indexOf(runsValues[name]);
-  runsValues[name] = at + 1 < values.length ? values[at + 1] : "";
-}
+// The cycling chips retire with the redesigned header (CDT-890 AC4): the Filter
+// menu names the value the operator picks, so nothing cycles.
 
-// renderRunsFilters words the state tabs and the two chips and marks the chosen
-// ones, so no choice is carried by colour alone.
+// renderRunsFilters words the state segments, the title's count, the Filter
+// menu's options, and the active filters' chips, and marks the chosen ones, so
+// no choice is carried by colour alone (CDT-890 AC4, SCOPE-Q-2/SCOPE-Q-4).
 function renderRunsFilters(rows) {
   for (const [name, word] of BOARD_FILTERS) {
     const btn = $(`runs-filter-${name}`);
     btn.textContent = word;
     btn.setAttribute("aria-pressed", String(boardFilter === name));
   }
+  // The header's count is the visible row count of the current state switch
+  // and Filter-menu filters — the one row set every mode draws.
+  $("runs-count").textContent = String(runsRows(rows).length);
+  renderRunsFilterMenu(rows);
+  renderRunsChips();
+}
+
+// renderRunsFilterMenu builds the Filter menu's one group per run filter — host
+// and workflow, and any later filter the table gains — with one 24 px option per
+// value the served row set carries. The trigger is the toolbar's one 28 px
+// control; no select box is built (AC4).
+function renderRunsFilterMenu(rows) {
+  const panel = $("runs-filter-panel");
+  panel.replaceChildren();
   for (const [name, word, , show] of RUNS_VALUE_FILTERS) {
-    const btn = $(`runs-filter-${name}`);
-    const chosen = runsValues[name];
-    btn.textContent = `${word}: ${chosen ? show(chosen) : RUNS_FILTER_ANY}`;
-    btn.setAttribute("aria-pressed", String(chosen !== ""));
+    const group = el("div", "filter-group");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", `${word} filter`);
+    group.appendChild(el("p", "filter-label", word));
+    const opts = el("div", "filter-opts");
+    const any = el("button", "filter-opt", RUNS_FILTER_ANY);
+    any.type = "button";
+    any.dataset.filterName = name;
+    any.setAttribute("aria-pressed", String(runsValues[name] === ""));
+    opts.appendChild(any);
+    for (const value of runsValueValues(rows, name)) {
+      const opt = el("button", "filter-opt", show(value));
+      opt.type = "button";
+      opt.dataset.filterName = name;
+      opt.dataset.filterValue = value;
+      opt.setAttribute("aria-pressed", String(runsValues[name] === value));
+      opts.appendChild(opt);
+    }
+    group.appendChild(opts);
+    panel.appendChild(group);
   }
+}
+
+// renderRunsChips words one 24 px chip per filter the page is holding, each with
+// its own way off: removing the chip clears that filter (AC4).
+function renderRunsChips() {
+  const host = $("runs-chips");
+  host.replaceChildren();
+  for (const [name, word, , show] of RUNS_VALUE_FILTERS) {
+    const chosen = runsValues[name];
+    if (!chosen) continue;
+    const chip = el("span", "runs-chip");
+    chip.dataset.filter = name;
+    chip.appendChild(el("span", "runs-chip-word", `${word}: ${show(chosen)}`));
+    const off = el("button", "runs-chip-remove", "✕");
+    off.type = "button";
+    off.dataset.filterClear = name;
+    off.setAttribute("aria-label", `Clear the ${word} filter`);
+    chip.appendChild(off);
+    host.appendChild(chip);
+  }
+  host.hidden = host.children.length === 0;
+}
+
+// setRunsFilter is the menu's one writer: one value per filter, the empty value
+// meaning "any". The narrowed set reaches all three modes (CDT-868 AC3).
+function setRunsFilter(name, value) {
+  runsValues[name] = value;
+  saveRunsScroll();
+  applyListFilter();
+}
+
+// closeRunsFilterMenu folds the disclosure; the trigger owns the open state and
+// the menu never keeps a filter it did not apply.
+function closeRunsFilterMenu() {
+  $("runs-filter-toggle").setAttribute("aria-expanded", "false");
+  $("runs-filter-panel").hidden = true;
 }
 
 // markRunsSelection marks the shared pick in every mode (CDT-868 AC3): the
@@ -4603,6 +4679,16 @@ function timelinePlaceWords(lanesEl) {
   }
 }
 
+// renderRailStatus paints the rail foot's status line (CDT-890 AC4): the day,
+// the runs the page lists, and the node reading — the line the Runs head used to
+// carry, now left-aligned in the sidebar footer on every page. A fact the page
+// has no value for leaves the line (CDT-811 AC4's one joiner).
+function renderRailStatus(rows) {
+  const now = Date.now();
+  $("timeline-count").textContent = factLine([timelineDateWords(now),
+    `${runsRows(rows).length} runs`, $("conn-text").textContent]);
+}
+
 // renderTimeline draws the artboard's lanes under the axis (AC1, AC6): one
 // shared window computed once over every run the page's one row set shows, so
 // all the lanes, segments, and marks sit on the same axis.
@@ -5114,7 +5200,7 @@ function renderDetail(d) {
   pair(fields, "Title", d.title);
   pair(fields, "State", stateForm(d, "header"));
   pair(fields, "Phase", d.phase);
-  pair(fields, "Ticket", d.ticket);
+  pair(fields, "Ticket", d.ticket, "mono");
   pair(fields, "Host", hostWord(d.host, "full"));
   pair(fields, "Model", d.model);
   pair(fields, "Resume route", d.resume_supported ? "the host has a resume route" : "no resume route");
@@ -5431,7 +5517,7 @@ function renderFacts(d) {
   pair(facts, "Last output", fmtAge(progressTS.get(d.run_id) || ""));
   // The run's own slug reads here and on the Console, under its own label
   // (CDT-763-F3 ruling L1/T6): every list, card, and head carries the key.
-  pair(facts, "Run id", d.run_id);
+  pair(facts, "Run id", d.run_id, "mono");
 }
 
 // DETAIL_MILESTONES is the run page's journal window (CDT-763-C10 ruling J5,
@@ -7306,9 +7392,16 @@ document.addEventListener("keydown", (ev) => {
     closeDetail();
     return;
   }
-  // CDT-871 AC2: with no dialog and no overlay up, Esc is the card's clear
-  // verb — the selection leaves the pane and the inbox row, the page stays on
-  // Needs you and writes no history entry.
+  // CDT-890 AC4: the Runs Filter menu is the next disclosure down — an open
+  // menu folds here and stops, so Esc never clears a card through a menu that
+  // is still on screen.
+  if (!$("runs-filter-panel").hidden) {
+    closeRunsFilterMenu();
+    return;
+  }
+  // CDT-871 AC2: with no dialog, no overlay, and no open menu, Esc is the
+  // card's clear verb — the selection leaves the pane and the inbox row, the
+  // page stays on Needs you and writes no history entry.
   if (!isRunTicketOpen() && !isDetailOpen() && selectedDecision) {
     selectedDecision = "";
     markInboxSelected();
@@ -7642,13 +7735,30 @@ $("board-drawer-steer-text").addEventListener("keydown", (ev) => {
   }
 });
 
-// The head's Filter ghost is the filter row's disclosure (runs.html:12,
-// ruling T6): the row ships open, one press folds it away, the next reveals
-// it. It reads no run, posts nothing, and leaves the chosen tab alone.
+// The toolbar's Filter control discloses the Filter menu (CDT-890 AC4): one
+// press opens the menu of run filters, the next folds it, and a click outside
+// the menu or Escape closes it. It reads no run, posts nothing, and leaves the
+// chosen switches alone.
 $("runs-filter-toggle").addEventListener("click", () => {
   const open = $("runs-filter-toggle").getAttribute("aria-expanded") !== "false";
   $("runs-filter-toggle").setAttribute("aria-expanded", open ? "false" : "true");
-  $("runs-filters").hidden = open;
+  $("runs-filter-panel").hidden = open;
+});
+$("runs-filter-panel").addEventListener("click", (ev) => {
+  const opt = ev.target.closest(".filter-opt");
+  if (!opt) return;
+  setRunsFilter(opt.dataset.filterName, opt.dataset.filterValue || "");
+});
+// A chip's ✕ is that filter's way off; the chip leaves and the filter clears.
+$("runs-chips").addEventListener("click", (ev) => {
+  const off = ev.target.closest("[data-filter-clear]");
+  if (!off) return;
+  setRunsFilter(off.dataset.filterClear, "");
+});
+document.addEventListener("click", (ev) => {
+  if ($("runs-filter-panel").hidden) return;
+  if (ev.target.closest(".runs-filter-menu")) return;
+  closeRunsFilterMenu();
 });
 
 // The Runs list's header verb is the Run a ticket seam, wired with the page
@@ -7668,16 +7778,9 @@ for (const [name] of BOARD_FILTERS) {
   });
 }
 
-// The shared filter's chips (CDT-763-C6 ruling F2): a press moves that chip to
-// the next value the live run set carries. The chip reads nothing, opens
-// nothing, and changes no view; the narrowed set reaches all three modes.
-for (const [name] of RUNS_VALUE_FILTERS) {
-  $(`runs-filter-${name}`).addEventListener("click", () => {
-    runsValueCycle(name, runs);
-    saveRunsScroll();
-    applyListFilter();
-  });
-}
+// The cycling chips are the Filter menu's options now (CDT-890 AC4,
+// SCOPE-Q-4): the menu names each value the run set carries and the toolbar
+// carries one removable chip per filter the page holds.
 
 // The kanban (CDT-763-F2 T13/T14): a card opens the run page — the artboard's
 // kanban has no det pane, so the dock re-derives there — and the view's verb

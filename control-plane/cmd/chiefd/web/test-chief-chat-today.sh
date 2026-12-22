@@ -310,7 +310,7 @@ has AC4 "the bar rows sit in a row" "$CSS" 'body[data-screen="mobile"] .viewnav 
 has AC4 "the current row reads as current" "$CSS" \
   'body[data-screen="mobile"] .viewnav button[aria-current="page"] {'
 has AC4 "the page pays the bar's height" "$CSS" \
-  'body[data-screen="mobile"] main { padding-bottom: 64px; }'
+  'body[data-screen="mobile"] main { padding-bottom: var(--l-64); }'
 
 # The run detail at phone width: the sheet over the dimmed list, with ‹ Runs.
 has AC4 "the sheet is the overlay's own box" "$CSS" 'body[data-screen="mobile"] .detail {'
@@ -337,7 +337,7 @@ phone_decl_has() { # <selector> <declaration>
   printf '%s\n' "$(css_decls "$CSS")" | awk -F'\t' -v s="$1" '$1 == s { print $2 }' \
     | grep -qxF -- "$2"
 }
-for D in "padding: 0" "left: 0" "right: 0" "top: 104px" "bottom: 74px"; do
+for D in "padding: 0" "left: 0" "right: 0" "top: var(--l-104)" "bottom: var(--l-74)"; do
   if phone_decl_has 'body[data-screen="mobile"] .detail' "$D"; then
     row AC4 "the phone sheet states $D" "the declaration" "found" PASS
   else
@@ -403,7 +403,7 @@ has AC5 "the card's key opens the sheet" "$APP" 'a.phone-halt-key'
 has AC5 "the bar mounts" "$INDEX" '<button id="mobile-run-ticket" type="button" class="primary mobile-only">'
 has AC5 "the bar is the artboard's go" "$CSS" 'body[data-screen="mobile"] #mobile-run-ticket {'
 has AC5 "the rail clears the bar" "$CSS" \
-  'body[data-view="triage"][data-screen="mobile"] > header { bottom: 64px; }'
+  'body[data-view="triage"][data-screen="mobile"] > header { bottom: var(--l-64); }'
 # No desktop inbox column at phone width.
 has AC5 "the phone column stacks" "$CSS" '.triage { flex-direction: column; }'
 has AC5 "the inbox takes the page's width" "$CSS" '.inbox { width: auto; }'
@@ -522,14 +522,9 @@ else
   DECL_N=$(printf '%s\n' "$CT_TSV" | grep -c '' | tr -d ' ')
   COLOUR_TSV=$(printf '%s\n' "$CT_TSV" | awk -F'\t' \
     'tolower($2) ~ /^[ \t]*(color|background|background-color|border(-top|-right|-bottom|-left)?-color|border-color|outline-color|fill|stroke|box-shadow|text-shadow|caret-color|text-decoration-color|scrollbar-color)[ \t]*:/')
-  norm() { tr -d ' \t' | tr 'A-F' 'a-f'; }
   CT_LITS=$(printf '%s\n' "$COLOUR_TSV" \
     | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' | norm | sort -u)
-  SHEET_TOKENS=$(tr '{};' '\n\n\n' < "$UI_CSS" | grep -oE '^[ \t]*--[a-z0-9-]+' | tr -d ' \t' | sort -u)
-  SHEET_VALUES=$(tr '{};' '\n\n\n' < "$UI_CSS" | grep -oE -- '--[a-z0-9-]+:[ \t]*[^;}]+' \
-    | sed -e 's/^--[^:]*:[ \t]*//' -e 's/[ \t]*$//' | tr 'A-F' 'a-f' | sort -u)
-  SHEET_LITS=$(tr '{};' '\n\n\n' < "$UI_CSS" | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' \
-    | norm | sort -u)
+  sheet_sets "$UI_CSS"
   if [ "$RULE_N" -gt 0 ] && [ "$DECL_N" -gt 0 ]; then
     row AC7 "this ticket's rules are in scope" "the surfaces' own rules" \
       "$RULE_N rules, $DECL_N declarations" PASS
@@ -557,43 +552,10 @@ else
     | grep -vE ':[ \t]*(transparent|inherit|initial|unset|none|currentColor)[ \t]*$' \
     | grep -vE 'rgba?\(' | tr '\n' ' ')
   equals AC7 "every colour ink is a token, a sheet literal, or a keyword" "" "${NOINK% }"
-  LIGHT_DECL=$(printf '%s\n' "$DECL" | awk -F'\t' '$1 == ":root"')
-  DARK_DECL=$(printf '%s\n' "$DECL" | awk -F'\t' '$1 == "body.dark"')
-  tok_value() { # <theme decls> <token> -> the declared value, "" when absent
-    printf '%s\n' "$1" | awk -F'\t' -v tk="$2" '
-      index($2, tk ":") == 1 { v = $2; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t;]+$/, "", v); print v; exit }'
-  }
-  tok_final() { # <theme decls> <token> -> the value the token paints
-    local tsv=$1 tk=$2 d=0 v
-    while :; do
-      v=$(tok_value "$tsv" "$tk")
-      [ -n "$v" ] || { printf ''; return; }
-      case "$v" in
-        var\(--[a-z0-9-]*\))
-          tk=$(printf '%s' "$v" | sed -e 's/^var(--//' -e 's/)$//')
-          d=$((d + 1)); [ "$d" -lt 6 ] && continue
-          ;;
-      esac
-      printf '%s' "$v" | tr 'A-F' 'a-f'
-      return
-    done
-  }
-  Foreign=""
-  Both=""
-  for TK in $USED; do
-    for THEME in light dark; do
-      TSV="$LIGHT_DECL"
-      [ "$THEME" = dark ] && TSV="$DARK_DECL"
-      VAL=$(tok_final "$TSV" "$TK")
-      if [ -z "$VAL" ]; then
-        Both="$Both $THEME:$TK"
-        continue
-      fi
-      printf '%s\n' "$SHEET_TOKENS" | grep -qx -- "$TK" && continue
-      printf '%s\n' "$SHEET_VALUES" | grep -qxF -- "$VAL" \
-        || Foreign="$Foreign $THEME:$TK($VAL)"
-    done
-  done
+  theme_decls "$CSS"
+  # The census walk — both themes, the sheet's names and values, the composite
+  # scrim/shadow path — ships in the shared helper and answers Foreign/Both.
+  colour_census $USED
   equals AC7 "every colour token is a chief-linear colour" "" "${Foreign# }"
   equals AC7 "light and dark both define the tokens the surfaces wear" "" "${Both# }"
 fi

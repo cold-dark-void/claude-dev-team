@@ -65,7 +65,14 @@
     RunTicketRuns: { view: "runs", mode: "list", open: "run-ticket" },
     RunTicketResult: { view: "runs", mode: "list", open: "run-ticket", seed: "routed" },
     RunTicketError: { view: "runs", mode: "list", open: "run-ticket", seed: "refused" },
-    Phone: { view: "summary" }
+    Phone: { view: "summary" },
+    // CDT-872 AC4/AC5 (CDT-890 AC5 rework): the phone's own screens drive the
+    // pages they name — the Needs-you inbox, and the Runs list with the
+    // run-detail sheet the same openDetail verb raises. Without these entries
+    // the driver fell through to the page's default view and every phone screen
+    // measured the triage page.
+    PhoneNeeds: { view: "triage" },
+    PhoneDetail: { view: "runs", mode: "list", open: "run-page" }
   };
 
   function need(name, fn) {

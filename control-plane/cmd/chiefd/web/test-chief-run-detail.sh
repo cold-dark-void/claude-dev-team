@@ -672,7 +672,7 @@ seg_count() { # needle want label
 # ink pair in light and in dark.
 seg_line '.output,' 1 'the output pane names its scroll surface'
 seg_line '.detail-main {' 1 'the tab scroll container names its surface'
-seg_count 'scrollbar-color: var(--line2) var(--sunk);' 2 'scrollbar-color is themed light + dark'
+seg_count 'scrollbar-color: var(--line-subtle) var(--sunk);' 2 'scrollbar-color is themed light + dark'
 seg_count 'scrollbar-width: thin;' 1 'the surfaces set the thin width once'
 seg_count '.output::-webkit-scrollbar-track,' 2 'the track is themed light + dark'
 seg_count '.output::-webkit-scrollbar-thumb,' 2 'the thumb is themed light + dark'
@@ -720,14 +720,9 @@ else
   DECL_N=$(printf '%s\n' "$OV_TSV" | grep -c '' | tr -d ' ')
   COLOUR_TSV=$(printf '%s\n' "$OV_TSV" | awk -F'\t' \
     'tolower($2) ~ /^[ \t]*(color|background|background-color|border(-top|-right|-bottom|-left)?-color|border-color|outline-color|fill|stroke|box-shadow|text-shadow|caret-color|text-decoration-color|scrollbar-color)[ \t]*:/')
-  norm() { tr -d ' \t' | tr 'A-F' 'a-f'; }
   OV_LITS=$(printf '%s\n' "$COLOUR_TSV" \
     | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' | norm | sort -u)
-  SHEET_TOKENS=$(tr '{};' '\n\n\n' < "$UI_CSS" | grep -oE '^[ \t]*--[a-z0-9-]+' | tr -d ' \t' | sort -u)
-  SHEET_VALUES=$(tr '{};' '\n\n\n' < "$UI_CSS" | grep -oE -- '--[a-z0-9-]+:[ \t]*[^;}]+' \
-    | sed -e 's/^--[^:]*:[ \t]*//' -e 's/[ \t]*$//' | tr 'A-F' 'a-f' | sort -u)
-  SHEET_LITS=$(tr '{};' '\n\n\n' < "$UI_CSS" | grep -oE '#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)' \
-    | norm | sort -u)
+  sheet_sets "$UI_CSS"
   if [ "$RULE_N" -gt 0 ] && [ "$DECL_N" -gt 0 ]; then
     row AC10 "the overlay's rules are in scope" "the overlay's own rules" \
       "$RULE_N rules, $DECL_N declarations" PASS
@@ -755,43 +750,10 @@ else
     | grep -vE ':[ \t]*(transparent|inherit|initial|unset|none|currentColor)[ \t]*$' \
     | grep -vE 'rgba?\(' | tr '\n' ' ')
   equals AC10 "every colour ink is a token, a sheet literal, or a keyword" "" "${NOINK% }"
-  LIGHT_DECL=$(printf '%s\n' "$DECL" | awk -F'\t' '$1 == ":root"')
-  DARK_DECL=$(printf '%s\n' "$DECL" | awk -F'\t' '$1 == "body.dark"')
-  tok_value() { # <theme decls> <token> -> the declared value, "" when absent
-    printf '%s\n' "$1" | awk -F'\t' -v tk="$2" '
-      index($2, tk ":") == 1 { v = $2; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t;]+$/, "", v); print v; exit }'
-  }
-  tok_final() { # <theme decls> <token> -> the value the token paints
-    local tsv=$1 tk=$2 d=0 v
-    while :; do
-      v=$(tok_value "$tsv" "$tk")
-      [ -n "$v" ] || { printf ''; return; }
-      case "$v" in
-        var\(--[a-z0-9-]*\))
-          tk=$(printf '%s' "$v" | sed -e 's/^var(--//' -e 's/)$//')
-          d=$((d + 1)); [ "$d" -lt 6 ] && continue
-          ;;
-      esac
-      printf '%s' "$v" | tr 'A-F' 'a-f'
-      return
-    done
-  }
-  Foreign=""
-  Both=""
-  for TK in $USED; do
-    for THEME in light dark; do
-      TSV="$LIGHT_DECL"
-      [ "$THEME" = dark ] && TSV="$DARK_DECL"
-      VAL=$(tok_final "$TSV" "$TK")
-      if [ -z "$VAL" ]; then
-        Both="$Both $THEME:$TK"
-        continue
-      fi
-      printf '%s\n' "$SHEET_TOKENS" | grep -qx -- "$TK" && continue
-      printf '%s\n' "$SHEET_VALUES" | grep -qxF -- "$VAL" \
-        || Foreign="$Foreign $THEME:$TK($VAL)"
-    done
-  done
+  theme_decls "$CSS"
+  # The census walk — both themes, the sheet's names and values, the composite
+  # scrim/shadow path — ships in the shared helper and answers Foreign/Both.
+  colour_census $USED
   equals AC10 "every colour token is a chief-linear colour" "" "${Foreign# }"
   equals AC10 "light and dark both define the tokens the overlay wears" "" "${Both# }"
 fi
@@ -799,8 +761,14 @@ for D in ".detail-scrim" ".detail" ".detail-head" ".run-tabs" ".run-tab" \
          ".run-pane" ".detail-foot" ".verb-reason" ".detail-return"; do
   has AC10 "the overlay defines $D" "$CSS" "$D {"
 done
-has AC10 "the dark theme restates the scrim" "$CSS" "body.dark .detail-scrim"
-has AC10 "the dark theme restates the overlay box" "$CSS" "body.dark .detail {"
+# CDT-890 AC1/AC2: the scrim and the elevation are tokens. The overlay's dark
+# pair is the dark token block's values, pinned on the tokens.
+for T in "--scrim: rgba(10,10,12,.28)" "--elev: 0 24px 60px rgba(0,0,0,.22)"; do
+  has AC10 "the light token block carries ${T%%:*}" "$CSS" "${T};"
+done
+for T in "--scrim: rgba(0,0,0,.55)" "--elev: 0 24px 60px rgba(0,0,0,.55)"; do
+  has AC10 "the dark token block carries ${T%%:*}" "$CSS" "${T};"
+done
 has AC10 "the dark theme restates the disabled verb" "$CSS" "body.dark .detail-foot .actions .b:disabled"
 
 # ---------------------------------------------------------------------------
@@ -1142,14 +1110,14 @@ SNIP
       FFS=$(gq .field.fs); FLH=$(gq .field.lh); FR=$(gq .field.radius)
       FBD=$(gq .field.border); FBG=$(gq .field.bg)
       if [ "$FFS" = "13px" ] \
-        && awk -v l="$FLH" 'BEGIN { d = (l + 0) - 18.2; if (d < 0) d = -d; exit !(d <= 0.6) }' \
+        && awk -v l="$FLH" 'BEGIN { d = (l + 0) - 20; if (d < 0) d = -d; exit !(d <= 0.6) }' \
         && [ "$FR" = "6px" ] && [ "$FBD" = "$(gq .line2)" ] && [ "$FBG" = "$(gq .app)" ]; then
-        row AC5 "the steer field wears the system's 13px type" \
-          "13px / 1.4, the 6px radius, the line2 border, the app fill" \
+        row AC5 "the steer field wears the system's body type" \
+          "13px / 20px, the 6px radius, the hairline border, the app fill" \
           "fs=$FFS lh=$FLH radius=$FR" PASS
       else
-        row AC5 "the steer field wears the system's 13px type" \
-          "13px / 1.4, the 6px radius, the line2 border, the app fill" \
+        row AC5 "the steer field wears the system's body type" \
+          "13px / 20px, the 6px radius, the hairline border, the app fill" \
           "fs=$FFS lh=$FLH radius=$FR border=$FBD bg=$FBG" FAIL
       fi
       # AC7 measured: every verb is painted (visible), a refused one is painted

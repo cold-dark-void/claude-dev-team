@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-12-17
 
-**Covers**: `specs/core/SPEC-045-web-ui-v2-operator-actions.md` (operator actions, run detail, design pass), `specs/core/SPEC-050-chief-ui-deep-links.md` (route paths, in-place back behaviour), `docs/mockups/chief-linear/` (design system, tokens, page precedent), `docs/mockups/chief-linear/ui.css`, `docs/mockups/chief-linear/index.html`, `docs/mockups/chief-ui-canvas/` (historical artboards, unchanged), `docs/mockups/chief-nav-options/` (prior art, unchanged)
+**Covers**: `specs/core/SPEC-045-web-ui-v2-operator-actions.md` (operator actions, run detail, design pass), `specs/core/SPEC-048-chief-ui-conformance-checker.md` (conformance and geometry lane contract), `specs/core/SPEC-050-chief-ui-deep-links.md` (route paths, in-place back behaviour), `docs/mockups/chief-linear/` (design system, tokens, page precedent), `docs/mockups/chief-linear/ui.css`, `docs/mockups/chief-linear/index.html`, `docs/mockups/chief-ui-canvas/` (historical artboards, unchanged), `docs/mockups/chief-nav-options/` (prior art, unchanged)
 
 ---
 
@@ -302,6 +302,28 @@ Considered and rejected:
 - **AC11.** [process] Render review gate: once the implementation and renders are on the branch, the run halts with the PNG paths and light/dark md5 pairs for driver review and does not release before the driver relays the operator's approval or rework as a correction; on correction it changes what the correction names, re-renders, and halts again. A gate halt ends the turn awaiting a driver correction; the run never writes a decision-card with `decided_by: operator` or actor `claude-opus-driver` itself, a card recording a driver correction uses actor `claude-opus-driver` and `decided_by: operator`, a gate autopilot passes stays `decided_by: auto`, and no card uses `decided_by: user`.
 - **AC12.** [process] Release fold: after approval, released as one patch with `/release`; no run journal, `.db` file, or render is committed; renders live under `/tmp/CDT-872-renders/`, never in the repo; and no `/epic` or Linear project, ticket, or build child is created (no sibling CDT-864 ticket is started).
 
+### CDT-890
+
+- **AC1.** `control-plane/cmd/chiefd/web/style.css` defines the design tokens in its token blocks (`:root` light, `body.dark` dark): the type tokens `--t-meta` (11 px/16 px, weight 500), `--t-small` (12 px/16 px, weight 400), `--t-body` (13 px/20 px, weight 400; weight 500 only for emphasis), `--t-title` (15 px/22 px, weight 600), and `--t-display` (20 px/28 px, weight 600); the space tokens `--s-1` 4 px, `--s-2` 8 px, `--s-3` 12 px, `--s-4` 16 px, `--s-6` 24 px, and `--s-8` 32 px; control tokens for the 28 px control, 24 px compact segment/chip, 16 px icon, 48 px page header and brand row, 40 px Runs toolbar, and 36 px list row; radius tokens for 4 px chips and badges, 6 px controls, 8 px cards and panels, and 12 px dialogs and overlays; and the border tokens `--line` (`#ebebee` light, `#222226` dark) and `--line-subtle` (`#e2e2e6` light, `#2c2c31` dark). Every colour token is defined for light and dark with the chief-linear `docs/mockups/chief-linear/ui.css` palette values, status colour appears only in status icons, and one accent token (`#1c1c1f` light, `#ececef` dark) carries the primary action fill and the focus ring; the sheet holds exactly 5 distinct font sizes (11, 12, 13, 15, 20 px), 4 line-heights (16, 20, 22, 28 px), and 3 weights (400, 500, 600), uses a space token for every padding, gap, and margin, 36 px for list rows, `--s-3` (12 px) for card and panel padding, `--s-6` (24 px) for page gutters, and 1 px borders from `--line` or `--line-subtle` only.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-design-system.sh
+- **AC2.** A CSS lint in the design-system lane (`control-plane/cmd/chiefd/web/test-chief-design-system.sh`) reads `style.css` and fails when any rule outside the token blocks carries a raw `px`, `rem`, or `em` value other than `0` or a `1px` border width (media-query preludes exempt), when any `font-size`, `line-height`, `padding`, `gap`, `margin`, `height`, or `border-radius` declaration is not a `var(--…)` token (the keywords `0`, `auto`, `none`, `inherit`, and `100%` allowed), when any colour literal sits outside the token blocks, when the token blocks lack a required token or lack a light or dark value, or when the sheet names more than 5 distinct font sizes; its self-test feeds a raw-pixel rule and an off-token sizing rule and observes each failure.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-design-system.sh
+- **AC3.** The geometry lane (`control-plane/cmd/chiefd/web/conformance/check-geometry.sh`, extending `conformance/geometry.js` and the desktop frame set to a true 1440 × 900 frame beside the 1280 × 820 frame) measures the staged built DOM on Runs (list), Needs you, Chat, and Today in light and dark at 1440 × 900 and 1280 × 820, emits rows, and exits 1 on any FAIL: the page header and sidebar brand row are each 48 px tall and their bottom edges sit within 0.5 px; every visible header and toolbar child's vertical centre is within 0.5 px of its row centre; every header and toolbar control is 28 px tall (segments and chips 24 px, ±0.5 px); the header title, the toolbar's first control, and the Runs list's first column share one x (±0.5 px); on Needs you, Chat, and Today the header title and the first content column share one x (±0.5 px); and no header or toolbar element has `scrollWidth > clientWidth`. Existing rail, horizontal-scroll, board-row-order, and phone rows stay in place and pass with expected values rebased to this system (36 px list rows, 20 px body line-height, 48 px header); list rows and card headers centre their visible children within 0.5 px and neighbouring text columns share a baseline (±0.5 px); and a geometry self-test proves every new failure row fires on a synthetic violating page (the lane runs this gate and its self-test only with `CHIEF_DS_GEOMETRY=1`, its default off, and the smoke job's `chief-conformance` step runs the gate directly).  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-design-system.sh
+- **AC4.** Header and page chrome: on every top-level page (`/needs`, `/runs` in list, board, and timeline modes, `/chat`, `/today`) row 1 is the page title with its count immediately after it in muted `--t-meta` (Needs you: open-halt count; Runs: visible row count of the current state switch and Filter-menu filters; Today: open-halt count when any; Chat: title alone) and, on the right, the 28 px primary `Run a ticket` control with its `⌘K` hint. No breadcrumb renders on a top-level page; a breadcrumb renders only in a drill-down and points to its real parent. Runs alone carries row 2, a 40 px toolbar: the view switch (List / Board / Timeline) and the state switch (All / Active / Done) in one 24 px segmented style, and on the right one 28 px Filter menu trigger whose menu holds host and workflow (and any later run filter); active filters render as 24 px removable chips and removing a chip clears that filter; no select box sits in the header or toolbar. The status line (`date · N runs · node · chiefd up …`), the Needs-you `Now:` strip (counts plus its `Open Runs` link), and the version line leave the header rows and sit in the sidebar footer, left-aligned with the brand text and muted; the sidebar brand row is 48 px and no longer carries the version line. Today keeps `Open the halts` as a secondary 28 px header control and moves its day line to the footer status block; Chat's sub line is a muted `--t-meta` page subline, not a control. No header or toolbar label is cut at 1280 px or wider; below 1280 px toolbars wrap or fold into the Filter menu without cutting labels (only long run titles in rows may truncate).  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-design-system.sh
+- **AC5.** Whole app on the system: every existing page and panel (rail, Needs you, Runs list, Runs board, Runs timeline, run detail overlay, Run a ticket dialog, Chat, Today, phone layout) renders with only the design tokens: 4 px-grid spacing, 28 px controls (24 px segments and chips), 16 px icons centred in their boxes, 48 px page header and brand row, 36 px list rows, 12 px card and panel padding, 24 px page gutters, radii 4/6/8/12, and 1 px `--line` / `--line-subtle` borders; no page keeps its own font size, spacing, control height, radius, border, or colour literal; light and dark styles are defined for every surface; labels are not cut in the 390 px phone layout; a computed-DOM token check passes on every named page and panel at 1440 px and 390 px, and the CSS lint passes the whole sheet (the computed-DOM audit runs in the geometry gate, so the lane answers it with `CHIEF_DS_GEOMETRY=1`). When the whole-app pass exceeds one patch, the tokens, lint, geometry gate, and header ship first and the remaining pages are listed in the final report.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-design-system.sh
+- **AC6.** Renders for approval: under `/tmp/CDT-890-renders/` (never the repo), rendered with the pinned `chief-conformance:cdt-714` image through `/home/devteam/bin/docker` (`DOCKER_HOST=unix:///run/user/2000/docker.sock`) through the existing capture lane (`CHIEF_SHELL_RENDERS_DIR`, `conformance/stage.sh render`, `test-shots-lib.sh`, `test-chief-shell.sh` render path), the after-set holds every desktop view (Needs you, Runs list, Runs board, Runs timeline, run detail overlay, Run a ticket dialog, Chat, Today; the rail appears in every desktop view) in light and dark at 1440 × 900 and 1280 × 820 and the phone views (Needs you, Runs list, Chat, Today, run detail sheet, Run a ticket dialog) in light and dark at 390 × 844, and the before-set holds the same views rendered from the branch baseline (`git merge-base HEAD master`, `bbedcbf4`; `CHIEF_DS_BASELINE` overrides; absent baseline fails closed). Each PNG is checked only by `file`, byte size, IHDR dimensions, and `md5sum`; every light/dark pair differs by `md5sum`; every after PNG differs from its before counterpart; no PNG is in the repo.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-design-system.sh
+- **AC7.** [post-deploy: the driver verifies after release] The live Chief matches the approved renders: the deployed `style.css`, `index.html`, and `app.js` serve the same tokens, header, and geometry approved at the render halt; live Runs, Needs you, Chat, and Today render with no cut label at 1440 px and 1280 px wide and keep the 48 px header, 28 px controls, and aligned columns.
+- **AC8.** The Go suite passes with shipped-markup pins and conformance witnesses moved to the redesigned header and token markup, none loosened, and with the existing Chief lanes (`test-chief-shell.sh`, `test-chief-runs.sh`, `test-chief-run-ticket.sh`, `test-chief-run-detail.sh`, `test-chief-needs.sh`, `test-chief-chat-today.sh`) green; the new lane `control-plane/cmd/chiefd/web/test-chief-design-system.sh` is added to `control-plane/test.sh`'s `LANES` list and proves AC1–AC6 and AC9; `conformance/check-geometry.sh` stays wired in the smoke `chief-conformance` job and its measured rows are green.  
+  Verify: bash control-plane/test.sh
+- **AC9.** Scope and navigation boundary: the page model and journeys stay `docs/mockups/chief-journey/JOURNEY.md`'s (no route added or removed, no page renamed; `/`, `/needs`, `/triage`, `/runs` in list/board/timeline modes, `/chat`, `/today`, `/summary`, `/runs/<id>`, `/runs/<id>/output`, and `/runs/<id>/events` keep their homes and targets), and the ticket changes only the visual system (tokens, CSS lint, geometry gate, header layout); no sibling CDT-864 ticket's page or surface is added and no new `/v1` read or write is added. When the whole-app pass exceeds one patch, the migrated pages are proven and the remaining pages are listed in the final report.  
+  Verify: bash control-plane/test.sh
+- **AC10.** [process] Render review gate: once the implementation and renders are on the branch, the run halts with the PNG paths and light/dark md5 pairs for driver review and does not release before the driver relays the operator's approval or rework as a correction; on correction it changes what the correction names, re-renders, and halts again. A gate halt ends the turn awaiting a driver correction; the run never writes a decision-card with `decided_by: operator` or actor `claude-opus-driver` itself, a card recording a driver correction uses actor `claude-opus-driver` and `decided_by: operator`, a gate autopilot passes stays `decided_by: auto`, and no card uses `decided_by: user`.
+- **AC11.** [process] Release fold: after approval, released as one patch with `/release` and a subject ending `(CDT-890)`; no run journal, `.db` file, or render is committed, renders live under `/tmp/CDT-890-renders/`, never in the repo, no file whose name is shell or SQL text is staged, and no `/epic` or Linear project, ticket, or build child is created.
+
 ## Scope notes
 
 - Filed ACs 1–8 map as: AC1 → AC1, AC2; AC2 → AC3, AC4; AC3 → AC5; AC4 → AC6;
@@ -349,6 +371,45 @@ Considered and rejected:
   run-detail sheet; 8 desktop/phone PNGs); SCOPE-Q-4 (`Verify:` names
   `control-plane/cmd/chiefd/web/test-chief-chat-today.sh` until the lane
   lands).
+- CDT-890 filed ACs 1–6 map as: AC1 → AC1, AC2; AC2 → AC3; AC3 → AC4;
+  AC4 → AC5; AC5 → AC6, AC10; AC6 → AC7. Added ACs close gaps the ticket
+  implies: AC2 (the CSS lint split out with its self-test), AC8 (Go pins,
+  existing Chief lanes, lane wiring, and the smoke geometry job), AC9
+  (scope and navigation boundary), AC10 (render review gate), AC11 (release
+  fold). Operator answers 1–10 bind: this ticket only, no new Linear
+  project or ticket (AC9, AC11), patch release with `/release` (AC11),
+  decision-card provenance (AC10), no journal/`.db`/render/shell-or-SQL
+  file committed (AC11), renders under `/tmp/CDT-890-renders/` through the
+  existing lane for every AC6 view before and after, light and dark, 1440
+  and 1280 plus phone (AC6), halt with PNG paths for driver review before
+  ship and operator approval after the driver (AC10), post-deploy AC7
+  verified by the driver, and the whole-app fallback (AC5, AC9: tokens,
+  lint, geometry gate, and header ship first, remaining pages named in the
+  final report). Scope answers: SCOPE-Q-1 (`--line-subtle` is not in
+  ui.css; define it with ui.css `--line2` values `#e2e2e6` light /
+  `#2c2c31` dark, keep `--line` at ui.css `--line` values); SCOPE-Q-2
+  (per-page title count: Needs you open-halt count, Runs visible row count
+  under the active state and Filter-menu filters, Today open-halt count
+  when any and `Open the halts` a plain 28 px link, Chat title alone);
+  SCOPE-Q-3 (status line, `Now:` strip with `Open Runs`, and version line
+  sit in the sidebar footer, left-aligned and muted; Today day line joins
+  the status block; Chat sub line is a muted `--t-meta` page subline; phone
+  keeps its running strip); SCOPE-Q-4 (Filter menu holds host and workflow
+  and any later run filter; state switch stays a separate 24 px segmented
+  control; active filters are 24 px removable chips clearing the filter; no
+  selects); SCOPE-Q-5 (shared-x holds on Runs title/toolbar first
+  control/list first column and on Needs you/Chat/Today title/first content
+  column; Today's centered wrap becomes a `--s-6` left gutter); SCOPE-Q-6
+  (geometry measures Runs list, Needs you, Chat, Today, light and dark,
+  1440 × 900 and 1280 × 820 via a true 1440 frame plus the 1280 frame;
+  existing rows rebased, none removed; phone stays 390); SCOPE-Q-7 (render
+  set: desktop 8 views at 1440 × 900 and 1280 × 820, phone 6 views at
+  390 × 844, before set from baseline `bbedcbf4` / `CHIEF_DS_BASELINE`,
+  fail closed; bytes-only checks); SCOPE-Q-8 (lint exempts token blocks,
+  media-query preludes, `0`, `1px` borders, and the keywords
+  `0`/`auto`/`none`/`inherit`/`100%`; the Verify path names
+  `control-plane/cmd/chiefd/web/test-chief-design-system.sh` until the lane
+  lands, so `tools/spec-lint.sh` emits its M14(g) path WARN until then).
 
 ## MUST
 
@@ -410,6 +471,12 @@ Considered and rejected:
   no runs rail, Today digest counts/sections/link targets and no runs list,
   phone bottom rail and run-detail sheet with `‹ Runs`, routes and deep links,
   token-only CSS, and the 8-PNG desktop/phone render set.
+- `bash control-plane/cmd/chiefd/web/test-chief-design-system.sh` — the
+  deterministic check for `### CDT-890` AC1–AC6 and AC9: the token blocks and
+  the 5-font-size count, the CSS lint and its self-test, the geometry gate at
+  1440 × 900 and 1280 × 820 in light and dark with its self-test, the header
+  and footer rules, exact token-only computed DOM on every page and panel,
+  and the before/after PNG set under `/tmp/CDT-890-renders/` (bytes only).
 - `bash tools/spec-lint.sh` — spec format, TDD index, Covers paths, and the
   M14(g) AC grammar for `### CDT-865`.
 - `bash tools/run-all-tests.sh` — the new suite is discovered and the repo
@@ -426,6 +493,10 @@ Considered and rejected:
   check fails when a non-Runs mockup carries `data-region="runs-list"`.
 - The visual review and operator approval are human gates (AC13), not machine
   evidence; the suite proves structure and tokens only.
+- The design-system lane's CSS-lint self-test and geometry self-test prove
+  each new failure row fires on a synthetic violation; PNG readings check
+  bytes only (`file`, size, IHDR, `md5sum`) and never open an image; the
+  post-deploy live match (AC7) is the driver's check after release.
 
 ## Version History
 
@@ -438,3 +509,4 @@ Considered and rejected:
 | 2026-12-18 | CDT-870: Chief run-detail overlay ACs added under ### CDT-870 (run detail as one modal overlay over the dimmed, scroll-anchored Runs list; Close/Esc/Back return to the same list, view mode, filter, scroll, and selected row with one history entry and cold deep-link replaceState; Needs you/Chat/Today/toast/phone open the same overlay over Runs and return to the source page; five tabs overview/output/stages/journal/decisions switching in place with no history write; served read-only GET /v1/runs/{run}/decisions; action row Answer/Stop/Resume/Suspend plus retained Retry always visible, disabled with visible reason; `/runs/<id>` deep links into the overlay on overview/output/journal; dark/light output scrollbar tokens folding CDT-817; chief-linear token-only light/dark; 12 desktop renders; Go suite and lane wiring; render review gate; patch release). |
 | 2026-12-18 | CDT-871: Chief Needs you ACs added under ### CDT-871 (open-halt inbox from the served `needs_operator` rows in the one urgency order; halt card in place with reason/gate/blocking condition/seq/state; one "What is running" line with a link to Runs; new `POST /v1/runs/{run}/answer` taking text plus Resume/Rework/Stop verb, writing the decision-card through `append-card.sh` with correction link and applying the verb; halt leaves the inbox, count drops, next selected, scroll unmoved; Open run opens the CDT-870 overlay and Close returns; `/needs`/`/triage` deep links; token-only light/dark; 6 desktop renders; Go suite and lane wiring; render review gate; patch release). |
 | 2026-12-19 | CDT-872: Chief Chat, Today, and phone ACs added under ### CDT-872 (Chat keeps the thread and inline run chips, drops the right-hand runs rail, and chips open the CDT-870 overlay over Runs; Today becomes the digest of day counts, decisions with their verb, ships with versions from the master-log commit subject, open halts, and Working now, with no runs list; ship/decision rows open the journal-tab overlay and open-halt rows open Needs you with that halt selected; 390 px bottom rail on every phone page and a run-detail sheet with `‹ Runs` returning to the same list; phone Needs-you layout; routes and deep links; token-only light/dark; 8 desktop/phone renders; Go suite and lane wiring; render review gate; patch release). |
+| 2026-12-21 | CDT-890: Chief design system ACs added under ### CDT-890 (one type scale of 5 sizes, 4 px space grid, one 28 px control height with 24 px compact segments/chips, 48 px page header and brand row, 36 px list rows, 12 px card padding, 24 px page gutters, 1 px `--line`/`--line-subtle` borders, shared x on header/toolbar/list, Runs 40 px toolbar with view and state segmented switches plus one Filter menu holding host and workflow with 24 px removable chips, status/Now/version block in the sidebar footer; CSS token lint with self-test; geometry gate at 1440 × 900 and 1280 × 820 light/dark with self-test; whole-app token pass; before/after renders under `/tmp/CDT-890-renders/` with halt for driver review; post-deploy live match verified by driver; Go pins and lane wiring; scope/navigation boundary; render review gate; patch release). |

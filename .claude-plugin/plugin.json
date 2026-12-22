@@ -2,7 +2,7 @@
   "author": {
     "name": "cold-dark-void"
   },
-  "description": "A full AI dev team for Claude Code \u2014 PM, Tech Lead, Senior Engineer, Engineer, DevOps, QA, and Data Science agents that remember your project across sessions. Includes spec-driven development, one-command ticket orchestration, and parallel code review.",
+  "description": "A full AI dev team for Claude Code — PM, Tech Lead, Senior Engineer, Engineer, DevOps, QA, and Data Science agents that remember your project across sessions. Includes spec-driven development, one-command ticket orchestration, and parallel code review.",
   "homepage": "https://github.com/cold-dark-void/claude-dev-team",
   "keywords": [
     "agents",
@@ -21,5 +21,5 @@
   "license": "MIT",
   "name": "dev-team",
   "repository": "https://github.com/cold-dark-void/claude-dev-team",
-  "version": "2.10.20"
+  "version": "2.10.21"
 }

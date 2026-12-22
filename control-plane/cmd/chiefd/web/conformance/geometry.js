@@ -538,6 +538,9 @@
       if (place() === "runs/timeline") {
         timelinePlotRows(screen, state);
       }
+      // CDT-890 AC5: a desktop view that maps into the phone frame answers
+      // the computed-DOM token audit there too.
+      if (conf.audit === true) dsTokRows(screen, state);
       return;
     }
 
@@ -731,11 +734,13 @@
         const headLabel = document.getElementById("summary-mobile-head");
         const labelStyle = headLabel ? getComputedStyle(headLabel) : null;
         row(screen, state, "phone-head-is-the-page-label",
-          "the head's label reads \"Today\" at 22 px weight 600 (CDT-872 AC4)",
+        "the head's label reads \"Today\" at the 20 px display token, weight 600 (CDT-872 AC4, CDT-890 AC1)",
           (headLabel ? headLabel.textContent.trim() : "-") + " " +
             (labelStyle ? labelStyle.fontSize + " " + labelStyle.fontWeight : "-"),
           !!labelStyle && headLabel.textContent.trim() === "Today" &&
-            labelStyle.fontSize === "22px" && labelStyle.fontWeight === "600");
+          labelStyle.fontSize === "20px" && labelStyle.fontWeight === "600");
+        // CDT-890 AC5: the phone layout is a named panel set, audited at 390.
+        if (conf.audit === true) dsTokRows(screen, state);
         const needPill = document.getElementById("summary-mobile-badge");
         const pillGlyphs = needPill ? needPill.querySelectorAll("svg").length : 0;
         const glyphBox = needPill && needPill.firstElementChild
@@ -759,6 +764,14 @@
     const want = state === "collapsed" ? 60 : 224;
     row(screen, state, "rail-width", want + " px", rail.width.toFixed(2),
       Math.abs(rail.width - want) <= 1);
+
+    // CDT-890 AC3: the design-system matrix rows ride the staged flag only.
+    if (conf.ds === true) dsRows(screen, state);
+    // CDT-890 AC5: the computed-DOM token audit rides its own flag, so the
+    // AC5 screen set (the board, the timeline, the run detail overlay, the Run
+    // a ticket dialog, the phone) answers the audit without owing the AC3
+    // matrix's head/toolbar geometry, which the overlay pages do not ship.
+    if (conf.audit === true) dsTokRows(screen, state);
 
     // Nothing paints under the rail (CDT-763 AC overlap).
     const hits = [];
@@ -912,22 +925,23 @@
       // CDT-763-F3 (QA P3, ruling T3 / driver item G5 "same sizes"): the
       // board's filter chips, state toggles, and head verbs all wear the one
       // .b box, so every control on the board matches every other screen's.
-      const controls = Array.from(document.querySelectorAll('.runs-head .b'));
+      const controls = Array.from(document.querySelectorAll(
+      '.runs-head .b, .page-toolbar .b'));
       const box = controls.map((n) => n.getBoundingClientRect().height);
-      const offBox = box.filter((h) => Math.abs(h - 26) > 0.5).length;
+      const offBox = box.filter((h) => Math.abs(h - 28) > 0.5).length;
       row(screen, state, "kanban-controls-ride-the-b-height",
-        "every head verb: 26 px, the .b box",
+      "every head and toolbar verb: 28 px, the .b box",
         controls.length + " controls h=" +
           (box.length ? box[0].toFixed(2) : "-") + " off=" + offBox,
         controls.length >= 2 && offBox === 0);
       // CDT-868 AC3/AC8: the shared filter's value chips and the mode tabs ride
       // one box — the head's 24 px tab box — on every mode of the page.
       const chips = Array.from(document.querySelectorAll(
-        '.runs-head .runs-chip, .runs-head .page-modes .tab'));
+      '.page-toolbar .runs-chip, .page-toolbar .page-seg > *'));
       const cbox = chips.map((n) => n.getBoundingClientRect().height);
       const cOff = cbox.filter((h) => Math.abs(h - 24) > 0.5).length;
       row(screen, state, "runs-chips-ride-the-tab-height",
-        "every head chip and mode tab: 24 px, the tab box",
+      "every toolbar chip and segmented switch: 24 px, the segment box",
         chips.length + " chips h=" +
           (cbox.length ? cbox[0].toFixed(2) : "-") + " off=" + cOff,
         chips.length >= 5 && cOff === 0);
@@ -1010,9 +1024,9 @@
     if (document.body.dataset.view === "triage") {
       const h1 = document.querySelector(".inbox-title-h");
       const hr = h1 && visible(h1);
-      const wantLeft = rail.right + 20;
+      const wantLeft = rail.right + 24;
       row(screen, state, "needs-h1-at-head-padding",
-        "h1.left == rail.right + 20 (" + wantLeft.toFixed(0) + ") ±2",
+      "h1.left == rail.right + 24 (" + wantLeft.toFixed(0) + ") ±2",
         hr ? hr.left.toFixed(2) : "absent",
         !!hr && Math.abs(hr.left - wantLeft) <= 2);
       const pane = document.getElementById("inbox");
@@ -1103,13 +1117,20 @@
       const verb = document.getElementById("runs-run-ticket");
       const fr = filter && visible(filter);
       const vr2 = verb && visible(verb);
-      row(screen, state, "runs-filter-left-of-run-ticket",
-        "the Filter ghost sits left of Run ticket, one row, inside the fold",
-        fr && vr2 ? "filter.right=" + fr.right.toFixed(1) +
-          " verb.left=" + vr2.left.toFixed(1) + " tops=" +
-          (fr.top - vr2.top).toFixed(1) : "absent",
-        !!fr && !!vr2 && fr.right <= vr2.left + 0.5 &&
-          Math.abs(fr.top - vr2.top) <= 2 && fr.bottom <= innerH + 0.5);
+            // CDT-890 AC4: the shared filter left the head for the 40 px toolbar,
+            // so the law reads the toolbar's own box.
+            const toolbarEl = document.querySelector('.page-toolbar');
+            const toolbarBox = toolbarEl && visible(toolbarEl);
+      row(screen, state, "runs-filter-ends-the-toolbar",
+      "the Filter trigger ends the toolbar on the 24 px inset, inside its row and the fold, under the head's verb",
+      fr && vr2 ? "filter.right=" + fr.right.toFixed(1) + "/" +
+      (toolbarBox ? (toolbarBox.right - 24).toFixed(1) : "-") +
+      " verb.bottom=" + vr2.bottom.toFixed(1) + "/" +
+      (toolbarBox ? toolbarBox.top.toFixed(1) : "-") : "absent",
+      !!fr && !!vr2 && !!toolbarBox &&
+      Math.abs(fr.right - (toolbarBox.right - 24)) <= 1 &&
+      fr.top >= toolbarBox.top - 0.5 && fr.bottom <= toolbarBox.bottom + 0.5 &&
+      fr.bottom <= innerH + 0.5 && vr2.bottom <= toolbarBox.top + 0.5);
       // CDT-763-F4 (ruling T14, driver item RUNS): the row is the artboard's
       // six cells — the state icon, the key, the title, the status word, the
       // host chip, the age (chief-linear runs.html:8) — the status cell wearing
@@ -1144,9 +1165,9 @@
           wordy === 0 && chipOrder === 0);
       const rowBoxes = rows2.map((n) => n.getBoundingClientRect());
       const offHeight = rowBoxes.filter(
-        (r) => Math.abs(r.height - 38) > 0.5).length;
-      row(screen, state, "board-row-is-the-artboards-38px-row",
-        "every row 38 px tall (ui.css:41, the artboard's row)",
+        (r) => Math.abs(r.height - 36) > 0.5).length;
+      row(screen, state, "board-row-is-the-36px-row",
+        "every row 36 px tall (the design system's --row-h)",
         rowBoxes.length + " rows h=" +
           (rowBoxes.length ? rowBoxes[0].height.toFixed(2) : "-") +
           " off=" + offHeight,
@@ -1230,7 +1251,7 @@
       // CDT-867 AC2: the runs head opens with the breadcrumb, so the 20 px
       // inset belongs to the head's first painted item and the page title
       // rides the bar's centre line beside it (runs-timeline.html:20).
-      const lead = head && head.querySelector(".page-crumb, .page-title");
+      const lead = head && head.querySelector(".page-title");
       const lr = lead && visible(lead);
       const centreOff = (tr2 && hr)
         ? (tr2.top + tr2.height / 2) - (hr.top + hr.height / 2) : NaN;
@@ -1240,7 +1261,7 @@
       const act = head && head.querySelector("[data-run-ticket-open]");
       const ar = act && visible(act);
       row(screen, state, "timeline-head-is-the-shared-head",
-        "44 px bar, the head's first item on the 20 px inset, the title on the bar's centre line, 1 px rule, the verb on the 16 px right inset, the data line clear of it",
+      "48 px bar, the head's first item on the 24 px inset, the title on the bar's centre line, 1 px rule, the verb on the 24 px right inset, the data line clear of it",
         hr ? "h=" + hr.height.toFixed(2) +
           " lead=" + (lr ? (lr.left - hr.left).toFixed(2) : "-") +
           " title.mid=" + (Number.isNaN(centreOff) ? "-" : centreOff.toFixed(2)) +
@@ -1248,10 +1269,10 @@
           " verb.right=" + (ar ? ar.right.toFixed(2) : "-") +
           "/" + (hr ? (hr.right - 16).toFixed(2) : "-") +
           " meta=" + (mr && ar ? (mr.right <= ar.left ? "clear" : "over") : "-") : "absent",
-        !!hr && !!lr && !!tr2 && !!mr && !!ar && Math.abs(hr.height - 44) <= 0.5 &&
-          Math.abs(lr.left - hr.left - 20) <= 1 && Math.abs(centreOff) <= 1 &&
-          hcs.borderBottomWidth === "1px" && Math.abs(ar.right - (hr.right - 16)) <= 1 &&
-          mr.right <= ar.left);
+        !!hr && !!lr && !!tr2 && !!ar && Math.abs(hr.height - 48) <= 0.5 &&
+        Math.abs(lr.left - hr.left - 24) <= 1 && Math.abs(centreOff) <= 1 &&
+        hcs.borderBottomWidth === "1px" && Math.abs(ar.right - (hr.right - 24)) <= 1 &&
+        (!mr || mr.right <= ar.left));
 
       const lanes = Array.from(document.querySelectorAll(".timeline-lane"));
       const frame = document.querySelector(".timeline-frame");
@@ -1302,10 +1323,10 @@
       const subOff = subs.filter((n, i) => {
         const c = getComputedStyle(n);
         return parseFloat(c.fontSize) !== 13 || c.textOverflow !== "ellipsis" ||
-          Math.abs(subBoxes[i].width - 122) > 1;
-      }).length;
-      row(screen, state, "timeline-title-cell-122-13px",
-        "the title cell: 122 px, 13 px, ellipsis (no hard cut)",
+          Math.abs(subBoxes[i].width - 118) > 1;
+          }).length;
+          row(screen, state, "timeline-title-cell-118-13px",
+          "the title cell: 118 px, 13 px, ellipsis (no hard cut)",
         subs.length + " titles off=" + subOff + " w=" +
           (subBoxes.length ? subBoxes[0].width.toFixed(2) : "-") + " fs=" +
           (subs.length ? getComputedStyle(subs[0]).fontSize : "-") + " clip=" +
@@ -1338,8 +1359,8 @@
       pitches.push(b.y - a.y);
     }
     const pitchOk = pitches.length > 0 &&
-      pitches.every((p) => Math.abs(p - 29) <= 2);
-    row(screen, "expanded", "rail-item-pitch-29", "29 px",
+    pitches.every((p) => Math.abs(p - 32) <= 2);
+    row(screen, "expanded", "rail-item-pitch-32", "32 px (the 28 px row + the 4 px nav gap)",
       pitches.length
         ? [...new Set(pitches.map((p) => p.toFixed(1)))].join(",") + " px"
         : "absent",
@@ -1347,9 +1368,9 @@
     const glyph = document.querySelector(".brand-glyph");
     const g = glyph && visible(glyph);
     const cy = g ? g.y + g.height / 2 : NaN;
-    row(screen, "expanded", "logo-y-26", "centre y 26",
-      Number.isNaN(cy) ? "absent" : cy.toFixed(1),
-      !Number.isNaN(cy) && Math.abs(cy - 26) <= 2);
+    row(screen, "expanded", "logo-y-24", "centre y 24 (the 48 px brand row)",
+    Number.isNaN(cy) ? "absent" : cy.toFixed(1),
+    !Number.isNaN(cy) && Math.abs(cy - 24) <= 2);
     const conn = document.getElementById("conn");
     const toggle = document.getElementById("sidebar-toggle");
     const cr = conn && visible(conn);
@@ -1418,6 +1439,379 @@
       "the control's own center hit resolves to the control",
       owned ? desc(hit) : (hit ? desc(hit) : "null"),
       owned);
+  }
+
+  // CDT-890 AC3: the design-system rows. The lane runs these on the staged
+  // design-system matrix only (stage.sh's CHIEF_STAGE_DS flag) — Runs (list),
+  // Needs you, Chat, and Today, in light and dark, at the true 1440x900 and
+  // 1280x820 desktop frames. The laws are the system's own numbers: the 48 px
+  // header and brand row on one bottom edge, one row centre, the 28 px control
+  // and the 24 px segment, the shared x of title, toolbar, and list, the 36 px
+  // list row's centring and its text baselines, and no cut label.
+  function dsRows(screen, state) {
+    const CENTRE = 0.5;
+    // The staged DOM keeps every view's head in the tree; the law reads the
+    // page's visible one.
+    const head = Array.from(document.querySelectorAll(".page-head"))
+      .find((n) => visible(n)) || null;
+    const hr = head && visible(head);
+    const brand = document.querySelector(".brand");
+    const br = brand && visible(brand);
+    row(screen, state, "ds-header-48-brand-48",
+      "the page header and the brand row are 48 px and share one bottom edge (\u00b10.5 px)",
+      hr && br ? "head=" + hr.height.toFixed(2) + " brand=" + br.height.toFixed(2) +
+        " d.bottom=" + (hr.bottom - br.bottom).toFixed(2) : "absent",
+      !!hr && !!br && Math.abs(hr.height - 48) <= CENTRE &&
+        Math.abs(br.height - 48) <= CENTRE &&
+        Math.abs(hr.bottom - br.bottom) <= CENTRE);
+
+    // Every visible header and toolbar child sits on its row's centre line.
+    const rowsBox = [];
+    if (hr) rowsBox.push(["head", head, hr]);
+    const toolbar = document.querySelector(".page-toolbar");
+    const tr = toolbar && visible(toolbar);
+    if (tr) rowsBox.push(["toolbar", toolbar, tr]);
+    rowsBox.forEach((entry) => {
+      const name = entry[0], box = entry[1], rect = entry[2];
+      const kids = Array.from(box.children).filter((n) => visible(n));
+      const centre = rect.top + rect.height / 2;
+      const off = kids.filter((n) => {
+        const r = n.getBoundingClientRect();
+        return Math.abs((r.top + r.height / 2) - centre) > CENTRE;
+      }).map((n) => desc(n) + "@" +
+        ((n.getBoundingClientRect().top + n.getBoundingClientRect().height / 2) -
+          centre).toFixed(2));
+      row(screen, state, "ds-" + name + "-row-centre",
+        "every visible " + name + " child's centre is within 0.5 px of the row centre",
+        kids.length + " children off=" + (off.length ? off.join(",") : "0"),
+        kids.length >= 2 && off.length === 0);
+    });
+
+    // One control height: 28 px in the head and the toolbar; the segmented
+    // switches and the filter chips ride the 24 px box.
+    const ctl = Array.from(document.querySelectorAll(
+      '.page-head .b, .page-toolbar .b'));
+    const ctlOff = ctl.filter((n) => {
+      const r = visible(n);
+      return !!r && Math.abs(r.height - 28) > CENTRE;
+    }).map((n) => desc(n) + "=" + n.getBoundingClientRect().height.toFixed(2));
+    row(screen, state, "ds-controls-are-28px",
+      "every header and toolbar control is 28 px (\u00b10.5 px)",
+      ctl.length + " controls off=" + (ctlOff.length ? ctlOff.join(",") : "0"),
+      ctl.length >= 1 && ctlOff.length === 0);
+    const seg = Array.from(document.querySelectorAll(
+      '.page-toolbar .page-seg > *, .page-toolbar .runs-chip'));
+    const segOff = seg.filter((n) => {
+      const r = visible(n);
+      return !!r && Math.abs(r.height - 24) > CENTRE;
+    }).map((n) => desc(n) + "=" + n.getBoundingClientRect().height.toFixed(2));
+    row(screen, state, "ds-segments-are-24px",
+      "every segmented switch and filter chip is 24 px (\u00b10.5 px)",
+      seg.length + " segments off=" + (segOff.length ? segOff.join(",") : "0"),
+      seg.length >= 1 && segOff.length === 0);
+
+    // The shared x: the head's title, the toolbar's first control, and the
+    // page's first content column start on one edge.
+    const title = head && head.querySelector(".page-title");
+    const titleR = title && visible(title);
+    const firstControl = toolbar
+      ? Array.from(toolbar.querySelectorAll(
+          ".page-seg, .page-modes, .runs-filter-menu, .b")).filter((n) => visible(n))[0]
+      : null;
+    const fcR = firstControl && visible(firstControl);
+    const firstCol = dsFirstContentColumn();
+    const ownsToolbar = screen === "Runs";
+    row(screen, state, "ds-shared-x",
+      "the head title, the toolbar's first control, and the first content column share one x (\u00b10.5 px)",
+      "title=" + (titleR ? titleR.left.toFixed(2) : "-") +
+        " toolbar=" + (fcR ? fcR.left.toFixed(2) : "-") +
+        " content=" + (Number.isNaN(firstCol) ? "-" : firstCol.toFixed(2)),
+      !!titleR && !!hr && Math.abs((titleR.left - hr.left) - 24) <= CENTRE &&
+        // Runs owns row 2 (AC4), so its toolbar's first control is measured:
+        // a head with no toolbar to align with fails the law, it does not pass.
+        (!ownsToolbar || (!!fcR && Math.abs(fcR.left - titleR.left) <= CENTRE)) &&
+        !Number.isNaN(firstCol) && Math.abs(firstCol - titleR.left) <= CENTRE);
+
+    // No header or toolbar label is cut: the box shows all the text it holds.
+    const cut = [];
+    document.querySelectorAll(".page-head *, .page-toolbar *").forEach((n) => {
+      const r = visible(n);
+      if (!r) return;
+      if (n.scrollWidth > n.clientWidth + 0.5) cut.push(desc(n));
+    });
+    row(screen, state, "ds-no-cut-label",
+      "no header or toolbar element has scrollWidth > clientWidth",
+      cut.length ? cut.slice(0, 5).join(",") : "none",
+      cut.length === 0);
+
+    // The list row: 36 px, its visible children centred, and its text columns
+    // on one baseline.
+    const listRows = Array.from(document.querySelectorAll(
+      '.board-row, .timeline-lane, a.line')).filter((n) => visible(n));
+    // The Needs inbox row is the artboard's two-line row: it pays the 36 px row
+    // token as its floor and grows with its own second line. It is measured
+    // against that floor, and the law is non-vacuous — the Needs page owns it.
+    const inboxRows = Array.from(document.querySelectorAll(".inbox-row"))
+      .filter((n) => visible(n));
+    const inboxOff = inboxRows.filter((n) => {
+      const r = n.getBoundingClientRect();
+      const floor = parseFloat(getComputedStyle(n).minHeight) || 0;
+      return r.height < 36 - CENTRE || Math.abs(floor - 36) > CENTRE;
+    }).map((n) => desc(n) + "=" + n.getBoundingClientRect().height.toFixed(2) +
+      "/min " + (getComputedStyle(n).minHeight || "-"));
+    row(screen, state, "ds-inbox-row-rides-the-36px-floor",
+      "every inbox row is at least the 36 px row token, which it declares",
+      inboxRows.length + " rows off=" + (inboxOff.length ? inboxOff.join(",") : "0"),
+      (screen === "Needs" ? inboxRows.length > 0 : true) && inboxOff.length === 0);
+    const cardRows = [];
+    const rowOff = listRows.filter((n) => {
+      const r = n.getBoundingClientRect();
+      return Math.abs(r.height - 36) > CENTRE;
+    }).map((n) => desc(n) + "=" + n.getBoundingClientRect().height.toFixed(2));
+    // Runs and Today own the single-line list row in this system (AC4, AC5), so
+    // a measurement that finds none measured nothing — that is a FAIL, not a
+    // pass. Needs you answers with its own inbox-row floor law above.
+    const ownsRows = screen === "Runs" || screen === "Today";
+    row(screen, state, "ds-list-row-36px",
+      "every list row is 36 px tall (\u00b10.5 px)",
+      listRows.length + " rows off=" + (rowOff.length ? rowOff.join(",") : "0"),
+      (!ownsRows || listRows.length > 0) && rowOff.length === 0);
+    const rowCentred = [];
+    listRows.concat(cardRows).slice(0, 4).forEach((n) => {
+      const r = n.getBoundingClientRect();
+      const centre = r.top + r.height / 2;
+      Array.from(n.children).forEach((kid) => {
+        const kr = visible(kid);
+        if (!kr) return;
+        if (Math.abs((kr.top + kr.height / 2) - centre) > CENTRE) {
+          rowCentred.push(desc(kid) + "@" +
+            ((kr.top + kr.height / 2) - centre).toFixed(2));
+        }
+      });
+    });
+    row(screen, state, "ds-list-row-centre",
+      "every list row centres its visible children (\u00b10.5 px)",
+      rowCentred.length ? rowCentred.slice(0, 5).join(",") : "centred",
+      rowCentred.length === 0);
+    // The baseline of a text column is the bottom of its first line box, read
+    // from a Range over its own text; two columns of one row share it.
+    const baseline = (n) => {
+      const node = Array.from(n.childNodes).find((c) =>
+        c.nodeType === 3 && c.textContent.trim());
+      if (!node) return NaN;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = Array.from(range.getClientRects()).filter((q) => q.height > 0);
+      return rects.length ? rects[0].bottom : NaN;
+    };
+    const baseOff = [];
+    const kind = (n) => {
+      const c = getComputedStyle(n);
+      return c.fontSize + "/" + c.fontFamily;
+    };
+    listRows.slice(0, 4).forEach((n) => {
+      const texts = Array.from(n.children).filter((kid) =>
+        visible(kid) && !Number.isNaN(baseline(kid)));
+      for (let i = 1; i < texts.length; i += 1) {
+        if (kind(texts[i]) !== kind(texts[i - 1])) continue;
+        if (Math.abs(baseline(texts[i]) - baseline(texts[i - 1])) > CENTRE) {
+          baseOff.push(desc(texts[i - 1]) + "\u00d7" + desc(texts[i]) + "=" +
+            (baseline(texts[i]) - baseline(texts[i - 1])).toFixed(2));
+        }
+      }
+    });
+    row(screen, state, "ds-list-row-baseline",
+      "neighbouring text columns of one list row share a baseline (\u00b10.5 px)",
+      baseOff.length ? baseOff.slice(0, 5).join(",") : "one baseline",
+      baseOff.length === 0);
+  }
+
+  // CDT-890 AC5: the computed-DOM token audit. Every named panel that the
+  // design system claims (the rail, the page head, the Runs toolbar, the Runs
+  // list / board / timeline, the run detail overlay, the Run a ticket dialog,
+  // the Needs inbox, the chat, the digest, the rail foot, and the phone's
+  // layout) is walked in the measured DOM and every visible box inside it must
+  // read the system: a colour, font size, leading, weight, radius, and spacing
+  // value that equals a value the theme's own token set declares. The audit
+  // reads the tokens the browser resolved on :root / body.dark, so an inline
+  // style the JS writes, a literal a media query carries, or a page's own
+  // leftover value is a finding — the sheet-level lint cannot see those.
+  //
+  // Rows: one per panel per law, `ds-tok-<panel>-<law>`; a named panel that is
+  // in the page's DOM emits its rows, and a screen whose expected panel is
+  // absent emits `ds-tok-<panel>-present` as a FAIL (fail closed).
+  function dsTokenSets() {
+    const cs = getComputedStyle(document.documentElement);
+    const sets = {
+      colour: new Set(), size: new Set(), lead: new Set(), weight: new Set(),
+      radius: new Set(), len: new Set()
+    };
+    const normColour = (v) => {
+      let m = /^#([0-9a-f]{6})$/i.exec(v);
+      if (m) {
+        const n = parseInt(m[1], 16);
+        return "rgb(" + [(n >> 16) & 255, (n >> 8) & 255, n & 255].join(", ") + ")";
+      }
+      m = /^#([0-9a-f]{3})$/i.exec(v);
+      if (m) {
+        const h = m[1];
+        const t = (c) => parseInt(c + c, 16);
+        return "rgb(" + [t(h[0]), t(h[1]), t(h[2])].join(", ") + ")";
+      }
+      m = /^rgba?\(([^)]*)\)$/.exec(v);
+      if (m) {
+        const parts = m[1].split(",").map((x) => x.trim());
+        const a = parts.length > 3 ? " " + parseFloat(parts[3]) : "";
+        return "rgb" + (a ? "a" : "") + "(" + parts.slice(0, 3).map((x) => parseFloat(x))
+          .join(", ") + "," + a + ")";
+      }
+      return null;
+    };
+    for (const name of cs) {
+      if (name.indexOf("--") !== 0) continue;
+      const v = cs.getPropertyValue(name).trim();
+      if (!v) continue;
+      const colour = normColour(v);
+      if (colour) sets.colour.add(colour);
+      const px = /^(\d+(?:\.\d+)?)px$/.exec(v);
+      if (px) {
+        const n = parseFloat(px[1]);
+        sets.len.add(n);
+        if (name.indexOf("--t-") === 0) sets.size.add(n);
+        if (name.indexOf("--lh-") === 0) sets.lead.add(n);
+        if (name.indexOf("--r-") === 0) sets.radius.add(n);
+      }
+      // A weight token is a bare number (`--w-body: 400`), not a length.
+      if (name.indexOf("--w-") === 0 && /^\d+(\.\d+)?$/.test(v)) {
+        sets.weight.add(parseFloat(v));
+      }
+      if (name.indexOf("--r-") === 0 && /^\d+(\.\d+)?%$/.test(v)) sets.radius.add(v);
+    }
+    return sets;
+  }
+
+  // The panels the design system names, per AC5. Each entry is the panel's
+  // short name and the selector that finds it in the staged page.
+  const DS_PANELS = [
+    ["rail", "nav.viewnav"],
+    ["head", ".page-head"],
+    ["toolbar", ".page-toolbar"],
+    ["list", "#runs-scroll-list"],
+    ["board", "#runs-scroll-board"],
+    ["timeline", "#runs-scroll-timeline"],
+    ["detail", "#detail"],
+    ["run-ticket", "#run-ticket"],
+    ["inbox", "#inbox"],
+    ["chat", ".chat-view"],
+    ["digest", ".summary-wrap"],
+    ["foot", ".rail-foot"]
+  ];
+
+  function dsTokRows(screen, state) {
+    const sets = dsTokenSets();
+    const pxNum = (v) => (/^-?\d+(?:\.\d+)?px$/.test(v) ? parseFloat(v) : null);
+    DS_PANELS.forEach((entry) => {
+      const name = entry[0];
+      const nodes = Array.from(document.querySelectorAll(entry[1]))
+        .filter((n) => visible(n));
+      if (nodes.length === 0) return;
+      const kids = [];
+      nodes.forEach((n) => {
+        kids.push(n);
+        Array.from(n.querySelectorAll("*")).forEach((k) => kids.push(k));
+      });
+      const box = kids.filter((n) => visible(n));
+
+      const colourOff = [];
+      const typeOff = [];
+      const radiusOff = [];
+      const spaceOff = [];
+      box.forEach((n) => {
+        const c = getComputedStyle(n);
+        ["color", "backgroundColor", "borderTopColor", "borderRightColor",
+          "borderBottomColor", "borderLeftColor"].forEach((prop) => {
+          const v = c[prop];
+          const m = /^rgba?\(([^)]*)\)$/.exec(v);
+          if (!m) return;
+          const parts = m[1].split(",").map((x) => x.trim());
+          if (parts.length > 3 && parseFloat(parts[3]) === 0) return; // transparent
+          const key = "rgb" + (parts.length > 3 ? "a" : "") + "(" +
+            parts.slice(0, 3).map((x) => parseFloat(x)).join(", ") +
+            (parts.length > 3 ? ", " + parseFloat(parts[3]) : "") + ")";
+          if (!sets.colour.has(key)) colourOff.push(desc(n) + ":" + prop + "=" + v);
+        });
+        const size = pxNum(c.fontSize);
+        if (size !== null && !sets.size.has(size)) {
+          typeOff.push(desc(n) + ":font-size=" + c.fontSize);
+        }
+        const lead = pxNum(c.lineHeight);
+        if (lead !== null && !sets.lead.has(lead) && c.lineHeight !== "normal") {
+          typeOff.push(desc(n) + ":line-height=" + c.lineHeight);
+        }
+        const w = parseFloat(c.fontWeight);
+        if (!Number.isNaN(w) && !sets.weight.has(w)) {
+          typeOff.push(desc(n) + ":font-weight=" + c.fontWeight);
+        }
+        ["borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius",
+          "borderBottomRightRadius"].forEach((prop) => {
+          const v = c[prop];
+          const n2 = pxNum(v);
+          if (n2 === null || n2 === 0) return;
+          if (!sets.radius.has(n2) && !sets.radius.has(v)) {
+            radiusOff.push(desc(n) + ":" + prop + "=" + v);
+          }
+        });
+        // Padding and gap only: a computed margin carries the USED value, so
+        // an `auto` margin (the rail's dot, a centred chip) resolves to a
+        // layout px the token set names no name for. The sheet-level lint is
+        // the law over margin declarations (AC2).
+        ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+          "rowGap", "columnGap"].forEach((prop) => {
+          const v = c[prop];
+          const n2 = pxNum(v);
+          if (n2 === null || n2 === 0) return;
+          if (!sets.len.has(n2)) spaceOff.push(desc(n) + ":" + prop + "=" + v);
+        });
+      });
+      const emit = (law, want, list) => row(screen, state,
+        "ds-tok-" + name + "-" + law, want,
+        list.length ? list.length + " off: " + list.slice(0, 4).join(", ")
+          : box.length + " boxes on token values",
+        list.length === 0);
+      emit("colour", "every painted colour is a theme token value", colourOff);
+      emit("type", "every size, leading, and weight is a type token", typeOff);
+      emit("radius", "every radius is a radius token", radiusOff);
+      emit("space", "every padding and gap is a length token", spaceOff);
+    });
+  }
+
+  // The page's first content column, per view: the Runs list's first cell, the
+  // inbox's first row cell, the chat thread's content edge, the digest's.
+  function dsFirstContentColumn() {
+    const view = document.body.dataset.view;
+    if (view === "runs") {
+      const r = document.querySelector(".board-row");
+      const first = r && Array.from(r.children).filter((c) => visible(c))[0];
+      const box = first && visible(first);
+      return box ? box.left : NaN;
+    }
+    if (view === "triage") {
+      const r = document.querySelector(".inbox-row");
+      const first = r && Array.from(r.children).filter((c) => visible(c))[0];
+      const box = first && visible(first);
+      return box ? box.left : NaN;
+    }
+    if (view === "chat") {
+      const t = document.querySelector(".chat-thread");
+      const box = t && visible(t);
+      return box ? box.left + parseFloat(getComputedStyle(t).paddingLeft) : NaN;
+    }
+    if (view === "summary") {
+      const w = document.querySelector(".summary-wrap");
+      const box = w && visible(w);
+      return box ? box.left + parseFloat(getComputedStyle(w).paddingLeft) : NaN;
+    }
+    return NaN;
   }
 
   (async () => {

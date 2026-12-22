@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+<!-- CDT-890 AC3 (SCOPE-Q-6, reworked): the one parameterized desktop frame.
+     chromium 156 in chief-conformance:cdt-714 reserves 143 px of window chrome
+     inside --window-size, so a true 1440x900 layout viewport rides an iframe of
+     exactly that size at --window-size=1440,1043 (the 1280x820 frame at
+     1280,963). The lane names the size in the frame's query (?w=1440&h=900), so
+     the desktop frames are one file; the channel copy is the shared
+     frame-copy.js, the same script frame390.html runs. frame-desktop.html stays
+     the render lane's 1280x820 shot frame — it draws the render's proof channel
+     (#conf-render) instead of the geometry rows. -->
+<body style="margin:0">
+<iframe id="f" src="index.html" scrolling="no" style="border:0;display:block"></iframe>
+<pre id="conf-geometry">pending</pre>
+<!-- CDT-890 AC5: the harness-fault channel rides the frame too — the lane reads
+     this element and fails the framed run when the page inside faulted. -->
+<pre id="conformance-error"></pre>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var w = parseInt(q.get("w"), 10) || 1440;
+  var h = parseInt(q.get("h"), 10) || 900;
+  var box = document.getElementById("f");
+  box.setAttribute("width", String(w));
+  box.setAttribute("height", String(h));
+})();
+</script>
+<script src="frame-copy.js"></script>
+</body>
+</html>

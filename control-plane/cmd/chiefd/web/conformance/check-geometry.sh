@@ -34,6 +34,13 @@ set -euo pipefail
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WEB=$(CDPATH= cd -- "$HERE/.." && pwd)
 IMAGE=chief-conformance:cdt-714
+# The sanctioned container client (the Chief render lanes' rule, CDT-867 AC8):
+# DOCKER_BIN names it; the default is the host's docker on PATH and, on a host
+# without one, the sanctioned /home/devteam/bin/docker. DOCKER_HOST is inherited
+# as every Chief lane inherits it — on this host the socket is
+# unix:///run/user/2000/docker.sock; the smoke job's ubuntu-latest runner has
+# docker on PATH and its own default socket, so the lane overrides nothing.
+DOCKER_BIN=${DOCKER_BIN:-$(command -v docker 2>/dev/null || printf '%s' /home/devteam/bin/docker)}
 
 # The fixed I/O root needs the repo. Fail closed when the checkout is absent —
 # every caller of this lane runs inside one. Resolve from $HERE, not the cwd,
@@ -57,6 +64,52 @@ GEOM_SCREENS=${GEOM_SCREENS:-"Runs Needs Today Kanban Timeline Chat"}
 # (CDT-763-F3 N3): the views whose artboard draws a fixed side pane — the needs
 # inbox, the console det, the detail pane, the timeline's label column.
 GEOM_390_SCREENS=${GEOM_390_SCREENS:-"Needs Detail Timeline"}
+# CDT-890 AC3 (SCOPE-Q-6): the design-system matrix. The four pages the ticket
+# names, in light and dark, at the true 1440x900 frame and the 1280x820 frame.
+DS_SCREENS=${DS_SCREENS:-"Runs Needs Chat Today"}
+DS_THEMES=${DS_THEMES:-"light dark"}
+# CDT-890 AC5: the computed-DOM token audit's screen set — every page and
+# panel AC5 names, at the 1440 frame, plus the phone's own screens at 390 px
+# (the frame390.html run, where the page reads innerWidth 390). The audit
+# reads the built DOM's computed values; it rides its own staged flag
+# (CHIEF_STAGE_AUDIT) so the overlay pages answer the audit without owing the
+# AC3 matrix's head/toolbar geometry.
+DS5_SCREENS=${DS5_SCREENS:-"Runs Kanban Timeline Detail RunTicket Needs Chat Today"}
+DS5_390_SCREENS=${DS5_390_SCREENS:-"Phone PhoneNeeds PhoneDetail"}
+# The panels AC5 names, per screen — the audit fails closed when a named
+# panel emits no row, so a screen that stopped rendering its panel is a FAIL
+# and not a quiet pass.
+ds5_panels() {
+  case "$1" in
+    Runs) echo "rail head toolbar list foot" ;;
+    Kanban) echo "rail head toolbar board foot" ;;
+    Timeline) echo "rail head toolbar timeline foot" ;;
+    Detail) echo "rail detail" ;;
+    RunTicket) echo "rail run-ticket" ;;
+    Needs) echo "rail head inbox foot" ;;
+    Chat) echo "rail head chat foot" ;;
+    Today) echo "rail head digest foot" ;;
+    Phone) echo "rail head digest" ;;
+    PhoneNeeds) echo "rail head inbox" ;;
+    # CDT-890 AC5 rework: the phone's Detail screen IS the run-detail sheet
+    # (measure.js drives the Runs list with openDetail), so the panel the audit
+    # names there is the sheet — the triage set measured the page the screen
+    # does not name.
+    PhoneDetail) echo "detail" ;;
+    *) echo "" ;;
+  esac
+}
+# Every design-system law geometry.js emits; the self-test proves each one fires.
+DS_TOKENS="ds-header-48-brand-48 ds-head-row-centre ds-toolbar-row-centre \
+ds-controls-are-28px ds-segments-are-24px ds-shared-x ds-no-cut-label \
+ds-list-row-36px ds-list-row-centre ds-list-row-baseline \
+ds-inbox-row-rides-the-36px-floor"
+# The AC5 audit laws the synthetic phone page must break — the phone's own
+# fail-closed proof (CDT-890 AC5 rework).
+DS5_PHONE_TOKENS="ds-tok-detail-colour ds-tok-detail-space"
+# chromium 156 reserves this much window chrome inside --window-size (measured),
+# so a frame that lays the page out at WxH runs at --window-size=W,(H+CHROME_PX).
+CHROME_PX=143
 
 # The row format (QA r3 F7): every row names its screen, so a FAIL is
 # attributable — screen state token expected actual verdict.
@@ -76,17 +129,43 @@ emit_rows() { # screen json-file — one row per driver row
   done < <(jq -r '.rows[] | [.screen, .state, .token, .expected, .actual, .verdict] | @tsv' "$f")
 }
 
-# run_dump: the pinned invocation of SPEC-048 M4 (the mount-source clause
-# amended by CDT-785), with the SPEC-049 M2 mount shape — the fixed I/O root
-# is the only mount source, and the page sits below /work at its stable
-# staging subdirectory.
-run_dump() { # staging subdir under $IO, window WxH, out file
-  local sub="$1" win="$2" out="$3"
-  docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp \
-    -e HOME=/tmp -v "$IO:/work:ro" "$IMAGE" \
-    chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-    --user-data-dir=/tmp/p --window-size="$win" --virtual-time-budget=500 \
-    --dump-dom "file:///work/$sub/index.html" >"$out" 2>"$out.stderr"
+# dump_geometry: the one pinned invocation of SPEC-048 M4 (the mount-source
+# clause amended by CDT-785) with the SPEC-049 M2 mount shape — the fixed I/O
+# root is the only mount source, and the page sits below /work at its stable
+# staging subdirectory. Every screen shape (the plain page, the 390 px frame,
+# the design-system frames, the synthetic self-test page) runs and extracts
+# through here; each caller owns its rows (CDT-890 rework: Copy-extract,
+# SPEC-003). Sets G_JSON (the geometry JSON path), G_ERR (the harness-fault
+# text, empty when clean), and G_WHY (why a failed run failed).
+G_JSON=""
+G_ERR=""
+G_WHY=""
+dump_geometry() { # staging subdir, page under /work, window WxH, time budget
+  local sub="$1" page="$2" win="$3" budget="$4" out json
+  G_JSON=""
+  G_ERR=""
+  G_WHY=""
+  out="$WORK/$sub.dump"
+  if ! "$DOCKER_BIN" run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp \
+      -e HOME=/tmp -v "$IO:/work:ro" "$IMAGE" \
+      chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
+      --allow-file-access-from-files \
+      --user-data-dir=/tmp/p --window-size="$win" --virtual-time-budget="$budget" \
+      --dump-dom "file:///work/$sub/$page" >"$out" 2>"$out.stderr"; then
+    G_WHY="the run failed: $(head -2 "$out.stderr" | tr '\n' ' ')"
+    return 1
+  fi
+  json="$WORK/$sub.json"
+  sed -n 's/.*<pre id="conf-geometry">\([^<]*\)<\/pre>.*/\1/p' "$out" | head -1 >"$json"
+  # A frame that copied nothing leaves its own channel at "pending": the page
+  # inside never measured, which is the same fault as an absent channel.
+  if [ ! -s "$json" ] || [ "$(tr -d ' \t\n' <"$json")" = "pending" ]; then
+    G_WHY="absent from the dump — the page never measured"
+    return 1
+  fi
+  G_JSON="$json"
+  G_ERR=$(sed -n 's/.*<pre id="conformance-error">\([^<]*\)<\/pre>.*/\1/p' "$out" | head -1)
+  return 0
 }
 
 # stage_geometry: stage the live side and append the driver after measure.js,
@@ -102,7 +181,7 @@ stage_geometry() { # screen dest-dir — prints the staged tree
 }
 
 # AC7: fail closed, naming the image, before any row output.
-if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+if ! "$DOCKER_BIN" image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "FAIL: chief-conformance:cdt-714 image is absent — the geometry lane cannot run (AC7)" >&2
   exit 1
 fi
@@ -128,26 +207,18 @@ printf "$ROWFMT" screen state token expected actual result
 # Staging lands in the stable subdirectory "$WORK/$s-$label" (SPEC-049 M2 —
 # the same path every run, overwritten); the mount stays the fixed root.
 run_screen() { # screen win(w,h) label
-  local s="$1" wh="$2" label="$3" sub d out json err
+  local s="$1" wh="$2" label="$3" sub d
   sub="$s-$label"
   d=$(stage_geometry "$s" "$WORK/$sub") || return 0
-  out="$WORK/$sub.dump"
-  if ! run_dump "$sub" "$wh" "$out"; then
-    row "$s" "$label" "container-run" "exit 0 ($label)" "the run failed: $(head -2 "$out.stderr" | tr '\n' ' ')" "FAIL"
+  if ! dump_geometry "$sub" index.html "$wh" 500; then
+    row "$s" "$label" "container-run" "exit 0 ($label)" "$G_WHY" "FAIL"
     return 0
   fi
-  json="$WORK/$sub.json"
-  sed -n 's/.*<pre id="conf-geometry">\([^<]*\)<\/pre>.*/\1/p' "$out" | head -1 >"$json"
-  if [ ! -s "$json" ]; then
-    row "$s" "$label" "conf-geometry" "the geometry JSON ($label)" "absent from the dump" "FAIL"
+  if [ -n "$G_ERR" ]; then
+    row "$s" "$label" "harness-fault" "no fault ($label)" "$G_ERR" "FAIL"
     return 0
   fi
-  err=$(sed -n 's/.*<pre id="conformance-error">\([^<]*\)<\/pre>.*/\1/p' "$out" | head -1)
-  if [ -n "$err" ]; then
-    row "$s" "$label" "harness-fault" "no fault ($label)" "$err" "FAIL"
-    return 0
-  fi
-  emit_rows "$s" "$json"
+  emit_rows "$s" "$G_JSON"
 }
 
 # run_screen_390: the phone's true 390 px viewport (CDT-763-F1, ruling T2).
@@ -163,40 +234,24 @@ run_screen() { # screen win(w,h) label
 # desktop screens were never measured there, so a fixed desktop column in the
 # needs inbox and the console det shipped past the frame.
 run_screen_390() { # screen label
-  local s="$1" label="$2" sub d out json err rows
+  local s="$1" label="$2" sub d rows token
   sub="$s-$label"
   d=$(bash "$HERE/stage.sh" live "$s" "$WORK/$sub") || return 0
-  cp "$HERE/geometry.js" "$HERE/frame390.html" "$d/"
+  cp "$HERE/geometry.js" "$HERE/frame390.html" "$HERE/frame-copy.js" "$d/"
   sed -e 's#</body>#<script src="geometry.js"></script></body>#' \
     "$d/index.html" >"$d/index.geom" && mv "$d/index.geom" "$d/index.html"
-  out="$WORK/$sub.dump"
-  # The one mount is the fixed I/O root (SPEC-049 M2); the frame and its page
-  # sit below /work in the run-stable staging subdirectory.
-  if ! docker run --rm --network=none --user 1000:1000 --read-only --tmpfs /tmp \
-      -e HOME=/tmp -v "$IO:/work:ro" "$IMAGE" \
-      chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-      --allow-file-access-from-files \
-      --user-data-dir=/tmp/p --window-size=1280,900 --virtual-time-budget=3000 \
-      --dump-dom "file:///work/$sub/frame390.html" >"$out" 2>"$out.stderr"; then
+  if ! dump_geometry "$sub" frame390.html "1280,900" 3000; then
     row "$s" "$label" "container-run" "exit 0 ($label)" \
-      "the run failed: $(head -2 "$out.stderr" | tr '\n' ' ')" "FAIL"
+      "$G_WHY — the 390 px frame never measured" "FAIL"
     return 0
   fi
-  json="$WORK/$sub.json"
-  sed -n 's/.*<pre id="conf-geometry">\([^<]*\)<\/pre>.*/\1/p' "$out" | head -1 >"$json"
-  if [ ! -s "$json" ]; then
-    row "$s" "$label" "conf-geometry" "the geometry JSON ($label)" \
-      "absent from the dump — the 390 px frame never measured" "FAIL"
+  if [ -n "$G_ERR" ]; then
+    row "$s" "$label" "harness-fault" "no fault ($label)" "$G_ERR" "FAIL"
     return 0
   fi
-  err=$(sed -n 's/.*<pre id="conformance-error">\([^<]*\)<\/pre>.*/\1/p' "$out" | head -1)
-  if [ -n "$err" ]; then
-    row "$s" "$label" "harness-fault" "no fault ($label)" "$err" "FAIL"
-    return 0
-  fi
-  emit_rows "$s" "$json"
+  emit_rows "$s" "$G_JSON"
   # Fail closed: a frame that measured at any other width carries no 390 rows.
-  rows=$(jq -r '[.rows[] | select(.token == "phone-h-scroll-390")] | length' "$json")
+  rows=$(jq -r '[.rows[] | select(.token == "phone-h-scroll-390")] | length' "$G_JSON")
   if [ "$rows" = "0" ]; then
     row "$s" "$label" "phone-h-scroll-390" \
       "the row emits at innerWidth 390" "the frame measured no 390 px viewport" "FAIL"
@@ -209,7 +264,7 @@ run_screen_390() { # screen label
   if [ "$s" = "Phone" ]; then
     for token in phone-needs-strip-state-icon phone-needs-bar-is-the-artboards-go; do
       rows=$(jq -r --arg t "$token" \
-        '[.rows[] | select(.token == $t)] | length' "$json")
+        '[.rows[] | select(.token == $t)] | length' "$G_JSON")
       if [ "$rows" = "0" ]; then
         row "$s" "$label" "$token" \
           "the row emits at innerWidth 390" "the frame measured no 390 px viewport" "FAIL"
@@ -218,9 +273,198 @@ run_screen_390() { # screen label
   fi
 }
 
+# run_screen_ds: the CDT-890 design-system matrix (AC3, SCOPE-Q-6). One staged
+# live page per screen and theme, measured through a true-size desktop frame:
+# the 1440x900 frame runs at --window-size=1440,1043 and the 1280x820 frame at
+# 1280,963 (chromium reserves 143 px of window chrome inside --window-size, so
+# a direct window never lays out at the frame's size). The staged page carries
+# the theme seed (stage.sh's CHIEF_STAGE_THEME) and the ds flag
+# (CHIEF_STAGE_DS), which is what geometry.js emits its ds-* rows on.
+run_screen_ds() { # screen theme frame-w frame-h label
+  local s="$1" theme="$2" fw="$3" fh="$4" label="$5" sub d win rows
+  sub="$s-$label-$theme"
+  d=$(CHIEF_STAGE_THEME="$theme" CHIEF_STAGE_DS=1 \
+    bash "$HERE/stage.sh" live "$s" "$WORK/$sub") || return 0
+  cp "$HERE/geometry.js" "$HERE/frame-ds.html" "$HERE/frame-copy.js" "$d/"
+  sed -e 's#</body>#<script src="geometry.js"></script></body>#' \
+    "$d/index.html" >"$d/index.geom" && mv "$d/index.geom" "$d/index.html"
+  win="$fw,$((fh + CHROME_PX))"
+  if ! dump_geometry "$sub" "frame-ds.html?w=$fw&h=$fh" "$win" 3000; then
+    row "$s" "$label-$theme" "container-run" "exit 0 ($label $theme)" \
+      "$G_WHY — the $label frame never measured" "FAIL"
+    return 0
+  fi
+  if [ -n "$G_ERR" ]; then
+    row "$s" "$label-$theme" "harness-fault" "no fault ($label $theme)" "$G_ERR" "FAIL"
+    return 0
+  fi
+  emit_rows "$s" "$G_JSON"
+  # Fail closed: a frame that emitted no design-system row measured nothing.
+  rows=$(jq -r '[.rows[] | select(.token | startswith("ds-"))] | length' "$G_JSON")
+  if [ "${rows:-0}" = "0" ]; then
+    row "$s" "$label-$theme" "ds-rows" \
+      "the design-system rows emit in the $label frame" \
+      "the frame measured no ds-* row" "FAIL"
+  fi
+}
+
+# run_screen_audit: the CDT-890 AC5 computed-DOM token audit. One staged live
+# page per screen (theme seed light, CHIEF_STAGE_AUDIT=1), measured through the
+# parameterized desktop frame at 1440x900, or through frame390.html for the
+# phone set. geometry.js walks every named panel's visible boxes and answers
+# four laws per panel (colour, type, radius, space) with the theme's own token
+# values; the lane adds one fail-closed row per panel AC5 names for the screen.
+run_screen_audit() { # screen label frame-w frame-h win page
+  local s="$1" label="$2" fw="$3" fh="$4" win="$5" page="$6" sub d p rows
+  sub="audit-$s-$label"
+  d=$(CHIEF_STAGE_THEME=light CHIEF_STAGE_AUDIT=1 \
+    bash "$HERE/stage.sh" live "$s" "$WORK/$sub") || {
+      row "audit-$s" "$label" "container-run" "the page stages" \
+        "stage.sh failed — the audit ran no page" "FAIL"; return 0; }
+  cp "$HERE/geometry.js" "$HERE/frame-ds.html" "$HERE/frame390.html" \
+    "$HERE/frame-copy.js" "$d/"
+  sed -e 's#</body>#<script src="geometry.js"></script></body>#' \
+    "$d/index.html" >"$d/index.geom" && mv "$d/index.geom" "$d/index.html"
+  if ! dump_geometry "$sub" "$page" "$win" 3000; then
+    row "audit-$s" "$label" "container-run" "exit 0 ($label)" \
+      "$G_WHY — the audit frame never measured" "FAIL"
+    return 0
+  fi
+  if [ -n "$G_ERR" ]; then
+    row "audit-$s" "$label" "harness-fault" "no fault ($label)" "$G_ERR" "FAIL"
+    return 0
+  fi
+  # The audit frame runs the whole driver; only its own rows are the AC5
+  # answer. The rail, overlap, and phone rows belong to the screens the
+  # desktop matrix measures — an overlay page (Detail, RunTicket) covers the
+  # viewport by design, which is why the rail matrix keeps them out.
+  jq '{rows: [.rows[] | select(.token | startswith("ds-tok-"))]}' \
+    "$G_JSON" >"$WORK/$sub.audit"
+  emit_rows "audit-$s" "$WORK/$sub.audit"
+  for p in $(ds5_panels "$s"); do
+    rows=$(jq -r --arg t "ds-tok-$p-colour" \
+      '[.rows[] | select(.token == $t)] | length' "$G_JSON")
+    if [ "${rows:-0}" = "0" ]; then
+      row "audit-$s" "$label" "ds-tok-$p" \
+        "the named panel $p emits its audit rows" "no ds-tok-$p-* row" "FAIL"
+    fi
+  done
+}
+
+# selftest_page <sub> <screen> <theme> <page> <win> <css> — stage one synthetic
+# violating page, splice the style block into its own head, and measure it. Both
+# law sets ride every synthetic page (CHIEF_STAGE_DS + CHIEF_STAGE_AUDIT), so the
+# AC3 matrix laws and the AC5 audit laws answer from one staging shape.
+selftest_page() {
+  local sub="$1" s="$2" theme="$3" page="$4" win="$5" css="$6" d
+  d=$(CHIEF_STAGE_THEME="$theme" CHIEF_STAGE_DS=1 CHIEF_STAGE_AUDIT=1 \
+    bash "$HERE/stage.sh" live "$s" "$WORK/$sub") || return 1
+  cp "$HERE/geometry.js" "$HERE/frame-ds.html" "$HERE/frame390.html" \
+    "$HERE/frame-copy.js" "$d/"
+  sed -e 's#</body>#<script src="geometry.js"></script></body>#' \
+    -e "s#</head>#<style>/* CDT-890 synthetic violations */$css</style></head>#" \
+    "$d/index.html" >"$d/index.geom" && mv "$d/index.geom" "$d/index.html"
+  dump_geometry "$sub" "$page" "$win" 3000
+}
+
+# selftest_law <label> <json-file> <token> — the law fires with a FAIL row, or
+# the self-test says it has no teeth.
+selftest_law() { # label json token
+  local label="$1" json="$2" t="$3"
+  if [ "$(jq -r --arg t "$t" \
+      '[.rows[] | select(.token == $t and .verdict == "FAIL")] | length' "$json")" = "0" ]; then
+    echo "selftest: FAIL — $t stayed green on the $label page"
+    return 1
+  fi
+  echo "selftest: PASS — $t fires on the $label page"
+  return 0
+}
+
+# selftest_geometry: AC3's and AC5's self-test. Three synthetic violating pages —
+# the Runs page (the header, toolbar, control, shared-x, label, and list-row
+# laws), the Needs-you inbox (the inbox row's 36 px floor is the inbox's own law,
+# and no Runs page carries an inbox row to break it), and the phone's run-detail
+# sheet at the true 390 px frame (the computed-DOM audit's fail-closed proof) —
+# must answer with a FAIL row for every named law. A law that stays green on the
+# violating page has no teeth, and the lane says so.
+selftest_geometry() {
+  local missing=0 fired=0 rows
+  rows="$WORK/selftest-rows.json"
+  if ! selftest_page st-runs Runs dark "frame-ds.html?w=1440&h=900" \
+      "1440,$((900 + CHROME_PX))" \
+      '.page-head{height:60px !important;align-items:flex-start !important}\
+.brand{height:40px !important}\
+.page-head .b{height:34px !important}\
+.page-toolbar .page-seg>*{height:30px !important}\
+.page-toolbar{padding-left:64px !important}\
+.page-title{width:1px !important;overflow:hidden !important;white-space:nowrap !important}\
+.page-toolbar .runs-filter-menu{margin-top:8px !important}\
+.board-row{height:44px !important;align-items:flex-start !important}\
+.board-title{padding-top:6px !important}'; then
+    echo "selftest: the Runs page: $G_WHY" >&2
+    return 1
+  fi
+  cp "$G_JSON" "$WORK/selftest-runs.json"
+  if ! selftest_page st-needs Needs light "frame-ds.html?w=1440&h=900" \
+      "1440,$((900 + CHROME_PX))" \
+      '.inbox-row{min-height:20px !important}'; then
+    echo "selftest: the Needs page: $G_WHY" >&2
+    return 1
+  fi
+  cp "$G_JSON" "$WORK/selftest-needs.json"
+  jq -s '{rows: ([.[].rows[]])}' "$WORK/selftest-runs.json" \
+    "$WORK/selftest-needs.json" >"$rows"
+  if ! selftest_page st-phone PhoneDetail light "frame390.html" "1280,900" \
+      '.detail{padding:7px !important;background:rgb(1,2,3) !important}'; then
+    echo "selftest: the phone page: $G_WHY" >&2
+    return 1
+  fi
+  cp "$G_JSON" "$WORK/selftest-phone.json"
+  for t in $DS_TOKENS; do
+    if selftest_law "synthetic violating" "$rows" "$t"; then
+      fired=$((fired + 1))
+    else
+      missing=$((missing + 1))
+    fi
+  done
+  for t in $DS5_PHONE_TOKENS; do
+    if selftest_law "synthetic phone" "$WORK/selftest-phone.json" "$t"; then
+      fired=$((fired + 1))
+    else
+      missing=$((missing + 1))
+    fi
+  done
+  [ "$missing" -eq 0 ] || { echo "selftest: $missing silent law(s)" >&2; return 1; }
+  echo "selftest: PASS — all $fired design-system laws fire on a violating page"
+  return 0
+}
+
+if [ "${1:-}" = "--selftest" ]; then
+  mkdir -p "$IO" && find "$IO" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  selftest_geometry
+  exit $?
+fi
+
 for S in $GEOM_SCREENS; do
   run_screen "$S" "1280,820" "1280x820"
   run_screen "$S" "1024,768" "1024x768"
+done
+# CDT-890 AC3: the design-system matrix — the four pages, light and dark, at
+# the true 1440x900 and the 1280x820 desktop frames.
+for S in $DS_SCREENS; do
+  for T in $DS_THEMES; do
+    run_screen_ds "$S" "$T" 1440 900 "1440x900"
+    run_screen_ds "$S" "$T" 1280 820 "1280x820"
+  done
+done
+# CDT-890 AC5: the computed-DOM token audit — every named page and panel at
+# the 1440 frame, and the phone set at the true 390 px frame.
+for S in $DS5_SCREENS; do
+  run_screen_audit "$S" "1440x900" 1440 900 "1440,$((900 + CHROME_PX))" \
+    "frame-ds.html?w=1440&h=900"
+done
+for S in $DS5_390_SCREENS; do
+  run_screen_audit "$S" "390-frame" 390 844 "1280,900" "frame390.html"
 done
 run_screen "Phone" "390,844" "390x844"
 run_screen_390 Phone "390-frame"
