@@ -352,22 +352,30 @@ func TestALaterFailedCorrectionPagesAgainAfterAnAcknowledge(t *testing.T) {
 	}
 }
 
+// cdt888BlockRecordWrite makes the record path a directory: appendJSONL's
+// OpenFile(path, O_CREATE|O_WRONLY|O_APPEND, …) then fails EISDIR for every UID.
+// A mode bit is not a failure under UID 0, which is the UID the CI image runs
+// `go test` as (SPEC-060 ### CDT-893 AC1). The fail-fast probe names a fixture
+// that the running UID can write, so the test never passes vacuously.
+func cdt888BlockRecordWrite(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err == nil {
+		_ = f.Close()
+		t.Fatalf("uid %d opened the record path %s for append: the fixture blocks no write",
+			os.Getuid(), path)
+	}
+}
+
 // AC4: a record-write failure answers an error and leaves the correction
 // unacknowledged, so the run keeps paging.
 func TestAcknowledgeWithAnUnwritableRecordAnswersAnError(t *testing.T) {
 	const runID = "CDT-888-ack-ro"
 	f := cdt888Run(t, runID, 270*time.Second)
-	path := cdt888AckPath(t)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o444); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+	cdt888BlockRecordWrite(t, cdt888AckPath(t))
 
 	srv := httptest.NewServer(f.c.Handler())
 	defer srv.Close()
@@ -387,23 +395,28 @@ func TestAcknowledgeWithAnUnwritableRecordAnswersAnError(t *testing.T) {
 }
 
 // AC4: an unreadable record fails toward paging — the reading never treats a set
-// it cannot read as an empty one.
+// it cannot read as an empty one. The record path is a directory, so os.ReadFile
+// fails for every UID, UID 0 included (SPEC-060 ### CDT-893 AC3); the probe names
+// a fixture the running UID can read, so the test never passes vacuously.
 func TestAcknowledgeWithAnUnreadableRecordKeepsPaging(t *testing.T) {
 	const runID = "CDT-888-ack-000"
 	f := cdt888Run(t, runID, 270*time.Second)
 	path := cdt888AckPath(t)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	line := `{"run_id":"` + runID + `","correction_seq":1,"ts":"2026-12-20T12:00:10Z"}` + "\n"
-	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
-		t.Fatal(err)
+	if _, err := os.ReadFile(path); err == nil {
+		t.Fatalf("uid %d read the record path %s: the fixture blocks no read",
+			os.Getuid(), path)
 	}
-	if err := os.Chmod(path, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
 
+	srv := httptest.NewServer(f.c.Handler())
+	defer srv.Close()
+	for _, c := range correctionsOf(t, srv, runID) {
+		if c.State == CorrectionFailed && c.Acknowledged {
+			t.Errorf("a failed correction serves acknowledged off a record that cannot be read: %+v", c)
+		}
+	}
 	if row := cdt888Served(t, f.c)[runID]; !row.NeedsOperator {
 		t.Errorf("an unreadable record cleared the reading: %+v", row)
 	}

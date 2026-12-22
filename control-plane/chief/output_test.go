@@ -412,9 +412,6 @@ func TestOutputTailBoundedAndReadOnly(t *testing.T) {
 		lines = append(lines, fmt.Sprintf(`{"line":%d}`, i))
 	}
 	writeFile(t, grokPath, strings.Join(lines, "\n")+"\n")
-	if err := os.Chmod(grokPath, 0o444); err != nil {
-		t.Fatal(err)
-	}
 	before := statOf(t, grokPath)
 
 	srv := httptest.NewServer(c.Handler())
@@ -451,8 +448,8 @@ func TestOutputTailBoundedAndReadOnly(t *testing.T) {
 			len(five.Lines), lastOf(five.Lines))
 	}
 
-	// A tail read writes nothing: the transcript is byte- and timestamp-
-	// identical afterwards, on a file the owner cannot even write.
+	// A tail read writes nothing: the transcript is byte-, mode-, and
+	// timestamp-identical afterwards.
 	after := statOf(t, grokPath)
 	if after.size != before.size || after.mode != before.mode || !after.mtime.Equal(before.mtime) {
 		t.Errorf("transcript stat = %+v, want the read to leave %s untouched (%+v)",

@@ -55,6 +55,24 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
 
 - **AC6.** [process] Shipped as one patch with `/release`; no run journal, `.db`, or render is committed; no new Linear projects or tickets are created, and any follow-up found by the sweep is named in the final report.
 
+### CDT-893
+
+- **AC1.** `TestAcknowledgeWithAnUnwritableRecordAnswersAnError` (`control-plane/chief/cdt888_ack_test.go`) forces the acknowledgment-record write to fail under UID 0 as well as any other UID without `os.Chmod` or restrictive mode bits: the record path `$MROOT/.claude/runs/chief/acknowledged.jsonl` is made a directory (`os.MkdirAll(path, 0o755)`), so `appendJSONL`'s `OpenFile(path, O_CREATE|O_WRONLY|O_APPEND, …)` fails with `EISDIR` for every UID, and a fail-fast probe in the test opens the record path for append and fails the test immediately if that open succeeds under the running UID. No `os.Chmod`, `0o444`, `0o555`, or `0o000` remains in the test.
+  Verify: bash control-plane/test.sh
+
+- **AC2.** The unwritable-record test still proves the product behavior: with the record write failing, `POST /v1/runs/{run}/acknowledge` answers an error status (non-2xx; `ErrCantWriteAckRecord` maps to 500), the run's failed correction is served unacknowledged, and the run still reads `needs_operator: true`; product code is unchanged.
+  Verify: bash control-plane/test.sh
+
+- **AC3.** `TestAcknowledgeWithAnUnreadableRecordKeepsPaging` (`control-plane/chief/cdt888_ack_test.go`) makes the record unreadable under UID 0 as well as any other UID without `os.Chmod` or restrictive mode bits: the record path is made a directory (`os.MkdirAll(path, 0o755)`), so `os.ReadFile` returns an error for every UID, with a fail-fast probe asserting the read fails under the running UID; the unreadable record leaves the failed correction unacknowledged and the run paging (`needs_operator: true`). Its `os.Chmod(path, 0o000)` and chmod cleanup are removed.
+  Verify: bash control-plane/test.sh
+
+- **AC4.** Sweep and audit: every test under `control-plane/**` that relies on chmod or file modes to force a write or read failure is converted to a root-proof path shape, and no `control-plane/**/*_test.go` calls `os.Chmod` to make a write or read fail. The audit from `grep -rnE 'Chmod\(|0o444|0o555|0o000' control-plane/` is dispositioned and listed in the PR body (or the ship report if no PR is opened): `control-plane/chief/cdt888_ack_test.go` (both tests above fixed); `control-plane/chief/output_test.go` `TestOutputTailBoundedAndReadOnly` (its `os.Chmod(grokPath, 0o444)` is removed; the stat comparison already proves the read wrote nothing and the mode is misleading under UID 0); `control-plane/chief/subagents_test.go` (`WriteFile(..., 0o444)` fixture meta, not a failure mechanism, unchanged); `control-plane/shim/proto.go` (product code, out of scope). The diff changes test files under `control-plane/` only: no product code, no CI workflow change, and no skip-when-root branch.
+  Verify: bash control-plane/test.sh
+
+- **AC5.** [process] The `control-plane` test step passes as UID 0 in the CI image: run the exact step from `.github/workflows/smoke.yml` — the digest-pinned `golang:1.27-bookworm` image, `docker run --rm -v "$PWD:/src:ro" -w /src/control-plane ... "$IMAGE" sh -c 'apt-get update -qq && apt-get install -y -qq jq && go build ./... && go vet ./... && go test ./...'` — with no `--user`; it exits 0 with every package `ok`, and the command and result are pasted in Validation. Foreign failures in tests this diff does not touch (`TestSuspendBlockers*` in `control-plane/agent`, `TestCdt874ShimIdle*` in `control-plane/shim`, CDT-891) are named and not fixed here.
+
+- **AC6.** [process] Ship as one patch with `/release`; the driver verifies CI is green on the release commit after push. No run journal, `.db`, render, or file whose name is shell or SQL text is committed; no new Linear projects or tickets are created. A decision card that records an answer the driver sent as a correction uses actor `claude-opus-driver`, `decided_by: operator`; a gate autopilot passes by itself stays `decided_by: auto`; never write `decided_by: user`.
+
 ## Scope notes
 
 - Scope is the named flaky tests plus any other test in `control-plane/` that fails for the same root cause (operator answer 1). No new Linear projects or tickets.
@@ -68,6 +86,11 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
 - CDT-891 non-goals: no skipped, deleted, or flaky-marked tests; no timeout raised. Production changes are the two the work needed, no more: the shim write-clear ordering fix (`shim/shim.go` + `shim/idle.go`, AC2) and the QA-bounce cancellation-leg release in `agent/agent.go` — `Agent.releaseLoopCancel`, so a supervision leg whose cause is the closed context releases the way the loop's own `ctx.Done` case releases (SPEC-044 M8, CDT-829 AC6, CDT-840 AC1). The QA-bounce chief fixture pins (`chief/cdt872_test.go`, `chief/readcost_test.go`) are test-only.
 - CDT-891 QA-bounce 1 scope extension (2026-12-22, `4e44b7a0`): the AC1 gate hit a pre-existing flake outside the four tests — `TestRecoveryStartedShimRidesTheUpgrade` (`cmd/chiefd`), rooted in agent supervision: chiefd's SIGTERM closes the supervision context on the same instant the loop's poll tick is ready, the leg woken on the tick meets `context.Canceled` on its first journal write, and that leg's road stopped the runner the restart had just adopted. Fixed by `Agent.releaseLoopCancel`, pinned by `TestACancelledLegReleaseLeavesTheAdoptedRunnerRiding`. The same gate then hit two pre-existing wall-clock fixtures in `control-plane/chief`, pinned to the Chief clock seam the suite already uses. Both classes are in scope by the note above ("any other test in `control-plane/` that fails for the same root cause"); evidence in § Validation.
 - CDT-891 follow-ups found at scope time: none.
+- CDT-893 scope (operator answers, 2026-12-22): test code only under `control-plane/`; no product-code change, no CI workflow change to run as non-root, and no skip-when-root branch. Release is a patch via `/release`. Foreign ship-gate failures in tests this diff does not touch (`TestSuspendBlockers*` in `control-plane/agent`, `TestCdt874ShimIdle*` in `control-plane/shim`, CDT-891) are named and not fixed here. Never commit journals, `.db` files, renders, or files named after shell commands.
+- CDT-893 scope-time evidence (2026-12-22, worktree base `edfcef8b`, go1.27.5, UID 0 via `unshare -r`): `go test ./chief/ -run '^(TestAcknowledgeWithAnUnwritableRecordAnswersAnError|TestAcknowledgeWithAnUnreadableRecordKeepsPaging)$' -count=1 -v` → `TestAcknowledgeWithAnUnwritableRecordAnswersAnError` FAIL `cdt888_ack_test.go:376: the verb answered 202 {"acknowledged":[3],"run_id":"CDT-888-ack-ro"} on a record it cannot write, want an error`; `TestAcknowledgeWithAnUnreadableRecordKeepsPaging` PASS vacuously (root reads through `0o000`, and the record's hardcoded `correction_seq: 1` never matches the fixture's failed seq 3). `TestOutputTailBoundedAndReadOnly` PASSes under UID 0 with its `0o444` chmod.
+- CDT-893 audit population (2026-12-22, `grep -rnE 'Chmod\(|0o444|0o555|0o000' control-plane/ --include='*.go'`): test sites `control-plane/chief/cdt888_ack_test.go:367,402` (fixed by AC1/AC3), `control-plane/chief/output_test.go:415` (0o444 read-only fixture; chmod removed by AC4), `control-plane/chief/subagents_test.go:30` (`WriteFile(..., 0o444)` fixture meta, not a failure mechanism, unchanged); product site `control-plane/shim/proto.go:218,244` (out of scope). No `0o555` matches.
+- CDT-893 environment note (2026-12-22): the Docker CLI is at `/home/devteam/bin/docker` (not on the default `PATH`; `docker version` reports a rootless server, 29.10.2), so AC5's image run uses that absolute path (or an equivalent PATH entry). `unshare -r` yields UID 0 for the same Go command if the image pull is unavailable, but AC5 names the CI image run.
+- CDT-893 follow-ups found at scope time: none.
 
 ## MUST
 
@@ -77,6 +100,7 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
 - A successful stdin write MUST clear the shim's idle reading before any runner stdout frame emitted in response is decoded; a fresh response frame MUST NOT be overwritten by the write's clear.
 - The four CDT-891 tests MUST wait on events (frame delivered, write reply returned, replay delivered, stream slot released, shim ready or ended); no wall-clock readiness or poll deadline MAY be used.
 - No CDT-891 fix may raise a timeout or deadline, or skip, delete, or mark flaky any of the four tests.
+- No `control-plane/**/*_test.go` file MAY rely on `os.Chmod` or file-mode permission bits to make a write or read fail; failure fixtures MUST use a root-proof path shape (a directory at the record path or equivalent) that fails under UID 0 as well as any other UID.
 
 ## Test
 
@@ -88,6 +112,8 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
 - `cd control-plane && go test ./shim/ -run 'TestCdt874ShimIdle|TestCdt874IdleReading' -count=30` under CPU saturation (e.g. 48 busy loops) — zero failures.
 - `cd control-plane && go test ./agent/ -run 'TestSuspendBlockers' -count=20` under CPU saturation — zero failures.
 - Mutation runs: one per group (agent blockers report; shim idle write-clear ordering or turn-end arm), each failing test recorded in Validation.
+- `docker run --rm -v "$PWD:/src:ro" -w /src/control-plane ... golang:1.27-bookworm sh -c 'apt-get update -qq && apt-get install -y -qq jq && go build ./... && go vet ./... && go test ./...'` with no `--user` (UID 0) — the CI control-plane step; every package `ok`.
+- Under UID 0 (`unshare -r` or the image): `go test ./chief/ -run 'TestAcknowledgeWithAnUnwritableRecordAnswersAnError|TestAcknowledgeWithAnUnreadableRecordKeepsPaging' -count=1 -v` — both pass; pre-fix the unwritable test fails with 202.
 
 ## Validation
 
@@ -252,6 +278,45 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
   `TestRecoveryStartedShimRidesTheUpgrade -count=100` `ok` (33 s);
   `TestACancelledLegReleaseLeavesTheAdoptedRunnerRiding -count=50` `ok`; gofmt and `go vet`
   clean on the three packages.
+- CDT-893 implementation-time (2026-12-22, `feat/CDT-893` at `676b8c93`, worktree base `8cae0e6f`)
+  — the AC5 root proof, the exact `.github/workflows/smoke.yml` control-plane step run from the
+  worktree root with the rootless Docker CLI at `/home/devteam/bin/docker` (not on the default
+  `PATH`) and no `--user`, so the suite runs as UID 0 (the same image answers `id -u` = 0):
+  `PATH=/home/devteam/bin:$PATH docker run --rm -v "$PWD:/src:ro" -w /src/control-plane`
+  `-e GOCACHE=/tmp/gocache -e GOMODCACHE=/tmp/gomodcache -e GOFLAGS=-buildvcs=false`
+  `-e DEVTEAM_RUNNER=native`
+  `golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea`
+  `sh -c 'apt-get update -qq && apt-get install -y -qq jq && go build ./... && go vet ./... && go test ./...'`
+  → **exit 0**; `go build` and `go vet` silent; 16 packages `ok`, zero `FAIL` — agent 149.301s,
+  chief 218.941s, shim 319.367s, cmd/chiefd 55.256s, killtest 83.678s, cmd/journalctl 1.511s,
+  cmd/node-agent 0.228s, hostadapter 6.072s, hostwire 0.002s, internal/testutil 0.012s,
+  journal 3.863s, lifecycle 0.068s, queue 6.241s, reconcile 3.878s, run 4.681s, spool 0.086s.
+  Foreign failures AC5 names: **none observed** — `TestSuspendBlockers*` (`agent`) and
+  `TestCdt874ShimIdle*` (`shim`) passed in this run (CDT-891's fixes are in the base `edfcef8b`).
+- CDT-893 AC1/AC3 focused proof, both UIDs. Under UID 0 in the CI image — `go test ./chief/`
+  `-run '^(TestAcknowledgeWithAnUnwritableRecordAnswersAnError|TestAcknowledgeWithAnUnreadableRecordKeepsPaging|TestOutputTailBoundedAndReadOnly)$'`
+  `-count=2 -v` → all three PASS on both iterations, `ok … control-plane/chief 0.983s`, exit 0.
+  Under the non-root devteam UID (2000, go1.27.5, same `-run` list, `-count=1`) → all three PASS;
+  `gofmt -l` clean and `go vet ./chief/` clean. Red before the fix under UID 0 (`unshare -r`,
+  go1.27.5): `cdt888_ack_test.go:376: the verb answered 202 {"acknowledged":[3],"run_id":`
+  `"CDT-888-ack-ro"} on a record it cannot write, want an error`, with
+  `TestAcknowledgeWithAnUnreadableRecordKeepsPaging` PASS (vacuous — root reads the `0o000` file).
+  The fix puts a directory at the record path (`os.MkdirAll(path, 0o755)`, so `appendJSONL`'s
+  `OpenFile(path, O_CREATE|O_WRONLY|O_APPEND, 0o644)` fails `EISDIR` and `os.ReadFile` fails for
+  every UID) behind a fail-fast probe that fails the test at once when the running UID can open the
+  path for append or read it; the product assertions stand (non-2xx — 500 through
+  `ErrCantWriteAckRecord`, the failed correction served unacknowledged, `needs_operator: true`), and
+  the unreadable test gained the unacknowledged-correction assertion its hardcoded
+  `correction_seq: 1` line never exercised (the fixture's failed pair is seq 3). No product code, no
+  CI workflow change, no skip-when-root branch.
+- CDT-893 AC4 audit, re-run after the fix: `grep -rnE 'Chmod\(|0o444|0o555|0o000' control-plane/`
+  `--include='*.go'` → `chief/cdt888_ack_test.go:367,370,402,405` fixed by AC1/AC3 (now absent from
+  the audit), `chief/output_test.go:415` chmod removed by AC4 (the `statOf` size/mode/mtime
+  comparison is the read-only proof; the comment no longer claims a file the owner cannot write),
+  `chief/subagents_test.go:30` unchanged (`WriteFile(…, 0o444)` fixture meta, not a failure
+  mechanism), `shim/proto.go:218,244` product code (the shim's own socket dir at `0o700` and socket
+  file at `0o600`) out of scope. No `0o555` and no `0o000` match remains, and no
+  `control-plane/**/*_test.go` forces a read or write failure with a mode bit.
 
 ## Version History
 
@@ -259,3 +324,4 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
 |------|--------|
 | 2026-12-20 | CDT-866: scoped — ACs confirmed and rewritten from the filed ticket plus the 2026-12-20 evidence; both root causes named (long-`TMPDIR` socket path over the 108-byte `sockaddr_un` limit; decoupled shipped-leg tick measurement); long-`TMPDIR` AC4 added per operator answer 2. |
 | 2026-12-21 | CDT-891: scoped — ACs confirmed and rewritten from the filed ticket plus the 2026-12-21 evidence: the 2026-12-21 ship-gate failure was on `9fe6f391` (pre-CDT-866, `bind: invalid argument`); on master the shim idle tests expose a real `server.write` clear-after-write race (`status idle = false, want true`, 2/30 under CPU saturation) and the four tests still carry wall-clock readiness/poll deadlines. AC1 [process] runs the full suite five times under council-length `TMPDIR`; AC2 pins the write-clear ordering fix; AC3 replaces the deadlines with event waits; AC4 requires one mutation proof per group. |
+| 2026-12-22 | CDT-893: scoped (light) — CI red since v2.10.16 because the `control-plane` job runs `go test ./...` as UID 0 in the G-02 image and `control-plane/chief/cdt888_ack_test.go:367` blocks the acknowledgment-record write with `os.Chmod(path, 0o444)`, which UID 0 writes through (reproduced under UID 0: `the verb answered 202 {"acknowledged":[3],"run_id":"CDT-888-ack-ro"} on a record it cannot write, want an error`). The companion `TestAcknowledgeWithAnUnreadableRecordKeepsPaging` (`0o000`) passes vacuously under UID 0. New `### CDT-893` AC1–AC6: the two ack tests make the record path a directory (root-proof `EISDIR`) with fail-fast probes and no chmod/mode bits (AC1/AC3); the tests keep the product assertions (error status not 2xx, unacknowledged correction, `needs_operator: true`, no product change) (AC2); the `control-plane/` sweep disposes every chmod/mode site, removes `TestOutputTailBoundedAndReadOnly`'s `0o444` chmod, limits the diff to `control-plane/` test files (AC4); the control-plane step passes as UID 0 in the same G-02 image with no `--user` (AC5, [process]); and one patch ships via `/release` with CI green on the release commit after push (AC6, [process]). |
