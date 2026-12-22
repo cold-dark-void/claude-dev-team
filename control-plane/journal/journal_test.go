@@ -274,12 +274,15 @@ func TestAppendOnlyEnforcement(t *testing.T) {
 	// Append, AppendIdempotent, and AppendChecked, and nothing that updates a
 	// row. This assertion fails the build if that set changes shape.
 	// SPEC-047 M5 adds exactly one read-side method, EventsAfter. SPEC-055 AC4
-	// adds SetReadHook, a read-count observer that mutates no row. Every other
-	// name here is unchanged.
+	// adds SetReadHook, a read-count observer that mutates no row. SPEC-062 AC4
+	// adds SetCommitHook (the write-through observer a derived read model folds
+	// forward) and ResetStateCache (the whole-cache reset a regressed journal
+	// takes); both mutate no row — the append-only rule is unchanged. Every
+	// other name here is unchanged.
 	want := []string{
 		"AllEvents", "Append", "AppendChecked", "AppendIdempotent", "Close", "Events",
-		"EventsAfter", "ExecContext", "Path", "QueryContext", "QueryRow", "RunState",
-		"SetReadHook", "Transact",
+		"EventsAfter", "ExecContext", "Path", "QueryContext", "QueryRow",
+		"ResetStateCache", "RunState", "SetCommitHook", "SetReadHook", "Transact",
 	}
 	if got := exportedMethods(&Engine{}); !reflect.DeepEqual(got, want) {
 		t.Errorf("Engine methods = %v, want %v", got, want)
@@ -522,4 +525,87 @@ func columnNames(db *sql.DB, table string) ([]string, error) {
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// SPEC-062 AC4 (round 2): the per-run replay cache folds a committed batch
+// forward only when the batch's rows continue the cached state. A run that grew
+// rows from another writer in between leaves a silently incomplete state that
+// RunMaxSeq still validates as current, so the run drops and its next read folds
+// the whole journal. Rows the same writer commits in order keep the cache — the
+// cheap serve AC4 exists for is untouched.
+func TestCDT892CacheCommitDropsAGappedRunState(t *testing.T) {
+	eng := openTestEngine(t)
+	ctx := context.Background()
+	runID := "CDT-892-gap"
+	appendEvent(t, eng, runID, KindRunClaimed, ClaimPayload{Owner: "node-agent-1", Token: 1,
+		Ticket: runID, Workflow: "ticket", Model: "sonnet"})
+	appendEvent(t, eng, runID, KindRunStarted, StartPayload{StallLimitS: 270})
+
+	// The per-run cache rolls forward only for a process that observes commits:
+	// chiefd installs its read model there; the proof installs the no-op observer
+	// and watches the cache directly.
+	eng.SetCommitHook(func([]Event) {})
+
+	cached, err := eng.RunState(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cached.LastSeq != 2 {
+		t.Fatalf("the cached replay ends at seq %d, want 2", cached.LastSeq)
+	}
+
+	// A second writer on the same journal file appends rows the first writer's
+	// cache never sees: the shared-record shape the node agent and chiefd run.
+	other, err := OpenPath(ctx, eng.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	for i := 0; i < 2; i++ {
+		appendEvent(t, other, runID, KindHeartbeat, HeartbeatPayload{Owner: "node-agent-1", Token: 1})
+	}
+
+	// The first writer commits a row of its own at seq 5, past the gap at 3–4.
+	appendEvent(t, eng, runID, KindRunProgress, ProgressPayload{LastOutputTS: NowUTC()})
+
+	eng.stateMu.Lock()
+	_, held := eng.states[runID]
+	eng.stateMu.Unlock()
+	if held {
+		t.Error("the cache kept the run's state across a seq gap: the fold is silently " +
+			"incomplete and RunMaxSeq validates it as current, so the serve is wrong")
+	}
+
+	got, err := eng.RunState(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := eng.Events(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Replay(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("RunState after the gap = %+v, want the full fold %+v", got, want)
+	}
+	if got.LastSeq != 5 || got.EventCount != 5 {
+		t.Errorf("RunState after the gap: LastSeq %d over %d events, want 5 over 5: the "+
+			"foreign rows must be in the answer", got.LastSeq, got.EventCount)
+	}
+
+	// The control: an in-order commit by the same writer keeps the cache and
+	// rolls it forward.
+	appendEvent(t, eng, runID, KindRunProgress, ProgressPayload{LastOutputTS: NowUTC()})
+	eng.stateMu.Lock()
+	rolled, held := eng.states[runID]
+	eng.stateMu.Unlock()
+	if !held {
+		t.Fatal("an in-order commit dropped the cached state: AC4's warm serve folds no row")
+	}
+	if rolled.LastSeq != 6 {
+		t.Errorf("the rolled-forward state ends at seq %d, want 6", rolled.LastSeq)
+	}
 }

@@ -136,6 +136,11 @@ type detailState struct {
 	host    hostadapter.Host
 	premise string
 	title   string
+	// sessionID is the newest agent.session row's host session id — the reading
+	// the session-liveness seam needs beside the host (SPEC-044 ### CDT-859).
+	// It rides the same fold so a watch pass costs no journal decode
+	// (SPEC-062 AC4).
+	sessionID string
 }
 
 // applyDetail folds one event onto the state: the host the start record
@@ -187,6 +192,20 @@ func (d *detailState) applyDetail(ev journal.Event) {
 		}
 		if jsonUnmarshal(raw, &payload) == nil && payload.Premise != "" {
 			d.premise = payload.Premise
+		}
+	case agent.EffectSession:
+		// The host session id the session-liveness seam reads (CDT-859): the
+		// outcome payload first, the intent payload after, newest row wins —
+		// the same rule SessionIDFromEvents applies over a full scan.
+		raw := ef.Outcome
+		if len(raw) == 0 {
+			raw = ef.Intent
+		}
+		var payload struct {
+			SessionID string `json:"session_id"`
+		}
+		if jsonUnmarshal(raw, &payload) == nil && payload.SessionID != "" {
+			d.sessionID = payload.SessionID
 		}
 	case journal.EffectTicketTitle:
 		// The title the workflow's Step 1 journaled (CDT-763-C3). The

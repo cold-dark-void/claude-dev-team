@@ -62,11 +62,17 @@ func (c *Chief) notifyPath() (string, error) {
 // that never went out, or one that failed — re-pages on the next scan
 // (at-least-once; the channel prefers a repeat over a lost page).
 func (c *Chief) deliveredKeys() (map[notifyKey]bool, error) {
-	out := map[notifyKey]bool{}
 	path, err := c.notifyPath()
 	if err != nil {
 		return nil, err
 	}
+	return c.readDeliveredKeys(path)
+}
+
+// readDeliveredKeys reads the record at path. The rule is deliveredKeys': only a
+// halt whose page closed with a delivered outcome counts.
+func (c *Chief) readDeliveredKeys(path string) (map[notifyKey]bool, error) {
+	out := map[notifyKey]bool{}
 	recs, err := readJSONL[notifyRecord](path)
 	if err != nil {
 		return nil, fmt.Errorf("chief: read %s: %w", notifyRelPath, err)
@@ -138,7 +144,7 @@ func (c *Chief) ScanHalts(ctx context.Context) ([]HaltReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	delivered, err := c.deliveredKeys()
+	delivered, err := c.deliveredKeysMemoized()
 	if err != nil {
 		return nil, err
 	}

@@ -34,6 +34,14 @@ the record is what makes an acknowledgment survive a chiefd restart, and the run
 only record of the correction itself — the correction's `agent.steer` pair keeps serving `failed`,
 so acknowledging pages less and rewrites nothing.
 
+CDT-892 (2026-12-22) adds row 17: the Chief's read-model snapshot store
+(`.claude/runs/chief/readmodel/`) — `control-plane-only`, `derived-rebuild`. It is the read-side
+store of each closed run's final rows (SPEC-062 ### CDT-892 AC5): a terminal run is served from its
+snapshot while its newest journal seq matches the stored one, and a changed, missing, or unreadable
+snapshot rebuilds from the full fold. It stores no fact the journal does not carry, adds no journal
+row, and deletes none — deleting the whole directory changes no answer, only the cost of the first
+one (the `derived-rebuild` rule). The run journal (row 12) stays the only record of the events.
+
 ## Decision register
 
 | Field | Value |
@@ -85,6 +93,7 @@ CDT-644. Row 15 is the Chief's phone-channel page record, added by CDT-650.
 | 14 | Node agent config (`runner`) | `$MROOT/.claude/dev-team/node.json` (git-ignored, `.gitignore` — the per-node runner selection, CDT-644) | The node operator's provisioning step today — an out-of-band write, like the systemd user unit file; no verb writes it yet. No plugin Surface may write it | `control-plane/agent` — the single reader: `agent.Load` resolves the `runner` key (closed set; the native runner is the first built and the default once selected), overridden by `$DEVTEAM_RUNNER`, and every unrecognised value resolves to no selection, so a node with no selection starts no run (fail-closed) | control-plane-only | control-plane-only |
 | 15 | Chief page record (halts → Intercom) | `$MROOT/.claude/runs/chief/notified.jsonl` (git-ignored, under the `.claude/runs/` block — the Chief's phone-channel record, CDT-650) | `control-plane/chief` — one append per page intent and outcome, keyed by the halt row's seq (`control-plane/chief/halts.go`) | `control-plane/chief` — the re-scan dedupe: a halt whose intent line exists is answered, so a restarted Chief never pages twice | control-plane-only | append-only-merge |
 | 16 | Chief acknowledgment record (failed corrections) | `$MROOT/.claude/runs/chief/acknowledged.jsonl` (git-ignored, under the `.claude/runs/` block — the Chief's record of the corrections the operator acknowledged, CDT-888) | `control-plane/chief` — one append per acknowledged correction, keyed by the `agent.steer` intent row's seq (`control-plane/chief/acknowledge.go`, `POST /v1/runs/{run}/acknowledge`) | `control-plane/chief` — the board's failed-correction reading and the corrections queue: a pair the record carries serves `acknowledged: true` and stops making a live run need the operator (SPEC-045 ### CDT-888 AC2/AC4) | control-plane-only | append-only-merge |
+| 17 | Chief read-model snapshot store (terminal runs) | `$MROOT/.claude/runs/chief/readmodel/<run>.json` (git-ignored, under the `.claude/runs/` block — the Chief's read-side store of each closed run's final rows, CDT-892) | `control-plane/chief` — one file per terminal run, written on the serve that closes it and re-written only at a new newest seq (`control-plane/chief/snapshot.go`); it stores no fact the journal does not carry | `control-plane/chief` — the cold board build: a run the store covers at its newest seq is served with no replay of its rows (SPEC-062 ### CDT-892 AC5). A changed, missing, or unreadable snapshot rebuilds from the full fold; deleting the whole directory changes no answer, only the cost of the first one | control-plane-only | derived-rebuild |
 
 ## Conflict-rule mechanics per row
 
@@ -165,6 +174,20 @@ CDT-644. Row 15 is the Chief's phone-channel page record, added by CDT-650.
   names stay unacknowledged — the verb never answers a success it cannot prove. The record is the
   acknowledgment alone: the correction, its state, and its failure stamp stay the journal's rows
   (row 12), and `state` keeps `failed` beside the additive `acknowledged: true`.
+
+- **Row 17** — CDT-892 (2026-12-22). One writer: `control-plane/chief` (`snapshot.go`), opened by no
+  plugin Surface. The store is derived, not authored: every fact in a snapshot is a fold of the run's
+  journal rows, so the store is the `derived-rebuild` rule. The Chief writes one file per terminal
+  (`completed`/`failed`) run through a temp file and a rename (a reader never sees a half snapshot),
+  and re-writes it only when the run's newest journal seq moves (a trailing `slot.release`). Every
+  reuse is seq-gated: the cold build serves a snapshot only while its stored seq equals the run's
+  newest seq, and a changed, missing, unreadable, or shape-refusing snapshot rebuilds the run from
+  its full fold — the read the store exists to avoid. Deleting the whole directory is a supported
+  operation and changes no answer, only the cost of the next cold build. The store adds no journal
+  row, deletes none, and rewrites none (ADR 0001); the closed event-kind set and
+  `journal_meta('schema_version')` are untouched (row 12 stays the only record of the events). A
+  halted, parked, or suspended run is not terminal and keeps replaying — a halt is a state the run
+  leaves, not a close (SPEC-062 ### CDT-892 AC5).
 
 ## Invariants this table states (AC13)
 

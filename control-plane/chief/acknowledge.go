@@ -59,15 +59,26 @@ func (c *Chief) ackPath() (string, error) {
 // keeps paging (SPEC-045 ### CDT-888 AC4). One read serves one board read, so
 // the record costs a board poll one file read (the ### CDT-822 AC2 cost law).
 func (c *Chief) ackedKeys() ackSet {
-	out := ackSet{}
 	path, err := c.ackPath()
 	if err != nil {
-		return out
+		return ackSet{}
 	}
+	set := c.readAckedKeys(path)
+	if set == nil {
+		return ackSet{}
+	}
+	return set
+}
+
+// readAckedKeys reads the record at path. A nil answer is the refusal — the
+// record exists and cannot be read — which the memoized reader answers uncached
+// so the next serve reads it again; a missing record is the empty set.
+func (c *Chief) readAckedKeys(path string) ackSet {
 	recs, err := readJSONL[ackRecord](path)
 	if err != nil {
-		return out
+		return nil
 	}
+	out := ackSet{}
 	for _, rec := range recs {
 		out[ackKey{RunID: rec.RunID, Seq: rec.CorrectionSeq}] = true
 	}
@@ -93,33 +104,28 @@ func (c *Chief) appendAcks(recs []ackRecord) error {
 // Acknowledge is POST /v1/runs/{run}/acknowledge (SPEC-045 ### CDT-888 AC4): the
 // run-level verb that acknowledges every currently failed, unacknowledged
 // correction of one run and answers their seqs. The read that selects the pairs
-// is the queue's own projection, folded off the run's rows, so the verb and the
-// board agree on what stands: an open pair is queued and an injected pair is
-// injected, and neither is a failed correction.
+// is the queue's own projection, served off the read model — the entry the board
+// carries with its live liveness stamps overlaid (SPEC-062 AC3/AC4) — so the verb
+// and the board agree on what stands: an open pair is queued and an injected pair
+// is injected, and neither is a failed correction.
 //
 // A run with none stands answers no seqs and writes nothing. An unknown run
 // answers the typed ErrUnknownRun. The journal is untouched — the verb writes
 // its record line and no row, so the correction's state stays failed.
 func (c *Chief) Acknowledge(ctx context.Context, runID string) ([]int64, error) {
-	events, err := c.eng.Events(ctx, runID)
+	e, err := c.servedEntry(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
-	if len(events) == 0 {
-		return nil, fmt.Errorf("%w: %s", ErrUnknownRun, runID)
-	}
-	st, err := journal.Replay(events)
-	if err != nil {
-		return nil, err
-	}
-	acked := c.ackedKeys()
+	st := c.liveOverlay(e.st)
+	acked := c.ackedKeysMemoized()
 	var out []int64
 	var recs []ackRecord
 	ts := journal.FormatTS(c.now())
 	// The verb selects on state and the record alone: every failed,
 	// unacknowledged correction of the run is acknowledged, including one the
-	// run's progress has already cleared. The stamps ride the replay so the
-	// projection's `open` flag reads the same way it does on the board.
+	// run's progress has already cleared. The stamps ride the served replay so
+	// the projection's `open` flag reads the same way it does on the board.
 	for _, cr := range correctionReports(st, ackSet{}, st.ProgressTS, st.AttemptTS, "") {
 		if cr.State != CorrectionFailed || acked.has(runID, cr.Seq) {
 			continue

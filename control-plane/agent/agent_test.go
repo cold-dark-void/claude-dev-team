@@ -3273,6 +3273,11 @@ func TestSuperviseParkedRunKeepsItsRows(t *testing.T) {
 	eng := newEngine(t)
 	runID := "CDT-731"
 	ticket := "CDT-644" // startReq's ticket
+	// The `run_progress` row lands at the coalesced cadence (SPEC-062 AC3):
+	// 60 s, shortened by the run's own no-progress half-bound. The suite's stall
+	// limit is 1 s, so the test pins a 1 s bound too and gets the 500 ms cadence
+	// inside its own wait window.
+	t.Setenv(run.EnvNoProgressLimit, "1")
 	writeCards(t, ticket, cardLineTS(t, ticket, "halt", "6", 70, currentAttemptTS()))
 
 	pc := &progressCapture{}

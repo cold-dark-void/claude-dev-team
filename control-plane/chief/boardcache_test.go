@@ -109,6 +109,13 @@ func TestTheBoardCacheServesTheRowsTheFullReadAnswers(t *testing.T) {
 	seedTestBoard(t, eng)
 	c := NewWithAdapter(eng, &hostadapter.Adapter{Agent: &fakeAgent{}})
 
+	// Pin the board's clock: the journal's rows are stamped at generation time,
+	// so on the real clock a served read and the full-fold read can fall on
+	// opposite sides of a running run's no-progress bound, flipping the quiet
+	// reading between the two. A fixed clock judges both reads at one instant.
+	boardClock := time.Now().UTC()
+	c.Now = func() time.Time { return boardClock }
+
 	ctx := context.Background()
 	served, err := c.Runs(ctx)
 	if err != nil {

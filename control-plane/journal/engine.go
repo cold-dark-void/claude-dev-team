@@ -20,6 +20,193 @@ type Engine struct {
 	// nil path and pay nothing.
 	readMu   sync.Mutex
 	readHook ReadHook
+
+	// commitMu guards commitHook, the commit write hook (SPEC-062 AC4): the
+	// observer of the rows one committed transaction appended. Production
+	// chiefd installs the read model's update; a test counts the calls.
+	commitMu   sync.Mutex
+	commitHook CommitHook
+
+	// stateMu guards states, the per-run cached replays SPEC-062 AC4 names:
+	// one *State per run, each validated against the run's newest seq before
+	// it answers, so an unchanged run is served from memory and decodes no
+	// row. A stored state is immutable — the fold that replaces it stores a
+	// fresh clone — so a reader that copied the pointer reads a consistent
+	// snapshot.
+	stateMu sync.Mutex
+	states  map[string]*State
+}
+
+// stateCacheBound bounds the per-run replay cache. The journal carries one
+// entry per run id a process has read; a process that has read more runs than
+// this is long past the point a whole-cache reset costs less than the memory,
+// and a reset only costs the next read its fold.
+const stateCacheBound = 8192
+
+// CommitHook observes the rows one committed transaction appended (SPEC-062
+// AC4): the write-through seam a derived read model folds forward. It fires
+// after the COMMIT and after the write connection is back in the pool, so
+// every row it names is readable; a transaction that rolled back fires
+// nothing. Idempotency replays (a key that was already recorded) wrote no row
+// and are not in the batch.
+//
+// The hook runs on the writing goroutine, must be fast, and must not call back
+// into the Engine.
+type CommitHook func([]Event)
+
+// SetCommitHook installs the commit write hook; a nil hook clears it. The
+// engine keeps one hook — the read model is the one observer.
+func (e *Engine) SetCommitHook(h CommitHook) {
+	e.commitMu.Lock()
+	defer e.commitMu.Unlock()
+	e.commitHook = h
+}
+
+// commitHookFor is the locked read of the hook, taken once per transaction.
+func (e *Engine) commitHookFor() CommitHook {
+	e.commitMu.Lock()
+	defer e.commitMu.Unlock()
+	return e.commitHook
+}
+
+// fireCommit folds a committed batch onto the per-run replay cache and hands it
+// to the hook. The cache move happens first, so a reader that starts after the
+// hook returns reads the state the batch produced.
+func (e *Engine) fireCommit(rows []Event) {
+	if len(rows) > 0 {
+		e.cacheCommit(rows)
+	}
+	if h := e.commitHookFor(); h != nil && len(rows) > 0 {
+		h(rows)
+	}
+}
+
+// cacheCommit rolls the cached replay of each run the batch touched forward over
+// its rows. A run the cache does not carry is skipped — its next read folds from
+// the rows — and a fold that fails drops the run, so the next read answers from
+// the journal (the fail-closed arm SPEC-062 MUST names).
+//
+// A run whose batch rows do not continue its cached state drops as well.
+// State.apply only refuses a seq at or below the last one, so a run that grew
+// rows from another process between the cached fold and this batch — the journal
+// file is shared — folds onto the cached state as if nothing were missing, and
+// the RunMaxSeq check then validates that silently incomplete RunState as
+// current and serves it (CDT-892 round 2). The seq is the events rowid and is
+// shared across runs, so per-run contiguity is a count and not a +1: the run must
+// carry exactly the batch's rows between the cached seq and the batch's newest
+// one. A row with no seq (a position no committed row of this package carries) is
+// the same fall-off. Once a run is dropped, its later rows of the batch find no
+// cached state and are skipped: the run's next read folds the whole journal.
+func (e *Engine) cacheCommit(rows []Event) {
+	byRun := make(map[string][]Event, 4)
+	var order []string
+	for _, ev := range rows {
+		if _, seen := byRun[ev.RunID]; !seen {
+			order = append(order, ev.RunID)
+		}
+		byRun[ev.RunID] = append(byRun[ev.RunID], ev)
+	}
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	if e.states == nil {
+		e.states = map[string]*State{}
+	}
+	for _, runID := range order {
+		evs := byRun[runID]
+		st, ok := e.states[runID]
+		if !ok {
+			continue
+		}
+		if !contiguousRows(context.Background(), e, runID, st, evs) {
+			delete(e.states, runID)
+			continue
+		}
+		next, err := ReplayFrom(st, evs)
+		if err != nil {
+			delete(e.states, runID)
+			continue
+		}
+		e.states[runID] = next
+	}
+}
+
+// contiguousRows reports whether a run's batch rows continue its cached state:
+// every row carries a seq above the cached one, and the journal holds no other
+// row of the run between the cached seq and the batch's newest one. The count
+// walks idx_events_run_seq and decodes no payload, the same shape as RunMaxSeq.
+// A count that cannot run is not contiguous: the caller drops the state and the
+// run's next read answers from the rows.
+func contiguousRows(ctx context.Context, d Doer, runID string, st *State, evs []Event) bool {
+	if len(evs) == 0 {
+		return true
+	}
+	newest := evs[0].Seq
+	for _, ev := range evs {
+		if ev.Seq == 0 || ev.Seq <= st.LastSeq {
+			return false
+		}
+		if ev.Seq > newest {
+			newest = ev.Seq
+		}
+	}
+	var n int
+	row, err := d.QueryRow(ctx,
+		`SELECT COUNT(*) FROM events WHERE run_id = ? AND seq > ? AND seq <= ?`,
+		runID, st.LastSeq, newest)
+	if err != nil {
+		return false
+	}
+	if err := row.Scan(&n); err != nil {
+		return false
+	}
+	return n == len(evs)
+}
+
+// storeState caches one run's replay, dropping the whole cache when it has
+// outgrown its bound.
+func (e *Engine) storeState(runID string, st *State) {
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	if e.states == nil {
+		e.states = map[string]*State{}
+	}
+	if len(e.states) >= stateCacheBound {
+		e.states = map[string]*State{}
+	}
+	e.states[runID] = st
+}
+
+// dropState removes one run's cached replay — the fail-closed arm a failed fold
+// takes so the next read answers from the rows.
+func (e *Engine) dropState(runID string) {
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	delete(e.states, runID)
+}
+
+// ResetStateCache drops every cached replay. A test seam and the whole-model
+// reset SPEC-062 AC4 names for a regressed journal.
+func (e *Engine) ResetStateCache() {
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	e.states = nil
+}
+
+// RunMaxSeq is one run's newest seq — the cheap per-run check a cached replay
+// validates against. seq is the events rowid, and idx_events_run_seq covers
+// (run_id, seq), so the aggregate is an index walk with no row decoded. 0 is
+// the answer for a run the journal carries no rows for.
+func RunMaxSeq(ctx context.Context, d Doer, runID string) (int64, error) {
+	var max int64
+	row, err := d.QueryRow(ctx,
+		`SELECT COALESCE(MAX(seq), 0) FROM events WHERE run_id = ?`, runID)
+	if err != nil {
+		return 0, err
+	}
+	if err := row.Scan(&max); err != nil {
+		return 0, err
+	}
+	return max, nil
 }
 
 // ReadStat is one counted journal read (SPEC-055 AC4): the rows a decode
@@ -169,12 +356,71 @@ func (e *Engine) EventsAfter(ctx context.Context, after int64) ([]Event, error) 
 }
 
 // RunState replays one run's journal into its current state.
+//
+// The replay is cached (SPEC-062 AC4): the cache is validated against the run's
+// newest seq (RunMaxSeq — an index walk that decodes no row), so an unchanged
+// run answers from memory and a run that grew folds only the rows appended
+// since. A run the cache does not carry, a tail fold that fails, and a run
+// whose newest seq moved backwards (a journal that no longer carries those
+// rows) all take the full read the cache replaced — the fail-closed arm, never
+// a stale answer.
 func (e *Engine) RunState(ctx context.Context, runID string) (*State, error) {
+	seq, err := RunMaxSeq(ctx, e, runID)
+	if err != nil {
+		return nil, err
+	}
+	e.stateMu.Lock()
+	st, have := e.states[runID]
+	e.stateMu.Unlock()
+	if have && st != nil {
+		switch {
+		case st.LastSeq == seq:
+			return st, nil
+		case st.LastSeq > seq:
+			// A run whose newest seq is behind the cached replay is a journal
+			// that no longer holds those rows: answer from the rows.
+			e.dropState(runID)
+		default:
+			if next, ok := e.foldTail(ctx, runID, st, seq); ok {
+				return next, nil
+			}
+		}
+	}
 	events, err := e.Events(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
-	return Replay(events)
+	replayed, err := Replay(events)
+	if err != nil {
+		e.dropState(runID)
+		return nil, err
+	}
+	e.storeState(runID, replayed)
+	return replayed, nil
+}
+
+// foldTail rolls one cached replay forward over the run's rows above `from`.
+// ok is false on any failure — a read that failed, a replay that refused a row,
+// and an empty tail — and the caller takes the full read.
+func (e *Engine) foldTail(ctx context.Context, runID string, base *State, max int64) (*State, bool) {
+	tail, err := eventsQuery{e.db, e.readCounter(runID)}.runAfter(ctx, runID, base.LastSeq)
+	if err != nil || len(tail) == 0 {
+		return nil, false
+	}
+	next, err := ReplayFrom(base, tail)
+	if err != nil {
+		e.dropState(runID)
+		return nil, false
+	}
+	if tail[len(tail)-1].Seq > max {
+		// The tail runs past the seq the check read: the journal moved while
+		// the fold ran. Serve the fold (every row in it is committed and legal)
+		// and let the next read validate against the newer seq.
+		e.dropState(runID)
+		return next, true
+	}
+	e.storeState(runID, next)
+	return next, true
 }
 
 // ExecContext runs a guarded statement outside a transaction.
@@ -212,14 +458,31 @@ func (e *Engine) QueryRow(ctx context.Context, query string, args ...any) (*sql.
 // the busy timeout instead of joining the transaction. fn returns an error to
 // roll back, which is what makes "invalid transition, nothing written" true.
 func (e *Engine) Transact(ctx context.Context, fn func(tx *Tx) error) error {
+	rows, err := e.transact(ctx, fn)
+	if err != nil {
+		return err
+	}
+	// The COMMIT landed and the write connection is back in the pool, so every
+	// row the transaction appended is readable: this is where the commit write
+	// hook fires (SPEC-062 AC4). A transaction that rolled back returned an
+	// error above and fires nothing.
+	e.fireCommit(rows)
+	return nil
+}
+
+// transact is Transact's transaction: it owns the connection and answers the
+// rows the committed transaction appended, so the caller fires the hook after
+// the connection is released.
+func (e *Engine) transact(ctx context.Context,
+	fn func(tx *Tx) error) ([]Event, error) {
 	conn, err := e.db.Conn(ctx)
 	if err != nil {
-		return wrapBusy(err)
+		return nil, wrapBusy(err)
 	}
 	defer conn.Close()
 
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return wrapBusy(err)
+		return nil, wrapBusy(err)
 	}
 	committed := false
 	defer func() {
@@ -230,14 +493,15 @@ func (e *Engine) Transact(ctx context.Context, fn func(tx *Tx) error) error {
 		}
 	}()
 
-	if err := fn(&Tx{conn: conn, eng: e}); err != nil {
-		return err
+	tx := &Tx{conn: conn, eng: e, watch: e.commitHookFor() != nil}
+	if err := fn(tx); err != nil {
+		return nil, err
 	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		return wrapBusy(err)
+		return nil, wrapBusy(err)
 	}
 	committed = true
-	return nil
+	return tx.recorded, nil
 }
 
 // Tx is a journal transaction. It is a Doer: appends and lease writes inside it
@@ -248,6 +512,11 @@ type Tx struct {
 	// (Engine.SetReadHook), so a transaction's own decode is counted like any
 	// other. The zero value has none and takes the nil path.
 	eng *Engine
+	// watch is the commit-hook flag the transaction was opened with, and
+	// recorded the rows it appended (SPEC-062 AC4). Only rows a created append
+	// landed are recorded: an idempotency replay wrote nothing.
+	watch    bool
+	recorded []Event
 }
 
 // Append adds one event inside the transaction.
@@ -301,6 +570,12 @@ func (t *Tx) AppendIdempotent(ctx context.Context, ev Event) (int64, bool, error
 	seq, err := res.LastInsertId()
 	if err != nil {
 		return 0, false, wrapBusy(err)
+	}
+	if t.watch {
+		// The commit write hook's batch (SPEC-062 AC4): this transaction created
+		// the row, so the hook sees it with its seq.
+		ev.Seq = seq
+		t.recorded = append(t.recorded, ev)
 	}
 	return seq, true, nil
 }
@@ -488,6 +763,22 @@ func (eq eventsQuery) all(ctx context.Context) ([]Event, error) {
 // returns no rows and no error.
 func (eq eventsQuery) after(ctx context.Context, after int64) ([]Event, error) {
 	rows, err := eq.q.QueryContext(ctx, selectEventsSQL+` WHERE seq > ? ORDER BY seq ASC`, after)
+	if err != nil {
+		return nil, wrapBusy(err)
+	}
+	defer rows.Close()
+	return eq.scan(rows)
+}
+
+// runAfter reads one run's tail: the rows above `after`, in seq order. It is
+// the per-run read a cached replay folds forward (SPEC-062 AC4), counted
+// through the read hook like every other decode.
+func (eq eventsQuery) runAfter(ctx context.Context, runID string, after int64) ([]Event, error) {
+	if runID == "" {
+		return nil, fmt.Errorf("%w: run_id is required", ErrInvalid)
+	}
+	rows, err := eq.q.QueryContext(ctx,
+		selectEventsSQL+` WHERE run_id = ? AND seq > ? ORDER BY seq ASC`, runID, after)
 	if err != nil {
 		return nil, wrapBusy(err)
 	}

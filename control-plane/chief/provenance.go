@@ -319,6 +319,15 @@ func carriesCard(rows []CardViolation, v CardViolation) bool {
 // stateOf is the run's replayed state, nil for a run the journal carries no
 // readable rows for — an unknown id, junk, and a refused replay all answer nil,
 // and the empty link that follows refuses every operator card.
+//
+// The answer carries the resident supervisor's in-memory liveness stamps
+// (SPEC-062 AC3): every watch scan that reads a run through this seam — the
+// idle-turn scan, the recovery ladders, the runner probe — judges the live
+// stamp, the same pair the board row and the checks reading judge, so a
+// coalesced row moves no scan's firing instant. The pair is the reading, never
+// the write: the state's identity fields (owner, token, status) are the
+// journal's, and every write a scan makes re-reads the state inside its own
+// transaction.
 func (c *Chief) stateOf(ctx context.Context, runID string) *journal.State {
 	if runID == "" {
 		return nil
@@ -327,7 +336,7 @@ func (c *Chief) stateOf(ctx context.Context, runID string) *journal.State {
 	if err != nil {
 		return nil
 	}
-	return st
+	return c.liveOverlay(st)
 }
 
 // quarantineLine mirrors one refused line into the ticket's quarantine file.

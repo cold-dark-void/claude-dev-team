@@ -35,6 +35,22 @@ func (e *jsonlOpError) Error() string {
 
 func (e *jsonlOpError) Unwrap() error { return e.Err }
 
+// splitJSONLLines answers a record's readable lines: every non-empty line,
+// trimmed. A torn last line is dropped by the decoder that refuses it, which is
+// the rule every record's reader applies (the ledger walkers included, so
+// chief/readmodel.go's card reader shares it here).
+func splitJSONLLines(raw string) []string {
+	var out []string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
 // readJSONL reads one append-only record file and decodes every line it can.
 // A torn last line — the crash window between a write and the next — is
 // dropped with the rest of the file kept, which is the shape every record's
@@ -48,11 +64,7 @@ func readJSONL[T any](path string) ([]T, error) {
 		return nil, err
 	}
 	var out []T
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
+	for _, line := range splitJSONLLines(string(raw)) {
 		var rec T
 		if jsonUnmarshal([]byte(line), &rec) != nil {
 			continue

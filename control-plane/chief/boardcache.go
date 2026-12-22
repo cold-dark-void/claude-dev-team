@@ -107,6 +107,10 @@ func (c *Chief) refreshBoard(ctx context.Context) error {
 		bc.resetLocked()
 		return err
 	}
+	// The journal's high-water moves the read model with it: a ledger card's
+	// provenance verdict is proved against this seq, and a regressed one is a
+	// journal that no longer exists (SPEC-062 AC4).
+	c.noteJournalSeq(max)
 	if bc.cursor > max {
 		// A regressed seq is a fresh journal under the same engine: the
 		// cached states answer a journal that no longer exists.
@@ -116,6 +120,14 @@ func (c *Chief) refreshBoard(ctx context.Context) error {
 		return nil
 	}
 	if bc.entries == nil {
+		// A cold model asks the snapshot store first (SPEC-062 AC5): a run the
+		// journal closed and the store covers at its newest seq is served with
+		// no read of its rows. Every run the store does not cover folds from its
+		// own rows, and no other run's rows decode. A build that could not read
+		// the listing leaves the cache empty and this take the tail read below.
+		if c.buildFromSnapshots(ctx, bc, max) {
+			return nil
+		}
 		bc.entries = map[string]*boardEntry{}
 	}
 	evs, err := c.eng.EventsAfter(ctx, bc.cursor)
@@ -205,7 +217,7 @@ func (c *Chief) boardIDs() []string {
 // The acknowledgment record is read once for the whole read (SPEC-045
 // ### CDT-888 AC4), so one board poll costs it one file read.
 func (c *Chief) boardRuns(ctx context.Context) ([]RunStatus, error) {
-	acked := c.ackedKeys()
+	acked := c.ackedKeysMemoized()
 	if err := c.refreshBoard(ctx); err != nil {
 		return c.runsFull(ctx, acked)
 	}
@@ -223,6 +235,10 @@ func (c *Chief) boardRuns(ctx context.Context) ([]RunStatus, error) {
 		}
 		out = append(out, c.boardRow(ctx, e, slots, now, backfillOn, acked))
 	}
+	// The closed runs are finished: store their final rows so a later cold model
+	// serves them without a replay (SPEC-062 AC5). A write that fails leaves the
+	// run on its rows and a later serve tries again.
+	c.compactTerminal()
 	c.foldLiveWork(out, now)
 	return out, nil
 }
@@ -235,7 +251,13 @@ func (c *Chief) boardRuns(ctx context.Context) ([]RunStatus, error) {
 // read's acknowledgment set, read once for the read (SPEC-045 ### CDT-888 AC4).
 func (c *Chief) boardRow(ctx context.Context, e boardEntry, slots []queue.Slot,
 	now time.Time, fill titleBackfill, acked ackSet) RunStatus {
-	st := e.st
+	// The liveness stamps of a run this process supervises are the in-memory
+	// ones, refreshed on every poll and beat tick (SPEC-062 AC3): the journal's
+	// coalesced rows lag them by up to one cadence, and every reading below —
+	// the quiet reading, the progress stamps the failed-correction predicate
+	// compares, and the recovery-ladder readings — judges the live pair so no
+	// reading's instant moves.
+	st := c.liveOverlay(e.st)
 	slot, slotHost := slotState(slots, st.RunID)
 	// The phase reading (SPEC-044 ### CDT-816) rides the same cached
 	// replay the row is built off, so the cache and the full-read

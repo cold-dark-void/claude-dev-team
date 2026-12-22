@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -87,12 +86,12 @@ type decisionCard struct {
 	CorrectionSeq     int64  `json:"correction_seq"`
 }
 
-// cardLedgerPaths is the ticket's ledger set: its own ledger plus every nested
-// child ledger the epic walker writes beside it — the <ticket>-*.jsonl prefix
-// shape (SPEC-044 CDT-731 AC1). The set never widens past the prefix, so a
-// neighbouring ticket's ledger (CDT-8155 beside CDT-815) is never in it. An
-// unsafe ticket id is a refusal, never a path.
-func (c *Chief) cardLedgerPaths(ticket string) ([]string, error) {
+// cardLedgerSet is the ticket's ledger set with each file's on-disk state — the
+// set and order cardLedgerPaths answers, through one directory scan. The walk and
+// the state signal are the shared ones (agent.LedgerSetIn): the supervision loop
+// reads the same ledgers on every poll tick, so both readers key their memo on one
+// shape (SPEC-062 AC4, SPEC-003's extraction).
+func (c *Chief) cardLedgerSet(ticket string) ([]agent.LedgerFile, error) {
 	if !ticketIDRE.MatchString(ticket) {
 		return nil, fmt.Errorf("%w: %q is not a ticket id", ErrInvalid, ticket)
 	}
@@ -101,26 +100,28 @@ func (c *Chief) cardLedgerPaths(ticket string) ([]string, error) {
 		return nil, err
 	}
 	dir := filepath.Join(root, shipCardRelPath)
-	own := filepath.Join(dir, ticket+".jsonl")
-	entries, err := os.ReadDir(dir)
+	return agent.LedgerSetIn(dir, ticket, filepath.Join(dir, ticket+".jsonl")), nil
+}
+
+// cardLedgerPaths is the ticket's ledger set: its own ledger plus every nested
+// child ledger the epic walker writes beside it — the <ticket>-*.jsonl prefix
+// shape (SPEC-044 CDT-731 AC1). The set never widens past the prefix, so a
+// neighbouring ticket's ledger (CDT-8155 beside CDT-815) is never in it. An
+// unsafe ticket id is a refusal, never a path.
+//
+// The set and its order are cardLedgerSet's, which also carries each file's
+// on-disk state so the readings that walk the set read through the read model's
+// ledger memo (SPEC-062 AC4) instead of parsing every ledger per row per serve.
+func (c *Chief) cardLedgerPaths(ticket string) ([]string, error) {
+	set, err := c.cardLedgerSet(ticket)
 	if err != nil {
-		// No ledger directory: the ticket's own ledger is absent with it.
-		return []string{own}, nil
+		return nil, err
 	}
-	prefix := ticket + "-"
-	var children []string
-	for _, e := range entries {
-		name := e.Name()
-		if strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".jsonl") {
-			children = append(children, name)
-		}
+	paths := make([]string, 0, len(set))
+	for _, f := range set {
+		paths = append(paths, f.Path)
 	}
-	sort.Strings(children)
-	paths := make([]string, 0, len(children)+1)
-	for _, name := range children {
-		paths = append(paths, filepath.Join(dir, name))
-	}
-	return append(paths, own), nil
+	return paths, nil
 }
 
 // cardLinks is the provenance cache one ledger walk reads through
@@ -222,34 +223,35 @@ func (c *Chief) seedCardLinks(ctx context.Context, st *journal.State) *cardLinks
 // unfiltered — the decisions tab's reading, which grants no state.
 func (c *Chief) foldLedgerCards(ctx context.Context, ticket string,
 	links *cardLinks, each func(decisionCard) bool) bool {
-	paths, err := c.cardLedgerPaths(ticket)
+	files, err := c.cardLedgerSet(ticket)
 	if err != nil {
 		return false
 	}
-	for _, path := range paths {
-		ledgerTicket := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	for _, f := range files {
+		ledgerTicket := strings.TrimSuffix(filepath.Base(f.Path), ".jsonl")
 		if !ticketIDRE.MatchString(ledgerTicket) {
 			continue
 		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			continue
+		// The cards and their provenance verdicts come through the read model
+		// (SPEC-062 AC4): a ledger the plugin has not appended to since the last
+		// serve, under a journal that has not moved, carries the same cards and
+		// the same verdicts, so a board row costs it no read, no parse, and no
+		// replay of a linked run.
+		//
+		// The decisions tab's verbatim walk reads the file directly: its answer
+		// is the ledger unfiltered, an answer the memo (which keys on the
+		// filtered one) must never serve to a reading that grants a state.
+		var entries []ledgerCardEntry
+		if links.serveVerbatim() {
+			entries = c.proveLedger(ctx, f.Path, ledgerTicket, links)
+		} else {
+			entries = c.ledgerCards(ctx, f.Path, ledgerTicket, links)
 		}
-		for _, line := range strings.Split(string(raw), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" {
+		for _, entry := range entries {
+			if !links.serveVerbatim() && !entry.stand {
 				continue
 			}
-			var card decisionCard
-			if jsonUnmarshal([]byte(line), &card) != nil {
-				continue
-			}
-			if !links.serveVerbatim() && agent.CardNeedsLink(card.DecidedBy, card.Actor) &&
-				!links.linkForLedger(ledgerTicket, card.RunID).
-					CardStands(card.DecidedBy, card.Actor, card.TS, card.CorrectionSeq) {
-				continue
-			}
-			if each(card) {
+			if each(entry.card) {
 				return true
 			}
 		}

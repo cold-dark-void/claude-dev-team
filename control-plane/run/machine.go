@@ -31,6 +31,16 @@ type Machine struct {
 	// row. control-plane/queue.Queue satisfies it; the node agent wires it from
 	// the admission the run carries.
 	Slots SlotReleaser
+
+	// LiveStamps is the in-memory liveness overlay (SPEC-062 AC3): the run's
+	// last-output and last-heartbeat times as its resident supervisor holds
+	// them, refreshed on every poll and beat tick. The journal's rows for those
+	// readings are coalesced, so a journaled stamp lags the reading by up to one
+	// coalescing window; every reading this machine takes — the watchdog's stall
+	// verdict above all — judges the live stamp so the instants do not move.
+	// nil is the whole reading being the journal's: every caller that drives no
+	// resident supervisor.
+	LiveStamps func() (heartbeatTS, progressTS string)
 }
 
 // SlotReleaser is the seam of the queue's slot ledger inside the machine's own
@@ -74,8 +84,29 @@ func (m *Machine) stallLimit(model string) (time.Duration, string, error) {
 }
 
 // State replays the run's journal.
+//
+// The replay is the engine's cached one (SPEC-062 AC4): a run whose rows have
+// not moved since the last read answers from memory, so a supervisor's poll
+// loop costs no decode per tick. The supervisor's in-memory liveness stamps
+// overlay the answer (SPEC-062 AC3) — the coalesced rows are not the live
+// reading.
 func (m *Machine) State(ctx context.Context) (*journal.State, error) {
-	return m.eng.RunState(ctx, m.runID)
+	st, err := m.eng.RunState(ctx, m.runID)
+	if err != nil {
+		return nil, err
+	}
+	return m.liveState(st), nil
+}
+
+// liveState raises the replayed state's liveness stamps to the supervisor's
+// in-memory readings (SPEC-062 AC3). A machine with no seam, and a state the
+// stamps cannot move forward, answer the state itself.
+func (m *Machine) liveState(st *journal.State) *journal.State {
+	if m.LiveStamps == nil || st == nil {
+		return st
+	}
+	hb, progress := m.LiveStamps()
+	return st.WithLiveness(hb, progress)
 }
 
 // event builds an event timestamped by the machine clock.
@@ -266,6 +297,12 @@ func (m *Machine) Stint(ctx context.Context, owner string, token int64, label st
 // Heartbeat records that the owner is alive inside the stall limit (AC6). The
 // lease write is a compare-and-set on (owner, token), so a run that was taken
 // over answers journal.ErrStaleToken and writes nothing.
+//
+// This is the row-landing form: it journals the `heartbeat` row and beats the
+// lease in one transaction. A supervisor that journals the row at a coalesced
+// cadence (SPEC-062 AC3) beats the lease between the rows through Beat, so the
+// lease keeps its per-tick liveness and the journal stops carrying one row per
+// beat.
 func (m *Machine) Heartbeat(ctx context.Context, owner string, token int64) error {
 	_, _, err := m.mutate(ctx, owner, token,
 		func(ctx context.Context, tx *journal.Tx, _ *journal.State) (transition, error) {
@@ -282,6 +319,19 @@ func (m *Machine) Heartbeat(ctx context.Context, owner string, token int64) erro
 			}, nil
 		})
 	return err
+}
+
+// Beat refreshes the lease's liveness stamp and journals no row (SPEC-062 AC3).
+// It is the lease half of Heartbeat: the same compare-and-set on (owner, token),
+// the same ErrStaleToken / ErrNoLease refusals a supervisor acts on, and no
+// replay of the run — a beat every poll tick costs one indexed write.
+func (m *Machine) Beat(ctx context.Context, owner string, token int64) error {
+	return m.eng.Transact(ctx, func(tx *journal.Tx) error {
+		if _, err := verifyLease(ctx, tx, m.runID, owner, token); err != nil {
+			return err
+		}
+		return beatLease(ctx, tx, m.runID, owner, token, m.now())
+	})
 }
 
 // Progress journals the last session output time (SPEC-044 CDT-671 AC2) as its
@@ -407,7 +457,7 @@ func stallReading(st *journal.State, now time.Time) (limit, quiet time.Duration,
 // bound (SPEC-044 CDT-830 AC1).
 func (m *Machine) stallGate() haltGate {
 	return func(ctx context.Context, tx *journal.Tx, st *journal.State) error {
-		if _, _, stalled := stallReading(st, m.now()); !stalled {
+		if _, _, stalled := stallReading(m.liveState(st), m.now()); !stalled {
 			return errNotStalled
 		}
 		l, err := readLease(ctx, tx, m.runID)

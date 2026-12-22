@@ -641,9 +641,12 @@ func TestWarmListRequestsReadNoUnchangedRunRows(t *testing.T) {
 		}
 	}
 
-	// The gate bites: a halt appended after the warm read must reach the next
-	// one, so the count that is legal now is not always zero — the tail rides,
-	// and only the tail.
+	// Freshness, bound one serve, carried by the engine's commit hook (SPEC-062
+	// AC4): a halt appended after the warm read reaches the next one with NO
+	// decode of the changed run — the commit hook adopts the tail row into the
+	// model, so the row that was the SPEC-055 tail read no longer costs a decode.
+	// The proof is that the appended halt stands in the very next read while no
+	// run decodes.
 	changed := incidentRunID(0) // an active run: the halt is a legal row
 	appendRunEvent(t, eng, changed, journal.KindRunHalted,
 		journal.HaltPayload{Reason: run.ReasonOperatorHalt, Detail: "the operator stopped it",
@@ -651,7 +654,8 @@ func TestWarmListRequestsReadNoUnchangedRunRows(t *testing.T) {
 	mu.Lock()
 	stats = nil
 	mu.Unlock()
-	if _, err := c.Halts(ctx); err != nil {
+	haltsAfter, err := c.Halts(ctx)
+	if err != nil {
 		t.Fatalf("halts after the append: %v", err)
 	}
 	mu.Lock()
@@ -659,13 +663,15 @@ func TestWarmListRequestsReadNoUnchangedRunRows(t *testing.T) {
 	mu.Unlock()
 	t.Logf("request after one appended row decoded %d rows over %d reads: %v",
 		rows.total, len(stats), rows.byRun)
-	if rows.byRun[changed] == 0 {
-		t.Errorf("the tail read did not carry the appended row of %s: %v", changed, rows.byRun)
+	if !hasHalt(haltsAfter, changed) {
+		t.Errorf("the halt appended after the warm read did not stand in the next: %v — "+
+			"SPEC-062 AC4: a write through the engine's commit hook reaches the next serve",
+			changed)
 	}
-	for runID, n := range rows.byRun {
-		if runID != changed {
-			t.Errorf("the tail read decoded unchanged run %s (%d rows)", runID, n)
-		}
+	if rows.total != 0 {
+		t.Errorf("the read after an appended row decoded %d journal rows: %v — SPEC-062 AC4: "+
+			"the commit hook adopts the tail, so an appended row costs no run decode",
+			rows.total, rows.byRun)
 	}
 	if counts.Events < 4000 {
 		t.Fatalf("the generated journal carries %d events, want a journal deep enough to prove the gate",

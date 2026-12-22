@@ -190,19 +190,28 @@ type SessionLiveness interface {
 type grokLiveness struct{ c *Chief }
 
 // Liveness reads one run's Grok session tree. The host comes from the run's
-// start record and the session id from its journaled agent.session rows — the
-// same folds the output tail takes — and the four sources are read off the
-// session directory those two resolve.
+// start record and the session id from its journaled agent.session rows — both
+// readings the board's detail fold already carries, so a watch pass over the
+// warm model decodes no journal row (SPEC-062 AC4). A run the cache does not
+// carry — a cold model, a run this serve never folded — reads its own rows,
+// the smaller walk the reader took before the model existed, never a wider
+// answer. The four sources are read off the session directory the two resolve.
 func (g grokLiveness) Liveness(ctx context.Context, st *journal.State) (Liveness, error) {
 	if st == nil {
 		return noLiveness("", "", "the reading names no run"), nil
 	}
-	events, err := g.c.eng.Events(ctx, st.RunID)
-	if err != nil {
-		return Liveness{}, err
+	var host hostadapter.Host
+	sessionID := ""
+	if d, ok := g.c.cachedDetail(st.RunID); ok {
+		host, sessionID = d.host, d.sessionID
+	} else {
+		events, err := g.c.eng.Events(ctx, st.RunID)
+		if err != nil {
+			return Liveness{}, err
+		}
+		h, _, _ := detailFold(events)
+		host, sessionID = h, SessionIDFromEvents(events)
 	}
-	host, _, _ := detailFold(events)
-	sessionID := SessionIDFromEvents(events)
 	if host == "" {
 		return noLiveness(host, sessionID,
 			"the run's start record names no known host command: there is no session tree to read"), nil

@@ -136,8 +136,10 @@ func TestProgressWriteRefusalKeepsTheReading(t *testing.T) {
 	}
 
 	const journaled = ""
+	live := &liveRun{}
+	defer ClearLiveStamps(runID)
 	for i := 0; i < 20; i++ {
-		if got := a.journalProgress(ctx, m, token, runID, journaled); got != journaled {
+		if got := a.journalProgress(ctx, m, token, runID, journaled, live, progressRowBound); got != journaled {
 			t.Fatalf("call %d: reading = %q, want the unchanged %q — a refused write "+
 				"keeps the reading so the next tick retries it", i, got, journaled)
 		}

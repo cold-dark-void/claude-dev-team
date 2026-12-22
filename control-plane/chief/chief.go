@@ -343,6 +343,14 @@ type Chief struct {
 	// every serve. Guarded by board.mu; boardcache.go owns the rules.
 	board boardCache
 
+	// rm is the read model (SPEC-062 AC4): the derived answers a serve folds —
+	// the ledger cards with their provenance verdicts, the acknowledgment set,
+	// the page record's delivered set, the stored terminal-run snapshots — keyed
+	// on the on-disk state and the journal seq they were folded under, and
+	// updated on every committed append through the engine's commit hook.
+	// Guarded by rm.mu; readmodel.go and snapshot.go own the rules.
+	rm readModel
+
 	// gitRun is the master-log subprocess seam: it runs one git command over a
 	// record root and answers stdout. Tests count the processes through it
 	// (SPEC-044 ### CDT-822 AC4). Defaults to gitOutput.
@@ -533,6 +541,12 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 	for _, opt := range opts {
 		opt(c)
 	}
+	// The read model's write-through (SPEC-062 AC4): every row this engine
+	// commits — the node agent's liveness rows included, since chiefd runs the
+	// agent in its own process — moves the model at the commit, not on the next
+	// read. The engine carries one hook; a Chief built second over the same
+	// journal owns it, and the first keeps answering from its own tail reads.
+	eng.SetCommitHook(c.observeCommit)
 	if c.Report == nil && !c.reportNamed {
 		// chiefd's own operator channel is its stderr. WithReport(nil) names the
 		// silence arm and a chief assembled by hand (no NewWithAdapter) stays
@@ -1957,31 +1971,74 @@ func correctionNumber(key string) int {
 // answers the closed reading, never queued. The acknowledgment flag rides the
 // record read (SPEC-045 ### CDT-888 AC4), so the route and the board array agree
 // on it too.
+//
+// The queue is served from the read model (SPEC-062 AC3/AC4): the entry the
+// board carries, its live liveness stamps overlaid, and the memoized
+// acknowledgment record. entryCorrections runs the fold the board row runs
+// (boardRow sets its progress, attempt, and card stamps the same way), so a
+// run's failed correction clears on the board and on this route at the same
+// instant, and a warm serve of the route decodes no journal row.
 func (c *Chief) Corrections(ctx context.Context, runID string) ([]CorrectionReport, error) {
-	events, err := c.eng.Events(ctx, runID)
+	e, err := c.servedEntry(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
+	return c.entryCorrections(ctx, e, c.ackedKeysMemoized()), nil
+}
+
+// entryCorrections is the one correction-queue fold the board row and GET
+// /v1/runs/{run}/corrections share: the entry's replayed state with the live
+// liveness stamps overlaid (SPEC-062 AC3), the run's durable progress readings,
+// and the newest mapped card stamp the served phase accepts (SPEC-045
+// ### CDT-888 AC2). Both readers take it, so the served `open` flag of a failed
+// correction flips at one instant for both.
+func (c *Chief) entryCorrections(ctx context.Context, e boardEntry, acked ackSet) []CorrectionReport {
+	st := c.liveOverlay(e.st)
+	_, cardTS := c.currentPhase(ctx, e)
+	return correctionReports(st, acked, st.ProgressTS, st.AttemptTS, cardTS)
+}
+
+// servedEntry answers one run's board entry — the replayed state and the folded
+// readings every serve is built from. The model is refreshed first, so a row
+// appended before this request stands in this answer (SPEC-062 AC4), and the
+// entry the board carries is the entry every other reading of the run serves.
+// A model that will not refresh, and a run it does not carry, fold the entry
+// from the run's own rows: the smaller walk every reader took before the model
+// existed, never a wider answer, and a run with no rows keeps the typed
+// ErrUnknownRun.
+func (c *Chief) servedEntry(ctx context.Context, runID string) (boardEntry, error) {
+	if err := c.refreshBoard(ctx); err == nil {
+		if e, ok := c.boardSnapshot(runID); ok && e.st != nil {
+			return e, nil
+		}
+	}
+	events, err := c.eng.Events(ctx, runID)
+	if err != nil {
+		return boardEntry{}, err
+	}
 	if len(events) == 0 {
-		return nil, fmt.Errorf("%w: %s", ErrUnknownRun, runID)
+		return boardEntry{}, fmt.Errorf("%w: %s", ErrUnknownRun, runID)
 	}
 	st, err := journal.Replay(events)
 	if err != nil {
-		return nil, err
+		return boardEntry{}, err
 	}
-	// The queue's `open` flag compares the run's durable progress readings, and
-	// the card stamp is the one the served phase fold accepts — the same fold the
-	// board row runs, so the route and the board serve the same flag.
-	_, cardTS := c.currentPhase(ctx, boardEntry{st: st})
-	return correctionReports(st, c.ackedKeys(), st.ProgressTS, st.AttemptTS, cardTS), nil
+	e := boardEntry{st: st}
+	e.fold(events)
+	return e, nil
 }
 
 // hostFromJournal derives the host of a run from its recorded start argv —
 // the spawn intent carries the command the adapter launched. The fold is the
 // detail view's (detailFold): one host fold for both readers, and its
 // newest-start-row-wins rule is the one a correction needs, so a taken-over
-// run is steered on the host of its current attempt.
+// run is steered on the host of its current attempt. The reading rides the
+// model's detail fold (SPEC-062 AC4); a run the model does not carry folds its
+// own rows.
 func (c *Chief) hostFromJournal(ctx context.Context, runID string) (hostadapter.Host, error) {
+	if d, ok := c.cachedDetail(runID); ok && d.host != "" {
+		return d.host, nil
+	}
 	events, err := c.eng.Events(ctx, runID)
 	if err != nil {
 		return "", err
@@ -2343,7 +2400,7 @@ func (c *Chief) runRead(ctx context.Context, runID string, fill titleBackfill) (
 	if err != nil {
 		return RunStatus{}, err
 	}
-	acked := c.ackedKeys()
+	acked := c.ackedKeysMemoized()
 	rs, err := c.status(ctx, runID, slots, fill, acked)
 	if err != nil {
 		return RunStatus{}, err
@@ -2538,6 +2595,9 @@ func (c *Chief) Checks(ctx context.Context) ([]Check, error) {
 		if err != nil {
 			return nil, err
 		}
+		// The watchdog's and the progress readings judge the supervisor's
+		// in-memory stamps, not the coalesced rows (SPEC-062 AC3).
+		st = c.liveOverlay(st)
 		chk := Check{RunID: id, State: st.Name(), Repairs: len(st.Repairs),
 			LastProgressTS: st.ProgressTS, ProgressLimitS: st.ProgressLimitS}
 		if _, _, stalled := st.StallReading(now); stalled {
@@ -2645,7 +2705,7 @@ func (c *Chief) Halts(ctx context.Context) ([]HaltReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	delivered, err := c.deliveredKeys()
+	delivered, err := c.deliveredKeysMemoized()
 	if err != nil {
 		return nil, err
 	}

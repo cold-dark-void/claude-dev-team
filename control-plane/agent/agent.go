@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,6 +137,15 @@ const pollInterval = 100 * time.Millisecond
 // but never faster than this (a one-second test stall limit is the C2 kill
 // test's own number).
 const heartbeatFloor = 250 * time.Millisecond
+
+// progressRowBound and heartbeatRowBound are the coalescing ceilings of the two
+// liveness row kinds (SPEC-062 AC3): at most one `run_progress` row and one
+// `heartbeat` row per run per minute, whichever bound is shorter deciding
+// beneath them. The lease beat keeps its own cadence.
+const (
+	progressRowBound  = 60 * time.Second
+	heartbeatRowBound = 60 * time.Second
+)
 
 // runIDRE is the safe run-id shape. It names files under
 // .claude/runs/agent/, so a path separator or a .. segment never reaches one.
@@ -838,6 +846,12 @@ func (a *Agent) admit(ctx context.Context, m *run.Machine, ad *admission) (bool,
 	}
 	tick := time.NewTicker(pollInterval)
 	defer tick.Stop()
+	// The waiter's liveness rides the same coalescing as the supervision loop's
+	// (SPEC-062 AC3): the lease beats on every tick, the `heartbeat` row lands on
+	// the first tick and at its cadence, so a run that waits ten minutes for a
+	// slot costs rows at the cadence and not one per tick.
+	live := &liveRun{}
+	defer ClearLiveStamps(m.RunID())
 	for {
 		select {
 		case <-ctx.Done():
@@ -855,7 +869,7 @@ func (a *Agent) admit(ctx context.Context, m *run.Machine, ad *admission) (bool,
 			a.freeSlot(ctx, ad)
 			return false, nil
 		}
-		if err := m.Heartbeat(ctx, a.owner(), ad.token); err != nil {
+		if err := a.beatRun(ctx, m, ad.token, m.RunID(), live, heartbeatRowBound); err != nil {
 			return false, fmt.Errorf("agent: admission heartbeat: %w", err)
 		}
 		granted, err := ad.adm.Grant(ctx, a.owner(), ad.token, ad.req)
@@ -1114,6 +1128,20 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 	defer beat.Stop()
 	poll := time.NewTicker(pollInterval)
 	defer poll.Stop()
+	// The in-memory liveness reading (SPEC-062 AC3): the stamps this supervision
+	// holds, the cadence its rows coalesce to, and the seam every reading of this
+	// run judges them on — the watchdog's stall verdict above all, so coalescing
+	// the rows moves no reading's instant. The pair seeds from the newest
+	// journaled row and the first live tick refreshes it.
+	live := &liveRun{capTS: st.ProgressTS, rowProgressTS: st.ProgressTS}
+	m.LiveStamps = live.stamps
+	defer func() {
+		m.LiveStamps = nil
+		ClearLiveStamps(runID)
+	}()
+	live.publish(runID, nowOr(a.Now))
+	progressEvery := progressRowCadence(st.ProgressLimitS)
+	heartbeatEvery := heartbeatRowCadence(limit)
 	// sessionID names the capture id this attempt has already journaled
 	// (SPEC-044 CDT-661 AC1); the empty string means nothing has landed.
 	sessionID := ""
@@ -1168,7 +1196,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			a.releaseQuiet(runID, proc, DefaultGrace)
 			return ctx.Err()
 		case <-beat.C:
-			if err := m.Heartbeat(ctx, a.owner(), token); err != nil {
+			if err := a.beatRun(ctx, m, token, runID, live, heartbeatEvery); err != nil {
 				// The lease moved or the state moved: this supervisor is no
 				// longer the fenced owner. When an operator stop closed the
 				// run, the stop verb owns the close and this exit is quiet.
@@ -1223,7 +1251,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			// loop asks for the reading and journals it as its own row, never a
 			// heartbeat row, so the replay carries it on the state (SPEC-044
 			// CDT-671 AC2).
-			progressTS = a.journalProgress(ctx, m, token, runID, progressTS)
+			progressTS = a.journalProgress(ctx, m, token, runID, progressTS, live, progressEvery)
 			// A handshake that cannot complete ends the supervision here: an
 			// ACP child whose session never opened idles forever, so the run
 			// lands in the named halt instead of riding on (SPEC-044
@@ -1305,6 +1333,10 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 			// decision-card names the halt. A steerable host stays alive after
 			// its turn on both transports, so its exit is never the signal.
 			done, werr := a.workflowEnd(ctx, m, token, runID, proc, ad, &consumed)
+			// The tick's reading is published whole: every stamp this tick moved
+			// stands for the readers of the run until the next one
+			// (SPEC-062 AC3).
+			live.publish(runID, nowOr(a.Now))
 			if a.PollTick != nil {
 				a.PollTick()
 			}
@@ -1864,31 +1896,65 @@ func steerTerminalSignal(answerAt, answerErr, witness string) (injectedAt, faile
 	return answerAt, ""
 }
 
-// journalProgress journals the capture's last output time when it has advanced
-// past the time this supervision last recorded, and answers the time now on the
-// journal. The row is the progress reading and nothing else: it is
-// run_progress, never a heartbeat, so it carries no liveness and spends no
-// stall limit (SPEC-044 CDT-671 AC2).
+// journalProgress moves the run's in-memory output stamp to the capture's newest
+// reading and journals it as a `run_progress` row at the coalesced cadence
+// (SPEC-062 AC3): one row per run per `cadence`, an immediate row on the tick the
+// quiet/active reading flips, and no row in between. The reading is returned as
+// the newest time this supervision has journaled, so the caller's "has it
+// advanced" test is the journal's, not the capture's.
 //
-// The advance test is what bounds the row count: the timestamp is second
-// precision, so a chattering stream costs at most one row a second and a quiet
-// one costs none. An empty reading — no capture, nothing seen yet — journals
-// nothing, so the journal never carries a guessed time. A failed write is
-// never a new failure mode for the run: the reading returns unchanged and the
-// next tick retries it, the way the session row does. Its death is surfaced on
-// the diagnostics channel (SPEC-044 CDT-824 AC3) — a store whose events CHECK
-// refuses run_progress killed this signal silently from 2026-11-19 to 2026-12-13.
+// The row is the reading and nothing else: it is run_progress, never a
+// heartbeat, so it carries no liveness and spends no stall limit
+// (SPEC-044 CDT-671 AC2). The in-memory stamp is what every reading judges —
+// the journaled row lags it by up to one cadence, and the instants the readings
+// fire at do not move (the run's LiveStamps seam, livestamps.go).
+//
+// An empty reading — no capture, nothing seen yet — journals nothing, so the
+// journal never carries a guessed time. A failed write is never a new failure
+// mode for the run: the reading returns unchanged and the next tick retries it,
+// the way the session row does. Its death is surfaced on the diagnostics channel
+// (SPEC-044 CDT-824 AC3) — a store whose events CHECK refuses run_progress killed
+// this signal silently from 2026-11-19 to 2026-12-13.
 func (a *Agent) journalProgress(ctx context.Context, m *run.Machine, token int64,
-	runID, journaled string) string {
+	runID, journaled string, live *liveRun, cadence time.Duration) string {
 	ts := a.capturedOutputTS(runID)
+	at := nowOr(a.Now)
+	flipped := live.observe(ts, cadence, at)
+	live.publish(runID, at)
 	if ts == "" || ts == journaled {
+		return journaled
+	}
+	if !live.progressRowDue(cadence, at, flipped) {
 		return journaled
 	}
 	if err := m.Progress(ctx, a.owner(), token, ts); err != nil {
 		a.noteProgressRefusal(runID, err)
 		return journaled
 	}
+	live.noteProgressRow(ts, at)
 	return ts
+}
+
+// beatRun keeps the run's lease live and journals the liveness row at its
+// coalesced cadence (SPEC-062 AC3): the in-memory heartbeat stamp and the lease
+// move on every beat, the `heartbeat` row only when its cadence is due (and on
+// the loop's first beat, the row a supervisor's liveness has always opened with).
+//
+// The refusals are Heartbeat's, unchanged: a lease that moved answers
+// ErrStaleToken and the supervision exits on the named cause.
+func (a *Agent) beatRun(ctx context.Context, m *run.Machine, token int64, runID string,
+	live *liveRun, cadence time.Duration) error {
+	at := nowOr(a.Now)
+	live.beat(at)
+	live.publish(runID, at)
+	if live.heartbeatRowDue(cadence, at) {
+		if err := m.Heartbeat(ctx, a.owner(), token); err != nil {
+			return err
+		}
+		live.noteHeartbeatRow(at)
+		return nil
+	}
+	return m.Beat(ctx, a.owner(), token)
 }
 
 // noteProgressRefusal surfaces a refused progress write, keyed to change: the
@@ -2639,36 +2705,20 @@ func cardPath(ticket string) (string, error) {
 // own ledger last. newerCard's rule — the last card read wins an equal-ts tie —
 // then resolves a cross-file tie in favour of the ticket's own file, the
 // driver's verdict that answers the child. In-file ties keep append order.
+//
+// The set is built by ledgerSet, which carries the rules below and names each
+// file's on-disk state beside its path so terminalCard reads through the ledger
+// memo (SPEC-062 AC2/AC3) instead of parsing the set on every poll tick.
 func cardLedgerPaths(ticket string) ([]string, error) {
-	own, err := cardPath(ticket)
+	set, err := ledgerSet(ticket)
 	if err != nil {
 		return nil, err
 	}
-	mroot, err := journal.MROOT()
-	if err != nil {
-		return nil, err
+	paths := make([]string, 0, len(set))
+	for _, f := range set {
+		paths = append(paths, f.Path)
 	}
-	dir := filepath.Join(mroot, autopilotRelPath)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		// No ledger directory: the own ledger is absent with it, and an
-		// absent ledger is no verdict.
-		return []string{own}, nil
-	}
-	prefix := ticket + "-"
-	var children []string
-	for _, e := range entries {
-		name := e.Name()
-		if strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".jsonl") {
-			children = append(children, name)
-		}
-	}
-	sort.Strings(children)
-	paths := make([]string, 0, len(children)+1)
-	for _, name := range children {
-		paths = append(paths, filepath.Join(dir, name))
-	}
-	return append(paths, own), nil
+	return paths, nil
 }
 
 // autopilotCard is the part of a decision-card this reading takes: the
@@ -2755,34 +2805,27 @@ func terminalCard(ticket, boundary string,
 	if ticket == "" || !ticketRE.MatchString(ticket) {
 		return nil, ledgerCard{}, false
 	}
-	paths, err := cardLedgerPaths(ticket)
+	set, err := ledgerSet(ticket)
 	if err != nil {
 		return nil, ledgerCard{}, false
 	}
 	var terminal *autopilotCard
 	var at ledgerCard
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		for i, line := range strings.Split(string(data), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-			var card autopilotCard
-			if json.Unmarshal([]byte(line), &card) != nil {
-				continue
-			}
-			if fromPriorAttempt(card.TS, boundary) || consumed.holds(path, i) {
+	for _, f := range set {
+		// The lines come through the ledger memo (SPEC-062 AC2/AC3): a file the
+		// plugin has not appended to since the last tick carries the same lines
+		// and costs no read and no parse. Each line keeps the position it has in
+		// the file, which is the identity the consumed memory keys on (CDT-814).
+		for _, cl := range f.cards() {
+			card := cl.card
+			if fromPriorAttempt(card.TS, boundary) || consumed.holds(f.Path, cl.line) {
 				continue
 			}
 			if !link.CardStands(card.DecidedBy, card.Actor, card.TS, card.CorrectionSeq) {
 				continue
 			}
 			if next := newerCard(terminal, &card); next == &card {
-				terminal, at = &card, ledgerCard{path: path, index: i}
+				terminal, at = &card, ledgerCard{path: f.Path, index: cl.line}
 			}
 		}
 	}

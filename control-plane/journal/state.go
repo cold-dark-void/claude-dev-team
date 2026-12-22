@@ -451,6 +451,56 @@ func (s *State) PremiseNoTurn() (cause string, waitS int64, ok bool) {
 	return "", 0, false
 }
 
+// WithLiveness returns the state with its liveness stamps raised to live
+// readings (SPEC-062 AC3): the in-memory last-output and last-heartbeat times a
+// resident supervisor holds, refreshed on every poll and beat tick. A run whose
+// rows are coalesced carries a journaled stamp that lags the reading by up to one
+// coalescing window, and every reading here must fire at the instant it fired
+// before coalescing — the live stamp is what keeps the instants.
+//
+// A stamp only ever moves forward: a live reading older than the journaled row
+// is history, and an empty argument changes nothing. The receiver is untouched
+// (a stored replay is shared), so the answer is a clone.
+func (s *State) WithLiveness(heartbeatTS, progressTS string) *State {
+	if s == nil {
+		return nil
+	}
+	hb, pr := s.HeartbeatTS, s.ProgressTS
+	if newerStamp(heartbeatTS, hb) {
+		hb = heartbeatTS
+	}
+	if newerStamp(progressTS, pr) {
+		pr = progressTS
+	}
+	if hb == s.HeartbeatTS && pr == s.ProgressTS {
+		return s
+	}
+	out := s.clone()
+	out.HeartbeatTS, out.ProgressTS = hb, pr
+	return out
+}
+
+// newerStamp reports whether ts names a moment after cur. An unparseable stamp
+// names no moment and is never newer; an empty cur is older than any readable
+// stamp.
+func newerStamp(ts, cur string) bool {
+	if ts == "" {
+		return false
+	}
+	next, err := ParseTS(ts)
+	if err != nil {
+		return false
+	}
+	if cur == "" {
+		return true
+	}
+	prev, err := ParseTS(cur)
+	if err != nil {
+		return true
+	}
+	return next.After(prev)
+}
+
 // clone deep-copies the state so ReplayFrom never mutates a caller's snapshot.
 func (s *State) clone() *State {
 	if s == nil {
