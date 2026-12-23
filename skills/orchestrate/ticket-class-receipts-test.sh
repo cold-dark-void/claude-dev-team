@@ -683,9 +683,10 @@ if want_ac; then
     # the `[ac-style]` and `[m14-ac]` findings embed the source line, and a
     # mechanical edit above the cited line (e.g. a Version-History row) drifts
     # the number between HEAD and the pinned base with no semantic change.
-    # The compare still bites on everything else: finding kind, AC id, and
-    # the full message text.
-    lineset() { sed -E 's/\(line [0-9]+\)/(line N)/g'; }
+    # The `[m14-ac]` case-5 form embeds it unparenthesized (`case 5: line 388
+    # in the ...`), so it needs its own arm (CDT-894). The compare still bites
+    # on everything else: finding kind, slug, AC id, and the full message text.
+    lineset() { sed -E 's/\(line [0-9]+\)/(line N)/g; s/(case 5: )line [0-9]+ in /\1line N in /g'; }
     HSET=$(printf '%s\n' "$LINT_OUT" | grep -v '^spec-lint: ' | lineset | LC_ALL=C sort)
     BSET=$(printf '%s\n' "$BASE_OUT" | grep -v '^spec-lint: ' | lineset | LC_ALL=C sort | grep -vxF -- 'specs/OWNERS: [owners] missing skills/advisor' | grep -vxF -- 'specs/core/SPEC-038-intercom-spool-protocol.md: [history] 2026-10-05 then 2026-10-07 breaks newest-first order')
     if [ -n "$BASE_OUT" ] && [ "$HSET" = "$BSET" ]; then

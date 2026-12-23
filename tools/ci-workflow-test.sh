@@ -4,8 +4,8 @@
 # check_workflow FILE prints one "FAIL: <rule>: <detail>" line per violation:
 #   G1 — top-level `permissions: contents: read`, no job-level permissions,
 #        no `write` anywhere in the file.
-#   G2 — every job under `jobs:` sets timeout-minutes (all-tests=30,
-#        macos=30, rest=10).
+#   G2 — every job under `jobs:` sets timeout-minutes (every all-tests-class
+#        job = 30, never above 30; macos=30, rest=10).
 #   G3 — every `uses:` line pins a full 40-hex SHA with a `# vX.Y.Z` comment.
 #   B4 — the bump-class job has fetch-depth: 0, uses check-bump-class.sh
 #        with --range, and never --commit HEAD.
@@ -20,6 +20,11 @@
 #   B10 — no job a pull_request run can reach selects a self-hosted runner:
 #        only the macos job may name the self-hosted labels, and only behind
 #        the pull_request guard ahead of them (CDT-844, SPEC-030 R34).
+#   B11 — the shard set (CDT-894, SPEC-030 R14/R40): every all-tests-class job
+#        (`all-tests` plus `all-tests-<n>`) is on ubuntu-latest, checks out
+#        with fetch-depth: 0, declares no needs:, and runs `bash
+#        tools/run-all-tests.sh --jobs 8 --shard K/N`; there are N >= 2 of them
+#        sharing one N, and their K values are exactly 1..N.
 #
 # Bash + grep/awk only. Hermetic: no writes outside mktemp.
 set -u
@@ -115,7 +120,9 @@ check_workflow() {
       continue
     fi
     case "$id" in
-      all-tests | macos) want=30 ;;
+      # CDT-894 (R22): every all-tests-class job — `all-tests` and its
+      # `all-tests-<n>` shards — gates at 30; a shard above 30 is a FAIL.
+      all-tests | all-tests-[0-9] | all-tests-[0-9][0-9] | macos) want=30 ;;
       *) want=10 ;;
     esac
     if [ "$tm" != "$want" ]; then
@@ -152,7 +159,7 @@ check_workflow() {
   fi
 
   # --- B5: all-tests job has fetch-depth: 0 (suites read pinned base commits)
-  # --- and runs the pool (CDT-534, SPEC-030 R14/R15). ---
+  # --- and runs the pool, sharded (CDT-534 + CDT-894, SPEC-030 R14/R15/R40). ---
   local at_block
   at_block=$(awk '
     /^  all-tests:$/ { on=1; next }
@@ -163,8 +170,8 @@ check_workflow() {
     echo "FAIL: B5: no all-tests job found"
   elif ! printf '%s\n' "$at_block" | grep -qE 'fetch-depth:[[:space:]]*0([[:space:]]|$)'; then
     echo "FAIL: B5: all-tests job missing fetch-depth: 0"
-  elif ! printf '%s\n' "$at_block" | grep -qE 'run:[[:space:]]*bash tools/run-all-tests\.sh --jobs 8[[:space:]]*$'; then
-    echo "FAIL: B5: all-tests job does not run bash tools/run-all-tests.sh --jobs 8"
+  elif ! printf '%s\n' "$at_block" | grep -qE 'run:[[:space:]]*bash tools/run-all-tests\.sh --jobs 8 --shard [0-9]+/[0-9]+[[:space:]]*$'; then
+    echo "FAIL: B5: all-tests job does not run bash tools/run-all-tests.sh --jobs 8 --shard K/N"
   fi
 
   # --- B6: the fence-exec job runs the harness (CDT-272). ---
@@ -253,6 +260,62 @@ check_workflow() {
       echo "FAIL: B10: macos job selects self-hosted with no $PR_GUARD ahead of the label list"
     fi
   done
+
+  # --- B11: the shard set (CDT-894, SPEC-030 R14/R40). Every all-tests-class
+  #     job (`all-tests` plus `all-tests-<n>`) runs its own slice of the
+  #     discovery list: ubuntu-latest, fetch-depth: 0, no `needs:`, and the
+  #     step `bash tools/run-all-tests.sh --jobs 8 --shard K/N`. The K values
+  #     across the workflow MUST be exactly 1..N for ONE N — no gap, no
+  #     duplicate — so every suite runs in exactly one shard, and N >= 2. ---
+  local b11_id b11_block b11_shard b11_k b11_n b11_dup b11_count=0
+  local b11_ks="" b11_ns=""
+  for ((i = 0; i < ${#job_ids[@]}; i++)); do
+    b11_id="${job_ids[$i]}"
+    case "$b11_id" in
+      all-tests | all-tests-[0-9] | all-tests-[0-9][0-9]) ;;
+      *) continue ;;
+    esac
+    b11_block=$(job_block "$file" "$b11_id")
+    if ! printf '%s\n' "$b11_block" | grep -qE '^[[:space:]]*runs-on:[[:space:]]*ubuntu-latest[[:space:]]*$'; then
+      echo "FAIL: B11: job '$b11_id' is not on ubuntu-latest"
+    fi
+    if ! printf '%s\n' "$b11_block" | grep -qE 'fetch-depth:[[:space:]]*0([[:space:]]|$)'; then
+      echo "FAIL: B11: job '$b11_id' missing fetch-depth: 0 (shard suites read pinned base commits)"
+    fi
+    if printf '%s\n' "$b11_block" | grep -qE '^[[:space:]]*needs:'; then
+      echo "FAIL: B11: job '$b11_id' declares needs: (the shards MUST run in parallel)"
+    fi
+    b11_shard=$(printf '%s\n' "$b11_block" \
+      | grep -oE 'run:[[:space:]]*bash tools/run-all-tests\.sh --jobs 8 --shard [0-9]+/[0-9]+[[:space:]]*$' \
+      | head -1 | grep -oE '[0-9]+/[0-9]+$')
+    if [ -z "$b11_shard" ]; then
+      echo "FAIL: B11: job '$b11_id' does not run bash tools/run-all-tests.sh --jobs 8 --shard K/N"
+      continue
+    fi
+    b11_ks="$b11_ks ${b11_shard%%/*}"
+    b11_ns="$b11_ns ${b11_shard##*/}"
+    b11_count=$((b11_count + 1))
+  done
+
+  if [ "$b11_count" -eq 0 ]; then
+    echo "FAIL: B11: no all-tests-class job found"
+  elif [ "$b11_count" -lt 2 ]; then
+    echo "FAIL: B11: $b11_count sharded all-tests-class job(s); R14 needs N >= 2 parallel shards"
+  else
+    if [ "$(printf '%s\n' $b11_ns | LC_ALL=C sort -u | wc -l | tr -d ' ')" -ne 1 ]; then
+      echo "FAIL: B11: the shards disagree on N: $(printf '%s\n' $b11_ns | LC_ALL=C sort -u | tr '\n' ' ')"
+    fi
+    b11_n=$(printf '%s\n' $b11_ns | LC_ALL=C sort -u | head -1)
+    b11_dup=$(printf '%s\n' $b11_ks | LC_ALL=C sort | uniq -d | tr '\n' ' ')
+    if [ -n "$b11_dup" ]; then
+      echo "FAIL: B11: duplicate shard index/indices: $b11_dup (need exactly 1..$b11_n)"
+    fi
+    for ((b11_k = 1; b11_k <= b11_n; b11_k++)); do
+      if ! printf '%s\n' $b11_ks | grep -qx "$b11_k"; then
+        echo "FAIL: B11: no shard job carries --shard $b11_k/$b11_n (indices present: $b11_ks )"
+      fi
+    done
+  fi
 }
 
 run_check() { # run_check LABEL FILE — runs check_workflow, counts FAILs.
@@ -275,7 +338,7 @@ LIVE="$REPO_ROOT/.github/workflows/smoke.yml"
 
 # --- Live check: the real workflow must be clean. ---
 if run_check "live" "$LIVE"; then
-  echo "OK: live smoke.yml has no G1/G2/G3/B4/B5/B6/B7/B8/B9/B10 violations"
+  echo "OK: live smoke.yml has no G1/G2/G3/B4/B5/B6/B7/B8/B9/B10/B11 violations"
 else
   echo "FAIL: live smoke.yml has violations (see above)"
 fi
@@ -383,6 +446,38 @@ bite "macos-pr-guard-gone" 's/github.event_name == .pull_request. \|\| //' "B10"
 # POSIX block-range shape (GNU/BSD sed), as in the macos-shallow bite.
 bite "smoke-self-hosted" '/^  smoke:$/,/^  skill-lint:$/!b
 s/runs-on: ubuntu-latest/runs-on: ["self-hosted", "Linux"]/' "B10"
+
+# CDT-894 (R22) — a shard job above the 30-minute cap. Same POSIX block-range
+# shape as all-tests-timeout-20.
+bite "shard-timeout-31" '/^  all-tests-2:$/,/^$/!b
+s/timeout-minutes: 30/timeout-minutes: 31/' "G2"
+
+# CDT-894 (R14) — a shard job on a shallow clone: the pinned-commit suites in
+# its slice go red. Bounded by the next shard job's key so only all-tests-2 is
+# touched (macos keeps its own fetch-depth).
+bite "shard-shallow" '/^  all-tests-2:$/,/^  all-tests-3:$/!b
+/fetch-depth:/d' "B11"
+
+# CDT-894 (R14) — a shard job that runs the whole suite set (no --shard): every
+# suite runs N times and the 15-minute budget is gone.
+bite "shard-no-selector" 's#bash tools/run-all-tests\.sh --jobs 8 --shard 2/3#bash tools/run-all-tests.sh --jobs 8#' "B11"
+
+# CDT-894 (R14) — two jobs on shard 2, none on shard 3: shard 3's suites never
+# run, so the union of the shards is no longer the discovery list.
+bite "shard-dup-index" 's#--shard 3/3#--shard 2/3#' "B11"
+
+# CDT-894 (R14) — the mirrored bite: two jobs on shard 3, a missing index 2.
+bite "shard-missing-index" 's#--shard 2/3#--shard 3/3#' "B11"
+
+# CDT-894 (R14) — the shard set collapses to one job (N = 1): no parallelism,
+# the job is back over its budget.
+bite "shard-single-job" '/^  all-tests-2:$/,/^$/d
+/^  all-tests-3:$/,/^$/d' "B11"
+
+# CDT-894 (R14) — a shard chained behind the all-tests job with needs: the
+# shards run in series, not in parallel.
+bite "shard-needs" 's#^  all-tests-2:$#&\
+    needs: all-tests#' "B11"
 
 if [ "$FAIL_COUNT" -eq 0 ]; then
   echo "PASS: ci-workflow-test"

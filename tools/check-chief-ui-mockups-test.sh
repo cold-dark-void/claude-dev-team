@@ -5,6 +5,11 @@
 # refuses a ruling that matches no change, and refuses when the pinned baseline
 # commit is absent from the repository. A clean tree passes, and an exemption
 # line that breaks the <path>\t<ruling-ref> contract is refused by name.
+#
+# Every verdict matches the captured $OUT through a here-string, never a pipe
+# into a -q grep: that reader exits at its first match and kills printf with
+# SIGPIPE, which flipped cases red at random under the --jobs 8 pool load
+# (CDT-894 AC3).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 GUARD="$HERE/check-chief-ui-mockups.sh"
@@ -45,14 +50,14 @@ run_guard() {
 
 # 1. clean tree
 run_guard
-[ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -q 'ok — ' \
+[ "$RC" -eq 0 ] && grep -q 'ok — ' <<< "$OUT" \
   && pass "clean tree exits 0" || fail "clean tree rc=$RC out=$OUT"
 
 # 2. board edit, no ruling
 printf '\n<!-- tamper -->\n' >> "$REPO/$SCOPE/Main.dc.html"
 run_guard
-[ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^FAIL: identity' \
-  && printf '%s\n' "$OUT" | grep -q "$SCOPE/Main.dc.html" \
+[ "$RC" -eq 1 ] && grep -q '^FAIL: identity' <<< "$OUT" \
+  && grep -q "$SCOPE/Main.dc.html" <<< "$OUT" \
   && pass "board edit exits 1 naming identity" || fail "board edit rc=$RC out=$OUT"
 
 # 3. exemption for that board via the environment
@@ -65,16 +70,16 @@ reset_scratch
 # other regenerated pages, so a ruled page cannot carry this bite (CDT-763-C14).
 printf '\n<!-- tamper -->\n' >> "$REPO/$SCOPE/reference/Palette.html"
 run_guard
-[ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^FAIL: identity' \
-  && printf '%s\n' "$OUT" | grep -q "$SCOPE/reference/Palette.html" \
+[ "$RC" -eq 1 ] && grep -q '^FAIL: identity' <<< "$OUT" \
+  && grep -q "$SCOPE/reference/Palette.html" <<< "$OUT" \
   && pass "reference-page edit exits 1 naming identity" \
   || fail "reference-page edit rc=$RC out=$OUT"
 
 # 5. the same reference page carries a ruling: it is derived from the boards,
 # so generate.sh --check is the check that keeps refusing.
 MOCKUPS_GUARD_EXTRA_EXEMPT="$SCOPE/reference/Palette.html" run_guard
-[ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^FAIL: reference-check' \
-  && ! printf '%s\n' "$OUT" | grep -q '^FAIL: identity' \
+[ "$RC" -eq 1 ] && grep -q '^FAIL: reference-check' <<< "$OUT" \
+  && ! grep -q '^FAIL: identity' <<< "$OUT" \
   && pass "ruled reference page exits 1 naming reference-check" \
   || fail "ruled reference page rc=$RC out=$OUT"
 reset_scratch
@@ -82,16 +87,16 @@ reset_scratch
 # 5b. a ruling that covers no change, next to a real unruled change
 printf '\n<!-- tamper -->\n' >> "$REPO/$SCOPE/Main.dc.html"
 MOCKUPS_GUARD_EXTRA_EXEMPT="$SCOPE/Triage.dc.html" run_guard
-[ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^FAIL: identity' \
-  && printf '%s\n' "$OUT" | grep -q '^FAIL: stale-exemption' \
+[ "$RC" -eq 1 ] && grep -q '^FAIL: identity' <<< "$OUT" \
+  && grep -q '^FAIL: stale-exemption' <<< "$OUT" \
   && pass "unruled change plus unused ruling names identity and stale-exemption" \
   || fail "unused ruling rc=$RC out=$OUT"
 reset_scratch
 
 # 6. stale exemption on a clean tree
 MOCKUPS_GUARD_EXTRA_EXEMPT="$SCOPE/ChatFirst.dc.html" run_guard
-[ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^FAIL: stale-exemption' \
-  && printf '%s\n' "$OUT" | grep -q 'ChatFirst.dc.html' \
+[ "$RC" -eq 1 ] && grep -q '^FAIL: stale-exemption' <<< "$OUT" \
+  && grep -q 'ChatFirst.dc.html' <<< "$OUT" \
   && pass "stale exemption exits 1 naming stale-exemption" \
   || fail "stale exemption rc=$RC out=$OUT"
 
@@ -102,7 +107,7 @@ git -C "$FIX" init -b master --quiet >/dev/null 2>&1
 git -C "$FIX" -c user.email=t@example.com -c user.name=t commit --quiet --allow-empty -m init >/dev/null 2>&1
 OUT=$(bash "$GUARD" --root "$FIX" 2>&1)
 RC=$?
-[ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^FAIL: pin' \
+[ "$RC" -eq 1 ] && grep -q '^FAIL: pin' <<< "$OUT" \
   && pass "missing pinned commit exits 1 naming pin" || fail "missing pin rc=$RC out=$OUT"
 
 # 8. a ruling recorded in the guard's own exemption table (tab-separated)
@@ -119,7 +124,7 @@ reset_scratch
 printf '# exempt: %s\tcdt-763-ruling-2\n' "$SCOPE/Triage.dc.html" >> "$REPO/tools/check-chief-ui-mockups.sh"
 OUT=$(bash "$REPO/tools/check-chief-ui-mockups.sh" --root "$REPO" 2>&1)
 RC=$?
-[ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^FAIL: stale-exemption' \
+[ "$RC" -eq 1 ] && grep -q '^FAIL: stale-exemption' <<< "$OUT" \
   && pass "stale table ruling exits 1 naming stale-exemption" \
   || fail "stale table ruling rc=$RC out=$OUT"
 git -C "$REPO" checkout --quiet -- tools/check-chief-ui-mockups.sh
@@ -128,8 +133,8 @@ git -C "$REPO" checkout --quiet -- tools/check-chief-ui-mockups.sh
 printf '# exempt: %s space-separated-ref\n' "$SCOPE/Triage.dc.html" >> "$REPO/tools/check-chief-ui-mockups.sh"
 OUT=$(bash "$REPO/tools/check-chief-ui-mockups.sh" --root "$REPO" 2>&1)
 RC=$?
-[ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^FAIL: identity — malformed exemption line' \
-  && printf '%s\n' "$OUT" | grep -q 'space-separated-ref' \
+[ "$RC" -eq 1 ] && grep -q '^FAIL: identity — malformed exemption line' <<< "$OUT" \
+  && grep -q 'space-separated-ref' <<< "$OUT" \
   && pass "malformed exemption line exits 1 and names the line" \
   || fail "malformed exemption line rc=$RC out=$OUT"
 git -C "$REPO" checkout --quiet -- tools/check-chief-ui-mockups.sh

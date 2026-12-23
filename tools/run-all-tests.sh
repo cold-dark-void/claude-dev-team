@@ -43,6 +43,15 @@
 # its slot ends -- tools/run-all-tests-test.sh runs the runner nested, so its
 # nested WORKDIR lives there and the wipe deleted it mid-run (v2.1.9 CI).
 # Superseded dirs live under WORKDIR, so cleanup() still removes everything.
+#
+# CDT-894 (SPEC-030 R40): --shard K/N partitions the discovery list so the CI
+# all-tests job can run as N parallel shards. K and N are positive integers
+# with 1 <= K <= N; every other shape is a 64 in the argument loop, before any
+# suite runs. The shard slice is taken from the run list after the --portable
+# filter and after the --list early exit, so --list keeps printing the full
+# discovery list. Suite at 0-based index i goes to shard (i mod N) + 1:
+# deterministic for a fixed tree, pairwise disjoint over 1..N, union = the full
+# list, R4 order preserved inside each shard.
 set -uo pipefail
 
 PROG="tools/run-all-tests.sh"
@@ -50,13 +59,38 @@ PROG="tools/run-all-tests.sh"
 platform_usage_error() { # platform_usage_error <message> -- R32 wants a
                          # usage line on stderr with the 64
   echo "$PROG: $1" >&2
-  echo "Usage: bash tools/run-all-tests.sh [--root DIR] [--list] [--portable] [--platform linux|macos] [--jobs N|auto] [-h|--help]" >&2
+  echo "Usage: bash tools/run-all-tests.sh [--root DIR] [--list] [--portable] [--platform linux|macos] [--jobs N|auto] [--shard K/N] [-h|--help]" >&2
   exit 64
+}
+
+shard_usage_error() { # shard_usage_error <got> -- R40 wants the 64 in the
+                      # argument loop, before any suite runs
+  echo "$PROG: --shard requires K/N with positive integers and 1 <= K <= N, got '$1'" >&2
+  echo "Usage: bash tools/run-all-tests.sh [--root DIR] [--list] [--portable] [--platform linux|macos] [--jobs N|auto] [--shard K/N] [-h|--help]" >&2
+  exit 64
+}
+
+parse_shard() { # parse_shard <spec> -- validate K/N (R40), set SHARD_K/SHARD_N
+  case "$1" in
+    */*/*) shard_usage_error "$1" ;;   # extra '/'
+    */*)   ;;                          # exactly one '/'
+    *)     shard_usage_error "$1" ;;   # no '/'
+  esac
+  local k="${1%%/*}" n="${1##*/}"
+  case "$k" in ''|*[!0-9]*) shard_usage_error "$1" ;; esac
+  case "$n" in ''|*[!0-9]*) shard_usage_error "$1" ;; esac
+  # 1 <= K <= N, compared in awk: shell arithmetic on a long digit string
+  # errors out instead of answering (bash test is intmax-bounded).
+  if ! awk -v k="$k" -v n="$n" 'BEGIN { exit (k + 0 >= 1 && n + 0 >= 1 && k + 0 <= n + 0) ? 0 : 1 }'; then
+    shard_usage_error "$1"
+  fi
+  SHARD_K="$k"
+  SHARD_N="$n"
 }
 
 usage() {
   cat <<'USAGE'
-Usage: bash tools/run-all-tests.sh [--root DIR] [--list] [--portable] [--platform linux|macos] [--jobs N|auto] [-h|--help]
+Usage: bash tools/run-all-tests.sh [--root DIR] [--list] [--portable] [--platform linux|macos] [--jobs N|auto] [--shard K/N] [-h|--help]
 
 Discovers every test.sh, test-*.sh and *-test.sh suite under --root (default:
 git rev-parse --show-toplevel of the cwd) via `git ls-files --cached --others
@@ -83,6 +117,13 @@ default, or in a worker pool of N suites with --jobs N (N > 1).
                 under the runner WORKDIR, outside the clone (R39).
                 Result lines always print in sorted-suite order (R10).
                 The flag overrides RUN_ALL_TESTS_JOBS.
+  --shard K/N Partition the run list (CDT-894, R40). K and N are positive
+                integers with 1 <= K <= N. Suite at 0-based index i of the
+                sorted run list runs in shard (i mod N) + 1, so the shards
+                over 1..N are pairwise disjoint and their union is the whole
+                list; the slice is deterministic for a fixed tree.
+                --list ignores the shard and prints the full discovery list.
+                Composes with --portable, --platform and --jobs.
   -h, --help    Show this help and exit.
 
 Environment:
@@ -100,7 +141,8 @@ passes is reported as PASS plus a stderr warn: line (stale entry).
 
 Exit codes: 0 every non-quarantined suite passed; 1 at least one failed or
 timed out; 64 usage error (bad flag, bad --root, bad --platform, bad
---jobs / RUN_ALL_TESTS_JOBS, bad timeout, malformed quarantine file).
+--jobs / RUN_ALL_TESTS_JOBS, bad --shard, bad timeout, malformed quarantine
+file).
 USAGE
 }
 
@@ -111,6 +153,8 @@ PORTABLE_ONLY=false
 PLATFORM=""   # lane for quarantine scoping (R32): ""/linux = default, macos
 JOBS_RAW=""
 JOBS_GIVEN=false
+SHARD_K=""    # --shard selector (R40): "" = no selector, the full run list
+SHARD_N=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -172,6 +216,17 @@ while [ $# -gt 0 ]; do
     --jobs=*)
       JOBS_RAW="${1#--jobs=}"
       JOBS_GIVEN=true
+      shift
+      ;;
+    --shard)
+      if [ $# -lt 2 ]; then
+        shard_usage_error ""
+      fi
+      parse_shard "$2"
+      shift 2
+      ;;
+    --shard=*)
+      parse_shard "${1#--shard=}"
       shift
       ;;
     *)
@@ -406,6 +461,22 @@ fi
 if [ "$LIST_ONLY" = true ]; then
   cat "$RUNLIST"
   exit 0
+fi
+
+# --- --shard slice (CDT-894, R40) --------------------------------------------
+# After the --list exit, so --list keeps printing the full discovery list, and
+# after the --portable filter, so the two compose. Suite at 0-based index i
+# (NR-1) of the sorted run list belongs to shard (i mod N) + 1: the shards over
+# 1..N are pairwise disjoint, their union is the whole list, and the mapping
+# depends only on the list, so it is deterministic across runs.
+if [ -n "$SHARD_N" ]; then
+  SHARDLIST="$WORKDIR/runlist.shard.txt"
+  if ! awk -v k="$SHARD_K" -v n="$SHARD_N" '(NR - 1) % n == k - 1' "$RUNLIST" \
+      > "$SHARDLIST"; then
+    echo "$PROG: cannot slice the run list for --shard $SHARD_K/$SHARD_N" >&2
+    exit 1
+  fi
+  RUNLIST="$SHARDLIST"
 fi
 
 # --- Quarantine: validate + load (R11, CDT-502 scope column) -----------------

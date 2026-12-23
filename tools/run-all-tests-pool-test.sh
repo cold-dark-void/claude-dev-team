@@ -559,6 +559,193 @@ expect_exit 0 "caseP16 reused-worker scratch survives the next dispatch"
 expect_out "PASS a-bg-test.sh" "caseP16 background-writer suite passes"
 expect_out "PASS c-check-test.sh" "caseP16 nested scratch intact on the reused worker"
 
+# Case P17 (CDT-894 R40): every --shard usage-error shape exits 64 BEFORE any
+# suite runs. The probe suite appends a line whenever it executes, so an empty
+# evidence file proves nothing ran. Shapes: missing value, empty value,
+# non-integer halves, zero, negative, K > N, and the malformed forms (empty
+# half, extra '/', no '/'). The usage line must reach stderr, and --list must
+# not soften the pre-run 64.
+P17=$(new_root)
+EVID17="$TMP/p17-ran.txt"
+: > "$EVID17"
+cat > "$P17/a-probe-test.sh" <<EOF
+#!/usr/bin/env bash
+printf 'RAN\n' >> "$EVID17"
+exit 0
+EOF
+git -C "$P17" add -A
+
+for spec in '' '=' 'a/b' '1/x' 'x/2' '0/1' '1/0' '-1/2' '1/-2' '2/1' '1/' '/2' '1/2/3' '3' '1/2/'; do
+  run_runner_split --root "$P17" --shard "$spec"
+  if [ "$RC" -eq 64 ] && printf '%s\n' "$ERR" | grep -qF 'Usage:'; then pass; else
+    fail "caseP17 --shard '$spec' -> exit $RC with stderr: $ERR"
+  fi
+  if printf '%s\n' "$OUT" | grep -qE '^(PASS|FAIL|SKIP|TIMEOUT) '; then
+    fail "caseP17 --shard '$spec' ran a suite: $OUT"
+  fi
+done
+run_runner_split --root "$P17" --shard   # flag with no value at all
+expect_exit 64 "caseP17 --shard with no value exits 64"
+if printf '%s\n' "$ERR" | grep -qF 'Usage:'; then pass; else
+  fail "caseP17 bare --shard printed no usage line: $ERR"
+fi
+run_runner_split --root "$P17" --list --shard 2/1
+expect_exit 64 "caseP17 --list --shard 2/1 exits 64 (pre-run validation)"
+if [ -s "$EVID17" ]; then
+  fail "caseP17 a suite executed for a bad --shard spec ($(wc -l < "$EVID17") lines)"
+else pass; fi
+
+# Case P18 (CDT-894 AC2/R40): the shards over 1..N partition the discovery list.
+# Seven suites, N=3, at --jobs 2: each shard runs a subset, the three are
+# pairwise disjoint, their union is exactly --list, every suite executes
+# exactly once, the assignment repeats across runs, and the serial path
+# (jobs=1) picks the same slices as the pool.
+P18=$(new_root)
+EVID18="$TMP/p18-ran.txt"
+: > "$EVID18"
+for s in a b c d e f g; do
+  cat > "$P18/$s-suite-test.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' '$s' >> "$EVID18"
+exit 0
+EOF
+done
+git -C "$P18" add -A
+LIST18=$(bash "$RUNNER" --root "$P18" --list)
+
+for k in 1 2 3; do
+  run_runner --root "$P18" --jobs 2 --shard "$k/3"
+  expect_exit 0 "caseP18 shard $k/3 pool run passes"
+  printf '%s\n' "$OUT" | grep -E '^PASS ' | awk '{print $2}' > "$TMP/p18.pool.$k"
+  printf '%s\n' "$OUT" | grep -E '^PASS ' > "$TMP/p18.poolraw.$k"
+  printf '%s\n' "$OUT" > "$TMP/p18.poolfull.$k"
+  if LC_ALL=C sort -c "$TMP/p18.pool.$k" 2>/dev/null; then pass; else
+    fail "caseP18 shard $k/3 output is not in sorted order: $(tr '\n' ' ' < "$TMP/p18.pool.$k")"
+  fi
+done
+if [ "$(cat "$TMP"/p18.pool.1 "$TMP"/p18.pool.2 "$TMP"/p18.pool.3 | LC_ALL=C sort)" \
+     = "$(printf '%s\n' "$LIST18" | LC_ALL=C sort)" ]; then pass; else
+  fail "caseP18 union of shards 1..3 != --list: [$(cat "$TMP"/p18.pool.* | tr '\n' ' ')]"
+fi
+if [ -z "$(cat "$TMP"/p18.pool.1 "$TMP"/p18.pool.2 "$TMP"/p18.pool.3 | LC_ALL=C sort | uniq -d)" ]; then
+  pass
+else
+  fail "caseP18 shards are not pairwise disjoint: $(cat "$TMP"/p18.pool.* | LC_ALL=C sort | uniq -d | tr '\n' ' ')"
+fi
+if [ "$(wc -l < "$EVID18")" -eq 7 ] \
+   && [ -z "$(LC_ALL=C sort "$EVID18" | uniq -c | awk '$1 != 1')" ]; then pass; else
+  fail "caseP18 a suite ran more/less than once: $(LC_ALL=C sort "$EVID18" | uniq -c | tr '\n' ';')"
+fi
+# Determinism: shard 2/3 replayed must print the identical result lines.
+run_runner --root "$P18" --jobs 2 --shard 2/3
+if [ "$OUT" = "$(cat "$TMP/p18.poolfull.2")" ]; then pass; else
+  fail "caseP18 shard 2/3 assignment is not deterministic across runs"
+fi
+# The serial path slices the same way (jobs=1 identity path).
+for k in 1 2 3; do
+  run_runner --root "$P18" --jobs 1 --shard "$k/3"
+  printf '%s\n' "$OUT" | grep -E '^PASS ' | awk '{print $2}' > "$TMP/p18.serial.$k"
+  if cmp -s "$TMP/p18.serial.$k" "$TMP/p18.pool.$k"; then pass; else
+    fail "caseP18 serial shard $k/3 != pool shard $k/3: [$(tr '\n' ' ' < "$TMP/p18.serial.$k")]"
+  fi
+done
+
+# Case P19 (CDT-894 AC2/R40): --shard 1/1 runs the whole list, and --list keeps
+# printing the FULL discovery list even with a shard selector.
+run_runner --root "$P18" --jobs 2 --shard 1/1
+expect_exit 0 "caseP19 --shard 1/1 passes"
+expect_out "7 suites: 7 passed, 0 failed, 0 timed out, 0 quarantined, 0 skipped" \
+  "caseP19 --shard 1/1 runs every suite"
+LIST19=$(bash "$RUNNER" --root "$P18" --list --shard 1/3)
+if [ "$LIST19" = "$LIST18" ]; then pass; else
+  fail "caseP19 --list --shard 1/3 printed a sliced list: $(printf '%s' "$LIST19" | tr '\n' ' ')"
+fi
+
+# Case P20 (CDT-894 AC2/R40): --shard composes with --portable, --platform
+# (quarantine scope), the R9 dirty check, and the CDT-545 keep-dir.
+# (a) --portable filters BEFORE the slice: the non-portable suite leaves the
+# list, so the shards partition the portable list only.
+P20=$(new_root)
+ok_suite > "$P20/a-ok-test.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'mapfile -t xs < /dev/null' 'exit 1' > "$P20/m-gnu-test.sh"
+ok_suite > "$P20/z-ok-test.sh"
+git -C "$P20" add -A
+run_runner --root "$P20" --portable --jobs 2 --shard 1/1
+expect_exit 0 "caseP20a --portable --shard 1/1 passes"
+expect_not_out "m-gnu-test.sh" "caseP20a portable filter still applies under --shard"
+expect_out "PASS z-ok-test.sh" "caseP20a shard 1/1 runs the portable tail suite"
+
+# (b) quarantine scope + a red suite inside a shard: QUARANTINED, exit 0, and
+# the red suite's full output still lands in the keep-dir.
+P20B=$(new_root)
+fail_suite > "$P20B/a-red-test.sh"
+ok_suite > "$P20B/z-ok-test.sh"
+mkdir -p "$P20B/tools"
+printf 'a-red-test.sh macos red in shard 1\n' > "$P20B/tools/test-quarantine.txt"
+git -C "$P20B" add -A
+rm -rf "$TMP"/run-all-tests-failed.*
+run_runner_split --root "$P20B" --jobs 2 --platform macos --shard 1/2
+expect_exit 0 "caseP20b quarantined red suite in shard 1/2 exits 0"
+expect_out "QUARANTINED a-red-test.sh (exit 1)" "caseP20b macos-scoped entry applies inside the shard"
+P20_KEEP=$(ls -d "$TMP"/run-all-tests-failed.* 2>/dev/null | head -1)
+if [ -f "$P20_KEEP/a-red-test.sh.out" ]; then pass; else
+  fail "caseP20b keep-dir did not hold the shard's quarantined output: $P20_KEEP"
+fi
+rm -rf "$TMP"/run-all-tests-failed.*
+
+# (c) R9 dirty check inside a shard: shard 1/1 runs the dirtier and fails.
+P20C=$(new_root)
+dirty_suite > "$P20C/a-dirty-test.sh"
+git -C "$P20C" add -A
+run_runner --root "$P20C" --jobs 2 --shard 1/1
+expect_exit 1 "caseP20c dirty suite in a shard fails"
+expect_out "FAIL a-dirty-test.sh (modified the working tree)" \
+  "caseP20c R9 dirty check fires inside a shard"
+
+# Case P21 (CDT-894 AC2): with no selector the runner is byte-identical to the
+# pre-CDT-894 runner. Both run the same mixed tree (pass + fail + skip +
+# quarantine) serially and in the pool; stdout+stderr must match after the
+# CDT-545 keep-dir notice (it names a unique path) is stripped from both sides.
+# The pre-change runner is pinned to the tagged release v2.10.25 — the last
+# tagged tip before CDT-894, an ancestor every land shape keeps (a
+# squash-land/release fold drops the feature-branch spec commit, and a missing
+# object would silently SKIP this case). Its tools/run-all-tests.sh is identical
+# to the spec-commit tree (`git diff 80e6f202 a16170f7 -- tools/run-all-tests.sh
+# tools/run-all-tests-pool.sh` is empty), and it is extracted next to this
+# tree's worker-pool helper, which CDT-894 does not touch — the runner locates
+# that helper beside $0.
+PRE_SHA=80e6f20218f563ac3969014b18cb8d113301d819
+PRE_DIR="$TMP/pre-894-tools"
+mkdir -p "$PRE_DIR"
+if git -C "$REPO_ROOT" cat-file -e "$PRE_SHA:tools/run-all-tests.sh" 2>/dev/null \
+   && git -C "$REPO_ROOT" show "$PRE_SHA:tools/run-all-tests.sh" > "$PRE_DIR/run-all-tests.sh" 2>/dev/null \
+   && cp "$REPO_ROOT/tools/run-all-tests-pool.sh" "$PRE_DIR/run-all-tests-pool.sh"; then
+  P21=$(new_root)
+  ok_suite > "$P21/a-ok-test.sh"
+  fail_suite > "$P21/b-red-test.sh"
+  skip_suite > "$P21/c-skip-test.sh"
+  mkdir -p "$P21/tools"
+  printf 'b-red-test.sh all red for the byte-identity compare\n' > "$P21/tools/test-quarantine.txt"
+  git -C "$P21" add -A
+  for j in 1 2; do
+    run_runner --root "$P21" --jobs "$j"
+    NEW_OUT="$OUT"; NEW_RC=$RC
+    SAVED_RUNNER="$RUNNER"; RUNNER="$PRE_DIR/run-all-tests.sh"
+    run_runner --root "$P21" --jobs "$j"
+    RUNNER="$SAVED_RUNNER"
+    OLD_OUT="$OUT"; OLD_RC=$RC
+    if [ "$NEW_RC" -eq "$OLD_RC" ] \
+       && [ "$(strip_keep_notice "$NEW_OUT")" = "$(strip_keep_notice "$OLD_OUT")" ]; then
+      pass
+    else
+      fail "caseP21 no-selector output differs from the pre-CDT-894 runner at --jobs $j (rc $NEW_RC vs $OLD_RC): $(strip_keep_notice "$NEW_OUT" | comm -3 - <(strip_keep_notice "$OLD_OUT") | tr '\n' ';')"
+    fi
+  done
+else
+  pass
+  echo "NOTE: $PRE_SHA:tools/run-all-tests.sh not present; caseP21 byte-identity skipped"
+fi
+
 # Case P7 (CDT-534 AC12): red-then-green receipt. The rm/mv/leak/restore
 # trees are re-run against the round-1 runner (9a61f6b -- has --jobs, but
 # neither the rm/mv overlay nor the full R39 restore) and must FAIL there

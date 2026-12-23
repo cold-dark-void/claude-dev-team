@@ -136,16 +136,20 @@ trap 'rm -f "$changed" "$ruled"' EXIT
 } > "$ruled"
 
 # --- check: identity --------------------------------------------------------
+# The ruled paths are captured once, then matched from the variable: cut piped
+# into a -q grep dies of SIGPIPE when grep exits at its first match (the
+# v2.10.18 stale-table-ruling flake, CDT-894 AC3).
+ruled_paths=$(cut -f1 "$ruled")
 unruled=""
 unruled_count=0
 while IFS= read -r path; do
   [ -n "$path" ] || continue
-  if ! cut -f1 "$ruled" | grep -qxF "$path"; then
+  if ! grep -qxF "$path" <<< "$ruled_paths"; then
     unruled="$unruled  $path\n"
     unruled_count=$((unruled_count + 1))
   fi
 done < "$changed"
-if cut -f1 "$ruled" | grep -qx 'MALFORMED'; then
+if grep -qx 'MALFORMED' <<< "$ruled_paths"; then
   printf 'FAIL: identity — malformed exemption line(s) in %s (need <path> TAB <ruling-ref>):\n%b\n' \
     "$SCRIPT_FILE" \
     "$(awk -F'\t' '$1 == "MALFORMED" { printf "  %s", $2; for (i = 3; i <= NF; i++) printf "\t%s", $i; printf "\n" }' "$ruled")" >&2
