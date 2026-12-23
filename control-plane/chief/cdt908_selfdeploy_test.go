@@ -507,11 +507,14 @@ func TestTheDeployExitStampIsTheRecordAfterTheRestart(t *testing.T) {
 
 // AC4: the built-in preflight names the required tool that resolves in no
 // directory of the child's environment — the reading that blocks a deploy before
-// any run is suspended and before setup.sh starts.
+// any run is suspended and before setup.sh starts. The fixture names are ones no
+// login system dir can carry, so the pin is hermetic on a node with no systemctl
+// and on a host that carries docker in /usr/bin (the G-02 image, CDT-908 CI).
 func TestTheDeployToolPreflightNamesTheUnresolvedTool(t *testing.T) {
-	withRequiredTools(t, "docker", "systemctl")
+	fixtures := []string{"cdt908fx", "cdt908fy"}
+	withRequiredTools(t, fixtures...)
 	dir := t.TempDir()
-	for _, tool := range []string{"docker", "systemctl"} {
+	for _, tool := range fixtures {
 		path := filepath.Join(dir, tool)
 		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 			t.Fatalf("write %s: %v", path, err)
@@ -523,24 +526,26 @@ func TestTheDeployToolPreflightNamesTheUnresolvedTool(t *testing.T) {
 	if missing := deployToolPreflight(); len(missing) > 0 {
 		t.Errorf("preflight = %v, want every tool resolved from PATH=%s", missing, dir)
 	}
-	// The tool moves into a login-only dir: the same lookup under the service
-	// PATH resolves it, and under a PATH without it names it.
+	// The tools move into a login-only dir: the same lookup under the service
+	// PATH resolves them, and under a PATH without them names them.
 	login := filepath.Join(home, "bin")
 	if err := os.MkdirAll(login, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := os.Rename(filepath.Join(dir, "docker"), filepath.Join(login, "docker")); err != nil {
-		t.Fatalf("move docker: %v", err)
+	for _, tool := range fixtures {
+		if err := os.Rename(filepath.Join(dir, tool), filepath.Join(login, tool)); err != nil {
+			t.Fatalf("move %s: %v", tool, err)
+		}
 	}
 	t.Setenv("PATH", cdt908ServicePATH)
 	if missing := deployToolPreflight(); len(missing) > 0 {
-		t.Errorf("preflight = %v, want the login dir's docker resolved (AC1/AC4)",
-			missing)
+		t.Errorf("preflight = %v, want the login dir's %s resolved (AC1/AC4)",
+			missing, strings.Join(fixtures, " and "))
 	}
 	t.Setenv("HOME", filepath.Join(home, "absent"))
 	missing := deployToolPreflight()
-	if strings.Join(missing, ",") != "docker" {
-		t.Errorf("preflight = %v, want docker named as unresolved (AC4)", missing)
+	if want := strings.Join(fixtures, ","); strings.Join(missing, ",") != want {
+		t.Errorf("preflight = %v, want %s named as unresolved (AC4)", missing, want)
 	}
 }
 
