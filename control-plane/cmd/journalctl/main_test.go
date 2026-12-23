@@ -348,6 +348,56 @@ func TestReadStateAndEvents(t *testing.T) {
 	}
 }
 
+// SPEC-044 ### CDT-889 AC3: the shape the ride check parses. `read --state`
+// marshals journal.State, so a halted run's status field is the bare word
+// `halted` and its reason rides inside the nested `halt` object; the
+// `halted:<reason>` form is State.Name(), which only `list` prints. A driver
+// that parses the reason as a suffix of the status field reads a halted rider
+// as pending, so the two shapes are pinned here, in the one test that runs the
+// real marshal.
+func TestReadStateNamesAHaltedRunByItsFields(t *testing.T) {
+	c := newCLI(t)
+	rows := [][2]string{
+		{"run_claimed", `{"owner":"runner-a","token":1,"ticket":"CDT-889"}`},
+		{"run_started", `{"stall_limit_s":108}`},
+		{"run_halted", `{"reason":"handshake_failed",` +
+			`"detail":"the session/load reload expired its bound",` +
+			`"retry_budget":2,"retry_remaining":2}`},
+	}
+	for _, row := range rows {
+		if code := c.call("append", "--run-id", "CDT-889", "--kind", row[0],
+			"--payload", row[1]); code != exitOK {
+			t.Fatalf("append %s exit = %d; stderr %s", row[0], code, c.stderr.String())
+		}
+	}
+	if code := c.call("read", "--run-id", "CDT-889", "--state"); code != exitOK {
+		t.Fatalf("read --state exit = %d; stderr %s", code, c.stderr.String())
+	}
+	var state map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimRight(c.stdout.String(), "\n")), &state); err != nil {
+		t.Fatalf("--state is not one JSON object: %v\n%s", err, c.stdout.String())
+	}
+	if state["status"] != string(journal.StatusHalted) {
+		t.Fatalf("state status = %v, want the bare word %q — the reason suffix is "+
+			"State.Name(), never a part of this field", state["status"], journal.StatusHalted)
+	}
+	halt, ok := state["halt"].(map[string]any)
+	if !ok {
+		t.Fatalf("state carries no halt object: %+v", state)
+	}
+	if halt["reason"] != "handshake_failed" {
+		t.Fatalf("halt.reason = %v, want handshake_failed", halt["reason"])
+	}
+	if code := c.call("list"); code != exitOK {
+		t.Fatalf("list exit = %d; stderr %s", code, c.stderr.String())
+	}
+	if !strings.Contains(c.stdout.String(),
+		`{"run_id":"CDT-889","state":"halted:handshake_failed"}`) {
+		t.Fatalf("list printed %q, want the Name() form halted:handshake_failed",
+			c.stdout.String())
+	}
+}
+
 func TestReadUsageAndFailures(t *testing.T) {
 	t.Run("unknown run exits 1 on stderr", func(t *testing.T) {
 		c := newCLI(t)
@@ -494,5 +544,86 @@ func TestUsageKindSet(t *testing.T) {
 	}
 	if strings.Contains(text, "KINDS") {
 		t.Error("usage carries the kind placeholder, not the set")
+	}
+}
+
+// AC3 (SPEC-044 ### CDT-889): the ride check enumerates the run set from the
+// journal itself. `list` prints one NDJSON line per run with its replayed state,
+// sorted by run id.
+func TestListPrintsTheRunSet(t *testing.T) {
+	c := newCLI(t)
+	for _, a := range [][]string{
+		{"append", "--run-id", "z-run", "--kind", "run_claimed",
+			"--payload", `{"owner":"runner-a","token":1,"ticket":"CDT-889"}`},
+		{"append", "--run-id", "a-run", "--kind", "run_claimed",
+			"--payload", `{"owner":"runner-a","token":1,"ticket":"CDT-889"}`},
+		{"append", "--run-id", "a-run", "--kind", "run_started", "--payload", `{"stall_limit_s":108}`},
+	} {
+		if code := c.call(a...); code != exitOK {
+			t.Fatalf("append %v exit = %d; stderr %s", a, code, c.stderr.String())
+		}
+	}
+	if code := c.call("list"); code != exitOK {
+		t.Fatalf("list exit = %d, want 0; stderr %s", code, c.stderr.String())
+	}
+	lines := strings.Split(strings.TrimRight(c.stdout.String(), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("list printed %d lines, want one per run:\n%s", len(lines), c.stdout.String())
+	}
+	want := []runSummary{{RunID: "a-run", State: "running"}, {RunID: "z-run", State: "claimed"}}
+	for i, line := range lines {
+		var got runSummary
+		if err := json.Unmarshal([]byte(line), &got); err != nil {
+			t.Fatalf("line %d is not a JSON object: %v\n%s", i+1, err, line)
+		}
+		if got != want[i] {
+			t.Errorf("line %d = %+v, want %+v", i+1, got, want[i])
+		}
+	}
+}
+
+// AC3: a journal with no rows is a readable empty read — exit 0 and no output.
+// The ride check prints "no run was riding" only on this shape.
+func TestListOnAnEmptyJournalIsReadable(t *testing.T) {
+	c := newCLI(t)
+	if code := c.call("list"); code != exitOK {
+		t.Fatalf("list on an empty journal exit = %d, want 0; stderr %s",
+			code, c.stderr.String())
+	}
+	if out := c.stdout.String(); out != "" {
+		t.Errorf("list on an empty journal printed %q, want nothing", out)
+	}
+}
+
+// AC3: a journal that cannot be opened is a failed read, named on stderr with a
+// non-zero exit — never the empty set the caller would read as "nothing riding".
+func TestListFailsOnAnUnopenableJournal(t *testing.T) {
+	c := newCLI(t)
+	// A path that is a directory is the unopenable journal: the CLI cannot
+	// create it away, so the read fails where it stands.
+	bad := t.TempDir()
+	if code := c.callRaw("list", "--db", bad); code != exitFailure {
+		t.Fatalf("list on an unreadable journal exit = %d, want 1; stderr %s",
+			code, c.stderr.String())
+	}
+	if !strings.Contains(c.stderr.String(), "journalctl list") {
+		t.Errorf("stderr = %q, want the failing read named", c.stderr.String())
+	}
+	if c.stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want nothing on a failed read", c.stdout.String())
+	}
+}
+
+// AC3: the usage surface names the verb, so a caller learns the enumeration from
+// the CLI itself.
+func TestListIsInTheUsageSurface(t *testing.T) {
+	c := newCLI(t)
+	if code := c.callRaw("help"); code != exitOK {
+		t.Fatalf("help exit = %d, want 0", code)
+	}
+	for _, want := range []string{"journalctl list", "run_id"} {
+		if !strings.Contains(c.stdout.String(), want) {
+			t.Errorf("the usage text carries no %q", want)
+		}
 	}
 }

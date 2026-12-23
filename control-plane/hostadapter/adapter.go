@@ -369,6 +369,12 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 		// is one runner, and the run id is stable across the re-spawn, so
 		// the replay-grant re-derives the held slot (SPEC-044 CDT-721-C4).
 		Host: string(req.Host),
+		// SPEC-044 ### CDT-889 AC1: the session frame this route sends and the
+		// journaled session it reloads travel with the spawn, so the agent
+		// sizes the captured-session-id wait from the session on disk. A
+		// route that names no frame is a start route and rides 30 s.
+		SessionRoute:    spawn.SessionFrame.method,
+		ResumeSessionID: req.SessionID,
 	}
 	// The continue prompt rides the loaded-session route alone (SPEC-054 AC8):
 	// the session that comes back over session/load is the one whose subagents

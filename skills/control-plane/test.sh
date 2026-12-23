@@ -120,6 +120,46 @@ cat >"$SVC_FAKE/journalctl" <<'FAKE'
 # fake control-plane/dist/journalctl — argv is logged with $0 so the suite can
 # prove the driver called it by its dist path (SPEC-043 AC11).
 printf '%s %s\n' "$0" "$*" >>"${CP_FAKE_JOURNAL_LOG:-/dev/null}"
+# `journalctl list` (SPEC-044 CDT-889 AC3): the run set the journal carries, one
+# NDJSON row per run. The set is derived from the per-run state fixtures — the
+# same rows `read --state` answers from — so a fixture that puts a run on the
+# journal names it in the enumeration too. CP_FAKE_LIST_FILE overrides it with
+# the exact rows; CP_FAKE_LIST_BREAK_FILE / CP_FAKE_LIST_ERR answer the read that
+# fails, which the ride check must name and never read as an empty set.
+if [ "${1:-}" = "list" ]; then
+  if [ "${CP_FAKE_LIST_ERR:-0}" = "1" ] ||
+    { [ -n "${CP_FAKE_LIST_BREAK_FILE:-}" ] && [ -f "${CP_FAKE_LIST_BREAK_FILE}" ]; }; then
+    printf 'journalctl list: unable to open database file: disk full\n' >&2
+    exit 1
+  fi
+  if [ -n "${CP_FAKE_LIST_FILE:-}" ] && [ -f "${CP_FAKE_LIST_FILE}" ]; then
+    cat "$CP_FAKE_LIST_FILE"
+    exit 0
+  fi
+  lbase="${CP_FAKE_STATE_FILE:-}"
+  [ -n "$lbase" ] || exit 0
+  for lf in "$lbase".*; do
+    [ -f "$lf" ] || continue
+    lrid="${lf##"$lbase"}"
+    lrid="${lrid#.}"
+    [ -n "$lrid" ] || continue
+    lst=$(head -n 1 "$lf" 2>/dev/null)
+    lstatus=$(printf '%s' "$lst" | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')
+    [ -n "$lstatus" ] || continue
+    # journal.State.Name() (control-plane/journal/state.go): the CLI names a
+    # halted run `halted:<halt.reason>` — the reason is a field of the nested
+    # `halt` object, never part of the status field — so the fixture's
+    # enumeration carries the name the real `list` prints.
+    if [ "$lstatus" = "halted" ]; then
+      lreason=$(printf '%s' "$lst" |
+        sed -nE -e 's/.*"halt":\[{][^}]*"reason":"([^"]*)".*/\1/p')
+      [ -n "$lreason" ] || lreason='no reason named'
+      lstatus="halted:$lreason"
+    fi
+    printf '{"run_id":"%s","state":"%s"}\n' "$lrid" "$lstatus"
+  done
+  exit 0
+fi
 if [ "${1:-}" != "read" ]; then
   printf 'fake journalctl: unknown verb\n' >&2
   exit 64
@@ -481,6 +521,17 @@ if [ "$verb" = "restart" ] && [ -n "${CP_FAKE_EVENTS_FILE:-}" ]; then
     [ -f "$_ev" ] || continue
     _rid=${_ev#"$CP_FAKE_EVENTS_FILE".}
     cat "$_ev" >>"${CP_FAKE_EVENTS_FILE}.${_rid%.after}" || exit 1
+  done
+fi
+# SPEC-044 CDT-889 AC3: a chiefd restart also lands the state the new chiefd's
+# takeover wrote for a riding run — planted as `<state>.<run>.after`. The driver
+# read `running` at the snapshot, and the ride window reads what the restart
+# left behind, which is how a run that halted inside the window is named.
+if [ "$verb" = "restart" ] && [ -n "${CP_FAKE_STATE_FILE:-}" ]; then
+  for _stt in "$CP_FAKE_STATE_FILE".*.after; do
+    [ -f "$_stt" ] || continue
+    _stt_rid=${_stt#"$CP_FAKE_STATE_FILE".}
+    cat "$_stt" >"${CP_FAKE_STATE_FILE}.${_stt_rid%.after}" || exit 1
   done
 fi
 case "$verb" in
@@ -848,6 +899,12 @@ reset_state() { # fresh install targets, fresh logs, WSL2-with-systemd node
   # journal that stops answering after it (both off by default).
   export CP_FAKE_DB_SCHEMA_MIGRATE=0 CP_FAKE_JOURNAL_BREAK_ON_RESTART=0
   export CP_FAKE_JOURNAL_BREAK_FILE="$STATE/journal-broken"
+  # The SPEC-044 CDT-889 AC3 fixture hooks: the exact run set `journalctl list`
+  # answers, and the enumeration read that fails (both off by default — with
+  # them unset the fake derives the set from the per-run state fixtures).
+  export CP_FAKE_LIST_FILE="$STATE/journal-list" CP_FAKE_LIST_ERR=0
+  export CP_FAKE_LIST_BREAK_FILE="$STATE/journal-list-broken"
+  rm -f -- "$CP_FAKE_LIST_FILE" "$CP_FAKE_LIST_BREAK_FILE"
   export CP_FAKE_DB_MIGRATE_LOG="$MIGRATE_LOG"
   # The SPEC-044 CDT-832 fixture hooks: the rows and schema the discarded chiefd
   # leaves behind, the unreadable journal at the stop moment, the refusing
@@ -2318,6 +2375,17 @@ ride_road() { # ride_road adopted|fallback — the rows the restarted chiefd wri
         "{\"seq\":7,\"ts\":\"2026-12-14T09:01:03Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"stint_started\",\"payload\":{\"stint\":2,\"label\":\"plan\"}}" \
         >"$RIDE_EVENTS.$RIDE_ID.after"
       ;;
+    reloaded)
+      # SPEC-044 CDT-889 AC3: no live shim answered, so the takeover reloaded
+      # the journaled session — a new spawn on the `session/load` route and the
+      # resume's `agent.continue` pair, the pair that route alone writes.
+      printf '%s\n' \
+        "{\"seq\":4,\"ts\":\"2026-12-14T09:01:00Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"lease_acquired\",\"payload\":{\"owner\":\"node-agent-77\",\"token\":2,\"reason\":\"takeover\"}}" \
+        "{\"seq\":5,\"ts\":\"2026-12-14T09:01:01Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"side_effect\",\"payload\":{\"effect\":\"agent.start\",\"intent\":{\"command\":\"/usr/local/bin/grok\",\"attempt\":2}},\"idempotency_key\":\"agent:start:$RIDE_ID#2\"}" \
+        "{\"seq\":6,\"ts\":\"2026-12-14T09:01:02Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"side_effect\",\"payload\":{\"effect\":\"agent.continue\",\"intent\":{\"prompt\":\"Carry on\",\"session_id\":\"sess-889\",\"attempt\":2}},\"idempotency_key\":\"agent:continue:$RIDE_ID#2\"}" \
+        "{\"seq\":7,\"ts\":\"2026-12-14T09:01:03Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"stint_started\",\"payload\":{\"stint\":2,\"label\":\"plan\"}}" \
+        >"$RIDE_EVENTS.$RIDE_ID.after"
+      ;;
   esac
 }
 
@@ -2410,6 +2478,182 @@ else
 fi
 reset_state
 
+# ---- SPEC-044 CDT-889 AC3: every pre-restart active run is named ------------
+#
+# The ride set is enumerated from the run journal itself (`journalctl list`), so
+# a run the board never showed is named, a snapshot read that fails is recorded
+# as unreadable and FAILs the row, and "no run was riding" prints only for a
+# readable snapshot with no active run.
+
+# AC3: the journal's enumeration is what names the riders, and a row that PASSes
+# says so in the AC's words.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+export CP_FAKE_EXECUTABLE=1
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.ride)" = 'PASS' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'rode through the restart on their shims' &&
+  grep -qF -e "$CHECKOUT/control-plane/dist/journalctl list" "$JOURNAL_LOG"; then
+  ok "CDT-889 AC3: the ride set is enumerated from the journal (journalctl list ran) and the rode-through run is named (rc 0)"
+else
+  bad "CDT-889 AC3 rode through: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride) list=$(grep -c -e 'journalctl list' "$JOURNAL_LOG" 2>/dev/null || echo 0)"
+fi
+reset_state
+
+# AC3: the enumeration read fails while a run is active. The row FAILs naming the
+# unreadable read, names the run the board read could still see, and never
+# prints "no run was riding".
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_LIST_ERR=1
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'pre-restart snapshot is unreadable' &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'journalctl list' &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID" &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e 'no run was riding'; then
+  ok "CDT-889 AC3: an unreadable snapshot with an active run FAILs naming the read — never 'no run was riding' (exit 2)"
+else
+  bad "CDT-889 AC3 unreadable snapshot: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+
+# AC3: the journal read is the authority. A run whose state fixture says
+# `running` is out of the ride set when the journal's own enumeration is empty,
+# and the readable empty set is the one shape that prints "no run was riding".
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+: >"$CP_FAKE_LIST_FILE"
+export CP_FAKE_EXECUTABLE=1
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.ride)" = 'PASS' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'no run was riding before the restart'; then
+  ok "CDT-889 AC3: a readable, empty journal enumeration is the only shape that prints 'no run was riding'"
+else
+  bad "CDT-889 AC3 readable empty snapshot: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+
+# AC3, the fresh node: the install runs on a node whose run journal does not
+# exist yet. `journalctl list` on an absent journal is a readable empty read
+# (control-plane/cmd/journalctl — TestListOnAnEmptyJournalIsReadable), so the row
+# PASSes "no run was riding" — a clean install is never a FAIL for a journal no
+# run has written yet.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+rm -f -- "$JOURNAL"
+export CP_FAKE_EXECUTABLE=1
+run_setup
+# The exit code of a journal-less node belongs to the rows that need a journal to
+# answer (the probe run's read), never to the ride row — AC3 asks only that the
+# ride row reads the empty journal as empty.
+if [ "$(status_of controlplane.chiefd.ride)" = 'PASS' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'no run was riding before the restart' &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e 'snapshot is unreadable'; then
+  ok "CDT-889 AC3: a fresh node with no run.db is a readable empty snapshot — PASS 'no run was riding'"
+else
+  bad "CDT-889 AC3 fresh node: rc=$RC ride=$(status_of controlplane.chiefd.ride) probe=$(status_of controlplane.probe) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+
+# AC3, the board fallback's half-read: the journal enumeration fails and a run's
+# OWN state read fails with it. The row names both reads — the board detail never
+# claims it named every run it could when a run it listed answered nothing.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_LIST_ERR=1 CP_FAKE_JOURNAL_ERR=1
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'pre-restart snapshot is unreadable' &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'state read failed with it' &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e 'no run was riding'; then
+  ok "CDT-889 AC3: a board fallback whose per-run state read failed names that read too (exit 2)"
+else
+  bad "CDT-889 AC3 board half-read: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+
+# AC3: no live shim answered, so the takeover reloaded the journaled session
+# over session/load — the row names the reload and WARNs.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road reloaded
+ride_socket
+export CP_FAKE_EXECUTABLE=1
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.ride)" = 'WARN' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID: reloaded:" &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'session/load'; then
+  ok "CDT-889 AC3: a run whose journaled session reloaded over session/load is a WARN that names the reload (rc 0)"
+else
+  bad "CDT-889 AC3 reloaded: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+
+# AC3: a rider the ride window halted is named with its halt reason and FAILs.
+# `handshake_failed` — an expired reload bound — is the shape the CDT-860 ladder
+# picks up on its own, and the fix-it says so. The fixture is the exact shape
+# `journalctl read --state` marshals from journal.State: the status is the bare
+# word `halted` and the reason rides in the nested `halt` object — the
+# `halted:<reason>` suffix is Go-side State.Name() and never a JSON field
+# (control-plane/journal/state.go).
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_socket
+printf '{"run_id":"%s","status":"halted","terminal":false,"owner":"host:1","token":1,"stall_limit_s":108,"last_heartbeat_ts":"%s","halt":{"reason":"handshake_failed","detail":"the session/load reload expired its bound","retry_budget":2,"retry_remaining":2,"ts":"%s","seq":4}}\n' \
+  "$RIDE_ID" "$(fmt_ts -5)" "$(fmt_ts -1)" >"$JOURNAL_STATE.$RIDE_ID.after"
+export CP_FAKE_EXECUTABLE=1
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID: halted: handshake_failed" &&
+  row_with_fixit controlplane.chiefd.ride | grep -qF -e 'handshake_failed'; then
+  ok "CDT-889 AC3: a run halted inside the ride window is a FAIL that names its halt reason (exit 2)"
+else
+  bad "CDT-889 AC3 halted run: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_with_fixit controlplane.chiefd.ride)"
+fi
+reset_state
+
+# AC3: a rider whose own state read fails is an `unreadable` verdict — a FAIL
+# that names the unreadable read, never a PASS and never "not riding".
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+export CP_FAKE_EXECUTABLE=1 CP_FAKE_JOURNAL_BREAK_ON_RESTART=1
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID: state unreadable" &&
+  ! row_of controlplane.chiefd.ride | grep -qF -e 'no run was riding'; then
+  ok "CDT-889 AC3: a rider whose journal cannot be read is an unreadable FAIL (exit 2)"
+else
+  bad "CDT-889 AC3 unreadable verdict: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_of controlplane.chiefd.ride)"
+fi
+reset_state
+
 # AC4: the upgrade verify FAILs, so the install rolls the saved binary back,
 # restarts chiefd again, and the riding run survives BOTH restarts.
 export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
@@ -2447,6 +2691,44 @@ if [ -z "$(ls -1 "${TMPDIR:-/tmp}"/dev-team-chiefd-previous.* 2>/dev/null)" ]; t
   ok "CDT-829 AC4: the saved binary is removed when the run ends"
 else
   bad "CDT-829 AC4: a saved chiefd binary was left behind in \$TMPDIR"
+fi
+rm -f -- "$SCRATCH/chiefd-before-upgrade"
+reset_state
+
+# AC4 + SPEC-044 ### CDT-889 AC3: a rider the rollback's own ride window halts is
+# a FAIL the rollback row names with its halt reason — the row never PASSes
+# "the runs rode through the rollback too" over a halted verdict. The state
+# fixture is the real `journalctl read --state` shape (status `halted`, the
+# reason in the nested `halt` object).
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+cp -- "$BC" "$SCRATCH/chiefd-before-upgrade"
+ride_run
+ride_events
+ride_road adopted
+ride_socket
+printf '{"run_id":"%s","status":"halted","terminal":false,"owner":"host:1","token":1,"stall_limit_s":108,"last_heartbeat_ts":"%s","halt":{"reason":"handshake_failed","detail":"the session/load reload expired its bound","retry_budget":2,"retry_remaining":2,"ts":"%s","seq":4}}\n' \
+  "$RIDE_ID" "$(fmt_ts -5)" "$(fmt_ts -1)" >"$JOURNAL_STATE.$RIDE_ID.after"
+export CP_FAKE_EXECUTABLE=1
+: >"$SYSTEMCTL_LOG"
+run_setup
+if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.rollback)" = 'FAIL' ] &&
+  [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
+  cmp -s "$BC" "$SCRATCH/chiefd-before-upgrade"; then
+  ok "CDT-889 AC3: a rider halted on the rollback restart rolls the binary back and FAILs both rows (exit 2)"
+else
+  bad "CDT-889 AC3 rollback halt: rc=$RC rollback=$(status_of controlplane.chiefd.rollback) ride=$(status_of controlplane.chiefd.ride) restored=$(cmp -s "$BC" "$SCRATCH/chiefd-before-upgrade" && echo yes || echo no) row=$(row_of controlplane.chiefd.rollback)"
+fi
+if row_of controlplane.chiefd.rollback | grep -qF -e "$RIDE_ID halted:handshake_failed" &&
+  ! row_of controlplane.chiefd.rollback | grep -qF -e 'rode through the rollback too'; then
+  ok "CDT-889 AC3: the rollback row names the halted rider and never claims the runs rode through"
+else
+  bad "CDT-889 AC3 rollback halt row: $(row_of controlplane.chiefd.rollback)"
+fi
+if row_with_fixit controlplane.chiefd.rollback | grep -qF -e 'handshake_failed'; then
+  ok "CDT-889 AC3: the rollback fix-it names the halt reason the CDT-860 ladder reads"
+else
+  bad "CDT-889 AC3 rollback halt fix-it: $(row_with_fixit controlplane.chiefd.rollback)"
 fi
 rm -f -- "$SCRATCH/chiefd-before-upgrade"
 reset_state

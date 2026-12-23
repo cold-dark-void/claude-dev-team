@@ -60,7 +60,7 @@ One row per check, each with a fix-it line on every WARN and FAIL, then the
 |--------|-------|
 | `controlplane.units.chiefd` | `systemctl --user is-active` and `is-enabled` on `dev-team-chiefd.service` — the only unit phase 1 ships (M5). |
 | `controlplane.chiefd.currency` | The unit's `ExecMainStartTimestamp` against the mtime of the installed `%h/.local/bin/chiefd`. Started at or after the binary write → PASS; started before it → FAIL with `systemctl --user restart dev-team-chiefd.service`; an unreadable timestamp or mtime → WARN, never a spurious FAIL (CDT-670 AC3). The detail also names the `version` and `commit` the running chiefd answers on `GET http://127.0.0.1:8090/v1/version` — the identity stamped into the binary that is running (CDT-678 AC2). A version read that fails, answers no `version` field, or has no HTTP client on `PATH` is named in the detail as unreadable, and on a unit that is running (readable start time) it is a **FAIL** (SPEC-044 CDT-831 AC5): that read is the row's own health signal. An unreadable timestamp or mtime stays WARN. `--status` reads the served-version failure as WARN. |
-| `controlplane.chiefd.ride` | The runs whose journal state was **active** (`running`/`claimed`) when the snapshot ran, from the board the chiefd served before the install replaced its binary — a terminal run the board also lists is out (SPEC-044 CDT-831 AC4). Each is read after the restart: journal state `running`/`claimed` with the takeover road in its rows → adopted; the road is a fresh `agent.start` → `fallback: re-spawn (no shim)` (WARN — the run was spawned by a chiefd that had no shims, so the CDT-660 re-spawn carries it, SPEC-044 CDT-829 AC3); a terminal state → it rode out. A run still riding on nothing when `CP_RIDE_WAIT` (default 90 s) expires is a FAIL, and so is a rider whose state or journal cannot be read — `unreadable` is never a PASS (CDT-831 AC4). With no restart, or with no active run, the row is a PASS that says so; `--status` SKIPs it. |
+| `controlplane.chiefd.ride` | The runs whose journal state was **active** (`running`/`claimed`) when the snapshot ran, enumerated from the run journal itself (`journalctl list`, SPEC-044 CDT-889 AC3; the board the chiefd served is the fallback) — a terminal run the enumeration also lists is out (SPEC-044 CDT-831 AC4). Each is read after the restart: journal state `running`/`claimed` with the takeover road in its rows → `rode through`; the road is the reload's `agent.continue` pair → `reloaded` (WARN — the journaled session came back over `session/load`, SPEC-044 CDT-889 AC3); the road is a fresh `agent.start` → `fallback: re-spawn (no shim)` (WARN — the run was spawned by a chiefd that had no shims, so the CDT-660 re-spawn carries it, SPEC-044 CDT-829 AC3); a state that halted inside the window → `halted: <reason>` (FAIL, the reason named); a terminal state → it rode out. A run still riding on nothing when `CP_RIDE_WAIT` (default 90 s) expires is a FAIL, and so is a rider whose state or journal cannot be read — `unreadable` is never a PASS (CDT-831 AC4) — and neither is a snapshot read that failed (CDT-889 AC3). With no restart the row is a PASS that says so, "no run was riding" prints only for a readable, empty snapshot, and `--status` SKIPs it. |
 | `controlplane.chiefd.rollback` | Present only when an install restarted chiefd and the table has a FAIL row: stop the unit, restore the binary saved before the replace **and the `run.db` copy taken beside it** (SPEC-044 CDT-831 AC2 — the restored chiefd meets the journal schema it wrote; the row names the copy and its bound: rows the new chiefd wrote between the copy and the restore are not in it), restart the unit, and re-run the ride wait. PASS requires the proof (CDT-831 AC3): `systemctl --user is-active` answers `active` **and** `GET /v1/version` answers a version inside `CP_HTTP_TIMEOUT`. A unit that is not active, a version read that fails, a failed publish or restore, or a run left unadopted is a FAIL. A snapshot that could not copy the journal **refuses** the rollback — the new binary stays (CDT-831 AC2). |
 | `controlplane.node-agent` | The **installed** `%h/.local/bin/node-agent` answers `status-node` with exit 0 — a binary row: the agent ships no unit, so nothing supervises it (M5/M6). The `control-plane/dist/` build output is not an install: with only that copy present the row is a WARN that names the install path. |
 | `controlplane.chiefd.api` | HTTP GET on `http://127.0.0.1:8090/v1/runs`. Loopback only, always. The same API answers `GET /v1/version` with the `version` and `commit` stamped into the running binary (`dev` and an empty commit when the build carried no stamp) — the one source the currency row and the web UI both read (CDT-678 AC1/AC3). |
@@ -122,15 +122,23 @@ as the run's client: no new attempt, no new journal event kind.
 
 The installer's half of that contract:
 
-1. Before the replace, snapshot the runs the board serves
-   (`GET /v1/runs`) that are **active** (`running`/`claimed`, read with the
-   journal CLI this run just built), copy the installed `chiefd` binary and the
-   run journal (`$MROOT/.claude/runs/run.db`) to temp files, and stop (SPEC-044
-   CDT-831 AC2: the copy is taken before the new chiefd first opens the journal).
+1. Before the replace, snapshot the runs the **run journal** names as active
+   (`journalctl list`, filtered to `running`/`claimed`) — SPEC-044 CDT-889 AC3;
+   the board (`GET /v1/runs`) is the fallback enumeration, and a snapshot read
+   that fails (journal, board, or a per-run state read) is recorded as an
+   **unreadable snapshot** and never folds into an empty set. Copy the installed
+   `chiefd` binary and the run journal (`$MROOT/.claude/runs/run.db`) to temp
+   files, and stop (SPEC-044 CDT-831 AC2: the copy is taken before the new
+   chiefd first opens the journal).
 2. Install. `cp_install` reports the unit it restarted through
    `$CP_RESTARTED_UNIT`; an install that wrote nothing restarted nothing.
 3. `controlplane.chiefd.ride` waits, bounded by `CP_RIDE_WAIT` (default 90 s,
-   polled every `CP_RIDE_POLL`), for each snapshotted run to be riding again.
+   polled every `CP_RIDE_POLL`), and names every snapshotted run with exactly
+   one outcome: `rode through` (adopted, PASS), `reloaded` (the journaled
+   session came back over `session/load` with its `agent.continue`, WARN),
+   `halted: <reason>` (FAIL), `unreadable` (FAIL), `done` (terminal before the
+   restart landed), `fallback` (WARN). An unreadable snapshot is a FAIL, and
+   "no run was riding" prints only for a readable, empty snapshot (CDT-889 AC3).
 4. With any FAIL row in the table, `controlplane.chiefd.rollback` restores the
    saved binary and the journal copy, restarts the unit through the same path,
    re-runs the wait, and PASSes only on the proof: the unit is `active` and

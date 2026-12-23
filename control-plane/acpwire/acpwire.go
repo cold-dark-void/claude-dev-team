@@ -20,6 +20,17 @@ const (
 	TurnEndUpdate  = "turn_completed"
 )
 
+// The ACP session frame methods: the start's `session/new` (probe P-GK-ACP-1)
+// and the resume's `session/load` (probe P-GK-ACP-4). They are the closed set of
+// routes a spawn rides, and the wire method strings the client's handshake
+// writes — so every consumer that names the route a run rode reads them here:
+// the adapter's frames, the agent's reload bound and refusal names, and the halt
+// detail that quotes the route (SPEC-044 CDT-807 AC1, ### CDT-889 AC1).
+const (
+	SessionNewFrame  = "session/new"
+	SessionLoadFrame = "session/load"
+)
+
 // ToolCallOpen and ToolCallUpdate name the tool frames of the ACP transport's
 // `session/update` stream (SPEC-044 CDT-828 AC1): the frame that opens one tool
 // call and the frames that carry its progress and its close. They are the

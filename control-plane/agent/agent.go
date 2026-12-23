@@ -22,6 +22,7 @@ import (
 	"github.com/cold-dark-void/claude-dev-team/control-plane/lifecycle"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/sessiontree"
 )
 
 // Owner is the owner-name prefix of the agent's lease identity. The full
@@ -227,6 +228,21 @@ type Agent struct {
 	steerLiveMu sync.Mutex
 	steerLive   map[string]*steerDelivery
 
+	// ReloadSessionWait overrides the computed reload bound for a test
+	// (SPEC-044 ### CDT-889 AC1). Zero sizes the bound from the session.
+	ReloadSessionWait time.Duration
+
+	// SessionRoots points the session-size read at a fixture home (SPEC-044
+	// ### CDT-889 AC1). Zero is the process home and cwd.
+	SessionRoots sessiontree.Roots
+
+	// reloadMu guards reloadWaits, the per-run reload bounds of the live
+	// supervision loops (SPEC-044 ### CDT-889 AC1): a `session/load` reload
+	// carries the bound of the session it reloads, and the handshake halt and
+	// the prompt render poll read it off the run.
+	reloadMu    sync.Mutex
+	reloadWaits map[string]time.Duration
+
 	// askAnswerMu guards askAnswered, the per-run mark of the ask request id
 	// whose answer this agent has accepted (SPEC-059 ### CDT-883 AC2). The steer
 	// verb sets it whenever it resolves an open ask — before the resume row and
@@ -420,6 +436,16 @@ type StartRequest struct {
 	// node-agent verb) runs ungated — the queue's Request refuses an empty
 	// host, and an unnamed host has no per-host cap to bind.
 	Host string
+	// SessionRoute names the session frame this spawn's handshake sends —
+	// "session/new" on a start, "session/load" on a reload (SPEC-044
+	// ### CDT-889 AC1). The host adapter fills it from the route it built;
+	// the agent reads it to decide which captured-session-id bound the run
+	// rides. Empty is a start route.
+	SessionRoute string
+	// ResumeSessionID is the journaled host session this spawn reloads
+	// (SPEC-044 ### CDT-889 AC1): the session whose on-disk tree sizes the
+	// reload bound. Empty on a start, which opens a new session.
+	ResumeSessionID string
 }
 
 // PremiseFrame renders the work premise into one host wire frame — the
@@ -445,6 +471,10 @@ type handshake struct {
 	frames HandshakeFrames
 	dir    string
 
+	// route names the session frame these frames send (SPEC-044 ### CDT-889
+	// AC1): "session/load" on a reload, "" on a start.
+	route string
+
 	// since stamps the write; the bounded session-id wait (AC3) runs from it.
 	since time.Time
 }
@@ -452,6 +482,13 @@ type handshake struct {
 // active reports whether this spawn has a client handshake to complete. A
 // false answer leaves the supervision exactly as CDT-665 left it.
 func (h *handshake) active() bool { return h != nil && h.frames != nil }
+
+// loadsSession reports whether this handshake reloads a journaled session over
+// `session/load` (SPEC-044 ### CDT-889 AC1) — the route that rides the reload
+// bound.
+func (h *handshake) loadsSession() bool {
+	return h != nil && h.route == sessionLoadFrameName
+}
 
 // premiseDelivery is one attempt's first-turn contract as the supervision
 // loop holds it: what to deliver, how to render it, and the loop's own
@@ -817,10 +854,17 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 	if err != nil {
 		return err
 	}
+	// A `session/load` reload rides the AC1 reload bound, sized from the session
+	// it reloads (SPEC-044 ### CDT-889 AC1). It is registered for the whole of
+	// this supervision and cleared when it returns; a plain start registers 0 and
+	// keeps DefaultPremiseSessionWait.
+	a.setReloadWait(req.RunID, a.reloadBoundOf(req))
+	defer a.setReloadWait(req.RunID, 0)
 	return a.supervise(ctx, m, token, req.RunID, proc,
 		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame},
 		&continueDelivery{text: req.Continue, frame: req.ContinueFrame},
-		&handshake{frames: req.Handshake, dir: dir}, ad, false, spawnSeq)
+		&handshake{frames: req.Handshake, dir: dir, route: req.SessionRoute},
+		ad, false, spawnSeq)
 }
 
 // admit holds the spawn until the queue grants the run's slot (SPEC-044
@@ -1410,8 +1454,9 @@ type HandshakeFrameSource interface {
 
 // sessionNewFrameName is the session frame of a start, and the name the halt
 // detail falls back to when the sink carries no reading of its own (SPEC-044
-// CDT-807 AC1).
-const sessionNewFrameName = "session/new"
+// CDT-807 AC1). Like the load frame's name it is acpwire's, so the name this
+// package quotes is the method the adapter's frame sends (SPEC-003 copy-extract).
+const sessionNewFrameName = acpwire.SessionNewFrame
 
 // handshakeFrameName names the session frame one run's route sent, and the
 // start's frame when that runner carries no reading (SPEC-044 CDT-807 AC1).
@@ -2077,10 +2122,12 @@ func (a *Agent) deliverHandshake(ctx context.Context, m *run.Machine, token int6
 // handshakeHaltCause names why a client handshake cannot complete, and ""
 // while it can still land (SPEC-044 CDT-679 AC3): the host answered the
 // session request with a JSON-RPC error, or the bounded wait for the
-// captured session id ran out with nothing captured. The bound is the premise
-// session wait — the same host answer both the premise and this halt wait for.
-// The id is the capture's reading as well as the loop's: an id the host named is
-// an open session, whatever this tick journaled.
+// captured session id ran out with nothing captured. The bound is the run's
+// session-id bound — DefaultPremiseSessionWait on a `session/new` start, the
+// AC1 reload bound on a `session/load` reload (SPEC-044 ### CDT-889 AC1), the
+// same host answer both the premise and this halt wait for. The id is the
+// capture's reading as well as the loop's: an id the host named is an open
+// session, whatever this tick journaled.
 //
 // The refusal detail names the session frame the route sent (SPEC-044
 // CDT-807 AC1): a refused `session/load` names `session/load`, never
@@ -2097,7 +2144,14 @@ func (a *Agent) handshakeHaltCause(runID string, hs *handshake, sessionID string
 		}
 	}
 	if !hs.since.IsZero() {
-		if wait := a.premiseSessionWait(); nowOr(a.Now).Sub(hs.since) >= wait {
+		if wait := a.sessionIDWait(runID); nowOr(a.Now).Sub(hs.since) >= wait {
+			if hs.loadsSession() {
+				// The reload's halt names the reload bound it expired
+				// (SPEC-044 ### CDT-889 AC1) — the number the operator and the
+				// CDT-860 ladder both read.
+				return fmt.Sprintf("no captured session id within the reload bound %s: "+
+					"the host never answered the %s frame", wait, sessionLoadFrameName)
+			}
 			return fmt.Sprintf("no captured session id within %s: the host never "+
 				"answered the client handshake", wait)
 		}

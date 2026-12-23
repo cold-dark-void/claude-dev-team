@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/sessiontree"
 )
 
 // The bounds of the output tail (SPEC-045 M7): the line bound defaults to 200
@@ -214,42 +215,26 @@ func emptySubagents(host hostadapter.Host, sessionID, reason string) SubagentSet
 //
 //	~/.grok/sessions/<url-encoded cwd>/<session id>/<parts…>
 //
-// It is the guard block every Grok session read shares — the sanitized id, the
-// readable roots, the Grok layout, and the `within` check on the session root —
-// so the transcript, the helper-agent tree, and the session directory never carry
-// three copies of it. `tree` names the tree in the host reason and `pathName`
-// names the resolved path in the escape reason, so each read answers in its own
-// words. An empty path is the reason answer: a missing, unreadable, or escaping
-// tree is a reason, never an error.
+// It is the Chief's seam on the shared session-tree resolver
+// (`control-plane/sessiontree`), which owns the guard block every Grok session
+// read shares — the sanitized id, the readable roots, the Grok layout, and the
+// escape check on the session root — so the transcript, the helper-agent tree,
+// the session directory here, and the agent's reload-bound size read ride one
+// resolver (SPEC-044 ### CDT-889 AC1). `tree` names the tree in the host reason
+// and `pathName` names the resolved path in the escape reason, so each read
+// answers in its own words. An empty path is the reason answer: a missing,
+// unreadable, or escaping tree is a reason, never an error.
 func grokSessionPath(host hostadapter.Host, sessionID, tree, pathName string,
 	parts ...string) (path, reason string) {
-	id := sanitizeSessionID(sessionID)
-	if id == "" {
-		return "", fmt.Sprintf("the journaled session id %q is not a usable path segment", sessionID)
-	}
-	home, err := outputRoots.home()
-	if err != nil {
-		return "", fmt.Sprintf("the host home directory is unreadable: %v", err)
-	}
-	cwd, err := outputRoots.cwd()
-	if err != nil {
-		return "", fmt.Sprintf("the working directory is unreadable: %v", err)
-	}
-	if host != hostadapter.HostGrok {
-		return "", fmt.Sprintf("%s carries no %s in the layout this read pins", host, tree)
-	}
-	root := filepath.Join(home, ".grok", "sessions")
-	path = filepath.Join(append([]string{root, urlPathEscape(cwd), id}, parts...)...)
-	if !within(root, path) {
-		return "", fmt.Sprintf("the resolved %s %s escapes %s", pathName, path, root)
-	}
-	return path, ""
+	return sessiontree.GrokPath(string(host), sessionID, tree, pathName,
+		sessiontree.Roots{Home: outputRoots.home, Cwd: outputRoots.cwd}, parts...)
 }
 
 // grokSessionDir is one Grok session's own directory, resolved through the shared
 // guards with the session tree's own reason words (SPEC-044 ### CDT-859 AC1).
 func grokSessionDir(host hostadapter.Host, sessionID string) (string, string) {
-	return grokSessionPath(host, sessionID, "session tree", "session directory")
+	return sessiontree.GrokSessionDir(string(host), sessionID,
+		sessiontree.Roots{Home: outputRoots.home, Cwd: outputRoots.cwd})
 }
 
 // grokSessionTreeStat is the standing check every Grok session-tree read shares:
@@ -259,14 +244,7 @@ func grokSessionDir(host hostadapter.Host, sessionID string) (string, string) {
 // (SPEC-003 copy-extract, the CDT-859 re-review). An empty path is the reason
 // answer: a missing tree is a reason, never an error.
 func grokSessionTreeStat(dir, tree, pathName string) (string, string) {
-	info, err := os.Stat(dir)
-	if err != nil {
-		return "", fmt.Sprintf("no %s at %s: %v", tree, dir, err)
-	}
-	if !info.IsDir() {
-		return "", fmt.Sprintf("the %s %s is not a directory", pathName, dir)
-	}
-	return dir, ""
+	return sessiontree.TreeStat(dir, tree, pathName)
 }
 
 // subagentsLocate resolves the helper-agent directory of one host session and
@@ -485,19 +463,7 @@ func newestOmpTranscript(dir, id string) string {
 // sanitizeSessionID keeps a journaled session id usable as a path segment:
 // the id comes from host output, so anything that can name a parent
 // directory, a separator, or a glob pattern is refused.
-func sanitizeSessionID(id string) string {
-	id = strings.TrimSpace(id)
-	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\*?[]`) {
-		return ""
-	}
-	for _, r := range id {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
-			r == '.' || r == '_' || r == '-') {
-			return ""
-		}
-	}
-	return id
-}
+func sanitizeSessionID(id string) string { return sessiontree.SanitizeSessionID(id) }
 
 // claudeProjectSlug is Claude Code's project directory name for a cwd: every
 // non-alphanumeric character becomes "-", so a dot in a path segment costs a
@@ -517,7 +483,7 @@ func claudeProjectSlug(cwd string) string {
 
 // urlPathEscape is the Grok sessions key: the cwd percent-encoded, with every
 // separator as %2F ("/home/u" is "%2Fhome%2Fu").
-func urlPathEscape(cwd string) string { return strings.ReplaceAll(cwd, "/", "%2F") }
+func urlPathEscape(cwd string) string { return sessiontree.URLPathEscape(cwd) }
 
 // ompSessionSlug is the omp sessions directory name for a cwd: the home
 // prefix is dropped and every separator becomes "-", so a cwd inside the home
@@ -532,18 +498,7 @@ func ompSessionSlug(home, cwd string) string {
 // within reports whether path sits at or under root. Both sides are made
 // absolute and cleaned, so a cwd that carries a ".." segment cannot escape
 // the host's transcript tree.
-func within(root, path string) bool {
-	absRoot, err := filepath.Abs(root)
-	if err != nil {
-		return false
-	}
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		return false
-	}
-	return absPath == absRoot ||
-		strings.HasPrefix(absPath, absRoot+string(os.PathSeparator))
-}
+func within(root, path string) bool { return sessiontree.Within(root, path) }
 
 // tailFile reads the last lines of one file, bounded by the line count and by
 // OutputByteCap. The file is opened read-only: the tail never writes, and a

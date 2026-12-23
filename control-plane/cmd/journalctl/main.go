@@ -1,4 +1,5 @@
-// Command journalctl is the control-plane journal CLI: one append, one read.
+// Command journalctl is the control-plane journal CLI: one append, one read,
+// one list.
 //
 // It is the only way a plugin surface (or a human) touches run state. A plugin
 // surface calls this binary with argv and env and reads its stdout: it never
@@ -19,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
@@ -31,13 +33,14 @@ const (
 	exitUsage   = 64
 )
 
-const usage = `control-plane journalctl — the run journal: one append, one read
+const usage = `control-plane journalctl — the run journal: one append, one read, one list
 
 Usage:
   journalctl append --run-id ID --kind KIND [--payload JSON]
                     [--idempotency-key KEY]
                     [--card-path PATH --card-ts TS --card-run-id RID]
   journalctl read   --run-id ID [--state] [--events] [--db PATH]
+  journalctl list   [--db PATH]
 
 Commands:
   append  Appends one event. Prints "ok SEQ" on stdout and nothing else.
@@ -49,6 +52,11 @@ Commands:
   read    --state prints the replayed run state as one JSON object on stdout.
           --events prints the run's events as NDJSON on stdout, one JSON object
           per line, in seq order. Both flags print state first, then events.
+  list    Prints every run the journal carries as NDJSON on stdout, one JSON
+          object per line: {"run_id":ID,"state":NAME}, sorted by run id. The set
+          comes from the journal itself, so a run the board never showed is in
+          it. A journal with no rows prints nothing and exits 0: an empty set
+          that was read is a readable read.
 
 Options:
   --db PATH   Journal file. Default: $DEVTEAM_RUN_DB, else
@@ -88,6 +96,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return appendCmd(args[1:], stdout, stderr)
 	case "read":
 		return readCmd(args[1:], stdout, stderr)
+	case "list":
+		return listCmd(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, usageText())
 		return exitOK
@@ -242,6 +252,63 @@ func readCmd(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return exitOK
+}
+
+// listCmd implements `journalctl list`: the run set the journal itself carries,
+// folded run by run through the same replay `read --state` rides (SPEC-044
+// ### CDT-889 AC3). The ride check enumerates the pre-restart active set from
+// this read, so a run the board never showed is named, and a read that fails is
+// a non-zero exit — never an empty set.
+func listCmd(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("list", stderr)
+	db := fs.String("db", "", "journal file (default $DEVTEAM_RUN_DB)")
+	if !parseFlags(fs, args, stderr) {
+		return exitUsage
+	}
+
+	eng, err := open(*db)
+	if err != nil {
+		fmt.Fprintf(stderr, "journalctl list: %v\n", err)
+		return exitFailure
+	}
+	defer func() { _ = eng.Close() }()
+
+	list, err := eng.AllEvents(context.Background())
+	if err != nil {
+		fmt.Fprintf(stderr, "journalctl list: %v\n", err)
+		return exitFailure
+	}
+	byRun := map[string][]journal.Event{}
+	ids := make([]string, 0, len(list))
+	for _, ev := range list {
+		if _, seen := byRun[ev.RunID]; !seen {
+			ids = append(ids, ev.RunID)
+		}
+		byRun[ev.RunID] = append(byRun[ev.RunID], ev)
+	}
+	sort.Strings(ids)
+	enc := json.NewEncoder(stdout)
+	for _, runID := range ids {
+		st, err := journal.Replay(byRun[runID])
+		if err != nil {
+			// One un-replayable run names itself and fails the read: a partial
+			// set is a failed read, never a shorter one.
+			fmt.Fprintf(stderr, "journalctl list: run %q: %v\n", runID, err)
+			return exitFailure
+		}
+		st.RunID = runID
+		if err := enc.Encode(runSummary{RunID: runID, State: st.Name()}); err != nil {
+			fmt.Fprintf(stderr, "journalctl list: %v\n", err)
+			return exitFailure
+		}
+	}
+	return exitOK
+}
+
+// runSummary is one `journalctl list` line.
+type runSummary struct {
+	RunID string `json:"run_id"`
+	State string `json:"state"`
 }
 
 // open opens the journal at the named path, or the environment's default. The

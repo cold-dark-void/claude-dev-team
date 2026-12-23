@@ -94,6 +94,14 @@
 #   AC5 — `controlplane.chiefd.currency` FAILs when the served version is
 #         unreadable on an active unit.
 #
+# SPEC-044 ### CDT-889 AC3 names every rider: the snapshot enumerates the
+# pre-restart active set from the run journal itself (`journalctl list`), a
+# snapshot read that fails (journal, board, or per-run state) is recorded and
+# FAILs the ride row naming the unreadable read, and each named run reports
+# exactly one outcome — `rode through` (PASS), `reloaded` over session/load
+# (WARN), `halted: <reason>` (FAIL), `unreadable` (FAIL), `done`. "no run was
+# riding" prints only for a readable snapshot with no active run.
+#
 # Hermetic suite: skills/control-plane/test.sh.
 
 set -euo pipefail
@@ -158,6 +166,9 @@ CP_PROBE_START_OUT=''
 # failed (CP_RIDE_DB_UNCOPYABLE), plus the served-version read the currency and
 # rollback rows share.
 CP_RIDE_IDS=''
+# SPEC-044 ### CDT-889 AC3: why the pre-restart snapshot could not be read.
+# Empty is a readable read — the only reading "no run was riding" may print on.
+CP_RIDE_SNAPSHOT=''
 CP_RIDE_BASE=''
 CP_RIDE_SCOPES=''
 CP_RIDE_SAVED=''
@@ -290,6 +301,42 @@ cp_json_field() {
         v = substr(rest, 1, e - 1)
         gsub(/[ \t\r]/, "", v)
         print v
+      }
+      exit
+    }'
+}
+
+cp_json_nested_field() {
+  # cp_json_nested_field <parent> <key> <json> — the scalar stored under
+  # "<key>" inside the object stored under "<parent>". jq when present; the awk
+  # fallback cuts at the parent key and scans the rest of the line for the child
+  # key, so a same-named key that sits outside the parent never wins. Empty is
+  # "the state carries no such field", never a read failure.
+  local parent="$1" key="$2" json="${3-}"
+  [ -n "$json" ] || return 0
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$json" | jq -r --arg p "$parent" --arg k "$key" \
+      '.[$p] | if . == null then "" else .[$k] end | if . == null then "" else . end' 2>/dev/null \
+      || printf ''
+    return 0
+  fi
+  printf '%s' "$json" | awk -v parent="$parent" -v key="$key" '
+    {
+      pat = "\"" parent "\":"
+      p = index($0, pat)
+      if (p == 0) next
+      rest = substr($0, p + length(pat))
+      sub(/^[ \t]*{/, "", rest)
+      pat2 = "\"" key "\":"
+      p2 = index(rest, pat2)
+      if (p2 == 0) next
+      rest = substr(rest, p2 + length(pat2))
+      sub(/^[ \t]*/, "", rest)
+      if (substr(rest, 1, 1) == "\"") {
+        rest = substr(rest, 2)
+        q = index(rest, "\"")
+        if (q == 0) next
+        print substr(rest, 1, q - 1)
       }
       exit
     }'
@@ -1272,6 +1319,79 @@ cp_shim_socket() { # cp_shim_socket <run-id> — the run's shim socket path (AC7
   printf '%s/.claude/runs/shim/%s/shim.sock\n' "${DEVTEAM_MROOT:-$CP_MROOT}" "$1"
 }
 
+cp_ride_journal_ids() {
+  # cp_ride_journal_ids — the runs the run journal itself names as active
+  # (`running` / `claimed`), read with the enumeration verb of the journal CLI
+  # this install built (SPEC-044 ### CDT-889 AC3). One run id per line on stdout.
+  # rc 0 is a read set — it may be empty; rc 1 is a read that failed, which the
+  # snapshot records as an unreadable snapshot and never folds into an empty set.
+  local bin db rc=0 val
+  bin=$(cp_dist_bin journalctl)
+  if [ ! -x "$bin" ]; then
+    return 1
+  fi
+  db=$(cp_probe_db)
+  if [ ! -f "$db" ]; then
+    # No journal file yet is a readable empty read, not a failed one: the real
+    # CLI opens (creating) the file it is pointed at and prints nothing with
+    # exit 0 for a journal with no rows (control-plane/cmd/journalctl —
+    # TestListOnAnEmptyJournalIsReadable). A fresh node has no run riding, and
+    # the ride row prints "no run was riding" for it (SPEC-044 ### CDT-889 AC3).
+    return 0
+  fi
+  if val=$(cp_run "$bin" list --db "$db" 2>&1); then rc=0; else rc=$?; fi
+  if [ "$rc" -ne 0 ]; then
+    printf 'control-plane: journalctl list on %s failed (exit %d): %s\n' \
+      "$db" "$rc" "$(printf '%s' "$val" | tr '\n' ' ')" >&2
+    return 1
+  fi
+  # One NDJSON row per run: {"run_id":"…","state":"running"}. The active states
+  # are the set the snapshot has named since CDT-831 AC4. The read is ERE so the
+  # alternation is portable (`-E`), not a GNU-sed BRE extension.
+  printf '%s\n' "$val" | sed -nE \
+    -e 's/^\{"run_id":"([^"]*)","state":"(running|claimed)".*$/\1/p'
+  return 0
+}
+
+cp_ride_board_ids() {
+  # cp_ride_board_ids — the runs the chiefd board lists whose journal state is
+  # active. The fallback enumeration: the board is a served view, so a run the
+  # board never showed is missing from it (SPEC-044 ### CDT-889 AC3 names the
+  # journal read as the primary one). rc 1 the board read failed · rc 2 the
+  # board answered but a run's own state read failed, so the set it names is
+  # short of that run — the snapshot records it as an unreadable read, never as
+  # a complete one.
+  local rc=0 body rid val st stfailed=0
+  if ! command -v curl >/dev/null 2>&1; then
+    return 1
+  fi
+  if body=$(curl -fsS -m "$CP_HTTP_TIMEOUT" "$CP_HTTP_URL" 2>&1); then rc=0; else rc=$?; fi
+  if [ "$rc" -ne 0 ] || [ -z "$body" ]; then
+    return 1
+  fi
+  for rid in $(printf '%s' "$body" \
+    | grep -o -e '"run_id":"[^"]*"' \
+    | sed -e 's/^"run_id":"//' -e 's/"$//' | sort -u); do
+    # The state read is the journal CLI this run just built (AC1). A run this
+    # read cannot name is a per-run read failure the snapshot must record —
+    # dropping it silently would let the board claim it named every run it could.
+    val=''
+    st=''
+    if val=$(cp_run_state_json "$rid"); then
+      st=$(cp_json_field status "$val")
+    else
+      stfailed=1
+    fi
+    case "$st" in
+      running | claimed) printf '%s\n' "$rid" ;;
+    esac
+  done
+  if [ "$stfailed" -ne 0 ]; then
+    return 2
+  fi
+  return 0
+}
+
 cp_ride_snapshot() {
   # CDT-829 AC3, the pre-replace half: record the runs chiefd serves as riding,
   # the seq each one's journal had reached (the AC3 discriminator reads the rows
@@ -1287,10 +1407,14 @@ cp_ride_snapshot() {
   # SPEC-044 CDT-840 AC4 adds the scope record: each rider's shim scope units are
   # named here, because systemd frees a stopped transient scope and the ride
   # check cannot discover one by listing units after the restart.
-  # An unreadable board reads as "nothing riding" — the row then says so, and no
-  # run is blamed for it.
-  local bin rc=0 body rid rows seq db val st u
+  # SPEC-044 ### CDT-889 AC3 makes the set the journal's own: it is enumerated
+  # with `journalctl list`, so a run the board never showed is named, and a
+  # snapshot read that fails (journal, board, or per-run state) is recorded in
+  # CP_RIDE_SNAPSHOT and FAILs the ride row naming the unreadable read. An
+  # unreadable read never reads as "nothing riding".
+  local bin rid rows seq db u ids brc
   CP_RIDE_IDS=''
+  CP_RIDE_SNAPSHOT=''
   CP_RIDE_BASE=''
   CP_RIDE_SCOPES=''
   CP_RIDE_SAVED=''
@@ -1321,25 +1445,39 @@ cp_ride_snapshot() {
       CP_RIDE_DB_UNCOPYABLE=1
     fi
   fi
-  if ! command -v curl >/dev/null 2>&1; then
-    return 0
-  fi
-  if body=$(curl -fsS -m "$CP_HTTP_TIMEOUT" "$CP_HTTP_URL" 2>&1); then rc=0; else rc=$?; fi
-  if [ "$rc" -ne 0 ] || [ -z "$body" ]; then
-    return 0
-  fi
-  for rid in $(printf '%s' "$body" \
-    | grep -o -e '"run_id":"[^"]*"' \
-    | sed -e 's/^"run_id":"//' -e 's/"$//' | sort -u); do
-    # The state read is the journal CLI this run just built (AC1).
-    val=''
-    st=''
-    if val=$(cp_run_state_json "$rid"); then
-      st=$(cp_json_field status "$val")
+  # SPEC-044 ### CDT-889 AC3: the pre-restart set is the journal's own run set.
+  # A journal enumeration that cannot be read is recorded as an unreadable
+  # snapshot — the row names it and FAILs — and the board read names the runs it
+  # can, so no run is dropped on the floor. A readable enumeration with no
+  # active run is the one set "no run was riding" may print for.
+  ids=''
+  if ids=$(cp_ride_journal_ids); then
+    :
+  else
+    CP_RIDE_SNAPSHOT="the run journal's own run set (journalctl list on $db)"
+    # The rc is taken without `!`: for a negated pipeline bash reports the
+    # negated status in $?, which would read a per-run read failure (2) as 0.
+    brc=0
+    if ids=$(cp_ride_board_ids); then
+      brc=0
+    else
+      brc=$?
     fi
-    case "$st" in
-      running | claimed) CP_RIDE_IDS="$CP_RIDE_IDS$rid " ;;
+    case "$brc" in
+      0)
+        CP_RIDE_SNAPSHOT="$CP_RIDE_SNAPSHOT is unreadable; the chiefd board read named the runs it could"
+        ;;
+      2)
+        CP_RIDE_SNAPSHOT="$CP_RIDE_SNAPSHOT is unreadable; the chiefd board read named the runs it could and a riding run's own state read failed with it, so that run is named by no read at all"
+        ;;
+      *)
+        CP_RIDE_SNAPSHOT="$CP_RIDE_SNAPSHOT is unreadable and the chiefd board read failed with it"
+        ids=''
+        ;;
     esac
+  fi
+  for rid in $ids; do
+    CP_RIDE_IDS="$CP_RIDE_IDS$rid "
   done
   for rid in $CP_RIDE_IDS; do
     seq=0
@@ -1458,6 +1596,10 @@ cp_ride_road() {
   #   adopted   the adoption's stint label `adopted attempt N` (SPEC-044 CDT-829
   #             AC2) — the same runner, the same attempt
   #   fallback  a fresh `agent.start` effect — the CDT-660 re-spawn, attempt N+1
+  #   reloaded  the resume's `agent.continue` pair (SPEC-054 AC8): that pair
+  #             rides the `session/load` route alone, so its rows are the
+  #             journal's evidence that the journaled session was reloaded and
+  #             given its continue turn (SPEC-044 ### CDT-889 AC3)
   #   (empty)   the rows name no road yet
   # The newest road row wins: a run whose rows carry both met two chiefd roads.
   local row seq road=''
@@ -1470,6 +1612,7 @@ cp_ride_road() {
     fi
     case "$row" in
       *'"kind":"stint_started"'*'"label":"adopted attempt '*) road='adopted' ;;
+      *'"effect":"agent.continue"'*) road='reloaded' ;;
       *'"effect":"agent.start"'*) road='fallback' ;;
     esac
   done <<ROWS
@@ -1484,6 +1627,11 @@ cp_run_ride() {
   #   adopted    the restarted chiefd reattached the run through its shim — the
   #              journal's newest road row is the adoption's `adopted attempt N`
   #              stint label, so the turn continued on its own attempt (AC2)
+  #   reloaded   the journaled session came back over `session/load` and took
+  #              its `agent.continue` turn (SPEC-044 ### CDT-889 AC3)
+  #   halted:<r> the ride window ended the run in the named halt reason r — the
+  #              `halt.reason` field of the state the journal CLI prints, the
+  #              `run_halted` row's reason (AC3 names it)
   #   fallback   the journal's newest road row is a fresh `agent.start` effect —
   #              the takeover re-spawned the run (AC3's first rollout)
   #   done       the run reached a terminal state — it rode out
@@ -1493,7 +1641,7 @@ cp_run_ride() {
   # re-spawned attempt of the first rollout is spawned by the shim-capable
   # chiefd, so its socket binds inside the ride window and a socket reading
   # answers "adopted" for a run whose turn did not continue.
-  local val status rows road
+  local val status rows road reason
   if ! val=$(cp_run_state_json "$1"); then
     printf 'unreadable\n'
     return 0
@@ -1502,6 +1650,22 @@ cp_run_ride() {
   case "$status" in
     completed | failed)
       printf 'done\n'
+      return 0
+      ;;
+    halted | halted:*)
+      # The run rode into a halt inside the ride window: the AC3 outcome names
+      # its reason. `journalctl read --state` marshals journal.State, so the
+      # status is the bare word `halted` and the reason lives in the nested
+      # `halt` object — the `halted:<reason>` suffix is Go-side State.Name()
+      # (control-plane/journal/state.go), never a field of this JSON. Both
+      # shapes are read; a halt that names no reason says so (SPEC-044 ###
+      # CDT-889 AC3).
+      reason=${status#halted}
+      reason=${reason#:}
+      if [ -z "$reason" ]; then
+        reason=$(cp_json_nested_field halt reason "$val")
+      fi
+      printf 'halted:%s\n' "${reason:-no reason named}"
       return 0
       ;;
     running | claimed) ;;
@@ -1516,7 +1680,7 @@ cp_run_ride() {
   fi
   road=$(cp_ride_road "$rows" "$(cp_ride_base "$1")")
   case "$road" in
-    adopted | fallback) printf '%s\n' "$road" ;;
+    adopted | fallback | reloaded) printf '%s\n' "$road" ;;
     *) printf 'pending\n' ;;
   esac
   return 0
@@ -1562,13 +1726,20 @@ cp_ride_takeover_hint() {
 
 cp_row_rides() {
   # controlplane.chiefd.ride — the AC3 row, one line per pre-restart run. The
-  # set is the runs that were ACTIVE at the snapshot (SPEC-044 CDT-831 AC4), and
-  # an `unreadable` verdict — a rider whose state or journal cannot be read at
-  # all — FAILs the row: it is never a PASS. A rider whose shim scope ended in
-  # the ride window FAILs it too, whatever road its rows name, and the detail
-  # names the unit (SPEC-044 CDT-840 AC4).
+  # set is the runs that were ACTIVE at the snapshot (SPEC-044 CDT-831 AC4),
+  # enumerated from the run journal itself (SPEC-044 ### CDT-889 AC3), and each
+  # run reports exactly one outcome: `rode through` (adopted, PASS), `reloaded`
+  # (the journaled session came back over session/load, WARN), `halted` (its
+  # halt reason named, FAIL), `unreadable` (FAIL), `done` (terminal before the
+  # restart landed). A snapshot read that failed FAILs the row naming the
+  # unreadable read, and an `unreadable` verdict — a rider whose state or
+  # journal cannot be read at all — FAILs it too: neither is ever a PASS, and
+  # "no run was riding" prints only for a readable, empty snapshot. A rider whose
+  # shim scope ended in the ride window FAILs it too, whatever road its rows
+  # name, and the detail names the unit (SPEC-044 CDT-840 AC4).
   local id='controlplane.chiefd.ride' rid v detail='' npend=0 nfall=0 nadopt=0 nunread=0
-  local timed_out=0 scopes='' scope_note='' nscope=0 bound_note=''
+  local nhalt=0 nreload=0
+  local timed_out=0 scopes='' scope_note='' nscope=0 bound_note='' named=''
   cp_row_guard "$id" || return 0
   if [ "$CP_VERIFY_MODE" = 'status' ]; then
     record_status "$id" 'controlplane' 'SKIP' \
@@ -1578,6 +1749,20 @@ cp_row_rides() {
   if [ "$CP_RIDE_RESTARTED" -ne 1 ]; then
     record_status "$id" 'controlplane' 'PASS' \
       'the install replaced no chiefd binary — no unit restarted, so no run had to ride (SPEC-044 CDT-829 AC3)' '' || return 0
+    return 0
+  fi
+  if [ -n "$CP_RIDE_SNAPSHOT" ]; then
+    # SPEC-044 ### CDT-889 AC3: the snapshot itself is unreadable. The row names
+    # the read that failed, names the runs the reads that worked did see, and
+    # never prints "no run was riding" from here.
+    named=''
+    for rid in $CP_RIDE_IDS; do
+      named="$named $rid"
+    done
+    named=$(printf '%s' "${named# }" | sed -e 's/  */ /g' -e 's/ /, /g')
+    record_status "$id" 'controlplane' 'FAIL' \
+      "the pre-restart snapshot is unreadable — $CP_RIDE_SNAPSHOT — so the runs that were riding cannot be named in full${named:+ (the reads that worked named: $named)} (SPEC-044 CDT-889 AC3)" \
+      "read the run set with the CLI this run built: $(cp_dist_bin journalctl) list — it prints one {\"run_id\":…, \"state\":…} row per run in $(cp_probe_db)" || return 0
     return 0
   fi
   if [ -z "$CP_RIDE_IDS" ]; then
@@ -1621,6 +1806,14 @@ cp_row_rides() {
         nfall=$((nfall + 1))
         detail="$detail $rid: fallback: re-spawn (no shim)$scope_note;"
         ;;
+      reloaded)
+        nreload=$((nreload + 1))
+        detail="$detail $rid: reloaded: its journaled session came back over session/load with its continue turn$scope_note;"
+        ;;
+      halted:*)
+        nhalt=$((nhalt + 1))
+        detail="$detail $rid: halted: ${v#halted:}$scope_note;"
+        ;;
       done)
         detail="$detail $rid: finished before the restart landed;"
         ;;
@@ -1642,6 +1835,14 @@ RID
     record_status "$id" 'controlplane' 'FAIL' \
       "$nunread of the runs riding before the restart cannot be read at all — an unreadable verdict is never a PASS (SPEC-044 CDT-831 AC4): $detail" \
       "read the journal with the CLI this run built: $(cp_dist_bin journalctl) read --run-id <run-id> --state — a reader older than this build cannot read the journal the new chiefd wrote" || return 0
+    return 0
+  fi
+  if [ "$nhalt" -gt 0 ]; then
+    # SPEC-044 ### CDT-889 AC3: a rider the ride window halted is named with its
+    # halt reason — `handshake_failed` among them — and the row FAILs.
+    record_status "$id" 'controlplane' 'FAIL' \
+      "$nhalt of the runs riding before the restart halted inside the ride window — a halted run rides no more (SPEC-044 CDT-889 AC3): $detail" \
+      "read the halt with the CLI this run built: $(cp_dist_bin journalctl) read --run-id <run-id> --state; a halted:handshake_failed reload rides the CDT-860 per-boot ladder — chiefd resumes it on its own" || return 0
     return 0
   fi
   if [ "$nscope" -gt 0 ]; then
@@ -1666,6 +1867,15 @@ RID
     record_status "$id" 'controlplane' 'WARN' \
       "$detail — a run spawned by a chiefd without shims cannot be adopted; the CDT-660 re-spawn carries it (SPEC-044 CDT-829 AC3)" \
       'the next chiefd restart adopts these runs: from now on each one rides on its shim' || return 0
+    return 0
+  fi
+  if [ "$nreload" -gt 0 ]; then
+    # SPEC-044 ### CDT-889 AC3: the reload arm. No live shim answered, so the
+    # takeover reloaded the journaled session over session/load and gave it its
+    # continue turn — the work carried on, the turn restarted: WARN.
+    record_status "$id" 'controlplane' 'WARN' \
+      "$detail — no live shim answered, so the takeover reloaded each journaled session over session/load before any fresh start (SPEC-044 CDT-889 AC3/AC4)" \
+      'the run kept its session and its work; the next chiefd restart adopts it on its shim, so the reload is not needed' || return 0
     return 0
   fi
   record_status "$id" 'controlplane' 'PASS' \
@@ -2113,7 +2323,7 @@ cp_row_rollback() {
   # journal refuses the rollback: the new binary stays (AC2).
   local id='controlplane.chiefd.rollback' bin unit db restore='' proof
   local active_state='' active_rc=0 served_ok=0 served=''
-  local rid v npend=0 nunread=0
+  local rid v npend=0 nunread=0 nhalt=0
   local journal_src='' arm='' moved='' stop_schema='' move_out=''
   local replay_sidecar='' replay_moves=0 replay_seqs='' replay_note=''
   local replay_deadline=0 refusal='' rseq=''
@@ -2262,6 +2472,7 @@ cp_row_rollback() {
     case "$v" in
       pending) npend=$((npend + 1)) ;;
       unreadable) nunread=$((nunread + 1)) ;;
+      halted:*) nhalt=$((nhalt + 1)) ;;
     esac
   done <<RV
 ${CP_RIDE_VERDICT%
@@ -2277,6 +2488,15 @@ RV
     record_status "$id" 'controlplane' 'FAIL' \
       "the rollback restarted $unit and $nunread of the riding runs cannot be read at all — an unreadable verdict is never a PASS: ${CP_RIDE_VERDICT//$'\n'/ } (SPEC-044 CDT-831 AC4)" \
       "read the journal with the CLI this run built: $(cp_dist_bin journalctl) read --run-id <run-id> --state" || return 0
+    return 0
+  fi
+  if [ "$nhalt" -gt 0 ]; then
+    # SPEC-044 ### CDT-889 AC3: a rider the rollback's own ride window halted is
+    # named with its halt reason, and the rollback row never PASSes over it —
+    # "the runs rode through the rollback too" is false for a halted run.
+    record_status "$id" 'controlplane' 'FAIL' \
+      "the rollback restarted $unit and $nhalt of the riding runs halted inside its ride window — a halted run rides no more, so the rollback did not carry them through (SPEC-044 CDT-889 AC3): ${CP_RIDE_VERDICT//$'\n'/ }" \
+      "read the halt with the CLI this run built: $(cp_dist_bin journalctl) read --run-id <run-id> --state; a halted:handshake_failed reload rides the CDT-860 per-boot ladder — chiefd resumes it on its own" || return 0
     return 0
   fi
   record_status "$id" 'controlplane' 'PASS' \

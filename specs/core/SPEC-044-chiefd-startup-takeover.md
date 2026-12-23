@@ -4150,6 +4150,102 @@ the agent writes frames, never builds them.
   `decided_by: auto`; never `decided_by: user`; the run writes neither an
   operator nor a `claude-opus-driver` card itself).
 
+### CDT-889
+
+  Built on what shipped: CDT-829/840/880's shim adoption and ride check,
+  CDT-891's cancelled-leg quiet-shutdown release (`Agent.releaseLoopCancel` —
+  the 2026-12-21 incident's runner SIGKILL at chiefd stop), CDT-860's per-boot
+  `handshake_failed` ladder (`ScanHandshakes`), and CDT-861's self-deploy
+  resume path. This fold sizes a `session/load` reload's captured-session-id
+  wait to the session it loads, routes a reload failure through the existing
+  handshake ladder (no second retry path), and makes the ride check name every
+  pre-restart active run's real outcome. No new event kind, halt reason, retry
+  budget, or ladder.
+
+- **AC1.** A `session/load` resume waits for its captured session id under a
+  named reload bound sized from the resumed session. On every `session/load`
+  reload (takeover reload, automatic or operator resume, CDT-861 self-deploy
+  resume), the handshake wait for the captured session id uses a named reload
+  bound sized monotonically from the resumed session's on-disk size (the host
+  session tree's `events.jsonl`/session directory bytes, read through the
+  shared session-tree resolver) between a named floor and a named ceiling, with
+  the bound for a large session above 30 s; a session whose size cannot be read
+  uses a named default above 30 s. The wait is a named constant/helper with a
+  test-overridable seam; `DefaultPremiseSessionWait` stays 30 s for a plain
+  `session/new` start. Hermetic fixture: a large fake session whose
+  `session/load` answers past the 30 s premise wait (on the wait clock) and
+  inside the computed reload bound captures the session id, journals the same
+  session in `agent.session` and the `agent.continue` turn, and continues the
+  run with no `handshake_failed` halt; an answer past the bound halts
+  `handshake_failed` with a cause naming the reload bound.
+  Verify: bash control-plane/test.sh
+
+- **AC2.** A failed reload lands `halted:handshake_failed` and chiefd resumes
+  the run once by itself through the existing CDT-860 per-boot handshake
+  ladder, with no second retry path. When a reload exceeds the AC1 bound, the
+  run halts `handshake_failed` with a cause naming the reload bound; the next
+  watch tick's `ScanHandshakes` grants its one automatic retry of that boot
+  through the shipped `c.Resume` → `session/load` route (no second ladder, no
+  separate retry allowance, no budget change; `RetryBudgets["handshake_failed"]
+  = 1` stays the machine's lifetime operator budget). The resumed attempt waits
+  under the AC1 reload bound, loads the same journaled session (same session
+  id in `agent.session`, `agent.continue`), and continues with no manual
+  `POST /resume`. A second `handshake_failed` in the same boot raises the
+  operator question once and stops, with no second automatic retry; a new
+  chiefd boot resets the allowance. A reload that fails for a reason other than
+  the wait (for example a host JSON-RPC error) takes the same ladder.
+  Verify: bash control-plane/test.sh
+
+- **AC3.** The ride check (`controlplane.chiefd.ride`) lists every run that
+  was active before the restart and names each one's outcome; "no run was
+  riding" appears only when the snapshot read succeeded and was empty.
+  `cp_ride_snapshot` enumerates the pre-restart active set (`running` /
+  `claimed` states at snapshot time) from the run journal itself — a failed,
+  timed-out, or unreadable snapshot read (board or journal, including a
+  per-run state read failure) is recorded as an unreadable snapshot and makes
+  the ride row FAIL naming the unreadable read, never an empty set. For each
+  pre-restart active run the row reports exactly one outcome: `rode through`
+  (adopted through its shim, no new attempt — PASS), `reloaded` (the same
+  journaled session reloaded over `session/load` with `agent.continue` and the
+  run continuing — WARN), `halted` (a `run_halted` row in the ride window,
+  naming its halt reason — FAIL), `unreadable` (FAIL), or `done` (terminal
+  before the restart landed). Hermetic fixtures in `skills/control-plane/test.sh`
+  cover a failed/unreadable snapshot read with an active run (never "no run was
+  riding"), a run that rode through, a reloaded run, a halted run naming
+  `handshake_failed`, an unreadable journal verdict, and a readable empty
+  snapshot that alone prints "no run was riding".
+  Verify: bash skills/control-plane/test.sh
+
+- **AC4.** A live upgrade prefers riding the active runner through; a restart
+  without a live shim reloads the journaled session before any fresh re-spawn.
+  On a chiefd restart with an active shim-backed run, the quiet shutdown
+  detaches the shim and the takeover adopts the same runner (same shim scope,
+  same runner pid, same attempt — `adopted attempt N`, no new `agent.start`, no
+  new shim scope, no runner exit); a cancelled supervision leg during shutdown
+  never stops a shim or adopted runner (CDT-891's release stays pinned). When
+  no live shim answers but the journal names a host session and the host has a
+  resume route, the takeover reloads that same session via `session/load` under
+  the AC1 bound (same session, `agent.continue`) rather than a fresh
+  `session/new` re-spawn; a fresh `agent.start` with no journaled session
+  remains the last fallback. A hermetic chiefd-restart fixture proves the
+  adoption arm, the reload arm (the AC1 bound, no fresh session), and that an
+  adoption leg failure detaches rather than stops the runner.
+  Verify: bash control-plane/test.sh
+
+- **AC5.** [process] Post-deploy, the driver verifies on the live chiefd after
+  the release that a live `setup.sh` upgrade with one run mid-turn leaves that
+  run still working with no manual resume; the result is recorded in this
+  spec's Validation as post-deploy, not UNVERIFIED.
+- **AC6.** [process] Ship as a patch with `/release`;
+  `bash control-plane/test.sh` and `bash skills/control-plane/test.sh` are
+  green (a ship-gate failure only in a test package the diff does not touch is
+  foreign: named in the halt, not fixed here); the diff commits no run journal,
+  `.db` file, render, or shell/SQL-named file; decision cards follow operator
+  answer 5 (actor `claude-opus-driver` with `decided_by: operator` records a
+  driver-sent correction; autopilot's own cards stay `decided_by: auto`; never
+  `decided_by: user`; the run writes neither an operator nor a
+  `claude-opus-driver` card itself).
+
 ## Notes — CDT-884
 
 - Filed AC map: filed AC1 → AC1; filed AC2 → AC2; filed AC3 → AC3; filed AC4
@@ -4236,6 +4332,53 @@ the agent writes frames, never builds them.
   and its `web/test-chief-runs.sh` pin) is extended only if the step rows ride
   that lane; no new page. The driver reviews any visual change in the render
   review; the builder never opens a PNG.
+
+## Notes — CDT-889
+
+- Filed AC map: filed AC1 → AC1; filed AC2 → AC2 (rewritten to the shipped
+  CDT-860 ladder's post-halt auto-resume); filed AC3 → AC3; filed AC4
+  (post-deploy) → AC5. Added ACs close gaps the issue and operator answers
+  imply: AC4 (ride-through preference: adoption before reload before fresh
+  spawn — operator answer 1), AC6 (release and decision-card rules — operator
+  answers 4–5).
+- **SCOPE-Q-1 (resolved in this scope).** Filed AC2 says "resumes the run once
+  by itself before it raises `handshake_failed`". CDT-860 shipped the handshake
+  recovery ladder (`ScanHandshakes`: one automatic retry per chiefd boot after
+  a `handshake_failed` halt), and operator answer 2 says build on it with no
+  second retry path. AC2 requires the halt to land first, then the existing
+  ladder to resume once in the same boot; a second failure in the same boot
+  asks the operator once; `RetryBudgets["handshake_failed"] = 1` and the boot
+  allowance stay unchanged.
+- **SCOPE-Q-2 (resolved in this scope).** Reload bound sizing: the bound is
+  sized from the resumed session's on-disk size (session directory /
+  `events.jsonl` bytes, read through the shared session-tree resolver), with a
+  named floor and ceiling and a named default above 30 s when unreadable; a
+  plain `session/new` start keeps 30 s. The builder pins the exact constant and
+  formula; the large-session test asserts the computed bound exceeds 30 s and
+  that a `session/load` answer inside it continues the run.
+- **SCOPE-Q-3 (resolved in this scope).** Incident root causes already fixed on
+  master: CDT-891's `Agent.releaseLoopCancel` fixes the 0.9.52 cancelled-leg
+  `stopQuiet` path that SIGKILLed the shim runners at chiefd stop, and CDT-860's
+  `ScanHandshakes` already grants one automatic `handshake_failed` resume per
+  boot. CDT-889 adds no ride-through or retry machinery; AC4 and AC2 pin those
+  paths, AC1 sizes the reload wait, and AC3 fixes the ride check.
+- **SCOPE-Q-4 (resolved in this scope).** Ride-check classification: `rode
+  through` (adopted) PASS, `reloaded` (same session over `session/load`,
+  `agent.continue`, run continuing) WARN, `halted` (`run_halted` in the ride
+  window, reason named) FAIL, `unreadable` FAIL, `done` terminal before the
+  restart landed. "no run was riding" appears only on a readable empty
+  snapshot; a failed, timed-out, or unreadable snapshot read is a FAIL naming
+  the unreadable read. The snapshot enumerates active runs from the journal;
+  `journalctl` has no list verb today, so the builder adds a journal
+  enumeration path (for example a `journalctl list --db` verb or equivalent) or
+  makes the board read's failure explicit.
+- **Out of scope:** `controlplane.chiefd.currency`'s single unreadable served
+  version right after restart (a CDT-831/832 timing read, not one of the three
+  "What should happen" items).
+- **Ticket class:** `ticket_class: auth-secrets` per
+  `skills/orchestrate/ticket-class.sh` on the ticket text (the words `session`
+  and `token` trigger the classifier; the change handles no credentials).
+  Recorded in the plan.
 
 ## Behavior changes — the release rides the state row (CDT-838)
 
@@ -4879,6 +5022,7 @@ starts the unit and keeps the CDT-831 AC5 single read.
 
 | Date | Change |
 |------|--------|
+| 2026-12-23 | CDT-889 scoped (light): a live upgrade with a mid-turn run keeps the turn going — sized reload wait, existing per-boot auto-resume, and a ride check that names each active run's outcome. New `### CDT-889` AC1–AC6 (AC5, AC6 `[process]`). AC1 — a `session/load` resume's captured-session-id wait uses a named reload bound sized from the resumed session's on-disk size (floor/ceiling, default >30 s when unreadable) instead of the 30 s premise wait; a large fake session answering past 30 s continues with no halt, and one past the bound halts `handshake_failed` naming the bound. AC2 — a reload failure lands `halted:handshake_failed` and the shipped CDT-860 per-boot ladder resumes it once through the same `session/load` route with the AC1 bound; second failure same boot asks the operator once; no second retry path or budget change. AC3 — `controlplane.chiefd.ride` enumerates every pre-restart active run from the journal, never treats an unreadable/timed-out snapshot as "no run was riding", and names each run `rode through`/`reloaded`/`halted` (reason)/`unreadable`/`done` with PASS/WARN/FAIL. AC4 — ride-through preference pinned: shim adoption before journaled-session reload before fresh spawn; CDT-891 quiet-shutdown release stays green. AC5 [process] post-deploy live `setup.sh` upgrade with one mid-turn run leaves it working and no manual resume; AC6 [process] patch via `/release`, both suites green, no committed journals/`.db`/renders, decision-card rules. |
 | 2026-12-22 | CDT-906 amendment: AC3(a)'s release tag read moves from the `refs/remotes/origin/tags/` remote-tracking namespace to the local `refs/tags/v<X.Y.Z>` peeled to a commit equal to the `refs/remotes/origin/master` release commit (no network, no fetch refspec). Default git config never populates `refs/remotes/origin/tags/`, so the close leg saw no shipped release; the same fix lands in SPEC-063 `### CDT-906` AC3. |
 | 2026-12-21 | Spec structure (CDT-860 rework, Tech Lead round 1): the `## Notes — CDT-884` block moved out of the `## Acceptance criteria` section — it sat between `### CDT-884` and `### CDT-859` and closed the section, so `m14-ac-split.sh` case 3 found no `### CDT-859` / `### CDT-860` subsection — to its place after the `### CDT-860` ACs and before `## Notes — CDT-860`, heading undemoted; AC10's wording now ends on the `/release` fold, the release word its `[process]` guard 1 needs. No AC text changed. |
 | 2026-12-21 | CDT-860 scoped (light): every finding the ticket names gets a bounded recovery ladder — nudge, retry, wait out a model outage, then ask the operator — built on CDT-859's `idle_turn` finding and finished-run close and CDT-888's `injected` closure. New `### CDT-860` AC1–AC11 (AC10, AC11 `[process]`). AC1 — one ladder engine (`control-plane/chief/recovery.go`) with a closed ladder set, finite step lists and named bounds, one idempotent `repair` row per step, and the Chief UI run timeline rendering each step row. AC2 — `idle_turn` ladder: exact nudge correction, second nudge at 10 min, then operator question; acts only on the CDT-859 finding (no second idle detector). AC3 — nudge/correction delivery to a loaded mid-turn-halted session (S118 shape), closed `injected` before and after resume. AC4 — watch-cadence dead-runner reconciliation halts `lease_lost`, releases the slot, retries within budget, then asks; runs ahead of takeover. AC5 — `handshake_failed` gets one automatic retry per boot, then asks; new boot resets the allowance. AC6 — model outage: `waiting_model` served reading and repair row, no halt/budget, 60 s read-only probe, resume on answer, question after 30 min, never unlocks/restarts the server. AC7 — turn-error ladder: one exact resume correction, then question when a second unproductive error lands. AC8 — hermetic proofs each ladder to its last step plus S118 delivery, bounds, idempotency, UI, and read-only probe. AC9 — shipped surfaces unchanged. AC10 [process] post-deploy driver verification on installed chiefd. AC11 [process] patch via `/release`, green `control-plane/test.sh` (CDT-891 foreign failures named, not fixed), no committed journals/`.db`/renders, decision-card rules. |

@@ -203,11 +203,13 @@ type acpSessionFrame struct {
 }
 
 var (
-	// acpNewSessionFrame is the start's session frame (probe P-GK-ACP-1).
-	acpNewSessionFrame = acpSessionFrame{method: "session/new", id: acpSessionNewRequestID}
+	// acpNewSessionFrame is the start's session frame (probe P-GK-ACP-1). Its
+	// method is acpwire's, so the frame this route sends and the route name
+	// every consumer quotes are one string (SPEC-003 copy-extract).
+	acpNewSessionFrame = acpSessionFrame{method: acpwire.SessionNewFrame, id: acpSessionNewRequestID}
 	// acpLoadSessionFrame is the session frame of the resume's load route
 	// (probe P-GK-ACP-4).
-	acpLoadSessionFrame = acpSessionFrame{method: "session/load", id: acpSessionLoadRequestID}
+	acpLoadSessionFrame = acpSessionFrame{method: acpwire.SessionLoadFrame, id: acpSessionLoadRequestID}
 )
 
 // resumeSpec is the AC-4 named resume invocation of one host: a distinct
@@ -576,7 +578,7 @@ func grokPremiseFrame(sessionID, premise string, seq int) string {
 // — the node agent answers no client request at all.
 func grokHandshakeFrames(cwd string) []string {
 	return append(acpInitializeFrames(),
-		omniJSON("jsonrpc", "2.0", "id", acpSessionNewRequestID, "method", "session/new",
+		omniJSON("jsonrpc", "2.0", "id", acpSessionNewRequestID, "method", acpwire.SessionNewFrame,
 			"params", json.RawMessage(omniJSON("cwd", cwd, "mcpServers", []any{}))))
 }
 
@@ -617,7 +619,7 @@ func acpInitializeFrames() []string {
 func grokLoadHandshakeFrames(sessionID string) func(cwd string) []string {
 	return func(cwd string) []string {
 		return append(acpInitializeFrames(),
-			omniJSON("jsonrpc", "2.0", "id", acpSessionLoadRequestID, "method", "session/load",
+			omniJSON("jsonrpc", "2.0", "id", acpSessionLoadRequestID, "method", acpwire.SessionLoadFrame,
 				"params", json.RawMessage(omniJSON(
 					"sessionId", sessionID,
 					"cwd", cwd,
