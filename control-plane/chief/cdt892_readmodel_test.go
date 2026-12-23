@@ -380,6 +380,7 @@ func fullFoldReset(t *testing.T, c *Chief) {
 	c.rm.ledgers = nil
 	c.rm.ack = nil
 	c.rm.delivered = nil
+	c.rm.halts = nil
 	c.rm.snapshots = nil
 	c.rm.journalSeq = 0
 	c.rm.seqKnown = false
@@ -402,21 +403,46 @@ func cdt892RouteJSON(t *testing.T, c *Chief, path string) map[string]any {
 	return out
 }
 
-// p95 is the nearest-rank p95 of the samples (the 19th of 20 ascending).
+// p95 is the nearest-rank p95 of the samples: the 19th of 20 ascending, the rank
+// SPEC-062 AC1 names — ceil(0.95 × n), 1-based, so the bound never reads the
+// maximum sample as the 95th percentile.
 func p95(samples []time.Duration) time.Duration {
 	s := append([]time.Duration(nil), samples...)
 	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
 	if len(s) == 0 {
 		return 0
 	}
-	idx := (len(s) * 95) / 100
+	idx := (len(s)*95+99)/100 - 1
 	if idx >= len(s) {
 		idx = len(s) - 1
+	}
+	if idx < 0 {
+		idx = 0
 	}
 	return s[idx]
 }
 
-// timedGet GETs path n times and returns the durations.
+// The rank helper is the AC1/AC6 measurement, so its own rank is pinned: 20
+// samples take the 19th, not the 20th.
+func TestP95IsTheNearestRank(t *testing.T) {
+	samples := make([]time.Duration, 0, 20)
+	for i := 1; i <= 20; i++ {
+		samples = append(samples, time.Duration(i)*time.Second)
+	}
+	if got, want := p95(samples), 19*time.Second; got != want {
+		t.Errorf("p95 of 1..20 = %s, want the 19th ascending (%s)", got, want)
+	}
+	if got, want := p95([]time.Duration{time.Second, 2 * time.Second}), 2*time.Second; got != want {
+		t.Errorf("p95 of 2 samples = %s, want the 2nd (%s) — ceil(0.95 × 2)", got, want)
+	}
+	if got := p95(nil); got != 0 {
+		t.Errorf("p95 of no samples = %s, want 0", got)
+	}
+}
+
+// timedGet GETs path n times and returns the durations. The whole response is
+// read inside the window: AC1's bound is the time to serve the report, so a
+// measurement that stopped at the headers would not measure the serve.
 func timedGet(t *testing.T, h *readCostHarness, path string, n int) []time.Duration {
 	t.Helper()
 	out := make([]time.Duration, 0, n)
@@ -426,9 +452,16 @@ func timedGet(t *testing.T, h *readCostHarness, path string, n int) []time.Durat
 		if err != nil {
 			t.Fatalf("GET %s: %v", path, err)
 		}
+		raw, rerr := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s answered %d, want 200", path, resp.StatusCode)
+		}
+		if rerr != nil {
+			t.Fatalf("GET %s: read the body: %v", path, rerr)
+		}
+		if len(raw) == 0 {
+			t.Fatalf("GET %s answered an empty body", path)
 		}
 		out = append(out, time.Since(start))
 	}

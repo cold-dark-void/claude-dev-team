@@ -3,6 +3,7 @@ package chief
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -85,18 +86,48 @@ func (c *Chief) readDeliveredKeys(path string) (map[notifyKey]bool, error) {
 	return out, nil
 }
 
-// appendNotify writes one record line. O_APPEND and one write keep
-// concurrent scans line-atomic.
-func (c *Chief) appendNotify(rec notifyRecord) error {
+// appendNotifyPair writes the intent line and the outcome line that closes it as
+// one append, so a page's record pair lands together or not at all. It is the
+// page scan's writer (SPEC-062 ### CDT-897 AC4): a retry whose outcome is
+// unchanged appends nothing, which is what keeps a standing failure off the
+// record.
+//
+// O_APPEND and one write keep concurrent scans line-atomic. The record's size
+// before and after the write bounds the appended pair's byte length, which is
+// what rolls the read model's page memo forward (SPEC-062 ### CDT-897 AC2) so
+// the next serve sees the outcome with no read of the record. A record that
+// does not exist yet has no size to state: it is the empty record read to
+// offset 0, so the first pair is measured from 0 and the memo the model stored
+// at offset 0 rolls forward over it (AC2's rule is every page-record append).
+func (c *Chief) appendNotifyPair(intent, outcome notifyRecord) error {
 	path, err := c.notifyPath()
 	if err != nil {
 		return err
 	}
-	rec.TS = journal.FormatTS(c.now())
-	if err := appendJSONL(path, []notifyRecord{rec}); err != nil {
+	now := journal.FormatTS(c.now())
+	intent.TS, outcome.TS = now, now
+	before := notifySize(path)
+	if before < 0 {
+		before = 0
+	}
+	if err := appendJSONL(path, []notifyRecord{intent, outcome}); err != nil {
 		return recordWriteError("chief", err)
 	}
+	// The memo rolls over the pair's outcome; the intent line moves no answer.
+	if after := notifySize(path); after >= 0 {
+		c.observePageAppend(path, outcome, int(after-before))
+	}
 	return nil
+}
+
+// notifySize is the page record's size, or -1 for a record that cannot be
+// stated — the pair of readings that bounds one append's byte length.
+func notifySize(path string) int64 {
+	st, err := os.Stat(path)
+	if err != nil {
+		return -1
+	}
+	return st.Size()
 }
 
 // takeoverAnswered reports whether the takeover scan answered one halt row
@@ -113,11 +144,44 @@ func (c *Chief) takeoverAnswered(ctx context.Context, h HaltReport) (bool, error
 	if h.Reason != run.ReasonStalled {
 		return false, nil
 	}
-	st, err := c.eng.RunState(ctx, h.RunID)
+	st, err := c.runState(ctx, h.RunID)
 	if err != nil {
 		return false, err
 	}
 	return st.Name() != stalledState, nil
+}
+
+// pageRetryEvery bounds the page scan's retry (SPEC-062 ### CDT-897 AC4): an
+// unchanged failing page is retried at most once per 60 s per halt, not on every
+// watch tick. The 2026-12-22 incident paged every undelivered halt on every 5 s
+// tick and appended two record lines with it, which is how the record reached
+// 1.26 GB and 2,841,174 lines over 54 halts.
+const pageRetryEvery = 60 * time.Second
+
+// pageDue reports whether one halt's page is due on the scan clock (AC4).
+//
+// A halt the record carries no outcome for is due at once: that is the crash
+// window between the intent and the page, and the channel prefers a repeat over
+// a lost page. A halt whose page failed is due again once the cadence has
+// passed, and a halt whose page closed delivered never is — the delivered arm
+// is the record's dedupe and is answered before this reads.
+func pageDue(last map[notifyKey]pageOutcome, key notifyKey, now time.Time) bool {
+	outcome, has := last[key]
+	if !has {
+		return true
+	}
+	if outcome.ts.IsZero() {
+		return true
+	}
+	return !now.Before(outcome.ts.Add(pageRetryEvery))
+}
+
+// outcomeSame reports whether one page closed with the outcome the record
+// already carries: the same delivered flag and the same channel error. The pair
+// is appended only when it moved (SPEC-062 ### CDT-897 AC4), so a failing
+// channel that stands for hours adds two record lines, not one pair per tick.
+func outcomeSame(last pageOutcome, delivered bool, err string) bool {
+	return last.delivered == delivered && last.err == err
 }
 
 // ScanHalts reports every halt (AC5) and pages the operator through the
@@ -126,6 +190,11 @@ func (c *Chief) takeoverAnswered(ctx context.Context, h HaltReport) (bool, error
 // intent row in the record, then the channel call, then one outcome row —
 // and a page that failed re-pages on the next scan, so a transiently
 // failing channel loses no halt.
+//
+// The retry is bounded (SPEC-062 ### CDT-897 AC4): an unchanged failing page is
+// retried at most once per pageRetryEvery per halt on the Chief's clock, and a
+// page whose outcome is unchanged appends no record line. The cadence reads the
+// record's own outcome stamps, so a restart inherits it.
 //
 // The takeover answers a stalled halt (SPEC-044 M9/AC9): a
 // `halted:stalled` row whose run the scan has taken over pages nothing —
@@ -140,17 +209,19 @@ func (c *Chief) ScanHalts(ctx context.Context) ([]HaltReport, error) {
 	c.notifyMu.Lock()
 	defer c.notifyMu.Unlock()
 
-	halts, err := c.haltRows(ctx)
+	halts, err := c.haltModelRows(ctx)
 	if err != nil {
 		return nil, err
 	}
-	delivered, err := c.deliveredKeysMemoized()
+	page, err := c.pageRecordMemoized()
 	if err != nil {
 		return nil, err
 	}
+	delivered, last := page.delivered, page.last
 	out := make([]HaltReport, 0, len(halts))
 	for _, h := range halts {
-		if delivered[h.key()] {
+		key := h.key()
+		if delivered[key] {
 			h.Notified = true
 			out = append(out, h)
 			continue
@@ -165,10 +236,21 @@ func (c *Chief) ScanHalts(ctx context.Context) ([]HaltReport, error) {
 			out = append(out, h)
 			continue
 		}
-		if err := c.appendNotify(notifyRecord{
+		if !pageDue(last, key, c.now()) {
+			// The cadence: a page that failed inside the last 60 s is not due,
+			// so the pass calls the channel nothing and appends nothing
+			// (SPEC-062 ### CDT-897 AC4).
+			out = append(out, h)
+			continue
+		}
+		// The record's pair: a halt with no outcome line opens its pair with
+		// the intent row, exactly the shape the crash window reads. A retry of
+		// a halt whose pair is already closed appends no intent row, so an
+		// unchanged outcome grows the record by nothing at all.
+		prev, closed := last[key]
+		openPair := !closed
+		intent := notifyRecord{
 			Kind: "intent", RunID: h.RunID, HaltSeq: h.Seq, Reason: h.Reason,
-		}); err != nil {
-			return nil, err
 		}
 		// The one-shot page window (CDT-664): a takeover start rides the
 		// chief's base context and can land after the read above. One bounded
@@ -181,10 +263,11 @@ func (c *Chief) ScanHalts(ctx context.Context) ([]HaltReport, error) {
 			return nil, err
 		}
 		if answered {
-			if err := c.appendNotify(notifyRecord{
+			outcome := notifyRecord{
 				Kind: "outcome", RunID: h.RunID, HaltSeq: h.Seq,
 				Error: suppressedByTakeover,
-			}); err != nil {
+			}
+			if err := c.writePageOutcome(intent, outcome, openPair, prev); err != nil {
 				return nil, err
 			}
 			out = append(out, h)
@@ -192,21 +275,36 @@ func (c *Chief) ScanHalts(ctx context.Context) ([]HaltReport, error) {
 		}
 		page := fmt.Sprintf("run %s halted: %s — %s (retry budget %d, %d remaining)",
 			h.RunID, h.Reason, orNone(h.Detail), h.Budget, h.Remaining)
-		err = c.phone.Page(ctx, h.RunID, page)
-		pageErr := ""
-		if err != nil {
-			pageErr = err.Error()
-		}
-		if err := c.appendNotify(notifyRecord{
+		pageErr := c.phone.Page(ctx, h.RunID, page)
+		outcome := notifyRecord{
 			Kind: "outcome", RunID: h.RunID, HaltSeq: h.Seq,
-			Delivered: err == nil, Error: pageErr,
-		}); err != nil {
+			Delivered: pageErr == nil,
+		}
+		if pageErr != nil {
+			outcome.Error = pageErr.Error()
+		}
+		if err := c.writePageOutcome(intent, outcome, openPair, prev); err != nil {
 			return nil, err
 		}
-		h.Notified = err == nil
+		h.Notified = pageErr == nil
 		out = append(out, h)
 	}
 	return out, nil
+}
+
+// writePageOutcome lands one page's record pair under the AC4 suppression rule
+// (SPEC-062 ### CDT-897 AC4): an unclosed halt writes its intent row and its
+// outcome row; a retry writes the pair only when the outcome moved (a new
+// delivered flag, a new channel error), and writes nothing at all when it did
+// not — the attempt stamp then moves in the model, not on the record. An
+// existing line is never rewritten (record-ownership row 15).
+func (c *Chief) writePageOutcome(intent, outcome notifyRecord,
+	openPair bool, prev pageOutcome) error {
+	if !openPair && outcomeSame(prev, outcome.Delivered, outcome.Error) {
+		c.notePageAttempt(intent.RunID, intent.HaltSeq, c.now())
+		return nil
+	}
+	return c.appendNotifyPair(intent, outcome)
 }
 
 // Watch is the chief's background loop: the dead-runner reconciliation, the

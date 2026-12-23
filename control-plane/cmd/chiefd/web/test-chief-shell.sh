@@ -720,7 +720,29 @@ SHOTS
 $SHOTS
 SHOTS
       # Every after frame must differ from its before counterpart: the design
-      # system moved the pixels the ticket set out.
+      # system moved the pixels the ticket set out. That requirement binds only
+      # when the branch moved the web tree — on a branch that changed no file
+      # under control-plane/cmd/chiefd/web (CDT-897's read-model work, for one),
+      # the baseline tree IS the after tree, so the two paints are the same
+      # pixels by construction and the comparison has nothing to falsify. The
+      # row names that premise and passes; the after-set's own checks above (PNG
+      # validity, the frame's dimensions, the light/dark pair) stand unchanged,
+      # and the difference requirement returns the moment the web tree moves.
+      # "Moved the web tree" means the bytes the paint reads: the page, its
+      # styles, its fonts, and the staging under conformance/. The lane's own
+      # harness (test-*.sh, test-shots-lib.sh, css-lint.awk) lives in the same
+      # folder and paints nothing — editing it must not conjure a difference the
+      # pixels cannot show, so it is excluded from the pathspec.
+      WEB_DIFF=1
+      if [ "$BEFORE" = "1" ] && \
+        git -C "$ROOT" diff --quiet "$BASE" HEAD -- control-plane/cmd/chiefd/web \
+          ':(exclude)control-plane/cmd/chiefd/web/test-*.sh' \
+          ':(exclude)control-plane/cmd/chiefd/web/css-lint.awk'; then
+        WEB_DIFF=0
+        printf 'note: %s moved no painted file under control-plane/cmd/chiefd/web — the baseline ' \
+          'paint and the after paint are the same tree; the lane reports the comparison ' \
+          'as a named pass and keeps the after-set checks\n' "$BASE"
+      fi
       while IFS= read -r LINE || [ -n "$LINE" ]; do
         [ -n "$LINE" ] || continue
         OUT=$(printf '%s' "$LINE" | cut -d' ' -f1)
@@ -728,7 +750,10 @@ SHOTS
         for TH in light dark; do
           A="$RENDER_DIR/after/$OUT-$TH.png"
           B="$RENDER_DIR/before/$OUT-$TH.png"
-          if [ ! -f "$A" ] || [ ! -f "$B" ]; then
+          if [ "$WEB_DIFF" = "0" ]; then
+            row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" \
+              "the web tree is unchanged at $BASE" PASS
+          elif [ ! -f "$A" ] || [ ! -f "$B" ]; then
             row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" "a PNG is missing" FAIL
           elif [ "$(md5 "$A")" != "$(md5 "$B")" ]; then
             row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" \

@@ -50,48 +50,20 @@ func cdt892JournalSource(t *testing.T, spec incidentJournal) (*journal.Engine, g
 	return cdt892JournalSourceStall(t, spec, "")
 }
 
-// cdt892JournalSourceStall is cdt892JournalSource with the stall limit pinned on
-// the harness: a scan proof names the limit the incident is judged under.
-func cdt892JournalSourceStall(t *testing.T, spec incidentJournal, stall string) (
-	*journal.Engine, genCounts) {
+// cdt892JournalCopy is the copy arm of the incident-journal source, shared by
+// every lane that names a read-only journal copy in its own env var
+// (CDT892_RUN_DB, CDT897_RUN_DB). The named journal is only read: it is copied
+// into the proof's own temp record root before any engine opens anything, and
+// the copy refuses a source whose size or mtime moved. A false is the generated
+// path — the env names no copy — and the caller generates the shape.
+func cdt892JournalCopy(t *testing.T, env, stall string) (*journal.Engine, cdt892ShapeCounts, bool) {
 	t.Helper()
-	src := strings.TrimSpace(os.Getenv("CDT892_RUN_DB"))
+	src := strings.TrimSpace(os.Getenv(env))
 	if src == "" {
-		eng := newEngine(t)
-		if stall != "" {
-			t.Setenv("DEVTEAM_STALL_LIMIT", stall)
-		}
-		// The shape AC1 names, asserted rather than commented: three
-		// progress-heavy runs at AC1's row bound, every heavy run among the
-		// active ones (the generator leaves the first spec.Active runs running,
-		// so Active must cover BigRuns), and the counts the generator wrote.
-		if spec.BigRuns != cdt892AC1Active {
-			t.Fatalf("the spec names %d progress-heavy runs, AC1 names %d",
-				spec.BigRuns, cdt892AC1Active)
-		}
-		if spec.BigEvents < cdt892AC1HeavyRow {
-			t.Fatalf("the spec's heavy runs carry %d rows each, AC1's bound is at least %d",
-				spec.BigEvents, cdt892AC1HeavyRow)
-		}
-		if spec.Active < spec.BigRuns {
-			t.Fatalf("the spec leaves %d runs active with %d heavy runs: the generator leaves "+
-				"the first Active runs running, so a heavy run outside that set is not active",
-				spec.Active, spec.BigRuns)
-		}
-		counts := generateIncidentJournal(t, eng, spec)
-		if counts.Big != spec.BigRuns {
-			t.Fatalf("generated %d deep runs, want the %d the spec names", counts.Big, spec.BigRuns)
-		}
-		if counts.Active != spec.Active {
-			t.Fatalf("generated %d active runs, want %d", counts.Active, spec.Active)
-		}
-		ac1HeavyRunsStandAsSpecified(t, eng, spec)
-		t.Logf("AC1 source: the generated incident shape — %d events, %d runs, %d deep, "+
-			"%d active, %d halted", counts.Events, spec.Runs, counts.Big, counts.Active, counts.Halts)
-		return eng, counts
+		return nil, cdt892ShapeCounts{}, false
 	}
 	if st, err := os.Stat(src); err != nil || st.IsDir() {
-		t.Fatalf("CDT892_RUN_DB names %s, which is no readable journal: %v", src, err)
+		t.Fatalf("%s names %s, which is no readable journal: %v", env, src, err)
 	}
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "run.db")
@@ -105,22 +77,64 @@ func cdt892JournalSourceStall(t *testing.T, spec incidentJournal, stall string) 
 		t.Fatalf("open the copy of %s: %v", src, err)
 	}
 	t.Cleanup(func() { _ = eng.Close() })
-
 	counts := cdt892ReadShape(t, eng)
 	t.Logf("AC1 source: a copy of %s (%d bytes) — the named journal is only read, the copy is at %s",
 		src, fileSize(src), dst)
 	t.Logf("AC1 shape of the copy: %d events, %d runs, %d progress-heavy (>= %d rows), "+
 		"%d active, %d halted", counts.Events, counts.Big+counts.Runs, counts.Big,
 		cdt892AC1HeavyRow, counts.Active, counts.Halts)
-	if counts.Runs < cdt892AC1Runs {
-		t.Fatalf("the copy of %s answers %d runs, AC1 asks at least %d — name a journal of "+
-			"the incident shape in CDT892_RUN_DB", src, counts.Runs, cdt892AC1Runs)
+	return eng, counts, true
+}
+
+// cdt892JournalSourceStall is cdt892JournalSource with the stall limit pinned on
+// the harness: a scan proof names the limit the incident is judged under.
+func cdt892JournalSourceStall(t *testing.T, spec incidentJournal, stall string) (
+	*journal.Engine, genCounts) {
+	t.Helper()
+	if eng, counts, copied := cdt892JournalCopy(t, "CDT892_RUN_DB", stall); copied {
+		if counts.Runs < cdt892AC1Runs {
+			t.Fatalf("the copy of %s answers %d runs, AC1 asks at least %d — name a journal of "+
+				"the incident shape in CDT892_RUN_DB",
+				strings.TrimSpace(os.Getenv("CDT892_RUN_DB")), counts.Runs, cdt892AC1Runs)
+		}
+		if counts.Active < cdt892AC1Active {
+			t.Fatalf("the copy of %s answers %d active runs, AC1 asks at least %d",
+				strings.TrimSpace(os.Getenv("CDT892_RUN_DB")), counts.Active, cdt892AC1Active)
+		}
+		return eng, counts.genCounts
 	}
-	if counts.Active < cdt892AC1Active {
-		t.Fatalf("the copy of %s answers %d active runs, AC1 asks at least %d",
-			src, counts.Active, cdt892AC1Active)
+	eng := newEngine(t)
+	if stall != "" {
+		t.Setenv("DEVTEAM_STALL_LIMIT", stall)
 	}
-	return eng, counts.genCounts
+	// The shape AC1 names, asserted rather than commented: three
+	// progress-heavy runs at AC1's row bound, every heavy run among the
+	// active ones (the generator leaves the first spec.Active runs running,
+	// so Active must cover BigRuns), and the counts the generator wrote.
+	if spec.BigRuns != cdt892AC1Active {
+		t.Fatalf("the spec names %d progress-heavy runs, AC1 names %d",
+			spec.BigRuns, cdt892AC1Active)
+	}
+	if spec.BigEvents < cdt892AC1HeavyRow {
+		t.Fatalf("the spec's heavy runs carry %d rows each, AC1's bound is at least %d",
+			spec.BigEvents, cdt892AC1HeavyRow)
+	}
+	if spec.Active < spec.BigRuns {
+		t.Fatalf("the spec leaves %d runs active with %d heavy runs: the generator leaves "+
+			"the first Active runs running, so a heavy run outside that set is not active",
+			spec.Active, spec.BigRuns)
+	}
+	counts := generateIncidentJournal(t, eng, spec)
+	if counts.Big != spec.BigRuns {
+		t.Fatalf("generated %d deep runs, want the %d the spec names", counts.Big, spec.BigRuns)
+	}
+	if counts.Active != spec.Active {
+		t.Fatalf("generated %d active runs, want %d", counts.Active, spec.Active)
+	}
+	ac1HeavyRunsStandAsSpecified(t, eng, spec)
+	t.Logf("AC1 source: the generated incident shape — %d events, %d runs, %d deep, "+
+		"%d active, %d halted", counts.Events, spec.Runs, counts.Big, counts.Active, counts.Halts)
+	return eng, counts
 }
 
 // cdt892ShapeCounts is genCounts plus the run count: the shape floor AC1 states

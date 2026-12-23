@@ -67,7 +67,7 @@ func (c *Chief) sweepSlots(ctx context.Context, resupervised map[string]bool) []
 		if s.State != queue.SlotHeld || resupervised[s.RunID] {
 			continue
 		}
-		st, err := c.eng.RunState(ctx, s.RunID)
+		st, err := c.runState(ctx, s.RunID)
 		if err != nil {
 			continue
 		}

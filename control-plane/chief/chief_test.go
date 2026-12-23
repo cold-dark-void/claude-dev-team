@@ -472,10 +472,8 @@ func TestNonDevTeamCheckoutPagesFailAndRetry(t *testing.T) {
 		t.Errorf("Halts = %+v, want notified:false on a non-dev-team root", reported)
 	}
 
-	// The next scan re-pages: the failure retries, it never settles.
-	if _, err := c.ScanHalts(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// The page's record pair is the one pair the first page wrote: the intent
+	// row and the failed outcome that closes it.
 	path, err := c.notifyPath()
 	if err != nil {
 		t.Fatal(err)
@@ -484,8 +482,55 @@ func TestNonDevTeamCheckoutPagesFailAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(raw), `"kind":"intent"`); n != 2 {
-		t.Errorf("record holds %d page intents after two scans, want one per scan", n)
+	if n := strings.Count(string(raw), `"kind":"intent"`); n != 1 {
+		t.Errorf("record holds %d page intents, want the one pair the first page wrote: %s",
+			n, raw)
+	}
+	if n := strings.Count(string(raw), `"kind":"outcome"`); n != 1 {
+		t.Errorf("record holds %d page outcomes, want one: %s", n, raw)
+	}
+
+	// The next scan, inside the page's 60 s cadence, pages nothing (SPEC-062
+	// ### CDT-897 AC4): the failure retries on the cadence, not on every tick.
+	clock := time.Now().UTC()
+	c.Now = func() time.Time { return clock }
+	if _, err := c.ScanHalts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), "\n"); n != 2 {
+		t.Errorf("a scan inside the cadence grew the record to %d lines, want the two it had: %s",
+			n, raw)
+	}
+
+	// Past the cadence the failure retries and never settles: the attempt stamp
+	// moves, the outcome is unchanged so the record gains nothing, and the halt
+	// reads notified:false — never a silent loss.
+	clock = clock.Add(pageRetryEvery + time.Second)
+	halts, err = c.ScanHalts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(halts) != 1 || halts[0].Notified {
+		t.Errorf("after the cadence halts = %+v, want the page retried and still not notified",
+			halts)
+	}
+	key := notifyKey{RunID: "r1", Seq: halts[0].Seq}
+	stamped, ok := c.pageAttempt(key)
+	if !ok || !stamped.Equal(clock) {
+		t.Errorf("the retry stamped the attempt %v (ok=%v), want the cadence clock %v",
+			stamped, ok, clock)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), "\n"); n != 2 {
+		t.Errorf("a retry with an unchanged outcome grew the record to %d lines, want two — "+
+			"SPEC-062 ### CDT-897 AC4: %s", n, raw)
 	}
 }
 

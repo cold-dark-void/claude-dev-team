@@ -67,7 +67,7 @@ func (c *Chief) takeoverSet(ctx context.Context) ([]takeoverCandidate, error) {
 			// AC1: the reconciler's own log is not a run.
 			continue
 		}
-		st, err := c.eng.RunState(ctx, id)
+		st, err := c.runState(ctx, id)
 		if err != nil {
 			return nil, err
 		}

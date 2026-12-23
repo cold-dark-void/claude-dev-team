@@ -16,35 +16,23 @@
 #
 # Exit: 0 = every row PASS; 1 = a row FAILed; 2 = the lane cannot run its own
 # tools (no go).
+#
+# The row ledger and the go-test runner are the shared ones (suite-go-rows.sh,
+# CDT-846/SPEC-055 AC6); every selector must report `--- PASS:` for each proof it
+# names.
 set -uo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PLANE="$HERE"
+# shellcheck source=suite-go-rows.sh
+. "$HERE/suite-go-rows.sh"
 
 RUNGO=${CDT892_GO:-1}
-FAILS=0
-PASS=0
+ROWFMT='%-4s %-58s %-18s %s\n'
+suite_rows_init cdt892-coalesce
 
-row() { # ac check expected verdict
-  printf '%-4s %-58s %-18s %s\n' "$1" "$2" "$3" "$4"
-  if [ "$4" = "FAIL" ]; then FAILS=$((FAILS + 1)); else PASS=$((PASS + 1)); fi
-}
-die() { echo "cdt892-coalesce: $*" >&2; exit 2; }
-
-# gorun: run a go test selector in a package, print one PASS/FAIL row, echo the
-# output on a FAIL.
-gorun() { # ac pkg name selector timeout
-  local ac="$1" pkg="$2" name="$3" sel="$4" to="$5" out
-  out=$(cd "$PLANE" && go test "./$pkg/" -run "$sel" -count=1 -timeout "$to" 2>&1)
-  if [ $? -eq 0 ]; then
-    row "$ac" "$name" "" PASS
-  else
-    row "$ac" "$name" "go test failed" FAIL
-    printf '%s\n' "$out" | tail -25
-  fi
-}
-
-if ! command -v go >/dev/null 2>&1; then
+GO=$(command -v go || true)
+if [ -z "$GO" ]; then
   die "no go toolchain on PATH"
 fi
 if [ "$RUNGO" = "1" ]; then

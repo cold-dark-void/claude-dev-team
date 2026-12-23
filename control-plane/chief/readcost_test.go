@@ -51,6 +51,11 @@ type incidentJournal struct {
 	Active int
 	// Halts is how many runs are left halted.
 	Halts int
+	// HaltReason is the reason those halts journal. Empty is `stalled`, the
+	// watchdog's finding the takeover answers; a proof that pages halts names a
+	// reason outside the M1 selection set (SPEC-044 M1) so the page scan, not
+	// the re-spawn, is what it measures (SPEC-062 ### CDT-897).
+	HaltReason string
 }
 
 // defaultIncident is the incident shape: 3×21,000 + 89×1,750 lands at about
@@ -108,7 +113,7 @@ func generateIncidentJournal(t *testing.T, eng *journal.Engine, spec incidentJou
 			counts.Big++
 		}
 		n, err := genRun(ctx, eng, genRunSpec{RunID: runID, Rows: rows,
-			Active: active, Halted: halted})
+			Active: active, Halted: halted, HaltReason: spec.HaltReason})
 		if err != nil {
 			t.Fatalf("generate %s: %v", runID, err)
 		}
@@ -147,6 +152,8 @@ type genRunSpec struct {
 	Active bool
 	Halted bool
 	Title  string
+	// HaltReason is the reason a halted run journals; empty is `stalled`.
+	HaltReason string
 }
 
 // genRun writes one run's journal in one transaction: the claim and start
@@ -258,8 +265,12 @@ func genRun(ctx context.Context, eng *journal.Engine, s genRunSpec) (int, error)
 			}
 			n++
 		case s.Halted:
+			reason := s.HaltReason
+			if reason == "" {
+				reason = run.ReasonStalled
+			}
 			h, err := journal.NewEvent(runID, journal.KindRunHalted,
-				journal.HaltPayload{Reason: run.ReasonStalled,
+				journal.HaltPayload{Reason: reason,
 					Detail: "the session went quiet", RetryBudget: 2, RetryRemaining: 2})
 			if err != nil {
 				return err

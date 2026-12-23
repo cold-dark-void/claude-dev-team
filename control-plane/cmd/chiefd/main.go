@@ -22,7 +22,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/pprof"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -80,6 +82,10 @@ refused (remote access is CDT-630's phase-3 scope).
 Flags:
   --addr ADDR    the loopback listen address (default 127.0.0.1:8090)
   --db PATH      the journal file (default $DEVTEAM_RUN_DB)
+  --cpuprofile PATH
+                 capture a 60 s CPU profile of this process to PATH, then keep
+                 serving (off by default; the profile is a diagnostic file the
+                 operator names, never a record)
 
 Routing starts runs through the node agent's four-verb contract (the C6 host
 adapter), writes ticket records through the plugin's own ticket verbs, and
@@ -114,11 +120,70 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("chiefd", flag.ContinueOnError)
+// cpuProfileWindow is --cpuprofile's capture window (SPEC-062 ### CDT-897 AC5):
+// long enough to hold a minute of the watch cadence and the serves over it,
+// short enough to run against a live chief by hand. It is a var so the proof
+// runs the same capture on a shorter window.
+var cpuProfileWindow = 60 * time.Second
+
+// startCPUProfile captures this process's CPU profile for the window into path
+// and returns the stop that flushes and closes it. The capture bounds itself by
+// the window and by the process context, so no path waits on it forever: a
+// shutdown ends the capture with the process and writes the shorter file. A
+// file that cannot be created and a profile the runtime already owns are named
+// on stderr beside a chief that keeps serving.
+func startCPUProfile(ctx context.Context, path string, stdout, stderr io.Writer) func() {
+	var once sync.Once
+	done := make(chan struct{})
+	quit := make(chan struct{})
+	go func() {
+		defer close(done)
+		f, err := os.Create(path)
+		if err != nil {
+			fmt.Fprintf(stderr, "chiefd: --cpuprofile: %v\n", err)
+			return
+		}
+		if err := pprof.StartCPUProfile(f); err != nil {
+			fmt.Fprintf(stderr, "chiefd: --cpuprofile: %v\n", err)
+			_ = f.Close()
+			return
+		}
+		fmt.Fprintf(stdout, "chief: capturing a %s CPU profile to %s\n", cpuProfileWindow, path)
+		timer := time.NewTimer(cpuProfileWindow)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+		case <-quit:
+		}
+		pprof.StopCPUProfile()
+		if err := f.Close(); err != nil {
+			fmt.Fprintf(stderr, "chiefd: --cpuprofile: close %s: %v\n", path, err)
+			return
+		}
+		fmt.Fprintf(stdout, "chief: the CPU profile is at %s\n", path)
+	}()
+	return func() {
+		once.Do(func() { close(quit) })
+		<-done
+	}
+}
+
+// chiefdFlags is run's flag set with its three values, in one place so the flag
+// surface — and each flag's default — is one reading (SPEC-062 ### CDT-897 AC5:
+// --cpuprofile is off by default).
+func chiefdFlags(stderr io.Writer) (fs *flag.FlagSet, addr, db, profilePath *string) {
+	fs = flag.NewFlagSet("chiefd", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	addr := fs.String("addr", "127.0.0.1:8090", "loopback listen address of the API and the web UI")
-	db := fs.String("db", "", "journal file (default $DEVTEAM_RUN_DB)")
+	addr = fs.String("addr", "127.0.0.1:8090", "loopback listen address of the API and the web UI")
+	db = fs.String("db", "", "journal file (default $DEVTEAM_RUN_DB)")
+	profilePath = fs.String("cpuprofile", "",
+		"capture a 60 s CPU profile of this process to PATH, then keep serving (off by default)")
+	return fs, addr, db, profilePath
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	fs, addr, db, profilePath := chiefdFlags(stderr)
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -173,6 +238,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return items, err
 	}
 	go ch.Watch(ctx, chief.DefaultWatchInterval)
+
+	// --cpuprofile is the live reading seam for the CPU question (SPEC-062
+	// ### CDT-897 AC5): the running process profiles itself for the window and
+	// keeps serving. The flag is off by default, and a path that cannot be
+	// written is a named failure beside a chief that keeps serving — a
+	// diagnostic never stops the service.
+	stopProfile := func() {}
+	if p := strings.TrimSpace(*profilePath); p != "" {
+		stopProfile = startCPUProfile(ctx, p, stdout, stderr)
+	}
+	defer stopProfile()
 
 	srv := &http.Server{Addr: *addr, Handler: withUI(ch.Handler())}
 	errc := make(chan error, 1)

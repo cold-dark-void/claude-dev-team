@@ -624,36 +624,36 @@ func (c *Chief) askAndPage(ctx context.Context, ep releaseRef,
 // channel (AC8). The record is the phone-channel record (record-ownership.md
 // row 15), keyed by the episode run id and the question row's seq, so a watch
 // tick and a chiefd restart page a question never more than once.
+//
+// The pair lands through the halt page scan's writer (appendNotifyPair): one
+// append for the intent and the outcome, so the read model's page memo rolls
+// over it, and the delivered check reads the record through that memo — an
+// unchanged record costs no read of it (SPEC-062 ### CDT-897 AC1/AC2).
 func (c *Chief) pageReleaseQuestion(ctx context.Context, ep releaseRef,
 	seq int64, text string) error {
 	c.notifyMu.Lock()
 	defer c.notifyMu.Unlock()
 
 	key := notifyKey{RunID: releaseEpisodeRunID(ep.Version), Seq: seq}
-	delivered, err := c.deliveredKeys()
+	delivered, err := c.deliveredKeysMemoized()
 	if err != nil {
 		return err
 	}
 	if delivered[key] {
 		return nil
 	}
-	if err := c.appendNotify(notifyRecord{
+	intent := notifyRecord{
 		Kind: "intent", RunID: key.RunID, HaltSeq: seq, Reason: stepQuestion,
-	}); err != nil {
-		return err
 	}
 	pageErr := ""
 	if err := c.phone.Page(ctx, key.RunID,
 		fmt.Sprintf("release %s needs the operator: %s", ep.Version, text)); err != nil {
 		pageErr = err.Error()
 	}
-	if err := c.appendNotify(notifyRecord{
+	return c.appendNotifyPair(intent, notifyRecord{
 		Kind: "outcome", RunID: key.RunID, HaltSeq: seq,
 		Delivered: pageErr == "", Error: pageErr,
-	}); err != nil {
-		return err
-	}
-	return nil
+	})
 }
 
 // ReleaseReport is one post-release watch pass: the release it watched, the

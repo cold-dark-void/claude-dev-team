@@ -384,6 +384,12 @@ type Chief struct {
 	// page the same halt twice.
 	notifyMu sync.Mutex
 
+	// pageMu guards pageHook — the page record's read-byte seam (SPEC-062
+	// ### CDT-897 AC1). It is a separate lock because the reader counts bytes
+	// while it holds no other.
+	pageMu   sync.Mutex
+	pageHook PageReadHook
+
 	// answeredRead is the takeover-answered reading of the halt scan —
 	// takeoverAnswered itself. It is a seam like the others: a test drives it
 	// to land a re-spawn between the scan's first read and its pre-page
@@ -2769,12 +2775,39 @@ func (c *Chief) Graph() (*lifecycle.Graph, error) {
 // Halts reports every named halt in the journal (AC5): the reason and the
 // remaining retry budget the halt row carries, and whether the page
 // actually reached the operator — only a delivered outcome answers it.
+//
+// The report is the read model's (SPEC-062 ### CDT-897 AC1/AC2): the halt rows
+// come off the board fold the memo carries and the `Notified` flag off the page
+// record tailed at its last-read offset, so a warm serve decodes no journal row
+// and reads no byte of an unchanged record. A fold or a record read the model
+// cannot prove answers the full fold — the fail-closed arm SPEC-062 MUST names.
 func (c *Chief) Halts(ctx context.Context) ([]HaltReport, error) {
-	halts, err := c.haltRows(ctx)
+	halts, err := c.haltModelRows(ctx)
 	if err != nil {
 		return nil, err
 	}
 	delivered, err := c.deliveredKeysMemoized()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]HaltReport, 0, len(halts))
+	for _, h := range halts {
+		h.Notified = delivered[h.key()]
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+// haltsFull is the report the read model replaced: every halt row decoded from
+// the journal, each answered by a whole read of the page record. It is the
+// golden reference of the served report and the fail-closed arm every reader
+// that cannot prove its memo takes.
+func (c *Chief) haltsFull(ctx context.Context) ([]HaltReport, error) {
+	halts, err := c.haltRowsFull(ctx)
+	if err != nil {
+		return nil, err
+	}
+	delivered, err := c.deliveredKeys()
 	if err != nil {
 		return nil, err
 	}
@@ -2807,17 +2840,30 @@ func (c *Chief) haltRows(ctx context.Context) ([]HaltReport, error) {
 			}
 			halts = st.Halts
 		}
-		for _, h := range halts {
-			out = append(out, haltReport(id, h))
-		}
+		out = appendHaltReports(out, id, halts)
 	}
+	sortHaltReports(out)
+	return out, nil
+}
+
+// appendHaltReports folds one run's halts onto the halt set — the fold every
+// halt reader shares: the board fold, the board-cached fold, and the full fold.
+func appendHaltReports(out []HaltReport, runID string, halts []journal.Halt) []HaltReport {
+	for _, h := range halts {
+		out = append(out, haltReport(runID, h))
+	}
+	return out
+}
+
+// sortHaltReports orders a halt set by (run id, seq), the order every halt
+// surface serves.
+func sortHaltReports(out []HaltReport) {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].RunID != out[j].RunID {
 			return out[i].RunID < out[j].RunID
 		}
 		return out[i].Seq < out[j].Seq
 	})
-	return out, nil
 }
 
 // cachedHalts is one run's halt list as the board cache replays it — the same
@@ -2828,6 +2874,27 @@ func (c *Chief) cachedHalts(runID string) ([]journal.Halt, bool) {
 		return nil, false
 	}
 	return e.st.Halts, true
+}
+
+// haltRowsFull folds every halt row of the journal by the read the model
+// replaced: every run id read from the journal's rows, every run decoded, its
+// halts collected, (run id, seq) order. The halt memo and the board-cached fold
+// fall back to it — the fail-closed arm SPEC-062 MUST names, never a stale set.
+func (c *Chief) haltRowsFull(ctx context.Context) ([]HaltReport, error) {
+	ids, err := c.runIDsFull(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []HaltReport
+	for _, id := range ids {
+		st, err := c.eng.RunState(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = appendHaltReports(out, id, st.Halts)
+	}
+	sortHaltReports(out)
+	return out, nil
 }
 
 // runIDs lists the run ids the journal carries, in first-appearance order.

@@ -316,9 +316,8 @@ func carriesCard(rows []CardViolation, v CardViolation) bool {
 	return false
 }
 
-// stateOf is the run's replayed state, nil for a run the journal carries no
-// readable rows for — an unknown id, junk, and a refused replay all answer nil,
-// and the empty link that follows refuses every operator card.
+// stateOf lives in readmodel.go: the passes' shared state seam reads the model
+// first (SPEC-062 ### CDT-897 AC3) and the engine's replay as the fallback.
 //
 // The answer carries the resident supervisor's in-memory liveness stamps
 // (SPEC-062 AC3): every watch scan that reads a run through this seam — the
@@ -328,16 +327,6 @@ func carriesCard(rows []CardViolation, v CardViolation) bool {
 // the write: the state's identity fields (owner, token, status) are the
 // journal's, and every write a scan makes re-reads the state inside its own
 // transaction.
-func (c *Chief) stateOf(ctx context.Context, runID string) *journal.State {
-	if runID == "" {
-		return nil
-	}
-	st, err := c.eng.RunState(ctx, runID)
-	if err != nil {
-		return nil
-	}
-	return c.liveOverlay(st)
-}
 
 // quarantineLine mirrors one refused line into the ticket's quarantine file.
 // O_APPEND and one write keep a concurrent pass line-atomic, and a line the

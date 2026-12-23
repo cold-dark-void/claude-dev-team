@@ -187,7 +187,7 @@ func (c *Chief) sweepShims() {
 			}
 			continue
 		}
-		st, err := c.eng.RunState(ctx, runID)
+		st, err := c.runState(ctx, runID)
 		stop, why := shimSweepVerdict(st, err)
 		if !stop {
 			continue

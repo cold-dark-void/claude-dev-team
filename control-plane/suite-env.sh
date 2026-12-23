@@ -10,6 +10,10 @@
 # the whole tree to be removed on exit. The live record root and the live
 # chiefd on :8090 are out of reach by construction (S49), and a driver that
 # forgets the isolation cannot produce it from here.
+#
+# A driver whose Go block is optional (its own `*_GO=0` flag) sets
+# `SUITE_GO_OPTIONAL=1` before the call: with no toolchain it then gets an empty
+# `$GO` and keeps running its non-Go rows, and it must not call `$GO` at all.
 
 suite_env_prepare() {
   slug="$1"
@@ -19,8 +23,12 @@ suite_env_prepare() {
   fi
   GO=$(command -v go || true)
   if [ -z "$GO" ]; then
-    echo "SKIP: go toolchain not on PATH"
-    exit 77
+    if [ "${SUITE_GO_OPTIONAL:-0}" = "1" ]; then
+      echo "NOTE: no go toolchain on PATH — the driver's Go block is its own to skip"
+    else
+      echo "SKIP: go toolchain not on PATH"
+      exit 77
+    fi
   fi
   SUITE_TMP=$(mktemp -d "${TMPDIR:-/tmp}/${slug}.XXXXXX") || {
     echo "FAIL: cannot build the suite's temp root" >&2

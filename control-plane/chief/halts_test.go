@@ -191,11 +191,17 @@ func TestCrashBeforeThePageRepPagesOnce(t *testing.T) {
 // B1: a page that fails re-pages on the next scan — within one chief and
 // across a restart — and `Notified` stays false until a page is actually
 // delivered. Once a delivered outcome lands, no scan pages again.
+//
+// The retry is bounded (SPEC-062 ### CDT-897 AC4): an unchanged failing page is
+// retried at most once per pageRetryEvery, so each re-page below stands on the
+// injected clock having passed the bound, never on the scan's own tick.
 func TestFailedPageRepPagesUntilDelivered(t *testing.T) {
 	eng := newEngine(t)
 	seedHalt(t, eng, "r1", run.ReasonStalled, "no heartbeat for 2s")
 	phone := &fakePhone{failLeft: 1}
 	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, phone)
+	clock := time.Now().UTC()
+	c.Now = func() time.Time { return clock }
 	ctx := context.Background()
 
 	// First scan: the page fails; the record and the report say so.
@@ -214,7 +220,16 @@ func TestFailedPageRepPagesUntilDelivered(t *testing.T) {
 		t.Errorf("Halts = %+v, want notified:false after the failed page", reported)
 	}
 
-	// Second scan: the intent re-pages, and the page lands.
+	// Inside the bound the page is not due: the scan pages nothing.
+	if _, err := c.ScanHalts(ctx); err != nil {
+		t.Fatalf("scan inside the bound: %v", err)
+	}
+	if n := len(phone.recorded()); n != 1 {
+		t.Fatalf("pages inside the retry bound = %d, want the failed page only", n)
+	}
+
+	// Past the bound the intent re-pages, and the page lands.
+	clock = clock.Add(pageRetryEvery + time.Second)
 	halts, err = c.ScanHalts(ctx)
 	if err != nil {
 		t.Fatalf("rescan: %v", err)
@@ -244,12 +259,15 @@ func TestFailedPageRepPagesUntilDelivered(t *testing.T) {
 
 // B1: a page that failed before a restart re-pages once under the
 // restarted chief — the record's outcome row, not the intent row, is the
-// dedupe.
+// dedupe. The restart inherits the record's own attempt stamp, so the retry
+// stands on the clock past the bound (SPEC-062 ### CDT-897 AC4).
 func TestFailedPageRepPagesAcrossARestart(t *testing.T) {
 	eng := newEngine(t)
 	seedHalt(t, eng, "r1", run.ReasonLeaseLost, "token moved")
 	phone := &fakePhone{failLeft: 1}
 	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, phone)
+	clock := time.Now().UTC()
+	c.Now = func() time.Time { return clock }
 	ctx := context.Background()
 	if _, err := c.ScanHalts(ctx); err != nil {
 		t.Fatal(err)
@@ -261,6 +279,7 @@ func TestFailedPageRepPagesAcrossARestart(t *testing.T) {
 	// The restarted chief re-pages; the retry lands and closes the halt.
 	restarted := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{},
 		&fakePhone{})
+	restarted.Now = func() time.Time { return clock.Add(pageRetryEvery + time.Second) }
 	halts, err := restarted.ScanHalts(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -277,12 +296,16 @@ func TestFailedPageRepPagesAcrossARestart(t *testing.T) {
 }
 
 // B1 at the API: GET /v1/halts reads notified:false until a page is
-// actually delivered — the read never inherits an intent line's optimism.
+// actually delivered — the read never inherits an intent line's optimism. The
+// retry that delivers stands past the page's retry bound (SPEC-062
+// ### CDT-897 AC4), so the test moves the injected clock to reach it.
 func TestAPIHaltsReportHonestNotified(t *testing.T) {
 	eng := newEngine(t)
 	seedHalt(t, eng, "r1", run.ReasonStalled, "no heartbeat for 2s")
 	phone := &fakePhone{failLeft: 1}
 	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, phone)
+	clock := time.Now().UTC()
+	c.Now = func() time.Time { return clock }
 	srv := httptest.NewServer(c.Handler())
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
@@ -294,6 +317,7 @@ func TestAPIHaltsReportHonestNotified(t *testing.T) {
 		`"notified":false`) {
 		t.Errorf("halts = %s, want notified:false after the failed page", got)
 	}
+	clock = clock.Add(pageRetryEvery + time.Second)
 	if _, err := c.ScanHalts(ctx); err != nil {
 		t.Fatal(err)
 	}

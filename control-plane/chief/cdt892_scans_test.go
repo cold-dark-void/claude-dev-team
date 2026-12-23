@@ -139,6 +139,34 @@ func TestCDT892WatchScansReadNoRows(t *testing.T) {
 	}
 }
 
+// pollMachines is one run.Machine per running run — the machine a resident
+// supervisor polls every 100 ms.
+func pollMachines(t *testing.T, eng *journal.Engine, ids []string) []*run.Machine {
+	t.Helper()
+	machines := make([]*run.Machine, 0, len(ids))
+	for _, id := range ids {
+		machines = append(machines, run.New(eng, id))
+	}
+	return machines
+}
+
+// pollTicks is the supervisor's poll loop: n ticks over one machine per run, the
+// block a read-cost proof wraps in its own seam. The tick is the machine's state
+// read the resident supervisor takes every agent.pollInterval.
+func pollTicks(t *testing.T, machines []*run.Machine, n int) func() {
+	t.Helper()
+	return func() {
+		for i := 0; i < n; i++ {
+			for _, m := range machines {
+				if _, err := m.State(context.Background()); err != nil {
+					t.Errorf("poll tick: %v", err)
+					return
+				}
+			}
+		}
+	}
+}
+
 // AC4: a resident supervisor's poll tick — the machine's state read a supervisor
 // takes every 100 ms — costs no decode once the engine's per-run replay is warm.
 func TestCDT892SupervisorPollTickReadsNoRows(t *testing.T) {
@@ -153,29 +181,13 @@ func TestCDT892SupervisorPollTickReadsNoRows(t *testing.T) {
 	if len(ids) == 0 {
 		t.Fatal("the journal leaves no run running")
 	}
-	machines := make([]*run.Machine, 0, len(ids))
-	for _, id := range ids {
-		machines = append(machines, run.New(eng, id))
-	}
+	machines := pollMachines(t, eng, ids)
 	// The tick the model is warm against: the loop's first read of a run folds
 	// its rows and caches the replay, every later tick validates that replay by
 	// the run's seq. The measured window is the loop after that first read.
-	for _, m := range machines {
-		if _, err := m.State(ctx); err != nil {
-			t.Fatalf("first poll tick: %v", err)
-		}
-	}
+	pollTicks(t, machines, 1)()
 
-	rows := readRows(t, eng, func() {
-		for i := 0; i < 20; i++ {
-			for _, m := range machines {
-				if _, err := m.State(ctx); err != nil {
-					t.Errorf("poll tick: %v", err)
-					return
-				}
-			}
-		}
-	})
+	rows := readRows(t, eng, pollTicks(t, machines, 20))
 	t.Logf("20 supervisor poll ticks over %d active runs decoded %d rows: %v",
 		len(ids), rows.total, rows.byRun)
 	if rows.total != 0 {
