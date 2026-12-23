@@ -4331,6 +4331,13 @@ const RELEASE_FACT_TICKETS = "Release tickets";
 const RELEASE_FACT_STEPS = "Release steps";
 const RELEASE_FACT_QUESTION = "Open question";
 
+// The watch-report line's words (SPEC-063 ### CDT-906 AC2): the footer's label
+// and its two honest fallbacks. The page names the pass it read and the reason
+// the record carried; it invents no release and no reason.
+const RELEASE_WATCH_WORD = "Release watch";
+const RELEASE_WATCH_NO_PASS = "no watch pass has run yet";
+const RELEASE_WATCH_NO_REASON = "the pass named no reason";
+
 // isReleaseEpisode is the episode row: a run row the record serves with a
 // release episode (chief/boardcache.go's fold of the `postrelease:` rows).
 function isReleaseEpisode(r) {
@@ -7403,11 +7410,28 @@ function ticketGroupKey(r) {
 // cannot change under a live page, so the read happens once at load. A failed
 // read renders no version: a blank line is honest, a version the binary did
 // not serve is not.
+//
+// The post-release watch report in plain words (SPEC-063 ### CDT-906 AC2): what
+// the last watch pass read. The words are the served report's own fields, so a
+// watch that finds nothing says why on the page — the sentence is the record's,
+// never a reading the page invents.
+function releaseWatchWords(w) {
+  if (!w || !w.ts) return `${RELEASE_WATCH_WORD}: ${RELEASE_WATCH_NO_PASS}`;
+  if (w.found) {
+    const at = w.sha ? ` (${w.sha})` : "";
+    return `${RELEASE_WATCH_WORD}: release ${w.version}${at} on origin/master — ${w.ts}.`;
+  }
+  const why = w.reason || RELEASE_WATCH_NO_REASON;
+  const err = w.error ? ` — the pass returned an error: ${w.error}` : "";
+  return `${RELEASE_WATCH_WORD}: no release found — ${why} — ${w.ts}.${err}`;
+}
+
 async function loadVersion() {
   try {
     const v = await getJSON("/v1/version");
     const commit = v.commit ? ` (${v.commit})` : "";
     $("build-version").textContent = `chiefd ${v.version}${commit}`;
+    $("release-watch").textContent = releaseWatchWords(v.release_watch);
     // CDT-763-C8 (ruling H2): the served start time feeds the bar's uptime
     // word. A chief that serves none leaves the bar on its honest fallback.
     chiefdStartedMs = Number.isFinite(v.started_unix_ms) ? v.started_unix_ms : 0;
@@ -7422,6 +7446,7 @@ async function loadVersion() {
   } catch (err) {
     $("build-version").textContent = "";
     $("brand-version").textContent = "";
+    $("release-watch").textContent = "";
   }
 }
 

@@ -454,13 +454,17 @@ func (c *Chief) apiGraph(w http.ResponseWriter, r *http.Request) {
 // started_unix_ms is when this Chief was built, so the Console's status bar can
 // print the uptime it was served (CDT-763-C8 ruling H2). hostname is the node
 // this process runs on (os.Hostname, CDT-763-F2 ruling T5.7) — the rail's foot
-// words it. The read writes nothing.
+// words it. release_watch is the last post-release watch pass's report — the
+// release it found, or the plain reason it found none (SPEC-063 ### CDT-906
+// AC2) — so a watch that finds nothing is visible from here. The read writes
+// nothing.
 func (c *Chief) apiVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version": c.version, "commit": c.commit,
 		"plugin_version":  c.pluginVersion(),
 		"started_unix_ms": c.started.UnixMilli(),
 		"hostname":        c.hostname,
+		"release_watch":   c.LastReleaseWatch(),
 	})
 }
 

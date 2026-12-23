@@ -21224,3 +21224,91 @@ func TestTheChiefPageRendersTheReleaseEpisode(t *testing.T) {
 		t.Errorf("a plain run prints %d episode facts, want none", len(rows))
 	}
 }
+
+// SPEC-063 ### CDT-906 AC2: the Chief page prints the last post-release watch
+// pass in plain words, read from the `release_watch` field GET /v1/version
+// serves. A watch that found a release names it; a watch that found none names
+// the reason it carried — the page never renders a silent watch.
+func TestTheChiefPageRendersTheReleaseWatchReport(t *testing.T) {
+	js := webAsset(t, "app.js")
+	page := webAsset(t, "index.html")
+	pin := releaseWatchPin{
+		word:     jsStringConst(t, js, `const RELEASE_WATCH_WORD = "([^"]*)";`),
+		noPass:   jsStringConst(t, js, `const RELEASE_WATCH_NO_PASS = "([^"]*)";`),
+		noReason: jsStringConst(t, js, `const RELEASE_WATCH_NO_REASON = "([^"]*)";`),
+	}
+
+	// The reader is mounted on the served read, on an element the page mounts,
+	// and a failed read renders nothing.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`\$\("release-watch"\)\.textContent = releaseWatchWords\(v\.release_watch\);`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function releaseWatchWords\(w\) \{.*RELEASE_WATCH_WORD`))
+	mustMatch(t, "index.html", page,
+		regexp.MustCompile(`<span id="release-watch" class="muted"></span>`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)catch \(err\) \{.*\$\("release-watch"\)\.textContent = "";`))
+	if regexp.MustCompile(`<span id="release-watch"[^>]*>[^<]+<`).MatchString(page) {
+		t.Error("the watch line ships baked-in words: the page renders the served report")
+	}
+
+	if got := pin.words(chief.ReleaseWatchReport{}); got != pin.word+": "+pin.noPass {
+		t.Errorf("the no-pass reading = %q, want the page's honest fallback (AC2)", got)
+	}
+	found := pin.words(chief.ReleaseWatchReport{
+		Found: true, Version: "v2.10.19", SHA: "abcdef0123456789",
+		Reason: "release v2.10.19 stands on refs/remotes/origin/master",
+		TS:     "2026-12-22T12:00:00Z",
+	})
+	for _, want := range []string{pin.word, "v2.10.19", "abcdef0123456789",
+		"2026-12-22T12:00:00Z"} {
+		if !strings.Contains(found, want) {
+			t.Errorf("the found reading = %q names no %s (AC2)", found, want)
+		}
+	}
+	empty := chief.ReleaseWatchReport{
+		Reason: "no refs/tags/v2.10.19 stands", TS: "2026-12-22T12:00:00Z"}
+	missing := pin.words(empty)
+	for _, want := range []string{"no release found", "no refs/tags/v2.10.19 stands",
+		"2026-12-22T12:00:00Z"} {
+		if !strings.Contains(missing, want) {
+			t.Errorf("the no-release reading = %q names no %s (AC2)", missing, want)
+		}
+	}
+	// A pass that named no reason and a pass that returned an error both print
+	// what the record carried — never a reading the page invents.
+	if got := pin.words(chief.ReleaseWatchReport{TS: "2026-12-22T12:00:00Z"}); !strings.Contains(got, pin.noReason) {
+		t.Errorf("the reasonless reading = %q, want the page's fallback (AC2)", got)
+	}
+	empty.Error = "chief: git log refs/remotes/origin/master: exit status 128"
+	if got := pin.words(empty); !strings.Contains(got, empty.Error) {
+		t.Errorf("the failed pass = %q, want the pass's own error (AC2)", got)
+	}
+}
+
+// releaseWatchPin mirrors app.js's releaseWatchWords over one served report: the
+// footer line the page prints, in the shipped words.
+type releaseWatchPin struct{ word, noPass, noReason string }
+
+func (p releaseWatchPin) words(w chief.ReleaseWatchReport) string {
+	if w.TS == "" {
+		return p.word + ": " + p.noPass
+	}
+	if w.Found {
+		at := ""
+		if w.SHA != "" {
+			at = " (" + w.SHA + ")"
+		}
+		return fmt.Sprintf("%s: release %s%s on origin/master — %s.",
+			p.word, w.Version, at, w.TS)
+	}
+	why := w.Reason
+	if why == "" {
+		why = p.noReason
+	}
+	err := ""
+	if w.Error != "" {
+		err = " — the pass returned an error: " + w.Error
+	}
+	return fmt.Sprintf("%s: no release found — %s — %s.%s", p.word, why, w.TS, err)
+}

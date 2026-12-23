@@ -292,12 +292,15 @@ type Chief struct {
 	deploySetup     time.Duration
 	releaseInterval time.Duration
 
-	// releaseMu guards lastReleaseAt — the release cadence's process memory.
-	// The cadence is a cost bound, never a record: every durable step of the
-	// episode is journaled, so a restart starts the cadence fresh and re-runs
-	// nothing the record already carries.
-	releaseMu     sync.Mutex
-	lastReleaseAt time.Time
+	// releaseMu guards the release watch's process memory: lastReleaseAt — the
+	// cadence's cost bound — and lastReleaseWatch, the last pass's report the
+	// version endpoint serves (SPEC-063 ### CDT-906 AC2). The cadence is a cost
+	// bound, never a record: every durable step of the episode is journaled, so
+	// a restart starts the cadence fresh and re-runs nothing the record already
+	// carries.
+	releaseMu        sync.Mutex
+	lastReleaseAt    time.Time
+	lastReleaseWatch ReleaseWatchReport
 
 	// runnerOnce and runner resolve the node's runner selection once, so
 	// every board row names the same runner.

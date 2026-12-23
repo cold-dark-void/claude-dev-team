@@ -126,7 +126,7 @@ func TestThePostReleaseDeployWaitsForARunInItsOwnReleaseStep(t *testing.T) {
 	// local master and not pushed.
 	f.git.origin = []cdt861Commit{{SHA: cdt861PrevSHA,
 		Subject: "fix: " + cdt861PrevVersion + " — the previous cut (CDT-893)."}}
-	f.git.tags = map[string]string{originTagRefPrefix + cdt861PrevVersion: cdt861PrevSHA}
+	f.git.tags = map[string]string{releaseTagRefPrefix + cdt861PrevVersion: cdt861PrevSHA}
 	f.git.local = []cdt861Commit{{SHA: cdt861SHA, Subject: foldSubject("CDT-861")}}
 	// The previous cut's own legs concluded: the walk reaches the deploy leg.
 	f.git.head = cdt861PrevSHA
@@ -156,7 +156,7 @@ func TestThePostReleaseDeployWaitsForARunInItsOwnReleaseStep(t *testing.T) {
 	// The push lands: the fold commit and its tag stand on origin/master, so the
 	// run is out of its release step and the deploy proceeds.
 	f.git.origin = []cdt861Commit{{SHA: cdt861SHA, Subject: cdt861Subject}}
-	f.git.tags[originTagRefPrefix+cdt861Version] = cdt861SHA
+	f.git.tags[releaseTagRefPrefix+cdt861Version] = cdt861SHA
 	f.git.head = cdt861SHA
 	f.ci.runs = []CiRun{{DatabaseID: "5001", HeadSHA: cdt861SHA, Status: "completed",
 		Conclusion: "success", URL: cdt861RunURL}}
@@ -644,7 +644,7 @@ type cdt861Row struct {
 // chiefd that died at that step leaves, keyed exactly as the leg keys it.
 func (f *cdt861Fix) seedRows(rows ...cdt861Row) {
 	f.t.Helper()
-	rel, ok := f.c.newestRelease(f.ctx)
+	rel, _, ok := f.c.newestRelease(f.ctx)
 	if !ok {
 		f.t.Fatal("the fixture carries no release to seed")
 	}

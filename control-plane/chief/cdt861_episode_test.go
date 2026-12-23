@@ -108,11 +108,20 @@ func (g *cdt861Git) run(_ context.Context, _ string, args ...string) (string, er
 			fmt.Fprintf(&b, "%s\t2026-12-20T12:00:00+00:00\t%s\n", c.SHA, c.Subject)
 		}
 		return b.String(), nil
-	case "show-ref":
-		if sha, ok := g.tags[args[1]]; ok {
-			return sha + " " + args[1] + "\n", nil
+	case "rev-parse":
+		if len(args) > 1 && args[1] == "HEAD" {
+			return g.head + "\n", nil
 		}
-		return "", errors.New("cdt861 git seam: no such ref")
+		// The release-tag lookup: `rev-parse --verify --quiet
+		// refs/tags/vX.Y.Z^{commit}` answers the peeled commit, and a tag that
+		// does not stand answers git's exit 1 with no output.
+		if len(args) > 3 && args[1] == "--verify" {
+			ref := strings.TrimSuffix(args[len(args)-1], "^{commit}")
+			if sha, ok := g.tags[ref]; ok {
+				return sha + "\n", nil
+			}
+			return "", exitOneCDT861{}
+		}
 	case "diff-tree":
 		if g.pathsErr != nil {
 			return "", g.pathsErr
@@ -138,10 +147,6 @@ func (g *cdt861Git) run(_ context.Context, _ string, args ...string) (string, er
 		}
 		g.ff = append(g.ff, args[len(args)-1])
 		return "Updating " + g.head + ".." + args[len(args)-1], nil
-	case "rev-parse":
-		if len(args) > 1 && args[1] == "HEAD" {
-			return g.head + "\n", nil
-		}
 	}
 	return "", fmt.Errorf("cdt861 git seam: unhandled argv %q", strings.Join(args, " "))
 }
@@ -311,7 +316,7 @@ func cdt861Release(t *testing.T) *cdt861Fix {
 	eng := newEngine(t)
 	git := &cdt861Git{
 		origin: []cdt861Commit{{SHA: cdt861SHA, Subject: cdt861Subject}},
-		tags:   map[string]string{originTagRefPrefix + cdt861Version: cdt861SHA},
+		tags:   map[string]string{releaseTagRefPrefix + cdt861Version: cdt861SHA},
 		paths:  []string{"control-plane/chief/board.go", "skills/release/SKILL.md"},
 		head:   cdt861SHA,
 	}
@@ -588,7 +593,7 @@ func TestThePostReleaseWatchRunsNothingWithNoReleaseTag(t *testing.T) {
 		{"no tag stands", func(g *cdt861Git) { g.tags = nil }},
 		{"the tag stands on another commit",
 			func(g *cdt861Git) {
-				g.tags[originTagRefPrefix+cdt861Version] = strings.Repeat("9", 40)
+				g.tags[releaseTagRefPrefix+cdt861Version] = strings.Repeat("9", 40)
 			}},
 		{"the master log carries no version",
 			func(g *cdt861Git) {
@@ -642,7 +647,7 @@ func TestANewerReleaseSupersedesTheOlderEpisode(t *testing.T) {
 		{SHA: nextSHA, Subject: "fix: v2.11.0 — Chief ships the next arc (CDT-900)."},
 		{SHA: cdt861SHA, Subject: cdt861Subject},
 	}
-	f.git.tags[originTagRefPrefix+"v2.11.0"] = nextSHA
+	f.git.tags[releaseTagRefPrefix+"v2.11.0"] = nextSHA
 	f.move(time.Minute)
 	f.scan()
 
@@ -711,7 +716,7 @@ func TestANewerArcPreReleaseSupersedesTheOlderEpisode(t *testing.T) {
 	f.git.paths = []string{"control-plane/chief/journal.db"} // AC5 opens the question
 	f.git.origin = []cdt861Commit{{SHA: pre1SHA,
 		Subject: "fix: v2.10.19-pre.1 — the arc's first cut (CDT-861)."}}
-	f.git.tags = map[string]string{originTagRefPrefix + "v2.10.19-pre.1": pre1SHA}
+	f.git.tags = map[string]string{releaseTagRefPrefix + "v2.10.19-pre.1": pre1SHA}
 
 	f.scan()
 	const pre1 = "postrelease:v2.10.19-pre.1"
@@ -722,7 +727,7 @@ func TestANewerArcPreReleaseSupersedesTheOlderEpisode(t *testing.T) {
 	// The arc's next cut: -pre.10, numerically newer than -pre.1.
 	f.git.origin = []cdt861Commit{{SHA: pre10SHA,
 		Subject: "fix: v2.10.19-pre.10 — the arc's tenth cut (CDT-861)."}}
-	f.git.tags[originTagRefPrefix+"v2.10.19-pre.10"] = pre10SHA
+	f.git.tags[releaseTagRefPrefix+"v2.10.19-pre.10"] = pre10SHA
 	f.move(time.Minute)
 	f.scan()
 	if n := f.stepCount(pre1, stepSupersede, ""); n != 1 {
@@ -741,7 +746,7 @@ func TestANewerArcPreReleaseSupersedesTheOlderEpisode(t *testing.T) {
 	// the -pre.10 episode is the one that closes.
 	f.git.origin = []cdt861Commit{{SHA: bareSHA,
 		Subject: "fix: v2.10.19 — the arc's final cut (CDT-861)."}}
-	f.git.tags[originTagRefPrefix+"v2.10.19"] = bareSHA
+	f.git.tags[releaseTagRefPrefix+"v2.10.19"] = bareSHA
 	f.move(time.Minute)
 	f.scan()
 	if n := f.stepCount("postrelease:v2.10.19-pre.10", stepSupersede, ""); n != 1 {

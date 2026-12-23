@@ -49,7 +49,8 @@ Scope-time readings (2026-12-22):
 - **Watch pass and episode identity.** `Chief.Watch` runs a post-release pass on
   its own bounded interval (seam for tests). Each poll resolves the newest
   release tag `vX.Y.Z` whose commit is on `origin/master` (remote-tracking
-  `refs/remotes/origin/master` and `refs/remotes/origin/tags/vX.Y.Z`), opens
+  `refs/remotes/origin/master` and the local `refs/tags/vX.Y.Z` peeled to that
+  commit; CDT-906, no fetch refspec required), opens
   exactly one episode keyed by the full release commit SHA, and journals the
   episode. A newer release supersedes an older episode. Every step uses an
   idempotency key over release SHA, step, and run/job id, so ticks and chiefd
@@ -266,6 +267,55 @@ Considered and rejected:
   stay `decided_by: auto`, and no card uses `decided_by: user`; a ship-gate
   failure in tests this diff does not touch is named and not fixed here.
 
+### CDT-906
+
+- **AC1.** Tag lookup: `newestRelease` (`control-plane/chief/releasewatch.go`)
+  resolves a release tag from the local tag namespace `refs/tags/vX.Y.Z`,
+  peeled to its commit, and accepts it only when that commit equals the
+  commit on `refs/remotes/origin/master` whose subject carries the version.
+  No fetch refspec or git config is added or required (`remote.origin.fetch`
+  stays `+refs/heads/*:refs/remotes/origin/*`), and every read stays offline
+  (no `ls-remote`, `fetch`, `pull`, or `push`). A release pushed with default
+  git config from a real clone of a bare origin — whose
+  `refs/remotes/origin/tags/` namespace is empty — is therefore detected
+  where the pre-fix code reports no release.
+  Verify: bash control-plane/test-cdt906-releasewatch.sh
+- **AC2.** Visible watch report: every `ScanReleaseWatch` pass records its
+  last report in Chief — whether a release was found (version and SHA) or
+  not, the reason (no version-bearing commit on `refs/remotes/origin/master`,
+  no `refs/tags/vX.Y.Z`, tag commit not on `refs/remotes/origin/master`, or an
+  unreadable git read), and the pass timestamp — including passes that return
+  an error. `GET /v1/version` serves that report under `release_watch`, and
+  the Chief UI renders it in plain words, so a watch that finds nothing is
+  visible, not silent, and no watch-pass error is discarded unrecorded.
+  Verify: bash control-plane/test-cdt906-releasewatch.sh
+- **AC3.** Close-leg tag lookup: `originReleaseForTicket`
+  (`control-plane/chief/finish.go`) uses the same local-tag lookup —
+  `refs/tags/vX.Y.Z` peeled to a commit that equals the origin/master release
+  commit SHA — instead of only checking that a remote-tracking tag ref exists.
+  The shipped-close evidence names the local tag ref; a missing tag, or a tag
+  pointing at a different commit than the origin/master commit naming the
+  ticket, completes nothing.
+  Verify: bash control-plane/test-cdt906-releasewatch.sh
+- **AC4.** [process] (post-deploy) After this release, the driver verifies
+  one real release end to end with no driver action: the pushed tag is
+  detected within one watch interval under default git config with no fetch
+  refspec added by hand, `postrelease:<version>` rows appear, CI is watched
+  and a cancelled job is rerun, the plugin updates, chiefd self-deploys and
+  answers `/v1/version` on the release commit, and the last watch report is
+  visible in Chief and `/v1/version`. The driver verifies after release and
+  does not halt on this AC.
+- **AC5.** [process] Shipped as one patch with `/release`; the watch's
+  CI/hygiene/plugin/deploy legs, the CI timeout,
+  `.github/workflows/smoke.yml`, `skills/control-plane/setup.sh`, and the
+  repo's git fetch config stay unchanged; no run journal, `.db` file, render,
+  or shell-command-named file is committed; no new Linear projects or tickets
+  are created; any decision card that records an answer the driver sent uses
+  actor `claude-opus-driver` and `decided_by: operator`, autopilot-passed
+  gates stay `decided_by: auto`, and no card uses `decided_by: user`; a
+  ship-gate failure in tests this diff does not touch is named and not fixed
+  here.
+
 ## Scope notes
 
 - **Operator answers (binding, 2026-12-22):** (1) do not wait for idle —
@@ -321,6 +371,17 @@ Considered and rejected:
   no Linear client, no new Linear projects or tickets, no new record path, no
   journal event kind or schema bump, no automatic fix or retry of foreign test
   failures.
+- **CDT-906 tag namespace and visible report.** On this node's default git
+  config a release push writes `refs/tags/vX.Y.Z` and
+  `refs/remotes/origin/master`, never `refs/remotes/origin/tags/vX.Y.Z`; both
+  `newestRelease` (releasewatch.go) and `originReleaseForTicket` (finish.go)
+  read the local tag peeled to its commit and require it to equal the
+  origin/master commit (CDT-906 operator answer: no fetch refspec change). The
+  watch's last report — release found or not, and why — is held in Chief,
+  served by `GET /v1/version` under `release_watch`, and rendered in the Chief
+  UI, so a watch that finds nothing is visible. The watch's CI/hygiene/plugin/
+  deploy legs, the CI timeout, `.github/workflows/smoke.yml`, and `setup.sh`
+  manual-install behavior are unchanged.
 
 ## Test
 
@@ -359,5 +420,6 @@ Considered and rejected:
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | CDT-906: scoped (light) — tag lookup reads the local `refs/tags/vX.Y.Z` peeled to a commit equal to the `refs/remotes/origin/master` release commit (no fetch refspec; both `newestRelease` and finish.go's close leg), the watch's last report is recorded in Chief and served by `GET /v1/version` (`release_watch`) and the Chief UI, and AC4 is post-deploy. New `### CDT-906` AC1–AC5; AC4 and AC5 are `[process]`. |
 | 2026-12-22 | CDT-861: renumbered SPEC-062 → SPEC-063 on the merge of `origin/master` (v2.10.22, `2eb2b592`) — master owns SPEC-062 (Chiefd Read Model and Journal Coalescing, CDT-892); the Scope note's collision entry records the resolution. |
 | 2026-12-22 | CDT-861: scoped — ACs confirmed and rewritten from the filed ticket plus the 11 binding operator answers; CI rerun and touched/foreign classification split into AC3/AC4; the suspend-and-resume self-deploy procedure (with the own-release-step wait and post-restart `/v1/version` check) is AC7; post-deploy driver proof is AC9 and ship scope/card rules are AC10; `repair` rows on a dedicated episode run id, full changed-path hygiene, and fail-closed readings recorded in Scope notes; SPEC-062 collision with `feat/CDT-892` noted. |

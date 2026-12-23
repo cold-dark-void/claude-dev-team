@@ -214,36 +214,57 @@ type releaseRef struct {
 	Tickets []string
 }
 
+// The plain reasons the tag lookup finds no release (SPEC-063 ### CDT-906 AC2).
+// The watch records one of them on every pass that resolves no release, so a
+// watch that finds nothing says why instead of falling silent.
+const (
+	reasonNoVersionCommit = "no version-bearing commit on " + originMasterRefPath
+	reasonUnreadableRoot  = "the record root is unreadable, so the release is unreadable"
+)
+
 // newestRelease resolves the newest release tag `vX.Y.Z` whose commit stands on
 // origin/master (AC1). The master log of the remote-tracking ref is the newest-
-// first list, and a release only stands when its own remote-tracking tag stands
-// — every read is offline, the finished close's rule (SPEC-044 ### CDT-859 AC3a).
-// No tag, no origin/master, a git refusal, and a timeout are all no release: the
-// pass runs nothing on a release it cannot read.
-func (c *Chief) newestRelease(ctx context.Context) (releaseRef, bool) {
+// first list, and a release only stands when the local tag `refs/tags/vX.Y.Z`
+// peels to that very commit (SPEC-063 ### CDT-906 AC1) — every read is offline,
+// the finished close's rule (SPEC-044 ### CDT-859 AC3a). No tag, no
+// origin/master, a git refusal, and a timeout are all no release: the pass runs
+// nothing on a release it cannot read, and the reason it read is the second
+// answer, so the pass's report names it (AC2).
+func (c *Chief) newestRelease(ctx context.Context) (releaseRef, string, bool) {
 	root, err := c.mroot()
 	if err != nil {
-		return releaseRef{}, false
+		return releaseRef{}, reasonUnreadableRoot, false
 	}
-	for _, cm := range c.readMasterLog(root, originMasterRefPath) {
+	callCtx, cancel := context.WithTimeout(ctx, masterCommitTimeout)
+	log, err := c.masterLogOf(callCtx, root, originMasterRefPath)
+	cancel()
+	if err != nil {
+		return releaseRef{}, fmt.Sprintf("the git read of %s is unreadable: %v",
+			originMasterRefPath, err), false
+	}
+	reason := reasonNoVersionCommit
+	for _, cm := range log {
 		version := masterVersionRE.FindString(cm.Subject)
 		if version == "" || cm.SHA == "" {
 			continue
 		}
-		tag := originTagRefPrefix + tagVersion(version)
-		callCtx, cancel := context.WithTimeout(ctx, masterCommitTimeout)
-		out, err := c.gitRun(callCtx, root, "show-ref", tag)
-		cancel()
-		if err != nil || !strings.Contains(out, shortSHA(cm.SHA)) {
-			continue
+		tagCtx, tagCancel := context.WithTimeout(ctx, masterCommitTimeout)
+		_, why, ok := c.localTagOnMaster(tagCtx, root, version, cm.SHA)
+		tagCancel()
+		if ok {
+			return releaseRef{
+				Version: version,
+				SHA:     cm.SHA,
+				Tickets: releaseTickets(cm.Subject),
+			}, "", true
 		}
-		return releaseRef{
-			Version: version,
-			SHA:     cm.SHA,
-			Tickets: releaseTickets(cm.Subject),
-		}, true
+		// The newest version-bearing commit's own refusal is the report's
+		// reason; an older release that failed the same way says nothing new.
+		if reason == reasonNoVersionCommit {
+			reason = why
+		}
 	}
-	return releaseRef{}, false
+	return releaseRef{}, reason, false
 }
 
 // releaseTickets answers the tracker tokens a release subject names, in the
@@ -665,6 +686,61 @@ type ReleaseReport struct {
 	Reason  string        `json:"reason,omitempty"`
 }
 
+// ReleaseWatchReport is the last post-release watch pass, kept in Chief and
+// served by GET /v1/version under `release_watch` (SPEC-063 ### CDT-906 AC2):
+// the release the pass found (version and SHA) or the plain reason it found
+// none, any error the pass returned, and the pass's stamp. A watch that finds
+// nothing is visible in it, so a silent watch is a failed AC.
+type ReleaseWatchReport struct {
+	Found   bool   `json:"found"`
+	Version string `json:"version,omitempty"`
+	SHA     string `json:"sha,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Error   string `json:"error,omitempty"`
+	TS      string `json:"ts"`
+}
+
+// reasonNoWatchPass is the served reading before the first pass has run.
+const reasonNoWatchPass = "the post-release watch has run no pass yet"
+
+// LastReleaseWatch answers the last post-release watch pass's report
+// (SPEC-063 ### CDT-906 AC2). No pass has run is the honest empty reading, never
+// a fabricated one.
+func (c *Chief) LastReleaseWatch() ReleaseWatchReport {
+	c.releaseMu.Lock()
+	defer c.releaseMu.Unlock()
+	if c.lastReleaseWatch.TS == "" {
+		return ReleaseWatchReport{Reason: reasonNoWatchPass}
+	}
+	return c.lastReleaseWatch
+}
+
+// recordReleaseWatch keeps one pass's report as Chief's last reading. Every pass
+// lands here — the found pass, the pass that found no release, and the pass that
+// returned an error — so no watch-pass error is discarded unrecorded (AC2).
+func (c *Chief) recordReleaseWatch(rep ReleaseReport, passErr error) {
+	rec := ReleaseWatchReport{
+		Found:   rep.Release.Version != "",
+		Version: rep.Release.Version,
+		SHA:     rep.Release.SHA,
+		Reason:  rep.Reason,
+		TS:      journal.FormatTS(c.now()),
+	}
+	if rec.Found && rec.Reason == "" {
+		rec.Reason = fmt.Sprintf("release %s stands on %s", rec.Version,
+			originMasterRefPath)
+	}
+	if !rec.Found && rec.Reason == "" {
+		rec.Reason = reasonNoVersionCommit
+	}
+	if passErr != nil {
+		rec.Error = passErr.Error()
+	}
+	c.releaseMu.Lock()
+	defer c.releaseMu.Unlock()
+	c.lastReleaseWatch = rec
+}
+
 // releaseWatchDue reports whether the pass's bounded cadence has come round
 // (SPEC-063 ### CDT-861 AC1). The bound is process memory — a cost cap on the
 // git and gh reads the pass starts — never a record: the episode's durable state
@@ -689,14 +765,26 @@ func (c *Chief) releaseWatchDue(now time.Time) bool {
 // advances the episode by at most the steps the record has not seen, and a
 // restarted chiefd resumes the walk from the journal.
 //
+// Every pass records its report as Chief's last reading on its way out
+// (SPEC-063 ### CDT-906 AC2) — the release it found, the reason it found none,
+// and any error it returns — so GET /v1/version and the Chief UI always show
+// what the watch last read, and no pass is silent.
+func (c *Chief) ScanReleaseWatch(ctx context.Context) (ReleaseReport, error) {
+	report, err := c.scanReleaseWatchPass(ctx)
+	c.recordReleaseWatch(report, err)
+	return report, err
+}
+
+// scanReleaseWatchPass walks one release episode.
+//
 // The legs in order: the episode itself, the CI watch (which reruns a cancelled
 // job once and classifies a failure against the release diff), the hygiene
 // check, the plugin update, and the self-deploy. A blocking condition stops the
 // walk: the pass asks the operator and runs no further leg for the episode.
-func (c *Chief) ScanReleaseWatch(ctx context.Context) (ReleaseReport, error) {
-	rel, ok := c.newestRelease(ctx)
+func (c *Chief) scanReleaseWatchPass(ctx context.Context) (ReleaseReport, error) {
+	rel, reason, ok := c.newestRelease(ctx)
 	if !ok {
-		return ReleaseReport{Reason: "no release tag stands on origin/master"}, nil
+		return ReleaseReport{Reason: reason}, nil
 	}
 	ep := releaseEpisodeRunID(rel.Version)
 	st := c.stateOf(ctx, ep)

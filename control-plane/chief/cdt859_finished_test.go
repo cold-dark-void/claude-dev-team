@@ -25,8 +25,9 @@ import (
 // the close order itself against a real lease, queue, and host process.
 //
 // Every release read is offline: the origin/master log the ticket's commit rides
-// in, and the SPEC-010 D4(a) remote-tracking tag namespace. The pins assert the
-// git calls, so a network `ls-remote` on the watch cadence is a failed test.
+// in, and the local tag namespace `refs/tags/` peeled to a commit (SPEC-063
+// ### CDT-906 AC3). The pins assert the git calls, so a network `ls-remote` on
+// the watch cadence is a failed test.
 
 // cdt859CloseCall is one close the Chief asked the node agent for.
 type cdt859CloseCall struct {
@@ -84,7 +85,7 @@ func cdt859OriginRepo(t *testing.T, subject, version string) string {
 	sha := cdt859Git(t, root, "rev-parse", "HEAD")
 	cdt859Git(t, root, "update-ref", "refs/remotes/origin/master", sha)
 	if version != "" {
-		cdt859Git(t, root, "update-ref", originTagRefPrefix+tagVersion(version), sha)
+		cdt859Git(t, root, "update-ref", releaseTagRefPrefix+tagVersion(version), sha)
 	}
 	return sha
 }
@@ -151,9 +152,9 @@ func assertOfflineGit(t *testing.T, calls []string) {
 	if !strings.Contains(joined, originMasterRefPath) {
 		t.Errorf("no git call read %s:\n%s", originMasterRefPath, joined)
 	}
-	if !strings.Contains(joined, "show-ref") ||
-		!strings.Contains(joined, originTagRefPrefix+"v2.10.11") {
-		t.Errorf("no git call verified the remote-tracking tag:\n%s", joined)
+	if !strings.Contains(joined, "rev-parse") ||
+		!strings.Contains(joined, releaseTagRefPrefix+"v2.10.11") {
+		t.Errorf("no git call resolved the local release tag:\n%s", joined)
 	}
 }
 
@@ -195,7 +196,7 @@ func TestIdleTurnClosesAShippedRun(t *testing.T) {
 		t.Errorf("commit = %q, want the origin/master commit %s", res.Commit, sha)
 	}
 	for _, want := range []string{"ship-choice decision=merge", "v2.10.11",
-		originTagRefPrefix + "v2.10.11", "CDT-859"} {
+		releaseTagRefPrefix + "v2.10.11", "CDT-859"} {
 		if !strings.Contains(res.Matched, want) {
 			t.Errorf("evidence %q names no %s", res.Matched, want)
 		}

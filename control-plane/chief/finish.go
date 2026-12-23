@@ -30,11 +30,15 @@ import (
 // lesson, the CDT-826 rule the supervision leg already follows).
 const originMasterRefPath = "refs/remotes/origin/master"
 
-// originTagRefPrefix is the SPEC-010 D4(a) remote-tracking tag namespace: the
-// tags of origin that a fetch recorded on this node. A release tag is read here,
-// offline — never a network `ls-remote` on the watch cadence (the plan's scope
-// answer 2).
-const originTagRefPrefix = "refs/remotes/origin/tags/"
+// releaseTagRefPrefix is the tag namespace a release push writes: `git push
+// origin master --tags` lands the tag in the origin and every clone of it
+// carries it under refs/tags/. The remote-tracking tag namespace
+// (refs/remotes/origin/tags/) needs a fetch refspec the default git config
+// never sets, so it stays empty on a plain clone (SPEC-063 ### CDT-906 AC1,
+// SPEC-044 ### CDT-859 AC3): the release tag is read here, peeled to its
+// commit, offline — never a network `ls-remote` on the watch cadence (the plan's
+// scope answer 2, the CDT-906 no-fetch-refspec answer).
+const releaseTagRefPrefix = "refs/tags/"
 
 // The banner grammar AC3(b) matches is the plane's one copy,
 // agent.CompletionBanner (the CDT-805 rule): the fixed words, one space, the
@@ -43,8 +47,8 @@ const originTagRefPrefix = "refs/remotes/origin/tags/"
 
 // finishedShipped is the shipped reading of one ticket: the terminal ship card
 // that stands, and the release that carries it — the version token the
-// origin/master commit naming the ticket carries, and the remote-tracking tag
-// that proves the release stands on origin.
+// origin/master commit naming the ticket carries, and the local release tag that
+// stands on that very commit (SPEC-063 ### CDT-906 AC3).
 type finishedShipped struct {
 	CardTS  string
 	Version string
@@ -149,13 +153,14 @@ func (c *Chief) shipChoiceMergeCard(ctx context.Context, st *journal.State) (str
 // originReleaseForTicket is AC3(a)'s release: the newest commit on origin/master
 // whose subject names the ticket, the version token that subject carries (the
 // CDT-812/CDT-826 read, the same semver grammar the board's ship row reads), and
-// the remote-tracking tag of that version standing on this node.
+// the local release tag `refs/tags/vX.Y.Z` standing on that very commit
+// (SPEC-044 ### CDT-859 AC3, SPEC-063 ### CDT-906 AC3).
 //
 // Every read is offline: `git log` over the remote-tracking ref and
-// `git show-ref --verify` read this node's object database and ref files, never
+// `git rev-parse --verify` read this node's object database and ref files, never
 // the network. Every failure is no release — no repository, no origin/master, a
-// commit that names no version, a tag that does not stand, a git refusal, a
-// timeout — and the caller completes nothing.
+// commit that names no version, a tag that does not stand, a tag that stands on
+// another commit, a git refusal, a timeout — and the caller completes nothing.
 //
 // The log is read per finding: the check runs on an idle turn, and a close the
 // run's own record refuses is asked again on the next tick, so the read is per
@@ -170,15 +175,59 @@ func (c *Chief) originReleaseForTicket(ticket string, cardTS string) (finishedSh
 	if !rel.Named || rel.SHA == "" || rel.Version == "" {
 		return finishedShipped{}, false
 	}
-	tag := originTagRefPrefix + tagVersion(rel.Version)
 	ctx, cancel := context.WithTimeout(context.Background(), masterCommitTimeout)
 	defer cancel()
-	if _, err := c.gitRun(ctx, root, "show-ref", "--verify", "--quiet", tag); err != nil {
+	if _, _, ok := c.localTagOnMaster(ctx, root, rel.Version, rel.SHA); !ok {
 		return finishedShipped{}, false
 	}
 	return finishedShipped{
-		CardTS: cardTS, Version: rel.Version, SHA: rel.SHA, TagRef: tag,
+		CardTS: cardTS, Version: rel.Version, SHA: rel.SHA,
+		TagRef: releaseTagRefPrefix + tagVersion(rel.Version),
 	}, true
+}
+
+// localTagOnCommit resolves one release tag in the local tag namespace peeled to
+// its commit: `git rev-parse --verify --quiet refs/tags/vX.Y.Z^{commit}`. It
+// answers the tag commit, and the plain reason the tag is unreadable, found
+// included — no tag stands, and an unreadable git read are the two refusals the
+// post-release watch report names (SPEC-063 ### CDT-906 AC1/AC2).
+//
+// The read is offline. git answers a tag that does not stand with exit 1 and no
+// output under `--quiet`; every other refusal is the unreadable read.
+func (c *Chief) localTagOnCommit(ctx context.Context, root, version string) (
+	sha, reason string, found bool) {
+	tag := releaseTagRefPrefix + tagVersion(version)
+	out, err := c.gitRun(ctx, root, "rev-parse", "--verify", "--quiet", tag+"^{commit}")
+	if err != nil {
+		if exitCodeOf(err) == 1 && strings.TrimSpace(out) == "" {
+			return "", fmt.Sprintf("no %s stands", tag), false
+		}
+		return "", fmt.Sprintf("the git read of %s is unreadable: %v", tag, err), false
+	}
+	sha = strings.TrimSpace(out)
+	if sha == "" {
+		return "", fmt.Sprintf("no %s stands", tag), false
+	}
+	return sha, "", true
+}
+
+// localTagOnMaster is the release-tag lookup one with a commit to match: the tag
+// is accepted only when the commit it peels to is exactly the
+// `refs/remotes/origin/master` commit that carries the version
+// (SPEC-063 ### CDT-906 AC1, SPEC-044 ### CDT-859 AC3). The answer is the tag
+// ref, the plain reason it refused, and whether the release stands.
+func (c *Chief) localTagOnMaster(ctx context.Context, root, version, masterSHA string) (
+	tagRef, reason string, ok bool) {
+	tag := releaseTagRefPrefix + tagVersion(version)
+	commit, reason, found := c.localTagOnCommit(ctx, root, version)
+	if !found {
+		return tag, reason, false
+	}
+	if !strings.EqualFold(commit, masterSHA) {
+		return tag, fmt.Sprintf("the commit %s stands on (%s) is not the %s commit %s",
+			tag, shortSHA(commit), originMasterRefPath, shortSHA(masterSHA)), false
+	}
+	return tag, "", true
 }
 
 // tagVersion is the tag spelling of one version token: the semver with the bare

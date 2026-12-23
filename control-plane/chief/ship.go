@@ -497,12 +497,23 @@ func masterRefPaths(root string) (refPath, packedPath string, ok bool) {
 func (c *Chief) readMasterLog(root, ref string) []masterCommit {
 	ctx, cancel := context.WithTimeout(context.Background(), masterCommitTimeout)
 	defer cancel()
-	out, err := c.gitRun(ctx, root, "log", "--format=%H%x09%cI%x09%s", "-n",
+	commits, _ := c.masterLogOf(ctx, root, ref)
+	return commits
+}
+
+// masterLogOf is readMasterLog's read with the git refusal kept: the post-release
+// watch report names an unreadable read (SPEC-063 ### CDT-906 AC2) where the
+// shipped reading's empty list is its honest no-commit answer. The caller's
+// context bounds the git call.
+func (c *Chief) masterLogOf(ctx context.Context, root, ref string) ([]masterCommit, error) {
+	callCtx, cancel := context.WithTimeout(ctx, masterCommitTimeout)
+	defer cancel()
+	out, err := c.gitRun(callCtx, root, "log", "--format=%H%x09%cI%x09%s", "-n",
 		strconv.Itoa(masterLogDepth), ref)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("chief: git log %s: %w", ref, err)
 	}
-	return parseMasterLog(out)
+	return parseMasterLog(out), nil
 }
 
 // masterCommit is one master log row: the commit, its committer stamp as git
