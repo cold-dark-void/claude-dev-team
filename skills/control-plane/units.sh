@@ -179,6 +179,45 @@ DIRS
   printf '%s\n' "${out:+$out:}$CP_SYSTEM_DEFAULT_PATH"
 }
 
+# The login-shell dirs a service PATH lacks (SPEC-063 ### CDT-908 AC1), in login
+# precedence: the invoking user's own dirs, then the system dirs. The two lists
+# are one policy with control-plane/chief/seams.go's loginHomePathDirs and
+# loginSystemPathDirs — Go cannot source this file, so the parity is pinned by
+# TestTheLoginPathPolicyPairsTheShellLookup.
+CP_LOGIN_HOME_PATH_DIRS='$HOME/bin $HOME/.local/bin $HOME/.grok/bin'
+CP_LOGIN_SYSTEM_PATH_DIRS='/usr/local/sbin /usr/sbin /usr/local/bin /usr/bin /bin'
+
+cp_extend_path() {
+  # Append the login-shell dirs the invoking environment lacks (CDT-908 AC1):
+  # this script is the deploy path chiefd spawns from its own unit, and that
+  # unit's PATH (cp_service_path) names neither /usr/sbin (where this node's go
+  # stands) nor $HOME/bin (where its docker stands) — a bare `command -v docker`
+  # under that PATH reads 'docker is not on PATH' and the install fails.
+  #
+  # The dirs are appended, so every entry the caller already carries keeps
+  # precedence, and a dir that does not exist is never named. A login shell
+  # already carries these through ~/.bashrc, so a manual install sees no change:
+  # no behaviour, flag, order, or exit-code change rides on this call.
+  local d raw out="${PATH:-}"
+  for raw in $CP_LOGIN_HOME_PATH_DIRS $CP_LOGIN_SYSTEM_PATH_DIRS; do
+    d=$raw
+    case $d in
+      '$HOME'/*) d="$HOME/${d#\$HOME/}" ;;
+    esac
+    [ -n "$d" ] && [ -d "$d" ] || continue
+    case ":$out:" in
+      *":$d:"*) continue ;;
+    esac
+    if [ -z "$out" ]; then
+      out="$d"
+    else
+      out="$out:$d"
+    fi
+  done
+  PATH="$out"
+  export PATH
+}
+
 cp_unit_text() { # cp_unit_text <service> [checkout-root] — unit file bytes on stdout
   local svc="$1" desc exec_line mroot
   case "$svc" in

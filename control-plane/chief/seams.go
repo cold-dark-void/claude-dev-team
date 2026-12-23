@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
@@ -561,6 +560,24 @@ const (
 	// deployVersionTimeout bounds one /v1/version read: the leg folds the
 	// reading on the next boot, so a hung service is an error, never a hung pass.
 	deployVersionTimeout = 5 * time.Second
+	// deployLogDir is where the deploy child's log lands under the record root
+	// (SPEC-063 ### CDT-908 AC2) — git-ignored, beside the run journal it names.
+	deployLogDir = ".claude/runs/chief/deploy"
+	// deployExitEnv names the file the deploy child stamps its exit code into.
+	deployExitEnv = "CHIEF_DEPLOY_EXIT_FILE"
+	// deployMrootEnv, deployCpMrootEnv, and deployRunDBEnv are the environment
+	// names the install path reads for the checkout root and the record database
+	// (preflight.sh cp_pf_checkout, setup.sh cp_probe_db). The deploy child
+	// carries them because its unit starts outside the checkout.
+	deployMrootEnv   = "DEVTEAM_MROOT"
+	deployCpMrootEnv = "DEVTEAM_CP_MROOT"
+	deployRunDBEnv   = "DEVTEAM_RUN_DB"
+	// deploySpawnBound bounds the one synchronous `systemd-run` call: the user
+	// manager answers it as the transient unit is queued, so a manager that does
+	// not answer is a spawn failure the leg asks about, never a hung leg
+	// (SPEC-063 ### CDT-908 AC4). The child it started is the manager's own unit
+	// and outlives this call.
+	deploySpawnBound = 30 * time.Second
 )
 
 // CIWatch is the CI seam of the post-release watch: the release commit's runs,
@@ -583,12 +600,44 @@ type PluginUpdate interface {
 	InstalledVersion(ctx context.Context) (string, error)
 }
 
-// SelfDeploy is the chiefd deploy seam (AC7): spawn the plugin's own setup.sh
-// detached, and read the served identity back from the running service. The real
-// implementation execs setup.sh and GETs /v1/version; tests inject both.
+// SelfDeploy is the chiefd deploy seam (AC7): start the plugin's own setup.sh for
+// one release outside this unit's cgroup, read the served identity back from the
+// running service, and read the child's own exit code (SPEC-063 ### CDT-861 AC7,
+// ### CDT-908 AC2/AC3). The real implementation execs setup.sh through
+// `systemd-run --user` and GETs /v1/version; tests inject all three.
 type SelfDeploy interface {
-	Spawn(ctx context.Context) error
+	// Spawn starts the deploy child for one release and answers the record of
+	// the child it started: where its stdout and stderr ride, where its exit
+	// code is stamped, and the transient unit it runs under.
+	Spawn(ctx context.Context, rel DeployRelease) (DeployChildRecord, error)
 	Version(ctx context.Context) (DeployVersion, error)
+	// Exit answers the deploy child's stamped exit code for one release.
+	// Recorded is false while the child has written no stamp: it is still
+	// running, or it started before the stamp existed.
+	Exit(ctx context.Context, version string) (DeployExit, error)
+}
+
+// DeployRelease is the release one deploy child builds and installs: the tag's
+// version names its log, the commit is what the build checkout must stand on.
+type DeployRelease struct {
+	Version string
+	SHA     string
+}
+
+// DeployChildRecord is the seam's answer about the child it started: the file its
+// stdout and stderr ride, the file it stamps its exit code into, and the transient
+// unit it runs under (SPEC-063 ### CDT-908 AC2/AC3).
+type DeployChildRecord struct {
+	LogPath  string
+	ExitPath string
+	Unit     string
+}
+
+// DeployExit is the deploy child's recorded exit: the code it stamped, and
+// whether it stamped anything at all.
+type DeployExit struct {
+	Code     int
+	Recorded bool
 }
 
 // DeployVersion is the served identity the deploy leg verifies: the commit and
@@ -768,25 +817,105 @@ func (p *pluginCLI) InstalledVersion(ctx context.Context) (string, error) {
 }
 
 // setupDeploy is the seam over skills/control-plane/setup.sh and the served
-// /v1/version read. The spawn is detached and bounded by `timeout 900`, so the
-// restart of dev-team-chiefd.service that setup.sh performs does not take the
-// deploy child with it (AC7).
+// /v1/version read. The child starts in a transient systemd user unit outside
+// dev-team-chiefd.service's own cgroup, with its output appended to the release's
+// deploy log and its exit code stamped beside it, so the restart of the unit that
+// chiefd itself runs under takes nothing down with it and the leg can read the
+// child's own record after the restart (SPEC-063 ### CDT-861 AC7, ### CDT-908
+// AC1/AC2/AC3).
 type setupDeploy struct {
 	root    func() (string, error)
+	mroot   func() (string, error)
 	httpURL string
-	// spawn is the detached-spawn seam; serve is the /v1/version seam.
-	spawn func(ctx context.Context, argv []string) error
-	serve func(ctx context.Context, url string) (DeployVersion, error)
+	// start is the detached-spawn seam; serve is the /v1/version seam;
+	// exitFile and dirIs are the child's record reads. A test injects them all.
+	start    func(ctx context.Context, child deployChild) error
+	serve    func(ctx context.Context, url string) (DeployVersion, error)
+	exitFile func(path string) ([]byte, error)
+	dirIs    func(path string) bool
 }
 
-// Spawn execs `timeout 900 bash <root>/skills/control-plane/setup.sh` detached.
-func (s *setupDeploy) Spawn(ctx context.Context) error {
+// Spawn starts `timeout 900 bash <root>/skills/control-plane/setup.sh` in a
+// transient unit and answers where the child's record lands. The child starts in
+// the record root and carries the checkout-anchor environment (AC1/AC3), and its
+// PATH is the login-equivalent one: the service PATH the unit carries, plus the
+// login dirs it lacks — setup.sh calls docker, go, systemctl, and curl by name,
+// and the unit's PATH carries neither /usr/sbin nor $HOME/bin.
+func (s *setupDeploy) Spawn(ctx context.Context, rel DeployRelease) (DeployChildRecord, error) {
 	script, err := pluginFile(s.root, "skills/control-plane/setup.sh")
 	if err != nil {
-		return err
+		return DeployChildRecord{}, err
 	}
-	return s.spawn(ctx, []string{"timeout", strconv.Itoa(detachedSetupTimeout),
-		"bash", script})
+	root, err := s.mroot()
+	if err != nil {
+		return DeployChildRecord{}, err
+	}
+	rec := deployRecordFor(root, rel.Version)
+	if err := os.MkdirAll(filepath.Dir(rec.LogPath), 0o755); err != nil {
+		return rec, fmt.Errorf("chief: the deploy log directory %s is unwritable: %w",
+			filepath.Dir(rec.LogPath), err)
+	}
+	home, err := defaultHome()
+	if err != nil {
+		return rec, err
+	}
+	env := []string{
+		"PATH=" + loginEquivalentPath(os.Getenv("PATH"), home, s.dirIsOrOSStat()),
+		// The child's checkout anchor: preflight.sh reads $DEVTEAM_CP_MROOT for
+		// the checkout and setup.sh reads $DEVTEAM_MROOT for the journal, the
+		// plugin root, and the pid file. A transient user unit starts in $HOME,
+		// where no control-plane/go.mod resolves (SPEC-043 M5, CDT-666).
+		deployCpMrootEnv + "=" + root,
+		deployMrootEnv + "=" + root,
+	}
+	// The record database chiefd is serving is the one the deploy must probe:
+	// forward it when the service environment names one, and name nothing
+	// otherwise, so setup.sh falls back to $MROOT/.claude/runs/run.db.
+	if db := strings.TrimSpace(os.Getenv(deployRunDBEnv)); db != "" {
+		env = append(env, deployRunDBEnv+"="+db)
+	}
+	return rec, s.start(ctx, deployChild{
+		unit: rec.Unit,
+		dir:  root,
+		log:  rec.LogPath,
+		exit: rec.ExitPath,
+		env:  env,
+		argv: []string{"timeout", strconv.Itoa(detachedSetupTimeout), "bash", script},
+	})
+}
+
+// dirIsOrOSStat answers the seam's directory probe: the injected one when the
+// test set it, the real filesystem otherwise.
+func (s *setupDeploy) dirIsOrOSStat() func(string) bool {
+	if s.dirIs != nil {
+		return s.dirIs
+	}
+	return pathIsDir
+}
+
+// Exit reads the exit code the deploy child stamped for one release. No readable
+// stamp is no exit code: the child is still running, and the leg keeps waiting
+// for the served identity (AC2). A stamp that reads as no integer is an error —
+// a half-written stamp proves nothing about the deploy.
+func (s *setupDeploy) Exit(_ context.Context, version string) (DeployExit, error) {
+	root, err := s.mroot()
+	if err != nil {
+		return DeployExit{}, err
+	}
+	read := s.exitFile
+	if read == nil {
+		read = readFile
+	}
+	raw, err := read(deployExitPath(root, version))
+	if err != nil {
+		return DeployExit{}, nil
+	}
+	code, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return DeployExit{}, fmt.Errorf("chief: the deploy exit stamp %s is no integer: %w",
+			deployExitPath(root, version), err)
+	}
+	return DeployExit{Code: code, Recorded: true}, nil
 }
 
 // Version reads GET /v1/version of the served chiefd. The read is bounded: a
@@ -797,6 +926,316 @@ func (s *setupDeploy) Version(ctx context.Context) (DeployVersion, error) {
 	defer cancel()
 	return s.serve(callCtx, s.httpURL)
 }
+
+// deployRecordFor names one release's deploy record under the record root: the
+// log its stdout and stderr ride, the exit stamp it writes, and the transient
+// unit it runs under.
+func deployRecordFor(root, version string) DeployChildRecord {
+	return DeployChildRecord{
+		LogPath:  deployLogPath(root, version),
+		ExitPath: deployExitPath(root, version),
+		Unit:     deployUnitName(version),
+	}
+}
+
+// deployUnitName names the transient systemd user unit one release's deploy child
+// runs under, outside dev-team-chiefd.service's cgroup (AC3). One helper names it
+// for the record and for the leg's rows.
+func deployUnitName(version string) string {
+	return "dev-team-chief-deploy-" + tagVersion(version)
+}
+
+// deployLogPath is the deploy child's log for one release:
+// $MROOT/.claude/runs/chief/deploy/<version>.log (SPEC-063 ### CDT-908 AC2).
+func deployLogPath(root, version string) string {
+	return filepath.Join(root, filepath.FromSlash(deployLogDir),
+		tagVersion(version)+".log")
+}
+
+// deployExitPath is the exit stamp the deploy child writes beside its log — the
+// record the leg reads after its own unit has restarted.
+func deployExitPath(root, version string) string {
+	return strings.TrimSuffix(deployLogPath(root, version), ".log") + ".exit"
+}
+
+// loginEquivalentPath answers the PATH the deploy child starts with: the parent's
+// PATH, then every login-shell directory it lacks (SPEC-063 ### CDT-908 AC1). The
+// dirs are appended, never prepended, so the unit's own dirs keep precedence, and
+// a dir that does not exist is not named.
+func loginEquivalentPath(base, home string, isDir func(string) bool) string {
+	dirs := loginPathDirs(home)
+	kept := []string(nil)
+	for _, e := range strings.Split(strings.Trim(base, ":"), ":") {
+		if e != "" {
+			kept = append(kept, e)
+		}
+	}
+	out := append(kept, loginDirs(base, dirs, isDir)...)
+	return strings.Join(out, ":")
+}
+
+// loginHomePathDirs are the invoking user's own tool dirs, named under $HOME and
+// in login-shell precedence. Paired with units.sh's CP_LOGIN_HOME_PATH_DIRS by
+// TestTheLoginPathPolicyPairsTheShellLookup — the one login-path policy ships as
+// two implementations (bash and Go) over one pinned list.
+var loginHomePathDirs = []string{"bin", ".local/bin", ".grok/bin"}
+
+// loginSystemPathDirs mirrors units.sh's CP_LOGIN_SYSTEM_PATH_DIRS.
+var loginSystemPathDirs = []string{"/usr/local/sbin", "/usr/sbin",
+	"/usr/local/bin", "/usr/bin", "/bin"}
+
+// loginPathDirs answers the login-equivalent dirs in policy order: the user's own
+// dirs first, then the system dirs a login shell adds.
+func loginPathDirs(home string) []string {
+	dirs := make([]string, 0, len(loginHomePathDirs)+len(loginSystemPathDirs))
+	if strings.TrimSpace(home) != "" {
+		for _, d := range loginHomePathDirs {
+			dirs = append(dirs, home+"/"+d)
+		}
+	}
+	return append(dirs, loginSystemPathDirs...)
+}
+
+// loginDirs answers the login dirs one PATH value lacks, in loginPathDirs order,
+// skipping the dirs that do not exist.
+func loginDirs(base string, dirs []string, isDir func(string) bool) []string {
+	var out []string
+	for _, d := range dirs {
+		if d == "" || pathInList(base, d) || !isDir(d) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// pathInList reports whether one PATH value already names one directory.
+func pathInList(pathValue, dir string) bool {
+	for _, e := range strings.Split(pathValue, ":") {
+		if strings.TrimSuffix(e, "/") == strings.TrimSuffix(dir, "/") {
+			return true
+		}
+	}
+	return false
+}
+
+// deployToolRule is one entry of the deploy child's tool policy: the command
+// AC1 names, whether a missing lookup blocks the deploy, and the fallback
+// setup.sh documents for it. The policy is the AC1 list read against the script:
+// a tool with a fallback the script always carries is named in the preflight's
+// row, and a missing one never blocks a deploy that would install.
+type deployToolRule struct {
+	tool     string
+	required bool
+	fallback string
+}
+
+// deployToolPolicy covers every tool SPEC-063 ### CDT-908 AC1 names, in AC1's
+// order, plus git (the build stamp and the checkout reads call it by name).
+var deployToolPolicy = []deployToolRule{
+	{tool: "docker", required: true},
+	// The build resolves its toolchain INSIDE the pinned image: units.sh cp_build
+	// passes `go build` to `docker run … "$CP_IMAGE"`, so no host go is on the
+	// deploy path. AC1 names `go` "where the toolchain is resolved on the host";
+	// on this path it is not, so a host lookup is named, never required.
+	{tool: "go", fallback: "the build runs inside the pinned image (units.sh cp_build)"},
+	{tool: "systemctl", required: true},
+	{tool: "curl", fallback: "wget (setup.sh cp_served_version_read)"},
+	{tool: "jq", fallback: "the awk JSON reader (setup.sh cp_json_field)"},
+	{tool: "sqlite3", fallback: "the plain file copy (setup.sh cp_db_copy)"},
+	{tool: "timeout", required: true},
+	{tool: "bash", required: true},
+	{tool: "git", required: true},
+}
+
+// deployRequiredTools is the blocking half of deployToolPolicy: the interpreter,
+// the container build binary, systemctl for the unit restart, the bound `timeout`
+// it runs under, and git. A test swaps this list to name its own fixture set.
+var deployRequiredTools = deployToolNames(true)
+
+// deployFallbackTools is the named-with-fallback half of deployToolPolicy.
+var deployFallbackTools = deployToolNames(false)
+
+// deployToolNames answers the tools of one half of the policy.
+func deployToolNames(required bool) []string {
+	var out []string
+	for _, r := range deployToolPolicy {
+		if r.required == required {
+			out = append(out, r.tool)
+		}
+	}
+	return out
+}
+
+// deployFallbackFor answers the documented fallback of one tool, and the empty
+// string when the tool is a blocking one.
+func deployFallbackFor(tool string) string {
+	for _, r := range deployToolPolicy {
+		if r.tool == tool {
+			return r.fallback
+		}
+	}
+	return ""
+}
+
+// missingTools answers the required deploy tools that resolve in no directory of
+// one PATH value — the preflight AC4 runs before a run is suspended and before
+// setup.sh is spawned.
+func missingTools(pathValue string, isExec func(path string) bool) []string {
+	return missingToolsFrom(deployRequiredTools, pathValue, isExec)
+}
+
+// missingNamedTools answers the policy's named-with-fallback tools that resolve in
+// no directory: named in the preflight's row, never a block (AC1).
+func missingNamedTools(pathValue string, isExec func(path string) bool) []string {
+	return missingToolsFrom(deployFallbackTools, pathValue, isExec)
+}
+
+// missingToolsFrom answers the tools of one policy half that resolve in no
+// directory of a PATH value, in the policy's own order.
+func missingToolsFrom(tools []string, pathValue string,
+	isExec func(path string) bool) []string {
+	var missing []string
+	for _, tool := range tools {
+		if toolPathInList(pathValue, tool, isExec) == "" {
+			missing = append(missing, tool)
+		}
+	}
+	return missing
+}
+
+// toolPathInList answers the file one PATH value resolves one command to, and the
+// empty string when it resolves to none. An empty entry is no directory: it is
+// never the current working directory.
+func toolPathInList(pathValue, tool string, isExec func(path string) bool) string {
+	if strings.ContainsRune(tool, '/') {
+		return ""
+	}
+	for _, dir := range strings.Split(pathValue, ":") {
+		if dir == "" {
+			continue
+		}
+		candidate := filepath.Join(dir, tool)
+		if isExec(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// pathIsDir reports a directory that exists.
+func pathIsDir(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
+}
+
+// pathIsExec reports the file one command resolves to: it exists, it is no
+// directory, and it carries an executable bit (preflight.sh reads a
+// non-executable file on PATH as no tool at all — the same reading).
+func pathIsExec(path string) bool {
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() {
+		return false
+	}
+	return st.Mode().Perm()&0o111 != 0
+}
+
+// deployChild names the child the spawn seam must start: the argv it runs, the
+// extra environment it starts with, the file its stdout and stderr ride, the file
+// it stamps its exit code into, and the transient unit it runs under.
+type deployChild struct {
+	unit string
+	dir  string
+	argv []string
+	env  []string
+	log  string
+	exit string
+}
+
+// deployChildScript is the child's own shell: run the deploy argv, stamp the exit
+// code where the leg can read it after chiefd's unit has restarted, and exit with
+// the child's own code. The argv rides as "$@" — the values are never assembled
+// into the script text (AGENTS.md § Code Conventions).
+const deployChildScript = `code=0
+"$@" || code=$?
+if [ -n "${` + deployExitEnv + `:-}" ]; then
+	printf '%s\n' "$code" > "${` + deployExitEnv + `}" || :
+fi
+exit "$code"`
+
+// startDetachedUnit starts one deploy child in a transient systemd user unit,
+// outside dev-team-chiefd.service's own cgroup, so the chiefd restart setup.sh
+// performs signals nothing of the build, install, and restart that is running
+// (SPEC-063 ### CDT-908 AC3). stdout and stderr append to the child's log, and
+// `systemd-run --collect` garbage-collects the unit when it exits. The default
+// behind setupDeploy.start.
+func startDetachedUnit(ctx context.Context, child deployChild) error {
+	if len(child.argv) == 0 {
+		return fmt.Errorf("chief: the deploy spawn needs an argv")
+	}
+	if strings.TrimSpace(child.log) == "" || strings.TrimSpace(child.unit) == "" {
+		return fmt.Errorf("chief: the deploy spawn needs a unit name and a log path")
+	}
+	// systemd parses `append:<path>` and `WorkingDirectory=<path>` by word, so a
+	// value carrying whitespace names a path the unit will not open: the record
+	// root is refused out loud rather than started into a unit that writes
+	// nowhere.
+	for _, v := range []struct{ name, value string }{
+		{"unit name", child.unit}, {"deploy log", child.log},
+		{"exit stamp", child.exit}, {"working directory", child.dir},
+	} {
+		if strings.ContainsAny(v.value, " \t\n") {
+			return fmt.Errorf(
+				"chief: the deploy spawn needs a %s with no whitespace, got %q",
+				v.name, v.value)
+		}
+	}
+	if _, err := exec.LookPath("systemd-run"); err != nil {
+		return fmt.Errorf("chief: systemd-run is not on PATH, so the deploy child "+
+			"cannot start outside %s: %w", chiefUnitName, err)
+	}
+	argv := deployUnitArgv(child)
+	runCtx, cancel := context.WithTimeout(ctx, deploySpawnBound)
+	defer cancel()
+	if _, err := runArgv(runCtx, "systemd-run deploy", nil, argv...); err != nil {
+		return err
+	}
+	return nil
+}
+
+// deployUnitArgv is the `systemd-run --user` argv that starts one deploy child:
+// the transient unit's name, the directory it starts in, its stdout and stderr
+// appended to the release's deploy log, the exit stamp it writes, the child's
+// environment, and the child's argv behind `--` — every value an argv entry of
+// its own, never assembled shell text (AGENTS.md § Code Conventions).
+//
+// The working directory is no decoration: a transient user unit starts in $HOME
+// (systemd-run's `--same-dir` default is the caller's cwd, and chiefd's caller is
+// the user manager), where `preflight.sh`'s checkout check resolves no
+// `control-plane/go.mod` and the install refuses with rc=63 before the build
+// (SPEC-063 ### CDT-908 AC1/AC3). The record root is both the working directory
+// and the environment's checkout anchor, so the child resolves the same tree
+// chiefd's own unit stamps (SPEC-043 M5, CDT-666).
+func deployUnitArgv(child deployChild) []string {
+	argv := []string{"systemd-run", "--user", "--quiet", "--collect",
+		"--unit=" + child.unit,
+		"--property=StandardOutput=append:" + child.log,
+		"--property=StandardError=append:" + child.log,
+		"--setenv=" + deployExitEnv + "=" + child.exit,
+	}
+	if strings.TrimSpace(child.dir) != "" {
+		argv = append(argv, "--property=WorkingDirectory="+child.dir)
+	}
+	for _, e := range child.env {
+		argv = append(argv, "--setenv="+e)
+	}
+	argv = append(argv, "--", "bash", "-c", deployChildScript, "chief-deploy")
+	return append(argv, child.argv...)
+}
+
+// chiefUnitName is the unit the deploy must escape: the service chiefd runs under
+// (KillMode=control-group), named in skills/control-plane/units.sh.
+const chiefUnitName = "dev-team-chiefd.service"
 
 // runArgv is the package's one argv runner: it execs one command under the
 // caller's context, with the extra environment entries when any, and answers
@@ -873,24 +1312,59 @@ func defaultHome() (string, error) {
 	return os.UserHomeDir()
 }
 
-// spawnDetached starts one argv in its own session, so a restart of the caller's
-// unit sends it no signal (SPEC-063 ### CDT-861 AC7). The child's output is
-// discarded: the deploy's record is the journal and /v1/version, never a pipe
-// that dies with the parent.
-func spawnDetached(_ context.Context, argv []string) error {
-	if len(argv) == 0 {
-		return fmt.Errorf("chief: spawn needs an argv")
+// deployChildPath answers the PATH the deploy child starts with for a preflight
+// that runs in chiefd's own process: the service PATH plus the login dirs it
+// lacks. No readable home names no user dir, so the preflight fails closed on the
+// tools a home would supply.
+func deployChildPath() string {
+	home, err := defaultHome()
+	if err != nil {
+		home = ""
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Stdout, cmd.Stderr = nil, nil
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("chief: spawn %s: %w", filepath.Base(argv[0]), err)
+	return loginEquivalentPath(os.Getenv("PATH"), home, pathIsDir)
+}
+
+// deployToolPreflight answers the required deploy tools that resolve in no
+// directory of the child's login-equivalent PATH (SPEC-063 ### CDT-908 AC4). The
+// preflight is a filesystem lookup: it starts no process, so a deploy that cannot
+// start is answered in the pass that finds it, never at the setup child's bound.
+func deployToolPreflight() []string {
+	return missingTools(deployChildPath(), pathIsExec)
+}
+
+// deployNamedToolPreflight answers the AC1 tools that setup.sh names a fallback
+// for, and that resolve in no directory of the child's environment: the row names
+// them, and a missing one blocks nothing (AC1).
+func deployNamedToolPreflight() []string {
+	return missingNamedTools(deployChildPath(), pathIsExec)
+}
+
+// deployLogTailBytes bounds one deploy-log read for a question's sentence: the
+// tail the operator reads, never the whole build log.
+const deployLogTailBytes = 8 << 10
+
+// deployLogTail answers the last lines of one deploy log — the lines a failed
+// deploy's question names (SPEC-063 ### CDT-908 AC2). An unreadable log is the
+// error the question names; a log with no lines is the empty answer.
+func deployLogTail(path string) (string, error) {
+	raw, err := readFile(path)
+	if err != nil {
+		return "", fmt.Errorf("chief: read %s: %w", path, err)
 	}
-	// The child outlives this process by design: nobody reaps it, and the
-	// deploy's proof is the served version, not the child's exit.
-	go func() { _ = cmd.Wait() }()
-	return nil
+	if len(raw) > deployLogTailBytes {
+		raw = raw[len(raw)-deployLogTailBytes:]
+	}
+	var lines []string
+	for _, line := range strings.Split(strings.TrimRight(string(raw), "\n"), "\n") {
+		if line = strings.TrimRight(line, "\r"); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	const tailLines = 10
+	if len(lines) > tailLines {
+		lines = lines[len(lines)-tailLines:]
+	}
+	return strings.Join(lines, " | "), nil
 }
 
 // servedVersion reads one GET and decodes the served build identity

@@ -117,6 +117,13 @@ CP_SETUP_LIB=$(CDPATH= cd -- "$CP_SETUP_DIR/../lib" && pwd)
 # shellcheck source=units.sh
 . "$CP_SETUP_DIR/units.sh"
 
+# SPEC-063 ### CDT-908 AC1: this script is also the child chiefd spawns to deploy
+# itself, and that child inherits dev-team-chiefd.service's PATH — the service
+# PATH, with no login shell behind it. Resolve the toolchain explicitly before
+# anything calls a tool by name. A login shell carries these dirs already
+# (~/.bashrc), so a manual install sees no change.
+cp_extend_path
+
 # The fixed probe run id (SPEC-043 M11). Every branch of the probe flow keys on
 # it; a second run id would spawn a second supervised run on the node.
 CP_PROBE_RUN_ID='devteam-setup-probe'

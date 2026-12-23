@@ -21067,6 +21067,56 @@ func TestThePostReleaseStepWordsPairTheClosedStepSet(t *testing.T) {
 	}
 }
 
+// SPEC-063 ### CDT-908 AC6: every deploy outcome chiefd journals has a plain word
+// on the page, and the page words no outcome chiefd never journals. The new
+// deploy readings — the tool preflight, the deploy the watch did not spawn, and
+// the child's exit code — ride the closed `deploy` step and the closed `repair`
+// kind, so the page's pair is the outcome table, not a new step word.
+func TestTheDeployOutcomeWordsPairTheClosedOutcomeSet(t *testing.T) {
+	js := webAsset(t, "app.js")
+	words := jsQuotedStringMap(t, js,
+		`(?s)const RELEASE_DEPLOY_OUTCOME_WORDS = \{(.*?)\};`)
+	step := jsStringConst(t, js, `const RELEASE_DEPLOY_STEP = "([^"]*)";`)
+	if step != "deploy" {
+		t.Errorf("the deploy outcome table is keyed to step %q, want %q", step, "deploy")
+	}
+	if len(words) != len(chief.DeployOutcomes) {
+		t.Errorf("app.js words %d deploy outcomes, want the closed set's %d",
+			len(words), len(chief.DeployOutcomes))
+	}
+	known := map[string]bool{}
+	for _, outcome := range chief.DeployOutcomes {
+		known[outcome] = true
+		word, ok := words[outcome]
+		if !ok || strings.TrimSpace(word) == "" {
+			t.Errorf("app.js words no deploy outcome %q (SPEC-063 ### CDT-908 AC6)",
+				outcome)
+		}
+	}
+	for outcome := range words {
+		if !known[outcome] {
+			t.Errorf("the deploy outcome table words %q, an outcome chiefd never "+
+				"journals (SPEC-063 ### CDT-908 AC6)", outcome)
+		}
+	}
+	// The CDT-908 readings are worded in the operator's words, not the token.
+	for outcome, want := range map[string]string{
+		"external": "outside",
+		"exit":     "exit",
+		"tools":    "tool",
+	} {
+		if !strings.Contains(strings.ToLower(words[outcome]), want) {
+			t.Errorf("the %q outcome word = %q, want it to name %q", outcome,
+				words[outcome], want)
+		}
+	}
+	// The step reading consults the outcome table: one table, one word per row.
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function releaseStepsReading\(steps\) \{.*releaseOutcomeWord\(`))
+	mustMatch(t, "app.js", js, regexp.MustCompile(
+		`(?s)function releaseOutcomeWord\(step, outcome\) \{.*RELEASE_DEPLOY_OUTCOME_WORDS`))
+}
+
 // releasePinRules are the shipped constants the episode renderers read: the fact
 // labels, the step word table, the episode prefix, and the shared operator word.
 type releasePinRules struct {
@@ -21074,18 +21124,25 @@ type releasePinRules struct {
 	words                             map[string]string
 	prefix                            string
 	operator                          string
+	// deployStep and outcomes are the deploy step's outcome word table
+	// (SPEC-063 ### CDT-908 AC6).
+	deployStep string
+	outcomes   map[string]string
 }
 
 func releasePinRulesFor(t *testing.T, js string) releasePinRules {
 	t.Helper()
 	rules := releasePinRules{
-		release:  jsStringConst(t, js, `const RELEASE_FACT_RELEASE = "([^"]*)";`),
-		tickets:  jsStringConst(t, js, `const RELEASE_FACT_TICKETS = "([^"]*)";`),
-		steps:    jsStringConst(t, js, `const RELEASE_FACT_STEPS = "([^"]*)";`),
-		question: jsStringConst(t, js, `const RELEASE_FACT_QUESTION = "([^"]*)";`),
-		words:    jsQuotedStringMap(t, js, `(?s)const TIMELINE_RELEASE_WORDS = \{(.*?)\};`),
-		prefix:   jsStringConst(t, js, `const TIMELINE_RELEASE_PREFIX = "([^"]*)";`),
-		operator: jsStringConst(t, js, `const TIMELINE_QUESTION_WORD = "([^"]*)";`),
+		release:    jsStringConst(t, js, `const RELEASE_FACT_RELEASE = "([^"]*)";`),
+		tickets:    jsStringConst(t, js, `const RELEASE_FACT_TICKETS = "([^"]*)";`),
+		steps:      jsStringConst(t, js, `const RELEASE_FACT_STEPS = "([^"]*)";`),
+		question:   jsStringConst(t, js, `const RELEASE_FACT_QUESTION = "([^"]*)";`),
+		words:      jsQuotedStringMap(t, js, `(?s)const TIMELINE_RELEASE_WORDS = \{(.*?)\};`),
+		prefix:     jsStringConst(t, js, `const TIMELINE_RELEASE_PREFIX = "([^"]*)";`),
+		operator:   jsStringConst(t, js, `const TIMELINE_QUESTION_WORD = "([^"]*)";`),
+		deployStep: jsStringConst(t, js, `const RELEASE_DEPLOY_STEP = "([^"]*)";`),
+		outcomes: jsQuotedStringMap(t, js,
+			`(?s)const RELEASE_DEPLOY_OUTCOME_WORDS = \{(.*?)\};`),
 	}
 	rules.words[rules.prefix+jsStringConst(t, js,
 		`const TIMELINE_QUESTION_STEP = "([^"]*)";`)] = rules.operator
@@ -21116,7 +21173,7 @@ func readReleaseEpisodeFacts(rules releasePinRules, d chief.RunDetail) [][2]stri
 			continue
 		}
 		if s.Outcome != "" {
-			word += ": " + s.Outcome
+			word += ": " + releaseOutcomeWord(rules, s.Step, s.Outcome)
 		}
 		steps = append(steps, word)
 	}
@@ -21126,6 +21183,18 @@ func readReleaseEpisodeFacts(rules releasePinRules, d chief.RunDetail) [][2]stri
 		{rules.steps, strings.Join(steps, " · ")},
 		{rules.question, ep.Question},
 	}
+}
+
+// releaseOutcomeWord mirrors app.js's releaseOutcomeWord: the deploy step's
+// outcomes print the table's plain words, every other step prints its own token.
+func releaseOutcomeWord(rules releasePinRules, step, outcome string) string {
+	if step != rules.deployStep {
+		return outcome
+	}
+	if word, ok := rules.outcomes[outcome]; ok && word != "" {
+		return word
+	}
+	return outcome
 }
 
 // readReleaseEpisodeMeta mirrors app.js's releaseEpisodeMeta: the episode row's

@@ -4352,14 +4352,47 @@ function releaseStepWord(step) {
   return TIMELINE_RELEASE_WORDS[`${TIMELINE_RELEASE_PREFIX}${step}`] || step || "";
 }
 
+// The deploy step's outcome words (SPEC-063 ### CDT-908 AC6). Every deploy
+// outcome chiefd journals (chief/releasewatch.go's DeployOutcomes — the closed
+// set the web_test pin pairs with this table) rides the closed `deploy` step and
+// the closed `repair` kind; the page words each one in plain operator language.
+// An outcome the table has no word for keeps its own token: the page names it, it
+// guesses nothing.
+const RELEASE_DEPLOY_STEP = "deploy";
+const RELEASE_DEPLOY_OUTCOME_WORDS = {
+  "tools": "Deploy tools resolved",
+  "checkout": "Checkout at the release commit",
+  "fast-forwarded": "Checkout fast-forwarded",
+  "suspend-intent": "Run next in the suspend set",
+  "suspended": "Run suspended for the deploy",
+  "refused": "Deploy verb refused",
+  "intent": "Deploy intended",
+  "spawned": "Deploy child started",
+  "failed": "Deploy child refused to start",
+  "external": "Release deployed outside the watch",
+  "waiting_version": "Waiting for the served version",
+  "exit": "Deploy child exit recorded",
+  "blocked": "Deploy blocked",
+  "unblocked": "Deploy question cleared",
+};
+
+// releaseOutcomeWord words one episode step's outcome: the deploy step's outcomes
+// get the table's plain words, every other step prints its own answer token.
+function releaseOutcomeWord(step, outcome) {
+  if (step !== RELEASE_DEPLOY_STEP) return outcome;
+  return RELEASE_DEPLOY_OUTCOME_WORDS[outcome] || outcome;
+}
+
 // releaseStepsReading words every step the episode walked, in journal order:
 // "Release watched · Release CI: green · Release hygiene". A step that answered
-// names its own outcome beside its word; a step with no answer words alone.
+// names its own answer beside its word; a step with no answer words alone.
 function releaseStepsReading(steps) {
   return (steps || []).map((s) => {
     const word = releaseStepWord(s && s.step);
     if (!word) return "";
-    return s.outcome ? `${word}: ${s.outcome}` : word;
+    return s.outcome
+      ? `${word}: ${releaseOutcomeWord(s.step, s.outcome)}`
+      : word;
   }).filter(Boolean).join(" · ");
 }
 

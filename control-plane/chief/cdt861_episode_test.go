@@ -253,21 +253,47 @@ func (f *cdt861Plugin) calls() (marketplace, updates int) {
 	return f.marketplace, f.updates
 }
 
-// cdt861Deploy is the SelfDeploy seam: the detached setup child and the served
-// identity the restarted service answers.
+// cdt861Deploy is the SelfDeploy seam: the detached setup child, the served
+// identity the restarted service answers, and the child's exit stamp.
 type cdt861Deploy struct {
 	mu       sync.Mutex
 	spawns   int
 	spawnErr error
-	ver      DeployVersion
-	verErr   error
+	// rel is the release the last spawn was asked to deploy, rec its record.
+	rel []DeployRelease
+	rec DeployChildRecord
+	// spawned gates the served identity: the release is installed only from the
+	// spawn on, so a fixture that never spawns reads the pre-deploy service
+	// (SPEC-063 ### CDT-908 AC5's external-deploy pair).
+	spawned bool
+	// preVer is the identity the service answers before the deploy child starts.
+	preVer DeployVersion
+	ver    DeployVersion
+	verErr error
+	// exit is the child's stamped exit code; exitErr is the refusal of a stamp
+	// that reads as no integer (SPEC-063 ### CDT-908 AC2).
+	exit    DeployExit
+	exitErr error
 }
 
-func (f *cdt861Deploy) Spawn(context.Context) error {
+func (f *cdt861Deploy) Spawn(_ context.Context, rel DeployRelease) (DeployChildRecord, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.spawns++
-	return f.spawnErr
+	f.rel = append(f.rel, rel)
+	if f.spawnErr != nil {
+		return DeployChildRecord{}, f.spawnErr
+	}
+	f.spawned = true
+	rec := f.rec
+	if rec.LogPath == "" {
+		rec = DeployChildRecord{
+			LogPath:  "/record/.claude/runs/chief/deploy/" + rel.Version + ".log",
+			ExitPath: "/record/.claude/runs/chief/deploy/" + rel.Version + ".exit",
+			Unit:     "dev-team-chief-deploy-" + rel.Version,
+		}
+	}
+	return rec, nil
 }
 
 func (f *cdt861Deploy) Version(context.Context) (DeployVersion, error) {
@@ -276,7 +302,18 @@ func (f *cdt861Deploy) Version(context.Context) (DeployVersion, error) {
 	if f.verErr != nil {
 		return DeployVersion{}, f.verErr
 	}
+	// The release is installed only from the deploy child's spawn on: before it,
+	// the service answers the build it is running (SPEC-063 ### CDT-908 AC5).
+	if !f.spawned {
+		return f.preVer, nil
+	}
 	return f.ver, nil
+}
+
+func (f *cdt861Deploy) Exit(context.Context, string) (DeployExit, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.exit, f.exitErr
 }
 
 func (f *cdt861Deploy) spawnCalls() int {
@@ -303,8 +340,18 @@ type cdt861Fix struct {
 	// setupBound is the fixture's post-restart identity window (the deploy
 	// seam's `timeout 900`, shortened so a test moves the clock, not sleeps).
 	setupBound time.Duration
-	at         time.Time
-	ctx        context.Context
+	// startBound is the fixture's AC4 start budget (SPEC-063 ### CDT-908); zero
+	// is the shipped 60 s.
+	startBound time.Duration
+	// deployMissing is the deploy child's tool-preflight reading, and logTail
+	// the tail of its log (SPEC-063 ### CDT-908 AC1/AC2/AC4).
+	deployMissing []string
+	// namedMissing is the fallback-tool reading (SPEC-063 ### CDT-908 AC1): the
+	// AC1 tools with a documented fallback that resolve in no directory.
+	namedMissing []string
+	logTail      string
+	at           time.Time
+	ctx          context.Context
 }
 
 // cdt861Release seeds the newest release: the tagged commit on origin/master, a
@@ -326,8 +373,13 @@ func cdt861Release(t *testing.T) *cdt861Fix {
 			DatabaseID: "5001", HeadSHA: cdt861SHA, Status: "completed",
 			Conclusion: "success", URL: cdt861RunURL,
 		}}},
-		plugin:    &cdt861Plugin{installed: "2.10.19"},
-		deploy:    &cdt861Deploy{ver: DeployVersion{Commit: cdt861SHA, PluginVersion: cdt861Version}},
+		plugin: &cdt861Plugin{installed: "2.10.19"},
+		deploy: &cdt861Deploy{
+			// The service answers the previous build until the deploy child
+			// installs the release (SPEC-063 ### CDT-908 AC5).
+			preVer: DeployVersion{Commit: cdt861PrevSHA, PluginVersion: "2.10.18"},
+			ver:    DeployVersion{Commit: cdt861SHA, PluginVersion: cdt861Version},
+		},
 		phone:     &fakePhone{},
 		nodeAgent: &fakeAgent{}}
 	f.c = f.newChief()
@@ -345,8 +397,17 @@ func (f *cdt861Fix) newChief() *Chief {
 	if f.setupBound > 0 {
 		opts = append(opts, WithDeploySetupBound(f.setupBound))
 	}
+	if f.startBound > 0 {
+		opts = append(opts, WithDeployStartBound(f.startBound))
+	}
 	c := NewWithAdapter(f.eng, &hostadapter.Adapter{Agent: f.nodeAgent}, opts...)
 	c.gitRun = f.git.run
+	// The deploy child's tool environment and its log tail are seams too: the
+	// fixtures name the reading, they never read the host's PATH (SPEC-063
+	// ### CDT-908 AC1/AC4 pins own the real lookups).
+	c.deployTools = func() []string { return f.deployMissing }
+	c.deployNamedTools = func() []string { return f.namedMissing }
+	c.deployLogTail = func(string) (string, error) { return f.logTail, nil }
 	c.StartWait = 5 * time.Second
 	return c
 }

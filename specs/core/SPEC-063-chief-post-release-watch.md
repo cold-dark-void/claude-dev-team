@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-12-22
 
-**Covers**: `control-plane/chief/releasewatch.go` (new), `control-plane/chief/cdt861_*_test.go` (new), `control-plane/chief/halts.go` (watch pass), `control-plane/chief/board.go`, `control-plane/chief/boardcache.go`, `control-plane/chief/recovery.go` (episode row and question projection), `control-plane/chief/chief.go`, `control-plane/chief/seams.go` (`gh`, plugin CLI, `setup.sh`, `installed_plugins.json`, checkout seams), `control-plane/chief/actions.go` (suspend/resume for the deploy leg), `control-plane/chief/api.go`; `control-plane/cmd/chiefd/main.go`; `control-plane/cmd/chiefd/web/app.js` + `control-plane/cmd/chiefd/web_test.go` (post-release words and closed-map pins); `control-plane/test.sh` (suite entry). Unchanged: `skills/control-plane/setup.sh`, `skills/control-plane/SKILL.md` (manual-install behavior), `.github/workflows/smoke.yml` (CI workflow). `docs/internal/control-plane/record-ownership.md` gains no new record path: the episode is journal row 12 and the page uses row 15.
+**Covers**: `control-plane/chief/releasewatch.go` (new), `control-plane/chief/cdt861_*_test.go` (new), `control-plane/chief/halts.go` (watch pass), `control-plane/chief/board.go`, `control-plane/chief/boardcache.go`, `control-plane/chief/recovery.go` (episode row and question projection), `control-plane/chief/chief.go`, `control-plane/chief/seams.go` (`gh`, plugin CLI, `setup.sh` deploy spawn/log seam, `installed_plugins.json`, checkout seams), `control-plane/chief/actions.go` (suspend/resume for the deploy leg), `control-plane/chief/api.go`; `control-plane/cmd/chiefd/main.go`; `control-plane/cmd/chiefd/web/app.js` + `control-plane/cmd/chiefd/web_test.go` (post-release words and closed-map pins); `control-plane/chief/cdt908_*_test.go` and `control-plane/test-cdt908-self-deploy.sh` (CDT-908 deploy-leg lane); `control-plane/test.sh` (suite entry); `skills/control-plane/setup.sh` and `skills/control-plane/units.sh` tool resolution only (CDT-908: what `setup.sh` needs to run without a login shell). Unchanged: `skills/control-plane/setup.sh` manual-install behavior and flags, `skills/control-plane/SKILL.md` (manual-install behavior), `.github/workflows/smoke.yml` (CI workflow). `docs/internal/control-plane/record-ownership.md` gains no new record path: the episode is journal row 12 and the page uses row 15; the deploy log lives under the git-ignored `.claude/runs/chief/deploy/`.
 
 ---
 
@@ -316,6 +316,85 @@ Considered and rejected:
   ship-gate failure in tests this diff does not touch is named and not fixed
   here.
 
+### CDT-908
+
+- **AC1.** The `setup.sh` child the watch spawns finds every tool it needs
+  under the chiefd unit's service PATH (on this node
+  `/home/devteam/.grok/bin:/home/devteam/.local/bin:/usr/local/bin:/usr/bin`,
+  which lacks `/usr/sbin` and `/home/devteam/bin`). Every external tool the
+  deploy path invokes — the container build binary (`docker` on this node), `go`
+  where the toolchain is resolved on the host, and the commands `setup.sh`
+  already calls by name (`systemctl`, `curl`, `jq`, `sqlite3`, `timeout`,
+  `bash`) — resolves to an executable from the child environment: either
+  `setup.sh` resolves the toolchain explicitly or the watch supplies a
+  login-equivalent PATH. `setup.sh` manual-install behavior and flags are
+  unchanged. Tested with the unit's exact PATH, including a fixture where a
+  required tool exists only in a login-only directory.
+  Tool policy (TL round 1, CDT-908): the child's PATH is the service PATH plus
+  the login dirs it lacks (`$HOME/bin`, `$HOME/.local/bin`, `$HOME/.grok/bin`,
+  `/usr/local/sbin`, `/usr/sbin`, `/usr/local/bin`, `/usr/bin`, `/bin` — one
+  policy, mirrored by `units.sh` `cp_extend_path` and pinned pair-for-pair). A
+  tool with no fallback in the script blocks a missing lookup: `bash`, `docker`,
+  `git`, `systemctl`, `timeout`. Each remaining AC1 name is resolved by a path
+  the script carries, so the preflight names it in its row and blocks nothing:
+  `curl` on wget, `jq` on the awk JSON reader, `sqlite3` on the plain file copy,
+  and `go` because the build resolves its toolchain inside the pinned image
+  (`units.sh` `cp_build` passes `go build` to `docker run … "$CP_IMAGE"`) —
+  no host toolchain is on the deploy path.
+  Verify: bash control-plane/test-cdt908-self-deploy.sh
+- **AC2.** The deploy child's stdout and stderr go to
+  `$MROOT/.claude/runs/chief/deploy/<version>.log` (the release version, for
+  example `v2.10.26`); the watch records the log path and, once the child
+  exits, its exit code on the episode's deploy row. A failed deploy (non-zero
+  exit, `timeout` exit 124, or a `/v1/version` mismatch past the bound) opens a
+  needs-operator question that names the log path and the last lines of that
+  log. No child output is discarded.
+  Verify: bash control-plane/test-cdt908-self-deploy.sh
+- **AC3.** The deploy child runs outside `dev-team-chiefd.service`'s cgroup
+  (`KillMode=control-group`) — for example in a transient user scope or unit
+  created with `systemd-run --user` — so restarting chiefd inside the deploy
+  does not signal the child and the build, install, and restart run to
+  completion. A test with a throwaway user unit proves the child survives a
+  restart of its parent unit.
+  Verify: bash control-plane/test-cdt908-self-deploy.sh
+- **AC4.** A deploy that cannot start fails fast: before spawning, the watch
+  verifies the child can start (every required tool resolves under the child
+  environment and the build checkout is ready at the release commit). A
+  missing tool or wrong checkout raises its needs-operator question within
+  60 s, spawns no `setup.sh`, and resumes every run the leg suspended before
+  the question is served; it does not wait out the 900 s (`timeout 900`) bound.
+  Verify: bash control-plane/test-cdt908-self-deploy.sh
+- **AC5.** A deploy the watch did not spawn (for example the driver's own
+  `setup.sh`) is not treated as the watch's deploy on the next boot: when the
+  episode carries no spawn row and `/v1/version` already answers the release
+  commit and plugin version, the watch journals the deploy as an external
+  deployment and issues no suspend, no spawn, and no resume. It neither
+  suspends nor resumes runs for that deploy.
+  Verify: bash control-plane/test-cdt908-self-deploy.sh
+- **AC6.** Every new deploy outcome (external/already-served, failed child
+  with log path and exit code) is journaled on the closed `repair` kind for the
+  episode with no new event kind and no `schema_version` bump, and is worded in
+  the Chief UI word map; the closed-map test stays green.
+  Verify: bash control-plane/test-cdt908-self-deploy.sh
+- **AC7.** [process] (post-deploy) After this release, the driver verifies on
+  the next release that chiefd deploys itself with no driver action:
+  `setup.sh` started by the watch finds its tools, its output and exit code are
+  recorded under `.claude/runs/chief/deploy/<version>.log`, the child survives
+  the chiefd restart, `/v1/version` answers the release commit and plugin
+  version, and every run the watch suspended is resumed and alive. The driver
+  verifies after release.
+- **AC8.** [process] Shipped as one patch with `/release`; scope is the
+  release-watch deploy leg and what `setup.sh` needs to run without a login
+  shell (`setup.sh` manual-install behavior and flags unchanged;
+  `.github/workflows/smoke.yml` unchanged); tests use fakes and a throwaway
+  user unit and never touch the live chiefd; no run journal, `.db` file,
+  render, or shell-command-named file is committed; no new Linear projects or
+  tickets are created; any decision card that records an answer the driver sent
+  uses actor `claude-opus-driver` and `decided_by: operator`, autopilot-passed
+  gates stay `decided_by: auto`, and no card uses `decided_by: user`; a
+  ship-gate failure in tests this diff does not touch is named and not fixed
+  here.
+
 ## Scope notes
 
 - **Operator answers (binding, 2026-12-22):** (1) do not wait for idle —
@@ -355,20 +434,25 @@ Considered and rejected:
   `setup.sh`, or unmoved `last_output_ts` blocks with a question. The deploy
   leg resumes every run it suspended before serving the question.
 - **`setup.sh` and checkout.** `setup.sh` keeps its manual-install behavior and
-  flags unchanged; chiefd invokes it as-is. Its build stamp reads
-  `<checkout>/control-plane/VERSION` and `git -C <checkout> rev-parse --short
-  HEAD`; the deploy leg therefore requires the checkout at the release commit
-  before spawning it. The deploy child MUST outlive chiefd's unit restart:
-  spawn it detached and fold the outcome from the journal and `/v1/version`
-  after restart, with journal intent written before spawn.
+  flags unchanged; CDT-908 allows changing what `setup.sh` needs to run without
+  a login shell (explicit tool resolution, or the child environment's PATH).
+  Its build stamp reads `<checkout>/control-plane/VERSION` and `git -C
+  <checkout> rev-parse --short HEAD`; the deploy leg therefore requires the
+  checkout at the release commit before spawning it. The deploy child MUST
+  outlive chiefd's unit restart: run it outside the unit's cgroup (a transient
+  user scope or unit), redirect its stdout and stderr to
+  `.claude/runs/chief/deploy/<version>.log`, record the log path and exit code
+  for the episode row, and fold the outcome from the journal, the exit code,
+  and `/v1/version` after restart, with journal intent written before spawn.
 - **SPEC number collision.** `specs/core/` on this branch tops out at SPEC-061,
   so this ticket first took SPEC-062. The sibling worktree `feat/CDT-892` landed
   first with SPEC-062 (`SPEC-062-chiefd-read-model-and-journal-coalescing.md`),
   so this spec — the branch that lands second — renumbers to SPEC-063 at the
   `origin/master` merge (TDD Version History precedent, e.g. SPEC-057 from
   SPEC-056 at the CDT-855 seal).
-- **Out of scope.** No CI workflow change, no `setup.sh` manual-install change,
-  no Linear client, no new Linear projects or tickets, no new record path, no
+- **Out of scope.** No CI workflow change, no `setup.sh` manual-install
+  behavior or flag change (CDT-908 tool resolution / child env is in scope), no
+  Linear client, no new Linear projects or tickets, no new record path, no
   journal event kind or schema bump, no automatic fix or retry of foreign test
   failures.
 - **CDT-906 tag namespace and visible report.** On this node's default git
@@ -382,6 +466,31 @@ Considered and rejected:
   UI, so a watch that finds nothing is visible. The watch's CI/hygiene/plugin/
   deploy legs, the CI timeout, `.github/workflows/smoke.yml`, and `setup.sh`
   manual-install behavior are unchanged.
+- **Operator answers (binding, 2026-12-23, CDT-908):** (1) scope is the
+  release-watch deploy leg (`control-plane/chief/releasewatch.go`,
+  `control-plane/chief/seams.go`) and what `setup.sh` needs to run without a
+  login shell — no other product changes; (2) patch release with `/release`;
+  (3) a card recording an answer the driver sent uses actor
+  `claude-opus-driver` and `decided_by: operator`, autopilot-passed gates stay
+  `decided_by: auto`, never `user`; (4) never call `ask_user_question` and never
+  Read a PNG — halt and state what is needed; (5) ship-gate failures in tests
+  this diff does not touch are foreign — name them, do not fix here; (6) never
+  commit journals, `.db` files, renders, or files named after shell commands;
+  (7) do not run `setup.sh` against the live chiefd from inside the run — test
+  the deploy leg with fakes and a throwaway user unit.
+- **CDT-908 service PATH, cgroup, log, and external deploy.** Observed at scope
+  time on this node: the unit environment is
+  `PATH=/home/devteam/.grok/bin:/home/devteam/.local/bin:/usr/local/bin:/usr/bin`
+  and `KillMode=control-group`; `go` is `/usr/sbin/go`, `docker` is
+  `/home/devteam/bin/docker`, and the interactive shell's `.bashrc` adds
+  `/home/devteam/bin` and `/usr/sbin` — both absent from the service PATH.
+  `spawnDetached` sets `cmd.Stdout, cmd.Stderr = nil, nil` and `Setsid` leaves
+  the child in the unit's cgroup. The escape is a transient user scope/unit
+  (`systemd-run --user`; systemd 262 on this node), the child logs to
+  `.claude/runs/chief/deploy/<version>.log` and records its exit code, a deploy
+  that cannot start fails within 60 s (not at the 900 s bound), and a release
+  identity already served with no spawn row in the episode is an external
+  deploy: the watch journals it and suspends/resumes nothing.
 
 ## Test
 
@@ -394,6 +503,19 @@ Considered and rejected:
 - Red/green: on the pre-fix tree the episode pass, rerun, classification,
   hygiene, plugin update, deploy leg, and UI words are absent; the new pins
   fail and pass on the branch.
+- `bash control-plane/test-cdt908-self-deploy.sh` — CDT-908 lane: Go pins for
+  child tool resolution under the unit's exact PATH (including a tool present
+  only in a login-only directory), deploy log path and exit code, the
+  failed-deploy question naming the log tail, fast-fail within 60 s with the
+  suspended runs resumed, external-deploy detection (no suspend/resume), and
+  the closed-kind/UI word pins; plus a throwaway user-unit proof
+  (`systemd-run --user`) that the deploy child survives a restart of a parent
+  unit with `KillMode=control-group`.
+- CDT-908 red/green: on the pre-fix tree `setup.sh` dies with `command not
+  found` under the service PATH, `spawnDetached` discards output and stays in
+  the unit cgroup, a failed deploy waits the 900 s bound, and an external
+  deploy suspends and resumes runs; the new pins fail on the pre-fix tree and
+  pass on the branch.
 
 ## Validation
 
@@ -413,6 +535,16 @@ Considered and rejected:
   `skills/control-plane/setup.sh` restart and `/v1/version` poll;
   `control-plane/cmd/chiefd/web/app.js` `TIMELINE_RECOVERY_WORDS` and
   `JOURNAL_EVENT_WORDS`.
+- Scope-time evidence (2026-12-23, CDT-908): the live unit
+  `dev-team-chiefd.service` reports
+  `Environment=DEVTEAM_MROOT=... PATH=/home/devteam/.grok/bin:/home/devteam/.local/bin:/usr/local/bin:/usr/bin`
+  and `KillMode=control-group`; `go` resolves from `/usr/sbin/go` (and
+  `/usr/bin/go`), `docker` lives in `/home/devteam/bin/docker`, and the
+  interactive shell's `~/.bashrc` adds `/home/devteam/bin` and `/usr/sbin` to
+  PATH — neither directory is in the unit PATH. The v2.10.26 journal
+  (`postrelease:v2.10.26`) shows `deploy` `spawned` at 12:07:54Z, then
+  `waiting_version` until the 12:23:14Z bound, with no setup child output, exit
+  code, or log path recorded.
 - Implementation-time validation: pending on `feat/CDT-861` (record red/green
   results and the full suite run when the branch lands).
 
@@ -420,6 +552,7 @@ Considered and rejected:
 
 | Date | Change |
 |------|--------|
+| 2026-12-23 | CDT-908: scoped (light) — the watch's deploy leg spawns `setup.sh` in a transient user scope/unit outside `dev-team-chiefd.service`'s cgroup, with stdout/stderr to `.claude/runs/chief/deploy/<version>.log`, exit code and log path recorded, and the failed-deploy question naming the log tail; the child resolves every tool under the unit's PATH (or the watch supplies a login-equivalent PATH); a deploy that cannot start fails within 60 s and resumes its runs; a deploy the watch did not spawn is journaled as external and suspends/resumes nothing. New `### CDT-908` AC1–AC8; AC7 and AC8 are `[process]`. |
 | 2026-12-22 | CDT-906: scoped (light) — tag lookup reads the local `refs/tags/vX.Y.Z` peeled to a commit equal to the `refs/remotes/origin/master` release commit (no fetch refspec; both `newestRelease` and finish.go's close leg), the watch's last report is recorded in Chief and served by `GET /v1/version` (`release_watch`) and the Chief UI, and AC4 is post-deploy. New `### CDT-906` AC1–AC5; AC4 and AC5 are `[process]`. |
 | 2026-12-22 | CDT-861: renumbered SPEC-062 → SPEC-063 on the merge of `origin/master` (v2.10.22, `2eb2b592`) — master owns SPEC-062 (Chiefd Read Model and Journal Coalescing, CDT-892); the Scope note's collision entry records the resolution. |
 | 2026-12-22 | CDT-861: scoped — ACs confirmed and rewritten from the filed ticket plus the 11 binding operator answers; CI rerun and touched/foreign classification split into AC3/AC4; the suspend-and-resume self-deploy procedure (with the own-release-step wait and post-restart `/v1/version` check) is AC7; post-deploy driver proof is AC9 and ship scope/card rules are AC10; `repair` rows on a dedicated episode run id, full changed-path hygiene, and fail-closed readings recorded in Scope notes; SPEC-062 collision with `feat/CDT-892` noted. |

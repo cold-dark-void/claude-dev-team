@@ -88,6 +88,9 @@ const (
 	deployUnblockedKey      = "unblocked"
 	deployIntentKey         = "intent"
 	deploySpawnKey          = "spawned"
+	deployToolsKey          = "tools"
+	deployExternalKey       = "external"
+	deployExitKey           = "exit"
 	deploySuspendKey        = "suspend:"
 	deploySuspendIntentKey  = "suspend-intent:"
 	deploySuspendRefusedKey = "suspend-refused:"
@@ -98,8 +101,9 @@ const (
 	livenessRefusedKey      = "stayed-suspended:"
 )
 
-// The deploy outcomes the fold reads: the spawn act and its refusal, and the
-// suspend intent that precedes the verb.
+// The deploy outcomes the fold reads: the spawn act and its refusal, the suspend
+// intent that precedes the verb, and the CDT-908 readings — the tool preflight
+// that answers it, the deploy the watch did not spawn, and the child's exit code.
 const (
 	deploySpawnOutcome         = "spawned"
 	deploySpawnFailedOutcome   = "failed"
@@ -108,10 +112,32 @@ const (
 	deployResumeOutcome        = "resumed"
 	deployMovedOutcome         = "moved"
 	deployUnblockedOutcome     = "unblocked"
+	deployToolsOutcome         = "tools"
+	deployExternalOutcome      = "external"
+	deployExitOutcome          = "exit"
+	deployCheckoutOutcome      = "checkout"
+	deployFastForwardOutcome   = "fast-forwarded"
+	deployWaitingOutcome       = "waiting_version"
+	deployBlockedOutcome       = "blocked"
+	deployRefusedOutcome       = "refused"
+	deployIntentOutcome        = "intent"
 )
 
-// The deploy blocking conditions (AC7, AC8): each names the check the replay
-// re-runs under the standing question, and the row that answers it.
+// DeployOutcomes is the closed set of outcomes the deploy step journals, in the
+// order the leg walks them (SPEC-063 ### CDT-908 AC6): every new deploy reading
+// rides the closed `repair` kind and the closed `deploy` step, and the Chief UI's
+// outcome word map pairs this list exactly — the web_test pin.
+var DeployOutcomes = []string{
+	deployToolsOutcome, deployCheckoutOutcome, deployFastForwardOutcome,
+	deploySuspendIntentOutcome, deploySuspendOutcome, deployRefusedOutcome,
+	deployIntentOutcome, deploySpawnOutcome, deploySpawnFailedOutcome,
+	deployExternalOutcome, deployWaitingOutcome, deployExitOutcome,
+	deployBlockedOutcome, deployUnblockedOutcome,
+}
+
+// The deploy blocking conditions (AC7, AC8, ### CDT-908 AC4): each names the
+// check the replay re-runs under the standing question, and the row that answers
+// it.
 const (
 	blockCheckout = "checkout"
 	blockSpawn    = "spawn"
@@ -119,6 +145,8 @@ const (
 	blockVersion  = "version"
 	blockResume   = "resume"
 	blockLiveness = "liveness"
+	blockTools    = "tools"
+	blockChild    = "child"
 )
 
 // ReleaseSteps is the closed post-release step set, in walk order.
@@ -140,6 +168,11 @@ const (
 	// DefaultDeployLiveness is AC7's bound: a resumed run's last_output_ts must
 	// move within three minutes of the deploy.
 	DefaultDeployLiveness = 3 * time.Minute
+	// deployStartBound is SPEC-063 ### CDT-908 AC4's bound: the reads that decide
+	// whether a deploy child can start at all — the tool resolution and the
+	// checkout — are bounded so a deploy that cannot start asks its question
+	// inside one minute, never at the setup child's 900 s bound.
+	deployStartBound = 60 * time.Second
 )
 
 // releaseTicketRE is the ticket token a release-fold subject carries
@@ -423,12 +456,18 @@ var deployConditionClearing = map[string]struct {
 	step     string
 	outcomes []string
 }{
-	blockCheckout: {stepDeploy, []string{"checkout", "fast-forwarded"}},
+	blockCheckout: {stepDeploy, []string{deployCheckoutOutcome,
+		deployFastForwardOutcome}},
 	blockSpawn:    {stepDeploy, []string{deploySpawnOutcome}},
 	blockSuspend:  {stepDeploy, []string{deploySpawnOutcome}},
 	blockVersion:  {stepVersionCheck, []string{"ok"}},
 	blockResume:   {stepResume, []string{deployResumeOutcome}},
 	blockLiveness: {stepLiveness, []string{deployMovedOutcome}},
+	// CDT-908 AC4: the tool ask is answered by the preflight that passes; AC2:
+	// a child that failed is answered by the release identity landing, which is
+	// the only proof a re-run of setup.sh outside the watch installed it.
+	blockTools: {stepDeploy, []string{deployToolsOutcome}},
+	blockChild: {stepVersionCheck, []string{"ok"}},
 }
 
 // releaseQuestionClearing names the row that ends one question: the step to read
@@ -949,6 +988,12 @@ func deployClearDetail(cond string, rel releaseRef) string {
 		return "every run the deploy parked is resumed"
 	case blockLiveness:
 		return "every run the deploy parked moved its last_output_ts"
+	case blockTools:
+		return "every tool the deploy child needs resolves in the environment it " +
+			"starts with"
+	case blockChild:
+		return "the served identity answers the release commit and plugin version, " +
+			"so the release is installed"
 	}
 	return "the deploy condition " + cond + " answered"
 }
@@ -1829,13 +1874,69 @@ func (c *Chief) runDeployLeg(ctx context.Context, rel releaseRef) ([]ReleaseStep
 	if deploySpawnRecorded(steps) {
 		return c.foldPostDeploy(ctx, rel, steps)
 	}
+	// AC5 (CDT-908): the record already read this deploy as an external one. The
+	// leg is answered: no suspend, no spawn, no resume, no second reading.
+	if releaseHasStep(steps, stepDeploy, deployExternalKey) {
+		return out, nil
+	}
+	// AC5 (CDT-908): a deploy the watch did not spawn. The episode carries no
+	// spawn row and the service already answers the release commit and plugin
+	// version — the driver ran setup.sh itself. Journal the external deployment
+	// and its version answer, and run no leg verb: nothing is suspended, spawned,
+	// or resumed for a deploy that has already happened. The reading keys on the
+	// spawn row ALONE (an intent row is no proof the child started) and runs
+	// BEFORE the checkout check: an installed release answers the leg, and a
+	// checkout that stands elsewhere names no block over it.
+	if ver, verr := c.deploy.Version(ctx); verr == nil &&
+		shaEqualsCommit(ver.Commit, rel.SHA) &&
+		tagVersion(ver.PluginVersion) == tagVersion(rel.Version) {
+		if _, err := c.takeStep(ctx, steps, &out, ReleaseStepRequest{
+			Episode: rel, Step: stepDeploy, Outcome: deployExternalOutcome,
+			KeyDetail: deployExternalKey,
+			Detail: fmt.Sprintf("the service already answers the release commit %s and "+
+				"plugin %s with no deploy this watch spawned — an external deploy: "+
+				"no run is suspended, no setup.sh starts, nothing is resumed",
+				shortSHA(rel.SHA), tagVersion(ver.PluginVersion)),
+		}); err != nil {
+			return out, err
+		}
+		_, err := c.takeStep(ctx, steps, &out, ReleaseStepRequest{
+			Episode: rel, Step: stepVersionCheck, Outcome: "ok", KeyDetail: "ok",
+			Detail: fmt.Sprintf("/v1/version answers commit %s and plugin %s",
+				ver.Commit, ver.PluginVersion),
+		})
+		return out, err
+	}
 	root, err := c.mroot()
 	if err != nil {
+		// AC7: a replay can find runs parked by an earlier tick (the crash that
+		// landed the suspend and no resume row). No question is served with a run
+		// still parked, so the set the record names is resumed first.
+		c.resumeDeployRuns(ctx, rel, nil, out)
 		return out, c.blockDeploy(ctx, rel, steps, blockCheckout,
 			"the record root is unreadable, so the deploy cannot check the checkout")
 	}
-	if reason, blocked := c.prepareBuildCheckout(ctx, root, rel, steps, &out); blocked {
-		return out, c.blockDeploy(ctx, rel, steps, blockCheckout, reason)
+	// AC4 (CDT-908): the reads that decide whether a child can start at all —
+	// every checkout read and the tool resolution — run under ONE overall
+	// deadline, so a deploy that cannot start asks its question inside AC4's
+	// bound (never at the setup child's 900 s one) and has suspended nothing to
+	// resume.
+	startCtx, cancelStart := context.WithTimeout(ctx, c.startBudget())
+	checkoutReason, checkoutBlocked := c.prepareBuildCheckout(ctx, startCtx, root,
+		rel, steps, &out)
+	toolsReason, toolsBlocked := "", false
+	if !checkoutBlocked {
+		toolsReason, toolsBlocked = c.preflightDeployTools(ctx, startCtx, rel,
+			steps, &out)
+	}
+	cancelStart()
+	if checkoutBlocked {
+		c.resumeDeployRuns(ctx, rel, nil, out)
+		return out, c.blockDeploy(ctx, rel, steps, blockCheckout, checkoutReason)
+	}
+	if toolsBlocked {
+		c.resumeDeployRuns(ctx, rel, nil, out)
+		return out, c.blockDeploy(ctx, rel, steps, blockTools, toolsReason)
 	}
 	// Suspend every active run, and journal the intent before the spawn.
 	suspended, err := c.suspendActiveRuns(ctx, rel, steps)
@@ -1851,9 +1952,11 @@ func (c *Chief) runDeployLeg(ctx context.Context, rel releaseRef) ([]ReleaseStep
 	// the attempt converges on one installed release (SPEC-043).
 	if !releaseHasStep(steps, stepDeploy, deployIntentKey) {
 		st, landed, _, err := c.advanceReleaseStep(ctx, steps, ReleaseStepRequest{
-			Episode: rel, Step: stepDeploy, Outcome: "intent", KeyDetail: "intent",
-			Detail: fmt.Sprintf("setup.sh detached (timeout %d s), %d runs suspended",
-				detachedSetupTimeout, len(suspended)),
+			Episode: rel, Step: stepDeploy, Outcome: deployIntentOutcome,
+			KeyDetail: deployIntentKey,
+			Detail: fmt.Sprintf("setup.sh detached in the transient unit %s "+
+				"(timeout %d s), %d runs suspended",
+				deployUnitName(rel.Version), detachedSetupTimeout, len(suspended)),
 		}, nil)
 		if err != nil {
 			c.resumeDeployRuns(ctx, rel, suspended, out)
@@ -1867,16 +1970,22 @@ func (c *Chief) runDeployLeg(ctx context.Context, rel releaseRef) ([]ReleaseStep
 	// AC7: the spawn row is journaled as the child starts. A spawn that refused
 	// started nothing, so the replay of its question spawns again under its own
 	// key (`spawned#2`), and a child that started is never spawned twice.
+	// AC2 (CDT-908): the row names the log the child's output rides, so the
+	// record carries where to read the deploy from the moment it starts.
 	st, landed, _, err := c.advanceReleaseStep(ctx, steps, ReleaseStepRequest{
 		Episode: rel, Step: stepDeploy, Outcome: deploySpawnOutcome,
 		KeyDetail: stepAskKey(steps, stepDeploy, deploySpawnKey),
 		Detail: fmt.Sprintf("setup.sh detached (timeout %d s), %d runs suspended",
 			detachedSetupTimeout, len(suspended)),
 	}, func() (string, string) {
-		if derr := c.deploy.Spawn(ctx); derr != nil {
+		rec, derr := c.deploy.Spawn(ctx, DeployRelease{Version: rel.Version, SHA: rel.SHA})
+		if derr != nil {
 			return deploySpawnFailedOutcome, derr.Error()
 		}
-		return deploySpawnOutcome, ""
+		return deploySpawnOutcome, fmt.Sprintf(
+			"setup.sh detached in the transient unit %s (timeout %d s), %d runs "+
+				"suspended; stdout and stderr: %s", rec.Unit, detachedSetupTimeout,
+			len(suspended), rec.LogPath)
 	})
 	if err != nil {
 		c.resumeDeployRuns(ctx, rel, suspended, out)
@@ -1923,23 +2032,27 @@ const checkoutTimeout = 60 * time.Second
 // own shape); every other reading — a dirty tree, a HEAD that diverged or is not
 // an ancestor, an unreadable state, a refused merge — is the leg's question, and
 // setup.sh is never spawned on a checkout the watch had to guess about.
-func (c *Chief) prepareBuildCheckout(ctx context.Context, root string,
-	rel releaseRef, steps []ReleaseStep, out *[]ReleaseStep) (string, bool) {
-	head, err := c.gitCheckout(ctx, root, "rev-parse", "HEAD")
+// prepareBuildCheckout reads the build checkout with readCtx — AC4's budget, so
+// every git read shares one deadline — and journals its answer on ctx, the leg's
+// own context: a spent budget bounds the reads, never the record.
+func (c *Chief) prepareBuildCheckout(ctx context.Context, readCtx context.Context,
+	root string, rel releaseRef, steps []ReleaseStep, out *[]ReleaseStep) (string, bool) {
+	head, err := c.gitCheckout(readCtx, root, "rev-parse", "HEAD")
 	if err != nil {
 		return "the build checkout's HEAD is unreadable: " + err.Error(), true
 	}
 	head = strings.TrimSpace(head)
 	if shaEqualsCommit(head, rel.SHA) {
 		if _, err := c.takeStep(ctx, steps, out, ReleaseStepRequest{
-			Episode: rel, Step: stepDeploy, Outcome: "checkout", KeyDetail: "checkout",
-			Detail: "the build checkout stands at the release commit " + shortSHA(rel.SHA),
+			Episode: rel, Step: stepDeploy, Outcome: deployCheckoutOutcome,
+			KeyDetail: "checkout",
+			Detail:    "the build checkout stands at the release commit " + shortSHA(rel.SHA),
 		}); err != nil {
 			return "the checkout step is unjournalable: " + err.Error(), true
 		}
 		return "", false
 	}
-	state, err := c.gitCheckout(ctx, root, "status", "--porcelain")
+	state, err := c.gitCheckout(readCtx, root, "status", "--porcelain")
 	if err != nil {
 		return "the build checkout's state is unreadable: " + err.Error(), true
 	}
@@ -1948,7 +2061,7 @@ func (c *Chief) prepareBuildCheckout(ctx context.Context, root string,
 			"release commit %s, so setup.sh is not spawned",
 			shortSHA(head), shortSHA(rel.SHA)), true
 	}
-	ancestor, err := c.gitAncestor(ctx, root, head, rel.SHA)
+	ancestor, err := c.gitAncestor(readCtx, root, head, rel.SHA)
 	if err != nil {
 		return "the build checkout's ancestry is unreadable: " + err.Error(), true
 	}
@@ -1957,14 +2070,14 @@ func (c *Chief) prepareBuildCheckout(ctx context.Context, root string,
 			"release commit %s, so setup.sh is not spawned",
 			shortSHA(head), shortSHA(rel.SHA)), true
 	}
-	if _, err := c.gitCheckout(ctx, root, "merge", "--ff-only", rel.SHA); err != nil {
+	if _, err := c.gitCheckout(readCtx, root, "merge", "--ff-only", rel.SHA); err != nil {
 		// The clean-read, merge-act pair is git's own race to close: a tree that
 		// went dirty between the two refuses the merge, and the leg asks.
 		return "the clean build checkout refused to fast-forward to the release commit: " +
 			err.Error(), true
 	}
 	if _, err := c.takeStep(ctx, steps, out, ReleaseStepRequest{
-		Episode: rel, Step: stepDeploy, Outcome: "fast-forwarded",
+		Episode: rel, Step: stepDeploy, Outcome: deployFastForwardOutcome,
 		KeyDetail: "fast-forward",
 		Detail: fmt.Sprintf("the clean build checkout fast-forwarded from %s to the "+
 			"release commit %s", shortSHA(head), shortSHA(rel.SHA)),
@@ -1972,6 +2085,150 @@ func (c *Chief) prepareBuildCheckout(ctx context.Context, root string,
 		return "the checkout step is unjournalable: " + err.Error(), true
 	}
 	return "", false
+}
+
+// preflightDeployTools answers the deploy child's tool environment before a run
+// is suspended and before setup.sh is spawned (SPEC-063 ### CDT-908 AC4). The
+// preflight is a bounded, process-free lookup, so the leg's question lands inside
+// the 60 s bound and never at the setup child's 900 s one; a child that cannot
+// start starts nothing. A passing preflight journals its own row, which is the
+// row that clears the ask under the standing question.
+// preflightDeployTools probes the child's environment on readCtx (the leg's
+// remaining AC4 budget) and journals its answer on ctx.
+func (c *Chief) preflightDeployTools(ctx context.Context, readCtx context.Context,
+	rel releaseRef, steps []ReleaseStep, out *[]ReleaseStep) (string, bool) {
+	cond, _, standing := deployBlockStanding(steps)
+	if releaseHasStep(steps, stepDeploy, deployToolsKey) &&
+		!(standing && cond == blockTools) {
+		return "", false
+	}
+	budget := c.startBudget()
+	missing := deployToolsUnderBound(readCtx, c.deployTools, budget,
+		deployRequiredTools)
+	if len(missing) > 0 {
+		return fmt.Sprintf("%s resolve in no directory of the environment the deploy "+
+			"child starts with, so setup.sh is not spawned: %s",
+			deployToolList(missing), strings.Join(missing, ", ")), true
+	}
+	// The AC1-named tools with a documented fallback are no part of the block:
+	// each resolves through a path the script carries. The row names the ones
+	// with no lookup, with the fallback that covers them (AC1).
+	unnamed := deployToolsUnderNamed(readCtx, c.deployNamedTools, budget)
+	named := "so does every tool the script names a fallback for (" +
+		strings.Join(deployFallbackTools, ", ") + ")"
+	if len(unnamed) > 0 {
+		named = "no lookup for " + strings.Join(unnamed, ", ") + ": " +
+			deployFallbackNotes(unnamed)
+	}
+	// The record's older pass is no answer to the standing ask: the replay
+	// re-reads the probe and journals it under its own key (`tools#2`), the row
+	// that clears the question (AC8).
+	if _, err := c.takeStep(ctx, steps, out, ReleaseStepRequest{
+		Episode: rel, Step: stepDeploy, Outcome: deployToolsOutcome,
+		KeyDetail: stepAskKey(steps, stepDeploy, deployToolsKey),
+		Detail: fmt.Sprintf("every tool the deploy child needs (%s) resolves in the "+
+			"login-equivalent PATH it starts with; %s",
+			strings.Join(deployRequiredTools, ", "), named),
+	}); err != nil {
+		return "the tool-preflight step is unjournalable: " + err.Error(), true
+	}
+	return "", false
+}
+
+// deployFallbackNotes words each fallback-named tool that has no lookup with the
+// fallback that covers it.
+func deployFallbackNotes(tools []string) string {
+	parts := make([]string, 0, len(tools))
+	for _, t := range tools {
+		parts = append(parts, t+" runs on "+deployFallbackFor(t))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// deployToolsUnderNamed runs the fallback-tool probe under the same shared budget
+// (AC4): a reading that outlives it names no tool, since nothing blocks on it.
+func deployToolsUnderNamed(ctx context.Context, probe func() []string,
+	bound time.Duration) []string {
+	missing, _ := toolProbe(ctx, probe, bound)
+	return missing
+}
+
+// startBudget answers AC4's bound: the injected one when a proof named a shorter
+// budget, the shipped 60 s otherwise.
+func (c *Chief) startBudget() time.Duration {
+	if c.deployStart > 0 {
+		return c.deployStart
+	}
+	return deployStartBound
+}
+
+// deployToolsUnderBound is AC4's bound under its own argument, so a proof can
+// name a bound far shorter than the shipped 60 s. Past the reading the answer is
+// the unreadable one: every required tool is named, so the leg asks and starts no
+// child.
+func deployToolsUnderBound(ctx context.Context, probe func() []string,
+	bound time.Duration, required []string) []string {
+	missing, late := toolProbe(ctx, probe, bound)
+	if late {
+		return append([]string(nil), required...)
+	}
+	return missing
+}
+
+// toolProbe runs one preflight probe under the LESSER of its own bound and the
+// caller's remaining deadline (SPEC-063 ### CDT-908 AC4): the leg's reads share
+// one budget, so a probe the checkout started late answers inside what is left.
+// A probe that outlives the reading is the unreadable answer it is — timedOut
+// names it, and the caller decides what an unreadable reading costs.
+func toolProbe(ctx context.Context, probe func() []string,
+	bound time.Duration) ([]string, bool) {
+	if probe == nil {
+		return nil, false
+	}
+	if d, ok := ctx.Deadline(); ok {
+		if left := time.Until(d); left < bound {
+			bound = left
+		}
+	}
+	if bound < 0 {
+		bound = 0
+	}
+	done := make(chan []string, 1)
+	go func() { done <- probe() }()
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case missing := <-done:
+		return missing, false
+	case <-timer.C:
+		return nil, true
+	case <-ctx.Done():
+		// The leg's own budget closed: the reading is no longer readable in time.
+		return nil, true
+	}
+}
+
+// deployToolList words the missing-tool count for the question's sentence.
+func deployToolList(missing []string) string {
+	if len(missing) == 1 {
+		return missing[0] + " resolves"
+	}
+	return "none of " + strings.Join(missing, ", ") + " resolve"
+}
+
+// deployLogReference words the deploy child's log for a question's sentence: the
+// path, and the last lines of the log when it is readable (AC2). No child output
+// is discarded: the log is the record, and this is the sentence that names it.
+func (c *Chief) deployLogReference(root, version string) string {
+	path := deployLogPath(root, version)
+	if c.deployLogTail == nil {
+		return path
+	}
+	tail, err := c.deployLogTail(path)
+	if err != nil || strings.TrimSpace(tail) == "" {
+		return fmt.Sprintf("%s (its tail is unreadable)", path)
+	}
+	return fmt.Sprintf("%s — last lines: %s", path, tail)
 }
 
 // gitCheckout runs one checkout command under its own bound.
@@ -2000,11 +2257,55 @@ func (c *Chief) gitAncestor(ctx context.Context, root, head, sha string) (bool, 
 	return false, err
 }
 
-// foldPostDeploy is the post-restart half of the deploy leg: `/v1/version`, the
-// resume of every run the leg suspended, and the liveness check.
+// foldPostDeploy is the post-restart half of the deploy leg: the child's exit
+// code, `/v1/version`, the resume of every run the leg suspended, and the
+// liveness check.
 func (c *Chief) foldPostDeploy(ctx context.Context, rel releaseRef,
 	steps []ReleaseStep) ([]ReleaseStep, error) {
 	out := make([]ReleaseStep, 0, 4)
+	// AC2 (CDT-908): the child's own record — the log it wrote and the exit code
+	// it stamped. The stamp is what survives the restart of the unit that spawned
+	// the child, so this is where the leg reads it.
+	root, rootErr := c.mroot()
+	logRef := "the record root is unreadable, so the deploy log is unreadable"
+	if rootErr == nil {
+		logRef = c.deployLogReference(root, rel.Version)
+	}
+	cond, _, standing := deployBlockStanding(steps)
+	exit, exitErr := c.deploy.Exit(ctx, rel.Version)
+	if exitErr == nil && exit.Recorded &&
+		!releaseHasStep(steps, stepDeploy, deployExitKey) {
+		if _, err := c.takeStep(ctx, steps, &out, ReleaseStepRequest{
+			Episode: rel, Step: stepDeploy, Outcome: deployExitOutcome,
+			KeyDetail: deployExitKey,
+			Detail: fmt.Sprintf("the deploy child exited %d; its stdout and stderr: %s",
+				exit.Code, logRef),
+		}); err != nil {
+			return out, err
+		}
+	}
+	// A stamp that reads as no integer proves nothing about the deploy. The leg
+	// fails closed on it: every parked run is resumed and the question names the
+	// unreadable stamp and the log, rather than falling through to a wait that
+	// only the setup child's own bound can end.
+	if exitErr != nil && !(standing && cond == blockChild) {
+		c.resumeDeployRuns(ctx, rel, nil, out)
+		return out, c.blockDeploy(ctx, rel, steps, blockChild,
+			"the deploy child's exit stamp is unreadable: "+exitErr.Error()+
+				"; its stdout and stderr: "+logRef)
+	}
+	// The stamp of a failed attempt never changes, so under its own standing ask
+	// the reading that answers is the served identity: the repair is an install
+	// that landed the release. Read it first and run no second child block.
+	if !(standing && cond == blockChild) && exitErr == nil && exit.Recorded &&
+		exit.Code != 0 {
+		// A non-zero exit — a build failure, `timeout`'s 124, a refused restart —
+		// is a failed deploy: every parked run is resumed, then the question names
+		// the code, the log, and the log's tail.
+		detail := fmt.Sprintf("the deploy child exited %d; %s", exit.Code, logRef)
+		c.resumeDeployRuns(ctx, rel, nil, out)
+		return out, c.blockDeploy(ctx, rel, steps, blockChild, detail)
+	}
 	if _, ok := releaseNewestStep(steps, stepVersionCheck); !ok {
 		ver, err := c.deploy.Version(ctx)
 		// A served identity that answers nothing, and one that answers the old
@@ -2016,7 +2317,7 @@ func (c *Chief) foldPostDeploy(ctx context.Context, rel releaseRef,
 			tagVersion(ver.PluginVersion) != tagVersion(rel.Version) {
 			if c.deployBuildPending(ctx, steps) {
 				if _, err := c.takeStep(ctx, steps, &out, ReleaseStepRequest{
-					Episode: rel, Step: stepDeploy, Outcome: "waiting_version",
+					Episode: rel, Step: stepDeploy, Outcome: deployWaitingOutcome,
 					KeyDetail: "waiting",
 					Detail: fmt.Sprintf("the served /v1/version is not the release identity "+
 						"yet (commit %s, plugin %s), inside the setup child's %s bound",
@@ -2032,6 +2333,9 @@ func (c *Chief) foldPostDeploy(ctx context.Context, rel releaseRef,
 					"the release commit %s and plugin %s", ver.Commit,
 					ver.PluginVersion, shortSHA(rel.SHA), rel.Version)
 			}
+			// AC2 (CDT-908): the mismatch is a failed deploy too, so the question
+			// names where the child's output is and what its last lines said.
+			detail += "; the deploy child's log: " + logRef
 			c.resumeDeployRuns(ctx, rel, nil, out)
 			return out, c.blockDeploy(ctx, rel, steps, blockVersion, detail)
 		}
@@ -2052,7 +2356,7 @@ func (c *Chief) foldPostDeploy(ctx context.Context, rel releaseRef,
 func (c *Chief) deployBuildPending(ctx context.Context, steps []ReleaseStep) bool {
 	spawn, ok := releaseNewestStep(steps, stepDeploy)
 	for _, s := range steps {
-		if s.Step == stepDeploy && s.Outcome == "spawned" {
+		if s.Step == stepDeploy && s.Outcome == deploySpawnOutcome {
 			spawn, ok = s, true
 		}
 	}
@@ -2162,7 +2466,7 @@ func (c *Chief) suspendActiveRuns(ctx context.Context, rel releaseRef,
 			// The verb refused: the record says so, and the run is no part of the
 			// set the resume reads.
 			if _, _, jerr := c.journalReleaseStep(ctx, ReleaseStepRequest{
-				Episode: rel, Step: stepDeploy, Outcome: "refused",
+				Episode: rel, Step: stepDeploy, Outcome: deployRefusedOutcome,
 				KeyDetail: refused,
 				Detail:    "the deploy cannot suspend run " + rs.RunID + ": " + serr.Error(),
 			}); jerr != nil {
@@ -2371,7 +2675,7 @@ func (c *Chief) blockDeploy(ctx context.Context, rel releaseRef,
 	steps []ReleaseStep, cond, detail string) error {
 	detail = "the chiefd deploy blocks: " + detail
 	if _, err := c.takeStep(ctx, steps, nil, ReleaseStepRequest{
-		Episode: rel, Step: stepDeploy, Outcome: "blocked",
+		Episode: rel, Step: stepDeploy, Outcome: deployBlockedOutcome,
 		KeyDetail: deployBlockedKey + ":" + cond, Detail: detail,
 	}); err != nil {
 		return err

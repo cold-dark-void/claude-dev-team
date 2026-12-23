@@ -284,13 +284,27 @@ type Chief struct {
 	// plugin updater, and the self-deployer. The built-ins are `gh`, the plugin
 	// CLI with the plugin install record, and setup.sh with the served
 	// /v1/version; tests inject the readings. A zero Chief keeps the built-ins.
-	ci              CIWatch
-	plugin          PluginUpdate
-	deploy          SelfDeploy
-	pluginTries     int
-	deployLiveness  time.Duration
-	deploySetup     time.Duration
+	ci             CIWatch
+	plugin         PluginUpdate
+	deploy         SelfDeploy
+	pluginTries    int
+	deployLiveness time.Duration
+	deploySetup    time.Duration
+	// deployStart overrides AC4's bound (SPEC-063 ### CDT-908): the one budget
+	// the checkout reads and the tool probes share. Zero is the shipped bound.
+	deployStart     time.Duration
 	releaseInterval time.Duration
+	// deployTools is the deploy child's tool-resolution preflight (SPEC-063
+	// ### CDT-908 AC4): it answers the required tools that resolve in no
+	// directory of the child's environment. The built-in is a filesystem
+	// lookup over the login-equivalent PATH; tests inject the reading.
+	deployTools func() []string
+	// deployNamedTools is the non-blocking half of the same preflight: the AC1
+	// tools setup.sh names a documented fallback for (SPEC-063 ### CDT-908 AC1).
+	deployNamedTools func() []string
+	// deployLogTail reads the tail of one deploy log for a failed deploy's
+	// question (SPEC-063 ### CDT-908 AC2). Tests inject the reading.
+	deployLogTail func(path string) (string, error)
 
 	// releaseMu guards the release watch's process memory: lastReleaseAt — the
 	// cadence's cost bound — and lastReleaseWatch, the last pass's report the
@@ -554,6 +568,13 @@ func WithDeploySetupBound(d time.Duration) Option {
 	return func(c *Chief) { c.deploySetup = d }
 }
 
+// WithDeployStartBound overrides SPEC-063 ### CDT-908 AC4's bound: the one budget
+// the deploy leg's checkout reads and its tool probes share before the question.
+// A non-positive value keeps the shipped bound.
+func WithDeployStartBound(d time.Duration) Option {
+	return func(c *Chief) { c.deployStart = d }
+}
+
 // WithReleaseInterval overrides the post-release pass's cadence (SPEC-063
 // ### CDT-861 AC1). A non-positive value keeps DefaultReleaseWatchInterval.
 func WithReleaseInterval(d time.Duration) Option { return func(c *Chief) { c.releaseInterval = d } }
@@ -656,8 +677,17 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 		c.plugin = &pluginCLI{home: defaultHome, run: execEnv}
 	}
 	if c.deploy == nil {
-		c.deploy = &setupDeploy{root: c.pluginRoot, httpURL: versionURLOf(),
-			spawn: spawnDetached, serve: servedVersion}
+		c.deploy = &setupDeploy{root: c.pluginRoot, mroot: c.mroot,
+			httpURL: versionURLOf(), start: startDetachedUnit, serve: servedVersion}
+	}
+	if c.deployTools == nil {
+		c.deployTools = deployToolPreflight
+	}
+	if c.deployNamedTools == nil {
+		c.deployNamedTools = deployNamedToolPreflight
+	}
+	if c.deployLogTail == nil {
+		c.deployLogTail = deployLogTail
 	}
 	if c.FinishRun == nil {
 		c.FinishRun = c.adapterFinishRun

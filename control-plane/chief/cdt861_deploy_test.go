@@ -3,6 +3,8 @@ package chief
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -537,17 +539,20 @@ func TestThePostReleaseDeployAsksWhenARunRefusesToResume(t *testing.T) {
 	}
 }
 
-// AC7: the deploy seam's own contract — setup.sh detached under `timeout 900`,
-// and the served identity read from the running service.
+// AC7: the deploy seam's own contract — setup.sh started under `timeout 900`, and
+// the served identity read from the running service. CDT-908 AC2/AC3 add the
+// child's record: the transient unit it runs under and the log its output rides.
 func TestTheSetupDeploySeamSpawnsDetachedWithTheTimeout(t *testing.T) {
 	root := t.TempDir()
-	var argv []string
+	mroot := t.TempDir()
+	var child deployChild
 	served := DeployVersion{Commit: cdt861SHA, PluginVersion: cdt861Version}
 	var seen string
 	d := &setupDeploy{
 		root:    func() (string, error) { return root, nil },
+		mroot:   func() (string, error) { return mroot, nil },
 		httpURL: "http://127.0.0.1:8090/v1/version",
-		spawn:   func(_ context.Context, args []string) error { argv = args; return nil },
+		start:   func(_ context.Context, c deployChild) error { child = c; return nil },
 		serve: func(ctx context.Context, url string) (DeployVersion, error) {
 			seen = url
 			// The read rides a bounded context: a hung service is an error the
@@ -557,14 +562,40 @@ func TestTheSetupDeploySeamSpawnsDetachedWithTheTimeout(t *testing.T) {
 			}
 			return served, nil
 		},
+		// No login dir exists on this fixture's host: the child's PATH is the
+		// parent's, unextended (the AC1 pin owns the extension).
+		dirIs: func(string) bool { return false },
 	}
-	if err := d.Spawn(context.Background()); err != nil {
+	rec, err := d.Spawn(context.Background(),
+		DeployRelease{Version: cdt861Version, SHA: cdt861SHA})
+	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	want := []string{"timeout", "900", "bash",
 		root + "/skills/control-plane/setup.sh"}
-	if strings.Join(argv, " ") != strings.Join(want, " ") {
-		t.Errorf("spawn argv = %v, want %v (AC7)", argv, want)
+	if strings.Join(child.argv, " ") != strings.Join(want, " ") {
+		t.Errorf("spawn argv = %v, want %v (AC7)", child.argv, want)
+	}
+	if wantLog := filepath.Join(mroot, ".claude", "runs", "chief", "deploy",
+		"v2.10.19.log"); child.log != wantLog || rec.LogPath != wantLog {
+		t.Errorf("deploy log = %q / %q, want %q (CDT-908 AC2)", child.log,
+			rec.LogPath, wantLog)
+	}
+	if child.unit != "dev-team-chief-deploy-v2.10.19" || rec.Unit != child.unit {
+		t.Errorf("transient unit = %q / %q, want the release's own unit "+
+			"(CDT-908 AC3)", child.unit, rec.Unit)
+	}
+	if child.exit != deployExitPath(mroot, cdt861Version) {
+		t.Errorf("exit stamp = %q, want %q (CDT-908 AC2)", child.exit,
+			deployExitPath(mroot, cdt861Version))
+	}
+	// The exit stamp is the record the leg reads after its own unit restarts.
+	if err := os.WriteFile(child.exit, []byte("0\n"), 0o644); err != nil {
+		t.Fatalf("stamp: %v", err)
+	}
+	if exit, err := d.Exit(context.Background(), cdt861Version); err != nil ||
+		!exit.Recorded || exit.Code != 0 {
+		t.Errorf("exit = %+v, %v, want the stamped code (CDT-908 AC2)", exit, err)
 	}
 	ver, err := d.Version(context.Background())
 	if err != nil {
