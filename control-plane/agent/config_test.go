@@ -48,7 +48,7 @@ func TestResolveRunnerSelection(t *testing.T) {
 				}
 			}
 			t.Setenv(EnvRunner, tc.env)
-			cfg, err := Load(nil)
+			cfg, err := Load(nil, nil)
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}

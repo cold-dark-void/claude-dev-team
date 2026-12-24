@@ -59,7 +59,7 @@ func mainRun() error {
 	// The lane is a node: when it names a runner, the selection must resolve
 	// fail-closed through the node agent's own loader (CDT-644).
 	runnerType := ""
-	if sel, err := agent.Load(nil); err != nil {
+	if sel, err := agent.Load(nil, nil); err != nil {
 		return err
 	} else if sel.Selected() {
 		runnerType = string(sel.Runner)

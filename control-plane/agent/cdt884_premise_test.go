@@ -733,12 +733,13 @@ func promptText(t *testing.T, frame string) string {
 	return f.Params.Prompt[0].Text
 }
 
-// AC9: the bound is a named constant at or under the spec's 10 s, and the agent's
-// seam is what the tests drive.
+// AC9 (SPEC-044 ### CDT-884, bound amended by SPEC-065 ### CDT-909): the bound is
+// a named constant at the 120 s production default, and the agent's seam is what
+// the tests drive.
 func TestTheTurnBeginBoundIsNamedAndShort(t *testing.T) {
-	if DefaultPremiseTurnBeginWait > 10*time.Second || DefaultPremiseTurnBeginWait <= 0 {
-		t.Errorf("DefaultPremiseTurnBeginWait = %s, want a positive bound at or under 10 s",
-			DefaultPremiseTurnBeginWait)
+	if DefaultPremiseTurnBeginWait != 120*time.Second {
+		t.Errorf("DefaultPremiseTurnBeginWait = %s, want the 120 s default the host's "+
+			"7–10 s start-up needs (SPEC-065 ### CDT-909)", DefaultPremiseTurnBeginWait)
 	}
 	if got := (&Agent{}).premiseTurnBeginWait(); got != DefaultPremiseTurnBeginWait {
 		t.Errorf("the unset seam answers %s, want the named default", got)

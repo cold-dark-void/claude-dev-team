@@ -103,16 +103,21 @@ const DefaultGrace = 10 * time.Second
 const DefaultPremiseSessionWait = 30 * time.Second
 
 // DefaultPremiseTurnBeginWait bounds the premise delivery's turn-witness window
-// (SPEC-044 ### CDT-884 AC1/AC9): the whole of it, one bound on one clock — the
-// hold on the first prompt while the host's MCP init runs (arm (a), AC2) and the
-// wait for the host's turn-begin witness past the write (AC1/AC4) both count from
-// the tick the frame became renderable, so a host that names MCP init and never
-// emits it costs the run one bound. Probe P-GK-PREMISE pinned the live turn
-// beginning 2–3 s after the write, so the bound is short on purpose: past it the
-// premise closes `delivered: false` with a named cause and the run gets its halt,
-// instead of reading `running` on a session that never took its premise for the
-// 45–50 minutes the stall watcher needs.
-const DefaultPremiseTurnBeginWait = 10 * time.Second
+// (SPEC-044 ### CDT-884 AC1/AC9, SPEC-065 ### CDT-909): the whole of it, one bound
+// on one clock — the hold on the first prompt while the host's MCP init runs
+// (arm (a), AC2) and the wait for the host's turn-begin witness past the write
+// (AC1/AC4) both count from the tick the frame became renderable, so a host that
+// names MCP init and never emits it costs the run one bound. Probe P-GK-PREMISE
+// pinned the turn beginning 2–3 s after the write on a bare session; on the shipped
+// launch (the 156-tool Linear MCP plus the orchestrate skill text) the same host
+// needs 7–10 s, and the 2026-12-23 routes halted healthy runs at the old 10 s
+// bound with a turn that had already begun. Past the bound the premise closes
+// `delivered: false` with a named cause and the run gets its halt, instead of
+// reading `running` on a session that never took its premise for the 45–50 minutes
+// the stall watcher needs. chiefd sets the bound from the project config's
+// `premise_turn_begin_wait_s` (config.go); the agent's own
+// Agent.PremiseTurnBeginWait is the test seam.
+const DefaultPremiseTurnBeginWait = 120 * time.Second
 
 // DefaultSteerAnswerWait bounds how long a written steer frame waits for the
 // host's answer before its pair closes failed with a cause naming this bound
@@ -343,29 +348,51 @@ type registeredRunner struct {
 // New returns an agent. It resolves the runner selection first: a node with
 // no selection returns a nil runner, and Start refuses every run until the
 // node names one.
+//
+// It also resolves the premise's turn-witness window from the project config
+// beside node.json (SPEC-065 ### CDT-909 AC1). A value it cannot use is the
+// shipped default plus one diagnostic line naming the key — never a refused
+// start.
 func New() (*Agent, error) {
-	cfg, err := Load(nil)
+	cfg, err := Load(nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	if !cfg.Selected() {
-		return &Agent{}, nil
+	// One construction path: the Agent is built once and the selected runner
+	// lands on it, so the project-config reading is applied in one place.
+	a := &Agent{PremiseTurnBeginWait: cfg.PremiseTurnBeginWait}
+	if cfg.Selected() {
+		switch cfg.Runner {
+		case RunnerNative:
+			// The native runner rides the per-run shim wherever the host can scope a
+			// process, so a chiefd restart leaves the run's host process alive
+			// (SPEC-044 CDT-829 AC1); $DEVTEAM_CHIEF_SHIM=off and a host with no
+			// scope answer the plain child spawn.
+			a.Runner = NewShimRunner(Native{})
+		case RunnerContainer:
+			a.Runner = Container{}
+		default:
+			return nil, fmt.Errorf("%w: %q is not one of %s", ErrNoRunnerSelected,
+				cfg.Runner, strings.Join(RunnerTypeList(), ", "))
+		}
+		a.Tripwire = newBashTripwire()
 	}
-	var r Runner
-	switch cfg.Runner {
-	case RunnerNative:
-		// The native runner rides the per-run shim wherever the host can scope a
-		// process, so a chiefd restart leaves the run's host process alive
-		// (SPEC-044 CDT-829 AC1); $DEVTEAM_CHIEF_SHIM=off and a host with no
-		// scope answer the plain child spawn.
-		r = NewShimRunner(Native{})
-	case RunnerContainer:
-		r = Container{}
-	default:
-		return nil, fmt.Errorf("%w: %q is not one of %s", ErrNoRunnerSelected,
-			cfg.Runner, strings.Join(RunnerTypeList(), ", "))
+	a.noteConfigReading(cfg)
+	return a, nil
+}
+
+// noteConfigReading prints the one diagnostic a project-config reading that
+// resolved to the shipped default owes the operator (SPEC-065 ### CDT-909 AC1),
+// on the agent's note channel. A clean reading prints nothing.
+func (a *Agent) noteConfigReading(cfg Config) {
+	if cfg.PremiseTurnBeginWaitNote == "" {
+		return
 	}
-	return &Agent{Runner: r, Tripwire: newBashTripwire()}, nil
+	out := a.Diagnostics
+	if out == nil {
+		out = os.Stderr
+	}
+	fmt.Fprintln(out, cfg.PremiseTurnBeginWaitNote)
 }
 
 // StartRequest is one start verb: the run to drive and the host CLI to spawn
@@ -516,6 +543,26 @@ type premiseDelivery struct {
 	// string means nothing to halt for: a delivered turn, a frame with no
 	// renderer, and a write failure are all records, not this halt.
 	undelivered string
+	// noTurn arms the premise pair the turn-begin bound passed on, with what the
+	// halt leg needs to close it after one last witness read (SPEC-065
+	// ### CDT-909 AC5). nil is nothing armed: a pair closed on the witness, a
+	// frame that never reached the child, and a session-id-poll cause all have no
+	// begun turn to honour.
+	noTurn *premiseNoTurn
+}
+
+// premiseNoTurn is one premise pair's armed no-turn close: the prompt delivery
+// that carries the pair (its effect, its witness reading, and the bound the cause
+// names), the intent row to close, the attempt and session the close carries, and
+// the bounded cause. The journal closes one pair with one outcome, so the close
+// belongs to the halt leg, which reads the witness once more before it stops the
+// child (SPEC-065 ### CDT-909 AC5).
+type premiseNoTurn struct {
+	p         *promptDelivery
+	seq       int64
+	attempt   int
+	sessionID string
+	cause     string
 }
 
 // steerDelivery is one supervision's memory of the corrections it has written
@@ -1335,12 +1382,29 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 					return err
 				}
 				pd.done = settled
-				// A premise the bounded session wait closed undelivered never
-				// reaches this child: the run gets its name instead of riding
-				// on, the same narrowing CDT-679 AC3 made for the handshake
-				// (SPEC-044 CDT-671 AC1). The closed pair is journaled first,
-				// so the record stands under the halt.
 				if pd.undelivered != "" {
+					// SPEC-065 ### CDT-909 AC5: the witness wins the race with the
+					// stop. A turn-begin that landed after the tick that read the
+					// capture is a turn that began, so the pair closes on it, no
+					// stop goes to the child, no `premise_undelivered` halt is
+					// written, and this leg never stops that turn again.
+					begun, err := a.settlePremiseAtHalt(ctx, m, token, pd)
+					if err != nil {
+						if a.releaseLoopCancel(ctx, runID, proc, err) {
+							return ctx.Err()
+						}
+						a.stopQuiet(runID, proc, 0)
+						return err
+					}
+					if begun {
+						pd.undelivered = ""
+						continue
+					}
+					// A premise the bounded wait closed undelivered never reaches
+					// this child: the run gets its name instead of riding on, the
+					// same narrowing CDT-679 AC3 made for the handshake
+					// (SPEC-044 CDT-671 AC1). The closed pair is journaled first,
+					// so the record stands under the halt.
 					return a.haltPremise(ctx, m, token, runID, proc, pd.undelivered, ad)
 				}
 			}
@@ -4339,7 +4403,7 @@ func (a *Agent) Status(ctx context.Context, eng *journal.Engine, runID string) (
 	if err != nil {
 		return StatusReport{}, err
 	}
-	cfg, err := Load(nil)
+	cfg, err := Load(nil, nil)
 	if err != nil {
 		return StatusReport{}, err
 	}
@@ -4417,7 +4481,7 @@ func (a *Agent) resolveCommand(req StartRequest) (string, []string, error) {
 	if req.Command != "" {
 		return req.Command, req.Args, nil
 	}
-	cfg, err := Load(nil)
+	cfg, err := Load(nil, nil)
 	if err != nil {
 		return "", nil, err
 	}

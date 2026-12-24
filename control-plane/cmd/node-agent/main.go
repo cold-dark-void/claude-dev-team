@@ -342,7 +342,7 @@ func steerCmd(args []string, stdout, stderr io.Writer) int {
 // statusNodeCmd implements `node-agent status-node`: the node's selection,
 // fail-closed posture made visible.
 func statusNodeCmd(stdout, stderr io.Writer) int {
-	cfg, err := agent.Load(nil)
+	cfg, err := agent.Load(nil, nil)
 	if err != nil {
 		fmt.Fprintf(stderr, "node-agent status-node: %v\n", err)
 		return exitFailure

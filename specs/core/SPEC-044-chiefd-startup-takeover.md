@@ -3827,15 +3827,16 @@ the agent writes frames, never builds them.
   probe P-GK-PREMISE pins and records under
   `control-plane/hostadapter/testdata/`). Once the second prompt starts turn 0
   the outcome closes `delivered: true`; while no turn begins the run never
-  reads `running` with a silent session for tens of minutes — within the short
-  bound (≤10 s after `mcp_init_completed`, pinned by the probe) the premise
-  closes on the witness or closes `delivered: false` with a named cause.  
+  reads `running` with a silent session for tens of minutes — within the bound
+  (120 s production default, SPEC-065 ### CDT-909; pinned by the probe) the
+  premise closes on the witness or closes `delivered: false` with a named
+  cause.  
   Verify: bash control-plane/test.sh
 - **AC2.** On the same fake, after `mcp_init_completed` with no turn-begin,
   chiefd takes the arm the live probe P-GK-PREMISE picks and proves it
   hermetically: either (a) it holds the first `session/prompt` until MCP init
   completes and writes it once, and that prompt starts turn 0, or (b) it
-  writes a second `session/prompt` automatically within the short bound and
+  writes a second `session/prompt` automatically within the bound and
   that second prompt starts turn 0. In both arms the turn carries the
   orchestrate premise (the premise text is present, not dropped and not
   replaced by an empty kick), and a frame write alone never closes
@@ -3845,8 +3846,8 @@ the agent writes frames, never builds them.
   `grok agent --always-approve stdio` (throwaway ticket or probe run): after
   the handshake, `chat_history` contains the premise (`/orchestrate …` or the
   premise text) as a user turn and `events.jsonl` has `turn_started` with
-  `turn_number: 0` without a driver correction, within the short bound (well
-  under 30 s after `mcp_init_completed`, never 45–50 min). The `/release` gate
+  `turn_number: 0` without a driver correction, within the bound (well
+  under 30 s on the probed host after `mcp_init_completed`, never 45–50 min). The `/release` gate
   artifact records probe P-GK-PREMISE's pinned recording, the turn-begin
   witness, and the arm it picked.
 - **AC4.** A test pins write-to-wire ≠ delivered: a `session/prompt` whose
@@ -3888,11 +3889,13 @@ the agent writes frames, never builds them.
   `premise_undelivered` remain the records.  
   Verify: bash control-plane/test.sh
 - **AC9.** A fake Grok ACP session that emits `mcp_init_completed` and no
-  turn-begin within the short bound surfaces a named no-turn stall reading
+  turn-begin within the bound surfaces a named no-turn stall reading
   the driver can observe on the existing run status/checks surface without
   waiting for the 45–50-minute stall watcher, and the premise closes
   `delivered: false` with that named cause. The bound is a named constant
-  with a test-overridable seam (production default ≤10 s).  
+  with a test-overridable seam (production default 120 s —
+  `DefaultPremiseTurnBeginWait` — settable from chiefd's config as
+  `premise_turn_begin_wait_s`; SPEC-065 ### CDT-909).  
   Verify: bash control-plane/test.sh
 
 ### CDT-859
@@ -4268,10 +4271,13 @@ the agent writes frames, never builds them.
   local hint; if the probe confirms the slash-command interception, the
   implementation must make the premise reach a model turn (AC2/AC3), not only
   wait on MCP.
-- **SCOPE-Q-2 (resolved).** The short bound is ≤10 s after
-  `mcp_init_completed` (well under the ticket's 30 s ceiling), a named
-  constant with a test-overridable seam; the 45–50-minute stall watcher is
-  never the detection path.
+- **SCOPE-Q-2 (resolved; amended by SPEC-065 ### CDT-909).** The bound was set
+  to 10 s after `mcp_init_completed` (well under the ticket's 30 s ceiling), a
+  named constant with a test-overridable seam; the 45–50-minute stall watcher
+  is never the detection path. SPEC-065 ### CDT-909 raises the production
+  default to 120 s and makes it settable (`premise_turn_begin_wait_s`) after
+  the 2026-12-23 routes halted healthy runs at the 10 s bound; one bound on
+  one clock stays.
 - **SCOPE-Q-3 (resolved).** Exactly one arm ships (probe-picked, recorded in
   AC3's gate artifact); both arms must carry the premise into the turn.
 - **SCOPE-Q-4 (resolved).** No new event kind and no new halt reason: the
@@ -4282,6 +4288,17 @@ the agent writes frames, never builds them.
   fake host answer frames `acpMCPInitAnswer` and `acpTurnBeginAnswer` to the
   fake-host scripts, which the new turn-begin witness wait requires; no
   assertion changed, and no CDT-854 test is touched.
+
+## Notes — CDT-909
+
+- Filed AC map: filed AC1 → AC1; filed AC2 → AC2; filed AC3 → AC3; filed AC4 →
+  AC4; filed AC5 → AC5. Added ACs close gaps the ticket implies: AC6
+  (one bound/one clock and unchanged shipped surfaces), AC7 (spec/docs truth),
+  AC8–AC9 (`[process]` post-deploy driver check and patch-release rules).
+- The `### CDT-884` ACs' "short bound" prose now reads the 120 s default
+  (SPEC-065 ### CDT-909). CDT-884's substantive rules are unchanged: the
+  witness, the one-clock bound, the write-side fail-open, and the halt record
+  stand.
 
 ## Notes — CDT-860
 
@@ -5012,7 +5029,8 @@ starts the unit and keeps the CDT-831 AC5 single read.
   write-to-wire is pinned as not delivered; the probe-picked arm after
   `mcp_init_completed` carries the orchestrate premise into turn 0; the local
   slash-command hint reply does not close the pair; non-ACP hosts keep
-  fail-open; the no-turn stall reading and the named ≤10 s bound are pinned;
+  fail-open; the no-turn stall reading and the named default bound are pinned
+  (10 s at CDT-884; 120 s and settable per SPEC-065 ### CDT-909);
   the CDT-854/CDT-883 seams are unchanged. Read-only evidence: CDT-880
   `01a28f29-6ad9-7d72-a7c4-34099775ab9f`, CDT-872
   `01a29179-0905-70f1-a961-674da6e85fa2`, CDT-884
@@ -5022,6 +5040,7 @@ starts the unit and keeps the CDT-831 AC5 single read.
 
 | Date | Change |
 |------|--------|
+| 2026-12-24 | CDT-909: `### CDT-884` bound text updated to the 120 s production default and settable `premise_turn_begin_wait_s` (SPEC-065 ### CDT-909); SCOPE-Q-2 amended; no AC rule removed. |
 | 2026-12-23 | CDT-889 scoped (light): a live upgrade with a mid-turn run keeps the turn going — sized reload wait, existing per-boot auto-resume, and a ride check that names each active run's outcome. New `### CDT-889` AC1–AC6 (AC5, AC6 `[process]`). AC1 — a `session/load` resume's captured-session-id wait uses a named reload bound sized from the resumed session's on-disk size (floor/ceiling, default >30 s when unreadable) instead of the 30 s premise wait; a large fake session answering past 30 s continues with no halt, and one past the bound halts `handshake_failed` naming the bound. AC2 — a reload failure lands `halted:handshake_failed` and the shipped CDT-860 per-boot ladder resumes it once through the same `session/load` route with the AC1 bound; second failure same boot asks the operator once; no second retry path or budget change. AC3 — `controlplane.chiefd.ride` enumerates every pre-restart active run from the journal, never treats an unreadable/timed-out snapshot as "no run was riding", and names each run `rode through`/`reloaded`/`halted` (reason)/`unreadable`/`done` with PASS/WARN/FAIL. AC4 — ride-through preference pinned: shim adoption before journaled-session reload before fresh spawn; CDT-891 quiet-shutdown release stays green. AC5 [process] post-deploy live `setup.sh` upgrade with one mid-turn run leaves it working and no manual resume; AC6 [process] patch via `/release`, both suites green, no committed journals/`.db`/renders, decision-card rules. |
 | 2026-12-22 | CDT-906 amendment: AC3(a)'s release tag read moves from the `refs/remotes/origin/tags/` remote-tracking namespace to the local `refs/tags/v<X.Y.Z>` peeled to a commit equal to the `refs/remotes/origin/master` release commit (no network, no fetch refspec). Default git config never populates `refs/remotes/origin/tags/`, so the close leg saw no shipped release; the same fix lands in SPEC-063 `### CDT-906` AC3. |
 | 2026-12-21 | Spec structure (CDT-860 rework, Tech Lead round 1): the `## Notes — CDT-884` block moved out of the `## Acceptance criteria` section — it sat between `### CDT-884` and `### CDT-859` and closed the section, so `m14-ac-split.sh` case 3 found no `### CDT-859` / `### CDT-860` subsection — to its place after the `### CDT-860` ACs and before `## Notes — CDT-860`, heading undemoted; AC10's wording now ends on the `/release` fold, the release word its `[process]` guard 1 needs. No AC text changed. |

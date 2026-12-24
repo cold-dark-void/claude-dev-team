@@ -12,6 +12,7 @@ import (
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/projectconfig"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
@@ -75,7 +76,7 @@ func cdt905Root(t *testing.T, rc int, stderr string) (root, log string) {
 // cdt905Config writes the record root's project config verbatim.
 func cdt905Config(t *testing.T, body string) {
 	t.Helper()
-	path := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "dev-team", "config.json")
+	path := filepath.Join(os.Getenv("DEVTEAM_MROOT"), filepath.FromSlash(projectconfig.RelPath))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}

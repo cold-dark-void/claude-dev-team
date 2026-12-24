@@ -162,6 +162,35 @@ sid) naming the cause. When the setting is configured and the Intercom CLI still
 refuses it, chiefd prints `phone channel not configured` **once** per process and
 stops paging — no per-halt retry, no page-record growth.
 
+### The premise turn-begin window (SPEC-065 ### CDT-909)
+
+The premise's first turn gets one window: the hold on the first prompt while the
+host's MCP init runs plus the wait for the host's turn-begin witness past the
+write. The setting is the `premise_turn_begin_wait_s` key — a top-level integer of
+seconds ≥ 1 in `$MROOT/.claude/dev-team/config.json`, beside `phone_sid`. **120 s
+is the default**: a node that never configured it supervises on 120 s, the window
+the shipped launch (the Linear MCP plus the orchestrate skill text) needs to begin
+its turn.
+
+```json
+{ "phone_sid": "ops-session", "premise_turn_begin_wait_s": 45 }
+```
+
+No command writes it — it is the operator's edit in the project config, like the
+systemd unit. chiefd reads it once at agent construction, writes nothing back, and
+prints nothing when the reading is clean. An absent key, a null, an empty string,
+and a missing file are the default. A value chiefd cannot use (invalid JSON, a
+non-integer, `0`, a negative, a value past the one-day ceiling of `86400`) prints
+**one** line naming `premise_turn_begin_wait_s` and supervises on 120 s — a broken
+bound refuses no start and halts no run.
+
+Past the window the premise closes `delivered: false` with a cause naming the bound
+in force and the run halts `premise_undelivered`; a turn-begin witness that lands
+any time before that halt's stop wins, closing the premise delivered and cancelling
+nothing. Raising the bound is the fix for a host that starts slowly; `POST
+/v1/runs/{id}/resume` recovers a run already halted on it (`retry` pays the same
+start-up cost again).
+
 ## Sub: `slack`
 
 Zero-write stub. Prints `Slack ships in v1.1/v2.` and exits 0.

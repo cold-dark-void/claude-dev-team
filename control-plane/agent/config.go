@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/projectconfig"
 )
 
 // EnvRunner overrides the runner selection outright, the $LINEAR_SYNC
@@ -18,6 +20,18 @@ const EnvRunner = "DEVTEAM_RUNNER"
 // runner selection. .gitignore carries the same pattern: it is node state,
 // never committed.
 const configRelPath = ".claude/dev-team/node.json"
+
+// PremiseTurnBeginWaitKey is the top-level integer key of the premise's
+// turn-witness window, in whole seconds ≥ 1 (SPEC-065 ### CDT-909 AC1). It is
+// named here so the diagnostic and the docs name the same key the reader reads.
+const PremiseTurnBeginWaitKey = "premise_turn_begin_wait_s"
+
+// maxPremiseTurnBeginWaitSeconds is the ceiling of the same key: one day. A
+// premise window is a startup bound, and a value past a day is a mis-set knob,
+// so it takes the invalid-value note. The ceiling also keeps the seconds →
+// duration multiply inside int64 nanoseconds: unbounded, the multiply wraps
+// silently to a negative bound.
+const maxPremiseTurnBeginWaitSeconds = int64(24 * 60 * 60)
 
 // RunnerType names a runner the node can select. The set is closed; the
 // native runner is the first built and the default once a selection exists.
@@ -78,6 +92,13 @@ type Config struct {
 	Raw string
 	// Path is the config file consulted.
 	Path string
+	// PremiseTurnBeginWait is the premise's turn-witness window read from the
+	// project config beside node.json; 0 is the shipped default
+	// (DefaultPremiseTurnBeginWait). SPEC-065 ### CDT-909 AC1.
+	PremiseTurnBeginWait time.Duration
+	// PremiseTurnBeginWaitNote is the one diagnostic a premise-bound reading
+	// that resolved to the default owes the operator; "" is a clean reading.
+	PremiseTurnBeginWaitNote string
 }
 
 // Selected reports whether the node has a runner selection.
@@ -90,17 +111,27 @@ func (c Config) Selected() bool { return c.Runner != "" }
 // a runner starts no run. This package is the key's single reader. The
 // command key of the config stands under either source: the env override
 // selects the runner, the node config still names the host CLI.
-func Load(getenv func(string) string) (Config, error) {
+//
+// The record root comes through the mroot seam — journal.MROOT in production, a
+// fixed directory in a proof. Load is also the single reader of the project
+// config's `premise_turn_begin_wait_s` beside node.json (SPEC-065 ### CDT-909
+// AC1): that reading never refuses a selection, and a value it cannot use
+// resolves to the default with the one note the caller prints.
+func Load(getenv func(string) string, mroot func() (string, error)) (Config, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	mroot, err := journal.MROOT()
+	if mroot == nil {
+		mroot = journal.MROOT
+	}
+	mrootDir, err := mroot()
 	if err != nil {
 		return Config{}, err
 	}
-	path := filepath.Join(mroot, configRelPath)
+	path := filepath.Join(mrootDir, configRelPath)
 
 	cfg := Config{Path: path, Source: SourceNone}
+	cfg.PremiseTurnBeginWait, cfg.PremiseTurnBeginWaitNote = resolvePremiseTurnBeginWait(mroot)
 	raw, cmd, err := readNodeConfig(path)
 	if err != nil {
 		// An unreadable or malformed config is a node with no selection, the
@@ -152,4 +183,56 @@ func readNodeConfig(path string) (raw, command string, err error) {
 		return strings.TrimSpace(string(data)), "", fmt.Errorf("agent: %s is not a valid node config: %w", path, err)
 	}
 	return cfg.Runner, cfg.Command, nil
+}
+
+// resolvePremiseTurnBeginWait reads the premise's turn-witness window from the
+// project config at the record root (SPEC-065 ### CDT-909 AC1): the top-level
+// integer `premise_turn_begin_wait_s`, whole seconds ≥ 1 and within one day. The
+// mroot argument is the record-root seam — journal.MROOT in production, a fixed
+// directory in a proof.
+//
+// The file read, the decode, and the causes a config that cannot be read answer
+// are the shared shell (control-plane/projectconfig, the same one
+// control-plane/chief reads `phone_sid` through); this package owns the key, its
+// validation, and its policy.
+//
+// It answers the bound and one diagnostic note, and it never answers an error:
+// an absent file, an absent key, a null, and an empty string answer the default
+// (0, "") — the value Agent.premiseTurnBeginWait resolves to
+// DefaultPremiseTurnBeginWait from. An unreadable record root, an unreadable
+// file, invalid JSON, a non-integer, a value below 1, and a value past the
+// one-day ceiling answer the default plus one note naming the key. A chiefd that
+// cannot read its own bound supervises on the shipped one: this reading refuses
+// no start and halts no run.
+func resolvePremiseTurnBeginWait(mroot func() (string, error)) (time.Duration, string) {
+	doc, cause := projectconfig.Read(mroot)
+	if cause != "" {
+		return 0, premiseTurnBeginWaitNote(cause)
+	}
+	raw, has := projectconfig.Value(doc, PremiseTurnBeginWaitKey)
+	if !has || string(raw) == `""` {
+		return 0, ""
+	}
+	var seconds int64
+	if err := json.Unmarshal(raw, &seconds); err != nil {
+		return 0, premiseTurnBeginWaitNote("the value is not an integer number of seconds")
+	}
+	if seconds < 1 {
+		return 0, premiseTurnBeginWaitNote(
+			fmt.Sprintf("the value %d is below the one second it must be at", seconds))
+	}
+	if seconds > maxPremiseTurnBeginWaitSeconds {
+		return 0, premiseTurnBeginWaitNote(fmt.Sprintf(
+			"the value %d is past the one-day ceiling of %d seconds",
+			seconds, maxPremiseTurnBeginWaitSeconds))
+	}
+	return time.Duration(seconds) * time.Second, ""
+}
+
+// premiseTurnBeginWaitNote is the one diagnostic line a premise-bound reading
+// that resolved to the default owes the operator (SPEC-065 ### CDT-909 AC1).
+func premiseTurnBeginWaitNote(cause string) string {
+	return fmt.Sprintf("agent: %s of %s is ignored — %s; the premise turn-begin window "+
+		"stays %s (SPEC-065 ### CDT-909)", PremiseTurnBeginWaitKey, projectconfig.RelPath,
+		cause, DefaultPremiseTurnBeginWait)
 }

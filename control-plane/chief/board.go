@@ -164,7 +164,7 @@ func (c *Chief) currentPhase(ctx context.Context, e boardEntry) (phase, cardTS s
 // nothing; the board reports an empty runner type, never a guess.
 func (c *Chief) runnerType() string {
 	c.runnerOnce.Do(func() {
-		cfg, err := agent.Load(nil)
+		cfg, err := agent.Load(nil, nil)
 		if err != nil {
 			return
 		}

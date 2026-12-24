@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/projectconfig"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
@@ -521,10 +522,12 @@ type Phone interface {
 	Page(ctx context.Context, runID, message string) error
 }
 
-// phoneConfigRelPath is the record root's project config the phone channel is
-// read from (SPEC-064, record-ownership.md row 13). The setting is the
-// top-level `phone_sid` string, beside `linear_sync`.
-const phoneConfigRelPath = ".claude/dev-team/config.json"
+// phoneConfigKey is the project config's top-level string the phone channel is
+// read from (SPEC-064, record-ownership.md row 13). The file itself and its read
+// shell are shared (`control-plane/projectconfig`, the same one the agent reads
+// `premise_turn_begin_wait_s` through); this package owns the key, its grammar,
+// and its off/broken policy.
+const phoneConfigKey = "phone_sid"
 
 // phoneState is one reading of the phone channel (SPEC-064 § "Setting home and
 // shape"). The zero value is the off arm: a chief with no setting read pages
@@ -599,42 +602,32 @@ func (p *phoneChannel) stop(cause string) (report string) {
 // readPhoneChannel resolves the phone channel from the record root's project
 // config (SPEC-064 AC1). An absent file, an absent key, a null, and an empty
 // string are off; a usable sid is configured; anything else — an unreadable
-// file, invalid JSON, a non-string value, an unusable sid — is broken. chiefd
-// reads this file alone: never INTERCOM_SID, never CLAUDE_SESSION_ID, never a
-// transcript directory.
+// record root, an unreadable file, invalid JSON, a non-string value, an unusable
+// sid — is broken. chiefd reads this file alone: never INTERCOM_SID, never
+// CLAUDE_SESSION_ID, never a transcript directory. The file read, the decode,
+// and the causes a config that cannot be read answers are the shared shell
+// (`control-plane/projectconfig`); this package owns the key, its grammar, and
+// the off/broken policy.
 func readPhoneChannel(mroot func() (string, error)) *phoneChannel {
-	root, err := mroot()
-	if err != nil {
-		return &phoneChannel{state: phoneBroken,
-			cause: fmt.Sprintf("the record root is unreadable: %v", err)}
+	doc, cause := projectconfig.Read(mroot)
+	if cause != "" {
+		return &phoneChannel{state: phoneBroken, cause: cause}
 	}
-	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(phoneConfigRelPath)))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return &phoneChannel{state: phoneOff}
-		}
-		return &phoneChannel{state: phoneBroken,
-			cause: fmt.Sprintf("%s is unreadable: %v", phoneConfigRelPath, err)}
-	}
-	var doc map[string]json.RawMessage
-	if err := jsonUnmarshal(raw, &doc); err != nil {
-		return &phoneChannel{state: phoneBroken,
-			cause: fmt.Sprintf("%s is not valid JSON: %v", phoneConfigRelPath, err)}
-	}
-	val, has := doc["phone_sid"]
-	if !has || string(val) == "null" {
+	val, has := projectconfig.Value(doc, phoneConfigKey)
+	if !has {
 		return &phoneChannel{state: phoneOff}
 	}
 	var sid string
 	if err := jsonUnmarshal(val, &sid); err != nil {
-		return &phoneChannel{state: phoneBroken, cause: "phone_sid is not a string"}
+		return &phoneChannel{state: phoneBroken,
+			cause: phoneConfigKey + " is not a string"}
 	}
 	if sid == "" {
 		return &phoneChannel{state: phoneOff}
 	}
 	if !phoneSIDUsable(sid) {
 		return &phoneChannel{state: phoneBroken,
-			cause: "phone_sid is not a usable intercom session id"}
+			cause: phoneConfigKey + " is not a usable intercom session id"}
 	}
 	return &phoneChannel{state: phoneConfigured, sid: sid}
 }

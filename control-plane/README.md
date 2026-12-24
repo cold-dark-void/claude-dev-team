@@ -68,6 +68,7 @@ debugging.
 | `reconcile/` | The on-start reconciler: the journal against worktrees, branches, and processes (AC5) |
 | `lifecycle/` | The lifecycle-graph loader (CDT-642) |
 | `spool/` | The phase-event spool (CDT-642) |
+| `projectconfig/` | The one shared read of the record root's project config (`$MROOT/.claude/dev-team/config.json`): the path, the record-root seam, the file read, the JSON-object decode, and the causes a config that cannot be read answers. It owns no key — `chief/` reads `phone_sid`, `agent/` reads `premise_turn_begin_wait_s` (record-ownership.md row 13) — and writes nothing |
 | `agent/` | The node agent (CDT-644): the four-verb contract — start, stop, status, steer — with two runners: the native runner (a process on the node's own OS, CDT-644) and the container runner (one container per run, CDT-647). The agent is the only holder of the Docker socket, and only through the container runner |
 | `hostadapter/` | The host adapter (CDT-648): the per-host driver over the node agent's four verbs — start, resume, steer, observe — gated by the capability matrix |
 | `queue/` | The run queue (CDT-649): the slot ledger — one slot is one runner, the node and per-model caps enforced independently, the accounting folded from the journal |
