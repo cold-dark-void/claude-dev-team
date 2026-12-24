@@ -67,6 +67,16 @@
 // re-pages on the next scan (at-least-once; the operator phone channel
 // prefers a repeat over a lost page).
 //
+// The channel itself is a setting, not a guess (SPEC-064 ### CDT-905): the
+// phone_sid key of the record root's .claude/dev-team/config.json, read once
+// at startup and pinned on every page as --sid, so the CLI's
+// env/transcript resolution — the right thing for an interactive session,
+// the thing that answered nothing under systemd — is never consulted here.
+// Absent means off: no CLI call, no record line, Notified false. A
+// configuration failure is reported once per process and ends the paging,
+// because a page that has never been able to go out has no use for a retry
+// cadence.
+//
 // # Deployment
 //
 // chiefd is deployed on a dev-team checkout: the plugin root the seams

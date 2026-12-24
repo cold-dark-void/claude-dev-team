@@ -625,15 +625,19 @@ cp_install() {
   if [ "$rc" -ne 0 ]; then
     return 2
   fi
-  if [ "$chiefd_dirty" -eq 1 ]; then
+  if [ "$chiefd_dirty" -eq 1 ] || [ "${CP_PHONE_CHANGED:-0}" -eq 1 ]; then
     # CDT-670 AC1: the binary that was just written must be the one in charge.
     # The restart is the CDT-660 shutdown path (SPEC-044 M8): the SIGTERM
     # journals no run event, a live lease is left to expire, and the new
     # process's startup takeover scan re-supervises the in-flight run.
+    #
+    # SPEC-064 AC4 adds the phone setting to the same rule: chiefd reads
+    # phone_sid once at startup, so a changed setting is applied by this one
+    # restart even when the binary and the unit file are byte-identical.
     unit=$(cp_unit_name chiefd)
     if cp_systemctl restart "$unit"; then
       CP_RESTARTED_UNIT="$unit"
-      printf 'restarted: %s (the install replaced its binary or unit — SPEC-043 CDT-670 AC1)\n' "$unit"
+      printf 'restarted: %s (the install replaced its binary or unit, or moved its phone setting — SPEC-043 CDT-670 AC1, SPEC-064 AC4)\n' "$unit"
     else
       printf 'control-plane: systemctl --user restart %s FAILED (SPEC-043 CDT-670 AC1)\n' "$unit" >&2
       printf 'fix: run: systemctl --user restart %s\n' "$unit" >&2

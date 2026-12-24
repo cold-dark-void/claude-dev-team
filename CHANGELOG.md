@@ -2,6 +2,9 @@
 
 All notable changes to **claude-dev-team**, newest first.
 
+### v2.10.30
+- **Chiefd's phone channel is an explicit `phone_sid` setting, off by default; `/setup control-plane` configures it and reports configured/off/broken, and a configuration failure is reported once (CDT-905)** — `control-plane/chief/chief.go`, `halts.go`, and `releasewatch.go` read `$MROOT/.claude/dev-team/config.json`'s `phone_sid` at startup, pass `--sid` on every halt and post-release question page, make no call and append no record when the setting is off, and report `phone channel not configured` once per chiefd process on a configuration failure; `skills/control-plane/setup.sh` owns the key-preserving atomic write (`--phone-sid`, `--phone-off`, bare-install `INTERCOM_SID` → `CLAUDE_SESSION_ID` resolution, `--status` read-only, `--uninstall` clears) with the `controlplane.chiefd.phone` verify row (`configured` PASS, `off` WARN, `broken` FAIL) and a chiefd restart when the setting changes. `specs/core/SPEC-064-chief-phone-channel.md` carries `### CDT-905` AC1–AC8 plus process AC9–AC10; `control-plane/chief/cdt905_phone_test.go`, `skills/control-plane/test.sh`, and `test-units.sh` pin the behavior; `control-plane/VERSION` 0.9.70 → 0.9.71.
+
 ### v2.10.29
 - **The deploy-tool preflight pin is hermetic in the G-02 image (CDT-908)** — `control-plane/chief/cdt908_selfdeploy_test.go` `TestTheDeployToolPreflightNamesTheUnresolvedTool` swaps the required tool set for fixture names `cdt908fx` and `cdt908fy`, moves both fakes into the login-only `$HOME/bin`, and asserts both are named unresolved when `$HOME` is absent, so the pin no longer depends on a host `systemctl` (absent from `golang:1.27-bookworm`) or a host `docker` under `/usr/bin`. The control-plane CI lane passes; `control-plane/VERSION` 0.9.69 → 0.9.70.
 

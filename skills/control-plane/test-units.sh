@@ -13,7 +13,10 @@
 # restart-on-replace rule and its
 # idempotent re-run, M9 uninstall + reset-failed + Windows steps +
 # journal intact, AC4 sudo-deny and the approved-digest-only pin, M7 exit
-# codes (0/2/63), AC11 nothing new on PATH, AC5 checkout guard.
+# codes (0/2/63), AC11 nothing new on PATH, AC5 checkout guard, and the
+# SPEC-064 CDT-905 AC4 restart on a changed phone setting (a restart with every
+# target unchanged, exactly one, named for the setting, and an unchanged re-run
+# that restarts nothing).
 #
 # Run: bash skills/control-plane/test-units.sh   (exit 0 clean, 1 on any FAIL)
 set -u
@@ -685,6 +688,57 @@ if [ "$RC" -eq 0 ] && ! grep -qF -e 'restart dev-team-chiefd.service' "$SYSTEMCT
 else
   bad "CDT-670 AC1: a mode-only change ran a restart (rc $RC): $(tr '\n' '|' <"$SYSTEMCTL_LOG")"
 fi
+
+# ---- 4d. CDT-905 AC4: a phone-setting change restarts chiefd once -------------
+# SPEC-064 AC4. chiefd reads `phone_sid` once at startup, so the install's
+# CDT-670 restart is what applies a changed setting — even when the binary and
+# the unit file are byte-identical. units.sh reads the change flag its driver
+# sets (the CP_PUBLISH_STATE shape: an out-variable, never a stdout parse); an
+# unchanged setting keeps the AC2 no-restart rule.
+
+reset_state
+run_fn cp_install
+: >"$SYSTEMCTL_LOG"
+run_fn cp_install CP_PHONE_CHANGED=1
+if [ "$RC" -eq 0 ] && grep -qF -e '--user restart dev-team-chiefd.service' "$SYSTEMCTL_LOG"; then
+  ok "CDT-905 AC4: a changed phone setting restarts dev-team-chiefd.service with no write to make"
+else
+  bad "CDT-905 AC4: the setting change ran no restart (rc $RC): $(tr '\n' '|' <"$SYSTEMCTL_LOG")"
+fi
+if [ "$(printf '%s\n' "$OUT" | grep -c '^unchanged:' || true)" = '4' ]; then
+  ok "CDT-905 AC4: every write target reported unchanged — the restart came from the setting alone"
+else
+  bad "CDT-905 AC4: the setting-change install wrote targets: $(printf '%s\n' "$OUT" | grep -E '^(installed|unchanged|mode)' | tr '\n' '|')"
+fi
+if [ "$(count_lines 'restart dev-team-chiefd.service' "$SYSTEMCTL_LOG")" = '1' ]; then
+  ok "CDT-905 AC4: one restart per install for the setting change (no restart loop)"
+else
+  bad "CDT-905 AC4: restart count is $(count_lines 'restart dev-team-chiefd.service' "$SYSTEMCTL_LOG"), expected 1"
+fi
+if grep -qF -e 'restarted: dev-team-chiefd.service' <<<"$OUT" &&
+  grep -qF -e 'phone setting' <<<"$OUT"; then
+  ok "CDT-905 AC4: install reports the restart and names the phone setting as its cause"
+else
+  bad "CDT-905 AC4: the restart line is missing or unexplained: $(printf '%s\n' "$OUT" | tail -n 3 | tr '\n' '|')"
+fi
+: >"$SYSTEMCTL_LOG"
+run_fn cp_install
+if [ "$RC" -eq 0 ] && ! grep -qF -e 'restart dev-team-chiefd.service' "$SYSTEMCTL_LOG"; then
+  ok "CDT-905 AC4: a re-run with an unchanged phone setting restarts nothing"
+else
+  bad "CDT-905 AC4: the unchanged re-run ran a restart (rc $RC): $(tr '\n' '|' <"$SYSTEMCTL_LOG")"
+fi
+# CP_RESTARTED_UNIT is the driver's reading of "an upgrade restart landed"
+# (SPEC-044 CDT-829 AC3), so a setting-only restart must set it too.
+RESTARTED=$(env CP_PHONE_CHANGED=1 CP_CHECKOUT_ROOT="$CHECKOUT" bash -c \
+  '. "$1" >/dev/null 2>&1; cp_install >/dev/null 2>&1; printf "%s\n" "$CP_RESTARTED_UNIT"' \
+  _ "$UNITS")
+if [ "$RESTARTED" = 'dev-team-chiefd.service' ]; then
+  ok "CDT-905 AC4: the setting-only restart sets CP_RESTARTED_UNIT (the ride flow reads it)"
+else
+  bad "CDT-905 AC4: CP_RESTARTED_UNIT is '${RESTARTED:-empty}' after a setting-only restart"
+fi
+reset_state
 
 mkdir -p "$SCRATCH/pub70"
 printf 'A\n' >"$SCRATCH/pub70/src"

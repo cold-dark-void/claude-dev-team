@@ -695,6 +695,12 @@ func (c *Chief) pageReleaseQuestion(ctx context.Context, ep releaseRef,
 	defer c.notifyMu.Unlock()
 
 	key := notifyKey{RunID: releaseEpisodeRunID(ep.Version), Seq: seq}
+	// The phone channel's gate (SPEC-064 AC1/AC6): an off channel appends
+	// nothing for the question, and a broken one reports once and pages
+	// nothing. The journal's question row is the record the operator reads.
+	if !c.phoneOpen() {
+		return nil
+	}
 	delivered, err := c.deliveredKeysMemoized()
 	if err != nil {
 		return err
@@ -709,6 +715,7 @@ func (c *Chief) pageReleaseQuestion(ctx context.Context, ep releaseRef,
 	if err := c.phone.Page(ctx, key.RunID,
 		fmt.Sprintf("release %s needs the operator: %s", ep.Version, text)); err != nil {
 		pageErr = err.Error()
+		c.notePhonePageFailure(err)
 	}
 	return c.appendNotifyPair(intent, notifyRecord{
 		Kind: "outcome", RunID: key.RunID, HaltSeq: seq,

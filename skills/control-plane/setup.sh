@@ -9,9 +9,18 @@
 # This file owns the dispatch, the probe, and the verify table.
 #
 # Modes (SPEC-043 M1):
-#   (bare)       preflight → build → install + enable → verify table
+#   (bare)       preflight → build → phone channel → install + enable → verify
+#                table; the phone channel keeps its setting, resolving
+#                $INTERCOM_SID then $CLAUDE_SESSION_ID when present and valid
+#                (SPEC-064 AC2)
 #   --status     the verify table alone: zero writes, no build, no probe start
-#   --uninstall  cp_uninstall (M9) plus the Windows operator steps
+#   --uninstall  cp_uninstall (M9) plus the Windows operator steps, and the
+#                phone channel's `phone_sid` cleared (SPEC-064 AC2)
+#   --phone-sid S / --phone-off
+#                set or clear chiefd's phone channel — the `phone_sid` string in
+#                $MROOT/.claude/dev-team/config.json, written atomically and
+#                key-preserving, restarting chiefd once when it moved
+#                (SPEC-064 AC2/AC4); refused with --status and --uninstall
 #   --help       usage
 #
 # Exit (SPEC-043 M7 / AC12, the /doctor scheme with one reserved code):
@@ -155,6 +164,25 @@ CP_REPLAY_WAIT="${CP_REPLAY_WAIT:-$CP_RIDE_WAIT}"
 CP_MODE='install'
 CP_VERIFY_MODE='install'
 CP_VERIFY_STOP=0
+# The SPEC-064 CDT-905 phone channel: the setting the install leaves, the
+# refusal of an unusable sid, and the flag that tells units.sh the chiefd
+# setting moved (the CDT-670 restart must then run for the setting alone).
+CP_PHONE_SID=''
+CP_PHONE_OFF=0
+CP_PHONE_SET=0
+CP_PHONE_CHANGED=0
+# The read-only reading cp_phone_read fills.
+CP_PHONE_FILE=''
+CP_PHONE_STATE='off'
+CP_PHONE_VALUE=''
+CP_PHONE_CAUSE=''
+# CP_PHONE_PRESENT is 1 when the key `phone_sid` is in the file whatever its
+# value (a null, a number, an empty, an unusable sid — every one of them is a
+# key an explicit `--phone-off` clears). CP_PHONE_JSON is 1 when the file is a
+# readable, valid JSON object, the only shape a key-preserving write can land
+# in; a file that is absent counts as 0 (there is nothing to clear).
+CP_PHONE_PRESENT=0
+CP_PHONE_JSON=0
 # The probe state the rows branch on, filled by cp_state_read.
 CP_STATE_STATUS=''
 CP_STATE_TERMINAL=0
@@ -199,19 +227,36 @@ CP_SERVED_WAIT=0
 
 cp_usage() {
   cat <<'EOF'
-Usage: setup.sh [--status | --uninstall] [-h|--help]      (bare = install)
+Usage: setup.sh [--status | --uninstall] [--phone-sid S | --phone-off] [-h|--help]
+                (bare = install)
 
   (bare)        preflight, build in the approved image, install the three
                 binaries and the chiefd systemd user unit, enable it, print the
                 verify table. Active runs ride the restart on their shims
                 (SPEC-044 CDT-829 AC3); a failed verify row rolls the previous
-                chiefd binary back (AC4).
-  --status      the verify table only: read-only, no build, no probe start
+                chiefd binary back (AC4). The phone channel keeps its setting,
+                resolving $INTERCOM_SID then $CLAUDE_SESSION_ID when present and
+                valid (SPEC-064 AC2).
+  --status      the verify table only: read-only, no build, no probe start, no
+                write of any kind — the phone setting included
   --uninstall   stop, disable, and remove the unit, remove the three binaries,
-                reload and reset failed units (Linux side only); the run
-                journal is never touched; the Windows-side removal steps are
-                printed for the operator
+                reload and reset failed units (Linux side only); clears the
+                phone channel's `phone_sid`; the run journal is never touched;
+                the Windows-side removal steps are printed for the operator
+  --phone-sid S the chiefd phone channel: the Intercom session id chiefd pins
+                as --sid on every halt and question page, written as
+                `phone_sid` in .claude/dev-team/config.json. An unusable S
+                exits 64 and writes nothing. A changed setting restarts chiefd
+                once (SPEC-064 AC4).
+  --phone-off   clear the phone channel: the `phone_sid` key goes whatever it
+                holds (an unusable sid, an empty string, a null, a number), and
+                chiefd calls the intercom CLI nothing and records nothing (the
+                off default, SPEC-064 AC1)
   -h, --help    this text
+
+A project config this command cannot read (invalid JSON, a non-object, an
+unreadable file) is a named refusal: exit 2, nothing written — the writer never
+rewrites a file it cannot read, and the verify row keeps naming the cause.
 
 Exit: 0 = PASS/WARN rows only · 2 = any FAIL row · 63 = unsupported platform
 (only Linux with a systemd user manager; WSL2 needs [boot] systemd=true) ·
@@ -220,7 +265,7 @@ EOF
 }
 
 cp_parse_args() {
-  local seen=''
+  local seen='' phone=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --status | --uninstall)
@@ -233,6 +278,28 @@ cp_parse_args() {
         [ "$1" = '--uninstall' ] && CP_MODE='uninstall'
         shift
         ;;
+      --phone-sid)
+        [ $# -ge 2 ] || {
+          printf 'control-plane: --phone-sid needs a value (SPEC-064 AC2)\n' >&2
+          return 64
+        }
+        CP_PHONE_SID="$2"
+        CP_PHONE_SET=1
+        phone='--phone-sid'
+        shift 2
+        ;;
+      --phone-sid=*)
+        CP_PHONE_SID="${1#*=}"
+        CP_PHONE_SET=1
+        phone='--phone-sid'
+        shift
+        ;;
+      --phone-off)
+        CP_PHONE_OFF=1
+        CP_PHONE_SET=1
+        phone='--phone-off'
+        shift
+        ;;
       -h | --help)
         CP_MODE='help'
         shift
@@ -243,6 +310,24 @@ cp_parse_args() {
         ;;
     esac
   done
+  [ "$CP_PHONE_SET" -eq 1 ] || return 0
+  # The phone flags are install-mode flags: --status writes nothing and
+  # --uninstall clears the key itself, so the flags are refused with either,
+  # in either order (SPEC-064 AC2).
+  if [ "$CP_MODE" = 'status' ] || [ "$CP_MODE" = 'uninstall' ]; then
+    printf 'control-plane: %s cannot be combined with %s — the phone flags write, %s does not (SPEC-064 AC2)\n' \
+      "$phone" "$seen" "$seen" >&2
+    return 64
+  fi
+  if [ -n "$CP_PHONE_SID" ] && [ "$CP_PHONE_OFF" -eq 1 ]; then
+    printf 'control-plane: --phone-sid and --phone-off set and clear the same key — pass one (SPEC-064 AC2)\n' >&2
+    return 64
+  fi
+  if [ "$phone" = '--phone-sid' ] && ! cp_phone_sane_sid "$CP_PHONE_SID"; then
+    printf 'control-plane: --phone-sid %s is not a usable intercom session id (letters, digits, dot, dash, underscore; no leading dot; at most 128 chars) — nothing was written (SPEC-064 AC2)\n' \
+      "$CP_PHONE_SID" >&2
+    return 64
+  fi
   return 0
 }
 
@@ -628,8 +713,326 @@ cp_probe_lease_expired() {
 }
 
 # ---------------------------------------------------------------------------
+# The phone channel (SPEC-064 ### CDT-905)
+# ---------------------------------------------------------------------------
+# chiefd's phone channel is the `phone_sid` string in
+# $MROOT/.claude/dev-team/config.json — record-ownership.md row 13,
+# plugin-owned, `plugin-only`, git-ignored, beside `linear_sync`. This command
+# is its only writer; `control-plane/chief` is its reader. An absent key or an
+# empty string is OFF: chiefd then calls the intercom CLI nothing and appends
+# nothing to the page record (AC1). An explicit verb clears the key whatever it
+# holds, and a config that is not a readable JSON object is a named refusal
+# that writes nothing. The write is atomic and key-preserving
+# (`linear_sync` survives), on skills/lib/portable.sh atomic_write — the
+# linear-gate.sh precedent. The sid grammar is the intercom CLI's own rule,
+# reached by delegation to ir_sane_sid in skills/intercom/common.sh (no local
+# copy of the grammar). A change is applied by the chiefd restart the install
+# runs (units.sh, the CDT-670 replace-then-restart rule), so the chiefd that is
+# left running reads the new value (AC4).
+
+cp_phone_config() {
+  # cp_phone_config — the record root's project config path. Install and
+  # --status have CP_MROOT from preflight; --uninstall runs with no preflight,
+  # so it resolves the root with preflight's own rule ($DEVTEAM_CP_MROOT, the
+  # documented override) and falls back to units.sh's checkout rule.
+  local root
+  if [ -n "${CP_MROOT:-}" ]; then
+    printf '%s/.claude/dev-team/config.json\n' "$CP_MROOT"
+    return 0
+  fi
+  if [ -n "${DEVTEAM_CP_MROOT:-}" ]; then
+    printf '%s/.claude/dev-team/config.json\n' "$DEVTEAM_CP_MROOT"
+    return 0
+  fi
+  root=$(cp_checkout_root) || return 1
+  printf '%s/.claude/dev-team/config.json\n' "$root"
+}
+
+cp_phone_sane_sid() {
+  # cp_phone_sane_sid <sid> — the intercom CLI's own grammar, by delegation:
+  # ir_sane_sid in skills/intercom/common.sh is the rule that decides where a
+  # sid lands in the spool, so the writer asks it (the sourced-subshell pattern
+  # of skills/doctor/checks/intercom.sh) rather than mirroring it here. A
+  # missing library is a refusal, never a silent pass: an unreadable grammar
+  # writes no setting (SPEC-064 AC2).
+  local common
+  common=$(CDPATH= cd -- "$CP_SETUP_DIR/../intercom" 2>/dev/null && printf '%s\n' "$PWD/common.sh") || common=''
+  if [ -z "$common" ] || [ ! -f "$common" ]; then
+    printf 'control-plane: skills/intercom/common.sh is absent — the intercom sid grammar is unreadable, no sid is accepted (SPEC-064 AC2)\n' >&2
+    return 1
+  fi
+  # `set +e` in the subshell: this driver runs under `set -e`, and a sourced
+  # library's own probes must not abort the read — only ir_sane_sid's verdict
+  # is the answer.
+  ( set +e
+    . "$common" >/dev/null 2>&1
+    ir_sane_sid "${1-}" )
+}
+
+cp_phone_refuse() {
+  # cp_phone_refuse <verb> — the named refusal of a setting this command cannot
+  # write: the file's own reading is the cause, and the fix is the file, never a
+  # flag. Exit 2 (a phase failed, SPEC-043 AC12) on both install and uninstall.
+  printf 'control-plane: %s cannot write the phone setting: %s (SPEC-064 AC2)\n' \
+    "$1" "${CP_PHONE_CAUSE:-the project config is unwritable}" >&2
+  printf 'fix: repair %s, then re-run %s — the writer never rewrites a file it cannot read\n' \
+    "${CP_PHONE_FILE:-the project config}" "$1" >&2
+  return 2
+}
+
+cp_phone_read() {
+  # cp_phone_read — the read-only reading of the channel. Fills:
+  #   CP_PHONE_FILE    the config path ('' when the root is unresolvable)
+  #   CP_PHONE_STATE   'configured' | 'off' | 'broken'
+  #   CP_PHONE_VALUE   the usable sid ('' for the other arms)
+  #   CP_PHONE_CAUSE   the broken reading, named
+  #   CP_PHONE_PRESENT 1 when the key `phone_sid` is in the file at all — a
+  #                    null, an empty, a number, an unusable sid are all keys an
+  #                    explicit clear removes, so presence is read apart from
+  #                    the state (SPEC-064 AC2)
+  #   CP_PHONE_JSON    1 when the file is a readable, valid JSON object — the
+  #                    only shape a key-preserving write can land in
+  # It writes and creates nothing (the row is read-only, AC3), and it never
+  # consults an env sid or a transcript directory: the file is the setting.
+  CP_PHONE_FILE=''
+  CP_PHONE_STATE='off'
+  CP_PHONE_VALUE=''
+  CP_PHONE_CAUSE=''
+  CP_PHONE_PRESENT=0
+  CP_PHONE_JSON=0
+  local path typ val
+  path=$(cp_phone_config) || {
+    CP_PHONE_STATE='broken'
+    CP_PHONE_CAUSE='the record root is unresolvable'
+    return 0
+  }
+  CP_PHONE_FILE="$path"
+  if [ ! -e "$path" ]; then
+    return 0
+  fi
+  if [ ! -r "$path" ]; then
+    CP_PHONE_STATE='broken'
+    CP_PHONE_CAUSE="$path is unreadable"
+    return 0
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    # No jq: the value is unreadable, never silently off.
+    CP_PHONE_STATE='broken'
+    CP_PHONE_CAUSE="jq is not on PATH — phone_sid is unreadable in $path"
+    return 0
+  fi
+  if ! jq -e . "$path" >/dev/null 2>&1; then
+    CP_PHONE_STATE='broken'
+    CP_PHONE_CAUSE="$path is not valid JSON"
+    return 0
+  fi
+  typ=$(jq -r 'if type != "object" then "not-an-object"
+               elif has("phone_sid") then (.phone_sid | type) else "absent" end' "$path" 2>/dev/null) || typ=''
+  if [ "$typ" != 'not-an-object' ] && [ -n "$typ" ]; then
+    CP_PHONE_JSON=1
+  fi
+  case "$typ" in
+    absent)
+      return 0
+      ;;
+    null)
+      CP_PHONE_PRESENT=1
+      return 0
+      ;;
+    string)
+      CP_PHONE_PRESENT=1
+      val=$(jq -r '.phone_sid' "$path" 2>/dev/null) || val=''
+      if [ -z "$val" ]; then
+        return 0
+      fi
+      if ! cp_phone_sane_sid "$val"; then
+        CP_PHONE_STATE='broken'
+        CP_PHONE_CAUSE="phone_sid is not a usable intercom session id: $val"
+        return 0
+      fi
+      CP_PHONE_STATE='configured'
+      CP_PHONE_VALUE="$val"
+      return 0
+      ;;
+    not-an-object)
+      CP_PHONE_STATE='broken'
+      CP_PHONE_CAUSE="$path is not a JSON object"
+      return 0
+      ;;
+    '')
+      # The type read itself failed: the setting is unreadable, never off.
+      CP_PHONE_STATE='broken'
+      CP_PHONE_CAUSE="$path is unreadable (jq answered no type for it)"
+      return 0
+      ;;
+    *)
+      CP_PHONE_PRESENT=1
+      CP_PHONE_STATE='broken'
+      CP_PHONE_CAUSE="phone_sid is a $typ, not a string"
+      return 0
+      ;;
+  esac
+}
+
+cp_phone_set() {
+  # cp_phone_set <sid-or-empty> — write phone_sid, atomically and
+  # key-preserving; an empty value clears the key. An existing file that is not
+  # valid JSON is refused, never rewritten over (the setting is then the AC3
+  # row's FAIL, naming the file).
+  local path dir value="$1" rc=0
+  path=$(cp_phone_config) || {
+    printf 'control-plane: the record root is unresolvable — the phone setting is unwritable (SPEC-064)\n' >&2
+    return 1
+  }
+  dir=${path%/*}
+  if [ ! -d "$dir" ] && ! mkdir -p -- "$dir"; then
+    printf 'control-plane: cannot create %s (SPEC-064)\n' "$dir" >&2
+    return 1
+  fi
+  if [ -f "$path" ] && ! jq -e . "$path" >/dev/null 2>&1; then
+    printf 'control-plane: refusing to write %s: not valid JSON (SPEC-064)\n' "$path" >&2
+    return 1
+  fi
+  if [ -f "$path" ]; then
+    if [ -n "$value" ]; then
+      atomic_write "$path" jq --arg k phone_sid --arg v "$value" '.[$k] = $v' "$path" || rc=$?
+    else
+      atomic_write "$path" jq --arg k phone_sid 'del(.[$k])' "$path" || rc=$?
+    fi
+  elif [ -n "$value" ]; then
+    atomic_write "$path" jq -n --arg k phone_sid --arg v "$value" '{($k): $v}' || rc=$?
+  else
+    return 0
+  fi
+  if [ "$rc" -ne 0 ]; then
+    printf 'control-plane: write FAILED: %s (SPEC-064)\n' "$path" >&2
+    return 1
+  fi
+  return 0
+}
+
+cp_phone_apply() {
+  # cp_phone_apply — the install's write of the channel (SPEC-064 AC2) and the
+  # change flag the chiefd restart reads (AC4). An explicit verb wins over the
+  # file: `--phone-off` clears the key whatever it holds (a null, an empty, a
+  # number, an unusable sid) and `--phone-sid S` writes S over it. A bare
+  # install resolves $INTERCOM_SID, then $CLAUDE_SESSION_ID, and keeps the
+  # configured value when neither resolves — it rewrites nothing on its own, so
+  # a broken setting stands and is named (the AC3 row's cause). A transcript
+  # directory is never consulted: the CLI's newest-dir guess is not a setting.
+  # An unchanged setting writes nothing and restarts nothing.
+  local explicit='' want=''
+  cp_phone_read
+  if [ "$CP_PHONE_OFF" -eq 1 ]; then
+    explicit='--phone-off'
+  elif [ -n "$CP_PHONE_SID" ]; then
+    explicit='--phone-sid'
+    want="$CP_PHONE_SID"
+  elif [ -n "${INTERCOM_SID:-}" ] && cp_phone_sane_sid "$INTERCOM_SID"; then
+    want="$INTERCOM_SID"
+  elif [ -n "${CLAUDE_SESSION_ID:-}" ] && cp_phone_sane_sid "$CLAUDE_SESSION_ID"; then
+    want="$CLAUDE_SESSION_ID"
+  else
+    want="$CP_PHONE_VALUE"
+  fi
+  # The file's shape decides what a write can touch: no record root at all, or
+  # a config that is not a JSON object (invalid JSON, an array, a bare scalar),
+  # is a named refusal — the writer never rewrites a file it cannot read, and
+  # never claims a clear it cannot confirm. No file is the clean case:
+  # --phone-off has nothing to clear, --phone-sid creates it.
+  if [ -z "$CP_PHONE_FILE" ] || { [ -e "$CP_PHONE_FILE" ] && [ "$CP_PHONE_JSON" -ne 1 ]; }; then
+    if [ -n "$explicit" ]; then
+      cp_phone_refuse "$explicit"
+      return $?
+    fi
+  fi
+  if [ "$explicit" = '--phone-off' ]; then
+    if [ "$CP_PHONE_PRESENT" -eq 0 ]; then
+      printf 'phone channel: unchanged (off) — no phone_sid in %s to clear\n' "$CP_PHONE_FILE"
+      return 0
+    fi
+    cp_phone_set '' || return 1
+    CP_PHONE_CHANGED=1
+    printf 'phone channel: off — phone_sid cleared from %s, chiefd pages nothing (SPEC-064)\n' \
+      "$CP_PHONE_FILE"
+    return 0
+  fi
+  if [ "$explicit" = '--phone-sid' ]; then
+    if [ "$CP_PHONE_STATE" = 'configured' ] && [ "$want" = "$CP_PHONE_VALUE" ]; then
+      printf 'phone channel: unchanged (%s)\n' "$want"
+      return 0
+    fi
+    cp_phone_set "$want" || return 1
+    CP_PHONE_CHANGED=1
+    printf 'phone channel: phone_sid=%s — chiefd pages that session (SPEC-064)\n' "$want"
+    return 0
+  fi
+  # The bare install.
+  if [ "$CP_PHONE_STATE" = 'broken' ]; then
+    printf 'phone channel: broken — %s; the install writes nothing. Repair the file, then pass --phone-sid S (SPEC-064)\n' \
+      "$CP_PHONE_CAUSE"
+    return 0
+  fi
+  if [ "$want" = "$CP_PHONE_VALUE" ]; then
+    printf 'phone channel: unchanged (%s)\n' "${want:-off}"
+    return 0
+  fi
+  cp_phone_set "$want" || return 1
+  CP_PHONE_CHANGED=1
+  printf 'phone channel: phone_sid=%s — chiefd pages that session (SPEC-064)\n' "$want"
+  return 0
+}
+
+cp_phone_uninstall() {
+  # --uninstall clears the channel and touches nothing else: the run journal is
+  # units.sh's rule (SPEC-043 M9), never a config write (SPEC-064 AC2). Any key
+  # goes, whatever its value — a null, an empty, a number, an unusable sid —
+  # and a config this command cannot read is a named refusal, never a quiet
+  # pass over a key it may be leaving behind.
+  cp_phone_read
+  if [ -z "$CP_PHONE_FILE" ] || { [ -e "$CP_PHONE_FILE" ] && [ "$CP_PHONE_JSON" -ne 1 ]; }; then
+    cp_phone_refuse '--uninstall'
+    return $?
+  fi
+  if [ "$CP_PHONE_PRESENT" -eq 0 ]; then
+    printf 'phone channel: off — no phone_sid to clear (SPEC-064)\n'
+    return 0
+  fi
+  cp_phone_set '' || return 1
+  printf 'phone channel: removed phone_sid from %s (SPEC-064)\n' "$CP_PHONE_FILE"
+  return 0
+}
+
+# ---------------------------------------------------------------------------
 # The verify rows (SPEC-043 M6)
 # ---------------------------------------------------------------------------
+
+cp_row_phone() {
+  # controlplane.chiefd.phone (SPEC-064 AC3): `configured` PASS, `off` WARN with
+  # the configure fix, `broken` FAIL naming the cause. The row reads the
+  # setting and writes nothing — under --status too — and it joins the AC12
+  # exit-code contract: a FAIL exits 2, configured and off exit 0.
+  local id='controlplane.chiefd.phone'
+  cp_row_guard "$id" || return 0
+  cp_phone_read
+  case "$CP_PHONE_STATE" in
+    configured)
+      record_status "$id" 'controlplane' 'PASS' \
+        "configured — phone_sid is set in $CP_PHONE_FILE, and chiefd pins it as --sid on every halt and question page" '' || return 0
+      ;;
+    off)
+      record_status "$id" 'controlplane' 'WARN' \
+        "off — no phone_sid in $CP_PHONE_FILE: chiefd calls the intercom CLI nothing and records nothing, so a halt never reaches the operator (SPEC-064 AC1)" \
+        'configure it: bash skills/control-plane/setup.sh --phone-sid <intercom-session-id>' || return 0
+      ;;
+    *)
+      record_status "$id" 'controlplane' 'FAIL' \
+        "broken — $CP_PHONE_CAUSE: chiefd cannot use the setting, pages nothing, and reports 'phone channel not configured' once (SPEC-064 AC3/AC6)" \
+        'fix the setting, then run: bash skills/control-plane/setup.sh --phone-sid <intercom-session-id>' || return 0
+      ;;
+  esac
+  return 0
+}
 
 cp_row_unit() {
   # cp_row_unit <service> — the unit is-active row (AC1). Phase 1 ships the
@@ -2533,6 +2936,9 @@ cp_verify() {
   # answer SKIPs them like every later row (SPEC-043 M10).
   cp_row_chiefd_journal
   cp_row_service_env
+  # SPEC-064 AC3: the phone channel's state, read-only, after the M10 answer so
+  # the documented skip answer SKIPs it like every later row.
+  cp_row_phone
   cp_row_wsl_systemd
   cp_row_wsl_autostart
   cp_row_wsl_idle
@@ -2571,6 +2977,12 @@ cp_mode_install() {
   # every verify read below uses this build, never an older dist copy.
   cp_banner 'build (journal CLI)'
   cp_build_journal || return 2
+  # SPEC-064 AC2/AC4: the phone channel's setting is written before the unit
+  # restarts, so the chiefd this install leaves running pages the session the
+  # setting names. A refused write stops the install with nothing half-set
+  # (SPEC-043 AC9 'no partial state').
+  cp_banner 'phone channel'
+  cp_phone_apply || return 2
   # SPEC-044 CDT-829 AC3/AC4 + CDT-831 AC2: record the runs chiefd serves as
   # riding, save the binary to restore, and copy the run journal — all before
   # cp_install replaces the binary and restarts the unit (units.sh sets
@@ -2610,6 +3022,10 @@ main() {
   cp_sudo_guard || return 2
   if [ "$CP_MODE" = 'uninstall' ]; then
     cp_uninstall || return $?
+    # SPEC-064 AC2: the channel's setting goes with the service. The run journal
+    # is untouched (SPEC-043 M9) — this is the project config, never a
+    # control-plane record.
+    cp_phone_uninstall || return $?
     return 0
   fi
   if [ "$CP_MODE" = 'status' ]; then

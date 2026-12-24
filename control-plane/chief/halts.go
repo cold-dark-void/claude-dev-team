@@ -222,7 +222,17 @@ func (c *Chief) ScanHalts(ctx context.Context) ([]HaltReport, error) {
 	for _, h := range halts {
 		key := h.key()
 		if delivered[key] {
+			// The record answers it: a delivered halt reads Notified true off
+			// the record, whatever the phone channel does next — the gate below
+			// speaks to a page this halt no longer needs.
 			h.Notified = true
+			out = append(out, h)
+			continue
+		}
+		// The phone channel's gate (SPEC-064 AC1/AC6): an off channel calls
+		// nothing and appends nothing, and a broken one reports once and pages
+		// nothing. The halt rows stand — the report of a halt is the journal's.
+		if !c.phoneOpen() {
 			out = append(out, h)
 			continue
 		}
@@ -276,6 +286,7 @@ func (c *Chief) ScanHalts(ctx context.Context) ([]HaltReport, error) {
 		page := fmt.Sprintf("run %s halted: %s — %s (retry budget %d, %d remaining)",
 			h.RunID, h.Reason, orNone(h.Detail), h.Budget, h.Remaining)
 		pageErr := c.phone.Page(ctx, h.RunID, page)
+		c.notePhonePageFailure(pageErr)
 		outcome := notifyRecord{
 			Kind: "outcome", RunID: h.RunID, HaltSeq: h.Seq,
 			Delivered: pageErr == nil,

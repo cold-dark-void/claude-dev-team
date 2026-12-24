@@ -139,8 +139,16 @@ type Chief struct {
 
 	// SID is the Intercom session id of the operator the halt pages name.
 	// Empty lets the intercom CLI resolve its own sid (INTERCOM_SID, then
-	// CLAUDE_SESSION_ID, then the newest transcript).
+	// CLAUDE_SESSION_ID, then the newest transcript). chiefd never takes this
+	// arm: Chief.New reads the phone channel from the record root and its
+	// setting is the sid (SPEC-064 AC1).
 	SID string
+
+	// channel is the phone channel Chief.New resolved from the record root's
+	// project config (SPEC-064 AC1): a configured channel pages with its sid,
+	// the off arm calls nothing and records nothing, and a broken one is named
+	// once. nil is a chief assembled by hand, which keeps the plain seam.
+	channel *phoneChannel
 
 	// hostname is the node this chiefd runs on, read once at construction
 	// (os.Hostname): GET /v1/version serves it and the rail's foot words it
@@ -647,7 +655,11 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 		c.models = &bashModelMap{root: c.pluginRoot}
 	}
 	if c.phone == nil {
-		c.phone = &intercomPhone{root: c.pluginRoot, sid: c.SID}
+		// SPEC-064 AC1: chiefd resolves its phone channel from the record
+		// root's project config at startup — never INTERCOM_SID, never
+		// CLAUDE_SESSION_ID, never a transcript directory.
+		c.channel = readPhoneChannel(c.mroot)
+		c.phone = &intercomPhone{root: c.pluginRoot, sid: c.SID, ch: c.channel}
 	}
 	if c.autopilot == nil {
 		c.autopilot = &bashAutopilotFlags{root: c.pluginRoot}
@@ -693,6 +705,45 @@ func NewWithAdapter(eng *journal.Engine, ad *hostadapter.Adapter, opts ...Option
 		c.FinishRun = c.adapterFinishRun
 	}
 	return c
+}
+
+// phoneOpen reports whether a page may go out now (SPEC-064 AC1/AC6): a
+// configured channel pages, the off arm is silent, and a broken one names
+// itself on the operator channel once per chiefd process. A chief assembled by
+// hand — no New, no setting read — keeps its plain seam and pages as before.
+func (c *Chief) phoneOpen() bool {
+	if c.channel == nil {
+		return true
+	}
+	allow, report := c.channel.gate()
+	if report != "" {
+		c.reportPhoneUnconfigured(report)
+	}
+	return allow
+}
+
+// notePhonePageFailure closes the phone channel when one page failed for a
+// configuration reason (SPEC-064 AC6): the CLI's exit 2 naming no session id
+// or a sid it refuses is a standing condition, so the paging stops — no
+// per-halt call, no per-tick retry, and no record pair beyond the one that
+// named the failure.
+func (c *Chief) notePhonePageFailure(err error) {
+	if c.channel == nil || !phoneConfigFailure(err) {
+		return
+	}
+	if report := c.channel.stop(err.Error()); report != "" {
+		c.reportPhoneUnconfigured(report)
+	}
+}
+
+// reportPhoneUnconfigured writes the one line a phone channel that cannot page
+// owes the operator (SPEC-064 AC6): the exact phrase, once per process, never
+// per halt and never per tick.
+func (c *Chief) reportPhoneUnconfigured(cause string) {
+	if c.Report == nil {
+		return
+	}
+	fmt.Fprintf(c.Report, "chief: phone channel not configured — %s (SPEC-064)\n", cause)
 }
 
 // RouteRequest is one request the Chief turns into work.

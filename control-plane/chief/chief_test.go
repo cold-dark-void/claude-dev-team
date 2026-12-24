@@ -451,8 +451,18 @@ func TestDefaultPluginRootRefusesANonDevTeamCheckout(t *testing.T) {
 // report reads notified:false, never a silent loss.
 func TestNonDevTeamCheckoutPagesFailAndRetry(t *testing.T) {
 	// newEngine points DEVTEAM_MROOT at a bare temp dir: no dev-team
-	// manifest, so the default plugin root refuses.
+	// manifest, so the default plugin root refuses. The phone channel is
+	// configured (SPEC-064 AC1) — off is the silent arm that calls nothing,
+	// and this proof is about a page that fails and retries.
 	eng := newEngine(t)
+	phoneConf := filepath.Join(os.Getenv("DEVTEAM_MROOT"), ".claude", "dev-team")
+	if err := os.MkdirAll(phoneConf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(phoneConf, "config.json"),
+		[]byte(`{"schema": 1, "phone_sid": "ops-session"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	seedHalt(t, eng, "r1", run.ReasonStalled, "no heartbeat for 2s")
 	c := NewWithAdapter(eng, &hostadapter.Adapter{Agent: &fakeAgent{}})
 	ctx := context.Background()

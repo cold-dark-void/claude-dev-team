@@ -10,7 +10,7 @@ plus the local Model map share one Surface — do not merge their protocols.
 | `team` | former init-team command | Memory bootstrap: SQLite DB, embedding extensions, project-init scan |
 | `models` | `write-model.sh` | Local Model map list/set/unset/set-effort/unset-effort/set-concurrency/unset-concurrency (not doctor-gated) |
 | `telegram` | `setup-telegram.sh` | Personal Intercom bot: token, pairing, Topics on/off |
-| `control-plane` | `skills/control-plane/setup.sh` | Control plane (SPEC-043): preflight, build in the approved image, install the binaries and the chiefd user unit, verify; `--status`, `--uninstall` |
+| `control-plane` | `skills/control-plane/setup.sh` | Control plane (SPEC-043): preflight, build in the approved image, install the binaries and the chiefd user unit, verify; `--status`, `--uninstall`, `--phone-sid`, `--phone-off` |
 | `slack` | inline stub | Prints `Slack ships in v1.1/v2.` and exits 0 |
 
 Prefer this surface. Old slash names (`/init-team`, `/scaffold-project`,
@@ -120,6 +120,47 @@ mode and does not arm `watch.sh`. Heartbeat may be empty.
 `/setup telegram --start-daemon` starts the sidecar on an already-paired
 box. The flag is the confirm. Operator steps:
 [Telegram Intercom setup](../runbooks/setup-telegram.md).
+
+## Sub: `control-plane`
+
+Control plane (SPEC-043): preflight, build in the approved image, install the
+binaries and the chiefd user unit, then the verify table. Delegates to
+`skills/control-plane/setup.sh`; `--status` is read-only, `--uninstall` removes
+the unit and binaries. Exit codes: `0` clean table, `2` a FAIL row, `63`
+unsupported node, `64` usage error.
+
+### The phone channel (SPEC-064 ### CDT-905)
+
+chiefd pages the operator on a halt through the Intercom CLI. The channel is the
+`phone_sid` key — a top-level string in `$MROOT/.claude/dev-team/config.json`,
+beside `linear_sync`. **Off is the default**: a node that never configured it
+makes no page attempt and records nothing, so halts stay on the board only.
+
+```
+/setup control-plane --phone-sid <intercom-session-id>   # configure
+/setup control-plane --phone-off                         # back to off
+```
+
+A bare install resolves `INTERCOM_SID`, then `CLAUDE_SESSION_ID`, and writes the
+resolved value; when neither resolves to a usable sid an existing `phone_sid`
+stands. The install never guesses from `~/.claude/transcript/` — that resolution
+belongs to the interactive Intercom CLI and is unchanged. The write is atomic and
+key-preserving (`linear_sync` survives); a sid outside the Intercom grammar — the
+CLI's own `ir_sane_sid` rule (letters, digits, dot, dash, underscore — no leading
+dot, no `..`, ≤128 chars) — exits 64 and writes nothing, and `--phone-off` clears
+the key whatever it holds (an unusable sid, an empty string, a null, a number). A
+config this command cannot read (invalid JSON, a non-object, an unreadable file)
+is a named refusal that exits 2 and writes nothing. `--phone-sid`/`--phone-off`
+are refused with `--status` and `--uninstall` (exit 64); `--uninstall` clears the
+key. Changing the setting restarts `dev-team-chiefd.service` once — chiefd reads
+the channel at startup — and an unchanged re-run restarts nothing.
+
+The verify row `controlplane.chiefd.phone` reports the channel: **PASS** =
+configured; **WARN** = off, with a fix line naming `--phone-sid`; **FAIL** =
+broken (unreadable file, invalid JSON, a non-string `phone_sid`, an unusable
+sid) naming the cause. When the setting is configured and the Intercom CLI still
+refuses it, chiefd prints `phone channel not configured` **once** per process and
+stops paging — no per-halt retry, no page-record growth.
 
 ## Sub: `slack`
 

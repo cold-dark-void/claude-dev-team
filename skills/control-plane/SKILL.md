@@ -37,8 +37,17 @@ banner, and stops at the first failure:
 |------------|--------|
 | `setup.sh` | The four phases above. |
 | `setup.sh --status` | The verify table alone. Zero writes: no build, no install, no probe start, and no journal read on a node with no journal file (the journal CLI creates one on open, M1). Read-only preflight only (M2 (a)-(d), (g)). |
-| `setup.sh --uninstall` | Stops and disables the chiefd unit, removes the unit file, the three binaries, and any stale node-agent unit, runs `daemon-reload` then `reset-failed`, prints the Windows-side steps, exits 0 (M9). |
+| `setup.sh --uninstall` | Stops and disables the chiefd unit, removes the unit file, the three binaries, and any stale node-agent unit, runs `daemon-reload` then `reset-failed`, clears the `phone_sid` setting (SPEC-064 CDT-905 AC2 — the install owns that key), prints the Windows-side steps, exits 0 (M9). |
+| `setup.sh --phone-sid S` | Sets the phone channel: validates `S` against the Intercom sid grammar and writes `phone_sid` atomically into `$MROOT/.claude/dev-team/config.json`, preserving every other key (`linear_sync` among them). An unusable `S` exits 64 and writes nothing (SPEC-064 CDT-905 AC2). |
+| `setup.sh --phone-off` | Clears the phone channel — the `phone_sid` key goes whatever it holds (a usable sid, an unusable one, an empty string, a null, a number), key-preserving like the set. |
 | `setup.sh --help` | Usage, exit 0. |
+
+`--phone-sid` and `--phone-off` are install-mode flags: each is refused with
+`--status` (which writes nothing) and with `--uninstall`, and the two refuse
+each other — all exit 64. A project config this command cannot read (invalid
+JSON, an array, an unreadable file) is a **named refusal**, exit 2, that writes
+nothing: the writer never rewrites a file it cannot read, and the AC3 row keeps
+naming the cause.
 
 | Exit | Meaning |
 |------|---------|
@@ -71,7 +80,40 @@ One row per check, each with a fix-it line on every WARN and FAIL, then the
 | `controlplane.linger` | `loginctl show-user "$USER" -p Linger` (AC10). |
 | `controlplane.chiefd.journal` | The `/v1/runs` board names the fixed probe run, so the service serves `$MROOT/.claude/runs/run.db` — the journal the install journaled — and not the `$HOME` store an unstamped unit resolves (M5, CDT-666). |
 | `controlplane.chiefd.env` | `systemctl --user show dev-team-chiefd.service -p Environment` carries `DEVTEAM_MROOT` for the checkout and a PATH that resolves the node's host CLI (`node.json` `command`, else the probe command) — the env the unit stamps (M5, CDT-666). |
+| `controlplane.chiefd.phone` | The phone channel chiefd pages through (SPEC-064 CDT-905 AC3): the `phone_sid` key of `$MROOT/.claude/dev-team/config.json`, read-only. **Configured** — a usable sid (the Intercom grammar `[A-Za-z0-9._-]+`, no leading dot, no `..`, at most 128 chars) → PASS naming the path. **Off** — the key absent, `null`, or empty (the default) → WARN with a fix-it line naming `--phone-sid`; chiefd makes no page call and appends nothing to the page record. **Broken** — an unreadable file, invalid JSON, a non-string `phone_sid`, or an unusable sid → FAIL naming the cause, so the exit-code contract (AC12) sends the run to 2. `--status` reads it and writes nothing. |
 | `controlplane.wsl2.systemd`, `.autostart`, `.idletimeout` | The three WSL2 rows (AC7). `SKIP` off WSL2. |
+
+## The phone channel (SPEC-064 CDT-905)
+
+The channel is one key: `phone_sid`, a top-level string in
+`$MROOT/.claude/dev-team/config.json` (record-ownership row 13, plugin-owned,
+`plugin-only`, git-ignored) beside `linear_sync`. **Off is the default** — a
+node that never configured it makes no `intercom.sh` call and appends no
+intent/outcome pair to `.claude/runs/chief/notified.jsonl`; `HaltReport.Notified`
+stays false.
+
+`/setup control-plane` is the key's writer (SPEC-064 AC2): `--phone-sid S` sets
+it, `--phone-off` clears it, `--uninstall` clears it, and a **bare install**
+resolves `INTERCOM_SID`, then `CLAUDE_SESSION_ID`, when the value is a usable
+sid — keeping an existing `phone_sid` when neither resolves. It never reads
+`~/.claude/transcript/` (that is the interactive CLI's resolution, row 10, and
+CDT-905 leaves it alone). Every write is tmp + rename through
+`skills/lib/portable.sh atomic_write` and preserves the other keys; a file that
+is not valid JSON is refused, never rewritten.
+
+**Restart on a changed setting (AC4).** When `phone_sid` moves between install
+runs, the install restarts `dev-team-chiefd.service` once on the CDT-670
+replace-then-restart path — chiefd resolves the channel at startup, so a
+setting change needs the restart even when the binary and the unit are
+byte-identical. A re-run that changes the setting by nothing restarts nothing.
+
+**chiefd's side.** The reader lives in `control-plane/chief`: configured →
+`--sid <phone_sid>` on every page (halt pages and the post-release question
+page); a configuration failure (the CLI exiting 2 for no session id or an
+unusable sid, or an unreadable/malformed setting) → exactly one
+`phone channel not configured` report per process, then no further calls, so the
+page record keeps at most one record pair (SPEC-062 CDT-897's 60 s cadence stays
+for ordinary channel failures).
 
 ## The probe flow (SPEC-043 M11 as ruled by the T0 spike)
 

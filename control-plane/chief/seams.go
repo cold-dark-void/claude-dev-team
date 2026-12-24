@@ -11,8 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
@@ -519,15 +521,177 @@ type Phone interface {
 	Page(ctx context.Context, runID, message string) error
 }
 
+// phoneConfigRelPath is the record root's project config the phone channel is
+// read from (SPEC-064, record-ownership.md row 13). The setting is the
+// top-level `phone_sid` string, beside `linear_sync`.
+const phoneConfigRelPath = ".claude/dev-team/config.json"
+
+// phoneState is one reading of the phone channel (SPEC-064 § "Setting home and
+// shape"). The zero value is the off arm: a chief with no setting read pages
+// nothing.
+type phoneState int
+
+const (
+	// phoneOff is the deliberate silence: no call, no record, no report.
+	phoneOff phoneState = iota
+	// phoneConfigured carries a usable sid every page names with --sid.
+	phoneConfigured
+	// phoneBroken is a setting chiefd cannot use (an unreadable file, invalid
+	// JSON, a non-string value, an unusable sid) and a configured sid the CLI
+	// rejects at page time. It pages nothing and reports once.
+	phoneBroken
+)
+
+// phoneChannel is the phone channel of one chiefd process (SPEC-064 AC1/AC6):
+// the setting read at startup, the sid a configured channel passes as --sid,
+// and the one report a broken channel owes the operator.
+type phoneChannel struct {
+	mu       sync.Mutex
+	state    phoneState
+	sid      string
+	cause    string
+	reported bool
+}
+
+// phoneGate answers one page's two questions (SPEC-064 AC1/AC6): may the page
+// go out, and is there a report the operator has not heard. A configured
+// channel pages and says nothing; an off channel is silent; a broken one names
+// its cause the first time and never again.
+func (p *phoneChannel) gate() (allow bool, report string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.state == phoneConfigured {
+		return true, ""
+	}
+	if p.state == phoneBroken && !p.reported {
+		p.reported = true
+		return false, p.cause
+	}
+	return false, ""
+}
+
+// channelSID is the sid a configured channel pins as --sid ("" for any other
+// arm, where no page goes out at all).
+func (p *phoneChannel) channelSID() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.state != phoneConfigured {
+		return ""
+	}
+	return p.sid
+}
+
+// stop closes a channel whose page failed for a configuration reason
+// (SPEC-064 AC6): no later halt and no later tick pages again. The first close
+// answers the report's cause.
+func (p *phoneChannel) stop(cause string) (report string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.state = phoneBroken
+	p.cause = cause
+	if p.reported {
+		return ""
+	}
+	p.reported = true
+	return cause
+}
+
+// readPhoneChannel resolves the phone channel from the record root's project
+// config (SPEC-064 AC1). An absent file, an absent key, a null, and an empty
+// string are off; a usable sid is configured; anything else — an unreadable
+// file, invalid JSON, a non-string value, an unusable sid — is broken. chiefd
+// reads this file alone: never INTERCOM_SID, never CLAUDE_SESSION_ID, never a
+// transcript directory.
+func readPhoneChannel(mroot func() (string, error)) *phoneChannel {
+	root, err := mroot()
+	if err != nil {
+		return &phoneChannel{state: phoneBroken,
+			cause: fmt.Sprintf("the record root is unreadable: %v", err)}
+	}
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(phoneConfigRelPath)))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return &phoneChannel{state: phoneOff}
+		}
+		return &phoneChannel{state: phoneBroken,
+			cause: fmt.Sprintf("%s is unreadable: %v", phoneConfigRelPath, err)}
+	}
+	var doc map[string]json.RawMessage
+	if err := jsonUnmarshal(raw, &doc); err != nil {
+		return &phoneChannel{state: phoneBroken,
+			cause: fmt.Sprintf("%s is not valid JSON: %v", phoneConfigRelPath, err)}
+	}
+	val, has := doc["phone_sid"]
+	if !has || string(val) == "null" {
+		return &phoneChannel{state: phoneOff}
+	}
+	var sid string
+	if err := jsonUnmarshal(val, &sid); err != nil {
+		return &phoneChannel{state: phoneBroken, cause: "phone_sid is not a string"}
+	}
+	if sid == "" {
+		return &phoneChannel{state: phoneOff}
+	}
+	if !phoneSIDUsable(sid) {
+		return &phoneChannel{state: phoneBroken,
+			cause: "phone_sid is not a usable intercom session id"}
+	}
+	return &phoneChannel{state: phoneConfigured, sid: sid}
+}
+
+// phoneSIDPattern is the intercom sid grammar (skills/intercom/common.sh
+// ir_sane_sid): letters, digits, dot, dash, underscore, at most 128 chars.
+var phoneSIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+// phoneSIDUsable is the Go reading of ir_sane_sid: the grammar above, no
+// leading dot, and no ".." anywhere — a sid becomes a path segment under the
+// intercom spool, so traversal is the refusal that matters most. The Bash
+// original is the writer's rule (skills/control-plane/setup.sh delegates to
+// ir_sane_sid); this mirror is the accepted cross-language copy of the plan's
+// Copy-extract note (COPY-ACCEPTED: divergence-expected), and
+// TestCDT905PhoneSIDGrammar pins the accept/reject set the CLI shares.
+func phoneSIDUsable(sid string) bool {
+	if !phoneSIDPattern.MatchString(sid) {
+		return false
+	}
+	return !strings.HasPrefix(sid, ".") && !strings.Contains(sid, "..")
+}
+
+// phoneConfigFailure names the page failures that are a standing configuration
+// failure (SPEC-064 AC6): the intercom CLI exiting 2 and naming no session id
+// or a sid it refuses. Anything else (the token, the network, the poller) is a
+// channel failure the bounded retry of SPEC-062 ### CDT-897 AC4 owns.
+func phoneConfigFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 2 {
+		return false
+	}
+	msg := err.Error()
+	for _, needle := range []string{"no session id", "invalid --sid", "usable sid"} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 // intercomPhone is the seam over skills/intercom/intercom.sh `send`. The
 // message travels as one argv value; the record root and the bot token stay
 // the CLI's own (INTERCOM_STATE_ROOT / the token funnel), inherited through
 // the environment.
 type intercomPhone struct {
 	root func() (string, error)
-	// sid pins the operator session; empty lets the CLI resolve its own
-	// (INTERCOM_SID, then CLAUDE_SESSION_ID, then the newest transcript).
+	// sid is the pin of a chief built by hand (WithSID). A chief built by New
+	// carries a channel, and its setting is the sid (SPEC-064 AC1) — chiefd
+	// never lets the CLI resolve INTERCOM_SID, CLAUDE_SESSION_ID, or a
+	// transcript directory on its own.
 	sid string
+	// ch is the phone channel resolved at startup. nil is a seam built by
+	// hand, which pages with the sid above and states nothing about a setting.
+	ch *phoneChannel
 }
 
 // Page sends one halt page.
@@ -536,9 +700,13 @@ func (p *intercomPhone) Page(ctx context.Context, _, message string) error {
 	if err != nil {
 		return err
 	}
+	sid := p.sid
+	if p.ch != nil {
+		sid = p.ch.channelSID()
+	}
 	args := []string{script, "send"}
-	if p.sid != "" {
-		args = append(args, "--sid", p.sid)
+	if sid != "" {
+		args = append(args, "--sid", sid)
 	}
 	args = append(args, message)
 	_, err = bash(ctx, args)

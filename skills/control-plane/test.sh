@@ -20,7 +20,11 @@
 # SPEC-044 CDT-829/CDT-831 upgrade path: the ride set, the ride bound, the
 # unreadable rider, the schema-safe binary + journal rollback, and the rollback
 # proof (is-active + GET /v1/version) — on a test unit and fixtures only, never
-# the live dev-team-chiefd unit and never the live run.db.
+# the live dev-team-chiefd unit and never the live run.db — and the
+# SPEC-064 CDT-905 phone channel: the off default, --phone-sid / --phone-off /
+# --uninstall, the atomic key-preserving write, the env resolution order, the
+# flag refusals (exit 64), --status's zero write, and the
+# controlplane.chiefd.phone row in its configured / off / broken states.
 #
 # Run: bash skills/control-plane/test.sh   (exit 0 clean, 1 on any FAIL)
 set -u
@@ -108,6 +112,9 @@ EXEC_LOG="$STATE/execstart.log"
 DB_CREATE_LOG="$STATE/journal-db-created.log"
 MIGRATE_LOG="$STATE/schema-migration.log"
 NODE_JSON="$CHECKOUT/.claude/dev-team/node.json"
+# The SPEC-064 CDT-905 phone channel's setting, beside node.json in the same
+# git-ignored project config directory.
+PHONE_CFG="$CHECKOUT/.claude/dev-team/config.json"
 : >"$DOCKER_LOG"; : >"$SYSTEMCTL_LOG"; : >"$JOURNAL_LOG"
 : >"$AGENT_LOG"; : >"$CURL_LOG"; : >"$LOGINCTL_LOG"
 : >"$EXEC_LOG"; : >"$MIGRATE_LOG"; : >"$DB_CREATE_LOG"; : >"$STOP_FLAG"
@@ -871,6 +878,10 @@ reset_state() { # fresh install targets, fresh logs, WSL2-with-systemd node
   # The CDT-840 AC2 sidecar lives beside the sqlite fixture journal.
   rm -f -- "${SJOURNAL:-$SCRATCH/sqlite-run.db}.replay-refused.ndjson"
   rm -rf -- "$CHECKOUT/.claude/runs/shim"
+  # SPEC-064 CDT-905: every case starts on a node with no phone setting (the
+  # off default) and no session env, so the row and the writer start clean.
+  rm -f -- "$PHONE_CFG"
+  unset INTERCOM_SID CLAUDE_SESSION_ID
   printf 'norows\n' >"$JOURNAL_STATE"
   printf '[boot]\nsystemd=true\n' >"$WSLCONF"
   export CP_FAKE_DOCKER_FAIL=0 CP_FAKE_SYSTEMCTL_FAIL=0 CP_FAKE_SYSTEM_STATE=running
@@ -1138,10 +1149,10 @@ for b in '== preflight ==' '== build ==' '== install ==' '== verify =='; do
     bad "install printed no banner for: $b"
   fi
 done
-if [ "$(footer_of)" = '11 pass / 3 warn / 0 fail / 0 skip' ]; then
-  ok "AC1 table: every row PASS except linger and the two Windows-side rows"
+if [ "$(footer_of)" = '11 pass / 4 warn / 0 fail / 0 skip' ]; then
+  ok "AC1 table: every row PASS except linger, the two Windows-side rows, and the phone channel's off default (SPEC-064 AC3)"
 else
-  bad "AC1 footer is $(footer_of), expected '11 pass / 3 warn / 0 fail / 0 skip' — out: $OUT"
+  bad "AC1 footer is $(footer_of), expected '11 pass / 4 warn / 0 fail / 0 skip' — out: $OUT"
 fi
 for pair in 'controlplane.units.chiefd:PASS' 'controlplane.node-agent:PASS' \
   'controlplane.chiefd.api:PASS' 'controlplane.chiefd.journal:PASS' 'controlplane.chiefd.env:PASS' \
@@ -1331,7 +1342,7 @@ if [ "$RC" -eq 0 ]; then
 else
   bad "M12: second run rc=$RC — out: $OUT"
 fi
-if [ "$(footer_of)" = '11 pass / 3 warn / 0 fail / 0 skip' ]; then
+if [ "$(footer_of)" = '11 pass / 4 warn / 0 fail / 0 skip' ]; then
   ok "M12: the second run reproduces the same footer (AC2 same verdict)"
 else
   bad "M12: second footer is $(footer_of)"
@@ -1468,7 +1479,7 @@ reset_state
 # An uninstalled node: the fake unit state and the fake API both say "absent".
 export CP_FAKE_UNIT_ACTIVE=inactive CP_FAKE_UNIT_ENABLED=not-found CP_FAKE_CURL_FAIL=1
 run_setup --status
-if [ "$RC" -eq 0 ] && [ "$(footer_of)" = '2 pass / 10 warn / 0 fail / 2 skip' ]; then
+if [ "$RC" -eq 0 ] && [ "$(footer_of)" = '2 pass / 11 warn / 0 fail / 2 skip' ]; then
   ok "--status on an uninstalled node stays WARN-only and exits 0 (the service is opt-in)"
 else
   bad "--status uninstalled: rc=$RC footer=$(footer_of) — out: $OUT"
@@ -1713,8 +1724,8 @@ if [ "$(status_of controlplane.wsl2.systemd)" = 'SKIP' ] &&
 else
   bad "AC7 native-Linux skips: $(footer_of)"
 fi
-if printf '%s\n' "$OUT" | grep -qE '^11 pass / 0 warn / 0 fail / 3 skip$'; then
-  ok "AC7: native Linux reaches the all-PASS table (11 pass, 3 skip)"
+if printf '%s\n' "$OUT" | grep -qE '^11 pass / 1 warn / 0 fail / 3 skip$'; then
+  ok "AC7: native Linux reaches the all-PASS table (11 pass, 3 skip, the phone off default)"
 else
   bad "AC7 native-Linux footer is $(footer_of)"
 fi
@@ -3411,6 +3422,350 @@ if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.currency)" = 'FAIL' ] &
   ok "CDT-832 AC5: a served-version read that never answers FAILs at the bound and names the read and the elapsed wait"
 else
   bad "CDT-832 AC5 bound: rc=$RC currency=$(status_of controlplane.chiefd.currency) reads=$(count_lines '/v1/version' "$CURL_LOG") row=$(row_of controlplane.chiefd.currency)"
+fi
+reset_state
+
+# ---- 11h. the phone channel (SPEC-064 ### CDT-905) -------------------------
+#
+# The channel is the `phone_sid` string in $MROOT/.claude/dev-team/config.json:
+# /setup control-plane is its writer, control-plane/chief its reader, and
+# `controlplane.chiefd.phone` reports the state. These cases own the writer, the
+# flags, the atomic key-preserving write, and the row's three states; the
+# restart on a changed setting is skills/control-plane/test-units.sh (AC4), and
+# the reader's calls are the Go lane (control-plane/test.sh).
+
+phone_cfg() { # phone_cfg — the setting's value, '' when the key is not there
+  [ -f "$PHONE_CFG" ] || return 0
+  jq -r 'if type == "object" and has("phone_sid") then (.phone_sid | tostring) else "" end' \
+    "$PHONE_CFG" 2>/dev/null || printf 'unreadable\n'
+}
+
+phone_seed() { # phone_seed <json> — plant the project config verbatim
+  mkdir -p "$(dirname -- "$PHONE_CFG")"
+  printf '%s\n' "$1" >"$PHONE_CFG"
+}
+
+# The off default: a node with no config file at all.
+reset_state
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.phone)" = 'WARN' ]; then
+  ok "AC3: a node with no phone setting reports the row as off (WARN) and exits 0"
+else
+  bad "AC3 off: rc=$RC row=$(row_of controlplane.chiefd.phone)"
+fi
+if row_with_fixit controlplane.chiefd.phone | grep -qF -- '--phone-sid'; then
+  ok "AC3: the off row's fix line names --phone-sid"
+else
+  bad "AC3 off fix: $(row_with_fixit controlplane.chiefd.phone)"
+fi
+if [ ! -e "$PHONE_CFG" ]; then
+  ok "AC2: the off default is a real absence — a bare install writes no config file"
+else
+  bad "AC2: a bare install created $PHONE_CFG: $(cat "$PHONE_CFG")"
+fi
+
+# A bare install never reads ~/.claude/transcript/ for a sid (AC2).
+reset_state
+mkdir -p "$HOME/.claude/transcript/operator-transcript-session"
+run_setup
+if [ ! -e "$PHONE_CFG" ] || [ -z "$(phone_cfg)" ]; then
+  ok "AC2: a bare install guesses nothing — a transcript dir under \$HOME names no setting"
+else
+  bad "AC2: the install resolved a sid from the transcript dir: $(phone_cfg)"
+fi
+
+# --phone-sid writes the key, keeps every other key, and reports configured.
+reset_state
+phone_seed '{"schema": 1, "linear_sync": true}'
+run_setup --phone-sid ops-session-1
+if [ "$RC" -eq 0 ] && [ "$(phone_cfg)" = 'ops-session-1' ]; then
+  ok "AC2: --phone-sid writes phone_sid into .claude/dev-team/config.json"
+else
+  bad "AC2 --phone-sid: rc=$RC cfg=$(cat "$PHONE_CFG" 2>/dev/null)"
+fi
+if [ "$(jq -r '.linear_sync' "$PHONE_CFG" 2>/dev/null)" = 'true' ] &&
+  [ "$(jq -r '.schema' "$PHONE_CFG" 2>/dev/null)" = '1' ]; then
+  ok "AC2: the write is key-preserving — linear_sync and schema survive phone_sid"
+else
+  bad "AC2 key preservation: $(cat "$PHONE_CFG")"
+fi
+if [ "$(status_of controlplane.chiefd.phone)" = 'PASS' ]; then
+  ok "AC3: a configured channel reports the row as configured (PASS)"
+else
+  bad "AC3 configured: row=$(row_of controlplane.chiefd.phone)"
+fi
+
+# --status writes nothing: the setting's bytes and mtime are untouched (AC2).
+CFG_M=$(mtime_of "$PHONE_CFG")
+CFG_B=$(cksum "$PHONE_CFG" | awk '{print $2"-"$3}')
+run_setup --status
+if [ "$RC" -eq 0 ] && [ "$(mtime_of "$PHONE_CFG")" = "$CFG_M" ] &&
+  [ "$(cksum "$PHONE_CFG" | awk '{print $2"-"$3}')" = "$CFG_B" ]; then
+  ok "AC2: --status writes nothing — the setting keeps its bytes and its mtime"
+else
+  bad "AC2 --status wrote the setting: $(cat "$PHONE_CFG")"
+fi
+
+# A bare install keeps a configured value when no session env resolves (AC2).
+reset_state
+phone_seed '{"schema": 1, "linear_sync": false, "phone_sid": "kept-session"}'
+run_setup
+if [ "$(phone_cfg)" = 'kept-session' ]; then
+  ok "AC2: a bare install keeps the configured phone_sid with no session env"
+else
+  bad "AC2 keep: cfg=$(cat "$PHONE_CFG")"
+fi
+
+# The env resolution order: INTERCOM_SID wins, then CLAUDE_SESSION_ID; a value
+# that is not a usable sid resolves to nothing and keeps the setting (AC2).
+reset_state
+export INTERCOM_SID='env-intercom-session' CLAUDE_SESSION_ID='env-claude-session'
+run_setup
+if [ "$(phone_cfg)" = 'env-intercom-session' ]; then
+  ok "AC2: a bare install resolves INTERCOM_SID first"
+else
+  bad "AC2 INTERCOM_SID: cfg=$(cat "$PHONE_CFG" 2>/dev/null)"
+fi
+reset_state
+unset INTERCOM_SID
+export CLAUDE_SESSION_ID='env-claude-session'
+run_setup
+if [ "$(phone_cfg)" = 'env-claude-session' ]; then
+  ok "AC2: with INTERCOM_SID absent a bare install resolves CLAUDE_SESSION_ID"
+else
+  bad "AC2 CLAUDE_SESSION_ID: cfg=$(cat "$PHONE_CFG" 2>/dev/null)"
+fi
+reset_state
+phone_seed '{"schema": 1, "linear_sync": true, "phone_sid": "kept-session"}'
+export INTERCOM_SID='bad sid' CLAUDE_SESSION_ID='../../escape'
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(phone_cfg)" = 'kept-session' ] &&
+  [ "$(jq -r '.linear_sync' "$PHONE_CFG")" = 'true' ]; then
+  ok "AC2: an unusable env sid resolves to nothing — the setting and every other key stand"
+else
+  bad "AC2 unusable env sid: rc=$RC cfg=$(cat "$PHONE_CFG")"
+fi
+unset INTERCOM_SID CLAUDE_SESSION_ID
+
+# An invalid --phone-sid exits 64 and writes nothing (AC2).
+reset_state
+run_setup --phone-sid 'bad sid'
+if [ "$RC" -eq 64 ] && [ ! -e "$PHONE_CFG" ]; then
+  ok "AC2: --phone-sid with an unusable sid exits 64 and creates nothing"
+else
+  bad "AC2 invalid sid: rc=$RC cfg=$(cat "$PHONE_CFG" 2>/dev/null)"
+fi
+phone_seed '{"schema": 1, "linear_sync": true, "phone_sid": "kept-session"}'
+# 129 chars is one past the grammar's ceiling.
+LONG_SID=$(awk 'BEGIN{s="";for(i=0;i<129;i++)s=s"x";printf "%s",s}')
+for bad_sid in '.' '..' '.hidden' 'a..b' "$LONG_SID" 'has/slash'; do
+  CFG_B=$(cksum "$PHONE_CFG" | awk '{print $2"-"$3}')
+  run_setup --phone-sid "$bad_sid"
+  if [ "$RC" -eq 64 ] && [ "$(cksum "$PHONE_CFG" | awk '{print $2"-"$3}')" = "$CFG_B" ]; then
+    ok "AC2: --phone-sid '$bad_sid' exits 64 and writes nothing"
+  else
+    bad "AC2 --phone-sid '$bad_sid': rc=$RC cfg=$(cat "$PHONE_CFG")"
+  fi
+done
+run_setup --phone-sid
+if [ "$RC" -eq 64 ]; then
+  ok "AC2: --phone-sid with no value exits 64"
+else
+  bad "AC2 --phone-sid no value: rc=$RC"
+fi
+
+# A grammar-legal sid of every shape the CLI accepts is written (AC2).
+reset_state
+run_setup --phone-sid 'A.b-c_9'
+if [ "$RC" -eq 0 ] && [ "$(phone_cfg)" = 'A.b-c_9' ]; then
+  ok "AC2: the intercom grammar (letters, digits, dot, dash, underscore) is accepted"
+else
+  bad "AC2 grammar sid: rc=$RC cfg=$(cat "$PHONE_CFG" 2>/dev/null)"
+fi
+
+# --phone-off clears the key and keeps every other key (AC2).
+reset_state
+phone_seed '{"schema": 1, "linear_sync": true, "phone_sid": "to-clear"}'
+run_setup --phone-off
+if [ "$RC" -eq 0 ] && { [ ! -e "$PHONE_CFG" ] ||
+  [ "$(jq -r 'has("phone_sid")' "$PHONE_CFG" 2>/dev/null)" = 'false' ]; }; then
+  ok "AC2: --phone-off clears phone_sid"
+else
+  bad "AC2 --phone-off: rc=$RC cfg=$(cat "$PHONE_CFG" 2>/dev/null)"
+fi
+if [ "$(jq -r '.linear_sync' "$PHONE_CFG" 2>/dev/null)" = 'true' ]; then
+  ok "AC2: the clear keeps every other key — linear_sync survives --phone-off"
+else
+  bad "AC2 --phone-off key loss: $(cat "$PHONE_CFG" 2>/dev/null)"
+fi
+if [ "$(status_of controlplane.chiefd.phone)" = 'WARN' ]; then
+  ok "AC3: after --phone-off the row is off (WARN) again"
+else
+  bad "AC3 after --phone-off: row=$(row_of controlplane.chiefd.phone)"
+fi
+
+# The flag refusals: the phone flags write, --status and --uninstall do not (AC2).
+for combo in '--phone-sid ops-1 --status' '--status --phone-sid ops-1' \
+  '--phone-off --status' '--status --phone-off' \
+  '--phone-sid ops-1 --uninstall' '--uninstall --phone-sid ops-1' \
+  '--phone-off --uninstall' '--uninstall --phone-off' \
+  '--phone-sid ops-1 --phone-off'; do
+  run_setup $combo
+  if [ "$RC" -eq 64 ]; then
+    ok "AC2: 'setup.sh $combo' exits 64"
+  else
+    bad "AC2 refusal 'setup.sh $combo': rc=$RC"
+  fi
+done
+
+# --uninstall clears the setting and leaves the run journal alone (AC2).
+reset_state
+phone_seed '{"schema": 1, "linear_sync": true, "phone_sid": "to-uninstall"}'
+run_setup --uninstall
+if [ "$RC" -eq 0 ] && [ "$(jq -r 'has("phone_sid")' "$PHONE_CFG" 2>/dev/null)" = 'false' ]; then
+  ok "AC2: --uninstall clears phone_sid"
+else
+  bad "AC2 --uninstall: rc=$RC cfg=$(cat "$PHONE_CFG" 2>/dev/null)"
+fi
+if [ "$(jq -r '.linear_sync' "$PHONE_CFG" 2>/dev/null)" = 'true' ]; then
+  ok "AC2: --uninstall keeps every other key of the project config"
+else
+  bad "AC2 --uninstall key loss: $(cat "$PHONE_CFG" 2>/dev/null)"
+fi
+if journal_intact; then
+  ok "AC2: --uninstall cleared the setting and never touched the run journal (SPEC-043 M9)"
+else
+  bad "AC2 --uninstall touched the journal"
+fi
+
+# An explicit clear removes the key in EVERY state it can be in: a number, a
+# null, an empty string, an unusable sid. `configured` is not the only arm
+# (SPEC-064 AC2) — the row goes from FAIL to WARN and the install exits 0.
+for junk in '{"schema": 1, "linear_sync": true, "phone_sid": 42}' \
+  '{"schema": 1, "linear_sync": true, "phone_sid": null}' \
+  '{"schema": 1, "linear_sync": true, "phone_sid": ""}' \
+  '{"schema": 1, "linear_sync": true, "phone_sid": "not a usable sid"}'; do
+  reset_state
+  phone_seed "$junk"
+  run_setup --phone-off
+  if [ "$RC" -eq 0 ] && [ "$(jq -r 'has("phone_sid")' "$PHONE_CFG" 2>/dev/null)" = 'false' ]; then
+    ok "AC2: --phone-off clears the key from '$junk'"
+  else
+    bad "AC2 --phone-off on '$junk': rc=$RC cfg=$(cat "$PHONE_CFG" 2>/dev/null)"
+  fi
+  if [ "$(jq -r '.linear_sync' "$PHONE_CFG" 2>/dev/null)" = 'true' ]; then
+    ok "AC2: the clear from '$junk' keeps linear_sync"
+  else
+    bad "AC2 --phone-off key loss on '$junk': $(cat "$PHONE_CFG" 2>/dev/null)"
+  fi
+  if [ "$(status_of controlplane.chiefd.phone)" = 'WARN' ]; then
+    ok "AC2: after clearing '$junk' the row is off (WARN), not FAIL"
+  else
+    bad "AC2 row after clearing '$junk': $(row_of controlplane.chiefd.phone)"
+  fi
+  reset_state
+  phone_seed "$junk"
+  run_setup --uninstall
+  if [ "$RC" -eq 0 ] && [ "$(jq -r 'has("phone_sid")' "$PHONE_CFG" 2>/dev/null)" = 'false' ]; then
+    ok "AC2: --uninstall clears the key from '$junk'"
+  else
+    bad "AC2 --uninstall on '$junk': rc=$RC cfg=$(cat "$PHONE_CFG" 2>/dev/null)"
+  fi
+done
+
+# A config the writer cannot read is a NAMED refusal, never a quiet pass: the
+# verb exits 2, names the file's own reading, and writes nothing.
+for unreadable in '{ not json' '[]'; do
+  reset_state
+  phone_seed "$unreadable"
+  CFG_B=$(cksum "$PHONE_CFG" | awk '{print $2"-"$3}')
+  run_setup --phone-off
+  if [ "$RC" -eq 2 ] && [ "$(cksum "$PHONE_CFG" | awk '{print $2"-"$3}')" = "$CFG_B" ] &&
+    grep -qF -e 'cannot write the phone setting' <<<"$OUT"; then
+    ok "AC2: --phone-off on '$unreadable' refuses by name, exits 2, and writes nothing"
+  else
+    bad "AC2 --phone-off on '$unreadable': rc=$RC wrote=$(
+      [ "$(cksum "$PHONE_CFG" | awk '{print $2"-"$3}')" = "$CFG_B" ] && echo no || echo yes) out=$(
+      printf '%s\n' "$OUT" | grep -iE 'phone|refus' | tr '\n' '|')"
+  fi
+  run_setup --uninstall
+  if [ "$RC" -eq 2 ] && [ "$(cksum "$PHONE_CFG" | awk '{print $2"-"$3}')" = "$CFG_B" ]; then
+    ok "AC2: --uninstall on '$unreadable' refuses by name, exits 2, and writes nothing"
+  else
+    bad "AC2 --uninstall on '$unreadable': rc=$RC"
+  fi
+done
+
+# AC4 end-to-end: the install's own write is what restarts chiefd — a setting
+# that moves restarts it once with nothing else to write, and an unchanged
+# re-run restarts nothing (the CP_PHONE_CHANGED flag is set by cp_phone_apply,
+# not by the test).
+reset_state
+run_setup
+: >"$SYSTEMCTL_LOG"
+run_setup --phone-sid ops-ac4-1
+if [ "$RC" -eq 0 ] &&
+  [ "$(grep -c 'restart dev-team-chiefd.service' "$SYSTEMCTL_LOG")" = '1' ]; then
+  ok "AC4: an install that moves the setting restarts chiefd exactly once"
+else
+  bad "AC4 setting-change install: rc=$RC restarts=$(
+    grep -c 'restart dev-team-chiefd.service' "$SYSTEMCTL_LOG") log=$(tr '\n' '|' <"$SYSTEMCTL_LOG")"
+fi
+if [ "$(phone_cfg)" = 'ops-ac4-1' ]; then
+  ok "AC4: the install left the new sid in the setting"
+else
+  bad "AC4 install setting: $(cat "$PHONE_CFG" 2>/dev/null)"
+fi
+: >"$SYSTEMCTL_LOG"
+run_setup
+if [ "$RC" -eq 0 ] && ! grep -qF -e 'restart dev-team-chiefd.service' "$SYSTEMCTL_LOG"; then
+  ok "AC4: an unchanged re-run of the install restarts nothing"
+else
+  bad "AC4 unchanged install restarted: rc=$RC log=$(tr '\n' '|' <"$SYSTEMCTL_LOG")"
+fi
+: >"$SYSTEMCTL_LOG"
+run_setup --phone-off
+if [ "$RC" -eq 0 ] &&
+  [ "$(grep -c 'restart dev-team-chiefd.service' "$SYSTEMCTL_LOG")" = '1' ]; then
+  ok "AC4: --phone-off on a configured channel moves the setting and restarts once"
+else
+  bad "AC4 --phone-off install: rc=$RC restarts=$(
+    grep -c 'restart dev-team-chiefd.service' "$SYSTEMCTL_LOG")"
+fi
+reset_state
+
+# The broken row states: a FAIL that names its cause, inside the AC12 contract.
+for broken in '{"schema": 1, "phone_sid": 42}' '{ not json' '[]' \
+  '{"schema": 1, "phone_sid": "not a usable sid"}'; do
+  reset_state
+  phone_seed "$broken"
+  run_setup --status
+  if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.phone)" = 'FAIL' ]; then
+    ok "AC3: '$broken' is a broken channel — the row FAILs and the run exits 2"
+  else
+    bad "AC3 broken state '$broken': rc=$RC row=$(row_of controlplane.chiefd.phone)"
+  fi
+  if [ -n "$(row_of controlplane.chiefd.phone)" ] &&
+    ! row_of controlplane.chiefd.phone | grep -qF 'broken — :'; then
+    ok "AC3: the broken row names its cause"
+  else
+    bad "AC3 broken cause unnamed: $(row_of controlplane.chiefd.phone)"
+  fi
+done
+reset_state
+phone_seed '{"schema": 1, "phone_sid": "ops-session-1"}'
+run_setup --status
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.phone)" = 'PASS' ]; then
+  ok "AC3: a configured channel keeps the AC12 exit at 0 (no FAIL row)"
+else
+  bad "AC3 configured exit: rc=$RC row=$(row_of controlplane.chiefd.phone)"
+fi
+reset_state
+run_setup --status
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.phone)" = 'WARN' ]; then
+  ok "AC3: the off row keeps the AC12 exit at 0 too (WARN is not a FAIL)"
+else
+  bad "AC3 off exit: rc=$RC row=$(row_of controlplane.chiefd.phone)"
 fi
 reset_state
 
