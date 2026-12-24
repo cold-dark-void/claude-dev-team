@@ -324,6 +324,17 @@ Considered and rejected:
 - **AC10.** [process] Render review gate: once the implementation and renders are on the branch, the run halts with the PNG paths and light/dark md5 pairs for driver review and does not release before the driver relays the operator's approval or rework as a correction; on correction it changes what the correction names, re-renders, and halts again. A gate halt ends the turn awaiting a driver correction; the run never writes a decision-card with `decided_by: operator` or actor `claude-opus-driver` itself, a card recording a driver correction uses actor `claude-opus-driver` and `decided_by: operator`, a gate autopilot passes stays `decided_by: auto`, and no card uses `decided_by: user`.
 - **AC11.** [process] Release fold: after approval, released as one patch with `/release` and a subject ending `(CDT-890)`; no run journal, `.db` file, or render is committed, renders live under `/tmp/CDT-890-renders/`, never in the repo, no file whose name is shell or SQL text is staged, and no `/epic` or Linear project, ticket, or build child is created.
 
+### CDT-910
+
+- **AC1.** The `chief-chat-today` lane passes against the shipped stamp read: `control-plane/cmd/chiefd/web/test-chief-chat-today.sh` AC2 pins the stamp format (`--format=%H%x09%cI%x09%s`) in `masterLogOf` (`control-plane/chief/ship.go`), where CDT-906 moved it, and keeps a pin that `readMasterLog` delegates to `masterLogOf`; the existing `releaseStamp` pin (`journal.FormatTS(t)`) stays. The production read is unchanged (`readMasterLog` → `masterLogOf` → `git log --format=%H%x09%cI%x09%s`), so Today's ship row still shows the release commit's committer stamp (`%cI`) converted to the record's UTC; the stamp read was not lost.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-chat-today.sh
+- **AC2.** `bash control-plane/test.sh` exits 0 on master with every lane reporting 0 failures — the Go lane and all seven shell lanes, including `test-chief-chat-today.sh`.  
+  Verify: bash control-plane/test.sh
+- **AC3.** [process] CI answer recorded on the ticket: `.github/workflows/smoke.yml`'s `control-plane` job runs only `go build ./... && go vet ./... && go test ./...` inside the G-02 image (10-minute timeout) and never runs `control-plane/test.sh` or `test-chief-chat-today.sh`; the ticket then either has that job run `control-plane/test.sh` within the job's timeout with every lane green, or states the concrete reason it cannot fit (the shell lanes need the pinned `chief-conformance:cdt-714` container and Go toolchain, which the G-02 `docker run` step does not provide) with `smoke.yml` unchanged.
+- **AC4.** Scope boundary: the only changed file is `control-plane/cmd/chiefd/web/test-chief-chat-today.sh`; `control-plane/chief/ship.go`, `app.js`, `index.html`, `style.css`, and the other chief lanes are unchanged, and no render is produced.  
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-chat-today.sh
+- **AC5.** [process] Release fold: released as one patch with `/release` and a subject ending `(CDT-910)`; no run journal, `.db` file, or render is committed; no `/epic` or Linear project, ticket, or build child is created; a gate autopilot passes stays `decided_by: auto`, a card recording a driver correction uses actor `claude-opus-driver` and `decided_by: operator`, and no card uses `decided_by: user`.
+
 ## Scope notes
 
 - Filed ACs 1–8 map as: AC1 → AC1, AC2; AC2 → AC3, AC4; AC3 → AC5; AC4 → AC6;
@@ -410,6 +421,18 @@ Considered and rejected:
   `0`/`auto`/`none`/`inherit`/`100%`; the Verify path names
   `control-plane/cmd/chiefd/web/test-chief-design-system.sh` until the lane
   lands, so `tools/spec-lint.sh` emits its M14(g) path WARN until then).
+- CDT-910 filed ACs 1–3 map as: AC1 → AC1; AC2 → AC2; AC3 → AC3 ([process]),
+  with AC4 (scope boundary: the lane file only) added to carry operator
+  answer 1 and AC5 (release fold, [process]) closing the patch fold. Scope
+  fact for AC3, observed 2026-12-24 on master: `.github/workflows/smoke.yml`
+  has one `control-plane` job (10-minute timeout) that runs only
+  `go build ./... && go vet ./... && go test ./...` inside the G-02 golang
+  image and never runs `control-plane/test.sh` or any chief shell lane, which
+  is why CI stayed green while the lane failed. Scope fact for AC1: the
+  stamp format `--format=%H%x09%cI%x09%s` was not lost — CDT-906 moved it
+  from `readMasterLog` into `masterLogOf`; `readMasterLog` calls
+  `c.masterLogOf(ctx, root, ref)`, so the pin moves to that delegation plus
+  `masterLogOf`'s format and no Go change is needed.
 
 ## MUST
 
@@ -510,3 +533,4 @@ Considered and rejected:
 | 2026-12-18 | CDT-871: Chief Needs you ACs added under ### CDT-871 (open-halt inbox from the served `needs_operator` rows in the one urgency order; halt card in place with reason/gate/blocking condition/seq/state; one "What is running" line with a link to Runs; new `POST /v1/runs/{run}/answer` taking text plus Resume/Rework/Stop verb, writing the decision-card through `append-card.sh` with correction link and applying the verb; halt leaves the inbox, count drops, next selected, scroll unmoved; Open run opens the CDT-870 overlay and Close returns; `/needs`/`/triage` deep links; token-only light/dark; 6 desktop renders; Go suite and lane wiring; render review gate; patch release). |
 | 2026-12-19 | CDT-872: Chief Chat, Today, and phone ACs added under ### CDT-872 (Chat keeps the thread and inline run chips, drops the right-hand runs rail, and chips open the CDT-870 overlay over Runs; Today becomes the digest of day counts, decisions with their verb, ships with versions from the master-log commit subject, open halts, and Working now, with no runs list; ship/decision rows open the journal-tab overlay and open-halt rows open Needs you with that halt selected; 390 px bottom rail on every phone page and a run-detail sheet with `‹ Runs` returning to the same list; phone Needs-you layout; routes and deep links; token-only light/dark; 8 desktop/phone renders; Go suite and lane wiring; render review gate; patch release). |
 | 2026-12-21 | CDT-890: Chief design system ACs added under ### CDT-890 (one type scale of 5 sizes, 4 px space grid, one 28 px control height with 24 px compact segments/chips, 48 px page header and brand row, 36 px list rows, 12 px card padding, 24 px page gutters, 1 px `--line`/`--line-subtle` borders, shared x on header/toolbar/list, Runs 40 px toolbar with view and state segmented switches plus one Filter menu holding host and workflow with 24 px removable chips, status/Now/version block in the sidebar footer; CSS token lint with self-test; geometry gate at 1440 × 900 and 1280 × 820 light/dark with self-test; whole-app token pass; before/after renders under `/tmp/CDT-890-renders/` with halt for driver review; post-deploy live match verified by driver; Go pins and lane wiring; scope/navigation boundary; render review gate; patch release). |
+| 2026-12-24 | CDT-910: Master-red test-pin fix ACs added under ### CDT-910 (chief-chat-today AC2 pin updated to the shipped stamp read — `masterLogOf`'s `--format=%H%x09%cI%x09%s` plus `readMasterLog`'s delegation, production read unchanged; `control-plane/test.sh` green; CI coverage checked and either added within the smoke `control-plane` job's 10-minute timeout or recorded with its concrete reason; scope limited to the lane file; patch release with `/release`). |

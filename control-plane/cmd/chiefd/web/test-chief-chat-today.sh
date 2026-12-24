@@ -229,8 +229,10 @@ in_go AC2 "the release read cuts the version token" "$GO_CHIEF/ship.go" releaseN
   'masterVersionRE.FindString(cm.Subject)'
 in_go AC2 "the naming test is word-bounded" "$GO_CHIEF/ship.go" releaseNamedIn \
   '`\b` + regexp.QuoteMeta(ticket) + `\b`'
-in_go AC2 "the release read cuts the commit stamp" "$GO_CHIEF/ship.go" readMasterLog \
+in_go AC2 "the release read cuts the commit stamp" "$GO_CHIEF/ship.go" masterLogOf \
   '--format=%H%x09%cI%x09%s'
+in_go AC2 "the master-log reader delegates to that read" "$GO_CHIEF/ship.go" readMasterLog \
+  'c.masterLogOf(ctx, root, ref)'
 in_go AC2 "the stamp lands in the record's UTC" "$GO_CHIEF/ship.go" releaseStamp \
   'journal.FormatTS(t)'
 has AC2 "the row serves the version" "$GO_CHIEF/chief.go" 'ShippedVersion string'
