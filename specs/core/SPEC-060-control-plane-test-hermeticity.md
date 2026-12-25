@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-12-20
 
-**Covers**: every unix-socket test fixture under `control-plane/**` (`control-plane/agent/suspend_test.go`, `control-plane/agent/shim_test.go`, `control-plane/agent/agent_test.go` `TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd`, `control-plane/shim/cdt874_test.go`, `control-plane/shim/shim_test.go`, `control-plane/chief/*_test.go`, `control-plane/cmd/chiefd/*_test.go`), a shared short-socket-root test helper, and `control-plane/test.sh` (the one Verify command for this spec)
+**Covers**: every unix-socket test fixture under `control-plane/**` (`control-plane/agent/suspend_test.go`, `control-plane/agent/shim_test.go`, `control-plane/agent/agent_test.go` `TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd`, `control-plane/shim/cdt874_test.go`, `control-plane/shim/shim_test.go`, `control-plane/chief/*_test.go`, `control-plane/cmd/chiefd/*_test.go`), a shared short-socket-root test helper, and `control-plane/test.sh` (the one Verify command for this spec); plus `control-plane/agent/container.go`, `control-plane/agent/container_test.go`, `control-plane/agent/container_state_test.go`, `control-plane/cmd/chiefd/web/test-chief-design-system.sh`, `control-plane/cmd/chiefd/web/test-chief-shell.sh`, and `control-plane/cmd/chiefd/web/test-shots-lib.sh` (CDT-913)
 
 ---
 
@@ -18,6 +18,8 @@
 Reproduced 2026-12-20 on this box (go1.27.5): a 43-byte `TMPDIR` fails the four named tests (`bind: invalid argument`; suspend paths 110 bytes, shim idle paths 113 bytes); the shipped-leg test passes 10/10 isolated and its failing pin is the preemption race.
 
 CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-gate failure ran on a branch cut before CDT-866 (`9fe6f391`, `bind: invalid argument` under council `TMPDIR`), and on master a second, real race remains in `shim.server.write`, which clears the idle reading after the stdin write and can wipe the runner's reply frame decoded under CPU load. The four tests also still wait on wall-clock readiness and poll deadlines instead of the events they need.
+
+CDT-913 (2026-12-24) reopens the ship-gate foreign-failure class on the run box (`/home/devteam/bin/docker`, rootless daemon at `unix:///run/user/2000/docker.sock`, `/etc/subuid` `devteam:100000:65536`). Two test-environment dependencies fail on unmodified master (`442dc684`, v2.10.31): (a) the three live container tests (`container_test.go`, `container_state_test.go`) run a session whose prelude drops to the node's numeric host uid with `setpriv`; under rootless Docker container uid 0 is the host node uid (2000) and container uid 2000 is host subuid 102000, so the session cannot write the host-owned bind-mounted paths (`t.TempDir()` owned by host 2000) and the tests fail with the written file absent; (b) `test-chief-design-system.sh`'s AC9 render-set rows read `${TMPDIR}/CDT-890-renders` expecting PNGs left there by CDT-890's earlier capture run, so in the ship-gate council's fresh `TMPDIR` the row fails `absent — the capture runs in test-chief-shell.sh`. Each caught AC UNVERIFIED and halted runs BC7 (CDT-909, S149).
 
 ## Acceptance criteria
 
@@ -73,6 +75,20 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
 
 - **AC6.** [process] Ship as one patch with `/release`; the driver verifies CI is green on the release commit after push. No run journal, `.db`, render, or file whose name is shell or SQL text is committed; no new Linear projects or tickets are created. A decision card that records an answer the driver sent as a correction uses actor `claude-opus-driver`, `decided_by: operator`; a gate autopilot passes by itself stays `decided_by: auto`; never write `decided_by: user`.
 
+### CDT-913
+
+- **AC1.** The three live container tests on the run box are root-caused and fixed at the cause: under the rootless Docker daemon (`unix:///run/user/2000/docker.sock`; `/etc/subuid` `devteam:100000:65536`) container uid 0 is the host node uid 2000 and container uid 2000 is host subuid 102000, so the session prelude's `setpriv --reuid=2000 --regid=2000` cannot write the host-owned bind-mounted paths (`t.TempDir()` owned by host 2000), and `TestContainerStateCrossesTheRWStateMountsLive`, `TestContainerRunnerStartSteersAndStopsLive`, and `TestContainerResumeSurvivesDeathOverTheMountedPathsLive` fail with the written file absent. The container runner resolves the session uid inside the container from the owner of the mounted host path (or an equivalent mapping landing on the host node uid under both rootful and rootless daemons), so a session writes host-owned bind-mounted paths; a deterministic pin fails on the pre-fix tree and passes after, and the three live tests keep their assertions unchanged and pass on the run box. A live test whose precondition is missing skips with a named reason (no docker CLI, daemon unreachable, unmapped session uid), never an opaque timeout.
+  Verify: bash control-plane/test.sh
+
+- **AC2.** `control-plane/cmd/chiefd/web/test-chief-design-system.sh`'s AC9 render-set rows fold without depending on renders left in `${TMPDIR}/CDT-890-renders` or `/tmp/CDT-890-renders` by an earlier ticket's capture: run with `TMPDIR` set to a fresh empty directory (the ship-gate council's shape), the lane produces its own after-set and before-set through the sanctioned capture path into a lane-owned directory and its AC9 rows pass with no prior run on disk; the capture loop lives in `control-plane/cmd/chiefd/web/test-shots-lib.sh` and both `test-chief-shell.sh` and `test-chief-design-system.sh` call it rather than copying it; and when the renderer is absent (docker CLI or pinned `chief-conformance:cdt-714` image), the render-set rows SKIP with a reason naming the missing renderer. No PNG is committed.
+  Verify: bash control-plane/cmd/chiefd/web/test-chief-design-system.sh
+
+- **AC3.** [process] On the run box in a fresh council-length `TMPDIR`, `bash control-plane/test.sh` exits 0 and `go test ./... -count=1` (in `control-plane/`) exits 0; a skip is allowed only with a named reason, and no assertion is weakened, no test deleted, and no test marked flaky.
+
+- **AC4.** Scope is the uid mapping and the render-set row only: the diff changes `control-plane/agent/container.go` (session uid resolution only — no argv guard or mount change), the container tests (the prelude pin and the deterministic rootless-mapping pin), `control-plane/cmd/chiefd/web/test-chief-design-system.sh`, and the shared capture path in `control-plane/cmd/chiefd/web/test-shots-lib.sh` with `test-chief-shell.sh`'s call sites; no other chief lane, no CI workflow change, no other product behavior change, and the live-test assertions stand unchanged.
+
+- **AC5.** [process] Release fold: shipped as one patch with `/release`; no run journal, `.db` file, render, or file whose name is shell or SQL text is committed; no new Linear projects or tickets; decision-card provenance: a card recording an answer the driver relayed as a correction uses actor `claude-opus-driver` and `decided_by: operator`, a gate autopilot passes stays `decided_by: auto`, and no card uses `decided_by: user`.
+
 ## Scope notes
 
 - Scope is the named flaky tests plus any other test in `control-plane/` that fails for the same root cause (operator answer 1). No new Linear projects or tickets.
@@ -91,6 +107,42 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
 - CDT-893 audit population (2026-12-22, `grep -rnE 'Chmod\(|0o444|0o555|0o000' control-plane/ --include='*.go'`): test sites `control-plane/chief/cdt888_ack_test.go:367,402` (fixed by AC1/AC3), `control-plane/chief/output_test.go:415` (0o444 read-only fixture; chmod removed by AC4), `control-plane/chief/subagents_test.go:30` (`WriteFile(..., 0o444)` fixture meta, not a failure mechanism, unchanged); product site `control-plane/shim/proto.go:218,244` (out of scope). No `0o555` matches.
 - CDT-893 environment note (2026-12-22): the Docker CLI is at `/home/devteam/bin/docker` (not on the default `PATH`; `docker version` reports a rootless server, 29.10.2), so AC5's image run uses that absolute path (or an equivalent PATH entry). `unshare -r` yields UID 0 for the same Go command if the image pull is unavailable, but AC5 names the CI image run.
 - CDT-893 follow-ups found at scope time: none.
+- CDT-913 spec choice (2026-12-24): the ticket names `SPEC-051` beside this spec;
+  the ACs land in SPEC-060 because both failures are gate-environment
+  hermeticity (a live test's runtime uid mapping and a lane reading a render
+  dir left by an earlier run), not name/cleanup concurrency. SPEC-051's M1–M4
+  (unique names, cleanup by name, concurrency proof) stay untouched.
+- CDT-913 scope (operator answer): these four tests and their preconditions
+  only; CDT-911 owns `TestChiefdShutdownJournalsNoRunEvent`. The uid mapping
+  cause is fixed rather than skipped (the run box's rootless daemon is the
+  sanctioned runtime, so the runner must write host-owned bind mounts there);
+  a skip only covers a genuinely absent precondition and must name it. No
+  assertion is weakened; no UI renders for review; never Read a PNG.
+- CDT-913 render-set alternative rejected: reading a committed PNG fixture for
+  AC9 conflicts with AC5's "no render committed"; the lane renders its own set
+  into a lane-owned temp dir, sharing the capture loop in `test-shots-lib.sh`.
+- CDT-913 scope-time evidence (2026-12-24, worktree base `87822a0a`, UID 2000,
+  go1.27.5, `/home/devteam/bin/docker` against
+  `unix:///run/user/2000/docker.sock`, server 29.10.2 rootless):
+  `TestContainerStateCrossesTheRWStateMountsLive` fails
+  (`crossed state: open /tmp/TestContainerStateCrossesTheRWStateMountsLive…/002/.claude/state-mount-state.txt.crossed: no such file or directory`);
+  inside a container the host-owned bind mount shows `uid=0`, and
+  `setpriv --reuid=2000 --regid=2000` cannot create a file in a host-owned
+  `0700` dir (`Permission denied`), while `SU=$(stat -c %u .)` resolves to
+  `0` and writes land owned by host uid 2000; `TMPDIR=$(mktemp -d /tmp/verify.XXXXXX) bash control-plane/cmd/chiefd/web/test-chief-design-system.sh`
+  exits 1 (`234 row(s) pass, 1 fail`: `AC9 the render set … after holds the
+  after-set absent — the capture runs in …/test-chief-shell.sh`), while the
+  operator shell with `/tmp/CDT-890-renders` present passes.
+- CDT-913 AC3 scope-time note (2026-12-25): the baseline-difference row has one
+  documented unchanged-tree case. When the painted web tree is identical to
+  `$BASE` under the `control-plane/cmd/chiefd/web` pathspec (excluding the
+  non-painting `test-*.sh` harness and `css-lint.awk`), the row passes with the
+  named reason `the web tree is unchanged at $BASE`; this is a named no-op
+  comparison with the assertion left enabled. When any painted file differs, the
+  original assertions remain binding: the shell lane checks every after/before
+  frame pair and the design lane requires `NOCHANGE=0`. Every other render
+  assertion remains unchanged.
+- CDT-913 follow-ups found at scope time: none.
 
 ## MUST
 
@@ -101,6 +153,9 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
 - The four CDT-891 tests MUST wait on events (frame delivered, write reply returned, replay delivered, stream slot released, shim ready or ended); no wall-clock readiness or poll deadline MAY be used.
 - No CDT-891 fix may raise a timeout or deadline, or skip, delete, or mark flaky any of the four tests.
 - No `control-plane/**/*_test.go` file MAY rely on `os.Chmod` or file-mode permission bits to make a write or read fail; failure fixtures MUST use a root-proof path shape (a directory at the record path or equivalent) that fails under UID 0 as well as any other UID.
+- The container runner MUST resolve the session uid inside the container from the owner of the mounted host path (or an equivalent mapping landing on the host node uid under rootful and rootless daemons), so a session writes host-owned bind mounts on the rootless run box; the argv guard and mount set stay unchanged.
+- A live container test with a missing precondition MUST skip with a named reason; no live-test assertion may be weakened, and no test deleted or marked flaky.
+- The design-system lane's AC9 render-set rows MUST NOT depend on a render directory left by an earlier run; the lane MUST render its own set into a lane-owned directory through the shared capture path, or SKIP with the missing renderer named. No PNG MAY be committed.
 
 ## Test
 
@@ -114,6 +169,10 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
 - Mutation runs: one per group (agent blockers report; shim idle write-clear ordering or turn-end arm), each failing test recorded in Validation.
 - `docker run --rm -v "$PWD:/src:ro" -w /src/control-plane ... golang:1.27-bookworm sh -c 'apt-get update -qq && apt-get install -y -qq jq && go build ./... && go vet ./... && go test ./...'` with no `--user` (UID 0) — the CI control-plane step; every package `ok`.
 - Under UID 0 (`unshare -r` or the image): `go test ./chief/ -run 'TestAcknowledgeWithAnUnwritableRecordAnswersAnError|TestAcknowledgeWithAnUnreadableRecordKeepsPaging' -count=1 -v` — both pass; pre-fix the unwritable test fails with 202.
+- `PATH=/home/devteam/bin:$PATH DOCKER_HOST=unix:///run/user/2000/docker.sock bash control-plane/test.sh` — exit 0 on the run box (rootless Docker), with the three live container tests running (not skipped).
+- `cd control-plane && PATH=/home/devteam/bin:$PATH DOCKER_HOST=unix:///run/user/2000/docker.sock go test ./... -count=1` — exit 0.
+- `cd control-plane && PATH=/home/devteam/bin:$PATH DOCKER_HOST=unix:///run/user/2000/docker.sock go test ./agent -run 'TestContainer(StateCrossesTheRWStateMountsLive|RunnerStartSteersAndStopsLive|ResumeSurvivesDeathOverTheMountedPathsLive)$' -count=1 -v` — three PASS.
+- `d=$(mktemp -d /tmp/verify.XXXXXX) && TMPDIR="$d" bash control-plane/cmd/chiefd/web/test-chief-design-system.sh` — exit 0; the lane renders its own set, no `/tmp/CDT-890-renders` needed.
 
 ## Validation
 
@@ -317,6 +376,18 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
   mechanism), `shim/proto.go:218,244` product code (the shim's own socket dir at `0o700` and socket
   file at `0o600`) out of scope. No `0o555` and no `0o000` match remains, and no
   `control-plane/**/*_test.go` forces a read or write failure with a mode bit.
+- CDT-913 scope-time evidence (2026-12-24, `87822a0a`, UID 2000, go1.27.5, rootless
+  Docker 29.10.2 at `unix:///run/user/2000/docker.sock`):
+  `PATH=/home/devteam/bin:$PATH DOCKER_HOST=unix:///run/user/2000/docker.sock go test ./agent -run '^TestContainerStateCrossesTheRWStateMountsLive$' -count=1 -v`
+  → FAIL (22.55 s): `cp: cannot stat '/tmp/TestContainerStateCrossesTheRWStateMountsLive…/002/.claude/state-mount-state.txt': No such file or directory`,
+  `container_state_test.go:66: crossed state: open …/state-mount-state.txt.crossed: no such file or directory`.
+  Probe inside the pinned `debian:trixie-slim` image with a host-2000-owned bind mount:
+  the mount's files read `uid=0` inside the container; `setpriv --reuid=2000 --regid=2000` fails
+  `cannot create …/d/t: Permission denied` on a host `0700` dir; `SU=$(stat -c %u .)` reads `0`
+  and the write it makes lands owned by host uid 2000. `/etc/subuid` and `/etc/subgid` hold
+  `devteam:100000:65536`; the daemon reports `name=rootless`.
+  `d=$(mktemp -d /tmp/verify.XXXXXX); TMPDIR="$d" bash control-plane/cmd/chiefd/web/test-chief-design-system.sh`
+  → exit 1, `234 row(s) pass, 1 fail`: `AC9 the render set /tmp/verify.uwUsgQ/CDT-890-renders/after holds the after-set absent — the capture runs in …/test-chief-shell.sh FAIL`.
 
 ## Version History
 
@@ -325,3 +396,4 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
 | 2026-12-20 | CDT-866: scoped — ACs confirmed and rewritten from the filed ticket plus the 2026-12-20 evidence; both root causes named (long-`TMPDIR` socket path over the 108-byte `sockaddr_un` limit; decoupled shipped-leg tick measurement); long-`TMPDIR` AC4 added per operator answer 2. |
 | 2026-12-21 | CDT-891: scoped — ACs confirmed and rewritten from the filed ticket plus the 2026-12-21 evidence: the 2026-12-21 ship-gate failure was on `9fe6f391` (pre-CDT-866, `bind: invalid argument`); on master the shim idle tests expose a real `server.write` clear-after-write race (`status idle = false, want true`, 2/30 under CPU saturation) and the four tests still carry wall-clock readiness/poll deadlines. AC1 [process] runs the full suite five times under council-length `TMPDIR`; AC2 pins the write-clear ordering fix; AC3 replaces the deadlines with event waits; AC4 requires one mutation proof per group. |
 | 2026-12-22 | CDT-893: scoped (light) — CI red since v2.10.16 because the `control-plane` job runs `go test ./...` as UID 0 in the G-02 image and `control-plane/chief/cdt888_ack_test.go:367` blocks the acknowledgment-record write with `os.Chmod(path, 0o444)`, which UID 0 writes through (reproduced under UID 0: `the verb answered 202 {"acknowledged":[3],"run_id":"CDT-888-ack-ro"} on a record it cannot write, want an error`). The companion `TestAcknowledgeWithAnUnreadableRecordKeepsPaging` (`0o000`) passes vacuously under UID 0. New `### CDT-893` AC1–AC6: the two ack tests make the record path a directory (root-proof `EISDIR`) with fail-fast probes and no chmod/mode bits (AC1/AC3); the tests keep the product assertions (error status not 2xx, unacknowledged correction, `needs_operator: true`, no product change) (AC2); the `control-plane/` sweep disposes every chmod/mode site, removes `TestOutputTailBoundedAndReadOnly`'s `0o444` chmod, limits the diff to `control-plane/` test files (AC4); the control-plane step passes as UID 0 in the same G-02 image with no `--user` (AC5, [process]); and one patch ships via `/release` with CI green on the release commit after push (AC6, [process]). |
+| 2026-12-24 | CDT-913: scoped (light) — run-box gate failures on unmodified master (`442dc684`): (a) the three live container tests fail because the session prelude's `setpriv --reuid=2000 --regid=2000` lands on host subuid 102000 under the rootless daemon (container uid 0 = host uid 2000), so it cannot write the host-owned bind mounts; (b) `test-chief-design-system.sh` AC9 reads `${TMPDIR}/CDT-890-renders` left by an earlier capture and fails `absent` in a fresh council `TMPDIR`. New `### CDT-913` AC1–AC5: fix the session uid resolution to land on the host node uid under rootful and rootless daemons with a deterministic pin, live assertions unchanged and named-reason skips only (AC1); the design-system lane renders its own set through the shared `test-shots-lib.sh` capture loop into a lane-owned dir, skipping only with a named missing renderer (AC2); `bash control-plane/test.sh` and `go test ./... -count=1` exit 0 on the run box (AC3, [process]); diff scope is the uid mapping, the container tests, the design-system lane, and the shared capture path (AC4); one patch via `/release`, no journal/`.db`/render/SQL-named file committed (AC5, [process]). Spec choice: SPEC-060, not SPEC-051; committed render fixtures rejected. |

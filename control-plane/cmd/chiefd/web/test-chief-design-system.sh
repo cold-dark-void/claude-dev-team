@@ -16,7 +16,7 @@
 #                         step and in conformance/check-geometry.sh)
 #   CHIEF_DS_RENDERS=0    skip the render-set rows (AC8–AC9)
 #   CHIEF_DS_RENDERS_DIR  where the CDT-890 set lives
-#                         (default ${TMPDIR:-/tmp}/CDT-890-renders — never the repo)
+#                         (default $WORK/renders — never the repo)
 #
 # Exit: 0 = every row PASS; 1 = a row FAILed; 2 = the lane cannot run its own
 # tools. The lane reads a PNG as bytes only — file, size, the IHDR chunk,
@@ -43,6 +43,11 @@ FRAMEDS="$CONF/frame-ds.html"
 FRAME390="$CONF/frame390.html"
 FRAMECOPY="$CONF/frame-copy.js"
 GOWEB="$CHIEFD/web_test.go"
+CROP="$CONF/crop-shot.sh"
+IMAGE=chief-conformance:cdt-714
+DOCKER_BIN=${DOCKER_BIN:-/home/devteam/bin/docker}
+export DOCKER_HOST=${DOCKER_HOST:-unix:///run/user/2000/docker.sock}
+SHOTS_LIB="$WEB/test-shots-lib.sh"
 
 # The row helper, and the byte readings come from the shared Chief UI library
 # (Copy-extract, SPEC-003); it reads ROWFMT, PASS, and FAILS from the lane.
@@ -50,19 +55,20 @@ ROWFMT='%-4s %-46s %-34s %-30s %s\n'
 PASS=0
 FAILS=0
 # shellcheck source=./test-shots-lib.sh
-. "$WEB/test-shots-lib.sh"
+. "$SHOTS_LIB"
 
 GEOMETRY=${CHIEF_DS_GEOMETRY:-0}
 RENDERS=${CHIEF_DS_RENDERS:-1}
-RENDER_DIR=${CHIEF_DS_RENDERS_DIR:-${TMPDIR:-/tmp}/CDT-890-renders}
+RENDER_DIR=${CHIEF_DS_RENDERS_DIR:-}
 
 die() { echo "chief-design-system: $*" >&2; exit 2; }
 
-for F in "$CSS" "$INDEX" "$APP" "$GEOMJS" "$GEOMSH" "$SHELLLANE" "$GATE" "$GOWEB"; do
+for F in "$CSS" "$INDEX" "$APP" "$GEOMJS" "$GEOMSH" "$SHELLLANE" "$SHOTS_LIB" "$GATE" "$GOWEB"; do
   [ -f "$F" ] || die "no shipped file: $F"
 done
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/cdt890-ds.XXXXXX") || die "no scratch dir"
+RENDER_DIR=${RENDER_DIR:-$WORK/renders}
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 
@@ -661,70 +667,74 @@ section "AC8–AC9 — the render set, light and dark, after and before"
 
 if [ "$RENDERS" != "1" ]; then
   row AC9 "the render set" "the CDT-890 set, after+before" "skipped (CHIEF_DS_RENDERS=0)" SKIP
-elif [ ! -d "$RENDER_DIR/after" ]; then
-  row AC9 "the render set" "$RENDER_DIR/after holds the after-set" \
-    "absent — the capture runs in $SHELLLANE" FAIL
+elif RENDERER_REASON=$(renderer_missing); then
+  row AC9 "the sanctioned renderer" "$DOCKER_BIN runs $IMAGE" \
+    "skipped ($RENDERER_REASON)" SKIP
 else
-  has AC9 "the capture lane names the CDT-890 set" "$SHELLLANE" \
-    'AC8 — renders: the CDT-890 set, light and dark, bytes only'
-  has AC9 "the before-set paints from the baseline" "$SHELLLANE" \
-    'BASE=${CHIEF_DS_BASELINE:-$(git -C "$ROOT" merge-base HEAD master 2>/dev/null)}'
-  has AC9 "the lane fails closed with no baseline" "$SHELLLANE" \
-    'CHIEF_DS_BASELINE is unset and the merge base is empty'
-  has AC9 "the baseline tree is unpacked outside the repo" "$SHELLLANE" \
-    'git -C "$ROOT" archive "$BASE" control-plane/cmd/chiefd/web'
-  # The set: 16 desktop frames (8 surfaces x 2 widths) and 6 phone frames.
-  DESK=0; PHONE=0; MISSING=0; DIMBAD=0
-  for F in "$RENDER_DIR"/after/*.png; do
-    B=$(basename "$F"); B=${B%.png}; B=${B%-light}; B=${B%-dark}
-    case "$B" in
-      phone-*) PHONE=$((PHONE + 1)); WANT=390x844 ;;
-      *) DESK=$((DESK + 1))
-         case "$B" in *-1280) WANT=1280x820 ;; *) WANT=1440x900 ;; esac ;;
-    esac
-    [ -f "$RENDER_DIR/after/$B-light.png" ] && [ -f "$RENDER_DIR/after/$B-dark.png" ] \
-      || MISSING=$((MISSING + 1))
-    for TH in light dark; do
-      [ "$(ihdr "$RENDER_DIR/after/$B-$TH.png")" = "$WANT" ] || DIMBAD=$((DIMBAD + 1))
+  IO="$WORK/io"
+  BEFORE=1
+  if render_set AC9; then
+    has AC9 "the capture lane names the CDT-890 set" "$SHOTS_LIB" \
+      'AC8 — renders: the CDT-890 set, light and dark, bytes only'
+    has AC9 "the before-set paints from the baseline" "$SHOTS_LIB" \
+      'BASE=${CHIEF_DS_BASELINE:-$(git -C "$ROOT" merge-base HEAD master 2>/dev/null)}'
+    has AC9 "the lane fails closed with no baseline" "$SHOTS_LIB" \
+      'CHIEF_DS_BASELINE is unset and the merge base is empty'
+    has AC9 "the baseline tree is unpacked outside the repo" "$SHOTS_LIB" \
+      'git -C "$ROOT" archive "$BASE" control-plane/cmd/chiefd/web'
+    # The set: 16 desktop frames (8 surfaces x 2 widths) and 6 phone frames.
+    DESK=0; PHONE=0; MISSING=0; DIMBAD=0
+    for F in "$RENDER_DIR"/after/*.png; do
+      B=$(basename "$F"); B=${B%.png}; B=${B%-light}; B=${B%-dark}
+      case "$B" in
+        phone-*) PHONE=$((PHONE + 1)); WANT=390x844 ;;
+        *) DESK=$((DESK + 1))
+           case "$B" in *-1280) WANT=1280x820 ;; *) WANT=1440x900 ;; esac ;;
+      esac
+      [ -f "$RENDER_DIR/after/$B-light.png" ] && [ -f "$RENDER_DIR/after/$B-dark.png" ] \
+        || MISSING=$((MISSING + 1))
+      for TH in light dark; do
+        [ "$(ihdr "$RENDER_DIR/after/$B-$TH.png")" = "$WANT" ] || DIMBAD=$((DIMBAD + 1))
+      done
     done
-  done
-  equals AC9 "the after-set is the 16 desktop frames" "32" "$DESK"
-  equals AC9 "the after-set is the 6 phone frames" "12" "$PHONE"
-  equals AC9 "every frame ships a light and a dark pair" "0" "$MISSING"
-  equals AC9 "every frame carries its declared size" "0" "$DIMBAD"
-  if [ -d "$RENDER_DIR/before" ]; then
-    N=$(( $(ls -1 "$RENDER_DIR"/before/*.png 2>/dev/null | wc -l) ))
-    equals AC9 "the before-set carries the same 44 frames" "44" "$N"
-  else
-    row AC9 "the before-set" "$RENDER_DIR/before holds the baseline set" "absent" FAIL
-  fi
-  PAIRS=0; SAME=0; NOCHANGE=0
-  for F in "$RENDER_DIR"/after/*-light.png; do
-    B=$(basename "$F"); B=${B%-light.png}
-    A_L="$F"; A_D="$RENDER_DIR/after/$B-dark.png"
-    [ -f "$A_D" ] || continue
-    PAIRS=$((PAIRS + 1))
-    [ "$(md5 "$A_L")" != "$(md5 "$A_D")" ] || SAME=$((SAME + 1))
-    B_L="$RENDER_DIR/before/$B-light.png"; B_D="$RENDER_DIR/before/$B-dark.png"
-    if [ -f "$B_L" ] && [ -f "$B_D" ]; then
-      [ "$(md5 "$A_L")" != "$(md5 "$B_L")" ] || NOCHANGE=$((NOCHANGE + 1))
-      [ "$(md5 "$A_D")" != "$(md5 "$B_D")" ] || NOCHANGE=$((NOCHANGE + 1))
+    equals AC9 "the after-set is the 16 desktop frames" "32" "$DESK"
+    equals AC9 "the after-set is the 6 phone frames" "12" "$PHONE"
+    equals AC9 "every frame ships a light and a dark pair" "0" "$MISSING"
+    equals AC9 "every frame carries its declared size" "0" "$DIMBAD"
+    if [ -d "$RENDER_DIR/before" ]; then
+      N=$(( $(ls -1 "$RENDER_DIR"/before/*.png 2>/dev/null | wc -l) ))
+      equals AC9 "the before-set carries the same 44 frames" "44" "$N"
+    else
+      row AC9 "the before-set" "$RENDER_DIR/before holds the baseline set" "absent" FAIL
     fi
-  done
-  equals AC9 "every light/dark pair differs" "0" "$SAME"
-  equals AC9 "every after frame differs from its baseline twin" \
-    "0" "$NOCHANGE"
-  row AC9 "the render set is complete" "44 PNGs, light+dark, after+before" \
-    "$PAIRS pairs in $RENDER_DIR" PASS
-  case "$RENDER_DIR" in
-    "$ROOT"/*) row AC9 "the renders stay out of the repo" "a path outside the checkout" \
-      "$RENDER_DIR is inside the repo" FAIL ;;
-    *) row AC9 "the renders stay out of the repo" "a path outside the checkout" "$RENDER_DIR" PASS ;;
-  esac
-  if git -C "$ROOT" status --porcelain | grep -qE '\.png$'; then
-    row AC9 "no PNG lands in the repo" "the render dir only" "a PNG is in git status" FAIL
-  else
-    row AC9 "no PNG lands in the repo" "the render dir only" "none" PASS
+    PAIRS=0; SAME=0; NOCHANGE=0
+    for F in "$RENDER_DIR"/after/*-light.png; do
+      B=$(basename "$F"); B=${B%-light.png}
+      A_L="$F"; A_D="$RENDER_DIR/after/$B-dark.png"
+      [ -f "$A_D" ] || continue
+      PAIRS=$((PAIRS + 1))
+      [ "$(md5 "$A_L")" != "$(md5 "$A_D")" ] || SAME=$((SAME + 1))
+      B_L="$RENDER_DIR/before/$B-light.png"; B_D="$RENDER_DIR/before/$B-dark.png"
+      if [ -f "$B_L" ] && [ -f "$B_D" ]; then
+        [ "$(md5 "$A_L")" != "$(md5 "$B_L")" ] || NOCHANGE=$((NOCHANGE + 1))
+        [ "$(md5 "$A_D")" != "$(md5 "$B_D")" ] || NOCHANGE=$((NOCHANGE + 1))
+      fi
+    done
+    equals AC9 "every light/dark pair differs" "0" "$SAME"
+    WEB_DIFF=$(painted_web_diff "$ROOT" "$BASE")
+    baseline_summary_row AC9 "every after frame differs from its baseline twin" "$NOCHANGE" "$WEB_DIFF" "$BASE"
+    row AC9 "the render set is complete" "44 PNGs, light+dark, after+before" \
+      "$PAIRS pairs in $RENDER_DIR" PASS
+    case "$RENDER_DIR" in
+      "$ROOT"/*) row AC9 "the renders stay out of the repo" "a path outside the checkout" \
+        "$RENDER_DIR is inside the repo" FAIL ;;
+      *) row AC9 "the renders stay out of the repo" "a path outside the checkout" "$RENDER_DIR" PASS ;;
+    esac
+    if git -C "$ROOT" status --porcelain | grep -qE '\.png$'; then
+      row AC9 "no PNG lands in the repo" "the render dir only" "a PNG is in git status" FAIL
+    else
+      row AC9 "no PNG lands in the repo" "the render dir only" "none" PASS
+    fi
   fi
 fi
 

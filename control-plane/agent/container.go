@@ -30,18 +30,20 @@ import (
 const SessionImage = "docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2"
 
 // sessionPreludeFmt is the fixed prelude a session runs before the host CLI
-// execs, with the host uid and gid substituted. The package set is the one
-// the G-02 row-1 record pre-approved for this image (container-runner.md §
-// gate state — apt-get install git curl ca-certificates): the repo toolchain
-// the session's work needs (Fact 4: git), nothing more. Root installs it —
-// apt is root-only — and then setpriv drops the session to the host uid, so
-// the container writes the mounted host paths as the host user (the AC-5
-// item-4 hygiene) and git's safe.directory guard never fires (Fact 3). The
-// session argv travels as argv after the script (the `exec "$@"` tail), so
-// no untrusted text is ever assembled into the shell string (the AGENTS.md
-// trust rule): the prelude is a constant plus the node's own uid, the
-// session command is data.
-const sessionPreludeFmt = "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl ca-certificates && exec setpriv --reuid=%d --regid=%d --clear-groups \"$@\""
+// execs, with uid/gid expressions substituted. The default expressions stat
+// the -w worktree mount inside the container, so rootless and rootful daemons
+// both select the host node's owner. An explicit c.user override supplies
+// numeric ids instead. The package set is the one the G-02 row-1 record
+// pre-approved for this image (container-runner.md § gate state — apt-get
+// install git curl ca-certificates): the repo toolchain the session's work
+// needs (Fact 4: git), nothing more. Root installs it — apt is root-only — and
+// then setpriv drops the session to that owner, so the container writes the
+// mounted host paths as the host user (the AC-5 item-4 hygiene) and git's
+// safe.directory guard never fires (Fact 3). The session argv travels as argv
+// after the script (the `exec "$@"` tail), so no untrusted text is ever
+// assembled into the shell string (the AGENTS.md trust rule): the prelude is a
+// constant plus uid/gid expressions, the session command is data.
+const sessionPreludeFmt = "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl ca-certificates && exec setpriv --reuid=%s --regid=%s --clear-groups \"$@\""
 
 // sessionImagePin checks the pin shape of SessionImage at init: an image
 // reference without an explicit digest refuses to load, so a hand edit that
@@ -275,14 +277,19 @@ func (c Container) plan(spec Spec) (containerPlan, error) {
 	return containerPlan{bin: bin, argv: argv, name: spec.Name}, nil
 }
 
-// sessionPrelude renders the fixed prelude with the node's own uid and gid.
+// sessionPrelude renders the fixed prelude with the mounted owner's uid/gid,
+// or with the numeric ids of an explicit c.user override.
 func (c Container) sessionPrelude() (string, error) {
-	u := c.uid()
-	var uid, gid int
-	if _, err := fmt.Sscanf(u, "%d:%d", &uid, &gid); err != nil {
-		return "", fmt.Errorf("agent: cannot derive the session uid from %q", u)
+	uidExpr, gidExpr := `"$(stat -c %u .)"`, `"$(stat -c %g .)"`
+	if c.user != "" {
+		u := c.uid()
+		var uid, gid int
+		if _, err := fmt.Sscanf(u, "%d:%d", &uid, &gid); err != nil {
+			return "", fmt.Errorf("agent: cannot derive the session uid from %q", u)
+		}
+		uidExpr, gidExpr = strconv.Itoa(uid), strconv.Itoa(gid)
 	}
-	return fmt.Sprintf(sessionPreludeFmt, uid, gid), nil
+	return fmt.Sprintf(sessionPreludeFmt, uidExpr, gidExpr), nil
 }
 
 // resolveDocker finds the Docker CLI. Its absence is a node that cannot run

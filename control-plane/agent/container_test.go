@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -116,13 +117,52 @@ func TestContainerPlanBuildsTheSessionInvocation(t *testing.T) {
 	if argv[idx+1] != "sh" || argv[idx+4] != "session" || argv[idx+5] != "claude" {
 		t.Errorf("session argv after the image = %v, want the prelude + exec tail carrying claude", argv[idx+1:])
 	}
-	if !strings.Contains(sessionPreludeFmt, `exec setpriv --reuid=%d --regid=%d --clear-groups "$@"`) {
-		t.Errorf("the prelude must exec the session from argv under the host uid: %q", sessionPreludeFmt)
+	if !strings.Contains(sessionPreludeFmt, `exec setpriv --reuid=%s --regid=%s --clear-groups "$@"`) {
+		t.Errorf("the prelude must exec the session from argv under the resolved uid: %q", sessionPreludeFmt)
 	}
-	// The session drops to the host uid after the prelude (AC-5 item-4
-	// hygiene; Fact 3).
-	if !strings.Contains(strings.Join(argv, " "), "--reuid=1000 --regid=1000") {
-		t.Errorf("argv does not drop the session to the host uid: %s", strings.Join(argv, " "))
+	// An explicit c.user override keeps its numeric ids (AC-5 item-4 hygiene).
+	if !strings.Contains(strings.Join(argv, " "), "--reuid=1000 --regid=1000 --clear-groups") {
+		t.Errorf("argv does not preserve the explicit uid override: %s", strings.Join(argv, " "))
+	}
+}
+
+// CDT-913 AC1: the default prelude reads the mounted worktree's owner inside
+// the container; rootless Docker maps that owner to the host node uid.
+func TestSessionPreludeResolvesTheMountedWorktreeOwner(t *testing.T) {
+	c := testContainer(t)
+	c.user = ""
+	got, err := c.sessionPrelude()
+	if err != nil {
+		t.Fatalf("sessionPrelude: %v", err)
+	}
+	want := `exec setpriv --reuid="$(stat -c %u .)" --regid="$(stat -c %g .)" --clear-groups "$@"`
+	if !strings.Contains(got, want) {
+		t.Fatalf("prelude does not resolve uid/gid from the worktree mount: %q", got)
+	}
+}
+
+// MUST (CDT-913 AC1): overflow and foreign ownership cannot satisfy the host mapping.
+func TestSessionUIDMappingRejectsOverflowAndForeignOwners(t *testing.T) {
+	tests := []struct {
+		name                       string
+		containerUID, containerGID int
+		fileUID, fileGID           int
+		hostUID, hostGID           int
+		want                       bool
+	}{
+		{name: "rootless owner", containerUID: 0, containerGID: 0, fileUID: 2000, fileGID: 2000, hostUID: 2000, hostGID: 2000, want: true},
+		{name: "overflow container owner", containerUID: 65534, containerGID: 65534, fileUID: 2000, fileGID: 2000, hostUID: 2000, hostGID: 2000, want: false},
+		{name: "foreign produced owner", containerUID: 0, containerGID: 0, fileUID: 102000, fileGID: 102000, hostUID: 2000, hostGID: 2000, want: false},
+		{name: "mapped non-root owner", containerUID: 1000, containerGID: 1000, fileUID: 2000, fileGID: 2000, hostUID: 2000, hostGID: 2000, want: true},
+		{name: "host overflow owner", containerUID: 65534, containerGID: 65534, fileUID: 65534, fileGID: 65534, hostUID: 65534, hostGID: 65534, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := sessionUIDMappingMatches(tt.containerUID, tt.containerGID, tt.fileUID, tt.fileGID, tt.hostUID, tt.hostGID)
+			if got != tt.want {
+				t.Fatalf("sessionUIDMappingMatches() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -323,6 +363,7 @@ func liveRemove(t *testing.T, docker, name string) {
 func liveContainer(t *testing.T) Container {
 	t.Helper()
 	bin := liveDocker(t)
+	preflightSessionMount(t, bin)
 	sh := extractImageShell(t, bin)
 	home := t.TempDir()
 	state := filepath.Join(home, ".claude")
@@ -347,6 +388,63 @@ func liveContainer(t *testing.T) Container {
 	}
 }
 
+// preflightSessionMount validates the same owner-to-session-id mapping before
+// a live assertion can wait on a mount. Missing images, mounts, and unmapped
+// owners are environment skips; a later timeout remains a real test failure.
+func preflightSessionMount(t *testing.T, docker string) {
+	t.Helper()
+	if err := exec.Command(docker, "image", "inspect", SessionImage).Run(); err != nil {
+		t.Skipf("pinned session image unavailable: %v", err)
+	}
+	dir := t.TempDir()
+	probe := filepath.Join(dir, "uid-probe")
+	out, err := exec.Command(docker, "run", "--rm",
+		"-v", dir+":"+dir,
+		"-w", dir,
+		SessionImage,
+		"sh", "-c",
+		`printf '%s:%s\n' "$(stat -c %u .)" "$(stat -c %g .)"; setpriv --reuid="$(stat -c %u .)" --regid="$(stat -c %g .)" --clear-groups touch uid-probe`,
+	).CombinedOutput()
+	var containerUID, containerGID int
+	_, parseErr := fmt.Sscanf(strings.TrimSpace(string(out)), "%d:%d", &containerUID, &containerGID)
+	if parseErr == nil && (containerUID == 65534 || containerGID == 65534) &&
+		(os.Getuid() != 65534 || os.Getgid() != 65534) {
+		t.Skip("session uid does not map to the host node uid")
+	}
+	if err != nil {
+		t.Skipf("session mount precondition failed: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	if parseErr != nil {
+		t.Skipf("session mount precondition failed: invalid uid probe output %q", strings.TrimSpace(string(out)))
+	}
+	info, err := os.Stat(probe)
+	if err != nil {
+		t.Skipf("session mount precondition failed: produced file unavailable: %v", err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Skip("session mount precondition failed: produced file owner unavailable")
+	}
+	if !sessionUIDMappingMatches(containerUID, containerGID, int(stat.Uid), int(stat.Gid), os.Getuid(), os.Getgid()) {
+		t.Logf("uid probe: container=%d:%d produced=%d:%d host=%d:%d", containerUID, containerGID, stat.Uid, stat.Gid, os.Getuid(), os.Getgid())
+		t.Skip("session uid does not map to the host node uid")
+	}
+}
+
+// The container ids are namespace-local. The produced file's host ownership is
+// the mapping receipt; overflow ids are rejected unless the host itself is the
+// overflow owner.
+func sessionUIDMappingMatches(containerUID, containerGID, fileUID, fileGID, hostUID, hostGID int) bool {
+	if fileUID != hostUID || fileGID != hostGID {
+		return false
+	}
+	if (containerUID == 65534 || containerGID == 65534) &&
+		(hostUID != 65534 || hostGID != 65534) {
+		return false
+	}
+	return true
+}
+
 // extractImageShell copies the approved image's own /bin/sh onto the host, so
 // the live sessions run an interpreter the image is known to serve.
 func extractImageShell(t *testing.T, docker string) string {
@@ -358,13 +456,16 @@ func extractImageShell(t *testing.T, docker string) string {
 	}
 	cid, err := exec.Command(docker, "create", SessionImage).Output()
 	if err != nil {
-		t.Fatalf("create scratch container: %v", err)
+		t.Skipf("create scratch container from pinned session image: %v", err)
 	}
 	id := strings.TrimSpace(string(cid))
+	if id == "" {
+		t.Skip("create scratch container from pinned session image returned no id")
+	}
 	defer exec.Command(docker, "rm", "-f", id).Run()
 	// /bin/sh in the image is a symlink to dash; copy the real binary.
 	if err := exec.Command(docker, "cp", id+":/bin/dash", out).Run(); err != nil {
-		t.Fatalf("copy the image shell: %v", err)
+		t.Skipf("copy shell from pinned session image: %v", err)
 	}
 	return out
 }

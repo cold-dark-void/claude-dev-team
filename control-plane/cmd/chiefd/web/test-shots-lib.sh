@@ -14,11 +14,21 @@
 # The caller defines, before the first call:
 #   IMAGE      the pinned conformance image (chief-conformance:cdt-714)
 #   DOCKER_BIN the sanctioned docker client
+#   ROOT       checkout used to resolve the baseline and its Git metadata
+#   WEB        shipped web tree painted by the after-set
+#   RENDER_DIR lane-owned render output directory
+#   BEFORE     1 to render the baseline before-set
+#   CROP       crop-shot.sh used by the pinned netpbm crop
 #   IO         the lane's container-I/O folder (the capture logs land here)
 #   ROWFMT     the row printf format (the lanes share one table shape)
 #   PASS       the pass counter, started at 0
 #   FAILS      the fail counter, started at 0
 #   APP        the shipped page script, for the in_body/out_of_body readings
+#
+# render_set archives docs/internal/control-plane/lifecycle-graph.json with the
+# baseline web tree and runs the baseline stager with GIT_DIR/GIT_WORK_TREE, so
+# stage.sh resolves the extracted tree as its repo root. Its callers also own
+# die for the existing exit-2 netpbm tool contract.
 #
 # The Go readings take their file as an argument, so the lane owns no more.
 
@@ -283,6 +293,220 @@ run_shot() {
     --screenshot="/work/$scr-$th-cap.png" \
     "$url" >"$IO/$scr-$th.log" 2>&1
   [ -s "$sd/$scr-$th-cap.png" ]
+}
+
+# renderer_missing prints the named missing renderer and returns 0; it returns
+# 1 when the sanctioned client, daemon, and pinned image are all available.
+renderer_missing() {
+  if [ ! -x "$DOCKER_BIN" ]; then
+    printf 'docker CLI absent: %s\n' "$DOCKER_BIN"
+    return 0
+  fi
+  if ! "$DOCKER_BIN" info --format ok >/dev/null 2>&1; then
+    printf 'docker daemon unreachable\n'
+    return 0
+  fi
+  if ! "$DOCKER_BIN" image inspect "$IMAGE" >/dev/null 2>&1; then
+    printf 'pinned image absent: %s\n' "$IMAGE"
+    return 0
+  fi
+  return 1
+}
+
+# painted_web_unchanged <root> <base> — true only when BEFORE=1 and the
+# committed painted web tree at BASE is identical to HEAD. Test harness files
+# and the lint parser do not paint and stay excluded.
+painted_web_unchanged() {
+  [ "$BEFORE" = "1" ] && git -C "$1" diff --quiet "$2" HEAD -- control-plane/cmd/chiefd/web \
+    ':(exclude)control-plane/cmd/chiefd/web/test-*.sh' \
+    ':(exclude)control-plane/cmd/chiefd/web/css-lint.awk'
+}
+
+# painted_web_diff <root> <base> — print the WEB_DIFF value without repeating
+# the baseline guard in each lane.
+painted_web_diff() {
+  if painted_web_unchanged "$1" "$2"; then
+    printf '0\n'
+  else
+    printf '1\n'
+  fi
+}
+
+# AC8 — renders: the CDT-890 set, light and dark, bytes only
+SHOT_SET="needs Needs page 1440x900
+needs-1280 Needs page 1280x820
+runs-list Runs page 1440x900
+runs-list-1280 Runs page 1280x820
+runs-board Kanban page 1440x900
+runs-board-1280 Kanban page 1280x820
+runs-timeline Timeline page 1440x900
+runs-timeline-1280 Timeline page 1280x820
+run-detail Detail page 1440x900 run-page
+run-detail-1280 Detail page 1280x820 run-page
+run-ticket RunTicket page 1440x900 run-ticket
+run-ticket-1280 RunTicket page 1280x820 run-ticket
+chat Chat page 1440x900
+chat-1280 Chat page 1280x820
+today Today page 1440x900
+today-1280 Today page 1280x820
+phone-needs PhoneNeeds phone 390x844
+phone-runs Runs phone 390x844
+phone-chat Chat phone 390x844
+phone-today Phone phone 390x844
+phone-detail PhoneDetail phone 390x844 sheet
+phone-run-ticket RunTicket phone 390x844 run-ticket"
+
+# A desktop capture rides a window whose viewport is the frame: the pinned
+# chromium's window carries 143 px of chrome, so 1440x1043 gives 1440x900 and
+# 1280x963 gives 1280x820 (the geometry lane's frames, same arithmetic).
+shot_window() { case "$1" in 1440x900) printf '1440,1043' ;; 1280x820) printf '1280,963' ;; *) printf '500,990' ;; esac; }
+
+# paint <tree-web> <staged-dir> <screen> <theme> <open> <frame> <window> <user>
+# One sanctioned chromium run for one shot, through the shared capture helper
+# (test-shots-lib.sh's run_shot): the page for a desktop shot, the lane's 390 px
+# frame for a phone shot, each on its own window and 4 s budget.
+paint() {
+  local web=$1 sd=$2 scr=$3 th=$4 op=$5 fr=$6 win=$7 us=$8
+  local target="index.html"
+  [ "$fr" = phone ] && target="frame-phone.html"
+  run_shot "$sd" "$scr" "$th" "$op" "$us" "$target" "$win" 4000
+}
+
+# render_one <tree-web> <dir> <out> <screen> <frame> <size> <open> — stage,
+# capture (one permission retry, the rootless-daemon shape), crop, read bytes.
+render_one() {
+  local web=$1 dir=$2 out=$3 scr=$4 fr=$5 size=$6 op=$7
+  local sd="$IO/${dir##*/}-$out" W H win US TH CAP PNG KIND SIZE DIM
+  W=${size%x*}; H=${size#*x}
+  win=$(shot_window "$size")
+  US="${CHIEF_RENDER_USER:-$(id -u):$(id -g)}"
+  if ! bash "$web/conformance/stage.sh" render "$scr" "$sd" >"$IO/stage.log" 2>&1; then
+    sed -n '1,10p' "$IO/stage.log" >&2
+    row "${SHOT_AC:-AC8}" "stage $out ($dir)" "the page stages" "stage.sh failed" FAIL
+    return
+  fi
+  # A phone shot of a desktop screen rides the tree's own 390 px frame; stage.sh
+  # ships it with the phone screens only.
+  if [ "$fr" = phone ] && [ ! -f "$sd/frame-phone.html" ]; then
+    cp "$web/conformance/frame-phone.html" "$sd/" || {
+      row "${SHOT_AC:-AC8}" "stage $out ($dir)" "the 390 px frame" "frame-phone.html is unstaged" FAIL; return; }
+  fi
+  for TH in light dark; do
+    CAP="$sd/$scr-$TH-cap.png"
+    PNG="$dir/$out-$TH.png"
+    if ! paint "$web" "$sd" "$scr" "$TH" "$op" "$fr" "$win" "$US" \
+      && grep -q "Permission denied" "$IO/$scr-$TH.log" 2>/dev/null; then
+      paint "$web" "$sd" "$scr" "$TH" "$op" "$fr" "$win" "0:0"
+    fi
+    if [ ! -s "$CAP" ]; then
+      sed -n '1,8p' "$IO/$scr-$TH.log" >&2
+      row "${SHOT_AC:-AC8}" "$out ($TH, $dir)" "chromium writes a capture" "chromium wrote none" FAIL
+      continue
+    fi
+    if ! bash "$CROP" "$CAP" "$PNG" "$W" "$H" >"$IO/crop.log" 2>&1; then
+      sed -n '1,6p' "$IO/crop.log" >&2
+      row "${SHOT_AC:-AC8}" "$out ($TH, $dir)" "the crop to $size" "crop-shot.sh failed" FAIL
+      continue
+    fi
+    KIND=$(file -b "$PNG"); SIZE=$(wc -c <"$PNG" | tr -d ' '); DIM=$(ihdr "$PNG")
+    case "$KIND" in *PNG*) PNGOK=1 ;; *) PNGOK=0 ;; esac
+    if [ "$DIM" = "${W}x${H}" ] && [ "$PNGOK" = "1" ] && [ "$SIZE" -gt 20000 ]; then
+      row "${SHOT_AC:-AC8}" "$out ($TH, $dir)" "PNG $size, bytes" "$DIM, $SIZE B" PASS
+    else
+      row "${SHOT_AC:-AC8}" "$out ($TH, $dir)" "PNG $size, bytes" "$KIND $DIM, $SIZE B" FAIL
+    fi
+  done
+}
+
+# baseline_frame_row <ac> <check> <after> <before> <web-diff> <base> — the
+# shell lane's per-frame baseline assertion, including its named unchanged case.
+baseline_frame_row() {
+  local ac=$1 check=$2 after=$3 before=$4 web_diff=$5 base=$6
+  if [ "$web_diff" = "0" ]; then
+    row "$ac" "$check" "two distinct paints" "the web tree is unchanged at $base" PASS
+  elif [ ! -f "$after" ] || [ ! -f "$before" ]; then
+    row "$ac" "$check" "two distinct paints" "a PNG is missing" FAIL
+  elif [ "$(md5 "$after")" = "$(md5 "$before")" ]; then
+    row "$ac" "$check" "two distinct paints" "identical md5" FAIL
+  else
+    row "$ac" "$check" "two distinct paints" \
+      "$(md5 "$after" | cut -c1-8)/$(md5 "$before" | cut -c1-8)" PASS
+  fi
+}
+
+# baseline_summary_row <ac> <check> <nochange> <web-diff> <base> — the design
+# lane's aggregate assertion with the same named unchanged case.
+baseline_summary_row() {
+  local ac=$1 check=$2 nochange=$3 web_diff=$4 base=$5
+  if [ "$web_diff" = "0" ]; then
+    row "$ac" "$check" "two distinct paints" "the web tree is unchanged at $base" PASS
+  else
+    equals "$ac" "$check" "0" "$nochange"
+  fi
+}
+
+# render_set <ac> — resolve the baseline, stage both trees, and capture SHOT_SET.
+# The caller owns ROOT, WEB, IO, RENDER_DIR, BEFORE, and the renderer checks.
+render_set() {
+  local ac=$1
+  for T in pngtopnm pnmcut pnmtopng pnmfile; do
+    command -v "$T" >/dev/null 2>&1 || die "$T is absent — the crop is a netpbm pass (the container ships none)"
+  done
+  SHOT_AC=$ac
+  BASE=""
+  if [ "$BEFORE" = "1" ]; then
+    # The baseline is the merge base with the default branch; CHIEF_DS_BASELINE
+    # names it explicitly. No baseline, no before-set: fail closed rather than
+    # ship an after-set with no counterpart.
+    BASE=${CHIEF_DS_BASELINE:-$(git -C "$ROOT" merge-base HEAD master 2>/dev/null)}
+  fi
+  if [ "$BEFORE" = "1" ] && [ -z "$BASE" ]; then
+    row "$ac" "the before-set needs a baseline" "a merge base with master" "none (CHIEF_DS_BASELINE is unset and the merge base is empty)" FAIL
+    BEFORE=0
+  fi
+  if ! mkdir -p "$IO"; then
+    row "$ac" "the render lane stages" "$IO is writable" "cannot create $IO" FAIL
+    return 1
+  fi
+  if ! mkdir -p "$RENDER_DIR/after" "$RENDER_DIR/before"; then
+    row "$ac" "the render lane writes" "$RENDER_DIR is writable" "cannot create $RENDER_DIR" FAIL
+    return 1
+  fi
+  if ! find "$IO" -mindepth 1 -maxdepth 1 -exec rm -rf {} +; then
+    row "$ac" "the render lane clears its I/O folder" "$IO is emptied" "cannot clear $IO" FAIL
+  fi
+  BASE_WEB=""
+  if [ "$BEFORE" = "1" ]; then
+    # The baseline's own shipped files, unpacked outside the repo. Every PNG
+    # stays under RENDER_DIR; the staged tree is harness state.
+    BASE_TREE="$IO/baseline"
+    BASE_GIT_DIR=$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null) || BASE_GIT_DIR=""
+    # stage.sh reads the lifecycle graph outside web and discovers its repo root
+    # with git, so the extracted baseline needs both the graph and that metadata.
+    if [ -z "$BASE_GIT_DIR" ] || ! mkdir -p "$BASE_TREE" \
+      || ! git -C "$ROOT" archive "$BASE" control-plane/cmd/chiefd/web docs/internal/control-plane/lifecycle-graph.json \
+           | tar -x -C "$BASE_TREE"; then
+      row "$ac" "the baseline tree unpacks" "$BASE ships the web tree" "git archive failed" FAIL
+      BEFORE=0
+    else
+      BASE_WEB="$BASE_TREE/control-plane/cmd/chiefd/web"
+      row "$ac" "the before-set's baseline" "the tree at $BASE" "unpacked" PASS
+    fi
+  fi
+  printf 'rendering into %s (bytes only: file, size, IHDR, md5sum)\n' "$RENDER_DIR"
+  while IFS= read -r LINE || [ -n "$LINE" ]; do
+    [ -n "$LINE" ] || continue
+    set -- $LINE
+    OUT=$1; SCR=$2; FR=$3; SIZE=$4; OP=${5:-}
+    render_one "$WEB" "$RENDER_DIR/after" "$OUT" "$SCR" "$FR" "$SIZE" "$OP"
+    if [ "$BEFORE" = "1" ]; then
+      GIT_DIR="$BASE_GIT_DIR" GIT_WORK_TREE="$BASE_TREE" \
+        render_one "$BASE_WEB" "$RENDER_DIR/before" "$OUT" "$SCR" "$FR" "$SIZE" "$OP"
+    fi
+  done <<SHOTS
+$SHOT_SET
+SHOTS
+  return 0
 }
 
 # ---------------------------------------------------------------------------

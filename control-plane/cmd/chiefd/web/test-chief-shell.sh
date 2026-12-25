@@ -553,153 +553,20 @@ section "AC8 — renders: the CDT-890 set, light and dark, bytes only"
 # phone's six surfaces at 390x844, in light and dark — and adds the before-set,
 # the same names painted from the branch baseline, so every after frame has the
 # counterpart the render review compares.
-SHOTS="needs Needs page 1440x900
-needs-1280 Needs page 1280x820
-runs-list Runs page 1440x900
-runs-list-1280 Runs page 1280x820
-runs-board Kanban page 1440x900
-runs-board-1280 Kanban page 1280x820
-runs-timeline Timeline page 1440x900
-runs-timeline-1280 Timeline page 1280x820
-run-detail Detail page 1440x900 run-page
-run-detail-1280 Detail page 1280x820 run-page
-run-ticket RunTicket page 1440x900 run-ticket
-run-ticket-1280 RunTicket page 1280x820 run-ticket
-chat Chat page 1440x900
-chat-1280 Chat page 1280x820
-today Today page 1440x900
-today-1280 Today page 1280x820
-phone-needs PhoneNeeds phone 390x844
-phone-runs Runs phone 390x844
-phone-chat Chat phone 390x844
-phone-today Phone phone 390x844
-phone-detail PhoneDetail phone 390x844 sheet
-phone-run-ticket RunTicket phone 390x844 run-ticket"
-
-# A desktop capture rides a window whose viewport is the frame: the pinned
-# chromium's window carries 143 px of chrome, so 1440x1043 gives 1440x900 and
-# 1280x963 gives 1280x820 (the geometry lane's frames, same arithmetic).
-shot_window() { case "$1" in 1440x900) printf '1440,1043' ;; 1280x820) printf '1280,963' ;; *) printf '500,990' ;; esac; }
-
-# paint <tree-web> <staged-dir> <screen> <theme> <open> <frame> <window> <user>
-# One sanctioned chromium run for one shot, through the shared capture helper
-# (test-shots-lib.sh's run_shot): the page for a desktop shot, the lane's 390 px
-# frame for a phone shot, each on its own window and 4 s budget.
-paint() {
-  local web=$1 sd=$2 scr=$3 th=$4 op=$5 fr=$6 win=$7 us=$8
-  local target="index.html"
-  [ "$fr" = phone ] && target="frame-phone.html"
-  run_shot "$sd" "$scr" "$th" "$op" "$us" "$target" "$win" 4000
-}
-
-# render_one <tree-web> <dir> <out> <screen> <frame> <size> <open> — stage,
-# capture (one permission retry, the rootless-daemon shape), crop, read bytes.
-render_one() {
-  local web=$1 dir=$2 out=$3 scr=$4 fr=$5 size=$6 op=$7
-  local sd="$IO/$dir-$out" W H win US TH CAP PNG KIND SIZE DIM
-  W=${size%x*}; H=${size#*x}
-  win=$(shot_window "$size")
-  US="${CHIEF_RENDER_USER:-$(id -u):$(id -g)}"
-  if ! bash "$web/conformance/stage.sh" render "$scr" "$sd" >"$IO/stage.log" 2>&1; then
-    sed -n '1,10p' "$IO/stage.log" >&2
-    row AC8 "stage $out ($dir)" "the page stages" "stage.sh failed" FAIL
-    return
-  fi
-  # A phone shot of a desktop screen rides the tree's own 390 px frame; stage.sh
-  # ships it with the phone screens only.
-  if [ "$fr" = phone ] && [ ! -f "$sd/frame-phone.html" ]; then
-    cp "$web/conformance/frame-phone.html" "$sd/" || {
-      row AC8 "stage $out ($dir)" "the 390 px frame" "frame-phone.html is unstaged" FAIL; return; }
-  fi
-  for TH in light dark; do
-    CAP="$sd/$scr-$TH-cap.png"
-    PNG="$dir/$out-$TH.png"
-    if ! paint "$web" "$sd" "$scr" "$TH" "$op" "$fr" "$win" "$US" \
-      && grep -q "Permission denied" "$IO/$scr-$TH.log" 2>/dev/null; then
-      paint "$web" "$sd" "$scr" "$TH" "$op" "$fr" "$win" "0:0"
-    fi
-    if [ ! -s "$CAP" ]; then
-      sed -n '1,8p' "$IO/$scr-$TH.log" >&2
-      row AC8 "$out ($TH, $dir)" "chromium writes a capture" "chromium wrote none" FAIL
-      continue
-    fi
-    if ! bash "$CROP" "$CAP" "$PNG" "$W" "$H" >"$IO/crop.log" 2>&1; then
-      sed -n '1,6p' "$IO/crop.log" >&2
-      row AC8 "$out ($TH, $dir)" "the crop to $size" "crop-shot.sh failed" FAIL
-      continue
-    fi
-    KIND=$(file -b "$PNG"); SIZE=$(wc -c <"$PNG" | tr -d ' '); DIM=$(ihdr "$PNG")
-    case "$KIND" in *PNG*) PNGOK=1 ;; *) PNGOK=0 ;; esac
-    if [ "$DIM" = "${W}x${H}" ] && [ "$PNGOK" = "1" ] && [ "$SIZE" -gt 20000 ]; then
-      row AC8 "$out ($TH, $dir)" "PNG $size, bytes" "$DIM, $SIZE B" PASS
-    else
-      row AC8 "$out ($TH, $dir)" "PNG $size, bytes" "$KIND $DIM, $SIZE B" FAIL
-    fi
-  done
-}
+SHOT_LIST="$SHOT_SET"
 
 if [ "$RENDERS" != "1" ]; then
   row AC8 "the render set" "the CDT-890 set, light+dark, after+before" "skipped (CHIEF_SHELL_RENDERS=0)" SKIP
-elif [ ! -x "$DOCKER_BIN" ]; then
-  row AC8 "the sanctioned renderer" "$DOCKER_BIN runs $IMAGE" "the client is absent" FAIL
-elif ! "$DOCKER_BIN" image inspect "$IMAGE" >/dev/null 2>&1; then
-  row AC8 "the sanctioned renderer" "$IMAGE runs chromium" "the pinned image is absent" FAIL
+elif RENDERER_REASON=$(renderer_missing); then
+  row AC8 "the sanctioned renderer" "$DOCKER_BIN runs $IMAGE" "$RENDERER_REASON" FAIL
 else
-  for T in pngtopnm pnmcut pnmtopng pnmfile; do
-    command -v "$T" >/dev/null 2>&1 || die "$T is absent — the crop is a netpbm pass (the container ships none)"
-  done
   ROOT=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || ROOT=""
   if [ -z "$ROOT" ]; then
     row AC8 "the render lane needs the repo" "the fixed container-I/O folder" "no git checkout" FAIL
   else
     IO="$ROOT/.cache/docker-io/test-chief-shell"
     BEFORE=${CHIEF_SHELL_BEFORE:-1}
-    BASE=""
-    if [ "$BEFORE" = "1" ]; then
-      # CDT-890 AC9: the before-set paints from the branch baseline. The
-      # baseline is the merge base with the default branch; CHIEF_DS_BASELINE
-      # names it explicitly. No baseline, no before-set: the lane fails closed
-      # rather than ship an after-set with no counterpart.
-      BASE=${CHIEF_DS_BASELINE:-$(git -C "$ROOT" merge-base HEAD master 2>/dev/null)}
-    fi
-    if [ "$BEFORE" = "1" ] && [ -z "$BASE" ]; then
-      row AC8 "the before-set needs a baseline" "a merge base with master" "none (CHIEF_DS_BASELINE is unset and the merge base is empty)" FAIL
-      BEFORE=0
-    fi
-    if ! mkdir -p "$IO"; then
-      row AC8 "the render lane stages" "$IO is writable" "cannot create $IO" FAIL
-    elif ! mkdir -p "$RENDER_DIR/after" "$RENDER_DIR/before"; then
-      row AC8 "the render lane writes" "$RENDER_DIR is writable" "cannot create $RENDER_DIR" FAIL
-    else
-      if ! find "$IO" -mindepth 1 -maxdepth 1 -exec rm -rf {} +; then
-        row AC8 "the render lane clears its I/O folder" "$IO is emptied" "cannot clear $IO" FAIL
-      fi
-      BASE_WEB=""
-      if [ "$BEFORE" = "1" ]; then
-        # The baseline's own shipped files, unpacked into the lane's fixed,
-        # git-ignored container-I/O root: the staged tree is harness state, and
-        # every PNG stays under $RENDER_DIR (never the repo).
-        BASE_TREE="$IO/baseline"
-        if ! mkdir -p "$BASE_TREE" \
-          || ! git -C "$ROOT" archive "$BASE" control-plane/cmd/chiefd/web \
-               | tar -x -C "$BASE_TREE"; then
-          row AC8 "the baseline tree unpacks" "$BASE ships the web tree" "git archive failed" FAIL
-          BEFORE=0
-        else
-          BASE_WEB="$BASE_TREE/control-plane/cmd/chiefd/web"
-          row AC8 "the before-set's baseline" "the tree at $BASE" "unpacked" PASS
-        fi
-      fi
-      printf 'rendering into %s (bytes only: file, size, IHDR, md5sum)\n' "$RENDER_DIR"
-      while IFS= read -r LINE || [ -n "$LINE" ]; do
-        [ -n "$LINE" ] || continue
-        set -- $LINE
-        OUT=$1; SCR=$2; FR=$3; SIZE=$4; OP=${5:-}
-        render_one "$WEB" "$RENDER_DIR/after" "$OUT" "$SCR" "$FR" "$SIZE" "$OP"
-        [ "$BEFORE" = "1" ] && render_one "$BASE_WEB" "$RENDER_DIR/before" "$OUT" "$SCR" "$FR" "$SIZE" "$OP"
-      done <<SHOTS
-$SHOTS
-SHOTS
+    if render_set AC8; then
       # Each light/dark pair must differ: the theme reaches the shell's paint.
       while IFS= read -r LINE || [ -n "$LINE" ]; do
         [ -n "$LINE" ] || continue
@@ -717,7 +584,7 @@ SHOTS
           fi
         done
       done <<SHOTS
-$SHOTS
+$SHOT_LIST
 SHOTS
       # Every after frame must differ from its before counterpart: the design
       # system moved the pixels the ticket set out. That requirement binds only
@@ -733,12 +600,8 @@ SHOTS
       # harness (test-*.sh, test-shots-lib.sh, css-lint.awk) lives in the same
       # folder and paints nothing — editing it must not conjure a difference the
       # pixels cannot show, so it is excluded from the pathspec.
-      WEB_DIFF=1
-      if [ "$BEFORE" = "1" ] && \
-        git -C "$ROOT" diff --quiet "$BASE" HEAD -- control-plane/cmd/chiefd/web \
-          ':(exclude)control-plane/cmd/chiefd/web/test-*.sh' \
-          ':(exclude)control-plane/cmd/chiefd/web/css-lint.awk'; then
-        WEB_DIFF=0
+      WEB_DIFF=$(painted_web_diff "$ROOT" "$BASE")
+      if [ "$WEB_DIFF" = "0" ]; then
         printf 'note: %s moved no painted file under control-plane/cmd/chiefd/web — the baseline ' \
           'paint and the after paint are the same tree; the lane reports the comparison ' \
           'as a named pass and keeps the after-set checks\n' "$BASE"
@@ -750,20 +613,10 @@ SHOTS
         for TH in light dark; do
           A="$RENDER_DIR/after/$OUT-$TH.png"
           B="$RENDER_DIR/before/$OUT-$TH.png"
-          if [ "$WEB_DIFF" = "0" ]; then
-            row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" \
-              "the web tree is unchanged at $BASE" PASS
-          elif [ ! -f "$A" ] || [ ! -f "$B" ]; then
-            row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" "a PNG is missing" FAIL
-          elif [ "$(md5 "$A")" != "$(md5 "$B")" ]; then
-            row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" \
-              "$(md5 "$A" | cut -c1-8)/$(md5 "$B" | cut -c1-8)" PASS
-          else
-            row AC8 "$OUT ($TH) differs from the baseline" "two distinct paints" "identical md5" FAIL
-          fi
+          baseline_frame_row AC8 "$OUT ($TH) differs from the baseline" "$A" "$B" "$WEB_DIFF" "$BASE"
         done
       done <<SHOTS
-$SHOTS
+$SHOT_LIST
 SHOTS
       # The lane leaves nothing in the repo: the PNGs live in the render dir.
       if git -C "$ROOT" status --porcelain | grep -qE '\.png$'; then
