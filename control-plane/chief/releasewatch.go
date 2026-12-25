@@ -2,6 +2,7 @@ package chief
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -835,6 +836,9 @@ func (c *Chief) scanReleaseWatchPass(ctx context.Context) (ReleaseReport, error)
 	ep := releaseEpisodeRunID(rel.Version)
 	st := c.stateOf(ctx, ep)
 	steps := releaseStepsOf(st)
+	if st != nil && st.Terminal {
+		return ReleaseReport{RunID: ep, Release: rel, Steps: steps}, nil
+	}
 
 	// AC1: open the episode once per release SHA.
 	if !releaseHasStep(steps, stepEpisode, "") {
@@ -1022,7 +1026,14 @@ func (c *Chief) supersedeOlderEpisodes(ctx context.Context, rel releaseRef) erro
 			continue
 		}
 		st := c.stateOf(ctx, id)
-		if st == nil || releaseHasStep(releaseStepsOf(st), stepSupersede, rel.Version) {
+		if st == nil || st.Terminal {
+			continue
+		}
+		steps := releaseStepsOf(st)
+		if releaseHasStep(steps, stepSupersede, "") {
+			if err := c.closeReleaseEpisode(ctx, id); err != nil {
+				return err
+			}
 			continue
 		}
 		old := releaseRef{Version: version}
@@ -1037,6 +1048,9 @@ func (c *Chief) supersedeOlderEpisodes(ctx context.Context, rel releaseRef) erro
 			Detail:    "release " + rel.Version + " is the newest release on origin/master",
 			KeyDetail: rel.Version,
 		}); err != nil {
+			return err
+		}
+		if err := c.closeReleaseEpisode(ctx, id); err != nil {
 			return err
 		}
 	}
@@ -1860,6 +1874,9 @@ func (c *Chief) deployRelease(ctx context.Context, rel releaseRef,
 // carries costs no verb, so a replay repeats nothing; the spawn of a child that
 // refused to start is the one act it retries, under its own key.
 func (c *Chief) runDeployLeg(ctx context.Context, rel releaseRef) ([]ReleaseStep, error) {
+	if st := c.stateOf(ctx, releaseEpisodeRunID(rel.Version)); st != nil && st.Terminal {
+		return nil, nil
+	}
 	steps := c.releaseSteps(ctx, rel)
 	out := make([]ReleaseStep, 0, 8)
 	// The wait for a run in its own release step (version bump to tag push).
@@ -2795,12 +2812,14 @@ func (c *Chief) clearReleaseEpisode(ctx context.Context, rel releaseRef,
 	if !releaseEpisodeComplete(steps) {
 		return nil
 	}
-	_, err := c.takeStep(ctx, steps, out, ReleaseStepRequest{
+	if _, err := c.takeStep(ctx, steps, out, ReleaseStepRequest{
 		Episode: rel, Step: stepClear, Outcome: "complete", KeyDetail: "complete",
 		Detail: fmt.Sprintf("release %s watched to the end: the CI, the hygiene read, "+
 			"the plugin update, and the chiefd deploy all answered", rel.Version),
-	})
-	return err
+	}); err != nil {
+		return err
+	}
+	return c.closeReleaseEpisode(ctx, releaseEpisodeRunID(rel.Version))
 }
 
 // releaseEpisodeComplete is the record's word that the episode has nothing left
@@ -2841,6 +2860,114 @@ func releaseEpisodeComplete(steps []ReleaseStep) bool {
 		}
 	}
 	return true
+}
+
+// releaseCloseOutcome is the finished record's terminal outcome. Supersede
+// wins when both finished rows are present.
+func releaseCloseOutcome(steps []ReleaseStep) (string, bool) {
+	for _, step := range steps {
+		if step.Step == stepSupersede && step.Outcome == "superseded" {
+			return "superseded", true
+		}
+	}
+	for _, step := range steps {
+		if step.Step == stepClear && step.Outcome == "complete" {
+			return "complete", true
+		}
+	}
+	return "", false
+}
+
+// closeReleaseEpisode completes one finished post-release episode. The replay
+// and all lifecycle appends share one IMMEDIATE transaction, so another watch
+// or scanner can only read the episode before the close or after it is terminal.
+func (c *Chief) closeReleaseEpisode(ctx context.Context, runID string) error {
+	return c.eng.Transact(ctx, func(tx *journal.Tx) error {
+		events, err := tx.Events(ctx, runID)
+		if err != nil {
+			return err
+		}
+		st, err := journal.Replay(events)
+		if err != nil {
+			return err
+		}
+		if st == nil || st.Terminal {
+			return nil
+		}
+		steps := releaseStepsOf(st)
+		outcome, finished := releaseCloseOutcome(steps)
+		if !finished {
+			return nil
+		}
+		if outcome == "complete" {
+			if _, open := releaseQuestionOf(steps); open {
+				return nil
+			}
+		}
+
+		ts := journal.FormatTS(c.now())
+		appendEvent := func(kind journal.Kind, payload any, suffix string) error {
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				return err
+			}
+			_, _, err = tx.AppendChecked(ctx, journal.Event{
+				TS: ts, RunID: runID, Kind: kind, Payload: raw,
+				IdempotencyKey: runID + ":close:" + suffix,
+			})
+			return err
+		}
+		switch st.Status {
+		case journal.StatusNew:
+			if err := appendEvent(journal.KindRunClaimed, journal.ClaimPayload{
+				Owner: "release-watch", Token: 1,
+			}, "claim"); err != nil {
+				return err
+			}
+			if err := appendEvent(journal.KindRunStarted, journal.StartPayload{
+				StallLimitS: 1,
+			}, "start"); err != nil {
+				return err
+			}
+		case journal.StatusClaimed:
+			if err := appendEvent(journal.KindRunStarted, journal.StartPayload{
+				StallLimitS: 1,
+			}, "start"); err != nil {
+				return err
+			}
+		case journal.StatusRunning:
+			// A pre-existing running episode needs only its completion row.
+		default:
+			return fmt.Errorf("chief: cannot close %s from %s", runID, st.Name())
+		}
+		result, err := json.Marshal(struct {
+			Outcome string `json:"outcome"`
+		}{Outcome: outcome})
+		if err != nil {
+			return err
+		}
+		return appendEvent(journal.KindRunCompleted, journal.CompletePayload{
+			Result: result,
+		}, "complete")
+	})
+}
+
+// RepairReleaseEpisodes is chiefd's one-time boot repair for episodes finished
+// before the terminal-close path existed.
+func (c *Chief) RepairReleaseEpisodes(ctx context.Context) error {
+	ids, err := c.runIDsFull(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if !strings.HasPrefix(id, ReleaseTargetPrefix) {
+			continue
+		}
+		if err := c.closeReleaseEpisode(ctx, id); err != nil {
+			return fmt.Errorf("chief: repair release episode %s: %w", id, err)
+		}
+	}
+	return nil
 }
 
 // releaseStepRunPending reports any active run in its own release step (AC7's

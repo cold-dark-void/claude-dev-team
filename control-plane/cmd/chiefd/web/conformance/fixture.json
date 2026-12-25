@@ -4,8 +4,8 @@
     "ticket_query_note": "CDT-869 AC3 (carrying CDT-753-C6 wave 5b ruling Q1): the string the Run a ticket dialog's field carries. The seam (fixture-view.js) types it into the staged page's field, so the suggestion list answers the same cdt-67 tickets the board draws. app.js rtMatches filters on the served id and title, so the string is a substring of those words, never a command line.",
     "journal": "docs/mockups/chief-ui-canvas/reference (the ratified artboards) — CDT-753-C6 operator ruling option 1 re-records the fixture to the dataset the artboards depict",
     "recorded_at": "2026-12-04T20:10:00Z",
-    "recorded_with": "read off the reference pages with the conformance text dump (stage.sh ref + the pinned container), one run per row: the run ids, tickets, premises, hosts, workflows, stints, halt reasons and retry budgets, slot states, and the ages the artboards print; every events[] row is a journal-schema row (control-plane/journal/schema.sql) for that dataset, with the payload the closed kind set carries. CDT-763-C4 re-records the dataset with the six runs' titles as closed ticket.title pairs (the CDT-763-C3 write point: an intent naming the title, the outcome closing it), the probe's agent.start intent naming its runner type, and the hosts the artboards print; the seqs renumber over the inserted rows. CDT-763-C12 F1 appends devteam-setup-probe-r2 (seqs 66-73): the dataset's premise-only attempt-2 run — no ticket.title pair, the premise on an agent.premise outcome, the attempt on the -r2 id and the agent.start intent — so the conformance lane exercises the title-over-premise precedence and the `· attempt N` suffix the titled runs never render. CDT-763-F3 ruling T1 drops the ticket from the two probe runs' run_claimed payloads (seqs 56 and 66): the probe runs are genuinely ticket-less, so every key cell reads the artboard's own \"probe\" word (runs.html:9, kanban.html, today.html) and the journaled title \"Setup probe\" reaches the row once.",
-    "snapshot_boundary": "the rows stop at seq 73 (events.max seq); the journal keeps appending past it",
+    "recorded_with": "read off the reference pages with the conformance text dump (stage.sh ref + the pinned container), one run per row: the run ids, tickets, premises, hosts, workflows, stints, halt reasons and retry budgets, slot states, and the ages the artboards print; every events[] row is a journal-schema row (control-plane/journal/schema.sql) for that dataset, with the payload the closed kind set carries. CDT-763-C4 re-records the dataset with the six runs' titles as closed ticket.title pairs (the CDT-763-C3 write point: an intent naming the title, the outcome closing it), the probe's agent.start intent naming its runner type, and the hosts the artboards print; the seqs renumber over the inserted rows. CDT-763-C12 F1 appends devteam-setup-probe-r2 (seqs 66-73): the dataset's premise-only attempt-2 run — no ticket.title pair, the premise on an agent.premise outcome, the attempt on the -r2 id and the agent.start intent — so the conformance lane exercises the title-over-premise precedence and the `· attempt N` suffix the titled runs never render. CDT-763-F3 ruling T1 drops the ticket from the two probe runs' run_claimed payloads (seqs 56 and 66): the probe runs are genuinely ticket-less, so every key cell reads the artboard's own \"probe\" word (runs.html:9, kanban.html, today.html) and the journaled title \"Setup probe\" reaches the row once. CDT-914 appends postrelease:v2.10.20 (seq 74): the post-release episode row the staged release fold serves as release v2.10.20 in the Running band (never Suspended), so the conformance lane pins the release label and band paint against the branch baseline.",
+    "snapshot_boundary": "the rows stop at seq 74 (events.max seq); the journal keeps appending past it",
     "clock": "2026-11-25T20:48:30Z",
     "clock_note": "the instant the artboards depict: the halted run reads 4m old, the stopped run 31m, the running run 42m, the shipped run 18m, the probe 2m, and the queued run has no heartbeat at all. The conformance stub (stream/stub.js) pins Date.now and new Date() to this instant, so fmtAge, dayPart, and consoleClock print the artboard's own words on every run, on every day. Date.parse and Date(new ts) keep reading the rows.",
     "runs": [
@@ -15,7 +15,8 @@
       "cdt-670-setup-restart",
       "cdt-673-omp-runbook",
       "devteam-setup-probe",
-      "devteam-setup-probe-r2"
+      "devteam-setup-probe-r2",
+      "postrelease:v2.10.20"
     ],
     "pick": "cdt-671-progress-signal",
     "pick_note": "the run the staged drawer, run page, and Console pane answer (chief-linear's detail.html and console.html answer cdt-671-progress-signal); a pointer to a recorded run, not a row. It is the parked halt (provenance.halt_ruling), so its pane is the decision pane the needs screen draws. The runs screen keeps the default: runs.html selects the CDT-671 row and its detail pane answers the same run.",
@@ -980,6 +981,17 @@
       "kind": "run_completed",
       "payload": {
         "outcome": "ok"
+      }
+    },
+    {
+      "seq": 74,
+      "ts": "2026-11-25T20:48:00Z",
+      "run_id": "postrelease:v2.10.20",
+      "kind": "repair",
+      "payload": {
+        "target": "postrelease:episode",
+        "observation": "{\"version\":\"v2.10.20\",\"sha\":\"0123456789abcdef0123456789abcdef01234567\",\"tickets\":[\"CDT-914\"],\"step\":\"episode\",\"outcome\":\"watching\",\"detail\":\"release v2.10.20 at 0123456\"}",
+        "action": "the post-release watch is watching release v2.10.20"
       }
     }
   ]

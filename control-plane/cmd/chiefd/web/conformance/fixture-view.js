@@ -54,6 +54,115 @@
   const TODAY_CARDS = (fx.provenance && fx.provenance.today_cards) || {};
   const DIGEST_DAY = ((fx.provenance && fx.provenance.clock) || "").slice(0, 10);
 
+  // The staged release fold mirrors chief/releasewatch.go's releaseEpisodeOf:
+  // repair rows supply the episode identity, steps, supersede reading, and the
+  // open question. A row outside the postrelease family or without a step is
+  // not an episode and is skipped.
+  const RELEASE_PREFIX = "postrelease:";
+  const RELEASE_CLEARING_OUTCOMES = new Set(["green", "green_foreign",
+    "clean", "verified", "foreign", "resumed", "moved", "ok", "complete"]);
+  const RELEASE_CLEARING_STEP = {
+    classify: "ci", rerun: "ci", version_check: "liveness", resume: "liveness",
+  };
+  const DEPLOY_CONDITION_CLEARING = {
+    checkout: { step: "deploy", outcomes: ["checkout", "fast-forwarded"] },
+    spawn: { step: "deploy", outcomes: ["spawned"] },
+    suspend: { step: "deploy", outcomes: ["spawned"] },
+    version: { step: "version_check", outcomes: ["ok"] },
+    resume: { step: "resume", outcomes: ["resumed"] },
+    liveness: { step: "liveness", outcomes: ["moved"] },
+    tools: { step: "deploy", outcomes: ["tools"] },
+    child: { step: "version_check", outcomes: ["ok"] },
+  };
+
+  function releaseRowsFromEvents(rows) {
+    const out = [];
+    for (const ev of rows) {
+      if (ev.kind !== "repair") continue;
+      const p = ev.payload || {};
+      if (typeof p.target !== "string" || p.target.length <= RELEASE_PREFIX.length
+          || !p.target.startsWith(RELEASE_PREFIX)) continue;
+      let obs;
+      try {
+        obs = JSON.parse(p.observation || "");
+      } catch (_) {
+        continue;
+      }
+      if (!obs || !obs.step) continue;
+      out.push({ obs, ts: ev.ts, seq: ev.seq });
+    }
+    return out;
+  }
+
+  function releaseStepFromRow(row) {
+    const obs = row.obs;
+    const step = { step: obs.step, ts: row.ts, seq: row.seq };
+    for (const [key, value] of [["episode", obs.version],
+      ["outcome", obs.outcome], ["detail", obs.detail], ["key_detail", obs.key]]) {
+      if (value) step[key] = value;
+    }
+    return step;
+  }
+
+  function releaseNewestStep(steps, name) {
+    let best = null;
+    for (const step of steps) {
+      if (step.step === name && (!best || step.seq > best.seq)) best = step;
+    }
+    return best;
+  }
+
+  function deployConditionOf(key) {
+    const base = String(key || "").replace(/#[^#]*$/, "");
+    return base.startsWith("deploy:") ? base.slice("deploy:".length) : "";
+  }
+
+  function releaseQuestionClearing(question) {
+    if (question.outcome === "deploy") {
+      const clearing = DEPLOY_CONDITION_CLEARING[deployConditionOf(question.key_detail)];
+      if (clearing) return clearing;
+    }
+    const step = RELEASE_CLEARING_STEP[question.outcome] || question.outcome;
+    return { step, outcomes: null };
+  }
+
+  function releaseQuestionOf(steps) {
+    let question = null;
+    for (const step of steps) {
+      if (step.step === "question" && (!question || step.seq > question.seq)) {
+        question = step;
+      }
+    }
+    if (!question) return null;
+    const clearing = releaseQuestionClearing(question);
+    for (const step of steps) {
+      if (step.seq <= question.seq || step.step !== clearing.step) continue;
+      if (clearing.outcomes === null) {
+        if (RELEASE_CLEARING_OUTCOMES.has(step.outcome)) return null;
+      } else if (clearing.outcomes.includes(step.outcome)) {
+        return null;
+      }
+    }
+    return releaseNewestStep(steps, "supersede") ? null : question;
+  }
+
+  function releaseEpisodeFromEvents(rows) {
+    const recorded = releaseRowsFromEvents(rows);
+    if (!recorded.length) return null;
+    const steps = recorded.map(releaseStepFromRow);
+    let first = {};
+    for (const row of recorded) {
+      if (!first.version && row.obs.version) first = row.obs;
+    }
+    const ep = { version: first.version || "", sha: first.sha || "" };
+    if (first.tickets && first.tickets.length) ep.tickets = first.tickets;
+    if (steps.length) ep.steps = steps;
+    if (releaseNewestStep(steps, "supersede")) ep.superseded = true;
+    const question = releaseQuestionOf(steps);
+    if (question) ep.operator_question = question.detail;
+    return ep;
+  }
+
   // One fold per run: the replayed board row (journal.State for the kinds
   // the window carries) plus the detail fields detailOf folds onto it.
   function foldRun(rows) {
@@ -150,6 +259,7 @@
         }
       }
     }
+    d.release = releaseEpisodeFromEvents(rows);
     d.wallclock_cap_s = start.wallclock_cap_s;
     d.iteration_cap_s = start.iteration_cap_s;
     d.stall_limit_s = start.stall_limit_s;
@@ -286,6 +396,9 @@
       const pages = halted ? d.halt.reason !== "operator_halt"
         : CHECKS_FLAGS.stalled || CHECKS_FLAGS.noProgress;
       d.needsOperator = pages && !d.supersededBy && !d.resolvedBy && !d.archived;
+      if (d.release && d.release.operator_question && !d.release.superseded) {
+        d.needsOperator = true;
+      }
     }
   }
 
@@ -340,6 +453,13 @@
       const rel = SHIPPED_RELEASES[d.ticket || d.run_id] || {};
       if (rel.version) r.shipped_version = rel.version;
       if (rel.ts) r.shipped_ts = rel.ts;
+    }
+    // The post-release episode reading chiefd serves on the same row.
+    if (d.release) {
+      r.release = d.release;
+      if (d.release.operator_question && !d.release.superseded) {
+        r.operator_question = d.release.operator_question;
+      }
     }
     // The lifecycle rows chiefd serves beside the board row (chief/boardcache.go,
     // SPEC-056 ### CDT-872 AC2): the set is omitempty, so a run the window

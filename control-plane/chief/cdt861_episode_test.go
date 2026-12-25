@@ -816,10 +816,13 @@ func TestANewerArcPreReleaseSupersedesTheOlderEpisode(t *testing.T) {
 	if _, ok := f.stepDetail(cdt861Episode, stepEpisode, ""); !ok {
 		t.Error("the bare release opened no episode (AC1)")
 	}
-	// The first episode stays closed: an older release never re-opens it, and
-	// each newer release that passed over it is journaled exactly once.
-	if n := f.stepKeyCount(pre1, stepSupersede, "v2.10.19"); n != 1 {
-		t.Errorf("supersede rows naming v2.10.19 on -pre.1 = %d, want one (AC1)", n)
+	// The first episode stays closed: later releases add no second supersede
+	// row, including the bare release that superseded the intermediate episode.
+	if n := f.stepCount(pre1, stepSupersede, "superseded"); n != 1 {
+		t.Errorf("supersede rows on -pre.1 = %d, want one (AC1)", n)
+	}
+	if n := f.stepKeyCount(pre1, stepSupersede, "v2.10.19"); n != 0 {
+		t.Errorf("later supersede rows naming v2.10.19 on -pre.1 = %d, want zero (AC1)", n)
 	}
 	if ep := releaseEpisodeOf(f.episodeState(pre1)); !ep.Superseded || ep.Question != "" {
 		t.Errorf("the -pre.1 episode = %+v, want it closed after the bare release (AC1)",

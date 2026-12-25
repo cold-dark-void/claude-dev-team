@@ -237,6 +237,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		items, _, err := a.SuspendBlockers(runID)
 		return items, err
 	}
+	if err := ch.RepairReleaseEpisodes(ctx); err != nil {
+		fmt.Fprintf(stderr, "chiefd: release-watch repair: %v\n", err)
+		return exitFailure
+	}
 	go ch.Watch(ctx, chief.DefaultWatchInterval)
 
 	// --cpuprofile is the live reading seam for the CPU question (SPEC-062

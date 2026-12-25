@@ -395,6 +395,89 @@ Considered and rejected:
   ship-gate failure in tests this diff does not touch is named and not fixed
   here.
 
+### CDT-914
+
+- **AC1.** Supersede completes the episode: when a newer release supersedes a
+  post-release episode (the `supersede/superseded` row lands on
+  `postrelease:<version>`), the episode run reaches the journal state
+  `completed` and `GET /v1/runs` serves it with `state: "completed"`; its
+  `run_completed` result records `outcome: "superseded"`. The episode closes
+  once: `supersedeOlderEpisodes` skips an episode already `completed`, so a
+  later release writes no second `supersede` row and no row of any kind to a
+  terminal episode.
+  Verify: bash control-plane/test-cdt914-release-terminal.sh
+- **AC2.** Deploy completion terminates the episode: when the watch's deploy
+  leg ends with nothing left to run — the record carries `clear/complete` and
+  no open standing question — the episode run reaches `completed` with a
+  `run_completed` result recording `outcome: "complete"` (never `superseded`).
+  The transition is one atomic journal transaction over the existing closed
+  lifecycle kinds (`run_claimed` → `run_started` → `run_completed`); no watch
+  tick ever observes a post-release run in `claimed` or `running`, so no
+  takeover, lease-lost, liveness, or idle-turn scan acts on it. An episode with
+  an open standing question or without a clearing leg is not made terminal.
+  Verify: bash control-plane/test-cdt914-release-terminal.sh
+- **AC3.** Startup repair: at chiefd startup a one-time repair moves every
+  finished, non-terminal post-release episode to `completed`. Finished means
+  the record carries `supersede/superseded`, or `clear/complete` with no open
+  standing question (AC2); the completion
+  result records `outcome: "superseded"` when a supersede row is present and
+  `outcome: "complete"` when only `clear/complete` is. The repair appends
+  through the journal engine (the normal journal path, never a direct database
+  edit), is idempotent (a second boot writes no new rows), and leaves an
+  in-progress episode (no supersede row and no clear/complete row) untouched.
+  On a journal seeded with the live episodes, `GET /v1/runs` after the repair
+  lists no `postrelease:*` run in state `new` except the newest one still
+  watching and any episode with an open standing question.
+  Verify: bash control-plane/test-cdt914-release-terminal.sh
+- **AC4.** No row after terminal, no watch regression: a watch pass over a
+  terminal episode returns no error and journals no `repair` row. The
+  `waiting_release` step is not journaled for a `completed` episode when the
+  next release's run is in its release step, and the `ci`/`hygiene`/`plugin`/
+  `deploy`/`clear`/`supersede` keys stay idempotent with no post-terminal row.
+  On a non-terminal episode every watch leg (CI watch, rerun, classify,
+  hygiene, plugin update, deploy, clear, question and page) behaves as before.
+  Verify: bash control-plane/test-cdt914-release-terminal.sh
+- **AC5.** Closed kind set unchanged: no new event kind is added; the terminal
+  transition uses only the existing journal kinds (`run_claimed`,
+  `run_started`, `run_completed`), every watch step remains a `repair` row on
+  `postrelease:<version>`, and `journal/schema.sql`'s `schema_version` and kind
+  set are unchanged.
+  Verify: bash control-plane/test-cdt914-release-terminal.sh
+- **AC6.** Chief labels every post-release run `release vX.Y.Z` from
+  `release.version` in the run's key slot, never `ad hoc` or `probe`, on every
+  surface that reads `runKey` (Runs list, board, timeline, palette, run detail
+  crumb, phone list); a ticket-less non-release run still reads `ad hoc` and
+  the probe run still reads `probe`.
+  Verify: bash control-plane/test-cdt914-release-terminal.sh
+- **AC7.** Runs placement and Today/Needs-you exclusion: a post-release run is
+  never placed in the Suspended band; a finished one is placed in the Done
+  band (and outside the Active filter), the one still watching is placed in
+  the Running band and in the Active filter, and the episode is labelled
+  `release vX.Y.Z` in both. Every `postrelease:*` row is excluded from Today's
+  lifecycle counts (`dayCounts`/`TODAY_COUNTS`: Shipped and day counts) and
+  from Today's finished band, so repair-day completions never read as shipped
+  work; a normal post-release watcher (no standing question, no failed deploy,
+  no refused step it cannot retry) serves `needs_operator: false` and appears
+  nowhere in Needs you. An episode that genuinely needs the operator keeps
+  `needs_operator: true` on its existing state and appears in Needs you, with
+  no synthetic `halted:*` journal state and no new event kind.
+  Verify: bash control-plane/test-cdt914-release-terminal.sh
+- **AC8.** [process] (post-deploy) After this release's deploy, the driver
+  checks the live chiefd: `GET /v1/runs` lists no `postrelease:*` run in state
+  `new` except the newest one still watching, the already-finished episodes
+  read `completed`, the Chief UI shows each post-release row as
+  `release vX.Y.Z` in Done (the watching one in Running) with none under
+  Suspended, Today's Shipped/day counts and finished band exclude
+  `postrelease:*` rows, and the normal post-release rows are absent from Needs
+  you. The driver verifies after release and does not halt on this AC.
+- **AC9.** Shipped as one patch with `/release`; no run journal, `.db` file,
+  render, or shell-command-named file is committed; no new Linear projects or
+  tickets are created; any decision card that records an answer the driver sent
+  uses actor `claude-opus-driver` and `decided_by: operator`, autopilot-passed
+  gates stay `decided_by: auto`, and no card uses `decided_by: user`; a
+  ship-gate failure in tests this diff does not touch is named and not fixed
+  here.
+
 ## Scope notes
 
 - **Operator answers (binding, 2026-12-22):** (1) do not wait for idle —
@@ -491,6 +574,52 @@ Considered and rejected:
   that cannot start fails within 60 s (not at the 900 s bound), and a release
   identity already served with no spawn row in the episode is an external
   deploy: the watch journals it and suspends/resumes nothing.
+- **CDT-914 terminal state, labeling, and repair (scope readings, 2026-12-24).**
+  - Live evidence at scope time: `GET /v1/runs` serves nine `postrelease:` rows
+    (`v2.10.25`–`v2.10.33`), all `state: "new"`, `ticket: ""`, `host: ""`, each
+    with `release.version`; eight carry `supersede/superseded` (`v2.10.25`–`v2.10.32`;
+    up to eight supersede rows each) and `v2.10.33` carries `clear/complete`
+    after its deploy. Every journal row for an episode is a `repair` row; no
+    lifecycle row exists for an episode run, so replay derives `new`.
+  - Finished predicate: a post-release episode is finished when its record
+    carries `supersede/superseded`, or `clear/complete` with no open standing
+    question (AC2–AC3) — the record's only
+    "nothing left to run" word; the ticket's "last step `deploy` ok" is read as
+    `clear/complete` (the external/served-identity arm also journals
+    `version_check/ok`, and clear follows once CI, hygiene, and plugin also
+    answer). No other episode shape is repaired.
+  - Terminal transition: the episode stays `new` while its watch is active. A
+    `running` episode with no runner PID would be halted `lease_lost` by
+    `ScanRunners`, and a `claimed`/`running` episode with no lease row would be
+    selected by `TakeoverScan`; the close therefore journals `run_claimed` →
+    `run_started` → `run_completed` in one transaction through `AppendChecked`,
+    with `run_completed.result.outcome` = `superseded` (supersede) or `complete`
+    (deploy clear). No new event kind; `schema_version` stays 3.
+  - Post-terminal rows: journal replay refuses any row after a run's terminal
+    row except `side_effect slot.release`, so the watch writes none: a completed
+    episode skips `waiting_release` when the next release's run is in its
+    release step, and `supersedeOlderEpisodes` skips a terminal episode (one
+    supersede row per episode; the CDT-861 test that counted one row per later
+    passing release is updated to the one-row rule).
+  - Boot repair: chiefd's startup runs the same close for every finished,
+    non-terminal `postrelease:` episode, before the watch loop serves; it is
+    idempotent (terminal episodes are skipped; a second boot writes nothing)
+    and uses the journal engine, never a direct database edit.
+  - Chief UI (DRIVER-RULING-914-SCOPE-1): post-release runs are system
+    watchers, not operator work. `runKey` returns `release vX.Y.Z` from
+    `release.version` before the probe/ad-hoc words; `runStateKey` maps an
+    active post-release row to `running` (Running band, Active filter, icon,
+    and screen words follow the page's existing Running table), a completed one
+    stays `completed` (Done, outside the Active filter), and a genuinely
+    needs-operator episode keeps the served `needs_operator: true` reading on
+    its existing state (Needs you); the Suspended band's `new`/`waiting`/
+    `queued` keys never claim a post-release row. Every `postrelease:*` row is
+    excluded from Today's lifecycle counts (`dayCounts`/`TODAY_COUNTS`: Shipped
+    and day counts) and from Today's finished band, so the repair-day
+    completions never read as shipped work, and a normal post-release watcher
+    (no standing question, no failed deploy, no refused step it cannot retry)
+    serves `needs_operator: false` and appears nowhere in Needs you. No
+    synthetic `halted:*` journal state and no new event kind.
 
 ## Test
 
@@ -516,6 +645,26 @@ Considered and rejected:
   the unit cgroup, a failed deploy waits the 900 s bound, and an external
   deploy suspends and resumes runs; the new pins fail on the pre-fix tree and
   pass on the branch.
+- `bash control-plane/test-cdt914-release-terminal.sh` — CDT-914 lane: Go pins
+  for AC1 (supersede closes the episode `completed` with `outcome: "superseded"`;
+  one supersede row per episode), AC2 (deploy clear closes it `completed` with
+  `outcome: "complete"` in one transaction; no claimed/running intermediate
+  observed), AC3 (boot repair over seeded finished episodes; idempotent second
+  boot; in-progress episode untouched; `GET /v1/runs` has no `new` episode but
+  the newest still watching and any open-question episode), AC4 (terminal episode gets no `waiting_release` or
+  other repair row; watch pass returns no error), AC5 (closed kind set and
+  `schema_version` unchanged), and the `cmd/chiefd` pins for AC6–AC7
+  (`runKey` = `release vX.Y.Z`; active Running, completed Done, never Suspended;
+  Today's lifecycle counts and finished band exclude `postrelease:*` rows; a
+  normal watcher serves `needs_operator: false` and is absent from Needs you; a
+  genuinely needs-operator episode keeps `needs_operator: true`). The staged
+  conformance fixture row (`conformance/fixture.json` `postrelease:v2.10.20` and
+  `conformance/fixture-view.js`'s release fold) and
+  `TestTheStagedReleaseFoldMirrorsTheGoReleaseFold` pin the Go/JS copy waiver
+  recorded in the plan's `## Copy-extract`.
+- CDT-914 red/green: on the pre-fix tree the terminal transition, boot repair,
+  `release vX.Y.Z` key, and Running/Done placement are absent; the new pins
+  fail and pass on the branch.
 
 ## Validation
 
@@ -545,13 +694,27 @@ Considered and rejected:
   (`postrelease:v2.10.26`) shows `deploy` `spawned` at 12:07:54Z, then
   `waiting_version` until the 12:23:14Z bound, with no setup child output, exit
   code, or log path recorded.
-- Implementation-time validation: pending on `feat/CDT-861` (record red/green
+- Scope-time evidence (2026-12-24, CDT-914): live `GET /v1/runs` (chiefd on
+  `127.0.0.1:8090`) serves nine `postrelease:` rows (`v2.10.25`–`v2.10.33`),
+  all `state: "new"`, `ticket: ""`, `host: ""`, each with `release.version`;
+  `postrelease:v2.10.25`–`v2.10.32` carry `supersede/superseded` (up to eight
+  rows each, one per later release) and `v2.10.33` carries `clear/complete` at
+  seq 566711. The live journal (`$MROOT/.claude/runs/run.db`) holds only
+  `repair` rows for every episode run id (no `run_claimed`/`run_started`/
+  `run_completed`). `journal/replay.go` `applyCompleted` requires
+  `StatusRunning` and refuses any row after `Terminal` except `side_effect`
+  `slot.release`; `chief/ladders.go` `ScanRunners` halts a `running` run whose
+  recorded runner PID is dead, and `chief/takeover.go` `takeoverSelect` selects
+  `claimed`/`running` runs with no lease row. v2.10.31 seq 564799 and v2.10.32
+  seq 566050 show `waiting_release` rows journaled after `clear/complete`.
+- Implementation-time validation: pending on `feat/CDT-914` (record red/green
   results and the full suite run when the branch lands).
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-24 | CDT-914: scoped (light) — post-release episodes reach `completed` on supersede (`outcome: "superseded"`) or deploy clear (`outcome: "complete"`) through one `run_claimed`→`run_started`→`run_completed` transaction (no new kind, `schema_version` 3); a boot repair completes the installed finished episodes idempotently and skips the in-progress newest; terminal episodes take no later `waiting_release`/`supersede` row (one supersede row per episode); Chief labels episodes `release vX.Y.Z`, routes them out of Suspended (active Running, completed Done), excludes every `postrelease:*` row from Today's lifecycle counts/finished band and from Needs you, and keeps `needs_operator: true` only on an episode that genuinely needs the operator (no synthetic `halted:*`, no new kind) — DRIVER-RULING-914-SCOPE-1. New `### CDT-914` AC1–AC9; AC8 is `[process]`. |
 | 2026-12-23 | CDT-908: scoped (light) — the watch's deploy leg spawns `setup.sh` in a transient user scope/unit outside `dev-team-chiefd.service`'s cgroup, with stdout/stderr to `.claude/runs/chief/deploy/<version>.log`, exit code and log path recorded, and the failed-deploy question naming the log tail; the child resolves every tool under the unit's PATH (or the watch supplies a login-equivalent PATH); a deploy that cannot start fails within 60 s and resumes its runs; a deploy the watch did not spawn is journaled as external and suspends/resumes nothing. New `### CDT-908` AC1–AC8; AC7 and AC8 are `[process]`. |
 | 2026-12-22 | CDT-906: scoped (light) — tag lookup reads the local `refs/tags/vX.Y.Z` peeled to a commit equal to the `refs/remotes/origin/master` release commit (no fetch refspec; both `newestRelease` and finish.go's close leg), the watch's last report is recorded in Chief and served by `GET /v1/version` (`release_watch`) and the Chief UI, and AC4 is post-deploy. New `### CDT-906` AC1–AC5; AC4 and AC5 are `[process]`. |
 | 2026-12-22 | CDT-861: renumbered SPEC-062 → SPEC-063 on the merge of `origin/master` (v2.10.22, `2eb2b592`) — master owns SPEC-062 (Chiefd Read Model and Journal Coalescing, CDT-892); the Scope note's collision entry records the resolution. |

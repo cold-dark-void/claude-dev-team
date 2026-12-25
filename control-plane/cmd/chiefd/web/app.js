@@ -1738,6 +1738,12 @@ function stateRenderKey(r) {
 // "running". A waiter heartbeats its lease, so the stalled fold cannot
 // claim it, and needs-you keeps precedence by this fold order.
 function runStateKey(r) {
+  if (isReleaseEpisode(r) && r.needs_operator !== true) {
+    const key = stateKey(r.state);
+    if (key === "completed" || key === "failed") return key;
+    if (isStoppedByYou(r)) return "stopped";
+    return "running";
+  }
   if (isStoppedByYou(r)) return "stopped";
   if (isStalled(r)) return "stalled";
   if (r.slot === "waiting") return "waiting";
@@ -2019,6 +2025,7 @@ const AD_HOC_KEY = "ad hoc";
 const NATIVE_HOST = "native";
 
 function runKey(r) {
+  if (isReleaseEpisode(r)) return `release ${r.release.version}`;
   if (r.ticket) return r.ticket;
   return r.host === NATIVE_HOST ? PROBE_KEY : AD_HOC_KEY;
 }
@@ -3058,6 +3065,7 @@ function summaryFinishedRows(rows) {
       .map((r) => ticketGroupKey(r)));
   const seen = new Set();
   return summaryGroupRows(rows, ["done"]).filter((r) => {
+    if (isReleaseEpisode(r)) return false;
     const t = ticketGroupKey(r);
     if (liveTickets.has(t) || seen.has(t)) return false;
     seen.add(t);
@@ -3191,6 +3199,7 @@ function dayCounts(rows, day) {
   const counts = {};
   for (const [word, kind] of TODAY_COUNTS) counts[kind] = 0;
   for (const r of rows) {
+    if (isReleaseEpisode(r)) continue;
     for (const row of (r.lifecycle || [])) {
       if (stampDay(row.ts) !== day) continue;
       if (counts[row.kind] === undefined) continue;
@@ -3516,6 +3525,7 @@ const RUNS_GROUPS = [
     return key === "running" || key === "claimed" || key === "stalled";
   }],
   ["suspended", "Suspended", "suspended", (r) => {
+    if (isReleaseEpisode(r)) return false;
     const key = runStateKey(r);
     return key === "new" || key === "waiting" || key === "queued"
       || key === "suspended";

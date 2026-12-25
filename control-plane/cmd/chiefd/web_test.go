@@ -601,6 +601,291 @@ func TestTheStagedShippedReadingMirrorsTheGoShipReading(t *testing.T) {
 	}
 }
 
+// TestTheStagedReleaseFoldMirrorsTheGoReleaseFold pins the staged browser
+// copy of chief/releasewatch.go. The staged lane has no Go runtime, so the
+// tables are decoded from both source files and compared without executing JS.
+func TestTheStagedReleaseFoldMirrorsTheGoReleaseFold(t *testing.T) {
+	goSource := chiefGoSource(t, "releasewatch.go")
+	js := webSourceFile(t, "conformance/fixture-view.js")
+
+	const ident = `[A-Za-z_][A-Za-z0-9_]*`
+	const quoted = `"(?:[^"\\]|\\.)*"`
+	block := func(source, pattern, name string) string {
+		match := regexp.MustCompile(pattern).FindStringSubmatch(source)
+		if match == nil {
+			t.Fatalf("%s: source block not found", name)
+		}
+		return match[1]
+	}
+	goConstants := map[string]string{}
+	constRE := regexp.MustCompile(`(?m)^[ \t]*(const[ \t]+)?(` + ident + `)[ \t]*=[ \t]*(` + quoted + `)[ \t]*(?://.*)?$`)
+	for _, match := range constRE.FindAllStringSubmatch(goSource, -1) {
+		goConstants[match[2]] = match[3]
+	}
+	stringValue := func(raw string) string {
+		var value string
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			t.Fatalf("invalid quoted source literal %s: %v", raw, err)
+		}
+		return value
+	}
+	goValue := func(token string) string {
+		token = strings.TrimSpace(token)
+		if strings.HasPrefix(token, `"`) {
+			return stringValue(token)
+		}
+		raw, ok := goConstants[token]
+		if !ok {
+			t.Fatalf("Go constant %s is not a quoted literal", token)
+		}
+		return stringValue(raw)
+	}
+	same := func(a, b any) bool {
+		aj, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bj, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Equal(aj, bj)
+	}
+
+	rawPrefix, ok := goConstants["ReleaseTargetPrefix"]
+	if !ok {
+		t.Fatal("chief/releasewatch.go no longer declares ReleaseTargetPrefix")
+	}
+	goPrefix := stringValue(rawPrefix)
+	jsPrefix := regexp.MustCompile(`const RELEASE_PREFIX = (` + quoted + `);`).FindStringSubmatch(js)
+	if jsPrefix == nil {
+		t.Fatal("fixture-view.js carries no RELEASE_PREFIX literal")
+	}
+	if got := stringValue(jsPrefix[1]); got != goPrefix {
+		t.Errorf("RELEASE_PREFIX = %q, Go ReleaseTargetPrefix = %q", got, goPrefix)
+	}
+
+	goOutcomes := map[string]bool{}
+	goOutcomeBlock := block(goSource,
+		`(?s)var releaseClearingOutcomes = map\[string\]bool\{(.*?)\n\}`,
+		"releaseClearingOutcomes")
+	outcomeEntry := regexp.MustCompile(`(` + ident + `|` + quoted + `)\s*:\s*true`)
+	for _, match := range outcomeEntry.FindAllStringSubmatch(goOutcomeBlock, -1) {
+		goOutcomes[goValue(match[1])] = true
+	}
+	jsOutcomeBlock := block(js,
+		`(?s)const RELEASE_CLEARING_OUTCOMES = new Set\((\[.*?\])\);`,
+		"RELEASE_CLEARING_OUTCOMES")
+	var jsOutcomeList []string
+	if err := json.Unmarshal([]byte(jsOutcomeBlock), &jsOutcomeList); err != nil {
+		t.Fatalf("RELEASE_CLEARING_OUTCOMES is not a JSON string array: %v", err)
+	}
+	jsOutcomes := map[string]bool{}
+	for _, outcome := range jsOutcomeList {
+		jsOutcomes[outcome] = true
+	}
+	if !same(goOutcomes, jsOutcomes) {
+		t.Errorf("release clearing outcomes diverge: Go=%v JS=%v", goOutcomes, jsOutcomes)
+	}
+
+	goSteps := map[string]string{}
+	goStepBlock := block(goSource,
+		`(?s)var releaseClearingStep = map\[string\]string\{(.*?)\n\}`,
+		"releaseClearingStep")
+	stepEntry := regexp.MustCompile(`(` + ident + `)\s*:\s*(` + ident + `)`)
+	for _, match := range stepEntry.FindAllStringSubmatch(goStepBlock, -1) {
+		goSteps[goValue(match[1])] = goValue(match[2])
+	}
+	jsStepBlock := block(js,
+		`(?s)const RELEASE_CLEARING_STEP = (\{.*?\});`,
+		"RELEASE_CLEARING_STEP")
+	jsSteps := map[string]string{}
+	jsStepEntry := regexp.MustCompile(`(` + ident + `)\s*:\s*(` + quoted + `)`)
+	for _, match := range jsStepEntry.FindAllStringSubmatch(jsStepBlock, -1) {
+		jsSteps[match[1]] = stringValue(match[2])
+	}
+	if len(jsSteps) == 0 {
+		t.Fatal("RELEASE_CLEARING_STEP decoded no entries")
+	}
+	if !same(goSteps, jsSteps) {
+		t.Errorf("release clearing steps diverge: Go=%v JS=%v", goSteps, jsSteps)
+	}
+
+	goDeploy := map[string]any{}
+	goDeployBlock := block(goSource,
+		`(?s)var deployConditionClearing = map\[string\]struct \{.*?\}\{(.*?)\n\}`,
+		"deployConditionClearing")
+	goDeployEntry := regexp.MustCompile(`(?s)(` + ident + `)\s*:\s*\{\s*(` + ident + `)\s*,\s*\[\]string\{(.*?)\}\s*\}`)
+	outcomeToken := regexp.MustCompile(ident + `|` + quoted)
+	for _, match := range goDeployEntry.FindAllStringSubmatch(goDeployBlock, -1) {
+		outcomes := []string{}
+		for _, token := range outcomeToken.FindAllString(match[3], -1) {
+			outcomes = append(outcomes, goValue(token))
+		}
+		goDeploy[goValue(match[1])] = map[string]any{
+			"step": goValue(match[2]), "outcomes": outcomes,
+		}
+	}
+	jsDeploy := map[string]any{}
+	jsDeployBlock := block(js,
+		`(?s)const DEPLOY_CONDITION_CLEARING = \{(.*?)\n  \};`,
+		"DEPLOY_CONDITION_CLEARING")
+	jsDeployEntry := regexp.MustCompile(`(?s)(` + ident + `)\s*:\s*\{\s*step\s*:\s*(` + quoted + `)\s*,\s*outcomes\s*:\s*(\[.*?\])\s*\}`)
+	for _, match := range jsDeployEntry.FindAllStringSubmatch(jsDeployBlock, -1) {
+		var outcomes []string
+		if err := json.Unmarshal([]byte(match[3]), &outcomes); err != nil {
+			t.Fatalf("DEPLOY_CONDITION_CLEARING outcomes are not a JSON string array: %v", err)
+		}
+		jsDeploy[match[1]] = map[string]any{
+			"step": stringValue(match[2]), "outcomes": outcomes,
+		}
+	}
+	if len(jsDeploy) == 0 {
+		t.Fatal("DEPLOY_CONDITION_CLEARING decoded no entries")
+	}
+	if !same(goDeploy, jsDeploy) {
+		t.Errorf("deploy condition clearing diverges: Go=%v JS=%v", goDeploy, jsDeploy)
+	}
+
+	goRows := block(goSource,
+		`(?s)func releaseRowsOf\(st \*journal\.State\) \[\]releaseRow \{(.*?)\n\}`,
+		"releaseRowsOf")
+	goStepRow := block(goSource,
+		`(?s)func \(r releaseRow\) step\(\) ReleaseStep \{(.*?)\n\}`,
+		"releaseRow.step")
+	goStepsOf := block(goSource,
+		`(?s)func releaseStepsOf\(st \*journal\.State\) \[\]ReleaseStep \{(.*?)\n\}`,
+		"releaseStepsOf")
+	goNewest := block(goSource,
+		`(?s)func releaseNewestStep\(steps \[\]ReleaseStep, step string\) \(ReleaseStep, bool\) \{(.*?)\n\}`,
+		"releaseNewestStep")
+	goQuestionClearing := block(goSource,
+		`(?s)func releaseQuestionClearing\(q ReleaseStep\) \(string, \[\]string\) \{(.*?)\n\}`,
+		"releaseQuestionClearing")
+	goQuestion := block(goSource,
+		`(?s)func releaseQuestionOf\(steps \[\]ReleaseStep\) \(ReleaseStep, bool\) \{(.*?)\n\}`,
+		"releaseQuestionOf")
+	goEpisode := block(goSource,
+		`(?s)func releaseEpisodeOf\(st \*journal\.State\) \*ReleaseEpisode \{(.*?)\n\}`,
+		"releaseEpisodeOf")
+	goDeployCondition := block(goSource,
+		`(?s)func deployConditionOf\(key string\) string \{(.*?)\n\}`,
+		"deployConditionOf")
+	goKeyBase := block(goSource,
+		`(?s)func keyBase\(key string\) string \{(.*?)\n\}`,
+		"keyBase")
+	goEpisodeType := block(goSource,
+		`(?s)type ReleaseEpisode struct \{(.*?)\n\}`,
+		"ReleaseEpisode")
+
+	jsRows := block(js,
+		`(?s)function releaseRowsFromEvents\(rows\) \{(.*?)\n  \}`,
+		"releaseRowsFromEvents")
+	jsStepRow := block(js,
+		`(?s)function releaseStepFromRow\(row\) \{(.*?)\n  \}`,
+		"releaseStepFromRow")
+	jsNewest := block(js,
+		`(?s)function releaseNewestStep\(steps, name\) \{(.*?)\n  \}`,
+		"releaseNewestStep")
+	jsQuestionClearing := block(js,
+		`(?s)function releaseQuestionClearing\(question\) \{(.*?)\n  \}`,
+		"releaseQuestionClearing")
+	jsQuestion := block(js,
+		`(?s)function releaseQuestionOf\(steps\) \{(.*?)\n  \}`,
+		"releaseQuestionOf")
+	jsEpisode := block(js,
+		`(?s)function releaseEpisodeFromEvents\(rows\) \{(.*?)\n  \}`,
+		"releaseEpisodeFromEvents")
+	jsDeployCondition := block(js,
+		`(?s)function deployConditionOf\(key\) \{(.*?)\n  \}`,
+		"deployConditionOf")
+
+	require := func(lane, body string, snippets ...string) {
+		normalized := strings.Join(strings.Fields(body), " ")
+		for _, snippet := range snippets {
+			if !strings.Contains(normalized, strings.Join(strings.Fields(snippet), " ")) {
+				t.Errorf("%s lacks %q", lane, snippet)
+			}
+		}
+	}
+
+	require("chief/releasewatch.go releaseRowsOf", goRows,
+		"repairRowsOf(st, ReleaseTargetPrefix,",
+		"func(o releaseObservation) bool { return o.Step != \"\" }",
+		"releaseRow{obs: r.Observation, TS: r.TS, Seq: r.Seq}")
+	require("chief/releasewatch.go releaseRow.step", goStepRow,
+		"Step: r.obs.Step", "Episode: r.obs.Version", "Outcome: r.obs.Outcome",
+		"Detail: r.obs.Detail", "KeyDetail: r.obs.Key", "TS: r.TS", "Seq: r.Seq")
+	require("chief/releasewatch.go releaseStepsOf", goStepsOf,
+		"rows := releaseRowsOf(st)", "out = append(out, r.step())")
+	require("fixture-view.js releaseRowsFromEvents", jsRows,
+		`ev.kind !== "repair"`,
+		"p.target.length <= RELEASE_PREFIX.length",
+		"!p.target.startsWith(RELEASE_PREFIX)",
+		`JSON.parse(p.observation || "")`,
+		"!obs || !obs.step",
+		"out.push({ obs, ts: ev.ts, seq: ev.seq })")
+	require("fixture-view.js releaseStepFromRow", jsStepRow,
+		"{ step: obs.step, ts: row.ts, seq: row.seq }",
+		`[["episode", obs.version],`,
+		`["outcome", obs.outcome]`, `["detail", obs.detail]`, `["key_detail", obs.key]`,
+		"if (value) step[key] = value;")
+
+	require("chief/releasewatch.go releaseNewestStep", goNewest,
+		"s.Step == step && (!found || s.Seq > best.Seq)")
+	require("fixture-view.js releaseNewestStep", jsNewest,
+		"step.step === name && (!best || step.seq > best.seq)")
+	require("chief/releasewatch.go releaseQuestionClearing", goQuestionClearing,
+		"deployConditionClearing[deployConditionOf(q.KeyDetail)]",
+		"releaseClearingStep[step]", "return step, nil")
+	require("fixture-view.js releaseQuestionClearing", jsQuestionClearing,
+		"DEPLOY_CONDITION_CLEARING[deployConditionOf(question.key_detail)]",
+		"RELEASE_CLEARING_STEP[question.outcome] || question.outcome",
+		"return { step, outcomes: null }")
+	require("chief/releasewatch.go releaseQuestionOf", goQuestion,
+		"s.Step != stepQuestion || s.Seq <= best",
+		"releaseQuestionClearing(question)",
+		"s.Seq <= question.Seq || s.Step != clearStep",
+		"releaseClearingOutcomes[s.Outcome]", "for _, o := range clearOutcomes",
+		"s.Outcome == o", "releaseNewestStep(steps, stepSupersede)")
+	require("fixture-view.js releaseQuestionOf", jsQuestion,
+		`step.step === "question" && (!question || step.seq > question.seq)`,
+		"releaseQuestionClearing(question)",
+		"step.seq <= question.seq || step.step !== clearing.step",
+		"RELEASE_CLEARING_OUTCOMES.has(step.outcome)",
+		"clearing.outcomes.includes(step.outcome)",
+		`releaseNewestStep(steps, "supersede") ? null : question`)
+	require("chief/releasewatch.go keyBase", goKeyBase,
+		"strings.LastIndexByte(key, '#')", "return key[:i]")
+	require("chief/releasewatch.go deployConditionOf", goDeployCondition,
+		`const prefix = stepDeploy + ":"`, "strings.HasPrefix(key, prefix)",
+		"strings.TrimPrefix(key, prefix)")
+	require("fixture-view.js deployConditionOf", jsDeployCondition,
+		`.replace(/#[^#]*$/, "")`, `base.startsWith("deploy:")`,
+		`base.slice("deploy:".length)`)
+
+	require("chief/releasewatch.go releaseEpisodeOf", goEpisode,
+		"rows := releaseRowsOf(st)", "if len(rows) == 0", "return nil",
+		"steps = append(steps, r.step())",
+		`if first.Version == "" && r.obs.Version != ""`, "first = r.obs",
+		"Version: first.Version", "SHA: first.SHA", "Tickets: first.Tickets", "Steps: steps",
+		"releaseNewestStep(steps, stepSupersede)", "ep.Superseded = true",
+		"releaseQuestionOf(steps)", "ep.Question = q.Detail")
+	require("chief/releasewatch.go ReleaseEpisode", goEpisodeType,
+		`json:"version"`, `json:"sha"`, `json:"tickets,omitempty"`,
+		`json:"steps,omitempty"`, `json:"operator_question,omitempty"`,
+		`json:"superseded,omitempty"`)
+	require("fixture-view.js releaseEpisodeFromEvents", jsEpisode,
+		"releaseRowsFromEvents(rows)", "if (!recorded.length) return null;",
+		"recorded.map(releaseStepFromRow)",
+		"if (!first.version && row.obs.version) first = row.obs;",
+		`const ep = { version: first.version || "", sha: first.sha || "" };`,
+		"if (first.tickets && first.tickets.length) ep.tickets = first.tickets;",
+		"if (steps.length) ep.steps = steps;",
+		`releaseNewestStep(steps, "supersede")`, "ep.superseded = true;",
+		"releaseQuestionOf(steps)", "ep.operator_question = question.detail;")
+}
+
 // chiefGoSource reads one chief package source file — the authority the staged
 // lane mirrors.
 func chiefGoSource(t *testing.T, name string) string {
@@ -21380,4 +21665,88 @@ func (p releaseWatchPin) words(w chief.ReleaseWatchReport) string {
 		err = " — the pass returned an error: " + w.Error
 	}
 	return fmt.Sprintf("%s: no release found — %s — %s.%s", p.word, why, w.TS, err)
+}
+
+// AC6/AC7: the release row owns its label and its Runs band, while Today's
+// operator and shipped readings exclude the system watcher.
+func TestCDT914ReleaseRowsUseReleaseLabelsAndExcludeToday(t *testing.T) {
+	js := webAsset(t, "app.js")
+	body := func(header string) string {
+		t.Helper()
+		re := regexp.MustCompile(`(?s)function ` + regexp.QuoteMeta(header) + `\s*\{(.*?)\n\}`)
+		match := re.FindStringSubmatch(js)
+		if match == nil {
+			t.Fatalf("app.js ships no %s rule", header)
+		}
+		return match[1]
+	}
+
+	key := body("runKey(r)")
+	for _, want := range []string{"isReleaseEpisode(r)", "r.release.version", "release "} {
+		if !strings.Contains(key, want) {
+			t.Errorf("runKey carries no %q: %s", want, key)
+		}
+	}
+	if strings.Index(key, "r.release.version") > strings.Index(key, "r.ticket") {
+		t.Error("runKey reads the ticket before the release version")
+	}
+
+	state := body("runStateKey(r)")
+	for _, want := range []string{"isReleaseEpisode(r)", `return "running"`} {
+		if !strings.Contains(state, want) {
+			t.Errorf("runStateKey carries no %q: %s", want, state)
+		}
+	}
+	for header, want := range map[string]string{
+		"summaryFinishedRows(rows)": "isReleaseEpisode(r)",
+		"dayCounts(rows, day)":      "isReleaseEpisode(r)",
+	} {
+		if got := body(header); !strings.Contains(got, want) {
+			t.Errorf("%s does not exclude release rows: %s", header, got)
+		}
+	}
+	suspended := regexp.MustCompile(`(?s)\["suspended", "Suspended".*?\n  \}\],`).FindString(js)
+	if !strings.Contains(suspended, "isReleaseEpisode(r)") {
+		t.Errorf("the Suspended band can claim a release row: %s", suspended)
+	}
+}
+
+// AC7: a release episode that genuinely needs the operator stays in Today's
+// halts list, headline, and phone badge. A normal watching episode stays out.
+func TestCDT914SummaryNeedsKeepsGenuineReleaseEpisodes(t *testing.T) {
+	js := webAsset(t, "app.js")
+	needs := jsFuncBody(t, js, `summaryNeedsRows\(rows\)`)
+	if got := strings.TrimSpace(needs); got != `return summaryGroupRows(rows, ["needs-you"]);` {
+		t.Errorf("summaryNeedsRows over-filters release episodes: %s", got)
+	}
+
+	rules := summaryRulesFor(t, js)
+	rows := []chief.RunDetail{
+		{RunID: "postrelease:v2.10.20", State: "running", NeedsOperator: true,
+			Release: &chief.ReleaseEpisode{Version: "v2.10.20"}},
+		{RunID: "postrelease:v2.10.19", State: "running", NeedsOperator: false,
+			Release: &chief.ReleaseEpisode{Version: "v2.10.19"}},
+	}
+	ref, err := time.Parse(time.RFC3339, summaryRefTS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reading := readSummary(t, rules, rows, ref)
+	if got, want := runIDsOf(reading.needs), []string{"postrelease:v2.10.20"}; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("the Summary needs set is %v, want %v (AC7)", got, want)
+	}
+	if got, want := headlineFrom(rules, len(reading.working), len(reading.needs)),
+		"One run is working. One run needs a word from you."; got != want {
+		t.Errorf("the Today headline reads %q, want %q (AC7)", got, want)
+	}
+
+	summary := jsFuncBody(t, js, `renderSummary\(rows\)`)
+	for _, want := range []string{
+		"summaryHeadline(working.length, needs.length)",
+		"mobileBadgeText(needs.length)",
+	} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("renderSummary does not share the needs count for %q: %s", want, summary)
+		}
+	}
 }
