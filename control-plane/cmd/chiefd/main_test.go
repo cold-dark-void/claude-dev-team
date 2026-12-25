@@ -228,6 +228,8 @@ func TestTheUIRidesTheAPISPort(t *testing.T) {
 // halt belongs to the stop verb.
 func TestChiefdShutdownJournalsNoRunEvent(t *testing.T) {
 	dir := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	db := filepath.Join(dir, "run.db")
 	runID := "CDT-660"
 	const owner = "chiefd-shutdown-test"

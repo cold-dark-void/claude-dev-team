@@ -2,6 +2,9 @@
 
 All notable changes to **claude-dev-team**, newest first.
 
+### v2.10.37
+- **TestChiefdShutdownJournalsNoRunEvent runs its chiefd child with an isolated fixture HOME so the host model probe cannot journal a false repair row (CDT-911)** — `control-plane/cmd/chiefd/main_test.go` sets `HOME` to a fresh `t.TempDir()` before exec'ing the test binary as chiefd, so the empty fixture HOME carries no `.grok/config.toml` or `providers.json`, the startup `Watch` pass resolves no live model server, probes nothing, and journals no `repair` `recovery:model_outage` row racing SIGTERM; the existing shutdown assertions remain unchanged (no new journal row across SIGTERM, no `run_halted` row, state `running`, live lease, no page record), with no retry or longer sleep. `specs/core/SPEC-060-control-plane-test-hermeticity.md` carries `### CDT-911` AC1–AC6; `control-plane/VERSION` 0.9.77 → 0.9.78.
+
 ### v2.10.36
 - **The Today Working-now link no longer crosses wrapped words on the phone conformance lane (CDT-914)** — `control-plane/cmd/chiefd/web/style.css` gives `.today-now-words` `display: inline-block` so the stanza's wrapped sentence is one painted box, and the `.today-now-link` verb sits beside it without crossing its rect (the chief-conformance geometry lane failed on `span.today-now-words × a.today-now-link` at the phone widths after the `postrelease:v2.10.20` row joined `Working now`); the geometry lane passes at both viewports and both rail states. `control-plane/VERSION` 0.9.76 → 0.9.77.
 

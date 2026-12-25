@@ -21,6 +21,8 @@ CDT-891 (2026-12-21) reopens the same four tests: the 2026-12-21 CDT-859 ship-ga
 
 CDT-913 (2026-12-24) reopens the ship-gate foreign-failure class on the run box (`/home/devteam/bin/docker`, rootless daemon at `unix:///run/user/2000/docker.sock`, `/etc/subuid` `devteam:100000:65536`). Two test-environment dependencies fail on unmodified master (`442dc684`, v2.10.31): (a) the three live container tests (`container_test.go`, `container_state_test.go`) run a session whose prelude drops to the node's numeric host uid with `setpriv`; under rootless Docker container uid 0 is the host node uid (2000) and container uid 2000 is host subuid 102000, so the session cannot write the host-owned bind-mounted paths (`t.TempDir()` owned by host 2000) and the tests fail with the written file absent; (b) `test-chief-design-system.sh`'s AC9 render-set rows read `${TMPDIR}/CDT-890-renders` expecting PNGs left there by CDT-890's earlier capture run, so in the ship-gate council's fresh `TMPDIR` the row fails `absent — the capture runs in test-chief-shell.sh`. Each caught AC UNVERIFIED and halted runs BC7 (CDT-909, S149).
 
+CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJournalsNoRunEvent` execs the test binary as a real chiefd child with the host `HOME` inherited, so the child's first `Watch` pass resolves the run token `sonnet` through `$HOME/.grok/config.toml` to the live model server and probes it; when the server answers locked, the pass journals a `repair` row `target: recovery:model_outage`, racing SIGTERM and failing `journal rows went 2 → 3 across the shutdown, want no write` (9/10 runs on the run box). The row is the watch's startup pass, not a shutdown run event; with an isolated empty fixture `HOME` the test passes 20/20 with and without `-race`.
+
 ## Acceptance criteria
 
 ### CDT-866
@@ -89,6 +91,23 @@ CDT-913 (2026-12-24) reopens the ship-gate foreign-failure class on the run box 
 
 - **AC5.** [process] Release fold: shipped as one patch with `/release`; no run journal, `.db` file, render, or file whose name is shell or SQL text is committed; no new Linear projects or tickets; decision-card provenance: a card recording an answer the driver relayed as a correction uses actor `claude-opus-driver` and `decided_by: operator`, a gate autopilot passes stays `decided_by: auto`, and no card uses `decided_by: user`.
 
+### CDT-911
+
+- **AC1.** `TestChiefdShutdownJournalsNoRunEvent` (`control-plane/cmd/chiefd/main_test.go`) is hermetic at the cause: the chiefd child runs with an isolated fixture `HOME` (a fresh directory under the test's temp root, no `.grok/config.toml` or `providers.json`), so its startup `Watch` passes resolve no model server from the host's model config, probe no live model server, and journal no unrelated row. Pre-fix evidence on the run box: with the host `HOME` the first watch pass journals `repair` `target: recovery:model_outage` (`http://studio.4283929.xyz:9236/health: the server is locked — …`), failing `journal rows went 2 → 3` in 9/10 runs; with an empty fixture `HOME` the test passes 20/20 (`-race` included). No retry or longer sleep is added; the test's existing assertions stand unchanged (no new journal row across SIGTERM, no `run_halted` row of any reason, state `running`, lease owner and token unchanged, no page record), and the test is not skipped, deleted, or marked flaky.
+  Verify: bash control-plane/test.sh
+
+- **AC2.** `cd control-plane && go test ./cmd/chiefd -run 'TestChiefdShutdownJournalsNoRunEvent$' -count=20` passes 20/20, both with and without `-race`.
+  Verify: bash control-plane/test.sh
+
+- **AC3.** Under parallel load, `cd control-plane && go test ./... -p 8 -count=1` exits 0 with `TestChiefdShutdownJournalsNoRunEvent` passing.
+  Verify: bash control-plane/test.sh
+
+- **AC4.** [process] `bash control-plane/test.sh` exits 0 (the ship-gate Go lane); no test is skipped without a named reason.
+
+- **AC5.** Scope is this test and the shutdown path it checks only: the diff changes `control-plane/cmd/chiefd/main_test.go` and, only when an event journaled after shutdown is proven in product shutdown code, that shutdown code with the change named in the release note. No UI work, no render, no unrelated test or lane touched; no assertion weakened; no retry or longer sleep added; no test skipped, deleted, or marked flaky.
+
+- **AC6.** [process] Release fold: one patch with `/release`, subject ending `(CDT-911)`; no run journal, `.db` file, render, or file whose name is shell or SQL text is committed; no new Linear projects or tickets; decision-card provenance: a card recording an answer the driver relayed as a correction uses actor `claude-opus-driver` and `decided_by: operator`, a gate autopilot passes stays `decided_by: auto`, and no card uses `decided_by: user`.
+
 ## Scope notes
 
 - Scope is the named flaky tests plus any other test in `control-plane/` that fails for the same root cause (operator answer 1). No new Linear projects or tickets.
@@ -143,6 +162,25 @@ CDT-913 (2026-12-24) reopens the ship-gate foreign-failure class on the run box 
   frame pair and the design lane requires `NOCHANGE=0`. Every other render
   assertion remains unchanged.
 - CDT-913 follow-ups found at scope time: none.
+- CDT-911 spec choice (2026-12-25): the ACs land in SPEC-060 — the failure is
+  test-environment non-hermeticity (a child chiefd reading the host model
+  config and probing a live model server), this spec already assigns
+  `TestChiefdShutdownJournalsNoRunEvent` to CDT-911, and SPEC-044 M8/AC15
+  remains the shutdown contract under test without amendment.
+- CDT-911 scope (operator answer): this test and the shutdown path it checks
+  only; no UI work or renders. The cause is in the test's inherited host
+  `HOME`, not in chiefd's shutdown code: the failing row is the watch's
+  startup pass, and a probe cancelled mid-flight by SIGTERM journaled no row in
+  4/4 runs. If implementation proves an event journaled after shutdown, fix the
+  product shutdown code and name it in the release note.
+- CDT-911 root cause (2026-12-25): `Watch` runs its passes before waiting on its
+  ticker, so the first pass runs immediately at chiefd startup; `ScanModelOutage`
+  resolves `sonnet` through `modelServerBase` (`$HOME/.grok/config.toml` on the
+  run box maps `sonnet` to `http://studio.4283929.xyz:9236/v1`) and probes
+  `<origin>/health`; a locked answer lands `repair` `target: recovery:model_outage`
+  while the test's `before` snapshot predates the child, so the startup row is
+  read as a shutdown write.
+- CDT-911 follow-ups found at scope time: none.
 
 ## MUST
 
@@ -156,6 +194,8 @@ CDT-913 (2026-12-24) reopens the ship-gate foreign-failure class on the run box 
 - The container runner MUST resolve the session uid inside the container from the owner of the mounted host path (or an equivalent mapping landing on the host node uid under rootful and rootless daemons), so a session writes host-owned bind mounts on the rootless run box; the argv guard and mount set stay unchanged.
 - A live container test with a missing precondition MUST skip with a named reason; no live-test assertion may be weakened, and no test deleted or marked flaky.
 - The design-system lane's AC9 render-set rows MUST NOT depend on a render directory left by an earlier run; the lane MUST render its own set into a lane-owned directory through the shared capture path, or SKIP with the missing renderer named. No PNG MAY be committed.
+- The `cmd/chiefd` shutdown test's child chiefd MUST run with an isolated fixture `HOME` (no host `.grok` model config), so its startup watch passes make no live model-server probe and journal no unrelated row; the shutdown assertions MUST stay unchanged.
+- No CDT-911 fix may add a retry or longer sleep, raise a timeout, skip, delete, or mark flaky the test, or weaken an assertion.
 
 ## Test
 
@@ -173,6 +213,9 @@ CDT-913 (2026-12-24) reopens the ship-gate foreign-failure class on the run box 
 - `cd control-plane && PATH=/home/devteam/bin:$PATH DOCKER_HOST=unix:///run/user/2000/docker.sock go test ./... -count=1` — exit 0.
 - `cd control-plane && PATH=/home/devteam/bin:$PATH DOCKER_HOST=unix:///run/user/2000/docker.sock go test ./agent -run 'TestContainer(StateCrossesTheRWStateMountsLive|RunnerStartSteersAndStopsLive|ResumeSurvivesDeathOverTheMountedPathsLive)$' -count=1 -v` — three PASS.
 - `d=$(mktemp -d /tmp/verify.XXXXXX) && TMPDIR="$d" bash control-plane/cmd/chiefd/web/test-chief-design-system.sh` — exit 0; the lane renders its own set, no `/tmp/CDT-890-renders` needed.
+- `cd control-plane && go test ./cmd/chiefd -run 'TestChiefdShutdownJournalsNoRunEvent$' -count=20` — 20/20 pass, with and without `-race`.
+- `cd control-plane && go test ./... -p 8 -count=1` — exit 0 under parallel package load, the named test passing.
+- `bash control-plane/test.sh` — exit 0 (the ship-gate Go lane).
 
 ## Validation
 
@@ -388,6 +431,17 @@ CDT-913 (2026-12-24) reopens the ship-gate foreign-failure class on the run box 
   `devteam:100000:65536`; the daemon reports `name=rootless`.
   `d=$(mktemp -d /tmp/verify.XXXXXX); TMPDIR="$d" bash control-plane/cmd/chiefd/web/test-chief-design-system.sh`
   → exit 1, `234 row(s) pass, 1 fail`: `AC9 the render set /tmp/verify.uwUsgQ/CDT-890-renders/after holds the after-set absent — the capture runs in …/test-chief-shell.sh FAIL`.
+- CDT-911 scope-time evidence (2026-12-25, worktree base `80194bbd`, go1.27.5):
+  `cd control-plane && go test ./cmd/chiefd -run 'TestChiefdShutdownJournalsNoRunEvent$' -count=10`
+  → 9 FAIL (`main_test.go:313: journal rows went 2 → 3 across the shutdown, want no write`);
+  the added row is a `repair` row with payload target `recovery:model_outage` and
+  detail `http://studio.4283929.xyz:9236/health: the server is locked — …`, written
+  by the first `Watch` pass (`/home/devteam/.grok/config.toml` maps
+  `[model."sonnet"] base_url = "http://studio.4283929.xyz:9236/v1"`). Same test
+  with an empty fixture `HOME` (no `~/.grok/config.toml`): `-count=20` → `ok`
+  (1.812 s); `-count=20 -race` → `ok` (23.421 s). Probe cancelled mid-flight: a
+  fixture `HOME` pointing `sonnet` at a slow test HTTP server, SIGTERM 50 ms after
+  serving → 4/4 runs rows `2 → 2` (no row), so no shutdown-code write.
 
 ## Version History
 
@@ -397,3 +451,4 @@ CDT-913 (2026-12-24) reopens the ship-gate foreign-failure class on the run box 
 | 2026-12-21 | CDT-891: scoped — ACs confirmed and rewritten from the filed ticket plus the 2026-12-21 evidence: the 2026-12-21 ship-gate failure was on `9fe6f391` (pre-CDT-866, `bind: invalid argument`); on master the shim idle tests expose a real `server.write` clear-after-write race (`status idle = false, want true`, 2/30 under CPU saturation) and the four tests still carry wall-clock readiness/poll deadlines. AC1 [process] runs the full suite five times under council-length `TMPDIR`; AC2 pins the write-clear ordering fix; AC3 replaces the deadlines with event waits; AC4 requires one mutation proof per group. |
 | 2026-12-22 | CDT-893: scoped (light) — CI red since v2.10.16 because the `control-plane` job runs `go test ./...` as UID 0 in the G-02 image and `control-plane/chief/cdt888_ack_test.go:367` blocks the acknowledgment-record write with `os.Chmod(path, 0o444)`, which UID 0 writes through (reproduced under UID 0: `the verb answered 202 {"acknowledged":[3],"run_id":"CDT-888-ack-ro"} on a record it cannot write, want an error`). The companion `TestAcknowledgeWithAnUnreadableRecordKeepsPaging` (`0o000`) passes vacuously under UID 0. New `### CDT-893` AC1–AC6: the two ack tests make the record path a directory (root-proof `EISDIR`) with fail-fast probes and no chmod/mode bits (AC1/AC3); the tests keep the product assertions (error status not 2xx, unacknowledged correction, `needs_operator: true`, no product change) (AC2); the `control-plane/` sweep disposes every chmod/mode site, removes `TestOutputTailBoundedAndReadOnly`'s `0o444` chmod, limits the diff to `control-plane/` test files (AC4); the control-plane step passes as UID 0 in the same G-02 image with no `--user` (AC5, [process]); and one patch ships via `/release` with CI green on the release commit after push (AC6, [process]). |
 | 2026-12-24 | CDT-913: scoped (light) — run-box gate failures on unmodified master (`442dc684`): (a) the three live container tests fail because the session prelude's `setpriv --reuid=2000 --regid=2000` lands on host subuid 102000 under the rootless daemon (container uid 0 = host uid 2000), so it cannot write the host-owned bind mounts; (b) `test-chief-design-system.sh` AC9 reads `${TMPDIR}/CDT-890-renders` left by an earlier capture and fails `absent` in a fresh council `TMPDIR`. New `### CDT-913` AC1–AC5: fix the session uid resolution to land on the host node uid under rootful and rootless daemons with a deterministic pin, live assertions unchanged and named-reason skips only (AC1); the design-system lane renders its own set through the shared `test-shots-lib.sh` capture loop into a lane-owned dir, skipping only with a named missing renderer (AC2); `bash control-plane/test.sh` and `go test ./... -count=1` exit 0 on the run box (AC3, [process]); diff scope is the uid mapping, the container tests, the design-system lane, and the shared capture path (AC4); one patch via `/release`, no journal/`.db`/render/SQL-named file committed (AC5, [process]). Spec choice: SPEC-060, not SPEC-051; committed render fixtures rejected. |
+| 2026-12-25 | CDT-911: scoped (light) — `TestChiefdShutdownJournalsNoRunEvent` fails on the run box because the exec'd chiefd child inherits the host `HOME`, resolves `sonnet` through `$HOME/.grok/config.toml` to the live model server, and its first `Watch` pass journals `repair` `target: recovery:model_outage` when the server answers locked (9/10 runs `journal rows went 2 → 3`; passes 20/20 with empty fixture `HOME`, `-race` included). New `### CDT-911` AC1–AC6: the child runs with an isolated fixture `HOME` so no host model config read or live probe lands an unrelated row, assertions unchanged and no retry/sleep (AC1); 20 runs with and without `-race` (AC2); `go test ./... -p 8 -count=1` under parallel load (AC3, `Verify: bash control-plane/test.sh`); `bash control-plane/test.sh` exits 0 (AC4, [process]); scope is the test and shutdown path only, product change only if a shutdown event is proven (AC5); one patch via `/release` with no journal/`.db`/render/SQL-named file committed and decision-card provenance (AC6, [process]). Spec choice: SPEC-060; SPEC-044 M8/AC15 stays the contract under test. |
