@@ -1535,7 +1535,7 @@ MARKER="$ROOT/.claude/handoff/.rescue-pointer.json"
 [ -f "$MARKER" ] || exit 0
 
 json_field() {
-  sed -n -e 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\).*/\1/p' "${2:--}" | sed -n '1p'
+  sed -n -e 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\).*/\1/p' "${@:2}" | sed -n '1p'
 }
 
 EVENT=""

@@ -35,6 +35,14 @@ if ! bash -n "$HOOK"; then
 fi
 chmod +x "$HOOK"
 
+# AC1: no sed invocation may use a bare "-" file operand.
+if grep -qF '"${2:--}"' "$HOOK" || \
+   grep -qE 'sed .*[[:space:]]-[[:space:]]*($|\|)' "$HOOK"; then
+  bad "AC1 extracted template has a sed '-' file operand"
+else
+  ok
+fi
+
 REPO="$WORK/repo"
 HDIR="$REPO/.claude/handoff"
 SID="00000000-0000-4000-8000-00000000cafe"
@@ -243,13 +251,32 @@ fi
 
 # The portable shell/sed path also builds the pointer without jq or python3.
 SHELL_FARM="$WORK/shell-bin"
-path_farm "$SHELL_FARM" bash git rm dirname date head cat grep wc sed awk || exit 1
+path_farm "$SHELL_FARM" bash git rm dirname date head cat grep wc awk || exit 1
+REAL_SED=$(command -v sed 2>/dev/null) || exit 1
+cat > "$SHELL_FARM/sed" <<EOF || exit 1
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [ "\$arg" = "-" ]; then
+    printf 'sed: -: No such file or directory\\n' >&2
+    exit 1
+  fi
+done
+exec "$REAL_SED" "\$@"
+EOF
+chmod +x "$SHELL_FARM/sed" || exit 1
 fresh_marker
 run_closed "$REPO" '{"hook_event_name":"SessionStart"}' __NOARG__ "$SHELL_FARM"
 if [ "$RUN_RC" -eq 0 ] && pointer_ok && [ ! -f "$MARKER" ]; then
   ok
 else
   bad "AC3/AC4 shell fallback SessionStart: rc=$RUN_RC out=$RUN_OUT err=$RUN_ERR"
+fi
+fresh_marker
+run_closed "$REPO" '{"hook_event_name":"PostCompact"}' __NOARG__ "$SHELL_FARM"
+if [ "$RUN_RC" -eq 0 ] && pointer_ok && [ -f "$MARKER" ]; then
+  ok
+else
+  bad "AC3/AC4 shell fallback PostCompact keeps: rc=$RUN_RC out=$RUN_OUT err=$RUN_ERR"
 fi
 fresh_marker
 run_closed "$REPO" "" post-compact "$SHELL_FARM"

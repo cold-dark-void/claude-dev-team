@@ -292,6 +292,47 @@ Everything needed to get the dev-team running in a new or existing project. Incl
   (driver correction actor `claude-opus-driver` with `decided_by: operator`;
   autopilot-passed gates `decided_by: auto`; never `user`).
 
+### CDT-916
+
+- **AC1.** The `rescue-pointer.sh` template extracted from
+  `skills/init-orchestration/SKILL.md` Step 4f passes no `-` file operand to
+  any command: `json_field` reads stdin with no file operand when no file
+  argument is given (no `"${2:--}"`), a file argument still reads that marker
+  file, and the awk fallback (`rescue_stale_shell`) names no `-` file and
+  reads no file operand. A grep assertion over the extracted template finds no
+  `-` file operand.
+  Verify: bash skills/init-orchestration/rescue-pointer-test.sh
+- **AC2.** The shell-fallback cases run with a sed wrapper in the PATH farm
+  that rejects `-` as a file name (non-zero exit, `No such file or directory`):
+  closed-stdin `SessionStart` consumes the marker, `PostCompact` keeps it, the
+  argument path prints the pointer line, and a stale marker is deleted — all
+  with the wrapper's `sed` on `PATH`, so a GNU-only `-` operand fails on Linux
+  too.
+  Verify: bash skills/init-orchestration/rescue-pointer-test.sh
+- **AC3.** CDT-915 behavior is unchanged by the fix: the suite keeps the 1 s
+  bounded read, the argument path, the no-python3 path, fail-open and
+  stale-marker deletion, the registrations, and the `check-hook-templates.sh`
+  gate, all passing.
+  Verify: bash skills/init-orchestration/rescue-pointer-test.sh
+- **AC4.** [process] Release fold: after pushing the patch release, the driver
+  verifies that the `macos` CI job is green for this release and that chiefd's
+  post-release watch deploys chiefd and the plugin by itself (no `classify:
+  blocked`), attaching the reading to Linear CDT-916.
+- **AC5.** [process] Post-deploy gate: the driver refreshes this repo's local
+  `.claude/hooks/rescue-pointer.sh` and `.claude/settings.json` registrations
+  from the new template, verifies the refreshed hook carries no `-` file
+  operand, and checks that a session start is not delayed by the hook;
+  attaches the reading to Linear CDT-916.
+- **AC6.** [process] Shipped as one patch release with `/release` (CHANGELOG
+  `### vX.Y.Z` plus `plugin.json` and `package.json` versions), with
+  `skills/init-orchestration/rescue-pointer-test.sh`,
+  `skills/handoff/precompact-test.sh`, and `skills/doctor/test.sh` green; no
+  new user-invocable Surface; the `caseP21` no-selector v2.10.37 macOS failure
+  is treated as a flake to confirm and the runner test is unchanged unless it
+  reproduces locally; decision cards follow the operator answers (driver
+  correction actor `claude-opus-driver` with `decided_by: operator`;
+  autopilot-passed gates `decided_by: auto`; never `user`).
+
 ## Scope notes
 
 - Spec home: `specs/core/SPEC-005-team-bootstrap.md` `### CDT-915` AC1–AC11;
@@ -315,11 +356,19 @@ Everything needed to get the dev-team running in a new or existing project. Incl
 - Out of scope: other startup delays in the same session (Linear MCP init,
   first-token latency), PreCompact capture and the marker schema, `/handoff`,
   SPEC-018 M12/M14/M15/M17/M18, and any new user-invocable Surface.
+- CDT-916 scope: the only copy of the hook body is the Step 4f template in
+  `skills/init-orchestration/SKILL.md`; `skills/handoff/precompact-test.sh`
+  and `skills/doctor/test.sh` read the live hook or registration text and need
+  no edit. The macOS lane cannot run locally — the sed wrapper that rejects
+  `-` is the Linux proof of BSD-sed portability. The local hook refresh is
+  driver/operator verified (AC5). Out of scope: the `caseP21` no-selector
+  runner test unless it reproduces locally.
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-25 | CDT-916: scoped (light) — `### CDT-916` AC1–AC6 added: `rescue-pointer.sh` template reads stdin with no `-` file operand on GNU and BSD sed (Step 4f `json_field` and awk fallback), the test suite runs the shell-fallback cases with a sed wrapper that rejects `-`, and CDT-915 timing/argument/no-python behavior is unchanged; patch release with macOS CI green and driver-verified post-deploy local hook refresh. No AC rule removed. Status stays ACTIVE. |
 | 2026-12-25 | CDT-915: scoped (light) — `### CDT-915` AC1–AC11 added: `rescue-pointer.sh` never blocks on stdin EOF (no argument bounded to 1 s on stock macOS; event passed as `session-start` / `post-compact` argument), parses the event without python3, and skips python on the no-marker and argument paths; `skills/init-orchestration/SKILL.md` Step 4f template and both registrations carry the argument form; handoff/doctor tests updated; patch release and post-deploy local hook refresh. Behavioral owner SPEC-018 M16. No AC rule removed. Status stays ACTIVE. |
 | 2026-12-25 | CDT-915 rework: AC7 Verify amended to `bash skills/init-orchestration/rescue-pointer-test.sh`; that suite now invokes the real-tree `check-hook-templates.sh` gate so AC7 remains observable when shellcheck is absent. |
 | 2026-12-14 | CDT-827: the plugin self-edit allow set gains `Edit(/package.json)` — the root `package.json` is a version surface the `/release` Step 3 bump must edit classifier-safely, so it is seeded under the same plugin-marker condition as `Edit(/CHANGELOG.md)` and `Edit(/.claude-plugin/plugin.json)` (SPEC-010 `### CDT-827` AC7). `Edit(/.claude/hooks/**)` stays unconditional. |
