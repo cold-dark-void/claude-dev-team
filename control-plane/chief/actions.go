@@ -110,11 +110,11 @@ func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) 
 			"%w: run %s is halted:%s with budget %d spent; retry it",
 			ErrResumeSpent, runID, st.Halt.Reason, st.Halt.Budget)
 	}
-	host, sessionID, err := c.resumeRoute(ctx, runID, haltedResumeWording)
+	host, sessionID, premise, err := c.resumeRoute(ctx, runID, haltedResumeWording)
 	if err != nil {
 		return ResumeResult{}, err
 	}
-	return c.spawnResume(ctx, st, host, sessionID)
+	return c.spawnResume(ctx, st, host, sessionID, premise)
 }
 
 // resumeWording names the three refusals the resume preamble answers, in the
@@ -142,31 +142,32 @@ var (
 	}
 )
 
-// resumeRoute resolves the two inputs one resume spawn needs, both read from
+// resumeRoute resolves the three inputs one resume spawn needs, all read from
 // the journal and never from the in-memory capture a restart loses: the host the
-// run's start record names (resumeWork) and the session id its agent.session
-// rows name (takeoverSessionID). Every refusal is w's own, wrapped in the
-// sentinel the surface answers with.
+// run's start record names (resumeWork), the session id its agent.session rows
+// name (takeoverSessionID), and the premise its newest agent.premise row carries
+// — the text every continue prompt names (SPEC-054 ### CDT-912 AC1). Every
+// refusal is w's own, wrapped in the sentinel the surface answers with.
 func (c *Chief) resumeRoute(ctx context.Context, runID string, w resumeWording) (
-	host hostadapter.Host, sessionID string, err error) {
-	host, _, err = c.resumeWork(ctx, runID)
+	host hostadapter.Host, sessionID, premise string, err error) {
+	host, premise, err = c.resumeWork(ctx, runID)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if host == "" {
-		return "", "", fmt.Errorf("%w: %s", ErrNotResumable, fmt.Sprintf(w.noHost, runID))
+		return "", "", "", fmt.Errorf("%w: %s", ErrNotResumable, fmt.Sprintf(w.noHost, runID))
 	}
 	if !hostadapter.ResumeRoute(host) {
-		return "", "", fmt.Errorf("%w: %s", ErrNotResumable, fmt.Sprintf(w.noRoute, host))
+		return "", "", "", fmt.Errorf("%w: %s", ErrNotResumable, fmt.Sprintf(w.noRoute, host))
 	}
 	sessionID, err = c.takeoverSessionID(ctx, runID)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if sessionID == "" {
-		return "", "", fmt.Errorf("%w: %s", ErrNoJournaledSession, fmt.Sprintf(w.noSess, runID))
+		return "", "", "", fmt.Errorf("%w: %s", ErrNoJournaledSession, fmt.Sprintf(w.noSess, runID))
 	}
-	return host, sessionID, nil
+	return host, sessionID, premise, nil
 }
 
 // spawnResume is the resume's one spawn leg: the CDT-760 seam under
@@ -177,16 +178,28 @@ func (c *Chief) resumeRoute(ctx context.Context, runID string, w resumeWording) 
 // park that recorded its blockers names every item; a halt records none, so the
 // prompt names the class, and the adapter gates the prompt on the
 // loaded-session route alone.
+//
+// The one exception is the resume of a run halted premise_undelivered whose
+// journal carries a premise (SPEC-054 ### CDT-912 AC2): the session that comes
+// back never took its premise, so it is owed the premise frame as its first
+// turn, not the continue prompt — the verb carries the journaled text and no
+// prompt. A premise_undelivered run whose journal records no premise falls back
+// to the prompt; every other resume carries it.
 func (c *Chief) spawnResume(ctx context.Context, st *journal.State,
-	host hostadapter.Host, sessionID string) (ResumeResult, error) {
+	host hostadapter.Host, sessionID, premise string) (ResumeResult, error) {
 	runID := st.RunID
 	since := st.LastSeq
-	errc := c.startSupervisedResume(runID, hostadapter.ResumeRequest{
+	req := hostadapter.ResumeRequest{
 		RunID: runID, Ticket: st.Ticket, Workflow: st.Workflow, Model: st.Model,
 		Host: host, SessionID: sessionID, OperatorResume: true,
-		ContinuePrompt: continuePrompt(st),
-		Idle:           c.resumeIdleSeed(ctx, st),
-	})
+		Idle: c.resumeIdleSeed(ctx, st),
+	}
+	if st.Halt != nil && st.Halt.Reason == run.ReasonPremiseUndelivered && premise != "" {
+		req.Premise = premise
+	} else {
+		req.ContinuePrompt = continuePrompt(st, runID, st.Ticket, premise)
+	}
+	errc := c.startSupervisedResume(runID, req)
 	if err := c.resumeWatch(ctx, runID, since, errc); err != nil {
 		return ResumeResult{}, err
 	}
@@ -226,11 +239,11 @@ func (c *Chief) resumeIdleSeed(ctx context.Context, st *journal.State) *bool {
 // ways forward after that halt are the resume of the same session and a retry.
 func (c *Chief) resumeSuspended(ctx context.Context, st *journal.State) (ResumeResult, error) {
 	runID := st.RunID
-	host, sessionID, err := c.resumeRoute(ctx, runID, parkedResumeWording)
+	host, sessionID, premise, err := c.resumeRoute(ctx, runID, parkedResumeWording)
 	if err != nil {
 		return ResumeResult{}, err
 	}
-	return c.spawnResume(ctx, st, host, sessionID)
+	return c.spawnResume(ctx, st, host, sessionID, premise)
 }
 
 // continuePrompt words the one prompt a loaded session is owed (SPEC-054 AC8):
@@ -238,21 +251,35 @@ func (c *Chief) resumeSuspended(ctx context.Context, st *journal.State) (ResumeR
 // comes back with no turn is the S41 idle shape — a run that reported progress
 // for hours with nothing running behind it.
 //
+// The prompt opens by naming the session's own work (SPEC-054 ### CDT-912 AC1):
+// the run id, the ticket id when the run claims one, and the exact journaled
+// premise command when the journal records one. A ticketless run invents no
+// ticket id, and a run whose journal records no premise names no empty premise
+// phrase — the session is never told to look for a ticket it does not have.
+//
 // A park that recorded what its unload ended names every item by its own name
 // (AC4's list). A park that recorded none, a resume whose record names none (the
 // takeover's re-spawn, the upgrade fallback), and a nil state all name the class:
 // `session/load` restores neither a subagent nor a background shell, so the
 // parent checks what was in flight either way.
-func continuePrompt(st *journal.State) string {
+func continuePrompt(st *journal.State, runID, ticket, premise string) string {
+	lead := "You are chiefd run " + runID
+	if ticket != "" {
+		lead += " working ticket " + ticket
+	}
+	if premise != "" {
+		lead += " (`" + premise + "`)"
+	}
+	lead += ". "
 	const frame = "Chief unloaded and restarted your runner, then loaded this session " +
 		"back with session/load. "
 	const tail = "Nothing of them is still running. Report what was in flight, restart " +
 		"what the work still needs, and continue the ticket now — your turn starts here."
 	if st != nil && st.Suspend != nil && len(st.Suspend.Lost) > 0 {
-		return frame + "The unload ended these session items, which session/load cannot " +
+		return lead + frame + "The unload ended these session items, which session/load cannot " +
 			"restore: " + blockerList(st.Suspend.Lost) + ". " + tail
 	}
-	return frame + "Any subagent and any background shell the session was running ended " +
+	return lead + frame + "Any subagent and any background shell the session was running ended " +
 		"with it, and session/load restores neither kind. " + tail
 }
 

@@ -3415,8 +3415,8 @@ func (a *Agent) deliverPremise(ctx context.Context, m *run.Machine, token int64,
 		pending: func(st *journal.State, _ string) *journal.RecordedEffect {
 			return premisePending(st)
 		},
-		closed: func(st *journal.State, _ string) bool {
-			return premiseClosed(st)
+		closed: func(st *journal.State, key string) bool {
+			return premiseClosed(st, key)
 		},
 		rowParts: func(row *journal.RecordedEffect, text string, attempt int) (string, int) {
 			rowText, rowAttempt := premiseRowParts(row.Intent)
@@ -3488,13 +3488,43 @@ func premisePayload(text string, attempt int, sessionID string) map[string]any {
 
 // premiseClosed reports whether a premise pair already closed for this run —
 // the session's first turn landed, so no attempt sends a second one.
-func premiseClosed(st *journal.State) bool {
+//
+// Only a delivered close closes an attempt. A close that names the premise
+// undelivered — the no-turn record (SPEC-044 ### CDT-884 AC4) and the bare
+// `delivered: false` of the bounded session-id settle (prompt.go's
+// settlePrompt) alike — says the session never took the premise, so it closes
+// its own key only and the resumed attempt re-delivers past it
+// (SPEC-054 ### CDT-912 AC2).
+func premiseClosed(st *journal.State, key string) bool {
 	for _, e := range st.Effects {
-		if e.Effect == EffectPremise && !e.Pending() {
-			return true
+		if e.Effect != EffectPremise || e.Pending() {
+			continue
 		}
+		if e.Key != key && !premiseDelivered(e.Outcome) {
+			continue
+		}
+		return true
 	}
 	return false
+}
+
+// premiseDelivered reports the close of a closed agent.premise outcome as a
+// turn the session took. The write-side close names it `delivered: true`;
+// every `delivered: false` close — the no-turn record and the session-id
+// settle — names no delivery. An empty or unparsable outcome stands as
+// delivered: it is not a record of a premise that went undelivered, and the
+// shipped rule never re-sends past it.
+func premiseDelivered(outcome []byte) bool {
+	if len(outcome) == 0 {
+		return true
+	}
+	var o struct {
+		Delivered bool `json:"delivered"`
+	}
+	if json.Unmarshal(outcome, &o) != nil {
+		return true
+	}
+	return o.Delivered
 }
 
 // premisePending returns the run's unanswered premise intent: the crash

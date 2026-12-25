@@ -565,11 +565,15 @@ func TestResumeOperatorHaltSpendsNoBudget(t *testing.T) {
 // prompt — a halt records no suspension list — rides the loaded-session route.
 // A headless argv resume replays the session inside the host CLI and carries
 // no prompt (the adapter's gate).
+//
+// AC1 (SPEC-054 ### CDT-912): the prompt opens by naming the run id, the ticket
+// id, and the exact journaled premise command.
 func TestTheResumeOfAHaltedRunCarriesTheContinuePrompt(t *testing.T) {
 	eng := newEngine(t)
 	ag := &actionsAgent{}
 	c := newActionsChief(t, eng, ag)
-	seedResumableStall(t, eng, "CDT-834-G", "grok", "sess-9")
+	seedResumableStallPremise(t, eng, "CDT-834-G", "grok", "sess-9",
+		run.ReasonStalled, cdt912Premise)
 	seedResumableStall(t, eng, "CDT-834-C", "claude", "sess-9")
 
 	if _, err := c.Resume(context.Background(), "CDT-834-G"); err != nil {
@@ -591,6 +595,17 @@ func TestTheResumeOfAHaltedRunCarriesTheContinuePrompt(t *testing.T) {
 		if !strings.Contains(grokPrompt, want) {
 			t.Errorf("the halted resume's prompt %q names no %q (AC8)", grokPrompt, want)
 		}
+	}
+	for _, want := range []string{"You are chiefd run CDT-834-G", "working ticket CDT-1",
+		"(`" + cdt912Premise + "`)"} {
+		if !strings.Contains(grokPrompt, want) {
+			t.Errorf("the halted resume's prompt %q names no %q (SPEC-054 ### CDT-912 AC1)",
+				grokPrompt, want)
+		}
+	}
+	if !strings.HasPrefix(grokPrompt, "You are chiefd run CDT-834-G") {
+		t.Errorf("the halted resume's prompt %q does not open by naming the run (AC1)",
+			grokPrompt)
 	}
 	if claudePrompt != "" {
 		t.Errorf("the headless argv resume carried a prompt %q; the host CLI replays "+

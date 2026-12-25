@@ -154,6 +154,10 @@ suspend unloads, pause does not.
   background shell and telling it to continue. A resume route that opens a
   fresh session carries no prompt: the upgrade fallback starts a new session,
   which has nothing to continue, and the gate is `spawn.loadsSession()`.
+  Every continue prompt also names the run id, the ticket id, and the
+  journaled premise command (`### CDT-912` AC1), and a resume of a run halted
+  `premise_undelivered` re-sends that premise as the first prompt instead
+  (`### CDT-912` AC2).
 - **M8 — The other verbs keep their shape (D5, AC7).** Stop is valid from
   `suspended`, where the named operator halt is the state's one close; Retry
   refuses from `suspended` with `ErrNotRetryable`, keeping its
@@ -266,6 +270,68 @@ suspend unloads, pause does not.
     session id and the attempt number are the same on both sides of the
     wait. The driver records the evidence on the ticket.
 
+### CDT-912
+
+- **AC1.** The continue prompt names the run, the ticket, and the premise.
+  Every continue prompt chiefd sends after a `session/load` resume — operator
+  Resume of a halted or suspended run and the takeover resume — opens by
+  naming the run id, the ticket id when the run claims one, and the exact
+  journaled premise command (`agent.premise`, e.g.
+  `/orchestrate CDT-911 --tier=light …`) when the journal records one, while
+  keeping the unload frame and the ended subagent/background-shell list (AC8). A run with no
+  ticket names the run id and premise and invents no ticket id; a run whose
+  journal records no premise names the run id and ticket without an empty
+  premise phrase. Proof: the prompt-text tests over both chief resume paths
+  (`TestTheResumeOfAHaltedRunCarriesTheContinuePrompt`,
+  `TestTheTakeoverResumeCarriesTheContinuePrompt`, `control-plane/chief/`)
+  extended to assert the run id, ticket id, and premise command on the prompt
+  text, plus a ticketless and a no-premise case.  
+  Verify: bash control-plane/test.sh
+- **AC2.** Resuming a run halted `premise_undelivered` re-sends the premise as
+  the first prompt. On `POST /v1/runs/{id}/resume` of a run halted
+  `premise_undelivered` that journals a session id and a premise, chiefd
+  sends the exact journaled premise (operator text included) as the loaded
+  session's first turn and sends no continue prompt; the resumed attempt
+  journals a new `agent.premise` pair that closes `delivered: true` on the
+  host's turn-begin witness, and the run continues on its own ticket. In the
+  fake-host test the fake host records every prompt it receives as the
+  session history: after the resume the history holds the premise as the
+  first prompt of the resumed session and holds no continue prompt. Proof: a
+  new `control-plane/chief/cdt912_resume_test.go` (the resume request carries
+  `Premise` equal to the journaled text and an empty `ContinuePrompt`) and a
+  new `control-plane/agent/cdt912_premise_resume_test.go` on the pinned
+  P-GK-PREMISE fake Grok ACP host (the frame the child reads is the premise,
+  one `agent.premise` pair closes on the witness, no `agent.continue` pair
+  lands).  
+  Verify: bash control-plane/test.sh
+- **AC3.** Scope boundary and unchanged shipped surfaces: the diff changes only
+  the continue prompt text and the resume path for `premise_undelivered`
+  (plus tests and spec); CDT-909's premise wait (`DefaultPremiseTurnBeginWait`,
+  `premiseTurnBeginWait`, `premise_turn_begin_wait_s`) and the start and retry
+  paths are unchanged; a resume of a run whose premise was delivered still
+  sends the continue prompt and not the premise; a `premise_undelivered` run
+  with no journaled session still refuses with `ErrNoJournaledSession` as
+  shipped; no new event kind, no new halt reason, no UI route or page change,
+  no render produced, and no PNG read.  
+  Verify: bash control-plane/test.sh
+- **AC4.** Spec and docs truth: `SPEC-054` M7 names the run id, ticket id, and
+  premise naming on every continue prompt and the premise re-send on a
+  `premise_undelivered` resume, `### CDT-912` carries these ACs, and
+  `bash skills/docs-drift/test.sh` passes.  
+  Verify: bash skills/docs-drift/test.sh
+- **AC5.** [process] Post-deploy driver verification: after release, the driver
+  resumes on the live chiefd a run halted `premise_undelivered` via
+  `POST /v1/runs/{id}/resume` and verifies the loaded session received its own
+  ticket's premise and works its own ticket (the session history holds the
+  premise; no other ticket was acted on), attaching the run id, ticket id,
+  premise text, and reading to Linear CDT-912.
+- **AC6.** [process] Release fold: released as one patch with `/release` and a
+  subject ending `(CDT-912)`; no run journal, `.db` file, render, or file whose
+  name is shell or SQL text is committed; no `/epic` or Linear project, ticket,
+  or build child is created; a gate autopilot passes stays `decided_by: auto`,
+  a card recording a driver correction uses actor `claude-opus-driver` and
+  `decided_by: operator`, and no card uses `decided_by: user`.
+
 ## Test
 
 - `control-plane/journal/replay_test.go` — the replay half of M1/M2: the park
@@ -306,6 +372,21 @@ suspend unloads, pause does not.
 - `control-plane/cmd/chiefd/web_test.go` — the served-page pins: the verb gate
   table, the button order that keeps Stop last on every surface, and the
   suspended state's mark, label, and single colour (AC7).
+- `control-plane/chief/cdt912_resume_test.go` — the resume's premise readings: the
+  `premise_undelivered` resume carries the exact journaled premise and no continue
+  prompt (past the no-turn record and past the bare `delivered: false` the bounded
+  session-id settle leaves), the no-premise fallback, the no-session refusal, and
+  the prompt's run/ticket/premise lead on the halted, parked, ticketless, and
+  no-premise run (CDT-912 AC1, AC2, AC3).
+- `control-plane/agent/cdt912_premise_resume_test.go` — the resumed attempt on the
+  pinned probe P-GK-PREMISE host: its `agent.premise` pair closes `delivered: true`
+  on the turn-begin witness, the resumed session's own history holds the premise as
+  its one prompt, and no `agent.continue` pair lands (CDT-912 AC2).
+- `control-plane/hostadapter/hostadapter_test.go`
+  `TestTheResumeCarriesThePremiseOrThePromptNeverBoth` — the seam: the premise
+  reaches `agent.StartRequest` with no prompt on the `session/load` route, the
+  prompt reaches it with no premise, and a headless route that loads no session
+  carries neither (CDT-912 AC1, AC2; AC8's gate).
 
 ## Validation
 
@@ -331,6 +412,14 @@ suspend unloads, pause does not.
 - **AC9 — [process] open.** The post-deploy driver check (suspend a live run,
   wait 30 minutes, resume, compare the session id and the attempt number) runs
   after release and records its evidence on the ticket.
+- **CDT-912 AC1, AC2, AC3 — the Go lane.** `bash control-plane/test.sh` exits 0
+  on `feat/CDT-912` (2026-12-24): 17 `ok` package lines, no `FAIL` line. The
+  `### CDT-912` proofs pass in the same run, including both undelivered-close
+  shapes of the resume (the no-turn record and the bare `delivered: false` the
+  bounded session-id settle leaves) and the adapter seam's premise/prompt pin.
+- **CDT-912 AC4 — the docs gate.** `bash skills/docs-drift/test.sh` reports 155
+  passed, 0 failed, `VERIFY exit=0` (2026-12-24), and `bash tools/spec-lint.sh`
+  names no finding on this spec.
 - **The spec gate.** `bash tools/spec-lint.sh` reports 0 findings on this
   branch after this section's amendment (2026-12-15), the state
   `skills/orchestrate/ticket-class-receipts-test.sh` AC9 compares.
@@ -357,6 +446,8 @@ suspend unloads, pause does not.
 
 | Date | Change |
 |------|--------|
+| 2026-12-24 | CDT-912 implemented (Tech Lead round: F1–F3). Every continue prompt opens by naming the run id, the ticket id when the run claims one, and the exact journaled premise command (AC1); the resume of a run halted `premise_undelivered` carries that premise with no continue prompt, and the resumed attempt re-delivers past any `delivered: false` close — the no-turn record and the bare close the bounded session-id settle leaves alike (AC2); the adapter seam drops the continue prompt when the resume carries a premise, and a `premise_undelivered` run with no journaled session keeps refusing (AC3). `## Test` names the three proof files. No AC rule removed. |
+| 2026-12-24 | CDT-912: scoped (light) — `### CDT-912` AC1–AC6 added: every continue prompt names the run id, the ticket id, and the journaled premise command; resuming a run halted `premise_undelivered` re-sends the full journaled premise as the first prompt instead of the continue prompt; AC3 scope boundary and unchanged premise wait (CDT-909); AC4 spec/docs truth; AC5 `[process]` post-deploy driver check; AC6 `[process]` patch release and commit hygiene. M7 amended with the pointer. No AC rule removed. |
 | 2026-12-17 | CDT-834 TL review (doc-only, three wording fixes; no AC text, no code change). D5/M8: dropped the "Retry is valid from `suspended`" claim — the shipped verb refuses from `suspended` with `ErrNotRetryable` (`chief.Retry` keeps its `failed`-and-named-halt domain), and the way forward from a park is Stop → `halted:operator_halt` → Retry, or Resume. M4 (F2): the park's fold persists the park and frees the slot and lease; run-file removal is the runner leg after the fold (`agent.unloadParkedRunner` → `removeRunFiles`). M7 (F3): the continue prompt rides the `session/load` routes only — the park's, the takeover's, and the operator halt's where the route loads; the upgrade fallback's fresh-session route carries none, gated by `spawn.loadsSession()`. The UI gate and its `web_test` proofs already matched the text and are unchanged. |
 | 2026-12-15 | CDT-834 QA bounce (qa_bounces=1): the spec carries the three required sections SPEC-008 asks `skills/spec-tooling/check-format.sh` for and this file never had — `## MUST` (M1–M9, the normative reading of D1–D6 and AC1–AC8), `## Test` (the landed proof files, package by package, with what each pins), and `## Validation` (the dated evidence per AC, the AC4 vacuous-check state, and the open AC9 driver check). Content is derived from what the spec already says; no AC text changed. `bash tools/spec-lint.sh` goes to 0 findings. |
 | 2026-12-15 | CDT-834 implemented: the AC4 and AC5 `Proof:` lines name the tests as they landed — AC4 names `TestSuspendNamesTheSessionBlockers` (its body carries both the named refusal and the `force=true` record of the lost items) plus the boundary report's own proofs `TestSuspendBlockersReadsTheRunnersBoundary` and `TestSuspendBlockersIsVacuousWithoutAReading` (`control-plane/agent/`); AC5 names `TestResumeFromSuspendedAsksForASlotAndWaits` (`control-plane/queue/`). The spec is synced to the code; no test was renamed. |

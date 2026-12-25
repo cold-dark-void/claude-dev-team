@@ -168,6 +168,16 @@ func TestResumeFromSuspendedLoadsTheSameSession(t *testing.T) {
 			t.Errorf("the AC8 prompt %q names no %s", call.Request.Continue, want)
 		}
 	}
+	// AC1 (SPEC-054 ### CDT-912): the parked run's prompt opens by naming its own
+	// run and ticket, and names no premise phrase the journal cannot back.
+	if want := "You are chiefd run CDT-834 working ticket " + takeoverTicket + ". "; !strings.HasPrefix(call.Request.Continue, want) {
+		t.Errorf("the parked run's prompt %q does not open with %q (AC1)",
+			call.Request.Continue, want)
+	}
+	if strings.Contains(call.Request.Continue, "(`") {
+		t.Errorf("the parked run's prompt %q names a premise the journal records none of",
+			call.Request.Continue)
+	}
 
 	// The journal proof: one claim row (the seed's), one resume row, and the
 	// same attempt on the other side.

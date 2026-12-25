@@ -288,6 +288,14 @@ type ResumeRequest struct {
 	// route alone: a headless argv resume replays the session inside the host
 	// CLI, and a route that opens a fresh session has nothing that ended.
 	ContinuePrompt string
+	// Premise is the journaled work premise a resume of a run halted
+	// premise_undelivered re-sends as the loaded session's first turn
+	// (SPEC-054 ### CDT-912 AC2): the session that comes back never took its
+	// premise, so it is owed the premise frame, not the continue prompt, and
+	// the two ride one resume never together. A resume that carries a premise
+	// gates the host's first-turn frame as a start does. Empty on every other
+	// resume.
+	Premise string
 	// Idle is the session's idle reading at the moment of the resume
 	// (SPEC-044 ### CDT-860 AC3): the loaded session whose turn the host ended
 	// mid-turn streams no boundary frame of its own, so a fresh capture would
@@ -347,19 +355,23 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 		// names no boundary source ignores the seed.
 		cap.NoteIdleSeed(*req.Idle)
 	}
-	// CDT-665 M16: the resume carries no premise text — the resumed session
-	// continues a session that already opened — yet it carries the host's
-	// first-turn renderer, because this verb is also a takeover re-adoption
-	// (SPEC-044 AC3/CDT-661): a premise row the dead stint left PENDING is
-	// performed by the re-spawn, from the text that row carries.
-	premiseFrame, err := premiseFrameOf(req.Host, "")
+	// CDT-665 M16: a resume carries no premise text of its own — the resumed
+	// session continues a session that already opened — yet it carries the
+	// host's first-turn renderer, because this verb is also a takeover
+	// re-adoption (SPEC-044 AC3/CDT-661): a premise row the dead stint left
+	// PENDING is performed by the re-spawn, from the text that row carries.
+	// The one resume that carries text is the premise_undelivered re-send of
+	// SPEC-054 ### CDT-912 AC2, and req.Premise gates its first-turn frame
+	// exactly as a start's does.
+	premiseFrame, err := premiseFrameOf(req.Host, req.Premise)
 	if err != nil {
 		return nil, err
 	}
 	start := agent.StartRequest{
 		RunID: req.RunID, Ticket: req.Ticket, Workflow: req.Workflow,
 		Model: req.Model, Command: spawn.Command, Args: spawn.Args,
-		PremiseFrame: premiseFrame, OperatorResume: req.OperatorResume,
+		Premise: req.Premise, PremiseFrame: premiseFrame,
+		OperatorResume: req.OperatorResume,
 		// The re-spawn's child is a new agent on the host's transport, so the
 		// handshake rides it too (SPEC-044 CDT-679 AC1) — the handshake of
 		// the transport this argv starts, never the host's start handshake on
@@ -381,7 +393,11 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 	// and background shells the unload ended. A headless argv resume replays the
 	// session inside the host CLI, and CDT-760 AC1's fallback opens a session
 	// that never had them, so neither carries a prompt.
-	if spawn.loadsSession() {
+	//
+	// A resume that carries a premise carries no prompt (SPEC-054 ### CDT-912
+	// AC2): the session that never took its premise is owed the premise, and the
+	// two ride one resume never together — the premise wins the seam.
+	if spawn.loadsSession() && req.Premise == "" {
 		start.Continue = req.ContinuePrompt
 		start.ContinueFrame = premiseFrame
 	}

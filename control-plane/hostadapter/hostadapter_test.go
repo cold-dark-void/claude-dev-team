@@ -892,6 +892,78 @@ func TestStartAndResumeCarryTheRendererWithNoPremise(t *testing.T) {
 	}
 }
 
+// SPEC-054 ### CDT-912 AC2 at the adapter seam: the premise a
+// premise_undelivered resume re-sends travels to the node agent as the spawn's
+// own premise, with the host's first-turn renderer gated exactly as a start's
+// is, and no continue prompt rides it. The prompt leg is the other half: on the
+// loaded-session route the prompt lands and no premise does, and on a route that
+// loads no session (SPEC-054 AC8's gate) the prompt is dropped.
+func TestTheResumeCarriesThePremiseOrThePromptNeverBoth(t *testing.T) {
+	const prompt = "You are chiefd run run-1 working ticket CDT-648. Chief unloaded " +
+		"and restarted your runner."
+
+	// The premise leg on the Grok `session/load` route.
+	f := &fakeAgent{}
+	req := resumeReq(HostGrok)
+	req.Premise = testPremise
+	req.ContinuePrompt = prompt
+	if _, err := newFakeAdapter(f).Resume(context.Background(), nil, req); err != nil {
+		t.Fatalf("Resume(grok) with the premise: %v", err)
+	}
+	got := f.lastStart()
+	if got.Premise != testPremise {
+		t.Errorf("the load-route resume carried premise %q, want the journaled text: %q",
+			got.Premise, testPremise)
+	}
+	if got.Continue != "" {
+		t.Errorf("the premise resume carried the continue prompt %q; the session that "+
+			"never took its premise is owed the premise (AC2)", got.Continue)
+	}
+	if got.PremiseFrame == nil {
+		t.Error("the premise resume carries no first-turn renderer: its first turn " +
+			"would be written by no frame")
+	}
+	if got.Handshake == nil {
+		t.Fatal("the Grok load route carries no handshake")
+	}
+	frames := got.Handshake("/tmp/wt-912")
+	if m := acpFrameMethod(t, frames[acpLoadClientFrames-1]); m != "session/load" {
+		t.Fatalf("the route under proof writes %q, want session/load", m)
+	}
+
+	// The prompt leg on the same loaded-session route.
+	fp := &fakeAgent{}
+	pReq := resumeReq(HostGrok)
+	pReq.ContinuePrompt = prompt
+	if _, err := newFakeAdapter(fp).Resume(context.Background(), nil, pReq); err != nil {
+		t.Fatalf("Resume(grok) with the prompt: %v", err)
+	}
+	pGot := fp.lastStart()
+	if pGot.Continue != prompt {
+		t.Errorf("the load-route resume carried prompt %q, want %q (AC8)",
+			pGot.Continue, prompt)
+	}
+	if pGot.ContinueFrame == nil {
+		t.Error("the load-route resume carries no prompt renderer")
+	}
+	if pGot.Premise != "" {
+		t.Errorf("the prompt resume carried premise %q, want none", pGot.Premise)
+	}
+
+	// AC8's gate: a headless resume loads no session over the transport, so the
+	// prompt rides none of it.
+	fh := &fakeAgent{}
+	hReq := resumeReq(HostClaudeCode)
+	hReq.ContinuePrompt = prompt
+	if _, err := newFakeAdapter(fh).Resume(context.Background(), nil, hReq); err != nil {
+		t.Fatalf("Resume(claude-code): %v", err)
+	}
+	if got := fh.lastStart(); got.Continue != "" {
+		t.Errorf("the headless resume carried the continue prompt %q; it rides the "+
+			"loaded-session route alone (AC8)", got.Continue)
+	}
+}
+
 // The integration seam: a real node agent over a real journal, with the
 // native runner's child standing in for the host CLI. The steer the adapter
 // hands over lands in the child's stdin at the agent's step boundary — the

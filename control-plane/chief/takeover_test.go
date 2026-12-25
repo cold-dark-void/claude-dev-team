@@ -1269,10 +1269,14 @@ func TestTakeoverScanResumesTheJournaledSession(t *testing.T) {
 // session/load resume off an unload, so it carries the parent's continue
 // prompt — the class prompt, a crash records no suspension list. The upgrade
 // fallback's re-supervise rides this same startup takeover path.
+//
+// AC1 (SPEC-054 ### CDT-912): that prompt names the run id, the ticket id, and
+// the exact journaled premise command.
 func TestTheTakeoverResumeCarriesTheContinuePrompt(t *testing.T) {
 	_ = captureTakeoverLog(t)
 	eng := newEngine(t)
 	seedTakeoverRunning(t, eng, "r-run", takeoverOwner, "grok")
+	seedPremiseUndeliveredPair(t, eng, "r-run", cdt912Premise)
 	seedSessionRow(t, eng, "r-run", "sess-1", true)
 
 	ag := &takeoverAgent{now: takeoverClock(30 * time.Second)}
@@ -1295,6 +1299,10 @@ func TestTheTakeoverResumeCarriesTheContinuePrompt(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the takeover resume's prompt %q names no %q (AC8)", prompt, want)
 		}
+	}
+	want := "You are chiefd run r-run working ticket " + takeoverTicket + " (`" + cdt912Premise + "`). "
+	if !strings.HasPrefix(prompt, want) {
+		t.Errorf("the takeover resume's prompt %q does not open with %q (AC1)", prompt, want)
 	}
 }
 
