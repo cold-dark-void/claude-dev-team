@@ -3646,9 +3646,11 @@ a.line [data-conf="run-status-dot"] { flex: none; width: var(--l-14); height: va
   font-size: var(--t-body);
   line-height: var(--lh-body);
 }
-/* The stanza's words wrap; the verb that leaves for Timeline is one unwrapped
-   box, so it steps to its own line beside them rather than crossing the words'
-   painted box (the geometry lane reads two painted boxes crossing as the fault). */
+/* The stanza's words wrap inside one inline-block box, so their painted rect
+   covers every wrapped line; the verb that leaves for Timeline is one
+   unwrapped box beside them, so the two painted rects never cross (the
+   geometry lane reads two painted boxes crossing as the fault). */
+.today-now-words { display: inline-block; }
 .today-now-link { color: var(--t1); display: inline-block; white-space: nowrap; }
 .today-note { margin: var(--s-4) 0 0; font-size: var(--t-meta); color: var(--t3); }
 /* The head's `Open the halts` verb carries the live open-halt count. */
