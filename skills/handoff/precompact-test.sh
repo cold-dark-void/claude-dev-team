@@ -146,14 +146,14 @@ if [ -f "$MARKER" ]; then ok; else bad "T11 marker missing after capture"; fi
 if [ ! -f "$POINTER_HOOK" ]; then
   skip "T11b–T12b (rescue-pointer.sh absent — run init-orchestration /setup)"
 else
-  PTR_OUT=$( cd "$REPO" && printf '{"hook_event_name":"PostCompact"}' | bash "$POINTER_HOOK" 2>/dev/null )
+  PTR_OUT=$( cd "$REPO" && bash "$POINTER_HOOK" post-compact </dev/null 2>/dev/null )
   if printf '%s' "$PTR_OUT" | grep -q "precompact-005" \
      && printf '%s' "$PTR_OUT" | grep -q "/handoff $SID" && [ -f "$MARKER" ]; then ok
   else bad "T11b PostCompact: pointer line printed, marker kept"; fi
-  SS_OUT=$( cd "$REPO" && printf '{"hook_event_name":"SessionStart"}' | bash "$POINTER_HOOK" 2>/dev/null )
+  SS_OUT=$( cd "$REPO" && bash "$POINTER_HOOK" session-start </dev/null 2>/dev/null )
   if printf '%s' "$SS_OUT" | grep -q "/handoff $SID" && [ ! -f "$MARKER" ]; then ok
   else bad "T11c SessionStart: pointer printed, marker consumed"; fi
-  SS2=$( cd "$REPO" && printf '{"hook_event_name":"SessionStart"}' | bash "$POINTER_HOOK" 2>/dev/null )
+  SS2=$( cd "$REPO" && bash "$POINTER_HOOK" session-start </dev/null 2>/dev/null )
   if [ -z "$SS2" ]; then ok; else bad "T11d second SessionStart must print nothing"; fi
   if printf '%s' "$PTR_OUT" | grep -q 'the real bug is in the parser'; then
     bad "T12 surfacing dumped artifact content"; else ok; fi

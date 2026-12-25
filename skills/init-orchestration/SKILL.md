@@ -401,7 +401,7 @@ Using the `allowedDomains` list from Step 2, write the settings file.
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\""
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\" post-compact"
           }
         ]
       }
@@ -411,7 +411,7 @@ Using the `allowedDomains` list from Step 2, write the settings file.
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\""
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\" session-start"
           }
         ]
       }
@@ -513,6 +513,7 @@ Using the `allowedDomains` list from Step 2, write the settings file.
 - If `hooks` key exists but lacks any of `PreToolUse`, `PostToolUse`, `Stop`, `TaskCompleted`, `PreCompact`, `PostCompact`, `SessionStart`, `PostToolUseFailure`, `PermissionDenied`, or `StopFailure`, add the missing ones
 - **`PreToolUse` merges at the array level, not the event-key level** — every other event above is satisfied by "add the key if absent". `PreToolUse` is not: this skill contributes **two** entries (`bash-compress`, `escalation-gate`) and `/tdd-gate on` contributes a third into the *same* array. Apply the append rule below **per entry**; never replace an existing non-empty `PreToolUse` array wholesale
 - `PreCompact`/`PostCompact`/`SessionStart` require a Claude Code version that supports those hook events; on older versions the entries are inert (graceful absence — SPEC-018 M18)
+- `rescue-pointer.sh` registrations use exactly `bash "${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh" post-compact` for `PostCompact` and `bash "${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh" session-start` for `SessionStart`, anchored and without a pipe
 - `PostToolUseFailure`/`PermissionDenied`/`StopFailure` wire the shared friction ledger handler (SPEC-012 M1/M5); on older CC versions that lack an event the entry is inert (graceful absence). All three point at the same `friction-capture.sh`.
 - Add `sandbox` block if absent (`enabled: true`, `autoAllowBashIfSandboxed: true`, `excludedCommands: ["docker", "docker-compose"]`, `network.allowedDomains` from Step 2). If `sandbox` exists: ensure `enabled` is `true` and `autoAllowBashIfSandboxed` is `true`; merge new domains into existing `allowedDomains` (no duplicates); preserve any existing `filesystem` overrides. Signing options apply as merge-after via `signing-sandbox.sh` (do not add `~/.gnupg` to the greenfield template)
 - Ensure `permissions.allow` contains **every** entry from the greenfield template allow list above (matrix set: `Bash(*)`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Agent`, `Task`) **and** the plugin self-edit allow set (`Edit(/CHANGELOG.md)`, `Edit(/.claude-plugin/plugin.json)`, `Edit(/package.json)`, `Edit(/.claude/hooks/**)` — CDT-608) — add any missing entries; preserve any other existing allow entries. Ensure `permissions.defaultMode` matches the **managed orchestration defaultMode** from the greenfield template block above (read that template value, then write it — currently `"auto"` Cell D / CDT-75; do not hard-code a second diverging copy). Add or update as needed (including flipping a prior `bypassPermissions` / `dontAsk` / other mode to the managed value)
@@ -1523,6 +1524,8 @@ Use the `Write` tool to create `.claude/hooks/rescue-pointer.sh` with this conte
 # artifact content into context (M6 discipline). Fail-open: always exits 0.
 # SessionStart consumes the marker (one-shot); PostCompact leaves it so the
 # NEXT session start still learns about the artifact.
+# $1: session-start|post-compact. With no argument, stdin is read for at most
+# 1 s; legacy event parsing tries jq, then sed, then python3.
 set -u
 _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
   && ROOT=$(cd -- "$(dirname -- "$_gc")" && pwd) \
@@ -1530,18 +1533,76 @@ _gc=$(git rev-parse --git-common-dir 2>/dev/null) \
 [ -n "$ROOT" ] || exit 0
 MARKER="$ROOT/.claude/handoff/.rescue-pointer.json"
 [ -f "$MARKER" ] || exit 0
-command -v python3 >/dev/null 2>&1 || exit 0
 
-# Which event is this? (stdin hook JSON; empty/garbage -> treated as unknown)
-EVENT=$(head -c 65536 | python3 -c '
+json_field() {
+  sed -n -e 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\).*/\1/p' "${2:--}" | sed -n '1p'
+}
+
+EVENT=""
+STDIN_JSON=""
+if [ "$#" -gt 0 ]; then
+  case "$1" in
+    session-start) EVENT="SessionStart" ;;
+    post-compact) EVENT="PostCompact" ;;
+    *) EVENT="" ;;
+  esac
+else
+  # read -t is available in bash 3.2; do not depend on GNU coreutils.
+  READ_RC=0
+  IFS= read -r -t 1 STDIN_JSON || READ_RC=$?
+  if [ "$READ_RC" -le 128 ] && [ -n "$STDIN_JSON" ]; then
+    if command -v jq >/dev/null 2>&1; then
+      EVENT=$(jq -r \
+        'if type == "object" then (.hook_event_name // "") else "" end' \
+        <<<"$STDIN_JSON" 2>/dev/null)
+    elif command -v sed >/dev/null 2>&1; then
+      EVENT=$(printf '%s\n' "$STDIN_JSON" | json_field hook_event_name)
+    elif command -v python3 >/dev/null 2>&1; then
+      EVENT=$(python3 -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
     d = {}
-print(d.get("hook_event_name", "") if isinstance(d, dict) else "")' 2>/dev/null)
+print(d.get("hook_event_name", "") if isinstance(d, dict) else "")' \
+        <<<"$STDIN_JSON" 2>/dev/null)
+    fi
+  fi
+fi
 
-# bash 3.2 (macOS /bin/bash) misparses a heredoc inside $() — capture via a function.
+# Each parser emits artifact<TAB>session_id; stale markers return status 2.
+rescue_line_jq() {
+  local rc
+  jq -r '
+    def normalized:
+      sub("\\+00:00$"; "Z") | sub("\\.[0-9]+Z$"; "Z");
+    if type != "object" then halt_error(1)
+    else
+      (.artifact // "") as $art
+      | (.session_id // "") as $sid
+      | (.created_at // "") as $ca
+      | if ($art | type) != "string" or ($sid | type) != "string"
+           or $art == "" or $sid == "" then halt_error(1)
+        else
+          (if ($ca | type) == "string" then
+             (try (
+               ($ca | normalized | fromdateiso8601) as $created
+               | (now - $created) > 86400
+             ) catch false)
+           else false end) as $stale
+          | if $stale then halt_error(42)
+            else [$art, $sid] | @tsv
+            end
+        end
+    end
+  ' "$MARKER" 2>/dev/null
+  rc=$?
+  [ "$rc" -eq 42 ] && return 2
+  [ "$rc" -eq 0 ] && return 0
+  return 1
+}
+
+# bash 3.2 misparses a heredoc inside $(), so keep this fallback in a function.
 rescue_line_py() { MARKER_FILE="$MARKER" python3 - <<'PYEOF' 2>/dev/null
 import datetime, json, os, sys
 try:
@@ -1552,33 +1613,89 @@ except Exception:
 art = d.get("artifact") or ""
 sid = d.get("session_id") or ""
 ca = d.get("created_at") or ""
-if not art or not sid or not os.path.isfile(art):
+if not art or not sid:
     sys.exit(1)
 try:
     age = datetime.datetime.now(datetime.timezone.utc) \
         - datetime.datetime.fromisoformat(ca.replace("Z", "+00:00"))
     if age.total_seconds() > 86400:
-        sys.exit(2)   # stale (>24 h): caller deletes the marker silently
+        sys.exit(2)
 except Exception:
     pass
-print(f"A pre-compaction rescue artifact exists for session {sid}: {art} — "
-      f"run `/handoff {sid}` to rebuild the full brief (the artifact is raw "
-      f"material, not the brief).")
+sys.stdout.write(art + "\t" + sid + "\n")
 PYEOF
 }
-LINE=$(rescue_line_py)
-RC=$?
-if [ "$RC" -eq 2 ]; then
-  rm -f -- "$MARKER"
+
+rescue_stale_shell() {
+  local ca="$1"
+  local now
+  now=$(date -u +%s 2>/dev/null) || return 1
+  [ -n "$now" ] || return 1
+  awk -v now="$now" -v ca="$ca" '
+    function civil_days(y, m, d,    yy, era, yoe, doy, doe) {
+      yy = y - (m <= 2)
+      era = int(yy / 400)
+      yoe = yy - era * 400
+      doy = int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1
+      doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
+      return era * 146097 + doe - 719468
+    }
+    BEGIN {
+      if (length(ca) < 19) exit 1
+      y = substr(ca, 1, 4) + 0
+      m = substr(ca, 6, 2) + 0
+      d = substr(ca, 9, 2) + 0
+      h = substr(ca, 12, 2) + 0
+      min = substr(ca, 15, 2) + 0
+      s = substr(ca, 18, 2) + 0
+      if (y < 1970 || m < 1 || m > 12 || d < 1 || d > 31 ||
+          h > 23 || min > 59 || s > 59) exit 1
+      created = civil_days(y, m, d) * 86400 + h * 3600 + min * 60 + s
+      exit ((now - created) > 86400 ? 0 : 1)
+    }
+  '
+}
+
+rescue_line_shell() {
+  local art sid ca
+  art=$(json_field artifact "$MARKER") || return 1
+  sid=$(json_field session_id "$MARKER") || return 1
+  ca=$(json_field created_at "$MARKER") || return 1
+  [ -n "$art" ] && [ -n "$sid" ] || return 1
+  if rescue_stale_shell "$ca"; then
+    return 2
+  fi
+  printf '%s\t%s\n' "$art" "$sid" || return 1
+}
+
+if command -v jq >/dev/null 2>&1; then
+  LINE=$(rescue_line_jq)
+  RC=$?
+elif command -v python3 >/dev/null 2>&1; then
+  LINE=$(rescue_line_py)
+  RC=$?
+elif command -v sed >/dev/null 2>&1 && command -v awk >/dev/null 2>&1; then
+  LINE=$(rescue_line_shell 2>/dev/null)
+  RC=$?
+else
   exit 0
 fi
+case "$RC" in
+  2) rm -f -- "$MARKER" || exit 0; exit 0 ;;
+esac
 if [ "$RC" -ne 0 ] || [ -z "$LINE" ]; then
   exit 0
 fi
-echo "$LINE"
-if [ "$EVENT" = "SessionStart" ]; then
-  rm -f -- "$MARKER"
+ART_FROM_MARKER=${LINE%%$'\t'*}
+SID_FROM_MARKER=${LINE#*$'\t'}
+if [ "$ART_FROM_MARKER" = "$LINE" ] || [ -z "$SID_FROM_MARKER" ] || [ ! -f "$ART_FROM_MARKER" ]; then
+  exit 0
 fi
+printf 'A pre-compaction rescue artifact exists for session %s: %s — run `/handoff %s` to rebuild the full brief (the artifact is raw material, not the brief).\n' \
+  "$SID_FROM_MARKER" "$ART_FROM_MARKER" "$SID_FROM_MARKER"
+case "$EVENT" in
+  SessionStart) rm -f -- "$MARKER" || exit 0 ;;
+esac
 exit 0
 ```
 

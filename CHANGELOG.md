@@ -2,6 +2,9 @@
 
 All notable changes to **claude-dev-team**, newest first.
 
+### v2.10.38
+- **The rescue-pointer hook accepts session-start/post-compact arguments and never blocks on open stdin (CDT-915)** — the Step 4f template in `skills/init-orchestration/SKILL.md` takes `session-start` or `post-compact` as `$1` with no stdin read on that path, bounds the legacy no-argument stdin read to 1 s with `read -r -t 1` (bash 3.2, no GNU `timeout`), and resolves `hook_event_name` through jq, then sed, then python3 instead of requiring python3; marker parsing gains jq and sed+awk paths with the same 24 h stale deletion and missing-artifact fail-open behavior, `SessionStart` still consumes the marker, and `PostCompact` keeps it. The greenfield registrations and merge prose pass `post-compact` / `session-start` (`${CLAUDE_PROJECT_DIR}`-anchored, no pipe); `skills/init-orchestration/rescue-pointer-test.sh` (27 cases) extracts the template verbatim and pins AC1–AC9, while `skills/handoff/precompact-test.sh` T11b–T11d and the `skills/doctor/test.sh` fixtures pin the argument form; `specs/core/SPEC-005-team-bootstrap.md` carries `### CDT-915` AC1–AC11.
+
 ### v2.10.37
 - **TestChiefdShutdownJournalsNoRunEvent runs its chiefd child with an isolated fixture HOME so the host model probe cannot journal a false repair row (CDT-911)** — `control-plane/cmd/chiefd/main_test.go` sets `HOME` to a fresh `t.TempDir()` before exec'ing the test binary as chiefd, so the empty fixture HOME carries no `.grok/config.toml` or `providers.json`, the startup `Watch` pass resolves no live model server, probes nothing, and journals no `repair` `recovery:model_outage` row racing SIGTERM; the existing shutdown assertions remain unchanged (no new journal row across SIGTERM, no `run_halted` row, state `running`, live lease, no page record), with no retry or longer sleep. `specs/core/SPEC-060-control-plane-test-hermeticity.md` carries `### CDT-911` AC1–AC6; `control-plane/VERSION` 0.9.77 → 0.9.78.
 

@@ -79,8 +79,8 @@ write_full_hooks_settings() {
     "Stop": [{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/stop-review.sh\""}]}],
     "TaskCompleted": [{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/task-completed.sh\""}]}],
     "PreCompact": [{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/precompact-rescue.sh\""}]}],
-    "PostCompact": [{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\""}]}],
-    "SessionStart": [{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\""}]}],
+    "PostCompact": [{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\" post-compact"}]}],
+    "SessionStart": [{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\" session-start"}]}],
     "PostToolUseFailure": [{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/friction-capture.sh\""}]}],
     "PermissionDenied": [{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/friction-capture.sh\""}]}],
     "StopFailure": [{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/friction-capture.sh\""}]}]

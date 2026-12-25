@@ -228,10 +228,100 @@ Everything needed to get the dev-team running in a new or existing project. Incl
   Verify: bash skills/init-orchestration/test-orch-allowlist.sh
 - **C.** [process] The change is a rule correction with no gate surface: the full Linux suite set stays green (`bash tools/run-all-tests.sh` exits 0), docs-drift stays at the waived baseline (`bash skills/docs-drift/test.sh`), the agent-blocks include regions stay intact (`bash skills/agent-memory/agent-blocks-test.sh` PASS=62), and the release lands as a patch fold (`### v2.1.17` + the version pair) whose notes state the intent change (the final message IS the status update; the idle ping rule is removed) and record the residual honestly — the host may still emit the echo uninvited; the observed rate is recorded post-fold, with no zero promised. The local ticket record's Goal is reconciled to the ruling (content-hash dedupe at the orchestrator boundary rejected — the delivery path is host LLM turns, not a script boundary the plugin owns).
 
+### CDT-915
+
+- **AC1.** With the rescue marker present, the `rescue-pointer.sh` template
+  extracted from `skills/init-orchestration/SKILL.md` never blocks on stdin
+  EOF: with hook stdin held open (a writer sends the hook JSON and leaves the
+  pipe open), the hook exits 0 in under 1.5 s with no argument and under 0.2 s
+  with an argument (`session-start` or `post-compact`), and prints the
+  one-line pointer naming the artifact and `/handoff <uuid>`.
+  Verify: bash skills/init-orchestration/rescue-pointer-test.sh
+- **AC2.** With an argument, `session-start` consumes the marker after
+  printing the pointer line (a second `session-start` prints nothing and exits
+  0), `post-compact` prints the pointer line and keeps the marker, and any
+  other argument is treated as unknown — pointer printed, marker kept.
+  Verify: bash skills/init-orchestration/rescue-pointer-test.sh
+- **AC3.** With no argument (old registrations), stdin is read with a bound of
+  at most 1 s that works on stock macOS with no `timeout`/`gtimeout`, and
+  `hook_event_name` is parsed without python3: closed fast stdin carrying
+  `SessionStart` consumes the marker and `PostCompact` keeps it; empty,
+  garbage, or still-open stdin (timed out) treats the event as unknown and
+  leaves the marker in place, still finishing under 1.5 s.
+  Verify: bash skills/init-orchestration/rescue-pointer-test.sh
+- **AC4.** The hook does not require python3 for event detection or on the
+  argument path: with python3 absent from `PATH` and jq present, the argument
+  path prints the pointer line within AC1's bound and applies AC2's marker
+  semantics, and the legacy closed-stdin path still distinguishes
+  `SessionStart` from `PostCompact`; the no-marker path exits 0 without
+  reading stdin or invoking a parser.
+  Verify: bash skills/init-orchestration/rescue-pointer-test.sh
+- **AC5.** Existing fail-open and stale behavior are unchanged: the hook exits
+  0 on every path, deletes a marker older than 24 h without printing, and
+  prints nothing when the marker's artifact file is missing.
+  Verify: bash skills/init-orchestration/rescue-pointer-test.sh
+- **AC6.** Registrations carry the event argument: `skills/init-orchestration/SKILL.md`
+  registers `bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\" session-start`
+  under `SessionStart` and `... post-compact` under `PostCompact` in the
+  greenfield settings template and the merge instructions (no pipes,
+  `${CLAUDE_PROJECT_DIR}`-anchored); the static registration assertion in the
+  template suite proves it.
+  Verify: bash skills/init-orchestration/rescue-pointer-test.sh
+- **AC7.** The updated Step 4f template passes
+  `skills/init-orchestration/check-hook-templates.sh` (extractable, `bash -n`,
+  shellcheck strict).
+  Verify: bash skills/init-orchestration/rescue-pointer-test.sh
+- **AC8.** `skills/handoff/precompact-test.sh` passes, with its live-hook
+  pointer cases invoking `rescue-pointer.sh` with the argument form.
+  Verify: bash skills/handoff/precompact-test.sh
+- **AC9.** `skills/doctor/test.sh` passes, with the doctor settings/hook
+  fixtures that pinned the old registration text updated to the
+  argument-bearing commands; `hooks.events` and `hooks.hygiene` accept the new
+  commands (anchored, no pipe).
+  Verify: bash skills/doctor/test.sh
+- **AC10.** [process] Post-deploy, the driver refreshes this repo's local
+  `.claude/hooks/rescue-pointer.sh` and `.claude/settings.json` registrations
+  from the new template after release, checks a session start after a
+  compaction exits quickly and prints the pointer line, and attaches the
+  reading to Linear CDT-915.
+- **AC11.** [process] Shipped as one patch release with `/release` (CHANGELOG
+  `### vX.Y.Z` plus `plugin.json` and `package.json` versions), with
+  `skills/init-orchestration/rescue-pointer-test.sh`,
+  `skills/handoff/precompact-test.sh`, and `skills/doctor/test.sh` green; no
+  new user-invocable Surface; decision cards follow the operator answers
+  (driver correction actor `claude-opus-driver` with `decided_by: operator`;
+  autopilot-passed gates `decided_by: auto`; never `user`).
+
+## Scope notes
+
+- Spec home: `specs/core/SPEC-005-team-bootstrap.md` `### CDT-915` AC1–AC11;
+  the behavioral owner of rescue-pointer surfacing is SPEC-018 M16 (and M13
+  registration); this subsection records the timing, argument, and no-python
+  contract for the init-orchestration template and registrations.
+- New suite `skills/init-orchestration/rescue-pointer-test.sh` extracts the
+  Step 4f template verbatim (same pattern as `escalation-gate-test.sh`),
+  needs no live `.claude/hooks/`, and is discovered by
+  `tools/run-all-tests.sh` (`*-test.sh`).
+- Stock macOS has no GNU `timeout` (SPEC-002 stdin-read convention): the
+  no-argument bound must work with bash 3.2 (`read -t 1` or equivalent);
+  `timeout 1 head` alone is not portable. jq is preferred over python3.
+- Held-open stdin means the writer sends the hook JSON and keeps the pipe
+  open; the no-argument path bounded-reads at most 1 s, treats a timed-out
+  read as unknown, and leaves the marker in place; argument paths read no
+  stdin.
+- Doctor check logic needs no change: `hooks.events` and `hooks.hygiene` read
+  the script basename, anchor, and pipes; only the `write_full_hooks_settings`
+  fixture in `skills/doctor/test.sh` pins the old command text.
+- Out of scope: other startup delays in the same session (Linear MCP init,
+  first-token latency), PreCompact capture and the marker schema, `/handoff`,
+  SPEC-018 M12/M14/M15/M17/M18, and any new user-invocable Surface.
+
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-25 | CDT-915: scoped (light) — `### CDT-915` AC1–AC11 added: `rescue-pointer.sh` never blocks on stdin EOF (no argument bounded to 1 s on stock macOS; event passed as `session-start` / `post-compact` argument), parses the event without python3, and skips python on the no-marker and argument paths; `skills/init-orchestration/SKILL.md` Step 4f template and both registrations carry the argument form; handoff/doctor tests updated; patch release and post-deploy local hook refresh. Behavioral owner SPEC-018 M16. No AC rule removed. Status stays ACTIVE. |
+| 2026-12-25 | CDT-915 rework: AC7 Verify amended to `bash skills/init-orchestration/rescue-pointer-test.sh`; that suite now invokes the real-tree `check-hook-templates.sh` gate so AC7 remains observable when shellcheck is absent. |
 | 2026-12-14 | CDT-827: the plugin self-edit allow set gains `Edit(/package.json)` — the root `package.json` is a version surface the `/release` Step 3 bump must edit classifier-safely, so it is seeded under the same plugin-marker condition as `Edit(/CHANGELOG.md)` and `Edit(/.claude-plugin/plugin.json)` (SPEC-010 `### CDT-827` AC7). `Edit(/.claude/hooks/**)` stays unconditional. |
 | 2026-11-30 | CDT-708 T13 (spec amendments): The `/setup` dispatcher Surface is `skills/setup/SKILL.md` (the `commands/setup.md` host is retired); AC A runs on the skill file. |
 
