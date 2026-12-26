@@ -3,10 +3,12 @@ package chief
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
@@ -415,10 +417,16 @@ func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 	if err != nil {
 		return nil, err
 	}
+	states := make(map[string]*journal.State, len(ids))
+	for _, id := range ids {
+		if st := c.stateOf(ctx, id); st != nil {
+			states[id] = st
+		}
+	}
 	boot := c.bootStamp()
 	out := make([]HandshakeStep, 0, len(ids))
 	for _, id := range ids {
-		st := c.stateOf(ctx, id)
+		st := states[id]
 		if st == nil || st.Status != journal.StatusHalted || st.Halt == nil ||
 			st.Halt.Reason != run.ReasonHandshakeFailed {
 			continue
@@ -429,26 +437,53 @@ func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 		if hasQuestion {
 			continue
 		}
-		if c.handshakeRestartsThisBoot(steps, boot) >= c.handshakeRetriesPerBoot() {
-			// The boot already spent its allowance: the second failure is the
-			// operator's, and it is named once for this halt.
-			req := RecoveryStepRequest{Ladder: LadderHandshakeFailed, Step: stepQuestion,
-				Episode: episode, Outcome: "asked",
-				Detail: RecoveryQuestionText(LadderHandshakeFailed)}
-			seq, landed, _, err := c.advanceRecoveryStep(ctx, st, req, nil)
+		session := premiseSessionFromState(st)
+		startedPID := startedPIDFromState(st)
+		freshRetry := st.Ticket != "" && st.Ticket == id &&
+			session.id == "" && startedPID > 0
+		if session.id == "" && newerAttemptActive(states, st) {
+			continue
+		}
+		if session.id == "" && !freshRetry {
+			step, err := c.handshakeQuestion(ctx, st, boot, episode,
+				"the run's host handshake failed before a session was captured; retry the ticket")
 			if err != nil {
 				return out, err
 			}
-			if landed {
-				out = append(out, HandshakeStep{RunID: id, Boot: boot, Episode: episode,
-					Step: stepQuestion, Outcome: "asked", Seq: seq})
+			if step.Seq != 0 {
+				out = append(out, step)
+			}
+			continue
+		}
+		if c.handshakeRestartsThisBoot(steps, boot) >= c.handshakeRetriesPerBoot() {
+			detail := RecoveryQuestionText(LadderHandshakeFailed)
+			if freshRetry {
+				detail = "the run's host handshake failed before a session was captured; retry the ticket"
+			}
+			step, err := c.handshakeQuestion(ctx, st, boot, episode, detail)
+			if err != nil {
+				return out, err
+			}
+			if step.Seq != 0 {
+				out = append(out, step)
 			}
 			continue
 		}
 		req := RecoveryStepRequest{Ladder: LadderHandshakeFailed, Step: stepRetry,
 			Episode: episode}
 		outcome := "resumed"
+		if freshRetry {
+			outcome = "retried"
+		}
 		seq, landed, _, err := c.advanceRecoveryStep(ctx, st, req, func() (string, string) {
+			if freshRetry {
+				res, rerr := c.Retry(ctx, st.RunID, "")
+				if rerr != nil {
+					outcome = "refused"
+					return outcome, rerr.Error()
+				}
+				return outcome, "fresh attempt " + res.RunID + " started with the route premise"
+			}
 			if _, rerr := c.Resume(ctx, st.RunID); rerr != nil {
 				outcome = "refused"
 				return outcome, rerr.Error()
@@ -464,6 +499,70 @@ func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 		}
 	}
 	return out, nil
+}
+
+func startedPIDFromState(st *journal.State) int {
+	if st == nil {
+		return 0
+	}
+	for i := len(st.Effects) - 1; i >= 0; i-- {
+		e := st.Effects[i]
+		if e.Effect != agent.EffectStart {
+			continue
+		}
+		var outcome struct {
+			PID int `json:"pid"`
+		}
+		if jsonUnmarshal(e.Outcome, &outcome) != nil {
+			return 0
+		}
+		return outcome.PID
+	}
+	return 0
+}
+
+func newerAttemptActive(states map[string]*journal.State, st *journal.State) bool {
+	if st == nil || st.Ticket == "" {
+		return false
+	}
+	attempt, ok := attemptOf(st.Ticket, st.RunID)
+	if !ok {
+		return false
+	}
+	for _, candidate := range states {
+		if candidate == nil || candidate.Ticket != st.Ticket || candidate.RunID == st.RunID {
+			continue
+		}
+		candidateAttempt, ok := attemptOf(st.Ticket, candidate.RunID)
+		if !ok || candidateAttempt <= attempt {
+			continue
+		}
+		if candidate.Status == journal.StatusClaimed || candidate.Status == journal.StatusRunning {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Chief) journalLadderQuestion(ctx context.Context, st *journal.State,
+	ladder, episode, detail string) (int64, error) {
+	req := RecoveryStepRequest{Ladder: ladder, Step: stepQuestion,
+		Episode: episode, Outcome: "asked", Detail: detail}
+	seq, landed, _, err := c.advanceRecoveryStep(ctx, st, req, nil)
+	if err != nil || !landed {
+		return 0, err
+	}
+	return seq, nil
+}
+
+func (c *Chief) handshakeQuestion(ctx context.Context, st *journal.State,
+	boot, episode, detail string) (HandshakeStep, error) {
+	seq, err := c.journalLadderQuestion(ctx, st, LadderHandshakeFailed, episode, detail)
+	if err != nil || seq == 0 {
+		return HandshakeStep{}, err
+	}
+	return HandshakeStep{RunID: st.RunID, Boot: boot, Episode: episode,
+		Step: stepQuestion, Outcome: "asked", Reason: detail, Seq: seq}, nil
 }
 
 // bootEpisode keys a handshake_failed episode on this boot and the halt row that
@@ -617,13 +716,11 @@ func turnErrorProgressAfter(live Liveness, st *journal.State, at string) bool {
 // needs_operator reading, the run row, and the timeline all fold from this row.
 func (c *Chief) askOperator(ctx context.Context, st *journal.State,
 	ladder, episode string, out *[]LeaseLostStep) error {
-	req := RecoveryStepRequest{Ladder: ladder, Step: stepQuestion,
-		Episode: episode, Outcome: "asked", Detail: RecoveryQuestionText(ladder)}
-	seq, landed, _, err := c.advanceRecoveryStep(ctx, st, req, nil)
+	seq, err := c.journalLadderQuestion(ctx, st, ladder, episode, RecoveryQuestionText(ladder))
 	if err != nil {
 		return err
 	}
-	if landed {
+	if seq != 0 {
 		*out = append(*out, LeaseLostStep{RunID: st.RunID, Episode: episode,
 			Step: stepQuestion, Outcome: "asked", Seq: seq})
 	}
@@ -656,4 +753,309 @@ func (c *Chief) servedIdleTurnList() []IdleTurn {
 		}
 	}
 	return out
+}
+
+// PremiseLadderStep is one premise_undelivered recovery action.
+type PremiseLadderStep struct {
+	RunID   string `json:"run_id"`
+	Episode string `json:"episode"`
+	Step    string `json:"step"`
+	Outcome string `json:"outcome"`
+	Detail  string `json:"detail,omitempty"`
+	Seq     int64  `json:"seq"`
+}
+
+type premiseSessionReading struct {
+	id      string
+	stamp   string
+	attempt int
+}
+
+// premiseSessionFromState reads the newest captured session without another
+// journal decode. The attempt and capture stamp are the episode identity.
+func premiseSessionFromState(st *journal.State) premiseSessionReading {
+	if st == nil {
+		return premiseSessionReading{}
+	}
+	for i := len(st.Effects) - 1; i >= 0; i-- {
+		e := st.Effects[i]
+		if e.Effect != agent.EffectSession {
+			continue
+		}
+		id := sessionIDFromPayloads(effectPayloadsFromRecorded(e))
+		if id == "" {
+			continue
+		}
+		stamp := e.OutcomeTS
+		if stamp == "" {
+			stamp = e.TS
+		}
+		attempt := premiseEffectAttempt(e)
+		if attempt < 1 {
+			attempt = 1
+		}
+		return premiseSessionReading{id: id, stamp: stamp, attempt: attempt}
+	}
+	return premiseSessionReading{}
+}
+
+func premiseEffectAttempt(e journal.RecordedEffect) int {
+	for _, raw := range [][]byte{e.Intent, e.Outcome} {
+		var p struct {
+			Attempt int `json:"attempt"`
+		}
+		if jsonUnmarshal(raw, &p) == nil && p.Attempt > 0 {
+			return p.Attempt
+		}
+	}
+	if i := strings.LastIndex(e.Key, "#"); i >= 0 {
+		if n, err := strconv.Atoi(e.Key[i+1:]); err == nil {
+			return n
+		}
+	}
+	return 0
+}
+
+// premiseTextFromState prefers the newest premise row and falls back to the
+// durable claim only when no premise row landed.
+func premiseTextFromState(st *journal.State) string {
+	if st == nil {
+		return ""
+	}
+	for i := len(st.Effects) - 1; i >= 0; i-- {
+		e := st.Effects[i]
+		if e.Effect != agent.EffectPremise {
+			continue
+		}
+		if text := premiseTextFromPayloads(effectPayloadsFromRecorded(e)); text != "" {
+			return text
+		}
+		return ""
+	}
+	return st.Premise
+}
+
+func premiseDeliveredFromState(st *journal.State, attempt int) bool {
+	if st == nil {
+		return false
+	}
+	for i := len(st.Effects) - 1; i >= 0; i-- {
+		e := st.Effects[i]
+		if e.Effect != agent.EffectPremise || e.Pending() || len(e.Outcome) == 0 {
+			continue
+		}
+		if attempt > 0 && premiseEffectAttempt(e) != attempt {
+			continue
+		}
+		var o struct {
+			Delivered bool `json:"delivered"`
+		}
+		if jsonUnmarshal(e.Outcome, &o) == nil && o.Delivered {
+			return true
+		}
+	}
+	return false
+}
+
+// premiseHostFromState derives the host from the newest spawn intent, keeping
+// the watch's warm-path scans free of a second journal read.
+func premiseHostFromState(st *journal.State) hostadapter.Host {
+	if st == nil {
+		return ""
+	}
+	for i := len(st.Effects) - 1; i >= 0; i-- {
+		e := st.Effects[i]
+		if e.Effect != agent.EffectStart {
+			continue
+		}
+		if h, ok := startHostFromPayloads(effectPayloadsFromRecorded(e)); ok {
+			return h
+		}
+	}
+	return ""
+}
+
+// premiseTurnBeginAfterCapture reads the live turn witness without mistaking a
+// frame write for delivery. The in-memory capture is the first reading; after a
+// chiefd restart the host session's own event log is the durable reading.
+func (c *Chief) premiseTurnBeginAfterCapture(ctx context.Context, st *journal.State,
+	session premiseSessionReading) bool {
+	if st == nil || session.stamp == "" {
+		return false
+	}
+	c.mu.Lock()
+	var cap *hostadapter.Capture
+	if rec := c.runs[st.RunID]; rec != nil {
+		cap = rec.Cap
+	}
+	c.mu.Unlock()
+	if cap != nil {
+		_, beginTS, named := cap.PremiseWitness()
+		if named && stampNotBefore(beginTS, session.stamp) {
+			return true
+		}
+	}
+	live, err := c.sessionLiveness().Liveness(ctx, st)
+	if err != nil || !live.Readable || live.SessionID != session.id || live.LastEventKind == "" {
+		return false
+	}
+	return stampNotBefore(live.LastEventTS, session.stamp)
+}
+
+func stampNotBefore(ts, base string) bool {
+	at, err := journal.ParseTS(ts)
+	if err != nil {
+		return false
+	}
+	atBase, err := journal.ParseTS(base)
+	return err == nil && !at.Before(atBase)
+}
+
+func premiseProgressAfter(st *journal.State, since string) (string, bool) {
+	base, err := journal.ParseTS(since)
+	if err != nil || st == nil {
+		return "", false
+	}
+	best, found := "", false
+	for _, ts := range []string{st.ProgressTS, st.AttemptTS} {
+		at, err := journal.ParseTS(ts)
+		if err != nil || !at.After(base) {
+			continue
+		}
+		if !found {
+			best, found = ts, true
+			continue
+		}
+		prior, err := journal.ParseTS(best)
+		if err == nil && at.After(prior) {
+			best = ts
+		}
+	}
+	return best, found
+}
+
+func (c *Chief) premiseQuestion(ctx context.Context, st *journal.State,
+	episode, detail string) (PremiseLadderStep, error) {
+	seq, err := c.journalLadderQuestion(ctx, st, LadderPremiseUndelivered, episode, detail)
+	if err != nil || seq == 0 {
+		return PremiseLadderStep{}, err
+	}
+	return PremiseLadderStep{RunID: st.RunID, Episode: episode, Step: stepQuestion,
+		Outcome: "asked", Detail: detail, Seq: seq}, nil
+}
+
+// ScanPremiseUndelivered is SPEC-067 ### CDT-918 AC2's closed recovery ladder:
+// one exact-premise resend, then one question. The episode is the captured
+// attempt/session stamp, so the journal—not process memory—bounds re-entry.
+func (c *Chief) ScanPremiseUndelivered(ctx context.Context) ([]PremiseLadderStep, error) {
+	ids, err := c.runIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PremiseLadderStep, 0)
+	resendBound := c.premiseResendBound()
+	for _, id := range ids {
+		st := c.stateOf(ctx, id)
+		if st == nil {
+			continue
+		}
+		halted := st.Status == journal.StatusHalted
+		if halted && (st.Halt == nil || st.Halt.Reason != run.ReasonPremiseUndelivered) {
+			continue
+		}
+		if !halted && st.Status != journal.StatusRunning {
+			continue
+		}
+		session := premiseSessionFromState(st)
+		if session.id == "" || session.stamp == "" || premiseDeliveredFromState(st, session.attempt) {
+			continue
+		}
+		host := premiseHostFromState(st)
+		if host == "" || !hostadapter.PremiseWitnessNamed(host) {
+			continue
+		}
+		if !halted && c.premiseTurnBeginAfterCapture(ctx, st, session) {
+			continue
+		}
+		episode := fmt.Sprintf("attempt:%d:session:%s:%s", session.attempt, session.id, session.stamp)
+		steps := recoveryStepsOf(st)
+		if recoveryEpisodeAsked(steps, LadderPremiseUndelivered, episode) {
+			continue
+		}
+		resend, hasResend := recoveryStepAt(steps, LadderPremiseUndelivered, episode, stepPremiseResend)
+		if hasResend {
+			if resend.Outcome == "refused" {
+				step, err := c.premiseQuestion(ctx, st, episode, RecoveryQuestionText(LadderPremiseUndelivered))
+				if err != nil {
+					return out, err
+				}
+				if step.Seq != 0 {
+					out = append(out, step)
+				}
+				continue
+			}
+			since := resend.TS
+			if progress, ok := premiseProgressAfter(st, since); ok {
+				since = progress
+			}
+			if !passedSince(since, resendBound, c.now()) {
+				continue
+			}
+			step, err := c.premiseQuestion(ctx, st, episode, RecoveryQuestionText(LadderPremiseUndelivered))
+			if err != nil {
+				return out, err
+			}
+			if step.Seq != 0 {
+				out = append(out, step)
+			}
+			continue
+		}
+		if !halted && !passedSince(session.stamp, resendBound, c.now()) {
+			continue
+		}
+		premise := premiseTextFromState(st)
+		if premise == "" {
+			step, err := c.premiseQuestion(ctx, st, episode,
+				"the run has no journaled premise; provide the missing premise or retry the ticket")
+			if err != nil {
+				return out, err
+			}
+			if step.Seq != 0 {
+				out = append(out, step)
+			}
+			continue
+		}
+
+		req := RecoveryStepRequest{Ladder: LadderPremiseUndelivered,
+			Step: stepPremiseResend, Episode: episode}
+		outcome, detail := "sent", premise
+		if halted {
+			outcome = "resumed"
+		}
+		seq, landed, _, err := c.advanceRecoveryStep(ctx, st, req, func() (string, string) {
+			if halted {
+				if _, err := c.Resume(ctx, st.RunID); err != nil {
+					outcome, detail = "refused", err.Error()
+					return outcome, detail
+				}
+				outcome, detail = "resumed", premise
+				return outcome, detail
+			}
+			if err := c.Correct(ctx, CorrectRequest{RunID: st.RunID,
+				Message: premise, SessionID: session.id}); err != nil {
+				outcome, detail = "refused", err.Error()
+				return outcome, detail
+			}
+			outcome, detail = "sent", premise
+			return outcome, detail
+		})
+		if err != nil {
+			return out, err
+		}
+		if landed {
+			out = append(out, PremiseLadderStep{RunID: st.RunID, Episode: episode,
+				Step: stepPremiseResend, Outcome: outcome, Detail: detail, Seq: seq})
+		}
+	}
+	return out, nil
 }

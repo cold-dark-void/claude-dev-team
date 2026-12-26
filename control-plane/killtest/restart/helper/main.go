@@ -85,7 +85,7 @@ func superviseRun(ctx context.Context, eng *journal.Engine, a *agent.Agent,
 		_, err := ad.Start(ctx, eng, hostadapter.StartRequest{
 			RunID: runID, Ticket: killtest.RestartTicket,
 			Workflow: killtest.RestartWorkflow, Model: killtest.RestartModel,
-			Host: killtest.RestartHost,
+			Host: killtest.RestartHost, Premise: "CDT-660 restart fixture premise",
 		})
 		errc <- err
 	}()

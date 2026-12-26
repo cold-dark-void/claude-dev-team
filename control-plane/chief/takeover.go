@@ -512,22 +512,12 @@ func (c *Chief) takeoverSessionID(ctx context.Context, runID string) (string, er
 func SessionIDFromEvents(events []journal.Event) string {
 	id := ""
 	for _, ev := range events {
-		if ev.Kind != journal.KindSideEffect {
+		p, ok := effectPayloadsFromEvent(ev)
+		if !ok || p.effect != agent.EffectSession {
 			continue
 		}
-		var ef journal.Effect
-		if err := jsonUnmarshal(ev.Payload, &ef); err != nil || ef.Effect != agent.EffectSession {
-			continue
-		}
-		raw := ef.Outcome
-		if len(raw) == 0 {
-			raw = ef.Intent
-		}
-		var payload struct {
-			SessionID string `json:"session_id"`
-		}
-		if err := jsonUnmarshal(raw, &payload); err == nil && payload.SessionID != "" {
-			id = payload.SessionID
+		if sessionID := sessionIDFromPayloads(p); sessionID != "" {
+			id = sessionID
 		}
 	}
 	return id
@@ -580,9 +570,19 @@ func (c *Chief) takeoverSpawn(ctx context.Context, cand takeoverCandidate,
 		line.Reason = err.Error()
 		return line
 	}
+	events, err := c.eng.Events(ctx, cand.RunID)
+	if err != nil {
+		line.Outcome = TakeoverRefused
+		line.Reason = err.Error()
+		return line
+	}
+	_, premise, premiseRow := takeoverDetailFold(events)
+	if premiseRow {
+		premise = ""
+	}
 	errc := c.startSupervised(cand.RunID, hostadapter.StartRequest{
 		RunID: cand.RunID, Ticket: cand.Ticket, Workflow: cand.Workflow,
-		Model: cand.Model, Host: host,
+		Model: cand.Model, Host: host, Premise: premise,
 		// The caps the run's own run_started row journaled ride the re-spawn
 		// (SPEC-046 M7/AC8): the takeover rebuilds the run from the journal,
 		// so a run the operator capped keeps its cap across the crash. A run
@@ -591,10 +591,9 @@ func (c *Chief) takeoverSpawn(ctx context.Context, cand takeoverCandidate,
 		// id and re-execs nothing.
 		RunCaps: hostadapter.RunCaps{WallclockCapS: cand.WallclockCapS,
 			IterationCapS: cand.IterationCapS},
-		// No Premise: the re-adoption reads the run's work premise out of
-		// the journal's own premise row (SPEC-044 CDT-665) — a closed pair
-		// means the session already got its turn, a pending intent carries
-		// the text to deliver. The chief stores no ticket text to re-send.
+		// With no premise row, the folded durable run_claimed payload supplies
+		// the text (SPEC-067 ### CDT-918). A row is left for the agent to perform
+		// or suppress, avoiding a duplicate turn.
 	})
 	return c.takeoverWatch(ctx, cand, since, errc, line)
 }

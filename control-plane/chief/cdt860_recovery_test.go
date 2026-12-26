@@ -118,7 +118,7 @@ func (f *cdt860Fixture) step(req RecoveryStepRequest, act func() (string, string
 // its step count in one voice.
 func TestRecoveryLaddersAreClosedAndFinite(t *testing.T) {
 	want := []string{LadderIdleTurn, LadderLeaseLost, LadderHandshakeFailed,
-		LadderModelOutage, LadderTurnError}
+		LadderModelOutage, LadderTurnError, LadderPremiseUndelivered}
 	if len(ladderSteps) != len(want) {
 		t.Fatalf("the ladder set carries %d ladders, want the closed set of %d: %v",
 			len(ladderSteps), len(want), ladderSteps)

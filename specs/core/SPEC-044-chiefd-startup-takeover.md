@@ -4018,7 +4018,8 @@ the agent writes frames, never builds them.
 - **AC1.** Bounded ladder core, journal row per step, and UI timeline. One
   recovery-ladder engine in `control-plane/chief` (`recovery.go`) carries a
   closed set of ladder kinds — `idle_turn`, `lease_lost`, `handshake_failed`,
-  `model_outage`, `turn_error` — each a finite ordered step list with a named
+  `model_outage`, `turn_error`, `premise_undelivered` — each a finite ordered
+  step list with a named
   step ceiling and named time bounds (named constants with test-overridable
   seams; production defaults inside the ticket shape). Every step writes one
   `repair` journal row (existing `repair` kind: the closed event-kind set is
@@ -4032,7 +4033,8 @@ the agent writes frames, never builds them.
   existing timeline/detail rendering and chief-linear tokens (no new page),
   proven by a web lane test (updating the `TIMELINE_MARK_KINDS` pin in
   `web/test-chief-runs.sh` where the rendering reads it). chiefd makes no
-  model calls in any ladder.
+  model calls in any ladder. The `premise_undelivered` ladder is defined by
+  `SPEC-067 ### CDT-918` (CDT-918).
   Verify: bash control-plane/test.sh
 - **AC2.** `idle_turn` ladder. It acts only on the CDT-859 `idle_turn` finding
   for a `running`, non-finished run (no second idle detector; the CDT-859
@@ -4136,7 +4138,9 @@ the agent writes frames, never builds them.
   (`card_provenance_violation`, `premise_undelivered`, `reconcile_failed`,
   `budget_exhausted`, `stalled`, `operator_halt`, `workflow_halt`,
   `operator_ask`) keeps its shipped path — no new ladder is added for it in
-  this ticket.
+  this ticket. The sole exception is the `premise_undelivered` resend ladder
+  cross-pointed to `SPEC-067 ### CDT-918` (CDT-918); its halt reason and every
+  other existing finding or halt keep their shipped paths.
   Verify: bash control-plane/test.sh
 - **AC10.** [process] Post-deploy, the driver verifies on the installed chiefd
   the ladders only it can prove (at minimum an `idle_turn` episode walking

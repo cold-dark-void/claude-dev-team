@@ -361,13 +361,14 @@ func (c *Chief) Watch(ctx context.Context, interval time.Duration) {
 		c.reportIdleCloses(idle)
 		// The recovery ladders act on the findings the passes above proved
 		// (SPEC-044 ### CDT-860 AC1–AC7): the idle-turn nudge ladder on this
-		// tick's idle findings, the handshake ladder's per-boot retry, the
+		// tick's idle findings, the handshake and premise ladders, the
 		// read-only model-outage poll, and the turn-error resume ladder. Each
 		// is bounded by its step ceiling, journals one row per step, and asks
 		// the operator as its last step; none of them halts a run, spends a
 		// retry budget, or calls a model.
 		_, _ = c.RunIdleTurnLadder(ctx)
 		_, _ = c.ScanHandshakes(ctx)
+		_, _ = c.ScanPremiseUndelivered(ctx)
 		_, _ = c.ScanModelOutage(ctx)
 		_, _ = c.ScanTurnErrors(ctx)
 		_, _ = c.ScanHalts(ctx)

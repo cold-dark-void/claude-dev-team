@@ -318,11 +318,15 @@ func TestAOperatorRunsAnExistingTicketAndDrivesStopResumeRetryFromTheUI(t *testi
 	var detail RunDetail
 	for {
 		detail = apiDetail(t, srv, "CDT-672")
-		if detail.Premise == command {
-			break
+		if detail.State == string(journal.StatusRunning) && detail.Premise == command {
+			currentRows := apiClosedKinds(t, srv, "CDT-672")
+			intents, outcomes := apiCountEffect(currentRows, "agent.premise")
+			if intents == 1 && outcomes == 1 {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("run detail = %+v, want the journaled premise %q", detail, command)
+			t.Fatalf("run detail = %+v, want the delivered premise pair %q", detail, command)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}

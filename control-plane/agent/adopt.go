@@ -129,7 +129,7 @@ func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequ
 		return err
 	}
 	return a.supervise(ctx, m, token, req.RunID, proc,
-		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame},
+		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame, resumeSuppressesPremiseFallback: true},
 		// No continue prompt: the adopted session was never unloaded, so
 		// nothing the parent is waiting on ended (SPEC-054 AC8 names the
 		// resumes that load a session back).

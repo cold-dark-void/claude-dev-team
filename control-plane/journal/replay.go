@@ -15,6 +15,9 @@ type ClaimPayload struct {
 	Ticket   string `json:"ticket,omitempty"`
 	Workflow string `json:"workflow,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// Premise is the composed route command, when this run claims a ticket.
+	// It is optional so pre-CDT-918 claim rows replay unchanged.
+	Premise string `json:"premise,omitempty"`
 }
 
 // LeasePayload is lease_acquired: a lease changes hands. Reason is "claim",
@@ -205,6 +208,7 @@ func (s *State) applyClaim(ev Event) error {
 	if s.Status == StatusNew {
 		s.Owner, s.Token = p.Owner, p.Token
 		s.Ticket, s.Workflow, s.Model = p.Ticket, p.Workflow, p.Model
+		s.Premise = p.Premise
 		s.Status = StatusClaimed
 		s.ClaimCount = 1
 		s.touch(ev)

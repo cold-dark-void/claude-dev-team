@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 )
 
@@ -25,11 +26,12 @@ import (
 // The closed ladder set. A ladder kind outside this set names nothing and is
 // refused, so no caller can grow the set from the outside.
 const (
-	LadderIdleTurn        = "idle_turn"
-	LadderLeaseLost       = "lease_lost"
-	LadderHandshakeFailed = "handshake_failed"
-	LadderModelOutage     = "model_outage"
-	LadderTurnError       = "turn_error"
+	LadderIdleTurn           = "idle_turn"
+	LadderLeaseLost          = "lease_lost"
+	LadderHandshakeFailed    = "handshake_failed"
+	LadderModelOutage        = "model_outage"
+	LadderTurnError          = "turn_error"
+	LadderPremiseUndelivered = "premise_undelivered"
 )
 
 // The step names, shared by every ladder: the verb of the step the row names.
@@ -41,6 +43,7 @@ const (
 	stepWaitingModel     = "waiting_model"
 	stepResumed          = "resumed"
 	stepResumeCorrection = "resume_correction"
+	stepPremiseResend    = "premise_resend"
 	stepQuestion         = "question"
 )
 
@@ -48,11 +51,12 @@ const (
 // finite and every ladder ends at its question step: the walk has no branch, so
 // one episode is one ordered prefix of one list.
 var ladderSteps = map[string][]string{
-	LadderIdleTurn:        {stepNudge, stepSecondNudge, stepQuestion},
-	LadderLeaseLost:       {stepHalt, stepRetry, stepQuestion},
-	LadderHandshakeFailed: {stepRetry, stepQuestion},
-	LadderModelOutage:     {stepWaitingModel, stepResumed, stepQuestion},
-	LadderTurnError:       {stepResumeCorrection, stepQuestion},
+	LadderIdleTurn:           {stepNudge, stepSecondNudge, stepQuestion},
+	LadderLeaseLost:          {stepHalt, stepRetry, stepQuestion},
+	LadderHandshakeFailed:    {stepRetry, stepQuestion},
+	LadderModelOutage:        {stepWaitingModel, stepResumed, stepQuestion},
+	LadderTurnError:          {stepResumeCorrection, stepQuestion},
+	LadderPremiseUndelivered: {stepPremiseResend, stepQuestion},
 }
 
 // The named step ceilings (AC1): the most steps one episode of one ladder can
@@ -61,19 +65,21 @@ var ladderSteps = map[string][]string{
 // ceiling and its test together. Chief.ladderCeilings overrides a value for a
 // test; a ceiling of 0 is no override.
 const (
-	DefaultIdleTurnLadderCeiling        = 3
-	DefaultLeaseLostLadderCeiling       = 3
-	DefaultHandshakeFailedLadderCeiling = 2
-	DefaultModelOutageLadderCeiling     = 3
-	DefaultTurnErrorLadderCeiling       = 2
+	DefaultIdleTurnLadderCeiling           = 3
+	DefaultLeaseLostLadderCeiling          = 3
+	DefaultHandshakeFailedLadderCeiling    = 2
+	DefaultModelOutageLadderCeiling        = 3
+	DefaultTurnErrorLadderCeiling          = 2
+	DefaultPremiseUndeliveredLadderCeiling = 2
 )
 
 var ladderCeilings = map[string]int{
-	LadderIdleTurn:        DefaultIdleTurnLadderCeiling,
-	LadderLeaseLost:       DefaultLeaseLostLadderCeiling,
-	LadderHandshakeFailed: DefaultHandshakeFailedLadderCeiling,
-	LadderModelOutage:     DefaultModelOutageLadderCeiling,
-	LadderTurnError:       DefaultTurnErrorLadderCeiling,
+	LadderIdleTurn:           DefaultIdleTurnLadderCeiling,
+	LadderLeaseLost:          DefaultLeaseLostLadderCeiling,
+	LadderHandshakeFailed:    DefaultHandshakeFailedLadderCeiling,
+	LadderModelOutage:        DefaultModelOutageLadderCeiling,
+	LadderTurnError:          DefaultTurnErrorLadderCeiling,
+	LadderPremiseUndelivered: DefaultPremiseUndeliveredLadderCeiling,
 }
 
 // The named time bounds of the ladders (AC2, AC5, AC6). Each has a Chief seam
@@ -180,6 +186,8 @@ var recoveryQuestions = map[string]string{
 		"never unlocks or restarts a model server, so the server is the operator's to fix",
 	LadderTurnError: "the run's session ended a second turn in the same error with no progress " +
 		"between, so the ladder's one resume correction is spent: answer it or resume it",
+	LadderPremiseUndelivered: "the run's premise was not delivered and its one automatic resend is " +
+		"spent: provide the premise, resume the run, or retry the ticket",
 }
 
 // RecoveryQuestionText is the question sentence one ladder asks. An unknown
@@ -236,6 +244,16 @@ func (c *Chief) handshakeRetriesPerBoot() int {
 		return c.handshakeBootAllowance
 	}
 	return DefaultHandshakeRetriesPerBoot
+}
+
+// premiseResendBound reads the same premise_turn_begin_wait_s setting as the
+// agent. CDT-909's default and key stay in agent; the ladder only reuses them.
+func (c *Chief) premiseResendBound() time.Duration {
+	cfg, err := agent.Load(nil, c.mroot)
+	if err == nil && cfg.PremiseTurnBeginWait > 0 {
+		return cfg.PremiseTurnBeginWait
+	}
+	return agent.DefaultPremiseTurnBeginWait
 }
 
 // repairRowOf is one `repair` step row's replayed reading: the decoded
@@ -458,6 +476,7 @@ var recoveryProgressSteps = map[string]bool{
 	stepRetry:            true,
 	stepResumed:          true,
 	stepResumeCorrection: true,
+	stepPremiseResend:    true,
 }
 
 // recoveryQuestionOf is the run's open operator question (SCOPE-Q-3): the newest

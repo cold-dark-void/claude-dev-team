@@ -184,6 +184,12 @@ func (m *Machine) replay(ctx context.Context, tx *journal.Tx) (*journal.State, e
 // expired one is taken over at token+1, so every write the old owner attempts
 // afterwards is refused as stale. Claiming a terminal run is refused.
 func (m *Machine) Claim(ctx context.Context, owner, ticket, workflow, model string) (int64, error) {
+	return m.ClaimWithPremise(ctx, owner, ticket, workflow, model, "")
+}
+
+// ClaimWithPremise is Claim with the optional composed route premise journaled
+// on the run's original run_claimed payload (SPEC-067 ### CDT-918).
+func (m *Machine) ClaimWithPremise(ctx context.Context, owner, ticket, workflow, model, premise string) (int64, error) {
 	var token int64
 	err := m.eng.Transact(ctx, func(tx *journal.Tx) error {
 		st, err := m.replay(ctx, tx)
@@ -219,6 +225,7 @@ func (m *Machine) Claim(ctx context.Context, owner, ticket, workflow, model stri
 			}
 			ev, err := m.event(journal.KindRunClaimed, journal.ClaimPayload{
 				Owner: owner, Token: tok, Ticket: ticket, Workflow: workflow, Model: model,
+				Premise: premise,
 			})
 			if err != nil {
 				return err

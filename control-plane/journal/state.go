@@ -158,6 +158,8 @@ type State struct {
 	Ticket   string `json:"ticket,omitempty"`
 	Workflow string `json:"workflow,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// Premise is the optional composed route command journaled on run_claimed.
+	Premise string `json:"premise,omitempty"`
 
 	// StallLimitS is the watchdog's stall limit in seconds, journaled at
 	// run_started. It is a journaled number, never a tuned one (AC9: CDT-610 is

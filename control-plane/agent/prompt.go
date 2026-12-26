@@ -169,6 +169,10 @@ type promptDelivery struct {
 	// shipped (AC8's fail-open).
 	premise *premiseDelivery
 
+	// resumeSuppressesPremiseFallback suppresses the claim fallback and missing-
+	// premise halt; an explicit premise still delivers.
+	resumeSuppressesPremiseFallback bool
+
 	// witness reads this spawn's two premise-delivery readings in one pass: the
 	// MCP-init completion stamp the first prompt waits for, the newest turn-begin
 	// witness (the reading a premise pair closes `delivered: true` on), and
@@ -231,6 +235,16 @@ func (a *Agent) deliverPrompt(ctx context.Context, m *run.Machine, token int64,
 		// re-spawn's count would say attempt 2 in the outcome of a pair the
 		// intent opened at attempt 1.
 		text, attempt = p.rowParts(pending, text, attempt)
+	}
+	if text == "" && p.effect == EffectPremise && st.Ticket != "" && p.frame != nil && !p.resumeSuppressesPremiseFallback {
+		cause := "missing premise text for the ticket run's first-turn frame"
+		seq, err := a.settlePrompt(ctx, m, token, runID, key, p, attempt, pending,
+			text, sessionID, cause)
+		if err != nil {
+			return true, err
+		}
+		p.undelivered(runID, seq, cause, true)
+		return true, nil
 	}
 	if text == "" {
 		return true, nil

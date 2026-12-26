@@ -202,8 +202,8 @@ type StartRequest struct {
 	// Premise is the run's work premise — the ticket record's text — which
 	// the node agent delivers as the session's first turn (SPEC-044
 	// CDT-665). The adapter renders it through the host's first-turn frame;
-	// a host with no steerable route refuses the start (AC5). Empty means
-	// this start has no premise to deliver.
+	// a host with no steerable route refuses the start (AC5). Empty leaves
+	// premise resolution to the node agent's durable claim fallback.
 	Premise string
 }
 
@@ -362,14 +362,13 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 	if req.CompletedIdle != nil {
 		cap.NoteCompletedTurnIdleSeed(*req.CompletedIdle)
 	}
-	// CDT-665 M16: a resume carries no premise text of its own — the resumed
-	// session continues a session that already opened — yet it carries the
-	// host's first-turn renderer, because this verb is also a takeover
+	// CDT-665 M16: an ordinary resume carries no premise text of its own — the
+	// resumed session continues a session that already opened — yet it carries
+	// the host's first-turn renderer, because this verb is also a takeover
 	// re-adoption (SPEC-044 AC3/CDT-661): a premise row the dead stint left
 	// PENDING is performed by the re-spawn, from the text that row carries.
-	// The one resume that carries text is the premise_undelivered re-send of
-	// SPEC-054 ### CDT-912 AC2, and req.Premise gates its first-turn frame
-	// exactly as a start's does.
+	// The premise_undelivered re-send of SPEC-054 ### CDT-912 AC2 is the
+	// exception, and req.Premise gates its first-turn frame as a start's does.
 	premiseFrame, err := premiseFrameOf(req.Host, req.Premise)
 	if err != nil {
 		return nil, err
@@ -378,7 +377,7 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 		RunID: req.RunID, Ticket: req.Ticket, Workflow: req.Workflow,
 		Model: req.Model, Command: spawn.Command, Args: spawn.Args,
 		Premise: req.Premise, PremiseFrame: premiseFrame,
-		OperatorResume: req.OperatorResume,
+		OperatorResume: req.OperatorResume, ResumeSuppressesPremiseFallback: true,
 		// The re-spawn's child is a new agent on the host's transport, so the
 		// handshake rides it too (SPEC-044 CDT-679 AC1) — the handshake of
 		// the transport this argv starts, never the host's start handshake on
@@ -521,6 +520,14 @@ func PremiseRoute(h Host) (func(sessionID, premise string, seq int) (string, boo
 				"route the matrix (c) cell records", h))
 	}
 	return sp.PremiseFrame, nil
+}
+
+// PremiseWitnessNamed reports whether the host spec names a turn-begin witness
+// for premise delivery. Hosts without one keep the write-side closure and are
+// not candidates for the CDT-918 running-run resend ladder.
+func PremiseWitnessNamed(h Host) bool {
+	sp, err := specOf(h)
+	return err == nil && sp.TurnBeginFromLine != nil
 }
 
 // premiseFrameOf resolves the first-turn renderer one spawn carries (SPEC-044

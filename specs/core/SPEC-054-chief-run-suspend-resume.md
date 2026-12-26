@@ -308,7 +308,9 @@ suspend unloads, pause does not.
   the continue prompt text and the resume path for `premise_undelivered`
   (plus tests and spec); CDT-909's premise wait (`DefaultPremiseTurnBeginWait`,
   `premiseTurnBeginWait`, `premise_turn_begin_wait_s`) and the start and retry
-  paths are unchanged; a resume of a run whose premise was delivered still
+  paths are unchanged; the durable claim premise and fresh handshake retry are
+  cross-pointed to `SPEC-067 ### CDT-918` (CDT-918); a resume of a run whose
+  premise was delivered still
   sends the continue prompt and not the premise; a `premise_undelivered` run
   with no journaled session still refuses with `ErrNoJournaledSession` as
   shipped; no new event kind, no new halt reason, no UI route or page change,

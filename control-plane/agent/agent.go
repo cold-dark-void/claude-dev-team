@@ -415,8 +415,8 @@ type StartRequest struct {
 	// Premise is the run's work premise — the ticket record's text — which
 	// the supervision loop delivers as the session's first turn
 	// (SPEC-044 CDT-665). Like Command and Args it travels with the spawn:
-	// the agent holds no ticket store. Empty means this start has no premise
-	// to deliver.
+	// the agent holds no ticket store. Empty lets a fresh start use the durable
+	// claim premise; resume and adoption requests suppress that fallback.
 	Premise string
 	// PremiseFrame renders Premise into the host's first-turn wire frame.
 	// The host adapter resolves it from the host's spec (the agent never
@@ -448,6 +448,10 @@ type StartRequest struct {
 	// stalled finding. The resume itself stays the one machine call
 	// (run.Machine.Resume) and the closed run_resumed kind.
 	OperatorResume bool
+	// ResumeSuppressesPremiseFallback suppresses the durable claim fallback and
+	// missing-premise halt for a resume that owns the first turn. An explicit
+	// premise still delivers.
+	ResumeSuppressesPremiseFallback bool
 	// WallclockCapS and IterationCapS are the operator's per-run budget caps
 	// (SPEC-046 M7), journaled on this start's run_started row so a retry and
 	// a takeover re-spawn read them back from the journal. They are not
@@ -523,6 +527,9 @@ func (h *handshake) loadsSession() bool {
 type premiseDelivery struct {
 	text  string
 	frame PremiseFrame
+	// resumeSuppressesPremiseFallback suppresses the claim fallback and missing-
+	// premise halt; explicit premise text still delivers.
+	resumeSuppressesPremiseFallback bool
 
 	// since stamps the first delivery attempt; done settles the effect for
 	// the rest of this supervision.
@@ -923,7 +930,9 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 	a.setReloadWait(req.RunID, a.reloadBoundOf(req))
 	defer a.setReloadWait(req.RunID, 0)
 	return a.supervise(ctx, m, token, req.RunID, proc,
-		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame},
+		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame,
+			resumeSuppressesPremiseFallback: req.ResumeSuppressesPremiseFallback ||
+				((req.OperatorResume || req.Continue != "") && req.Premise == "")},
 		&continueDelivery{text: req.Continue, frame: req.ContinueFrame},
 		&handshake{frames: req.Handshake, dir: dir, route: req.SessionRoute},
 		ad, false, spawnSeq)
@@ -1097,7 +1106,7 @@ func (a *Agent) killOrphan(ctx context.Context, m *run.Machine, token int64,
 // claim takes the lease for the run: a fresh claim, a self-claim after a
 // crash between claim and start, or a takeover of an expired owner.
 func (a *Agent) claim(ctx context.Context, m *run.Machine, req StartRequest) (int64, error) {
-	token, err := m.Claim(ctx, a.owner(), req.Ticket, req.Workflow, req.Model)
+	token, err := m.ClaimWithPremise(ctx, a.owner(), req.Ticket, req.Workflow, req.Model, req.Premise)
 	if err != nil {
 		return 0, err
 	}
@@ -3455,6 +3464,13 @@ func tripwireHookFile(path string) (string, error) {
 // (AC8's fail-open).
 func (a *Agent) deliverPremise(ctx context.Context, m *run.Machine, token int64,
 	runID string, proc Process, pd *premiseDelivery, sessionID string) (bool, error) {
+	if pd.text == "" && pd.frame != nil && !pd.resumeSuppressesPremiseFallback {
+		st, err := m.State(ctx)
+		if err != nil {
+			return false, err
+		}
+		pd.text = st.Premise
+	}
 	p := &promptDelivery{
 		effect:     EffectPremise,
 		keyKind:    "premise",
@@ -3491,7 +3507,8 @@ func (a *Agent) deliverPremise(ctx context.Context, m *run.Machine, token int64,
 		// frames); a runner that carries no capture, and a host whose spec names
 		// neither frame, answer named=false, and the pair keeps CDT-665's
 		// write-side closure (AC8's fail-open).
-		premise: pd,
+		premise:                         pd,
+		resumeSuppressesPremiseFallback: pd.resumeSuppressesPremiseFallback,
 		// The one reading of the run's capture, read once per tick: the MCP-init
 		// stamp the first prompt waits for, and the turn-begin witness the pair
 		// closes on.

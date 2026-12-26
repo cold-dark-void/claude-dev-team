@@ -133,9 +133,10 @@ func (c *Chief) detailOf(ctx context.Context, rs RunStatus) RunDetail {
 // so the incremental fold over the journal's tail applies the same
 // per-event rules the full scan applies — one copy of the rule.
 type detailState struct {
-	host    hostadapter.Host
-	premise string
-	title   string
+	host       hostadapter.Host
+	premise    string
+	premiseRow bool
+	title      string
 	// sessionID is the newest agent.session row's host session id — the reading
 	// the session-liveness seam needs beside the host (SPEC-044 ### CDT-859).
 	// It rides the same fold so a watch pass costs no journal decode
@@ -143,78 +144,124 @@ type detailState struct {
 	sessionID string
 }
 
-// applyDetail folds one event onto the state: the host the start record
-// names, the premise its newest agent.premise row carries, and the ticket
-// title its ticket.title rows name (CDT-763-C3). The newest row wins on all
-// three: a taken-over run carries one start row per attempt, and a resumed
-// attempt's premise supersedes its predecessor. The ticket.title outcome
-// names no title of its own — the intent-then-outcome order the premise
-// follows leaves the intent's title standing within one pair.
-func (d *detailState) applyDetail(ev journal.Event) {
+// effectPayloads is the decoded envelope shared by event folds and replayed
+// effects. The typed readers below keep the payload contract in one place.
+type effectPayloads struct {
+	effect    string
+	intent    []byte
+	outcome   []byte
+	intentSeq int64
+}
+
+func effectPayloadsFromEvent(ev journal.Event) (effectPayloads, bool) {
 	if ev.Kind != journal.KindSideEffect {
-		return
+		return effectPayloads{}, false
 	}
 	var ef journal.Effect
-	if err := jsonUnmarshal(ev.Payload, &ef); err != nil {
+	if jsonUnmarshal(ev.Payload, &ef) != nil {
+		return effectPayloads{}, false
+	}
+	return effectPayloads{effect: ef.Effect, intent: ef.Intent, outcome: ef.Outcome,
+		intentSeq: ef.IntentSeq}, true
+}
+
+func effectPayloadsFromRecorded(e journal.RecordedEffect) effectPayloads {
+	return effectPayloads{effect: e.Effect, intent: e.Intent, outcome: e.Outcome}
+}
+
+type startEffectPayload struct {
+	Command string `json:"command"`
+	Runner  string `json:"runner"`
+}
+
+func startHostFromPayloads(p effectPayloads) (hostadapter.Host, bool) {
+	var intent startEffectPayload
+	if jsonUnmarshal(p.intent, &intent) != nil {
+		return "", false
+	}
+	if h, ok := hostByCommand(filepath.Base(intent.Command)); ok {
+		return h, true
+	}
+	if intent.Runner == string(agent.RunnerNative) {
+		return hostadapter.Host(agent.RunnerNative), true
+	}
+	return "", false
+}
+
+type sessionEffectPayload struct {
+	SessionID string `json:"session_id"`
+}
+
+func sessionIDFromPayloads(p effectPayloads) string {
+	for _, raw := range [][]byte{p.outcome, p.intent} {
+		var payload sessionEffectPayload
+		if jsonUnmarshal(raw, &payload) == nil && payload.SessionID != "" {
+			return payload.SessionID
+		}
+	}
+	return ""
+}
+
+type premiseEffectPayload struct {
+	Premise string `json:"premise"`
+}
+
+func premiseTextFromPayloads(p effectPayloads) string {
+	for _, raw := range [][]byte{p.outcome, p.intent} {
+		var payload premiseEffectPayload
+		if jsonUnmarshal(raw, &payload) == nil && payload.Premise != "" {
+			return payload.Premise
+		}
+	}
+	return ""
+}
+
+// applyDetail folds one event onto the state: the host the start record
+// names, the premise its newest agent.premise row carries (or the claim when
+// no row landed), and the ticket title its ticket.title rows name (CDT-763-C3).
+// The newest row wins on all three: a taken-over run carries one start row
+// per attempt, and a resumed attempt's premise supersedes its predecessor.
+func (d *detailState) applyDetail(ev journal.Event) {
+	if ev.Kind == journal.KindRunClaimed {
+		var claim journal.ClaimPayload
+		if jsonUnmarshal(ev.Payload, &claim) == nil && claim.Premise != "" &&
+			!d.premiseRow && d.premise == "" {
+			d.premise = claim.Premise
+		}
 		return
 	}
-	switch ef.Effect {
+	p, ok := effectPayloadsFromEvent(ev)
+	if !ok {
+		return
+	}
+	switch p.effect {
 	case agent.EffectStart:
-		// The spawn intent carries the command; the host fold is the
-		// same one a correction rides (chief.hostFromJournal). A
-		// native probe spawns no host CLI: its intent names the
-		// runner type, and the board reads that reading (CDT-763-C4
-		// ruling D2a — no hostByCommand widening).
-		if ef.IntentSeq != 0 {
+		if p.intentSeq != 0 {
 			return
 		}
-		var intent struct {
-			Command string `json:"command"`
-			Runner  string `json:"runner"`
-		}
-		if jsonUnmarshal(ef.Intent, &intent) != nil {
-			return
-		}
-		if h, ok := hostByCommand(filepath.Base(intent.Command)); ok {
+		if h, ok := startHostFromPayloads(p); ok {
 			d.host = h
-		} else if intent.Runner == string(agent.RunnerNative) {
-			d.host = hostadapter.Host(agent.RunnerNative)
 		}
 	case agent.EffectPremise:
-		// The outcome payload first, the intent payload after: a pending
-		// intent is the crash window the recovery performs (takeover.go).
-		raw := ef.Outcome
-		if len(raw) == 0 {
-			raw = ef.Intent
+		// Any premise row suppresses the claim fallback, including an empty one.
+		// Only a fresh intent clears the previous reading.
+		d.premiseRow = true
+		if p.intentSeq == 0 {
+			d.premise = ""
 		}
-		var payload struct {
-			Premise string `json:"premise"`
-		}
-		if jsonUnmarshal(raw, &payload) == nil && payload.Premise != "" {
-			d.premise = payload.Premise
+		if text := premiseTextFromPayloads(p); text != "" {
+			d.premise = text
 		}
 	case agent.EffectSession:
-		// The host session id the session-liveness seam reads (CDT-859): the
-		// outcome payload first, the intent payload after, newest row wins —
-		// the same rule SessionIDFromEvents applies over a full scan.
-		raw := ef.Outcome
-		if len(raw) == 0 {
-			raw = ef.Intent
-		}
-		var payload struct {
-			SessionID string `json:"session_id"`
-		}
-		if jsonUnmarshal(raw, &payload) == nil && payload.SessionID != "" {
-			d.sessionID = payload.SessionID
+		if id := sessionIDFromPayloads(p); id != "" {
+			d.sessionID = id
 		}
 	case journal.EffectTicketTitle:
-		// The title the workflow's Step 1 journaled (CDT-763-C3). The
-		// outcome closes the effect without naming a title, so the
-		// intent's title stands within one pair; a newer pair's title
-		// supersedes an older one.
-		raw := ef.Outcome
+		// The outcome closes the effect without naming a title, so the
+		// intent's title stands within one pair; a newer pair supersedes it.
+		raw := p.outcome
 		if len(raw) == 0 {
-			raw = ef.Intent
+			raw = p.intent
 		}
 		var payload struct {
 			Title string `json:"title"`
@@ -225,15 +272,27 @@ func (d *detailState) applyDetail(ev journal.Event) {
 	}
 }
 
-// detailFold folds a run's journal rows into the host its start record names,
-// the premise its newest agent.premise row carries, and the ticket title its
-// ticket.title rows name (CDT-763-C3).
-func detailFold(events []journal.Event) (hostadapter.Host, string, string) {
+func foldDetail(events []journal.Event) detailState {
 	var d detailState
 	for _, ev := range events {
 		d.applyDetail(ev)
 	}
+	return d
+}
+
+// detailFold folds a run's journal rows into the host its start record names,
+// the premise its newest agent.premise row carries or the claim when no row
+// landed, and the ticket title its ticket.title rows name (CDT-763-C3).
+func detailFold(events []journal.Event) (hostadapter.Host, string, string) {
+	d := foldDetail(events)
 	return d.host, d.premise, d.title
+}
+
+// takeoverDetailFold reads the host, premise, and premise-row presence from one
+// pass over the events the takeover already has.
+func takeoverDetailFold(events []journal.Event) (hostadapter.Host, string, bool) {
+	d := foldDetail(events)
+	return d.host, d.premise, d.premiseRow
 }
 
 // capsState is the fold state of capsFromJournal: the budget caps the newest
