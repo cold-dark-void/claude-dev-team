@@ -7,8 +7,9 @@
 #   G2 — every job under `jobs:` sets timeout-minutes (every all-tests-class
 #        job = 30, never above 30; macos=30, rest=10).
 #   G3 — every `uses:` line pins a full 40-hex SHA with a `# vX.Y.Z` comment.
-#   B4 — the bump-class job has fetch-depth: 0, uses check-bump-class.sh
-#        with --range, and never --commit HEAD.
+#   B4 — the bump-class job has fetch-depth: 0, resolves its range through
+#        resolve-event-range.sh, guards check-bump-class.sh --range with a
+#        non-empty RANGE test, and never --commit HEAD.
 #   B5 — the all-tests job has fetch-depth: 0 (suites read pinned base commits).
 #   B6 — the fence-exec job runs `bash tools/fence-exec/run.sh` (CDT-272).
 #   B7 — the spec-lint job runs `bash tools/spec-lint.sh` (CDT-273).
@@ -137,7 +138,8 @@ check_workflow() {
     fi
   done
 
-  # --- B4: bump-class job has fetch-depth: 0, --range, no --commit HEAD. ---
+  # --- B4: bump-class job has fetch-depth: 0, resolver + guarded --range,
+  #     and no --commit HEAD. ---
   local bc_block
   bc_block=$(awk '
     /^  bump-class:$/ { on=1; next }
@@ -152,6 +154,24 @@ check_workflow() {
     fi
     if ! printf '%s\n' "$bc_block" | grep -qE 'check-bump-class.sh.*--range'; then
       echo "FAIL: B4: bump-class job missing check-bump-class.sh --range"
+    fi
+    if ! printf '%s\n' "$bc_block" | grep -qF 'RANGE=$(bash skills/release/resolve-event-range.sh)'; then
+      echo "FAIL: B4: bump-class job missing resolve-event-range.sh"
+    fi
+    if printf '%s\n' "$bc_block" | grep -qF 'RANGE="$PUSH_BEFORE..$PUSH_AFTER"'; then
+      echo "FAIL: B4: bump-class job builds an inline event-SHA range"
+    fi
+    if ! printf '%s\n' "$bc_block" | awk '
+      {
+        line=$0
+        sub(/^[[:space:]]+/, "", line)
+        if (line == "if [ -n \"$RANGE\" ]; then") { guard=1; next }
+        if (guard && line == "bash skills/release/check-bump-class.sh --range \"$RANGE\"") { call=1; next }
+        if (guard && call && line == "fi") { found=1 }
+      }
+      END { exit !found }
+    '; then
+      echo "FAIL: B4: check-bump-class.sh --range is not guarded by non-empty RANGE"
     fi
     if printf '%s\n' "$bc_block" | grep -qE -- '--commit[[:space:]]+HEAD'; then
       echo "FAIL: B4: bump-class job still uses --commit HEAD"
@@ -388,6 +408,12 @@ bite "no-comment" 's/(actions\/checkout@[0-9a-f]{40}) # v[0-9.]+/\1/' "G3"
 
 # Restore --commit HEAD in the bump-class job.
 bite "commit-head" 's/check-bump-class\.sh --range "\$RANGE"/check-bump-class.sh --commit HEAD/' "B4"
+
+# Build the event range inline instead of using the resolver.
+bite "bump-inline-range" 's#RANGE=\$\(bash skills/release/resolve-event-range\.sh\)#RANGE="$PUSH_BEFORE..$PUSH_AFTER"#' "B4"
+
+# Delete the non-empty-range guard around check-bump-class.sh.
+bite "bump-no-empty-guard" '/^[[:space:]]*if \[ -n "\$RANGE" \]; then$/d' "B4"
 
 # Drop fetch-depth from the all-tests job (shallow clone breaks pinned-commit reads).
 # POSIX form: a top-level negated `anchor,$!b` keeps pre-anchor fetch-depth

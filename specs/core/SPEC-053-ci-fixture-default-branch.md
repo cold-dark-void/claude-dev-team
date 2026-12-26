@@ -7,7 +7,9 @@
 **Covers**: `skills/council/test-deferred-claims.sh`, `skills/release/test-ship-steps.sh`,
 every other committed test fixture that runs `git init` under `skills/**` and
 `tools/**`, `.github/workflows/smoke.yml` (the bump-class range step), and a new
-gate suite `skills/lib/fixture-default-branch-test.sh`
+gate suite `skills/lib/fixture-default-branch-test.sh`; for CDT-845 also
+`skills/release/test-bump-class.sh`, `tools/ci-workflow-test.sh`,
+`tools/run-all-tests-pool-test.sh` and `tests/lib/run-all-tests-harness.sh`
 
 ---
 
@@ -119,6 +121,20 @@ other hosts.
   config anywhere — the defect class must stay catchable on other hosts.
   `Verify: bash skills/lib/fixture-default-branch-test.sh`
 
+### CDT-845
+
+- **AC1.** `skills/release/test-ship-steps.sh` pins every scratch bare remote's receive policy with repo-local config (`receive.denyNonFastForwards=true`), asserts the preparatory clone push (`git -C "$CLONE" push -q origin master`) exits 0 and advances the remote's `master` before the non-fast-forward fixture runs, and keeps the existing expectation (`push-release non-fast-forward` exits 1, output names `Run by hand`, no `v0.1.2` tag on the remote). A removed config pin or a failed clone push each fail a named assertion (the bites), so the fixture holds on any host regardless of global or system git config.
+  Verify: bash skills/release/test-ship-steps.sh
+- **AC2.** `skills/lib/fixture-default-branch-test.sh` stays green and still reruns `skills/council/test-deferred-claims.sh` and `skills/release/test-ship-steps.sh` under `GIT_CONFIG_GLOBAL` with `init.defaultBranch = main`; the deferred-claims diff fixtures remain hermetic (the scratch `DREPO` repo and the `merge-base-range.sh` probe, no fixture diff reads the live checkout's tokens), proving the CDT-848 hermetic fix is retained with no new host dependency.
+  Verify: bash skills/lib/fixture-default-branch-test.sh
+- **AC3.** The caseP21 byte-identity comparison in `tools/run-all-tests-pool-test.sh` (through the strip helper in `tests/lib/run-all-tests-harness.sh`) removes the macOS bash job-control diagnostic `child setpgid (<pid> to <pid>): Operation not permitted` from both sides before comparing, so a `--jobs 2` run no longer flakes when either runner emits it; a bite asserts the helper drops that diagnostic and the keep-dir notice while preserving every other line, and the runner's own output contract is unchanged (the filter is test-side only).
+  Verify: bash tools/run-all-tests-pool-test.sh
+- **AC4.** `tools/ci-workflow-test.sh` rule B4 also asserts the `bump-class` job resolves its event range through `bash skills/release/resolve-event-range.sh` and calls `bash skills/release/check-bump-class.sh --range "$RANGE"` only inside a non-empty-range guard (`if [ -n "$RANGE" ]`), with no inline `$PUSH_BEFORE..$PUSH_AFTER` range construction; bites revert the resolver line to an inline event-SHA range and delete the non-empty guard line, each producing `FAIL: B4:`, while every existing G1/G2/G3/B4–B11 rule and bite (including `commit-head`) stays green on the live workflow.
+  Verify: bash tools/ci-workflow-test.sh
+- **AC5.** [process] One `workflow_dispatch` CI run of the smoke workflow completes with the `bump-class` job green: the resolver prints its `::notice::` for the missing event range and `check-bump-class.sh` never exits 64; the run URL and head SHA are recorded on linear:CDT-845.
+- **AC6.** [process] The post-release push-to-master `smoke.yml` run on the `cdtci` runner is green — every `macos` job suite passes (including `skills/release/test-ship-steps.sh`, `skills/council/test-deferred-claims.sh`, `tools/run-all-tests-pool-test.sh`), the job log names runner `cdtci`, and the driver verifies the receipt after the push; the run URL is recorded on linear:CDT-845.
+- **AC7.** [process] Shipped as one patch release with `/release`: the version triple and `### vX.Y.Z` CHANGELOG section match, scope is tests, fixtures, the runner bite harness and `tools/ci-workflow-test.sh` only — no product code, no workflow change (CDT-848's workflow fix is kept), no `git config` step in any workflow, and no render review (no UI change).
+
 ## Scope notes
 
 - The AC1 sweep is wide but mechanical: add `-b master` to each `git init`.
@@ -163,6 +179,27 @@ other hosts.
   (`the branch diff adds neither token`). The ticket touches no
   authentication surface; Step 6c should treat the classification as a text
   coincidence.
+- CDT-845 status check (2026-12-26): Problems 1 and 2 are already fixed on
+  master by CDT-848 (v2.9.54) — the `-b master` sweep, the
+  `resolve-event-range.sh` dispatch range, and the `fixture-default-branch-test.sh`
+  gate. Evidence: the v2.10.41 (378b06a5) and v2.10.42 (e853ad4e) `macos` jobs
+  ran on runner `cdtci` and both `skills/release/test-ship-steps.sh` and
+  `skills/council/test-deferred-claims.sh` passed; the green dispatch run
+  50057208918 shows the resolver's `::notice::` and a green `bump-class` job.
+  CDT-845 therefore covers only the remaining deltas: the scratch-remote
+  receive-policy pin and clone-push assert in `test-ship-steps.sh`, the
+  caseP21 macOS `child setpgid` flake, the `tools/ci-workflow-test.sh` B4
+  dispatch-wiring bite, and fresh receipts.
+- caseP21 root cause (v2.10.37 `cdtci` run 51792780176, job 160117790134):
+  macOS bash 3.2 emits `child setpgid (<pid> to <pid>): Operation not
+  permitted` on stderr nondeterministically when a `set -m` background child
+  execs before the parent's `setpgid` (the BSD error is `EPERM`, which bash
+  3.2 does not ignore). The pre-CDT-894 runner is a pinned SHA and cannot be
+  changed, and which side emits the diagnostic is timing-dependent, so the
+  comparison must strip it from both sides; no runner change.
+- The workflow is unchanged by CDT-845: `smoke.yml` keeps CDT-848's
+  `resolve-event-range.sh` step; the only new enforcement is the
+  `tools/ci-workflow-test.sh` rule/bites.
 
 ## MUST
 
@@ -177,6 +214,18 @@ other hosts.
 - The workflow's bump-class step MUST produce a valid range (or skip with a
   `::notice::`) on every event shape, including `workflow_dispatch`; it MUST
   NOT add a `git config` step or otherwise configure the runner.
+- Every hermetic scratch bare remote used by a push/rejection fixture MUST
+  pin its receive policy with repo-local config (`receive.denyNonFastForwards=true`),
+  and a fixture that depends on a preparatory push MUST assert that push's
+  exit status; the expectation MUST NOT depend on host or global git config.
+- `tools/ci-workflow-test.sh` MUST assert the bump-class job resolves its
+  range through `skills/release/resolve-event-range.sh` and guards
+  `check-bump-class.sh --range` with a non-empty-range test, biting each
+  violation.
+- Byte-identity comparisons in the runner bite suites MUST strip the
+  nondeterministic macOS bash job-control diagnostic (`child setpgid …
+  Operation not permitted`) from both sides before comparing; the runner
+  output contract is unchanged.
 
 ## Test
 
@@ -195,6 +244,14 @@ other hosts.
   mirror clone fails the gate (red arm), the unmutated mirror passes (green
   arm). Proves the gate's self-exclusion stays one exact path
   (DRIVER-RULING-848-SHIP-1 condition 3).
+- `bash skills/release/test-ship-steps.sh` — the scratch remote's repo-local
+  receive policy is pinned, the clone push is asserted, and the
+  non-fast-forward expectation holds.
+- `bash tools/run-all-tests-pool-test.sh` — caseP21's byte-identity compare
+  strips the bash setpgid diagnostic from both sides; a bite holds the strip.
+- `bash tools/ci-workflow-test.sh` — rule B4 asserts the resolver and the
+  non-empty-range guard, with a bite for each violation; the live workflow
+  and every existing bite stay green.
 
 ## Validation
 
@@ -209,11 +266,16 @@ other hosts.
   event never supplies one.
 - The Mac runner keeps no `init.defaultBranch` config; AC4's green `cdtci`
   run is the receipt that the fixtures, not the host, carry the branch.
+- The caseP21 diagnostic was observed verbatim in the v2.10.37 `cdtci` log
+  (`/Users/cdtci/.../tools/run-all-tests-pool.sh: child setpgid (51341 to
+  51341): Operation not permitted`); the pool-test bite proves the strip
+  removes it from both sides without touching other output lines.
 
 ## Version History
 
 | Date | Change |
 |------|--------|
+| 2026-12-26 | CDT-845 scoped (light): `### CDT-845` AC1–AC7 confirm Problems 1–2 landed in CDT-848 and cover the remaining deltas — scratch-remote `receive.denyNonFastForwards=true` pin plus clone-push assert in `test-ship-steps.sh`, the caseP21 macOS `child setpgid` compare filter, the `tools/ci-workflow-test.sh` B4 resolver/guard rule and bites, and fresh `workflow_dispatch` plus post-release `cdtci` `macos` receipts. MUST/Test/Covers/Validation extended; no workflow change, no product code. |
 | 2026-12-16 | CDT-848: scoped — ACs confirmed and rewritten from the filed ticket; the Linux `GIT_CONFIG_GLOBAL` reproduction receipts recorded; the runner-side git-config road rejected per AC5. |
 | 2026-12-16 | CDT-848: amended — the AC1 population replaced with the measured count (121 bare-init lines across 74 files of 127 `git init` lines in 78 files; matcher stated in Scope notes) after the Step 6c council flagged the plan's ~90/~70 estimate as understated. |
 | 2026-12-16 | CDT-848: amended per DRIVER-RULING-848-SHIP-1 — AC1 records the one carve-out for the gate's own planted negative controls; the gate names the ruling at its self-exclusion; the mutation proof (`skills/lib/fixture-default-branch-mutation-test.sh`) pins the exclusion to one exact path. |

@@ -47,6 +47,16 @@ expect_not_contains() {
   fi
 }
 
+expect_remote_nff_policy() { # expect_remote_nff_policy REMOTE LABEL
+  local actual
+  actual=$(git -C "$1" config --get receive.denyNonFastForwards 2>/dev/null)
+  if [ "$actual" = "true" ]; then
+    pass "$2"
+  else
+    fail "$2: got '$actual'"
+  fi
+}
+
 field() {
   # field NAME <<<"$OUT" -> value after NAME=
   printf '%s\n' "$OUT" | sed -n "s/^$1=//p"
@@ -217,6 +227,7 @@ setup_push_repo() {
   git -C "$d" tag v0.1.0
   rd=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-remote-XXXXXX")
   git init -b master -q --bare "$rd"
+  git -C "$rd" config receive.denyNonFastForwards true
   git -C "$d" remote add origin "$rd"
   printf 'y\n' >>"$d/f.txt"
   git -C "$d" commit -qam "fix: junk parent"
@@ -230,6 +241,7 @@ setup_push_repo() {
 READ=$(setup_push_repo)
 REPO=${READ% *}
 REMOTE=${READ##* }
+expect_remote_nff_policy "$REMOTE" "scratch remote pins receive.denyNonFastForwards=true"
 
 # --help
 RC=0
@@ -332,6 +344,8 @@ git -C "$FT_REPO" commit -qam "fix: v0.1.0 — tip"
 git -C "$FT_REPO" tag v0.1.0
 FT_REMOTE=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-followtags-remote-XXXXXX")
 git init -b master -q --bare "$FT_REMOTE"
+git -C "$FT_REMOTE" config receive.denyNonFastForwards true
+expect_remote_nff_policy "$FT_REMOTE" "followTags remote pins receive.denyNonFastForwards=true"
 git -C "$FT_REPO" remote add origin "$FT_REMOTE"
 git -C "$FT_REPO" config push.followTags true
 RC=0
@@ -358,7 +372,17 @@ git -C "$CLONE" config user.email "test@example.com"
 git -C "$CLONE" config user.name "Test"
 printf 'z\n' >>"$CLONE/f.txt"
 git -C "$CLONE" commit -qam "fix: v0.1.1 — from other clone"
-git -C "$CLONE" push -q origin master
+NFF_REMOTE_BEFORE=$(git -C "$REMOTE" rev-parse refs/heads/master)
+RC=0
+OUT=$(git -C "$CLONE" push -q origin master 2>&1) && RC=0 || RC=$?
+expect_rc 0 "NFF fixture preparatory clone push"
+NFF_REMOTE_AFTER=$(git -C "$REMOTE" rev-parse refs/heads/master)
+CLONE_HEAD=$(git -C "$CLONE" rev-parse HEAD)
+if [ "$NFF_REMOTE_AFTER" = "$CLONE_HEAD" ] && [ "$NFF_REMOTE_AFTER" != "$NFF_REMOTE_BEFORE" ]; then
+  pass "NFF fixture preparatory push advanced remote master"
+else
+  fail "NFF fixture preparatory push did not advance remote master: $NFF_REMOTE_BEFORE -> $NFF_REMOTE_AFTER (clone $CLONE_HEAD)"
+fi
 
 write_changelog_section "$REPO" "0.1.2" "nff fold" "fixture"
 git -C "$REPO" add CHANGELOG.md
@@ -389,6 +413,8 @@ git -C "$MM" commit -q -m "feat: v0.1.0 — wrong summary"
 git -C "$MM" tag v0.1.0
 MM_REMOTE=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-d2-remote-XXXXXX")
 git init -b master -q --bare "$MM_REMOTE"
+git -C "$MM_REMOTE" config receive.denyNonFastForwards true
+expect_remote_nff_policy "$MM_REMOTE" "D2 remote pins receive.denyNonFastForwards=true"
 git -C "$MM" remote add origin "$MM_REMOTE"
 REMOTE_BEFORE=$(git -C "$MM_REMOTE" for-each-ref)
 RC=0
@@ -425,6 +451,8 @@ git -C "$FT2" commit -q -m "feat: v0.1.0 — Ship the leg"
 git -C "$FT2" tag v0.1.0
 FT2_REMOTE=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-foldticket-remote-XXXXXX")
 git init -b master -q --bare "$FT2_REMOTE"
+git -C "$FT2_REMOTE" config receive.denyNonFastForwards true
+expect_remote_nff_policy "$FT2_REMOTE" "fold-ticket remote pins receive.denyNonFastForwards=true"
 git -C "$FT2" remote add origin "$FT2_REMOTE"
 FT2_BEFORE=$(git -C "$FT2_REMOTE" for-each-ref)
 RC=0
@@ -460,6 +488,8 @@ git -C "$FT3" commit -q -m "feat: v0.1.0 — Ship the leg (CDT-825)"
 git -C "$FT3" tag v0.1.0
 FT3_REMOTE=$(mktemp -d "${TMPDIR:-/tmp}/ship-steps-foldticket-ok-remote-XXXXXX")
 git init -b master -q --bare "$FT3_REMOTE"
+git -C "$FT3_REMOTE" config receive.denyNonFastForwards true
+expect_remote_nff_policy "$FT3_REMOTE" "fold-ticket-ok remote pins receive.denyNonFastForwards=true"
 git -C "$FT3" remote add origin "$FT3_REMOTE"
 RC=0
 OUT=$(cd "$FT3" && bash "$PUSH_RELEASE" --tag v0.1.0 --remote origin 2>&1) && RC=0 || RC=$?

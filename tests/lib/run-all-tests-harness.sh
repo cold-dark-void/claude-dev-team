@@ -60,13 +60,13 @@ expect_not_out() { # expect_not_out <substring> <label>
   else pass; fi
 }
 
-strip_keep_notice() { # strip_keep_notice <text> -- drop the runner's
-                       # kept-full-output notice lines (CDT-545 pool path,
-                       # CDT-620 T1 serial path). Each names a unique
-                       # keep-dir path, so an R10 byte-identity compare of a
-                       # red run must filter them from BOTH sides. Prints the
-                       # rest verbatim.
-  printf '%s\n' "$1" | grep -vF 'kept full output'
+strip_keep_notice() { # strip_keep_notice <text> -- drop nondeterministic
+                       # runner notices before byte-identity compares. Keep-dir
+                       # paths are unique (CDT-545, CDT-620 T1); macOS bash 3.2
+                       # can emit child setpgid ... Operation not permitted.
+                       # Prints every other line verbatim.
+  printf '%s\n' "$1" | grep -vF 'kept full output' \
+    | grep -vE 'child setpgid \([0-9]+ to [0-9]+\): Operation not permitted'
 }
 
 expect_no_process() { # expect_no_process <marker> <label> -- retries pgrep

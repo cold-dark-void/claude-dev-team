@@ -705,7 +705,8 @@ expect_out "FAIL a-dirty-test.sh (modified the working tree)" \
 # Case P21 (CDT-894 AC2): with no selector the runner is byte-identical to the
 # pre-CDT-894 runner. Both run the same mixed tree (pass + fail + skip +
 # quarantine) serially and in the pool; stdout+stderr must match after the
-# CDT-545 keep-dir notice (it names a unique path) is stripped from both sides.
+# CDT-545 keep-dir notice (it names a unique path) and the macOS bash setpgid
+# diagnostic are stripped from both sides.
 # The pre-change runner is pinned to the tagged release v2.10.25 — the last
 # tagged tip before CDT-894, an ancestor every land shape keeps (a
 # squash-land/release fold drops the feature-branch spec commit, and a missing
@@ -727,6 +728,24 @@ if git -C "$REPO_ROOT" cat-file -e "$PRE_SHA:tools/run-all-tests.sh" 2>/dev/null
   mkdir -p "$P21/tools"
   printf 'b-red-test.sh all red for the byte-identity compare\n' > "$P21/tools/test-quarantine.txt"
   git -C "$P21" add -A
+  P21_FILTER_INPUT=$(printf '%s\n' \
+    'before setpgid' \
+    'child setpgid (123 to 456): Operation not permitted' \
+    'runner: child setpgid (7 to 8): Operation not permitted' \
+    'kept full output for b-red-test.sh: /tmp/keep/b-red-test.sh.out' \
+    'child setpgid (123 to x): Operation not permitted' \
+    'child setpgid (123 to 456): Operation permitted' \
+    'after setpgid')
+  P21_FILTER_WANT=$(printf '%s\n' \
+    'before setpgid' \
+    'child setpgid (123 to x): Operation not permitted' \
+    'child setpgid (123 to 456): Operation permitted' \
+    'after setpgid')
+  if [ "$(strip_keep_notice "$P21_FILTER_INPUT")" = "$P21_FILTER_WANT" ]; then
+    pass "caseP21 strip helper drops setpgid and keep-dir notices only"
+  else
+    fail "caseP21 strip helper changed unexpected output: $(strip_keep_notice "$P21_FILTER_INPUT")"
+  fi
   for j in 1 2; do
     run_runner --root "$P21" --jobs "$j"
     NEW_OUT="$OUT"; NEW_RC=$RC
