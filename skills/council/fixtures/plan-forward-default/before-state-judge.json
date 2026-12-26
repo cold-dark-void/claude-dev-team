@@ -1,0 +1,13 @@
+{
+  "verdicts": [
+    {
+      "claim_id": "c0",
+      "claim": "tools/new.py adds the new behavior",
+      "verdict": "CONTRADICTED",
+      "confidence": 90,
+      "evidence_blob": "tools/existing.py:1:old behavior",
+      "tool_use_id": "t0"
+    }
+  ],
+  "struck_lines": []
+}

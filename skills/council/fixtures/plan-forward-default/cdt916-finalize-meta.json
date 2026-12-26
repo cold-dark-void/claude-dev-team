@@ -1,0 +1,83 @@
+{
+  "struck_count": 9,
+  "max_verdict_confidence": 80,
+  "max_finding_confidence": null,
+  "unstruck_finding_count": 0,
+  "unstruck_verdict_count": 10,
+  "min_verdict_confidence": 55,
+  "verdict_counts": {
+    "VERIFIED": 8,
+    "PARTIALLY_VERIFIED": 1,
+    "UNVERIFIED": 0,
+    "CONTRADICTED": 1,
+    "FABRICATED": 0
+  },
+  "verification_mode": "full",
+  "unstruck_verdicts": [
+    {
+      "claim": null,
+      "verdict": "VERIFIED",
+      "confidence": 78,
+      "evidence_blob": "run `bash skills/init-orchestration/rescue-pointer-test.sh`, `bash skills/handoff/precompact-test.sh`, `bash skills/doctor/test.sh` green"
+    },
+    {
+      "claim": null,
+      "verdict": "VERIFIED",
+      "confidence": 78,
+      "evidence_blob": "after push the driver verifies the `macos` job is green and chiefd's post-release watch deploys chiefd and the plugin itself"
+    },
+    {
+      "claim": null,
+      "verdict": "VERIFIED",
+      "confidence": 78,
+      "evidence_blob": "when no file argument is given call `sed` with no file operand so stdin is read on GNU and BSD sed"
+    },
+    {
+      "claim": null,
+      "verdict": "CONTRADICTED",
+      "confidence": 80,
+      "evidence_blob": ".claude/hooks/rescue-pointer.sh:19:  sed -n -e 's/.*\"'\"$1\"'\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\).*/\\1/p' \"${2:--}\" | sed -n '1p'"
+    },
+    {
+      "claim": null,
+      "verdict": "VERIFIED",
+      "confidence": 75,
+      "evidence_blob": "checks a session start is not delayed"
+    },
+    {
+      "claim": null,
+      "verdict": "VERIFIED",
+      "confidence": 78,
+      "evidence_blob": "add a sed wrapper in the shell-fallback PATH farm that exits non-zero with `sed: -: No such file or directory` when any argument is `-`"
+    },
+    {
+      "claim": null,
+      "verdict": "VERIFIED",
+      "confidence": 78,
+      "evidence_blob": "all shell-fallback cases (`SessionStart` consumes, `PostCompact` keeps, argument path prints, stale marker deleted) run with it on `PATH`"
+    },
+    {
+      "claim": null,
+      "verdict": "VERIFIED",
+      "confidence": 78,
+      "evidence_blob": "driver refreshes local `.claude/hooks/rescue-pointer.sh` and `.claude/settings.json` registrations from the new template"
+    },
+    {
+      "claim": null,
+      "verdict": "VERIFIED",
+      "confidence": 78,
+      "evidence_blob": "add a grep assertion that the extracted template carries no `-` file operand."
+    },
+    {
+      "claim": null,
+      "verdict": "PARTIALLY_VERIFIED",
+      "confidence": 55,
+      "evidence_blob": "CI run 51808199701 job `macos` — `AC3/AC4 shell fallback SessionStart: rc=0 ... err=sed: -: No such file or directory`; GNU sed passed locally"
+    }
+  ],
+  "max_verified_confidence": 78,
+  "worst_verdict": "CONTRADICTED",
+  "finding_counts": null,
+  "finding_attention": null,
+  "unstruck_findings": []
+}

@@ -242,7 +242,7 @@ if want_ac; then
   prose_ok ac1-forward-claim-definition \
     'A claim that asserts work that graph schedules is a Forward claim' skills/council/prompts/plan-extractor.md
   prose_ok ac1-literal-prefix-spelling '`forward`, right bracket, space' skills/council/prompts/plan-extractor.md
-  prose_ok ac1-no-task-graph-no-tags 'No parsable task graph -> no tagged claims' skills/council/prompts/plan-extractor.md
+  prose_ok ac1-no-task-graph-no-tags 'not required for tagging' skills/council/prompts/plan-extractor.md
   prose_ok ac1-no-schema-field 'it is not a schema field' skills/council/prompts/plan-extractor.md
   prose_ok ac1-hard-rule-exempts-prefix 'except the optional' skills/council/prompts/plan-extractor.md
   if grep -rqF '[forward] ' skills/council/engine.sh skills/council/engine-preflight.sh; then
@@ -266,7 +266,7 @@ if want_ac; then
   prose_ok ac2-existing-state-untagged \
     'A claim about existing state stays untagged' skills/council/prompts/plan-extractor.md
   prose_ok ac2-present-tense-negative-untagged 'present-tense' skills/council/prompts/plan-extractor.md
-  prose_ok ac2-unscheduled-file-untagged 'does not schedule' skills/council/prompts/plan-extractor.md
+  prose_ok ac2-unscheduled-file-untagged 'current-state or its source is outside that text' skills/council/prompts/plan-extractor.md
 fi
 
 # =============================================================================

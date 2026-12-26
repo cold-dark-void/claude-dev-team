@@ -1,0 +1,21 @@
+{
+  "verdicts": [
+    {
+      "claim_id": "c0",
+      "claim": "tools/existing.py already has the old behavior",
+      "verdict": "CONTRADICTED",
+      "confidence": 95,
+      "evidence_blob": "tools/existing.py:1:old behavior",
+      "tool_use_id": "t0"
+    },
+    {
+      "claim_id": "c1",
+      "claim": "The existing implementation is relied on, not changed",
+      "verdict": "CONTRADICTED",
+      "confidence": 95,
+      "evidence_blob": "tools/existing.py:1:old behavior",
+      "tool_use_id": "t1"
+    }
+  ],
+  "struck_lines": []
+}

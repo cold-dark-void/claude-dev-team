@@ -334,7 +334,8 @@ and "read every changed file". Skip Optional host SAST. MUST NOT add
 `skills/council/flavors/*`.
 
 MUST NOT spawn Step 8 ICs when any of:
-- unstruck `CONTRADICTED` or `FABRICATED` with confidence ≥ 80
+- unstruck `CONTRADICTED` or `FABRICATED` with confidence ≥ 80, excluding
+  claims reclassified as `[forward] ` by the CDT-917 safety net
 - unstruck `UNVERIFIED` with confidence ≥ 80
 - report `verification_mode: self-verified` or marker `self-verified — refuters unavailable`
 - no usable report
@@ -359,7 +360,8 @@ MUST NOT auto-replan (do not fire the replan gate).
 here. (Off-triad checkpoint; canonical gate = `plan-approve` — SPEC-033 M8
 mapping; no new gate enum value.) MUST NOT auto-replan.
 - Verdict fail (`CONTRADICTED`|`FABRICATED`|`UNVERIFIED` conf≥80) → BC1 halt
-  (expected `blocking_condition = 1`).
+  (expected `blocking_condition = 1`; CDT-917 `[forward] ` safety-net
+  reclassifications are excluded from this count).
 - Degraded / total-fail / no usable report → BC7 with confidence 0
   (expected `blocking_condition = 7`).
 

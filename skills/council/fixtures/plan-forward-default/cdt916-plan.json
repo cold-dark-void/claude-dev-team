@@ -1,0 +1,16 @@
+{
+  "output_shape": "verdict[]",
+  "scope": "plan",
+  "preset": "generic",
+  "slug": "plan-forward-cdt916",
+  "task_id": "",
+  "flavors": [
+    "paranoid-ic"
+  ],
+  "claim_budget": 10,
+  "completion_time": "0s",
+  "council_tier": "full",
+  "grading_reason": "sanitized CDT-916 replay fixture",
+  "scope_arg": "skills/council/fixtures/plan-forward-default/cdt916-plan.md",
+  "report_path": "unused-override-with-report-out"
+}

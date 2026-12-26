@@ -54,7 +54,9 @@ verdicts to ACs — SPEC-033 M14(b)/(i) owns that mapping, in
 
 **Deferred claims (CDT-818 AC2):** a plan-scope run whose forward-claim guard fired
 adds `deferred_claims[]` — one `{claim_id, claim, ship_gate_check}` object per
-`[forward] ` claim it rewrote to `DEFERRED`. The key is absent, never `[]`, on every
+`[forward] ` claim it rewrote to `DEFERRED`. CDT-917 also carries an untagged
+safety-net reclassification with the same `[forward] ` prefix and `DEFERRED`
+verdict; it is excluded from Step 6c BC1 counting. The key is absent, never `[]`, on every
 run that deferred nothing and on every non-plan scope. `DEFERRED` is a
 finalize-layer value in plan scope only: the judge taxonomy, `verdict_counts`, the
 summary table, and `worst_verdict` stay frozen at their five terms, and the value is

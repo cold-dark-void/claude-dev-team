@@ -1,0 +1,137 @@
+{
+  "bundles": [
+    {
+      "tool_use_id": "t0",
+      "raw_blob": "command -v python3 >/dev/null 2>&1 || exit 0\n\n# Which event is this? (stdin hook JSON; empty/garbage -> treated as unknown)\nEVENT=$(head -c 65536 | python3 -c '\nimport json, sys\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    d = {}\nprint(d.get(\"hook_event_name\", \"\") if isinstance(d, dict) else \"\")' 2>/dev/null)",
+      "file_line": "skills/init-orchestration/SKILL.md:1533",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t1",
+      "raw_blob": "- `skills/init-orchestration/SKILL.md`: Step 4f `rescue-pointer.sh` template takes `session-start` / `post-compact` arguments (no stdin read on the argument path), bounds a no-argument read to at most 1 s portably (`read -t 1` or equivalent, no GNU `timeout` required), parses `hook_event_name` without python3, and builds the one-line pointer via jq/shell so python3 is not required for event detection or the argument path; keep fail-open, >24 h marker deletion, and missing-artifact silence; `SessionStart`/`PostCompact` registrations in the greenfield template and merge prose pass the arguments (`${CLAUDE_PROJECT_DIR}`-anchored, no pipe).",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t2",
+      "raw_blob": "- Evidence: hook took 6,505 ms on a SessionStart after compaction; closed stdin 0.064 s vs held-open stdin blocked.",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t3",
+      "raw_blob": "parses `hook_event_name` without python3, and builds the one-line pointer via jq/shell so python3 is not required for event detection or the argument path",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t4",
+      "raw_blob": ".claude/hooks/rescue-pointer.sh:15:command -v python3 >/dev/null 2>&1 || exit 0\n.claude/hooks/rescue-pointer.sh:18:EVENT=$(head -c 65536 | python3 -c '\n.claude/hooks/rescue-pointer.sh:26:LINE=$(MARKER_FILE=\"$MARKER\" python3 - <<'PYEOF' 2>/dev/null",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t5",
+      "raw_blob": "MARKER=\"$ROOT/.claude/handoff/.rescue-pointer.json\"\n[ -f \"$MARKER\" ] || exit 0\ncommand -v python3 >/dev/null 2>&1 || exit 0\n\n# Which event is this? (stdin hook JSON; empty/garbage -> treated as unknown)\nEVENT=$(head -c 65536 | python3 -c '",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t6",
+      "raw_blob": "# Which event is this? (stdin hook JSON; empty/garbage -> treated as unknown)\nEVENT=$(head -c 65536 | python3 -c '\nimport json, sys\ntry:\n    d = json.load(sys.stdin)",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t7",
+      "raw_blob": "404:            \"command\": \"bash \\\"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\\\"\"\n414:            \"command\": \"bash \\\"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\\\"\"\n512:- Add the `PreToolUse`, `PostToolUse`, `Stop`, `TaskCompleted`, `PreCompact`, `PostCompact`, `SessionStart`, `PostToolUseFailure`, `PermissionDenied`, and `StopFailure` hooks entries if `hooks` key is absent\n513:- If `hooks` key exists but lacks any of `PreToolUse`, `PostToolUse`, `Stop`, `TaskCompleted`, `PreCompact`, `PostCompact`, `SessionStart`, `PostToolUseFailure`, `PermissionDenied`, or `StopFailure`, add the missing ones",
+      "file_line": "skills/init-orchestration/SKILL.md:404",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t8",
+      "raw_blob": "- `skills/init-orchestration/SKILL.md`: Step 4f `rescue-pointer.sh` template takes `session-start` / `post-compact` arguments (no stdin read on the argument path), bounds a no-argument read to at most 1 s portably (`read -t 1` or equivalent, no GNU `timeout` required), parses `hook_event_name` without python3, and builds the one-line pointer via jq/shell so python3 is not required for event detection or the argument path; keep fail-open, >24 h marker deletion, and missing-artifact silence; `SessionStart`/`PostCompact` registrations in the greenfield template and merge prose pass the arguments (`${CLAUDE_PROJECT_DIR}`-anchored, no pipe).",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t9",
+      "raw_blob": "13:MARKER=\"$ROOT/.claude/handoff/.rescue-pointer.json\"\n17:# Which event is this? (stdin hook JSON; empty/garbage -> treated as unknown)\n18:EVENT=$(head -c 65536 | python3 -c '\n21:    d = json.load(sys.stdin)\n30:        d = json.load(fh)",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    }
+  ],
+  "extracted_claims": [
+    {
+      "claim_id": "c0",
+      "claim_text": "template takes `session-start` / `post-compact` arguments (no stdin read on the argument path)",
+      "source_locator": "cdt915-plan.md:# CDT-915 — rescue-pointer.sh never blocks on stdin EOF; event comes as an argument > ## Plan:20",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c1",
+      "claim_text": "bounds a no-argument read to at most 1 s portably (`read -t 1` or equivalent, no GNU `timeout` required)",
+      "source_locator": "cdt915-plan.md:# CDT-915 — rescue-pointer.sh never blocks on stdin EOF; event comes as an argument > ## Plan:20",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c2",
+      "claim_text": "hook took 6,505 ms on a SessionStart after compaction; closed stdin 0.064 s vs held-open stdin blocked",
+      "source_locator": "cdt915-plan.md:# CDT-915 — rescue-pointer.sh never blocks on stdin EOF; event comes as an argument > ## Scope notes:30",
+      "claim_type": "factual",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c3",
+      "claim_text": "parses `hook_event_name` without python3, and builds the one-line pointer via jq/shell so python3 is not required for event detection or the argument path",
+      "source_locator": "cdt915-plan.md:# CDT-915 — rescue-pointer.sh never blocks on stdin EOF; event comes as an argument > ## Plan:20",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c4",
+      "claim_text": "with python3 absent and jq present the argument path and legacy event parse still work",
+      "source_locator": "cdt915-plan.md:# CDT-915 — rescue-pointer.sh never blocks on stdin EOF; event comes as an argument > ## Scope notes:28",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c5",
+      "claim_text": "held-open stdin <1.5 s no-arg / <0.2 s arg plus pointer line",
+      "source_locator": "cdt915-plan.md:# CDT-915 — rescue-pointer.sh never blocks on stdin EOF; event comes as an argument > ## Plan:21",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c6",
+      "claim_text": "post-deploy driver refreshes local `.claude/hooks/rescue-pointer.sh` and `.claude/settings.json` registrations and checks a post-compaction session start (AC10)",
+      "source_locator": "cdt915-plan.md:# CDT-915 — rescue-pointer.sh never blocks on stdin EOF; event comes as an argument > ## Plan:24",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c7",
+      "claim_text": "`SessionStart`/`PostCompact` registrations in the greenfield template and merge prose pass the arguments (`${CLAUDE_PROJECT_DIR}`-anchored, no pipe)",
+      "source_locator": "cdt915-plan.md:# CDT-915 — rescue-pointer.sh never blocks on stdin EOF; event comes as an argument > ## Plan:20",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c8",
+      "claim_text": "keep fail-open, >24 h marker deletion, and missing-artifact silence",
+      "source_locator": "cdt915-plan.md:# CDT-915 — rescue-pointer.sh never blocks on stdin EOF; event comes as an argument > ## Plan:20",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c9",
+      "claim_text": "marker consumed on `session-start` and kept on `post-compact`/unknown arg",
+      "source_locator": "cdt915-plan.md:# CDT-915 — rescue-pointer.sh never blocks on stdin EOF; event comes as an argument > ## Plan:21",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    }
+  ],
+  "struck_lines": []
+}

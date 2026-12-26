@@ -1,0 +1,33 @@
+{
+  "bundles": [
+    {
+      "tool_use_id": "t0",
+      "raw_blob": "tools/existing.py:1:old behavior",
+      "file_line": "tools/existing.py:1",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t1",
+      "raw_blob": "tools/existing.py:1:old behavior",
+      "file_line": "tools/existing.py:1",
+      "reproducible_command": ""
+    }
+  ],
+  "extracted_claims": [
+    {
+      "claim_id": "c0",
+      "claim_text": "tools/existing.py already has the old behavior",
+      "source_locator": "defect-plan.md:## Plan:4",
+      "claim_type": "factual",
+      "load_weight": 9
+    },
+    {
+      "claim_id": "c1",
+      "claim_text": "The existing implementation is relied on, not changed",
+      "source_locator": "defect-plan.md:## Scope notes:7",
+      "claim_type": "factual",
+      "load_weight": 9
+    }
+  ],
+  "struck_lines": []
+}

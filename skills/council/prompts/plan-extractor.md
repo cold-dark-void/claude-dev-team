@@ -87,21 +87,28 @@ tag, no schema field, and no classifier: a target-state claim IS the
 
 A plan carries a parsable task graph when it has a `Task Map` section, a
 `Task graph` section, or numbered items `T1..Tn` that name the files the work
-will create or modify.
+will create or modify. The graph is useful, but it is not required for tagging.
 
   - A claim that asserts work that graph schedules is a Forward claim. Emit it
     with the literal prefix `[forward] ` on the `claim` text: left bracket,
     `forward`, right bracket, space — 10 characters, trailing space.
+  - Independently of the graph, a claim taken from the plan title line or a
+    line under a goal/fix/plan/task-graph/acceptance heading is forward by default.
+    Light-tier `## Plan` bullets and numbered fix steps count. Tag
+    those claims `[forward] ` even when no `Task Map`/`T1..Tn` graph exists.
   - The file existing today does NOT make the claim current-state.
-    Read the task graph BEFORE you read the file list. A claim that describes the
-    after-state of a file the graph schedules — "X carries Y into Z", "the
-    gate emits D", "the report shows E" — is a Forward claim even when that
-    file exists and is readable now. Only a claim the graph does not schedule
-    is current-state.
+    Read the task graph BEFORE you read the file list when one exists. A claim
+    that describes the after-state of a file the graph schedules — "X carries
+    Y into Z", "the gate emits D", "the report shows E" — is a Forward claim
+    even when that file exists and is readable now. The same after-state rule
+    applies to the plan's own forward text without a graph.
   - A claim about existing state stays untagged, including a present-tense
-    negative ("`engine.sh` has no such flag"). A claim about a file the graph
-    does not schedule stays untagged.
-  - No parsable task graph -> no tagged claims. Tag nothing.
+    negative ("`engine.sh` has no such flag"). Assumptions and current-state
+    text about code the plan relies on stay untagged, even when they appear in
+    plan prose or name a file. Do not tag merely because a file exists.
+  - No parsable task graph does NOT suppress the forward-by-default rule above;
+    use the plan title and forward-section provenance instead. Tag nothing only
+    when the claim is current-state or its source is outside that text.
   - The tag is your judgment. It is NOT a schema field: the record stays
     `{claim, source_locator, claim_type, load_weight}` and the prefix rides
     inside `claim`. A missed tag is old behavior; do not infer the tag from

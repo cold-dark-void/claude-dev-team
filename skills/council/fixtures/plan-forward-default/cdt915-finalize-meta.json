@@ -1,0 +1,83 @@
+{
+  "struck_count": 11,
+  "max_verdict_confidence": 88,
+  "max_finding_confidence": null,
+  "unstruck_finding_count": 0,
+  "unstruck_verdict_count": 10,
+  "min_verdict_confidence": 42,
+  "verdict_counts": {
+    "VERIFIED": 3,
+    "PARTIALLY_VERIFIED": 1,
+    "UNVERIFIED": 3,
+    "CONTRADICTED": 3,
+    "FABRICATED": 0
+  },
+  "verification_mode": "full",
+  "unstruck_verdicts": [
+    {
+      "claim": "template takes `session-start` / `post-compact` arguments (no stdin read on the argument path)",
+      "verdict": "CONTRADICTED",
+      "confidence": 72,
+      "evidence_blob": "command -v python3 >/dev/null 2>&1 || exit 0\n\n# Which event is this? (stdin hook JSON; empty/garbage -> treated as unknown)\nEVENT=$(head -c 65536 | python3 -c '\nimport json, sys\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    d = {}\nprint(d.get(\"hook_event_name\", \"\") if isinstance(d, dict) else \"\")' 2>/dev/null)"
+    },
+    {
+      "claim": "bounds a no-argument read to at most 1 s portably (`read -t 1` or equivalent, no GNU `timeout` required)",
+      "verdict": "VERIFIED",
+      "confidence": 88,
+      "evidence_blob": "- `skills/init-orchestration/SKILL.md`: Step 4f `rescue-pointer.sh` template takes `session-start` / `post-compact` arguments (no stdin read on the argument path), bounds a no-argument read to at most 1 s portably (`read -t 1` or equivalent, no GNU `timeout` required), parses `hook_event_name` without python3, and builds the one-line pointer via jq/shell so python3 is not required for event detection or the argument path; keep fail-open, >24 h marker deletion, and missing-artifact silence; `SessionStart`/`PostCompact` registrations in the greenfield template and merge prose pass the arguments (`${CLAUDE_PROJECT_DIR}`-anchored, no pipe)."
+    },
+    {
+      "claim": "hook took 6,505 ms on a SessionStart after compaction; closed stdin 0.064 s vs held-open stdin blocked",
+      "verdict": "UNVERIFIED",
+      "confidence": 42,
+      "evidence_blob": "- Evidence: hook took 6,505 ms on a SessionStart after compaction; closed stdin 0.064 s vs held-open stdin blocked."
+    },
+    {
+      "claim": "parses `hook_event_name` without python3, and builds the one-line pointer via jq/shell so python3 is not required for event detection or the argument path",
+      "verdict": "VERIFIED",
+      "confidence": 88,
+      "evidence_blob": "parses `hook_event_name` without python3, and builds the one-line pointer via jq/shell so python3 is not required for event detection or the argument path"
+    },
+    {
+      "claim": "with python3 absent and jq present the argument path and legacy event parse still work",
+      "verdict": "CONTRADICTED",
+      "confidence": 72,
+      "evidence_blob": ".claude/hooks/rescue-pointer.sh:15:command -v python3 >/dev/null 2>&1 || exit 0\n.claude/hooks/rescue-pointer.sh:18:EVENT=$(head -c 65536 | python3 -c '\n.claude/hooks/rescue-pointer.sh:26:LINE=$(MARKER_FILE=\"$MARKER\" python3 - <<'PYEOF' 2>/dev/null"
+    },
+    {
+      "claim": "held-open stdin <1.5 s no-arg / <0.2 s arg plus pointer line",
+      "verdict": "UNVERIFIED",
+      "confidence": 45,
+      "evidence_blob": "MARKER=\"$ROOT/.claude/handoff/.rescue-pointer.json\"\n[ -f \"$MARKER\" ] || exit 0\ncommand -v python3 >/dev/null 2>&1 || exit 0\n\n# Which event is this? (stdin hook JSON; empty/garbage -> treated as unknown)\nEVENT=$(head -c 65536 | python3 -c '"
+    },
+    {
+      "claim": "post-deploy driver refreshes local `.claude/hooks/rescue-pointer.sh` and `.claude/settings.json` registrations and checks a post-compaction session start (AC10)",
+      "verdict": "UNVERIFIED",
+      "confidence": 42,
+      "evidence_blob": "# Which event is this? (stdin hook JSON; empty/garbage -> treated as unknown)\nEVENT=$(head -c 65536 | python3 -c '\nimport json, sys\ntry:\n    d = json.load(sys.stdin)"
+    },
+    {
+      "claim": "`SessionStart`/`PostCompact` registrations in the greenfield template and merge prose pass the arguments (`${CLAUDE_PROJECT_DIR}`-anchored, no pipe)",
+      "verdict": "CONTRADICTED",
+      "confidence": 82,
+      "evidence_blob": "404:            \"command\": \"bash \\\"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\\\"\"\n414:            \"command\": \"bash \\\"${CLAUDE_PROJECT_DIR}/.claude/hooks/rescue-pointer.sh\\\"\"\n512:- Add the `PreToolUse`, `PostToolUse`, `Stop`, `TaskCompleted`, `PreCompact`, `PostCompact`, `SessionStart`, `PostToolUseFailure`, `PermissionDenied`, and `StopFailure` hooks entries if `hooks` key is absent\n513:- If `hooks` key exists but lacks any of `PreToolUse`, `PostToolUse`, `Stop`, `TaskCompleted`, `PreCompact`, `PostCompact`, `SessionStart`, `PostToolUseFailure`, `PermissionDenied`, or `StopFailure`, add the missing ones"
+    },
+    {
+      "claim": "keep fail-open, >24 h marker deletion, and missing-artifact silence",
+      "verdict": "VERIFIED",
+      "confidence": 88,
+      "evidence_blob": "- `skills/init-orchestration/SKILL.md`: Step 4f `rescue-pointer.sh` template takes `session-start` / `post-compact` arguments (no stdin read on the argument path), bounds a no-argument read to at most 1 s portably (`read -t 1` or equivalent, no GNU `timeout` required), parses `hook_event_name` without python3, and builds the one-line pointer via jq/shell so python3 is not required for event detection or the argument path; keep fail-open, >24 h marker deletion, and missing-artifact silence; `SessionStart`/`PostCompact` registrations in the greenfield template and merge prose pass the arguments (`${CLAUDE_PROJECT_DIR}`-anchored, no pipe)."
+    },
+    {
+      "claim": "marker consumed on `session-start` and kept on `post-compact`/unknown arg",
+      "verdict": "PARTIALLY_VERIFIED",
+      "confidence": 70,
+      "evidence_blob": "13:MARKER=\"$ROOT/.claude/handoff/.rescue-pointer.json\"\n17:# Which event is this? (stdin hook JSON; empty/garbage -> treated as unknown)\n18:EVENT=$(head -c 65536 | python3 -c '\n21:    d = json.load(sys.stdin)\n30:        d = json.load(fh)"
+    }
+  ],
+  "max_verified_confidence": 88,
+  "worst_verdict": "CONTRADICTED",
+  "finding_counts": null,
+  "finding_attention": null,
+  "unstruck_findings": []
+}

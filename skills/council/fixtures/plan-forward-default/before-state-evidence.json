@@ -1,0 +1,20 @@
+{
+  "bundles": [
+    {
+      "tool_use_id": "t0",
+      "raw_blob": "tools/existing.py:1:old behavior",
+      "file_line": "tools/existing.py:1",
+      "reproducible_command": ""
+    }
+  ],
+  "extracted_claims": [
+    {
+      "claim_id": "c0",
+      "claim_text": "tools/new.py adds the new behavior",
+      "source_locator": "before-state-plan.md:## Plan:7",
+      "claim_type": "behavioral",
+      "load_weight": 9
+    }
+  ],
+  "struck_lines": []
+}

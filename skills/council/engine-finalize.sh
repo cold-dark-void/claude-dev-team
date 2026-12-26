@@ -349,7 +349,7 @@ from collections import Counter
 # WP 1-15 C6: report_labels.py resolves claim ids/text for the report (AC H).
 # COUNCIL_SKILL_DIR is engine.sh's own SCRIPT_DIR, set on the invocation.
 sys.path.insert(0, os.environ["COUNCIL_SKILL_DIR"])
-from report_labels import resolve_claims, label_verdict, load_usable_tokens
+from report_labels import resolve_claims, label_verdict, load_usable_tokens, is_plan_forward_claim
 
 template_file  = sys.argv[1]
 plan_file      = sys.argv[2]
@@ -505,17 +505,19 @@ else:
 
 # --- Format extracted claims (WP 1-15 C6: claim id + text; AC H) ---
 claims_resolved = resolve_claims(plan, evidence_raw, judge_items)
-if claims_resolved:
-    claims_lines = []
-    for i, c in enumerate(claims_resolved, 1):
+def format_extracted_claims(claims):
+    if not claims:
+        return "_No claims extracted._"
+    lines = []
+    for i, c in enumerate(claims, 1):
         ctype = c.get("claim_type", "factual")
         cid = c.get("claim_id", "")
         ctext = c.get("claim", "")
         src = c.get("source_locator", "")
-        claims_lines.append(f"{i}. **{ctype}** — {cid}: {ctext} (source: {src})")
-    extracted_claims_md = "\n".join(claims_lines)
-else:
-    extracted_claims_md = "_No claims extracted._"
+        lines.append(f"{i}. **{ctype}** — {cid}: {ctext} (source: {src})")
+    return "\n".join(lines)
+
+extracted_claims_md = format_extracted_claims(claims_resolved)
 
 # --- Format evidence bundles (unstruck only; missing tid → engine strike) ---
 bundle_lines = []
@@ -703,11 +705,12 @@ unstruck_items, judge_strikes = validate_judge(
 engine_strikes.extend(judge_strikes)
 
 # --- Forward claim guard (CDT-589-C4, SPEC-013 Phase 5 backstop; CDT-818 AC2) ---
-# In plan scope a `[forward] ` claim asserts the target state the plan's own task
-# graph schedules, so pre-implementation bytes are inadmissible evidence against
-# it. The judge rule is the primary layer; this is the deterministic backstop so a
-# tagged claim cannot leave finalize on the Step 6c halt list. Key is the
-# exact 10-char prefix only — never re-derive task-graph membership here (AC10).
+# In plan scope a `[forward] ` claim asserts the target state in the plan's own
+# forward text, so pre-implementation bytes are inadmissible evidence against it.
+# The judge rule is the primary layer; this is the deterministic backstop so a
+# tagged claim cannot leave finalize on the Step 6c halt list. The original guard
+# keys on the exact 10-char prefix; CDT-917's shared predicate handles untagged
+# claims from source provenance plus current/before-state evidence.
 # Task and Workflow paths share this finalize, so both get the guard.
 # CDT-818: the rewrite target is DEFERRED, not the old cap-79 UNVERIFIED dead end.
 # A DEFERRED claim carries the ship-gate check that will verify it, in the report,
@@ -734,6 +737,13 @@ if output_shape == "verdict[]" and plan.get("scope") == "plan":
             or (isinstance(fc_item.get("claim"), str)
                 and fc_item["claim"].startswith(FORWARD_CLAIM_PREFIX))
         )
+        fc_reclassified = False
+        if not fc_is_forward and fc_verd == "CONTRADICTED":
+            fc_record = next(
+                filter(lambda c: c.get("claim_id") == fc_cid, claims_resolved), {}
+            )
+            fc_reclassified = is_plan_forward_claim(plan, fc_record, fc_item, bundles)
+            fc_is_forward = fc_reclassified
         if not fc_is_forward:
             continue
         engine_strikes.append(
@@ -741,10 +751,20 @@ if output_shape == "verdict[]" and plan.get("scope") == "plan":
             "(pre-implementation bytes inadmissible in plan scope) — DEFERRED: %s"
             % (fc_verd, fc_cid, DEFERRED_SHIP_GATE_CHECK)
         )
-        fc_item["verdict"] = DEFERRED_VERDICT
         fc_claim = fc_text if isinstance(fc_text, str) and fc_text else fc_item.get("claim", "")
         if not isinstance(fc_claim, str):
             fc_claim = ""
+        if fc_reclassified:
+            if not fc_claim.startswith(FORWARD_CLAIM_PREFIX):
+                fc_claim = FORWARD_CLAIM_PREFIX + fc_claim
+            fc_item["claim"] = fc_claim
+            fc_record = next(
+                filter(lambda c: c.get("claim_id") == fc_cid, claims_resolved), {}
+            )
+            if fc_record:
+                fc_record["claim"] = fc_claim
+            extracted_claims_md = format_extracted_claims(claims_resolved)
+        fc_item["verdict"] = DEFERRED_VERDICT
         deferred_claims.append({
             "claim_id": fc_cid,
             "claim": fc_claim,

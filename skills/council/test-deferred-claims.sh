@@ -191,11 +191,11 @@ has "AC1 the CDT-818 defect shape: an existing file is not current-state" \
 has "AC1 the task graph is read before the file list" \
   "Read the task graph BEFORE you read the file list" "$EXTRACTOR"
 has "AC1 a scheduled-file after-state claim is a Forward claim" \
-  "is a Forward claim even when that" "$EXTRACTOR"
+  "The same after-state rule" "$EXTRACTOR"
 # The CDT-589-C4 rule set survives the rewrite (test-plan-locator.sh pins these).
 has "AC1 the tagging rule survives" \
   "A claim that asserts work that graph schedules is a Forward claim" "$EXTRACTOR"
-has "AC1 the no-graph rule survives" "No parsable task graph -> no tagged claims" "$EXTRACTOR"
+has "AC1 a graph is not required" "not required for tagging" "$EXTRACTOR"
 has "AC1 the no-schema-field rule survives" "it is not a schema field" "$EXTRACTOR"
 has "AC1 the current-state rule survives" "A claim about existing state stays untagged" "$EXTRACTOR"
 

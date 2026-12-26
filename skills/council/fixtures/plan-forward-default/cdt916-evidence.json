@@ -1,0 +1,137 @@
+{
+  "bundles": [
+    {
+      "tool_use_id": "t0",
+      "raw_blob": "run `bash skills/init-orchestration/rescue-pointer-test.sh`, `bash skills/handoff/precompact-test.sh`, `bash skills/doctor/test.sh` green",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t1",
+      "raw_blob": "after push the driver verifies the `macos` job is green and chiefd's post-release watch deploys chiefd and the plugin itself",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t2",
+      "raw_blob": "when no file argument is given call `sed` with no file operand so stdin is read on GNU and BSD sed",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t3",
+      "raw_blob": ".claude/hooks/rescue-pointer.sh:19:  sed -n -e 's/.*\"'\"$1\"'\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\).*/\\1/p' \"${2:--}\" | sed -n '1p'",
+      "file_line": ".claude/hooks/rescue-pointer.sh:19",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t4",
+      "raw_blob": "checks a session start is not delayed",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t5",
+      "raw_blob": "add a sed wrapper in the shell-fallback PATH farm that exits non-zero with `sed: -: No such file or directory` when any argument is `-`",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t6",
+      "raw_blob": "all shell-fallback cases (`SessionStart` consumes, `PostCompact` keeps, argument path prints, stale marker deleted) run with it on `PATH`",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t7",
+      "raw_blob": "driver refreshes local `.claude/hooks/rescue-pointer.sh` and `.claude/settings.json` registrations from the new template",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t8",
+      "raw_blob": "add a grep assertion that the extracted template carries no `-` file operand.",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    },
+    {
+      "tool_use_id": "t9",
+      "raw_blob": "CI run 51808199701 job `macos` — `AC3/AC4 shell fallback SessionStart: rc=0 ... err=sed: -: No such file or directory`; GNU sed passed locally",
+      "file_line": "unknown:0",
+      "reproducible_command": ""
+    }
+  ],
+  "extracted_claims": [
+    {
+      "claim_id": "c0",
+      "claim_text": "[forward] run `bash skills/init-orchestration/rescue-pointer-test.sh`, `bash skills/handoff/precompact-test.sh`, `bash skills/doctor/test.sh` green",
+      "source_locator": "cdt916-plan.md:# CDT-916 — rescue-pointer.sh reads stdin with no `-` file operand on BSD sed; test farm rejects `-` > ## Plan:21",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c1",
+      "claim_text": "[forward] the `macos` job is green and chiefd's post-release watch deploys chiefd and the plugin itself",
+      "source_locator": "cdt916-plan.md:# CDT-916 — rescue-pointer.sh reads stdin with no `-` file operand on BSD sed; test farm rejects `-` > ## Plan:21",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c2",
+      "claim_text": "[forward] when no file argument is given call `sed` with no file operand so stdin is read on GNU and BSD sed",
+      "source_locator": "cdt916-plan.md:# CDT-916 — rescue-pointer.sh reads stdin with no `-` file operand on BSD sed; test farm rejects `-` > ## Plan:19",
+      "claim_type": "causal",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c3",
+      "claim_text": "rescue-pointer.sh reads stdin with no `-` file operand on BSD sed",
+      "source_locator": "cdt916-plan.md:# CDT-916 — rescue-pointer.sh reads stdin with no `-` file operand on BSD sed; test farm rejects `-`:1",
+      "claim_type": "factual",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c4",
+      "claim_text": "[forward] a session start is not delayed",
+      "source_locator": "cdt916-plan.md:# CDT-916 — rescue-pointer.sh reads stdin with no `-` file operand on BSD sed; test farm rejects `-` > ## Plan:22",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c5",
+      "claim_text": "[forward] a sed wrapper in the shell-fallback PATH farm that exits non-zero with `sed: -: No such file or directory` when any argument is `-`",
+      "source_locator": "cdt916-plan.md:# CDT-916 — rescue-pointer.sh reads stdin with no `-` file operand on BSD sed; test farm rejects `-` > ## Plan:20",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c6",
+      "claim_text": "[forward] all shell-fallback cases (`SessionStart` consumes, `PostCompact` keeps, argument path prints, stale marker deleted) run with it on `PATH`",
+      "source_locator": "cdt916-plan.md:# CDT-916 — rescue-pointer.sh reads stdin with no `-` file operand on BSD sed; test farm rejects `-` > ## Plan:20",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c7",
+      "claim_text": "[forward] driver refreshes local `.claude/hooks/rescue-pointer.sh` and `.claude/settings.json` registrations from the new template",
+      "source_locator": "cdt916-plan.md:# CDT-916 — rescue-pointer.sh reads stdin with no `-` file operand on BSD sed; test farm rejects `-` > ## Plan:22",
+      "claim_type": "behavioral",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c8",
+      "claim_text": "[forward] the extracted template carries no `-` file operand",
+      "source_locator": "cdt916-plan.md:# CDT-916 — rescue-pointer.sh reads stdin with no `-` file operand on BSD sed; test farm rejects `-` > ## Plan:20",
+      "claim_type": "factual",
+      "load_weight": 5
+    },
+    {
+      "claim_id": "c9",
+      "claim_text": "CI run 51808199701 job `macos` — `AC3/AC4 shell fallback SessionStart: rc=0 ... err=sed: -: No such file or directory`; GNU sed passed locally",
+      "source_locator": "cdt916-plan.md:# CDT-916 — rescue-pointer.sh reads stdin with no `-` file operand on BSD sed; test farm rejects `-` > ## Scope notes:28",
+      "claim_type": "factual",
+      "load_weight": 5
+    }
+  ],
+  "struck_lines": []
+}
