@@ -126,6 +126,13 @@ type Liveness struct {
 	// TurnEnded is the scan's first answer: the newest event is a turn end with
 	// the completed outcome.
 	TurnEnded bool `json:"turn_ended"`
+	// BrokenToolChain names the structured shape of the final turn when its
+	// event sequence did not finish a tool call. BrokenToolTurnEndTS is the
+	// turn-end stamp; HealthyToolTurnEndTS is internal chain-reset evidence.
+	BrokenToolChain      bool   `json:"broken_tool_chain,omitempty"`
+	BrokenToolShape      string `json:"broken_tool_shape,omitempty"`
+	BrokenToolTurnEndTS  string `json:"broken_tool_turn_end_ts,omitempty"`
+	HealthyToolTurnEndTS string `json:"-"`
 
 	// TurnErrorTS, TurnErrorKind, TurnErrorDetail, and TurnErrorSource are the
 	// turn-error evidence of SPEC-044 ### CDT-860 AC7: the newest turn end the
@@ -160,16 +167,28 @@ func noLiveness(host hostadapter.Host, sessionID, reason string) Liveness {
 	return Liveness{Host: string(host), SessionID: sessionID, Reason: reason}
 }
 
-// idleTurnAt reports whether the reading is the idle turn the scan raises: the
-// newest session event is a completed turn end, no helper agent is running, and
-// bound has passed since that turn-end stamp (SPEC-044 ### CDT-859 AC2). An
-// unreadable tree, an unparseable stamp, and a turn that ended inside the bound
-// all answer false.
+// turnEndStamp selects the episode stamp for either the ordinary or broken
+// turn reading. The broken shape carries its own turn-end stamp.
+func (l Liveness) turnEndStamp() string {
+	if l.BrokenToolChain {
+		return l.BrokenToolTurnEndTS
+	}
+	return l.LastEventTS
+}
+
+// idleTurnAt reports whether the reading is the idle turn the scan raises: a
+// completed turn end, or a structured broken turn end of any outcome, with no
+// helper agent running and the applicable bound passed. An unreadable tree, an
+// unparseable stamp, and a turn that ended inside the bound all answer false.
 func (l Liveness) idleTurnAt(now time.Time, bound time.Duration) bool {
-	if !l.Readable || !l.TurnEnded || l.SubagentRunning || l.LastEventTS == "" {
+	if !l.Readable || l.SubagentRunning || (!l.TurnEnded && !l.BrokenToolChain) {
 		return false
 	}
-	ts, err := journal.ParseTS(l.LastEventTS)
+	stamp := l.turnEndStamp()
+	if stamp == "" {
+		return false
+	}
+	ts, err := journal.ParseTS(stamp)
 	if err != nil {
 		return false
 	}
@@ -264,6 +283,9 @@ func (g grokLiveness) Liveness(ctx context.Context, st *journal.State) (Liveness
 		l.SubagentsSource = dir
 		l.SubagentRunning = anySubagentRunning(dir)
 	}
+	if last.Type == sessionEventTurnEnded && !l.SubagentRunning {
+		l.readBrokenToolChain(evPath, last)
+	}
 
 	if path, _ := transcriptLocate(host, sessionID); path != "" {
 		if info, err := os.Stat(path); err == nil {
@@ -282,6 +304,97 @@ func (g grokLiveness) Liveness(ctx context.Context, st *journal.State) (Liveness
 		}
 	}
 	return l, nil
+}
+
+const (
+	BrokenToolChainToolLessCompleted   = "tool_less_completed"
+	BrokenToolChainOrphanedToolStarted = "orphaned_tool_started"
+)
+
+// brokenToolChainTurn is the structured event sequence of one turn. The
+// parser keeps counts, never assistant text or a rendered tool call.
+type brokenToolChainTurn struct {
+	toolStarted   int
+	toolCompleted int
+	pending       int
+	endRaw        string
+	endTS         string
+	outcome       string
+	shape         string
+	healthyBefore string
+}
+
+// readBrokenToolChain reads only events.jsonl. A tool-less completed turn and
+// an unmatched tool_started are the two broken shapes; a completed pair before
+// a healthy turn end is retained solely to reset a later broken chain.
+func (l *Liveness) readBrokenToolChain(path string, last sessionEventLine) {
+	lines, _, err := tailFile(path, MaxOutputLines)
+	if err != nil {
+		return
+	}
+	var current brokenToolChainTurn
+	active := false
+	var final *brokenToolChainTurn
+	latestHealthy := ""
+	for _, line := range lines {
+		var ev sessionEventLine
+		if jsonUnmarshal([]byte(strings.TrimSpace(line)), &ev) != nil {
+			continue
+		}
+		switch ev.Type {
+		case sessionEventTurnStarted:
+			current = brokenToolChainTurn{}
+			active = true
+		case sessionEventToolStarted:
+			if active {
+				current.toolStarted++
+				current.pending++
+			}
+		case sessionEventToolCompleted:
+			if active {
+				current.toolCompleted++
+				if current.pending > 0 {
+					current.pending--
+				}
+			}
+		case sessionEventTurnEnded:
+			if !active {
+				continue
+			}
+			canonical, _, ok := hostStamp(ev.TS)
+			if !ok {
+				active = false
+				final = nil
+				continue
+			}
+			current.endRaw = strings.TrimSpace(ev.TS)
+			current.endTS = canonical
+			current.outcome = ev.Outcome
+			final = nil
+			switch {
+			case current.pending > 0:
+				current.healthyBefore = latestHealthy
+				latestHealthy = ""
+				current.shape = BrokenToolChainOrphanedToolStarted
+				final = &current
+			case current.toolStarted == 0 && current.toolCompleted == 0 && current.outcome == sessionOutcomeCompleted:
+				current.healthyBefore = latestHealthy
+				latestHealthy = ""
+				current.shape = BrokenToolChainToolLessCompleted
+				final = &current
+			case current.toolStarted > 0 && current.toolCompleted > 0 && current.outcome == sessionOutcomeCompleted:
+				latestHealthy = canonical
+			}
+			active = false
+		}
+	}
+	if final == nil || final.endRaw != strings.TrimSpace(last.TS) {
+		return
+	}
+	l.BrokenToolChain = true
+	l.BrokenToolShape = final.shape
+	l.BrokenToolTurnEndTS = final.endTS
+	l.HealthyToolTurnEndTS = final.healthyBefore
 }
 
 // sessionEventLine is one line of the session's events.jsonl: the host's own

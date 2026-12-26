@@ -104,6 +104,10 @@ const (
 	// IdleTurnNudgeMessage is AC2's step-1 nudge.
 	IdleTurnNudgeMessage = "Your last turn ended without a tool call. " +
 		"Continue your plan, or raise a halt card if you have a question."
+	// BrokenToolChainContinueMessage is the one neutral continue for a broken
+	// structured tool chain. It names no model, markup, or tool.
+	BrokenToolChainContinueMessage = "Your last turn ended without finishing a tool call. " +
+		"Continue from your last step using the tools."
 	// TurnErrorResumeMessage is AC7's resume correction.
 	TurnErrorResumeMessage = "Resume from your last step. Continue."
 )

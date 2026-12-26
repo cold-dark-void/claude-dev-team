@@ -602,6 +602,21 @@ func (d *steerDelivery) noteSteerWrite(seq int64, requestID int, hasID bool, at 
 	d.written[seq] = steerWrite{requestID: requestID, hasID: hasID, at: at}
 }
 
+// steerRequestShared reports another written correction waiting on the same
+// request id. A resume prompt can carry several corrections on one frame; one
+// row's close must not disarm the witness the others still need.
+func steerRequestShared(d *steerDelivery, requestID int, seq int64) bool {
+	if d == nil {
+		return false
+	}
+	for otherSeq, w := range d.written {
+		if otherSeq != seq && w.hasID && w.requestID == requestID {
+			return true
+		}
+	}
+	return false
+}
+
 // Admitter is the run-queue admission seam (SPEC-044 CDT-721-C4): the
 // queue verbs one supervision drives. control-plane/queue.Queue satisfies
 // it; the seam is the Agent.Tripwire shape — injected through
@@ -1691,6 +1706,17 @@ type IdleSource interface {
 	Idle() (bool, bool)
 }
 
+// CompletedTurnIdleSource is the additive completed-turn reading. It survives
+// client request-id writes and ends at a tool boundary or a new turn-begin.
+type CompletedTurnIdleSource interface {
+	CompletedTurnIdle() (bool, bool)
+}
+
+// capturedCompletedIdle is the runner shape that carries the additive reading.
+type capturedCompletedIdle interface {
+	CapturedCompletedTurnIdle() (bool, bool)
+}
+
 // capturedIdle is the runner shape that carries the idle reading: the native
 // runner over an IdleSource stdout sink. The container runner and a
 // capture-less start carry none and report (false,false).
@@ -1698,15 +1724,41 @@ type capturedIdle interface {
 	CapturedIdle() (bool, bool)
 }
 
+// capturedIdleReading reads either the runner or stdout capture seam through
+// one guard and return path.
+func capturedIdleReading(src any, completed bool) (bool, bool) {
+	if completed {
+		if s, ok := src.(capturedCompletedIdle); ok {
+			return s.CapturedCompletedTurnIdle()
+		}
+		if s, ok := src.(CompletedTurnIdleSource); ok {
+			return s.CompletedTurnIdle()
+		}
+		return false, false
+	}
+	if s, ok := src.(capturedIdle); ok {
+		return s.CapturedIdle()
+	}
+	if s, ok := src.(IdleSource); ok {
+		return s.Idle()
+	}
+	return false, false
+}
+
+func (a *Agent) capturedCompletedIdle(runID string) (bool, bool) {
+	return capturedIdleReading(a.runRunner(runID), true)
+}
+
 // capturedIdle reports the idle reading one run's runner capture holds, and
 // whether its host names it: (false,false) when that runner carries no output
 // capture, the host names no idle frame, or the session is not idle.
 func (a *Agent) capturedIdle(runID string) (bool, bool) {
-	src, ok := a.runRunner(runID).(capturedIdle)
-	if !ok {
-		return false, false
-	}
-	return src.CapturedIdle()
+	return capturedIdleReading(a.runRunner(runID), false)
+}
+
+func (a *Agent) completedTurnIdleOpen(runID string) bool {
+	completed, named := a.capturedCompletedIdle(runID)
+	return named && completed
 }
 
 // ToolBoundarySource is the capture contract for the session's tool boundary
@@ -3611,6 +3663,14 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 	// tick's queue.
 	idle, named := a.capturedIdle(runID)
 	idleOpen := idle && named
+	queueWait := a.steerQueueWait()
+	if a.completedTurnIdleOpen(runID) {
+		// AC4 gives a correction owed to a completed turn one SPEC-065
+		// turn-begin window. Keep an earlier explicit queue bound authoritative.
+		if turnBeginWait := a.premiseTurnBeginWait(); turnBeginWait < queueWait {
+			queueWait = turnBeginWait
+		}
+	}
 	for _, e := range st.Effects {
 		if e.Effect != EffectSteer || !e.Pending() {
 			continue
@@ -3637,7 +3697,9 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			if failedErr != "" {
 				// The host refused the frame before any witness landed
 				// (SPEC-057 CDT-855-C1 AC3): close failed with its message.
-				a.disarmSteerAnswer(runID, w.requestID)
+				if !steerRequestShared(sd, w.requestID, e.Seq) {
+					a.disarmSteerAnswer(runID, w.requestID)
+				}
 				if err := a.closeSteerFailedReason(ctx, m, token, e.Seq, w.requestID, failedErr); err != nil {
 					return false, err
 				}
@@ -3645,10 +3707,11 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 				continue
 			}
 			if injectedAt != "" {
-				if witness != "" {
+				if witness != "" && !steerRequestShared(sd, w.requestID, e.Seq) {
 					// The witness closed the pair with no answer to the frame's
 					// request id, so the answer watch ends here: a late answer
-					// changes nothing (AC1).
+					// changes nothing (AC1). A shared resume frame keeps the
+					// witness armed for its other corrections.
 					a.disarmSteerAnswer(runID, w.requestID)
 				}
 				if _, err := m.Outcome(ctx, a.owner(), token, e.Seq, EffectSteer,
@@ -3663,7 +3726,9 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			// pair failed with a reason naming the bound.
 			wait := a.steerAnswerWait()
 			if now.Sub(w.at) >= wait {
-				a.disarmSteerAnswer(runID, w.requestID)
+				if !steerRequestShared(sd, w.requestID, e.Seq) {
+					a.disarmSteerAnswer(runID, w.requestID)
+				}
 				reason := fmt.Sprintf("no host answer within %s: the steer frame's request id %d was never answered",
 					wait, w.requestID)
 				if err := a.closeSteerFailedReason(ctx, m, token, e.Seq, w.requestID, reason); err != nil {
@@ -3682,10 +3747,10 @@ func (a *Agent) deliverSteers(ctx context.Context, m *run.Machine, token int64,
 			// governed the same way — this supervision can never write it.
 			// Rows this supervision wrote (sd.written) keep the answer-wait
 			// branch above: the queue bound never overrides it.
-			if steerQueueExpired(e.TS, now, a.steerQueueWait()) {
+			if steerQueueExpired(e.TS, now, queueWait) {
 				if err := a.closeSteerFailedReason(ctx, m, token, e.Seq,
 					steerIntentRequestID(e.Intent),
-					steerQueueBoundReason(a.steerQueueWait())); err != nil {
+					steerQueueBoundReason(queueWait)); err != nil {
 					return false, err
 				}
 			}
@@ -3969,6 +4034,9 @@ func (a *Agent) steerBoundaryOpen(runID, queuedTS string, idle bool) (string, bo
 	}
 	if turnTS := a.capturedTurnEndTS(runID); turnTS != "" && turnTS >= queuedTS {
 		return turnTS, true
+	}
+	if a.completedTurnIdleOpen(runID) {
+		return "", true
 	}
 	if idle {
 		return "", true
@@ -4317,8 +4385,10 @@ func (a *Agent) SteerFrame(ctx context.Context, eng *journal.Engine, runID, mess
 		// run_resumed row first, so the order is the CDT-679 AC1
 		// journal-first order and the fold replays the resumed attempt. The
 		// resume spends no retry budget: workflow_halt stays a budget-0
-		// reason. Every other halt keeps today's refusal.
-		if !st.IsParked() {
+		// reason. A non-parked halt with a completed-turn session is also a
+		// resume door: the correction must reach that live session rather than
+		// sit queued until the five-minute bound.
+		if !st.IsParked() && !(a.completedTurnIdleOpen(runID) && !asked) {
 			return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
 		}
 		if err := m.Resume(ctx, st.Owner, st.Token); err != nil {

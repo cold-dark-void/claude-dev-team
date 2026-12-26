@@ -2,10 +2,13 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
@@ -19,6 +22,105 @@ import (
 // The two carriers are the work premise as the session's first turn
 // (SPEC-044 CDT-665, Agent.premisePrompt) and the resume's continue prompt
 // (SPEC-054 AC8, Agent.continuePrompt).
+// ResumeCorrectionPromptPrefix marks a queued correction carried in a resume
+// prompt. The agent uses the same marker to bind the prompt's one frame write
+// to every carried agent.steer row without writing those rows again.
+const ResumeCorrectionPromptPrefix = "Driver correction: "
+
+// ResumeCorrection is one pending ordinary correction carried by a resume.
+type ResumeCorrection struct {
+	Seq     int64
+	Message string
+}
+
+// PendingResumeCorrections returns the pending ordinary corrections in journal
+// order. Ask-bound rows keep their CDT-883 answer path.
+func PendingResumeCorrections(st *journal.State) []ResumeCorrection {
+	if st == nil {
+		return nil
+	}
+	var out []ResumeCorrection
+	for _, e := range st.Effects {
+		if e.Effect != EffectSteer || !e.Pending() {
+			continue
+		}
+		var intent struct {
+			Message      string `json:"message"`
+			AskRequestID *int   `json:"ask_request_id"`
+		}
+		if json.Unmarshal(e.Intent, &intent) != nil || intent.AskRequestID != nil {
+			continue
+		}
+		message := SteerCorrectionText(intent.Message)
+		if message != "" {
+			out = append(out, ResumeCorrection{Seq: e.Seq, Message: message})
+		}
+	}
+	return out
+}
+
+type resumeCarriedSteer struct {
+	seq int64
+}
+
+// SteerCorrectionText reads the operator text out of either a plain correction
+// or the legacy host frame stored in an agent.steer intent. Resume prompts carry
+// text, never the serialized wire frame.
+func SteerCorrectionText(message string) string {
+	trimmed := strings.TrimSpace(message)
+	if trimmed == "" || trimmed[0] != '{' {
+		return trimmed
+	}
+	var frame struct {
+		Params struct {
+			Message string          `json:"message"`
+			Prompt  json.RawMessage `json:"prompt"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return trimmed
+	}
+	if text := acpwire.ContentText(frame.Params.Prompt); text != "" {
+		return text
+	}
+	if frame.Params.Message != "" {
+		return frame.Params.Message
+	}
+	return trimmed
+}
+
+// resumeCarriedSteers returns the pending ordinary corrections whose marked
+// text is in this prompt.
+func resumeCarriedSteers(st *journal.State, text string) []resumeCarriedSteer {
+	var out []resumeCarriedSteer
+	for _, correction := range PendingResumeCorrections(st) {
+		if resumeCorrectionMarkerPresent(text, correction.Message) {
+			out = append(out, resumeCarriedSteer{seq: correction.Seq})
+		}
+	}
+	return out
+}
+
+// resumeCorrectionMarkerPresent matches complete marker lines, including a
+// multiline correction, so a longer line or prose mention does not carry a row.
+func resumeCorrectionMarkerPresent(text, message string) bool {
+	markerLines := strings.Split(ResumeCorrectionPromptPrefix+message, "\n")
+	promptLines := strings.Split(text, "\n")
+	for i := 0; i+len(markerLines) <= len(promptLines); i++ {
+		match := true
+		for j := range markerLines {
+			if promptLines[i+j] != markerLines[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 type promptDelivery struct {
 	// effect is the side effect the pair journals, and keyKind the middle of
 	// its idempotency key, "agent:<keyKind>:<run>#<attempt>".
@@ -133,6 +235,7 @@ func (a *Agent) deliverPrompt(ctx context.Context, m *run.Machine, token int64,
 	if text == "" {
 		return true, nil
 	}
+	carried := resumeCarriedSteers(st, text)
 	// CDT-884 AC4: a premise frame this supervision wrote is not a delivered
 	// premise. The pair stays open until the host's turn-begin witness lands, so
 	// re-entry reads the witness and writes nothing — the prompt the child took
@@ -209,8 +312,35 @@ func (a *Agent) deliverPrompt(ctx context.Context, m *run.Machine, token int64,
 		}
 	}
 	a.noteFrameID(runID, frame)
+	requestID, hasID := frameRequestID(frame)
+	if len(carried) > 0 && hasID {
+		a.armSteerAnswer(runID, requestID)
+		a.armSteerWitness(runID, requestID, frame)
+	}
 	wroteAt := nowOr(a.Now)
 	writeErr := proc.Steer(frame)
+	if writeErr != nil && len(carried) > 0 && hasID {
+		a.disarmSteerAnswer(runID, requestID)
+	}
+	if writeErr == nil && len(carried) > 0 {
+		if hasID {
+			a.markSteerWritten(runID, requestID)
+		}
+		sd := a.steerDeliveryOf(runID)
+		if sd == nil {
+			sd = &steerDelivery{}
+			a.setSteerDelivery(runID, sd)
+		}
+		for _, correction := range carried {
+			sd.noteSteerWrite(correction.seq, requestID, hasID, wroteAt)
+			if !hasID {
+				if _, err := m.Outcome(ctx, a.owner(), token, correction.seq, EffectSteer,
+					steerWritePayload("")); err != nil {
+					return false, err
+				}
+			}
+		}
+	}
 	if p.witness != nil && p.premise != nil && writeErr == nil && named {
 		p.premise.wroteAt = wroteAt
 		// Write-to-wire ≠ delivered (AC4): this host names a turn-begin witness,

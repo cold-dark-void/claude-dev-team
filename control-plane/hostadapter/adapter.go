@@ -304,6 +304,10 @@ type ResumeRequest struct {
 	// as shipped); true seeds the idle reading the reattach route seeds with the
 	// shim's own (SPEC-058 AC2), and the steer gate opens at the idle leg.
 	Idle *bool
+	// CompletedIdle is the additive completed-turn half of the loaded
+	// session's reading. It is set only when the session tree proves a
+	// completed turn; a generic idle seed leaves it nil.
+	CompletedIdle *bool
 
 	// Credentials is C8 wiring scope (review N5): a resumed session whose
 	// host CLI reads an env-var credential needs the proven-name injection
@@ -354,6 +358,9 @@ func (a *Adapter) Resume(ctx context.Context, eng *journal.Engine,
 		// write is how S118's corrections stayed unwritten. A host whose spec
 		// names no boundary source ignores the seed.
 		cap.NoteIdleSeed(*req.Idle)
+	}
+	if req.CompletedIdle != nil {
+		cap.NoteCompletedTurnIdleSeed(*req.CompletedIdle)
 	}
 	// CDT-665 M16: a resume carries no premise text of its own — the resumed
 	// session continues a session that already opened — yet it carries the

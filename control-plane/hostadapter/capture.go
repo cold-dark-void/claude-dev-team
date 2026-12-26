@@ -78,6 +78,10 @@ type Capture struct {
 	// the reading a reattached capture is seeded with (AC2: the state survives
 	// takeover), so it is a reading, never a sticky latch.
 	idle bool
+	// completedTurnIdle is the completed-turn half of the idle reading. Client
+	// request-id writes clear idle but not this reading; a decoded tool boundary
+	// or a new turn-begin clears it.
+	completedTurnIdle bool
 	// idleSeed is the idle reading a caller proved on a session outside this
 	// capture (SPEC-044 ### CDT-860 AC3): the resume of a session the host
 	// stopped mid-turn starts no turn, so this capture decodes no frame that
@@ -396,6 +400,7 @@ func (c *Capture) readFrame(line string) {
 			// idle when the newest event it decoded is this turn end, so the
 			// reading is the turn-end stamp against the last tool boundary.
 			c.idle = !c.turnEndTS.Before(c.toolTS)
+			c.completedTurnIdle = c.idle && acpwire.CompletedTurnFrame(line)
 			// The session has now spoken: its own frame is the reading.
 			c.idleSeed = false
 		}
@@ -408,6 +413,7 @@ func (c *Capture) readFrame(line string) {
 			// boundary stamp moves past the turn end and clears the reading,
 			// and the session has spoken, so a seed is gone with it.
 			c.idle = false
+			c.completedTurnIdle = false
 			c.idleSeed = false
 		}
 		// The tool-call permission request the host asks its client (SPEC-044
@@ -418,6 +424,7 @@ func (c *Capture) readFrame(line string) {
 			if id, tool, ok := sp.PermissionRequestFromLine(line); ok &&
 				(!c.permOpen || id >= c.permID) {
 				c.permOpen, c.permID, c.permTool = true, id, tool
+				c.completedTurnIdle = false
 			}
 		}
 		// The question ask the host asks its client (SPEC-059 ### CDT-883 AC1):
@@ -428,6 +435,7 @@ func (c *Capture) readFrame(line string) {
 			if ask, ok := sp.AskRequestFromLine(line); ok &&
 				(!c.askOpen || ask.RequestID >= c.ask.RequestID) {
 				c.askOpen, c.ask = true, ask
+				c.completedTurnIdle = false
 			}
 		}
 		// The host's witness that it took the answer to the open ask: the pair
@@ -451,6 +459,7 @@ func (c *Capture) readFrame(line string) {
 		// frame's stamp is the reading, so a turn begun after a re-spawn moves it.
 		if sp.TurnBeginFromLine != nil && sp.TurnBeginFromLine(line) {
 			c.turnBeginTS = time.Now().UTC()
+			c.completedTurnIdle = false
 			// The same frame is a steer frame's delivery witness when the pair
 			// was already open (SPEC-057 ### CDT-888 AC1(b)): a model turn that
 			// begins after the write consumed what the write carried.
@@ -816,13 +825,27 @@ func (c *Capture) idleNamed() bool {
 // turn-end re-arms it, a request id this client wrote clears it, and
 // NoteIdle seeds it across a reattach. It satisfies the agent package's
 // IdleSource seam shape: a current-state reading, never a sticky latch.
-func (c *Capture) Idle() (bool, bool) {
+func (c *Capture) idleReading(completed bool) (bool, bool) {
 	if !c.idleNamed() {
 		return false, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if completed {
+		return c.completedTurnIdle, true
+	}
 	return c.idle, true
+}
+
+func (c *Capture) Idle() (bool, bool) {
+	return c.idleReading(false)
+}
+
+// CompletedTurnIdle reports the completed-turn reading independently of the
+// client-write-sensitive idle latch. It is cleared by a tool boundary or a new
+// turn-begin, so an open turn never opens the correction gate.
+func (c *Capture) CompletedTurnIdle() (bool, bool) {
+	return c.idleReading(true)
 }
 
 // CapturedToolStop reports the frame that stops the session's open tool call
@@ -878,13 +901,20 @@ func (c *Capture) NoteToolStopSent() {
 // ToolBoundary stay frame-derived, so a seeded idle fabricates no stamp. It
 // persists until a decoded tool frame, a decoded turn-end frame, or
 // NoteRequestID moves the stream past it, or a later NoteIdle replaces it.
-func (c *Capture) NoteIdle(idle bool) {
+func (c *Capture) noteIdleNamed(update func()) {
 	if !c.idleNamed() {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.idle = idle
+	update()
+}
+
+func (c *Capture) NoteIdle(idle bool) {
+	c.noteIdleNamed(func() {
+		c.idle = idle
+		c.completedTurnIdle = false
+	})
 }
 
 // NoteIdleSeed carries a reading a caller proved on the session itself into a
@@ -896,13 +926,20 @@ func (c *Capture) NoteIdle(idle bool) {
 // tool boundary or its turn end — replaces it, and so does a later seed. On a
 // host the reading cannot name it records nothing.
 func (c *Capture) NoteIdleSeed(idle bool) {
-	if !c.idleNamed() {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.idle = idle
-	c.idleSeed = idle
+	c.noteIdleNamed(func() {
+		c.idle = idle
+		c.completedTurnIdle = false
+		c.idleSeed = idle
+	})
+}
+
+// NoteCompletedTurnIdleSeed carries a caller-proved completed-turn reading
+// without changing the legacy idle seed. Resume uses it only when the session
+// tree names a completed turn; a generic idle seed proves no turn outcome.
+func (c *Capture) NoteCompletedTurnIdleSeed(completed bool) {
+	c.noteIdleNamed(func() {
+		c.completedTurnIdle = completed
+	})
 }
 
 // SteerAnswer returns the stamp of the response that answered one request id

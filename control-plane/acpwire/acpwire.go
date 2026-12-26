@@ -91,6 +91,33 @@ func TurnEndFrame(line string) bool {
 		frame.Params.Update.SessionUpdate == TurnEndUpdate
 }
 
+// CompletedTurnFrame reports the turn-end frames that ended normally. The
+// legacy TurnEndFrame also names cancelled turns; the additive completed-turn
+// correction gate must distinguish them without changing that legacy reading.
+func CompletedTurnFrame(line string) bool {
+	if !TurnEndFrame(line) {
+		return false
+	}
+	var frame struct {
+		Result *struct {
+			StopReason string `json:"stopReason"`
+		} `json:"result"`
+		Params struct {
+			Update struct {
+				StopReason string `json:"stop_reason"`
+			} `json:"update"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(line)), &frame) != nil {
+		return false
+	}
+	if frame.Result != nil {
+		return frame.Result.StopReason == "end_turn"
+	}
+	return frame.Params.Update.StopReason == "" ||
+		frame.Params.Update.StopReason == "end_turn"
+}
+
 // ToolBoundaryFrame is Grok's tool boundary on the ACP transport (SPEC-044
 // CDT-828 AC1): the `session/update` notification that names a tool the session
 // is taking — `tool_call` opens one, `tool_call_update` carries its progress and

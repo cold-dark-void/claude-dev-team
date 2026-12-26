@@ -189,15 +189,17 @@ func (c *Chief) spawnResume(ctx context.Context, st *journal.State,
 	host hostadapter.Host, sessionID, premise string) (ResumeResult, error) {
 	runID := st.RunID
 	since := st.LastSeq
+	idle, completed := c.resumeIdleSeeds(ctx, st)
 	req := hostadapter.ResumeRequest{
 		RunID: runID, Ticket: st.Ticket, Workflow: st.Workflow, Model: st.Model,
 		Host: host, SessionID: sessionID, OperatorResume: true,
-		Idle: c.resumeIdleSeed(ctx, st),
+		Idle: idle, CompletedIdle: completed,
 	}
 	if st.Halt != nil && st.Halt.Reason == run.ReasonPremiseUndelivered && premise != "" {
-		req.Premise = premise
+		req.Premise = resumePromptWithQueuedCorrections(premise, st)
 	} else {
-		req.ContinuePrompt = continuePrompt(st, runID, st.Ticket, premise)
+		req.ContinuePrompt = resumePromptWithQueuedCorrections(
+			continuePrompt(st, runID, st.Ticket, premise), st)
 	}
 	errc := c.startSupervisedResume(runID, req)
 	if err := c.resumeWatch(ctx, runID, since, errc); err != nil {
@@ -206,21 +208,34 @@ func (c *Chief) spawnResume(ctx context.Context, st *journal.State,
 	return ResumeResult{RunID: runID, Resumed: true}, nil
 }
 
-// resumeIdleSeed is the loaded session's idle reading at the moment of the
-// resume (SPEC-044 ### CDT-860 AC3). A session the host stopped mid-turn on a
-// shutdown — the S118 shape — starts no turn of its own, so the re-spawned
-// client decodes no boundary frame and a queued correction would sit unwritten
-// past the queue bound on a session that is loaded and reachable. The reading
-// comes from the host session tree through the same liveness seam the idle
-// finding rides (no second detector); a session that answers anything else, and
-// a tree that answers nothing, seed nothing — the capture stays frame-derived.
-func (c *Chief) resumeIdleSeed(ctx context.Context, st *journal.State) *bool {
-	live, err := c.sessionLiveness().Liveness(ctx, st)
-	if err != nil || !live.MidTurnHalted {
-		return nil
+// resumePromptWithQueuedCorrections appends each pending ordinary correction
+// in journal order. Ask answers keep their CDT-883 control-frame path; every
+// other queued correction rides the one prompt that starts the resume turn.
+func resumePromptWithQueuedCorrections(prompt string, st *journal.State) string {
+	for _, correction := range agent.PendingResumeCorrections(st) {
+		prompt += "\n\n" + agent.ResumeCorrectionPromptPrefix + correction.Message
 	}
-	idle := true
-	return &idle
+	return prompt
+}
+
+// resumeIdleSeeds returns the loaded session's legacy idle reading and, only
+// when the tree proves it, its completed-turn half (SPEC-044 CDT-860 AC3 and
+// CDT-885 AC4). A mid-turn shutdown and a completed turn both start no turn of
+// their own, but only the latter proves the additive completed-turn gate.
+func (c *Chief) resumeIdleSeeds(ctx context.Context, st *journal.State) (*bool, *bool) {
+	live, err := c.sessionLiveness().Liveness(ctx, st)
+	if err != nil {
+		return nil, nil
+	}
+	if live.MidTurnHalted {
+		idle := true
+		return &idle, nil
+	}
+	if live.TurnEnded && !live.SubagentRunning {
+		idle, completed := true, true
+		return &idle, &completed
+	}
+	return nil, nil
 }
 
 // resumeSuspended is the parked run's resume (SPEC-054 AC2): the same run, the
@@ -275,12 +290,13 @@ func continuePrompt(st *journal.State, runID, ticket, premise string) string {
 		"back with session/load. "
 	const tail = "Nothing of them is still running. Report what was in flight, restart " +
 		"what the work still needs, and continue the ticket now — your turn starts here."
+	prompt := lead + frame + "Any subagent and any background shell the session was running ended " +
+		"with it, and session/load restores neither kind. " + tail
 	if st != nil && st.Suspend != nil && len(st.Suspend.Lost) > 0 {
-		return lead + frame + "The unload ended these session items, which session/load cannot " +
+		prompt = lead + frame + "The unload ended these session items, which session/load cannot " +
 			"restore: " + blockerList(st.Suspend.Lost) + ". " + tail
 	}
-	return lead + frame + "Any subagent and any background shell the session was running ended " +
-		"with it, and session/load restores neither kind. " + tail
+	return prompt
 }
 
 // Retry starts a NEW run for a finished ticket (SPEC-045 M6): the next attempt

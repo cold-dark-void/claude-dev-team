@@ -208,6 +208,9 @@ type Chief struct {
 	// idleBound overrides DefaultIdleTurnBound for the idle-turn scan
 	// (SPEC-044 ### CDT-859 AC2's test seam). 0 is the named default.
 	idleBound time.Duration
+	// brokenToolChainIdleBound overrides the zero-default broken-chain bound
+	// for hermetic proofs. Zero uses the named immediate-scan default.
+	brokenToolChainIdleBound time.Duration
 
 	// idleMu guards idleServed — the idle-turn findings of the last pass, the
 	// serve GET /v1/checks reads. An episode the last pass did not re-prove is

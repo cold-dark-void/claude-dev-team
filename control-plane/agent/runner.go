@@ -213,11 +213,13 @@ func (n Native) CapturedToolBoundary() (string, bool) {
 // whose host names no idle frame report named=false — the gate's idle leg
 // stays silent, so the boundary gate is unchanged for that transport.
 func (n Native) CapturedIdle() (bool, bool) {
-	src, ok := n.Stdout.(IdleSource)
-	if !ok {
-		return false, false
-	}
-	return src.Idle()
+	return capturedIdleReading(n.Stdout, false)
+}
+
+// CapturedCompletedTurnIdle reports the completed-turn reading through the
+// additive sink seam. Sinks without it keep the legacy idle-only gate.
+func (n Native) CapturedCompletedTurnIdle() (bool, bool) {
+	return capturedIdleReading(n.Stdout, true)
 }
 
 // CapturedSteerAnswer reports the stamp of the answer the runner's stdout sink

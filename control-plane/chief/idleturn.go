@@ -35,31 +35,40 @@ const idleTurnTarget = "idle_turn"
 // the two readings cannot name two different clocks for one run.
 const DefaultIdleTurnBound = run.DefaultNoProgressLimit
 
+// DefaultBrokenToolChainIdleTurnBound is zero: a structured broken turn is
+// eligible on the first scan at or after its turn-end stamp. Tests may override
+// the Chief seam to prove a boundary without changing the generic idle bound.
+const DefaultBrokenToolChainIdleTurnBound time.Duration = 0
+
 // IdleTurn is one idle-turn finding: the run, the turn-end stamp the episode is
 // keyed on, the journal row that carries it, and the close the finished-workflow
 // check landed, if one stood (SPEC-044 ### CDT-859 AC3). Finished is empty for a
 // finding that finished nothing.
 type IdleTurn struct {
-	RunID       string `json:"run_id"`
-	SessionID   string `json:"session_id,omitempty"`
-	TurnEndTS   string `json:"turn_end_ts"`
-	QuietS      int64  `json:"quiet_s"`
-	Seq         int64  `json:"seq"`
-	Finished    string `json:"finished,omitempty"`
-	Evidence    string `json:"evidence,omitempty"`
-	FinishError string `json:"finish_error,omitempty"`
+	RunID                string `json:"run_id"`
+	SessionID            string `json:"session_id,omitempty"`
+	TurnEndTS            string `json:"turn_end_ts"`
+	QuietS               int64  `json:"quiet_s"`
+	Seq                  int64  `json:"seq"`
+	Finished             string `json:"finished,omitempty"`
+	Evidence             string `json:"evidence,omitempty"`
+	FinishError          string `json:"finish_error,omitempty"`
+	BrokenToolChain      bool   `json:"broken_tool_chain,omitempty"`
+	BrokenToolShape      string `json:"broken_tool_shape,omitempty"`
+	HealthyToolTurnEndTS string `json:"-"`
 }
 
 // idleTurnObservation is the finding inside the row's Observation field: the
 // stamp the episode is keyed on travels in it, so the record names the turn the
 // finding counted from with no session read.
 type idleTurnObservation struct {
-	RunID         string `json:"run_id"`
-	SessionID     string `json:"session_id,omitempty"`
-	TurnEndTS     string `json:"turn_end_ts"`
-	LastEventKind string `json:"last_event_kind,omitempty"`
-	Source        string `json:"source,omitempty"`
-	QuietS        int64  `json:"quiet_s"`
+	RunID           string `json:"run_id"`
+	SessionID       string `json:"session_id,omitempty"`
+	TurnEndTS       string `json:"turn_end_ts"`
+	LastEventKind   string `json:"last_event_kind,omitempty"`
+	Source          string `json:"source,omitempty"`
+	QuietS          int64  `json:"quiet_s"`
+	BrokenToolShape string `json:"broken_tool_shape,omitempty"`
 }
 
 // idleTurnKey names one idle episode for the journal: the run and the turn-end
@@ -117,13 +126,34 @@ func (c *Chief) ScanIdleTurns(ctx context.Context) ([]IdleTurn, error) {
 			}
 			continue
 		}
-		if !live.idleTurnAt(now, bound) {
+		turnBound := bound
+		if live.BrokenToolChain {
+			turnBound = c.brokenToolChainIdleTurnBound()
+		}
+		if !live.idleTurnAt(now, turnBound) {
 			continue
 		}
-		turn, _ := journal.ParseTS(live.LastEventTS)
+		if live.BrokenToolChain && c.brokenChainEndState(ctx, st, live) {
+			// An end state suppresses the broken-chain finding. Run the
+			// finished-close leg as well: a shipped or banner workflow must not
+			// be left open, while a non-finished end state answers no close.
+			_, _, finErr := c.finishIdleRun(ctx, st, live)
+			if finErr != "" {
+				c.reportIdleCloses([]IdleTurn{{
+					RunID: st.RunID, TurnEndTS: live.turnEndStamp(), FinishError: finErr,
+				}})
+			}
+			continue
+		}
+		turnStamp := live.turnEndStamp()
+		turn, err := journal.ParseTS(turnStamp)
+		if err != nil {
+			continue
+		}
 		found := IdleTurn{
-			RunID: st.RunID, SessionID: live.SessionID, TurnEndTS: live.LastEventTS,
-			QuietS: int64(now.Sub(turn).Seconds()),
+			RunID: st.RunID, SessionID: live.SessionID, TurnEndTS: turnStamp,
+			QuietS: int64(now.Sub(turn).Seconds()), BrokenToolChain: live.BrokenToolChain,
+			BrokenToolShape: live.BrokenToolShape, HealthyToolTurnEndTS: live.HealthyToolTurnEndTS,
 		}
 		seq, err := c.journalIdleTurn(ctx, st, found, live)
 		if err != nil {
@@ -143,14 +173,53 @@ func (c *Chief) ScanIdleTurns(ctx context.Context) ([]IdleTurn, error) {
 	return out, firstEr
 }
 
+// idleBoundValue applies one bound axis's override, default, and optional cap.
+func idleBoundValue(override, fallback, cap time.Duration) time.Duration {
+	if override > 0 {
+		if cap > 0 && override > cap {
+			return cap
+		}
+		return override
+	}
+	return fallback
+}
+
 // idleTurnBound is the scan's bound: the named default, overridable for tests
 // through Chief.idleBound (SPEC-044 ### CDT-859 AC2's test seam). A non-positive
 // override is no override.
 func (c *Chief) idleTurnBound() time.Duration {
-	if c.idleBound > 0 {
-		return c.idleBound
+	return idleBoundValue(c.idleBound, DefaultIdleTurnBound, 0)
+}
+
+// brokenToolChainIdleTurnBound is the named zero-default broken-chain bound.
+// A positive test override delays the finding; zero means the turn-end scan.
+func (c *Chief) brokenToolChainIdleTurnBound() time.Duration {
+	if c.brokenToolChainIdleBound > 0 {
+		return c.brokenToolChainIdleBound
 	}
-	return DefaultIdleTurnBound
+	return DefaultBrokenToolChainIdleTurnBound
+}
+
+// brokenChainEndState is the broken-shape guard. Terminal and parked runs are
+// already outside the scan; an open ladder question, a halt, a shipped reading,
+// or a completion banner also proves that a tool-less turn is not a stall.
+func (c *Chief) brokenChainEndState(ctx context.Context, st *journal.State, live Liveness) bool {
+	if st == nil || st.Status != journal.StatusRunning || st.Halt != nil {
+		return true
+	}
+	steps := recoveryStepsOf(st)
+	if _, open := recoveryQuestionOf(steps, RunStatus{
+		progressTS: st.ProgressTS, attemptTS: st.AttemptTS,
+	}); open {
+		_, cardTS := c.currentPhase(ctx, boardEntry{st: st})
+		if _, open := recoveryQuestionOf(steps, RunStatus{
+			progressTS: st.ProgressTS, attemptTS: st.AttemptTS, cardTS: cardTS,
+		}); open {
+			return true
+		}
+	}
+	_, finished := c.finishedWorkflow(ctx, st, live)
+	return finished
 }
 
 // sessionLiveness is the liveness seam: the reader the Chief was built with,
@@ -193,7 +262,7 @@ func (c *Chief) journalIdleTurn(ctx context.Context, st *journal.State, found Id
 		Observation: string(jsonMust(idleTurnObservation{
 			RunID: found.RunID, SessionID: found.SessionID, TurnEndTS: found.TurnEndTS,
 			LastEventKind: live.LastEventKind, Source: live.EventsSource,
-			QuietS: found.QuietS,
+			QuietS: found.QuietS, BrokenToolShape: live.BrokenToolShape,
 		})),
 		Action: "the run is named idle_turn on the checks reading; nothing is nudged, " +
 			"retried, or asked (SPEC-044 ### CDT-859 AC2 — CDT-860 owns the action)",

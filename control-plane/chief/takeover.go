@@ -625,9 +625,17 @@ func (c *Chief) takeoverResume(ctx context.Context, cand takeoverCandidate,
 		line.Reason = err.Error()
 		return line
 	}
+	st, err := c.eng.RunState(ctx, cand.RunID)
+	if err != nil {
+		line.Outcome = TakeoverRefused
+		line.Reason = err.Error()
+		return line
+	}
+	idle, completed := c.resumeIdleSeeds(ctx, st)
 	errc := c.startSupervisedResume(cand.RunID, hostadapter.ResumeRequest{
 		RunID: cand.RunID, Ticket: cand.Ticket, Workflow: cand.Workflow,
 		Model: cand.Model, Host: host, SessionID: sessionID,
+		Idle: idle, CompletedIdle: completed,
 		// The takeover's re-spawn is a session/load resume off an unload the
 		// journal did not plan, so it carries the AC8 prompt with the class
 		// named and no list to name (SPEC-054 AC8), opened by the run's own

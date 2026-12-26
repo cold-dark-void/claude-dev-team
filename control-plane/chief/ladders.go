@@ -57,11 +57,25 @@ func (c *Chief) RunIdleTurnLadder(ctx context.Context) ([]IdleLadderStep, error)
 		nudge, hasNudge := recoveryStepAt(steps, LadderIdleTurn, episode, stepNudge)
 		_, hasSecond := recoveryStepAt(steps, LadderIdleTurn, episode, stepSecondNudge)
 		_, hasQuestion := recoveryStepAt(steps, LadderIdleTurn, episode, stepQuestion)
+		if f.BrokenToolChain {
+			// The same broken episode is idempotent. A later broken episode is
+			// a halt only when its neutral continue had no healthy turn after it.
+			if hasNudge || hasSecond || hasQuestion {
+				continue
+			}
+			if prior, ok := latestBrokenChainNudge(steps, episode); ok &&
+				!brokenChainHealthyAfter(prior.Episode, f.HealthyToolTurnEndTS) {
+				out = append(out, c.haltBrokenToolChain(ctx, st, f, episode))
+				continue
+			}
+			out = append(out, c.nudgeIdleTurn(ctx, st, f, stepNudge))
+			continue
+		}
 		switch {
 		case !hasNudge:
-			out = append(out, c.nudgeIdleTurn(ctx, st, episode, stepNudge))
+			out = append(out, c.nudgeIdleTurn(ctx, st, f, stepNudge))
 		case hasNudge && !hasSecond && !hasQuestion && passedSince(nudge.TS, c.idleSecondNudgeBound(), now):
-			out = append(out, c.nudgeIdleTurn(ctx, st, episode, stepSecondNudge))
+			out = append(out, c.nudgeIdleTurn(ctx, st, f, stepSecondNudge))
 		case hasSecond && !hasQuestion:
 			// The two nudges went out and the session stayed quiet: the episode
 			// is the operator's. One row names it and the ladder stops.
@@ -81,18 +95,108 @@ func (c *Chief) RunIdleTurnLadder(ctx context.Context) ([]IdleLadderStep, error)
 	return out, nil
 }
 
+// latestBrokenChainNudge returns the newest neutral continue before this
+// episode. Only a queued neutral continue starts the second-turn halt leg.
+func latestBrokenChainNudge(steps []RecoveryStep, episode string) (RecoveryStep, bool) {
+	_, currentAt, ok := hostStamp(episode)
+	if !ok {
+		return RecoveryStep{}, false
+	}
+	var best RecoveryStep
+	var bestAt time.Time
+	found := false
+	for _, step := range steps {
+		if step.Ladder != LadderIdleTurn || step.Step != stepNudge ||
+			step.Outcome != "queued" || step.Detail != BrokenToolChainContinueMessage {
+			continue
+		}
+		_, at, ok := hostStamp(step.Episode)
+		if !ok || !at.Before(currentAt) {
+			continue
+		}
+		if !found || at.After(bestAt) {
+			best, bestAt, found = step, at, true
+		}
+	}
+	return best, found
+}
+
+// brokenChainHealthyAfter reports whether the structured reader retained a
+// healthy tool-completed turn after the neutral continue's broken episode. The
+// reader attaches only turns since the previous broken turn, so equal stamps
+// are ordered by the event sequence rather than guessed from the timestamp.
+func brokenChainHealthyAfter(episode, healthy string) bool {
+	if healthy == "" {
+		return false
+	}
+	_, priorAt, ok := hostStamp(episode)
+	if !ok {
+		return false
+	}
+	_, nextAt, ok := hostStamp(healthy)
+	if !ok {
+		return false
+	}
+	return !nextAt.Before(priorAt)
+}
+
+// haltRun is the shared state-machine write for the two terminal halt legs.
+func (c *Chief) haltRun(ctx context.Context, st *journal.State, reason, detail string) error {
+	m := run.New(c.eng, st.RunID)
+	m.Slots = c.Queue
+	m.Now = c.now
+	return m.Halt(ctx, st.Owner, st.Token, reason, detail)
+}
+
+// haltBrokenToolChain lands the existing stalled halt on a second broken turn.
+// The halt row is the state transition; its companion repair row names the
+// structured shape without adding a ladder kind or a new halt reason. That row
+// is a terminal broken-chain record, not a generic idle-ladder step:
+// ladderSteps[LadderIdleTurn] remains nudge, second_nudge, question (AC10).
+func (c *Chief) haltBrokenToolChain(ctx context.Context, st *journal.State,
+	f IdleTurn, episode string) IdleLadderStep {
+	detail := fmt.Sprintf("broken tool chain: %s at %s; no healthy turn followed the neutral continue",
+		f.BrokenToolShape, f.TurnEndTS)
+	if err := c.haltRun(ctx, st, run.ReasonStalled, detail); err != nil {
+		return IdleLadderStep{RunID: st.RunID, Episode: episode, Step: stepHalt,
+			Outcome: "refused", Reason: err.Error()}
+	}
+	req := RecoveryStepRequest{Ladder: LadderIdleTurn, Step: stepHalt, Episode: episode,
+		Outcome: "halted", Detail: detail}
+	seq, _, err := c.journalStepRow(ctx, st.RunID, recoveryTarget(LadderIdleTurn),
+		"the broken tool chain halted the run after its neutral continue",
+		recoveryKey(LadderIdleTurn, st.RunID, episode, stepHalt), recoveryObservation{
+			Ladder: req.Ladder, Step: req.Step, Episode: req.Episode,
+			Outcome: req.Outcome, Detail: req.Detail,
+		})
+	if err != nil {
+		return IdleLadderStep{RunID: st.RunID, Episode: episode, Step: stepHalt,
+			Outcome: "journal_failed", Reason: err.Error()}
+	}
+	return IdleLadderStep{RunID: st.RunID, Episode: episode, Step: stepHalt,
+		Outcome: "halted", Seq: seq, Reason: detail}
+}
+
 // nudgeIdleTurn sends one nudge of the idle ladder through the shipped
 // correction path and journals the step with what the verb answered. The
 // correction's queue, boundary, and witness rules are CDT-828's and CDT-888's —
 // this leg adds the sentence and the row, no third path to the session.
 func (c *Chief) nudgeIdleTurn(ctx context.Context, st *journal.State,
-	episode, step string) IdleLadderStep {
+	f IdleTurn, step string) IdleLadderStep {
+	episode := f.TurnEndTS
+	if canonical, _, ok := hostStamp(f.TurnEndTS); ok {
+		episode = canonical
+	}
 	req := RecoveryStepRequest{Ladder: LadderIdleTurn, Step: step, Episode: episode}
+	message := IdleTurnNudgeMessage
+	if f.BrokenToolChain {
+		message = BrokenToolChainContinueMessage
+	}
 	outcome := "queued"
-	detail := IdleTurnNudgeMessage
+	detail := message
 	seq, landed, reason, err := c.advanceRecoveryStep(ctx, st, req, func() (string, string) {
 		if cerr := c.Correct(ctx, CorrectRequest{RunID: st.RunID,
-			Message: IdleTurnNudgeMessage}); cerr != nil {
+			Message: message}); cerr != nil {
 			outcome, detail = "refused", cerr.Error()
 			return outcome, detail
 		}
@@ -192,11 +296,8 @@ func (c *Chief) haltDeadRunner(ctx context.Context, st *journal.State,
 	rec agent.RunnerRecord) LeaseLostStep {
 	detail := fmt.Sprintf("the run's recorded runner pid %d is dead: chiefd reconciled it on the "+
 		"watch cadence (SPEC-044 ### CDT-860 AC4)", rec.PID)
-	m := run.New(c.eng, st.RunID)
-	m.Slots = c.Queue
-	m.Now = c.now
 	outcome, reason := "halted", detail
-	if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonLeaseLost, detail); err != nil {
+	if err := c.haltRun(ctx, st, run.ReasonLeaseLost, detail); err != nil {
 		return LeaseLostStep{RunID: st.RunID, PID: rec.PID, Step: stepHalt,
 			Outcome: "refused", Reason: err.Error()}
 	}
@@ -419,6 +520,9 @@ func (c *Chief) ScanTurnErrors(ctx context.Context) ([]TurnErrorStep, error) {
 		}
 		live, err := c.sessionLiveness().Liveness(ctx, st)
 		if err != nil {
+			continue
+		}
+		if live.BrokenToolChain {
 			continue
 		}
 		episode, ok := live.turnErrorAt()
