@@ -2850,6 +2850,128 @@ else
   fail "CDT-512-C6 Mode B missing DEVTEAM_NEST_DEPTH=1 / needs-parent-M14 / parent walker runs M14"
 fi
 
+# ---- MUST (CDT-863 AC A–E): epic-ticket sub-issues, recorded Linear calls ----
+# The surface is prompt-driven; this stub records the session-owned MCP seam.
+CDT863_SAVE_PROJECT="save""_project"
+CDT863_LIST_PROJECTS="list""_projects"
+CDT863_HITS=$(grep -R -n -F -e "$CDT863_SAVE_PROJECT" -e "$CDT863_LIST_PROJECTS" "$HERE" 2>/dev/null || true)
+[ -z "$CDT863_HITS" ] && pass || fail "CDT-863 project create/list tool reference remains: $CDT863_HITS"
+grep -q 'projectMilestone.id' "$HERE/mode-a-decompose.md" \
+  && pass || fail "CDT-863 Mode A missing epic milestone inheritance"
+grep -q 'parent' "$HERE/mode-a-decompose.md" \
+  && grep -q 'project' "$HERE/mode-a-decompose.md" \
+  && pass || fail "CDT-863 Mode A missing parent/project inheritance"
+grep -qi 'no title search' "$HERE/mode-f-sync.md" \
+  && pass || fail "CDT-863 sync must not search projects by title"
+grep -q 'never creates or links a Linear project' "$HERE/SKILL.md" \
+  && pass || fail "CDT-863 router missing no-project-create/link rule"
+
+CDT863_TMP=$(mktemp -d "${TMPDIR:-/tmp}/epic-cdt863.XXXXXX")
+keep_tmp "$CDT863_TMP"
+CDT863_STUB="$CDT863_TMP/linear-stub.sh"
+cat >"$CDT863_STUB" <<'EOF'
+#!/usr/bin/env bash
+set -u
+: "${LINEAR_CALL_LOG:?}"
+: "${LINEAR_FIXTURE:?}"
+printf '%s\t%s\n' "${1:-}" "${2:-}" >> "$LINEAR_CALL_LOG" || exit 1
+case "${1:-}" in
+  get_issue)
+    cat "$LINEAR_FIXTURE" || exit 1
+    ;;
+  save_issue)
+    printf '%s\n' '{"id":"child-uuid","identifier":"CDT-863-C1"}'
+    ;;
+  save_"project"|list_"projects")
+    printf '%s\n' 'unexpected project operation' >&2
+    exit 1
+    ;;
+  *)
+    printf '%s\n' 'unexpected Linear operation' >&2
+    exit 1
+    ;;
+esac
+EOF
+chmod +x "$CDT863_STUB"
+
+CDT863_RUN_FIXTURE() {
+  local fixture=$1 log=$2 epic parent project milestone team payload title
+  epic=$(LINEAR_FIXTURE="$fixture" LINEAR_CALL_LOG="$log" "$CDT863_STUB" get_issue '{}') || return 1
+  parent=$(printf '%s' "$epic" | jq -c '{id:.id}') || return 1
+  project=$(printf '%s' "$epic" | jq -c 'if .project == null then null else {id:.project.id} end') || return 1
+  milestone=$(printf '%s' "$epic" | jq -c 'if .projectMilestone == null then null else {id:.projectMilestone.id} end') || return 1
+  team=$(printf '%s' "$epic" | jq -c 'if .team == null then null else {id:.team.id} end') || return 1
+  for title in one two; do
+    payload=$(jq -cn --arg title "$title" --argjson parent "$parent" \
+      --argjson project "$project" --argjson milestone "$milestone" --argjson team "$team" \
+      '{title:$title,parent:$parent}
+       + (if $project == null then {} else {project:$project} end)
+       + (if $milestone == null then {} else {milestone:$milestone} end)
+       + (if $team == null then {} else {team:$team} end)') || return 1
+    LINEAR_FIXTURE="$fixture" LINEAR_CALL_LOG="$log" \
+      "$CDT863_STUB" save_issue "$payload" >/dev/null || return 1
+  done
+}
+
+cat >"$CDT863_TMP/epic-with-project.json" <<'JSON'
+{"id":"11111111-1111-4111-8111-111111111111","team":{"id":"44444444-4444-4444-8444-444444444444"},"project":{"id":"22222222-2222-4222-8222-222222222222"},"projectMilestone":{"id":"33333333-3333-4333-8333-333333333333"}}
+JSON
+cat >"$CDT863_TMP/epic-without-project.json" <<'JSON'
+{"id":"11111111-1111-4111-8111-111111111111","team":{"id":"44444444-4444-4444-8444-444444444444"}}
+JSON
+: >"$CDT863_TMP/with.calls"
+: >"$CDT863_TMP/without.calls"
+( set -e; CDT863_RUN_FIXTURE "$CDT863_TMP/epic-with-project.json" "$CDT863_TMP/with.calls" )
+RC=$?
+[ "$RC" -eq 0 ] && pass || fail "CDT-863 recorded fixture with project failed rc=$RC"
+CDT863_CREATES=$(awk -F '\t' '$1=="save_issue"{print $2}' "$CDT863_TMP/with.calls")
+printf '%s\n' "$CDT863_CREATES" | jq -e -s \
+  --arg parent '11111111-1111-4111-8111-111111111111' \
+  --arg project '22222222-2222-4222-8222-222222222222' \
+  --arg milestone '33333333-3333-4333-8333-333333333333' \
+  --arg team '44444444-4444-4444-8444-444444444444' \
+  'length == 2 and all(.[]; .parent.id == $parent and .project.id == $project and .milestone.id == $milestone and .team.id == $team)' \
+  >/dev/null && pass || fail "CDT-863 child creates missing epic parent/project/milestone"
+( set -e; CDT863_RUN_FIXTURE "$CDT863_TMP/epic-without-project.json" "$CDT863_TMP/without.calls" )
+RC=$?
+[ "$RC" -eq 0 ] && pass || fail "CDT-863 recorded fixture without project failed rc=$RC"
+CDT863_CREATES=$(awk -F '\t' '$1=="save_issue"{print $2}' "$CDT863_TMP/without.calls")
+printf '%s\n' "$CDT863_CREATES" | jq -e -s \
+  --arg parent '11111111-1111-4111-8111-111111111111' \
+  'length == 2 and all(.[]; .parent.id == $parent and (has("project")|not) and (has("milestone")|not))' \
+  >/dev/null && pass || fail "CDT-863 no-project fixture invented project/milestone"
+if grep -F -e "$CDT863_SAVE_PROJECT" -e "$CDT863_LIST_PROJECTS" \
+  "$CDT863_TMP/with.calls" "$CDT863_TMP/without.calls" >/dev/null 2>&1; then
+  fail "CDT-863 recorded log contains a project create/list call"
+else
+  pass "CDT-863 recorded log has zero project create/list calls"
+fi
+LINEAR_FIXTURE="$CDT863_TMP/epic-with-project.json" \
+  LINEAR_CALL_LOG="$CDT863_TMP/negative.calls" \
+  "$CDT863_STUB" "$CDT863_SAVE_PROJECT" '{}' >/dev/null 2>&1
+RC=$?
+[ "$RC" -ne 0 ] && pass || fail "CDT-863 stub did not reject an added project-create call"
+
+# Null/absent local ids remain valid through sync-apply; dry-run is read-only.
+CDT863_STATE_ROOT="$CDT863_TMP/state"
+EPIC_ROOT="$CDT863_STATE_ROOT" bash "$LIB" init CDT863-STATE --title state --mode kickoff >/dev/null 2>&1 || { fail "CDT-863 state init failed"; exit 1; }
+CDT863_STATE="$CDT863_STATE_ROOT/.claude/epics/CDT863-STATE/state.json"
+jq 'del(.linear_project_id)' "$CDT863_STATE" >"$CDT863_STATE.tmp" || { fail "CDT-863 state fixture write failed"; exit 1; }
+mv "$CDT863_STATE.tmp" "$CDT863_STATE" || { fail "CDT-863 state fixture publish failed"; exit 1; }
+cat >"$CDT863_TMP/verdicts.json" <<'JSON'
+{"linear_project_id":"proj-from-epic","children":[]}
+JSON
+CDT863_BEFORE=$(cat "$CDT863_STATE")
+OUT=$(EPIC_ROOT="$CDT863_STATE_ROOT" bash "$LIB" sync-apply CDT863-STATE --verdicts "$CDT863_TMP/verdicts.json" --dry-run 2>&1)
+RC=$?
+[ "$RC" -eq 0 ] && pass || fail "CDT-863 sync-apply absent id dry-run rc=$RC: $OUT"
+[ "$CDT863_BEFORE" = "$(cat "$CDT863_STATE")" ] && pass || fail "CDT-863 sync-apply dry-run wrote state"
+OUT=$(EPIC_ROOT="$CDT863_STATE_ROOT" bash "$LIB" sync-apply CDT863-STATE --verdicts "$CDT863_TMP/verdicts.json" 2>&1)
+RC=$?
+[ "$RC" -eq 0 ] && pass || fail "CDT-863 sync-apply absent id apply rc=$RC: $OUT"
+jq -e '.linear_project_id == "proj-from-epic"' "$CDT863_STATE" >/dev/null \
+  && pass || fail "CDT-863 sync-apply did not tolerate/fill absent id"
+
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -ne 0 ]; then

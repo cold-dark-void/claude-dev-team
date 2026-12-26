@@ -5,8 +5,9 @@ description: |
     jointly decompose an epic into child tickets + cross-ticket DAG; persist
     via Linear preferred + local write-through; walk ready children by handing each to
     /kickoff or /orchestrate. Composition layer only — never reimplements the
-    ticket lifecycle. PM mandatory per child; Linear optional (Project
-    create/link best-effort — SPEC-025 M12 / skill A.6). Multi-child Mode B
+    ticket lifecycle. PM mandatory per child; Linear optional (epic-ticket
+    sub-issue inheritance — SPEC-025 M12 / skill A.6; never create/link a
+    Linear project). Multi-child Mode B
     applies between-child context discipline (M13) by default.
     Usage: /epic <EPIC-ID> ["text"] | status | complete |
     block | unblock | sync | --redecompose | [--autopilot[=<token>]] |
@@ -24,6 +25,11 @@ create **per-child** worktrees, or write epic children into `.claude/tasks/`.
 **M14 carve-out:** MAY ensure/route one integration worktree (`epic-<ID>`) and
 compose end-of-epic seal; MUST NOT re-implement full orchestrate lifecycle or
 `/release` version/tag/push.
+
+**Linear project rule (CDT-863):** `/epic` never creates or links a Linear project
+in any mode. When Linear sync is on, children use the epic ticket's UUID as
+`parent` and inherit its project and milestone when known; unresolved epic
+tickets fail open per M5.
 
 Mechanical CLI (subprocess only, never source):
 
@@ -87,7 +93,7 @@ current stage**; do not read every stage file up front.
 
 | Dispatch arm | File | What |
 |--------------|------|------|
-| Decompose (new epic) | `mode-a-decompose.md` | A.1–A.6: prechecks, PM+TL spawn, merge, cycle gate, approval, persist + M4.1/M12 dual-write |
+| Decompose (new epic) | `mode-a-decompose.md` | A.1–A.6: prechecks, PM+TL spawn, merge, cycle gate, approval, persist + M4.1/M12 sub-issue dual-write |
 | Execute / Resume | `mode-b-execute.md` | B.1–B.7: rollup, ready set, handoff, completion, M13 boundary, end-of-epic seal |
 | `status` | `mode-c-status.md` | `show` / `rollup` |
 | `complete` / `block` / `unblock` | `mode-d-complete.md` | Thin `set-status` wrappers (Mode D) |
@@ -152,16 +158,16 @@ Host tools: on hosts without `TaskCreate`/`SendMessage`/`AskUserQuestion`/`CronC
 | No EPIC-ID | Ask; do not guess |
 | Decompose without text | Prompt for epic text |
 | Cycle in DAG | Halt; zero writes; name back-edge |
-| Decline approval | Exit; zero writes **including** zero Linear project create/link (AC12) |
-| Linear fail / absent (issue, project, or attach) | Exactly: `Linear unavailable — continuing with local write-through only`; continue local (M5/M12) |
+| Decline approval | Exit; zero writes **including** zero Linear writes (AC12) |
+| Linear fail / absent (issue, epic resolution, or inherited attach) | Exactly: `Linear unavailable — continuing with local write-through only`; continue local (M5/M12) |
 | Linear inventory fail (M4.1) | M5 notice; **skip Linear child creates**; local write-through only (no silent duplicates) |
+| Epic ticket unresolved | M5 notice; **skip Linear child creates**; local write-through continues; `linear_project_id` stays null |
 | Linear parent has ≥1 non-canceled child (M4.1) | Adopt unique map (zero creates) **or** HALT with exact line `HALT: Linear already has N child issue(s) under <EPIC-ID> — adopt or confirm force-create; refusing duplicate create`; autopilot never force-creates |
 | `/epic sync` no state | Report nothing to sync; stop |
 | `/epic sync` MCP down | M5 notice; zero state mutation |
-| `/epic sync` stale local | `sync-apply` fills null `linear_id` / project id; pulls status forward; never downgrades `completed`; orphans report-only |
-| Project multi-hit exact name | Link first exact survivor; print exactly `Multiple Linear projects named '<title>' — linking first hit`; do not create (OQ3) |
-| Child attach fail | Keep `linear_project_id`; continue other children (OQ5) |
-| Bare resume + null project id | Do not create/link project (OQ4) |
+| `/epic sync` stale local | `sync-apply` fills null `linear_id` / project id only from the epic ticket's known `project.id`; pulls status forward; never downgrades `completed`; orphans report-only |
+| Child attach fail | Keep a known `linear_project_id`; continue other children (OQ5) |
+| Bare resume + null/absent project id | No project is required; make no project list/create call and leave the id null (OQ4) |
 | Resume M14 flags omitted | Honor stored `worktree_enabled` / `release_bump` (C6); ensure same integration tree |
 | Resume M14 flags conflict with state | Exit **64**, zero side effects; no silent mode change/downgrade (C6) |
 | All children completed + `release_bump` set | **B.7** seal once: squash-stage → one `/release <bump>` → `sealed=true` (C5) |

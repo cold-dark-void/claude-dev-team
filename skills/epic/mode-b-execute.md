@@ -49,15 +49,12 @@ Do **not** auto-run sync on every resume (M9 no surprise mutations).
 next child (plus `show`/`waves`/`ready-set` rollup). Do **not** re-mine prior
 child transcripts.
 
-**Linear project on resume (M12 / AC8 / OQ4):** gate `off` (CDT-646) → no project
-list, create, or attach: zero Linear MCP calls on resume. Gate `on`:
-
-- If `linear_project_id` is **non-null** (`show` / state): do **not**
-  `list_projects` / `save_project`; do **not** re-attach existing children
-  (no attach storm).
-- If `linear_project_id` is **null**: do **not** create or link a project on
-  bare resume — create/link only on new approved decompose, or approved
-  `--redecompose` when id is still null.
+**Linear on resume (M12 / AC8 / OQ4):** gate `off` (CDT-646) → zero Linear MCP
+calls on resume. Gate `on`: bare resume **never requires, creates, or links a
+Linear project** and makes **no project list/create call**. A non-null stored
+`linear_project_id` is only local metadata; null or absent is valid and remains
+null. Do not re-attach existing children (no attach storm). New child writes
+occur only on approved decompose or `--redecompose` per A.6 / Mode E.
 
 ### B.2 Ready set → first child (stable id sort)
 

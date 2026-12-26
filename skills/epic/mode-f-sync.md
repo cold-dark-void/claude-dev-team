@@ -34,11 +34,15 @@ When Linear MCP is **down**: print M5 one-liner
 
 When MCP is **up**:
 
-1. `list_issues parentId=<EPIC-ID>` — page until exhausted; same survivor filter
-   as M4.1 (not `canceled`). Fields: `id`, `title`, `description`, `status`,
-   `statusType`, `projectId` / identifier as available.
-2. Optional: if `linear_project_id` is null, resolve project by exact epic
-   `title` (M12.2 link-only rules) — do **not** create a project on sync.
+1. Resolve the epic ticket `<EPIC-ID>` once through the Linear issue
+   lookup/retrieve surface, retaining its UUID and `project.id` when known.
+   Then `list_issues parentId=<epic issue UUID>` — page until exhausted; same
+   survivor filter as M4.1 (not `canceled`). Fields: `id`, `title`,
+   `description`, `status`, `statusType`, `project` / identifier as available.
+2. If `linear_project_id` is null, fill it **only** from the resolved epic
+   ticket's `project.id` when that value is present; put it in the verdicts
+   JSON below. If the epic ticket has no project, leave it null and omit the
+   field. **No title search, no project create, and no project link on sync.**
 3. **Map** each local child to ≤1 Linear survivor:
    - Prefer exact `linear_id` match (identifier or UUID as stored)
    - Else M4.1 title / `child_id`-in-description match
