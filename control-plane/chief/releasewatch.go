@@ -527,6 +527,14 @@ func releaseQuestionOf(steps []ReleaseStep) (ReleaseStep, bool) {
 	return question, true
 }
 
+// releaseEpisodeStopped reports the release-watch episode the operator stopped
+// (CDT-920 AC6): the run is halted:operator_halt. A stopped episode serves no
+// open question, and the watch never walks its legs again.
+func releaseEpisodeStopped(st *journal.State) bool {
+	return st != nil && st.Status == journal.StatusHalted && st.Halt != nil &&
+		st.Halt.Reason == journal.ReasonOperatorHalt
+}
+
 // releaseEpisodeOf is the one fold every reader of the post-release readings
 // calls — the board row, the run detail, the full-read fallback — so all three
 // answer the same release, tickets, steps, and open question off the same
@@ -555,7 +563,7 @@ func releaseEpisodeOf(st *journal.State) *ReleaseEpisode {
 	if _, ok := releaseNewestStep(steps, stepSupersede); ok {
 		ep.Superseded = true
 	}
-	if q, ok := releaseQuestionOf(steps); ok {
+	if q, ok := releaseQuestionOf(steps); ok && !releaseEpisodeStopped(st) {
 		ep.Question = q.Detail
 	}
 	return ep
@@ -841,6 +849,10 @@ func (c *Chief) scanReleaseWatchPass(ctx context.Context) (ReleaseReport, error)
 	if st != nil && st.Terminal {
 		return ReleaseReport{RunID: ep, Release: rel, Steps: steps}, nil
 	}
+	if releaseEpisodeStopped(st) {
+		return ReleaseReport{RunID: ep, Release: rel, Steps: steps,
+			Reason: "the operator stopped the release watch for release " + rel.Version}, nil
+	}
 
 	// AC1: open the episode once per release SHA.
 	if !releaseHasStep(steps, stepEpisode, "") {
@@ -1028,7 +1040,7 @@ func (c *Chief) supersedeOlderEpisodes(ctx context.Context, rel releaseRef) erro
 			continue
 		}
 		st := c.stateOf(ctx, id)
-		if st == nil || st.Terminal {
+		if st == nil || st.Terminal || releaseEpisodeStopped(st) {
 			continue
 		}
 		steps := releaseStepsOf(st)
@@ -2578,6 +2590,26 @@ func (c *Chief) resumeDeployRuns(ctx context.Context, rel releaseRef,
 				return out
 			}
 		}
+		// A refusal the record carries for a run that now runs is answered by
+		// the run itself: the deploy's resume refused, and the run came back
+		// anyway (a later tick, the takeover). The refused condition is over
+		// (CDT-920 AC6).
+		if releaseHasStep(steps, stepResume, resumeRefusedKey+runID) &&
+			(st.Status == journal.StatusRunning || st.Status == journal.StatusClaimed) {
+			step, landed, _, rerr := c.advanceReleaseStep(ctx, steps, ReleaseStepRequest{
+				Episode: rel, Step: stepResume, Outcome: deployResumeOutcome,
+				KeyDetail: resumeRowKey + runID,
+				Detail:    "run " + runID + " is running after the deploy",
+			}, nil)
+			if rerr != nil {
+				return out
+			}
+			if landed {
+				out = append(out, step)
+				steps = append(steps, step)
+			}
+			continue
+		}
 		allowSuspended := st.IsSuspended() && selected[runID]
 		key, outcome := resumeRowKey+runID, deployResumeOutcome
 		detail := "run " + runID + " resumed after the deploy"
@@ -2671,6 +2703,7 @@ func (c *Chief) checkDeployLiveness(ctx context.Context, rel releaseRef,
 		}
 		runID := strings.TrimPrefix(s.KeyDetail, resumeRefusedKey)
 		if runID == "" ||
+			releaseHasStep(steps, stepResume, resumeRowKey+runID) ||
 			releaseHasStep(steps, stepLiveness, livenessRefusedKey+runID) {
 			continue
 		}
@@ -2904,10 +2937,24 @@ func releaseEpisodeComplete(steps []ReleaseStep) bool {
 		}
 	}
 	for _, runID := range suspendedRunIDs(steps) {
+		// A run the resume skipped behind a live attempt stays parked by design
+		// (CDT-920 AC2): the skip row is its answer, and it needs no move.
+		if releaseHasStep(steps, stepResume, resumeSkippedKey+runID) {
+			continue
+		}
 		if !releaseHasStep(steps, stepResume, resumeRowKey+runID) {
 			return false
 		}
-		if !releaseHasStep(steps, stepLiveness, livenessMovedKey+runID) {
+	}
+	// Every run the deploy resumed must move — the suspended set the deploy
+	// parked, and the selected attempt it resumed outside that set.
+	for _, s := range steps {
+		if s.Step != stepResume || s.Outcome != deployResumeOutcome ||
+			!strings.HasPrefix(s.KeyDetail, resumeRowKey) {
+			continue
+		}
+		runID := strings.TrimPrefix(s.KeyDetail, resumeRowKey)
+		if runID == "" || !releaseHasStep(steps, stepLiveness, livenessMovedKey+runID) {
 			return false
 		}
 	}
@@ -2943,7 +2990,7 @@ func (c *Chief) closeReleaseEpisode(ctx context.Context, runID string) error {
 		if err != nil {
 			return err
 		}
-		if st == nil || st.Terminal {
+		if st == nil || st.Terminal || releaseEpisodeStopped(st) {
 			return nil
 		}
 		steps := releaseStepsOf(st)

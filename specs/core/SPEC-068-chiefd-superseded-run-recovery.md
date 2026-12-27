@@ -131,7 +131,12 @@ refusal, slot release on every halt, and stop from any non-terminal state.
   clock): the r3/r8 sequence resumes r8 only, with r3 journaled skipped naming
   r8; two suspended attempts of one ticket resume only the higher and journal
   the older skipped; a suspend of a slot-waiting run reads `suspended` with no
-  pending slot wait and stays `suspended` across the next watch tick.  
+  pending slot wait and stays `suspended` across the next watch tick. The
+  episode's close counts a skipped attempt as answered (its skip row is the
+  word) and requires a liveness move for every resumed run, including a
+  selected attempt resumed outside the deploy's suspended set. A refused deploy
+  resume whose run is running or claimed is answered by the run itself: the
+  leg journals `resumed:<run>` so the refused condition clears.  
   Verify: bash control-plane/test.sh
 - **AC3.** A ladder action on a superseded run is journaled as skipped, with
   the id of the newer run, and a second live run of one ticket is refused with
@@ -163,8 +168,10 @@ refusal, slot release on every halt, and stop from any non-terminal state.
   through the release gate's live check after the next self-deploy that no
   old `-rN` run revives while a newer attempt exists — the r3/r8 shape
   resolves to one live attempt — that no halted run holds a slot in
-  `GET /v1/queue`, and that a resumed run whose `operator_halt` budget was
-  spent accepts stop; the readings (run ids, step rows, slot ledger) are
+  `GET /v1/queue`, that a resumed run whose `operator_halt` budget was spent
+  accepts stop, and that a release-watch episode whose deploy completed — or
+  whose episode the operator stopped — serves no open question or
+  `needs_operator`; the readings (run ids, step rows, slot ledger) are
   attached to Linear CDT-920.
 - **AC5.** A halted run never holds a slot: every halt reason in
   `journal.HaltReasons` — including `workflow_halt`, `premise_undelivered`,
@@ -182,7 +189,13 @@ refusal, slot release on every halt, and stop from any non-terminal state.
   `journal.HaltReasons` plus `completed`/`failed` in `control-plane/queue`; a
   chief sweep fixture that releases a held slot on a parked `workflow_halt`
   and on `premise_undelivered`; the queue surface shows no held row for halted
-  runs.  
+  runs. The wait ledger pairs each `slot.wait` intent with its own outcome row
+  (the fold sets `OutcomeSeq` on the wait it closes), so a halt or suspend
+  after a closed wait closes the newest pending wait and never appends a
+  second outcome for an already-closed wait (no `effect seq N already has an
+  outcome` replay refusal; no waiting row left on a halted run). Proof: the
+  hermetic queue test with two waits and a halt after the first wait closed,
+  plus the halted-waiting-run sweep.  
   Verify: bash control-plane/test.sh
 - **AC6.** `chief.Stop` (`POST /v1/runs/{run}/stop`) works from every state
   that is not terminal (`completed` and `failed` still refuse with
@@ -203,7 +216,21 @@ refusal, slot release on every halt, and stop from any non-terminal state.
   tests): stop from each non-terminal state lands `halted:operator_halt`;
   stop of `completed`/`failed` still refuses; a halted→resumed→stopped run
   with one prior `operator_halt` lands with `retry_remaining` 0 and a clean
-  replay.  
+  replay. `new` is in the valid-from set too: a release-watch episode
+  (`postrelease:<version>`) carries repair rows and no claim row, so stop
+  claims it and lands `halted:operator_halt` (the agent's run-id check accepts
+  the episode id shape). A stopped release-watch episode is dismissed: it
+  serves no open question or `needs_operator`, the watch skips it on later
+  passes without appending rows, and a supersede close tolerates it. A watch
+  whose deploy completed never keeps a question open: a refused deploy resume
+  clears its condition once the run is running or claimed (the leg journals
+  the resumed row and the clearing `unblocked:resume` row); a skipped older
+  suspended attempt answers completion so the episode closes. Proof: stop of a
+  `new` release-watch episode with a standing question reads
+  `halted:operator_halt`, `needs_operator` false, no question, and a stable
+  next scan; a refused resume on a now-running run clears the question and
+  closes the episode once the run moves; a skipped older attempt does not
+  block the close.  
   Verify: bash control-plane/test.sh
 - **AC7.** Shipped surfaces stay compatible outside this ticket's scope: no
   new event kind, no schema bump; `journal.HaltReasons` and `run.RetryBudgets`
@@ -227,10 +254,12 @@ refusal, slot release on every halt, and stop from any non-terminal state.
   stop amendments, `specs/core/SPEC-054-chief-run-suspend-resume.md`
   `### CDT-912` and M8 name the resume-selection and stop amendments,
   `specs/core/SPEC-059-grok-ask-user-question-park.md` `### CDT-883` AC1/AC4
-  name the slot-release amendment, and
+  name the slot-release amendment,
   `specs/core/SPEC-045-web-ui-v2-operator-actions.md` M4 names the stop
-  valid-from amendment; `bash tools/spec-lint.sh` and
-  `bash skills/docs-drift/test.sh` pass.  
+  valid-from amendment, and
+  `specs/core/SPEC-063-chief-post-release-watch.md` `### CDT-861` AC8 names
+  the stopped-episode and completed-deploy question-clearing amendment;
+  `bash tools/spec-lint.sh` and `bash skills/docs-drift/test.sh` pass.  
   Verify: bash skills/docs-drift/test.sh
 - **AC9.** [process] Shipped as one patch release with `/release`:
   `control-plane/VERSION` bumps above baseline, the version triple
@@ -277,6 +306,22 @@ refusal, slot release on every halt, and stop from any non-terminal state.
   clause names the required observable (suspended, open wait closed, no
   admission flips it back). The suspected path is the `admit` loop and the
   suspend/admission race, not the `SuspendClose` fold.
+- Driver evidence (2026-12-26 23:10Z, v2.10.44 self-deploy at 22:50Z, chiefd
+  @da3a0d9f): (1) the deploy created CDT-920-r4 (attempt 1, full premise) while
+  CDT-920-r3 was live on the same worktree (AC1); (2) `postrelease:v2.10.44`
+  sat in state `new` with `needs_operator`, its deploy refused the resumes of
+  CDT-845-r2 and CDT-904-r8 with `agent: admission grant: journal: replay seq 0
+  (side_effect): journal: replay is inconsistent: effect seq 579593 already has
+  an outcome`, and stop answered "run is not stoppable: run is new" with no
+  API to dismiss it (AC6); (3) CDT-904-r8 refused stop with "retry budget
+  exhausted: operator_halt budget 0 is spent (halt 2)" (AC6); (4) CDT-904-r5
+  was `halted:operator_halt` but still had a `waiting` slot row, and
+  CDT-845-r2 waited although only 2 of 3 grok slots were held (AC5). Items 1
+  and 3 are covered by the shipped v2.10.45 code and tests; item 4 is fixed
+  by pairing wait outcome rows with their wait intents in the queue ledger;
+  item 2 is closed by admitting `new` to stop (claim + halt), accepting the
+  `postrelease:<version>` run-id shape in the agent, suppressing the question
+  on a stopped episode, and clearing a refused resume once its run runs.
 - Out of scope: UI routes/pages/renders, the premise text and CDT-909 bound,
   new event kinds or halt reasons, schema bumps, retry-budget rows, and
   changing the suspend/session-load matrix.
@@ -290,6 +335,10 @@ refusal, slot release on every halt, and stop from any non-terminal state.
 - `control-plane/chief/cdt920_deploy_resume_test.go` new — AC2: the r3/r8
   upgrade sequence, deploy resume selecting the highest suspended attempt,
   older-suspended skip journaled, and suspend of a slot-waiting run.
+- `control-plane/chief/cdt920_release_watch_test.go` new — AC6: stop of a
+  `new` release-watch episode clears its question and the watch skips it; a
+  refused deploy resume clears once the run runs and the episode closes; a
+  skipped older suspended attempt does not block the close.
 - `control-plane/queue/slot_release_test.go`,
   `control-plane/agent/slot_release_test.go`,
   `control-plane/chief/slotsweep_test.go` — AC5: per-reason halt release
@@ -317,3 +366,4 @@ refusal, slot release on every halt, and stop from any non-terminal state.
 | Date | Change |
 |------|--------|
 | 2026-12-26 | CDT-920: scoped (light) — new SPEC-068; filed AC1–AC6 confirmed and rewritten as AC1 (superseded ladder skip), AC2 (upgrade resume picks the live attempt; slot-wait suspend honored), AC3 (skipped ladder row naming the newer run; single live attempt per ticket), AC5 (every halt releases its slot, `workflow_halt` and `premise_undelivered` included), AC6 (stop from any non-terminal state; `operator_halt` zero-budget re-stop); AC4 is `[process]` post-deploy; AC7–AC9 added (compatibility, spec/docs truth, patch-release rules). |
+| 2026-12-26 | CDT-920: driver evidence (v2.10.44 self-deploy, 23:10Z) — AC2 (skipped attempt answers completion; refused resume on a running run clears), AC4 (release-watch question reading), AC5 (wait ledger pairs each outcome with its wait intent), AC6 (`new` admitted to stop for `postrelease:<version>` episodes, stopped episode serves no question and is skipped, completed deploy never keeps a question open), AC8 (SPEC-063 cross-pointer), Scope notes, and Test list updated; rework shipped in v2.10.46. |

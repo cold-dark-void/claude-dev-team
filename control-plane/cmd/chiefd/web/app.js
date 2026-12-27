@@ -6283,11 +6283,12 @@ function stopOutputPoll() {
 // text beside the row. The detail header's buttons and the decision pane's cards
 // ride this one table; a stalled run is gated as halted (CDT-697 AC5).
 const ACTIONS = [
-  // Stop admits every non-terminal state, including suspended and every named
-  // halt; repeating an operator halt is idempotent (CDT-920 AC6). Terminal
-  // states stay refused. The parked and stalled folds retain their surface
-  // contracts (SPEC-044 CDT-731 AC7, SPEC-045 M4, CDT-763-F3 T4).
-  { id: "action-stop", verb: "stop", from: ["running", "claimed", "suspended", "halted", "stopped"], parkedHaltToo: true, stalledHaltToo: true, body: {} },
+  // Stop admits every non-terminal state, including new (the release-watch
+  // episode shape), suspended and every named halt; repeating an operator halt
+  // is idempotent (CDT-920 AC6). Terminal states stay refused. The parked and
+  // stalled folds retain their surface contracts (SPEC-044 CDT-731 AC7,
+  // SPEC-045 M4, CDT-763-F3 T4).
+  { id: "action-stop", verb: "stop", from: ["new", "running", "claimed", "suspended", "halted", "stopped"], parkedHaltToo: true, stalledHaltToo: true, body: {} },
   // A parked run is an operator's own park, so the operator's verbs ride it:
   // Suspend ends a live run (SPEC-054 AC1), and Resume is the park's only way
   // out (AC2) — the same attempt, the same session, loaded back over the

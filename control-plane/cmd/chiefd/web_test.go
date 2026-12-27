@@ -962,7 +962,7 @@ func TestActionButtonsGateOnStateAndCapability(t *testing.T) {
 	// halted runs; Resume from a named halt and from the park, and only where
 	// the host has a resume route; Retry from failed and halted.
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`verb: "stop", from: \["running", "claimed", "suspended", "halted", "stopped"\]`))
+		regexp.MustCompile(`verb: "stop", from: \["new", "running", "claimed", "suspended", "halted", "stopped"\]`))
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`verb: "resume", from: \["halted", "suspended"\], needsResumeRoute: true`))
 	// SPEC-054 AC1/AC7: Suspend is the live run's verb alone.
@@ -12818,7 +12818,7 @@ func TestTheStopGateAgreesBetweenTheJSAndGoGates(t *testing.T) {
 		{"failed", chief.RunDetail{
 			RunStatus: chief.RunStatus{State: "failed"}}, false, false, true},
 		{"new", chief.RunDetail{
-			RunStatus: chief.RunStatus{State: ""}}, false, false, true},
+			RunStatus: chief.RunStatus{State: "new"}}, true, true, true},
 	}
 	divergent := 0
 	for _, tc := range cases {

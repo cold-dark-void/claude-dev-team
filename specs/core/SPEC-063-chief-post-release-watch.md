@@ -247,10 +247,14 @@ Considered and rejected:
   using the closed `repair` kind (no new event kind, no `schema_version` bump)
   and served in the Chief UI with its release version, ticket names, each step,
   and any open question; the episode row carries `needs_operator: true` and the
-  question text while a question is open, clears when the condition clears or a
-  newer release supersedes it, and pages once through the existing phone
-  channel; the UI words every post-release step and the closed-map test stays
-  green; chiefd keeps no Linear client.
+  question text while a question is open, clears when the condition clears, a
+  newer release supersedes it, or the operator stops the episode (CDT-920 AC6:
+  `halted:operator_halt` serves no question and the watch skips the stopped
+  episode); a deploy resume the record refused clears once the run is running
+  or claimed, and a completed deploy never keeps a question open; the episode
+  pages once through the existing phone channel; the UI words every
+  post-release step and the closed-map test stays green; chiefd keeps no
+  Linear client.
   Verify: bash control-plane/test.sh
 - **AC9.** [process] (post-deploy) After this release, the driver verifies one
   real release end to end with no manual step: CI watched, a cancelled job

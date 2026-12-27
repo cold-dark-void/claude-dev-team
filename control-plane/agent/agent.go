@@ -157,6 +157,12 @@ const (
 // .claude/runs/agent/, so a path separator or a .. segment never reaches one.
 var runIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
+// releaseEpisodeIDRE is the post-release watch episode's run-id shape
+// (CDT-920 AC6): `postrelease:` and the tag version. An episode carries repair
+// rows on that run id and never spawns a container, so the colon the container
+// name regex refuses is safe in the run-id check.
+var releaseEpisodeIDRE = regexp.MustCompile(`^postrelease:[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
 // Agent is one node agent over one journal. It reuses control-plane/run and
 // control-plane/journal; it forks neither.
 type Agent struct {
@@ -4184,6 +4190,21 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 	}
 	ad := a.stopAdmission(ctx, eng, st)
 	m.Slots = ad.releaser()
+	if st.Status == journal.StatusNew {
+		// A run with rows and no claim — the release-watch episode shape — is
+		// stopped by claiming it and landing the named halt (CDT-920 AC6).
+		token, err := m.Claim(ctx, a.owner(), st.Ticket, st.Workflow, st.Model)
+		if err != nil {
+			return err
+		}
+		if err := m.Halt(ctx, a.owner(), token, run.ReasonOperatorHalt,
+			"stopped by the operator before the run started"); err != nil {
+			return err
+		}
+		a.freeSlot(ctx, ad)
+		removeRunFiles(runID)
+		return nil
+	}
 	if st.Status == journal.StatusClaimed {
 		if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
 			"stopped by the operator before the run recorded a runner"); err != nil {
@@ -4211,6 +4232,7 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 	if st.Status != journal.StatusRunning && !halted {
 		return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
 	}
+	// States handled above: new, claimed, suspended, halted, and running.
 	owner, token := st.Owner, st.Token
 	if halted {
 		if err := m.Beat(ctx, owner, token); err != nil {
@@ -4702,7 +4724,7 @@ func removeRunFiles(runID string) {
 
 // validRunID checks the safe run-id shape.
 func validRunID(runID string) error {
-	if !runIDRE.MatchString(runID) {
+	if !runIDRE.MatchString(runID) && !releaseEpisodeIDRE.MatchString(runID) {
 		return fmt.Errorf("%w: %q must match %s", ErrRunID, runID, runIDRE)
 	}
 	return nil

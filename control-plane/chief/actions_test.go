@@ -150,6 +150,16 @@ func (f *actionsAgent) Stop(ctx context.Context, eng *journal.Engine,
 		st.Halt.Reason == run.ReasonOperatorHalt {
 		return nil
 	}
+	if st.Status == journal.StatusNew {
+		// The release-watch episode shape: rows and no claim, stopped by
+		// claiming it and landing the named halt (CDT-920 AC6).
+		token, err := m.Claim(ctx, takeoverOwner, st.Ticket, st.Workflow, st.Model)
+		if err != nil {
+			return err
+		}
+		return m.Halt(ctx, takeoverOwner, token, run.ReasonOperatorHalt,
+			"stopped by the operator before the run started")
+	}
 	if st.Status == journal.StatusClaimed {
 		return m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
 			"stopped by the operator before the run recorded a runner")

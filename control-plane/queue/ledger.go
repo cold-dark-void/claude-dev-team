@@ -116,13 +116,23 @@ func foldOnto(out map[string]*hold, events []journal.Event) map[string]*hold {
 				h.host = wi.Host
 				continue
 			}
-			// The outcome row: the closed pair names the state the runner
-			// went on to.
+			// The outcome row: close the wait it names, then name the state
+			// the runner went on to. Pairing the outcome onto the recorded
+			// wait keeps Pending() honest when a later wait of the same
+			// runner is open (CDT-920).
 			o := waitOutcomeOf(ev)
 			if o == nil || o.Runner == "" {
 				continue
 			}
 			h := touch(out, ev.RunID+"\x00"+o.Runner)
+			for i := range h.waits {
+				if h.waits[i].Seq != ef.IntentSeq {
+					continue
+				}
+				h.waits[i].Outcome = append(json.RawMessage(nil), ef.Outcome...)
+				h.waits[i].OutcomeSeq = ev.Seq
+				break
+			}
 			if o.Granted {
 				h.state = SlotHeld
 			} else if o.Released {

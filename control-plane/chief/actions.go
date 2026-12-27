@@ -42,10 +42,10 @@ type RetryRequest struct {
 }
 
 // Stop halts a run to halted:operator_halt (SPEC-045 M4, amended by CDT-920
-// AC6). It is valid from every non-terminal state: claimed, running,
-// suspended, and every named halt. Terminal states refuse with
-// ErrNotStoppable; an existing operator halt is idempotent and writes no
-// second row.
+// AC6). It is valid from every non-terminal state: new (the release-watch
+// episode shape), claimed, running, suspended, and every named halt. Terminal
+// states refuse with ErrNotStoppable; an existing operator halt is idempotent
+// and writes no second row.
 func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
 	st, err := c.actionState(ctx, runID)
 	if err != nil {
@@ -58,8 +58,9 @@ func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
 		st.Halt.Reason == run.ReasonOperatorHalt {
 		return StopResult{RunID: runID, Halted: run.ReasonOperatorHalt}, nil
 	}
-	if st.Status != journal.StatusRunning && st.Status != journal.StatusClaimed &&
-		st.Status != journal.StatusHalted && st.Status != journal.StatusSuspended {
+	if st.Status != journal.StatusNew && st.Status != journal.StatusRunning &&
+		st.Status != journal.StatusClaimed && st.Status != journal.StatusHalted &&
+		st.Status != journal.StatusSuspended {
 		return StopResult{}, fmt.Errorf("%w: run %s is %s", ErrNotStoppable, runID, st.Name())
 	}
 	if err := c.Adapter.Stop(ctx, c.eng, runID, agent.DefaultGrace); err != nil {

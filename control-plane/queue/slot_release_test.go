@@ -22,6 +22,65 @@ import (
 // the pre-fix tree the machine wrote no release row, so every case here fails
 // at that lost-release seam.
 
+// CDT-920 AC5 (driver evidence, item 4): the wait ledger pairs each wait
+// intent with its own outcome row. A second wait after a closed wait is the one
+// a halt closes; the closed first wait never takes a second outcome.
+func TestCDT920SecondWaitClosesOnHaltAfterAClosedWait(t *testing.T) {
+	q, eng, root := newTestQueue(t)
+	ctx := context.Background()
+	writeMap(t, root, ".claude/dev-team/models.local.json",
+		`{"version":1,"concurrency":1}`)
+	token := claim(t, eng, "R1")
+
+	// Holder a holds the one slot; b waits (#1).
+	if granted, err := q.Grant(ctx, "runner-a", token,
+		request("R1", "a", "sonnet")); err != nil || !granted {
+		t.Fatalf("Grant a: granted=%v err=%v", granted, err)
+	}
+	if granted, err := q.Grant(ctx, "runner-a", token,
+		request("R1", "b", "sonnet")); err != nil || granted {
+		t.Fatalf("Grant b: granted=%v err=%v", granted, err)
+	}
+	if got := stateOf(t, q, "R1", "b"); got != SlotWaiting {
+		t.Fatalf("b = %q, want waiting", got)
+	}
+	// a releases; b's wait (#1) closes granted by the next admission.
+	if err := q.Release(ctx, "runner-a", token, request("R1", "a", "sonnet")); err != nil {
+		t.Fatalf("Release a: %v", err)
+	}
+	if granted, err := q.Grant(ctx, "runner-a", token,
+		request("R1", "b", "sonnet")); err != nil || !granted {
+		t.Fatalf("Grant b: granted=%v err=%v", granted, err)
+	}
+	if err := q.Release(ctx, "runner-a", token, request("R1", "b", "sonnet")); err != nil {
+		t.Fatalf("Release b: %v", err)
+	}
+	// a re-holds; b waits again (#2) — the halt's closure must target #2.
+	if granted, err := q.Grant(ctx, "runner-a", token,
+		request("R1", "a", "sonnet")); err != nil || !granted {
+		t.Fatalf("second Grant a: granted=%v err=%v", granted, err)
+	}
+	if granted, err := q.Grant(ctx, "runner-a", token,
+		request("R1", "b", "sonnet")); err != nil || granted {
+		t.Fatalf("second Grant b: granted=%v err=%v", granted, err)
+	}
+	m := run.New(eng, "R1")
+	m.Slots = q
+	if err := m.Halt(ctx, "runner-a", token, run.ReasonOperatorHalt,
+		"stopped"); err != nil {
+		t.Fatalf("Halt with a waiting second pair: %v", err)
+	}
+	if got := stateOf(t, q, "R1", "b"); got != SlotReleased {
+		t.Fatalf("b after halt = %q, want released (the second wait closed)", got)
+	}
+	if got := stateOf(t, q, "R1", "a"); got != SlotReleased {
+		t.Fatalf("a after halt = %q, want released", got)
+	}
+	if _, err := eng.RunState(ctx, "R1"); err != nil {
+		t.Fatalf("replay after halt: %v", err)
+	}
+}
+
 // heldRun claims, starts, and grants one run a slot, then returns the machine
 // with the queue wired as its slot seam — the shape the node agent drives.
 func heldRun(t *testing.T, q *Queue, eng *journal.Engine, runID string) (*run.Machine, int64) {

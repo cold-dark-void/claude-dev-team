@@ -97,6 +97,41 @@ func TestCDT920StopAcceptsEveryNonTerminalState(t *testing.T) {
 	}
 }
 
+// CDT-920 AC6: a release-watch episode carries repair rows and no claim row
+// (state `new`). Stop claims it and lands halted:operator_halt.
+func TestCDT920StopAcceptsReleaseWatchStateNew(t *testing.T) {
+	eng := newEngine(t)
+	a := nativeAgent()
+	const runID = "postrelease:v9.9.9"
+	ev, err := journal.NewEvent(runID, journal.KindRepair, journal.RepairPayload{
+		Target: "postrelease:deploy", Observation: `{"step":"deploy","outcome":"spawned"}`,
+		Action: "the post-release watch ran deploy",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Append(context.Background(), ev); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(t, eng, runID).Name(); got != "new" {
+		t.Fatalf("seeded episode = %s, want new", got)
+	}
+	if err := a.Stop(context.Background(), eng, runID, time.Second); err != nil {
+		t.Fatalf("Stop from new: %v", err)
+	}
+	st := state(t, eng, runID)
+	if st.Name() != "halted:operator_halt" || st.Halt == nil || st.Halt.Remaining != 0 {
+		t.Fatalf("state = %s halt %+v, want halted:operator_halt with zero remaining",
+			st.Name(), st.Halt)
+	}
+	if err := a.Stop(context.Background(), eng, runID, time.Second); err != nil {
+		t.Fatalf("idempotent Stop: %v", err)
+	}
+	if got := cdt920CountRows(t, eng, runID, journal.KindRunHalted); got != 1 {
+		t.Fatalf("halt rows = %d, want one", got)
+	}
+}
+
 func TestCDT920StopStillRefusesTerminalStates(t *testing.T) {
 	for _, terminal := range []string{"completed", "failed"} {
 		t.Run(terminal, func(t *testing.T) {
