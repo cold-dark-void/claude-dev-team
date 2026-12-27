@@ -125,17 +125,28 @@ func foldOnto(out map[string]*hold, events []journal.Event) map[string]*hold {
 				continue
 			}
 			h := touch(out, ev.RunID+"\x00"+o.Runner)
+			matched := false
 			for i := range h.waits {
 				if h.waits[i].Seq != ef.IntentSeq {
 					continue
 				}
+				matched = true
+				if !h.waits[i].Pending() {
+					break
+				}
 				h.waits[i].Outcome = append(json.RawMessage(nil), ef.Outcome...)
 				h.waits[i].OutcomeSeq = ev.Seq
+				h.waits[i].OutcomeTS = ev.TS
+				if o.Granted {
+					h.state = SlotHeld
+				} else if o.Released {
+					h.state = SlotReleased
+				}
 				break
 			}
-			if o.Granted {
+			if !matched && o.Granted {
 				h.state = SlotHeld
-			} else if o.Released {
+			} else if !matched && o.Released {
 				h.state = SlotReleased
 			}
 		case EffectRelease:

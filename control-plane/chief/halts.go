@@ -338,6 +338,9 @@ func (c *Chief) Watch(ctx context.Context, interval time.Duration) {
 	defer ticker.Stop()
 	for {
 		now := c.now()
+		// The journal self-check precedes every takeover and recovery reader.
+		// Clean runs use the model; unchanged raw halts need only a seq check.
+		_, _ = c.ScanJournalConsistency(ctx)
 		// A failed pass must not stop the watch: the next tick retries, the
 		// journal stays the record, and the record's delivered outcomes keep
 		// the page at-least-once. The scan's per-run failures are report

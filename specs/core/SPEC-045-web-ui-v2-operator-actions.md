@@ -116,7 +116,9 @@ endpoints — the one interface (CDT-650 AC6).
   `SPEC-068 ### CDT-920` AC6 (CDT-920): stop is valid from every non-terminal
   state — `running`, `claimed`, `suspended`, and every named halt — and only
   `completed`/`failed` refuse. The action is
-  journaled as `run_halted` — no new event kind.
+  journaled as `run_halted` — no new event kind. `SPEC-068 ### CDT-921` AC2
+  additionally requires Stop on a replay-failing run to use the raw recovery
+  write and answer `operator_halt` without a successful full replay.
 - **M5 — Resume.** `POST /v1/runs/{run}/resume` continues the *same* run
   from `halted:<reason>` through the takeover/resume seam: the Chief
   derives the host from the run's recorded start argv and the session id

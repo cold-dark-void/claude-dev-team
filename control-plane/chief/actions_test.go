@@ -49,6 +49,8 @@ type actionsAgent struct {
 	stops []actionsStopCall
 	// errs names the run ids the verb refuses, writing nothing.
 	errs map[string]error
+	// stopErrs injects a stop refusal without changing the journal fixture.
+	stopErrs map[string]error
 	// loadFails names the run ids whose ACP session/load the host refuses: the
 	// seam mirrors the node agent's load-failure close — the named
 	// halted:handshake_failed halt whose detail names the frame, and
@@ -137,6 +139,9 @@ func (f *actionsAgent) Stop(ctx context.Context, eng *journal.Engine,
 	f.mu.Lock()
 	f.stops = append(f.stops, actionsStopCall{RunID: runID, Grace: grace})
 	f.mu.Unlock()
+	if refusal := f.stopErrs[runID]; refusal != nil {
+		return refusal
+	}
 
 	m := run.New(eng, runID)
 	st, err := m.State(ctx)

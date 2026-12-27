@@ -1461,13 +1461,22 @@ func composeRunCommand(workflow, id string, opts routeOptions) string {
 	return strings.Join(args, " ")
 }
 
+// rawReplayState is the shared read-model fallback after a failed full replay.
+func rawReplayState(events []journal.Event, replayErr error) (*journal.State, error) {
+	st, _ := journal.ReplayRaw(events)
+	if st == nil {
+		return nil, replayErr
+	}
+	return st, nil
+}
+
 // nextAttempt answers the run id of one ticket's next attempt (SPEC-045 M2):
 // the plain slug for its first run, then `<slug>-r<N>` where N is one past
 // the highest attempt the journal already carries for the ticket. The
 // journal's ticket field is the grouping key, so a restarted chief re-reads
 // the same answer and an allocation is never doubled.
 func (c *Chief) nextAttempt(ctx context.Context, ticket string) (string, error) {
-	ids, err := c.runIDs(ctx)
+	ids, err := c.runIDsFull(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -1475,7 +1484,16 @@ func (c *Chief) nextAttempt(ctx context.Context, ticket string) (string, error) 
 	for _, id := range ids {
 		st, err := c.eng.RunState(ctx, id)
 		if err != nil {
-			return "", err
+			// A replay-failing attempt still occupies its attempt number.
+			// Read its raw ticket so retry allocation can advance past it.
+			events, eventsErr := c.eng.Events(ctx, id)
+			if eventsErr != nil {
+				return "", eventsErr
+			}
+			st, err = rawReplayState(events, err)
+			if err != nil {
+				return "", err
+			}
 		}
 		if st.Ticket != ticket {
 			continue
@@ -2644,7 +2662,10 @@ func (c *Chief) statusFull(ctx context.Context, runID string, slots []queue.Slot
 	}
 	st, err := c.eng.RunState(ctx, runID)
 	if err != nil {
-		return RunStatus{}, err
+		st, err = rawReplayState(events, err)
+		if err != nil {
+			return RunStatus{}, err
+		}
 	}
 	e := &boardEntry{st: st}
 	e.fold(events)
@@ -2923,7 +2944,14 @@ func (c *Chief) haltRows(ctx context.Context) ([]HaltReport, error) {
 		if !ok {
 			st, err := c.eng.RunState(ctx, id)
 			if err != nil {
-				return nil, err
+				events, eventsErr := c.eng.Events(ctx, id)
+				if eventsErr != nil {
+					return nil, eventsErr
+				}
+				st, err = rawReplayState(events, err)
+				if err != nil {
+					return nil, err
+				}
 			}
 			halts = st.Halts
 		}
@@ -2976,7 +3004,14 @@ func (c *Chief) haltRowsFull(ctx context.Context) ([]HaltReport, error) {
 	for _, id := range ids {
 		st, err := c.eng.RunState(ctx, id)
 		if err != nil {
-			return nil, err
+			events, eventsErr := c.eng.Events(ctx, id)
+			if eventsErr != nil {
+				return nil, eventsErr
+			}
+			st, err = rawReplayState(events, err)
+			if err != nil {
+				return nil, err
+			}
 		}
 		out = appendHaltReports(out, id, st.Halts)
 	}

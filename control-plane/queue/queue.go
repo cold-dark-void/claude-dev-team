@@ -135,6 +135,56 @@ func key(parts ...string) string {
 	return strings.Join(append([]string{run.RoleQueue}, parts...), ":")
 }
 
+// capsAdmit applies the node, model, and host caps to one folded ledger.
+func capsAdmit(l map[string]*hold, req Request, c caps) bool {
+	var heldCount, modelCount, hostCount int
+	gk := MatchKey(req.Model)
+	for _, id := range sortedHolds(l) {
+		h := l[id]
+		if h == nil || h.state != SlotHeld {
+			continue
+		}
+		heldCount++
+		if h.grantKey == gk {
+			modelCount++
+		}
+		if h.host == req.Host {
+			hostCount++
+		}
+	}
+	if c.Concurrency > 0 && heldCount >= c.Concurrency {
+		return false
+	}
+	if c.ModelCap > 0 && modelCount >= c.ModelCap {
+		return false
+	}
+	if c.HostCap > 0 && hostCount >= c.HostCap {
+		return false
+	}
+	return true
+}
+
+func makeGrantIntent(runner, model, grantKey, host string, c caps) grantIntent {
+	return grantIntent{Runner: runner, Model: model, GrantKey: grantKey,
+		ModelCap: c.ModelCap, Host: host, HostCap: c.HostCap}
+}
+
+func appendGrantOutcomes(ctx context.Context, tx *journal.Tx, runID string,
+	seq int64, created bool, runner string, pendingWait *journal.RecordedEffect) error {
+	if !created {
+		return nil
+	}
+	if err := appendOutcome(ctx, tx, runID, seq, EffectGrant,
+		grantOutcome{Runner: runner}); err != nil {
+		return err
+	}
+	if pendingWait != nil {
+		return appendOutcome(ctx, tx, runID, pendingWait.Seq, EffectWait,
+			waitOutcome{Runner: runner, Granted: true})
+	}
+	return nil
+}
+
 // Grant decides a runner's slot request (AC1, AC2): all three caps must
 // admit it.
 //
@@ -150,6 +200,11 @@ func key(parts ...string) string {
 // rule in the package doc).
 func (q *Queue) Grant(ctx context.Context, owner string, token int64, req Request) (granted bool, err error) {
 	if err := req.validate(); err != nil {
+		return false, err
+	}
+	// Every grant call is also one admission tick for existing waiters.
+	admitted, err := q.AdmitWaiting(ctx)
+	if err != nil {
 		return false, err
 	}
 	// The caps are resolved outside the transaction: the Model map is a
@@ -186,28 +241,11 @@ func (q *Queue) Grant(ctx context.Context, owner string, token int64, req Reques
 			// the node; the model cap counts the held runners whose grant
 			// key matches this request's; the host cap counts the held
 			// runners on this request's host (CDT-721-C4).
-			var heldCount, modelCount, hostCount int
-			for _, id := range sortedHolds(l) {
-				h := l[id]
-				if h.state != SlotHeld {
-					continue
-				}
-				heldCount++
-				if h.grantKey == gk {
-					modelCount++
-				}
-				if h.host == req.Host {
-					hostCount++
-				}
-			}
-			admit := true
-			if c.Concurrency > 0 && heldCount >= c.Concurrency {
-				admit = false
-			}
-			if c.ModelCap > 0 && modelCount >= c.ModelCap {
-				admit = false
-			}
-			if c.HostCap > 0 && hostCount >= c.HostCap {
+			admit := capsAdmit(l, req, c)
+			// One grant call is one admission tick: when AdmitWaiting granted an
+			// older waiter, this request yields even if caps remain. It receives
+			// no second grant in the same call.
+			if admitted {
 				admit = false
 			}
 			granted = admit
@@ -239,8 +277,7 @@ func (q *Queue) Grant(ctx context.Context, owner string, token int64, req Reques
 			releases := countIntents(l, id, EffectRelease)
 			landed = EffectGrant
 			return EffectGrant, GrantKey(req.RunID, req.Runner, releases),
-				grantIntent{Runner: req.Runner, Model: req.Model, GrantKey: gk,
-					ModelCap: c.ModelCap, Host: req.Host, HostCap: c.HostCap}, true, nil
+				makeGrantIntent(req.Runner, req.Model, gk, req.Host, c), true, nil
 		},
 		func(ctx context.Context, tx *journal.Tx, seq int64, created bool) error {
 			// A landed wait stays pending on purpose: its outcome is the
@@ -250,24 +287,7 @@ func (q *Queue) Grant(ctx context.Context, owner string, token int64, req Reques
 			if landed == EffectWait {
 				return nil
 			}
-			// The grant's outcome closes its own intent in the same
-			// transaction, so no grant pair ever dangles pending across a
-			// kill (AC6). On a replay (created=false) the recorded rows
-			// already carry both writes.
-			if !created {
-				return nil
-			}
-			if err := appendOutcome(ctx, tx, req.RunID, seq, EffectGrant,
-				grantOutcome{Runner: req.Runner}); err != nil {
-				return err
-			}
-			if pendingWait != nil {
-				// Close the open wait pair with granted true (§ the
-				// wait-close rule).
-				return appendOutcome(ctx, tx, req.RunID, pendingWait.Seq, EffectWait,
-					waitOutcome{Runner: req.Runner, Granted: true})
-			}
-			return nil
+			return appendGrantOutcomes(ctx, tx, req.RunID, seq, created, req.Runner, pendingWait)
 		})
 	return granted, err
 }
@@ -405,10 +425,19 @@ func (q *Queue) ReleaseSwept(ctx context.Context, runID, cause string,
 // and the slot closes exactly once.
 func releaseHolds(ctx context.Context, tx *journal.Tx, l map[string]*hold,
 	runID, cause string) (bool, error) {
+	return releaseHoldsMode(ctx, tx, l, runID, cause, false)
+}
+
+func releaseHoldsMode(ctx context.Context, tx *journal.Tx, l map[string]*hold,
+	runID, cause string, rawMode bool) (bool, error) {
+	writeOutcome := appendOutcome
+	if rawMode {
+		writeOutcome = appendOutcomeRaw
+	}
 	released := false
 	for _, id := range sortedHolds(l) {
 		holder, runner, ok := strings.Cut(id, "\x00")
-		if !ok || holder != runID {
+		if !ok || holder != runID || l[id] == nil {
 			continue
 		}
 		h := l[id]
@@ -434,22 +463,29 @@ func releaseHolds(ctx context.Context, tx *journal.Tx, l map[string]*hold,
 			return false, err
 		}
 		ev.IdempotencyKey = ReleaseKey(runID, runner, h.releases)
-		seq, created, err := tx.AppendChecked(ctx, ev)
+		var seq int64
+		var created bool
+		if rawMode {
+			seq, _, err = tx.AppendIdempotent(ctx, ev)
+		} else {
+			seq, created, err = tx.AppendChecked(ctx, ev)
+		}
 		if err != nil {
 			return false, err
 		}
-		if !created {
-			// The row was already recorded: the slot is closed and its outcome
-			// pair is on the ledger. Write nothing past it.
-			return true, nil
+		if !created && !rawMode {
+			// The row was already recorded: its outcome pair is on the ledger.
+			// Continue so another runner held by the same run is not skipped.
+			released = true
+			continue
 		}
 		if pendingWait != nil {
-			if err := appendOutcome(ctx, tx, runID, pendingWait.Seq, EffectWait,
+			if err := writeOutcome(ctx, tx, runID, pendingWait.Seq, EffectWait,
 				waitOutcome{Runner: runner, Released: true}); err != nil {
 				return false, err
 			}
 		}
-		if err := appendOutcome(ctx, tx, runID, seq, EffectRelease,
+		if err := writeOutcome(ctx, tx, runID, seq, EffectRelease,
 			releaseOutcome{Runner: runner}); err != nil {
 			return false, err
 		}
@@ -463,6 +499,26 @@ func releaseHolds(ctx context.Context, tx *journal.Tx, l map[string]*hold,
 // outcome for an intent that already carries one is refused before it lands.
 func appendOutcome(ctx context.Context, tx *journal.Tx, runID string, intentSeq int64,
 	effect string, outcome any) error {
+	return appendOutcomeMode(ctx, tx, runID, intentSeq, effect, outcome, false)
+}
+
+func appendOutcomeMode(ctx context.Context, tx *journal.Tx, runID string, intentSeq int64,
+	effect string, outcome any, rawMode bool) error {
+	if rawMode {
+		events, err := tx.Events(ctx, runID)
+		if err != nil {
+			return err
+		}
+		for _, existing := range events {
+			if existing.Kind != journal.KindSideEffect {
+				continue
+			}
+			var ef journal.Effect
+			if json.Unmarshal(existing.Payload, &ef) == nil && ef.IntentSeq == intentSeq && ef.Effect == effect {
+				return nil
+			}
+		}
+	}
 	raw, err := jsonMarshal(outcome)
 	if err != nil {
 		return err
@@ -472,7 +528,11 @@ func appendOutcome(ctx context.Context, tx *journal.Tx, runID string, intentSeq 
 	if err != nil {
 		return err
 	}
-	_, _, err = tx.AppendChecked(ctx, ev)
+	if rawMode {
+		_, _, err = tx.AppendIdempotent(ctx, ev)
+	} else {
+		_, _, err = tx.AppendChecked(ctx, ev)
+	}
 	return err
 }
 

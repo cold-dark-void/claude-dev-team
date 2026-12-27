@@ -40,18 +40,23 @@ const ReasonOperatorHalt = "operator_halt"
 // reason's retry budget lives in the run package and stays 0.
 const ReasonOperatorAsk = "operator_ask"
 
+// ReasonJournalInconsistent is the startup recovery halt for a journal that
+// cannot be replayed. It is budgetless and is never a takeover candidate.
+const ReasonJournalInconsistent = "journal_inconsistent"
+
 // HaltReasons is the closed set of named halt states (AC6). Each one carries a
 // reason and a retry budget in State.Halt; the budgets live in the run package.
 var HaltReasons = []string{
-	"stalled",             // the watchdog saw no heartbeat inside the stall limit
-	"lease_lost",          // the owner's fencing token stopped matching
-	"reconcile_failed",    // the reconciler could not repair the difference
-	"budget_exhausted",    // the run budget ran out
-	"operator_halt",       // a human stopped it
-	"handshake_failed",    // the host never opened the session the client asked for (CDT-679)
-	"premise_undelivered", // the session never took the work premise it started with (CDT-671)
-	ReasonWorkflowHalt,    // the workflow's own last decision-card said halt (CDT-690)
-	ReasonOperatorAsk,     // the session asked its operator a question (SPEC-059 CDT-883)
+	"stalled",                 // the watchdog saw no heartbeat inside the stall limit
+	"lease_lost",              // the owner's fencing token stopped matching
+	"reconcile_failed",        // the reconciler could not repair the difference
+	"budget_exhausted",        // the run budget ran out
+	"operator_halt",           // a human stopped it
+	"handshake_failed",        // the host never opened the session the client asked for (CDT-679)
+	"premise_undelivered",     // the session never took the work premise it started with (CDT-671)
+	ReasonWorkflowHalt,        // the workflow's own last decision-card said halt (CDT-690)
+	ReasonOperatorAsk,         // the session asked its operator a question (SPEC-059 CDT-883)
+	ReasonJournalInconsistent, // startup could not replay the journal (CDT-921)
 }
 
 func ValidHaltReason(s string) bool {
@@ -147,6 +152,13 @@ type RecordedEffect struct {
 // Pending reports whether the effect has no outcome row.
 func (e RecordedEffect) Pending() bool { return e.OutcomeSeq == 0 }
 
+// ReplayAnomaly records one duplicate outcome without replacing the first.
+type ReplayAnomaly struct {
+	IntentSeq           int64 `json:"intent_seq"`
+	KeptOutcomeSeq      int64 `json:"kept_outcome_seq"`
+	DuplicateOutcomeSeq int64 `json:"duplicate_outcome_seq"`
+}
+
 // State is the projection of a run's event log. It is built only by Replay, so
 // the same journal yields the same state (AC1). It carries no maps and no time
 // values: every field is deterministic, comparable, and JSON-stable.
@@ -210,9 +222,14 @@ type State struct {
 	Suspend  *Suspension     `json:"suspension,omitempty"`
 	Result   json.RawMessage `json:"result,omitempty"`
 
-	Effects []RecordedEffect `json:"effects,omitempty"`
-	Repairs []Repair         `json:"repairs,omitempty"`
-	Halts   []Halt           `json:"halts,omitempty"`
+	Effects         []RecordedEffect `json:"effects,omitempty"`
+	Repairs         []Repair         `json:"repairs,omitempty"`
+	Halts           []Halt           `json:"halts,omitempty"`
+	ReplayAnomalies []ReplayAnomaly  `json:"replay_anomalies,omitempty"`
+	// ReplayFailed marks a raw recovery projection, not a successful Replay.
+	// Read models use it to keep raw API rows without admitting the run to live
+	// attempt or takeover folds.
+	ReplayFailed bool `json:"-"`
 }
 
 // Name is the state name a status surface shows: "claimed", "running",
@@ -525,6 +542,7 @@ func (s *State) clone() *State {
 	out.Effects = cloneSlice(s.Effects)
 	out.Repairs = cloneSlice(s.Repairs)
 	out.Halts = cloneSlice(s.Halts)
+	out.ReplayAnomalies = cloneSlice(s.ReplayAnomalies)
 	if s.Result != nil {
 		out.Result = append(json.RawMessage(nil), s.Result...)
 	}

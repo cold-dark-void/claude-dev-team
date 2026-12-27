@@ -695,6 +695,9 @@ func (c *Chief) modelState(ctx context.Context, runID string) (*journal.State, b
 // declined. The state is the model's own snapshot — read it, never mutate it.
 func (c *Chief) runState(ctx context.Context, runID string) (*journal.State, error) {
 	if st, ok := c.modelState(ctx, runID); ok {
+		if st.ReplayFailed {
+			return st, journal.ErrReplayInconsistent
+		}
 		return st, nil
 	}
 	return c.eng.RunState(ctx, runID)

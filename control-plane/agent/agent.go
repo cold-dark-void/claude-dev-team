@@ -4176,9 +4176,38 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 	if a.Now != nil {
 		m.Now = a.Now
 	}
-	st, err := m.State(ctx)
-	if err != nil {
-		return err
+	st, replayErr := m.State(ctx)
+	if replayErr != nil {
+		raw, rawErr := m.RawState(ctx)
+		if raw == nil {
+			if rawErr != nil {
+				return rawErr
+			}
+			return replayErr
+		}
+		st = raw
+		if st.IsTerminal() {
+			return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
+		}
+		if st.Status == journal.StatusHalted && st.Halt != nil &&
+			st.Halt.Reason == run.ReasonOperatorHalt {
+			removeRunFiles(runID)
+			return nil
+		}
+		ad := a.stopAdmission(ctx, eng, st)
+		m.Slots = ad.releaser()
+		if rec, err := readPIDFile(runID); err == nil && rec.RunnerPID > 0 {
+			if proc, err := a.stopHandle(rec, runID, true); err == nil {
+				_ = proc.Stop(grace)
+			}
+		}
+		owner := run.RawRecoveryOwner(st, st.Owner, a.owner())
+		if err := m.HaltWithoutReplay(ctx, owner, st.Token, run.ReasonOperatorHalt,
+			"stopped by the operator during replay recovery"); err != nil {
+			return err
+		}
+		removeRunFiles(runID)
+		return nil
 	}
 	if st.IsTerminal() {
 		return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())

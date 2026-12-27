@@ -4,7 +4,7 @@
 **Category**: core
 **Created**: 2026-12-26
 
-**Covers**: `specs/core/SPEC-068-chiefd-superseded-run-recovery.md` (new); `control-plane/chief/ladders.go`, `control-plane/chief/actions.go`, `control-plane/chief/recovery.go`, `control-plane/chief/releasewatch.go`, `control-plane/chief/chief.go`, `control-plane/chief/slotsweep.go`, `control-plane/chief/suspend.go`, `control-plane/chief/errors.go`, `control-plane/run/machine.go`, `control-plane/run/budget.go`, `control-plane/journal/replay.go`, `control-plane/journal/state.go`, `control-plane/agent/agent.go`, `control-plane/agent/suspend.go`, `control-plane/queue/queue.go`, `control-plane/queue/ledger.go`; tests `control-plane/chief/cdt920_superseded_run_test.go` new, `control-plane/chief/cdt920_deploy_resume_test.go` new, `control-plane/chief/slotsweep_test.go`, `control-plane/agent/cdt920_stop_test.go` new, `control-plane/agent/slot_release_test.go`, `control-plane/queue/slot_release_test.go`, `control-plane/run/run_test.go`; cross-pointers `specs/core/SPEC-044-chiefd-startup-takeover.md` (`### CDT-731`, `### CDT-838`, `### CDT-860`), `specs/core/SPEC-045-web-ui-v2-operator-actions.md` (M4), `specs/core/SPEC-054-chief-run-suspend-resume.md` (`### CDT-912`), `specs/core/SPEC-059-grok-ask-user-question-park.md` (`### CDT-883`), `specs/core/SPEC-067-chief-premise-delivery.md` (`### CDT-918` AC2); `specs/TDD.md` index row
+**Covers**: `specs/core/SPEC-068-chiefd-superseded-run-recovery.md` (new); `control-plane/chief/ladders.go`, `control-plane/chief/actions.go`, `control-plane/chief/recovery.go`, `control-plane/chief/releasewatch.go`, `control-plane/chief/chief.go`, `control-plane/chief/slotsweep.go`, `control-plane/chief/suspend.go`, `control-plane/chief/errors.go`, `control-plane/run/machine.go`, `control-plane/run/budget.go`, `control-plane/journal/replay.go`, `control-plane/journal/state.go`, `control-plane/agent/agent.go`, `control-plane/agent/suspend.go`, `control-plane/queue/queue.go`, `control-plane/queue/ledger.go`, `control-plane/chief/attempts.go`, `control-plane/chief/boardcache.go`, `control-plane/chief/e2e_test.go`, `control-plane/chief/halts.go`, `control-plane/chief/journalcheck.go`, `control-plane/chief/readmodel.go`, `control-plane/chief/snapshot.go`, `control-plane/chief/takeover.go`, `control-plane/journal/engine.go`, `control-plane/journal/raw.go`, `control-plane/journal/replay_repair.go`, `control-plane/queue/admission.go`, `control-plane/queue/raw.go`, `control-plane/run/raw.go`, `control-plane/lifecycle/lifecycle_test.go`, `docs/internal/control-plane/lifecycle-graph.json`, `specs/core/SPEC-062-chiefd-read-model-and-journal-coalescing.md`; tests `control-plane/chief/cdt920_superseded_run_test.go` new, `control-plane/chief/cdt920_deploy_resume_test.go` new, `control-plane/chief/slotsweep_test.go`, `control-plane/agent/cdt920_stop_test.go` new, `control-plane/agent/slot_release_test.go`, `control-plane/queue/slot_release_test.go`, `control-plane/run/run_test.go`, `control-plane/agent/cdt921_stop_test.go`, `control-plane/chief/board_test.go`, `control-plane/chief/cdt921_attempts_test.go`, `control-plane/chief/cdt921_journalcheck_test.go`, `control-plane/chief/cdt921_recovery_test.go`, `control-plane/chief/cdt921_tl_rework_test.go`, `control-plane/chief/cdt921_duplicate_http_test.go`, `control-plane/journal/replay_test.go`, `control-plane/journal/cdt921_replay_test.go`, `control-plane/journal/cdt921_tl_rework_test.go`, `control-plane/queue/cdt921_admission_test.go`, `control-plane/queue/cdt921_tl_rework_test.go`, `control-plane/run/cdt921_transition_test.go`, `control-plane/run/cdt921_tl_rework_test.go`; cross-pointers `specs/core/SPEC-044-chiefd-startup-takeover.md` (`### CDT-731`, `### CDT-838`, `### CDT-860`), `specs/core/SPEC-045-web-ui-v2-operator-actions.md` (M4), `specs/core/SPEC-054-chief-run-suspend-resume.md` (`### CDT-912`), `specs/core/SPEC-059-grok-ask-user-question-park.md` (`### CDT-883`), `specs/core/SPEC-067-chief-premise-delivery.md` (`### CDT-918` AC2); `specs/TDD.md` index row
 
 ---
 
@@ -277,6 +277,144 @@ refusal, slot release on every halt, and stop from any non-terminal state.
   autopilot's own gates stay `decided_by: auto`; never `decided_by: user`; the
   run writes neither an operator nor a `claude-opus-driver` card itself).
 
+### CDT-921
+
+- **AC1.** A journal with two outcomes for one effect replays and the anomaly
+  is journaled. Given one idempotency-keyed `side_effect` intent row at seq A
+  closed by a first outcome row at seq B and a duplicate outcome row at seq C
+  (B < C, whether from a duplicate runner or a replayed takeover), `journal.Replay`
+  succeeds, keeps the first outcome (the effect's `outcome_seq` is B and its
+  `outcome` is the first row's payload; the duplicate moves no state field),
+  advances the state's last seq through C, and rewrites, deletes, or reorders
+  no existing journal row. Each duplicate pair yields one `replay_anomaly`
+  record (the effect's intent seq and both outcome seqs), journaled as one
+  idempotent `repair` row (`action: replay_anomaly`, observation naming intent
+  seq A, kept outcome seq B, and duplicate outcome seq C); a repeated replay,
+  chiefd restart, or later recompute appends no second row, and a clean journal
+  appends none. Proof (hermetic journal/chief tests): the duplicate-outcome
+  fixture replays with the first outcome kept and one `replay_anomaly` repair
+  row carrying all three seqs; re-replay and restart append none; a clean run
+  appends none.  
+  Verify: bash control-plane/test.sh
+- **AC2.** Stop and suspend work on a run whose replay fails and never need a
+  full replay for it. On a duplicate-outcome run (AC1 shape),
+  `POST /v1/runs/{run}/stop` answers `operator_halt` and lands one `run_halted`
+  row (`reason: operator_halt`, `retry_budget: 0`, `retry_remaining: 0`). On a
+  run whose replay fails for any other `ErrReplayInconsistent` reason (for
+  example an outcome row naming an unknown intent seq), `chief.Stop` answers
+  `operator_halt` and appends one `run_halted` row with reason `operator_halt`
+  (`retry_remaining: 0`) without a successful full replay, and `chief.Suspend`
+  (force where the boundary report lists blockers) appends one `run_suspended`
+  row without a full replay; each closes the run's slot row (held or waiting)
+  in its own transaction. Stop stays idempotent on an already
+  `halted:operator_halt` run (success, no second row), and `completed`/`failed`
+  keep refusing with `ErrNotStoppable`. Proof (hermetic chief/agent/run tests):
+  stop and suspend on both fixtures land the rows above with no slot row left;
+  the re-stop writes no second halt; terminal refusals unchanged.  
+  Verify: bash control-plane/test.sh
+- **AC3.** The live-attempt fold prefers an attempt with a journaled session
+  and the newest progress, and a run that cannot replay never counts as live.
+  Among a ticket's live attempts (`claimed`, `running`, `suspended`), an
+  attempt with a journaled `agent.session` row (a non-empty session id) ranks
+  above any sessionless attempt regardless of attempt number; ties on session
+  presence rank by newest progress reading (`run_progress` `last_output_ts`),
+  then newest journal event timestamp, then highest attempt number, then run
+  id. A sessionless attempt never displaces a session-bearing sibling. A run
+  whose replay fails is never live: it does not refuse a sibling's
+  `Chief.Resume`/`Chief.Retry` (`ErrLiveAttempt`), does not win the deploy
+  resume's live selection (`resumeDeployRuns`), and is skipped by every
+  live-attempt fold (`liveSibling`, deploy suspended selection). When that run
+  is in the deploy's suspended set, `resumeDeployRuns` journals an idempotent
+  `resume-skipped:<run>` row naming the replay error; the row answers that run
+  for episode close, while its AC5 `journal_inconsistent` halt and Needs you
+  reading stay unchanged. Proof
+  (hermetic chief tests): CDT-904-r3 halted with an `agent.session` row and a
+  sessionless running/suspended CDT-904-r8 on one ticket — `Chief.Resume` of r3
+  succeeds and resumes r3's session; two session-bearing live siblings pick
+  the one with the newest progress; a replay-failing sibling neither refuses
+  r3's resume nor wins the deploy selection; a replay-failing attempt already
+  in the deploy's suspended set receives one skip row and does not block the
+  close after its startup halt, while the healthy sibling resumes and moves.
+  Verify: bash control-plane/test.sh
+- **AC4.** A run leaving running or suspended closes its slot row, and a free
+  slot goes to the oldest waiting run that can run. Every transition from
+  `running` or `suspended` into a terminal state (`completed`, `failed`) or any
+  named halt in `journal.HaltReasons` removes the run's slot row — held or
+  waiting — in the same transaction as the state row, and `GET /v1/queue` shows
+  no held or waiting row for that run. On the next single admission tick after
+  slots free (no second tick; injected clock), with a host cap of 3 and 1 of 3
+  slots held, a waiting run that can run (replayed state `claimed` or `running`
+  and replay succeeds) is granted its slot — its pending `slot.wait` closes
+  with `granted: true` and it is admitted. When two or more waiters are
+  eligible, the oldest (`slot.wait` intent seq) is granted first; a waiter that
+  cannot run (halted, suspended, terminal, or a run whose replay fails) is
+  skipped and its waiting row closed released (`granted: false`,
+  `released: true`). Proof (hermetic queue/run/chief tests): the per-reason
+  halt and terminal table closes held and waiting rows in-transaction; a cap-3
+  fixture where releases leave 1 of 3 slots held admits the waiting run on one
+  tick; the oldest eligible waiter wins; a stopped run's waiting row is gone
+  and a replay-failing waiter does not block a runnable one.  
+  Verify: bash control-plane/test.sh
+- **AC5.** The startup self-check halts every run whose replay fails with
+  `journal_inconsistent`, once, and the halt shows and stops. On chiefd startup
+  (the first watch pass), every run whose `journal.Replay` fails (other than
+  AC1's tolerated duplicate outcome, which replays) receives exactly one
+  idempotent `run_halted` row with reason `journal_inconsistent`
+  (`retry_budget: 0`, `retry_remaining: 0`), appended without requiring a full
+  replay, its detail naming the replay error, and its slot row closed.
+  `journal_inconsistent` joins `journal.HaltReasons` with retry budget 0 in
+  `run.RetryBudgets`, is takeover-refused (no takeover scan, resume, or
+  recovery ladder selects it), and adds its lifecycle-graph vertex and
+  `running → halted` edge; no new event kind and no schema bump. A run whose
+  replay succeeds is not halted; a second startup or watch tick appends no
+  second `journal_inconsistent` row. A replay-failing run never makes
+  `/v1/halts` or `/v1/runs` fail as a set: its newest `run_halted` row is
+  served and it shows exactly once in the board's Needs you reading as
+  `halted:journal_inconsistent`, and `chief.Stop` on it answers `operator_halt`
+  (AC2) so the stop works. Proof (hermetic chief/journal/queue tests): a
+  replay-failing run is halted once, shown once in Needs you, stable across
+  repeated startup ticks, and stopped cleanly; a clean run is untouched.  
+  Verify: bash control-plane/test.sh
+- **AC6.** Shipped surfaces stay compatible outside this ticket's scope: no
+  new event kind and no schema bump; `journal.HaltReasons` and
+  `run.RetryBudgets` grow by `journal_inconsistent` alone; a duplicate-outcome
+  journal folds to the same fields as its clean first-outcome journal; no UI
+  route, page, render, or PNG read is added; existing journal, chief, agent,
+  queue, and operator-action proofs pass unchanged or are extended only where
+  this spec amends their pinned reading (duplicate-outcome replay,
+  replay-failing stop/suspend, live-attempt ordering, slot release and grant,
+  the `journal_inconsistent` halt and its lifecycle vertex/edge).  
+  Verify: bash control-plane/test.sh
+- **AC7.** Spec and docs truth:
+  `specs/core/SPEC-068-chiefd-superseded-run-recovery.md` `### CDT-921`
+  carries these ACs; `specs/TDD.md` keeps SPEC-068 registered with matching
+  title and status and its row and **Covers** name the CDT-921 files;
+  cross-pointers state the amendment without removing a rule —
+  `specs/core/SPEC-044-chiefd-startup-takeover.md` names the
+  `journal_inconsistent` halt and the replay-failing stop/suspend amendment,
+  `specs/core/SPEC-054-chief-run-suspend-resume.md` names the replay-failing
+  suspend/stop amendment,
+  `specs/core/SPEC-062-chiefd-read-model-and-journal-coalescing.md` names the
+  tolerant replay, `replay_anomaly` row, and Needs you reading, and
+  `specs/core/SPEC-045-web-ui-v2-operator-actions.md` M4 names the
+  replay-failing stop amendment; `bash tools/spec-lint.sh` and
+  `bash skills/docs-drift/test.sh` pass.  
+  Verify: bash skills/docs-drift/test.sh
+- **AC8.** [process] Post-deploy, the driver verifies through the release
+  gate's live check on the installed chiefd after the next self-deploy that
+  CDT-904-r8 stops, CDT-904-r3 resumes, and CDT-845-r2 is granted a slot and
+  finishes its wrap; the readings (run ids, halt rows, slot ledger, resumed
+  session id) are attached to Linear CDT-921.
+- **AC9.** [process] Shipped as one patch release with `/release`:
+  `control-plane/VERSION` bumps above baseline, the version triple
+  (`CHANGELOG.md`, `.claude-plugin/plugin.json`, root `package.json`) matches,
+  `bash control-plane/test.sh` is green before the release, and no run
+  journal, `.db` file, or render is staged or committed; decision cards follow
+  the operator answers (a card recording an answer the driver sent as a
+  correction uses actor `claude-opus-driver`, `decided_by: operator`;
+  autopilot's own gates stay `decided_by: auto`; never `decided_by: user`; the
+  run writes neither an operator nor a `claude-opus-driver` card itself).
+
 ## Scope notes
 
 - Filed AC map: filed AC1 → AC1; filed AC2 → AC2; filed AC3 → AC3; filed AC4
@@ -371,5 +509,6 @@ refusal, slot release on every halt, and stop from any non-terminal state.
 
 | Date | Change |
 |------|--------|
+| 2026-12-26 | CDT-921: scoped (light) — `### CDT-921` AC1–AC9: AC1 duplicate-outcome replay keeps the first outcome and journals one idempotent `replay_anomaly` `repair` row with intent and both outcome seqs; AC2 stop/suspend on a replay-failing run append their state row without a full replay (`operator_halt`); AC3 the live-attempt fold ranks a journaled `agent.session` and newest progress above attempt number and never counts a non-replaying run as live; AC4 leaving running/suspended for terminal/halt closes held and waiting slot rows and a freed slot grants the oldest runnable waiter on one tick; AC5 startup self-check halts every non-replaying run `journal_inconsistent` once (new closed halt reason, budget 0, takeover-refused, lifecycle vertex/edge), shown once in Needs you and stoppable; AC6 compatibility; AC7 spec/docs truth; AC8–AC9 [process] post-deploy driver check and patch release. |
 | 2026-12-26 | CDT-920: scoped (light) — new SPEC-068; filed AC1–AC6 confirmed and rewritten as AC1 (superseded ladder skip), AC2 (upgrade resume picks the live attempt; slot-wait suspend honored), AC3 (skipped ladder row naming the newer run; single live attempt per ticket), AC5 (every halt releases its slot, `workflow_halt` and `premise_undelivered` included), AC6 (stop from any non-terminal state; `operator_halt` zero-budget re-stop); AC4 is `[process]` post-deploy; AC7–AC9 added (compatibility, spec/docs truth, patch-release rules). |
 | 2026-12-26 | CDT-920: driver evidence (v2.10.44 self-deploy, 23:10Z) — AC2 (skipped attempt answers completion; refused resume on a running run clears), AC4 (release-watch question reading), AC5 (wait ledger pairs each outcome with its wait intent), AC6 (`new` admitted to stop for `postrelease:<version>` episodes, stopped episode serves no question and is skipped, completed deploy never keeps a question open), AC8 (SPEC-063 cross-pointer), Scope notes, and Test list updated; rework shipped in v2.10.46. |

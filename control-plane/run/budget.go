@@ -181,15 +181,16 @@ func StallLimitSeconds(model string, getenv func(string) string) (int64, string,
 //	operator a question and waits on the answer. A re-spawn answers nothing — the
 //	open ask lives on the live session, and the operator's answer closes the park.
 var RetryBudgets = map[string]int{
-	"stalled":             2,
-	"lease_lost":          1,
-	"reconcile_failed":    3,
-	"budget_exhausted":    0,
-	"operator_halt":       0,
-	"handshake_failed":    1,
-	"premise_undelivered": 1,
-	"workflow_halt":       0,
-	"operator_ask":        0,
+	"stalled":              2,
+	"lease_lost":           1,
+	"reconcile_failed":     3,
+	"budget_exhausted":     0,
+	"operator_halt":        0,
+	"handshake_failed":     1,
+	"premise_undelivered":  1,
+	"workflow_halt":        0,
+	"operator_ask":         0,
+	"journal_inconsistent": 0,
 }
 
 // RetryBudget returns the budget for a named halt reason.

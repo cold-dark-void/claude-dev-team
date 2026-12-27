@@ -1317,7 +1317,11 @@ the agent writes frames, never builds them.
   elsewhere; amended by `SPEC-068 ### CDT-920` AC6 — stop is valid from every
   non-terminal state, CDT-920), and Retry from `halted:workflow_halt` keeps its budget-0
   refusal shape: the recovery path for the parked run is the correction's
-  resume (AC3). Proofs: the actions-suite tests that stop a parked run and
+  resume (AC3). `SPEC-068 ### CDT-921` AC2/AC5 amends the replay assumption
+  for this recovery surface: Stop and Suspend on a replay-failing run use
+  their raw writes, and the first watch pass halts such a run once as
+  `journal_inconsistent` with a budget of 0 and a detail naming the replay
+  error. Proofs: the actions-suite tests that stop a parked run and
   assert the close, the refusal shapes from the other halts, and the
   resident loop's exit (`control-plane/chief/actions_test.go`).  
   Verify: bash control-plane/test.sh

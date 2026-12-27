@@ -255,7 +255,7 @@ func (c *Chief) buildFromSnapshots(ctx context.Context, bc *boardCache, max int6
 	}
 	bc.entries = map[string]*boardEntry{}
 	for _, id := range list.ids {
-		if s, ok := c.loadSnapshot(id); ok && s.Seq == list.seqs[id] {
+		if s, ok := c.loadSnapshot(id); ok && s.Seq == list.seqs[id] && s.Seq <= max {
 			if e, err := s.entry(); err == nil && e.st != nil && e.st.LastSeq == s.Seq {
 				bc.entries[id] = e
 				bc.order = append(bc.order, id)
@@ -264,10 +264,18 @@ func (c *Chief) buildFromSnapshots(ctx context.Context, bc *boardCache, max int6
 		}
 		// Uncovered: fold this run from its own rows — the read the store
 		// replaced for the runs it does cover, and for this one it has not.
+		// Rows appended after the caller's high-water belong to the tail fold;
+		// including them here would replay them again at the next refresh.
 		events, err := c.eng.Events(ctx, id)
 		if err != nil {
 			bc.resetLocked()
 			return false
+		}
+		for len(events) > 0 && events[len(events)-1].Seq > max {
+			events = events[:len(events)-1]
+		}
+		if len(events) == 0 {
+			continue
 		}
 		e, err := newBoardEntry(events)
 		if err != nil {

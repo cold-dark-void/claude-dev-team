@@ -364,7 +364,7 @@ func (e *Engine) EventsAfter(ctx context.Context, after int64) ([]Event, error) 
 // whose newest seq moved backwards (a journal that no longer carries those
 // rows) all take the full read the cache replaced — the fail-closed arm, never
 // a stale answer.
-func (e *Engine) RunState(ctx context.Context, runID string) (*State, error) {
+func (e *Engine) runStateReplay(ctx context.Context, runID string) (*State, error) {
 	seq, err := RunMaxSeq(ctx, e, runID)
 	if err != nil {
 		return nil, err
@@ -385,6 +385,34 @@ func (e *Engine) RunState(ctx context.Context, runID string) (*State, error) {
 				return next, nil
 			}
 		}
+	}
+	events, err := e.Events(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	replayed, err := Replay(events)
+	if err != nil {
+		e.dropState(runID)
+		return nil, err
+	}
+	e.storeState(runID, replayed)
+	return replayed, nil
+}
+
+// RunState replays one run and journals each duplicate-outcome anomaly once.
+// The repair is an append-only read-side effect: the rows already in the
+// journal are never rewritten, and the returned projection includes it.
+func (e *Engine) RunState(ctx context.Context, runID string) (*State, error) {
+	st, err := e.runStateReplay(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	changed, err := e.repairReplayAnomalies(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	if !changed && len(st.ReplayAnomalies) == 0 {
+		return st, nil
 	}
 	events, err := e.Events(ctx, runID)
 	if err != nil {

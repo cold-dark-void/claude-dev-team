@@ -33,6 +33,12 @@ The fix keeps every fact in memory in the serving process: a read costs a memory
 - **UI unchanged.** The page keeps the existing `/v1/stream` EventSource and the SPEC-047 M10 poll gates: polls stand down while the stream is open and return on stream error. No new board-poll timer or refresh route is added.
 - **Halts from the read model and a bounded page record (CDT-897).** `GET /v1/halts` serves halt rows and the `Notified` flag from the same in-memory read model as `/v1/runs`; both update on a committed journal append through the engine commit hook and on every page-record append. The page record (`notified.jsonl`, record-ownership row 15, `append-only-merge`) is read incrementally: once read to its end, only appended bytes past the last-read offset are parsed; a size shrink re-reads from offset 0. `ScanHalts` retries an unchanged failing page at most once per 60 s per `(run_id, halt_seq)` on the injected clock, appends an outcome only when the `delivered` flag or error changes, and skips a page a `delivered: true` outcome closed. Existing record lines are neither deleted nor rewritten. The 60 s live CPU profile (CDT-897 AC5) is captured through an off-by-default profile flag on chiefd, so the HTTP API and `/v1/stream` stay unchanged.
 
+`SPEC-068 ### CDT-921` AC1/AC5 amends the read-model fallback for this ticket:
+a duplicate outcome keeps the first outcome and appends one idempotent
+`repair` row with `action: replay_anomaly`; a run whose replay still fails is
+served from its raw newest `run_halted` row in `/v1/halts` and `/v1/runs`, so
+Needs you shows one `halted:journal_inconsistent` row without failing the set.
+
 Considered and rejected:
 
 - **Rewriting or deleting existing journal rows** — ADR 0001 makes the journal append-only and operator answer 6 forbids rewriting live rows; coalescing and compaction apply to new rows and read-side snapshots.

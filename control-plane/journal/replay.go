@@ -154,7 +154,7 @@ func (s *State) apply(ev Event) error {
 		return fmt.Errorf("%w: event for run %q inside run %q",
 			ErrReplayInconsistent, ev.RunID, s.RunID)
 	}
-	if s.Terminal && !closesTheSlotLedger(ev) {
+	if s.Terminal && !closesTheSlotLedger(ev) && !s.allowsTerminalReplayRow(ev) {
 		return fmt.Errorf("%w: %s after %s", ErrTerminalState, ev.Kind, s.Name())
 	}
 
@@ -388,6 +388,34 @@ func closesTheSlotLedger(ev Event) bool {
 	return p.Effect == "slot.wait" && p.IntentSeq != 0
 }
 
+// allowsTerminalReplayRow admits only rows that do not move a terminal run:
+// a duplicate outcome already resolved before the terminal row and the repair
+// that records that duplicate. Other post-terminal rows remain inconsistent.
+func (s *State) allowsTerminalReplayRow(ev Event) bool {
+	if ev.Kind == KindRunHalted {
+		var p HaltPayload
+		return json.Unmarshal(ev.Payload, &p) == nil && p.Reason == ReasonJournalInconsistent
+	}
+	if ev.Kind == KindRepair {
+		var p RepairPayload
+		return json.Unmarshal(ev.Payload, &p) == nil && p.Action == "replay_anomaly"
+	}
+	if ev.Kind != KindSideEffect {
+		return false
+	}
+	var p Effect
+	if err := json.Unmarshal(ev.Payload, &p); err != nil || p.IntentSeq == 0 {
+		return false
+	}
+	for i := range s.Effects {
+		if s.Effects[i].Seq == p.IntentSeq && !s.Effects[i].Pending() &&
+			s.Effects[i].Effect == p.Effect {
+			return true
+		}
+	}
+	return false
+}
+
 // applySideEffect folds one side-effect row in (AC3): the intent records the
 // effect before it is performed, the outcome closes it.
 func (s *State) applySideEffect(ev Event) error {
@@ -395,70 +423,82 @@ func (s *State) applySideEffect(ev Event) error {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return fmt.Errorf("%w: side_effect: %v", ErrReplayInconsistent, err)
 	}
-	// A slot.release row closes the node's slot ledger, not the run: it moves
-	// no state, so it is legal from every state at or past running — running,
-	// any named halt (the parked close, SPEC-044 CDT-731 AC7), and the halted
-	// or terminal run a takeover sweep releases a leaked slot on (SPEC-044
-	// CDT-838 AC2). Before the run runs, the row is refused: the run never held
-	// a slot it has not started, and CDT-763-C3 F1's poison row is unrecoverable
-	// in a run that has not claimed. Every other effect keeps running-only.
-	if p.Effect == EffectSlotRelease || (p.Effect == "slot.wait" && p.IntentSeq != 0) {
-		if s.Status == StatusNew || s.Status == StatusClaimed {
-			return fmt.Errorf("%w: side_effect from %s", ErrTransition, s.Name())
+
+	if p.IntentSeq != 0 {
+		for i := range s.Effects {
+			if s.Effects[i].Seq != p.IntentSeq {
+				continue
+			}
+			if p.Effect != s.Effects[i].Effect {
+				return fmt.Errorf("%w: outcome effect %q closes intent effect %q",
+					ErrReplayInconsistent, p.Effect, s.Effects[i].Effect)
+			}
+			if !s.Effects[i].Pending() {
+				// The first outcome owns the effect. A later outcome is an
+				// anomaly, not a second write to the projection.
+				s.ReplayAnomalies = append(s.ReplayAnomalies, ReplayAnomaly{
+					IntentSeq: p.IntentSeq, KeptOutcomeSeq: s.Effects[i].OutcomeSeq,
+					DuplicateOutcomeSeq: ev.Seq,
+				})
+				s.touch(ev)
+				return nil
+			}
+			if !slotLedgerRowAllowed(s.Status, p.Effect, p.IntentSeq) {
+				return fmt.Errorf("%w: side_effect from %s", ErrTransition, s.Name())
+			}
+			s.Effects[i].Outcome = append(json.RawMessage(nil), p.Outcome...)
+			s.Effects[i].OutcomeSeq = ev.Seq
+			s.Effects[i].OutcomeTS = ev.TS
+			s.touch(ev)
+			return nil
 		}
-	} else if s.Status != StatusRunning {
+		return fmt.Errorf("%w: outcome for unknown intent seq %d", ErrReplayInconsistent, p.IntentSeq)
+	}
+
+	if !slotLedgerRowAllowed(s.Status, p.Effect, p.IntentSeq) {
 		return fmt.Errorf("%w: side_effect from %s", ErrTransition, s.Name())
 	}
-
-	if p.IntentSeq == 0 {
-		// Intent row. The key is what makes a replay safe (AC3).
-		if ev.IdempotencyKey == "" {
-			return fmt.Errorf("%w: side_effect intent needs an idempotency key", ErrReplayInconsistent)
-		}
-		if _, found := s.EffectByKey(ev.IdempotencyKey); found {
-			return fmt.Errorf("%w: %s", ErrDuplicateKey, ev.IdempotencyKey)
-		}
-		s.Effects = append(s.Effects, RecordedEffect{
-			Seq:    ev.Seq,
-			TS:     ev.TS,
-			Effect: p.Effect,
-			Key:    ev.IdempotencyKey,
-			Intent: append(json.RawMessage(nil), p.Intent...),
-			Card:   copyCard(ev.Card),
-		})
-		s.touch(ev)
-		return nil
+	if ev.IdempotencyKey == "" {
+		return fmt.Errorf("%w: side_effect intent needs an idempotency key", ErrReplayInconsistent)
 	}
-
-	if s.Status == StatusNew && p.IntentSeq == 0 {
-		// QA CDT-763-C3 F1: a side effect recorded before the run's claim
-		// leaves the journal permanently unreplayable — the append-only rule
-		// forbids repairing the row, and every read of the run fails with it.
-		// The replay check refuses the row at append instead, so the poison
-		// row is never written and the run stays readable.
-		return fmt.Errorf("%w: side_effect from new", ErrTransition)
+	if _, found := s.EffectByKey(ev.IdempotencyKey); found {
+		return fmt.Errorf("%w: %s", ErrDuplicateKey, ev.IdempotencyKey)
 	}
+	s.Effects = append(s.Effects, RecordedEffect{
+		Seq: ev.Seq, TS: ev.TS, Effect: p.Effect, Key: ev.IdempotencyKey,
+		Intent: append(json.RawMessage(nil), p.Intent...), Card: copyCard(ev.Card),
+	})
+	s.touch(ev)
+	return nil
+}
 
-	// Outcome row: it closes the intent at IntentSeq.
-	for i := range s.Effects {
-		if s.Effects[i].Seq != p.IntentSeq {
-			continue
-		}
-		if !s.Effects[i].Pending() {
-			return fmt.Errorf("%w: effect seq %d already has an outcome",
-				ErrReplayInconsistent, p.IntentSeq)
-		}
-		if p.Effect != s.Effects[i].Effect {
-			return fmt.Errorf("%w: outcome effect %q closes intent effect %q",
-				ErrReplayInconsistent, p.Effect, s.Effects[i].Effect)
-		}
-		s.Effects[i].Outcome = append(json.RawMessage(nil), p.Outcome...)
-		s.Effects[i].OutcomeSeq = ev.Seq
-		s.Effects[i].OutcomeTS = ev.TS
-		s.touch(ev)
-		return nil
+func slotLedgerRowAllowed(status Status, effect string, intentSeq int64) bool {
+	if status == StatusRunning {
+		return true
 	}
-	return fmt.Errorf("%w: outcome for unknown intent seq %d", ErrReplayInconsistent, p.IntentSeq)
+	if status == StatusClaimed && (effect == "slot.grant" || effect == "slot.wait") {
+		return true
+	}
+	if status != StatusNew && status != StatusClaimed &&
+		(effect == EffectSlotRelease || (effect == "slot.wait" && intentSeq != 0)) {
+		return true
+	}
+	return false
+}
+
+// haltEdgeAllowed states every legal halt edge in one predicate. Raw startup
+// recovery may close a terminal or non-terminal run, but never repeats its own
+// journal_inconsistent halt; operator and parked edges retain their shipped rules.
+func haltEdgeAllowed(s *State, p HaltPayload) bool {
+	recoveryClose := p.Reason == ReasonJournalInconsistent &&
+		(s.Status != StatusHalted || s.Halt == nil || s.Halt.Reason != ReasonJournalInconsistent)
+	if recoveryClose {
+		return true
+	}
+	closable := s.IsParkedWorkflow() || s.IsSuspended()
+	operatorClose := s.Status == StatusHalted && p.Reason == ReasonOperatorHalt
+	return s.Status == StatusClaimed || s.Status == StatusRunning || s.IsSuspended() ||
+		(closable && p.Reason == ReasonOperatorHalt) || operatorClose || s.IsParkedAsk()
 }
 
 func (s *State) applyHalted(ev Event) error {
@@ -476,10 +516,7 @@ func (s *State) applyHalted(ev Event) error {
 	// lands on its own edge (SPEC-059 ### CDT-883 AC4): a workflow halt that
 	// arrives while the question is parked composes with it — the row lands, the
 	// park moves to the card, and the open ask is untouched at the transport.
-	closable := s.IsParkedWorkflow() || s.IsSuspended()
-	operatorClose := s.Status == StatusHalted && p.Reason == ReasonOperatorHalt
-	if s.Status != StatusClaimed && s.Status != StatusRunning &&
-		!(closable && p.Reason == ReasonOperatorHalt) && !operatorClose && !s.IsParkedAsk() {
+	if !haltEdgeAllowed(s, p) {
 		return fmt.Errorf("%w: run_halted from %s", ErrTransition, s.Name())
 	}
 	if p.RetryBudget < 0 {
@@ -638,7 +675,7 @@ func (s *State) applyCompleted(ev Event) error {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return fmt.Errorf("%w: run_completed: %v", ErrReplayInconsistent, err)
 	}
-	if s.Status != StatusRunning {
+	if s.Status != StatusRunning && !s.IsSuspended() {
 		return fmt.Errorf("%w: run_completed from %s", ErrTransition, s.Name())
 	}
 	s.Status = StatusCompleted

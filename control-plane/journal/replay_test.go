@@ -1406,9 +1406,9 @@ func TestReplayResumeFromSuspendedSpendsNoBudget(t *testing.T) {
 	}
 }
 
-// SPEC-054 D5 and D6: a suspended run has no live session. Only the operator's
-// close leaves it (besides the resume), and the liveness rows are refused.
-func TestReplaySuspendedRunTakesOnlyTheOperatorClose(t *testing.T) {
+// SPEC-054 D6 and SPEC-068 CDT-921 AC4: a suspended run has no live session.
+// The operator close and every named halt leave it; liveness rows are refused.
+func TestReplaySuspendedRunTakesOperatorCloseOrNamedHalt(t *testing.T) {
 	claim := mustSeq(t, mustEvent(t, "A", KindRunClaimed,
 		ClaimPayload{Owner: "w", Token: 1, Ticket: "A", Workflow: "orchestrate"}), 1)
 	start := mustSeq(t, mustEvent(t, "A", KindRunStarted, StartPayload{StallLimitS: 60}), 2)
@@ -1426,8 +1426,11 @@ func TestReplaySuspendedRunTakesOnlyTheOperatorClose(t *testing.T) {
 	}
 	other := mustSeq(t, mustEvent(t, "A", KindRunHalted,
 		HaltPayload{Reason: "stalled", RetryBudget: 2, RetryRemaining: 2}), 4)
-	if _, err := Replay(append(append([]Event(nil), base...), other)); !errors.Is(err, ErrTransition) {
-		t.Errorf("a watchdog halt from suspended: err = %v, want %v", err, ErrTransition)
+	st, err = Replay(append(append([]Event(nil), base...), other))
+	if err != nil {
+		t.Errorf("a named halt from suspended: err = %v, want the transition", err)
+	} else if st.Name() != "halted:stalled" {
+		t.Errorf("state after a named halt from suspended = %s, want halted:stalled", st.Name())
 	}
 
 	// Nothing is alive to read: the liveness rows are transition refusals, so

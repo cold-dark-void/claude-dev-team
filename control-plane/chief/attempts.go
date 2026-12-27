@@ -2,6 +2,7 @@ package chief
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
@@ -31,7 +32,9 @@ func (c *Chief) attemptStates(ctx context.Context) (map[string]*journal.State, e
 func (c *Chief) attemptStatesFrom(ctx context.Context, ids []string) (map[string]*journal.State, error) {
 	states := make(map[string]*journal.State, len(ids))
 	for _, id := range ids {
-		if st := c.stateOf(ctx, id); st != nil {
+		// The ordering reads journaled progress, not the live liveness overlay.
+		// A replay failure is not a live attempt and is omitted here.
+		if st, err := c.runState(ctx, id); err == nil && st != nil {
 			states[id] = st
 		}
 	}
@@ -75,24 +78,73 @@ func supersededBy(states map[string]*journal.State, st *journal.State) (string, 
 	return "", false
 }
 
-// liveSibling names the newest other live attempt of the ticket.
+// sessionBearing reports whether an agent.session row carries a non-empty id.
+func sessionBearing(st *journal.State) bool {
+	if st == nil {
+		return false
+	}
+	for _, effect := range st.Effects {
+		if effect.Effect != "agent.session" {
+			continue
+		}
+		for _, raw := range [][]byte{effect.Intent, effect.Outcome} {
+			var p struct {
+				SessionID      string `json:"session_id"`
+				SessionIDCamel string `json:"sessionId"`
+			}
+			if json.Unmarshal(raw, &p) == nil && (p.SessionID != "" || p.SessionIDCamel != "") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// liveAttemptNewer implements the CDT-921 ordering: session, progress, last
+// event, attempt number, then the deterministic run-id tie break.
+func liveAttemptNewer(candidate, best *journal.State, candidateID, bestID, ticket string) bool {
+	if best == nil {
+		return true
+	}
+	candidateSession, bestSession := sessionBearing(candidate), sessionBearing(best)
+	if candidateSession != bestSession {
+		return candidateSession
+	}
+	if candidate.ProgressTS != best.ProgressTS {
+		return candidate.ProgressTS > best.ProgressTS
+	}
+	if candidate.LastTS != best.LastTS {
+		return candidate.LastTS > best.LastTS
+	}
+	candidateAttempt, _ := attemptOf(ticket, candidateID)
+	bestAttempt, _ := attemptOf(ticket, bestID)
+	if candidateAttempt != bestAttempt {
+		return candidateAttempt > bestAttempt
+	}
+	return candidateID < bestID
+}
+
+// liveSibling names the preferred other live attempt of the ticket. A
+// session-bearing source is never displaced by a sessionless sibling.
 func liveSibling(states map[string]*journal.State, st *journal.State) string {
 	if st == nil || st.Ticket == "" {
 		return ""
 	}
-	_, attemptOK := attemptOf(st.Ticket, st.RunID)
-	best, bestAttempt := "", 0
+	best := ""
+	var bestState *journal.State
 	for id, candidate := range states {
 		if candidate == nil || id == st.RunID || candidate.Ticket != st.Ticket || !liveAttemptState(candidate) {
 			continue
 		}
-		n, ok := attemptOf(st.Ticket, id)
-		if !ok {
+		if _, ok := attemptOf(st.Ticket, id); !ok {
 			continue
 		}
-		if best == "" || (attemptOK && n > bestAttempt) || (!attemptOK && id < best) ||
-			(attemptOK && n == bestAttempt && id < best) {
-			best, bestAttempt = id, n
+		// Session presence is the first ordering key for every source state.
+		if sessionBearing(st) && !sessionBearing(candidate) {
+			continue
+		}
+		if liveAttemptNewer(candidate, bestState, id, best, st.Ticket) {
+			best, bestState = id, candidate
 		}
 	}
 	return best
@@ -206,52 +258,42 @@ func deploySuspendedSelection(states map[string]*journal.State, ids []string) (m
 			wanted[st.Ticket] = true
 		}
 	}
+	best := func(candidates []string, ticket string) string {
+		winner := ""
+		var winnerState *journal.State
+		for _, id := range candidates {
+			st := states[id]
+			if liveAttemptNewer(st, winnerState, id, winner, ticket) {
+				winner, winnerState = id, st
+			}
+		}
+		return winner
+	}
 	for ticket := range wanted {
-		var suspended []string
-		live := ""
-		liveAttempt := -1
+		var candidates []string
 		for id, st := range states {
 			if st == nil || st.Ticket != ticket {
 				continue
 			}
-			if st.IsSuspended() {
-				suspended = append(suspended, id)
-				continue
-			}
-			if st.Status != journal.StatusClaimed && st.Status != journal.StatusRunning {
-				continue
-			}
-			n, ok := attemptOf(ticket, id)
-			if !ok {
-				n = 0
-			}
-			if live == "" || n > liveAttempt || (n == liveAttempt && id < live) {
-				live, liveAttempt = id, n
+			if st.IsSuspended() || st.Status == journal.StatusClaimed || st.Status == journal.StatusRunning {
+				candidates = append(candidates, id)
 			}
 		}
-		if len(suspended) == 0 {
+		winner := best(candidates, ticket)
+		if winner == "" {
 			continue
 		}
-		if live != "" {
-			for _, id := range suspended {
-				skipped[id] = live
+		if !states[winner].IsSuspended() {
+			for id, st := range states {
+				if st != nil && st.Ticket == ticket && st.IsSuspended() {
+					skipped[id] = winner
+				}
 			}
 			continue
-		}
-		winner := ""
-		winnerAttempt := -1
-		for _, id := range suspended {
-			n, ok := attemptOf(ticket, id)
-			if !ok {
-				n = 0
-			}
-			if winner == "" || n > winnerAttempt || (n == winnerAttempt && id < winner) {
-				winner, winnerAttempt = id, n
-			}
 		}
 		selected[winner] = true
-		for _, id := range suspended {
-			if id != winner {
+		for id, st := range states {
+			if id != winner && st != nil && st.Ticket == ticket && st.IsSuspended() {
 				skipped[id] = winner
 			}
 		}

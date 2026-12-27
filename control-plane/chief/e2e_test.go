@@ -479,6 +479,8 @@ func TestAOperatorRunsAnExistingTicketAndDrivesStopResumeRetryFromTheUI(t *testi
 	}
 
 	// CDT-920 AC3: the live r2 refuses a second live attempt of this ticket.
+	// CDT-921 ranks only journaled sessions, so close r2's pre-capture window first.
+	awaitJournaledSession(t, c, retried.RunID)
 	status, out = postStatus(t, srv, "/v1/runs/CDT-672/resume", "{}")
 	if status != http.StatusConflict || !strings.Contains(string(out), "live") {
 		t.Fatalf("resume beside live r2 = %d %s, want a live-attempt conflict", status, out)

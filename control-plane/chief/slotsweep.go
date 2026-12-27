@@ -71,6 +71,15 @@ func (c *Chief) sweepSlots(ctx context.Context, resupervised map[string]bool) []
 		}
 		st, err := c.runState(ctx, s.RunID)
 		if err != nil {
+			// An unreadable held row keeps the CDT-920 sweep contract. A
+			// waiting row is closed by the CDT-921 admission/recovery rule.
+			if s.State == queue.SlotWaiting {
+				released, rawErr := c.Queue.ReleaseSweptRaw(ctx, s.RunID, journal.ReasonJournalInconsistent)
+				if rawErr == nil && released {
+					out = append(out, slotSweepRelease{RunID: s.RunID, Runner: s.Runner,
+						State: journal.ReasonJournalInconsistent})
+				}
+			}
 			continue
 		}
 		if !sweepReleasesState(st) {
@@ -82,6 +91,9 @@ func (c *Chief) sweepSlots(ctx context.Context, resupervised map[string]bool) []
 		}
 		out = append(out, slotSweepRelease{RunID: s.RunID, Runner: s.Runner, State: st.Name()})
 	}
+	// A release or sweep is an admission tick: close stale waits and give a
+	// freed slot to the oldest runnable waiter without waiting for another verb.
+	_, _ = c.Queue.AdmitWaiting(ctx)
 	return out
 }
 

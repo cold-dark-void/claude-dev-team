@@ -59,6 +59,10 @@ func (e *boardEntry) fold(evs []journal.Event) {
 func newBoardEntry(evs []journal.Event) (*boardEntry, error) {
 	st, err := journal.Replay(evs)
 	if err != nil {
+		// One inconsistent run is a raw row, not a failed whole board.
+		st, _ = journal.ReplayRaw(evs)
+	}
+	if st == nil {
 		return nil, err
 	}
 	e := &boardEntry{st: st}
@@ -170,6 +174,9 @@ func (c *Chief) refreshBoard(ctx context.Context) error {
 		e := bc.entries[runID]
 		st, err := journal.ReplayFrom(e.st, tail)
 		if err != nil {
+			st, _ = journal.ReplayRawFrom(e.st, tail)
+		}
+		if st == nil {
 			bc.resetLocked()
 			return err
 		}

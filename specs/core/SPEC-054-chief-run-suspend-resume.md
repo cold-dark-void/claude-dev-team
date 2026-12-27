@@ -167,7 +167,10 @@ suspend unloads, pause does not.
   and at most one live attempt per ticket is resumed (`SPEC-068 ### CDT-920`
   AC2/AC3/AC6; CDT-920). The Chief UI gates the verbs on state,
   renders `suspended` with its own mark, label, and one status colour, and
-  shows a refusal as a distinct UI-visible error.
+  shows a refusal as a distinct UI-visible error. `SPEC-068 ### CDT-921` AC2
+  amends the replay assumption for this verb: Suspend and Stop on a
+  replay-failing run append their raw state row and close the slot without a
+  successful full replay.
 - **M9 — One spawn path, one interface (AC2, AC7).** The park and the resume
   reach the runner through the agent's supervision and its shim, never a
   second loop; every UI read of the park stays journal-derived over

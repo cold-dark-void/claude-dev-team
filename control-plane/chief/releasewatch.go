@@ -3,6 +3,7 @@ package chief
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
 )
 
 // modulePathSegment is the repo-relative root a CI log's package path and
@@ -535,6 +537,19 @@ func releaseEpisodeStopped(st *journal.State) bool {
 		st.Halt.Reason == journal.ReasonOperatorHalt
 }
 
+// releaseStateOf keeps a replay-failing release episode readable for the watch;
+// ordinary runs retain the fail-closed stateOf reading.
+func (c *Chief) releaseStateOf(ctx context.Context, runID string) *journal.State {
+	if st := c.stateOf(ctx, runID); st != nil {
+		return st
+	}
+	raw, _ := run.New(c.eng, runID).RawState(ctx)
+	if raw == nil || raw.EventCount == 0 {
+		return nil
+	}
+	return raw
+}
+
 // releaseEpisodeOf is the one fold every reader of the post-release readings
 // calls — the board row, the run detail, the full-read fallback — so all three
 // answer the same release, tickets, steps, and open question off the same
@@ -621,7 +636,7 @@ func (c *Chief) advanceReleaseStep(ctx context.Context, steps []ReleaseStep,
 // a condition that returns after its question cleared asks again.
 func (c *Chief) askReleaseOperator(ctx context.Context, ep releaseRef,
 	step, cond, text string) (int64, bool, error) {
-	steps := releaseStepsOf(c.stateOf(ctx, releaseEpisodeRunID(ep.Version)))
+	steps := releaseStepsOf(c.releaseStateOf(ctx, releaseEpisodeRunID(ep.Version)))
 	if _, open := releaseQuestionOf(steps); open {
 		// One standing question per episode: the newest ask is the operator's
 		// reading, and a second ask of the same condition is the same page.
@@ -844,7 +859,7 @@ func (c *Chief) scanReleaseWatchPass(ctx context.Context) (ReleaseReport, error)
 		return ReleaseReport{Reason: reason}, nil
 	}
 	ep := releaseEpisodeRunID(rel.Version)
-	st := c.stateOf(ctx, ep)
+	st := c.releaseStateOf(ctx, ep)
 	steps := releaseStepsOf(st)
 	if st != nil && st.Terminal {
 		return ReleaseReport{RunID: ep, Release: rel, Steps: steps}, nil
@@ -875,7 +890,7 @@ func (c *Chief) scanReleaseWatchPass(ctx context.Context) (ReleaseReport, error)
 	if err := c.supersedeOlderEpisodes(ctx, rel); err != nil {
 		return ReleaseReport{RunID: ep, Release: rel}, err
 	}
-	steps = releaseStepsOf(c.stateOf(ctx, ep))
+	steps = releaseStepsOf(c.releaseStateOf(ctx, ep))
 
 	// A standing question is the operator's: no leg runs past it. The leg the
 	// question names is the condition it asked about, so that leg alone is
@@ -886,7 +901,7 @@ func (c *Chief) scanReleaseWatchPass(ctx context.Context) (ReleaseReport, error)
 		if err != nil {
 			return ReleaseReport{RunID: ep, Release: rel, Steps: asked}, err
 		}
-		steps = append(releaseStepsOf(c.stateOf(ctx, ep)), asked...)
+		steps = append(releaseStepsOf(c.releaseStateOf(ctx, ep)), asked...)
 		if _, open := releaseQuestionOf(steps); open {
 			if err := c.pageReleaseQuestion(ctx, rel, q.Seq, q.Detail); err != nil {
 				return ReleaseReport{RunID: ep, Release: rel}, err
@@ -897,7 +912,7 @@ func (c *Chief) scanReleaseWatchPass(ctx context.Context) (ReleaseReport, error)
 		if blocked {
 			return ReleaseReport{RunID: ep, Release: rel, Steps: asked}, nil
 		}
-		steps = releaseStepsOf(c.stateOf(ctx, ep))
+		steps = releaseStepsOf(c.releaseStateOf(ctx, ep))
 	}
 
 	// AC2–AC4: the CI leg.
@@ -1039,7 +1054,7 @@ func (c *Chief) supersedeOlderEpisodes(ctx context.Context, rel releaseRef) erro
 		if version == "" || !releaseVersionOlder(version, rel.Version) {
 			continue
 		}
-		st := c.stateOf(ctx, id)
+		st := c.releaseStateOf(ctx, id)
 		if st == nil || st.Terminal || releaseEpisodeStopped(st) {
 			continue
 		}
@@ -1906,7 +1921,7 @@ func (c *Chief) deployRelease(ctx context.Context, rel releaseRef,
 // carries costs no verb, so a replay repeats nothing; the spawn of a child that
 // refused to start is the one act it retries, under its own key.
 func (c *Chief) runDeployLeg(ctx context.Context, rel releaseRef) ([]ReleaseStep, error) {
-	if st := c.stateOf(ctx, releaseEpisodeRunID(rel.Version)); st != nil && st.Terminal {
+	if st := c.releaseStateOf(ctx, releaseEpisodeRunID(rel.Version)); st != nil && st.Terminal {
 		return nil, nil
 	}
 	steps := c.releaseSteps(ctx, rel)
@@ -2441,7 +2456,7 @@ func (c *Chief) deploySetupBound() time.Duration {
 // not in the list the leg was handed (AC7: every run the leg parked is resumed
 // before the question).
 func (c *Chief) releaseSteps(ctx context.Context, rel releaseRef) []ReleaseStep {
-	return releaseStepsOf(c.stateOf(ctx, releaseEpisodeRunID(rel.Version)))
+	return releaseStepsOf(c.releaseStateOf(ctx, releaseEpisodeRunID(rel.Version)))
 }
 
 // suspendActiveRuns suspends every active run the deploy must not upgrade
@@ -2542,6 +2557,27 @@ func (c *Chief) suspendActiveRuns(ctx context.Context, rel releaseRef,
 	return suspended, nil
 }
 
+// skipDeployRun journals one deploy skip and adds a newly landed row to both
+// the current record and the pass's output.
+func (c *Chief) skipDeployRun(ctx context.Context, rel releaseRef, steps, out *[]ReleaseStep,
+	runID, detail string) error {
+	key := resumeSkippedKey + runID
+	if releaseHasStep(*steps, stepResume, key) {
+		return nil
+	}
+	step, landed, _, err := c.advanceReleaseStep(ctx, *steps, ReleaseStepRequest{
+		Episode: rel, Step: stepResume, Outcome: "skipped", KeyDetail: key, Detail: detail,
+	}, nil)
+	if err != nil {
+		return err
+	}
+	if landed {
+		*out = append(*out, step)
+		*steps = append(*steps, step)
+	}
+	return nil
+}
+
 // resumeDeployRuns resumes the runs the deploy parked — every run the record
 // carries as suspended, plus the runs the leg parked this tick whose rows the
 // caller handed in (AC7: a parked run is never left behind a question) — and
@@ -2581,20 +2617,9 @@ func (c *Chief) resumeDeployRuns(ctx context.Context, rel releaseRef,
 	ids = append(ids, extra...)
 	for _, runID := range ids {
 		if newer, ok := skipped[runID]; ok {
-			key := resumeSkippedKey + runID
-			if releaseHasStep(steps, stepResume, key) {
-				continue
-			}
-			step, landed, _, err := c.advanceReleaseStep(ctx, steps, ReleaseStepRequest{
-				Episode: rel, Step: stepResume, Outcome: "skipped", KeyDetail: key,
-				Detail: "run " + runID + " skipped; live attempt " + newer + " is selected",
-			}, nil)
-			if err != nil {
+			if err := c.skipDeployRun(ctx, rel, &steps, &out, runID,
+				"run "+runID+" skipped; live attempt "+newer+" is selected"); err != nil {
 				return out
-			}
-			if landed {
-				out = append(out, step)
-				steps = append(steps, step)
 			}
 			continue
 		}
@@ -2604,6 +2629,15 @@ func (c *Chief) resumeDeployRuns(ctx context.Context, rel releaseRef,
 		st := states[runID]
 		if st == nil {
 			st, err = c.actionState(ctx, runID)
+			if errors.Is(err, journal.ErrReplayInconsistent) {
+				// A replay-failing run is not live; its skip row answers the
+				// deploy's suspended set without resuming it (CDT-921 AC3).
+				if err := c.skipDeployRun(ctx, rel, &steps, &out, runID,
+					"run "+runID+" skipped; journal replay failed: "+err.Error()); err != nil {
+					return out
+				}
+				continue
+			}
 			if err != nil {
 				return out
 			}
@@ -3059,7 +3093,7 @@ func (c *Chief) closeReleaseEpisode(ctx context.Context, runID string) error {
 		switch st.Status {
 		case journal.StatusNew:
 			if err := appendEvent(journal.KindRunClaimed, journal.ClaimPayload{
-				Owner: "release-watch", Token: 1,
+				Owner: run.ReleaseWatchOwner, Token: 1,
 			}, "claim"); err != nil {
 				return err
 			}

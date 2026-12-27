@@ -232,6 +232,17 @@ func TestBoardShowsATakenOverRunRunningWithTheHaltCellClear(t *testing.T) {
 	if got := runIDsOf(rep.Taken); strings.Join(got, ",") != "r-stalled,r-stale" {
 		t.Fatalf("taken = %v, want both selected runs (%s)", got, joinReport(rep))
 	}
+	// Takeover can confirm on a resume or start intent before the adapter's
+	// stint row; wait for the proof this board assertion reads.
+	for _, id := range []string{"r-stalled", "r-stale"} {
+		deadline := time.Now().Add(10 * time.Second)
+		for stateOfRun(t, eng, id).Stint != 1 {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s never journaled stint 1", id)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
 
 	srv := httptest.NewServer(c.Handler())
 	t.Cleanup(srv.Close)
@@ -308,12 +319,10 @@ func TestGraphEndpointServesTheLifecycleJSON(t *testing.T) {
 			states++
 		}
 	}
-	// 14 run-states: claimed, running, the nine named halts (incl.
-	// handshake_failed, CDT-679, premise_undelivered, CDT-671, workflow_halt,
-	// CDT-690, and operator_ask, CDT-883), the suspended park (SPEC-054 AC1),
-	// completed, failed.
-	if phases != 7 || states != 14 {
-		t.Errorf("vertices = %d phases, %d states, want 7 and 14", phases, states)
+	// 15 run-states: claimed, running, the ten named halts (including
+	// journal_inconsistent), the suspended park, completed, failed.
+	if phases != 7 || states != 15 {
+		t.Errorf("vertices = %d phases, %d states, want 7 and 15", phases, states)
 	}
 }
 

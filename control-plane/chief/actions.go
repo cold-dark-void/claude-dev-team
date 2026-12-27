@@ -2,6 +2,7 @@ package chief
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -47,7 +48,7 @@ type RetryRequest struct {
 // states refuse with ErrNotStoppable; an existing operator halt is idempotent
 // and writes no second row.
 func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
-	st, err := c.actionState(ctx, runID)
+	st, replayErr, err := c.actionStateForRecovery(ctx, runID)
 	if err != nil {
 		return StopResult{}, err
 	}
@@ -63,8 +64,25 @@ func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
 		st.Status != journal.StatusSuspended {
 		return StopResult{}, fmt.Errorf("%w: run %s is %s", ErrNotStoppable, runID, st.Name())
 	}
-	if err := c.Adapter.Stop(ctx, c.eng, runID, agent.DefaultGrace); err != nil {
-		return StopResult{}, err
+	stopErr := c.Adapter.Stop(ctx, c.eng, runID, agent.DefaultGrace)
+	if replayErr != nil {
+		if stopErr != nil && !errors.Is(stopErr, journal.ErrReplayInconsistent) {
+			return StopResult{}, stopErr
+		}
+		m := run.New(c.eng, runID)
+		if c.Now != nil {
+			m.Now = c.Now
+		}
+		m.Slots = c.Queue
+		owner := run.RawRecoveryOwner(st, st.Owner, run.ReleaseWatchOwner)
+		if err := m.HaltWithoutReplay(ctx, owner, st.Token, run.ReasonOperatorHalt,
+			"stopped by the operator during replay recovery"); err != nil {
+			return StopResult{}, err
+		}
+		return StopResult{RunID: runID, Halted: run.ReasonOperatorHalt}, nil
+	}
+	if stopErr != nil {
+		return StopResult{}, stopErr
 	}
 	return StopResult{RunID: runID, Halted: run.ReasonOperatorHalt}, nil
 }
@@ -389,6 +407,27 @@ func (c *Chief) actionState(ctx context.Context, runID string) (*journal.State, 
 		return nil, fmt.Errorf("%w: %s", ErrUnknownRun, runID)
 	}
 	return st, nil
+}
+
+// actionStateForRecovery keeps the full-replay error beside a raw projection.
+// Stop and Suspend use it only to select their no-replay write path; the other
+// action verbs keep the fail-closed actionState behavior.
+func (c *Chief) actionStateForRecovery(ctx context.Context, runID string) (*journal.State, error, error) {
+	st, replayErr := c.eng.RunState(ctx, runID)
+	if replayErr == nil {
+		if st.EventCount == 0 {
+			return nil, nil, fmt.Errorf("%w: %s", ErrUnknownRun, runID)
+		}
+		return st, nil, nil
+	}
+	raw, rawErr := run.New(c.eng, runID).RawState(ctx)
+	if raw == nil {
+		return nil, nil, rawErr
+	}
+	if raw.EventCount == 0 {
+		return nil, nil, fmt.Errorf("%w: %s", ErrUnknownRun, runID)
+	}
+	return raw, replayErr, nil
 }
 
 // resumeWork folds a run's journal into the two inputs the actions share: the

@@ -42,7 +42,7 @@ import (
 // in the run_suspended payload. A host with no such reading is the vacuous
 // check D4 records in the capability matrix: Chief.SuspendReport is nil.
 func (c *Chief) Suspend(ctx context.Context, runID string, force bool) (SuspendResult, error) {
-	st, err := c.actionState(ctx, runID)
+	st, replayErr, err := c.actionStateForRecovery(ctx, runID)
 	if err != nil {
 		return SuspendResult{}, err
 	}
@@ -63,6 +63,24 @@ func (c *Chief) Suspend(ctx context.Context, runID string, force bool) (SuspendR
 	lost, err := c.suspendBlockers(ctx, runID)
 	if err != nil {
 		return SuspendResult{}, err
+	}
+	if replayErr != nil {
+		if len(lost) > 0 && !force {
+			return SuspendResult{}, fmt.Errorf("%w: %s ends %s; suspend refuses them by name, "+
+				"and force=true records them and parks the run",
+				ErrSuspendBlocked, runID, blockerList(lost))
+		}
+		m := run.New(c.eng, runID)
+		if c.Now != nil {
+			m.Now = c.Now
+		}
+		m.Slots = c.Queue
+		payload := journal.SuspendPayload{Forced: len(lost) > 0,
+			Detail: "suspended by the operator during replay recovery", Lost: lost}
+		if err := m.SuspendWithoutReplay(ctx, st.Owner, st.Token, payload); err != nil {
+			return SuspendResult{}, err
+		}
+		return SuspendResult{RunID: runID, Suspended: true, Forced: payload.Forced, Lost: lost}, nil
 	}
 	if len(lost) > 0 && !force {
 		return SuspendResult{}, fmt.Errorf("%w: %s ends %s; suspend refuses them by name, "+

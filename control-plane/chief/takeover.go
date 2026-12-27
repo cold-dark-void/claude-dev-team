@@ -69,6 +69,11 @@ func (c *Chief) takeoverSet(ctx context.Context) ([]takeoverCandidate, error) {
 		}
 		st, err := c.runState(ctx, id)
 		if err != nil {
+			// Only a replay failure suppresses a candidate. Other read errors
+			// fail the scan rather than hiding them as an empty selection.
+			if errors.Is(err, journal.ErrReplayInconsistent) {
+				continue
+			}
 			return nil, err
 		}
 		lease, hasLease, err := c.leaseFor(ctx, id)

@@ -199,46 +199,62 @@ func (m *Machine) ClaimWithPremise(ctx context.Context, owner, ticket, workflow,
 		if st.IsTerminal() {
 			return fmt.Errorf("%w: run %s is %s", journal.ErrTerminalState, m.runID, st.Name())
 		}
-		limit, _, err := m.stallLimit(model)
-		if err != nil {
+		token, err = m.claimInTx(ctx, tx, st, journal.ClaimPayload{
+			Owner: owner, Ticket: ticket, Workflow: workflow, Model: model, Premise: premise,
+		}, model, true, func(ev journal.Event) error {
+			_, _, err := tx.AppendChecked(ctx, ev)
 			return err
-		}
-		tok, how, err := acquireLease(ctx, tx, m.runID, owner, st, limit, m.now())
-		if err != nil {
-			return err
-		}
-		token = tok
-
-		switch how {
-		case leaseTakeover:
-			ev, err := m.event(journal.KindLeaseAcquire,
-				journal.LeasePayload{Owner: owner, Token: tok, Reason: how})
-			if err != nil {
-				return err
-			}
-			_, _, err = tx.AppendChecked(ctx, ev)
-			return err
-		case leaseNew, leaseSelf:
-			if st.Status != journal.StatusNew {
-				// Already claimed by this owner: a re-claim writes nothing.
-				return nil
-			}
-			ev, err := m.event(journal.KindRunClaimed, journal.ClaimPayload{
-				Owner: owner, Token: tok, Ticket: ticket, Workflow: workflow, Model: model,
-				Premise: premise,
-			})
-			if err != nil {
-				return err
-			}
-			_, _, err = tx.AppendChecked(ctx, ev)
-			return err
-		}
-		return fmt.Errorf("%w: unknown lease acquisition %q", journal.ErrInvalid, how)
+		})
+		return err
 	})
 	if err != nil {
 		return 0, err
 	}
 	return token, nil
+}
+
+// claimInTx performs the lease and claim writes in the caller's transaction.
+// appendEvent selects checked or idempotent recovery writes; takeoverReturns
+// preserves ClaimWithPremise's return immediately after lease_acquire.
+func (m *Machine) claimInTx(ctx context.Context, tx *journal.Tx, st *journal.State,
+	claim journal.ClaimPayload, limitModel string, takeoverReturns bool,
+	appendEvent func(journal.Event) error) (int64, error) {
+	limit, _, err := m.stallLimit(limitModel)
+	if err != nil {
+		return 0, err
+	}
+	tok, how, err := acquireLease(ctx, tx, m.runID, claim.Owner, st, limit, m.now())
+	if err != nil {
+		return 0, err
+	}
+	claim.Token = tok
+	if how == leaseTakeover {
+		ev, err := m.event(journal.KindLeaseAcquire,
+			journal.LeasePayload{Owner: claim.Owner, Token: tok, Reason: how})
+		if err != nil {
+			return 0, err
+		}
+		if err := appendEvent(ev); err != nil {
+			return 0, err
+		}
+		if takeoverReturns {
+			return tok, nil
+		}
+	} else if how != leaseNew && how != leaseSelf {
+		return 0, fmt.Errorf("%w: unknown lease acquisition %q", journal.ErrInvalid, how)
+	}
+	if st.Status != journal.StatusNew {
+		// Already claimed by this owner: a re-claim writes nothing.
+		return tok, nil
+	}
+	ev, err := m.event(journal.KindRunClaimed, claim)
+	if err != nil {
+		return 0, err
+	}
+	if err := appendEvent(ev); err != nil {
+		return 0, err
+	}
+	return tok, nil
 }
 
 // Start moves claimed → running and journals the stall limit the watchdog uses.
@@ -369,11 +385,12 @@ func (m *Machine) Progress(ctx context.Context, owner string, token int64,
 
 // Named halt states (AC6).
 const (
-	ReasonStalled         = "stalled"
-	ReasonLeaseLost       = "lease_lost"
-	ReasonReconcileFailed = "reconcile_failed"
-	ReasonBudgetExhausted = "budget_exhausted"
-	ReasonOperatorHalt    = "operator_halt"
+	ReasonStalled             = "stalled"
+	ReasonLeaseLost           = "lease_lost"
+	ReasonReconcileFailed     = "reconcile_failed"
+	ReasonBudgetExhausted     = "budget_exhausted"
+	ReasonOperatorHalt        = "operator_halt"
+	ReasonJournalInconsistent = "journal_inconsistent"
 	// ReasonHandshakeFailed is the named halt of a host session that never
 	// opened: the client sent its handshake (SPEC-044 CDT-679) and the host
 	// refused, died, or stayed silent past the bounded wait. The takeover
@@ -707,7 +724,7 @@ func (m *Machine) Repair(ctx context.Context, owner string, token int64,
 	return err
 }
 
-// Complete moves running → completed, releases the lease, and carries a
+// Complete moves running or suspended → completed, releases the lease, and carries a
 // decision-card reference when the caller supplies one. A second Complete is
 // refused: the run completes exactly once (AC7).
 //
@@ -750,7 +767,7 @@ func (m *Machine) Complete(ctx context.Context, owner string, token int64,
 }
 
 // Fail moves the run to failed and releases the lease. It is legal from
-// claimed, running, and any halt state.
+// claimed, running, suspended, and any halt state.
 func (m *Machine) Fail(ctx context.Context, owner string, token int64, reason string) error {
 	if reason == "" {
 		return fmt.Errorf("%w: run_failed needs a reason", journal.ErrInvalid)
