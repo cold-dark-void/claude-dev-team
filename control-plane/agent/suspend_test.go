@@ -73,6 +73,187 @@ func TestSuspendEndsTheSupervisionAndTheRunner(t *testing.T) {
 	}
 }
 
+// MUST/CDT-919 AC8: a suspended child exit cleans up without writing through
+// the lease that SuspendClose already released, and leaves the correction queued.
+func TestRunnerExitSuspendedQueuedSteerRemovesRunFiles(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-919-SUSPENDED-EXIT"
+	ctx := context.Background()
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	a := nativeAgent()
+	token, err := m.Claim(ctx, a.owner(), "CDT-919", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, a.owner(), token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.Intent(ctx, a.owner(), token, "agent:steer:"+runID+"#1", EffectSteer,
+		map[string]any{"message": acpPromptFrame(7, "sess-cdt919", "queued before suspend")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendSteerLine(runID, 1, "queued before suspend"); err != nil {
+		t.Fatal(err)
+	}
+	proc, err := a.Runner.Start(Spec{Command: "sh", Args: []string{"-c", "exit 0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePIDRecord(runID, pidRecord{RunnerPID: proc.PID(), SupervisorPID: os.Getpid(), RunnerType: RunnerNative}); err != nil {
+		t.Fatal(err)
+	}
+	exitErr := proc.Wait()
+	if err := m.SuspendClose(ctx, a.owner(), token, 0, "", nil,
+		journal.SuspendPayload{Detail: "suspended by the operator"}); err != nil {
+		t.Fatalf("suspend fold: %v", err)
+	}
+	if err := a.runnerExit(ctx, m, token, runID, proc, exitErr, &handshake{}, nil); err != nil {
+		t.Fatalf("runnerExit: %v", err)
+	}
+	if rec, err := readPIDFile(runID); err != nil || rec.RunnerPID != 0 {
+		t.Fatalf("pid record survived suspended runner exit: %+v, %v", rec, err)
+	}
+	if _, err := os.Stat(steerPath(runID)); !os.IsNotExist(err) {
+		t.Fatalf("steer file survived suspended runner exit: %v", err)
+	}
+	st := state(t, eng, runID)
+	if st.Name() != "suspended" {
+		t.Fatalf("state = %s, want suspended", st.Name())
+	}
+	if got := PendingResumeCorrections(st); len(got) != 1 {
+		t.Fatalf("queued corrections = %d, want 1", len(got))
+	}
+}
+
+// MUST/CDT-919 AC8: suspended cleanup remains available when CDT-921's raw
+// recovery projection can read a journal that full replay rejects.
+func TestCDT921SuspendedLeaseLossUsesRawState(t *testing.T) {
+	eng := newEngine(t)
+	const runID = "CDT-919-RAW-SUSPENDED"
+	ctx := context.Background()
+	m := run.New(eng, runID)
+	token, err := m.Claim(ctx, "runner-a", "CDT-919", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "runner-a", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SuspendClose(ctx, "runner-a", token, 0, "", nil, journal.SuspendPayload{}); err != nil {
+		t.Fatal(err)
+	}
+	bad, err := journal.NewEvent(runID, journal.KindSideEffect, journal.Effect{
+		Effect: "cdt921.unknown", IntentSeq: 999999, Outcome: json.RawMessage(`{}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Append(ctx, bad); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.State(ctx); err == nil {
+		t.Fatal("full replay accepted the damaged journal")
+	}
+	raw, rawErr := m.RawState(ctx)
+	if raw == nil || rawErr == nil || !raw.IsSuspended() || raw.Suspend == nil {
+		t.Fatalf("raw state = %+v, %v; want suspended state beside the replay error", raw, rawErr)
+	}
+	spawnSeq := raw.Suspend.Seq - 1
+	if !suspendedLeaseLoss(m, token, &spawnSeq) {
+		t.Fatal("suspended lease loss was not recognized from the raw state")
+	}
+	if suspendedLeaseLoss(m, token+1, &spawnSeq) {
+		t.Fatal("suspended lease loss accepted a different token")
+	}
+}
+
+type cdt919AdoptedProc struct {
+	*spyProcess
+	steerStarted chan struct{}
+	releaseSteer chan struct{}
+	detached     bool
+	stopped      bool
+}
+
+func (p *cdt919AdoptedProc) Steer(string) error {
+	p.steerStarted <- struct{}{}
+	<-p.releaseSteer
+	return nil
+}
+
+func (p *cdt919AdoptedProc) Stop(time.Duration) error {
+	if p.detached {
+		return errors.New("detached shim connection")
+	}
+	p.stopped = true
+	return p.spyProcess.Stop(0)
+}
+
+func (p *cdt919AdoptedProc) Detach() { p.detached = true }
+
+// MUST/CDT-919 AC8: a delivery-leg lease loss unloads an adopted runner before
+// the error path can detach its shim connection.
+func TestSuperviseSuspendedContinueUnloadsAdoptedRunnerBeforeDetach(t *testing.T) {
+	eng := newEngine(t)
+	runID := "CDT-919-SUSPENDED-CONTINUE"
+	ctx := context.Background()
+	m := run.New(eng, runID)
+	m.Getenv = func(string) string { return stallLimit }
+	a := &Agent{Diagnostics: io.Discard}
+	token, err := m.Claim(ctx, a.owner(), "CDT-919", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, a.owner(), token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	proc := &cdt919AdoptedProc{
+		spyProcess:   &spyProcess{done: make(chan error, 1)},
+		steerStarted: make(chan struct{}, 1),
+		releaseSteer: make(chan struct{}),
+	}
+	if err := writePIDRecord(runID, pidRecord{RunnerPID: proc.PID(), SupervisorPID: os.Getpid(), RunnerType: RunnerNative}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- a.supervise(ctx, m, token, runID, proc, &premiseDelivery{done: true},
+			&continueDelivery{text: "resume", frame: func(sessionID, text string, seq int) (string, bool) {
+				return acpPromptFrame(seq, sessionID, text), true
+			}}, &handshake{}, nil, true, 0)
+	}()
+	select {
+	case <-proc.steerStarted:
+	case <-time.After(5 * time.Second):
+		close(proc.releaseSteer)
+		t.Fatal("the continue frame was not written")
+	}
+	if err := m.SuspendClose(ctx, a.owner(), token, 0, "", nil,
+		journal.SuspendPayload{Detail: "suspended by the operator"}); err != nil {
+		close(proc.releaseSteer)
+		t.Fatalf("suspend fold: %v", err)
+	}
+	close(proc.releaseSteer)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("supervise: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("supervision did not finish after the lease loss")
+	}
+	if !proc.stopped {
+		t.Error("the adopted runner was not stopped after its shim detached")
+	}
+	if proc.detached {
+		t.Error("the adopted runner detached before the parked unload")
+	}
+	if rec, err := readPIDFile(runID); err != nil || rec.RunnerPID != 0 {
+		t.Fatalf("pid record survived suspended delivery cleanup: %+v, %v", rec, err)
+	}
+}
+
 // AC7 (SPEC-054): the operator's Stop reaches a parked run. The park's unload
 // ended the runner, removed the run files, and dropped the lease, so the verb
 // signals nothing and writes no slot row: it lands the named halt alone.

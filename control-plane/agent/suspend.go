@@ -54,6 +54,21 @@ func parkedAfter(st *journal.State, spawnSeq int64) bool {
 	return st.Suspend != nil && st.Suspend.Seq > spawnSeq
 }
 
+// suspendedLeaseLoss reports whether the run is suspended under this token.
+// A nil spawnSeq skips the park-position fence for runner exits. A replay
+// failure falls back to RawState; a non-nil raw projection is usable beside
+// its replay error.
+func suspendedLeaseLoss(m *run.Machine, token int64, spawnSeq *int64) bool {
+	st, err := m.State(context.Background())
+	if err != nil {
+		st, _ = m.RawState(context.Background())
+	}
+	if st == nil || !st.IsSuspended() || st.Token != token {
+		return false
+	}
+	return spawnSeq == nil || parkedAfter(st, *spawnSeq)
+}
+
 // unloadParkedRunner ends a parked run's runner and drops its live-process
 // records. The stop goes through the runner's own route: a shim-supervised run
 // ends with its shim, so the transient scope ends and the socket file goes with

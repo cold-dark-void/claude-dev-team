@@ -10,7 +10,7 @@
 
 ## Overview
 
-`bash control-plane/test.sh` went red on master `884d650e` (CDT-855-r2 ship gate, 2026-12-18) and halted two more ship gates (CDT-854-r2 S84, CDT-883 S97) only under the council's `TMPDIR`, passing when re-run in isolation. Two independent root causes, both in tests, neither in product code:
+`bash control-plane/test.sh` went red on master `884d650e` (CDT-855-r2 ship gate, 2026-12-18) and halted two more ship gates (CDT-854-r2 S84, CDT-883 S97) only under the council's `TMPDIR`, passing when re-run in isolation. The first two root causes were in tests; CDT-919 subsequently proved a suspended-lease cleanup bug in product code:
 
 - **Long-`TMPDIR` socket path.** Test fixtures build unix sockets under `t.TempDir()` / `os.MkdirTemp("", …)`, which resolve under `$TMPDIR`. The council's verify recipe sets `TMPDIR` to a `mktemp -d "$CACHE_DIR/verify.XXXXXX"` directory (`skills/council/prompts/investigator.md` line 105) — 43 bytes on this box (`/tmp/council-cache-ABCDEFGH/verify.ABCDEFGH`). Go's per-test directory appends `/<TestName><rand>/NNN`, so paths reach 110–113 bytes and pass the 108-byte `sockaddr_un` limit; `net.Listen("unix", path)` fails `bind: invalid argument`, the `Serve` error is discarded, and the test's readiness loop dials until its deadline and fails. Failing names: `TestSuspendBlockersReadsTheRunnersBoundary`, `TestSuspendBlockersIsVacuousWithoutAReading`, `TestCdt874ShimIdleStatusTriStateAndWriteClear`, `TestCdt874ShimIdleSurvivesDetachGapAndReattach`.
 - **Decoupled shipped-leg tick measurement.** `TestSuperviseShippedLegWaitsForThePushAndTheCurrentTurnEnd` counted poll ticks by wall-clock stamps against `turnedAt := time.Now()` taken after `writeCaptureFrames`. Under load the test goroutine is preempted between the write and `turnedAt`, the closing tick's `PollTick` stamp lands before `turnedAt`, and the test reads 0 ticks (`the shipped close consumed 0 poll tick(s) after the ended turn stood`, `agent_test.go:6871` in the 2026-12-18 report). The tick-count/channel form now on the branch still counts a poll tick that straddles the frame write (evaluated before the write, seam call after the base read), yielding 2 ticks under preemption. The measurement is not causally bound to the frame write.
@@ -108,12 +108,102 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
 
 - **AC6.** [process] Release fold: one patch with `/release`, subject ending `(CDT-911)`; no run journal, `.db` file, render, or file whose name is shell or SQL text is committed; no new Linear projects or tickets; decision-card provenance: a card recording an answer the driver relayed as a correction uses actor `claude-opus-driver` and `decided_by: operator`, a gate autopilot passes stays `decided_by: auto`, and no card uses `decided_by: user`.
 
+### CDT-919
+
+- **AC1.** `TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate`
+  (`control-plane/chief/cdt885_resume_integration_test.go`) waits for the
+  suspended run's unload on the unload event, not a fixed short wall-clock
+  poll: the fake host seam (`cdt860Seam`) signals when that run's supervision
+  returns — the supervisor stopped the runner and removed the run's
+  `.claude/runs/agent/<runID>.pid` record before returning — and the test
+  blocks on that signal before it asserts the replayed state is `suspended`
+  and the pid record is gone; the fail bound scales with the suite's load and
+  names the state and pid-record readings it last saw. No fixed 10 s deadline
+  poll remains for the unload. Pre-fix evidence (2026-12-27, worktree base
+  `65dd079c`, go1.27.5): under two-CPU contention (`taskset -c 0,1` with 8
+  busy loops pinned to CPUs 0,1) the test fails
+  `cdt885_resume_integration_test.go:81: run never unloaded: state=suspended ready=true`
+  at the fixed 10 s poll — the exact CI failure.
+  Verify: bash control-plane/test.sh
+
+- **AC2.** Every other fixed short wall-clock bound on this test's own path
+  scales with the suite's load through one shared test helper, or waits on
+  its event: `cdt860AwaitPhase`'s phase-line wait, `awaitJournaledSession`,
+  `cdt855WaitCorrections`, the 12 s corrections-injected poll, the `StartWait`
+  in `cdt860S118Chief`, and the 1 s
+  `SteerQueueWait`/`PremiseTurnBeginWait`/`SteerAnswerWait` seam values the
+  test pins. A loaded CI container must not close a queued correction
+  `failed`, time out a spawn phase, or miss the unload because of a fixed
+  1 s/10 s/12 s/20 s bound. Pre-fix contention evidence: at the same two-CPU
+  load the test fails `spawn 2 never reached its phase line: "ready 1\n"`
+  (`cdt885_resume_integration_test.go:90`, fixed 20 s) and
+  `corrections never read n=2 state=queued … State:failed … Error: no delivery within 1s: the queued correction was never written to the …`
+  (line 68, the 1 s `SteerQueueWait` seam). No test skipped, deleted, or
+  marked flaky; no retry mask.
+  Verify: bash control-plane/test.sh
+
+- **AC3.** The test keeps its bite unchanged: one resume prompt frame carries
+  both correction texts in order (`first queued correction` before
+  `second queued correction`), each correction text occurs exactly once across
+  the recorded frames, every carried correction closes `injected` on the
+  resume turn's witness, and the resume prompt carries no serialized
+  `{"jsonrpc"` wire text. A mutation that drops either queued correction from
+  the resume prompt, or emits a duplicate prompt frame for a correction, fails
+  the test; the exact mutation and failing output are recorded in Validation.
+  No assertion is weakened.
+  Verify: bash control-plane/test.sh
+
+- **AC4.** [process] Repeat proof: `cd control-plane && go test -count=20 -run
+  '^TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate$' ./chief/`
+  passes 20/20; the same 20-run command passes 20/20 under two-CPU contention
+  (8 busy loops pinned to CPUs 0,1, where the pre-fix test failed 2 of 3 runs);
+  and `bash control-plane/test.sh` (Go lane `go test ./... -count=1` at the
+  default `-p`) exits 0.
+
+- **AC5.** [process] CI stays green: the `control-plane` job (`go build ./... &&
+  go vet ./... && go test ./...` in the G-02 golang image) passes on the push
+  with no rerun needed.
+
+- **AC6.** [process] Shipped as one patch with `/release`, subject ending
+  `(CDT-919)`; no run journal, `.db` file, render, or file whose name is shell
+  or SQL text is committed; no new Linear projects or tickets; decision-card
+  provenance: a card recording an answer the driver relayed as a correction
+  uses actor `claude-opus-driver` and `decided_by: operator`, a gate autopilot
+  passes stays `decided_by: auto`, and no card uses `decided_by: user`.
+
+- **AC7.** Scope is the target test and its helpers plus the proven supervisor
+  bug fix and its regression test: the diff touches
+  `control-plane/chief/cdt885_resume_integration_test.go`, the required Chief
+  test helpers, `control-plane/agent/agent.go`, and
+  `control-plane/agent/suspend_test.go`. The driver approved this wider scope
+  after the suspended-exit product bug was proven. No assertion weakened; no
+  skip, delete, or flaky marker; no UI change, so no render review.
+
+- **AC8.** The supervisor finishes the suspended unload when a journal write
+  loses the lease after `SuspendClose`: `runnerExit` removes the run's
+  pid/steer files and returns nil when `closeOpenSteers` returns
+  `journal.ErrNoLease`; the `supervise` boundary handles the same error from a
+  delivery leg by re-reading the suspended state with the original token and
+  park position, stopping the runner, removing the files, and returning nil.
+  An adopted loop-leg runner is stopped before its error path can detach the
+  shim connection. No terminal row or queued-correction close is written; the
+  state stays `suspended` and the correction remains pending for resume.
+  Verify: bash control-plane/test.sh
+
+- **AC9.** [process] Contention regression proof: with the product fix
+  temporarily removed, `TestRunnerExitSuspendedQueuedSteerRemovesRunFiles`
+  fails all 20 runs and the existing CDT-885 resume test fails 4 of 20 runs
+  under two-CPU contention (8 busy loops pinned to CPUs 0,1), with
+  `journal: no lease row` / `run never unloaded: state=suspended ready=true`.
+  With the final fix both tests pass 20/20 under the same contention and pass
+  the normal count-20 proofs; exact commands and outputs are in Validation.
+
 ## Scope notes
 
 - Scope is the named flaky tests plus any other test in `control-plane/` that fails for the same root cause (operator answer 1). No new Linear projects or tickets.
 - AC4 carries the long-`TMPDIR` run at the council's length (operator answer 2); the council recipe sets `TMPDIR` to `mktemp -d "$CACHE_DIR/verify.XXXXXX"`, measured 43 bytes here.
 - Measured socket-fixture population that binds a unix socket: `agent/suspend_test.go`, `agent/shim_test.go`, `shim/cdt874_test.go`, `shim/shim_test.go`, `chief/cdt874_c5_test.go`, `chief/shim_test.go`, `cmd/chiefd/*_test.go`. The sweep also covers every test whose `DEVTEAM_MROOT` temp root feeds `shim.SocketPath`.
-- Non-goals: no production behavior change, no rise of any readiness timeout or deadline, no bind/dial retry mask, no new tickets or projects.
+- Non-goals: no production behavior change outside the proven suspended-lease cleanup, no rise of any readiness timeout or deadline, no bind/dial retry mask, no new tickets or projects.
 - Follow-ups found at scope time: none.
 - CDT-891 scope-time evidence (2026-12-21): the 2026-12-21 CDT-859 ship-gate council ran on `feat/CDT-859` commit `9fe6f391`, whose merge base with master is `faabb856` (v2.10.11) and which does not contain CDT-866 (no `control-plane/internal/testutil/sockroot.go` on `9fe6f391`). Its logs show `t.TempDir()` socket paths under `/tmp/council-cache-XFAUiwx4/verify.*` (`.../TestCdt874ShimIdle.../001/shim.sock`) and `bind: invalid argument` — the long-`TMPDIR` root cause CDT-866 fixed. On master `07f34930` (with CDT-866) one full-suite run under council-length `TMPDIR` exited 0 (430.8 s).
 - CDT-891 root cause on master (2026-12-21): under CPU saturation (48 busy loops on 32 cores), the two shim idle tests fail 2/30 runs with `status idle = false, want true` at `cdt874_test.go:129,157,173`. `server.write` calls `s.idle.clear()` after `io.WriteString(s.stdin, data)`; a runner reply frame decoded by the stdout pump while the handler is preempted is wiped by that clear. The two agent tests passed 20/20 under 40 busy loops; their wall-clock wait is `startShimServe`'s 10 s readiness poll.
@@ -182,6 +272,25 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
   while the test's `before` snapshot predates the child, so the startup row is
   read as a shutdown write.
 - CDT-911 follow-ups found at scope time: none.
+- CDT-919 spec choice (2026-12-27): the ACs land in SPEC-060 (test hermeticity
+  under load and the proven suspended-lease cleanup bug) and leave SPEC-066
+  `### CDT-885` AC6 as the behavior contract under test without amendment.
+- CDT-919 scope (DRIVER-RULING-919-SCOPE-1): retain the drafted event wait and
+  load-scaled bounds, and fix the proven product bug in `control-plane/agent`.
+  The fixed bounds were load-sensitive; the product root cause is a journal
+  write after `SuspendClose` releases the lease, which returns
+  `journal.ErrNoLease` before the supervisor removes the pid/steer records.
+  The final change covers both `runnerExit` and delivery-leg exits at the
+  supervision boundary. No UI work or renders.
+- CDT-919 product evidence (2026-12-27, worktree base `65dd079c`, go1.27.5):
+  the original fixed 10 s poll failed under two-CPU contention with
+  `run never unloaded: state=suspended ready=true`. Instrumentation then proved
+  that `SuspendClose` had released the lease while a delivery leg was still
+  writing: `deliverPremise` returned `journal: no lease row`, the supervision
+  returned that error, and the pid record remained. `runnerExit` has the same
+  missing-lease window through `closeOpenSteers`; the final regression covers
+  both paths.
+- CDT-919 follow-ups found at scope time: none.
 
 ## MUST
 
@@ -198,6 +307,10 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
 - When the painted web tree differs from the baseline, both render lanes MUST use the shared `SHOT_DIFF_SET` affected-frame manifest: every declared after/before pair MUST differ, and an empty manifest MUST fail closed. Frames outside the manifest MAY remain byte-identical; the unchanged-tree named pass applies only when the painted tree is identical.
 - The `cmd/chiefd` shutdown test's child chiefd MUST run with an isolated fixture `HOME` (no host `.grok` model config), so its startup watch passes make no live model-server probe and journal no unrelated row; the shutdown assertions MUST stay unchanged.
 - No CDT-911 fix may add a retry or longer sleep, raise a timeout, skip, delete, or mark flaky the test, or weaken an assertion.
+- The CDT-885 resume integration test MUST wait for the suspended run's unload on the unload event (the fake seam's supervision-end signal, or an equivalent event landing after the supervisor stopped the runner and removed the pid record), not a fixed short poll; any residual poll bound MUST scale with the suite's load.
+- No fixed short wall-clock bound (1 s, 10 s, 12 s, 20 s) MAY remain on the CDT-885 resume test's path; its phase, queue, answer, and start bounds MUST scale with the suite's load or wait on their event.
+- The CDT-885 resume test MUST keep its assertions (one ordered resume prompt carrying both corrections, each text once, each correction `injected`, no serialized wire frame); a mutation dropping or duplicating a queued correction MUST fail it.
+- After `SuspendClose` releases the lease, the supervisor MUST finish the suspended unload when a delivery or runner-exit write returns `journal.ErrNoLease`: remove the pid/steer records, return nil, and leave the queued correction pending for resume.
 
 ## Test
 
@@ -218,6 +331,10 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
 - `cd control-plane && go test ./cmd/chiefd -run 'TestChiefdShutdownJournalsNoRunEvent$' -count=20` — 20/20 pass, with and without `-race`.
 - `cd control-plane && go test ./... -p 8 -count=1` — exit 0 under parallel package load, the named test passing.
 - `bash control-plane/test.sh` — exit 0 (the ship-gate Go lane).
+- `cd control-plane && go test -count=20 -run '^TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate$' ./chief/` — 20/20 pass.
+- `for i in $(seq 1 8); do (taskset -c 0,1 yes > /dev/null &); done; taskset -c 0,1 go test -count=20 -run '^TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate$' ./chief/` — 20/20 pass under two-CPU contention (pre-fix: 2/3 fail at line 81).
+- Mutation runs for the CDT-885 resume test: one dropping a queued correction from the resume prompt and one emitting a duplicate prompt frame each fail the test; exact mutations and failing output recorded in Validation.
+- `bash control-plane/test.sh` — exit 0 (Go lane `go test ./... -count=1` at the default `-p`).
 
 ## Validation
 
@@ -444,6 +561,29 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
   (1.812 s); `-count=20 -race` → `ok` (23.421 s). Probe cancelled mid-flight: a
   fixture `HOME` pointing `sonnet` at a slow test HTTP server, SIGTERM 50 ms after
   serving → 4/4 runs rows `2 → 2` (no row), so no shutdown-code write.
+- CDT-919 adopted-runner hazard proof: before the cleanup-ordering fix, `cd control-plane && go test -count=1 -run '^TestSuperviseSuspendedContinueUnloadsAdoptedRunnerBeforeDetach$' ./agent/` → exit 1 with `the adopted runner was not stopped after its shim detached` and `the adopted runner detached before the parked unload`; after the fix the same command → exit 0 (`agent 0.351s`). The state/token/park check was assessed against same-run resume's live-pid refusal; new shell read loops carry EOF guards; supervisor cleanup waits are bounded.
+- CDT-919 red before the final product fix (2026-12-27, product diff temporarily
+  reverted and restored): direct `cd control-plane && taskset -c 0,1 go test
+  -count=20 -run '^TestRunnerExitSuspendedQueuedSteerRemovesRunFiles$' ./agent/`
+  → exit 1, all 20 iterations failed at `suspend_test.go:109` with
+  `runnerExit: journal: no lease row for run: CDT-919-SUSPENDED-EXIT`
+  (`FAIL ... 3.467s`). Existing CDT-885 `cd control-plane && taskset -c 0,1 go
+  test -count=20 -run '^TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate$' ./chief/`
+  → exit 1, 4/20 iterations failed at `cdt885_resume_integration_test.go:105`
+  with `run never unloaded: state=suspended ready=true` (`FAIL ... 148.801s`).
+- CDT-919 green after the final product fix: `cd control-plane && go test -count=20 -run '^TestRunnerExitSuspendedQueuedSteerRemovesRunFiles$' ./agent/` → `ok ... 1.638s`, exit 0; the same direct test under `taskset -c 0,1` with eight pinned `yes` loops → `ok ... 3.343s`, exit 0; `cd control-plane && go test -count=20 -run '^TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate$' ./chief/` → `ok ... 178.076s`, exit 0; the same CDT-885 test under the same contention → `ok ... 184.697s`, exit 0. The focused three-test command → `agent 0.287s`, `chief 9.181s`, exit 0.
+- CDT-919 full suite after the final product fix: `bash control-plane/test.sh` → exit 0 in
+  784.34s; Go `agent` 164.855s, `chief` 376.526s, and every shell lane passed.
+- CDT-919 mutation proofs on the final tree: dropping the second correction in
+  `control-plane/chief/actions.go` and running `cd control-plane && go test
+  -count=1 -run '^TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate$'
+  ./chief/` → exit 1 with `resume corrections never all injected` and the second
+  correction's `no delivery within 4s` (`FAIL ... 49.158s`, `DROP_CORRECTION_MUTATION_EXIT=1`); emitting a duplicate
+  continue frame in `control-plane/agent/prompt.go` with the same command → exit
+  1 with `more than one resume prompt carries both corrections` and two identical
+  id=2 prompts (`FAIL ... 9.212s`, `DUPLICATE_FRAME_MUTATION_EXIT=1`). Both mutations were reverted; `git diff --exit-code` on both sites → exit 0.
+
+- CDT-921 integration (2026-12-27, rebased onto `a76e01f5` v2.10.48): `suspendedLeaseLoss` falls back to `m.RawState` when full replay fails; `TestCDT921SuspendedLeaseLossUsesRawState` pins the replay-damaged suspended cleanup; focused CDT-919 tests, CDT-921 run/journal/agent stop-suspend tests, and both 20/20 two-CPU contention proofs pass. Release-state all-suites gate on `6a2f03c9`: `bash tools/run-all-tests.sh --jobs 8` → 227 PASS, 0 FAIL, 0 TIMEOUT, 0 QUARANTINED, 2 SKIP; `control-plane/test.sh` rc 0 (`go test ./... -count=1` all packages ok; shell lanes pass).
 
 ## Version History
 
@@ -454,3 +594,5 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
 | 2026-12-22 | CDT-893: scoped (light) — CI red since v2.10.16 because the `control-plane` job runs `go test ./...` as UID 0 in the G-02 image and `control-plane/chief/cdt888_ack_test.go:367` blocks the acknowledgment-record write with `os.Chmod(path, 0o444)`, which UID 0 writes through (reproduced under UID 0: `the verb answered 202 {"acknowledged":[3],"run_id":"CDT-888-ack-ro"} on a record it cannot write, want an error`). The companion `TestAcknowledgeWithAnUnreadableRecordKeepsPaging` (`0o000`) passes vacuously under UID 0. New `### CDT-893` AC1–AC6: the two ack tests make the record path a directory (root-proof `EISDIR`) with fail-fast probes and no chmod/mode bits (AC1/AC3); the tests keep the product assertions (error status not 2xx, unacknowledged correction, `needs_operator: true`, no product change) (AC2); the `control-plane/` sweep disposes every chmod/mode site, removes `TestOutputTailBoundedAndReadOnly`'s `0o444` chmod, limits the diff to `control-plane/` test files (AC4); the control-plane step passes as UID 0 in the same G-02 image with no `--user` (AC5, [process]); and one patch ships via `/release` with CI green on the release commit after push (AC6, [process]). |
 | 2026-12-24 | CDT-913: scoped (light) — run-box gate failures on unmodified master (`442dc684`): (a) the three live container tests fail because the session prelude's `setpriv --reuid=2000 --regid=2000` lands on host subuid 102000 under the rootless daemon (container uid 0 = host uid 2000), so it cannot write the host-owned bind mounts; (b) `test-chief-design-system.sh` AC9 reads `${TMPDIR}/CDT-890-renders` left by an earlier capture and fails `absent` in a fresh council `TMPDIR`. New `### CDT-913` AC1–AC5: fix the session uid resolution to land on the host node uid under rootful and rootless daemons with a deterministic pin, live assertions unchanged and named-reason skips only (AC1); the design-system lane renders its own set through the shared `test-shots-lib.sh` capture loop into a lane-owned dir, skipping only with a named missing renderer (AC2); `bash control-plane/test.sh` and `go test ./... -count=1` exit 0 on the run box (AC3, [process]); diff scope is the uid mapping, the container tests, the design-system lane, and the shared capture path (AC4); one patch via `/release`, no journal/`.db`/render/SQL-named file committed (AC5, [process]). Spec choice: SPEC-060, not SPEC-051; committed render fixtures rejected. |
 | 2026-12-25 | CDT-911: scoped (light) — `TestChiefdShutdownJournalsNoRunEvent` fails on the run box because the exec'd chiefd child inherits the host `HOME`, resolves `sonnet` through `$HOME/.grok/config.toml` to the live model server, and its first `Watch` pass journals `repair` `target: recovery:model_outage` when the server answers locked (9/10 runs `journal rows went 2 → 3`; passes 20/20 with empty fixture `HOME`, `-race` included). New `### CDT-911` AC1–AC6: the child runs with an isolated fixture `HOME` so no host model config read or live probe lands an unrelated row, assertions unchanged and no retry/sleep (AC1); 20 runs with and without `-race` (AC2); `go test ./... -p 8 -count=1` under parallel load (AC3, `Verify: bash control-plane/test.sh`); `bash control-plane/test.sh` exits 0 (AC4, [process]); scope is the test and shutdown path only, product change only if a shutdown event is proven (AC5); one patch via `/release` with no journal/`.db`/render/SQL-named file committed and decision-card provenance (AC6, [process]). Spec choice: SPEC-060; SPEC-044 M8/AC15 stays the contract under test. |
+| 2026-12-27 | CDT-919: scoped (light), then widened by DRIVER-RULING-919-SCOPE-1 — the CDT-885 resume test's fixed unload poll and other short bounds were load-sensitive, and contention instrumentation proved a product bug: a journal write after `SuspendClose` returns `journal.ErrNoLease` before pid/steer cleanup. New AC1–AC9 retain the event wait/load scaling and mutation proof, require `runnerExit` plus supervision-boundary missing-lease cleanup with queued corrections preserved, and require direct and CDT-885 red/green count-20 contention proofs plus the full suite. Spec choice: SPEC-060; SPEC-066 `### CDT-885` AC6 stays the behavior contract. |
+| 2026-12-27 | CDT-921 integration: rebased onto `a76e01f5` (v2.10.48); `suspendedLeaseLoss` now falls back to `m.RawState` when full replay fails. |

@@ -1238,7 +1238,23 @@ func inheritedDir() string {
 // this agent never owns (SPEC-044 CDT-840 AC1).
 func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 	runID string, proc Process, pd *premiseDelivery, cd *continueDelivery,
-	hs *handshake, ad *admission, adopted bool, spawnSeq int64) error {
+	hs *handshake, ad *admission, adopted bool, spawnSeq int64) (retErr error) {
+	adoptedReleaseLeg := ""
+	defer func() {
+		if !errors.Is(retErr, journal.ErrNoLease) {
+			return
+		}
+		if suspendedLeaseLoss(m, token, &spawnSeq) {
+			// SuspendClose released the lease after a delivery leg began. Finish
+			// the park's runner unload and live-process records.
+			a.unloadParkedRunner(runID, proc)
+			retErr = nil
+			return
+		}
+		if adoptedReleaseLeg != "" {
+			a.releaseAdopted(runID, proc, adoptedReleaseLeg, retErr)
+		}
+	}()
 	st, err := m.State(ctx)
 	if err != nil {
 		a.releaseEntryLeg(runID, proc, adopted, "read the run state", err)
@@ -1401,7 +1417,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 				if a.releaseLoopCancel(ctx, runID, proc, err) {
 					return ctx.Err()
 				}
-				a.releaseLoopLeg(runID, proc, adopted, "read the park", err)
+				adoptedReleaseLeg = a.releaseLoopLeg(runID, proc, adopted, "read the park", err)
 				return err
 			}
 			// The premise is the session's first turn, so it rides ahead of
@@ -1454,7 +1470,7 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 					if a.releaseLoopCancel(ctx, runID, proc, err) {
 						return ctx.Err()
 					}
-					a.releaseLoopLeg(runID, proc, adopted, "deliver the continue prompt", err)
+					adoptedReleaseLeg = a.releaseLoopLeg(runID, proc, adopted, "deliver the continue prompt", err)
 					return err
 				}
 				cd.done = settled
@@ -3256,6 +3272,14 @@ func (a *Agent) runnerExit(ctx context.Context, m *run.Machine, token int64,
 	// with "run ended". A halt that landed inside the guard leaves the close
 	// to Complete's ErrHaltOwnsTheClose fold (SPEC-044 CDT-830 AC2).
 	if err := a.closeOpenSteers(ctx, m, token, runID); err != nil {
+		if errors.Is(err, journal.ErrNoLease) {
+			// SuspendClose can land after the entry read; re-read before
+			// deciding that the released lease belongs to a suspended run.
+			if suspendedLeaseLoss(m, token, nil) {
+				removeRunFiles(runID)
+				return nil
+			}
+		}
 		return err
 	}
 	// The slot goes back before the terminal write: Complete and Fail
@@ -3317,13 +3341,20 @@ func (a *Agent) releaseEntryLeg(runID string, proc Process, adopted bool,
 // to its shim and named instead: a leg of this agent's own reading must never
 // signal a runner it does not own, which is CDT-840 AC1's rule for an adoption
 // that cannot finish, read on the loop's legs (SPEC-044 CDT-840 AC1).
+// A missing lease on an adopted runner returns the leg name for the supervision
+// boundary to defer until its suspended-unload decision; other failures release
+// immediately and return an empty name.
 func (a *Agent) releaseLoopLeg(runID string, proc Process, adopted bool,
-	leg string, err error) {
+	leg string, err error) string {
+	if adopted && errors.Is(err, journal.ErrNoLease) {
+		return leg
+	}
 	if adopted {
 		a.releaseAdopted(runID, proc, leg, err)
-		return
+		return ""
 	}
 	a.stopQuiet(runID, proc, 0)
+	return ""
 }
 
 // releaseQuiet is the quiet shutdown's release of the supervised process

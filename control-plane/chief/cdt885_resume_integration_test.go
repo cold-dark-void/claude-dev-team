@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,16 +25,15 @@ func cdt885ResumeScript() string {
 		acpMCPInitAnswer +
 		`read p; printf '%s\n' "$p" >> "$CDT860_FRAMES"; ` +
 		`if [ "$n" = 1 ]; then ` + acpTurnBeginAnswer +
-		`printf 'ready 1\n' >> "$CDT860_PHASE"; sleep 20; exit 0; fi; ` +
-		`read q; printf '%s\n' "$q" >> "$CDT860_FRAMES"; ` +
-		`msg=$(printf '%s' "$q" | sed 's/.*"text":"\([^"]*\)".*/\1/'); ` +
+		`printf 'ready 1\n' >> "$CDT860_PHASE"; sleep "$CDT860_FIRST_LIFETIME"; exit 0; fi; ` +
+		`sleep "$CDT860_WITNESS_DELAY"; msg=$(printf '%s' "$p" | sed 's/.*"text":"\([^"]*\)".*/\1/'); ` +
 		`echo='{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + grokSeamSessionID + `","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"'$msg'"}}}}'; ` +
 		`printf '%s\n' "$echo"; ` +
 		`turn='{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + grokSeamSessionID + `","update":{"sessionUpdate":"session_info_update"}}}'; ` +
 		`printf '%s\n' "$turn"; ` +
 		`printf 'ready 2\n' >> "$CDT860_PHASE"; ` +
-		`timeout 2 sh -c 'read r; printf "%s\n" "$r" >> "$CDT860_FRAMES"' || true; ` +
-		`sleep 20`
+		`timeout "$CDT860_DUPLICATE_WAIT" sh -c 'while read r || [ -n "$r" ]; do printf "%s\n" "$r" >> "$CDT860_FRAMES"; done' || true; ` +
+		`printf 'ready 3\n' >> "$CDT860_PHASE"; while read line || [ -n "$line" ]; do :; done`
 }
 
 // MUST/CDT-885 AC6: a resume carries both queued corrections in one ordered
@@ -43,9 +43,29 @@ func TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate(t *testing.T) {
 	eng := newEngineWideStall(t)
 	files := cdt860S118Env(t)
 	hostCLI := cdt860S118HostCLI(t, cdt885ResumeScript())
-	c, seam := cdt860S118Chief(t, eng, runID, hostCLI, time.Second)
-	seam.A.SteerQueueWait = time.Second
-	seam.A.PremiseTurnBeginWait = time.Second
+	t.Setenv("CDT860_WITNESS_DELAY", strconv.FormatFloat(cdtTestLoadBound(100*time.Millisecond).Seconds(), 'f', 6, 64))
+	t.Setenv("CDT860_DUPLICATE_WAIT", strconv.FormatFloat(cdtTestLoadBound(2*time.Second).Seconds(), 'f', 6, 64))
+	t.Setenv("CDT860_FIRST_LIFETIME", strconv.FormatFloat(cdtTestLoadBound(20*time.Second).Seconds(), 'f', 6, 64))
+	wait := cdtTestLoadBound(time.Second)
+	c, seam := cdt860S118Chief(t, eng, runID, hostCLI, wait)
+	seam.A.SteerQueueWait = wait
+	seam.A.PremiseTurnBeginWait = wait
+	seam.A.SteerAnswerWait = wait
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), cdtTestLoadBound(2*time.Second))
+		defer cancel()
+		_ = seam.A.Stop(ctx, eng, runID, 0)
+		ended := seam.supervisionEnd(runID)
+		if ended == nil {
+			return
+		}
+		select {
+		case <-ended:
+		case <-ctx.Done():
+			t.Errorf("run supervision did not end during cleanup: state=%s ready=%v",
+				stateOfRun(t, eng, runID).Name(), runReady(runID))
+		}
+	})
 	srv := httptest.NewServer(c.Handler())
 	defer srv.Close()
 
@@ -61,6 +81,10 @@ func TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate(t *testing.T) {
 	}
 	cdt860AwaitPhase(t, files, 1)
 	awaitJournaledSession(t, c, runID)
+	unloaded := seam.supervisionEnd(runID)
+	if unloaded == nil {
+		t.Fatal("run supervision did not start")
+	}
 
 	for _, message := range []string{"first queued correction", "second queued correction"} {
 		cdt885PostCorrection(t, srv, runID, message)
@@ -71,16 +95,15 @@ func TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate(t *testing.T) {
 	if status != 202 {
 		t.Fatalf("POST suspend = %d %s, want 202", status, body)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		st := stateOfRun(t, eng, runID)
-		if st.Name() == "suspended" && !runReady(runID) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("run never unloaded: state=%s ready=%v", st.Name(), runReady(runID))
-		}
-		time.Sleep(25 * time.Millisecond)
+	timedOut := false
+	select {
+	case <-unloaded:
+	case <-time.After(cdtTestLoadBound(10 * time.Second)):
+		timedOut = true
+	}
+	st := stateOfRun(t, eng, runID)
+	if timedOut || st.Name() != "suspended" || runReady(runID) {
+		t.Fatalf("run never unloaded: state=%s ready=%v", st.Name(), runReady(runID))
 	}
 
 	status, body = postStatus(t, srv, "/v1/runs/"+runID+"/resume", `{}`)
@@ -89,7 +112,7 @@ func TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate(t *testing.T) {
 	}
 	cdt860AwaitPhase(t, files, 2)
 
-	deadline = time.Now().Add(12 * time.Second)
+	deadline := time.Now().Add(cdtTestLoadBound(12 * time.Second))
 	for {
 		got := correctionsOf(t, srv, runID)
 		if len(got) == 2 {
@@ -109,8 +132,8 @@ func TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	// Give the fake child's bounded read a chance to record a duplicate write.
-	time.Sleep(2500 * time.Millisecond)
+	// Wait for the fake child's bounded duplicate-observation window to close.
+	cdt860AwaitPhase(t, files, 3)
 	raw, err := os.ReadFile(files.frames)
 	if err != nil {
 		t.Fatal(err)

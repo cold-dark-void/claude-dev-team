@@ -124,7 +124,7 @@ func cdt855Start(t *testing.T, eng *journal.Engine, c *Chief, runID, blockOut st
 func cdt855WaitCorrections(t *testing.T, srv *httptest.Server, runID string,
 	n int, wantState string) []apiCorrection {
 	t.Helper()
-	deadline := time.Now().Add(12 * time.Second)
+	deadline := time.Now().Add(cdtTestLoadBound(12 * time.Second))
 	for {
 		got := correctionsOf(t, srv, runID)
 		if len(got) == n && got[n-1].State == wantState {

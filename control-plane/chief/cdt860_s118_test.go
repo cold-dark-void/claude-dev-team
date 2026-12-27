@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +30,34 @@ import (
 // The shape is written through the CDT-859 fixture tree helper, keyed on the
 // seam's own session id, so the liveness reader resolves it exactly as it
 // resolves a live run's session.
+
+// cdtTestLoadBound scales fixture deadlines for host load and CPU-starved runtimes.
+func cdtTestLoadBound(base time.Duration) time.Duration {
+	load := 1.0
+	if raw, err := os.ReadFile("/proc/loadavg"); err == nil {
+		fields := strings.Fields(string(raw))
+		if len(fields) > 0 {
+			if v, err := strconv.ParseFloat(fields[0], 64); err == nil && v > load {
+				load = v
+			}
+		}
+	}
+	cpus := runtime.GOMAXPROCS(0)
+	if cpus < 1 {
+		cpus = 1
+	}
+	scale := load
+	if constrained := 16.0 / float64(cpus); constrained > scale {
+		scale = constrained
+	}
+	if scale < 1 {
+		scale = 1
+	}
+	if scale > 4 {
+		scale = 4
+	}
+	return time.Duration(float64(base) * scale)
+}
 
 // cdt860MidTurnLine is the S118 event line, in the host's own shape.
 func cdt860MidTurnLine(at time.Time) string {
@@ -57,10 +87,19 @@ type cdt860Seam struct {
 	hostCLI string
 	mu      sync.Mutex
 	caps    map[string]*hostadapter.Capture
+	ended   map[string]chan struct{}
 }
 
 func (s *cdt860Seam) Supervise(ctx context.Context, eng *journal.Engine,
 	req agent.StartRequest, sessionOut io.Writer) error {
+	ended := make(chan struct{})
+	s.mu.Lock()
+	if s.ended == nil {
+		s.ended = map[string]chan struct{}{}
+	}
+	s.ended[req.RunID] = ended
+	s.mu.Unlock()
+	defer close(ended)
 	if cap, ok := sessionOut.(*hostadapter.Capture); ok {
 		s.mu.Lock()
 		if s.caps == nil {
@@ -71,6 +110,12 @@ func (s *cdt860Seam) Supervise(ctx context.Context, eng *journal.Engine,
 	}
 	req.Command, req.Args = s.hostCLI, nil
 	return s.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
+}
+
+func (s *cdt860Seam) supervisionEnd(runID string) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ended[runID]
 }
 
 func (s *cdt860Seam) capture(runID string) *hostadapter.Capture {
@@ -122,7 +167,7 @@ func cdt860S118Chief(t *testing.T, eng *journal.Engine, runID, hostCLI string,
 	c := NewWithAdapter(eng, &hostadapter.Adapter{Agent: seam},
 		WithTickets(&fakeTickets{slug: runID}), WithModelMap(&fakeModels{}),
 		WithPhone(&fakePhone{}))
-	c.StartWait = 20 * time.Second
+	c.StartWait = cdtTestLoadBound(20 * time.Second)
 	return c, seam
 }
 
@@ -148,7 +193,7 @@ func cdt860SpawnCount(t *testing.T, f cdt860S118Files) int {
 // cdt860AwaitPhase waits until the n-th spawn records its phase line.
 func cdt860AwaitPhase(t *testing.T, f cdt860S118Files, n int) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(cdtTestLoadBound(20 * time.Second))
 	for {
 		raw, err := os.ReadFile(f.phase)
 		if err == nil && strings.Count(string(raw), "\n") >= n {

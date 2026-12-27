@@ -646,7 +646,7 @@ func readGrokPrompt(t *testing.T, path string) grokPrompt {
 // returns the id the run journaled.
 func awaitJournaledSession(t *testing.T, c *Chief, runID string) string {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(cdtTestLoadBound(10 * time.Second))
 	for {
 		id, err := c.takeoverSessionID(context.Background(), runID)
 		if err != nil {
