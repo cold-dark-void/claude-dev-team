@@ -222,8 +222,11 @@ func TestStopFromSuspendedClosesTheParkedRun(t *testing.T) {
 	if n := countRows(t, eng, runID, journal.KindRunSuspended, ""); n != 1 {
 		t.Errorf("the stop moved the park's own row: %d run_suspended rows, want one", n)
 	}
-	if _, err := c.Stop(ctx, runID); !errors.Is(err, ErrNotStoppable) {
-		t.Errorf("the second stop = %v, want the named refusal", err)
+	if _, err := c.Stop(ctx, runID); err != nil {
+		t.Errorf("the idempotent second stop = %v, want success", err)
+	}
+	if n := countRows(t, eng, runID, journal.KindRunHalted, ""); n != 1 {
+		t.Errorf("the second stop wrote another halt row: %d", n)
 	}
 }
 

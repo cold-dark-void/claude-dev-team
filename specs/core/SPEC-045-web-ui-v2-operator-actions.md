@@ -112,7 +112,10 @@ endpoints — the one interface (CDT-650 AC6).
   existing signal path: intent row, stop, outcome row, named halt) and from
   `claimed` (nothing is signalled: the run holds no recorded runner yet, so
   the stop is the journal trail alone). Stop outside those states MUST
-  refuse with a distinct typed error the UI renders verbatim. The action is
+  refuse with a distinct typed error the UI renders verbatim. Amended by
+  `SPEC-068 ### CDT-920` AC6 (CDT-920): stop is valid from every non-terminal
+  state — `running`, `claimed`, `suspended`, and every named halt — and only
+  `completed`/`failed` refuse. The action is
   journaled as `run_halted` — no new event kind.
 - **M5 — Resume.** `POST /v1/runs/{run}/resume` continues the *same* run
   from `halted:<reason>` through the takeover/resume seam: the Chief
@@ -299,7 +302,8 @@ proposal there.
   set — no second event taxonomy. Proof:
   `TestStopHaltsRunningAndClaimedRuns`,
   `TestResumeContinuesTheSameRunThroughTheResumeSeam`, and
-  `TestRetryStartsANewRunWithTheSameTicket` (`control-plane/chief/`).  
+  `TestRetryStartsANewRunWithTheSameTicket` (`control-plane/chief/`). Stop is
+  valid from every non-terminal state (`SPEC-068 ### CDT-920` AC6; CDT-920).  
   Verify: bash control-plane/test.sh
 - **AC3.** Run detail view. Selecting a run shows the premise text sent to
   the host, the host (Claude / Grok / omp), the resolved model (the Model

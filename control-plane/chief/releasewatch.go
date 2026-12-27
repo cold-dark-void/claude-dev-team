@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -97,6 +98,7 @@ const (
 	deploySuspendRefusedKey = "suspend-refused:"
 	resumeRowKey            = "resumed:"
 	resumeRefusedKey        = "resume-refused:"
+	resumeSkippedKey        = "resume-skipped:"
 	livenessMovedKey        = "moved:"
 	livenessStalledKey      = "stalled:"
 	livenessRefusedKey      = "stayed-suspended:"
@@ -2529,17 +2531,67 @@ func (c *Chief) resumeDeployRuns(ctx context.Context, rel releaseRef,
 		}
 		ids = append(ids, id)
 	}
+	states, err := c.attemptStates(ctx)
+	if err != nil {
+		return out
+	}
+	selected, skipped := deploySuspendedSelection(states, ids)
+	var extra []string
+	for id := range selected {
+		if !containsString(ids, id) {
+			extra = append(extra, id)
+		}
+	}
+	for id := range skipped {
+		if !containsString(ids, id) {
+			extra = append(extra, id)
+		}
+	}
+	sort.Strings(extra)
+	ids = append(ids, extra...)
 	for _, runID := range ids {
+		if newer, ok := skipped[runID]; ok {
+			key := resumeSkippedKey + runID
+			if releaseHasStep(steps, stepResume, key) {
+				continue
+			}
+			step, landed, _, err := c.advanceReleaseStep(ctx, steps, ReleaseStepRequest{
+				Episode: rel, Step: stepResume, Outcome: "skipped", KeyDetail: key,
+				Detail: "run " + runID + " skipped; live attempt " + newer + " is selected",
+			}, nil)
+			if err != nil {
+				return out
+			}
+			if landed {
+				out = append(out, step)
+				steps = append(steps, step)
+			}
+			continue
+		}
 		if releaseHasStep(steps, stepResume, resumeRowKey+runID) {
 			continue
 		}
+		st := states[runID]
+		if st == nil {
+			st, err = c.actionState(ctx, runID)
+			if err != nil {
+				return out
+			}
+		}
+		allowSuspended := st.IsSuspended() && selected[runID]
 		key, outcome := resumeRowKey+runID, deployResumeOutcome
 		detail := "run " + runID + " resumed after the deploy"
-		if _, rerr := c.Resume(ctx, runID); rerr != nil {
+		var rerr error
+		if allowSuspended {
+			_, rerr = c.resumeSuspended(ctx, st)
+		} else {
+			_, rerr = c.Resume(ctx, runID)
+		}
+		if rerr != nil {
 			key, outcome = resumeRefusedKey+runID, "refused"
 			detail = "the deploy resume refused run " + runID + ": " + rerr.Error()
 		}
-		st, landed, _, err := c.advanceReleaseStep(ctx, steps, ReleaseStepRequest{
+		releaseStep, landed, _, err := c.advanceReleaseStep(ctx, steps, ReleaseStepRequest{
 			Episode: rel, Step: stepResume, Outcome: outcome,
 			KeyDetail: key, Detail: detail,
 		}, nil)
@@ -2547,8 +2599,8 @@ func (c *Chief) resumeDeployRuns(ctx context.Context, rel releaseRef,
 			return out
 		}
 		if landed {
-			out = append(out, st)
-			steps = append(steps, st)
+			out = append(out, releaseStep)
+			steps = append(steps, releaseStep)
 		}
 	}
 	return c.checkDeployLiveness(ctx, rel, steps, out)

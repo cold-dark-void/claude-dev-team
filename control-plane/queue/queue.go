@@ -347,10 +347,10 @@ func (q *Queue) Release(ctx context.Context, owner string, token int64, req Requ
 // a slot closes on what the ledger carries, never skipped because a field the
 // grant predates is missing.
 //
-// released is false when the ledger carries no held row for the run: nothing was
-// granted, the slot is already closed, or the runner only waits. cause names the
-// state the caller is writing (halted:<reason>, completed, failed) and rides the
-// release intent, so the ledger says why the slot closed. No new event kind.
+// released is false when the ledger carries no held or waiting row for the run:
+// nothing was granted or the slot is already closed. cause names the state the
+// caller is writing (halted:<reason>, completed, failed) and rides the release
+// intent, so the ledger says why the slot closed. No new event kind.
 func (q *Queue) ReleaseHeld(ctx context.Context, tx *journal.Tx, runID,
 	cause string) (bool, error) {
 	l, err := nodeLedger(ctx, tx)
@@ -399,10 +399,10 @@ func (q *Queue) ReleaseSwept(ctx context.Context, runID, cause string,
 	return released, err
 }
 
-// releaseHolds appends one release pair per held runner of runID, in the
-// ledger's own order, over the ledger l the caller folded inside tx. The key is
-// ReleaseKey's own derivation, so a replay of the same write finds its row and
-// the slot closes exactly once.
+// releaseHolds appends one release pair per held or waiting runner of runID, in
+// the ledger's own order, over the ledger l the caller folded inside tx. The key
+// is ReleaseKey's own derivation, so a replay of the same write finds its row
+// and the slot closes exactly once.
 func releaseHolds(ctx context.Context, tx *journal.Tx, l map[string]*hold,
 	runID, cause string) (bool, error) {
 	released := false
@@ -412,8 +412,17 @@ func releaseHolds(ctx context.Context, tx *journal.Tx, l map[string]*hold,
 			continue
 		}
 		h := l[id]
-		if h.state != SlotHeld {
+		if h.state != SlotHeld && h.state != SlotWaiting {
 			continue
+		}
+		var pendingWait *journal.RecordedEffect
+		if h.state == SlotWaiting {
+			for i := range h.waits {
+				if h.waits[i].Pending() {
+					pendingWait = &h.waits[i]
+					break
+				}
+			}
 		}
 		raw, err := jsonMarshal(releaseIntent{Runner: runner, Model: h.model, Cause: cause})
 		if err != nil {
@@ -433,6 +442,12 @@ func releaseHolds(ctx context.Context, tx *journal.Tx, l map[string]*hold,
 			// The row was already recorded: the slot is closed and its outcome
 			// pair is on the ledger. Write nothing past it.
 			return true, nil
+		}
+		if pendingWait != nil {
+			if err := appendOutcome(ctx, tx, runID, pendingWait.Seq, EffectWait,
+				waitOutcome{Runner: runner, Released: true}); err != nil {
+				return false, err
+			}
 		}
 		if err := appendOutcome(ctx, tx, runID, seq, EffectRelease,
 			releaseOutcome{Runner: runner}); err != nil {

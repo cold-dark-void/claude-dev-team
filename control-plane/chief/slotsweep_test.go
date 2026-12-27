@@ -124,9 +124,9 @@ func TestTheSweepReleasesASuspendedRunsSlot(t *testing.T) {
 	}
 }
 
-// AC2: the scan releases the held slot of a halted, a failed, and a completed
-// run, names each cause on the release row, and leaves the parked run's slot
-// standing.
+// AC2: the scan releases the held slot of halted, failed, completed, and
+// parked runs, including premise_undelivered, and names each cause on the
+// release row.
 func TestTakeoverScanSweepsTheLeakedSlots(t *testing.T) {
 	eng := newEngine(t)
 	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
@@ -141,6 +141,9 @@ func TestTakeoverScanSweepsTheLeakedSlots(t *testing.T) {
 		{"sweep-halted", func(m *run.Machine, tok int64) error {
 			return m.Halt(ctx, takeoverOwner, tok, run.ReasonOperatorHalt, "the leak")
 		}, "halted:operator_halt"},
+		{"sweep-premise", func(m *run.Machine, tok int64) error {
+			return m.Halt(ctx, takeoverOwner, tok, run.ReasonPremiseUndelivered, "the leak")
+		}, "halted:premise_undelivered"},
 		{"sweep-failed", func(m *run.Machine, tok int64) error {
 			return m.Fail(ctx, takeoverOwner, tok, "the leak")
 		}, "failed"},
@@ -149,7 +152,7 @@ func TestTakeoverScanSweepsTheLeakedSlots(t *testing.T) {
 		}, "completed"},
 		{parked, func(m *run.Machine, tok int64) error {
 			return m.Halt(ctx, takeoverOwner, tok, run.ReasonWorkflowHalt, "the operator's card")
-		}, ""},
+		}, "halted:workflow_halt"},
 	} {
 		m, token := grantSlot(t, eng, tc.runID)
 		if err := tc.move(m, token); err != nil {
@@ -169,8 +172,10 @@ func TestTakeoverScanSweepsTheLeakedSlots(t *testing.T) {
 
 	for _, tc := range []struct{ runID, cause string }{
 		{"sweep-halted", "halted:operator_halt"},
+		{"sweep-premise", "halted:premise_undelivered"},
 		{"sweep-failed", "failed"},
 		{"sweep-completed", "completed"},
+		{parked, "halted:workflow_halt"},
 	} {
 		if got := slotOf(t, eng, tc.runID); got != queue.SlotReleased {
 			t.Errorf("%s slot = %q, want released by the sweep", tc.runID, got)
@@ -179,10 +184,7 @@ func TestTakeoverScanSweepsTheLeakedSlots(t *testing.T) {
 			t.Errorf("%s release cause = %q, want the state %q", tc.runID, got, tc.cause)
 		}
 	}
-	if got := slotOf(t, eng, parked); got != queue.SlotHeld {
-		t.Errorf("the parked run's slot = %q, want held — the park holds it until the close", got)
-	}
-	for _, want := range []string{"sweep-halted", "sweep-failed", "sweep-completed"} {
+	for _, want := range []string{"sweep-halted", "sweep-premise", "sweep-failed", "sweep-completed", parked} {
 		if got := log.String(); !strings.Contains(got, want) {
 			t.Errorf("the sweep logged no line for %s: %q", want, got)
 		}
@@ -268,30 +270,46 @@ func TestSlotSweepSkipsAnUnreadableRun(t *testing.T) {
 // or parked. The rows the surface serves are the rows the caps fold, so the
 // sweep's repair is what the surface reads — no serve-time mask.
 func TestQueueSurfaceShowsNoHeldForADeadRun(t *testing.T) {
-	eng := newEngine(t)
-	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
-	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		move func(context.Context, *run.Machine, int64) error
+	}{
+		{"failed", func(ctx context.Context, m *run.Machine, token int64) error {
+			return m.Fail(ctx, takeoverOwner, token, "the leak")
+		}},
+		{"halted", func(ctx context.Context, m *run.Machine, token int64) error {
+			return m.Halt(ctx, takeoverOwner, token, run.ReasonWorkflowHalt, "the leak")
+		}},
+		{"suspended", func(ctx context.Context, m *run.Machine, token int64) error {
+			return m.SuspendClose(ctx, takeoverOwner, token, 0, "", nil, journal.SuspendPayload{Detail: "the leak"})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := newEngine(t)
+			c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+			ctx := context.Background()
+			runID := "sweep-surface-" + tc.name
+			m, token := grantSlot(t, eng, runID)
+			if err := tc.move(ctx, m, token); err != nil {
+				t.Fatalf("move %s: %v", tc.name, err)
+			}
+			srv := httptest.NewServer(c.Handler())
+			t.Cleanup(srv.Close)
 
-	const runID = "sweep-surface"
-	m, token := grantSlot(t, eng, runID)
-	if err := m.Fail(ctx, takeoverOwner, token, "the leak"); err != nil {
-		t.Fatalf("the failure: %v", err)
-	}
-	srv := httptest.NewServer(c.Handler())
-	t.Cleanup(srv.Close)
-
-	if body := slotsBody(t, srv); !strings.Contains(body, queue.SlotHeld) {
-		t.Fatalf("the surface before the sweep carries no held row: %s", body)
-	}
-	if _, err := c.TakeoverScan(ctx); err != nil {
-		t.Fatalf("TakeoverScan: %v", err)
-	}
-	body := slotsBody(t, srv)
-	if strings.Contains(body, queue.SlotHeld) {
-		t.Fatalf("the surface after the sweep still shows held: %s", body)
-	}
-	if !strings.Contains(body, runID) || !strings.Contains(body, queue.SlotReleased) {
-		t.Fatalf("the surface does not show the released row: %s", body)
+			if body := slotsBody(t, srv); !strings.Contains(body, queue.SlotHeld) {
+				t.Fatalf("the surface before the sweep carries no held row: %s", body)
+			}
+			if _, err := c.TakeoverScan(ctx); err != nil {
+				t.Fatalf("TakeoverScan: %v", err)
+			}
+			body := slotsBody(t, srv)
+			if strings.Contains(body, queue.SlotHeld) {
+				t.Fatalf("the surface after the sweep still shows held: %s", body)
+			}
+			if !strings.Contains(body, runID) || !strings.Contains(body, queue.SlotReleased) {
+				t.Fatalf("the surface does not show the released row: %s", body)
+			}
+		})
 	}
 }
 

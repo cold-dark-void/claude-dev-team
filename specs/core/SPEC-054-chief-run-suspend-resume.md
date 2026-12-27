@@ -163,7 +163,9 @@ suspend unloads, pause does not.
   refuses from `suspended` with `ErrNotRetryable`, keeping its
   `failed`-and-named-halt domain — the way forward from a park is Stop →
   `halted:operator_halt` → Retry, or Resume; resume from a named halt keeps
-  its budget semantics unchanged. The Chief UI gates the verbs on state,
+  its budget semantics unchanged. Stop is valid from every non-terminal state
+  and at most one live attempt per ticket is resumed (`SPEC-068 ### CDT-920`
+  AC2/AC3/AC6; CDT-920). The Chief UI gates the verbs on state,
   renders `suspended` with its own mark, label, and one status colour, and
   shows a refusal as a distinct UI-visible error.
 - **M9 — One spawn path, one interface (AC2, AC7).** The park and the resume
@@ -314,7 +316,9 @@ suspend unloads, pause does not.
   sends the continue prompt and not the premise; a `premise_undelivered` run
   with no journaled session still refuses with `ErrNoJournaledSession` as
   shipped; no new event kind, no new halt reason, no UI route or page change,
-  no render produced, and no PNG read.  
+  no render produced, and no PNG read. At most one live attempt per ticket,
+  the upgrade resume's live-attempt selection, and the slot-wait suspend
+  reading are `SPEC-068 ### CDT-920` AC2/AC3 (CDT-920).  
   Verify: bash control-plane/test.sh
 - **AC4.** Spec and docs truth: `SPEC-054` M7 names the run id, ticket id, and
   premise naming on every continue prompt and the premise re-send on a

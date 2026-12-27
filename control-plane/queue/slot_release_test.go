@@ -140,9 +140,9 @@ func pinReleaseRows(t *testing.T, eng *journal.Engine, runID, cause string) {
 // AC4: the machine's whole named halt set, driven halt by halt on a run that
 // holds a slot. The set is journal.HaltReasons — the closed vocabulary the fold
 // accepts — so a reason added to the machine runs here the moment it is legal
-// to journal, and ships only with its release pinned. The two parks are the one
-// exception: the workflow card's park and a session's own question keep their
-// slot until the operator's close.
+// to journal, and ships only with its release pinned. CDT-920 AC5 releases the
+// slot for every reason, including workflow_halt and operator_ask; the host
+// session may remain parked after its slot closes.
 func TestEveryNamedHaltReleasesItsSlot(t *testing.T) {
 	for _, reason := range journal.HaltReasons {
 		t.Run(reason, func(t *testing.T) {
@@ -154,25 +154,8 @@ func TestEveryNamedHaltReleasesItsSlot(t *testing.T) {
 			if err := m.Halt(ctx, "runner-a", token, reason, "the pin"); err != nil {
 				t.Fatalf("Halt %s: %v", reason, err)
 			}
-			// The parks are AC1's one exception (SPEC-044 CDT-731 AC7, D8;
-			// SPEC-059 ### CDT-883 AC1): a card-halt leg and a session's own
-			// question keep the session alive and the slot held, and the
-			// operator's close is what releases it.
-			if reason == run.ReasonWorkflowHalt || reason == run.ReasonOperatorAsk {
-				if got := stateOf(t, q, runID, runID); got != SlotHeld {
-					t.Fatalf("slot after the park = %q, want held — the park holds its slot", got)
-				}
-				if err := m.Halt(ctx, "runner-a", token, run.ReasonOperatorHalt,
-					"the close"); err != nil {
-					t.Fatalf("the park's close: %v", err)
-				}
-				if got := stateOf(t, q, runID, runID); got != SlotReleased {
-					t.Fatalf("slot after the park's close = %q, want released", got)
-				}
-				pinReleaseRows(t, eng, runID,
-					string(journal.StatusHalted)+":"+run.ReasonOperatorHalt)
-				return
-			}
+			// CDT-920 AC5: the session may stay parked, but its slot closes
+			// with every halt, including workflow_halt and operator_ask.
 			if got := stateOf(t, q, runID, runID); got != SlotReleased {
 				t.Fatalf("slot after halted:%s = %q, want released", reason, got)
 			}

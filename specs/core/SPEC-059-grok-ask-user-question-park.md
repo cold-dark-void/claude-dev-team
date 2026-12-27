@@ -109,7 +109,9 @@ Considered and rejected:
   cancelled` / `mid_turn_abort` is not induced — until the operator answers or
   the operator stops the run. `--always-approve` stays on the Grok argv and
   ordinary tool permissions still auto-allow (CDT-854's halt-stop seam
-  unchanged).  
+  unchanged). The `operator_ask` halt releases its slot (`SPEC-068 ### CDT-920`
+  AC5; CDT-920); the session and ask stay alive, and the answer's resume
+  re-acquires a slot through the admission gate.  
   Verify: bash control-plane/test.sh
 - **AC2.** An operator answer — via `POST /v1/runs/{id}/corrections` or the
   Chief Needs-you answer path — to a run parked on `operator_ask` is written as
@@ -135,7 +137,8 @@ Considered and rejected:
 - **AC4.** A workflow halt that lands while an `ask_user_question` is parked does
   **not** `mid_turn_abort` the parked ask: the halt row lands, no
   `session/cancel` frame is written, the parked ask stays open (session alive,
-  request unanswered, slot held), and an operator answer afterwards injects
+  request unanswered; the halt releases the slot — `SPEC-068 ### CDT-920` AC5,
+  CDT-920), and an operator answer afterwards injects
   the tool result on the same session id and continues it; an operator stop
   closes the run without inducing `mid_turn_abort`.  
   Verify: bash control-plane/test.sh

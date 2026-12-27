@@ -586,25 +586,24 @@ else
       done <<SHOTS
 $SHOT_LIST
 SHOTS
-      # Every after frame must differ from its before counterpart: the design
-      # system moved the pixels the ticket set out. That requirement binds only
-      # when the branch moved the web tree — on a branch that changed no file
-      # under control-plane/cmd/chiefd/web (CDT-897's read-model work, for one),
-      # the baseline tree IS the after tree, so the two paints are the same
-      # pixels by construction and the comparison has nothing to falsify. The
-      # row names that premise and passes; the after-set's own checks above (PNG
-      # validity, the frame's dimensions, the light/dark pair) stand unchanged,
-      # and the difference requirement returns the moment the web tree moves.
-      # "Moved the web tree" means the bytes the paint reads: the page, its
-      # styles, its fonts, and the staging under conformance/. The lane's own
-      # harness (test-*.sh, test-shots-lib.sh, css-lint.awk) lives in the same
-      # folder and paints nothing — editing it must not conjure a difference the
-      # pixels cannot show, so it is excluded from the pathspec.
+      # A painted change need not repaint every surface. When the web tree moves,
+      # both lanes compare the shared affected-frame manifest; an unchanged tree
+      # retains the full-set named no-op comparison. The after-set's PNG, size,
+      # and light/dark assertions stand unchanged in either case.
       WEB_DIFF=$(painted_web_diff "$ROOT" "$BASE")
       if [ "$WEB_DIFF" = "0" ]; then
         printf 'note: %s moved no painted file under control-plane/cmd/chiefd/web — the baseline ' \
           'paint and the after paint are the same tree; the lane reports the comparison ' \
           'as a named pass and keeps the after-set checks\n' "$BASE"
+      fi
+      BASELINE_LIST="$SHOT_LIST"
+      if [ "$WEB_DIFF" = "1" ]; then
+        if [ -z "$SHOT_DIFF_SET" ]; then
+          row AC8 "the affected-frame manifest is nonempty" "at least one shot" "empty" FAIL
+          BASELINE_LIST=""
+        else
+          BASELINE_LIST="$SHOT_DIFF_SET"
+        fi
       fi
       while IFS= read -r LINE || [ -n "$LINE" ]; do
         [ -n "$LINE" ] || continue
@@ -616,7 +615,7 @@ SHOTS
           baseline_frame_row AC8 "$OUT ($TH) differs from the baseline" "$A" "$B" "$WEB_DIFF" "$BASE"
         done
       done <<SHOTS
-$SHOT_LIST
+$BASELINE_LIST
 SHOTS
       # The lane leaves nothing in the repo: the PNGs live in the render dir.
       if git -C "$ROOT" status --porcelain | grep -qE '\.png$'; then

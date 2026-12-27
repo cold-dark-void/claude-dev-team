@@ -157,9 +157,10 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
   `$BASE` under the `control-plane/cmd/chiefd/web` pathspec (excluding the
   non-painting `test-*.sh` harness and `css-lint.awk`), the row passes with the
   named reason `the web tree is unchanged at $BASE`; this is a named no-op
-  comparison with the assertion left enabled. When any painted file differs, the
-  original assertions remain binding: the shell lane checks every after/before
-  frame pair and the design lane requires `NOCHANGE=0`. Every other render
+  comparison with the assertion left enabled. When any painted file differs,
+  both lanes use the shared `SHOT_DIFF_SET` affected-frame manifest: every
+  declared after/before pair must differ, while frames outside that manifest
+  may remain identical. An empty manifest fails closed. Every other render
   assertion remains unchanged.
 - CDT-913 follow-ups found at scope time: none.
 - CDT-911 spec choice (2026-12-25): the ACs land in SPEC-060 — the failure is
@@ -194,6 +195,7 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
 - The container runner MUST resolve the session uid inside the container from the owner of the mounted host path (or an equivalent mapping landing on the host node uid under rootful and rootless daemons), so a session writes host-owned bind mounts on the rootless run box; the argv guard and mount set stay unchanged.
 - A live container test with a missing precondition MUST skip with a named reason; no live-test assertion may be weakened, and no test deleted or marked flaky.
 - The design-system lane's AC9 render-set rows MUST NOT depend on a render directory left by an earlier run; the lane MUST render its own set into a lane-owned directory through the shared capture path, or SKIP with the missing renderer named. No PNG MAY be committed.
+- When the painted web tree differs from the baseline, both render lanes MUST use the shared `SHOT_DIFF_SET` affected-frame manifest: every declared after/before pair MUST differ, and an empty manifest MUST fail closed. Frames outside the manifest MAY remain byte-identical; the unchanged-tree named pass applies only when the painted tree is identical.
 - The `cmd/chiefd` shutdown test's child chiefd MUST run with an isolated fixture `HOME` (no host `.grok` model config), so its startup watch passes make no live model-server probe and journal no unrelated row; the shutdown assertions MUST stay unchanged.
 - No CDT-911 fix may add a retry or longer sleep, raise a timeout, skip, delete, or mark flaky the test, or weaken an assertion.
 

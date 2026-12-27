@@ -1264,7 +1264,10 @@ the agent writes frames, never builds them.
   or after the boundary the resume row opened halts again with
   `retry_remaining` 0 — the budget governs automatic resume, never the
   operator's correction, so a halt–resume–halt cycle replays cleanly. The
-  resumed run keeps its host slot (the card-halt leg never released it) and
+  resumed run keeps its host slot (the card-halt leg never released it; that
+  slot hold is amended — every halt now releases its slot and the resume
+  re-acquires through the admission gate, `SPEC-068 ### CDT-920` AC5, CDT-920)
+  and
   its resident supervision loop, which resumes reading cards against the
   new boundary. Proofs: the steer-suite tests that correct a parked run and
   assert the row order — `run_resumed` before the steer intent
@@ -1311,7 +1314,8 @@ the agent writes frames, never builds them.
   CDT-660 signal path), lands `halted:operator_halt`, and releases the
   host slot — the resident supervision loop ends on the close. The stop of
   a run in any other named halt stays refused (SPEC-045 M4, unchanged
-  elsewhere), and Retry from `halted:workflow_halt` keeps its budget-0
+  elsewhere; amended by `SPEC-068 ### CDT-920` AC6 — stop is valid from every
+  non-terminal state, CDT-920), and Retry from `halted:workflow_halt` keeps its budget-0
   refusal shape: the recovery path for the parked run is the correction's
   resume (AC3). Proofs: the actions-suite tests that stop a parked run and
   assert the close, the refusal shapes from the other halts, and the
@@ -3102,7 +3106,9 @@ the agent writes frames, never builds them.
   `control-plane/agent` and `control-plane/queue` that fail on the
   pre-fix tree at the lost-release seam (a release write that dies
   before the state row leaves the state moved and the slot held on
-  the pre-fix tree, released on the fixed one).  
+  the pre-fix tree, released on the fixed one). The parked `workflow_halt` /
+  `operator_ask` exception is removed: every halt reason releases its slot
+  inside the halt transaction (`SPEC-068 ### CDT-920` AC5; CDT-920).  
   Verify: bash control-plane/test.sh
 - **AC2.** The takeover scan releases a `held` slot whose run is
   halted (not parked) or terminal, and journals the release with the
@@ -3120,7 +3126,9 @@ the agent writes frames, never builds them.
   of AC1 remains the primary. Proofs: a fixture journal with held
   slots on a halted, a failed, a completed, and a parked run — the
   scan releases the first three, names the cause on each row, and
-  leaves the parked hold standing (`control-plane/chief`).  
+  leaves the parked hold standing (`control-plane/chief`). The sweep now
+  releases a held slot on any halted run, parked included (`SPEC-068 ###
+  CDT-920` AC5; CDT-920).  
   Verify: bash control-plane/test.sh
 - **AC3.** `GET /v1/queue` never shows `held` for a run that is not
   running, claimed, or parked. The guarantee is the ledger's truth,
@@ -3130,7 +3138,8 @@ the agent writes frames, never builds them.
   release and AC2's sweep, and the surface reads what they repaired.
   A regression proof halts or completes a run under each release path
   and asserts the queue surface (and the slot count the caps read)
-  shows no held row for it, parked excepted. Proofs: the queue
+  shows no held row for it, parked excepted — no longer excepted: no halted
+  run reads `held` (`SPEC-068 ### CDT-920` AC5; CDT-920). Proofs: the queue
   surface tests in `control-plane/chief`.  
   Verify: bash control-plane/test.sh
 - **AC4.** A test halts a run with each halt reason and checks the
@@ -3140,7 +3149,9 @@ the agent writes frames, never builds them.
   `workflow_halt` — is driven halt by halt on a run that holds a
   slot: each halt's transaction carries the release, and the slot
   reads `released` when the halt's write lands — `workflow_halt`'s
-  park excepted, held until the close per AC1. Both terminal states
+  park excepted, held until the close per AC1 (the exception is removed by
+  `SPEC-068 ### CDT-920` AC5: every halt releases, `workflow_halt` included;
+  CDT-920). Both terminal states
   ride the same proof: `completed` and `failed` release in their own
   transaction. The closed set is the assertion's source: a reason
   added to the machine later fails this test until its release is
@@ -4034,7 +4045,10 @@ the agent writes frames, never builds them.
   proven by a web lane test (updating the `TIMELINE_MARK_KINDS` pin in
   `web/test-chief-runs.sh` where the rendering reads it). chiefd makes no
   model calls in any ladder. The `premise_undelivered` ladder is defined by
-  `SPEC-067 ### CDT-918` (CDT-918).
+  `SPEC-067 ### CDT-918` (CDT-918). Every ladder action also skips a superseded
+  run — a newer `-rN` of the same ticket exists or the run is terminal —
+  journaling one idempotent `skipped` step row naming the newer run
+  (`SPEC-068 ### CDT-920` AC1/AC3; CDT-920).
   Verify: bash control-plane/test.sh
 - **AC2.** `idle_turn` ladder. It acts only on the CDT-859 `idle_turn` finding
   for a `running`, non-finished run (no second idle detector; the CDT-859
@@ -4140,7 +4154,9 @@ the agent writes frames, never builds them.
   `operator_ask`) keeps its shipped path — no new ladder is added for it in
   this ticket. The sole exception is the `premise_undelivered` resend ladder
   cross-pointed to `SPEC-067 ### CDT-918` (CDT-918); its halt reason and every
-  other existing finding or halt keep their shipped paths.
+  other existing finding or halt keep their shipped paths. The parked slot hold
+  and the stop valid-from set are amended by `SPEC-068 ### CDT-920` AC5/AC6
+  (CDT-920).
   Verify: bash control-plane/test.sh
 - **AC10.** [process] Post-deploy, the driver verifies on the installed chiefd
   the ladders only it can prove (at minimum an `idle_turn` episode walking

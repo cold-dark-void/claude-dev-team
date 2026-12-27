@@ -6283,18 +6283,11 @@ function stopOutputPoll() {
 // text beside the row. The detail header's buttons and the decision pane's cards
 // ride this one table; a stalled run is gated as halted (CDT-697 AC5).
 const ACTIONS = [
-  // Stop is valid from the parked halt too (SPEC-044 CDT-731 AC7): a run in
-  // halted on a workflow halt waits on the operator, so the operator may close it.
-  // The parked-only branch checks the halt reason — the stop of a run in any
-  // other named halt stays refused (SPEC-045 M4).
-  // CDT-763-F3 (ruling T4 — the wave's ONE sanctioned gate-byte change,
-  // mutation-proven by the T5.6 method): the run that went quiet waits on the
-  // operator for a decision, and the needs artboard ships Stop beside Resume
-  // on its stalled card (needs.html:27-29), so Stop admits the stalled halt
-  // too — the journaled stall and the checks-fold stall alike (CDT-697 AC5,
-  // SPEC-045 M4, CDT-731 AC7). The run the operator stopped stays refused,
-  // and the parked branch rides parkedHaltToo unchanged.
-  { id: "action-stop", verb: "stop", from: ["running", "claimed", "suspended"], parkedHaltToo: true, stalledHaltToo: true, body: {} },
+  // Stop admits every non-terminal state, including suspended and every named
+  // halt; repeating an operator halt is idempotent (CDT-920 AC6). Terminal
+  // states stay refused. The parked and stalled folds retain their surface
+  // contracts (SPEC-044 CDT-731 AC7, SPEC-045 M4, CDT-763-F3 T4).
+  { id: "action-stop", verb: "stop", from: ["running", "claimed", "suspended", "halted", "stopped"], parkedHaltToo: true, stalledHaltToo: true, body: {} },
   // A parked run is an operator's own park, so the operator's verbs ride it:
   // Suspend ends a live run (SPEC-054 AC1), and Resume is the park's only way
   // out (AC2) — the same attempt, the same session, loaded back over the

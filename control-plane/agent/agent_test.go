@@ -277,8 +277,8 @@ func TestSuperviseSteerThenOperatorStop(t *testing.T) {
 	if rec, err := readPIDFile(runID); err != nil || rec.RunnerPID != 0 {
 		t.Errorf("pidfile survived the stop: %+v (err %v)", rec, err)
 	}
-	if err := a.Stop(context.Background(), eng, runID, time.Second); !errors.Is(err, ErrNotRunning) {
-		t.Errorf("second stop err = %v, want ErrNotRunning", err)
+	if err := a.Stop(context.Background(), eng, runID, time.Second); err != nil {
+		t.Errorf("idempotent second stop err = %v, want success", err)
 	}
 }
 
@@ -4093,14 +4093,14 @@ func TestWorkflowHaltKeepsTheHostSlotHeld(t *testing.T) {
 		return state(t, eng, "ADMIT-P").Name() == "halted:workflow_halt"
 	})
 	time.Sleep(400 * time.Millisecond) // several poll ticks past the card
-	if got := slotStateOf(t, q, "ADMIT-P"); got != queue.SlotHeld {
-		t.Errorf("parked run's slot = %q, want held (D8)", got)
+	if got := slotStateOf(t, q, "ADMIT-P"); got != queue.SlotReleased {
+		t.Errorf("parked run's slot = %q, want released (CDT-920 AC5)", got)
 	}
-	if fileExists(bSpawn) {
-		t.Fatal("the queued run spawned over a parked session's slot")
-	}
-	if got := slotStateOf(t, q, "ADMIT-Q"); got != queue.SlotWaiting {
-		t.Errorf("queued run slot = %q, want waiting", got)
+	waitsFor(t, "the queued run admitted after the park released its slot", func() bool {
+		return fileExists(bSpawn)
+	})
+	if got := slotStateOf(t, q, "ADMIT-Q"); got == queue.SlotWaiting {
+		t.Errorf("queued run slot = %q, want no open wait after admission", got)
 	}
 }
 
@@ -4132,8 +4132,8 @@ func TestStopClosesAParkedRun(t *testing.T) {
 	waitsFor(t, "the parked halt", func() bool {
 		return state(t, eng, "CLOSE-P").Name() == "halted:workflow_halt"
 	})
-	if got := slotStateOf(t, q, "CLOSE-P"); got != queue.SlotHeld {
-		t.Fatalf("parked run's slot = %q, want held before the close (D8)", got)
+	if got := slotStateOf(t, q, "CLOSE-P"); got != queue.SlotReleased {
+		t.Fatalf("parked run's slot = %q, want released before the close (CDT-920 AC5)", got)
 	}
 	pid := spawnedPID(t, eng, "CLOSE-P")
 	if got := probePID(pid); got != processAlive {
@@ -4220,8 +4220,8 @@ func TestStopClosesAParkedRunTheClearLegKeptTicking(t *testing.T) {
 	if n := resumedRows(t, eng, "CLOSE-Q"); n != 0 {
 		t.Fatalf("run_resumed rows = %d, want none — no card answered the halt", n)
 	}
-	if got := slotStateOf(t, q, "CLOSE-Q"); got != queue.SlotHeld {
-		t.Fatalf("parked run's slot = %q, want held after the clear leg's ticks (D8)", got)
+	if got := slotStateOf(t, q, "CLOSE-Q"); got != queue.SlotReleased {
+		t.Fatalf("parked run's slot = %q, want released after the clear leg's ticks (CDT-920 AC5)", got)
 	}
 	pid := spawnedPID(t, eng, "CLOSE-Q")
 	if got := probePID(pid); got != processAlive {
@@ -4290,8 +4290,8 @@ func TestParkedRunsDeadSessionFreesTheSlotAndKeepsTheCloseDoor(t *testing.T) {
 	if got := probePID(pid); got != processAlive {
 		t.Fatalf("parked session reads %s, want alive", got)
 	}
-	if got := slotStateOf(t, q, "PARK-D"); got != queue.SlotHeld {
-		t.Fatalf("parked run's slot = %q, want held before the exit (D8)", got)
+	if got := slotStateOf(t, q, "PARK-D"); got != queue.SlotReleased {
+		t.Fatalf("parked run's slot = %q, want released before the exit (CDT-920 AC5)", got)
 	}
 
 	// The parked session dies on its own — the host crash the close never

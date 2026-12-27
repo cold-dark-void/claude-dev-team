@@ -478,6 +478,17 @@ func TestAOperatorRunsAnExistingTicketAndDrivesStopResumeRetryFromTheUI(t *testi
 		}
 	}
 
+	// CDT-920 AC3: the live r2 refuses a second live attempt of this ticket.
+	status, out = postStatus(t, srv, "/v1/runs/CDT-672/resume", "{}")
+	if status != http.StatusConflict || !strings.Contains(string(out), "live") {
+		t.Fatalf("resume beside live r2 = %d %s, want a live-attempt conflict", status, out)
+	}
+	status, out = postStatus(t, srv, "/v1/runs/CDT-672-r2/stop", "{}")
+	if status != http.StatusAccepted {
+		t.Fatalf("stop of live r2 = %d %s, want 202", status, out)
+	}
+	waitForBoardState(t, srv, "CDT-672-r2", "halted:"+run.ReasonOperatorHalt)
+
 	// Resume (SPEC-044 CDT-840 AC5): the operator's stop leaves its halt. The
 	// reason carries budget 0, so the verb spends nothing and continues the
 	// journaled host session.

@@ -155,3 +155,39 @@ func TestStalledHaltReleasesItsSlotAndTheReAdmissionReGrants(t *testing.T) {
 		t.Fatalf("slot.release rows = %d, want the one pair the halt wrote", n)
 	}
 }
+
+func TestCDT920StopFromHaltedReleasesLeakedSlot(t *testing.T) {
+	eng := newEngine(t)
+	q := admissionQueue(t, eng)
+	ctx := context.Background()
+	const runID = "SLOT-HALTED-STOP"
+	m := run.New(eng, runID)
+	token, err := m.Claim(ctx, "node-agent-1", "CDT-920", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "node-agent-1", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	granted, err := q.Grant(ctx, "node-agent-1", token, queue.Request{
+		RunID: runID, Runner: runID, Model: "sonnet", Host: admissionHost,
+	})
+	if err != nil || !granted {
+		t.Fatalf("grant = %v, %v", granted, err)
+	}
+	if err := m.Halt(ctx, "node-agent-1", token, run.ReasonWorkflowHalt, "leaked slot fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if got := slotStateOf(t, q, runID); got != queue.SlotHeld {
+		t.Fatalf("leaked slot = %q, want held", got)
+	}
+	if err := nativeAgent().Stop(ctx, eng, runID, time.Second); err != nil {
+		t.Fatalf("Stop from halted workflow_halt: %v", err)
+	}
+	if got := slotStateOf(t, q, runID); got != queue.SlotReleased {
+		t.Fatalf("slot after Stop = %q, want released", got)
+	}
+	if got := releaseCauseOfRun(t, eng, runID); got != "halted:operator_halt" {
+		t.Fatalf("release cause = %q, want halted:operator_halt", got)
+	}
+}

@@ -41,28 +41,26 @@ type RetryRequest struct {
 	Host hostadapter.Host `json:"host,omitempty"`
 }
 
-// Stop halts a run to halted:operator_halt (SPEC-045 M4). It is valid from
-// running — the node agent's signal path: intent row, stop, outcome row, named
-// halt — from claimed, where the run holds no recorded runner and the agent's
-// stop verb journals the named halt alone, from the parked halt
-// halted:workflow_halt (SPEC-044 CDT-731 AC7), where the close stops the live
-// session the park kept, releases the slot the card-halt leg held, and lands
-// the operator halt on the parked state, and from `suspended` (SPEC-054 AC7),
-// where the runner is already gone and the agent's close is the named halt
-// alone: no signal, no slot row, no session. Every other state refuses with
-// ErrNotStoppable.
+// Stop halts a run to halted:operator_halt (SPEC-045 M4, amended by CDT-920
+// AC6). It is valid from every non-terminal state: claimed, running,
+// suspended, and every named halt. Terminal states refuse with
+// ErrNotStoppable; an existing operator halt is idempotent and writes no
+// second row.
 func (c *Chief) Stop(ctx context.Context, runID string) (StopResult, error) {
 	st, err := c.actionState(ctx, runID)
 	if err != nil {
 		return StopResult{}, err
 	}
-	parked := st.IsParked()
+	if st.IsTerminal() {
+		return StopResult{}, fmt.Errorf("%w: run %s is %s", ErrNotStoppable, runID, st.Name())
+	}
+	if st.Status == journal.StatusHalted && st.Halt != nil &&
+		st.Halt.Reason == run.ReasonOperatorHalt {
+		return StopResult{RunID: runID, Halted: run.ReasonOperatorHalt}, nil
+	}
 	if st.Status != journal.StatusRunning && st.Status != journal.StatusClaimed &&
-		!parked && !st.IsSuspended() {
-		return StopResult{}, fmt.Errorf(
-			"%w: run %s is %s; stop is valid from running, claimed, the parked halt, "+
-				"and a suspended run",
-			ErrNotStoppable, runID, st.Name())
+		st.Status != journal.StatusHalted && st.Status != journal.StatusSuspended {
+		return StopResult{}, fmt.Errorf("%w: run %s is %s", ErrNotStoppable, runID, st.Name())
 	}
 	if err := c.Adapter.Stop(ctx, c.eng, runID, agent.DefaultGrace); err != nil {
 		return StopResult{}, err
@@ -94,12 +92,18 @@ func (c *Chief) Resume(ctx context.Context, runID string) (ResumeResult, error) 
 		return ResumeResult{}, err
 	}
 	if st.IsSuspended() {
+		if err := c.refuseIfLiveSibling(ctx, st, "resume"); err != nil {
+			return ResumeResult{}, err
+		}
 		return c.resumeSuspended(ctx, st)
 	}
 	if st.Status != journal.StatusHalted || st.Halt == nil {
 		return ResumeResult{}, fmt.Errorf(
 			"%w: run %s is %s; resume is valid from a named halt state",
 			ErrNotResumable, runID, st.Name())
+	}
+	if err := c.refuseIfLiveSibling(ctx, st, "resume"); err != nil {
+		return ResumeResult{}, err
 	}
 	// halted:operator_halt carries budget 0 (run.RetryBudgets), so there is no
 	// budget to spend and no budget that is spent: the operator's resume
@@ -329,6 +333,9 @@ func (c *Chief) Retry(ctx context.Context, runID string, host hostadapter.Host) 
 		return RetryResult{}, fmt.Errorf(
 			"%w: run %s claims no ticket, so there is no attempt to allocate",
 			ErrNotRetryable, runID)
+	}
+	if err := c.refuseIfLiveSibling(ctx, st, "retry"); err != nil {
+		return RetryResult{}, err
 	}
 	oldHost, premise, err := c.resumeWork(ctx, runID)
 	if err != nil {

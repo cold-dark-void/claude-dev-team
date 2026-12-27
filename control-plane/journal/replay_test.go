@@ -593,13 +593,13 @@ func TestReplayFoldsTheParkedClose(t *testing.T) {
 			err, ErrTransition)
 	}
 
-	// Every other halt keeps the closed fold: a run_halted from
-	// halted:stalled.
+	// CDT-920 AC6: operator_halt is the close from every named halt.
 	stalled := Event{Seq: 3, TS: "2026-11-16T00:05:00Z", RunID: "A", Kind: KindRunHalted,
 		Payload: mustJSON(t, HaltPayload{Reason: "stalled", RetryBudget: 2, RetryRemaining: 2})}
-	if _, err := Replay([]Event{claim, start, stalled,
-		closed}); !errors.Is(err, ErrTransition) {
-		t.Errorf("run_halted from halted:stalled: err = %v, want %v", err, ErrTransition)
+	if st, err := Replay([]Event{claim, start, stalled, closed}); err != nil {
+		t.Errorf("run_halted from halted:stalled: %v", err)
+	} else if st.Name() != "halted:operator_halt" || st.Halt.Remaining != 0 {
+		t.Errorf("close from halted:stalled = %+v, want operator_halt with zero remaining", st)
 	}
 
 	// SPEC-044 CDT-838 AC2: the release row is not the parked close's alone.

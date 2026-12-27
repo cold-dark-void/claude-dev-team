@@ -143,14 +143,16 @@ func (f *actionsAgent) Stop(ctx context.Context, eng *journal.Engine,
 	if err != nil {
 		return err
 	}
+	if st.IsTerminal() {
+		return ErrNotStoppable
+	}
+	if st.Status == journal.StatusHalted && st.Halt != nil &&
+		st.Halt.Reason == run.ReasonOperatorHalt {
+		return nil
+	}
 	if st.Status == journal.StatusClaimed {
 		return m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
 			"stopped by the operator before the run recorded a runner")
-	}
-	if st.Status == journal.StatusHalted && st.Halt != nil &&
-		st.Halt.Reason == run.ReasonWorkflowHalt {
-		return m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
-			"stopped by the operator while the run waited on its halt card")
 	}
 	if st.IsSuspended() {
 		// SPEC-054 AC7: the park kept no runner, so the close takes the lease
@@ -162,6 +164,10 @@ func (f *actionsAgent) Stop(ctx context.Context, eng *journal.Engine,
 		}
 		return m.Halt(ctx, st.Owner, token, run.ReasonOperatorHalt,
 			"stopped by the operator while suspended")
+	}
+	if st.Status == journal.StatusHalted {
+		return m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
+			"stopped by the operator from a halted run")
 	}
 	seq, _, err := m.Intent(ctx, st.Owner, st.Token, fmt.Sprintf("agent:stop:%s#1", runID),
 		agent.EffectStop, map[string]any{"grace_s": int64(grace / time.Second), "pid": 4321})
@@ -375,16 +381,16 @@ func TestStopClosesAParkedRun(t *testing.T) {
 		t.Errorf("stop verbs = %+v, want one call on r-parked at the default grace", stops)
 	}
 
-	// A stop from any other named halt stays refused.
-	_, err = c.Stop(context.Background(), "r-stalled")
-	if !errors.Is(err, ErrNotStoppable) {
-		t.Errorf("stop from halted:stalled: err = %v, want %v", err, ErrNotStoppable)
+	// CDT-920 AC6: every named halt, including a non-parked one, is stoppable.
+	res, err = c.Stop(context.Background(), "r-stalled")
+	if err != nil {
+		t.Errorf("stop from halted:stalled: %v", err)
 	}
-	if got := stateName(t, eng, "r-stalled"); got != "halted:stalled" {
-		t.Errorf("the refused stop moved %s, want halted:stalled", got)
+	if res.Halted != run.ReasonOperatorHalt || stateName(t, eng, "r-stalled") != "halted:operator_halt" {
+		t.Errorf("stop from halted:stalled = %+v, state %s", res, stateName(t, eng, "r-stalled"))
 	}
-	if n := len(ag.stopCalls()); n != 1 {
-		t.Errorf("stop verbs after the refusal = %d, want the parked close only", n)
+	if n := len(ag.stopCalls()); n != 2 {
+		t.Errorf("stop verbs = %d, want the parked close and the halted close", n)
 	}
 }
 
@@ -682,6 +688,12 @@ func TestRetryStartsANewRunWithTheSameTicket(t *testing.T) {
 	if call := callFor(t, ag, "CDT-730-r2"); call.Request.Command != "omp" {
 		t.Errorf("the named host was not carried: command = %q, want omp",
 			call.Request.Command)
+	}
+	// CDT-920 AC3: a live sibling refuses a new attempt. Park r2 first so
+	// this fixture can still prove the next-attempt allocation arm.
+	if err := run.New(eng, "CDT-710-r2").Halt(context.Background(), st.Owner, st.Token,
+		run.ReasonStalled, "park the live sibling"); err != nil {
+		t.Fatalf("park CDT-710-r2: %v", err)
 	}
 	res, err = c.Retry(context.Background(), "CDT-710", "")
 	if err != nil {

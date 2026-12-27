@@ -500,7 +500,7 @@ func (m *Machine) releaseSlot(ctx context.Context, tx *journal.Tx,
 	if m.Slots == nil {
 		return nil
 	}
-	if st.Status != journal.StatusRunning && !st.IsParked() {
+	if st.Status == journal.StatusNew || st.Status == journal.StatusClaimed {
 		return nil
 	}
 	_, err := m.Slots.ReleaseHeld(ctx, tx, m.runID, cause)
@@ -531,20 +531,17 @@ func (m *Machine) halt(ctx context.Context, owner string, token int64, reason, d
 				}
 			}
 			prior := st.HaltPriorCount(reason)
-			remaining := budget - prior
-			if remaining < 0 {
-				return transition{}, fmt.Errorf("%w: %s budget %d is spent (halt %d)",
-					journal.ErrBudgetExhausted, reason, budget, prior+1)
-			}
-			// The slot closes with the halt (SPEC-044 CDT-838 AC1). A parked halt
-			// is the exception: its leg keeps the host session alive and its slot
-			// held until the operator's close (SPEC-044 CDT-731 AC7, D8;
-			// SPEC-059 ### CDT-883 AC1 for the ask park, whose session is the
-			// open question).
-			if reason != ReasonWorkflowHalt && reason != ReasonOperatorAsk {
-				if err := m.releaseSlot(ctx, tx, st, haltStateName(reason)); err != nil {
-					return transition{}, err
+			remaining := 0
+			if budget > 0 {
+				remaining = budget - prior
+				if remaining < 0 {
+					return transition{}, fmt.Errorf("%w: %s budget %d is spent (halt %d)",
+						journal.ErrBudgetExhausted, reason, budget, prior+1)
 				}
+			}
+			// Every halt closes the held slot or open wait in its own transaction.
+			if err := m.releaseSlot(ctx, tx, st, haltStateName(reason)); err != nil {
+				return transition{}, err
 			}
 			ev, err := m.event(journal.KindRunHalted, journal.HaltPayload{
 				Reason: reason, Detail: detail, RetryBudget: budget, RetryRemaining: remaining,

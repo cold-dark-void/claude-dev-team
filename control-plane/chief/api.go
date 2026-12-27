@@ -542,7 +542,7 @@ func statusOf(err error) int {
 		errors.Is(err, ErrSuspendBlocked),
 		errors.Is(err, ErrNotStoppable), errors.Is(err, ErrNotResumable),
 		errors.Is(err, ErrNotAnswerable),
-		errors.Is(err, ErrNotRetryable), errors.Is(err, ErrNoJournaledSession),
+		errors.Is(err, ErrNotRetryable), errors.Is(err, ErrLiveAttempt), errors.Is(err, ErrNoJournaledSession),
 		errors.Is(err, ErrNoSessionForSteer),
 		errors.Is(err, journal.ErrBudgetExhausted):
 		return http.StatusConflict

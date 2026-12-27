@@ -952,6 +952,10 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 // that wrote the halt owns the close. A lost lease exits with the named
 // cause.
 func (a *Agent) admit(ctx context.Context, m *run.Machine, ad *admission) (bool, error) {
+	if st, err := m.State(ctx); err == nil && st.IsSuspended() {
+		a.freeSlot(ctx, ad)
+		return false, nil
+	}
 	granted, err := ad.adm.Grant(ctx, a.owner(), ad.token, ad.req)
 	if err == nil && granted {
 		return true, nil
@@ -980,7 +984,7 @@ func (a *Agent) admit(ctx context.Context, m *run.Machine, ad *admission) (bool,
 		if st.IsTerminal() {
 			return false, nil
 		}
-		if st.Status == journal.StatusHalted {
+		if st.Status == journal.StatusHalted || st.IsSuspended() {
 			a.freeSlot(ctx, ad)
 			return false, nil
 		}
@@ -2565,6 +2569,15 @@ func (a *Agent) workflowEnd(ctx context.Context, m *run.Machine, token int64,
 			// read the state and act on what stands.
 			return false, nil
 		}
+		if ad != nil {
+			proceed, err := a.admit(ctx, m, ad)
+			if err != nil {
+				return false, err
+			}
+			if !proceed {
+				return false, nil
+			}
+		}
 		return false, nil
 	}
 	if st.IsParkedAsk() {
@@ -4114,7 +4127,7 @@ func (a *Agent) stopAdmission(ctx context.Context, eng *journal.Engine, st *jour
 		return nil
 	}
 	for _, s := range slots {
-		if s.RunID != st.RunID || s.Runner != st.RunID || s.State == queue.SlotReleased || s.Host == "" {
+		if s.RunID != st.RunID || s.Runner != st.RunID || s.Host == "" {
 			continue
 		}
 		model := s.Model
@@ -4161,30 +4174,28 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 	if err != nil {
 		return err
 	}
-	// The release the C5 ledger is owed (SPEC-044 CDT-721-C4): Stop carries
-	// only a run id, so the release request is the ledger's own row — host
-	// and model as the grant recorded them.
+	if st.IsTerminal() {
+		return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
+	}
+	if st.Status == journal.StatusHalted && st.Halt != nil &&
+		st.Halt.Reason == run.ReasonOperatorHalt {
+		removeRunFiles(runID)
+		return nil
+	}
 	ad := a.stopAdmission(ctx, eng, st)
-	// The close carries its own release: the halt, complete, and fail verbs
-	// fold the slot row into the state transaction (SPEC-044 CDT-838 AC1).
 	m.Slots = ad.releaser()
 	if st.Status == journal.StatusClaimed {
 		if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
 			"stopped by the operator before the run recorded a runner"); err != nil {
 			return err
 		}
-		a.freeSlot(ctx, ad) // no slot row lands on a claimed run; nil-safe
+		a.freeSlot(ctx, ad)
 		removeRunFiles(runID)
 		return nil
 	}
 	parked := st.IsParked()
 	askPark := st.IsParkedAsk()
 	if st.IsSuspended() {
-		// SPEC-054 AC7: a suspended run keeps Stop. The park's own fold ended
-		// the runner, released the slot, and dropped the lease, so this verb
-		// signals nothing and journals no slot row: it takes the lease, lands
-		// the named halt — the journal's one close out of `suspended` — and
-		// clears the run's files, which the unload already removed.
 		token, err := m.Claim(ctx, a.owner(), st.Ticket, st.Workflow, st.Model)
 		if err != nil {
 			return err
@@ -4196,22 +4207,27 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		removeRunFiles(runID)
 		return nil
 	}
-	if st.Status != journal.StatusRunning && !parked {
+	halted := st.Status == journal.StatusHalted
+	if st.Status != journal.StatusRunning && !halted {
 		return fmt.Errorf("%w: %s is %s", ErrNotRunning, runID, st.Name())
+	}
+	owner, token := st.Owner, st.Token
+	if halted {
+		if err := m.Beat(ctx, owner, token); err != nil {
+			owner = a.owner()
+			token, err = m.Claim(ctx, owner, st.Ticket, st.Workflow, st.Model)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	rec, recErr := readPIDFile(runID)
 	if recErr != nil {
 		return recErr
 	}
 	if rec.RunnerPID <= 0 {
-		// Running with no recorded runner: the admission queue's shape
-		// (SPEC-044 CDT-721-C4) and the old pre-pidfile window. A queued
-		// run is stoppable: nothing is signalled and nothing that implies
-		// a signal is journaled — the named halt alone, the claimed run's
-		// shape — and its open slot wait closes with it (the release
-		// precedes the halt row, which leaves running).
 		a.freeSlot(ctx, ad)
-		if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt,
+		if err := m.Halt(ctx, owner, token, run.ReasonOperatorHalt,
 			"stopped by the operator before the run recorded a runner"); err != nil {
 			return err
 		}
@@ -4219,7 +4235,7 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		return nil
 	}
 	stopIntent := map[string]any{"grace_s": int64(grace / time.Second), "pid": rec.RunnerPID}
-	proc, err := a.stopHandle(rec, runID, parked)
+	proc, err := a.stopHandle(rec, runID, parked || halted)
 	if err != nil {
 		return err
 	}
@@ -4230,17 +4246,8 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		stopIntent["container"] = rec.Container
 	}
 	stop := func() error { return proc.Stop(grace) }
-
-	// Journal first: the stop is recorded before the process is signalled, so
-	// a crash between the row and the signal leaves the trail (and the
-	// supervising process steps aside on the unanswered intent). The verbs
-	// present the recorded owner and token: the identity the live lease
-	// carries, which the run machine fences on. The parked close skips both
-	// rows — the fold refuses side-effect rows from a halt state — so its
-	// trail is the release and the halt alone, and the resident loop steps
-	// aside on the close itself (SPEC-044 CDT-731 AC7).
-	if !parked {
-		seq, _, err := m.Intent(ctx, st.Owner, st.Token, fmt.Sprintf("agent:stop:%s#1", runID),
+	if !halted {
+		seq, _, err := m.Intent(ctx, owner, token, fmt.Sprintf("agent:stop:%s#1", runID),
 			EffectStop, stopIntent)
 		if err != nil {
 			return err
@@ -4250,22 +4257,15 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		if rec.Container != "" {
 			outcome["container"] = rec.Container
 		}
-		if _, err := m.Outcome(ctx, st.Owner, st.Token, seq, EffectStop, outcome); err != nil {
+		if _, err := m.Outcome(ctx, owner, token, seq, EffectStop, outcome); err != nil {
 			return err
 		}
 	} else {
 		_ = stop()
 	}
-	// The slot goes back before the halt row: the queue's rows are
-	// side-effect rows, legal from running only (SPEC-044 CDT-721-C4). The
-	// parked close releases from the parked state — the fold accepts the
-	// release row it is owed (AC7), and the halt lands on top of the park.
 	a.freeSlot(ctx, ad)
 	detail := fmt.Sprintf("stopped by the operator (pid %d)", rec.RunnerPID)
 	if parked {
-		// The park's own words: an ask park waits on the operator's answer to
-		// its question, a card park on the halt card's ruling
-		// (SPEC-059 ### CDT-883 AC2, SPEC-044 CDT-731 AC7).
 		waited := "halt card"
 		if askPark {
 			waited = "open question"
@@ -4273,7 +4273,7 @@ func (a *Agent) Stop(ctx context.Context, eng *journal.Engine, runID string, gra
 		detail = fmt.Sprintf("stopped by the operator (pid %d) while the run waited on its %s",
 			rec.RunnerPID, waited)
 	}
-	if err := m.Halt(ctx, st.Owner, st.Token, run.ReasonOperatorHalt, detail); err != nil {
+	if err := m.Halt(ctx, owner, token, run.ReasonOperatorHalt, detail); err != nil {
 		return err
 	}
 	removeRunFiles(runID)
@@ -4410,6 +4410,15 @@ func (a *Agent) SteerFrame(ctx context.Context, eng *journal.Engine, runID, mess
 		}
 		if err := m.Resume(ctx, st.Owner, st.Token); err != nil {
 			return err
+		}
+		if ad := a.stopAdmission(ctx, eng, st); ad != nil {
+			proceed, err := a.admit(ctx, m, ad)
+			if err != nil {
+				return err
+			}
+			if !proceed {
+				return fmt.Errorf("%w: run %s did not re-enter admission", ErrNotRunning, runID)
+			}
 		}
 		// The resume moved the state: the steer proceeds on the resumed
 		// attempt — its fresh boundary and heartbeat age, and the recorded

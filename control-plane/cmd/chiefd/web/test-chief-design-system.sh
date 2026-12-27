@@ -714,15 +714,26 @@ else
       [ -f "$A_D" ] || continue
       PAIRS=$((PAIRS + 1))
       [ "$(md5 "$A_L")" != "$(md5 "$A_D")" ] || SAME=$((SAME + 1))
-      B_L="$RENDER_DIR/before/$B-light.png"; B_D="$RENDER_DIR/before/$B-dark.png"
-      if [ -f "$B_L" ] && [ -f "$B_D" ]; then
-        [ "$(md5 "$A_L")" != "$(md5 "$B_L")" ] || NOCHANGE=$((NOCHANGE + 1))
-        [ "$(md5 "$A_D")" != "$(md5 "$B_D")" ] || NOCHANGE=$((NOCHANGE + 1))
-      fi
     done
     equals AC9 "every light/dark pair differs" "0" "$SAME"
     WEB_DIFF=$(painted_web_diff "$ROOT" "$BASE")
-    baseline_summary_row AC9 "every after frame differs from its baseline twin" "$NOCHANGE" "$WEB_DIFF" "$BASE"
+    if [ "$WEB_DIFF" = "1" ]; then
+      if [ -z "$SHOT_DIFF_SET" ]; then
+        NOCHANGE=$((NOCHANGE + 1))
+      else
+        for B in $SHOT_DIFF_SET; do
+          for TH in light dark; do
+            A="$RENDER_DIR/after/$B-$TH.png"
+            BASE_PNG="$RENDER_DIR/before/$B-$TH.png"
+            if [ ! -f "$A" ] || [ ! -f "$BASE_PNG" ] ||
+               [ "$(md5 "$A")" = "$(md5 "$BASE_PNG")" ]; then
+              NOCHANGE=$((NOCHANGE + 1))
+            fi
+          done
+        done
+      fi
+    fi
+    baseline_summary_row AC9 "every affected after frame differs from its baseline twin" "$NOCHANGE" "$WEB_DIFF" "$BASE"
     row AC9 "the render set is complete" "44 PNGs, light+dark, after+before" \
       "$PAIRS pairs in $RENDER_DIR" PASS
     case "$RENDER_DIR" in

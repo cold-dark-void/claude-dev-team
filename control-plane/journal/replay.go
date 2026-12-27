@@ -382,7 +382,10 @@ func closesTheSlotLedger(ev Event) bool {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return false
 	}
-	return p.Effect == EffectSlotRelease
+	if p.Effect == EffectSlotRelease {
+		return true
+	}
+	return p.Effect == "slot.wait" && p.IntentSeq != 0
 }
 
 // applySideEffect folds one side-effect row in (AC3): the intent records the
@@ -399,7 +402,7 @@ func (s *State) applySideEffect(ev Event) error {
 	// CDT-838 AC2). Before the run runs, the row is refused: the run never held
 	// a slot it has not started, and CDT-763-C3 F1's poison row is unrecoverable
 	// in a run that has not claimed. Every other effect keeps running-only.
-	if p.Effect == EffectSlotRelease {
+	if p.Effect == EffectSlotRelease || (p.Effect == "slot.wait" && p.IntentSeq != 0) {
 		if s.Status == StatusNew || s.Status == StatusClaimed {
 			return fmt.Errorf("%w: side_effect from %s", ErrTransition, s.Name())
 		}
@@ -474,16 +477,20 @@ func (s *State) applyHalted(ev Event) error {
 	// arrives while the question is parked composes with it — the row lands, the
 	// park moves to the card, and the open ask is untouched at the transport.
 	closable := s.IsParkedWorkflow() || s.IsSuspended()
+	operatorClose := s.Status == StatusHalted && p.Reason == ReasonOperatorHalt
 	if s.Status != StatusClaimed && s.Status != StatusRunning &&
-		!(closable && p.Reason == ReasonOperatorHalt) && !s.IsParkedAsk() {
+		!(closable && p.Reason == ReasonOperatorHalt) && !operatorClose && !s.IsParkedAsk() {
 		return fmt.Errorf("%w: run_halted from %s", ErrTransition, s.Name())
 	}
 	if p.RetryBudget < 0 {
 		return fmt.Errorf("%w: retry_budget %d", ErrReplayInconsistent, p.RetryBudget)
 	}
 	prior := s.HaltPriorCount(p.Reason)
-	// The k-th halt of a reason leaves budget-(k-1) resumes.
-	want := p.RetryBudget - prior
+	// Zero-budget halts always carry zero remaining, including repeated stops.
+	want := 0
+	if p.RetryBudget > 0 {
+		want = p.RetryBudget - prior
+	}
 	if p.RetryRemaining != want {
 		return fmt.Errorf("%w: %s halt %d reports retry_remaining %d, replay derives %d",
 			ErrReplayInconsistent, p.Reason, prior+1, p.RetryRemaining, want)

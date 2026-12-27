@@ -347,10 +347,14 @@ func (c *Chief) ScanModelOutage(ctx context.Context) ([]ModelOutage, error) {
 	if err != nil {
 		return nil, err
 	}
+	states, err := c.attemptStatesFrom(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	now := c.now()
 	out := make([]ModelOutage, 0, len(ids))
 	for _, id := range ids {
-		st := c.stateOf(ctx, id)
+		st := states[id]
 		if st == nil || st.Status != journal.StatusRunning {
 			continue
 		}
@@ -371,6 +375,20 @@ func (c *Chief) ScanModelOutage(ctx context.Context) ([]ModelOutage, error) {
 		open, isOpen := recoveryOutageEpisode(steps)
 		if isOpen {
 			found.Episode, found.Waiting = open.Episode, true
+		}
+		if isOpen || !answer.Up {
+			episode := found.Episode
+			if episode == "" {
+				episode = "model-outage:" + id
+			}
+			skip, err := c.skipSupersededOrLive(ctx, states, st, LadderModelOutage, episode)
+			if err != nil {
+				return out, err
+			}
+			if skip {
+				out = append(out, found)
+				continue
+			}
 		}
 		if answer.Up {
 			if !isOpen {

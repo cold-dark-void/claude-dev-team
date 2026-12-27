@@ -341,8 +341,8 @@ runs-board Kanban page 1440x900
 runs-board-1280 Kanban page 1280x820
 runs-timeline Timeline page 1440x900
 runs-timeline-1280 Timeline page 1280x820
-run-detail Detail page 1440x900 run-page
-run-detail-1280 Detail page 1280x820 run-page
+run-detail Detail page 1440x900 run-page&run=cdt-600-dogfood
+run-detail-1280 Detail page 1280x820 run-page&run=cdt-600-dogfood
 run-ticket RunTicket page 1440x900 run-ticket
 run-ticket-1280 RunTicket page 1280x820 run-ticket
 chat Chat page 1440x900
@@ -353,8 +353,12 @@ phone-needs PhoneNeeds phone 390x844
 phone-runs Runs phone 390x844
 phone-chat Chat phone 390x844
 phone-today Phone phone 390x844
-phone-detail PhoneDetail phone 390x844 sheet
+phone-detail PhoneDetail phone 390x844 sheet&run=cdt-600-dogfood
 phone-run-ticket RunTicket phone 390x844 run-ticket"
+
+# CDT-920: the stopped-run detail shots are the affected paint witnesses for
+# the stop-gate amendment. Frames outside this set need not move.
+SHOT_DIFF_SET="run-detail run-detail-1280 phone-detail"
 
 # A desktop capture rides a window whose viewport is the frame: the pinned
 # chromium's window carries 143 px of chrome, so 1440x1043 gives 1440x900 and

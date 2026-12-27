@@ -45,14 +45,31 @@ type IdleLadderStep struct {
 func (c *Chief) RunIdleTurnLadder(ctx context.Context) ([]IdleLadderStep, error) {
 	found := c.servedIdleTurnList()
 	out := make([]IdleLadderStep, 0, len(found))
+	if len(found) == 0 {
+		return out, nil
+	}
+	states, err := c.attemptStates(ctx)
+	if err != nil {
+		return out, err
+	}
 	now := c.now()
 	for _, f := range found {
-		st := c.stateOf(ctx, f.RunID)
+		st := states[f.RunID]
+		if st == nil {
+			st = c.stateOf(ctx, f.RunID)
+		}
 		if st == nil || st.Status != journal.StatusRunning {
 			continue
 		}
 		episode, _, ok := hostStamp(f.TurnEndTS)
 		if !ok {
+			continue
+		}
+		skip, err := c.skipSupersededOrLive(ctx, states, st, LadderIdleTurn, episode)
+		if err != nil {
+			return out, err
+		}
+		if skip {
 			continue
 		}
 		steps := recoveryStepsOf(st)
@@ -261,9 +278,13 @@ func (c *Chief) ScanRunners(ctx context.Context) ([]LeaseLostStep, error) {
 	if err != nil {
 		return nil, err
 	}
+	states, err := c.attemptStatesFrom(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]LeaseLostStep, 0, len(ids))
 	for _, id := range ids {
-		st := c.stateOf(ctx, id)
+		st := states[id]
 		if st == nil {
 			continue
 		}
@@ -273,10 +294,24 @@ func (c *Chief) ScanRunners(ctx context.Context) ([]LeaseLostStep, error) {
 			if rec.State != agent.ProcessDead || rec.Container != "" {
 				continue
 			}
+			skip, err := c.skipSupersededOrLive(ctx, states, st, LadderLeaseLost, "runner:"+id)
+			if err != nil {
+				return out, err
+			}
+			if skip {
+				continue
+			}
 			out = append(out, c.haltDeadRunner(ctx, st, rec))
 			continue
 		case journal.StatusHalted:
 			if st.Halt == nil || st.Halt.Reason != run.ReasonLeaseLost {
+				continue
+			}
+			skip, err := c.skipSupersededOrLive(ctx, states, st, LadderLeaseLost, haltEpisode(st.Halt.Seq))
+			if err != nil {
+				return out, err
+			}
+			if skip {
 				continue
 			}
 			steps, err := c.advanceLeaseLostLadder(ctx, st)
@@ -417,11 +452,9 @@ func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 	if err != nil {
 		return nil, err
 	}
-	states := make(map[string]*journal.State, len(ids))
-	for _, id := range ids {
-		if st := c.stateOf(ctx, id); st != nil {
-			states[id] = st
-		}
+	states, err := c.attemptStatesFrom(ctx, ids)
+	if err != nil {
+		return nil, err
 	}
 	boot := c.bootStamp()
 	out := make([]HandshakeStep, 0, len(ids))
@@ -432,6 +465,13 @@ func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 			continue
 		}
 		episode := bootEpisode(boot, st.Halt.Seq)
+		skip, err := c.skipSupersededOrLive(ctx, states, st, LadderHandshakeFailed, episode)
+		if err != nil {
+			return out, err
+		}
+		if skip {
+			continue
+		}
 		steps := recoveryStepsOf(st)
 		_, hasQuestion := recoveryStepAt(steps, LadderHandshakeFailed, episode, stepQuestion)
 		if hasQuestion {
@@ -441,9 +481,6 @@ func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 		startedPID := startedPIDFromState(st)
 		freshRetry := st.Ticket != "" && st.Ticket == id &&
 			session.id == "" && startedPID > 0
-		if session.id == "" && newerAttemptActive(states, st) {
-			continue
-		}
 		if session.id == "" && !freshRetry {
 			step, err := c.handshakeQuestion(ctx, st, boot, episode,
 				"the run's host handshake failed before a session was captured; retry the ticket")
@@ -521,29 +558,6 @@ func startedPIDFromState(st *journal.State) int {
 	return 0
 }
 
-func newerAttemptActive(states map[string]*journal.State, st *journal.State) bool {
-	if st == nil || st.Ticket == "" {
-		return false
-	}
-	attempt, ok := attemptOf(st.Ticket, st.RunID)
-	if !ok {
-		return false
-	}
-	for _, candidate := range states {
-		if candidate == nil || candidate.Ticket != st.Ticket || candidate.RunID == st.RunID {
-			continue
-		}
-		candidateAttempt, ok := attemptOf(st.Ticket, candidate.RunID)
-		if !ok || candidateAttempt <= attempt {
-			continue
-		}
-		if candidate.Status == journal.StatusClaimed || candidate.Status == journal.StatusRunning {
-			return true
-		}
-	}
-	return false
-}
-
 func (c *Chief) journalLadderQuestion(ctx context.Context, st *journal.State,
 	ladder, episode, detail string) (int64, error) {
 	req := RecoveryStepRequest{Ladder: ladder, Step: stepQuestion,
@@ -611,9 +625,13 @@ func (c *Chief) ScanTurnErrors(ctx context.Context) ([]TurnErrorStep, error) {
 	if err != nil {
 		return nil, err
 	}
+	states, err := c.attemptStatesFrom(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]TurnErrorStep, 0, len(ids))
 	for _, id := range ids {
-		st := c.stateOf(ctx, id)
+		st := states[id]
 		if st == nil || st.Status != journal.StatusRunning {
 			continue
 		}
@@ -626,6 +644,13 @@ func (c *Chief) ScanTurnErrors(ctx context.Context) ([]TurnErrorStep, error) {
 		}
 		episode, ok := live.turnErrorAt()
 		if !ok {
+			continue
+		}
+		skip, err := c.skipSupersededOrLive(ctx, states, st, LadderTurnError, episode)
+		if err != nil {
+			return out, err
+		}
+		if skip {
 			continue
 		}
 		steps := recoveryStepsOf(st)
@@ -952,10 +977,14 @@ func (c *Chief) ScanPremiseUndelivered(ctx context.Context) ([]PremiseLadderStep
 	if err != nil {
 		return nil, err
 	}
+	states, err := c.attemptStatesFrom(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]PremiseLadderStep, 0)
 	resendBound := c.premiseResendBound()
 	for _, id := range ids {
-		st := c.stateOf(ctx, id)
+		st := states[id]
 		if st == nil {
 			continue
 		}
@@ -978,6 +1007,13 @@ func (c *Chief) ScanPremiseUndelivered(ctx context.Context) ([]PremiseLadderStep
 			continue
 		}
 		episode := fmt.Sprintf("attempt:%d:session:%s:%s", session.attempt, session.id, session.stamp)
+		skip, err := c.skipSupersededOrLive(ctx, states, st, LadderPremiseUndelivered, episode)
+		if err != nil {
+			return out, err
+		}
+		if skip {
+			continue
+		}
 		steps := recoveryStepsOf(st)
 		if recoveryEpisodeAsked(steps, LadderPremiseUndelivered, episode) {
 			continue

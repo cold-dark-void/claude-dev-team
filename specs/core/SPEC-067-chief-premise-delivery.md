@@ -167,7 +167,10 @@ the first attempt's host process started but no session id was captured.
   arms: a run whose premise closed `delivered: true`, a run with no captured
   session id, a halted run of another reason, a suspended, parked, or terminal
   run, and a host that names no turn-begin witness keep the shipped behavior
-  and receive no resend.
+  and receive no resend. Every premise-ladder action also skips a superseded
+  run — a newer `-rN` of the same ticket exists or the run is terminal —
+  journaling one `skipped` step row naming the newer run (`SPEC-068 ### CDT-920`
+  AC1/AC3; CDT-920).
   Verify: bash control-plane/test.sh
 - **AC3.** A `handshake_failed` halt on a ticket's first attempt with no
   session id is not left to the operator without a retry path. When the run

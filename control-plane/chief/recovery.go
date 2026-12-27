@@ -345,7 +345,7 @@ func recoveryStepsOf(st *journal.State) []RecoveryStep {
 func recoveryEpisodeSteps(steps []RecoveryStep, ladder, episode string) []RecoveryStep {
 	var out []RecoveryStep
 	for _, s := range steps {
-		if s.Ladder == ladder && s.Episode == episode {
+		if s.Ladder == ladder && s.Episode == episode && s.Outcome != "skipped" {
 			out = append(out, s)
 		}
 	}

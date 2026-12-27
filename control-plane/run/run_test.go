@@ -1760,3 +1760,38 @@ func TestSuspendResumeContinuesTheLeaseToken(t *testing.T) {
 		t.Errorf("the fenced owner: err = %v, want %v", err, journal.ErrStaleToken)
 	}
 }
+
+func TestCDT920OperatorHaltRepeatedHasZeroRemaining(t *testing.T) {
+	m, eng, _ := newTestMachine(t, "CDT-920-BUDGET", "sonnet")
+	ctx := context.Background()
+	token, err := m.Claim(ctx, "runner-a", "CDT-920-BUDGET", "orchestrate", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "runner-a", token, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Halt(ctx, "runner-a", token, ReasonOperatorHalt, "first stop"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := m.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Resume(ctx, st.Owner, st.Token); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Halt(ctx, "runner-a", token, ReasonOperatorHalt, "second stop"); err != nil {
+		t.Fatal(err)
+	}
+	st, err = m.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Name() != "halted:operator_halt" || st.Halt == nil || st.Halt.Remaining != 0 {
+		t.Fatalf("second halt = %+v, want operator_halt with zero remaining", st)
+	}
+	if got := countKind(t, eng, "CDT-920-BUDGET", journal.KindRunHalted); got != 2 {
+		t.Fatalf("halt rows = %d, want two", got)
+	}
+}

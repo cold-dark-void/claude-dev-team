@@ -958,11 +958,11 @@ func TestActionButtonsGateOnStateAndCapability(t *testing.T) {
 		}
 	}
 
-	// Stop is valid from running, claimed, the park (SPEC-054 AC7), and the
-	// parked halt; Resume from a named halt and from the park, and only where
+	// Stop is valid from every non-terminal state, including the park and all
+	// halted runs; Resume from a named halt and from the park, and only where
 	// the host has a resume route; Retry from failed and halted.
 	mustMatch(t, "app.js", js,
-		regexp.MustCompile(`verb: "stop", from: \["running", "claimed", "suspended"\]`))
+		regexp.MustCompile(`verb: "stop", from: \["running", "claimed", "suspended", "halted", "stopped"\]`))
 	mustMatch(t, "app.js", js,
 		regexp.MustCompile(`verb: "resume", from: \["halted", "suspended"\], needsResumeRoute: true`))
 	// SPEC-054 AC1/AC7: Suspend is the live run's verb alone.
@@ -6701,11 +6701,9 @@ func TestTheBoardDrawerVerbsRideTheRunPageGate(t *testing.T) {
 		// nowhere (the decision pane keeps the card, disabled, with its tag).
 		"cdt-671-progress-row":    {"Answer", "Stop run"},
 		"cdt-674-readable-output": {"Retry"},
-		// The run the operator stopped is its own state for the gate
-		// (isStoppedByYou, CDT-763-F2 ruling L2.2): its recovery path is the
-		// fresh attempt, so Retry is the only verb the pane draws — and the
-		// budget fold never claims it (CDT-811 AC1, ruling T5.6).
-		"cdt-690-web-ui-v2": {"Retry"},
+		// The operator-stopped run admits idempotent Stop beside its budget-
+		// gated Retry (CDT-920 AC6).
+		"cdt-690-web-ui-v2": {"Retry", "Stop run"},
 		"cdt-688-docs-sync": nil,
 	}
 	for _, b := range readBoard(t, rules, summaryFixtureRows(t)) {
@@ -12582,10 +12580,9 @@ func TestTheBoardAsksTheWorkflowHaltsQuestion(t *testing.T) {
 		`(?s)function waitsOnOperator\(r\) \{.*r\.needs_operator === true`))
 }
 
-// AC7: the operator can close a parked run — Stop is offered for
-// halted:workflow_halt in the same gate table the detail header and the
-// decision pane read, and the parked-only branch keys on the halt reason so
-// the stop of a run in any other named halt stays hidden (SPEC-045 M4).
+// AC7: Stop remains offered for halted:workflow_halt in the same gate table
+// the detail header and decision pane read. The parked-only branch is retained
+// alongside the every-non-terminal-state admission (CDT-920 AC6).
 func TestStopIsOfferedForAParkedRun(t *testing.T) {
 	js := webAsset(t, "app.js")
 
@@ -12593,9 +12590,8 @@ func TestStopIsOfferedForAParkedRun(t *testing.T) {
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)const ACTIONS = \[.*verb: "stop".*parkedHaltToo: true`))
 
-	// Both folds of the table — the board's allowedActionsFor and the detail
-	// header's gateActions — allow stop only when the halt is a park: the
-	// workflow card's park and the parked question (SPEC-059 ### CDT-883 AC4),
+	// Both folds retain the park reading alongside the general halt admission:
+	// the workflow card's park and the parked question (SPEC-059 ### CDT-883 AC4),
 	// the pair parkedHaltRow names and chief.Stop's st.IsParked() reads.
 	mustMatch(t, "app.js", js, regexp.MustCompile(
 		`(?s)function parkedHaltRow\(state, halt\) \{.*state === "halted" && !!halt\s*\n\s*`+
@@ -12610,13 +12606,10 @@ func TestStopIsOfferedForAParkedRun(t *testing.T) {
 			`.*action\.parkedHaltToo && parked`))
 }
 
-// CDT-763-F3 ruling T4 (the driver-cited, wave-sanctioned gate-byte change,
-// the T5.6 class): the run that went quiet waits on the operator, so Stop
-// admits the stalled halt on every surface that reads the one gate table —
-// the journaled stall (run_halted reason "stalled") and the checks-fold stall
-// the gate reads as halted with no halt record (CDT-697 AC5). The run the
-// operator stopped stays refused (SPEC-045 M4) and the parked branch rides
-// parkedHaltToo unchanged (CDT-731 AC7). Flipping the byte faults this test.
+// CDT-763-F3 ruling T4 and CDT-920 AC6: Stop admits the journaled stall, the
+// checks-fold stall with no halt record, and the operator halt on every surface
+// that reads the one gate table. The parked branch rides parkedHaltToo unchanged
+// (CDT-731 AC7). Flipping the byte faults this test.
 func TestStopIsOfferedForAStalledRun(t *testing.T) {
 	js := webAsset(t, "app.js")
 
@@ -12662,8 +12655,7 @@ func TestStopIsOfferedForAStalledRun(t *testing.T) {
 	}
 
 	// The verdicts, computed in Go over the fixture's own halts through the
-	// lifted table: the stall admits Stop, the operator halt refuses it, and
-	// the parked run keeps the verdict it already had.
+	// lifted table: stalls, the operator halt, and the parked run all admit Stop.
 	gateRows := jsGateActions(t, js)
 	verbsFor := func(r chief.RunDetail) []string {
 		key := jsStateKey(r.State)
@@ -12716,8 +12708,8 @@ func TestStopIsOfferedForAStalledRun(t *testing.T) {
 				r.RunID, verbsFor(r))
 		}
 	}
-	if containsString(verbsFor(operatorStop), "stop") {
-		t.Errorf("the run the operator stopped admits stop: SPEC-045 M4 keeps it refused")
+	if !containsString(verbsFor(operatorStop), "stop") {
+		t.Errorf("the run already halted operator_halt loses its idempotent stop verb (CDT-920 AC6)")
 	}
 	if !containsString(verbsFor(parkedRun), "stop") {
 		t.Errorf("the parked run lost its stop verb: the parked branch is unchanged (CDT-731 AC7)")
@@ -12728,15 +12720,10 @@ func TestStopIsOfferedForAStalledRun(t *testing.T) {
 		`(?s)function choiceTag\(r, c, allowed, recommended\) \{.*if \(c\.verb === "stop"\) return "Final";`))
 }
 
-// TestTheStopGateAgreesBetweenTheJSAndGoGates is the CDT-763-F3 QA P2 parity
-// pin ruling T4 left open: the geometry lane survived the T4 mutation, so
-// nothing held the page's stop gate and chief.Stop's gate together. The test
-// parses both sides — app.js's ACTIONS row with its parked and stalled folds,
-// and chief.Stop's admit set in chief/actions.go — and runs one state table
-// through both. Every class agrees; the stalled halt is the one divergence the
-// ruling sanctions (T4 keeps the card enabled with the "Final" tag, SPEC-045 M4
-// keeps the Go gate's refusal, and the refusal surfaces as a 409). Drift on
-// either side faults here.
+// TestTheStopGateAgreesBetweenTheJSAndGoGates pins CDT-920 AC6: the test parses
+// app.js's ACTIONS row with its parked and stalled folds and chief.Stop's admit
+// set in chief/actions.go, then runs one state table through both. Every class
+// agrees, and terminal states remain refused on both sides.
 func TestTheStopGateAgreesBetweenTheJSAndGoGates(t *testing.T) {
 	js := webAsset(t, "app.js")
 
@@ -12791,8 +12778,7 @@ func TestTheStopGateAgreesBetweenTheJSAndGoGates(t *testing.T) {
 	}
 
 	// The state table. agree is the parity contract: every class carries the
-	// same verdict on both sides, except the stalled class, where the page
-	// offers the verb the Go gate refuses (ruling T4 over SPEC-045 M4).
+	// same verdict on both sides.
 	cases := []struct {
 		name           string
 		row            chief.RunDetail
@@ -12803,6 +12789,8 @@ func TestTheStopGateAgreesBetweenTheJSAndGoGates(t *testing.T) {
 			RunStatus: chief.RunStatus{State: "running"}}, true, true, true},
 		{"claimed", chief.RunDetail{
 			RunStatus: chief.RunStatus{State: "claimed"}}, true, true, true},
+		{"suspended", chief.RunDetail{
+			RunStatus: chief.RunStatus{State: "suspended"}}, true, true, true},
 		{"the parked halt", chief.RunDetail{RunStatus: chief.RunStatus{
 			State: "halted:workflow_halt",
 			Halt:  &chief.HaltReport{Reason: "workflow_halt"}}}, true, true, true},
@@ -12814,17 +12802,17 @@ func TestTheStopGateAgreesBetweenTheJSAndGoGates(t *testing.T) {
 		{"the journaled stall", chief.RunDetail{RunStatus: chief.RunStatus{
 			State: "halted:stalled",
 			Halt:  &chief.HaltReport{Reason: "stalled", Budget: 2, Remaining: 1}}},
-			true, false, false},
+			true, true, true},
 		// The checks-fold stall (CDT-697 AC5): the reading lands as halted with
 		// no halt record, and the gate's stalledHalt fold opens for it.
 		{"halted with no halt record", chief.RunDetail{
-			RunStatus: chief.RunStatus{State: "halted"}}, true, false, false},
+			RunStatus: chief.RunStatus{State: "halted"}}, true, true, true},
 		{"the operator halt", chief.RunDetail{RunStatus: chief.RunStatus{
 			State: "halted:operator_halt",
-			Halt:  &chief.HaltReport{Reason: "operator_halt"}}}, false, false, true},
+			Halt:  &chief.HaltReport{Reason: "operator_halt"}}}, true, true, true},
 		{"a budget halt", chief.RunDetail{RunStatus: chief.RunStatus{
 			State: "halted:wallclock_cap",
-			Halt:  &chief.HaltReport{Reason: "wallclock_cap"}}}, false, false, true},
+			Halt:  &chief.HaltReport{Reason: "wallclock_cap"}}}, true, true, true},
 		{"completed", chief.RunDetail{
 			RunStatus: chief.RunStatus{State: "completed"}}, false, false, true},
 		{"failed", chief.RunDetail{
@@ -12852,26 +12840,23 @@ func TestTheStopGateAgreesBetweenTheJSAndGoGates(t *testing.T) {
 				tc.name, gotJS, gotGo)
 		}
 	}
-	if divergent != 2 {
-		t.Errorf("the stalled class is the one sanctioned divergence; %d rows diverge",
+	if divergent != 0 {
+		t.Errorf("CDT-920 makes the stop gates agree on every non-terminal state; %d rows diverge",
 			divergent)
 	}
 
-	// The Go refusal is what the operator meets: the typed refusal maps to the
-	// API's conflict status and the page prints it verbatim, so the enabled
-	// card with the "Final" tag never reads as a silent success.
+	// A stale client still gets the typed refusal as an API conflict, and the
+	// page prints that refusal verbatim instead of reporting silent success.
 	api, err := os.ReadFile(filepath.Join("..", "..", "chief", "api.go"))
 	if err != nil {
 		t.Fatalf("chief/api.go is unreadable: %v", err)
 	}
 	if !regexp.MustCompile(`(?s)errors\.Is\(err, ErrNotStoppable\)[\s\S]{0,300}?` +
 		`return http\.StatusConflict`).MatchString(string(api)) {
-		t.Error("ErrNotStoppable no longer maps to the conflict status: the stalled " +
-			"card's stop verb answers with an unmapped status (SPEC-045 AC7)")
+		t.Error("ErrNotStoppable no longer maps to the conflict status for a terminal run")
 	}
 	if !strings.Contains(js, "Refused (${res.status})") {
-		t.Error("the page no longer surfaces the refusal's status: the stalled card's " +
-			"stop would look accepted")
+		t.Error("the page no longer surfaces a stale action refusal's status")
 	}
 }
 
@@ -15390,10 +15375,9 @@ func TestTheDetPaneActsRowIsTheArtboards(t *testing.T) {
 			"Answer", "Stop run",
 		},
 		"cdt-674-readable-output": {"Retry"},
-		// The run the operator stopped is its own state for the gate
-		// (isStoppedByYou, CDT-763-F2 ruling L2.2): its recovery path is the
-		// fresh attempt, so Retry is the only verb the pane draws.
-		"cdt-690-web-ui-v2": {"Retry"},
+		// The operator-stopped run admits idempotent Stop beside its budget-
+		// gated Retry (CDT-920 AC6).
+		"cdt-690-web-ui-v2": {"Retry", "Stop run"},
 		"cdt-688-docs-sync": nil,
 	}
 	for _, b := range readBoard(t, rules, summaryFixtureRows(t)) {
