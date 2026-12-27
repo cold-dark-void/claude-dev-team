@@ -359,3 +359,64 @@ func TestSlotSweepReleaseRefusesARunThatResumed(t *testing.T) {
 		t.Fatalf("slot = %q, want held — the resumed run keeps its seat", got)
 	}
 }
+
+// CDT-920 AC5: a stalled admission can leave a waiting row on a run that halted
+// before it ever got the slot. The takeover sweep closes the open wait as well
+// as a held slot, so `/v1/queue` never serves a waiting row for a dead run.
+func TestCDT920SweepClosesAHaltedRunsWaitingSlot(t *testing.T) {
+	eng := newEngine(t)
+	c := newTestChief(t, eng, &fakeAgent{}, &fakeTickets{}, &fakeModels{}, &fakePhone{})
+	c.Queue = queue.New(eng)
+	root, err := journal.MROOT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeModelMap(t, root, `{"version":1,"concurrency":2,"host_run_limit":{"grok":1}}`)
+	ctx := context.Background()
+
+	holder, holderToken := claimAs(t, eng, "CDT-920-HOLDER", "node-agent-1")
+	if err := holder.Start(ctx, "node-agent-1", holderToken, takeoverModel); err != nil {
+		t.Fatal(err)
+	}
+	if granted, err := c.Queue.Grant(ctx, "node-agent-1", holderToken, queue.Request{
+		RunID: "CDT-920-HOLDER", Runner: "CDT-920-HOLDER", Model: takeoverModel, Host: "grok",
+	}); err != nil || !granted {
+		t.Fatalf("holder grant = %v, %v", granted, err)
+	}
+
+	waiter, waiterToken := claimAs(t, eng, "CDT-920-WAITER", "node-agent-2")
+	if err := waiter.Start(ctx, "node-agent-2", waiterToken, takeoverModel); err != nil {
+		t.Fatal(err)
+	}
+	if granted, err := c.Queue.Grant(ctx, "node-agent-2", waiterToken, queue.Request{
+		RunID: "CDT-920-WAITER", Runner: "CDT-920-WAITER", Model: takeoverModel, Host: "grok",
+	}); err != nil || granted {
+		t.Fatalf("waiter grant = %v, %v, want a slot wait", granted, err)
+	}
+	if got := slotOf(t, eng, "CDT-920-WAITER"); got != queue.SlotWaiting {
+		t.Fatalf("waiter slot = %s, want waiting", got)
+	}
+
+	// Halt through the machine with no slot seam: the leak shape where a wait
+	// row outlives the run that queued behind it.
+	if err := run.New(eng, "CDT-920-WAITER").Halt(ctx, "node-agent-2", waiterToken,
+		run.ReasonOperatorHalt, "stopped by the operator"); err != nil {
+		t.Fatalf("halt waiter: %v", err)
+	}
+	if got := stateOfRun(t, eng, "CDT-920-WAITER").Name(); got != "halted:operator_halt" {
+		t.Fatalf("waiter state = %s, want halted:operator_halt", got)
+	}
+	if got := slotOf(t, eng, "CDT-920-WAITER"); got != queue.SlotWaiting {
+		t.Fatalf("fixture slot = %s, want the leaked waiting row", got)
+	}
+
+	if _, err := c.TakeoverScan(ctx); err != nil {
+		t.Fatalf("TakeoverScan: %v", err)
+	}
+	if got := slotOf(t, eng, "CDT-920-WAITER"); got != queue.SlotReleased {
+		t.Fatalf("slot after sweep = %s, want released", got)
+	}
+	if got := stateOfRun(t, eng, "CDT-920-WAITER").Name(); got != "halted:operator_halt" {
+		t.Fatalf("state after sweep = %s, want halted:operator_halt", got)
+	}
+}

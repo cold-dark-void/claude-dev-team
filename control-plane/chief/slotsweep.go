@@ -63,7 +63,10 @@ func (c *Chief) sweepSlots(ctx context.Context, resupervised map[string]bool) []
 	}
 	var out []slotSweepRelease
 	for _, s := range slots {
-		if s.State != queue.SlotHeld || resupervised[s.RunID] {
+		// A stalled admission can leave a waiting row on a run that halted or
+		// suspended behind it; the sweep closes both a held slot and an open
+		// wait (CDT-920 AC5).
+		if (s.State != queue.SlotHeld && s.State != queue.SlotWaiting) || resupervised[s.RunID] {
 			continue
 		}
 		st, err := c.runState(ctx, s.RunID)

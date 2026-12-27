@@ -1872,11 +1872,29 @@ func (c *Chief) deployLivenessBound() time.Duration {
 // spawned again — under the standing question its block opened (AC8).
 func (c *Chief) deployRelease(ctx context.Context, rel releaseRef,
 	steps []ReleaseStep) ([]ReleaseStep, error) {
-	if _, _, standing := deployBlockStanding(steps); standing {
-		// The record's unanswered block is the standing reading: no leg verb runs
-		// past it. The standing question's own condition re-reads the whole leg
-		// (replayDeployBlock, AC8).
-		return nil, nil
+	if cond, seq, standing := deployBlockStanding(steps); standing {
+		if !deploySpawnRecorded(steps) {
+			// The record's unanswered block is the standing reading: no leg verb
+			// runs past it. The standing question's own condition re-reads the
+			// whole leg (replayDeployBlock, AC8).
+			return nil, nil
+		}
+		// The deploy child started after the block row landed: the spawn answered
+		// the blocked step, so the post-deploy half still folds and the block
+		// clears once its condition answers (CDT-920 AC6, a completed deploy
+		// never leaves the watch stuck on a stale block).
+		out, err := c.runDeployLeg(ctx, rel)
+		if err != nil {
+			return out, err
+		}
+		after := c.releaseSteps(ctx, rel)
+		if deployConditionAnswered(after, cond, seq) {
+			if cerr := c.journalDeployClear(ctx, rel, after, cond,
+				deployClearDetail(cond, rel)); cerr != nil {
+				return out, cerr
+			}
+		}
+		return out, nil
 	}
 	return c.runDeployLeg(ctx, rel)
 }
@@ -2643,11 +2661,14 @@ func (c *Chief) resumeDeployRuns(ctx context.Context, rel releaseRef,
 // journaled the suspend intent for and never refused — the row a chiefd that died
 // mid-suspend leaves (AC7). A run the verb refused is no part of the set.
 func suspendedRunIDs(steps []ReleaseStep) []string {
-	refused := map[string]bool{}
+	refusedAt := map[string]int64{}
 	for _, s := range steps {
 		base := keyBase(s.KeyDetail)
 		if s.Step == stepDeploy && strings.HasPrefix(base, deploySuspendRefusedKey) {
-			refused[strings.TrimPrefix(base, deploySuspendRefusedKey)] = true
+			id := strings.TrimPrefix(base, deploySuspendRefusedKey)
+			if s.Seq > refusedAt[id] {
+				refusedAt[id] = s.Seq
+			}
 		}
 	}
 	var ids []string
@@ -2665,7 +2686,10 @@ func suspendedRunIDs(steps []ReleaseStep) []string {
 		default:
 			continue
 		}
-		if id == "" || refused[id] || containsString(ids, id) {
+		// A refuse row answers only the suspend attempts before it: a suspend
+		// row that landed after the refusal is the record's proof the run
+		// parked, so the set keeps it (CDT-920 AC2).
+		if id == "" || s.Seq < refusedAt[id] || containsString(ids, id) {
 			continue
 		}
 		ids = append(ids, id)
@@ -2783,9 +2807,17 @@ func (c *Chief) checkDeployLiveness(ctx context.Context, rel releaseRef,
 func (c *Chief) blockDeploy(ctx context.Context, rel releaseRef,
 	steps []ReleaseStep, cond, detail string) error {
 	detail = "the chiefd deploy blocks: " + detail
+	key := deployBlockedKey + ":" + cond
+	if _, _, standing := deployBlockStanding(steps); !standing &&
+		releaseHasStep(steps, stepDeploy, key) {
+		// The block row this condition already carried was cleared; a later
+		// failure of the same condition is a new block with its own row, so the
+		// standing check and the clearing pair it with its own question (AC8).
+		key = stepAskKey(steps, stepDeploy, key)
+	}
 	if _, err := c.takeStep(ctx, steps, nil, ReleaseStepRequest{
 		Episode: rel, Step: stepDeploy, Outcome: deployBlockedOutcome,
-		KeyDetail: deployBlockedKey + ":" + cond, Detail: detail,
+		KeyDetail: key, Detail: detail,
 	}); err != nil {
 		return err
 	}
@@ -2813,15 +2845,23 @@ func (c *Chief) journalDeployClear(ctx context.Context, rel releaseRef,
 func deployBlockStanding(steps []ReleaseStep) (string, int64, bool) {
 	cond, seq := "", int64(0)
 	for _, s := range steps {
-		if s.Step == stepDeploy && strings.HasPrefix(s.KeyDetail, deployBlockedKey+":") {
-			cond, seq = strings.TrimPrefix(s.KeyDetail, deployBlockedKey+":"), s.Seq
+		if s.Step != stepDeploy || !strings.HasPrefix(s.KeyDetail, deployBlockedKey+":") {
+			continue
+		}
+		if s.Seq >= seq {
+			cond, seq = keyBase(strings.TrimPrefix(s.KeyDetail, deployBlockedKey+":")), s.Seq
 		}
 	}
 	if cond == "" {
 		return "", 0, false
 	}
-	if releaseHasStep(steps, stepDeploy, deployUnblockedKey+":"+cond) {
-		return "", 0, false
+	for _, s := range steps {
+		if s.Step != stepDeploy || !strings.HasPrefix(s.KeyDetail, deployUnblockedKey+":") {
+			continue
+		}
+		if keyBase(strings.TrimPrefix(s.KeyDetail, deployUnblockedKey+":")) == cond && s.Seq > seq {
+			return "", 0, false
+		}
 	}
 	return cond, seq, true
 }

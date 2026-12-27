@@ -136,7 +136,9 @@ refusal, slot release on every halt, and stop from any non-terminal state.
   word) and requires a liveness move for every resumed run, including a
   selected attempt resumed outside the deploy's suspended set. A refused deploy
   resume whose run is running or claimed is answered by the run itself: the
-  leg journals `resumed:<run>` so the refused condition clears.  
+  leg journals `resumed:<run>` so the refused condition clears. A suspend row
+  that landed after an earlier refused suspend keeps the run in the deploy's
+  suspended set; the refusal answers only the suspend attempts before it.  
   Verify: bash control-plane/test.sh
 - **AC3.** A ladder action on a superseded run is journaled as skipped, with
   the id of the newer run, and a second live run of one ticket is refused with
@@ -178,7 +180,8 @@ refusal, slot release on every halt, and stop from any non-terminal state.
   and `operator_ask` — releases the run's held slot inside the halt's own
   transaction (`run.Machine.halt`), with no parked exception. `GET /v1/queue`
   shows no `held` row for any halted run, and the takeover slot sweep
-  releases a held slot on any halted run whether parked or not. A parked halt
+  releases a held slot on any halted run whether parked or not, and closes an
+  open `slot.wait` row on a halted run as well as a held slot. A parked halt
   keeps its live session (`workflow_halt`, `operator_ask`) but its slot is
   free; its resume or answer re-enters the admission gate and waits for a slot
   like any resumed run. Both `workflow_halt` and `premise_undelivered` are
@@ -224,8 +227,11 @@ refusal, slot release on every halt, and stop from any non-terminal state.
   passes without appending rows, and a supersede close tolerates it. A watch
   whose deploy completed never keeps a question open: a refused deploy resume
   clears its condition once the run is running or claimed (the leg journals
-  the resumed row and the clearing `unblocked:resume` row); a skipped older
-  suspended attempt answers completion so the episode closes. Proof: stop of a
+  the resumed row and the clearing `unblocked:resume` row); a deploy that
+  recorded its spawn still folds its post-deploy half while a block row stands
+  and journals its clearing row once the condition answers; a condition that
+  re-blocks after a clear appends a new block row for its own question; a
+  skipped older suspended attempt answers completion so the episode closes. Proof: stop of a
   `new` release-watch episode with a standing question reads
   `halted:operator_halt`, `needs_operator` false, no question, and a stable
   next scan; a refused resume on a now-running run clears the question and

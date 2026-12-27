@@ -164,3 +164,59 @@ func TestCDT920SkippedSuspendedAttemptDoesNotBlockEpisodeClose(t *testing.T) {
 		t.Fatalf("episode state = %s, want completed", got)
 	}
 }
+
+// CDT-920 AC6: a deploy that already recorded its spawn still folds its
+// post-deploy half and clears a standing block row once the condition answers.
+// The episode never stalls on a block whose question is no longer open.
+func TestCDT920StandingDeployBlockWithRecordedSpawnStillFoldsAndClears(t *testing.T) {
+	f := cdt861DeployFixture(t, "CDT-870")
+	f.scan() // the pre-restart half: suspend, intent, detached spawn
+	f.seedRows(cdt861Row{step: stepDeploy, outcome: deployBlockedOutcome,
+		key: deployBlockedKey + ":" + blockResume})
+	f.reboot()
+	f.scan()
+	if _, ok := f.stepDetail(cdt861Episode, stepVersionCheck, "ok"); !ok {
+		t.Fatalf("the standing block stopped the post-deploy fold: %+v",
+			f.stepsOf(cdt861Episode))
+	}
+	if n := f.stepKeyCount(cdt861Episode, stepResume, resumeRowKey+"CDT-870"); n != 1 {
+		t.Fatalf("resume rows = %d, want one for the parked run", n)
+	}
+	if n := f.stepKeyCount(cdt861Episode, stepDeploy, deployUnblockedKey+":"+blockResume); n != 1 {
+		t.Fatalf("unblocked:resume rows = %d, want one", n)
+	}
+	if _, open := releaseQuestionOf(f.stepsOf(cdt861Episode)); open {
+		t.Fatal("a standing deploy block stayed open after the deploy completed")
+	}
+	f.move(30 * time.Second)
+	f.progress("CDT-870")
+	f.scan()
+	if _, ok := f.stepDetail(cdt861Episode, stepClear, "complete"); !ok {
+		t.Fatalf("the episode carried no clear row: %+v", f.stepsOf(cdt861Episode))
+	}
+	if got := f.episodeState(cdt861Episode).Name(); got != "completed" {
+		t.Fatalf("episode state = %s, want completed", got)
+	}
+}
+
+// CDT-920 AC2: a suspend row that landed after an earlier refusal keeps the run
+// in the deploy's suspended set; the refusal row answers only the attempts
+// before it.
+func TestCDT920SuspendedSetKeepsARunParkedAfterAnEarlierRefusal(t *testing.T) {
+	steps := []ReleaseStep{
+		{Step: stepDeploy, Outcome: deploySuspendIntentOutcome,
+			KeyDetail: deploySuspendIntentKey + "CDT-845-r2", Seq: 10},
+		{Step: stepDeploy, Outcome: deployRefusedOutcome,
+			KeyDetail: deploySuspendRefusedKey + "CDT-845-r2", Seq: 11},
+		{Step: stepDeploy, Outcome: deploySuspendOutcome,
+			KeyDetail: deploySuspendKey + "CDT-845-r2", Seq: 20},
+		{Step: stepDeploy, Outcome: deploySuspendIntentOutcome,
+			KeyDetail: deploySuspendIntentKey + "CDT-870", Seq: 21},
+		{Step: stepDeploy, Outcome: deployRefusedOutcome,
+			KeyDetail: deploySuspendRefusedKey + "CDT-870", Seq: 22},
+	}
+	got := suspendedRunIDs(steps)
+	if len(got) != 1 || got[0] != "CDT-845-r2" {
+		t.Fatalf("suspended set = %v, want [CDT-845-r2]", got)
+	}
+}
