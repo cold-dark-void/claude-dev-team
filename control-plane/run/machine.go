@@ -712,6 +712,20 @@ func (m *Machine) Outcome(ctx context.Context, owner string, token int64,
 // and the action that closed it.
 func (m *Machine) Repair(ctx context.Context, owner string, token int64,
 	target, observation, action string) error {
+	return m.repair(ctx, owner, token, target, observation, action, "")
+}
+
+// RepairKeyed journals one repair under a durable idempotency key.
+func (m *Machine) RepairKeyed(ctx context.Context, owner string, token int64,
+	target, observation, action, key string) error {
+	if key == "" {
+		return fmt.Errorf("%w: a repair needs an idempotency key", journal.ErrInvalid)
+	}
+	return m.repair(ctx, owner, token, target, observation, action, key)
+}
+
+func (m *Machine) repair(ctx context.Context, owner string, token int64,
+	target, observation, action, key string) error {
 	_, _, err := m.mutate(ctx, owner, token,
 		func(_ context.Context, _ *journal.Tx, _ *journal.State) (transition, error) {
 			ev, err := m.event(journal.KindRepair,
@@ -719,6 +733,7 @@ func (m *Machine) Repair(ctx context.Context, owner string, token int64,
 			if err != nil {
 				return transition{}, err
 			}
+			ev.IdempotencyKey = key
 			return then(ev), nil
 		})
 	return err

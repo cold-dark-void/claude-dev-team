@@ -455,6 +455,13 @@ func (c *Capture) readFrame(line string) {
 		if sp.MCPInitFromLine != nil && sp.MCPInitFromLine(line) && c.mcpInitTS.IsZero() {
 			c.mcpInitTS = time.Now().UTC()
 		}
+		// A new active turn closes the previous idle reading without becoming a
+		// premise-delivery witness on hosts that name no witness pair.
+		if sp.TurnActiveFromLine != nil && sp.TurnActiveFromLine(line) {
+			c.idle = false
+			c.completedTurnIdle = false
+			c.idleSeed = false
+		}
 		// The turn-begin witness (SPEC-044 ### CDT-884 AC1): the newest witness
 		// frame's stamp is the reading, so a turn begun after a re-spawn moves it.
 		if sp.TurnBeginFromLine != nil && sp.TurnBeginFromLine(line) {
@@ -508,27 +515,38 @@ func (c *Capture) appendText(s string) {
 			continue
 		}
 		c.lines = append(c.lines, line)
-		if n := len(c.lines); n > sessionTailLines {
-			c.lines = append(c.lines[:0], c.lines[n-sessionTailLines:]...)
-		}
+		c.lines = capTailLines(c.lines)
 	}
 	if n := len(c.pending); n > sessionTailBytes {
 		c.pending = append(c.pending[:0], c.pending[n-sessionTailBytes:]...)
 	}
 }
 
-// SessionTail returns the session's completed text lines, oldest first, each
-// trimmed as it landed, capped at sessionTailLines. It satisfies the agent
-// package's BannerSource seam, which is how the node agent reads the workflow's
-// own end signal without parsing host output (CDT-690 AC2). The copy keeps the
-// capture's buffer private.
+func capTailLines(lines []string) []string {
+	if n := len(lines); n > sessionTailLines {
+		return append(lines[:0], lines[n-sessionTailLines:]...)
+	}
+	return lines
+}
+
+// SessionTail returns the session's text lines, oldest first, each trimmed as
+// it landed and capped at sessionTailLines. Hosts that name SessionTailPending
+// also expose the unfinished line, because omp deltas carry no newline. The
+// copy keeps the capture's buffer private.
 func (c *Capture) SessionTail() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.lines) == 0 {
+	lines := append([]string(nil), c.lines...)
+	if specs[c.host].SessionTailPending {
+		if pending := strings.TrimSpace(string(c.pending)); pending != "" {
+			lines = append(lines, pending)
+		}
+	}
+	lines = capTailLines(lines)
+	if len(lines) == 0 {
 		return nil
 	}
-	return append([]string(nil), c.lines...)
+	return lines
 }
 
 // acpSessionFrameError reads the message of a JSON-RPC error response to the

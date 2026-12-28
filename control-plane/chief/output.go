@@ -3,6 +3,7 @@ package chief
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -105,10 +106,40 @@ func (c *Chief) RunOutput(ctx context.Context, runID string, lines int) (OutputT
 		return emptyTail(host, sessionID,
 			fmt.Sprintf("the transcript at %s is unreadable: %v", path, err)), nil
 	}
+	if host == hostadapter.HostOmp {
+		got = decodeOmp(got)
+	}
 	return OutputTail{
 		Host: string(host), SessionID: sessionID, Source: path,
 		Truncated: truncated, Lines: got,
 	}, nil
+}
+
+// decodeOmp renders the assistant text of omp message records. A tail with no
+// message records keeps its raw lines for older layouts and partial writes.
+func decodeOmp(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	foundMessage := false
+	for _, raw := range lines {
+		var record struct {
+			Type    string `json:"type"`
+			Message struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if jsonUnmarshal([]byte(raw), &record) != nil || record.Type != "message" {
+			continue
+		}
+		foundMessage = true
+		if record.Message.Role == "assistant" {
+			out = append(out, recordContentLines(record.Message.Content)...)
+		}
+	}
+	if !foundMessage {
+		return lines
+	}
+	return out
 }
 
 // boundOutputLines clamps a requested line count to the tail's bounds.

@@ -25,8 +25,8 @@ import (
 // blocks on a line of stdin, which is exactly the step boundary a steer
 // delivers at — and the agent supervises it for real.
 //
-// CDT-665 widened the seam to the session's whole frame order: the child
-// reads its FIRST stdin frame (the work premise's first-turn frame) into
+// CDT-665 and CDT-952 widened the seam to the session's whole frame order: the
+// child discards the launch get_state, reads the work premise's prompt frame into
 // $CDT650_TEST_PREMISE_OUT and only then reads the steer frame into
 // $CDT650_TEST_STEER_OUT. The premise file appends, so a re-adoption that
 // re-sent the premise shows up as a second line.
@@ -73,13 +73,13 @@ const ompAbortAnswer = `: "${CDT650_TEST_STOP_OUT:=/dev/null}"; ` +
 	`printf '%s\n' '{"id":"chiefd-halt-abort","type":"response","command":"abort","success":true}'; ` +
 	`printf '%s\n' '{"type":"prompt_result","id":"p1","status":"aborted","sessionSettled":true}'`
 
-// steerSeamScript is the two-frame child of the steer seam: session frame,
+// steerSeamScript is the three-frame child of the steer seam: launch get_state,
 // premise frame into $CDT650_TEST_PREMISE_OUT, steer frame into
 // $CDT650_TEST_STEER_OUT. The halt's stop frame is not a correction, so the
 // read loop answers it and keeps waiting for the steer.
 const steerSeamScript = `printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
 	ompBoundaryStream +
-	`read l; printf '%s\n' "$l" >> "$CDT650_TEST_PREMISE_OUT"; ` +
+	`read l; read l; printf '%s\n' "$l" >> "$CDT650_TEST_PREMISE_OUT"; ` +
 	`while IFS= read -r l || [ -n "$l" ]; do ` +
 	`case "$l" in *'"type":"abort"'*) ` + ompAbortAnswer + `;; ` +
 	`*) printf '%s' "$l" > "$CDT650_TEST_STEER_OUT"; break;; esac; done`
@@ -99,7 +99,8 @@ func (s *shAgent) Status(ctx context.Context, eng *journal.Engine,
 }
 
 // premiseShAgent is the CDT-665 e2e seam: the child prints the session frame,
-// reads its FIRST stdin frame into $CDT650_TEST_PREMISE_OUT, and exits.
+// discards the launch get_state when the adapter attaches one, reads the premise
+// prompt into $CDT650_TEST_PREMISE_OUT, and exits.
 // Nothing steers it — the work premise alone must carry the run to
 // completed, which is the shipped contract the steer seam never proved.
 // It records the request it was handed, so a test can name what the caller
@@ -127,9 +128,13 @@ func (s *premiseShAgent) Supervise(ctx context.Context, eng *journal.Engine,
 	s.mu.Lock()
 	s.reqs = append(s.reqs, req)
 	s.mu.Unlock()
+	launchRead := ""
+	if req.LaunchFrames != nil {
+		launchRead = "read l; "
+	}
 	req.Command, req.Args = "sh", []string{"-c",
 		`printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
-			`read l; printf '%s' "$l" > "$CDT650_TEST_PREMISE_OUT"`}
+			launchRead + `read l; printf '%s' "$l" > "$CDT650_TEST_PREMISE_OUT"`}
 	return s.A.SuperviseWithRunner(ctx, eng, req, agent.Native{Stdout: sessionOut})
 }
 
@@ -407,8 +412,8 @@ func TestCorrectionRidesTheSteerPathEndToEnd(t *testing.T) {
 		t.Errorf("delivered frame = %q, want the omp steer frame", raw)
 	}
 
-	// CDT-665: the correction was the SECOND frame. The route's premise
-	// reached the session as its first turn, and the pair lands once.
+	// CDT-665 and CDT-952: after the launch get_state, the route's premise rode
+	// the prompt frame and the correction rode the following steer frame.
 	praw, err := os.ReadFile(premise)
 	if err != nil {
 		t.Fatalf("premise output: %v", err)
@@ -420,8 +425,8 @@ func TestCorrectionRidesTheSteerPathEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(praw, &pframe); err != nil {
 		t.Fatalf("premise frame is not JSON: %v (%q)", err, praw)
 	}
-	if pframe.Message != premiseText {
-		t.Errorf("first frame = %q, want the route's premise %q", praw, premiseText)
+	if pframe.Type != "prompt" || pframe.Message != premiseText {
+		t.Errorf("premise frame = %q, want the omp prompt carrying %q", praw, premiseText)
 	}
 	if n, o := premiseFrameRows(t, eng, res.RunID); n != 1 || o != 1 {
 		t.Errorf("agent.premise rows = %d intents, %d outcomes, want one closed pair", n, o)
@@ -893,15 +898,15 @@ func TestCorrectionRefusesInThePreCaptureWindow(t *testing.T) {
 	}
 }
 
-// parkSeamScript is the steer seam's parked child: session frame, premise
-// frame, then it waits on the steer frame, writes it out, and lingers two
+// parkSeamScript is the steer seam's parked child: session frame, launch
+// get_state, premise frame, then it waits on the steer frame, writes it out, and lingers two
 // seconds before its exit — long enough for the test to read the resumed
 // run's state between the delivery and the close. The parked run streams its
 // tool boundary, so the halt's stop leg reaches it (SPEC-044 ### CDT-882 AC4):
 // the loop answers that frame and keeps waiting for the correction.
 const parkSeamScript = `printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
 	ompBoundaryStream +
-	`read l; printf '%s\n' "$l" >> "$CDT650_TEST_PREMISE_OUT"; ` +
+	`read l; read l; printf '%s\n' "$l" >> "$CDT650_TEST_PREMISE_OUT"; ` +
 	`while IFS= read -r l || [ -n "$l" ]; do ` +
 	`case "$l" in *'"type":"abort"'*) ` + ompAbortAnswer + `;; ` +
 	`*) printf '%s' "$l" > "$CDT650_TEST_STEER_OUT"; break;; esac; done; sleep 2`

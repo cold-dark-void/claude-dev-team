@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -157,6 +158,10 @@ type Adapter struct {
 	// Now is the clock, passed through to the agent when it is set.
 	Now func() time.Time
 
+	// versionProbe is the host-version seam. nil executes <command> --version
+	// with a bounded context; tests inject the probe result and failure.
+	versionProbe func(context.Context, string, ...string) (string, error)
+
 	// runs is the per-run record of this adapter process: the host, the
 	// session-id capture, and the steer request-id counter. The mutex
 	// serializes the map and the counters.
@@ -245,7 +250,9 @@ func (a *Adapter) Start(ctx context.Context, eng *journal.Engine,
 		RunID: req.RunID, Ticket: req.Ticket, Workflow: req.Workflow,
 		Model: req.Model, Command: sp.Command, Args: sp.Args, Env: sp.Env,
 		Premise: req.Premise, PremiseFrame: premiseFrame,
-		Handshake: handshakeFramesOf(req.Host),
+		Handshake:             handshakeFramesOf(req.Host),
+		LaunchFrames:          launchFramesOf(req.Host),
+		HostVersionUnverified: a.hostVersionUnverified(ctx, req.Host),
 		// SPEC-044 CDT-721-C4: the host names the queue's per-host run
 		// limit, so the admission gate and the slot ledger key on it.
 		Host: string(req.Host),
@@ -580,6 +587,14 @@ func handshakeFramesOf(h Host) agent.HandshakeFrames {
 	return agent.HandshakeFrames(sp.HandshakeFrames)
 }
 
+func launchFramesOf(h Host) func() []string {
+	sp, err := specOf(h)
+	if err != nil {
+		return nil
+	}
+	return sp.LaunchFrames
+}
+
 // SteerRequest is one correction for one running host session.
 type SteerRequest struct {
 	RunID string
@@ -740,6 +755,28 @@ func (a *Adapter) supervise(ctx context.Context, eng *journal.Engine,
 	a.runs[runID] = &runRecord{Host: host, Cap: cap}
 	a.mu.Unlock()
 	return a.Agent.Supervise(ctx, eng, req, cap)
+}
+
+// hostVersionUnverified probes only hosts that carry a recorded version
+// range. Probe failure never refuses the launch; it returns the observation
+// the agent journals once per run.
+func (a *Adapter) hostVersionUnverified(ctx context.Context, h Host) string {
+	sp, err := specOf(h)
+	if err != nil || sp.ProbedVersionMin == "" {
+		return ""
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var output string
+	var probeErr error
+	if a.versionProbe != nil {
+		output, probeErr = a.versionProbe(probeCtx, sp.LaunchCommand, "--version")
+	} else {
+		var raw []byte
+		raw, probeErr = exec.CommandContext(probeCtx, sp.LaunchCommand, "--version").CombinedOutput()
+		output = string(raw)
+	}
+	return ompVersionObservation(sp, output, probeErr)
 }
 
 // launchOf resolves one host's launch argv and environment. The matrix

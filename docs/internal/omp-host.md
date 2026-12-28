@@ -3,6 +3,37 @@
 Host-specific behavior when the dev-team plugin runs under **omp** (oh-my-pi).
 Evidence base: omp v18.7.0 on this box. Re-verify when omp changes.
 
+## RPC launch contract (CDT-952)
+
+Probe P-OMP-CDT-952-1 (omp/19.8.14, probed 2026-12-27) recorded the RPC streams
+in `control-plane/hostadapter/testdata/omp-rpc-prompt-19.8.14.jsonl` and
+`omp-rpc-steer-19.8.14.jsonl`. Together with the omp v18.7.0 evidence base above,
+the closed probed range is **18.7.0–19.8.14**. `omp --version` prints
+`omp/x.y.z` (for this probe, `omp/19.8.14`). chiefd probes that shape at omp
+launch; a version outside the range, an unparseable answer, or a failed probe
+still launches and journals one `host_version_unverified` repair row per run.
+
+The RPC route emits no `{"type":"session"}` frame and `ready` names no session
+id. chiefd writes `{"id":1,"type":"get_state"}` at launch; the response's
+`data.sessionId` is the RPC session-id source. The headless `-p --mode json`
+route keeps its `{"type":"session","id":…}` record for resume. The omp session
+transcript also contains a `session` record.
+
+Recorded 19.8.14 frame counts:
+
+| First command | `prompt_result` | `session` | `text_delta` | `turn_end` | `agent_end` |
+|---|---:|---:|---:|---:|---:|
+| `prompt` | 1 | 0 | 1 | 1 | 1 |
+| `steer` | 0 | 0 | 1 | 1 | 1 |
+
+Thus the tuple (`prompt_result`/`session`/`text_delta`/`agent_end`) is
+`1/0/1/1` for prompt-first and `0/0/1/1` for steer-first. `turn_end` occurs once
+in each stream but is intermediate; `agent_end` is the terminal turn-end frame.
+A `prompt` command starts the work premise, while a correction remains a
+`steer` command. `message_update` / `assistantMessageEvent` / `text_delta`
+carries the reply text. On disk, `message` records with
+`message.role: "assistant"` carry the visible assistant text.
+
 ## Enable the plugin
 
 omp loads the plugin through its built-in Claude plugin loader. The loader is

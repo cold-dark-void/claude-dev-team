@@ -448,6 +448,12 @@ type StartRequest struct {
 	// means this host opens its session on its own transport: Claude Code and
 	// omp name no handshake and their starts are unchanged.
 	Handshake HandshakeFrames
+	// LaunchFrames are written once at spawn to open or name the session. They
+	// carry no handshake journal or halt contract.
+	LaunchFrames func() []string
+	// HostVersionUnverified is the launch probe observation for an unverified
+	// host. Empty means the probed range verified the host or no probe applies.
+	HostVersionUnverified string
 	// OperatorResume is the operator-resume switch (SPEC-045 M5): this spawn
 	// is the chief's operator resume of a halted run, so the supervision gate
 	// accepts the run's CURRENT halt reason and not only the watchdog's
@@ -506,6 +512,7 @@ type HandshakeFrames func(cwd string) []string
 // the stamp the bounded wait for the captured session id runs from.
 type handshake struct {
 	frames HandshakeFrames
+	launch func() []string
 	dir    string
 
 	// route names the session frame these frames send (SPEC-044 ### CDT-889
@@ -929,6 +936,10 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 	if err != nil {
 		return err
 	}
+	if err := a.journalHostVersionUnverified(ctx, m, token, req); err != nil {
+		_ = proc.Stop(0)
+		return err
+	}
 	// A `session/load` reload rides the AC1 reload bound, sized from the session
 	// it reloads (SPEC-044 ### CDT-889 AC1). It is registered for the whole of
 	// this supervision and cleared when it returns; a plain start registers 0 and
@@ -940,7 +951,7 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 			resumeSuppressesPremiseFallback: req.ResumeSuppressesPremiseFallback ||
 				((req.OperatorResume || req.Continue != "") && req.Premise == "")},
 		&continueDelivery{text: req.Continue, frame: req.ContinueFrame},
-		&handshake{frames: req.Handshake, dir: dir, route: req.SessionRoute},
+		&handshake{frames: req.Handshake, launch: req.LaunchFrames, dir: dir, route: req.SessionRoute},
 		ad, false, spawnSeq)
 }
 
@@ -1306,6 +1317,14 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 	// (SPEC-059 ### CDT-883 AC2): a takeover's loop carries none of it and reads
 	// the journal's pending answer row instead.
 	defer a.clearAskAnswered(runID)
+	// Launch frames name or open the session without starting a turn. They are
+	// write-only: the response's capture journals agent.session on the first
+	// poll, ahead of the premise and without a handshake effect or halt.
+	if hs.launch != nil && ctx.Err() == nil {
+		// A short-lived headless child may exit before the probe write. Its exit
+		// path owns that outcome; the launch probe is best effort.
+		_ = a.writeFrames(runID, proc, hs.launch())
+	}
 	// A transport the client opens gets its handshake before the loop turns:
 	// the host answers nothing until the frames land, so the capture, the
 	// premise, and the steers all speak to the session these frames open
@@ -1620,6 +1639,16 @@ func (a *Agent) noteFrameID(runID, frame string) {
 	if w, ok := a.runRunner(runID).(capturedRequestID); ok {
 		w.CaptureRequestID(id)
 	}
+}
+
+func (a *Agent) writeFrames(runID string, proc Process, frames []string) error {
+	for _, frame := range frames {
+		a.noteFrameID(runID, frame)
+		if err := proc.Steer(frame); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // capturedOutputTS reports the last output time one run's runner capture holds,
@@ -2215,6 +2244,18 @@ func (a *Agent) journalSessionID(ctx context.Context, m *run.Machine, token int6
 	return id
 }
 
+// journalHostVersionUnverified records an unverified launch probe once per run.
+// The durable key makes retries and takeover re-spawns idempotent; a verified
+// or non-probed host writes nothing and never changes run state.
+func (a *Agent) journalHostVersionUnverified(ctx context.Context, m *run.Machine,
+	token int64, req StartRequest) error {
+	if req.HostVersionUnverified == "" {
+		return nil
+	}
+	return m.RepairKeyed(ctx, a.owner(), token, req.RunID, req.HostVersionUnverified,
+		"host_version_unverified", "repair:host_version_unverified:"+req.RunID)
+}
+
 // deliverHandshake writes the client handshake frames on the child's stdin,
 // journaled intent-then-outcome under the live lease token (SPEC-044
 // CDT-679 AC1, the CDT-661/CDT-665 side-effect pattern). The frames come from
@@ -2252,13 +2293,7 @@ func (a *Agent) deliverHandshake(ctx context.Context, m *run.Machine, token int6
 		return err
 	}
 	frames := hs.frames(hs.dir)
-	var writeErr error
-	for _, f := range frames {
-		a.noteFrameID(runID, f)
-		if writeErr = proc.Steer(f); writeErr != nil {
-			break
-		}
-	}
+	writeErr := a.writeFrames(runID, proc, frames)
 	outcome := map[string]any{"delivered": writeErr == nil, "attempt": attempt,
 		"frames": len(frames)}
 	if writeErr != nil {

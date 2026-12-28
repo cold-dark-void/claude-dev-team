@@ -800,14 +800,14 @@ func TestPremiseFramePerHost(t *testing.T) {
 		}
 	})
 
-	t.Run("omp RPC steer command", func(t *testing.T) {
+	t.Run("omp RPC prompt command", func(t *testing.T) {
 		render, err := PremiseRoute(HostOmp)
 		if err != nil {
 			t.Fatalf("route: %v", err)
 		}
 		frame, ok := render("", testPremise, 1)
 		if !ok {
-			t.Fatal(`the {"type":"steer"} command names no session: it renders at once`)
+			t.Fatal(`the {"type":"prompt"} command names no session: it renders at once`)
 		}
 		var f struct {
 			Type    string `json:"type"`
@@ -816,8 +816,8 @@ func TestPremiseFramePerHost(t *testing.T) {
 		if err := json.Unmarshal([]byte(frame), &f); err != nil {
 			t.Fatalf("frame is not JSON: %v (%q)", err, frame)
 		}
-		if f.Type != "steer" || f.Message != testPremise {
-			t.Errorf("frame = %q, want the omp steer frame carrying the premise", frame)
+		if f.Type != "prompt" || f.Message != testPremise {
+			t.Errorf("frame = %q, want the omp prompt frame carrying the premise", frame)
 		}
 	})
 
@@ -974,9 +974,9 @@ func TestTheResumeCarriesThePremiseOrThePromptNeverBoth(t *testing.T) {
 // argv is asserted in TestResumeFollowsTheNamedPathPerHost, and no test may
 // exec a host CLI.
 //
-// CDT-665 widened the child to the session's whole frame order: it reads its
-// FIRST stdin frame (the work premise's first-turn frame) into
-// $CDT648_TEST_PREMISE_OUT, then the steer frame into
+// CDT-665 and CDT-952 widened the child to the session's whole frame order: it
+// discards the launch get_state, reads the work premise's prompt frame into
+// $CDT648_TEST_PREMISE_OUT, then the correction's steer frame into
 // $CDT648_TEST_STEER_OUT.
 type shAgent struct {
 	A *agent.Agent
@@ -991,7 +991,7 @@ func (s *shAgent) Supervise(ctx context.Context, eng *journal.Engine,
 	// stream has to carry one, and it lands after the intent row's stamp.
 	req.Command, req.Args = "sh", []string{"-c",
 		`printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'; ` +
-			`read -r l; printf '%s\n' "$l" >> "$CDT648_TEST_PREMISE_OUT"; ` +
+			`read -r l; read -r l; printf '%s\n' "$l" >> "$CDT648_TEST_PREMISE_OUT"; ` +
 			`sleep 1; ` +
 			`printf '%s\n' '{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash"}'; ` +
 			`read -r l; printf '%s' "$l" > "$CDT648_TEST_STEER_OUT"`}
@@ -1082,8 +1082,8 @@ func TestSteerThroughTheAgentDeliversAtTheBoundary(t *testing.T) {
 		t.Errorf("delivered frame message = %q, want %q", decoded.Message, wantText)
 	}
 
-	// CDT-665: the steer rode the SECOND frame — the start's premise reached
-	// the session as its first turn, in the host's steerable shape.
+	// CDT-665 and CDT-952: after the launch get_state, the start's premise rode
+	// the prompt frame and the correction rode the following steer frame.
 	praw, err := os.ReadFile(premiseOut)
 	if err != nil {
 		t.Fatalf("premise output: %v", err)
@@ -1095,8 +1095,8 @@ func TestSteerThroughTheAgentDeliversAtTheBoundary(t *testing.T) {
 	if err := json.Unmarshal(praw, &pframe); err != nil {
 		t.Fatalf("premise frame is not JSON: %v (%q)", err, praw)
 	}
-	if pframe.Message != premiseText {
-		t.Errorf("first frame = %q, want the premise %q", praw, premiseText)
+	if pframe.Type != "prompt" || pframe.Message != premiseText {
+		t.Errorf("premise frame = %q, want the omp prompt carrying %q", praw, premiseText)
 	}
 
 	// The adapter added no event kind and no run state: every row the run

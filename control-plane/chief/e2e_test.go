@@ -97,8 +97,8 @@ func TestABoardRunIsStartedSteeredAndClosedFromTheUI(t *testing.T) {
 	if frame.Type != "steer" || frame.Message != message {
 		t.Errorf("delivered frame = %q, want the steer frame", raw)
 	}
-	// CDT-665: the correction rode the second frame — the route's premise was
-	// the session's first turn.
+	// CDT-665 and CDT-952: after the launch get_state, the route's premise rode
+	// the prompt frame and the correction rode the following steer frame.
 	praw, err := os.ReadFile(premise)
 	if err != nil {
 		t.Fatalf("premise output: %v", err)
@@ -115,10 +115,9 @@ func TestABoardRunIsStartedSteeredAndClosedFromTheUI(t *testing.T) {
 }
 
 // CDT-665 AC1/AC2: the premise of a routed run reaches the spawned session's
-// FIRST turn and carries the run to completed on its own. The seam's child
-// reads one stdin frame and exits — no correction is ever sent — so the only
-// frame it can read is the premise, and the only state it can reach is the
-// one the premise drove.
+// FIRST turn and carries the run to completed on its own. After the launch
+// get_state, the seam's child reads the premise prompt and exits — no correction
+// is ever sent — so the only state it can reach is the one the premise drove.
 func TestAPremiseTurnCompletesARoutedRunWithNoSteer(t *testing.T) {
 	eng := newEngineWideStall(t)
 	premise := filepath.Join(t.TempDir(), "first-frame.txt")
@@ -145,8 +144,8 @@ func TestAPremiseTurnCompletesARoutedRunWithNoSteer(t *testing.T) {
 		t.Fatalf("route = %s, want the premise-run run", routed.RunID)
 	}
 
-	// Completed on the premise alone: the child exits when its first frame
-	// lands, and nothing posts to /v1/runs/<run>/corrections.
+	// Completed on the premise alone: after the launch probe, the child exits
+	// when the premise lands, and nothing posts to /v1/runs/<run>/corrections.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if state := apiState(t, srv, routed.RunID); state == "completed" {
@@ -196,8 +195,9 @@ func apiState(t *testing.T, srv *httptest.Server, runID string) string {
 // cdt672SeamCLI is the planted host CLI of the operator-action e2e. It prints
 // the session frame, streams its tool boundary (SPEC-044 ### CDT-882 AC3: the
 // RPC route's `tool_execution_start` — the frame the correction's queue gate
-// and the halt's stop leg now read), then appends every stdin frame it reads
-// and blocks on the next read — the step boundary — so the run stays running
+// and the halt's stop leg now read), then appends every operator stdin frame it
+// reads (the launch get_state is setup) and blocks on the next read — the step
+// boundary — so the run stays running
 // until the operator stops it. The halt's stop frame is the halt's, not an
 // operator frame: the loop answers it the way probe P-OMP-HALT-1 recorded and
 // files it beside the operator frames, so the frames file stays the operator's
@@ -208,6 +208,8 @@ const cdt672SeamCLI = `#!/bin/sh
 printf '%s\n' '{"type":"session","version":3,"id":"01a1ddda-7a27"}'
 ( while :; do printf '%s\n' '` + ompToolFrameLine + `'; sleep 0.2; done ) & omp_loop=$!
 trap 'kill $omp_loop 2>/dev/null' EXIT INT TERM
+# The launch get_state is transport setup, not an operator frame.
+read frame || [ -n "$frame" ]
 while read frame || [ -n "$frame" ]; do
 	case "$frame" in *'"type":"abort"'*)
 		: "${CDT672_TEST_STOP_FRAMES:=/dev/null}"

@@ -29,6 +29,9 @@ const (
 	streamJSONToolUseType   = "tool_use"
 	ompToolStartType        = "tool_execution_start"
 	ompPromptResultType     = "prompt_result"
+	ompAgentEndType         = "agent_end"
+	ompAgentStartType       = "agent_start"
+	ompTurnStartType        = "turn_start"
 )
 
 // StreamJSONToolCallIDs is Claude Code's tool boundary on the stream-json route
@@ -187,10 +190,36 @@ func OmpTurnEndStatus(line string) (bool, string) {
 	return true, frame.Status
 }
 
-// OmpTurnEnd reports omp's ended turn (SPEC-044 ### CDT-882 AC3).
+func ompFrameType(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] != '{' {
+		return ""
+	}
+	var frame struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal([]byte(trimmed), &frame) != nil {
+		return ""
+	}
+	return frame.Type
+}
+
+// OmpTurnEnd reports omp's ended turn (SPEC-044 ### CDT-882 AC3 and ### CDT-952
+// AC1). prompt_result answers a prompt start; agent_end answers every agent
+// turn, including a steer start that emits no prompt_result. turn_end is an
+// intermediate frame and is deliberately not terminal.
 func OmpTurnEnd(line string) bool {
-	ended, _ := OmpTurnEndStatus(line)
-	return ended
+	if ended, _ := OmpTurnEndStatus(line); ended {
+		return true
+	}
+	return ompFrameType(line) == ompAgentEndType
+}
+
+// OmpTurnBegin reports the start of an omp agent turn. The capture uses it to
+// close the previous turn's idle reading before the next agent_end arrives.
+func OmpTurnBegin(line string) bool {
+	frameType := ompFrameType(line)
+	return frameType == ompAgentStartType || frameType == ompTurnStartType
 }
 
 // ompAbort is the cancel command's shape: the RPC `abort` command. The field

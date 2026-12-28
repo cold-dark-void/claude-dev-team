@@ -4273,6 +4273,96 @@ the agent writes frames, never builds them.
   `decided_by: user`; the run writes neither an operator nor a
   `claude-opus-driver` card itself).
 
+### CDT-952
+
+  Recorded case (dogfood-host-smoke-omp, 2026-12-27, omp 19.8.14): a routed
+  omp `idea` run journaled its premise `delivered: true` while chiefd saw none
+  of the session — no `agent.session` row, `/v1/runs/{id}/output` served zero
+  lines, no turn end, a correction stayed `queued` forever, and `/v1/checks`
+  read `no_progress`. On `omp --mode rpc` the route emits no
+  `{"type":"session"}` frame, `prompt_result` answers only a `prompt` start (a
+  `steer` start ends on `agent_end`), and the adapter's omp evidence spanned
+  18.7.0–19.8.14.
+
+- **AC1.** omp's first-turn frame is the RPC `prompt` command
+  (`{"type":"prompt","message":…}`), and a correction stays the `steer`
+  command. The omp turn-end decoder reports an ended turn for a `prompt` start
+  and a `steer` start alike: it reads the `agent_end` frame omp 19.8.14 emits
+  at the end of every agent turn as well as the `prompt_result` a `prompt`
+  start answers, so a steer-start stream with no `prompt_result` ends its turn
+  on `agent_end` (turn ended and idle become true). A hermetic replay of the
+  recorded 19.8.14 `prompt` and `steer` streams proves both, and
+  `PremiseRoute(HostOmp)` renders `prompt` while `SteerFrame` renders `steer`.
+  Verify: bash control-plane/test.sh
+- **AC2.** omp's session id is decoded from a frame the RPC route actually
+  emits: the `response` to the client's `get_state` command (`type:
+  "response"`, `command: "get_state"`, `data.sessionId`), which chiefd writes
+  at launch. The decoder keeps the headless `-p --mode json` route's
+  `{"type":"session","id":…}` frame for resume; the RPC route no longer waits
+  for a `{"type":"session"}` frame. A hermetic replay of the recorded 19.8.14
+  `ready`, `get_state` response, `prompt` and `steer` streams captures the id
+  and journals `agent.session` without waiting for a turn end.
+  Verify: bash control-plane/test.sh
+- **AC3.** With the session id journaled, `/v1/runs/{id}/output` and its
+  `/output/stream` feed serve the run's omp transcript lines — the `message`
+  records Chief's `decodeOmp` renders — and the capture's text tail carries
+  the `text_delta` text as it streams, before the turn-end frame lands.
+  Hermetic proofs: a replay of the recorded 19.8.14 `text_delta` stream fills
+  `SessionTail` with the delta text before `agent_end`, and a seeded omp
+  session transcript with a journaled session id makes `/v1/runs/{id}/output`
+  return the assistant text lines instead of zero lines.
+  Verify: bash control-plane/test.sh
+- **AC4.** A correction posted after an omp turn is delivered and answered:
+  once the turn-end frame (`agent_end`) marks the session idle, the queued
+  correction is written as the RPC `steer` command, closes its `agent.steer`
+  outcome `delivered: true` (the transport's write-side closure, no request
+  id), and the recorded 19.8.14 steer stream records it as a user message in
+  the following agent turn, whose own `agent_end` restores idle; a correction
+  posted mid-turn waits for the next boundary. A hermetic fake omp session
+  emitting the recorded prompt start, `agent_end`, the steer response and the
+  following `agent_end` proves both the delivery and the second turn's end.
+  Verify: bash control-plane/test.sh
+- **AC5.** At omp launch chiefd probes `omp --version` (`omp/19.8.14` on
+  stdout), parses the version through a test seam, and compares it with the
+  probed range carried by the omp host spec — the closed interval from the
+  oldest to the newest recorded probe version, 18.7.0 through 19.8.14. A
+  version inside the range journals nothing; a version outside it (above
+  19.8.14 or below 18.7.0) or an unparseable/failed probe still launches the
+  session and journals exactly one `host_version_unverified` warning row for
+  the run (the existing `repair` kind, idempotent per run, no halt or state
+  change). No version probe is added for Grok or Claude Code.
+  Verify: bash control-plane/test.sh
+- **AC6.** `docs/internal/omp-host.md` records the omp 19.8.14 evidence: the
+  frame table for a `prompt`-first and a `steer`-first stream (`prompt_result`,
+  `session`, `text_delta`, `turn_end`/`agent_end` counts — 1/0/1/1 vs
+  0/0/1/1), that the RPC route emits no `{"type":"session"}` frame and
+  `ready` names no session id, that the session id comes from the `get_state`
+  response `data.sessionId` (or the session record omp writes), the
+  `omp --version` shape, and the probed range 18.7.0–19.8.14 with probe
+  id/date.
+- **AC7.** Grok and Claude Code behaviour is unchanged: the existing
+  recorded-fixture hostadapter tests and the agent end-to-end legs for both
+  hosts pass unmodified, and the new decoders are omp-only
+  (`SessionIDFromLine`, `TurnEndFromLine`, premise frame) with the shared
+  response-answer path untouched.
+  Verify: bash control-plane/test.sh
+- **AC8.** [process] Post-deploy, the driver verifies on the live chiefd after
+  the release that a routed omp `idea` run on this box journals its session id
+  within 10 s, serves output lines in `/v1/runs/{id}/output`, and detects the
+  turn end; then that a correction sent after the first turn is delivered
+  (journal `delivered: true`, omp's session file records it as a user message)
+  and answered. Recorded in this spec's Validation as post-deploy, not
+  UNVERIFIED.
+- **AC9.** [process] Ship as a patch through `/release`: `bash
+  control-plane/test.sh`, `bash tools/spec-lint.sh` and docs-drift pass,
+  `control-plane/VERSION` bumps where the diff touches `control-plane/`, the
+  plugin triple (`CHANGELOG.md`, `.claude-plugin/plugin.json`, root
+  `package.json`) matches, the commit carries no `.db` file, run journal, or
+  render, and decision cards follow operator answer 5 (driver-relayed
+  correction: actor `claude-opus-driver`, `decided_by: operator`;
+  autopilot-passed gate: `decided_by: auto`; never `decided_by: user`; the run
+  writes neither an operator nor a `claude-opus-driver` card itself).
+
 ## Notes — CDT-884
 
 - Filed AC map: filed AC1 → AC1; filed AC2 → AC2; filed AC3 → AC3; filed AC4
@@ -5064,6 +5154,7 @@ starts the unit and keeps the CDT-831 AC5 single read.
 
 | Date | Change |
 |------|--------|
+| 2026-12-27 | CDT-952 scoped (light): omp runs were blind in chiefd on omp 19.8.14 (no session id, no output, no turn end, corrections queued). New `### CDT-952` AC1–AC9 (AC8, AC9 `[process]`). AC1 — premise is the RPC `prompt` command and `steer` stays for corrections; the omp turn end decodes `agent_end` (plus `prompt_result`) for both `prompt` and `steer` starts. AC2 — session id from the `get_state` response `data.sessionId` (the RPC route emits no `session` frame; headless resume keeps `{"type":"session","id"}`), journaled without a turn. AC3 — `/v1/runs/{id}/output` and `/output/stream` serve the omp transcript once the session id is journaled, and the capture tail carries streamed `text_delta` text. AC4 — a correction after the turn end writes `steer`, closes `delivered: true`, and is recorded as a user message. AC5 — `omp --version` is probed at launch against the probed range 18.7.0–19.8.14; outside it or unparseable journals one `host_version_unverified` repair row and still runs. AC6 — `docs/internal/omp-host.md` carries the 19.8.14 frame table and session-id source. AC7 — Grok and Claude Code unchanged. AC8 [process] post-deploy driver check on a routed omp `idea` run (session id within 10 s, output lines, turn end, correction delivered and answered). AC9 [process] patch via `/release`. |
 | 2026-12-24 | CDT-909: `### CDT-884` bound text updated to the 120 s production default and settable `premise_turn_begin_wait_s` (SPEC-065 ### CDT-909); SCOPE-Q-2 amended; no AC rule removed. |
 | 2026-12-23 | CDT-889 scoped (light): a live upgrade with a mid-turn run keeps the turn going — sized reload wait, existing per-boot auto-resume, and a ride check that names each active run's outcome. New `### CDT-889` AC1–AC6 (AC5, AC6 `[process]`). AC1 — a `session/load` resume's captured-session-id wait uses a named reload bound sized from the resumed session's on-disk size (floor/ceiling, default >30 s when unreadable) instead of the 30 s premise wait; a large fake session answering past 30 s continues with no halt, and one past the bound halts `handshake_failed` naming the bound. AC2 — a reload failure lands `halted:handshake_failed` and the shipped CDT-860 per-boot ladder resumes it once through the same `session/load` route with the AC1 bound; second failure same boot asks the operator once; no second retry path or budget change. AC3 — `controlplane.chiefd.ride` enumerates every pre-restart active run from the journal, never treats an unreadable/timed-out snapshot as "no run was riding", and names each run `rode through`/`reloaded`/`halted` (reason)/`unreadable`/`done` with PASS/WARN/FAIL. AC4 — ride-through preference pinned: shim adoption before journaled-session reload before fresh spawn; CDT-891 quiet-shutdown release stays green. AC5 [process] post-deploy live `setup.sh` upgrade with one mid-turn run leaves it working and no manual resume; AC6 [process] patch via `/release`, both suites green, no committed journals/`.db`/renders, decision-card rules. |
 | 2026-12-22 | CDT-906 amendment: AC3(a)'s release tag read moves from the `refs/remotes/origin/tags/` remote-tracking namespace to the local `refs/tags/v<X.Y.Z>` peeled to a commit equal to the `refs/remotes/origin/master` release commit (no network, no fetch refspec). Default git config never populates `refs/remotes/origin/tags/`, so the close leg saw no shipped release; the same fix lands in SPEC-063 `### CDT-906` AC3. |

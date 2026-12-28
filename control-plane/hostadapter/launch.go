@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/acpwire"
@@ -20,6 +21,11 @@ type spec struct {
 	// session: the matrix (b) working invocation per host.
 	LaunchCommand string
 	LaunchArgs    []string
+
+	// ProbedVersionMin and ProbedVersionMax are the closed interval of host
+	// versions with recorded wire evidence. Empty disables the launch probe.
+	ProbedVersionMin string
+	ProbedVersionMax string
 
 	// SessionIDFromLine extracts the session id from one line of the
 	// session's output — the matrix AC-4 session-id source, captured at
@@ -69,12 +75,20 @@ type spec struct {
 	// mini-swe name no handshake.
 	HandshakeFrames func(cwd string) []string
 
+	// LaunchFrames are written once at spawn to open or name the session.
+	// Unlike HandshakeFrames they carry no handshake journal or halt contract.
+	LaunchFrames func() []string
+
 	// SessionTextFromLine extracts the session's visible text out of one
 	// output line — the host's streaming-text frame, the matrix (b) row's
 	// source. A chunk is a token, so the capture joins the pieces back into
 	// lines (CDT-690 AC2). nil means the host's stream carries no framing to
 	// decode: its lines are the session's text.
 	SessionTextFromLine func(line string) string
+
+	// SessionTailPending includes the unfinished text line on hosts whose
+	// deltas do not carry a newline (omp 19.8.14).
+	SessionTailPending bool
 
 	// TurnEndFromLine extracts the ended turn out of one output line
 	// (SPEC-044 CDT-812 AC1c): true for the frame the host streams when the
@@ -162,6 +176,10 @@ type spec struct {
 	// fail-open shape — for that host the frame write is the delivery its probe
 	// proved (CDT-665, CDT-828), and the premise names no witness to wait for.
 	TurnBeginFromLine func(line string) bool
+
+	// TurnActiveFromLine closes the previous idle reading when a new turn starts
+	// without becoming a premise-delivery witness.
+	TurnActiveFromLine func(line string) bool
 
 	// SteerWitnessFromLine decodes the session's echo of a prompt (SPEC-057
 	// ### CDT-888 AC1(a)): the text of a live, non-replayed
@@ -634,6 +652,18 @@ func ompSteerFrame(_, message string, _ int) string {
 	return omniJSON("type", "steer", "message", message)
 }
 
+// ompPromptFrame is omp's first-turn RPC command (P-OMP-CDT-952-1, omp/19.8.14,
+// probed 2026-12-27). Corrections keep ompSteerFrame.
+func ompPromptFrame(_, message string, _ int) string {
+	return omniJSON("type", "prompt", "message", message)
+}
+
+// ompLaunchFrames names the RPC session without starting a turn. The response
+// carries data.sessionId; ready carries no id.
+func ompLaunchFrames() []string {
+	return []string{omniJSON("id", 1, "type", "get_state")}
+}
+
 // ContentTextBlocks is the plane's one content-block decoder: it reads the session
 // text out of one content value of the shapes the hosts write — a plain string, a
 // single content block ({"type":"text","text":"…"}), an array of such blocks, or
@@ -862,6 +892,35 @@ func ompTextDelta(line string) string {
 	return frame.AssistantMessageEvent.Delta
 }
 
+// ompSessionID reads the headless session record and the RPC get_state
+// response. P-OMP-CDT-952-1 (omp/19.8.14, probed 2026-12-27) recorded no
+// session frame on RPC; ready names no id, while the response carries
+// data.sessionId. Recorded streams: testdata/omp-rpc-*-19.8.14.jsonl.
+func ompSessionID() func(string) string {
+	headless := typedSessionID("id", "session", "")
+	return func(line string) string {
+		if id := headless(line); id != "" {
+			return id
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed[0] != '{' {
+			return ""
+		}
+		var frame struct {
+			Type    string `json:"type"`
+			Command string `json:"command"`
+			Data    struct {
+				SessionID string `json:"sessionId"`
+			} `json:"data"`
+		}
+		if json.Unmarshal([]byte(trimmed), &frame) != nil ||
+			frame.Type != "response" || frame.Command != "get_state" {
+			return ""
+		}
+		return frame.Data.SessionID
+	}
+}
+
 // streamJSONAssistantText is Claude Code's session-text source on the
 // stream-json route (matrix (b) P-CC-B): the text blocks of one assistant
 // message event, the same content shape the route's user frame carries
@@ -1059,23 +1118,29 @@ var specs = map[Host]spec{
 	HostOmp: {
 		LaunchCommand:     "omp",
 		LaunchArgs:        []string{"--mode", "rpc"},
-		SessionIDFromLine: typedSessionID("id", "session", ""),
+		ProbedVersionMin:  "18.7.0",
+		ProbedVersionMax:  "19.8.14",
+		SessionIDFromLine: ompSessionID(),
 		Resume: resumeSpec{
 			Command:  "omp",
 			ByID:     func(id string) []string { return []string{"-p", "--mode", "json", "-r", id} },
 			Continue: []string{"-p", "--mode", "json", "--continue"},
 		},
 		SteerFrame:   ompSteerFrame,
-		PremiseFrame: frameIgnoresSession(ompSteerFrame),
+		PremiseFrame: frameIgnoresSession(ompPromptFrame),
+		LaunchFrames: ompLaunchFrames,
 		// ompSteerFrame names no session, so a correction needs no id (AC3).
 		SteerFrameNeedsSession: false,
 		// The streamed text_delta events are the session's printed text on the
-		// RPC route the launch rides (CDT-690 AC2).
+		// RPC route the launch rides (CDT-690 AC2). omp 19.8.14 deltas carry no
+		// newline, so the unfinished tail is visible before agent_end.
 		SessionTextFromLine: ompTextDelta,
-		// The `prompt_result` event is the session's ended turn, and the
+		SessionTailPending:  true,
+		// `prompt_result` and `agent_end` are terminal turn frames; the
 		// `tool_execution_start` event is the mid-turn tool boundary
-		// (SPEC-044 ### CDT-882 AC3, probe P-OMP-HALT-1).
+		// (SPEC-044 ### CDT-882 AC3 and ### CDT-952 AC1).
 		TurnEndFromLine:      hostwire.OmpTurnEnd,
+		TurnActiveFromLine:   hostwire.OmpTurnBegin,
 		ToolBoundaryFromLine: hostwire.OmpToolBoundary,
 		// The RPC `abort` command is the frame the halt's stop leg writes:
 		// probe P-OMP-HALT-1 (omp/19.8.3, 2026-12-20) sent it 2 s into the
@@ -1259,4 +1324,74 @@ func typedSessionID(field, typeName, subtype string) func(string) string {
 		}
 		return inner(trimmed)
 	}
+}
+
+// ompVersionObservation returns the repair observation for an unverified omp
+// launch. The closed range is the recorded evidence interval, not a compatibility
+// promise: a newer or older host still launches and is named for review.
+func ompVersionObservation(sp spec, output string, probeErr error) string {
+	if sp.ProbedVersionMin == "" || sp.ProbedVersionMax == "" {
+		return ""
+	}
+	trimmed := strings.TrimSpace(output)
+	if probeErr != nil {
+		return fmt.Sprintf("omp --version failed: %v (output %q)", probeErr, trimmed)
+	}
+	version, ok := parseOmpVersion(trimmed)
+	if !ok {
+		return fmt.Sprintf("omp --version output %q is not omp/x.y.z", trimmed)
+	}
+	if !ompVersionInRange(version, sp.ProbedVersionMin, sp.ProbedVersionMax) {
+		return fmt.Sprintf("omp/%d.%d.%d is outside the probed range %s–%s",
+			version[0], version[1], version[2], sp.ProbedVersionMin, sp.ProbedVersionMax)
+	}
+	return ""
+}
+
+func parseOmpVersion(output string) ([3]int, bool) {
+	var version [3]int
+	parts := strings.Split(output, "/")
+	if len(parts) != 2 || parts[0] != "omp" {
+		return version, false
+	}
+	numbers := strings.Split(parts[1], ".")
+	if len(numbers) != 3 {
+		return version, false
+	}
+	for i, number := range numbers {
+		value, err := strconv.Atoi(number)
+		if err != nil || value < 0 {
+			return [3]int{}, false
+		}
+		version[i] = value
+	}
+	return version, true
+}
+
+func ompVersionInRange(version [3]int, min, max string) bool {
+	low, ok := parseOmpVersion("omp/" + min)
+	if !ok {
+		return false
+	}
+	high, ok := parseOmpVersion("omp/" + max)
+	if !ok {
+		return false
+	}
+	for i := 0; i < 3; i++ {
+		if version[i] < low[i] {
+			return false
+		}
+		if version[i] > low[i] {
+			break
+		}
+	}
+	for i := 0; i < 3; i++ {
+		if version[i] > high[i] {
+			return false
+		}
+		if version[i] < high[i] {
+			break
+		}
+	}
+	return true
 }
