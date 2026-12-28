@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPEC-030 R22: static hygiene gate for .github/workflows/smoke.yml.
+# SPEC-030 R22 + SPEC-069: static hygiene and fork-PR security gate for workflows.
 #
 # check_workflow FILE prints one "FAIL: <rule>: <detail>" line per violation:
 #   G1 — top-level `permissions: contents: read`, no job-level permissions,
@@ -26,6 +26,9 @@
 #        with fetch-depth: 0, declares no needs:, and runs `bash
 #        tools/run-all-tests.sh --jobs 8 --shard K/N`; there are N >= 2 of them
 #        sharing one N, and their K values are exactly 1..N.
+#   B12 — pull_request/pull_request_target jobs cannot select self-hosted
+#        runners without an event guard that selects a hosted runner.
+#   B13 — pull_request_target cannot check out or fetch the PR head refs.
 #
 # Bash + grep/awk only. Hermetic: no writes outside mktemp.
 set -u
@@ -43,6 +46,9 @@ FAIL_COUNT=0
 # B10 requires it to precede the self-hosted label list in the same value.
 PR_GUARD="github.event_name == 'pull_request'"
 
+# Single awk indent helper shared by runs_on_block and check_pr_head.
+INDENT_AWK='function indent(s) { return match(s, /[^ \t]/) - 1 }'
+
 # job_block FILE ID — prints the job block of job ID: the lines between its
 # 2-space key and the next 2-space key (to end of file for the last job).
 job_block() {
@@ -51,6 +57,149 @@ job_block() {
     on && /^  [A-Za-z0-9_-]+:$/ { exit }
     on { print }
   ' "$1"
+}
+
+workflow_job_ids() {
+  awk '
+    /^jobs:$/ { in_jobs=1; next }
+    in_jobs && /^[^[:space:]]/ { in_jobs=0 }
+    in_jobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+      line=$0
+      sub(/^  /, "", line)
+      sub(/:[[:space:]]*$/, "", line)
+      print line
+    }
+  ' "$1"
+}
+
+workflow_has_trigger() {
+  awk -v event="$2" '
+    /^on:[ \t]*/ {
+      line=$0
+      sub(/^on:[ \t]*/, "", line)
+      sub(/^#.*/, "", line)
+      sub(/[ \t]#.*/, "", line)
+      if (line ~ "(^|[^A-Za-z0-9_])" event "([^A-Za-z0-9_]|$)") found=1
+      if (line ~ /^[ \t]*$/) in_on=1
+      next
+    }
+    in_on && /^[^ \t]/ { in_on=0 }
+    in_on {
+      line=$0
+      gsub(/["\047]/, "", line)
+      if (line ~ "^[ \t]*" event "[ \t]*:") found=1
+    }
+    END { exit !found }
+  ' "$1"
+}
+
+runs_on_block() {
+  job_block "$1" "$2" | awk "$INDENT_AWK"'
+    /^[[:space:]]*runs-on:/ { base=indent($0); on=1; print; next }
+    on && $0 !~ /^[ \t]*$/ && indent($0) <= base { on=0 }
+    on { print }
+  '
+}
+
+runs_on_guarded() { # runs_on_guarded RUNS_ON EVENT
+  printf '%s\n' "$1" | awk -v event="$2" '
+    { line=line $0 }
+    END {
+      gsub(/[[:space:]]/, "", line)
+      gsub(/["\047]/, "", line)
+      guard="github.event_name==" event
+      g=index(line, guard)
+      if (!g) exit 1
+      after=substr(line, g + length(guard), 1)
+      if (after ~ /[A-Za-z0-9_]/) exit 1
+      s=index(line, "self-hosted")
+      if (!s || s <= g) exit 1
+      before=substr(line, g + length(guard), s - g - length(guard))
+      and_pos=0; pos=1
+      while ((p=index(substr(before, pos), "&&")) > 0) {
+        and_pos=pos + p - 1
+        pos=and_pos + 2
+      }
+      if (and_pos > 0 && substr(before, and_pos + 2) ~ /(macos-latest|ubuntu-latest|windows-latest|linux|macos|windows)/) found=1
+      exit !found
+    }
+  '
+}
+
+check_self_hosted() {
+  local file="$1" triggers="" event id ro
+  if workflow_has_trigger "$file" pull_request; then triggers="$triggers pull_request"; fi
+  if workflow_has_trigger "$file" pull_request_target; then triggers="$triggers pull_request_target"; fi
+  [ -n "$triggers" ] || return 0
+  id=""
+  while IFS= read -r id || [ -n "$id" ]; do
+    [ -n "$id" ] || continue
+    ro=$(runs_on_block "$file" "$id")
+    case "$ro" in
+      *self-hosted*) ;;
+      *) continue ;;
+    esac
+    for event in $triggers; do
+      if ! runs_on_guarded "$ro" "$event"; then
+        echo "FAIL: B12: job '$id' selects a self-hosted runner for $event without an event guard"
+      fi
+    done
+  done < <(workflow_job_ids "$file")
+}
+
+check_pr_head() {
+  local file="$1"
+  workflow_has_trigger "$file" pull_request_target || return 0
+  awk "$INDENT_AWK"'
+    function flush(   checkout, run, head) {
+      if (!in_step) return
+      checkout=index(step, "actions/checkout") > 0 && index(step, "uses:") > 0
+      run=index(step, "run:") > 0
+      head=index(step, "github.event.pull_request.head.") || index(step, "github.head_ref") || index(step, "refs/pull/")
+      if (checkout && step ~ /refs?:[ \t]*/ && head) printf "FAIL: B13: pull_request_target PR-head checkout at line %d\n", step_line
+      if (run && index(step, "refs/pull/")) printf "FAIL: B13: pull_request_target run fetches refs/pull/ at line %d\n", step_line
+      in_step=0
+    }
+    /^[ \t]*steps:[ \t]*$/ { in_steps=1; step_indent=-1; next }
+    in_steps && /^[ \t]*-[ \t]*/ {
+      ind=indent($0)
+      if (step_indent < 0 || ind <= step_indent) {
+        flush()
+        in_step=1; step=$0 "\n"; step_line=NR; step_indent=ind
+        next
+      }
+    }
+    in_steps && in_step {
+      ind=indent($0)
+      if (ind <= step_indent && $0 !~ /^[ \t]*$/) { flush(); in_steps=0; next }
+      step=step $0 "\n"
+      next
+    }
+    END { flush() }
+  ' "$file"
+}
+
+check_action_pins() {
+  local file="$1"
+  local local_re="^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*[\"']?\\./"
+  # Preserve G3's pre-existing lowercase-only 40-hex rule shape.
+  local pin_re="^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*[\"']?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}[\"']?[[:space:]]+# v[0-9]+\\.[0-9]+\\.[0-9]+[[:space:]]*$"
+  local line="" lineno="" rest=""
+  grep -nE '^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*' "$file" | while IFS= read -r line || [ -n "$line" ]; do
+    lineno=${line%%:*}
+    rest=${line#*:}
+    if printf '%s\n' "$rest" | grep -qE "$local_re"; then continue; fi
+    if ! printf '%s\n' "$rest" | grep -qE "$pin_re"; then
+      echo "FAIL: G3: unpinned or malformed uses: at line $lineno: $rest"
+    fi
+  done
+}
+
+check_workflow_security() {
+  local file="$1"
+  check_action_pins "$file"
+  check_self_hosted "$file"
+  check_pr_head "$file"
 }
 
 # check_workflow FILE — prints FAIL lines for every violation found in FILE.
@@ -81,20 +230,10 @@ check_workflow() {
     done
   fi
 
-  # --- job ids, in file order, under jobs: (2-space-indented key ending
-  #     in ':' immediately under jobs:) ---
+  # --- job ids, in file order, under jobs: ---
   while IFS= read -r id; do
     job_ids+=("$id")
-  done < <(awk '
-    /^jobs:$/ { in_jobs=1; next }
-    in_jobs && /^[^[:space:]]/ { in_jobs=0 }
-    in_jobs && /^[[:space:]]{2}[A-Za-z0-9_-]+:[[:space:]]*$/ {
-      line=$0
-      sub(/^[[:space:]]{2}/, "", line)
-      sub(/:[[:space:]]*$/, "", line)
-      print line
-    }
-  ' "$file")
+  done < <(workflow_job_ids "$file")
 
   # --- G2: every job has timeout-minutes; all-tests=30, macos=45, others=10. ---
   local i
@@ -132,12 +271,8 @@ check_workflow() {
     fi
   done
 
-  # --- G3: every uses: line pins a 40-hex SHA + "# vX.Y.Z" comment. ---
-  grep -nE '^[[:space:]]*-[[:space:]]*uses:' "$file" | while IFS=: read -r lineno rest; do
-    if ! printf '%s\n' "$rest" | grep -qE 'uses:[[:space:]]*[^@[:space:]]+@[0-9a-f]{40}[[:space:]]+# v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$'; then
-      echo "FAIL: G3: unpinned or malformed uses: at line $lineno: $rest"
-    fi
-  done
+  # --- G3 and the generic workflow security checks. ---
+  check_workflow_security "$file"
 
   # --- B4: bump-class job has fetch-depth: 0, resolver + guarded --range,
   #     and no --commit HEAD. ---
@@ -339,16 +474,20 @@ check_workflow() {
   fi
 }
 
-run_check() { # run_check LABEL FILE — runs check_workflow, counts FAILs.
-  local label="$1" file="$2"
-  local out
-  out=$(check_workflow "$file")
-  if [ -n "$out" ]; then
-    printf '%s\n' "$out" | while IFS= read -r line; do
-      echo "$label: $line"
-    done
+run_check() { # run_check LABEL FILE [CHECKER] — runs a check and counts FAILs.
+  local label="$1" file="$2" checker="${3:-check_workflow}"
+  local out rc
+  out=$("$checker" "$file" 2>&1)
+  rc=$?
+  if [ -n "$out" ] || [ "$rc" -ne 0 ]; then
+    if [ -n "$out" ]; then
+      printf '%s\n' "$out" | while IFS= read -r line || [ -n "$line" ]; do
+        echo "$label: $line"
+      done
+    fi
     local n
-    n=$(printf '%s\n' "$out" | grep -c '^FAIL:')
+    n=$(printf '%s\n' "$out" | grep -c '^FAIL:' || true)
+    if [ "$n" -eq 0 ]; then n=1; fi
     FAIL_COUNT=$((FAIL_COUNT + n))
     return 1
   fi
@@ -356,30 +495,53 @@ run_check() { # run_check LABEL FILE — runs check_workflow, counts FAILs.
 }
 
 LIVE="$REPO_ROOT/.github/workflows/smoke.yml"
+[ -f "$LIVE" ] || { echo "FAIL: live smoke.yml missing"; FAIL_COUNT=$((FAIL_COUNT+1)); }
 
-# --- Live check: the real workflow must be clean. ---
-if run_check "live" "$LIVE"; then
-  echo "OK: live smoke.yml has no G1/G2/G3/B4/B5/B6/B7/B8/B9/B10/B11 violations"
-else
-  echo "FAIL: live smoke.yml has violations (see above)"
+# --- Live checks: smoke keeps its legacy rules; every workflow gets the
+#     generic security checks. ---
+workflow_count=0
+for file in "$REPO_ROOT"/.github/workflows/*.yml "$REPO_ROOT"/.github/workflows/*.yaml; do
+  [ -f "$file" ] || continue
+  workflow_count=$((workflow_count+1))
+  rel=${file#"$REPO_ROOT/"}
+  if [ "$file" = "$LIVE" ]; then
+    if run_check "live" "$file"; then
+      echo "OK: live smoke.yml has no G1/G2/G3/B4/B5/B6/B7/B8/B9/B10/B11 violations"
+    else
+      echo "FAIL: live smoke.yml has violations (see above)"
+    fi
+  elif run_check "live:$rel" "$file" check_workflow_security; then
+    echo "OK: live $rel has no generic security violations"
+  else
+    echo "FAIL: live $rel has generic security violations (see above)"
+  fi
+done
+if [ "$workflow_count" -eq 0 ]; then
+  echo "FAIL: no workflow files found"
+  FAIL_COUNT=$((FAIL_COUNT+1))
 fi
 
 # --- Bite tests: each mutation must produce >=1 FAIL naming its rule. ---
 WORK="$HERMETIC_ROOT/work"
 mkdir -p "$WORK"
 
-bite() { # bite LABEL SED_SCRIPT EXPECT_RULE
-  local label="$1" sed_script="$2" expect_rule="$3"
-  local f="$WORK/$label.yml"
-  sed -E "$sed_script" "$LIVE" > "$f"
+bite_result() { # bite_result LABEL EXPECT_RULE FILE
+  local label="$1" expect_rule="$2" f="$3"
   local out
-  out=$(check_workflow "$f")
+  out=$("${BITE_CHECKER:-check_workflow}" "$f")
   if printf '%s\n' "$out" | grep -q "FAIL: $expect_rule:"; then
     echo "OK: bite $label triggers $expect_rule"
   else
     echo "FAIL: bite-harness: $label did not trigger $expect_rule"
     FAIL_COUNT=$((FAIL_COUNT + 1))
   fi
+}
+
+bite() { # bite LABEL SED_SCRIPT EXPECT_RULE
+  local label="$1" sed_script="$2" expect_rule="$3"
+  local f="$WORK/$label.yml"
+  sed -E "$sed_script" "$LIVE" > "$f" || return 1
+  BITE_CHECKER=check_workflow bite_result "$label" "$expect_rule" "$f"
 }
 
 # Drop the top-level permissions block.
@@ -507,6 +669,89 @@ bite "shard-single-job" '/^  all-tests-2:$/,/^$/d
 # shards run in series, not in parallel.
 bite "shard-needs" 's#^  all-tests-2:$#&\
     needs: all-tests#' "B11"
+
+# CDT-954: small security fixtures use only the generic checks, not the
+# smoke-specific G1/G2/B4-B11 contract.
+bite_content() { # bite_content LABEL EXPECT_RULE — read workflow YAML on stdin
+  local label="$1" expect_rule="$2"
+  local f="$WORK/$label.yml"
+  cat > "$f" || return 1
+  BITE_CHECKER=check_workflow_security bite_result "$label" "$expect_rule" "$f"
+}
+
+bite_content "pr-self-hosted-unguarded" "B12" <<'EOF'
+name: fixture
+on: pull_request
+jobs:
+  test:
+    runs-on: [self-hosted, cdtci]
+    steps:
+      - run: echo test
+EOF
+
+bite_content "pr-target-self-hosted-unguarded" "B12" <<'EOF'
+name: fixture
+on: pull_request_target
+jobs:
+  test:
+    runs-on: [self-hosted, cdtci]
+    steps:
+      - run: echo test
+EOF
+
+bite_content "pr-target-head-checkout" "B13" <<'EOF'
+name: fixture
+on: pull_request_target
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+EOF
+
+bite_content "pr-target-head-ref-checkout" "B13" <<'EOF'
+name: fixture
+on: pull_request_target
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.head_ref }}
+EOF
+
+bite_content "pr-target-pull-ref-run" "B13" <<'EOF'
+name: fixture
+on: pull_request_target
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: git fetch origin refs/pull/123/merge
+EOF
+
+bite_content "uppercase-sha" "G3" <<'EOF'
+name: fixture
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11D5960A326750D5838078E36CF38B85AF677262 # v4.4.0
+EOF
+
+bite_content "unpinned-remote-action" "G3" <<'EOF'
+name: fixture
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: some/action@v1
+EOF
 
 if [ "$FAIL_COUNT" -eq 0 ]; then
   echo "PASS: ci-workflow-test"
