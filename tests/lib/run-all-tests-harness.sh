@@ -64,9 +64,11 @@ strip_keep_notice() { # strip_keep_notice <text> -- drop nondeterministic
                        # runner notices before byte-identity compares. Keep-dir
                        # paths are unique (CDT-545, CDT-620 T1); macOS bash 3.2
                        # can emit child setpgid ... Operation not permitted.
+                       # CDT-843 slowest lines are timing-dependent stderr.
                        # Prints every other line verbatim.
   printf '%s\n' "$1" | grep -vF 'kept full output' \
-    | grep -vE 'child setpgid \([0-9]+ to [0-9]+\): Operation not permitted'
+    | grep -vE 'child setpgid \([0-9]+ to [0-9]+\): Operation not permitted' \
+    | grep -v '^slowest: '
 }
 
 expect_no_process() { # expect_no_process <marker> <label> -- retries pgrep

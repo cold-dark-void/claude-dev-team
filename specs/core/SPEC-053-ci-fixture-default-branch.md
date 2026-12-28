@@ -127,7 +127,7 @@ other hosts.
   Verify: bash skills/release/test-ship-steps.sh
 - **AC2.** `skills/lib/fixture-default-branch-test.sh` stays green and still reruns `skills/council/test-deferred-claims.sh` and `skills/release/test-ship-steps.sh` under `GIT_CONFIG_GLOBAL` with `init.defaultBranch = main`; the deferred-claims diff fixtures remain hermetic (the scratch `DREPO` repo and the `merge-base-range.sh` probe, no fixture diff reads the live checkout's tokens), proving the CDT-848 hermetic fix is retained with no new host dependency.
   Verify: bash skills/lib/fixture-default-branch-test.sh
-- **AC3.** The caseP21 byte-identity comparison in `tools/run-all-tests-pool-test.sh` (through the strip helper in `tests/lib/run-all-tests-harness.sh`) removes the macOS bash job-control diagnostic `child setpgid (<pid> to <pid>): Operation not permitted` from both sides before comparing, so a `--jobs 2` run no longer flakes when either runner emits it; a bite asserts the helper drops that diagnostic and the keep-dir notice while preserving every other line, and the runner's own output contract is unchanged (the filter is test-side only).
+- **AC3.** The caseP21 byte-identity comparison in `tools/run-all-tests-pool-test.sh` (through the strip helper in `tests/lib/run-all-tests-harness.sh`) removes the macOS bash job-control diagnostic `child setpgid (<pid> to <pid>): Operation not permitted` and CDT-843 `slowest: ` report lines from both sides before comparing, so a `--jobs 2` run no longer flakes when either runner emits it; a bite asserts the helper drops that diagnostic, the keep-dir notice, and `slowest: ` lines while preserving every other line, and the filter is test-side only and leaves runner output untouched.
   Verify: bash tools/run-all-tests-pool-test.sh
 - **AC4.** `tools/ci-workflow-test.sh` rule B4 also asserts the `bump-class` job resolves its event range through `bash skills/release/resolve-event-range.sh` and calls `bash skills/release/check-bump-class.sh --range "$RANGE"` only inside a non-empty-range guard (`if [ -n "$RANGE" ]`), with no inline `$PUSH_BEFORE..$PUSH_AFTER` range construction; bites revert the resolver line to an inline event-SHA range and delete the non-empty guard line, each producing `FAIL: B4:`, while every existing G1/G2/G3/B4–B11 rule and bite (including `commit-head`) stays green on the live workflow.
   Verify: bash tools/ci-workflow-test.sh
@@ -248,7 +248,7 @@ other hosts.
   receive policy is pinned, the clone push is asserted, and the
   non-fast-forward expectation holds.
 - `bash tools/run-all-tests-pool-test.sh` — caseP21's byte-identity compare
-  strips the bash setpgid diagnostic from both sides; a bite holds the strip.
+  strips the bash setpgid diagnostic and CDT-843 slowest lines from both sides; a bite holds the strip.
 - `bash tools/ci-workflow-test.sh` — rule B4 asserts the resolver and the
   non-empty-range guard, with a bite for each violation; the live workflow
   and every existing bite stay green.
@@ -269,7 +269,7 @@ other hosts.
 - The caseP21 diagnostic was observed verbatim in the v2.10.37 `cdtci` log
   (`/Users/cdtci/.../tools/run-all-tests-pool.sh: child setpgid (51341 to
   51341): Operation not permitted`); the pool-test bite proves the strip
-  removes it from both sides without touching other output lines.
+  removes it and CDT-843 `slowest: ` lines from both sides without touching other output lines.
 
 ## Version History
 

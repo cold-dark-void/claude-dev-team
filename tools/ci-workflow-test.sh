@@ -5,7 +5,7 @@
 #   G1 — top-level `permissions: contents: read`, no job-level permissions,
 #        no `write` anywhere in the file.
 #   G2 — every job under `jobs:` sets timeout-minutes (every all-tests-class
-#        job = 30, never above 30; macos=30, rest=10).
+#        job = 30, never above 30; macos=45, rest=10).
 #   G3 — every `uses:` line pins a full 40-hex SHA with a `# vX.Y.Z` comment.
 #   B4 — the bump-class job has fetch-depth: 0, resolves its range through
 #        resolve-event-range.sh, guards check-bump-class.sh --range with a
@@ -96,7 +96,7 @@ check_workflow() {
     }
   ' "$file")
 
-  # --- G2: every job has timeout-minutes; all-tests=30, macos=30, others=10. ---
+  # --- G2: every job has timeout-minutes; all-tests=30, macos=45, others=10. ---
   local i
   for ((i = 0; i < ${#job_ids[@]}; i++)); do
     local id="${job_ids[$i]}"
@@ -123,7 +123,8 @@ check_workflow() {
     case "$id" in
       # CDT-894 (R22): every all-tests-class job — `all-tests` and its
       # `all-tests-<n>` shards — gates at 30; a shard above 30 is a FAIL.
-      all-tests | all-tests-[0-9] | all-tests-[0-9][0-9] | macos) want=30 ;;
+      all-tests | all-tests-[0-9] | all-tests-[0-9][0-9]) want=30 ;;
+      macos) want=45 ;;
       *) want=10 ;;
     esac
     if [ "$tm" != "$want" ]; then
@@ -388,12 +389,14 @@ bite "no-permissions" '/^permissions:$/,/^$/d' "G1"
 # `0,/re/` first-match address is rejected by BSD sed (CDT-502-C4 AC4).
 bite "no-timeout" '1,/timeout-minutes:/{/timeout-minutes:/d;}' "G2"
 
-# Macos timeout regression 30→10 must FAIL G2 (macos gates at 30 like all-tests;
-# the lane ran 20m21s and was canceled at the old 20 ceiling).
+# CDT-843 — Macos timeout regressions 45→10 and 45→30 must FAIL G2.
+# The lane previously ran 20m21s and was canceled at the old 20 ceiling.
 # POSIX form: the macos-block range negate-branches non-range lines, matching the
 # all-tests-shallow shape (identical on GNU and BSD sed).
 bite "macos-timeout-10" '/^  macos:$/,/^$/!b
-s/timeout-minutes: 30/timeout-minutes: 10/' "G2"
+s/timeout-minutes: 45/timeout-minutes: 10/' "G2"
+bite "macos-timeout-30" '/^  macos:$/,/^$/!b
+s/timeout-minutes: 45/timeout-minutes: 30/' "G2"
 
 # All-tests timeout regression 30→20 must FAIL G2 (the suite set runs past 20).
 # Same POSIX block-range shape as macos-timeout-10 (identical on GNU/BSD sed).

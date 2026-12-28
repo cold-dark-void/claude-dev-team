@@ -614,7 +614,7 @@ git -C "$P18" add -A
 LIST18=$(bash "$RUNNER" --root "$P18" --list)
 
 for k in 1 2 3; do
-  run_runner --root "$P18" --jobs 2 --shard "$k/3"
+  run_runner_split --root "$P18" --jobs 2 --shard "$k/3"
   expect_exit 0 "caseP18 shard $k/3 pool run passes"
   printf '%s\n' "$OUT" | grep -E '^PASS ' | awk '{print $2}' > "$TMP/p18.pool.$k"
   printf '%s\n' "$OUT" | grep -E '^PASS ' > "$TMP/p18.poolraw.$k"
@@ -637,7 +637,7 @@ if [ "$(wc -l < "$EVID18")" -eq 7 ] \
   fail "caseP18 a suite ran more/less than once: $(LC_ALL=C sort "$EVID18" | uniq -c | tr '\n' ';')"
 fi
 # Determinism: shard 2/3 replayed must print the identical result lines.
-run_runner --root "$P18" --jobs 2 --shard 2/3
+run_runner_split --root "$P18" --jobs 2 --shard 2/3
 if [ "$OUT" = "$(cat "$TMP/p18.poolfull.2")" ]; then pass; else
   fail "caseP18 shard 2/3 assignment is not deterministic across runs"
 fi
@@ -705,8 +705,7 @@ expect_out "FAIL a-dirty-test.sh (modified the working tree)" \
 # Case P21 (CDT-894 AC2): with no selector the runner is byte-identical to the
 # pre-CDT-894 runner. Both run the same mixed tree (pass + fail + skip +
 # quarantine) serially and in the pool; stdout+stderr must match after the
-# CDT-545 keep-dir notice (it names a unique path) and the macOS bash setpgid
-# diagnostic are stripped from both sides.
+# keep-dir, setpgid, and CDT-843 slowest notices are stripped from both sides.
 # The pre-change runner is pinned to the tagged release v2.10.25 — the last
 # tagged tip before CDT-894, an ancestor every land shape keeps (a
 # squash-land/release fold drops the feature-branch spec commit, and a missing
@@ -735,14 +734,14 @@ if git -C "$REPO_ROOT" cat-file -e "$PRE_SHA:tools/run-all-tests.sh" 2>/dev/null
     'kept full output for b-red-test.sh: /tmp/keep/b-red-test.sh.out' \
     'child setpgid (123 to x): Operation not permitted' \
     'child setpgid (123 to 456): Operation permitted' \
-    'after setpgid')
+    'slowest: 0s a-ok-test.sh' 'after setpgid')
   P21_FILTER_WANT=$(printf '%s\n' \
     'before setpgid' \
     'child setpgid (123 to x): Operation not permitted' \
     'child setpgid (123 to 456): Operation permitted' \
     'after setpgid')
   if [ "$(strip_keep_notice "$P21_FILTER_INPUT")" = "$P21_FILTER_WANT" ]; then
-    pass "caseP21 strip helper drops setpgid and keep-dir notices only"
+    pass "caseP21 strip helper drops setpgid, keep-dir, and slowest notices"
   else
     fail "caseP21 strip helper changed unexpected output: $(strip_keep_notice "$P21_FILTER_INPUT")"
   fi
@@ -823,7 +822,79 @@ else
   pass
   echo "NOTE: the round-1 runner ($RED_SHA:tools/run-all-tests.sh) not present; caseP7 red-then-green skipped"
 fi
-
+# Case P22 (CDT-843 AC2): stderr report cap/stream, top-3 membership, and
+# non-increasing durations with path-ascending ties on serial and pool paths.
+P22=$(new_root)
+printf '#!/usr/bin/env bash\nsleep 1\nexit 0\n' > "$P22/a-fast-test.sh" || exit 1
+printf '#!/usr/bin/env bash\nsleep 2\nexit 0\n' > "$P22/b-mid-test.sh" || exit 1
+printf '#!/usr/bin/env bash\nsleep 3\nexit 0\n' > "$P22/c-slow-test.sh" || exit 1
+for s in d e f g h i j k l; do ok_suite > "$P22/$s-zero-test.sh" || exit 1; done
+git -C "$P22" add -A
+for j in 1 2; do
+  run_runner_split --root "$P22" --jobs "$j"
+  expect_exit 0 "caseP22 report run at --jobs $j"
+  SLOW22=$(printf '%s\n' "$ERR" | grep '^slowest: ' || :)
+  if [ "$(printf '%s\n' "$SLOW22" | grep -c '^slowest: ')" -eq 10 ]; then pass; else
+    fail "caseP22 --jobs $j did not cap the report at 10: $SLOW22"
+  fi
+  if [ "$(printf '%s\n' "$SLOW22" | awk '{print $3}' | head -3 | LC_ALL=C sort | tr '\n' ' ')" = 'a-fast-test.sh b-mid-test.sh c-slow-test.sh ' ]; then pass; else
+    fail "caseP22 --jobs $j top-3 set mismatch: $SLOW22"
+  fi
+  if printf '%s\n' "$SLOW22" | awk '
+    { s=$2; sub(/s$/, "", s); p=$3
+      if (NR > 1 && (s > prev || (s == prev && p < prevp))) exit 1
+      prev=s; prevp=p }
+  '; then pass; else
+    fail "caseP22 --jobs $j ordering/tie rule violated: $SLOW22"
+  fi
+  if printf '%s\n' "$OUT" | grep -q '^slowest: '; then
+    fail "caseP22 --jobs $j slowest line leaked onto stdout"
+  else pass; fi
+done
+# Case P23 (CDT-843 AC2): a fixed clock makes every suite tie, proving path
+# order and the 10-of-12 cap deterministically.
+P23=$(new_root)
+for s in a b c d e f g h i j k l; do ok_suite > "$P23/$s-tie-test.sh" || exit 1; done
+git -C "$P23" add -A
+REAL_DATE=$(command -v date)
+SHIM23="$TMP/date-shim-23"
+mkdir -p "$SHIM23" || exit 1
+cat > "$SHIM23/date" <<EOF || exit 1
+#!/usr/bin/env bash
+if [ "\${1:-}" = "+%s" ]; then
+  printf '1000000000\n'
+else
+  exec "$REAL_DATE" "\$@"
+fi
+EOF
+chmod +x "$SHIM23/date" || exit 1
+PATH="$SHIM23:$PATH" run_runner_split --root "$P23" --jobs 2
+expect_exit 0 "caseP23 tied-suite run passes"
+SLOW23=$(printf '%s\n' "$ERR" | grep '^slowest: ' || :)
+EXPECTED23=$(printf '%s\n' a-tie-test.sh b-tie-test.sh c-tie-test.sh d-tie-test.sh e-tie-test.sh f-tie-test.sh g-tie-test.sh h-tie-test.sh i-tie-test.sh j-tie-test.sh)
+ACTUAL23=$(printf '%s\n' "$SLOW23" | awk '{print $3}')
+if [ "$ACTUAL23" = "$EXPECTED23" ]; then pass; else
+  fail "caseP23 tie order/cap mismatch: $SLOW23"
+fi
+# Case P24 (CDT-843 AC2): no report on an empty run; serial and pool timeout
+# durations use the same completion point rather than the pool reap grace.
+P24=$(new_root)
+for j in 1 2; do
+  run_runner_split --root "$P24" --jobs "$j"
+  expect_exit 0 "caseP24 empty run at --jobs $j"
+  [ -z "$ERR" ] && pass || fail "caseP24 empty run wrote stderr at --jobs $j: $ERR"
+done
+printf '#!/usr/bin/env bash\nsleep 5\nexit 0\n' > "$P24/a-timeout-test.sh" || exit 1
+git -C "$P24" add -A
+TIMEOUT_SECS=1; D24_SERIAL=0; for j in 1 2; do
+  RUN_ALL_TESTS_TIMEOUT="$TIMEOUT_SECS" run_runner_split --root "$P24" --jobs "$j"; expect_exit 1 "caseP24 timeout run at --jobs $j"
+  D24=$(printf '%s\n' "$ERR" | awk '$3 == "a-timeout-test.sh" { sub(/s$/, "", $2); print $2 }')
+  case "$D24" in "$TIMEOUT_SECS"|"$((TIMEOUT_SECS + 1))") ;; *) fail "caseP24 timeout duration outside $TIMEOUT_SECS..$((TIMEOUT_SECS + 1)) at --jobs $j: $D24"; continue ;; esac
+  if [ "$j" -eq 1 ]; then D24_SERIAL=$D24; else
+    D24_DELTA=$((D24 - D24_SERIAL)); [ "$D24_DELTA" -ge 0 ] || D24_DELTA=$((-D24_DELTA))
+    [ "$D24_DELTA" -le 1 ] && pass || fail "caseP24 timeout parity: serial=$D24_SERIAL pool=$D24"
+  fi
+done
 echo "---"
 echo "run-all-tests pool bite-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

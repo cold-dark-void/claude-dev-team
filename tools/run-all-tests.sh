@@ -378,10 +378,13 @@ trap cleanup EXIT
 
 SUITES_FILE="$WORKDIR/suites.txt"
 QTSV="$WORKDIR/quarantine.tsv"
+DURATIONS_TSV="$WORKDIR/durations.tsv"
 OUTFILE="$WORKDIR/suite.out"
 FLAGFILE="$WORKDIR/suite.timedout"
+TIMEOUT_EPOCH="$WORKDIR/suite.timeout_epoch"
 
 : > "$QTSV"
+: > "$DURATIONS_TSV" || exit 1
 
 # --- Discovery (R4, R5) ------------------------------------------------------
 
@@ -747,6 +750,16 @@ keep_failed_output() { # keep_failed_output <src-file> -- CDT-545: a red
   return 0
 }
 
+record_duration() { # record_duration <seconds> <suite>
+  printf '%s\t%s\n' "$1" "$2" >> "$DURATIONS_TSV" || return 1
+}
+
+print_slowest() {
+  [ -s "$DURATIONS_TSV" ] || return 0
+  LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 "$DURATIONS_TSV" \
+    | awk -F '\t' 'NR <= 10 { printf "slowest: %ss %s\n", $1, $2 }' >&2
+}
+
 if [ "$JOBS" -gt 1 ]; then
   # --- Pool (CDT-534, R38): free-worker dispatch, buffered R4 emit ---------
   # At most JOBS suite+watchdog process groups in flight (in_flight =
@@ -774,7 +787,7 @@ if [ "$JOBS" -gt 1 ]; then
                      # (0-based) in <worker>. A setup failure records a
                      # dispatch-failed marker that reap_suite turns into a
                      # FAIL; in_flight / freelist stay consistent.
-    local k="$1" worker="$2" suite w home tmp
+    local k="$1" worker="$2" suite w home tmp start
     suite=$(sed -n "$((k + 1))p" "$RUNLIST")
     w="$SCRATCH/worker.$worker"
     printf '%s\n' "$worker" > "$WORKDIR/worker.for.$k"
@@ -802,7 +815,7 @@ if [ "$JOBS" -gt 1 ]; then
     fi
 
     : > "$WORKDIR/out.$k"
-    rm -f "$WORKDIR/flag.$k" "$WORKDIR/rc.$k"
+    rm -f "$WORKDIR/flag.$k" "$WORKDIR/rc.$k" "$WORKDIR/duration.$k" "$WORKDIR/start.$k" "$WORKDIR/timeout.$k"
 
     # The suite and its watchdog each get their own process group (set -m),
     # so TERM/KILL targeting -"$pid" never touches the runner or another
@@ -811,9 +824,11 @@ if [ "$JOBS" -gt 1 ]; then
     # return in rc.<k> so the watchdog can tell "finished before the
     # deadline" from "still running" -- a deferred reap of a fast suite
     # must not inherit a stale timeout flag.
-    ( cd "$w" && HOME="$home" TMPDIR="$tmp" bash "$suite" </dev/null >"$WORKDIR/out.$k" 2>&1; rc=$?; printf '%s\n' "$rc" > "$WORKDIR/rc.$k" || true; exit "$rc" ) &
+    start=$(date +%s)
+    printf '%s\n' "$start" > "$WORKDIR/start.$k" || exit 1
+    ( cd "$w" && HOME="$home" TMPDIR="$tmp" bash "$suite" </dev/null >"$WORKDIR/out.$k" 2>&1; rc=$?; end=$(date +%s); printf '%s\n' "$((end - start))" > "$WORKDIR/duration.$k" || exit 1; printf '%s\n' "$rc" > "$WORKDIR/rc.$k" || true; exit "$rc" ) &
     pid=$!
-    ( sleep "$TIMEOUT_SECS"; [ -f "$WORKDIR/rc.$k" ] && exit 0; : > "$WORKDIR/flag.$k"; kill -TERM -- -"$pid" 2>/dev/null; sleep 5; kill -KILL -- -"$pid" 2>/dev/null ) &
+    ( sleep "$TIMEOUT_SECS"; [ -f "$WORKDIR/rc.$k" ] && exit 0; : > "$WORKDIR/flag.$k"; printf '%s\n' "$(date +%s)" > "$WORKDIR/timeout.$k"; kill -TERM -- -"$pid" 2>/dev/null; sleep 5; kill -KILL -- -"$pid" 2>/dev/null ) &
     printf '%s\n' "$pid" > "$WORKDIR/pid.$k"
     printf '%s\n' "$!" > "$WORKDIR/wd.$k"
     : > "$WORKDIR/inflight.$k"
@@ -843,7 +858,7 @@ if [ "$JOBS" -gt 1 ]; then
   reap_suite() { # reap_suite <k> -- wait pid (instant: suite_ready already
                  # saw it done), resolve watchdog, snapshot + restore + free
                  # the worker, buffer the result. Does not emit (R10).
-    local k="$1" suite pid wd rc worker w after before
+    local k="$1" suite pid wd rc worker w after before duration
     suite=$(sed -n "$((k + 1))p" "$RUNLIST")
 
     R_SUITE="$suite"
@@ -862,6 +877,17 @@ if [ "$JOBS" -gt 1 ]; then
       pid=$(cat "$WORKDIR/pid.$k")
       wait "$pid" 2>/dev/null
       rc=$?
+      duration=""
+      if [ -f "$WORKDIR/timeout.$k" ] && [ -f "$WORKDIR/start.$k" ]; then
+        duration=$(( $(cat "$WORKDIR/timeout.$k") - $(cat "$WORKDIR/start.$k") ))
+      elif [ -f "$WORKDIR/duration.$k" ]; then
+        duration=$(cat "$WORKDIR/duration.$k")
+      elif [ -f "$WORKDIR/start.$k" ]; then
+        duration=$(( $(date +%s) - $(cat "$WORKDIR/start.$k") ))
+      fi
+      if [ -n "$duration" ]; then
+        record_duration "$duration" "$R_SUITE" || exit 1
+      fi
 
       wd=$(cat "$WORKDIR/wd.$k")
       if [ -f "$WORKDIR/flag.$k" ]; then
@@ -891,7 +917,8 @@ if [ "$JOBS" -gt 1 ]; then
 
     rm -f "$WORKDIR/pid.$k" "$WORKDIR/wd.$k" "$WORKDIR/worker.for.$k" \
       "$WORKDIR/before.$k" "$WORKDIR/flag.$k" \
-      "$WORKDIR/rc.$k" "$WORKDIR/dispatch-failed.$k" "$WORKDIR/inflight.$k"
+      "$WORKDIR/rc.$k" "$WORKDIR/dispatch-failed.$k" "$WORKDIR/inflight.$k" \
+      "$WORKDIR/duration.$k" "$WORKDIR/start.$k" "$WORKDIR/timeout.$k"
   }
 
   flush_emit() { # print every buffered result whose R4 predecessors have
@@ -977,20 +1004,22 @@ else
     [ -n "$suite" ] || continue
 
     : > "$OUTFILE"
-    rm -f "$FLAGFILE"
+    rm -f "$FLAGFILE" "$TIMEOUT_EPOCH"
 
     before=$(git -C "$ROOT" status --porcelain --untracked-files=all)
 
     # Each of the suite and its watchdog gets its own process group (set -m),
     # so TERM/KILL targeting -"$pid" never touches the runner or the other job.
+    suite_start=$(date +%s)
     set -m
     ( cd "$ROOT" && exec bash "$suite" </dev/null >"$OUTFILE" 2>&1 ) &
     pid=$!
-    ( sleep "$TIMEOUT_SECS"; : > "$FLAGFILE"; kill -TERM -- -"$pid" 2>/dev/null; sleep 5; kill -KILL -- -"$pid" 2>/dev/null ) &
+    ( sleep "$TIMEOUT_SECS"; : > "$FLAGFILE"; printf '%s\n' "$(date +%s)" > "$TIMEOUT_EPOCH"; kill -TERM -- -"$pid" 2>/dev/null; sleep 5; kill -KILL -- -"$pid" 2>/dev/null ) &
     watchdog=$!
 
     wait "$pid" 2>/dev/null
     rc=$?
+    suite_end=$(date +%s)
 
     # If the timeout already fired, the watchdog's KILL escalation may still
     # be pending: a suite leader that dies on TERM lets `wait "$pid"` return
@@ -1006,6 +1035,10 @@ else
       wait "$watchdog" 2>/dev/null
     fi
     set +m
+    if [ -f "$FLAGFILE" ] && [ -f "$TIMEOUT_EPOCH" ]; then
+      suite_end=$(cat "$TIMEOUT_EPOCH")
+    fi
+    record_duration "$((suite_end - suite_start))" "$suite" || exit 1
 
     after=$(git -C "$ROOT" status --porcelain --untracked-files=all)
 
@@ -1035,4 +1068,5 @@ TOTAL=$((PASS_N + FAIL_N + TIMEOUT_N + QUAR_N + SKIP_N))
 printf '%s suites: %s passed, %s failed, %s timed out, %s quarantined, %s skipped\n' \
   "$TOTAL" "$PASS_N" "$FAIL_N" "$TIMEOUT_N" "$QUAR_N" "$SKIP_N"
 
+print_slowest
 exit "$EXIT_CODE"
