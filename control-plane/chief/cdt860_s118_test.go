@@ -7,8 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/internal/testutil"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 )
 
@@ -31,33 +30,8 @@ import (
 // seam's own session id, so the liveness reader resolves it exactly as it
 // resolves a live run's session.
 
-// cdtTestLoadBound scales fixture deadlines for host load and CPU-starved runtimes.
-func cdtTestLoadBound(base time.Duration) time.Duration {
-	load := 1.0
-	if raw, err := os.ReadFile("/proc/loadavg"); err == nil {
-		fields := strings.Fields(string(raw))
-		if len(fields) > 0 {
-			if v, err := strconv.ParseFloat(fields[0], 64); err == nil && v > load {
-				load = v
-			}
-		}
-	}
-	cpus := runtime.GOMAXPROCS(0)
-	if cpus < 1 {
-		cpus = 1
-	}
-	scale := load
-	if constrained := 16.0 / float64(cpus); constrained > scale {
-		scale = constrained
-	}
-	if scale < 1 {
-		scale = 1
-	}
-	if scale > 4 {
-		scale = 4
-	}
-	return time.Duration(float64(base) * scale)
-}
+// cdtTestLoadBound preserves the package-local call shape for other Chief fixtures.
+var cdtTestLoadBound = testutil.LoadBound
 
 // cdt860MidTurnLine is the S118 event line, in the host's own shape.
 func cdt860MidTurnLine(at time.Time) string {
@@ -167,7 +141,7 @@ func cdt860S118Chief(t *testing.T, eng *journal.Engine, runID, hostCLI string,
 	c := NewWithAdapter(eng, &hostadapter.Adapter{Agent: seam},
 		WithTickets(&fakeTickets{slug: runID}), WithModelMap(&fakeModels{}),
 		WithPhone(&fakePhone{}))
-	c.StartWait = cdtTestLoadBound(20 * time.Second)
+	c.StartWait = testutil.LoadBound(20 * time.Second)
 	return c, seam
 }
 
@@ -193,7 +167,7 @@ func cdt860SpawnCount(t *testing.T, f cdt860S118Files) int {
 // cdt860AwaitPhase waits until the n-th spawn records its phase line.
 func cdt860AwaitPhase(t *testing.T, f cdt860S118Files, n int) {
 	t.Helper()
-	deadline := time.Now().Add(cdtTestLoadBound(20 * time.Second))
+	deadline := time.Now().Add(testutil.LoadBound(20 * time.Second))
 	for {
 		raw, err := os.ReadFile(f.phase)
 		if err == nil && strings.Count(string(raw), "\n") >= n {

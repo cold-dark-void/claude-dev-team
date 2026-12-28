@@ -198,6 +198,69 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
   With the final fix both tests pass 20/20 under the same contention and pass
   the normal count-20 proofs; exact commands and outputs are in Validation.
 
+### CDT-955
+
+- **AC1.** Root cause named with the racing line: the inert-host test
+  (`TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam`,
+  `control-plane/agent/cdt882_test.go`) waits only for the `window` marker
+  (lines 508-510) and then requires the second tool call's `mutation` marker to
+  exist (lines 519-520), while `probedScript` (lines 255-256) creates `window`
+  before invoking `run2` (line 245: `send <second>; : > <mutation>`), so under
+  load the test goroutine observes `window` before `run2` writes `mutation` and
+  fails `cdt882_test.go:520: the inert host's session never ran its second
+  call, want the control shape` at ~7 s (2 s init sleep + 5 s window). The test
+  waits on the event it asserts instead: the second tool call's `mutation`
+  marker landing after the window closed with no cancel, with a fail bound
+  scaled for runtime load (the CDT-919 load-bound shape, `/proc/loadavg` and
+  `GOMAXPROCS`), no fixed 15 s `waitsFor` deadline remaining on this test's
+  path, and no retry mask. All assertions stand unchanged: zero cancel frames,
+  zero frames sent to the inert transport, the host pid alive, the park state
+  `halted:workflow_halt`; no test skipped, deleted, or marked flaky. Pre-fix
+  scope-time evidence (2026-12-28, go1.27.5):
+  `cd control-plane && taskset -c 0,1 go test -count=5 -run
+  '^TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam$' ./agent/`
+  with eight pinned `yes` loops → 1/5 FAIL at `cdt882_test.go:520` (`7.18s`);
+  unloaded `-count=1` passes (`7.08s`). The root cause and the racing lines are
+  recorded in the ticket comment.
+  Verify: bash control-plane/test.sh
+
+- **AC2.** [process] Repeat + contention proof: `cd control-plane && go test
+  -count=50 -run
+  '^TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam$'
+  ./agent/` passes 50/50 while a second `go test ./... -count=1` runs in
+  parallel in `control-plane/`; the pre-fix failure rate under the same load
+  method and the post-fix command output are recorded in the ticket comment and
+  Validation; `bash control-plane/test.sh` exits 0.
+
+- **AC3.** Scope and no-behavior-change guard: the allowed helper/doc scope is
+  `control-plane/internal/testutil/` (`LoadBound`),
+  `control-plane/agent/agent_test.go` (`waitsForWithin`, with `waitsFor`
+  calling it on `waitsForDeadline`),
+  `control-plane/chief/cdt860_s118_test.go`, and
+  `control-plane/agent/cdt882_test.go`, together with this spec and the CDT-955
+  plan. `probedScript` remains unchanged. The sibling `probedCancelProof` tests —
+  `TestSuperviseParkedRunCancelsTheClaudeCodeTurnOfTheProductionSession` and
+  `TestSuperviseParkedRunCancelsTheOmpTurnOfTheProductionSession` — and every
+  other test in `control-plane/agent` keep their assertions and pass unchanged.
+  No product code changes unless a product bug is proven (a cancel frame
+  written, a missed halt state); if proven, fix the product, add a deterministic
+  pin, and name the product bug in the release note. Any other flaky test found
+  in `control-plane/agent` is listed in a ticket comment, not fixed here. No
+  assertion weakened, no test skipped, deleted, or marked flaky, no retry mask,
+  and no fixed deadline raised.
+  Verify: bash control-plane/test.sh
+
+- **AC4.** [process] CI stays green: the `control-plane` job (`go build ./... &&
+  go vet ./... && go test ./...` in the G-02 golang image) passes on the push
+  with no rerun.
+
+- **AC5.** [process] Shipped as one patch with `/release`, subject ending
+  `(CDT-955)`; no run journal, `.db` file, render, or file whose name is shell
+  or SQL text is committed; no new Linear projects or tickets; decision-card
+  provenance: a card recording an answer the driver relayed as a correction
+  uses actor `claude-opus-driver` and `decided_by: operator`, a gate autopilot
+  passes stays `decided_by: auto`, and no card uses `decided_by: user`.
+
 ## Scope notes
 
 - Scope is the named flaky tests plus any other test in `control-plane/` that fails for the same root cause (operator answer 1). No new Linear projects or tickets.
@@ -291,6 +354,9 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
   missing-lease window through `closeOpenSteers`; the final regression covers
   both paths.
 - CDT-919 follow-ups found at scope time: none.
+- CDT-955 scope (operator answers, 2026-12-28; TL copy-extract rework): the allowed helper/doc scope is `control-plane/internal/testutil/`, `control-plane/agent/agent_test.go`, `control-plane/chief/cdt860_s118_test.go`, and `control-plane/agent/cdt882_test.go`, plus this spec and the external CDT-955 plan. The `cdtTestLoadBound` compatibility alias in `control-plane/chief/cdt860_s118_test.go` keeps untouched Chief fixtures compiling; sibling tests keep their assertions and pass unchanged. Any other flaky test found in `control-plane/agent` is listed in a ticket comment, not fixed here. Release is a patch via `/release`.
+- CDT-955 scope-time evidence (2026-12-28, worktree base `104902f8` v2.10.52, go1.27.5): unloaded `cd control-plane && go test -count=1 -run '^TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam$' ./agent/` → PASS (`7.08s`). Under two-CPU contention (`taskset -c 0,1` with eight pinned `yes` loops) the same test `-count=5` → 1/5 FAIL at `cdt882_test.go:520` with `the inert host's session never ran its second call, want the control shape` (`7.18s`). Root cause: the test waits only on `p["window"]` (`cdt882_test.go:508-510`) then requires `p["mutation"]` (`cdt882_test.go:519-520`), while `probedScript` writes `window` (`cdt882_test.go:255-256`) before `run2` (`cdt882_test.go:245`) creates `mutation`; the CI failure at `7.02s` (2 s init sleep + 5 s window) matches this race. No cancel frame was written and no product state change was missed: no product bug at scope time. No other flaky test in `control-plane/agent` found at scope time.
+- CDT-955 follow-ups found at scope time: none.
 
 ## MUST
 
@@ -311,6 +377,7 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
 - No fixed short wall-clock bound (1 s, 10 s, 12 s, 20 s) MAY remain on the CDT-885 resume test's path; its phase, queue, answer, and start bounds MUST scale with the suite's load or wait on their event.
 - The CDT-885 resume test MUST keep its assertions (one ordered resume prompt carrying both corrections, each text once, each correction `injected`, no serialized wire frame); a mutation dropping or duplicating a queued correction MUST fail it.
 - After `SuspendClose` releases the lease, the supervisor MUST finish the suspended unload when a delivery or runner-exit write returns `journal.ErrNoLease`: remove the pid/steer records, return nil, and leave the queued correction pending for resume.
+- The CDT-882 inert-host test MUST wait on the event it asserts (the second tool call's `mutation` marker landing after the window closed with no cancel) and MUST NOT read the mutation outcome after only the `window` marker; any residual wait bound MUST scale with runtime load, and no assertion, skip, delete, retry, or flaky marker may weaken it.
 
 ## Test
 
@@ -335,6 +402,7 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
 - `for i in $(seq 1 8); do (taskset -c 0,1 yes > /dev/null &); done; taskset -c 0,1 go test -count=20 -run '^TestCDT885ResumeACPCarriesQueuedCorrectionsWithoutDuplicate$' ./chief/` — 20/20 pass under two-CPU contention (pre-fix: 2/3 fail at line 81).
 - Mutation runs for the CDT-885 resume test: one dropping a queued correction from the resume prompt and one emitting a duplicate prompt frame each fail the test; exact mutations and failing output recorded in Validation.
 - `bash control-plane/test.sh` — exit 0 (Go lane `go test ./... -count=1` at the default `-p`).
+- `cd control-plane && go test -count=50 -run '^TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam$' ./agent/` — 50/50 pass while a second `go test ./... -count=1` runs in parallel in `control-plane/`.
 
 ## Validation
 
@@ -584,6 +652,17 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
   id=2 prompts (`FAIL ... 9.212s`, `DUPLICATE_FRAME_MUTATION_EXIT=1`). Both mutations were reverted; `git diff --exit-code` on both sites → exit 0.
 
 - CDT-921 integration (2026-12-27, rebased onto `a76e01f5` v2.10.48): `suspendedLeaseLoss` falls back to `m.RawState` when full replay fails; `TestCDT921SuspendedLeaseLossUsesRawState` pins the replay-damaged suspended cleanup; focused CDT-919 tests, CDT-921 run/journal/agent stop-suspend tests, and both 20/20 two-CPU contention proofs pass. Release-state all-suites gate on `6a2f03c9`: `bash tools/run-all-tests.sh --jobs 8` → 227 PASS, 0 FAIL, 0 TIMEOUT, 0 QUARANTINED, 2 SKIP; `control-plane/test.sh` rc 0 (`go test ./... -count=1` all packages ok; shell lanes pass).
+- CDT-955 scope-time (2026-12-28, worktree base `104902f8`, go1.27.5): unloaded target `cd control-plane && go test -count=1 -run '^TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam$' ./agent/` → PASS `7.08s`; under two-CPU contention (`taskset -c 0,1` with eight pinned `yes` loops) `-count=5` → 1/5 FAIL at `cdt882_test.go:520` `the inert host's session never ran its second call, want the control shape` (`7.18s`). The 2 s init sleep + 5 s window matches the CI 7.02 s failure.
+
+- CDT-955 pre-fix parallel-load measurement (base `104902f8`, full tree copy): `cd control-plane && go test -count=50 -run '^TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam$' ./agent/` while a second `go test ./... -count=1` ran in parallel in `control-plane/` → **1 FAIL / 50 runs = 1/50**, `TARGET_EXIT=1`; parallel full suite exited 0. Output:
+  ```text
+  --- FAIL: TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam (7.12s)
+      cdt882_test.go:520: the inert host's session never ran its second call, want the control shape
+  FAIL
+  FAIL	github.com/cold-dark-void/claude-dev-team/control-plane/agent	354.591s
+  TARGET_EXIT=1
+  ```
+- CDT-955 post-fix validation (2026-12-28): contention `cd control-plane && taskset -c 0,1 go test -count=5 -run '^TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam$' ./agent/` with eight pinned `yes` loops → `ok github.com/cold-dark-void/claude-dev-team/control-plane/agent 36.036s`, `POST_EXTRACTION_CONTENTION_EXIT=0`; parallel `cd control-plane && go test -count=50 -run '^TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam$' ./agent/` while `go test ./... -count=1` ran in parallel → target `ok github.com/cold-dark-void/claude-dev-team/control-plane/agent 354.447s`, `TARGET_EXIT=0 FULL_SUITE_EXIT=0`.
 
 ## Version History
 
@@ -596,3 +675,4 @@ CDT-911 (2026-12-25) reopens `cmd/chiefd`'s shutdown test: `TestChiefdShutdownJo
 | 2026-12-25 | CDT-911: scoped (light) — `TestChiefdShutdownJournalsNoRunEvent` fails on the run box because the exec'd chiefd child inherits the host `HOME`, resolves `sonnet` through `$HOME/.grok/config.toml` to the live model server, and its first `Watch` pass journals `repair` `target: recovery:model_outage` when the server answers locked (9/10 runs `journal rows went 2 → 3`; passes 20/20 with empty fixture `HOME`, `-race` included). New `### CDT-911` AC1–AC6: the child runs with an isolated fixture `HOME` so no host model config read or live probe lands an unrelated row, assertions unchanged and no retry/sleep (AC1); 20 runs with and without `-race` (AC2); `go test ./... -p 8 -count=1` under parallel load (AC3, `Verify: bash control-plane/test.sh`); `bash control-plane/test.sh` exits 0 (AC4, [process]); scope is the test and shutdown path only, product change only if a shutdown event is proven (AC5); one patch via `/release` with no journal/`.db`/render/SQL-named file committed and decision-card provenance (AC6, [process]). Spec choice: SPEC-060; SPEC-044 M8/AC15 stays the contract under test. |
 | 2026-12-27 | CDT-919: scoped (light), then widened by DRIVER-RULING-919-SCOPE-1 — the CDT-885 resume test's fixed unload poll and other short bounds were load-sensitive, and contention instrumentation proved a product bug: a journal write after `SuspendClose` returns `journal.ErrNoLease` before pid/steer cleanup. New AC1–AC9 retain the event wait/load scaling and mutation proof, require `runnerExit` plus supervision-boundary missing-lease cleanup with queued corrections preserved, and require direct and CDT-885 red/green count-20 contention proofs plus the full suite. Spec choice: SPEC-060; SPEC-066 `### CDT-885` AC6 stays the behavior contract. |
 | 2026-12-27 | CDT-921 integration: rebased onto `a76e01f5` (v2.10.48); `suspendedLeaseLoss` now falls back to `m.RawState` when full replay fails. |
+| 2026-12-28 | CDT-955: scoped (light) — `TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam` fails at `cdt882_test.go:520` under load because the test waits only on the `window` marker (`cdt882_test.go:508-510`) and then requires `mutation` (`cdt882_test.go:519-520`), while `probedScript` creates `window` (`cdt882_test.go:255-256`) before `run2` writes `mutation` (`cdt882_test.go:245`). Reproduced 1/5 under `taskset -c 0,1` + 8 pinned `yes` loops (7.18 s; unloaded 7.08 s PASS); no product bug. New `### CDT-955` AC1–AC5: wait on the mutation event with a load-scaled bound, keep all assertions (AC1); count-50 under competing load 50/50 (AC2, [process]); scope this test and no sibling behavior change (AC3); CI green (AC4, [process]); one patch via `/release` with decision-card provenance (AC5, [process]). |

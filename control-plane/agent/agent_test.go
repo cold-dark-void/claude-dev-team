@@ -5178,13 +5178,22 @@ const waitsForDeadline = 15 * time.Second
 // waitsFor polls a condition on the test's own cadence.
 func waitsFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(waitsForDeadline)
+	waitsForWithin(t, what, waitsForDeadline, cond, nil)
+}
+
+// waitsForWithin polls until cond or bound, optionally naming the last readings.
+func waitsForWithin(t *testing.T, what string, bound time.Duration, cond func() bool, last func() string) {
+	t.Helper()
+	deadline := time.Now().Add(bound)
 	for {
 		if cond() {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
+			if last == nil {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+			t.Fatalf("timed out waiting for %s: %s", what, last())
 		}
 		time.Sleep(25 * time.Millisecond)
 	}

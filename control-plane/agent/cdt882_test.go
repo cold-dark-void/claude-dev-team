@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostwire"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/internal/testutil"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 )
 
@@ -497,17 +499,21 @@ func TestSuperviseParkedRunWritesNoCancelFrameForAHostWithNoProvenSeam(t *testin
 		done <- a.Supervise(ctx, eng, startReq(runID, script))
 	}()
 
-	waitsFor(t, "the halt card to park the run", func() bool {
+	lastMarkers := func() string {
+		return fmt.Sprintf("last observed markers: attempt=%t window=%t mutation=%t",
+			!fileGone(p["attempt"]), !fileGone(p["window"]), !fileGone(p["mutation"]))
+	}
+	waitsForWithin(t, "the halt card to park the run", testutil.LoadBound(waitsForDeadline), func() bool {
 		return state(t, eng, runID).Name() == "halted:workflow_halt"
-	})
+	}, lastMarkers)
 	// The boundary landed, the session tried its second call, and its window
-	// closed — the leg is armed by the frames and it still writes nothing.
-	waitsFor(t, "the session's second tool-call attempt", func() bool {
+	// closed without a cancel; the mutation marker lands after that window.
+	waitsForWithin(t, "the session's second tool-call attempt", testutil.LoadBound(waitsForDeadline), func() bool {
 		return !fileGone(p["attempt"])
-	})
-	waitsFor(t, "the closing of the session's own window", func() bool {
-		return !fileGone(p["window"])
-	})
+	}, lastMarkers)
+	waitsForWithin(t, "the second tool call's mutation", testutil.LoadBound(waitsForDeadline), func() bool {
+		return !fileGone(p["mutation"])
+	}, lastMarkers)
 	if n := probedToolStopsOf(cap); n != 0 {
 		t.Errorf("cancel frames = %d, want none from a host with no proven seam", n)
 	}
