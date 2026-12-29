@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 #
 # autopilot/budget-check.sh — SPEC-033 BC6 (run-budget) + wall-clock helper.
-# CDT-224 / M9b: argc 2 | argc 4 | derive.
+# CDT-224 / M9b + CDT-733: argc 2 | argc 4 | derive.
 #
 # THIS SCRIPT IS A SUBPROCESS CLI — NEVER SOURCE IT.
 #
 # Usage:
 #   budget-check.sh <iteration> <run_start_epoch>
 #   budget-check.sh <iteration> <run_start_epoch> <iteration_cap> <wall_clock_cap_s>
-#   budget-check.sh derive <tasks> <projected_loc> <waves>
+#   budget-check.sh derive <tasks> <projected_loc> <waves> <estimate> <area>
+#
+# CDT-733 calibration (2026-12-28): measured wall seconds / derived-tier nominal
+# cap for Go control-plane runs; N=37/41/78; medians 5.9381/10.2252/8.5047;
+# F=ceil(8.5047)=9. Pre-journal and journal populations are combined after
+# excluding halt/suspend time; area=go-control-plane scales only wall_clock_cap_s.
 #
 # Env (argc=2 only; empty = unset → static M 25/2700; AC9: the env caps are
 # external input, validated the moment they are read — non-negative integer,
@@ -16,7 +21,7 @@
 #   AUTOPILOT_ITERATION_CAP   (default 25)
 #   AUTOPILOT_WALLCLOCK_CAP   (default 2700)   # seconds
 # Argc=4 uses argv caps verbatim (MUST NOT re-read env).
-# derive uses the raw S/M/L table (MUST NOT read env).
+# derive uses the raw S/M/L table plus the CDT-733 floor/factor (MUST NOT read env or disk).
 # MUST NOT write/export AUTOPILOT_ITERATION_CAP or AUTOPILOT_WALLCLOCK_CAP.
 #
 # Check path: wall_clock_s = $(date +%s) - run_start_epoch.
@@ -26,7 +31,7 @@
 #   {"wall_clock_s":N,"iteration":N,"iteration_cap":N,"wall_clock_cap_s":N,
 #    "breached":true|false,"blocking_condition":6|null,"reason":"iteration|wall_clock|both|none"}
 #
-# derive stdout: {tier,iteration_cap,wall_clock_cap_s,signals:{tasks,projected_loc,waves}}
+# derive stdout: {tier,iteration_cap,wall_clock_cap_s,signals:{tasks,projected_loc,waves,estimate,area}}
 #
 # Dual signal: exit code for scripted branching, JSON on stdout so the caller
 # can read wall_clock_s (needed for append-card.sh arg 11 regardless of breach).
@@ -38,13 +43,13 @@
 # Exit codes:
 #   0   within budget (check) / derived (derive)
 #   6   breached (mnemonic: BC6)
-#  64   usage/validation error (non-numeric arg, run_start_epoch > now, wrong argc)
+#  64   usage/validation error (bad numeric arg, bad estimate/area, run_start_epoch > now, wrong argc)
 
 set -euo pipefail
 # THIS SCRIPT IS A SUBPROCESS CLI — NEVER SOURCE IT.
 
 USAGE='Usage: budget-check.sh <iteration> <run_start_epoch> [<iteration_cap> <wall_clock_cap_s>]
-       budget-check.sh derive <tasks> <projected_loc> <waves>'
+       budget-check.sh derive <tasks> <projected_loc> <waves> <estimate> <area>'
 
 die() {
   echo "error: $1" >&2
@@ -75,30 +80,62 @@ require_jq() {
   fi
 }
 
-# ---- derive (raw table; MUST NOT read AUTOPILOT_*_CAP) ----------------------
+# Map the selected tier to caps for derive and the static-M check fallback.
+set_tier_caps() {
+  case "$TIER" in
+    S) ITERATION_CAP=10; WALL_CLOCK_CAP_S=1200 ;;
+    M) ITERATION_CAP=25; WALL_CLOCK_CAP_S=2700 ;;
+    L) ITERATION_CAP=40; WALL_CLOCK_CAP_S=4500 ;;
+  esac
+}
+
+# ---- derive (raw table + CDT-733 floor/factor; no env or disk reads) --------
 if [ "${1:-}" = "derive" ]; then
-  [ $# -eq 4 ] || die "derive requires exactly 3 arguments after 'derive' (got $(($# - 1)))"
+  [ $# -eq 6 ] || die "derive requires exactly 5 operands after 'derive' (got $(($# - 1)))"
   TASKS="$2"
   PROJECTED_LOC="$3"
   WAVES="$4"
+  ESTIMATE="$5"
+  AREA="$6"
   require_nnint tasks "$TASKS"
   require_nnint projected_loc "$PROJECTED_LOC"
   require_nnint waves "$WAVES"
+  case "$ESTIMATE" in
+    S|M|L|none) ;;
+    *) die "estimate '$ESTIMATE' must be S|M|L|none" ;;
+  esac
+  case "$AREA" in
+    go-control-plane|none) ;;
+    *) die "area '$AREA' must be go-control-plane|none" ;;
+  esac
   require_jq
-  # L first, then S, else M. Auto-tune MUST NOT grant >40 / >4500.
+  # L first, then S, else M. Base auto-tune caps stay <=40 / <=4500.
   if [ "$TASKS" -ge 6 ] || [ "$PROJECTED_LOC" -gt 1000 ] || [ "$WAVES" -ge 3 ]; then
     TIER=L
-    ITERATION_CAP=40
-    WALL_CLOCK_CAP_S=4500
   elif [ "$TASKS" -le 3 ] && [ "$PROJECTED_LOC" -le 300 ] && [ "$WAVES" -eq 1 ]; then
     TIER=S
-    ITERATION_CAP=10
-    WALL_CLOCK_CAP_S=1200
   else
     TIER=M
-    ITERATION_CAP=25
-    WALL_CLOCK_CAP_S=2700
   fi
+
+  # CDT-733 estimate floor: S<M<L; the estimate can raise, never lower, the tier.
+  case "$ESTIMATE" in
+    M)
+      if [ "$TIER" = "S" ]; then
+        TIER=M
+      fi
+      ;;
+    L)
+      TIER=L
+      ;;
+  esac
+  set_tier_caps
+
+  # Measured Go factor applies after tier selection; iteration_cap is unchanged.
+  if [ "$AREA" = "go-control-plane" ]; then
+    WALL_CLOCK_CAP_S=$((WALL_CLOCK_CAP_S * 9))
+  fi
+
   jq -cn \
     --arg tier "$TIER" \
     --argjson iteration_cap "$ITERATION_CAP" \
@@ -106,11 +143,13 @@ if [ "${1:-}" = "derive" ]; then
     --argjson tasks "$TASKS" \
     --argjson projected_loc "$PROJECTED_LOC" \
     --argjson waves "$WAVES" \
+    --arg estimate "$ESTIMATE" \
+    --arg area "$AREA" \
     '{
       tier: $tier,
       iteration_cap: $iteration_cap,
       wall_clock_cap_s: $wall_clock_cap_s,
-      signals: {tasks: $tasks, projected_loc: $projected_loc, waves: $waves}
+      signals: {tasks: $tasks, projected_loc: $projected_loc, waves: $waves, estimate: $estimate, area: $area}
     }'
   exit 0
 fi
@@ -133,12 +172,12 @@ if [ $# -eq 4 ]; then
   require_nnint iteration_cap "$ITERATION_CAP"
   require_nnint wall_clock_cap_s "$WALL_CLOCK_CAP_S"
 else
-  ITERATION_CAP=25
+  TIER=M
+  set_tier_caps
   if [ -n "${AUTOPILOT_ITERATION_CAP:-}" ]; then
     require_nnint AUTOPILOT_ITERATION_CAP "$AUTOPILOT_ITERATION_CAP"
     ITERATION_CAP="$AUTOPILOT_ITERATION_CAP"
   fi
-  WALL_CLOCK_CAP_S=2700
   if [ -n "${AUTOPILOT_WALLCLOCK_CAP:-}" ]; then
     require_nnint AUTOPILOT_WALLCLOCK_CAP "$AUTOPILOT_WALLCLOCK_CAP"
     WALL_CLOCK_CAP_S="$AUTOPILOT_WALLCLOCK_CAP"

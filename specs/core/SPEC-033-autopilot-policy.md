@@ -594,7 +594,7 @@ target.
     keys (`iteration`, `iteration_cap`, `wall_clock_s`, `wall_clock_cap_s`). **CDT-224 /
     M9b** adds three nested keys, **additive and nullable**, inside `budget` only:
     `tier` (`S|M|L|null`), `source` (`auto|env|default|mixed|null`), and `signals`
-    (`{tasks, projected_loc, waves}|null`). **CDT-721-C3 / M9a** adds one more nested key,
+    (`{tasks, projected_loc, waves, estimate, area}|null`). **CDT-721-C3 / M9a** adds one more nested key,
     `waited_s`: the cumulative spawn-slot-wait seconds this run has excluded from BC6
     (M9a "Spawn slot wait"). It is **additive and nullable** — an integer, inserted
     immediately after `signals` in frozen order, `schema_version` stays `1`, absent ≡ `null`,
@@ -1326,8 +1326,14 @@ It MUST NOT add a budget-cap flag. `parse-flags.sh` stays six-key.
   - `waves` — parallel-wave count. A plan with no `depends_on` and no wave labels MUST
     report `waves=1`. Else count topological ranks in the task graph (independent tasks
     at the same depth share one rank).
+  - `estimate` — ticket estimate (`S`, `M`, `L`, or `none`): the local ticket record's
+    `estimate:` frontmatter first, else the Linear estimate only when it is `S`, `M`, or
+    `L`; every other Linear value becomes `none`.
+  - `area` — `go-control-plane` when any counted plan path matches
+    `control-plane/**/*.go`, else `none`.
 
-  Missing signals MUST fall back to `tasks=0`, `projected_loc=0`, `waves=1` (tier **S**).
+  Missing signals MUST fall back to `tasks=0`, `projected_loc=0`, `waves=1`,
+  `estimate=none`, `area=none` (derived tier **S**).
 
   **Tier table** (L first, then S, else M). One tier drives both caps:
 
@@ -1337,21 +1343,32 @@ It MUST NOT add a budget-cap flag. `parse-flags.sh` stays six-key.
   | `tasks≤3` AND `projected_loc≤300` AND `waves=1` | **S** | 10 | 1200 |
   | else | **M** | 25 | 2700 |
 
-  Auto-tune MUST NOT grant more than 40 stints or 4500 s. Env MAY exceed that ceiling.
+  After deriving the tier, the ticket estimate is a floor: select
+  `max(derived tier, estimate tier)` under S<M<L and use the selected tier's caps.
+  `area=go-control-plane` then multiplies only the selected tier's `wall_clock_cap_s`
+  by the measured factor F=9 (S 10800, M 24300, L 40500); `iteration_cap` is unchanged.
+  Base auto-tune MUST NOT grant more than 40 stints or 4500 s. The Go control-plane
+  wall ceiling is 40500 s; the iteration ceiling remains 40. Env MAY exceed either ceiling.
 
   Normative boundary rows:
 
-  | tasks | loc | waves | tier | caps |
-  |---|---|---|---|---|
-  | 3 | 300 | 1 | S | 10 / 1200 |
-  | 4 | 300 | 1 | M | 25 / 2700 |
-  | 3 | 301 | 1 | M | 25 / 2700 |
-  | 3 | 300 | 2 | M | 25 / 2700 |
-  | 5 | 1000 | 2 | M | 25 / 2700 |
-  | 6 | 100 | 1 | L | 40 / 4500 |
-  | 2 | 1001 | 1 | L | 40 / 4500 |
-  | 2 | 200 | 3 | L | 40 / 4500 |
-  | 100 | 5000 | 5 | L | 40 / 4500 |
+  | tasks | loc | waves | estimate | area | tier | caps |
+  |---|---|---|---|---|---|---|
+  | 3 | 300 | 1 | none | none | S | 10 / 1200 |
+  | 4 | 300 | 1 | none | none | M | 25 / 2700 |
+  | 3 | 301 | 1 | none | none | M | 25 / 2700 |
+  | 3 | 300 | 2 | none | none | M | 25 / 2700 |
+  | 5 | 1000 | 2 | none | none | M | 25 / 2700 |
+  | 6 | 100 | 1 | none | none | L | 40 / 4500 |
+  | 2 | 1001 | 1 | none | none | L | 40 / 4500 |
+  | 2 | 200 | 3 | none | none | L | 40 / 4500 |
+  | 100 | 5000 | 5 | none | none | L | 40 / 4500 |
+  | 3 | 300 | 1 | M | none | M | 25 / 2700 |
+  | 3 | 300 | 1 | M | go-control-plane | M | 25 / 24300 |
+  | 3 | 300 | 1 | none | go-control-plane | S | 10 / 10800 |
+  | 4 | 300 | 1 | none | go-control-plane | M | 25 / 24300 |
+  | 6 | 100 | 1 | none | go-control-plane | L | 40 / 40500 |
+  | 3 | 300 | 1 | L | go-control-plane | L | 40 / 40500 |
 
   `budget.tier` is **not** `--tier` and is **not** `council_tier`.
 
@@ -1408,12 +1425,12 @@ It MUST NOT add a budget-cap flag. `parse-flags.sh` stays six-key.
   |---|---|---|
   | `budget-check.sh <iteration> <run_start_epoch>` (argc=2) | env or static M | read `AUTOPILOT_*_CAP` as today |
   | `budget-check.sh <iteration> <run_start_epoch> <iteration_cap> <wall_clock_cap_s>` (argc=4) | verbatim frozen caps | MUST NOT re-read `AUTOPILOT_*_CAP` |
-  | `budget-check.sh derive <tasks> <projected_loc> <waves>` | raw table only | MUST NOT read env |
+  | `budget-check.sh derive <tasks> <projected_loc> <waves> <estimate> <area>` | estimate floor + Go area factor | MUST NOT read env or disk |
 
   Argc=3 MUST still exit 64 (existing test s3). Other argc MUST exit 64. `derive`
-  stdout is compact JSON `{tier, iteration_cap, wall_clock_cap_s, signals}`. Check
-  stdout keeps the existing **7 keys** with effective numbers. Kickoff/epic/scope-confirm
-  keep argc=2.
+  stdout is compact JSON `{tier, iteration_cap, wall_clock_cap_s, signals}`, with
+  `signals` = `{tasks, projected_loc, waves, estimate, area}`. Check stdout keeps the
+  existing **7 keys** with effective numbers. Kickoff/epic/scope-confirm keep argc=2.
 
   **Writer snapshot.** `append-card.sh` argc stays 13\|14\|15\|16. Effective caps and
   nested `budget.*` come from process-local `AUTOPILOT_BUDGET_META` (compact JSON:
@@ -1423,9 +1440,11 @@ It MUST NOT add a budget-cap flag. `parse-flags.sh` stays six-key.
   verbatim; MUST NOT also apply `AUTOPILOT_*_CAP`. MUST NOT export META to a child
   `/epic` or `/orchestrate`.
 
-  **Engine.** `self-answer.md` envelope MUST gain `tasks`, `projected_loc`, `waves`
-  at `plan-approve`. Derive then freeze before the BC walk. Later gates pass argc=4
-  from the freeze. F6 MUST pin M signals. Add S/L variants per the table above.
+  **Engine.** `self-answer.md` envelope MUST gain `tasks`, `projected_loc`, `waves`,
+  `estimate`, `area` at `plan-approve`; `06-design.md` supplies the estimate source
+  precedence and counted Go path area. Derive then freeze before the BC walk. Later
+  gates copy the freeze verbatim, including both new signals. F6 MUST pin M signals.
+  Add S/L variants per the table above.
 
 ---
 
@@ -1440,8 +1459,8 @@ It MUST NOT add a budget-cap flag. `parse-flags.sh` stays six-key.
 - **S4** — When `--autopilot=<token>` is supplied, the `ship-choice` card SHOULD record the token
   in `bump` even when the chosen `decision` is `pr` (release tokens travel with the eventual
   release; `master` records land-no-release intent for audit).
-- **S5** — A freeze card SHOULD name the three signals (`tasks`, `projected_loc`, `waves`)
-  in `rationale` when `source` is `auto` or `mixed`.
+- **S5** — A freeze card SHOULD name the five signals (`tasks`, `projected_loc`, `waves`,
+  `estimate`, `area`) in `rationale` when `source` is `auto` or `mixed`.
 
 ---
 
@@ -1560,7 +1579,8 @@ It MUST NOT add a budget-cap flag. `parse-flags.sh` stays six-key.
   via `resume-state.sh` plan frontmatter.
 - **N14** — MUST NOT add a fourth `gate` value, a new card `type`, or a ninth BC for
   budget-tier. Nested `budget.tier` is **not** `--tier` and is **not** `council_tier`.
-  MUST NOT raise the auto-tune L ceiling above 40 / 4500. MUST NOT add a `/setup`
+  MUST NOT raise the base auto-tune L ceiling above 40 / 4500 (CDT-733 separately
+  permits the Go control-plane wall ceiling of 40500 s). MUST NOT add a `/setup`
   budget store. MUST NOT reimplement `loc-exclude.sh`.
 - **N15** — MUST NOT use `max_verdict_confidence`, a mean, or one "overall" verdict to
   decide the M14 gate (M14(b), WP 1-14). MUST NOT audit all ACs in one claim.
@@ -2121,6 +2141,84 @@ Format and rules: M14(g) and M14(h). Each ticket that ships through M14 has one
   forbidden, and the test exercises the write path end to end against a fixture ledger.
   Verify: bash skills/autopilot/test-card-validation.sh
 
+### CDT-733
+
+  Recorded case: `derive(3, 300, 1)` graded CDT-716-C3 (M estimate, Go control-plane child)
+  tier S (10 stints / 1200 s); one IC5 run took 2587 s and the child wall was 6953 s for
+  six agent runs with no spawn waits, so BC6 halted at ship-choice. CDT-719 (S fix in
+  chiefd, `derive(3, 45, 1)` → S) halted BC6 at plan-approve. Scope: `derive()` and its
+  callers only; BC6 and the operator route-time wall cap are unchanged; patch release.
+  Operator approach (2026-12-28): estimate floor first, then the measured Go
+  control-plane factor; no estimate on the ticket keeps today's tier plus the factor.
+
+  Calibration (measured, not guessed): population is the orchestrate runs whose ticket
+  commits touch at least one `control-plane/**/*.go` file (git log since 2026-11-20),
+  carried a derived `budget.tier` on a plan-approve freeze card, and completed
+  (`ship-choice` merge / journal `run_completed`). Runs ending before the journal's first
+  row (2026-12-16T17:50:56Z) use `budget.wall_clock_s − budget.waited_s` from
+  `.claude/autopilot/*.jsonl` (N=37, median 5.9381); runs from that point use
+  `.claude/runs/run.db` `run_started`→`run_completed` minus halt/suspend intervals (N=41,
+  median 10.2252). Ratio per run = measured seconds / nominal cap of its derived tier
+  (S 1200, M 2700, L 4500); union N=78, median 8.5047; factor F = ceil(median) = 9.
+  Go control-plane wall caps are therefore S 10800, M 24300, L 40500.
+
+- **A.** `derive` takes the ticket estimate (`S`, `M`, `L`, or `none`) and returns a tier
+  no smaller than both the derived tier and the estimate tier (S<M<L): `tier` is the
+  larger tier, with that tier's `iteration_cap` and base `wall_clock_cap_s`. An
+  M-estimated child that `derive` would grade S returns tier M, `iteration_cap` 25, and
+  base `wall_clock_cap_s` 2700 with area `none` (before any area factor); an absent
+  estimate (`none`) or an estimate not larger than the derived tier leaves the derived
+  tier and caps unchanged.
+  Verify: bash skills/autopilot/test-derive-calibration.sh
+- **B.** A caller-supplied `area` of `go-control-plane` multiplies the selected tier's
+  `wall_clock_cap_s` by the measured factor F = 9 after tier selection: S 10800,
+  M 24300, L 40500. `iteration_cap` stays the selected tier's (10 / 25 / 40). `area`
+  `none` or absent applies no factor. With no estimate,
+  `derive 3 300 1 none go-control-plane` returns tier S, 10 / 10800; with an M estimate,
+  `derive 3 300 1 M go-control-plane` returns tier M, 25 / 24300.
+  Verify: bash skills/autopilot/test-derive-calibration.sh
+- **C.** Calibration uses measured wall times, not a guess: the method and numbers above
+  (N=37 / 41 / 78, medians 5.9381 / 10.2252 / 8.5047, F = ceil(8.5047) = 9) are recorded
+  in a code comment in `skills/autopilot/budget-check.sh` and in this `### CDT-733`
+  subsection. `derive` stays deterministic: it MUST NOT read `AUTOPILOT_*_CAP` env,
+  `.claude/autopilot/*.jsonl`, `.claude/runs/run.db`, or any file on disk at runtime; the
+  test pins the three Go caps (10800 / 24300 / 40500) against the recorded constant.
+  Verify: bash skills/autopilot/test-derive-calibration.sh
+- **D.** `derive` accepts exactly five operands after `derive`
+  (`<tasks> <projected_loc> <waves> <estimate> <area>`); a bad `estimate` (not
+  `S|M|L|none`) or `area` (not `go-control-plane|none`), a non-numeric signal, or a wrong
+  operand count exits 64 naming the argument on stderr, prints no stdout JSON, and writes
+  nothing. `derive` still ignores `AUTOPILOT_*_CAP` env.
+  Verify: bash skills/autopilot/test-derive-calibration.sh
+- **E.** The plan-approve `/orchestrate` envelope gains caller-supplied `estimate` (the
+  ticket record's `estimate:` frontmatter, else the Linear estimate only when it is `S`,
+  `M`, or `L`; every other Linear value becomes `none`) and `area` (`go-control-plane`
+  when any counted plan path is
+  `control-plane/**/*.go`, else `none`). `skills/autopilot/self-answer.md` §2, §3b and §3f
+  pass the five operands to `derive`, and the frozen `budget.signals` records `estimate`
+  and `area` beside `tasks`, `projected_loc`, `waves` (additive; `append-card.sh` still
+  requires the original three). Later gates copy the freeze verbatim; `scope-confirm`,
+  `/kickoff`, and `/epic` Mode A stay argc=2 with no `derive` and no
+  `AUTOPILOT_BUDGET_META`.
+  Verify: bash skills/autopilot/test-derive-calibration.sh
+- **F.** Docs are in sync and single-homed: SPEC-033 AC9/M9b updates the signals, `derive`
+  argv, the auto-tune ceiling (Go ceiling 40500 s), and the normative boundary rows, with
+  a dated CDT-733 Version History row; `skills/autopilot/SKILL.md` mirrors M9b once and
+  cites AC9 (M12); `skills/autopilot/budget-check.sh` header states the five-operand
+  `derive` usage, the output keys, and the calibration comment;
+  `skills/orchestrate/steps/06-design.md` builds the envelope with `estimate` and `area`.
+  Static needles in the new suite assert each site.
+  Verify: bash skills/autopilot/test-derive-calibration.sh
+- **G.** Existing surfaces stay unchanged: BC6's compare, the argc 2|4 check path and its
+  7-key JSON, exit codes 0/6/64, env precedence, the operator route-time wall cap,
+  `/kickoff` and `/epic` Mode A, and `reroute-epic` freeze non-propagation are unchanged;
+  no new BC, gate, card field, or flag is added.
+  Verify: bash skills/autopilot/test.sh
+- **H.** [process] Existing suites stay green and the patch release passes its gates:
+  `bash skills/autopilot/test.sh`, `bash skills/autopilot/test-contract-prose.sh`,
+  `bash skills/autopilot/test-card-validation.sh`, `bash tools/run-all-tests.sh`, and
+  every `/release` gate exit 0.
+
 ---
 
 ## Test
@@ -2136,6 +2234,7 @@ Format and rules: M14(g) and M14(h). Each ticket that ships through M14 has one
 
 | Date | Change |
 |------|--------|
+| 2026-12-28 | CDT-733: **autopilot derive() gains a ticket-estimate floor and measured Go control-plane wall factor.** The five-operand derive contract selects the higher of the derived and ticket estimate tiers (S/M/L), records `estimate` and `area` in frozen `budget.signals`, and applies F=9 only to `wall_clock_cap_s` for `go-control-plane` (S 10800, M 24300, L 40500), leaving iteration caps unchanged. Calibration uses measured/derived-nominal ratios for Go control-plane runs: N=37/41/78, medians 5.9381/10.2252/8.5047, F=ceil(8.5047)=9. `self-answer.md` and orchestrate Step 6 supply local-frontmatter > Linear > `none` estimates and counted `control-plane/**/*.go` area; scope-confirm, kickoff, and epic Mode A remain argc=2. Operational mirror, helper header, fixtures, and `test-derive-calibration.sh` are synchronized. Verify: `bash skills/autopilot/test-derive-calibration.sh`. Status stays ACTIVE. |
 | 2026-12-22 | CDT-896: **the light-tier autopilot review budget grants one automatic extra Tech Lead round when the round-2 blockers shrink and stay actionable.** Recorded case: three light-tier chiefd tickets (CDT-890, CDT-892, CDT-861) hit the one-rework limit at Step 9 on real round-2 TL findings and halted at `plan-approve` with BC1; the driver granted one extra round by hand each time, and CDT-892 passed round 3. M17 amends the M8 mapping for this case only: under `AUTOPILOT_ON` + `ORCH_TIER=light`, a round-2 REQUEST CHANGES grants one extra round (round 3) iff the blocking count shrank, every remaining blocker names a concrete file and a test, no blocker repeats round 1, and no extra round was already granted; otherwise the BC1 halt stands, and round-3 REQUEST CHANGES always halts BC1. The grant writes one `decided_by: auto` `plan-approve` `decision: rework` card (existing decision value, CDT-871) with the frozen budget snapshot and a rationale naming both counts; no operator or user card. Counted size alone does not grant the round; autopilot-off and standard/full tiers are unchanged. No ninth BC, no new gate, no schema change. Docs: `skills/autopilot/SKILL.md` mirror, SPEC-009 light-path pointer, `skills/orchestrate/steps/09-review.md` light branch. New `skills/autopilot/rework-budget.sh` + `skills/autopilot/test-light-rework.sh`; new `### CDT-896` AC subsection. Status stays ACTIVE. |
 | 2026-12-12 | CDT-815: **the `decided_by` enum gains `operator` — a decision that arrived as a chiefd correction.** Recorded case: a chiefd-driven run received the operator's answer at a gate and could not record it — `skills/autopilot/append-card.sh` accepted only `auto | user`, so CDT-717 and CDT-807 wrote `decided_by: user` for an answer no human typed in the session (each closed by a superseding raw-JSON card, the bypass this row lands) and CDT-810 wrote ship cards as `decided_by: auto`. Now M13's `decided_by` is the three-value set `auto | user | operator` (AC1): `operator` records the driver-relayed answer with `actor` verbatim as given, `auto` (self-answer engine) and `user` (the human typed the answer in the session) keep their meanings, and the writer rejects every other value exactly as before — exit 64, the field named on stderr, no ledger line (AC2). Key order, every cross-field invariant, and `schema_version` 1 are unchanged and no old ledger line is rewritten. Docs carry the split (AC3): the M13 schema line + field contract and `skills/autopilot/SKILL.md`, `skills/autopilot/self-answer.md` (R2 unchanged — the engine still writes only `auto`; `operator` cards come from the operator-corrections path, `user` cards only from the halt-resume owner), and `skills/orchestrate/steps/11-ship.md` § resume-ship, which keeps `user` for the in-session human and carries the writer call with `operator` for a driver-relayed answer (AC5 — a raw-JSON ledger append stays forbidden). Readers keep their semantics (AC4): the M14(a) stamp still requires `decided_by == "auto"`, so an `operator` card never satisfies it, and `control-plane/agent` reads decision / gate / blocking condition / rationale only. No new key, gate value, `type`, BC, or writer argc. New `### CDT-815` AC subsection; families `o1`–`o14` in `skills/autopilot/test-card-validation.sh` and the `cdt815` stamp needles in `skills/autopilot/test-ship-gate-verdict.sh`. Status stays ACTIVE. |
 | 2026-12-02 | CDT-721-C3: **a spawn-slot wait no longer counts against the BC6 wall-clock budget; the card records it as `budget.waited_s`.** Recorded case: CDT-714 burned 1 h of a 2700 s cap waiting for a host spawn slot and halted on BC6 with no work done. Cause: M9a excluded a human approval wait only, so a machine pause queued behind another run's session charged the anti-runaway cap. Now M9a gains the **Spawn slot wait** paragraph (AC3): the orchestrator brackets each wait with the new `skills/autopilot/slot-wait.sh begin/end` CLI (state at `.claude/autopilot/<ticket_id>.wait.json` — local state like the back-off timer file, never a decision record) and re-mints `run_start_epoch += WAIT_DELTA` by the M9a synthetic-epoch rule, the same basis the approval-wait re-mint uses, so `budget-check.sh` is untouched (argv 2/4/derive, its arithmetic, and the 7-key check JSON unchanged). The bracket writes no decision card at begin or end and never feeds `backoff-state.sh`: a queued run is not an M8 halt and not an open blocker. M13 gains nested additive-nullable `budget.waited_s` (cumulative excluded seconds, inserted after `signals`, `schema_version` stays 1, absent ≡ null, `read-cards.sh` backfills) from the process-local `AUTOPILOT_WAITED_S` snapshot — the CDT-224 shape, writer argc unchanged. The approval-wait breach rule is mirrored: a breach measured before the wait writes the BC6 halt card and does not bracket. Every state-file failure degrades to "the wait counts" (`WAIT_DELTA=0`), never to silent exclusion, so a lost bracket over-charges toward a false halt and can never under-charge a runaway; a bracket left open by a dead run is discarded on the run-id mismatch. Docs synced: `skills/autopilot/SKILL.md` (new M9a.1, the M13 `budget` bullet, the schema example, the writer/reader notes), `skills/orchestrate/steps/cross-cutting.md` (§ "Spawn slot wait under autopilot" plus the "Re-mint after a spawn slot wait" fence), `skills/orchestrate/steps/00-resolve.md` (one pointer to that fence — cited, not forked). No new BC, no gate value, no card `type`, no cap flag. New `### CDT-721-C3` AC subsection; new suite `skills/autopilot/test-slot-wait.sh`, writer/reader family `w1`-`w8` in `skills/autopilot/test.sh`, drift needles in `skills/autopilot/test-bc6-approval-wait.sh`. Unbounded-queue risk is bounded host-side (the tripwire TTL and CDT-721-C1 release-on-halt); a cumulative `waited_s` cap would be a ninth BC and stays out of scope. Status stays ACTIVE. |

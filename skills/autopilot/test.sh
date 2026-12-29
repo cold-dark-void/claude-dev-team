@@ -77,6 +77,8 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 APPEND="$SCRIPT_DIR/append-card.sh"
 READ="$SCRIPT_DIR/read-cards.sh"
 BUDGET="$SCRIPT_DIR/budget-check.sh"
+# Reuse the calibration suite's side-effect-free derive JSON predicate.
+. "$SCRIPT_DIR/test-derive-calibration.sh"
 PARSE="$SCRIPT_DIR/parse-flags.sh"
 RESUME="$SCRIPT_DIR/resume-state.sh"
 SHIP_GATE="$SCRIPT_DIR/ship-gate-council.md"
@@ -2118,39 +2120,28 @@ expect_rc 64 "cdt224-t1 argc=5 → 64" bash "$BUDGET" 3 "$NOW" 10 1200 extra
 
 # T1.4 derive: L-first then S else M; MUST NOT read env
 derive_ok() {
-  local t=$1 loc=$2 w=$3 want_tier=$4 want_ic=$5 want_wc=$6
+  local t=$1 loc=$2 w=$3 estimate=$4 area=$5 want_tier=$6 want_ic=$7 want_wc=$8
   local out rc=0
-  out=$(AUTOPILOT_ITERATION_CAP=99 AUTOPILOT_WALLCLOCK_CAP=99 bash "$BUDGET" derive "$t" "$loc" "$w" 2>/dev/null) || rc=$?
-  if [ "$rc" -eq 0 ] && echo "$out" | jq -e \
-    --argjson t "$t" --argjson loc "$loc" --argjson w "$w" \
-    --arg tier "$want_tier" --argjson ic "$want_ic" --argjson wc "$want_wc" '
-      .tier == $tier
-      and .iteration_cap == $ic
-      and .wall_clock_cap_s == $wc
-      and .signals.tasks == $t
-      and .signals.projected_loc == $loc
-      and .signals.waves == $w
-      and (keys_unsorted) == ["tier","iteration_cap","wall_clock_cap_s","signals"]
-      and (.signals | keys_unsorted) == ["tasks","projected_loc","waves"]
-    ' >/dev/null 2>&1; then
-    pass "cdt224-t1 derive $t/$loc/$w → $want_tier $want_ic/$want_wc (env ignored)"
+  out=$(AUTOPILOT_ITERATION_CAP=99 AUTOPILOT_WALLCLOCK_CAP=99 bash "$BUDGET" derive "$t" "$loc" "$w" "$estimate" "$area" 2>/dev/null) || rc=$?
+  if [ "$rc" -eq 0 ] && derive_json_matches "$out" "$t" "$loc" "$w" "$estimate" "$area" "$want_tier" "$want_ic" "$want_wc"; then
+    pass "cdt224-t1 derive $t/$loc/$w/$estimate/$area → $want_tier $want_ic/$want_wc (env ignored)"
   else
-    fail "cdt224-t1 derive $t/$loc/$w rc=$rc out=$out (want $want_tier $want_ic/$want_wc)"
+    fail "cdt224-t1 derive $t/$loc/$w/$estimate/$area rc=$rc out=$out (want $want_tier $want_ic/$want_wc)"
   fi
 }
-derive_ok 3 300 1 S 10 1200
-derive_ok 4 300 1 M 25 2700
-derive_ok 3 301 1 M 25 2700
-derive_ok 3 300 2 M 25 2700
-derive_ok 5 1000 2 M 25 2700
-derive_ok 6 100 1 L 40 4500
-derive_ok 2 1001 1 L 40 4500
-derive_ok 2 200 3 L 40 4500
-derive_ok 100 5000 5 L 40 4500
+derive_ok 3 300 1 none none S 10 1200
+derive_ok 4 300 1 none none M 25 2700
+derive_ok 3 301 1 none none M 25 2700
+derive_ok 3 300 2 none none M 25 2700
+derive_ok 5 1000 2 none none M 25 2700
+derive_ok 6 100 1 none none L 40 4500
+derive_ok 2 1001 1 none none L 40 4500
+derive_ok 2 200 3 none none L 40 4500
+derive_ok 100 5000 5 none none L 40 4500
 
-expect_rc 64 "cdt224-t1 derive non-numeric tasks → 64" bash "$BUDGET" derive abc 300 1
-expect_rc 64 "cdt224-t1 derive non-numeric loc → 64" bash "$BUDGET" derive 3 abc 1
-expect_rc 64 "cdt224-t1 derive non-numeric waves → 64" bash "$BUDGET" derive 3 300 abc
+expect_rc 64 "cdt224-t1 derive non-numeric tasks → 64" bash "$BUDGET" derive abc 300 1 none none
+expect_rc 64 "cdt224-t1 derive non-numeric loc → 64" bash "$BUDGET" derive 3 abc 1 none none
+expect_rc 64 "cdt224-t1 derive non-numeric waves → 64" bash "$BUDGET" derive 3 300 abc none none
 expect_rc 64 "cdt224-t1 derive argc=3 → 64" bash "$BUDGET" derive 3 300
 expect_rc 64 "cdt224-t1 derive argc=5 → 64" bash "$BUDGET" derive 3 300 1 extra
 
@@ -2175,7 +2166,7 @@ ORCH00="$ROOT/skills/orchestrate/steps/00-resolve.md"
 NOW=$(date +%s)
 
 # Would-be S signals (kickoff/epic MUST ignore): derive 2/150/1 → S 10/1200
-OUT=$(bash "$BUDGET" derive 2 150 1 2>/dev/null); RC=$?
+OUT=$(bash "$BUDGET" derive 2 150 1 none none 2>/dev/null); RC=$?
 if [ "$RC" -eq 0 ] && echo "$OUT" | jq -e '
   .tier == "S" and .iteration_cap == 10 and .wall_clock_cap_s == 1200
   and .signals.tasks == 2 and .signals.projected_loc == 150 and .signals.waves == 1
@@ -2381,7 +2372,7 @@ fi
 # F6 rewritten pins M: tasks=4, loc in (300,1000], waves=1 — the derive row in
 # the JSON fixture carries those signals (05 E5, structural)
 F6_ROW=$(jq -c '[.fixtures[] | select(.id=="F6" and .kind=="budget" and .mode=="derive")][0]' "$SCEN_FIXTURE")
-if [ "$(jq -r '.args | join(" ")' <<<"$F6_ROW")" = "4 500 1" ] \
+if [ "$(jq -r '.args | join(" ")' <<<"$F6_ROW")" = "4 500 1 none none" ] \
   && [ "$(jq -r '.expect.tier' <<<"$F6_ROW")" = "M" ] \
   && [ "$(jq -r '.expect.icap' <<<"$F6_ROW")" = "25" ] \
   && [ "$(jq -r '.expect.wcap' <<<"$F6_ROW")" = "2700" ] \
@@ -2391,7 +2382,7 @@ else
   fail "cdt224-t5 F6/F6-kickoff fixture rows wrong (F6_ROW=$F6_ROW)"
 fi
 
-OUT=$(bash "$BUDGET" derive 4 500 1 2>/dev/null); RC=$?
+OUT=$(bash "$BUDGET" derive 4 500 1 none none 2>/dev/null); RC=$?
 if [ "$RC" -eq 0 ] && echo "$OUT" | jq -e '
   .tier == "M" and .iteration_cap == 25 and .wall_clock_cap_s == 2700
   and .signals.tasks == 4 and .signals.projected_loc == 500 and .signals.waves == 1

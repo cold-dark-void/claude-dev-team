@@ -481,7 +481,9 @@ else
             -e "s#<RESUMING>#$SUB_RESUMING#g" \
             -e "s#<tasks>#$SUB_TASKS#g" \
             -e "s#<projected_loc>#$SUB_PROJECTED_LOC#g" \
-            -e "s#<waves>#$SUB_WAVES#g"
+            -e "s#<waves>#$SUB_WAVES#g" \
+            -e "s#<estimate>#$SUB_ESTIMATE#g" \
+            -e "s#<area>#$SUB_AREA#g"
   }
 
   # run_fence -> writes the substituted F1 to a temp script and runs it from
@@ -511,7 +513,7 @@ else
   SUB_DECISION=pr; SUB_BUMP=null; SUB_CONFIDENCE=90; SUB_BC=null
   SUB_ITERATION=1; SUB_EPOCH="$NOW"; SUB_ACTOR=orchestrator
   SUB_RATIONALE="fence-test"; SUB_MAX_LOC=null
-  SUB_TASKS=0; SUB_PROJECTED_LOC=0; SUB_WAVES=1
+  SUB_TASKS=0; SUB_PROJECTED_LOC=0; SUB_WAVES=1; SUB_ESTIMATE=none; SUB_AREA=none
 
   # Scenario 1: same run_id as the freeze -> the card carries 40/10800/L
   # regardless of RESUMING.
@@ -561,6 +563,7 @@ else
   if [ "$G_RC" -eq 0 ] && printf '%s' "$CARD" | jq -e '
     .budget.iteration_cap == 40 and .budget.wall_clock_cap_s == 4500
     and .budget.tier == "L" and .budget.source == "auto" and .budget.signals != null
+    and .budget.signals.estimate == "none" and .budget.signals.area == "none"
   ' >/dev/null 2>&1; then
     pass "b7 path 2 (first freeze at plan-approve): derive -> L 40/4500, source=auto"
   else
@@ -589,7 +592,38 @@ else
     fail "b8 rc=$G_RC card=$CARD out=$G_OUT err=$G_ERR"
   fi
 
-  # Scenario 6 (TL review item 3): rationale injection. Backticks and $(...)
+  # Scenario 6: estimate floor plus Go area factor reaches the frozen card.
+  reset
+  SUB_WORKFLOW=orchestrate; SUB_TICKET=CDT-B5; SUB_GATE=plan-approve; SUB_DECISION=approve
+  SUB_BUMP=null; SUB_CONFIDENCE=85; SUB_BC=null; SUB_RUN_ID=run-F
+  SUB_ITERATION=1; SUB_EPOCH="$NOW"; SUB_ACTOR=orchestrator
+  SUB_RATIONALE="derive M/go budget_tier=M"; SUB_MAX_LOC=null; SUB_RESUMING=false
+  SUB_TASKS=3; SUB_PROJECTED_LOC=300; SUB_WAVES=1; SUB_ESTIMATE=M; SUB_AREA=go-control-plane
+  run_fence
+  CARD=$(bash "$READ" CDT-B5 2>/dev/null | jq -c '[.[] | select(.gate=="plan-approve")] | last')
+  if [ "$G_RC" -eq 0 ] && printf '%s' "$CARD" | jq -e '
+    .budget.iteration_cap == 25 and .budget.wall_clock_cap_s == 24300
+    and .budget.tier == "M" and .budget.source == "auto"
+    and .budget.signals.tasks == 3 and .budget.signals.projected_loc == 300
+    and .budget.signals.waves == 1 and .budget.signals.estimate == "M"
+    and .budget.signals.area == "go-control-plane"
+  ' >/dev/null 2>&1; then
+    pass "b9 M/go fence freezes M 25/24300 and estimate/area signals"
+  else
+    fail "b9 rc=$G_RC card=$CARD out=$G_OUT err=$G_ERR"
+  fi
+
+  # The writer still requires the original three signals in a supplied META.
+  reset
+  run_capture env AUTOPILOT_BUDGET_META='{"iteration_cap":25,"wall_clock_cap_s":24300,"tier":"M","source":"auto","signals":{"projected_loc":300,"waves":1,"estimate":"M","area":"go-control-plane"}}' \
+    bash "$APPEND" orchestrate CDT-B6 plan-approve approve auto null 85 null run-H 1 0 orch "budget_tier=M"
+  if [ "$G_RC" -eq 64 ] && error_names "AUTOPILOT_BUDGET_META" && no_ledger CDT-B6; then
+    pass "b10 META signals missing tasks -> 64, no ledger line"
+  else
+    fail "b10 rc=$G_RC out=$G_OUT err=$G_ERR"
+  fi
+
+  # Scenario 7 (TL review item 3): rationale injection. Backticks and $(...)
   # inside the model-written <rationale> slot must be data, never executed,
   # once loaded through the RATIONALE heredoc.
   reset

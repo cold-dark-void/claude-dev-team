@@ -398,18 +398,26 @@ wait-excluded).
 
 Verify: bash skills/autopilot/test-slot-wait.sh
 
-### M9b — `/orchestrate` auto-tune (SPEC-033 AC9)
+### M9b — `/orchestrate` auto-tune (SPEC-033 AC9 / M9b / CDT-733; M12)
 
 Cite SPEC-033 AC9. Do not fork the table. `budget.tier` is not `--tier` and is not
 `council_tier`.
 
 Signals at `plan-approve` (caller-supplied): `tasks`, `projected_loc` (M15
 `loc-exclude.sh is-excluded`; `--max-loc=unbound` MUST NOT zero it), `waves` (no
-`depends_on` and no wave labels → 1). Missing → `0,0,1` (S).
+`depends_on` and no wave labels → 1), `estimate` (local ticket `estimate:` frontmatter
+> Linear `S|M|L` > `none`; every other Linear value becomes `none`), and `area`
+> (`go-control-plane` when a counted plan path matches `control-plane/**/*.go`, else `none`).
+> Missing → `0,0,1,none,none`.
 
-L first, then S, else M. Same tier for both caps. L: `tasks≥6` OR `loc>1000` OR
-`waves≥3` → 40 / 4500. S: `tasks≤3` AND `loc≤300` AND `waves=1` → 10 / 1200. Else M
-→ 25 / 2700. Auto-tune MUST NOT grant more than 40 / 4500. Env MAY exceed.
+The derived tier is L first, then S, else M: L `tasks≥6` OR `loc>1000` OR `waves≥3`
+→ 40 / 4500; S `tasks≤3` AND `loc≤300` AND `waves=1` → 10 / 1200; else M → 25 / 2700.
+The ticket estimate is a floor, not a ceiling: select `max(derived tier, estimate tier)`
+under S<M<L and use that selected tier's caps. `area=go-control-plane` then multiplies
+only the selected tier's `wall_clock_cap_s` by measured F=9 (calibration N=37/41/78,
+medians 5.9381/10.2252/8.5047, F=ceil(8.5047)=9): S 10800, M 24300, L 40500.
+`iteration_cap` is unchanged. Base auto-tune remains capped at 40 stints / 4500 s;
+the Go control-plane wall ceiling is 40500 s. Env MAY exceed either ceiling.
 
 Precedence per cap: env (non-empty `AUTOPILOT_ITERATION_CAP` /
 `AUTOPILOT_WALLCLOCK_CAP`) > auto-tune > static M. Mixed = one env + one auto.
@@ -417,25 +425,26 @@ MUST NOT write those env vars to apply auto-tune. No cap flags. `parse-flags.sh`
 stays six-key.
 
 Freeze at `plan-approve` **before** the BC4/5/6 walk. Copy onto later gates including
-`ship-choice`. Resume uses M9a synthetic epoch **plus** frozen caps from the
-plan-approve card. Pre-CDT-224 cards → static M unless env. Mid-run env mutation
-MUST NOT retune. `reroute-epic` MUST NOT propagate freeze. `resume-state.sh` MUST
-NOT seed caps.
+`ship-choice`, including the complete `signals` object. Resume uses M9a synthetic epoch
+**plus** frozen caps from the plan-approve card. Pre-CDT-224 cards → static M unless env.
+Mid-run env mutation MUST NOT retune. `reroute-epic` MUST NOT propagate freeze.
+`resume-state.sh` MUST NOT seed caps.
 
 Pre-freeze `scope-confirm`: env or static M (S not in force). Kickoff / epic Mode A:
-argc=2 only.
+argc=2 only, with no derive and no `AUTOPILOT_BUDGET_META`.
 
 Helper (`budget-check.sh`; extend; no second file):
 
 ```
 budget-check.sh <iteration> <run_start_epoch>
 budget-check.sh <iteration> <run_start_epoch> <iteration_cap> <wall_clock_cap_s>
-budget-check.sh derive <tasks> <projected_loc> <waves>
+budget-check.sh derive <tasks> <projected_loc> <waves> <estimate> <area>
 ```
 
 Argc=2 = current (env or static M). Argc=4 = verbatim freeze; MUST NOT re-read
-`AUTOPILOT_*_CAP`. `derive` = raw table; MUST NOT read env. Argc=3 still 64.
-Check JSON keeps 7 keys.
+`AUTOPILOT_*_CAP`. `derive` = raw CDT-733 table; MUST NOT read env or disk. Argc=3
+still 64. Check JSON keeps 7 keys. Derive JSON signals are
+`{tasks,projected_loc,waves,estimate,area}`.
 
 Writer argc stays 13|14|15|16. Snapshot via process-local `AUTOPILOT_BUDGET_META`
 (not `AUTOPILOT_*_CAP`). Unset → nested `tier`/`source`/`signals` null.
@@ -625,7 +634,7 @@ The schema is **frozen** here (this SKILL fixes the shape). The writer and reade
   a writer error (exit 64), not a truncated card.
 - `budget` snapshots the run-budget counters at decision time. Four numeric keys stay.
   **CDT-224 / M9b** adds nested additive-nullable `tier` (`S|M|L|null`), `source`
-  (`auto|env|default|mixed|null`), and `signals` (`{tasks,projected_loc,waves}|null`).
+  (`auto|env|default|mixed|null`), and `signals` (`{tasks,projected_loc,waves,estimate,area}|null`).
   **CDT-721-C3 / M9a.1** adds nested additive-nullable `waited_s` (integer | `null`) —
   the cumulative spawn-slot-wait seconds this run has excluded from BC6 — inserted after
   `signals` in frozen order, populated from the process-local `AUTOPILOT_WAITED_S`

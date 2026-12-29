@@ -123,13 +123,20 @@ the plan (cite SPEC-033 AC9 / M9b; do **not** restate the tier table):
   tests). `--max-loc=unbound` MUST NOT zero this signal.
 - `waves` — `1` when the plan has no `depends_on` and no wave labels; else count
   topological ranks (independent tasks at the same depth share one rank).
-Omit a missing signal (engine fallback `0,0,1`). Build the C3 §2 envelope
+- `estimate` — read the local ticket record's `estimate:` frontmatter first; otherwise
+  use the Linear estimate only when it is `S`, `M`, or `L`; every other value becomes `none`.
+- `area` — `go-control-plane` when any counted plan path matches
+  `control-plane/**/*.go` (apply this while classifying paths for `projected_loc`;
+  excluded paths do not set it), else `none`.
+Omit a missing signal (engine fallback `0,0,1,none,none`). Build the C3 §2 envelope
 `{ workflow:"orchestrate", ticket_id:<ISSUE-ID>, gate:"plan-approve", run_id:RUN_ID,
 iteration:ITER, run_start_epoch:RUN_START_EPOCH, autopilot_bump:AUTOPILOT_BUMP,
 max_loc:MAX_LOC, tasks:<task count>, projected_loc:<counted LOC>, waves:<wave count>,
+estimate:<S|M|L|none>, area:<go-control-plane|none>,
 <per-task {file paths present?, verification step present?},
 projected counted LOC / per-file size (`loc-exclude.sh is-excluded`; M15),
-task-graph shape, destructive-op flags> }` and call
+task-graph shape, destructive-op flags> }`. Pass all five AC9 values through the
+envelope; `self-answer.md` §3b/§3f passes them to `derive` in operand order. Call
 `skills/autopilot/self-answer.md`'s procedure. Act on `decision`:
 - `approve` → continue to Step 6b then Step 6c then Step 7 exactly as the user's approval would.
 - `reroute-epic` → print the one-line message below, hand off to `/epic` decompose, and
@@ -368,6 +375,7 @@ mapping; no new gate enum value.) MUST NOT auto-replan.
 Build the C3 §2 envelope `{ workflow:"orchestrate", ticket_id:<ISSUE-ID>,
 gate:"plan-approve", run_id:RUN_ID, iteration:ITER,
 run_start_epoch:RUN_START_EPOCH, autopilot_bump:AUTOPILOT_BUMP, max_loc:MAX_LOC,
+estimate:<S|M|L|none>, area:<go-control-plane|none>,
 <trigger signal: Step 6c security council blocked Step 8> }` and call
 `skills/autopilot/self-answer.md`'s procedure. Act on `decision`:
 - `halt` → emit `task_blocked` (detail = the one-line message below) via **Passive

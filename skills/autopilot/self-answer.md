@@ -40,13 +40,19 @@ This is the contract callers build their envelope against. It is frozen.
   tasks:             <int, plan-approve /orchestrate; AC9>,
   projected_loc:     <int, plan-approve /orchestrate counted LOC; AC9 / M15>,
   waves:             <int, plan-approve /orchestrate; AC9>,
+  estimate:          "S" | "M" | "L" | "none", // plan-approve /orchestrate; CDT-733
+  area:              "go-control-plane" | "none", // counted Go control-plane path; CDT-733
   <gate-specific signals>   // see below
 }
 ```
-`tasks`, `projected_loc`, and `waves` are **plan-approve `/orchestrate` freeze signals**
-(SPEC-033 **AC9 / M9b**). Cite AC9; do **not** restate the tier table. Kickoff / epic
-callers omit them; if present they are ignored (argc=2, N13). Missing at first
-`/orchestrate` `plan-approve` uses the AC9 missing-signal fallback (`0,0,1`).
+`tasks`, `projected_loc`, `waves`, `estimate`, and `area` are **plan-approve
+`/orchestrate` freeze signals** (SPEC-033 **AC9 / M9b / CDT-733**). Cite AC9; do
+**not** restate the tier table. `estimate` is the local ticket record's `estimate:`
+frontmatter, else the Linear estimate only when it is `S`, `M`, or `L`; every other
+value becomes `none`. `area` is `go-control-plane`
+when a counted plan path matches `control-plane/**/*.go`, else `none`. Kickoff /
+epic callers omit them; if present they are ignored (argc=2, N13). Missing at first
+`/orchestrate` `plan-approve` uses the AC9 missing-signal fallback (`0,0,1,none,none`).
 `--max-loc=unbound` MUST NOT zero `projected_loc`.
 
 **Gate-specific signals** (caller supplies; NOT read from disk):
@@ -54,7 +60,7 @@ callers omit them; if present they are ignored (argc=2, N13). Missing at first
   (including projected **counted** LOC for M10.1 and estimated wall-clock for M10.6).
 - `plan-approve`: per-task {file paths present?, verification step present?}, projected
   **counted** LOC / per-file size (M15), task-graph shape, destructive-op flags, plus the
-  AC9 envelope fields `tasks`, `projected_loc`, `waves`.
+  AC9 envelope fields `tasks`, `projected_loc`, `waves`, `estimate`, `area`.
 - `ship-choice`: Step-10b spec-alignment result, QA PASS/FAIL, `qa_bounces` (session-local count,
   BC2), ship-action irreversibility (protected-branch merge / force-push).
 
@@ -92,11 +98,11 @@ Helper (one file; never sourced):
 ```
 budget-check.sh <iteration> <run_start_epoch>
 budget-check.sh <iteration> <run_start_epoch> <iteration_cap> <wall_clock_cap_s>
-budget-check.sh derive <tasks> <projected_loc> <waves>
+budget-check.sh derive <tasks> <projected_loc> <waves> <estimate> <area>
 ```
 Argc=2 = env or static M (helper reads `AUTOPILOT_ITERATION_CAP` /
 `AUTOPILOT_WALLCLOCK_CAP` when non-empty). Argc=4 = verbatim freeze (helper MUST NOT
-re-read those env vars). `derive` = raw AC9 table (helper MUST NOT read env).
+re-read those env vars). `derive` = raw AC9/CDT-733 table (helper MUST NOT read env or disk).
 
 A **freeze** is the latest `gate=plan-approve` card from `read-cards.sh
 <ticket_id>` whose nested `budget.tier` / `source` / `signals` are **non-null**
@@ -123,8 +129,8 @@ Pick **one** path:
 
 2. **Else if `workflow=orchestrate` and `gate=plan-approve` and no freeze yet**
    (first freeze):
-   1. `budget-check.sh derive <tasks> <projected_loc> <waves>` using the §2
-      envelope fields (missing → AC9 fallback `0,0,1`).
+   1. `budget-check.sh derive <tasks> <projected_loc> <waves> <estimate> <area>` using the §2
+      envelope fields (missing → AC9 fallback `0,0,1,none,none`).
    2. Mix env **per cap independently**. Env is set when the variable is
       **non-empty**. Empty/unset is not set. Junk (not a non-negative integer) is
       the same class as helper exit 64. Precedence (cite AC9): env > auto-tune >
@@ -277,8 +283,8 @@ card (SPEC-039 M43) each read the same freeze and call `budget-check.sh` argc=4
 on the copied caps.
 Every angle-bracket token below is a
 literal substitution the caller makes before running the block; `<tasks>`
-`<projected_loc>` `<waves>` only matter on path 2 (first freeze at
-plan-approve) and may be substituted with `0`/`0`/`1` on any other gate.
+`<projected_loc>` `<waves>` `<estimate>` `<area>` only matter on path 2 (first freeze at
+plan-approve) and may be substituted with `0`/`0`/`1`/`none`/`none` on any other gate.
 
 ```bash template
 # lint-ok: C3 — marketplace */ for-loop + -f guarded (SPEC-021 Q2 residual, CDT-82 PDH)
@@ -317,7 +323,7 @@ if [ -n "$FREEZE" ]; then
   if BC_OUT=$(bash "$BUDGET_CHECK" "<iteration>" "<run_start_epoch>" "$ITERATION_CAP" "$WALL_CLOCK_CAP_S"); then BC_RC=0; else BC_RC=$?; fi
 elif [ "<workflow>" = orchestrate ] && [ "<gate>" = plan-approve ]; then
   # Path 2 — first freeze at plan-approve: derive, mix env per cap independently, snapshot META.
-  DERIVE=$(bash "$BUDGET_CHECK" derive "<tasks>" "<projected_loc>" "<waves>")
+  DERIVE=$(bash "$BUDGET_CHECK" derive "<tasks>" "<projected_loc>" "<waves>" "<estimate>" "<area>")
   D_IC=$(printf '%s' "$DERIVE" | jq -r '.iteration_cap')
   D_WC=$(printf '%s' "$DERIVE" | jq -r '.wall_clock_cap_s')
   TIER=$(printf '%s' "$DERIVE" | jq -r '.tier')

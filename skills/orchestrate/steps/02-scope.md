@@ -32,8 +32,8 @@ Proceed with this scope? Any adjustments? Confirm or override the tier.
 ```
 
 **Autopilot:** if `AUTOPILOT_ON` (Step 0), do NOT wait for the user here. Pre-freeze:
-MUST NOT pass auto-tune signals `tasks` / `projected_loc` / `waves` (argc=2; S-tighter
-caps are not in force — AC9). Build the
+MUST NOT pass auto-tune signals `tasks` / `projected_loc` / `waves` / `estimate` / `area`
+(argc=2, no derive; S-tighter caps are not in force — AC9). Build the
 C3 §2 envelope `{ workflow:"orchestrate", ticket_id:<ISSUE-ID>, gate:"scope-confirm",
 run_id:RUN_ID, iteration:ITER, run_start_epoch:RUN_START_EPOCH,
 autopilot_bump:AUTOPILOT_BUMP, max_loc:MAX_LOC, <issue-text sufficiency evidence, destructive-op flags,

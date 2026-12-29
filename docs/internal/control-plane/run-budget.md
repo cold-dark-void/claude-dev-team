@@ -22,7 +22,7 @@ SPEC-033 § AC3 (M9) owns the run budget: the two caps, their defaults, their en
 - You scale a run with the existing env overrides only: `AUTOPILOT_ITERATION_CAP` and `AUTOPILOT_WALLCLOCK_CAP` (SPEC-033 § AC3).
 - You pick the pair from the row of the table below that matches the model the run leans on. For a run that leans on the shipped default population, you export nothing — the static defaults already apply.
 - The operator is the writer. SPEC-033 N12 forbids the engine from writing those two variables to apply auto-tune, and forbids a budget-cap flag or a seventh `parse-flags.sh` key. This proposal adds neither.
-- SPEC-033 N14 forbids raising the auto-tune L ceiling above 40 / 4500 and forbids a `/setup` budget store. This proposal adds neither. That prohibition still bounds the landed map layer: no model-keyed row exceeds the L ceiling and no `/setup` budget store exists (§ Amendment).
+- SPEC-033 N14 forbids raising the base auto-tune L ceiling above 40 / 4500 (CDT-733 separately permits a 40500 s Go control-plane wall ceiling) and forbids a `/setup` budget store. This proposal adds neither. That prohibition still bounds the landed map layer: no model-keyed row exceeds the base L ceiling and no `/setup` budget store exists (§ Amendment).
 - `AUTOPILOT_BUDGET_META` is the writer snapshot on decision cards (SPEC-033 § AC9, "Writer snapshot"). It is not an operator knob. Do not use it to set a budget.
 
 ## Resolution surface — the Model map
@@ -71,8 +71,8 @@ Every cap cell is a verbatim cell from SPEC-033: the § AC3 M9 static defaults, 
 
 ## M9b boundary
 
-- SPEC-033 § AC9 (M9b) derives the S/M/L tier from three caller-supplied signals: `tasks`, `projected_loc`, `waves`. Auto-tune is **complexity-derived**, not model-derived.
-- The resolved model is not one of those signals. `skills/autopilot/budget-check.sh derive` takes three argv signals and reads no map (SPEC-033 § AC9, "Helper argv").
+- SPEC-033 § AC9 (M9b) derives the S/M/L tier from five caller-supplied signals: `tasks`, `projected_loc`, `waves`, `estimate`, `area`. The estimate is a tier floor and `area=go-control-plane` applies the measured wall factor; auto-tune is not model-derived.
+- The resolved model is not one of those signals. `skills/autopilot/budget-check.sh derive` takes five argv signals and reads no map, cap environment, or disk (SPEC-033 § AC9, "Helper argv"). The Go control-plane wall ceiling is 40500 s.
 - Nothing here changes that. This table is an operator-facing suggestion for the env pair. The auto-tuner never reads a model, in phase 0 or as proposed.
 - The `opus` row borrows the S iteration cap because a run whose spawns are all `opus` runs few, deep stints. That is an analogy to the S row's meaning, not a derivation from it. Label: unmeasured, phase-1 input.
 - `budget.tier` is not `--tier` and not `council_tier` (SPEC-033 § AC9).
@@ -92,7 +92,7 @@ Every wall-clock cell above is provisional while CDT-610 is open. It changes the
 The map layer needs a SPEC-033 amendment. Phase 0 recorded it as a phase-1 input (OQ-6) and forked no policy. Pointer: **CDT-628** (phase 1). Phase 0 changed no spec. Phase 1 (CDT-649) landed the amendment: the dated row in `specs/core/SPEC-033-autopilot-policy.md` § Version History (2026-11-17) carries the ruling, and the AC9 precedence chain gains the map layer between env and the static default. The five inputs, resolved:
 
 1. **Precedence — landed.** The chain is **env > map > tier**, per cap, independently: the map row for the resolved model string is inserted between env and the static default (SPEC-033 § AC9; the AC9 numbered list carries the insert). Env still overrides everything; a frozen run keeps its frozen caps — the freeze is immutable mid-run; the map row applies where no freeze binds. The static M default stays the floor.
-2. **The ceiling amendment scope — ruled.** N14's two clauses stay in force: a model-keyed budget row may not exceed the L ceiling (40 / 4500), so no clause is raised, and there is no `/setup` budget store — the Model map (SPEC-037 M11) is the store the budget reads. Env MAY exceed the ceiling, as SPEC-033 § AC9 already allows.
+2. **The ceiling amendment scope — ruled.** N14's two clauses stay in force: a model-keyed budget row may not exceed the base L ceiling (40 / 4500), so no clause is raised, and there is no `/setup` budget store — the Model map (SPEC-037 M11) is the store the budget reads. The separate CDT-733 Go control-plane wall factor does not raise the model-map ceiling. Env MAY exceed the ceiling, as SPEC-033 § AC9 already allows.
 3. **N12 stays — ruled.** The engine never writes `AUTOPILOT_ITERATION_CAP` / `AUTOPILOT_WALLCLOCK_CAP` to apply a derived budget. The map layer is read-only: the reader is `control-plane/queue/` (the slot ledger), and the budget-check map read rides a later wiring child.
 4. **The per-Run aggregation rule — ruled.** A model-keyed cap binds per runner, not per Run: a multi-agent Run holds one slot per runner; each runner's slot is counted against the model cap of that runner's resolved model; the Run's own concurrency setting caps the total. No runner waits on another runner's model cap. The Run's BC6 budget stays a per-Run number and the decision-card schema is unchanged.
 5. **The match key — ruled.** The key is the resolved model string itself: a tier token (`opus`/`sonnet`/`haiku`, SPEC-037 M12) or a full vendor slug, compared byte-exact — never truncated, never prefix-matched, so a stale slug matches nothing rather than a family (the CDT-603 failure mode, applied to slots). An unnamed string takes the Tier default row (§ Precedence, "Fallback rule"). CDT-603 (validate slugs against the host spawn list) stays open and owns the write-time validation.
