@@ -1984,6 +1984,50 @@ cp_run_events() { # cp_run_events <run-id> — the run's journal rows as NDJSON;
   return 0
 }
 
+# cp_run_has_session <run-id> — 0 when any journal row carries agent.session,
+# 1 when the readable journal has none, 2 when the journal cannot be read. The
+# ride WARN is only for the last-but-one proof: an unreadable journal stays a
+# FAIL rather than being guessed sessionless.
+cp_run_has_session() {
+  local rows
+  rows=$(cp_run_events "$1") || return 2
+  if printf '%s\n' "$rows" | grep -Eq '"effect"[[:space:]]*:[[:space:]]*"agent\.session"'; then
+    return 0
+  fi
+  return 1
+}
+
+# cp_ride_halt_verdict <run-id> <reason> — normalize one halted ride verdict.
+# A readable journal with no agent.session row makes handshake_failed the
+# sessionless state; an unreadable proof stays an ordinary halt.
+cp_ride_halt_verdict() {
+  local rid=$1 reason=$2 session_rc
+  if [ "$reason" = 'handshake_failed' ]; then
+    if cp_run_has_session "$rid"; then
+      printf 'halted:%s\n' "$reason" || return 1
+      return 0
+    else
+      session_rc=$?
+      if [ "$session_rc" -eq 1 ]; then
+        printf 'sessionless_halted:%s\n' "$reason" || return 1
+        return 0
+      fi
+    fi
+  fi
+  printf 'halted:%s\n' "$reason"
+}
+
+# cp_ride_verdict_class <verdict> — the one classification shared by the ride
+# row and rollback. `sessionless` is a state of a halted verdict, not a second
+# dispatch vocabulary at each caller.
+cp_ride_verdict_class() {
+  case "$1" in
+    sessionless_halted:handshake_failed) printf 'sessionless\n' ;;
+    halted:*) printf 'halted\n' ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
 cp_ride_base() { # cp_ride_base <run-id> — the run's newest journal seq before the restart
   local rid base
   while IFS=' ' read -r rid base || [ -n "$rid" ]; do
@@ -2042,6 +2086,9 @@ cp_run_ride() {
   #   halted:<r> the ride window ended the run in the named halt reason r — the
   #              `halt.reason` field of the state the journal CLI prints, the
   #              `run_halted` row's reason (AC3 names it)
+  #   sessionless_halted:handshake_failed
+  #              a halted:handshake_failed with readable journal proof that the
+  #              run never had a session; its shared class is `sessionless` (AC6)
   #   fallback   the journal's newest road row is a fresh `agent.start` effect —
   #              the takeover re-spawned the run (AC3's first rollout)
   #   done       the run reached a terminal state — it rode out
@@ -2075,7 +2122,8 @@ cp_run_ride() {
       if [ -z "$reason" ]; then
         reason=$(cp_json_nested_field halt reason "$val")
       fi
-      printf 'halted:%s\n' "${reason:-no reason named}"
+      reason=${reason:-no reason named}
+      cp_ride_halt_verdict "$1" "$reason" || return 1
       return 0
       ;;
     running | claimed) ;;
@@ -2140,7 +2188,9 @@ cp_row_rides() {
   # enumerated from the run journal itself (SPEC-044 ### CDT-889 AC3), and each
   # run reports exactly one outcome: `rode through` (adopted, PASS), `reloaded`
   # (the journaled session came back over session/load, WARN), `halted` (its
-  # halt reason named, FAIL), `unreadable` (FAIL), `done` (terminal before the
+  # halt reason named, FAIL), `sessionless_halted:handshake_failed` (class
+  # `sessionless`: the run never had a session, WARN not FAIL, AC6),
+  # `unreadable` (FAIL), `done` (terminal before the
   # restart landed). A snapshot read that failed FAILs the row naming the
   # unreadable read, and an `unreadable` verdict — a rider whose state or
   # journal cannot be read at all — FAILs it too: neither is ever a PASS, and
@@ -2148,7 +2198,7 @@ cp_row_rides() {
   # shim scope ended in the ride window FAILs it too, whatever road its rows
   # name, and the detail names the unit (SPEC-044 CDT-840 AC4).
   local id='controlplane.chiefd.ride' rid v detail='' npend=0 nfall=0 nadopt=0 nunread=0
-  local nhalt=0 nreload=0
+  local nhalt=0 nreload=0 nsessionless=0 class=''
   local timed_out=0 scopes='' scope_note='' nscope=0 bound_note='' named=''
   cp_row_guard "$id" || return 0
   if [ "$CP_VERIFY_MODE" = 'status' ]; then
@@ -2207,7 +2257,8 @@ cp_row_rides() {
       scope_note=" — its shim scope ended ($(printf '%s' "$scopes" |
         tr '\n' ' ' | sed -e 's/[[:space:]]*$//' -e 's/[[:space:]][[:space:]]*/ /g'))"
     fi
-    case "$v" in
+    class=$(cp_ride_verdict_class "$v")
+    case "$class" in
       adopted)
         nadopt=$((nadopt + 1))
         detail="$detail $rid: adopted through its shim, no new attempt$scope_note;"
@@ -2220,7 +2271,11 @@ cp_row_rides() {
         nreload=$((nreload + 1))
         detail="$detail $rid: reloaded: its journaled session came back over session/load with its continue turn$scope_note;"
         ;;
-      halted:*)
+      sessionless)
+        nsessionless=$((nsessionless + 1))
+        detail="$detail $rid: halted: ${v#sessionless_halted:} — run never had a session (no agent.session row)$scope_note;"
+        ;;
+      halted)
         nhalt=$((nhalt + 1))
         detail="$detail $rid: halted: ${v#halted:}$scope_note;"
         ;;
@@ -2271,6 +2326,15 @@ RID
     record_status "$id" 'controlplane' 'FAIL' \
       "$npend of the runs riding before the restart are not riding $CP_RIDE_WAIT s after it: $detail (SPEC-044 CDT-829 AC3)" \
       "the shim socket is $(cp_shim_socket '<run-id>'); a scope named as ended inside the ride window is a runner the takeover ended with its scope, and the adoption path owns that (SPEC-044 CDT-840 AC1); $(cp_ride_takeover_hint)" || return 0
+    return 0
+  fi
+  if [ "$nsessionless" -gt 0 ]; then
+    # SPEC-070 CDT-957 AC6: a fresh start that never captured a session is a
+    # named WARN, not a deploy failure. Session-bearing halts remain in nhalt
+    # above and still FAIL; an unreadable journal never reaches this arm.
+    record_status "$id" 'controlplane' 'WARN' \
+      "$detail — the sessionless handshake halt did not interrupt a host session (SPEC-070 CDT-957 AC6)" \
+      'read the run journal with the CLI this run built: read --run-id <run-id> --events; the run never had an agent.session row' || return 0
     return 0
   fi
   if [ "$nfall" -gt 0 ]; then
@@ -2733,7 +2797,7 @@ cp_row_rollback() {
   # journal refuses the rollback: the new binary stays (AC2).
   local id='controlplane.chiefd.rollback' bin unit db restore='' proof
   local active_state='' active_rc=0 served_ok=0 served=''
-  local rid v npend=0 nunread=0 nhalt=0
+  local rid v class='' ride_verdict='' npend=0 nunread=0 nhalt=0
   local journal_src='' arm='' moved='' stop_schema='' move_out=''
   local replay_sidecar='' replay_moves=0 replay_seqs='' replay_note=''
   local replay_deadline=0 refusal='' rseq=''
@@ -2879,24 +2943,28 @@ cp_row_rollback() {
   cp_ride_wait
   while IFS=' ' read -r rid v || [ -n "$rid" ]; do
     [ -n "$rid" ] || continue
-    case "$v" in
+    class=$(cp_ride_verdict_class "$v")
+    case "$class" in
       pending) npend=$((npend + 1)) ;;
       unreadable) nunread=$((nunread + 1)) ;;
-      halted:*) nhalt=$((nhalt + 1)) ;;
+      sessionless) ;;
+      halted) nhalt=$((nhalt + 1)) ;;
     esac
   done <<RV
 ${CP_RIDE_VERDICT%
 }
 RV
+  ride_verdict=${CP_RIDE_VERDICT//$'\n'/ }
+  ride_verdict=${ride_verdict//sessionless_halted:/halted:}
   if [ "$npend" -gt 0 ]; then
     record_status "$id" 'controlplane' 'FAIL' \
-      "the rollback restarted $unit and a run is still not riding: ${CP_RIDE_VERDICT//$'\n'/ } (SPEC-044 CDT-829 AC4)" \
+      "the rollback restarted $unit and a run is still not riding: $ride_verdict (SPEC-044 CDT-829 AC4)" \
       "read the takeover scan: $(cp_dist_bin journalctl) read --run-id <run-id> --events; the live runs need a chiefd that adopts them" || return 0
     return 0
   fi
   if [ "$nunread" -gt 0 ]; then
     record_status "$id" 'controlplane' 'FAIL' \
-      "the rollback restarted $unit and $nunread of the riding runs cannot be read at all — an unreadable verdict is never a PASS: ${CP_RIDE_VERDICT//$'\n'/ } (SPEC-044 CDT-831 AC4)" \
+      "the rollback restarted $unit and $nunread of the riding runs cannot be read at all — an unreadable verdict is never a PASS: $ride_verdict (SPEC-044 CDT-831 AC4)" \
       "read the journal with the CLI this run built: $(cp_dist_bin journalctl) read --run-id <run-id> --state" || return 0
     return 0
   fi
@@ -2905,12 +2973,12 @@ RV
     # named with its halt reason, and the rollback row never PASSes over it —
     # "the runs rode through the rollback too" is false for a halted run.
     record_status "$id" 'controlplane' 'FAIL' \
-      "the rollback restarted $unit and $nhalt of the riding runs halted inside its ride window — a halted run rides no more, so the rollback did not carry them through (SPEC-044 CDT-889 AC3): ${CP_RIDE_VERDICT//$'\n'/ }" \
+      "the rollback restarted $unit and $nhalt of the riding runs halted inside its ride window — a halted run rides no more, so the rollback did not carry them through (SPEC-044 CDT-889 AC3): $ride_verdict" \
       "read the halt with the CLI this run built: $(cp_dist_bin journalctl) read --run-id <run-id> --state; a halted:handshake_failed reload rides the CDT-860 per-boot ladder — chiefd resumes it on its own" || return 0
     return 0
   fi
   record_status "$id" 'controlplane' 'PASS' \
-    "the previous chiefd binary is restored$restore$replay_note, $unit restarted, and the runs rode through the rollback too: ${CP_RIDE_VERDICT//$'\n'/ } (proof: $proof — SPEC-044 CDT-829 AC4, CDT-831 AC2/AC3)" '' || return 0
+    "the previous chiefd binary is restored$restore$replay_note, $unit restarted, and the runs rode through the rollback too: $ride_verdict (proof: $proof — SPEC-044 CDT-829 AC4, CDT-831 AC2/AC3)" '' || return 0
   return 0
 }
 

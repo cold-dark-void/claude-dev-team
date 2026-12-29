@@ -15,6 +15,7 @@ import (
 	"github.com/cold-dark-void/claude-dev-team/control-plane/agent"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
 )
 
 // Handler returns the Chief's one interface (AC6): the HTTP API the web UI
@@ -459,13 +460,37 @@ func (c *Chief) apiGraph(w http.ResponseWriter, r *http.Request) {
 // AC2) — so a watch that finds nothing is visible from here. The read writes
 // nothing.
 func (c *Chief) apiVersion(w http.ResponseWriter, r *http.Request) {
+	waits, waitNote := c.sessionWaitsInForce()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version": c.version, "commit": c.commit,
-		"plugin_version":  c.pluginVersion(),
-		"started_unix_ms": c.started.UnixMilli(),
-		"hostname":        c.hostname,
-		"release_watch":   c.LastReleaseWatch(),
+		"plugin_version":    c.pluginVersion(),
+		"started_unix_ms":   c.started.UnixMilli(),
+		"hostname":          c.hostname,
+		"release_watch":     c.LastReleaseWatch(),
+		"session_wait_s":    waits,
+		"session_wait_note": waitNote,
 	})
+}
+
+// sessionWaitsInForce is the shared Model-map reader's answer for every known
+// host. The endpoint is read-only: an invalid entry still answers the host
+// default and carries one keyed note beside the numeric bounds.
+func (c *Chief) sessionWaitsInForce() (map[string]int, string) {
+	waits := make(map[string]int, len(hostadapter.Hosts))
+	note := ""
+	home := func() string {
+		h, _ := defaultHome()
+		return h
+	}
+	for _, host := range hostadapter.Hosts {
+		defaultSeconds := int(agent.HostSessionWaitDefault(string(host)).Seconds())
+		seconds, n := queue.ResolveHostSessionWait(c.mroot, home, string(host), defaultSeconds)
+		waits[string(host)] = seconds
+		if note == "" && n != "" {
+			note = n
+		}
+	}
+	return waits, note
 }
 
 // pluginVersion reads the version the plugin manifest carries — the plugin

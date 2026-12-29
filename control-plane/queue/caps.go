@@ -88,6 +88,30 @@ func concurrencyFromDoc(doc map[string]json.RawMessage, file string) (int, error
 	return n, nil
 }
 
+// decodeModelMapDocument decodes one JSON-object Model-map layer. The loader
+// skips a missing, empty, or non-object layer.
+func decodeModelMapDocument(raw []byte) (map[string]json.RawMessage, bool) {
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return nil, false
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, false
+	}
+	return doc, true
+}
+
+// rawKeyedObject decodes one raw top-level object without applying a cap or
+// wait policy. Both objectCaps and hostSessionWaitFromDoc layer their own
+// validation on this shared read.
+func rawKeyedObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	return obj, nil
+}
+
 // objectCaps decodes the top-level object named by key of one Model-map
 // layer — the one cap-object reader the per-model-endpoint and per-host
 // maps share. It accepts the same value shapes resolve-model.sh's
@@ -103,13 +127,16 @@ func concurrencyFromDoc(doc map[string]json.RawMessage, file string) (int, error
 // that lets a pre-CDT-573 reader ignore "concurrency" lets a pre-CDT-649
 // reader ignore "model_slots".
 func objectCaps(raw []byte, file, key string) (map[string]int, error) {
-	if len(strings.TrimSpace(string(raw))) == 0 {
+	doc, ok := decodeModelMapDocument(raw)
+	if !ok {
 		return nil, nil
 	}
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, nil
-	}
+	return objectCapsFromDoc(doc, file, key)
+}
+
+// objectCapsFromDoc applies the fail-closed cap policy to one already-loaded
+// Model-map layer.
+func objectCapsFromDoc(doc map[string]json.RawMessage, file, key string) (map[string]int, error) {
 	rawObj, ok := doc[key]
 	if !ok {
 		return nil, nil
@@ -117,8 +144,8 @@ func objectCaps(raw []byte, file, key string) (map[string]int, error) {
 	if strings.TrimSpace(string(rawObj)) == "null" {
 		return nil, nil
 	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(rawObj, &obj); err != nil {
+	obj, err := rawKeyedObject(rawObj)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %s in %s is not an object of integer caps", ErrConfig, key, file)
 	}
 	out := make(map[string]int, len(obj))
@@ -145,10 +172,56 @@ func modelSlots(raw []byte, file string) (map[string]int, error) {
 	return objectCaps(raw, file, "model_slots")
 }
 
+func modelSlotsFromDoc(doc map[string]json.RawMessage, file string) (map[string]int, error) {
+	return objectCapsFromDoc(doc, file, "model_slots")
+}
+
 // hostSlots decodes the top-level "host_run_limit" object of one Model-map
 // layer (CDT-721-C4): the per-host run ceilings, keyed by host name. The
 // reader rule is objectCaps. The host string is opaque here: the
 // known-hosts validation lives at the adapter/chief layer.
 func hostSlots(raw []byte, file string) (map[string]int, error) {
 	return objectCaps(raw, file, "host_run_limit")
+}
+
+func hostSlotsFromDoc(doc map[string]json.RawMessage, file string) (map[string]int, error) {
+	return objectCapsFromDoc(doc, file, "host_run_limit")
+}
+
+// HostSessionWaitKey is the top-level Model-map object of the per-host
+// captured-session-id wait bounds (SPEC-070 CDT-957 AC3).
+const HostSessionWaitKey = "host_session_wait_s"
+
+// hostSessionWaitEntry is one host's raw entry in one layer. named is true
+// when this layer names the host (or names an unusable object for it), so the
+// caller must not fall through to a lower layer after an invalid value.
+type hostSessionWaitEntry struct {
+	raw       json.RawMessage
+	named     bool
+	malformed bool
+}
+
+// hostSessionWaitFromDoc reads host_session_wait_s without applying the
+// fail-closed objectCaps policy: a wait is a bound, not an admission cap, so an
+// invalid value resolves to the host default with a diagnostic instead of
+// refusing a start.
+func hostSessionWaitFromDoc(doc map[string]json.RawMessage, host string) hostSessionWaitEntry {
+	rawObj, ok := doc[HostSessionWaitKey]
+	if !ok || strings.TrimSpace(string(rawObj)) == "null" {
+		return hostSessionWaitEntry{}
+	}
+	obj, err := rawKeyedObject(rawObj)
+	if err != nil {
+		return hostSessionWaitEntry{named: true, malformed: true}
+	}
+	for k := range obj {
+		if k == "" {
+			return hostSessionWaitEntry{named: true, malformed: true}
+		}
+	}
+	raw, ok := obj[host]
+	if !ok {
+		return hostSessionWaitEntry{}
+	}
+	return hostSessionWaitEntry{raw: raw, named: true}
 }

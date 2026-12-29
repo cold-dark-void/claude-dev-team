@@ -129,6 +129,19 @@ binaries and the chiefd user unit, then the verify table. Delegates to
 the unit and binaries. Exit codes: `0` clean table, `2` a FAIL row, `63`
 unsupported node, `64` usage error.
 
+### The fresh session-id wait (SPEC-070 ### CDT-957)
+
+A fresh `session/new` start waits for its captured session id under the
+top-level Model-map object `host_session_wait_s` (host name → integer seconds
+≥ 1). The layers are `$MROOT/.claude/dev-team/models.local.json` >
+`$MROOT/.claude/dev-team/models.json` > `~/.claude/dev-team/models.json`, with
+the first layer naming a host winning. Grok (`grok`) defaults to **120 s**;
+`claude-code`, `omp`, and `mini-swe` keep the 30 s default. An absent, `null`,
+or empty entry uses that default; an invalid value uses the default with one
+diagnostic naming `host_session_wait_s` and never refuses a start. The bounds
+in force are served as `session_wait_s` by `GET /v1/version`. A `session/load`
+reload keeps its separately sized reload bound.
+
 ### The phone channel (SPEC-064 ### CDT-905)
 
 chiefd pages the operator on a halt through the Intercom CLI. The channel is the

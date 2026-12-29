@@ -97,6 +97,9 @@ const (
 	// DefaultHandshakeRetriesPerBoot is AC5's per-boot allowance: one automatic
 	// retry of a handshake_failed run per chiefd boot.
 	DefaultHandshakeRetriesPerBoot = 1
+	// DefaultHandshakeRetryBackoff is the minimum age of the halt row before
+	// either the automatic retry or its operator question may be journaled.
+	DefaultHandshakeRetryBackoff = 60 * time.Second
 	// DefaultModelProbeWait bounds one probe request. The probe is a health
 	// read: a server that answers nothing inside the bound is an outage, and a
 	// probe that hangs never holds the watch.

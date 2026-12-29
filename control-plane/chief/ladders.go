@@ -434,6 +434,28 @@ type HandshakeStep struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
+// handshakeBackoffActive reports whether this halt is still inside the floor
+// that keeps the next watch tick from retrying into the same overload. An
+// unreadable halt timestamp keeps the shipped immediate behavior rather than
+// blocking the ladder forever.
+func (c *Chief) handshakeBackoffActive(st *journal.State) bool {
+	if st == nil || st.Halt == nil {
+		return false
+	}
+	at, err := journal.ParseTS(st.Halt.TS)
+	if err != nil {
+		return false
+	}
+	wait := DefaultHandshakeRetryBackoff
+	if c.handshakeBackoff != 0 {
+		wait = c.handshakeBackoff
+	}
+	if wait <= 0 {
+		return false
+	}
+	return c.now().Sub(at) < wait
+}
+
 // ScanHandshakes is the per-boot handshake ladder (SPEC-044 ### CDT-860 AC5). A
 // run the host handshake halted gets one automatic retry per chiefd boot,
 // through the same resume/re-spawn route. The allowance is derived from this
@@ -475,6 +497,9 @@ func (c *Chief) ScanHandshakes(ctx context.Context) ([]HandshakeStep, error) {
 		steps := recoveryStepsOf(st)
 		_, hasQuestion := recoveryStepAt(steps, LadderHandshakeFailed, episode, stepQuestion)
 		if hasQuestion {
+			continue
+		}
+		if c.handshakeBackoffActive(st) {
 			continue
 		}
 		session := premiseSessionFromState(st)

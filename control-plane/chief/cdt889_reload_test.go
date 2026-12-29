@@ -45,6 +45,7 @@ func TestReloadBoundExpiryRidesThePerBootHandshakeLadder(t *testing.T) {
 	seedReloadHalt(t, eng, runID, "sess-889")
 	ctx := context.Background()
 
+	cdt957PastHandshakeBackoff(t, c, runID)
 	steps, err := c.ScanHandshakes(ctx)
 	if err != nil {
 		t.Fatalf("ScanHandshakes: %v", err)
@@ -75,6 +76,7 @@ func TestReloadBoundExpiryRidesThePerBootHandshakeLadder(t *testing.T) {
 	if err := m.Halt(ctx, takeoverOwner, 1, run.ReasonHandshakeFailed, reloadBoundDetail); err != nil {
 		t.Fatalf("the second reload halt: %v", err)
 	}
+	cdt957PastHandshakeBackoff(t, c, runID)
 	steps, err = c.ScanHandshakes(ctx)
 	if err != nil {
 		t.Fatalf("the second-failure pass: %v", err)

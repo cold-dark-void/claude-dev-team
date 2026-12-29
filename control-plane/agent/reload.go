@@ -135,13 +135,37 @@ func (a *Agent) reloadWaitOf(runID string) time.Duration {
 	return a.reloadWaits[runID]
 }
 
+// setSessionWait registers one supervised fresh session/new start's bound; 0
+// clears it when supervision returns. The reload map above remains authoritative
+// for session/load, so the two routes never share a bound accidentally.
+func (a *Agent) setSessionWait(runID string, wait time.Duration) {
+	a.reloadMu.Lock()
+	defer a.reloadMu.Unlock()
+	if wait <= 0 {
+		delete(a.sessionWaits, runID)
+		return
+	}
+	if a.sessionWaits == nil {
+		a.sessionWaits = map[string]time.Duration{}
+	}
+	a.sessionWaits[runID] = wait
+}
+
+func (a *Agent) sessionWaitOf(runID string) time.Duration {
+	a.reloadMu.Lock()
+	defer a.reloadMu.Unlock()
+	return a.sessionWaits[runID]
+}
+
 // sessionIDWait is this run's bound on the poll for the captured session id:
-// the AC1 reload bound for a `session/load` reload, and the plain premise
-// session wait for every `session/new` start (SPEC-044 ### CDT-889 AC1). Both
-// the handshake halt and the prompt render poll read it, so the pair closes and
-// the halt name agree on one number.
+// the AC1 reload bound for a `session/load` reload, the registered per-host
+// fresh-start bound for session/new, and the legacy premise default only when
+// no live registration exists (SPEC-070 CDT-957 AC1).
 func (a *Agent) sessionIDWait(runID string) time.Duration {
 	if w := a.reloadWaitOf(runID); w > 0 {
+		return w
+	}
+	if w := a.sessionWaitOf(runID); w > 0 {
 		return w
 	}
 	return a.premiseSessionWait()

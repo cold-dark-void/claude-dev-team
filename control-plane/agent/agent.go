@@ -183,7 +183,9 @@ type Agent struct {
 	PollTick func()
 
 	// PremiseSessionWait overrides DefaultPremiseSessionWait for the
-	// premise delivery's bounded poll for the captured session id. Zero is
+	// premise delivery's bounded poll for the captured session id, and also
+	// overrides Grok's DefaultGrokSessionWait on the fresh-start path. An
+	// explicit value takes precedence over the Model-map wait override. Zero is
 	// the default.
 	PremiseSessionWait time.Duration
 
@@ -253,6 +255,13 @@ type Agent struct {
 	// the prompt render poll read it off the run.
 	reloadMu    sync.Mutex
 	reloadWaits map[string]time.Duration
+	// sessionWaits holds the fresh session/new bound registered for each live
+	// supervision; reloadWaits above remains the session/load-only bound.
+	sessionWaits map[string]time.Duration
+
+	// sessionNoteMu guards the one best-effort Model-map wait diagnostic.
+	sessionNoteMu sync.Mutex
+	sessionNote   string
 
 	// askAnswerMu guards askAnswered, the per-run mark of the ask request id
 	// whose answer this agent has accepted (SPEC-059 ### CDT-883 AC2). The steer
@@ -384,6 +393,7 @@ func New() (*Agent, error) {
 		a.Tripwire = newBashTripwire()
 	}
 	a.noteConfigReading(cfg)
+	a.noteSessionWaitConfig()
 	return a, nil
 }
 
@@ -942,10 +952,12 @@ func (a *Agent) superviseRun(ctx context.Context, eng *journal.Engine, req Start
 	}
 	// A `session/load` reload rides the AC1 reload bound, sized from the session
 	// it reloads (SPEC-044 ### CDT-889 AC1). It is registered for the whole of
-	// this supervision and cleared when it returns; a plain start registers 0 and
-	// keeps DefaultPremiseSessionWait.
+	// this supervision and cleared when it returns; a fresh start registers its
+	// per-host session/new bound instead.
 	a.setReloadWait(req.RunID, a.reloadBoundOf(req))
 	defer a.setReloadWait(req.RunID, 0)
+	a.setSessionWait(req.RunID, a.startSessionWait(req))
+	defer a.setSessionWait(req.RunID, 0)
 	return a.supervise(ctx, m, token, req.RunID, proc,
 		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame,
 			resumeSuppressesPremiseFallback: req.ResumeSuppressesPremiseFallback ||
@@ -1340,6 +1352,11 @@ func (a *Agent) supervise(ctx context.Context, m *run.Machine, token int64,
 		}
 		hs.since = nowOr(a.Now)
 	}
+	// A fresh start's premise poll uses the handshake write as its fallback
+	// anchor. Reloads keep their first-render stamp and reload-bound timing.
+	if pd != nil && a.sessionWaitOf(runID) > 0 && !hs.since.IsZero() {
+		pd.since = hs.since
+	}
 
 	for {
 		select {
@@ -1660,6 +1677,25 @@ func (a *Agent) capturedOutputTS(runID string) string {
 		return ""
 	}
 	return src.CapturedOutputTS()
+}
+
+// sessionIDAnchor is the liveness clock for a captured-session-id wait. The
+// capture's newest host-byte stamp wins when it has one; the caller's handshake
+// or first-delivery write stamp is the fallback when the host has written
+// nothing (or the stamp cannot be parsed).
+func (a *Agent) sessionIDAnchor(runID string, fallback time.Time) time.Time {
+	// A reload's bound and expiry stay on its original write/render stamps;
+	// the capture-liveness anchor belongs only to a registered fresh start.
+	// Adoption has no session/new handshake and keeps its legacy premise clock.
+	if a.reloadWaitOf(runID) > 0 || a.sessionWaitOf(runID) <= 0 {
+		return fallback
+	}
+	if ts := a.capturedOutputTS(runID); ts != "" {
+		if at, err := journal.ParseTS(ts); err == nil {
+			return at
+		}
+	}
+	return fallback
 }
 
 // BannerSource is the capture contract for the session's own end signal
@@ -2309,9 +2345,9 @@ func (a *Agent) deliverHandshake(ctx context.Context, m *run.Machine, token int6
 // while it can still land (SPEC-044 CDT-679 AC3): the host answered the
 // session request with a JSON-RPC error, or the bounded wait for the
 // captured session id ran out with nothing captured. The bound is the run's
-// session-id bound — DefaultPremiseSessionWait on a `session/new` start, the
-// AC1 reload bound on a `session/load` reload (SPEC-044 ### CDT-889 AC1), the
-// same host answer both the premise and this halt wait for. The id is the
+// session-id bound — the per-host fresh-start bound on a `session/new` start,
+// the AC1 reload bound on a `session/load` reload (SPEC-044 ### CDT-889 AC1),
+// the same host answer both the premise and this halt wait for. The id is the
 // capture's reading as well as the loop's: an id the host named is an open
 // session, whatever this tick journaled.
 //
@@ -2330,7 +2366,8 @@ func (a *Agent) handshakeHaltCause(runID string, hs *handshake, sessionID string
 		}
 	}
 	if !hs.since.IsZero() {
-		if wait := a.sessionIDWait(runID); nowOr(a.Now).Sub(hs.since) >= wait {
+		anchor := a.sessionIDAnchor(runID, hs.since)
+		if wait := a.sessionIDWait(runID); nowOr(a.Now).Sub(anchor) >= wait {
 			if hs.loadsSession() {
 				// The reload's halt names the reload bound it expired
 				// (SPEC-044 ### CDT-889 AC1) — the number the operator and the

@@ -4198,8 +4198,10 @@ the agent writes frames, never builds them.
   shared session-tree resolver) between a named floor and a named ceiling, with
   the bound for a large session above 30 s; a session whose size cannot be read
   uses a named default above 30 s. The wait is a named constant/helper with a
-  test-overridable seam; `DefaultPremiseSessionWait` stays 30 s for a plain
-  `session/new` start. Hermetic fixture: a large fake session whose
+  test-overridable seam; the reload sizing is unchanged. A plain `session/new`
+  start instead uses the per-host `host_session_wait_s` start bound defined by
+  SPEC-070 (`grok` defaults to 120 s; every other host keeps
+  `DefaultPremiseSessionWait` = 30 s). Hermetic fixture: a large fake session whose
   `session/load` answers past the 30 s premise wait (on the wait clock) and
   inside the computed reload bound captures the session id, journals the same
   session in `agent.session` and the `agent.continue` turn, and continues the
@@ -4236,11 +4238,16 @@ the agent writes frames, never builds them.
   journaled session reloaded over `session/load` with `agent.continue` and the
   run continuing — WARN), `halted` (a `run_halted` row in the ride window,
   naming its halt reason — FAIL), `unreadable` (FAIL), or `done` (terminal
-  before the restart landed). Hermetic fixtures in `skills/control-plane/test.sh`
-  cover a failed/unreadable snapshot read with an active run (never "no run was
-  riding"), a run that rode through, a reloaded run, a halted run naming
-  `handshake_failed`, an unreadable journal verdict, and a readable empty
-  snapshot that alone prints "no run was riding".
+  before the restart landed). The SPEC-070 CDT-957 exception is a ride-window
+  `handshake_failed` halt for a run whose journal has no `agent.session` row:
+  it is a named **WARN** naming the run id, the halt reason, and that the run
+  never had a session, not a rollback trigger. A halt of a run that had a
+  session stays a FAIL that rolls back. Hermetic fixtures in
+  `skills/control-plane/test.sh` cover a failed/unreadable snapshot read with an
+  active run (never "no run was riding"), a run that rode through, a reloaded
+  run, both sessionless-WARN and session-bearing-FAIL `handshake_failed`
+  shapes, an unreadable journal verdict, and a readable empty snapshot that
+  alone prints "no run was riding".
   Verify: bash skills/control-plane/test.sh
 
 - **AC4.** A live upgrade prefers riding the active runner through; a restart

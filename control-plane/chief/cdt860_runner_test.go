@@ -375,7 +375,8 @@ func TestHandshakeLadderGrantsOneRetryPerBoot(t *testing.T) {
 	ctx := context.Background()
 
 	// Boot 1, the first failure: the boot's allowance is fresh, so the ladder
-	// resumes the run through the shipped route.
+	// resumes the run through the shipped route after the CDT-957 backoff.
+	cdt957PastHandshakeBackoff(t, c, runID)
 	steps, err := c.ScanHandshakes(ctx)
 	if err != nil {
 		t.Fatalf("ScanHandshakes: %v", err)
@@ -397,6 +398,7 @@ func TestHandshakeLadderGrantsOneRetryPerBoot(t *testing.T) {
 		"the handshake failed again"); err != nil {
 		t.Fatalf("the second handshake halt: %v", err)
 	}
+	cdt957PastHandshakeBackoff(t, c, runID)
 	steps, err = c.ScanHandshakes(ctx)
 	if err != nil {
 		t.Fatalf("the second-failure pass: %v", err)
@@ -440,6 +442,7 @@ func TestHandshakeLadderGrantsOneRetryPerBoot(t *testing.T) {
 	c2 := newActionsChief(t, eng, ag2)
 	c2.Queue = queue.New(eng)
 	c2.started = c.started.Add(time.Hour)
+	cdt957PastHandshakeBackoff(t, c2, runID, runB)
 	steps, err = c2.ScanHandshakes(ctx)
 	if err != nil {
 		t.Fatalf("the new boot's pass: %v", err)

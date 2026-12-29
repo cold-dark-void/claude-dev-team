@@ -274,11 +274,11 @@ func (a *Agent) deliverPrompt(ctx context.Context, m *run.Machine, token int64,
 				*p.since = nowOr(a.Now)
 			}
 			// The poll rides the run's session-id bound: the reload bound on a
-			// `session/load` reload, the premise session wait on a start
-			// (SPEC-044 ### CDT-889 AC1) — the same number the handshake halt
-			// names.
+			// `session/load` reload, the per-host fresh-start bound on a start
+			// (SPEC-070 ### CDT-957 AC1) — the same number the handshake halt names.
 			wait := a.sessionIDWait(runID)
-			if nowOr(a.Now).Sub(*p.since) < wait {
+			anchor := a.sessionIDAnchor(runID, *p.since)
+			if nowOr(a.Now).Sub(anchor) < wait {
 				return false, nil
 			}
 			cause = fmt.Sprintf(p.noSession, wait)

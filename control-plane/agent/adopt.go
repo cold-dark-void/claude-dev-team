@@ -128,6 +128,9 @@ func (a *Agent) adoptRun(ctx context.Context, eng *journal.Engine, req StartRequ
 	if err != nil {
 		return err
 	}
+	// Adoption reuses an already-open session and writes no session/new
+	// handshake, so it does not register the fresh-start per-host bound; the
+	// premise poll keeps its legacy clock unless a reload bound is present.
 	return a.supervise(ctx, m, token, req.RunID, proc,
 		&premiseDelivery{text: req.Premise, frame: req.PremiseFrame, resumeSuppressesPremiseFallback: true},
 		// No continue prompt: the adopted session was never unloaded, so

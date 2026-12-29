@@ -3,23 +3,25 @@ package hostadapter
 import (
 	"fmt"
 	"strings"
+
+	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter/hostset"
 )
 
 // Host is one agent host of the capability matrix
 // (docs/internal/control-plane/host-capability-matrix.md § AC-1). The set is
-// closed: the four hosts the matrix carries.
-type Host string
+// closed: the four hosts the matrix carries. The aliases keep hostadapter's
+// public vocabulary while hostset is the one list shared with agent.
+type Host = hostset.Host
 
-// The matrix hosts, in matrix order.
 const (
-	HostClaudeCode Host = "claude-code"
-	HostGrok       Host = "grok"
-	HostOmp        Host = "omp"
-	HostMiniSwe    Host = "mini-swe"
+	HostClaudeCode = hostset.HostClaudeCode
+	HostGrok       = hostset.HostGrok
+	HostOmp        = hostset.HostOmp
+	HostMiniSwe    = hostset.HostMiniSwe
 )
 
 // Hosts is the closed host set, in matrix order.
-var Hosts = []Host{HostClaudeCode, HostGrok, HostOmp, HostMiniSwe}
+var Hosts = hostset.Hosts
 
 // ValidHost reports whether h names a matrix host.
 func ValidHost(h Host) bool {

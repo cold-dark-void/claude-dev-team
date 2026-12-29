@@ -233,6 +233,9 @@ type Chief struct {
 	modelProbeEvery        time.Duration
 	modelOutageAsk         time.Duration
 	handshakeBootAllowance int
+	// handshakeBackoff is the injected test seam for the 60 s halt-row
+	// floor; zero selects DefaultHandshakeRetryBackoff.
+	handshakeBackoff time.Duration
 
 	// ModelProbe is the read-only model-server seam the outage ladder polls
 	// (SPEC-044 ### CDT-860 AC6). nil is the built-in health/models reader. It

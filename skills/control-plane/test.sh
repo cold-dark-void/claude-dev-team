@@ -2370,6 +2370,12 @@ ride_events() { # ride_events — the rows the run carried into the restart
     >"$RIDE_EVENTS.$RIDE_ID"
 }
 
+ride_session_row() { # ride_session_row — prove the halted run already had a session
+  printf '%s\n' \
+    "{\"seq\":4,\"ts\":\"2026-12-14T09:00:03Z\",\"run_id\":\"$RIDE_ID\",\"kind\":\"side_effect\",\"payload\":{\"effect\":\"agent.session\",\"intent\":{\"session_id\":\"sess-889\",\"attempt\":1}},\"idempotency_key\":\"agent:session:$RIDE_ID#1\"}" \
+    >>"$RIDE_EVENTS.$RIDE_ID"
+}
+
 ride_road() { # ride_road adopted|fallback — the rows the restarted chiefd writes
   case "$1" in
     adopted)
@@ -2632,6 +2638,7 @@ export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
 run_setup
 ride_run
 ride_events
+ride_session_row
 ride_socket
 printf '{"run_id":"%s","status":"halted","terminal":false,"owner":"host:1","token":1,"stall_limit_s":108,"last_heartbeat_ts":"%s","halt":{"reason":"handshake_failed","detail":"the session/load reload expired its bound","retry_budget":2,"retry_remaining":2,"ts":"%s","seq":4}}\n' \
   "$RIDE_ID" "$(fmt_ts -5)" "$(fmt_ts -1)" >"$JOURNAL_STATE.$RIDE_ID.after"
@@ -2644,6 +2651,33 @@ if [ "$RC" -eq 2 ] && [ "$(status_of controlplane.chiefd.ride)" = 'FAIL' ] &&
 else
   bad "CDT-889 AC3 halted run: rc=$RC ride=$(status_of controlplane.chiefd.ride) row=$(row_with_fixit controlplane.chiefd.ride)"
 fi
+reset_state
+
+# SPEC-070 CDT-957 AC6: the same halt without an agent.session row is a named
+# WARN. Every other verify row passes, the new binary stands, and no rollback
+# row is emitted; the session-bearing fixture above remains the FAIL/rollback
+# shape.
+export CP_RIDE_WAIT=6 CP_RIDE_POLL=1
+run_setup
+cp -- "$BC" "$SCRATCH/chiefd-before-upgrade"
+ride_run
+ride_events
+ride_socket
+printf '{"run_id":"%s","status":"halted","terminal":false,"owner":"host:1","token":1,"stall_limit_s":108,"last_heartbeat_ts":"%s","halt":{"reason":"handshake_failed","detail":"no captured session id within 2m0s: the host never answered the client handshake","retry_budget":1,"retry_remaining":1,"ts":"%s","seq":4}}\n' \
+  "$RIDE_ID" "$(fmt_ts -5)" "$(fmt_ts -1)" >"$JOURNAL_STATE.$RIDE_ID.after"
+export CP_FAKE_EXECUTABLE=1
+run_setup
+if [ "$RC" -eq 0 ] && [ "$(status_of controlplane.chiefd.ride)" = 'WARN' ] &&
+  [ "$(status_of controlplane.chiefd.currency)" = 'PASS' ] &&
+  row_of controlplane.chiefd.ride | grep -qF -e "$RIDE_ID: halted: handshake_failed" &&
+  row_of controlplane.chiefd.ride | grep -qF -e 'never had a session' &&
+  [ -z "$(row_of controlplane.chiefd.rollback)" ] &&
+  ! cmp -s "$BC" "$SCRATCH/chiefd-before-upgrade"; then
+  ok "CDT-957 AC6: a sessionless ride-window handshake halt is a named WARN, the new chiefd stands, and verify exits 0"
+else
+  bad "CDT-957 AC6 sessionless ride: rc=$RC ride=$(status_of controlplane.chiefd.ride) currency=$(status_of controlplane.chiefd.currency) rollback=$(status_of controlplane.chiefd.rollback) row=$(row_with_fixit controlplane.chiefd.ride)"
+fi
+rm -f -- "$SCRATCH/chiefd-before-upgrade"
 reset_state
 
 # AC3: a rider whose own state read fails is an `unreadable` verdict — a FAIL
@@ -2717,6 +2751,7 @@ cp -- "$BC" "$SCRATCH/chiefd-before-upgrade"
 ride_run
 ride_events
 ride_road adopted
+ride_session_row
 ride_socket
 printf '{"run_id":"%s","status":"halted","terminal":false,"owner":"host:1","token":1,"stall_limit_s":108,"last_heartbeat_ts":"%s","halt":{"reason":"handshake_failed","detail":"the session/load reload expired its bound","retry_budget":2,"retry_remaining":2,"ts":"%s","seq":4}}\n' \
   "$RIDE_ID" "$(fmt_ts -5)" "$(fmt_ts -1)" >"$JOURNAL_STATE.$RIDE_ID.after"

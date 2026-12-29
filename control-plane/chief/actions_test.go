@@ -242,6 +242,32 @@ func newActionsChief(t *testing.T, eng *journal.Engine, ag *actionsAgent) *Chief
 	return c
 }
 
+// cdt957PastHandshakeBackoff moves the scan clock to the newest named halt's
+// 60 s boundary. Legacy ladder fixtures predate the backoff and otherwise test
+// the allowance/question logic, not the new timing floor.
+func cdt957PastHandshakeBackoff(t *testing.T, c *Chief, runIDs ...string) {
+	t.Helper()
+	var latest time.Time
+	for _, runID := range runIDs {
+		st := stateOfRun(t, c.eng, runID)
+		if st == nil || st.Halt == nil {
+			continue
+		}
+		at, err := journal.ParseTS(st.Halt.TS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at.After(latest) {
+			latest = at
+		}
+	}
+	if latest.IsZero() {
+		latest = time.Now().UTC()
+	}
+	at := latest.Add(DefaultHandshakeRetryBackoff)
+	c.Now = func() time.Time { return at }
+}
+
 // stateName replays one run and answers its state name.
 func stateName(t *testing.T, eng *journal.Engine, runID string) string {
 	t.Helper()

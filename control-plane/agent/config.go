@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cold-dark-void/claude-dev-team/control-plane/hostadapter/hostset"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/projectconfig"
+	"github.com/cold-dark-void/claude-dev-team/control-plane/queue"
 )
 
 // EnvRunner overrides the runner selection outright, the $LINEAR_SYNC
@@ -235,4 +237,63 @@ func premiseTurnBeginWaitNote(cause string) string {
 	return fmt.Sprintf("agent: %s of %s is ignored — %s; the premise turn-begin window "+
 		"stays %s (SPEC-065 ### CDT-909)", PremiseTurnBeginWaitKey, projectconfig.RelPath,
 		cause, DefaultPremiseTurnBeginWait)
+}
+
+// DefaultGrokSessionWait is the fresh session/new bound for Grok. Other hosts
+// keep DefaultPremiseSessionWait; session/load keeps its own sized bound.
+const DefaultGrokSessionWait = 120 * time.Second
+
+// HostSessionWaitDefault is the fresh session/new default for one host. The
+// version endpoint and the start path both call it so Grok's 120 s default has
+// one home; session/load keeps its own sized bound.
+func HostSessionWaitDefault(host string) time.Duration {
+	if host == string(hostset.HostGrok) {
+		return DefaultGrokSessionWait
+	}
+	return DefaultPremiseSessionWait
+}
+
+// startSessionWait resolves the fresh session/new bound for one start. The
+// shared queue reader owns Model-map precedence and invalid-value policy. An
+// explicit PremiseSessionWait is the test/default seam and takes precedence
+// over the map, including Grok's 120 s default; a session/load start returns 0
+// so reloadBoundOf alone sizes it.
+func (a *Agent) startSessionWait(req StartRequest) time.Duration {
+	if req.SessionRoute == sessionLoadFrameName {
+		return 0
+	}
+	if a.PremiseSessionWait > 0 {
+		return a.PremiseSessionWait
+	}
+	wait, note := queue.ResolveHostSessionWaitDuration(journal.MROOT,
+		func() string { return os.Getenv("HOME") }, req.Host, HostSessionWaitDefault(req.Host))
+	a.noteSessionWait(note)
+	return wait
+}
+
+// noteSessionWait prints at most one Model-map wait diagnostic per Agent. The
+// reading is best-effort: a bad bound never refuses a start.
+func (a *Agent) noteSessionWait(note string) {
+	if note == "" {
+		return
+	}
+	a.sessionNoteMu.Lock()
+	defer a.sessionNoteMu.Unlock()
+	if a.sessionNote != "" {
+		return
+	}
+	a.sessionNote = note
+	out := a.Diagnostics
+	if out == nil {
+		out = os.Stderr
+	}
+	fmt.Fprintln(out, note)
+}
+
+// noteSessionWaitConfig surfaces an invalid stored wait at construction, just
+// like the premise turn-begin config note, without making construction fail.
+func (a *Agent) noteSessionWaitConfig() {
+	for _, host := range hostset.Hosts {
+		_ = a.startSessionWait(StartRequest{Host: string(host)})
+	}
 }

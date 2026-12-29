@@ -303,6 +303,7 @@ func TestCDT918HandshakeFreshRetryCarriesClaimPremise(t *testing.T) {
 	const runID = "CDT-918-HS"
 	cdt918SeedRunning(t, eng, runID, runID, cdt918Premise, "")
 	cdt918Halt(t, eng, runID, run.ReasonHandshakeFailed)
+	cdt957PastHandshakeBackoff(t, c, runID)
 
 	steps, err := c.ScanHandshakes(context.Background())
 	if err != nil {
@@ -347,6 +348,7 @@ func TestCDT918HandshakeUnavailableRetryAsksForRetry(t *testing.T) {
 				cdt918SeedWithoutPID(t, eng, tc.runID, tc.ticket)
 			}
 			cdt918Halt(t, eng, tc.runID, run.ReasonHandshakeFailed)
+			cdt957PastHandshakeBackoff(t, c, tc.runID)
 			steps, err := c.ScanHandshakes(context.Background())
 			if err != nil || len(steps) != 1 || steps[0].Step != stepQuestion ||
 				!strings.Contains(steps[0].Reason, "retry") {
@@ -374,6 +376,7 @@ func TestCDT918HandshakeSpentFreshRetryAsksForRetry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	cdt957PastHandshakeBackoff(t, c, runID)
 	steps, err := c.ScanHandshakes(context.Background())
 	if err != nil || len(steps) != 1 || steps[0].Step != stepQuestion ||
 		!strings.Contains(steps[0].Reason, "retry") {
@@ -449,6 +452,7 @@ func TestCDT918HandshakeFirstAttemptUsesPlainTicketSlug(t *testing.T) {
 	const ticket = "CDT-918-r2"
 	cdt918SeedRunning(t, eng, ticket, ticket, cdt918Premise, "")
 	cdt918Halt(t, eng, ticket, run.ReasonHandshakeFailed)
+	cdt957PastHandshakeBackoff(t, c, ticket)
 	steps, err := c.ScanHandshakes(context.Background())
 	if err != nil || len(steps) != 1 || steps[0].Step != stepRetry || steps[0].Outcome != "retried" {
 		t.Fatalf("steps = %+v, %v; want a fresh first-attempt retry", steps, err)

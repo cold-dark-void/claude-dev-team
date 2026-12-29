@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/cold-dark-void/claude-dev-team/control-plane/journal"
 	"github.com/cold-dark-void/claude-dev-team/control-plane/run"
@@ -58,6 +59,92 @@ var layerRelPaths = []struct {
 
 // globalRelPath is the global layer, under $HOME.
 const globalRelPath = ".claude/dev-team/models.json"
+
+// modelMapLayer is one readable, JSON-object Model-map layer. The loader is
+// shared by cap resolution and the session-wait reader so both see the same
+// local > repo > global files and skip unreadable or non-object layers alike.
+type modelMapLayer struct {
+	file string
+	doc  map[string]json.RawMessage
+}
+
+func modelMapLayers(root, home string) []modelMapLayer {
+	files := make([]string, 0, len(layerRelPaths)+1)
+	for _, l := range layerRelPaths {
+		files = append(files, filepath.Join(root, l.rel))
+	}
+	if home != "" {
+		files = append(files, filepath.Join(home, globalRelPath))
+	}
+	layers := make([]modelMapLayer, 0, len(files))
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		doc, ok := decodeModelMapDocument(raw)
+		if !ok {
+			continue
+		}
+		layers = append(layers, modelMapLayer{file: file, doc: doc})
+	}
+	return layers
+}
+
+// ResolveHostSessionWait reads one host's fresh-session wait bound from the
+// Model-map layers, local > repo > global. The first layer naming the host
+// wins, exactly as host_run_limit does. Absent, null, and empty entries use the
+// supplied host default; an invalid value uses that default and one diagnostic
+// naming HostSessionWaitKey. This reader never refuses a start.
+func ResolveHostSessionWait(mroot func() (string, error), home func() string,
+	host string, defaultSeconds int) (int, string) {
+	if mroot == nil {
+		mroot = defaultMroot
+	}
+	if home == nil {
+		home = func() string { return os.Getenv("HOME") }
+	}
+	note := func(file, cause string) string {
+		return fmt.Sprintf("queue: %s.%s in %s is %s; using the host default",
+			HostSessionWaitKey, host, file, cause)
+	}
+	root, err := mroot()
+	if err != nil {
+		return defaultSeconds, note("Model-map root", "could not be resolved: "+err.Error())
+	}
+	for _, layer := range modelMapLayers(root, strings.TrimSpace(home())) {
+		entry := hostSessionWaitFromDoc(layer.doc, host)
+		if !entry.named {
+			continue
+		}
+		if entry.malformed {
+			return defaultSeconds, note(layer.file, "is not an object of integer seconds")
+		}
+		value := strings.TrimSpace(string(entry.raw))
+		if value == "null" || value == `""` {
+			return defaultSeconds, ""
+		}
+		var seconds int
+		if err := json.Unmarshal(entry.raw, &seconds); err != nil || seconds < 1 {
+			return defaultSeconds, note(layer.file, "is not an integer >= 1")
+		}
+		return seconds, ""
+	}
+	return defaultSeconds, ""
+}
+
+// ResolveHostSessionWaitDuration is the duration form of the same reader for
+// the agent's sub-second test seam. A zero integer result means the host
+// default, so the caller's exact duration (including a fractional second) is
+// preserved; a configured positive integer always wins.
+func ResolveHostSessionWaitDuration(mroot func() (string, error), home func() string,
+	host string, defaultWait time.Duration) (time.Duration, string) {
+	seconds, note := ResolveHostSessionWait(mroot, home, host, 0)
+	if seconds == 0 {
+		return defaultWait, note
+	}
+	return time.Duration(seconds) * time.Second, note
+}
 
 // Queue is the run queue over one journal (CDT-649). It reuses the C2 run
 // machine for every write — the lease, the fencing token, and the replay
@@ -566,23 +653,8 @@ func (q *Queue) resolveCaps(req Request) (caps, error) {
 	if err != nil {
 		return caps{}, err
 	}
-	files := make([]string, 0, len(layerRelPaths)+1)
-	for _, l := range layerRelPaths {
-		files = append(files, filepath.Join(root, l.rel))
-	}
-	if h := strings.TrimSpace(q.home()); h != "" {
-		files = append(files, filepath.Join(h, globalRelPath))
-	}
-
-	for _, file := range files {
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			continue // absent layer: skip, no warning (SPEC-037 M6)
-		}
-		var doc map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &doc); err != nil {
-			continue // not a JSON object: the layer is skipped whole (M32)
-		}
+	for _, layer := range modelMapLayers(root, strings.TrimSpace(q.home())) {
+		file, doc := layer.file, layer.doc
 		// The node concurrency setting, layer 2: the top-level
 		// "concurrency" key (CDT-573), the resolve-concurrency.sh shape.
 		if c.Concurrency == 0 {
@@ -598,7 +670,7 @@ func (q *Queue) resolveCaps(req Request) (caps, error) {
 		// own row, else the "tier-default" row. The tier token of a slug's
 		// family never stands in for the slug (§ the match key).
 		if c.ModelCap == 0 {
-			slots, err := modelSlots(raw, file)
+			slots, err := modelSlotsFromDoc(doc, file)
 			if err != nil {
 				return caps{}, err
 			}
@@ -616,7 +688,7 @@ func (q *Queue) resolveCaps(req Request) (caps, error) {
 		// model_slots precedence. The lookup is exact on the host name: a
 		// layer that names other hosts names no cap for this one.
 		if c.HostCap == 0 {
-			limits, err := hostSlots(raw, file)
+			limits, err := hostSlotsFromDoc(doc, file)
 			if err != nil {
 				return caps{}, err
 			}
